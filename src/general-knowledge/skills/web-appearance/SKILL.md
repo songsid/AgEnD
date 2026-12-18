@@ -56,7 +56,9 @@ of this skill).
 
 Use `quick_replies` with scope `agent` for this chat or scope `team` with the team name. List the replies first.
 Suggest messages only from the requester’s own messages in this chat. Show the proposed list and save it only after
-they agree in chat. Use 1-based positions for edit, remove and reorder.
+they agree in chat. Use 1-based positions for edit, remove and reorder. Each list holds at most the limit an admin
+set (Settings → Quick replies, 1–10; default 3): `list` returns it as `limit`. A list already longer (the limit was
+lowered) keeps its replies; edit or remove one, but adding is refused (`quick_replies_limit`) until it is under.
 
 1. **Read first:** `get_web_settings` returns a `summary` in plain words (tell the user from it), the values, and
    `people`: the host operator and everyone who has signed in. Host settings are everyone's on this host. Custom CSS is one person's own: pass `person` as the entry whose id is the user's (`person:<adapter>:<their id>`),

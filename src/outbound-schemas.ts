@@ -478,8 +478,9 @@ export const QuickRepliesArgs = z.object({
   action: z.enum(["list", "add", "edit", "remove", "reorder"]),
   scope: z.enum(["agent", "team"]),
   team: NonEmptyString.optional(),
-  position: z.number().int().min(1).max(3).optional(),
-  to: z.number().int().min(1).max(3).optional(),
+  // M-4755: a list holds up to the admin's limit (Settings → Quick replies, 1–10; default 3); `list` says which.
+  position: z.number().int().min(1).max(10).optional(),
+  to: z.number().int().min(1).max(10).optional(),
   text: z.string().optional(),
 }).strict();
 export const SetWebSettingsArgs = z.object({

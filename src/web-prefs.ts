@@ -72,6 +72,12 @@ export const MAX_CARD_SIZES = 200;
 /** #1664: at most this many favorites. */
 export const MAX_FAVORITES = 50;
 export const QUICK_REPLIES = "chat.quickReplies";
+/** M-4755: how many quick replies one list may hold — fleet-wide, set by an admin (Settings → Quick replies). */
+export const QUICK_REPLIES_LIMIT = "chat.quickRepliesLimit";
+export const QUICK_REPLIES_LIMIT_DEFAULT = 3, QUICK_REPLIES_LIMIT_MAX = 10;
+/** The limit in force: the admin's choice (1–10), else 3. */
+export const replyLimitOf = (v: unknown): number =>
+  Number.isInteger(v) && (v as number) >= 1 && (v as number) <= QUICK_REPLIES_LIMIT_MAX ? v as number : QUICK_REPLIES_LIMIT_DEFAULT;
 type ReplyLists = Record<string, string[]>;
 const FAVORITES = "nav.favorites";
 /**
@@ -119,9 +125,13 @@ const VALIDATORS = new Map<string, (v: unknown) => unknown>([
   // the fleet is known (parseWebPrefsPatch's `exists`); a deleted one is dropped on read and when it is removed.
   [FAVORITES, (v) => uniqueStrings(v, MAX_FAVORITES, name, FAVORITES)],
   [QUICK_REPLIES, v => plain(v) && Object.entries(v).every(([key, list]) =>
-    /^(agent|team):[^\x00-\x1f]{1,256}$/u.test(key) && Array.isArray(list) && list.length <= 3 &&
+    /^(agent|team):[^\x00-\x1f]{1,256}$/u.test(key) && Array.isArray(list) && list.length <= QUICK_REPLIES_LIMIT_MAX &&
     list.every(text => typeof text === "string" && text.trim() && !text.trimStart().startsWith("/") && [...text].length <= 2000))
     ? v : bad(QUICK_REPLIES)],
+  // M-4755: a list's limit (1–10; null: the default, 3). Lowering it keeps every list as it is: updateReplies only
+  // refuses a list that would grow past it.
+  [QUICK_REPLIES_LIMIT, v => (Number.isInteger(v) && (v as number) >= 1 && (v as number) <= QUICK_REPLIES_LIMIT_MAX ? v
+    : bad(`${QUICK_REPLIES_LIMIT}: a whole number from 1 to ${QUICK_REPLIES_LIMIT_MAX}`))],
   // HTML previews allowed. Who may write it at all is the route's business (a signed-in session, never the public link).
   ["preview.optIn", (v) => (typeof v === "boolean" ? v : bad("preview.optIn: true or false"))],
   // #1629 r2 (d): whether this person's screens show agents' themes and effects (default true; synced like the rest).
@@ -333,6 +343,9 @@ export class WebPrefsStore {
     return lists?.["agent:" + agent] ?? teams.map(t => lists?.["team:" + t]).find(list => list?.length) ?? [];
   }
 
+  /** M-4755: how many quick replies a list may hold now (the admin's limit, else 3). */
+  replyLimit(): number { return replyLimitOf(this.read().values[QUICK_REPLIES_LIMIT]); }
+
   /** A client patches just one list. Merge at the store so unrelated agents never clobber each other. */
   updateReplies(key: string, replies: unknown): WebPrefsWrite {
     const parsed = this.parsePatch({ [QUICK_REPLIES]: { [key]: replies } });
@@ -341,7 +354,11 @@ export class WebPrefsStore {
     const exists = key.startsWith("team:") ? this.opts.teamExists : this.opts.exists;
     if (!Array.isArray(replies)) return { ok: false, status: 400, error: QUICK_REPLIES };
     if (replies.length && exists && !exists(name)) return { ok: false, status: 400, error: "unknown_scope" };
-    const lists = { ...this.read().values[QUICK_REPLIES] as ReplyLists };
+    const view = this.read(), lists = { ...view.values[QUICK_REPLIES] as ReplyLists };
+    // M-4755: past the limit, a list may be edited, reordered or shortened, never made longer (a lowered limit keeps
+    // what was saved before it).
+    const limit = replyLimitOf(view.values[QUICK_REPLIES_LIMIT]);
+    if (replies.length > limit && replies.length > (lists[key]?.length ?? 0)) return { ok: false, status: 400, error: "quick_replies_limit" };
     if (replies.length) lists[key] = replies.slice();
     else delete lists[key];
     return this.writeForViewer(OPERATOR, new Map([[QUICK_REPLIES, lists]]));
