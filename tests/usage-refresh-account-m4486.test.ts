@@ -240,3 +240,25 @@ it("does not report last-known usage-sign-in meters as updated after a 503", asy
   expect(result?.row.observedAt).toBeUndefined();
   expect(result?.updated).toBeUndefined();
 });
+
+it.each([401, 403, 200])("drops a single-row response after rotation (HTTP %i)", async status => {
+  const home = mkdtempSync(join(tmpdir(), "usage-rotation-"));
+  const file = join(home, "auth.json");
+  const { fetchCodexUsage } = await import("../src/usage/providers.js");
+  const change = (v: string) => writeFileSync(file, JSON.stringify({ tokens: { access_token: v } }));
+  const request = vi.fn(async () => {
+    if (request.mock.calls.length > 1) change("second");
+    const code = request.mock.calls.length === 1 ? 200 : status;
+    return { ok: code === 200, status: code, json: async () => ({ credits: { balance: 10 } }) };
+  });
+  vi.stubGlobal("fetch", request);
+  try {
+    change("first");
+    setUsageFetcherForTests(null);
+    setUsageProvidersForTests([{ id: "codex", name: "Codex", fetch: () => fetchCodexUsage(home) }]);
+    expect((await getUsageSnapshot()).providers).toHaveLength(1);
+    expect(await refreshUsageAccount("codex", () => ["codex"], () => true)).toBeNull();
+    expect(request).toHaveBeenCalledTimes(2);
+    expect((await getUsageSnapshot()).providers).toEqual([]);
+  } finally { vi.unstubAllGlobals(); rmSync(home, { recursive: true, force: true }); }
+});

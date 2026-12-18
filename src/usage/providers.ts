@@ -22,6 +22,7 @@ import { claudeUsageSigninDir, judgeSeat, lastSeat, readUsageSigninLogin, refres
  */
 import { normalizeSubscriptionType } from "../claude-auth-status.js";
 import { readFile, writeFile, access, constants } from "node:fs/promises";
+import { bindLogin, loginCurrent } from "./codex-generation.js";
 import { lstatSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import { execFile } from "../child-process.js";
@@ -109,11 +110,12 @@ function grantVersion(dir: string): string | undefined {
   return undefined;
 }
 
-// #5381: in-memory signal for guarded keep-alive, independent of the displayed error and never persisted.
+// A 401 remains a signal only for the login that made the request.
 export const codexUsage401 = Symbol("codexUsage401");
 
 export interface ProviderUsage {
   [codexUsage401]?: true;
+  [loginCurrent]?: () => boolean;
   [usageGrant]?: string;
   /** Real observation time for local CLI/relay readings (not the time the API served them). */
   observedAt?: string;
@@ -1383,12 +1385,23 @@ export async function fetchCodexUsage(storeHome?: string): Promise<Omit<Provider
   // A credential profile owns its own auth.json; without one this is the shared
   // login, exactly as before.
   const home = storeHome ?? process.env.CODEX_HOME ?? join(homedir(), ".codex");
-  let auth: { tokens?: { access_token?: string; account_id?: string } };
+  const file = join(home, "auth.json");
+  let auth: CodexAuth;
+  let current: () => boolean;
   try {
-    auth = JSON.parse(await readFile(join(home, "auth.json"), "utf8"));
+    const bytes = await readFile(file);
+    current = bindLogin(file, bytes);
+    auth = JSON.parse(bytes.toString("utf8"));
   } catch {
     return { status: "no-credentials", hint: "Log in with the Codex CLI (`codex`).", hintI18n: i18n("usage.hint.login_codex"), metrics: [] };
   }
+  if (!current()) return { status: "error", metrics: [], [loginCurrent]: current };
+  const row = await readCodexMeters(auth, storeHome !== undefined, startedAt);
+  return { ...row, [loginCurrent]: current };
+}
+
+type CodexAuth = { tokens?: { access_token?: string; account_id?: string } };
+async function readCodexMeters(auth: CodexAuth, profile: boolean, startedAt: number): Promise<Omit<ProviderUsage, "id" | "name">> {
   const accessToken = auth?.tokens?.access_token;
   if (!accessToken) {
     return { status: "no-credentials", hint: "auth.json has no OAuth login (API-key-only auth cannot read usage).", hintI18n: i18n("usage.hint.codex_no_oauth"), metrics: [] };
@@ -1396,7 +1409,6 @@ export async function fetchCodexUsage(storeHome?: string): Promise<Omit<Provider
 
   // M-4240: a named account's login lives in its own folder, which a bare `codex` (the default ~/.codex) never touches.
   // Its fix is an agent on it (its next request refreshes the login, through the link into that folder), or Reconnect.
-  const profile = storeHome !== undefined;
   const exp = jwtExpiryMs(accessToken);
   if (exp && exp < Date.now()) {
     return profile
@@ -2224,13 +2236,15 @@ export async function fetchAllUsage(
   const providers = providersForConfig(config === undefined ? readFleetConfigForUsage() : config, PROVIDERS)
     .filter(p => accountId === undefined || p.id === accountId);
   const results = await Promise.all(providers.map(async (p): Promise<ProviderUsage> => {
+    // An outer timeout has no provider result to vouch for its generation.
+    const unbound = p.id.split(":")[0] === "codex" ? { [loginCurrent]: () => false } : {};
     try {
       const outcome = await withDeadline(statusChecked ? p.fetch(undefined, { statusChecked: true }) : p.fetch(), providerDeadlineMs);
       if (outcome === DEADLINE_EXCEEDED) {
         // Fail soft: this row says it could not be read, the rest still answer,
         // and the snapshot returns in bounded time.
         return {
-          id: p.id, name: p.name, ...rowTags(p), status: "error",
+          id: p.id, name: p.name, ...rowTags(p), ...unbound, status: "error",
           error: `Could not reach ${p.name}.`,
           errorI18n: i18n("usage.error.unreachable", p.name),
           metrics: [],
@@ -2238,7 +2252,7 @@ export async function fetchAllUsage(
       }
       return { id: p.id, name: p.name, ...rowTags(p), ...outcome };
     } catch (err) {
-      return { id: p.id, name: p.name, ...rowTags(p), status: "error", error: String((err as Error)?.message ?? err), metrics: [] };
+      return { id: p.id, name: p.name, ...rowTags(p), ...unbound, status: "error", error: String((err as Error)?.message ?? err), metrics: [] };
     }
   }));
   return {

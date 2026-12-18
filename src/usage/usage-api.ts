@@ -14,6 +14,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { FleetConfig } from "../types.js";
 import type { Logger } from "pino";
+import { currentReading, loginCurrent } from "./codex-generation.js";
 import { codexUsage401, redactManagedClaudeUsage, fetchAllUsage, isHostLoginUsageProvider, type ProviderUsage, type UsageMetric, type UsageStaleCause } from "./providers.js";
 import { museUsageRevision } from "../muse-usage-relay.js";
 import { hostFacts } from "../cli-registry.js";
@@ -227,6 +228,7 @@ function loadLastGood(now: number): void {
     const data = JSON.parse(readFileSync(lastGoodFile(), "utf8")) as { v?: number; rows?: Record<string, unknown> };
     if (data?.v !== 1 || !data.rows || typeof data.rows !== "object") return;
     for (const [id, entry] of Object.entries(data.rows)) {
+      if (id.split(":")[0] === "codex") continue; // No cross-process proof of the previous login.
       if (!isLastGood(entry, now) || entry.provider.id !== id || now - entry.at >= LAST_KNOWN_MAX_MS || lastGood.has(id)) continue;
       lastGood.set(id, entry);
     }
@@ -237,7 +239,7 @@ function loadLastGood(now: number): void {
 function saveLastGood(): void {
   if (!lastGoodFile) return;
   const path = lastGoodFile();
-  const body = JSON.stringify({ v: 1, rows: Object.fromEntries(lastGood) });
+  const body = JSON.stringify({ v: 1, rows: Object.fromEntries([...lastGood].filter(([, g]) => !g.provider[loginCurrent])) });
   lastGoodWrite = lastGoodWrite.then(async () => {
     const tmp = `${path}.${process.pid}.tmp`;
     await writeFile(tmp, body, { mode: 0o600 });
@@ -284,7 +286,7 @@ function isExpiredFailure(p: ProviderUsage): boolean {
 /** Snapshot only. Never log the submitted id, provider text or credential data. */
 export function usageRefreshContext(id: string) {
   const row = cache?.payload.providers.find(p => p.id === id);
-  if (!row) return null;
+  if (!row || !currentReading(row)) return null;
   const source = row.hintI18n?.key.startsWith("usage.hint.statusline_") ? "statusline"
     : row.via === "usage-signin" || ((id === "claude" || id.startsWith("claude:")) && row.metrics.length && !row.observedAt)
       ? "token" : "unknown";
@@ -293,7 +295,7 @@ export function usageRefreshContext(id: string) {
 
 /**
  * M-4240 S2: whether the snapshot the fleet holds (at most STALE_MAX_MS old, never a fetch) reads this provider's login as
- * rejected or expired. A Codex usage 401 qualifies for guarded keep-alive even while its meters show a usage error.
+ * rejected or expired.
  */
 export function usageReadsRejected(providerId: string, now: number = Date.now()): boolean {
   if (!cache || now - cache.at > STALE_MAX_MS) return false;
@@ -301,7 +303,7 @@ export function usageReadsRejected(providerId: string, now: number = Date.now())
   return !!p && readsRejected(p);
 }
 const readsRejected = (p: ProviderUsage): boolean =>
-  p[codexUsage401] === true || (p.status === "error" ? isExpiredFailure(p) : p.stale === true && p.staleCause === "expired");
+  currentReading(p) && (p[codexUsage401] === true || (p.status === "error" ? isExpiredFailure(p) : p.stale === true && p.staleCause === "expired"));
 /**
  * M-4296: a Claude usage read the server refused (401/403) with an access token that had not expired — its error row,
  * or the last known numbers kept with that error. Unlike `readsRejected`, an access token that only lapsed (normal for
@@ -343,7 +345,7 @@ function ageMetric(m: UsageMetric, now: number): UsageMetric {
  */
 function lastKnown(p: ProviderUsage, now: number, cause: UsageStaleCause, hint: Pick<ProviderUsage, "hint" | "hintI18n">): ProviderUsage | null {
   const good = lastGood.get(p.id);
-  if (!good || now - good.at >= LAST_KNOWN_MAX_MS) return null;
+  if (!good || !currentReading(good.provider) || now - good.at >= LAST_KNOWN_MAX_MS) return null;
   try {
     const row = lastKnownRow(p, good, now, cause, hint);
     // Check the grant before caching or notifying observers, as well as at display time.
@@ -359,6 +361,7 @@ function lastKnownRow(p: ProviderUsage, good: LastGood, now: number, cause: Usag
     id: p.id, name: p.name, ...(p.noAgents ? { noAgents: true as const } : {}), ...(p.profile ? { profile: p.profile } : {}), ...(p.defaultLogin ? { defaultLogin: true as const } : {}),
     ...(p.backend ? { backend: p.backend } : {}),
     ...(p[codexUsage401] ? { [codexUsage401]: true as const } : {}),
+    ...(p[loginCurrent] ? { [loginCurrent]: p[loginCurrent] } : {}),
     stale: true, cachedAt: new Date(good.at).toISOString(), staleCause: cause,
     ...(hint.hint !== undefined ? { hint: hint.hint } : {}), ...(hint.hintI18n ? { hintI18n: hint.hintI18n } : {}),
     metrics: good.provider.metrics.map(m => ageMetric(m, now)),
@@ -375,7 +378,7 @@ function withStaleFallback(payload: UsagePayload): UsagePayload {
   const now = Date.now();
   loadLastGood(now);
   let changed = false;
-  const providers = payload.providers.map(({ retryAfterSec, ...p }) => {
+  const providers = payload.providers.filter(currentReading).map(({ retryAfterSec, ...p }) => {
     if (retryAfterSec && retryAfterSec > 0) retryAfterUntil.set(p.id, now + Math.min(retryAfterSec * 1000, RETRY_AFTER_MAX_MS));
     if (p.status === "ok" && p.metrics.length > 0) {
       lastGood.set(p.id, { at: now, provider: p });
@@ -457,7 +460,12 @@ async function usage(force: boolean, allowStale = false): Promise<UsagePayload> 
   );
   const owner: UsageOwner = { configKey: usageConfigKey(now), museRevision: museUsageRevision() };
   const ownCache = cache && sameOwner(cache.owner, owner) ? cache : null;
-  if (!effectiveForce && ownCache && now - ownCache.at < ownCache.ttlMs) return ownCache.payload;
+  if (!effectiveForce && ownCache && now - ownCache.at < ownCache.ttlMs) {
+    // A login rotated after this round. Allow a later poll to replace the
+    // missing row, still respecting the existing transient floor and backoff.
+    if (anyBackoffActive || accountCooling || now - ownCache.at < TRANSIENT_CACHE_MS
+      || ownCache.payload.providers.every(currentReading)) return ownCache.payload;
+  }
   // An unknown config is served nothing cached, and vendors are still called no more often than the TTL allows: within
   // the last fetch's TTL such a read fails (every caller reports a failed read) instead of starting another round.
   if (owner.configKey === null && !effectiveForce && cache && now - cache.at < cache.ttlMs) {
@@ -494,8 +502,8 @@ function fetchFor(owner: UsageOwner, effectiveForce: boolean, again: () => Promi
   if (effectiveForce) lastForcedFetchStartedAt = Date.now();
   const promise = fetcher()
     .then(payload => {
-      const transient = hasTransientEmpty(payload);
-      const resolved = withStaleFallback(payload);
+      const transient = hasTransientEmpty(payload) || !payload.providers.every(currentReading);
+      const resolved = currentSnapshot(withStaleFallback(payload));
       // Extend cache TTL to the longest Retry-After deadline so we don't
       // hammer vendor endpoints during a backoff window.
       const maxRetryAfterMs = retryAfterUntil.size > 0
@@ -510,7 +518,7 @@ function fetchFor(owner: UsageOwner, effectiveForce: boolean, again: () => Promi
       // Recheck the source owner after the fetch. Unknown/config-switched reads are not notice evidence.
       configKeyMemo = null;
       if (sameOwner(owner, { configKey: usageConfigKey(), museRevision: museUsageRevision() })) {
-        for (const observer of usageObservers) { try { observer(resolved); } catch { /* usage reads must survive observer failure */ } }
+        for (const observer of usageObservers) { try { observer(currentSnapshot(resolved)); } catch { /* usage reads must survive observer failure */ } }
       }
       return resolved;
     })
@@ -561,8 +569,13 @@ export async function getUsageSnapshot(force = false, providerIds?: Iterable<str
   return projectUsage(await usage(force, opts.allowStale === true), providerIds);
 }
 
+function currentSnapshot(snapshot: UsagePayload): UsagePayload {
+  const providers = snapshot.providers.filter(currentReading);
+  return providers.length === snapshot.providers.length ? snapshot : { ...snapshot, providers };
+}
+
 function projectUsage(snapshot: UsagePayload, providerIds?: Iterable<string>): UsagePayload {
-  const payload = withCapacity(filterUsageProviders(reageStale(snapshot, Date.now()), providerIds, { hostLogins: true }));
+  const payload = withCapacity(filterUsageProviders(reageStale(currentSnapshot(snapshot), Date.now()), providerIds, { hostLogins: true }));
   return {...payload,providers:payload.providers.map(p => redactManagedClaudeUsage(p))};
 }
 
@@ -641,7 +654,9 @@ export async function refreshUsageAccount(
     if (!owns() || !visible()) return;
     const result = await fetchAllUsage(undefined, id, checked);
     if (!owns()) return;
+    if (!result.providers.every(currentReading)) return;
     const [fresh] = withStaleFallback(result).providers;
+    if (result.providers.length && (!fresh || !currentReading(fresh))) return;
     snapshot.payload = { ...snapshot.payload, providers: snapshot.payload.providers.flatMap(p =>
       p.id !== id ? [p] : fresh ? [fresh] : []) };
     const until = retryAfterUntil.get(id);
@@ -956,7 +971,7 @@ export function handleUsageRequest(
     .then(payload => {
       // Managed redaction rebuilds empty and statusline rows. Apply the
       // session-only renewal warning last, outside the shared snapshot.
-      const safe = payload.providers.map(p => redactManagedClaudeUsage(p));
+      const safe = payload.providers.filter(currentReading).map(p => redactManagedClaudeUsage(p));
       const providers = ctx.accountUsageForPanel?.(req, url, safe) ?? safe;
       json(res, 200, usagePayloadForKeys({ ...payload, providers }, usageKeysGeneration(url)));
     })

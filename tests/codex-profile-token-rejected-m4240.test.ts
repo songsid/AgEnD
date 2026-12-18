@@ -1,9 +1,9 @@
 // M-4240 / #5381: only local token expiry warrants login instructions. A refusal to read usage
 // does not establish that the login stopped working for model requests.
-import { getUsageSnapshot, rejectedUsageProviderIds, usagePayloadForKeys, setUsageFetcherForTests, usageReadsRejected } from "../src/usage/usage-api.js";
+import { onUsageSnapshot, getUsageSnapshot, rejectedUsageProviderIds, usagePayloadForKeys, setUsageFetcherForTests, usageReadsRejected } from "../src/usage/usage-api.js";
 import type { ProviderUsage } from "../src/usage/providers.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { utimesSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fetchCodexUsage } from "../src/usage/providers.js";
@@ -122,4 +122,72 @@ describe("Codex usage failures and login expiry", () => {
     expect(t("usage.error.codex_profile_token_rejected")).toContain("If that doesn't help, or no agent uses it, press Reconnect");
     expect(view).toContain("如果這樣沒有用，或沒有 Agent 使用它，請到「設定 → 帳號」按「重新連接」。");
   });
+});
+
+it.each([401, 403, 200])("discards a late HTTP %i even at identical file time", async status => {
+  const home = login(future()), file = join(home, "auth.json");
+  const time = new Date(100000);
+  utimesSync(file, time, time);
+  const observer = vi.fn();
+  const stop = onUsageSnapshot(observer);
+  vi.stubGlobal("fetch", vi.fn(async () => {
+    writeFileSync(file, JSON.stringify({ tokens: { account_id: "next", access_token: jwt(future() + 1) } }));
+    utimesSync(file, time, time);
+    return { status, ok: status === 200, json: async () => ({ credits: { balance: 5 } }) };
+  }));
+  try {
+    const row = { id: "codex", name: "Codex", ...await fetchCodexUsage(home) };
+    expect(row.status).toBe(status === 200 ? "ok" : "error");
+    setUsageFetcherForTests(async () => ({ fetchedAt: new Date().toISOString(), providers: [row] }));
+    expect((await getUsageSnapshot(true)).providers).toEqual([]);
+    expect(observer.mock.calls.flatMap(([p]) => p.providers)).toEqual([]);
+    expect(usageReadsRejected("codex")).toBe(false);
+  } finally { stop(); }
+});
+
+it("rechecks cached expiry before a decision, without exposing a generation", async () => {
+  const home = login(past());
+  const row = { id: "codex", name: "Codex", ...await fetchCodexUsage(home) };
+  setUsageFetcherForTests(async () => ({ fetchedAt: new Date().toISOString(), providers: [row] }));
+  const snapshot = await getUsageSnapshot();
+  expect(usageReadsRejected("codex")).toBe(true);
+  expect(JSON.stringify(snapshot)).not.toMatch(/loginCurrent|acct|access_token|[a-f0-9]{64}/);
+  writeFileSync(join(home, "auth.json"), "{}");
+  expect(usageReadsRejected("codex")).toBe(false);
+  expect(rejectedUsageProviderIds(snapshot)).toEqual([]);
+  expect((await getUsageSnapshot()).providers).toEqual([]);
+});
+
+it("checks the generation again between observers and before using an accepted 401", async () => {
+  const home = login(future());
+  const row = { id: "codex", name: "Codex", ...await fetchCodexUsage(home) };
+  setUsageFetcherForTests(async () => ({ fetchedAt: new Date().toISOString(), providers: [row] }));
+  const seen: string[][] = [];
+  const first = onUsageSnapshot(p => {
+    seen.push(rejectedUsageProviderIds(p));
+    writeFileSync(join(home, "auth.json"), "{}");
+  });
+  const second = onUsageSnapshot(p => seen.push(rejectedUsageProviderIds(p)));
+  try {
+    expect((await getUsageSnapshot()).providers).toEqual([]);
+    expect(seen).toEqual([["codex"], []]);
+    expect(usageReadsRejected("codex")).toBe(false);
+  } finally { first(); second(); }
+});
+
+it("does not merge a previous login's successful plan or numbers into the next refusal", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  const home = login(future());
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce({
+    ok: true, status: 200, json: async () => ({ plan_type: "pro", credits: { balance: 5 } }),
+  }).mockResolvedValueOnce({ ok: false, status: 401 }));
+  setUsageFetcherForTests(async () => ({ fetchedAt: new Date().toISOString(),
+    providers: [{ id: "codex", name: "Codex", ...await fetchCodexUsage(home) }] }));
+  expect((await getUsageSnapshot()).providers[0]!.metrics.length).toBeGreaterThan(0);
+  writeFileSync(join(home, "auth.json"), JSON.stringify({ tokens: { access_token: jwt(future() + 1), account_id: "other" } }));
+  vi.setSystemTime(Date.now() + 600_000);
+  const [row] = (await getUsageSnapshot()).providers;
+  expect(row).toMatchObject({ status: "error", metrics: [] });
+  expect(row?.plan).toBeUndefined();
+  expect(usageReadsRejected("codex")).toBe(true);
 });
