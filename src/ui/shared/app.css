@@ -6201,7 +6201,7 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 /* #5444: keep a long reply inside the active pane, including split chat. */
 .qr { min-width: 0; font-size: var(--fs-sm); color: var(--text-2); }
 .qr-line, .qr-list, .qr-edit, .qr-row, .qr-menu { display: flex; align-items: center; min-width: 0; gap: var(--s-1); }
-.qr-list { overflow-x: auto; padding: 4px; scrollbar-width: thin; }
+.qr-list { overflow-x: auto; padding: 4px; }
 .qr button { flex: none; background: var(--surface); color: var(--text); border: 0; border-radius: var(--r-full); padding: 4px 12px; min-height: 32px; cursor: pointer; font: inherit; }
 .qr .qr-add, .qr .qr-fold { color: var(--accent); }
 .qr .qr-chip { max-width: 95%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; user-select: none; -webkit-touch-callout: none; }
