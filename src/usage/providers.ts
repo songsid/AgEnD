@@ -504,9 +504,13 @@ export function redactManagedClaudeUsage(provider:ProviderUsage,now:number=Date.
  const profile=provider.profile??(provider.id.startsWith("claude:")?provider.id.slice(7):null);
  if(!claudeSubscriptionSuppressed(getAgendHome(),profile))return provider;
  // M-4298: read through the profile's usage sign-in, while that sign-in is still in place and not another account's.
- if(provider.via==="usage-signin"&&profile&&usageSigninReadable(profile, provider))return provider;
+ const readable = provider.via === "usage-signin" && profile && usageSigninReadable(profile, provider, now);
+ if (readable && !provider.stale) return provider;
  // M-4084: a profile signed in by setup-token has its own agents' statusline limits, when they are provably this token's.
  const token=tokenStatusline(profile,now);
+ // A bound agent can reply during the cache lifetime. Prefer that reading
+ // over saved service meters, without carrying over the service plan.
+ if (readable && !token?.reading) return provider;
  const dir = token && profile ? claudeUsageSigninDir(getAgendHome(), profile) : null;
  const local = token && (!dir || readUsageSigninLogin(dir).state === "missing");
  const account = { ...(local ? { recordOnly: true as const } : {}), id: provider.id, name: provider.name, ...(provider.profile ? { profile: provider.profile } : {}),
@@ -548,9 +552,11 @@ export function setUsageSigninStatusRunnerForTests(run: UsageSigninStatusRunner 
  usageSigninStatus = run ?? readUsageSigninStatus;
 }
 /** A usage sign-in whose numbers may still be shown: signed in, and not judged another account's. */
-function usageSigninReadable(profile: string, provider: ProviderUsage): boolean {
+function usageSigninReadable(profile: string, provider: ProviderUsage, now: number): boolean {
   const dir = claudeUsageSigninDir(getAgendHome(), profile);
-  if (!dir || readUsageSigninLogin(dir).state !== "ok" || lastSeat(profile) === "different") return false;
+  if (!dir || lastSeat(profile) === "different") return false;
+  const login = readUsageSigninLogin(dir);
+  if (login.state !== "ok" || (login.endsAt !== undefined && login.endsAt <= now)) return false;
   return !provider.stale || (!!provider[usageGrant] && provider[usageGrant] === grantVersion(dir));
 }
 /**
