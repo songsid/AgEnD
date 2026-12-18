@@ -3202,6 +3202,8 @@ export class Daemon extends EventEmitter {
     return since === null ? null : now - Math.max(since, this.transcriptActivityAt);
   }
   private requestContextHelper?:RequestContextHelperAdmission;
+  // Set by host lifecycle only. Respawns and wakes also need their own receipt.
+  reserveCodexProcess?: () => { started(pid: number | null | undefined): void };
   private requestContextStartupResources?: {
     pending:number; unknown:boolean;
     windows:Array<{session:string;window:string;pid:number}>;
@@ -16717,6 +16719,7 @@ export class Daemon extends EventEmitter {
     admit();
     let windowId: string;
     this.assertSessionOomAdmission();
+    const codexReceipt = this.reserveCodexProcess?.();
     const retirementResources=this.requestContextStartupResources;
     if(retirementResources)retirementResources.pending++;
     try {
@@ -16731,10 +16734,13 @@ export class Daemon extends EventEmitter {
       windowId = await this.tmux!.createWindow(cmd, resolvedCwd, this.name);
       if (retired && retired !== windowId) this.controlClient?.unregisterWindow(retired);
     }
-    if(retirementResources){
-      const pid=await this.paneHost.getPanePid(this.tmuxSessionName,windowId);
-      if(!pid||!Number.isSafeInteger(pid)||pid<=1)throw Error("Request startup process identity unavailable");
-      retirementResources.windows.push({session:this.tmuxSessionName,window:windowId,pid});
+    if (codexReceipt || retirementResources) {
+      const pid = await this.paneHost.getPanePid(this.tmuxSessionName, windowId).catch(() => null);
+      codexReceipt?.started(pid);
+      if (retirementResources) {
+        if (!pid || !Number.isSafeInteger(pid) || pid <= 1) throw Error("Request startup process identity unavailable");
+        retirementResources.windows.push({session:this.tmuxSessionName,window:windowId,pid});
+      }
     }
     }catch(error){if(retirementResources)retirementResources.unknown=true;throw error;}
     finally{if(retirementResources)retirementResources.pending--;}
