@@ -169,7 +169,7 @@ it("does not carry a renewal across a change of fleet configuration", async () =
   try {
     const { rows } = await fixture();
     const result = await refreshUsageAccount("one:a", () => ["one:a"], () => true, async (_row, current) => {
-      writeFileSync(join(home, "fleet.yaml"), "instances: {}\n");
+      switchProfile("personal");
       vi.setSystemTime(Date.now() + 301_000);
       await getUsageSnapshot();
       expect(current()).toBe(false);
@@ -332,4 +332,68 @@ it("a new relay record cannot drop a cooling account from the next batch", async
     vi.unstubAllEnvs();
     rmSync(home, { recursive: true, force: true });
   }
+});
+
+it("keeps all twelve cooling readings beside Muse across a fleet rewrite, then refreshes normally", async () => {
+  const home = mkdtempSync(join(tmpdir(), "usage-partial-"));
+  setUsageFetcherForTests(null);
+  vi.stubEnv("AGEND_HOME", home);
+  vi.useFakeTimers({ now: new Date("2026-12-18T06:10:02Z"), toFake: ["Date"] });
+  const observations: string[][] = [];
+  const stop = onUsageSnapshot(snapshot => observations.push(snapshot.providers.map(row => row.id)));
+  try {
+    const read = vi.fn(async () => ({ status: "ok" as const, metrics: [{ type: "percent" as const, label: "Weekly", used: 21 }] }));
+    const accounts = Array.from({ length: 12 }, (_, i) => ({ id: "demo:" + i, name: "Account " + i, fetch: read }));
+    const muse = { id: "muse", name: "Muse", fetch: async () => ({ status: "ok" as const, metrics: [], observedAt: new Date().toISOString() }) };
+    const switchProfile = (profile: string) => writeFileSync(join(home, "fleet.yaml"), JSON.stringify({
+      instances: { other: { backend: "codex", backend_options: { codex: { credential_profile: profile } } } },
+    }));
+    switchProfile("work");
+    setUsageProvidersForTests([...accounts, muse]);
+    const first = await getUsageSnapshot(true);
+    expect(first.providers).toHaveLength(13);
+    switchProfile("personal");
+    vi.setSystemTime(new Date("2026-12-18T06:10:24Z"));
+    const second = await getUsageSnapshot();
+    expect(second.providers.map(p => p.id)).toEqual(first.providers.map(p => p.id));
+    for (const row of second.providers.slice(0, 12)) {
+      expect(row).toMatchObject({ stale: true, cachedAt: first.fetchedAt, metrics: [{ used: 21 }], read: { serviceAt: first.fetchedAt } });
+    }
+    expect((await getUsageSnapshot()).providers[0]?.stale).toBe(true);
+    expect(observations[1]).toEqual(["muse"]);
+    expect(read).toHaveBeenCalledTimes(12);
+    vi.setSystemTime(new Date("2026-12-18T06:11:17Z"));
+    const recovered = await getUsageSnapshot(true);
+    expect(recovered.providers).toHaveLength(13);
+    expect(recovered.providers.some(p => p.stale)).toBe(false);
+    expect(read).toHaveBeenCalledTimes(24);
+  } finally {
+    stop();
+    vi.unstubAllEnvs();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+it("uses current membership and visibility for deferred rows and retains failed readings without reviving removed accounts", async () => {
+  setUsageFetcherForTests(null);
+  vi.useFakeTimers({ toFake: ["Date"] });
+  const read = vi.fn(async () => ({ status: "ok" as const, metrics: [{ type: "percent" as const, label: "Weekly", used: 32 }] }));
+  const shared = { id: "kiro", name: "Kiro", fetch: read };
+  const gone = { id: "gone", name: "Gone", fetch: read };
+  const remaining = { id: "demo", name: "Demo", fetch: read };
+  const muse = { id: "muse", name: "Muse", fetch: read };
+  setUsageProvidersForTests([shared, gone, remaining, muse]);
+  const first = await getUsageSnapshot(true);
+  expect(first.providers).toHaveLength(4);
+  vi.advanceTimersByTime(10_000);
+  const failed = { ...muse, fetch: async () => { throw new Error("service unavailable"); } };
+  setUsageProvidersForTests([{ ...shared, defaultLogin: true }, remaining, failed]);
+  const partial = await getUsageSnapshot(true);
+  expect(partial.providers.map(p => p.id)).toEqual(["demo", "muse"]);
+  for (const p of partial.providers) expect(p).toMatchObject({ stale: true, cachedAt: first.fetchedAt, metrics: [{ used: 32 }] });
+  expect(read).toHaveBeenCalledTimes(4);
+  expect((await getUsageSnapshot()).providers.map(p => p.id)).toEqual(["demo", "muse"]);
+  vi.advanceTimersByTime(20_000);
+  setUsageProvidersForTests([{ ...remaining, fetch: async () => ({ status: "no-credentials" as const, metrics: [] }) }, muse]);
+  expect((await getUsageSnapshot(true)).providers.map(p => p.id)).toEqual(["muse"]);
 });

@@ -536,15 +536,17 @@ async function readBatch(owner: UsageOwner, force: boolean): Promise<{ snapshot:
   }
   const now = Date.now();
   clearElapsed(now);
-  // A new Muse frame invalidates only the relay row, which is always reread below.
-  // It must not remove unrelated accounts waiting on their service or manual floor.
-  const previous = cache && owner.configKey !== null && cache.owner.configKey === owner.configKey
-    ? cache.payload : undefined;
+  // A config rewrite invalidates the batch, but the account cooldowns survive.
+  // Rejoin only identities enumerated now, with their current visibility tags.
+  // Never reuse a whole snapshot across owners or trust an unknown config.
+  const previous = owner.configKey !== null && cache?.owner.configKey != null ? cache.payload : undefined;
+  const saved = new Map(previous?.providers.map(p => [p.id, p]));
+  const held = new Map<string, ProviderUsage>();
   const order: string[] = [];
   const waits = new Map<string, number>();
   // Only this internal snapshot serves both panel scopes. Ordinary reads and
   // observers must never receive the extra shared store beside named profiles.
-  const fresh = await fetchAllUsage(undefined, undefined, false, id => {
+  const fresh = await fetchAllUsage(undefined, undefined, false, (id, tags) => {
     order.push(id);
     if (id === "muse") return true; // Local reply files have no service floor.
     const until = Math.max(serviceRetryEnd(id),
@@ -552,6 +554,18 @@ async function readBatch(owner: UsageOwner, force: boolean): Promise<{ snapshot:
       (batchForcedAt.get(id) ?? -Infinity) + FORCE_FLOOR_MS);
     if (until > now) {
       waits.set(id, until);
+      const prior = saved.get(id);
+      if (prior && prior.profile === tags.profile) {
+        const { profile, defaultLogin, noAgents, backend, ...reading } = prior;
+        const row = { ...reading, ...tags };
+        // Keep existing failures and advice. Only a successful reading needs
+        // a stale marker, using its own clock rather than the new batch time.
+        if (row.stale || row.status !== "ok" || !row.metrics.length) held.set(id, row);
+        else {
+          const stale = lastKnown(row, now, "transient", row);
+          if (stale) held.set(id, stale);
+        }
+      }
       return false;
     }
     if (force) batchForcedAt.set(id, now);
@@ -561,12 +575,11 @@ async function readBatch(owner: UsageOwner, force: boolean): Promise<{ snapshot:
   const snapshot = withStaleFallback(fresh);
   if (!waits.size) return { snapshot, answer: snapshot, attempted: true, transient };
   const attempted = order.length > waits.size;
-  const saved = new Map(previous?.providers.map(p => [p.id, p]));
   // Observers use fetchedAt when a service has no observation timestamp.
   // Only the panel and cache may include deferred rows under this batch clock.
   const observed = { ...snapshot };
   const updated = new Map(snapshot.providers.map(p => [p.id, p]));
-  snapshot.providers = order.flatMap(id => (waits.has(id) ? saved : updated).get(id) ?? []);
+  snapshot.providers = order.flatMap(id => (waits.has(id) ? held : updated).get(id) ?? []);
   if (!attempted && previous) snapshot.fetchedAt = previous.fetchedAt;
   const answer = { ...snapshot, providers: snapshot.providers.map(p => {
     const until = waits.get(p.id);
