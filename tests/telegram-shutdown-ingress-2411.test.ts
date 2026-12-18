@@ -177,3 +177,28 @@ it("#5444 keeps full-text keyboards local to each Fleet topic and removes a clea
   fm.adapters.clear();
   expect(await send("11")).not.toHaveProperty("reply_markup");
 });
+
+it("#5444 synchronizes each topic on the first eligible send after restart, including offline clears", async () => {
+  const r = await rig(), before = r.make(), chat = String(GROUP);
+  before.topicReplies = () => ["old"];
+  await before.sendText(chat, "before", { threadId: "11" });
+  expect(r.calls.at(-1)!.body.reply_markup.keyboard).toEqual([[{ text: "old" }]]);
+  await before.stop();
+  const after = r.make();
+  let list: string[] = [];
+  after.topicReplies = (_, topic) => topic === "22" ? ["current"] : list;
+  const send = async (threadId: string) => {
+    await after.sendText(chat, "after", { threadId });
+    return r.calls.at(-1)!.body.reply_markup;
+  };
+  await after.sendText(chat, "choose", { threadId: "11", replyButtons: [{ id: "ok", label: "OK" }] });
+  expect(r.calls.at(-1)!.body.reply_markup).toHaveProperty("inline_keyboard");
+  expect(await send("11")).toEqual({ remove_keyboard: true });
+  expect(await send("11")).toBeUndefined();
+  expect(await send("22")).toMatchObject({ keyboard: [[{ text: "current" }]] });
+  expect(await send("33")).toEqual({ remove_keyboard: true });
+  list = ["new"];
+  expect(await send("11")).toMatchObject({ keyboard: [[{ text: "new" }]] });
+  list = [];
+  expect(await send("11")).toEqual({ remove_keyboard: true });
+});

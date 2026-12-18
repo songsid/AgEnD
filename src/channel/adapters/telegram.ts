@@ -1130,7 +1130,9 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
   get supportsReplyButtons(): boolean { return true; }
 
   topicReplies?: ChannelAdapter["topicReplies"];
-  private readonly keyboardTopics = new Set<string>();
+  // A client may still show a keyboard from before restart. Only skip removal
+  // after Telegram has accepted one for this topic since the last keyboard.
+  private readonly clearedKeyboardTopics = new Set<string>();
 
   /** Only ordinary Fleet topic messages may carry a reply keyboard. A Telegram
    * text button sends its caption verbatim. Never translate a typed label. */
@@ -1139,13 +1141,13 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
     if (!threadId || !this.topicReplies) return send({});
     const list = this.topicReplies(chatId, threadId);
     const key = chatId + ":" + threadId;
-    if (!list || (!list.length && !this.keyboardTopics.has(key))) return send({});
+    if (!list || (!list.length && this.clearedKeyboardTopics.has(key))) return send({});
     try {
       const result = await send({ reply_markup: list.length
         ? { keyboard: list.map(text => [{ text }]), resize_keyboard: true }
         : { remove_keyboard: true } });
-      if (list.length) this.keyboardTopics.add(key);
-      else this.keyboardTopics.delete(key);
+      if (list.length) this.clearedKeyboardTopics.delete(key);
+      else this.clearedKeyboardTopics.add(key);
       return result;
     } catch (error) {
       // A rejected button must not lose the reply. Never retry uncertain delivery.
