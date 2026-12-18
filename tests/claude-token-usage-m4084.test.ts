@@ -120,6 +120,13 @@ it("hours old: still shown up to 24 h with the age in hours; a window that reset
   expect(redactManagedClaudeUsage(row, NOW).hintI18n?.key).toBe("usage.hint.claude_token_waiting");
 });
 
+it("M-4801 (usage spec §8): a bound reading exactly 24 h old is still shown; 1 ms older is not", () => {
+  const edge = rig(); edge.agent("agent1", { ageMs: 24 * H });
+  expect(redactManagedClaudeUsage(row, NOW).hintI18n).toEqual({ key: "usage.hint.statusline_token_hours", args: ["agent1", 24] });
+  const past = rig(); past.agent("agent1", { ageMs: 24 * H + 1 });
+  expect(redactManagedClaudeUsage(row, NOW).hintI18n?.key).toBe("usage.hint.claude_token_waiting");
+});
+
 it("the freshest bound reading wins across the profile's agents", () => {
   const r = rig(); r.agent("a", { week: 40, ageMs: 2 * H }); r.agent("b", { week: 47, ageMs: 10 * 60_000 });
   expect(meters(redactManagedClaudeUsage(row, NOW))).toEqual(["Session 12", "Weekly 47"]);
