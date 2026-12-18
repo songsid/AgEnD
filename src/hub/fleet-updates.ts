@@ -6,7 +6,7 @@ import { canonicalArguments, personKeyString, sha256 } from "./identity.js";
 import { compareSemver } from "../update-check.js";
 import { HUB_FLEET_UPDATE_CAPABILITY } from "./protocol.js";
 import { fleetUpdateStatusSchema, openFleetUpdate, type FleetUpdateReason, type HubFleetUpdate } from "./fleet-update-model.js";
-import type { HubCore } from "./http/core.js";
+import { withHubOperation, type HubCore } from "./http/core.js";
 import type { HubLinkContext } from "./server.js";
 import type { HubFleetInfo, HubRequestContext } from "./types.js";
 import type { HubFleetVersions } from "./fleet-versions.js";
@@ -158,7 +158,7 @@ export class HubFleetUpdates {
   }
   private wake(): void {
     if (this.closed) return; if (this.flushing) { this.dirty = true; return; }
-    clearTimeout(this.timer); this.timer = undefined; void this.flush();
+    clearTimeout(this.timer); this.timer = undefined; void withHubOperation("hub.queue.updates", () => this.flush());
   }
   private async flush(): Promise<void> {
     if (this.flushing || this.closed) return; this.flushing = true; let pending = false;

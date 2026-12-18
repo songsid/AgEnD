@@ -10,7 +10,7 @@ import {roomRoster,previousRoster,buildRoomBrief,confirmRoomBrief} from "./brief
 import { createHash, randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
 import { exposureOf, readExposure } from "../catalog.js";
-import { personFromString, type HubCore } from "../http/core.js";
+import { withHubCallback, withHubOperation, personFromString, type HubCore } from "../http/core.js";
 import { personKeyString } from "../identity.js";
 import { HUB_LIMITS, HUB_ROOM_ASK_CAPABILITY, HUB_ROOM_BUTTONS_CAPABILITY, roomAskBaseSchema, roomAskSchema, roomFilesNegotiated, roomAnswerSchema, agentStateSchema } from "../protocol.js";
 import type { HubLinkContext } from "../server.js";
@@ -380,12 +380,12 @@ export class HubRoomAgents {
     const at = Math.min(targets.deadline ?? Infinity, retry ? this.core.now() + 30_000 : Infinity);
     if (at < this.timerAt) {
       if (this.timer) clearTimeout(this.timer);
-      this.timerAt = at; this.timer = setTimeout(() => { this.timer = null; this.timerAt = Infinity; this.wake(); }, Math.max(1, at - this.core.now())); this.timer.unref();
+      this.timerAt = at; this.timer = setTimeout(() => { this.timer = null; this.timerAt = Infinity; withHubCallback("hub.queue.retry", () => this.wake()); }, Math.max(1, at - this.core.now())); this.timer.unref();
     }
   }
   flush(fleetId: string): Promise<boolean> {
     const prior = this.flights.get(fleetId); if (prior) return prior;
-    const flight = this.flushFleet(fleetId).finally(() => { if (this.flights.get(fleetId) === flight) this.flights.delete(fleetId); });
+    const flight = withHubOperation("hub.queue.group", () => this.flushFleet(fleetId)).finally(() => { if (this.flights.get(fleetId) === flight) this.flights.delete(fleetId); });
     this.flights.set(fleetId, flight); return flight;
   }
   private async flushFleet(fleetId: string): Promise<boolean> {
