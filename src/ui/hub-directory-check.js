@@ -1,3 +1,4 @@
+import { personLink } from "./hub-person.js";
 /**
  * M-4143: Administration → Manage — ask the organization directory about one person now (POST /hub/v1/admin/people/check).
  * The Hub keeps each person's directory answer and re-checks everyone every 12 hours; this is for someone who left or was
@@ -61,7 +62,7 @@ export function HubDirectoryCheckCard({ client, personPerms = false }) {
     <p class="note">${td("lead")}</p>
     <${PeopleSearch} key=${searchKey} id="hubDirectoryCheckPerson" search=${(_kind, q) => client.searchKnownPeople(q)} disabled=${busy} onPick=${pick} />
     ${/* Name above, button below: a long button never squeezes the name on a phone. */ ""}
-    ${picked ? html`<div class="hub-directory-check-person" data-picked="1"><p><strong>${nameOf(picked)}</strong>
+    ${picked ? html`<div class="hub-directory-check-person" data-picked="1"><p><strong>${personLink(picked.person, nameOf(picked))}</strong>
         ${picked.login && picked.login !== nameOf(picked) ? html` <small class="note"><code>${picked.login}</code></small>` : null}</p>
       <button type="button" class="btn btn-sm btn-primary hub-directory-check-go" disabled=${busy} onClick=${check}>${td(busy ? "checking" : "check")}</button></div>` : null}
     ${/* The answer in body text (not the muted hint style): "can no longer use the Hub" is news, not a hint. */ ""}
