@@ -54,7 +54,7 @@ import { SKIN_WIRE_BYTES, skinPictureType, type OfficeSkinStore } from "./web-of
 import type { OfficeActs } from "./web-office-acts.js";
 import type { OfficePackTools } from "./web-office-pack-tools.js";
 import type { WebAppearance } from "./web-appearance.js";
-import { gatewayRequestContext } from "./web-request-context.js";
+import { gatewayRequestContext, idleAccountsInScope } from "./web-request-context.js";
 import type { WebUpdateHost } from "./web-update.js";
 import { crossInstanceVisibility } from "./cross-instance-notice.js";
 import { UPDATE_TRIAL_RETRY_SECONDS } from "./update-quiescence.js";
@@ -2386,7 +2386,7 @@ function handleAccountUsageSignin(req: IncomingMessage, res: ServerResponse, url
         ctx.logger.info({ profile, source: reading?.source ?? "unknown", ...failure }, "Account usage refresh failed");
       });
       const result = await ctx.refreshAccountUsage?.(target.data.id, usageKeysGeneration(url), current,
-        target.data.action === "renew-usage-signin", !gatewayRequestContext(req));
+        target.data.action === "renew-usage-signin", idleAccountsInScope(req));   // M-4753: local or the fixed link
       if (!current()) { json(res, 409, { error: "accounts_session_changed" }); return; }
       json(res, result ? 200 : 409, result ?? { error: "usage_unavailable" });
       return;
