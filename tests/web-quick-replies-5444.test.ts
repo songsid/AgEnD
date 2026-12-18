@@ -140,6 +140,19 @@ it("M-4755: an admin sets the limit for every list from Settings (1–10; 3 is s
   expect(sets).toEqual([{ "chat.quickRepliesLimit": 6 }, { "chat.quickRepliesLimit": null }]);
 });
 
+it("M-4755: a new limit redraws the list at once (its copy, its +), though the lists themselves didn't change", async () => {
+  const { q, sets } = await mount({ settings: true, limit: 2 });
+  const copy = () => q(".qr-settings small:not(.qr-over)").textContent;
+  expect([copy(), q(".qr-add")]).toEqual(["Save up to 2 messages, each up to 2,000 characters. Slash commands aren’t supported.", null]);
+  const select = q(".qr-limit select");
+  select.value = "6"; fire(select, "change"); await settle();
+  expect(sets).toEqual([{ "chat.quickRepliesLimit": 6 }]);
+  expect([copy(), !!q(".qr-add"), q(".qr-limit select").value]).toEqual(["Save up to 6 messages, each up to 2,000 characters. Slash commands aren’t supported.", true, "6"]);
+  // Again, now that the page holds the host's very lists object: only the limit moves, and the copy still follows.
+  q(".qr-limit select").value = "4"; fire(q(".qr-limit select"), "change"); await settle();
+  expect([copy(), q(".qr-limit select").value]).toEqual(["Save up to 4 messages, each up to 2,000 characters. Slash commands aren’t supported.", "4"]);
+});
+
 it("M-4755: no picker without write access (a temporary link) and none outside Settings", async () => {
   expect((await mount({ settings: true, temporary: true })).q(".qr-limit")).toBeNull();
   await page.unmount(); page.restore();

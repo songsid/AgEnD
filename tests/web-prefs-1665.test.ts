@@ -225,6 +225,19 @@ describe("/ui/prefs", () => {
       expect(t.read().json().values).toEqual(set);
     }
   });
+  it("M-4755 temporary links cannot change the quick-reply limit, alone or inside a mixed patch", async () => {
+    for (const publicLink of [true, false]) {
+      const t = setup({ publicLink });
+      const alone = t.write({ set: { "chat.quickRepliesLimit": 7 } });
+      await flush();
+      expect(alone.status()).toBe(publicLink ? 403 : 200);
+      const mixed = t.write({ set: { "chat.quickRepliesLimit": 9, theme: "dark" } });
+      await flush();
+      expect(mixed.status()).toBe(publicLink ? 403 : 200);
+      expect(t.read().json().values).toEqual(publicLink ? {} : { "chat.quickRepliesLimit": 9, theme: "dark" });
+      if (publicLink) expect(t.prefs.rev(), "nothing written").toBe(0);
+    }
+  });
   it("a signed-in session reads and writes; the change is announced in the next status frame", async () => {
     const t = setup();
     const w = t.write({ set: { theme: "dark", "nav.collapsed": ["Ops"] } });

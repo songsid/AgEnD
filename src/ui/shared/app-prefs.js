@@ -176,7 +176,8 @@ function take(body) {
   if (initial) {
     const next = quickList(body), nextLimit = quickLimit(body);
     if (JSON.stringify(next) !== JSON.stringify(replies) || nextLimit !== replyLimit) {
-      replies = next; replyLimit = nextLimit;
+      // A fresh object when only the limit moved: the lists' readers (useReplyLists) redraw with the new limit.
+      replies = nextLimit !== replyLimit ? { ...next } : next; replyLimit = nextLimit;
       apply(new Set([quickKey]));
     }
   }
