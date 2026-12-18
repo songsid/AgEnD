@@ -56,10 +56,11 @@ it("delivers only structured mentions, checks approval again at release, and acc
   expect(welcome.payload.agents).toEqual([{agentId,accepted:true}]);linkEpoch=welcome.linkEpoch;
   expect((await rpc("reconcile",{agentId,pending:[],afterReceiptSequence:0})).type).toBe("reconcile");
   for(const revoke of [false,true]){
+    const textIn=revoke?"@Helper hello":"@Helper幫我看";
     const wait=receive();
-    expect((await post("@Helper hello",[agentId])).status).toBe(200);
+    expect((await post(textIn,[agentId])).status).toBe(200);
     const ask=await wait;
-    expect(ask).toMatchObject({type:"room.ask",agentId,payload:{text:"@Helper hello",roomId:room}});
+    expect(ask).toMatchObject({type:"room.ask",agentId,payload:{text:textIn,roomId:room}});
     const messageId=ask.payload.messageId;
     expect((await rpc("authorize.request",{messageId,phase:"admit"})).payload.ok).toBe(true);
     expect((await rpc("receipt",{messageId,stage:"delivered"})).payload.ok).toBe(true);

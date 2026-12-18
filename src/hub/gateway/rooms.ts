@@ -37,7 +37,7 @@ export function addressed(db:DB,room:string,now:number,text:string,ids:string[])
   return eligible.filter(a=>{
     if(!ids.includes(a.id) || a.name.toLowerCase()==="all")return false;
     const name=a.name.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
-    return new RegExp(`(?:^|\\s)@${name}(?=\\s|$|[.,!?，。！？])`,"u").test(text);
+    return new RegExp(`(?:^|\\s)@${name}(?![\\w-])`,"u").test(text);
   });
 }
 
