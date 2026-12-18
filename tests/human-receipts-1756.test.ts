@@ -125,6 +125,7 @@ describe("owned human receipt production (#1756)", () => {
     expect(first.original_body).toBe("hello");
     expect(h.fm.webPrefs.updateReplies("team:Ops", ["status?"]).ok).toBe(true);
     h.daemon.resetInboundPresentation();
+    h.state.pane = codexIdle;
     expect((await send()).wire_body).not.toContain("no quick replies");
   });
   it.each(["idle", "native"] as const)("%s uses the real unique-ID judge; immutable raw body differs from contextual wire", async mode => {
