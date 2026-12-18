@@ -24,6 +24,7 @@ export const GENERAL_SKILL_NAMES = [
   "multi-channel",
   "scheduling",
   "session-management",
+  "sub-topics",
   "task-board",
   "tui-effort",
   "web-appearance",
