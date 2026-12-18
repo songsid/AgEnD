@@ -19,6 +19,7 @@
 // name is the browser's own word and can be faked) and says to allow only when the new device shows the same code.
 // The words are English and 繁體中文, as everything in src/ui (tests/i18n-ui-literals-2390.test.ts).
 import { html, useEffect, useRef, useState } from "/assets/app-html.js";
+import { appStore } from "/assets/app-store.js";
 import { t, register } from "/assets/app-i18n.js";
 import { Dialog } from "/assets/ui-dialog.js";
 import { roleName } from "/assets/device-roles.js";   // its own file: a retained older web-authorize.js has no roleName (PR #3553 review)
@@ -208,9 +209,12 @@ export function DevicesCard() {
   // AGEND-138: "Sign out everywhere" (it used to be in the session menu): the server ends what this admin may (all of it for a
   // web-only fleet's owner; on a chat fleet this admin's devices and every guest's and reader's, not another admin's).
   const signOutAll = async () => {
+    const endAppBadge = appStore.get().endAppBadge;
     setBusy(true);
     let r;
     try { r = await api("/auth/sessions", { method: "DELETE" }); } catch { r = { ok: false, status: 0, body: null }; }
+    // The session ends even if the person left Settings while the request was in flight.
+    if (r.ok) endAppBadge?.();
     if (!live.current.mounted) return;
     setBusy(false); setAll(false);
     if (r.ok) { globalThis.location.assign("/signin"); return; }
