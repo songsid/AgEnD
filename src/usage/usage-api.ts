@@ -15,7 +15,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { FleetConfig } from "../types.js";
 import type { Logger } from "pino";
 import { deferred, measured } from "./read-receipt.js";
-import { codexUsage401, redactManagedClaudeUsage, fetchAllUsage, isHostLoginUsageProvider, isIdleUsageAccount, type ProviderUsage, type UsageMetric, type UsageStaleCause } from "./providers.js";
+import { defaultUsageProviderIds, codexUsage401, redactManagedClaudeUsage, fetchAllUsage, isHostLoginUsageProvider, isIdleUsageAccount, type ProviderUsage, type UsageMetric, type UsageStaleCause } from "./providers.js";
 import { museUsageRevision } from "../muse-usage-relay.js";
 import { credentialProfileLogin } from "../backend/credential-profile.js";
 import { hostFacts } from "../cli-registry.js";
@@ -122,7 +122,28 @@ const LAST_KNOWN_MAX_MS = 7 * 24 * 60 * 60 * 1000;
 /** Respect a service's Retry-After across its accounts, independently of local account cooldowns. */
 const RETRY_AFTER_MAX_MS = 15 * 60 * 1000; // 15 minutes
 
-let cache: { at: number; ttlMs: number; payload: UsagePayload; owner: UsageOwner } | null = null;
+type UsageCache = { at: number; ttlMs: number; payload: UsagePayload; owner: UsageOwner; pending: Set<string>; invalidationLogged?: boolean };
+let cache: UsageCache | null = null;
+
+type WaitReason = "cooldown" | "429" | "backoff" | "source-invalidated";
+type WaitLogger = (event: { service: string; reason: WaitReason; until?: number }) => void;
+let waitLogger: WaitLogger | null = null;
+const lastWait = new Map<string, WaitReason>();
+export function setUsageWaitLogger(logger: WaitLogger | null): void {
+  waitLogger = logger;
+  lastWait.clear();
+}
+
+// Only registry-owned service names and fixed reason codes may reach the log.
+function usageWait(id: string, reason?: WaitReason, until?: number): void {
+  if (!waitLogger) return;
+  const service = id.split(":")[0]!;
+  if (!defaultUsageProviderIds().includes(service)) return;
+  if (!reason) { lastWait.delete(service); return; }
+  if (lastWait.get(service) === reason) return;
+  lastWait.set(service, reason);
+  try { waitLogger({ service, reason, ...(until && Number.isFinite(until) ? { until } : {}) }); } catch { /* diagnostics are optional */ }
+}
 
 /**
  * #1585: which fleet config a snapshot was taken under — fleet.yaml's and classicBot.yaml's size and mtime. A snapshot
@@ -176,6 +197,7 @@ let fetcher: () => Promise<UsagePayload> = fetchAllUsage;
 export function setUsageFetcherForTests(fn: (() => Promise<UsagePayload>) | null): void {
   fetcher = fn ?? fetchAllUsage;
   cache = null;
+  lastWait.clear();
   configKeyMemo = null;
   inflight = null;
   accountForcedAt.clear();
@@ -393,7 +415,7 @@ function signedOutClaudeProfile(row: ProviderUsage): boolean {
  * that was and what went wrong, instead of wiping the row. A provider never read successfully keeps its error row.
  * A good read replaces them (and clears the mark).
  */
-function withStaleFallback(payload: UsagePayload): UsagePayload {
+function withStaleFallback(payload: UsagePayload, waits?: Map<string, number>): UsagePayload {
   const now = Date.now();
   loadLastGood(now);
   let changed = false;
@@ -451,6 +473,16 @@ function withStaleFallback(payload: UsagePayload): UsagePayload {
     return p;
   });
   if (changed) saveLastGood();
+  if (waitLogger) {
+    const skipped = new Set(Array.from(waits?.keys() ?? [], id => id.split(":")[0]));
+    const limited = new Set(payload.providers.filter(p => p.retryAfterSec || p.errorI18n?.key === "usage.error.rate_limited" ||
+      (p.errorI18n?.key === "usage.error.http" && p.errorI18n.args?.[0] === 429)).map(p => p.id.split(":")[0]));
+    for (const p of payload.providers) {
+      const service = p.id.split(":")[0];
+      if (limited.has(service)) usageWait(p.id, "429", serviceRetryEnd(p.id));
+      else if (!skipped.has(service)) usageWait(p.id);
+    }
+  }
   return { ...payload, providers: providers.map(row => {
     const until = retryAfterUntil.get(row.id);
     if (!row.read) return row;
@@ -493,8 +525,27 @@ async function usage(force: boolean, allowStale = false): Promise<UsagePayload> 
   ));
   const owner: UsageOwner = { configKey: usageConfigKey(now), museRevision: museUsageRevision() };
   const ownCache = cache && sameOwner(cache.owner, owner) ? cache : null;
+  if (waitLogger && cache && !ownCache && !inflight && !cache.invalidationLogged) {
+    cache.invalidationLogged = true;
+    if (cache.owner.configKey !== owner.configKey) {
+      for (const row of cache.payload.providers) usageWait(row.id, "source-invalidated");
+    } else if (cache.owner.museRevision !== owner.museRevision) usageWait("muse", "source-invalidated");
+  }
   if (!effectiveForce && ownCache && now - ownCache.at < ownCache.ttlMs) {
-    if (!force) return ownCache.payload;
+    if (!force) {
+      const due = new Set([...ownCache.pending].filter(id => waitEnd(id) <= now && !preparingAccounts.has(id)));
+      if (!due.size) return ownCache.payload;
+      // Share the same serialization as manual row reads. A concurrent whole
+      // round wins and may replace both the pending set and the source.
+      if (inflight) {
+        await inflight.promise;
+        return usage(false, allowStale);
+      }
+      const work = Promise.resolve().then(() => refreshDue(ownCache, due));
+      accountRead = work.catch(() => {}).finally(() => { accountRead = null; });
+      await work;
+      return usage(false, allowStale);
+    }
     const retry = Math.max(...retryAfterUntil.values());
     const until = Math.max(retry, (lastForcedFetchStartedAt ?? -Infinity) + FORCE_FLOOR_MS,
       ...Array.from(accountForcedAt.values(), at => at + FORCE_FLOOR_MS));
@@ -539,8 +590,35 @@ function clearElapsed(now: number) {
   for (const [id, end] of retryAfterUntil) if (end <= now) retryAfterUntil.delete(id);
 }
 
+function waitEnd(id: string): number {
+  return Math.max(serviceRetryEnd(id), (accountForcedAt.get(id) ?? -Infinity) + FORCE_FLOOR_MS,
+    (batchForcedAt.get(id) ?? -Infinity) + FORCE_FLOOR_MS);
+}
+
+function observeRows(payload: UsagePayload) {
+  const ordinary = { ...payload, providers: payload.providers.filter(p => !isIdleKiroDefault(p)) };
+  for (const observer of usageObservers) { try { observer(ordinary); } catch { /* usage reads must survive observer failure */ } }
+}
+
+/** A passive cache hit can finish a previously skipped row. Leave the batch
+ * clock, expiry, other receipts and manual budgets alone. */
+async function refreshDue(snapshot: UsageCache, due: Set<string>): Promise<void> {
+  const fresh = await fetchAllUsage(undefined, undefined, false, id => due.has(id), { includeIdleDefaults: true });
+  configKeyMemo = null;
+  if (cache !== snapshot || !sameOwner(snapshot.owner, { configKey: usageConfigKey(), museRevision: museUsageRevision() })) {
+    for (const id of due) usageWait(id, "source-invalidated");
+    return;
+  }
+  const observed = withStaleFallback(fresh);
+  const updated = new Map(observed.providers.map(row => [row.id, row]));
+  for (const id of due) snapshot.pending.delete(id);
+  snapshot.payload = { ...snapshot.payload, providers: snapshot.payload.providers.flatMap(row =>
+    due.has(row.id) ? updated.get(row.id) ?? [] : row) };
+  if (observed.providers.length) observeRows(observed);
+}
+
 /** Select before starting any reads. Blocked rows never enter last-good storage or quota history as a fresh sample. */
-async function readBatch(owner: UsageOwner, force: boolean): Promise<{ snapshot: UsagePayload; answer: UsagePayload; observed?: UsagePayload; attempted: boolean; transient: boolean }> {
+async function readBatch(owner: UsageOwner, force: boolean): Promise<{ snapshot: UsagePayload; answer: UsagePayload; observed?: UsagePayload; pending?: Set<string>; attempted: boolean; transient: boolean }> {
   if (fetcher !== fetchAllUsage) {
     const payload = await fetcher();
     const snapshot = withStaleFallback(payload);
@@ -561,11 +639,10 @@ async function readBatch(owner: UsageOwner, force: boolean): Promise<{ snapshot:
   const fresh = await fetchAllUsage(undefined, undefined, false, (id, tags, showWhileWaiting) => {
     order.push(id);
     if (id === "muse") return true; // Local reply files have no service floor.
-    const until = Math.max(serviceRetryEnd(id),
-      (accountForcedAt.get(id) ?? -Infinity) + FORCE_FLOOR_MS,
-      (batchForcedAt.get(id) ?? -Infinity) + FORCE_FLOOR_MS);
+    const until = waitEnd(id);
     if (until > now) {
       waits.set(id, until);
+      usageWait(id, serviceRetryEnd(id) > now ? "backoff" : "cooldown", until);
       // A short-lived intermediate inventory can omit an entire family.
       // Recover only a current binding or a confirmed host login, never the
       // contents of last-good wholesale (which includes removed accounts).
@@ -603,7 +680,7 @@ async function readBatch(owner: UsageOwner, force: boolean): Promise<{ snapshot:
     return true;
   }, { includeIdleDefaults: true });
   const transient = hasTransientEmpty(fresh); // Inspect before a last-good row masks a token rollover.
-  const snapshot = withStaleFallback(fresh);
+  const snapshot = withStaleFallback(fresh, waits);
   if (!waits.size) return { snapshot, answer: snapshot, attempted: true, transient };
   const attempted = order.length > waits.size;
   // Observers use fetchedAt when a service has no observation timestamp.
@@ -616,7 +693,7 @@ async function readBatch(owner: UsageOwner, force: boolean): Promise<{ snapshot:
     const until = waits.get(p.id);
     return until && until > Date.now() ? deferred(p, now, until, serviceRetryEnd(p.id) > now) : p;
   }) };
-  return { snapshot, answer, observed, attempted, transient };
+  return { snapshot, answer, observed, attempted, transient, pending: new Set(held.keys()) };
 }
 
 /**
@@ -630,8 +707,11 @@ function fetchFor(owner: UsageOwner, effectiveForce: boolean, again: () => Promi
   if (inflight) return inflight.promise.then(() => undefined, () => undefined).then(again);
   const startedAt = Date.now();
   const promise = readBatch(owner, effectiveForce)
-    .then(({ snapshot: resolved, answer, observed = resolved, attempted, transient }) => {
-      if (!attempted) return answer;
+    .then(({ snapshot: resolved, answer, observed = resolved, attempted, transient, pending = new Set<string>() }) => {
+      if (!attempted) {
+        if (cache && sameOwner(cache.owner, owner)) cache.pending = pending;
+        return answer;
+      }
       if (effectiveForce) lastForcedFetchStartedAt = startedAt;
       // Extend cache TTL to the longest Retry-After deadline so we don't
       // hammer vendor endpoints during a backoff window.
@@ -641,14 +721,15 @@ function fetchFor(owner: UsageOwner, effectiveForce: boolean, again: () => Promi
       cache = {
         at: Date.now(),
         ttlMs: Math.max(transient ? TRANSIENT_CACHE_MS : CACHE_MS, maxRetryAfterMs),
-        payload: resolved,
+        payload: resolved, pending,
         owner,
       };
       // Recheck the source owner after the fetch. Unknown/config-switched reads are not notice evidence.
       configKeyMemo = null;
       if (sameOwner(owner, { configKey: usageConfigKey(), museRevision: museUsageRevision() })) {
-        const ordinary = { ...observed, providers: observed.providers.filter(p => !isIdleKiroDefault(p)) };
-        for (const observer of usageObservers) { try { observer(ordinary); } catch { /* usage reads must survive observer failure */ } }
+        observeRows(observed);
+      } else {
+        for (const row of observed.providers) usageWait(row.id, "source-invalidated");
       }
       return answer;
     })
@@ -733,6 +814,7 @@ export async function refreshUsageAccount(
   const floorEnd = () => (batchForcedAt.get(id) ?? -Infinity) + FORCE_FLOOR_MS;
   const limited = (row: ProviderUsage, attempted = false) => {
     const end = Math.max(floorEnd(), (accountForcedAt.get(id) ?? -Infinity) + FORCE_FLOOR_MS, retryEnd());
+    if (!attempted) usageWait(id, retryEnd() > now ? "backoff" : "cooldown", end);
     // A 429 after a real read is distinct from waiting without a read.
     const answer = attempted && row.read ? { ...row, read: { ...row.read, reason: "rate" as const, retryAt: new Date(end).toISOString() } }
       : deferred(row, pressedAt, end, retryEnd() > Date.now());
@@ -788,6 +870,7 @@ export async function refreshUsageAccount(
       if (receipt.result === "unchanged" && receipt.recordedAt && Date.parse(receipt.recordedAt) > pressedAt) receipt.result = "record";
     }
     const [fresh] = withStaleFallback(result).providers;
+    snapshot.pending.delete(id);
     snapshot.payload = { ...snapshot.payload, providers: snapshot.payload.providers.flatMap(p =>
       p.id !== id ? [p] : fresh ? [fresh] : []) };
     const until = retryAfterUntil.get(id);
