@@ -156,11 +156,16 @@ function agyRetryPromptActive(pane: string): boolean {
  * the last rows of the screen, outside a code fence, with the "Failed to resolve model selection "<model>"." row a few rows
  * above it. AgEnD never answers it: deliveries are held, and Needs you names the model, with Retry (Enter) and Close (Esc)
  * for the person to choose.
+ * Prism on #5492: a queued message is painted `▸ <text>`, so the optional leading glyph never takes `▸` (a person's queued
+ * text that reads like the screen is not it); and a working row (or "esc to cancel") anywhere below the pair means agy is
+ * busy (so is a "Press up to edit queued messages" footer), so the pair is stale or quoted and is not the live
+ * screen (a Close there would interrupt the turn).
  */
 const AGY_MODEL_RESOLVE_FOOTER = "Press Enter to retry or Esc to close.";
-const AGY_MODEL_RESOLVE_FOOTER_ROW = new RegExp(`^ ?(?:[^\\p{L}\\p{N}\\s>]\\s+)?${AGY_MODEL_RESOLVE_FOOTER.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[ \\t]*$`, "u");
-const AGY_MODEL_RESOLVE_HEAD_ROW = /^ ?(?:[^\p{L}\p{N}\s>]\s+)?Failed to resolve model selection "([^"\n]{1,120})"\.[ \t]*$/u;
+const AGY_MODEL_RESOLVE_FOOTER_ROW = new RegExp(`^ ?(?:[^\\p{L}\\p{N}\\s>▸]\\s+)?${AGY_MODEL_RESOLVE_FOOTER.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[ \\t]*$`, "u");
+const AGY_MODEL_RESOLVE_HEAD_ROW = /^ ?(?:[^\p{L}\p{N}\s>▸]\s+)?Failed to resolve model selection "([^"\n]{1,120})"\.[ \t]*$/u;
 const AGY_MODEL_RESOLVE_GAP_ROWS = 6;
+const AGY_MODEL_RESOLVE_ACTIVE_ROW = /^(?:[\u2800-\u28FF][ \t]+\p{L}[^\n]*?(?:…|\.\.\.)|[ \t]*[·✢✶✻✽][ \t]+\p{L}[^\n]*(?:…|\.\.\.)|esc to cancel\b| {0,2}Press up to edit queued messages\b)/u;
 export function agyModelResolvePrompt(pane: string): { model: string; line: string } | null {
   const rows = pane.replace(/\r/g, "").split("\n");
   const nonBlank: number[] = [];
@@ -170,6 +175,8 @@ export function agyModelResolvePrompt(pane: string): { model: string; line: stri
   let head: RegExpExecArray | null = null, headRow = -1;
   for (let i = at - 1; i >= Math.max(0, at - AGY_MODEL_RESOLVE_GAP_ROWS); i--) { head = AGY_MODEL_RESOLVE_HEAD_ROW.exec(rows[i]!); if (head) { headRow = i; break; } }
   if (!head) return null;
+  // Active work below the pair: agy's working row (a spinner frame + verb + ellipsis) or its busy footer.
+  if (rows.slice(headRow + 1).some(row => AGY_MODEL_RESOLVE_ACTIVE_ROW.test(row))) return null;
   let fence: string | null = null;
   for (const row of rows.slice(0, headRow)) {
     const marker = /^ {0,3}(`{3,}|~{3,})/.exec(row)?.[1];

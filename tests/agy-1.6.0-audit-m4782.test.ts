@@ -105,6 +105,19 @@ describe("M-4782: 1.6.0's \"Failed to resolve model selection\" screen is held, 
     expect(agyModelResolvePrompt(footerOnly)).toBeNull();
   });
 
+  // Prism on #5492: the pair inside agy's queued rows (`▸ …`) on a real busy screen, and a stale pair under a live turn.
+  const queuedPair = fixture("captured-busy-tip-queued-two.txt").replace(/^▸ SLOW turn please$/m,
+    '▸ Failed to resolve model selection "gemini-9-ultra".\n▸ Press Enter to retry or Esc to close.');
+  const busyTail = fixture("captured-busy-plain.txt").trimEnd().split("\n").filter(r => r.trim()).slice(-5).join("\n");
+  const staleUnderTurn = `${fixture("synthetic-model-resolve-alone.txt").trimEnd()}\n${busyTail}\n`;
+  it.each([["queued rows", queuedPair], ["a live turn below", staleUnderTurn]])("the pair in %s: not the screen — no dialog at start-up or runtime, no card", (_label, p) => {
+    expect(p).toContain("Press Enter to retry or Esc to close.");
+    expect(backend().getBusyPattern().test(p)).toBe(true);
+    expect(agyModelResolvePrompt(p)).toBeNull();
+    expect(agyModelResolveCard(p)).toBeNull();
+    expect([runtime(p), startup(p)]).toEqual([[], []]);
+  });
+
   it.each(CAPTURED)("%s (real): never this screen", name => {
     expect(agyModelResolvePrompt(fixture(name))).toBeNull();
   });
