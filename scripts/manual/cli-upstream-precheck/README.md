@@ -139,3 +139,22 @@ Each tag publishes its own policy in the registry version document selected by
 `npm view @songsid/agend@<tag> version agend --json`. Check that output for
 each channel after publishing. A stable notice on an alpha install cannot
 supply its rules.
+
+### Preview a test table
+
+From the checkout, run
+
+```sh
+agend update --forced-check scripts/manual/cli-upstream-precheck/forced-check.json
+```
+
+The sample simulates a stable target with fictional compatibility rules.
+Use a copy to try different ranges. Set `version` to the release that would
+carry the fix and put the table in `agend.forcedUpdates`, as in the npm
+response above. The target must be stable or on the installed channel.
+
+The command uses the installed AgEnD, Claude Code and Codex versions. It
+checks rule eligibility even with automatic updates off or a version pinned.
+It skips scheduling, installation and notifications. When AgEnD would
+update first, the new release determines the audited Codex version, so the
+preview defers that check. A missing or invalid file exits with an error.

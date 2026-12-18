@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { CliId } from "./cli-registry.js";
 import { atomicWriteFileSync } from "./atomic-write.js";
 import { compareSemver } from "./update-check.js";
-import { matchingRange, type ChannelRules } from "./forced-update-table.js";
+import { agendDecision, codexDecision, codexFloor, type ChannelRules } from "./forced-update-table.js";
 import { t } from "./locale.js";
 
 const WAIT = 6 * 60 * 60 * 1000;
@@ -139,13 +139,12 @@ export class ForcedUpdates {
       if (s.wait && s.wait.current === current && (d.paused() || (!d.idle() && d.now() - s.wait.since < WAIT))) return;
       const claude = rules.table.claudeSerious.length ? await d.version("claude-code") : null;
       if (!d.enabled() || d.current() !== current || rules !== this.rules) return;
-      const impact = matchingRange(rules.table.claudeSerious, claude);
-      if (impact && compareSemver(current, impact.minAgend) === -1
-          && (compareSemver(rules.version, impact.minAgend) ?? -1) >= 0) {
+      const impact = agendDecision(rules, current, claude);
+      if (impact.kind === "update") {
         if (!s.wait || s.wait.current !== current) { s.wait = { current, since: d.now() }; this.save(); }
         if (d.paused() || (!d.idle() && d.now() - s.wait.since < WAIT)) return;
         delete s.wait;
-        const job: Job = { product: "AgEnD", at: d.now(), to: rules.version, minimum: impact.minAgend, reason: t("compat.claude", claude!, impact.minAgend) };
+        const job: Job = { product: "AgEnD", at: d.now(), to: impact.target, minimum: impact.minimum, reason: t("compat.claude", claude!, impact.minimum) };
         this.report(job);
         const failure = await d.update(job.to, job.at, allowed).catch(() => "install" as const);
         if (failure) this.report(job, failure);
@@ -153,21 +152,20 @@ export class ForcedUpdates {
       }
       if (s.wait) { delete s.wait; this.save(); }
     }
-    const minimum = rules && matchingRange(rules.table.codexMinimum, current)?.minCodex;
+    const minimum = codexFloor(rules, current);
     if (!follow && !minimum) return;
     if (d.paused()) return;
     const codex = await d.version("codex");
     if (!allowed()) return;
-    const to = d.audited();
-    if (!codex || !to || compareSemver(codex, to) !== -1
-        || (!follow && compareSemver(codex, minimum!) !== -1)) {
+    const decision = codexDecision(minimum, codex, d.audited(), follow);
+    if (decision.kind !== "update") {
       if (s.follow) { delete s.follow; this.save(); }
       return;
     }
     // Transfer the follow-up to the Codex receipt in a single atomic write.
     delete s.follow;
-    const job: Job = { product: "Codex", at: d.now(), to, minimum: follow ? to : minimum!,
-      reason: follow ? t("compat.follow") : t("compat.codex", codex, minimum!) };
+    const job: Job = { product: "Codex", at: d.now(), to: decision.target, minimum: decision.minimum,
+      reason: follow ? t("compat.follow") : t("compat.codex", codex!, decision.minimum) };
     this.report(job);
     const result = await d.codex(allowed).catch(() => "install" as const);
     this.report(job, result);
