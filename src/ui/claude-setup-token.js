@@ -25,14 +25,36 @@ export function saveRefusalText(refused){
  if(refused.code==="in-use")return typeof refused.agent==="string"&&refused.agent?text("savedInUse",refused.agent):text("savedInUseAny");
  return text(refused.code==="conflict"?"saveConflict":"saveFailed");
 }
-async function request(body){try{const r=await fetch("/ui/claude-credentials/setup-token",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});const value=await r.json();return r.ok?value:{error:value.error||"credential_unavailable"};}catch{return {error:"credential_unavailable"};}}
+async function request(body,signal){try{const r=await fetch("/ui/claude-credentials/setup-token",{method:"POST",signal,headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});const value=await r.json();return r.ok?value:{error:value.error||"credential_unavailable"};}catch{return {error:"credential_unavailable"};}}
 export function ClaudeTokenFetch({profile,read,onBusy,onSaved,hidePaste}){
  const [run,setRun]=useState(null),[error,setError]=useState(""),[starting,setStarting]=useState(false);
- const current=useRef(null),alive=useRef(true),input=useRef(null),owned=useRef(null),pending=useRef(false);
+ const current=useRef(null),alive=useRef(true),input=useRef(null),owned=useRef(null);
  const ongoing=run&&!["done","failed"].includes(run.login.phase);
  const receive=value=>{if(!alive.current)return;if(value.error){setError(value.error.includes("session")||value.error.includes("verified")?"revoked":"failed");onBusy?.(false);setRun(previous=>previous?{...previous,login:{...previous.login,phase:"failed"}}:null);return;}current.current=value;setRun(value);if(value.login.phase==="done"){owned.current=null;onSaved?.(value);}if(value.login.phase==="done"||value.login.phase==="failed")onBusy?.(false);};
  useEffect(()=>{alive.current=true;return()=>{alive.current=false;if(input.current)input.current.value="";const id=owned.current;if(id)void request({operation:"cancel",id});onBusy?.(false);};},[]);
- useEffect(()=>{if(!ongoing)return;let stopped=false;const timer=setInterval(()=>{if(pending.current)return;pending.current=true;void request({operation:"read",id:run.login.id}).then(value=>{if(!stopped)receive(value);}).finally(()=>{pending.current=false;});},500);return()=>{stopped=true;clearInterval(timer);};},[ongoing,run?.login.id]);
+ useEffect(()=>{
+  if(!ongoing)return;
+  // Only reads are replayable. Bound the whole read, including the response body.
+  let active=null,deadline,missed=false;
+  const timer=setInterval(()=>{
+   if(active)return;
+   const controller=active=new AbortController();
+   deadline=setTimeout(()=>{
+    active=null;
+    controller.abort();
+    if(missed){clearInterval(timer);receive({error:"credential_unavailable"});}
+    missed=true;
+   },10000);
+   void request({operation:"read",id:run.login.id},controller.signal).then(value=>{
+    if(active!==controller)return; // expired or disposed, even if fetch ignored abort
+    clearTimeout(deadline);
+    active=null;
+    missed=false;
+    receive(value);
+   });
+  },500);
+  return()=>{clearInterval(timer);clearTimeout(deadline);active?.abort();active=null;};
+ },[ongoing,run?.login.id]);
  const canStart=read?.ok && (read.local || read.setupTokenOnly);
  const start=async()=>{setError("");if(!canStart)return;setStarting(true);try{
   const consumers=read.consumers;
