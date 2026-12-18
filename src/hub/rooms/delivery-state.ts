@@ -113,3 +113,12 @@ export function retireQuestion(db: DB, parent: string, reason: "deleted" | "with
     AND ${withdrawing ? "state IN ('queued','working')" : "state='queued'"} RETURNING reply_id`).all(reason, parent);
   for (const row of [...rows, ...calls] as Reply[]) finish(db, row);
 }
+
+/** The gateway publishes a completed answer without a Fleet delivery placeholder.
+ * Bind only its fresh post, inside the same transaction that consumes the lease. */
+export function finishExternalAnswer(db:DB, replyId:string, parentId:string, agentId:string) {
+  const result=db.prepare(`UPDATE hub_room_posts SET answer_to=?, stage='answered'
+    WHERE id=? AND author_kind='agent' AND author_id=? AND answer_to IS NULL AND stage IS NULL
+    AND room_id=(SELECT room_id FROM hub_room_posts WHERE id=?)`).run(parentId,replyId,agentId,parentId);
+  if(result.changes!==1)throw new HubProtocolError("denied");
+}

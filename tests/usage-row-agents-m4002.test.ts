@@ -820,3 +820,13 @@ describe("source and result visibility", () => {
     } finally { timers.mockRestore(); }
   });
 });
+
+it.each(["en", "zh-TW"] as const)("shows the Antigravity reset alongside the last reading and its time (%s)", async lang => {
+  const cachedAt = new Date(Date.now() - 120_000).toISOString();
+  const p = await mount(lang, false, [], [{ id: "antigravity", name: "Antigravity", status: "ok",
+    stale: true, cachedAt, staleCause: "error", metrics: [pct("Weekly", 42)],
+    hintI18n: { key: "usage.error.agy_cap", args: ["3d"] } }]);
+  expect(p.root.querySelector(".u-stale")?.textContent).toContain(usage.usageClock(cachedAt));
+  expect(p.root.querySelector(".u-stale-detail")?.textContent).toContain(lang === "en" ? "Resets in about 3d" : "約 3d 後重置");
+  expect(p.root.textContent).toContain("42%");
+});

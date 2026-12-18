@@ -286,6 +286,38 @@ import { AmbientMotionNote, ChatAmbient, ambientMenuItems } from "./chat-ambient
  */
 const HIDDEN_STOP = Object.freeze({ hidden: true, disabled: true, title: "", label: "", onClick: () => {} });
 
+/** #5500: the web chat's motion rules (the pill's fade, the chevrons), linked fresh: a tab keeping an older app.css gets them. */
+export function linkMotionCss(doc = typeof document !== "undefined" ? document : null) {
+  try {
+    if (!doc || !doc.head || doc.querySelector('link[data-chat-motion-css="1"]')) return;
+    const link = doc.createElement("link");
+    link.setAttribute("rel", "stylesheet"); link.setAttribute("href", assetUrl("/assets/chat-motion.css")); link.setAttribute("data-chat-motion-css", "1");
+    doc.head.appendChild(link);
+  } catch { /* the pill still shows and hides without it */ }
+}
+linkMotionCss();
+
+/** #5501: every UI loop (the work bar's pulse and shimmer, the live step's shimmer) pauses while the tab is hidden: the
+ *  root carries `motion-paused` then (chat-motion.css). */
+export function trackMotionPause(doc = typeof document !== "undefined" ? document : null) {
+  try {
+    const root = doc?.documentElement;
+    if (!root || root.hasAttribute("data-motion-pause")) return;
+    root.setAttribute("data-motion-pause", "1");
+    const set = () => root.classList.toggle("motion-paused", !!doc.hidden);
+    set(); doc.addEventListener("visibilitychange", set);
+  } catch { /* the loops run on, as before */ }
+}
+trackMotionPause();
+
+/** #5501: a motion token's duration on this element, in ms (0 under reduced motion; the fallback on a tab without it). */
+export function motionMs(el, name, fallback) {
+  try {
+    const v = (el.ownerDocument?.defaultView || globalThis).getComputedStyle(el).getPropertyValue(name).trim(), n = parseFloat(v);
+    return Number.isFinite(n) ? (/ms$/.test(v) ? n : n * 1000) : fallback;
+  } catch { return fallback; }
+}
+
 export function linkWorkBarCss(doc = typeof document !== "undefined" ? document : null) {
   try {
     if (!doc || !doc.head || doc.querySelector('link[data-chat-work-bar-css="1"]')) return;
@@ -1039,7 +1071,7 @@ function threadEntry(name, doc) {
     });
   };
   const thread = createThread(list, doc.createElement("div"), {
-    t, tf: t, isUser: (x) => store.isUser(x, name), compactionLine,
+    t, tf: t, isUser: (x) => store.isUser(x, name), compactionLine, settleSent: true,   // #5501: sending → sent fades
     // M-4521: a sub-topic's own replies show its title, never its id (an older chat-thread.js ignores this).
     senderLabel: (x) => { const title = subTitleOf((appStore.get().instances || []).find((i) => i && i.name === name)); return title && x && x.role === "agent" && x.sender === name ? title : ""; }, onJump: (j) => { e.sink?.setJump(j); store.setReadingUp(name, !!j.show); e.sink?.setHidden?.(e.thread?.hiddenCount ?? 0); askOffer(); },   // M-4381: what the chat holds
     // #2848: which empty — "hidden" (a guest's chat whose every message is hidden from it) differs from a plain empty
@@ -1174,6 +1206,12 @@ function Thread({ name, label = name, th, bindings, firstLine = "" }) {
   // M-3492/M-3493: 最新 fades out JUMP_IDLE_MS after the last scroll (shared with the Hub's threads: jump-idle.js).
   const [ask, setAsk] = useState(null);
   const jumpIdle = useJumpIdle(scroller, jump.show, name);
+  // #5500: the pill stays mounted when it goes; a focused one lets focus go then, as an unmounted one did (its idle fade
+  // reads focus from the button, and a hidden, inert button must never hold it).
+  useLayoutEffect(() => {
+    const b = jumpIdle.ref.current;
+    if (!jump.show && b && b.ownerDocument.activeElement === b) b.blur();
+  }, [jump.show]);
   useLayoutEffect(() => { keptThreads.get(name)?.list.setAttribute("aria-label",t("chat.conversationWith",label)); },[name,label]);
   useLayoutEffect(() => {
     const doc = host.current.ownerDocument;
@@ -1288,11 +1326,14 @@ function Thread({ name, label = name, th, bindings, firstLine = "" }) {
     <div class="thread-host" ref=${host}></div>
     ${empty === "hidden" ? html`<${Empty} icon="chat" title=${t("chat.guestAllHidden")} hint=${t("chat.guestAllHiddenHint")} />`
       : empty ? html`<${Empty} icon="chat" title=${firstLine || t("chat.noMessages")} hint=${firstLine ? t("chat.noMessages") : undefined} />` : null}
-    </div><div class="jump-dock">${jump.show ? html`<button data-trust="thread-control" type="button" ref=${jumpIdle.ref} class=${`jump-latest${jumpIdle.idle ? " is-idle" : ""}`} onClick=${() => { const t2 = th.current; if (!t2) return; if (store.pagingState(name).detached) void store.backToLatest(name).then(() => t2.jumpLatest()); else t2.jumpLatest(); }}
+    </div><div class="jump-dock">${/* #5500: always mounted, so it fades in and out (chat-motion.css) instead of popping; while not needed it is
+      hidden, inert and out of the tab order. It is idle too, so a tab with an app.css older than chat-motion.css still
+      hides it (unseen, untappable). */ ""}<button data-trust="thread-control" type="button" ref=${jumpIdle.ref} class=${`jump-latest${!jump.show ? " is-hidden is-idle" : jumpIdle.idle ? " is-idle" : ""}`}
+        inert=${!jump.show} aria-hidden=${jump.show ? undefined : "true"} tabIndex=${jump.show ? undefined : -1} onClick=${() => { const t2 = th.current; if (!t2) return; if (store.pagingState(name).detached) void store.backToLatest(name).then(() => t2.jumpLatest()); else t2.jumpLatest(); }}
         onFocus=${jumpIdle.onFocus} onBlur=${jumpIdle.onBlur}
         aria-label=${jump.unseen > 0 ? t("chat.newBelow", jump.unseen) : t("chat.jumpLatest")}>
       <${Icon} name="down" size=${16} /><span class="jump-text">${jump.unseen > 0 ? t("chat.newBelow", jump.unseen) : t("chat.jumpLatest")}</span>${
-        /* The user (before 2.4.0-beta.3): no unread counts for now — a phone's round button has no badge. */ ""}</button>` : null}${
+        /* The user (before 2.4.0-beta.3): no unread counts for now — a phone's round button has no badge. */ ""}</button>${
       /* M-4432: nothing on screen is for the person (and focus is off): the way into focus mode, above 最新. */
       offer && !focusOn ? html`<button data-trust="thread-control" type="button" class="focus-offer" onClick=${() => setFocus(true)}>${t("chatFocus.onlyForYou")}</button>` : null}</div>
   </${Fragment}>`;
@@ -1581,10 +1622,42 @@ function QuickActions({ name, inst, lease }) {
 
 function Prompts({ name }) {
   const list = store.promptsFor(name);
-  if (!list.length) return null;
-  return html`<div data-trust="permission" class="prompts" aria-live="polite">${list.map(p => html`
-    <${PromptCard} key=${p.nonce} prompt=${p} busy=${p.busy} confirming=${p.confirming}
-      answer=${(action, text) => store.answerPrompt(p, action, text)} />`)}</div>`;
+  // #5501: a card that arrives while this chat shows enters (opacity + 4px, Web Animations: its class stays as it was);
+  // the ones there when the chat opens don't. A card that goes keeps its last look for --t-exit + --t-leave (it fades,
+  // then collapses; inert), and only then leaves the DOM. Reduced motion (the tokens are 0) or a tab without the tokens:
+  // it goes at once.
+  const m = useRef(null), box = useRef(null), [, redraw] = useState(0);
+  if (!m.current || m.current.name !== name) {
+    for (const g of m.current?.leaving.values() || []) clearTimeout(g.timer);
+    m.current = { name, first: new Set(list.map(p => p.nonce)), shown: [], leaving: new Map(), entered: new Set() };
+  }
+  const st = m.current, now = new Set(list.map(p => p.nonce));
+  for (const [i, p] of st.shown.entries()) {
+    if (now.has(p.nonce) || st.leaving.has(p.nonce)) continue;
+    const root = typeof document !== "undefined" ? document.documentElement : null;
+    const ms = root ? motionMs(root, "--t-exit", 0) + motionMs(root, "--t-leave", 0) : 0;
+    if (!(ms > 0)) continue;
+    const g = { p, at: i, timer: setTimeout(() => { if (m.current !== st) return; st.leaving.delete(p.nonce); redraw(n => n + 1); }, ms) };
+    st.leaving.set(p.nonce, g);
+  }
+  for (const nonce of now) if (st.leaving.has(nonce)) { clearTimeout(st.leaving.get(nonce).timer); st.leaving.delete(nonce); }
+  const rows = list.map(p => ({ p, motion: st.first.has(p.nonce) ? "" : "enter" }));
+  for (const g of [...st.leaving.values()].sort((a, b) => a.at - b.at)) rows.splice(Math.min(g.at, rows.length), 0, { p: g.p, motion: "leave" });
+  st.shown = rows.filter(r => r.motion !== "leave").map(r => r.p);
+  useEffect(() => () => { for (const g of m.current?.leaving.values() || []) clearTimeout(g.timer); }, []);
+  useLayoutEffect(() => {
+    const cards = box.current ? [...box.current.children] : [];
+    rows.forEach((r, i) => {
+      if (r.motion !== "enter" || st.entered.has(r.p.nonce)) return;
+      st.entered.add(r.p.nonce);
+      const el = cards[i], duration = el ? motionMs(el, "--t-med", 0) : 0;
+      if (duration > 0) el.animate?.([{ opacity: 0, transform: "translateY(4px)" }, { opacity: 1, transform: "none" }], { duration, easing: "cubic-bezier(0.16, 1, 0.3, 1)" });
+    });
+  });
+  if (!rows.length) return null;
+  return html`<div data-trust="permission" class="prompts" ref=${box} aria-live="polite">${rows.map(({ p, motion }) => html`
+    <${PromptCard} key=${p.nonce} prompt=${p} busy=${p.busy} confirming=${p.confirming} motion=${motion}
+      answer=${(action, text) => (motion === "leave" ? undefined : store.answerPrompt(p, action, text))} />`)}</div>`;
 }
 
 /**
@@ -1630,19 +1703,33 @@ function WorkBar({ name, shown = name, lease, exec, awaiting, workingLabel, ids 
   const s = store.state;
   const busy = R().isBusy(exec) ? exec : "";
   const kind = awaiting != null ? "awaiting" : s.stopping[name] && busy ? "stopping" : busy;
+  // #5501: a state change while this chat shows fades the new state in (opacity only; the bar keeps its one height and its
+  // elements, so a focused Stop keeps focus). A chat switch or a first draw doesn't: nothing replays.
+  const bar = useRef(null), seen = useRef({ name, kind });
+  useLayoutEffect(() => {
+    const was = seen.current; seen.current = { name, kind };
+    const el = bar.current;
+    if (!el || was.name !== name || was.kind === kind || !kind) return;
+    const duration = motionMs(el, "--t-med", 0);
+    if (!(duration > 0)) return;
+    for (const part of [...el.children]) {
+      if (!["pulse", "lbl", "note", "elapsed"].some((c) => part.classList.contains(c))) continue;   // never Stop
+      part.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration, easing: "cubic-bezier(0.16, 1, 0.3, 1)" });
+    }
+  }, [name, kind]);
   const [, tick] = useState(0);
   useEffect(() => {
     if (!kind || kind === "awaiting") return undefined;
     const h = lease.interval(() => tick(n => n + 1), 1000);      // ticks only while it shows, cleared with the lease
     return () => lease.clear(h);
   }, [kind, lease]);
-  if (!kind) return html`<div class="work-bar idle" data-composer-focus aria-hidden="true"></div>`;
+  if (!kind) return html`<div class="work-bar idle" ref=${bar} data-composer-focus aria-hidden="true"></div>`;
   // #1629: the agent's own working label (its theme), shown as text — only for "working", never for the other states.
   const label = kind === "working" && workingLabel ? workingLabel
     : t(kind === "stuck" ? "chat.stuck" : kind === "stopping" ? "chat.stopping" : kind === "awaiting" ? "chat.awaiting" : "chat.working", shown);   // M-4327: the header's name
   const since = s.workingSince[name];
   // M-2904: Stop is the bar's, while the agent is busy — in the composer row it took the box's width away.
-  return html`<${WorkBarView} ids=${ids} kind=${kind} label=${label} note=${awaiting || t("chat.approxNote")} noteTitle=${t("chat.approxNote")}
+  return html`<${WorkBarView} barRef=${bar} ids=${ids} kind=${kind} label=${label} note=${awaiting || t("chat.approxNote")} noteTitle=${t("chat.approxNote")}
     elapsed=${kind === "awaiting" || since == null ? "" : R().formatElapsed(performance.now() - since)} elapsedTitle=${t("chat.elapsedTitle")}
     stop=${busy ? { disabled: !!s.cancelling[name], title: t("chat.stopReplyTitle"), label: t("chat.stopReply"), onClick: () => store.cancelReply(name) } : null} />`;
 }

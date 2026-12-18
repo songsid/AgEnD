@@ -13,20 +13,22 @@ function PromptText({ action, busy, answer }) {
   </form>`;
 }
 
-export function PromptCard({ prompt, answer, title, busy = false, confirming = false, skipAction, compact = false }) {
+export function PromptCard({ prompt, answer, title, busy = false, confirming = false, skipAction, compact = false, motion = "" }) {
+  // #5501: "leave" — the card is going: it fades, then its height collapses (chat-motion.css); inert meanwhile.
+  const gone = motion === "leave", mo = gone ? " prompt-leave" : "";
   const expiry = typeof prompt.expiresAt === "number" ? new Date(prompt.expiresAt) : null;
   const when = expiry && Number.isFinite(expiry.getTime())
     ? html`<time class="muted" dateTime=${expiry.toISOString()}>${t("webPrompt.until", promptClock(expiry))}</time>`
     : null;
-  if (prompt.kind === "status") return html`<div class="prompt" role="group">
+  if (prompt.kind === "status") return html`<div class=${`prompt${mo}`} role="group" inert=${gone}>
     <div class="txt">${t("webPrompt.settings", `${prompt.platform === "discord" ? "Discord" : "Telegram"} · General`)}</div>
     <div class="txt">${t("webPrompt.settingsHint")} ${when}</div>
   </div>`;
-  if (prompt.resolved) return html`<div class="prompt done"><div class="txt">${prompt.outcome || t("chat.promptGone")}</div></div>`;
+  if (prompt.resolved) return html`<div class=${`prompt done${mo}`} inert=${gone}><div class="txt">${prompt.outcome || t("chat.promptGone")}</div></div>`;
   const credits = prompt.view?.kind === "usage-credits" ? prompt.view : null;
   const heading = credits ? usageCreditsTitle(credits, { named: !compact }) : title;
   const actions = (credits ? usageCreditsActions(credits, prompt.actions) : prompt.actions || []).filter(a => a.id !== skipAction);
-  return html`<div class=${`prompt${credits ? " prompt-usage-credits" : ""}`} role="group" aria-label=${heading || prompt.text}>
+  return html`<div class=${`prompt${credits ? " prompt-usage-credits" : ""}${mo}`} role="group" inert=${gone} aria-label=${heading || prompt.text}>
     ${heading ? html`<div class="txt"><strong>${heading}</strong></div>` : null}
     ${credits ? html`<div class="txt prompt-detail">${usageCreditsDetail(credits)}</div>
       <details class="n-raw"><summary>${showRawLabel()}</summary><pre class="n-raw-text">${credits.raw || prompt.text}</pre></details>`

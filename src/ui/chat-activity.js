@@ -146,6 +146,10 @@ function useNow(live) {
  */
 export function ActivityBlock({ group, ctx, now: clock }) {
   const [user, setUser] = useState(null);          // the reader's own open/closed, once they chose
+  // #5501: while it closes, the body stays for --t-reveal so its height can collapse (chat-motion.css); 0 under reduced motion.
+  const [closing, setClosing] = useState(false);
+  const closeTimer = useRef(0);
+  useEffect(() => () => clearTimeout(closeTimer.current), []);
   const [more, setMore] = useState(0);             // extra rows shown above the newest SHOWN_MAX
   const kept = useRef(new Map());                  // M-4381: the rows' own choices, kept while the block is shut
   const hide = !ctx.thinking;
@@ -186,13 +190,20 @@ export function ActivityBlock({ group, ctx, now: clock }) {
   };
   const icon = live && last ? (last.kind === "tool" ? CAT_ICON[last.cat || "other"] : KIND_ICON[last.kind]) : null;
   return html`<details class=${`card act-block${live ? " live" : " done"}`} open=${open}>
-    <summary class="act-sum" onClick=${(e) => { e.preventDefault(); setUser(!open); }} aria-expanded=${open ? "true" : "false"}>
+    <summary class="act-sum" onClick=${(e) => {
+      e.preventDefault();
+      clearTimeout(closeTimer.current);
+      const ms = open ? revealMs(e.currentTarget) : 0;
+      setClosing(ms > 0);
+      if (ms > 0) closeTimer.current = setTimeout(() => setClosing(false), ms);
+      setUser(!open);
+    }} aria-expanded=${open ? "true" : "false"}>
       <span class="act-chev" aria-hidden="true"><${Icon} name="chevron" size=${14} /></span>
       ${live ? html`<span class="spinner act-spin" aria-hidden="true"></span>` : html`<span class="act-ic" aria-hidden="true"><${Icon} name=${summary.icon} size=${14} /></span>`}
       ${live && icon ? html`<span class="act-ic" aria-hidden="true" data-tool-done=${!open && finished ? last.id : null}><${Icon} name=${finished ? "check" : icon} size=${14} /></span>` : null}
       <span class=${`act-title${live ? " act-now" : ""}`}>${summary.title}</span>
       ${summary.meta ? html`<span class="act-meta">${summary.meta}</span>` : null}</summary>
-    ${open ? html`<${KeptChoices.Provider} value=${kept.current}><div class="act-body">
+    ${open || closing ? html`<${KeptChoices.Provider} value=${kept.current}><div class="act-body">
       ${group.partial ? html`<p class="note act-partial">${ta("partial")}</p>` : null}
       ${inferred ? html`<p class="note act-lvl">${ta("noteInferred", inferred)}</p>` : null}
       ${skipped ? html`<button type="button" class="btn btn-sm act-earlier" onClick=${() => setMore(more + EARLIER_STEP)}>${ta("earlier", Math.min(skipped, EARLIER_STEP))}</button>` : null}
@@ -223,6 +234,22 @@ export function sameGroup(a, b) {
 }
 const sameCtx = (a, b) => !!a && !!b && a.thinking === b.thinking && (a.paths === b.paths || (!!a.paths && !!b.paths && a.paths.cwd === b.paths.cwd && a.paths.home === b.paths.home));
 
+/** #5501: the reveal token in ms on this element (0 under reduced motion, and on a tab whose tokens.css predates it). */
+function revealMs(el) {
+  try {
+    const v = (el.ownerDocument?.defaultView || globalThis).getComputedStyle(el).getPropertyValue("--t-reveal").trim(), n = parseFloat(v);
+    return Number.isFinite(n) ? (/ms$/.test(v) ? n : n * 1000) : 0;
+  } catch { return 0; }
+}
+/** #5501: the live step's loops (its pulse and shimmer) pause while its block is off screen: `act-off` on its row. */
+let offscreen = null;
+function watchOffscreen(node) {
+  try {
+    offscreen ??= new IntersectionObserver((entries) => { for (const e of entries) e.target.classList.toggle("act-off", !e.isIntersecting); });
+    offscreen.observe(node);
+  } catch { /* no IntersectionObserver: the loops run on */ }
+}
+
 /** Tests only: how many times a block was drawn. */
 export const activityDraws = { n: 0 };
 /** Put a group into `node` (a node of the chat's thread) as a Preact island; update it in place — only when it changed. */
@@ -235,6 +262,7 @@ export function mountActivity(node, group, ctx) {
     render(html`<${ActivityBlock} group=${cur} ctx=${c} />`, node);
   };
   draw();
+  watchOffscreen(node);
   return {
     update(g, liveSteps) {
       if (sameGroup(cur, g) && sameCtx(drawn, ctx())) { cur = g; return; }
@@ -262,7 +290,7 @@ export function mountActivity(node, group, ctx) {
         check.animate([{ opacity: 0 }, { opacity: 1 }], timing);
       }
     },
-    unmount() { render(null, node); },
+    unmount() { offscreen?.unobserve(node); render(null, node); },
   };
 }
 

@@ -1,3 +1,4 @@
+import {AgentGateway} from "../gateway/server.js";
 import { candidateReply } from "../people-resolve.js";
 import { z } from "zod";
 import { HubAudiencePolicy } from "../mcp/policy.js";
@@ -80,7 +81,8 @@ import { HubAttachmentRefused } from "../attachments/store.js";
 import { HubQuotaService } from "../quota.js";
 import { HubOwnerManage } from "../owner-manage.js";
 import { projectGrantList } from "../grant-access.js";
-import { HubCore, withHubOperation, pairingOwnerByLogin, personFromRow, personFromString } from "./core.js";
+import { countHubRequest } from "../../hub-stall-work.js";
+import { HubCore, withHubCallback, withHubOperation, pairingOwnerByLogin, personFromRow, personFromString } from "./core.js";
 import { createHubEligibilityRefresh } from "../eligibility-refresh.js";
 import { HubSharingPaused, HubSharingService } from "../sharing.js";
 import { HubOpenQuestionsLimit } from "../fairness.js";
@@ -149,6 +151,8 @@ const API_HEADERS = { "Content-Type": "application/json; charset=utf-8", "Cache-
   "Referrer-Policy": "no-referrer", "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'" } as const;
 
 export interface HubHttp {
+  upgradeAgents?(req: IncomingMessage,socket:import("node:stream").Duplex,head:Buffer):Promise<void>;
+  fenceAgents?():void;
   handle(req: IncomingMessage, res: ServerResponse): boolean;
   receive(frame: Exclude<HubMemberFrame, { type: "hello" }>, link: HubLinkContext): Promise<HubServerFrame | void>;
   close(): Promise<void>;
@@ -303,6 +307,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       intros.projection(room.exposureId, db), groupRooms.agents.reported(room.exposureId)), ...quota.roomProjection(room, proof, db) })));
   });
   const mcp = new HubMcpDoor(core,sessions,{groups:groupRooms,direct:rooms,catalog});
+  const gateway=new AgentGateway(core,mcp.auth,groupRooms);
   const invitations = deps.roomInvitations?.(core, groupRooms.invitationHost());
   const access = new AccessRequests(core, catalog);
   // One Needs you item opens the whole owner inbox. No request text or URL crosses the member link.
@@ -767,8 +772,8 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
             } while (dirty);
           } catch { close(); } finally { running = false; }
         };
-        const off = notices.subscribe(() => void push());
-        const heartbeat = setInterval(() => { if (!live() || !ctx.isCurrent?.()) close(); else res.write(": heartbeat\n\n"); }, 15_000); heartbeat.unref();
+        const off = notices.subscribe(() => void withHubOperation("hub.sse.notices", push));
+        const heartbeat = setInterval(() => withHubCallback("hub.sse.heartbeat", () => { if (!live() || !ctx.isCurrent?.()) close(); else res.write(": heartbeat\n\n"); }), 15_000); heartbeat.unref();
         streams.add(close); res.on("close", close);
         res.write(`event: notices\ndata: ${JSON.stringify({ notices: initial })}\n\n`);
         return;
@@ -1246,7 +1251,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
         if (key !== null && waiting.has(key)) return;
         if (++queued > 64) { close(); return; }
         if (key !== null) waiting.add(key);
-        tail = tail.then(async () => {
+        tail = tail.then(() => withHubOperation("hub.sse.project", async () => {
           if (key !== null) waiting.delete(key);
           if (ended) return;
           const finishTiming = core.sendTiming?.start("sse.project");
@@ -1301,7 +1306,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
             }
             writeProjection(event, data);
           } finally { finishTiming?.(); }
-        }).catch(close).finally(() => { queued--; });
+        })).catch(close).finally(() => { queued--; });
       });
       const pushNotices = async () => {
         if (ended || !notices || !noticeVersion) return;
@@ -1316,7 +1321,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
           } while (noticesDirty);
         } catch { close(); } finally { noticesRunning = false; }
       };
-      const heartbeat = setInterval(() => {
+      const heartbeat = setInterval(() => withHubCallback("hub.sse.heartbeat", () => {
         if (!live() || !ctx.isCurrent?.() || fast && !fast.current()) return close();
         if (fast) {
           const nextDeadline = sessions.streamDeadline(streamSession.sessionId);
@@ -1325,8 +1330,8 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
           if (!fast.current()) return close();
         }
         if (!res.write(": heartbeat\n\n")) close();
-      }, 15_000); heartbeat.unref();
-      try { if (notices && noticeVersion) offNotices = notices.subscribe(() => void pushNotices()); }
+      }), 15_000); heartbeat.unref();
+      try { if (notices && noticeVersion) offNotices = notices.subscribe(() => void withHubOperation("hub.sse.notices", pushNotices)); }
       catch { close(); return; }
       streams.add(close); res.on("close", close);
       if (initialNotices && (!res.write(`event: notices\ndata: ${JSON.stringify({ notices: initialNotices })}\n\n`))) return close();
@@ -1774,6 +1779,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
     if(mcp.handle(req,res,url))return true;
     if (deps.companyJoin && live() && handleCompanyJoin(req, res, deps.companyJoin, "browser", deps.log)) return true;
     if (path.startsWith("/hub/v1/")) {
+      countHubRequest(path, method, url.searchParams.get("v") === "2");
       // Fixed labels only. Raw paths can contain names, ids or arbitrary input.
       const caller = /^\/hub\/v1\/rooms\/[^/]+\/messages(?:\/[^/]+)?$/.test(path)
         ? method === "GET" ? "hub.http.messages.read" : "hub.http.messages.write"
@@ -1963,12 +1969,12 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
     groupRooms.publish({ type: "unread.changed", roomId: row.room_id, data: { roomId: row.room_id }, audiencePerson: row.asker });
   }
   function flushSoon(link: HubLinkContext, attempt = 0): void {
-    const t = setTimeout(() => {
+    const t = setTimeout(() => withHubCallback("hub.queue.wake", () => {
       if (!live() || !link.current()) return;
       void rooms.flush(link.fleetId).then((sent) => { if (!sent && attempt < 5) flushSoon(link, attempt + 1); }, () => {});
       groupRooms.agents.wake();
       void deps.pairingNotices?.flushFleet(link).catch(() => {});
-    }, attempt === 0 ? 0 : 100 * attempt);
+    }), attempt === 0 ? 0 : 100 * attempt);
     t.unref?.();
   }
 
@@ -1977,8 +1983,9 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
   recordHubUpdateOutcome(deps.selfUpdate, o => { if (closed) return; core.atomic((_db, tx) => core.audit(tx, { requestId: randomUUID(), actor: { kind: "local-host" },
     action: "hub.update.outcome", result: o.result === "updated" ? "completed" : "denied", reasonCode: `${o.result}:${o.version}`.slice(0, 96) })); });
   return {
+    upgradeAgents:gateway.upgrade.bind(gateway),fenceAgents:()=>gateway.close(),
     retainedContentRefs: () => [...(roomAgentRequests?.retainedNoteRefs() ?? []), ...access.retained()],
-    refreshEligibility: () => closed ? Promise.resolve(0) : eligibilityRefresh.tick(),
+    refreshEligibility: () => closed ? Promise.resolve(0) : withHubOperation("hub.eligibility", () => eligibilityRefresh.tick()),
     checkPerson: async (person) => (await core.readEligibility(person, false, "eligibility-refresh")) !== null,
     recordIneligible: (person) => { if (!closed) core.recordIneligible(person); },
     keptEligibility: (person) => { if (closed) return Promise.reject(new HubProtocolError("unavailable")); return core.keptEligibility(person); },
@@ -1988,12 +1995,16 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       prepareDirectoryRotation: (token, actor) => sessions.prepareDirectoryRotation(token, actor),
       completeDirectoryRotation: (rotation, operationId) => sessions.completeDirectoryRotation(rotation, operationId),
     } satisfies HubDirectoryBrowserSessions),
-    owner: (request, link) => closed ? Promise.resolve({ result: { ok: false as const, code: "unavailable" as const, retryable: true } }) : ownerManage.receive(request, link), ownerManageV1: true as const,
+    owner: (request, link) => closed ? Promise.resolve({ result: { ok: false as const, code: "unavailable" as const, retryable: true } }) : withHubOperation("hub.owner", () => ownerManage.receive(request, link)), ownerManageV1: true as const,
     handle,
     // S1 has validated the frame discriminator against the closed member protocol.
     receive: (frame, link) => withHubOperation("hub.member." + frame.type, () => receive(frame, link)),
-    ...(deps.issuer.signRoomAsker?{roomAskerIdentityV1:true as const}:{}), memberReady: link => { if (link.features.has("person-access-v1")) { accessLinks.set(link.fleetId,link); refreshAccess(); } recommendations.ready(link); fleetUpdates.ready(link); }, memberConnected: link => { fleetVersions.connected(link); agentCatalogs.connected(link); }, memberClosed: fleetId => { accessLinks.delete(fleetId); if (live()) groupRooms.agents.disconnected(fleetId); }, agentIntroV1: true, agentPicturesV1: true,agentCharactersV1: true, features: Object.freeze(["person-access-v1", "agent-intro-defaults-v1", "agent-sharing-v1", "agent-intros-v1", "admin-dashboard-v1", "fleet-update-v1", "rooms-v1", "room-purpose-v1", "room-ask-v1", "room-post-v1", HUB_DIRECT_POST_CAPABILITY, HUB_ROOM_CONTEXT_CAPABILITY, HUB_ROOM_BRIEF_CAPABILITY, HUB_ROOM_MEMBERS_CAPABILITY, HUB_ROOM_HISTORY_CAPABILITY, HUB_ROOM_ANSWER_STATUS_CAPABILITY, HUB_ROOM_REACT_ACK_CAPABILITY, "person-prefs-v1", ...(email ? ["email-notifications-v1"] : []), ...(roomAgentRequests ? ["room-owner-requests-v1"] : []), ...(roomDiscovery ? ["room-agent-discovery-v1"] : []), ...(teams ? ["teams-v1"] : []), ...(deps.roleAdmin ? ["role-settings-v1"] : []), ...(deps.roomAssistant && deps.assistantAdmin ? ["room-assistant-v1"] : []), ...(deps.refreshAuthorization ? ["sharing-pause-v1"] : []), ...(deps.groupHttp ? [GROUP_POLICY_FEATURE, ...(deps.pairingNotices ? ["quick-pairing-v1", HUB_PAIRING_NOTICE_REVIEW_CAPABILITY] : [])] : []),
+    ...(deps.issuer.signRoomAsker?{roomAskerIdentityV1:true as const}:{}),
+    memberReady: link => withHubCallback("hub.link.ready", () => { if (link.features.has("person-access-v1")) { accessLinks.set(link.fleetId,link); refreshAccess(); } recommendations.ready(link); fleetUpdates.ready(link); }),
+    memberConnected: link => withHubCallback("hub.link.connected", () => { fleetVersions.connected(link); agentCatalogs.connected(link); }),
+    memberClosed: fleetId => withHubCallback("hub.link.closed", () => { accessLinks.delete(fleetId); if (live()) groupRooms.agents.disconnected(fleetId); }),
+    agentIntroV1: true, agentPicturesV1: true,agentCharactersV1: true, features: Object.freeze(["person-access-v1", "agent-intro-defaults-v1", "agent-sharing-v1", "agent-intros-v1", "admin-dashboard-v1", "fleet-update-v1", "rooms-v1", "room-purpose-v1", "room-ask-v1", "room-post-v1", HUB_DIRECT_POST_CAPABILITY, HUB_ROOM_CONTEXT_CAPABILITY, HUB_ROOM_BRIEF_CAPABILITY, HUB_ROOM_MEMBERS_CAPABILITY, HUB_ROOM_HISTORY_CAPABILITY, HUB_ROOM_ANSWER_STATUS_CAPABILITY, HUB_ROOM_REACT_ACK_CAPABILITY, "person-prefs-v1", ...(email ? ["email-notifications-v1"] : []), ...(roomAgentRequests ? ["room-owner-requests-v1"] : []), ...(roomDiscovery ? ["room-agent-discovery-v1"] : []), ...(teams ? ["teams-v1"] : []), ...(deps.roleAdmin ? ["role-settings-v1"] : []), ...(deps.roomAssistant && deps.assistantAdmin ? ["room-assistant-v1"] : []), ...(deps.refreshAuthorization ? ["sharing-pause-v1"] : []), ...(deps.groupHttp ? [GROUP_POLICY_FEATURE, ...(deps.pairingNotices ? ["quick-pairing-v1", HUB_PAIRING_NOTICE_REVIEW_CAPABILITY] : [])] : []),
       ...(deps.directoryNotices ? ["directory-security-notices-v1"] : []), ...(deps.memberAddressNotices ? ["member-address-notices-v1"] : []), ...(deps.directorySettings ? [HUB_DIRECTORY_SETTINGS_FEATURE, HUB_DIRECTORY_CA_FEATURE, HUB_DIRECTORY_EDITOR_FEATURE] : [])]),
-    async close() { closed = true; clearInterval(accessTimer); accessLinks.clear(); await email?.close(); agentCatalogs.close(); agentPictures.close(); fleetUpdates.close(); recommendations.close(); fleetVersions.close(); grantSearch.close(); for (const end of streams) end(); await mcp.close(); await groupRooms.close(); await rooms.buttons.close(); rooms.forget(); quota.close(); },
+    async close() { closed = true; gateway.close(); clearInterval(accessTimer); accessLinks.clear(); await email?.close(); agentCatalogs.close(); agentPictures.close(); fleetUpdates.close(); recommendations.close(); fleetVersions.close(); grantSearch.close(); for (const end of streams) end(); await mcp.close(); await groupRooms.close(); await rooms.buttons.close(); rooms.forget(); quota.close(); },
   };
 }

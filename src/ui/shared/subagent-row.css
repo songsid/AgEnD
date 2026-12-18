@@ -10,6 +10,7 @@
 .subagent-item p { white-space: pre-wrap; overflow-wrap: anywhere; margin-block: var(--s-2); }
 .subagent-report { color: var(--text-2); }
 
-.subagent-progress > summary::before { content: "▸"; flex: none; }
+.subagent-progress > summary::before { content: "▸"; flex: none; transition: transform var(--t-fast, 120ms) var(--ease, cubic-bezier(0.2, 0, 0, 1)); }   /* #5500: it turns */
 .subagent-progress[open] > summary::before { transform: rotate(90deg); }
 .subagent-scroll-hint { margin: 0 var(--s-3) var(--s-2); }
+@media (prefers-reduced-motion: reduce) { .subagent-progress > summary::before { transition: none; } }

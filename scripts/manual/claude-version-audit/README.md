@@ -13,6 +13,10 @@ These are the scripts behind the version-gate audits of the claude-code backend,
 
 Both were run on 2026-10-08. `OLD` and `NEW` pick the pair; they default to 292 and 294, so the commands for the first audit stay unchanged.
 
+## 2.1.351 → 2.1.352 (M-4781)
+
+`m4781-screens.sh` (OLD=351 NEW=352) runs, on both versions, the screens behind the CLI watch's real findings: the trust dialog (a plain folder, a repository root, a repository subfolder at 160 and 60 columns, a 12-row window), a Read outside the folder in default mode, a project `.mcp.json` server (its approval, then its tool's permission card), and `--resume` of an id with no session. Every 2.1.352 screen matched its 2.1.351 one. 2.1.352's standalone "Trust this folder?" and its consent row "… from this project's .mcp.json" appeared on none of these paths. The two resume "variants" the precheck flagged are other text: a new internal error on a subagent-wake path, and the account-switch text, which 2.1.351 has too. The `.mcp.json` dialog's cursor starts on "Continue without using this MCP server", so the script moves Up twice to choose "Use this MCP server".
+
 ## 2.1.348 → 2.1.351 (M-4720)
 
 `m4720-screens.sh` (OLD=348 NEW=351) captures the two screens the CLI watch found. It runs inside `unshare -rn` with `IS_SANDBOX=1` (the namespace maps us to root, and Claude refuses the bypass flag as root without it), on a private tmux socket and scratch homes.

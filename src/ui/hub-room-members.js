@@ -8,7 +8,15 @@ import { hi } from "./hub-agent-intro.js";
 // The dots use the Fleet sidebar's colours (.dot ok / busy / warn / off), so a state reads the same in both.
 // The shell owns the room's detail (and reads it again on member.changed); this panel applies presence.changed in place.
 import { html, useEffect, useState } from "/assets/app-html.js";
-import { lang } from "/assets/app-i18n.js";
+import { lang, register, t } from "/assets/app-i18n.js";
+register("hubExternalMembers",{
+  "en": {
+    "externalRoom": "External agents allowed in this room"
+  },
+  "zh-TW": {
+    "externalRoom": "這個房間允許的外部 Agent"
+  }
+});
 import { hubClient } from "./hub-client.js";
 import { hm } from "./hub-room-members-strings.js";
 import { hroom } from "./hub-room-strings.js";
@@ -148,6 +156,7 @@ export function RoomMembersPanel({ client = hubClient(), roomId, detail, onMenti
   // Me first, then who is online, then the offline and those who have never signed in (spec 8224c4675).
   const personRank = (m) => m.id === meId ? 0 : m.presence === "online" ? 1 : 2;
   const people = data.members.filter(m => m.kind === "person").sort((a, b) => personRank(a) - personRank(b));
+  const external=data.members.filter(m=>m.kind==="external");
   const agents = sortAgents(data.members), heads = headerCounts(data.members);
   const assistant = data.members.find(m => m.kind === "assistant");
   const fold = collapse(agents, AGENTS_SHOWN), shown = expanded ? agents : fold.shown;
@@ -210,10 +219,11 @@ export function RoomMembersPanel({ client = hubClient(), roomId, detail, onMenti
     : null;
   return html`<aside class=${`hub-room-members${compact ? " compact" : ""}`}>
     ${detail.room?.purpose ? html`<section class="hub-room-purpose-panel"><h4>${rp("title")}</h4><p>${detail.room.purpose}</p>${purposeAction}</section>` : purposeAction}
+    ${external.length?html`<section><h4>${t("hubExternalMembers.externalRoom")}</h4><ul>${external.map(a=>html`<li key=${a.id}>${[a.name,a.owner?.name].filter(Boolean).join(" · ")}</li>`)}</ul></section>`:null}
     ${compact ? compactList() : html`<section><h4>${heads.member}</h4>
       <ul>${people.map(person)}</ul>
     </section>
-    ${agents.length ? null : html`<section class="hub-room-no-agents"><h4>${hm("agents")}</h4><p class="note">${!manager && detail.settings?.membersCanAddOwnAgents === true ? hs("noAgentsMember") : hm("noAgents")}</p></section>`}
+    ${agents.length||external.length ? null : html`<section class="hub-room-no-agents"><h4>${hm("agents")}</h4><p class="note">${!manager && detail.settings?.membersCanAddOwnAgents === true ? hs("noAgentsMember") : hm("noAgents")}</p></section>`}
     ${agents.length ? html`<section><h4>${heads.agent}</h4>
       <ul>${shown.map(agentItem)}</ul>
       ${fold.rest ? html`<button type="button" class="btn btn-link hub-members-more" onClick=${() => setExpanded(!expanded)}>${expanded ? hm("fewer") : hroom("moreN", fold.rest)}</button>` : null}

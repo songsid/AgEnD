@@ -489,7 +489,7 @@ html:has(.shell), html:has(.shell) body { overflow: hidden; }
 .act-block .act-sum { display: flex; align-items: center; gap: var(--s-2); min-height: var(--s-7); cursor: pointer; list-style: none; color: var(--text-2); }
 @media (pointer: coarse) { .act-block .act-sum { min-height: var(--tap); } }
 .act-block .act-sum::-webkit-details-marker { display: none; }
-.act-block .act-chev { flex: none; display: inline-flex; transition: transform .15s ease; transform: rotate(-90deg); }
+.act-block .act-chev { flex: none; display: inline-flex; transition: transform var(--t-fast, 120ms) var(--ease, cubic-bezier(0.2, 0, 0, 1)); transform: rotate(-90deg); }
 .act-block[open] .act-chev { transform: none; }
 .act-block .act-ic { flex: none; display: inline-flex; color: var(--text-3); }
 .act-block .act-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); }
@@ -522,7 +522,7 @@ html:has(.shell), html:has(.shell) body { overflow: hidden; }
 .act-block .log-subject { font-size: var(--fs-xs); }
 .act-block .log-head .grow { flex: 1 1 0; min-width: 0; }
 .act-block .log-head .log-cat { flex: none; font-weight: var(--fw-regular); color: var(--text-3); }
-.act-block .log-chev { flex: none; width: 12px; display: inline-flex; align-self: center; color: var(--text-3); transform: rotate(-90deg); transition: transform .15s ease; }
+.act-block .log-chev { flex: none; width: 12px; display: inline-flex; align-self: center; color: var(--text-3); transform: rotate(-90deg); transition: transform var(--t-fast, 120ms) var(--ease, cubic-bezier(0.2, 0, 0, 1)); }
 .act-block .log-chev.none { visibility: hidden; }
 .act-block [aria-expanded="true"] > .log-chev { transform: none; }
 .act-block .log-item.latest .log-subject { font-weight: var(--fw-semibold); color: var(--text); }
@@ -1908,6 +1908,22 @@ img.amb-p { object-fit: contain; }
 .v-li[data-reporting-depth="4"] { margin-inline-start: var(--s-5); }
 .inst-manager { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); font-size: var(--fs-2xs); }
 /* M-4350 PR 2: a sub-topic's row, nested under its parent: the branch mark before its name. */
+/* #5495: put the disclosure beside the row menu. Children use the existing depth and branch mark. */
+.topic-toggle {
+  display: inline-flex; flex-direction: column; align-items: center; justify-content: center;
+  flex: none; min-width: 28px; min-height: 28px; padding: 0; gap: 2px;
+  border: 0; background: transparent; cursor: pointer; line-height: 1;
+  border-radius: var(--r-sm); color: var(--text-2); font-size: var(--fs-sm);
+}
+.topic-toggle:disabled { cursor: default; }
+.topic-toggle:enabled:hover { background: var(--surface-2); color: var(--text); }
+.topic-marks { display: flex; gap: 2px; }
+.topic-marks > span { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.topic-marks > .working { background: var(--ok); }
+.topic-marks > .needs { background: var(--warn); }
+@media (pointer: coarse) {
+  .topic-toggle { min-width: var(--tap); min-height: var(--tap); }
+}
 .inst-branch { flex: none; margin-right: 4px; color: var(--text-3); }
 /* M-4350 PR 2: the header's sub-topic chip — the .hd-chip look, its own class (.hd-chip is the model and effort chips). */
 .sub-topic-hd { margin-left: var(--s-2); padding: 0 var(--s-2); border: 1px solid var(--border); border-radius: var(--r-full); background: transparent; color: var(--text-2);
@@ -6221,10 +6237,18 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .ws-review-card button { justify-self: start; }
 
 /* #5444: keep a long reply inside the active pane, including split chat. */
-.qr { min-width: 0; font-size: var(--fs-sm); color: var(--text-2); }
+.qr { --qr-btn: 32px; min-width: 0; font-size: var(--fs-sm); color: var(--text-2); }
 .qr-line, .qr-list, .qr-edit, .qr-row, .qr-menu { display: flex; align-items: center; min-width: 0; gap: var(--s-1); }
 .qr-list { overflow-x: auto; padding: 4px; }
-.qr button { flex: none; background: var(--surface); color: var(--text); border: 0; border-radius: var(--r-full); padding: 4px 12px; min-height: 32px; cursor: pointer; font: inherit; }
+.qr button { flex: none; background: var(--surface); color: var(--text); border: 0; border-radius: var(--r-full); padding: 4px 12px; min-height: var(--qr-btn); cursor: pointer; font: inherit; }
+/* M-4794: one chevron, rotated when open (the two characters it swapped between drew at different sizes and heights),
+   centred in a round button; and the line keeps the open list's height when folded (the list's 4px padding is
+   outside the button), so the composer does not jump. */
+.qr-line { min-height: calc(var(--qr-btn) + 8px); }
+.qr .qr-fold { display: inline-flex; align-items: center; justify-content: center; padding: 0; width: var(--qr-btn); height: var(--qr-btn); }
+.qr-fold-icon { display: block; transition: transform .15s ease; }
+.qr-fold[aria-expanded="true"] .qr-fold-icon { transform: rotate(90deg); }
+@media (prefers-reduced-motion: reduce) { .qr-fold-icon { transition: none; } }
 .qr .qr-add, .qr .qr-fold { color: var(--accent); }
 .qr .qr-chip { max-width: 95%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; user-select: none; -webkit-touch-callout: none; }
 .qr button:hover, .qr button:focus-visible, .qr .qr-primary { background: var(--accent-dim); color: var(--accent); }
@@ -6238,7 +6262,8 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .qr-row span { flex: 1 1 12rem; white-space: pre-wrap; overflow-wrap: anywhere; }
 .qr-settings button { background: var(--surface-2); }
 @media (max-width: 899px), (pointer: coarse) {
-  .qr button { min-height: 44px; min-width: 44px; }
+  .qr { --qr-btn: 44px; }
+  .qr button { min-width: 44px; }
   .qr-edit textarea { font-size: var(--fs-md); }
 }
 .qr-team { white-space: nowrap; }
