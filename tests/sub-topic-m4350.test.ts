@@ -234,7 +234,7 @@ describe("SubTopicController", () => {
   it("refuses a missing title, a child's own sub-topic and a full cap, creating nothing", async () => {
     const h = harness({ instances: { dev: { working_directory: "/w" } as InstanceConfig, "dev-sub1": child("dev"), "dev-sub2": child("dev"), "dev-sub3": child("dev", { title: "Old" }) } });
     expect(await h.ctl.start({ parent: "dev", title: "  ", startedBy: "Ann" })).toEqual({ error: SUB_TOPIC_TITLE_REFUSAL, code: "sub_topic_title" });
-    expect(await h.ctl.start({ parent: "dev-sub1", title: "x", startedBy: "Ann" })).toEqual({ error: SUB_TOPIC_DEPTH_REFUSAL });
+    expect(await h.ctl.start({ parent: "dev-sub1", title: "x", startedBy: "Ann" })).toEqual({ error: SUB_TOPIC_DEPTH_REFUSAL, code: "sub_topic_not_created" });
     expect(h.ctl.propose("dev-sub1", { title: "x" })).toEqual({ error: SUB_TOPIC_DEPTH_REFUSAL });
     const capped = await h.ctl.start({ parent: "dev", title: "x", startedBy: "Ann" });
     expect("error" in capped && capped.error).toMatch(/^dev already has 3 open sub-topics/);
@@ -587,14 +587,14 @@ describe("Prism #5126 r1: races and boundaries", () => {
     await viWait(() => h2.calls.git.length > 0 || true);
     h2.instances.dev = { ...h2.instances.dev!, agent_nonce: "n2" };
     open();
-    expect(await e).toEqual({ error: "dev changed while the sub-topic was starting." });
+    expect(await e).toEqual({ error: "dev changed while the sub-topic was starting.", code: "sub_topic_not_created" });
     // The person's admission ended meanwhile: refused too.
     const h3 = harness();
     let admitted = true;
     h3.state.createGate = new Promise<void>(res => { open = res; });
     const f = h3.ctl.start({ parent: "dev", title: "F", startedBy: "Ann", stillAdmitted: () => admitted });
     admitted = false; open();
-    expect(await f).toEqual({ error: "admin_only" });
+    expect(await f).toEqual({ error: "admin_only", code: "sub_topic_not_created" });
     expect(h3.calls.created).toEqual([]);
   });
 
@@ -681,7 +681,7 @@ describe("Prism #5126 r2: the remaining fences", () => {
     const s = h.ctl.start({ parent: "dev", title: "A", startedBy: "Ann" });
     h.instances.dev = { ...h.instances.dev! };            // the same values, a new entry
     open();
-    expect(await s).toEqual({ error: "dev changed while the sub-topic was starting." });
+    expect(await s).toEqual({ error: "dev changed while the sub-topic was starting.", code: "sub_topic_not_created" });
     const h2 = harness();
     const { id } = h2.ctl.propose("dev", { title: "Idea", summary: "S" }) as { id: string };
     h2.state.createGate = new Promise<void>(res => { open = res; });
