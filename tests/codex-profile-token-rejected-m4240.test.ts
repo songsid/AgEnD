@@ -1,12 +1,12 @@
 // M-4240 / #5381: only local token expiry warrants login instructions. A refusal to read usage
 // does not establish that the login stopped working for model requests.
-import { onUsageSnapshot, getUsageSnapshot, rejectedUsageProviderIds, usagePayloadForKeys, setUsageFetcherForTests, usageReadsRejected } from "../src/usage/usage-api.js";
+import { setUsageLastGoodFileForTests, onUsageSnapshot, getUsageSnapshot, rejectedUsageProviderIds, usagePayloadForKeys, setUsageFetcherForTests, usageReadsRejected } from "../src/usage/usage-api.js";
 import type { ProviderUsage } from "../src/usage/providers.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { utimesSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { fetchCodexUsage } from "../src/usage/providers.js";
+import { fetchAllUsage, fetchCodexUsage, setUsageProviderDeadlineForTests, setUsageProvidersForTests } from "../src/usage/providers.js";
 import { USAGE_I18N_KEYS } from "../src/usage/i18n-keys.js";
 import { t } from "../src/locale.js";
 
@@ -23,6 +23,9 @@ const future = () => Math.floor(Date.now() / 1000) + 3600, past = () => Math.flo
 beforeEach(() => { vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 401, json: async () => ({}) })); });
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllEnvs();
+  setUsageProviderDeadlineForTests(null);
+  setUsageProvidersForTests(null);
   setUsageFetcherForTests(null);
   vi.unstubAllGlobals();
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
@@ -190,4 +193,64 @@ it("does not merge a previous login's successful plan or numbers into the next r
   expect(row).toMatchObject({ status: "error", metrics: [] });
   expect(row?.plan).toBeUndefined();
   expect(usageReadsRejected("codex")).toBe(true);
+});
+
+it("keeps only other providers' last readings across restart, even with a legacy Codex file", async () => {
+  const home = login(future());
+  const file = join(home, "usage-last-good.json");
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
+    ok: true, status: 200, json: async () => ({ credits: { balance: 5 } }),
+  }));
+  const reading = await fetchCodexUsage(home);
+  const good = [
+    { id: "codex", name: "Codex", ...reading },
+    { id: "codex:work", name: "Codex (work)", ...reading },
+    { id: "kiro", name: "Kiro", status: "ok" as const, metrics: [{ type: "percent" as const, label: "Weekly", used: 42 }] },
+  ];
+  setUsageFetcherForTests(async () => ({ fetchedAt: new Date().toISOString(), providers: good }));
+  await setUsageLastGoodFileForTests(file);
+  expect((await getUsageSnapshot()).providers).toHaveLength(3);
+  await setUsageLastGoodFileForTests(null); // drain the atomic write
+  const saved = JSON.parse(readFileSync(file, "utf8"));
+  expect(Object.keys(saved.rows)).toEqual(["kiro"]);
+
+  // Exercise restore independently of the writer, including files from an older build.
+  for (const provider of good.slice(0, 2)) saved.rows[provider.id] = { at: Date.now(), provider };
+  writeFileSync(file, JSON.stringify(saved));
+  setUsageFetcherForTests(async () => ({ fetchedAt: new Date().toISOString(),
+    providers: good.map(({ id, name }) => ({ id, name, status: "error", error: "offline", metrics: [] })) }));
+  await setUsageLastGoodFileForTests(file);
+  expect((await getUsageSnapshot()).providers).toMatchObject([
+    { id: "codex", status: "error", metrics: [] },
+    { id: "codex:work", status: "error", metrics: [] },
+    { id: "kiro", stale: true, metrics: [{ used: 42 }] },
+  ]);
+});
+
+it.each(["cold", "cached", "switched"])("preserves the request's login on an outer deadline (%s)", async mode => {
+  const home = login(future());
+  vi.stubEnv("AGEND_HOME", home);
+  vi.stubEnv("CODEX_HOME", home);
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  setUsageProvidersForTests([{ id: "codex", name: "Codex", fetch: fetchCodexUsage }]);
+  setUsageProviderDeadlineForTests(100);
+  setUsageFetcherForTests(() => fetchAllUsage({ defaults: {}, instances: {} } as never, "codex"));
+  if (mode === "cached") {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
+      ok: true, status: 200, json: async () => ({ credits: { balance: 5 } }),
+    }));
+    expect((await getUsageSnapshot()).providers[0]?.metrics.length).toBeGreaterThan(0);
+    vi.setSystemTime(Date.now() + 600_000);
+  }
+  let started!: () => void;
+  const inFlight = new Promise<void>(resolve => { started = resolve; });
+  vi.stubGlobal("fetch", () => { started(); return new Promise(() => {}); });
+  const pending = getUsageSnapshot();
+  await inFlight;
+  if (mode === "switched") writeFileSync(join(home, "auth.json"), "{}");
+  await vi.advanceTimersByTimeAsync(101);
+  const { providers } = await pending;
+  if (mode === "switched") expect(providers).toEqual([]);
+  else if (mode === "cached") expect(providers).toMatchObject([{ stale: true, metrics: [{ value: 5 }] }]);
+  else expect(providers).toMatchObject([{ status: "error", errorI18n: { key: "usage.error.unreachable" } }]);
 });

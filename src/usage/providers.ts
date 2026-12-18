@@ -1379,7 +1379,7 @@ async function codexNearestTicketExpiry(headers: Record<string, string>, nowMs: 
   }
 }
 
-export async function fetchCodexUsage(storeHome?: string): Promise<Omit<ProviderUsage, "id" | "name">> {
+export async function fetchCodexUsage(storeHome?: string, scope?: UsageFetchScope): Promise<Omit<ProviderUsage, "id" | "name">> {
   // Monotonic: the deadline this budget is measured against is a timer, which a wall-clock change does not move.
   const startedAt = performance.now();
   // A credential profile owns its own auth.json; without one this is the shared
@@ -1391,6 +1391,7 @@ export async function fetchCodexUsage(storeHome?: string): Promise<Omit<Provider
   try {
     const bytes = await readFile(file);
     current = bindLogin(file, bytes);
+    scope?.onLoginBound?.(current);
     auth = JSON.parse(bytes.toString("utf8"));
   } catch {
     return { status: "no-credentials", hint: "Log in with the Codex CLI (`codex`).", hintI18n: i18n("usage.hint.login_codex"), metrics: [] };
@@ -1830,7 +1831,8 @@ export async function fetchKiroUsage(storeHome?: string): Promise<Omit<ProviderU
 
 // ── Registry ─────────────────────────────────────────────────────────────────
 
-type UsageProvider = { id: string; name: string; profile?: string; noAgents?: true; defaultLogin?: true; fetch: (storeHome?: string, scope?: ClaudeUsageScope) => Promise<Omit<ProviderUsage, "id" | "name">> };
+type UsageFetchScope = ClaudeUsageScope & { onLoginBound?: (current: () => boolean) => void };
+type UsageProvider = { id: string; name: string; profile?: string; noAgents?: true; defaultLogin?: true; fetch: (storeHome?: string, scope?: UsageFetchScope) => Promise<Omit<ProviderUsage, "id" | "name">> };
 
 type UsageFleetConfig = Parameters<typeof listConfiguredProfiles>[0];
 
@@ -1948,7 +1950,7 @@ export function providersForConfig(
         name: provider.id === "codex" ? `${provider.name} (default)` : provider.name,
         ...(provider.id === "codex" ? { defaultLogin: true as const } : {}),
         // Claude's shared row keeps its statusline fallback to the shared instances (#1699); others ignore the scope.
-        fetch: () => provider.fetch(undefined, { besideProfiles: true }),
+        fetch: (_home, scope) => provider.fetch(undefined, { ...scope, besideProfiles: true }),
       });
     }
     rows.push(...profiles.map(profile => ({
@@ -1956,7 +1958,7 @@ export function providersForConfig(
       name: `${provider.name} (${profile})`,
       profile,
       ...profileActivity(config, backendName, profile),
-      fetch: () => provider.fetch(credentialProfileStoreHome(getAgendHome(), backendName, profile), { profile }),
+      fetch: (_home?: string, scope?: UsageFetchScope) => provider.fetch(credentialProfileStoreHome(getAgendHome(), backendName, profile), { ...scope, profile }),
     })));
     return rows;
   });
@@ -2236,15 +2238,20 @@ export async function fetchAllUsage(
   const providers = providersForConfig(config === undefined ? readFleetConfigForUsage() : config, PROVIDERS)
     .filter(p => accountId === undefined || p.id === accountId);
   const results = await Promise.all(providers.map(async (p): Promise<ProviderUsage> => {
-    // An outer timeout has no provider result to vouch for its generation.
-    const unbound = p.id.split(":")[0] === "codex" ? { [loginCurrent]: () => false } : {};
+    // The deadline can win before the provider returns. Keep the guard from
+    // the actual request so a timeout cannot be attributed to a later login.
+    const binding: Pick<ProviderUsage, typeof loginCurrent> = {};
+    const scope: UsageFetchScope = statusChecked ? { statusChecked: true } : {};
+    if (p.id.split(":")[0] === "codex") {
+      scope.onLoginBound = current => { binding[loginCurrent] = current; };
+    }
     try {
-      const outcome = await withDeadline(statusChecked ? p.fetch(undefined, { statusChecked: true }) : p.fetch(), providerDeadlineMs);
+      const outcome = await withDeadline(scope.onLoginBound || statusChecked ? p.fetch(undefined, scope) : p.fetch(), providerDeadlineMs);
       if (outcome === DEADLINE_EXCEEDED) {
         // Fail soft: this row says it could not be read, the rest still answer,
         // and the snapshot returns in bounded time.
         return {
-          id: p.id, name: p.name, ...rowTags(p), ...unbound, status: "error",
+          id: p.id, name: p.name, ...rowTags(p), ...binding, status: "error",
           error: `Could not reach ${p.name}.`,
           errorI18n: i18n("usage.error.unreachable", p.name),
           metrics: [],
@@ -2252,7 +2259,7 @@ export async function fetchAllUsage(
       }
       return { id: p.id, name: p.name, ...rowTags(p), ...outcome };
     } catch (err) {
-      return { id: p.id, name: p.name, ...rowTags(p), ...unbound, status: "error", error: String((err as Error)?.message ?? err), metrics: [] };
+      return { id: p.id, name: p.name, ...rowTags(p), ...binding, status: "error", error: String((err as Error)?.message ?? err), metrics: [] };
     }
   }));
   return {
