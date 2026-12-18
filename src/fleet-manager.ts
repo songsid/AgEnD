@@ -29000,15 +29000,16 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     };
     if (backend === "codex") guard();
     const lease = { key, location, starting: true, backend, profile: this.launchCredentialProfile(config, backend) };
-    if (backend === "codex") this.codexStarts.add(lease);
+    const starts = backend === "codex" ? this.codexStarts : undefined;
+    starts?.add(lease);
     this.credentialLeases.set(name, lease);
-    const drop = () => { this.codexStarts.delete(lease); if (this.credentialLeases.get(name) === lease) this.credentialLeases.delete(name); };
+    const drop = () => { starts?.delete(lease); if (this.credentialLeases.get(name) === lease) this.credentialLeases.delete(name); };
     return {
       reserveProcess: backend === "codex" ? () => {
         guard();
         return reserveCodexProcess(this.dataDir, location);
       } : undefined,
-      published: () => { lease.starting = false; this.codexStarts.delete(lease); },
+      published: () => { lease.starting = false; starts?.delete(lease); },
       release: drop,
       current: c => this.launchCredentialKey(c, backend) === key,
       // A failed start whose CLI may still run: the sign-in stays held (by itself, not by the agent's name) until it is seen gone.

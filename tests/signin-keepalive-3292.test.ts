@@ -496,6 +496,23 @@ setInterval(() => {}, 1000);`);
     const lines = readFileSync(got, "utf8").trim().split("\n").map(l => JSON.parse(l).method ?? `id${JSON.parse(l).id}`);
     expect(lines).toEqual(["initialize"]);                                  // no "initialized", no account/read
   });
+  it("sends no account/read when the final exchange guard throws", async () => {
+    const got = join(scratch(), "received");
+    const bin = fakeBin(`
+const fs = require("fs");
+process.on("SIGINT", () => setTimeout(() => process.exit(0), 100));
+require("readline").createInterface({ input: process.stdin }).on("line", line => {
+  const m = JSON.parse(line);
+  fs.appendFileSync(${JSON.stringify(got)}, m.method + "\\n");
+  if (m.id === 1) console.log(JSON.stringify({ id: 1, result: {} }));
+  if (m.id === 2) process.exit(0);
+});`);
+    const { makeRunners } = await import("../src/signin-keepalive.js");
+    const withdraw = vi.fn(() => { throw Error("login changed"); });
+    await makeRunners({ claude: bin, codex: bin }).codexRefresh(scratch(), new AbortController().signal, withdraw);
+    expect(withdraw).toHaveBeenCalledOnce();
+    expect(readFileSync(got, "utf8").trim().split("\n")).toEqual(["initialize"]);
+  });
   it("control: answered in time, the refresh is asked (initialize, initialized, account/read)", async () => {
     const out = scratch(), got = join(out, "received");
     const bin = fakeBin(`

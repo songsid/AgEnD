@@ -25,7 +25,7 @@ vi.mock("../src/daemon.js", async importOriginal => {
   }
   return { ...mod, Daemon: LaunchlessDaemon };
 });
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, symlinkSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -233,6 +233,73 @@ describe("the real InstanceLifecycle start waits for the hold before its CLI sta
 });
 
 describe("Codex process generations", () => {
+  it("guards both admission and a later spawn during another manager's renewal", async () => {
+    const { SignInKeepAlive, CODEX_REFRESH_AFTER_MS } = await import("../src/signin-keepalive.js");
+    const { codexLocation, reserveCodexProcess } = await import("../src/codex-holders.js");
+    const now = Date.UTC(2026, 11, 1);
+    const location = codexLocation(home);
+    writeFileSync(location, JSON.stringify({ last_refresh: new Date(now - CODEX_REFRESH_AFTER_MS).toISOString(),
+      tokens: { access_token: "fixture", refresh_token: "fixture" } }));
+    const old = await startOn("gpt");
+    old.published();
+    let finish!: () => void;
+    const pause = new Promise<void>(resolve => { finish = resolve; });
+    const refresh = vi.fn(async () => { await pause; return { answered: false, accountNull: false }; });
+    const other = new FleetManager(dir) as any;
+    const ka = new SignInKeepAlive({
+      dataDir: dir, now: () => now, log() {}, changed() {}, homeOf: () => home,
+      acquire: () => other.acquireKeepAliveRun("codex", null),
+      runners: { codexRefresh: refresh, claudeStatus: vi.fn(), claudeFallback: vi.fn(), antigravityModels: vi.fn() },
+    });
+    ka.set("codex", null, true);
+    const run = ka.tick({ force: true });
+    try {
+      await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+      const receipts = join(dir, "codex-holders");
+      expect(readdirSync(receipts).map(file => JSON.parse(readFileSync(join(receipts, file), "utf8"))))
+        .toMatchObject([{ keeper: true, location }]);
+      await expect(startOn("gpt")).rejects.toThrow("renewal has not exited");
+      expect(() => old.reserveProcess()).toThrow("renewal has not exited");
+      const second = codexLocation(join(dir, "credential-profiles", "codex", "new"));
+      expect(() => reserveCodexProcess(dir, second, true)).toThrow("already in use");
+    } finally { finish(); await run; old.release(); }
+    const hold = acquire("codex", null);
+    try { expect(() => old.reserveProcess()).toThrow("renewal has not exited"); }
+    finally { hold.release(); }
+    const free = await startOn("gpt");
+    free.release();
+  });
+
+  it("keeps a start through a same-name replacement and tracks a published alias by location", async () => {
+    const alias = join(dir, "credential-profiles", "codex", "alias");
+    symlinkSync(home, alias, "junction");
+    load("alias");
+    const original = await startOn("gpt");
+    try {
+      load("new");
+      const replacement = await startOn("gpt");
+      replacement.release();
+      expect(fm.keepAliveUsers("codex", null)).toBe("other");
+    } finally { original.release(); }
+    load("alias");
+    const published = await startOn("gpt");
+    try {
+      published.published();
+      fm.daemons.set("gpt", {});
+      expect(fm.keepAliveUsers("codex", null)).toEqual(["gpt"]);
+    } finally { published.release(); rmSync(alias); }
+  });
+
+  it("treats a corrupt receipt as held", async () => {
+    const { codexLocation, codexProcessHeld } = await import("../src/codex-holders.js");
+    const receipts = join(dir, "codex-holders");
+    mkdirSync(receipts, { recursive: true });
+    const file = join(receipts, "invalid.json");
+    writeFileSync(file, "{");
+    try { expect(codexProcessHeld(dir, codexLocation(home))).toBe(true); }
+    finally { rmSync(file); }
+  });
+
   it("keeps both old holders through a failed switch, agent replacement and Fleet restart", async () => {
     const { spawn } = await import("node:child_process");
     const { once } = await import("node:events");
@@ -295,7 +362,6 @@ describe("Codex process generations", () => {
     }
   });
   it("an unconfirmed pane stays held under an alias and cannot be cleared by the next generation", async () => {
-    const { symlinkSync } = await import("node:fs");
     const { reserveCodexProcess, codexLocation, codexProcessHeld } = await import("../src/codex-holders.js");
     const alias = join(dir, "alias");
     symlinkSync(join(dir, "w"), alias, "junction");
