@@ -164,7 +164,7 @@ import { handleWebIconRequest, useAppIconStore } from "./web-icons.js";
 import { AppIconStore } from "./web-app-icon.js";
 import { trackWebServer, type WebServerDrain } from "./web-server-drain.js";
 import { renderPublicLinkProgress, ThrottledMessageEditor, type PublicLinkProgress } from "./public-link-progress.js";
-import { PublicWebLink, publicLinkNamedHostname, publicLinkPreviewHostname, publicLinkSettings } from "./public-web-link.js";
+import { PublicWebLink, publicLinkAutoOpen, publicLinkNamedHostname, publicLinkPreviewHostname, publicLinkSettings } from "./public-web-link.js";
 import { PublicLinkAutoOpen } from "./public-link-auto-open.js";
 import { clearPublicLinkOwner, readPublicLinkOwner, writePublicLinkOwner } from "./public-link-owner.js";
 import { PUBLIC_PREVIEW_FRAME_SRC, PUBLIC_PREVIEW_TUNNEL_DIR, PublicPreview, publicPreviewWanted } from "./public-preview.js";
@@ -2240,7 +2240,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       const classic = topicMode && (fleet.channel || fleet.channels?.length) ? this.classicChannels?.getAll() ?? [] : [];
       if (others.length > 0 || classic.length > 0) await this.startInstancesWithConcurrency(others, topicMode, () => {}, classic);
       await this.announceUpdateCommitted(fleet, topicMode);
-      if (topicMode && (fleet.channel || fleet.channels?.length)) this.startPublicLinkAutoOpen();  // as startAll does, after the ready line
+      if (topicMode && (fleet.channel || fleet.channels?.length)) this.startPublicLinkAutoOpen();  // trials open only on commit
       this.clearSettledUpdateMarker(this.updateTrialBootMarker);                                  // now the post-update fleet
       this.updateTrialBootMarker = null;
     })();
@@ -17640,6 +17640,30 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     this.hubEffectsReady = true;
     this.observeHubSwitches();
 
+    // A remembered fixed link needs a live General binding. For that boot
+    // alone, let the adapters connect alongside General instead of behind it.
+    const startAdapters = async () => {
+      // An adapter becoming reachable during startup can receive messages; make
+      // all existing topic ids routable before opening that inbound path.
+      this.routing.rebuild(fleet);
+      this.reregisterClassicChannels();
+
+      try {
+        await this.startSharedAdapter(fleet);
+      } catch (err) {
+        this.logger.error({ err }, "startSharedAdapter failed — fleet continues without some adapters");
+      }
+      // Now that there is somewhere to deliver: a classicBot.yaml that already
+      // holds an unmatchable id at boot is the COMMON case, and reporting it
+      // before the adapter existed meant the operator heard nothing at all.
+      this.reportClassicUnrecoverableIds();
+    };
+    const useAdapters = topicMode && (fleet.channel || fleet.channels?.length) && !this.updateTrialUnheld();
+    let adapterStartup: Promise<void> | null = null;
+    if (useAdapters && !this.updateTrial && publicLinkAutoOpen(fleet.web) && readPublicLinkOwner(this.dataDir)) {
+      adapterStartup = startAdapters();
+    }
+
     if (generals.length > 0) {
       for (const [name, cfg] of generals) {
         try {
@@ -17662,28 +17686,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       }
     }
 
-    // The adapter must exist before General can receive the progress message.
-    // Start it after General is ready, in parallel with the remaining CLIs, so
-    // progress is visible without adding adapter startup time to the critical path.
-    let adapterStartup: Promise<void> | null = null;
     let progressStart: Promise<boolean> = Promise.resolve(false);
-    // M-3770 part 3 (Fable (b)): a trial whose hold couldn't be armed takes no inbound at all (no hold, no agents).
-    if (topicMode && (fleet.channel || fleet.channels?.length) && !this.updateTrialUnheld()) {
-      // An adapter becoming reachable during startup can receive messages; make
-      // all existing topic ids routable before opening that inbound path.
-      this.routing.rebuild(fleet);
-      this.reregisterClassicChannels();
-      adapterStartup = (async () => {
-        try {
-          await this.startSharedAdapter(fleet);
-        } catch (err) {
-          this.logger.error({ err }, "startSharedAdapter failed — fleet continues without some adapters");
-        }
-        // Now that there is somewhere to deliver: a classicBot.yaml that already
-        // holds an unmatchable id at boot is the COMMON case, and reporting it
-        // before the adapter existed meant the operator heard nothing at all.
-        this.reportClassicUnrecoverableIds();
-      })();
+    if (useAdapters) {
+      adapterStartup ??= startAdapters();
       // M-3770 part 4: a trial posts no restart progress or ready line; its commit posts the ready line (startAgents).
       if (!this.updateTrial) progressStart = adapterStartup.then(() => {
         // M-2738: a web-started update's target is a web surface too (src/web-update.ts): no chat message to adopt.
@@ -17878,10 +17883,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           generalThreadId != null ? String(generalThreadId) : undefined,
         );
       }
-      // #named-link-ttl: a named link with auto_open comes back now — after the web listener and the chat connections.
-      // M-3770 2.5: not in an update trial, which may still be abandoned (the old fleet then opens its own): the commit
-      // opens it, once the agents are up (startAgentsAfterTrial).
-      if (!this.updateTrial) this.startPublicLinkAutoOpen();
+      // Preserve the late opportunity if the owner only became valid during
+      // topic setup or adapter recovery. Never replace an early runner or retry.
+      if (!this.updateTrial && !this.publicLinkAutoOpen) this.startPublicLinkAutoOpen();
     } else {
       await this.announceWebRestartDone(pendingUpdateProgress);
     }
@@ -18253,6 +18257,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const channelConfigs = fleet.channels ?? (fleet.channel ? [fleet.channel] : []);
     if (channelConfigs.length === 0) return;
 
+    // Capture the boot, including trial status: a slow login can outlive
+    // the adapter wait, a trial commit or even this startAll invocation.
+    const boot = this.startupMemoryDeadline;
+    const earlyOwner = !this.updateTrial && publicLinkAutoOpen(fleet.web) ? readPublicLinkOwner(this.dataDir) : null;
     // Start ALL adapters in parallel — any single failure doesn't block others.
     const settled = channelConfigs.map(() => false);
     // Each connection is recorded (connected, or retrying with its retry scheduled) as its own login settles.
@@ -18261,7 +18269,15 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         ? this.startSingleAdapter(fleet, cfg)
         : this.startAdditionalAdapter(cfg)
       ).then(() => ({ status: "fulfilled" as const }), (reason: unknown) => ({ status: "rejected" as const, reason }))
-        .then(result => { settled[i] = true; this.recordAdapterStartup(cfg, result); })
+        .then(result => {
+          settled[i] = true;
+          this.recordAdapterStartup(cfg, result);
+          if (earlyOwner && earlyOwner.adapterId === (cfg.id ?? cfg.type) && result.status === "fulfilled"
+            && boot === this.startupMemoryDeadline && !this.shuttingDown && this.healthServerListening
+            && !this.publicLinkAutoOpen && this.rememberedPublicOwner()?.adapterId === earlyOwner.adapterId) {
+            this.startPublicLinkAutoOpen();
+          }
+        })
         .catch(err => this.logger.error({ err }, "Recording a chat connection's startup failed")));
     // #2642: bounded. Startup continues past a connection still logging in after this long (ClassicBot instances,
     // READY); that connection is recorded, or retried, when its login settles, and joins the fleet as it would anyway.
@@ -34817,6 +34833,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const ownerAppControl = this.ownerAppControl; this.ownerAppControl = null;
     const ownerAppStopped = ownerAppControl?.close();
     this.publicLinkAutoOpen?.stop();
+    this.publicLinkAutoOpen = null;
     // M-3399: a stop (a restart, an update) is not a person closing the link: the fixed link's sessions are kept.
     const publicStopped = this.publicWebLink?.close("fleet shutdown", undefined, { keepNamedSessions: true });
     this.webRemoteAccessState?.close();                                // #3008: an unsaved switch gets its last write

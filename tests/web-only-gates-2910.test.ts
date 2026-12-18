@@ -38,10 +38,12 @@ describe("#2910 web-only fleet: what it is, and the mode its agents run in", () 
     expect(fm.match(/channel\?\.mode === "topic"/g)?.length ?? 0).toBe(1);
     expect(web.match(/channel\?\.mode === "topic"/g)?.length ?? 0).toBe(0);
     expect((fm.match(/daemonTopicMode\(/g)?.length ?? 0) >= 7 && web.includes("daemonTopicMode(ctx.fleetConfig)")).toBe(true);
-    // The scheduler's block opens on topic mode alone (web-only included), the adapters' still on a channel (and, M-3770
-    // 2.5, not in an update trial that holds no inbound).
-    expect([fm.includes("    if (topicMode) {\n      const schedulerConfig: SchedulerConfig"), fm.includes("if (topicMode && (fleet.channel || fleet.channels?.length) && !this.updateTrialUnheld()) {\n      // An adapter becoming reachable")])
-      .toEqual([true, true]);
+    // Web-only fleets get the scheduler. Both early and ordinary adapter starts
+    // require a channel and exclude trials that hold no inbound traffic.
+    expect(fm).toContain("    if (topicMode) {\n      const schedulerConfig: SchedulerConfig");
+    expect(fm).toContain("const useAdapters = topicMode && (fleet.channel || fleet.channels?.length) && !this.updateTrialUnheld();");
+    expect(fm).toContain("if (useAdapters && !this.updateTrial && publicLinkAutoOpen(fleet.web) && readPublicLinkOwner(this.dataDir)) {\n      adapterStartup = startAdapters();");
+    expect(fm).toMatch(/if \(useAdapters\) \{\s*adapterStartup \?\?= startAdapters\(\);/);
   });
 });
 
