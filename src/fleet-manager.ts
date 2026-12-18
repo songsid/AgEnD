@@ -134,7 +134,7 @@ import { buildFleetInstructions } from "./instructions.js";
 import { SubagentService } from "./subagent-service.js";
 import { QuotaNotices, type QuotaNoticePolicy } from "./usage/quota-notices.js";
 import { quotaNoticeRule } from "./quota-notice-config.js";
-import { usageRefreshContext, onUsageSnapshot, rejectedUsageProviderIds, tokenRefusedUsageProviderIds, usageReadsRejected, usageReadsTokenRefused } from "./usage/usage-api.js";
+import { setUsageWaitLogger, usageRefreshContext, onUsageSnapshot, rejectedUsageProviderIds, tokenRefusedUsageProviderIds, usageReadsRejected, usageReadsTokenRefused } from "./usage/usage-api.js";
 import { supportsVerifiedKiroMigration, getCachedKiroCliCompatibility, kiroV1DbPath, kiroV2SessionsDir } from "./backend/kiro.js";
 import { listKiroV1Sessions, readKiroClassicLinks } from "./backend/kiro-identity.js";
 import { readKiroV1SavedModel } from "./backend/kiro-retired-model.js";
@@ -18376,6 +18376,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   private startQuotaBackgroundReads(): void {
+    setUsageWaitLogger(event => this.logger.info(event, "Usage read deferred"));
     if (!this.quotaNotices) {
       this.quotaNotices = new QuotaNotices({
         file: join(this.dataDir, "quota-notices.json"), policy: () => this.quotaNoticePolicy(),
@@ -35746,6 +35747,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (this.quotaReadTimer) { clearInterval(this.quotaReadTimer); this.quotaReadTimer = null; }
     if (this.capacityTimer) { clearInterval(this.capacityTimer); this.capacityTimer = null; }
     setCapacityLookup(null);
+    setUsageWaitLogger(null);
     if (this.discordPresenceEagerTimer) { clearTimeout(this.discordPresenceEagerTimer); this.discordPresenceEagerTimer = null; }
     this.discordPresenceEagerPending = false;
     // Cancel-button timers were never cleared here. The idle-check interval is not

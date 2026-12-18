@@ -298,7 +298,7 @@ it("rebuilds a deferred Claude family from last-good before caching five minutes
       { id: "claude", name: "Claude", fetch: async (_, scope) => {
         if (!scope?.profile || (scope.hostOnly && scope.profile === "withdrawn")) return { status: "no-credentials", metrics: [] };
         reads.push(scope.profile);
-        return { status: "ok", retryAfterSec: reads.length === 1 ? 60 : undefined,
+        return { status: "ok", retryAfterSec: reads.length === 1 ? 310 : undefined,
           metrics: [{ type: "percent", label: "Weekly", used: profiles.indexOf(scope.profile) + 20 }] };
       } },
       { id: "muse", name: "Muse", fetch: async () => ({ status: "ok", metrics: [] }) },
