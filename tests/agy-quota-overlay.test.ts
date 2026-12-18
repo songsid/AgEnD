@@ -3,6 +3,7 @@ import { setAuthCheckRunnerForTests } from "../src/login-flows.js";
 import { EventEmitter } from "node:events";
 import {
   parseResetsIn,
+  retireAntigravityLogin,
   reportProviderRateLimit,
   getProviderRateLimit,
   clearProviderRateLimitsForTests,
@@ -115,6 +116,16 @@ describe("wiring: pty_error → alert → usage row", () => {
     lifecycle.attachIncidentHandlers("agy1", daemon);
     return daemon;
   }
+
+  it("ignores late caps from a previous login but accepts the new pane", () => {
+    const old = lifecycleWithBackend("antigravity");
+    retireAntigravityLogin("antigravity");
+    const hit = { name: "agy1", type: "quota", action: "notify", message: CAP_LINE };
+    old.emit("pty_error", hit);
+    expect(getProviderRateLimit("antigravity")).toBeNull();
+    lifecycleWithBackend("antigravity").emit("pty_error", hit);
+    expect(getProviderRateLimit("antigravity")?.message).toBe(CAP_LINE);
+  });
 
   it("an antigravity quota error registers the alert", () => {
     const daemon = lifecycleWithBackend("antigravity");
