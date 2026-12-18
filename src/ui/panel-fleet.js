@@ -194,7 +194,8 @@ export function measureTabsFit(root) {
   const others = [...head.children].filter(el => el !== title && el !== nav && w(el) > 0);   // tools, sidebar buttons
   return tabsFit({
     room: w(head) - px(hs.paddingLeft) - px(hs.paddingRight),
-    title: sum(parts, natural) + px(getComputedStyle(title).columnGap) * Math.max(0, parts.length - 1),
+    // Older panels can still present a capped memory chip in the title.
+    title: sum(parts, el => el.querySelector?.(".host-mem") ? w(el) : natural(el)) + px(getComputedStyle(title).columnGap) * Math.max(0, parts.length - 1),
     tabs: sum(items, w) + px(getComputedStyle(nav).columnGap) * Math.max(0, items.length - 1),
     tools: sum(others, w),
     gaps: px(hs.columnGap) * (others.length + 1),
