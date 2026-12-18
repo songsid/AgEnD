@@ -75,16 +75,24 @@ export function credentialHelpUrl(method){return "https://songsid.github.io/AgEn
  * body) before the handler can answer credential_local_verified_required. It is the same refusal, so it reads the same:
  * the local-only note, and Subscription sign-in goes on through the public sign-in flow. */
 export const LINK_REFUSED="public web request refused";
-async function api(profile,method="GET",body,helper=false){
+// Bound the GET and response body together. The account list is best-effort, but
+// losing the credential read must never turn into permission to start.
+async function timedRead(ms, read) {
+ const controller = new AbortController();
+ const timer = setTimeout(() => controller.abort(), ms);
+ try { return await read(controller.signal); }
+ finally { clearTimeout(timer); }
+}
+async function api(profile,method="GET",body,helper=false,signal){
  const path=(helper?"/ui/claude-credentials/setup-token":"/ui/claude-credentials")+(method==="GET"&&profile?"?profile="+encodeURIComponent(profile):"");
- try{const r=await fetch(path,{method,credentials:"same-origin",cache:"no-store",...(body?{headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}:{})});const result=await r.json();
+ try{const r=await fetch(path,{method,signal,credentials:"same-origin",cache:"no-store",...(body?{headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}:{})});const result=await r.json();
   if(r.status===404&&result?.error===LINK_REFUSED)return {ok:false,error:"credential_local_verified_required",linkRefused:true};
   return {ok:r.ok,...result};}
  catch{return {ok:false,error:"credential_unavailable"};}
 }
 /** M-4314: this host account's row on Accounts — whether it is already connected, and as whom (masked). Best-effort. */
-async function accountRow(profile){
- try{const response=await fetch("/ui/accounts",{credentials:"same-origin",cache:"no-store"});if(!response.ok)return null;
+async function accountRow(profile,signal){
+ try{const response=await fetch("/ui/accounts",{signal,credentials:"same-origin",cache:"no-store"});if(!response.ok)return null;
   const view=await response.json();return view.clis?.find(cli=>cli.backend==="claude-code")?.rows?.find(row=>row.scope?.kind==="host"&&(row.profile||null)===(profile||null))||null;
  }catch{return null;}
 }
@@ -96,11 +104,13 @@ export function connectedAccount(row){
  return {identity:row.identity?.apiKey===true?null:identityText(row.identity)||null};
 }
 async function loadConnection(profile){
- const [result,row]=await Promise.all([api(profile),accountRow(profile)]);const envSetupToken=result.envSetupToken===true||row?.envSetupToken===true;
+ const read = helper => timedRead(15_000, signal => api(profile, "GET", undefined, helper, signal));
+ const [result,row] = await Promise.all([read(false), timedRead(5_000, signal => accountRow(profile, signal))]);
+ const envSetupToken=result.envSetupToken===true||row?.envSetupToken===true;
  const connected=envSetupToken?null:connectedAccount(row);
  if(result.ok)return {...result,local:!result.setupTokenOnly,connected,envSetupToken};
  if(result.error!=="credential_local_verified_required")return result;
- const helper=guestPage()?{ok:false,guest:true}:result.linkRefused?await api(profile,"GET",undefined,true):null;
+ const helper=guestPage()?{ok:false,guest:true}:result.linkRefused?await read(true):null;
  const tokenRead=helper?{tokenRead:helper}:{};
  if(!row||row.credentialUnavailable)return {...result,...tokenRead};
  return {ok:true,local:false,verificationRequired:result.verificationRequired,credential:row.credential||null,connected,envSetupToken,...tokenRead};

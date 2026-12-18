@@ -243,7 +243,8 @@ describe("on: the newest steps, live, older on demand", () => {
     const pg = await app("/ui/log/web-dev");
     olderBtn(pg).click(); await settle(8);
     expect(state(pg)).toEqual([1, true]);
-    expect(pg.root.querySelector(".p-log .log-notice")?.textContent).toBe("A new conversation began: showing it from its latest steps.");
+    expect(pg.root.querySelector(".p-log .log-notice .notice-trigger")?.textContent).toContain("New conversation · Latest steps shown");
+    expect(pg.root.querySelector(".p-log .log-notice .notice-detail")?.textContent).toBe("A new conversation began: showing it from its latest steps.");
   });
   it("control: an older page held while nothing is trimmed applies when it lands", async () => {
     let release!: (v: unknown) => void;
@@ -304,7 +305,8 @@ describe("on: the newest steps, live, older on demand", () => {
     answers = [WINDOW, ON({ steps: [step("o1.0", { kind: "user", body: "new" })], reset: true, key: "3-4", after: 10 })];
     const pg = await app("/ui/log/web-dev");
     await tick();
-    expect(pg.root.querySelector(".p-log .log-notice")?.textContent).toBe("A new conversation began: showing it from its latest steps.");
+    expect(pg.root.querySelector(".p-log .log-notice .notice-trigger")?.textContent).toContain("New conversation · Latest steps shown");
+    expect(pg.root.querySelector(".p-log .log-notice .notice-detail")?.textContent).toBe("A new conversation began: showing it from its latest steps.");
     expect(rows(pg)).toHaveLength(1);
     // Another page load (the old page gone first: one page at a time, as a browser has).
     await pg.unmount(); pg.restore(); mounted.splice(mounted.indexOf(pg), 1);

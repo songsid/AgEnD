@@ -175,25 +175,25 @@ describe("kept across a restart", () => {
       // One bad entry is skipped, the valid one beside it still loads, and a read never breaks (Prism #2257 P2).
       const valid = { at: t0, provider: good(t0) };
       for (const [why, bad] of [
-        ["a null metric", { at: t0, provider: { ...good(t0), id: "codex", metrics: [null] } }],
-        ["a metric of the wrong shape", { at: t0, provider: { ...good(t0), id: "codex", metrics: [{ type: "percent", label: "S", used: "91" }] } }],
-        ["an unparsable reset", { at: t0, provider: { ...good(t0), id: "codex", metrics: [{ type: "percent", label: "S", used: 1, resetsAt: "soon" }] } }],
-        ["a time no Date can hold", { at: Number.MAX_VALUE, provider: { ...good(t0), id: "codex" } }],
-        ["a time in the future", { at: t0 + 8 * 24 * HOUR, provider: { ...good(t0), id: "codex" } }],
-        ["a plan of the wrong type", { at: t0, provider: { ...good(t0), id: "codex", plan: 5 } }],
-        ["a pool of the wrong shape (#2240)", { at: t0, provider: { ...good(t0), id: "codex", metrics: [{ type: "percent", label: "S", used: 1, pool: { label: 5 } }] } }],
-        ["a pool whose words are junk (#2460 review)", { at: t0, provider: { ...good(t0), id: "codex", metrics: [{ type: "percent", label: "S", used: 1, pool: { label: "Gemini", labelI18n: { key: 5 } } }] } }],
+        ["a null metric", { at: t0, provider: { ...good(t0), id: "agy", metrics: [null] } }],
+        ["a metric of the wrong shape", { at: t0, provider: { ...good(t0), id: "agy", metrics: [{ type: "percent", label: "S", used: "91" }] } }],
+        ["an unparsable reset", { at: t0, provider: { ...good(t0), id: "agy", metrics: [{ type: "percent", label: "S", used: 1, resetsAt: "soon" }] } }],
+        ["a time no Date can hold", { at: Number.MAX_VALUE, provider: { ...good(t0), id: "agy" } }],
+        ["a time in the future", { at: t0 + 8 * 24 * HOUR, provider: { ...good(t0), id: "agy" } }],
+        ["a plan of the wrong type", { at: t0, provider: { ...good(t0), id: "agy", plan: 5 } }],
+        ["a pool of the wrong shape (#2240)", { at: t0, provider: { ...good(t0), id: "agy", metrics: [{ type: "percent", label: "S", used: 1, pool: { label: 5 } }] } }],
+        ["a pool whose words are junk (#2460 review)", { at: t0, provider: { ...good(t0), id: "agy", metrics: [{ type: "percent", label: "S", used: 1, pool: { label: "Gemini", labelI18n: { key: 5 } } }] } }],
       ] as const) {
-        writeFileSync(file, JSON.stringify({ v: 1, rows: { claude: valid, codex: bad } }));
-        setUsageFetcherForTests(async () => ({ fetchedAt: iso(Date.now()), providers: [expired, { ...expired, id: "codex", name: "Codex" }] }));
+        writeFileSync(file, JSON.stringify({ v: 1, rows: { claude: valid, agy: bad } }));
+        setUsageFetcherForTests(async () => ({ fetchedAt: iso(Date.now()), providers: [expired, { ...expired, id: "agy", name: "Antigravity" }] }));
         await setUsageLastGoodFileForTests(file);
         const [c, x] = (await getUsageSnapshot()).providers;
         expect([c!.stale, c!.metrics[1]!.used, x!.status, x!.stale], why).toEqual([true, 64, "error", undefined]);
       }
       // #2240: a metric's pool (agy's Gemini 4 Argon…) is kept across a restart.
-      const pooled = { ...good(t0), id: "codex", metrics: [{ type: "percent", label: "Gemini 4 Argon (weekly)", used: 12, windowMs: 6048e5, pool: { label: "Gemini 4 Argon", labelI18n: { key: "usage.metric.named", args: ["Gemini 4 Argon"] } } }] };
-      writeFileSync(file, JSON.stringify({ v: 1, rows: { claude: valid, codex: { at: t0, provider: pooled } } }));
-      setUsageFetcherForTests(async () => ({ fetchedAt: iso(Date.now()), providers: [expired, { ...expired, id: "codex", name: "Codex" }] }));
+      const pooled = { ...good(t0), id: "agy", metrics: [{ type: "percent", label: "Gemini 4 Argon (weekly)", used: 12, windowMs: 6048e5, pool: { label: "Gemini 4 Argon", labelI18n: { key: "usage.metric.named", args: ["Gemini 4 Argon"] } } }] };
+      writeFileSync(file, JSON.stringify({ v: 1, rows: { claude: valid, agy: { at: t0, provider: pooled } } }));
+      setUsageFetcherForTests(async () => ({ fetchedAt: iso(Date.now()), providers: [expired, { ...expired, id: "agy", name: "Antigravity" }] }));
       await setUsageLastGoodFileForTests(file);
       const kept = (await getUsageSnapshot()).providers[1]!;
       expect([kept.stale, kept.metrics[0]!.pool]).toEqual([true, pooled.metrics[0]!.pool]);

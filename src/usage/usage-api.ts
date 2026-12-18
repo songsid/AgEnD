@@ -14,8 +14,9 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { FleetConfig } from "../types.js";
 import type { Logger } from "pino";
+import { currentReading, loginCurrent } from "./codex-generation.js";
 import { deferred, measured } from "./read-receipt.js";
-import { defaultUsageProviderIds, codexUsage401, redactManagedClaudeUsage, fetchAllUsage, isHostLoginUsageProvider, isIdleUsageAccount, type ProviderUsage, type UsageMetric, type UsageStaleCause } from "./providers.js";
+import { defaultUsageProviderIds, redactManagedClaudeUsage, fetchAllUsage, isHostLoginUsageProvider, isIdleUsageAccount, type ProviderUsage, type UsageMetric, type UsageStaleCause } from "./providers.js";
 import { museUsageRevision } from "../muse-usage-relay.js";
 import { credentialProfileLogin } from "../backend/credential-profile.js";
 import { hostFacts } from "../cli-registry.js";
@@ -262,6 +263,7 @@ function loadLastGood(now: number): void {
     const data = JSON.parse(readFileSync(lastGoodFile(), "utf8")) as { v?: number; rows?: Record<string, unknown> };
     if (data?.v !== 1 || !data.rows || typeof data.rows !== "object") return;
     for (const [id, entry] of Object.entries(data.rows)) {
+      if (id.split(":")[0] === "codex") continue; // No cross-process proof of the previous login.
       if (!isLastGood(entry, now) || entry.provider.id !== id || now - entry.at >= LAST_KNOWN_MAX_MS || lastGood.has(id)) continue;
       lastGood.set(id, entry);
     }
@@ -272,7 +274,7 @@ function loadLastGood(now: number): void {
 function saveLastGood(): void {
   if (!lastGoodFile) return;
   const path = lastGoodFile();
-  const body = JSON.stringify({ v: 1, rows: Object.fromEntries(lastGood) });
+  const body = JSON.stringify({ v: 1, rows: Object.fromEntries([...lastGood].filter(([, g]) => !g.provider[loginCurrent])) });
   lastGoodWrite = lastGoodWrite.then(async () => {
     const tmp = `${path}.${process.pid}.tmp`;
     await writeFile(tmp, body, { mode: 0o600 });
@@ -319,7 +321,7 @@ function isExpiredFailure(p: ProviderUsage): boolean {
 /** Snapshot only. Never log the submitted id, provider text or credential data. */
 export function usageRefreshContext(id: string) {
   const row = cache?.payload.providers.find(p => p.id === id);
-  if (!row) return null;
+  if (!row || !currentReading(row)) return null;
   const source = row.hintI18n?.key.startsWith("usage.hint.statusline_") ? "statusline"
     : row.via === "usage-signin" || ((id === "claude" || id.startsWith("claude:")) && row.metrics.length && !row.observedAt)
       ? "token" : "unknown";
@@ -327,19 +329,8 @@ export function usageRefreshContext(id: string) {
 }
 
 /**
- * M-4240 S2: whether the snapshot the fleet holds (at most STALE_MAX_MS old, never a fetch) reads this provider's login as
- * rejected or expired. A Codex usage 401 qualifies for guarded keep-alive even while its meters show a usage error.
- */
-export function usageReadsRejected(providerId: string, now: number = Date.now()): boolean {
-  if (!cache || now - cache.at > STALE_MAX_MS) return false;
-  const p = cache.payload.providers.find(x => x.id === providerId);
-  return !!p && readsRejected(p);
-}
-const readsRejected = (p: ProviderUsage): boolean =>
-  p[codexUsage401] === true || (p.status === "error" ? isExpiredFailure(p) : p.stale === true && p.staleCause === "expired");
-/**
  * M-4296: a Claude usage read the server refused (401/403) with an access token that had not expired — its error row,
- * or the last known numbers kept with that error. Unlike `readsRejected`, an access token that only lapsed (normal for
+ * or the last known numbers kept with that error. An access token that only lapsed (normal for
  * a login whose agents sit idle) does not count: only a refusal says the login itself is gone.
  */
 const readsTokenRefused = (p: ProviderUsage): boolean =>
@@ -352,11 +343,6 @@ export function usageReadsTokenRefused(providerId: string, now: number = Date.no
 /** M-4296: the providers a snapshot reads as refused (the rule of usageReadsTokenRefused). */
 export function tokenRefusedUsageProviderIds(payload: UsagePayload): string[] {
   return payload.providers.filter(readsTokenRefused).map(p => p.id);
-}
-
-/** M-4240 S2: the providers a snapshot reads as rejected or expired (the same rule as usageReadsRejected). */
-export function rejectedUsageProviderIds(payload: UsagePayload): string[] {
-  return payload.providers.filter(readsRejected).map(p => p.id);
 }
 
 /**
@@ -378,7 +364,7 @@ function ageMetric(m: UsageMetric, now: number): UsageMetric {
  */
 function lastKnown(p: ProviderUsage, now: number, cause: UsageStaleCause, hint: Pick<ProviderUsage, "hint" | "hintI18n">): ProviderUsage | null {
   const good = lastGood.get(p.id);
-  if (!good || now - good.at >= LAST_KNOWN_MAX_MS) return null;
+  if (!good || !currentReading(good.provider) || now - good.at >= LAST_KNOWN_MAX_MS) return null;
   try {
     const row = lastKnownRow(p, good, now, cause, hint);
     // Check the grant before caching or notifying observers, as well as at display time.
@@ -397,7 +383,7 @@ function lastKnownRow(p: ProviderUsage, good: LastGood, now: number, cause: Usag
       ...p.read, source: row.read?.source ?? (row.observedAt ? row.id === "muse" ? "reply" : "statusline" : row.via ? "signin" : "service"),
       result: "saved", reason: cause, recordedAt: row.observedAt ?? row.read?.recordedAt, serviceAt: row.read?.serviceAt,
     },
-    ...(p[codexUsage401] ? { [codexUsage401]: true as const } : {}),
+    ...(p[loginCurrent] ? { [loginCurrent]: p[loginCurrent] } : {}),
     stale: true, cachedAt: new Date(good.at).toISOString(), staleCause: cause,
     ...(hint.hint !== undefined ? { hint: hint.hint } : {}), ...(hint.hintI18n ? { hintI18n: hint.hintI18n } : {}),
     metrics: good.provider.metrics.map(m => ageMetric(m, now)),
@@ -441,6 +427,7 @@ function recordServiceWaits(payload: UsagePayload, now: number, opts: { waits?: 
  */
 function withStaleFallback(payload: UsagePayload, waits?: Map<string, number>): UsagePayload {
   const now = Date.now();
+  payload = currentRows(payload);
   recordServiceWaits(payload, now, { waits });
   loadLastGood(now);
   let changed = false;
@@ -510,7 +497,7 @@ function isTransientEmpty(provider: ProviderUsage): boolean {
 }
 
 function hasTransientEmpty(payload: UsagePayload): boolean {
-  return payload.providers.some(isTransientEmpty);
+  return payload.providers.some(p => !currentReading(p) || isTransientEmpty(p));
 }
 
 function json(res: ServerResponse, code: number, body: unknown): void {
@@ -542,7 +529,10 @@ async function usage(force: boolean, allowStale = false): Promise<UsagePayload> 
       for (const row of cache.payload.providers) usageWait(row.id, "source-invalidated");
     } else if (cache.owner.museRevision !== owner.museRevision) usageWait("muse", "source-invalidated");
   }
-  if (!effectiveForce && ownCache && now - ownCache.at < ownCache.ttlMs) {
+  if (!effectiveForce && ownCache && now - ownCache.at < ownCache.ttlMs
+    && (now - ownCache.at < TRANSIENT_CACHE_MS || ownCache.payload.providers.every(currentReading)
+      || [...retryAfterUntil.values()].some(until => until > now)
+      || [...accountForcedAt.values()].some(at => now - at < FORCE_FLOOR_MS))) {
     if (!force) {
       const due = new Set([...ownCache.pending].filter(id => waitEnd(id) <= now && !preparingAccounts.has(id)));
       if (!due.size) return ownCache.payload;
@@ -611,7 +601,7 @@ function waitEnd(id: string): number {
 
 function observeRows(payload: UsagePayload) {
   const ordinary = { ...payload, providers: payload.providers.filter(p => !isIdleKiroDefault(p)) };
-  for (const observer of usageObservers) { try { observer(ordinary); } catch { /* usage reads must survive observer failure */ } }
+  for (const observer of usageObservers) { try { observer(currentRows(ordinary)); } catch { /* usage reads must survive observer failure */ } }
 }
 
 function currentSnapshot(snapshot: UsageCache): boolean {
@@ -803,8 +793,13 @@ export async function getUsageSnapshot(force = false, providerIds?: Iterable<str
   return projectUsage(await usage(force, opts.allowStale === true), providerIds);
 }
 
+function currentRows(snapshot: UsagePayload): UsagePayload {
+  const providers = snapshot.providers.filter(currentReading);
+  return providers.length === snapshot.providers.length ? snapshot : { ...snapshot, providers };
+}
+
 function projectUsage(snapshot: UsagePayload, providerIds?: Iterable<string>, adminPanel = false): UsagePayload {
-  const payload = withCapacity(filterUsageProviders(reageStale(snapshot, Date.now()), providerIds, { hostLogins: true, adminPanel }));
+  const payload = withCapacity(filterUsageProviders(reageStale(currentRows(snapshot), Date.now()), providerIds, { hostLogins: true, adminPanel }));
   return {...payload,providers:payload.providers.map(p => redactManagedClaudeUsage(p))};
 }
 
@@ -887,12 +882,14 @@ export async function refreshUsageAccount(
     if (!owns() || !visible()) return;
     const result = await fetchAllUsage(undefined, id, checked, undefined, { includeIdleDefaults: adminPanel && id === "kiro" });
     if (!owns()) return;
+    if (!result.providers.every(currentReading)) return;
     const receipt = result.providers[0]?.read;
     if (receipt) {
       receipt.requestedAt = new Date(pressedAt).toISOString();
       if (receipt.result === "unchanged" && receipt.recordedAt && Date.parse(receipt.recordedAt) > pressedAt) receipt.result = "record";
     }
     const [fresh] = withStaleFallback(result).providers;
+    if (result.providers.length && (!fresh || !currentReading(fresh))) return;
     snapshot.pending.delete(id);
     snapshot.payload = { ...snapshot.payload, providers: snapshot.payload.providers.flatMap(p =>
       p.id !== id ? [p] : fresh ? [fresh] : []) };
@@ -1210,7 +1207,7 @@ export function handleUsageRequest(
       const payload = projectUsage(snapshot, active);
       // Managed redaction rebuilds empty and statusline rows. Apply the
       // session-only renewal warning last, outside the shared snapshot.
-      const safe = payload.providers;
+      const safe = payload.providers.filter(currentReading);
       // Check session authority after the await. Guest links always retain the ordinary projection.
       const providers = guestRequestOf(req) ? safe : ctx.accountUsageForPanel?.(req, url, safe,
         () => projectUsage(snapshot, active, true).providers) ?? safe;

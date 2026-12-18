@@ -61,7 +61,7 @@ import { isOpenCodeLimit, readPauseReason, clearPausedMarker, writePausedMarker,
 import { writeBackgroundWorkEndedMarker } from "./background-work-ended.js";
 import { resolveTmuxLogicalSize, TmuxManager } from "./tmux-manager.js";
 import type { ClaudePromptObservation } from "./transcript-records.js";
-import { TranscriptMonitor } from "./transcript-monitor.js";
+import { claudeStatuslineBinding, TranscriptMonitor } from "./transcript-monitor.js";
 import { FollowLog } from "./workspace-follow.js";
 import { createTranscriptSource, type TranscriptSource } from "./transcript-sources.js";
 import { TranscriptTurnLedger, type TranscriptTurnEvent } from "./transcript-turns.js";
@@ -3211,6 +3211,8 @@ export class Daemon extends EventEmitter {
     return since === null ? null : now - Math.max(since, this.transcriptActivityAt);
   }
   private requestContextHelper?:RequestContextHelperAdmission;
+  // Set by host lifecycle only. Respawns and wakes also need their own receipt.
+  reserveCodexProcess?: () => { started(pid: number | null | undefined): void };
   private requestContextStartupResources?: {
     pending:number; unknown:boolean;
     windows:Array<{session:string;window:string;pid:number}>;
@@ -6551,7 +6553,13 @@ export class Daemon extends EventEmitter {
     };
     const takeCheckpoint = () => {
       owner = launchIdentity(this.interactionOwner());
-      const path = this.logTranscriptPath();
+      let path = this.logTranscriptPath();
+      // ClassicBot rooms skip the Claude transcript monitor. Read the live status hook at the
+      // paste, never a cached path from before a profile switch. Fleet still checks this path.
+      if (!path && this.config.lightweight && (this.config.backend ?? "claude-code") === "claude-code") {
+        const launch = this.backend?.modelObservationLaunch?.();
+        if (launch) path = claudeStatuslineBinding(this.instanceDir, launch)?.transcriptPath ?? null;
+      }
       checkpoint = null;
       if (!path) return;
       try { const st = statSync(path); checkpoint = { path, ino: st.ino, size: st.size }; } catch { checkpoint = null; }
@@ -16912,6 +16920,7 @@ export class Daemon extends EventEmitter {
     admit();
     let windowId: string;
     this.assertSessionOomAdmission();
+    const codexReceipt = this.reserveCodexProcess?.();
     const retirementResources=this.requestContextStartupResources;
     if(retirementResources)retirementResources.pending++;
     try {
@@ -16926,10 +16935,13 @@ export class Daemon extends EventEmitter {
       windowId = await this.tmux!.createWindow(cmd, resolvedCwd, this.name);
       if (retired && retired !== windowId) this.controlClient?.unregisterWindow(retired);
     }
-    if(retirementResources){
-      const pid=await this.paneHost.getPanePid(this.tmuxSessionName,windowId);
-      if(!pid||!Number.isSafeInteger(pid)||pid<=1)throw Error("Request startup process identity unavailable");
-      retirementResources.windows.push({session:this.tmuxSessionName,window:windowId,pid});
+    if (codexReceipt || retirementResources) {
+      const pid = await this.paneHost.getPanePid(this.tmuxSessionName, windowId).catch(() => null);
+      codexReceipt?.started(pid);
+      if (retirementResources) {
+        if (!pid || !Number.isSafeInteger(pid) || pid <= 1) throw Error("Request startup process identity unavailable");
+        retirementResources.windows.push({session:this.tmuxSessionName,window:windowId,pid});
+      }
     }
     }catch(error){if(retirementResources)retirementResources.unknown=true;throw error;}
     finally{if(retirementResources)retirementResources.pending--;}

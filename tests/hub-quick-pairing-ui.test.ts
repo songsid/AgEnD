@@ -263,3 +263,20 @@ it("marks a Fleet notice reviewed only on confirmation and leaves it in history 
   expect(heading?.querySelector("b")?.textContent).toContain(notice.label);
   expect(heading?.querySelector(".contact-pill.ok")?.textContent).toBe("Reviewed");
 });
+
+it("opens the pending Fleet identity and its review actions together on tap", async () => {
+  const p = await mount(fake(), ui.PairingNotices, {
+    pendingOnly: true, memberOrigin: "https://hub.example.test", memberNotices: [notice],
+  });
+  const toggle = p.root.querySelector(".hub-pairing-line .notice-trigger");
+  const detail = p.root.querySelector(".hub-pairing-line .notice-detail");
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  expect(toggle.textContent).toContain("New Fleet connected · Review access");
+  toggle.click();
+  await settle(3);
+  expect(toggle.getAttribute("aria-expanded")).toBe("true");
+  expect(detail.textContent).toContain(notice.label);
+  expect(detail.querySelector(".hub-fp-full").textContent).toBe(FLEET);
+  expect(detail.querySelector(".hub-notice-actions a").getAttribute("href")).toContain(ID);
+  expect(detail.querySelector("img")).toBeNull();
+});

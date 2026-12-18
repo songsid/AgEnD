@@ -24,6 +24,7 @@ import { claudeUsageSigninDir, judgeSeat, lastSeat, readUsageSigninLogin, refres
  */
 import { normalizeSubscriptionType } from "../claude-auth-status.js";
 import { readFile, writeFile, access, constants } from "node:fs/promises";
+import { bindLogin, loginCurrent } from "./codex-generation.js";
 import { lstatSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import { execFile } from "../child-process.js";
@@ -111,13 +112,11 @@ function grantVersion(dir: string): string | undefined {
   return undefined;
 }
 
-// #5381: in-memory signal for guarded keep-alive, independent of the displayed error and never persisted.
-export const codexUsage401 = Symbol("codexUsage401");
 
 export interface ProviderUsage {
   /** Only a local agent observation can supply this row. */
   recordOnly?: true;
-  [codexUsage401]?: true;
+  [loginCurrent]?: () => boolean;
   [usageGrant]?: string;
   read?: UsageRead;
   /** Real observation time for local CLI/relay readings (not the time the API served them). */
@@ -1381,18 +1380,30 @@ async function codexNearestTicketExpiry(headers: Record<string, string>, nowMs: 
   }
 }
 
-export async function fetchCodexUsage(storeHome?: string): Promise<Omit<ProviderUsage, "id" | "name">> {
+export async function fetchCodexUsage(storeHome?: string, scope?: UsageFetchScope): Promise<Omit<ProviderUsage, "id" | "name">> {
   // Monotonic: the deadline this budget is measured against is a timer, which a wall-clock change does not move.
   const startedAt = performance.now();
   // A credential profile owns its own auth.json; without one this is the shared
   // login, exactly as before.
   const home = storeHome ?? process.env.CODEX_HOME ?? join(homedir(), ".codex");
-  let auth: { tokens?: { access_token?: string; account_id?: string } };
+  const file = join(home, "auth.json");
+  let auth: CodexAuth;
+  let current: () => boolean;
   try {
-    auth = JSON.parse(await readFile(join(home, "auth.json"), "utf8"));
+    const bytes = await readFile(file);
+    current = bindLogin(file, bytes);
+    scope?.onLoginBound?.(current);
+    auth = JSON.parse(bytes.toString("utf8"));
   } catch {
     return { status: "no-credentials", hint: "Log in with the Codex CLI (`codex`).", hintI18n: i18n("usage.hint.login_codex"), metrics: [] };
   }
+  if (!current()) return { status: "error", metrics: [], [loginCurrent]: current };
+  const row = await readCodexMeters(auth, storeHome !== undefined, startedAt);
+  return { ...row, [loginCurrent]: current };
+}
+
+type CodexAuth = { tokens?: { access_token?: string; account_id?: string } };
+async function readCodexMeters(auth: CodexAuth, profile: boolean, startedAt: number): Promise<Omit<ProviderUsage, "id" | "name">> {
   const accessToken = auth?.tokens?.access_token;
   if (!accessToken) {
     return { status: "no-credentials", hint: "auth.json has no OAuth login (API-key-only auth cannot read usage).", hintI18n: i18n("usage.hint.codex_no_oauth"), metrics: [] };
@@ -1400,7 +1411,6 @@ export async function fetchCodexUsage(storeHome?: string): Promise<Omit<Provider
 
   // M-4240: a named account's login lives in its own folder, which a bare `codex` (the default ~/.codex) never touches.
   // Its fix is an agent on it (its next request refreshes the login, through the link into that folder), or Reconnect.
-  const profile = storeHome !== undefined;
   const exp = jwtExpiryMs(accessToken);
   if (exp && exp < Date.now()) {
     return profile
@@ -1427,7 +1437,6 @@ export async function fetchCodexUsage(storeHome?: string): Promise<Omit<Provider
       status: "error", metrics: [],
       error: profile ? "Couldn’t read Codex usage. If an agent uses this account, send it a message to refresh the login. If that doesn’t help, or no agent uses it, press Reconnect in Settings → Accounts." : "Couldn't read Codex usage. Run `codex` once to refresh the login.",
       errorI18n: i18n(profile ? "usage.error.codex_profile_usage_refused" : "usage.error.codex_usage_refused"),
-      ...(res.status === 401 ? { [codexUsage401]: true as const } : {}),
     };
   }
   if (!res.ok) return { status: "error", error: `Usage request failed (HTTP ${res.status}).`, errorI18n: i18n("usage.error.http", res.status), metrics: [] };
@@ -1826,7 +1835,8 @@ export async function fetchKiroUsage(storeHome?: string): Promise<Omit<ProviderU
 
 // ── Registry ─────────────────────────────────────────────────────────────────
 
-type UsageProvider = { showWhileWaiting?: boolean; id: string; name: string; profile?: string; noAgents?: true; defaultLogin?: true; fetch: (storeHome?: string, scope?: ClaudeUsageScope) => Promise<Omit<ProviderUsage, "id" | "name">> };
+type UsageFetchScope = ClaudeUsageScope & { onLoginBound?: (current: () => boolean) => void };
+type UsageProvider = { showWhileWaiting?: boolean; id: string; name: string; profile?: string; noAgents?: true; defaultLogin?: true; fetch: (storeHome?: string, scope?: UsageFetchScope) => Promise<Omit<ProviderUsage, "id" | "name">> };
 
 type UsageFleetConfig = Parameters<typeof listConfiguredProfiles>[0];
 
@@ -1948,7 +1958,7 @@ export function providersForConfig(
         name: provider.id === "codex" || idleKiro ? `${provider.name} (default)` : provider.name,
         ...(provider.id === "codex" || idleKiro ? { defaultLogin: true as const } : {}),
         // Claude's shared row keeps its statusline fallback to the shared instances (#1699); others ignore the scope.
-        fetch: () => provider.fetch(undefined, { besideProfiles: true }),
+        fetch: (_home, scope) => provider.fetch(undefined, { ...scope, besideProfiles: true }),
       });
     }
     rows.push(...profiles.map(profile => ({
@@ -1956,7 +1966,7 @@ export function providersForConfig(
       name: `${provider.name} (${profile})`,
       profile,
       ...profileActivity(config, backendName, profile),
-      fetch: () => provider.fetch(credentialProfileStoreHome(getAgendHome(), backendName, profile), { profile }),
+      fetch: (_home?: string, scope?: UsageFetchScope) => provider.fetch(credentialProfileStoreHome(getAgendHome(), backendName, profile), { ...scope, profile }),
     })));
     return rows;
   });
@@ -2249,13 +2259,20 @@ export async function fetchAllUsage(
   const providers = providersForConfig(config === undefined ? readFleetConfigForUsage() : config, PROVIDERS, inventory)
     .filter(p => (accountId === undefined || p.id === accountId) && (!admit || admit(p.id, { name: p.name, ...rowTags(p) }, p.showWhileWaiting === true)));
   const readOne = async (p: UsageProvider): Promise<ProviderUsage> => {
+    // The deadline can win before the provider returns. Keep the guard from
+    // the actual request so a timeout cannot be attributed to a later login.
+    const binding: Pick<ProviderUsage, typeof loginCurrent> = {};
+    const scope: UsageFetchScope = statusChecked ? { statusChecked: true } : {};
+    if (p.id.split(":")[0] === "codex") {
+      scope.onLoginBound = current => { binding[loginCurrent] = current; };
+    }
     try {
-      const outcome = await withDeadline(statusChecked ? p.fetch(undefined, { statusChecked: true }) : p.fetch(), providerDeadlineMs);
+      const outcome = await withDeadline(scope.onLoginBound || statusChecked ? p.fetch(undefined, scope) : p.fetch(), providerDeadlineMs);
       if (outcome === DEADLINE_EXCEEDED) {
         // Fail soft: this row says it could not be read, the rest still answer,
         // and the snapshot returns in bounded time.
         return {
-          id: p.id, name: p.name, ...rowTags(p), status: "error",
+          id: p.id, name: p.name, ...rowTags(p), ...binding, status: "error",
           error: `Could not reach ${p.name}.`,
           errorI18n: i18n("usage.error.unreachable", p.name),
           metrics: [],
@@ -2263,7 +2280,7 @@ export async function fetchAllUsage(
       }
       return { id: p.id, name: p.name, ...rowTags(p), ...outcome };
     } catch (err) {
-      return { id: p.id, name: p.name, ...rowTags(p), status: "error", error: String((err as Error)?.message ?? err), metrics: [] };
+      return { id: p.id, name: p.name, ...rowTags(p), ...binding, status: "error", error: String((err as Error)?.message ?? err), metrics: [] };
     }
   };
   const results = await Promise.all(providers.map(async p => {

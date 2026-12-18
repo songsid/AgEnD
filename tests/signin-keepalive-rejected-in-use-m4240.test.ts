@@ -1,12 +1,5 @@
 /**
- * M-4240 S2: Keep sign-in alive may refresh a Codex sign-in that is IN USE — only when its usage row reads the login
- * rejected or expired, every user is a running agent that is idle, and the installed codex is ≥ 0.169.0 (measured to
- * reload a login refreshed on disk at its next 401: scripts/manual/signin-keepalive/codex-reload.mjs). Everything else
- * stays "in_use": a row that reads OK, a busy agent, an older or unknown codex, a start or sign-in under way, a ClassicBot
- * room, an agent that names no account on a named sign-in — and never Claude Code.
- * A rejected row whose sign-in was last skipped as in use is looked at once at the snapshot (not a day later).
- * #4965 review: such a run refreshes whatever the file's dates say (a revoked token is still unexpired), and while it
- * runs, deliveries to the idle agents it admitted wait (a turn could otherwise refresh with the token the run spends).
+ * Codex keeps the login even when idle. Only Claude has a read-only early check.
  * Real FleetManager methods; inert: scratch AGEND_HOME, no daemon process, no CLI.
  */
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -22,7 +15,6 @@ vi.mock("../src/daemon.js", async importOriginal => {
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { performance } from "node:perf_hooks";
 
 const home = mkdtempSync(join(tmpdir(), "agend-ka-m4240-home-"));
 process.env.AGEND_HOME = home;
@@ -72,21 +64,18 @@ afterEach(async () => {
 });
 afterAll(async () => { await setUsageLastGoodFileForTests(null); rmSync(dir, { recursive: true, force: true }); rmSync(home, { recursive: true, force: true }); });
 
-describe("M-4240 S2: an in-use Codex sign-in whose usage reads rejected, with every agent idle, may be refreshed", () => {
-  it("the default sign-in: an idle agent on it and a rejected row → admitted (a hold, as for a sign-in nobody uses)", async () => {
+describe("Codex keeps its own sign-in throughout its lifetime", () => {
+  it("an idle agent with a rejected reading still holds the default", async () => {
     running("gpt");
     await usage(rejected(CODEX, "usage.error.token_rejected"));
-    const h = acquire("codex", null);
-    expect(typeof h).toBe("object");
-    expect(acquire("codex", null), "the hold is real: the login window is taken").toBe("busy");
-    h.release();
+    expect(acquire("codex", null)).toBe("in_use");
   });
-  it("a named sign-in: its own row (codex:<profile>) decides; expired and the kept-numbers row count too", async () => {
+  it("a named agent holds its login even on expiry", async () => {
     running("gptnew");
     for (const row of [rejected(`${CODEX}:new`), rejected(`${CODEX}:new`, "usage.error.codex_profile_token_expired"),
       { id: `${CODEX}:new`, status: "ok" as const, stale: true, staleCause: "expired" }]) {
       await usage(row);
-      expect(admitted("codex", "new"), JSON.stringify(row)).toBe(true);
+      expect(admitted("codex", "new"), JSON.stringify(row)).toBe("in_use");
     }
     await usage(rejected(CODEX));                                          // the default's row, not this sign-in's
     expect(admitted("codex", "new")).toBe("in_use");
@@ -114,14 +103,14 @@ describe("M-4240 S2: an in-use Codex sign-in whose usage reads rejected, with ev
     fm.queueWorkers.set("gpt", { busy: true });
     expect(admitted("codex", null)).toBe("in_use");
     fm.queueWorkers.delete("gpt");
-    expect(admitted("codex", null), "the control: idle again").toBe(true);
+    expect(admitted("codex", null), "the control: idle again").toBe("in_use");
   });
-  it("codex older than 0.169.0, or a version not known: in_use", async () => {
+  it("keeps the same admission rule across Codex versions", async () => {
     running("gpt");
     await usage(rejected(CODEX, "usage.error.token_rejected"));
-    for (const v of ["codex-cli 0.168.9", null, "not a version"]) { codexVersion = v; expect(admitted("codex", null), String(v)).toBe("in_use"); }
+    for (const v of ["0.100.0", "0.168.0", "0.169.0", "0.178.0", null, "not a version"]) { codexVersion = v; expect(admitted("codex", null), String(v)).toBe("in_use"); }
     codexVersion = "codex-cli 0.170.1";
-    expect(admitted("codex", null)).toBe(true);
+    expect(admitted("codex", null)).toBe("in_use");
   });
   it("anything but idle running agents: a start under way, a ClassicBot room, an agent naming no account on a named sign-in", async () => {
     await usage(rejected(CODEX, "usage.error.token_rejected"), rejected(`${CODEX}:new`));
@@ -132,7 +121,7 @@ describe("M-4240 S2: an in-use Codex sign-in whose usage reads rejected, with ev
     writeFileSync(join(dir, "classicBot.yaml"), "channels:\n  room1:\n    channelId: '1'\n    adapterId: telegram\n    instanceName: r\n    backend: codex\n");
     expect(admitted("codex", null)).toBe("in_use");
     rmSync(join(dir, "classicBot.yaml"));
-    expect(admitted("codex", null), "the control").toBe(true);
+    expect(admitted("codex", null), "the control").toBe("in_use");
     // An unleased running agent whose setting names no account may be on any: it holds a named sign-in.
     running("gptnew");
     expect(admitted("codex", "new")).toBe("in_use");
@@ -144,8 +133,8 @@ describe("M-4240 S2: an in-use Codex sign-in whose usage reads rejected, with ev
   });
 });
 
-describe("M-4240 S2: a rejected row is looked at once at the snapshot when its sign-in was last skipped as in use", () => {
-  it("only codex entries that are on and were last in_use, and only for a row read as rejected", async () => {
+describe("early read-only check", () => {
+  it("checks only the refused Claude row, never Codex", async () => {
     fm.startSignInKeepAlive = (FleetManager.prototype as any).startSignInKeepAlive;
     const ka = fm.keepAliveService();
     const entries = [
@@ -159,8 +148,8 @@ describe("M-4240 S2: a rejected row is looked at once at the snapshot when its s
     const tick = vi.spyOn(ka, "tick").mockResolvedValue(undefined);
     fm.startSignInKeepAlive();
     await usage(rejected(CODEX, "usage.error.token_rejected"), rejected(`${CODEX}:new`), rejected(`${CODEX}:other`), rejected(`${CLAUDE}:spare`, "usage.error.token_rejected"));
-    // M-4296: the in-use Claude sign-in whose read was refused is looked at too — its read-only look (admission stays "in_use").
-    expect(tick.mock.calls).toEqual([[{ only: { backend: "claude-code", profile: "spare" } }], [{ only: { backend: "codex", profile: null } }]]);
+    // Only Claude receives the read-only check.
+    expect(tick.mock.calls).toEqual([[{ only: { backend: "claude-code", profile: "spare" } }]]);
     tick.mockClear();
     await usage({ id: CODEX, status: "ok" });
     expect(tick).not.toHaveBeenCalled();
@@ -168,38 +157,8 @@ describe("M-4240 S2: a rejected row is looked at once at the snapshot when its s
   });
 });
 
-describe("#4965 review F1: while a run admitted on an in-use sign-in refreshes, deliveries to its idle agents wait", () => {
-  it("a delivery to an admitted agent waits until release(); an agent on another sign-in, and a run nobody uses, hold nothing", async () => {
-    running("gpt"); running("gptnew");
-    await usage(rejected(CODEX, "usage.error.token_rejected"));
-    const sent: string[] = [];
-    for (const name of ["gpt", "gptnew"]) fm.instanceIpcClients.set(name, { connected: true, send: (w: any) => { sent.push(`${name}:${w.text}`); return true; } });
-    try {
-      const h = acquire("codex", null);
-      expect(h).toMatchObject({ rejected: true });
-      const toHeld = fm.sendWhenConnected("gpt", { type: "fleet_inbound", text: "hi" });
-      const toOther = await fm.sendWhenConnected("gptnew", { type: "fleet_inbound", text: "other" });
-      await new Promise(r => setTimeout(r, 30));
-      expect([toOther, sent]).toEqual([true, ["gptnew:other"]]);
-      expect([...fm.keepAliveHeldAgents.keys()]).toEqual(["gpt"]);
-      h.release();
-      expect(fm.keepAliveHeldAgents.size, "released: nothing left held").toBe(0);
-      expect(await toHeld).toBe(true);
-      expect(sent).toEqual(["gptnew:other", "gpt:hi"]);
-      // A run on a sign-in nobody uses: an ordinary hold — no `rejected`, no delivery held.
-      fm.daemons.clear(); sent.length = 0;
-      const plain = acquire("codex", null);
-      expect(typeof plain === "object" && "rejected" in plain).toBe(false);
-      running("gpt");
-      expect(await fm.sendWhenConnected("gpt", { type: "fleet_inbound", text: "free" })).toBe(true);
-      expect(sent).toEqual(["gpt:free"]);
-      plain.release();
-    } finally { fm.instanceIpcClients.delete("gpt"); fm.instanceIpcClients.delete("gptnew"); }
-  });
-});
-
-describe("#4965 review: a run admitted as rejected refreshes Codex whatever the file's dates say", () => {
-  it("not due by its dates: an ordinary run records not_needed; a rejected admission runs the refresh", async () => {
+describe("ordinary renewal", () => {
+  it("a rejected reading cannot force a login that is not due", async () => {
     const DAY = 86_400_000, now = Date.now();
     const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64url");
     const outcome = async (hold: Record<string, unknown>) => {
@@ -216,28 +175,14 @@ describe("#4965 review: a run admitted as rejected refreshes Codex whatever the 
       return [ka.list()[0]!.record?.outcome, codexRefresh.mock.calls.length];
     };
     expect(await outcome({})).toEqual(["not_needed", 0]);
-    expect(await outcome({ rejected: true })).toEqual(["needs_sign_in", 1]);
+    expect(await outcome({ rejected: true })).toEqual(["not_needed", 0]);
   });
 });
 
-describe("M-4295: a final `uncertain` delivery is not one on its way; refused looks are remembered", () => {
+describe("M-4295: a final `uncertain` delivery is not one on its way", () => {
   // The outbox as countForTarget reads it: rows for this agent, counted when their state is in the list asked for.
   const outboxWith = (...rowStates: string[]) => ({ countForTarget: (_name: string, asked: readonly string[]) => rowStates.filter(s => asked.includes(s)).length });
   const ON_ITS_WAY = ["queued", "retry_wait", "delivering", "submission_started", "reconciliation_pending"];
-
-  it("keep-alive: an idle agent whose only rows are old uncertain ones is idle; each state still on its way keeps it in_use", async () => {
-    const outbox = fm.deliveryOutbox;
-    try {
-      await usage(rejected(CODEX, "usage.error.token_rejected"));
-      running("gpt");
-      fm.deliveryOutbox = outboxWith("uncertain", "uncertain", "delivered", "failed", "cancelled");
-      expect(admitted("codex", null), "12-09: 11 weeks-old uncertain rows kept Ridge busy forever").toBe(true);
-      for (const state of ON_ITS_WAY) {
-        fm.deliveryOutbox = outboxWith("uncertain", state);
-        expect(admitted("codex", null), state).toBe("in_use");
-      }
-    } finally { fm.deliveryOutbox = outbox; }
-  });
 
   it("the account switch's idle check reads the same way", () => {
     const outbox = fm.deliveryOutbox;
@@ -256,39 +201,6 @@ describe("M-4295: a final `uncertain` delivery is not one on its way; refused lo
     } finally { fm.deliveryOutbox = outbox; }
   });
 
-  it("a refused look is not repeated on every snapshot: once per sign-in per 10 minutes while the row stays rejected", async () => {
-    fm.startSignInKeepAlive = (FleetManager.prototype as any).startSignInKeepAlive;
-    const ka = fm.keepAliveService();
-    vi.spyOn(ka, "list").mockReturnValue([
-      { backend: "codex", profile: null, enabled: true, record: { outcome: "in_use" } },
-      { backend: "codex", profile: "new", enabled: true, record: { outcome: "in_use" } },
-    ]);
-    vi.spyOn(ka, "start").mockImplementation(() => {});
-    const tick = vi.spyOn(ka, "tick").mockResolvedValue(undefined);
-    let now = 1_000_000;
-    const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
-    try {
-      fm.keepAliveRejectedLooks.clear();
-      fm.startSignInKeepAlive();
-      const both = () => usage(rejected(CODEX, "usage.error.token_rejected"), rejected(`${CODEX}:new`));
-      await both();
-      expect(tick.mock.calls).toEqual([[{ only: { backend: "codex", profile: null } }], [{ only: { backend: "codex", profile: "new" } }]]);
-      tick.mockClear();
-      now += 60_000; await both();
-      now += 8 * 60_000; await both();
-      expect(tick, "still refused, still rejected: no look a minute later, nor nine").not.toHaveBeenCalled();
-      now += 60_000; await both();
-      expect(tick).toHaveBeenCalledTimes(2);
-      tick.mockClear();
-      // The default's row reads OK once: its memory goes, and its next rejected read looks at once. "new" stays remembered.
-      now += 60_000; await usage({ id: CODEX, status: "ok" }, rejected(`${CODEX}:new`));
-      now += 60_000; await both();
-      expect(tick.mock.calls).toEqual([[{ only: { backend: "codex", profile: null } }]]);
-    } finally {
-      clock.mockRestore();
-      fm.stopKeepAliveUsageObserver?.(); fm.stopKeepAliveUsageObserver = null;
-    }
-  });
 });
 
 describe("M-4296: the facts keep-alive's read-only look takes about an in-use Claude sign-in", () => {

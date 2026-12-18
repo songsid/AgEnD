@@ -25,12 +25,13 @@ vi.mock("../src/daemon.js", async importOriginal => {
   }
   return { ...mod, Daemon: LaunchlessDaemon };
 });
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, symlinkSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const home = mkdtempSync(join(tmpdir(), "agend-ka-adm-home-"));
 process.env.AGEND_HOME = home;
+process.env.CODEX_HOME = home;
 const { FleetManager } = await import("../src/fleet-manager.js");
 const { InstanceLifecycle } = await import("../src/instance-lifecycle.js");
 
@@ -182,7 +183,7 @@ describe("the real InstanceLifecycle start waits for the hold before its CLI sta
     order.length = 0; failStart = false;
     let admit!: (v: unknown) => void;
     const calls: string[] = [];
-    const hold = { published: () => calls.push(`published:${lc.daemons.has("worker")}`), release: () => calls.push("release"), current: () => true, unknownEnd: () => calls.push("unknownEnd") };
+    const hold = { reserveProcess: vi.fn(), published: () => calls.push(`published:${lc.daemons.has("worker")}`), release: () => calls.push("release"), current: () => true, unknownEnd: () => calls.push("unknownEnd") };
     let asked = false;
     const { lc, root } = lifecycle(() => { asked = true; return new Promise(r => { admit = r; }); });
     const started = lc.start("worker", { working_directory: join(root, "w"), backend: "codex" } as never, false);
@@ -193,6 +194,7 @@ describe("the real InstanceLifecycle start waits for the hold before its CLI sta
     await started;
     expect(order).toEqual(["daemon.start"]);
     expect(calls).toEqual(["published:true"]);
+    expect(lc.daemons.get("worker")?.reserveCodexProcess).toBe(hold.reserveProcess);
   });
   let recheck: (() => Promise<boolean>) | null = null;
   const failing = async (ended: boolean | "throws") => {
@@ -227,5 +229,152 @@ describe("the real InstanceLifecycle start waits for the hold before its CLI sta
     await lc.start("worker", { working_directory: join(root, "w"), backend: "codex" } as never, false);
     expect(calls).toEqual(["release#1", "published#2"]);
     expect(order).toEqual(["daemon.start"]);
+  });
+});
+
+describe("Codex process generations", () => {
+  it("guards both admission and a later spawn during another manager's renewal", async () => {
+    const { SignInKeepAlive, CODEX_REFRESH_AFTER_MS } = await import("../src/signin-keepalive.js");
+    const { codexLocation, reserveCodexProcess } = await import("../src/codex-holders.js");
+    const now = Date.UTC(2026, 11, 1);
+    const location = codexLocation(home);
+    writeFileSync(location, JSON.stringify({ last_refresh: new Date(now - CODEX_REFRESH_AFTER_MS).toISOString(),
+      tokens: { access_token: "fixture", refresh_token: "fixture" } }));
+    const old = await startOn("gpt");
+    old.published();
+    let finish!: () => void;
+    const pause = new Promise<void>(resolve => { finish = resolve; });
+    const refresh = vi.fn(async () => { await pause; return { answered: false, accountNull: false }; });
+    const other = new FleetManager(dir) as any;
+    const ka = new SignInKeepAlive({
+      dataDir: dir, now: () => now, log() {}, changed() {}, homeOf: () => home,
+      acquire: () => other.acquireKeepAliveRun("codex", null),
+      runners: { codexRefresh: refresh, claudeStatus: vi.fn(), claudeFallback: vi.fn(), antigravityModels: vi.fn() },
+    });
+    ka.set("codex", null, true);
+    const run = ka.tick({ force: true });
+    try {
+      await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+      const receipts = join(dir, "codex-holders");
+      expect(readdirSync(receipts).map(file => JSON.parse(readFileSync(join(receipts, file), "utf8"))))
+        .toMatchObject([{ keeper: true, location }]);
+      await expect(startOn("gpt")).rejects.toThrow("renewal has not exited");
+      expect(() => old.reserveProcess()).toThrow("renewal has not exited");
+      const second = codexLocation(join(dir, "credential-profiles", "codex", "new"));
+      expect(() => reserveCodexProcess(dir, second, true)).toThrow("already in use");
+    } finally { finish(); await run; old.release(); }
+    const hold = acquire("codex", null);
+    try { expect(() => old.reserveProcess()).toThrow("renewal has not exited"); }
+    finally { hold.release(); }
+    const free = await startOn("gpt");
+    free.release();
+  });
+
+  it("keeps a start through a same-name replacement and tracks a published alias by location", async () => {
+    const alias = join(dir, "credential-profiles", "codex", "alias");
+    symlinkSync(home, alias, "junction");
+    load("alias");
+    const original = await startOn("gpt");
+    try {
+      load("new");
+      const replacement = await startOn("gpt");
+      replacement.release();
+      expect(fm.keepAliveUsers("codex", null)).toBe("other");
+    } finally { original.release(); }
+    load("alias");
+    const published = await startOn("gpt");
+    try {
+      published.published();
+      fm.daemons.set("gpt", {});
+      expect(fm.keepAliveUsers("codex", null)).toEqual(["gpt"]);
+    } finally { published.release(); rmSync(alias); }
+  });
+
+  it("treats a corrupt receipt as held", async () => {
+    const { codexLocation, codexProcessHeld } = await import("../src/codex-holders.js");
+    const receipts = join(dir, "codex-holders");
+    mkdirSync(receipts, { recursive: true });
+    const file = join(receipts, "invalid.json");
+    writeFileSync(file, "{");
+    try { expect(codexProcessHeld(dir, codexLocation(home))).toBe(true); }
+    finally { rmSync(file); }
+  });
+
+  it("keeps both old holders through a failed switch, agent replacement and Fleet restart", async () => {
+    const { spawn } = await import("node:child_process");
+    const { once } = await import("node:events");
+    const { SignInKeepAlive, CODEX_REFRESH_AFTER_MS } = await import("../src/signin-keepalive.js");
+    const now = Date.UTC(2026, 11, 1);
+    const auth = join(home, "auth.json");
+    const writeLogin = (at: number) => writeFileSync(auth, JSON.stringify({
+      last_refresh: new Date(at).toISOString(), tokens: { access_token: "synthetic", refresh_token: "single-use" },
+    }));
+    writeLogin(now - CODEX_REFRESH_AFTER_MS);
+    const children = [1, 2].map(() => spawn(process.execPath, ["-e", "process.stdin.resume()"], { detached: true, stdio: "pipe" }));
+    const exits = children.map(c => once(c, "exit"));
+    try {
+      for (const child of children) {
+        const generation = await startOn("gpt");
+        const receipt = generation.reserveProcess();
+        expect(acquire("codex", null)).toBe("in_use");
+        receipt.started(child.pid);
+        generation.published();
+      }
+      fm.daemons.clear();
+      load("new");
+      const next = await startOn("gpt");
+      next.release();
+      const restarted = new FleetManager(dir) as any;
+      const attempt = () => restarted.acquireKeepAliveRun("codex", null);
+      const exchange = vi.fn(async (_dir: string, _signal: AbortSignal, send?: () => void) => {
+        send?.();
+        writeLogin(now);
+        return { answered: true, accountNull: false };
+      });
+      const keeper = new SignInKeepAlive({
+        dataDir: dir, now: () => now, log() {}, changed() {}, homeOf: () => home, acquire: attempt,
+        runners: { codexRefresh: exchange, claudeStatus: vi.fn(), claudeFallback: vi.fn(), antigravityModels: vi.fn() },
+      });
+      keeper.set("codex", null, true);
+      await keeper.tick({ force: true });
+      expect(exchange).not.toHaveBeenCalled();
+      expect(attempt()).toBe("in_use");
+      const independent = restarted.acquireKeepAliveRun("codex", "new");
+      expect(typeof independent).toBe("object");
+      independent.release();
+      children[1]!.stdin!.end();
+      await exits[1];
+      await keeper.tick({ force: true });
+      expect(exchange).not.toHaveBeenCalled();
+      expect(attempt()).toBe("in_use");
+      children[0]!.stdin!.end();
+      await exits[0];
+      await keeper.tick();
+      expect(keeper.list()[0]?.record?.outcome).toBe("refreshed");
+      await keeper.tick({ force: true });
+      expect(exchange).toHaveBeenCalledOnce();
+      const free = attempt();
+      expect(typeof free).toBe("object");
+      free.release();
+    } finally {
+      for (const child of children) child.stdin?.end();
+      await Promise.all(exits);
+    }
+  });
+  it("an unconfirmed pane stays held under an alias and cannot be cleared by the next generation", async () => {
+    const { reserveCodexProcess, codexLocation, codexProcessHeld } = await import("../src/codex-holders.js");
+    const alias = join(dir, "alias");
+    symlinkSync(join(dir, "w"), alias, "junction");
+    const old = reserveCodexProcess(dir, codexLocation(alias));
+    old.started(null);
+    expect(() => reserveCodexProcess(dir, codexLocation(join(dir, "w")), true)).toThrow();
+    const current = reserveCodexProcess(dir, codexLocation(join(dir, "w")));
+    current.exited();
+    expect(codexProcessHeld(dir, codexLocation(join(dir, "w")))).toBe(true);
+    old.exited();
+    const keeper = reserveCodexProcess(dir, codexLocation(alias), true);
+    expect(() => reserveCodexProcess(dir, codexLocation(join(dir, "w")))).toThrow();
+    keeper.exited();
+    expect(codexProcessHeld(dir, codexLocation(alias))).toBe(false);
   });
 });

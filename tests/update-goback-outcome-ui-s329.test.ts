@@ -39,7 +39,7 @@ const mount = async (body: unknown, loadedVersion?: string) => {
   await p.mount(h(shell.Shell, { panels: panels() })); await settle(10);
 };
 const line = () => p.root.querySelector(".update-line");
-const buttons = () => [...(line()?.querySelectorAll("button") ?? [])].map((b: any) => b.textContent || b.getAttribute("aria-label"));
+const buttons = () => [...(line()?.querySelectorAll(".update-actions button") ?? [])].map((b: any) => b.textContent || b.getAttribute("aria-label"));
 
 describe("S-329: went back", () => {
   it("a tab still on the version it left: went back, the data, Reload — never 'updated'", async () => {

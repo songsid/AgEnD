@@ -337,7 +337,8 @@ describe("M-4735 consecutive Hub posts", () => {
     expect(css).toContain(".hub-room-page .msg + .hub-continuation > .meta > .sender");
     expect(css).toMatch(/\.msg \+ \.hub-continuation\s*\{[^}]*margin-block-start: calc\(-1 \* var\(--s-4\)\)/);
     expect(css).toMatch(/\.msg-person:has\(\+ \.hub-continuation\)\s*\{[^}]*display: grid/);
-    expect(css).toContain("grid-template-columns: minmax(0, max-content) auto; justify-content: start;");
+    expect(css).toContain("grid-template-columns: minmax(0, max-content) 1fr;");
+    expect(css).toContain("> .msg-tools { place-self: center start; }");
     expect(css).toContain("li.hub-settings-row, .hub-agent-rooms li");
     expect(css).not.toMatch(/(^|[},])\s*\.hub-settings-row\s*[,\{]/m);
   });
