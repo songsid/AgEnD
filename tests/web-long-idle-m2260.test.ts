@@ -235,8 +235,15 @@ describe("never a dead end", () => {
     appStore.set({ hydration: "failed", retryHydration: retry, connection: "live" });
     await p.mount(h(shell.ConnectionLine, {}));
     await settle(5);
-    const buttons = [...p.root.querySelectorAll("button")].map((b: any) => b.textContent.trim());
-    expect(buttons).toEqual(["Try again", "Reload the page"]);
+    const [toggle, ...actions] = [...p.root.querySelectorAll("button")];
+    expect(toggle).toBe(p.root.querySelector(".notice-trigger"));
+    expect(toggle!.getAttribute("aria-expanded")).toBe("false");
+    toggle!.click();
+    await settle(5);
+    expect(toggle!.getAttribute("aria-expanded")).toBe("true");
+    expect(actions.map(b => b.textContent.trim())).toEqual(["Try again", "Reload the page"]);
+    actions[0]!.click();
+    expect(retry).toHaveBeenCalledOnce();
     await p.unmount();
     appStore.set({ hydration: "ok", retryHydration: null });
   });
