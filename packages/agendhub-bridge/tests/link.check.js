@@ -100,3 +100,21 @@ test('an unaccepted agent, expired work or a refused lease never enters the mail
   assert.equal(attempts,0);
   assert.equal(journal.pending('a').length,0);
 });
+
+test('a withdrawal ends local work before notifying only the original mailbox',async t=>{
+  const {socket,journal,calls}=peer(t,'withdrawn');
+  journal.reserve('a','q',q.expiresAt);
+  journal.delivered('q','m');
+  const notices=[];
+  const link=new Link(socket,[agent],{
+    async *replies(){yield {sender:'local',replyTo:'m',text:'late'}},
+    async cancel(address,mailbox){
+      notices.push([address,mailbox,journal.pending('a').length]);
+      throw Error('closed terminal');
+    }
+  },journal);
+  await link.start();
+  await link.reconcile('a');
+  assert.deepEqual(notices,[['local','m',0]]);
+  assert.deepEqual(calls.map(c=>c.type),['hello','reconcile','reconcile']);
+});

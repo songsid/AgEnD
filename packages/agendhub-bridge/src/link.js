@@ -9,6 +9,7 @@ import {digest} from './journal.js';
  * @property {() => Promise<void>} ready
  * @property {(choices: string[]) => Promise<Array<{ref:string,address:string,name:string}>>} select
  * @property {(address:string, question:object, signal:AbortSignal) => Promise<{mailbox:string,deferred?:boolean}>} deliver
+ * @property {(address:string, mailbox:string, signal:AbortSignal) => Promise<void>} [cancel]
  * @property {(signal:AbortSignal) => AsyncIterable<{sender:string,replyTo:string,text:string}>} replies
  */
 const capabilities=['external-agent-v1','receipts-v1','reconcile-v1','room-ask-v1'];
@@ -109,8 +110,16 @@ export class Link {
       }
       for(const row of rows){
         const state=payload.outstanding.find(x=>x.messageId===row.mid)?.state;
-        if(['answered','withdrawn','cancelled','failed'].includes(state))this.journal.finish(row.mid);
-        else if(!row.mailbox)await this.rpc('receipt',{stage:'uncertain',messageId:row.mid},id);
+        if(['answered','withdrawn','cancelled','failed'].includes(state)){
+          // End the local answer path even if the status notification fails.
+          this.journal.finish(row.mid);
+          const agent=this.agents.get(id);
+          if(agent&&row.mailbox&&!row.answer&&!this.closed.signal.aborted&&
+             (state==='withdrawn'||state==='cancelled')){
+            try{await this.driver.cancel?.(agent.address,row.mailbox,this.closed.signal);}
+            catch{/* A closed mailbox cannot receive status. Never repeat the question. */}
+          }
+        }else if(!row.mailbox)await this.rpc('receipt',{stage:'uncertain',messageId:row.mid},id);
         else{
           if(state==='admitted')await this.rpc('receipt',{stage:'delivered',messageId:row.mid},id);
           if(row.answer)await this.answer(id,row.mid,row.answer);
