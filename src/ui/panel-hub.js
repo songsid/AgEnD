@@ -1927,14 +1927,14 @@ const durationField = (days, setDays) => html`<label class="field"><span>${ho("a
   ${OWNER_DAYS.map(d => html`<option value=${String(d)}>${ownerDays(d)}</option>`)}
   </select></label>`;
 
-function AskAccess({ request, refresh }) {
+function AskAccess({ target, request, refresh }) {
   const [open, setOpen] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState("");
   const [need, setNeed] = useState(""), [days, setDays] = useState(7);
   const submit = async () => {
     if (busy || request.reason) return;
     setBusy(true);
     try {
-      const result = await hubClient().askAccess({ owner:request.owner, days, need:need.trim() });
+      const result = await hubClient().askAccess({ ...(target.person ? { owner: target.person } : target), days, need:need.trim() });
       if (result.ok) { setOpen(false); setNeed(""); }
       else setError(errText(result));
       await refresh();
@@ -2035,7 +2035,7 @@ function PersonPage({ params }) {
             <div class="hub-row-text"><h2>${data.name}</h2><span class="note">${[data.login, data.department, data.email].filter(Boolean).join(" · ")}</span></div>
           </div>
           <div class="hub-person-connections">${chip("fleet", data.fleetConnected)}${chip("app", data.appConnected)}</div>
-          ${data.accessRequest ? html`<${AskAccess} request=${data.accessRequest} refresh=${retry} />` : null}
+          ${data.accessRequest ? html`<${AskAccess} target=${target} request=${data.accessRequest} refresh=${retry} />` : null}
         </section>
         <section class="card"><div class="hub-card-head"><h3>${personText("ask")}</h3>
           ${data.self ? html`<a class="btn btn-sm" href=${MY_AGENTS_PATH}>${personText("mine")}</a>` : null}</div>

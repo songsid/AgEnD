@@ -3,7 +3,7 @@ import { z } from "zod";
 import { HubAudiencePolicy } from "../mcp/policy.js";
 import { previewPageSchema } from "../preview-share-source.js";
 import { HUB_PAIRING_NOTICE_REVIEW_CAPABILITY } from "../protocol.js";
-import { AccessRequests } from "../access-requests.js";
+import { AccessRequests, roomPerson } from "../access-requests.js";
 import { HubEmail } from "../email/service.js";
 import {HUB_ROOM_HISTORY_CAPABILITY} from "../room-history-model.js";
 import { HUB_ROOM_REACT_ACK_CAPABILITY } from "../room-react-ack-model.js";
@@ -896,12 +896,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       const resolve = (db: import("better-sqlite3").Database) => {
         if ("self" in input) return me;
         if ("person" in input) return personKeyString(input.person);
-        const row = db.prepare(`SELECT target.subject FROM hub_room_members target
-          JOIN hub_room_members own ON own.room_id=target.room_id
-          WHERE target.room_id=? AND target.id=? AND target.kind='person'
-          AND own.kind='person' AND own.subject=?`).get(input.room, input.member, me) as { subject: string } | undefined;
-        if (!row) throw new HubProtocolError("not-found");
-        return row.subject;
+        return roomPerson(db, input, me);
       };
       const id = core.atomic(resolve);
       const key = validated(personSchema, personFromString(id));

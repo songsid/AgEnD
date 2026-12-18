@@ -1,6 +1,13 @@
 import { it, expect } from "vitest";
 import { randomUUID } from "node:crypto";
 import { hubPreviewRig } from "./helpers/hub-preview-rig.js";
+import { afterEach, vi } from "vitest";
+import { DAY, world, rigs } from "./helpers/hub-owner-manage-world.js";
+import { HubCore } from "../src/hub/http/core.js";
+import { HubProtocolError } from "../src/hub/validation.js";
+import { deriveNeedsYou } from "../src/needs-you.js";
+import { hubWelcomeCapabilities } from "../src/hub/server.js";
+import { HUB_ACCESS_NOTICE_CAPABILITY, parseServerFrame } from "../src/hub/protocol.js";
 
 const path = "/hub/v1/access-requests";
 it("only an owner can turn a person request into grants, atomically", async () => {
@@ -33,3 +40,56 @@ it("only an owner can turn a person request into grants, atomically", async () =
     expect((await page()).json.accessRequest.reason).toBe("cooldown");
   } finally { await rig.close(); }
 },30000);
+
+afterEach(async () => {
+  vi.restoreAllMocks();
+  for (const r of rigs.splice(0)) await r.close();
+});
+
+it("notifies only the negotiating owner's Fleet, and clears after granting two agents for the chosen duration", async () => {
+  const w = await world(), r = w.r;
+  const reader = await r.signIn("reader"), owner = await r.signIn("owner");
+  const caps = ["welcome-caps-v1", HUB_ACCESS_NOTICE_CAPABILITY];
+  expect(hubWelcomeCapabilities(caps,["welcome-caps-v1"])).not.toContain(HUB_ACCESS_NOTICE_CAPABILITY);
+  r.http.memberReady!(r.link(w.fleetId,w.owner,1,caps));
+  r.http.memberReady!(w.link2);
+  const other = r.link(randomUUID(),r.people.get("second")!.key,1,caps);
+  r.http.memberReady!(other);
+  r.sent.length = 0;
+  const result = await r.call(reader,"POST",path,{owner:w.owner,days:1,need:"Private content"});
+  expect(result.status).toBe(200);
+  const id = result.json.id;
+  const frames = () => r.sent.filter(s=>s.frame.type==="access.pending");
+  expect(frames()).toMatchObject([{fleetId:w.fleetId,frame:{payload:{first:{id,since:w.now()}}}}]);
+  expect(JSON.stringify(frames())).not.toContain("Private content");
+  expect(parseServerFrame(JSON.stringify(frames()[0].frame)).type).toBe("access.pending");
+  const url = "https://hub.example.test/ui/hub?view=notices&request="+id;
+  expect(deriveNeedsYou({prompts:[],instances:[],deliveries:[],ownerOf:()=>undefined,hubAccess:{id,since:w.now(),url}}))
+    .toMatchObject([{type:"hub",instance:"",reason:"hub_access",hubAccessUrl:url}]);
+  const approve = (revision:number) => r.call(owner,"POST",path+"/"+id,{action:"allow",days:90,
+    agents:[{id:w.e1,revision:1},{id:w.e2,revision}]});
+  expect((await approve(2)).status).toBe(409);
+  expect(r.db.prepare("SELECT * FROM hub_grants").all()).toEqual([]);
+  expect((await approve(1)).status).toBe(200);
+  expect(r.db.prepare("SELECT expires_at FROM hub_grants WHERE subject_kind='person' AND state='active'").all())
+    .toEqual([{expires_at:w.now()+90*DAY},{expires_at:w.now()+90*DAY}]);
+  expect(frames().at(-1)).toMatchObject({fleetId:w.fleetId,frame:{payload:{first:null}}});
+});
+
+it("enforces group permission, a five-request cap, expiry, and a full day after decline", async () => {
+  const w = await world(), r = w.r;
+  const owners = Array.from({length:6},(_,i)=>r.addPerson("user"+i,"User "+i));
+  const send = async (owner = w.owner) => r.call(await r.signIn("reader"),"POST",path,{owner,need:"x",days:7});
+  vi.spyOn(HubCore.prototype,"groupAsker").mockRejectedValueOnce(new HubProtocolError("denied"));
+  expect((await send()).status).toBe(403);
+  expect(r.db.prepare("SELECT * FROM hub_access_requests").all()).toEqual([]);
+  for (const owner of owners.slice(0,5)) expect((await send(owner)).status).toBe(200);
+  expect((await send(owners[5])).status).not.toBe(200);
+  w.advance(14*DAY);
+  const first = await send();
+  expect(first.status).toBe(200);
+  const answer = await r.call(await r.signIn("owner"),"POST",path+"/"+first.json.id,{action:"decline"});
+  expect(answer.status).toBe(200);
+  w.advance(DAY-1); expect((await send()).status).toBe(409);
+  w.advance(1); expect((await send()).status).toBe(200);
+});

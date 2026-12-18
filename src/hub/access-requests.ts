@@ -10,8 +10,19 @@ import { HubProtocolError, epoch, person, uuid, validated } from "./validation.j
 const DAY = 86_400_000;
 export const ACCESS_LIMITS = Object.freeze({ chars: 1000, open: 5, cooldown: DAY, lifetime: 14 * DAY, days: [1, 7, 30, 90] as const });
 const duration = z.number().int().refine(n => ACCESS_LIMITS.days.some(value => value === n));
-const create = z.strictObject({ owner: person, days: duration,
-  need: z.string().trim().min(1).refine(s => [...s].length <= ACCESS_LIMITS.chars && !/[\u0000-\u0008\u000b-\u001f\u007f]/.test(s)) });
+const fields = { days: duration,
+  need: z.string().trim().min(1).refine(s => [...s].length <= ACCESS_LIMITS.chars && !/[\u0000-\u0008\u000b-\u001f\u007f]/.test(s)) };
+const create = z.union([z.strictObject({ owner: person, ...fields }), z.strictObject({ room: uuid, member: uuid, ...fields })]);
+
+export function roomPerson(db: Database.Database, input: { room: string; member: string }, me: string) {
+  const row = db.prepare(`SELECT target.subject FROM hub_room_members target
+    JOIN hub_room_members own ON own.room_id=target.room_id
+    WHERE target.room_id=? AND target.id=? AND target.kind='person'
+    AND own.kind='person' AND own.subject=?`).get(input.room, input.member, me) as { subject: string } | undefined;
+  if (!row) throw new HubProtocolError("not-found");
+  return row.subject;
+}
+
 const decision = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("decline") }),
   z.strictObject({ action: z.literal("allow"), days: duration,
@@ -87,20 +98,23 @@ export class AccessRequests {
       const full = !!db.prepare("SELECT 1 FROM hub_access_requests WHERE requester=? AND state='pending' LIMIT 1 OFFSET ?").get(me,ACCESS_LIMITS.open-1);
       const reason = !permission ? "group" : last?.state === "pending" ? "pending" :
         last?.state === "declined" && now < last.decided! + ACCESS_LIMITS.cooldown ? "cooldown" : full ? "limit" : null;
-      return { owner: personFromString(owner), state: last?.state, reason };
+      return { state: last?.state, reason };
     }, permission ?? undefined);
   }
 
   async submit(ctx: HubRequestContext, raw: unknown) {
     const input = validated(create, raw), actor = await ctx.requirePerson();
-    const me = personKeyString(actor), owner = personKeyString(input.owner);
-    if (me === owner || input.owner.realm !== this.core.deps.directory.realm) throw new HubProtocolError("invalid");
+    const me = personKeyString(actor);
+    const resolve = (db: Database.Database) => "owner" in input ? personKeyString(input.owner) : roomPerson(db, input, me);
+    const owner = this.core.atomic(resolve);
+    const key = validated(person, personFromString(owner));
+    if (me === owner || key.realm !== this.core.deps.directory.realm) throw new HubProtocolError("invalid");
     const scope = this.core.groupContext(ctx);
-    const found = await this.core.readDirectory(actor, scope, () => this.core.deps.directory.checkEligibility(input.owner));
+    const found = await this.core.readDirectory(actor, scope, () => this.core.deps.directory.checkEligibility(key));
     if (!found.eligible || personKeyString(found.person.key) !== owner) throw new HubProtocolError("not-found");
     const permit = await this.core.groupAsker(actor, scope);
     return this.core.atomic((db,tx) => {
-      if (!ctx.isCurrent?.()) throw new HubProtocolError("revoked");
+      if (!ctx.isCurrent?.() || resolve(db) !== owner) throw new HubProtocolError("revoked");
       const now = this.core.now();
       expireAccess(db, now);
       if (db.prepare("SELECT 1 FROM hub_access_requests WHERE requester=? AND owner=? AND (state='pending' OR (state='declined' AND decided>?))")
@@ -111,7 +125,7 @@ export class AccessRequests {
       db.prepare(`INSERT INTO hub_access_requests(id,requester,owner,days,note_ref,digest,created,expires,state,mail_due)
         VALUES(?,?,?,?,?,?,?,?,'pending',?)`).run(id,me,owner,input.days,ref,digest(id,owner,me,input.need),now,now+ACCESS_LIMITS.lifetime,now);
       this.core.audit(tx,{ requestId:id, actor:{ kind:"person",person:actor }, action:"access.requested", result:"completed",
-        ownerAtEvent:input.owner, contentRef:ref });
+        ownerAtEvent:key, contentRef:ref });
       return { id };
     }, permit);
   }

@@ -25,7 +25,7 @@ it("person pages project only actionable agents and resolve room IDs for current
     const elsewhere = await rig.call(asker, "POST", path, { person:rig.people.get("other")!.person.key });
     expect(elsewhere.json.agents).toEqual([]);
     expect((await view(other)).json).toEqual({ name: "Example", login: "owner", department: "Design", email: "owner@example.test",
-      accessRequest: { owner: owner.person.key, reason: null }, self: false, fleetConnected: true, appConnected: false, agents: [] });
+      accessRequest: { reason: null }, self: false, fleetConnected: true, appConnected: false, agents: [] });
     expect((await view(asker)).json.agents).toEqual([{ id: exposureId, name: "Atlas" }]);
     expect((await view(own)).json.self).toBe(true);
     const room = (await rig.call(await rig.signIn("admin"), "POST", "/hub/v1/rooms", { name: "Team", people: [personKeyString(owner.person.key), personKeyString(rig.people.get("asker")!.person.key)] })).json.room.id;
@@ -33,6 +33,9 @@ it("person pages project only actionable agents and resolve room IDs for current
     const member = detail.members.find((m: {name: string}) => m.name === "Example").id;
     expect((await rig.call(asker, "POST", path, { room, member })).json).toEqual((await view(asker)).json);
     expect((await rig.call(other, "POST", path, { room, member })).status).not.toBe(200);
+    const request = { room, member, days: 7, need: "Check a draft" };
+    expect((await rig.call(other, "POST", "/hub/v1/access-requests", request)).status).not.toBe(200);
+    expect((await rig.call(asker, "POST", "/hub/v1/access-requests", request)).status).toBe(200);
     // Invalidate just the final projection, after successful lookup and catalog reads.
     const original = HubCatalogService.prototype.withVisible;
     for (const change of ["session", "membership"]) {
