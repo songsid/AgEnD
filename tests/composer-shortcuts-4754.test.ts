@@ -18,8 +18,14 @@ it("reclaims only idle status space with replies and reserves the phone actionsâ
   expect(css).toContain(".composer-shortcuts:has(> .qr) > .quick-actions.qa-line { min-height: var(--tap); }");
 });
 
-it("wraps whole chips inside a narrow desktop pane instead of scrolling the row", () => {
-  expect(css).toContain(".composer-shortcuts .qr-list { flex-wrap: wrap; overflow: visible; }");
-  expect(css).toContain(".composer-shortcuts .qr-chip, .composer-shortcuts .qr-team { max-width: 100%; overflow: hidden; text-overflow: ellipsis;");
-  expect(css).toContain(".composer-shortcuts .qr-line { align-items: flex-start;");
+it("keeps one scrolling row of non-shrinking chips even in a narrow desktop pane", () => {
+  expect(css).toContain(".qr-list { overflow-x: auto;");
+  expect(css).toContain(".qr button { flex: none;");
+  expect(css).toContain(".composer-shortcuts .qr-list { flex-wrap: nowrap; }");
+  expect(css).not.toMatch(/\.qr-list\s*\{[^}]*flex-wrap:\s*wrap\b/);
+  expect(css).toMatch(/\.qr \.qr-chip \{[^}]*white-space: nowrap; overflow: hidden; text-overflow: ellipsis;/);
+});
+
+it("gives the scrolling strip its own line on phones", () => {
+  expect(css).toContain("@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {\n  .composer-shortcuts > .qr { flex-basis: 100%; }");
 });

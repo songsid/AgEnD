@@ -6226,9 +6226,9 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .composer-shortcuts:has(> .qr) > .quick-actions.qa-line { min-height: var(--tap); }
 .composer-shortcuts > .qr { flex: 0 1 max-content; max-width: 100%; }
 .composer-shortcuts > .qr:has(.qr-edit, .qr-menu) { flex-basis: 100%; }
-/* A narrow pane can sit beside a preview even on a wide desktop. Keep the
-   fold control on the first line and wrap whole buttons inside the pane. */
-.composer-shortcuts .qr-line { align-items: flex-start; }
-.composer-shortcuts .qr-fold { margin-block-start: 4px; }
-.composer-shortcuts .qr-list { flex-wrap: wrap; overflow: visible; }
-.composer-shortcuts .qr-chip, .composer-shortcuts .qr-team { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+/* The whole strip can move below the actions. Its buttons stay in one
+   horizontally scrolling row at every width, with the fold button outside. */
+.composer-shortcuts .qr-list { flex-wrap: nowrap; }
+@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
+  .composer-shortcuts > .qr { flex-basis: 100%; }
+}
