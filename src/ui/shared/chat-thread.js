@@ -176,6 +176,19 @@ export function createThread(list, scroller, opts) {
     } catch { return fallback; }
   }
   const msOf = (v) => { const n = parseFloat(v); return Number.isFinite(n) ? (/\ds$/.test(v) && !/ms$/.test(v) ? n * 1000 : n) : 150; };
+  /** #5501: sending → sent (opts.settleSent: the Fleet chat's). A sent bubble that leaves its sending look (its own row going to "sent", or the server's copy
+   *  taking its place) fades its text up from the sending look's .72 over --t-med. Live only: history holds no sending row. */
+  const GOING = ".msg.out.out-queued, .msg.out.out-sending";
+  const wentOut = new Set(), settling = new Map();   // key → its running fade, moved onto the row's next node if redrawn
+  const settleTarget = (node) => node.querySelector(".body .md") || node.querySelector(".body");
+  function settle(node, key) {
+    if (!opts.settleSent || parked || globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    const target = settleTarget(node);
+    const duration = msOf(motionToken("--t-med", "200ms"));
+    if (!target?.animate || !(duration > 0)) return;
+    const anim = target.animate([{ opacity: 0.72 }, { opacity: 1 }], { duration, easing: motionToken("--ease-out", "cubic-bezier(0.16, 1, 0.3, 1)") });
+    settling.set(key, anim); anim.onfinish = anim.oncancel = () => { if (settling.get(key) === anim) settling.delete(key); };
+  }
   function enter(message) {
     const row = nodes.get(msgKey(message));
     if (!row || parked || globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
@@ -1173,7 +1186,10 @@ export function createThread(list, scroller, opts) {
     }
     const keep = new Set(shown.map(msgKey));
     drawnRows = shown;
-    for (const [k, v] of nodes) if (!keep.has(k)) { stopIn(v.node); v.handle?.unmount(); v.node.remove(); nodes.delete(k); }
+    for (const [k, v] of nodes) if (!keep.has(k)) {
+      if (v.x?.clientId && v.node.matches?.(GOING)) { wentOut.add(v.x.clientId); if (wentOut.size > 50) wentOut.delete(wentOut.values().next().value); }
+      stopIn(v.node); v.handle?.unmount(); v.node.remove(); nodes.delete(k);
+    }
     let prev = null, added = 0;
     for (const x of shown) {
       const key = msgKey(x);
@@ -1203,8 +1219,12 @@ export function createThread(list, scroller, opts) {
           const anim = entering.get(sent ? "out:" + x.clientId : key);
           if (anim?.effect) anim.effect.target = entryTarget(node, sent || opts.isUser(x));
         }
+        const wasGoing = have ? !!have.node.matches?.(GOING) : !!(x.clientId && wentOut.has(x.clientId));
+        if (x.clientId) wentOut.delete(x.clientId);
         if (have) have.node.replaceWith(node); else added++;
         have = { html, node, x }; nodes.set(key, have);
+        if (wasGoing && !node.matches?.(GOING) && !node.classList.contains("out-failed")) settle(node, key);
+        else if (settling.has(key)) { const a = settling.get(key), t2 = settleTarget(node); if (a.effect && t2) a.effect.target = t2; }
       } else have.x = x;   // M-4381: its label is written when the node is made, and again when the day moves (below)
       // A preceding post can change without changing this one. Keep previews mounted.
       if (x.roomMessage) have.node.classList.toggle("hub-continuation", x.hubContinuation === true);

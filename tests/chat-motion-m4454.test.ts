@@ -51,21 +51,31 @@ it.each([false, true])("only the local send and live reply enter (reduced=%s)", 
   const live = { source: "sse", receivedAt: 100 };
   on.message({ ...row, id: 2, role: "user", clientId, sender: "Ann", messageId: "m2", text: "hello" }, live);
   on.delivery({ instance: "w", messageId: "m2", delivery: "delivered" });
-  expect(animate).toHaveBeenCalledTimes(reduce ? 0 : 1);
+  // #5501: an entry is one kind of call; the sent bubble leaving its sending look (.72 → 1, the Fleet chat's settleSent)
+  // is the other.
+  const isSettle = (i: number) => (animate.mock.calls[i][0] as any)[0]?.opacity === 0.72;
+  const entries = () => animate.mock.calls.map((_c, i) => i).filter(i => !isSettle(i));
+  const settles = () => animate.mock.calls.map((_c, i) => i).filter(isSettle);
+  expect(entries().length).toBe(reduce ? 0 : 1);
+  expect(settles().length, "sending → sent fades once (never under reduced motion)").toBe(reduce ? 0 : 1);
   if (!reduce) {
-    expect(animate.mock.calls[0][0]).toEqual([{ transform: "translateY(4px)", opacity: 0 }, { transform: "translateY(0)", opacity: 1 }]);
-    expect(animate.mock.results[0].value.effect.target).toBe(pg.document.querySelector(".msg.user .body"));
+    const [e] = entries(), [st] = settles();
+    expect(animate.mock.calls[e][0]).toEqual([{ transform: "translateY(4px)", opacity: 0 }, { transform: "translateY(0)", opacity: 1 }]);
+    expect(animate.mock.results[e].value.effect.target).toBe(pg.document.querySelector(".msg.user .body"));
+    expect(animate.mock.calls[st][0]).toEqual([{ opacity: 0.72 }, { opacity: 1 }]);
+    // The delivered tick redraws the row: the fade moves onto the new node (its effect's target), never left on a gone one.
+    expect(pg.document.querySelector(".msg.user .body")!.contains(animate.mock.results[st].value.effect.target)).toBe(true);
   }
   const reply = { ...row, id: 3, text: "first\n\nsecond" };
   for (let i = 0; i < 2; i++) {
     on.message(reply, live);
     on.agent_reply_live({ v: 1, instance: "w", boot, id: 3 }, live);
   }
-  if (!reduce) expect(animate.mock.instances[1]?.textContent).toBe("first");
+  if (!reduce) expect((animate.mock.instances[entries()[1]] as any)?.textContent).toBe("first");
   on.message({ ...row, id: 4 });
   await show("x");
   await show("w");
-  expect(animate).toHaveBeenCalledTimes(reduce ? 0 : 2);
+  expect([entries().length, settles().length], "a chat switch replays nothing").toEqual(reduce ? [0, 0] : [2, 1]);
 });
 
 it.each([false, true])("only live running to done cross-fades (reduced=%s)", reduce => {

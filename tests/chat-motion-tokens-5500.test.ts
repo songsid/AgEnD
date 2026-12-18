@@ -87,7 +87,9 @@ describe("#5500 the jump-to-latest pill fades instead of popping", () => {
     expect(hidden).toMatch(/visibility 0s linear var\(--t-exit, 160ms\)/);
     expect(motion).toMatch(/@media \(prefers-reduced-motion: reduce\) \{\s*\.jump-latest, \.jump-latest\.is-hidden \{ transition: none; translate: none; \}/);
     // Only opacity and the 4px translate move (never top/bottom/height): the pill floats in its 0 px dock.
-    expect(motion).not.toMatch(/transition:[^;]*(top|bottom|height|margin)/);
+    const pill = [...motion.matchAll(/\.jump-latest[^{]*\{[^}]*\}/g)].map(m => m[0]).join("\n");   // (#5501 adds other rules)
+    expect(pill).toContain("transition:");
+    expect(pill).not.toMatch(/transition:[^;]*(top|bottom|height|margin)/);
   });
 
   it("chat-motion.css is linked once by the chat and served as a public asset", async () => {
