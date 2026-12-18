@@ -45,7 +45,10 @@ export function SessionMenu() {
     try {
       const r = await fetch(url, { method, credentials: "same-origin" });
       if (!r.ok) throw new Error(String(r.status));
-      if (url === "/auth/logout" || (method === "DELETE" && url === "/auth/sessions")) appStore.get().chatWorkspaceSessionEnd?.();
+      if (url === "/auth/logout" || (method === "DELETE" && url === "/auth/sessions")) {
+        appStore.get().endAppBadge?.();
+        appStore.get().chatWorkspaceSessionEnd?.();
+      }
       after();
     } catch { setError(true); }
   }
