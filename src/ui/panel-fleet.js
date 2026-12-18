@@ -24,6 +24,7 @@ import { ContactAuthorizations } from "./contact-authorizations.js";
 import { Dialog } from "/assets/ui-dialog.js";
 import { Empty, ErrorState, Skeleton } from "/assets/ui-states.js";
 import { Icon } from "/assets/ui-icons.js";
+import { TopNotice } from "/assets/top-notice.js";
 import { TabIcon } from "./fleet-tab-icons.js";
 import { toast } from "/assets/ui-toast.js";
 import { confirmDialog } from "/assets/ui-confirm.js";
@@ -37,11 +38,40 @@ import { TaskBoardTab } from "./fleet-tasks.js";
 import { dateTimeText } from "/assets/clock-text.js";
 
 /** #2015: one of the largest processes as text: "python3 18.1 GB (dev-a)". */
-export function memoryHogText(p) {
+export function memoryHogText(p) { return processText(p, false); }
+function processText(p, compact) {
   const size = p.rssBytes >= 1024 ** 3 ? `${(p.rssBytes / 1024 ** 3).toFixed(1)} GB` : `${Math.round(p.rssBytes / 1024 ** 2)} MB`;
   const owner = p.owner === "instance" && p.instance ? p.instance
     : t(p.owner === "fleet" ? "fleet.hostMemory_ownerFleet" : p.owner === "tmux" ? "fleet.hostMemory_ownerTmux" : "fleet.hostMemory_ownerOther");
-  return `${p.name} ${size} (${owner})`;
+  return compact ? `${p.name} ${size} · ${owner}` : `${p.name} ${size} (${owner})`;
+}
+
+register("memoryNotice", {
+  "en": {
+    elevated: "High memory use (largest: {0}). Agents start one at a time.",
+    critical: "Critical memory use (largest: {0}). New starts are on hold.",
+    elevatedShort: "High memory · One start at a time",
+    criticalShort: "Critical memory · Starts paused",
+  },
+  "zh-TW": {
+    elevated: "主機記憶體偏高（最大：{0}）。這段期間 Agent 會一個一個啟動。",
+    critical: "主機記憶體不足（最大：{0}）。暫停啟動新的 Agent。",
+    elevatedShort: "記憶體偏高，Agent 逐一啟動",
+    criticalShort: "記憶體不足，暫停啟動 Agent",
+  },
+});
+
+export function MemoryNotice({ level, processes }) {
+  if (!level) return null;
+  const first = processes?.[0];
+  const short = t(`memoryNotice.${level}Short`);
+  const largest = first && processText(first, true);
+  const mark = html`<span class=${`dot ${level === "critical" ? "bad" : "warn"}`} aria-hidden="true"></span>`;
+  return html`<${TopNotice} key=${level} cls=${`host-mem ${level}`} mark=${mark}
+    summary=${largest ? t(`memoryNotice.${level}`, largest) : short} narrow=${short}>
+    <div>${t(`fleet.hostMemory_${level}`)}</div>
+    ${first ? html`<div class="host-mem-top">${t("fleet.hostMemory_top", processes.map(memoryHogText).join(" · "))}</div>` : null}
+  </${TopNotice}>`;
 }
 
 register("fleet", {
@@ -145,8 +175,7 @@ function useLoad(lease, path, version) {
 
 /**
  * M-2542: whether the tab row goes in the header. Not on a phone (app.css's breakpoint — the query app-shell's narrow()
- * asks). On a desktop only when the header's row holds everything at its natural width: the title (with any host
- * memory warning), all six tabs and the header's tools. Otherwise the tabs are the row under the header, as before —
+ * asks). On a desktop only when the header's row holds everything at its natural width: the title, tabs and the header's tools. Otherwise the tabs are the row under the header, as before —
  * never clipped, never squeezed. The natural widths are the same in either place, so the answer does not flip-flop.
  */
 const NARROW = "(max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px)";
@@ -165,8 +194,7 @@ export function measureTabsFit(root) {
   const others = [...head.children].filter(el => el !== title && el !== nav && w(el) > 0);   // tools, sidebar buttons
   return tabsFit({
     room: w(head) - px(hs.paddingLeft) - px(hs.paddingRight),
-    // The warning is deliberately capped; its hidden process text must not keep the tabs on a separate row.
-    title: sum(parts, el => el.querySelector?.(".host-mem") ? w(el) : natural(el)) + px(getComputedStyle(title).columnGap) * Math.max(0, parts.length - 1),
+    title: sum(parts, natural) + px(getComputedStyle(title).columnGap) * Math.max(0, parts.length - 1),
     tabs: sum(items, w) + px(getComputedStyle(nav).columnGap) * Math.max(0, items.length - 1),
     tools: sum(others, w),
     gaps: px(hs.columnGap) * (others.length + 1),
@@ -189,14 +217,14 @@ function useTabsInHeader(rootRef) {
   const [inHeader, setInHeader] = useState(() => !(mq()?.matches ?? false));
   const check = () => setInHeader(!(mq()?.matches ?? false) && measureTabsFit(rootRef.current));
   useLayoutEffect(() => {
-    check();   // every render: the title's warning can come and go
+    check();
     // A lazy panel can meet app.css cached before this fix. Re-link once, using the existing same-origin policy.
     const warning = rootRef.current?.querySelector(".host-mem");
     if (!warning || typeof getComputedStyle !== "function" || !document.head || document.getElementById("fleet-memory-css")) return;
     const rev = getComputedStyle(warning).getPropertyValue?.("--fleet-memory-header");
-    if (rev === undefined || rev.trim() === "1") return;
+    if (rev === undefined || rev.trim() === "2") return;
     const link = document.createElement("link"); link.id = "fleet-memory-css"; link.rel = "stylesheet";
-    link.href = "/assets/app.css?fleet-memory=1";
+    link.href = "/assets/app.css?fleet-memory=2";
     link.addEventListener("load", () => { if (rootRef.current) check(); }, { once: true });
     document.head.appendChild(link);
   });
@@ -222,8 +250,6 @@ export function FleetPanel({ route, navKey }) {
   // #1685: host memory pressure slowing or holding new agents — shown here, where macOS's routine "elevated" is not a chat notice.
   const { hostMemory, hostMemoryTop } = useStore(appStore);
   // #2015: and which processes hold the most, and whose — text only (never chat, #1712).
-  const top = hostMemory && hostMemoryTop?.length ? t("fleet.hostMemory_top", hostMemoryTop.map(memoryHogText).join(" · ")) : "";
-  const sub = hostMemory ? html`<span class=${`status host-mem ${hostMemory}`} role="status"><span class=${`dot ${hostMemory === "critical" ? "bad" : "warn"}`} aria-hidden="true"></span>${t(`fleet.hostMemory_${hostMemory}`)}${top ? html`<span class="host-mem-top" title=${top}>${top}</span>` : null}</span>` : null;
   const root = useRef(null);
   const wide = useTabsInHeader(root), phone = usePhoneWidth();
   // Keep the active tab visible after async administrator-only tabs arrive, on either tab row.
@@ -238,7 +264,7 @@ export function FleetPanel({ route, navKey }) {
     aria-current=${k === tab ? "page" : undefined}><${TabIcon} name=${ICONS[k]} size=${16} /><span>${t(`fleet.${k}`)}</span></a>`)}</nav>`;
   return html`<div ref=${root} data-effect-panel="fleet" class="panel p-fleet">
     ${/* M-2542: the tabs share the title row (PanelHeader's nav slot, as the instance tabs do) when everything fits
-         there (useTabsInHeader), saving a line; otherwise — a phone, a narrow window, a long host memory warning — they
+         there (useTabsInHeader), saving a line; otherwise — a phone, a narrow window — they
          stay the row under the header they always were (.seg, the same markup as before). Not ".seg" in the header,
          and chosen here rather than by CSS: a previous release's app.css, cached in an open tab, has no rule for the
          header slot — this way either stylesheet lays both out (smoke-2542 SKEW). */ ""}
@@ -246,7 +272,8 @@ export function FleetPanel({ route, navKey }) {
          tabs; the title, search, docs and text size give way: app.css), then the page's own tools.
          M-3722: eight tabs no longer fit beside ☰ at 390 px (Authorizations, Host health). On a phone the header is ☰ and
          this page's name, then every tab as an icon, each a whole touch target (app.css): nothing scrolls off. */ ""}
-    <${PanelHeader} title=${phone && !wide ? t(`fleet.${tab}`) : t("fleet.title")} sub=${sub} nav=${wide ? tabs("fleet-tabs") : phone ? tabs("seg fleet-phone-tabs") : null}><${DocsLink} /><${HeaderTools} navKey=${navKey} /></${PanelHeader}>
+    <${PanelHeader} title=${phone && !wide ? t(`fleet.${tab}`) : t("fleet.title")} nav=${wide ? tabs("fleet-tabs") : phone ? tabs("seg fleet-phone-tabs") : null}><${DocsLink} /><${HeaderTools} navKey=${navKey} /></${PanelHeader}>
+    <${MemoryNotice} level=${hostMemory} processes=${hostMemoryTop} />
     ${wide || phone ? null : tabs("seg fleet-tabs-row")}
     <div data-trust="panel-content" class="panel-body"><div class=${`col${tab === "tasks" || tab === "org" || tab === "cache" || tab === "usage" || tab === "authorizations" || tab === "host-health" ? " col-wide" : ""}`}><${Body} lease=${lease} /></div></div>
   </div>`;

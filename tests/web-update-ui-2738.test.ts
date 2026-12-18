@@ -78,7 +78,7 @@ describe("M-2738: the update line", () => {
     expect(line()?.textContent).toContain("v2.3.5-beta.4");
   });
 
-  it("progress: a spinner, the stage, step n of 4 with the time elapsed, a progress bar; no buttons", async () => {
+  it("progress: a spinner, the stage, step n of 4 with the time elapsed, a progress bar; disclosure only", async () => {
     const started = Date.now() - 35_000;
     answer = r => (r.url === "/ui/update" ? { body: ADMIN({ progress: { stage: "downloading", started_at: started, version: "2.3.5-beta.3", web: true } }) } : undefined);
     await mountShell();
@@ -87,7 +87,16 @@ describe("M-2738: the update line", () => {
     expect(text).toMatch(/Step 2 of 4 · 3[5-7] s elapsed/);
     expect(text).toContain("Closing this page does not affect the update.");
     expect([!!line()?.querySelector(".update-spinner"), line()?.querySelector("[role=progressbar]")?.getAttribute("aria-valuenow")]).toEqual([true, "2"]);
-    expect(line()?.querySelectorAll("button").length).toBe(0);
+    expect(line()?.querySelectorAll("button").length).toBe(1);
+    const toggle = line()?.querySelector(".notice-trigger") as any;
+    expect(toggle.textContent).toContain("Installing · Restart follows");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    toggle.click(); await settle(3);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(line()?.querySelector(".notice-detail")?.getAttribute("id")).toBe(toggle.getAttribute("aria-controls"));
+    toggle.click(); await settle(3);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(posts()).toEqual([]);
   });
 
   it("a failure reads as an error at the person's level, never the updater's words; the full log has them; × dismisses it", async () => {

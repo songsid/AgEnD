@@ -6136,3 +6136,46 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .ws-review-card section div, .ws-review-card pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .ws-review-card pre { margin: var(--s-1) 0; padding: var(--s-2); background: var(--surface-2); color: var(--text); border-radius: var(--r-sm); }
 .ws-review-card button { justify-self: start; }
+
+/* Status strips share one summary row. A narrow page can also be a desktop
+   with both rails open, so size to the strip rather than the window. */
+.top-notice {
+  container-type: inline-size; display: flex; flex-wrap: wrap; flex: none; align-items: center;
+  justify-content: center; gap: 0 var(--s-2); padding: var(--s-1) var(--s-3);
+  line-height: 1.4; font-size: var(--fs-sm); text-align: start; overflow-wrap: anywhere;
+}
+.notice-trigger {
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--s-2);
+  max-width: 100%; min-width: 0; min-height: 32px; padding: 0; color: inherit;
+  font: inherit; font-weight: var(--fw-medium); text-align: start; background: none; border: 0; cursor: pointer;
+}
+.notice-trigger > svg, .notice-trigger > .dot { flex: none; }
+.notice-trigger[aria-expanded="true"] > svg:last-child { transform: rotate(180deg); }
+.notice-trigger:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.notice-small { display: none; }
+.notice-detail { flex: 1 0 100%; min-width: 0; max-height: 38vh; overflow: auto; text-align: center; padding: var(--s-2) 0; }
+.top-notice .update-bar { flex-basis: 100%; min-width: 0; margin: 0; }
+.top-notice .update-actions { flex-wrap: wrap; justify-content: center; margin: 0; max-width: 100%; }
+.top-notice .update-text { display: block; }
+.top-notice .update-icon, .top-notice .update-spinner { margin: 0; }
+.top-notice .update-title { font-weight: inherit; }
+.top-notice .update-sub { font-size: inherit; }
+.top-notice .update-words :is(.update-title, .update-sub) { word-break: normal; line-break: strict; }
+.top-notice.bad .notice-trigger { color: var(--danger); }
+.p-fleet .top-notice.host-mem { --fleet-memory-header: 2; display: flex; background: var(--surface); color: var(--text); }
+.p-fleet .top-notice .host-mem-top { white-space: normal; overflow: visible; }
+@container (max-width: 52rem) {
+  .notice-wide { display: none; }
+  .notice-small { display: inline; }
+  .top-notice .update-actions { flex: 1 0 100%; }
+  .top-notice:not(.expanded) .update-actions:has(.update-x) .btn-primary { display: none; }
+  .top-notice:not(.expanded) .update-actions { display: none; }
+  .top-notice:not(.expanded) .update-actions:has(.update-x, .btn-primary) { display: flex; flex: none; }
+  .top-notice:not(.expanded) .update-actions .btn:not(.update-x, .btn-primary) { display: none; }
+}
+@container (max-width: 22rem) {
+  .top-notice:not(.expanded) .update-actions:not(:has(.update-x)) { display: none; }
+}
+@media (pointer: coarse) {
+  .notice-trigger { min-height: var(--tap); }
+}
