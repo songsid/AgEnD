@@ -935,6 +935,7 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
     },
     onDragEnd: (e) => { workspace?.dragEnd?.(); e.currentTarget.classList.remove("dragging"); drag.current = null; },
     onDragOver: (e) => {
+      if (!reorder) return;
       const d = drag.current;
       if (!d || d.type !== item.type || d.name === item.name || (item.type === "instance" && d.group !== item.group)) return;
       e.preventDefault();
@@ -945,6 +946,7 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
     },
     onDragLeave: (e) => e.currentTarget.classList.remove("drop-before", "drop-after"),
     onDrop: (e) => {
+      if (!reorder) return;
       e.preventDefault();
       const before = e.currentTarget.classList.contains("drop-before");
       e.currentTarget.classList.remove("drop-before", "drop-after");
@@ -1053,7 +1055,8 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
     const marks = [];
     if (folded) {
       if (!viewOnly && all.some(n => topics.unread(byName.get(n)))) marks.push("unread");
-      if (all.some(n => own(exec, n) && ["working", "stuck"].includes(exec[n]))) marks.push("working");
+      // Evaluate execution independently of the Needs you mark, but respect lifecycle state.
+      if (all.some(n => own(exec, n) && statusFacet(byName.get(n), exec[n]) === "working")) marks.push("working");
       if (all.some(n => needsTopics.has(n) || facetOf(n) === "needs")) marks.push("needs");
     }
     const title = [t("subTopicNav.count", visible.length), ...marks.map(k => k === "unread" ? t("subTopicNav.unread") : statusText(k))].join(" · ");

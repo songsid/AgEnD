@@ -116,6 +116,19 @@ describe("the sidebar", () => {
       nav.setNavFilter({ status: [] }); await settle();
       expect(rows(pg)).toEqual(["atlas"]);
     });
+    it("ignores stale working and stuck states until the topic is running and started", async () => {
+      const parent = I("atlas", 30);
+      const { pg, applyStatus } = await sidebar([parent, topic("one", null, { execution_state: "working" })]);
+      fire(toggle(pg), "click"); await settle();
+      expect(toggle(pg).querySelector(".working")).toBeTruthy();
+      for (const state of [{ status: "stopped" }, { status: "paused" }, { status: "crashed" }, { startup_phase: "queued" }, { startup_phase: "starting" }]) {
+        applyStatus({ instances: [parent, topic("one", null, { ...state, execution_state: "working" }), topic("two", null, { ...state, execution_state: "stuck" })] });
+        await settle();
+        expect(toggle(pg).querySelector(".working")).toBeFalsy();
+      }
+      applyStatus({ instances: [parent, topic("one", null, { execution_state: "stuck" })] }); await settle();
+      expect(toggle(pg).querySelector(".working")).toBeTruthy();
+    });
     it("keeps a non-prompt Needs you item visible and skips child slots when moving starred parents", async () => {
       const { pg, nav } = await sidebar([I("atlas", 30), topic("one", null), I("other", 4)], { favorites: ["atlas", "one", "other"] });
       const { appStore } = await import("/assets/app-store.js");
