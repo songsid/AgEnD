@@ -1,3 +1,4 @@
+import { personLink } from "./hub-person.js";
 /** Selection only. Each consumer keeps its own current authority, preview and mutation flow. */
 import { html, useEffect, useMemo, useRef, useState } from "/assets/app-html.js";
 import { register, t } from "/assets/app-i18n.js";
@@ -34,7 +35,7 @@ export function PeopleSearch({ personLabel = defaultPersonLabel, search, disable
       disabled=${disabled} value=${query} placeholder=${g("query")} aria-describedby=${`${id}Note`} onInput=${e => setQuery(e.target.value)} /></label>
     <p id=${`${id}Note`} class="note" role="status">${busy ? g("searching") : !answer ? g("peopleHint") : answer.ok ? answer.accountUnavailable ? pasteText("unavailable") : hits.length ? answer.truncated ? g("more") : "" : g("none") : answer.status === 429 ? g("limited") : g("failed")}</p>
     ${answer && !answer.ok && !busy ? html`<button type="button" class="btn btn-sm" disabled=${disabled} onClick=${() => setRetry(n => n + 1)}>${g("retry")}</button>` : null}
-    ${hits.length ? html`<ul class="hub-group-hits" role="list">${hits.map(p => html`<li key=${`${p.person?.realm}/${p.person?.objectId}`} class="s-row"><span class="hub-row-text"><strong>${personLabel(p)}</strong><small class="note"><code>${p.login}</code>${p.fromDirectory ? " · " + pasteText("directory") : ""}</small></span>
+    ${hits.length ? html`<ul class="hub-group-hits" role="list">${hits.map(p => html`<li key=${`${p.person?.realm}/${p.person?.objectId}`} class="s-row"><span class="hub-row-text"><strong>${personLink(p.person, personLabel(p))}</strong><small class="note"><code>${p.login}</code>${p.fromDirectory ? " · " + pasteText("directory") : ""}</small></span>
       <button type="button" class="btn btn-sm" disabled=${disabled} aria-label=${g("pick", personLabel(p))} onClick=${() => onPick(p)}>${g("choose")}</button></li>`)}</ul>` : null}
     ${resolve ? html`<${PeoplePaste} resolve=${resolve} view=${p => personView(p, personLabel)} disabled=${disabled} already=${already || (() => null)} afterAdd=${afterAdd}
       onAdd=${(rows) => onPickMany ? onPickMany(rows) : rows.forEach(row => onPick(row))} />` : null}

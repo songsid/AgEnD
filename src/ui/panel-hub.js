@@ -1,3 +1,4 @@
+import { personText, personTarget, personLink } from "./hub-person.js";
 import { he, emailOffered } from "./hub-email-strings.js";
 import { closedChatText } from "./hub-closed-chat-strings.js";
 import { regrantText } from "./hub-direct-regrant-strings.js";
@@ -397,7 +398,7 @@ export function HubPanel({ route }) {
   useEffect(() => { if (oldSettings) navigate(movedSettingsPath(oldSettings), { replace: true }); }, [oldSettings]);
   const consentPage = appConsentPage(s, tab, view);
   const retired = tab === "personal-retired" || (tab !== "ask" && sectionParam() === "personal-agents");
-  const pageName = retired ? pointer("personalTitle") : companyPage ? hj("title") : consentPage ? hApps("consentHeading") : tab === "exposures" || legacyApps ? hc("mine") : tab === "admin" ? hc("admin") : view === "settings" ? hc("settings") : view === "teams" ? ht("mine") : hc("chats");
+  const pageName = retired ? pointer("personalTitle") : companyPage ? hj("title") : consentPage ? hApps("consentHeading") : tab === "exposures" || legacyApps ? hc("mine") : tab === "admin" ? hc("admin") : view === "person" ? personText("title") : view === "settings" ? hc("settings") : view === "teams" ? ht("mine") : hc("chats");
   useEffect(() => { if (companyPage || !(tab === "ask" && roomParam())) setTitle(pageName); }, [tab, view, pageName, roomParam(), companyPage]);
   let body = tab === "ask" ? roomParam() ? html`<${HubRoomLoading} />`
     : html`<${PanelHeader} title=${hc("chats")} /><div class="hub-home"><${Skeleton} variant="rows" lines=${4} /></div>`
@@ -418,6 +419,7 @@ export function HubPanel({ route }) {
         props=${{client:hubClient(),person:s.displayName,request:new URLSearchParams(location.search).get("request")||""}}/></div></div></div>`;
   if (s && tab === "ask" && oldSettings) return html`<div data-effect-panel="hub" class="panel p-hub"><${Skeleton} variant="rows" lines=${4} /></div>`;
   if (s && tab === "ask" && view === "settings") return html`<${HubSettingsPage} session=${s} />`;
+  if (s && tab === "ask" && view === "person") return html`<${PersonPage} key=${JSON.stringify([s.login, location.search])} params=${new URLSearchParams(location.search)} />`;
   if (s && tab === "ask" && view === "teams" && teamsLive()) return html`<div data-effect-panel="hub" class="panel p-hub p-hub-teams">
     <${PanelHeader} title=${ht("mine")} /><div data-trust="panel-content" class="panel-body hub-page-body"><div class="col hub-owner">
       <${LazyRoomPart} load=${() => import("./hub-teams.js")} name="HubTeamsPage" props=${{ client: hubClient(), mode: "lead", person: s.person }} /></div></div></div>`;
@@ -1124,7 +1126,7 @@ export function HubFoot() {
   // Who is signed in heads the menu — their name and sign-in name (the foot's row says "Signed in", as the dashboard's) — then
   // Sign out. Shared-agent pointer and Administration are the sidebar's own rows, not repeated here (Argon #10).
   const items = [
-    { key: "who", label: s.login && s.login !== s.displayName ? `${s.displayName} (${s.login})` : s.displayName, icon: "user", disabled: true },
+    { key: "who", label: s.login && s.login !== s.displayName ? `${s.displayName} (${s.login})` : s.displayName, icon: "user", onSelect: () => navigate("/ui/hub?view=person&self=1") },
     { key: "out", label: hc("signOut"), icon: "back", onSelect: out, disabled: busy },
   ];
   return html`${prefs}<div class="session hub-session-row"><${Menu} items=${items} label=${hc("signedIn")} cls="hub-session-menu" triggerClass="side-row"
@@ -1906,6 +1908,39 @@ const fleetShared = (mine) => (Array.isArray(mine) ? mine : []).filter(e => e &&
   .map(e => ({ ...e, grants: (e.grants || []).filter(g => g.exposureRevision === e.revision) }));
 const SharedAgentsCrumb = () => html`<a class="hub-crumb" href="/ui/hub/exposures"><${Icon} name="back" size=${14} />${hoa("back")}</a>`;
 
+function PersonPage({ params }) {
+  const target = params.get("self") === "1" ? { self: true } : personTarget(params.get("person") || params.get("member"), params.get("group"));
+  const [data, retry] = useRead(() => target ? hubClient().personPage(target) : Promise.resolve({ ok: false, code: "not-found" }));
+  const [opening, setOpening] = useState(false);
+  const start = async agent => {
+    setOpening(true);
+    try { if (!await openDirectChat(agent)) await retry(); }
+    finally { setOpening(false); }
+  };
+  const chip = (key, yes) => html`<span class=${yes ? "tag ok" : "tag"}>${personText(key)} · ${personText(yes ? "yes" : "no")}</span>`;
+  return html`<div class="panel p-hub" data-effect-panel="hub">
+    <${PanelHeader} title=${personText("title")} />
+    <div data-trust="panel-content" class="panel-body hub-page-body"><div class="col hub-owner hub-person-page">
+      <a class="hub-crumb" href="/ui/hub"><${Icon} name="back" size=${14} />${hc("chats")}</a>
+      ${data?.error ? html`<${ErrorState} message=${data.error} onRetry=${retry} />` : !data ? html`<${Skeleton} variant="rows" lines=${4} />` : html`
+        <section class="card">
+          <div class="hub-row s-row"><${Avatar} name=${data.name} size="lg" />
+            <div class="hub-row-text"><h2>${data.name}</h2><span class="note">${[data.login, data.department, data.email].filter(Boolean).join(" · ")}</span></div>
+          </div>
+          <div class="hub-person-connections">${chip("fleet", data.fleetConnected)}${chip("app", data.appConnected)}</div>
+        </section>
+        <section class="card"><div class="hub-card-head"><h3>${personText("ask")}</h3>
+          ${data.self ? html`<a class="btn btn-sm" href=${MY_AGENTS_PATH}>${personText("mine")}</a>` : null}</div>
+          ${data.agents.length ? html`<div class="hub-rows">${data.agents.map(agent => html`
+            <div key=${agent.id} class="hub-row s-row"><${Avatar} name=${agent.name} size="sm" />
+              <strong class="hub-row-text">${agent.name}</strong>
+              <button type="button" class="btn btn-primary btn-sm" disabled=${opening} onClick=${() => start(agent)}>${personText("start")}</button>
+            </div>`)}</div>` : html`<p class="note">${personText("empty")}</p>`}
+        </section>`}
+    </div></div>
+  </div>`;
+}
+
 function HubOwnerPointer({ retired = false }) {
   const session = useSession();
   useStore(navStore);                                 // ?agent= changes without a new route
@@ -2015,7 +2050,7 @@ function HubAgentPage({ x, act, msg, client, refresh }) {
       ${live ? html`<section class="card" data-hub-who-may-ask><div class="hub-card-head"><h3>${ho("whoMayAsk")}</h3>${shared ? html`<button type="button" class="btn btn-sm" onClick=${() => setAllowing(true)}><${Icon} name="plus" size=${14} />${ho("allow")}</button>` : null}</div>
         ${grants.length ? html`<div class="hub-rows">${grants.map((g) => html`<div key=${g.id} class="s-row hub-row">
           <${Avatar} name=${g.subjectName || g.subjectLogin} size="sm" />
-          <span class="hub-row-text"><strong>${g.subjectName || g.subjectLogin}</strong><small class="note">${g.subjectLogin ? html`<code>${g.subjectLogin}</code> · ` : null}${untilLeft(g.expiresAt)}</small>${kindTag(g)}</span>
+          <span class="hub-row-text"><strong>${personLink(g.subject?.kind === "person" && g.subject.person, g.subjectName || g.subjectLogin)}</strong><small class="note">${g.subjectLogin ? html`<code>${g.subjectLogin}</code> · ` : null}${untilLeft(g.expiresAt)}</small>${kindTag(g)}</span>
           <${Menu} label=${ho("rowMenu", g.subjectName || g.subjectLogin)} items=${[
             ...(extendable(g) ? [{ key: "extend", label: hoa("extend"), icon: "clock", onSelect: () => setExtending(g) }] : []),
             { key: "revoke", label: ho("revokeItem"), icon: "trash", danger: true, onSelect: () => revoke(g) }]} />
@@ -2402,7 +2437,7 @@ function HubAdminPage({ groups = false, companyJoin = false, directory = false }
           // Spec 1.2: the row's title is the Fleet's label (S1 overview), its subtitle the owner; active first, revoked folded.
           const row = (f) => html`<div key=${f.id} class="s-row hub-row" data-fleet=${f.id}>
             <${Avatar} name=${f.owner ? f.owner.name : "?"} size="sm" />
-            <span class="hub-row-text"><strong>${fleetTitle(f)}</strong>${f.owner ? html`<small class="note">${f.owner.name}${f.owner.login ? html` · <code>${f.owner.login}</code>` : null}</small>` : null}${fleetDetail(f).map(text => html`<small class="note hub-fleet-detail">${text}</small>`)}</span>
+            <span class="hub-row-text"><strong>${fleetTitle(f)}</strong>${f.owner ? html`<small class="note">${personLink(f.owner.person, f.owner.name)}${f.owner.login ? html` · <code>${f.owner.login}</code>` : null}</small>` : null}${fleetDetail(f).map(text => html`<small class="note hub-fleet-detail">${text}</small>`)}</span>
             ${hasVersions(fleets) && f.status !== "revoked" ? html`<${FleetVersionCells} fleet=${f} recommended=${view.recommendedVersion ?? null} />` : null}
             ${hasUpdates(fleets) && f.status === "active" ? html`<${FleetUpdateCell} fleet=${f} recommended=${view.recommendedVersion ?? null} revision=${view.recommendationRevision ?? 0} client=${hubClient()} onChanged=${reload} />` : null}
             ${f.status === "active" ? html`<span class="tag ok">${ho("active")}</span><${Menu} label=${ho("rowMenu", f.label || (f.owner ? f.owner.name : f.id))} items=${[{ key: "revoke", label: ho("revokeItem"), icon: "trash", danger: true, onSelect: () => revoke(f) }]} />`
@@ -2428,7 +2463,7 @@ function HubAdminPage({ groups = false, companyJoin = false, directory = false }
         </ol>
         ${pairings.length ? html`<div class="hub-rows">${pairings.map((p) => html`<div key=${p.id} class="s-row hub-row">
           <${Avatar} name=${p.owner ? p.owner.name : "?"} size="sm" />
-          <span class="hub-row-text"><strong>${p.owner ? p.owner.name : "—"}</strong>
+          <span class="hub-row-text"><strong>${p.owner ? personLink(p.owner.person, p.owner.name) : "—"}</strong>
             ${p.fingerprint ? html`<code class="hub-fp-groups">${compareGroups(p.fingerprint)}</code>` : html`<small class="note">${ho("codeUnusedYet")}</small>`}</span>
           ${p.adminApproved ? html`<span class="tag ok">${ho("approvedTag")}</span>`
             : p.ownerConfirmed ? html`<button type="button" class="btn btn-sm btn-primary" disabled=${!p.fingerprint} onClick=${() => approve(p)}>${ho("approveGo")}</button>`

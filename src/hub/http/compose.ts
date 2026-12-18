@@ -51,7 +51,7 @@ import { fileURLToPath } from "node:url";
 import { DIRECTORY_TOTAL } from "../directory/admission.js";
 import type { RoomEvent } from "../rooms/types.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { HubProtocolError, parseStrictJson, validated, uuid as uuidSchema } from "../validation.js";
+import { HubProtocolError, parseStrictJson, validated, uuid as uuidSchema, person as personSchema } from "../validation.js";
 import { personKeyString } from "../identity.js";
 import { causeOf, createLogLimiter, personTag, routePattern } from "../log-lines.js";
 import { parsePersonPrefs, readPersonPrefs, writePersonPrefs } from "../person-prefs.js";
@@ -104,7 +104,7 @@ export type { HubHttpDeps, HubTxDatabase };
  * page's modules but its own page — the same drawing a share link shows, read-only, no fleet read behind it.
  */
 export const HUB_OFFICE_MODULES: readonly string[] = Object.freeze(SHARE_MODULES.filter(f => f !== "office-share-page.js"));
-export const HUB_UI_MODULES = Object.freeze(["panel-hub.js", "hub-notify-keep.js", "hub-personal-agent-strings.js", "hub-client.js", "hub-strings.js", "hub-chat-store.js", "hub-chat-strings.js", "hub-quota.js", "hub-agent-intro.js", "hub-intro-notice.js", "hub-owner-strings.js", "hub-grant-strings.js", "hub-button-actions.js", "hub-preview.js", "hub-attachments.js",
+export const HUB_UI_MODULES = Object.freeze(["panel-hub.js", "hub-person.js", "hub-notify-keep.js", "hub-personal-agent-strings.js", "hub-client.js", "hub-strings.js", "hub-chat-store.js", "hub-chat-strings.js", "hub-quota.js", "hub-agent-intro.js", "hub-intro-notice.js", "hub-owner-strings.js", "hub-grant-strings.js", "hub-button-actions.js", "hub-preview.js", "hub-attachments.js",
   // #3298 S-89 (lazy; loaded only when the session says "group-policy-v1"): the welcome, Group permissions and their words.
   "hub-welcome.js", "hub-group-policy.js", "hub-group-strings.js", "hub-read-strings.js", "hub-quick-pairing.js", "hub-quick-strings.js", "hub-company-join.js", "hub-company-join-strings.js", "hub-this-hub.js", "hub-self-update.js", "hub-directory-notices.js", "hub-directory-notice-strings.js", "hub-directory-editor.js", "hub-directory-editor-strings.js",
   // Hub UX U2 (M-2932): the group-search picker (its own words inside), shared with B2's join-code scope.
@@ -845,6 +845,47 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       try { groupRooms.agents.publicationChanged(undefined, exposureId); } catch { /* the room agents re-read on their own sweep */ }
       outcome(b.paused === true ? "Hub sharing paused" : "Hub sharing resumed", { exposureId, role: "owner" }, req);
       return send(res, 200, { ok: true });
+    }
+    if (path === "/hub/v1/person") {
+      if (method !== "POST") throw new HttpError(405, "method");
+      csrf();
+      const input = validated(z.union([z.strictObject({ self: z.literal(true) }), z.strictObject({ person: personSchema }),
+        z.strictObject({ room: uuidSchema, member: uuidSchema })]), await body());
+      const viewer = await guard(() => ctx.requirePerson());
+      const me = personKeyString(viewer);
+      // Room membership IDs stay scoped to that room. Resolve them here rather
+      // than adding directory IDs to every room post and agent event.
+      const resolve = (db: import("better-sqlite3").Database) => {
+        if ("self" in input) return me;
+        if ("person" in input) return personKeyString(input.person);
+        const row = db.prepare(`SELECT target.subject FROM hub_room_members target
+          JOIN hub_room_members own ON own.room_id=target.room_id
+          WHERE target.room_id=? AND target.id=? AND target.kind='person'
+          AND own.kind='person' AND own.subject=?`).get(input.room, input.member, me) as { subject: string } | undefined;
+        if (!row) throw new HubProtocolError("not-found");
+        return row.subject;
+      };
+      const id = core.atomic(resolve);
+      const key = validated(personSchema, personFromString(id));
+      if (key.realm !== deps.directory.realm) throw new HubProtocolError("not-found");
+      const found = await guard(() => core.readDirectory(viewer, core.groupContext(ctx), () => deps.directory.checkEligibility(key)));
+      if (!found.eligible) throw new HubProtocolError(found.reason === "unavailable" ? "unavailable" : "not-found");
+      if (personKeyString(found.person.key) !== id) throw new HubProtocolError("not-found");
+      const { login, displayName, department, email } = found.person;
+      const result = await guard(() => catalog.withVisible(ctx, (view, db) => {
+        if (!ctx.isCurrent?.() || resolve(db) !== id) throw new HubProtocolError("revoked");
+        // Use New chat's current grants, including owner access. Never include
+        // room discovery, pending shares, grant details or hidden totals.
+        const candidates = view.askable.map(row => row.exposure);
+        if (me === id) candidates.push(...view.mine.filter(e => e.canAskAsOwner));
+        const agents = new Map<string, string>();
+        for (const e of candidates) if (e.state === "published" && personKeyString(e.owner) === id) agents.set(e.id, e.displayName);
+        return { login, name: displayName || login, department, email, self: me === id,
+          fleetConnected: deps.store.read().fleets.some(f => f.status === "active" && personKeyString(f.owner) === id && fleetVersions.view(f.id, null, db).connected),
+          appConnected: mcp.auth.hasConnectedApp(id, db),
+          agents: [...agents].map(([id, name]) => ({ id, name })) };
+      }, { listingRead: true }));
+      return send(res, 200, result);
     }
     if (path === "/hub/v1/exposures") {
       if (method !== "GET") throw new HttpError(405, "method");
@@ -1605,7 +1646,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
         const name = (key: { realm: string; objectId: string }) => {
           const id = personKeyString(key);
           const row = db.prepare("SELECT display_name, login_label FROM hub_people WHERE person=?").get(id) as { display_name: string; login_label: string } | undefined;
-          return row ? { name: row.display_name, login: row.login_label } : null;
+          return row ? { name: row.display_name, login: row.login_label, person: { realm: key.realm, objectId: key.objectId } } : null;
         };
         const result={
           permissions:[...(canFleets?["fleets.manage"]:[]),...(canJoin?["join.manage"]:[])],
