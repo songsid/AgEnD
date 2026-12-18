@@ -179,6 +179,8 @@ export interface HubHttpDeps {
 }
 
 export interface HubHttp {
+  upgradeAgents?(req: IncomingMessage,socket:import("node:stream").Duplex,head:Buffer):Promise<void>;
+  fenceAgents?():void;
   /** Serve a request under /hub/v1/*; false if the path is not S3's. */
   handle(req: IncomingMessage, res: ServerResponse): boolean;
   receive(frame: Exclude<HubMemberFrame, { type: "hello" }>, link: HubLinkContext): Promise<HubServerFrame | void>;
@@ -892,6 +894,9 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
               let path: string;
               try { path = new URL(req.url ?? "/", settings.webOrigin).pathname; }
               catch { socket.destroy(); return; }
+              if (path === "/hub/v1/agents/connect" && http.upgradeAgents) {
+                void http.upgradeAgents(req,socket,head).catch(()=>socket.destroy());return;
+              }
               if (path !== RUNTIME_CONNECT_PATH) { socket.destroy(); return; }
               retiredRuntime.handleUpgrade(req, socket, head, ws => {
                 ws.on("error", () => {});
@@ -954,6 +959,7 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
         fence() {
           if (roomAssistant) void roomAssistant.close().catch(() => {}); // fence asks now; teardown retains any failed drain
           fenced = true;
+          http.fenceAgents?.();
           directoryReads.fence();
           generation += 1;
           memberServer?.fence();
@@ -961,6 +967,7 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
         async close() {
           if (roomAssistant) void roomAssistant.close().catch(() => {});
           fenced = true;
+          http.fenceAgents?.();
           directoryReads.fence();
           // Rejects while any step is unconfirmed; S1 keeps ownership and retries this close before any replacement.
           await teardown.run();

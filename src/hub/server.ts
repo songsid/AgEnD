@@ -249,6 +249,9 @@ export class HubServer {
       const offered = hubWelcomeCapabilities(this.options.capabilities ?? HUB_OPTIONAL_CAPABILITIES,frame.payload.capabilities), features = context.features as Set<string>;
       if (this.options.secrets && offered.includes("welcome-caps-v1") && frame.payload.capabilities.includes(HUB_SECRET_CAPABILITY)
           && offered.length < (frame.payload.capabilities.includes(HUB_WELCOME_WIDE_CAPABILITY) ? HUB_WELCOME_WIDE_MAX : HUB_WELCOME_MAX)) offered.push(HUB_SECRET_CAPABILITY);
+      if(frame.payload.capabilities.includes("external-agent-v1") && offered.includes("welcome-caps-v1")
+          && offered.length < (frame.payload.capabilities.includes(HUB_WELCOME_WIDE_CAPABILITY) ? HUB_WELCOME_WIDE_MAX : HUB_WELCOME_MAX))
+        offered.push("external-agent-v1");
       for (const c of offered) if (frame.payload.capabilities.includes(c)) features.add(c);
       // This is a Hub-only receiver offer; it does not take a slot in a member hello.
       if(features.has(HUB_ROOM_ASK_CAPABILITY)&&offered.includes(HUB_ROOM_ANSWER_STATUS_CAPABILITY))features.add(HUB_ROOM_ANSWER_STATUS_CAPABILITY);

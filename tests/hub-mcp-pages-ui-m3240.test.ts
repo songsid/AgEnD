@@ -126,3 +126,15 @@ it.each(["en","zh-TW"])("a denied member sees the reason and the connections, no
  expect(p.root.querySelector('input[type="url"]').value).toBe("https://hub.example.com/mcp");expect(p.root.textContent).toContain(words.t("hubApps.connectTitle"));
  expect(button(p,words.t("hubApps.copyAddress"))).toBeTruthy();
 });
+it("requires explicit external agent selection and grants only bridge permissions",async()=>{
+  const scopes=["agents:answer","agents:state"];
+  const {p,client}=await mount("AppConsentPage","en",{appConsent:async()=>({ok:true,name:"Bridge",scopes,
+    agents:[{ref:"one",name:"Helper",tool:"Orca"},{ref:"two",name:"Reviewer",tool:"Orca"}],
+    redirectOrigin:"http://127.0.0.1:43123"})});
+  expect(button(p,"Allow")!.disabled).toBe(true);
+  expect(p.root.textContent).toContain("Connect Bridge to this Hub?");
+  const first=p.root.querySelector('input[type="checkbox"]');
+  first.checked=true;fire(first,"change");await settle(5);
+  fire(button(p,"Allow"),"click");await settle(10);
+  expect(client.saveAppConsent).toHaveBeenCalledExactlyOnceWith("owned-scope","owned",{scopes,agents:["one"]});
+});

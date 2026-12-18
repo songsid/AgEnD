@@ -1,3 +1,4 @@
+import { GATEWAY_MIGRATION } from "../gateway/schema.js";
 import { ACCESS_REQUESTS_MIGRATION } from "../access-requests.js";
 import { HUB_SECRET_EVENTS_MIGRATION } from "../rooms/secret-events.js";
 import { HUB_EMAIL_ACTIVITY_MIGRATION } from "../email/schema.js";
@@ -254,4 +255,5 @@ export const HUB_HTTP_MIGRATIONS: readonly HubHttpMigration[] = Object.freeze([
   } }),
   HUB_DIRECT_PINS_MIGRATION,   // M-4395: one new table (hub_direct_room_pins), nothing else changes
   ACCESS_REQUESTS_MIGRATION,
+  GATEWAY_MIGRATION,
 ]);
