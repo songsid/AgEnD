@@ -88,7 +88,7 @@ describe("the host: nav.favorites", () => {
     expect([kept, new WebPrefsStore(dir, { exists: () => true }).read().values["nav.favorites"]]).toEqual([["w", "x"], ["x"]]);
   });
 
-  it("#5444 removing the last member forgets only the deleted team's replies before name reuse", async () => {
+  it.each(["removed", "replacement", "recreated", "failed"])("#5444 team replies after last member removal (%s)", async outcome => {
     const dir = tmp();
     vi.stubEnv("AGEND_HOME", dir);
     const { authorizeExplicitInstanceRemoval } = await import("../src/instance-removal.js");
@@ -97,13 +97,20 @@ describe("the host: nav.favorites", () => {
     const teams = { gone: { members: ["w"] }, kept: { members: ["w", "x"] } };
     fm.fleetConfig = { instances: { w: { working_directory: dir }, x: { working_directory: dir } }, teams } as never;
     for (const team of Object.keys(teams)) expect(fm.webPrefs.updateReplies("team:" + team, [team]).ok).toBe(true);
-    internal.lifecycle = { refuseUncommittedWork: async () => {}, daemons: new Map(), remove: async () => { delete internal.fleetConfig.instances.w; } };
+    internal.lifecycle = { refuseUncommittedWork: async () => {}, daemons: new Map(), remove: async () => {
+      if (outcome === "failed") throw new Error("save failed");
+      if (outcome === "replacement") internal.fleetConfig.instances.w = { working_directory: dir };
+      else delete internal.fleetConfig.instances.w;
+      if (outcome === "recreated") teams.gone = { members: ["x"] };
+    } };
     internal.statuslineWatcher = { unwatch() {} };
-    await fm.removeInstance("w", authorizeExplicitInstanceRemoval("dashboard-confirmed"));
-    expect(teams).toEqual({ kept: { members: ["x"] } });
+    const removal = fm.removeInstance("w", authorizeExplicitInstanceRemoval("dashboard-confirmed"));
+    if (outcome === "failed") await expect(removal).rejects.toThrow("save failed");
+    else await removal;
+    if (outcome !== "recreated") expect(teams).not.toHaveProperty("gone");
     teams.gone = { members: ["x"] };
     const reopened = new WebPrefsStore(dir, { exists: () => true });
-    expect(reopened.quickReplies("x", ["gone"])).toEqual([]);
+    expect(reopened.quickReplies("x", ["gone"])).toEqual(["failed", "recreated"].includes(outcome) ? ["gone"] : []);
     expect(reopened.quickReplies("x", ["kept"])).toEqual(["kept"]);
   });
 

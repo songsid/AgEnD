@@ -23578,12 +23578,24 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     }
   }
 
+  // Only after persistence. A replacement agent and a replacement team have independent lifetimes.
+  private forgetDeletedTeamReplies(removedTeams: string[]): void {
+    for (const team of removedTeams) {
+      if (Object.hasOwn(this.fleetConfig?.teams ?? {}, team)) continue;
+      try { this.webPrefs.forgetReplies("team:" + team); }
+      catch (err) { this.logger.warn({ err, team }, "Dropping a deleted team's quick replies failed"); }
+    }
+  }
+
   async removeInstance(name: string, authorization: ExplicitInstanceRemoval, execution?: SettingsExecution): Promise<void> {
     if (isWindowsInstance(this.fleetConfig?.instances[name])) {
       execution?.assert();assertExplicitInstanceRemoval(authorization);assertRemovalGranted(authorization,name);
       if (isNativePaneInstance(this.fleetConfig?.instances[name])) { await this.stopInstance(name,undefined,()=>assertRemovalGranted(authorization,name)); execution?.assert(); assertRemovalGranted(authorization,name); }
       // M-4372: a creator delete's grant is asked by the removal's own predicate too.
-      this.nativeInstanceRuntime().remove(name,()=>!this.shuttingDown && (!execution || execution.current()) && (!authorization.stillGranted || authorization.stillGranted()),execution);return;
+      const priorTeams = instanceTeams(this.fleetConfig?.teams, name);
+      this.nativeInstanceRuntime().remove(name,()=>!this.shuttingDown && (!execution || execution.current()) && (!authorization.stillGranted || authorization.stillGranted()),execution);
+      this.forgetDeletedTeamReplies(priorTeams);
+      return;
     }
     if (execution) return this.lifecycle.runTransition(name, transition => this.removeInstanceOwned(name, authorization, execution, transition));
     return this.removeInstanceOwned(name, authorization);
@@ -23666,6 +23678,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       if (inCommit) await this.lifecycle.remove(name, authorization, execution, transition, inCommit);
       else if (execution) await this.lifecycle.remove(name, authorization, execution, transition);
       else await this.lifecycle.remove(name, authorization);
+      this.forgetDeletedTeamReplies(removedTeams);
       // M-3302: a removed instance is no longer held for its missing binary (the watch would only skip it).
       if (this.missingBinaryHolds?.delete(name)) { this.needsYou?.poke(); this.stopMissingBinaryWatchIfIdle(); }
       // #1490 row 27: its hang/exit offers were for the instance now gone (stopInstance clears them; removal stops
@@ -23696,11 +23709,6 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     this.searchIndex?.removeInstance(name);
     this.webFiles.forget(name);
     this.compactWatchService?.forget(name);
-    for (const team of removedTeams) {
-      if (Object.hasOwn(this.fleetConfig?.teams ?? {}, team)) continue;
-      try { this.webPrefs.forgetReplies("team:" + team); }
-      catch (err) { this.logger.warn({ err, team }, "Dropping a deleted team's quick replies failed"); }
-    }
     // #1664: and it is nobody's favorite any more (every device sees that at its next status frame).
     try { this.webPrefs.forgetInstance(name); } catch (err) { this.logger.warn({ err: (err as Error).message, name }, "Dropping a removed instance from web favorites failed"); }
     // M-3271: and its pinned messages (a later instance of the same name starts with none).
