@@ -559,6 +559,11 @@ async function readBatch(owner: UsageOwner, force: boolean): Promise<{ snapshot:
       // Recover only a current binding or a confirmed host login, never the
       // contents of last-good wholesale (which includes removed accounts).
       let prior = saved.get(id);
+      // The sign-in prompt belongs to the binding. A host-only directory
+      // without a login would have returned no-credentials on a live read.
+      const hint = prior?.hintI18n?.key;
+      if (!showWhileWaiting && (hint === "usage.hint.claude_profile_signed_out" ||
+        hint === "usage.hint.claude_profile_signed_out_chat")) return false;
       if (!prior && owner.configKey !== null && tags.profile) {
         loadLastGood(now);
         const good = lastGood.get(id);

@@ -148,3 +148,41 @@ it.each(["ordinary", "service wait", "account wait"])("rebuilds Claude inventory
     vi.useRealTimers();
   }
 });
+
+it.each(["usage.hint.claude_profile_signed_out", "usage.hint.claude_profile_signed_out_chat"] as const)(
+  "drops binding-only %s after the last agent moves, including on the next cache hit", async key => {
+    setUsageFetcherForTests(null);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      mkdirSync(credentialProfileStoreHome(root, "claude-code", "empty"), { recursive: true });
+      login("claude-code", "connected");
+      const configure = (profiles: string[]) => writeFileSync(join(root, "fleet.yaml"), JSON.stringify({
+        instances: Object.fromEntries(profiles.map(profile => [profile, {
+          working_directory: root, backend: "claude-code", backend_options: { "claude-code": { credential_profile: profile } },
+        }])),
+      }));
+      configure(["empty", "connected"]);
+      setUsageProvidersForTests([
+        { id: "claude", name: "Claude", fetch: async (_, scope) => {
+          if (!scope?.profile || (scope.hostOnly && scope.profile === "empty")) return { status: "no-credentials", metrics: [] };
+          if (scope.profile === "empty") return { status: "ok", hintI18n: { key }, metrics: [] };
+          return { status: "ok", metrics: [{ type: "percent", label: "Weekly", used: 42 }] };
+        } },
+        { id: "muse", name: "Muse", fetch: async () => ({ status: "ok", metrics: [] }) },
+      ]);
+      const first = await getUsageSnapshot(true);
+      expect(first.providers.find(p => p.profile === "empty")?.hintI18n?.key).toBe(key);
+      configure(["another"]);
+      vi.advanceTimersByTime(10_000);
+      for (const result of [await getUsageSnapshot(), await getUsageSnapshot()]) {
+        expect(result.providers.some(p => p.profile === "empty")).toBe(false);
+        expect(result.providers.find(p => p.profile === "connected")).toMatchObject({
+          noAgents: true, stale: true, cachedAt: first.fetchedAt, metrics: [{ used: 42 }],
+        });
+      }
+    } finally {
+      setUsageFetcherForTests(null);
+      vi.useRealTimers();
+    }
+  },
+);
