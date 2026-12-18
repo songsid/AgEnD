@@ -862,7 +862,7 @@ export function handleSettingsRequest(
         const owner = (actor as { owner?: { adapterId?: unknown; userId?: unknown } }).owner;
         const acct = owner && typeof owner.adapterId === "string" && typeof owner.userId === "string"
           ? { adapterId: owner.adapterId, userId: owner.userId } : undefined;
-        // The person's name, not the device label: chats show "{name} (via Muse)".
+        // The person's name, not the device label: chats name this person’s assistant.
         // Never a raw id, and never the unset default: without a real name the
         // token speaks as the Owner ("web-user" cannot be chosen as a name).
         const named = ctx.webPerson?.(acct);

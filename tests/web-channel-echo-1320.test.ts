@@ -7,6 +7,7 @@ import { join } from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { Collection, type Client } from "discord.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { deliverAssistantRequest } from "../src/connect/assistant-post.js";
 import { FleetManager } from "../src/fleet-manager.js";
 import { TelegramAdapter } from "../src/channel/adapters/telegram.js";
 import { DiscordAdapter } from "../src/channel/adapters/discord.js";
@@ -78,8 +79,8 @@ async function harness(type: "telegram" | "discord", botId = "777") {
     (bot as any).botInfo = { id: Number(botId), is_bot: true, first_name: "EchoBot", username: "echo_bot", can_join_groups: true, can_read_all_group_messages: true, supports_inline_queries: false };
     (bot as any).api.config.use(async (_prev: unknown, method: string, payload: any) => {
       telegramPayloads.push(payload);
-      if (method !== "sendMessage") throw new Error(`unexpected Bot API ${method}`);
-      const result = await api(String(payload.chat_id), String(payload.message_thread_id), payload.text);
+      if (method !== "sendMessage" && method !== "sendDocument") throw new Error(`unexpected Bot API ${method}`);
+      const result = await api(String(payload.chat_id), String(payload.message_thread_id), payload.text ?? payload.caption);
       return { ok: true, result: { message_id: Number(result.messageId), date: 1, chat: { id: Number(chatId), type: "supergroup" }, text: payload.text } };
     });
     let id = 0;
@@ -187,6 +188,30 @@ describe("web echo review boundaries (#1325 r2)", () => {
       expect(h.api.mock.calls.map(call => call[2])).not.toContain(formatWebChannelEcho("web-user", "drop this queued copy"));
       expect(vi.getTimerCount()).toBe(0);
     });
+    it(`${type}: attributes the direct post and its file to the same speaker as the web bubble`, async () => {
+      const h = await harness(type);
+      expect(await deliverAssistantRequest(h.fm, { id: "test", personLabel: "Pat" } as never, {
+        type: "post", id: "test", target: "topic:worker", text: "hello",
+        files: [{ name: "note.txt", data: Buffer.from("hello") }],
+      }, () => true)).toBe("accepted");
+      expect(h.sent.map(m => m.text)).toEqual(["🤖 Pat's assistant: hello", "🤖 Pat's assistant"]);
+      expect(h.s.emitSseEvent).toHaveBeenCalledWith("message", expect.objectContaining({ sender: "🤖 Pat's assistant" }));
+      expect(h.received).toEqual([]);
+    });
+    it.each(["🤖 Pat's assistant: hello", "🤖 Pat 的個人助理：hello", "🤖 Pat's assistant", "🤖 Pat 的個人助理"])(
+      `${type}: protects assistant copies while resolving identities and after replay: %s`, async echo => {
+        const h = await harness(type, "888");
+        h.primary.getBotUserId = () => undefined;
+        await h.feed(echo, "peer");
+        expect(h.received).toEqual([]);
+        await h.feed("🤖 ordinary peer input", "peer");
+        expect(h.received).toHaveLength(1);
+        h.primary.getBotUserId = () => "777";
+        await h.feed(echo, "peer");
+        expect(h.received).toHaveLength(1);
+        await h.feed(echo, "human");
+        expect(h.received).toHaveLength(2);
+      });
     it(`${type}: unknown configured identity quarantines bot echoes before trigger evaluation, then uses exact identity`, async () => {
       const h = await harness(type, "888"), echo = formatWebChannelEcho("web-user", "@other_bot /chat");
       h.primary.getBotUserId = () => undefined;

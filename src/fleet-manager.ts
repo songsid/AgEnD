@@ -297,7 +297,7 @@ import type { AdapterHealthSnapshot, ChannelAdapter, InboundMessage, InboundReac
 import { ParkedNotices, PARKED_NOTICE_LEDGER_FILE } from "./parked-notices.js";
 import { formatFleetTime } from "./tz-utils.js";
 import { createAdapter } from "./channel/factory.js";
-import { isWebChannelEcho, WEB_ECHO_PREFIX } from "./web-channel-echo.js";
+import { isWebChannelEcho, hasChannelEchoLabel } from "./web-channel-echo.js";
 import { TelegramAdapter, toThreadId, type MissedOfflineInbound } from "./channel/adapters/telegram.js";
 import { MissedOfflineStore } from "./missed-offline.js";
 import { createBackend } from "./backend/factory.js";
@@ -20304,7 +20304,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // Startup/rebuild can receive a replay before another configured world's
     // authenticated ID is ready. Quarantine only bot-flagged prefix candidates;
     // humans keep flowing, and no unknown author is labelled a fleet account.
-    if (identitiesPending && msg.isBotMessage === true && (msg.text ?? "").startsWith(WEB_ECHO_PREFIX)) {
+    if (identitiesPending && msg.isBotMessage === true && hasChannelEchoLabel(msg.text ?? "")) {
       this.logger.debug({ source: msg.source, adapterId: msg.adapterId }, "Web echo candidate quarantined while bot identities are pending");
       return;
     }

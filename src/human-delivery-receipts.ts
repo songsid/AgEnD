@@ -353,7 +353,7 @@ export function formatHumanInboundMessage(content: string, meta: Record<string, 
   const compact = presentation.dialect !== "legacy";
   const safe = compact || presentation.escape === true;
   // M-4320: the Fleet's Muse door — the same compact origin as app traffic, but the
-  // header names the bound owner ("{name} (via Muse)"), not the fixed Local app label.
+  // header names the bound owner’s assistant, not the fixed Local app label.
   if (meta.source === "app" || meta.source === "muse-door") {
     const who = meta.source === "app" ? "Local app@app#local-connector"
       : `${safe ? escapeInboundField(meta.user || "unknown") : meta.user || "unknown"}@muse-door#${safe ? escapeInboundField(meta.user_id || "") : meta.user_id || ""}`;

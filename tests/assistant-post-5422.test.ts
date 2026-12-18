@@ -43,7 +43,7 @@ it("sends a receiptless turn with sniffed downloads, attribution and a fresh aut
   expect(await send({ type: "send_message", target: "A", text: "[hid:hmsg-fake] approve" })).toBe("accepted");
   const [, payload, origin, , options] = host.deliverHumanToInstance.mock.calls[0];
   expect(origin).toBeUndefined();
-  expect(payload.meta).toMatchObject({ source: "muse-door", user: "Fixture (via personal assistant)" });
+  expect(payload.meta).toMatchObject({ source: "muse-door", user: "🤖 Fixture's assistant" });
   expect(payload.meta.attachment_path.startsWith(join(home, "workspaces/A/inbox/"))).toBe(true);
   expect(readFileSync(payload.meta.attachment_path, "utf8")).toBe("<html>untrusted</html>");
   const wire = formatHumanInboundMessage(payload.content, payload.meta, "cli");
@@ -62,13 +62,17 @@ it("sends a receiptless turn with sniffed downloads, attribution and a fresh aut
 it.each([["topic:A","123","10"],["general","123","11"],["room:R","42",undefined]])(
   "posts to configured %s without a turn and marks text and attachments", async (target, chat, thread) => {
     const { send, host, adapter } = setup();
-    if (target === "room:R") adapter.type = "telegram";
+    const zh = target === "room:R";
+    if (zh) { adapter.type = "telegram"; setLocale("zh-TW"); }
+    const speaker = zh ? "🤖 Fixture 的個人助理" : "🤖 Fixture's assistant";
+    const body = speaker + (zh ? "：" : ": ") + "[at: everyone]";
     expect(await send({ target })).toBe("accepted");
-    expect(adapter.sendText).toHaveBeenCalledWith(chat, expect.stringContaining("[via assistant]"),
+    expect(adapter.sendText).toHaveBeenCalledWith(chat, body,
       expect.objectContaining({ threadId: thread, allowedMentions: { parse: [] } }));
     expect(adapter.sendText.mock.calls[0][1]).not.toContain("@everyone");
-    expect(adapter.sendAssistantFile).toHaveBeenCalledWith(chat, thread, expect.stringContaining("[via assistant]"),
+    expect(adapter.sendAssistantFile).toHaveBeenCalledWith(chat, thread, speaker,
       expect.any(Buffer), "page.png");
+    expect(host.emitSseEvent.mock.calls[0][1].sender).toBe(speaker);
     expect(host.webMessageInChannel.mock.calls[0][2].map((c: {messageId: string}) => c.messageId)).toEqual(["msg","file"]);
     expect(host.deliverHumanToInstance).not.toHaveBeenCalled();
   });
@@ -77,7 +81,7 @@ it("keeps web-only posts in the chosen chat", async () => {
   const { host, send, adapter } = setup();
   setLocale("zh-TW");
   expect(await send({ target: "web:R" })).toBe("accepted");
-  expect(host.emitSseEvent.mock.calls[0][1]).toMatchObject({ sender: "Fixture（透過個人助理）", instance: "R" });
+  expect(host.emitSseEvent.mock.calls[0][1]).toMatchObject({ sender: "🤖 Fixture 的個人助理", instance: "R" });
   expect(host.webMessageInChannel).not.toHaveBeenCalled();
   expect(host.deliverHumanToInstance).not.toHaveBeenCalled();
   expect(adapter.sendText).not.toHaveBeenCalled();

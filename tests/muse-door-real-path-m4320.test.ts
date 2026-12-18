@@ -173,7 +173,7 @@ it("one personal assistant token lists and calls all six tools and retains opera
       name: "send_message", arguments: { text, operation_id: sent.operation_id } } });
     expect(JSON.parse(retry.body.result.content[0].text)).toEqual(sent);
     expect(delivery).toHaveBeenCalledOnce();
-    expect(delivery.mock.calls[0][4]).toMatchObject({ source: "muse-door", user: "Boss (via Muse)" });
+    expect(delivery.mock.calls[0][4]).toMatchObject({ source: "muse-door", user: "🤖 Boss's assistant" });
     const via = delivery.mock.calls[0][4]!;
     expect(via.authorityCurrent?.()).toBe(true);
     vi.spyOn(f.host.history, "list").mockReturnValue([{ role: "agent", text, ts: "now" } as never]);

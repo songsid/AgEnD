@@ -1,5 +1,23 @@
+import { getLocale } from "./locale.js";
+
 /** Shared visible protocol prefix; provenance is the platform's author identity. */
 export const WEB_ECHO_PREFIX = "🌐 web · ";
+
+const ASSISTANT_ICON = "🤖 ";
+const assistantSuffix = { en: "'s assistant", "zh-TW": " 的個人助理" };
+
+export function assistantSpeaker(owner: string): string {
+  return ASSISTANT_ICON + clip(owner, 64).replace(/\s+/g, " ") + assistantSuffix[getLocale()];
+}
+
+// Replays may predate a locale switch. Match both file captions and text,
+// without treating every bot message starting with a robot as an echo.
+export function hasChannelEchoLabel(text: string): boolean {
+  if (text.startsWith(WEB_ECHO_PREFIX)) return true;
+  if (!text.startsWith(ASSISTANT_ICON)) return false;
+  return text.endsWith(assistantSuffix.en) || text.includes(assistantSuffix.en + ": ") ||
+    text.endsWith(assistantSuffix["zh-TW"]) || text.includes(assistantSuffix["zh-TW"] + "：");
+}
 
 function clip(text: string, length: number): string {
   return text.slice(0, length).replace(/[\uD800-\uDBFF]$/, "");
@@ -58,5 +76,5 @@ export function formatWebChannelEcho(user: string, preview: string, fullTextNote
 
 /** Before trigger evaluation, independent of flags, send ACKs or recent IDs. */
 export function isWebChannelEcho(text: string, authorId: string, fleetBotIds: ReadonlySet<string>): boolean {
-  return fleetBotIds.has(authorId) && text.startsWith(WEB_ECHO_PREFIX);
+  return fleetBotIds.has(authorId) && hasChannelEchoLabel(text);
 }

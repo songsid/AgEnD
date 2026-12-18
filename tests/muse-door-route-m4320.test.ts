@@ -88,12 +88,12 @@ describe("POST /mcp/fleet", () => {
       .toEqual(["list_agents", "read_answer", "send_message", "setup_guide", "task_board"]);
   });
 
-  it("a local send defaults to the fleet's General and delivers as the owner via Muse", async () => {
+  it("a local send defaults to the fleet's General and delivers as the owner's assistant", async () => {
     const r = await call({ jsonrpc: "2.0", id: 7, method: "tools/call",
       params: { name: "send_message", arguments: { text: "hello" } } });
     expect(r.status).toBe(200);
     expect(delivered).toEqual([{ agent: "general-tg", text: "hello",
-      via: { user: "Owner (via Muse)", userId: expect.stringMatching(/^muse-door:/), source: "muse-door" } }]);
+      via: { user: "🤖 Owner's assistant", userId: expect.stringMatching(/^muse-door:/), source: "muse-door" } }]);
   });
 
   it("the same admin id on another platform is refused", async () => {

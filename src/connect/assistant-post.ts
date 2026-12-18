@@ -8,12 +8,10 @@ import type { FleetManager } from "../fleet-manager.js";
 import { isGeneralInstance } from "../general-instance.js";
 import { getLocale } from "../locale.js";
 import type { MuseDoorTokenRecord } from "../muse-door-tokens.js";
-import { neutralizeWebEchoText, WEB_ECHO_PREFIX } from "../web-channel-echo.js";
+import { assistantSpeaker, neutralizeWebEchoText } from "../web-channel-echo.js";
 import type { WebEchoCopy } from "../web-reactions.js";
 import { attachmentDelivery, publicAttachment, sniffUpload, uploadLimits, type UploadEntry } from "../web-upload.js";
 import type { AssistantRequest, AssistantMailbox } from "./assistant-messages.js";
-
-const ASSISTANT_PREFIX = "[via assistant]";
 
 function resolveRoute(host: FleetManager, req: AssistantRequest) {
   const config = host.fleetConfig;
@@ -66,10 +64,9 @@ export async function deliverAssistantRequest(host: FleetManager, owner: MuseDoo
     return r?.config === config && r.binding === route.binding && r.channel?.adapter === channel?.adapter &&
       r.channel?.adapterId === channel?.adapterId && r.channel?.chatId === channel?.chatId && r.channel?.threadId === channel?.threadId;
   };
-  const label = owner.personLabel.slice(0, 64);
-  const sender = getLocale() === "zh-TW" ? label + "（透過個人助理）" : label + " (via personal assistant)";
-  const caption = WEB_ECHO_PREFIX + ASSISTANT_PREFIX + " " + neutralizeWebEchoText(label);
-  const body = caption + ": " + neutralizeWebEchoText(req.text);
+  const sender = assistantSpeaker(owner.personLabel);
+  const caption = neutralizeWebEchoText(sender);
+  const body = caption + (getLocale() === "zh-TW" ? "：" : ": ") + neutralizeWebEchoText(req.text);
   const limits = uploadLimits(config.web, { publicLink: true });
   const discord = channel?.adapter.type === "discord";
   if (channel && (body.length > (discord ? 1800 : 4096) || (req.files.length && !channel.adapter.sendAssistantFile))) return "refused";

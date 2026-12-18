@@ -1,3 +1,4 @@
+import { assistantSpeaker } from "./web-channel-echo.js";
 import { setupGuide } from "./connect/assistant-setup.js";
 /**
  * M-4320 (#5053): the Fleet's Muse door — plain MCP JSON-RPC over HTTPS,
@@ -190,7 +191,7 @@ export function museDoorVia(
 /** A cached service can outlive either transport. Bind its attribution to the
  * token, never to a single request, ticket or socket. */
 export function museDoorOrigin(record: MuseDoorTokenRecord, authorityCurrent: () => boolean): DeliverVia {
-  return { user: `${record.personLabel} (via Muse)`, userId: `muse-door:${record.id}`, source: "muse-door", authorityCurrent };
+  return { user: assistantSpeaker(record.personLabel), userId: `muse-door:${record.id}`, source: "muse-door", authorityCurrent };
 }
 
 /**
