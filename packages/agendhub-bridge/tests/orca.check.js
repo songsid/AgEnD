@@ -34,7 +34,7 @@ test('only selected live terminal handles are used and the question file is priv
     if(saved===undefined)delete process.env.ORCA_TERMINAL_HANDLE;
     else process.env.ORCA_TERMINAL_HANDLE=saved;
   });
-  const files=[];
+  const files=[],subjects=[];
   const driver=new Orca({exec:async(file,args)=>{
     if(args[0]==='status')return {ok:true,result:{runtime:{state:'ready',reachable:true}}};
     if(args[0]==='terminal')return {ok:true,result:{terminals:[
@@ -47,8 +47,11 @@ test('only selected live terminal handles are used and the question file is priv
     }
     const path=args.at(-2);
     files.push(path);
+    const subject=args[args.indexOf('--subject')+1];
+    assert.match(subject,/^\[q:[0-9a-f]{32}\] AgEnD Hub question$/);
+    subjects.push(subject);
     assert.deepEqual(args,['orchestration','send','--type','question','--from','term_bridge',
-      '--to','term_agent','--subject','AgEnD Hub question','--body-file',path,'--json']);
+      '--to','term_agent','--subject',subject,'--body-file',path,'--json']);
     assert.equal(statSync(path).mode&0o777,0o600);
     assert.equal(JSON.parse(readFileSync(path,'utf8').split('\n').at(-1)).question,'private question');
     if(files.length>1)throw Error('failure');
@@ -60,8 +63,11 @@ test('only selected live terminal handles are used and the question file is priv
   for(const choice of ['A=term_bridge','A=term_closed','A=term_unknown','A=@all'])
     await assert.rejects(driver.select([choice]),/selection/);
   const q={roomName:'room',asker:'owner',text:'private question'};
-  assert.deepEqual(await driver.deliver(agent.address,q),{mailbox:'msg_abc',deferred:true});
+  const sent=await driver.deliver(agent.address,q);
+  assert.deepEqual(sent,{mailbox:'term_bridge/'+subjects[0].slice(3,35),deferred:true});
   await assert.rejects(driver.deliver(agent.address,q),/failure/);
+  assert.equal(subjects.length,2);
+  assert.notEqual(subjects[0],subjects[1]);
   assert.equal(files.some(path=>existsSync(path)),false);
   assert.deepEqual(await driver.check(),[]);
 });

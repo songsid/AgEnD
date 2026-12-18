@@ -10,6 +10,7 @@ import {digest} from './journal.js';
  * @property {(choices: string[]) => Promise<Array<{ref:string,address:string,name:string}>>} select
  * @property {(address:string, question:object, signal:AbortSignal) => Promise<{mailbox:string,deferred?:boolean}>} deliver
  * @property {(address:string, mailbox:string, signal:AbortSignal) => Promise<void>} [cancel]
+ * @property {() => void} [unmatched]
  * @property {(signal:AbortSignal) => AsyncIterable<{sender:string,replyTo:string,text:string}>} replies
  */
 const capabilities=['external-agent-v1','receipts-v1','reconcile-v1','room-ask-v1'];
@@ -94,10 +95,11 @@ export class Link {
     for await(const reply of this.driver.replies(this.closed.signal)){
       if(this.closed.signal.aborted)return;
       const a=[...this.agents.values()].find(a=>a.address===reply.sender);
-      if(!a)continue;
+      if(!a){this.driver.unmatched?.();continue;}
       await this.queue(a.id,async()=>{
         const mid=this.journal.answer(a.id,reply.replyTo,reply.text);
         if(mid)await this.answer(a.id,mid,reply.text);
+        else this.driver.unmatched?.();
       });
     }
   }

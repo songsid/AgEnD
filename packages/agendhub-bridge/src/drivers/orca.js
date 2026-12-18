@@ -1,4 +1,4 @@
-import {randomUUID} from 'node:crypto';
+import {randomUUID,randomBytes} from 'node:crypto';
 import {mkdtemp,writeFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -52,14 +52,17 @@ export class Orca {
   async deliver(address,question,signal){
     if(!terminal.test(address)||!this.sender||address===this.sender)throw Error('selection');
     const {subject,body}=questionMail(question);
+    // Orca 1.4.313 echoes the subject but supplies no parent message id.
+    // Persist the original receiving handle too, across bridge restarts.
+    const token=randomBytes(16).toString('hex');
     const dir=await mkdtemp(join(tmpdir(),'agendhub-mail-'));
     try{
       const file=join(dir,'question');
       await writeFile(file,body,{mode:0o600,flag:'wx',signal});
       const result=await this.command(['orchestration','send','--type','question',
-        '--from',this.sender,'--to',address,'--subject',subject,'--body-file',file],{signal});
+        '--from',this.sender,'--to',address,'--subject','[q:'+token+'] '+subject,'--body-file',file],{signal});
       if(typeof result.messageId!=='string'||!/^msg_[A-Za-z0-9_-]{1,128}$/.test(result.messageId))throw Error('uncertain');
-      return {mailbox:result.messageId,deferred:result.warnings?.some(w=>/^Queued\./.test(w))===true};
+      return {mailbox:this.sender+'/'+token,deferred:result.warnings?.some(w=>/^Queued\./.test(w))===true};
     }finally{
       await rm(dir,{recursive:true,force:true});
     }
@@ -71,5 +74,28 @@ export class Orca {
       '--wait','--timeout-ms','25000'],{signal,timeout:35000});
     if(!Array.isArray(result.messages))throw Error('mailbox');
     return result.messages;
+  }
+
+  unmatched(){
+    // No handles, identifiers, subject or message data in diagnostics.
+    console.warn('orca.unmatched_reply');
+  }
+
+  async *replies(signal){
+    while(!signal.aborted){
+      for(const mail of await this.check(signal)){
+        if(signal.aborted)return;
+        // check --terminal scopes the recipient and normally omits "to".
+        const match=typeof mail?.subject==='string'&&
+          /^Re: \[q:([a-f0-9]{32})\] AgEnD Hub question$/.exec(mail.subject);
+        if(!match||mail.type!=='status'||typeof mail.from!=='string'||!terminal.test(mail.from)||
+           ('to' in mail&&mail.to!==this.sender)||typeof mail.body!=='string'||
+           !mail.body.trim()||Buffer.byteLength(mail.body)>131072){
+          this.unmatched();
+          continue;
+        }
+        yield {sender:mail.from,replyTo:this.sender+'/'+match[1],text:mail.body};
+      }
+    }
   }
 }

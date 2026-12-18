@@ -21,3 +21,7 @@ agendhub-bridge logout --hub https://hub.example.org
 ```
 
 Repeat `--agent` for more than one target. Review the names in the browser before you approve. Stop the running process before signing out. Signing out revokes the connection and removes the saved credential. A restart reconciles pending answers with the Hub.
+
+## Reply matching
+
+Orca 1.4.313 sends a notice to the agent, which must read its mailbox and reply with `orca orchestration reply --id`. Keep the bridge running in the same dedicated terminal. A new question has a random subject token. The bridge matches the echoed subject, original agent terminal and bridge mailbox against one unexpired pending question. It drops unrelated mail and prints only `orca.unmatched_reply`. A busy agent can receive the notice during its turn and reply later. A new session in the same terminal keeps its address.

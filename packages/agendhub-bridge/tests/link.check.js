@@ -144,3 +144,35 @@ test('a disconnect waits for the last local send to settle before reconnect',asy
   await drained;
   assert.equal(journal.pending('a')[0].mailbox,'msg_late');
 });
+
+test('Orca status replies match only the original sender, recipient and live question token',async t=>{
+  const {Orca}=await import('../src/drivers/orca.js');
+  const {socket,journal,calls}=peer(t,'delivered');
+  const token='f'.repeat(32);
+  const owner={id:'a',address:'term_owner'};
+  const mail={id:'msg_91238c19558b',type:'status',from:owner.address,
+    subject:'Re: [q:'+token+'] AgEnD Hub question',body:'answer'};
+  let drops=0,reads=0;
+  const driver=new Orca({exec:async(file,args)=>{
+    assert.equal(args[args.indexOf('--terminal')+1],'term_bridge');
+    if(++reads===1)return {ok:true,result:{messages:[]}};
+    if(reads===2)return {ok:true,result:{messages:[
+      {...mail,from:'term_other'}, {...mail,to:'term_elsewhere'}, {...mail,type:'question'},
+      {...mail,subject:'Re: AgEnD Hub question'}, {...mail,subject:mail.subject.replace(token,'1'.repeat(32))},
+      {...mail,subject:mail.subject+' [q:'+token+']'}, {...mail,body:' '}, mail, mail
+    ]}};
+    socket.close();
+    return {ok:true,result:{messages:[]}};
+  }});
+  driver.unmatched=()=>drops++;
+  driver.sender='term_bridge';
+  journal.reserve('a','q',q.expiresAt);
+  journal.delivered('q','term_bridge/'+token);
+  await new Link(socket,[owner],driver,journal).start();
+  assert.equal(drops,8);
+  assert.deepEqual(calls.filter(c=>c.type==='room.answer').map(c=>c.payload.text),['answer']);
+  assert.equal(calls.filter(c=>c.payload.phase==='release-answer').length,1);
+  journal.reserve('a','expired',1);
+  journal.delivered('expired','term_bridge/'+token);
+  assert.equal(journal.answer('a','term_bridge/'+token,'late'),undefined);
+});
