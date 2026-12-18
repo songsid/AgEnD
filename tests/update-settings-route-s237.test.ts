@@ -82,6 +82,22 @@ describe("PUT /api/settings/fleet/updates (M-3770 1.4; #4487 review P1)", () => 
     expect(isSettingsMutation("PUT", UPDATES)).toBe(true);
     expect(isSettingsMutation("GET", UPDATES)).toBe(false);
   });
+  it("only a confirmed administrator can opt in to compatibility updates", async () => {
+    const h = harness();
+    h.who.admin = false;
+    const denied = await h.request({ compatibility: true });
+    expect(denied.status).toBe(202);
+    expect((await h.store.decide(denied.body.pending_change.id, "confirm", confirmer()))?.state).not.toBe("applied");
+    expect(h.saved()).toBeUndefined();
+    h.who.admin = true;
+    const held = await h.request({ compatibility: true });
+    expect(held.status).toBe(202);
+    expect(h.fm.fleetConfig.updates?.compatibility).toBeFalsy();
+    expect((await h.store.decide(held.body.pending_change.id, "confirm", confirmer()))?.state).toBe("applied");
+    expect(h.saved()).toEqual({ compatibility: true });
+    expect((await h.request({ compatibility: false })).status).toBe(200);
+    expect(h.saved()).toEqual({ compatibility: false });
+  });
   it("what only holds updates back applies at once: a pause window, a first pin, the longest wait, mode ask; only the keys sent change", async () => {
     const h = harness();
     const r = await h.request({ pause: [WINDOW] });
@@ -130,10 +146,10 @@ describe("PUT /api/settings/fleet/updates (M-3770 1.4; #4487 review P1)", () => 
     expect(r2.status).not.toBe(200);
     expect(h.saved()).toBeUndefined();
   });
-  it("refuses what fleet.yaml would refuse, and anything but the four keys; nothing is saved", async () => {
+  it("refuses what fleet.yaml would refuse, and unknown keys; nothing is saved", async () => {
     const h = harness({ updates: { maxIdleWait: 6 } });
     for (const body of [{ pause: [{ days: [7], from: "09:00", to: "18:00" }] }, { pause: [{ days: [1], from: "09:00", to: "09:00" }] }, { maxIdleWait: 0 }, { maxIdleWait: 1.5 },
-      { mode: "always" }, { channel: "stable" }, {}, [1]]) {
+      { compatibility: "true" }, { mode: "always" }, { channel: "stable" }, {}, [1]]) {
       const r = await h.request(body);
       expect(r.status, JSON.stringify(body)).toBe(400);
     }

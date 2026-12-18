@@ -98,7 +98,7 @@ export interface NeedsYouItem {
 
 export type NeedsYouReason =
   | "request_context_cutover"
-  | "host_health"
+  | "host_health" | "compatibility"
   | "contact_request" | "contact_restricted_suggestion"
   | "hang" | "exited" | "assist" | "question"                       // prompt
   | "permission" | "dangerous_command" | "login" | "dialog" | "grok_free_usage" | "terminal_input" | "codex_policy_recourse"   // awaiting_input
