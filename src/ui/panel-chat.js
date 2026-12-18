@@ -1935,7 +1935,7 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
       <button type="button" class="icon-btn reply-cancel" title=${t("chat.replyCancel")} aria-label=${t("chat.replyCancel")} onClick=${() => { store.clearReply(name); input.current?.focus(); }}><${Icon} name="close" size=${14} /></button>
     </div>` : null}
     ${files.length ? html`<div class="pending-files">${files.map((f, i) => html`<${FileChip} bindings=${bindings} key=${`${f.name}-${i}`} f=${f} i=${i} name=${name} />`)}</div>` : null}
-    <${ComposerInput} firstReply=${firstReply} inputRef=${input} ids=${ids} value=${value} placeholder=${t("chat.composerPlaceholder", label)} onValue=${setValue}
+    <${ComposerInput} inputRef=${input} firstReply=${firstReply} ids=${ids} value=${value} placeholder=${t("chat.composerPlaceholder", label)} onValue=${setValue}
       onKeyDown=${onKeyDown} onPaste=${onPaste} controls=${palette ? paletteId : refOpen ? refListId : menLive ? menListId : undefined} expanded=${!!palette || refOpen || menLive}
       activeDescendant=${pick ? optId(pick) : refOpen ? refOptId(refItems[refPick]) : menLive ? menOptId(menRows[menPick]) : undefined}
       attach=${attachmentsSupported ? { title: t("chat.attachTitle"), menuLabel: t("composerMenu.attach"), onFiles: (list) => store.addFiles(name, list) } : null}

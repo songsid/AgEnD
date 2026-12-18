@@ -6217,6 +6217,6 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .qr-settings button { background: var(--surface-2); }
 @media (max-width: 899px), (pointer: coarse) {
   .qr button { min-height: 44px; min-width: 44px; }
-  .qr-edit textarea { font-size: 16px; }
+  .qr-edit textarea { font-size: var(--fs-md); }
 }
 .qr-team { white-space: nowrap; }
