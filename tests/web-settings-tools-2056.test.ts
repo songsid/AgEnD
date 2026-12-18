@@ -33,8 +33,8 @@ const host = () => fm.webPrefs.read(OPERATOR).values as Record<string, unknown>;
 
 describe("who may: General, coordinators and full profiles — never a worker or the lean profiles", () => {
   it("the profiles", () => {
-    for (const p of ["general", "coordinator", "full"] as const) expect(["get_web_settings", "set_web_settings"].every((t) => TOOL_PROFILES[p].includes(t)), p).toBe(true);
-    for (const p of ["worker", "standard", "minimal"] as const) expect(TOOL_PROFILES[p].some((t) => t === "get_web_settings" || t === "set_web_settings"), p).toBe(false);
+    for (const p of ["general", "coordinator", "full"] as const) expect(["get_web_settings", "set_web_settings", "quick_replies"].every((t) => TOOL_PROFILES[p].includes(t)), p).toBe(true);
+    for (const p of ["worker", "standard", "minimal"] as const) expect(TOOL_PROFILES[p].some((t) => t === "get_web_settings" || t === "set_web_settings" || t === "quick_replies"), p).toBe(false);
     expect(resolveToolSet(fm.fleetConfig.instances.general, "general")).toBe("general");
     expect(resolveToolSet(fm.fleetConfig.instances.alpha, "alpha")).toBe("worker");
   });
@@ -206,6 +206,24 @@ describe("set_web_settings: as the page changes it", () => {
 describe("the tool handlers (the dispatch every sink uses)", () => {
   const call = (tool: string, args: unknown) => new Promise<{ result: any; error: any }>((resolve) =>
     outboundHandlers.get(tool)!(fm, args as Record<string, unknown>, (result: unknown, error?: unknown) => resolve({ result, error }), { instanceName: "general" } as never));
+  it("#5444 manages the calling agent's list using the same validation as the page", async () => {
+    const run = async (action: string, fields = {}) => (await call("quick_replies", { scope: "agent", action, ...fields })).result;
+    expect(await run("list")).toEqual({ ok: true, replies: [] });
+    for (const text of ["one", "two", "three"]) expect(await run("add", { text })).toMatchObject({ ok: true });
+    expect(await run("add", { text: "four" })).toMatchObject({ ok: false });
+    for (const text of ["/stop", "x".repeat(2001), " "]) expect(await run("edit", { position: 1, text })).toMatchObject({ ok: false });
+    expect(await run("edit", { position: 2, text: "second" })).toMatchObject({ replies: ["one", "second", "three"] });
+    expect(await run("reorder", { position: 1, to: 3 })).toMatchObject({ replies: ["second", "three", "one"] });
+    expect(await run("remove", { position: 2 })).toMatchObject({ replies: ["second", "one"] });
+    expect(await run("remove", { position: 3 })).toMatchObject({ ok: false });
+    expect(fm.webPrefs.quickReplies("general")).toEqual(["second", "one"]);
+    expect(fm.webPrefs.quickReplies("alpha")).toEqual([]);
+    expect(await run("add", { scope: "team", team: "missing", text: "one" })).toMatchObject({ ok: false });
+    fm.fleetConfig.teams = { Ops: { members: ["alpha"] } };
+    expect(await run("add", { scope: "team", team: "Ops", text: "shared" })).toMatchObject({ replies: ["shared"] });
+    expect(fm.webPrefs.quickReplies("alpha", ["Ops"])).toEqual(["shared"]);
+    expect(fm.webPrefs.quickReplies("general", ["Ops"])).toEqual(["second", "one"]);
+  });
   it("get_web_settings answers; set_web_settings validates the change's shape first (the schema) and answers the store's verdict", async () => {
     expect((await call("get_web_settings", {})).result.summary.length).toBeGreaterThan(5);
     expect((await call("set_web_settings", { change: { what: "host", set: { colour_places: ["glow"] } } })).error).toMatch(/colour_places/);

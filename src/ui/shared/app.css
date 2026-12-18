@@ -6197,3 +6197,26 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .ws-review-card section div, .ws-review-card pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .ws-review-card pre { margin: var(--s-1) 0; padding: var(--s-2); background: var(--surface-2); color: var(--text); border-radius: var(--r-sm); }
 .ws-review-card button { justify-self: start; }
+
+/* #5444: keep a long reply inside the active pane, including split chat. */
+.qr { min-width: 0; font-size: var(--fs-sm); color: var(--text-2); }
+.qr-line, .qr-list, .qr-edit, .qr-row, .qr-menu { display: flex; align-items: center; min-width: 0; gap: var(--s-1); }
+.qr-list { overflow-x: auto; padding: 4px; }
+.qr button { flex: none; background: var(--surface); color: var(--text); border: 0; border-radius: var(--r-full); padding: 4px 12px; min-height: 32px; cursor: pointer; font: inherit; }
+.qr .qr-add, .qr .qr-fold { color: var(--accent); }
+.qr .qr-chip { max-width: 95%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; user-select: none; -webkit-touch-callout: none; }
+.qr button:hover, .qr button:focus-visible, .qr .qr-primary { background: var(--accent-dim); color: var(--accent); }
+.qr button:disabled { opacity: .55; cursor: default; }
+.qr small { color: var(--text-3); font-size: var(--fs-xs); }
+.qr-menu, .qr-edit, .qr-row { flex-wrap: wrap; padding-block: var(--s-1); }
+.qr-edit textarea { width: 100%; resize: vertical; color: var(--text); background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--r-sm); padding: var(--s-2); }
+.qr-edit small { flex: 1 1 12rem; }
+.qr-settings .qr-list { flex: 1; flex-direction: column; align-items: start; }
+.qr-row { width: 100%; }
+.qr-row span { flex: 1 1 12rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.qr-settings button { background: var(--surface-2); }
+@media (max-width: 899px), (pointer: coarse) {
+  .qr button { min-height: 44px; min-width: 44px; }
+  .qr-edit textarea { font-size: var(--fs-md); }
+}
+.qr-team { white-space: nowrap; }

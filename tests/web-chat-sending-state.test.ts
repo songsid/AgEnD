@@ -46,6 +46,15 @@ const copy = (over: Record<string, unknown> = {}) => ({ instance: "w", boot: "b1
 const texts = (s: any) => s.threadRows("w").map((m: any) => `${m.outgoing ? `pending:${m.outgoing.state}` : "server"}:${m.text}`);
 
 describe("the store: one bubble at once, then the server's copy — never both", () => {
+  it("#5444 queues only the saved message, leaving a draft with its files and quote intact", async () => {
+    const { s, calls } = await store(() => ({ body: { sent: true } }));
+    s.setDraft("w", "draft");
+    s.state.pendingFiles.w = [{ name: "draft.png" }];
+    s.state.replies.w = { boot: "x", id: 1 };
+    await s.sendQuickReply("w", "status?");
+    expect(calls).toEqual([{ method: "POST", path: "/ui/send", body: { instance: "w", message: "status?", clientId: expect.any(String) } }]);
+    expect([s.state.drafts.w, s.state.pendingFiles.w[0].name, s.state.replies.w.id]).toEqual(["draft", "draft.png", 1]);
+  });
   it("shown at once as sending; the stream's copy (its clientId) before the answer replaces it in that same redraw", async () => {
     const reply = gate<{ body: any }>();
     const { s, calls, changes } = await store((path) => (path === "/ui/send" ? reply.promise : { body: {} }));

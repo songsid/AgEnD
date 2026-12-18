@@ -1,3 +1,4 @@
+import { QuickSettings } from "./quick-replies.js";
 // #1408 step 1: the Fleet panel (/ui/fleet[/<tab>]) — tasks (the task board: fleet-tasks.js), schedules, teams, the org
 // chart, cache and usage (#2347 §10: its config tab moved to Settings) — and the "New instance" dialog. Behind the
 // session gate (/ui/js/), loaded the first time it is opened.
@@ -520,6 +521,7 @@ function CreateTeam({ onClose, onDone, team = null }) {
     } };
   return html`<${FormDialog} title=${team ? t("fleet.editTeam") : t("fleet.newTeam")} onClose=${onClose} submit=${submit}>
     ${field(`${t("fleet.teamName")} *`, html`<input value=${f.name} readOnly=${!!team} aria-readonly=${team ? "true" : undefined} onInput=${(e) => { const v = e.target.value; setF((cur) => ({ ...cur, name: v })); }} />`)}
+    ${team ? html`<${QuickSettings} scope=${"team:" + team.name} />` : null}
     ${team ? html`<p class="note">${t("fleet.teamNoRename")}</p>` : null}
     ${field(t("fleet.taskDesc"), html`<input value=${f.desc} onInput=${(e) => { const v = e.target.value; setF((cur) => ({ ...cur, desc: v })); }} />`)}
     <fieldset class="field"><legend>${t("fleet.members")} *</legend><div class="checks">${names.map(n => html`<label key=${n} class="check">

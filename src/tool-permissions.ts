@@ -96,7 +96,7 @@ const ORCHESTRATION: readonly string[] = [
   // Changing a decision somebody else recorded; `post_decision` adds, and stays.
   "update_decision",
   // #2056: Settings → Web appearance for the user (General has these too; a worker changes only its own theme).
-  "get_web_settings", "set_web_settings",
+  "get_web_settings", "set_web_settings", "quick_replies",
 ];
 
 const ALL_TOOLS = TOOLS.map(t => t.name);

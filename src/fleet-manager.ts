@@ -6732,6 +6732,15 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   get webSettings(): WebSettingsTools {
     return (this.webSettingsToolsService ??= new WebSettingsTools({
       prefs: this.webPrefs, ownerCss: this.ownerCss,
+      canWriteReplies: context => {
+        const root = this.deliveryOutbox?.requestContext(context.ref.rootContextId);
+        if (!root || root.ingress === "guest" || root.initiatingActor.kind !== "person" || root.initiatingActor.platform === "hub") return false;
+        if (root.sourceAudience.kind !== "web") return true;
+        const id = /^human:hmsg-([a-f0-9-]{36})$/.exec(root.rootEvidenceRef)?.[1];
+        const handle = id && this.deliveryOutbox?.requestContextHumans.read(id)?.route.sessionHandle;
+        const session = handle && this.webSessions?.findByHandle(handle);
+        return !!session && session.tier === "admin" && (session.surface !== "gateway" || !!publicLinkNamedHostname(this.fleetConfig?.web));
+      },
       instances: () => [...Object.keys(this.fleetConfig?.instances ?? {}),
         ...(this.classicChannels?.getAll() ?? []).map((ch) => ch.instanceName).filter((n) => !Object.hasOwn(this.fleetConfig?.instances ?? {}, n))],
       colour: (name) => personIdentityColour(this.dataDir, name),
@@ -6747,6 +6756,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   get webPrefs(): WebPrefsStore {
     // #1664: a favorite must be an instance of this fleet now — fleet.yaml's (own keys) or a ClassicBot room's.
     return (this.webPrefsStore ??= new WebPrefsStore(this.dataDir, {
+      teamExists: name => Object.hasOwn(this.fleetConfig?.teams ?? {}, name),
       exists: (name) => Object.hasOwn(this.fleetConfig?.instances ?? {}, name)
         || (this.classicChannels?.getAll() ?? []).some((ch) => ch.instanceName === name),
     }));
@@ -13760,6 +13770,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     }
     const verified = origin.platform === "web" && authority?.kind === "web-verified";
     const admitted={ ...payload, meta: { ...(payload.meta as Record<string, unknown> ?? {}),
+      ...(origin.platform === "web" && origin.ingress === "web" && authority?.kind !== "web-guest"
+        && !admittedHumanWebIngress(origin)?.guest ? { human_web_chat: "1" } : {}),
       human_receipt_id: row.receipt_id, verification_id: row.message_id, ...(verified ? { web_verified: "1" } : {}) } };
     if(this.requestContextBoot){const continuation=this.requestContextHumanContinuation(instanceName,row.receipt_id);if(continuation)requestPayloadContinuations.set(admitted,continuation);}
     return admitted;
@@ -13792,12 +13804,18 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       const token = daemon.registerHumanReceiptPreparation(meta.human_receipt_id, presentation => {
         if (!daemonOwner || this.humanReceiptOwner(instanceName, daemon) !== owner) throw new Error("Human delivery ownership changed");
         const dialectMeta = { ...originalMeta, human_wire_dialect: presentation.dialect ?? "legacy" };
-        const wire = daemon.humanReceiptWire(content, dialectMeta, kind, presentation);
+        const quickReplyTool = presentation.quickReplyHint
+          && mayUseTool(resolveToolSet(this.fleetConfig?.instances[instanceName], instanceName), "quick_replies")
+          && !dashboardRefusalIn(this.fleetConfig, instanceName, "quick_replies");
+        const wire = daemon.humanReceiptWire(content, dialectMeta, kind, { ...presentation, quickReplyTool });
         const row = bind(wire);
         if (this.humanReceiptOwner(instanceName, daemon) !== owner) throw new Error("Human delivery ownership changed");
         return { wire, meta: { human_owner_key: owner, human_daemon_owner: daemonOwner,
           human_wire_sha256: row.wire_sha256!, human_wire_dialect: dialectMeta.human_wire_dialect } };
-      }, () => { this.deliveryOutbox?.markHumanReceiptUncertain(meta.human_receipt_id, instanceName); });
+      }, () => { this.deliveryOutbox?.markHumanReceiptUncertain(meta.human_receipt_id, instanceName); },
+      // Resolve again at the actual write: a queued message can outlive a settings change.
+      () => meta.human_web_chat === "1" && meta.source === "web" && meta.web_guest !== "1"
+        && !this.webPrefs.quickReplies(instanceName, instanceTeams(this.fleetConfig?.teams, instanceName)).length);
       return { ...payload, meta: { ...meta, human_prepare_token: token } };
     }
     const wire = daemon.humanReceiptWire(String(payload.content ?? ""), meta, String(payload.type));
@@ -23560,12 +23578,24 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     }
   }
 
+  // Only after persistence. A replacement agent and a replacement team have independent lifetimes.
+  private forgetDeletedTeamReplies(removedTeams: string[]): void {
+    for (const team of removedTeams) {
+      if (Object.hasOwn(this.fleetConfig?.teams ?? {}, team)) continue;
+      try { this.webPrefs.forgetReplies("team:" + team); }
+      catch (err) { this.logger.warn({ err, team }, "Dropping a deleted team's quick replies failed"); }
+    }
+  }
+
   async removeInstance(name: string, authorization: ExplicitInstanceRemoval, execution?: SettingsExecution): Promise<void> {
     if (isWindowsInstance(this.fleetConfig?.instances[name])) {
       execution?.assert();assertExplicitInstanceRemoval(authorization);assertRemovalGranted(authorization,name);
       if (isNativePaneInstance(this.fleetConfig?.instances[name])) { await this.stopInstance(name,undefined,()=>assertRemovalGranted(authorization,name)); execution?.assert(); assertRemovalGranted(authorization,name); }
       // M-4372: a creator delete's grant is asked by the removal's own predicate too.
-      this.nativeInstanceRuntime().remove(name,()=>!this.shuttingDown && (!execution || execution.current()) && (!authorization.stillGranted || authorization.stillGranted()),execution);return;
+      const priorTeams = instanceTeams(this.fleetConfig?.teams, name);
+      this.nativeInstanceRuntime().remove(name,()=>!this.shuttingDown && (!execution || execution.current()) && (!authorization.stillGranted || authorization.stillGranted()),execution);
+      this.forgetDeletedTeamReplies(priorTeams);
+      return;
     }
     if (execution) return this.lifecycle.runTransition(name, transition => this.removeInstanceOwned(name, authorization, execution, transition));
     return this.removeInstanceOwned(name, authorization);
@@ -23601,6 +23631,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     this.assertInstanceRemovable(name);
     // The lifecycle owns the worktree's reversible preparation. Its commit callback keeps cleanup after that check
     // and preserves the existing grant fence for creator deletes.
+    const removedTeams: string[] = [];
     const cleanUp = (): void => {
       // #1774 / #3147: a re-added instance never inherits Hub consent; not durable → refused (before the entry goes).
       this.forgetHubAgentIncarnation(name, true);
@@ -23624,6 +23655,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           this.logger.info({ team: teamName, instance: name }, "Removed deleted instance from team");
           if (team.members.length === 0) {
             delete this.fleetConfig.teams[teamName];
+            removedTeams.push(teamName);
             this.logger.info({ team: teamName }, "Deleted empty team");
           }
         }
@@ -23646,6 +23678,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       if (inCommit) await this.lifecycle.remove(name, authorization, execution, transition, inCommit);
       else if (execution) await this.lifecycle.remove(name, authorization, execution, transition);
       else await this.lifecycle.remove(name, authorization);
+      this.forgetDeletedTeamReplies(removedTeams);
       // M-3302: a removed instance is no longer held for its missing binary (the watch would only skip it).
       if (this.missingBinaryHolds?.delete(name)) { this.needsYou?.poke(); this.stopMissingBinaryWatchIfIdle(); }
       // #1490 row 27: its hang/exit offers were for the instance now gone (stopInstance clears them; removal stops

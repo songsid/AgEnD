@@ -112,7 +112,7 @@ import { resolveFollowSteps, type FollowStep } from "./workspace-follow.js";
 import { isGeneralInstance } from "./general-instance.js";
 import { resolveToolSet } from "./tool-permissions.js";
 import type { WebSessionStore, SessionRecord, WebDeviceRow } from "./web-session.js";
-import { OPERATOR, isOwnerEffectKey, type WebPrefsStore } from "./web-prefs.js";
+import { OPERATOR, QUICK_REPLIES, isOwnerEffectKey, type WebPrefsStore } from "./web-prefs.js";
 import { WEB_NAME_FALLBACK, type WebAccount, webPersonKey } from "./web-profile.js";
 import { updateAnswerLabel } from "./update-card.js";
 import { isUpdateFix, SERVICE_FIX_CONFIRM } from "./update-fix.js";
@@ -4426,6 +4426,18 @@ export function handleWebRequest(
       const now = prefsViewer(req, url, ctx);
       if (!now?.canWrite) { refuse(now); return; }
       if (now.person !== first.person || now.epoch !== first.epoch || now.via !== first.via) { json(res, 409, { error: "prefs_person_changed" }); return; }
+      if (parsed.patch.has(QUICK_REPLIES)) {
+        const link = gatewayRequestContext(req);
+        if (link && !link.named) { refuse(now); return; }
+        const entries = Object.entries(parsed.patch.get(QUICK_REPLIES) ?? {});
+        if (parsed.patch.size !== 1 || entries.length !== 1) { json(res, 400, { error: "invalid_scope" }); return; }
+        const [key, replies] = entries[0]!;
+        const result = prefs.updateReplies(key, replies);
+        if (!result.ok) { json(res, result.status, { error: result.error }); return; }
+        if (result.changed.length) statusChanged(ctx);
+        json(res, 200, { ...prefs.readForViewer(now.person), ...prefsScope(now), changed: result.changed });
+        return;
+      }
       const personal = [...parsed.patch.keys()].some(isOwnerEffectKey);
       // #2799: a person's own effect selections were Canvas Worker effects' (removed): refused, as before.
       if (personal) { json(res, 403, { error: "canvas_worker_experimental", message: CANVAS_WORKER_EXPERIMENTAL_MESSAGE }); return; }
@@ -5804,6 +5816,7 @@ export function handleWebRequest(
     if (!ctx.fleetConfig?.teams || !Object.hasOwn(ctx.fleetConfig.teams, name)) { json(res, 404, { error: `Team not found: ${name}` }); return true; }
     delete (ctx.fleetConfig.teams as Record<string, unknown>)[name];
     ctx.saveFleetConfig();
+    ctx.webPrefs?.forgetReplies("team:" + name);
     json(res, 200, { deleted: name });
     return true;
   }

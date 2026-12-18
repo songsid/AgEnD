@@ -474,6 +474,14 @@ const Person = NonEmptyString.optional()
   .describe("Whose own settings (custom CSS): a `person` from get_web_settings' people — the one whose platform id is the user's. Default: the host operator. Host settings are everyone's on this host.");
 const Places = z.array(z.enum(["name", "bar", "ring"])).max(3);
 export const GetWebSettingsArgs = z.object({ person: Person }).strict();
+export const QuickRepliesArgs = z.object({
+  action: z.enum(["list", "add", "edit", "remove", "reorder"]),
+  scope: z.enum(["agent", "team"]),
+  team: NonEmptyString.optional(),
+  position: z.number().int().min(1).max(3).optional(),
+  to: z.number().int().min(1).max(3).optional(),
+  text: z.string().optional(),
+}).strict();
 export const SetWebSettingsArgs = z.object({
   person: Person,
   change: z.discriminatedUnion("what", [

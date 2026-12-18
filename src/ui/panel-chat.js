@@ -1,3 +1,4 @@
+import { QuickReplies, replyKey, useReplyLists } from "./quick-replies.js";
 import { focusComposerStrip } from "/assets/composer-focus.js";
 import { previewReplyFile, replyPreviewLabel } from "./reply-file-preview.js";
 import { NativePaneRecovery } from "./native-pane-recovery.js";
@@ -73,7 +74,7 @@ const subTopicFirstLine = (inst) => (hasSubTopics("subTopicFirstLine") ? subTopi
 import { modelLabel, modelPickerStyles, mw } from "./model-picker.js";
 /** An effort level as a word: low → Low, xhigh → XHigh (the CLIs' own names). Local: a tab on an older model-picker.js still has it. */
 const effortWord = (level) => ({ xhigh: "XHigh" }[level] || String(level).charAt(0).toUpperCase() + String(level).slice(1));
-import { savePref } from "/assets/app-prefs.js";
+import * as replyPrefs from "/assets/app-prefs.js";
 import { applyTheme, clearAmbient, resolvedMode, themeFor, themeImageUrl, themeMenuItems, themesStore } from "/assets/app-themes.js";
 import { colorMenuItem } from "/assets/identity-color.js";
 import { brokenPictures, cardFoldable, IdentityCard, useCard } from "/assets/identity-card.js";
@@ -518,7 +519,7 @@ export async function setPreviewOptIn(on, commit = (apply) => apply()) {
   if (on && !P().optedIn() && !(await confirmDialog({ message: t("chat.pvConfirm"), confirmLabel: t("chat.pvAllowButton") }))) on = false;
   commit(() => P().setOptIn(on));
   // #1665: kept on the host for every device (only a signed-in page writes it; never the public link).
-  savePref("preview.optIn", P().optedIn());
+  replyPrefs.savePref("preview.optIn", P().optedIn());
   return P().optedIn();
 }
 
@@ -1882,7 +1883,27 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
   const optId = (c) => ids.cmdPalette ? `${ids.cmdPalette}-${c.name}` : `cmd-${c.name}`;
   const refListId = `${paletteId}-tasks`, refOptId = (v) => `${refListId}-${v.code}`;
   const menListId = `${paletteId}-mentions`, menOptId = (row) => `${menListId}-${menRows.indexOf(row)}`;
-  return html`<div class="composer-box" data-composer-focus ref=${bindings.box}>
+  const lists = useReplyLists();
+  const scope = replyKey(lists, name, inst?.teams);
+  const addRef = useRef();
+  const firstReply = lists && !lists[scope]?.length && replyPrefs.quickReplies.writable()
+    ? { label: t("quick.add"), onClick: () => addRef.current?.() } : null;
+  const insertReply = text => {
+    const field = input.current;
+    recordEdit(field);
+    const start = field?.selectionStart ?? value.length;
+    setValue(value.slice(0, start) + text + value.slice(field?.selectionEnd ?? start));
+    requestAnimationFrame(() => {
+      if (field && input.current === field) {
+        field.focus();
+        field.setSelectionRange(start + text.length, start + text.length);
+      }
+    });
+  };
+  return html`<${Fragment}>
+    <${QuickReplies} key=${name + ":" + scope} scope=${scope} lists=${lists} addRef=${addRef} draft=${value} insert=${insertReply} blocked=${sendingBlocked}
+      store=${store} target=${name} />
+    <div class="composer-box" data-composer-focus ref=${bindings.box}>
     ${machineUnavailable ? html`<p class="note runtime-machine-unavailable" role="status">${t(inst.machine_status === "revoked" ? "chat.machineRevokedHint" : "chat.machineUnavailable",machineName(inst.machine_id,inst.machine_name))}</p>` : null}
     ${inst?.native_busy && !busy && !inst?.native_blocked ? html`<p class="note" role="status">${t("chat.nativeBusy")}</p>` : null}
     ${palette ? html`<ul data-trust="palette" class="cmd-palette" id=${paletteId} role="listbox" aria-label=${t("chat.cmdCommands")}>
@@ -1914,7 +1935,7 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
       <button type="button" class="icon-btn reply-cancel" title=${t("chat.replyCancel")} aria-label=${t("chat.replyCancel")} onClick=${() => { store.clearReply(name); input.current?.focus(); }}><${Icon} name="close" size=${14} /></button>
     </div>` : null}
     ${files.length ? html`<div class="pending-files">${files.map((f, i) => html`<${FileChip} bindings=${bindings} key=${`${f.name}-${i}`} f=${f} i=${i} name=${name} />`)}</div>` : null}
-    <${ComposerInput} inputRef=${input} ids=${ids} value=${value} placeholder=${t("chat.composerPlaceholder", label)} onValue=${setValue}
+    <${ComposerInput} inputRef=${input} firstReply=${firstReply} ids=${ids} value=${value} placeholder=${t("chat.composerPlaceholder", label)} onValue=${setValue}
       onKeyDown=${onKeyDown} onPaste=${onPaste} controls=${palette ? paletteId : refOpen ? refListId : menLive ? menListId : undefined} expanded=${!!palette || refOpen || menLive}
       activeDescendant=${pick ? optId(pick) : refOpen ? refOptId(refItems[refPick]) : menLive ? menOptId(menRows[menPick]) : undefined}
       attach=${attachmentsSupported ? { title: t("chat.attachTitle"), menuLabel: t("composerMenu.attach"), onFiles: (list) => store.addFiles(name, list) } : null}
@@ -1924,7 +1945,7 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
       send=${stopNow ? { hidden: false, stop: true, disabled: !!s.cancelling[name], label: t("chat.stopReply"), title: t("chat.stopReplyTitle"), onClick: () => store.cancelReply(name) }
         : { hidden: false, disabled: !content || sendingBlocked, label: t("chat.send"), onClick: submit }} />
     ${secretOpen ? html`<${SecretDialog} instance=${name} label=${label} onClose=${() => setSecretOpen(false)} />` : null}
-    </div>`;
+    </div><//>`;
 }
 
 /**

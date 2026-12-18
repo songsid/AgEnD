@@ -97,6 +97,26 @@ describe("owned human reminder cadence", () => {
     }
     expect(hints).toEqual([1, 11, 21]);
   });
+  it("#5444 counts only settled list-free web messages, without adding text to other surfaces", () => {
+    const state = new HumanReminderState();
+    const hints = [];
+    state.settle(state.prepare("failed", true), false);
+    for (let i = 1; i <= 23; i++) {
+      state.settle(state.prepare("other" + i), true);
+      const stamp = state.prepare("web" + i, true);
+      if (stamp.quickReplyHint) hints.push(i);
+      state.settle(stamp, true);
+      state.settle(stamp, true);
+    }
+    expect(hints).toEqual([1, 11, 21]);
+    state.reset();
+    const stamp = state.prepare("first", true);
+    expect(formatHumanInboundMessage("hello", { source: "web" }, "mcp", stamp)).toContain("no quick replies");
+    for (const meta of [{ source: "web", web_guest: "1" }, { source: "discord" }, { source: "telegram" }] as Record<string, string>[]) {
+      expect(formatHumanInboundMessage("hello", meta, "mcp", stamp)).not.toContain("no quick replies");
+    }
+    expect(state.prepare("has-list").quickReplyHint).toBe(false);
+  });
   it("cancelled/unknown first writes cannot consume the first reminder", () => {
     const state = new HumanReminderState();
     state.settle(state.prepare("cancelled"), false);
