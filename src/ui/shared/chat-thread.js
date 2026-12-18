@@ -1169,6 +1169,8 @@ export function createThread(list, scroller, opts) {
         if (have) have.node.replaceWith(node); else added++;
         have = { html, node, x }; nodes.set(key, have);
       } else have.x = x;   // M-4381: its label is written when the node is made, and again when the day moves (below)
+      // A preceding post can change without changing this one. Keep previews mounted.
+      if (x.roomMessage) have.node.classList.toggle("hub-continuation", x.hubContinuation === true);
       const want = prev ? prev.nextSibling : list.firstChild;
       // A node already in the list is being moved: its preview stops first. A new node (still in its template) has none.
       if (have.node !== want) { if (have.node.parentNode === list) stopIn(have.node); list.insertBefore(have.node, want); }

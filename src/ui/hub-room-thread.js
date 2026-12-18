@@ -19,6 +19,7 @@ import { RailFrame } from "/assets/side-rail.js";
 import { Icon } from "/assets/ui-icons.js";
 import { Empty, ErrorState, Skeleton } from "/assets/ui-states.js";
 import { Dialog } from "/assets/ui-dialog.js";
+import { dayKey } from "/assets/chat-time.js";
 import { confirmDialog } from "/assets/ui-confirm.js";
 import { Menu } from "/assets/ui-menu.js";
 import { toast } from "/assets/ui-toast.js";
@@ -276,6 +277,12 @@ export function toThreadMessages(messages, { meId, ids, direct = false, expanded
     // The quote chip keeps a stable key even when that original is not in this page (scroll-up / findQuoted loads it).
     const quotedId = m.replyTo || m.answerTo || "";
     const quoted = quotedId ? byId.get(quotedId) : null;
+    // Compare adjacent displayed posts, never labels. A status, deletion, or delegated
+    // post breaks the run. Agent and app source controls remain on every post.
+    const previous = byId.get(out.at(-1)?.roomMessage);
+    const continues = kind === "person" && !author.via && !!author.id &&
+      previous?.author?.kind === "person" && !previous.author.via && previous.author.id === author.id &&
+      Number.isFinite(previous.at) && Number.isFinite(m.at) && dayKey(previous.at) === dayKey(m.at);
     const state = askState(askOf(m, messages)), sourceBadge = roomSource(author);
     const neutralNoReply=direct&&state?.reason==="finished-without-answer";
     const child=direct&&mine?messages.find(x=>x.answerTo===m.id&&x.author?.kind==="agent"):null;
@@ -294,7 +301,7 @@ export function toThreadMessages(messages, { meId, ids, direct = false, expanded
       // M-4257 (#4971): a person's own .html file gets the same preview card as an agent's — untrusted, in the Hub's isolated
       // preview frame (no Hub cookie, page or other file; connect-src 'none'). Their ```html text stays code, as before.
       ...(kind === "person" && !author.via && Array.isArray(m.files) && m.files.length ? { htmlFileCards: true } : {}),
-      roomMessage: m.id,
+      roomMessage: m.id, ...(continues ? { hubContinuation: true } : {}),
       shareablePreview: kind === "agent" && !m.removed && (direct ? m.id.endsWith(":answer")
         : !!m.answerTo && byId.get(m.answerTo)?.author?.id === meId && !byId.get(m.answerTo)?.author?.via),
       canModerate: kind !== "system" && (!m.stage || m.stage === "answered"),
