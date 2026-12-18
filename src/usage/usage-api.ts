@@ -17,6 +17,7 @@ import type { Logger } from "pino";
 import { deferred, measured } from "./read-receipt.js";
 import { codexUsage401, redactManagedClaudeUsage, fetchAllUsage, isHostLoginUsageProvider, isIdleUsageAccount, type ProviderUsage, type UsageMetric, type UsageStaleCause } from "./providers.js";
 import { museUsageRevision } from "../muse-usage-relay.js";
+import { credentialProfileLogin } from "../backend/credential-profile.js";
 import { hostFacts } from "../cli-registry.js";
 import { readFileSync, statSync } from "node:fs";
 import { rename, writeFile } from "node:fs/promises";
@@ -554,7 +555,18 @@ async function readBatch(owner: UsageOwner, force: boolean): Promise<{ snapshot:
       (batchForcedAt.get(id) ?? -Infinity) + FORCE_FLOOR_MS);
     if (until > now) {
       waits.set(id, until);
-      const prior = saved.get(id);
+      // A short-lived intermediate inventory can omit an entire family.
+      // Recover only a current binding or a confirmed host login, never the
+      // contents of last-good wholesale (which includes removed accounts).
+      let prior = saved.get(id);
+      if (!prior && owner.configKey !== null && tags.profile) {
+        loadLastGood(now);
+        const good = lastGood.get(id);
+        if (good && (showWhileWaiting || (tags.backend &&
+          credentialProfileLogin(getAgendHome(), tags.backend, tags.profile).state === "logged-in"))) {
+          prior = good.provider;
+        }
+      }
       if (prior && prior.profile === tags.profile && !(prior.read?.result === "waiting" && !prior.metrics.length)) {
         const { profile, defaultLogin, noAgents, backend, ...reading } = prior;
         const row = { ...reading, ...tags };
