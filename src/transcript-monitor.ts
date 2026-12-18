@@ -13,6 +13,19 @@ import { LOOKS_PER_POLL, isClaudeAssistantHead, lastLineBoundary, readNewLines, 
 import { StatuslineWindows, autocompactPointOf, type AutocompactPoint } from "./context-window.js";
 import { claudeCompactionOf } from "./compaction-divider.js";
 
+/** The main transcript identified by this Claude launch's status hook, including in rooms without a monitor. */
+export function claudeStatuslineBinding(instanceDir: string, launch: ClaudeModelLaunch): ClaudeTurnBinding | null {
+  try {
+    const path = join(instanceDir, "statusline.json");
+    if (statSync(path).size > 65536) return null;
+    const hook = JSON.parse(readFileSync(path, "utf8"));
+    if (hook._agendLaunchId !== launch.id || typeof hook.session_id !== "string"
+      || typeof hook.transcript_path !== "string"
+      || basename(hook.transcript_path) !== `${hook.session_id}.jsonl` || /[\\/]subagents[\\/]/.test(hook.transcript_path)) return null;
+    return { launchId: launch.id, startedAt: launch.startedAt, sessionId: hook.session_id, transcriptPath: hook.transcript_path };
+  } catch { return null; }
+}
+
 /**
  * How far before this monitor's attach boundary a record read from a file's start may still be this run's own: the CLI
  * can be spawned a moment before the monitor is built. A copied conversation's records are minutes to weeks older.
@@ -419,15 +432,8 @@ export class TranscriptMonitor extends EventEmitter {
   private claudeTurnBinding(): ClaudeTurnBinding | null {
     const launch = this.modelLaunch?.();
     if (!launch || !this.transcriptPath) return null;
-    try {
-      const path = join(this.instanceDir, "statusline.json");
-      if (statSync(path).size > 65536) return null;
-      const hook = JSON.parse(readFileSync(path, "utf8"));
-      if (hook._agendLaunchId !== launch.id || typeof hook.session_id !== "string"
-        || typeof hook.transcript_path !== "string" || hook.transcript_path !== this.transcriptPath
-        || basename(hook.transcript_path) !== `${hook.session_id}.jsonl` || /[\\/]subagents[\\/]/.test(hook.transcript_path)) return null;
-      return { launchId: launch.id, startedAt: launch.startedAt, sessionId: hook.session_id, transcriptPath: hook.transcript_path };
-    } catch { return null; }
+    const binding = claudeStatuslineBinding(this.instanceDir, launch);
+    return binding?.transcriptPath === this.transcriptPath ? binding : null;
   }
   private processClaudeTurnEntry(entry: unknown): void {
     if (!this.requestContextTurnEvents) return;

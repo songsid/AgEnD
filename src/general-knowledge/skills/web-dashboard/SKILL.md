@@ -915,7 +915,7 @@ alpha back to stable is `agend rollback <version>` on the host, never offered he
 Once the admin has answered the update card (waiting for idle, or a picked time), a phone or a narrow window shows it as
 one line: **AgEnD updates when idle** / **AgEnD updates Thu 22:00** (「AgEnD 閒置時更新」 / 「AgEnD 週四 22:00 更新」) and
 **Change** (「變更」), which opens the full words and buttons; **Hide** (「收起」) folds it again. Opening or hiding it
-decides nothing: only Update now, Pick a time or Cancel change the update. A desk window always shows the full line.
+decides nothing: only Update now, Pick a time or Cancel change the update. Hover over a top notice or tap it to see the details.
 
 ## Look
 

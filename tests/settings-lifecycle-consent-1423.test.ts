@@ -13,16 +13,29 @@ import { FleetManager } from "../src/fleet-manager.js";
 import { Daemon } from "../src/daemon.js";
 import { TmuxManager } from "../src/tmux-manager.js";
 import { SettingsExecution } from "../src/settings-transaction.js";
-const roots: string[] = [], caps: SettingsExecution[] = [];
-afterEach(() => { for (const c of caps.splice(0)) c.close(); for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
-  processFake.run = null; processFake.calls.length = 0; vi.restoreAllMocks(); vi.unstubAllEnvs(); vi.useRealTimers(); });
+const roots: string[] = [], caps: SettingsExecution[] = [], managers: any[] = [];
+// M-4766 (CI, post-merge on 705a876a: rmdir ENOTEMPTY on the scratch root): a test's FleetManager can still have work in
+// flight when the test resolves (an owned restart's compensation, a start's follow-up), and an async file operation
+// already started runs on libuv's pool beside a synchronous rmSync — a new top-level entry made between its listing and
+// its rmdir fails the removal. As #5457 does for chat archives: close the writers first — every capability closed and
+// every manager marked shutting down (its owned restart and compensation then refuse further work) — then let what is
+// in flight settle on real timers, and only then remove the homes (Node's own retry for ENOTEMPTY/EBUSY inside the one
+// removal, never a rerun of the test).
+afterEach(async () => {
+  for (const c of caps.splice(0)) c.close();
+  for (const fm of managers.splice(0)) fm.shuttingDown = true;
+  vi.useRealTimers();
+  for (let i = 0; i < 2; i++) await new Promise(resolve => setTimeout(resolve, 0));
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
+  processFake.run = null; processFake.calls.length = 0; vi.restoreAllMocks(); vi.unstubAllEnvs();
+});
 function hold<T = void>() { let resolve!: (v: T) => void; const promise = new Promise<T>(r => { resolve = r; }); return { promise, resolve }; }
 function fleet() {
   const root = mkdtempSync(join(tmpdir(), "agend-test-lifecycle-consent-")); roots.push(root); vi.stubEnv("AGEND_HOME", root);
   // The "primary" world below is a configured connection, as every world is in production: a save that names it must
   // validate (#1056: the saver refuses a fleet.yaml that adds an error, such as an instance on an unknown channel).
   const configPath = join(root, "fleet.yaml"); writeFileSync(configPath, "channels:\n  - id: primary\n    type: discord\n    bot_token_env: FAKE_TOKEN\ninstances: {}\n");
-  const fm = new FleetManager(root) as any; fm.loadConfig(configPath);
+  const fm = new FleetManager(root) as any; managers.push(fm); fm.loadConfig(configPath);
   const remove = vi.fn(async () => {}); fm.worlds.set("primary", { adapter: { deleteTopic: remove } });
   vi.spyOn(fm, "connectIpcToInstance").mockResolvedValue(undefined);
   let alive = true; const cap = new SettingsExecution({ current: () => alive, snapshot: () => fm.fleetConfig }); caps.push(cap);

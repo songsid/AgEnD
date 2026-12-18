@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import yaml from "js-yaml";
+import { removeFleetDir } from "./helpers/fleet-scratch-dir.js";
 import { SupersededStartError } from "../src/instance-lifecycle.js";
 import { FleetManager } from "../src/fleet-manager.js";
 import { Daemon } from "../src/daemon.js";
@@ -13,10 +14,10 @@ import * as availability from "../src/backend-availability.js";
 import { writePausedMarker, clearPausedMarker, hasPausedMarker, readPausedAt, readPauseReason } from "../src/pause-marker.js";
 
 const rigs: Array<{ dir: string; fm: any }> = [];
-afterEach(() => {
+afterEach(async () => {
   for (const { dir, fm } of rigs.splice(0)) {
     fm.memoryPressure?.stop(); fm.spawnGate.shutdown(); fm.stormWindow.shutdown();
-    rmSync(dir, { recursive: true, force: true });
+    await removeFleetDir(dir, fm);
   }
   vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllEnvs();
 });

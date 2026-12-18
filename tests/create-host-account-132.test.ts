@@ -161,10 +161,22 @@ describe("New agent → WSL / Linux: the Account field", () => {
   it("shows for a CLI with named accounts: only this host's accounts, a signed-out one disabled, the empty choice is the fleet default", async () => {
     await open();
     const f = field(); expect(f).not.toBeNull();
-    expect([...f.querySelectorAll("option")].map((o: any) => o.value)).toEqual(["", "work", "off"]);   // the paired computer's "pc" is not here
-    expect([...f.querySelectorAll("option")].map((o: any) => o.disabled)).toEqual([false, false, true]);
+    expect([...f.querySelectorAll("option")].map((o: any) => o.value)).toEqual(["", "default", "work", "off"]);   // the paired computer's "pc" is not here
+    expect([...f.querySelectorAll("option")].map((o: any) => o.disabled)).toEqual([false, false, false, true]);
     expect(f.querySelector("option").textContent).toBe("Fleet default (default connection)");
     expect(p.root.textContent).toContain("The new agent connects with this account from its first start.");
+  });
+  it("disables a signed-out default connection without disabling Fleet inheritance", async () => {
+    const shared = VIEW.clis[0].rows.find(r => r.profile === null)!;
+    const saved = shared.state;
+    try {
+      shared.state = "not_signed_in";
+      await open();
+      const options = [...field().querySelectorAll("option")];
+      expect(options.map(o => [o.value, o.disabled])).toEqual([
+        ["", false], ["default", true], ["work", false], ["off", true],
+      ]);
+    } finally { shared.state = saved; }
   });
   it("is in the same step as the CLI, under it, and sends the chosen account on Create", async () => {
     await open();
@@ -175,6 +187,20 @@ describe("New agent → WSL / Linux: the Account field", () => {
     const topic = p.root.querySelectorAll(".agent-runtime-fields input")[1]; topic.value = "acct-agent"; fire(topic, "input"); await settle(3);
     button("Create")!.click(); await settle(8);
     expect(posts.find(r => r.path === "/ui/instances")?.body).toMatchObject({ topic_name: "acct-agent", backend: "claude-code", credentialProfile: "work" });
+  });
+  it("pins the default connection on Create even when Codex inherits team", async () => {
+    await open();
+    await pickCli("Codex");
+    expect(field().querySelectorAll("option")[1].textContent).toBe("Default connection");
+    field().value = "default"; fire(field(), "change"); await settle(3);
+    button("Next")!.click(); await settle(5);
+    const topic = p.root.querySelectorAll(".agent-runtime-fields input")[1]; topic.value = "shared"; fire(topic, "input"); await settle(3);
+    button("Create")!.click(); await settle(8);
+    const body = posts.find(r => r.path === "/ui/instances")!.body;
+    expect(body).toMatchObject({ backend: "codex", credentialProfile: "default" });
+    expect(resolveCreateAccount(dataDir(), body, "claude-code")).toMatchObject({
+      ok: true, backendOptions: { codex: { credential_profile: "default" } },
+    });
   });
   it("sends nothing about an account when none is chosen", async () => {
     await open();
@@ -188,7 +214,7 @@ describe("New agent → WSL / Linux: the Account field", () => {
     field().value = "work"; fire(field(), "change"); await settle(3);
     await pickCli("Codex");
     expect(field()).not.toBeNull(); expect(field().value).toBe("");                                   // another CLI: the old choice is gone
-    expect([...field().querySelectorAll("option")].map((o: any) => o.value)).toEqual(["", "team"]);
+    expect([...field().querySelectorAll("option")].map((o: any) => o.value)).toEqual(["", "default", "team"]);
     expect(field().querySelector("option").textContent).toBe("Fleet default (team)");
     await pickCli("OpenCode");
     expect(field()).toBeNull();

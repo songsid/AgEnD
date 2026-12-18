@@ -68,3 +68,21 @@ describe("the Agent dialog's Account field (#3212)", () => {
     expect(w.$("#ag-account")).toBeNull();
   });
 });
+
+it("selects the default connection explicitly instead of deleting the key", async () => {
+  const e = await editor({ backend: "claude-code", working_directory: "/w", backend_options: { "claude-code": { credential_profile: "work" } } });
+  await e.choose("#ag-account", "default");
+  await e.stage();
+  expect(e.ctx.stageAgent.mock.calls[0][2].backend_options["claude-code"].credential_profile).toBe("default");
+});
+
+it.each([["agent", "default", "Default connection"], ["classic", null, "work"], ["agent", "other", "other"]])(
+  "shows the resolved account on Save for %s / %s", async (kind, choice, expected) => {
+    const { PendingBar } = await import("/ui/js/panel-settings.js");
+    const options = (credential_profile: string | null) => ({ backend_options: { codex: { credential_profile } } });
+    const stageKey = kind + ":coder";
+    const staged = new Map([[stageKey, { stageKey, label: "Coder", impact: "instance", request: { method: "PATCH", body: options(choice) } }]]);
+    await p.mount(h(PendingBar, { staged, defaults: options("work") }));
+    await settle(4);
+    expect(p.root.textContent).toContain("Coder · Account: " + expected);
+  });

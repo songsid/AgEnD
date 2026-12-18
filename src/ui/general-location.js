@@ -1,3 +1,5 @@
+import { TopNotice } from "/assets/top-notice.js";
+import { stripText } from "/assets/strip-text.js";
 // The location is a separate revision-bound Settings operation, never an agent-config patch.
 import { html, useEffect, useRef, useState } from "/assets/app-html.js";
 import { t, register } from "/assets/app-i18n.js";
@@ -38,11 +40,16 @@ export function GeneralLocation({ name, attentionOnly = false }) {
   // labelled fields in the grid, then the actions) — not a heading, a bare inline select and a full-width button. A select
   // is as wide as its longest option unless bounded: a paired PC's long name ran the card off the right edge.
   const rows = (data?.generals || []).filter(row => !name || row.name === name);
-  return html`<section id="general-location" class="card s-group general-location"><div><h3>${tr("label")}</h3>${!attentionOnly ? html`<p class="note">${tr("history")}</p>` : null}</div>
+  const attention = attentionOnly && rows.find(row => row.offline || row.hold);
+  if (attentionOnly && !attention && !error) return null;
+  const card = html`<section id="general-location" class="card s-group general-location"><div><h3>${tr("label")}</h3>${!attentionOnly ? html`<p class="note">${tr("history")}</p>` : null}</div>
     ${error ? html`<p role="alert">${error}</p>` : null}
     ${rows.map(row => html`<${LocationRow} key=${row.name + row.revision} row=${row} machines=${data.machines || []} attentionOnly=${attentionOnly} refresh=${read} />`)}
     ${!attentionOnly && !rows.length ? html`<div class="general-location-actions"><button type="button" class="btn btn-sm" onClick=${read}>${t("settings.refresh")}</button></div>` : null}
   </section>`;
+  if (!attention || error) return card;
+  return html`<${TopNotice} key=${attention.name} role="alert" cls="general-location-notice"
+    summary=${stripText("general-" + (attention.hold || "offline"))}>${card}</${TopNotice}>`;
 }
 function LocationRow({ row, machines, attentionOnly, refresh }) {
   const [target, setTarget] = useState("host"), [cli, setCli] = useState("claude-code"), [model, setModel] = useState("");

@@ -224,7 +224,7 @@ const ASSETS: Readonly<Record<string, { file: string; type: string }>> = {
     // #1665: the host-kept preferences and their browser cache.
     "app-prefs.js",
     // M-2738: the update line and its confirmation (static code; the update state is read behind the gate).
-    "app-update.js",
+    "app-update.js", "top-notice.js", "strip-text.js",
     // M-4381 PR2: a reload only when the page can't be trusted, keeping unsent text (static code and words; no data).
     "page-reload.js",
     // M-3770 1.4: the update card — its line, answers, pre-flight words and Settings controls (static code; the card is read behind the gate).

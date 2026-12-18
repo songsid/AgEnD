@@ -72,7 +72,7 @@ async function scenario(poll: PollAnswer[], badge?: number[]) {
     cards: () => app.querySelectorAll(".prompt").map((c: any) => ({ text: c.querySelector(".txt")?.textContent, done: c.className.includes("done"),
       buttons: c.querySelectorAll("button").map((b: any) => !b.disabled) })),
     polls: () => requests.filter(r => r.startsWith("GET /ui/poll")).length,
-    conn: () => app.querySelector(".conn")?.textContent?.trim() ?? null,
+    conn: () => app.querySelector(".conn .notice-detail")?.textContent?.trim() ?? null,
   };
 }
 const answer = (body: unknown): PollAnswer => async () => ({ ok: true, json: async () => body });
@@ -243,7 +243,7 @@ describe("Retry after a failed first load of the chat", () => {
     expect(s.polls()).toBe(4);
     await new Promise(r => setTimeout(r, 1500));
     expect(s.polls()).toBe(4);                        // bounded: no loop of its own
-    (s.app.querySelector(".conn button") as any).click();
+    (s.app.querySelector(".conn button.btn") as any).click();
     await vi.waitFor(() => expect(s.cards().length).toBe(1));
     expect(s.polls()).toBe(5);
     expect(s.conn()).toBeNull();
