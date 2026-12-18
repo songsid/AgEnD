@@ -33,6 +33,8 @@ class Cloud(BaseHTTPRequestHandler):
     def do_POST(self): self.rfile.read(int(self.headers.get('Content-Length', 0))); self.answer()
     def answer(self):
         with (out / 'paths.jsonl').open('a') as f: f.write(json.dumps({'path': self.path}) + '\n')
+        if 'fetchAvailableModels' in self.path and (root / 'catalog-down').exists():
+            self.send_response(503); self.send_header('Content-Length', '0'); self.end_headers(); return
         if 'fetchAvailableModels' in self.path: r = {'models': models, 'defaultAgentModelId': 'gemini-3.8-flash-medium', 'agentModelSorts': [{'groups': [{'modelIds': list(models)}]}]}
         elif 'userinfo' in self.path: r = {'email': 'rig@example.invalid', 'verified_email': True, 'name': 'Rig'}
         elif 'loadCodeAssist' in self.path: r = {'cloudaicompanionProject': 'rig-project', 'currentTier': {'id': 'standard-tier', 'name': 'Rig'}}
@@ -54,19 +56,23 @@ class Gateway(BaseHTTPRequestHandler):
         self.send_response(200); self.send_header('Content-Type', 'application/json'); self.send_header('Content-Length', str(len(raw))); self.end_headers(); self.wfile.write(raw)
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers.get('Content-Length', 0))) or b'{}')
-        msgs = body.get('messages', []); last = next((m for m in reversed(msgs) if m.get('role') in ('user', 'tool')), {})
-        said = text_of(last); tools = [t.get('function', t) for t in body.get('tools', [])]
+        msgs = body.get('messages', []); last = msgs[-1] if msgs else {}
+        # agy appends its own <USER_SETTINGS_CHANGE> notice as a user message: the prompt is the newest user message that is not one.
+        person = next((m for m in reversed(msgs) if m.get('role') == 'user' and 'USER_SETTINGS_CHANGE' not in text_of(m)), {})
+        said = text_of(person) if last.get('role') == 'user' else ''; tools = [t.get('function', t) for t in body.get('tools', [])]
         with (out / 'gateway.jsonl').open('a') as f: f.write(json.dumps({'path': self.path, 'role': last.get('role'), 'said': said[-120:], 'tools': [t.get('name') for t in tools][:40]}) + '\n')
-        if last.get('role') == 'user' and re.search(r'\b(QUOTA|THIRD|RATE)\b', said):
+        if re.search(r'\b(QUOTA|THIRD|RATE)\b', said):
             word = re.search(r'\b(QUOTA|THIRD|RATE)\b', said).group(1)
             msg = {'QUOTA': 'Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 12h3m4s.', 'THIRD': 'third-party quota reached', 'RATE': 'rate limit exceeded on rig-model.'}[word]
             raw = json.dumps({'error': {'code': 429, 'message': msg, 'status': 'RESOURCE_EXHAUSTED' if word != 'RATE' else 'UNAVAILABLE'}}).encode()
             self.send_response(429); self.send_header('Content-Type', 'application/json'); self.send_header('Content-Length', str(len(raw))); self.end_headers(); self.wfile.write(raw); return
-        self.send_response(200); self.send_header('Content-Type', 'text/event-stream'); self.send_header('Cache-Control', 'no-cache'); self.end_headers()
+        # The stream has no length: close the connection at its end, or the client waits for more (run 1 hung "Generating...").
+        self.close_connection = True
+        self.send_response(200); self.send_header('Content-Type', 'text/event-stream'); self.send_header('Cache-Control', 'no-cache'); self.send_header('Connection', 'close'); self.end_headers()
         def chunk(delta, finish=None):
             data = json.dumps({'id': 'rig', 'object': 'chat.completion.chunk', 'created': int(time.time()), 'model': 'rig-model', 'choices': [{'index': 0, 'delta': delta, 'finish_reason': finish}]})
             self.wfile.write(f'data: {data}\n\n'.encode()); self.wfile.flush()
-        if last.get('role') == 'user' and 'TOOL' in said and tools:
+        if 'TOOL' in said and tools:
             pick = next((t for t in tools if re.search(r'run|shell|command|exec|bash', t.get('name', ''), re.I)), tools[0])
             props = (pick.get('parameters') or {}).get('properties') or {}
             args = {k: ('echo AUDIT-M4782' if (v or {}).get('type', 'string') == 'string' else False) for k, v in props.items() if k in ((pick.get('parameters') or {}).get('required') or [])}
@@ -119,6 +125,17 @@ try:
         scan = subprocess.run(['/rig/bin/node', '/repo/node_modules/tsx/dist/cli.mjs', '/repo/scripts/manual/agy-version-audit/m4782-scan.mts'], env={**env, 'SESSION': 'rig'}, capture_output=True, text=True, timeout=120)
         (out / 'A3-daemon-scan.log').write_text(scan.stdout + scan.stderr)
     cap('A3-after-scan'); tm('send-keys', '-t', 'rig', 'Escape'); time.sleep(2); cap('A3-after-escape')
+    # A4: the catalog request fails while a --model launch resolves it (1.6.0: "Failed to resolve model selection %q.
+    # Current override: %s (not in catalog)" / "Press Enter to retry or Esc to close."): a known id and an unknown one.
+    (root / 'catalog-down').write_text('1')
+    for tag, model in [('known', 'claude-sonnet-5-5-high'), ('unknown', 'definitely-unknown-model')]:
+        start(f'--model {model}')
+        for i in range(12): time.sleep(.5); cap(f'A4-catalog-down-{tag}-{i:02d}')
+        if os.environ.get('DAEMON_PROOF') == '1':
+            scan = subprocess.run(['/rig/bin/node', '/repo/node_modules/tsx/dist/cli.mjs', '/repo/scripts/manual/agy-version-audit/m4782-scan.mts'], env={**env, 'SESSION': 'rig'}, capture_output=True, text=True, timeout=120)
+            (out / f'A4-catalog-down-{tag}-scan.log').write_text(scan.stdout + scan.stderr)
+        cap(f'A4-catalog-down-{tag}-after-scan'); tm('send-keys', '-t', 'rig', 'Escape'); time.sleep(2); cap(f'A4-catalog-down-{tag}-after-escape')
+    (root / 'catalog-down').unlink()
     # ── B: the gateway mode ────────────────────────────────────────────────
     fake_home(False)
     genv = 'AGY_LLM_GATEWAY_URL=http://127.0.0.1:18782 AGY_LLM_GATEWAY_MODELS=rig-model AGY_LLM_GATEWAY_WIRE_PROTOCOL=openai'
