@@ -161,8 +161,8 @@ describe("New agent → WSL / Linux: the Account field", () => {
   it("shows for a CLI with named accounts: only this host's accounts, a signed-out one disabled, the empty choice is the fleet default", async () => {
     await open();
     const f = field(); expect(f).not.toBeNull();
-    expect([...f.querySelectorAll("option")].map((o: any) => o.value)).toEqual(["", "work", "off"]);   // the paired computer's "pc" is not here
-    expect([...f.querySelectorAll("option")].map((o: any) => o.disabled)).toEqual([false, false, true]);
+    expect([...f.querySelectorAll("option")].map((o: any) => o.value)).toEqual(["", "default", "work", "off"]);   // the paired computer's "pc" is not here
+    expect([...f.querySelectorAll("option")].map((o: any) => o.disabled)).toEqual([false, false, false, true]);
     expect(f.querySelector("option").textContent).toBe("Fleet default (default connection)");
     expect(p.root.textContent).toContain("The new agent connects with this account from its first start.");
   });
@@ -176,6 +176,20 @@ describe("New agent → WSL / Linux: the Account field", () => {
     button("Create")!.click(); await settle(8);
     expect(posts.find(r => r.path === "/ui/instances")?.body).toMatchObject({ topic_name: "acct-agent", backend: "claude-code", credentialProfile: "work" });
   });
+  it("pins the default connection on Create even when Codex inherits team", async () => {
+    await open();
+    await pickCli("Codex");
+    expect(field().querySelectorAll("option")[1].textContent).toBe("Default connection");
+    field().value = "default"; fire(field(), "change"); await settle(3);
+    button("Next")!.click(); await settle(5);
+    const topic = p.root.querySelectorAll(".agent-runtime-fields input")[1]; topic.value = "shared"; fire(topic, "input"); await settle(3);
+    button("Create")!.click(); await settle(8);
+    const body = posts.find(r => r.path === "/ui/instances")!.body;
+    expect(body).toMatchObject({ backend: "codex", credentialProfile: "default" });
+    expect(resolveCreateAccount(dataDir(), body, "claude-code")).toMatchObject({
+      ok: true, backendOptions: { codex: { credential_profile: "default" } },
+    });
+  });
   it("sends nothing about an account when none is chosen", async () => {
     await open();
     button("Next")!.click(); await settle(5);
@@ -188,7 +202,7 @@ describe("New agent → WSL / Linux: the Account field", () => {
     field().value = "work"; fire(field(), "change"); await settle(3);
     await pickCli("Codex");
     expect(field()).not.toBeNull(); expect(field().value).toBe("");                                   // another CLI: the old choice is gone
-    expect([...field().querySelectorAll("option")].map((o: any) => o.value)).toEqual(["", "team"]);
+    expect([...field().querySelectorAll("option")].map((o: any) => o.value)).toEqual(["", "default", "team"]);
     expect(field().querySelector("option").textContent).toBe("Fleet default (team)");
     await pickCli("OpenCode");
     expect(field()).toBeNull();
