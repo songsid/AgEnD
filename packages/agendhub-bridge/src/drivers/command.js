@@ -9,7 +9,12 @@ export function invoke(file,args,{signal,body='',timeout=15000}={}){
       killSignal:'SIGKILL'
     },(err,out)=>{
       if(err){reject(Error('command'));return;}
-      try{resolve(JSON.parse(out));}
+      try{
+        const records=out.trim().split(/\r?\n/).map(line=>JSON.parse(line));
+        const result=records.pop();
+        if(records.some(r=>r?._keepalive!==true)||result?._keepalive===true)throw Error();
+        resolve(result);
+      }
       catch{reject(Error('json'));}
     });
     child.stdin.on('error',()=>reject(Error('input')));

@@ -12,10 +12,10 @@ Run npm ci --ignore-scripts, npm test, npm run build and npm run inspect from th
 
 ## Commands
 
-Use one dedicated terminal for each running bridge. Use the HTTPS origin of the intended Hub, without a trailing slash.
+Run the bridge in a dedicated Orca terminal. Use the handle of a live agent terminal from `orca-ide terminal list --json` as `AGENT_ADDRESS`. The name before the equals sign is the name shown in the Hub. Closing the agent terminal can lose unanswered mail. Use the HTTPS origin of the intended Hub, without a trailing slash.
 
 ```sh
-agendhub-bridge login --hub https://hub.example.org --agent "$AGENT_ADDRESS"
+agendhub-bridge login --hub https://hub.example.org --agent "Helper=$AGENT_ADDRESS"
 agendhub-bridge run --hub https://hub.example.org
 agendhub-bridge logout --hub https://hub.example.org
 ```

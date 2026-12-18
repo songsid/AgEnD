@@ -27,7 +27,12 @@ for(const file of allowed){
   assert.equal(body,readFileSync(file,'utf8'));
   if(!file.endsWith('.js'))continue;
   assert.doesNotMatch(body,/sourceMappingURL|\b(?:require|import)\s*\(/);
-  for(const [,name] of body.matchAll(/\b(?:from|import)\s*['"]([^'"]+)['"]/g)){
+  // Parse static imports without executing package code. A CLI argument
+  // such as --from is ordinary string data, not a module specifier.
+  const imports=JSON.parse(execFileSync(process.execPath,['--experimental-vm-modules','--no-warnings','-e',
+    "const m=new (require('node:vm').SourceTextModule)(require('node:fs').readFileSync(0,'utf8'));console.log(JSON.stringify(m.dependencySpecifiers))"
+  ],{input:body,encoding:'utf8'}));
+  for(const name of imports){
     if(isBuiltin(name)||name==='ws')continue;
     assert(name.startsWith('.')&&allowed.includes(posix.join(posix.dirname(file),name)),name);
   }
