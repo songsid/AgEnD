@@ -124,7 +124,7 @@ export function QuickReplies({ scope, lists, addRef, settings = false, draft = "
         onClick=${() => { const next = items.slice(); next[editor.index] = editor.text; save(next); }}>${word("save")}</button>
     </div>` : html`<div class="qr-line">
       ${!settings && items.length ? html`<button type="button" class="qr-fold" aria-label=${word("title")} aria-expanded=${!collapsed}
-        onClick=${() => { close(); fold(!collapsed); }}>${collapsed ? "›" : "⌄"}</button>` : null}
+        onClick=${() => { close(); fold(!collapsed); }}><svg class="qr-fold-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" /></svg></button>` : null}
       ${collapsed && items.length ? null : html`<div class="qr-list">
         ${!settings && scope.startsWith("team:") ? html`<small class="qr-team">${word("team").replace("{name}", () => scope.slice(5))}</small>` : null}
         ${settings ? items.map((text, i) => html`<div class="qr-row" key=${i}><span>${text}</span>${controls(i)}</div>`) : items.map(chip)}
