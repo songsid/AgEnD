@@ -74,7 +74,7 @@ describe("M-3770 1.7: docs", () => {
   });
   it("configuration.md names every updates.* key fleet.yaml takes, with its default, in both languages", () => {
     const keys = Object.keys(resolveUpdates(undefined));
-    expect(keys.sort()).toEqual(["maxIdleWait", "mode", "pause", "pin"]);
+    expect(keys.sort()).toEqual(["compatibility", "maxIdleWait", "mode", "pause", "pin"]);
     for (const p of ["docs/configuration.md", "docs/configuration.zh-TW.md"]) {
       const row = read(p).split("| `updates` |")[1]!.split(" |\n")[0]!;
       for (const k of keys) expect(row, `${p} ${k}`).toContain(`\`${k}`);

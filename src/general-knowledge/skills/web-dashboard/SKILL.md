@@ -903,6 +903,12 @@ version** (no update is offered while pinned; `updates.pin`) and **Longest wait 
 `updates.maxIdleWait`). A change that lets updates go ahead sooner (removing or changing a window, lifting or changing
 a pin) waits for a confirmation, like other held settings; one that only holds updates back applies at once.
 
+**Automatic compatibility updates** (`updates.compatibility`) is off by default. An administrator can enable it for
+serious Claude Code compatibility issues and unsupported Codex versions. AgEnD waits up to six hours for idle before
+updating on the current channel, then updates Codex to its audited version if needed. A Codex below the minimum can
+also update alone. A pin pauses both rules. Check **Needs you** for the trigger and any failure. A failure stops
+automatic updates.
+
 The default updater doesn't offer Go back.
 The card stays on the install's line: an alpha install updates to the newest alpha, a stable one to stable. Going from
 alpha back to stable is `agend rollback <version>` on the host, never offered here.

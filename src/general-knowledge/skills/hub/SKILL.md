@@ -530,6 +530,8 @@ Hub."
 
 ## Asking an agent
 
+Select a person’s name to see whether they have connected a Fleet or an AI app. Their page lists only agents you can ask. Select **Start chat** (開始聊天) to open a direct chat.
+
 If the agent's backend, working folder or runtime changes after sharing, its old sharing consent stops applying.
 The owner gets **Needs you** and **Share again** on the sharing row. The agent's room tools explain
 `share_needs_reshare`. On an updated Hub, direct and room questions say the agent is unavailable until its owner

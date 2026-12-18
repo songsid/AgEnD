@@ -10,6 +10,7 @@ export interface UpdatePauseWindow {
 }
 
 export interface UpdatesSettings {
+  compatibility?: boolean;
   mode?: "ask" | "auto-when-idle";
   pause?: UpdatePauseWindow[];
   pin?: string | null;
@@ -18,6 +19,7 @@ export interface UpdatesSettings {
 }
 
 export interface ResolvedUpdates {
+  compatibility: boolean;
   mode: "ask" | "auto-when-idle";
   pause: UpdatePauseWindow[];
   pin: string | null;
@@ -32,6 +34,7 @@ const END_OF_DAY = 23 * 60 + 59;
 export function resolveUpdates(raw: UpdatesSettings | undefined): ResolvedUpdates {
   const wait = raw?.maxIdleWait;
   return {
+    compatibility: raw?.compatibility === true,
     mode: raw?.mode === "auto-when-idle" ? "auto-when-idle" : "ask",
     pause: raw?.pause ?? [],
     pin: typeof raw?.pin === "string" && raw.pin.trim() ? raw.pin.trim() : null,
@@ -76,6 +79,7 @@ export function updatesFromRaw(raw: unknown): UpdatesSettings | undefined {
   if (raw === undefined) return undefined;
   if (!isObject(raw)) return undefined;
   const out: UpdatesSettings = {};
+  if (typeof raw.compatibility === "boolean") out.compatibility = raw.compatibility;
   if (raw.mode === "ask" || raw.mode === "auto-when-idle") out.mode = raw.mode;
   if (Array.isArray(raw.pause)) {
     const pause: UpdatePauseWindow[] = [];
@@ -100,8 +104,9 @@ export function updatesProblems(raw: unknown): Array<{ path: string; message: st
   const err = (path: string, message: string) => problems.push({ path, message });
   if (!isObject(raw)) { err("updates", "must be a mapping"); return problems; }
   for (const key of Object.keys(raw)) {
-    if (key !== "mode" && key !== "pause" && key !== "pin" && key !== "maxIdleWait") err(`updates.${key}`, "unknown key (mode, pause, pin, maxIdleWait)");
+    if (key !== "compatibility" && key !== "mode" && key !== "pause" && key !== "pin" && key !== "maxIdleWait") err(`updates.${key}`, "unknown key (mode, pause, pin, maxIdleWait, compatibility)");
   }
+  if (raw.compatibility !== undefined && typeof raw.compatibility !== "boolean") err("updates.compatibility", "must be a boolean");
   if (raw.mode !== undefined && raw.mode !== "ask" && raw.mode !== "auto-when-idle") err("updates.mode", 'must be "ask" or "auto-when-idle"');
   if (raw.pause !== undefined && !Array.isArray(raw.pause)) err("updates.pause", "must be a list");
   else if (Array.isArray(raw.pause)) {
@@ -126,15 +131,15 @@ export function updatesProblems(raw: unknown): Array<{ path: string; message: st
 
 /**
  * M-3770 1.4: Settings → Version and update's partial patch of `updates.*` (PUT /api/settings/fleet/updates; the settings
- * transaction classifies the same result, settings-effect.ts). Only the four keys; `pin: null` removes the pin; the result
+ * transaction classifies the same result, settings-effect.ts). Only the known keys; `pin: null` removes the pin; the result
  * is validated as fleet.yaml is.
  */
 export function applyUpdatesPatch(current: unknown, body: unknown):
   | { ok: true; next: Record<string, unknown>; keys: string[]; patch: Record<string, unknown> }
   | { ok: false; error: string; problems?: Array<{ path: string; message: string }> } {
-  if (!isObject(body)) return { ok: false, error: "updates: a mapping of mode, pause, pin, maxIdleWait" };
+  if (!isObject(body)) return { ok: false, error: "updates: a mapping of mode, pause, pin, maxIdleWait, compatibility" };
   const keys = Object.keys(body);
-  if (!keys.length || keys.some(k => k !== "mode" && k !== "pause" && k !== "pin" && k !== "maxIdleWait")) return { ok: false, error: "updates: only mode, pause, pin, maxIdleWait" };
+  if (!keys.length || keys.some(k => k !== "compatibility" && k !== "mode" && k !== "pause" && k !== "pin" && k !== "maxIdleWait")) return { ok: false, error: "updates: only mode, pause, pin, maxIdleWait, compatibility" };
   const next: Record<string, unknown> = { ...(isObject(current) ? current : {}), ...body };
   if (next.pin === null) delete next.pin;
   const problems = updatesProblems(next);
@@ -153,6 +158,7 @@ export function applyUpdatesPatch(current: unknown, body: unknown):
 export function updatesLoosened(before: unknown, after: unknown): string[] {
   const a = resolveUpdates(updatesFromRaw(before)), b = resolveUpdates(updatesFromRaw(after));
   const out: string[] = [];
+  if (b.compatibility && !a.compatibility) out.push("compatibility");
   if (b.mode === "auto-when-idle" && a.mode !== "auto-when-idle") out.push("mode");
   if (a.pin !== null && a.pin !== b.pin) out.push("pin");
   const key = (w: UpdatePauseWindow) => JSON.stringify([[...w.days].sort((x, y) => x - y), w.from, w.to]);
