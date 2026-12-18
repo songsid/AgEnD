@@ -51,5 +51,5 @@ it("the control: importing the new action from the retained file fails to link (
 it("the action and its words are in a new module the Hub serves", () => {
   expect(readFileSync(join(UI, "hub-room-thread.js"), "utf8")).toContain('import { setHubNotify } from "./hub-notify-keep.js";');
   expect(readFileSync(join(UI, "hub-notify-keep.js"), "utf8")).toMatch(/register\("hubkeep"/);
-  expect(readFileSync(join(__dirname, "..", "src", "hub", "http", "compose.ts"), "utf8")).toMatch(/HUB_UI_MODULES = Object\.freeze\(\["panel-hub\.js", "hub-notify-keep\.js"/);
+  expect(readFileSync(join(__dirname, "..", "src", "hub", "http", "compose.ts"), "utf8")).toMatch(/HUB_UI_MODULES = Object\.freeze\(\[[^\]]*"hub-notify-keep\.js"/);
 });

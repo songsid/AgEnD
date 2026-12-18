@@ -1,3 +1,4 @@
+import { personLink } from "./hub-person.js";
 // Display only: an app's registered name never establishes a vendor identity or room membership.
 import { html, render } from "/assets/app-html.js";
 import { Icon } from "/assets/ui-icons.js";
@@ -28,6 +29,10 @@ export function mountSourceAuthor(sender, message, openMember = null) {
   const source = message?.sourceBadge;
   if (!sender || !source) return;
   sender.textContent = "";
+  if (source.kind === "person") {
+    render(personLink(source.id, message.sender, source.room), sender);
+    return;
+  }
   // M-3565: an agent's name opens its member card (where its source is said too); else, as before, the source as a toast.
   const tap = () => { if (!(openMember && message.authorMember && openMember(message.authorMember))) toast(source.label, true, { detail: true }); };
   const name = source.shortName || message.sender;
