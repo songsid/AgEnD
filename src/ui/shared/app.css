@@ -6144,6 +6144,10 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
   justify-content: center; gap: 0 var(--s-2); padding: var(--s-1) var(--s-3);
   line-height: 1.4; font-size: var(--fs-sm); text-align: start; overflow-wrap: anywhere;
 }
+.top-notice.update-line {
+  padding: max(var(--s-1), env(safe-area-inset-top)) max(var(--s-3), env(safe-area-inset-right))
+    var(--s-1) max(var(--s-3), env(safe-area-inset-left));
+}
 .notice-trigger {
   display: inline-flex; align-items: center; justify-content: center; gap: var(--s-2);
   max-width: 100%; min-width: 0; min-height: 32px; padding: 0; color: inherit;

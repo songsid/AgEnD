@@ -1,3 +1,4 @@
+import { MiniEvent } from "./helpers/mini-dom.js";
 // M-2738 (#3332): the web's Update — the app-wide line (an admin's new version, the update's progress in every tab, its
 // failure said at the person's level, the reload a tab on the old version needs), the one confirmation, Settings →
 // Advanced's "Version and update" card, and /update in a chat opening the same dialog. The server is faked (GET /ui/update).
@@ -97,6 +98,39 @@ describe("M-2738: the update line", () => {
     toggle.click(); await settle(3);
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     expect(posts()).toEqual([]);
+  });
+
+  it("keeps keyboard actions visible on mouseleave and pinned details open across Tab", async () => {
+    answer = r => r.url === "/ui/update" ? { body: ADMIN({ progress: {
+      stage: "failed", failed_stage: "downloading", cause: "network", started_at: 111, web: true,
+    } }) } : undefined;
+    await mountShell();
+    const toggle = line()!.querySelector(".notice-trigger") as any;
+    const log = button("See the full log");
+    const expanded = () => toggle.getAttribute("aria-expanded");
+    vi.stubGlobal("matchMedia", () => ({ matches: true }));
+    try {
+      toggle.dispatchEvent(new MiniEvent("MouseEnter"));
+      await settle(3);
+      expect(expanded()).toBe("true");
+      toggle.focus();
+      log.focus();
+      line()!.dispatchEvent(new MiniEvent("MouseLeave"));
+      await settle(3);
+      expect(p.document.activeElement).toBe(log);
+      expect(expanded()).toBe("true");
+      toggle.click();
+      await settle(3);
+      log.blur();
+      log.dispatchEvent(new MiniEvent("focusout", { bubbles: true, relatedTarget: p.document.body }));
+      await settle(3);
+      expect(expanded()).toBe("true");
+      log.focus();
+      log.dispatchEvent(new MiniEvent("keydown", { key: "Escape", bubbles: true }));
+      await settle(3);
+      expect(expanded()).toBe("false");
+      expect(p.document.activeElement).toBe(toggle);
+    } finally { vi.unstubAllGlobals(); }
   });
 
   it("a failure reads as an error at the person's level, never the updater's words; the full log has them; × dismisses it", async () => {

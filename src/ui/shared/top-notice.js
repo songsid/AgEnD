@@ -16,8 +16,8 @@ export function TopNotice({ summary, narrow, mark, actions, progress, children, 
   const close = () => setMode("closed");
   const preview = () => setMode(m => m === "closed" ? "preview" : m);
   return html`<div class=${`top-notice ${cls}${open ? " expanded" : ""}`} role=${role} data-trust="status"
-    onMouseLeave=${() => { if (mode === "preview") close(); }}
-    onFocusOut=${e => { if (!e.currentTarget.contains(e.relatedTarget)) close(); }}
+    onMouseLeave=${e => { if (mode === "preview" && !e.currentTarget.contains(document.activeElement)) close(); }}
+    onFocusOut=${e => { if (mode === "preview" && !e.currentTarget.contains(e.relatedTarget)) close(); }}
     onKeyDown=${e => {
       if (open && e.key === "Escape") {
         e.stopPropagation();
