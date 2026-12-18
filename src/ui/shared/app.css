@@ -6183,3 +6183,16 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 @media (pointer: coarse) {
   .notice-trigger { min-height: var(--tap); }
 }
+
+/* The CSS trial floats above the app. Give its inline container a definite
+   width and leave both countdown actions available without expanding. */
+.oc-keep .oc-keep-notice { width: min(30rem, 100%); container-type: normal; padding: 0; flex: 1 1 auto; }
+.oc-keep-notice .notice-trigger { flex: 1 1 auto; }
+.oc-keep-notice .notice-detail { display: flex; gap: var(--s-2); justify-content: center; }
+.oc-keep-notice .notice-detail[hidden] { display: none; }
+.top-notice .hub-security-notices, .top-notice .general-location { text-align: start; }
+@container (max-width: 32rem) {
+  .top-notice:is(.conn, .windows-agent-blocked, .runtime-pending-banner):not(.expanded) > :is(.btn, .icon-btn) {
+    display: none;
+  }
+}

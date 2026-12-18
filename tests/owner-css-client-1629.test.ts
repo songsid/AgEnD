@@ -125,10 +125,11 @@ describe("keep or revert", () => {
     oc.startOwnerCssTrial(T1, S2, null);
     await settle();
     const bar = p!.root.querySelector(".oc-keep");
-    expect([bar?.getAttribute("data-trust"), bar?.getAttribute("role"), bar?.querySelectorAll("button").map((b: any) => b.textContent)])
+    expect([bar?.getAttribute("data-trust"), bar?.getAttribute("role"), bar?.querySelectorAll("button.btn").map((b: any) => b.textContent)])
       .toEqual(["keep", "alertdialog", ["Keep", "Revert"]]);
     expect(bar.textContent).toContain("Reverts in 15 s");
-    bar.querySelectorAll("button")[1].click();
+    expect(bar.querySelector(".notice-trigger").textContent).toContain("Keep CSS? Reverts in 15 s");
+    bar.querySelectorAll("button.btn")[1].click();
     await settle(); await settle();
     expect(oc.ownerCssTrial.get(), "Revert ends the trial").toBeNull();
     expect(p!.root.querySelector(".oc-keep")).toBeNull();

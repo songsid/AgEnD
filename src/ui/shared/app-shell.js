@@ -1,3 +1,5 @@
+import { TopNotice } from "/assets/top-notice.js";
+import { stripText } from "/assets/strip-text.js";
 // #1408 §2/§7: the app's frame — the sidebar (a drawer on a phone), the main area with its panel, the bottom tabs on a
 // phone, the connection line, toasts. Panels render their own header through <PanelHeader>, so every panel's title,
 // status and ⋯ actions sit in the same place.
@@ -654,9 +656,8 @@ export function ConnectionLine() {
   // A late catch-up that is not done: the chat may be missing what was open before it loaded (#1425 review).
   // M-2260: never a dead end — beside Try again, a reload reads everything current, whatever kept the catch-up from it.
   if (hydration === "retrying" || hydration === "failed") {
-    return html`<div data-trust="status" class="conn" role="status">${hydration === "failed" ? t("app.hydrateFailed") : t("app.hydrating")}
-      ${hydration === "failed" && retryHydration ? html` <button type="button" class="btn btn-sm" onClick=${() => retryHydration()}>${t("app.retry")}</button>` : null}
-      ${hydration === "failed" ? html` <button type="button" class="btn btn-sm" onClick=${() => location.reload()}>${t("app.reloadPage")}</button>` : null}</div>`;
+    return html`<${TopNotice} cls="conn" summary=${stripText(hydration)} actions=${html`${hydration === "failed" && retryHydration ? html` <button type="button" class="btn btn-sm" onClick=${() => retryHydration()}>${t("app.retry")}</button>` : null}
+      ${hydration === "failed" ? html` <button type="button" class="btn btn-sm" onClick=${() => location.reload()}>${t("app.reloadPage")}</button>` : null}`}>${hydration === "failed" ? t("app.hydrateFailed") : t("app.hydrating")}</${TopNotice}>`;
   }
   if (connection === "reconnecting") return html`<${Reconnecting} />`;
   // #1603: polling is a working transport (the public link polls by design; a buffering proxy makes a page poll), not
@@ -676,7 +677,7 @@ function Reconnecting() {
   const { retryAt } = useStore(appStore);
   useTick(true);
   const s = typeof retryAt === "number" ? Math.max(0, Math.ceil((retryAt - NOW()) / 1000)) : 0;
-  return html`<div data-trust="status" class="conn reconnecting" role="status">${s > 0 ? t("app.connReconnectingIn", s) : t("app.connReconnecting")}</div>`;
+  return html`<${TopNotice} cls="conn reconnecting" summary=${stripText(s > 0 ? "reconnect" : "reconnecting", s)}>${s > 0 ? t("app.connReconnectingIn", s) : t("app.connReconnecting")}</${TopNotice}>`;
 }
 
 const NOW = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
@@ -1297,10 +1298,15 @@ function OperationLine({ route }) {
     : op.phase === "posting" || op.phase === "watching" ? t("app.opApplying")
     : op.phase === "failed" ? t("app.opFailed") : unknown ? t("settings.applyLostJob")
     : restart ? t("app.opRestart") : failedRows ? t("app.opPartial") : t("app.opDone");
-  return html`<div data-trust="status" ref=${lineRef} class=${`conn op-line${busy ? "" : op.phase === "failed" || unknown || restart || failedRows ? " bad" : " ok"}`} role="status">
-    <span>${text}</span> <a class="btn btn-sm" href=${settingsPath()}>${t("app.openSettings")}</a>
+  const key = op.phase === "writing" && waiting ? "op-waiting"
+    : op.phase !== "done" ? null : unknown ? "op-lost" : failedRows ? "op-partial" : restart ? "op-restart" : null;
+  const actions = html`<a class="btn btn-sm" href=${settingsPath()}>${t("app.openSettings")}</a>
     ${busy ? null : html`<button type="button" class="icon-btn op-close" aria-label=${t("app.close")} title=${t("app.close")}
-      onClick=${() => hideOpLine(op.id, run)}><${Icon} name="close" size=${14} /></button>`}</div>`;
+      onClick=${() => hideOpLine(op.id, run)}><${Icon} name="close" size=${14} /></button>`}`;
+  const cls = `conn op-line${busy ? "" : op.phase === "failed" || unknown || restart || failedRows ? " bad" : " ok"}`;
+  if (key) return html`<${TopNotice} cls=${cls} summary=${stripText(key)} actions=${actions}>${text}
+    ${failedRows && restart ? html`<span>${t("app.opPartial")}</span>` : null}</${TopNotice}>`;
+  return html`<div data-trust="status" ref=${lineRef} class=${cls} role="status"><span>${text}</span> ${actions}</div>`;
 }
 
 /**
@@ -1355,12 +1361,10 @@ function RestartLine() {
       refreshRestartPending();
     }
   };
-  return html`<div data-trust="status" class="conn restart-line lbar" role="status">
-    <span>${t("app.restartWaiting", Math.max(1, pending.keys.length))}</span>
+  return html`<${TopNotice} cls="conn restart-line lbar" summary=${stripText(canRestart ? "restart-admin" : connections > 0 ? "restart-chat" : "restart-host", Math.max(1, pending.keys.length))} actions=${html`${canRestart ? html`<button type="button" class="btn btn-sm btn-primary" disabled=${busy} onClick=${restart}>${t("app.restartNow")}</button>` : null}
+    <button type="button" class="btn btn-sm" onClick=${() => setLater(seen)}>${t("app.restartLater")}</button>`}><span>${t("app.restartWaiting", Math.max(1, pending.keys.length))}</span>
     ${pending.keys.length ? html`<span class="muted restart-keys">${pending.keys.join(", ")}</span>` : null}
-    ${hint ? html`<span class="muted">${hint}</span>` : null}
-    ${canRestart ? html`<button type="button" class="btn btn-sm btn-primary" disabled=${busy} onClick=${restart}>${t("app.restartNow")}</button>` : null}
-    <button type="button" class="btn btn-sm" onClick=${() => setLater(seen)}>${t("app.restartLater")}</button></div>`;
+    ${hint ? html`<span class="muted">${hint}</span>` : null}</${TopNotice}>`;
 }
 
 /**

@@ -1,3 +1,5 @@
+import { TopNotice } from "/assets/top-notice.js";
+import { stripText } from "/assets/strip-text.js";
 // #1629 r4 §3: owner CSS on this page — the signed-in person's own stylesheet, linked last in <head> so it wins over
 // app.css. It is a same-origin <link> (style-src 'self' admits it): no inline CSS, no nonce, no style attribute and no
 // constructed stylesheet. Never linked:
@@ -172,9 +174,8 @@ export function OwnerCssKeepBar() {
   if (!trial) return null;
   const left = Math.max(0, Math.ceil((trial.deadline - performance.now()) / 1000));
   return html`<div class="oc-keep" role="alertdialog" aria-live="assertive" aria-label=${t("app.ownerCssKeep")} data-trust="keep">
-    <span class="oc-keep-text"><span class="oc-keep-q">${t("app.ownerCssKeep")}</span><span class="oc-keep-left">${t("app.ownerCssKeepLeft", left)}</span></span>
-    <button type="button" class="btn btn-primary btn-sm" onClick=${() => { keepOwnerCss(); }}>${t("app.ownerCssKeepYes")}</button>
-    <button type="button" class="btn btn-sm" onClick=${() => { revertOwnerCss(); }}>${t("app.ownerCssKeepNo")}</button>
+    <${TopNotice} cls="oc-keep-notice" summary=${stripText("css", left)} actions=${html`<button type="button" class="btn btn-primary btn-sm" onClick=${() => { keepOwnerCss(); }}>${t("app.ownerCssKeepYes")}</button>
+    <button type="button" class="btn btn-sm" onClick=${() => { revertOwnerCss(); }}>${t("app.ownerCssKeepNo")}</button>`}><span class="oc-keep-q">${t("app.ownerCssKeep")}</span><span class="oc-keep-left">${t("app.ownerCssKeepLeft", left)}</span></${TopNotice}>
   </div>`;
 }
 

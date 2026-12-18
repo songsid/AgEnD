@@ -1,0 +1,83 @@
+import { register, t } from "./app-i18n.js";
+
+register("strip", {
+  en: {
+    "restart-one": "1 change needs a restart",
+    "reconnecting": "Disconnected · Reconnecting…",
+    "reconnect": "Disconnected · Retrying in {0} s",
+    "failed": "Status unavailable · Try again",
+    "retrying": "Loading current status…",
+    "op-waiting": "Settings pending · Confirm in chat",
+    "op-restart": "Settings saved · Restart to apply",
+    "op-lost": "Settings status unknown · Reload",
+    "restart-host": "{0} changes need a restart",
+    "browserRunning": "Signing in to {0}…",
+    "quick": "New Fleet connected · Review access",
+    "css": "Keep CSS? Reverts in {0} s",
+    "awaitingOne": "Computers awaiting approval · {0}",
+    "general-offline": "General offline · Reconnect its PC",
+    "general-start": "General couldn't start · Check Needs you",
+    "general-exit": "General on hold · Check previous process",
+    "blocked": "Exit unknown · Verify before unlocking",
+    "session-unconfirmed": "Session unverified · Agent stopped",
+    "host-upgrade": "Windows host outdated · Restart needed",
+    "exit-unconfirmed": "Pane unavailable · Recovery may close it",
+    "op-partial": "Some settings failed",
+    "log-unsupported": "No readable transcript · Fleet events only",
+    "log-notRunning": "Agent stopped · Fleet events only",
+    "log-kiro_engine_unknown": "Chat unverified · Fleet events only",
+    "log-reset": "New conversation · Latest steps shown",
+    "log-noTranscript": "No transcript yet · Waiting for activity",
+  },
+  "zh-TW": {
+    "restart-one": "{0} 項變更需重啟才生效",
+    "reconnecting": "連線中斷，正在重連…",
+    "reconnect": "連線中斷，{0} 秒後重試",
+    "failed": "無法載入狀態，請重試",
+    "retrying": "正在載入目前狀態…",
+    "op-waiting": "設定待確認，請到聊天確認",
+    "op-restart": "設定已儲存，重啟後生效",
+    "op-lost": "設定狀態不明，請重新載入",
+    "restart-host": "{0} 項變更需重啟才生效",
+    "browserRunning": "正在登入 {0}…",
+    "quick": "已連接新 Fleet，請確認存取權限",
+    "css": "保留樣式？{0} 秒後還原",
+    "awaitingOne": "待核准的電腦 · {0} 台",
+    "general-offline": "General 離線，請重新連接電腦",
+    "general-start": "General 無法啟動，請查看「等你處理」",
+    "general-exit": "General 暫停移動，請確認舊程序已停止",
+    "blocked": "結束狀態不明，確認程序已停止再解鎖",
+    "session-unconfirmed": "無法確認對話，Agent 已停止",
+    "host-upgrade": "Windows 主機版本過舊，需重新啟動",
+    "exit-unconfirmed": "無法連接窗格，復原可能會關閉它",
+    "op-partial": "部分設定未套用",
+    "log-unsupported": "無法讀取對話紀錄，僅顯示 Fleet 事件",
+    "log-notRunning": "Agent 已停止，僅顯示 Fleet 事件",
+    "log-kiro_engine_unknown": "無法確認對話，僅顯示 Fleet 事件",
+    "log-reset": "新對話，顯示最新步驟",
+    "log-noTranscript": "尚無對話紀錄，等待 Agent 工作",
+  },
+});
+
+const aliases = {
+  "restart-chat": "restart-host",
+  "restart-admin": "restart-host",
+  "running": "browserRunning",
+  "code": "quick",
+  "manual-pair": "quick",
+  "awaitingMany": "awaitingOne",
+  "unknown-pane": "blocked",
+  "codex": "session-unconfirmed",
+  "log-kiro_v3": "log-unsupported",
+  "log-kiro_not_running": "log-notRunning",
+  "log-kiro_legacy": "log-kiro_engine_unknown",
+  "log-kiro_fresh": "log-kiro_engine_unknown",
+  "log-kiro_v2_root": "log-kiro_engine_unknown",
+  "log-kiro_no_profile": "log-kiro_engine_unknown",
+  "log-kiro_session_unobservable": "log-kiro_engine_unknown"
+};
+
+export function stripText(key, ...args) {
+  const id = aliases[key] ?? key;
+  return t("strip." + (id === "restart-host" && args[0] === 1 ? "restart-one" : id), ...args);
+}

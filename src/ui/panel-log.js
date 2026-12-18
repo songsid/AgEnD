@@ -1,3 +1,5 @@
+import { TopNotice } from "/assets/top-notice.js";
+import { stripText } from "/assets/strip-text.js";
 // #1218 phase 1: one instance's Log (紀錄) — its work step by step: what it was asked, what it answered, each tool call with its
 // arguments and result, errors, where each turn ended, and fleet events (a crash, a restart, a prompt waiting). This page never asks
 // for thinking (GET /ui/steps without `thinking`); the chat's activity timeline does, for an admin session on the local dashboard
@@ -280,8 +282,8 @@ function LogView({ name, inst, navKey, exec, awaiting }) {
       : KIRO_REASONS.has(info.reason) ? tl("kiroWhy", tl(info.reason))
       : info.reason === "not_running" ? tl("notRunning") : info.reason === "no_transcript" ? tl("noTranscript") : "") : "";
     content = html`
-      ${why ? html`<p class="note log-why" role="status">${why}</p>` : null}
-      ${notice ? html`<p class="note log-notice" role="status">${notice}</p>` : null}
+      ${why ? html`<${TopNotice} cls="note log-why" summary=${stripText("log-" + (info.reason === "not_running" ? "notRunning" : info.reason === "no_transcript" ? "noTranscript" : info.reason))}>${why}</${TopNotice}>` : null}
+      ${notice ? html`<${TopNotice} cls="note log-notice" summary=${stripText("log-reset")}>${notice}</${TopNotice}>` : null}
       ${cursor.current.before !== null
         ? html`<div class="log-older"><button type="button" class="btn btn-sm" disabled=${older.busy} onClick=${loadOlder}>${older.busy ? tl("loading") : tl("olderLoad")}</button></div>`
         : cursor.current.trimmed ? html`<p class="note log-start">${tl("olderTrimmed")}</p>`
