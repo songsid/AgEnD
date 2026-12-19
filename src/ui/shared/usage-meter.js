@@ -106,7 +106,7 @@ export function CompactMeter({ m, tag, title }) {
   const word = cls === "crit" ? tn("usageNear") : cls === "warn" ? tn("usageHigh") : "";
   const reset = soonestReset([m]), clock = resetClock(m);
   return html`<span class="u-cm" title=${title || `${usageText(m.label, m.labelI18n)}: ${pct.toFixed(0)}%${word ? ` (${word})` : ""}${clock ? ` · ${clock}` : ""}`}>
-    <span class="u-cm-tag">${tag || windowTag(m)}</span><span class="u-cm-bar"><span ref=${bar} class=${`u-cm-fill ${cls}`}></span></span>
+    <span class="u-cm-tag">${tag || windowTag(m)}</span><span class="u-cm-bar"><span ref=${bar} class=${`u-cm-fill ${cls}`} data-zero=${pct <= 0 ? "" : undefined}></span></span>
     <span class=${`u-cm-pct ${cls}`}>${pct.toFixed(0)}%</span>
-    <span class="u-cm-reset">${reset ? html`${reset.short}<span class="sr-only"> (${reset.full})</span>` : null}</span></span>`;
+    <span class="u-cm-reset" data-empty=${reset ? undefined : ""}>${reset ? html`${reset.short}<span class="sr-only"> (${reset.full})</span>` : null}</span></span>`;
 }
