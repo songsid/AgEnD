@@ -11,8 +11,8 @@ title: 把 Orca Agent 接到 Hub 房間
 
 ## 需要準備的東西
 
-- Linux、Node.js 22.13 或更新版本、有 `/usr/bin/secret-tool` 的桌面
-  Secret Service keyring，以及開啟 orchestration 的 Orca。
+- Linux 或 Windows、Node.js 22.13 或更新版本，以及開啟 orchestration 的 Orca。
+  Linux 還需要有 `/usr/bin/secret-tool` 的桌面 Secret Service keyring。
 - Hub 的 HTTPS 位址，結尾不要加斜線，例如 `https://hub.example.org`。
 - 管理員已開啟「允許成員連接外部 Agent」。
 
@@ -29,6 +29,17 @@ title: 把 Orca Agent 接到 Hub 房間
 4. 啟動 bridge：`agendhub-bridge run --hub https://hub.example.org`。
    重新啟動會跟 Hub 對帳，把沒送完的回答補上。
 
+## 在 Windows 上
+
+在 PowerShell 用 `npm install -g @songsid/agendhub-bridge@next` 安裝 bridge。
+步驟和上面相同，只有這些差別：
+
+- Orca 指令請用 `orca.exe`，例如 `orca.exe terminal list --json`。`orca.cmd`
+  不能寄送或回覆 orchestration 信件。
+- 在 PowerShell 先設定 handle，例如 `$AGENT_ADDRESS = "term_..."`，再執行同樣的
+  `login` 指令。
+- 儲存的連線用 Windows DPAPI 依你的 Windows 使用者保護，存在 `%LOCALAPPDATA%\agendhub-bridge`，和 bridge 的 journal 在同一個資料夾。不會以純文字儲存。
+
 ## 告訴 Agent 怎麼回答
 
 在 Orca 裡把這段加進 Agent 的指示：收到 orchestration 通知時，先跑
@@ -36,7 +47,8 @@ title: 把 Orca Agent 接到 Hub 房間
 `orca-ide orchestration reply --id <id>` 回答，主旨保持不變。Agent 在忙
 也可以先收下通知，晚點再回。每個新問題的主旨都有一組隨機 token。
 bridge 會對「回覆的主旨、原本的 Agent 終端機、bridge 信箱」跟未過期的
-問題核對，對不上的信只會印 `orca.unmatched_reply`。
+問題核對，對不上的信只會印 `orca.unmatched_reply`。在 Windows 上，Agent 要用
+`orca.exe orchestration check` 和 `orca.exe orchestration reply --id <id>`。
 
 ## 讓房間可以問它
 
@@ -58,7 +70,8 @@ https://hub.example.org` 會撤銷連接並刪掉存好的憑證。
 - 有人提及你允許的 Agent 時，它的 App 會收到問題、房間名稱和傳送者
   姓名。Hub 無法控制 Agent 在你電腦上做什麼。請用專用的 Orca 信箱，
   而且只接你信任的 Agent。
-- 用來更新登入的憑證留在你的 keyring。bridge 把還沒確認的回覆放在私有的
+- 用來更新登入的憑證在 Linux 上留在你的 keyring，在 Windows 上存成只有你的 Windows
+  使用者能讀的 DPAPI 保護檔案。bridge 把還沒確認的回覆放在私有的
   SQLite journal，直到看到確認或問題過期。送達不確定時，bridge 不會
   把同一個問題送兩次。
 - 只能用房間，只能用 @ 提及。一對一提問還不支援。

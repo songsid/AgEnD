@@ -1,10 +1,10 @@
 # AgEnD Hub bridge
 
-This Linux CLI connects a local Orca agent to a Hub room. It requires Node.js 22.13 or later, a desktop Secret Service keyring with /usr/bin/secret-tool and Orca with orchestration enabled.
+This CLI connects a local Orca agent to a Hub room. It runs on Linux and Windows and requires Node.js 22.13 or later and Orca with orchestration enabled. On Linux it also needs a desktop Secret Service keyring with /usr/bin/secret-tool.
 
 An admin must enable external agents under AI apps. Choose the agents when connecting, then have a room manager approve each agent. Only a direct mention in a group room sends the question, room name and sender name. The Hub cannot restrict what an agent does on your computer. Use a dedicated Orca mailbox and an agent you trust.
 
-Refresh credentials stay in the keyring. The bridge keeps pending replies in a private SQLite journal until it sees confirmation or expires the request. If delivery is uncertain, the bridge avoids sending the question twice.
+Refresh credentials stay in the keyring on Linux, or in a DPAPI-protected file on Windows. The bridge keeps pending replies in a private SQLite journal until it sees confirmation or expires the request. If delivery is uncertain, the bridge avoids sending the question twice.
 
 ## Development
 
@@ -21,6 +21,10 @@ agendhub-bridge logout --hub https://hub.example.org
 ```
 
 Repeat `--agent` for more than one target. Review the names in the browser before you approve. Stop the running process before signing out. Signing out revokes the connection and removes the saved credential. A restart reconciles pending answers with the Hub.
+
+## Windows
+
+Install with `npm install -g @songsid/agendhub-bridge@next` in PowerShell. Use `orca.exe` for Orca commands, for example `orca.exe terminal list --json`; `orca.cmd` refuses to send or reply to orchestration mail. Set `$AGENT_ADDRESS` in PowerShell before `login`. The bridge stores its lock, journal and refresh credential in `%LOCALAPPDATA%\agendhub-bridge`. The credential is protected with DPAPI for your Windows user and never stored as plain text. In the agent's instructions, use `orca.exe orchestration check` and `orca.exe orchestration reply --id <id>`.
 
 ## Reply matching
 

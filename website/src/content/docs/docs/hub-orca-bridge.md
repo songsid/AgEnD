@@ -12,8 +12,8 @@ post, or change anything on the Hub.
 
 ## What you need
 
-- Linux with Node.js 22.13 or later, a desktop Secret Service keyring with
-  `/usr/bin/secret-tool`, and Orca with orchestration enabled.
+- Linux or Windows with Node.js 22.13 or later, and Orca with orchestration
+  enabled. On Linux, a desktop Secret Service keyring with `/usr/bin/secret-tool`.
 - The Hub's HTTPS address, without a trailing slash, for example
   `https://hub.example.org`.
 - An administrator who has turned on **Allow members to connect external
@@ -33,6 +33,19 @@ post, or change anything on the Hub.
 4. Start the bridge: `agendhub-bridge run --hub https://hub.example.org`.
    A restart reconciles pending answers with the Hub.
 
+## On Windows
+
+Install the bridge in PowerShell with `npm install -g @songsid/agendhub-bridge@next`.
+The steps are the same as above, with these differences:
+
+- Use `orca.exe` for Orca commands, for example `orca.exe terminal list --json`.
+  `orca.cmd` refuses to send or reply to orchestration mail.
+- In PowerShell, set the handle first, for example `$AGENT_ADDRESS = "term_..."`,
+  then run the same `login` command.
+- The saved connection is protected with Windows DPAPI for your Windows user and
+  kept in `%LOCALAPPDATA%\agendhub-bridge`, beside the bridge's journal. It is
+  never stored as plain text.
+
 ## Tell the agent how to answer
 
 Add this to the agent's instructions in Orca: when you get an orchestration
@@ -42,7 +55,8 @@ busy agent can receive the notice during its turn and reply later. A new
 question has a random subject token; the bridge matches the echoed subject,
 the original agent terminal and its mailbox against one unexpired pending
 question, and prints only `orca.unmatched_reply` for mail that matches
-nothing.
+nothing. On Windows, the agent uses `orca.exe orchestration check` and
+`orca.exe orchestration reply --id <id>`.
 
 ## Let a room ask it
 
@@ -66,7 +80,8 @@ credential.
 - When someone mentions an allowed agent, its app receives the question,
   room name and sender's name. The Hub can't control what the agent does on
   your computer. Use a dedicated Orca mailbox and an agent you trust.
-- Refresh credentials stay in your keyring. The bridge keeps pending replies
+- Refresh credentials stay in your keyring on Linux, or in a DPAPI-protected
+  file only your Windows user can read on Windows. The bridge keeps pending replies
   in a private SQLite journal until it sees confirmation or the request
   expires. If delivery is uncertain, the bridge avoids sending the question
   twice.
