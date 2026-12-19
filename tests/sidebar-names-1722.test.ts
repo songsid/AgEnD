@@ -254,6 +254,14 @@ describe("the row: one actions slot, the CLI on the avatar", () => {
     expect(rowOf(pg, "agend-reviewer-t1").querySelector(".inst-line").children.map((c: any) => c.className.split(" ")[0]).at(-1), "nothing after the context figure").toBe("v-meta");
   });
 
+  it("sizes the avatar image separately from its nested CLI badge in the phone drawer", () => {
+    expect(appCss).toContain(".av > img {");
+    expect(appCss).toContain(".av.av-emoji > img {");
+    expect(appCss).toContain(".sidebar.fleet-side:not(.drawer-narrow) .v-inst .av.av-emoji > img {");
+    expect(appCss).not.toMatch(/\.av(?:\.av-emoji)? img\s*\{/);
+    expect(appCss).toContain(".av-cli .cli-product-mark img { object-fit: contain; width: 12px; height: 12px;");
+  });
+
   it("the CLI is announced: in the row's text for a screen reader (en and zh-TW), a product mark on the avatar for the eye", async () => {
     const pg = await app("/ui");
     const r = rowOf(pg, "agend-reviewer-t1");
