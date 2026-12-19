@@ -76,6 +76,8 @@
 .p-chat .panel-title .chat-cli .hd-chip:first-child { flex: none; }
 .chat-cli .cli-product-mark { vertical-align: middle; margin-right: var(--s-1); }
 @media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
+  /* A long display name gives way before it clips the backend shortcut. */
+  .p-chat > .panel-head .panel-title:has(.chat-cli) h1 { flex: 0 1000 auto; min-width: min(8ch, 35%); }
   .p-chat .panel-title .panel-sub:has(.chat-cli) { flex: 1 1 auto; }
   .p-chat .panel-title .panel-sub .chat-cli > .hd-chip { min-height: var(--tap); }
 }
