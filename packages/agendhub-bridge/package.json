@@ -1,6 +1,6 @@
 {
   "name":"@songsid/agendhub-bridge",
-  "version":"0.1.0-alpha.2",
+  "version":"0.1.0-alpha.3",
   "repository":{"type":"git","url":"git+https://github.com/songsid/AgEnD.git","directory":"packages/agendhub-bridge"},
   "description":"Answer explicit AgEnD Hub room mentions from a local agent",
   "license":"MIT",

@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 import {parseArgs} from 'node:util';
-import {homedir} from 'node:os';
 import {join} from 'node:path';
-import {mkdirSync,lstatSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
 import {keyring,login,logout,origin} from './oauth.js';
 import {Journal,digest} from './journal.js';
 import {run} from './link.js';
 import {Orca} from './drivers/orca.js';
+import {ensureStateDir,orcaCli,stateDir,windows} from './platform.js';
+import {windowsVault} from './vault-windows.js';
 
 process.umask(0o077);
 async function main(){
@@ -16,19 +16,18 @@ async function main(){
   }});
   if(positionals.length!==1)throw Error('command');
   const hub=origin(values.hub);
-  const dir=join(homedir(),'.agendhub-bridge');
-  mkdirSync(dir,{mode:0o700,recursive:true});
-  const stat=lstatSync(dir);
-  if(!stat.isDirectory()||stat.uid!==process.getuid()||(stat.mode&0o077))throw Error('directory');
+  const dir=stateDir();
+  ensureStateDir(dir);
 
   // Only one process may rotate this origin's single-use refresh token.
   const prefix=join(dir,digest(hub));
   const lock=new DatabaseSync(prefix+'.lock');
   try{
     lock.exec('BEGIN EXCLUSIVE');
-    const vault=keyring(hub);
+    // Linux: the desktop Secret Service. Windows: a DPAPI-protected file beside the lock.
+    const vault=windows()?windowsVault(hub,prefix+'.credential'):keyring(hub);
     if(positionals[0]==='logout')return await logout(hub,vault);
-    const driver=new Orca();
+    const driver=new Orca({file:orcaCli()});
     if(positionals[0]==='login'){
       const targets=await driver.select(values.agent??[]);
       await login(hub,vault,targets,url=>console.log('Open this link to connect your agents.\n'+url));
@@ -46,6 +45,7 @@ main().catch(error=>{
   const messages=new Map([
     ['selection','Select at least one agent.'],
     ['keyring','Use your system keyring to store the connection.'],
+    ['credential','Windows could not protect the saved connection. Run the bridge as your own Windows user.'],
     ['terminal','Run the bridge in an Orca terminal.']
   ]);
   console.error(messages.get(error.message)??'Connection failed. Check your Hub address and try again.');

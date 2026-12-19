@@ -52,7 +52,8 @@ test('only selected live terminal handles are used and the question file is priv
     subjects.push(subject);
     assert.deepEqual(args,['orchestration','send','--type','question','--from','term_bridge',
       '--to','term_agent','--subject',subject,'--body-file',path,'--json']);
-    assert.equal(statSync(path).mode&0o777,0o600);
+    // POSIX modes only: Windows keeps the file private through the user's own temp folder ACL.
+    if(process.platform!=='win32')assert.equal(statSync(path).mode&0o777,0o600);
     assert.equal(JSON.parse(readFileSync(path,'utf8').split('\n').at(-1)).question,'private question');
     if(files.length>1)throw Error('failure');
     return {ok:true,result:{messageId:'msg_abc',warnings:['not durable','Queued. Waiting']}};

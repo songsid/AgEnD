@@ -22,9 +22,10 @@ test('packed files, install scripts and dependencies stay within the bridge boun
   for(const file of ['src','build.mjs','inspect.mjs','package-lock.json','package.json','README.md','LICENSE']){
     cpSync(file,join(cwd,file),{recursive:true});
   }
-  const run=file=>spawnSync(process.execPath,[file],{cwd,encoding:'utf8',env:{...process.env,GITHUB_REF_TYPE:''}}).status;
-  assert.equal(run('build.mjs'),0);
-  assert.equal(run('inspect.mjs'),0);
+  const spawn=file=>spawnSync(process.execPath,[file],{cwd,encoding:'utf8',env:{...process.env,GITHUB_REF_TYPE:''}});
+  const run=file=>spawn(file).status;
+  // On failure, show why (the exit code alone hid a Windows-only cause).
+  for(const file of ['build.mjs','inspect.mjs']){const r=spawn(file);assert.equal(r.status,0,file+': '+(r.stderr||r.error||'').toString().slice(-1500));}
   const manifest=join(cwd,'package.json');
   const base=JSON.parse(readFileSync(manifest));
   for(const change of [{scripts:{...base.scripts,postinstall:'exit 0'}},{dependencies:{ws:'git+https://example.invalid/ws'}}]){
