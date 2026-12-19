@@ -229,6 +229,13 @@ html:has(.shell), html:has(.shell) body { overflow: hidden; }
 .side-foot > .session { position: static; }
 .side-foot .side-row span:not(.dot):not(.meta) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .side-foot .session .meta { display: none; }
+/* M-4827: the Fleet sidebar's account row — the sign-in state (its menu opens upward over the whole row) and a gear for
+   Settings, both framed like the filter field (its radius, its surface), one 44 px row. */
+.account-row { min-height: 44px; }
+.account-row .session > .side-row, .account-row .side-gear { border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface); }
+.account-row .session > .side-row { gap: var(--s-2); }
+.account-row .side-gear { width: 36px; height: 36px; color: var(--text-2); }
+.account-row .side-gear.active { background: var(--surface-2); color: var(--text); }
 /* #1920 phase 3: a guest's page says who it is signed in as, beside its session. */
 .guest-chip { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--s-1); margin: 0; padding: 6px var(--s-2); border-radius: var(--r-sm);
   background: var(--surface-2); color: var(--text-2); font-size: var(--fs-sm); }
@@ -2076,35 +2083,31 @@ body.side-resizing, body.side-resizing * { cursor: col-resize !important; user-s
   .side-nav { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .v-filter { position: sticky; bottom: 0; z-index: 2; background: var(--bg-sidebar); }
 }
-/* M-4738: reserve the same row for both disclosures and the count/Clear slot, even with a menu open. */
-.nav-facets { position: relative; display: flex; align-items: center; gap: var(--s-2); padding: var(--s-1) 0 0; }
-/* M-4803: the facets sit together at the left (each as wide as its header), the count or Clear at the right. #5447 gave
-   each facet flex: 1, so the second one ("CLI") started at the row's middle. */
-.nav-facet-groups { display: flex; flex: 1; min-width: 0; gap: var(--s-1); }
-.nav-facet-end { flex: none; display: grid; justify-items: end; align-items: center; }
-.nav-facet-end > * { grid-area: 1 / 1; margin: 0; }
-.nav-facets .nav-shown { padding: 2px 0; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.nav-facet-end .is-idle { visibility: hidden; }
-.nav-shown.is-set { opacity: 0; pointer-events: none; }
+/* M-4827 (the user's plan A): one filter row — the field (the count at its right end, only while filtering), the filter
+   button (its badge: how many filters are set), and on a phone sort and +. The filter menu opens upward on a desk, as
+   wide as its content; on a phone it is a bottom sheet (below). */
+.v-filter { display: flex; align-items: center; gap: var(--s-1); position: relative; }
+.v-filter-box { flex: 1; min-width: 0; }
+.v-filter-box .nav-shown { flex: none; padding: 0 var(--s-1); font-size: var(--fs-xs); color: var(--text-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .nav-shown-word { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-.nav-facet { font-size: var(--fs-xs); color: var(--text-2); min-width: 0; flex: 0 1 auto; }
-.nav-facet-label { overflow: hidden; text-overflow: ellipsis; }
-.nav-facet-head { display: inline-flex; align-items: center; gap: var(--s-1); max-width: 100%; min-height: 28px; padding: 2px var(--s-1); border: 0; border-radius: var(--r-sm);
-  background: transparent; color: inherit; font: inherit; cursor: pointer; text-align: left; white-space: nowrap; }
-.nav-facet-head:hover, .nav-facet-head[aria-expanded="true"] { background: var(--hover); }
-.nav-facet-head:focus-visible { outline: 2px solid var(--accent); }
-.nav-facet-head .caret { color: var(--text-3); flex: none; }
-.nav-facet-n { flex: none; color: var(--accent); font-weight: var(--fw-semibold); font-variant-numeric: tabular-nums; }
-.nav-facet-n::before { content: "· "; }
-.nav-facet-list { position: absolute; z-index: 30; bottom: 100%; left: 0; width: min(100%, 16rem);
-  padding: var(--s-1); border-radius: var(--r-md); background: var(--surface); border: 1px solid var(--border);
+.nav-filter { position: static; flex: none; }
+.nav-filter-btn { position: relative; width: 34px; height: 34px; }
+.nav-filter-btn.on, .nav-filter-btn[aria-expanded="true"] { color: var(--accent); }
+.nav-filter-btn[aria-expanded="true"] { background: var(--surface-2); }
+.nav-filter-n { position: absolute; top: 1px; right: 1px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: var(--r-full);
+  background: var(--accent); color: var(--on-accent); font-size: var(--fs-2xs); line-height: 16px; font-weight: var(--fw-semibold); font-variant-numeric: tabular-nums; }
+.nav-filter-menu { position: absolute; z-index: 30; right: var(--s-3); bottom: calc(100% + 4px); width: max-content; min-width: 12rem;
+  max-width: calc(100% - 2 * var(--s-3)); max-height: min(60vh, 28rem); display: flex; flex-direction: column; gap: var(--s-2);
+  padding: var(--s-2); border-radius: var(--r-md); background: var(--surface); border: 1px solid var(--border);
   box-shadow: var(--shadow-2); overflow-y: auto; overscroll-behavior: contain; }
-.nav-facet-list.below { bottom: auto; top: calc(100% + 4px); }
+.nav-filter-group { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.nav-filter-group legend { padding: 0 var(--s-2) 4px; font-size: var(--fs-xs); font-weight: var(--fw-semibold); color: var(--text-2); }
+.nav-filter-reset { align-self: flex-end; }
+.nav-sheet-scrim { display: none; }
 .nav-chip { display: flex; align-items: center; gap: var(--s-2); cursor: pointer; color: var(--text); font-size: var(--fs-sm);
   min-height: 34px; padding: var(--s-1) var(--s-2); border-radius: var(--r-sm); overflow-wrap: anywhere; }
 .nav-chip:hover, .nav-chip:focus-within { background: var(--hover); }
 .nav-chip input { flex: none; accent-color: var(--accent); }
-.nav-facet-reset { font-size: var(--fs-xs); white-space: nowrap; padding: 2px var(--s-1); }
 
 /* One gap on every page (View's, #1448): the header's controls are the same size on every tab. */
 .panel-actions .btn { gap: var(--s-1); }
@@ -5868,10 +5871,20 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
      the agents start at the top, under the two tiles. It no longer shares the top with the drawer's + (shown only when
      the filter has none of its own), so it keeps the drawer's gutter on both sides (with its own +: var(--s-2), M-3217). */
   .sidebar.fleet-side .v-filter { order: 4; position: relative; padding: var(--s-2) var(--drawer-gutter, var(--s-3)); border: 0; border-top: 1px solid var(--border); }
-  .sidebar.fleet-side .v-filter .nav-facets { flex: 0 0 100%; padding-top: 0; }
-  .sidebar.fleet-side .nav-facet-head, .sidebar.fleet-side .nav-chip { min-height: var(--tap); }
-  .sidebar.fleet-side .nav-facet-head { width: 100%; }
-  .sidebar.fleet-side .v-filter { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-1); }
+  .sidebar.fleet-side .nav-chip { min-height: var(--tap); }
+  .sidebar.fleet-side .v-filter { display: flex; flex-wrap: nowrap; align-items: center; gap: var(--s-1); }
+  .sidebar.fleet-side .nav-filter-btn { width: var(--tap); height: var(--tap); }
+  /* M-4827: on a phone the filter and sort menus are bottom sheets — side margins, a grab handle, above the home bar —
+     never clipped by the drawer's bottom or drawn over the account row (+ opens the new-agent dialog, already a sheet). */
+  .sidebar.fleet-side .nav-sheet-scrim { display: block; position: fixed; inset: 0; z-index: 60; background: var(--scrim); }
+  .sidebar.fleet-side .nav-sheet {
+    position: fixed; z-index: 61; top: auto; left: var(--s-2); right: var(--s-2); bottom: calc(var(--s-2) + env(safe-area-inset-bottom));
+    width: auto; min-width: 0; max-width: none; max-height: min(75dvh, calc(var(--view-h, 100dvh) - 4rem));
+    display: flex; flex-direction: column; gap: var(--s-3); padding: var(--s-2) var(--s-4) var(--s-4);
+    border-radius: var(--r-lg); background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow-2);
+    overflow-y: auto; overscroll-behavior: contain;
+  }
+  .sidebar.fleet-side .nav-sheet::before { content: ""; flex: none; align-self: center; width: 36px; height: 4px; margin-bottom: var(--s-1); border-radius: var(--r-full); background: var(--border-strong); }
   .sidebar.fleet-side .v-filter-box { flex: 1; min-width: 0; }
   .sidebar.fleet-side .nav-sort-phone { display: block; flex: none; }
   .sidebar.fleet-side .nav-sort-phone > .icon-btn { min-width: var(--tap); min-height: var(--tap); }
@@ -5913,9 +5926,8 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
   .sidebar.fleet-side:not(.drawer-narrow) #instanceList { padding-inline: var(--s-3); padding-bottom: var(--s-5); }
   .sidebar.fleet-side:not(.drawer-narrow) .side-foot { flex: none; padding: var(--s-2) var(--s-4) var(--s-3); }
   .sidebar.fleet-side:not(.drawer-narrow) .inst-nav:not(.compact) .v-inst { position: relative; border-radius: var(--r-md); }
-  .sidebar.fleet-side:not(.drawer-narrow) .side-foot .session > .side-row {
-    border: 1px solid var(--border); border-radius: var(--r-full); background: var(--surface); min-height: var(--tap);
-  }
+  .sidebar.fleet-side .account-row .session > .side-row, .sidebar.fleet-side .account-row .side-gear { min-height: var(--tap); }
+  .sidebar.fleet-side .account-row .side-gear { width: var(--tap); height: var(--tap); }
   /* The avatar carries the identity tint. Reserve the inset bar for the current chat. */
   .sidebar.fleet-side:not(.drawer-narrow) .inst-nav:not(.compact) .v-inst:not(.active)::before { content: none; }
   .sidebar.fleet-side:not(.drawer-narrow) .inst-nav:not(.compact) .v-inst.active::before {

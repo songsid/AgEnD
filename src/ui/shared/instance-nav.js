@@ -27,6 +27,8 @@ import { identityClasses, identityOf, paintIdentity, useIdentityColors } from ".
 import { dateTimeText } from "./clock-text.js";
 import { reportingTree } from "./reporting-tree.js";
 
+// M-4827: the filter button's name, here with its only reader (never in the shared view strings a stale tab may hold).
+register("navFilter", { en: { filter: "Filter" }, "zh-TW": { filter: "篩選" } });
 register("reporting", {
   en: { reportsTo: "Reports to {0}" },
   "zh-TW": { reportsTo: "直屬於 {0}" },
@@ -593,63 +595,42 @@ function byRecentReply(age) {
 /** The group that holds every non-favorite row in "recent" mode: no tag or team can be it, and it is never saved. */
 const RECENT_GROUP = "\u0000recent";
 
-// A disclosure with native checkboxes: Tab moves between filters, Space toggles without closing.
-// Only the filter values persist. A restored sidebar must never open a popup or steal focus.
-function FilterFacet({ id, values, label, text, selected, flip }) {
+/**
+ * M-4827 (the user's plan A): ONE filter button beside the field — its badge is how many filters are set — and one menu
+ * with every group (狀態, CLI) and Clear. On a phone the menu is a bottom sheet (app.css), on a desk a card that opens
+ * upward from the filter row, as wide as its content. Native checkboxes: Tab moves, Space toggles without closing.
+ * A restored sidebar never opens it or steals focus.
+ */
+function FilterMenu({ groups, flip, reset }) {
   const [open, setOpen] = useState(false);
   const box = useRef(null);
+  const count = groups.reduce((n, g) => n + g.selected.length, 0);
   useLayoutEffect(() => {
-    if (!open) return;
-    const root = box.current, doc = root.ownerDocument;
-    const button = root.querySelector("button"), panel = root.querySelector(".nav-facet-list");
-    const fit = () => {
-      const rect = root.closest(".nav-facets").getBoundingClientRect();
-      // M-4804: the visible view's bottom (above an on-screen keyboard), not the layout's: at the drawer's bottom the
-      // room is above, and a menu never opens under the keyboard. A desk's view is the window.
-      const vv = window.visualViewport, bottom = vv ? vv.offsetTop + vv.height : window.innerHeight;
-      const below = bottom - rect.bottom;
-      panel.classList.toggle("below", below > rect.top);
-      panel.style.maxHeight = `${Math.max(0, Math.max(rect.top, below) - 12)}px`;
-    };
-    const close = () => {
-      setOpen(false);
-      button.focus({ preventScroll: true });
-    };
-    const outside = e => { if (!root.contains(e.target)) close(); };
-    const leave = e => { if (!root.contains(e.target)) setOpen(false); };
-    const escape = e => {
-      if (e.key !== "Escape" || e.isComposing) return;
-      e.preventDefault();
-      e.stopPropagation(); // Keep the phone drawer open.
-      close();
-    };
-    fit();
-    panel.querySelector("input")?.focus({ preventScroll: true });
-    doc.addEventListener("click", outside, true);
-    doc.addEventListener("focusin", leave, true);
-    doc.addEventListener("keydown", escape, true);
-    window.addEventListener("resize", fit);
-    window.addEventListener("scroll", fit, true);
-    return () => {
-      doc.removeEventListener("click", outside, true);
-      doc.removeEventListener("focusin", leave, true);
-      doc.removeEventListener("keydown", escape, true);
-      window.removeEventListener("resize", fit);
-      window.removeEventListener("scroll", fit, true);
-    };
+    if (!open) return undefined;
+    const root = box.current, doc = root && root.ownerDocument;
+    if (!doc) return undefined;
+    const button = root.querySelector(".nav-filter-btn");
+    const close = (refocus) => { setOpen(false); if (refocus) button?.focus({ preventScroll: true }); };
+    const away = (e) => { if (!root.contains(e.target)) close(false); };   // a tap or a Tab out of it
+    const esc = (e) => { if (e.key !== "Escape" || e.isComposing) return; e.preventDefault(); e.stopPropagation(); close(true); };   // the drawer stays
+    root.querySelector(".nav-filter-menu input")?.focus({ preventScroll: true });
+    doc.addEventListener("pointerdown", away, true);
+    doc.addEventListener("focusin", away, true);
+    doc.addEventListener("keydown", esc, true);
+    return () => { doc.removeEventListener("pointerdown", away, true); doc.removeEventListener("focusin", away, true); doc.removeEventListener("keydown", esc, true); };
   }, [open]);
-  const hint = tn(open ? "facetHide" : "facetShow", { group: label });
-  const count = selected.length;
-  return html`<div class="nav-facet" ref=${box}>
-    <button type="button" class="nav-facet-head" aria-expanded=${open ? "true" : "false"} aria-controls=${open ? `nav-facet-${id}` : undefined}
-      aria-label=${count ? `${label} · ${tn("facetSelected", { n: count })}` : label}
-      title=${count ? `${hint} (${selected.map(text).join(", ")})` : hint}
-      onClick=${() => setOpen(current => !current)}>
-      <${Icon} name="chevron" size=${12} cls=${open ? "caret" : "caret folded"} /><span class="nav-facet-label">${label}</span>
-      ${count ? html`<span class="nav-facet-n">${count}</span>` : null}
-    </button>
-    ${open ? html`<div id=${`nav-facet-${id}`} class="nav-facet-list" role="group" aria-label=${label}>${values.map(value => html`<label key=${value} class="nav-chip">
-      <input type="checkbox" checked=${selected.includes(value)} onChange=${() => flip(id, value)} /><span>${text(value)}</span></label>`)}</div>` : null}
+  const name = t("navFilter.filter");
+  return html`<div class="nav-filter" ref=${box}>
+    <button type="button" class=${`icon-btn nav-filter-btn${count ? " on" : ""}`} aria-haspopup="dialog" aria-expanded=${open ? "true" : "false"}
+      aria-label=${count ? `${name} · ${tn("facetSelected", { n: count })}` : name} title=${name} onClick=${() => setOpen(current => !current)}>
+      <${Icon} name="sliders" />${count ? html`<span class="nav-filter-n" aria-hidden="true">${count}</span>` : null}</button>
+    ${open ? html`<div class="nav-sheet-scrim" aria-hidden="true" onClick=${() => setOpen(false)}></div>
+      <div class="nav-filter-menu nav-sheet" role="dialog" aria-label=${name}>
+      ${groups.map(g => html`<fieldset key=${g.id} class="nav-filter-group"><legend>${g.label}</legend>
+        ${g.values.map(value => html`<label key=${value} class="nav-chip"><input type="checkbox" checked=${g.selected.includes(value)}
+          onChange=${() => flip(g.id, value)} /><span>${g.text(value)}</span></label>`)}</fieldset>`)}
+      ${count ? html`<button type="button" class="btn btn-sm nav-filter-reset" onClick=${reset}>${tn("filterFacetsReset")}</button>` : null}
+    </div>` : null}
   </div>`;
 }
 
@@ -663,6 +644,8 @@ function SortMenu({ sort, phone = false }) {
     const fit = () => {
       const menu = popup.current;
       if (!menu) return;
+      // M-4827: on a phone it is a bottom sheet (fixed, sized by app.css): no height from the list section's bottom.
+      if (menu.ownerDocument.defaultView?.getComputedStyle?.(menu).position === "fixed") { menu.style.removeProperty("max-height"); return; }
       const clip = menu.closest(".side-section")?.getBoundingClientRect();
       const bottom = Math.min(window.innerHeight, clip?.bottom ?? window.innerHeight);
       menu.style.maxHeight = `${Math.max(0, bottom - menu.getBoundingClientRect().top - 8)}px`;
@@ -699,7 +682,8 @@ function SortMenu({ sort, phone = false }) {
       aria-label=${`${tn("sortTitle")}: ${tn(recent ? "sortRecent" : "sortCustom")}`} title=${tn("sortTitle")} onClick=${() => setOpen(!open)}><${Icon} name="sort" /></button>`
     : html`<button type="button" class=${`chip-btn nav-sort-btn${recent ? " on" : ""}`} aria-haspopup="dialog" aria-expanded=${open ? "true" : "false"}
       title=${tn("sortTitle")} onClick=${() => setOpen(!open)}><${Icon} name="sort" size=${12} /><span>${tn(recent ? "sortRecent" : "sortCustom")}</span></button>`}
-    ${open ? html`<div ref=${popup} class="nav-sort-menu" role="dialog" aria-label=${tn("sortTitle")}>
+    ${open && phone ? html`<div class="nav-sheet-scrim" aria-hidden="true" onClick=${() => setOpen(false)}></div>` : null}
+    ${open ? html`<div ref=${popup} class=${`nav-sort-menu${phone ? " nav-sheet" : ""}`} role="dialog" aria-label=${tn("sortTitle")}>
       <fieldset><legend>${tn("sortTitle")}</legend>
         ${radio("mode", "custom", tn("sortCustom"), tn("sortCustomHint"))}
         ${radio("mode", "recent", tn("sortRecent"), tn("sortRecentHint"))}</fieldset>
@@ -963,8 +947,11 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
     },
     };
   };
-  const chips = (key, values, label, text) => html`<${FilterFacet} key=${key} id=${key} values=${values}
-    label=${label} text=${text} selected=${f[key]} flip=${flip} />`;
+  // M-4827: the filter menu's groups — 狀態 (not on a read-only view) and CLI (with more than one backend, or one picked).
+  const filterGroups = [
+    ...(viewOnly ? [] : [{ id: "status", values: STATUS_FACETS, label: tn("filterStatus"), text: statusText, selected: f.status }]),
+    ...(backends.length > 1 || f.cli.length ? [{ id: "cli", values: backends, label: tn("filterCli"), text: backendLabel, selected: f.cli }] : []),
+  ];
   const row = (name, g, i, count, depth, toggleTopics = null) => {
     const it = byName.get(name);
     const manager = !guest && !viewOnly ? byName.get(it.reports_to) : null;
@@ -1071,7 +1058,6 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
     return [row(name, g, i, count, depth, toggleTopics), ...(folded ? [] :
       visible.sort(byRecentReply(activityAge)).map(n => row(n, g, i, count, depth + 1)))];
   };
-  const facetSet = f.status.length > 0 || f.cli.length > 0;
   // The list scrolls; the filter under it stays in view (#999), so it sits outside the scrolling section.
   return html`<div class=${`view-roster inst-nav${compact ? " compact" : ""}${editing && canStar ? " fav-editing" : ""}`}>
     <div data-trust="navigation" class="side-section" id="instanceList" ref=${list} onScroll=${e => updateEdge(e.currentTarget)}>
@@ -1117,22 +1103,14 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
           onKeyDown=${(e) => { if (e.key === "Escape" && f.q) { e.preventDefault(); e.stopPropagation(); recordEdit(e.target); setNavFilter({ q: "" }); } }} />
         ${f.q ? html`<button type="button" class="icon-btn v-filter-clear" aria-label=${tn("filterClear")} title=${tn("filterClear")}
           onClick=${() => { recordEdit(filterRef.current); setNavFilter({ q: "" }); filterRef.current && filterRef.current.focus(); }}><${Icon} name="close" size=${14} /></button>` : null}
+        ${/* M-4827: how many agents the filter leaves, only while it filters, at the field's right end. */
+          shown.active ? html`<span class="note nav-shown" aria-live="polite">${shown.shown} / ${shown.total}<span class="nav-shown-word"> ${tn("filterShown")}</span></span>` : null}
       </label>
+      ${filterGroups.length ? html`<${FilterMenu} groups=${filterGroups} flip=${flip} reset=${() => setNavFilter({ status: [], cli: [] })} />` : null}
       ${/* M-3212: 自訂 on a phone — beside the filter (app.css shows it in the phone drawer only). */ canStar && items.length ? html`<${SortMenu} sort=${nav.sort} phone=${true} />` : null}
       ${/* M-3217 (the user, beta.6, a Fleet in a Hub): + on a phone is in the filter's own row (app.css shows it in the phone
           drawer only). It was placed at a fixed height under the brand, so the Hub switch's row put it on top of the switch. */
         onNew ? html`<button type="button" class="icon-btn v-filter-new" aria-label=${t("app.newAgent")} title=${t("app.newAgent")} onClick=${onNew}><${Icon} name="plus" /></button>` : null}
-      <div class="nav-facets compact">
-        <div class="nav-facet-groups">
-          ${viewOnly ? null : chips("status", STATUS_FACETS, tn("filterStatus"), statusText)}
-          ${backends.length > 1 || f.cli.length ? chips("cli", backends, tn("filterCli"), backendLabel) : null}
-        </div>
-        <div class="nav-facet-end">
-          <p class=${`note nav-shown${facetSet ? " is-set" : ""}`} aria-live="polite">${shown.shown} / ${shown.total}${shown.active ? html`<span class="nav-shown-word"> ${tn("filterShown")}</span>` : ""}</p>
-          <button type="button" class=${`chip-btn nav-facet-reset${facetSet ? "" : " is-idle"}`} title=${facetSet ? `${shown.shown} / ${shown.total} ${tn("filterShown")}` : undefined}
-            onClick=${() => setNavFilter({ status: [], cli: [] })}>${tn("filterFacetsReset")}</button>
-        </div>
-      </div>
     </div>`}
   </div>`;
 }

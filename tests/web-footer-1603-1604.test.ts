@@ -59,11 +59,12 @@ describe("#1603: the connection line", () => {
 });
 
 describe("#1604: the sidebar footer is one row", () => {
+  // M-4827 (the user's plan A): one account row — the sign-in state first, then a gear named Settings.
   it("signed in: exactly Settings and Session — no preview opt-in, Tour, theme or language rows", async () => {
     const p = await shell();
     const foot = p.root.querySelector(".side-foot")!;
     const controls = [...foot.querySelectorAll("a, button, select, input, summary")] as any[];
-    expect(controls.map(c => (c.textContent || c.getAttribute("aria-label") || "").trim())).toEqual(["Settings", "Sign in"]);
+    expect(controls.map(c => (c.textContent || c.getAttribute("aria-label") || "").trim())).toEqual(["Sign in", "Settings"]);
     expect(foot.querySelector('a[href="/settings"]')).toBeTruthy();
     expect(foot.querySelector(".session button")).toBeTruthy();
   });
