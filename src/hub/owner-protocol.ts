@@ -68,3 +68,12 @@ export function markHubOwnerProtocol(db: Database.Database, lease: HubOwnerLease
   db.prepare("INSERT INTO hub_schema(component, version) VALUES (?, ?) ON CONFLICT(component) DO NOTHING")
     .run(OWNER_PROTOCOL.component, OWNER_PROTOCOL.version);
 }
+
+/** A warm mount may reuse the existing marker. Never mark a legacy DB just to cache reads. */
+export function ownsHubTransport(db: Database.Database, lease: HubOwnerLease): boolean {
+  if (db.inTransaction || !supportsNativeHubOwnership(lease)) return false;
+  try {
+    return realpathSync(db.name) === join(lease.home, SERVER_SET.database)
+      && !!db.prepare("SELECT 1 FROM hub_schema WHERE component=? AND version=?").get(OWNER_PROTOCOL.component, OWNER_PROTOCOL.version);
+  } catch { return false; }
+}
