@@ -88,6 +88,9 @@ it("delivers only structured mentions, checks approval again at release, and acc
     expect((await rpc("room.answer",{messageId,text,lease})).type).toBe(revoke?"error":"room.answer-ack");
     expect((await rpc("room.answer",{messageId,text,lease})).type).toBe("error");
     if(!revoke){
+      // M-4810: members read the answer's text. The rig's store binds like the real one, so an unbound answer reads empty.
+      const page=(await r.call(admin,"GET",path+"/messages?limit=5")).json.messages as Array<Record<string,any>>;
+      expect(page.find(m=>m.author?.kind==="agent")).toMatchObject({text,author:{agentKind:"external"}});
       expect((await rpc("authorize.request",{messageId,phase:"release-answer",digest})).type).toBe("error");
       expect(r.db.prepare("SELECT state FROM hub_gateway_questions WHERE id=?").get(messageId)).toEqual({state:"answered"});
     }

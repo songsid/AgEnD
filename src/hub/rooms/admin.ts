@@ -1,4 +1,5 @@
 /** Room creator policy and metadata-only administration; no role-model activation. */
+import { systemLines } from "./system-text.js";
 import { randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
 import { z } from "zod";
@@ -134,7 +135,7 @@ export class HubRoomAdmin {
       const name = (db.prepare("SELECT display_name FROM hub_people WHERE person=?").get(me) as { display_name: string } | undefined)?.display_name ?? me;
       db.prepare(`INSERT INTO hub_room_posts(id,room_id,sequence,author_kind,author_id,author_subject,author_name,content_ref,digest,mentions,created_at)
         VALUES(?,?,?,'system','admin-joined',?,?,?,'','[]',?)`).run(randomUUID(), id, sequence, me, name,
-          this.core.deps.content.put(tx, { question: `${name} joined as a room manager.` }), this.core.now());
+          this.core.deps.content.put(tx, { question: systemLines.adminJoined(name) }), this.core.now());
       this.core.audit(tx, { requestId: ctx.requestId, actor: { kind: "person", person }, action: "room.admin-joined", result: "completed", roomId: id });
     }, { assertCurrent: () => { permit.assertCurrent(); if (ctx.isCurrent?.() !== true) throw new HubProtocolError("revoked"); } });
     this.publish({ type: "room.changed", roomId: id, data: { roomId: id } }); this.publish({ type: "member.changed", roomId: id, data: { roomId: id } }); return { ok: true };

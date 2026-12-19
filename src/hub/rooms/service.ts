@@ -26,6 +26,7 @@ import { HubGrantSearch } from "../grant-search.js";
 import { HubRoomAssistant } from "./assistant.js";
 import { canCreateRoom, everyoneRoomCreation, prepareRoomCreation } from "./admin.js";
 import { HubRoomAgents, type RoomPostRow } from "./agents.js";
+import { systemLines, systemPostLine } from "./system-text.js";
 import { personKeyString } from "../identity.js";
 import { teamInScope, teamVisibility } from "../teams/store.js";
 import { HubCore, listCheckpoint, personFromString, type HubOperationPermit } from "../http/core.js";
@@ -411,7 +412,7 @@ export class HubGroupRooms {
         return {owner:{name:this.name(db,row.author_subject)},agentKind:"external" as const};
       return { owner: { name: this.name(db, row.author_subject) }, ...(e ? { agentKind: e.source_kind === "personal" ? "personal" as const : "fleet" as const } : {}) }; }) : undefined;
     return { id: row.id, roomId: row.room_id, at: row.created_at, sequence: row.sequence, author: { kind: row.author_kind, id: row.author_id, name: row.author_name, ...agent, ...this.viaAuthor(row, batchDb) },
-      ...(system ? { system } : {}), ...this.agentMetadata(row, batchDb), text: content?.question ?? "", mentions: JSON.parse(row.mentions) as string[],
+      ...(system ? { system } : {}), ...this.agentMetadata(row, batchDb), text: content?.question ?? read(db => systemPostLine(db, row)) ?? "", mentions: JSON.parse(row.mentions) as string[],
       ...(row.reply_to ? { replyTo: row.reply_to } : {}), ...(row.idempotency_key ? { idempotencyKey: row.idempotency_key } : {}),
       ...(row.stage ? { stage: row.stage } : {}), ...(row.answer_to ? { answerTo: row.answer_to } : {}), ...this.filesOf(row, batchDb),
       ...read(db => { const a = this.agents.progress(db, row.id), b = this.assistant.progress(db, row.id);
@@ -474,11 +475,7 @@ export class HubGroupRooms {
     const sourceAgent = (db.prepare("SELECT exposure_id FROM hub_room_agent_operations WHERE post_id=?").get(source.id) as { exposure_id: string } | undefined)?.exposure_id ?? source.author_id;
     const coalesce = reason === "rate" ? JSON.stringify(["rate", source.room_id, sourceAgent, Math.ceil(retryAt! / 60_000)]) : JSON.stringify([source.id, reason, name]);
     if (db.prepare("SELECT 1 FROM hub_room_agent_stops WHERE coalesce_key=?").get(coalesce)) return;
-    const text = reason === "all" ? "Agents can't use @All agents. This message was not sent to other agents."
-      : reason === "ambiguous" ? `More than one member is named "${name}", so this mention was not delivered.`
-      : reason === "depth" ? "Agents have asked each other several times in a row, so this stops here. They can ask each other again after a person writes in the room."
-      : reason === "capacity" ? "The Hub is busy, so this mention was not delivered."
-      : `${name} is posting too often, so this mention was not delivered. It can try again after ${new Date(retryAt!).toISOString()}.`;
+    const text = systemLines.mentionStopped(reason, name, retryAt);
     const row = this.insert(db, tx, source.room_id, { kind: "system", id: "agent-mention-stopped", subject: "system", name }, text);
     if (source.sequence !== undefined) { const l = this.automation.lineage(db, source);
       db.prepare("INSERT INTO hub_room_post_lineage VALUES(?,?,?,?,NULL)").run(row.id, l.root_id, l.depth, l.audience_sequence); }
@@ -601,7 +598,7 @@ export class HubGroupRooms {
       const result=()=>({ok:true as const,roomId:room.id,note:ROOM_HISTORY_NOTE as typeof ROOM_HISTORY_NOTE,messages:[...messages].reverse(),
         ...(messages.length<rows.length&&messages.length?{next_cursor:historyCursor(binding,messages[messages.length-1]!.id)}:{})});
       for(const row of page){
-        const raw=this.core.deps.content.get(row.content_ref)?.question??"",text=boundedRoomText(raw,2048);
+        const raw=this.core.deps.content.get(row.content_ref)?.question??systemPostLine(db,row)??"",text=boundedRoomText(raw,2048);
         const by=this.viaAuthor(row);
         const fileCount = files?.get(row.id);
         messages.push({id:row.id,sequence:row.sequence,at:row.created_at,author:{kind:row.author_kind,name:boundedRoomText(by.name??row.author_name,256),...(by.via?{via:{kind:by.via.kind,name:boundedRoomText(by.via.name,256)}}:{})},text,...(text!==raw?{truncated:true as const}:{}),...(fileCount?{fileCount}:{})});
@@ -997,7 +994,7 @@ export class HubGroupRooms {
       rememberRoomPeople(db, selectedPeople, this.core.now());
       const id = randomUUID(); db.prepare("INSERT INTO hub_group_rooms(id,name,purpose,created_by,created_at,office_enabled) VALUES(?,?,?,?,?,?)").run(id, body.name, body.purpose, me, this.core.now(), newRoomOffice());
       for (const person of people) db.prepare("INSERT INTO hub_room_members(id,room_id,kind,subject,role,joined_sequence) VALUES(?,?,'person',?,?,0)").run(randomUUID(), id, person, person === me ? "manager" : "member");
-      this.insert(db, tx, id, { kind: "system", id: "room-created", subject: me, name: this.name(db, me) }, `${this.name(db, me)} created this room.`);
+      this.insert(db, tx, id, { kind: "system", id: "room-created", subject: me, name: this.name(db, me) }, systemLines.roomCreated(this.name(db, me)));
       for (const agent of body.agents) this.addAgentMember(db, tx, id, agent, me);
       if (body.assistant) this.addAssistant(db, id);
       if(body.purpose)this.recordPurpose(db,tx,id,me,body.purpose,ctx.requestId);
@@ -1145,7 +1142,7 @@ export class HubGroupRooms {
         const seq = this.maximum(db, id) + 1;
         db.prepare("INSERT INTO hub_room_members(id,room_id,kind,subject,role,joined_sequence,read_sequence) VALUES(?,?,'person',?,'member',?,?)")
           .run(randomUUID(), id, person, room.history_for_new === "all" ? 0 : seq, 0);
-        this.insert(db, tx, id, { kind: "system", id: "member-joined", subject: person, name: this.name(db, person) }, `${this.name(db, person)} joined this room.`);
+        this.insert(db, tx, id, { kind: "system", id: "member-joined", subject: person, name: this.name(db, person) }, systemLines.memberJoined(this.name(db, person)));
       }
       this.core.audit(tx, { requestId: ctx.requestId, actor: { kind: "person", person: personFromString(me) }, action: "room.member-added", result: "completed", roomId: id });
     }, this.fence(ctx));
@@ -1181,7 +1178,7 @@ export class HubGroupRooms {
     const seq = this.maximum(db, roomId) + 1;
     db.prepare("INSERT INTO hub_room_members(id,room_id,kind,subject,role,joined_sequence,owner_at_join) VALUES(?,?,'agent',?,'member',?,?)")
       .run(randomUUID(), roomId, exposureId, room.history_for_new === "all" ? 0 : seq, owner);
-    this.insert(db, tx, roomId, { kind: "system", id: "member-joined", subject: exposureId, name: e.display_name }, `${e.display_name} joined this room.`);
+    this.insert(db, tx, roomId, { kind: "system", id: "member-joined", subject: exposureId, name: e.display_name }, systemLines.memberJoined(e.display_name));
   }
   async changeMember(ctx: HubRequestContext, id: string, memberId: string, role?: "manager" | "member") {
     const me = await this.who(ctx);
@@ -1338,7 +1335,7 @@ export class HubGroupRooms {
       db.prepare("INSERT INTO hub_mcp_rate_notices VALUES(?,?,?,1,NULL) ON CONFLICT(person,room_id,window) DO UPDATE SET refused=refused+1").run(me,id,window);
       const notice=db.prepare("SELECT refused,post_id FROM hub_mcp_rate_notices WHERE person=? AND room_id=? AND window=?").get(me,id,window) as {refused:number;post_id:string|null};
       if(notice.refused!==3||notice.post_id)return null;
-      const name=this.name(db,me),row=this.insert(db,tx,id,{kind:"system",id:"app-rate-limited",subject:me,name},`${name}'s AI app was slowed down.`);
+      const name=this.name(db,me),row=this.insert(db,tx,id,{kind:"system",id:"app-rate-limited",subject:me,name},systemLines.appRateLimited(name));
       db.prepare("UPDATE hub_mcp_rate_notices SET post_id=? WHERE person=? AND room_id=? AND window=?").run(row.id,me,id,window);return row;
     },this.fence(ctx));
     if(post)this.emit({type:"message.added",roomId:id,data:{roomId:id,message:this.projection(post)},sequence:post.sequence});
@@ -1673,7 +1670,7 @@ export class HubGroupRooms {
         const ballots: PollBallot[] = votes.map(v => ({ voter: v.member_id, name: this.memberName(db, v.member_id), options: v.options, at: v.at }));
         const text = pollResultsText({ id: row.id, buttons: b.labels.map((label, i) => ({ label, value: b.values?.[i] ?? label })), createdAt: row.created_at, expiresAt: row.expires_at }, b.poll, ballots, now);
         // The room line says only that it closed (counts are on the poll; names only with showVoters, on the poll too).
-        const line = this.insert(db, tx, row.room_id, { kind: "system", id: "poll-closed", subject: "system", name: answer.author_name }, `Poll closed · ${votes.length} voted`);
+        const line = this.insert(db, tx, row.room_id, { kind: "system", id: "poll-closed", subject: "system", name: answer.author_name }, systemLines.pollClosed(votes.length));
         const l = this.automation.lineage(db, answer);
         db.prepare("INSERT INTO hub_room_post_lineage VALUES(?,?,?,?,NULL)").run(line.id, l.root_id, l.depth, l.audience_sequence);
         db.prepare("UPDATE hub_room_buttons SET result_post=? WHERE id=?").run(line.id, row.id);
