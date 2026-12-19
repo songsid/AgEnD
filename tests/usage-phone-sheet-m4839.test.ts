@@ -85,6 +85,9 @@ describe("M-4839: phone usage sheet compact rows, 0% bar track, alignment & card
     expect(CSS).toMatch(/\.u-cm-reset\[data-empty\]::before \{ content: "—";/);
     expect(CSS).toContain(".u-cm { --u-cm-tag: 2.2em; }");
     expect(CSS).toContain(":lang(zh) .u-cm { --u-cm-tag: 2.6em; }");
+    // Every meter shares var(--fs-sm) so narrow desktop rail is-one bars keep room without drifting columns.
+    expect(CSS).toMatch(/\.u-cm \{[^}]*font-size: var\(--fs-sm\);/);
+    expect(CSS).toContain("@media (hover: hover) { .u-crow:hover { background: var(--surface-2); } }");
     // No per-mode font-size or column-gap drift that shifts % and reset columns out of alignment.
     expect(CSS).not.toMatch(/\.u-crow\.is-one:has\(\.u-account-refresh\) > \.u-cm/);
     expect(CSS).not.toMatch(/\.u-crow\.is-pooled \.u-cm \{[^}]*column-gap:/);
