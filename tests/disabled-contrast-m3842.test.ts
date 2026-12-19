@@ -35,6 +35,9 @@ describe("M-3842: disabled buttons", () => {
     expect(rule).toContain("color: color-mix(in srgb, var(--text-3) 75%, var(--bg))");
     expect(rule).toContain("background: transparent");
     expect(rule).toContain("border-style: dashed");
+    // M-4819: the off button keeps the outline edge colour, dashed.
+    expect(rule).toContain("border-color: color-mix(in srgb, var(--border-strong) 60%, var(--bg))");
+    expect(APP.match(/\n\.btn \{([^}]*)\}/)?.[1] ?? "").toContain("border: 1px solid color-mix(in srgb, var(--border-strong) 60%, var(--bg))");
     expect(APP).toMatch(/\n\.btn-ghost:disabled \{ border-color: transparent; \}/);
     expect(APP).toMatch(/\n\.btn-send:disabled \{ background: var\(--surface-2\); color: var\(--text-3\); border-color: transparent; border-style: solid; \}/);
     expect(APP).not.toMatch(/\.btn(-[a-z]+)?:disabled \{[^}]*opacity: 0\./);           // no button faded by opacity
@@ -57,9 +60,24 @@ describe("M-3842: disabled buttons", () => {
       if (t["surface-2"]) expect(contrast(hex(t["text-3"]!), hex(t["surface-2"]!)), `${name} Send's icon on --surface-2`).toBeGreaterThanOrEqual(3);
     }
   });
+  it("M-4819: an outline button's edge (--border-strong 60% into the page) reaches about 2:1, well above --border", () => {
+    let checked = 0;
+    for (const m of TOKENS.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      const t = Object.fromEntries([...m[2]!.matchAll(/--([\w-]+):\s*(#[0-9a-f]{6})\s*;/gi)].map(x => [x[1]!, x[2]!]));
+      if (!(t.border && t["border-strong"] && t.bg && t.surface)) continue;
+      const name = m[1]!.trim().replace(/\s+/g, " ").slice(0, 80), edge = mix(hex(t["border-strong"]!), hex(t.bg!), 0.6);
+      expect(contrast(edge, hex(t.bg!)), `${name} edge on --bg`).toBeGreaterThanOrEqual(1.95);
+      expect(contrast(edge, hex(t.surface!)), `${name} edge on --surface`).toBeGreaterThanOrEqual(1.8);
+      expect(contrast(edge, hex(t.bg!)), `${name} edge vs --border`).toBeGreaterThan(contrast(hex(t.border!), hex(t.bg!)) + 0.4);
+      checked++;
+    }
+    expect(checked).toBeGreaterThanOrEqual(10);
+  });
   it("the style guide states the rule", () => {
     const guide = readFileSync(join(process.cwd(), "docs", "design", "ui-style-guide.md"), "utf8");
     expect(guide).toContain("**Disabled controls** (M-3842)");
     expect(guide).toContain("at least 3:1 against the page and a card");
+    expect(guide).toContain("**Outline button edge** (M-4819)");
+    expect(guide).toContain("identified by its label, which meets 4.5:1");
   });
 });
