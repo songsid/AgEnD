@@ -1,4 +1,13 @@
 /** Real cutover/SQL/audit/transport; synthetic expiry rows, no settlement effects or runtime activation. */
+import * as protocol from "../src/hub/owner-protocol.js";
+import * as identity from "../src/hub/identity.js";
+import { installOwnedFacts, usesOwnedFacts } from "../src/hub/owned-facts.js";
+import { readHubSessionEpoch } from "../src/hub/session-epoch.js";
+import { hubSessionLimits } from "../src/hub/session-limits.js";
+import { createHubGroupPolicyStore } from "../src/hub/group-policy/store.js";
+import { createHubDirectorySettingsDecision, HUB_DIRECTORY_SETTINGS_MIGRATION } from "../src/hub/settings-directory-decision.js";
+import { HUB_MEMBER_ADDRESS_MIGRATION } from "../src/hub/settings-member-address-decision.js";
+import { HUB_WEB_ADDRESS_MIGRATION } from "../src/hub/settings-web-address-decision.js";
 import Database from "better-sqlite3";
 import { randomBytes, randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -196,5 +205,88 @@ describe("S129 real authorization clock floors", () => {
     w.time(200); expect(() => proof.assertCurrent()).toThrow();
     expect((await authority.requireJoinIssuer(w.root, { requestId: "fresh-clock", current: () => true })).source).toBe("roles");
     authority.close(); await reads.drain();
+  });
+});
+
+describe("owned Hub authority facts", () => {
+  function owned() {
+    const w = fixture(), { db, transport, hubId } = w;
+    for (const migration of [HUB_DIRECTORY_SETTINGS_MIGRATION, HUB_WEB_ADDRESS_MIGRATION, HUB_MEMBER_ADDRESS_MIGRATION]) migration.up(db);
+    let held = true;
+    const lease = { home: "", held: () => held, release() { held = false; } };
+    vi.spyOn(protocol, "ownsHubTransport").mockReturnValue(true);
+    transport.enableOwnedReads(lease);
+    installOwnedFacts(db, lease);
+    expect(usesOwnedFacts(db)).toBe(true);
+    const decision = createHubDirectorySettingsDecision({ db, transport, hubId });
+    const group = createHubGroupPolicyStore({
+      ...w.options, current: () => decision.inspect().directoryEpoch === 0,
+      directory: { realm: "corp" } as never, audit: w.audit,
+      roles: { root: w.root, assertAuthorizationTime: w.clock.assertAuthorizationTime },
+    });
+    return { ...w, lease, decision, policy: () => group.authorizationPolicy!() };
+  }
+
+  it("keeps a frozen policy and hash until a local write, and checks clock bounds every time", () => {
+    const w = owned();
+    const initial = w.policy(), before = w.decision.inspect();
+    expect(Object.isFrozen(initial.policy)).toBe(true);
+    const copy = vi.spyOn(globalThis, "structuredClone");
+    const hash = vi.spyOn(identity, "sha256");
+    for (let i = 0; i < 10; i++) expect(w.policy()).toBe(initial);
+    expect(copy).not.toHaveBeenCalled();
+    expect(hash).not.toHaveBeenCalled();
+    w.db.prepare("UPDATE hub_group_policy SET body=json_set(body,'$.revision',99)").run();
+    expect(w.policy().policy.revision).toBe(99);
+    expect(w.decision.inspect().policySha).not.toBe(before.policySha);
+    w.term(101);
+    expect(w.policy).toThrow();
+  });
+
+  it("does not lend session limits or publish an uncommitted setting", () => {
+    const { db } = owned();
+    const first = hubSessionLimits(db);
+    expect(readHubSessionEpoch(db)).toBe(0);
+    expect(() => db.transaction(() => {
+      db.exec("INSERT INTO hub_session_limits VALUES(1,60,15,1,100); UPDATE hub_directory_epoch SET epoch=1");
+      expect(hubSessionLimits(db).idleMs).toBe(900000);
+      expect(readHubSessionEpoch(db)).toBe(1);
+      throw Error("rollback");
+    })()).toThrow("rollback");
+    expect(hubSessionLimits(db)).toEqual(first);
+    expect(readHubSessionEpoch(db)).toBe(0);
+    db.exec("UPDATE hub_directory_epoch SET epoch=2");
+    expect(readHubSessionEpoch(db)).toBe(2);
+  });
+
+  it("fences even cached session facts when ownership is lost", () => {
+    const w = owned();
+    w.policy();
+    expect(readHubSessionEpoch(w.db)).toBe(0);
+    w.lease.release();
+    expect(w.policy).toThrow();
+    expect(() => readHubSessionEpoch(w.db)).toThrow();
+  });
+
+  it("rechecks the marker even when a clock callback changes it", () => {
+    const w = owned();
+    let change = false;
+    const clock = createHubRoleAuthorizationClock({ ...w.options, now() {
+      if (change) w.db.prepare("UPDATE hub_role_cutover SET body=json_set(body,'$.auditId',?)").run(randomUUID());
+      return 100;
+    } });
+    clock.assertAuthorizationTime();
+    change = true;
+    expect(() => clock.assertAuthorizationTime()).toThrow();
+  });
+
+  it("refuses a clock setback even on a policy hit", () => {
+    const w = owned();
+    w.time(200);
+    w.policy();
+    w.time(150);
+    expect(w.policy).toThrow();
+    w.time(300);
+    expect(w.policy).toThrow();
   });
 });

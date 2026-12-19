@@ -1,3 +1,4 @@
+import { installOwnedFacts } from "../owned-facts.js";
 import { HUB_ROOM_FILE_COUNT_CAPABILITY } from "../room-file-count-model.js";
 import { HUB_QUESTION_WITHDRAW_CAPABILITY } from "../question-withdraw-model.js";
 import { WebSocketServer } from "ws";
@@ -419,7 +420,7 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
       if (state === "new") store.initialize();
       if (ownerLease && readUpdateAttempt(options.home).state === "none") store.enableOwnedReads(ownerLease);
       // Required bootstrap evidence is durable in the Hub chain before either listener opens.
-      importHubWebInitAudit({ home: options.home, db, audit, hubId: settings.hubId, version: store.read().revocationVersion });
+      importHubWebInitAudit({ home: options.home, db, audit, hubId: settings.hubId, version: store.readVersion().revocationVersion });
 
       // Retain the existing actionable secret error before the full material barrier judges the pair.
       if (!bindSecretPath(options.home, settings.directory.bindPasswordRef)) throw new HubStateError("hub-directory-secret", "hub.directory.bindPasswordRef is not the private bind file");
@@ -508,13 +509,14 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
         teardown.add("role migration",()=>cutover.close());const result=cutover.migrate();
         if(!result.ok)throw new HubStateError("hub-state-mismatch",`role migration is held (${result.code})`);
       }
+      if (ownerLease && readUpdateAttempt(options.home).state === "none") installOwnedFacts(db, ownerLease);
       const readManagementPolicy = createHubManagementPolicyReader({ db, hubId: settings.hubId, realm: resolvedDirectory.realm, generation: groupGeneration, current: live });
       // The directory participant alone exposes its exact before-image while checking its own SQL transition.
       const managementPolicy = () => {
         const basis = directoryDecision.proofBasis();
         return basis ? parseCanonicalPolicy(JSON.stringify(basis.policy)) : readManagementPolicy();
       };
-      const managementVersion = () => directoryDecision.proofBasis()?.expected.authorizationVersion ?? store.read().revocationVersion;
+      const managementVersion = () => directoryDecision.proofBasis()?.expected.authorizationVersion ?? store.readVersion().revocationVersion;
       const roleClock = createHubRoleAuthorizationClock({ db, hubId: settings.hubId, realm: resolvedDirectory.realm,
         generation: groupGeneration, root: settings.administrator, transport: store, current: live, policy: managementPolicy, now });
       teardown.add("role authorization clock", () => roleClock.close());
@@ -611,7 +613,7 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
       const groupControl = createHubGroupAdminControl({ db, audit, directory, administrator: settings.administrator,
         directoryReads,
         transport: store, inventory: createHubGroupAdminInventory({ db, transport: store, realm: resolvedDirectory.realm }),
-        authorization: groups, policy, binding, current: live, version: () => store.read().revocationVersion, now,
+        authorization: groups, policy, binding, current: live, version: () => store.readVersion().revocationVersion, now,
         advanceAuthorization: database => {
           if (database !== db || !db.inTransaction) throw new HubStateError("service-unavailable", "the group policy transaction is unavailable");
           store.mutate({ at: now(), requestId: randomBytes(16).toString("hex"), actor: { kind: "local-host" },
@@ -640,13 +642,13 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
           });
         };
         const shared={db,root:settings.administrator,transport:store,policy:policy(),audit,current:live,now};
-        const writer=createHubRoleWriter({db,hubId:settings.hubId,realm:resolvedDirectory.realm,generation:groupGeneration,root:settings.administrator,audit,directory,reads:directoryReads,effects:createHubRoleResourceEffects({...shared,directory}),current:live,version:()=>store.read().revocationVersion,advanceAuthorization,refreshAuthorization:refreshRoleAuthorization,now});
+        const writer=createHubRoleWriter({db,hubId:settings.hubId,realm:resolvedDirectory.realm,generation:groupGeneration,root:settings.administrator,audit,directory,reads:directoryReads,effects:createHubRoleResourceEffects({...shared,directory}),current:live,version:()=>store.readVersion().revocationVersion,advanceAuthorization,refreshAuthorization:refreshRoleAuthorization,now});
         teardown.add("role writer",()=>writer.close());
         roleAdmin=createHubRoleAdminControl({db,root:settings.administrator,directory,reads:directoryReads,management,writer,audit,policy:()=>parseRolePolicy(readHubOperationalPolicy(policy())),current:live,now});
         const admin=roleAdmin;teardown.add("role administration",()=>admin.close());
-        const shortcut=createHubRoleAllowedListControl({db,root:settings.administrator,directory,policy:policy(),legacy:groupControl,management,roleAdmin,writer,inventory:createHubGroupAdminInventory({db,transport:store,realm:resolvedDirectory.realm}),authorization:groups,current:live,now,version:()=>store.read().revocationVersion});
+        const shortcut=createHubRoleAllowedListControl({db,root:settings.administrator,directory,policy:policy(),legacy:groupControl,management,roleAdmin,writer,inventory:createHubGroupAdminInventory({db,transport:store,realm:resolvedDirectory.realm}),authorization:groups,current:live,now,version:()=>store.readVersion().revocationVersion});
         effectiveGroupControl=shortcut;teardown.add("role allowed-list shortcut",()=>shortcut.close());
-        const expiry=createHubRoleExpirySettlement({db,hubId:settings.hubId,realm:resolvedDirectory.realm,generation:groupGeneration,root:settings.administrator,audit,directory,reads:directoryReads,effects:createHubRoleExpiryEffects({...shared,directory,reads:directoryReads}),current:live,version:()=>store.read().revocationVersion,advanceAuthorization,refreshAuthorization:()=>memberServer?.refreshAuthorization(),now});
+        const expiry=createHubRoleExpirySettlement({db,hubId:settings.hubId,realm:resolvedDirectory.realm,generation:groupGeneration,root:settings.administrator,audit,directory,reads:directoryReads,effects:createHubRoleExpiryEffects({...shared,directory,reads:directoryReads}),current:live,version:()=>store.readVersion().revocationVersion,advanceAuthorization,refreshAuthorization:()=>memberServer?.refreshAuthorization(),now});
         expirySchedule=scheduleHubRoleExpiry({expiry,current:live,now,
           held:code=>options.log("warn","Hub role expiry is held",{code}),
           recovered:()=>options.log("info","Hub role expiry hold cleared")});
@@ -680,6 +682,7 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
           if (!installRoomStreamTriggers(db, candidate)) return;
           markHubOwnerProtocol(db, ownerLease);
           store.enableOwnedReads(ownerLease);
+          installOwnedFacts(db, ownerLease);
           streamAuthority = candidate;
           teardown.add("room stream authority", candidate.close);
         } catch { options.log("warn", "Hub room stream authority could not be mounted"); }

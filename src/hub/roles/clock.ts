@@ -1,3 +1,4 @@
+import { ownedFact } from "../owned-facts.js";
 import { readHubSqlRow, readHubSqlRows } from "../read-statement.js";
 /** Read-only persisted clock fence. No resource effects, timers, migration registration or operation permit. */
 import type Database from "better-sqlite3";
@@ -37,25 +38,29 @@ export function createHubRoleAuthorizationClock(options: HubRoleClockOptions) {
       { component: "roles-cutover", version: 1 }, { component: "roles-expiry", version: 1 }, { component: "roles-writer", version: 1 },
     ])) throw new HubProtocolError("unavailable");
   };
+  const facts = ownedFact(db, () => {
+    registry();
+    const owner = readHubSqlRow(db, "SELECT hub_id FROM hub_instance WHERE singleton=1") as { hub_id: string } | undefined;
+    return { owner: owner?.hub_id, raw: rawMarker(), settled: floor() };
+  });
   return {
     assertAuthorizationTime() {
       try {
         const policy = read();
         if (policy.kind !== "roles") throw new HubProtocolError("unavailable");
-        registry();
-        const raw = rawMarker(), marker = markerFacts.read(raw, hubId), settled = floor();
-        const owner = readHubSqlRow(db, "SELECT hub_id FROM hub_instance WHERE singleton=1") as { hub_id: string } | undefined;
+        const { owner, raw, settled } = facts(), marker = markerFacts.read(raw, hubId);
         const state = readState(), at = validated(epoch, now()); // The real transport reader includes its independent floor.
-        if (owner?.hub_id !== hubId || marker.rootKey !== personKeyString(root)
+        if (owner !== hubId || marker.rootKey !== personKeyString(root)
           || marker.realm !== realm || policy.policy.revision < marker.fromRevision
           || validated(epoch, state.revision) < marker.transportRevision
           || validated(epoch, state.revocationVersion) < marker.authorizationVersion
           || at < marker.at || at < settled) throw new HubProtocolError("unavailable");
         // The callbacks above cannot replace the image this clock check just established.
-        const confirmed = readState(), confirmedOwner = readHubSqlRow(db, "SELECT hub_id FROM hub_instance WHERE singleton=1") as { hub_id: string } | undefined;
-        if (!live() || confirmedOwner?.hub_id !== hubId || confirmed.revision !== state.revision || confirmed.revocationVersion !== state.revocationVersion
-          || read().raw !== policy.raw || rawMarker() !== raw || floor() !== settled) throw new HubProtocolError("unavailable");
-        registry();
+        const confirmed = readState();
+        if (!live() || confirmed.revision !== state.revision || confirmed.revocationVersion !== state.revocationVersion
+          || read().raw !== policy.raw) throw new HubProtocolError("unavailable");
+        const last = facts();
+        if (last.owner !== hubId || last.raw !== raw || last.settled !== settled) throw new HubProtocolError("unavailable");
       } catch { throw new HubProtocolError("unavailable"); }
     },
     close() { closed = true; markerFacts.close(); },

@@ -1,3 +1,4 @@
+import { ownedFact } from "./owned-facts.js";
 import { readHubSqlRow } from "./read-statement.js";
 /** #3425: browser authority is separate from the member transport's revocationVersion. No I/O on import. */
 import type Database from "better-sqlite3";
@@ -20,7 +21,16 @@ export const HUB_SESSION_EPOCH_MIGRATION = Object.freeze({
   },
 });
 
+const readers = new WeakMap<Database.Database, () => number>();
 export function readHubSessionEpoch(db: Database.Database): number {
+  let reader = readers.get(db);
+  if (!reader) {
+    reader = ownedFact(db, () => load(db));
+    readers.set(db, reader);
+  }
+  return reader();
+}
+function load(db: Database.Database): number {
   try {
     const row = readHubSqlRow(db, "SELECT epoch FROM hub_directory_epoch WHERE singleton=1") as { epoch: number } | undefined;
     if (!row || !Number.isSafeInteger(row.epoch) || row.epoch < 0) throw new HubProtocolError("uncertain");
