@@ -2200,6 +2200,7 @@ body.side-resizing, body.side-resizing * { cursor: col-resize !important; user-s
 /* Last known numbers (the live read failed): greyed, so they never read as live; the mark says when they were read. */
 .u-provider.is-stale .u-pct, .u-provider.is-stale .u-val, .u-provider.is-stale .u-status { color: var(--text-3); }
 .u-provider.is-stale .u-fill { background: var(--text-3); }
+.u-provider[data-usage-focus]:focus { outline: 2px solid var(--focus); outline-offset: 2px; }   /* M-4801: the account Settings' View usage opened */
 .u-stale { font-weight: var(--fw-semibold); }
 .u-stale-detail { color: var(--text-3); font-size: var(--fs-xs); }
 .u-sub { color: var(--text-3); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
@@ -2274,6 +2275,9 @@ body.side-resizing, body.side-resizing * { cursor: col-resize !important; user-s
   .u-account-refresh[aria-busy="true"] svg { animation: usage-spin 1s linear infinite; }
 }
 .u-signin-advice { display: block; margin-top: var(--s-2); }
+.u-agents-none { display: block; }
+.u-manage-account { display: block; flex-shrink: 0; }   /* M-4801: its own line at the bubble's foot (a flex column with tabs too) */
+.info-tip-body > * + .u-manage-account, .u-signin-advice + .u-manage-account { margin-top: var(--s-2); }
 .u-read-details { overflow-wrap: anywhere; }
 .u-read-details > summary { cursor: pointer; }
 .u-read-details, .u-account-result { padding: var(--s-2) var(--s-3); }
