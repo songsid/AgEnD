@@ -330,3 +330,26 @@ it("keeps a request bound to its live policy revision and checks expiry even whe
   w.advance(HUB_MCP_ACCESS_TTL);
   expect(next.context.isCurrent!()).toBe(false);
 });
+
+it("checks the app idle deadline on a held identity even with no intervening writes", async () => {
+  const w = await world(), tokens = await w.connected();
+  // Isolate the idle fence from the normally shorter access-token lifetime.
+  rig!.db.prepare("UPDATE hub_mcp_tokens SET expires_at=? WHERE kind='access'").run(w.now() + HUB_MCP_APP_IDLE + 1);
+  const p = await w.auth.authenticate(tokens.access_token);
+  const current = () => p.context.isIdentityCurrent!(rig!.people.get("member")!.key, `mcp:${p.appId}`);
+  w.advance(HUB_MCP_APP_IDLE - 1);
+  expect(current()).toBe(true);
+  w.advance(1);
+  expect(current()).toBe(false);
+});
+
+it("refuses an app whose scopes change during the policy await, before stamping its rows", async () => {
+  const w = await world(), tokens = await w.connected();
+  const authorize = w.policy.authorize;
+  vi.spyOn(w.policy, "authorize").mockImplementationOnce(async (...args) => {
+    const permit = await authorize(...args);
+    rig!.db.prepare("UPDATE hub_mcp_apps SET scopes=?").run(JSON.stringify(["rooms:read"]));
+    return permit;
+  });
+  await expect(w.auth.authenticate(tokens.access_token)).rejects.toMatchObject({ error: "invalid_grant" });
+});
