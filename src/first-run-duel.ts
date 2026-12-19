@@ -66,16 +66,25 @@ export function consumeFirstRunDuelOffer(dataDir: string, at = new Date().toISOS
     JSON.stringify({ offeredAt: at } satisfies FirstRunDuelOfferedRecord) + "\n", { mode: 0o600 });
 }
 
+export interface FirstRunDuelNote {
+  content: string;
+  meta: Record<string, string>;
+}
+
 /**
- * Prepends the trial line to a receipt-bound human message. Returns null when
- * the line must not ride: no armed offer, or a /raw payload (byte-exact, it
- * never acquires a positive verification capability). The caller binds the
- * wire AFTER this, so the receipt's hash covers the line.
+ * The note decision, pure so tests pin it: a separate system note for a real
+ * human message to a fresh General. Guests, /raw and non-human deliveries
+ * never trigger the owner's one-time offer.
  */
-export function attachFirstRunDuelLine(content: string, payloadType: string, armedLine: string | null): string | null {
+export function firstRunDuelNoteFor(payload: Record<string, unknown>, armedLine: string | null): FirstRunDuelNote | null {
+  const meta = payload.meta as Record<string, string> | undefined;
+  if (!meta?.human_receipt_id || meta.web_guest === "1") return null;
+  if (String(payload.type ?? "") === "raw_paste" || String(payload.content ?? "").startsWith("/raw ")) return null;
   if (!armedLine) return null;
-  if (payloadType === "raw_paste" || content.startsWith("/raw ")) return null;
-  return `${armedLine}\n\n${content}`;
+  return {
+    content: armedLine,
+    meta: { user: "AgEnD", user_id: "", ts: new Date().toISOString(), source: "fleet", first_run_duel: "1" },
+  };
 }
 
 export interface FirstRunDuelArmInput {

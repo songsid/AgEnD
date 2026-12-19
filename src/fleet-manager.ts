@@ -452,7 +452,7 @@ import { WebChatArchive } from "./web-chat-archive.js";
 import { SEEN_USERS_FILE, SeenUsers, WEB_PEOPLE_MAX, resolveMentions, type MentionNames, type MentionQuery, type MentionSource } from "./web-mentions.js";
 import { OPERATOR, WebPrefsStore } from "./web-prefs.js";
 import { agendVersion } from "./agent-whats-new.js";
-import { FIRST_RUN_DUEL_LINE, attachFirstRunDuelLine, consumeFirstRunDuelOffer, readSetupMarkerVersion, shouldArmFirstRunDuel, wasFirstRunDuelOffered } from "./first-run-duel.js";
+import { FIRST_RUN_DUEL_LINE, consumeFirstRunDuelOffer, firstRunDuelNoteFor, readSetupMarkerVersion, shouldArmFirstRunDuel, wasFirstRunDuelOffered } from "./first-run-duel.js";
 import { OwnerCssStore } from "./web-owner-css-store.js";
 import { ThemeStore } from "./web-theme-store.js";
 import { OfficeStore, OfficeWriteLimiter } from "./web-office-store.js";
@@ -13791,20 +13791,6 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private bindHumanReceiptPayload(instanceName: string, payload: Record<string, unknown>): Record<string, unknown> {
     const meta = payload.meta as Record<string, string> | undefined;
     if (!meta?.human_receipt_id || !this.deliveryOutbox) return payload;
-    // M-4740: the first-run trial rides the first receipt-bound human message to a fresh General — attached here,
-    // before the wire is bound, so the receipt's hash covers the line. A failed record skips the line (retry next).
-    // Guests never trigger the owner's one-time offer.
-    const duelContent = meta.web_guest === "1" ? null
-      : attachFirstRunDuelLine(String(payload.content ?? ""), String(payload.type ?? ""),
-        this.firstRunDuelArmed(instanceName));
-    if (duelContent !== null) {
-      try {
-        consumeFirstRunDuelOffer(this.dataDir);
-        payload = { ...payload, content: duelContent };
-      } catch (err) {
-        this.logger.warn({ err, instanceName }, "first-run duel offer not recorded; trying again on the next human message");
-      }
-    }
     const daemon = this.daemons.get(instanceName);
     // M-4119: the daemon takes the epoch this delivery carries before its owner is captured, not at the pane.
     daemon?.adoptFleetDeliveryEpoch?.(this.getDeliveryEpoch(instanceName));
@@ -13862,7 +13848,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     let sent = false;
     try {
       const result = options ? await this.deliverToInstance(instanceName, admitted, options) : await this.deliverToInstance(instanceName, admitted);
-      sent = result !== false; return result;
+      sent = result !== false;
+      // M-4740: the first-run trial as a separate system note next to General's first real human message — the
+      // signed receipt is never touched.
+      if (sent) await this.maybeSendFirstRunDuelNote(instanceName, payload);
+      return result;
     }
     finally {
       if (!sent && id) this.deliveryOutbox?.markHumanReceiptUncertain(id, instanceName);
@@ -13872,6 +13862,25 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         else this.subTopicsCtl?.releaseCarry(`pending:${carried.token}`);
       }
     }
+  }
+
+  /**
+   * M-4740 (#5448): the first-run trial as a separate system note next to General's first real human message. The
+   * receipted human content is never touched; the note is its own fleet_inbound from AgEnD. A failed record skips
+   * the note (retry on the next human message).
+   */
+  private async maybeSendFirstRunDuelNote(instanceName: string, payload: Record<string, unknown>): Promise<void> {
+    const note = firstRunDuelNoteFor(payload, this.firstRunDuelArmed(instanceName));
+    if (!note) return;
+    try {
+      consumeFirstRunDuelOffer(this.dataDir);
+    } catch (err) {
+      this.logger.warn({ err, instanceName }, "first-run duel offer not recorded; trying again on the next human message");
+      return;
+    }
+    await this.deliverToInstance(instanceName, {
+      type: "fleet_inbound", targetSession: instanceName, content: note.content, meta: note.meta,
+    }, { isCrossInstance: true }).catch(() => false);
   }
 
   /**
