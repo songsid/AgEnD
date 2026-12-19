@@ -2145,7 +2145,7 @@ body.side-resizing, body.side-resizing * { cursor: col-resize !important; user-s
 .v-probe { position: absolute; visibility: hidden; white-space: pre; left: -9999px; top: 0; font-size: 100px; }
 .help-list { list-style: disc; padding-left: var(--s-5); display: flex; flex-direction: column; gap: var(--s-2); font-size: var(--fs-sm); }
 .err { color: var(--danger); font-size: var(--fs-sm); }
-.u-provider { padding: var(--s-3) var(--s-4); border-radius: var(--r-md); background: var(--surface); display: flex; flex-direction: column; gap: var(--s-2); }
+.u-provider { flex: none; padding: var(--s-3) var(--s-4); border-radius: var(--r-md); background: var(--surface); display: flex; flex-direction: column; gap: var(--s-2); }
 .u-head { display: flex; align-items: center; gap: var(--s-2); min-width: 0; }
 /* #1749 / #2412: one line beside ↑↓, by flexing alone (no widths assumed: ↑↓ are larger on a phone). The plan badge
    starts at its minimum (40 px) and grows up to its own width into the room the name and ↑↓ leave, so a long badge ends
@@ -2203,8 +2203,9 @@ body.side-resizing, body.side-resizing * { cursor: col-resize !important; user-s
 .u-unit { font-size: var(--fs-sm); margin-left: 1px; opacity: 0.75; }
 .u-pct.warn, .u-status.warn { color: var(--warn); } .u-pct.crit, .u-status.crit { color: var(--danger); }
 .u-status { font-size: var(--fs-2xs); font-weight: var(--fw-bold); padding: 1px var(--s-2); border-radius: var(--r-full); background: var(--surface-2); align-self: center; }
-.u-meter { height: 10px; border-radius: var(--r-full); background: var(--surface-2); overflow: hidden; }
+.u-meter { height: 10px; border-radius: var(--r-full); background: color-mix(in srgb, var(--text) 14%, var(--surface-2)); overflow: hidden; }
 .u-fill { height: 100%; width: 0; min-width: 3px; border-radius: var(--r-full); background: var(--accent); transition: width 0.3s var(--ease); }
+.u-fill[data-zero], .u-cm-fill[data-zero] { min-width: 0; }
 .u-fill.warn { background: var(--warn); } .u-fill.crit { background: var(--danger); }
 /* Last known numbers (the live read failed): greyed, so they never read as live; the mark says when they were read. */
 .u-provider.is-stale .u-pct, .u-provider.is-stale .u-val, .u-provider.is-stale .u-status { color: var(--text-3); }
@@ -2241,11 +2242,9 @@ body.side-resizing, body.side-resizing * { cursor: col-resize !important; user-s
 .u-cgroup.is-collapsed > .u-cg-head { padding-bottom: 7px; }
 .u-crow.is-one { flex-direction: row; align-items: center; gap: var(--s-3); }
 .u-crow.is-one > .u-crow-head { flex: 0 0 32%; min-width: 0; }
-/* The rail can be 295px wide. Size the meter tracks in the percent's type
-   size so the name, controls and bar still fit alongside the reset time. */
+/* Keep the percent and reset columns aligned with expanded rows across all groups; keep the head compact so the bar has room. */
 .u-crow.is-one:has(.u-account-refresh) { gap: 6px; }
-.u-crow.is-one:has(.u-account-refresh) > .u-cm { font-size: var(--fs-sm); column-gap: 3px; }
-.u-crow.is-one > .u-crow-head:has(.u-account-refresh) { flex-basis: 42%; gap: 3px; }
+.u-crow.is-one > .u-crow-head:has(.u-account-refresh) { flex-basis: 34%; gap: 3px; }
 .u-crow.is-one > .u-crow-head .u-crow-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .u-crow.is-one .u-plan { display: none; }   /* one line: the name gets the room; the plan is in the full rows */
 /* M-3288: one line — the cached mark is a clock (its words the tooltip and read aloud), so the name and the ⓘ keep room
@@ -2254,13 +2253,13 @@ body.side-resizing, body.side-resizing * { cursor: col-resize !important; user-s
 .u-crow.is-one .u-crow-stale { display: inline-grid; place-items: center; padding-left: 0; color: var(--warn); }   /* the clock alone: coloured, so it never reads as normal (a phone shows no tooltip; Fable #4113) */
 .u-crow.is-one .u-crow-stale-icon { display: inline-grid; place-items: center; }
 .u-crow.is-one .u-crow-stale-text { display: none; }
-.u-crow.is-one .u-cm { grid-template-columns: 3em minmax(0, 1fr) 2.9em var(--u-cm-reset); }   /* 「5小時」 whole */
+.u-crow.is-one .u-cm { grid-template-columns: var(--u-cm-tag) minmax(0, 1fr) 2.9em var(--u-cm-reset); }   /* 「5小時」 whole */
 .u-crow.is-one > .u-cm, .u-crow.is-one > .u-crow-note { flex: 1 1 0; min-width: 0; }
 @media (pointer: coarse) { .u-cg-toggle { width: var(--tap); height: var(--tap); margin-block: calc((24px - var(--tap)) / 2); } }
 .u-crow { display: flex; flex-direction: column; gap: 3px; width: 100%; min-width: 0; padding: 6px var(--s-3); border: 0; border-top: 1px solid var(--border);
   background: transparent; color: inherit; font: inherit; line-height: 1.3; text-align: left; cursor: pointer; }
 .u-cg-head + .u-crow { border-top: 0; }
-.u-crow:hover { background: var(--surface-2); }
+@media (hover: hover) { .u-crow:hover { background: var(--surface-2); } }
 /* #2478 (Prism r1): the compact rows sit in .u-cgroup, rounded and clipping (overflow: hidden) — the bar keeps clear of
    its 12 px corners (4 px in, 6 px off the row's ends) and there is no full-width underline to be rounded at the ends:
    the bar is the focus mark (hover has none). */
@@ -2274,7 +2273,7 @@ body.side-resizing, body.side-resizing * { cursor: col-resize !important; user-s
 /* Keep the two controls together without overlapping the phone hit areas. */
 .u-agents-tip + .u-account-refresh { margin-inline-start: -3px; padding-inline-end: 6px; }
 .u-head .u-agents-tip + .u-account-refresh { margin-inline-start: -5px; }
-.u-crow.is-one .u-agents-tip + .u-account-refresh { margin-inline-start: 0; }
+.u-crow.is-one .u-agents-tip + .u-account-refresh { margin-inline-start: 0; padding-inline-end: 0; }
 @media (pointer: coarse) {
   .u-agents-tip:has(+ .u-account-refresh) .info-tip-btn { width: 24px; margin-inline: -3px; }
 }
@@ -2301,16 +2300,19 @@ body.side-resizing, body.side-resizing * { cursor: col-resize !important; user-s
 /* M-4756: the reset column, one width for every row of a list (the bars stay aligned). 「↻ 19小時」 took all of 3.7em
    with the fixture's font and was cut with a wider system CJK font (the user's 「↻19小時」): zh gets room for 「↻ 47小時」. */
 .u-cm { --u-cm-reset: 3.7em; }
-:lang(zh) .u-cm { --u-cm-reset: 4.4em; }
-.u-cm { display: grid; grid-template-columns: 2.2em minmax(0, 1fr) 2.9em var(--u-cm-reset); align-items: center; gap: 5px; min-width: 0; }
+:lang(zh) .u-cm { --u-cm-reset: 5em; }
+.u-cm { --u-cm-tag: 2.2em; }
+:lang(zh) .u-cm { --u-cm-tag: 2.6em; }
+.u-cm { display: grid; grid-template-columns: var(--u-cm-tag) minmax(0, 1fr) 2.9em var(--u-cm-reset); align-items: center; gap: 5px; min-width: 0; font-size: var(--fs-sm); }
 /* Each window's own reset, after its percent: muted, tabular, right-aligned (an empty cell keeps the columns lined up). */
 .u-cm-reset { text-align: right; font-size: var(--fs-xs); color: var(--text-3); white-space: nowrap; font-variant-numeric: tabular-nums; overflow: hidden; }
+.u-cm-reset[data-empty]::before { content: "—"; opacity: 0.5; }
 .u-cm-tag { font-size: var(--fs-xs); color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* #2240: an account of several pools (agy) names each pool's line: a wider label, ending in an ellipsis if it must. */
-.u-crow.is-pooled .u-cm { grid-template-columns: minmax(0, 7.0em) minmax(0, 1fr) 2.9em var(--u-cm-reset); column-gap: 7px; }
+.u-crow.is-pooled .u-cm { grid-template-columns: minmax(0, 7.0em) minmax(0, 1fr) 2.9em var(--u-cm-reset); }
 /* M-2815: a per-model weekly on its own bar ("Fable"): a wider tag for every bar of that login, so they line up. */
 .u-crow.has-models .u-cm { grid-template-columns: minmax(0, 3.6em) minmax(0, 1fr) 2.9em var(--u-cm-reset); }
-.u-cm-bar { height: 6px; border-radius: var(--r-full); background: var(--surface-2); overflow: hidden; }
+.u-cm-bar { height: 6px; border-radius: var(--r-full); background: color-mix(in srgb, var(--text) 14%, var(--surface-2)); overflow: hidden; }
 .u-cm-fill { display: block; height: 100%; width: 0; min-width: 2px; border-radius: var(--r-full); background: var(--accent); }
 .u-cm-fill.warn { background: var(--warn); } .u-cm-fill.crit { background: var(--danger); }
 .u-cm-pct { text-align: right; font-size: var(--fs-sm); font-weight: var(--fw-bold); font-variant-numeric: tabular-nums; color: var(--text); }
@@ -2321,6 +2323,19 @@ body.side-resizing, body.side-resizing * { cursor: col-resize !important; user-s
 /* Last known numbers in compact: as the full card shows them (#2386), muted — not current. */
 .u-crow.is-stale .u-cm-pct { color: var(--text-3); } .u-crow.is-stale .u-cm-fill { background: var(--text-3); }
 @media (prefers-reduced-motion: no-preference) { .u-crow { transition: background-color 0.15s var(--ease); } }
+/* M-4839: UsageDialog mounts inside .panel-head, so phone header tap rules inflated every row's ↻ (26→44 px) and ↑↓ (28→44 px).
+   Keep phone usage rows as compact as desktop while preserving comfortable tap targets on tappable rows and the close button. */
+@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
+  .u-dlg .dlg-head { padding: var(--s-3) var(--s-3) var(--s-2) var(--s-4); }
+  .u-dlg .dlg-body { padding: 0 var(--s-3) max(var(--s-4), env(safe-area-inset-bottom)); min-height: 0; }
+  .panel-head .u-dlg .icon-btn.u-account-refresh { min-width: 26px; min-height: 26px; }
+  .panel-head .u-dlg .u-order .icon-btn { min-width: 28px; min-height: 28px; }
+  .panel-head .u-dlg .u-cg-toggle { min-width: 0; min-height: 0; }
+  .panel-head .u-dlg .btn-sm { min-height: 30px; }
+}
+@media (pointer: coarse) {
+  .u-crow.is-one { min-height: var(--tap); }
+}
 .u-rail-body { flex: 1; min-height: 0; overflow-y: auto; padding: 0 var(--s-3) var(--s-4); display: flex; flex-direction: column; gap: var(--s-3); }
 @media (max-width: 1199px) { .u-rail { display: none; } }
 /* #2585: the docked side panel (side-panel.js), in the usage rail's place beside the page — a non-modal dialog, so the
