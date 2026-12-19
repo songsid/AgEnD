@@ -2,7 +2,7 @@
 
   Muse Code 1.5.1
 
-  resumed session 01a28e75-417f-78c1-a99a-91cc455bdcda
+  resumed session 01a28e7c-2433-77a3-9d4b-4ff898abcff1
 
   Terminal background not detected, so colors assume a dark background. If text is hard to read, open /theme and set
   Terminal background to light.
@@ -11,13 +11,13 @@
 
 ◆ echo: hello echo
 
-  session 01a28e75-417f-78c1-a99a-91cc455bdcda does not record a usable model for provider echo; using the provider
+  session 01a28e7c-2433-77a3-9d4b-4ff898abcff1 does not record a usable model for provider echo; using the provider
   default model
 
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 ❯
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  echo · Launch overrides   system SSH configuration projection omitted: source ownership, mode or type does not qualify
+  echo · /home/u/work       system SSH configuration projection omitted: source ownership, mode or type does not qualify
 
 
 

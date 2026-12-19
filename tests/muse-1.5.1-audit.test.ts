@@ -4,7 +4,7 @@
  * The fixtures are SYNTHETIC: real 1.4.28 panes with the prompt block replaced by the 1.5.1 binary's own strings; the
  * prompt needs a relay and a signed-in account to render live (tests/fixtures/muse-1.5.1/SOURCES.md).
  */
-import { readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { MuseBackend, museHostTrustActive, museHostTrustIdentity } from "../src/backend/muse.js";
@@ -12,7 +12,6 @@ import { MuseBackend, museHostTrustActive, museHostTrustIdentity } from "../src/
 const root = join(process.cwd(), "tests/fixtures/muse-1.5.1");
 const backend = new MuseBackend("/tmp/agend-muse-151-audit");
 const pane = (name: string) => readFileSync(join(root, `${name}.pane.txt`), "utf8");
-const live = (name: string) => readFileSync(join(root, "live", `${name}.pane.txt`), "utf8");
 const dialogs = (text: string) => backend.getRuntimeDialogs().filter(p => p.pattern.test(text) && (!p.isActive || p.isActive(text)));
 const TRUST = "Muse \"Trust this host?\" (remote host) — waiting for a human choice, never answered here";
 
@@ -45,32 +44,21 @@ describe("Muse 1.5.1: Trust this host?", () => {
   });
 });
 
-// The isolated rig run on 1.5.1 (tests/fixtures/muse-1.4.28/rig, phase full; SOURCES.md): the panes it captured before
-// tmux exited at the multi-question case read as they did on 1.4.28.
-describe("Muse 1.5.1 live panes (rig r1)", () => {
-  it.each(["echo-idle", "echo-resumed", "question-single-after-esc"])("%s: ready and idle, no held dialog", name => {
-    const text = live(name);
-    expect(text).toContain("Muse Code 1.5.1");
-    expect(backend.getReadyPattern().test(text)).toBe(true);
-    expect(backend.isPeriodicRedrawIdlePane(text)).toBe(true);
-    expect(backend.inputDraft(text)?.rows).toEqual([]);
-    expect(dialogs(text)).toEqual([]);
+// The isolated rig run on 1.5.1 (r2; tests/fixtures/muse-1.4.28/rig, phase full, a fresh tmux server per case;
+// SOURCES.md): every pane it shares with the committed 1.4.28 audit gives the same verdicts.
+describe("Muse 1.5.1 live panes (rig r2) against the 1.4.28 audit", () => {
+  const old = join(process.cwd(), "tests/fixtures/muse-1.4.28");
+  const verdict = (t: string) => ({
+    ready: backend.getReadyPattern().test(t), idle: backend.isPeriodicRedrawIdlePane(t), busy: backend.getBusyPattern().test(t),
+    draft: backend.inputDraft(t)?.rows ?? null, dialogs: dialogs(t).map(d => d.description),
+    errors: backend.getErrorPatterns().filter(p => p.pattern.test(t)).map(p => `${p.type}:${p.action}`),
   });
-  it.each(["question-single", "question-single-down1", "question-single-down2", "question-single-down3", "question-single-down4"])("%s: the structured question is held, not idle", name => {
-    const text = live(name);
-    expect(dialogs(text).map(d => d.description)).toEqual(["Muse is asking a question — answer it in the instance pane"]);
-    expect(backend.isPeriodicRedrawIdlePane(text)).toBe(false);
-  });
-  it("a timed working row is busy; a cancelled draft and the quit screen are not idle", () => {
-    expect(backend.getBusyPattern().test(live("echo-done"))).toBe(true);
-    expect(backend.isPeriodicRedrawIdlePane(live("echo-done"))).toBe(false);
-    expect(backend.inputDraft(live("echo-after-escape"))?.rows).toEqual(["cancel me"]);
-    expect(backend.isPeriodicRedrawIdlePane(live("echo-after-escape"))).toBe(false);
-    expect(backend.isPeriodicRedrawIdlePane(live("echo-quit"))).toBe(false);
-  });
-  // echo-busy: the first frame of a turn is a bare "◇ Thinking" with no timer, which reads as idle. 1.5.0 draws it
-  // the same way (rig r1 control), so it is not new in 1.5.1; it is tracked on its own card, not changed here.
-  it("echo-busy's bare Thinking row (no timer) is kept as evidence", () => {
-    expect(live("echo-busy")).toMatch(/^◇ Thinking\s*$/m);
+  const shared = readdirSync(join(root, "live")).filter(f => f.endsWith(".pane.txt") && existsSync(join(old, f))).sort();
+  it("covers the audit's screens", () => { expect(shared.length).toBeGreaterThanOrEqual(30); });
+  it.each(shared)("%s", f => {
+    const now = verdict(readFileSync(join(root, "live", f), "utf8")), then = verdict(readFileSync(join(old, f), "utf8"));
+    // echo-after-escape: 1.5.1's frame was caught mid "Interrupting (0s · esc to interrupt)": busy, the same draft.
+    if (f === "echo-after-escape.pane.txt") { expect(now).toEqual({ ...then, busy: true }); return; }
+    expect(now).toEqual(then);
   });
 });

@@ -6,7 +6,7 @@
 
 ❯ ask me
 
-◇ Request user input Scope — running (1s)
+◇ Request user input Scope — running (0s)
 
   Which scope should the audit cover?
 

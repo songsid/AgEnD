@@ -25,14 +25,16 @@ Each pane is a real 1.4.28 pane (`tests/fixtures/muse-1.4.28/approval-escalated`
 | host-trust-above-composer-synthetic | just above a free input box |
 | host-trust-quoted-idle-synthetic | its sentence quoted in the transcript, more than 10 rows above a free input box (history) |
 
-## `live/`: the isolated rig run (r1, 12-19)
+## `live/`: the isolated rig run (r2, 12-19)
 
-These come from `tests/fixtures/muse-1.4.28/rig` unchanged, phase `full`. That means `bwrap --unshare-all`, a scratch HOME, a private tmux socket, and the loopback Responses mock with a fake key. No account or network was used.
+This is `tests/fixtures/muse-1.4.28/rig`, phase `full`, with one change: a fresh tmux server for each case. That means `bwrap --unshare-all`, a scratch HOME, a private tmux socket, and the loopback Responses mock with a fake key. No account or network was used.
 
-**1.5.1** captured the echo panes (idle, busy, done, quit, resumed, after Escape) and the single structured question (Down×4, Esc). Then tmux exited ("server exited unexpectedly") at the multi-question case. The rig's later phases, including approvals, didn't run.
+**Why the change:** in r1, killing the last session made the tmux server exit while the next case's `new-session` raced it, and tmux reported "server exited unexpectedly" at the multi-question case.
 
-**The 1.5.0 control** stopped in its first case: `/quit` was echoed as message text, so the wait for its resume hint timed out.
+**What r2 covered:** the whole phase on 1.5.1: echo, structured questions (single, Down×4, Esc, multiple choice), approvals (escalated, untrusted staged and active), destructive-command denials under AgEnD's flags, workspace trust, logged-out, quota, rate limits and resume-missing.
 
-The approval and multi-question screens are covered statically: the precheck finds every approval and question literal unchanged ("MISSING 0").
+**Comparison:** every pane shared with the committed 1.4.28 audit gives the same verdicts (ready, idle, busy, draft, held dialogs, errors). The one exception is `echo-after-escape`, whose 1.5.1 frame was caught mid `Interrupting (0s · esc to interrupt)`. That correctly reads as busy, with the same draft.
 
-`echo-busy` is a turn's first frame. It's a bare `◇ Thinking` with no timer, which AgEnD's busy pattern doesn't read. 1.5.0 draws it the same way, so it isn't new in 1.5.1. It's kept as evidence and followed up on its own card.
+**The control:** the committed 1.4.28 fixtures. No 1.5.0 fixtures are committed (#5388: M-4648 was a no-PR audit).
+
+**An r1 detail:** r1's first frame of a turn was a bare `◇ Thinking` with no timer, and r1's 1.5.0 run drew it too. r2's `echo-busy` shows the timed `Thinking (0s · esc to interrupt)`, so the bare row is a transient frame.
