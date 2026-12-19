@@ -1,5 +1,22 @@
+import { getLocale } from "./locale.js";
+
 /** Shared visible protocol prefix; provenance is the platform's author identity. */
 export const WEB_ECHO_PREFIX = "🌐 web · ";
+
+const assistantLabels = {
+  en: { sender: "From the personal assistant", prefix: "🤖 From the personal assistant: " },
+  "zh-TW": { sender: "來自個人助理", prefix: "🤖 來自個人助理：" },
+};
+
+export function assistantLabelsForLocale() {
+  return assistantLabels[getLocale()];
+}
+
+// A replay can predate a locale switch. File captions are the whole label.
+export function hasChannelEchoLabel(text: string): boolean {
+  return text.startsWith(WEB_ECHO_PREFIX) || Object.values(assistantLabels).some(
+    ({ sender, prefix }) => text === sender || text.startsWith(prefix));
+}
 
 function clip(text: string, length: number): string {
   return text.slice(0, length).replace(/[\uD800-\uDBFF]$/, "");
@@ -58,5 +75,5 @@ export function formatWebChannelEcho(user: string, preview: string, fullTextNote
 
 /** Before trigger evaluation, independent of flags, send ACKs or recent IDs. */
 export function isWebChannelEcho(text: string, authorId: string, fleetBotIds: ReadonlySet<string>): boolean {
-  return fleetBotIds.has(authorId) && text.startsWith(WEB_ECHO_PREFIX);
+  return fleetBotIds.has(authorId) && hasChannelEchoLabel(text);
 }
