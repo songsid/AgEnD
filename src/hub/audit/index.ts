@@ -11,7 +11,7 @@
 import type Database from "better-sqlite3";
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from "node:crypto";
 import { personKeyString } from "../directory/index.js";
-import { hubTxBuffer, hubTxDatabase, type HubMigration } from "../db.js";
+import { currentHubTxBuffer, hubTxBuffer, hubTxDatabase, type HubMigration } from "../db.js";
 import type { HubAuditContent, HubAuditRecord, HubAuditSink, HubRequestContext, HubTx, PersonKey } from "../types.js";
 
 export const HUB_AUDIT_MIGRATION: HubMigration = Object.freeze({
@@ -287,7 +287,9 @@ export function createHubAudit(options: HubAuditOptions): HubAuditStore {
     for (const [ref, value] of loose) store(ref, null, value);
   });
   const seal = (tx: HubTx | undefined, ref: string, owner: string) => {
-    const items = tx && batch(tx);
+    // appendInTransaction has only the connection. Resolve its active savepoint,
+    // never an outer transaction or content already committed to disk.
+    const items = tx ? batch(tx) : currentHubTxBuffer(db, newBatch);
     const value = items?.get(ref);
     if (!items || !value) throw new Error("Hub audit: contentRef missing from this transaction or already bound to another record");
     store(ref, owner, value);

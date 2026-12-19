@@ -31,15 +31,16 @@ function event(contentRef: string, id = randomUUID()): HubAuditRecord {
     action: "room.message", result: "completed", policyVersion: 0, contentRef };
 }
 
-it.each(["audit", "message"])("writes %s content with one GCM seal and a single content INSERT", kind => {
+it.each(["audit", "bridge", "message"])("writes %s content with one GCM seal and a single content INSERT", kind => {
   const { audit, key, sql, uow } = fixture();
-  const id = randomUUID(), owner = kind === "audit" ? id : `message:${id}`;
+  const id = randomUUID(), owner = kind === "message" ? `message:${id}` : id;
   const text = "你好 👋\n\u0000";
   const ref = uow.atomic(tx => {
     const payload = { question: text };
     const r = audit.content.put(tx, payload);
     payload.question = "changed";
     if (kind === "audit") audit.append(tx, event(r, id));
+    else if (kind === "bridge") audit.appendInTransaction(event(r, id), db);
     else audit.content.bindMessage(tx, r, id);
     return r;
   });
@@ -62,11 +63,13 @@ it("isolates pending refs across savepoints, discards rollback and rejects doubl
     const r = audit.content.put(tx, { question: "outer" });
     expect(audit.content.get(r)).toBeUndefined();
     expect(() => uow.atomic(inner => audit.append(inner, event(r)))).toThrow();
+    expect(() => uow.atomic(() => audit.appendInTransaction(event(r), db))).toThrow(/contentRef/);
+    expect(() => uow.atomic(() => audit.append(tx, event(r)))).toThrow(/current savepoint/);
     expect(() => uow.atomic(inner => {
       audit.content.put(inner, { question: "discard" });
       throw new Error("abort");
     })).toThrow("abort");
-    audit.append(tx, event(r));
+    audit.appendInTransaction(event(r), db);
     expect(() => audit.content.bindMessage(tx, r, randomUUID())).toThrow(/another record/);
     return r;
   });
