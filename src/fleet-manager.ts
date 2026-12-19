@@ -13851,7 +13851,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       sent = result !== false;
       // M-4740: the first-run trial as a separate system note next to General's first real human message — the
       // signed receipt is never touched.
-      if (sent) await this.maybeSendFirstRunDuelNote(instanceName, payload);
+      // Fable on #5514: the admitted payload, which carries the receipt id humanReceiptPayload created (the caller's has none).
+      if (sent) await this.maybeSendFirstRunDuelNote(instanceName, admitted);
       return result;
     }
     finally {
@@ -13888,7 +13889,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         this.logger.warn({ err, instanceName }, "first-run duel note not handed over; offering it again on the next human message");
         return;
       }
-      if (handed === false) {
+      // Only an explicit true is a confirmed handover (the coordinator on #5514): deliverToInstance is typed boolean | void,
+      // and every path this note takes returns a boolean today, but undefined must never consume the record.
+      if (handed !== true) {
         this.logger.warn({ instanceName }, "first-run duel note not handed over; offering it again on the next human message");
         return;
       }

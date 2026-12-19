@@ -8,6 +8,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, afterEach, vi } from "vitest";
 import { FleetManager } from "../src/fleet-manager.js";
+import { DeliveryOutbox } from "../src/delivery-outbox.js";
+import { nativeHumanOrigin } from "../src/human-delivery-receipts.js";
 import { DEFAULT_INSTANCE_CONFIG } from "../src/config.js";
 import { compareVersions } from "../src/agent-whats-new.js";
 import { markSetupComplete } from "../src/setup-marker.js";
@@ -161,6 +163,29 @@ describe("first-run duel note (Rule 3)", () => {
     expect(calls[2].p.content).toBe("hello");
   });
 
+  // Fable on #5514: with a real origin the receipt id exists only on the admitted payload (humanReceiptPayload creates it
+  // in the outbox); the caller's payload has none. The note must be decided on the admitted one, or it never fires.
+  it("a real origin: the receipt id comes from the outbox, and the note still follows the first human message", async () => {
+    const dir = tempDataDir();
+    const calls: any[] = [];
+    const fm = fleet(dir, generalOnlyConfig(), calls, FIRST_RUN_DUEL_LINE);
+    const outbox = new DeliveryOutbox(join(dir, "outbox.db"), fm.managerBootId ?? "manager");
+    fm.deliveryOutbox = outbox;
+    try {
+      const origin = nativeHumanOrigin("discord", "bot-one", "42", "person", false, "900")!;
+      const payload = { type: "fleet_inbound", content: "hello", meta: { message_id: "900", chat_id: "room", user: "person", user_id: "42", source: "discord", adapter_id: "bot-one" } };
+      await fm.deliverHumanToInstance("general", payload, origin, "hello");
+      expect((payload.meta as Record<string, string>).human_receipt_id).toBeUndefined();   // the caller's payload never had one
+      const receipt = calls[0].p.meta.human_receipt_id;
+      expect(typeof receipt).toBe("string");
+      expect(outbox.getHumanReceipt(receipt)).toBeTruthy();
+      expect(calls.map(c => c.p.content)).toEqual(["hello", FIRST_RUN_DUEL_LINE]);
+      expect(wasFirstRunDuelOffered(dir)).toBe(true);
+    } finally {
+      outbox.close();
+    }
+  });
+
   // Fable on #5514: the record is written only after the note's handover is confirmed.
   it("a refused handover leaves the offer, with a warn; the next human message offers it again and consumes it once", async () => {
     const dir = tempDataDir();
@@ -180,6 +205,19 @@ describe("first-run duel note (Rule 3)", () => {
     await fm.deliverHumanToInstance("general", human(), undefined, "hello");
     expect(calls.map(c => c.p.content)).toEqual(["hello", FIRST_RUN_DUEL_LINE, "hello", FIRST_RUN_DUEL_LINE]);
     expect(wasFirstRunDuelOffered(dir)).toBe(true);
+  });
+
+  it("a handover that answers undefined (no confirmation) leaves the offer too", async () => {
+    const dir = tempDataDir();
+    const calls: any[] = [];
+    const fm = fleet(dir, generalOnlyConfig(), calls, FIRST_RUN_DUEL_LINE);
+    fm.deliverToInstance = async (name: string, p: any, o: unknown) => {
+      calls.push({ name, p, o });
+      return p.content === FIRST_RUN_DUEL_LINE ? undefined : true;
+    };
+    await fm.deliverHumanToInstance("general", human(), undefined, "hello");
+    expect(calls.map(c => c.p.content)).toEqual(["hello", FIRST_RUN_DUEL_LINE]);
+    expect(wasFirstRunDuelOffered(dir)).toBe(false);
   });
 
   it("a handover that throws leaves the offer too, and the human message still counts as delivered", async () => {
