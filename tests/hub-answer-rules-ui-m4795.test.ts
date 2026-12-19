@@ -15,7 +15,7 @@ beforeAll(async () => {
   client = await import("/ui/js/hub-client.js"); hubPanel = await import("/ui/js/panel-hub.js");
   pg.restore();
 });
-afterEach(async () => { for (const p of mounted.splice(0)) { await p.unmount(); p.restore(); } client.setHubClient(null); i18n.setLang("en", { store: false }); });
+afterEach(async () => { for (const p of mounted.splice(0)) { await p.unmount(); p.restore(); } client.setHubClient(null); i18n.setLang("en", { store: false }); delete g.__rules; });
 
 async function hub(lang = "en", answer: (body: any) => { status: number; json: any } = body => ({ status: 200, json: { ok: true, answerRules: { text: body.text.trim() ? body.text : "", version: body.version + 1 } } })) {
   const session = { signedIn: true, displayName: "Alex", login: "alex", admin: false, csrf: "c".repeat(64), features: ["mcp-apps-v1"] };
@@ -26,10 +26,11 @@ async function hub(lang = "en", answer: (body: any) => { status: number; json: a
       const body = JSON.parse(init.body); puts.push(body); const out = answer(body);
       return { ok: out.status === 200, status: out.status, json: async () => out.json, headers: { get: () => null } };
     }
+    if (key === "GET /hub/v1/me/ai-apps" && g.__rules && g.__rules() === null) return { ok: false, status: 503, json: async () => ({ code: "unavailable" }), headers: { get: () => null } };
     const json = key === "GET /hub/v1/session" ? session : key === "GET /hub/v1/rooms" ? { rooms: [] } : key === "GET /hub/v1/exposures" ? { mine: [], askable: [] }
       : key === "GET /hub/v1/me/fleets" ? { fleets: [] }
       : key === "GET /hub/v1/me/ai-apps" ? { apps: [{ id: APP_ID, name: "Orca bridge", scopes: ["agents:answer", "agents:state"], connectedAt: Date.now(), lastUsedAt: Date.now(),
-          agents: [{ id: AGENT, name: "Helper", tool: "Orca", answerRules: { text: "Never give dates.", version: 2 } },
+          agents: [{ id: AGENT, name: "Helper", tool: "Orca", answerRules: g.__rules?.() ?? { text: "Never give dates.", version: 2 } },
             { id: EMPTY, name: "Second", tool: "Orca", answerRules: { text: "", version: 0 } }] }], address: "https://hub.example.com/mcp", available: true }
       : {};
     return { ok: true, status: 200, json: async () => json, headers: { get: () => null } };
@@ -59,8 +60,15 @@ it("shows each agent's rules under the bridge app saves with the read version, a
   expect(pg.root.querySelectorAll(".hub-answer-rules").length).toBe(2);
   expect(p.box.closest(".hub-app-entry")?.textContent).toContain("Orca bridge");
   expect([p.label, second.label]).toEqual(["Answer rules for Helper", "Answer rules for Second"]);
-  expect(p.box.querySelector(".hub-answer-rules-help")?.textContent).toContain("not enforcement");
-  expect(p.area.getAttribute("aria-describedby")).toBe(`hub-answer-rules-${AGENT}-help hub-answer-rules-${AGENT}-count`);
+  // M-4797: the help once per app, above both boxes, and each box points at it.
+  const help = pg.root.querySelectorAll(".hub-answer-rules-help");
+  expect(help.length).toBe(1);
+  expect(help[0]!.textContent).toContain("not enforcement");
+  expect(help[0]!.closest(".hub-answer-rules")).toBeNull();
+  expect(help[0]!.getAttribute("id")).toBe(`hub-answer-rules-help-${APP_ID}`);
+  expect(p.area.getAttribute("aria-describedby")).toBe(`hub-answer-rules-help-${APP_ID} hub-answer-rules-${AGENT}-count`);
+  expect(second.area.getAttribute("aria-describedby")).toBe(`hub-answer-rules-help-${APP_ID} hub-answer-rules-${EMPTY}-count`);
+  expect(second.area.getAttribute("placeholder")).toBe("For example: if someone asks about a bug, say it's being worked on and the expected version. Never give dates.");
   expect(p.area.getAttribute("maxlength")).toBe("2000");
   expect(p.buttons).toHaveLength(1);   // no one-click Clear (Lumen)
   expect(p.area.value).toBe("Never give dates.");
@@ -82,12 +90,34 @@ it("shows each agent's rules under the bridge app saves with the read version, a
   expect(p.area.value).toBe("");
 });
 
-it("says the rules changed elsewhere on a stale save, and reads in zh-TW", async () => {
-  const { pg } = await hub("zh-TW", () => ({ status: 409, json: { code: "conflict" } }));
+it("a stale save keeps the typed text, reads the current version, and a second Save replaces it; reads in zh-TW", async () => {
+  let current = { text: "Never give dates.", version: 2 };
+  const { pg, puts } = await hub("zh-TW", body => {
+    if (body.version !== 5) { current = { text: "Changed in another tab.", version: 5 }; return { status: 409, json: { code: "conflict" } }; }
+    return { status: 200, json: { ok: true, answerRules: { text: body.text, version: 6 } } };
+  });
   const p = parts(pg);
   expect(p.label).toBe("Helper 的回答規則");
   expect(pg.root.querySelector(".hub-answer-rules-help")?.textContent).toContain("不是強制限制");
+  expect(parts(pg, 1).area.getAttribute("placeholder")).toBe("例如：有人問到 bug 時，可以說正在處理和預計的版本，但不要給日期。");
+  // The page's read now returns the newer version, as the Hub would after the other save.
+  (globalThis as any).__rules = () => current;
+  await type(p.area, "My new rules");
+  fire(p.save, "click"); await until(() => p.status());
+  expect(p.status()).toBe("這些規則已在其他地方變更。你輸入的內容還在框裡，按「儲存」就會取代那個版本。");
+  expect(p.area.value).toBe("My new rules");
+  expect(p.save.disabled).toBe(false);
+  fire(p.save, "click"); await until(() => puts.length === 2 && p.status()?.startsWith("已儲存"));
+  expect(puts).toEqual([{ text: "My new rules", version: 2 }, { text: "My new rules", version: 5 }]);
+  expect(p.area.value).toBe("My new rules");
+});
+
+it("a stale save whose current rules can't be read says to copy the text before reloading", async () => {
+  const { pg } = await hub("en", () => ({ status: 409, json: { code: "conflict" } }));
+  (globalThis as any).__rules = () => null;
+  const p = parts(pg);
   await type(p.area, "x");
   fire(p.save, "click"); await until(() => p.status());
-  expect(p.status()).toBe("這些規則已在其他地方變更。請重新載入頁面後再試一次。");
+  expect(p.status()).toBe("These rules were changed somewhere else. Copy your text, reload the page and try again.");
+  expect(p.area.value).toBe("x");
 });

@@ -14,6 +14,7 @@
 .hub-ai-apps .hub-answer-rules textarea { font-family: inherit; }
 .hub-ai-apps .hub-answer-rules :is(label, p) { margin: 0; }
 .hub-ai-apps .hub-answer-rules-count { justify-self: end; }
+.hub-ai-apps .hub-app-entry > .hub-answer-rules-help { grid-column: 1 / -1; margin: 0; padding-top: var(--s-2); }   /* M-4797: the help, once above the app's answer-rules boxes */
 
 @media (max-width: 600px) {
   .hub-ai-apps .hub-app-entry { grid-template-columns: minmax(0, 1fr); gap: var(--s-2); }
