@@ -106,7 +106,10 @@ describe("closed with filters on, the button says how many", () => {
     const again = await reload(pg);
     expect([shown(again).badge, shown(again).expanded]).toEqual(["3", "false"]);
     await toggle(again);
-    (menu(again).querySelector(".nav-filter-reset") as any).click(); await settle();
+    const clear = menu(again).querySelector(".nav-filter-reset") as any;
+    clear.focus();   // activated from the keyboard: the focus is on Clear itself (opening the menu had put it on the first box)
+    expect(again.document.activeElement).toBe(clear);
+    clear.click(); await settle();
     expect(shown(again).badge).toBeNull();
     expect(again.root.querySelector(".nav-filter-reset"), "Clear goes with the last filter").toBeNull();
     expect(again.document.activeElement, "focus moves to the menu's first box, not the page (audit P3)").toBe(chip(again, "working"));
