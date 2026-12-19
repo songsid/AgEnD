@@ -26,9 +26,9 @@ is the setup marker version plus a once-per-fleet record; see #5448.)
    - The person's own task, trimmed until it fits one turn.
 2. Propose two agents from the signed-in CLIs or models — for example one
    Claude Code and one Codex; with only one CLI signed in, use two models.
-   **State the cost first**: both agents run on the person's accounts and
-   each consumes quota
-   （兩個 Agent 會同時用你的帳號跑這個任務，每個都會用掉額度。）.
+   **State the cost first**: both agents use the person's accounts for this
+   task, so both use quota
+   （兩個 Agent 會同時用你的帳號跑這個任務，兩邊都會用到額度。）.
 3. After the person agrees, create both with `create_instance`, each with its
    own working folder, and send both the same task.
 4. When both finish, give a short side-by-side summary: what each produced,
@@ -42,6 +42,6 @@ without an explicit yes.
 ## zh-TW: what to tell the person
 
 - Offering: 「要不要試試一次用兩個 Agent 跑同一個小任務？跑完我把兩邊結果並排給你看，留一個就好。這是新 Fleet 的一次性體驗，不要的話以後不會再問。」
-- Cost first: 「兩個 Agent 會同時用你的帳號跑這個任務，每個都會用掉額度。確定要開始嗎？」
+- Cost first: 「兩個 Agent 會同時用你的帳號跑這個任務，兩邊都會用到額度。確定要開始嗎？」
 - Reporting back: 「兩邊都跑完了：{A 的結果一到兩句}；{B 的結果一到兩句}。{差別}。要留哪一個？另一個我會刪掉。」
 - Deleting: 「確定刪掉 {agent} 嗎？」等本人說好才動手。
