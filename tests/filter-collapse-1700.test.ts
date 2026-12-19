@@ -1,4 +1,6 @@
 // M-4738: real Shell, store and router. Only filter values survive reload.
+// M-4827 (the user's plan A): 狀態 and CLI are one menu behind ONE filter button beside the field (its badge: how many
+// filters are set), no longer two disclosures under it. The same promises hold for that one menu.
 import { afterEach, describe, expect, it } from "vitest";
 import { h, page, settle, type AppPage } from "./helpers/app-harness.js";
 import { fire } from "./helpers/mini-dom.js";
@@ -45,141 +47,119 @@ async function reload(prev: AppPage) {
   return app(storage);
 }
 
-const facets = (pg: AppPage) => pg.root.querySelectorAll(".nav-facet") as any[];
-const facet = (pg: AppPage, i: number) => facets(pg)[i];
-const head = (pg: AppPage, i: number) => facet(pg, i).querySelector("button.nav-facet-head") as any;
-/** One group as the page shows it: header label, aria-expanded, the selected count, the checkbox labels. */
-const shown = (pg: AppPage, i: number) => {
-  const f = facet(pg, i);
-  return { label: f.querySelector(".nav-facet-label").textContent, expanded: head(pg, i).getAttribute("aria-expanded"),
-    sum: f.querySelector(".nav-facet-n")?.textContent ?? null, chips: f.querySelectorAll(".nav-chip").map((c: any) => c.textContent) };
-};
-const toggle = async (pg: AppPage, i: number) => { head(pg, i).click(); await settle(); };
-const chip = (pg: AppPage, i: number, label: string) => facet(pg, i).querySelectorAll(".nav-chip").find((c: any) => c.textContent === label).querySelector("input");
+const btn = (pg: AppPage) => pg.root.querySelector("button.nav-filter-btn") as any;
+const menu = (pg: AppPage) => pg.root.querySelector(".nav-filter-menu") as any;
+/** The filter as the page shows it: aria-expanded, the badge, and each open group's legend with its checkbox labels. */
+const shown = (pg: AppPage) => ({ expanded: btn(pg).getAttribute("aria-expanded"), badge: btn(pg).querySelector(".nav-filter-n")?.textContent ?? null,
+  groups: menu(pg) ? (menu(pg).querySelectorAll("fieldset.nav-filter-group") as any[]).map((g: any) => [g.querySelector("legend").textContent,
+    g.querySelectorAll(".nav-chip").map((c: any) => c.textContent)]) : [] });
+const toggle = async (pg: AppPage) => { btn(pg).click(); await settle(); };
+const chip = (pg: AppPage, label: string) => menu(pg).querySelectorAll(".nav-chip").find((c: any) => c.textContent === label).querySelector("input");
 const STATUS = ["working", "needs you", "starting", "idle", "stopped", "crashed"];
 const CLIS = ["Claude Code", "Codex", "Grok Build", "Kiro CLI"];
 
-describe("a filter group folds and opens behind its header", () => {
-  it("folded on a first visit; the header button opens one group at a time; aria-expanded follows", async () => {
+describe("the filter menu opens behind one button", () => {
+  it("closed on a first visit; the button opens both groups; aria-expanded follows", async () => {
     const pg = await app();
-    expect([shown(pg, 0), shown(pg, 1)]).toEqual([
-      { label: "Status", expanded: "false", sum: null, chips: [] }, { label: "CLI", expanded: "false", sum: null, chips: [] }]);
-    await toggle(pg, 0);
-    expect([shown(pg, 0), shown(pg, 1)]).toEqual([
-      { label: "Status", expanded: "true", sum: null, chips: STATUS }, { label: "CLI", expanded: "false", sum: null, chips: [] }]);
-    await toggle(pg, 1);
-    expect([shown(pg, 0).expanded, shown(pg, 1)]).toEqual(["false", { label: "CLI", expanded: "true", sum: null, chips: CLIS }]);
-    await toggle(pg, 1);
-    expect([shown(pg, 0), shown(pg, 1).expanded]).toEqual([{ label: "Status", expanded: "false", sum: null, chips: [] }, "false"]);
+    expect(pg.root.querySelector(".nav-facets"), "no facet row under the field any more").toBeNull();
+    expect(shown(pg)).toEqual({ expanded: "false", badge: null, groups: [] });
+    await toggle(pg);
+    expect(shown(pg)).toEqual({ expanded: "true", badge: null, groups: [["Status", STATUS], ["CLI", CLIS]] });
+    expect(menu(pg).querySelector(".nav-filter-reset"), "Clear only once something is set").toBeNull();
+    await toggle(pg);
+    expect(shown(pg)).toEqual({ expanded: "false", badge: null, groups: [] });
   });
 
-  it("the header is a real button: type=button, aria-controls the list it opens, a label naming the action", async () => {
+  it("the button is a real button: type=button, a dialog it names, the word Filter", async () => {
     const pg = await app();
-    const b = head(pg, 0);
-    expect([b.tagName, b.getAttribute("type"), b.getAttribute("title")]).toEqual(["BUTTON", "button", "Show Status filters"]);
-    await toggle(pg, 0);
-    const list = facet(pg, 0).querySelector(".nav-facet-list");
-    expect([head(pg, 0).getAttribute("aria-controls"), list.getAttribute("id"), list.getAttribute("role"), head(pg, 0).getAttribute("title")])
-      .toEqual(["nav-facet-status", "nav-facet-status", "group", "Hide Status filters"]);
+    const b = btn(pg);
+    expect([b.tagName, b.getAttribute("type"), b.getAttribute("title"), b.getAttribute("aria-label"), b.getAttribute("aria-haspopup")])
+      .toEqual(["BUTTON", "button", "Filter", "Filter", "dialog"]);
+    await toggle(pg);
+    expect([menu(pg).getAttribute("role"), menu(pg).getAttribute("aria-label")]).toEqual(["dialog", "Filter"]);
   });
 
   it("two clicks before the page renders again: both count (back where it was)", async () => {
     const pg = await app();
-    head(pg, 1).click(); head(pg, 1).click(); await settle();
-    expect([shown(pg, 1).expanded, pg.storage.get("agend_nav_facets")]).toEqual(["false", undefined]);
+    btn(pg).click(); btn(pg).click(); await settle();
+    expect([shown(pg).expanded, pg.storage.get("agend_nav_facets")]).toEqual(["false", undefined]);
   });
 });
 
-describe("folded with chips on, the header says what is on", () => {
-  it("keeps the counts across dismissal and reload, but never restores an open panel", async () => {
+describe("closed with filters on, the button says how many", () => {
+  it("keeps the count across dismissal and reload, but never restores an open menu", async () => {
     const pg = await app({ agend_nav_facets: '{"status":true,"cli":true}' });
-    expect([shown(pg, 0).expanded, shown(pg, 1).expanded]).toEqual(["false", "false"]);
-    await toggle(pg, 0);
-    expect(pg.document.activeElement).toBe(chip(pg, 0, "working"));
-    fire(chip(pg, 0, "idle"), "change"); await settle();
-    fire(chip(pg, 0, "idle"), "keydown", { key: "Escape" }); await settle();
-    expect(pg.document.activeElement).toBe(head(pg, 0));
-    expect(shown(pg, 0).expanded).toBe("false");
-    await toggle(pg, 1);
-    fire(chip(pg, 1, "Codex"), "change"); fire(chip(pg, 1, "Kiro CLI"), "change"); await settle();
-    expect(shown(pg, 1).sum).toBe("2");
-    expect(head(pg, 1).getAttribute("aria-label")).toBe("CLI · 2 selected");
-    fire(pg.root, "click"); await settle();
-    expect(pg.document.activeElement).toBe(head(pg, 1));
-    expect(shown(pg, 1).expanded).toBe("false");
-    expect(head(pg, 1).getAttribute("title")).toBe("Show CLI filters (Codex, Kiro CLI)");
+    expect(shown(pg).expanded).toBe("false");
+    await toggle(pg);
+    expect(pg.document.activeElement).toBe(chip(pg, "working"));
+    fire(chip(pg, "idle"), "change"); await settle();
+    fire(chip(pg, "idle"), "keydown", { key: "Escape" }); await settle();
+    expect(pg.document.activeElement).toBe(btn(pg));
+    expect(shown(pg).expanded).toBe("false");
+    await toggle(pg);
+    fire(chip(pg, "Codex"), "change"); fire(chip(pg, "Kiro CLI"), "change"); await settle();
+    expect(shown(pg).badge).toBe("3");
+    expect(btn(pg).getAttribute("aria-label")).toBe("Filter · 3 selected");
+    fire(pg.root, "pointerdown"); await settle();
+    expect(shown(pg).expanded).toBe("false");
+    expect(pg.root.querySelector(".v-filter-box .nav-shown"), "the count shows while filtering, in the field").toBeTruthy();
     const again = await reload(pg);
-    expect([shown(again, 0).sum, shown(again, 1).sum, shown(again, 1).expanded]).toEqual(["1", "2", "false"]);
-    (again.root.querySelector(".nav-facet-reset") as any).click(); await settle();
-    expect([shown(again, 0).sum, shown(again, 1).sum]).toEqual([null, null]);
+    expect([shown(again).badge, shown(again).expanded]).toEqual(["3", "false"]);
+    await toggle(again);
+    const clear = menu(again).querySelector(".nav-filter-reset") as any;
+    clear.focus();   // activated from the keyboard: the focus is on Clear itself (opening the menu had put it on the first box)
+    expect(again.document.activeElement).toBe(clear);
+    clear.click(); await settle();
+    expect(shown(again).badge).toBeNull();
+    expect(again.root.querySelector(".nav-filter-reset"), "Clear goes with the last filter").toBeNull();
+    expect(again.document.activeElement, "focus moves to the menu's first box, not the page (audit P3)").toBe(chip(again, "working"));
+    expect(shown(again).expanded, "the menu stays open").toBe("true");
+    expect(again.root.querySelector(".v-filter-box .nav-shown"), "and goes with the filter").toBeNull();
   });
 
   it("names the selected count in zh-TW", async () => {
     const pg = await app({ agend_instance_filter: JSON.stringify({ q: "", status: ["idle", "working", "stopped"], cli: ["codex"] }) });
     (await import("/assets/app-i18n.js")).setLang("zh-TW"); await settle();
-    expect(head(pg, 0).getAttribute("aria-label")).toBe("狀態 · 已選 3 個");
-    expect(head(pg, 1).getAttribute("title")).toBe("顯示CLI篩選 (Codex)");
+    expect([btn(pg).getAttribute("aria-label"), btn(pg).getAttribute("title")]).toEqual(["篩選 · 已選 4 個", "篩選"]);
+    await toggle(pg);
+    expect(shown(pg).groups.map(([g]) => g)).toEqual(["狀態", "CLI"]);
   });
 
-  it("a disappearing CLI trigger cannot reopen or steal focus when a second backend returns", async () => {
+  it("a CLI group that goes and comes back: the menu never reopens or steals focus", async () => {
     const pg = await app();
     const { applyStatus } = await import("/assets/app-store.js");
     const pair = INSTANCES.slice(0, 2);
     applyStatus({ instances: pair }); await settle();
-    await toggle(pg, 1);
-    expect(shown(pg, 1).expanded).toBe("true");
+    await toggle(pg);
+    expect(shown(pg).groups.map(([g]) => g)).toEqual(["Status", "CLI"]);
     applyStatus({ instances: pair.slice(0, 1) }); await settle();
-    expect(facets(pg)).toHaveLength(1);
+    expect(shown(pg).groups.map(([g]) => g)).toEqual(["Status"]);
     const search = pg.root.querySelector("#filterInput");
-    search.focus();
+    search.focus(); fire(search, "focusin"); await settle();
+    expect(shown(pg).expanded, "focus leaving the menu closes it").toBe("false");
     applyStatus({ instances: pair }); await settle();
-    expect(shown(pg, 1).expanded).toBe("false");
+    expect(shown(pg).expanded).toBe("false");
     expect(pg.document.activeElement).toBe(search);
   });
 
-  it("never sent to the host: a toggle writes no /ui/prefs", async () => {
+  it("never sent to the host: opening and closing writes no /ui/prefs", async () => {
     const pg = await app();
     const calls: string[] = [];
     (globalThis as { fetch?: unknown }).fetch = async (url: string) => { calls.push(String(url)); return { ok: false, status: 404, json: async () => ({}) }; };
-    await toggle(pg, 0); await toggle(pg, 1); await settle(3);
+    await toggle(pg); await toggle(pg); await settle(3);
     expect(calls.filter((u) => u.includes("prefs"))).toEqual([]);
   });
 
-  it("a storage that refuses (blocked, full): the groups still fold and open — this page only", async () => {
+  it("a storage that refuses (blocked, full): the menu still opens and closes — this page only", async () => {
     const pg = await app({}, () => {
       const ls = (globalThis as any).localStorage;
       ls.getItem = () => { throw new Error("SecurityError"); };
       ls.setItem = () => { throw new Error("QuotaExceededError"); };
     });
-    expect(shown(pg, 0).expanded).toBe("false");
-    await toggle(pg, 0);
-    expect([shown(pg, 0).expanded, shown(pg, 0).chips]).toEqual(["true", STATUS]);
-    await toggle(pg, 0);
-    expect(shown(pg, 0).expanded).toBe("false");
-  });
-});
-
-// M-4804: on a phone the filter sits at the drawer's bottom; with the keyboard up the visible view is shorter than the
-// layout's. A menu is placed by the visible view, so at the bottom it opens upward and never under the keyboard.
-describe("M-4804 a facet menu opens toward the room in the visible view", () => {
-  const openAt = async (rect: { top: number; bottom: number }, view: { innerHeight: number; visual?: { offsetTop: number; height: number } }) => {
-    const pg = await app();
-    const win = pg.window as any;
-    win.innerHeight = view.innerHeight;
-    win.visualViewport = view.visual ?? null;
-    (pg.root.querySelector(".nav-facets") as any).getBoundingClientRect = () => ({ ...rect, left: 0, right: 300, width: 300, height: rect.bottom - rect.top });
-    await toggle(pg, 0);
-    const list = facet(pg, 0).querySelector(".nav-facet-list") as any;
-    return { below: list.classList.contains("below"), max: list.style.maxHeight };
-  };
-  it("at the drawer's bottom with the keyboard up: upward, sized to the room above (the layout's height would have said below)", async () => {
-    // Layout view 844 tall, the keyboard leaves 420 visible; the row sits at 360–400 of the visible view.
-    expect(await openAt({ top: 360, bottom: 400 }, { innerHeight: 844, visual: { offsetTop: 0, height: 420 } })).toEqual({ below: false, max: "348px" });
-  });
-  it("near the top of the view: downward, as before", async () => {
-    expect(await openAt({ top: 80, bottom: 120 }, { innerHeight: 844, visual: { offsetTop: 0, height: 844 } })).toEqual({ below: true, max: "712px" });
-  });
-  it("no visualViewport (an older browser): the window's height, as before", async () => {
-    expect(await openAt({ top: 700, bottom: 740 }, { innerHeight: 844 })).toEqual({ below: false, max: "688px" });
+    expect(shown(pg).expanded).toBe("false");
+    await toggle(pg);
+    expect([shown(pg).expanded, shown(pg).groups[0]]).toEqual(["true", ["Status", STATUS]]);
+    await toggle(pg);
+    expect(shown(pg).expanded).toBe("false");
   });
 });

@@ -20,7 +20,9 @@ async function getJson(url) {
 const clock = (ms) => timeText(ms, { hour: "2-digit", minute: "2-digit" }, lang() === "zh-TW" ? "zh-TW" : undefined);
 const span = (ms) => { const m = Math.max(1, Math.round(ms / 60000)); return m >= 90 ? unitText(Math.round(m / 60), "h") : unitText(m, "min"); };
 
-export function SessionMenu() {
+/** M-4827: `status` — the Fleet sidebar's account row shows the state itself (● 已登入, or 登入) instead of 「登入狀態」;
+ *  the menu it opens is the same. Every other caller keeps the label as it was. */
+export function SessionMenu({ status = false } = {}) {
   const [me, setMe] = useState(undefined);         // undefined: not read yet; null: signed out
   const [others, setOthers] = useState(0);           // a non-admin session's other devices (its account's): all it can end here
   const [open, setOpen] = useState(false);
@@ -53,9 +55,10 @@ export function SessionMenu() {
     } catch { setError(true); }
   }
   const onKey = (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setOpen(false); btn.current && btn.current.focus(); } };
-  const label = me ? t("app.session") : t("app.signIn");
+  const label = me ? t(status ? "app.signedIn" : "app.session") : t("app.signIn");
   return html`<div class="session">
     <button ref=${btn} type="button" class="side-row" aria-haspopup="dialog" aria-expanded=${open ? "true" : "false"}
+      aria-label=${status && me ? `${t("app.session")} · ${label}` : undefined}
       onClick=${() => { const next = !open; setOpen(next); if (next) refresh(); }}>
       <span class=${`dot${me ? " ok" : ""}`} aria-hidden="true"></span><span class="grow">${label}</span>${me ? html`<span class="meta">${me.label}</span>` : null}</button>
     ${open ? html`<div data-trust="session" ref=${pop} class="pop" role="dialog" aria-label=${t("app.session")} onKeyDown=${onKey}>

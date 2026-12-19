@@ -25,7 +25,14 @@ describe("M-4804 the phone drawer's filter at the bottom", () => {
   });
   it("#5515 holds: beside its own + the filter row and the tiles end var(--s-2) from the edge; the desk's filter stays sticky at the list's bottom", () => {
     expect(rule(".sidebar.fleet-side:has(.v-filter-new) .v-filter")).toContain("padding-right: var(--s-2);");
-    expect(rule(".sidebar.fleet-side:not(.drawer-narrow):has(.v-filter-new) .side-nav:has(.side-overview)")).toContain("padding-right: var(--s-2);");
+    // M-4827 (Art): in the full drawer the filter row, the tiles and the account row all end at the footer's inset
+    // (var(--drawer-gutter), var(--s-4) there): the tiles keep their own var(--s-4), no override; the narrow drawer keeps var(--s-2).
+    expect(rule(".sidebar.fleet-side:not(.drawer-narrow):has(.v-filter-new) .v-filter")).toContain("padding-right: var(--drawer-gutter);");
+    expect(rule(".sidebar.fleet-side:not(.drawer-narrow):has(.v-filter-new) .side-nav:has(.side-overview)")).toBe("");
     expect(css).toContain("\n  .v-filter { position: sticky; bottom: 0; z-index: 2; background: var(--bg-sidebar); }");   // the desk's, unchanged
+    // M-4827 (agy review): no top-level .v-filter rule after it may set a position (the same weight would undo sticky).
+    const sticky = css.indexOf("\n  .v-filter { position: sticky; bottom: 0;");
+    const later = [...css.slice(sticky).matchAll(/\n\.v-filter \{([^}]*)\}/g)].map(m => m[1]);
+    expect(later.filter(d => /position:/.test(d)), "a later top-level .v-filter rule sets position").toEqual([]);
   });
 });

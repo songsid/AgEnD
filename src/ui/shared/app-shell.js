@@ -486,9 +486,11 @@ function Sidebar({ route, onNewInstance, viewOnly }) {
     ${shell.side ? html`<${shell.side.Component} />` : html`<${InstanceNav} route=${route} items=${app.instances} loaded=${app.ready !== false}
         exec=${app.exec} awaiting=${app.awaiting} onPick=${closeDrawer} onNew=${canCreate && onNewInstance ? onNewInstance : null} />`}
     <${SidebarWidget} app=${app} />
-    <div class="side-foot" data-trust="navigation">
-      ${navLink("settings", settingsPath(), "settings", t("app.settings"))}
-      <${SessionMenu} />
+    ${/* M-4827 (the user's plan A): one account row — the sign-in state (its menu as before, opening upward) and a gear for Settings. */ ""}
+    <div class="side-foot account-row" data-trust="navigation">
+      <${SessionMenu} status=${true} />
+      <a class=${`icon-btn side-gear${on("settings") ? " active" : ""}`} href=${settingsPath()} aria-label=${t("app.settings")} title=${t("app.settings")}
+        aria-current=${on("settings") ? "page" : undefined} onClick=${closeDrawer}><${Icon} name="settings" /></a>
     </div>
     <${SidebarResize} />
   </aside>`;

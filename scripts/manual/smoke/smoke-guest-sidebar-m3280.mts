@@ -4,6 +4,15 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { bootFixture, shotPath, VIEWPORTS } from "../smoke-fixture/index.mts";
 const before = process.env.STAGE === "before", smoke = `smoke-guest-sidebar-m3280-${before ? "before" : "after"}`;
+// M-4827: on a phone the sort menu is a bottom sheet over a backdrop that covers its own button, so a person closes it
+// by tapping the backdrop above the sheet. Without a sheet (a desk, or an older build), the button toggles it as before.
+const closeSortMenu = async (page: any, toggle: () => Promise<unknown>, how: "tap" | "click" = "click") => {
+  const scrim = page.locator("#sidebar .nav-sheet-scrim");
+  if (!(await scrim.isVisible().catch(() => false))) { await toggle(); return; }
+  const top = await page.locator("#sidebar .nav-sheet").evaluate((e: Element) => e.getBoundingClientRect().top);
+  await scrim[how]({ position: { x: 24, y: Math.max(8, Math.round(top / 2)) } });
+  await page.waitForTimeout(300);
+};
 const fx = await bootFixture({ port: 0, oldPort: Number(process.env.HP ?? 49170), classic: false, webYaml: "  guests:\n    enabled: true", roster: [
   { name: "agent-alpha", displayName: "Atlas", backend: "codex" }, { name: "agent-beta", displayName: "Beacon", backend: "claude-code" },
   { name: "shared-room", displayName: "Shared room", backend: "codex" }, { name: "hidden-agent", displayName: "Hidden helper", backend: "claude-code" },
@@ -46,7 +55,7 @@ try {
         await page.locator('input[name="nav-sort-density"][value="compact"]').check();
         await page.locator('input[name="nav-sort-compact-name"][value="instance"]').check();
         await page.locator('input[name="nav-sort-mode"][value="recent"]').check();
-        await button().click(); await page.locator("#filterInput").fill("Beacon");
+        await closeSortMenu(page, () => button().click()); await page.locator("#filterInput").fill("Beacon");
         await page.waitForFunction(() => document.querySelectorAll("#sidebar [data-agent-row]").length === 1);
         const deadline = Date.now() + 10000;
         while (Date.now() < deadline) {
@@ -73,7 +82,7 @@ try {
         return rs.every((a, i) => rs.every((b, j) => i === j || a.right <= b.left + 1 || b.right <= a.left + 1 || a.bottom <= b.top + 1 || b.bottom <= a.top + 1));
       }), "desktop header controls do not overlap");
       await page.screenshot({ path: shotPath(smoke, `${device}-${theme}-${lang}`, tier) });
-      if (!before && tier === "guest") { await button().click(); await page.screenshot({ path: shotPath(smoke, `${device}-${theme}-${lang}`, "guest-list") }); }
+      if (!before && tier === "guest") { await closeSortMenu(page, () => button().click()); await page.screenshot({ path: shotPath(smoke, `${device}-${theme}-${lang}`, "guest-list") }); }
       results.push({ device, tier, initial, phoneCustom, stored: fx.fm.webPrefs.readGuestOwn(person), prefWrites, checks, errors });
     } finally { await ctx.close(); }
   }

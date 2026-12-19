@@ -25,6 +25,15 @@ async function drawer(page: any, phone: boolean) {
   if (phone && !(await page.locator(".shell").evaluate((el: Element) => el.classList.contains("sb-open")))) await page.locator("#sbOpen").tap();
   await page.waitForTimeout(350);
 }
+// M-4827: on a phone the sort menu is a bottom sheet over a backdrop that covers its own button, so a person closes it
+// by tapping the backdrop above the sheet. Without a sheet (a desk, or an older build), the button toggles it as before.
+const closeSortMenu = async (page: any, toggle: () => Promise<unknown>, how: "tap" | "click" = "click") => {
+  const scrim = page.locator("#sidebar .nav-sheet-scrim");
+  if (!(await scrim.isVisible().catch(() => false))) { await toggle(); return; }
+  const top = await page.locator("#sidebar .nav-sheet").evaluate((e: Element) => e.getBoundingClientRect().top);
+  await scrim[how]({ position: { x: 24, y: Math.max(8, Math.round(top / 2)) } });
+  await page.waitForTimeout(300);
+};
 async function menu(page: any, phone: boolean) {
   await drawer(page, phone);
   const b = page.locator(phone ? "#sidebar .nav-sort-phone > .nav-sort-btn" : "#sidebar .inst-head .nav-sort-btn");
@@ -34,7 +43,7 @@ async function pick(page: any, phone: boolean, group: string, value: string) {
   await menu(page, phone);
   await page.locator(`#sidebar input[name="${group}"][value="${value}"]`).check();
   await page.waitForTimeout(650);
-  await page.locator(phone ? "#sidebar .nav-sort-phone > .nav-sort-btn" : "#sidebar .inst-head .nav-sort-btn").click();
+  await closeSortMenu(page, () => page.locator(phone ? "#sidebar .nav-sort-phone > .nav-sort-btn" : "#sidebar .inst-head .nav-sort-btn").click());
 }
 try {
   for (const device of ["desk", "phone"] as const) {

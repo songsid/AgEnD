@@ -11,6 +11,8 @@
 .hub-switch-item > .icon { flex: none; }
 .hub-switch-item.is-current { flex-shrink: 0; }
 @media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) { .sidebar.fleet-side .hub-switch { margin: 0 var(--s-2) var(--s-2) var(--drawer-gutter, var(--s-3)); } }
+/* M-4827 (Art): the full drawer's rows end at one inset — the footer's, as the filter row now does (the narrow drawer keeps var(--s-2)). */
+@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) { .sidebar.fleet-side:not(.drawer-narrow) .hub-switch { margin-right: var(--drawer-gutter, var(--s-4)); } }
 .hub-switch-item.is-current { background: var(--surface); color: var(--text); box-shadow: var(--shadow-1); font-weight: var(--fw-medium); }
 a.hub-switch-item:hover { color: var(--text); }
 a.hub-switch-item:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }

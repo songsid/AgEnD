@@ -15,6 +15,15 @@ const fx = await bootFixture({ port: 0, oldPort: Number(process.env.HP ?? 49000)
 const names = fx.instances.map((i: any) => i.name);
 const results: Array<{ name: string; ok: boolean; failed: string[] }> = [];
 const isOpen = (page: any) => page.evaluate(() => document.querySelector(".shell")!.classList.contains("sb-open"));
+// M-4827: on a phone the sort menu is a bottom sheet over a backdrop that covers its own button, so a person closes it
+// by tapping the backdrop above the sheet. Without a sheet (a desk, or an older build), the button toggles it as before.
+const closeSortMenu = async (page: any, toggle: () => Promise<unknown>, how: "tap" | "click" = "click") => {
+  const scrim = page.locator("#sidebar .nav-sheet-scrim");
+  if (!(await scrim.isVisible().catch(() => false))) { await toggle(); return; }
+  const top = await page.locator("#sidebar .nav-sheet").evaluate((e: Element) => e.getBoundingClientRect().top);
+  await scrim[how]({ position: { x: 24, y: Math.max(8, Math.round(top / 2)) } });
+  await page.waitForTimeout(300);
+};
 const openDrawer = async (page: any) => { if (!(await isOpen(page))) { await page.locator("#sbOpen").tap(); await page.waitForTimeout(600); } };
 const READ = () => {
   const sb = document.querySelector("#sidebar") as HTMLElement;
@@ -63,7 +72,7 @@ try {
       await page.screenshot({ path: shotPath(SMOKE, caseName(c), "2-menu") });
       // 窄版: the drawer before M-3211 — 300 px with the page beside it, rows of 48 px, the avatars at the list's own size.
       await page.locator(`#sidebar .nav-sort-phone input[name="nav-sort-drawer"][value="narrow"]`).check(); await page.waitForTimeout(400);
-      await page.locator("#sidebar .nav-sort-phone > .nav-sort-btn").tap(); await page.waitForTimeout(300);   // the menu closes
+      await closeSortMenu(page, () => page.locator("#sidebar .nav-sort-phone > .nav-sort-btn").tap(), "tap");   // the menu closes
       await openDrawer(page);
       const nd = await page.evaluate(READ);
       need(nd.narrow && nd.w === 300 && nd.scrim && nd.rowMin >= 47.5 && nd.av.every((w: number | null) => w === 28), `窄版: 300 px beside the page, 48 px rows, 28 px avatars (${JSON.stringify({ w: nd.w, scrim: nd.scrim, rowMin: nd.rowMin, av: nd.av })})`);

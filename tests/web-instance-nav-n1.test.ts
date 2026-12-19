@@ -61,8 +61,11 @@ const hrefOf = (pg: AppPage, name: string) => pg.root.querySelectorAll("#instanc
 const activeName = (pg: AppPage) => pg.root.querySelector('#instanceList a.inst[aria-current="page"] .inst-name')?.textContent ?? null;
 const groups = (pg: AppPage) => pg.root.querySelectorAll("#instanceList .v-group-head .grow").map((g: any) => g.textContent);
 const typeFilter = async (pg: AppPage, value: string) => { const i = pg.root.querySelector("#filterInput") as any; i.value = value; fire(i, "input"); await settle(); };
-const chip = (pg: AppPage, facet: string, label: string) => pg.root.querySelectorAll(".nav-facet").find((d: any) => d.querySelector(".nav-facet-label").textContent === facet)!
-  .querySelectorAll(".nav-chip").find((c: any) => c.textContent === label).querySelector("input");
+// M-4827: 狀態 and CLI are groups in the one filter menu (the button beside the field opens it).
+const group = (pg: AppPage, name: string) => (pg.root.querySelectorAll(".nav-filter-menu fieldset.nav-filter-group") as any[]).find((g: any) => g.querySelector("legend").textContent === name)!;
+const chip = (pg: AppPage, facet: string, label: string) => group(pg, facet).querySelectorAll(".nav-chip").find((c: any) => c.textContent === label).querySelector("input");
+const openFilter = async (pg: AppPage) => { if (!pg.root.querySelector(".nav-filter-menu")) { (pg.root.querySelector(".nav-filter-btn") as any).click(); await settle(); } };
+const clearFilters = async (pg: AppPage) => { await openFilter(pg); (pg.root.querySelector(".nav-filter-reset") as any).click(); await settle(); };
 
 describe("one list on every page", () => {
   it("Chat, View and Fleet show the same list — the same element, never remounted by navigation — with tag groups", async () => {
@@ -120,7 +123,7 @@ describe("the filter: text, status and CLI, the same on every page and kept by t
 
   it("status chips: needs you, then working + idle; the count says it is filtered", async () => {
     const pg = await app("/ui/chat/web-dev");
-    (pg.root.querySelectorAll(".nav-facet-head")[0] as any).click(); await settle();
+    await openFilter(pg);
     fire(chip(pg, "Status", "needs you"), "change"); await settle();
     expect(rowNames(pg)).toEqual(["api-server"]);
     // Three clicks before the list renders again: each one counts.
@@ -133,22 +136,21 @@ describe("the filter: text, status and CLI, the same on every page and kept by t
 
   it("CLI chips list the backends present; text and chips combine", async () => {
     const pg = await app("/ui/chat/web-dev");
-    (pg.root.querySelectorAll(".nav-facet-head")[1] as any).click(); await settle();
-    const labels = pg.root.querySelectorAll(".nav-facet").find((d: any) => d.querySelector(".nav-facet-label").textContent === "CLI")!
-      .querySelectorAll(".nav-chip").map((c: any) => c.textContent);
+    await openFilter(pg);
+    const labels = group(pg, "CLI").querySelectorAll(".nav-chip").map((c: any) => c.textContent);
     expect(labels).toEqual(["Claude Code", "Codex", "Grok Build", "Kiro CLI"]);
     fire(chip(pg, "CLI", "Claude Code"), "change"); await settle();
     expect([pinnedNames(pg), rowNames(pg)]).toEqual([["web-dev"], ["room-1"]]);
     await typeFilter(pg, "room");
     expect(rowNames(pg)).toEqual(["room-1"]);
-    (pg.root.querySelector(".nav-facet-reset") as any).click(); await settle();
+    await clearFilters(pg);
     expect(rowNames(pg)).toEqual(["room-1"]);
   });
 
   it("a page load keeps the filter (this browser's storage); a corrupt or foreign value is ignored", async () => {
     const pg = await app("/ui/chat/web-dev");
     await typeFilter(pg, "doc");
-    (pg.root.querySelectorAll(".nav-facet-head")[0] as any).click(); await settle();
+    await openFilter(pg);
     fire(chip(pg, "Status", "idle"), "change"); await settle();
     const saved = pg.storage.get("agend_instance_filter") ?? null;
     expect(saved, "kept in this browser's storage").not.toBeNull();
@@ -158,7 +160,7 @@ describe("the filter: text, status and CLI, the same on every page and kept by t
     // Kept: the known status; dropped: a non-string query, an unknown status, a non-list CLI.
     const bad = await reload(again, "/ui/chat/web-dev", { agend_instance_filter: '{"q":5,"status":["bogus","idle"],"cli":"x"}' });
     expect([rowNames(bad), (bad.root.querySelector("#filterInput") as any).value]).toEqual([["docs-writer"], ""]);
-    expect(bad.root.querySelectorAll(".nav-facet-n").map((n: any) => n.textContent), "one status chip on, no CLI chip").toEqual(["1"]);
+    expect(bad.root.querySelectorAll(".nav-filter-n").map((n: any) => n.textContent), "one status chip on, no CLI chip").toEqual(["1"]);
     const broken = await reload(bad, "/ui/chat/web-dev", { agend_instance_filter: "{not json" });
     expect(rowNames(broken).length).toBe(5);
   });
@@ -204,7 +206,7 @@ describe("the open instance stays on top while a filter is on (#1936)", () => {
   });
   it("the same on View, Details and Log, and by status / CLI facets; a favorite open instance is pinned, not listed under Favorites", async () => {
     const pg = await app("/view/docs-writer");
-    (pg.root.querySelectorAll(".nav-facet-head")[1] as any).click(); await settle();
+    await openFilter(pg);
     fire(chip(pg, "CLI", "Codex"), "change"); await settle();
     expect([pinnedNames(pg), rowNames(pg), pinnedBlock(pg).querySelector("a.inst").getAttribute("href")]).toEqual([["docs-writer"], ["api-server"], "/ui/chat/docs-writer"]);
     await go("/ui/fleet/agent/qa-bot");
@@ -277,95 +279,46 @@ describe("the anonymous View reader", () => {
     await pg.mount(h(Shell, { panels: PANELS, onNewInstance() {}, viewOnly: true }));
     await settle(3);
     expect([groups(pg), rowNames(pg), hrefOf(pg, "beta"), activeName(pg)]).toEqual([["G", "Other"], ["alpha", "beta"], "/view/beta", "alpha"]);
-    expect(pg.root.querySelectorAll(".nav-facet").map((d: any) => d.querySelector(".nav-facet-label").textContent)).toEqual(["CLI"]);
+    await openFilter(pg);
+    expect(pg.root.querySelectorAll(".nav-filter-group legend").map((d: any) => d.textContent)).toEqual(["CLI"]);
   });
 });
 
-// #1776: the "N / M" count sits on the facet headers' row, at its right end — not on a row of its own under them. The
-// headers, an open group's list and the reset wrap in their own box beside it, so nothing pushes the count down.
-describe("#1776: the count is on the facet headers' row", () => {
-  const facetsRow = (pg: AppPage) => pg.root.querySelector(".v-filter .nav-facets") as any;
-  const shape = (pg: AppPage) => {
-    const row = facetsRow(pg);
-    return {
-      children: [...row.children].map((c: any) => c.className.split(" ")[0]),
-      groups: [...row.querySelector(".nav-facet-groups").children].map((c: any) => c.className.split(" ")[0]),
-      count: row.querySelector(".nav-shown")?.textContent ?? null,
-      live: row.querySelector(".nav-shown")?.getAttribute("aria-live") ?? null,
-      ownRow: [...(pg.root.querySelector(".v-filter") as any).children].some((c: any) => c.classList.contains("note")),
-    };
+// #1776 / #2401, then M-4827 (the user's plan A): one filter row — the field, the filter button, (on a phone) sort and +.
+// The "N / M" count is inside the field, at its right end, only while the filter filters; Clear is in the filter menu,
+// only once a filter is set. Nothing sits on a row of its own under the field.
+describe("M-4827: one filter row; the count in the field, only while filtering", () => {
+  const seen = (pg: AppPage) => {
+    const row = pg.root.querySelector(".v-filter") as any, count = row.querySelector(".v-filter-box .nav-shown");
+    return { kids: [...row.children].map((c: any) => c.className.split(" ")[0]).filter((c: string) => !["nav-sort", "icon-btn"].includes(c)),
+      count: count?.textContent ?? null, live: count?.getAttribute("aria-live") ?? null, badge: row.querySelector(".nav-filter-n")?.textContent ?? null };
   };
-
-  it("folded and open, filtered or not: the headers (and the reset) in their box, the count after it, in the same row", async () => {
-    const pg = await app("/ui/chat/web-dev", { agend_nav_facets: '{"status":false,"cli":false}' });
-    // #2401: two children — the headers' box, and the end column (the count, its "shown", Clear)
-    expect(shape(pg)).toEqual({ children: ["nav-facet-groups", "nav-facet-end"], groups: ["nav-facet", "nav-facet"], count: "5 / 5", live: "polite", ownRow: false });
-    (pg.root.querySelector(".nav-facet-head") as any).click(); await settle();
+  it("unfiltered: the field and the filter button, no count; filtered by status or text: the count in the field", async () => {
+    const pg = await app("/ui/chat/web-dev");
+    expect(seen(pg)).toEqual({ kids: ["v-filter-box", "nav-filter"], count: null, live: null, badge: null });
+    await openFilter(pg);
     fire(chip(pg, "Status", "needs you"), "change"); await settle();
-    expect(shape(pg), "a group open, a filter set: count+reset in nav-filter-row; groups box unchanged").toEqual({
-      children: ["nav-facet-groups", "nav-facet-end"], groups: ["nav-facet", "nav-facet"], count: "1 / 5 shown", live: "polite", ownRow: false });
-    expect(facetsRow(pg).querySelector(".nav-facet-groups .nav-facet-list"), "the open list is under its header, in the box").not.toBeNull();
-    expect(facetsRow(pg).querySelector(".nav-facet-end .nav-facet-reset"), "reset button is inside nav-facet-end").not.toBeNull();
-    expect(facetsRow(pg).querySelector(".nav-facet-groups .nav-facet-reset"), "reset button NOT in nav-facet-groups").toBeNull();
+    expect(seen(pg)).toEqual({ kids: ["v-filter-box", "nav-filter"], count: "1 / 5 shown", live: "polite", badge: "1" });
+    const input = pg.root.querySelector("#filterInput") as any;
+    expect([input.getAttribute("placeholder"), pg.root.querySelector(".v-filter-box .sr-only")!.textContent],
+      "Art: the short placeholder beside the count; the field's name stays the full sentence").toEqual(["Filter", "Filter: name, model, backend"]);
+    await clearFilters(pg);
+    expect(seen(pg)).toEqual({ kids: ["v-filter-box", "nav-filter"], count: null, live: null, badge: null });
+    expect((pg.root.querySelector("#filterInput") as any).getAttribute("placeholder"), "unfiltered: the full placeholder").toBe("Filter: name, model, backend");
+    await typeFilter(pg, "ap");
+    expect([seen(pg).count, seen(pg).badge], "text filters too; the badge counts menu filters only").toEqual(["1 / 5 shown", null]);
   });
-
-  it("one CLI (no CLI group): the count beside the Status header, still in that row", async () => {
+  it("Clear is in the menu only once a filter is set, and carries no style attribute (#1300)", async () => {
+    const pg = await app("/ui/chat/web-dev");
+    await openFilter(pg);
+    expect(pg.root.querySelector(".nav-filter-reset")).toBeNull();
+    fire(chip(pg, "Status", "needs you"), "change"); await settle();
+    const reset = pg.root.querySelector(".nav-filter-menu .nav-filter-reset") as any;
+    expect([reset.textContent, reset.getAttribute("style")]).toEqual(["Clear", null]);
+  });
+  it("one CLI (no CLI group): the menu has Status only", async () => {
     const pg = await app("/ui/chat/web-dev", {}, [live("web-dev"), live("api-server")]);
-    expect(shape(pg)).toEqual({ children: ["nav-facet-groups", "nav-facet-end"], groups: ["nav-facet"], count: "2 / 2", live: "polite", ownRow: false });
-  });
-
-  it("the rules: the row does not wrap; the headers may shrink; the count keeps its width at the right end", async () => {
-    const { readFileSync } = await import("node:fs");
-    const { join } = await import("node:path");
-    const css = readFileSync(join(process.cwd(), "src", "ui", "shared", "app.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
-    const decl = (sel: string) => [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(m => m[1]!.split(",").map(s => s.trim()).includes(sel)).map(m => m[2]!).join(";");
-    expect(decl(".nav-facets")).toMatch(/position:\s*relative/);
-    expect(decl(".nav-facet-list")).toMatch(/position:\s*absolute/);
-    expect(decl(".nav-facet-list")).toMatch(/overflow-y:\s*auto/);
-    expect(decl(".nav-facet-groups")).toMatch(/min-width:\s*0/);
-    expect(decl(".nav-facet-end")).toMatch(/flex:\s*none/);
-    expect(decl(".nav-facet-end")).toMatch(/display:\s*grid/);
-    expect(decl(".nav-facet-end > *")).toMatch(/grid-area:\s*1\s*\/\s*1/);
-    for (const rule of [/opacity:\s*0/, /pointer-events:\s*none/]) expect(decl(".nav-shown.is-set")).toMatch(rule);
-    expect(decl(".nav-facet-end .is-idle")).toMatch(/visibility:\s*hidden/);
-  });
-
-  it("#2401: Clear is always there — idle by a class (never a style attribute, #1300)", async () => {
-    const pg = await app("/ui/chat/web-dev", { agend_nav_facets: '{"status":false,"cli":false}' });
-    const end = () => pg.root.querySelector(".nav-facets .nav-facet-end") as any;
-    const seen = () => {
-      const reset = end().querySelector(".nav-facet-reset");
-      return { reset: reset && { idle: reset.classList.contains("is-idle"), style: reset.getAttribute("style") },
-        word: end().querySelector(".nav-shown-word")?.textContent ?? null, style: end().getAttribute("style") };
-    };
-    expect(seen(), "no facet set").toEqual({ reset: { idle: true, style: null }, word: null, style: null });
-    (pg.root.querySelector(".nav-facet-head") as any).click(); await settle();
-    fire(chip(pg, "Status", "needs you"), "change"); await settle();
-    expect(seen(), "a facet set").toEqual({ reset: { idle: false, style: null }, word: " shown", style: null });
-    expect(pg.root.querySelector(".nav-facet-groups .nav-facet-reset"), "Clear is not in the headers' box").toBeNull();
-    (pg.root.querySelector(".nav-facet-reset") as any).click(); await settle();
-    expect(seen(), "cleared").toEqual({ reset: { idle: true, style: null }, word: null, style: null });
-  });
-
-  it("#2401 (Prism r1): with no open list beside it the column is compact — a facet set, Clear in the count's place", async () => {
-    const pg = await app("/ui/chat/web-dev", { agend_nav_facets: '{"status":false,"cli":false}' });
-    const row = () => facetsRow(pg);
-    const state = () => ({ compact: row().classList.contains("compact"), countSet: row().querySelector(".nav-shown").classList.contains("is-set"),
-      count: row().querySelector(".nav-shown").textContent, title: row().querySelector(".nav-facet-reset").getAttribute("title") || null,  // Preact leaves "" once set: no tooltip
-      sum: [...row().querySelectorAll(".nav-facet")].map((g: any) => !!g.querySelector(".nav-facet-n")) });
-    expect(state(), "all folded, nothing set").toEqual({ compact: true, countSet: false, count: "5 / 5", title: null, sum: [false, false] });
-    (pg.root.querySelector(".nav-facet-head") as any).click(); await settle();
-    expect(state().compact, "Status open: still compact").toBe(true);
-    fire(chip(pg, "Status", "needs you"), "change"); await settle();
-    expect(state(), "Status open, a facet set").toEqual({ compact: true, countSet: true, count: "1 / 5 shown", title: "1 / 5 shown", sum: [true, false] });
-    (pg.root.querySelector(".nav-facet-head") as any).click(); await settle();
-    expect(state(), "folded again, the facet still set: compact, the summary on Status").toEqual({ compact: true, countSet: true, count: "1 / 5 shown", title: "1 / 5 shown", sum: [true, false] });
-    (pg.root.querySelector(".nav-facet-reset") as any).click(); await settle();
-    expect(state(), "Clear while folded").toEqual({ compact: true, countSet: false, count: "5 / 5", title: null, sum: [false, false] });
-  });
-
-  it("#2401 (Prism r1): one CLI — its group open is a one-line list, so the column stays compact", async () => {
-    const pg = await app("/ui/chat/web-dev", { agend_nav_facets: '{"status":false,"cli":true}' }, [live("web-dev"), live("api-server")]);
-    expect(facetsRow(pg).classList.contains("compact")).toBe(true);
+    await openFilter(pg);
+    expect(pg.root.querySelectorAll(".nav-filter-group legend").map((d: any) => d.textContent)).toEqual(["Status"]);
   });
 });
