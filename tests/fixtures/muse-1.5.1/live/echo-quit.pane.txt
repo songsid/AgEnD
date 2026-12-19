@@ -1,0 +1,36 @@
+  Muse Code 1.5.1
+
+  Terminal background not detected, so colors assume a dark background. If text is hard to read, open /theme and set
+  Terminal background to light.
+
+❯ hello echo
+
+◆ echo: hello echo
+
+To continue this session, run muse resume 01a28e75-417f-78c1-a99a-91cc455bdcda
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+Pane is dead (status 0, Sat Dec 19 13:19:41 2026)

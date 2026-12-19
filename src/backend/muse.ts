@@ -93,7 +93,7 @@ function isMuseStatusBar(row: string): boolean {
  *   Set an API key
  *   ↓↑ to select · Esc to quit                (the hint row)
  */
-const MUSE_DIALOG_CHROME = /Allow this (?:tool|command)|Approve this (?:tool|command)|^\s*[>❯]?\s*1\s+(?:Allow|Approve|Trust)\b|Use Up\/Down|Esc (?:quits|to cancel)|↓↑ to select|·\s*Enter to choose\b/i;
+const MUSE_DIALOG_CHROME = /Allow this (?:tool|command)|Approve this (?:tool|command)|^\s*[>❯]?\s*1\s+(?:Allow|Approve|Trust)\b|Use Up\/Down|Esc (?:quits|to cancel|to reject)|↓↑ to select|·\s*Enter to choose\b/i;
 /** The status bar is one row; a long cwd in a narrow pane wraps it onto a few more. */
 const MUSE_MAX_STATUS_ROWS = 4;
 /**
@@ -706,6 +706,48 @@ function museApprovalScreen(pane: string): { screen: string[]; top: number; bott
   // so it still proceeds.
   if (museInputBox(pane, MUSE_BUSY) !== null) return null;
   return { screen, top, bottom };
+}
+
+/**
+ * M-4822 (muse 1.5.1): the remote-host trust prompt of muse's `muse remote` relay, shown when a peer on another machine
+ * messages a session here and that host is not trusted yet. From the 1.5.1 binary's strings (not rendered live: it
+ * needs a relay and a signed-in account):
+ *   Trust this host? Its messages will reach every app on this machine.
+ *   Compare the host id with the "this host" line of `muse remote hosts trusted` on that machine.
+ *   1. Allow once
+ *   2. Reject
+ *   Enter to confirm · Esc to reject
+ * "Allow once" is preselected, so a delivery's Enter would trust the host. Held, never answered: a person decides.
+ * Holding is the safe direction, so it counts as live anywhere in the current input block (or, with no separator, in
+ * the last screenful), with or without a composer drawn beside it.
+ */
+export const MUSE_HOST_TRUST_PROMPT = /^[ \t]*Trust this host\? Its messages will reach/m;
+const MUSE_HOST_TRUST_SIGN = /Esc to reject|^[ \t]*[❯›⟩>]?[ \t]*1[.)]?[ \t]+Allow once\b/;
+function museHostTrustBlock(pane: string): string[] | null {
+  const screen = stripSgr(pane).replace(/\r/g, "").split("\n");
+  while (screen.length && !screen[screen.length - 1].trim()) screen.pop();
+  const bottom = museBottomSeparator(screen);
+  let rows: string[];
+  if (bottom < 0) rows = screen.slice(-16);
+  else {
+    let top = -1;
+    for (let i = bottom - 1; i >= 0; i--) if (MUSE_SEPARATOR.test(screen[i])) { top = i; break; }
+    // The prompt may sit in the block above the bottom separator, just above the input box (10 rows, as the idle
+    // proof's dialog check), or (drawn under the box) below it.
+    rows = [...screen.slice(Math.max(0, top - 10), bottom), ...screen.slice(bottom + 1)];
+  }
+  const at = rows.findIndex(row => MUSE_HOST_TRUST_PROMPT.test(row));
+  if (at < 0) return null;
+  // The prompt runs to its last sign (the "Esc to reject" footer, or the "1. Allow once" row): no status bar after it.
+  let end = -1;
+  for (let i = rows.length - 1; i > at; i--) if (MUSE_HOST_TRUST_SIGN.test(rows[i]!)) { end = i; break; }
+  return end < 0 ? null : rows.slice(at, end + 1);
+}
+export function museHostTrustActive(pane: string): boolean { return museHostTrustBlock(pane) !== null; }
+/** Which request: the prompt's own rows (a host id line, if muse shows one, makes each host's request distinct). */
+export function museHostTrustIdentity(pane: string): string | null {
+  const rows = museHostTrustBlock(pane);
+  return rows ? "host-trust:" + rows.map(row => row.trim()).filter(Boolean).join(" | ").slice(0, 400) : null;
 }
 
 export function museApprovalPromptActive(pane: string): boolean {
@@ -1463,7 +1505,9 @@ export class MuseBackend implements CliBackend {
       // enterprise policy can pin approval on). Muse's menus are numbered with
       // the first option preselected, same shape as the trust dialog.
       {
-        pattern: /Allow this (tool|command)|Approve this (tool|command)|1\s+(Allow|Approve)/i,
+        // M-4822: "Allow once" is excluded: it is the remote-host trust prompt's first option ("1  Allow once" would
+        // otherwise match), which is held for a person, never answered here.
+        pattern: /Allow this (tool|command)|Approve this (tool|command)|1\s+(Allow(?! once\b)|Approve)/i,
         keys: ["1", "Enter"],
         description: "Muse tool approval — allow",
       },
@@ -1480,6 +1524,19 @@ export class MuseBackend implements CliBackend {
         blocksDelivery: true,
         inputBlocked: true,
         description: "Muse approval prompt — waiting for a human choice, never auto-approving",
+      },
+      {
+        // M-4822: muse 1.5.1's remote-host trust prompt. Never answered: Enter takes the preselected "Allow once",
+        // which would let another machine's messages reach every app here. Deliveries hold; a person decides.
+        pattern: MUSE_HOST_TRUST_PROMPT,
+        isActive: museHostTrustActive,
+        requestIdentity: museHostTrustIdentity,
+        interactionKind: "permission",
+        keys: [],
+        holdOnly: true,
+        blocksDelivery: true,
+        inputBlocked: true,
+        description: "Muse \"Trust this host?\" (remote host) — waiting for a human choice, never answered here",
       },
       {
         // M-4287: the agent's structured question. A delivery's Enter would answer it with the option under the cursor
