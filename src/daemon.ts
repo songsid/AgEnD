@@ -695,6 +695,7 @@ type SubmitProof = "submitted" | "stranded" | "unproven" | "unverifiable";
  * a redraw swallowed.
  */
 interface PaneEvidence {
+  working?: boolean;
   /** A positively owned Codex composer still contains an earlier AgEnD envelope; idle does not authorize appending. */
   unsubmittedAgendInput?: true;
   /** Metadata from this pre-input picture; committed only after a successful, still-owned input submission. */
@@ -8614,11 +8615,24 @@ export class Daemon extends EventEmitter {
     this.broadcastFleetMessage({ type: "turn_activity", instanceName: this.name, at: now });
   }
 
+  // #5553: one successful idle Enter can own only the next working → settled idle edge.
+  // This is a presentation hint, never a consumed receipt or authority to forward.
+  private turnSubmit?: { id: string; attempt: number; current: () => boolean; started: boolean; until: number };
+
+  private tracksWorkingSubmit(): boolean {
+    return this.backend?.binaryName === "agy" || this.backend?.binaryName === "muse";
+  }
+
   /**
    * M-3239: on the pane's idle edge, after a moment for the transcript's last lines: the turn's final text, when it
    * messaged no one — the fleet tells the dispatcher of a claimed card if that text asks a question.
    */
   private noteTurnEdge(state: string): void {
+    if (this.turnSubmit && state !== "idle") {
+      if (state === "working" && !this.turnSubmit.started && Date.now() <= this.turnSubmit.until && this.turnSubmit.current()) {
+        this.turnSubmit.started = true;
+      } else this.turnSubmit = undefined;
+    }
     if (state !== "idle") {
       if (this.turnEndTimer) { clearTimeout(this.turnEndTimer); this.turnEndTimer = null; }
       if (state === "working") {this.turnWatch.begin(Date.now());this.hubRoomTurnActivityStart??=this.hubRoomTranscriptActivity;{const hubTurn=this.hubAnswerTurn;if(hubTurn)hubTurn.sawWorking=true;}}
@@ -8632,6 +8646,12 @@ export class Daemon extends EventEmitter {
     this.turnEndTimer = setTimeout(() => {
       this.turnEndTimer = null;                                        // a working edge before this cancels it: the turn went on
       const turn = this.turnWatch.end();
+      const submitted = this.turnSubmit;
+      this.turnSubmit = undefined;
+      if (turn && submitted?.started && submitted.current()) {
+        try { this.deliveryOutbox?.clearTurnAttention?.(submitted.id, this.bootId, submitted.attempt); }
+        catch (err) { this.logger.warn({ err }, "Could not retire delivery alert"); }
+      }
       // A Claude/Codex compaction spinner is not a completed model turn. Require fresh tool/text evidence.
       const bin=this.backend?.binaryName,needsTranscript=bin==="claude"||bin==="codex";
       const realWork=!needsTranscript||this.hubRoomTurnActivityStart!==null&&this.hubRoomTranscriptActivity>this.hubRoomTurnActivityStart;
@@ -12878,6 +12898,8 @@ export class Daemon extends EventEmitter {
     onInputHeld?: (why: EnterHeldReason) => void,
     acceptsDraft?: (pane: string) => boolean,
   ): Promise<boolean> {
+    // Muse's routine second Enter belongs to the same paste.
+    if (phase !== "queue-less-defensive-retry") this.turnSubmit = undefined;
     if (!(await this.waitForInputTransientToClear(phase))) return false;
     return this.sendDeliveryEnterAfterAvailability(phase, stillCurrent, durableAttempt, onInputHeld, acceptsDraft);
   }
@@ -13046,6 +13068,7 @@ export class Daemon extends EventEmitter {
 
   /** A pre-existing native busy-paste race: retry bytes only after an exact, owned zero-input acknowledgement. */
   private async sendDeliveryPaste(text: string, stillCurrent?: () => boolean): Promise<boolean> {
+    this.turnSubmit = undefined;
     const pane = this.tmux!, native = this.nativePaneLifecycle;
     if (!native) return pane.pasteBuffer(text);
     const backend = this.backend, generation = this.spawnGeneration, fence = this.launchFenceEpoch, windowId = pane.getWindowId();
@@ -13486,6 +13509,20 @@ export class Daemon extends EventEmitter {
         if (steerComposerProof && performance.now() > steerEnterDeadline) return this.failDelivery(verdict, status, "submit-enter", "pre-enter-deadline");
         return this.failDelivery(verdict, status, "submit-enter", "tmux-send-keys-failed");
       }
+      // An immediate new busy frame can prove submission even if the echo has
+      // scrolled away. Only an owned, single idle paste in an empty pane qualifies.
+      const workingSubmit = attempt === 1 && !nativeOwner && !rawPaste && !steer && !handingOffToNativeQueue
+        && !humanAttempt && !humanVerificationId && !!signature.takenMarker && !!windowId && this.tracksWorkingSubmit()
+        && pasteBaseline?.working === false && pasteBaseline.inputEmpty && pasteBaseline.queueKnown
+        && !pasteBaseline.queued && !pasteBaseline.payload
+        ? () => steerCurrent() && tmuxAtWrite?.getWindowId() === windowId : undefined;
+      if (workingSubmit && durableAttempt && workingSubmit()) {
+        // #5553: a swallowed Enter followed by an unattributed turn within 10s
+        // can still retire the display-only alert. The row remains uncertain in
+        // delivery_status, with no consumption, retry or forwarding authority.
+        this.turnSubmit = { id: durableAttempt.deliveryId, attempt: durableAttempt.attemptNo,
+          current: workingSubmit, started: false, until: Date.now() + 10_000 };
+      }
       this.commitPreInputQuotaHistory(pasteBaseline);
       // The proof's whole budget, from the Enter: every capture and dialog probe inside it, a late answer dropped.
       const steerProofDeadline = performance.now() + NATIVE_QUEUE_PASTE_VERIFY_MS + POST_ENTER_PROOF_WINDOW_MS;
@@ -13782,6 +13819,7 @@ export class Daemon extends EventEmitter {
           pasteBaseline,
           "idle-to-busy-retry",
           !rawPaste,
+          workingSubmit,
         );
         if (becameBusy) {
           if (status) this.emit("message_confirmed", status); // ✅
@@ -13938,6 +13976,7 @@ export class Daemon extends EventEmitter {
     baseline: PaneEvidence | null,
     retryPhase: string,
     allowRecoveryEnter = true,
+    workingSubmit?: () => boolean,
   ): Promise<boolean> {
     // The window this confirmation is about (#1490). The waits below can span a recoverWindow, which replaces
     // this.tmux with a new TmuxManager, so its identity (with the spawn generation) is the fence. A recovery Enter or
@@ -13972,7 +14011,8 @@ export class Daemon extends EventEmitter {
       // proves a swallowed Enter only once it outlasts the window; an early one is polled through. Codex keeps its rule.
       const strandMustPersist = !!this.backend?.readInputRow;
       for (;;) {
-        proof = await proofNow();
+        proof = await this.confirmSubmitted(signature, baseline, current, workingSubmit
+          ? () => Date.now() <= firstDeadline && workingSubmit() : undefined);
         if (!current()) return false;
         if (proof === "submitted") return true;
         if ((proof === "stranded" && !strandMustPersist) || Date.now() >= firstDeadline) break;
@@ -14038,7 +14078,7 @@ export class Daemon extends EventEmitter {
   }
 
   private async confirmSubmitted(
-    signature: SubmissionSignature, baseline: PaneEvidence | null, owned?: () => boolean,
+    signature: SubmissionSignature, baseline: PaneEvidence | null, owned?: () => boolean, workingSubmit?: () => boolean,
   ): Promise<SubmitProof> {
     // `owned`: the attempt's window fence (#1514 review), asked before the capture and again before judging it —
     // judging can retire the spawn's input guard, so a capture of a replaced window must not even be judged.
@@ -14050,6 +14090,15 @@ export class Daemon extends EventEmitter {
     if (owned && !owned()) return "unproven";
     const onPane = pane === null ? "unproven" : this.judgeSubmission(pane, signature, baseline);
     if (onPane === "submitted") return onPane;
+    // Only the initial live viewport can prove the transition. Never use scrollback,
+    // a retry, or this fallback for a human receipt. A draft or queue vetoes it.
+    if (workingSubmit && pane && onPane === "unproven" && workingSubmit()) {
+      const seen = this.paneEvidence(pane, signature);
+      if (seen.working && seen.inputEmpty && seen.queueKnown && !seen.queued
+        && !this.backend?.getRuntimeDialogs?.().some(d => Daemon.dialogMatches(d, pane))) {
+        return this.submittedProof();
+      }
+    }
     const t = signature.transcript;
     const found = await this.transcriptLook(signature);
     if (t?.validate && !await t.validate()) return "unproven";
@@ -14343,6 +14392,7 @@ export class Daemon extends EventEmitter {
       payload: countOccurrences((this.backend?.submissionEvidencePane?.(pane) ?? pane).replace(/\s+/g, ""), signature.value),
       strandedInput: input != null && inputShowsPastedText(input.text, signature.value),
       collapsedPastes: input?.collapsedPastes ?? 0,
+      working: this.tracksWorkingSubmit() && this.backend?.getBusyPattern?.()?.test(pane),
       inputReadable: input != null,
       inputEmpty: input != null && input.text === "" && !input.collapsedPastes,
       queueKnown: input?.queueKnown !== false,
