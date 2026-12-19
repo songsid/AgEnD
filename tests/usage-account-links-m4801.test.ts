@@ -62,6 +62,18 @@ async function panel(o: { lang?: string; compact?: boolean; focus?: string; url?
   return pg;
 }
 
+describe("the link's tap target (a phone capture measured 20 px)", () => {
+  it("on a coarse pointer it is at least the tap size; the desk rule is unchanged", async () => {
+    const { readFileSync } = await import("node:fs");
+    const css = readFileSync("src/ui/shared/app.css", "utf8");
+    expect(css).toContain(".u-manage-account { display: block; flex-shrink: 0; }");
+    const touch = /@media \(pointer: coarse\) \{ \.u-manage-account \{([^}]*)\} \}/.exec(css);
+    expect(touch?.[1]).toMatch(/min-height: var\(--tap\)/);
+    expect(touch?.[1]).toMatch(/display: flex; align-items: center/);
+    expect(css.indexOf(touch![0])).toBeGreaterThan(css.indexOf(".u-manage-account { display: block"));   // after, so it wins
+  });
+});
+
 describe("the panel → Settings", () => {
   it("one id both sides share: the CLI and the profile (empty for the default login)", () => {
     expect(agents.accountAnchor("claude-code", "work")).toBe("account:claude-code:work");
