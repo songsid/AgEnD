@@ -93,7 +93,8 @@ describe("public status to the existing tmux control attachment", () => {
     const h = fixture();
     const read = vi.spyOn(h.control, "read");
     for (let i = 0; i < 25; i++) expect(h.context()).toBeNull();
-    expect(read).toHaveBeenCalledExactlyOnceWith({ kind: "capture", session: "context-fixture", window: "@1", history: 60 }, 2_000);
+    expect(read).toHaveBeenCalledExactlyOnceWith({ kind: "capture", session: "context-fixture", window: "@1", history: 60 }, 2_000, h.manager);
+    expect(read.mock.calls[0][2]).toBe(h.manager);
     expect(attachment.stdin.write).toHaveBeenCalledOnce();
     expect(attachment.stdin.write.mock.calls[0][0]).toContain("capture-pane");
     expect(attachment.stdin.write.mock.calls[0][0]).toContain("'-60'");

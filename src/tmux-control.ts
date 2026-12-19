@@ -177,6 +177,7 @@ export class TmuxControlClient extends EventEmitter implements TmuxReadPort, Pan
 
   stop(): void {
     this.stopped = true;
+    this.invalidateCaptures();
     this.reads.stop();
     this.clearSafetySweepSlots();
     if (this.reconnectTimer) {
@@ -194,11 +195,33 @@ export class TmuxControlClient extends EventEmitter implements TmuxReadPort, Pan
     return session === this.sessionName && socket === this.socket;
   }
 
-  read(query: TmuxReadQuery, timeoutMs = 10_000): Promise<string> {
+  // An epoch lasts at most one synchronous dispatch. Even a still-pending
+  // read cannot satisfy a later turn (output notifications can lag a frame).
+  private captures?: Map<string, { owner: object; result: Promise<string> }>;
+
+  invalidateCaptures(): void { this.captures = undefined; }
+
+  read(query: TmuxReadQuery, timeoutMs = 10_000, owner: object = this): Promise<string> {
     if (!this.isFor(query.session, tmuxSocket())) {
       return Promise.reject(new TmuxReadError("command", "tmux read scope mismatch"));
     }
-    try { return this.reads.read(tmuxReadArgs(query), timeoutMs); }
+    try {
+      const args = tmuxReadArgs(query);
+      if (query.kind !== "capture" || !Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+        return this.reads.read(args, timeoutMs);
+      }
+      if (!this.captures) {
+        const epoch = this.captures = new Map();
+        queueMicrotask(() => { if (this.captures === epoch) this.invalidateCaptures(); });
+      }
+      const epoch = this.captures;
+      const key = JSON.stringify([timeoutMs, ...args]);
+      const pending = epoch.get(key);
+      if (pending?.owner === owner) return pending.result;
+      const result = this.reads.read(args, timeoutMs);
+      epoch.set(key, { owner, result });
+      return result;
+    }
     catch (error) { return Promise.reject(error); }
   }
 
@@ -209,6 +232,7 @@ export class TmuxControlClient extends EventEmitter implements TmuxReadPort, Pan
   async registerWindow(windowId: string): Promise<void> {
     this.lostWindows.delete(windowId);
     this.recoveredAt.delete(windowId);
+    this.invalidateCaptures();
     this.registeredWindows.add(windowId);
     this.registrationTokens.set(windowId, ++this.registrationSerial);
     await this.resolvePane(windowId);
@@ -216,6 +240,7 @@ export class TmuxControlClient extends EventEmitter implements TmuxReadPort, Pan
 
   /** Unregister a window (call on killWindow) */
   unregisterWindow(windowId: string): void {
+    this.invalidateCaptures();
     this.registeredWindows.delete(windowId);
     this.registrationTokens.delete(windowId);
     this.resolveFailures.delete(windowId);
@@ -284,6 +309,7 @@ export class TmuxControlClient extends EventEmitter implements TmuxReadPort, Pan
    * without arming it is precisely the bug this exists to prevent.
    */
   private resetPaneObservations(): void {
+    this.invalidateCaptures();
     this.paneToWindow.clear();
     this.lastOutputAt.clear();
     this.lastOutputAtMono.clear();
@@ -398,6 +424,7 @@ export class TmuxControlClient extends EventEmitter implements TmuxReadPort, Pan
       const paneId = output.trim();
       if (!current() || !paneId) return;
       this.lostWindows.delete(windowId);
+      this.invalidateCaptures();
       this.registeredWindows.add(windowId);
       this.registrationTokens.set(windowId, token);
       this.resolveFailures.delete(windowId);
@@ -715,6 +742,7 @@ export class TmuxControlClient extends EventEmitter implements TmuxReadPort, Pan
         const atMono = this.mono(); // monotonic for isIdle elapsed checks
         const paneId = match[1];
         const windowId = this.paneToWindow.get(paneId);
+        this.invalidateCaptures();
         this.lastOutputAt.set(paneId, at);
         this.lastOutputAtMono.set(paneId, atMono);
         if (windowId) {
