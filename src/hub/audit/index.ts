@@ -198,9 +198,22 @@ export function createHubAudit(options: HubAuditOptions): HubAuditStore {
     exposure_id, owner_at_event, grant_id, grant_revision, policy_version, content_ref, reason_code, code_id, component_sequence, prev_hash, hash)
     VALUES (@sequence, @id, @at, @request_id, @actor, @action, @result, @message_id, @room_id, @fleet_id, @exposure_id, @owner_at_event,
     @grant_id, @grant_revision, @policy_version, @content_ref, @reason_code, @code_id, @component_sequence, @prev_hash, @hash)`);
+  const selectHead = db.prepare("SELECT sequence, hash FROM hub_audit_head WHERE singleton = 1");
+  const upsertHead = db.prepare("INSERT INTO hub_audit_head(singleton, sequence, hash) VALUES(1, ?, ?) ON CONFLICT(singleton) DO UPDATE SET sequence = excluded.sequence, hash = excluded.hash");
+  const selectContent = db.prepare("SELECT record_id, nonce, ciphertext FROM hub_audit_content WHERE ref = ?");
+  const updateContentBind = db.prepare("UPDATE hub_audit_content SET record_id = ?, nonce = ?, ciphertext = ? WHERE ref = ?");
+  const insertContent = db.prepare("INSERT INTO hub_audit_content(ref, record_id, nonce, ciphertext, created_at) VALUES(?, NULL, ?, ?, ?)");
+  const deleteContentByRef = db.prepare("DELETE FROM hub_audit_content WHERE ref=?");
+  const deleteMessageContent = db.prepare(`DELETE FROM hub_audit_content WHERE record_id=? OR ref IN (
+        SELECT content_ref FROM hub_audit WHERE message_id=? AND content_ref IS NOT NULL
+      )`);
+  const selectContentRecordId = db.prepare("SELECT record_id FROM hub_audit_content WHERE ref=?");
+  const updateContentBody = db.prepare("UPDATE hub_audit_content SET nonce=?,ciphertext=? WHERE ref=?");
+  const selectAuditor = db.prepare("SELECT 1 FROM hub_auditors WHERE person_id = ?");
+  const selectAuditById = db.prepare("SELECT * FROM hub_audit WHERE id = ?");
 
   const head = (): { sequence: number; hash: string } => {
-    const row = db.prepare("SELECT sequence, hash FROM hub_audit_head WHERE singleton = 1").get() as { sequence: number; hash: string } | undefined;
+    const row = selectHead.get() as { sequence: number; hash: string } | undefined;
     return row ?? { sequence: 0, hash: GENESIS };
   };
 
@@ -239,7 +252,7 @@ export function createHubAudit(options: HubAuditOptions): HubAuditStore {
     if (record.contentRef !== undefined) bindContent(record.contentRef, row.id);
     const hash = chainHash(prev.hash, row);
     insert.run({ ...row, hash });
-    db.prepare("INSERT INTO hub_audit_head(singleton, sequence, hash) VALUES(1, ?, ?) ON CONFLICT(singleton) DO UPDATE SET sequence = excluded.sequence, hash = excluded.hash").run(row.sequence, hash);
+    upsertHead.run(row.sequence, hash);
     return row.sequence;
   };
 
@@ -263,17 +276,17 @@ export function createHubAudit(options: HubAuditOptions): HubAuditStore {
 
   /** Inside the record's own transaction: the content row gets the record's id, re-encrypted under it. Once only. */
   const bindContent = (ref: string, recordId: string) => {
-    const row = db.prepare("SELECT record_id, nonce, ciphertext FROM hub_audit_content WHERE ref = ?").get(ref) as { record_id: string | null; nonce: Buffer; ciphertext: Buffer } | undefined;
+    const row = selectContent.get(ref) as { record_id: string | null; nonce: Buffer; ciphertext: Buffer } | undefined;
     if (!row) throw new Error("Hub audit: contentRef was not stored in this transaction's database");
     if (row.record_id !== null) throw new Error("Hub audit: this content already belongs to another record");
     const payload = decrypt(ref, null, row.nonce, row.ciphertext);
     const { nonce, body } = encrypt(ref, recordId, payload);
-    db.prepare("UPDATE hub_audit_content SET record_id = ?, nonce = ?, ciphertext = ? WHERE ref = ?").run(recordId, nonce, body, ref);
+    updateContentBind.run(recordId, nonce, body, ref);
   };
 
   /** A bound content row, decrypted under its own (ref, record id); `expectedRecordId` must match when given. */
   const readBound = (ref: string, expectedRecordId?: string): HubContentPayload | undefined => {
-    const row = db.prepare("SELECT record_id, nonce, ciphertext FROM hub_audit_content WHERE ref = ?").get(ref) as { record_id: string | null; nonce: Buffer; ciphertext: Buffer } | undefined;
+    const row = selectContent.get(ref) as { record_id: string | null; nonce: Buffer; ciphertext: Buffer } | undefined;
     if (!row || row.record_id === null) return undefined;
     if (expectedRecordId !== undefined && row.record_id !== expectedRecordId) throw new HubAuditAccessError("this content belongs to another record");
     return decrypt(ref, row.record_id, row.nonce, row.ciphertext);
@@ -293,7 +306,7 @@ export function createHubAudit(options: HubAuditOptions): HubAuditStore {
       if (payload.pollBallot !== undefined) clean.pollBallot = payload.pollBallot;
       const ref = randomBytes(16).toString("hex");
       const { nonce, body } = encrypt(ref, null, clean);
-      db.prepare("INSERT INTO hub_audit_content(ref, record_id, nonce, ciphertext, created_at) VALUES(?, NULL, ?, ?, ?)").run(ref, nonce, body, now());
+      insertContent.run(ref, nonce, body, now());
       return ref;
     },
     bindMessage(tx, ref, messageId) {
@@ -305,23 +318,19 @@ export function createHubAudit(options: HubAuditOptions): HubAuditStore {
     },
     removeMessage(tx, messageId, refs) {
       sameDb(tx);
-      const remove = db.prepare("DELETE FROM hub_audit_content WHERE ref=?");
-      for (const ref of new Set(refs)) remove.run(ref);
-      db.prepare(`DELETE FROM hub_audit_content WHERE record_id=? OR ref IN (
-        SELECT content_ref FROM hub_audit WHERE message_id=? AND content_ref IS NOT NULL
-      )`).run(`message:${messageId}`, messageId);
+      for (const ref of new Set(refs)) deleteContentByRef.run(ref);
+      deleteMessageContent.run(`message:${messageId}`, messageId);
     },
     removeContent(tx, refs) {
       sameDb(tx);
-      const remove = db.prepare("DELETE FROM hub_audit_content WHERE ref=?");
-      for (const ref of new Set(refs)) remove.run(ref);
+      for (const ref of new Set(refs)) deleteContentByRef.run(ref);
     },
     redactRoomContext(tx, ref, question) {
       sameDb(tx);
-      const row = db.prepare("SELECT record_id FROM hub_audit_content WHERE ref=?").get(ref) as { record_id: string | null } | undefined;
+      const row = selectContentRecordId.get(ref) as { record_id: string | null } | undefined;
       if (!row || row.record_id === null) throw new Error("Hub content: missing room context");
       const { nonce, body } = encrypt(ref, row.record_id, { question });
-      db.prepare("UPDATE hub_audit_content SET nonce=?,ciphertext=? WHERE ref=?").run(nonce, body, ref);
+      updateContentBody.run(nonce, body, ref);
     },
     get(ref) {
       if (typeof ref !== "string" || !/^[0-9a-f]{32}$/.test(ref)) return undefined;
@@ -340,7 +349,7 @@ export function createHubAudit(options: HubAuditOptions): HubAuditStore {
     const person = await ctx.requirePerson();
     return { personId: personKeyString(person), actor: { kind: "person", person } };
   };
-  const isAuditor = (personId: string) => db.prepare("SELECT 1 FROM hub_auditors WHERE person_id = ?").get(personId) !== undefined;
+  const isAuditor = (personId: string) => selectAuditor.get(personId) !== undefined;
 
   const recordRead = (ctx: HubRequestContext, actor: HubAuditRecord["actor"], action: string, extra: Partial<HubAuditRecord> = {}) => {
     write({ id: randomUUID(), sequence: 0, at: now(), requestId: ctx.requestId, actor, action, result: "completed", policyVersion: 0, ...extra } as HubAuditRecord);
@@ -387,7 +396,7 @@ export function createHubAudit(options: HubAuditOptions): HubAuditStore {
     async readContent(ctx, recordId): Promise<HubAuditContent> {
       const who = await identity(ctx);
       return db.transaction(() => {
-        const row = db.prepare("SELECT * FROM hub_audit WHERE id = ?").get(recordId) as AuditRow | undefined;
+        const row = selectAuditById.get(recordId) as AuditRow | undefined;
         if (!row || (!isAuditor(who.personId) && row.owner_at_event !== who.personId)) throw new HubAuditAccessError();
         recordRead(ctx, who.actor, "audit.read-content", { ...(row.message_id ? { messageId: row.message_id } : {}) });
         const payload = row.content_ref ? readBound(row.content_ref, row.id) : undefined;

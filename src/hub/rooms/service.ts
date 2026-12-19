@@ -1,3 +1,4 @@
+import { readHubSqlRow, runHubSql } from "../read-statement.js";
 import * as gateway from "../gateway/rooms.js";
 import { bindSecretOperation, consumeSecretOperation, secretEventName } from "./secret-events.js";
 import type { SecretTarget, SecretResult } from "../secret-transfer.js";
@@ -357,19 +358,19 @@ export class HubGroupRooms {
   private fence(ctx: HubRequestContext) { return { assertCurrent: () => { this.core.check(); if (ctx.isCurrent?.() !== true) throw new HubProtocolError("revoked"); } }; }
   private async who(ctx: HubRequestContext): Promise<string> { const person = await ctx.requirePerson(); this.fence(ctx).assertCurrent(); return personKeyString(person); }
   private room(db: DB, id: string): RoomRow {
-    const row = db.prepare("SELECT * FROM hub_group_rooms WHERE id=?").get(id) as RoomRow | undefined;
+    const row = readHubSqlRow(db, "SELECT * FROM hub_group_rooms WHERE id=?", id) as RoomRow | undefined;
     if (!row) throw new HubRoomRefusal(404, "not-found"); return row;
   }
   private member(db: DB, id: string, person: string, manager = false): MemberRow {
     this.room(db, id);
-    const row = db.prepare("SELECT * FROM hub_room_members WHERE room_id=? AND kind='person' AND subject=?").get(id, person) as MemberRow | undefined;
+    const row = readHubSqlRow(db, "SELECT * FROM hub_room_members WHERE room_id=? AND kind='person' AND subject=?", id, person) as MemberRow | undefined;
     if (!row) throw new HubRoomRefusal(403, "not-member");
     if (manager && row.role !== "manager") throw new HubRoomRefusal(403, "denied"); return row;
   }
   private name(db: DB, person: string): string {
-    return (db.prepare("SELECT display_name FROM hub_people WHERE person=? UNION ALL SELECT display_name FROM hub_room_people WHERE person=? LIMIT 1").get(person, person) as { display_name: string } | undefined)?.display_name ?? person;
+    return (readHubSqlRow(db, "SELECT display_name FROM hub_people WHERE person=? UNION ALL SELECT display_name FROM hub_room_people WHERE person=? LIMIT 1", person, person) as { display_name: string } | undefined)?.display_name ?? person;
   }
-  private maximum(db: DB, id: string): number { return (db.prepare("SELECT COALESCE(MAX(sequence),0) AS n FROM hub_room_posts WHERE room_id=?").get(id) as { n: number }).n; }
+  private maximum(db: DB, id: string): number { return (readHubSqlRow(db, "SELECT COALESCE(MAX(sequence),0) AS n FROM hub_room_posts WHERE room_id=?", id) as { n: number }).n; }
   private projection(row: PostRow, batchDb?: DB): RoomMessage {
     // A history page already owns a synchronous, fenced transaction. Reuse its
     // database for projection; nested atomic calls would reparse mount state per row.
@@ -527,7 +528,7 @@ export class HubGroupRooms {
     }
     if (resolved.all && onBehalf) accepted.push("all");
     recordPersonalMentionRefusals(this.core,db,tx,post,sourceId,[...new Set(refusedPersonal)]);
-    db.prepare("UPDATE hub_room_posts SET mentions=? WHERE id=?").run(JSON.stringify(accepted), post.id);
+    runHubSql(db, "UPDATE hub_room_posts SET mentions=? WHERE id=?", JSON.stringify(accepted), post.id);
     this.agents.enqueue(db, tx, { ...post, mentions: JSON.stringify(accepted.filter(id => id !== "all")) }, source.id);
     return accepted.filter(id => targets.includes(id)).length;
   }
@@ -710,8 +711,8 @@ export class HubGroupRooms {
     const row: PostRow = { id: randomUUID(), room_id: roomId, sequence: this.maximum(db, roomId) + 1, author_kind: author.kind, author_id: author.id,
       author_subject: author.subject, author_name: author.name, content_ref: this.core.deps.content.put(tx, { question: text }), digest, mentions: JSON.stringify(mentions),
       reply_to: replyTo, idempotency_key: key, created_at: this.core.now() };
-    db.prepare(`INSERT INTO hub_room_posts(id,room_id,sequence,author_kind,author_id,author_subject,author_name,content_ref,digest,mentions,reply_to,idempotency_key,created_at)
-      VALUES(@id,@room_id,@sequence,@author_kind,@author_id,@author_subject,@author_name,@content_ref,@digest,@mentions,@reply_to,@idempotency_key,@created_at)`).run(row);
+    runHubSql(db, `INSERT INTO hub_room_posts(id,room_id,sequence,author_kind,author_id,author_subject,author_name,content_ref,digest,mentions,reply_to,idempotency_key,created_at)
+      VALUES(@id,@room_id,@sequence,@author_kind,@author_id,@author_subject,@author_name,@content_ref,@digest,@mentions,@reply_to,@idempotency_key,@created_at)`, row);
     return row;
   }
   bindSecret(operation: string, target: SecretTarget): void {
@@ -1848,7 +1849,7 @@ export class HubGroupRooms {
         : db.prepare("SELECT sequence FROM hub_room_posts WHERE id=? AND room_id=? AND sequence>=?").get(target, id, member.joined_sequence) as { sequence: number } | undefined;
       if (!row) throw new HubRoomRefusal(404, "not-found");
       if (row.sequence === null) return;                                    // nothing posted since I joined: nothing to read
-      db.prepare("UPDATE hub_room_members SET read_sequence=MAX(read_sequence,?) WHERE id=?").run(row.sequence, member.id);
+      runHubSql(db, "UPDATE hub_room_members SET read_sequence=MAX(read_sequence,?) WHERE id=?", row.sequence, member.id);
     }, this.fence(ctx));
     this.emit({ type: "unread.changed", roomId: id, data: { roomId: id }, readPerson: me }); return { ok: true };
   }
