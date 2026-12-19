@@ -254,7 +254,7 @@ export function UsageMetric({ m }) {
     const sub = [note, resetText(m.resetsAt)].filter(Boolean).join(" · ");
     return html`<div class="u-metric"><div class="u-row"><span class="u-label">${label}</span>${word ? html`<span class=${`u-status ${cls}`}>${word}</span>` : null}
       <span class=${`u-pct ${cls}`}>${pct.toFixed(0)}<span class="u-unit">%</span></span></div>
-      <div class="u-meter"><div ref=${bar} class=${`u-fill ${cls}`}></div></div>${sub ? html`<div class="u-sub">${sub}</div>` : null}</div>`;
+      <div class="u-meter"><div ref=${bar} class=${`u-fill ${cls}`} data-zero=${pct <= 0 ? "" : undefined}></div></div>${sub ? html`<div class="u-sub">${sub}</div>` : null}</div>`;
   }
   if (m.type === "dollars") {
     const val = m.limit ? `$${(m.used ?? 0).toFixed(2)} / $${m.limit.toFixed(2)}` : `$${(m.used ?? 0).toFixed(2)}`;
@@ -776,5 +776,5 @@ const byAgent = () => !guestPage() && typeof location !== "undefined" && locatio
 /** `owner`: the navigation that opened it — its reads and the minute's timer live and end with it. */
 export function UsageDialog({ onClose, owner = "", focus = "" }) {
   // M-4801 `focus`: Settings' View usage — that account's card, scrolled to and focused (full cards: no compact toggle).
-  return html`<${Dialog} title=${tn("usage.title")} tools=${focus ? null : html`<${UsageCompactToggle} />`} onClose=${onClose} wide=${true}><${UsageBody} owner=${`usage-dialog:${owner}`} focus=${focus} /></${Dialog}>`;
+  return html`<${Dialog} cls="u-dlg" title=${tn("usage.title")} tools=${focus ? null : html`<${UsageCompactToggle} />`} onClose=${onClose} wide=${true}><${UsageBody} owner=${`usage-dialog:${owner}`} focus=${focus} /></${Dialog}>`;
 }
