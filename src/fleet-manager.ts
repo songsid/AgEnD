@@ -13866,21 +13866,40 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   /**
    * M-4740 (#5448): the first-run trial as a separate system note next to General's first real human message. The
-   * receipted human content is never touched; the note is its own fleet_inbound from AgEnD. A failed record skips
-   * the note (retry on the next human message).
+   * receipted human content is never touched; the note is its own fleet_inbound from AgEnD.
+   * Fable on #5514: the one-time record is written only after the note's handover is confirmed. A refused or failed
+   * handover leaves the offer for the next human message, with a warn; a record that cannot be written after a
+   * confirmed handover is warned too (the note may be offered once more). One note in flight at a time, so two
+   * quick human messages do not both hand it over before the record lands.
    */
+  private firstRunDuelSending = false;
   private async maybeSendFirstRunDuelNote(instanceName: string, payload: Record<string, unknown>): Promise<void> {
+    if (this.firstRunDuelSending) return;
     const note = firstRunDuelNoteFor(payload, this.firstRunDuelArmed(instanceName));
     if (!note) return;
+    this.firstRunDuelSending = true;
     try {
-      consumeFirstRunDuelOffer(this.dataDir);
-    } catch (err) {
-      this.logger.warn({ err, instanceName }, "first-run duel offer not recorded; trying again on the next human message");
-      return;
+      let handed: boolean | void;
+      try {
+        handed = await this.deliverToInstance(instanceName, {
+          type: "fleet_inbound", targetSession: instanceName, content: note.content, meta: note.meta,
+        }, { isCrossInstance: true });
+      } catch (err) {
+        this.logger.warn({ err, instanceName }, "first-run duel note not handed over; offering it again on the next human message");
+        return;
+      }
+      if (handed === false) {
+        this.logger.warn({ instanceName }, "first-run duel note not handed over; offering it again on the next human message");
+        return;
+      }
+      try {
+        consumeFirstRunDuelOffer(this.dataDir);
+      } catch (err) {
+        this.logger.warn({ err, instanceName }, "first-run duel note handed over but its record was not written; it may be offered once more");
+      }
+    } finally {
+      this.firstRunDuelSending = false;
     }
-    await this.deliverToInstance(instanceName, {
-      type: "fleet_inbound", targetSession: instanceName, content: note.content, meta: note.meta,
-    }, { isCrossInstance: true }).catch(() => false);
   }
 
   /**

@@ -6,7 +6,7 @@
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it, afterEach } from "vitest";
+import { describe, expect, it, afterEach, vi } from "vitest";
 import { FleetManager } from "../src/fleet-manager.js";
 import { DEFAULT_INSTANCE_CONFIG } from "../src/config.js";
 import { compareVersions } from "../src/agent-whats-new.js";
@@ -161,7 +161,64 @@ describe("first-run duel note (Rule 3)", () => {
     expect(calls[2].p.content).toBe("hello");
   });
 
-  it("a failed record skips the note and retries on the next message", async () => {
+  // Fable on #5514: the record is written only after the note's handover is confirmed.
+  it("a refused handover leaves the offer, with a warn; the next human message offers it again and consumes it once", async () => {
+    const dir = tempDataDir();
+    const calls: any[] = [];
+    const fm = fleet(dir, generalOnlyConfig(), calls, FIRST_RUN_DUEL_LINE);
+    const warn = vi.spyOn(fm.logger, "warn");
+    let refuse = true;
+    fm.deliverToInstance = async (name: string, p: any, o: unknown) => {
+      calls.push({ name, p, o });
+      return p.content === FIRST_RUN_DUEL_LINE && refuse ? false : true;
+    };
+    await fm.deliverHumanToInstance("general", human(), undefined, "hello");
+    expect(calls.map(c => c.p.content)).toEqual(["hello", FIRST_RUN_DUEL_LINE]);
+    expect(wasFirstRunDuelOffered(dir)).toBe(false);
+    expect(warn).toHaveBeenCalledWith(expect.objectContaining({ instanceName: "general" }), expect.stringContaining("not handed over"));
+    refuse = false;
+    await fm.deliverHumanToInstance("general", human(), undefined, "hello");
+    expect(calls.map(c => c.p.content)).toEqual(["hello", FIRST_RUN_DUEL_LINE, "hello", FIRST_RUN_DUEL_LINE]);
+    expect(wasFirstRunDuelOffered(dir)).toBe(true);
+  });
+
+  it("a handover that throws leaves the offer too, and the human message still counts as delivered", async () => {
+    const dir = tempDataDir();
+    const calls: any[] = [];
+    const fm = fleet(dir, generalOnlyConfig(), calls, FIRST_RUN_DUEL_LINE);
+    const warn = vi.spyOn(fm.logger, "warn");
+    fm.deliverToInstance = async (name: string, p: any, o: unknown) => {
+      calls.push({ name, p, o });
+      if (p.content === FIRST_RUN_DUEL_LINE) throw new Error("ipc gone");
+      return true;
+    };
+    await expect(fm.deliverHumanToInstance("general", human(), undefined, "hello")).resolves.toBe(true);
+    expect(wasFirstRunDuelOffered(dir)).toBe(false);
+    expect(warn).toHaveBeenCalledWith(expect.objectContaining({ err: expect.any(Error) }), expect.stringContaining("not handed over"));
+  });
+
+  it("two human messages at once hand over one note, and the record is written once", async () => {
+    const dir = tempDataDir();
+    const calls: any[] = [];
+    const fm = fleet(dir, generalOnlyConfig(), calls, FIRST_RUN_DUEL_LINE);
+    let release!: () => void;
+    const held = new Promise<void>(done => { release = done; });
+    fm.deliverToInstance = async (name: string, p: any, o: unknown) => {
+      calls.push({ name, p, o });
+      if (p.content === FIRST_RUN_DUEL_LINE) await held;
+      return true;
+    };
+    const first = fm.deliverHumanToInstance("general", human("one"), undefined, "one");
+    await new Promise(r => setTimeout(r, 0));
+    const second = fm.deliverHumanToInstance("general", human("two"), undefined, "two");
+    await new Promise(r => setTimeout(r, 0));
+    release();
+    await Promise.all([first, second]);
+    expect(calls.filter(c => c.p.content === FIRST_RUN_DUEL_LINE)).toHaveLength(1);
+    expect(wasFirstRunDuelOffered(dir)).toBe(true);
+  });
+
+  it("a record that cannot be written after a confirmed handover is warned; the offer may come once more", async () => {
     const dir = tempDataDir();
     const unwritable = join(dir, "locked");
     mkdirSync(unwritable);
@@ -169,9 +226,11 @@ describe("first-run duel note (Rule 3)", () => {
     try {
       const calls: any[] = [];
       const fm = fleet(unwritable, generalOnlyConfig(), calls, FIRST_RUN_DUEL_LINE);
+      const warn = vi.spyOn(fm.logger, "warn");
       await fm.deliverHumanToInstance("general", human(), undefined, "hello");
-      expect(calls).toHaveLength(1);
+      expect(calls.map(c => c.p.content)).toEqual(["hello", FIRST_RUN_DUEL_LINE]);
       expect(wasFirstRunDuelOffered(unwritable)).toBe(false);
+      expect(warn).toHaveBeenCalledWith(expect.objectContaining({ err: expect.anything() }), expect.stringContaining("record was not written"));
     } finally {
       chmodSync(unwritable, 0o755);
     }
