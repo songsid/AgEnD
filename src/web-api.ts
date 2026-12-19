@@ -6993,7 +6993,12 @@ export function serveHubWorkspaceShell(res: ServerResponse, hub: { name: string;
       + (preview.previewOrigin && preview.bootId ? ` data-preview-origin="${attr(preview.previewOrigin)}" data-preview-boot="${attr(preview.bootId)}"`
         : ` data-preview-reason-code="${attr(preview.reasonCode ?? "notOffered")}" data-preview-reason="${attr(preview.reason ?? "")}"`) : "";
     const body = `<body data-mode="full" data-web-transport="none" data-usage-panel="0" data-log-tab="0" data-hub="hub"${name ? ` data-hub-name="${attr(name)}"` : ""}${hub.loginWithEmail ? ` data-hub-login="email-or-account"` : ""}${previewAttrs}>`;
-    sendPanelHtml(res, withAppIconLinks(page, "hub").replace("<body>", body), 200, { "Cache-Control": "no-store" }, { mediaSrc: "'none'", ...(preview?.previewOrigin ? { frameSrc: `${preview.previewOrigin}/frame` } : {}) });
+    const rawShell = withAppIconLinks(page, "hub").replace("<body>", body);
+    const graph = appModuleGraph();
+    const hubGraph = new Map([...graph].filter(([k]) => k !== "/assets/agend-auth.js"));
+    const preload = staticClosure(hubGraph, ["/assets/app.js", "/ui/js/panel-hub.js"]);
+    const shell = assetsUnchanged() ? versionShell(rawShell, assetVersion(), preload, hubGraph) : rawShell;
+    sendPanelHtml(res, shell, 200, { "Cache-Control": "no-store" }, { mediaSrc: "'none'", ...(preview?.previewOrigin ? { frameSrc: `${preview.previewOrigin}/frame` } : {}) });
   } catch {
     json(res, 500, { error: "app.html not found" });
   }
