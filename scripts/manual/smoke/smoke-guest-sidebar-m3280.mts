@@ -82,7 +82,7 @@ try {
         return rs.every((a, i) => rs.every((b, j) => i === j || a.right <= b.left + 1 || b.right <= a.left + 1 || a.bottom <= b.top + 1 || b.bottom <= a.top + 1));
       }), "desktop header controls do not overlap");
       await page.screenshot({ path: shotPath(smoke, `${device}-${theme}-${lang}`, tier) });
-      if (!before && tier === "guest") { await button().click(); await page.screenshot({ path: shotPath(smoke, `${device}-${theme}-${lang}`, "guest-list") }); }
+      if (!before && tier === "guest") { await closeSortMenu(page, () => button().click()); await page.screenshot({ path: shotPath(smoke, `${device}-${theme}-${lang}`, "guest-list") }); }
       results.push({ device, tier, initial, phoneCustom, stored: fx.fm.webPrefs.readGuestOwn(person), prefWrites, checks, errors });
     } finally { await ctx.close(); }
   }
