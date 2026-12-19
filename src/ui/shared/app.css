@@ -1977,6 +1977,11 @@ img.amb-p { object-fit: contain; }
   .fleet-side > .side-nav + .inst-nav > .side-section { padding-top: var(--s-1); }
   .fleet-side .inst-nav .inst-head > .side-label { padding-block: var(--s-1); }
   .inst-nav:not(.compact) .v-li { gap: var(--s-2); }
+  /* Give nested names room beside the CLI without moving the shared time and context column. */
+  .inst-nav.compact .v-inst:has(.inst-branch) { padding-inline-start: var(--s-1); gap: var(--s-1); }
+  .inst-nav.compact .inst-text:has(.inst-branch) { gap: var(--s-1); }
+  .inst-nav.compact .inst-line:has(> .inst-branch) { gap: 2px; }
+  .inst-nav.compact .inst-branch { margin-right: 0; }
 }
 .inst-nav.compact .inst-name:has(.inst-id-start) { display: flex; min-width: 0; }
 .inst-id-start { overflow: hidden; text-overflow: ellipsis; }
