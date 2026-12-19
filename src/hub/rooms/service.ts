@@ -140,7 +140,9 @@ export class HubGroupRooms {
     const row=this.insert(db,tx,q.room_id,{kind:"agent",id:q.agent_id,subject:q.owner,name:q.agentName},text);
     finishExternalAnswer(db,row.id,parent.id,q.agent_id);
     this.automation.child(db,parent,row.id,q.agent_id);
-    this.core.audit(tx,{requestId:q.id,actor:{kind:"person",person:personFromString(q.owner)},action:"room.message",result:"completed",roomId:q.room_id,messageId:row.id});
+    // M-4809: the audit binds the answer's text (contentRef), as every other post does; unbound content reads back empty
+    // on a real Hub (the page showed it as removed by retention).
+    this.core.audit(tx,{requestId:q.id,actor:{kind:"person",person:personFromString(q.owner)},action:"room.message",result:"completed",roomId:q.room_id,messageId:row.id,contentRef:row.content_ref});
     return ()=>{
       const message=this.projection({...row,answer_to:parent.id,stage:"answered"});
       this.emit({type:"message.added",roomId:q.room_id,data:{roomId:q.room_id,message},sequence:row.sequence,includeUnread:true});
