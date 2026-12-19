@@ -330,6 +330,9 @@ function align(keys, opts = {}) {
     const want = own(host, key) ? k.toLocal(host[key]) : null;
     const copyDiffers = readLocal(k.ls) !== want;
     const moved = !!opts.before && opts.before.get(key) !== want;
+    // M-4830: before the first migration completes (!inStep()), keep unmigrated local values absent from the host
+    // so an intervening refresh() (e.g. prefs_rev mid-migration or after 503 fleet_starting) never wipes them.
+    if (!own(host, key) && !inStep() && !opts.force && !moved) continue;
     if (!copyDiffers && !moved && !opts.force) continue;
     if (copyDiffers) writeLocal(k.ls, want);
     changed.add(key);
@@ -378,10 +381,14 @@ export async function migratePrefs() {
       if (pending.has(key) || inflight.has(key) || held.has(key)) continue;
       let r;
       try {
-        const next = writes.then(() => post({ [key]: local }, true));
+        const next = writes.then(() => {
+          if (own(host, key) || !prefsWritable(key) || pending.has(key) || inflight.has(key) || held.has(key)) return null;
+          return post({ [key]: local }, true);
+        });
         writes = next.then(() => {}, () => {});
         r = await next;
       } catch { return false; }
+      if (r === null) continue;
       if (!r.ok && r.status === 503 && r.code === "fleet_starting") {
         if (migrateTimer === null) migrateTimer = setTimeout(() => { migrateTimer = null; if (!inStep()) void migratePrefs(); }, r.retryMs);
         return false;
@@ -391,6 +398,7 @@ export async function migratePrefs() {
     if (!(await refresh())) return false;
     clearTimeout(migrateTimer); migrateTimer = null;
     writeLocal(SYNCED_FLAG, "1");
+    align(HOST_KEYS);
     return true;
   })();
   migrating = run;

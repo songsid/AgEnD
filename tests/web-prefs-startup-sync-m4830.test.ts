@@ -259,6 +259,94 @@ describe("M-4830: sidebar filter survives startup 503 fleet_starting and first-v
     expect(hostValues["nav.filter"]).toEqual({ q: "", status: ["working"], cli: [] });
   });
 
+  it("unmigrated local preferences survive an intervening refresh() while !inStep() (during 503 fleet_starting or mid-migration), and invalid 400 keys clear once in step", async () => {
+    const oldFilter = { q: "prelogin", status: ["working"], cli: [] };
+    const { prefs, store, nav } = await boot({
+      storage: {
+        agend_lang: "zh-TW",
+        agend_instance_filter: JSON.stringify(oldFilter),
+        agend_instance_collapsed: '["BadGroup"]',
+      },
+      host: {},
+      starting: true,
+    });
+    prefs.bootPrefs();
+    store.applyStatus({ instances: [], startup: { phase: "starting", ready: 0, total: 2, failed: 0 }, prefs_rev: 0 });
+    await ticks();
+    expect(ls("agend_prefs_synced")).toBeNull();
+
+    // An intervening refresh() while !inStep() (e.g. from prefs_rev or a failed savePrefsHeld) must NOT wipe unmigrated local prefs.
+    expect(await prefs.refresh()).toBe(true);
+    expect(ls("agend_instance_filter")).toBe(JSON.stringify(oldFilter));
+    expect(ls("agend_lang")).toBe("zh-TW");
+    expect(nav.navStore.get().filter).toEqual(oldFilter);
+
+    // Once startup finishes, reject nav.collapsed with 400 (invalid) while accepting lang and nav.filter.
+    // Also trigger a refresh() right after lang commits (simulating prefs_rev + 1 mid-migration).
+    fleetStarting = false;
+    intercept = (method, body) => {
+      if (method === "POST" && body?.set?.["nav.collapsed"]) {
+        return Promise.resolve({ ok: false, status: 400, json: async () => ({ error: "bad value" }) });
+      }
+      return undefined;
+    };
+    store.applyStatus({ instances: [], startup: null, prefs_rev: 0 });
+    await ticks(60);
+
+    expect(ls("agend_prefs_synced")).toBe("1");
+    expect(hostValues.lang).toBe("zh-TW");
+    expect(hostValues["nav.filter"]).toEqual(oldFilter);
+    expect(nav.navStore.get().filter).toEqual(oldFilter);
+    // The 400-rejected unmigrated key is cleared once the device is marked in step.
+    expect(ls("agend_instance_collapsed")).toBeNull();
+  });
+
+  it("migratePrefs re-checks pending inside the writes queue so an edit while queued behind another flush is not overwritten by stale local data", async () => {
+    const oldFilter = { q: "stale", status: [], cli: [] };
+    const { prefs, nav } = await boot({
+      storage: { agend_lang: "zh-TW", agend_instance_filter: JSON.stringify(oldFilter) },
+      host: {},
+    });
+    const langPost = held();
+    const themePost = held();
+    intercept = (method, body) => {
+      if (method === "POST" && body?.set?.lang) return langPost.p as Promise<any>;
+      if (method === "POST" && body?.set?.theme) return themePost.p as Promise<any>;
+      return undefined;
+    };
+
+    const migration = prefs.migratePrefs();
+    await ticks();
+
+    // Queue an unrelated theme flush onto `writes` behind langPost.
+    prefs.savePref("theme", "dark");
+    vi.advanceTimersByTime(400);
+    await ticks();
+
+    // Release langPost: themePost now starts on `writes`, and migratePrefs queues nav.filter behind themePost.
+    hostValues.lang = "zh-TW"; hostRev = 1;
+    langPost.release({ ok: true, status: 200, json: async () => ({ values: { ...hostValues }, rev: hostRev, changed: ["lang"] }) });
+    await ticks();
+
+    // Before themePost finishes, user edits nav.filter to a new value (inside the 400 ms debounce window).
+    nav.setNavFilter({ q: "fresh", status: ["idle"] });
+
+    // Now release themePost: the queued migratePrefs callback for nav.filter must see pending.has("nav.filter") and skip uploading oldFilter!
+    hostValues.theme = "dark"; hostRev = 2;
+    themePost.release({ ok: true, status: 200, json: async () => ({ values: { ...hostValues }, rev: hostRev, changed: ["theme"] }) });
+    expect(await migration).toBe(true);
+
+    // No POST with stale oldFilter should have been sent.
+    expect(posts().some((p) => p?.set?.["nav.filter"]?.q === "stale")).toBe(false);
+    expect(nav.navStore.get().filter).toEqual({ q: "fresh", status: ["idle"], cli: [] });
+
+    // After 400 ms, flush() sends the user's fresh filter.
+    intercept = null;
+    vi.advanceTimersByTime(400);
+    await ticks();
+    expect(hostValues["nav.filter"]).toEqual({ q: "fresh", status: ["idle"], cli: [] });
+  });
+
   it("server STATUS_FACETS accepts every sidebar status facet including 'starting'", async () => {
     const { nav } = await boot({ storage: { agend_prefs_synced: "1" }, host: {} });
     expect(nav.STATUS_FACETS).toContain("starting");
