@@ -30,7 +30,7 @@ export async function prepareGrantAccess(core: HubCore, ids: readonly string[], 
   const ctx = { requestId: incoming.requestId, current: () => core.live() && current() === true };
   const assertContext = () => { core.check(); if (!ctx.current()) throw new HubProtocolError("revoked"); };
   assertContext();
-  const grants = core.atomic(db => new Map([...new Set(ids.map(id => validated(uuid, id)))].map(id => {
+  const grants = !ids.length ? new Map<string, HubGrant | null>() : core.atomic(db => new Map([...new Set(ids.map(id => validated(uuid, id)))].map(id => {
     const row = readDirectAccess(db, id); return [id, row ? grantOf(row) : null] as const;
   })));
   const epoch = core.revocationVersion(), directory = core.deps.directory, read = directory.readPolicyGroups;
@@ -41,7 +41,7 @@ export async function prepareGrantAccess(core: HubCore, ids: readonly string[], 
   const teamReader = core.deps.roomTeams, teamMethod = teamReader?.isMember;
   const teamIds = [...new Set([...grants.values()].flatMap(g => g?.subject.kind === "team" ? [g.subject.teamId] : []))];
   if (teamIds.length && (!teamReader || !teamMethod)) throw new HubProtocolError("unavailable");
-  const teamObservations = core.atomic(db => new Map(teamIds.map(id => [id, teamMethod!.call(teamReader!, db, id, personKeyString(asker))] as const)));
+  const teamObservations = !teamIds.length ? new Map<string, never>() : core.atomic(db => new Map(teamIds.map(id => [id, teamMethod!.call(teamReader!, db, id, personKeyString(asker))] as const)));
   const assertTeams = () => {
     if (!teamIds.length) return;
     if (core.deps.roomTeams !== teamReader || teamReader!.isMember !== teamMethod) throw new HubProtocolError("unavailable");
@@ -92,7 +92,7 @@ export async function prepareGrantAccess(core: HubCore, ids: readonly string[], 
   const assertSelectionCurrent = () => {
     proofTime();
     assertContext(); physical?.assertCurrent(); assertTeams();
-    core.atomic(db => { for (const [id, g] of used) {
+    if (used.size) core.atomic(db => { for (const [id, g] of used) {
       const row = readDirectAccess(db, id);
       if (!row || bytes(grantOf(row)) !== bytes(g) || proofTime() < g.startsAt || proofTime() >= g.expiresAt) throw new HubProtocolError("revoked");
     } });
