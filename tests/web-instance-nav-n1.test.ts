@@ -299,8 +299,12 @@ describe("M-4827: one filter row; the count in the field, only while filtering",
     await openFilter(pg);
     fire(chip(pg, "Status", "needs you"), "change"); await settle();
     expect(seen(pg)).toEqual({ kids: ["v-filter-box", "nav-filter"], count: "1 / 5 shown", live: "polite", badge: "1" });
+    const input = pg.root.querySelector("#filterInput") as any;
+    expect([input.getAttribute("placeholder"), pg.root.querySelector(".v-filter-box .sr-only")!.textContent],
+      "Art: the short placeholder beside the count; the field's name stays the full sentence").toEqual(["Filter", "Filter: name, model, backend"]);
     await clearFilters(pg);
     expect(seen(pg)).toEqual({ kids: ["v-filter-box", "nav-filter"], count: null, live: null, badge: null });
+    expect((pg.root.querySelector("#filterInput") as any).getAttribute("placeholder"), "unfiltered: the full placeholder").toBe("Filter: name, model, backend");
     await typeFilter(pg, "ap");
     expect([seen(pg).count, seen(pg).badge], "text filters too; the badge counts menu filters only").toEqual(["1 / 5 shown", null]);
   });
