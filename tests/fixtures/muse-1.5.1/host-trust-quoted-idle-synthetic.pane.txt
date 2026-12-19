@@ -1,0 +1,20 @@
+
+  Muse Code 1.5.1
+  Trust this host? Its messages will reach every app on this machine.
+  earlier output line 1
+  earlier output line 2
+  earlier output line 3
+  earlier output line 4
+  earlier output line 5
+  earlier output line 6
+  earlier output line 7
+  earlier output line 8
+  earlier output line 9
+  earlier output line 10
+  earlier output line 11
+  earlier output line 12
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  echo · Launch overrides   system SSH configuration projection omitted: source ownership, mode or type does not qualify
