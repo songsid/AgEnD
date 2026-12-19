@@ -269,6 +269,22 @@ describe("M-4849 W1-4: Hub asset versioning, modulepreload, RAM cache & 304", ()
       await settle(20);
       expect(pg.root.querySelector('[data-stale-tab="1"]')).toBeTruthy();
       expect(pg.root.querySelector("button")?.textContent).toMatch(/Reload|重新載入/);
+
+      // 4. Room stale-tab toast carries a working Reload action button (for Settings / Add agents / Leave).
+      await pg.unmount();
+      const toastMod = await import("/assets/ui-toast.js");
+      const threadMod = await import("/ui/js/hub-room-thread.js");
+      await pg.mount(htm.html`<${toastMod.Toasts} />`);
+      await settle(10);
+      const reloaded = vi.fn();
+      expect(threadMod.notifyStaleTab(new TypeError("network"), reloaded)).toBe(false);
+      expect(threadMod.notifyStaleTab(new SyntaxError("AgEnD was updated"), reloaded)).toBe(true);
+      await settle(10);
+      const actionBtn = pg.root.querySelector("button.toast-action") as any;
+      expect(actionBtn).toBeTruthy();
+      expect(actionBtn.textContent).toMatch(/Reload|重新載入/);
+      actionBtn.click();
+      expect(reloaded).toHaveBeenCalledTimes(1);
     } finally {
       await pg.unmount();
       pg.restore();

@@ -22,7 +22,7 @@ import { dayKey } from "/assets/chat-time.js";
 import { confirmDialog } from "/assets/ui-confirm.js";
 import { Menu } from "/assets/ui-menu.js";
 import { toast } from "/assets/ui-toast.js";
-import { isStaleModuleError } from "/assets/stale-tab.js";
+import { isStaleModuleError, StaleTabPrompt } from "/assets/stale-tab.js";
 import { register, t } from "/assets/app-i18n.js";
 import "./hub-strings.js";
 import { hroom, styleName } from "./hub-room-strings.js";
@@ -33,7 +33,7 @@ import { RoomComposer } from "./hub-room-composer.js";
 // only RoomComposer); a new export is called only where it is there.
 import * as roomComposer from "./hub-room-composer.js";
 import { hpo } from "./hub-popout.js";
-import { holdFiles } from "/assets/page-reload.js";
+import { holdFiles, reloadPage } from "/assets/page-reload.js";
 // M-4396: the room outboxes' holds, through the namespace — a tab that kept an older page-reload.js still links.
 import * as pageReload from "/assets/page-reload.js";
 import { TextSizeButton, TEXT_SIZES, setTextSize, textSizeStore } from "/assets/header-tools.js";
@@ -947,10 +947,24 @@ function useRailWide() {
  * once loaded, so the next room draws it in its first frame: null while it loads, false when this Hub serves none (a failed
  * load is tried again by the next room).
  */
+/**
+ * Show an actionable Reload toast when a lazy Hub module import fails with SyntaxError on an older tab.
+ */
+export function notifyStaleTab(err, reload = () => void reloadPage()) {
+  if (!isStaleModuleError(err)) return false;
+  toast(t("staleTab.title"), false, { action: { label: t("staleTab.reload"), onClick: reload }, duration: 12000 });
+  return true;
+}
+
+const STALE_MEMBERS_PANEL = () => html`<${StaleTabPrompt} />`;
 let membersPanel = null, membersLoading = null;
 const loadMembersPanel = () => (membersLoading ??= import("./hub-room-members.js").then(
   (m) => (membersPanel = typeof m.RoomMembersPanel === "function" ? m.RoomMembersPanel : false),
-  () => { membersLoading = null; return false; }));
+  (err) => {
+    if (isStaleModuleError(err)) return (membersPanel = STALE_MEMBERS_PANEL);
+    membersLoading = null;
+    return false;
+  }));
 function useMembersPanel() {
   const [Panel, setPanel] = useState(() => membersPanel);
   useEffect(() => { if (membersPanel !== null) return undefined; let live = true; loadMembersPanel().then((C) => { if (live) setPanel(() => C); }); return () => { live = false; }; }, []);
@@ -1295,14 +1309,13 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
   const [settings, setSettings] = useState(null);
   const [ownAgents, setOwnAgents] = useState(null);
   useEffect(() => setOwnAgents(null), [roomId]);
-  const noteStale = (err) => { if (isStaleModuleError(err)) toast(t("staleTab.title"), false); };
-  const openOwnAgents = () => { import("./hub-room-settings.js").then(m => setOwnAgents(() => m.OwnRoomAgents), noteStale); };
-  const openSettings = () => { import("./hub-room-settings.js").then((m) => { if (typeof m.RoomSettings === "function") setSettings(() => m.RoomSettings); }, noteStale); };
+  const openOwnAgents = () => { import("./hub-room-settings.js").then(m => setOwnAgents(() => m.OwnRoomAgents), notifyStaleTab); };
+  const openSettings = () => { import("./hub-room-settings.js").then((m) => { if (typeof m.RoomSettings === "function") setSettings(() => m.RoomSettings); }, notifyStaleTab); };
   // Lumen (spec §3, §7): 「離開房間」 for everyone in a group room, through U2's leaveRoom (the last manager is told why not).
   const [leaveError, setLeaveError] = useState("");
   const leave = async () => {
     setLeaveError("");
-    const m = await import("./hub-room-settings.js").catch((err) => { noteStale(err); return null; });
+    const m = await import("./hub-room-settings.js").catch((err) => { notifyStaleTab(err); return null; });
     if (typeof m?.leaveRoom !== "function") return;
     const id = store.detail()?.me?.id || meId;
     if (!id) return;                      // M-4169: not before this visit's own read names me (the menu holds it disabled)
@@ -1658,7 +1671,7 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
     const direct = rooms.find((r) => r.kind === "direct" && r.agent?.exposureId === m.id);
     if (direct) openRoom(direct.id);
   };
-  const panel = Panel && detail ? html`<${Panel} client=${client} roomId=${roomId} detail=${detail}
+  const panel = Panel === STALE_MEMBERS_PANEL ? html`<${StaleTabPrompt} />` : Panel && detail ? html`<${Panel} client=${client} roomId=${roomId} detail=${detail}
         onMention=${(m) => { setSheet(false); insertMention(m); }}
         onOpenChat=${chatWith} focus=${focus}
         onSettings=${() => { setSheet(false); openSettings(); }} onAddAgents=${() => { setSheet(false); openOwnAgents(); }} />` : null;
