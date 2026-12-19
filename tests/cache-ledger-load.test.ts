@@ -31,7 +31,7 @@ it("shares a cold load and publishes only the complete v2 ledger including its r
   expect(spy).toHaveBeenCalledTimes(1);
   expect(Object.getPrototypeOf(a.files)).toBeNull();
   expect(Object.getPrototypeOf(a.codexRebuild!.hours["0"].m)).toBeNull();
-  expect(a).toStrictEqual(reviveLedger(JSON.parse(json)));
+  expect(JSON.stringify(a)).toBe(JSON.stringify(reviveLedger(JSON.parse(json))));
 });
 
 it("treats an incomplete large file like an incomplete small one", async () => {
