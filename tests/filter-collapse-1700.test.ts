@@ -108,6 +108,9 @@ describe("closed with filters on, the button says how many", () => {
     await toggle(again);
     (menu(again).querySelector(".nav-filter-reset") as any).click(); await settle();
     expect(shown(again).badge).toBeNull();
+    expect(again.root.querySelector(".nav-filter-reset"), "Clear goes with the last filter").toBeNull();
+    expect(again.document.activeElement, "focus moves to the menu's first box, not the page (audit P3)").toBe(chip(again, "working"));
+    expect(shown(again).expanded, "the menu stays open").toBe("true");
     expect(again.root.querySelector(".v-filter-box .nav-shown"), "and goes with the filter").toBeNull();
   });
 

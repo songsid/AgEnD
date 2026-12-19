@@ -629,7 +629,9 @@ function FilterMenu({ groups, flip, reset }) {
       ${groups.map(g => html`<fieldset key=${g.id} class="nav-filter-group"><legend>${g.label}</legend>
         ${g.values.map(value => html`<label key=${value} class="nav-chip"><input type="checkbox" checked=${g.selected.includes(value)}
           onChange=${() => flip(g.id, value)} /><span>${g.text(value)}</span></label>`)}</fieldset>`)}
-      ${count ? html`<button type="button" class="btn btn-sm nav-filter-reset" onClick=${reset}>${tn("filterFacetsReset")}</button>` : null}
+      ${/* Clear goes once nothing is set: focus moves to the menu's first box, never left on the page (audit P3). */
+        count ? html`<button type="button" class="btn btn-sm nav-filter-reset" onClick=${() => {
+          reset(); box.current?.querySelector(".nav-filter-menu input")?.focus({ preventScroll: true }); }}>${tn("filterFacetsReset")}</button>` : null}
     </div>` : null}
   </div>`;
 }
