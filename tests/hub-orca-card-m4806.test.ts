@@ -1,0 +1,98 @@
+/**
+ * M-4806 (#5496): My AI apps shows how to connect an external agent (Orca) — only when the administrator allows external
+ * agents and this person may connect apps (the server's `externalAgents`), never as a disabled teaser. The commands use
+ * this Hub's own address (the bridge's `--hub`: the HTTPS origin of the MCP resource), each Copy copies exactly what is
+ * shown, and the full guide is linked in the page's language.
+ */
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { page, h, settle, type AppPage } from "./helpers/app-harness.js";
+import { fire } from "./helpers/mini-dom.js";
+
+let client: any, shell: any, router: any, i18n: any, hubPanel: any, apps: any;
+const mounted: AppPage[] = [];
+const g = globalThis as any;
+const AI_APPS = "/ui/hub/exposures?section=ai-apps";
+const until = async (fn: () => unknown, n = 200) => { for (let i = 0; i < n && !fn(); i++) await settle(5); };
+beforeAll(async () => {
+  const pg = page({ url: "http://127.0.0.1:19280/ui", storage: { agend_tour_done: "1" } });
+  g.fetch = async () => ({ ok: true, status: 200, json: async () => ({}), text: async () => "" });
+  router = await import("/assets/app-nav.js"); shell = await import("/assets/app-shell.js"); i18n = await import("/assets/app-i18n.js");
+  client = await import("/ui/js/hub-client.js"); hubPanel = await import("/ui/js/panel-hub.js"); apps = await import("/ui/js/hub-ai-apps.js");
+  pg.restore();
+});
+afterEach(async () => { for (const p of mounted.splice(0)) { await p.unmount(); p.restore(); } client.setHubClient(null); i18n.setLang("en", { store: false }); });
+
+async function hub(view: Record<string, unknown>, lang = "en") {
+  for (const p of mounted.splice(0)) { await p.unmount(); p.restore(); }   // one page at a time
+  const session = { signedIn: true, displayName: "Alex", login: "alex", admin: false, csrf: "c".repeat(64), features: ["mcp-apps-v1"] };
+  client.setHubClient(client.createHubWebClient({ fetchImpl: async (path: string, init: any = {}) => {
+    const key = `${init.method || "GET"} ${path.split("?")[0]}`;
+    const json = key === "GET /hub/v1/session" ? session : key === "GET /hub/v1/rooms" ? { rooms: [] } : key === "GET /hub/v1/exposures" ? { mine: [], askable: [] }
+      : key === "GET /hub/v1/me/fleets" ? { fleets: [] } : key === "GET /hub/v1/me/ai-apps" ? { apps: [], address: "https://hub.example.com/mcp", available: true, ...view } : {};
+    return { ok: true, status: 200, json: async () => json, headers: { get: () => null } };
+  } }));
+  hubPanel.resetHubSession();
+  i18n.setLang(lang, { store: false });
+  const pg = page({ url: `http://127.0.0.1:19280${AI_APPS}`, storage: { agend_tour_done: "1" } });
+  pg.document.body.setAttribute("data-hub", "hub"); pg.document.body.setAttribute("data-hub-name", "Team Hub");
+  mounted.push(pg);
+  router.startRouter(pg.window);
+  await pg.mount(h(shell.Shell, { panels: new Map([["hub", { Component: hubPanel.HubPanel }]]), onNewInstance() {} }));
+  await until(() => pg.document.querySelector("link[data-hub-apps-css]"));
+  fire(pg.document.querySelector("link[data-hub-apps-css]")!, "load");
+  await until(() => pg.root.querySelectorAll("#my-ai-apps .card h3").length >= 2);
+  await settle(10);
+  return pg;
+}
+const titles = (pg: AppPage) => [...pg.root.querySelectorAll("#my-ai-apps .card h3")].map((n: any) => n.textContent);
+const card = (pg: AppPage) => pg.root.querySelector(".hub-bridge-card") as any;
+
+describe("M-4806 the external-agent (Orca) card on My AI apps", () => {
+  it("shown only with external agents allowed and app permission; never a teaser otherwise", async () => {
+    expect(titles(await hub({ externalAgents: true }))).toEqual(["Connect your app", "Connect an external agent (Orca)", "Connected apps"]);
+    for (const view of [{ externalAgents: false }, {}, { available: false, externalAgents: true }]) {
+      const pg = await hub(view);
+      expect([card(pg), titles(pg).includes("Connect an external agent (Orca)")], JSON.stringify(view)).toEqual([null, false]);
+    }
+  });
+
+  it("the steps use this Hub's own address, and each Copy copies exactly what is shown", async () => {
+    const copied: string[] = [];
+    const pg = await hub({ externalAgents: true });
+    // After the page exists: its harness puts its own navigator in place.
+    const had = Object.getOwnPropertyDescriptor(g, "navigator");
+    Object.defineProperty(g, "navigator", { configurable: true, value: { ...(g.navigator || {}), clipboard: { writeText: async (s: string) => { copied.push(s); } } } });
+    try {
+      const shown = [...card(pg).querySelectorAll(".hub-bridge-line code")].map((c: any) => c.textContent);
+      expect(shown).toEqual([
+        "npm install -g @songsid/agendhub-bridge@next",
+        'agendhub-bridge login --hub https://hub.example.com --agent "Name=<terminal handle>"',
+        "agendhub-bridge run --hub https://hub.example.com",
+        "When you get an orchestration notice, run orca-ide orchestration check, then answer with orca-ide orchestration reply --id <id> and keep the subject unchanged.",
+      ]);
+      for (const button of card(pg).querySelectorAll(".hub-bridge-line button")) { fire(button, "click"); await settle(3); }
+      expect(copied).toEqual(shown);
+      expect([...card(pg).querySelectorAll(".hub-bridge-line button")].map((b: any) => b.getAttribute("aria-label"))).toEqual(["Copy step 1", "Copy step 2", "Copy step 3", "Copy"]);
+      expect(card(pg).querySelector('[role="status"]').textContent).toBe("Copied.");   // ha("copied"), as the setup card says it
+    } finally { if (had) Object.defineProperty(g, "navigator", had); else delete g.navigator; }
+  });
+
+  it("links the full guide (the bridge's npm page, both languages, for now), in a new tab; the requirements line; zh-TW copy", async () => {
+    let pg = await hub({ externalAgents: true });
+    let link = card(pg).querySelector("a");
+    expect([link.getAttribute("href"), link.getAttribute("target"), link.getAttribute("rel"), link.textContent])
+      .toEqual(["https://www.npmjs.com/package/@songsid/agendhub-bridge", "_blank", "noopener noreferrer", "Read the full guide"]);
+    expect(card(pg).textContent).toContain("Needs Linux, Node.js 22.13 or later, Orca with orchestration, and a desktop keyring.");
+    pg = await hub({ externalAgents: true }, "zh-TW");
+    link = card(pg).querySelector("a");
+    expect([link.getAttribute("href"), link.textContent]).toEqual(["https://www.npmjs.com/package/@songsid/agendhub-bridge", "閱讀完整指南"]);
+    expect(card(pg).querySelector("p.note").textContent).toBe("其他工具裡的 Agent（目前是 Orca）可以透過你電腦上的 bridge，回答房間裡對它的 @ 提及。它只會回答，不能讀取房間、在房間發言，也不能變更 Hub 上的任何東西。");
+    expect(card(pg).querySelector("h3").textContent).toBe("連接外部 Agent（Orca）");
+  });
+
+  it("the bridge's --hub is this Hub's HTTPS origin; no card for an address that isn't one", () => {
+    expect(apps.bridgeHub("https://hub.example.com/mcp")).toBe("https://hub.example.com");
+    expect(apps.bridgeHub("https://hub.example.com:8443/mcp")).toBe("https://hub.example.com:8443");
+    for (const bad of ["http://hub.example.com/mcp", "", null, "not a url"]) expect(apps.bridgeHub(bad)).toBe("");
+  });
+});

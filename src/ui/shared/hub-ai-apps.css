@@ -19,3 +19,11 @@
   .hub-ai-apps .hub-app-entry { grid-template-columns: minmax(0, 1fr); gap: var(--s-2); }
   .hub-ai-apps .hub-app-disconnect { justify-self: start; }
 }
+/* M-4806: the external-agent card's steps — each command whole (wrapped, never cut), its Copy beside it (under it on a
+   narrow screen); the agent's instruction the same way. */
+.hub-bridge-steps { margin: 0; padding-inline-start: 1.4em; display: grid; gap: var(--s-3); }
+.hub-bridge-steps > li > span { display: block; margin-bottom: var(--s-1); }
+.hub-bridge-line { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--s-2); }
+.hub-bridge-line code { flex: 1 1 16rem; min-width: 0; padding: var(--s-2); border-radius: var(--r-sm); background: var(--surface-2);
+  font-family: var(--font-mono); font-size: var(--fs-xs); white-space: pre-wrap; overflow-wrap: anywhere; }
+.hub-bridge-line .hub-app-button { flex: none; }

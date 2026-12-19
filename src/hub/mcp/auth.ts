@@ -83,6 +83,8 @@ export class HubMcpAuth {
   readonly resource: string;
   get gatewayResource() { return this.core.deps.config.webOrigin + GATEWAY_PATH; }
   private gatewayOn() { return this.core.atomic(db=>gatewayEnabled(db)); }
+  /** M-4806: whether the administrator allows members to connect external agents (My AI apps shows how, only then). */
+  externalAgentsAllowed(): boolean { return this.gatewayOn(); }
   constructor(private readonly core: HubCore, private readonly policy?: HubMcpAppPolicy) {
     const origin = new URL(core.deps.config.webOrigin);
     if (origin.protocol !== "https:" || origin.origin !== core.deps.config.webOrigin) throw new HubMcpOAuthError("invalid_request");
