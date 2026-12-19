@@ -109,6 +109,10 @@ button's text is at least 3:1 against the page and a card, in light and dark and
 its shape, not by fading: no accent or danger fill, muted text, a dashed edge (a ghost button keeps no edge; the chat's
 round Send button is a quiet filled circle). It is one shared rule, `.btn:disabled` in `app.css`; don't dim a button with `opacity`, and don't restyle it per page.
 
+**Outline button edge** (M-4819). An outline button's edge is `--border-strong` mixed 60% into the page
+(`color-mix(in srgb, var(--border-strong) 60%, var(--bg))`), about 2:1 against the page in every theme and palette.
+`--border` alone is for separating areas and is too faint for a control. An off button keeps the same edge colour, dashed.
+
 Checked by: **CI**. `tests/web-tokens-1408.test.ts` checks the tokens themselves (light and dark define the same names,
 text meets 4.5:1 and focus/borders 3:1). `tests/ui-css-literals-ratchet.test.ts` is a ratchet on their use: the literal
 colours (`#hex`, `rgb()`, `rgba()`, `hsl()`) and px font sizes that older rules still have are listed in
