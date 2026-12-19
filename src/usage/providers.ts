@@ -612,7 +612,7 @@ async function usageSigninUsage(profile:string, statusChecked = false, now:numbe
  rememberSeat(profile,verdict);
  return verdict==="different"?null:{...read,via:"usage-signin",[usageGrant]:version};
 }
-export async function fetchClaudeUsage(storeHome?: string, scope: ClaudeUsageScope = {}): Promise<Omit<ProviderUsage, "id" | "name">> {
+export async function fetchClaudeUsage(storeHome?: string, scope: UsageFetchScope = {}): Promise<Omit<ProviderUsage, "id" | "name">> {
  const profile=scope.profile??null;
  if(claudeSubscriptionSuppressed(getAgendHome(),profile)){
   const viaUsage=profile?await usageSigninUsage(profile, scope.statusChecked):null;
@@ -621,6 +621,13 @@ export async function fetchClaudeUsage(storeHome?: string, scope: ClaudeUsageSco
  }
  const explicitSubscription=readClaudeCredentialSelection(getAgendHome(),profile)?.source==="subscription";
   const profileHome = storeHome !== undefined ? resolve(storeHome) : null;
+  // M-4802: a named profile's login file, bound as the read starts (as Codex's auth.json). An account removed and added
+  // again under the same name mid-read makes this another login's reading, and the caller drops it. (The Keychain holds
+  // the login on macOS: no file to bind there.)
+  if (profileHome !== null && claudeKeychain.platform !== "darwin") {
+    const loginFile = join(profileHome, ".credentials.json");
+    try { scope.onLoginBound?.(bindLogin(loginFile, readFileSync(loginFile))); } catch { /* no login file: nothing to bind */ }
+  }
   const file = profileHome !== null
     ? await readClaudeProfileLogin(profileHome)
     : await readClaudeCredentialsFile(process.env.CLAUDE_HOME || process.env.CLAUDE_CONFIG_DIR?.trim() || join(homedir(), ".claude"));
@@ -2030,9 +2037,10 @@ function claudeHostRows(config: UsageFleetConfig, provider: UsageProvider, backe
       // Bound Claude profiles have a row even before sign-in. A directory alone does not.
       showWhileWaiting: inUse.includes(profile),
       ...profileActivity(config, backendName, profile),
-      fetch: (_home?: string, scope?: ClaudeUsageScope) => provider.fetch(homes[i], {
+      fetch: (_home?: string, scope?: UsageFetchScope) => provider.fetch(homes[i], {
         profile, hasChat, ...(!inUse.includes(profile) ? { hostOnly: true } : {}),
         ...(scope?.statusChecked ? { statusChecked: true } : {}),
+        ...(scope?.onLoginBound ? { onLoginBound: scope.onLoginBound } : {}),   // M-4802
       }),
     })),
   ];
@@ -2295,7 +2303,8 @@ export async function fetchAllUsage(
     const binding: Pick<ProviderUsage, typeof loginCurrent> = {};
     if (p.id.split(":")[0] === "antigravity") Object.assign(binding, agyReadingBinding(p.id));
     const scope: UsageFetchScope = statusChecked ? { statusChecked: true } : {};
-    if (p.id.split(":")[0] === "codex") {
+    // M-4802: Claude's named profiles bind their login file too.
+    if (p.id.split(":")[0] === "codex" || p.id.split(":")[0] === "claude") {
       scope.onLoginBound = current => { binding[loginCurrent] = current; };
     }
     try {
