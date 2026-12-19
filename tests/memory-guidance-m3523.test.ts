@@ -56,7 +56,9 @@ describe("General's core rules keep only their own part", () => {
   });
   it("keeps fleet decisions short and the skills directories", () => {
     expect(memory).toContain("**Fleet decisions**");
-    expect(memory).toContain("resent with every request");
+    expect(memory).not.toContain("resent with every request");
+    expect(memory).toContain("up to 15 decision titles");
+    expect(memory).toContain("list_decisions { id, detail: true }");
     for (const dir of [".kiro/skills/", ".claude/skills/", ".agents/skills/", ".grok/skills/"]) expect(memory).toContain(dir);
   });
 });

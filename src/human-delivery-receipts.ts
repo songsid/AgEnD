@@ -377,7 +377,7 @@ export function formatHumanInboundMessage(content: string, meta: Record<string, 
   if (meta.pending_reactions) body = "[Recent reactions: " + (safe ? escapeInboundField(meta.pending_reactions) : meta.pending_reactions) + "]\n" + body;
   // Reaction/reply addressing keeps the actual platform ID. Only verification uses hmsg.
   body += renderCrossInstanceHandoffMetadata(meta, "", { omitVerification: compact && !!meta.verification_id, legacy: !safe });
-  if (presentation.replyHint !== false || !compact) body += mode === "cli"
+  if (presentation.replyHint !== false) body += mode === "cli"
     ? '\n(Answer with agend-agent reply "…"; terminal text does not reach them.)'
     : "\n(Answer with the reply tool; terminal text does not reach them.)";
   if (meta.reply_to_text) body += '\n(reply_to: "' + (safe ? escapeInboundField(meta.reply_to_text) : meta.reply_to_text) + '")';

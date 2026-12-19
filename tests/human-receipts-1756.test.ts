@@ -533,16 +533,22 @@ describe("compact owned human presentation (#3074)", () => {
     expect(h.daemon.humanReminders.prepare("next").replyHint).toBe(written);
   });
 
-  it("uses the real FM binder and unique marker proof across the ten-message cadence", async () => {
-    const h = harness(); h.daemon.installCompactInboundInstructions();
+  it.each(["fresh", "resumed", "legacy"])("keeps the ten-message cadence across proven %s deliveries and reset", async context => {
+    const h = harness();
+    if (context === "fresh") h.daemon.installCompactInboundInstructions();
+    if (context === "resumed") h.daemon.inboundCompatibilityPending = true;
+    // A legacy pane without a pending notice stays on the old grammar even after proof.
     const reminders: number[] = [];
     for (let n = 1; n <= 12; n++) {
       h.state.pane = codexIdle; // the previous mock-model turn has ended
       const r = await deliver(h);
       expect(r.row?.state, `human message ${n}`).toBe("delivered");
-      expect(r.row?.wire_body).toMatch(/^\[hid:hmsg-/);
-      expect(r.row?.wire_body).toContain("[user:person@tg#42]");
-      expect(r.row?.wire_body?.split(r.row.message_id)).toHaveLength(2);
+      const notice = context === "resumed" && n === 1;
+      const legacy = context === "legacy" || notice;
+      expect(r.row?.wire_body?.includes("[system:headers]")).toBe(notice);
+      expect(r.row?.wire_body).toMatch(legacy ? /^\[agend-human-id:hmsg-/ : /^\[hid:hmsg-/);
+      expect(r.row?.wire_body).toContain(legacy ? "[user:person via telegram, id:42]" : "[user:person@tg#42]");
+      expect(r.row?.wire_body?.split(r.row.message_id)).toHaveLength(legacy ? 3 : 2);
       if (r.row?.wire_body?.includes("Answer with the reply tool")) reminders.push(n);
     }
     expect(reminders).toEqual([1, 11]);
