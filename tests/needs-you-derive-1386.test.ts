@@ -137,6 +137,25 @@ describe("§3.4 the outbox: acknowledgement and the bounded attention query", ()
       .run(id, `op-${id}`, `src-${id}`, state, seq, finishedAt, finishedAt, finishedAt, finishedAt);
   }
 
+  it("#5553 a settled turn cannot dismiss a dialog hold or a different attempt", () => {
+    const { ob, path } = outbox();
+    const db = new Database(path);
+    const since = "2026-01-01T00:00:00.000Z";
+    insert(db, "held", "uncertain", since, 1);
+    db.exec("UPDATE deliveries SET target_daemon_boot_id='boot', last_error='submit-enter:dialog-on-pane'");
+    ob.clearTurnAttention("held", "boot", 1);
+    expect(db.prepare("SELECT turn_settled_at FROM deliveries").get()).toEqual({ turn_settled_at: expect.any(String) });
+    expect(ob.needsAttention(since)).toHaveLength(1);
+    db.exec("UPDATE deliveries SET turn_settled_at=NULL, last_error='post-submit-proof:unverifiable'");
+    ob.clearTurnAttention("held", "old", 1);
+    ob.clearTurnAttention("held", "boot", 2);
+    expect(ob.needsAttention(since)).toHaveLength(1);
+    ob.clearTurnAttention("held", "boot", 1);
+    expect(ob.needsAttention(since)).toEqual([]);
+    db.close();
+    ob.close();
+  });
+
   it("#5553 only a newer reverse reply on this correlation retires the alert, preserving history and failures", () => {
     const { ob, path } = outbox();
     const db = new Database(path);

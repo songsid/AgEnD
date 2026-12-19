@@ -18,6 +18,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { Daemon } from "../src/daemon.js";
+import { humanReceiptMarker } from "../src/inbound-presentation.js";
 import { humanBodyHash, prepareDeliveryWire } from "../src/human-delivery-receipts.js";
 import { DeliveryOutbox } from "../src/delivery-outbox.js";
 import { AntigravityBackend } from "../src/backend/antigravity.js";
@@ -531,6 +532,42 @@ describe("#5553 single idle submission with a new working frame but no visible m
       expect(r.state).toBe("delivered");
       expect(r.tmux.pasteBuffer).toHaveBeenCalledTimes(1);
       expect(r.s.enters).toBe(name === "muse" ? 2 : 1); // Muse always sends its defensive Enter.
+    });
+    it(name + " never grants a working-edge proof to a retained human control", async () => {
+      // The retained control has BOTH markers. Model its verified binding, so
+      // takenMarker alone cannot accidentally exclude this case from the fallback.
+      const verificationId = "hmsg-5553", marker = humanReceiptMarker(verificationId, "legacy");
+      const owns = vi.fn(() => true);
+      const r = await deliverToMuse(s => s.enters ? busy : idle, "xmsg-5553", "ready", "hello", {
+        frameBackend: name, before: daemon => {
+          const d = daemon as any, write = d.writeMessageToPane.bind(d);
+          vi.spyOn(d.deliveryOutbox, "ownsHumanControlReceipt").mockImplementation(owns);
+          vi.spyOn(d, "writeMessageToPane").mockImplementation((...args: any[]) => {
+            args[0] = `[agend-delivery-id:${args[6].deliveryId}]\n${marker}\nhello`;
+            args[5].humanReceipt = { verificationId, marker, receiptId: "human", ownerKey: "owner",
+              expectedWireHash: humanBodyHash(args[0]), current: () => true };
+            args[9] = verificationId;
+            return write(...args);
+          });
+        },
+      });
+      expect(owns).toHaveBeenCalled();
+      expect(r.s.text).toContain(marker);
+      expect(r.s.enters).toBeGreaterThan(0);
+      expect(r.state).toBe("uncertain");
+      expect(r.daemon.turnSubmit).toBeUndefined();
+    });
+    it(name + " rejects an otherwise working frame covered by a runtime dialog", async () => {
+      const active = vi.fn((pane: string) => pane === busy);
+      const r = await deliverToMuse(s => s.enters ? busy : idle, "xmsg-5553", "ready", "hello", {
+        frameBackend: name, before: daemon => {
+          vi.spyOn((daemon as any).backend, "getRuntimeDialogs").mockReturnValue([
+            { pattern: /dialog/, isActive: active, description: "dialog" },
+          ]);
+        },
+      });
+      expect(active).toHaveBeenCalledWith(busy);
+      expect(r.state).toBe("uncertain");
     });
     it.each([10_000, 10_001])(name + " fences the first working edge at %i ms from Enter", async delay => {
       const r = await submit(idle, idle, delay);
