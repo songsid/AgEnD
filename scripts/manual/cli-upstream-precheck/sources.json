@@ -125,7 +125,7 @@
       { "file": "src/backend/agy-model-switch.ts", "symbols": ["answers"], "surfaces": { "answers": "other" } },
       { "file": "src/backend/agy-onboarding.ts", "surfaces": { "agyOnboardingState": "onboarding", "agyOnboardingDialogs": "onboarding" } },
       { "file": "src/backend/antigravity.ts",
-        "exclude": ["parseAgyEffortLevels", "parseAntigravityModelsOutput", "enableStatusLine", "writeMcpEnvWrapper", "ensureGlobalMcpLauncher",
+        "exclude": ["AGY_EAGER_TOOLS", "warnIfInstructionsOverBudgetOrShared", "parseAgyEffortLevels", "parseAntigravityModelsOutput", "enableStatusLine", "writeMcpEnvWrapper", "ensureGlobalMcpLauncher",
           "buildCommand", "writeConfig", "probeCLIEnv", "listModels"],
         "surfaces": { "AGY_LEGACY_BUSY_ROW": "idle-busy", "AGY_WORKING_ROW_ABOVE_COMPOSER": "idle-busy", "getReadyPattern": "idle-busy",
           "getBusyPattern": "idle-busy", "getStartupDialogs": "trust", "getRuntimeDialogs": "dialog" } },
