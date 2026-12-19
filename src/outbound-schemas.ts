@@ -647,7 +647,9 @@ export const CreateInstanceToolArgs = CreateInstanceArgs.extend({
 
 // ── Cross-instance communication ────────────────────────────────────────
 
-const ForwardMessageIds = z.array(z.string().min(1).max(256).regex(/^[^\s\u0000-\u001f\u007f]+$/))
+// Use .refine() instead of .regex() so JSON Schema doesn't emit a JS `\u` escape
+// that Go RE2 (agy 1.6.1 eager MCP toolbox validation) rejects at turn start.
+const ForwardMessageIds = z.array(z.string().min(1).max(256).refine(v => /^[^\s\u0000-\u001f\u007f]+$/.test(v)))
   .max(16).refine(ids => new Set(ids).size === ids.length, "Each forwarded message ID must appear only once")
   .optional().describe("Grant read access to delivered receipts you can read. Forward IDs at every hop; quoting grants no access.");
 
