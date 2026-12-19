@@ -231,7 +231,8 @@ html:has(.shell), html:has(.shell) body { overflow: hidden; }
 .side-foot .session .meta { display: none; }
 /* M-4827: the Fleet sidebar's account row — the sign-in state (its menu opens upward over the whole row) and a gear for
    Settings, both framed like the filter field (its radius, its surface), one 44 px row. */
-.account-row { min-height: 44px; }
+/* M-4827 (Art): the filter row's inset (12 px), so the filter button sits over the gear; every control here is 36 px on a desk. */
+.account-row { min-height: 44px; padding-inline: var(--s-3); }
 .account-row .session > .side-row, .account-row .side-gear { border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface); }
 .account-row .session > .side-row { gap: var(--s-2); }
 .account-row .side-gear { width: 36px; height: 36px; color: var(--text-2); }
@@ -2067,7 +2068,7 @@ body.side-resizing, body.side-resizing * { cursor: col-resize !important; user-s
 .v-filter { flex: none; padding: var(--s-2) var(--s-3) var(--s-1); border-top: 1px solid var(--border); }
 .v-filter-box { display: flex; align-items: center; gap: var(--s-2); padding: 0 var(--s-1) 0 var(--s-3); border-radius: var(--r-sm); background: var(--surface); color: var(--text-3); }
 .v-filter-box:focus-within { box-shadow: 0 0 0 2px var(--focus); }
-.v-filter-box input { flex: 1; min-width: 0; height: 34px; border: 0; background: transparent; color: var(--text); font-size: var(--fs-sm); outline: none; }
+.v-filter-box input { flex: 1; min-width: 0; height: 36px; border: 0; background: transparent; color: var(--text); font-size: var(--fs-sm); outline: none; }
 .v-filter-box input::placeholder { color: var(--text-3); }
 .v-filter-clear { width: 28px; height: 28px; }
 .v-filter .note { padding: var(--s-1) var(--s-1) 0; font-variant-numeric: tabular-nums; }
@@ -2091,7 +2092,7 @@ body.side-resizing, body.side-resizing * { cursor: col-resize !important; user-s
 .v-filter-box .nav-shown { flex: none; padding: 0 var(--s-1); font-size: var(--fs-xs); color: var(--text-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .nav-shown-word { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .nav-filter { position: static; flex: none; }
-.nav-filter-btn { position: relative; width: 34px; height: 34px; }
+.nav-filter-btn { position: relative; width: 36px; height: 36px; background: var(--surface); }   /* the field's surface and height: one row */
 .nav-filter-btn.on, .nav-filter-btn[aria-expanded="true"] { color: var(--accent); }
 .nav-filter-btn[aria-expanded="true"] { background: var(--surface-2); }
 .nav-filter-n { position: absolute; top: 1px; right: 1px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: var(--r-full);
@@ -5916,7 +5917,10 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
   }
   /* M-4803: with the filter's own + beside the field, the filter row ends var(--s-2) from the edge (M-3217): the two tiles
      end there too, not var(--s-4) short of it (#5228). */
-  .sidebar.fleet-side:not(.drawer-narrow):has(.v-filter-new) .side-nav:has(.side-overview) { padding-right: var(--s-2); }
+  /* M-4827 (Art): the filter row, the tiles and the account row end at one inset — the footer's (var(--s-4)): the field
+     gives up the 8 px, the 44 px buttons keep theirs. (The narrow drawer keeps M-3217's var(--s-2), its footer too.) */
+  .sidebar.fleet-side:not(.drawer-narrow):has(.v-filter-new) .v-filter { padding-right: var(--drawer-gutter); }
+  .sidebar.fleet-side.drawer-narrow .account-row { padding-right: var(--s-2); }
   .sidebar.fleet-side:not(.drawer-narrow) .side-nav:has(.side-overview) > .side-row {
     min-height: var(--tap); gap: var(--s-2); border-radius: var(--r-md); background: var(--surface);
   }

@@ -77,6 +77,12 @@ describe("M-4827 the account row", () => {
     expect(frame).toMatch(/border-radius:\s*var\(--r-sm\)/);
     expect(decl(".v-filter-box")).toMatch(/border-radius:\s*var\(--r-sm\)/);
     expect(decl(".account-row .side-gear")).toMatch(/width:\s*36px/);
+    // Art: on a desk every control in the two rows is 36 px and both rows share the filter row's 12 px inset (filter over gear).
+    expect(decl(".nav-filter-btn")).toMatch(/width:\s*36px; height:\s*36px/);
+    expect(decl(".v-filter-box input")).toMatch(/height:\s*36px/);
+    expect(decl(".account-row")).toMatch(/padding-inline:\s*var\(--s-3\)/);
+    expect(decl(".v-filter")).toMatch(/padding:\s*var\(--s-2\) var\(--s-3\) var\(--s-1\)/);
+    expect(decl(".sidebar.fleet-side.drawer-narrow .account-row")).toMatch(/padding-right:\s*var\(--s-2\)/);
     expect(decl(".account-row")).toMatch(/min-height:\s*44px/);
     expect(decl(".sidebar.fleet-side .account-row .session > .side-row")).toMatch(/min-height:\s*var\(--tap\)/);
     expect(decl(".sidebar.fleet-side .account-row .side-gear")).toMatch(/width:\s*var\(--tap\)/);
