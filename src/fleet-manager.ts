@@ -10508,7 +10508,14 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       try{
         if(this.daemons.get(name)!==daemon||!sameInteractionOwner(event.owner,daemon.getInteractionSnapshot().owner)||resolvePath(event.binding.home)!==resolvePath(this.dataDir)||event.binding.kind==="subscription")return;
         const {binding,record}=event,kind=binding.kind;if(kind==="subscription")return;
-        if(this.withClaudeVault(vault=>vault.observeRequest(binding.profile,binding.id,binding.revision,kind,record)))broadcastSseEvent(this.sseClients,"backend_login",{},()=>{});
+        const verdictBefore=binding.profile===null?managedClaudeAuthVerdict(this.dataDir,null):null;
+        if(this.withClaudeVault(vault=>vault.observeRequest(binding.profile,binding.id,binding.revision,kind,record))){
+          if(binding.profile===null&&managedClaudeAuthVerdict(this.dataDir,null)!==verdictBefore){
+            this.browserBackendSignInsInstance?.invalidate();
+            this.needsYou?.poke();
+          }
+          broadcastSseEvent(this.sseClients,"backend_login",{},()=>{});
+        }
       }catch{/* Metadata observation never changes the source or interrupts work. */}
     });
     daemon.on("working_state", (event: { reason: WorkingStateReason; observation: WorkingStateObservation }) => {
@@ -29474,8 +29481,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   private needsYouBackendSignIns(): import("./needs-you.js").BackendSignInInput[] {
-    const pending = readPendingBackendSignIns(this.dataDir).pending.filter(backend =>
-      !(backend === "claude-code" && managedClaudeAuthVerdict(this.dataDir, null) === "valid"));
+    const record = readPendingBackendSignIns(this.dataDir);
+    const verdict = record.selected.includes("claude-code") ? managedClaudeAuthVerdict(this.dataDir, null) : null;
+    const pending = record.pending.filter(backend => !(backend === "claude-code" && verdict === "valid"));
+    if (verdict === "invalid" && !pending.includes("claude-code")) pending.push("claude-code");
     for (const backend of this.pendingBackendSince?.keys() ?? []) if (!pending.includes(backend as typeof pending[number])) this.pendingBackendSince.delete(backend);
     return pending.map(backend => {
       if (!this.pendingBackendSince.has(backend)) this.pendingBackendSince.set(backend, Date.now());
