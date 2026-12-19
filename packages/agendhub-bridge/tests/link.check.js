@@ -215,13 +215,13 @@ test('a journal from 0.1.0-alpha.1 gains the rules column and keeps its rows',as
   const {join}=await import('node:path');
   const {DatabaseSync}=await import('node:sqlite');
   const dir=await mkdtemp(join(tmpdir(),'agendhub-journal-'));
-  t.after(()=>rm(dir,{recursive:true,force:true}));
   const file=join(dir,'journal.db'),old=new DatabaseSync(file);
   old.exec(`CREATE TABLE work(agent TEXT NOT NULL, mid TEXT PRIMARY KEY, expires INTEGER NOT NULL, mailbox TEXT, answer TEXT, UNIQUE(agent,mailbox));
     INSERT INTO work(agent,mid,expires) VALUES('a','old',${Date.now()+60000});`);
   old.close();
   const journal=new Journal(file);
-  t.after(()=>journal.close());
+  // Close before removing: Windows refuses to delete a file SQLite still holds open (EBUSY).
+  t.after(async()=>{journal.close();await rm(dir,{recursive:true,force:true});});
   assert.equal(journal.reserve('a','new',Date.now()+60000,7),true);
   assert.deepEqual(journal.pending('a').map(r=>[r.mid,r.rules]).sort(),[['new',7],['old',null]]);
 });
