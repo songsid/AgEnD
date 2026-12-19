@@ -78,5 +78,6 @@ describe("M-3842: disabled buttons", () => {
     expect(guide).toContain("**Disabled controls** (M-3842)");
     expect(guide).toContain("at least 3:1 against the page and a card");
     expect(guide).toContain("**Outline button edge** (M-4819)");
+    expect(guide).toContain("identified by its label, which meets 4.5:1");
   });
 });
