@@ -22,6 +22,7 @@ import { dayKey } from "/assets/chat-time.js";
 import { confirmDialog } from "/assets/ui-confirm.js";
 import { Menu } from "/assets/ui-menu.js";
 import { toast } from "/assets/ui-toast.js";
+import { isStaleModuleError } from "/assets/stale-tab.js";
 import { register, t } from "/assets/app-i18n.js";
 import "./hub-strings.js";
 import { hroom, styleName } from "./hub-room-strings.js";
@@ -1294,13 +1295,14 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
   const [settings, setSettings] = useState(null);
   const [ownAgents, setOwnAgents] = useState(null);
   useEffect(() => setOwnAgents(null), [roomId]);
-  const openOwnAgents = () => { import("./hub-room-settings.js").then(m => setOwnAgents(() => m.OwnRoomAgents), () => {}); };
-  const openSettings = () => { import("./hub-room-settings.js").then((m) => { if (typeof m.RoomSettings === "function") setSettings(() => m.RoomSettings); }, () => {}); };
+  const noteStale = (err) => { if (isStaleModuleError(err)) toast(t("staleTab.title"), false); };
+  const openOwnAgents = () => { import("./hub-room-settings.js").then(m => setOwnAgents(() => m.OwnRoomAgents), noteStale); };
+  const openSettings = () => { import("./hub-room-settings.js").then((m) => { if (typeof m.RoomSettings === "function") setSettings(() => m.RoomSettings); }, noteStale); };
   // Lumen (spec §3, §7): 「離開房間」 for everyone in a group room, through U2's leaveRoom (the last manager is told why not).
   const [leaveError, setLeaveError] = useState("");
   const leave = async () => {
     setLeaveError("");
-    const m = await import("./hub-room-settings.js").catch(() => null);
+    const m = await import("./hub-room-settings.js").catch((err) => { noteStale(err); return null; });
     if (typeof m?.leaveRoom !== "function") return;
     const id = store.detail()?.me?.id || meId;
     if (!id) return;                      // M-4169: not before this visit's own read names me (the menu holds it disabled)

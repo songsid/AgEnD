@@ -2,6 +2,7 @@
  * M-4849 W1-4 (P2a): Hub immutable asset versioning (M-3314), importmap, modulepreload
  * (11 waves -> 1 wave), in-memory /assets/* cache (0 warm readFileSync), and agent picture 304.
  */
+import { createHash, randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as fs from "node:fs";
 import vm from "node:vm";
@@ -15,6 +16,7 @@ import {
   STALE_MODULE_BODY,
 } from "../src/web-asset-version.js";
 import { appModuleGraph } from "../src/web-api.js";
+import { page, settle } from "./helpers/app-harness.js";
 import { s3bRig } from "./helpers/hub-s3b-rig.js";
 
 vi.mock("node:fs", async (importOriginal) => {
@@ -45,6 +47,8 @@ describe("M-4849 W1-4: Hub asset versioning, modulepreload, RAM cache & 304", ()
     expect(res.text).toContain(`"/assets/":"/assets/v-${V}/"`);
     expect(res.text).toContain(`"/ui/js/":"/ui/js/v-${V}/"`);
     expect(res.text).toContain(`<script type="application/json" id="agend-modules">`);
+    expect(res.text).not.toContain("/ui/js/settings-discord.js");
+    expect(res.text).not.toContain("/ui/js/workspace-panel.js");
     expect(res.text).toContain(`src="/assets/v-${V}/app.js"`);
 
     // Importmap inline script carries the CSP nonce and precedes modulepreloads.
@@ -179,5 +183,95 @@ describe("M-4849 W1-4: Hub asset versioning, modulepreload, RAM cache & 304", ()
     expect(v2Asset.headers.get("cache-control")).toBe(IMMUTABLE_PUBLIC);
     expect(v2Mod.status).toBe(200);
     expect(v2Mod.headers.get("cache-control")).toBe(IMMUTABLE_PRIVATE);
+  });
+
+  it("agent picture endpoint honors If-None-Match -> 304 after auth/membership check", async () => {
+    const r = await s3bRig({ roomOffice: true });
+    rigs.push(r);
+    const admin = await r.signIn("admin");
+    const fleetId = randomUUID();
+    r.store.mutate({ requestId: randomUUID(), at: Date.now(), actor: { kind: "local-host" }, action: "fixture.fleet", result: "completed" }, (state: any) => {
+      state.fleets.push({ id: fleetId, owner: r.admin, generation: 1, credentialHash: null, status: "active", label: "Admin fleet" });
+    });
+    const link = r.link(fleetId, r.admin, 1, ["welcome-caps-v1", "room-ask-v1", "agent-catalog-v1", "agent-pictures-v1"]);
+    const expId = randomUUID();
+    await r.http.receive(r.frame("exposure.snapshot", {
+      revision: 1,
+      exposures: [{ id: expId, fleetId, owner: r.admin, displayName: "Notes", revision: 1, state: "published", dataViewId: "agent", allowedTools: [], policyDigest: "a".repeat(64) }],
+    }, link) as never, link);
+    const created = await r.call(admin, "POST", "/hub/v1/rooms", { name: "Pictures", agents: [expId] });
+    expect(created.status).toBe(200);
+    const roomId = created.json.room.id as string;
+
+    const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(64, 7)]);
+    const hash = createHash("sha256").update(png).digest("hex");
+    await r.http.receive(r.frame("agent.pictures", {
+      revision: "b".repeat(64),
+      agents: [{ exposureId: expId, disc: { sha256: hash, mime: "image/png", size: png.length }, portrait: null }],
+    }, link) as never, link);
+    await r.http.receive(r.frame("agent.picture", {
+      sha256: hash, mime: "image/png", size: png.length, index: 0, count: 1, data: png.toString("base64"),
+    }, link) as never, link);
+
+    const picPath = `/hub/v1/rooms/${roomId}/agents/${expId}/picture/disc?v=${hash}`;
+    const first = await r.call(admin, "GET", picPath);
+    expect(first.status).toBe(200);
+    const etag = first.headers.get("etag");
+    expect(etag).toBe(`"${hash}"`);
+
+    const notModified = await r.call(admin, "GET", picPath, undefined, { "If-None-Match": etag! });
+    expect(notModified.status).toBe(304);
+    expect(notModified.text).toBe("");
+
+    const differentEtag = await r.call(admin, "GET", picPath, undefined, { "If-None-Match": '"other"' });
+    expect(differentEtag.status).toBe(200);
+
+    // Auth gate still runs before 304.
+    const unauth = await r.call(null, "GET", picPath, undefined, { "If-None-Match": etag! });
+    expect(unauth.status).toBe(401);
+  });
+
+  it("client stale-tab handling: LazyRoomPart and RoomOffice render StaleTabPrompt on SyntaxError instead of blank/retry loop", async () => {
+    const pg = page({ storage: { agend_tour_done: "1" } });
+    try {
+      const htm = await import("/assets/app-html.js");
+      const panelHub = await import("/ui/js/panel-hub.js");
+      const officeMod = await import("/ui/js/hub-room-office.js");
+
+      // 1. Non-optional LazyRoomPart shows StaleTabPrompt on SyntaxError.
+      await pg.mount(htm.html`<${panelHub.LazyRoomPart}
+        load=${() => Promise.reject(new SyntaxError("AgEnD was updated"))}
+        name="HubTeamsPage"
+      />`);
+      await settle(20);
+      expect(pg.root.querySelector('[data-stale-tab="1"]')).toBeTruthy();
+
+      // 2. Optional chrome slot stays quiet on SyntaxError.
+      await pg.unmount();
+      await pg.mount(htm.html`<${panelHub.LazyRoomPart}
+        load=${() => Promise.reject(new SyntaxError("AgEnD was updated"))}
+        name="HubMyTeamsEntry"
+        optional=${true}
+      />`);
+      await settle(20);
+      expect(pg.root.querySelector('[data-stale-tab="1"]')).toBeNull();
+
+      // 3. RoomOffice renders StaleTabPrompt (not Retry ErrorState) when load() rejects with SyntaxError.
+      await pg.unmount();
+      const fakeClient = { roomOfficeState: async () => ({ ok: true, org: {}, instances: [], offices: { offices: [] } }) };
+      await pg.mount(htm.html`<${officeMod.RoomOffice}
+        client=${fakeClient}
+        roomId="room-1"
+        members=${[]}
+        pollMs=${60_000}
+        load=${() => Promise.reject(new SyntaxError("AgEnD was updated"))}
+      />`);
+      await settle(20);
+      expect(pg.root.querySelector('[data-stale-tab="1"]')).toBeTruthy();
+      expect(pg.root.querySelector("button")?.textContent).toMatch(/Reload|重新載入/);
+    } finally {
+      await pg.unmount();
+      pg.restore();
+    }
   });
 });
