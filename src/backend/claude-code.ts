@@ -940,7 +940,7 @@ export const claudeTrustDialogState = (pane: string): ClaudeChoiceDialogState =>
 // Read from the last dialog title down, with line wraps folded, so a narrow pane still matches and a quote above does not.
 const TRUST_REPO_SCOPE = /This folder is part of the repository|Saying yes trusts that whole repository|Yes, I trust this folder and its repository|Trust this repository|Trust every worktree listed in this folder|Yes, I trust this repository|Yes, trust every listed worktree/;
 export const claudeTrustRepositoryScope = (pane: string): boolean => {
-  const lines = pane.split("\n");
+  const lines = claudeRows(pane);
   let title = -1;
   for (let i = lines.length - 1; i >= 0; i--) if (TRUST_TITLE.test(lines[i]!)) { title = i; break; }
   return title >= 0 && TRUST_REPO_SCOPE.test(lines.slice(title).join(" ").replace(/\s+/g, " "));
@@ -975,7 +975,7 @@ const TRUST_REPOSITORY_ONLY_ACCEPT = /^[ \t]*(?:[❯›][ \t]*)?Yes, I trust thi
 const trustRepositoryOnly = (pane: string): ClaudeChoiceDialogState | null => {
   const s = claudeTrustDialogState(pane);
   if (!s.active) return null;
-  const rows = pane.split("\n");
+  const rows = claudeRows(pane);
   let title = -1;
   for (let i = rows.length - 1; i >= 0; i--) if (TRUST_TITLE.test(rows[i]!)) { title = i; break; }
   if (title < 0 || !TRUST_REPOSITORY_ONLY_TITLE.test(rows[title]!)) return null;

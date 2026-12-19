@@ -62,6 +62,26 @@ describe("Muse 1.5.1: Trust this host?", () => {
     expect(dialogs(text)).toEqual([]);
     expect(backend.isPeriodicRedrawIdlePane(text)).toBe(true);
   });
+
+  it("M-4836: with only one separator visible, a quoted host-trust prompt in old scrollback does not hold deliveries (a live one within 16 rows still holds)", () => {
+    const rule = "─".repeat(120);
+    const status = "  echo · Launch overrides   system SSH configuration projection omitted: source ownership, mode or type does not qualify";
+    const prompt = [
+      "  Trust this host? Its messages will reach every app on this machine.",
+      "  Compare the host id with the \"this host\" line of `muse remote hosts trusted` on that machine.",
+      "  ⟩ 1. Allow once",
+      "    2. Reject",
+      "  Enter to confirm · Esc to reject",
+    ];
+    const filler = Array.from({ length: 20 }, (_, i) => `  later output line ${i + 1}`);
+    const oldScrollback = ["  Muse Code 1.5.1", "", ...prompt, ...filler, rule, status].join("\n");
+    expect(museHostTrustActive(oldScrollback)).toBe(false);
+    expect(dialogs(oldScrollback)).toEqual([]);
+
+    const liveSingleSep = ["  Muse Code 1.5.1", "", ...filler, ...prompt, rule, status].join("\n");
+    expect(museHostTrustActive(liveSingleSep)).toBe(true);
+    expect(dialogs(liveSingleSep).map(d => d.description)).toEqual([TRUST]);
+  });
 });
 
 // The isolated rig run on 1.5.1 (r2; tests/fixtures/muse-1.4.28/rig, phase full, a fresh tmux server per case;
