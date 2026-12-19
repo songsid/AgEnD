@@ -124,6 +124,16 @@ describe("the server keeps the last known numbers", () => {
     s.next = expired;
     expect([(await read()).status, (await read()).stale]).toEqual(["error", undefined]);
   });
+  // M-4801 (usage spec §8, the exact edge): 1 ms under a week the last numbers are still kept; at exactly 7 days, not.
+  it.each([[7 * 24 * HOUR - 1, "ok", true], [7 * 24 * HOUR, "error", undefined]])("a failed read %i ms after the last good one: %s", async (age, status, stale) => {
+    vi.useFakeTimers({ now: Date.UTC(2030, 0, 1, 6, 0) });
+    const s = scripted(good(Date.now()));
+    await read();
+    await later(age as number);
+    s.next = expired;
+    const row = await read();
+    expect([row.status, row.stale]).toEqual([status, stale]);
+  });
   it("a window that has reset since: no number, marked resetPassed; a later reset and an expiry are left alone", async () => {
     vi.useFakeTimers({ now: Date.UTC(2030, 0, 1, 6, 0) });
     const t0 = Date.now();
