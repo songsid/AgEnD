@@ -66,7 +66,7 @@ describe("M-4806 the external-agent (Orca) card on My AI apps", () => {
       const shown = [...card(pg).querySelectorAll(".hub-bridge-line code")].map((c: any) => c.textContent);
       expect(shown).toEqual([
         "npm install -g @songsid/agendhub-bridge@next",
-        'agendhub-bridge login --hub https://hub.example.com --agent "Name=<terminal handle>"',
+        'agendhub-bridge login --hub https://hub.example.com --agent "<name>=<terminal handle>"',
         "agendhub-bridge run --hub https://hub.example.com",
         "When you get an orchestration notice, run orca-ide orchestration check, then answer with orca-ide orchestration reply --id <id> and keep the subject unchanged.",
       ]);
@@ -74,6 +74,8 @@ describe("M-4806 the external-agent (Orca) card on My AI apps", () => {
       expect(copied).toEqual(shown);
       expect([...card(pg).querySelectorAll(".hub-bridge-line button")].map((b: any) => b.getAttribute("aria-label"))).toEqual(["Copy step 1", "Copy step 2", "Copy step 3", "Copy"]);
       expect(card(pg).querySelector('[role="status"]').textContent).toBe("Copied.");   // ha("copied"), as the setup card says it
+      // Lumen's note 1: after the steps, the room manager still has to let the agent in.
+      expect(card(pg).querySelector(".hub-bridge-room").textContent).toBe("Then ask a room manager to allow the agent in the room’s settings, under External agents.");
     } finally { if (had) Object.defineProperty(g, "navigator", had); else delete g.navigator; }
   });
 
@@ -88,6 +90,7 @@ describe("M-4806 the external-agent (Orca) card on My AI apps", () => {
     expect([link.getAttribute("href"), link.textContent]).toEqual(["https://www.npmjs.com/package/@songsid/agendhub-bridge", "閱讀完整指南"]);
     expect(card(pg).querySelector("p.note").textContent).toBe("其他工具裡的 Agent（目前是 Orca）可以透過你電腦上的 bridge，回答房間裡對它的 @ 提及。它只會回答，不能讀取房間、在房間發言，也不能變更 Hub 上的任何東西。");
     expect(card(pg).querySelector("h3").textContent).toBe("連接外部 Agent（Orca）");
+    expect(card(pg).querySelector(".hub-bridge-room").textContent).toBe("接著請房間管理員在房間設定的「外部 Agent」裡允許這個 Agent。");
   });
 
   it("the bridge's --hub is this Hub's HTTPS origin; no card for an address that isn't one", () => {

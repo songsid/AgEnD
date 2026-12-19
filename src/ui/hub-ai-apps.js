@@ -54,6 +54,7 @@ register("hubOrcaCard",{
     install:"Install the bridge.",
     login:"Log in with the name the room will see and the agent’s Orca terminal handle, then approve in your browser.",
     run:"Start the bridge, and keep it running in a dedicated Orca terminal.",
+    room:"Then ask a room manager to allow the agent in the room’s settings, under External agents.",
     instruct:"Add this to the agent’s instructions in Orca:",
     needs:"Needs Linux, Node.js 22.13 or later, Orca with orchestration, and a desktop keyring.",
     guide:"Read the full guide",
@@ -66,6 +67,7 @@ register("hubOrcaCard",{
     install:"安裝 bridge。",
     login:"用房間裡要顯示的名稱和 Agent 的 Orca 終端機代號登入，然後在瀏覽器中核准。",
     run:"啟動 bridge，並讓它在專用的 Orca 終端機中持續執行。",
+    room:"接著請房間管理員在房間設定的「外部 Agent」裡允許這個 Agent。",
     instruct:"把這段加到 Orca 中這個 Agent 的指示：",
     needs:"需要 Linux、Node.js 22.13 以上版本、啟用 orchestration 的 Orca，以及桌面金鑰圈（keyring）。",
     guide:"閱讀完整指南",
@@ -78,7 +80,7 @@ export function bridgeHub(address){try{const u=new URL(String(address||""));retu
 /** M-4806: the guide's steps with this Hub's address, and the instruction the agent needs (the guide's words). */
 export function bridgeSteps(hub){
  return [["install","npm install -g @songsid/agendhub-bridge@next"],
-  ["login",`agendhub-bridge login --hub ${hub} --agent "Name=<terminal handle>"`],
+  ["login",`agendhub-bridge login --hub ${hub} --agent "<name>=<terminal handle>"`],
   ["run",`agendhub-bridge run --hub ${hub}`]];
 }
 export const BRIDGE_INSTRUCTION="When you get an orchestration notice, run orca-ide orchestration check, then answer with orca-ide orchestration reply --id <id> and keep the subject unchanged.";
@@ -92,6 +94,7 @@ function ExternalAgentCard({address}){
  const line=(text,label)=>html`<div class="hub-bridge-line"><code>${text}</code><button type="button" class="btn btn-sm hub-app-button" aria-label=${label} onClick=${()=>copy(text)}>${t("hubOrcaCard.copy")}</button></div>`;
  return html`<section class="card hub-bridge-card"><h3>${t("hubOrcaCard.title")}</h3><p class="note">${t("hubOrcaCard.lead")}</p>
   <ol class="hub-bridge-steps">${bridgeSteps(hub).map(([key,command],i)=>html`<li key=${key}><span>${t("hubOrcaCard."+key)}</span>${line(command,t("hubOrcaCard.copyStep",i+1))}</li>`)}</ol>
+  <p class="hub-bridge-room">${t("hubOrcaCard.room")}</p>
   <p>${t("hubOrcaCard.instruct")}</p>${line(BRIDGE_INSTRUCTION,t("hubOrcaCard.copy"))}
   <p class="note">${t("hubOrcaCard.needs")}</p>
   <p><a href=${BRIDGE_GUIDE} target="_blank" rel="noopener noreferrer">${t("hubOrcaCard.guide")}</a></p>
