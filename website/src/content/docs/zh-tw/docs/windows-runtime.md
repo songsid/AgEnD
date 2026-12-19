@@ -19,7 +19,7 @@ title: 在 Windows 上執行 Agent
 3. 若採手動 ZIP 安裝，請下載畫面上提供的 ZIP，在 Windows 解壓縮並執行 `connect-agend.bat`，從 Fleet 儀表板的「手動選項」取得一次性配對碼，再依提示輸入。確認 Runtime 視窗與「設定 → Runtime」顯示的配對指紋一致後，再核准這台電腦。若要求不是你發起的，請拒絕。
 4. 選擇已連接的電腦卡片，更新 CLI 清單，並在建立 Agent 時選擇該電腦。工作資料夾與具名帳號都留在那台電腦。離線時卡片會顯示上次的清單；待重新連線後再派工作。
 
-![手動配對的核准視窗，顯示範例電腦和要與 Windows 終端機核對的指紋。](/AgEnD/assets/windows-runtime/approval.zh-TW.png)
+<img src="/AgEnD/assets/windows-runtime/approval.zh-TW.png" width="1366" height="846" alt="手動配對的核准視窗，顯示範例電腦和要與 Windows 終端機核對的指紋。" loading="lazy">
 
 ## 更新、復原與撤銷
 

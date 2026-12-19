@@ -15,7 +15,7 @@ A Fleet administrator can type `/update` in chat to check the installed version 
 
 After **Update now** on the web or `/update now` in chat, follow the progress message. Bare `/update` opens the choices. If **Advanced → Version and update** cannot read the update settings, choose **Try again** before editing. You can close the page during installation. Reopen the dashboard and reload the tab when it shows the new version. If an installation fails, open **See the full log** and check the installed version before choosing **Try again**. When the card identifies a service or login-session issue, use the remedy it offers for this installation.
 
-![Update card opened from General, showing the available version and timing choices.](/AgEnD/assets/fleet-operations/update.en.png)
+<img src="/AgEnD/assets/fleet-operations/update.en.png" width="1366" height="900" alt="Update card opened from General, showing the available version and timing choices." loading="lazy">
 
 The version numbers shown are examples. Check the target and rollback versions on your own card.
 
@@ -25,9 +25,9 @@ A credential profile selects a backend login. Agents on the same backend and pro
 
 Choose **Usage** in the dashboard header to compare subscription accounts. On a wide display it opens a side panel. An unused named account can still appear in the list. Use the account information button, where available, to see which agents use it, with running agents first. Read the provider's reset time and the time each value was last refreshed. A greyed value is an older reading. API-equivalent estimates describe what the activity would cost at API rates; your provider bill and subscription allowance are separate. Check which agents use an account before moving work.
 
-![Status report with named profiles, the shared default login and a dash for a backend without profiles.](/AgEnD/assets/fleet-operations/status.en.png)
+<img src="/AgEnD/assets/fleet-operations/status.en.png" width="1366" height="900" alt="Status report with named profiles, the shared default login and a dash for a backend without profiles." loading="lazy">
 
-![The usage panel shows the agents using the selected subscription account, with running agents first.](/AgEnD/assets/fleet-operations/usage.en.png)
+<img src="/AgEnD/assets/fleet-operations/usage.en.png" width="1366" height="900" alt="The usage panel shows the agents using the selected subscription account, with running agents first." loading="lazy">
 
 ## Connect or maintain an account
 

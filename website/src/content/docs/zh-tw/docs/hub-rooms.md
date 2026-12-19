@@ -111,7 +111,7 @@ AgEnD」；助理是綠「待命」／藍「處理中」／黃「暫時無法回
 
 既有房間預設只有房間管理員可以加入 Agent。若要讓成員加入自己已分享的 Agent，房間管理員可在「房間設定」開啟「成員可以加入自己擁有的 Agent」。請從成員自己的名單中選取，並核對誰能向它提問。邀請其他人的 Agent 仍需擁有者接受。封存房間後會保留歷史紀錄，並停止接受新訊息。
 
-![範例房間的成員可選取自己的已分享 Agent，加入房間。](/AgEnD/assets/hub-rooms/member-picker.zh-TW.png)
+<img src="/AgEnD/assets/hub-rooms/member-picker.zh-TW.png" width="1366" height="900" alt="範例房間的成員可選取自己的已分享 Agent，加入房間。" loading="lazy">
 
 ## 處理房間訊息
 
