@@ -18,7 +18,7 @@ const hostRow = (view: ReturnType<typeof buildAccountsView>, backend: string) =>
 
 describe("the version of an installed CLI against the audited release", () => {
   const view = buildAccountsView(input({
-    "claude-code": "2.1.316 (Claude Code)", codex: "codex-cli 0.179.0", "kiro-cli": "kiro-cli 3.12.1", antigravity: "1.3.5", grok: "grok 1.0.113 (abc)", muse: "1.4.12-R6909.1", opencode: null,
+    "claude-code": "2.1.316 (Claude Code)", codex: "codex-cli 0.179.0", "kiro-cli": "kiro-cli 3.13.0", antigravity: "1.3.5", grok: "grok 1.0.117 (abc)", muse: "1.4.12-R6909.1", opencode: null,
   }));
   it("behind, and the registry has an update: a dashboard Update to the audited release", () => {
     expect(hostRow(view, "claude-code")).toMatchObject({ version: "2.1.316", cliUpdate: { state: "behind", installed: "2.1.316", audited: "2.1.353", button: true, via: "dashboard" } });
@@ -28,14 +28,14 @@ describe("the version of an installed CLI against the audited release", () => {
     expect(hostRow(view, "kiro-cli")).toMatchObject({ cliUpdate: { state: "current", button: false } });
   });
   it("newer than anything audited: newer (not verified by AgEnD yet), never a button", () => {
-    expect(hostRow(view, "grok")).toMatchObject({ version: "1.0.113", cliUpdate: { state: "newer", audited: "1.0.112", installed: "1.0.113", button: false } });
+    expect(hostRow(view, "grok")).toMatchObject({ version: "1.0.117", cliUpdate: { state: "newer", audited: "1.0.116", installed: "1.0.117", button: false } });
   });
   it("a CLI that updates itself with no exception shows the versions and who updates it, and no button even when behind", () => {
-    expect(hostRow(view, "muse")).toMatchObject({ version: "1.4.12-R6909.1", cliUpdate: { state: "behind", installed: "1.4.12-R6909.1", audited: "1.5.0-R11039.1", button: false, via: "self", latest: false } });
+    expect(hostRow(view, "muse")).toMatchObject({ version: "1.4.12-R6909.1", cliUpdate: { state: "behind", installed: "1.4.12-R6909.1", audited: "1.5.1-R11278.1", button: false, via: "self", latest: false } });
   });
   it("AGEND-153: Antigravity is the named exception — the button is there behind, at and above the audited release, and the reading says it goes to the latest (not audited)", () => {
-    expect(hostRow(view, "antigravity")).toMatchObject({ cliUpdate: { state: "behind", installed: "1.3.5", audited: "1.6.0", button: true, via: "dashboard", latest: true } });
-    for (const [printed, state] of [["1.6.0", "current"], ["1.6.1", "newer"]] as const) {
+    expect(hostRow(view, "antigravity")).toMatchObject({ cliUpdate: { state: "behind", installed: "1.3.5", audited: "1.6.1", button: true, via: "dashboard", latest: true } });
+    for (const [printed, state] of [["1.6.1", "current"], ["1.6.2", "newer"]] as const) {
       expect(hostRow(buildAccountsView(input({ antigravity: printed })), "antigravity")).toMatchObject({ cliUpdate: { state, button: true, latest: true } });
     }
     expect(hostRow(buildAccountsView(input({ antigravity: "no idea" })), "antigravity")?.cliUpdate).toMatchObject({ state: "unknown", button: false, latest: true });

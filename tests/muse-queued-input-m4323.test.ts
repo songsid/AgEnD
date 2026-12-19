@@ -110,6 +110,8 @@ describe("the backend", () => {
       "muse-1.4.28-queue/busy-queued.pane.txt", "muse-1.4.28-queue/busy-two-queued.pane.txt",
       // The 1.4.28 audit's plain Enter mid-turn (M-4287), on the echo provider: the same queue, before "esc to send now".
       "muse-1.4.28/control/echo-busy-enter.pane.txt", "muse-1.4.28/echo-busy-enter.pane.txt",
+      // The 1.5.1 audit's rig run (M-4822): the same plain Enter mid-turn.
+      "muse-1.5.1/live/echo-busy-enter.pane.txt",
     ].sort());
     for (const f of files) {
       const text = readFileSync(join(FIX, f), "utf8");
