@@ -117,9 +117,14 @@ const AGY_LEGACY_BUSY_ROW = /^[ \t]*[·✢✶✻✽][ \t]+\p{L}[^\n]*(?:…|\.\.
  * M-4782: agy (1.5.32 and 1.6.0 alike, captured in the 1.6.0 audit rig) may paint, between that row and the box, one
  * rotating tip (`└ Tip: …`) and the rows of messages queued behind the turn (`▸ <message> (alt+m to send immediately)`).
  * Without them, a working agy with a tip on screen read as idle and ready.
+ * M-4813: the row's elapsed time is agy's own format (%ds, %.1fs, then "%dm %ds" and "%dh %dm" past a minute and an
+ * hour), alone or inside the cancel hint as "(%s · esc to cancel)" (the /compact row). Only "Ns" and a bare
+ * "(esc to cancel)" were read, so a step running past a minute, and every /compact, read as not working.
  */
+const AGY_ELAPSED = "\\d+(?:\\.\\d+)?s|\\d+m(?: \\d+s)?|\\d+h(?: \\d+m)?";
 const AGY_WORKING_ROW_ABOVE_COMPOSER = new RegExp(
-  "^[\\u2800-\\u28FF][ \\t]+\\p{L}[^\\n]*?(?:…|\\.\\.\\.)[ \\t]*(?:\\(esc to cancel\\)|\\d+(?:\\.\\d+)?s)?[ \\t]*\\r?\\n"
+  "^[\\u2800-\\u28FF][ \\t]+\\p{L}[^\\n]*?(?:…|\\.\\.\\.)[ \\t]*"
+  + `(?:\\((?:(?:${AGY_ELAPSED}) · )?esc to cancel\\)|${AGY_ELAPSED})?[ \\t]*\\r?\\n`
   + "(?:└ Tip: [^\\n]*\\r?\\n)?(?:▸ [^\\n]*\\r?\\n){0,8}"
   + "(?:[ \\t]*\\r?\\n)*─{20,}[ \\t]*\\r?\\n(?:[^\\n]*\\r?\\n){1,8}?─{20,}[ \\t]*(?:\\r?\\n[^\\n]*){0,3}?\\s*(?![\\s\\S])",
   "mu",
