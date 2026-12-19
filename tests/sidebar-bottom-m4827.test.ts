@@ -48,6 +48,25 @@ describe("M-4827 the filter menu", () => {
   });
 });
 
+describe("M-4827 heights and the divider (the user, 12-19: 「沒對上高度」, two lines ~3 px apart)", () => {
+  const D = ".sidebar.fleet-side:not(.drawer-narrow)";
+  it("the field is a fixed 44 px (the drawer's controls' height), its focus ring inside: focusing never grows it", () => {
+    const box = decl(`${D} .v-filter-box`);
+    for (const rule of [/box-sizing:\s*border-box/, /height:\s*var\(--tap\)/, /min-height:\s*0/, /border:\s*1px solid var\(--border\)/]) expect(box).toMatch(rule);
+    expect(decl(`${D} .v-filter-box:focus-within`)).toMatch(/box-shadow:\s*inset/);
+    expect(decl(`${D} .v-filter-box input`)).toMatch(/height:\s*100%/);
+  });
+  it("filter, sort and + are boxed squares of that height and the field's radius", () => {
+    // (`decl` splits a selector list at its commas: this one's are inside :is(), so read its block directly.)
+    const btn = css.split(`${D} :is(.nav-filter-btn, .nav-sort-phone > .icon-btn, .v-filter-new) {`)[1]?.split("}")[0] ?? "";
+    for (const rule of [/width:\s*var\(--tap\)/, /height:\s*var\(--tap\)/, /border:\s*1px solid var\(--border\)/, /border-radius:\s*var\(--r-sm\)/, /background:\s*var\(--surface\)/])
+      expect(btn).toMatch(rule);
+  });
+  it("one divider: the filter row keeps no top line of its own beside the rows' inset dividers", () => {
+    expect(decl(`${D} .v-filter`)).toMatch(/border-top:\s*0/);
+  });
+});
+
 describe("M-4827 the account row", () => {
   it("one row: the sign-in state and a gear, framed like the field (its radius), 44 px on a phone", () => {
     const frame = decl(".account-row .session > .side-row");

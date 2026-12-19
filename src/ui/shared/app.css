@@ -5922,7 +5922,19 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
   }
   .sidebar.fleet-side:not(.drawer-narrow) .side-nav > .side-row.active { background: var(--surface-2); }
   .sidebar.fleet-side:not(.drawer-narrow) { --drawer-gutter: var(--s-4); }
-  .sidebar.fleet-side:not(.drawer-narrow) .v-filter-box { min-height: var(--tap); }
+  /* M-4827 (the user, 12-19, 「沒對上高度」): the field and the filter / sort / + buttons are ONE height — the drawer's other
+     controls' 44 px — boxed alike (the field's radius and surface). The field's height is fixed and its focus ring drawn
+     inside, so focusing it (the keyboard up) never makes the row jump or grow. */
+  .sidebar.fleet-side:not(.drawer-narrow) .v-filter-box { box-sizing: border-box; height: var(--tap); min-height: 0; border: 1px solid var(--border); }
+  /* M-4827 (the user: two lines ~3 px apart above the filter): the list's rows draw their own inset dividers, and one scrolls
+     to any height just above the row's top border. The boxed controls set the row apart, so it keeps no line of its own. */
+  .sidebar.fleet-side:not(.drawer-narrow) .v-filter { border-top: 0; }
+  .sidebar.fleet-side:not(.drawer-narrow) .v-filter-box:focus-within { box-shadow: inset 0 0 0 1px var(--focus); border-color: var(--focus); }
+  .sidebar.fleet-side:not(.drawer-narrow) .v-filter-box input { height: 100%; padding: 0; line-height: normal; }
+  .sidebar.fleet-side:not(.drawer-narrow) :is(.nav-filter-btn, .nav-sort-phone > .icon-btn, .v-filter-new) {
+    box-sizing: border-box; width: var(--tap); height: var(--tap); min-width: 0; min-height: 0;
+    border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface);
+  }
   .sidebar.fleet-side:not(.drawer-narrow) #instanceList { padding-inline: var(--s-3); padding-bottom: var(--s-5); }
   .sidebar.fleet-side:not(.drawer-narrow) .side-foot { flex: none; padding: var(--s-2) var(--s-4) var(--s-3); }
   .sidebar.fleet-side:not(.drawer-narrow) .inst-nav:not(.compact) .v-inst { position: relative; border-radius: var(--r-md); }
