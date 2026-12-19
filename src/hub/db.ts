@@ -212,16 +212,48 @@ export function hubTxDatabase(tx: HubTx): Database.Database {
   return db;
 }
 
+// Lazy, savepoint-local state. Even if a caller keeps the opaque token, its data is
+// released on either exit. Flushes run inside the same transaction and may abort it.
+type TxBuffer = { data: unknown; flush: () => void };
+const pending = new WeakMap<HubTx, Map<object, TxBuffer>>();
+const currentTx = new WeakMap<Database.Database, HubTx>();
+
+/** Database-only bridges can see an existing buffer only in the innermost unit of work. */
+export function currentHubTxBuffer<T>(db: Database.Database, init: () => T): T | undefined {
+  const tx = currentTx.get(db);
+  if (!tx || !db.inTransaction) return undefined;
+  return pending.get(tx)?.get(init)?.data as T | undefined;
+}
+
+export function hubTxBuffer<T>(tx: HubTx, init: () => T, flush: (data: T) => void): T {
+  if (currentTx.get(hubTxDatabase(tx)) !== tx) throw new Error("Hub transaction is not the current savepoint");
+  let buffers = pending.get(tx);
+  if (!buffers) pending.set(tx, buffers = new Map());
+  const existing = buffers.get(init);
+  if (existing) return existing.data as T;
+  const data = init();
+  buffers.set(init, { data, flush: () => flush(data) });
+  return data;
+}
+
 /** HubUnitOfWork over one database: immediate transactions; nested calls are savepoints; async work is refused. */
 export function createHubUnitOfWork(db: Database.Database): HubUnitOfWork {
   return {
     atomic<T>(work: (tx: HubTx) => T, mode?: "deferred"): T {
       const run = db.transaction(() => {
         const tx: HubTx = Object.freeze({ id: randomUUID() });
+        const parent = currentTx.get(db);
+        currentTx.set(db, tx);
         liveTx.set(tx, db);
         try {
-          return requireSynchronous(work(tx), "transaction (atomic)");
+          const result = requireSynchronous(work(tx), "transaction (atomic)");
+          const buffers = pending.get(tx);
+          if (buffers) for (const buffer of buffers.values()) requireSynchronous(buffer.flush(), "transaction flush");
+          return result;
         } finally {
+          if (parent) currentTx.set(db, parent);
+          else currentTx.delete(db);
+          pending.delete(tx);
           liveTx.delete(tx);
         }
       });
