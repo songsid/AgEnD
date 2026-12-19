@@ -120,10 +120,8 @@ describe("M-4806 the external-agent (Orca) card on My AI apps", () => {
     expect(word.join(" ")).toBe(instruction.textContent);
     const css = (await import("node:fs")).readFileSync(new URL("../src/ui/shared/hub-ai-apps.css", import.meta.url), "utf8");
     expect(css).toContain(".hub-bridge-word { display: inline-block; max-width: 100%; overflow-wrap: anywhere; }");
-    // Dark (the tokens' default) gives the Copy pill a stronger edge; light keeps the button's own.
-    expect(css).toContain(".hub-bridge-line .hub-app-button { border-color: var(--border-strong); }");
-    expect(css).toContain('@media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) .hub-bridge-line .hub-app-button { border-color: var(--border); } }');
-    expect(css).toContain(':root[data-theme="light"] .hub-bridge-line .hub-app-button { border-color: var(--border); }');
+    // M-4820: the Copy pill keeps the shared outline edge (M-4819): nothing here sets its own.
+    expect(css).not.toMatch(/\.hub-bridge-line \.hub-app-button \{[^}]*border-color/);
   });
 
   it("M-4811: a second Copy is announced again (the live region empties, then says it); a failed copy says the card's own line", async () => {
