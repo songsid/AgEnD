@@ -12,6 +12,7 @@
 .hub-ai-apps .hub-app-disconnect { justify-self: end; }
 .hub-ai-apps .hub-answer-rules { grid-column: 1 / -1; display: grid; gap: var(--s-2); min-width: 0; padding-top: var(--s-2); }   /* M-4795: the agent's answer rules under its app row, full width */
 .hub-ai-apps .hub-answer-rules textarea { font-family: inherit; }
+.hub-ai-apps .hub-answer-rules textarea::placeholder { color: var(--text-3); opacity: 1; }   /* M-4797: the example stays readable in dark mode, as other inputs */
 .hub-ai-apps .hub-answer-rules :is(label, p) { margin: 0; }
 .hub-ai-apps .hub-answer-rules-count { justify-self: end; }
 .hub-ai-apps .hub-app-entry > .hub-answer-rules-help { grid-column: 1 / -1; margin: 0; padding-top: var(--s-2); }   /* M-4797: the help, once above the app's answer-rules boxes */
