@@ -38,9 +38,6 @@
    wraps inside itself. The result of a Copy sits by its button, across the line's full width. */
 .hub-bridge-word { display: inline-block; max-width: 100%; overflow-wrap: anywhere; }
 .hub-bridge-done { flex: 1 0 100%; color: var(--text-2); }
-/* M-4808 (Lumen): in dark the Copy pills had a faint edge against the card: a stronger one there; light keeps the
-   button's own (dark is the tokens' default; light is the preference or the chosen theme). */
-.hub-bridge-line .hub-app-button { border-color: var(--border-strong); }
-@media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) .hub-bridge-line .hub-app-button { border-color: var(--border); } }
-:root[data-theme="light"] .hub-bridge-line .hub-app-button { border-color: var(--border); }
+/* M-4820: the Copy pills keep the shared outline edge (M-4819, app.css .btn), the same as every other button here; the
+   M-4808 per-theme edge (stronger in dark, --border in light) is gone. */
 .hub-bridge-card a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }

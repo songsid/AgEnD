@@ -64,7 +64,7 @@ register("hubOrcaCard",{
     guide:"Read the full guide",
     copy:"Copy",
     copyStep:"Copy step {0}",
-    copyFailed:"Couldn't copy. Select the command and copy it yourself."
+    copyFailed:"Couldn't copy. Select the text and copy it yourself."
   },
   "zh-TW":{
     title:"連接外部 Agent（Orca）",
@@ -78,7 +78,7 @@ register("hubOrcaCard",{
     guide:"閱讀完整指南",
     copy:"複製",
     copyStep:"複製步驟 {0}",
-    copyFailed:"無法複製。請選取指令自行複製。"
+    copyFailed:"無法複製。請選取文字自行複製。"
   }
 });
 /** M-4806: the bridge's `--hub`: this Hub's own HTTPS origin (the MCP resource is `<origin>/mcp`); "" when it isn't one. */

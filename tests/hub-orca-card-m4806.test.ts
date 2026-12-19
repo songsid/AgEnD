@@ -120,10 +120,8 @@ describe("M-4806 the external-agent (Orca) card on My AI apps", () => {
     expect(word.join(" ")).toBe(instruction.textContent);
     const css = (await import("node:fs")).readFileSync(new URL("../src/ui/shared/hub-ai-apps.css", import.meta.url), "utf8");
     expect(css).toContain(".hub-bridge-word { display: inline-block; max-width: 100%; overflow-wrap: anywhere; }");
-    // Dark (the tokens' default) gives the Copy pill a stronger edge; light keeps the button's own.
-    expect(css).toContain(".hub-bridge-line .hub-app-button { border-color: var(--border-strong); }");
-    expect(css).toContain('@media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) .hub-bridge-line .hub-app-button { border-color: var(--border); } }');
-    expect(css).toContain(':root[data-theme="light"] .hub-bridge-line .hub-app-button { border-color: var(--border); }');
+    // M-4820: the Copy pill keeps the shared outline edge (M-4819): nothing here sets its own.
+    expect(css).not.toMatch(/\.hub-bridge-line \.hub-app-button \{[^}]*border-color/);
   });
 
   it("M-4811: a second Copy is announced again (the live region empties, then says it); a failed copy says the card's own line", async () => {
@@ -144,14 +142,14 @@ describe("M-4806 the external-agent (Orca) card on My AI apps", () => {
       fail = true;
       fire(lines()[2].querySelector("button"), "click"); await settle(2);
       await new Promise(r => setTimeout(r, 150)); await settle(2);
-      const failed = "Couldn't copy. Select the command and copy it yourself.";
+      const failed = "Couldn't copy. Select the text and copy it yourself.";   // M-4820: the 4th Copy holds an instruction, not a command (leader 12-19)
       expect([lines()[2].querySelector(".hub-bridge-done").textContent, live()]).toEqual([failed, failed]);
     } finally { if (had) Object.defineProperty(g, "navigator", had); else delete g.navigator; }
     // zh-TW: the card's own line; the shared failed-copy string is untouched.
     const { ha } = await import("/ui/js/hub-ai-apps-strings.js");
     i18n.setLang("zh-TW", { store: false });
-    expect(i18n.t("hubOrcaCard.copyFailed")).toBe("無法複製。請選取指令自行複製。");
-    expect(ha("copyFailed")).not.toBe("無法複製。請選取指令自行複製。");
+    expect(i18n.t("hubOrcaCard.copyFailed")).toBe("無法複製。請選取文字自行複製。");
+    expect(ha("copyFailed")).not.toBe("無法複製。請選取文字自行複製。");
   });
 
   it("the bridge's --hub is this Hub's HTTPS origin; no card for an address that isn't one", () => {
