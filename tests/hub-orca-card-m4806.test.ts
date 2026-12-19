@@ -73,6 +73,7 @@ describe("M-4806 the external-agent (Orca) card on My AI apps", () => {
       for (const button of card(pg).querySelectorAll(".hub-bridge-line button")) { fire(button, "click"); await settle(3); }
       expect(copied).toEqual(shown);
       expect([...card(pg).querySelectorAll(".hub-bridge-line button")].map((b: any) => b.getAttribute("aria-label"))).toEqual(["Copy step 1", "Copy step 2", "Copy step 3", "Copy"]);
+      await new Promise(r => setTimeout(r, 150)); await settle(2);   // M-4811: the live region is set a moment after it empties
       expect(card(pg).querySelector('[role="status"]').textContent).toBe("Copied.");   // ha("copied"), as the setup card says it
       // Lumen's note 1: after the steps, the room manager still has to let the agent in.
       expect(card(pg).querySelector(".hub-bridge-room").textContent).toBe("Then ask a room manager to allow the agent in the room’s settings, under External agents.");
@@ -104,6 +105,7 @@ describe("M-4806 the external-agent (Orca) card on My AI apps", () => {
       fire(lines()[1].querySelector("button"), "click"); await settle(3);
       expect(done(), "by step 2's Copy only").toEqual([null, "Copied.", null, null]);
       expect(lines()[1].querySelector(".hub-bridge-done").getAttribute("aria-hidden")).toBe("true");
+      await new Promise(r => setTimeout(r, 150)); await settle(2);   // M-4811: the live region is set a moment after it empties
       expect(card(pg).querySelector('.sr-only[role="status"]').textContent, "one live region says it").toBe("Copied.");
       fire(lines()[3].querySelector("button"), "click"); await settle(3);
       expect(done(), "it moves to the newly pressed one").toEqual([null, null, null, "Copied."]);
@@ -122,6 +124,34 @@ describe("M-4806 the external-agent (Orca) card on My AI apps", () => {
     expect(css).toContain(".hub-bridge-line .hub-app-button { border-color: var(--border-strong); }");
     expect(css).toContain('@media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) .hub-bridge-line .hub-app-button { border-color: var(--border); } }');
     expect(css).toContain(':root[data-theme="light"] .hub-bridge-line .hub-app-button { border-color: var(--border); }');
+  });
+
+  it("M-4811: a second Copy is announced again (the live region empties, then says it); a failed copy says the card's own line", async () => {
+    const pg = await hub({ externalAgents: true });
+    const had = Object.getOwnPropertyDescriptor(g, "navigator");
+    let fail = false;
+    Object.defineProperty(g, "navigator", { configurable: true, value: { ...(g.navigator || {}), clipboard: { writeText: async () => { if (fail) throw new Error("denied"); } } } });
+    try {
+      const lines = () => [...card(pg).querySelectorAll(".hub-bridge-line")] as any[];
+      const live = () => card(pg).querySelector('.sr-only[role="status"]').textContent;
+      fire(lines()[0].querySelector("button"), "click"); await settle(2);
+      await new Promise(r => setTimeout(r, 150)); await settle(2);
+      expect(live()).toBe("Copied.");
+      fire(lines()[1].querySelector("button"), "click"); await settle(2);
+      expect(live(), "emptied first").toBe("");
+      await new Promise(r => setTimeout(r, 150)); await settle(2);
+      expect(live(), "then the same words again").toBe("Copied.");
+      fail = true;
+      fire(lines()[2].querySelector("button"), "click"); await settle(2);
+      await new Promise(r => setTimeout(r, 150)); await settle(2);
+      const failed = "Couldn't copy. Select the command and copy it yourself.";
+      expect([lines()[2].querySelector(".hub-bridge-done").textContent, live()]).toEqual([failed, failed]);
+    } finally { if (had) Object.defineProperty(g, "navigator", had); else delete g.navigator; }
+    // zh-TW: the card's own line; the shared failed-copy string is untouched.
+    const { ha } = await import("/ui/js/hub-ai-apps-strings.js");
+    i18n.setLang("zh-TW", { store: false });
+    expect(i18n.t("hubOrcaCard.copyFailed")).toBe("無法複製。請選取指令自行複製。");
+    expect(ha("copyFailed")).not.toBe("無法複製。請選取指令自行複製。");
   });
 
   it("the bridge's --hub is this Hub's HTTPS origin; no card for an address that isn't one", () => {
