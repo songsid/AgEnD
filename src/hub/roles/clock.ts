@@ -57,7 +57,7 @@ export function createHubRoleAuthorizationClock(options: HubRoleClockOptions) {
           || at < marker.at || at < settled) throw new HubProtocolError("unavailable");
         // The callbacks above cannot replace the image this clock check just established.
         const confirmed = readState();
-        if (!live() || confirmed.revision !== state.revision || confirmed.revocationVersion !== state.revocationVersion
+        if (facts().owner !== hubId || !live() || confirmed.revision !== state.revision || confirmed.revocationVersion !== state.revocationVersion
           || read().raw !== policy.raw) throw new HubProtocolError("unavailable");
         const last = facts();
         if (last.owner !== hubId || last.raw !== raw || last.settled !== settled) throw new HubProtocolError("unavailable");

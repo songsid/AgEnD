@@ -1,4 +1,7 @@
 /** Real cutover/SQL/audit/transport; synthetic expiry rows, no settlement effects or runtime activation. */
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import * as protocol from "../src/hub/owner-protocol.js";
 import * as identity from "../src/hub/identity.js";
 import { installOwnedFacts, usesOwnedFacts } from "../src/hub/owned-facts.js";
@@ -24,8 +27,8 @@ import { createHubDirectoryAdmission } from "../src/hub/directory/admission.js";
 import { roleCutoverLegacyPlan } from "./support/hub-role-cutover-plan.js";
 const dbs: Database.Database[] = [];
 afterEach(() => { vi.restoreAllMocks(); for (const db of dbs.splice(0)) db.close(); });
-function fixture() {
-  const db = new Database(":memory:"); dbs.push(db); db.pragma("foreign_keys=ON");
+function fixture(file = ":memory:") {
+  const db = new Database(file); dbs.push(db); db.pragma("foreign_keys=ON");
   const hubId = randomUUID(), root = { realm: "corp", objectId: randomUUID() }, migrations = roleCutoverLegacyPlan(hubId);
   let at = 100, live = true, floor = 0;
   applyHubMigrations(db, migrations); bindHubInstance(db, hubId, "new", at);
@@ -209,8 +212,8 @@ describe("S129 real authorization clock floors", () => {
 });
 
 describe("owned Hub authority facts", () => {
-  function owned() {
-    const w = fixture(), { db, transport, hubId } = w;
+  function owned(file?: string) {
+    const w = fixture(file), { db, transport, hubId } = w;
     for (const migration of [HUB_DIRECTORY_SETTINGS_MIGRATION, HUB_WEB_ADDRESS_MIGRATION, HUB_MEMBER_ADDRESS_MIGRATION]) migration.up(db);
     let held = true;
     const lease = { home: "", held: () => held, release() { held = false; } };
@@ -257,6 +260,23 @@ describe("owned Hub authority facts", () => {
     expect(readHubSessionEpoch(db)).toBe(0);
     db.exec("UPDATE hub_directory_epoch SET epoch=2");
     expect(readHubSessionEpoch(db)).toBe(2);
+  });
+
+  it("retires cached session facts after a commit from another connection", () => {
+    const dir = mkdtempSync(join(tmpdir(), "owned-facts-"));
+    try {
+      const file = join(dir, "hub.sqlite");
+      const w = owned(file);
+      expect(readHubSessionEpoch(w.db)).toBe(0);
+      const other = new Database(file);
+      try { other.exec("UPDATE hub_directory_epoch SET epoch=2"); }
+      finally { other.close(); }
+      expect(() => readHubSessionEpoch(w.db)).toThrow();
+      expect(() => hubSessionLimits(w.db)).toThrow();
+    } finally {
+      for (const db of dbs.splice(0)) db.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("fences even cached session facts when ownership is lost", () => {
