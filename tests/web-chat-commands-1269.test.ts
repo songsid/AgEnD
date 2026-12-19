@@ -501,6 +501,17 @@ describe("the chat's commands (the real page modules)", () => {
     });
   });
 
+  it("shows the inherited CLI and model alongside a sub-topic’s parent link", async () => {
+    const child = inst("w", { backend: "codex", model: "gpt-6.3", parent: "atlas", sub_topic: { title: "Layout", state: "open" } });
+    const c = await chatPage(child);
+    c.stream.emit("status", { uptime: 2, instances: [inst("atlas", { backend: "codex", model: "gpt-6.3" }), child] });
+    await settle();
+    const head = c.p.root.querySelector(".panel-head");
+    expect(head.querySelector(".chat-cli .cli-product-mark").getAttribute("data-cli")).toBe("codex");
+    expect(head.querySelector(".chat-cli").textContent.replace(/\s/g, "")).toBe("Codex·gpt-6.3");
+    expect(head.querySelector(".sub-topic-of a").getAttribute("href")).toBe("/ui/chat/atlas");
+  });
+
   it("keeps the full model ID isolated and accessible when the header clips its prefix", async () => {
     const model = "provider/extended-context-model-gpt-6.3";
     const c = await chatPage({ model });
