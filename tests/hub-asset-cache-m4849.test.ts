@@ -4,6 +4,7 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as fs from "node:fs";
+import vm from "node:vm";
 import {
   assetSnapshotForTests,
   assetVersion,
@@ -133,5 +134,50 @@ describe("M-4849 W1-4: Hub asset versioning, modulepreload, RAM cache & 304", ()
     expect([mismatchUi.status, mismatchUi.text, mismatchUi.headers.get("cache-control")]).toEqual([200, STALE_MODULE_BODY, "no-store"]);
     const mismatchAsset = await r.call(null, "GET", `/assets/v-${V}/app.js`);
     expect([mismatchAsset.status, mismatchAsset.text, mismatchAsset.headers.get("cache-control")]).toEqual([200, STALE_MODULE_BODY, "no-store"]);
+  });
+
+  it("upgrade flow: after Hub upgrades to a new asset version, an old cached tab gets stale SyntaxError and reload picks up the new version", async () => {
+    const V1 = "111111111111";
+    const V2 = "222222222222";
+    resetAssetVersion(V1);
+    const r = await s3bRig();
+    rigs.push(r);
+
+    // 1. Tab opens on V1 and caches V1 assets as immutable.
+    const shellV1 = await r.call(null, "GET", "/ui/hub");
+    expect(shellV1.status).toBe(200);
+    expect(shellV1.headers.get("cache-control")).toBe("no-store");
+    expect(shellV1.text).toContain(`/assets/v-${V1}/app.js`);
+    expect(shellV1.text).toContain(`/ui/js/v-${V1}/panel-hub.js`);
+    const v1Asset = await r.call(null, "GET", `/assets/v-${V1}/app.js`);
+    expect(v1Asset.status).toBe(200);
+    expect(v1Asset.headers.get("cache-control")).toBe(IMMUTABLE_PUBLIC);
+
+    // 2. Hub upgrades and restarts serving V2.
+    resetAssetVersion(V2);
+
+    // 3. Old cached V1 tab dynamically imports a V1 module -> gets no-store SyntaxError stub (stale-tab reload prompt).
+    const staleLazy = await r.call(null, "GET", `/ui/js/v-${V1}/hub-teams.js`);
+    expect([staleLazy.status, staleLazy.headers.get("cache-control"), staleLazy.text]).toEqual([200, "no-store", STALE_MODULE_BODY]);
+    let thrown: unknown;
+    try { vm.runInNewContext(staleLazy.text); } catch (e) { thrown = e; }
+    expect((thrown as Error)?.name).toBe("SyntaxError");
+    const staleCss = await r.call(null, "GET", `/assets/v-${V1}/app.css`);
+    expect(staleCss.status).toBe(404);
+
+    // 4. Reloading /ui/hub (no-store) serves the new V2 shell and immutable V2 assets.
+    const shellV2 = await r.call(null, "GET", "/ui/hub");
+    expect(shellV2.status).toBe(200);
+    expect(shellV2.headers.get("cache-control")).toBe("no-store");
+    expect(shellV2.text).toContain(`/assets/v-${V2}/app.js`);
+    expect(shellV2.text).toContain(`/ui/js/v-${V2}/panel-hub.js`);
+    expect(shellV2.text).not.toContain(`/assets/v-${V1}/`);
+
+    const v2Asset = await r.call(null, "GET", `/assets/v-${V2}/app.js`);
+    const v2Mod = await r.call(null, "GET", `/ui/js/v-${V2}/panel-hub.js`);
+    expect(v2Asset.status).toBe(200);
+    expect(v2Asset.headers.get("cache-control")).toBe(IMMUTABLE_PUBLIC);
+    expect(v2Mod.status).toBe(200);
+    expect(v2Mod.headers.get("cache-control")).toBe(IMMUTABLE_PRIVATE);
   });
 });
