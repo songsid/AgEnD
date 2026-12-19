@@ -93,6 +93,37 @@ describe("M-4806 the external-agent (Orca) card on My AI apps", () => {
     expect(card(pg).querySelector(".hub-bridge-room").textContent).toBe("接著請房間管理員在房間設定的「外部 Agent」裡允許這個 Agent。");
   });
 
+  it("M-4808: a Copy's result shows by the pressed button (one line at a time), and a screen reader still hears it", async () => {
+    const pg = await hub({ externalAgents: true });
+    const had = Object.getOwnPropertyDescriptor(g, "navigator");
+    Object.defineProperty(g, "navigator", { configurable: true, value: { ...(g.navigator || {}), clipboard: { writeText: async () => {} } } });
+    try {
+      const lines = () => [...card(pg).querySelectorAll(".hub-bridge-line")] as any[];
+      const done = () => lines().map((l) => l.querySelector(".hub-bridge-done")?.textContent ?? null);
+      expect(done()).toEqual([null, null, null, null]);
+      fire(lines()[1].querySelector("button"), "click"); await settle(3);
+      expect(done(), "by step 2's Copy only").toEqual([null, "Copied.", null, null]);
+      expect(lines()[1].querySelector(".hub-bridge-done").getAttribute("aria-hidden")).toBe("true");
+      expect(card(pg).querySelector('.sr-only[role="status"]').textContent, "one live region says it").toBe("Copied.");
+      fire(lines()[3].querySelector("button"), "click"); await settle(3);
+      expect(done(), "it moves to the newly pressed one").toEqual([null, null, null, "Copied."]);
+    } finally { if (had) Object.defineProperty(g, "navigator", had); else delete g.navigator; }
+  });
+
+  it("M-4808: each word of a command is kept whole (no break at orca-ide's hyphen), and the shown text is still what Copy copies", async () => {
+    const pg = await hub({ externalAgents: true });
+    const instruction = [...card(pg).querySelectorAll(".hub-bridge-line code")][3] as any;
+    const word = [...instruction.querySelectorAll(".hub-bridge-word")].map((w: any) => w.textContent);
+    expect(word).toContain("orca-ide");
+    expect(word.join(" ")).toBe(instruction.textContent);
+    const css = (await import("node:fs")).readFileSync(new URL("../src/ui/shared/hub-ai-apps.css", import.meta.url), "utf8");
+    expect(css).toContain(".hub-bridge-word { display: inline-block; max-width: 100%; overflow-wrap: anywhere; }");
+    // Dark (the tokens' default) gives the Copy pill a stronger edge; light keeps the button's own.
+    expect(css).toContain(".hub-bridge-line .hub-app-button { border-color: var(--border-strong); }");
+    expect(css).toContain('@media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) .hub-bridge-line .hub-app-button { border-color: var(--border); } }');
+    expect(css).toContain(':root[data-theme="light"] .hub-bridge-line .hub-app-button { border-color: var(--border); }');
+  });
+
   it("the bridge's --hub is this Hub's HTTPS origin; no card for an address that isn't one", () => {
     expect(apps.bridgeHub("https://hub.example.com/mcp")).toBe("https://hub.example.com");
     expect(apps.bridgeHub("https://hub.example.com:8443/mcp")).toBe("https://hub.example.com:8443");
