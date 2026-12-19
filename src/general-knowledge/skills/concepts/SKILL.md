@@ -705,7 +705,8 @@ right after the agent's Role, with a fixed preface.
   leaves it out unless the person ticks it (it names people and systems).
 - Also: Details → "Loaded every session" lists the files the agent's CLI reads
   each session with their sizes, and warns over 50 KB per file (Codex: over its
-  32 KiB project-doc cut-off, past which Codex never sees the rest).
+  32 KiB project-doc cut-off; Antigravity: over its 24,000-byte per-file rules
+  cut-off, past which the CLI never sees the rest).
 - Code: `src/instructions.ts` (`GO_AHEAD_SCOPE_RULE`, `OPERATIONS_PREFACE`);
   `src/instruction-file-sizes.ts`.
 

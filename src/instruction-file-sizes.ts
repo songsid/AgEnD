@@ -45,6 +45,11 @@ export const INSTRUCTION_FILE_WARN_BYTES = 50 * 1024;
  * configuration can change it, so the page says "by default".
  */
 export const CODEX_PROJECT_DOC_MAX_BYTES = 32 * 1024;
+/**
+ * Antigravity's per-file rules limit (24,000 bytes, truncated on line boundaries; read from the audited 1.6.1 binary's
+ * embedded `# Workspace Rules` doc). Separate from agy's 20,000-token aggregate rules budget.
+ */
+export const AGY_RULE_FILE_MAX_BYTES = 24_000;
 
 /**
  * The instructions file each CLI reads from its working directory — the one General's instructions are written to
@@ -53,9 +58,9 @@ export const CODEX_PROJECT_DOC_MAX_BYTES = 32 * 1024;
  * its size and not counted again. Claude Code and OpenCode read them from a separate fleet-instructions.md; Kiro from
  * its agent prompt.
  */
-export const INSTRUCTIONS_FILE: Readonly<Record<string, { file: string; embedsFleetInstructions: boolean }>> = Object.freeze({
+export const INSTRUCTIONS_FILE: Readonly<Record<string, { file: string; embedsFleetInstructions: boolean; maxBytes?: number }>> = Object.freeze({
   "claude-code": { file: "CLAUDE.md", embedsFleetInstructions: false },
-  "codex": { file: "AGENTS.md", embedsFleetInstructions: true },
+  "codex": { file: "AGENTS.md", embedsFleetInstructions: true, maxBytes: CODEX_PROJECT_DOC_MAX_BYTES },
   "opencode2": { file: "AGENTS.md", embedsFleetInstructions: false },
   "opencode": { file: "AGENTS.md", embedsFleetInstructions: false },
   "kiro-cli": { file: ".kiro/steering/project.md", embedsFleetInstructions: false },
@@ -63,7 +68,7 @@ export const INSTRUCTIONS_FILE: Readonly<Record<string, { file: string; embedsFl
   "grok": { file: "AGENTS.md", embedsFleetInstructions: true },
   // muse init scaffolds AGENTS.md and the binary reads it as project rules.
   "muse": { file: "AGENTS.md", embedsFleetInstructions: true },
-  "antigravity": { file: ".agents/AGENTS.md", embedsFleetInstructions: true },
+  "antigravity": { file: ".agents/AGENTS.md", embedsFleetInstructions: true, maxBytes: AGY_RULE_FILE_MAX_BYTES },
   "mock": { file: "CLAUDE.md", embedsFleetInstructions: false },
 });
 const KIRO_STEERING = join(".kiro", "steering");
@@ -101,8 +106,8 @@ export function instructionFileSizes(inst: Partial<InstanceConfig>, backend: str
       try { names = readdirSync(join(cwd, KIRO_STEERING)).filter((n) => n.endsWith(".md")).sort(); } catch { /* none */ }
       for (const n of names) add(join(KIRO_STEERING, n), "file", fileSize(join(cwd, KIRO_STEERING, n)));
     } else {
-      const codex = backend === "codex";
-      add(entry.file, "file", fileSize(join(cwd, entry.file)), codex ? CODEX_PROJECT_DOC_MAX_BYTES : INSTRUCTION_FILE_WARN_BYTES, codex);
+      const truncates = entry.maxBytes !== undefined;
+      add(entry.file, "file", fileSize(join(cwd, entry.file)), entry.maxBytes ?? INSTRUCTION_FILE_WARN_BYTES, truncates);
     }
     if (backend === "claude-code") {
       // Claude Code's auto-memory index, in the config dir the agent's CLI uses, under the key Claude Code gives the
