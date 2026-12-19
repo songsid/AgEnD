@@ -4,7 +4,7 @@
  * built but never signs in), nothing outside the scratch home is touched.
  */
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { request, Server as HttpsServer } from "node:https";
+import { request } from "node:https";
 import { connect as tlsConnect } from "node:tls";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { connect, createServer as createNetServer, type Socket } from "node:net";
@@ -1746,7 +1746,11 @@ describe.skipIf(process.platform === "win32")("directory response survives its o
   });
   it("Stop retains the transferred server until its physical close acknowledges", async () => {
     const r = await directoryResponseRig(), pending = r.begin().catch(() => null); await r.entered;
-    const original = HttpsServer.prototype.close; let held = false, release: (() => void) | undefined, acknowledge!: () => void;
+    const { createSecureServer } = await import("node:http2");
+    const h2Probe = createSecureServer();
+    const h2Proto = Object.getPrototypeOf(h2Probe) as { address(): unknown; close(cb?: (error?: Error) => void): unknown };
+    h2Probe.close();
+    const original = h2Proto.close; let held = false, release: (() => void) | undefined, acknowledge!: () => void;
     const acknowledged = new Promise<void>(resolve => { acknowledge = resolve; });
     let drain!: () => void;
     const draining = new Promise<void>(resolve => { drain = resolve; });
@@ -1755,8 +1759,8 @@ describe.skipIf(process.platform === "win32")("directory response survives its o
     const ownerClose = vi.spyOn(HubDirectoryResponseOwner.prototype, "close").mockImplementation(function(this: HubDirectoryResponseOwner) {
       drain(); return originalDrain.call(this);
     });
-    const close = vi.spyOn(HttpsServer.prototype, "close").mockImplementation(function(this: HttpsServer, callback?: (error?: Error) => void) {
-      const address = this.address(), hold = !held && typeof address === "object" && address?.port === r.hub.webPort;
+    const close = vi.spyOn(h2Proto, "close").mockImplementation(function(this: typeof h2Proto, callback?: (error?: Error) => void) {
+      const address = this.address(), hold = !held && typeof address === "object" && (address as { port?: number } | null)?.port === r.hub.webPort;
       if (hold) held = true;
       return original.call(this, error => { if (hold) { release = () => callback?.(error); acknowledge(); } else callback?.(error); });
     });

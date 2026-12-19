@@ -91,7 +91,7 @@ import type { HubHttpDeps, HubTxDatabase } from "./deps.js";
 import { handleWebIconRequest } from "../../web-icons.js";
 import { serveHubWorkspaceShell } from "../../web-api.js";
 import { servePublicAsset } from "../../auth-api.js";
-import { answerStaleAsset, assetHashMatches, assetVersionMark, IMMUTABLE_PRIVATE, takeAssetVersion, warmAssetVersion } from "../../web-asset-version.js";
+import { answerStaleAsset, assetHashMatches, assetVersionMark, IMMUTABLE_PRIVATE, selectAssetRepresentation, takeAssetVersion, warmAssetVersion, type CompressedAsset } from "../../web-asset-version.js";
 import { handleCompanyJoin, companyFlowCookie } from "../join/http.js";
 import { CompanyJoinCodeRefusal, CompanyJoinLimit, CompanyJoinOfferPending } from "../join/service.js";
 import { HubMemberAddressError } from "../settings-member-address-policy.js";
@@ -361,14 +361,14 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
   const dashboard = new HubAdminDashboard(core, fleetVersions, recommendations);
   const uiDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "ui");
   warmAssetVersion();
-  // S-346 F15 + M-4849 W1-4: /ui/js modules from memory, keyed by file and mtime (an update replacing a file is read
-  // again), with both sha256 (for versioned integrity) and strong ETag (304 on plain no-cache revalidation).
-  const uiModules = new Map<string, { mtimeMs: number; size: number; body: Buffer; sha256: string; etag: string }>();
+  // S-346 F15 + M-4849 W1-4/W1-5: /ui/js modules from memory, keyed by file and mtime (an update replacing a file is read
+  // again), with sha256 (versioned integrity), strong ETag, and lazily pre-compressed br/gzip representations.
+  const uiModules = new Map<string, { mtimeMs: number; size: number; sha256: string; asset: CompressedAsset }>();
   const uiModule = (file: string) => {
     const path = join(uiDir, file), stat = statSync(path), known = uiModules.get(file);
     if (known && known.mtimeMs === stat.mtimeMs && known.size === stat.size) return known;
     const body = readFileSync(path), digest = createHash("sha256").update(body).digest();
-    const entry = { mtimeMs: stat.mtimeMs, size: stat.size, body, sha256: digest.toString("hex"), etag: `"${digest.toString("base64url")}"` };
+    const entry = { mtimeMs: stat.mtimeMs, size: stat.size, sha256: digest.toString("hex"), asset: { raw: body, baseEtag: `"${digest.toString("base64url")}"` } };
     uiModules.set(file, entry); return entry;
   };
   const live = () => !closed && core.live();
@@ -760,7 +760,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
         const initial = await guard(() => notices.forSession(ctx, query.get("v") === "3" ? 3 : query.get("v") === "2" ? 2 : 1));
         if (streams.size >= 64 || !live() || ctx.isCurrent?.() !== true) throw new HubProtocolError("backpressure");
         const releaseSlot = streamSlot(noticeSession.sessionId);
-        res.writeHead(200, { ...API_HEADERS, "Content-Type": "text/event-stream; charset=utf-8", Connection: "keep-alive", "X-Accel-Buffering": "no" });
+        res.writeHead(200, { ...API_HEADERS, "Content-Type": "text/event-stream; charset=utf-8", ...(req.httpVersionMajor < 2 ? { Connection: "keep-alive" } : {}), "X-Accel-Buffering": "no" });
         let ended = false, running = false, dirty = false;
         const close = () => { if (ended) return; ended = true; off(); clearInterval(heartbeat); streams.delete(close); releaseSlot(); res.end(); };
         const push = async () => {
@@ -1223,7 +1223,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       const membership = enrollment && groupRooms.streamMembership(ctx, streamPerson);
       const deadline = membership && sessions.streamDeadline(streamSession.sessionId);
       const releaseSlot = streamSlot(streamSession.sessionId);
-      res.writeHead(200, { ...API_HEADERS, "Content-Type": "text/event-stream; charset=utf-8", Connection: "keep-alive", "X-Accel-Buffering": "no" });
+      res.writeHead(200, { ...API_HEADERS, "Content-Type": "text/event-stream; charset=utf-8", ...(req.httpVersionMajor < 2 ? { Connection: "keep-alive" } : {}), "X-Accel-Buffering": "no" });
       let ended = false, queued = 0, tail = Promise.resolve(), noticesRunning = false, noticesDirty = false;
       let offNotices = () => {};
       const projectionLife = new AbortController();
@@ -1836,11 +1836,15 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       try {
         const js = uiModule(file);
         if (mark && !assetHashMatches(file, js.sha256)) { answerStaleAsset(res, path); return true; }
+        const rep = selectAssetRepresentation(js.asset, req.headers["accept-encoding"]);
         const headers = { "Content-Type": "application/javascript; charset=utf-8", "X-Content-Type-Options": "nosniff",
-          "Cache-Control": mark ? IMMUTABLE_PRIVATE : "no-cache", ETag: js.etag };
+          "Cache-Control": mark ? IMMUTABLE_PRIVATE : "no-cache", ETag: rep.etag, Vary: "Accept-Encoding" };
         const match = req.headers["if-none-match"];
-        if (typeof match === "string" && match.split(",").some(tag => tag.trim() === js.etag)) { res.writeHead(304, headers); res.end(); }
-        else { res.writeHead(200, { ...headers, "Content-Length": String(js.body.length) }); res.end(method === "HEAD" ? undefined : js.body); }
+        if (typeof match === "string" && match.split(",").some(tag => tag.trim() === rep.etag)) { res.writeHead(304, headers); res.end(); }
+        else {
+          res.writeHead(200, { ...headers, ...(rep.encoding !== "identity" ? { "Content-Encoding": rep.encoding } : {}), "Content-Length": String(rep.body.length) });
+          res.end(method === "HEAD" ? undefined : rep.body);
+        }
       } catch { send(res, 404, { code: "not-found" }); }
       return true;
     }

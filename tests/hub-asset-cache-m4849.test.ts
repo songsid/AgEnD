@@ -81,7 +81,7 @@ describe("M-4849 W1-4: Hub asset versioning, modulepreload, RAM cache & 304", ()
     expect(prime.headers.get("cache-control")).toBe(IMMUTABLE_PUBLIC);
     expect(prime.headers.get("x-content-type-options")).toBe("nosniff");
     const etag = prime.headers.get("etag")!;
-    expect(etag).toMatch(/^"[A-Za-z0-9_-]{43}"$/);
+    expect(etag).toMatch(/^"[A-Za-z0-9_-]{43}(?:-(?:br|gz))?"$/);
 
     reads.mockClear();
     for (let i = 0; i < 4; i++) {

@@ -45,7 +45,10 @@ import { HUB_WEB_INIT_AUDIT_MIGRATION, importHubWebInitAudit } from "../init/web
  */
 import { createHmac, createPrivateKey, randomBytes } from "node:crypto";
 import { createServer as createHttpsServer, type Server } from "node:https";
+import { createSecureServer as createHttp2SecureServer, type Http2SecureServer, type ServerHttp2Session } from "node:http2";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import type { Socket } from "node:net";
+import type { Duplex } from "node:stream";
 import type Database from "better-sqlite3";
 import { createHubAudit, HUB_AUDIT_MIGRATION, type HubAuditStore, type HubContentStore } from "../audit/index.js";
 import {
@@ -821,7 +824,8 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
 
       // 5. The Hub web listener: every request goes to S3's handler (it serves /hub/v1/*, the Hub-only shell and its
       //    assets without fleet cookies); anything it declines is 404. The personal fleet listener is untouched.
-      let web: Server | null = null;
+      //    M-4849 W1-5: HTTP/2 with HTTP/1.1 fallback (`allowHTTP1: true`) for multiplexed asset/API delivery and WebSocket upgrade.
+      let web: Http2SecureServer | null = null;
       let preview: Server | null = null;
       const browserCertificate = createHubBrowserCertificateControl({ db, home: options.home, hubId: settings.hubId, origin: settings.webOrigin,
         initial: settings.webTls, audit, current: live, now, activate: material => {
@@ -841,7 +845,7 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
           const who = sender(req);
           webLog("warn", "Hub HTTP request failed", { ...who, cause: causeOf(e) }, `${who.remote} ${causeOf(e)}`);
           try {
-            if (!res.headersSent) res.writeHead(500, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", Connection: "close" }).end("Server error");
+            if (!res.headersSent) res.writeHead(500, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", ...(req.httpVersionMajor < 2 ? { Connection: "close" } : {}) }).end("Server error");
             else res.destroy();
           } catch { /* the socket is already gone */ }
         }
@@ -859,7 +863,7 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
         catch {
           const who = sender(req);
           webLog("info", "Hub HTTP malformed request", who, who.remote);
-          res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", Connection: "close" }).end("Bad request"); return;
+          res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", ...(req.httpVersionMajor < 2 ? { Connection: "close" } : {}) }).end("Bad request"); return;
         }
         if ([RUNTIME_ENROLL_HELLO_PATH, RUNTIME_ENROLL_PATH, RUNTIME_ROTATE_PATH, RUNTIME_CONNECT_PATH].includes(url.pathname)) {
           res.writeHead(410, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" })
@@ -890,12 +894,16 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
                 server.listen(settings.preview!.port, settings.preview!.host, () => { server.removeListener("error", reject); resolve(); });
               });
             }
-            const server = createHttpsServer(
-              { ...browserCertificate.material(), minVersion: "TLSv1.2" },
-              serveWeb,
+            const server = createHttp2SecureServer(
+              { ...browserCertificate.material(), minVersion: "TLSv1.2", allowHTTP1: true },
+              (req, res) => serveWeb(req as unknown as IncomingMessage, res as unknown as ServerResponse),
             );
+            const h2Sessions = new Set<ServerHttp2Session>();
+            const rawSockets = new Set<Socket>();
+            server.on("session", session => { h2Sessions.add(session); session.once("close", () => h2Sessions.delete(session)); });
+            server.on("connection", socket => { rawSockets.add(socket); socket.once("close", () => rawSockets.delete(socket)); });
             const retiredRuntime = new WebSocketServer({ noServer: true, clientTracking: false });
-            server.on("upgrade", (req, socket, head) => {
+            (server as unknown as { on(event: "upgrade", fn: (req: IncomingMessage, socket: Duplex, head: Buffer) => void): void }).on("upgrade", (req, socket, head) => {
               let path: string;
               try { path = new URL(req.url ?? "/", settings.webOrigin).pathname; }
               catch { socket.destroy(); return; }
@@ -913,7 +921,8 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
             teardown.add("the Hub web listener", () => {
               if (web !== server) return;
               if (responses) return responses.close();
-              server.closeAllConnections?.();
+              for (const session of h2Sessions) session.destroy();
+              for (const socket of rawSockets) socket.destroy();
               return new Promise<void>((resolve, reject) => server.close((err) => (err && (err as NodeJS.ErrnoException).code !== "ERR_SERVER_NOT_RUNNING" ? reject(err) : resolve())));
             });
             web = server;
