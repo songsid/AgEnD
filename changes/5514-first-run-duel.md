@@ -1,0 +1,4 @@
+---
+section: Added
+---
+- **First-run two-agent trial.** On a new install, General may once offer to run the same small task on two agents side by side, then keep one: it proposes two agents from your signed-in CLIs or models (stating the doubled cost first), creates both, reports a side-by-side summary, and deletes the loser only after you confirm. Saying no drops it for good; asking for it later still works.
