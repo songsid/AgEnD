@@ -107,7 +107,7 @@ import { isWsl } from "./wsl-detect.js";
 import { monitoringConfig } from "./host-monitoring-config.js";
 import { ClaudeSetupTokens, type SetupTokenOwner, type SetupTokenRequest } from "./claude-setup-token.js";
 import { changeIdleClaudeCredential } from "./claude-credential-change.js";
-import { readClaudeCredentialSelection, claudeSubscriptionSuppressed, type ManagedClaudeBinding } from "./claude-credential-launch.js";
+import { readClaudeCredentialSelection, claudeSubscriptionSuppressed, managedClaudeAuthVerdict, type ManagedClaudeBinding } from "./claude-credential-launch.js";
 import { ClaudeCredentialVault, ClaudeCredentialError, type ClaudeCredentialKind, type ClaudeCredentialMetadata, type CredentialActor } from "./claude-credential-vault.js";
 import {withHubRoomReplyWarning} from "./hub-room-reply-warning.js";
 import { ContactAuthService, ContactHeldError } from "./contact-auth-service.js";
@@ -28530,6 +28530,31 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return checkAuthStatus(LOGIN_FLOWS["claude-code"]!.authCheck!, env, claudeSubscriptionArgs(env), true);
   }
 
+  /**
+   * M-4829: When the default Claude account is controlled by AgEnD's credential vault
+   * (e.g. a saved setup-token or API key), judge it via `managedClaudeAuthVerdict` (same rule as
+   * `InstanceLifecycle.verifyBackendAuth` / M-4085) rather than probing `~/.claude/.credentials.json`,
+   * which is intentionally absent or suppressed. Returns null when no managed record suppresses subscription.
+   */
+  private checkClaudeManagedChecklistAuth(): AuthCheckResult | null {
+    const managed = managedClaudeAuthVerdict(this.dataDir, null);
+    if (managed) return managed;
+    // Suppressed with no valid verdict (removed managed tombstone or unreadable vault): fail closed.
+    return claudeSubscriptionSuppressed(this.dataDir, null) ? "invalid" : null;
+  }
+
+  private checkClaudeChecklistAuth(): Promise<AuthCheckResult> {
+    const managed = this.checkClaudeManagedChecklistAuth();
+    if (managed !== null) return Promise.resolve(managed);
+    return this.checkClaudeSubscription();
+  }
+
+  private checkClaudeAgentAuth(): Promise<AuthCheckResult> {
+    const managed = this.checkClaudeManagedChecklistAuth();
+    if (managed !== null) return Promise.resolve(managed);
+    return checkAuthStatus(LOGIN_FLOWS["claude-code"]!.authCheck!);
+  }
+
   /** #2599: default-account controls share the exact writer reservation with chat/profile/install. */
   get browserBackendSignIns(): BrowserBackendSignIns {
     return this.browserBackendSignInsInstance ??= new BrowserBackendSignIns({
@@ -28541,8 +28566,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           (await this.isCliInstalledOffLoop(backend)) ? backend : null));
         return found.filter((backend): backend is typeof ONBOARDING_BACKENDS[number] => backend !== null);
       },
-      checkClaudeAgentAuth: () => checkAuthStatus(LOGIN_FLOWS["claude-code"]!.authCheck!),
-      checkAuth: backend => backend === "claude-code" ? this.checkClaudeSubscription() : checkAuthStatus(LOGIN_FLOWS[backend]!.authCheck!),
+      checkClaudeAgentAuth: () => this.checkClaudeAgentAuth(),
+      checkAuth: backend => backend === "claude-code" ? this.checkClaudeChecklistAuth() : checkAuthStatus(LOGIN_FLOWS[backend]!.authCheck!),
       checkConsoleAuth: backend => checkAuthStatus(LOGIN_FLOWS[backend]!.authCheck!),
       checklistChanged: () => this.needsYou?.poke(),
       accountsPage: true,   // Settings → Accounts starts what the registry says can be driven (Antigravity: `agy acp --login`); the first-run page's own instance does not
@@ -28642,7 +28667,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   private needsYouBackendSignIns(): import("./needs-you.js").BackendSignInInput[] {
-    const pending = readPendingBackendSignIns(this.dataDir).pending;
+    const pending = readPendingBackendSignIns(this.dataDir).pending.filter(backend =>
+      !(backend === "claude-code" && managedClaudeAuthVerdict(this.dataDir, null) === "valid"));
     for (const backend of this.pendingBackendSince?.keys() ?? []) if (!pending.includes(backend as typeof pending[number])) this.pendingBackendSince.delete(backend);
     return pending.map(backend => {
       if (!this.pendingBackendSince.has(backend)) this.pendingBackendSince.set(backend, Date.now());
@@ -29405,7 +29431,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     try{return await locked(0);}
     finally{
       releaseStarts();if(!ownClaim)this.loginWindow.release(claim);this.accountWriters.delete(writerLife);writerFinished();
-      if(committed){this.forgetSignInIdentities();this.usageAfterSignIn();broadcastSseEvent(this.sseClients,"backend_login",{},()=>{});}
+      if(committed){
+        this.forgetSignInIdentities();this.usageAfterSignIn();
+        if(profile===null){this.browserBackendSignInsInstance?.invalidate();this.needsYou?.poke();}
+        broadcastSseEvent(this.sseClients,"backend_login",{},()=>{});
+      }
     }
   }
 

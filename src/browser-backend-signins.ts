@@ -112,9 +112,13 @@ export class BrowserBackendSignIns {
           this.claudeAgentOnly = agentOnly;
           if (agentOnly) checked["claude-code"] = "valid";
           // Publish the whole scan only while it still owns this checklist.
+          const prevPending = this.record.pending;
           Object.assign(this.states, checked);
           this.record.pending = selected.filter(backend => checked[backend] !== "valid");
           this.persist(); this.refreshed = true;
+          if (prevPending.length !== this.record.pending.length || prevPending.some((backend, i) => backend !== this.record.pending[i])) {
+            this.deps.checklistChanged?.();
+          }
         })().finally(() => { this.refreshInFlight = null; });
       }
       force = false;
@@ -229,6 +233,11 @@ export class BrowserBackendSignIns {
     const added = onboardingBackends(values);
     if (!added) throw new Error("invalid_signin_checklist");
     return this.select(owner, [...new Set([...this.record.selected, ...added])]);
+  }
+  /** Mark cached probe results stale (e.g. after a managed credential change) so the next refresh re-scans. */
+  invalidate(): void {
+    this.checklistRevision++;
+    this.refreshed = false;
   }
   /** False means a credential writer may still exist: the caller must not hand over. */
   async close(): Promise<boolean> {
