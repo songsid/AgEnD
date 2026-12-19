@@ -963,6 +963,27 @@ const trustOnContinue = (pane: string): boolean => { const s = trustFolder(pane)
 const trustOnAccept = (pane: string): boolean => { const s = trustFolder(pane); return !!s && s.cursor === "accept"; };
 const trustRepository = (pane: string): boolean => { const s = claudeTrustDialogState(pane); return s.active && s.cursor !== "unknown" && claudeTrustRepositoryScope(pane); };
 const trustUnknown = (pane: string): boolean => { const s = claudeTrustDialogState(pane); return s.active && s.cursor === "unknown"; };
+/**
+ * M-4825 (the user's call, after #5536): 2.1.353's "Trust this repository?" — shown for a subfolder of a git repository,
+ * accepting with "Yes, I trust this repository" — is answered like folder trust. Only that exact dialog: its last title
+ * row is exactly that title and its accepting row exactly that label, so "Trust this repository and your home folder?",
+ * "Trust every worktree listed in this folder, now or later?" and the older "Yes, I trust this folder and its repository"
+ * screens stay held for a person.
+ */
+const TRUST_REPOSITORY_ONLY_TITLE = /^[ \t]*Trust this repository\?[ \t]*$/;
+const TRUST_REPOSITORY_ONLY_ACCEPT = /^[ \t]*(?:[❯›][ \t]*)?Yes, I trust this repository[ \t]*$/;
+const trustRepositoryOnly = (pane: string): ClaudeChoiceDialogState | null => {
+  const s = claudeTrustDialogState(pane);
+  if (!s.active) return null;
+  const rows = pane.split("\n");
+  let title = -1;
+  for (let i = rows.length - 1; i >= 0; i--) if (TRUST_TITLE.test(rows[i]!)) { title = i; break; }
+  if (title < 0 || !TRUST_REPOSITORY_ONLY_TITLE.test(rows[title]!)) return null;
+  return rows.slice(title).some(r => TRUST_REPOSITORY_ONLY_ACCEPT.test(r)) ? s : null;
+};
+const repoOnlyOnDecline = (pane: string): boolean => { const s = trustRepositoryOnly(pane); return !!s && s.cursor === "decline" && s.declineLabel === "No, exit"; };
+const repoOnlyOnContinue = (pane: string): boolean => { const s = trustRepositoryOnly(pane); return !!s && s.cursor === "decline" && s.declineLabel !== "No, exit"; };
+const repoOnlyOnAccept = (pane: string): boolean => { const s = trustRepositoryOnly(pane); return !!s && s.cursor === "accept"; };
 const bypassOnDecline = (pane: string): boolean => { const s = claudeBypassDialogState(pane); return s.active && s.cursor === "decline"; };
 const bypassOnAccept = (pane: string): boolean => { const s = claudeBypassDialogState(pane); return s.active && s.cursor === "accept"; };
 const bypassUnknown = (pane: string): boolean => { const s = claudeBypassDialogState(pane); return s.active && s.cursor === "unknown"; };
@@ -2262,7 +2283,8 @@ function claudeConfirmDialogEntries(
  * folder is inside a git repository whose root is another folder (`fsRepositoryScope`, set by preTrust), every trust
  * dialog of the launch is held as repository scope, whatever its wording — a Claude build or width that shows the
  * short label without the repository text is never auto-accepted there. A plain folder or the repository root keeps the
- * folder-scope answers.
+ * folder-scope answers. M-4825: 2.1.353's exact "Trust this repository?" is the one repository dialog answered (see
+ * trustRepositoryOnly); the filesystem check still holds every other screen there.
  */
 function claudeTrustEntries(fsRepositoryScope: () => boolean) {
   const folder = (answer: (pane: string) => boolean) => (pane: string) => fsRepositoryScope() !== true && answer(pane);
@@ -2275,6 +2297,11 @@ function claudeTrustEntries(fsRepositoryScope: () => boolean) {
     { isActive: folder(trustOnDecline), keys: ["Down"], what: "move the cursor to 'Yes, I trust this folder'" },
     { isActive: folder(trustOnContinue), keys: ["Enter"], what: "continue without the folder's extra permissions" },
     { isActive: folder(trustOnAccept), keys: ["Enter"], what: "confirm 'Yes, I trust this folder'" },
+    // M-4825: 2.1.353's exact "Trust this repository?" is answered like folder trust, also where the filesystem says the launch
+    // folder is a repository subfolder (that is the very case it is shown for). Every other repository-scope screen is held below.
+    { isActive: repoOnlyOnDecline, keys: ["Down"], what: "move the cursor to 'Yes, I trust this repository'" },
+    { isActive: repoOnlyOnContinue, keys: ["Enter"], what: "continue without trusting the repository" },
+    { isActive: repoOnlyOnAccept, keys: ["Enter"], what: "confirm 'Yes, I trust this repository'" },
     // Terminal-only: its rows are unnumbered, so no dashboard question card can offer it (selectionCard needs numbered
     // options); the parked notice says what accepting means and where to choose (parkedAdvice).
     { isActive: repository, keys: [], hold: "claude-repo-trust" as const, what: "for a whole git repository — holding for a person (accepting trusts the repository, not only this folder)" },
