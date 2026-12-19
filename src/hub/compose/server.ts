@@ -417,6 +417,7 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
       const uow = createHubUnitOfWork(db);
       const store = new HubTransportStore(db, { floor, appendAudit: (record, database) => audit.appendInTransaction(record, database) });
       if (state === "new") store.initialize();
+      if (ownerLease && readUpdateAttempt(options.home).state === "none") store.enableOwnedReads(ownerLease);
       // Required bootstrap evidence is durable in the Hub chain before either listener opens.
       importHubWebInitAudit({ home: options.home, db, audit, hubId: settings.hubId, version: store.read().revocationVersion });
 
@@ -678,6 +679,7 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
           });
           if (!installRoomStreamTriggers(db, candidate)) return;
           markHubOwnerProtocol(db, ownerLease);
+          store.enableOwnedReads(ownerLease);
           streamAuthority = candidate;
           teardown.add("room stream authority", candidate.close);
         } catch { options.log("warn", "Hub room stream authority could not be mounted"); }
