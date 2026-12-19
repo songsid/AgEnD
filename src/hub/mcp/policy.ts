@@ -9,6 +9,7 @@ import { personFromString, type HubCore, type HubOperationPermit } from "../http
 import { HUB_ELIGIBILITY_STALE_MS } from "../kept-age.js";
 import { HubProtocolError, person, plain, uuid, validated } from "../validation.js";
 import type { HubRequestContext, PersonKey } from "../types.js";
+import { stamped } from "./read-stamp.js";
 import type { HubMcpAppPolicy } from "./auth.js";
 import { HubGroupReadOverload } from "../group-policy/errors.js";
 
@@ -130,14 +131,17 @@ export class HubAudiencePolicy implements HubMcpAppPolicy {
     return this.read();
   }
   async authorize(who:PersonKey,current:()=>boolean):Promise<HubOperationPermit & { factsUntil: number }> {
-    const before=this.row(), rules=JSON.parse(before.subjects) as z.infer<typeof subject>[], key=personKeyString(who);
+    const { value: before, unchanged } = stamped(this.core, () => this.row());
+    const rules=JSON.parse(before.subjects) as z.infer<typeof subject>[], key=personKeyString(who);
     if(before.enabled!==1 || !current())throw new HubProtocolError("denied");
     const teams=this.core.deps.roomTeams, directory=this.core.deps.directory;
-    const observations=this.core.atomic(db=>rules.filter(s=>s.kind==="team").map(s=>({id:s.id,value:teams?.isMember(db,s.id,key)??null})));
+    const teamRules=rules.filter(s=>s.kind==="team");
+    const observations=teamRules.length ? this.core.atomic(db=>teamRules.map(s=>({id:s.id,value:teams?.isMember(db,s.id,key)??null}))) : [];
     // Prism (#4805): allowed by AD group facts → this answer ends when those facts reach the 13-hour bound.
     let factsUntil=Number.POSITIVE_INFINITY;
     const assertCurrent=()=>{
-      this.core.check();if(!current() || this.core.now()>=factsUntil || image(this.row())!==image(before) || this.core.deps.roomTeams!==teams || this.core.deps.directory!==directory)throw new HubProtocolError("stale");
+      this.core.check();if(!current() || this.core.now()>=factsUntil || (!unchanged() && image(this.row())!==image(before)) || this.core.deps.roomTeams!==teams || this.core.deps.directory!==directory)throw new HubProtocolError("stale");
+      if(!observations.length)return;
       const now=this.core.atomic(db=>observations.map(t=>({id:t.id,value:teams?.isMember(db,t.id,key)??null})));
       if(image(now)!==image(observations))throw new HubProtocolError("stale");
     };

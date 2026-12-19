@@ -1,3 +1,4 @@
+import { readHubSqlRow, runHubSql } from "./read-statement.js";
 import { uuid } from "./validation.js";
 import { HUB_QUESTION_WITHDRAW_CAPABILITY, withinNotice } from "./question-withdraw-model.js";
 import { HUB_ELIGIBILITY_STALE_MS } from "./kept-age.js";
@@ -163,7 +164,7 @@ export class HubRoomsService {
   private requireFiles(fleetId: string|null): asserts fleetId is string { if (!fleetId||!this.features(fleetId).includes(FILES)) throw new HubProtocolError("incompatible"); }
   /** The asker's room, its grant applying now with `permission`, inside a transaction. */
   private askerRoom(db: Parameters<Parameters<HubCore["atomic"]>[0]>[0], roomId: string, asker: import("./types.js").PersonKey, now: number, permission: "ask" | "read-own-room", proof?: HubGrantSubjectProof) {
-    const r = db.prepare("SELECT * FROM hub_direct_room_access WHERE id=?").get(roomId) as RoomRow | undefined;
+    const r = readHubSqlRow(db, "SELECT * FROM hub_direct_room_access WHERE id=?", roomId) as RoomRow | undefined;
     if (!r || r.asker !== personKeyString(asker)) throw new HubProtocolError("not-found");
     if (r.state !== "active") throw new HubProtocolError("revoked");
     const e = readExposure(db, r.exposure_id), g = readDirectAccess(db, r.grant_id);
@@ -178,7 +179,7 @@ export class HubRoomsService {
   private async ownerEligible(ctx: HubRequestContext, roomId: string, listingRead?: true): Promise<{ asker: import("./types.js").PersonKey; room: RoomRow; ownerId: string; permit: HubOperationPermit }> {
     const asker = await ctx.requirePerson(), me = personKeyString(asker);
     const { room, ownerId } = this.core.readAtomic(db => {
-      const room = db.prepare("SELECT * FROM hub_direct_room_access WHERE id=?").get(roomId) as RoomRow | undefined;
+      const room = readHubSqlRow(db, "SELECT * FROM hub_direct_room_access WHERE id=?", roomId) as RoomRow | undefined;
       if (!room || room.asker !== me) throw new HubProtocolError("not-found");
       return { room, ownerId: readExposure(db, room.exposure_id)?.owner };
     });
@@ -444,9 +445,9 @@ export class HubRoomsService {
     const id = randomUUID(), ref = this.core.deps.content.put(tx, { question: text });
     if(application){if(!this.core.deps.content.bindMessage)throw new HubProtocolError("unavailable");this.core.deps.content.bindMessage(tx,ref,id);}
     if (files.length) { this.requireFiles(exposure.fleetId);store!.bindQuestion(db, files, id, exposure.fleetId); }
-    db.prepare(`INSERT INTO hub_messages(id, room_id, idempotency_key, sequence, fleet_id, exposure_id, exposure_revision, grant_id, grant_revision, asker, owner,
-      content_digest, question_ref, stage, stage_at, created_at, expires_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'queued',?,?,?)`)
-      .run(id, roomId, idempotencyKey, sequence, exposure.fleetId, exposure.id, exposure.revision, grant.id, grant.revision, me, personKeyString(exposure.owner), digest, ref, now, now, now + QUESTION_LIFETIME_MS);
+    runHubSql(db, `INSERT INTO hub_messages(id, room_id, idempotency_key, sequence, fleet_id, exposure_id, exposure_revision, grant_id, grant_revision, asker, owner,
+      content_digest, question_ref, stage, stage_at, created_at, expires_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'queued',?,?,?)`,
+      id, roomId, idempotencyKey, sequence, exposure.fleetId, exposure.id, exposure.revision, grant.id, grant.revision, me, personKeyString(exposure.owner), digest, ref, now, now, now + QUESTION_LIFETIME_MS);
     if(application)db.prepare("INSERT INTO hub_mcp_direct_questions VALUES(?,?,?)").run(id,application.id,application.name);
     this.core.audit(tx, { requestId: input.requestId, actor: input.actor, action: "question.accepted", result: "allowed",
       messageId: id, roomId, fleetId: exposure.fleetId??undefined, exposureId: exposure.id, ownerAtEvent: exposure.owner, grantId: grant.id, grantRevision: grant.revision,...(application?{}:{contentRef:ref}) });
@@ -946,7 +947,7 @@ export class HubRoomsService {
         // same message id, which the member dedups.
         try { permit?.assertCurrent(); await transport.send(fleetId, frame); } catch { return false; }
         this.core.atomic((db, tx) => {
-          db.prepare("UPDATE hub_messages SET sent_epoch=? WHERE id=? AND stage='queued'").run(link.linkEpoch, first.id);
+          runHubSql(db, "UPDATE hub_messages SET sent_epoch=? WHERE id=? AND stage='queued'", link.linkEpoch, first.id);
           this.core.audit(tx, { requestId: frame.requestId, actor: { kind: "local-host" }, action: "question.sent", result: "allowed",
             messageId: first.id, roomId: first.room_id, fleetId, exposureId: first.exposure_id, ownerAtEvent: personFromString(first.owner), grantId: first.grant_id, grantRevision: first.grant_revision });
         });
@@ -990,7 +991,7 @@ export class HubRoomsService {
       const msg = readMessage(db, r.messageId);
       if (!msg || msg.fleet_id !== link.fleetId) throw new HubProtocolError("not-found");
       if (msg.content_digest !== r.contentDigest) throw new HubProtocolError("conflict");
-      const seen = db.prepare("SELECT message_id, stage, content_digest FROM hub_receipts WHERE fleet_id=? AND sequence=?").get(link.fleetId, r.sequence) as { message_id: string; stage: string; content_digest: string } | undefined;
+      const seen = readHubSqlRow(db, "SELECT message_id, stage, content_digest FROM hub_receipts WHERE fleet_id=? AND sequence=?", link.fleetId, r.sequence) as { message_id: string; stage: string; content_digest: string } | undefined;
       if (seen) {
         if (seen.message_id !== r.messageId || seen.stage !== r.stage || seen.content_digest !== r.contentDigest) throw new HubProtocolError("conflict");
         return r;                                          // the same evidence again: the same ACK
@@ -998,8 +999,8 @@ export class HubRoomsService {
       if (r.sequence <= msg.member_sequence) throw new HubProtocolError("stale");
       const known = RANK[msg.stage] ?? 0, next = RANK[r.stage] ?? 0;
       if (POSITIVE.includes(msg.stage) && next !== 0 && next < known) throw new HubProtocolError("stale");   // never downgrade evidence
-      db.prepare("INSERT INTO hub_receipts(fleet_id, sequence, message_id, content_digest, stage, at, member_delivery_id, reason_code) VALUES(?,?,?,?,?,?,?,?)")
-        .run(link.fleetId, r.sequence, r.messageId, r.contentDigest, r.stage, r.at, r.memberDeliveryId ?? null, r.reasonCode ?? null);
+      runHubSql(db, "INSERT INTO hub_receipts(fleet_id, sequence, message_id, content_digest, stage, at, member_delivery_id, reason_code) VALUES(?,?,?,?,?,?,?,?)",
+        link.fleetId, r.sequence, r.messageId, r.contentDigest, r.stage, r.at, r.memberDeliveryId ?? null, r.reasonCode ?? null);
       const stopped = msg.stage === "cancelled" && (msg.reason_code === "owner-stopped-sharing" || msg.reason_code === "share-needs-reshare" || msg.reason_code === "owner-declined" || msg.reason_code === "author-deleted" || msg.reason_code === "author-deleted-derived" || msg.reason_code === "author-withdrawn");
       const policyExpired = r.stage === "failed" && (msg.reason_code === "sharing-policy-expired"
         || msg.reason_code === "sharing-policy-wait" && now >= msg.expires_at);
@@ -1009,8 +1010,8 @@ export class HubRoomsService {
       if (stopped || (r.stage === "queued" && expiredWait)) reason = msg.reason_code;
       else if (policyExpired) reason = expiredWait ?? "sharing-policy-expired";
       else if (r.stage === "failed" && now >= msg.expires_at && expiredWait) reason = expiredWait;
-      db.prepare("UPDATE hub_messages SET stage=?, member_sequence=?, reason_code=?, stage_at=? WHERE id=?")
-        .run(stage, r.sequence, reason, stopped ? msg.stage_at : now, msg.id);
+      runHubSql(db, "UPDATE hub_messages SET stage=?, member_sequence=?, reason_code=?, stage_at=? WHERE id=?",
+        stage, r.sequence, reason, stopped ? msg.stage_at : now, msg.id);
       this.core.audit(tx, { requestId: randomUUID(), actor: { kind: "member", fleetId: link.fleetId }, action: `receipt.${r.stage}`, result: r.stage === "uncertain" ? "held" : "completed",
         reasonCode: r.reasonCode, messageId: msg.id, roomId: msg.room_id, fleetId: link.fleetId, exposureId: msg.exposure_id, ownerAtEvent: personFromString(msg.owner),
         grantId: msg.grant_id, grantRevision: msg.grant_revision });
@@ -1051,7 +1052,7 @@ export class HubRoomsService {
             exposureId: msg.exposure_id, ownerAtEvent: personFromString(msg.owner), grantId: msg.grant_id, grantRevision: msg.grant_revision });
         }
         this.buttons.record(db, tx, msg, a, now);
-        db.prepare("UPDATE hub_messages SET answer_id=?, answer_digest=?, answer_ref=?, stage='answered', stage_at=?, answered_at=COALESCE(answered_at,?) WHERE id=?").run(a.answerId, a.contentDigest, ref, now, now, msg.id);
+        runHubSql(db, "UPDATE hub_messages SET answer_id=?, answer_digest=?, answer_ref=?, stage='answered', stage_at=?, answered_at=COALESCE(answered_at,?) WHERE id=?", a.answerId, a.contentDigest, ref, now, now, msg.id);
         this.core.audit(tx, { requestId: a.releaseLease.decisionId, actor: { kind: "member", fleetId: link.fleetId }, action: "answer.accepted", result: "completed",
           messageId: msg.id, roomId: msg.room_id, fleetId: link.fleetId, exposureId: msg.exposure_id, ownerAtEvent: personFromString(msg.owner),
           grantId: msg.grant_id, grantRevision: msg.grant_revision, contentRef: ref });

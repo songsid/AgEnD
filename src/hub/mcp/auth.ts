@@ -1,4 +1,5 @@
 /** Hub-owned OAuth grants for a company person. No caller-selected identity or administrative context. */
+import { stamped } from "./read-stamp.js";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { ANSWER_RULES_LIMIT, gatewayEnabled } from "../gateway/schema.js";
 import { z } from "zod";
@@ -188,7 +189,12 @@ export class HubMcpAuth {
   }
   private async liveApp(id: string, externalCurrent: () => boolean = () => true, resource=this.resource) {
     if(!externalCurrent()) throw new HubMcpOAuthError("invalid_grant");
-    const row = this.app(id);
+    const checked = await this.resolveApp(id, this.app(id), externalCurrent, resource);
+    checked.permit.assertCurrent();
+    if (!checked.current()) throw new HubMcpOAuthError("invalid_grant");
+    return checked;
+  }
+  private async resolveApp(id: string, row: AppRow | undefined, externalCurrent: () => boolean, resource: string) {
     if (row?.resource!==resource) throw new HubMcpOAuthError("invalid_grant");
     if (!row || !this.valid(row)) { if (row?.state === "active") this.end(row,"expired"); throw new HubMcpOAuthError("invalid_grant"); }
     const person = personFromString(row.person), image = authorityImage(row);
@@ -209,7 +215,6 @@ export class HubMcpAuth {
         || error instanceof HubProtocolError && error.code === "denied")) this.revokePolicyGrants({kind:"person",person},"not-allowed");
       throw error;
     }
-    permit.assertCurrent(); if(!current()) throw new HubMcpOAuthError("invalid_grant");
     return {row,person,permit,current};
   }
   /** Internal policy lifecycle port. The policy writer calls the global sweep in
@@ -303,6 +308,9 @@ export class HubMcpAuth {
   }
   private token(value: string, kind: TokenRow["kind"]): TokenRow {
     parse(opaque,value,"invalid_grant"); const token = this.core.atomic(db => db.prepare("SELECT * FROM hub_mcp_tokens WHERE token_hash=?").get(digest(value)) as TokenRow|undefined);
+    return this.validateToken(token, kind);
+  }
+  private validateToken(token: TokenRow | undefined, kind: TokenRow["kind"]) {
     if(!token || token.kind !== kind) throw new HubMcpOAuthError("invalid_grant");
     if(token.expires_at <= this.now()) {
       const app = this.app(token.app_id); if(app?.state === "active" && !this.valid(app)) this.end(app,"expired");
@@ -311,18 +319,35 @@ export class HubMcpAuth {
     return token;
   }
   async authenticate(value: string) {
-    const token = this.token(value,"access"), checked = await this.liveApp(token.app_id);
-    this.core.atomic(db => { if(!checked.current() || this.token(value,"access").token_hash !== token.token_hash) throw new HubMcpOAuthError("invalid_grant");
-      db.prepare("UPDATE hub_mcp_apps SET seen_at=? WHERE id=?").run(this.now(),checked.row.id); },checked.permit);
-    const id = checked.row.id, image = authorityImage(checked.row);
-    // S-346 F10: the token row and the app row in one read, with the token's hash taken once per request. An expired or
-    // ended token, a changed app image or an idle app is not current (a later authenticate ends what has expired).
+    parse(opaque,value,"invalid_grant");
     const hash = digest(value);
+    const readToken = (db: import("better-sqlite3").Database) =>
+      db.prepare("SELECT * FROM hub_mcp_tokens WHERE token_hash=?").get(hash) as TokenRow | undefined;
+    const initial = this.core.atomic(db => {
+      const token = readToken(db);
+      return { token, row: token && this.app(token.app_id) };
+    });
+    const token = this.validateToken(initial.token, "access"), id = token.app_id;
+    const checked = await this.resolveApp(id, initial.row, () => true, this.resource);
+    const image = authorityImage(checked.row);
+    // Recheck both rows after the directory and policy awaits, before touching activity.
+    const { value: snapshot, unchanged } = stamped(this.core, db => {
+      const latest = this.validateToken(readToken(db), "access"), row = this.app(id);
+      if (latest.app_id !== id || !row || !this.valid(row) || authorityImage(row) !== image)
+        throw new HubMcpOAuthError("invalid_grant");
+      const now = this.now();
+      if (now - row.seen_at >= 60_000) {
+        db.prepare("UPDATE hub_mcp_apps SET seen_at=? WHERE id=?").run(now,id);
+        row.seen_at = now;
+      }
+      return { latest, row, name: this.client(row.client_id).name };
+    }, checked.permit);
     return this.principal(checked, () => { try {
-      const { t, row } = this.core.atomic(db => ({ t: db.prepare("SELECT * FROM hub_mcp_tokens WHERE token_hash=?").get(hash) as TokenRow | undefined,
+      if (unchanged()) return snapshot.latest.expires_at > this.now() && this.valid(snapshot.row);
+      const { t, row } = this.core.atomic(db => ({ t: readToken(db),
         row: db.prepare("SELECT * FROM hub_mcp_apps WHERE id=?").get(id) as AppRow | undefined }));
       return !!t && !!row && t.kind === "access" && t.expires_at > this.now() && t.app_id === id && this.valid(row) && authorityImage(row) === image;
-    } catch { return false; } });
+    } catch { return false; } }, snapshot.name);
   }
   /**
    * M-4254: the app behind a single-use file link, with no bearer. The same live checks as authenticate (app active and
@@ -332,7 +357,7 @@ export class HubMcpAuth {
     const checked = await this.liveApp(appId), image = authorityImage(checked.row);
     return this.principal(checked, () => { try { const row = this.app(appId); return !!row && this.valid(row) && authorityImage(row) === image; } catch { return false; } });
   }
-  private principal(checked: Awaited<ReturnType<HubMcpAuth["liveApp"]>>, identityCurrent: () => boolean) {
+  private principal(checked: Awaited<ReturnType<HubMcpAuth["liveApp"]>>, identityCurrent: () => boolean, name = this.client(checked.row.client_id).name) {
     const id = checked.row.id, person = checked.person, sessionId = `mcp:${id}`;
     let permit = checked.permit, resolved = true;
     const current = () => { try { permit.assertCurrent(); return identityCurrent(); } catch { return false; } };
@@ -345,7 +370,7 @@ export class HubMcpAuth {
       isIdentityCurrent:(p,s) => s === sessionId && personKeyString(p) === personKeyString(person) && current(),
       current:async () => { await requirePerson(); return {kind:"directory",person,sessionId}; }, requirePerson,
       requireAdmin:async () => { throw new HubProtocolError("denied"); }};
-    return {appId:id,name:this.client(checked.row.client_id).name,scopes:JSON.parse(checked.row.scopes) as HubMcpScope[],context};
+    return {appId:id,name,scopes:JSON.parse(checked.row.scopes) as HubMcpScope[],context};
   }
   /** A person page reveals only whether a current authorization exists. */
   hasConnectedApp(person: string, db: import("better-sqlite3").Database): boolean {

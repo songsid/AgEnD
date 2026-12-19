@@ -1,4 +1,11 @@
 /** Own SQLite/Hub contexts and inert company directory; no live Hub, AD or external app. */
+import Database from "better-sqlite3";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createHubUnitOfWork, hubTxDatabase } from "../src/hub/db.js";
+import { stamped } from "../src/hub/mcp/read-stamp.js";
+import { HubMcpPolicy } from "../src/hub/mcp/policy.js";
 import { afterEach, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
 import type { IncomingMessage } from "node:http";
@@ -261,4 +268,88 @@ it("fences the winner too if two clients race the same Gateway refresh token",as
   const winner=results.find(r=>r.status==="fulfilled");
   if(!winner)throw Error("no successful rotation");
   await expect(w.auth.authenticateGateway(winner.value.access_token)).rejects.toThrow();
+});
+
+it("debounces app activity for 60 seconds without extending a held bearer's lifetime", async () => {
+  const w = await world(), tokens = await w.connected(), start = w.now();
+  const seen = () => rig!.db.prepare("SELECT seen_at FROM hub_mcp_apps").pluck().get();
+  w.advance(59_999);
+  const p = await w.auth.authenticate(tokens.access_token);
+  expect(seen()).toBe(start);
+  await p.context.requirePerson();
+  w.advance(1);
+  await w.auth.authenticate(tokens.access_token);
+  expect(seen()).toBe(start + 60_000);
+  expect(p.context.isCurrent!()).toBe(true);
+  w.advance(HUB_MCP_ACCESS_TTL - 60_000);
+  expect(p.context.isCurrent!()).toBe(false);
+});
+
+it("detects revocation inside the same transaction", async () => {
+  const w = await world(), tokens = await w.connected(), p = await w.auth.authenticate(tokens.access_token);
+  expect(p.context.isCurrent!()).toBe(true);
+  expect(() => w.core.atomic(db => {
+    db.prepare("DELETE FROM hub_mcp_tokens WHERE kind='access'").run();
+    expect(p.context.isCurrent!()).toBe(false);
+    throw new Error("rollback");
+  })).toThrow("rollback");
+  expect(p.context.isCurrent!()).toBe(true);
+  w.advance(HUB_MCP_ACCESS_TTL);
+  expect(p.context.isCurrent!()).toBe(false);
+});
+
+it("invalidates a held bearer after a second SQLite connection commits, and never trusts nested snapshots", async () => {
+  const w = await world(), tokens = await w.connected();
+  const dir = mkdtempSync(join(tmpdir(), "hub-mcp-"));
+  try {
+    const path = join(dir, "scratch.sqlite");
+    await rig!.db.backup(path);
+    const db = new Database(path), other = new Database(path);
+    try {
+      const core = new HubCore({ ...rig!.httpDeps, uow: createHubUnitOfWork(db) }, hubTxDatabase);
+      const p = await new HubMcpAuth(core, w.policy).authenticate(tokens.access_token);
+      expect(p.context.isCurrent!()).toBe(true);
+      const nested = core.atomic(() => stamped(core, () => true));
+      expect(nested.unchanged()).toBe(false);
+      other.prepare("DELETE FROM hub_mcp_tokens WHERE kind='access'").run();
+      expect(p.context.isCurrent!()).toBe(false);
+      await expect(p.context.requirePerson()).rejects.toThrow();
+    } finally { other.close(); db.close(); }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+it("keeps a request bound to its live policy revision and checks expiry even when SQLite is unchanged", async () => {
+  const w = await world(), tokens = await w.connected();
+  rig!.db.exec("UPDATE hub_mcp_settings SET enabled=1, everyone=1");
+  const auth = new HubMcpAuth(w.core, new HubMcpPolicy(w.core, () => {}));
+  const first = await auth.authenticate(tokens.access_token);
+  expect(first.context.isCurrent!()).toBe(true);
+  rig!.db.exec("UPDATE hub_mcp_settings SET revision=revision+1");
+  expect(first.context.isCurrent!()).toBe(false);
+  const next = await auth.authenticate(tokens.access_token);
+  w.advance(HUB_MCP_ACCESS_TTL);
+  expect(next.context.isCurrent!()).toBe(false);
+});
+
+it("checks the app idle deadline on a held identity even with no intervening writes", async () => {
+  const w = await world(), tokens = await w.connected();
+  // Isolate the idle fence from the normally shorter access-token lifetime.
+  rig!.db.prepare("UPDATE hub_mcp_tokens SET expires_at=? WHERE kind='access'").run(w.now() + HUB_MCP_APP_IDLE + 1);
+  const p = await w.auth.authenticate(tokens.access_token);
+  const current = () => p.context.isIdentityCurrent!(rig!.people.get("member")!.key, `mcp:${p.appId}`);
+  w.advance(HUB_MCP_APP_IDLE - 1);
+  expect(current()).toBe(true);
+  w.advance(1);
+  expect(current()).toBe(false);
+});
+
+it("refuses an app whose scopes change during the policy await, before stamping its rows", async () => {
+  const w = await world(), tokens = await w.connected();
+  const authorize = w.policy.authorize;
+  vi.spyOn(w.policy, "authorize").mockImplementationOnce(async (...args) => {
+    const permit = await authorize(...args);
+    rig!.db.prepare("UPDATE hub_mcp_apps SET scopes=?").run(JSON.stringify(["rooms:read"]));
+    return permit;
+  });
+  await expect(w.auth.authenticate(tokens.access_token)).rejects.toMatchObject({ error: "invalid_grant" });
 });

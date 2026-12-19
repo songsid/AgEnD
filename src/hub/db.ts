@@ -132,6 +132,9 @@ export function openHubDatabase(home: string, rel: string, options: { create: bo
     db.pragma("busy_timeout = 5000");
     db.pragma("secure_delete = ON");
     db.pragma("synchronous = FULL");
+    db.pragma("cache_size = -65536");
+    db.pragma("temp_store = MEMORY");
+    db.pragma("mmap_size = 268435456");
     for (const suffix of ["-wal", "-shm"]) {
       if (existsSync(path + suffix)) privatePath(home, rel + suffix);
     }
