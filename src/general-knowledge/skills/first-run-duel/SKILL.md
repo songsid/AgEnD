@@ -9,8 +9,9 @@ roles: [general]
 A new fleet's first aha-moment: two agents try the same small task, the person
 compares, one stays. Offer it **once**, on a new install whose fleet has no
 agents besides General, when the person starts a conversation — and only when
-you see the new-install one-time line above the person's first message.
-Without that line, wait to be asked. If the person
+AgEnD sends you its one-time new-install note, which arrives as a separate AgEnD
+message right after the person's first message. Without that note, wait to be
+asked. If the person
 says no, drop it and never offer again unprompted. It stays available on
 request — "try two agents on the same task" — on any install. (The code gate
 is the setup marker version plus a once-per-fleet record; see #5448.)
