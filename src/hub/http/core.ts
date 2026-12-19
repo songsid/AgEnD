@@ -80,12 +80,19 @@ export class HubCore {
   }
   /** One synchronous unit of work on the Hub DB; a promise returned from `work` is refused. */
   atomic<T>(work: (db: Database.Database, tx: HubTx) => T, permit?: HubOperationPermit): T {
+    return this.measure(work, permit, false);
+  }
+  /** Directory and group decisions (including denial audits) must finish before this snapshot. */
+  readAtomic<T>(work: (db: Database.Database) => T, permit?: HubOperationPermit): T {
+    return this.measure(work, permit, true);
+  }
+  private measure<T>(work: (db: Database.Database, tx: HubTx) => T, permit: HubOperationPermit | undefined, read: boolean): T {
     // Nested savepoints are part of the outer transaction, not extra CPU time.
-    if (this.measuring) return this.transaction(work, permit);
+    if (this.measuring) return this.transaction(work, permit, read);
     const caller = operation.getStore()?.caller ?? "hub.atomic";
     const start = performance.now();
     this.measuring = true;
-    try { return this.transaction(work, permit); }
+    try { return this.transaction(work, permit, read); }
     finally {
       this.measuring = false;
       const end = performance.now();
@@ -93,24 +100,32 @@ export class HubCore {
       recordHubWork(caller, end - start);
     }
   }
-  private transaction<T>(work: (db: Database.Database, tx: HubTx) => T, permit?: HubOperationPermit): T {
+  private transaction<T>(work: (db: Database.Database, tx: HubTx) => T, permit: HubOperationPermit | undefined, read: boolean): T {
     // S-346 F7: the liveness fence runs once, inside the transaction, before any work. A fenced Hub whose database is
     // already closed fails to open the transaction instead; that failure still reads as "unavailable".
     // The lifetime pre-check reads no SQL: a fenced process refuses before BEGIN IMMEDIATE takes the write lock.
     let alive = false; try { alive = this.lifetime() === true; } catch { /* fenced */ }
     if (!alive) throw new HubProtocolError("unavailable");
     try { return this.deps.uow.atomic((tx) => {
-      this.check();
       const db = this.sql(tx);
-      const assertEpoch = () => { if (readHubSessionEpoch(db) !== this.directoryEpoch) throw new HubProtocolError("unavailable"); };
-      assertEpoch();
-      permit?.assertCurrent();
-      const out = work(db, tx);
-      if (out && typeof (out as { then?: unknown }).then === "function") throw new HubProtocolError("invalid");
-      permit?.assertCurrent();
-      assertEpoch();
-      return out;
-    }); } catch (error) {
+      // DEFERRED alone permits a write upgrade. Fence nested callbacks as well,
+      // preserving an outer snapshot's query_only flag even on refusal.
+      const restore = read && !db.pragma("query_only", { simple: true });
+      if (restore) db.pragma("query_only=ON");
+      try {
+        this.check();
+        const assertEpoch = () => { if (readHubSessionEpoch(db) !== this.directoryEpoch) throw new HubProtocolError("unavailable"); };
+        assertEpoch();
+        permit?.assertCurrent();
+        const out = work(db, tx);
+        if (out && typeof (out as { then?: unknown }).then === "function") throw new HubProtocolError("invalid");
+        permit?.assertCurrent();
+        assertEpoch();
+        return out;
+      } finally {
+        if (restore) db.pragma("query_only=OFF");
+      }
+    }, read ? "deferred" : undefined); } catch (error) {
       if (!(error instanceof HubProtocolError) && !this.live()) throw new HubProtocolError("unavailable");
       throw error;
     }

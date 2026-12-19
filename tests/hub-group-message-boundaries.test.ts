@@ -150,7 +150,7 @@ describe("group audit on HTTP lists", () => {
     expect(w.audit.verifyChain()).toMatchObject({ ok: true });
   });
 
-  it("keeps holds, denials and suspensions on direct history and still audits other reads", async () => {
+  it("keeps holds, denials and suspensions on direct history and skips routine room detail and pin reads", async () => {
     const w = await world({ realAudit: true }), observe = observeAudit(w.r.db);
     const path = `/hub/v1/rooms/${w.roomId}`;
     const history = () => w.r.call(w.a, "GET", path + "/messages");
@@ -158,8 +158,11 @@ describe("group audit on HTTP lists", () => {
     expect(first.events).toContainEqual({ action: "group-resource.registered", result: "completed", companion: 0 });
     expect((await observe(history)).events).toEqual([]);
     const detail = await observe(() => w.r.call(w.a, "GET", path));
-    expect(detail.events).toEqual(["ask-agents", "pair-fleet", "publish-agents"].map(capability =>
-      ({ action: "group-policy." + capability, result: "allowed", companion: 1 })));
+    expect(detail.response.status).toBe(200);
+    expect(detail.events).toEqual([]);
+    const pins = await observe(() => w.r.call(w.a, "GET", path + "/pins"));
+    expect(pins.response.status).toBe(200);
+    expect(pins.events).toEqual([]);
     w.facts.set(w.owner.objectId, "unknown");
     expect((await observe(history)).events).toContainEqual({ action: "group-policy.pair-fleet", result: "held", companion: 1 });
     w.facts.set(w.owner.objectId, "deny");

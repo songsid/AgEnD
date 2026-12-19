@@ -902,7 +902,7 @@ export class HubGroupRooms {
     if (kind === "agent") {
       this.core.atomic(db => { if (!allowed(db)) throw new HubRoomRefusal(403, "denied"); }, this.fence(ctx));
       const catalog = new HubCatalogService(this.core);
-      return (discovery ? catalog.withRoomVisible.bind(catalog) : catalog.withVisible.bind(catalog))(ctx, view => {
+      return catalog.withVisible(ctx, view => {
         const hits = [...view.mine.map(e => ({ kind: "agent" as const, id: e.id, name: e.displayName, mine: true, owner: { name: this.core.atomic(db => this.name(db, me)) } })),
           ...view.askable.map(({ exposure: e, ownerName }) => ({ kind: "agent" as const, id: e.id, name: e.displayName, mine: false, owner: { name: ownerName } })),
           ...(view.findable ?? []).map(({ exposure: e, ownerName }) => ({ kind: "agent" as const, id: e.id, name: e.displayName, mine: false, discoverable: true, owner: { name: ownerName } }))]
@@ -910,7 +910,8 @@ export class HubGroupRooms {
         this.fence(ctx).assertCurrent(); return this.core.atomic(db => {
           if (!allowed(db)) throw new HubRoomRefusal(403, "denied");
           return hits.map(row => ({ ...row, ...agentIntro(db, row.id) }));
-      }, this.fence(ctx)); });
+        }, this.fence(ctx));
+      }, { roomDiscovery: discovery ? true : undefined, listingRead: true });
     }
     const groupAdmin = kind === "group" ? await this.groupAdmin(ctx) : () => {};
     if (validPeopleQuery(q.trim()) && (kind === "group" && this.core.deps.directory.searchPolicyGroups || kind === "person" && this.core.deps.directory.searchGrantPeople)) {
@@ -1013,7 +1014,7 @@ export class HubGroupRooms {
     const checkpoint = listCheckpoint();
     for (const g of candidates) {
       await checkpoint();
-      try { const permit = await this.core.exposureGrant(g.exposure_id, g.id, personFromString(me), this.core.groupContext(ctx)); permit.assertCurrent(); directProofs.push(permit); canAsk.add(g.exposure_id); }
+      try { const permit = await this.core.exposureGrant(g.exposure_id, g.id, personFromString(me), { ...this.core.groupContext(ctx), listingRead: true }); permit.assertCurrent(); directProofs.push(permit); canAsk.add(g.exposure_id); }
       catch { /* A room member may still read the room when a separate direct-chat allowance is held. */ }
     }
     // M-4250: the owner of a published agent in this room may ask it with no grant, as New chat offers (#4728): one
@@ -1024,7 +1025,7 @@ export class HubGroupRooms {
     const ownsAny = this.core.atomic(db => !!db.prepare(`SELECT 1 FROM hub_room_members m JOIN hub_exposures e ON e.id=m.subject
       WHERE m.room_id=? AND m.kind='agent' AND e.owner=? LIMIT 1`).get(id, me));
     if (ownsAny && await this.core.eligible(personFromString(me))) {
-      try { ownerPermit = await this.core.groupAsker(personFromString(me), this.core.groupContext(ctx)); }
+      try { ownerPermit = await this.core.groupAsker(personFromString(me), { ...this.core.groupContext(ctx), listingRead: true }); }
       catch { /* Not offered: group policy does not let this person ask. */ }
     }
     return this.core.atomic(db => {

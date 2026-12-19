@@ -75,6 +75,21 @@ it("keeps one canonical room proof for a message and a separate fresh view for u
     await w.receipt(); let output = "";
     while (!output.includes("event: unread.changed")) { const chunk = await stream.reader.read(); expect(chunk.done).toBe(false); output += new TextDecoder().decode(chunk.value); }
     expect(output).toContain("event: message.updated"); expect(output).toContain(w.text);
-    expect(views).toBe(2); // readCurrent's own view, then the unread branch; no unused pre-read proof.
+    expect(views).toBe(1); // Only unread needs a fresh view. The message projects its authorized snapshot.
   } finally { stream.cleanup(); }
+});
+
+it("uses the checked asker on submit and one proof for history plus its room projection", async () => {
+  const view = vi.spyOn(HubRoomsService.prototype, "view");
+  const w = await world();
+  const path = "/hub/v1/rooms/" + w.roomId + "/messages";
+  view.mockClear();
+  const sent = await r!.call(w.a, "POST", path, { text: "Second", idempotencyKey: randomUUID() });
+  expect(sent.status).toBe(200);
+  expect(view).not.toHaveBeenCalled();
+  const page = await r!.call(w.a, "GET", path);
+  expect(page.status).toBe(200);
+  expect(page.json.room.id).toBe(w.roomId);
+  expect(page.json.messages.some((m: { text: string }) => m.text === w.text)).toBe(true);
+  expect(view).not.toHaveBeenCalled();
 });
