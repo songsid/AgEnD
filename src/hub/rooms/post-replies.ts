@@ -17,10 +17,17 @@ export class RoomPostReplies {
   private readonly links = new Map<string, HubLinkContext>();
   private readonly flights = new Map<string, Promise<void>>();
   private stopped = false;
+  private dirty = false;
   private timer: NodeJS.Timeout | undefined;
   constructor(private readonly core: HubCore) {}
   private supports(link: HubLinkContext): boolean { return this.core.live() && !this.stopped && link.current() && ["welcome-caps-v1", "room-ask-v1", "room-post-v1"].every(f => link.features.has(f)); }
-  noteLink(link: HubLinkContext): void { this.links.set(link.fleetId, link); this.wake(); }
+  noteLink(link: HubLinkContext): void {
+    const old = this.links.get(link.fleetId);
+    if (old && old.linkEpoch > link.linkEpoch) return;
+    if (old === link && !this.dirty) return;
+    this.links.set(link.fleetId, link);
+    this.wake();
+  }
   enqueue(db: DB, tx: HubTx, answer: RoomPostRow): void {
     const line = db.prepare("SELECT return_post_id FROM hub_room_post_lineage WHERE post_id=?").get(answer.id) as { return_post_id: string | null } | undefined;
     if (!line?.return_post_id) return;
@@ -44,12 +51,14 @@ export class RoomPostReplies {
     this.core.atomic(db => { const row = db.prepare("SELECT * FROM hub_room_post_returns WHERE id=?").get(body.id) as ReturnRow | undefined;
       if (!row || row.fleet_id !== link.fleetId || row.owner !== personKeyString(link.owner) || !row.sent_epoch) return;
       db.prepare("UPDATE hub_room_post_returns SET acked=1 WHERE id=?").run(row.id);
+      this.dirty = true;
     });
   }
   wake(): void {
     if (this.stopped || !this.core.live()) return;
     if (this.timer) clearTimeout(this.timer); this.timer = undefined;
     this.core.atomic(db => db.prepare("DELETE FROM hub_room_post_returns WHERE acked=1 OR expires_at<=?").run(this.core.now()));
+    this.dirty = false;
     const fleets = this.core.atomic(db => db.prepare("SELECT DISTINCT fleet_id FROM hub_room_post_returns WHERE acked=0").all() as { fleet_id: string }[]);
     let live = false;
     for (const { fleet_id } of fleets) { const link = this.links.get(fleet_id); if (!link || !this.supports(link)) continue; live = true;
@@ -77,7 +86,12 @@ export class RoomPostReplies {
       if (!payload) continue;
       permit.assertCurrent(); if (!current()) return;
       try { await transport.send(link.fleetId, { v: 1, type: "room.post-answer", requestId: row.id, linkEpoch: link.linkEpoch, payload }); }
-      catch { if (this.core.live() && !this.stopped) this.core.atomic(db => db.prepare("UPDATE hub_room_post_returns SET sent_epoch=0,last_sent_at=0 WHERE id=? AND acked=0 AND sent_epoch=?").run(row.id, link.linkEpoch)); }
+      catch {
+        if (this.core.live() && !this.stopped) {
+          this.core.atomic(db => db.prepare("UPDATE hub_room_post_returns SET sent_epoch=0,last_sent_at=0 WHERE id=? AND acked=0 AND sent_epoch=?").run(row.id, link.linkEpoch));
+          this.dirty = true;
+        }
+      }
     }
   }
   async close(): Promise<void> { this.stopped = true; if (this.timer) clearTimeout(this.timer); this.links.clear(); await Promise.allSettled([...this.flights.values()]); }
