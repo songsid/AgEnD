@@ -4,6 +4,18 @@ import {cpSync,mkdtempSync,writeFileSync,rmSync,readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
+test('bridge provenance identifies the GitHub repository and package directory',()=>{
+  const pkg=JSON.parse(readFileSync('package.json'));
+  assert.deepEqual(pkg.repository,{
+    type:'git',
+    url:'git+https://github.com/songsid/AgEnD.git',
+    directory:'packages/agendhub-bridge'
+  });
+  const lock=JSON.parse(readFileSync('package-lock.json'));
+  assert.equal(lock.version,pkg.version);
+  assert.equal(lock.packages[''].version,pkg.version);
+});
+
 test('packed files, install scripts and dependencies stay within the bridge boundary',t=>{
   const cwd=mkdtempSync(join(tmpdir(),'bridge-pack-'));
   t.after(()=>rmSync(cwd,{recursive:true,force:true}));
