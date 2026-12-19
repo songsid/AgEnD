@@ -33,7 +33,8 @@ const tables = () => [backend.getStartupDialogs(), backend.getRuntimeDialogs()] 
 const answer = (p: string) => tables().map(t => { const d = t.find(e => (e.isActive ? e.isActive(p) : e.pattern.test(p))); return d ? { what: d.description, act: d.holdOnly ? "hold" : d.keys } : null; });
 const act = (p: string) => answer(p).map(a => a?.act ?? null);
 
-const SAME_AS_352 = ["trust-plain", "trust-repo-root", "trust-repo-subfolder", "trust-repo-subfolder-60", "trust-plain-12rows",
+// M-4825: the repository subfolder's "Trust this repository?" is answered now (2.1.352 held its repository dialog), below.
+const SAME_AS_352 = ["trust-plain", "trust-repo-root", "trust-plain-12rows",
   "read-outside-card", "mcp-json-approval", "mcp-json-tool-card", "resume-missing-id"];
 
 describe("M-4821: Claude Code 2.1.353 — AgEnD does on every audited screen what it does on 2.1.352", () => {
@@ -58,14 +59,33 @@ describe("M-4821: the 2.1.353 trust dialog", () => {
     expect(act(pane353("trust-plain-down"))).toEqual([["Enter"], ["Enter"]]);
   });
 
-  it("a repository subfolder: \"Trust this repository?\" is repository scope, held for a person on either row and at 60 columns", () => {
-    for (const s of ["trust-repo-subfolder", "trust-repo-subfolder-60", "trust-repo-subfolder-down"]) {
+  it("M-4825: a repository subfolder's \"Trust this repository?\" is answered like folder trust: Down, then Enter, at 160 and 60 columns", () => {
+    for (const s of ["trust-repo-subfolder", "trust-repo-subfolder-60"]) {
       const p = pane353(s);
       expect(p).toContain("Trust this repository?");
-      expect(claudeTrustDialogState(p).active).toBe(true);
+      expect(claudeTrustDialogState(p)).toEqual({ active: true, cursor: "decline", declineLabel: "No, exit" });
       expect(claudeTrustRepositoryScope(p)).toBe(true);
-      expect(act(p)).toEqual(["hold", "hold"]);
+      expect(act(p)).toEqual([["Down"], ["Down"]]);
     }
+    expect(act(pane353("trust-repo-subfolder-down"))).toEqual([["Enter"], ["Enter"]]);
+  });
+
+  it("M-4825: it is answered where the filesystem says the launch folder is a repository subfolder too; a folder-labelled screen there stays held", () => {
+    const inRepo = new ClaudeCodeBackend("/tmp/agend-claude-2.1.353-fixture-repo");
+    (inRepo as unknown as { launchRepositoryScope: boolean }).launchRepositoryScope = true;
+    const actIn = (p: string) => ([inRepo.getStartupDialogs(), inRepo.getRuntimeDialogs()] as Dialog[][])
+      .map(t => { const d = t.find(e => (e.isActive ? e.isActive(p) : e.pattern.test(p))); return d ? (d.holdOnly ? "hold" : d.keys) : null; });
+    expect(actIn(pane353("trust-repo-subfolder"))).toEqual([["Down"], ["Down"]]);
+    expect(actIn(pane353("trust-repo-subfolder-down"))).toEqual([["Enter"], ["Enter"]]);
+    expect(actIn(pane353("trust-plain"))).toEqual(["hold", "hold"]);
+    expect(actIn(pane352("trust-repo-subfolder"))).toEqual(["hold", "hold"]);
+  });
+
+  it("M-4825: only that exact title and row — a longer title, another accepting row, or the older repository wording stays held", () => {
+    const p = pane353("trust-repo-subfolder");
+    expect(act(p.replace(" Trust this repository?", " Trust this repository and your home folder?"))).toEqual(["hold", "hold"]);
+    expect(act(p.replace("Yes, I trust this repository", "Yes, I trust this folder and its repository"))).toEqual(["hold", "hold"]);
+    for (const s of ["trust-repo-subfolder", "trust-repo-subfolder-60"]) expect(act(pane352(s))).toEqual(["hold", "hold"]);
   });
 
   const swap = (p: string, title: string, accept: string) => p.replace(" Trust this folder?", ` ${title}`).replace("Yes, I trust this folder", accept);
@@ -90,7 +110,7 @@ describe("M-4821: the 2.1.353 trust dialog", () => {
     }
     const repo = pane353("trust-repo-subfolder").replace("No, exit", "No, continue without trusting the repository");
     expect(claudeTrustDialogState(repo).declineLabel).toBe("No, continue without trusting the repository");
-    expect(act(repo)).toEqual(["hold", "hold"]);
+    expect(act(repo)).toEqual([["Enter"], ["Enter"]]);   // M-4825: the same non-exiting Enter as on folder scope
   });
 
   it("a quoted title or another dialog's wording is not the trust dialog", () => {
