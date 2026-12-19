@@ -42,6 +42,7 @@ export const DURABLE_DELIVERY_ABORT_BACKOFF_MS = 5_000;
 export const DEFAULT_REPLY_OBLIGATION_TTL_MS = 24 * 60 * 60_000;
 
 export interface DaemonDeliveryPort {
+  clearTurnAttention?(deliveryId: string, targetBootId: string, attemptNo: number): void;
   begin(deliveryId: string, targetBootId: string, attemptNo: number, evidence?: DeliveryAttemptEvidence): "begun" | "duplicate" | "stale";
   markEnterStarted(deliveryId: string, targetBootId: string, attemptNo: number): boolean;
   abort(deliveryId: string, targetBootId: string, attemptNo: number, reason: string): boolean;
@@ -372,10 +373,24 @@ function readRuntimeAttemptReference(text: string | null, evidence: RuntimeAttem
  * (source `agend-system`: reply reminders, delivery-outcome and quota notices) and broadcasts (information sent to
  * many, nothing to answer) are left out; the agent-to-agent and human messages stay, failed or unconfirmed.
  */
+// #5553: a later reverse message answers the same thread at admission (as for
+// reply obligations). Read it here so old rows and replies racing complete()
+// work too. Keep both lookups indexed and filter before the per-digest limit.
 export const NEEDS_ATTENTION_SQL = `
   SELECT delivery_id, state, source_instance, target_instance, kind, finished_at, last_error
   FROM deliveries INDEXED BY idx_delivery_attention
   WHERE state IN ('uncertain','failed') AND acknowledged_at IS NULL AND finished_at >= ?
+    AND (state = 'failed' OR (
+      (turn_settled_at IS NULL OR COALESCE(last_error, '') NOT IN ('post-submit-proof:unproven','post-submit-proof:unverifiable'))
+      AND NOT (kind IN ('fleet_inbound','steer') AND correlation_id IS NOT NULL AND correlation_id <> ''
+        AND source_instance <> target_instance AND EXISTS (
+          SELECT 1 FROM deliveries AS answer INDEXED BY idx_delivery_correlation_seq
+          WHERE answer.correlation_id=deliveries.correlation_id AND answer.created_seq>deliveries.created_seq
+            AND answer.created_at>=COALESCE(deliveries.submitted_at,deliveries.created_at)
+            AND answer.source_instance=deliveries.target_instance AND answer.target_instance=deliveries.source_instance
+            AND answer.kind IN ('fleet_inbound','steer')
+        ))
+    ))
     AND NOT (kind = 'raw_paste' AND source_key LIKE 'schedule:%')
     AND source_instance <> 'agend-system' AND kind <> 'broadcast'
   ORDER BY finished_at DESC LIMIT ?`;
@@ -1122,6 +1137,8 @@ export class DeliveryOutbox extends EventEmitter {
     // bounds needsAttention()'s scan to the recent, unacknowledged rows — required there with INDEXED BY.
     this.ensureColumn("deliveries", "acknowledged_at", "TEXT");
     this.ensureColumn("deliveries", "acknowledged_by", "TEXT");
+    // #5553: separate from operator acknowledgement, consumption and request-context authority.
+    this.ensureColumn("deliveries", "turn_settled_at", "TEXT");
     this.db.exec(`CREATE INDEX IF NOT EXISTS idx_delivery_attention ON deliveries(finished_at)
       WHERE state IN ('uncertain','failed') AND acknowledged_at IS NULL`);
     // S-349, additive: expireStale filters waiting rows by created_at; the pump finds each target's lane from the index
@@ -1916,7 +1933,17 @@ export class DeliveryOutbox extends EventEmitter {
     return new Set(rows.map(row => row.target_instance));
   }
 
-  /** Rows addressed to `target` in any of `states` (indexed: target_instance, state). */
+  /** The first uninterrupted turn after one idle Enter can settle before complete().
+   * Only an ambiguous post-submit result may use this signal in Needs you. */
+  clearTurnAttention(deliveryId: string, targetBootId: string, attemptNo: number): void {
+    this.db.prepare(`
+      UPDATE deliveries SET turn_settled_at=?
+      WHERE delivery_id=? AND target_daemon_boot_id=? AND attempt_no=?
+        AND state IN ('submission_started','uncertain') AND turn_settled_at IS NULL
+        AND kind='fleet_inbound'
+    `).run(new Date().toISOString(), deliveryId, targetBootId, attemptNo);
+  }
+
   /**
    * #1386: the deliveries an operator should look at — `uncertain` or `failed`, not acknowledged, finished at or
    * after `sinceIso` — newest first, at most `limit`. Acknowledged rows are excluded before the cap, and the scan
@@ -1975,6 +2002,7 @@ export class DeliveryOutbox extends EventEmitter {
     })();
   }
 
+  /** Rows addressed to `target` in any of `states` (indexed: target_instance, state). */
   countForTarget(target: string, states: readonly OutboxState[]): number {
     if (states.length === 0) return 0;
     const row = this.db.prepare(`
@@ -2181,7 +2209,7 @@ export class DeliveryOutbox extends EventEmitter {
         runtimeTranscript,
       );
       this.db.prepare(`
-        UPDATE deliveries SET state='submission_started', submitted_at=?, updated_at=?
+        UPDATE deliveries SET state='submission_started', turn_settled_at=NULL, submitted_at=?, updated_at=?
         WHERE delivery_id=? AND state='delivering'
       `).run(now, now, deliveryId);
       return { outcome: "begun", failed: false, mismatch };

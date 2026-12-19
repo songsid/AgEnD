@@ -137,12 +137,46 @@ describe("§3.4 the outbox: acknowledgement and the bounded attention query", ()
       .run(id, `op-${id}`, `src-${id}`, state, seq, finishedAt, finishedAt, finishedAt, finishedAt);
   }
 
+  it("#5553 only a newer reverse reply on this correlation retires the alert, preserving history and failures", () => {
+    const { ob, path } = outbox();
+    const db = new Database(path);
+    const since = "2026-01-01T00:00:00.000Z";
+    insert(db, "ask", "uncertain", since, 1);
+    insert(db, "failure", "failed", since, 2);
+    db.exec("UPDATE deliveries SET correlation_id='thread'");
+    const send = (from: string, target: string, correlationId: string) => {
+      const key = [from, target, correlationId].join("-");
+      ob.admit({ operationId: key, sourceKey: key, sourceInstance: from, targetInstance: target,
+        sourceDaemonBootId: "boot", correlationId, kind: "fleet_inbound", payload: { content: "reply" } });
+    };
+    const digest = (world: string) => itemsForWorld(deriveNeedsYou(inputs({
+      ownerOf: () => world,
+      deliveries: ob.needsAttention(since).map(d => ({ ...d, source: d.sourceInstance, target: d.targetInstance,
+        finishedAt: Date.parse(d.finishedAt) })),
+    })), world).map(d => d.deliveryId);
+    for (const world of ["dc", "tg"]) expect(digest(world)).toContain("ask");
+    send("t", "other", "thread");
+    send("other", "s", "thread");
+    send("t", "s", "different");
+    expect(ob.needsAttention(since)).toHaveLength(2);
+    send("t", "s", "thread");
+    for (const world of ["dc", "tg"]) expect(digest(world)).toEqual(["failure"]);
+    expect(db.prepare("SELECT state, consumed_at, acknowledged_at FROM deliveries WHERE delivery_id='ask'").get())
+      .toEqual({ state: "uncertain", consumed_at: null, acknowledged_at: null });
+    db.close();
+    ob.close();
+  });
+
   it("the plan is a range on idx_delivery_attention — with every competing index present and no ANALYZE", () => {
     const { ob, path } = outbox();
     ob.close?.();
     const db = new Database(path);
     const plan = db.prepare(`EXPLAIN QUERY PLAN ${NEEDS_ATTENTION_SQL}`).all("2026-01-01T00:00:00.000Z", 50).map((r: any) => r.detail);
-    expect(plan).toEqual(["SEARCH deliveries USING INDEX idx_delivery_attention (finished_at>?)"]);
+    expect(plan).toEqual([
+      "SEARCH deliveries USING INDEX idx_delivery_attention (finished_at>?)",
+      expect.stringContaining("CORRELATED SCALAR SUBQUERY"),
+      expect.stringContaining("SEARCH answer USING INDEX idx_delivery_correlation_seq"),
+    ]);
     expect(db.prepare("SELECT name FROM sqlite_master WHERE name='idx_delivery_state_seq'").get()).toBeTruthy();
     db.close();
   });
