@@ -916,13 +916,21 @@ function claudeChoiceDialogState(
   return { active: true, cursor, declineLabel: decline[2] };
 }
 
-const TRUST_TITLE = /Accessing workspace:|Quick safety check: Is this a project you created or one you trust/;
+// M-4821: 2.1.353 rewrote the dialog. Its titles are rows of their own: "Trust this folder?" (a plain folder or a repository
+// root), "Trust this repository?" (a subfolder of a repository: the path shown is the repository's root), "Trust this
+// repository and your home folder?" and "Trust every worktree listed in this folder, now or later?" (the binary's strings).
+const TRUST_TITLE = new RegExp("Accessing workspace:|Quick safety check: Is this a project you created or one you trust"
+  + "|^[ \\t]*(?:Trust this (?:folder|repository(?: and your home folder)?)|Trust every worktree listed in this folder, now or later)\\?[ \\t]*$");
 // "No, exit" normally; "No, continue without these permissions" when the folder
 // was already trusted but its repo config still asks for confirmation (backstop).
-const TRUST_DECLINE_ROW = /^[ \t]*([❯›])?[ \t]*(No, exit|No, continue without these permissions)[ \t]*$/;
+// M-4821: 2.1.353's backstop reads "No, continue without its permissions"; its other non-exiting declines are "No, continue
+// without trusting the repository" and "No, continue without this folder's plugins and agent hooks".
+const TRUST_DECLINE_ROW = /^[ \t]*([❯›])?[ \t]*(No, exit|No, continue without (?:these|its) permissions|No, continue without trusting the repository|No, continue without this folder's plugins and agent hooks)[ \t]*$/;
 // 2.1.334 (M-4089): launched in a subfolder of a git repository (its root is not the launch folder; flag tengu_quiet_zebra,
 // default on), the row reads "Yes, I trust this folder and its repository" when it fits the width, else the short label.
-const TRUST_ACCEPT_ROW = /^[ \t]*([❯›])?[ \t]*Yes, I trust this folder(?: and its repository)?[ \t]*$/;
+// M-4821: 2.1.353 accepts with "Yes, I trust this repository", "Yes, I trust this repository and my home folder" or "Yes,
+// trust every listed worktree" — all wider than this folder, so all repository scope below.
+const TRUST_ACCEPT_ROW = /^[ \t]*([❯›])?[ \t]*(?:Yes, I trust this folder(?: and its repository)?|Yes, I trust this repository(?: and my home folder)?|Yes, trust every listed worktree)[ \t]*$/;
 export const claudeTrustDialogState = (pane: string): ClaudeChoiceDialogState =>
   claudeChoiceDialogState(pane, TRUST_TITLE, TRUST_DECLINE_ROW, TRUST_ACCEPT_ROW);
 // #4735 review: that dialog trusts the WHOLE repository ("Saying yes trusts that whole repository, including anything added
@@ -930,7 +938,7 @@ export const claudeTrustDialogState = (pane: string): ClaudeChoiceDialogState =>
 // only the launch folder, so AgEnD never accepts that scope on its own: held for a person. (A launch folder or repository
 // root already trusted shows no dialog at all — captured on 2.1.334 — so there is no approved case to auto-answer.)
 // Read from the last dialog title down, with line wraps folded, so a narrow pane still matches and a quote above does not.
-const TRUST_REPO_SCOPE = /This folder is part of the repository|Saying yes trusts that whole repository|Yes, I trust this folder and its repository/;
+const TRUST_REPO_SCOPE = /This folder is part of the repository|Saying yes trusts that whole repository|Yes, I trust this folder and its repository|Trust this repository|Trust every worktree listed in this folder|Yes, I trust this repository|Yes, trust every listed worktree/;
 export const claudeTrustRepositoryScope = (pane: string): boolean => {
   const lines = pane.split("\n");
   let title = -1;
@@ -1387,7 +1395,7 @@ export function claudeUnrecognisedConfirmActive(pane: string): boolean {
 const CLAUDE_CONFIRM_IDENTITY_PATTERN = CONFIRM_DIALOG_IDENTITY;
 
 /** Identity/pre-filter patterns for the active predicates above; never authoritative alone. */
-export const CLAUDE_TRUST_DIALOG_PATTERN = /Yes, I trust this folder/;
+export const CLAUDE_TRUST_DIALOG_PATTERN = /Yes, I trust this (?:folder|repository)|Yes, trust every listed worktree/;   // M-4821: 2.1.353's repository rows
 export const CLAUDE_BYPASS_DIALOG_PATTERN = /WARNING: Claude Code running in Bypass Permissions mode/;
 
 // First-run onboarding (theme → login → security notes), shown instead of the

@@ -101,9 +101,11 @@ describe("Claude Code 2.1.334: the trust dialog in a subfolder of a git reposito
     expect(answer(quoted)).toEqual([["Down"], ["Down"]]);
   });
 
-  it("only those two labels: a longer or reworded accept row is not taken for the trust dialog", () => {
+  it("only the known labels: a longer or reworded accept row is not taken for the trust dialog", () => {
     const p = pane("trust-repo-subfolder-cursor-accept");
-    for (const row of ["Yes, I trust this folder and its repository and more", "Yes, I trust this repository", "Yes, I trust this folder and its repo"]) {
+    // M-4821: "Yes, I trust this repository" is 2.1.353's own accepting row now (claude-2.1.353-screens.test.ts), read as
+    // repository scope and held, so it left this list.
+    for (const row of ["Yes, I trust this folder and its repository and more", "Yes, I trust this repo", "Yes, I trust this folder and its repo"]) {
       expect(claudeTrustDialogState(p.replace("Yes, I trust this folder and its repository", row)).active, row).toBe(false);
     }
   });

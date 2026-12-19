@@ -13,6 +13,15 @@ These are the scripts behind the version-gate audits of the claude-code backend,
 
 Both were run on 2026-10-08. `OLD` and `NEW` pick the pair; they default to 292 and 294, so the commands for the first audit stay unchanged.
 
+## 2.1.352 → 2.1.353 (M-4821)
+
+`m4781-screens.sh` again (OLD=352 NEW=353). 2.1.353 rewrote the workspace trust dialog, and the old detector saw none of it. "Accessing workspace:" and "Quick safety check: …" are gone. The title is now a row of its own:
+- "Trust this folder?" (a plain folder, a repository root), with "No, exit" / "Yes, I trust this folder".
+- "Trust this repository?" (a repository subfolder; the path shown is the root's), with "Yes, I trust this repository".
+- The binary also has "Trust this repository and your home folder?" and "Trust every worktree listed in this folder, now or later?", plus new non-exiting declines; the rig doesn't reach those offline.
+
+Pre-trust (`hasTrustDialogAccepted` for the launch folder) is still honoured: a trusted folder shows no dialog. The other screens match 2.1.352, apart from a "● " on the in-progress row. Resume of a missing id is unchanged, and so is the cold-resume prompt's "Resume this conversation?": 2.1.353 only drops the never-seen "Continue this conversation?" variant and the optional draft sentence. Fixtures: `tests/fixtures/claude-2.1.353-m4821-*.pane.txt`, held by `tests/claude-2.1.353-screens.test.ts`.
+
 ## 2.1.351 → 2.1.352 (M-4781)
 
 `m4781-screens.sh` (OLD=351 NEW=352) runs, on both versions, the screens behind the CLI watch's real findings: the trust dialog (a plain folder, a repository root, a repository subfolder at 160 and 60 columns, a 12-row window), a Read outside the folder in default mode, a project `.mcp.json` server (its approval, then its tool's permission card), and `--resume` of an id with no session. Every 2.1.352 screen matched its 2.1.351 one. 2.1.352's standalone "Trust this folder?" and its consent row "… from this project's .mcp.json" appeared on none of these paths. The two resume "variants" the precheck flagged are other text: a new internal error on a subagent-wake path, and the account-switch text, which 2.1.351 has too. The `.mcp.json` dialog's cursor starts on "Continue without using this MCP server", so the script moves Up twice to choose "Use this MCP server".
