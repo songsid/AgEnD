@@ -2280,6 +2280,8 @@ body.side-resizing, body.side-resizing * { cursor: col-resize !important; user-s
 .u-agents-none { display: block; }
 .u-manage-account { display: block; flex-shrink: 0; }   /* M-4801: its own line at the bubble's foot (a flex column with tabs too) */
 .info-tip-body > * + .u-manage-account, .u-signin-advice + .u-manage-account { margin-top: var(--s-2); }
+/* M-4801: on a touch screen the link is a full tap target (it measured 20 px on a phone); the desk look is unchanged. */
+@media (pointer: coarse) { .u-manage-account { display: flex; align-items: center; min-height: var(--tap); } }
 .u-read-details { overflow-wrap: anywhere; }
 .u-read-details > summary { cursor: pointer; }
 .u-read-details, .u-account-result { padding: var(--s-2) var(--s-3); }
