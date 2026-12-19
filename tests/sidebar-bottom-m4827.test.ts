@@ -44,7 +44,7 @@ describe("M-4827 the filter menu", () => {
   });
   it("Escape closes the sort menu, not the drawer under it (the shell's Escape closes the drawer)", () => {
     const nav = read("instance-nav.js");
-    expect(nav).toContain('const esc = (e) => { if (e.key === "Escape" && !e.isComposing) { e.preventDefault(); e.stopPropagation(); setOpen(false); } };');
+    expect(nav).toContain('if (e.key !== "Escape" || e.isComposing) return;\n      e.preventDefault(); e.stopPropagation(); setOpen(false);\n      box.current?.querySelector(".nav-sort-btn")?.focus({ preventScroll: true });');
   });
   it("one phone row: nothing wraps under the field", () => {
     expect(decl(".sidebar.fleet-side .v-filter")).toMatch(/flex-wrap:\s*nowrap/);
@@ -84,7 +84,8 @@ describe("M-4827 the account row", () => {
     expect(decl(".v-filter")).toMatch(/padding:\s*var\(--s-2\) var\(--s-3\) var\(--s-1\)/);
     expect(decl(".sidebar.fleet-side.drawer-narrow .account-row")).toMatch(/padding-right:\s*var\(--s-2\)/);
     expect(decl(".account-row")).toMatch(/min-height:\s*44px/);
-    expect(decl(".sidebar.fleet-side .account-row .session > .side-row")).toMatch(/min-height:\s*var\(--tap\)/);
+    // Every Fleet-side footer's session button, the guest's included (no account row there): agy review.
+    expect(decl(".sidebar.fleet-side .side-foot .session > .side-row")).toMatch(/min-height:\s*var\(--tap\)/);
     expect(decl(".sidebar.fleet-side .account-row .side-gear")).toMatch(/width:\s*var\(--tap\)/);
     expect(css, "the old round pill is gone").not.toMatch(/side-foot \.session > \.side-row \{[^}]*--r-full/);
   });

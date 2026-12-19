@@ -2065,7 +2065,9 @@ body.side-resizing, body.side-resizing * { cursor: col-resize !important; user-s
 .dragging { opacity: 0.4; }
 .drop-before { box-shadow: inset 0 2px 0 var(--accent); }
 .drop-after { box-shadow: inset 0 -2px 0 var(--accent); }
-.v-filter { flex: none; padding: var(--s-2) var(--s-3) var(--s-1); border-top: 1px solid var(--border); }
+/* M-4827: one row (the field, the filter button, on a phone sort and +). Here, before the short view's sticky rule below
+   (agy review): a later .v-filter rule of the same weight would turn its position: sticky back into relative. */
+.v-filter { flex: none; padding: var(--s-2) var(--s-3) var(--s-1); border-top: 1px solid var(--border); display: flex; align-items: center; gap: var(--s-1); position: relative; }
 .v-filter-box { display: flex; align-items: center; gap: var(--s-2); padding: 0 var(--s-1) 0 var(--s-3); border-radius: var(--r-sm); background: var(--surface); color: var(--text-3); }
 .v-filter-box:focus-within { box-shadow: 0 0 0 2px var(--focus); }
 .v-filter-box input { flex: 1; min-width: 0; height: 36px; border: 0; background: transparent; color: var(--text); font-size: var(--fs-sm); outline: none; }
@@ -2087,7 +2089,6 @@ body.side-resizing, body.side-resizing * { cursor: col-resize !important; user-s
 /* M-4827 (the user's plan A): one filter row — the field (the count at its right end, only while filtering), the filter
    button (its badge: how many filters are set), and on a phone sort and +. The filter menu opens upward on a desk, as
    wide as its content; on a phone it is a bottom sheet (below). */
-.v-filter { display: flex; align-items: center; gap: var(--s-1); position: relative; }
 .v-filter-box { flex: 1; min-width: 0; }
 .v-filter-box .nav-shown { flex: none; padding: 0 var(--s-1); font-size: var(--fs-xs); color: var(--text-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .nav-shown-word { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
@@ -5942,7 +5943,8 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
   .sidebar.fleet-side:not(.drawer-narrow) #instanceList { padding-inline: var(--s-3); padding-bottom: var(--s-5); }
   .sidebar.fleet-side:not(.drawer-narrow) .side-foot { flex: none; padding: var(--s-2) var(--s-4) var(--s-3); }
   .sidebar.fleet-side:not(.drawer-narrow) .inst-nav:not(.compact) .v-inst { position: relative; border-radius: var(--r-md); }
-  .sidebar.fleet-side .account-row .session > .side-row, .sidebar.fleet-side .account-row .side-gear { min-height: var(--tap); }
+  /* Every Fleet-side footer's session button keeps the 44 px tap (the guest's footer has no account row: agy review). */
+  .sidebar.fleet-side .side-foot .session > .side-row, .sidebar.fleet-side .account-row .side-gear { min-height: var(--tap); }
   .sidebar.fleet-side .account-row .side-gear { width: var(--tap); height: var(--tap); }
   /* The avatar carries the identity tint. Reserve the inset bar for the current chat. */
   .sidebar.fleet-side:not(.drawer-narrow) .inst-nav:not(.compact) .v-inst:not(.active)::before { content: none; }
