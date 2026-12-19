@@ -212,6 +212,21 @@ export function hubTxDatabase(tx: HubTx): Database.Database {
   return db;
 }
 
+// Lazy, savepoint-local state. Even if a caller keeps the opaque token, its data is
+// released on either exit. Flushes run inside the same transaction and may abort it.
+type TxBuffer = { data: unknown; flush: () => void };
+const pending = new WeakMap<HubTx, Map<object, TxBuffer>>();
+export function hubTxBuffer<T>(tx: HubTx, init: () => T, flush: (data: T) => void): T {
+  hubTxDatabase(tx);
+  let buffers = pending.get(tx);
+  if (!buffers) pending.set(tx, buffers = new Map());
+  const existing = buffers.get(init);
+  if (existing) return existing.data as T;
+  const data = init();
+  buffers.set(init, { data, flush: () => flush(data) });
+  return data;
+}
+
 /** HubUnitOfWork over one database: immediate transactions; nested calls are savepoints; async work is refused. */
 export function createHubUnitOfWork(db: Database.Database): HubUnitOfWork {
   return {
@@ -220,8 +235,12 @@ export function createHubUnitOfWork(db: Database.Database): HubUnitOfWork {
         const tx: HubTx = Object.freeze({ id: randomUUID() });
         liveTx.set(tx, db);
         try {
-          return requireSynchronous(work(tx), "transaction (atomic)");
+          const result = requireSynchronous(work(tx), "transaction (atomic)");
+          const buffers = pending.get(tx);
+          if (buffers) for (const buffer of buffers.values()) requireSynchronous(buffer.flush(), "transaction flush");
+          return result;
         } finally {
+          pending.delete(tx);
           liveTx.delete(tx);
         }
       });

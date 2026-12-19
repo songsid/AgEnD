@@ -11,7 +11,7 @@
 import type Database from "better-sqlite3";
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from "node:crypto";
 import { personKeyString } from "../directory/index.js";
-import { hubTxDatabase, type HubMigration } from "../db.js";
+import { hubTxBuffer, hubTxDatabase, type HubMigration } from "../db.js";
 import type { HubAuditContent, HubAuditRecord, HubAuditSink, HubRequestContext, HubTx, PersonKey } from "../types.js";
 
 export const HUB_AUDIT_MIGRATION: HubMigration = Object.freeze({
@@ -153,7 +153,7 @@ export interface HubContentPayload {
 }
 
 export interface HubContentStore {
-  /** Encrypt and store inside `tx`; returns the S5-generated ref to use as the record's contentRef. */
+  /** Snapshot inside `tx` for sealing at append or message binding; returns the S5-generated ref to use as the record's contentRef. */
   put(tx: HubTx, payload: HubContentPayload): string;
   /** Internal message storage, not an audit disclosure. The caller appends its metadata-only event in this same transaction. */
   bindMessage(tx: HubTx, ref: string, messageId: string): void;
@@ -201,8 +201,7 @@ export function createHubAudit(options: HubAuditOptions): HubAuditStore {
   const selectHead = db.prepare("SELECT sequence, hash FROM hub_audit_head WHERE singleton = 1");
   const upsertHead = db.prepare("INSERT INTO hub_audit_head(singleton, sequence, hash) VALUES(1, ?, ?) ON CONFLICT(singleton) DO UPDATE SET sequence = excluded.sequence, hash = excluded.hash");
   const selectContent = db.prepare("SELECT record_id, nonce, ciphertext FROM hub_audit_content WHERE ref = ?");
-  const updateContentBind = db.prepare("UPDATE hub_audit_content SET record_id = ?, nonce = ?, ciphertext = ? WHERE ref = ?");
-  const insertContent = db.prepare("INSERT INTO hub_audit_content(ref, record_id, nonce, ciphertext, created_at) VALUES(?, NULL, ?, ?, ?)");
+  const insertContent = db.prepare("INSERT INTO hub_audit_content(ref, record_id, nonce, ciphertext, created_at) VALUES(?, ?, ?, ?, ?)");
   const deleteContentByRef = db.prepare("DELETE FROM hub_audit_content WHERE ref=?");
   const deleteMessageContent = db.prepare(`DELETE FROM hub_audit_content WHERE record_id=? OR ref IN (
         SELECT content_ref FROM hub_audit WHERE message_id=? AND content_ref IS NOT NULL
@@ -218,7 +217,7 @@ export function createHubAudit(options: HubAuditOptions): HubAuditStore {
   };
 
   /** The one write path. Caller guarantees we are inside a transaction on `db`. */
-  const write = (record: HubAuditRecord): number => {
+  const write = (record: HubAuditRecord, tx?: HubTx): number => {
     if (!db.inTransaction) throw new Error("Hub audit is written only inside a transaction");
     if (record.codeId !== undefined && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(record.codeId)) throw new Error("Hub audit: invalid code id");
     if (!ACTION.test(record.action ?? "")) throw new Error("Hub audit: invalid action");
@@ -249,7 +248,7 @@ export function createHubAudit(options: HubAuditOptions): HubAuditStore {
       component_sequence: Number.isSafeInteger(record.sequence) ? record.sequence : null,
       prev_hash: prev.hash,
     };
-    if (record.contentRef !== undefined) bindContent(record.contentRef, row.id);
+    if (record.contentRef !== undefined) seal(tx, record.contentRef, row.id);
     const hash = chainHash(prev.hash, row);
     insert.run({ ...row, hash });
     upsertHead.run(row.sequence, hash);
@@ -259,11 +258,11 @@ export function createHubAudit(options: HubAuditOptions): HubAuditStore {
   // GCM authenticated data binds a payload to its ref and, once its record exists, to that record's immutable id
   // (hub-composition.md §4): a ciphertext moved to another ref or record does not decrypt.
   const aad = (ref: string, recordId: string | null) => Buffer.from(`${ref}\n${recordId ?? ""}`);
-  const encrypt = (ref: string, recordId: string | null, payload: HubContentPayload) => {
+  const encrypt = (ref: string, recordId: string | null, json: string) => {
     const nonce = randomBytes(12);
     const cipher = createCipheriv("aes-256-gcm", key, nonce);
     cipher.setAAD(aad(ref, recordId));
-    const body = Buffer.concat([cipher.update(JSON.stringify(payload), "utf8"), cipher.final(), cipher.getAuthTag()]);
+    const body = Buffer.concat([cipher.update(json, "utf8"), cipher.final(), cipher.getAuthTag()]);
     return { nonce, body };
   };
   const decrypt = (ref: string, recordId: string | null, nonce: Buffer, body: Buffer): HubContentPayload => {
@@ -274,14 +273,25 @@ export function createHubAudit(options: HubAuditOptions): HubAuditStore {
     return JSON.parse(plain) as HubContentPayload;
   };
 
-  /** Inside the record's own transaction: the content row gets the record's id, re-encrypted under it. Once only. */
-  const bindContent = (ref: string, recordId: string) => {
-    const row = selectContent.get(ref) as { record_id: string | null; nonce: Buffer; ciphertext: Buffer } | undefined;
-    if (!row) throw new Error("Hub audit: contentRef was not stored in this transaction's database");
-    if (row.record_id !== null) throw new Error("Hub audit: this content already belongs to another record");
-    const payload = decrypt(ref, null, row.nonce, row.ciphertext);
-    const { nonce, body } = encrypt(ref, recordId, payload);
-    updateContentBind.run(recordId, nonce, body, ref);
+  // The owner is chosen after put: either the audit UUID or a private message ID.
+  // Snapshot JSON immediately, but seal just once with the final AAD. Each store
+  // has its own buffer per live transaction, including nested savepoints.
+  type Snapshot = { json: string; at: number };
+  const newBatch = () => new Map<string, Snapshot>();
+  const store = (ref: string, owner: string | null, value: Snapshot) => {
+    const { nonce, body } = encrypt(ref, owner, value.json);
+    insertContent.run(ref, owner, nonce, body, value.at);
+  };
+  const batch = (tx: HubTx) => hubTxBuffer(tx, newBatch, loose => {
+    // Preserve the existing retention semantics for unbound, unreadable rows.
+    for (const [ref, value] of loose) store(ref, null, value);
+  });
+  const seal = (tx: HubTx | undefined, ref: string, owner: string) => {
+    const items = tx && batch(tx);
+    const value = items?.get(ref);
+    if (!items || !value) throw new Error("Hub audit: contentRef missing from this transaction or already bound to another record");
+    store(ref, owner, value);
+    items.delete(ref);
   };
 
   /** A bound content row, decrypted under its own (ref, record id); `expectedRecordId` must match when given. */
@@ -305,8 +315,7 @@ export function createHubAudit(options: HubAuditOptions): HubAuditStore {
       if (payload.buttons !== undefined) clean.buttons = payload.buttons;
       if (payload.pollBallot !== undefined) clean.pollBallot = payload.pollBallot;
       const ref = randomBytes(16).toString("hex");
-      const { nonce, body } = encrypt(ref, null, clean);
-      insertContent.run(ref, nonce, body, now());
+      batch(tx).set(ref, { json: JSON.stringify(clean), at: now() });
       return ref;
     },
     bindMessage(tx, ref, messageId) {
@@ -314,22 +323,22 @@ export function createHubAudit(options: HubAuditOptions): HubAuditStore {
       if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(messageId)) throw new Error("Hub content: invalid message binding");
       // Domain-separated from immutable audit-record UUIDs; still authenticated
       // under both the generated ref and its one immutable owner. Never serve loose rows.
-      bindContent(ref, `message:${messageId}`);
+      seal(tx, ref, `message:${messageId}`);
     },
     removeMessage(tx, messageId, refs) {
       sameDb(tx);
-      for (const ref of new Set(refs)) deleteContentByRef.run(ref);
+      for (const ref of new Set(refs)) if (!batch(tx).delete(ref)) deleteContentByRef.run(ref);
       deleteMessageContent.run(`message:${messageId}`, messageId);
     },
     removeContent(tx, refs) {
       sameDb(tx);
-      for (const ref of new Set(refs)) deleteContentByRef.run(ref);
+      for (const ref of new Set(refs)) if (!batch(tx).delete(ref)) deleteContentByRef.run(ref);
     },
     redactRoomContext(tx, ref, question) {
       sameDb(tx);
       const row = selectContentRecordId.get(ref) as { record_id: string | null } | undefined;
       if (!row || row.record_id === null) throw new Error("Hub content: missing room context");
-      const { nonce, body } = encrypt(ref, row.record_id, { question });
+      const { nonce, body } = encrypt(ref, row.record_id, JSON.stringify({ question }));
       updateContentBody.run(nonce, body, ref);
     },
     get(ref) {
@@ -358,7 +367,7 @@ export function createHubAudit(options: HubAuditOptions): HubAuditStore {
   return {
     append(tx, record) {
       sameDb(tx);
-      write(record);
+      write(record, tx);
     },
 
     appendInTransaction(record, database) {
