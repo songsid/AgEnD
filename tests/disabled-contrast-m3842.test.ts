@@ -73,6 +73,12 @@ describe("M-3842: disabled buttons", () => {
     }
     expect(checked).toBeGreaterThanOrEqual(10);
   });
+  it("M-4820: no page pins its own outline edge back to --border (the task board's touch ring, the Orca card's Copy pills)", () => {
+    const board = readFileSync(join(SHARED, "task-board.css"), "utf8"), hub = readFileSync(join(SHARED, "hub-ai-apps.css"), "utf8");
+    const ring = board.match(/\.tb-view-actions \.btn\):not\(\.btn-primary, \.btn-ghost\) \{([^}]*)\}/)?.[1] ?? "";
+    expect(ring).toContain("box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--border-strong) 60%, var(--bg))");
+    expect(hub).not.toMatch(/\.hub-bridge-line \.hub-app-button \{[^}]*border-color/);
+  });
   it("the style guide states the rule", () => {
     const guide = readFileSync(join(process.cwd(), "docs", "design", "ui-style-guide.md"), "utf8");
     expect(guide).toContain("**Disabled controls** (M-3842)");
