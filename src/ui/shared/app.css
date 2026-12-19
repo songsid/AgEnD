@@ -5862,7 +5862,10 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
   }
   .sidebar.fleet-side .side-nav, .sidebar.fleet-side .view-roster { display: contents; }
   .sidebar.fleet-side .side-head { order: 0; }
-  .sidebar.fleet-side .v-filter { order: 1; position: relative; padding: var(--s-1) calc(var(--tap) + var(--s-3)) var(--s-2) var(--drawer-gutter, var(--s-3)); border: 0; }
+  /* M-4804 (the user, 12-19): the filter block (the field, 狀態 / CLI, the count) at the bottom of the drawer, as on a desk:
+     the agents start at the top, under the two tiles. It no longer shares the top with the drawer's + (shown only when
+     the filter has none of its own), so it keeps the drawer's gutter on both sides (with its own +: var(--s-2), M-3217). */
+  .sidebar.fleet-side .v-filter { order: 4; position: relative; padding: var(--s-2) var(--drawer-gutter, var(--s-3)); border: 0; border-top: 1px solid var(--border); }
   .sidebar.fleet-side .v-filter .nav-facets { flex: 0 0 100%; padding-top: 0; }
   .sidebar.fleet-side .nav-facet-head, .sidebar.fleet-side .nav-chip { min-height: var(--tap); }
   .sidebar.fleet-side .nav-facet-head { width: 100%; }
@@ -5881,8 +5884,13 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
      the filters there may be less than one row left for a separate list scrollport. */
   @media (max-height: 500px) {
     .sidebar.fleet-side #instanceList { flex: none; overflow: visible; }
+    /* M-4804: the whole drawer scrolls here (a keyboard up makes most phones this short): the filter stays at its bottom. */
+    .sidebar.fleet-side .v-filter { position: sticky; bottom: 0; z-index: 2; background: var(--bg-sidebar); }
   }
-  .sidebar.fleet-side .side-foot { order: 4; }
+  /* M-4804: with the keyboard up the drawer is the visible view (--view-h, set with the shell's), so the filter at its
+     bottom stays above the keyboard while typing; its menus open upward (instance-nav.js places them by the room). */
+  .kb-open .sidebar.fleet-side { bottom: auto; height: var(--view-h, 100dvh); }
+  .sidebar.fleet-side .side-foot { order: 5; }
   .sidebar.fleet-side .side-search, .sidebar.fleet-side .side-nav > a[href="/ui/notices"], .sidebar.fleet-side .inst-head { display: none !important; }
   .sidebar.fleet-side .side-new { position: absolute; top: calc(var(--header-h) + max(var(--s-1), env(safe-area-inset-top))); right: var(--s-2); width: var(--tap); height: var(--tap); padding: 0; justify-content: center; }
   .sidebar.fleet-side .side-new .grow { display: none; }
