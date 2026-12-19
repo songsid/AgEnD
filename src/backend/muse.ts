@@ -1501,16 +1501,6 @@ export class MuseBackend implements CliBackend {
   getRuntimeDialogs(): RuntimeDialog[] {
     return [
       MUSE_LOGIN_MENU,
-      // Net for a tool-approval prompt arriving despite --disable-approval (an
-      // enterprise policy can pin approval on). Muse's menus are numbered with
-      // the first option preselected, same shape as the trust dialog.
-      {
-        // M-4822: "Allow once" is excluded: it is the remote-host trust prompt's first option ("1  Allow once" would
-        // otherwise match), which is held for a person, never answered here.
-        pattern: /Allow this (tool|command)|Approve this (tool|command)|1\s+(Allow(?! once\b)|Approve)/i,
-        keys: ["1", "Enter"],
-        description: "Muse tool approval — allow",
-      },
       {
         // #1715: never answered here. Enter would take the preselected allow
         // option, so the human must choose. The prompt replaces the input
@@ -1561,6 +1551,18 @@ export class MuseBackend implements CliBackend {
         blocksDelivery: true,
         inputBlocked: true,
         description: "Muse \"Local work is still active\" quit menu — holding, never answering with Enter",
+      },
+      // M-4822 (Fable, #5537): last. The first matching dialog wins and this net's pattern reads the whole pane, so before
+      // the holds a history line saying "Allow this tool" could answer a live trust, approval or question prompt.
+      // Net for a tool-approval prompt arriving despite --disable-approval (an
+      // enterprise policy can pin approval on). Muse's menus are numbered with
+      // the first option preselected, same shape as the trust dialog.
+      {
+        // M-4822: "Allow once" is excluded: it is the remote-host trust prompt's first option ("1  Allow once" would
+        // otherwise match), which is held for a person, never answered here.
+        pattern: /Allow this (tool|command)|Approve this (tool|command)|1\s+(Allow(?! once\b)|Approve)/i,
+        keys: ["1", "Enter"],
+        description: "Muse tool approval — allow",
       },
     ];
   }

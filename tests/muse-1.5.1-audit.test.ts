@@ -36,6 +36,26 @@ describe("Muse 1.5.1: Trust this host?", () => {
 
   // (The prompt's words within 10 rows above the box hold, as any dialog chrome there already reads as not idle:
   // conservative, and it never answers anything. Further up the transcript they are history.)
+  // Fable (#5537): the daemon walks the dialogs in order and stops at the first hold (daemon.ts, runtime dialog loop), and
+  // the auto-allow net's pattern reads the whole pane. A history line saying "Allow this tool" above a live prompt must
+  // not let the net answer it.
+  const first = (text: string) => backend.getRuntimeDialogs().find(p => p.pattern.test(text) && (!p.isActive || p.isActive(text)));
+  const withHistory = (text: string, line: string) => text.replace(/^(\s*Muse Code 1\.\d+\.\d+.*)$/m, `$1\n  ${line}`);
+  it.each(["host-trust-synthetic", "host-trust-two-space-synthetic", "host-trust-under-composer-synthetic", "host-trust-above-composer-synthetic"])("%s with \"Allow this tool\" in the history: the hold comes first", name => {
+    for (const line of ["Earlier: Allow this tool?", "Approve this command", "1 Approve"]) {
+      const text = withHistory(pane(name), line);
+      expect(text).toContain(line);
+      expect(first(text)).toMatchObject({ description: TRUST, keys: [] });
+    }
+  });
+  it("the live tool-approval prompt with the same history line: its hold comes first too; the net alone still answers", () => {
+    const approval = withHistory(readFileSync(join(process.cwd(), "tests/fixtures/muse-1.4.28/approval-escalated.pane.txt"), "utf8"), "Earlier: Allow this tool?");
+    expect(first(approval)).toMatchObject({ description: "Muse approval prompt — waiting for a human choice, never auto-approving", keys: [] });
+    const net = backend.getRuntimeDialogs().findIndex(d => d.description === "Muse tool approval — allow");
+    expect(net).toBe(backend.getRuntimeDialogs().length - 1);
+    expect(first("Allow this tool?\n  1  Allow\n  2  Deny")).toMatchObject({ description: "Muse tool approval — allow", keys: ["1", "Enter"] });
+  });
+
   it("the same prompt sentence quoted in the transcript above a free composer is history: no hold, still idle", () => {
     const text = pane("host-trust-quoted-idle-synthetic");
     expect(museHostTrustActive(text)).toBe(false);
