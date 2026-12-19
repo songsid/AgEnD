@@ -452,6 +452,7 @@ import { WebChatArchive } from "./web-chat-archive.js";
 import { SEEN_USERS_FILE, SeenUsers, WEB_PEOPLE_MAX, resolveMentions, type MentionNames, type MentionQuery, type MentionSource } from "./web-mentions.js";
 import { OPERATOR, WebPrefsStore } from "./web-prefs.js";
 import { agendVersion } from "./agent-whats-new.js";
+import { FIRST_RUN_DUEL_LINE, readSetupMarkerVersion, shouldArmFirstRunDuel, wasFirstRunDuelOffered } from "./first-run-duel.js";
 import { OwnerCssStore } from "./web-owner-css-store.js";
 import { ThemeStore } from "./web-theme-store.js";
 import { OfficeStore, OfficeWriteLimiter } from "./web-office-store.js";
@@ -11487,6 +11488,18 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   // ── LifecycleContext bridge methods ──────────────────────────────────────
   webhookEmit(event: string, name: string, data?: Record<string, unknown>): void {
     this.webhookEmitter?.emit(event, name, data);
+  }
+
+  /** M-4740 (#5448): the first-run trial line for a fresh General, else null. */
+  firstRunDuelArmed(name: string): string | null {
+    const armed = shouldArmFirstRunDuel({
+      instanceName: name,
+      fleetConfig: this.fleetConfig,
+      markerVersion: readSetupMarkerVersion(this.dataDir),
+      runningVersion: agendVersion(),
+      alreadyOffered: wasFirstRunDuelOffered(this.dataDir),
+    });
+    return armed ? FIRST_RUN_DUEL_LINE : null;
   }
 
   // ── SysInfo ────────────────────────────────────────────────────────────

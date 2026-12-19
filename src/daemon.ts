@@ -35,6 +35,7 @@ import type { RecoveryLive } from "./working-recovery.js";
 import type { PaneContextSource } from "./pane-context-cache.js";
 import type { WorkingStateObservation, WorkingStateReason } from "./working-state-journal.js";
 import { agendVersion, planWhatsNew, readWhatsNewRecord, recordWhatsNew, type WhatsNewAudience, withWhatsNew } from "./agent-whats-new.js";
+import { applyFirstRunDuel, firstRunDuelRides, writeFirstRunDuelOfferedRecord } from "./first-run-duel.js";
 import { join, dirname, basename, resolve } from "node:path";
 import { checkoutTarget, readCheckouts, releaseCandidate, reposRoot, verifyWorktree, writeCheckouts } from "./repo-worktree-guard.js";
 import { mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, unlinkSync, rmSync, appendFileSync, statSync, lstatSync, chmodSync, renameSync } from "node:fs";
@@ -2179,6 +2180,8 @@ export class Daemon extends EventEmitter {
   private recentPastes: Array<{ generation: number; text: string }> = [];
   /** #1633: the one-time "what's new for you" notice, pasted before the next real delivery; recorded once pasted. */
   private pendingWhatsNew: { notice: string; ids: string[]; version: string } | null = null;
+  /** M-4740: the first-run trial line armed by FleetManager for a fresh General; rides the first human message, once. */
+  private pendingFirstRunDuel: { line: string; offerPath: string } | null = null;
   private pasteQueueDepth = 0;
   /** #2770: a person's messages a cancel dropped before they reached the CLI, told together (noteCancelledHuman). */
   /** #3030: people's messages a CLI never took (or that a restart left unverifiable), told once per batch. */
@@ -10739,7 +10742,9 @@ export class Daemon extends EventEmitter {
         // byte for byte (its proof is the wire's hash), so the notice waits for the next delivery without one.
         const whatsNew = this.pendingWhatsNew && !meta.human_receipt_id && !meta.handoff_redelivery
           ? this.currentWhatsNew(this.pendingWhatsNew) : null;
-        const body = whatsNew ? withWhatsNew(formatted, whatsNew.notice) : formatted;
+        // M-4740: the trial offer rides the first human message in the same paste (guard: firstRunDuelRides).
+        const duel = this.pendingFirstRunDuel && firstRunDuelRides(meta) ? this.pendingFirstRunDuel : null;
+        const body = applyFirstRunDuel(formatted, whatsNew ? whatsNew.notice : null, duel ? duel.line : null);
         const roomMarker = roomContextInputMarker(meta);
         const unmarked = roomMarker ? `${roomMarker}\n${body}` : body;
         const pasted = requestContextInputId&&!roomMarker?`[agend-request-input:${requestContextInputId}]\n${unmarked}`:unmarked;
@@ -10787,6 +10792,8 @@ export class Daemon extends EventEmitter {
           // #2800: told once — recorded as soon as it went out with this message, proven submitted or not, also when
           // a later step of the write threw; a paste that never reached the pane keeps it for the next message.
           if (whatsNew && (sent || verdict.paneWriteStarted)) this.recordWhatsNewSent(whatsNew);
+          // M-4740: offered once per fleet — recorded as soon as the line went out with this message.
+          if (duel && (sent || verdict.paneWriteStarted)) this.consumeFirstRunDuelOffer(duel);
         }
         this.afterTrackedWrite(meta, verdict, !!sent, deliveryEpoch);
         if (sent) {
@@ -16732,6 +16739,22 @@ export class Daemon extends EventEmitter {
     if (this.pendingWhatsNew && told.ids.every(id => this.pendingWhatsNew!.ids.includes(id))) this.pendingWhatsNew = null;
     try { recordWhatsNew(this.instanceDir, told.ids, told.version); }
     catch (err) { this.logger.warn({ err }, "what's-new record not written — the notice may repeat once"); }
+  }
+
+  /** M-4740 (#5448): arm the one-time trial offer (FleetManager decided eligibility); the next human delivery carries it. */
+  setPendingFirstRunDuel(line: string, offerPath: string): void {
+    this.pendingFirstRunDuel = { line, offerPath };
+  }
+
+  /** M-4740: offered once per fleet — only the exact pending offer consumes itself. */
+  consumeFirstRunDuelOffer(offer: { line: string; offerPath: string }): void {
+    if (this.pendingFirstRunDuel !== offer) return;
+    this.pendingFirstRunDuel = null;
+    try {
+      writeFirstRunDuelOfferedRecord(offer.offerPath);
+    } catch (err) {
+      this.logger.warn({ err }, "first-run duel offer not recorded — it may repeat once");
+    }
   }
 
   /**
