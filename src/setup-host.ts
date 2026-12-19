@@ -41,6 +41,7 @@ import { loadFleetConfig, NEW_FLEET_IDLE_MINUTES } from "./config.js";
 import { acquireFleetLock, releaseFleetLock, type FleetLockHandle, type FleetLockProbe } from "./fleet-lock.js";
 import { detectWizardBackends, handleQuickstartRequest, type QuickstartApiContext } from "./quickstart-api.js";
 import { markSetupComplete } from "./setup-marker.js";
+import { agendVersion } from "./agent-whats-new.js";
 import { isSameOriginRequest, parseCookieHeader, loadOrCreateWebToken } from "./web-auth.js";
 import { fleetCookieName } from "./web-cookie-names.js";
 import {
@@ -734,7 +735,8 @@ export class SetupHost {
       return;
     }
 
-    markSetupComplete(this.opts.dataDir);
+    // M-4740: stamp the release this setup ran on; the first-run trial is for new installs only.
+    markSetupComplete(this.opts.dataDir, agendVersion() ?? undefined);
     this.log("Setup complete — starting AgEnD.");
     // #1519 P7: where its dashboard will be, and how to sign in to it.
     for (const line of dashboardLines(dashboardPort(this.opts.configPath), { webOnly: webOnlyConfigFile(this.opts.configPath) })) this.log(line);

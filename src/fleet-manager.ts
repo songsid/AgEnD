@@ -452,6 +452,7 @@ import { WebChatArchive } from "./web-chat-archive.js";
 import { SEEN_USERS_FILE, SeenUsers, WEB_PEOPLE_MAX, resolveMentions, type MentionNames, type MentionQuery, type MentionSource } from "./web-mentions.js";
 import { OPERATOR, WebPrefsStore } from "./web-prefs.js";
 import { agendVersion } from "./agent-whats-new.js";
+import { FIRST_RUN_DUEL_LINE, consumeFirstRunDuelOffer, firstRunDuelNoteFor, readSetupMarkerVersion, shouldArmFirstRunDuel, wasFirstRunDuelOffered } from "./first-run-duel.js";
 import { OwnerCssStore } from "./web-owner-css-store.js";
 import { ThemeStore } from "./web-theme-store.js";
 import { OfficeStore, OfficeWriteLimiter } from "./web-office-store.js";
@@ -11489,6 +11490,18 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     this.webhookEmitter?.emit(event, name, data);
   }
 
+  /** M-4740 (#5448): the first-run trial line for a fresh General, else null. */
+  firstRunDuelArmed(name: string): string | null {
+    const armed = shouldArmFirstRunDuel({
+      instanceName: name,
+      fleetConfig: this.fleetConfig,
+      markerVersion: readSetupMarkerVersion(this.dataDir),
+      runningVersion: agendVersion(),
+      alreadyOffered: wasFirstRunDuelOffered(this.dataDir),
+    });
+    return armed ? FIRST_RUN_DUEL_LINE : null;
+  }
+
   // ── SysInfo ────────────────────────────────────────────────────────────
   getSysInfo(): import("./fleet-context.js").SysInfo {
     const mem = process.memoryUsage();
@@ -13835,7 +13848,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     let sent = false;
     try {
       const result = options ? await this.deliverToInstance(instanceName, admitted, options) : await this.deliverToInstance(instanceName, admitted);
-      sent = result !== false; return result;
+      sent = result !== false;
+      // M-4740: the first-run trial as a separate system note next to General's first real human message — the
+      // signed receipt is never touched.
+      // Fable on #5514: the admitted payload, which carries the receipt id humanReceiptPayload created (the caller's has none).
+      if (sent) await this.maybeSendFirstRunDuelNote(instanceName, admitted);
+      return result;
     }
     finally {
       if (!sent && id) this.deliveryOutbox?.markHumanReceiptUncertain(id, instanceName);
@@ -13844,6 +13862,50 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         if (sent && id) this.subTopicsCtl?.rebindCarry(`pending:${carried.token}`, `human:${id}`);
         else this.subTopicsCtl?.releaseCarry(`pending:${carried.token}`);
       }
+    }
+  }
+
+  /**
+   * M-4740 (#5448): the first-run trial as a separate system note next to General's first real human message. The
+   * receipted human content is never touched; the note is its own fleet_inbound from AgEnD.
+   * Fable on #5514: the one-time record is written only after the note's handover is confirmed. A refused or failed
+   * handover leaves the offer for the next human message, with a warn; a record that cannot be written after a
+   * confirmed handover is warned too, and an in-memory flag keeps this run from sending it again (only a restart
+   * with the record still missing could offer it once more). One note in flight at a time, so two
+   * quick human messages do not both hand it over before the record lands.
+   */
+  private firstRunDuelSending = false;
+  /** Set on a confirmed handover even when the record cannot be written, so this process never sends the note twice. */
+  private firstRunDuelDelivered = false;
+  private async maybeSendFirstRunDuelNote(instanceName: string, payload: Record<string, unknown>): Promise<void> {
+    if (this.firstRunDuelSending || this.firstRunDuelDelivered) return;
+    const note = firstRunDuelNoteFor(payload, this.firstRunDuelArmed(instanceName));
+    if (!note) return;
+    this.firstRunDuelSending = true;
+    try {
+      let handed: boolean | void;
+      try {
+        handed = await this.deliverToInstance(instanceName, {
+          type: "fleet_inbound", targetSession: instanceName, content: note.content, meta: note.meta,
+        }, { isCrossInstance: true });
+      } catch (err) {
+        this.logger.warn({ err, instanceName }, "first-run duel note not handed over; offering it again on the next human message");
+        return;
+      }
+      // Only an explicit true is a confirmed handover (the coordinator on #5514): deliverToInstance is typed boolean | void,
+      // and every path this note takes returns a boolean today, but undefined must never consume the record.
+      if (handed !== true) {
+        this.logger.warn({ instanceName }, "first-run duel note not handed over; offering it again on the next human message");
+        return;
+      }
+      this.firstRunDuelDelivered = true;
+      try {
+        consumeFirstRunDuelOffer(this.dataDir);
+      } catch (err) {
+        this.logger.warn({ err, instanceName }, "first-run duel note handed over but its record was not written; not offered again in this run");
+      }
+    } finally {
+      this.firstRunDuelSending = false;
     }
   }
 
