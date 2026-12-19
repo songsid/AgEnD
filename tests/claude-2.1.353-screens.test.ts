@@ -118,4 +118,29 @@ describe("M-4821: the 2.1.353 trust dialog", () => {
     expect(claudeTrustDialogState(base.replace(" Trust this folder?", " Add and trust this folder?")).active).toBe(false);
     expect(claudeTrustDialogState(base.replace(" Trust this folder?", "   Should I trust this folder? Trust this folder? he asked")).active).toBe(false);
   });
+
+  it("M-4836: CRLF panes keep home-folder and every-worktree prompts held (never auto-accepted)", () => {
+    const crlf = (p: string) => p.replace(/\r?\n/g, "\r\n");
+    const base = pane353("trust-plain");
+    for (const [title, accept] of [["Trust this repository and your home folder?", "Yes, I trust this repository and my home folder"],
+      ["Trust every worktree listed in this folder, now or later?", "Yes, trust every listed worktree"]] as const) {
+      const p = crlf(swap(base, title, accept));
+      expect(claudeTrustDialogState(p).active).toBe(true);
+      expect(claudeTrustRepositoryScope(p)).toBe(true);
+      expect(act(p)).toEqual(["hold", "hold"]);
+      expect(act(p.replace("❯ No, exit", "  No, exit").replace(`  ${accept}`, `❯ ${accept}`))).toEqual(["hold", "hold"]);
+    }
+  });
+
+  it("M-4836: CRLF panes still answer \"Trust this repository?\" in a subfolder, while keeping folder-labelled screens held", () => {
+    const crlf = (p: string) => p.replace(/\r?\n/g, "\r\n");
+    const inRepo = new ClaudeCodeBackend("/tmp/agend-claude-2.1.353-fixture-repo-crlf");
+    (inRepo as unknown as { launchRepositoryScope: boolean }).launchRepositoryScope = true;
+    const actIn = (p: string) => ([inRepo.getStartupDialogs(), inRepo.getRuntimeDialogs()] as Dialog[][])
+      .map(t => { const d = t.find(e => (e.isActive ? e.isActive(p) : e.pattern.test(p))); return d ? (d.holdOnly ? "hold" : d.keys) : null; });
+    expect(claudeTrustRepositoryScope(crlf(pane353("trust-repo-subfolder")))).toBe(true);
+    expect(actIn(crlf(pane353("trust-repo-subfolder")))).toEqual([["Down"], ["Down"]]);
+    expect(actIn(crlf(pane353("trust-repo-subfolder-down")))).toEqual([["Enter"], ["Enter"]]);
+    expect(actIn(crlf(pane353("trust-plain")))).toEqual(["hold", "hold"]);
+  });
 });
