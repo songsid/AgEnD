@@ -204,17 +204,19 @@ describe("M-4841: Antigravity 24,000 B instruction budget and eager core MCP too
   });
 
   describe("Details panel truncation copy for Antigravity", () => {
-    it("provides Antigravity-specific truncation copy in EN and zh-TW that does not say Codex", () => {
-      const stringsSrc = readFileSync(join(process.cwd(), "src/ui/agent-page-strings.js"), "utf-8");
-      const matches = [...stringsSrc.matchAll(/loadedTruncatesAgy:\s*"([^"]+)"/g)].map(m => m[1]!);
+    it("registers Antigravity-specific truncation copy locally in panel-details.js (stale-tab safe) in EN and zh-TW without saying Codex", () => {
+      const panelSrc = readFileSync(join(process.cwd(), "src/ui/panel-details.js"), "utf-8");
+      expect(panelSrc).toMatch(/register\(\s*"agentPage"\s*,/);
+      const matches = [...panelSrc.matchAll(/loadedTruncatesAgy:\s*"([^"]+)"/g)].map(m => m[1]!);
       expect(matches).toHaveLength(2);
       for (const line of matches) {
         expect(line).toContain("Antigravity");
         expect(line).not.toContain("Codex");
       }
 
-      const panelSrc = readFileSync(join(process.cwd(), "src/ui/panel-details.js"), "utf-8");
-      expect(panelSrc).toContain("loadedTruncatesAgy");
+      // Must not depend on shared agent-page-strings.js (a pre-upgrade tab may have cached an older copy).
+      const stringsSrc = readFileSync(join(process.cwd(), "src/ui/agent-page-strings.js"), "utf-8");
+      expect(stringsSrc).not.toContain("loadedTruncatesAgy");
     });
   });
 });

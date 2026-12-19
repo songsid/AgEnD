@@ -43,6 +43,10 @@ import { timeText } from "/assets/clock-text.js";
 
 // Local registration also works when this lazy page is paired with retained string modules.
 register("agentNavigation", { en: { backToChat: "Back to chat" }, "zh-TW": { backToChat: "回到聊天" } });
+register("agentPage", {
+  en: { loadedTruncatesAgy: "Antigravity reads only the first {0} of each rules file; the rest is cut off. Shorten it, or move details into skills. " },
+  "zh-TW": { loadedTruncatesAgy: "Antigravity 每個規則檔只讀前 {0}，後面的內容會被截掉。請縮短，或把細節移到 skill。" },
+});
 
 // M-4327: the name this page shows for the agent — its chat header's: a Windows agent's display name, else the
 // person's names choice. Kept here, not exported from instance-nav.js: a tab opened before an upgrade still has the
