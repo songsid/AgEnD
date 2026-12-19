@@ -91,6 +91,7 @@ import type { HubHttpDeps, HubTxDatabase } from "./deps.js";
 import { handleWebIconRequest } from "../../web-icons.js";
 import { serveHubWorkspaceShell } from "../../web-api.js";
 import { servePublicAsset } from "../../auth-api.js";
+import { answerStaleAsset, assetHashMatches, assetVersionMark, IMMUTABLE_PRIVATE, takeAssetVersion, warmAssetVersion } from "../../web-asset-version.js";
 import { handleCompanyJoin, companyFlowCookie } from "../join/http.js";
 import { CompanyJoinCodeRefusal, CompanyJoinLimit, CompanyJoinOfferPending } from "../join/service.js";
 import { HubMemberAddressError } from "../settings-member-address-policy.js";
@@ -359,13 +360,15 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
   const fleetUpdates = new HubFleetUpdates(core, fleetVersions, recommendations);
   const dashboard = new HubAdminDashboard(core, fleetVersions, recommendations);
   const uiDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "ui");
-  // S-346 F15: /ui/js modules from memory, keyed by file and mtime (an update replacing a file is read again), with a
-  // strong ETag so the browser's no-cache revalidation is a 304 instead of the whole module.
-  const uiModules = new Map<string, { mtimeMs: number; size: number; body: Buffer; etag: string }>();
+  warmAssetVersion();
+  // S-346 F15 + M-4849 W1-4: /ui/js modules from memory, keyed by file and mtime (an update replacing a file is read
+  // again), with both sha256 (for versioned integrity) and strong ETag (304 on plain no-cache revalidation).
+  const uiModules = new Map<string, { mtimeMs: number; size: number; body: Buffer; sha256: string; etag: string }>();
   const uiModule = (file: string) => {
     const path = join(uiDir, file), stat = statSync(path), known = uiModules.get(file);
     if (known && known.mtimeMs === stat.mtimeMs && known.size === stat.size) return known;
-    const body = readFileSync(path), entry = { mtimeMs: stat.mtimeMs, size: stat.size, body, etag: `"${createHash("sha256").update(body).digest("base64url")}"` };
+    const body = readFileSync(path), digest = createHash("sha256").update(body).digest();
+    const entry = { mtimeMs: stat.mtimeMs, size: stat.size, body, sha256: digest.toString("hex"), etag: `"${digest.toString("base64url")}"` };
     uiModules.set(file, entry); return entry;
   };
   const live = () => !closed && core.live();
@@ -1568,9 +1571,13 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       if (method !== "GET") throw new HttpError(405, "method");
       const roomId = uuid(r[1]), exposureId = uuid(r[2]); signedIn();
       const file = await guard(() => r![3] ? groupRooms.picture(ctx, roomId, exposureId, r![3] as "disc" | "portrait") : groupRooms.characterStrip(ctx, roomId, exposureId, r![4]!));
-      res.writeHead(200, { "Content-Type": file.mime, "Content-Length": String(file.bytes.length), "X-Content-Type-Options": "nosniff",
+      const etag = `"${file.sha256}"`;
+      const headers = { "Content-Type": file.mime, "X-Content-Type-Options": "nosniff",
         "Content-Security-Policy": "default-src 'none'; sandbox", "Cache-Control": query.get("v") === file.sha256 ? "private, max-age=86400" : "private, no-cache",
-        ETag: `"${file.sha256}"`, "Referrer-Policy": "no-referrer", "Cross-Origin-Resource-Policy": "same-origin" });
+        ETag: etag, "Referrer-Policy": "no-referrer", "Cross-Origin-Resource-Policy": "same-origin" };
+      const match = req.headers["if-none-match"];
+      if (typeof match === "string" && match.split(",").some(tag => tag.trim() === etag)) { res.writeHead(304, headers); res.end(); return; }
+      res.writeHead(200, { ...headers, "Content-Length": String(file.bytes.length) });
       res.end(file.bytes); return;
     }
     if ((r = m(/^\/hub\/v1\/rooms\/([^/]+)\/files\/([^/]+)(\/inline)?$/))) {
@@ -1773,6 +1780,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
   }
 
   function handle(req: IncomingMessage, res: ServerResponse): boolean {
+    takeAssetVersion(req);
     let url: URL;
     try { url = new URL(req.url ?? "/", "http://hub.invalid"); } catch { return false; }
     const path = url.pathname, method = req.method ?? "GET";
@@ -1817,21 +1825,26 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       return true;
     }
     if (path === "/web" || path === "/ui" || path === "/ui/hub" || path === "/ui/hub/exposures" || path === "/ui/hub/personal-agent" || path === "/ui/hub/admin") {
-      serveHubWorkspaceShell(res, { name: deps.config.name, preview: deps.preview, loginWithEmail: deps.config.loginWithEmail === true });
+      serveHubWorkspaceShell(res, { name: deps.config.name, preview: deps.preview, loginWithEmail: deps.config.loginWithEmail === true, modules: [...HUB_UI_MODULES, ...HUB_OFFICE_MODULES] });
       return true;
     }
     if (path.startsWith("/ui/js/")) {
       const file = path.slice("/ui/js/".length);
       if (!HUB_UI_MODULES.includes(file) && !HUB_OFFICE_MODULES.includes(file)) return false;
+      const mark = assetVersionMark(req);
+      if (mark && !mark.current) { answerStaleAsset(res, path); return true; }
       try {
-        const js = uiModule(file), headers = { "Content-Type": "application/javascript; charset=utf-8", "X-Content-Type-Options": "nosniff", "Cache-Control": "no-cache", ETag: js.etag };
+        const js = uiModule(file);
+        if (mark && !assetHashMatches(file, js.sha256)) { answerStaleAsset(res, path); return true; }
+        const headers = { "Content-Type": "application/javascript; charset=utf-8", "X-Content-Type-Options": "nosniff",
+          "Cache-Control": mark ? IMMUTABLE_PRIVATE : "no-cache", ETag: js.etag };
         const match = req.headers["if-none-match"];
         if (typeof match === "string" && match.split(",").some(tag => tag.trim() === js.etag)) { res.writeHead(304, headers); res.end(); }
-        else { res.writeHead(200, headers); res.end(js.body); }
+        else { res.writeHead(200, { ...headers, "Content-Length": String(js.body.length) }); res.end(method === "HEAD" ? undefined : js.body); }
       } catch { send(res, 404, { code: "not-found" }); }
       return true;
     }
-    if (path.startsWith("/assets/")) return servePublicAsset(res, path.slice("/assets/".length));
+    if (path.startsWith("/assets/")) return servePublicAsset(res, path.slice("/assets/".length), req);
     return false;
   }
 

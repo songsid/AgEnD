@@ -76,10 +76,14 @@ function snapshot(uiDir: string = UI_DIR): { v: string; files: Map<string, strin
 export function assetVersion(uiDir: string = UI_DIR): string { return snapshot(uiDir).v; }
 /** Take the snapshot now (the listener's start), not at the first page, which may come after an update rewrote the files. */
 export function warmAssetVersion(): void { try { snapshot(); } catch { /* no ui directory: nothing is versioned */ } }
+/** Whether `sha256Hex` (lowercase hex), served as the ui file `rel`, matches what <V> describes. */
+export function assetHashMatches(rel: string, sha256Hex: string): boolean {
+  const want = snapshot().files.get(rel.split("\\").join("/"));
+  return want !== undefined && want === sha256Hex;
+}
 /** Whether `bytes`, served as the ui file `rel`, are exactly what <V> describes (a file changed or added since: no). */
 export function assetIntact(rel: string, bytes: Buffer | string): boolean {
-  const want = snapshot().files.get(rel.split("\\").join("/"));
-  return want !== undefined && want === createHash("sha256").update(bytes).digest("hex");
+  return assetHashMatches(rel, createHash("sha256").update(bytes).digest("hex"));
 }
 let unchangedAt = { t: -Infinity, ok: true };
 /** Whether the ui directory is still the one <V> describes (re-read at most once a second): a shell is versioned only then. */

@@ -8,6 +8,7 @@ import { html, useEffect, useMemo, useRef, useState } from "/assets/app-html.js"
 import { lang } from "/assets/app-i18n.js";
 import { createLease } from "/assets/app-ctx.js";
 import { Skeleton, ErrorState } from "/assets/ui-states.js";
+import { isStaleModuleError, StaleTabPrompt } from "/assets/stale-tab.js";
 import { hroom } from "./hub-room-strings.js";
 import { agentCharacterSrc, agentPictureSrc, presenceView } from "./hub-room-presence.js";
 
@@ -210,6 +211,7 @@ export function RoomOffice({ client, roomId, members, onMention = null, onOpenCh
   const [attempt, setAttempt] = useState(0);
   // The drawing's modules failing to load is not the room's state failing to read: a good read must not hide it.
   const [kitFailed, setKitFailed] = useState(false);
+  const [kitStale, setKitStale] = useState(false);
   const [stale, setStale] = useState(false);
   const misses = useRef(0);
   const holder = useMemo(() => ({ d: null }), [roomId]);
@@ -225,7 +227,7 @@ export function RoomOffice({ client, roomId, members, onMention = null, onOpenCh
   const storage = useMemo(() => roomOfficeStorage(), []);
   useEffect(() => {
     let stopped = false;
-    if (!kit) load().then((k) => { if (!stopped) { setKit(k); setKitFailed(false); } }, () => { if (!stopped) setKitFailed(true); });
+    if (!kit) load().then((k) => { if (!stopped) { setKit(k); setKitFailed(false); setKitStale(false); } }, (err) => { if (!stopped) { if (isStaleModuleError(err)) setKitStale(true); else setKitFailed(true); } });
     const read = async () => {
       const r = await client.roomOfficeState(roomId);
       if (stopped || !lease.current()) return;
@@ -249,6 +251,7 @@ export function RoomOffice({ client, roomId, members, onMention = null, onOpenCh
     return (Array.isArray(members) ? members : []).find((m) => m && (id === "assistant" ? m.kind === "assistant" : m.kind === "agent" && m.id === id)) || null;
   };
   if (phase === "off") return html`<div class="hub-room-office hub-room-office-note"><p class="note" role="status">${hroom("officeOff")}</p></div>`;
+  if (kitStale && !view) return html`<div class="hub-room-office hub-room-office-note"><${StaleTabPrompt} /></div>`;
   if ((phase === "failed" || kitFailed) && !view) return html`<div class="hub-room-office hub-room-office-note">
     <${ErrorState} message=${hroom("officeFailed")} onRetry=${() => { setPhase("loading"); setKitFailed(false); setAttempt((n) => n + 1); }} /></div>`;
   if (!view) return html`<div class="hub-room-office hub-room-office-loading"><${Skeleton} variant="cards" lines=${3} label=${hroom("officeLoading")} /></div>`;
