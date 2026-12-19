@@ -31,6 +31,8 @@ beforeAll(async () => {
   p = page({ url: "http://127.0.0.1:19280/ui/fleet/org" });
   (globalThis as any).fetch = async (url: string) => ({ ok: true, status: 200, json: async () => (url === "/ui/org" ? orgAnswer : {}) });
   app = await import("/assets/app-store.js");
+  // Mirror the authenticated chat boot without loading it on the public Office page.
+  app.appStore.set({ cliProductMark: (await import("/ui/js/cli-picker.js")).CliProductMark });
   nav = await import("/assets/app-nav.js");
   nav.startRouter(p.window);
   fleet = await import("/ui/js/panel-fleet.js");
