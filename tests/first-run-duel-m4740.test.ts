@@ -256,7 +256,7 @@ describe("first-run duel note (Rule 3)", () => {
     expect(wasFirstRunDuelOffered(dir)).toBe(true);
   });
 
-  it("a record that cannot be written after a confirmed handover is warned; the offer may come once more", async () => {
+  it("a record that cannot be written after a confirmed handover is warned, and this run never sends the note again", async () => {
     const dir = tempDataDir();
     const unwritable = join(dir, "locked");
     mkdirSync(unwritable);
@@ -269,6 +269,10 @@ describe("first-run duel note (Rule 3)", () => {
       expect(calls.map(c => c.p.content)).toEqual(["hello", FIRST_RUN_DUEL_LINE]);
       expect(wasFirstRunDuelOffered(unwritable)).toBe(false);
       expect(warn).toHaveBeenCalledWith(expect.objectContaining({ err: expect.anything() }), expect.stringContaining("record was not written"));
+      // The reviewer on #5514: the in-memory flag, not the missing record, decides; later messages go out alone.
+      await fm.deliverHumanToInstance("general", human("again"), undefined, "again");
+      await fm.deliverHumanToInstance("general", human("and again"), undefined, "and again");
+      expect(calls.map(c => c.p.content)).toEqual(["hello", FIRST_RUN_DUEL_LINE, "again", "and again"]);
     } finally {
       chmodSync(unwritable, 0o755);
     }

@@ -13870,12 +13870,15 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * receipted human content is never touched; the note is its own fleet_inbound from AgEnD.
    * Fable on #5514: the one-time record is written only after the note's handover is confirmed. A refused or failed
    * handover leaves the offer for the next human message, with a warn; a record that cannot be written after a
-   * confirmed handover is warned too (the note may be offered once more). One note in flight at a time, so two
+   * confirmed handover is warned too, and an in-memory flag keeps this run from sending it again (only a restart
+   * with the record still missing could offer it once more). One note in flight at a time, so two
    * quick human messages do not both hand it over before the record lands.
    */
   private firstRunDuelSending = false;
+  /** Set on a confirmed handover even when the record cannot be written, so this process never sends the note twice. */
+  private firstRunDuelDelivered = false;
   private async maybeSendFirstRunDuelNote(instanceName: string, payload: Record<string, unknown>): Promise<void> {
-    if (this.firstRunDuelSending) return;
+    if (this.firstRunDuelSending || this.firstRunDuelDelivered) return;
     const note = firstRunDuelNoteFor(payload, this.firstRunDuelArmed(instanceName));
     if (!note) return;
     this.firstRunDuelSending = true;
@@ -13895,10 +13898,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         this.logger.warn({ instanceName }, "first-run duel note not handed over; offering it again on the next human message");
         return;
       }
+      this.firstRunDuelDelivered = true;
       try {
         consumeFirstRunDuelOffer(this.dataDir);
       } catch (err) {
-        this.logger.warn({ err, instanceName }, "first-run duel note handed over but its record was not written; it may be offered once more");
+        this.logger.warn({ err, instanceName }, "first-run duel note handed over but its record was not written; not offered again in this run");
       }
     } finally {
       this.firstRunDuelSending = false;
