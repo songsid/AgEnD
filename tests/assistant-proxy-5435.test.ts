@@ -56,7 +56,20 @@ function run(home: string, address: string, env: NodeJS.ProcessEnv, stdin?: stri
   });
 }
 
-it.each(["command", "stdin-bypass", "invalid-helper-output", "ticket-command"] as const)("checks both TLS legs and credential redaction (%s)", async mode => {
+const modes = ["command", "stdin-bypass", "invalid-helper-output", "ticket-command"] as const;
+type Mode = typeof modes[number];
+
+it.each(modes)("checks both TLS legs and credential redaction (%s)", async mode => {
+  // Ubuntu 26.04 can reset a loopback CONNECT tunnel during the TLS handshake
+  // (M-4816). Only retry that pre-upgrade failure, with a fresh fixture. Each
+  // attempt still checks raw output for leaks and the last must pass in full.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (await checkTunnel(mode, true) !== "reset") return;
+  }
+  await checkTunnel(mode, false);
+}, 45000);
+
+async function checkTunnel(mode: Mode, canRetry: boolean) {
   const root = mkdtempSync(join(tmpdir(), "assistant-5435-"));
   mkdirSync(join(root, "queue"), { mode: 0o700 });
   const key = join(root, "key"), cert = join(root, "cert");
@@ -73,6 +86,10 @@ it.each(["command", "stdin-bypass", "invalid-helper-output", "ticket-command"] a
       return;
     }
     res.end(JSON.stringify({ ticket, epoch, after: 0 }));
+  });
+  let reset = false;
+  server.on("tlsClientError", (error: NodeJS.ErrnoException) => {
+    if (error.code === "ECONNRESET") reset = true;
   });
   const ws = new WebSocketServer({ server, path: "/mcp/fleet/events" });
   ws.on("connection", (socket, req) => {
@@ -128,6 +145,10 @@ req.end(JSON.stringify({ mode: "messages" }));
       expect(output).not.toContain(token);
       expect(output).not.toContain(ticket);
       expect(output).not.toContain("private-helper-diagnostic");
+      if (canRetry && reset && (legs.length === 0 || legs.length === 2) && legs.every(leg => leg === "ticket:true")) {
+        expect(records(output)).toEqual([{ error: "credential" }]);
+        return "reset";
+      }
       expect(records(output)).toContainEqual({ type: "ready", epoch, high: 0, oldest: 0 });
       expect(records(output)).toContainEqual({ error: "credential" });
       expect(legs).toEqual(["ticket:true", "ws:true", "ticket:true"]);
@@ -150,6 +171,11 @@ req.end(JSON.stringify({ mode: "messages" }));
       NO_PROXY: bypass ? "127.0.0.1" : "" }, bypass ? token : undefined);
     expect(output).not.toContain(token);
     expect(output).not.toContain(ticket);
+    if (canRetry && reset && !bypass && legs.length === 2 && legs.every(leg => leg === "ticket:true")) {
+      expect(records(output)).toEqual([{ error: "refused" }]);
+      expect(readFileSync(join(root, "calls"), "utf8")).toBe("called\ncalled\n");
+      return "reset";
+    }
     expect(records(output)).toContainEqual({ type: "ready", epoch, high: 0, oldest: 0 });
     expect(records(output)).toContainEqual({ error: "refused" });
     expect(legs).toEqual(["ticket:" + !bypass, "ws:" + !bypass, "ticket:" + !bypass]);
@@ -168,7 +194,7 @@ req.end(JSON.stringify({ mode: "messages" }));
     proxy.close();
     rmSync(root, { recursive: true, force: true });
   }
-}, 30000);
+}
 
 it("rejects mixed or missing credential sources before invoking a helper", async () => {
   const home = mkdtempSync(join(tmpdir(), "assistant-methods-"));
