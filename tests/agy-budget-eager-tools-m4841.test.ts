@@ -2,7 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AntigravityBackend } from "../src/backend/antigravity.js";
+import { AntigravityBackend, AGY_EAGER_TOOLS } from "../src/backend/antigravity.js";
+import { TOOLS } from "../src/channel/mcp-tools.js";
+import { DelegateTaskArgs, SendToInstanceArgs } from "../src/outbound-schemas.js";
 import type { CliBackendConfig } from "../src/backend/types.js";
 import { CODEX_PROJECT_DOC_MAX_BYTES, INSTRUCTION_FILE_WARN_BYTES, instructionFileSizes } from "../src/instruction-file-sizes.js";
 
@@ -217,6 +219,108 @@ describe("M-4841: Antigravity 24,000 B instruction budget and eager core MCP too
       // Must not depend on shared agent-page-strings.js (a pre-upgrade tab may have cached an older copy).
       const stringsSrc = readFileSync(join(process.cwd(), "src/ui/agent-page-strings.js"), "utf-8");
       expect(stringsSrc).not.toContain("loadedTruncatesAgy");
+    });
+  });
+
+  describe("MCP tool inputSchema RE2 compatibility (agy eager toolbox guard)", () => {
+    /** Collect every JSON Schema `pattern` string recursively with its JSON Pointer path. */
+    function collectPatterns(node: unknown, path: string, out: Array<{ path: string; pattern: string }>): void {
+      if (!node || typeof node !== "object") return;
+      if (Array.isArray(node)) {
+        node.forEach((item, idx) => collectPatterns(item, `${path}[${idx}]`, out));
+        return;
+      }
+      for (const [key, value] of Object.entries(node)) {
+        if (key === "pattern" && typeof value === "string") out.push({ path, pattern: value });
+        else collectPatterns(value, `${path}.${key}`, out);
+      }
+    }
+
+    /**
+     * Detect constructs rejected by Go RE2 (used by agy 1.6.1's JSON Schema validator
+     * when compiling eager MCP tool schemas into its toolbox).
+     */
+    function findRe2IncompatibleConstruct(pattern: string): string | null {
+      // Unescaped backslash escapes rejected by Go RE2: \u (JS unicode), \c (control), \1..\9, \k<...>
+      for (let i = 0; i < pattern.length; i++) {
+        if (pattern[i] === "\\") {
+          const next = pattern[i + 1];
+          if (next === undefined) return "trailing backslash";
+          if (next === "u") return "invalid escape sequence: \\u";
+          if (next === "c") return "invalid escape sequence: \\c";
+          if (next >= "1" && next <= "9") return `backreference: \\${next}`;
+          if (next === "k") return "named backreference: \\k";
+          i++; // skip escaped char
+          continue;
+        }
+        if (pattern[i] === "(" && pattern[i + 1] === "?") {
+          const rest = pattern.slice(i + 2);
+          if (rest.startsWith("=") || rest.startsWith("!") || rest.startsWith("<=") || rest.startsWith("<!")) {
+            return "lookaround assertion";
+          }
+          if (rest.startsWith(">")) return "atomic group";
+        }
+      }
+      if (/(?<!\\)(?:[*+?}]|\{\d+,?\d*\})\+/.test(pattern)) return "possessive quantifier";
+      return null;
+    }
+
+    it("emits zero RE2-incompatible regex patterns across all MCP tool inputSchemas", () => {
+      const violations: string[] = [];
+      for (const tool of TOOLS) {
+        const patterns: Array<{ path: string; pattern: string }> = [];
+        collectPatterns(tool.inputSchema, tool.name, patterns);
+        for (const { path, pattern } of patterns) {
+          expect(() => new RegExp(pattern)).not.toThrow();
+          const reason = findRe2IncompatibleConstruct(pattern);
+          if (reason) violations.push(`${path}: ${reason} in ${JSON.stringify(pattern)}`);
+        }
+      }
+      expect(violations).toEqual([]);
+
+      // Confirm all AGY_EAGER_TOOLS exist in TOOLS and send_to_instance exposes no invalid forwards pattern.
+      const byName = new Map(TOOLS.map(tool => [tool.name, tool]));
+      for (const name of AGY_EAGER_TOOLS) {
+        expect(byName.has(name), `missing eager tool ${name}`).toBe(true);
+      }
+      const sendForwards = (byName.get("send_to_instance")?.inputSchema.properties as Record<string, any>)?.forwards;
+      expect(sendForwards?.items?.pattern).toBeUndefined();
+    });
+
+    it("preserves ForwardMessageIds runtime validation for send_to_instance and delegate_task", () => {
+      expect(SendToInstanceArgs.safeParse({
+        instance_name: "peer-1",
+        message: "hi",
+        forwards: ["hmsg-12345", "xmsg-67890"],
+      }).success).toBe(true);
+      expect(DelegateTaskArgs.safeParse({
+        target_instance: "peer-1",
+        task: "do it",
+        forwards: ["hmsg-12345"],
+      }).success).toBe(true);
+
+      for (const bad of ["", "has space", "has\ttab", "has\nnewline", "has\u0000nul", "has\u001fctrl", "has\u007fdel", "x".repeat(257)]) {
+        expect(
+          SendToInstanceArgs.safeParse({ instance_name: "peer-1", message: "hi", forwards: [bad] }).success,
+          `expected rejection for ${JSON.stringify(bad)}`,
+        ).toBe(false);
+        expect(
+          DelegateTaskArgs.safeParse({ target_instance: "peer-1", task: "do it", forwards: [bad] }).success,
+          `expected rejection for ${JSON.stringify(bad)}`,
+        ).toBe(false);
+      }
+
+      // Duplicate IDs and >16 IDs remain rejected.
+      expect(SendToInstanceArgs.safeParse({
+        instance_name: "peer-1",
+        message: "hi",
+        forwards: ["hmsg-1", "hmsg-1"],
+      }).success).toBe(false);
+      expect(SendToInstanceArgs.safeParse({
+        instance_name: "peer-1",
+        message: "hi",
+        forwards: Array.from({ length: 17 }, (_, i) => `hmsg-${i}`),
+      }).success).toBe(false);
     });
   });
 });
