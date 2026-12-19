@@ -270,14 +270,14 @@ export class TmuxManager implements Pane {
 
   // === Instance window methods ===
 
-  private static portRead(port: TmuxReadPort, query: TmuxReadQuery, timeoutMs: number): Promise<string> {
+  private static portRead(port: TmuxReadPort, query: TmuxReadQuery, timeoutMs: number, owner?: object): Promise<string> {
     if (!port.isFor(query.session, TmuxManager.socketName)) return Promise.reject(new Error("tmux read port scope mismatch"));
-    return port.read(query, timeoutMs);
+    return owner ? port.read(query, timeoutMs, owner) : port.read(query, timeoutMs);
   }
 
   private async read(query: TmuxReadQuery, timeoutMs = LOGIN_TMUX_OP_TIMEOUT_MS): Promise<string> {
     if ("window" in query) tmuxWindowTarget(query.session, query.window);
-    if (this.readPort) return TmuxManager.portRead(this.readPort, query, timeoutMs);
+    if (this.readPort) return TmuxManager.portRead(this.readPort, query, timeoutMs, query.kind === "capture" ? this : undefined);
     return (await exec(tmuxBinary(), TmuxManager.tmuxArgs(tmuxReadArgs(query)), { timeout: timeoutMs })).stdout;
   }
 
@@ -285,6 +285,7 @@ export class TmuxManager implements Pane {
   private pendingWindowName: string | null = null;
 
   async createWindow(command: string, cwd: string, windowName?: string, launch?: () => void): Promise<string> {
+    this.readPort?.invalidateCaptures?.();
     this.pendingWindowName = windowName ?? null;
     if (windowName) {
       // Strict listing: a tmux that cannot answer must not be read as "no
@@ -337,6 +338,7 @@ export class TmuxManager implements Pane {
 
   /** Restart the process inside the existing window, preserving its window id. */
   async respawnWindow(command: string, cwd: string, admission?: () => void, launch?: () => void): Promise<void> {
+    this.readPort?.invalidateCaptures?.();
     if (!this.windowId) throw new Error("Cannot respawn tmux window without a window id");
     // Apply before respawn so the new CLI sees the intended COLUMNS/LINES from
     // its first frame. Reapplying is idempotent and repairs external drift.
@@ -366,6 +368,7 @@ export class TmuxManager implements Pane {
    * persists after that client detaches.
    */
   private async applyLogicalSize(): Promise<void> {
+    this.readPort?.invalidateCaptures?.();
     if (!this.windowId) throw new Error("Cannot size tmux window without a window id");
     const target = tmuxWindowTarget(this.sessionName, this.windowId);
     await exec(tmuxBinary(), TmuxManager.tmuxArgs([
@@ -379,6 +382,7 @@ export class TmuxManager implements Pane {
   }
 
   async killWindow(): Promise<void> {
+    this.readPort?.invalidateCaptures?.();
     if (!this.windowId) return;
     try {
       await exec(tmuxBinary(), TmuxManager.tmuxArgs(["kill-window", "-t", tmuxWindowTarget(this.sessionName, this.windowId)]), { timeout: LOGIN_TMUX_OP_TIMEOUT_MS });
@@ -409,6 +413,7 @@ export class TmuxManager implements Pane {
 
   /** A saved id can be reused by a new server. Check its current name in the server command that kills it. */
   async killWindowIfNamed(name: string): Promise<boolean> {
+    this.readPort?.invalidateCaptures?.();
     const id = this.windowId;
     const owns = this.namedWindowFormat(name);
     if (!owns) return false;
@@ -428,6 +433,7 @@ export class TmuxManager implements Pane {
    * callers never report a cleanup as done on a guess.
    */
   async killWindowConfirmed(): Promise<boolean> {
+    this.readPort?.invalidateCaptures?.();
     const name = this.pendingWindowName;
     if (!this.windowId && !name) return true;          // nothing was ever asked for
     const mine = (w: { id: string; name: string }) => (this.windowId ? w.id === this.windowId : w.name === name);
@@ -554,6 +560,7 @@ export class TmuxManager implements Pane {
   }
 
   async sendKeys(text: string): Promise<boolean> {
+    this.readPort?.invalidateCaptures?.();
     try {
       await exec(tmuxBinary(), TmuxManager.tmuxArgs(["send-keys", "-l", "-t", tmuxWindowTarget(this.sessionName, this.windowId), text]));
       return true;
@@ -567,6 +574,7 @@ export class TmuxManager implements Pane {
    * Escape, C-c) — those go through sendSpecialKey, one deliberate key at a time.
    */
   async sendKeySequence(keys: readonly string[]): Promise<boolean> {
+    this.readPort?.invalidateCaptures?.();
     if (keys.length === 0 || !keys.every(key => EDITING_KEYS.has(key))) return false;
     try {
       await exec(tmuxBinary(), TmuxManager.tmuxArgs(["send-keys", "-t", tmuxWindowTarget(this.sessionName, this.windowId), ...keys]));
@@ -575,6 +583,7 @@ export class TmuxManager implements Pane {
   }
 
   async sendSpecialKey(key: "Enter" | "Escape" | "Up" | "Down" | "Right" | "Left" | "C-c" | "C-q", timeoutMs?: number): Promise<boolean> {
+    this.readPort?.invalidateCaptures?.();
     this.lastSendSpecialKeyError = null;
     try {
       await execBounded(TmuxManager.tmuxArgs(["send-keys", "-t", tmuxWindowTarget(this.sessionName, this.windowId), key]), timeoutMs);
@@ -590,6 +599,7 @@ export class TmuxManager implements Pane {
 
   /** Delete `count` characters before the cursor (a paste AgEnD must take back before submitting it). */
   async deleteBackward(count: number, timeoutMs?: number): Promise<boolean> {
+    this.readPort?.invalidateCaptures?.();
     if (!Number.isInteger(count) || count <= 0) return true;
     try {
       await execBounded(TmuxManager.tmuxArgs(["send-keys", "-t", tmuxWindowTarget(this.sessionName, this.windowId), "-N", String(count), "BSpace"]), timeoutMs);
@@ -621,6 +631,7 @@ export class TmuxManager implements Pane {
   lastInputWasNotSent(): boolean { return this.pasteNotSent; }
 
   private async loadAndPaste(text: string, opts: { guard?: () => boolean; timeoutMs?: number } = {}): Promise<boolean> {
+    this.readPort?.invalidateCaptures?.();
     const target = tmuxWindowTarget(this.sessionName, this.windowId);
     const allowed = () => !opts.guard || opts.guard();
     this.pasteNotSent = true;

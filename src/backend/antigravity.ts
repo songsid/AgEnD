@@ -38,7 +38,8 @@ import {
   shellQuote,
   warnIfModelMismatch,
 } from "./types.js";
-import { appendWithMarker, removeMarker } from "./marker-utils.js";
+import { appendWithMarker, listMarkerIds, removeMarker } from "./marker-utils.js";
+import { AGY_RULE_FILE_MAX_BYTES } from "../instruction-file-sizes.js";
 import { getAgendHome } from "../paths.js";
 import { PIE_CLASS } from "../tui-glyphs.js";
 import { t } from "../locale.js";
@@ -52,6 +53,24 @@ import { quotaLine } from "../quota-notice.js";
  */
 export const AGY_AGENTS_FILE = join(".agents", "AGENTS.md");
 const AGY_LEGACY_AGENTS_FILE = join(".agents", "agents.md");
+
+/**
+ * M-4841: core fleet messaging tools marked eager in agy's `mcp_config.json`
+ * (`mcpServers["agend-fleet"].tools.<name>.eager: true`, verified against agy 1.6.1's
+ * `McpServerToolsValue` schema and `mcp.isActiveEagerTool`). All other tools stay lazy
+ * so agy avoids loading ~54+ non-core schemas on every turn.
+ */
+export const AGY_EAGER_TOOLS = [
+  "reply",
+  "react",
+  "send_to_instance",
+  "report_result",
+  "delivery_status",
+] as const;
+
+export function agyEagerToolsConfig(): Record<string, { eager: true }> {
+  return Object.fromEntries(AGY_EAGER_TOOLS.map(name => [name, { eager: true as const }]));
+}
 
 /** Whether two paths are one file (same device and inode): on a case-insensitive filesystem the two names are. */
 function sameFile(a: string, b: string): boolean {
@@ -549,7 +568,10 @@ export class AntigravityBackend implements CliBackend {
       // A person's symlink there is theirs: a live one is written through (its file is what agy reads), a dangling one is
       // kept and not followed — nothing is created where it points — and the launch says so.
       if (danglingSymlink(target)) this.pendingLaunchWarning = t("agy.instructions_link_dangling", target);
-      else appendWithMarker(target, config.instanceName, config.instructions);
+      else {
+        appendWithMarker(target, config.instanceName, config.instructions);
+        this.warnIfInstructionsOverBudgetOrShared(target, config.instanceName);
+      }
     }
 
     if (config.agentMode === "mcp" && Object.keys(config.mcpServers).length > 0) {
@@ -563,6 +585,33 @@ export class AntigravityBackend implements CliBackend {
     }
 
     this.enableStatusLine(this.accountFolder(config));
+  }
+
+  /**
+   * M-4841: agy 1.6.1 silently truncates each rule file past 24,000 bytes on line boundaries.
+   * Warn when `.agents/AGENTS.md` exceeds that cap or when multiple AgEnD instances append blocks
+   * into the same workspace file (which typically exceeds 24,000 bytes together).
+   */
+  private warnIfInstructionsOverBudgetOrShared(target: string, instanceName: string): void {
+    try {
+      const content = readFileSync(target, "utf-8");
+      const size = Buffer.byteLength(content, "utf-8");
+      const others = listMarkerIds(content).filter(id => id !== instanceName);
+      const over = size > AGY_RULE_FILE_MAX_BYTES;
+      if (!over && others.length === 0) return;
+      const sizeFmt = size.toLocaleString("en-US");
+      const limitFmt = AGY_RULE_FILE_MAX_BYTES.toLocaleString("en-US");
+      if (over && others.length > 0) {
+        console.warn(`[agend] ${target} is ${size} bytes (exceeds agy's ${AGY_RULE_FILE_MAX_BYTES}-byte per-file limit) and shared with other AgEnD instance(s): ${others.join(", ")} — tail instructions will be truncated`);
+        this.pendingLaunchWarning = t("agy.instructions_truncated_shared", target, sizeFmt, limitFmt, others.join(", "));
+      } else if (over) {
+        console.warn(`[agend] ${target} is ${size} bytes, exceeds agy's ${AGY_RULE_FILE_MAX_BYTES}-byte per-file limit — tail instructions will be truncated`);
+        this.pendingLaunchWarning = t("agy.instructions_truncated", target, sizeFmt, limitFmt);
+      } else {
+        console.warn(`[agend] ${target} contains AgEnD instruction blocks for multiple instances (${[instanceName, ...others].join(", ")}) — combined size (${size} bytes) risks exceeding agy's ${AGY_RULE_FILE_MAX_BYTES}-byte per-file limit`);
+        this.pendingLaunchWarning = t("agy.instructions_shared", target, others.join(", "), sizeFmt, limitFmt);
+      }
+    } catch { /* best effort — never block launch */ }
   }
 
   /**
@@ -665,6 +714,7 @@ export class AntigravityBackend implements CliBackend {
       servers["agend-fleet"] = {
         command: entry.command,
         args: [join(dirname(serverPath), "agy-mcp-launcher.js")],
+        tools: agyEagerToolsConfig(),
       };
       root.mcpServers = servers;
 

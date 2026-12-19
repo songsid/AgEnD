@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as protocol from "../src/hub/owner-protocol.js";
 import * as identity from "../src/hub/identity.js";
-import { installOwnedFacts, usesOwnedFacts } from "../src/hub/owned-facts.js";
+import { installOwnedFacts, ownedFact, usesOwnedFacts } from "../src/hub/owned-facts.js";
 import { readHubSessionEpoch } from "../src/hub/session-epoch.js";
 import { hubSessionLimits } from "../src/hub/session-limits.js";
 import { createHubGroupPolicyStore } from "../src/hub/group-policy/store.js";
@@ -244,6 +244,44 @@ describe("owned Hub authority facts", () => {
     expect(w.decision.inspect().policySha).not.toBe(before.policySha);
     w.term(101);
     expect(w.policy).toThrow();
+  });
+
+  // Each case commits exactly one table change. A second trigger must not mask a missing one.
+  it.each([
+    ["hub_settings_head", "UPDATE hub_settings_head SET directory_epoch=1"],
+    ["hub_settings_operations", "INSERT INTO hub_settings_operations VALUES('test','{}')"],
+    ["hub_directory_epoch", "UPDATE hub_directory_epoch SET epoch=1"],
+    ["hub_session_limits", "UPDATE hub_session_limits SET idle_minutes=15, revision=2"],
+    ["hub_web_address_head", "UPDATE hub_web_address_head SET revision=1"],
+    ["hub_web_address_operations", "INSERT INTO hub_web_address_operations VALUES('test','{}')"],
+    ["hub_member_address_head", "UPDATE hub_member_address_head SET revision=1"],
+    ["hub_member_address_operations", "INSERT INTO hub_member_address_operations VALUES('test','{}')"],
+    ["hub_group_policy", "UPDATE hub_group_policy SET body=json_set(body,'$.revision',99)"],
+    ["hub_schema", "UPDATE hub_schema SET version=version+1 WHERE component='roles-cutover'"],
+    ["hub_role_cutover", "UPDATE hub_role_cutover SET body='{}'"],
+    ["hub_role_expiry_terms", "INSERT INTO hub_role_expiry_terms VALUES('test','term',101,'event',101)"],
+    ["hub_instance", "UPDATE hub_instance SET created_at=created_at+1"],
+  ])("reloads after a committed local write to %s", (table, write) => {
+    const { db, decision } = owned();
+    if (table === "hub_session_limits") {
+      db.exec("INSERT INTO hub_session_limits VALUES(1,120,60,1,100)");
+      expect(hubSessionLimits(db).idleMs).toBe(60 * 60_000);
+    }
+    if (table === "hub_settings_head") expect(decision.inspect().directoryEpoch).toBe(0);
+
+    const query = db.prepare(`SELECT * FROM ${table}`);
+    const read = ownedFact(db, () => query.all());
+    const before = read();
+    expect(read()).toBe(before);
+    expect(db.transaction(() => db.prepare(write).run().changes)()).toBe(1);
+
+    if (table === "hub_session_limits") expect(hubSessionLimits(db).idleMs).toBe(15 * 60_000);
+    // A settings head ahead of the session epoch must fail the conflict fence immediately.
+    if (table === "hub_settings_head") expect(() => decision.inspect()).toThrow();
+    const after = read();
+    expect(after).not.toEqual(before);
+    expect(after).toEqual(query.all());
+    expect(read()).toBe(after);
   });
 
   it("does not lend session limits or publish an uncommitted setting", () => {

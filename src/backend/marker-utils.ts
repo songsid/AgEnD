@@ -56,6 +56,15 @@ export function removeMarker(filePath: string, id: string, logger?: { warn: (msg
   return updated.trim().length === 0;
 }
 
+/** Return distinct AgEnD marker IDs present in `content`, in order of appearance. */
+export function listMarkerIds(content: string): string[] {
+  const ids = new Set<string>();
+  for (const match of content.matchAll(/^<!-- AGEND:([^\r\n]+?):BEGIN -->\r?$/gm)) {
+    if (match[1]) ids.add(match[1]);
+  }
+  return [...ids];
+}
+
 /** Strip a marker block from a string (in-memory, no file I/O) */
 function stripMarkerBlock(content: string, id: string): string {
   const escaped = escapeRegex(id);

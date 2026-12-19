@@ -18,7 +18,8 @@ export type TmuxReadQuery = { session: string } & (
 
 export interface TmuxReadPort {
   isFor(session: string, socket: string | null): boolean;
-  read(query: TmuxReadQuery, timeoutMs?: number): Promise<string>;
+  invalidateCaptures?(): void;
+  read(query: TmuxReadQuery, timeoutMs?: number, owner?: object): Promise<string>;
 }
 
 export class TmuxReadError extends Error {

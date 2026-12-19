@@ -99,6 +99,46 @@ function daemonFixture(manager: TmuxManager, control?: TmuxControlClient, name =
 }
 
 describe("#1401 control read protocol and manager wiring", () => {
+  it("shares a burst of 32 captures, but a new turn gets a new read even while the first is held", async () => {
+    const { proc, manager } = opened();
+    const burst = Array.from({ length: 32 }, () => manager.capturePane());
+    await Promise.resolve();
+    const next = manager.capturePane();
+    answer(proc, "first\n");
+    await tick();
+    expect(proc.stdin.write).toHaveBeenCalledTimes(2);
+    answer(proc, "second\n");
+    expect(await Promise.all(burst)).toEqual(Array(32).fill("first\n"));
+    expect(await next).toBe("second\n");
+  });
+
+  it("separates owners, deadlines, output, read shape and window registration epochs", async () => {
+    const { client, proc, manager } = opened();
+    const other = new TmuxManager("s", "@1", undefined, client);
+    const reads = [manager.capturePane(), other.capturePane(), other.capturePane(1000),
+      other.capturePaneWithHistory(20), other.capturePaneJoined(20), other.capturePaneJoined(30)];
+    client["observeOutput"]("%output %1 changed");
+    reads.push(other.capturePaneJoined(30));
+    client.unregisterWindow("@1");
+    reads.push(other.capturePaneJoined(30));
+    for (let i = 0; i < reads.length; i++) {
+      expect(proc.stdin.write).toHaveBeenCalledTimes(i + 1);
+      answer(proc, String(i) + "\n");
+      await tick();
+    }
+    expect(await Promise.all(reads)).toEqual(Array.from({ length: 8 }, (_, i) => String(i) + "\n"));
+  });
+
+  it("shares failure only with the original readers and never after stop", async () => {
+    const { client, proc, manager } = opened();
+    const first = manager.capturePane(), second = manager.capturePane();
+    client.stop();
+    const third = manager.capturePane();
+    const results = await Promise.allSettled([first, second, third]);
+    expect(results.map(r => r.status)).toEqual(["rejected", "rejected", "rejected"]);
+    expect(proc.stdin.write).toHaveBeenCalledTimes(1);
+  });
+
   it("moves capture/window liveness/pane status to the real port without read children", async () => {
     fallback("unexpected fallback\n");
     const { proc, manager } = opened();

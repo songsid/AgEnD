@@ -18,7 +18,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { rmSync } from "node:fs";
-import { AntigravityBackend } from "../../src/backend/antigravity.js";
+import { AntigravityBackend, agyEagerToolsConfig } from "../../src/backend/antigravity.js";
 import type { CliBackendConfig } from "../../src/backend/types.js";
 
 describe("AntigravityBackend MCP and workspace isolation", () => {
@@ -100,6 +100,7 @@ describe("AntigravityBackend MCP and workspace isolation", () => {
     expect(saved.mcpServers["agend-fleet"]).toEqual({
       command: "node",
       args: ["/opt/agend/dist/channel/agy-mcp-launcher.js"],
+      tools: agyEagerToolsConfig(),
     });
     expect(JSON.stringify(saved)).not.toContain("private decision");
     expect(JSON.stringify(saved)).not.toContain("channel.sock");
@@ -140,6 +141,7 @@ describe("AntigravityBackend MCP and workspace isolation", () => {
       expect(saved.mcpServers["agend-fleet"]).toEqual({
         command: "node",
         args: ["/opt/agend/dist/channel/agy-mcp-launcher.js"],
+        tools: agyEagerToolsConfig(),
       });
     },
   );
