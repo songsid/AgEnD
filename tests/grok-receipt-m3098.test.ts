@@ -253,7 +253,11 @@ describe("Needs you lists only delivery problems a person must act on", () => {
   it("the plan stays a range on idx_delivery_attention", () => {
     const { db } = box();
     expect(db.prepare(`EXPLAIN QUERY PLAN ${NEEDS_ATTENTION_SQL}`).all("2026-01-01T00:00:00.000Z", 50).map((r: any) => r.detail))
-      .toEqual(["SEARCH deliveries USING INDEX idx_delivery_attention (finished_at>?)"]);
+      .toEqual([
+      "SEARCH deliveries USING INDEX idx_delivery_attention (finished_at>?)",
+      expect.stringContaining("CORRELATED SCALAR SUBQUERY"),
+      expect.stringContaining("SEARCH answer USING INDEX idx_delivery_correlation_seq"),
+    ]);
     db.close();
   });
   it("an uncertain row whose later proof arrives leaves the list by itself", () => {
