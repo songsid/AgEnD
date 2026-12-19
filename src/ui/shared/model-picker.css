@@ -62,6 +62,12 @@
 
 /* #5552: the backend and model are two independent shortcuts in a single strip.
    Keep them available at the widths where the separate effort chip gives way. */
+/* A very high shrink factor on the name still takes a fraction of a pixel
+   from each button, enough for Chromium to replace its last characters. */
+.p-chat > .panel-head .panel-title:has(.chat-cli) h1 { flex: 0 1 auto; min-width: min(7ch, 28%); }
+.p-chat > .panel-head .panel-title .panel-sub:has(.chat-cli) {
+  flex: none; max-width: calc(100% - min(8ch, 30%) - var(--s-3));
+}
 .p-chat .panel-title .panel-sub:has(.chat-cli) {
   display: flex; align-items: center; min-width: 0; gap: var(--s-2); overflow: hidden;
 }
@@ -73,11 +79,11 @@
   display: block; margin: 0; padding: 0 var(--s-1); border: 0; border-radius: var(--r-sm);
   min-width: 0; color: inherit; line-height: 24px; outline-offset: -2px;
 }
-.p-chat .panel-title .chat-cli .hd-chip:first-child { flex: none; }
+.p-chat .panel-title .chat-cli .hd-chip:first-child,
+.p-chat .panel-title .panel-sub:has(.chat-cli) .sub-topic-new { flex: none; }
+/* Clip the start of long IDs. The isolated label keeps its reading order. */
+.p-chat .panel-title .chat-cli .hd-chip:last-child { direction: rtl; }
 .chat-cli .cli-product-mark { vertical-align: middle; margin-right: var(--s-1); }
 @media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
-  /* A long display name gives way before it clips the backend shortcut. */
-  .p-chat > .panel-head .panel-title:has(.chat-cli) h1 { flex: 0 1000 auto; min-width: min(8ch, 35%); }
-  .p-chat .panel-title .panel-sub:has(.chat-cli) { flex: 1 1 auto; }
   .p-chat .panel-title .panel-sub .chat-cli > .hd-chip { min-height: var(--tap); }
 }

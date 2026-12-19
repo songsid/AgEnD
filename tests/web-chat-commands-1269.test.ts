@@ -501,6 +501,14 @@ describe("the chat's commands (the real page modules)", () => {
     });
   });
 
+  it("keeps the full model ID isolated and accessible when the header clips its prefix", async () => {
+    const model = "provider/extended-context-model-gpt-6.3";
+    const c = await chatPage({ model });
+    const button = c.p.root.querySelectorAll(".hd-chip")[1];
+    expect(button.querySelector("bdi").textContent).toBe(model);
+    expect(button.getAttribute("aria-label")).toContain(model);
+  });
+
   it("the header shows the model and effort it runs; each opens its list (/model, /effort)", async () => {
     const c = await chatPage({ context_pct: 69.4, model: "claude-opus-5-5", effort: "high" });
     expect(!!c.p.root.querySelector(".quick-actions"), "69% is under the line").toBe(false);

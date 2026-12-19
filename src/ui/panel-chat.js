@@ -874,7 +874,7 @@ function ChatView({ name, inst, lease, navKey, exec, awaiting }) {
         <button type="button" class="hd-chip chat-model-entry" title=${mw("backend")} aria-label=${`${mw("backend")} · ${backendLabel(inst.backend)}`}
           onClick=${() => inst.runtime === "windows" ? navigate(sectionPath("agents")) : pick("backend")}><${CliProductMark} id=${inst.backend} size=${14} />${backendLabel(inst.backend)}</button>
         <span aria-hidden="true">·</span><button type="button" class="hd-chip chat-model-entry" title=${inst.model ? t("chat.chipModel", modelText(inst)) : mw("model")} aria-label=${inst.model ? t("chat.chipModel", modelText(inst)) : mw("model")}
-          onClick=${(e) => { noteModelMenuAnchor(e.currentTarget); pick("model"); }}>${inst.model ? modelLabel(modelText(inst)) : mw("model")}</button>`
+          onClick=${(e) => { noteModelMenuAnchor(e.currentTarget); pick("model"); }}><bdi>${inst.model ? modelLabel(modelText(inst)) : mw("model")}</bdi></button>`
         : html`<${CliProductMark} id=${inst.backend} size=${14} />${backendLabel(inst.backend)}${!guest && inst.model ? ` · ${modelText(inst)}` : ""}`}
     </span>` : null}
     <${SubTopicChildLine} name=${name} inst=${inst} /><${SubTopicChip} name=${name} inst=${inst} />
