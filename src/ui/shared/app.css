@@ -2076,14 +2076,16 @@ body.side-resizing, body.side-resizing * { cursor: col-resize !important; user-s
 }
 /* M-4738: reserve the same row for both disclosures and the count/Clear slot, even with a menu open. */
 .nav-facets { position: relative; display: flex; align-items: center; gap: var(--s-2); padding: var(--s-1) 0 0; }
-.nav-facet-groups { display: flex; flex: 1; min-width: 0; }
+/* M-4803: the facets sit together at the left (each as wide as its header), the count or Clear at the right. #5447 gave
+   each facet flex: 1, so the second one ("CLI") started at the row's middle. */
+.nav-facet-groups { display: flex; flex: 1; min-width: 0; gap: var(--s-1); }
 .nav-facet-end { flex: none; display: grid; justify-items: end; align-items: center; }
 .nav-facet-end > * { grid-area: 1 / 1; margin: 0; }
 .nav-facets .nav-shown { padding: 2px 0; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .nav-facet-end .is-idle { visibility: hidden; }
 .nav-shown.is-set { opacity: 0; pointer-events: none; }
 .nav-shown-word { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-.nav-facet { font-size: var(--fs-xs); color: var(--text-2); min-width: 0; flex: 1; }
+.nav-facet { font-size: var(--fs-xs); color: var(--text-2); min-width: 0; flex: 0 1 auto; }
 .nav-facet-label { overflow: hidden; text-overflow: ellipsis; }
 .nav-facet-head { display: inline-flex; align-items: center; gap: var(--s-1); max-width: 100%; min-height: 28px; padding: 2px var(--s-1); border: 0; border-radius: var(--r-sm);
   background: transparent; color: inherit; font: inherit; cursor: pointer; text-align: left; white-space: nowrap; }
@@ -5887,6 +5889,9 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
   .sidebar.fleet-side:not(.drawer-narrow) .side-nav:has(.side-overview) {
     order: 2; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-2); padding: 0 var(--s-4);
   }
+  /* M-4803: with the filter's own + beside the field, the filter row ends var(--s-2) from the edge (M-3217): the two tiles
+     end there too, not var(--s-4) short of it (#5228). */
+  .sidebar.fleet-side:not(.drawer-narrow):has(.v-filter-new) .side-nav:has(.side-overview) { padding-right: var(--s-2); }
   .sidebar.fleet-side:not(.drawer-narrow) .side-nav:has(.side-overview) > .side-row {
     min-height: var(--tap); gap: var(--s-2); border-radius: var(--r-md); background: var(--surface);
   }
