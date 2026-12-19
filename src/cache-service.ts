@@ -20,7 +20,8 @@ import { lstat, mkdir, open, opendir, readdir, readFile, realpath, rename, stat,
 import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { scanJsonl } from "./cache-scan.js";
-import { addSpeed, addTurn, claudeLine, codexLine, codexRebuild, emptyLedger, grokLine, museLine, KEEP_DAYS, pruneLedger, reviveLedger, type FileCursor, type Ledger, type TranscriptKind } from "./cache-ledger.js";
+import { loadLedger } from "./cache-ledger-load.js";
+import { addSpeed, addTurn, claudeLine, codexLine, codexRebuild, emptyLedger, grokLine, museLine, KEEP_DAYS, pruneLedger, type FileCursor, type Ledger, type TranscriptKind } from "./cache-ledger.js";
 import { analyzeLedger, type InstanceAnalysis } from "./cache-analysis.js";
 import { PRICES_CHECKED, PRICE_SOURCES } from "./cache-prices.js";
 import { addCoverage, carryPruned, emptyDays, foldHours, pruneDays, readDays, readLifetime, writeDays, type UsageDays, type UsageLifetime } from "./usage-rollup.js";
@@ -313,15 +314,18 @@ export class CacheService {
     }
   }
 
+  private readonly loading = new Map<string, Promise<Ledger>>();
   private async ledgerFor(inst: CacheInstance): Promise<Ledger> {
-    let l = this.ledgers.get(inst.name);
-    if (l) return l;
-    try { l = reviveLedger(JSON.parse(await readFile(inst.ledgerPath, "utf8"))); } catch { l = emptyLedger(); }
-    // Another pass may have loaded it meanwhile.
-    const again = this.ledgers.get(inst.name);
-    if (again) return again;
-    this.ledgers.set(inst.name, l);
-    return l;
+    const cached = this.ledgers.get(inst.name);
+    if (cached) return cached;
+    const pending = this.loading.get(inst.name);
+    if (pending) return pending;
+    const load = loadLedger(inst.ledgerPath).then(ledger => {
+      this.ledgers.set(inst.name, ledger);
+      return ledger;
+    }).finally(() => this.loading.delete(inst.name));
+    this.loading.set(inst.name, load);
+    return load;
   }
 
   /**
