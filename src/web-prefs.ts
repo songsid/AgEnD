@@ -80,7 +80,7 @@ export const GUEST_OWN_PREF_KEYS: readonly string[] = Object.freeze(["theme", "l
 const GUEST_OWN: ReadonlySet<string> = new Set(GUEST_OWN_PREF_KEYS);
 
 /** The status chips of the sidebar filter (src/ui/shared/instance-nav.js STATUS_FACETS). */
-const STATUS_FACETS = new Set(["working", "needs", "idle", "stopped", "crashed"]);
+const STATUS_FACETS = new Set(["working", "needs", "starting", "idle", "stopped", "crashed"]);
 
 /** Each key's validator: the value to store, or why it is refused. `null` (clear) never reaches one. */
 const VALIDATORS = new Map<string, (v: unknown) => unknown>([
