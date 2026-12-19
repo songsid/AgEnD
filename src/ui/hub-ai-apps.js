@@ -59,7 +59,8 @@ register("hubOrcaCard",{
     needs:"Needs Linux, Node.js 22.13 or later, Orca with orchestration, and a desktop keyring.",
     guide:"Read the full guide",
     copy:"Copy",
-    copyStep:"Copy step {0}"
+    copyStep:"Copy step {0}",
+    copyFailed:"Couldn't copy. Select the command and copy it yourself."
   },
   "zh-TW":{
     title:"連接外部 Agent（Orca）",
@@ -72,7 +73,8 @@ register("hubOrcaCard",{
     needs:"需要 Linux、Node.js 22.13 以上版本、啟用 orchestration 的 Orca，以及桌面金鑰圈（keyring）。",
     guide:"閱讀完整指南",
     copy:"複製",
-    copyStep:"複製步驟 {0}"
+    copyStep:"複製步驟 {0}",
+    copyFailed:"無法複製。請選取指令自行複製。"
   }
 });
 /** M-4806: the bridge's `--hub`: this Hub's own HTTPS origin (the MCP resource is `<origin>/mcp`); "" when it isn't one. */
@@ -91,9 +93,13 @@ const BRIDGE_GUIDE="https://www.npmjs.com/package/@songsid/agendhub-bridge";
  *  a word longer than the line still wraps inside itself). The spaces stay text: what shows is what Copy copies. */
 const words=text=>String(text).split(" ").flatMap((w,i)=>i?[" ",html`<span class="hub-bridge-word">${w}</span>`]:[html`<span class="hub-bridge-word">${w}</span>`]);
 function ExternalAgentCard({address}){
- const hub=bridgeHub(address),[note,setNote]=useState({at:-1,text:""});
+ const hub=bridgeHub(address),[note,setNote]=useState({at:-1,text:""}),[live,setLive]=useState(""),timer=useRef(0);
+ useEffect(()=>()=>clearTimeout(timer.current),[]);
  if(!hub)return null;
- const copy=async(text,at)=>{let said;try{await navigator.clipboard.writeText(text);said=ha("copied");}catch{said=ha("copyFailed");}setNote({at,text:said});};
+ // M-4811 (Lumen): the live region is emptied, then given the result a moment later, so a second Copy (the same words)
+ // is announced again. A failed copy says the card's own line (the command sits by it), never the shared one.
+ const copy=async(text,at)=>{let said;try{await navigator.clipboard.writeText(text);said=ha("copied");}catch{said=t("hubOrcaCard.copyFailed");}
+  setNote({at,text:said});setLive("");clearTimeout(timer.current);timer.current=setTimeout(()=>setLive(said),100);};
  // M-4808 (Lumen): the result shows by the pressed Copy (on a phone the card's end was a screen away); one live region
  // at the card's end still says it to a screen reader.
  const line=(text,label,at)=>html`<div class="hub-bridge-line"><code>${words(text)}</code><button type="button" class="btn btn-sm hub-app-button" aria-label=${label} onClick=${()=>copy(text,at)}>${t("hubOrcaCard.copy")}</button>
@@ -104,7 +110,7 @@ function ExternalAgentCard({address}){
   <p>${t("hubOrcaCard.instruct")}</p>${line(BRIDGE_INSTRUCTION,t("hubOrcaCard.copy"),3)}
   <p class="note">${t("hubOrcaCard.needs")}</p>
   <p><a href=${BRIDGE_GUIDE} target="_blank" rel="noopener noreferrer">${t("hubOrcaCard.guide")}</a></p>
-  <p class="sr-only" role="status">${note.text}</p></section>`;
+  <p class="sr-only" role="status">${live}</p></section>`;
 }
 
 /* M-4254: opening room files, in its own namespace for the same reason. */
