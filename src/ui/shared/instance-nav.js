@@ -658,7 +658,8 @@ function SortMenu({ sort, phone = false }) {
     const doc = box.current && box.current.ownerDocument;
     if (!doc) return undefined;
     const away = (e) => { if (box.current && !box.current.contains(e.target)) setOpen(false); };
-    const esc = (e) => { if (e.key === "Escape") { e.preventDefault(); setOpen(false); } };
+    // M-4827: the drawer stays (the shell's Escape would close it too), as the filter menu's does.
+    const esc = (e) => { if (e.key === "Escape" && !e.isComposing) { e.preventDefault(); e.stopPropagation(); setOpen(false); } };
     doc.addEventListener("pointerdown", away, true);
     doc.addEventListener("keydown", esc, true);
     return () => { doc.removeEventListener("pointerdown", away, true); doc.removeEventListener("keydown", esc, true); };

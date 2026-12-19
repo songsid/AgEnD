@@ -42,6 +42,10 @@ describe("M-4827 the filter menu", () => {
     expect(nav.match(/class="nav-sheet-scrim" aria-hidden="true" onClick=/g)).toHaveLength(2);
     expect(nav).not.toMatch(/nav-sheet-scrim[^>]*onPointerDown/);
   });
+  it("Escape closes the sort menu, not the drawer under it (the shell's Escape closes the drawer)", () => {
+    const nav = read("instance-nav.js");
+    expect(nav).toContain('const esc = (e) => { if (e.key === "Escape" && !e.isComposing) { e.preventDefault(); e.stopPropagation(); setOpen(false); } };');
+  });
   it("one phone row: nothing wraps under the field", () => {
     expect(decl(".sidebar.fleet-side .v-filter")).toMatch(/flex-wrap:\s*nowrap/);
     expect(css).not.toMatch(/\.nav-facets?\b/);
