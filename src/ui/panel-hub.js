@@ -24,6 +24,7 @@ import { lang, onLang, register, t } from "/assets/app-i18n.js";
 import { createStore, useStore } from "/assets/app-store.js";
 import { navigate, navStore } from "/assets/app-nav.js";
 import { Empty, ErrorState, Skeleton, SessionLoading } from "/assets/ui-states.js";
+import { isStaleModuleError, StaleTabPrompt } from "/assets/stale-tab.js";
 import { Icon } from "/assets/ui-icons.js";
 import { useJumpIdle } from "/assets/jump-idle.js";
 import { confirmDialog } from "/assets/ui-confirm.js";
@@ -167,11 +168,11 @@ const manages = session => session?.admin === true || Array.isArray(session?.man
 const groupPolicyOn = (session, client) => !!session && Array.isArray(session.features) && session.features.includes("group-policy-v1")
   && !!client && client.groupPolicyV1 === true;
 function LazyGroups({ pick, props }) {
-  const [C, setC] = useState(null), [failed, setFailed] = useState(false);
+  const [C, setC] = useState(null), [failed, setFailed] = useState(false), [stale, setStale] = useState(false);
   const held = useHoldWhileLoading(C);
   useEffect(() => { let live = true; const release = held(); Promise.all([import("./hub-welcome.js"), import("./hub-group-policy.js"), import("./hub-group-strings.js")])
-    .then(([w, p, g]) => { if (live) setC(() => pick({ ...w, ...p, ...g })); }, () => { release(); if (live) setFailed(true); }); return () => { live = false; release(); }; }, []);
-  return failed ? null : C ? html`<${C} ...${props} />` : html`<${Skeleton} variant="rows" lines=${3} />`;
+    .then(([w, p, g]) => { if (live) setC(() => pick({ ...w, ...p, ...g })); }, (err) => { release(); if (!live) return; if (isStaleModuleError(err)) setStale(true); else setFailed(true); }); return () => { live = false; release(); }; }, []);
+  return stale ? html`<${StaleTabPrompt} />` : failed ? null : C ? html`<${C} ...${props} />` : html`<${Skeleton} variant="rows" lines=${3} />`;
 }
 
 /**
@@ -529,7 +530,7 @@ function HubNotificationsSection({ s }) {
       <p class="s-page-lead hub-page-lead">${roleNoticesOffered(s, c) ? roleNoticeLead() : directoryNoticesOffered(s, c) ? dn("pageLead") : hc("noticesLead")}</p>
       ${pairingNoticesOffered(s) ? html`<${PairingNotices} key=${s.csrf} admin=${!!s.admin} canReview=${s.features?.includes("pairing-notice-review-v1")} empty=${introNoticeOffered(s, c) || directoryNoticesOffered(s, c) || roleNoticesOffered(s, c) || s.admin && emailOffered(s) ? null : html`<${Empty} icon="bell" title=${hc("noNotices")} />`} />` : null}
       ${introNoticeOffered(s, c) ? html`<${IntroNotice} client=${c} />` : null}${directoryNoticesOffered(s, c) ? html`<${DirectoryNotices} client=${c} />` : null}${roleNoticesOffered(s, c) ? html`<${RoleNotices} client=${c} />` : null}
-      ${s.admin && emailOffered(s) ? html`<${LazyRoomPart} key=${s.csrf} load=${() => import("./hub-email.js")} name="HubEmailNotice" props=${{ client: c, scope: s.csrf }} />` : null}
+      ${s.admin && emailOffered(s) ? html`<${LazyRoomPart} key=${s.csrf} load=${() => import("./hub-email.js")} name="HubEmailNotice" optional=${true} props=${{ client: c, scope: s.csrf }} />` : null}
     </div>` : null}`;
 }
 
@@ -1043,7 +1044,7 @@ export function HubSide({ onPick } = {}) {
   return html`<nav data-trust="navigation" class="side-nav" aria-label=${t("app.menu")}>
       ${row("ask", "/ui/hub", "chat", hc("chats"))}
       ${row("exposures", MY_AGENTS_PATH, "globe", hc("mine"))}
-      ${teamsLive() ? html`<${LazyRoomPart} load=${() => import("./hub-teams.js")} name="HubMyTeamsEntry" props=${{ client: hubClient(), person: s.person, active: here("teams"), onPick }} />` : null}
+      ${teamsLive() ? html`<${LazyRoomPart} load=${() => import("./hub-teams.js")} name="HubMyTeamsEntry" optional=${true} props=${{ client: hubClient(), person: s.person, active: here("teams"), onPick }} />` : null}
       ${manages(s) ? row("admin", "/ui/hub/admin", "key", hc("admin")) : null}
       <button type="button" class="side-row side-search" onClick=${openFilter} title=${`${hc("search")} (${searchShortcut()})`}
         aria-keyshortcuts=${isMacLike() ? "Meta+K" : "Control+K"}><${Icon} name="search" /><span class="grow">${hc("navSearch")}</span><kbd class="kbd-hint" aria-hidden="true">${searchShortcut()}</kbd></button>
@@ -2443,24 +2444,25 @@ function WhoCanSignInCard({ directory }) {
     ${directory ? html`<div class="field-row"><a class="btn btn-sm" href="/ui/hub/admin?view=directory" onClick=${(e) => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); openAdminTab("directory"); }}>${hat("signInEdit")}</a></div>` : null}</section>`;
 }
 function LazyDirectory({ session }) {
-  const [Page, setPage] = useState(null);
-  useEffect(() => { let live = true; import("./hub-directory-editor.js").then(m => { if (live) setPage(() => m.HubDirectoryPage); }, () => {}); return () => { live = false; }; }, []);
-  return Page ? html`<${Page} client=${hubClient()} offered=${true} login=${session.login} afterSave=${async () => !!(await readSession())} />` : null;
+  const [Page, setPage] = useState(null), [stale, setStale] = useState(false);
+  useEffect(() => { let live = true; import("./hub-directory-editor.js").then(m => { if (live) setPage(() => m.HubDirectoryPage); }, (err) => { if (live && isStaleModuleError(err)) setStale(true); }); return () => { live = false; }; }, []);
+  return stale ? html`<${StaleTabPrompt} />` : Page ? html`<${Page} client=${hubClient()} offered=${true} login=${session.login} afterSave=${async () => !!(await readSession())} />` : null;
 }
 /** M-2682: Administration → This Hub, its own lazy module (an older server doesn't serve it: then it's left out). */
 /**
  * M-3092: one of the Hub rooms' own screens (dev-claude2's modules: new room, invitations, administration → rooms), loaded
- * when first shown; nothing while it loads or if this Hub does not serve it.
+ * when first shown; nothing while it loads or if this Hub does not serve it. On a stale tab (SyntaxError after upgrade),
+ * shows StaleTabPrompt unless `optional` marks a quiet chrome slot.
  */
-function LazyRoomPart({ load, name, props = {} }) {
-  const [loaded, setLoaded] = useState(null);
+export function LazyRoomPart({ load, name, props = {}, optional = false }) {
+  const [loaded, setLoaded] = useState(null), [stale, setStale] = useState(false);
   const C = loaded?.name === name ? loaded.Component : null;
   const held = useHoldWhileLoading(C);                // M-4170: on a held page, the page waits for this part
   // Inline loaders change identity on render; the requested component name identifies the page.
-  useEffect(() => { let live = true; const release = held();
-    load().then((m) => { if (live && typeof m[name] === "function") setLoaded({ name, Component: m[name] }); else release(); }, release);
+  useEffect(() => { let live = true; setStale(false); const release = held();
+    load().then((m) => { if (live && typeof m[name] === "function") setLoaded({ name, Component: m[name] }); else release(); }, (err) => { release(); if (live && isStaleModuleError(err)) setStale(true); });
     return () => { live = false; release(); }; }, [name]);
-  return C ? html`<${C} ...${props} />` : null;
+  return stale && !optional ? html`<${StaleTabPrompt} />` : C ? html`<${C} ...${props} />` : null;
 }
 const teamsLive = () => { const c = hubClient(); return typeof c.teamsLive === "function" && c.teamsLive() === true; };
 const roomPurposeLive=()=>session?.features?.includes("room-purpose-v1")&&hubClient().roomPurposeV1===true;
@@ -2468,14 +2470,14 @@ const roomPurposeLive=()=>session?.features?.includes("room-purpose-v1")&&hubCli
 const roomPinsLive=()=>session?.features?.includes("room-pins-v1")===true&&typeof hubClient().roomPins==="function";
 const roomsLive = () => { const c = hubClient(); return typeof c.roomsLive === "function" && c.roomsLive() === true; };
 function LazyThisHub({ directory }) {
-  const [C, setC] = useState(null);
-  useEffect(() => { let live = true; import("./hub-this-hub.js").then((m) => { if (live) setC(() => m.ThisHubCard); }, () => {}); return () => { live = false; }; }, []);
-  return C ? html`<${C} directory=${directory} />` : null;
+  const [C, setC] = useState(null), [stale, setStale] = useState(false);
+  useEffect(() => { let live = true; import("./hub-this-hub.js").then((m) => { if (live) setC(() => m.ThisHubCard); }, (err) => { if (live && isStaleModuleError(err)) setStale(true); }); return () => { live = false; }; }, []);
+  return stale ? html`<${StaleTabPrompt} />` : C ? html`<${C} directory=${directory} />` : null;
 }
 function LazyAssistantAdmin() {
-  const [C, setC] = useState(null);
-  useEffect(() => { let live = true; import("./hub-assistant-admin.js").then(m => { if (live) setC(() => m.HubAssistantAdmin); }, () => {}); return () => { live = false; }; }, []);
-  return C ? html`<${C} client=${hubClient()} />` : null;
+  const [C, setC] = useState(null), [stale, setStale] = useState(false);
+  useEffect(() => { let live = true; import("./hub-assistant-admin.js").then(m => { if (live) setC(() => m.HubAssistantAdmin); }, (err) => { if (live && isStaleModuleError(err)) setStale(true); }); return () => { live = false; }; }, []);
+  return stale ? html`<${StaleTabPrompt} />` : C ? html`<${C} client=${hubClient()} />` : null;
 }
 /** #3298 S-89: Administration's sub-page (?view=groups: Group permissions), from the page's own address. */
 function adminView() { try { return new URLSearchParams(location.search).get("view") || ""; } catch { return ""; } }

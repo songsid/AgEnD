@@ -61,7 +61,7 @@ export async function login(hub,vault,targets,show){
     const {client_id}=await post(hub,'register',JSON.stringify({client_name:'AgEnD Hub bridge',redirect_uris:[redirect_uri]}));
     const query=new URLSearchParams({client_id,state,redirect_uri,response_type:'code',resource:hub+path,
       code_challenge_method:'S256',code_challenge:createHash('sha256').update(code_verifier).digest('base64url'),
-      scope:'agents:answer agents:state',agents:JSON.stringify(targets.map(({ref,name})=>({ref,name,tool:'Orca'})))});
+      scope:'agents:answer agents:state',agents:JSON.stringify(targets.map(({ref,name,tool})=>({ref,name,tool:tool??'Orca'})))});
     const code=await new Promise((resolve,reject)=>{
       timer=setTimeout(()=>reject(Error('timeout')),600000);
       server.on('request',(req,res)=>{

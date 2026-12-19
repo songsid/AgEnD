@@ -7,14 +7,18 @@ import {validRules} from './drivers/mail.js';
 
 /**
  * @typedef {object} AgentDriver
- * @property {() => Promise<void>} ready
- * @property {(choices: string[]) => Promise<Array<{ref:string,address:string,name:string}>>} select
- * @property {(address:string, question:object, signal:AbortSignal) => Promise<{mailbox:string,deferred?:boolean}>} deliver
+ * @property {string} [tool]
+ * @property {(agents?: Array<{id:string,address:string,name:string}>) => Promise<void>} ready
+ * @property {(choices: string[]) => Promise<Array<{ref:string,address:string,name:string,tool?:string}>>} select
+ * @property {(address:string, question:object, signal:AbortSignal, onAttempt?: (mailbox:string)=>void) => Promise<{mailbox:string,deferred?:boolean}>} deliver
  * @property {(address:string, mailbox:string, signal:AbortSignal) => Promise<void>} [cancel]
+ * @property {(address:string, mailbox:string, expiresAt:number) => void} [resume]
  * @property {() => void} [unmatched]
- * @property {(signal:AbortSignal) => AsyncIterable<{sender:string,replyTo:string,text:string}>} replies
+ * @property {(signal:AbortSignal) => AsyncIterable<{sender:string,replyTo:string,text:string,ack?:(ok:boolean,code?:string)=>void}>} replies
+ * @property {(signal:AbortSignal, agents:Array<{id:string,address:string,name:string}>) => AsyncIterable<{address:string,state:'idle'|'working'|'paused'}>} [states]
  */
 const capabilities=['external-agent-v1','receipts-v1','reconcile-v1','room-ask-v1'];
+const agentStates=new Set(['idle','working','paused']);
 const boot=randomUUID();
 
 export class Link {
@@ -29,6 +33,8 @@ export class Link {
     this.waiting=new Map();
     this.closed=new AbortController();
     this.serial=new Map();
+    this.inflight=new Set();
+    this.stateTask=Promise.resolve();
     socket.on('close',()=>{
       this.closed.abort();
       for(const w of this.waiting.values())w.reject(Error('closed'));
@@ -76,9 +82,9 @@ export class Link {
     }finally{clearTimeout(timer);this.waiting.delete(id);}
   }
   async drain(){
-    // The mailbox reader and each admitted send are independent. After
+    // The mailbox reader, state stream, in-flight answers and each admitted send are independent. After
     // close, wait for all of them before reopening or closing the journal.
-    await Promise.allSettled(this.serial.values());
+    await Promise.allSettled([...this.serial.values(),...this.inflight,this.stateTask]);
   }
   async start(){
     const welcome=await this.rpc('hello',{bridgeBootId:boot,supportedVersions:[1],capabilities,
@@ -91,17 +97,72 @@ export class Link {
       await this.queue(a.id,()=>this.reconcile(a.id));
     }
     if(!this.agents.size)throw Error('grant');
+    if(typeof this.driver.states==='function'){
+      this.stateTask=(async()=>{
+        try{
+          for await(const update of this.driver.states(this.closed.signal,[...this.agents.values()])){
+            if(this.closed.signal.aborted)return;
+            if(!update||!agentStates.has(update.state))continue;
+            const a=[...this.agents.values()].find(entry=>entry.address===update.address);
+            if(!a)continue;
+            try{this.send('agent.state',{state:update.state},a.id);}catch{return;}
+          }
+        }catch{/* State stream closes on shutdown; never crash an active link on telemetry loss. */}
+      })();
+    }
     // This bridge owns a dedicated mailbox. A driver may acknowledge the
     // previous reply only after this iteration has durably recorded it.
     for await(const reply of this.driver.replies(this.closed.signal)){
-      if(this.closed.signal.aborted)return;
-      const a=[...this.agents.values()].find(a=>a.address===reply.sender);
-      if(!a){this.driver.unmatched?.();continue;}
+      if(this.closed.signal.aborted){reply.ack?.(false,'closed');return;}
+      let a=reply.sender?[...this.agents.values()].find(entry=>entry.address===reply.sender):undefined;
+      if(!a&&!reply.sender&&typeof this.journal.findMailbox==='function'){
+        const row=this.journal.findMailbox(reply.replyTo);
+        if(row)a=this.agents.get(row.agent);
+      }
+      if(!a){
+        this.driver.unmatched?.();
+        reply.ack?.(false,'unknown_token');
+        continue;
+      }
+      if(reply.paneId&&a.address!==reply.paneId){
+        this.driver.unmatched?.();
+        reply.ack?.(false,'pane_mismatch');
+        continue;
+      }
+      const existing=typeof this.journal.findMailbox==='function'?this.journal.findMailbox(reply.replyTo):undefined;
+      if(existing&&existing.agent===a.id){
+        // This question is already recorded: persist and ack immediately so a queued later ask
+        // waiting for the agent to become idle can never deadlock an in-turn reply.
+        let mid;
+        try{mid=this.journal.answer(a.id,reply.replyTo,reply.text);}
+        catch{reply.ack?.(false,'invalid');continue;}
+        if(mid){
+          reply.ack?.(true);
+          const p=this.answer(a.id,mid,reply.text).catch(()=>this.socket.terminate());
+          this.inflight.add(p);
+          p.finally(()=>this.inflight.delete(p));
+          if(!reply.ack)await p;
+        }else{
+          this.driver.unmatched?.();
+          reply.ack?.(false,'closed');
+        }
+        continue;
+      }
+      let settled=false;
       await this.queue(a.id,async()=>{
-        const mid=this.journal.answer(a.id,reply.replyTo,reply.text);
-        if(mid)await this.answer(a.id,mid,reply.text);
-        else this.driver.unmatched?.();
+        let mid;
+        try{mid=this.journal.answer(a.id,reply.replyTo,reply.text);}
+        catch{reply.ack?.(false,'invalid');settled=true;return;}
+        if(mid){
+          // Persist in SQLite BEFORE acknowledging the local reply command.
+          reply.ack?.(true);settled=true;
+          await this.answer(a.id,mid,reply.text);
+        }else{
+          this.driver.unmatched?.();
+          reply.ack?.(false,'closed');settled=true;
+        }
       });
+      if(!settled)reply.ack?.(false,'closed');
     }
   }
   async reconcile(id){
@@ -118,19 +179,22 @@ export class Link {
       }
       for(const row of rows){
         const state=payload.outstanding.find(x=>x.messageId===row.mid)?.state;
+        const agent=this.agents.get(id);
         if(['answered','withdrawn','cancelled','failed'].includes(state)){
           // End the local answer path even if the status notification fails.
           this.journal.finish(row.mid);
-          const agent=this.agents.get(id);
           if(agent&&row.mailbox&&!row.answer&&!this.closed.signal.aborted&&
              (state==='withdrawn'||state==='cancelled')){
             try{await this.driver.cancel?.(agent.address,row.mailbox,this.closed.signal);}
             catch{/* A closed mailbox cannot receive status. Never repeat the question. */}
           }
-        }else if(!row.mailbox)await this.rpc('receipt',{stage:'uncertain',messageId:row.mid},id);
-        else{
+        }else if(!row.mailbox||row.stage==='uncertain'){
+          if(!row.mailbox||state==='admitted')await this.rpc('receipt',{stage:'uncertain',messageId:row.mid},id);
+          if(row.answer)await this.answer(id,row.mid,row.answer);
+        }else{
           if(state==='admitted')await this.rpc('receipt',{stage:'delivered',messageId:row.mid},id);
           if(row.answer)await this.answer(id,row.mid,row.answer);
+          else if(agent)this.driver.resume?.(agent.address,row.mailbox,row.expires);
         }
       }
       return;
@@ -147,7 +211,8 @@ export class Link {
     if(!this.journal.reserve(id,messageId,q.expiresAt,q.answerRules?.version??null))return;
     let result;
     try{
-      result=await this.driver.deliver(this.agents.get(id).address,q,this.closed.signal);
+      const onAttempt=mailbox=>{if(mailbox)this.journal.attempt(messageId,mailbox);};
+      result=await this.driver.deliver(this.agents.get(id).address,q,this.closed.signal,onAttempt);
       if(!result.mailbox)throw Error('uncertain');
       this.journal.delivered(messageId,result.mailbox);
     }catch{

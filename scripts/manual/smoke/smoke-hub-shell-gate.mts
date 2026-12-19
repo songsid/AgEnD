@@ -45,7 +45,11 @@ const { provisionHubIdentity } = await import(REPO + "/src/hub/tls.ts");
 const { HUB_UI_MODULES } = await import(REPO + "/src/hub/http/compose.ts") as { HUB_UI_MODULES: readonly string[] };
 /** M-3092: whether this Hub offers rooms (its session lists rooms-v1): the sidebar then adds 「新房間」. */
 let roomsOffered = false;
-const allowed = (path: string) => /^\/(hub\/v1\/|assets\/|ui\/hub|favicon)/.test(path) || (path.startsWith("/ui/js/") && HUB_UI_MODULES.includes(path.slice(7)));
+const allowed = (path: string) => {
+  if (/^\/(hub\/v1\/|assets\/|ui\/hub|favicon)/.test(path)) return true;
+  const m = /^\/ui\/js\/(?:v-[0-9a-f]{12}\/)?([^/]+)$/.exec(path);
+  return !!m && HUB_UI_MODULES.includes(m[1]!);
+};
 async function startListener() {
   const server = createServer();
   const keys = mkdtempSync(join(OUT, "keys-")); chmodSync(keys, 0o700);

@@ -19,6 +19,22 @@ export function questionMail({roomName,asker,text,answerRules}){
   };
 }
 
+// Strip all C0 (except tab and newline), ESC (0x1b), DEL (0x7f), and C1 (0x80-0x9f, incl. 8-bit CSI 0x9b)
+// control characters across the entire payload so text can never break out of bracketed paste.
+export function stripControlChars(text){
+  if(typeof text!=='string')throw Error('question');
+  return text.replace(/\r\n?/g,'\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g,'');
+}
+
+// Build the sanitized PTY-safe prompt for herdr: owner answer rules stay first (fenced by a fresh nonce),
+// followed by the quoted untrusted question and the single-use reply-token command (stdin only).
+export function herdrPrompt(question,token){
+  if(typeof token!=='string'||!/^[0-9a-f]{32}$/.test(token))throw Error('token');
+  const {body}=questionMail(question);
+  const replyNote='\n\nWhen you have your answer, send it once on stdin (never as a command argument):\nagendhub-bridge reply --token '+token;
+  return stripControlChars(body+replyNote);
+}
+
 // The Hub sends {version: positive safe integer, text: non-blank plain text of at most 2,000 characters}, or nothing.
 export function validRules(rules){
   return rules!==null&&typeof rules==='object'&&!Array.isArray(rules)&&
