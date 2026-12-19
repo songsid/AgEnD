@@ -4,7 +4,7 @@ This CLI connects a local Orca or herdr agent to a Hub room. It runs on Linux an
 
 An admin must enable external agents under AI apps. Choose the agents when connecting, then have a room manager approve each agent. Only a direct @-mention in a group room sends the question, room name and sender name.
 
-**Safety:** Hub questions are typed straight into your local agent. Neither Orca nor herdr keeps those turns read-only, and the Hub cannot control what the agent does on your computer. Connect a dedicated agent that is read-only or sandboxed (for example, a read-only permission mode in a separate worktree without deploy or secret credentials).
+**Safety:** Hub questions are typed straight into your local agent. Neither Orca nor herdr limits what the agent does with these questions, so connect a dedicated agent that is read-only or sandboxed (for example, a read-only permission mode in a separate worktree without deploy or secret credentials).
 
 Refresh credentials stay in the keyring on Linux, or in a DPAPI-protected file on Windows. The bridge keeps pending replies in a private SQLite journal until it sees confirmation or expires the request. An error or timeout after text is written counts as uncertain and is never retried automatically.
 
@@ -14,7 +14,7 @@ Run `npm ci --ignore-scripts`, `npm test`, `npm run build` and `npm run inspect`
 
 ## Connect a herdr agent
 
-herdr (`v0.9.5` or later) delivers Hub questions directly over its local `0o600` socket (`HERDR_SOCKET_PATH`, or `~/.config/herdr/herdr.sock` by default):
+herdr (`v0.9.5` or later) delivers Hub questions directly over its local socket, readable only by your user (`HERDR_SOCKET_PATH`, or `~/.config/herdr/herdr.sock` by default):
 
 1. List running agents in herdr (`herdr agent list`) and pick a pane ID (for example `w1:p1`) or unique agent name.
 2. Log in with `--driver herdr`, giving the agent the name the room will see (repeat `--agent` for more than one):
@@ -27,37 +27,37 @@ herdr (`v0.9.5` or later) delivers Hub questions directly over its local `0o600`
    agendhub-bridge run --driver herdr --hub https://hub.example.org
    ```
 
-The bridge injects a question only when the agent is `idle` or `done`; it queues while `working` and waits while `blocked` (never bypassing approval dialogs or pasting into a raw shell). Control characters (C0, C1, ESC) are stripped across the entire payload before `agent.prompt`.
+The bridge delivers a question only when the agent is `idle` or `done`; it queues while `working` and waits while `blocked` (never bypassing approval dialogs or pasting into a raw shell). Control characters are removed from the whole message before it is sent.
 
-Each question includes a single-use reply token. The agent answers by piping its reply on stdin (never on the command line):
+Each question includes a single-use reply token. The agent answers once by sending its reply on stdin, never on the command line:
 
 ```sh
 printf '%s' "Your answer" | agendhub-bridge reply --token <token>
 ```
 
-## Connect an Orca chat agent (`kind: chat`, Orca 1.4.315+)
+## Connect an Orca chat agent
 
-For native Orca chat agents, the bridge talks directly to Orca's local runtime socket (`agent.send` -> `agent.wait` -> `agent.read`) so no question text or owner rules appear on process arguments:
+For native Orca chat agents (Orca `1.4.315` or later), the bridge talks directly to Orca's local runtime socket (`agent send` → `agent wait` → `agent read`) so no question text or owner rules appear on command arguments:
 
-1. List chat agents with `orca-ide agent list --json` and pick a `kind: "chat"` address (`orca_session_id:<id>`).
+1. List agents with `orca-ide agent list --json` and pick a `kind: "chat"` address (`orca_session_id:<id>`).
 2. Log in and run (no dedicated Orca terminal is required for chat-only agents):
    ```sh
    agendhub-bridge login --hub https://hub.example.org --agent "Helper=orca_session_id:<id>"
    agendhub-bridge run --hub https://hub.example.org
    ```
 
-The bridge persists each `requestId` in SQLite before sending, accepts only a completed turn marked as the agent's own (`turn: "own"`), and never auto-publishes shared turns or auto-retries uncertain writes.
+The bridge persists each request ID in SQLite before sending, accepts only a completed turn marked as the agent's own (`turn: "own"`), and never auto-publishes shared turns or auto-retries uncertain writes.
 
 ## Connect an Orca terminal agent (`term_...`)
 
-Orca terminal agents keep today's orchestration notice path until Orca supports reading prompt text from a file. Run the bridge in a dedicated Orca terminal and pick a live agent terminal handle from `orca-ide terminal list --json`:
+Orca terminal agents still get a "you have 1 message" notice, and the agent then reads and answers it with `orca-ide orchestration`. Run the bridge in a dedicated Orca terminal and pick a live agent terminal handle from `orca-ide terminal list --json`:
 
 ```sh
 agendhub-bridge login --hub https://hub.example.org --agent "Helper=$AGENT_ADDRESS"
 agendhub-bridge run --hub https://hub.example.org
 ```
 
-Add this to the terminal agent's instructions in Orca: when you get an orchestration notice, run `orca-ide orchestration check`, then answer with `orca-ide orchestration reply --id <id>` and keep the subject unchanged. Unmatched mail prints only `orca.unmatched_reply`.
+Because the agent only gets a notice, add this to the terminal agent's instructions in Orca so it checks its mailbox and replies: when you get an orchestration notice, run `orca-ide orchestration check`, then answer with `orca-ide orchestration reply --id <id>` and keep the subject unchanged. Unmatched mail prints only `orca.unmatched_reply`.
 
 ## Windows
 

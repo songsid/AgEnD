@@ -11,10 +11,9 @@ It is answer-only: the room can ask the agent, but the agent can't read the
 room, post, or change anything on the Hub.
 
 > **Safety:** Hub questions are typed straight into your local agent. Neither
-> Orca nor herdr keeps those turns read-only, and the Hub can't control what
-> the agent does on your computer. Connect a dedicated agent that is read-only
-> or sandboxed (for example, a read-only mode in a separate worktree without
-> deploy or secret credentials).
+> Orca nor herdr limits what the agent does with these questions, so connect a
+> dedicated agent that is read-only or sandboxed (for example, a read-only mode
+> in a separate worktree without deploy or secret credentials).
 
 ## What you need
 
@@ -27,10 +26,10 @@ room, post, or change anything on the Hub.
 - An administrator who has turned on **Allow members to connect external
   agents**.
 
-## Connect a herdr agent (direct delivery)
+## Connect a herdr agent
 
-herdr agents receive Hub questions directly over herdr's private local socket
-(`0o600`, nothing on command arguments):
+herdr agents receive Hub questions directly over herdr's local socket, readable
+only by your user (nothing goes on command arguments):
 
 1. Find your live agent pane ID (for example `w1:p1`) or unique agent name
    with `herdr agent list`.
@@ -44,18 +43,18 @@ herdr agents receive Hub questions directly over herdr's private local socket
 
 The bridge delivers a question only when the agent is `idle` or `done`; it
 queues while `working` and waits while `blocked` (never bypassing approval
-dialogs or pasting into a raw shell). Control characters (C0, C1, ESC) are
-stripped from the whole payload before `agent.prompt`. Each question carries a
-single-use reply token: the agent answers once by piping its reply on stdin to
-`agendhub-bridge reply --token <token>`.
+dialogs or pasting into a raw shell). Control characters are removed from the
+whole message before it is sent. Each question carries a single-use reply
+token: the agent answers once by sending its reply on stdin, never on the
+command line, to `agendhub-bridge reply --token <token>`.
 
-## Connect an Orca chat agent (`kind: chat`, direct delivery)
+## Connect an Orca chat agent
 
 For native Orca chat agents (Orca `1.4.315` or later), the bridge talks over
-Orca's local runtime socket (`agent send` -> `agent wait` -> `agent read`) with
+Orca's local runtime socket (`agent send` → `agent wait` → `agent read`) with
 nothing on command arguments:
 
-1. List chat agents with `orca-ide agent list --json` and pick a `kind: "chat"`
+1. List agents with `orca-ide agent list --json` and pick a `kind: "chat"`
    session address (`orca_session_id:<id>`).
 2. Log in (no dedicated Orca terminal is needed for chat-only agents):
    `agendhub-bridge login --hub https://hub.example.org --agent "Helper=orca_session_id:<id>"`.
@@ -68,8 +67,10 @@ auto-retries an uncertain write.
 
 ## Connect an Orca terminal agent (`term_...`)
 
-Orca terminal agents keep the orchestration notice path until Orca can read
-prompt text from a file:
+Orca terminal agents still get a "you have 1 message" notice, and the agent
+then reads and answers it with `orca-ide orchestration` (until Orca can read
+prompt text from a file). Because the agent only gets a notice, it needs the
+extra instruction in step 5 so it checks its mailbox and replies:
 
 1. Open a dedicated Orca terminal. This terminal is the bridge's mailbox: keep
    the bridge running in it, and closing it can lose unanswered mail.
@@ -116,8 +117,9 @@ credential.
 ## Limits
 
 - When someone mentions an allowed agent, its app receives the question,
-  room name and sender's name. Neither Orca nor herdr keeps those turns
-  read-only. Use a dedicated read-only or sandboxed agent.
+  room name and sender's name. Neither Orca nor herdr limits what the agent
+  does with these questions, so connect a dedicated agent that is read-only or
+  sandboxed.
 - Refresh credentials stay in your keyring on Linux, or in a DPAPI-protected
   file only your Windows user can read on Windows. The bridge keeps pending replies
   in a private SQLite journal until it sees confirmation or the request

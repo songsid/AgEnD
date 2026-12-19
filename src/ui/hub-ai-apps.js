@@ -55,9 +55,9 @@ register("hubOrcaCard",{
   en:{
     title:"Connect an external agent (Orca / herdr)",
     lead:"An agent in Orca or herdr can answer @-mentions in rooms through a bridge on your computer. It only answers: it can’t read rooms, post or change anything on the Hub.",
-    safety:"Connect a dedicated agent that is read-only or sandboxed: Orca and herdr don't keep these turns read-only.",
+    safety:"Neither Orca nor herdr limits what the agent does with these questions, so connect a dedicated agent that is read-only or sandboxed.",
     install:"Install the bridge.",
-    login:"Log in with the name the room will see and the agent’s handle or session ID (add --driver herdr for herdr), then approve in your browser.",
+    login:"Log in with the name the room will see and the agent’s address (herdr pane ID or name, Orca terminal handle or session ID; add --driver herdr for herdr), then approve in your browser.",
     run:"Start the bridge (add --driver herdr for herdr; keep it in a dedicated Orca terminal for Orca terminal agents).",
     room:"Then ask a room manager to allow the agent in the room’s settings, under External agents.",
     instruct:"For Orca terminal agents, add this to the agent’s instructions in Orca:",
@@ -69,11 +69,11 @@ register("hubOrcaCard",{
   },
   "zh-TW":{
     title:"連接外部 Agent（Orca / herdr）",
-    lead:"Orca 或 herdr 裡的 Agent 可以透過你電腦上的 bridge，回答房間裡對它的 @ 提及。它只會回答，不能讀取房間、在房間發言，也不能變更 Hub 上的任何東西。",
-    safety:"請連接專用的唯讀或沙盒 Agent：Orca 和 herdr 不會讓這些回合保持唯讀。",
+    lead:"Orca 或 herdr 裡的 Agent 可以透過你電腦上的 bridge，回答房間裡對它的 @ 提及。它只會回答，不能讀房間、不能在房間發言，也不能變更 Hub 上的任何東西。",
+    safety:"Orca 和 herdr 都不會限制 Agent 如何處理這些問題，所以請連接專用的唯讀或沙盒 Agent。",
     install:"安裝 bridge。",
-    login:"用房間裡要顯示的名稱和 Agent 的代號或 session ID 登入（herdr 請加 --driver herdr），然後在瀏覽器中核准。",
-    run:"啟動 bridge（herdr 請加 --driver herdr；Orca 終端機型 Agent 請在專用的 Orca 終端機中持續執行）。",
+    login:"用房間裡要顯示的名稱和 Agent 的位址（herdr pane ID 或名稱、Orca 終端機 handle 或 session ID，herdr 請加 --driver herdr）登入，然後在瀏覽器中核准。",
+    run:"啟動 bridge（herdr 請加 --driver herdr。Orca 終端機型 Agent 請在專用的 Orca 終端機中持續執行）。",
     room:"接著請房間管理員在房間設定的「外部 Agent」裡允許這個 Agent。",
     instruct:"若使用 Orca 終端機型 Agent，把這段加到 Orca 中這個 Agent 的指示：",
     needs:"需要 Linux 或 Windows、Node.js 22.13 以上版本、Orca 或 herdr，以及桌面金鑰圈（或 Windows DPAPI）。",
@@ -88,7 +88,7 @@ export function bridgeHub(address){try{const u=new URL(String(address||""));retu
 /** M-4806: the guide's steps with this Hub's address, and the instruction the agent needs (the guide's words). */
 export function bridgeSteps(hub){
  return [["install","npm install -g @songsid/agendhub-bridge@next"],
-  ["login",`agendhub-bridge login --hub ${hub} --agent "<name>=<terminal handle>"`],
+  ["login",`agendhub-bridge login --hub ${hub} --agent "<name>=<agent address>"`],
   ["run",`agendhub-bridge run --hub ${hub}`]];
 }
 export const BRIDGE_INSTRUCTION="When you get an orchestration notice, run orca-ide orchestration check, then answer with orca-ide orchestration reply --id <id> and keep the subject unchanged.";

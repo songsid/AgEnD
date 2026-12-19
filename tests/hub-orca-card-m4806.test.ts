@@ -66,7 +66,7 @@ describe("M-4806 the external-agent (Orca) card on My AI apps", () => {
       const shown = [...card(pg).querySelectorAll(".hub-bridge-line code")].map((c: any) => c.textContent);
       expect(shown).toEqual([
         "npm install -g @songsid/agendhub-bridge@next",
-        'agendhub-bridge login --hub https://hub.example.com --agent "<name>=<terminal handle>"',
+        'agendhub-bridge login --hub https://hub.example.com --agent "<name>=<agent address>"',
         "agendhub-bridge run --hub https://hub.example.com",
         "When you get an orchestration notice, run orca-ide orchestration check, then answer with orca-ide orchestration reply --id <id> and keep the subject unchanged.",
       ]);
@@ -86,12 +86,12 @@ describe("M-4806 the external-agent (Orca) card on My AI apps", () => {
     expect([link.getAttribute("href"), link.getAttribute("target"), link.getAttribute("rel"), link.textContent])
       .toEqual(["https://www.npmjs.com/package/@songsid/agendhub-bridge", "_blank", "noopener noreferrer", "Read the full guide"]);
     expect(card(pg).textContent).toContain("Needs Linux or Windows, Node.js 22.13 or later, Orca or herdr, and a desktop keyring (or Windows DPAPI).");
-    expect(card(pg).querySelector(".hub-bridge-safety").textContent).toBe("Connect a dedicated agent that is read-only or sandboxed: Orca and herdr don't keep these turns read-only.");
+    expect(card(pg).querySelector(".hub-bridge-safety").textContent).toBe("Neither Orca nor herdr limits what the agent does with these questions, so connect a dedicated agent that is read-only or sandboxed.");
     pg = await hub({ externalAgents: true }, "zh-TW");
     link = card(pg).querySelector("a");
     expect([link.getAttribute("href"), link.textContent]).toEqual(["https://www.npmjs.com/package/@songsid/agendhub-bridge", "閱讀完整指南"]);
-    expect(card(pg).querySelector("p.note").textContent).toBe("Orca 或 herdr 裡的 Agent 可以透過你電腦上的 bridge，回答房間裡對它的 @ 提及。它只會回答，不能讀取房間、在房間發言，也不能變更 Hub 上的任何東西。");
-    expect(card(pg).querySelector(".hub-bridge-safety").textContent).toBe("請連接專用的唯讀或沙盒 Agent：Orca 和 herdr 不會讓這些回合保持唯讀。");
+    expect(card(pg).querySelector("p.note").textContent).toBe("Orca 或 herdr 裡的 Agent 可以透過你電腦上的 bridge，回答房間裡對它的 @ 提及。它只會回答，不能讀房間、不能在房間發言，也不能變更 Hub 上的任何東西。");
+    expect(card(pg).querySelector(".hub-bridge-safety").textContent).toBe("Orca 和 herdr 都不會限制 Agent 如何處理這些問題，所以請連接專用的唯讀或沙盒 Agent。");
     expect(card(pg).querySelector("h3").textContent).toBe("連接外部 Agent（Orca / herdr）");
     expect(card(pg).querySelector(".hub-bridge-room").textContent).toBe("接著請房間管理員在房間設定的「外部 Agent」裡允許這個 Agent。");
   });
@@ -124,6 +124,8 @@ describe("M-4806 the external-agent (Orca) card on My AI apps", () => {
     expect(css).toContain(".hub-bridge-word { display: inline-block; max-width: 100%; overflow-wrap: anywhere; }");
     // M-4820: the Copy pill keeps the shared outline edge (M-4819): nothing here sets its own.
     expect(css).not.toMatch(/\.hub-bridge-line \.hub-app-button \{[^}]*border-color/);
+    // M-4850 (Lumen): the safety note reads as a warning, not a grey hint.
+    expect(css).toContain(".hub-ai-apps .hub-bridge-safety { color: var(--warn); }");
   });
 
   it("M-4811: a second Copy is announced again (the live region empties, then says it); a failed copy says the card's own line", async () => {

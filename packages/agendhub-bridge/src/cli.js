@@ -13,7 +13,7 @@ import {windowsVault} from './vault-windows.js';
 
 process.umask(0o077);
 
-const SAFETY_WARNING='Safety: Hub questions are typed straight into your local agent. Neither Orca nor herdr keeps those turns read-only, so connect a dedicated agent that is read-only or sandboxed.';
+const SAFETY_WARNING='Safety: Hub questions are typed straight into your local agent. Neither Orca nor herdr limits what the agent does with these questions, so connect a dedicated agent that is read-only or sandboxed.';
 
 async function main(){
   const {positionals,values}=parseArgs({allowPositionals:true,options:{
