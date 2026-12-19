@@ -29,6 +29,7 @@ import { Empty, Skeleton } from "/assets/ui-states.js";
 import { Icon } from "/assets/ui-icons.js";
 import { avatarOf, firstCharacter, namesOf } from "/assets/instance-nav.js";
 import { identityClasses, identityOf, paintIdentity, useIdentityColors } from "/assets/identity-color.js";
+import { CliProductMark } from "./cli-picker.js";
 import { buildOrgView, nodeText, OrgChart, OrgSummary } from "./fleet-org.js";
 import { Office, useOfficePhone } from "./fleet-office.js";
 import * as officeTalk from "./fleet-office-talk.js";
@@ -137,6 +138,9 @@ function Card({ c, lead, cls, onOpen }) {
     <rect class="oc-card" width=${c.w} height=${c.h} rx="10" />
     <rect class="oc-idbar" x="0" y="8" width="4" height=${c.h - 16} rx="2" />
     <${Face} it=${it} name=${n.name} cx=${26} cy=${cy} r=${16} />
+    ${it?.backend ? html`<foreignObject x="7" y=${cy - 20} width="16" height="16" aria-hidden="true">
+      <span class="oc-cli"><${CliProductMark} id=${it.backend} size=${12} /></span>
+    </foreignObject>` : null}
     <circle class=${`oc-dot st-${n.state}`} cx=${38} cy=${cy + 12} r=${5} />
     <text class="oc-name" x=${50} y=${cy - 4}>${clip(primary, lead ? 20 : 15)}</text>
     <text class="oc-sub" x=${50} y=${cy + 13}><tspan class=${`oc-st st-${n.state}`}>${clip(sub, lead ? 27 : 20)}</tspan></text>

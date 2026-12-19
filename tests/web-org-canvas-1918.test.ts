@@ -179,6 +179,7 @@ describe("the canvas on the page", () => {
     expect(svg().getAttribute("aria-label")).toContain("Enter opens a chat");
     expect(card("atlas").getAttribute("class")).toContain("lead");
     expect(card("quill").getAttribute("aria-label")).toBe("quill — Working · Codex. Open chat");
+    expect(card("quill").querySelector(".oc-cli .cli-product-mark").getAttribute("data-cli")).toBe("codex");
     expect(card("quill").getAttribute("class")).toContain("st-working");
     expect(card("tide").getAttribute("class")).toContain("st-crashed");
     expect(p.root.querySelectorAll(".oc-team").map((g: any) => g.getAttribute("data-team"))).toEqual(["Platform", "Web", "Research", "Empty", C.REST_KEY]);

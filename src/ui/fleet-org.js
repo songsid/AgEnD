@@ -1,3 +1,4 @@
+import { CliProductMark } from "./cli-picker.js";
 import { modelSwitchText, modelName, observationLabel } from "/assets/model-observation.js";
 // #1389: Fleet → Org chart (/ui/fleet/org) — General at the top, then the teams fleet.yaml defines, then their
 // instances; each node names the instance, says what it does, which backend and model it runs, how it is doing now,
@@ -144,7 +145,7 @@ function Node({ n, sending, children = [] }) {
     ${n.info.description ? html`<p class="org-desc" title=${n.info.description}>${n.info.description}</p>` : null}
     ${n.manager ? html`<p class="muted org-manager">${to("reportsTo", namesOf(n.manager).primary)}</p>` : null}
     ${outgoing?.length ? html`<${Sending} list=${outgoing} />` : null}
-    ${n.i ? html`<div class="org-meta">${n.i.backend ? html`<span class="org-chip">${n.i.backend}</span>` : null}
+    ${n.i ? html`<div class="org-meta">${n.i.backend ? html`<span class="org-chip"><${CliProductMark} id=${n.i.backend} size=${14} />${backendLabel(n.i.backend)}</span>` : null}
       ${model ? html`<span class="org-model mono" title=${model}>${model}</span>` : null}
       ${n.info.classic ? html`<span class="org-chip">${to("classic")}</span>` : null}</div>` : null}
     ${n.i?.model_observation?.active ? html`<p class="note model-switch" role="status">${modelSwitchText(n.i.model_observation.active)}</p>` : null}

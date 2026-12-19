@@ -219,7 +219,8 @@ describe("the page: General → teams → instances", () => {
     const lead = nodes(p.root.querySelector(".org-top"))[0];
     expect(lead.querySelector(".org-alias").textContent).toBe("Leader");
     expect(lead.querySelector(".org-desc").textContent).toBe("Coordinates");
-    expect(lead.querySelectorAll(".org-meta .org-chip, .org-meta .org-model").map((e: any) => e.textContent)).toEqual(["claude-code", "opus"]);
+    expect(lead.querySelectorAll(".org-meta .org-chip, .org-meta .org-model").map((e: any) => e.textContent)).toEqual(["Claude Code", "opus"]);
+    expect(lead.querySelector(".org-chip .cli-product-mark")?.getAttribute("data-cli")).toBe("claude-code");
     expect(lead.querySelector(".org-state").textContent).toBe("Working");
     const [thread, chat] = lead.querySelectorAll(".org-link");
     expect(thread.getAttribute("href")).toBe(`https://discord.com/channels/${GUILD}/${TOPIC}`);

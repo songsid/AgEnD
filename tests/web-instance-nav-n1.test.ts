@@ -137,6 +137,19 @@ describe("the filter: text, status and CLI, the same on every page and kept by t
   it("CLI chips list the backends present; text and chips combine", async () => {
     const pg = await app("/ui/chat/web-dev");
     await openFilter(pg);
+    const { appStore } = await import("/assets/app-store.js");
+    const { CliProductMark } = await import("/ui/js/cli-picker.js" as string);
+    appStore.set({ cliProductMark: CliProductMark }); await settle();
+    const row = pg.root.querySelector('[data-agent-row="api-server"] a.inst');
+    expect(row?.querySelector(".cli-product-mark")?.getAttribute("data-cli")).toBe("codex");
+    expect(row?.querySelector('[title="Codex"]')).toBeTruthy();
+    const { sidebarDensityStore } = await import("/assets/instance-nav.js");
+    sidebarDensityStore.set({ value: "compact", layout: "desk" }); await settle();
+    const compact = pg.root.querySelector('[data-agent-row="api-server"] a.inst');
+    expect(compact?.getAttribute("aria-label")).toContain("Codex");
+    expect(compact?.querySelector(".inst-cli .cli-product-mark")?.getAttribute("data-cli")).toBe("codex");
+    expect(group(pg, "CLI").querySelectorAll(".cli-product-mark").map((m: any) => m.getAttribute("data-cli")))
+      .toEqual(["claude-code", "codex", "grok", "kiro-cli"]);
     const labels = group(pg, "CLI").querySelectorAll(".nav-chip").map((c: any) => c.textContent);
     expect(labels).toEqual(["Claude Code", "Codex", "Grok Build", "Kiro CLI"]);
     fire(chip(pg, "CLI", "Claude Code"), "change"); await settle();

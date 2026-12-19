@@ -443,6 +443,12 @@ export function namesOf(it, primary = namesStore.get().primary) {
 
 /** #1722: the CLI on the avatar's corner — a letter, so it reads without colour (its name is in the row's text too). */
 const CLI_MONOGRAM = { "claude-code": "C", codex: "X", "kiro-cli": "K", grok: "G", antigravity: "A", opencode: "O", opencode2: "O2", muse: "M" };
+// The authenticated chat supplies the product artwork. Public viewers and older shells
+// retain the same letter badges without importing any session-only modules.
+function CliMark({ backend, size = 16 }) {
+  const Mark = appStore.get().cliProductMark;
+  return Mark && KNOWN_BACKENDS.has(backend) ? html`<${Mark} id=${backend} size=${size} />` : CLI_MONOGRAM[backend] || "·";
+}
 // One path segment under /ui/img/<kind>/ — no further slash or backslash, and not a dot segment ("." / ".." or their
 // %2e spellings, which a browser resolves too): the picture can only ever be one of those routes (#1642 review).
 const sameOrigin = (src) => typeof src === "string"
@@ -498,7 +504,7 @@ export function InstanceAvatar({ it, state, cli = false }) {
   return html`<span class=${`av${a.kind === "emoji" ? " av-emoji" : ""}`}>
     ${src ? html`<img src=${src} alt="" decoding="async" onError=${() => setBroken(src)} />` : html`<span class="av-text" aria-hidden="true">${text}</span>`}
     <span class=${`av-dot dot ${cls}`} role="img" aria-label=${label} title=${label}></span>${cli
-      ? html`<span class="av-cli" aria-hidden="true" title=${backendLabel(it.backend)}>${CLI_MONOGRAM[it.backend] || "·"}</span>` : null}</span>`;
+      ? html`<span class="av-cli" aria-hidden="true" title=${backendLabel(it.backend)}><${CliMark} backend=${it.backend} size=${12} /></span>` : null}</span>`;
 }
 
 function InstanceStatusDot({ state }) {
@@ -628,7 +634,7 @@ function FilterMenu({ groups, flip, reset }) {
       <div class="nav-filter-menu nav-sheet" role="dialog" aria-label=${name}>
       ${groups.map(g => html`<fieldset key=${g.id} class="nav-filter-group"><legend>${g.label}</legend>
         ${g.values.map(value => html`<label key=${value} class="nav-chip"><input type="checkbox" checked=${g.selected.includes(value)}
-          onChange=${() => flip(g.id, value)} /><span>${g.text(value)}</span></label>`)}</fieldset>`)}
+          onChange=${() => flip(g.id, value)} />${g.id === "cli" && appStore.get().cliProductMark ? html`<span class="inst-cli" aria-hidden="true"><${CliMark} backend=${value} /></span>` : null}<span>${g.text(value)}</span></label>`)}</fieldset>`)}
       ${/* Clear goes once nothing is set: focus moves to the menu's first box, never left on the page (audit P3). */
         count ? html`<button type="button" class="btn btn-sm nav-filter-reset" onClick=${() => {
           reset(); box.current?.querySelector(".nav-filter-menu input")?.focus({ preventScroll: true }); }}>${tn("filterFacetsReset")}</button>` : null}
@@ -1017,11 +1023,12 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
       onSelect: () => { setContext(null); favorite.onSelect(); } } : null;
     return html`<li key=${name} data-agent-row=${name} data-reporting-depth=${depth ? Math.min(depth, 4) : undefined} class=${`v-li${!compact && two ? " two-line" : ""}`} ...${contextEvents(name)}><a class=${`inst v-inst${on ? " active" : ""}${starred ? " inst-favorite" : ""}${fade > 0 ? " replied" : ""}${mins != null && mins < 1 ? " just" : ""} ${identityClasses(id)}`}
         ref=${(el) => { paintIdentity(el, id); paintReply(el, fade); }} href=${rowPath(name)} title=${[instanceTooltip(it), reporting].filter(Boolean).join("\n")}
-        aria-label=${compact ? [...new Set([label, subOf ? "" : name, labelOf(it), reporting].filter(Boolean))].join(" · ") : undefined} aria-describedby=${descId}
+        aria-label=${compact ? [...new Set([label, subOf ? "" : name, labelOf(it), it.backend && backendLabel(it.backend), reporting].filter(Boolean))].join(" · ") : undefined} aria-describedby=${descId}
         aria-current=${on ? "page" : undefined} onClick=${onPick} ...${dragProps({ type: "instance", name, group: g }, !fav && !subOf)}>
       ${compact ? html`<${InstanceStatusDot} state=${dotState(it, own(exec, name) ? exec[name] : null, waiting)} />`
         : html`<${InstanceAvatar} it=${it} state=${dotState(it, own(exec, name) ? exec[name] : null, waiting)} cli=${true} />`}
       <span class="inst-text"><span class="inst-line">${subOf ? html`<span class="inst-branch" aria-hidden="true">↳</span>` : null}<span class="inst-name" title=${label}>${splitId ? html`<span class="inst-id-start">${name.slice(0, -4)}</span><span class="inst-id-end">${name.slice(-4)}</span>` : label}</span>
+          ${compact && it.backend ? html`<span class="inst-cli" title=${backendLabel(it.backend)} aria-hidden="true"><${CliMark} backend=${it.backend} /></span>` : null}
           ${!compact ? html`<span class=${`v-meta${it.runtime !== "windows" && nearAutocompact(it) ? " near" : ""}`}>${it.runtime === "windows" ? "Windows" : it.context_pct != null ? `${Math.round(it.context_pct)}%` : ""}</span>` : null}</span>
         ${two ? html`<span class="inst-line inst-line2">${!compact ? html`<span class="inst-alt" title=${secondary || undefined}>${secondary || ""}</span>` : null}
           ${compact && (act || share) ? html`<span class="inst-meta">

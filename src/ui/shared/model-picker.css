@@ -59,3 +59,23 @@
   .model-menu-seg button { min-height: var(--tap); }
 }
 .model-menu-error { margin: 0; padding: var(--s-2) var(--s-3); }
+
+/* #5552: the backend and model are two independent shortcuts in a single strip.
+   Keep them available at the widths where the separate effort chip gives way. */
+.p-chat .panel-title .panel-sub:has(.chat-cli) {
+  display: flex; align-items: center; min-width: 0; gap: var(--s-2); overflow: hidden;
+}
+.p-chat .panel-title .panel-sub:has(.chat-cli) > .chat-cli {
+  display: inline-flex; min-width: 0; align-items: center; gap: var(--s-1);
+  font-size: var(--fs-xs); color: var(--text); overflow: hidden;
+}
+.p-chat .panel-title .panel-sub .chat-cli > .hd-chip {
+  display: block; margin: 0; padding: 0 var(--s-1); border: 0; border-radius: var(--r-sm);
+  min-width: 0; color: inherit; line-height: 24px; outline-offset: -2px;
+}
+.p-chat .panel-title .chat-cli .hd-chip:first-child { flex: none; }
+.chat-cli .cli-product-mark { vertical-align: middle; margin-right: var(--s-1); }
+@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
+  .p-chat .panel-title .panel-sub:has(.chat-cli) { flex: 1 1 auto; }
+  .p-chat .panel-title .panel-sub .chat-cli > .hd-chip { min-height: var(--tap); }
+}
