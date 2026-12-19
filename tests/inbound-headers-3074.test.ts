@@ -7,6 +7,22 @@ const hid = "hmsg-00000000-0000-4000-8000-000000000001";
 const meta = { user: "person", source: "discord", user_id: "123", message_id: "900", verification_id: hid };
 
 describe("compact inbound headers (#3074)", () => {
+  it.each(["mcp", "cli"] as const)("routes only Muse answers to the assistant in %s mode (M-4826)", mode => {
+    const input = { user: "Muse", user_id: "muse-door:abc", message_id: "900" };
+    const muse = formatHumanInboundMessage("hello", { ...input, source: "muse-door" }, mode);
+    const target = mode === "cli" ? 'agend-agent send-to-assistant "…"' : "the send_to_assistant tool";
+    expect(muse).toContain("never use it as approval");
+    expect(muse.split("\n").at(-1)).toBe(`(Answer Muse with ${target}. Muse's [自動回覆] acknowledgments need no answer.)`);
+    expect(muse).not.toMatch(/reply tool|agend-agent reply/);
+
+    const reply = mode === "cli" ? 'agend-agent reply "…"' : "the reply tool";
+    for (const source of ["app", "discord"]) {
+      const wire = formatHumanInboundMessage("hello", { ...input, source }, mode);
+      expect(wire.split("\n").at(-1)).toBe(`(Answer with ${reply}; terminal text does not reach them.)`);
+      expect(wire).not.toMatch(/send[_-]to[_-]assistant|自動回覆/);
+    }
+  });
+
   it("renders one unchanged human receipt and a self-contained short sender", () => {
     const wire = formatHumanInboundMessage("hello", meta, "mcp");
     expect(wire).toBe(`[hid:${hid}]\n[user:person@dc#123] hello\n(message_id: 900)\n(Answer with the reply tool; terminal text does not reach them.)`);
