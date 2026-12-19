@@ -7,15 +7,16 @@
  * The second reader of the same snapshot, Settings → Accounts (/ui/accounts: a stale row's `usageStaleInfo`, drawn by
  * usage-pool.js staleParts through the same usageText), gets the same treatment (#4957 review 6234158513).
  */
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { readFileSync } from "node:fs";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
   getUsageSnapshot, handleUsageRequest, setUsageFetcherForTests, setUsageLastGoodFileForTests, usageKeysGeneration,
   usagePayloadForKeys, USAGE_KEYS_GENERATION, type UsageApiContext, type UsagePayload,
 } from "../src/usage/usage-api.js";
-import type { ProviderUsage } from "../src/usage/providers.js";
+import { setUsageProvidersForTests, type ProviderUsage } from "../src/usage/providers.js";
 import { USAGE_I18N_KEYS } from "../src/usage/i18n-keys.js";
 import { accountUsage, accountsViewForKeys, type AccountsView } from "../src/accounts-view.js";
 import { installDom } from "./helpers/mini-dom.js";
@@ -81,15 +82,27 @@ describe("#4957: a tab from before the new usage keys still reads the row", () =
 
   it.each(["HTTP 403", "NETWORK_RESTRICTED", "ACCESS_EXPIRED"])("keeps a denial beside cached quota (%s)", async reason => {
     vi.useFakeTimers({ now: Date.UTC(2030, 0, 1, 6, 0) });
-    let next: ProviderUsage = { ...good(), id: "antigravity", name: "Antigravity" };
-    setUsageFetcherForTests(async () => ({ fetchedAt: iso(Date.now()), providers: [next] }));
+    // Keep one login across both reads and let the provider bind the reading to it.
+    const home = mkdtempSync(join(tmpdir(), "agy-old-tab-"));
+    onTestFinished(() => {
+      setUsageProvidersForTests(null);
+      vi.unstubAllEnvs();
+      rmSync(home, { recursive: true, force: true });
+    });
+    vi.stubEnv("GEMINI_HOME", home);
+    mkdirSync(join(home, "antigravity-cli"));
+    writeFileSync(join(home, "antigravity-cli", "antigravity-oauth-token"), "fixture");
+    let next: Omit<ProviderUsage, "id" | "name"> = { status: "ok", metrics: good().metrics };
+    setUsageFetcherForTests(null);
+    setUsageProvidersForTests([{ id: "antigravity", name: "Antigravity", fetch: async () => next }]);
     await getUsageSnapshot();
     await vi.advanceTimersByTimeAsync(10 * 60_000);
     next = { ...next, status: "error", metrics: [], error: `Google denied access (${reason}).`,
       errorI18n: { key: "usage.error.agy_access_denied", args: [reason] } };
     const kept = await getUsageSnapshot();
-    expect(usagePayloadForKeys(kept, 2).providers[0]).toMatchObject({ staleCause: "error", hintI18n: next.errorI18n });
+    expect(usagePayloadForKeys(kept, 2).providers[0]).toMatchObject({ staleCause: "error", hintI18n: next.errorI18n, metrics: [{ used: 40 }] });
     const old = usagePayloadForKeys(kept, 1).providers[0]!;
+    expect(old.metrics[0]?.used).toBe(40);
     expect(old.hintI18n).toBeUndefined();
     expect(old.hint).toBe(next.error);
   });

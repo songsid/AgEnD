@@ -489,7 +489,7 @@ html:has(.shell), html:has(.shell) body { overflow: hidden; }
 .act-block .act-sum { display: flex; align-items: center; gap: var(--s-2); min-height: var(--s-7); cursor: pointer; list-style: none; color: var(--text-2); }
 @media (pointer: coarse) { .act-block .act-sum { min-height: var(--tap); } }
 .act-block .act-sum::-webkit-details-marker { display: none; }
-.act-block .act-chev { flex: none; display: inline-flex; transition: transform .15s ease; transform: rotate(-90deg); }
+.act-block .act-chev { flex: none; display: inline-flex; transition: transform var(--t-fast, 120ms) var(--ease, cubic-bezier(0.2, 0, 0, 1)); transform: rotate(-90deg); }
 .act-block[open] .act-chev { transform: none; }
 .act-block .act-ic { flex: none; display: inline-flex; color: var(--text-3); }
 .act-block .act-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); }
@@ -522,7 +522,7 @@ html:has(.shell), html:has(.shell) body { overflow: hidden; }
 .act-block .log-subject { font-size: var(--fs-xs); }
 .act-block .log-head .grow { flex: 1 1 0; min-width: 0; }
 .act-block .log-head .log-cat { flex: none; font-weight: var(--fw-regular); color: var(--text-3); }
-.act-block .log-chev { flex: none; width: 12px; display: inline-flex; align-self: center; color: var(--text-3); transform: rotate(-90deg); transition: transform .15s ease; }
+.act-block .log-chev { flex: none; width: 12px; display: inline-flex; align-self: center; color: var(--text-3); transform: rotate(-90deg); transition: transform var(--t-fast, 120ms) var(--ease, cubic-bezier(0.2, 0, 0, 1)); }
 .act-block .log-chev.none { visibility: hidden; }
 .act-block [aria-expanded="true"] > .log-chev { transform: none; }
 .act-block .log-item.latest .log-subject { font-weight: var(--fw-semibold); color: var(--text); }
@@ -1293,11 +1293,19 @@ img.amb-p { object-fit: contain; }
 .pv-source:focus-visible { outline: 2px solid var(--accent); border-radius: var(--r-sm); }
 .pv-panel-bar { display: flex; align-items: center; gap: var(--s-2); padding: var(--s-2) var(--s-3); flex-wrap: wrap; }
 .pv-panel-bar .grow { flex: 1; }
-/* The HTML panel alone shares the title row. Keep the frame outside this reflow. */
+/* The HTML panel alone shares the title row. Keep the frame outside this reflow.
+   M-4756: the toolbar never wraps inside the title row — a two-row toolbar there centred the title, Pages and ✕ against
+   its full height (three baselines, ⋯ alone on a row). It takes its own full row under the title instead when it does
+   not fit there (preview-panel.js measures it: [data-stack]), and always below 960px, the width the secondary actions
+   fold into ⋯ at — ⋯ at the row's end. The title keeps its 10rem when the toolbar is measured onto its own row: the
+   measure reserves exactly that, so stacking never changes what it measures (#5469 review). */
 .pv-html-head > .pv-panel-title { min-width: 10rem; }
-.pv-html-head > .pv-panel-bar { min-width: 0; padding: 0; }
-@container (max-width: 759px) {
-  .pv-html-head { flex-wrap: wrap; }
+.pv-html-head > .pv-panel-bar { min-width: 0; padding: 0; flex-wrap: nowrap; }
+.pv-html-head[data-stack] { flex-wrap: wrap; row-gap: var(--s-2); }
+.pv-html-head[data-stack] > .pv-panel-bar { order: 1; flex: 1 0 100%; flex-wrap: wrap; }   /* its gap unchanged: the measure holds */
+.pv-html-head[data-stack] > .pv-panel-bar > .pv-toolbar-more { margin-inline-start: auto; }
+@container (max-width: 959px) {
+  .pv-html-head { flex-wrap: wrap; row-gap: var(--s-2); }
   .pv-html-head > .pv-panel-title { min-width: 0; }
   .pv-html-head > .pv-panel-bar { order: 1; flex: 1 0 100%; gap: var(--s-1); flex-wrap: wrap; }
   .pv-html-head > .pv-panel-bar > .pv-toolbar-more { margin-inline-start: auto; }
@@ -1494,6 +1502,15 @@ img.amb-p { object-fit: contain; }
 .composer-hit { display: flex; flex-direction: column; gap: var(--s-2); padding: var(--s-2); margin-inline: calc(-1 * var(--s-2)); margin-bottom: calc(-1 * var(--s-2)); user-select: none; -webkit-user-select: none; }
 .composer-hit .cmd-card, .composer-hit .pending-files, .composer-hit .reply-bar { user-select: text; -webkit-user-select: text; }
 .prompts { display: flex; flex-direction: column; gap: var(--s-2); }
+/* M-4764 (the user, a phone): a long prompt (the Hub sharing-policy offer: its message and two levels, each with an
+   example and what it holds back) sits in the dock, outside the thread's scroller, so it can take most of the screen —
+   and a swipe on it moved nothing (the dock does not scroll), most of all with the keyboard up. The prompts take at
+   most 45% of the view and scroll on their own (never the page behind them); the thread keeps the rest. */
+.prompts { max-height: calc(var(--view-h, 100vh) * 0.45); overflow-y: auto; overscroll-behavior: contain; }
+/* #5476 review (Prism P3): the dvh version only where dvh exists — a var() line wins the cascade and an unknown unit then
+   leaves max-height at none, so a plain fallback line before it would never apply. */
+@supports (height: 100dvh) { .prompts { max-height: calc(var(--view-h, 100dvh) * 0.45); } }
+.prompts > .prompt { flex-shrink: 0; }   /* a card keeps its height: the list scrolls, a card is never squashed */
 .prompt { padding: var(--s-3) var(--s-4); border-radius: var(--r-md); font-size: var(--fs-sm); background: var(--warn-bg); border: 1px solid var(--warn-line); }
 .prompt.done { background: transparent; border-style: dashed; color: var(--text-2); }
 .prompt .txt { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -1555,6 +1572,11 @@ img.amb-p { object-fit: contain; }
    two lines and 240px — a portrait view (~480px) gets ~180px and keeps its header in view (240px pushed the page up by
    ~60px to show the caret); a landscape one (~150px) gets two lines that fit above the keyboard. The draft scrolls inside. */
 .shell.kb-open .composer textarea { max-height: min(240px, max(48px, calc(var(--view-h, 100dvh) - 300px))); }
+/* #5476 review (Prism P2; after the box's own rules, which tests read first): with the keyboard up a prompt and a long draft share the view. On their own the prompts may
+   take 45% and the box view − 300px (180 px of a 480 px view), which together left the thread nothing. With a prompt
+   there: the prompts at most 30% of the view, the box at most 20% (never under one line), the thread the rest. */
+.shell.kb-open .prompts { max-height: calc(var(--view-h, 100vh) * 0.3); }
+.shell.kb-open .dock-col:has(> .prompts) .composer textarea { max-height: max(48px, calc(var(--view-h, 100vh) * 0.2)); }
 .composer textarea::placeholder { color: var(--text-3); }
 /* #2478: the placeholder, drawn over the empty box at its text's place: one line ending in "…" (a textarea's own is
    clipped, never ellipsized). The same size and line as the box's text; it never takes a tap. */
@@ -1734,7 +1756,7 @@ img.amb-p { object-fit: contain; }
 .s-css-list code { overflow-wrap: anywhere; }
 .s-owner-css h4 { margin: var(--s-2) 0 0; font-size: var(--fs-sm); }
 /* #1629 r4 §3: keep-or-revert after saving custom CSS — on every page, above everything but dialogs' scrim. */
-.oc-keep { position: fixed; top: var(--s-3); left: 50%; transform: translateX(-50%); z-index: 120; display: flex; align-items: center; gap: var(--s-2);
+.oc-keep { position: fixed; top: max(var(--s-3), env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); z-index: 120; display: flex; align-items: center; gap: var(--s-2);
   flex-wrap: wrap; max-width: calc(100vw - 32px); padding: var(--s-2) var(--s-3); border-radius: var(--r-md); background: var(--surface);
   color: var(--text-1); border: 1px solid var(--border); box-shadow: var(--shadow-2); font-size: var(--fs-sm); }
 .oc-keep-text { display: inline-flex; align-items: baseline; gap: var(--s-2); min-width: 0; }
@@ -1742,7 +1764,7 @@ img.amb-p { object-fit: contain; }
 .oc-keep-left { color: var(--text-3); font-variant-numeric: tabular-nums; }
 /* A phone: one row across the top — the question over the seconds left, then Keep and Revert. */
 @media (max-width: 479px) {
-  .oc-keep { left: var(--s-2); right: var(--s-2); transform: none; max-width: none; flex-wrap: nowrap; }
+  .oc-keep { left: max(var(--s-2), env(safe-area-inset-left)); right: max(var(--s-2), env(safe-area-inset-right)); transform: none; max-width: none; flex-wrap: nowrap; }
   .oc-keep-text { flex: 1; flex-direction: column; align-items: flex-start; gap: 0; }
 }
 /* #2299: the toasts are a manual popover (ui-toast.js), so they stand in the top layer above an open dialog's backdrop;
@@ -1886,6 +1908,22 @@ img.amb-p { object-fit: contain; }
 .v-li[data-reporting-depth="4"] { margin-inline-start: var(--s-5); }
 .inst-manager { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); font-size: var(--fs-2xs); }
 /* M-4350 PR 2: a sub-topic's row, nested under its parent: the branch mark before its name. */
+/* #5495: put the disclosure beside the row menu. Children use the existing depth and branch mark. */
+.topic-toggle {
+  display: inline-flex; flex-direction: column; align-items: center; justify-content: center;
+  flex: none; min-width: 28px; min-height: 28px; padding: 0; gap: 2px;
+  border: 0; background: transparent; cursor: pointer; line-height: 1;
+  border-radius: var(--r-sm); color: var(--text-2); font-size: var(--fs-sm);
+}
+.topic-toggle:disabled { cursor: default; }
+.topic-toggle:enabled:hover { background: var(--surface-2); color: var(--text); }
+.topic-marks { display: flex; gap: 2px; }
+.topic-marks > span { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.topic-marks > .working { background: var(--ok); }
+.topic-marks > .needs { background: var(--warn); }
+@media (pointer: coarse) {
+  .topic-toggle { min-width: var(--tap); min-height: var(--tap); }
+}
 .inst-branch { flex: none; margin-right: 4px; color: var(--text-3); }
 /* M-4350 PR 2: the header's sub-topic chip — the .hd-chip look, its own class (.hd-chip is the model and effort chips). */
 .sub-topic-hd { margin-left: var(--s-2); padding: 0 var(--s-2); border: 1px solid var(--border); border-radius: var(--r-full); background: transparent; color: var(--text-2);
@@ -2038,14 +2076,16 @@ body.side-resizing, body.side-resizing * { cursor: col-resize !important; user-s
 }
 /* M-4738: reserve the same row for both disclosures and the count/Clear slot, even with a menu open. */
 .nav-facets { position: relative; display: flex; align-items: center; gap: var(--s-2); padding: var(--s-1) 0 0; }
-.nav-facet-groups { display: flex; flex: 1; min-width: 0; }
+/* M-4803: the facets sit together at the left (each as wide as its header), the count or Clear at the right. #5447 gave
+   each facet flex: 1, so the second one ("CLI") started at the row's middle. */
+.nav-facet-groups { display: flex; flex: 1; min-width: 0; gap: var(--s-1); }
 .nav-facet-end { flex: none; display: grid; justify-items: end; align-items: center; }
 .nav-facet-end > * { grid-area: 1 / 1; margin: 0; }
 .nav-facets .nav-shown { padding: 2px 0; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .nav-facet-end .is-idle { visibility: hidden; }
 .nav-shown.is-set { opacity: 0; pointer-events: none; }
 .nav-shown-word { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-.nav-facet { font-size: var(--fs-xs); color: var(--text-2); min-width: 0; flex: 1; }
+.nav-facet { font-size: var(--fs-xs); color: var(--text-2); min-width: 0; flex: 0 1 auto; }
 .nav-facet-label { overflow: hidden; text-overflow: ellipsis; }
 .nav-facet-head { display: inline-flex; align-items: center; gap: var(--s-1); max-width: 100%; min-height: 28px; padding: 2px var(--s-1); border: 0; border-radius: var(--r-sm);
   background: transparent; color: inherit; font: inherit; cursor: pointer; text-align: left; white-space: nowrap; }
@@ -2162,6 +2202,7 @@ body.side-resizing, body.side-resizing * { cursor: col-resize !important; user-s
 /* Last known numbers (the live read failed): greyed, so they never read as live; the mark says when they were read. */
 .u-provider.is-stale .u-pct, .u-provider.is-stale .u-val, .u-provider.is-stale .u-status { color: var(--text-3); }
 .u-provider.is-stale .u-fill { background: var(--text-3); }
+.u-provider[data-usage-focus]:focus { outline: 2px solid var(--focus); outline-offset: 2px; }   /* M-4801: the account Settings' View usage opened */
 .u-stale { font-weight: var(--fw-semibold); }
 .u-stale-detail { color: var(--text-3); font-size: var(--fs-xs); }
 .u-sub { color: var(--text-3); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
@@ -2206,7 +2247,7 @@ body.side-resizing, body.side-resizing * { cursor: col-resize !important; user-s
 .u-crow.is-one .u-crow-stale { display: inline-grid; place-items: center; padding-left: 0; color: var(--warn); }   /* the clock alone: coloured, so it never reads as normal (a phone shows no tooltip; Fable #4113) */
 .u-crow.is-one .u-crow-stale-icon { display: inline-grid; place-items: center; }
 .u-crow.is-one .u-crow-stale-text { display: none; }
-.u-crow.is-one .u-cm { grid-template-columns: 3em minmax(0, 1fr) 2.9em 3.7em; }   /* 「5小時」 whole */
+.u-crow.is-one .u-cm { grid-template-columns: 3em minmax(0, 1fr) 2.9em var(--u-cm-reset); }   /* 「5小時」 whole */
 .u-crow.is-one > .u-cm, .u-crow.is-one > .u-crow-note { flex: 1 1 0; min-width: 0; }
 @media (pointer: coarse) { .u-cg-toggle { width: var(--tap); height: var(--tap); margin-block: calc((24px - var(--tap)) / 2); } }
 .u-crow { display: flex; flex-direction: column; gap: 3px; width: 100%; min-width: 0; padding: 6px var(--s-3); border: 0; border-top: 1px solid var(--border);
@@ -2235,24 +2276,33 @@ body.side-resizing, body.side-resizing * { cursor: col-resize !important; user-s
 @media (prefers-reduced-motion: no-preference) {
   .u-account-refresh[aria-busy="true"] svg { animation: usage-spin 1s linear infinite; }
 }
-.u-account-renew { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
+.u-signin-advice { display: block; margin-top: var(--s-2); }
+.u-agents-none { display: block; }
+.u-manage-account { display: block; flex-shrink: 0; }   /* M-4801: its own line at the bubble's foot (a flex column with tabs too) */
+.info-tip-body > * + .u-manage-account, .u-signin-advice + .u-manage-account { margin-top: var(--s-2); }
+/* M-4801: on a touch screen the link is a full tap target (it measured 20 px on a phone); the desk look is unchanged. */
+@media (pointer: coarse) { .u-manage-account { display: flex; align-items: center; min-height: var(--tap); } }
 .u-read-details { overflow-wrap: anywhere; }
 .u-read-details > summary { cursor: pointer; }
-.u-read-details, .u-account-renew, .u-account-result { padding: var(--s-2) var(--s-3); }
+.u-read-details, .u-account-result { padding: var(--s-2) var(--s-3); }
 .u-crow-head { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--fs-sm); }
 .u-crow-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--fw-semibold); color: var(--text); }
 .u-crow .u-plan { flex: 0 100 auto; min-width: 22px; max-width: max-content; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   padding-block: 0; line-height: 16px; font-size: var(--fs-2xs); }
 /* Last known numbers: a small muted "cached at …" at the name line's end (why, in its tooltip). */
 .u-crow-stale { margin-left: auto; flex: none; padding-left: 6px; font-size: var(--fs-xs); color: var(--text-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
-.u-cm { display: grid; grid-template-columns: 2.2em minmax(0, 1fr) 2.9em 3.7em; align-items: center; gap: 5px; min-width: 0; }
+/* M-4756: the reset column, one width for every row of a list (the bars stay aligned). 「↻ 19小時」 took all of 3.7em
+   with the fixture's font and was cut with a wider system CJK font (the user's 「↻19小時」): zh gets room for 「↻ 47小時」. */
+.u-cm { --u-cm-reset: 3.7em; }
+:lang(zh) .u-cm { --u-cm-reset: 4.4em; }
+.u-cm { display: grid; grid-template-columns: 2.2em minmax(0, 1fr) 2.9em var(--u-cm-reset); align-items: center; gap: 5px; min-width: 0; }
 /* Each window's own reset, after its percent: muted, tabular, right-aligned (an empty cell keeps the columns lined up). */
 .u-cm-reset { text-align: right; font-size: var(--fs-xs); color: var(--text-3); white-space: nowrap; font-variant-numeric: tabular-nums; overflow: hidden; }
 .u-cm-tag { font-size: var(--fs-xs); color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* #2240: an account of several pools (agy) names each pool's line: a wider label, ending in an ellipsis if it must. */
-.u-crow.is-pooled .u-cm { grid-template-columns: minmax(0, 7.0em) minmax(0, 1fr) 2.9em 3.7em; column-gap: 7px; }
+.u-crow.is-pooled .u-cm { grid-template-columns: minmax(0, 7.0em) minmax(0, 1fr) 2.9em var(--u-cm-reset); column-gap: 7px; }
 /* M-2815: a per-model weekly on its own bar ("Fable"): a wider tag for every bar of that login, so they line up. */
-.u-crow.has-models .u-cm { grid-template-columns: minmax(0, 3.6em) minmax(0, 1fr) 2.9em 3.7em; }
+.u-crow.has-models .u-cm { grid-template-columns: minmax(0, 3.6em) minmax(0, 1fr) 2.9em var(--u-cm-reset); }
 .u-cm-bar { height: 6px; border-radius: var(--r-full); background: var(--surface-2); overflow: hidden; }
 .u-cm-fill { display: block; height: 100%; width: 0; min-width: 2px; border-radius: var(--r-full); background: var(--accent); }
 .u-cm-fill.warn { background: var(--warn); } .u-cm-fill.crit { background: var(--danger); }
@@ -5812,7 +5862,10 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
   }
   .sidebar.fleet-side .side-nav, .sidebar.fleet-side .view-roster { display: contents; }
   .sidebar.fleet-side .side-head { order: 0; }
-  .sidebar.fleet-side .v-filter { order: 1; position: relative; padding: var(--s-1) calc(var(--tap) + var(--s-3)) var(--s-2) var(--drawer-gutter, var(--s-3)); border: 0; }
+  /* M-4804 (the user, 12-19): the filter block (the field, 狀態 / CLI, the count) at the bottom of the drawer, as on a desk:
+     the agents start at the top, under the two tiles. It no longer shares the top with the drawer's + (shown only when
+     the filter has none of its own), so it keeps the drawer's gutter on both sides (with its own +: var(--s-2), M-3217). */
+  .sidebar.fleet-side .v-filter { order: 4; position: relative; padding: var(--s-2) var(--drawer-gutter, var(--s-3)); border: 0; border-top: 1px solid var(--border); }
   .sidebar.fleet-side .v-filter .nav-facets { flex: 0 0 100%; padding-top: 0; }
   .sidebar.fleet-side .nav-facet-head, .sidebar.fleet-side .nav-chip { min-height: var(--tap); }
   .sidebar.fleet-side .nav-facet-head { width: 100%; }
@@ -5831,8 +5884,13 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
      the filters there may be less than one row left for a separate list scrollport. */
   @media (max-height: 500px) {
     .sidebar.fleet-side #instanceList { flex: none; overflow: visible; }
+    /* M-4804: the whole drawer scrolls here (a keyboard up makes most phones this short): the filter stays at its bottom. */
+    .sidebar.fleet-side .v-filter { position: sticky; bottom: 0; z-index: 2; background: var(--bg-sidebar); }
   }
-  .sidebar.fleet-side .side-foot { order: 4; }
+  /* M-4804: with the keyboard up the drawer is the visible view (--view-h, set with the shell's), so the filter at its
+     bottom stays above the keyboard while typing; its menus open upward (instance-nav.js places them by the room). */
+  .kb-open .sidebar.fleet-side { bottom: auto; height: var(--view-h, 100dvh); }
+  .sidebar.fleet-side .side-foot { order: 5; }
   .sidebar.fleet-side .side-search, .sidebar.fleet-side .side-nav > a[href="/ui/notices"], .sidebar.fleet-side .inst-head { display: none !important; }
   .sidebar.fleet-side .side-new { position: absolute; top: calc(var(--header-h) + max(var(--s-1), env(safe-area-inset-top))); right: var(--s-2); width: var(--tap); height: var(--tap); padding: 0; justify-content: center; }
   .sidebar.fleet-side .side-new .grow { display: none; }
@@ -5841,6 +5899,9 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
   .sidebar.fleet-side:not(.drawer-narrow) .side-nav:has(.side-overview) {
     order: 2; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-2); padding: 0 var(--s-4);
   }
+  /* M-4803: with the filter's own + beside the field, the filter row ends var(--s-2) from the edge (M-3217): the two tiles
+     end there too, not var(--s-4) short of it (#5228). */
+  .sidebar.fleet-side:not(.drawer-narrow):has(.v-filter-new) .side-nav:has(.side-overview) { padding-right: var(--s-2); }
   .sidebar.fleet-side:not(.drawer-narrow) .side-nav:has(.side-overview) > .side-row {
     min-height: var(--tap); gap: var(--s-2); border-radius: var(--r-md); background: var(--surface);
   }
@@ -6195,10 +6256,18 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .ws-review-card button { justify-self: start; }
 
 /* #5444: keep a long reply inside the active pane, including split chat. */
-.qr { min-width: 0; font-size: var(--fs-sm); color: var(--text-2); }
+.qr { --qr-btn: 32px; min-width: 0; font-size: var(--fs-sm); color: var(--text-2); }
 .qr-line, .qr-list, .qr-edit, .qr-row, .qr-menu { display: flex; align-items: center; min-width: 0; gap: var(--s-1); }
 .qr-list { overflow-x: auto; padding: 4px; }
-.qr button { flex: none; background: var(--surface); color: var(--text); border: 0; border-radius: var(--r-full); padding: 4px 12px; min-height: 32px; cursor: pointer; font: inherit; }
+.qr button { flex: none; background: var(--surface); color: var(--text); border: 0; border-radius: var(--r-full); padding: 4px 12px; min-height: var(--qr-btn); cursor: pointer; font: inherit; }
+/* M-4794: one chevron, rotated when open (the two characters it swapped between drew at different sizes and heights),
+   centred in a round button; and the line keeps the open list's height when folded (the list's 4px padding is
+   outside the button), so the composer does not jump. */
+.qr-line { min-height: calc(var(--qr-btn) + 8px); }
+.qr .qr-fold { display: inline-flex; align-items: center; justify-content: center; padding: 0; width: var(--qr-btn); height: var(--qr-btn); }
+.qr-fold-icon { display: block; transition: transform .15s ease; }
+.qr-fold[aria-expanded="true"] .qr-fold-icon { transform: rotate(90deg); }
+@media (prefers-reduced-motion: reduce) { .qr-fold-icon { transition: none; } }
 .qr .qr-add, .qr .qr-fold { color: var(--accent); }
 .qr .qr-chip { max-width: 95%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; user-select: none; -webkit-touch-callout: none; }
 .qr button:hover, .qr button:focus-visible, .qr .qr-primary { background: var(--accent-dim); color: var(--accent); }
@@ -6211,8 +6280,97 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .qr-row { width: 100%; }
 .qr-row span { flex: 1 1 12rem; white-space: pre-wrap; overflow-wrap: anywhere; }
 .qr-settings button { background: var(--surface-2); }
+/* M-4755: the admin's limit per list (a select, 1–10) and the note on a list already past it. */
+.qr-settings .qr-limit { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-1) var(--s-2); }
+.qr-settings .qr-limit select { min-height: var(--tap); }
+.qr-settings .qr-over { color: var(--warn); }
 @media (max-width: 899px), (pointer: coarse) {
-  .qr button { min-height: 44px; min-width: 44px; }
+  .qr { --qr-btn: 44px; }
+  .qr button { min-width: 44px; }
   .qr-edit textarea { font-size: var(--fs-md); }
 }
 .qr-team { white-space: nowrap; }
+/* Status strips share one summary row. A narrow page can also be a desktop
+   with both rails open, so size to the strip rather than the window. */
+.top-notice {
+  container-type: inline-size; display: flex; flex-wrap: wrap; flex: none; align-items: center;
+  justify-content: center; gap: 0 var(--s-2); padding: var(--s-1) var(--s-3);
+  line-height: 1.4; font-size: var(--fs-sm); text-align: start; overflow-wrap: anywhere;
+}
+/* Apply the top inset once, regardless of which notice appears first. */
+.notice-stack { flex: none; min-width: 0; max-height: 60dvh; overflow: auto; }
+.notice-stack:empty { display: none; }
+.notice-stack > :first-child { padding-top: max(var(--s-1), env(safe-area-inset-top)); }
+.notice-stack > * {
+  padding-left: max(var(--s-3), env(safe-area-inset-left));
+  padding-right: max(var(--s-3), env(safe-area-inset-right));
+}
+.notice-stack:not(:empty) + .panel > .panel-head { padding-top: var(--s-1); }
+.notice-trigger {
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--s-2);
+  max-width: 100%; min-width: 0; min-height: 32px; padding: 0; color: inherit;
+  font: inherit; font-weight: var(--fw-medium); text-align: start; background: none; border: 0; cursor: pointer;
+}
+.notice-trigger > svg, .notice-trigger > .dot { flex: none; }
+.notice-trigger[aria-expanded="true"] > svg:last-child { transform: rotate(180deg); }
+.notice-trigger:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.notice-small { display: none; }
+.notice-detail { flex: 1 0 100%; min-width: 0; max-height: 38vh; overflow: auto; text-align: center; padding: var(--s-2) 0; }
+.restart-line .notice-detail > span, .op-line .notice-detail > span { display: block; }
+.top-notice .update-bar { flex-basis: 100%; min-width: 0; margin: 0; }
+.top-notice .update-actions { flex-wrap: wrap; justify-content: center; margin: 0; max-width: 100%; }
+.top-notice .update-text { display: block; }
+.top-notice .update-icon, .top-notice .update-spinner { margin: 0; }
+.top-notice .update-title { font-weight: inherit; }
+.top-notice .update-sub { font-size: inherit; }
+.top-notice .update-words :is(.update-title, .update-sub) { word-break: normal; line-break: strict; }
+.top-notice.bad .notice-trigger { color: var(--danger); }
+.notice-stack .host-mem { background: var(--surface); color: var(--text); }
+.notice-stack .host-mem-top { white-space: normal; overflow: visible; }
+@container (max-width: 52rem) {
+  .notice-wide { display: none; }
+  .notice-small { display: inline; }
+  .top-notice .update-actions { flex: 1 0 100%; }
+  .top-notice:not(.expanded) .update-actions:has(.update-x) .btn-primary { display: none; }
+  .top-notice:not(.expanded) .update-actions { display: none; }
+  .top-notice:not(.expanded) .update-actions:has(.update-x, .btn-primary) { display: flex; flex: none; }
+  .top-notice:not(.expanded) .update-actions .btn:not(.update-x, .btn-primary) { display: none; }
+}
+@container (max-width: 22rem) {
+  .top-notice:not(.expanded) .update-actions:not(:has(.update-x)) { display: none; }
+}
+@media (pointer: coarse) {
+  .notice-trigger { min-height: var(--tap); }
+}
+
+/* The CSS trial floats above the app. Give its inline container a definite
+   width and leave both countdown actions available without expanding. */
+@media (min-width: 480px) {
+  .oc-keep { max-width: calc(100vw - 2 * max(var(--s-4), env(safe-area-inset-left), env(safe-area-inset-right))); }
+}
+.oc-keep .oc-keep-notice { width: min(30rem, 100%); container-type: normal; padding: 0; flex: 1 1 auto; }
+.oc-keep-notice .notice-trigger { flex: 1 1 auto; }
+.oc-keep-notice .notice-detail { display: flex; gap: var(--s-2); justify-content: center; }
+.oc-keep-notice .notice-detail[hidden] { display: none; }
+.top-notice .hub-security-notices, .top-notice .general-location { text-align: start; }
+@container (max-width: 32rem) {
+  .top-notice:is(.conn, .windows-agent-blocked, .runtime-pending-banner):not(.expanded) > :is(.btn, .icon-btn) {
+    display: none;
+  }
+}
+
+/* Keep the original dock flow when there are no replies (including an empty
+   wrapper). With chips, wrap the two groups at the current pane width. */
+.composer-shortcuts { display: contents; }
+.composer-shortcuts:has(> .qr) { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--s-2); }
+.composer-hit:has(.composer-shortcuts > .qr) > .work-bar.idle { display: none; }
+.composer-shortcuts:has(> .qr) > .quick-actions { margin-bottom: 0; max-width: 100%; }
+.composer-shortcuts:has(> .qr) > .quick-actions.qa-line { min-height: var(--tap); }
+.composer-shortcuts > .qr { flex: 0 1 max-content; max-width: 100%; }
+.composer-shortcuts > .qr:has(.qr-edit, .qr-menu) { flex-basis: 100%; }
+/* The whole strip can move below the actions. Its buttons stay in one
+   horizontally scrolling row at every width, with the fold button outside. */
+.composer-shortcuts .qr-list { flex-wrap: nowrap; }
+@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
+  .composer-shortcuts > .qr { flex-basis: 100%; }
+}

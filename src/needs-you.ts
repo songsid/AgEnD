@@ -77,6 +77,7 @@ export interface NeedsYouItem {
    * P2's fallback; otherwise the item opens the agent's chat, where it asks. Never the question or the asker. Each choice's
    * `text` is exactly what a press saves; the page shows it before the press, as P2's chat card does.
    */
+  hubAccessUrl?: string;
   hubPolicy?: { holdId: string; count: number; expiresAt: number; choiceId?: string; choices?: Array<{ level: 1 | 2 | 3; title: string; text: string }> };
   /** M-3632: held Hub work the owner may send back through the Hub's checks (Needs you → "Try again"). */
   hubRetry?: true;
@@ -98,7 +99,7 @@ export interface NeedsYouItem {
 
 export type NeedsYouReason =
   | "request_context_cutover"
-  | "host_health"
+  | "host_health" | "compatibility"
   | "contact_request" | "contact_restricted_suggestion"
   | "hang" | "exited" | "assist" | "question"                       // prompt
   | "permission" | "dangerous_command" | "login" | "dialog" | "grok_free_usage" | "terminal_input" | "codex_policy_recourse"   // awaiting_input
@@ -107,7 +108,7 @@ export type NeedsYouReason =
   | "delivery_uncertain" | "delivery_failed"                        // delivery
   | "missed_offline"                                                // missed while the fleet was down
   | "task_review" | "task_blocked" | "task_stalled" | "backend_signin" | "config_invalid" | "config_fallback"
-  | "hub_proposal" | "hub_execution_hold" | "hub_unavailable" | "hub_member_unavailable" | "hub_share_lapsed" | "hub_policy_setup"
+  | "hub_proposal" | "hub_execution_hold" | "hub_unavailable" | "hub_member_unavailable" | "hub_share_lapsed" | "hub_access" | "hub_policy_setup"
   | "tmux_hold"                                                     // M-2457: the bundled tmux's server/window held
   | "sub_topic_uncommitted";                                        // M-4350 PR 2: a sub-topic due for deletion holds uncommitted work
 
@@ -256,6 +257,7 @@ export interface NeedsYouInputs {
   hubExecution?: HubExecutionAttentionInput[];
   hubHolds?: HubHoldInput[];
   hubShareLapses?: HubShareLapseInput[];
+  hubAccess?: { id: string; since: number; url: string };
   hubPolicyHolds?: HubPolicyHoldInput[];
   runtimeUpdates?: RuntimeUpdateAttentionInput[];
   tmuxHolds?: TmuxHoldInput[];
@@ -429,6 +431,10 @@ export function deriveNeedsYou(inputs: NeedsYouInputs): NeedsYouItem[] {
   });
 
   // S-51: a held Hub says so once per side, with why; it is display-only (repair is local: settings, init, restart).
+  if (inputs.hubAccess) items.push({
+    id: `hub-access:${inputs.hubAccess.id}`, type: "hub", instance: "", reason: "hub_access",
+    detail: "", since: inputs.hubAccess.since, hubAccessUrl: inputs.hubAccess.url,
+  });
   for (const hold of inputs.hubHolds ?? []) items.push({
     id: `hub-hold:${hold.side}:${hold.code}:${hold.since}`, type: "hub", instance: "",
     // M-4142: the member side is this Fleet's connection to a Hub (the Hub itself may be running); the server side is the Hub here.

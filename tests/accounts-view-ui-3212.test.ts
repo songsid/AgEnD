@@ -214,7 +214,7 @@ describe("Settings → Agents → Accounts (#3212)", () => {
     await p.mount(h(A.AccountSelect, { id: "ag-account", backend: "claude-code", value: "", onChange: (v: string) => { picked = v; } }));
     await settle(8);
     const opts = [...p.root.querySelectorAll("#ag-account option")] as any[];
-    expect(opts.map((o) => [o.value ?? o.getAttribute("value") ?? "", text(o), !!o.disabled])).toEqual([["", "Fleet default (default connection)", false], ["personal", "personal — not connected", true], ["work", "work", false]]);
+    expect(opts.map((o) => [o.value ?? o.getAttribute("value") ?? "", text(o), !!o.disabled])).toEqual([["", "Fleet default (default connection)", false], ["default", "Default connection", false], ["personal", "personal — not connected", true], ["work", "work", false]]);
     const sel = p.root.querySelector("#ag-account"); sel.value = "work"; fire(sel, "change"); await settle(2);
     expect(picked).toBe("work");
   });

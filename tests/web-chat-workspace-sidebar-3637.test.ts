@@ -4,11 +4,15 @@ import { fire } from "./helpers/mini-dom.js";
 let p: AppPage, app: any, nav: any;
 const start = vi.fn(() => true), end = vi.fn();
 afterEach(async () => { if (p) { await p.unmount(); p.restore(); } app?.appStore.set({ chatWorkspace: null }); start.mockClear(); end.mockClear(); });
-async function mount(opts: { retained?: boolean; filtered?: boolean; favorite?: boolean; recent?: boolean; guest?: boolean } = {}) {
+async function mount(opts: { topic?: boolean; retained?: boolean; filtered?: boolean; favorite?: boolean; recent?: boolean; guest?: boolean } = {}) {
   p = page({ url: "http://127.0.0.1/ui/chat/alpha" });
   if (opts.guest) p.document.body.dataset.tier = "guest";
   app = await import("/assets/app-store.js"); nav = await import("/assets/instance-nav.js");
   const instances = ["alpha", "beta"].map(name => ({ name, tags: ["Group"], backend: "codex", status: "running" }));
+  if (opts.topic) {
+    const child = { ...instances[0], name: "alpha-sub1", parent: "alpha", sub_topic: { title: "Child", state: "open" } };
+    instances.push(child);
+  }
   app.applyStatus({ instances }); app.appStore.set({ chatWorkspace: { open() {}, label: () => "Open beside", ...(opts.retained ? {} : { dragStart: start, dragEnd: end }) } });
   nav.navStore.set({ order: { groups: new Map(), insts: new Map() }, collapsed: new Set(), filter: { q: opts.filtered ? "beta" : "", status: [], cli: [] },
     favorites: opts.favorite ? ["beta"] : [], sort: { mode: opts.recent ? "recent" : "custom", favs: "fixed" } });
@@ -25,6 +29,20 @@ it.each([{ filtered: true }, { favorite: true }, { recent: true }])("docks an ag
   expect(drag(row, "dragover", { clientY: 1 }).defaultPrevented).toBe(false);
   drag(row, "drop"); expect(JSON.stringify([...nav.navStore.get().order.insts])).toBe(before);
   drag(row, "dragend"); expect(end).toHaveBeenCalledOnce();
+});
+it("#5495 allows docking a child but rejects a parent dropped onto it", async () => {
+  await mount({ topic: true });
+  const parent = p.root.querySelector('[data-agent-row="alpha"] a.inst')!;
+  const child = p.root.querySelector('[data-agent-row="alpha-sub1"] a.inst')!;
+  drag(parent, "dragstart", { dataTransfer: transfer() });
+  expect(drag(child, "dragover", { clientY: -1 }).defaultPrevented).toBe(false);
+  expect(child.classList.contains("drop-before")).toBe(false);
+  expect(drag(child, "drop").defaultPrevented).toBe(false);
+  drag(parent, "dragend");
+  expect([...nav.navStore.get().order.insts]).toEqual([]);
+  drag(child, "dragstart", { dataTransfer: transfer() });
+  expect(start).toHaveBeenCalledWith("alpha-sub1", expect.anything());
+  drag(child, "dragend");
 });
 it("retained workspace entry keeps the old filtered list non-draggable", async () => {
   const row = await mount({ retained: true, filtered: true }); expect(row.getAttribute("draggable")).toBeNull();

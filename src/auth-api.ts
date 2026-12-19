@@ -178,6 +178,7 @@ const ASSETS: Readonly<Record<string, { file: string; type: string }>> = {
   "test-room.css": { file: join("shared", "test-room.css"), type: "text/css; charset=utf-8" },
   // M-2904: Stop in the chat's working bar (linked by panel-chat.js; an older app.css lacks it).
   "chat-work-bar.css": { file: join("shared", "chat-work-bar.css"), type: "text/css; charset=utf-8" },
+  "chat-motion.css": { file: join("shared", "chat-motion.css"), type: "text/css; charset=utf-8" },
   "host-install.css": { file: join("shared", "host-install.css"), type: "text/css; charset=utf-8" },
   "subagent-row.css": { file: join("shared", "subagent-row.css"), type: "text/css; charset=utf-8" },
   "tokens.css": { file: join("shared", "tokens.css"), type: "text/css; charset=utf-8" },
@@ -224,7 +225,7 @@ const ASSETS: Readonly<Record<string, { file: string; type: string }>> = {
     // #1665: the host-kept preferences and their browser cache.
     "app-prefs.js",
     // M-2738: the update line and its confirmation (static code; the update state is read behind the gate).
-    "app-update.js",
+    "app-update.js", "top-notice.js", "strip-text.js",
     // M-4381 PR2: a reload only when the page can't be trusted, keeping unsent text (static code and words; no data).
     "page-reload.js",
     // M-3770 1.4: the update card — its line, answers, pre-flight words and Settings controls (static code; the card is read behind the gate).

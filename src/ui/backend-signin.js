@@ -1,3 +1,5 @@
+import { TopNotice } from "/assets/top-notice.js";
+import { stripText } from "/assets/strip-text.js";
 // #2233: signing a backend in from the dashboard — the dialog, the line every admin page shows while a sign-in runs,
 // and the list Settings → Agents shows. Behind the session gate (/ui/js/); a guest's page never loads it.
 //
@@ -492,13 +494,10 @@ export function SignInLine() {
   const { login, structured } = useStore(signInStore);
   const active = structured?.login;
   if ((!login || login.phase !== "running") && active && active.phase !== "done" && !(active.phase === "failed" && active.reason)) {
-    return html`<div data-trust="status" class="conn op-line signin-line" role="status"><span>${tn("browserRunning", cliLabel(active.backend))}</span>
-      <button type="button" class="btn btn-sm" onClick=${() => openSignIn({ backend: active.backend })}>${tn("open")}</button></div>`;
+    return html`<${TopNotice} cls="conn op-line signin-line" summary=${stripText("browserRunning", cliLabel(active.backend))} actions=${html`<button type="button" class="btn btn-sm" onClick=${() => openSignIn({ backend: active.backend })}>${tn("open")}</button>`}><span>${tn("browserRunning", cliLabel(active.backend))}</span></${TopNotice}>`;
   }
   if (!login || login.phase !== "running") return null;
-  return html`<div data-trust="status" class="conn op-line signin-line" role="status">
-    <span>${tn("running", shownOf(login.backend, login.profile, login.usage === true), login.startedOn)}</span>
-    <button type="button" class="btn btn-sm" onClick=${() => openRunning(login)}>${tn("open")}</button></div>`;
+  return html`<${TopNotice} cls="conn op-line signin-line" summary=${stripText("running", cliLabel(login.backend))} actions=${html`<button type="button" class="btn btn-sm" onClick=${() => openRunning(login)}>${tn("open")}</button>`}><span>${tn("running", shownOf(login.backend, login.profile, login.usage === true), login.startedOn)}</span></${TopNotice}>`;
 }
 
 /** Which account a Claude Code sign-in is (masked e-mail and plan, as the host's own `claude auth status` said). An older server sends none: then nothing is shown. */

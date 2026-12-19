@@ -337,7 +337,8 @@ describe("M-4735 consecutive Hub posts", () => {
     expect(css).toContain(".hub-room-page .msg + .hub-continuation > .meta > .sender");
     expect(css).toMatch(/\.msg \+ \.hub-continuation\s*\{[^}]*margin-block-start: calc\(-1 \* var\(--s-4\)\)/);
     expect(css).toMatch(/\.msg-person:has\(\+ \.hub-continuation\)\s*\{[^}]*display: grid/);
-    expect(css).toContain("grid-template-columns: minmax(0, max-content) auto; justify-content: start;");
+    expect(css).toContain("grid-template-columns: minmax(0, max-content) 1fr;");
+    expect(css).toContain("> .msg-tools { place-self: center start; }");
     expect(css).toContain("li.hub-settings-row, .hub-agent-rooms li");
     expect(css).not.toMatch(/(^|[},])\s*\.hub-settings-row\s*[,\{]/m);
   });
@@ -1101,8 +1102,8 @@ describe("Hub message motion (#5242)", () => {
       fire(pg.root.querySelector(".hub-room-page #sendBtn") as any, "click");
       await settle(12);
       expect(calls).toHaveLength(1);
-      expect(calls[0].frames).toEqual([{ transform: "translateY(6px)", opacity: 0 }, { transform: "translateY(0)", opacity: 1 }]);
-      expect(calls[0].timing.duration).toBe(150);
+      expect(calls[0].frames).toEqual([{ transform: "translateY(4px)", opacity: 0 }, { transform: "translateY(0)", opacity: 1 }]);
+      expect(calls[0].timing.duration).toBe(200);   // #5500: --t-med (its fallback here: the test DOM has no tokens.css)
       const acknowledged = msgs(pg).find(m => !m.classList.contains("out") && m.textContent.includes("Local send"));
       expect(acknowledged?.querySelector(".body") === calls[0].effect.target).toBe(true);
       const post = { id: "motion", roomId, at: Date.now(), text: "Hello", mentions: [], author: { kind: "person", id: "alex", name: "Alex" } };

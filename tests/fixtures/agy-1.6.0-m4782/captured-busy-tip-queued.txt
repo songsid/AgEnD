@@ -1,0 +1,42 @@
+
+
+      ▄▀▀▄        Antigravity CLI 1.6.0
+     ▀▀▀▀▀▀       Enterprise Gateway
+    ▀▀▀▀▀▀▀▀      rig-model
+   ▄▀▀    ▀▀▄     /work
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────
+> hello from the audit
+
+  ok from the rig
+⣻  Generating...
+└ Tip: Press shift+tab to cycle modes (default, accept-edits, plan).
+▸ SLOW turn please (alt+m to send immediately)
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Press up to edit queued messages                                                                                                 rig-model
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

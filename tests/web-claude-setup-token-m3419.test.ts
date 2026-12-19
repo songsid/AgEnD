@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { page, settle, h, type AppPage } from "./helpers/app-harness.js";
 import { fire } from "./helpers/mini-dom.js";
 let p:AppPage,ui:any,i18n:any,requests:any[]=[],answer:(request:any)=>any;
@@ -61,4 +61,23 @@ it.each(["en", "zh-TW"])("%s unsupported step ends the waiting state with a conc
  expect(p.root.textContent).not.toContain(language === "en" ? "Waiting for Claude’s sign-in page" : "正在等候 Claude 登入頁面");
  expect(button(language === "en" ? "Get a token for me" : "幫我取得權杖").disabled).toBe(false);
  expect(busy.at(-1)).toBe(false); expect(saved).toEqual([]);
+});
+
+it("two stalled reads stop polling, release the dialog and never repeat a sign-in action", async () => {
+ const id = "a".repeat(32), busy: boolean[] = [];
+ answer = ({ body }) => body.operation === "read" ? new Promise(() => {}) :
+  { started: id, login: { id, phase: "authorization", url: "https://claude.ai/oauth/authorize?fixture=1" } };
+ await p.mount(h(ui.ClaudeTokenFetch, { read: { ok: true, setupTokenOnly: true }, onBusy: (v: boolean) => busy.push(v) }));
+ vi.useFakeTimers();
+ try {
+  fire(button("Get a token for me"), "click");
+  await vi.advanceTimersByTimeAsync(32000);
+  expect(requests.map(r => r.body.operation)).toEqual(["start", "read", "read"]);
+  expect(p.root.querySelector('[role="alert"]').textContent).toContain("could not be confirmed saved");
+  expect(busy.at(-1)).toBe(false);
+  expect(button("Get a token for me").disabled).toBe(false);
+ } finally {
+  vi.useRealTimers();
+  await p.unmount();
+ }
 });

@@ -501,6 +501,53 @@ describe("AGEND-138 (#3486): Settings → Devices on a fleet with a chat connect
 });
 
 describe("AGEND-138 (#3486): Sign out everywhere moved here from the session menu", () => {
+  it.each(["success", "unmounted", "refused", "cancel", "other device"])("installed badge after %s", async outcome => {
+    const { appStore } = await import("/assets/app-store.js");
+    const { watchAppBadge } = await import("/assets/app-install.js");
+    const w = await open(CHAT);
+    const calls: (number | string)[] = [];
+    const stop = watchAppBadge(appStore, (s: any) => s.needs.length, {
+      matchMedia: () => ({ matches: true }),
+      navigator: { setAppBadge: (n: number) => calls.push(n), clearAppBadge: () => calls.push(0) },
+    });
+    const previous = appStore.get();
+    const assign = vi.spyOn(location, "assign").mockImplementation(url => { calls.push(String(url)); });
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    try {
+      appStore.set({ endAppBadge: stop, needs: Array.from({ length: 4 }, () => ({})) });
+      expect(calls.at(-1)).toBe(4);
+      calls.length = 0;
+      if (outcome === "other device") {
+        await w.click(w.$(`[data-signout="${"d".repeat(16)}"]`));
+        await w.click(w.$("#devSignOutGo"));
+        expect(w.posts()).toEqual([["/ui/devices/signout", { handle: "d".repeat(16) }]]);
+      } else {
+        if (outcome === "refused") answers["DELETE /auth/sessions"] = { status: 403, body: {} };
+        (globalThis as any).fetch = async (...args: Parameters<typeof fakeFetch>) => {
+          const response = fakeFetch(...args);
+          if (args[1]?.method === "DELETE") await pending;
+          return response;
+        };
+        await w.click(w.$("#devicesSignOutAll"));
+        await w.click(w.$(outcome === "cancel" ? "#devSignOutAllCancel" : "#devSignOutAllGo"));
+        expect(sent.filter(s => s.method === "DELETE")).toHaveLength(outcome === "cancel" ? 0 : 1);
+        if (outcome === "unmounted") await p.unmount();
+        expect(calls).toEqual([]);
+        release();
+        await settle(8);
+      }
+      appStore.set({ needs: Array.from({ length: 7 }, () => ({})) });
+      expect(calls).toEqual(outcome === "success" ? [0, "/signin"] : outcome === "unmounted" ? [0] : [7]);
+    } finally {
+      release();
+      (globalThis as any).fetch = fakeFetch;
+      assign.mockRestore();
+      stop();
+      appStore.set({ endAppBadge: previous.endAppBadge, needs: previous.needs });
+    }
+  });
+
   it("asks first (and says what it ends), then DELETEs /auth/sessions and goes to the sign-in page", async () => {
     const w = await open(CHAT);
     expect(w.$("#devicesSignOutAll").disabled).toBe(false);

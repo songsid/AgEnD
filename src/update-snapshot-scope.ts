@@ -198,6 +198,8 @@ export const WRITER_INVENTORY: readonly Writer[] = [
   home("assistant-inbox", "post-commit", "personal assistant reply notifications"),
   home("muse-door-tokens.json", "post-commit", "Muse door owner tokens (muse-door-tokens)"),
   home("pending-owner-notices.json", "post-commit", "owner notices"),
+  home("setup-complete.json", "post-commit", "setup marker (setup-marker markSetupComplete; first-run trial eligibility reads it)"),
+  home("first-run-duel-offered.json", "post-commit", "first-run two-agent trial once-per-fleet record (first-run-duel)"),
   home("skipped-skills.json", "post-commit", "skill sync"),
   home("web-app-icon", "post-commit", "web settings"),
   home("web-authority.json", "post-commit", "web sign-in"),

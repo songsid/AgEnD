@@ -20,6 +20,10 @@ import { adapterOf, requestContextTmuxRunner } from "./adapters/registry.js";
 import { adapterConfigOf, selectAdapter } from "./adapters/select.js";
 import { REMOVED_BACKENDS, isRemovedBackend, removedBackendMessage } from "./backend/removed.js";
 import { subTopicOf } from "./sub-topic.js";
+
+/** M-4759: a sub-topic's tool_set is its parent's as the start read it; anything else (a named one, a parent changed since)
+ *  creates nothing. */
+export const SUB_TOPIC_TOOL_SET_REFUSAL = "The sub-topic takes its parent's tool_set, and the parent's changed since it was started.";
 import { existsSync, readFileSync, mkdirSync, realpathSync, writeFileSync, statSync, lstatSync, renameSync, mkdtempSync } from "node:fs";
 import { ensureInstanceDir } from "./private-dir.js";
 import { assertNoSessionOomStop } from "./session-oom-stop.js";
@@ -52,13 +56,14 @@ import type { TmuxControlClient } from "./tmux-control.js";
 import type { FleetInstructionsParams } from "./instructions.js";
 import type { DeliveryStatus } from "./status-emojis.js";
 import { clearPausedMarker, hasPausedMarker, isOpenCodeLimit, isSignInPause, readPausedAt, readPausedLogin, readPauseReason, writePausedLogin, writePausedMarker, type PauseReason, type WakeReason } from "./pause-marker.js";
-import { antigravityCapKey, reportProviderRateLimit } from "./usage/provider-alerts.js";
+import { antigravityCapKey, bindAntigravityLogin, reportProviderRateLimit } from "./usage/provider-alerts.js";
 import { isFleetStartCommandLine } from "./fleet-lock.js";
 import { GENERAL_PAUSE_ERROR, isGeneralInstance, GENERAL_NAME } from "./general-instance.js";
 import { resolveToolSet, toolSetGrantRefusal } from "./tool-permissions.js";
 import { BACKEND_AUTH_CHECKS, checkAuthStatus, LOGIN_FLOWS } from "./login-flows.js";
-import { CHAT_PROFILE_LOGIN_BACKENDS, credentialHomeSpec, credentialProfileLaunch, credentialProfileLoginCommand, instanceCredentialProfile } from "./backend/credential-profile.js";
-import { managedClaudeAuthVerdict } from "./claude-credential-launch.js";
+import { CHAT_PROFILE_LOGIN_BACKENDS, credentialHomeSpec, credentialProfileStoreHome, credentialProfileLaunch, credentialProfileLoginCommand, instanceCredentialProfile } from "./backend/credential-profile.js";
+import { managedClaudeAuthVerdict, claudeSubscriptionSuppressed } from "./claude-credential-launch.js";
+import { currentReading } from "./usage/codex-generation.js";
 import { fetchClaudeUsage, fetchCodexUsage, type ProviderUsage } from "./usage/providers.js";
 import type { CapacityNudgePauseGuard } from "./daemon.js";
 import type { SpawnGate } from "./spawn-gate.js";
@@ -252,7 +257,13 @@ export function getUnsafeInstanceDaemonPidReason(pid: number, dataDir: string): 
  * before the Daemon clones the config). `unknownEnd(ended)`: the start failed and its CLI was not proven gone — the
  * sign-in stays held until `ended()` says so.
  */
-export interface CredentialHold { published(): void; release(): void; current(config: InstanceConfig): boolean; unknownEnd(ended: () => Promise<boolean>): void }
+export interface CredentialHold {
+  reserveProcess?: () => { started(pid: number | null | undefined): void };
+  published(): void;
+  release(): void;
+  current(config: InstanceConfig): boolean;
+  unknownEnd(ended: () => Promise<boolean>): void;
+}
 
 export interface LifecycleContext {
   resetHubReception?(name: string, config: InstanceConfig): void;
@@ -400,9 +411,9 @@ export interface LifecycleContext {
   configureRequestContextBeforeStart?(name: string, daemon: Daemon, config: InstanceConfig, preparation?: RequestContextStartPreparation): void;
   inheritContactOrigin?(source: string, target: string): void;
   /** Test/integration seam for the non-LLM Codex quota second opinion. */
-  verifyCodexQuota?(): Promise<CodexQuotaVerdict>;
+  verifyCodexQuota?(profile: string | null): Promise<CodexQuotaVerdict>;
   /** Test/integration seam for the non-LLM Claude quota second opinion. */
-  verifyClaudeQuota?(): Promise<ClaudeQuotaVerdict>;
+  verifyClaudeQuota?(profile: string | null): Promise<ClaudeQuotaVerdict>;
   startStatuslineWatcher(name: string): void;
   stopStatuslineWatcher(name: string): void;
   reactMessageStatus(instanceName: string, chatId: string, messageId: string, status: DeliveryStatus, threadId?: string): void;
@@ -592,7 +603,7 @@ type ClaudeUsageResult = Omit<ProviderUsage, "id" | "name">;
  * window prove nothing.
  */
 export function codexQuotaVerdictFromUsage(usage: CodexUsageResult): CodexQuotaVerdict {
-  if (usage.status !== "ok") return "unknown";
+  if (!currentReading(usage) || usage.status !== "ok") return "unknown";
   const windows = usage.metrics.filter(metric =>
     metric.type === "percent"
     && typeof metric.used === "number"
@@ -714,10 +725,10 @@ export class InstanceLifecycle {
    * one in-flight check instead of each spawning their own.
    */
   private authVerifyCache = new Map<string, { at: number; promise: Promise<"valid" | "invalid" | "unknown"> }>();
-  /** Same-tick Codex quota alerts join one live usage probe. */
-  private codexQuotaVerifyInFlight: Promise<CodexQuotaVerdict> | null = null;
-  /** Same-tick Claude quota alerts join one live usage probe. */
-  private claudeQuotaVerifyInFlight: Promise<ClaudeQuotaVerdict> | null = null;
+  /** Only alerts for the same Codex launch account can share a live reading. */
+  private readonly codexQuotaVerifyInFlight = new Map<string | null, Promise<CodexQuotaVerdict>>();
+  /** Only alerts for the same Claude launch account can share a live reading. */
+  private readonly claudeQuotaVerifyInFlight = new Map<string | null, Promise<ClaudeQuotaVerdict>>();
   /**
    * Minimum gap between MCP-revival auto-restarts of one instance. Kept here —
    * not in the daemon — because each restart replaces the daemon object, which
@@ -870,26 +881,32 @@ export class InstanceLifecycle {
     return profile ? `${backend}:${profile}` : backend;
   }
 
-  private verifyCodexQuota(): Promise<CodexQuotaVerdict> {
-    if (this.codexQuotaVerifyInFlight) return this.codexQuotaVerifyInFlight;
-    const verify = this.ctx.verifyCodexQuota ?? (() => verifyCodexQuotaStatus());
-    const promise = verify().catch(() => "unknown" as const);
-    this.codexQuotaVerifyInFlight = promise;
-    void promise.finally(() => {
-      if (this.codexQuotaVerifyInFlight === promise) this.codexQuotaVerifyInFlight = null;
-    });
+  private accountQuota<T extends string>(pending: Map<string | null, Promise<T>>, profile: string | null,
+    probe: () => Promise<T>, fallback: T): Promise<T> {
+    const running = pending.get(profile);
+    if (running) return running;
+    const promise = probe().catch(() => fallback).finally(() => pending.delete(profile));
+    pending.set(profile, promise);
     return promise;
   }
 
-  private verifyClaudeQuota(): Promise<ClaudeQuotaVerdict> {
-    if (this.claudeQuotaVerifyInFlight) return this.claudeQuotaVerifyInFlight;
-    const verify = this.ctx.verifyClaudeQuota ?? (() => verifyClaudeQuotaStatus());
-    const promise = verify().catch(() => "unknown" as const);
-    this.claudeQuotaVerifyInFlight = promise;
-    void promise.finally(() => {
-      if (this.claudeQuotaVerifyInFlight === promise) this.claudeQuotaVerifyInFlight = null;
-    });
-    return promise;
+  private verifyCodexQuota(profile: string | null): Promise<CodexQuotaVerdict> {
+    return this.accountQuota(this.codexQuotaVerifyInFlight, profile, async () => {
+      if (this.ctx.verifyCodexQuota) return this.ctx.verifyCodexQuota(profile);
+      const home = profile === null ? undefined : credentialProfileStoreHome(getAgendHome(), "codex", profile);
+      return verifyCodexQuotaStatus(() => fetchCodexUsage(home));
+    }, "unknown");
+  }
+
+  private verifyClaudeQuota(profile: string | null): Promise<ClaudeQuotaVerdict> {
+    return this.accountQuota(this.claudeQuotaVerifyInFlight, profile, async () => {
+      if (this.ctx.verifyClaudeQuota) return this.ctx.verifyClaudeQuota(profile);
+      // A separate usage-only login cannot disprove a managed credential's CLI alert.
+      const dir = getAgendHome();
+      if (claudeSubscriptionSuppressed(dir, profile)) return "unknown";
+      const home = profile === null ? undefined : credentialProfileStoreHome(dir, "claude-code", profile);
+      return verifyClaudeQuotaStatus(() => fetchClaudeUsage(home, profile === null ? { besideProfiles: true } : { profile }));
+    }, "unknown");
   }
 
   /**
@@ -1212,8 +1229,13 @@ export class InstanceLifecycle {
   attachIncidentHandlers(name: string, daemon: IncidentEventSource, launch?: { backend: string; profile: string | null }): void {
     // AGEND-250 (#3771 review P2-6): the credential this daemon was LAUNCHED with, fixed at launch. An agent that keeps running after its account was changed in the configuration still runs as,
     // and hits the quota of, the account it started with. AGEND-251: and a change saved while the START was still awaiting is "after the launch" too, backend included.
+    // A missing binding or a Windows runtime is not evidence of a shared host login.
+    const instance = this.ctx.fleetConfig?.instances?.[name];
+    const hostBound = instance ? !isWindowsInstance(instance) : launch !== undefined;
     const launchedBackend = launch?.backend ?? this.backendOf(name);
     const launchedProfile = launch ? launch.profile : this.profileOf(name, launchedBackend);
+    const agySlot = launchedBackend === "antigravity" ? antigravityCapKey(launchedProfile) : null;
+    const sameAgyLogin = agySlot ? bindAntigravityLogin(agySlot) : undefined;
     if(daemon.usesNativePane?.())daemon.on("native_pane_exited",safeHandler((data:{name:string;snapshot:RuntimePaneSnapshot;owner:InteractionOwner})=>this.nativePaneExited(name,daemon as Daemon,data),this.ctx.logger,`daemon.native_pane_exited[${name}]`));
     daemon.on("capacity_nudge_cancelled", safeHandler((data: { reason: string; target: string }) => {
       const reason = data.reason === "the user cancelled" ? t("inst.codex_retry_cancel_reason_user")
@@ -1690,8 +1712,8 @@ export class InstanceLifecycle {
       // API keeps reporting its buckets as barely used while the CLI is blocked
       // (verified live — 0% used and "Individual quota reached" in the same
       // minute). Remember it so /usage can overlay the truth on that row.
-      if (data.type === "quota" && launchedBackend === "antigravity") {
-        reportProviderRateLimit(antigravityCapKey(launchedProfile), data.message);
+      if (data.type === "quota" && agySlot && sameAgyLogin?.()) {
+        reportProviderRateLimit(agySlot, data.message);
       }
 
       // Codex keeps old errors in pane scrollback. After a restart, the new
@@ -1709,8 +1731,8 @@ export class InstanceLifecycle {
       // ChatGPT-plan feature, so an account that cannot be asked is almost
       // always a plain one, and a wrongly paused reserve wakes with /wake while
       // a missed pause fails silently forever.
-      if (data.type === "quota" && data.action === "pause" && !data.skipUsageVerify && this.backendOf(name) === "codex") {
-        const verdict = await this.verifyCodexQuota();
+      if (data.type === "quota" && data.action === "pause" && !data.skipUsageVerify && launchedBackend === "codex") {
+        const verdict = hostBound ? await this.verifyCodexQuota(launchedProfile) : "unknown";
         this.ctx.logger.info({ name, backend: "codex", decision: verdict === "available" || verdict === "reserve" ? "ignore" : "pause", evidence: `usage-${verdict}` },
           `codex usage-limit decision: decision=${verdict === "available" || verdict === "reserve" ? "ignore" : "pause"} evidence=usage-${verdict}`);
         if (verdict === "available") {
@@ -1734,9 +1756,9 @@ export class InstanceLifecycle {
       // fallback to a local statusline, timeout, or missing credentials remains
       // fail-closed. `verifyQuota` lets a notify-only pattern request the same
       // second opinion without entering the destructive pause action below.
-      if (data.type === "quota" && this.backendOf(name) === "claude-code"
+      if (data.type === "quota" && launchedBackend === "claude-code"
         && (data.action === "pause" || data.verifyQuota)) {
-        const verdict = await this.verifyClaudeQuota();
+        const verdict = hostBound ? await this.verifyClaudeQuota(launchedProfile) : "unknown";
         if (verdict === "available") {
           this.ctx.logger.debug({ name, backend: "claude-code" },
             "quota pattern ignored — live usage has capacity (stale pane history)");
@@ -2236,6 +2258,7 @@ export class InstanceLifecycle {
     // The runner has the whole start-up surface used below (see `LaunchSurface`).
     const daemon = adapter.runner as Daemon;
     launched = daemon;
+    if (credentialHold?.reserveProcess) daemon.reserveCodexProcess = credentialHold.reserveProcess;
     if (this.ctx.configureRequestContextBeforeStart) {
       this.ctx.configureRequestContextBeforeStart(name, daemon, config, requestContextStart);
       check();
@@ -3193,7 +3216,14 @@ export class InstanceLifecycle {
     // credited at the commit only while it is still the same agent: one replaced or re-created meanwhile gets nothing.
     const creatorPin = deploymentCreator !== undefined ? deploymentCreator
       : originCaller ? pinCreator(this.ctx.fleetConfig?.instances, originCaller) : null;
-    if (grantCaller && this.ctx.fleetConfig) {
+    // M-4759 (the leader's ruling, 12-18): a sub-topic is started only by a person (Start, or accepting a proposal: the
+    // web's admin routes), and it is its parent's copy — the parent's own tool_set, never above it. So the agent grant
+    // cap (#804/#814, for an agent's own create_instance) doesn't apply to it; nothing else may name its tool_set.
+    if (subTopic) {
+      const parentNow = this.ctx.fleetConfig?.instances && Object.hasOwn(this.ctx.fleetConfig.instances, subTopic.parent) ? this.ctx.fleetConfig.instances[subTopic.parent] : undefined;
+      if (args.tool_set !== undefined || !parentNow || parentNow.tool_set !== subTopic.inherited.tool_set) { respond(null, SUB_TOPIC_TOOL_SET_REFUSAL); return; }
+    }
+    if (grantCaller && this.ctx.fleetConfig && !subTopic) {
       const instances = this.ctx.fleetConfig.instances;
       const creatorConfig = instances && Object.hasOwn(instances, grantCaller) ? instances[grantCaller] : undefined;
       const grantError = toolSetGrantRefusal({

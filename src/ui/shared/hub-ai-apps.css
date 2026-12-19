@@ -10,8 +10,34 @@
 .hub-ai-apps .s-disclosure-body { padding: var(--s-3); }
 .hub-ai-apps .hub-app-entry { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; }
 .hub-ai-apps .hub-app-disconnect { justify-self: end; }
+.hub-ai-apps .hub-answer-rules { grid-column: 1 / -1; display: grid; gap: var(--s-2); min-width: 0; padding-top: var(--s-2); }   /* M-4795: the agent's answer rules under its app row, full width */
+.hub-ai-apps .hub-answer-rules textarea { font-family: inherit; }
+.hub-ai-apps .hub-answer-rules :is(label, p) { margin: 0; }
+.hub-ai-apps .hub-answer-rules-count { justify-self: end; }
 
 @media (max-width: 600px) {
   .hub-ai-apps .hub-app-entry { grid-template-columns: minmax(0, 1fr); gap: var(--s-2); }
   .hub-ai-apps .hub-app-disconnect { justify-self: start; }
 }
+/* M-4806: the external-agent card's steps — each command whole (wrapped, never cut), its Copy beside it (under it on a
+   narrow screen); the agent's instruction the same way. */
+/* The steps are numbered (the page's list reset takes the markers away). */
+.hub-bridge-steps { margin: 0; padding-inline-start: 1.6em; display: grid; gap: var(--s-3); list-style: decimal; }
+.hub-bridge-steps > li::marker { color: var(--text-2); font-weight: var(--fw-semibold); }
+.hub-bridge-steps > li > span { display: block; margin-bottom: var(--s-1); }
+.hub-bridge-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
+/* A bordered box, so it stands apart from the card in both themes; as tall as its Copy beside it. */
+.hub-bridge-line code { flex: 1 1 16rem; min-width: 0; min-height: 32px; box-sizing: border-box; padding: 6px var(--s-2);
+  border: 1px solid var(--border-strong); border-radius: var(--r-sm); background: var(--surface-2);
+  font-family: var(--font-mono); font-size: var(--fs-xs); white-space: pre-wrap; overflow-wrap: anywhere; }
+.hub-bridge-line .hub-app-button { flex: none; }
+/* M-4808 (Lumen): each word of a command stays whole (no break at "orca-ide"'s hyphen); a word longer than the box still
+   wraps inside itself. The result of a Copy sits by its button, across the line's full width. */
+.hub-bridge-word { display: inline-block; max-width: 100%; overflow-wrap: anywhere; }
+.hub-bridge-done { flex: 1 0 100%; color: var(--text-2); }
+/* M-4808 (Lumen): in dark the Copy pills had a faint edge against the card: a stronger one there; light keeps the
+   button's own (dark is the tokens' default; light is the preference or the chosen theme). */
+.hub-bridge-line .hub-app-button { border-color: var(--border-strong); }
+@media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) .hub-bridge-line .hub-app-button { border-color: var(--border); } }
+:root[data-theme="light"] .hub-bridge-line .hub-app-button { border-color: var(--border); }
+.hub-bridge-card a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }

@@ -312,7 +312,7 @@ export function membershipCard(row) {
  * Seam-1 messages (newest last) → the thread's messages. `ids`: a Map from a message id to its number in this thread
  * (the thread's keys and quotes are numbers), extended here in arrival order and kept by the caller.
  */
-export function toThreadMessages(messages, { meId, ids, direct = false, expanded = new Set(), summarise = false, names = new Map(), agentBusy = false }) {
+export function toThreadMessages(messages, { meId, ids, roomId, direct = false, expanded = new Set(), summarise = false, names = new Map(), agentBusy = false }) {
   // Compare identities across loaded messages, including older pages and folded answers.
   // Repeated posts from one agent do not make its name ambiguous.
   const senders = new Map();
@@ -378,7 +378,8 @@ export function toThreadMessages(messages, { meId, ids, direct = false, expanded
     const continues = kind === "person" && !author.via && !!author.id &&
       previous?.author?.kind === "person" && !previous.author.via && previous.author.id === author.id &&
       Number.isFinite(previous.at) && Number.isFinite(m.at) && dayKey(previous.at) === dayKey(m.at);
-    const state = askState(askOf(m, messages)), sourceBadge = roomSource(author);
+    const state = askState(askOf(m, messages)), sourceBadge = kind === "person" && !author.via && author.id && roomId
+      ? { kind: "person", id: author.id, room: roomId } : roomSource(author);
     const sender = authorLine(author, mine, direct);
     if (kind === "agent" && !author.via && author.name && author.owner?.name && sourceBadge) {
       // Older rows have no agentKind. Keep their original ownership line in the source details.
@@ -403,7 +404,7 @@ export function toThreadMessages(messages, { meId, ids, direct = false, expanded
       // M-4257 (#4971): a person's own .html file gets the same preview card as an agent's — untrusted, in the Hub's isolated
       // preview frame (no Hub cookie, page or other file; connect-src 'none'). Their ```html text stays code, as before.
       ...(kind === "person" && !author.via && Array.isArray(m.files) && m.files.length ? { htmlFileCards: true } : {}),
-      roomMessage: m.id, ...(continues ? { hubContinuation: true } : {}),
+      roomMessage: m.id, ...(author.agentKind==="external"?{externalAnswer:true}:{}), ...(continues ? { hubContinuation: true } : {}),
       shareablePreview: kind === "agent" && !m.removed && (direct ? m.id.endsWith(":answer")
         : !!m.answerTo && byId.get(m.answerTo)?.author?.id === meId && !byId.get(m.answerTo)?.author?.via),
       canModerate: kind !== "system" && (!m.stage || m.stage === "answered"),
@@ -485,7 +486,7 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
   };
   // The optional second subscriber argument identifies just the rows to animate
   // after render. Pages, reconnects and outbox patches never supply arrivals.
-  const changed = (notice, arrival) => { settleEnded(); ordered(); st.view = toThreadMessages(st.messages, { meId: st.detail?.me?.id || meId, ids, direct: st.detail?.room?.kind === "direct", expanded,
+  const changed = (notice, arrival) => { settleEnded(); ordered(); st.view = toThreadMessages(st.messages, { roomId, meId: st.detail?.me?.id || meId, ids, direct: st.detail?.room?.kind === "direct", expanded,
     summarise: st.detail?.room?.kind === "group" && (st.detail?.members || []).some((x) => x.kind === "assistant") && !closedNow(),
     names: new Map((st.detail?.members || []).filter((x) => x && typeof x.id === "string").map((x) => [x.id, x.kind === "assistant" ? hroom("roomAssistant") : String(x.name || "")])),
     // M-4127: a 1:1's agent reported (by its fleet) as working on a turn; the Hub's room.changed keeps it current.

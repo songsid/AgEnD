@@ -1,0 +1,10 @@
+{
+  "version": "2.5.0",
+  "agend": {
+    "forcedUpdates": {
+      "schema": 1,
+      "claudeSerious": [{ "from": "2.1.349", "until": "2.1.352", "minAgend": "2.5.0" }],
+      "codexMinimum": [{ "from": "1.0.0", "until": "2.6.0", "minCodex": "0.177.1" }]
+    }
+  }
+}

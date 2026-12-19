@@ -128,6 +128,15 @@ describe("Keep sign-in alive on the Accounts rows (#3292)", () => {
     expect(saved).toBe(0);
     (globalThis as any).fetch = fetchFake;
   });
+  it("Codex never promises a takeover time while the old process may still hold it", async () => {
+    const row = view.clis[1].rows[0];
+    row.usedBy = { agents: [], classic: [], fleetDefault: false };
+    row.keepAlive.lastOutcome = "in_use";
+    await mount();
+    const k = ka("codex", "default");
+    expect(text(k.querySelector(".s-keepalive-last"))).toBe("An agent is still using this account.");
+    expect(k.querySelector(".s-keepalive-takeover")).toBeNull();
+  });
   it("#3313 review P2-7: a finished check (the server's backend_login event) reads the view again — no refresh call of the test's own", async () => {
     await mount();
     expect(streamHandlers.backend_login?.length).toBe(1);

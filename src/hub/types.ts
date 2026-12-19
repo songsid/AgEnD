@@ -77,7 +77,7 @@ export type HubRoomListResult = { ok: true; exposureId: ExposureId; rooms: reado
   | { ok: false; exposureId: ExposureId; code: HubRoomPostRefusalCode; retryAt?: Millis };
 export interface HubRoomPost { direct?:true; attachments?:HubAttachmentRef[]; exposureId: ExposureId; room: string; text: string; idempotencyKey: string; onBehalfOf?: { receiptId: string }; mentionFeedback?: true }
 export type HubRoomMembersRequest = { exposureId: ExposureId; room: string;v2?:true } & import("./room-members-model.js").RoomMemberOptions;
-export type HubRoomMembersResult = import("zod").z.infer<typeof import("./room-members-model.js").boundedRoomMembersSchema> | { ok: true; roomId: RoomId; members: readonly { id: string; kind: "person" | "agent" | "assistant"; name: string; presence: string; owner?: { name: string }; presenceReason?: string; presenceNote?: string }[] }
+export type HubRoomMembersResult = import("zod").z.infer<typeof import("./room-members-model.js").boundedRoomMembersSchema> | { ok: true; roomId: RoomId; members: readonly { id: string; kind: "person" | "agent" | "assistant" | "external"; name: string; presence: string; owner?: { name: string }; presenceReason?: string; presenceNote?: string }[] }
   | { ok: false; code: HubRoomPostRefusalCode; retryAt?: Millis;message?:string; rooms?: readonly { id: RoomId; name: string }[] };
 export interface HubPeopleSearch { exposureId: ExposureId; q: string }
 export type HubPeopleSearchResult = { ok: true; people: readonly { id: string; name: string; login: string }[]; truncated: boolean }
@@ -210,6 +210,7 @@ export type HubServerFrame =
   | HubFrame<"pairing.notice-v2", Exclude<HubPairingNotice, { source: "code" }>>
   | HubFrame<"pairing.notice-v3", HubPairingNotice>
   | HubFrame<"pairing.notice-reviewed", { id: string }>
+  | HubFrame<"access.pending", { first: { id: string; since: number } | null }>
   | HubFrame<"hub.restarting", { version: string; expectedBy: number }>
   | HubFrame<"question.withdraw", import("./question-withdraw-model.js").HubQuestionWithdraw>
   | HubFrame<"relocate", HubRelocation>

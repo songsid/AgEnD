@@ -18,7 +18,7 @@
 import { CANVAS_WORKER_EXPERIMENTAL_MESSAGE } from "./web-experimental.js";
 import type { RequestContextCallAdmission } from "./request-context-call.js";
 import type { RequestContextV1 } from "./request-context-protocol.js";
-import { OPERATOR, QUICK_REPLIES } from "./web-prefs.js";
+import { OPERATOR, QUICK_REPLIES, QUICK_REPLIES_LIMIT, replyLimitOf } from "./web-prefs.js";
 import type { WebPrefsStore } from "./web-prefs.js";
 import type { OwnerCssStore } from "./web-owner-css-store.js";
 import { DEFAULT_PLACEMENTS } from "./web-identity-palette.js";
@@ -137,7 +137,11 @@ export class WebSettingsTools {
     if (view.unreadable) return failed("prefs_unreadable");
     const replies = [...((view.values[QUICK_REPLIES] as Record<string, string[]> | undefined)?.[key] ?? [])];
     const { action, position, to, text } = args;
-    if (action === "list") return { ok: true, replies };
+    const limit = replyLimitOf(view.values[QUICK_REPLIES_LIMIT]);   // M-4755: the admin's limit per list
+    if (action === "list") return { ok: true, replies, limit };
+    if (action === "add" && text !== undefined && replies.length >= limit) {
+      return failed("quick_replies_limit", `This list holds at most ${limit} quick replies (Settings → Quick replies). Remove or edit one instead.`);
+    }
     if (action === "add" && text !== undefined) replies.push(text);
     else if (!position || position > replies.length) return failed("position");
     else if (action === "edit" && text !== undefined) replies[position - 1] = text;
@@ -147,7 +151,7 @@ export class WebSettingsTools {
     const result = this.deps.prefs.updateReplies(key, replies);
     if (!result.ok) return failed(result.error);
     if (result.changed.length) this.deps.announce();
-    return { ok: true, replies };
+    return { ok: true, replies, limit };
   }
 
   /** The page's /ui/prefs write, for these keys, with its validation (parsePatch) and its announcement. */

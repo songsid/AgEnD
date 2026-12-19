@@ -1,0 +1,424 @@
+{
+  "sourceHead": "6c570bed84702776ec8cbecf7ad6e41c0bea7709",
+  "dirty": [],
+  "checks": [
+    {
+      "name": "desk-light-en: the link reads Manage this account",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en: the link goes to that account's Settings row",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en: its bubble is a region (focus can move into it)",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en: the link has its own line in the bubble",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en/1-panel-manage: no chat-id shape on the page",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en/1-panel-manage: no horizontal overflow",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en: Settings focuses the account's row",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en: the row is on screen",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en: no gone note for an account that is here",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en/2-settings-row: no chat-id shape on the page",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en/2-settings-row: no horizontal overflow",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en: the row's button reads View usage",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en: one card is marked, the account's",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en: the card has the focus",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en: full cards, no compact toggle in this dialog",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en/3-view-usage: no chat-id shape on the page",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en/3-view-usage: no horizontal overflow",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en: closing gives the focus back to View usage",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en: the gone note",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en: the gone note is on screen",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en/4-gone: no chat-id shape on the page",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en/4-gone: no horizontal overflow",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en: no page errors",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en: no CSP violations",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW: the link reads 管理這個帳號",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW: the link goes to that account's Settings row",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW: its bubble is a region (focus can move into it)",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW: the link has its own line in the bubble",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW/1-panel-manage: no chat-id shape on the page",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW/1-panel-manage: no horizontal overflow",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW: Settings focuses the account's row",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW: the row is on screen",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW: no gone note for an account that is here",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW/2-settings-row: no chat-id shape on the page",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW/2-settings-row: no horizontal overflow",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW: the row's button reads 查看用量",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW: one card is marked, the account's",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW: the card has the focus",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW: full cards, no compact toggle in this dialog",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW/3-view-usage: no chat-id shape on the page",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW/3-view-usage: no horizontal overflow",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW: closing gives the focus back to View usage",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW: the gone note",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW: the gone note is on screen",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW/4-gone: no chat-id shape on the page",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW/4-gone: no horizontal overflow",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW: no page errors",
+      "ok": true
+    },
+    {
+      "name": "desk-dark-zh-TW: no CSP violations",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en: the link reads Manage this account",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en: the link goes to that account's Settings row",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en: its bubble is a region (focus can move into it)",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en: the link has its own line in the bubble",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en: the link is at least 44 px tall on a touch screen",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en/1-panel-manage: no chat-id shape on the page",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en/1-panel-manage: no horizontal overflow",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en: Settings focuses the account's row",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en: the row is on screen",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en: no gone note for an account that is here",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en/2-settings-row: no chat-id shape on the page",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en/2-settings-row: no horizontal overflow",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en: the row's button reads View usage",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en: one card is marked, the account's",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en: the card has the focus",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en: full cards, no compact toggle in this dialog",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en/3-view-usage: no chat-id shape on the page",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en/3-view-usage: no horizontal overflow",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en: closing gives the focus back to View usage",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en: the gone note",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en: the gone note is on screen",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en/4-gone: no chat-id shape on the page",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en/4-gone: no horizontal overflow",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en: no page errors",
+      "ok": true
+    },
+    {
+      "name": "phone-light-en: no CSP violations",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: the link reads 管理這個帳號",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: the link goes to that account's Settings row",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: its bubble is a region (focus can move into it)",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: the link has its own line in the bubble",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: the link is at least 44 px tall on a touch screen",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW/1-panel-manage: no chat-id shape on the page",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW/1-panel-manage: no horizontal overflow",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: Settings focuses the account's row",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: the row is on screen",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: no gone note for an account that is here",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW/2-settings-row: no chat-id shape on the page",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW/2-settings-row: no horizontal overflow",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: the row's button reads 查看用量",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: one card is marked, the account's",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: the card has the focus",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: full cards, no compact toggle in this dialog",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW/3-view-usage: no chat-id shape on the page",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW/3-view-usage: no horizontal overflow",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: closing gives the focus back to View usage",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: the gone note",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: the gone note is on screen",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW/4-gone: no chat-id shape on the page",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW/4-gone: no horizontal overflow",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: no page errors",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: no CSP violations",
+      "ok": true
+    }
+  ],
+  "pictures": [
+    "desk-light-en-1-panel-manage.png",
+    "desk-light-en-2-settings-row.png",
+    "desk-light-en-3-view-usage.png",
+    "desk-light-en-4-gone.png",
+    "desk-dark-zh-TW-1-panel-manage.png",
+    "desk-dark-zh-TW-2-settings-row.png",
+    "desk-dark-zh-TW-3-view-usage.png",
+    "desk-dark-zh-TW-4-gone.png",
+    "phone-light-en-1-panel-manage.png",
+    "phone-light-en-2-settings-row.png",
+    "phone-light-en-3-view-usage.png",
+    "phone-light-en-4-gone.png",
+    "phone-dark-zh-TW-1-panel-manage.png",
+    "phone-dark-zh-TW-2-settings-row.png",
+    "phone-dark-zh-TW-3-view-usage.png",
+    "phone-dark-zh-TW-4-gone.png"
+  ],
+  "phoneLinkHeight": {
+    "phone-light-en": 44,
+    "phone-dark-zh-TW": 44
+  },
+  "phoneViewUsageHeight": {
+    "phone-light-en": 44,
+    "phone-dark-zh-TW": 44
+  }
+}

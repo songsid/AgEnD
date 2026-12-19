@@ -258,6 +258,48 @@ describe("FleetManager: what a usage sign-in may touch", () => {
       return { ...h, fetch, press: (warned = true, current = () => true) => h.fm.refreshAccountUsage(id, 1, current, warned) };
     };
 
+    // M-4801 (spec choice, user 12-18 via M-4767): a plain refresh never spends model quota. The one paid step, the fixed
+    // Haiku fallback, runs only for the explicit, labelled press (the eligible full-view ↻, or Settings' Renew now), and
+    // once however often it is pressed. Plain: the panel's poll and Refresh all (the dashboard GET, with and without force),
+    // get_usage and get_usage(force) (the same snapshot), and a row press without the explicit action (compact ↻, an
+    // expanded compact card, and an older tab's renewIfDue, which the route maps to a plain press).
+    it("a plain refresh never spends quota; only the explicit, labelled press may, once", async () => {
+      const h = await panel();   // the usage sign-in has expired: due for renewal
+      const dashboard = (query: string) => new Promise<void>((resolve) => {
+        const res = { writeHead: vi.fn(), end: () => resolve() };
+        handleUsageRequest({ method: "GET", headers: {} } as unknown as import("node:http").IncomingMessage,
+          res as unknown as import("node:http").ServerResponse, new URL("http://localhost/api/ai-usage?keys=1" + query), h.fm);
+      });
+      for (const force of [false, true, false, true]) {
+        await getUsageSnapshot(force, h.fm.getActiveUsageProviderIds());   // get_usage / get_usage(force)
+        await dashboard(force ? "&force=1" : "");                            // the poll / Refresh all
+        await vi.advanceTimersByTimeAsync(31_000);
+      }
+      for (let i = 0; i < 3; i++) {
+        expect(await h.press(false)).not.toBeNull();   // compact ↻, expanded compact card, an older tab's renewIfDue
+        await vi.advanceTimersByTimeAsync(31_000);
+      }
+      expect(h.fallback).not.toHaveBeenCalled();
+      // The explicit press: twice at once, then again, still a single paid request. (The fallback renews the grant.)
+      h.fallback.mockImplementation(async () => { h.save(Date.now() + 8 * 3_600_000); return { code: 0 }; });
+      const [a, b] = await Promise.all([h.press(true), h.press(true)]);
+      expect([a?.result, b?.result].filter(Boolean)).toContain("renewed");
+      expect(h.fallback).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(31_000);
+      await h.press(false);
+      await getUsageSnapshot(true, h.fm.getActiveUsageProviderIds());
+      expect(h.fallback).toHaveBeenCalledOnce();
+      // Due again, and this time the fallback is slow and doesn't renew: Settings' Renew now and the row's explicit press
+      // overlapping still make one paid request (the account's reservation), not one each.
+      h.save(Date.now() - 1000);
+      await vi.advanceTimersByTimeAsync(31_000);
+      h.fallback.mockImplementation(() => new Promise(resolve => setTimeout(() => resolve({ code: 0 }), 1_000)));
+      const both = Promise.all([h.renew(), h.press(true)]);
+      await vi.advanceTimersByTimeAsync(2_000);
+      await both;
+      expect(h.fallback).toHaveBeenCalledTimes(2);
+    });
+
     it("reports a healthy login's full-round cooldown without renewing or reading twice", async () => {
       const h = await panel();
       h.save(Date.now() + 3_600_000);
@@ -470,14 +512,15 @@ describe("FleetManager: what a usage sign-in may touch", () => {
       setUsageProvidersForTests(providers);
       setUsageFetcherForTests(null);
       h.fm.getActiveUsageProviderIds = () => new Set(["grok"]);
-      const view = async (who: "admin" | "read" | "guest" | "public") => {
-        const remote = who === "public", exposureId = "e".repeat(32);
-        const session = h.fm.webSessions.create({ tier: who === "read" ? "read" : "admin",
+      const view = async (who: "admin" | "read" | "guest" | "public" | "fixed" | "fixed-read") => {
+        const remote = who === "public" || who.startsWith("fixed"), exposureId = "e".repeat(32);
+        const session = h.fm.webSessions.create({ tier: who === "read" || who === "fixed-read" ? "read" : "admin",
           surface: remote ? "gateway" : "local", ...(remote ? { exposureId } : {}), label: "test", tokenEpoch: tokenEpoch("scratch-token") });
         const req = { method: "GET", headers: { cookie: (remote ? "__Host-" : "") + "agend_session=" + session.sessionId } };
         if (remote) {
           const { bindGatewayRequest } = await import("../src/web-request-context.js");
-          bindGatewayRequest(req as never, { surface: "gateway", exposureId, expectedOrigin: "https://test.example", isCurrent: () => true });
+          bindGatewayRequest(req as never, { surface: "gateway", exposureId, expectedOrigin: "https://test.example", isCurrent: () => true,
+            ...(who.startsWith("fixed") ? { named: true } : {}) });
         }
         if (who === "guest") bindGuestRequest(req, { owner: { adapterId: "test", userId: "guest" }, scope: () => new Set<string>(), current: () => true });
         return new Promise<string[]>(resolve => {
@@ -491,7 +534,9 @@ describe("FleetManager: what a usage sign-in may touch", () => {
       expect(await h.fm.refreshAccountUsage("codex", 1, () => true, false, true)).toMatchObject({ providers: [{ id: "codex" }] });
       expect(await h.fm.refreshAccountUsage("other", 1, () => true, false, true)).toBeNull();
       expect(await h.fm.refreshAccountUsage("kiro", 1, () => false, false, true)).toBeNull();
-      for (const who of ["guest", "read", "public"] as const) expect(await view(who)).toEqual(["grok"]);
+      for (const who of ["guest", "read", "public", "fixed-read"] as const) expect(await view(who)).toEqual(["grok"]);
+      // M-4753: the admin's fixed (named) link sees what the local dashboard does; the temporary link ("public") does not.
+      expect(await view("fixed")).toEqual(["codex", "grok", "kiro", "antigravity"]);
       expect((await getUsageSnapshot(false, h.fm.getActiveUsageProviderIds())).providers.map(p => p.id)).toEqual(["grok"]);
       expect(providers.map(p => p.fetch.mock.calls.length)).toEqual([2, 1, 1, 1, 1, 1]);
     });

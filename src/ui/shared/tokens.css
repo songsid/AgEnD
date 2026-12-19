@@ -68,6 +68,10 @@
   /* ── Shape and motion ── */
   --r-sm: 8px; --r-md: 12px; --r-lg: 16px; --r-xl: 24px; --r-full: 999px;
   --t-fast: 120ms; --t-med: 200ms; --ease: cubic-bezier(0.2, 0, 0, 1);
+  /* #5500 (web chat motion): an exit, a revealed word, a revealed block and a leaving row; out-eases for what arrives and
+     in-eases for what goes. Animate only opacity, transform and colour; an entry moves at most 4px. */
+  --t-exit: 160ms; --t-word: 300ms; --t-reveal: 350ms; --t-leave: 560ms;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1); --ease-in: cubic-bezier(0.7, 0, 0.84, 0);
 
   /* ── Layout ── */
   --col: 768px;            /* the conversation column */
@@ -196,7 +200,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  :root { --t-fast: 0ms; --t-med: 0ms; }
+  :root { --t-fast: 0ms; --t-med: 0ms; --t-exit: 0ms; --t-word: 0ms; --t-reveal: 0ms; --t-leave: 0ms; }
 }
 
 /* #1611: on a touch screen or the phone layout, no text field is under 16px — iOS Safari zooms the page in when one under

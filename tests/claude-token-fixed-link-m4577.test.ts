@@ -30,7 +30,7 @@ async function fixture(platform = "discord", quick = false) {
   let authorized = true, alive = true;
   const adapter = { type: platform, sendDirect: dm };
   const transport = {
-    start: vi.fn(async () => {}), capture: async () => alive ? "https://claude.ai/oauth/authorize?code=true\nPaste code here if prompted >" : "",
+    start: vi.fn(async () => {}), capture: async (): Promise<string> => alive ? "https://claude.ai/oauth/authorize?code=true\nPaste code here if prompted >" : "",
     status: async () => ({ alive, exitCode: 0 }), write: vi.fn(async () => { alive = false; }),
     close: async () => {}, takeToken: () => secret,
   };
@@ -247,4 +247,60 @@ it("the notifier rejects other adapter types even with direct messaging", async 
   const f = await fixture("web");
   expect(f.fm.claudeSetupTokenNotifier({ adapterId: "channel", userId: "operator-test" }, "Test browser")).toBeUndefined();
   expect(f.dm).not.toHaveBeenCalled();
+});
+
+it("a stalled fixed-link status read cannot strand the browser at authorization", async () => {
+  const f = await fixture();
+  const url = "https://claude.ai/oauth/authorize?code=true";
+  let ready = false;
+  f.transport.capture = async () => ready ? url + "\nPaste code here if prompted >" : url;
+  const read = (await f.call()).body;
+  const started = (await f.call({ ...start, profile: null })).body;
+  expect(started.login.phase).toBe("authorization");
+  const poll = { operation: "read", id: started.login.id };
+  const late = (await f.call(poll)).body;
+  ready = true;
+  let code: any;
+  await vi.waitFor(async () => {
+    code = (await f.call(poll)).body;
+    expect(code.login.phase).toBe("code");
+  }, { timeout: 3000 });
+
+  // Replay the gateway views, holding the first read even if the client aborts.
+  const { page, h } = await import("./helpers/app-harness.js");
+  const { fire } = await import("./helpers/mini-dom.js");
+  const p = page({ url: "https://dashboard.example.com/settings/accounts" });
+  const calls: any[] = [];
+  let release!: () => void;
+  const blocked = new Promise<void>(resolve => { release = resolve; });
+  vi.stubGlobal("fetch", async (_: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body));
+    calls.push(body);
+    const response = calls.length === 1 ? started : calls.length === 2 ? late : code;
+    if (calls.length === 2) await blocked;
+    return { ok: true, json: async () => response };
+  });
+  try {
+    const { ClaudeTokenFetch } = await import("/ui/js/claude-setup-token.js");
+    await p.mount(h(ClaudeTokenFetch, { profile: null, read: { ok: true, ...read } }));
+    vi.useFakeTimers();
+    fire(p.root.querySelector("button")!, "click");
+    await vi.advanceTimersByTimeAsync(750);
+    expect(p.root.querySelector("a")?.getAttribute("href")).toBe(url);
+    expect(p.root.querySelector("#claudeSetupTokenCode")).toBeNull();
+    expect(calls[1]).toEqual(poll);
+    await vi.advanceTimersByTimeAsync(10500);
+    expect(p.root.querySelector("#claudeSetupTokenCode")).toBeTruthy();
+    expect(calls[2]).toEqual(poll);
+    release();
+    await vi.advanceTimersByTimeAsync(20);
+    expect(p.root.querySelector("#claudeSetupTokenCode")).toBeTruthy();
+    expect(calls.filter(c => c.operation !== "read")).toEqual([{ ...start, profile: null }]);
+  } finally {
+    release();
+    vi.useRealTimers();
+    await p.unmount();
+    p.restore();
+    vi.unstubAllGlobals();
+  }
 });

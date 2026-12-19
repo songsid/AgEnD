@@ -167,6 +167,28 @@ export function createThread(list, scroller, opts) {
     // An attachment-only answer has no Markdown block to fade.
     return md?.firstElementChild || (md?.textContent ? md : node.querySelector(".body"));
   }
+  /** #5500: a motion token as the page has it (`--t-med` → ms, `--ease-out` → an easing); the fallback on a tab whose
+   *  tokens.css predates it. */
+  function motionToken(name, fallback) {
+    try {
+      const doc = list.ownerDocument, v = doc.defaultView.getComputedStyle(doc.documentElement).getPropertyValue(name).trim();
+      return v || fallback;
+    } catch { return fallback; }
+  }
+  const msOf = (v) => { const n = parseFloat(v); return Number.isFinite(n) ? (/\ds$/.test(v) && !/ms$/.test(v) ? n * 1000 : n) : 150; };
+  /** #5501: sending → sent (opts.settleSent: the Fleet chat's). A sent bubble that leaves its sending look (its own row going to "sent", or the server's copy
+   *  taking its place) fades its text up from the sending look's .72 over --t-med. Live only: history holds no sending row. */
+  const GOING = ".msg.out.out-queued, .msg.out.out-sending";
+  const wentOut = new Set(), settling = new Map();   // key → its running fade, moved onto the row's next node if redrawn
+  const settleTarget = (node) => node.querySelector(".body .md") || node.querySelector(".body");
+  function settle(node, key) {
+    if (!opts.settleSent || parked || globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    const target = settleTarget(node);
+    const duration = msOf(motionToken("--t-med", "200ms"));
+    if (!target?.animate || !(duration > 0)) return;
+    const anim = target.animate([{ opacity: 0.72 }, { opacity: 1 }], { duration, easing: motionToken("--ease-out", "cubic-bezier(0.16, 1, 0.3, 1)") });
+    settling.set(key, anim); anim.onfinish = anim.oncancel = () => { if (settling.get(key) === anim) settling.delete(key); };
+  }
   function enter(message) {
     const row = nodes.get(msgKey(message));
     if (!row || parked || globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
@@ -174,10 +196,13 @@ export function createThread(list, scroller, opts) {
     const target = entryTarget(row.node, sent);
     if (!target?.animate) return;
     const key = sent && row.x.clientId ? "out:" + row.x.clientId : msgKey(message);
+    // #5500: on the motion tokens (an entry, out-eased), and an offset of at most 4px. Once per id, live arrivals only.
     const frames = sent
-      ? [{ transform: "translateY(6px)", opacity: 0 }, { transform: "translateY(0)", opacity: 1 }]
+      ? [{ transform: "translateY(4px)", opacity: 0 }, { transform: "translateY(0)", opacity: 1 }]
       : [{ opacity: 0 }, { opacity: 1 }];
-    const anim = target.animate(frames, { duration: 150, easing: "ease-out" });
+    const duration = msOf(motionToken("--t-med", "200ms"));
+    if (!(duration > 0)) return;
+    const anim = target.animate(frames, { duration, easing: motionToken("--ease-out", "cubic-bezier(0.16, 1, 0.3, 1)") });
     entering.set(key, anim);
     anim.onfinish = anim.oncancel = () => entering.delete(key);
   }
@@ -286,7 +311,7 @@ export function createThread(list, scroller, opts) {
     // M-3339: a contact request's badge (聯絡申請 #R… / 已准轉交 #R…) — escaped HTML from the Fleet chat's hook; a Hub passes none.
     const contact = typeof opts.contactBadge === "function" && x.contactTicket ? String(opts.contactBadge(x) || "") : "";
     // M-3092 (Hub rooms): another person's message, a bubble on the left (`msg-person`); the fleet never sets x.person.
-    return `<div class="msg ${u ? "user" : "agent"}${x.person ? " msg-person" : ""}" data-key="${escAttr(key)}" tabindex="-1">${act}<div class="meta"><span class="sender"${badge}>${escAttr(senderOf(x))}</span>${time}${ticks}${contact}</div>${quoteHtml(x.replyTo)}<div class="body">${clicked ? clickHtml(x.click) : reviewHtml(x) || `<div class="md">${renderedMarkdown(x.text, x.role === "agent", opts.emojis, opts.mentions, opts.mentionLabels?.(), x.role === "user" || x.role === "agent" ? opts.taskRefs : undefined)}</div>`}${R().attachmentsHtml(x.attachments, { htmlCards: x.role === "agent" || x.htmlFileCards === true, goneTitle: tr(x.archived ? "chat.attNotKeptTitle" : "chat.attGone"), goneLabel: tr(x.archived ? "chat.attNotKept" : "chat.attUnavailable"), inlinePreviews: !PUBLIC_LINK(), textPreviews: true })}${buttons}</div>${Array.isArray(x.reactionBar) ? reactBarHtml(x, key, reactable) : R().reactionsHtml(x.reactions, tr("chat.reactedBy", x.instance || ""))}${tools}${resend}${ownNote}</div>`;
+    return `<div class="msg ${u ? "user" : "agent"}${x.person ? " msg-person" : ""}" data-key="${escAttr(key)}" tabindex="-1">${act}<div class="meta"><span class="sender"${badge}>${escAttr(senderOf(x))}</span>${time}${ticks}${contact}</div>${quoteHtml(x.replyTo)}<div class="body">${clicked ? clickHtml(x.click) : reviewHtml(x) || `<div class="md">${x.externalAnswer ? escAttr(String(x.text || "")).replace(/\n/g,"<br>") : renderedMarkdown(x.text, x.role === "agent", opts.emojis, opts.mentions, opts.mentionLabels?.(), x.role === "user" || x.role === "agent" ? opts.taskRefs : undefined)}</div>`}${R().attachmentsHtml(x.attachments, { htmlCards: x.role === "agent" || x.htmlFileCards === true, goneTitle: tr(x.archived ? "chat.attNotKeptTitle" : "chat.attGone"), goneLabel: tr(x.archived ? "chat.attNotKept" : "chat.attUnavailable"), inlinePreviews: !PUBLIC_LINK(), textPreviews: true })}${buttons}</div>${Array.isArray(x.reactionBar) ? reactBarHtml(x, key, reactable) : R().reactionsHtml(x.reactions, tr("chat.reactedBy", x.instance || ""))}${tools}${resend}${ownNote}</div>`;
   }
   /** M-3127: a room's words for its reaction controls (opts.reactText(key)), English when the page gives none. */
   function reactText(k, ...a) {
@@ -1161,7 +1186,10 @@ export function createThread(list, scroller, opts) {
     }
     const keep = new Set(shown.map(msgKey));
     drawnRows = shown;
-    for (const [k, v] of nodes) if (!keep.has(k)) { stopIn(v.node); v.handle?.unmount(); v.node.remove(); nodes.delete(k); }
+    for (const [k, v] of nodes) if (!keep.has(k)) {
+      if (v.x?.clientId && v.node.matches?.(GOING)) { wentOut.add(v.x.clientId); if (wentOut.size > 50) wentOut.delete(wentOut.values().next().value); }
+      stopIn(v.node); v.handle?.unmount(); v.node.remove(); nodes.delete(k);
+    }
     let prev = null, added = 0;
     for (const x of shown) {
       const key = msgKey(x);
@@ -1191,8 +1219,12 @@ export function createThread(list, scroller, opts) {
           const anim = entering.get(sent ? "out:" + x.clientId : key);
           if (anim?.effect) anim.effect.target = entryTarget(node, sent || opts.isUser(x));
         }
+        const wasGoing = have ? !!have.node.matches?.(GOING) : !!(x.clientId && wentOut.has(x.clientId));
+        if (x.clientId) wentOut.delete(x.clientId);
         if (have) have.node.replaceWith(node); else added++;
         have = { html, node, x }; nodes.set(key, have);
+        if (wasGoing && !node.matches?.(GOING) && !node.classList.contains("out-failed")) settle(node, key);
+        else if (settling.has(key)) { const a = settling.get(key), t2 = settleTarget(node); if (a.effect && t2) a.effect.target = t2; }
       } else have.x = x;   // M-4381: its label is written when the node is made, and again when the day moves (below)
       // A preceding post can change without changing this one. Keep previews mounted.
       if (x.roomMessage) have.node.classList.toggle("hub-continuation", x.hubContinuation === true);

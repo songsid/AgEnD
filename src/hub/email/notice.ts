@@ -2,7 +2,7 @@ import type { emailKinds } from "./activity.js";
 
 type Kind = typeof emailKinds[number];
 type Event = { kind: Kind; who: string; place: string; room_id: string; grant_id: string | null };
-const line = (x: string) => x.replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, " ").slice(0, 160);
+export const line = (x: string, limit = 160) => x.replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, " ").slice(0, limit);
 const escape = (x: string) => x.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
   .replaceAll('"', "&quot;").replaceAll("'", "&#39;");
 export const defaultSenderName = (name: string) => `${line(name)} (AgEnD Hub)`;

@@ -30,6 +30,7 @@ import {
   type CliBackendConfig,
   type ErrorPattern,
   type InputBox,
+  type RemoteQuestionCard,
   type RuntimeDialog,
   type StartupDialog,
   cliBinaryIdentity,
@@ -113,9 +114,18 @@ const AGY_LEGACY_BUSY_ROW = /^[ \t]*[·✢✶✻✽][ \t]+\p{L}[^\n]*(?:…|\.\.
 /**
  * #1328, agy 1.3.1's live working row (see getBusyPattern): a braille frame at column 0 + verb + ellipsis, directly
  * above the live composer box (separator, 1–8 input rows, separator), then at most 3 footer rows and the pane's end.
+ * M-4782: agy (1.5.32 and 1.6.0 alike, captured in the 1.6.0 audit rig) may paint, between that row and the box, one
+ * rotating tip (`└ Tip: …`) and the rows of messages queued behind the turn (`▸ <message> (alt+m to send immediately)`).
+ * Without them, a working agy with a tip on screen read as idle and ready.
+ * M-4813: the row's elapsed time is agy's own format (%ds, %.1fs, then "%dm %ds" and "%dh %dm" past a minute and an
+ * hour), alone or inside the cancel hint as "(%s · esc to cancel)" (the /compact row). Only "Ns" and a bare
+ * "(esc to cancel)" were read, so a step running past a minute, and every /compact, read as not working.
  */
+const AGY_ELAPSED = "\\d+(?:\\.\\d+)?s|\\d+m(?: \\d+s)?|\\d+h(?: \\d+m)?";
 const AGY_WORKING_ROW_ABOVE_COMPOSER = new RegExp(
-  "^[\\u2800-\\u28FF][ \\t]+\\p{L}[^\\n]*?(?:…|\\.\\.\\.)[ \\t]*(?:\\(esc to cancel\\)|\\d+(?:\\.\\d+)?s)?[ \\t]*\\r?\\n"
+  "^[\\u2800-\\u28FF][ \\t]+\\p{L}[^\\n]*?(?:…|\\.\\.\\.)[ \\t]*"
+  + `(?:\\((?:(?:${AGY_ELAPSED}) · )?esc to cancel\\)|${AGY_ELAPSED})?[ \\t]*\\r?\\n`
+  + "(?:└ Tip: [^\\n]*\\r?\\n)?(?:▸ [^\\n]*\\r?\\n){0,8}"
   + "(?:[ \\t]*\\r?\\n)*─{20,}[ \\t]*\\r?\\n(?:[^\\n]*\\r?\\n){1,8}?─{20,}[ \\t]*(?:\\r?\\n[^\\n]*){0,3}?\\s*(?![\\s\\S])",
   "mu",
 );
@@ -141,6 +151,58 @@ function agyRetryPromptActive(pane: string): boolean {
     else if (marker[0] === fence[0] && marker.length >= fence.length) fence = null;
   }
   return fence === null;
+}
+
+/**
+ * M-4782: agy 1.6.0's model-resolution failure. Its binary holds "Failed to resolve model selection %q." beside
+ * "Current override: %s (not in catalog)" and "Press Enter to retry or Esc to close.". The isolated 1.6.0 rig never showed
+ * it (a --model the catalog does not list, and a --model launch while the catalog request fails, both only warn and fall
+ * back), so its layout is not captured and the reader is narrow, as M-3933's: the exact footer line on its own row among
+ * the last rows of the screen, outside a code fence, with the "Failed to resolve model selection "<model>"." row a few rows
+ * above it. AgEnD never answers it: deliveries are held, and Needs you names the model, with Retry (Enter) and Close (Esc)
+ * for the person to choose.
+ * Prism on #5492: a queued message is painted `▸ <text>`, so the optional leading glyph never takes `▸` (a person's queued
+ * text that reads like the screen is not it); and a working row (or "esc to cancel") anywhere below the pair means agy is
+ * busy (so is a "Press up to edit queued messages" footer), so the pair is stale or quoted and is not the live
+ * screen (a Close there would interrupt the turn).
+ */
+const AGY_MODEL_RESOLVE_FOOTER = "Press Enter to retry or Esc to close.";
+const AGY_MODEL_RESOLVE_FOOTER_ROW = new RegExp(`^ ?(?:[^\\p{L}\\p{N}\\s>▸]\\s+)?${AGY_MODEL_RESOLVE_FOOTER.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[ \\t]*$`, "u");
+const AGY_MODEL_RESOLVE_HEAD_ROW = /^ ?(?:[^\p{L}\p{N}\s>▸]\s+)?Failed to resolve model selection "([^"\n]{1,120})"\.[ \t]*$/u;
+const AGY_MODEL_RESOLVE_GAP_ROWS = 6;
+const AGY_MODEL_RESOLVE_ACTIVE_ROW = /^(?:[\u2800-\u28FF][ \t]+\p{L}[^\n]*?(?:…|\.\.\.)|[ \t]*[·✢✶✻✽][ \t]+\p{L}[^\n]*(?:…|\.\.\.)|esc to cancel\b| {0,2}Press up to edit queued messages\b)/u;
+export function agyModelResolvePrompt(pane: string): { model: string; line: string } | null {
+  const rows = pane.replace(/\r/g, "").split("\n");
+  const nonBlank: number[] = [];
+  for (let i = rows.length - 1; i >= 0 && nonBlank.length < AGY_RETRY_PROMPT_TAIL_ROWS; i--) if (rows[i]!.trim()) nonBlank.push(i);
+  const at = nonBlank.find(i => AGY_MODEL_RESOLVE_FOOTER_ROW.test(rows[i]!));
+  if (at === undefined) return null;
+  let head: RegExpExecArray | null = null, headRow = -1;
+  for (let i = at - 1; i >= Math.max(0, at - AGY_MODEL_RESOLVE_GAP_ROWS); i--) { head = AGY_MODEL_RESOLVE_HEAD_ROW.exec(rows[i]!); if (head) { headRow = i; break; } }
+  if (!head) return null;
+  // Active work below the pair: agy's working row (a spinner frame + verb + ellipsis) or its busy footer.
+  if (rows.slice(headRow + 1).some(row => AGY_MODEL_RESOLVE_ACTIVE_ROW.test(row))) return null;
+  let fence: string | null = null;
+  for (const row of rows.slice(0, headRow)) {
+    const marker = /^ {0,3}(`{3,}|~{3,})/.exec(row)?.[1];
+    if (!marker) continue;
+    if (fence === null) fence = marker;
+    else if (marker[0] === fence[0] && marker.length >= fence.length) fence = null;
+  }
+  return fence === null ? { model: head[1]!, line: rows[headRow]!.trim() } : null;
+}
+/** The person's choice on Needs you: Retry (Enter) or Close (Esc). The question is agy's own line, which names the model. */
+export function agyModelResolveCard(pane: string): RemoteQuestionCard | null {
+  const m = agyModelResolvePrompt(pane);
+  if (!m || /[\x00-\x08\x0b-\x1f\x7f\x1b]/.test(m.line)) return null;
+  return {
+    kind: "question", identity: `agy-model-resolve\n${m.model}`, title: "Antigravity", question: m.line, page: "options",
+    options: [
+      { n: 1, title: t("agy.model_resolve.retry"), recommended: false, description: null, submitKey: "Enter" },
+      { n: 2, title: t("agy.model_resolve.close"), recommended: false, description: null, submitKey: "Escape" },
+    ],
+    freeText: false, cursor: null, typed: null, rowWidth: 0, noSkip: true, webOnly: true, humanOnly: true,
+  };
 }
 
 // M-4646: agy 1.5.32's approval. The binary's string table has several allow and deny families (a tool call, a
@@ -893,7 +955,22 @@ exec ${shellQuote(process.execPath)} -e ${shellQuote(js)}
       },
       this.trustHoldDialog(),
       this.permissionHoldDialog(),
+      this.modelResolveHoldDialog(),
     ];
+  }
+
+  /** M-4782: agy 1.6.0's "Failed to resolve model selection" screen, at start-up and at runtime: never keyed by AgEnD. */
+  private modelResolveHoldDialog(): RuntimeDialog {
+    return {
+      pattern: new RegExp(AGY_MODEL_RESOLVE_FOOTER.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")),
+      isActive: pane => agyModelResolvePrompt(pane) !== null,
+      keys: [],
+      holdOnly: true,
+      blocksDelivery: true,
+      inputBlocked: true,
+      remoteCard: agyModelResolveCard,
+      description: "Antigravity could not resolve its model (\u201cFailed to resolve model selection\u201d) — waiting for a person",
+    };
   }
 
   /** Any live agy trust prompt that is not being answered: never keyed, deliveries held (startup and runtime). */
@@ -951,6 +1028,7 @@ exec ${shellQuote(process.execPath)} -e ${shellQuote(js)}
         inputBlocked: true,
         description: `Antigravity is asking to retry its last message ("${AGY_RETRY_PROMPT}") — waiting for a person`,
       },
+      this.modelResolveHoldDialog(),
     ];
   }
 }

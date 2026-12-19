@@ -81,6 +81,7 @@ export const HUB_PAIRING_NOTICE_REVIEW_CAPABILITY = "pairing-notice-review-v1";
  * `hub.restarting { version, expectedBy }`. The member then says "restarting for an update" instead of "can't reach" while
  * it is disconnected, until expectedBy. Bilateral: an older member never lists it and never gets the frame.
  */
+export const HUB_ACCESS_NOTICE_CAPABILITY = "person-access-v1";
 export const HUB_RESTART_NOTICE_CAPABILITY = "hub-restart-notice-v1";
 /** The longest a restart notice may claim (the update marker's own maximum age). */
 export const HUB_RESTART_NOTICE_MAX_MS = 15 * 60_000;
@@ -165,7 +166,7 @@ export const roomPostResultSchema = z.discriminatedUnion("ok", [
 
 export const roomMembersSchema = z.strictObject({ exposureId: uuid, room: plain(128).refine(s => s.trim().length > 0 && !/[\u0000-\u001f\u007f]/.test(s)),v2:z.literal(true).optional(),...roomMemberOptions }).refine(v=>v.v2||![v.query,v.kind,v.limit,v.cursor].some(x=>x!==undefined));
 export const roomMembersResultSchema = z.union([boundedRoomMembersSchema,
-  z.strictObject({ ok: z.literal(true), roomId: uuid, members: z.array(z.strictObject({ id: plain(128), kind: z.enum(["person", "agent", "assistant"]), name: plain(256), presence: plain(32),
+  z.strictObject({ ok: z.literal(true), roomId: uuid, members: z.array(z.strictObject({ id: plain(128), kind: z.enum(["person", "agent", "assistant","external"]), name: plain(256), presence: plain(32),
     owner: z.strictObject({ name: plain(256) }).optional(), presenceReason: plain(32).optional(), presenceNote: plain(256).optional() })).max(200) }),
   z.strictObject({ ok: z.literal(false), code: roomPostRefusalCode, message:plain(512).optional(), retryAt: epoch.optional(), rooms: z.array(roomPostChoice).max(200).optional() }),
 ]);
@@ -264,6 +265,7 @@ export const serverFrameSchema = z.union([
   frame("pairing.notice-v2", pairingNoticeV2Schema),
   frame("pairing.notice-v3", pairingNoticeV3Schema),
   frame("pairing.notice-reviewed", z.strictObject({ id: uuid })),
+  frame("access.pending", z.strictObject({ first: z.strictObject({ id: uuid, since: epoch }).nullable() })),
   frame("hub.restarting", z.strictObject({ version: z.string().regex(/^[0-9A-Za-z.+-]{1,64}$/), expectedBy: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER) })),
   frame("relocate", relocationStatementSchema),
   frame("owner.result", ownerResultSchema),

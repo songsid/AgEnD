@@ -18,6 +18,14 @@ export function bindGatewayRequest(req: object, context: GatewayRequestContext):
 export function gatewayRequestContext(req: object): GatewayRequestContext | undefined {
   return contexts.get(req);
 }
+/**
+ * M-4753 (#5399 widened): an admin's view of signed-in accounts without agents is offered on the local dashboard and on
+ * the admin's own fixed (named) link, never on a temporary link. The caller still requires an admin session.
+ */
+export function idleAccountsInScope(req: object): boolean {
+  const link = contexts.get(req);
+  return !link || link.named === true;
+}
 export function isWebRequestCurrent(req: object): boolean {
   return contexts.get(req)?.isCurrent() ?? true;
 }

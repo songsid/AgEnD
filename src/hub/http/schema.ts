@@ -1,3 +1,5 @@
+import { GATEWAY_MIGRATION, GATEWAY_RULES_MIGRATION } from "../gateway/schema.js";
+import { ACCESS_REQUESTS_MIGRATION } from "../access-requests.js";
 import { HUB_SECRET_EVENTS_MIGRATION } from "../rooms/secret-events.js";
 import { HUB_EMAIL_ACTIVITY_MIGRATION } from "../email/schema.js";
 import { HUB_SESSION_ORIGIN_MIGRATION } from "../web-aliases.js";
@@ -252,4 +254,7 @@ export const HUB_HTTP_MIGRATIONS: readonly HubHttpMigration[] = Object.freeze([
     ); INSERT INTO hub_preview_share_settings VALUES(1,1,0,1,'[]');`);
   } }),
   HUB_DIRECT_PINS_MIGRATION,   // M-4395: one new table (hub_direct_room_pins), nothing else changes
+  ACCESS_REQUESTS_MIGRATION,
+  GATEWAY_MIGRATION,
+  GATEWAY_RULES_MIGRATION,   // M-4795: two nullable/defaulted columns on hub_external_agents
 ]);

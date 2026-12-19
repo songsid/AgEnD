@@ -324,6 +324,7 @@ export interface SettingsApiContext extends AppShellContext {
   logger: Logger;
   getRawFleetConfig(): RawFleetConfig;
   saveFleetConfig(explicitPatches?: RawConfigPatch[]): void;
+  compatibilityReenabled?(): void;
   hostMonitoringAvailable?(): boolean;
   hostMonitoringPlatform?():import('./host-monitoring.js').MonitoringPlatform;
   hostAlertSettings?():import('./host-monitoring-alert-settings.js').HostAlertSettings;
@@ -1979,6 +1980,14 @@ export function handleSettingsRequest(
         if (error instanceof Error && error.message === "admin_required") return json(res, 403, { error: "admin_required" });
         ctx.logger.warn({ error }, "settings: updates save refused");
         return json(res, 500, { error: "updates_save_failed" });
+      }
+      // A pin change or an idempotent save cannot rearm a failed update.
+      if (patch.compatibility === true && current?.compatibility !== true) {
+        try { ctx.compatibilityReenabled?.(); }
+        catch (error) {
+          ctx.logger.warn({ error }, "Compatibility update recovery failed");
+          return json(res, 500, { error: "updates_save_failed" });
+        }
       }
       json(res, 200, { ok: true, updates: resolveUpdates(updatesFromRaw(next)) });
     }).catch(() => { if (!res.headersSent) json(res, 400, { error: "bad request" }); });

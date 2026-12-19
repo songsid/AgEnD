@@ -311,6 +311,19 @@ describe("M-3770 1.4: Settings → Version and update", () => {
     expect(reqs.find(r => r.url === "/ui/update/check")?.body).toEqual({ loginPath: true });
   });
 
+  it("shows compatibility updates off by default and sends only the switch", async () => {
+    const { UpdateSection } = await import("/ui/js/settings-update.js");
+    answer = r => r.url === "/ui/update" ? { body: ADMIN({ card: CARD({ state: "offered" }) }) }
+      : r.url === "/api/settings/fleet" ? { body: { instances: {} } }
+      : r.url === "/api/settings/fleet/updates" ? { body: { ok: true } } : undefined;
+    await p.mount(h(UpdateSection, {})); await settle(10);
+    const toggle = () => p.root.querySelector('.uc-controls input[role="switch"]') as HTMLInputElement;
+    expect(toggle().checked).toBe(false);
+    expect(toggle().closest("label")?.textContent).toContain("six hours");
+    toggle().checked = true; toggle().dispatchEvent(new Event("change")); await settle(6);
+    await vi.waitFor(() => expect(toggle().checked).toBe(true));
+    expect(reqs.filter(r => r.url === "/api/settings/fleet/updates").map(r => r.body)).toEqual([{ compatibility: true }]);
+  });
   it("the state, Updates on this machine, the pause windows and Advanced → PUT /api/settings/fleet/updates", async () => {
     const { UpdateSection } = await import("/ui/js/settings-update.js");
     answer = r => (r.url === "/ui/update" ? { body: ADMIN({ card: CARD({ state: "not-now", notNowUntil: Date.UTC(2026, 11, 2, 9) }),

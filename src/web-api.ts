@@ -54,7 +54,7 @@ import { SKIN_WIRE_BYTES, skinPictureType, type OfficeSkinStore } from "./web-of
 import type { OfficeActs } from "./web-office-acts.js";
 import type { OfficePackTools } from "./web-office-pack-tools.js";
 import type { WebAppearance } from "./web-appearance.js";
-import { gatewayRequestContext } from "./web-request-context.js";
+import { gatewayRequestContext, idleAccountsInScope } from "./web-request-context.js";
 import type { WebUpdateHost } from "./web-update.js";
 import { crossInstanceVisibility } from "./cross-instance-notice.js";
 import { UPDATE_TRIAL_RETRY_SECONDS } from "./update-quiescence.js";
@@ -112,7 +112,7 @@ import { resolveFollowSteps, type FollowStep } from "./workspace-follow.js";
 import { isGeneralInstance } from "./general-instance.js";
 import { resolveToolSet } from "./tool-permissions.js";
 import type { WebSessionStore, SessionRecord, WebDeviceRow } from "./web-session.js";
-import { OPERATOR, QUICK_REPLIES, isOwnerEffectKey, type WebPrefsStore } from "./web-prefs.js";
+import { OPERATOR, QUICK_REPLIES, QUICK_REPLIES_LIMIT, isOwnerEffectKey, type WebPrefsStore } from "./web-prefs.js";
 import { WEB_NAME_FALLBACK, type WebAccount, webPersonKey } from "./web-profile.js";
 import { updateAnswerLabel } from "./update-card.js";
 import { isUpdateFix, SERVICE_FIX_CONFIRM } from "./update-fix.js";
@@ -2386,7 +2386,7 @@ function handleAccountUsageSignin(req: IncomingMessage, res: ServerResponse, url
         ctx.logger.info({ profile, source: reading?.source ?? "unknown", ...failure }, "Account usage refresh failed");
       });
       const result = await ctx.refreshAccountUsage?.(target.data.id, usageKeysGeneration(url), current,
-        target.data.action === "renew-usage-signin", !gatewayRequestContext(req));
+        target.data.action === "renew-usage-signin", idleAccountsInScope(req));   // M-4753: local or the fixed link
       if (!current()) { json(res, 409, { error: "accounts_session_changed" }); return; }
       json(res, result ? 200 : 409, result ?? { error: "usage_unavailable" });
       return;
@@ -4426,9 +4426,13 @@ export function handleWebRequest(
       const now = prefsViewer(req, url, ctx);
       if (!now?.canWrite) { refuse(now); return; }
       if (now.person !== first.person || now.epoch !== first.epoch || now.via !== first.via) { json(res, 409, { error: "prefs_person_changed" }); return; }
-      if (parsed.patch.has(QUICK_REPLIES)) {
+      // #5444 / M-4755: a temporary (unnamed) link may use quick replies but never change them: neither a list nor the
+      // fleet-wide limit, alone or inside a mixed patch. One check for both keys.
+      if (parsed.patch.has(QUICK_REPLIES) || parsed.patch.has(QUICK_REPLIES_LIMIT)) {
         const link = gatewayRequestContext(req);
         if (link && !link.named) { refuse(now); return; }
+      }
+      if (parsed.patch.has(QUICK_REPLIES)) {
         const entries = Object.entries(parsed.patch.get(QUICK_REPLIES) ?? {});
         if (parsed.patch.size !== 1 || entries.length !== 1) { json(res, 400, { error: "invalid_scope" }); return; }
         const [key, replies] = entries[0]!;

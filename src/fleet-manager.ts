@@ -134,7 +134,8 @@ import { buildFleetInstructions } from "./instructions.js";
 import { SubagentService } from "./subagent-service.js";
 import { QuotaNotices, type QuotaNoticePolicy } from "./usage/quota-notices.js";
 import { quotaNoticeRule } from "./quota-notice-config.js";
-import { usageRefreshContext, onUsageSnapshot, rejectedUsageProviderIds, tokenRefusedUsageProviderIds, usageReadsRejected, usageReadsTokenRefused } from "./usage/usage-api.js";
+import { setUsageWaitLogger, usageRefreshContext, onUsageSnapshot, tokenRefusedUsageProviderIds, usageReadsTokenRefused } from "./usage/usage-api.js";
+import { codexLocation, codexProcessHeld, reserveCodexProcess } from "./codex-holders.js";
 import { supportsVerifiedKiroMigration, getCachedKiroCliCompatibility, kiroV1DbPath, kiroV2SessionsDir } from "./backend/kiro.js";
 import { listKiroV1Sessions, readKiroClassicLinks } from "./backend/kiro-identity.js";
 import { readKiroV1SavedModel } from "./backend/kiro-retired-model.js";
@@ -170,7 +171,7 @@ import { handleWebIconRequest, useAppIconStore } from "./web-icons.js";
 import { AppIconStore } from "./web-app-icon.js";
 import { trackWebServer, type WebServerDrain } from "./web-server-drain.js";
 import { renderPublicLinkProgress, ThrottledMessageEditor, type PublicLinkProgress } from "./public-link-progress.js";
-import { PublicWebLink, publicLinkNamedHostname, publicLinkPreviewHostname, publicLinkSettings } from "./public-web-link.js";
+import { PublicWebLink, publicLinkAutoOpen, publicLinkNamedHostname, publicLinkPreviewHostname, publicLinkSettings } from "./public-web-link.js";
 import { PublicLinkAutoOpen } from "./public-link-auto-open.js";
 import { clearPublicLinkOwner, readPublicLinkOwner, writePublicLinkOwner } from "./public-link-owner.js";
 import { PUBLIC_PREVIEW_FRAME_SRC, PUBLIC_PREVIEW_TUNNEL_DIR, PublicPreview, publicPreviewWanted } from "./public-preview.js";
@@ -281,7 +282,7 @@ import { getEffectiveInstanceDefaults, loadFleetConfig, loadRawFleetConfig, load
 import { EventLog } from "./event-log.js";
 import { binaryProbe, PROBE_DEADLINE_MS } from "./binary-probe.js";
 import { deletePlannedTopic, planInstanceTopicDelete, topicDestination, topicMustStay, type InstanceTopicPlan, type TopicDeleteOutcome, type TopicOwnership } from "./instance-topic-delete.js";
-import { AVAILABILITY_STALE_MS, BackendAvailabilityStore, structuredSignInReady, versionAtLeast, hostAvailabilityProbes, findExecutableIn, resolveBackendBinary, type AvailabilityProbes, type BackendAvailability } from "./backend-availability.js";
+import { AVAILABILITY_STALE_MS, BackendAvailabilityStore, structuredSignInReady, hostAvailabilityProbes, findExecutableIn, resolveBackendBinary, type AvailabilityProbes, type BackendAvailability } from "./backend-availability.js";
 import { classifySqliteOpenError } from "./sqlite-open-errors.js";
 import { OutboxOpenError } from "./outbox-open-error.js";
 import { AdapterWorld } from "./adapter-world.js";
@@ -451,6 +452,7 @@ import { WebChatArchive } from "./web-chat-archive.js";
 import { SEEN_USERS_FILE, SeenUsers, WEB_PEOPLE_MAX, resolveMentions, type MentionNames, type MentionQuery, type MentionSource } from "./web-mentions.js";
 import { OPERATOR, WebPrefsStore } from "./web-prefs.js";
 import { agendVersion } from "./agent-whats-new.js";
+import { FIRST_RUN_DUEL_LINE, consumeFirstRunDuelOffer, firstRunDuelNoteFor, readSetupMarkerVersion, shouldArmFirstRunDuel, wasFirstRunDuelOffered } from "./first-run-duel.js";
 import { OwnerCssStore } from "./web-owner-css-store.js";
 import { ThemeStore } from "./web-theme-store.js";
 import { OfficeStore, OfficeWriteLimiter } from "./web-office-store.js";
@@ -482,7 +484,7 @@ import { envFileKeys } from "./token-env-name.js";
 import { discordGeneralChannelId } from "./discord-general.js";
 import { parseEnvText } from "./env-file.js";
 import { isDisallowedIntentsError, isRejectedTokenError } from "./discord-permissions.js";
-import { filterUsageProviders, formatDiscordUsageActivity, getUsageSnapshot, handleUsageRequest, isUsagePath, refreshUsageAccount, usagePayloadForKeys, refreshUsageAfterSignIn, setCapacityLookup, usageProviderIdForBackend } from "./usage/usage-api.js";
+import { filterUsageProviders, forgetAntigravityUsage, formatDiscordUsageActivity, getUsageSnapshot, handleUsageRequest, isUsagePath, refreshUsageAccount, usagePayloadForKeys, refreshUsageAfterSignIn, setCapacityLookup, usageProviderIdForBackend } from "./usage/usage-api.js";
 import { LOGIN_FLOWS, checkAuthStatus, checkAuthSignedOut, checkAuthIdentity, authIdentitySupported, LOGIN_BACKEND_ALIASES, type LoginFlow, type AuthCheckResult } from "./login-flows.js";
 import { structuredSignInSupported } from "./structured-signin.js";
 import { proveFolderIsolation } from "./account-isolation.js";
@@ -511,6 +513,8 @@ import { createRequire as createRequireForUpdate } from "node:module";
 import { attemptDir as updateAttemptDir, ownerState, readCurrent as readUpdateJournal, type AttemptRecord as UpdateAttemptRecord, type LivenessDeps } from "./update-journal.js";
 import { acquireInstallLock, type InstallLockDeps } from "./install-lock.js";
 import { HOME_UPDATE_LOCK_FILE } from "./home-update-lock.js";
+import { ForcedUpdates } from "./forced-updates.js";
+import { channelMetadata, type UpdateLookup } from "./forced-update-table.js";
 import { compareSemver, installedChannel, updateNoticeKey } from "./update-check.js";
 import { idleClaimOutcome, idleUpdateMessageId, UpdateOfferCard, updateAnswerLabel, updateOfferReply, type UpdateCardView } from "./update-card.js";
 import { preflightAllows, preflightBlocking, preflightRefusal, preflightWords, type UpdatePreflight } from "./update-readiness.js";
@@ -1428,10 +1432,6 @@ interface RequestContextModes {
  publish(ready:()=>boolean):import("./request-context-installation.js").RequestContextInstallationState;
 }
 
-/** M-4240 S2: the codex version measured to reload a login refreshed on disk at its next 401 (scripts/manual/signin-keepalive/codex-reload.mjs). */
-const CODEX_RELOADS_LOGIN_ON_401 = "0.169.0";
-/** M-4295: how often a rejected Codex row may look at its in-use sign-in again after a look was refused (agents busy). */
-const KEEPALIVE_REJECTED_LOOK_MS = 10 * 60_000;
 
 /** M-4350: a human message's held-notes carry token (meta): read and removed before its receipt is made, never delivered.
  *  A module function, not a method: deliverToInstance is also run on stand-in objects (its tests, the facade). */
@@ -2289,7 +2289,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       const classic = topicMode && (fleet.channel || fleet.channels?.length) ? this.classicChannels?.getAll() ?? [] : [];
       if (others.length > 0 || classic.length > 0) await this.startInstancesWithConcurrency(others, topicMode, () => {}, classic);
       await this.announceUpdateCommitted(fleet, topicMode);
-      if (topicMode && (fleet.channel || fleet.channels?.length)) this.startPublicLinkAutoOpen();  // as startAll does, after the ready line
+      if (topicMode && (fleet.channel || fleet.channels?.length)) this.startPublicLinkAutoOpen();  // trials open only on commit
       this.clearSettledUpdateMarker(this.updateTrialBootMarker);                                  // now the post-update fleet
       this.updateTrialBootMarker = null;
     })();
@@ -4943,7 +4943,15 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           linkState: (state, digest) => {
             // M-3887 S3: a link that is up again ends the Hub's restart notice; a different binding never inherits it.
             this.hubRestartNotice.linkChanged(state, digest ?? null, this.hubMemberLinkBinding);
+            if (this.hubAccess && (state !== "online" || digest !== this.hubMemberLinkBinding)) {
+              this.hubAccess = undefined;
+              this.needsYou?.poke();
+            }
             this.hubMemberLink = state; this.hubMemberLinkBinding = digest ?? null;
+          },
+          accessPending: (first, origin) => {
+            this.hubAccess = first && origin ? { ...first, url: new URL("/ui/hub?view=notices&request=" + first.id, origin).href } : undefined;
+            this.needsYou?.poke();
           },
           hubRestarting: notice => this.hubRestartNotice.received(notice, this.hubMemberLinkBinding),
         },
@@ -5742,6 +5750,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private hubMemberBinding: ((home: string) => { hubId: string } | null) | null = null;
   /** The member link as the "Connect to a Hub" view shows it (S5's client lifecycle). */
   private hubMemberLink: "online" | "offline" | "revoked" | "rejected" = "offline";
+  private hubAccess?: { id: string; since: number; url: string };
   private hubMemberLinkBinding: string | null = null;
   /** M-3887 S3: the Hub said it restarts for an update; shown while this binding's link is down, until its time has passed. */
   private readonly hubRestartNotice = new HubRestartNotice(HUB_RESTART_NOTICE_MAX_MS);
@@ -11481,6 +11490,18 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     this.webhookEmitter?.emit(event, name, data);
   }
 
+  /** M-4740 (#5448): the first-run trial line for a fresh General, else null. */
+  firstRunDuelArmed(name: string): string | null {
+    const armed = shouldArmFirstRunDuel({
+      instanceName: name,
+      fleetConfig: this.fleetConfig,
+      markerVersion: readSetupMarkerVersion(this.dataDir),
+      runningVersion: agendVersion(),
+      alreadyOffered: wasFirstRunDuelOffered(this.dataDir),
+    });
+    return armed ? FIRST_RUN_DUEL_LINE : null;
+  }
+
   // ── SysInfo ────────────────────────────────────────────────────────────
   getSysInfo(): import("./fleet-context.js").SysInfo {
     const mem = process.memoryUsage();
@@ -12928,14 +12949,6 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return true;
   }
 
-  /** #4965 review F1: a keep-alive run refreshing this agent's in-use sign-in: its deliveries wait until the run ends. */
-  private async holdDeliveryForKeepAlive(instanceName: string): Promise<void> {
-    const run = this.keepAliveHeldAgents?.get(instanceName);
-    if (!run) return;
-    this.logger.info({ instanceName }, "Delivery held while Keep connection alive refreshes this agent's sign-in");
-    await run;
-  }
-
   private async holdDeliveryForStorm(instanceName: string, deliveryEpoch: number): Promise<void> {
     if (!this.stormWindow.isDeliveryHeld(instanceName)) return;
     this.logger.warn({ instanceName, deliveryEpoch }, "Delivery held during tmux server recovery");
@@ -12984,9 +12997,6 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     beforeInput?: () => Promise<boolean>,
   ): Promise<boolean> {
     if (this.requestContextAdmission && !await this.requestContextAdmission.wait(() => this.deliveryCurrent(instanceName, deliveryEpoch, stillCurrent),requestPayloadContinuations.get(payload))) return false;
-    // #4965 review F1: both delivery paths (idle-gated and direct) end here. A synchronous check first: no extra await on
-    // the ordinary path (and a fleet object built without this field, as some tests do, holds nothing).
-    if (this.keepAliveHeldAgents?.has(instanceName)) await this.holdDeliveryForKeepAlive(instanceName);
     if (!this.deliveryCurrent(instanceName, deliveryEpoch, stillCurrent)) return false;
     const queued = this.ipcWaitTails.get(instanceName);
     if (!queued) {
@@ -13838,7 +13848,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     let sent = false;
     try {
       const result = options ? await this.deliverToInstance(instanceName, admitted, options) : await this.deliverToInstance(instanceName, admitted);
-      sent = result !== false; return result;
+      sent = result !== false;
+      // M-4740: the first-run trial as a separate system note next to General's first real human message — the
+      // signed receipt is never touched.
+      // Fable on #5514: the admitted payload, which carries the receipt id humanReceiptPayload created (the caller's has none).
+      if (sent) await this.maybeSendFirstRunDuelNote(instanceName, admitted);
+      return result;
     }
     finally {
       if (!sent && id) this.deliveryOutbox?.markHumanReceiptUncertain(id, instanceName);
@@ -13847,6 +13862,50 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         if (sent && id) this.subTopicsCtl?.rebindCarry(`pending:${carried.token}`, `human:${id}`);
         else this.subTopicsCtl?.releaseCarry(`pending:${carried.token}`);
       }
+    }
+  }
+
+  /**
+   * M-4740 (#5448): the first-run trial as a separate system note next to General's first real human message. The
+   * receipted human content is never touched; the note is its own fleet_inbound from AgEnD.
+   * Fable on #5514: the one-time record is written only after the note's handover is confirmed. A refused or failed
+   * handover leaves the offer for the next human message, with a warn; a record that cannot be written after a
+   * confirmed handover is warned too, and an in-memory flag keeps this run from sending it again (only a restart
+   * with the record still missing could offer it once more). One note in flight at a time, so two
+   * quick human messages do not both hand it over before the record lands.
+   */
+  private firstRunDuelSending = false;
+  /** Set on a confirmed handover even when the record cannot be written, so this process never sends the note twice. */
+  private firstRunDuelDelivered = false;
+  private async maybeSendFirstRunDuelNote(instanceName: string, payload: Record<string, unknown>): Promise<void> {
+    if (this.firstRunDuelSending || this.firstRunDuelDelivered) return;
+    const note = firstRunDuelNoteFor(payload, this.firstRunDuelArmed(instanceName));
+    if (!note) return;
+    this.firstRunDuelSending = true;
+    try {
+      let handed: boolean | void;
+      try {
+        handed = await this.deliverToInstance(instanceName, {
+          type: "fleet_inbound", targetSession: instanceName, content: note.content, meta: note.meta,
+        }, { isCrossInstance: true });
+      } catch (err) {
+        this.logger.warn({ err, instanceName }, "first-run duel note not handed over; offering it again on the next human message");
+        return;
+      }
+      // Only an explicit true is a confirmed handover (the coordinator on #5514): deliverToInstance is typed boolean | void,
+      // and every path this note takes returns a boolean today, but undefined must never consume the record.
+      if (handed !== true) {
+        this.logger.warn({ instanceName }, "first-run duel note not handed over; offering it again on the next human message");
+        return;
+      }
+      this.firstRunDuelDelivered = true;
+      try {
+        consumeFirstRunDuelOffer(this.dataDir);
+      } catch (err) {
+        this.logger.warn({ err, instanceName }, "first-run duel note handed over but its record was not written; not offered again in this run");
+      }
+    } finally {
+      this.firstRunDuelSending = false;
     }
   }
 
@@ -18014,6 +18073,30 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     this.hubEffectsReady = true;
     this.observeHubSwitches();
 
+    // A remembered fixed link needs a live General binding. For that boot
+    // alone, let the adapters connect alongside General instead of behind it.
+    const startAdapters = async () => {
+      // An adapter becoming reachable during startup can receive messages; make
+      // all existing topic ids routable before opening that inbound path.
+      this.routing.rebuild(fleet);
+      this.reregisterClassicChannels();
+
+      try {
+        await this.startSharedAdapter(fleet);
+      } catch (err) {
+        this.logger.error({ err }, "startSharedAdapter failed — fleet continues without some adapters");
+      }
+      // Now that there is somewhere to deliver: a classicBot.yaml that already
+      // holds an unmatchable id at boot is the COMMON case, and reporting it
+      // before the adapter existed meant the operator heard nothing at all.
+      this.reportClassicUnrecoverableIds();
+    };
+    const useAdapters = topicMode && (fleet.channel || fleet.channels?.length) && !this.updateTrialUnheld();
+    let adapterStartup: Promise<void> | null = null;
+    if (useAdapters && !this.updateTrial && publicLinkAutoOpen(fleet.web) && readPublicLinkOwner(this.dataDir)) {
+      adapterStartup = startAdapters();
+    }
+
     if (generals.length > 0) {
       for (const [name, cfg] of generals) {
         try {
@@ -18036,28 +18119,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       }
     }
 
-    // The adapter must exist before General can receive the progress message.
-    // Start it after General is ready, in parallel with the remaining CLIs, so
-    // progress is visible without adding adapter startup time to the critical path.
-    let adapterStartup: Promise<void> | null = null;
     let progressStart: Promise<boolean> = Promise.resolve(false);
-    // M-3770 part 3 (Fable (b)): a trial whose hold couldn't be armed takes no inbound at all (no hold, no agents).
-    if (topicMode && (fleet.channel || fleet.channels?.length) && !this.updateTrialUnheld()) {
-      // An adapter becoming reachable during startup can receive messages; make
-      // all existing topic ids routable before opening that inbound path.
-      this.routing.rebuild(fleet);
-      this.reregisterClassicChannels();
-      adapterStartup = (async () => {
-        try {
-          await this.startSharedAdapter(fleet);
-        } catch (err) {
-          this.logger.error({ err }, "startSharedAdapter failed — fleet continues without some adapters");
-        }
-        // Now that there is somewhere to deliver: a classicBot.yaml that already
-        // holds an unmatchable id at boot is the COMMON case, and reporting it
-        // before the adapter existed meant the operator heard nothing at all.
-        this.reportClassicUnrecoverableIds();
-      })();
+    if (useAdapters) {
+      adapterStartup ??= startAdapters();
       // M-3770 part 4: a trial posts no restart progress or ready line; its commit posts the ready line (startAgents).
       if (!this.updateTrial) progressStart = adapterStartup.then(() => {
         // M-2738: a web-started update's target is a web surface too (src/web-update.ts): no chat message to adopt.
@@ -18254,10 +18318,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           generalThreadId != null ? String(generalThreadId) : undefined,
         );
       }
-      // #named-link-ttl: a named link with auto_open comes back now — after the web listener and the chat connections.
-      // M-3770 2.5: not in an update trial, which may still be abandoned (the old fleet then opens its own): the commit
-      // opens it, once the agents are up (startAgentsAfterTrial).
-      if (!this.updateTrial) this.startPublicLinkAutoOpen();
+      // Preserve the late opportunity if the owner only became valid during
+      // topic setup or adapter recovery. Never replace an early runner or retry.
+      if (!this.updateTrial && !this.publicLinkAutoOpen) this.startPublicLinkAutoOpen();
     } else {
       await this.announceWebRestartDone(pendingUpdateProgress);
     }
@@ -18279,7 +18342,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       this.updateCheckTimer = setInterval(() => this.checkForUpdates(), 24 * 60 * 60 * 1000);
     }, 60 * 60 * 1000);
     // M-3770 1.5: General's update card follows the fleet's card (a Not now that ran out, a wait that started or ended).
-    this.updateChatCardTimer = setInterval(() => { void this.syncUpdateChatCard(); }, 60_000);
+    this.updateChatCardTimer = setInterval(() => { void this.syncUpdateChatCard(); this.runCompatibilityCheck(); }, 60_000);
     this.updateChatCardTimer.unref?.();
 
     const onRestart = () => this.onGracefulRestartSignal(() => process.once("SIGUSR2", onRestart));
@@ -18299,6 +18362,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     }
     (this.requestContextControl as RequestContextController|undefined)?.changed();
     this.finishStartup(bootUpdateMarker);
+    this.runCompatibilityCheck(undefined, true);
+    // Resume a pending idle deadline with a fresh tag lookup after restart.
+    if (this.compatibility?.needsMetadata) void this.checkUpdateNow().catch(() => undefined);
     this.startupDashboard = null;
     this.publishStartupStatus();
 
@@ -18362,6 +18428,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   private startQuotaBackgroundReads(): void {
+    setUsageWaitLogger(event => this.logger.info(event, "Usage read deferred"));
     if (!this.quotaNotices) {
       this.quotaNotices = new QuotaNotices({
         file: join(this.dataDir, "quota-notices.json"), policy: () => this.quotaNoticePolicy(),
@@ -18629,6 +18696,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const channelConfigs = fleet.channels ?? (fleet.channel ? [fleet.channel] : []);
     if (channelConfigs.length === 0) return;
 
+    // Capture the boot, including trial status: a slow login can outlive
+    // the adapter wait, a trial commit or even this startAll invocation.
+    const boot = this.startupMemoryDeadline;
+    const earlyOwner = !this.updateTrial && publicLinkAutoOpen(fleet.web) ? readPublicLinkOwner(this.dataDir) : null;
     // Start ALL adapters in parallel — any single failure doesn't block others.
     const settled = channelConfigs.map(() => false);
     // Each connection is recorded (connected, or retrying with its retry scheduled) as its own login settles.
@@ -18637,7 +18708,15 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         ? this.startSingleAdapter(fleet, cfg)
         : this.startAdditionalAdapter(cfg)
       ).then(() => ({ status: "fulfilled" as const }), (reason: unknown) => ({ status: "rejected" as const, reason }))
-        .then(result => { settled[i] = true; this.recordAdapterStartup(cfg, result); })
+        .then(result => {
+          settled[i] = true;
+          this.recordAdapterStartup(cfg, result);
+          if (earlyOwner && earlyOwner.adapterId === (cfg.id ?? cfg.type) && result.status === "fulfilled"
+            && boot === this.startupMemoryDeadline && !this.shuttingDown && this.healthServerListening
+            && !this.publicLinkAutoOpen && this.rememberedPublicOwner()?.adapterId === earlyOwner.adapterId) {
+            this.startPublicLinkAutoOpen();
+          }
+        })
         .catch(err => this.logger.error({ err }, "Recording a chat connection's startup failed")));
     // #2642: bounded. Startup continues past a connection still logging in after this long (ClassicBot instances,
     // READY); that connection is recorded, or retried, when its login settles, and joins the fleet as it would anyway.
@@ -25939,6 +26018,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     };
     this.needsYou = new NeedsYouHub({
       hostAlerts:()=>this.hostNeedsYouItems(),
+      compatibilityUpdates: () => (this.compatibility?.notices ?? []).map(n => ({
+        id: `compatibility:${n.product}:${n.at}`, type: "config", reason: "compatibility",
+        instance: "", since: n.at, detail: n.text, owner: this.worlds.keys().next().value,
+      })),
       contactSuggestions: () => this.contactSuggestions(),
       dataDir: this.dataDir,
       now: () => Date.now(),
@@ -25984,6 +26067,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       signInKeepAlive: () => { const kept = this.keepAliveAttention(); return [...kept, ...this.loginEndsAttention(kept)]; },
       hubExecution: () => this.hubExecutionAttention?.() ?? [],
       hubShareLapses: () => this.hubShareLapses(),
+      hubAccess: () => this.hubAccess,
       hubPolicyHolds: () => this.hubPolicyHolds(),
       runtimeUpdates: () => remoteRuntimeEnabled() ? runtimeUpdateAttention(this.runtimeHub?.listMachines() ?? [], t, this.worlds.keys().next().value) : [],
       // M-4142: a company join's member side holds "pairing" until the Hub's ack makes its journal active (one round trip);
@@ -29277,7 +29361,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           this.forgetSignInIdentities();   // a sign-in may be a different account now
           this.modelsAfterSignIn(event.backend, null);   // The list read before this sign-in (a signed-out CLI answers none) is not this account's
           this.keepAliveAfterSignIn(event.backend, null);   // its file changed, whoever is watching: a "needs sign-in" left from before is no longer the answer
-          this.usageAfterSignIn();   // the usage read before this sign-in is not this account's
+          this.usageAfterSignIn(event.backend, null);   // the usage read before this sign-in is not this account's
         }
         this.needsYou?.poke();
         if (!this.browserSignInOwnerCurrent(owner)) return;
@@ -29350,7 +29434,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           this.forgetSignInIdentities();   // a sign-in may be a different account now
           this.modelsAfterSignIn(event.backend, event.profile);
           this.keepAliveAfterSignIn(event.backend, event.profile);
-          this.usageAfterSignIn();
+          this.usageAfterSignIn(event.backend, event.profile);
         }
         this.needsYou?.poke();
         if (!this.browserSignInOwnerCurrent(owner)) return;
@@ -29614,9 +29698,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * AGEND-113: a dashboard sign-in just finished: read the usage once more now (the panel's own forced read, so its 30-second floor and Retry-After hold), instead of showing what was read
    * before it for up to five minutes, and tell the pages to read their view again when something really was fetched. Never awaited, never allowed to fail the sign-in's follow-up.
    */
-  private usageAfterSignIn(): void {
+  private usageAfterSignIn(backend?: string, profile: string | null = null): void {
     try {
-      void refreshUsageAfterSignIn(() => broadcastSseEvent(this.sseClients, "backend_login", {}, err => this.logger.debug({ err }, "backend_login event failed"))).catch(() => {});
+      void refreshUsageAfterSignIn(() => broadcastSseEvent(this.sseClients, "backend_login", {}, err => this.logger.debug({ err }, "backend_login event failed")), backend === "antigravity" ? profile : undefined).catch(() => {});
     } catch { /* the usage shows itself within its own cache time */ }
   }
 
@@ -29655,11 +29739,6 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private startSignInKeepAlive(): void {
     this.keepAliveService().start();
     this.startUsageSigninKeeper();
-    // M-4240 S2: a Codex row that turns rejected or expired while its sign-in was last skipped as in use is looked at once
-    // now (not a day later): keepAliveRefreshInUse decides whether it may run. Once it ran, its outcome is no longer
-    // "in_use", so a row that stays rejected does not start it again until its daily look.
-    // M-4295: a look that keepAliveRefreshInUse refuses leaves the outcome "in_use", and snapshots come about once a
-    // minute: one look per sign-in per KEEPALIVE_REJECTED_LOOK_MS while its row stays rejected, not one per snapshot.
     this.stopKeepAliveUsageObserver ??= onUsageSnapshot(payload => {
       try {
         const ka = this.signInKeepAlive; if (!ka) return;
@@ -29673,37 +29752,26 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
             ka.tick({ only: { backend: e.backend, profile: e.profile } }).catch(err => this.logger.debug({ err: String((err as Error)?.message ?? err) }, "Keep-alive look after a refused usage read failed"));
           }
         }
-        const pid = usageProviderIdForBackend("codex"); if (!pid) return;
-        const rejected = new Set(rejectedUsageProviderIds(payload));
-        const now = performance.now();
-        for (const e of ka.list()) {
-          if (e.backend !== "codex") continue;
-          const key = this.credentialKey(e.backend, e.profile);
-          if (!rejected.has(e.profile ? `${pid}:${e.profile}` : pid)) { this.keepAliveRejectedLooks.delete(key); continue; }
-          if (!e.enabled || e.record?.outcome !== "in_use") continue;
-          const last = this.keepAliveRejectedLooks.get(key);
-          if (last !== undefined && now - last < KEEPALIVE_REJECTED_LOOK_MS) continue;
-          this.keepAliveRejectedLooks.set(key, now);
-          ka.tick({ only: { backend: e.backend, profile: e.profile } }).catch(err => this.logger.debug({ err: String((err as Error)?.message ?? err) }, "Keep-alive look after a rejected usage read failed"));
-        }
       } catch (err) { this.logger.debug({ err: String((err as Error)?.message ?? err) }, "Keep-alive look after a rejected usage read failed"); }
     });
   }
   private stopKeepAliveUsageObserver: (() => void) | null = null;
-  /** M-4295: when (performance.now()) the observer last looked at a rejected in-use sign-in, by credentialKey. */
-  private readonly keepAliveRejectedLooks = new Map<string, number>();
-
   /**
    * #3292 review: which sign-in each host agent is starting or running on, recorded at its start (InstanceLifecycle
    * admitCredentialUse) from the configuration it launched with — never re-resolved against today's defaults. An entry
    * whose start ended without a daemon, or whose daemon is gone, is dropped when next read.
    */
   // M-2825 review: with the sign-in as launched (backend, profile as written) — what is in use until the agent restarts.
-  private readonly credentialLeases = new Map<string, { key: string; starting: boolean; backend?: string; profile?: string | null }>();
+  private readonly credentialLeases = new Map<string, { key: string; location?: string; starting: boolean; backend?: string; profile?: string | null }>();
   /** #3292 review: Keep sign-in alive runs in flight, by sign-in: a start on that sign-in waits for its end. */
   private readonly keepAliveRenewing = new Map<string, Promise<void>>();
-  /** #4965 review F1: agents whose deliveries wait for a keep-alive run admitted on their in-use sign-in (name → the run's life). */
-  private readonly keepAliveHeldAgents = new Map<string, Promise<void>>();
+  // A second admission with the same name cannot retire an earlier start.
+  private readonly codexStarts = new Set<{ location: string }>();
+  private renewalKey(backend: string, profile: string | null): string {
+    if (backend !== "codex") return this.credentialKey(backend, profile);
+    const home = profile ? credentialProfileHome(this.dataDir, backend, profile) : credentialHomeSpec(backend)!.sharedRoot();
+    return codexLocation(home);
+  }
   private credentialKey(backend: string, profile: string | null): string { return `${backend}\0${(profile ?? "").toLowerCase()}`; }
 
   /**
@@ -29721,7 +29789,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * #3313 review r2: failed starts whose CLI was not proven gone keep holding their sign-in (across a retry of the same
    * agent too) until a check finds it ended.
    */
-  private readonly credentialOrphans = new Map<symbol, { key: string; ended: () => Promise<boolean>; backend?: string; profile?: string | null }>();
+  private readonly credentialOrphans = new Map<symbol, { key: string; location?: string; ended: () => Promise<boolean>; backend?: string; profile?: string | null }>();
   private orphanCheck: Promise<void> | null = null;
   private recheckCredentialOrphans(): void {
     if (this.orphanCheck || !this.credentialOrphans.size) return;
@@ -29739,23 +29807,36 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * read again after every wait; `current(config)` lets the start check, with no await before it builds its Daemon,
    * that the config still names that sign-in (a save may have changed it meanwhile: then it asks again).
    */
-  async admitCredentialUse(name: string, config: InstanceConfig, backend: string, assertCurrent: () => void): Promise<{ published(): void; release(): void; current(config: InstanceConfig): boolean; unknownEnd(ended: () => Promise<boolean>): void } | null> {
+  async admitCredentialUse(name: string, config: InstanceConfig, backend: string, assertCurrent: () => void): Promise<import("./instance-lifecycle.js").CredentialHold | null> {
     if (!isKeepAliveBackend(backend) || isWindowsInstance(config)) return null;
     let key = this.launchCredentialKey(config, backend);
+    let location: string;
     for(;;){
-      const waiting=this.claudeCredentialChanges?.get(key)??this.keepAliveRenewing.get(key);
+      location = this.renewalKey(backend, this.launchCredentialProfile(config, backend));
+      const waiting=this.claudeCredentialChanges?.get(key)??this.keepAliveRenewing.get(location);
       if(!waiting)break;
       await waiting;assertCurrent();key=this.launchCredentialKey(config,backend);
     }
-    const lease = { key, starting: true, backend, profile: this.launchCredentialProfile(config, backend) };
+    const guard = () => {
+      if (this.keepAliveRenewing.has(location) || codexProcessHeld(this.dataDir, location, true))
+        throw Error("Codex sign-in renewal has not exited");
+    };
+    if (backend === "codex") guard();
+    const lease = { key, location, starting: true, backend, profile: this.launchCredentialProfile(config, backend) };
+    const starts = backend === "codex" ? this.codexStarts : undefined;
+    starts?.add(lease);
     this.credentialLeases.set(name, lease);
-    const drop = () => { if (this.credentialLeases.get(name) === lease) this.credentialLeases.delete(name); };
+    const drop = () => { starts?.delete(lease); if (this.credentialLeases.get(name) === lease) this.credentialLeases.delete(name); };
     return {
-      published: () => { lease.starting = false; },
+      reserveProcess: backend === "codex" ? () => {
+        guard();
+        return reserveCodexProcess(this.dataDir, location);
+      } : undefined,
+      published: () => { lease.starting = false; starts?.delete(lease); },
       release: drop,
       current: c => this.launchCredentialKey(c, backend) === key,
       // A failed start whose CLI may still run: the sign-in stays held (by itself, not by the agent's name) until it is seen gone.
-      unknownEnd: ended => { drop(); this.credentialOrphans.set(Symbol(name), { key, ended, backend, profile: lease.profile }); this.recheckCredentialOrphans(); },
+      unknownEnd: ended => { drop(); this.credentialOrphans.set(Symbol(name), { key, location, ended, backend, profile: lease.profile }); this.recheckCredentialOrphans(); },
     };
   }
 
@@ -29773,13 +29854,16 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    */
   private keepAliveUsers(backend: string, profile: string | null): string[] | "other" | null {
     const key = this.credentialKey(backend, profile);
-    for (const o of this.credentialOrphans.values()) if (o.key === key) { this.recheckCredentialOrphans(); return "other"; }
+    const location = this.renewalKey(backend, profile);
+    if (backend === "codex" && ([...this.codexStarts].some(s => s.location === location) || codexProcessHeld(this.dataDir, location))) return "other";
+    for (const o of this.credentialOrphans.values()) if (o.key === key || o.location === location) { this.recheckCredentialOrphans(); return "other"; }
     const agents: string[] = [];
     for (const [name, lease] of [...this.credentialLeases]) {
       if (!lease.starting && !this.daemons?.has(name)) { this.credentialLeases.delete(name); continue; }
-      if (lease.key === key) { if (lease.starting) return "other"; agents.push(name); }
+      if (lease.key === key || lease.location === location) { if (lease.starting) return "other"; agents.push(name); }
     }
-    const same = (p: string | null | undefined) => profile === null ? !p : !!p && p.toLowerCase() === profile.toLowerCase();
+    const same = (p: string | null | undefined) => (profile === null ? !p : !!p && p.toLowerCase() === profile.toLowerCase())
+      || (backend === "codex" && this.renewalKey(backend, p ?? null) === location);
     const defaults = this.fleetConfig?.defaults, defaultBackend = defaults?.backend ?? "claude-code";
     // A running agent with no record (started some other way): only its own setting is trusted; none names an account, so it may be on any.
     for (const [name, daemon] of this.daemons ?? []) {
@@ -29802,21 +29886,6 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     }
     if ((this.loginController?.signingIn(backend, profile) ?? false) || (profile !== null && (this.profileSignInsInstance?.signingIn(backend, profile) ?? false))) return "other";   // #3212: the dashboard's structured sign-in of a named account counts too
     return agents.length ? agents : null;
-  }
-
-  /**
-   * M-4240 S2: a Codex sign-in in use may still be refreshed by keep-alive when its usage row reads the login rejected or
-   * expired, every user is a running agent that is idle, and the installed codex picks a refreshed login up from disk:
-   * measured on codex 0.169.0 (scripts/manual/signin-keepalive/codex-reload.mjs) — a running agent reloads auth.json on its
-   * next 401 and never spends the refresh token keep-alive used. Never Claude Code or Antigravity, never a row that reads OK.
-   */
-  private keepAliveRefreshInUse(backend: string, profile: string | null): boolean {
-    if (backend !== "codex") return false;
-    if (!versionAtLeast(this.backendAvailabilityRows().find(row => row.backend === "codex")?.version, CODEX_RELOADS_LOGIN_ON_401)) return false;
-    const pid = usageProviderIdForBackend(backend);
-    if (!pid || !usageReadsRejected(profile ? `${pid}:${profile}` : pid)) return false;
-    const users = this.keepAliveUsers(backend, profile);
-    return Array.isArray(users) && users.every(name => this.keepAliveAgentIdle(name));
   }
 
   /**
@@ -29868,33 +29937,21 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    */
   private acquireKeepAliveRun(backend: string, profile: string | null): import("./signin-keepalive.js").KeepAliveHold | "in_use" | "busy" {
     if (backend==="claude-code"&&claudeSubscriptionSuppressed(this.dataDir,profile))return "in_use";
-    // M-4240 S2: in use, admitted only by keepAliveRefreshInUse — its idle agents, judged once here, are held below.
-    let heldAgents: string[] = [];
-    if (this.keepAliveInUse(backend, profile)) {
-      if (!this.keepAliveRefreshInUse(backend, profile)) return "in_use";
-      const users = this.keepAliveUsers(backend, profile);
-      if (!Array.isArray(users)) return "in_use";
-      heldAgents = users;
-    }
+    if (this.keepAliveInUse(backend, profile)) return "in_use";
     const claim = this.loginWindow.tryClaim("keepalive", backend);
     if (!claim) return "busy";
-    const key = this.credentialKey(backend, profile);
+    const key = this.renewalKey(backend, profile);
     let finished!: () => void;
     const life = new Promise<void>(r => { finished = r; });
     this.keepAliveRenewing.set(key, life);
     this.accountWriters.add(life);
-    // #4965 review F1: a turn on one of them during the run could refresh with the token this run spends. Deliveries to
-    // them wait for the run (sendWhenConnected → holdDeliveryForKeepAlive), which its own timeout bounds.
-    for (const name of heldAgents) this.keepAliveHeldAgents.set(name, life);
     let released = false;
     return {
-      ...(heldAgents.length ? { rejected: true as const } : {}),   // admitted by keepAliveRefreshInUse: refresh whatever the file's dates say
       release: () => {
         if (released) return;
         released = true;
         this.loginWindow.release(claim);
         if (this.keepAliveRenewing.get(key) === life) this.keepAliveRenewing.delete(key);
-        for (const name of heldAgents) if (this.keepAliveHeldAgents.get(name) === life) this.keepAliveHeldAgents.delete(name);
         this.accountWriters.delete(life);
         finished();
       },
@@ -29970,7 +30027,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     adminRows: () => typeof rows = () => rows) {
     const auth = evaluateWebRequest(req as unknown as WebGateRequest, url, this.webToken, this.webSessions, { touch: false });
     if (auth.kind !== "allow" || auth.via !== "session" || auth.session.tier !== "admin") return rows;
-    const visible = auth.session.surface === "local" ? adminRows() : rows;
+    // M-4753: the local dashboard and the admin's fixed link; a temporary link keeps the ordinary selection.
+    const link = gatewayRequestContext(req), wide = link ? link.named === true && auth.session.surface === "gateway" : auth.session.surface === "local";
+    const visible = wide ? adminRows() : rows;
     return this.withOpenCodeAllowance(visible.map(row => this.usagePanelRow(row)));
   }
 
@@ -30399,6 +30458,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // AGEND-119: the audit record of a sign-out — who, which backend's account (a name, never a path or an e-mail) and how it ended.
     try { this.eventLog?.insert("login", "account_signout", { backend, profile: shown, by, ok: result.ok, ...(result.ok ? (result.unverified ? { unverified: true } : {}) : { refused: result.error }) }); } catch { /* safe metadata only */ }
     if (result.ok) {
+      if (backend === "antigravity") forgetAntigravityUsage(named);
       this.logger.info({ backend, profile: shown, by, ...(result.keychainLeft ? { keychainLeft: true } : {}), ...(result.unverified ? { unverified: true } : {}) }, "Account signed out from Settings → Accounts");
       this.forgetSignInIdentities();
       void this.backendAvailability.refresh([backend], { force: true }).catch(() => {});
@@ -31439,6 +31499,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           mode === "install" ? "Dashboard install ended" : mode === "update" ? "Dashboard update ended" : mode === "native" ? "Dashboard switch to Claude's native install ended" : "Dashboard removal of the npm Claude Code ended");
         // Fable note 2 on #4163: what the page is told names no user — paths are shown `~`-abbreviated (the log above keeps them whole, on this computer).
         const shown = claude ? { ...claude, path: displayHostPath(claude.path, homedir()), npmLeftover: displayHostPath(claude.npmLeftover, homedir()) } : undefined;
+        if (backend === "codex" && mode === "update" && ok && verified) {
+          try { this.compatibility?.verifiedInstall("Codex", versionOf(version)); }
+          catch (err) { this.logger.warn({ err }, "Could not clear Codex compatibility failure"); }
+        }
         try { reporter.done({ ok, detail, cleanupFailed, verified, version, signIn: mode === "install" && !!LOGIN_FLOWS[backend] && dashboardSignInSupported(backend), ...(shown ? { claude: shown } : {}) }); } catch { /* a view never stops the install */ }
       },
     }, execution);
@@ -35626,6 +35690,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const ownerAppControl = this.ownerAppControl; this.ownerAppControl = null;
     const ownerAppStopped = ownerAppControl?.close();
     this.publicLinkAutoOpen?.stop();
+    this.publicLinkAutoOpen = null;
     // M-3399: a stop (a restart, an update) is not a person closing the link: the fixed link's sessions are kept.
     const publicStopped = this.publicWebLink?.close("fleet shutdown", undefined, { keepNamedSessions: true });
     this.webRemoteAccessState?.close();                                // #3008: an unsaved switch gets its last write
@@ -35723,6 +35788,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (this.quotaReadTimer) { clearInterval(this.quotaReadTimer); this.quotaReadTimer = null; }
     if (this.capacityTimer) { clearInterval(this.capacityTimer); this.capacityTimer = null; }
     setCapacityLookup(null);
+    setUsageWaitLogger(null);
     if (this.discordPresenceEagerTimer) { clearTimeout(this.discordPresenceEagerTimer); this.discordPresenceEagerTimer = null; }
     this.discordPresenceEagerPending = false;
     // Cancel-button timers were never cleared here. The idle-check interval is not
@@ -37900,7 +37966,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   /** Tests only: where lookUpUpdateTarget looks for npm (M-2858); unset in production (the running install, process.env). */
   private updateNpmProbe?: { deps?: import("./update-dispatch.js").DispatchDeps; env?: NodeJS.ProcessEnv };
 
-  private async lookUpUpdateTarget(currentVersion: string): Promise<{ target: string; fromChannel: boolean }> {
+  private async lookUpUpdateTarget(currentVersion: string): Promise<UpdateLookup> {
     // Both npm lookups are async: as execSync they froze the fleet event loop for
     // up to 15s each, and on a beta build BOTH ran — 30s with no WATCHDOG ping,
     // past WatchdogSec's half-interval and enough for systemd to SIGABRT the fleet
@@ -37913,11 +37979,13 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const { npmEnvForUpdate } = await import("./update-dispatch.js");
     const npmEnv = await npmEnvForUpdate(this.updateNpmProbe?.deps, this.updateNpmProbe?.env);
     if (!npmEnv.ok) throw new Error(npmEnv.reason);
-    const npmVersion = async (spec: string): Promise<string> => {
-      const { stdout } = await execFileP("npm", ["view", spec, "version"], { timeout: 15_000, env: npmEnv.env });
-      return stdout.toString().trim();
+    const npmVersion = async (tag: ReturnType<typeof installedChannel>) => {
+      const spec = `@songsid/agend@${tag}`;
+      const { stdout } = await execFileP("npm", ["view", spec, "version", "agend", "--json"], { timeout: 15_000, env: npmEnv.env });
+      return channelMetadata(stdout.toString(), tag);
     };
-    const latest = await npmVersion("@songsid/agend");
+    const { version: latest, rules: stableRules } = await npmVersion("latest");
+    let rules = stableRules;
     let target = latest;
     let fromChannel = false;
     // The same channel rule as `agend update` (#1259): an alpha follows @alpha, any other prerelease @beta.
@@ -37925,8 +37993,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (channel !== "latest") {
       let pre = "";
       try {
-        pre = await npmVersion(`@songsid/agend@${channel}`);
-      } catch { /* no such tag */ }
+        ({ version: pre, rules } = await npmVersion(channel));
+      } catch { rules = undefined; /* no such tag */ }
       // #1926: a beta install hears about @beta only: beta users stay on the beta line after a stable ships, so
       // @latest is not their target. Taking the higher of the two made a same-core stable (2.2.0 over beta.16) the
       // target, which the same-core guard then dropped, so the newer beta.17 was never announced.
@@ -37942,7 +38010,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         fromChannel = false;
       }
     }
-    return { target, fromChannel };
+    return { target, fromChannel, ...(rules ? { rules } : {}) };
   }
 
   /** M-3770: the pre-flight probes (runUpdatePreflight; tests stub that module, so no real npm or systemctl runs). */
@@ -38262,7 +38330,84 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   /** M-2738: record a look's answer for the web — the same offer the card keeps. */
-  private recordUpdateCheck(currentVersion: string, found: { target: string; fromChannel: boolean } | null): void {
+  private compatibility?: ForcedUpdates;
+
+  compatibilityReenabled(): void {
+    this.compatibilityUpdates().clearFailure();
+  }
+
+  private compatibilityUpdates(): ForcedUpdates {
+    return this.compatibility ??= new ForcedUpdates(this.dataDir, {
+      now: Date.now,
+      current: () => this.runningAgendVersion(),
+      enabled: () => {
+        const settings = resolveUpdates(this.fleetConfig?.updates);
+        return !this.shuttingDown && !this.updateTrial && !this.updateTrialLeaving && settings.compatibility && !settings.pin;
+      },
+      idle: () => this.hubUpdateIdle(null),
+      paused: () => inUpdatePause(resolveUpdates(this.fleetConfig?.updates).pause, new Date()),
+      version: async id => versionOf((await this.backendAvailability.freshVersion(id).catch(() => null))?.version),
+      audited: () => auditedVersion("codex"),
+      update: async (version, startedAt, allowed) => {
+        if (this.activeInstall || this.updateCard?.blocksAdmission()) return "busy";
+        const answer = await this.startWebUpdate("compatibility", allowed, undefined, undefined, { version, startedAt });
+        return answer.ok ? null : answer.error === "update_running" ? "busy" : "install";
+      },
+      outcome: (version, at) => {
+        const marker = [readUpdateProgress(this.dataDir), this.localIdleBootProgress]
+          .find(m => m?.startedAt === at && m.progress.version === version);
+        if (!marker || marker.progress.stage === "failed") return "failed";
+        if (this.webUpdateOwned?.startedAt === at || isUpdateInProgress(this.dataDir)) return "pending";
+        return ["starting", "installed", "stopping", "complete"].includes(marker.progress.stage)
+          && this.runningAgendVersion() === version ? "done" : "failed";
+      },
+      codex: async allowed => {
+        if (this.webUpdateOwned || isUpdateInProgress(this.dataDir)) return "busy";
+        const execution = new SettingsExecution({
+          current: () => allowed() && !this.webUpdateOwned && !isUpdateInProgress(this.dataDir),
+          snapshot: () => this.fleetConfig?.updates,
+        });
+        try {
+          const target = auditedVersion("codex");
+          if (!target || hostUpdatePlan("codex")?.target !== target) return "verify";
+          return await new Promise<"busy" | "install" | "verify" | null>((resolve, reject) => {
+            void this.startWebInstall("codex", {
+              progress: () => {},
+              done: result => resolve(!result.ok ? "install"
+                : !result.verified || versionOf(result.version) !== target ? "verify" : null),
+            }, execution, "update").then(start => {
+              if ("refused" in start) resolve(start.refused === "busy" ? "busy"
+                : start.refused === "version_unreadable" ? "verify" : "install");
+            }, reject);
+          });
+        } finally { execution.close(); }
+      },
+      changed: () => this.needsYou?.poke(),
+      notify: text => {
+        this.needsYou?.poke();
+        const general = this.webOnlyPromptPlace() ? null : this.findGeneralInstance();
+        if (!general || !this.notifyInstanceTopic(general, text, undefined, delivered => {
+          if (!delivered) this.recordWebNotice("update", text);
+        })) this.recordWebNotice("update", text);
+      },
+    });
+  }
+
+  private runCompatibilityCheck(found?: UpdateLookup | null, boot = false) {
+    if (!this.startupComplete || this.shuttingDown || this.updateTrial || this.updateTrialLeaving) return;
+    try {
+      const controller = this.compatibilityUpdates();
+      if (boot) controller.verifiedInstall("AgEnD", this.runningAgendVersion());
+      if (found === undefined && !controller.pending) return;
+      const run = found === undefined ? controller.tick() : controller.check(found?.rules);
+      void run.catch(err => this.logger.error({ err }, "Compatibility update stopped"));
+    } catch (err) { this.logger.error({ err }, "Cannot read compatibility update state"); }
+  }
+
+  private recordUpdateCheck(currentVersion: string, found: UpdateLookup | null): void {
+    // A manual install refreshes its own label before claiming the updater.
+    // Do not race that claim with a second, automatic launch.
+    if (!(performance.now() < this.updateCardHoldUntil)) this.runCompatibilityCheck(found);
     const offer = found ? updateOffer(currentVersion, found.target, found.fromChannel, !!found.target && this.semverGt(found.target, currentVersion)) : null;
     this.updateCheckState = { offer, checkedAt: Date.now(), failed: found === null };
     try {
@@ -38277,8 +38422,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     let currentVersion: string;
     try { currentVersion = this.runningAgendVersion(); } catch { return; }
     try {
-      const { target, fromChannel } = await this.lookUpUpdateTarget(currentVersion);
-      this.recordUpdateCheck(currentVersion, { target, fromChannel });
+      const found = await this.lookUpUpdateTarget(currentVersion);
+      const { target, fromChannel } = found;
+      this.recordUpdateCheck(currentVersion, found);
       void this.refreshUpdatePreflight();                       // M-3770: the page's "Updates on this machine" line
       // Only notify when target is genuinely newer (semver), so a beta user on
       // 2.0.8-beta.16 is never told that stable 2.0.7 is "available".
@@ -38502,16 +38648,16 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * last check offers as installable; the update itself is chat `/update`'s (launchInstalledUpdate). Its progress marker
    * targets no chat message (WEB_UPDATE_ADAPTER); the page reads the stages the updater writes into it.
    */
-  private async startWebUpdate(person: string, stillAllowed: () => boolean, pin?: WebUpdatePin, hubRequestId?: string): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
+  private async startWebUpdate(person: string, stillAllowed: () => boolean, pin?: WebUpdatePin, hubRequestId?: string, compatibility?: { version: string; startedAt: number }): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
     // M-3964: an unpinned run installs the newest on the line; look again first so the card names that version.
-    if (!pin && !hubRequestId) await this.refreshUpdateOffer({ forRun: true });   // M-4041: no card under the run
+    if (!pin && !hubRequestId && !compatibility) await this.refreshUpdateOffer({ forRun: true });   // M-4041: no card under the run
     if (resolveUpdates(this.fleetConfig?.updates).pin) return { ok: false, status: 409, error: "pinned" };
     if (this.shuttingDown) return { ok: false, status: 409, error: "stopping" };
     // Synchronous from here to the claim: a second start cannot slip in between on the event loop.
     if (this.webUpdateOwned || isUpdateInProgress(this.dataDir)) return { ok: false, status: 409, error: "update_running" };
     // M-3140: Update pinned to the Hub's recommendation. The page only names which advice it was shown; the version is
     // this Fleet's own verified view, re-read now (and again at the launch) — a page's word never chooses what installs.
-    let pinned: string | undefined;
+    let pinned = compatibility?.version;
     const requestOwner = this.hubUpdates;
     if (hubRequestId) {
       const version = requestOwner?.manualCandidate(hubRequestId);
@@ -38526,7 +38672,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const offer = pinned ? { version: pinned } : this.updateCheckState?.offer;
     if (!pinned && !this.updateCheckState?.offer?.installable) return { ok: false, status: 409, error: "nothing_to_install" };
     if (!offer || !this.newerUpdateTarget(offer.version)) return { ok: false, status: 409, error: "nothing_to_install" };
-    const startedAt = Date.now();
+    const startedAt = compatibility?.startedAt ?? Date.now();
     const claim = { startedAt };
     this.webUpdateOwned = claim;
     const release = () => { if (this.webUpdateOwned === claim) this.webUpdateOwned = null; };
@@ -38541,7 +38687,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const origin = `web update by ${person}`;
     // Prism #3505 P2-3: the asking session must still be current and an admin's when the updater is launched.
     void this.launchInstalledUpdate(origin, claim, () => !this.shuttingDown && stillAllowed() && (!pin || this.hubRecommendationFor(pin) !== null)
-      && (!hubRequestId || this.hubUpdates === requestOwner && requestOwner?.manualCandidate(hubRequestId) === pinned), pinned).then(child => {
+      && (!hubRequestId || this.hubUpdates === requestOwner && requestOwner?.manualCandidate(hubRequestId) === pinned), pinned, compatibility ? "unattended" : "press").then(child => {
       if (!child) { release(); return; }
       child.once("exit", release);
       child.once("error", release);

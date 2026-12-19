@@ -5,10 +5,11 @@ import { applyHubMigrations } from "../src/hub/db.js";
 import { HUB_HTTP_MIGRATIONS } from "../src/hub/http/schema.js";
 
 // Historical room shapes predate personal agents and the chat-list triggers on completed room posts.
-const prePersonal = HUB_HTTP_MIGRATIONS.filter(m => !["s3-personal-agents", "s3-personal-answer-only", "s3-hidden-direct-chats", "s3-email-notifications", "s3-message-deletion", "s3-message-moderation"].includes(m.component));
+const prePersonal = HUB_HTTP_MIGRATIONS.filter(m => !["external-agent-v1", "external-agent-rules", "s3-personal-agents", "s3-personal-answer-only", "s3-hidden-direct-chats", "s3-email-notifications", "s3-message-deletion", "s3-message-moderation"].includes(m.component));
 function upgradeToCurrent(db: Database.Database): void {
   applyHubMigrations(db, HUB_HTTP_MIGRATIONS); applyHubMigrations(db, HUB_HTTP_MIGRATIONS);
   expect(db.prepare("SELECT version FROM hub_schema WHERE component='s3-personal-agents'").get()).toEqual({ version: 1 });
+  expect(db.prepare("SELECT enabled FROM hub_gateway_settings").get()).toEqual({ enabled: 0 });
   expect(db.prepare("SELECT enabled FROM hub_personal_settings").get()).toEqual({ enabled: 0 });
   expect(db.prepare("PRAGMA table_info(hub_messages)").all()).toContainEqual(expect.objectContaining({ name: "deleted_at", notnull: 0 }));
   expect(db.prepare("PRAGMA table_info(hub_room_posts)").all()).toContainEqual(expect.objectContaining({ name: "deleted_at", notnull: 0 }));

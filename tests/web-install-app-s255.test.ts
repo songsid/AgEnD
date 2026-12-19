@@ -161,3 +161,28 @@ it("a notice dialog has one button and no Cancel; a question keeps both", async 
   expect([...pg.root.querySelectorAll("dialog button.btn")].map((b: any) => b.textContent.trim())).toEqual(["Cancel", "Go"]);
   fire(pg.root.querySelector('[data-confirm="yes"]'), "click"); await question;
 });
+
+it("only installed windows with a complete badge API subscribe; failures stay local", async () => {
+  const { watchAppBadge } = await import("/assets/app-install.js");
+  const { createStore } = await import("/assets/app-store.js");
+  const store = createStore({ count: 0 });
+  const { env } = fakeWindow({ standalone: true });
+  const count = vi.fn((s: any) => s.count);
+  expect(watchAppBadge(store, count, env)).toBeUndefined();
+  env.navigator.setAppBadge = vi.fn().mockRejectedValueOnce(new Error("unsupported"));
+  expect(watchAppBadge(store, count, env)).toBeUndefined();
+  env.navigator.clearAppBadge = vi.fn().mockImplementationOnce(() => { throw new Error("denied"); });
+  const tab = fakeWindow().env;
+  tab.navigator = env.navigator;
+  expect(watchAppBadge(store, count, tab)).toBeUndefined();
+  expect(count).not.toHaveBeenCalled();
+  const stop = watchAppBadge(store, count, env);
+  expect(env.navigator.clearAppBadge).toHaveBeenCalledOnce();
+  store.set({ count: 2 });
+  await flush();
+  store.set({ count: 3 });
+  store.set({ count: 3 });
+  expect(env.navigator.setAppBadge.mock.calls).toEqual([[2], [3]]);
+  stop();
+  expect(env.navigator.clearAppBadge).toHaveBeenCalledTimes(2);
+});

@@ -39,7 +39,7 @@ vi.mock("node:child_process", async importOriginal => {
         if (!registry.prefix) return cb(new Error("npm: not found"));
         return cb(null, { stdout: `${args[0] === "root" ? join(registry.prefix, "lib", "node_modules") : registry.prefix}\n`, stderr: "" });
       }
-      const spec = args[1];
+      const spec = args[1]!.replace(/@latest$/, "");  // the test registry stores latest under the bare name
       registry.views.push(spec);
       const version = registry.tags[spec];
       if (cmd !== "npm" || version === undefined) cb(new Error(`no such tag: ${spec}`));

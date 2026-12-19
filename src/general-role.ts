@@ -13,6 +13,7 @@ export const GENERAL_SKILL_NAMES = [
   "delegation-playbook",
   "development-workflow",
   "docker-install",
+  "first-run-duel",
   "fleet-config",
   "fleet-health",
   "fleet-restart",

@@ -104,3 +104,16 @@ it("the composer: a longer name first (\"@Alex Chen\" is not \"@Alex\"), never m
   // No space needed after a Chinese name (as an agent's has always been read): the page sends the person.
   expect(composer.mentionsIn("@王經理看一下", detail)).toEqual(["m-wang"]);
 });
+
+it("routes unambiguous external mentions, with a picker binding for namesakes",()=>{
+  const agent={kind:"external",id:"one",name:"Helper"};
+  const detail={members:[agent]};
+  expect(composer.mentionsIn("@Helper幫我看",detail)).toEqual(["one"]);
+  expect(composer.mentionsIn("hi @Helper please",detail)).toEqual(["one"]);
+  for(const text of ["@Helper-x","email@Helper","@all","@All agents","@Room assistant"])
+    expect(composer.mentionsIn(text,detail)).not.toContain("one");
+  const twins={members:[agent,{...agent,id:"two"}]};
+  expect(composer.mentionsIn("@Helper hello",twins)).toEqual([]);
+  expect(composer.boundMentions("@Helper幫我看",twins,[{id:"two",name:"Helper",start:0}])).toEqual(["two"]);
+  expect(composer.mentionsIn("@Helper Chen hi",{members:[agent,{kind:"person",name:"Helper Chen",id:"person"}]})).toEqual(["person"]);
+});

@@ -214,11 +214,12 @@ export function defaultsBackendOptions(saved, staged, backend, profile) {
   return same(out, copy(saved)) ? null : out;
 }
 
-/** The choices for an agent's Account field: its CLI's named, host profiles (signed-out ones listed, not choosable). */
+/** The choices for an agent's Account field: its CLI's shared and named host profiles (signed-out ones listed, not choosable). */
 export function accountChoices(view, backend) {
   const cli = view && Array.isArray(view.clis) ? view.clis.find((c) => c.backend === backend) : null;
   if (!cli || !cli.profiles) return null;
-  return { fleetDefault: cli.fleetDefault, rows: cli.rows.filter((r) => r.scope && r.scope.kind === "host" && r.profile) };
+  const host = cli.rows.filter((r) => r.scope?.kind === "host");
+  return { fleetDefault: cli.fleetDefault, shared: host.find(r => r.profile === null), rows: host.filter(r => r.profile) };
 }
 
 /**
@@ -229,6 +230,16 @@ export function accountChoices(view, backend) {
 register("accounts", {
   en: { onHost: "On this AgEnD host" },
   "zh-TW": { onHost: "在這台 AgEnD 主機上" },
+});
+// M-4801: the links between an account's row here and its row in AI subscription usage.
+// The id both sides share — usage-agents.js `accountAnchor`, kept here too: a tab opened before an upgrade holds its old shared
+// modules, and a named import this file needs from them would break the link of all of Settings (#3321 review).
+export function accountAnchor(backend, profile) {
+  return `account:${backend}:${typeof profile === "string" && profile ? profile : ""}`;
+}
+register("accounts", {
+  en: { viewUsage: "View usage", accountGone: "That account isn't on this computer any more. These are the accounts it has now." },
+  "zh-TW": { viewUsage: "查看用量", accountGone: "這台電腦上已經沒有那個帳號。以下是目前的帳號。" },
 });
 // M-4297: a Team or Enterprise Claude login near its stored end date, in the CLI's words (never that it ended).
 register("accounts", {
@@ -309,6 +320,17 @@ export function AccountsView({ instances, stageAgent, stageDefault, openAgent, r
   const [adding, setAdding] = useState(null);       // #3212 PR 2: the card whose + Add account is open; #3190 Part 3c: { cli, machine } for a computer's
   const [removing, setRemoving] = useState(null);   // { cli, row }
   const [signingOut, setSigningOut] = useState(null);   // #3212 PR 3: { cli, row, mode: "signout" | "switch" }
+  const [usageFor, setUsageFor] = useState(null);    // M-4801: View usage — { anchor, Dialog }: the usage dialog at that account
+  const [gone, setGone] = useState(false);           // M-4801: the panel linked to an account that is not here any more
+  const target = useRef("");
+  // M-4801 (agy): a revisit draws the cached list first; the target is settled only against this mount's own read.
+  const [fresh, setFresh] = useState(false);
+  // Loaded when asked (never a static import: see accountAnchor). A tab's older usage-dialog.js opens without the focus.
+  const viewUsage = async (anchor) => {
+    let mod = null;
+    try { mod = await import("/assets/usage-dialog.js"); } catch { mod = null; }
+    if (mounted.current && mod && typeof mod.UsageDialog === "function") setUsageFor({ anchor, Dialog: mod.UsageDialog });
+  };
   const mounted = useRef(true);
   useEffect(() => () => { mounted.current = false; }, []);
   // #3291 review (Prism P2-5 remainder): each dialog this view opens is a new interaction. Add's follow-up (the read,
@@ -317,7 +339,7 @@ export function AccountsView({ instances, stageAgent, stageDefault, openAgent, r
   const interaction = useRef(0);
   const begin = (fn) => (...a) => { interaction.current++; fn(...a); };
   // The sign-in controllers' state too (a sign-in already running disables Sign in, as the old list did).
-  useEffect(() => { linkAccountsCss(); listenAccountsEvent(); void refreshAccounts(); void refreshSignIn(); void refreshHostInstall(); }, []);
+  useEffect(() => { linkAccountsCss(); listenAccountsEvent(); void refreshAccounts().finally(() => { if (mounted.current) setFresh(true); }); void refreshSignIn(); void refreshHostInstall(); }, []);
   // A sign-in that ends may be another account now: read again.
   const install = useStore(hostInstallStore);
   const phase = `${(login && login.phase) || ""}:${(structured && structured.login && structured.login.phase) || ""}:${machineLogin.phase || ""}:${(install.run && install.run.phase) || ""}`;
@@ -336,6 +358,22 @@ export function AccountsView({ instances, stageAgent, stageDefault, openAgent, r
   if (install.starting) busyBackends.add(install.starting);
   if (install.run && install.run.phase === "running" && install.run.backend) busyBackends.add(install.run.backend);
   const running = (backend) => busyBackends.has(backend);
+  // M-4801: the usage panel's "Manage this account" (`/settings/accounts#account:<cli>:<profile>`): that row, scrolled to and
+  // focused once the accounts are read; when it is gone, this list with a note — never another account. Every render: a
+  // later link to another account (same page) is read too.
+  useEffect(() => {
+    if (!fresh || !loaded || !view || typeof location === "undefined" || typeof document === "undefined") return;
+    let id = "";
+    try { id = decodeURIComponent(location.hash.slice(1)); } catch { id = ""; }
+    if (!id.startsWith("account:")) { target.current = ""; if (gone) setGone(false); return; }
+    if (target.current === id) return;
+    target.current = id;
+    const el = document.getElementById(id);
+    setGone(!el);
+    if (!el) return;
+    if (typeof el.scrollIntoView === "function") el.scrollIntoView({ block: "center" });
+    if (typeof el.focus === "function") el.focus({ preventScroll: true });
+  });
   if (!loaded) return html`<section class="s-group s-accounts" aria-label=${tx("title")}>
     <header class="s-auth-section-head"><div><h3>${tx("title")}</h3><p>${tx("hint")}</p></div></header>
     <${Skeleton} variant="cards" lines=${2} label=${tx("loading")} /></section>`;
@@ -346,10 +384,12 @@ export function AccountsView({ instances, stageAgent, stageDefault, openAgent, r
   const clis = (view && view.clis) || [];
   return html`<section class="s-group s-accounts" aria-label=${tx("title")}>
     <header class="s-auth-section-head"><div><h3>${tx("title")}</h3><p>${tx("hint")}</p></div></header>
+    ${gone ? html`<p class="note s-account-gone" role="status">${tx("accountGone")}</p>` : null}
     ${!clis.length ? html`<p class="note">${tx("empty")}</p>` : clis.map((cli) => html`<${Card} key=${cli.backend} cli=${cli} running=${running(cli.backend)} openAgent=${openAgent} onMove=${begin((row) => setMove({ cli, row }))} stageDefault=${stageDefault}
       onAdd=${begin((machine) => setAdding(machine ? { cli, machine } : cli))} onRemove=${begin((row) => setRemoving({ cli, row }))} onSignIn=${begin((target) => (target.machine ? openMachineSignIn(target) : openSignIn(target)))}
-      onSignOut=${begin((row, mode) => setSigningOut({ cli, row, mode }))} />`)}
+      onSignOut=${begin((row, mode) => setSigningOut({ cli, row, mode }))} onViewUsage=${(row) => void viewUsage(accountAnchor(row.backend || cli.backend, row.profile))} />`)}
     <${TranscriptCopies} />
+    ${usageFor ? html`<${usageFor.Dialog} owner="settings-accounts" focus=${usageFor.anchor} onClose=${() => setUsageFor(null)} />` : null}
     ${move ? html`<${MoveDialog} cli=${move.cli} row=${move.row} instances=${instances} stageAgent=${stageAgent} rooms=${rooms} stageClassic=${stageClassic} onClose=${() => setMove(null)} />` : null}
     ${adding ? html`<${AddAccountDialog} cli=${adding.machine ? adding.cli : adding} machine=${adding.machine || null} label=${cliLabel((adding.machine ? adding.cli : adding).backend)} onClose=${() => setAdding(null)}
       onAdded=${(name) => { const mine = ++interaction.current, a = adding; void (a.machine ? machineAdded(a.machine, name, () => mounted.current && interaction.current === mine, a.cli.backend) : accountAdded(a.backend, name, () => mounted.current && interaction.current === mine)); }} />` : null}
@@ -404,7 +444,7 @@ function moveUser(backend, user, openAgent, openRoom) {
   }
 }
 
-function Card({ cli, running, openAgent, onMove, stageDefault, onAdd, onRemove, onSignIn, onSignOut }) {
+function Card({ cli, running, openAgent, onMove, stageDefault, onAdd, onRemove, onSignIn, onSignOut, onViewUsage }) {
   const [picked, setPicked] = useState(undefined);   // a staged fleet default, shown until Save reads it back
   useEffect(() => setPicked(undefined), [cli.fleetDefault]);
   const host = cli.rows.filter((r) => r.scope && r.scope.kind === "host");
@@ -423,7 +463,7 @@ function Card({ cli, running, openAgent, onMove, stageDefault, onAdd, onRemove, 
       ${cli.profiles && typeof onAdd === "function" ? html`<button type="button" class="btn btn-sm s-account-add" onClick=${() => onAdd()}>${manageWords.add()}</button>` : null}</div>
     ${/* Ridge #3321 S08: beside paired computers' "On <computer>" groups, the host's rows are named as the host's too. */ ""}
     ${machines.size && host.length ? html`<div class="s-account-machine-head s-account-host-head"><strong>${tx("onHost")}</strong></div>` : null}
-    <div class="s-account-rows">${host.map((row) => html`<${Row} key=${row.profile || ""} cli=${cli} row=${row} running=${running} openAgent=${openAgent} onMove=${onMove} onRemove=${onRemove} onSignIn=${onSignIn} onSignOut=${onSignOut} />`)}</div>
+    <div class="s-account-rows">${host.map((row) => html`<${Row} key=${row.profile || ""} cli=${cli} row=${row} running=${running} openAgent=${openAgent} onMove=${onMove} onRemove=${onRemove} onSignIn=${onSignIn} onSignOut=${onSignOut} onViewUsage=${onViewUsage} />`)}</div>
     ${[...machines.values()].map((m) => html`<${MachineSection} key=${m.scope.id} cli=${cli} m=${m} running=${running} openAgent=${openAgent} onAdd=${onAdd} onSignIn=${onSignIn} onSignOut=${onSignOut} onRemove=${onRemove} />`)}
     ${cli.profiles && typeof stageDefault === "function" ? html`<label class="field s-account-default"><span>${tx("fleetDefault", cliLabel(cli.backend))}</span>
       <select value=${(picked !== undefined ? picked : cli.fleetDefault) || ""} onChange=${(e) => { setPicked(e.target.value || null); stageDefault(cli.backend, e.target.value || null); }}>
@@ -480,7 +520,7 @@ function UsedBy({ row, label, openAgent }) {
     trigger=${html`<span>${label}</span><${Icon} name="chevron" size=${12} />`} />`;
 }
 
-function Row({ cli, row, onMove, onRemove, onSignIn = openSignIn, onSignOut, openAgent, running = false, readOnly = false }) {
+function Row({ cli, row, onMove, onRemove, onSignIn = openSignIn, onSignOut, onViewUsage, openAgent, running = false, readOnly = false }) {
   // #3212 PR 3: a signed-in account of a CLI whose own logout the dashboard runs; Switch account on the default sign-in.
   // #3190 Part 3c: a computer's row is changed only where its Runtime allows it (`signIn`); never its default (the Windows user's own sign-in), never Move or Switch.
   const machine = row.scope && row.scope.kind === "machine" ? row.scope : null;
@@ -498,7 +538,10 @@ function Row({ cli, row, onMove, onRemove, onSignIn = openSignIn, onSignOut, ope
   const usageGroups = !managed && Array.isArray(row.usageGroups) ? row.usageGroups.filter((g) => g && Array.isArray(g.windows) && g.windows.length) : [];
   const why = machine && machine.readOnlyReason && !MACHINE_LEVEL.has(machine.readOnlyReason) ? reasonText(machine.readOnlyReason, machine.name, cliLabel(row.backend), (capsOf(row.backend) && capsOf(row.backend).structuredMinVersion) || "") : "";
   // Four layers in one box: the title bar (name, state, default tag · the buttons), the meta bar (who, used by), the usage block (every pool and window it reports) and Keep connection alive as the box's foot.
-  return html`<div class="s-row s-account-row" data-account=${row.profile || "default"}>
+  // M-4801: this host's row is the usage panel's "Manage this account" target (its id) and links back with View usage.
+  const anchor = machine ? null : accountAnchor(row.backend || cli.backend, row.profile);
+  const canViewUsage = !!anchor && typeof onViewUsage === "function" && row.state !== "not_signed_in" && row.state !== "not_installed";
+  return html`<div class="s-row s-account-row" data-account=${row.profile || "default"} id=${anchor || undefined} tabIndex=${anchor ? -1 : undefined}>
     <div class="s-account-title-bar">
       <div class="s-account-title-left"><strong>${rowName(row)}</strong>
         <span class=${`tag s-auth-state is-${managed?(credentialRequestState(row.credential)==="verified"?"usable":credentialRequestState(row.credential)==="needs-replacement"?"not_signed_in":"unknown"):row.state || "unknown"}`}>${managed?(row.credential?.kind?credentialStatusText(row.credential):tx("state_not_signed_in")):installingNow ? hostInstallText(installRun.mode === "update" ? "updating" : "installing") : tx(row.reconnect ? "state_reconnect" : `state_${row.state || "unknown"}`)}</span>
@@ -507,6 +550,7 @@ function Row({ cli, row, onMove, onRemove, onSignIn = openSignIn, onSignOut, ope
         ${canInstall ? html`<${InstallButton} backend=${row.backend} blocked=${running} />` : null}
         ${row.signIn && typeof onSignIn === "function" ? html`<button type="button" class=${row.state === "not_signed_in" ? "btn btn-sm btn-primary" : "btn btn-sm"} disabled=${running} onClick=${() => onSignIn({ backend: row.backend, ...(row.profile ? { profile: row.profile } : {}), ...(machine ? { machine } : {}),...(managed?{method:row.credential?.kind==="setup-token"?"oauth":"api"}:{}) })}>${row.credential?.kind?credentialText("replace"):row.envSetupToken ? tx("signInForUsage") : row.state === "usable" ? tx("signInAgain") : tx("signIn")}</button>` : null}
         ${!machine && cli.profiles && row.state !== "not_signed_in" && row.state !== "not_installed" && typeof onMove === "function" ? html`<button type="button" class="btn btn-sm" onClick=${() => onMove(row)}>${tx("moveHere")}</button>` : null}
+        ${canViewUsage ? html`<button type="button" class="btn btn-sm btn-ghost s-account-view-usage" onClick=${() => onViewUsage(row)}>${tx("viewUsage")}</button>` : null}
         ${canSignOut && !machine && !row.profile && row.signIn ? html`<button type="button" class="btn btn-sm s-account-switch" disabled=${running} onClick=${() => onSignOut(row, "switch")}>${manageWords.switchAccount()}</button>` : null}
         ${managed&&row.credential?.kind?html`<button type="button" class="btn btn-sm danger" disabled=${running} onClick=${()=>removeClaudeCredential(row.profile)}>${credentialText("remove")}</button>`:null}
         ${canSignOut ? html`<button type="button" class="btn btn-sm btn-ghost s-account-signout" disabled=${running} onClick=${() => onSignOut(row, "signout")}>${manageWords.signOut()}</button>` : null}
@@ -552,13 +596,13 @@ function MoveDialog({ cli, row, instances, stageAgent, rooms, stageClassic, onCl
     for (const name of chosen) {
       const inst = instances[name];
       const opts = { ...(inst.backend_options || {}) };
-      opts[cli.backend] = { ...(opts[cli.backend] || {}), credential_profile: row.profile };
+      opts[cli.backend] = { ...(opts[cli.backend] || {}), credential_profile: row.profile ?? "default" };
       stageAgent(name, inst, { backend_options: opts });
     }
     for (const key of chosenRooms) {
       const room = rooms[key];
       const own = room.backend_options && typeof room.backend_options === "object" && !Array.isArray(room.backend_options) ? room.backend_options : {};
-      stageClassic({ key, ...room }, { backend_options: { ...own, [cli.backend]: { ...(own[cli.backend] || {}), credential_profile: row.profile } } });
+      stageClassic({ key, ...room }, { backend_options: { ...own, [cli.backend]: { ...(own[cli.backend] || {}), credential_profile: row.profile ?? "default" } } });
     }
     onClose();
   };
@@ -590,6 +634,7 @@ export function AccountSelect({ id, backend, value, onChange, creating = false, 
   return html`<div class="field s-account-select"><label for=${id}>${tx("acctLabel")}</label>
     <select id=${id} value=${value || ""} disabled=${disabled} onChange=${(e) => onChange(e.target.value)}>
       <option value="">${inherit}</option>
+      ${choices.shared ? html`<option value="default" disabled=${choices.shared.state === "not_signed_in" && value !== "default"}>${tx("def")}</option>` : null}
       ${choices.rows.map((r) => html`<option value=${r.profile} disabled=${r.state === "not_signed_in" && r.profile !== value}>${r.state === "not_signed_in" ? tx("acctNotSignedIn", r.profile) : r.profile}</option>`)}
     </select>
     <p class="note">${tx(creating ? "acctHintCreate" : "acctHint")}${choices.fleetDefault ? ` ${tx("acctDefaultBlocked", cliLabel(backend), choices.fleetDefault)}` : ""}</p></div>`;

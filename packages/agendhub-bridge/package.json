@@ -1,0 +1,13 @@
+{
+  "name":"@songsid/agendhub-bridge",
+  "version":"0.1.0-alpha.3",
+  "repository":{"type":"git","url":"git+https://github.com/songsid/AgEnD.git","directory":"packages/agendhub-bridge"},
+  "description":"Answer explicit AgEnD Hub room mentions from a local agent",
+  "license":"MIT",
+  "type":"module",
+  "engines":{"node":">=22.13.0"},
+  "files":["dist","LICENSE","README.md","package.json"],
+  "bin":{"agendhub-bridge":"dist/cli.js"},
+  "scripts":{"build":"node build.mjs","test":"node --test tests/*.check.js","inspect":"node inspect.mjs"},
+  "dependencies":{"ws":"8.22.0"}
+}

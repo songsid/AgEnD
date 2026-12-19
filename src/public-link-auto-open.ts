@@ -1,6 +1,6 @@
 /**
- * #named-link-ttl: `web.public_link.auto_open` — after the fleet starts (its web listener up, its chat connections
- * started), reopen a named-tunnel public link once, for the admin who last opened it. A fixed hostname only: a quick
+ * #named-link-ttl: `web.public_link.auto_open` — once the web listener and the owner's chat binding are ready,
+ * even during agent startup, reopen a named-tunnel public link once, for the admin who last opened it. A fixed hostname only: a quick
  * tunnel's address changes on every opening, so reopening it would reach nobody.
  *
  * - The same start and readiness probe as a requested link (PublicWebLink.openUnattended); sign-in is unchanged — the

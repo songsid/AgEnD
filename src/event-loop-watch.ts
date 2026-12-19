@@ -10,6 +10,7 @@
  * stall in the log, with how long it was, so the cause can be found instead of
  * guessed at. Observation only: it changes nothing about scheduling.
  */
+import { watchHubWork } from "./hub-stall-work.js";
 import { closeSyncWorkBursts, slowSyncWorkSince } from "./sync-work-attribution.js";
 import { performance, monitorEventLoopDelay, PerformanceObserver } from "node:perf_hooks";
 import { availableParallelism, loadavg } from "node:os";
@@ -104,6 +105,7 @@ export function startEventLoopWatch(opts: {
   const probeMs = opts.probeMs ?? STALL_PROBE_MS;
   let probeAt = performance.now();
   let probeCpu = cpuUsage();
+  const hub = watchHubWork();
   let worstProbe: StallProbe | null = null;
   /** Close the gap since the last tick (a tick, or a window's end) and start the next one here. */
   const probe = (): void => {
@@ -113,7 +115,9 @@ export function startEventLoopWatch(opts: {
     const lateMs = wallMs - probeMs;
     const cpuMs = (cpu.user - probeCpu.user + cpu.system - probeCpu.system) / 1_000;
     probeAt = now; probeCpu = cpu;
-    if (lateMs > 0 && (!worstProbe || lateMs > worstProbe.lateMs)) worstProbe = { lateMs, wallMs, cpuMs, endedAt: wallClock() };
+    const newWorst = lateMs > 0 && (!worstProbe || lateMs > worstProbe.lateMs);
+    hub.probe(newWorst);
+    if (newWorst) worstProbe = { lateMs, wallMs, cpuMs, endedAt: wallClock() };
   };
   const probeTimer = setInterval(probe, probeMs);
   probeTimer.unref?.();
@@ -143,6 +147,7 @@ export function startEventLoopWatch(opts: {
     const maxMs = Math.round(histogram.max / 1e6);
     const stallProbe = worstProbe;
     worstProbe = null;
+    const hubWindow = hub.finishWindow(!!stallProbe && stallProbe.lateMs >= thresholdMs / 2);
     if (maxMs >= thresholdMs) {
       // The window's longest probe gap, as itself — not as the maximum's stall, which it cannot be shown to be.
       const longestProbeGap = stallProbe && stallProbe.lateMs >= thresholdMs / 2 ? describeGap(stallProbe) : null;
@@ -157,6 +162,7 @@ export function startEventLoopWatch(opts: {
       opts.logger.warn({
         maxMs,
         syncWork,
+        ...hubWindow,
         gcPauses: gcWork,
         p99Ms: Math.round(histogram.percentile(99) / 1e6),
         meanMs: Math.round(histogram.mean / 1e6),
@@ -171,6 +177,6 @@ export function startEventLoopWatch(opts: {
   timer.unref?.();
   return {
     check,
-    stop: () => { stopped = true; clearInterval(timer); clearInterval(probeTimer); gcObserver.disconnect(); histogram.disable(); },
+    stop: () => { hub.stop(); stopped = true; clearInterval(timer); clearInterval(probeTimer); gcObserver.disconnect(); histogram.disable(); },
   };
 }

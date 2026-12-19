@@ -20,7 +20,7 @@ const dirs: string[] = [];
 afterAll(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
 
 /** A global install in a custom prefix (no npm in it), a node-only runtime, and an npm in ~/.volta/bin that manages it. */
-function world(o: { volta?: boolean } = {}) {
+function world(o: { volta?: boolean; latest?: unknown; alpha?: unknown } = {}) {
   const root = mkdtempSync(join(tmpdir(), "agend-2858c-")); dirs.push(root);
   const home = join(root, "home"), prefix = join(home, ".npm-global"), pkg = join(prefix, "lib", "node_modules", "@songsid", "agend");
   const runtime = join(root, "runtime", "bin"), volta = join(home, ".volta", "bin");
@@ -35,8 +35,8 @@ printf '%s\\n' "$*" >> '${root}/npm-calls.log'
 case "$1 $2" in
   "root -g") echo '${join(prefix, "lib", "node_modules")}';;
   "prefix -g") echo '${prefix}';;
-  "view @songsid/agend") echo 2.4.0;;
-  "view @songsid/agend@alpha") echo 2.4.0-alpha.3;;
+  "view @songsid/agend@latest") echo '${JSON.stringify(o.latest ?? "2.4.0")}';;
+  "view @songsid/agend@alpha") echo '${JSON.stringify(o.alpha ?? "2.4.0-alpha.3")}';;
   *) exit 1;;
 esac
 `);
@@ -61,13 +61,25 @@ describe.skipIf(process.platform === "win32")("M-2858: the update check finds th
   it("only ~/.volta/bin/npm (not on the service's PATH): the check asks it, and an update is found", async () => {
     const w = world();
     expect(await lookUp(w, "2.3.5")).toEqual({ target: "2.4.0", fromChannel: false });
-    expect(w.calls()).toEqual(expect.arrayContaining(["root -g", "prefix -g", "view @songsid/agend version"]));
+    expect(w.calls()).toEqual(expect.arrayContaining(["root -g", "prefix -g", "view @songsid/agend@latest version agend --json"]));
   });
   it("an alpha install asks its channel too, through the same npm", async () => {
     const w = world();
     const r = await lookUp(w, "2.4.0-alpha.1");                                          // same core as @latest: the channel's own
     expect(r).toEqual({ target: "2.4.0-alpha.3", fromChannel: true });
-    expect(w.calls()).toContain("view @songsid/agend@alpha version");
+    expect(w.calls()).toContain("view @songsid/agend@alpha version agend --json");
+  });
+  it("keeps the current tag's metadata separate from a newer stable notice", async () => {
+    const table = { schema: 1, claudeSerious: [], codexMinimum: [] };
+    const latest = { version: "2.5.0", agend: { updateTx: 1, forcedUpdates: table } };
+    const alpha = { version: "2.4.0-alpha.3", agend: { forcedUpdates: table } };
+    const w = world({ latest, alpha });
+    expect(await lookUp(w, "2.4.0")).toMatchObject({ rules: { version: latest.version, table } });
+    expect(await lookUp(w, "2.4.0-alpha.1")).toEqual({
+      target: latest.version, fromChannel: false, rules: { version: alpha.version, table },
+    });
+    expect(await lookUp(w, "2.4.0-beta.1")).not.toHaveProperty("rules");
+    expect(w.calls().filter(c => c.startsWith("view "))).toHaveLength(5);
   });
   it("no npm anywhere: the check fails with the plain reason (what to do), never a guess", async () => {
     const w = world({ volta: false });
@@ -85,7 +97,7 @@ describe.skipIf(process.platform === "win32")("M-2858: the update check finds th
     const fm = readFileSync(join(import.meta.dirname, "..", "src", "fleet-manager.ts"), "utf8");
     const look = fm.slice(fm.indexOf("private async lookUpUpdateTarget("), fm.indexOf("private async checkForUpdates("));
     expect(look).toMatch(/await npmEnvForUpdate\(/);
-    expect(look).toMatch(/execFileP\("npm", \["view", spec, "version"\], \{ timeout: 15_000, env: npmEnv\.env \}\)/);
+    expect(look).toMatch(/execFileP\("npm", \["view", spec, "version", "agend", "--json"\], \{ timeout: 15_000, env: npmEnv\.env \}\)/);
     const dispatch = readFileSync(join(import.meta.dirname, "..", "src", "update-dispatch.ts"), "utf8");
     expect(dispatch).toMatch(/export async function npmEnvForUpdate[\s\S]*?const found = await npmForUpdate\(deps, env\.PATH \?\? ""\);/);
   });

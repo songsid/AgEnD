@@ -1,0 +1,39 @@
+name: AgEnD Hub bridge
+# M-4807 (#5522): the bridge's own tests, build and package inspection on Linux and Windows, whenever it changes.
+on:
+  pull_request:
+    paths:
+      - 'packages/agendhub-bridge/**'
+      - '.github/workflows/bridge-ci.yml'
+  push:
+    branches: ['release/**', 'main']
+    paths:
+      - 'packages/agendhub-bridge/**'
+      - '.github/workflows/bridge-ci.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  bridge:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: packages/agendhub-bridge
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm test
+      - run: npm run build
+      - run: npm run inspect

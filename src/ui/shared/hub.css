@@ -103,3 +103,12 @@ a.hub-switch-item:focus-visible { outline: 2px solid var(--focus); outline-offse
 .p-hub-settings .hub-notices-col { display: flex; flex-direction: column; gap: 24px; min-width: 0; }
 .p-hub-settings .s-nav .seg-item .nav-count { margin-left: auto; }
 @media (max-width: 899px), (pointer: coarse) { .p-hub-settings .n-notify .btn { min-height: var(--tap); } }
+
+/* A person link keeps the surrounding byline's text weight and colour. */
+.hub-person-link { color: inherit; text-decoration: underline; text-decoration-color: var(--border-strong); text-underline-offset: .2em; }
+.hub-person-link:hover, .hub-person-link:focus-visible { color: var(--accent); text-decoration-color: currentColor; }
+.hub-person-page .hub-row-text { overflow-wrap: anywhere; }
+.hub-person-page .hub-row-text h2 { font-size: var(--fs-lg); margin: 0; }
+.hub-person-connections { display: flex; gap: var(--s-2); align-items: center; }
+.hub-person-connections { flex-wrap: wrap; margin-top: var(--s-3); }
+.hub-access-need { white-space: pre-wrap; overflow-wrap: anywhere; }

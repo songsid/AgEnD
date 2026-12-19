@@ -48,6 +48,21 @@ const rowOf = (acct: string) => p.root.querySelector(`.s-account-card[data-backe
 const openMove = async () => { fire([...rowOf("work").querySelectorAll(".s-actions button")].find((b: any) => b.textContent === "Move agents here"), "click"); await settle(6); };
 
 describe("Move takes ClassicBot rooms (M-2909)", () => {
+  it("a move to the shared row pins both kinds of agent despite a named Fleet default", async () => {
+    view = { clis: [{ ...CLAUDE, fleetDefault: "work" }] };
+    const { staged, rooms } = await mount();
+    fire([...rowOf("default").querySelectorAll(".s-actions button")].find((b: any) => b.textContent === "Move agents here"), "click");
+    await settle(6);
+    expect(text(p.root)).toContain("Move to Default connection");
+    for (const box of p.root.querySelectorAll(".s-account-move input")) {
+      box.checked = true; fire(box, "change"); await settle(3);
+    }
+    fire([...p.root.querySelectorAll("dialog button, .dlg button")].find((b: any) => b.textContent === "Stage"), "click");
+    await settle(6);
+    const patch = { backend_options: { "claude-code": { credential_profile: "default" } } };
+    expect(staged).toEqual([["dev", patch]]);
+    expect(rooms).toEqual([["123#discord", "classic-a", patch]]);
+  });
   it("lists the rooms not on the account under their own heading, and stages a chosen one through its PATCH, other options kept", async () => {
     const { staged, rooms } = await mount();
     await openMove();
@@ -83,7 +98,7 @@ describe("the room's settings: Runtime & model → Account (M-2909)", () => {
     await settle(6);
     const sel = p.root.querySelector("#cl-account");
     expect(sel).not.toBe(null);
-    expect([...sel.querySelectorAll("option")].map((o: any) => o.value ?? o.getAttribute("value") ?? "")).toEqual(["", "work"]);
+    expect([...sel.querySelectorAll("option")].map((o: any) => o.value ?? o.getAttribute("value") ?? "")).toEqual(["", "default", "work"]);
     expect(m.pending()).toEqual({});
     sel.value = "work"; fire(sel, "change"); await settle(4);
     expect(m.pending()).toEqual({ backend_options: { codex: { speed: "fast" }, "claude-code": { credential_profile: "work" } } });
