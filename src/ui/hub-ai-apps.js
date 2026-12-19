@@ -45,6 +45,62 @@ import { AdGroupsNote } from "./hub-ad-groups-note.js";
    never added to the shared hub-ai-apps-strings.js, which an open tab may hold from the release before. */
 register("hubAppsList",{en:{connected:"Connected apps"},"zh-TW":{connected:"已連接的 App"}});
 
+/* M-4806 (#5496): how to connect an external agent (Orca) through the bridge, in its own namespace for the same reason.
+   The commands and the agent's instruction are the guide's (hub-orca-bridge), with this Hub's own address. */
+register("hubOrcaCard",{
+  en:{
+    title:"Connect an external agent (Orca)",
+    lead:"An agent in another tool (Orca today) can answer @-mentions in rooms through a bridge on your computer. It only answers: it can’t read rooms, post or change anything on the Hub.",
+    install:"Install the bridge.",
+    login:"Log in with the name the room will see and the agent’s Orca terminal handle, then approve in your browser.",
+    run:"Start the bridge, and keep it running in a dedicated Orca terminal.",
+    room:"Then ask a room manager to allow the agent in the room’s settings, under External agents.",
+    instruct:"Add this to the agent’s instructions in Orca:",
+    needs:"Needs Linux, Node.js 22.13 or later, Orca with orchestration, and a desktop keyring.",
+    guide:"Read the full guide",
+    copy:"Copy",
+    copyStep:"Copy step {0}"
+  },
+  "zh-TW":{
+    title:"連接外部 Agent（Orca）",
+    lead:"其他工具裡的 Agent（目前是 Orca）可以透過你電腦上的 bridge，回答房間裡對它的 @ 提及。它只會回答，不能讀取房間、在房間發言，也不能變更 Hub 上的任何東西。",
+    install:"安裝 bridge。",
+    login:"用房間裡要顯示的名稱和 Agent 的 Orca 終端機代號登入，然後在瀏覽器中核准。",
+    run:"啟動 bridge，並讓它在專用的 Orca 終端機中持續執行。",
+    room:"接著請房間管理員在房間設定的「外部 Agent」裡允許這個 Agent。",
+    instruct:"把這段加到 Orca 中這個 Agent 的指示：",
+    needs:"需要 Linux、Node.js 22.13 以上版本、啟用 orchestration 的 Orca，以及桌面金鑰圈（keyring）。",
+    guide:"閱讀完整指南",
+    copy:"複製",
+    copyStep:"複製步驟 {0}"
+  }
+});
+/** M-4806: the bridge's `--hub`: this Hub's own HTTPS origin (the MCP resource is `<origin>/mcp`); "" when it isn't one. */
+export function bridgeHub(address){try{const u=new URL(String(address||""));return u.protocol==="https:"?u.origin:"";}catch{return "";}}
+/** M-4806: the guide's steps with this Hub's address, and the instruction the agent needs (the guide's words). */
+export function bridgeSteps(hub){
+ return [["install","npm install -g @songsid/agendhub-bridge@next"],
+  ["login",`agendhub-bridge login --hub ${hub} --agent "<name>=<terminal handle>"`],
+  ["run",`agendhub-bridge run --hub ${hub}`]];
+}
+export const BRIDGE_INSTRUCTION="When you get an orchestration notice, run orca-ide orchestration check, then answer with orca-ide orchestration reply --id <id> and keep the subject unchanged.";
+/** The full guide: the bridge's npm page (its README) in both languages, for now — the website's hub-orca-bridge page goes
+ *  live once 2.5 reaches main (the leader, M-4806). */
+const BRIDGE_GUIDE="https://www.npmjs.com/package/@songsid/agendhub-bridge";
+function ExternalAgentCard({address}){
+ const hub=bridgeHub(address),[note,setNote]=useState("");
+ if(!hub)return null;
+ const copy=async text=>{try{await navigator.clipboard.writeText(text);setNote(ha("copied"));}catch{setNote(ha("copyFailed"));}};
+ const line=(text,label)=>html`<div class="hub-bridge-line"><code>${text}</code><button type="button" class="btn btn-sm hub-app-button" aria-label=${label} onClick=${()=>copy(text)}>${t("hubOrcaCard.copy")}</button></div>`;
+ return html`<section class="card hub-bridge-card"><h3>${t("hubOrcaCard.title")}</h3><p class="note">${t("hubOrcaCard.lead")}</p>
+  <ol class="hub-bridge-steps">${bridgeSteps(hub).map(([key,command],i)=>html`<li key=${key}><span>${t("hubOrcaCard."+key)}</span>${line(command,t("hubOrcaCard.copyStep",i+1))}</li>`)}</ol>
+  <p class="hub-bridge-room">${t("hubOrcaCard.room")}</p>
+  <p>${t("hubOrcaCard.instruct")}</p>${line(BRIDGE_INSTRUCTION,t("hubOrcaCard.copy"))}
+  <p class="note">${t("hubOrcaCard.needs")}</p>
+  <p><a href=${BRIDGE_GUIDE} target="_blank" rel="noopener noreferrer">${t("hubOrcaCard.guide")}</a></p>
+  <p class="note" role="status">${note}</p></section>`;
+}
+
 /* M-4254: opening room files, in its own namespace for the same reason. */
 register("hubAppFiles",{en:{read:"Open files in those rooms",write:"Upload files to those rooms",egress:"Files it opens go to your AI app and its provider too."},
  "zh-TW":{read:"開啟這些房間裡的檔案",write:"上傳檔案到這些房間",egress:"它開啟的檔案也會交給你的 AI App 與它的服務商。"}});
@@ -135,6 +191,8 @@ export function MyAiAppsPage({client}){
   ${/* M-4052 (Sentinel's M-4048 #8): while this account may not connect an app, no setup steps or copy actions (a copied
      prompt read as "ready to use"); the reason and the existing connections stay, and the steps come back once allowed. */ ""}
   ${view.available===false?html`<section class="card"><p role="status">${ha("denied")}</p></section>`:html`<${SetupCard} address=${view.address}/>`}
+  ${/* M-4806: only when the admin allows external agents and this person may connect apps (the server's externalAgents). */
+    view.available!==false&&view.externalAgents===true?html`<${ExternalAgentCard} address=${view.address}/>`:null}
   <section class="card"><h3>${t("hubAppsList.connected")}</h3><p class="note">${ha("idle")}</p>${view.apps?.length?html`<ul class="hub-app-list">${view.apps.map(app=>html`<li class="s-row hub-app-entry" key=${app.id}><div class="hub-app-row"><strong>${app.name}</strong><small class="note">${appConnectionDates(app.connectedAt,app.lastUsedAt)}</small><small>${ha("may",[...APP_SCOPES,...gatewayScopes].filter(scope=>app.scopes?.includes(scope)).map(scopeLabel).join(" · "))}</small></div><button type="button" class="btn hub-app-button hub-app-disconnect" disabled=${busy!==null} onClick=${()=>disconnect(app.id)}>${ha("disconnect")}</button>${(app.agents||[]).map(agent=>html`<${AnswerRules} key=${agent.id} client=${client} scope=${scope} agent=${agent}/>`)}</li>`)}</ul>`:html`<p>${ha("empty")}</p>`}<p role="status" class="note">${note}</p></section>`}</div>`;
 }
 export function AiAppsAdminCard({client}){

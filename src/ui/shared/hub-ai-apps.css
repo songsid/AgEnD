@@ -19,3 +19,16 @@
   .hub-ai-apps .hub-app-entry { grid-template-columns: minmax(0, 1fr); gap: var(--s-2); }
   .hub-ai-apps .hub-app-disconnect { justify-self: start; }
 }
+/* M-4806: the external-agent card's steps — each command whole (wrapped, never cut), its Copy beside it (under it on a
+   narrow screen); the agent's instruction the same way. */
+/* The steps are numbered (the page's list reset takes the markers away). */
+.hub-bridge-steps { margin: 0; padding-inline-start: 1.6em; display: grid; gap: var(--s-3); list-style: decimal; }
+.hub-bridge-steps > li::marker { color: var(--text-2); font-weight: var(--fw-semibold); }
+.hub-bridge-steps > li > span { display: block; margin-bottom: var(--s-1); }
+.hub-bridge-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
+/* A bordered box, so it stands apart from the card in both themes; as tall as its Copy beside it. */
+.hub-bridge-line code { flex: 1 1 16rem; min-width: 0; min-height: 32px; box-sizing: border-box; padding: 6px var(--s-2);
+  border: 1px solid var(--border-strong); border-radius: var(--r-sm); background: var(--surface-2);
+  font-family: var(--font-mono); font-size: var(--fs-xs); white-space: pre-wrap; overflow-wrap: anywhere; }
+.hub-bridge-line .hub-app-button { flex: none; }
+.hub-bridge-card a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }

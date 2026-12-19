@@ -117,7 +117,8 @@ export class HubMcpDoor {
     if(path==="/hub/v1/me/ai-apps"){
       if(method!=="GET"||url.searchParams.size)throw new HubProtocolError("invalid");const apps=await this.auth.list(ctx),who=await ctx.requirePerson();let available=true;
       try{const permit=await this.policy.authorize(who,()=>ctx.isCurrent?.()===true);permit.assertCurrent();}catch(error){if(error instanceof HubProtocolError&&error.code==="denied")available=false;else throw error;}
-      if(ctx.isCurrent?.()!==true)throw new HubProtocolError("revoked");return json(res,200,{apps,address:this.auth.resource,available});
+      // M-4806: externalAgents — the admin allows external agents and this person may connect apps (the Orca card shows).
+      if(ctx.isCurrent?.()!==true)throw new HubProtocolError("revoked");return json(res,200,{apps,address:this.auth.resource,available,externalAgents:available&&this.auth.externalAgentsAllowed()});
     }
     // M-4795: the owner's answer rules for one of their external agents; owner-only, no read route of its own.
     const rules=/^\/hub\/v1\/me\/external-agents\/([a-f0-9-]{36})\/answer-rules$/.exec(path);
