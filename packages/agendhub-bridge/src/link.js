@@ -141,7 +141,7 @@ export class Link {
           const p=this.answer(a.id,mid,reply.text).catch(()=>this.socket.terminate());
           this.inflight.add(p);
           p.finally(()=>this.inflight.delete(p));
-          await p;
+          if(!reply.ack)await p;
         }else{
           this.driver.unmatched?.();
           reply.ack?.(false,'closed');

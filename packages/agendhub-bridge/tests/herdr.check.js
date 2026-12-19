@@ -305,3 +305,143 @@ test('herdr ambiguous write after agent.prompt is marked uncertain, never auto-r
   await running;
   await link.drain();
 });
+
+test('herdr deliver refuses unknown status, missing agent, and unexpected status with zero agent.prompt calls',async()=>{
+  const cases=[
+    {label:'unknown status',agent:{pane_id:'w1:p1',agent:'claude',agent_status:'unknown'}},
+    {label:'missing agent',agent:{pane_id:'w1:p1',agent:null,agent_status:'idle'}},
+    {label:'empty agent',agent:{pane_id:'w1:p1',agent:'',agent_status:'idle'}},
+    {label:'unexpected status',agent:{pane_id:'w1:p1',agent:'claude',agent_status:'mystery'}}
+  ];
+  for(const tc of cases){
+    let promptCalls=0,attemptCalls=0;
+    const driver=new Herdr({
+      socketPath:'/nonexistent',
+      pollIntervalMs:20,
+      rpc:async method=>{
+        if(method==='agent.get')return {type:'agent_info',agent:tc.agent};
+        if(method==='agent.prompt'){promptCalls++;return {type:'agent_prompted',agent:tc.agent};}
+        throw Error('unexpected '+method);
+      }
+    });
+    const ac=new AbortController();
+    await assert.rejects(
+      driver.deliver('w1:p1',{messageId:'q1',roomName:'r',asker:'u',text:'hi',expiresAt:Date.now()+200},ac.signal,()=>{attemptCalls++;}),
+      /agent_unavailable/,
+      tc.label
+    );
+    assert.equal(promptCalls,0,tc.label+': must never call agent.prompt');
+    assert.equal(attemptCalls,0,tc.label+': must never mint a reply token');
+  }
+});
+
+test('single-use reply token rejects a second reply with closed even while the first answer row is still in flight',async t=>{
+  // 1. Direct journal invariant: answer IS NULL prevents overwriting an unacknowledged answer.
+  const j=new Journal(':memory:');
+  t.after(()=>j.close());
+  const tok='c'.repeat(32);
+  assert.equal(j.reserve('a','m1',Date.now()+60000),true);
+  j.delivered('m1',tok);
+  assert.equal(j.answer('a',tok,'first answer'),'m1');
+  assert.equal(j.answer('a',tok,'second answer'),undefined,'second answer must be refused while row is still present');
+  assert.equal(j.pending('a')[0].answer,'first answer');
+
+  // 2. End-to-end Link + Herdr + ReplyServer with room.answer-ack held open so journal.finish has not run yet.
+  const fake=makeFakeHerdrServer(t,req=>{
+    if(req.method==='ping')return {result:{type:'pong',version:'0.9.5',protocol:22}};
+    if(req.method==='agent.list')return {result:{type:'agent_list',agents:[{pane_id:'w1:p1',agent:'claude',agent_status:'idle'}]}};
+    if(req.method==='agent.get')return {result:{type:'agent_info',agent:{pane_id:'w1:p1',agent:'claude',agent_status:'idle'}}};
+    if(req.method==='agent.prompt')return {result:{type:'agent_prompted',agent:{pane_id:'w1:p1',agent:'claude',agent_status:'working'}}};
+    return {error:{code:'bad',message:'bad'}};
+  });
+  await fake.start();
+  const replySock=process.platform==='win32'?'\\\\.\\pipe\\hb-reply-dup-'+randomUUID():join(fake.dir,'reply-dup.sock');
+  const driver=new Herdr({socketPath:fake.sock,replyEndpoint:replySock,pollIntervalMs:50});
+
+  const socket=new EventEmitter();
+  const journal=new Journal(':memory:');
+  const calls=[];
+  let releaseAnswerAck=null;
+  socket.close=socket.terminate=()=>socket.emit('close');
+  socket.send=raw=>{
+    const msg=JSON.parse(raw);
+    calls.push(msg);
+    let {type,agentId,requestId,payload}=msg;
+    const answer={ok:true,messageId:payload?.messageId??'q-once',lease:'lease-1',until:Date.now()+30000};
+    if(type==='hello'){
+      type='welcome';
+      Object.assign(answer,{selectedVersion:1,agents:[{agentId:'a',accepted:true}],capabilities:payload.capabilities});
+    }else if(type==='reconcile'){
+      Object.assign(answer,{agentId:'a',more:false,outstanding:[]});
+    }else if(type==='authorize.request')type='authorize.result';
+    else if(type==='room.answer'){
+      releaseAnswerAck=()=>socket.emit('message',JSON.stringify({type:'room.answer-ack',agentId,requestId,payload:answer,v:1,linkEpoch:9}));
+      return;
+    }else if(type==='agent.state')return;
+    queueMicrotask(()=>socket.emit('message',JSON.stringify({type,agentId,requestId,payload:answer,v:1,linkEpoch:9})));
+  };
+  t.after(()=>{socket.close();journal.close();});
+
+  const link=new Link(socket,[{id:'a',address:'w1:p1',name:'Helper'}],driver,journal);
+  const running=link.start();
+  await new Promise(r=>setTimeout(r,60));
+
+  await link.ask('a',{messageId:'q-once',roomName:'r',asker:'u',text:'once',expiresAt:Date.now()+60000});
+  const liveToken=journal.pending('a')[0]?.mailbox;
+  assert.match(liveToken,/^[0-9a-f]{32}$/);
+
+  const first=await sendReply({token:liveToken,text:'only once',paneId:'w1:p1',endpoint:replySock});
+  assert.deepEqual(first,{ok:true});
+  // Row is STILL in journal because room.answer-ack has not been released yet!
+  assert.equal(journal.pending('a').length,1);
+  assert.equal(journal.pending('a')[0].answer,'only once');
+
+  await assert.rejects(
+    sendReply({token:liveToken,text:'second attempt',paneId:'w1:p1',endpoint:replySock}),
+    /closed/,
+    'second reply while row is still present must return closed'
+  );
+  releaseAnswerAck?.();
+  await new Promise(r=>setTimeout(r,60));
+  assert.deepEqual(calls.filter(c=>c.type==='room.answer').map(c=>c.payload.text),['only once']);
+
+  socket.close();
+  await running;
+  await link.drain();
+});
+
+test('reply client refuses a non-private socket reached through AGENDHUB_REPLY_SOCKET on POSIX',async t=>{
+  if(process.platform==='win32')return;
+  const dir=mkdtempSync(join(tmpdir(),'hb-bad-reply-'));
+  chmodSync(dir,0o700);
+  const sock=join(dir,'reply.sock');
+  let connections=0;
+  const server=createServer(conn=>{
+    connections++;
+    conn.on('data',()=>conn.end(JSON.stringify({ok:true})+'\n'));
+  });
+  server.listen(sock);
+  await once(server,'listening');
+  chmodSync(sock,0o644); // non-private (world-readable)
+  t.after(async()=>{
+    await new Promise(r=>server.close(()=>r()));
+    rmSync(dir,{recursive:true,force:true});
+  });
+
+  const tok='d'.repeat(32);
+  await assert.rejects(
+    sendReply({token:tok,text:'hello',dir,env:{...process.env,AGENDHUB_REPLY_SOCKET:sock}}),
+    /unavailable|socket/
+  );
+  const cliBad=await runCli(['reply','--token',tok],{
+    input:'hello',
+    env:{...process.env,HOME:dir,AGENDHUB_REPLY_SOCKET:sock}
+  });
+  assert.equal(cliBad.status,1);
+  assert.equal(connections,0,'must never connect to a non-private reply socket');
+
+  chmodSync(sock,0o600);
+  const ok=await sendReply({token:tok,text:'hello',dir,env:{...process.env,AGENDHUB_REPLY_SOCKET:sock}});
+  assert.deepEqual(ok,{ok:true});
+  assert.equal(connections,1);
+});

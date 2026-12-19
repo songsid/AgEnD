@@ -271,7 +271,7 @@ export class Herdr {
       const target=this.currentPane(address);
       const res=await this._rpc('agent.get',{target},{signal});
       const info=res?.type==='agent_info'?res.agent:null;
-      if(!info||typeof info.agent!=='string'||!info.agent||info.agent_status==='unknown'){
+      if(!info||typeof info.agent!=='string'||!info.agent){
         throw Error('agent_unavailable');
       }
       if(info.agent_status==='idle'||info.agent_status==='done')break;

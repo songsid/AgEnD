@@ -200,7 +200,7 @@ test('Orca chat agent runs send->wait->read over local socket with zero argv, pe
 });
 
 test('Orca chat rejects shared turns and never auto-retries uncertain writes; explicit replay uses replay-only contract',async t=>{
-  let sendCount=0,replayReq=null;
+  let sendCount=0,readCount=0,replayReq=null;
   const driver=new Orca({
     chatWaitTimeoutMs:100,
     rpc:async(method,params,opts)=>{
@@ -220,7 +220,12 @@ test('Orca chat rejects shared turns and never auto-retries uncertain writes; ex
         return {requestId:params.requestId,orcaSessionId:'chat-7',status:'done',turn:'shared',outcome:'success'};
       }
       if(method==='agent.read'){
-        throw Error('must never read a shared turn');
+        readCount++;
+        // Return a valid reply so removing the turn!=='own' guard would publish AND trip readCount.
+        return {orcaSessionId:'chat-7',kind:'chat',source:'chat',state:'done',entries:[
+          {kind:'message',role:'user',text:'shared test'},
+          {kind:'message',role:'assistant',text:'LEAKED SHARED TURN'}
+        ]};
       }
       throw Error('unexpected '+method);
     }
@@ -232,9 +237,10 @@ test('Orca chat rejects shared turns and never auto-retries uncertain writes; ex
   const running=link.start();
   await new Promise(r=>setTimeout(r,30));
 
-  // 1. Shared turn must NEVER be published
+  // 1. Shared turn must NEVER call agent.read and NEVER publish
   await link.ask('a',{messageId:'q-shared',roomName:'r',asker:'u',text:'shared test',expiresAt:Date.now()+60000});
   await new Promise(r=>setTimeout(r,80));
+  assert.equal(readCount,0,'shared turn must never call agent.read');
   assert.equal(calls.filter(c=>c.type==='room.answer').length,0,'shared turn never published');
 
   // 2. Uncertain write after timeout: persisted requestId, receipt(uncertain), ZERO auto-retry
