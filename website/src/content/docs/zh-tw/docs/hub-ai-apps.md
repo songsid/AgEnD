@@ -22,7 +22,7 @@ title: 在 Hub 房間使用你自己的 AI App
    - **開啟這些房間裡的檔案**
    - **上傳檔案到這些房間**
 
-   **回答別人問它的問題** 對 MCP App 標示為 **之後開放**：只有透過 bridge 連接外部 Agent 才能用。請看[把 Orca Agent 接到 Hub 房間](../hub-orca-bridge/)。
+   **回答別人問它的問題** 對 MCP App 標示為 **之後開放**：只有透過 bridge 連接外部 Agent 才能用。請看[把 Orca 或 herdr Agent 接到 Hub 房間](../hub-orca-bridge/)。
 
 不需要安裝任何程式，設定提示裡也沒有密碼或權杖。Hub 的憑證必須是你的 App 已經信任的。如果 App 拒絕這個憑證，請管理員修好憑證，不要關掉憑證檢查。
 

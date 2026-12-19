@@ -18,7 +18,7 @@ assert.equal(dep.resolved,'https://registry.npmjs.org/ws/-/ws-'+pkg.dependencies
 assert.match(dep.integrity,/^sha512-/);
 if(process.env.GITHUB_REF_TYPE==='tag')assert.equal(process.env.GITHUB_REF_NAME,'bridge-v'+pkg.version);
 
-const allowed=['LICENSE','README.md','package.json','dist/cli.js','dist/journal.js','dist/link.js','dist/oauth.js','dist/platform.js','dist/vault-windows.js','dist/drivers/orca.js','dist/drivers/mail.js','dist/drivers/command.js'];
+const allowed=['LICENSE','README.md','package.json','dist/cli.js','dist/journal.js','dist/link.js','dist/oauth.js','dist/platform.js','dist/reply-socket.js','dist/vault-windows.js','dist/drivers/orca.js','dist/drivers/orca-rpc.js','dist/drivers/herdr.js','dist/drivers/mail.js','dist/drivers/command.js'];
 // npm is npm.cmd on Windows, which only a shell can start; the arguments are fixed.
 const [packed]=JSON.parse(execFileSync(process.platform==='win32'?'npm.cmd':'npm',['pack','--json','--ignore-scripts','--offline'],{shell:process.platform==='win32'}));
 const tar=(...args)=>execFileSync('tar',[...args],{encoding:'utf8'});
