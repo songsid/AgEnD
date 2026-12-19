@@ -11,7 +11,10 @@ import { Dialog } from "./ui-dialog.js";
 import { ErrorState, Skeleton } from "./ui-states.js";
 import { Icon } from "./ui-icons.js";
 import { AgentsTip } from "./usage-agents.js";
-import { accountAnchor } from "./usage-agents.js";   // M-4801
+// M-4801: a namespace import with a feature check (M-4548): a tab still on an older usage-agents.js lacks accountAnchor,
+// and a named import of it would stop this module linking. Without it the panel simply offers no Settings link.
+import * as usageAgents from "./usage-agents.js";
+const accountAnchor = (backend, profile) => typeof usageAgents.accountAnchor === "function" ? usageAgents.accountAnchor(backend, profile) : null;
 import { sectionPath } from "./app-route.js";
 import { accountUsageQuery, accountWindows } from "./usage-window.js";
 import "./view-strings.js";
@@ -646,8 +649,11 @@ export function UsageBody({ owner, focus = "" }) {
   }, [data, failed]);
   const key = (p) => String(p.id || p.name || "");
   // M-4801: the row's Settings → AI accounts & keys row, where the dashboard can manage it (an event row or Muse's relay has none).
-  const manageFor = (p) => showReports && !focus && typeof p.backend === "string" && p.backend && p.id !== "muse" && p.id !== "opencode2-ultra"
-    ? `${sectionPath("accounts")}#${encodeURIComponent(accountAnchor(p.backend, p.profile))}` : null;
+  const manageFor = (p) => {
+    const anchor = showReports && !focus && typeof p.backend === "string" && p.backend && p.id !== "muse" && p.id !== "opencode2-ultra"
+      ? accountAnchor(p.backend, p.profile) : null;
+    return anchor ? `${sectionPath("accounts")}#${encodeURIComponent(anchor)}` : null;
+  };
   const focused = (p) => !!focus && typeof p.backend === "string" && accountAnchor(p.backend, p.profile) === focus;
   const focusDone = useRef(false);
   useEffect(() => {
