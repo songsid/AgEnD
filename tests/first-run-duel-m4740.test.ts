@@ -174,6 +174,10 @@ describe("first-run duel binding (Rule 3)", () => {
     // Raw stays byte-exact.
     expect((fm as any).bindHumanReceiptPayload("general", { ...payload("/raw hi"), meta: { human_receipt_id: "r2" } }).content)
       .toBe("/raw hi");
+    // A public-link guest never triggers the owner's one-time offer.
+    expect((fm as any).bindHumanReceiptPayload("general",
+      { ...payload(), meta: { human_receipt_id: "r3", web_guest: "1" } }).content).toBe("hello");
+    expect(wasFirstRunDuelOffered(dir)).toBe(false);
     // A worker joined since launch: the fleet is no longer General-only.
     (fm as any).fleetConfig = { instances: { general: {}, worker: {} } };
     expect((fm as any).bindHumanReceiptPayload("general", payload()).content).toBe("hello");

@@ -13793,8 +13793,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (!meta?.human_receipt_id || !this.deliveryOutbox) return payload;
     // M-4740: the first-run trial rides the first receipt-bound human message to a fresh General — attached here,
     // before the wire is bound, so the receipt's hash covers the line. A failed record skips the line (retry next).
-    const duelContent = attachFirstRunDuelLine(String(payload.content ?? ""), String(payload.type ?? ""),
-      this.firstRunDuelArmed(instanceName));
+    // Guests never trigger the owner's one-time offer.
+    const duelContent = meta.web_guest === "1" ? null
+      : attachFirstRunDuelLine(String(payload.content ?? ""), String(payload.type ?? ""),
+        this.firstRunDuelArmed(instanceName));
     if (duelContent !== null) {
       try {
         consumeFirstRunDuelOffer(this.dataDir);
