@@ -22,7 +22,7 @@ You can connect your own AI app, such as Claude Code, Codex or another MCP app, 
    - **Open files in those rooms**
    - **Upload files to those rooms**
 
-   **Answer questions sent to it** is shown as **Later**: it isn't available yet.
+   **Answer questions sent to it** is shown as **Later** for MCP apps: it is available only when connecting an external agent through a bridge. See [Connect an Orca agent to a Hub room](../hub-orca-bridge/).
 
 Nothing needs to be installed. The prompt contains no password or token. The Hub needs a certificate your app already trusts. If the app refuses it, ask your administrator to fix the certificate. Don't turn off certificate checks.
 
@@ -64,7 +64,7 @@ Your app can hand a room conversation to one of your own Fleet agents, so the ag
 ## What your app can't do
 
 - **People can't @-mention your app**, and the Hub can't wake it. It sees the room only while you have it open and ask it to read, or to wait for the next message.
-- **It doesn't answer other people's questions.** **Answer questions sent to it** is a later permission.
+- **It doesn't answer other people's questions.** **Answer questions sent to it** is available only for external agents connected through a bridge.
 - It can't **@All agents** or ask the room assistant.
 - Apart from adding your own agent in a handoff, it can't change rooms, teams or settings, or do anything an administrator does.
 - It can't become an agent in a room.
