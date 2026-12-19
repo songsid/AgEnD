@@ -452,7 +452,7 @@ import { WebChatArchive } from "./web-chat-archive.js";
 import { SEEN_USERS_FILE, SeenUsers, WEB_PEOPLE_MAX, resolveMentions, type MentionNames, type MentionQuery, type MentionSource } from "./web-mentions.js";
 import { OPERATOR, WebPrefsStore } from "./web-prefs.js";
 import { agendVersion } from "./agent-whats-new.js";
-import { FIRST_RUN_DUEL_LINE, readSetupMarkerVersion, shouldArmFirstRunDuel, wasFirstRunDuelOffered } from "./first-run-duel.js";
+import { FIRST_RUN_DUEL_LINE, attachFirstRunDuelLine, consumeFirstRunDuelOffer, readSetupMarkerVersion, shouldArmFirstRunDuel, wasFirstRunDuelOffered } from "./first-run-duel.js";
 import { OwnerCssStore } from "./web-owner-css-store.js";
 import { ThemeStore } from "./web-theme-store.js";
 import { OfficeStore, OfficeWriteLimiter } from "./web-office-store.js";
@@ -13791,6 +13791,18 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private bindHumanReceiptPayload(instanceName: string, payload: Record<string, unknown>): Record<string, unknown> {
     const meta = payload.meta as Record<string, string> | undefined;
     if (!meta?.human_receipt_id || !this.deliveryOutbox) return payload;
+    // M-4740: the first-run trial rides the first receipt-bound human message to a fresh General — attached here,
+    // before the wire is bound, so the receipt's hash covers the line. A failed record skips the line (retry next).
+    const duelContent = attachFirstRunDuelLine(String(payload.content ?? ""), String(payload.type ?? ""),
+      this.firstRunDuelArmed(instanceName));
+    if (duelContent !== null) {
+      try {
+        consumeFirstRunDuelOffer(this.dataDir);
+        payload = { ...payload, content: duelContent };
+      } catch (err) {
+        this.logger.warn({ err, instanceName }, "first-run duel offer not recorded; trying again on the next human message");
+      }
+    }
     const daemon = this.daemons.get(instanceName);
     // M-4119: the daemon takes the epoch this delivery carries before its owner is captured, not at the pane.
     daemon?.adoptFleetDeliveryEpoch?.(this.getDeliveryEpoch(instanceName));

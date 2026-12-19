@@ -1,23 +1,22 @@
 /**
- * M-4740 (#5448): the first-run two-agent trial. A fresh General gets one
- * offer line on its first human message; everything else is the skill's job.
+ * M-4740 (#5448): the first-run two-agent trial. The line rides the first
+ * receipt-bound human message to a fresh General, inside the bound wire.
  */
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, afterEach, vi } from "vitest";
 import { FleetManager } from "../src/fleet-manager.js";
-import { Daemon } from "../src/daemon.js";
 import { DEFAULT_INSTANCE_CONFIG } from "../src/config.js";
 import { agendVersion, compareVersions } from "../src/agent-whats-new.js";
 import { markSetupComplete } from "../src/setup-marker.js";
 import {
   FIRST_RUN_DUEL_LINE,
-  applyFirstRunDuel,
-  firstRunDuelRides,
+  attachFirstRunDuelLine,
+  consumeFirstRunDuelOffer,
   isFirstRunDuelEligible,
   readSetupMarkerVersion,
-  recordFirstRunDuelOffered,
   shouldArmFirstRunDuel,
   wasFirstRunDuelOffered,
 } from "../src/first-run-duel.js";
@@ -97,68 +96,98 @@ describe("first-run duel arming", () => {
   });
 });
 
-describe("first-run duel ride guard", () => {
-  it("rides a plain human message; never agent traffic or receipt-bearing ones", () => {
-    expect(firstRunDuelRides({})).toBe(true);
-    expect(firstRunDuelRides({ from_instance: "worker" })).toBe(false);
-    expect(firstRunDuelRides({ human_receipt_id: "r1" })).toBe(false);
-    expect(firstRunDuelRides({ handoff_redelivery: "h1" })).toBe(false);
-  });
-});
-
-describe("first-run duel paste composition", () => {
-  const body = "do the thing";
-  const marked = "[agend-delivery-id:abc]\n" + body;
-  it("markers stay first, then the notices, then the message", () => {
-    expect(applyFirstRunDuel(body, null, null)).toBe(body);
-    expect(applyFirstRunDuel(body, "NEW", null)).toBe("NEW\n\n" + body);
-    expect(applyFirstRunDuel(body, null, FIRST_RUN_DUEL_LINE)).toBe(FIRST_RUN_DUEL_LINE + "\n\n" + body);
-    const both = applyFirstRunDuel(body, "NEW", FIRST_RUN_DUEL_LINE);
-    expect(both).toBe("NEW\n\n" + FIRST_RUN_DUEL_LINE + "\n\n" + body);
-    // Markers are never pushed behind a notice.
-    expect(applyFirstRunDuel(marked, "NEW", FIRST_RUN_DUEL_LINE))
-      .toBe("[agend-delivery-id:abc]\nNEW\n\n" + FIRST_RUN_DUEL_LINE + "\n\n" + body);
+describe("first-run duel attach", () => {
+  it("prepends the line; never touches raw payloads or an unarmed offer", () => {
+    expect(attachFirstRunDuelLine("hi", "fleet_inbound", FIRST_RUN_DUEL_LINE))
+      .toBe(`${FIRST_RUN_DUEL_LINE}\n\nhi`);
+    expect(attachFirstRunDuelLine("hi", "fleet_inbound", null)).toBe(null);
+    // /raw stays byte-exact: it never acquires a verification capability.
+    expect(attachFirstRunDuelLine("/raw hi", "fleet_inbound", FIRST_RUN_DUEL_LINE)).toBe(null);
+    expect(attachFirstRunDuelLine("hi", "raw_paste", FIRST_RUN_DUEL_LINE)).toBe(null);
   });
 });
 
 describe("first-run duel offered record", () => {
-  it("round-trips through the data dir", () => {
+  it("round-trips through the data dir, and a failed write throws", () => {
     const dir = tempDataDir();
     expect(wasFirstRunDuelOffered(dir)).toBe(false);
-    recordFirstRunDuelOffered(dir);
+    consumeFirstRunDuelOffer(dir);
     expect(wasFirstRunDuelOffered(dir)).toBe(true);
+    expect(JSON.parse(readFileSync(join(dir, "first-run-duel-offered.json"), "utf-8")).offeredAt)
+      .toEqual(expect.any(String));
+    // Unwritable: the caller must skip the line, never nag or lose it silently.
+    expect(() => consumeFirstRunDuelOffer(join(dir, "no-such-dir"))).toThrow();
   });
 });
 
-describe("first-run duel synthetic fleet (Rule 3)", () => {
-  it("a fresh General-only fleet arms; a second instance or an offer disarms", () => {
+describe("first-run duel binding (Rule 3)", () => {
+  function fleet(dataDir: string, config: unknown) {
+    const fm = new FleetManager(dataDir);
+    (fm as any).fleetConfig = config;
+    (fm as any).deliveryOutbox = {
+      bindHumanReceipt: (id: string, _inst: string, _owner: string, wire: string) => ({
+        wire_sha256: createHash("sha256").update(wire).digest("hex"),
+      }),
+      markHumanReceiptUncertain: () => {},
+    };
+    return fm as any;
+  }
+  function daemonStub() {
+    return {
+      adoptFleetDeliveryEpoch: () => {},
+      captureHumanReceiptOwner: () => "owner",
+      humanReceiptWire: (content: string) => content,
+    };
+  }
+  function payload(content = "hello", type = "fleet_inbound") {
+    return { type, content, meta: { human_receipt_id: "r1" } };
+  }
+
+  it("the first receipt-bound human message carries the line inside the bound wire, once", () => {
     const dir = tempDataDir();
-    const fm = new FleetManager(dir);
-    (fm as any).fleetConfig = generalOnlyConfig();
-    markSetupComplete(dir, agendVersion() ?? "9.9.9-test");
-    expect((fm as any).firstRunDuelArmed("general")).toBe(FIRST_RUN_DUEL_LINE);
-    (fm as any).fleetConfig = { instances: { general: {}, worker: {} } };
-    expect((fm as any).firstRunDuelArmed("general")).toBe(null);
-    expect((fm as any).firstRunDuelArmed("worker")).toBe(null);
+    markSetupComplete(dir, "1.22.0-test");
+    const fm = fleet(dir, generalOnlyConfig());
+    Object.defineProperty(fm, "daemons", { value: new Map([["general", daemonStub()]]), configurable: true });
+    (fm as any).humanReceiptOwner = () => "owner";
+    (fm as any).listenForHumanReceipt = () => {};
+    const bound = (fm as any).bindHumanReceiptPayload("general", payload());
+    const expected = `${FIRST_RUN_DUEL_LINE}\n\nhello`;
+    expect(bound.content).toBe(expected);
+    // The bound hash covers the line: the receipt proves exactly what General saw.
+    expect(bound.meta.human_wire_sha256).toBe(createHash("sha256").update(expected).digest("hex"));
+    expect(wasFirstRunDuelOffered(dir)).toBe(true);
+    // Repeat: the record disarms, the message goes out unchanged.
+    const again = (fm as any).bindHumanReceiptPayload("general", payload());
+    expect(again.content).toBe("hello");
   });
 
-  it("consuming the pending offer writes the fleet record and clears it", () => {
+  it("system traffic, raw payloads, a joined worker and a failed record never take the line", () => {
     const dir = tempDataDir();
-    const instanceDir = join(dir, "instances", "general");
-    const offerPath = join(dir, "first-run-duel-offered.json");
-    const daemon = new Daemon("general",
-      { ...DEFAULT_INSTANCE_CONFIG, general_topic: true } as never,
-      instanceDir, false, undefined, undefined,
-      { info() {}, warn() {}, error() {}, debug() {}, child() { return this; } } as never);
-    (daemon as any).setPendingFirstRunDuel(FIRST_RUN_DUEL_LINE, offerPath);
-    expect((daemon as any).pendingFirstRunDuel).not.toBe(null);
-    // A stale offer object never consumes the pending one.
-    (daemon as any).consumeFirstRunDuelOffer({ line: "other", offerPath });
-    expect((daemon as any).pendingFirstRunDuel).not.toBe(null);
-    expect(wasFirstRunDuelOffered(dir)).toBe(false);
-    (daemon as any).consumeFirstRunDuelOffer((daemon as any).pendingFirstRunDuel);
-    expect((daemon as any).pendingFirstRunDuel).toBe(null);
-    expect(wasFirstRunDuelOffered(dir)).toBe(true);
-    expect(JSON.parse(readFileSync(offerPath, "utf-8")).offeredAt).toEqual(expect.any(String));
+    markSetupComplete(dir, "1.22.0-test");
+    // No receipt id: system traffic and unbound paths pass through untouched.
+    const fm = fleet(dir, generalOnlyConfig());
+    Object.defineProperty(fm, "daemons", { value: new Map([["general", daemonStub()]]), configurable: true });
+    (fm as any).humanReceiptOwner = () => "owner";
+    (fm as any).listenForHumanReceipt = () => {};
+    expect((fm as any).bindHumanReceiptPayload("general", { type: "x", content: "s", meta: {} }))
+      .toEqual({ type: "x", content: "s", meta: {} });
+    // Raw stays byte-exact.
+    expect((fm as any).bindHumanReceiptPayload("general", { ...payload("/raw hi"), meta: { human_receipt_id: "r2" } }).content)
+      .toBe("/raw hi");
+    // A worker joined since launch: the fleet is no longer General-only.
+    (fm as any).fleetConfig = { instances: { general: {}, worker: {} } };
+    expect((fm as any).bindHumanReceiptPayload("general", payload()).content).toBe("hello");
+    // Failed record: no line, no record, retry on the next message.
+    const unwritable = join(dir, "locked");
+    mkdirSync(unwritable);
+    markSetupComplete(unwritable, "1.22.0-test");
+    chmodSync(unwritable, 0o555);
+    const bad = fleet(unwritable, generalOnlyConfig());
+    Object.defineProperty(bad, "daemons", { value: new Map([["general", daemonStub()]]), configurable: true });
+    (bad as any).humanReceiptOwner = () => "owner";
+    (bad as any).listenForHumanReceipt = () => {};
+    expect((bad as any).bindHumanReceiptPayload("general", payload()).content).toBe("hello");
+    expect(wasFirstRunDuelOffered(unwritable)).toBe(false);
+    chmodSync(unwritable, 0o755);
   });
 });

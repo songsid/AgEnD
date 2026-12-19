@@ -8,7 +8,7 @@
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { compareVersions, withWhatsNew } from "./agent-whats-new.js";
+import { compareVersions } from "./agent-whats-new.js";
 import { isGeneralInstance } from "./general-instance.js";
 import type { FleetConfig } from "./types.js";
 
@@ -56,37 +56,26 @@ export function wasFirstRunDuelOffered(dataDir: string): boolean {
   }
 }
 
-/** Best effort: a lost record only risks repeating the offer once. */
-export function recordFirstRunDuelOffered(dataDir: string, at = new Date().toISOString()): void {
-  writeFirstRunDuelOfferedRecord(join(dataDir, FIRST_RUN_DUEL_OFFERED_FILE), at);
-}
-
-/** The record by exact path (the daemon only knows its offer path, not the data dir). */
-export function writeFirstRunDuelOfferedRecord(filePath: string, at = new Date().toISOString()): void {
-  try {
-    writeFileSync(filePath,
-      JSON.stringify({ offeredAt: at } satisfies FirstRunDuelOfferedRecord) + "\n", { mode: 0o600 });
-  } catch {
-    /* the next launch re-offers once */
-  }
+/**
+ * Writes the once-per-fleet record. Throws on failure: the caller must then
+ * NOT attach the line, so a broken record retries on the next human message
+ * instead of nagging on every one or losing the offer silently.
+ */
+export function consumeFirstRunDuelOffer(dataDir: string, at = new Date().toISOString()): void {
+  writeFileSync(join(dataDir, FIRST_RUN_DUEL_OFFERED_FILE),
+    JSON.stringify({ offeredAt: at } satisfies FirstRunDuelOfferedRecord) + "\n", { mode: 0o600 });
 }
 
 /**
- * Whether the pending offer rides this delivery: a human message only, never
- * a receipt-bearing one (a verified receipt is pasted byte for byte — its
- * proof is the wire's hash — so the line waits for the next delivery).
+ * Prepends the trial line to a receipt-bound human message. Returns null when
+ * the line must not ride: no armed offer, or a /raw payload (byte-exact, it
+ * never acquires a positive verification capability). The caller binds the
+ * wire AFTER this, so the receipt's hash covers the line.
  */
-export function firstRunDuelRides(meta: Record<string, string>): boolean {
-  return !meta.from_instance && !meta.human_receipt_id && !meta.handoff_redelivery;
-}
-
-/**
- * The paste composition, shared so tests pin it: the what's-new notice first,
- * then the trial line, both after the leading marker lines, before the message.
- */
-export function applyFirstRunDuel(formatted: string, whatsNewNotice: string | null, duelLine: string | null): string {
-  const withDuel = duelLine ? withWhatsNew(formatted, duelLine) : formatted;
-  return whatsNewNotice ? withWhatsNew(withDuel, whatsNewNotice) : withDuel;
+export function attachFirstRunDuelLine(content: string, payloadType: string, armedLine: string | null): string | null {
+  if (!armedLine) return null;
+  if (payloadType === "raw_paste" || content.startsWith("/raw ")) return null;
+  return `${armedLine}\n\n${content}`;
 }
 
 export interface FirstRunDuelArmInput {

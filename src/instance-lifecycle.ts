@@ -11,7 +11,6 @@ import { clearReportingParent } from "./reporting-lines.js";
 import { SettingsExecution, settingsUndo, undoSettingsPaths, type SettingsUndo } from "./settings-transaction.js";
 import { instanceTeams } from "./team-membership.js";
 import { classifyInstanceChange } from "./instance-config-impact.js";
-import { FIRST_RUN_DUEL_OFFERED_FILE } from "./first-run-duel.js";
 import type { ActiveDecisionRow } from "./daemon.js";
 import { measureSyncWork } from "./sync-work-attribution.js";
 import { hostFacts, hostIds } from "./cli-registry.js";
@@ -326,8 +325,6 @@ export interface LifecycleContext {
   createForumTopic(topicName: string, adapterId?: string): Promise<number | string>;
   /** #2910: no Discord or Telegram connection at all — a new agent gets no topic (it is reached from the dashboard). */
   isWebOnlyFleet?(): boolean;
-  /** M-4740: the first-run trial line for this instance, or null (fresh General, General-only fleet, eligible, unoffered). */
-  firstRunDuelArmed?(name: string): string | null;
   /** delete_instance: the removal, then (unless `deleteTopic` is false) the agent's own topic, through its own bot. */
   removeInstanceAndTopic(name: string, authorization: ExplicitInstanceRemoval, opts: { deleteTopic: boolean }): Promise<TopicDeleteOutcome>;
   /**
@@ -2261,9 +2258,6 @@ export class InstanceLifecycle {
     // The runner has the whole start-up surface used below (see `LaunchSurface`).
     const daemon = adapter.runner as Daemon;
     launched = daemon;
-    // M-4740: arm the first-run trial on a fresh General; the daemon pastes the line on the first human message, once.
-    const duelLine = this.ctx.firstRunDuelArmed?.(name);
-    if (duelLine) daemon.setPendingFirstRunDuel(duelLine, join(this.ctx.dataDir, FIRST_RUN_DUEL_OFFERED_FILE));
     if (credentialHold?.reserveProcess) daemon.reserveCodexProcess = credentialHold.reserveProcess;
     if (this.ctx.configureRequestContextBeforeStart) {
       this.ctx.configureRequestContextBeforeStart(name, daemon, config, requestContextStart);
