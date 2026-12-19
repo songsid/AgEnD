@@ -13517,8 +13517,11 @@ export class Daemon extends EventEmitter {
         && !pasteBaseline.queued && !pasteBaseline.payload
         ? () => steerCurrent() && tmuxAtWrite?.getWindowId() === windowId : undefined;
       if (workingSubmit && durableAttempt && workingSubmit()) {
+        // #5553: a swallowed Enter followed by an unattributed turn within 10s
+        // can still retire the display-only alert. The row remains uncertain in
+        // delivery_status, with no consumption, retry or forwarding authority.
         this.turnSubmit = { id: durableAttempt.deliveryId, attempt: durableAttempt.attemptNo,
-          current: workingSubmit, started: false, until: Date.now() + 60_000 };
+          current: workingSubmit, started: false, until: Date.now() + 10_000 };
       }
       this.commitPreInputQuotaHistory(pasteBaseline);
       // The proof's whole budget, from the Enter: every capture and dialog probe inside it, a late answer dropped.

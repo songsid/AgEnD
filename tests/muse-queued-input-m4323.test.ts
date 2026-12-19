@@ -179,6 +179,7 @@ describe("the backend", () => {
 });
 
 interface Screen {
+  onEnter?: () => void;
   pasted: boolean; enters: number; captures: number; waited: number;
   /** What was pasted last (the delivery's exact text). */
   text: string;
@@ -209,7 +210,7 @@ function makeDaemon(root: string, backend: MuseBackend | AntigravityBackend, scr
     capturePane: vi.fn(async () => { s.captures++; return screen(s); }),
     capturePaneWithHistory: vi.fn(async () => screen(s)),
     pasteBuffer: vi.fn(async (text: string) => { s.pasted = true; s.text = text; s.pastedAt = s.captures; s.pastedAfterWaits ??= s.waited; return true; }),
-    sendSpecialKey: vi.fn(async (key: string) => { if (key === "Enter") s.enters++; return true; }),
+    sendSpecialKey: vi.fn(async (key: string) => { if (key === "Enter" && ++s.enters === 1) s.onEnter?.(); return true; }),
     getLastPasteError: vi.fn(), isLastPasteFailureRecoverable: vi.fn(() => true), getLastSendSpecialKeyError: vi.fn(),
     getWindowId: () => "@worker",
   };
@@ -223,7 +224,7 @@ function makeDaemon(root: string, backend: MuseBackend | AntigravityBackend, scr
 }
 
 async function deliverToMuse(screen: (s: Screen) => string, messageId = "xmsg-QMsgOne", readiness: "busy" | "ready" = "busy", content = "hello",
-  opts: { frameBackend?: "agy" | "muse"; steer?: boolean; before?: (daemon: Daemon) => void } = {}) {
+  opts: { turnAt?: number; frameBackend?: "agy" | "muse"; steer?: boolean; before?: (daemon: Daemon) => void } = {}) {
   vi.useFakeTimers();
   const root = mkdtempSync(join(tmpdir(), "agend-m4323-")); roots.push(root);
   const outbox = new DeliveryOutbox(join(root, "delivery-outbox.db"), "manager-test");
@@ -236,6 +237,10 @@ async function deliverToMuse(screen: (s: Screen) => string, messageId = "xmsg-QM
   const claimed = outbox.claimNext("manager-test", () => daemon.bootId, new Set())!;
   const failed = vi.fn(); daemon.on("message_failed", failed);
   opts.before?.(daemon);
+  if (opts.turnAt !== undefined) s.onEnter = () => setTimeout(() => {
+    daemon.noteTurnEdge("working");
+    setTimeout(() => daemon.noteTurnEdge("idle"), 100);
+  }, opts.turnAt);
   (opts.steer ? daemon.steerMessage.bind(daemon) : daemon.pushChannelMessage.bind(daemon))(content, {
     delivery_id: row.deliveryId, delivery_attempt: String(claimed.attemptNo), from_instance: "source", correlation_id: "c",
     user: "instance:source", user_id: "instance:source", message_id: messageId, chat_id: "chat", thread_id: "", ts: new Date().toISOString(),
@@ -518,8 +523,8 @@ describe("#5553 single idle submission with a new working frame but no visible m
     ["agy", agyFrame("ready"), agyFrame("busy-plain")],
     ["muse", IDLE, BUSY_EMPTY],
   ] as const) {
-    const submit = (before: string, after: string) => deliverToMuse(s => s.enters ? after : before,
-      "xmsg-5553", "ready", "hello", { frameBackend: name });
+    const submit = (before: string, after: string, turnAt?: number) => deliverToMuse(s => s.enters ? after : before,
+      "xmsg-5553", "ready", "hello", { frameBackend: name, turnAt });
     it(name + " accepts the transition without another paste", async () => {
       const r = await submit(idle, busy);
       expect(r.mode).toBe("idle_submit");
@@ -527,29 +532,29 @@ describe("#5553 single idle submission with a new working frame but no visible m
       expect(r.tmux.pasteBuffer).toHaveBeenCalledTimes(1);
       expect(r.s.enters).toBe(name === "muse" ? 2 : 1); // Muse always sends its defensive Enter.
     });
-    it(name + " only retires the warning after the first uninterrupted turn settles", async () => {
-      const r = await submit(idle, idle);
-      const attention = () => r.outbox.needsAttention("2000-01-01T00:00:00Z").map(d => d.deliveryId);
-      expect(attention()).toContain(r.id);
-      r.daemon.noteTurnEdge("working");
-      expect(attention()).toContain(r.id);
-      r.daemon.noteTurnEdge("idle");
+    it.each([10_000, 10_001])(name + " fences the first working edge at %i ms from Enter", async delay => {
+      const r = await submit(idle, idle, delay);
       await vi.advanceTimersByTimeAsync(10_000);
-      expect(attention()).not.toContain(r.id);
+      const alerts = r.outbox.needsAttention("2000-01-01T00:00:00Z").map(d => d.deliveryId);
+      expect(alerts.includes(r.id)).toBe(delay > 10_000);
       expect(r.outbox.get(r.id)?.state).toBe("uncertain");
     });
-    it(name + " keeps the warning when another inbound intervenes before the turn", async () => {
-      const r = await submit(idle, idle);
-      await r.daemon.sendDeliveryPaste("another inbound");
-      await r.daemon.sendDeliveryEnter("initial-submit");
-      r.daemon.noteTurnEdge("working");
-      r.daemon.noteTurnEdge("idle");
-      await vi.advanceTimersByTimeAsync(10_000);
-      expect(r.outbox.needsAttention("2000-01-01T00:00:00Z").map(d => d.deliveryId)).toContain(r.id);
-    });
-    it(name + " does not transfer an interrupted turn to the next working edge", async () => {
-      const r = await submit(idle, idle);
-      for (const state of ["working", "stuck", "working", "idle"]) r.daemon.noteTurnEdge(state);
+    it.each(["another inbound", "interruption"])(name + " keeps the warning after %s inside the window", async cause => {
+      const r = await deliverToMuse(() => idle, "xmsg-5553", "ready", "hello", {
+        frameBackend: name, turnAt: 9_000,
+        before: daemon => {
+          const d = daemon as any;
+          setTimeout(async () => {
+            if (cause === "another inbound") {
+              await d.sendDeliveryPaste("another inbound");
+              await d.sendDeliveryEnter("initial-submit");
+            } else {
+              d.noteTurnEdge("working");
+              d.noteTurnEdge("stuck");
+            }
+          }, 6_000);
+        },
+      });
       await vi.advanceTimersByTimeAsync(10_000);
       expect(r.outbox.needsAttention("2000-01-01T00:00:00Z").map(d => d.deliveryId)).toContain(r.id);
     });
