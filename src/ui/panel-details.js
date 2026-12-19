@@ -167,7 +167,7 @@ function DetailsView({ name, inst, navKey, exec, awaiting }) {
         x.includedIn ? html`<span class="muted" data-included-in=${x.includedIn}>${pt("loadedIncluded", x.includedIn, kb(x.bytes))}</span>`
           : html`<span class=${x.bytes > x.limit ? "warn" : ""} data-over=${x.bytes > x.limit ? "1" : undefined}>${kb(x.bytes)}</span>`))}
       <div class="kv d-loaded-total"><span class="k">${pt("loadedTotal")}</span><span class="v">${kb(f.total)}</span></div>
-      ${over.length ? html`<p class="note warn" role="status" data-instruction-warning>${over.some((x) => x.truncates) ? pt("loadedTruncates", kb(over.find((x) => x.truncates).limit)) : ""}${over.some((x) => !x.truncates) ? pt("loadedWarn", kb(f.warnBytes)) : ""}</p>`
+      ${over.length ? html`<p class="note warn" role="status" data-instruction-warning>${(() => { const tr = over.find((x) => x.truncates); if (!tr) return ""; const agy = d.backend === "antigravity"; return pt(agy ? "loadedTruncatesAgy" : "loadedTruncates", agy ? `${tr.limit.toLocaleString("en-US")} B (${kb(tr.limit)})` : kb(tr.limit)); })()}${over.some((x) => !x.truncates) ? pt("loadedWarn", kb(f.warnBytes)) : ""}</p>`
         : html`<p class="note">${pt("loadedNote")}</p>`}
     </section>`;
   };
