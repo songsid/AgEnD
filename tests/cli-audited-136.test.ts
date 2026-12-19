@@ -52,7 +52,7 @@ describe("the ledger", () => {
   it("the newest audited release is the one an update goes to, compared by number (not as text)", () => {
     expect(Object.fromEntries(CLI_IDS.map(id => [id, auditedVersion(id)]))).toEqual({
       // Current audited targets; Muse 1.4.24-R9131.1 was added with M-3396, 1.4.25-R9361.1 with M-3550, 1.4.28-R10562.1 with M-4287, 1.5.0-R11039.1 with M-4657.
-      "claude-code": "2.1.352", "codex": "0.179.0", "kiro-cli": "3.13.0", "antigravity": "1.6.1", "grok": "1.0.116", "muse": "1.5.0-R11039.1", "opencode": "1.19.6", "opencode2": "2.6.4",
+      "claude-code": "2.1.353", "codex": "0.179.0", "kiro-cli": "3.13.0", "antigravity": "1.6.1", "grok": "1.0.116", "muse": "1.5.0-R11039.1", "opencode": "1.19.6", "opencode2": "2.6.4",
     });
     expect(AUDITED_CLI_VERSIONS.antigravity).toEqual(expect.arrayContaining(["1.5.15", "1.5.17", "1.5.18", "1.5.19", "1.5.20", "1.5.21", "1.5.22", "1.5.23", "1.5.24", "1.5.25", "1.5.26", "1.5.27", "1.5.28", "1.5.29", "1.5.30", "1.5.31", "1.5.32"]));
     expect(compareVersions("2.1.99", "2.1.316")).toBe(-1);
@@ -102,7 +102,7 @@ describe("reading a version", () => {
 describe("where an installed CLI stands", () => {
   it("behind the audited release: the button, where the registry has an update for it", () => {
     expect(cliUpdateView("grok", "grok 1.0.70 (abc)", true)).toEqual({ state: "behind", audited: "1.0.116", installed: "1.0.70", button: true, latest: false });
-    expect(cliUpdateView("claude-code", "2.1.316 (Claude Code)", true)).toMatchObject({ state: "behind", audited: "2.1.352", button: true });
+    expect(cliUpdateView("claude-code", "2.1.316 (Claude Code)", true)).toMatchObject({ state: "behind", audited: "2.1.353", button: true });
   });
   it("behind, but the CLI updates itself (no update in the registry): the versions only, no button", () => {
     expect(cliUpdateView("muse", "1.4.12-R6909.1", false)).toEqual({ state: "behind", audited: "1.5.0-R11039.1", installed: "1.4.12-R6909.1", button: false, latest: false });
@@ -129,8 +129,8 @@ describe("where an installed CLI stands", () => {
     expect(cliUpdateView("muse", "1.4.28-R10562.1", false)).toEqual({ state: "behind", audited: "1.5.0-R11039.1", installed: "1.4.28-R10562.1", button: false, latest: false });
   });
   it("newer than anything audited (a host that updated itself ahead of the ledger): not verified, never a button", () => {
-    expect(cliUpdateView("claude-code", "2.1.352 (Claude Code)", true)).toEqual({ state: "current", audited: "2.1.352", installed: "2.1.352", button: false, latest: false });
-    expect(cliUpdateView("claude-code", "2.1.353 (Claude Code)", true)).toEqual({ state: "newer", audited: "2.1.352", installed: "2.1.353", button: false, latest: false });
+    expect(cliUpdateView("claude-code", "2.1.353 (Claude Code)", true)).toEqual({ state: "current", audited: "2.1.353", installed: "2.1.353", button: false, latest: false });
+    expect(cliUpdateView("claude-code", "2.1.354 (Claude Code)", true)).toEqual({ state: "newer", audited: "2.1.353", installed: "2.1.354", button: false, latest: false });
     expect(cliUpdateView("opencode", "1.19.7", true)).toMatchObject({ state: "newer", button: false, latest: false });
     expect(cliUpdateView("muse", "1.5.0-R11100.1", false)).toMatchObject({ state: "newer", button: false });
   });
@@ -163,7 +163,7 @@ describe("the update command", () => {
       expect(plan.command, id).not.toMatch(/\{|\}|latest|stable/);
     }
     expect(hostUpdatePlan("grok")).toEqual({ command: "curl -fsSL https://x.ai/cli/install.sh | bash -s 1.0.116", target: "1.0.116" });
-    expect(hostUpdatePlan("claude-code")!.command).toBe("bash -o pipefail -c 'curl -fsSL https://claude.ai/install.sh | bash -s 2.1.352'");
+    expect(hostUpdatePlan("claude-code")!.command).toBe("bash -o pipefail -c 'curl -fsSL https://claude.ai/install.sh | bash -s 2.1.353'");
     expect(hostUpdatePlan("codex")!.command).toBe("curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh -s -- --release 0.179.0");
     expect(hostUpdatePlan("kiro-cli")!.command).toBe("curl -fsSL https://cli.kiro.dev/install | bash -s -- --version 3.13.0 --force");
     expect(hostUpdatePlan("opencode")!.command).toBe("curl -fsSL https://opencode.ai/install | bash -s -- --version 1.19.6");
