@@ -18,6 +18,19 @@ function defaults(options) {
     }
   }, o);
 }
+// Only after systemctl --user failed. Leave the caller's bus alone and never
+// interpolate its (possibly private) address into output or shell commands.
+function userBusHint(options, language) {
+  var d = defaults(options), address = d.env.DBUS_SESSION_BUS_ADDRESS;
+  if (d.platform !== "linux" || !Number.isSafeInteger(d.uid) || d.uid < 0 || !address) return null;
+  var runtime = "/run/user/" + d.uid, socket = runtime + "/bus";
+  if (address.split(";").some(function (entry) {
+    return entry.indexOf("unix:") === 0 && entry.slice(5).split(",").indexOf("path=" + socket) >= 0;
+  })) return null;
+  try { if (!d.stat(socket).isSocket()) return null; } catch (e) { return null; }
+  return message("private_bus", {}, language) + "\nexport XDG_RUNTIME_DIR=" + runtime +
+    '\nexport DBUS_SESSION_BUS_ADDRESS=unix:path="$XDG_RUNTIME_DIR/bus"\n' + message("new_terminals", {}, language);
+}
 function selectedService(options) {
   var d = defaults(options);
   if (d.platform !== "linux") return null;
@@ -107,7 +120,7 @@ function inspect(home, service, options) {
     var env = Object.assign({}, d.env);
     if (service.user && !env.XDG_RUNTIME_DIR) env.XDG_RUNTIME_DIR = "/run/user/" + d.uid;
     var r = d.run("systemctl", (service.user ? ["--user"] : []).concat(["show", service.unit, "--property=MainPID,ControlGroup,ActiveState,SubState,WorkingDirectory"]), { env: env, timeoutMs: 5000 });
-    if (r.status !== 0) return { kind: "unknown" };
+    if (r.status !== 0) return { kind: "unknown", userQueryFailed: service.user };
     // systemctl can block. Recheck the process and lock before trusting its ownership answer.
     var after = processProof(owner.pid, home, d);
     if (!after || fingerprint(after) !== fingerprint(proof) || record(lock, d) !== raw) return { kind: "unknown" };
@@ -122,6 +135,10 @@ function inspect(home, service, options) {
 var messages = {
   en: {
     update_outside: "Update not started: fleet PID {pid} is running outside {unit}. Run kill {pid} to request a normal stop, confirm that process has exited, then run agend start and retry agend update. No package or service definition was changed.",
+    new_terminals: "To fix new terminals too, add these two lines to ~/.bashrc.",
+    private_bus: "This terminal uses a different D-Bus address from systemd. Run these commands in this terminal, then retry.",
+    update_bus: "Update not started. Nothing changed.",
+    restart_bus: "Restart not started. Nothing changed.",
     update_unknown: "Update not started: fleet ownership could not be verified. Check fleet.lock and systemctl status to identify the fleet PID; only then stop that fleet with kill PID and confirm it has exited. Run agend start, then retry agend update. No package or service definition was changed.",
     restart_outside: "Restart not started: fleet PID {pid} is running outside {unit}. Run kill {pid} to request a normal stop, confirm that process has exited, then run agend start. Nothing was signalled or started.",
     restart_unknown: "Restart not started: fleet ownership could not be verified. Check fleet.lock and systemctl status to identify the fleet PID; only then stop that fleet with kill PID and confirm it has exited. Run agend start. Nothing was signalled or started.",
@@ -129,6 +146,10 @@ var messages = {
   },
   "zh-TW": {
     update_outside: "尚未開始更新：Fleet（PID {pid}）正在 {unit} 之外執行。請執行 kill {pid} 要求正常停止，確認該程序已結束，再執行 agend start 並重試 agend update。套件與服務設定均未變更。",
+    new_terminals: "要讓之後開的終端機也生效，請把這兩行加進 ~/.bashrc。",
+    private_bus: "這個終端機使用的 D-Bus 位址與 systemd 不同。請在這個終端機執行以下指令後再試。",
+    update_bus: "尚未開始更新，未做任何變更。",
+    restart_bus: "尚未開始重新啟動，未做任何變更。",
     update_unknown: "尚未開始更新：無法確認 Fleet 歸屬。請先檢查 fleet.lock 與 systemctl status，確認 Fleet 的 PID 後才執行 kill PID，並確認該程序已結束。再執行 agend start，然後重試 agend update。套件與服務設定均未變更。",
     restart_outside: "尚未開始重新啟動：Fleet（PID {pid}）正在 {unit} 之外執行。請執行 kill {pid} 要求正常停止，確認該程序已結束，再執行 agend start。未傳送任何訊號，也未啟動任何程序。",
     restart_unknown: "尚未開始重新啟動：無法確認 Fleet 歸屬。請先檢查 fleet.lock 與 systemctl status，確認 Fleet 的 PID 後才執行 kill PID，並確認該程序已結束。再執行 agend start。未傳送任何訊號，也未啟動任何程序。",
@@ -143,8 +164,12 @@ function message(key, state, language) { return messages[language === "zh-TW" ? 
 function refusal(action, home, service, options) {
   var state;
   try { state = inspect(home, service === undefined ? selectedService(options) : service, options); } catch (e) { state = { kind: "unknown" }; }
-  return state.kind === "outside" || state.kind === "unknown" ? message(action + "_" + state.kind, state, (options || {}).locale || locale(home)) : null;
+  if (state.kind !== "outside" && state.kind !== "unknown") return null;
+  var language = (options || {}).locale || locale(home);
+  var hint = state.userQueryFailed && userBusHint(options, language);
+  if (hint) return message(action + "_bus", state, language) + " " + hint;
+  return message(action + "_" + state.kind, state, language);
 }
 function updateRefusal(home, options) { return refusal("update", home, undefined, options); }
 function restartRefusal(home, service, options) { return refusal("restart", home, service, options); }
-module.exports = { selectedService: selectedService, inspect: inspect, updateRefusal: updateRefusal, restartRefusal: restartRefusal, message: message, locale: locale };
+module.exports = { userBusHint: userBusHint, selectedService: selectedService, inspect: inspect, updateRefusal: updateRefusal, restartRefusal: restartRefusal, message: message, locale: locale };

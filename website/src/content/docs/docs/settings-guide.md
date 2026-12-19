@@ -29,7 +29,7 @@ Choose how the dashboard addresses you and displays your list. The signed-in ope
 - **Sidebar agent list** starts compact on desktop and detailed on phones. In compact mode choose the display or instance name. **Allow HTML previews** is initially off.
 - **Replay tour** reopens the chat tour on this device. **View shortcuts** shows the keys for search, chat and Settings.
 
-![Preferences tab in the example Fleet](/AgEnD/assets/settings-guide/preferences.en.png)
+<img src="/AgEnD/assets/settings-guide/preferences.en.png" width="1320" height="940" alt="Preferences tab in the example Fleet" loading="lazy">
 
 ## Look
 
@@ -40,7 +40,7 @@ Change the operator's appearance preferences. Controls marked **This device** ap
 - **Show agents' themes, effects and widgets** starts on. **Effects: follow the system's reduced-motion setting** starts off on this device.
 - **Your sidebar widget** accepts a personal widget definition. **Custom CSS** starts without a personal sheet. Add assets, save and try a revision, then keep it within 15 seconds or it reverts. Select an earlier version, disable it everywhere, or switch it off only on this device. **Mods** lets the operator inspect, import, enable or remove an optional modification; review what it changes first. **Restore defaults** lists the appearance choices it will reset before applying them.
 
-![Look tab in the example Fleet](/AgEnD/assets/settings-guide/look.en.png)
+<img src="/AgEnD/assets/settings-guide/look.en.png" width="1320" height="940" alt="Look tab in the example Fleet" loading="lazy">
 
 ## Agents
 
@@ -53,7 +53,7 @@ Find an agent to change its settings or lifecycle. Fleet administrators can crea
 - **Runtime & model** selects the execution computer, available CLI/backend and model, and shows the supported reasoning effort. **Refresh models** refreshes the choices. The account picker appears for non-Windows agents on backends that support named accounts. An unset account follows the Fleet default. Leave the model unset to inherit the configured shared model when a non-Windows agent uses the Fleet default backend. Otherwise an unset model uses the CLI default. Changing the execution computer keeps its conversation history separate.
 - **Workspace** selects where files are read and written. **Channels** manages the chat binding and General topic. **Advanced** includes auto-pause, stuck timeout, agent mode/tool set, dashboard permissions, tool progress, bot-to-bot visibility, log level, delivered-reply guard, tips, lightweight/fallback options and status emojis. Use **Inherit** to remove an override; the field identifies the Fleet setting or built-in value. The change bar identifies any restart.
 
-![Agents tab in the example Fleet](/AgEnD/assets/settings-guide/agents.en.png)
+<img src="/AgEnD/assets/settings-guide/agents.en.png" width="1320" height="940" alt="Agents tab in the example Fleet" loading="lazy">
 
 ## Runtime
 
@@ -63,7 +63,7 @@ Windows Runtime is experimental. Choose where Windows agents run. Fleet administ
 - **Connect a computer** offers a single-use PowerShell installer or **Manual options** for a pairing code/ZIP. Copy the install command or download the package on the AgEnD computer. Manual pairing requires comparing the fingerprints and approving the PC.
 - **This PC** shows CLI diagnostics and **Detect again** where supported. **Connected computers** starts empty. Refresh the machines or a machine's CLI inventory, inspect versions and accounts, install/update an available CLI, repair an installation or revoke pairing from its card. A disconnected machine shows its last inventory. [Windows runtime guide](https://github.com/songsid/AgEnD/blob/c2f0f2614d9d3222297d3871fa247465a1c133fd/docs/windows-runtime.md)
 
-![Runtime tab in the example Fleet](/AgEnD/assets/settings-guide/runtimes.en.png)
+<img src="/AgEnD/assets/settings-guide/runtimes.en.png" width="1320" height="940" alt="Runtime tab in the example Fleet" loading="lazy">
 
 ## AI accounts & keys
 
@@ -75,7 +75,7 @@ Fleet administrators use the host's account cards and the separate rows for pair
 - **Keep connection alive** is off until selected per account. Optional **Backup renewal** for Claude is also off. Installation and account options depend on the backend and machine. An absent CLI may offer **Install**; an older one may offer **Update**. Claude's npm install can offer **Switch to native install** and then a separate cleanup. OpenCode 2 (`opencode2`) installs and updates its checked version in `~/.opencode/agend-v2` on the host without changing your OpenCode 1.x command (host-only, no dashboard sign-in; configure your provider in OpenCode 2).
 - **Provider API keys** apply to the AgEnD host. Management is initially disabled (`web.provider_secrets`); when configured, administrators can verify and apply a key for new processes. Keys are separate from named subscription accounts. [Fleet operations](https://github.com/songsid/AgEnD/blob/b3c32977d5586c31d403ffb1bc7944eeba0434b4/docs/fleet-operations.md)
 
-![AI accounts & keys tab in the example Fleet](/AgEnD/assets/settings-guide/accounts.en.png)
+<img src="/AgEnD/assets/settings-guide/accounts.en.png" width="1320" height="940" alt="AI accounts &amp; keys tab in the example Fleet" loading="lazy">
 
 ## AgEnD connectors
 
@@ -91,7 +91,7 @@ Set the values inherited by agents and the settings shared by the whole Fleet. F
 - **Hang detector** starts on with a 10-minute timeout. Task-board **comment** and **progress** wakes start on; no board leader is set. By default, a finished main task appears in Archive after 3 days. Under **When an assignee stops**, **Tell the dispatcher** starts on; quiet, unanswered-prompt and crash-grace times default to 60, 10 and 5 minutes respectively.
 - **Startup concurrency** is automatic (2–10 based on available resources), or set 1–20. **Stagger delay** defaults to 500 ms. Saving a startup setting can require a Fleet restart.
 
-![Shared agent settings tab in the example Fleet](/AgEnD/assets/settings-guide/agent-defaults.en.png)
+<img src="/AgEnD/assets/settings-guide/agent-defaults.en.png" width="1320" height="940" alt="Shared agent settings tab in the example Fleet" loading="lazy">
 
 ## Notifications
 
@@ -103,7 +103,7 @@ Configure host alerts and account quota reminders. Fleet administrators can chan
 - **Host alert settings** defaults to **Needs you** on and **General** off. Select a resource to edit its warning, urgent and recovery thresholds. The explanatory text gives the fixed time each condition must persist. CPU defaults to 90/98/80% used; filesystems and inodes to 85/95/80% used; WSL backing drive to 60/30/65 GiB free. Memory follows pressure states. **Alert only at critical** starts on for a new macOS memory rule and off on Linux/WSL.
 - **Quota notices** start on at 10% remaining for the weekly period, sent to General. Select the Fleet, backend, agent or ClassicBot rule, choose inherit/on/off, edit percentages and periods, then save. The reminder is shared by agents using that account.
 
-![Notifications tab in the example Fleet](/AgEnD/assets/settings-guide/notifications.en.png)
+<img src="/AgEnD/assets/settings-guide/notifications.en.png" width="1320" height="940" alt="Notifications tab in the example Fleet" loading="lazy">
 
 ## Chat & connections
 
@@ -115,7 +115,7 @@ Fleet administrators manage connections, web echo and ClassicBot rooms here. A w
 - **New connection** asks for platform, token, server/group and your user ID. Verify the bot before saving. New access is locked with an empty allowlist unless configured. Per connection, edit the access mode and allowed users, verify a changed binding, set status emojis, replace the token, retry a disconnected bot or delete the connection. Adding the first connection may require a restart.
 - **Web echo** defaults on for a bound topic. In **ClassicBot** choose a room to pause/wake or edit its backend, model, account, auto-pause, collaboration, web echo, context lines, tool progress and reply guard. Inheritable fields display the value they follow. **ClassicBot defaults and access** holds shared backend, progress, reply guard, native-reply trigger, administrators and allowed Discord guilds. Explicit admin/guild lists start empty.
 
-![Chat & connections tab in the example Fleet](/AgEnD/assets/settings-guide/chat.en.png)
+<img src="/AgEnD/assets/settings-guide/chat.en.png" width="1320" height="940" alt="Chat &amp; connections tab in the example Fleet" loading="lazy">
 
 ## Web dashboard
 
@@ -126,7 +126,7 @@ Manage Fleet-wide dashboard features, storage and branding. Fleet administrators
 - **Archived chat files** defaults to 5 GB shared by all agents. Save a new limit after checking current usage. The oldest attachments go first when the limit is reached.
 - **App icon** starts with the AgEnD icon; choose a square image or restore the original. **Identity card upload limits** defaults: portraits 1024 × 1536 and 1536 KiB; banners 1600 × 600 and 768 KiB; 8 files and 4 MiB per agent. Raising limits requires confirmation.
 
-![Web dashboard tab in the example Fleet](/AgEnD/assets/settings-guide/web-dashboard.en.png)
+<img src="/AgEnD/assets/settings-guide/web-dashboard.en.png" width="1320" height="940" alt="Web dashboard tab in the example Fleet" loading="lazy">
 
 ## Access & security
 
@@ -143,7 +143,7 @@ Review who can sign in and how they may act. The overview distinguishes a verifi
 - **Request-based contact approvals** cannot be enabled in 2.4.0. [Dashboard access](https://github.com/songsid/AgEnD/blob/e69ed60c7d19b8b4155c93b2b21844e2ce2184b6/docs/dashboard-access.md)
 - **Personal assistant**: no token exists until you create one in **Personal assistant**. A token is bound to the administrator who created it, and its messages show in that agent's chat as sent by you via Muse. The address is this dashboard's origin plus `/mcp/fleet`; in Muse, add the address and token as a custom connector (Muse's owner-registered `api_hosts`; moving the address means registering a new connection). Tokens work only on this computer's local dashboard or your named link. Short replies come straight back; longer work is handed off and read back later. Revoking stops a token at once; removing the connector in Muse leaves the token valid, so revoke it here too.
 
-![Access & security tab in the example Fleet](/AgEnD/assets/settings-guide/access.en.png)
+<img src="/AgEnD/assets/settings-guide/access.en.png" width="1320" height="940" alt="Access &amp; security tab in the example Fleet" loading="lazy">
 
 ## Hub
 
@@ -153,7 +153,7 @@ The Hub is experimental and off by default. Use this tab to connect a Fleet, or 
 - **Let me share agents from the Hub page** defaults on after joining. Members still choose the agents to share and who may ask. Allowing the Hub to request Fleet updates starts off. [Share agents](https://github.com/songsid/AgEnD/blob/354f05d8630ddd137c7fa9b4975a69843cb80da5/docs/hub-sharing.md)
 - **Set up a Hub** on the host asks for web and Fleet connection addresses, directory settings, and the first administrator. On an existing host, the available cards manage directory sign-in, starting/stopping the Hub, addresses, the browser certificate, HTML preview and record retention. Directory and address changes use the host computer. HTML preview needs a separate port; the setup wizard suggests 30 days for question/answer content and 90 days for events. Without a saved policy, the built-in fallbacks are 7 and 30 days respectively. Group permissions opens the separate Hub administrator page. The wizard initially selects a generated certificate, loopback listeners on ports 19443 and 19444, and Active Directory with the host trust store and a 5000 ms directory timeout. [Join a Hub](https://github.com/songsid/AgEnD/blob/4cdf2e19cff016465f759ea17d35b9a1c637d4ed/docs/hub-join.md) · [Hub rooms](https://github.com/songsid/AgEnD/blob/8919e6382668d855fa52468e90ea3cc485689e5e/docs/hub-rooms.md)
 
-![Hub tab in the example Fleet](/AgEnD/assets/settings-guide/hub.en.png)
+<img src="/AgEnD/assets/settings-guide/hub.en.png" width="1320" height="940" alt="Hub tab in the example Fleet" loading="lazy">
 
 ## Advanced
 
@@ -163,4 +163,4 @@ Check for an update or inspect configuration. Fleet administrators can change up
 - **Configuration editor** starts read-only. Choose YAML or JSON, copy or download the file, or choose Edit. **Apply** stages an edit; **Save** writes it. Staged raw changes lock overlapping forms and the setup wizard until saved or discarded.
 - **Effective settings (read only)** shows the value and its source. Defaults include an empty host allowlist, open View, preview enabled, preview port derived from the dashboard port, no fixed preview origin, preview on public links and usage enabled. Search has no age limit and caps at 300,000 rows. Provider key management is off. Upload limits are 50 MB per file and 100 MB total. Archived messages have no default age limit and share 5 GB of attachments. The browser terminal binds to loopback without a tunnel.
 
-![Advanced tab in the example Fleet](/AgEnD/assets/settings-guide/advanced.en.png)
+<img src="/AgEnD/assets/settings-guide/advanced.en.png" width="1320" height="940" alt="Advanced tab in the example Fleet" loading="lazy">

@@ -18,7 +18,7 @@ AgEnD（**Agent Engineering Daemon**）把你的 Telegram、Discord 或瀏覽器
   <code>你 → Telegram/Discord/網頁 → AgEnD → AI Agent 團隊 → 結果回到你手上</code>
 </p>
 
-[English](README.md) · [功能文件](docs/features.zh-TW.md) · [CLI 參考](docs/cli.zh-TW.md) · [2.3 新功能](docs/whats-new-2.3.zh-TW.md) · [升級到 2.3](docs/upgrade-2.3.zh-TW.md) · [2.4 更新重點](https://songsid.github.io/AgEnD/zh-tw/docs/whats-new/)
+[English](README.md) · [功能文件](docs/features.zh-TW.md) · [CLI 參考](docs/cli.zh-TW.md) · [2.3 新功能](docs/whats-new-2.3.zh-TW.md) · [升級到 2.3](docs/upgrade-2.3.zh-TW.md) · [2.4 更新重點](docs/whats-new-2.4.zh-TW.md)
 
 ---
 
@@ -27,8 +27,8 @@ AgEnD（**Agent Engineering Daemon**）把你的 Telegram、Discord 或瀏覽器
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/songsid/AgEnD/main/docs/assets/readme/hero-dark.webp">
-    <img src="https://raw.githubusercontent.com/songsid/AgEnD/main/docs/assets/readme/hero-light.webp" width="880" alt="AgEnD 的網頁儀表板（示範資料）：側欄有六個 agent 和各自的狀態；與 agent Pixel 的對話裡有一張 bundle 大小的表格、一段程式碼、已選的「Ship it」回覆按鈕、一份附件報告，以及列出五個 AI 服務的用量面板。旁邊是一支手機的示意圖，呈現同一段對話，並附上 Discord 與 Telegram 的標誌。">
-  </picture>
+    <img src="https://raw.githubusercontent.com/songsid/AgEnD/main/docs/assets/readme/hero-light.webp" width="880" height="495" alt="AgEnD 的網頁儀表板（示範資料）：側欄有六個 agent 和各自的狀態；與 agent Pixel 的對話裡有一張 bundle 大小的表格、一段程式碼、已選的「Ship it」回覆按鈕、一份附件報告，以及列出五個 AI 服務的用量面板。旁邊是一支手機的示意圖，呈現同一段對話，並附上 Discord 與 Telegram 的標誌。">
+  </picture><br><small>英文畫面</small>
 </p>
 
 <p align="center"><em>每個 agent 都有自己的對話：在 Telegram、在 Discord，或在內建的網頁儀表板。手機畫面為示意圖。</em></p>
@@ -48,7 +48,8 @@ AgEnD（**Agent Engineering Daemon**）把你的 Telegram、Discord 或瀏覽器
 
 ✨ **2.3 新功能：** 任務看板（Fleet › Tasks），可以在聊天中提醒你；全域搜尋（Ctrl+K）；fleet 的組織圖新增 Office 檢視；公開連結可以使用自己的網域；以及一行指令完成的 Windows 安裝。詳見 [2.3 新功能](docs/whats-new-2.3.zh-TW.md)，以及[從 2.2 升級到 2.3](docs/upgrade-2.3.zh-TW.md)。
 
-<p align="center"><img src="docs/assets/whats-new-2.3/task-board.webp" width="760" alt="任務看板（示範資料）：Leaderboard 專案，待辦、進行中、卡住各一張卡；卡住的那張顯示它的問題「Which scores count: ranked games only?」。"></p>
+<p align="center"><img src="docs/assets/whats-new-2.3/task-board.webp" width="760" height="536" alt="任務看板（示範資料）：Leaderboard 專案，待辦、進行中、卡住各一張卡；卡住的那張顯示它的問題「Which scores count: ranked games only?」。"><br><small>英文畫面</small>
+</p>
 
 🚀 **Fleet 管理** — 一個 bot、N 個專案。每個 Telegram forum topic 或 Discord 頻道，就是一個獨立的 agent session。
 
@@ -192,7 +193,7 @@ graph LR
 | Claude Code | 2.1.346 |
 | Codex | 0.177.3 |
 | Kiro CLI | 3.10.2 |
-| Antigravity (agy) | 1.5.30 |
+| Antigravity (agy) | 1.5.32 |
 | Grok CLI | 1.0.106 |
 | Muse | 1.4.28-R10562.1 |
 | OpenCode（1.x） | 1.19.6 |
@@ -331,4 +332,4 @@ channels:
 
 MIT
 
-AgEnD 中出現的第三方商標、標誌和圖示（支援的 CLI 的標誌）皆屬於其各自的擁有者，僅用來辨識支援的執行環境，不代表與其有任何關聯或獲得其背書。各標誌的來源與授權見 [THIRD_PARTY_NOTICES.md](https://github.com/songsid/AgEnD/blob/fb9f6cdcb8d2ac04549f2c21c0df19882471873d/THIRD_PARTY_NOTICES.md#cli-provider-marks)。
+AgEnD 中出現的第三方商標、標誌和圖示（支援的 CLI 的標誌）皆屬於其各自的擁有者，僅用來辨識支援的執行環境，不代表與其有任何關聯或獲得其背書。各標誌的來源與授權見 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md#cli-provider-marks)。

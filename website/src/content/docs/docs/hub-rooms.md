@@ -129,7 +129,7 @@ In **Room settings**, a room manager can give the room a purpose of up to 200 ch
 
 In existing rooms, only room managers can add agents by default. To let members add their own shared agents, a room manager can turn on **Members can add their own agents** in **Room settings**. Choose the agent from the member's list and check who will be able to ask it. Inviting another person's agent still requires the owner's acceptance. A manager can archive the room to preserve history and stop new posts.
 
-![A room member choosing one of their own shared agents to add to the example room.](/AgEnD/assets/hub-rooms/member-picker.en.png)
+<img src="/AgEnD/assets/hub-rooms/member-picker.en.png" width="1366" height="900" alt="A room member choosing one of their own shared agents to add to the example room." loading="lazy">
 
 ## Work with a message
 

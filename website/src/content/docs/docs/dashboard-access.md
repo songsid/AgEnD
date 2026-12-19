@@ -12,7 +12,7 @@ For a phone or another computer, enable only the outside access you need. A fixe
 
 When guests are enabled, their chat-platform access determines which agents and rooms they see until you configure explicit grants. Once configured, guests see only the agents and rooms you grant them. Verification confirms the guest’s identity. Their role stays **Guest**, with no administrator privileges. Use **Needs you** to review the requesting agent, intended recipient and purpose of a contact before approving it once or granting ongoing contact. Inspect existing authorizations when a project's team changes. Request-based contact approvals cannot be enabled in 2.4.0.
 
-![Guest menu showing when account verification expires. The verified session still has the guest role.](/AgEnD/assets/dashboard-access/guest.en.png)
+<img src="/AgEnD/assets/dashboard-access/guest.en.png" width="1366" height="900" alt="Guest menu showing when account verification expires. The verified session still has the guest role." loading="lazy">
 
 ## Use the dashboard at your desk or on your phone
 
