@@ -158,3 +158,28 @@ describe("folded with chips on, the header says what is on", () => {
     expect(shown(pg, 0).expanded).toBe("false");
   });
 });
+
+// M-4804: on a phone the filter sits at the drawer's bottom; with the keyboard up the visible view is shorter than the
+// layout's. A menu is placed by the visible view, so at the bottom it opens upward and never under the keyboard.
+describe("M-4804 a facet menu opens toward the room in the visible view", () => {
+  const openAt = async (rect: { top: number; bottom: number }, view: { innerHeight: number; visual?: { offsetTop: number; height: number } }) => {
+    const pg = await app();
+    const win = pg.window as any;
+    win.innerHeight = view.innerHeight;
+    win.visualViewport = view.visual ?? null;
+    (pg.root.querySelector(".nav-facets") as any).getBoundingClientRect = () => ({ ...rect, left: 0, right: 300, width: 300, height: rect.bottom - rect.top });
+    await toggle(pg, 0);
+    const list = facet(pg, 0).querySelector(".nav-facet-list") as any;
+    return { below: list.classList.contains("below"), max: list.style.maxHeight };
+  };
+  it("at the drawer's bottom with the keyboard up: upward, sized to the room above (the layout's height would have said below)", async () => {
+    // Layout view 844 tall, the keyboard leaves 420 visible; the row sits at 360–400 of the visible view.
+    expect(await openAt({ top: 360, bottom: 400 }, { innerHeight: 844, visual: { offsetTop: 0, height: 420 } })).toEqual({ below: false, max: "348px" });
+  });
+  it("near the top of the view: downward, as before", async () => {
+    expect(await openAt({ top: 80, bottom: 120 }, { innerHeight: 844, visual: { offsetTop: 0, height: 844 } })).toEqual({ below: true, max: "712px" });
+  });
+  it("no visualViewport (an older browser): the window's height, as before", async () => {
+    expect(await openAt({ top: 700, bottom: 740 }, { innerHeight: 844 })).toEqual({ below: false, max: "688px" });
+  });
+});

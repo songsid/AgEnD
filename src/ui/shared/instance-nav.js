@@ -604,7 +604,10 @@ function FilterFacet({ id, values, label, text, selected, flip }) {
     const button = root.querySelector("button"), panel = root.querySelector(".nav-facet-list");
     const fit = () => {
       const rect = root.closest(".nav-facets").getBoundingClientRect();
-      const below = window.innerHeight - rect.bottom;
+      // M-4804: the visible view's bottom (above an on-screen keyboard), not the layout's: at the drawer's bottom the
+      // room is above, and a menu never opens under the keyboard. A desk's view is the window.
+      const vv = window.visualViewport, bottom = vv ? vv.offsetTop + vv.height : window.innerHeight;
+      const below = bottom - rect.bottom;
       panel.classList.toggle("below", below > rect.top);
       panel.style.maxHeight = `${Math.max(0, Math.max(rect.top, below) - 12)}px`;
     };
