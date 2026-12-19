@@ -112,6 +112,12 @@ describe("readStatuslineRateLimits", () => {
     expect(readStatuslineRateLimits(home, NOW)).not.toBeNull();
   });
 
+  it("M-4801 (usage spec §8): a reading exactly an hour old still counts; 1 ms older does not", () => {
+    writeStatusline("edge", limits(50, 50), NOW - STATUSLINE_MAX_AGE_MS);
+    expect(readStatuslineRateLimits(home, NOW)).not.toBeNull();
+    expect(readStatuslineRateLimits(home, NOW + 1)).toBeNull();
+  });
+
   it("skips instances that are not claude-code, are mid-write, or have no limits yet", () => {
     writeStatusline("codex-instance", { cost: { total_cost_usd: 1 } }); // no rate_limits
     writeStatusline("truncated", '{"rate_limits":{"five_h');            // caught mid-write

@@ -131,6 +131,36 @@ describe("the panel opens from the last snapshot at once (#1585)", () => {
     expect((await panel).body.refreshing).toBeUndefined();
   });
 
+  // M-4801 (usage spec §8): the open panel's 60-second poll inside the 5-minute cache adds no provider read; the read
+  // after the expiry is the one that expiry starts anyway.
+  it("the panel's minute poll inside the cache reads no provider; the first poll past it starts one read", async () => {
+    setUsageFetcherForTests(fetcher(0));
+    await getUsageSnapshot();
+    for (let minute = 1; minute <= 4; minute++) {
+      vi.setSystemTime(Date.now() + MIN);
+      expect(label((await get()).body)).toBe("fetch 1");
+    }
+    expect(calls).toBe(1);
+    vi.setSystemTime(Date.now() + MIN + 1);   // past five minutes
+    await get(); await new Promise((r) => setTimeout(r, 0));
+    expect(calls).toBe(2);
+  });
+
+  // M-4801 (usage spec §8, the exact edge): 1 ms under an hour is still answered at once; exactly 60 minutes waits.
+  it.each([[60 * MIN - 1, true], [60 * MIN, false]])("at %i ms old a snapshot is answered at once: %s", async (age, quick) => {
+    setUsageFetcherForTests(fetcher(200));
+    const warm = getUsageSnapshot(); gate!(); await warm;
+    vi.setSystemTime(Date.now() + age);
+    let settled = false;
+    const panel = get().then((r) => { settled = true; return r; });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(settled).toBe(quick);
+    if (quick) expect([label((await panel).body), (await panel).body.refreshing]).toEqual(["fetch 1", true]);
+    gate!();
+    if (!quick) expect([label((await panel).body), (await panel).body.refreshing]).toEqual(["fetch 2", undefined]);
+    expect(calls).toBe(2);
+  });
+
   it("force still waits for its fetch (the Refresh button), and its 30 s floor holds", async () => {
     setUsageFetcherForTests(fetcher(200));
     const warm = getUsageSnapshot(); gate!(); await warm;
