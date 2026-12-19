@@ -734,7 +734,10 @@ function museHostTrustBlock(pane: string): string[] | null {
     for (let i = bottom - 1; i >= 0; i--) if (MUSE_SEPARATOR.test(screen[i])) { top = i; break; }
     // The prompt may sit in the block above the bottom separator, just above the input box (10 rows, as the idle
     // proof's dialog check), or (drawn under the box) below it.
-    rows = [...screen.slice(Math.max(0, top - 10), bottom), ...screen.slice(bottom + 1)];
+    // M-4836: with only one separator visible (top < 0), bound the scan to 16 rows above bottom (as when bottom < 0)
+    // so quoted prompt text in old scrollback never holds deliveries.
+    const start = top < 0 ? Math.max(0, bottom - 16) : Math.max(0, top - 10);
+    rows = [...screen.slice(start, bottom), ...screen.slice(bottom + 1)];
   }
   const at = rows.findIndex(row => MUSE_HOST_TRUST_PROMPT.test(row));
   if (at < 0) return null;
