@@ -87,18 +87,24 @@ export const BRIDGE_INSTRUCTION="When you get an orchestration notice, run orca-
 /** The full guide: the bridge's npm page (its README) in both languages, for now — the website's hub-orca-bridge page goes
  *  live once 2.5 reaches main (the leader, M-4806). */
 const BRIDGE_GUIDE="https://www.npmjs.com/package/@songsid/agendhub-bridge";
+/** M-4808 (Lumen): a command's words, each kept whole (it breaks between words, never at a hyphen inside "orca-ide";
+ *  a word longer than the line still wraps inside itself). The spaces stay text: what shows is what Copy copies. */
+const words=text=>String(text).split(" ").flatMap((w,i)=>i?[" ",html`<span class="hub-bridge-word">${w}</span>`]:[html`<span class="hub-bridge-word">${w}</span>`]);
 function ExternalAgentCard({address}){
- const hub=bridgeHub(address),[note,setNote]=useState("");
+ const hub=bridgeHub(address),[note,setNote]=useState({at:-1,text:""});
  if(!hub)return null;
- const copy=async text=>{try{await navigator.clipboard.writeText(text);setNote(ha("copied"));}catch{setNote(ha("copyFailed"));}};
- const line=(text,label)=>html`<div class="hub-bridge-line"><code>${text}</code><button type="button" class="btn btn-sm hub-app-button" aria-label=${label} onClick=${()=>copy(text)}>${t("hubOrcaCard.copy")}</button></div>`;
+ const copy=async(text,at)=>{let said;try{await navigator.clipboard.writeText(text);said=ha("copied");}catch{said=ha("copyFailed");}setNote({at,text:said});};
+ // M-4808 (Lumen): the result shows by the pressed Copy (on a phone the card's end was a screen away); one live region
+ // at the card's end still says it to a screen reader.
+ const line=(text,label,at)=>html`<div class="hub-bridge-line"><code>${words(text)}</code><button type="button" class="btn btn-sm hub-app-button" aria-label=${label} onClick=${()=>copy(text,at)}>${t("hubOrcaCard.copy")}</button>
+  ${note.at===at?html`<small class="note hub-bridge-done" aria-hidden="true">${note.text}</small>`:null}</div>`;
  return html`<section class="card hub-bridge-card"><h3>${t("hubOrcaCard.title")}</h3><p class="note">${t("hubOrcaCard.lead")}</p>
-  <ol class="hub-bridge-steps">${bridgeSteps(hub).map(([key,command],i)=>html`<li key=${key}><span>${t("hubOrcaCard."+key)}</span>${line(command,t("hubOrcaCard.copyStep",i+1))}</li>`)}</ol>
+  <ol class="hub-bridge-steps">${bridgeSteps(hub).map(([key,command],i)=>html`<li key=${key}><span>${t("hubOrcaCard."+key)}</span>${line(command,t("hubOrcaCard.copyStep",i+1),i)}</li>`)}</ol>
   <p class="hub-bridge-room">${t("hubOrcaCard.room")}</p>
-  <p>${t("hubOrcaCard.instruct")}</p>${line(BRIDGE_INSTRUCTION,t("hubOrcaCard.copy"))}
+  <p>${t("hubOrcaCard.instruct")}</p>${line(BRIDGE_INSTRUCTION,t("hubOrcaCard.copy"),3)}
   <p class="note">${t("hubOrcaCard.needs")}</p>
   <p><a href=${BRIDGE_GUIDE} target="_blank" rel="noopener noreferrer">${t("hubOrcaCard.guide")}</a></p>
-  <p class="note" role="status">${note}</p></section>`;
+  <p class="sr-only" role="status">${note.text}</p></section>`;
 }
 
 /* M-4254: opening room files, in its own namespace for the same reason. */
