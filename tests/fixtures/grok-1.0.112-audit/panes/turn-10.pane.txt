@@ -1,8 +1,0 @@
-  master /r/work/main                                                                        1.4k / 256k │ [Dashboard]
-     ❯ please stall                                                                                          1:08 PM
-     mock reply r1                                                                                           1:08 PM
-     Worked for 8.0s
-  ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
-  │ ❯                                                                                                                │
-  ╰─────────────────────────────────────────────────────────────────────────────── grok-mock (low) · always-approve ─╯
-  Shift+Tab:mode  │  Ctrl+x:shortcuts

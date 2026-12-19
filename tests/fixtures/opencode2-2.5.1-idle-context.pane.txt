@@ -1,8 +1,0 @@
-     Build · Gemini 4 Hydrogen · 17.3s · 925.7 tok/s
-
-  ┃
-  ┃
-  ┃
-  ┃  Build · Gemini 4 Hydrogen Google AI Ultra plan · high
-  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
-  ~/.agend/workspaces/opencode2-範例-t123456:master                                        30.3K (3%)  ctrl+p commands

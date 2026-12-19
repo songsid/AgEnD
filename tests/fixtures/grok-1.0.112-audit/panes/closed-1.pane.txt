@@ -1,6 +1,0 @@
-  master /r/work/memory                                                                      1.8k / 256k │ [Dashboard]
-     /memory takes no arguments. Open it, then press t to turn memory on or off and s for status.
-  ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
-  │ ❯                                                                                                                │
-  ╰─────────────────────────────────────────────────────────────────────────────── grok-mock (low) · always-approve ─╯
-  Shift+Tab:mode  │  Ctrl+x:shortcuts

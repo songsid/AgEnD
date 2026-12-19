@@ -1,6 +1,0 @@
-{
-  "failed": 1,
-  "assertions": [
-    "one Hub connection card an acknowledged Pause followed by a failed read clears Connected and active controls; Retry reads without another write"
-  ]
-}

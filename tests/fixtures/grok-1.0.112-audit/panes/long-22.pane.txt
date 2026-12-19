@@ -1,7 +1,0 @@
-  master /r/work/limits                                                                        13 / 256k │ [Dashboard]
-     ❯ long-limit                                                                                            1:08 PM
-    ⠸ Rate limited | Retrying (attempt 1)… 21s                                                          21s ⇣13 [stop]
-  ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
-  │ ❯                                                                                                                │
-  ╰─────────────────────────────────────────────────────────────────────────────── grok-mock (low) · always-approve ─╯
-  Shift+Tab:mode  │  Ctrl+c:cancel  │  Ctrl+x:shortcuts

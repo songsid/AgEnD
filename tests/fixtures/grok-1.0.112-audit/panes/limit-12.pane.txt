@@ -1,8 +1,0 @@
-  master /r/work/limits                                                                        13 / 256k │ [Dashboard]
-     ❯ short-limit                                                                                           1:08 PM
-     mock reply r8                                                                                           1:08 PM
-     Worked for 6.5s
-  ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
-  │ ❯                                                                                                                │
-  ╰─────────────────────────────────────────────────────────────────────────────── grok-mock (low) · always-approve ─╯
-  Shift+Tab:mode  │  Ctrl+x:shortcuts

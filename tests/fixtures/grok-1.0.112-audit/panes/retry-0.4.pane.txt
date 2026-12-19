@@ -1,7 +1,0 @@
-  master /r/work/narrow                              1.3k / 256k │ [Dashboard]
-     ❯ error turn h                                                  1:09 PM
-    ⠼ Rate limited | Retrying (attempt 1)… 0.4s             0.4s ⇣1.33k [stop]
-  ╭──────────────────────────────────────────────────────────────────────────╮
-  │ ❯                                                                        │
-  ╰─────────────────────────────────────── grok-mock (low) · always-approve ─╯
-  Shift+Tab:mode  │  Ctrl+c:cancel  │  Ctrl+x:shortcuts
