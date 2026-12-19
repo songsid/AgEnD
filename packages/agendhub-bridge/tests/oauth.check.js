@@ -50,6 +50,24 @@ test('loopback consent binds state, PKCE, chosen refs and the gateway resource o
   assert.equal(saved,null);
 });
 
+test('oauth login forwards driver tool label (Herdr vs default Orca) in authorize query',async t=>{
+  const fetchLocal=global.fetch;
+  let saved,callback,sentAgents;
+  const vault={save:v=>{saved=v},read:()=>saved,clear:()=>{saved=null}};
+  t.mock.method(global,'fetch',async url=>{
+    if(url===hub+'/mcp/oauth/register')return Response.json({client_id:'app'});
+    return Response.json({agents:[{id:'id-h',ref:'r1'}],access_token:'a',refresh_token:'r'});
+  });
+  await login(hub,vault,[{ref:'r1',name:'HerdrBot',address:'w1:p1',tool:'Herdr'}],link=>{
+    const params=new URL(link).searchParams;
+    sentAgents=JSON.parse(params.get('agents'));
+    callback=fetchLocal(params.get('redirect_uri')+'?code=ok&state='+params.get('state'));
+  });
+  await callback;
+  assert.deepEqual(sentAgents,[{ref:'r1',name:'HerdrBot',tool:'Herdr'}]);
+  assert.equal(saved.agents[0].tool,'Herdr');
+});
+
 test('a swapped or duplicate mapping never enters the keyring',async t=>{
   const vault={read:()=>({client_id:'app',refresh_token:'refresh',agents:[
     {ref:'one',address:'local',id:'id-1'},{ref:'two',address:'other',id:'id-2'}

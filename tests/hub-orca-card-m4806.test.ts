@@ -49,10 +49,10 @@ const card = (pg: AppPage) => pg.root.querySelector(".hub-bridge-card") as any;
 
 describe("M-4806 the external-agent (Orca) card on My AI apps", () => {
   it("shown only with external agents allowed and app permission; never a teaser otherwise", async () => {
-    expect(titles(await hub({ externalAgents: true }))).toEqual(["Connect your app", "Connect an external agent (Orca)", "Connected apps"]);
+    expect(titles(await hub({ externalAgents: true }))).toEqual(["Connect your app", "Connect an external agent (Orca / herdr)", "Connected apps"]);
     for (const view of [{ externalAgents: false }, {}, { available: false, externalAgents: true }]) {
       const pg = await hub(view);
-      expect([card(pg), titles(pg).includes("Connect an external agent (Orca)")], JSON.stringify(view)).toEqual([null, false]);
+      expect([card(pg), titles(pg).includes("Connect an external agent (Orca / herdr)")], JSON.stringify(view)).toEqual([null, false]);
     }
   });
 
@@ -80,17 +80,19 @@ describe("M-4806 the external-agent (Orca) card on My AI apps", () => {
     } finally { if (had) Object.defineProperty(g, "navigator", had); else delete g.navigator; }
   });
 
-  it("links the full guide (the bridge's npm page, both languages, for now), in a new tab; the requirements line; zh-TW copy", async () => {
+  it("links the full guide (the bridge's npm page, both languages, for now), in a new tab; the requirements and safety lines; zh-TW copy", async () => {
     let pg = await hub({ externalAgents: true });
     let link = card(pg).querySelector("a");
     expect([link.getAttribute("href"), link.getAttribute("target"), link.getAttribute("rel"), link.textContent])
       .toEqual(["https://www.npmjs.com/package/@songsid/agendhub-bridge", "_blank", "noopener noreferrer", "Read the full guide"]);
-    expect(card(pg).textContent).toContain("Needs Linux, Node.js 22.13 or later, Orca with orchestration, and a desktop keyring.");
+    expect(card(pg).textContent).toContain("Needs Linux or Windows, Node.js 22.13 or later, Orca or herdr, and a desktop keyring (or Windows DPAPI).");
+    expect(card(pg).querySelector(".hub-bridge-safety").textContent).toBe("Connect a dedicated agent that is read-only or sandboxed: Orca and herdr don't keep these turns read-only.");
     pg = await hub({ externalAgents: true }, "zh-TW");
     link = card(pg).querySelector("a");
     expect([link.getAttribute("href"), link.textContent]).toEqual(["https://www.npmjs.com/package/@songsid/agendhub-bridge", "閱讀完整指南"]);
-    expect(card(pg).querySelector("p.note").textContent).toBe("其他工具裡的 Agent（目前是 Orca）可以透過你電腦上的 bridge，回答房間裡對它的 @ 提及。它只會回答，不能讀取房間、在房間發言，也不能變更 Hub 上的任何東西。");
-    expect(card(pg).querySelector("h3").textContent).toBe("連接外部 Agent（Orca）");
+    expect(card(pg).querySelector("p.note").textContent).toBe("Orca 或 herdr 裡的 Agent 可以透過你電腦上的 bridge，回答房間裡對它的 @ 提及。它只會回答，不能讀取房間、在房間發言，也不能變更 Hub 上的任何東西。");
+    expect(card(pg).querySelector(".hub-bridge-safety").textContent).toBe("請連接專用的唯讀或沙盒 Agent：Orca 和 herdr 不會讓這些回合保持唯讀。");
+    expect(card(pg).querySelector("h3").textContent).toBe("連接外部 Agent（Orca / herdr）");
     expect(card(pg).querySelector(".hub-bridge-room").textContent).toBe("接著請房間管理員在房間設定的「外部 Agent」裡允許這個 Agent。");
   });
 

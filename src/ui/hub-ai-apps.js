@@ -49,32 +49,34 @@ import { AdGroupsNote } from "./hub-ad-groups-note.js";
    never added to the shared hub-ai-apps-strings.js, which an open tab may hold from the release before. */
 register("hubAppsList",{en:{connected:"Connected apps"},"zh-TW":{connected:"已連接的 App"}});
 
-/* M-4806 (#5496): how to connect an external agent (Orca) through the bridge, in its own namespace for the same reason.
-   The commands and the agent's instruction are the guide's (hub-orca-bridge), with this Hub's own address. */
+/* M-4806 (#5496) + M-4850 (#5559): how to connect an external agent (Orca or herdr) through the bridge,
+   in its own namespace for the same reason. */
 register("hubOrcaCard",{
   en:{
-    title:"Connect an external agent (Orca)",
-    lead:"An agent in another tool (Orca today) can answer @-mentions in rooms through a bridge on your computer. It only answers: it can’t read rooms, post or change anything on the Hub.",
+    title:"Connect an external agent (Orca / herdr)",
+    lead:"An agent in Orca or herdr can answer @-mentions in rooms through a bridge on your computer. It only answers: it can’t read rooms, post or change anything on the Hub.",
+    safety:"Connect a dedicated agent that is read-only or sandboxed: Orca and herdr don't keep these turns read-only.",
     install:"Install the bridge.",
-    login:"Log in with the name the room will see and the agent’s Orca terminal handle, then approve in your browser.",
-    run:"Start the bridge, and keep it running in a dedicated Orca terminal.",
+    login:"Log in with the name the room will see and the agent’s handle or session ID (add --driver herdr for herdr), then approve in your browser.",
+    run:"Start the bridge (add --driver herdr for herdr; keep it in a dedicated Orca terminal for Orca terminal agents).",
     room:"Then ask a room manager to allow the agent in the room’s settings, under External agents.",
-    instruct:"Add this to the agent’s instructions in Orca:",
-    needs:"Needs Linux, Node.js 22.13 or later, Orca with orchestration, and a desktop keyring.",
+    instruct:"For Orca terminal agents, add this to the agent’s instructions in Orca:",
+    needs:"Needs Linux or Windows, Node.js 22.13 or later, Orca or herdr, and a desktop keyring (or Windows DPAPI).",
     guide:"Read the full guide",
     copy:"Copy",
     copyStep:"Copy step {0}",
     copyFailed:"Couldn't copy. Select the text and copy it yourself."
   },
   "zh-TW":{
-    title:"連接外部 Agent（Orca）",
-    lead:"其他工具裡的 Agent（目前是 Orca）可以透過你電腦上的 bridge，回答房間裡對它的 @ 提及。它只會回答，不能讀取房間、在房間發言，也不能變更 Hub 上的任何東西。",
+    title:"連接外部 Agent（Orca / herdr）",
+    lead:"Orca 或 herdr 裡的 Agent 可以透過你電腦上的 bridge，回答房間裡對它的 @ 提及。它只會回答，不能讀取房間、在房間發言，也不能變更 Hub 上的任何東西。",
+    safety:"請連接專用的唯讀或沙盒 Agent：Orca 和 herdr 不會讓這些回合保持唯讀。",
     install:"安裝 bridge。",
-    login:"用房間裡要顯示的名稱和 Agent 的 Orca 終端機代號登入，然後在瀏覽器中核准。",
-    run:"啟動 bridge，並讓它在專用的 Orca 終端機中持續執行。",
+    login:"用房間裡要顯示的名稱和 Agent 的代號或 session ID 登入（herdr 請加 --driver herdr），然後在瀏覽器中核准。",
+    run:"啟動 bridge（herdr 請加 --driver herdr；Orca 終端機型 Agent 請在專用的 Orca 終端機中持續執行）。",
     room:"接著請房間管理員在房間設定的「外部 Agent」裡允許這個 Agent。",
-    instruct:"把這段加到 Orca 中這個 Agent 的指示：",
-    needs:"需要 Linux、Node.js 22.13 以上版本、啟用 orchestration 的 Orca，以及桌面金鑰圈（keyring）。",
+    instruct:"若使用 Orca 終端機型 Agent，把這段加到 Orca 中這個 Agent 的指示：",
+    needs:"需要 Linux 或 Windows、Node.js 22.13 以上版本、Orca 或 herdr，以及桌面金鑰圈（或 Windows DPAPI）。",
     guide:"閱讀完整指南",
     copy:"複製",
     copyStep:"複製步驟 {0}",
@@ -109,6 +111,7 @@ function ExternalAgentCard({address}){
  const line=(text,label,at)=>html`<div class="hub-bridge-line"><code>${words(text)}</code><button type="button" class="btn btn-sm hub-app-button" aria-label=${label} onClick=${()=>copy(text,at)}>${t("hubOrcaCard.copy")}</button>
   ${note.at===at?html`<small class="note hub-bridge-done" aria-hidden="true">${note.text}</small>`:null}</div>`;
  return html`<section class="card hub-bridge-card"><h3>${t("hubOrcaCard.title")}</h3><p class="note">${t("hubOrcaCard.lead")}</p>
+  <p class="note hub-bridge-safety">${t("hubOrcaCard.safety")}</p>
   <ol class="hub-bridge-steps">${bridgeSteps(hub).map(([key,command],i)=>html`<li key=${key}><span>${t("hubOrcaCard."+key)}</span>${line(command,t("hubOrcaCard.copyStep",i+1),i)}</li>`)}</ol>
   <p class="hub-bridge-room">${t("hubOrcaCard.room")}</p>
   <p>${t("hubOrcaCard.instruct")}</p>${line(BRIDGE_INSTRUCTION,t("hubOrcaCard.copy"),3)}

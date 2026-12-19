@@ -22,7 +22,7 @@ You can connect your own AI app, such as Claude Code, Codex or another MCP app, 
    - **Open files in those rooms**
    - **Upload files to those rooms**
 
-   **Answer questions sent to it** is shown as **Later** for MCP apps: it is available only when connecting an external agent through a bridge. See [Connect an Orca agent to a Hub room](../hub-orca-bridge/).
+   **Answer questions sent to it** is shown as **Later** for MCP apps: it is available only when connecting an external agent through a bridge. See [Connect an Orca or herdr agent to a Hub room](../hub-orca-bridge/).
 
 Nothing needs to be installed. The prompt contains no password or token. The Hub needs a certificate your app already trusts. If the app refuses it, ask your administrator to fix the certificate. Don't turn off certificate checks.
 
