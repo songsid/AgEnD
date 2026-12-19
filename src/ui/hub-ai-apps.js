@@ -193,20 +193,25 @@ async function currentRules(client,scope,agentId){
  return null;
 }
 function AnswerRules({client,scope,agent,helpId}){
- const saved=agent.answerRules||{text:"",version:0},[text,setText]=useState(saved.text),[version,setVersion]=useState(saved.version),[stored,setStored]=useState(saved.text),[busy,setBusy]=useState(false),[note,setNote]=useState(""),life=useLife(client,agent.id);
- useEffect(()=>{setText(saved.text);setStored(saved.text);setVersion(saved.version);setNote("");},[agent.id,saved.version]);
- const save=async()=>{if(busy||text===stored)return;const mine=life.current;setBusy(true);setNote("");let out;try{out=await client.saveAnswerRules(scope,agent.id,{text,version});}catch{out={ok:false};}
-  if(mine!==life.current)return;setBusy(false);
-  if(out.ok&&out.answerRules){setText(out.answerRules.text);setStored(out.answerRules.text);setVersion(out.answerRules.version);setNote(t(out.answerRules.text?"hubAnswerRules.saved":"hubAnswerRules.cleared"));}
+ const saved=agent.answerRules||{text:"",version:0},[text,setText]=useState(saved.text),[version,setVersion]=useState(saved.version),[stored,setStored]=useState(saved.text),[busy,setBusy]=useState(false),[note,setNote]=useState(""),[warn,setWarn]=useState(false),life=useLife(client,agent.id);
+ useEffect(()=>{setText(saved.text);setStored(saved.text);setVersion(saved.version);setNote("");setWarn(false);},[agent.id,saved.version]);
+ // The box stays busy through a 409's read of the current rules (agy), so a second Save can't race it with the old version.
+ const done=(value,isWarning=false)=>{setNote(value);setWarn(isWarning);setBusy(false);};
+ const save=async()=>{if(busy||text===stored)return;const mine=life.current;setBusy(true);setNote("");setWarn(false);let out;try{out=await client.saveAnswerRules(scope,agent.id,{text,version});}catch{out={ok:false};}
+  if(mine!==life.current)return;
+  if(out.ok&&out.answerRules){setText(out.answerRules.text);setStored(out.answerRules.text);setVersion(out.answerRules.version);done(t(out.answerRules.text?"hubAnswerRules.saved":"hubAnswerRules.cleared"));}
   else if(out?.status===409){const now=await currentRules(client,scope,agent.id);if(mine!==life.current)return;
-   if(now){setStored(now.text);setVersion(now.version);setNote(t("hubAnswerRules.stale"));}else setNote(t("hubAnswerRules.staleReload"));}
-  else setNote(errorText(out));};
+   if(!now)done(t("hubAnswerRules.staleReload"),true);
+   else{setStored(now.text);setVersion(now.version);
+    // The other save already holds exactly what is in the box: nothing to replace (agy).
+    if(now.text===text)done(t(now.text?"hubAnswerRules.saved":"hubAnswerRules.cleared"));else done(t("hubAnswerRules.stale"),true);}}
+  else done(errorText(out));};
  const id="hub-answer-rules-"+agent.id,locale=lang()==="zh-TW"?"zh-TW":"en-GB";
  return html`<div class="hub-answer-rules"><label for=${id}><strong>${t("hubAnswerRules.label",agent.name)}</strong></label>
   <textarea id=${id} rows="4" maxlength="2000" value=${text} placeholder=${t("hubAnswerRules.placeholder")} disabled=${busy} aria-describedby=${helpId+" "+id+"-count"} onInput=${e=>setText(e.target.value)}></textarea>
   <small class="note hub-answer-rules-count" id=${id+"-count"}>${text.length.toLocaleString(locale)} / ${(2000).toLocaleString(locale)}</small>
   <div class="hub-app-actions"><button type="button" class="btn btn-primary hub-app-button" disabled=${busy||text===stored} onClick=${save}>${ha("save")}</button></div>
-  <p class="note" role="status">${note}</p></div>`;
+  <p class=${"note"+(warn?" hub-answer-rules-warn":"")} role="status">${note}</p></div>`;
 }
 export function MyAiAppsPage({client}){
  const scope=useMemo(()=>client.aiAppsScope?.(),[client]),[view,reload]=useRead(client,"aiApps",undefined,scope),[busy,setBusy]=useState(null),[note,setNote]=useState(""),life=useLife(client),[ready,retry]=useStyle();

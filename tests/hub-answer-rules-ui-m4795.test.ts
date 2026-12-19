@@ -15,7 +15,7 @@ beforeAll(async () => {
   client = await import("/ui/js/hub-client.js"); hubPanel = await import("/ui/js/panel-hub.js");
   pg.restore();
 });
-afterEach(async () => { for (const p of mounted.splice(0)) { await p.unmount(); p.restore(); } client.setHubClient(null); i18n.setLang("en", { store: false }); delete g.__rules; });
+afterEach(async () => { for (const p of mounted.splice(0)) { await p.unmount(); p.restore(); } client.setHubClient(null); i18n.setLang("en", { store: false }); delete g.__rules; delete g.__hold; });
 
 async function hub(lang = "en", answer: (body: any) => { status: number; json: any } = body => ({ status: 200, json: { ok: true, answerRules: { text: body.text.trim() ? body.text : "", version: body.version + 1 } } })) {
   const session = { signedIn: true, displayName: "Alex", login: "alex", admin: false, csrf: "c".repeat(64), features: ["mcp-apps-v1"] };
@@ -26,6 +26,7 @@ async function hub(lang = "en", answer: (body: any) => { status: number; json: a
       const body = JSON.parse(init.body); puts.push(body); const out = answer(body);
       return { ok: out.status === 200, status: out.status, json: async () => out.json, headers: { get: () => null } };
     }
+    if (key === "GET /hub/v1/me/ai-apps" && g.__hold) await g.__hold;
     if (key === "GET /hub/v1/me/ai-apps" && g.__rules && g.__rules() === null) return { ok: false, status: 503, json: async () => ({ code: "unavailable" }), headers: { get: () => null } };
     const json = key === "GET /hub/v1/session" ? session : key === "GET /hub/v1/rooms" ? { rooms: [] } : key === "GET /hub/v1/exposures" ? { mine: [], askable: [] }
       : key === "GET /hub/v1/me/fleets" ? { fleets: [] }
@@ -105,6 +106,7 @@ it("a stale save keeps the typed text, reads the current version, and a second S
   await type(p.area, "My new rules");
   fire(p.save, "click"); await until(() => p.status());
   expect(p.status()).toBe("這些規則已在其他地方變更。你輸入的內容還在框裡，按「儲存」就會取代那個版本。");
+  expect(p.box.querySelector("[role=status]")!.getAttribute("class")).toContain("hub-answer-rules-warn");   // Lumen: a warning, not a hint
   expect(p.area.value).toBe("My new rules");
   expect(p.save.disabled).toBe(false);
   fire(p.save, "click"); await until(() => puts.length === 2 && p.status()?.startsWith("已儲存"));
@@ -120,4 +122,33 @@ it("a stale save whose current rules can't be read says to copy the text before 
   fire(p.save, "click"); await until(() => p.status());
   expect(p.status()).toBe("These rules were changed somewhere else. Copy your text, reload the page and try again.");
   expect(p.area.value).toBe("x");
+});
+
+it("stays busy while a 409 reads the current rules, so a second Save can't race it (agy)", async () => {
+  let current = { text: "Never give dates.", version: 2 };
+  const { pg, puts } = await hub("en", () => { current = { text: "Changed in another tab.", version: 5 }; return { status: 409, json: { code: "conflict" } }; });
+  g.__rules = () => current;
+  let release!: () => void; g.__hold = new Promise<void>(yes => { release = yes; });
+  const p = parts(pg);
+  await type(p.area, "Mine");
+  fire(p.save, "click"); await until(() => puts.length === 1); await settle(20);
+  expect(p.area.disabled).toBe(true);
+  expect(p.save.disabled).toBe(true);
+  fire(p.save, "click"); await settle(10);
+  expect(puts).toHaveLength(1);
+  release(); await until(() => p.status());
+  expect(p.status()).toContain("Your text is still in the box");
+  expect(p.area.disabled).toBe(false);
+  expect(p.save.disabled).toBe(false);
+});
+
+it("a 409 whose current rules already match the box says Cleared (or Saved), with Save off (agy)", async () => {
+  const { pg } = await hub("en", () => ({ status: 409, json: { code: "conflict" } }));
+  g.__rules = () => ({ text: "", version: 3 });   // the other tab cleared them too
+  const p = parts(pg);
+  await type(p.area, "");
+  fire(p.save, "click"); await until(() => p.status());
+  expect(p.status()).toBe("Cleared. Questions now go without rules.");
+  expect(p.save.disabled).toBe(true);
+  expect(p.box.querySelector("[role=status]")!.getAttribute("class")).not.toContain("hub-answer-rules-warn");
 });

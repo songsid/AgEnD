@@ -15,6 +15,7 @@
 .hub-ai-apps .hub-answer-rules textarea::placeholder { color: var(--text-3); opacity: 1; }   /* M-4797: the example stays readable in dark mode, as other inputs */
 .hub-ai-apps .hub-answer-rules :is(label, p) { margin: 0; }
 .hub-ai-apps .hub-answer-rules-count { justify-self: end; }
+.hub-ai-apps .hub-answer-rules-warn { color: var(--warn); }   /* M-4797 (Lumen): a stale save asks to replace another version, so it reads as a warning */
 .hub-ai-apps .hub-app-entry > .hub-answer-rules-help { grid-column: 1 / -1; margin: 0; padding-top: var(--s-2); }   /* M-4797: the help, once above the app's answer-rules boxes */
 
 @media (max-width: 600px) {
