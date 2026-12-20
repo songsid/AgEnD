@@ -740,7 +740,7 @@ describe("#5582: Add by Telegram invite link", () => {
     tgInviteAnswer = { status: 409, body: { ok: false, code: "bot_username_unavailable" } };
     await w.click(w.$("#grantsTgCreate"));
     await settle(6);
-    expect(w.$("#grantsTgError").textContent).toContain("username isn't ready");
+    expect(w.$("#grantsTgError").textContent).toContain("username isn't known");
 
     tgInviteAnswer = { status: 429, body: { ok: false, code: "limit_reached" } };
     await w.click(w.$("#grantsTgCreate"));
@@ -771,7 +771,7 @@ describe("#5582: Add by Telegram invite link", () => {
       tgInviteAnswer = { status: 409, body: { ok: false, code: "bot_username_unavailable" } };
       await wZh.click(wZh.$("#grantsTgCreate"));
       await settle(6);
-      expect(wZh.$("#grantsTgError").textContent).toContain("使用者名稱尚未就緒");
+      expect(wZh.$("#grantsTgError").textContent).toContain("還沒取得這個 Telegram bot 的使用者名稱");
     } finally {
       i18n.setLang("en", { store: false });
     }
