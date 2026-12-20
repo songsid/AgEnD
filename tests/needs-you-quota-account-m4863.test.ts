@@ -383,6 +383,30 @@ describe("NeedsYouHub quota account grouping, persistence, and 4 return triggers
     expect(ackMoved).toHaveBeenCalledWith(t("needs.ack_not_this_world"));
   });
 
+  it("scopes chat Got it click to agents still owned by that world when one agent moved after minting", async () => {
+    const r = makeRig();
+    const t0 = r.getWall();
+    const oc: UsageAccountInfo = { key: "opencode2:google-ai", label: "OpenCode · Google AI", resetsAt: null };
+    // Initially alpha and beta are both in dcA.
+    r.state.instances = [quotaInst("alpha", t0 - 60_000, oc), quotaInst("beta", t0 - 30_000, oc)];
+    r.hub.start();
+    await r.advance(3_000, 0);
+
+    const btnA = r.A.posts[0]!.choices[0]!;
+    // Before admin in dcA clicks, beta moves to dcB.
+    r.state.owners.beta = "dcB";
+    const ackA = vi.fn();
+    expect(r.hub.handleCallback({ callbackData: btnA.id, chatId: "111", threadId: "901", messageId: "A-m1", userId: "100", ack: ackA }, "dcA")).toBe(true);
+    expect(ackA).toHaveBeenCalledWith("Hidden until something changes.");
+
+    // Only alpha was dismissed; beta (now in dcB) must still appear in dcB's digest!
+    r.hub.recompute();
+    await r.advance(10_000, 0);
+    expect(r.B.posts[0]!.message).toContain("OpenCode · Google AI: 1 agent out of quota · reset time unknown · beta");
+    const saved = JSON.parse(readFileSync(join(r.dir, "needs-you-quota-acks.json"), "utf8"));
+    expect(saved["opencode2:google-ai"]?.agents).toEqual(["alpha"]);
+  });
+
   it("groups quota-paused agents into one clean DM line without an empty instance prefix", async () => {
     const r = makeRig();
     r.state.settings.dm = true;

@@ -686,10 +686,14 @@ export class NeedsYouHub {
     if (wrongPlace) { data.ack?.(this.ctx.t("buttons.wrong_place")); return true; }
     if (!data.userId || !this.ctx.isFleetAdmin(data.userId, adapterId)) { data.ack?.(this.ctx.t("buttons.admin_only")); return true; }
     // §5.0: the item must still belong to this world — for a laned card, its lane's world (#2352);
-    // for an account-level quota group, at least one of its paused agents belongs to this world.
-    const ownedByWorld = entry.quotaAck
-      ? entry.quotaAck.agents.some(agent => this.ctx.ownerOf(agent) === adapterId)
-      : this.ctx.ownerOf(entry.lane ?? entry.instance) === adapterId;
+    // for an account-level quota group, filter agents to those still owned by this world at click time.
+    const scopedQuotaAck = entry.quotaAck ? (() => {
+      const agents = entry.quotaAck.agents.filter(agent => this.ctx.ownerOf(agent) === adapterId);
+      if (agents.length === 0) return null;
+      const resumeFailedAgents = entry.quotaAck.resumeFailedAgents.filter(agent => this.ctx.ownerOf(agent) === adapterId);
+      return { ...entry.quotaAck, agents, resumeFailedAgents, stateHash: quotaStateHash(entry.quotaAck.accountKey, agents, resumeFailedAgents) };
+    })() : undefined;
+    const ownedByWorld = entry.quotaAck ? scopedQuotaAck !== null : this.ctx.ownerOf(entry.lane ?? entry.instance) === adapterId;
     if (!ownedByWorld) { data.ack?.(this.ctx.t("needs.ack_not_this_world")); return true; }
     // #2352: and a card must still wait where this button showed it (its lead or dispatcher changed: elsewhere now).
     // #2355 review: read now — the card's route (a lead changed) and the list's place (a lane's topic moved or went).
@@ -699,8 +703,8 @@ export class NeedsYouHub {
     const platform = this.ctx.worlds().find(w => w.id === adapterId)?.place.type ?? "chat";
     if (entry.verb === "ack") {
       const who = `${platform}:${data.userId}`;
-      if (entry.quotaAck) {
-        const outcome = this.acknowledgeQuota(entry.quotaAck, who);
+      if (scopedQuotaAck) {
+        const outcome = this.acknowledgeQuota(scopedQuotaAck, who);
         data.ack?.(outcome === "done" ? this.ctx.t("needs.quota_ack_done") : this.ctx.t(`needs.ack_${outcome}`));
         return true;
       }

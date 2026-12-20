@@ -26152,17 +26152,6 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return this.needsYou.webAcknowledge(id, principal);
   }
 
-  private static readonly QUOTA_BACKEND_LABELS: Record<string, string> = {
-    "claude-code": "Claude",
-    codex: "Codex",
-    antigravity: "Antigravity",
-    "kiro-cli": "Kiro",
-    grok: "Grok",
-    muse: "Muse",
-    opencode: "OpenCode",
-    opencode2: "OpenCode 2",
-  };
-
   /** M-4863 (#5607): account identity + cached reset time (zero vendor API calls) for quota-paused agents. */
   private usageAccountForInstance(
     name: string,
@@ -26183,7 +26172,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         ...(resumeFailed ? { resumeFailed } : {}),
       };
     }
-    const backendLabel = FleetManager.QUOTA_BACKEND_LABELS[backend] ?? backend;
+    const backendLabel = backend === "claude-code" ? "Claude" : BACKEND_LABELS[backend] ?? backend;
     return {
       key: `${provider ?? backend}:${profile ?? "default"}`,
       label: profile ? `${backendLabel} · ${profile}` : backendLabel,

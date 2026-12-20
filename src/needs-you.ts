@@ -107,9 +107,9 @@ export interface NeedsYouItem {
 }
 
 export interface UsageAccountInfo {
-  /** Account key, e.g. "opencode2:google-ai", "claude:default", "antigravity:Han". */
+  /** Account key (`<provider>:<profile>`). */
   key: string;
-  /** Human-readable account label, e.g. "OpenCode · Google AI", "Antigravity · Han". */
+  /** Human-readable account label (`<Backend> · <profile>` or `<Backend>`). */
   label: string;
   /** Cached reset epoch ms, or null when reset time is unknown. */
   resetsAt: number | null;
