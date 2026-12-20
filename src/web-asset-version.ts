@@ -23,6 +23,7 @@ import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { brotliCompressSync, constants as zlibConstants, gzipSync } from "node:zlib";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
 /** The ui directory beside this module (src/ui in tests, dist/ui when installed) — the one the file routes read. */
@@ -223,4 +224,87 @@ export function versionShell(html: string, version: string, preload: readonly st
   const body = html.replace(/(src|href)="\/assets\//g, `$1="/assets${pre}`);
   const at = body.search(/<script|<link rel="stylesheet"/);
   return at < 0 ? body : `${body.slice(0, at)}${head}\n${body.slice(at)}`;
+}
+
+export type AssetEncoding = "br" | "gzip" | "identity";
+
+/**
+ * M-4849 W1-5: static, identical-for-everyone asset MIME types eligible for pre-compression.
+ * HTML shells (per-request CSP nonces), JSON APIs, and text/event-stream SSE are strictly excluded (BREACH).
+ */
+export function isCompressibleAssetType(contentType: string): boolean {
+  const mime = contentType.split(";")[0]!.trim().toLowerCase();
+  return mime === "text/javascript" || mime === "application/javascript" || mime === "text/css" || mime === "image/svg+xml";
+}
+
+/** RFC 9110 Accept-Encoding negotiation over br / gzip / identity; respects q=0 exclusions and bounds header size. */
+export function negotiateAssetEncoding(header: string | string[] | undefined): AssetEncoding {
+  const raw = Array.isArray(header) ? header.join(",") : header;
+  if (!raw || raw.length > 512) return "identity";
+  let brQ = -1, gzipQ = -1, starQ = -1;
+  for (const part of raw.split(",")) {
+    const tokens = part.split(";").map(s => s.trim()).filter(Boolean);
+    if (!tokens.length) continue;
+    const coding = tokens[0]!.toLowerCase();
+    let q = 1;
+    let valid = true;
+    for (let i = 1; i < tokens.length; i++) {
+      const m = /^q\s*=\s*(1(?:\.0{0,3})?|0(?:\.\d{0,3})?)$/i.exec(tokens[i]!);
+      if (m) q = Number(m[1]);
+      else if (/^q\s*=/i.test(tokens[i]!)) { valid = false; break; }
+    }
+    if (!valid) continue;
+    if (coding === "br") brQ = brQ < 0 ? q : Math.max(brQ, q);
+    else if (coding === "gzip" || coding === "x-gzip") gzipQ = gzipQ < 0 ? q : Math.max(gzipQ, q);
+    else if (coding === "*") starQ = starQ < 0 ? q : Math.max(starQ, q);
+  }
+  const effBr = brQ >= 0 ? brQ : starQ > 0 ? starQ : 0;
+  const effGzip = gzipQ >= 0 ? gzipQ : starQ > 0 ? starQ : 0;
+  if (effBr > 0 && effBr >= effGzip) return "br";
+  if (effGzip > 0) return "gzip";
+  return "identity";
+}
+
+export interface CompressedAsset {
+  readonly raw: Buffer;
+  readonly baseEtag: string;
+  br?: Buffer | null;
+  gzip?: Buffer | null;
+}
+
+const MIN_COMPRESS_BYTES = 256;
+
+/**
+ * Select and lazily pre-compress a static asset for `acceptEncoding`. Each encoded representation gets its own strong
+ * ETag (`"<hash>-br"` / `"<hash>-gz"`) while identity keeps `"<hash>"` unchanged (RFC 9110 §8.8.3.3).
+ */
+export function selectAssetRepresentation(
+  asset: CompressedAsset,
+  acceptEncoding: string | string[] | undefined,
+): { body: Buffer; encoding: AssetEncoding; etag: string } {
+  const wanted = negotiateAssetEncoding(acceptEncoding);
+  if (wanted === "identity" || asset.raw.length < MIN_COMPRESS_BYTES) {
+    return { body: asset.raw, encoding: "identity", etag: asset.baseEtag };
+  }
+  if (wanted === "br") {
+    if (asset.br === undefined) {
+      const out = brotliCompressSync(asset.raw, {
+        params: {
+          [zlibConstants.BROTLI_PARAM_MODE]: zlibConstants.BROTLI_MODE_TEXT,
+          [zlibConstants.BROTLI_PARAM_QUALITY]: 6,
+          [zlibConstants.BROTLI_PARAM_SIZE_HINT]: asset.raw.length,
+        },
+      });
+      asset.br = out.length < asset.raw.length ? out : null;
+    }
+    if (asset.br) return { body: asset.br, encoding: "br", etag: `${asset.baseEtag.slice(0, -1)}-br"` };
+  }
+  if (wanted === "gzip") {
+    if (asset.gzip === undefined) {
+      const out = gzipSync(asset.raw, { level: 6 });
+      asset.gzip = out.length < asset.raw.length ? out : null;
+    }
+    if (asset.gzip) return { body: asset.gzip, encoding: "gzip", etag: `${asset.baseEtag.slice(0, -1)}-gz"` };
+  }
+  return { body: asset.raw, encoding: "identity", etag: asset.baseEtag };
 }
