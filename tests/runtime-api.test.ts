@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RuntimeCoordinator } from "../src/runtime-coordinator.js";
 import { handleRuntimeRequest, type RuntimeApiContext } from "../src/runtime-api.js";
 import { WebSessionStore, csrfTokenFor, tokenEpoch } from "../src/web-session.js";
-import { WEB_SESSION_COOKIE } from "../src/web-auth.js";
+import { WEB_SESSION_COOKIE, WEB_SESSION_COOKIE_SECURE } from "../src/web-auth.js";
 import { bindGatewayRequest } from "../src/web-request-context.js";
 import { RuntimeInstallService } from "../src/runtime-install.js";
 import { createHash } from "node:crypto";
@@ -352,6 +352,34 @@ describe("local Linux pairing (#5285)", () => {
     await vi.waitFor(() => expect(res.status).toBe(403));
     expect(issue).not.toHaveBeenCalled();
   });
+  it("keeps Linux pairing local even for an authenticated gateway administrator", () => {
+    const {ctx,hub}=context(true), store=new WebSessionStore();
+    Object.assign(ctx,{webSessions:store});
+    const exposureId="e".repeat(32), origin="https://public.example";
+    const {sessionId}=store.create({tier:"admin",surface:"gateway",exposureId,label:"link",tokenEpoch:tokenEpoch(token)});
+    const linux=hub.linux!;
+    const {machineId}=linux.pair({platform:"linux",name:"Build",environment:"wsl2",code:linux.issue().code});
+    const pending=linux.list()[0];
+    if (!("fingerprint" in pending)) throw Error("missing pending fingerprint");
+    const base="/ui/runtimes/linux/"+machineId;
+    const gateway=(url:string,method="GET",body={})=>{
+      const req=request(url,method,body);
+      delete req.headers["x-agend-token"];
+      Object.assign(req.headers,{host:"public.example",origin,cookie:`${WEB_SESSION_COOKIE_SECURE}=${sessionId}`,"x-agend-csrf":csrfTokenFor(sessionId)});
+      bindGatewayRequest(req,{surface:"gateway",exposureId,expectedOrigin:origin,isCurrent:()=>true});
+      const res=new Response(req);
+      handleRuntimeRequest(req,res,new URL(url,origin),ctx);
+      return res;
+    };
+    const list=gateway("/ui/runtimes");
+    expect(list.status).toBe(200);
+    expect(JSON.parse(list.body)).toMatchObject({enabled:true,enrollments:[]});
+    expect(JSON.parse(list.body)).not.toHaveProperty("linuxMachines");
+    expect(gateway(path,"POST").status).toBe(403);
+    expect(gateway(base+"/approve","POST",{fingerprint:pending.fingerprint,acceptPrivileges:true}).status).toBe(403);
+    expect(gateway(base+"/revoke","POST").status).toBe(403);
+    expect(linux.list()).toMatchObject([{id:machineId,status:"pending",approved:false}]);
+  });
   it("binds approval to the selected ID, fingerprint and explicit privileges, then revokes", async () => {
     const { ctx, hub } = context(true), admin = adminSession(ctx);
     const post = async (url: string, body: object, status: number) => {
@@ -371,6 +399,8 @@ describe("local Linux pairing (#5285)", () => {
     const url = "/ui/runtimes/linux/" + a.machineId;
     const fingerprint = machines[0].fingerprint;
     await post(url+"/approve", { fingerprint }, 400);
+    await post(url+"/approve", { fingerprint, acceptPrivileges:false }, 400);
+    expect(list()[0].approved).toBe(false);
     await post(url+"/approve", { fingerprint: machines[1].fingerprint, acceptPrivileges:true }, 400);
     expect(list().map((m:any)=>m.approved)).toEqual([false,false]);
     await post(url+"/approve", { fingerprint, acceptPrivileges:true }, 200);

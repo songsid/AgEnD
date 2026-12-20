@@ -551,7 +551,7 @@ function LinuxPairing({ machines, post, refresh }) {
         onInput=${e => { setServer(e.currentTarget.value); setCode(null); }} /></label>
       ${origin.startsWith("https://") ? html`
         <p class="note">${linuxText("check")}</p>
-        <pre class="runtime-command-text"><code>node agend-runtime.mjs doctor "${origin}"</code></pre>
+        <pre class="runtime-command-text"><code>${`node agend-runtime.mjs doctor "${origin}"`}</code></pre>
         ${code?.code ? html`<p role="status"><strong><bdi>${code.code}</bdi></strong> · ${linuxText("until",machineTime(code.expiresAt))}</p>
           <button type="button" class="btn btn-sm" onClick=${() => setCode(null)}>${machineText("closeCode")}</button>` : html`
           ${code?.expired ? html`<p role="status">${linuxText("expired")}</p>` : null}
