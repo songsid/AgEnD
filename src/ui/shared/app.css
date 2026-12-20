@@ -5945,13 +5945,19 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
   /* Keep the whole drawer scrollable on short screens (#2865). With a Hub switch above
      the filters there may be less than one row left for a separate list scrollport. */
   @media (max-height: 500px) {
-    .sidebar.fleet-side #instanceList { flex: none; overflow: visible; }
+    /* M-4870: drop safe-area padding from the scroll container so sticky bottom: 0 sits flush at the bottom edge
+       (no safe-area gap where list rows bleed below .v-filter), and flex: 1 0 auto keeps .v-filter docked at the
+       bottom even when filtering narrows the list to 0–1 rows. */
+    .sidebar.fleet-side { padding-bottom: 0; }
+    .sidebar.fleet-side #instanceList { flex: 1 0 auto; overflow: visible; }
     /* M-4804: the whole drawer scrolls here (a keyboard up makes most phones this short): the filter stays at its bottom. */
     .sidebar.fleet-side .v-filter { position: sticky; bottom: 0; z-index: 2; background: var(--bg-sidebar); }
   }
-  /* M-4804: with the keyboard up the drawer is the visible view (--view-h, set with the shell's), so the filter at its
-     bottom stays above the keyboard while typing; its menus open upward (instance-nav.js places them by the room). */
-  .kb-open .sidebar.fleet-side { bottom: auto; height: var(--view-h, 100dvh); }
+  /* M-4804 / M-4870: with the keyboard up the drawer is the visible view (--view-h, set with the shell's), with no
+     home-indicator padding or account footer under the filter (as .kb-open hides .tabs / .composer-row on chat), so
+     the filter row docks flush above the keyboard on both <= 500 px and > 500 px views. */
+  .kb-open .sidebar.fleet-side { bottom: auto; height: var(--view-h, 100dvh); padding-bottom: 0; }
+  .kb-open .sidebar.fleet-side .side-foot { display: none; }
   .sidebar.fleet-side .side-foot { order: 5; }
   .sidebar.fleet-side .side-search, .sidebar.fleet-side .side-nav > a[href="/ui/notices"], .sidebar.fleet-side .inst-head { display: none !important; }
   .sidebar.fleet-side .side-new { position: absolute; top: calc(var(--header-h) + max(var(--s-1), env(safe-area-inset-top))); right: var(--s-2); width: var(--tap); height: var(--tap); padding: 0; justify-content: center; }
@@ -5987,6 +5993,10 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
   }
   .sidebar.fleet-side:not(.drawer-narrow) #instanceList { padding-inline: var(--s-3); padding-bottom: var(--s-5); }
   .sidebar.fleet-side:not(.drawer-narrow) .side-foot { flex: none; padding: var(--s-2) var(--s-4) var(--s-3); }
+  @media (max-height: 500px) {
+    .sidebar.fleet-side .side-foot { padding-bottom: max(var(--s-2), env(safe-area-inset-bottom)); }
+    .sidebar.fleet-side:not(.drawer-narrow) .side-foot { padding-bottom: max(var(--s-3), env(safe-area-inset-bottom)); }
+  }
   .sidebar.fleet-side:not(.drawer-narrow) .inst-nav:not(.compact) .v-inst { position: relative; border-radius: var(--r-md); }
   /* Every Fleet-side footer's session button keeps the 44 px tap (the guest's footer has no account row: agy review). */
   .sidebar.fleet-side .side-foot .session > .side-row, .sidebar.fleet-side .account-row .side-gear { min-height: var(--tap); }
