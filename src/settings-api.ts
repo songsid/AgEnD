@@ -305,6 +305,8 @@ export interface SettingsApiContext extends AppShellContext {
   noteGuestGrantChange?(change: { by: string | null; via: "direct" | "confirmed"; account: string; added: string[]; removed: string[]; endedSessions: number; level?: "chat" | "trusted" }): void;
   /** #2348: the people AgEnD has seen in chat (the Guests picker), never a fleet admin or a bot. */
   guestPeople?(): unknown;
+  /** #5582: look up a Discord member strictly within a configured guild so an admin can add them before they ever write. */
+  lookupDiscordGuest?(input: { adapterId: string; query: string }, by: string, current?: () => boolean): Promise<{ status: number; body: Record<string, unknown> }>;
   /** #2348: why an account may not be granted (not seen in chat, a fleet admin, an unknown connection), or null. */
   guestGrantRefusal?(adapterId: string, userId: string): string | null;
   /** #2348: an admin's "Send sign-in code": DM only; the outcome as the Settings card shows it. */
@@ -1454,6 +1456,24 @@ export function handleSettingsRequest(
     if (!guestSettingsCaller(req, url, ctx)) { json(res, 401, { error: "not authorized" }); return true; }
     res.setHeader("Cache-Control", "no-store");
     json(res, 200, ctx.guestPeople());
+    return true;
+  }
+  if (path === "/api/settings/guests/lookup-discord" && method === "POST") {
+    if (!ctx.lookupDiscordGuest) { json(res, 404, { error: "not available" }); return true; }
+    const caller = guestSettingsCaller(req, url, ctx);
+    if (!caller) { json(res, 401, { error: "not authorized" }); return true; }
+    readBody(req, 4096).then(async buf => {
+      if (!permitWebContinuation(req, res, ctx)) return;
+      if (guestSettingsCaller(req, url, ctx) !== caller) return json(res, 401, { error: "no longer authorized" });
+      let body: { adapterId?: unknown; query?: unknown };
+      try { body = JSON.parse(buf.toString("utf-8")); } catch { return json(res, 400, { error: "invalid JSON" }); }
+      if (typeof body?.adapterId !== "string" || !body.adapterId || typeof body?.query !== "string" || !body.query.trim()) {
+        return json(res, 400, { ok: false, code: "invalid_query", error: "adapterId and query required" });
+      }
+      const out = await ctx.lookupDiscordGuest!({ adapterId: body.adapterId, query: body.query }, caller, () => guestSettingsCaller(req, url, ctx) === caller);
+      res.setHeader("Cache-Control", "no-store");
+      json(res, out.status, out.body);
+    }).catch(() => json(res, 400, { error: "bad request" }));
     return true;
   }
   if (path === "/api/settings/guests/send-code" && method === "POST") {

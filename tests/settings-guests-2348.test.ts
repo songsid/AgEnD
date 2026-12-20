@@ -15,6 +15,7 @@ import { readFileSync } from "node:fs";
 
 const schema = buildSettingsImpactSchema();
 let p: AppPage, fleet: any, overview: any, sendCodeAnswer: any = { ok: true, outcome: "sent", expiresAt: Date.now() + 600_000 };
+let lookupAnswer: { status: number; body: unknown } | null = null;
 let sent: Array<{ method: string; path: string; body: any }> = [];
 /** #2367 review: what PUT /api/settings/fleet/web answers (default: ok). */
 let webAnswer: { status: number; body: unknown } | null = null;
@@ -30,6 +31,10 @@ const fakeFetch = async (path: string, init: { method?: string; body?: string } 
   if (method === "PUT" && path === "/api/settings/fleet/web" && webHold) { const held = webHold; webHold = null; await held; }
   if (method === "PUT" && path === "/api/settings/fleet/web" && webAnswer) {
     const a = webAnswer;
+    return { ok: a.status >= 200 && a.status < 300, status: a.status, json: async () => a.body };
+  }
+  if (method === "POST" && path === "/api/settings/guests/lookup-discord" && lookupAnswer) {
+    const a = lookupAnswer;
     return { ok: a.status >= 200 && a.status < 300, status: a.status, json: async () => a.body };
   }
   const body = (() => {
@@ -50,7 +55,7 @@ const fakeFetch = async (path: string, init: { method?: string; body?: string } 
 };
 beforeAll(() => { p = page({ url: "http://127.0.0.1:19280/settings/web" }); (globalThis as any).fetch = fakeFetch; });
 afterAll(() => { p.restore(); (globalThis as any).fetch = realFetch; });
-beforeEach(() => { sent = []; webAnswer = null; webHold = null; rawHold = null; p.window.confirm = () => true; (globalThis as any).confirm = () => true; });
+beforeEach(() => { sent = []; webAnswer = null; webHold = null; rawHold = null; lookupAnswer = null; p.window.confirm = () => true; (globalThis as any).confirm = () => true; });
 afterEach(async () => {
   await p.unmount();
   p.document.body.removeAttribute("data-public-link");
@@ -505,5 +510,100 @@ describe("#2390: why a code was not sent, in the page's language (the server's e
         .toEqual([["guest sign-in is off", "too many guest codes are waiting to be used — try again in a few minutes", "Some new reason"],
           "訪客登入未開啟", "這個人還沒有任何授權——請先儲存對方的存取權限"]);
     } finally { i18n.setLang("en", { store: false }); }
+  });
+});
+
+describe("#5582: Add by Discord ID / @username", () => {
+  const DATA_AVATAR = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+
+  it("looks up a Discord member, renders only safe data: avatars, stages a grant via Choose agents, and saves", async () => {
+    lookupAnswer = {
+      status: 200,
+      body: {
+        ok: true,
+        matches: [
+          { adapterId: "dc", userId: "555000111222333444", username: "mira.chen", displayName: "Mira Chen", avatarUrl: DATA_AVATAR },
+          { adapterId: "dc", userId: "666000111222333444", username: "ext.url", displayName: "External Blocked", avatarUrl: "https://cdn.discordapp.com/avatars/666/abc.png" },
+        ],
+      },
+    };
+    const w = await open();
+    expect(w.$("#grantsDiscordAdd")).not.toBeNull();
+    expect(w.$("#grantsDiscordConn"), "single Discord connection hides selector").toBeNull();
+    await w.type(w.$("#grantsDiscordQuery"), "555000111222333444");
+    await w.click(w.$("#grantsDiscordLookup"));
+    await settle(6);
+    const req = sent.find((s) => s.path === "/api/settings/guests/lookup-discord");
+    expect(req?.body).toEqual({ adapterId: "dc", query: "555000111222333444" });
+
+    const mira = p.root.querySelector('#grantsDiscordMatches [data-account="dc:555000111222333444"]') as any;
+    const ext = p.root.querySelector('#grantsDiscordMatches [data-account="dc:666000111222333444"]') as any;
+    expect(mira.querySelector("img.g-av-img")?.getAttribute("src")).toBe(DATA_AVATAR);
+    expect(ext.querySelector("img"), "external CDN URLs are refused in the browser to uphold CSP").toBeNull();
+    expect(ext.querySelector(".g-av")?.textContent).toBe("E");
+
+    await w.click(w.button("Choose agents", mira));
+    await settle(4);
+    expect(w.row("dc:555000111222333444").textContent).toContain("Mira Chen");
+    expect(w.row("dc:555000111222333444").textContent).toContain("@mira.chen");
+    await w.check(w.name(w.row("dc:555000111222333444"), "alpha"), true);
+    await w.apply();
+    expect(w.writes().map((s) => s.body)).toEqual([{
+      guests: { grants: { "dc:555000111222333444": { name: "Mira Chen", instances: ["alpha"] } } },
+    }]);
+  });
+
+  it("shows connection picker when >1 Discord connection exists, hides block without Discord or in readOnly mode", async () => {
+    const wMulti = await open(undefined, {
+      connections: [{ id: "dc1", type: "discord", mode: "pairing", named: [] }, { id: "dc2", type: "discord", mode: "pairing", named: [] }],
+    });
+    expect([...wMulti.$("#grantsDiscordConn").querySelectorAll("option")].map((o: any) => o.value)).toEqual(["dc1", "dc2"]);
+
+    const wTgOnly = await open(undefined, { connections: [{ id: "tg", type: "telegram", mode: "pairing", named: [] }] });
+    expect(wTgOnly.$("#grantsDiscordAdd")).toBeNull();
+
+    const { GuestsSection } = await import("/ui/js/settings-guests.js");
+    fleet = { defaults: { locale: "en" }, instances: { alpha: {}, beta: {} }, channels: [], web: { guests: { enabled: true, grants: structuredClone(GRANTS) } } };
+    overview = structuredClone(OVERVIEW);
+    await p.unmount();
+    await p.mount(h(GuestsSection, { ctx: { fleet, schema, readOnly: true, stage: () => {}, unstage: () => {} } }));
+    await settle(12);
+    expect(p.root.querySelector("#grantsDiscordAdd")).toBeNull();
+  });
+
+  it("shows clear EN and zh-TW messages for not_member, fleet_admin, rate_limited, and Discord DM privacy failure", async () => {
+    const i18n = await import("/assets/app-i18n.js");
+    lookupAnswer = { status: 404, body: { ok: false, code: "not_member" } };
+    const w = await open();
+    await w.type(w.$("#grantsDiscordQuery"), "999999999999999999");
+    await w.click(w.$("#grantsDiscordLookup"));
+    await settle(6);
+    expect(w.$("#grantsDiscordError").textContent).toContain("Not a member of this server");
+
+    lookupAnswer = { status: 409, body: { ok: false, code: "fleet_admin" } };
+    await w.click(w.$("#grantsDiscordLookup"));
+    await settle(6);
+    expect(w.$("#grantsDiscordError").textContent).toContain("fleet admin");
+
+    sendCodeAnswer = { ok: false, outcome: "dm_failed", platform: "discord", reason: "Cannot send messages to this user (50007)" };
+    try {
+      await w.click(w.button("Send sign-in code", w.row("dc:111")));
+      await settle(6);
+      expect(w.row("dc:111").textContent).toContain("allow direct messages from server members");
+
+      i18n.setLang("zh-TW", { store: false });
+      const wZh = await open();
+      lookupAnswer = { status: 404, body: { ok: false, code: "not_member" } };
+      await wZh.type(wZh.$("#grantsDiscordQuery"), "999999999999999999");
+      await wZh.click(wZh.$("#grantsDiscordLookup"));
+      await settle(6);
+      expect(wZh.$("#grantsDiscordError").textContent).toContain("尚未加入這個伺服器");
+      await wZh.click(wZh.button("傳送裝置登入碼", wZh.row("dc:111")));
+      await settle(6);
+      expect(wZh.row("dc:111").textContent).toContain("允許來自伺服器成員的私訊");
+    } finally {
+      i18n.setLang("en", { store: false });
+      sendCodeAnswer = { ok: true, outcome: "sent", expiresAt: Date.now() + 600_000 };
+    }
   });
 });

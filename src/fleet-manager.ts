@@ -16895,7 +16895,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       const p = r.payload ?? {}, account = typeof p.account === "string" ? p.account : "";
       const at = account.indexOf(":");
       if (at <= 0) return [];
-      const name = this.webPerson({ adapterId: account.slice(0, at), userId: account.slice(at + 1) }).name;
+      const owner = { adapterId: account.slice(0, at), userId: account.slice(at + 1) };
+      const name = this.guestBadge(owner).name;
       const when = Date.parse(r.created_at.includes("T") ? r.created_at : `${r.created_at.replace(" ", "T")}Z`);
       return r.event_type === "guest_grant_changed"
         ? [{ kind: "grant" as const, at: when, account, name, via: p.via === "confirmed" ? "confirmed" as const : "direct" as const, added: names(p.added), removed: names(p.removed),
@@ -16920,14 +16921,90 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return { people };
   }
 
+  /** #5582: in-memory cache of Discord guild members verified via REST lookup (24h TTL; restart clears it). */
+  private static readonly VERIFIED_DISCORD_GUEST_TTL_MS = 24 * 60 * 60_000;
+  private static readonly VERIFIED_DISCORD_GUEST_MAX = 512;
+  private static readonly ADMIN_DISCORD_LOOKUP_MAX = 10;
+  private static readonly ADMIN_DISCORD_LOOKUP_WINDOW_MS = 60_000;
+  private readonly verifiedDiscordGuests = new Map<string, { at: number; username: string; displayName: string }>();
+  private readonly adminDiscordLookups = new Map<string, number[]>();
+
+  private isVerifiedDiscordGuest(adapterId: string, userId: string): boolean {
+    const key = `${adapterId}\u0000${userId}`;
+    const entry = this.verifiedDiscordGuests.get(key);
+    if (!entry) return false;
+    if (Date.now() - entry.at >= FleetManager.VERIFIED_DISCORD_GUEST_TTL_MS) {
+      this.verifiedDiscordGuests.delete(key);
+      return false;
+    }
+    return true;
+  }
+
   /**
-   * #2348: why this account may not be given a grant, or null. Only someone AgEnD has seen in chat, on a connection the
-   * fleet runs, who is not a fleet admin of it (an admin is never a guest).
+   * #5582: Settings → Guests → Add by Discord ID / @username. Looks up non-bot members strictly inside the selected
+   * Discord connection's configured guild via REST endpoints that require no GuildMembers privileged intent.
+   * Non-members, fleet admins, and unauthorized callers store nothing.
+   */
+  async lookupDiscordGuest(
+    input: { adapterId: string; query: string },
+    by: string,
+    current: () => boolean = () => true,
+  ): Promise<{ status: number; body: Record<string, unknown> }> {
+    if (this.shuttingDown || !current()) return { status: 401, body: { ok: false, code: "revoked", error: "no longer authorized" } };
+    const world = this.worlds.get(input.adapterId);
+    const adapter = this.adapters.get(input.adapterId);
+    if (!world || world.adapter.type !== "discord" || !adapter?.resolveGuildMember) {
+      return { status: 404, body: { ok: false, code: "connection_unavailable", error: "Discord connection is not available" } };
+    }
+    const trimmed = input.query.trim();
+    const isSnowflake = /^\d{5,25}$/.test(trimmed);
+    const search = trimmed.startsWith("@") ? trimmed.slice(1) : trimmed;
+    if (!isSnowflake && (search.length < 2 || search.length > 32 || /[\s/?#\u0000-\u001f\u007f]/.test(search))) {
+      return { status: 400, body: { ok: false, code: "invalid_query", error: "Enter a Discord user ID or @username (2–32 characters)" } };
+    }
+    const now = performance.now();
+    const mine = (this.adminDiscordLookups.get(by) ?? []).filter((at) => now - at < FleetManager.ADMIN_DISCORD_LOOKUP_WINDOW_MS);
+    if (mine.length >= FleetManager.ADMIN_DISCORD_LOOKUP_MAX) {
+      return { status: 429, body: { ok: false, code: "rate_limited", retryAfterMs: Math.max(1000, Math.ceil(FleetManager.ADMIN_DISCORD_LOOKUP_WINDOW_MS - (now - mine[0]!))) } };
+    }
+    this.adminDiscordLookups.set(by, [...mine, now]);
+    while (this.adminDiscordLookups.size > 256) this.adminDiscordLookups.delete(this.adminDiscordLookups.keys().next().value as string);
+    let rawMatches: Awaited<ReturnType<NonNullable<ChannelAdapter["resolveGuildMember"]>>>;
+    try {
+      rawMatches = await adapter.resolveGuildMember(trimmed);
+    } catch (err) {
+      this.logger.warn({ adapterId: input.adapterId, err: (err as Error)?.message }, "Discord guild member lookup failed");
+      return { status: 502, body: { ok: false, code: "lookup_failed", error: "Couldn't check Discord right now" } };
+    }
+    if (this.shuttingDown || !current()) return { status: 401, body: { ok: false, code: "revoked", error: "no longer authorized" } };
+    if (!rawMatches.length) {
+      return { status: 404, body: { ok: false, code: "not_member", error: "Not a member of this server" } };
+    }
+    const eligible = rawMatches.filter((m) => !this.isFleetAdmin(m.userId, input.adapterId));
+    if (!eligible.length) {
+      return { status: 409, body: { ok: false, code: "fleet_admin", error: "A fleet admin signs in as an admin, not as a guest" } };
+    }
+    const recordedAt = Date.now();
+    for (const m of eligible) {
+      const key = `${input.adapterId}\u0000${m.userId}`;
+      this.verifiedDiscordGuests.delete(key);
+      this.verifiedDiscordGuests.set(key, { at: recordedAt, username: m.username, displayName: m.displayName });
+    }
+    while (this.verifiedDiscordGuests.size > FleetManager.VERIFIED_DISCORD_GUEST_MAX) {
+      this.verifiedDiscordGuests.delete(this.verifiedDiscordGuests.keys().next().value as string);
+    }
+    return { status: 200, body: { ok: true, matches: eligible.map((m) => ({ adapterId: input.adapterId, ...m })) } };
+  }
+
+  /**
+   * #2348 / #5582: why this account may not be given a grant, or null. Someone AgEnD has seen in chat, or a Discord
+   * guild member verified via Settings lookup, on a connection the fleet runs, who is not a fleet admin of it.
    */
   guestGrantRefusal(adapterId: string, userId: string): string | null {
     if (!this.worlds.has(adapterId) && !this.fleetConfig?.channels?.some((c) => (c.id ?? c.type) === adapterId)) return "no such connection in this fleet";
     if (this.isFleetAdmin(userId, adapterId)) return "a fleet admin signs in as an admin, not as a guest";
-    if (!this.deliveryOutbox?.isOpen || !this.deliveryOutbox.isSeenPerson(adapterId, userId)) return "only someone AgEnD has seen in chat can be given guest access";
+    const seen = !!this.deliveryOutbox?.isOpen && this.deliveryOutbox.isSeenPerson(adapterId, userId);
+    if (!seen && !this.isVerifiedDiscordGuest(adapterId, userId)) return "only someone AgEnD has seen in chat (or verified in this server) can be given guest access";
     return null;
   }
 
@@ -16976,8 +17053,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     while (this.adminCodeSends.size > 256) this.adminCodeSends.delete(this.adminCodeSends.keys().next().value as string);
     let outcome: GuestCodeOutcome = { kind: "busy" };
     this.guestCodeInFlight.add(key);
+    const grantsMap = guests?.grants;
+    const grantName = grantsMap && Object.hasOwn(grantsMap, `${owner.adapterId}:${owner.userId}`) ? grantsMap[`${owner.adapterId}:${owner.userId}`]?.name : undefined;
+    const verifiedName = this.verifiedDiscordGuests.get(key)?.displayName;
+    const initialUsername = grantName || verifiedName;
     try {
-      await this.issueGuestCode({ replyHere: async () => undefined }, owner, key, adapter, token, (o) => { outcome = o; }, current);
+      await this.issueGuestCode({ replyHere: async () => undefined, ...(initialUsername ? { username: initialUsername } : {}) }, owner, key, adapter, token, (o) => { outcome = o; }, current);
     } finally { this.guestCodeInFlight.delete(key); }
     const done = outcome as GuestCodeOutcome;
     // #2365 review: the admin's session ended (or stopped being an admin's) while the code was on its way: nothing was
@@ -16993,9 +17074,14 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       ...(done.kind === "dm_failed" ? { platform: done.platform, reason: done.reason, ...(done.startUrl ? { startUrl: done.startUrl } : {}) } : {}) } };
   }
 
-  /** #1920 phase 3 (the app shell): a guest's chip — its web name, and its connection's platform (discord, telegram). */
+  /** #1920 phase 3 (the app shell): a guest's chip — its web name (falling back to a saved grant label), and its platform. */
   guestBadge(owner: { adapterId: string; userId: string }): { name: string; platform: string } {
-    return { name: this.webPerson(owner).name, platform: this.worlds.get(owner.adapterId)?.adapter.type ?? owner.adapterId };
+    const person = this.webPerson(owner);
+    const grants = this.fleetConfig?.web?.guests?.grants;
+    const grantKey = `${owner.adapterId}:${owner.userId}`;
+    const grantName = grants && Object.hasOwn(grants, grantKey) ? grants[grantKey]?.name : undefined;
+    const name = person.name !== WEB_NAME_FALLBACK ? person.name : (grantName || person.name);
+    return { name, platform: this.worlds.get(owner.adapterId)?.adapter.type ?? owner.adapterId };
   }
 
   /** #1920 step 4: whether a `/web` is a guest's — guest sign-in on, and not from a fleet admin (theirs runs as before). */
