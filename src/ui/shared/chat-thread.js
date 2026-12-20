@@ -1474,7 +1474,9 @@ export function createThread(list, scroller, opts) {
    * caller drops its subscriptions. Shown again: attach, then render — only what changed is drawn.
    */
   function park() {
+    closePicker();
     parked = true;
+    if (olderAsk !== null) { clearTimeout(olderAsk); olderAsk = null; }
     for (const anim of entering.values()) anim.cancel();
     entering.clear();
     watchReader(scroller, false);
@@ -1509,8 +1511,13 @@ export function createThread(list, scroller, opts) {
     if (ro) ro.disconnect();
     unwatchStale(); stale.clear();
     if (P()) { if (own) P().stopIn(list); else P().stopAll("leave"); }
+    // W2-11 (P7g): release decoded Hub no-store inline image buffers on disposal.
+    if (typeof list.querySelectorAll === "function") {
+      for (const img of list.querySelectorAll('img[src*="/hub/v1/"]')) img.removeAttribute("src");
+    }
     for (const v of nodes.values()) v.handle?.unmount();
     nodes.clear(); pollNodes.clear(); outgoingKeys.clear(); rovingNode = null;
+    list.textContent = "";
     armDay();
     armPolls();
   }

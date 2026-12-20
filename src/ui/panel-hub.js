@@ -286,7 +286,9 @@ function setSession(next) {
     if (typeof hubComposer.hubDraftsSessionChanged === "function") hubComposer.hubDraftsSessionChanged(signed(was), signed(next));
     else hubComposer.forgetHubDrafts?.();
     hubRoomThread.forgetHubOutbox?.();
+    forgetHubKeptRooms();
   } else if (!was && next && typeof hubComposer.hubDraftsSessionChanged === "function") hubComposer.hubDraftsSessionChanged(null, `${next.login}\n${next.csrf || ""}`);
+  else if (!next) forgetHubKeptRooms();
   session = next;
   if (!was || was.login !== next?.login) loadRoomSections(next?.login);
   hubComposer.setHubDraftSession?.(signedInAs());   // M-4381 PR2 (#5160): who a reload keeps the Hub's drafts for, and under which key
@@ -694,11 +696,12 @@ function noteRoomChanged(d) {
   // Removed: gone from the list. The room open on this page keeps its row, hidden, so the page still says why its box went
   // (hub-room-thread.js's banner); the next list read drops it.
   if (d.removed === true) {
-    if (!s.rooms.some((r) => r.id === d.roomId)) return;
+    if (!s.rooms.some((r) => r.id === d.roomId)) { evictHubRoom(d.roomId, signedInAs()); return; }
     stampRow(d.roomId);
     // Prism on #5287: its unsent files and draft go too — not the room open here (its page's closed effect does that,
-    // and its banner says why).
+    // and its banner says why). W2-11: evict parked room store/DOM on removal.
     if (roomParam() !== d.roomId) releaseRoomDraft(d.roomId, signedInAs());
+    else evictHubRoom(d.roomId, signedInAs());
     roomsStore.set({ rooms: roomParam() === d.roomId ? s.rooms.map((r) => (r.id === d.roomId ? { ...r, hiddenFromList: true } : r)) : s.rooms.filter((r) => r.id !== d.roomId) });
     return;
   }
@@ -746,11 +749,11 @@ export function refreshRooms() {
     const refused = !r.ok && (r.code === "denied" || r.code === "revoked"), groupsOn = groupPolicyOn(session, client);
     const paused = (refused || (!r.ok && r.code === "unavailable")) && groupsOn && await chatsPaused(client);
     if (!current()) return;
-    if (paused) { roomsStore.set({ loaded: true, rooms: [], error: null, paused: true, denied: false, me: null, invitations: 0, hasRemovedChat: false }); return; }
+    if (paused) { forgetHubKeptRooms(); roomsStore.set({ loaded: true, rooms: [], error: null, paused: true, denied: false, me: null, invitations: 0, hasRemovedChat: false }); return; }
     // With group permissions on, a person whose groups don't include chatting is refused the list: that is their access, shown
     // by the welcome, not a failure (Cairn #3372) — the list stays empty and quiet. Every chat action still asks the server.
     // A real outage ("unavailable" with any other mode, or a welcome that can't be read) stays an error.
-    if (refused && groupsOn) { roomsStore.set({ ...ROOMS_EMPTY, loaded: true, denied: true }); return; }
+    if (refused && groupsOn) { forgetHubKeptRooms(); roomsStore.set({ ...ROOMS_EMPTY, loaded: true, denied: true }); return; }
     // The list as this page will show it: the Hub's read, with what the page learned after the read started (keepNewer).
     const rooms = r.ok ? keepNewer(r.rooms || [], since) : null;
     // Prism on #5287: a room this list held that the reconciled list no longer has (a removal event missed) releases its
@@ -792,6 +795,7 @@ async function removeChat(room) {
  */
 function releaseRoomDraft(roomId, who) {
   if (!who || signedInAs() !== who || typeof roomId !== "string") return;
+  evictHubRoom(roomId, who);
   for (const kind of ["room", "ask"]) { hubRoomThread.forgetHubRoomFiles?.(`${kind}\n${who}\n${roomId}`); hubComposer.clearHubDraft?.(`${kind}\n${who}\n${roomId}`); }
 }
 /** Tests only: this page's Hub session as if read now (a renewal: the same login, a new CSRF). */
@@ -1370,8 +1374,17 @@ export async function copyText(text) { try { await navigator.clipboard.writeText
 function HubRoomView({ room: given }) {
   const s = useSession();
   const wide = useWide();
-  const store = useMemo(() => createHubChatStore(given, { me: (s && s.displayName) || "", reason: reasonText, progress: agent=>hc("deliveredNextTurn",agent) }), [given.id]);
-  useEffect(() => () => store.stop(), [store]);
+  const scope = signedInAs() || "";
+  const parkKey = scope ? `ask\n${scope}\n${given.id}` : "";
+  const acquired = useMemo(() => acquireHubDirectStore(parkKey, given, {
+    scope,
+    client: hubClient(),
+    me: (s && s.displayName) || "",
+    reason: reasonText,
+    progress: (agent) => hc("deliveredNextTurn", agent),
+  }), [given.id, scope]);
+  const store = acquired.store;
+  useEffect(() => () => releaseHubDirectStore(acquired.key, store), [acquired.key, store]);
   const [, tick] = useState(0);
   useEffect(() => {
     // The list's "waiting" follows this room: read again when a question starts or stops waiting here.
@@ -1523,7 +1536,7 @@ function HubRoomView({ room: given }) {
         <button type="button" class="icon-btn" aria-pressed=${wide ? String(showRail) : undefined} aria-label=${hc("showInfo")} title=${hc("showInfo")} onClick=${toggleInfo}><${Icon} name="info" /></button>
         <span class="hub-head-tools"><${TextSizeButton} /></span>
       </header>
-      <${HubThread} store=${store} name=${name} panelKey=${panelKey} threadRef=${threadRef} extra=${askExtra} />
+      <${HubThread} store=${store} parkKey=${parkKey} name=${name} panelKey=${panelKey} threadRef=${threadRef} extra=${askExtra} />
       <div class="dock hub-dock" data-trust="composer"><div class="dock-col">
         ${closed ? html`<p class="hub-banner danger" role="status">${closedChatText("closed")}</p>` : null}
         ${frozen ? html`<p class="hub-banner warn" role="status">${paused ? t("hubSharing.pausedChat", name) : hc("frozen", name)}</p>` : null}
@@ -1542,7 +1555,7 @@ function HubRoomView({ room: given }) {
         ${closed ? null : html`<div class="composer-row hub-hints"><span class="hint hub-enter-hint">${t(touchScreen() ? "chat.nativeComposerHintTouch" : "chat.nativeComposerHint")}</span><span class="hint hub-identity">${hw("roomNote")}</span></div>`}
       </div></div>
     </section>
-    <${PreviewPanel} name=${panelKey} split=${split} msgs=${() => store.messages()} subscribe=${(fn) => store.subscribe(() => fn(panelKey, "msgs"))}
+    <${PreviewPanel} name=${panelKey} split=${split} msgs=${() => (store.readyForDisplay?.() !== false ? store.messages() : [])} subscribe=${(fn) => store.subscribe(() => fn(panelKey, "msgs"))}
       keyOf=${msgKey} reveal=${(k) => threadRef.current && threadRef.current.reveal(k)} download=${downloadHtml} allow=${(commit) => setHubPreviewOptIn(true, commit)} />
     ${showRail ? html`<${RailFrame} trust="hub-context" label=${hc("infoLabel")} title=${hc("info")} closeLabel=${hc("hideInfo")}
       onClose=${() => { setRail(false); setRailPref(false); }}>${info}</${RailFrame}>` : null}
@@ -1576,40 +1589,196 @@ export function toggleHubCodeWrap() {
   for (const fn of [...codeWrapListeners()]) { try { fn(on); } catch { /* one listener's error stops no other */ } }
 }
 
-/** The thread: the fleet chat's own (createThread), fed by the room's store. */
-function HubThread({ store, name, panelKey, threadRef, extra = null, emptyView = null }) {
+// ── W2-11 (P7g): bounded session-scoped parking pool for Hub room threads and legacy direct-chat stores ──
+export const HUB_THREAD_KEEP = 8;
+export const HUB_THREAD_KEEP_NARROW = 4;
+export const HUB_THREAD_KEEP_NODES = 1600;
+const keptHubThreads = new Map();     // parkKey -> { key, scope, roomId, thread, list, scrollMemo, lang, doc, sink }
+const mountedHubThreads = new Map();  // parkKey -> owner token (protects mounted panes from LRU eviction)
+const hubDirectStorePool = new Map(); // parkKey -> { key, scope, roomId, client, store, refs }
+const hubKeepLimit = () => (typeof matchMedia === "function" && matchMedia("(max-width: 720px)").matches ? HUB_THREAD_KEEP_NARROW : HUB_THREAD_KEEP);
+
+function disposeKeptHubThread(key, own = true) {
+  const e = keptHubThreads.get(key);
+  if (!e) return;
+  keptHubThreads.delete(key);
+  try { e.thread.dispose(own); } catch { /* disposed */ }
+  try { e.list.remove(); } catch { /* detached */ }
+  e.sink = null;
+}
+function dropDirectStoreEntry(key, forceStop = false) {
+  const entry = hubDirectStorePool.get(key);
+  if (!entry) return;
+  hubDirectStorePool.delete(key);
+  if (forceStop || entry.refs <= 0) { try { entry.store.stop(); } catch { /* stopped */ } }
+  disposeKeptHubThread(key, true);
+}
+function trimHubKept(protectKey = null) {
+  const limit = hubKeepLimit();
+  const totalNodes = () => {
+    let n = 0;
+    for (const e of keptHubThreads.values()) n += e.thread?.nodes?.size || 0;
+    return n;
+  };
+  while (keptHubThreads.size > limit || (keptHubThreads.size > 1 && totalNodes() > HUB_THREAD_KEEP_NODES)) {
+    let victim = null;
+    for (const k of keptHubThreads.keys()) {
+      if (k !== protectKey && !mountedHubThreads.has(k)) { victim = k; break; }
+    }
+    if (!victim) break;
+    disposeKeptHubThread(victim, true);
+    hubRoomThread.evictHubRoomStore?.(victim);
+    dropDirectStoreEntry(victim);
+  }
+  while (hubDirectStorePool.size > limit) {
+    let victim = null;
+    for (const [k, e] of hubDirectStorePool) {
+      if (k !== protectKey && e.refs <= 0) { victim = k; break; }
+    }
+    if (!victim) break;
+    dropDirectStoreEntry(victim);
+  }
+}
+function acquireHubDirectStore(key, given, opts) {
+  if (!key) {
+    const store = createHubChatStore(given, opts);
+    return { store, pooled: false, key: "" };
+  }
+  const existing = hubDirectStorePool.get(key);
+  if (existing && existing.client === opts.client && !existing.store.closed() && !existing.store.accessDenied?.()) {
+    hubDirectStorePool.delete(key);
+    hubDirectStorePool.set(key, existing);
+    const wasParked = existing.refs <= 0;
+    existing.refs += 1;
+    if (wasParked) existing.store.resume?.();
+    return { store: existing.store, pooled: true, key };
+  }
+  if (existing) dropDirectStoreEntry(key);
+  const store = createHubChatStore(given, { ...opts, onEvict: () => { dropDirectStoreEntry(key); } });
+  hubDirectStorePool.set(key, { key, scope: opts.scope || "", roomId: given.id, client: opts.client, store, refs: 1 });
+  trimHubKept(key);
+  return { store, pooled: true, key };
+}
+function releaseHubDirectStore(key, store) {
+  if (!key) { store.stop(); return; }
+  const entry = hubDirectStorePool.get(key);
+  if (!entry || entry.store !== store) { store.stop(); return; }
+  entry.refs = Math.max(0, entry.refs - 1);
+  if (entry.refs > 0) return;
+  if (store.closed() || store.accessDenied?.()) { dropDirectStoreEntry(key); return; }
+  store.park?.();
+  trimHubKept(null);
+}
+function evictHubRoom(roomId, who = null) {
+  if (typeof roomId !== "string" || !roomId) return;
+  if (who) {
+    for (const kind of ["room", "ask"]) {
+      const k = `${kind}\n${who}\n${roomId}`;
+      disposeKeptHubThread(k, true);
+      hubRoomThread.evictHubRoomStore?.(k);
+      dropDirectStoreEntry(k);
+    }
+    return;
+  }
+  for (const [k, e] of [...keptHubThreads]) if (e.roomId === roomId) disposeKeptHubThread(k, true);
+  hubRoomThread.evictHubRoomStore?.(roomId, null);
+  for (const [k, e] of [...hubDirectStorePool]) if (e.roomId === roomId) dropDirectStoreEntry(k);
+}
+/** Dispose every parked Hub room thread and store (logout, cross-login, CSRF rotation, or tests). */
+export function forgetHubKeptRooms() {
+  for (const k of [...keptHubThreads.keys()]) disposeKeptHubThread(k, true);
+  mountedHubThreads.clear();
+  for (const k of [...hubDirectStorePool.keys()]) dropDirectStoreEntry(k, true);
+  hubRoomThread.forgetHubRoomStores?.();
+}
+/** Diagnostics / tests: inspect bounded parked pool sizes and retained DOM node count. */
+export function hubParkingStats() {
+  let retainedNodes = 0;
+  for (const e of keptHubThreads.values()) retainedNodes += e.thread?.nodes?.size || 0;
+  return {
+    parkedThreads: keptHubThreads.size,
+    mountedThreads: mountedHubThreads.size,
+    directStores: hubDirectStorePool.size,
+    roomStores: hubRoomThread.hubRoomStorePoolSize?.() ?? 0,
+    retainedNodes,
+  };
+}
+hubRoomThread.setHubRoomEvictHook?.((key) => disposeKeptHubThread(key, true));
+
+function makeHubThreadEntry(key, doc, name, panelKey, extra, initialSink) {
+  const list = doc.createElement("div");
+  list.className = "thread"; list.classList.toggle("wrap-code", storedCodeWrap()); list.setAttribute("role", "log"); list.setAttribute("aria-live", "off"); list.setAttribute("aria-label", name);
+  const parts = key ? key.split("\n") : [];
+  const e = { key, scope: parts.length >= 3 ? parts.slice(1, -1).join("\n") : "", roomId: parts.at(-1) || "", list, thread: null, scrollMemo: null, lang: lang(), doc, sink: initialSink };
+  const ex = extra || {};
+  const wrapExtra = {};
+  for (const [k, v] of Object.entries(ex)) {
+    if (typeof v === "function") wrapExtra[k] = (...a) => e.sink?.extra?.[k]?.(...a);
+    else wrapExtra[k] = v;
+  }
+  e.thread = createThread(list, doc.createElement("div"), {
+    t: threadT, tf: threadT, isUser: (x) => (e.sink?.extra?.isUser ? e.sink.extra.isUser(x) : x.role === "user"),
+    onJump: (j) => { e.sink?.setJump?.(j); e.sink?.store?.setReadingUp?.(!!j?.show); },
+    onEmpty: (v) => e.sink?.setEmpty?.(v),
+    canReply: (x) => (e.sink?.extra?.canReply ? e.sink.extra.canReply(x) : false),
+    // #3226 E: an HTML page opens in the room's side panel, at the Hub's own preview address (hub-preview.js).
+    setPreviewOptIn: setHubPreviewOptIn, copyText, download: downloadHtml, toggleWrap: toggleHubCodeWrap, codeWrap: storedCodeWrap, notice: (text) => toast(text, false),
+    panel: roomPanelOpts(panelKey),
+    clickReplyButton: (id, index) => {
+      const st = e.sink?.store; if (!st) return;
+      void st.clickButton(id, index).then((r) => {
+        if (!r.ok && r.code !== "busy" && r.code !== "stopped") {
+          const k2 = hubButtonActions.hubButtonFailureKey?.(r.code);
+          toast(k2 ? newer(k2, [], () => errText(r)) : errText(r), false);
+          st.refresh();
+        }
+      });
+    },
+    replyButtonBusy: (id) => !!e.sink?.store?.busy(id), pollMine: (id) => e.sink?.store?.mine(id), serverNow: () => Date.now(),
+    retryOutgoing: () => {}, deleteOutgoing: () => {}, putBackOutgoing: () => {}, startReply: () => {}, findQuoted: () => null,
+    emojis: () => false, mentions: () => null,
+    ...wrapExtra,
+  });
+  return e;
+}
+
+/** The thread: the fleet chat's own (createThread), fed by the room's store and parked per session on room switch. */
+function HubThread({ store, parkKey = "", name, panelKey, threadRef, extra = null, emptyView = null }) {
   const scroller = useRef(null), host = useRef(null);
   const [jump, setJump] = useState({ show: false, unseen: 0 });
   const [empty, setEmpty] = useState(false);
   const th = useRef(null);
+  const extraRef = useRef(extra); extraRef.current = extra;
   const loaded = typeof store.loaded === "function" ? store.loaded() : true;
+  const ready = typeof store.readyForDisplay === "function" ? store.readyForDisplay() : true;
   useLayoutEffect(() => {
+    // W2-11 security invariant: never attach or redisplay a parked room's DOM before current-visit revalidation succeeds.
+    if (!ready) { th.current = null; if (threadRef) threadRef.current = null; return undefined; }
     const doc = host.current.ownerDocument;
-    const list = doc.createElement("div");
-    list.className = "thread"; list.classList.toggle("wrap-code", storedCodeWrap()); list.setAttribute("role", "log"); list.setAttribute("aria-live", "off"); list.setAttribute("aria-label", name);
-    const thread = createThread(list, doc.createElement("div"), {
-      t: threadT, tf: threadT, isUser: (x) => x.role === "user", onJump: setJump, onEmpty: setEmpty, canReply: () => false,
-      // #3226 E: an HTML page opens in the room's side panel, at the Hub's own preview address (hub-preview.js).
-      setPreviewOptIn: setHubPreviewOptIn, copyText, download: downloadHtml, toggleWrap: toggleHubCodeWrap, codeWrap: storedCodeWrap, notice: (text) => toast(text, false),
-      panel: roomPanelOpts(panelKey),
-      clickReplyButton: (id, index) => { void store.clickButton(id, index).then((r) => {
-        if (!r.ok && r.code !== "busy" && r.code !== "stopped") {
-          const key = hubButtonActions.hubButtonFailureKey?.(r.code);
-          toast(key ? newer(key, [], () => errText(r)) : errText(r), false);
-          store.refresh();
-        }
-      }); },
-      replyButtonBusy: (id) => store.busy(id), pollMine: (id) => store.mine(id), serverNow: () => Date.now(),
-      retryOutgoing: () => {}, deleteOutgoing: () => {}, putBackOutgoing: () => {}, startReply: () => {}, findQuoted: () => null,
-      emojis: () => false, mentions: () => null,
-      // M-3092: a room of a Hub with rooms (hub-room-thread.js) says whose messages are mine, and replies and quotes.
-      ...(extra || {}),
-    });
+    const canPool = !!parkKey && !mountedHubThreads.has(parkKey);
+    let e = canPool ? keptHubThreads.get(parkKey) : null;
+    if (e && (e.lang !== lang() || e.doc !== doc)) { disposeKeptHubThread(parkKey, true); e = null; }
+    const kept = !!e;
+    const owner = {};
+    const sink = { setJump, setEmpty, store, get extra() { return extraRef.current; } };
+    if (canPool) {
+      mountedHubThreads.set(parkKey, owner);
+      if (e) { keptHubThreads.delete(parkKey); e.sink = sink; }
+      else e = makeHubThreadEntry(parkKey, doc, name, panelKey, extraRef.current, sink);
+      keptHubThreads.set(parkKey, e);
+      if (kept) trimHubKept(parkKey);
+    } else {
+      e = makeHubThreadEntry("", doc, name, panelKey, extraRef.current, sink);
+    }
+    const thread = e.thread, list = e.list;
+    list.setAttribute("aria-label", name);
+    list.classList.toggle("wrap-code", storedCodeWrap());
     th.current = thread;
     if (threadRef) threadRef.current = thread;
     host.current.append(list);
     thread.attach(scroller.current);
-    thread.render(store.messages());
+    thread.render(store.messages(), kept ? { restore: e.scrollMemo } : undefined);
+    if (kept) thread.refreshCards();
     const sc = scroller.current;
     // The next `before=` page when the reader is at the top, or when the held messages do not fill the view. createThread
     // already grows through what is held; a tall room at the bottom must not fetch the whole history on open.
@@ -1630,6 +1799,7 @@ function HubThread({ store, name, panelKey, threadRef, extra = null, emptyView =
     host.current.append(announcements);
     let clearAnnouncements;
     const off = store.subscribe((incoming, arrivals) => {
+      if (typeof store.readyForDisplay === "function" && !store.readyForDisplay()) return;
       thread.render(store.messages()); maybeOlder();
       for (const row of arrivals || []) thread.enter?.(row);
       for (const { sender, reply } of incoming || []) {
@@ -1649,36 +1819,41 @@ function HubThread({ store, name, panelKey, threadRef, extra = null, emptyView =
     const P = globalThis.AgendPreview;
     const offOpt = P && typeof P.onChange === "function" ? P.onChange(() => thread.refreshCards()) : () => {};
     const offPanel = panelStore.subscribe(() => thread.refreshCards());
-    const onScroll = () => { thread.onScroll(); maybeOlder(); };
+    const onScroll = () => {
+      const memo = thread.onScroll();
+      e.scrollMemo = memo;
+      store.setReadingUp?.(memo !== null);
+      maybeOlder();
+    };
     sc.addEventListener("scroll", onScroll, { passive: true });
     list.addEventListener("click", thread.onClick);
     // S-152 (M-3117): the Fleet chat's message menu — right-click, a phone's long press (where the hover strip is hidden),
     // swipe left to reply, R on a focused message. Reply where this page may reply (a room), Copy text everywhere; no Copy
     // link (a Hub message has no address). React (the picker) when the page gives extra.react (M-3127).
-    const ex = extra || {};
+    const ex = extraRef.current || {};
     const offActions = installMessageActions(list, {
       t: threadT, messageOf: thread.messageOf, rove: thread.rove, copyText, notice: (text, ok = true) => toast(text, ok),
-      canReply: (x) => (typeof ex.canReply === "function" ? ex.canReply(x) !== false : false) && typeof ex.startReply === "function",
-      reply: (x) => ex.startReply?.(x),
+      canReply: (x) => (typeof extraRef.current?.canReply === "function" ? extraRef.current.canReply(x) !== false : false) && typeof extraRef.current?.startReply === "function",
+      reply: (x) => extraRef.current?.startReply?.(x),
       // React opens the thread's picker for that message (extra.react is the thread's own add/remove call, with an emoji).
-      ...(typeof ex.react === "function" ? { react: (x) => thread.pickReaction?.(msgKey(x)), canReact: (x) => !!x.roomMessage && ex.canReact?.(x) !== false, reactLabel: ex.reactLabel } : {}),
+      ...(typeof ex.react === "function" ? { react: (x) => thread.pickReaction?.(msgKey(x)), canReact: (x) => !!x.roomMessage && extraRef.current?.canReact?.(x) !== false, reactLabel: ex.reactLabel } : {}),
       // M-3311 (3): Copy link where the page gives a message an address (a room: extra.linkOf).
-      ...(typeof ex.linkOf === "function" ? { linkOf: (x) => ex.linkOf(x) } : {}),
+      ...(typeof ex.linkOf === "function" ? { linkOf: (x) => extraRef.current?.linkOf?.(x) } : {}),
       // M-3340: Pin / Unpin where the page keeps pins (a room of a Hub with room-pins-v1: extra.pin), mine only.
-      ...(typeof ex.pin === "function" ? { pin: (x) => ex.pin(x), pinned: (x) => ex.pinned?.(x) === true, canPin: (x) => ex.canPin?.(x) !== false } : {}),
-      ...(typeof ex.deleteMessage === "function" ? { deleteMessage: ex.deleteMessage, canDelete: ex.canDelete, deleteLabel: ex.deleteLabel } : {}),
+      ...(typeof ex.pin === "function" ? { pin: (x) => extraRef.current?.pin?.(x), pinned: (x) => extraRef.current?.pinned?.(x) === true, canPin: (x) => extraRef.current?.canPin?.(x) !== false } : {}),
+      ...(typeof ex.deleteMessage === "function" ? { deleteMessage: (x) => extraRef.current?.deleteMessage?.(x), canDelete: (x) => extraRef.current?.canDelete?.(x), deleteLabel: (x) => extraRef.current?.deleteLabel?.(x) } : {}),
       // M-4522: 「撤回這個問題」 on a question of mine that still waits (a Hub room or one-to-one chat: extra.withdraw).
-      ...(typeof ex.withdraw === "function" ? { withdraw: (x) => ex.withdraw(x), canWithdraw: (x) => ex.canWithdraw?.(x) === true, withdrawLabel: ex.withdrawLabel } : {}),
+      ...(typeof ex.withdraw === "function" ? { withdraw: (x) => extraRef.current?.withdraw?.(x), canWithdraw: (x) => extraRef.current?.canWithdraw?.(x) === true, withdrawLabel: () => extraRef.current?.withdrawLabel?.() } : {}),
     });
     // M-3311 (2): the Fleet chat's 「引用」 — a passage selected in one message goes into this conversation's composer as a quote
     // at the caret (chat-quote.js; panel-chat.js's own install), through the box's typing path. `extra.quote.field()`: the box.
     const q = ex.quote;
     const phone = () => typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
     const offQuote = q ? installQuoteSelection(list, {
-      field: () => q.field(), canQuote: () => !!q.field() && q.can?.() !== false, phone,
-      composerBox: () => q.field()?.closest?.(".composer-box") || null, threadBox: () => sc,
+      field: () => extraRef.current?.quote?.field?.(), canQuote: () => !!extraRef.current?.quote?.field?.() && extraRef.current?.quote?.can?.() !== false, phone,
+      composerBox: () => extraRef.current?.quote?.field?.()?.closest?.(".composer-box") || null, threadBox: () => sc,
       insert: (text) => {
-        const field = q.field(); if (!field) return;
+        const field = extraRef.current?.quote?.field?.(); if (!field) return;
         const value = field.value || "";
         // The caret where the person left it in the box (kept when it lost the focus); never touched: the end.
         const caret = field.dataset.touched === "1" ? composerCaret(field, value) : value.length;
@@ -1688,7 +1863,7 @@ function HubThread({ store, name, panelKey, threadRef, extra = null, emptyView =
         field.dispatchEvent(new Event("input", { bubbles: true }));
         // After the box redraws: the caret after the quote, in view. A phone keeps its keyboard down.
         setTimeout(() => {
-          if (q.field() !== field) return;
+          if (extraRef.current?.quote?.field?.() !== field) return;
           field.dataset.touched = "1";
           try { field.setSelectionRange(r.caret, r.caret); } catch { /* not a text field */ }
           if (!phone()) field.focus();
@@ -1703,20 +1878,32 @@ function HubThread({ store, name, panelKey, threadRef, extra = null, emptyView =
       paging = false;
       off(); offOpt(); offPanel(); wrapSet.delete(onWrap); sc.removeEventListener("scroll", onScroll); list.removeEventListener("click", thread.onClick);
       clearTimeout(clearAnnouncements); announcements.remove();
-      thread.dispose(true); list.remove(); th.current = null; if (threadRef && threadRef.current === thread) threadRef.current = null;
+      if (canPool && mountedHubThreads.get(parkKey) === owner) mountedHubThreads.delete(parkKey);
+      e.sink = null;
+      th.current = null; if (threadRef && threadRef.current === thread) threadRef.current = null;
+      const keepAlive = canPool && keptHubThreads.get(parkKey) === e && !store.closed?.() && !store.removed?.() && !store.accessDenied?.();
+      if (keepAlive) {
+        thread.park();
+        list.remove();
+        trimHubKept(null);
+      } else {
+        if (canPool && keptHubThreads.get(parkKey) === e) keptHubThreads.delete(parkKey);
+        thread.dispose(true);
+        list.remove();
+      }
     };
-  }, [store]);
+  }, [store, parkKey, ready]);
   // M-3493: the Fleet chat's 最新 (M-3492): it fades out JUMP_IDLE_MS after the last scroll (shared/jump-idle.js).
   const jumpIdle = useJumpIdle(scroller, jump.show, store);
   return html`<div class="scroller hub-scroller" ref=${scroller}>
     <div class="thread-host" ref=${host}></div>
     ${/* #3145: that every asker shares the agent's one conversation is said before anyone types. */ ""}
-    ${!loaded && !store.error() && !store.closed() ? html`<${Skeleton} variant="rows" lines=${5} />` : null}
+    ${(!loaded || !ready) && !store.error() && !store.closed() ? html`<${Skeleton} variant="rows" lines=${5} />` : null}
     ${store.error() === "backpressure" ? html`<p class="hub-banner warn" role="status">${hr("busy")}</p>`
-      : !loaded && store.error() ? html`<${ErrorState} message=${errText({ code: store.error() })} onRetry=${() => store.refresh()} />` : null}
-    ${empty && loaded && !store.closed() && emptyView ? html`<div class="center hub-room-empty">${emptyView}</div>` : null}
-    ${empty && loaded && !store.closed() && !emptyView ? html`<div class="center hub-room-empty"><${Empty} icon="chat" title=${hc("emptyRoom", name)} hint=${personalAgentQuestionHint(store.room())??`${hc("emptyRoomHint", store.room().ownerName || name)}${lang() === "zh-TW" ? "" : " "}${hw("roomShared")}`} /></div>` : null}
-    <div class="jump-dock">${jump.show ? html`<button data-trust="thread-control" type="button" ref=${jumpIdle.ref} class=${`jump-latest${jumpIdle.idle ? " is-idle" : ""}`}
+      : (!loaded || !ready) && store.error() ? html`<${ErrorState} message=${errText({ code: store.error() })} onRetry=${() => store.refresh()} />` : null}
+    ${empty && loaded && ready && !store.closed() && emptyView ? html`<div class="center hub-room-empty">${emptyView}</div>` : null}
+    ${empty && loaded && ready && !store.closed() && !emptyView ? html`<div class="center hub-room-empty"><${Empty} icon="chat" title=${hc("emptyRoom", name)} hint=${personalAgentQuestionHint(store.room())??`${hc("emptyRoomHint", store.room().ownerName || name)}${lang() === "zh-TW" ? "" : " "}${hw("roomShared")}`} /></div>` : null}
+    <div class="jump-dock">${jump.show && ready ? html`<button data-trust="thread-control" type="button" ref=${jumpIdle.ref} class=${`jump-latest${jumpIdle.idle ? " is-idle" : ""}`}
       onClick=${() => th.current && th.current.jumpLatest()} onFocus=${jumpIdle.onFocus} onBlur=${jumpIdle.onBlur}>
       <${Icon} name="down" size=${16} />${jump.unseen > 0 ? t("chat.newBelow", jump.unseen) : t("chat.jumpLatest")}</button>` : null}</div>
   </div>`;
@@ -1905,4 +2092,4 @@ function sectionParam() { try { return new URLSearchParams(location.search).get(
 // M-4849 W2-9: HubAdminPage lives in lazy hub-admin-manage.js.
 
 /** Tests only: forget the page's session view. */
-export function resetHubSession() { session = undefined; reading = null; watchingEnd = false; sessionSubs.clear(); retireRooms(); unreadAt.clear(); seenAt.clear(); rowAt.clear(); hubComposer.forgetHubDrafts?.(); hubRoomThread.forgetHubOutbox?.(); }
+export function resetHubSession() { session = undefined; reading = null; watchingEnd = false; sessionSubs.clear(); retireRooms(); unreadAt.clear(); seenAt.clear(); rowAt.clear(); hubComposer.forgetHubDrafts?.(); hubRoomThread.forgetHubOutbox?.(); forgetHubKeptRooms(); }
