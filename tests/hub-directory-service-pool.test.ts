@@ -39,6 +39,33 @@ describe("Hub service socket ownership", () => {
     expect(all.every(x => x.close.mock.calls.length === 1)).toBe(true);
     await expect(pool.take(open)).rejects.toThrow();
   });
+  it("retires a regularly reused service 120 seconds after opening, not after its last release", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const clock = vi.spyOn(performance, "now").mockReturnValue(5_000);
+    const pool = new ServicePool<Awaited<ReturnType<typeof open>>>();
+    try {
+      const first = await pool.take(open);
+      await pool.release(first, false);
+      // Each gap is shorter than the idle timeout. Only the absolute age expires.
+      for (const age of [20_000, 40_000, 60_000, 80_000, 100_000, 119_999]) {
+        clock.mockReturnValue(5_000 + age);
+        const reused = await pool.take(open);
+        expect(reused).toBe(first);
+        await pool.release(reused, false);
+      }
+      expect(first.close).not.toHaveBeenCalled();
+      clock.mockReturnValue(125_000);
+      const next = await pool.take(open);
+      expect(next).not.toBe(first);
+      expect(first.close).toHaveBeenCalledOnce();
+      expect(first.close).toHaveBeenCalledWith(true);
+      await pool.release(next, false);
+    } finally {
+      await pool.close();
+      clock.mockRestore();
+      vi.useRealTimers();
+    }
+  });
   it("discards a broken idle service before dispatch, expires idle leases and never retries failed opens", async () => {
     vi.useFakeTimers();
     try {
