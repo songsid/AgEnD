@@ -1,7 +1,7 @@
 import type { ServerResponse } from "node:http";
 import { DIRECTORY_TOTAL } from "./directory/admission.js";
 
-export const HUB_STREAM_LIMIT = 256;
+export const HUB_STREAM_LIMIT = 64;
 const CLIENT_BYTES = 2 * 1024 * 1024;
 const HUB_BYTES = 32 * 1024 * 1024;
 
