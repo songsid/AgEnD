@@ -45,6 +45,46 @@ register("guestsNote", {
   },
 });
 const gn = (k, ...v) => t(`guestsNote.${k}`, ...v);
+// #5582: strings for adding a guest who has never written (Discord by ID / @username). Registered here (M-4051) so a
+// cached settings-strings.js never shows raw keys.
+register("guestsAdd", {
+  en: {
+    discordTitle: "Add by Discord ID",
+    discordHint: "Look up someone in this Fleet's Discord server by user ID or @username — they don't need access to any channel.",
+    discordConnection: "Discord connection",
+    discordPlaceholder: "Discord user ID or @username",
+    discordLookup: "Look up",
+    discordLooking: "Looking up…",
+    discordChoose: "Choose agents",
+    discordAdded: "Already in the list",
+    discordNotMember: "Not a member of this server. They need to join the server first — channel access isn't needed.",
+    discordFleetAdmin: "This account is a Fleet admin and signs in as an admin.",
+    discordRateLimited: "Too many lookups. Wait a moment and try again.",
+    discordInvalid: "Enter a Discord user ID or @username (2–32 characters).",
+    discordFailed: "Couldn't look up this account right now.",
+    dmFailedDiscord: "Couldn't DM {0}: ask them to allow direct messages from server members, and confirm they're still in the server.",
+  },
+  "zh-TW": {
+    discordTitle: "透過 Discord ID 新增",
+    discordHint: "用使用者 ID 或 @使用者名稱查詢這個 Fleet 的 Discord 伺服器成員，對方不需要任何頻道權限。",
+    discordConnection: "Discord 連線",
+    discordPlaceholder: "Discord 使用者 ID 或 @使用者名稱",
+    discordLookup: "查詢",
+    discordLooking: "查詢中…",
+    discordChoose: "選擇 Agent",
+    discordAdded: "已在清單中",
+    discordNotMember: "這個帳號不在這個伺服器裡。請對方先加入伺服器，不用開放任何頻道。",
+    discordFleetAdmin: "這個帳號是 Fleet 管理員，請直接以管理員身分登入。",
+    discordRateLimited: "查詢太頻繁，請稍後再試。",
+    discordInvalid: "請輸入 Discord 使用者 ID 或 @使用者名稱（2–32 字元）。",
+    discordFailed: "現在無法查詢這個帳號，請稍後再試。",
+    dmFailedDiscord: "無法私訊 {0}：請對方在 Discord 開啟「允許來自伺服器成員的私訊」，並確認仍在伺服器內。",
+  },
+});
+const ga = (k, ...v) => t(`guestsAdd.${k}`, ...v);
+// #5582: only render server-inlined data: image URIs so the browser never loads external CDN URLs under CSP.
+const SAFE_AVATAR_DATA_URL = /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/;
+const isSafeAvatarDataUrl = (u) => typeof u === "string" && SAFE_AVATAR_DATA_URL.test(u);
 /** M-4051: the chat policy's note — the saved policy as "Now", a changed one as "After you save"; and guest sign-in's part in it. */
 export function guestChatNote(f, original) {
   const policy = gn(f.chat !== original.chat ? "afterSave" : "now", gn(f.chat ? "chatOn" : "chatOff"));
@@ -159,6 +199,9 @@ export function GuestsSection({ ctx, staged }) {
   const [sendState, setSendState] = useState({}), [now, setNow] = useState(() => Date.now());
   const [viewedGuest, setViewedGuest] = useState(null);
   const [status, setStatus] = useState(null);                 // { kind: "waiting" } | { kind: "failed", error }
+  const [dcConn, setDcConn] = useState(""), [dcQuery, setDcQuery] = useState(""), [dcBusy, setDcBusy] = useState(false);
+  const [dcResult, setDcResult] = useState(null);             // { matches } | { error }
+  const [knownDiscord, setKnownDiscord] = useState({});       // { "adapter:userId": { username, displayName, avatarUrl } }
   const load = async () => {
     let r = null;
     try { r = await api("/api/settings/guests"); } catch { r = null; }
@@ -224,15 +267,43 @@ export function GuestsSection({ ctx, staged }) {
   const set = (patch) => { setStatus(null); setF((x) => ({ ...x, ...patch })); };
   const setGrant = (k, grant) => { setStatus(null); setF((x) => { const g = { ...(x.grants || {}) }; if (grant) g[k] = grant; else delete g[k]; return { ...x, grants: g }; }); };
   const guests = (overview && overview.guests) || [];
+  const connections = (overview && overview.connections) || [];
+  const discordConnections = connections.filter((c) => c.type === "discord");
+  const activeDcConn = discordConnections.some((c) => c.id === dcConn) ? dcConn : (discordConnections[0] ? discordConnections[0].id : "");
   const instances = (overview && overview.instances) || [];
   const rooms = (overview && Array.isArray(overview.rooms) && overview.rooms) || [];
   const choosable = [...instances, ...rooms.map((r) => r.name)];
   const who = (k) => {
-    const g = guests.find((x) => accountKey(x) === k), p = (people || []).find((x) => accountKey(x) === k);
+    const g = guests.find((x) => accountKey(x) === k), p = (people || []).find((x) => accountKey(x) === k), d = knownDiscord[k];
     const grant = (f.grants && f.grants[k]) || (original.grants && original.grants[k]);
     const at = k.indexOf(":");
-    return { key: k, adapterId: k.slice(0, at), userId: k.slice(at + 1), name: (p && p.name) || (g && g.name) || (grant && grant.name) || k.slice(at + 1),
-      platform: (g && g.platform) || (p && p.platform) || "", username: p && p.username, wrote: (p && p.instances) || [], guest: g };
+    return { key: k, adapterId: k.slice(0, at), userId: k.slice(at + 1), name: (d && d.displayName) || (p && p.name) || (grant && grant.name) || (g && g.name) || k.slice(at + 1),
+      platform: (g && g.platform) || (p && p.platform) || (d ? "discord" : ""), username: (d && d.username) || (p && p.username), wrote: (p && p.instances) || [], guest: g };
+  };
+  const lookupDiscord = async () => {
+    if (dcBusy) return;
+    const qText = dcQuery.trim();
+    if (!activeDcConn || !qText) { setDcResult({ error: ga("discordInvalid") }); return; }
+    setDcBusy(true); setDcResult(null);
+    let r = null;
+    try { r = await api("/api/settings/guests/lookup-discord", { method: "POST", body: JSON.stringify({ adapterId: activeDcConn, query: qText }) }); } catch { r = null; }
+    setDcBusy(false);
+    const b = (r && r.body) || {};
+    if (r && r.ok && Array.isArray(b.matches)) { setDcResult({ matches: b.matches }); return; }
+    const errKey = b.code === "not_member" ? "discordNotMember"
+      : b.code === "fleet_admin" ? "discordFleetAdmin"
+      : b.code === "rate_limited" ? "discordRateLimited"
+      : b.code === "invalid_query" ? "discordInvalid"
+      : "discordFailed";
+    setDcResult({ error: ga(errKey) });
+  };
+  const addDiscordMatch = (m) => {
+    const k = accountKey(m);
+    setKnownDiscord((prev) => ({ ...prev, [k]: { username: m.username, displayName: m.displayName, avatarUrl: m.avatarUrl } }));
+    if (!(f.grants && own(f.grants, k))) {
+      setGrant(k, { ...(m.displayName ? { name: m.displayName.slice(0, 100) } : {}), instances: [] });
+    }
+    setViewedGuest(k); setEditing(k);
   };
   // "Start from today's guests": each guest's current reach, as a grant (staged like any edit).
   const convert = () => {
@@ -268,7 +339,7 @@ export function GuestsSection({ ctx, staged }) {
     const code = (mine && mine.result && mine.result.outcome) ? mine.result : person.guest && person.guest.code;
     if (code && code.outcome === "dm_failed") {
       const text = code.platform === "telegram" && code.startUrl ? tn("grantsDmFailedTg", person.name, code.startUrl)
-        : code.platform === "discord" && /cannot send messages/i.test(code.reason || "") ? tn("grantsDmFailedDiscord", person.name)
+        : code.platform === "discord" && /cannot send messages|50007|unknown (?:user|member)/i.test(code.reason || "") ? ga("dmFailedDiscord", person.name)
         : tn("grantsDmFailed", person.name, code.reason || "");
       return html`<span class="g-state warn" role="status">${text}</span>`;
     }
@@ -358,7 +429,26 @@ export function GuestsSection({ ctx, staged }) {
             <span class="g-av" aria-hidden="true">${(p.name || "?").slice(0, 1).toUpperCase()}</span>
             <div class="g-id"><strong>${p.name}</strong> <span class="note">${PLATFORMS[p.platform] || p.platform}${p.username ? ` · @${p.username}` : ""} · <span class="g-when">${tn("grantsLastSeen", dateTimeText(p.lastSeen))}</span></span>
               ${p.instances && p.instances.length ? html`<div class="note">${wroteTo(p.instances)}</div>` : null}</div>
-            <button type="button" class="btn btn-sm" onClick=${() => { const k = accountKey(p); setGrant(k, { ...(p.name ? { name: p.name } : {}), instances: choosable.filter((n) => (p.instances || []).includes(n)) }); setEditing(k); }}>${tn("grantsChoose")}</button></li>`)}</ul>`}</div></details>`}
+            <button type="button" class="btn btn-sm" onClick=${() => { const k = accountKey(p); setGrant(k, { ...(p.name ? { name: p.name } : {}), instances: choosable.filter((n) => (p.instances || []).includes(n)) }); setViewedGuest(k); setEditing(k); }}>${tn("grantsChoose")}</button></li>`)}</ul>`}
+        ${discordConnections.length ? html`<div class="g-discord-add" id="grantsDiscordAdd">
+          <h4>${ga("discordTitle")}</h4>
+          <p class="note">${ga("discordHint")}</p>
+          <div class="g-discord-form">
+            ${discordConnections.length > 1 ? html`<select class="input" id="grantsDiscordConn" aria-label=${ga("discordConnection")} value=${activeDcConn} onChange=${(e) => { setDcConn(e.target.value); setDcResult(null); }}>${discordConnections.map((c) => html`<option key=${c.id} value=${c.id}>${c.id}</option>`)}</select>` : null}
+            <input type="text" class="input g-search" id="grantsDiscordQuery" value=${dcQuery} aria-label=${ga("discordPlaceholder")} placeholder=${ga("discordPlaceholder")}
+              onInput=${(e) => setDcQuery(e.target.value)} onKeyDown=${(e) => { if (e.key === "Enter" && !e.isComposing && !dcBusy) { e.preventDefault(); lookupDiscord(); } }} />
+            <button type="button" class="btn btn-sm" id="grantsDiscordLookup" disabled=${dcBusy || !dcQuery.trim()} onClick=${lookupDiscord}>${dcBusy ? ga("discordLooking") : ga("discordLookup")}</button>
+          </div>
+          ${dcResult && dcResult.error ? html`<p class="note g-error" id="grantsDiscordError" role="alert">${dcResult.error}</p>` : null}
+          ${dcResult && Array.isArray(dcResult.matches) ? html`<ul class="g-pick" id="grantsDiscordMatches">${dcResult.matches.map((m) => {
+            const k = accountKey(m), exists = !!(f.grants && own(f.grants, k));
+            return html`<li key=${k} class="g-cand" data-account=${k}>
+              ${isSafeAvatarDataUrl(m.avatarUrl) ? html`<img class="g-av g-av-img" src=${m.avatarUrl} alt="" />`
+                : html`<span class="g-av" aria-hidden="true">${(m.displayName || m.username || "?").slice(0, 1).toUpperCase()}</span>`}
+              <div class="g-id"><strong>${m.displayName}</strong> <span class="note">${PLATFORMS.discord}${` · @${m.username} · ${m.userId}`}</span></div>
+              <button type="button" class="btn btn-sm" onClick=${() => addDiscordMatch(m)}>${exists ? ga("discordAdded") : ga("discordChoose")}</button></li>`;
+          })}</ul>` : null}
+        </div>` : null}</div></details>`}
     </fieldset>
     ${overview && overview.audit ? html`<details class="s-guest-audit"><summary>${tn("grantsRecent")}</summary>${!overview.audit.length ? html`<p class="note" id="grantsRecentNone">${tn("grantsRecentNone")}</p>`
       : html`<ul class="g-audit" id="grantsRecentList">${overview.audit.map((e, i) => html`<li key=${`${e.at}-${i}`} class="g-audit-row" data-kind=${e.kind}>

@@ -77,6 +77,13 @@ export type TopicPresence =
   | { status: "missing"; generation?: number; evidence: TopicMissingEvidence }
   | { status: "unknown"; generation?: number; reason: string; detail?: string };
 
+export interface DiscordGuildMemberMatch {
+  userId: string;
+  username: string;
+  displayName: string;
+  avatarUrl: string | null;
+}
+
 export interface ChannelAdapter extends EventEmitter {
   readonly type: string;
   readonly id: string;
@@ -116,6 +123,11 @@ export interface ChannelAdapter extends EventEmitter {
    * own bot token; rejects on any platform error (the caller then treats the user as not a member).
    */
   isGroupMember?(groupId: string, userId: string): Promise<boolean>;
+  /**
+   * #5582: look up a non-bot member strictly within this adapter's configured guild by snowflake ID or @username,
+   * using Discord REST endpoints that require no GuildMembers privileged intent.
+   */
+  resolveGuildMember?(query: string): Promise<DiscordGuildMemberMatch[]>;
   /**
    * #1920 §3.2: whether a user can see this channel (a Discord ClassicBot room): a member of its guild with View
    * Channel there. False when they are not (left the guild, or no view permission); rejects on any other platform
