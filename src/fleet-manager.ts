@@ -26163,7 +26163,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const provider = usageProviderIdForBackend(backend);
     const providerId = provider ? (profile ? `${provider}:${profile}` : provider) : null;
     const resetsAt = daemonResetAt ?? (providerId ? cachedAccountResetAt(providerId) : null);
-    const resumeFailed = this.quotaResumeFailed.has(name) ? true as const : undefined;
+    const resumeFailed = this.quotaResumeFailed?.has(name) ? true as const : undefined;
     if (pauseReason === "opencode2_ultra") {
       return {
         key: profile ? `opencode2:google-ai:${profile}` : "opencode2:google-ai",
@@ -26255,7 +26255,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
             const account = this.usageAccountForInstance(name, null, pauseInfo.resetAt);
             return { model: account.label, since: pauseInfo.since, account };
           }
-          this.quotaResumeFailed.delete(name);
+          this.quotaResumeFailed?.delete(name);
           return null;
         })(),
         connectorSignin: this.daemons.get(name)?.connectorSignin?.() ?? null,
