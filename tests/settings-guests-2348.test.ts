@@ -583,7 +583,7 @@ describe("#5582: Add by Discord ID / @username", () => {
     lookupAnswer = { status: 409, body: { ok: false, code: "fleet_admin" } };
     await w.click(w.$("#grantsDiscordLookup"));
     await settle(6);
-    expect(w.$("#grantsDiscordError").textContent).toContain("fleet admin");
+    expect(w.$("#grantsDiscordError").textContent).toContain("Fleet admin");
 
     sendCodeAnswer = { ok: false, outcome: "dm_failed", platform: "discord", reason: "Cannot send messages to this user (50007)" };
     try {
@@ -597,7 +597,7 @@ describe("#5582: Add by Discord ID / @username", () => {
       await wZh.type(wZh.$("#grantsDiscordQuery"), "999999999999999999");
       await wZh.click(wZh.$("#grantsDiscordLookup"));
       await settle(6);
-      expect(wZh.$("#grantsDiscordError").textContent).toContain("尚未加入這個伺服器");
+      expect(wZh.$("#grantsDiscordError").textContent).toContain("不在這個伺服器裡");
       await wZh.click(wZh.button("傳送裝置登入碼", wZh.row("dc:111")));
       await settle(6);
       expect(wZh.row("dc:111").textContent).toContain("允許來自伺服器成員的私訊");
