@@ -21,7 +21,7 @@ describe("M-4804 the phone drawer's filter at the bottom", () => {
   it("a short view scrolls the whole drawer with the filter held at its bottom; the keyboard up makes the drawer the visible view", () => {
     const short = /@media \(max-height: 500px\) \{([\s\S]*?)\n  \}/.exec(css.slice(css.indexOf("M-4804")))![1];
     expect(short).toContain(".sidebar.fleet-side .v-filter { position: sticky; bottom: 0; z-index: 2; background: var(--bg-sidebar); }");
-    expect(rule(".kb-open .sidebar.fleet-side")).toBe(" bottom: auto; height: var(--view-h, 100dvh); ");
+    expect(rule(".kb-open .sidebar.fleet-side")).toBe(" bottom: auto; height: var(--view-h, 100dvh); padding-bottom: 0; ");
   });
   it("#5515 holds: beside its own + the filter row and the tiles end var(--s-2) from the edge; the desk's filter stays sticky at the list's bottom", () => {
     expect(rule(".sidebar.fleet-side:has(.v-filter-new) .v-filter")).toContain("padding-right: var(--s-2);");
