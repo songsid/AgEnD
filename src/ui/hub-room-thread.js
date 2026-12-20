@@ -1132,7 +1132,7 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
         if (!viewDirty && st.view.length > 0 && !outbox.list().length && detailRenderKey(st.detail) === prevKey) notify();
         else changed();
         if (!st.loaded) { dirtyWhileParked = false; pinsDirty = false; void refresh(); return; }
-        if (dirtyWhileParked) { dirtyWhileParked = false; void catchUp(); }
+        if (dirtyWhileParked || outbox.list().length > 0) { dirtyWhileParked = false; void catchUp(); }
         if (pinsDirty || (pinsOn && st.pins === null)) { pinsDirty = false; void readPins(); }
         return;
       }
