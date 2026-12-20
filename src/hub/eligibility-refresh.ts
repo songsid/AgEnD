@@ -23,6 +23,23 @@ export const HUB_ELIGIBILITY_RETRY_MS = 15 * 60_000;
 
 type Log = (level: "info" | "warn", message: string, meta?: Record<string, unknown>) => void;
 
+/** Keep the idle poll, but drain a backlog in small turns. Start the delay after
+ * settlement so a slow directory never accumulates queued ticks. */
+export const HUB_ELIGIBILITY_BUSY_MS = 1_000;
+export function scheduleEligibilityRefresh(tick: () => Promise<number>) {
+  let closed = false;
+  async function run() {
+    let count = 0;
+    try { count = await tick(); } catch { /* resume at idle pace */ }
+    if (!closed) timer = setTimeout(run, count === HUB_ELIGIBILITY_PER_TICK ? HUB_ELIGIBILITY_BUSY_MS : HUB_ELIGIBILITY_TICK_MS).unref();
+  }
+  let timer = setTimeout(run, HUB_ELIGIBILITY_TICK_MS).unref();
+  return () => { closed = true; clearTimeout(timer); };
+}
+
+type Candidate = { person: string; realm: string; object_id: string; nested?: string };
+const key = (row: Candidate) => row.nested === undefined ? row.person : row.person + "\n" + row.nested;
+
 export function createHubEligibilityRefresh(core: HubCore, log?: Log) {
   const warn = createLogLimiter((level, message, meta) => log?.(level, message, meta));
   const later = new Map<string, number>();       // person → not before (a read that could not be made)
@@ -35,51 +52,49 @@ export function createHubEligibilityRefresh(core: HubCore, log?: Log) {
       try {
         const now = core.now();
         for (const [k, at] of later) if (at <= now) later.delete(k);
-        const due = core.atomic((db) => db.prepare(`SELECT person, realm, object_id FROM hub_people WHERE status IN ('active','disabled') AND last_checked_at<=?
-          ORDER BY last_checked_at, person LIMIT ?`).all(now - HUB_ELIGIBILITY_REFRESH_MS, HUB_ELIGIBILITY_PER_TICK + later.size) as
-          { person: string; realm: string; object_id: string }[]);
-        // Fable R2: behind (more people than the pace covers, or a long outage)? Say so, never who. Their next use reads
-        // them live (HubCore.current), so the warning is about load, not about safety.
-        const overdue = core.atomic((db) => (db.prepare("SELECT COUNT(*) AS n FROM hub_people WHERE status='active' AND last_checked_at<=?").get(now - HUB_ELIGIBILITY_STALE_MS) as { n: number }).n);
-        // M-4150 B (the leader): kept group facts unused for 7 days go; only the ones in use are refreshed.
-        const overdueGroups = core.atomic((db) => {
+        const cutoff = now - HUB_ELIGIBILITY_REFRESH_MS;
+        const { due, overdue, overdueGroups } = core.atomic(db => {
           db.prepare("DELETE FROM hub_people_groups WHERE last_used_at<=?").run(now - HUB_GROUPS_UNUSED_MS);
-          return (db.prepare("SELECT COUNT(*) AS n FROM hub_people_groups WHERE observed_at<=?").get(now - HUB_ELIGIBILITY_STALE_MS) as { n: number }).n;
+          const stale = now - HUB_ELIGIBILITY_STALE_MS;
+          const overdue = (db.prepare("SELECT COUNT(*) AS n FROM hub_people WHERE status='active' AND last_checked_at<=?").get(stale) as { n: number }).n;
+          const overdueGroups = (db.prepare("SELECT COUNT(*) AS n FROM hub_people_groups WHERE observed_at<=?").get(stale) as { n: number }).n;
+          const limit = HUB_ELIGIBILITY_PER_TICK + later.size;
+          const ready = (row: Candidate) => !later.has(key(row)) && core.canRefresh(personFromRow(row));
+          const people = (db.prepare(`SELECT person, realm, object_id FROM hub_people WHERE status IN ('active','disabled') AND last_checked_at<=?
+            ORDER BY last_checked_at, person LIMIT ?`).all(cutoff, limit) as Candidate[]).filter(ready);
+          const groups = (db.prepare(`SELECT g.person, g.nested, p.realm, p.object_id FROM hub_people_groups g
+            JOIN hub_people p ON p.person=g.person WHERE p.status='active' AND g.observed_at<=?
+            ORDER BY g.observed_at, g.person, g.nested LIMIT ?`).all(cutoff, limit) as Candidate[]).filter(ready);
+          // Each queue gets half a full turn. Lend unused slots to the other queue.
+          const take = Math.max(HUB_ELIGIBILITY_PER_TICK / 2, HUB_ELIGIBILITY_PER_TICK - groups.length);
+          return { due: people.slice(0, take).concat(groups).slice(0, HUB_ELIGIBILITY_PER_TICK), overdue, overdueGroups };
         });
         if (overdue + overdueGroups > 0) warn("warn", "Hub eligibility refresh is behind", { overdue, ...(overdueGroups ? { overdueGroups } : {}) }, "behind");
         let read = 0;
         for (const row of due) {
-          if (read >= HUB_ELIGIBILITY_PER_TICK) break;
-          if (later.has(row.person)) continue;
-          read++;
-          try { await core.readEligibility(personFromRow(row), true, "eligibility-refresh"); }
-          catch (error) {
-            const code = error instanceof HubProtocolError ? error.code : "error";
-            if (code === "revoked") break;                // the Hub is closing or was replaced: stop here
-            later.set(row.person, now + HUB_ELIGIBILITY_RETRY_MS);
-            warn("warn", "Hub eligibility refresh deferred", { cause: code }, code);
-            if (code === "backpressure") break;           // the directory reads are full now: the next tick goes on
-          }
-        }
-        // M-4150 B: then the kept AD group facts of active people, oldest first, in what is left of this tick's pace.
-        if (read >= HUB_ELIGIBILITY_PER_TICK) return read;
-        const groupsDue = core.atomic((db) => db.prepare(`SELECT g.person, g.nested, p.realm, p.object_id FROM hub_people_groups g
-          JOIN hub_people p ON p.person=g.person WHERE p.status='active' AND g.observed_at<=?
-          ORDER BY g.observed_at, g.person, g.nested LIMIT ?`).all(now - HUB_ELIGIBILITY_REFRESH_MS, HUB_ELIGIBILITY_PER_TICK + later.size) as
-          { person: string; nested: string; realm: string; object_id: string }[]);
-        for (const row of groupsDue) {
-          if (read >= HUB_ELIGIBILITY_PER_TICK) break;
-          const key = `${row.person}\n${row.nested}`;
-          if (later.has(key)) continue;
+          const who = personFromRow(row);
+          if (!core.live()) break;
+          // A previous await may have let a sign-in, forced check or disable retire this work.
+          if (!core.canRefresh(who)) continue;
+          const nested = row.nested;
+          if (read && !core.atomic(db => nested === undefined
+            ? db.prepare("SELECT 1 FROM hub_people WHERE person=? AND status IN ('active','disabled') AND last_checked_at<=?").get(row.person, cutoff)
+            : db.prepare(`SELECT 1 FROM hub_people_groups g JOIN hub_people p ON p.person=g.person
+                WHERE g.person=? AND g.nested=? AND p.status='active' AND g.observed_at<=? AND g.last_used_at>?`)
+                .get(row.person, nested, cutoff, core.now() - HUB_GROUPS_UNUSED_MS))) continue;
           read++;
           try {
-            const facts = await core.readGroups(personFromRow(row), row.nested ? row.nested.split(",") : [], false);
-            if (facts.kind === "unknown") { later.set(key, now + HUB_ELIGIBILITY_RETRY_MS); warn("warn", "Hub group refresh deferred", { cause: "unavailable" }, "groups-unavailable"); }
+            if (nested === undefined) await core.readEligibility(who, true, "eligibility-refresh");
+            else {
+              const facts = await core.readGroups(who, nested ? nested.split(",") : [], false);
+              if (facts.kind === "unknown") throw new HubProtocolError("unavailable");
+            }
           } catch (error) {
             const code = error instanceof HubGroupReadOverload ? "backpressure" : error instanceof HubProtocolError ? error.code : "error";
             if (code === "revoked") break;
-            later.set(key, now + HUB_ELIGIBILITY_RETRY_MS);
-            warn("warn", "Hub group refresh deferred", { cause: code }, `groups-${code}`);
+            later.set(key(row), core.now() + HUB_ELIGIBILITY_RETRY_MS);
+            if (nested === undefined) warn("warn", "Hub eligibility refresh deferred", { cause: code }, code);
+            else warn("warn", "Hub group refresh deferred", { cause: code }, `groups-${code}`);
             if (code === "backpressure") break;
           }
         }
