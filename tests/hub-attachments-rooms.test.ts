@@ -164,3 +164,18 @@ it("P2: an upload is refused before its body is read — unknown room, no featur
   await rig.http.receive(rig.frame("exposure.snapshot", { revision: 1, exposures: w.es }, older) as never, older);
   expect(await heldUpload(rig, w.a, w.rooms[0]!)).toBe(400);
 });
+
+it("refuses a download when the grant is revoked while opening the segments", async () => {
+  const r = rig = await s3bRig({ attachments: true }), w = await world(r);
+  const f = await w.upload(w.rooms[0]!, "private.txt", "restricted bytes");
+  const store = r.httpDeps.attachments!, download = store.download.bind(store);
+  let revoked = false;
+  vi.spyOn(store, "download").mockImplementationOnce(async (...args) => {
+    const bytes = await download(...args);
+    revoked = (await r.fixtureRevokeGrant(w.o, w.grants[0], 1)).status === 200;
+    return bytes;
+  });
+  const reply = await r.call(w.a, "GET", f.json.file.url);
+  expect(revoked).toBe(true);
+  expect([403, 404, 410]).toContain(reply.status);
+});

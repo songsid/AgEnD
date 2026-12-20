@@ -1564,7 +1564,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
         await guard(() => owner.uploadAdmit(ctx, roomId, Number(declared)));
         const bytes = await readRaw(req, Number(declared)); if (!live()) throw new HubProtocolError("unavailable");
         if (bytes.length !== Number(declared)) throw new HubProtocolError("invalid");
-        return send(res, 200, { file: await guard(() => owner.upload(ctx, roomId, name, bytes)) });
+        return send(res, 200, { file: await guard(() => owner.upload(ctx, roomId, name, bytes, undefined, () => live() && !res.destroyed)) });
       } finally {
         const n = (uploading.get(s.sessionId) ?? 1) - 1; if (n > 0) uploading.set(s.sessionId, n); else uploading.delete(s.sessionId); uploadingTotal--;
       }
@@ -1588,7 +1588,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
     if ((r = m(/^\/hub\/v1\/rooms\/([^/]+)\/files\/([^/]+)(\/inline)?$/))) {
       if (method !== "GET") throw new HttpError(405, "method");
       const roomId = uuid(r[1]), fileId = uuid(r[2]); signedIn();
-      const file = await guard(() => (groupRooms.has(roomId) ? groupRooms : rooms).download(ctx, roomId, fileId));
+      const file = await guard(() => (groupRooms.has(roomId) ? groupRooms : rooms).download(ctx, roomId, fileId, () => live() && !res.destroyed));
       // Never executed or sniffed: a download, in a sandbox; only a magic-checked image may show inline when asked.
       const inline = (query.get("inline") === "1" || r[3] === "/inline") && file.image;
       res.writeHead(200, { "Content-Type": file.mime, "Content-Length": String(file.bytes.length), "X-Content-Type-Options": "nosniff",
@@ -1963,7 +1963,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       }
       case "attachment.get": return { ...reply, type: "attachment.chunk", payload: await (groupRooms.agents.ownsFile(frame.payload.id)
         ? groupRooms.agents.attachmentGet(frame.payload, link) : rooms.attachmentGet(frame.payload, link)) };
-      case "attachment.put": return { ...reply, type: "attachment.ack", payload: rooms.attachmentPut(frame.payload, link) };
+      case "attachment.put": return { ...reply, type: "attachment.ack", payload: await rooms.attachmentPut(frame.payload, link) };
       case "error": return;
     }
   }
