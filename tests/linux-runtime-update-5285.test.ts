@@ -248,6 +248,19 @@ describe.runIf(process.platform === "linux")("target handoff (#5285)", () => {
     r.turns.close();
   });
 
+  it("refuses to stop for an update while a terminal survives disconnect", async () => {
+    const r = await ready();
+    let exit!: () => void;
+    const active = r.turns.startTerminal(1, { requestId: randomUUID(), agentId: randomUUID() },
+      () => new Promise(resolve => { exit = () => resolve("completed"); }));
+    r.turns.disconnect(1);
+    await expect(r.update()).rejects.toThrow();
+    expect(r.stop).not.toHaveBeenCalled();
+    exit();
+    await active;
+    r.turns.close();
+  });
+
   it.each(["busy", "unknown", "other", "receipt", "staged", "binding", "installed", "locked"])("blocks %s before stop", async kind => {
     const r = await ready();
     if (kind === "busy") r.state.idle = false;

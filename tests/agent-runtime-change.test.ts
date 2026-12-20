@@ -1,3 +1,7 @@
+import { LinuxTurns } from "../src/linux-runtime-turns.js";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { LinuxDashboard } from "../src/linux-runtime-dashboard.js";
 import {describe,it,expect,vi} from "vitest";
 import {AgentRuntimeChanges,type AgentRuntimeChangeHost} from "../src/agent-runtime-change.js";
@@ -16,6 +20,26 @@ function rig(){
   setValid:(v:boolean)=>{valid=v;},setIdle:(v:boolean)=>{idle=v;},advance:()=>{epoch++;},setGeneration:(v:string)=>{generation=v;},replace:()=>{config={...config};}};
 }
 describe("Agent runtime ownership",()=>{
+ it.runIf(process.platform === "linux")("blocks a switch until the paired terminal confirms exit",async()=>{
+  const dir=mkdtempSync(join(tmpdir(),"terminal-switch-")), r=rig();
+  const turns=new LinuxTurns(dir,machineId);
+  turns.connect(machineId,1);
+  turns.reconcile(1,[]);
+  r.host.idle=()=>!turns.busy(machineId);
+  const wait=held();
+  const active=turns.startTerminal(1,{agentId:machineId,requestId},async()=>{await wait.promise;return "completed";});
+  try {
+   turns.disconnect(1);
+   await expect(r.service.change("agent-1",r.target(),r.allowed)).rejects.toThrow("Wait for this Agent");
+   expect(r.stop).not.toHaveBeenCalled();
+   expect(r.save).not.toHaveBeenCalled();
+  } finally {
+   wait.release();
+   await active;
+   turns.close();
+   rmSync(dir,{recursive:true,force:true});
+  }
+ });
  it("claims before allocation, reuses an identical retry and preserves one Fleet identity and chat history",async()=>{
   const r=rig(),wait=held(),implementation=r.prepare.getMockImplementation()!;r.prepare.mockImplementationOnce(async(...args)=>{await wait.promise;return implementation(...args);});
   const body=r.target(),one=r.service.change("agent-1",body,r.allowed),two=r.service.change("agent-1",body,r.allowed);
