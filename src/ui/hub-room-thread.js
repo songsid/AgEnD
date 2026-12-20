@@ -619,7 +619,7 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
   // M-3340: `pins` — my own pins in this group room (null: this Hub offers none, or not read yet); nobody else's, ever.
   // `error`: the room read's (a refusal, or a read that failed with nothing read yet); `pageError`: the message pages'. Kept
   // apart (Prism on #4841): a page's outcome never writes over, or clears, what the room's read said.
-  const st = { live: true, parked: false, revalidating: false, verified: false, readingUp: false, detail: null, messages: [], loaded: false, error: null, pageError: null, removed: false, more: false, view: [], pins: null };
+  const st = { live: true, parked: false, revalidating: false, needsRevalidate: false, readingUp: false, detail: null, messages: [], loaded: false, error: null, pageError: null, removed: false, more: false, view: [], pins: null };
   let loadingOlder = false, findingQuoted = false, dirtyWhileParked = false, pinsDirty = false, viewDirty = true, revalidateSeq = 0;
   let cachedNamesMembers = null, cachedNamesLang = null, cachedNames = new Map();
   let cachedWorkers = [], cachedPendingAnswers = [], cachedOpenQuestions = [];
@@ -721,7 +721,7 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
   };
   const wipe = () => {
     st.detail = null; st.messages = []; st.view = []; st.pins = null;
-    st.loaded = false; st.more = false; st.verified = false; st.revalidating = false; viewDirty = true;
+    st.loaded = false; st.more = false; st.needsRevalidate = true; st.revalidating = false; viewDirty = true;
     cachedWorkers = []; cachedPendingAnswers = []; cachedOpenQuestions = [];
     rowAt.clear(); askAt.clear(); liveAsk.clear(); entered.clear(); expanded.clear();
   };
@@ -828,7 +828,7 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
         if (!st.live || st.removed || req <= detailApplied) return false;
         if (d?.ok) {
           if (REFUSALS.has(st.error)) return false;
-          st.verified = true;
+          st.needsRevalidate = false;
           if (since !== detailEvent && st.detail) return false;
           detailApplied = req; st.detail = withLivePresence(d, presenceSince); st.error = null; return true;
         }
@@ -1107,13 +1107,13 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
   function park() {
     if (!st.live) return;
     revalidateSeq++;
-    st.parked = true; st.readingUp = false; st.revalidating = false;
+    st.parked = true; st.readingUp = false; st.revalidating = false; st.needsRevalidate = true;
     trimLive();
   }
   function resume() {
     if (!st.live || st.removed || REFUSALS.has(st.error)) return false;
     const seq = ++revalidateSeq;
-    st.parked = false; st.revalidating = true; st.verified = false;
+    st.parked = false; st.revalidating = true; st.needsRevalidate = true;
     notify();
     void askDetail().then((a) => {
       if (!st.live || st.removed || REFUSALS.has(st.error)) return;
@@ -1128,7 +1128,7 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
         const prevKey = detailRenderKey(st.detail);
         a.take();
         if (st.removed || REFUSALS.has(st.error)) return;
-        st.verified = true; st.revalidating = false; st.error = null;
+        st.needsRevalidate = false; st.revalidating = false; st.error = null;
         if (!viewDirty && st.view.length > 0 && !outbox.list().length && detailRenderKey(st.detail) === prevKey) notify();
         else changed();
         if (!st.loaded) { dirtyWhileParked = false; pinsDirty = false; void refresh(); return; }
@@ -1136,7 +1136,7 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
         if (pinsDirty || (pinsOn && st.pins === null)) { pinsDirty = false; void readPins(); }
         return;
       }
-      st.verified = false; st.revalidating = false;
+      st.needsRevalidate = true; st.revalidating = false;
       if (!REFUSALS.has(st.error)) st.error = d?.code || "failed";
       changed();
     });
@@ -1148,7 +1148,7 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
     subscribe(fn) { subs.add(fn); return () => subs.delete(fn); },
     subscribePresence(fn) { presenceSubs.add(fn); return () => presenceSubs.delete(fn); },
     detail: () => st.detail, raw: () => st.messages, messages: () => st.view, loaded: () => st.loaded, error: () => st.error || st.pageError, readError: () => st.error,
-    readyForDisplay: () => st.live && !st.removed && !REFUSALS.has(st.error) && st.verified && !st.revalidating,
+    readyForDisplay: () => st.live && !st.removed && !REFUSALS.has(st.error) && !st.needsRevalidate && !st.revalidating,
     isParked: () => st.parked,
     setReadingUp(on) {
       const next = !!on;

@@ -1603,7 +1603,7 @@ function disposeKeptHubThread(key, own = true) {
   if (!e) return;
   keptHubThreads.delete(key);
   try { e.thread.dispose(own); } catch { /* disposed */ }
-  try { e.list.remove(); } catch { /* detached */ }
+  try { e.list.textContent = ""; e.list.remove(); } catch { /* detached */ }
   e.sink = null;
 }
 function dropDirectStoreEntry(key, forceStop = false) {
@@ -1905,6 +1905,7 @@ function HubThread({ store, parkKey = "", name, panelKey, threadRef, extra = nul
       } else {
         if (canPool && keptHubThreads.get(parkKey) === e) keptHubThreads.delete(parkKey);
         thread.dispose(true);
+        list.textContent = "";
         list.remove();
       }
     };

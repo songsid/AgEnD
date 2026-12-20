@@ -1188,14 +1188,16 @@ export function createThread(list, scroller, opts) {
       return;
     }
     opts.onEmpty(false);
-    // W2-11: exact warm reattach fast path — when the store's projected view array and mention labels are identical
-    // and no row carries dynamic buttons/polls/outgoing state, the parked DOM is already current: skip draw()/msgHtml().
+    // W2-11: exact warm reattach fast path — only on parked-thread reattach (`"restore" in renderOpts`) when no
+    // external live-lookup renderer (`opts.taskRefs`) is active, the store's projected view array and mention labels are
+    // identical, and no row carries dynamic buttons/polls/outgoing state: the parked DOM is already current.
     const curFocus = focusOn();
     const curMentions = opts.mentionLabels?.();
-    if (msgs === lastRenderedMsgs && drawnRows.length > 0 && !renderOpts.refilter && !renderOpts.liveSteps
+    const reattach = "restore" in renderOpts && !opts.taskRefs;
+    if (reattach && msgs === lastRenderedMsgs && drawnRows.length > 0 && !renderOpts.refilter && !renderOpts.liveSteps
       && !curFocus && !lastRenderedFocusOn && !lastHasDynamic && !outgoingKeys.size && !pollNodes.size
       && sameMentionLabels(curMentions, lastRenderedMentionLabels)
-      && !("restore" in renderOpts && renderOpts.restore != null && startIndex() > 0)) {
+      && !(renderOpts.restore != null && startIndex() > 0)) {
       { const day = dayKey(); if (day !== labelled) relabel(day); }
       armDay(); armPolls();
       const w = list.clientWidth || 0;
@@ -1220,7 +1222,7 @@ export function createThread(list, scroller, opts) {
     }
     // A position to return to that is not the bottom needs the messages above it: all of them, at once (as before).
     if ("restore" in renderOpts && renderOpts.restore != null) firstKey = msgKey(msgs[0]);
-    const added = draw({ liveSteps: renderOpts.liveSteps });
+    const added = draw({ liveSteps: renderOpts.liveSteps, reattach });
     lastRenderedMsgs = msgs;
     lastRenderedMentionLabels = curMentions;
     lastRenderedFocusOn = curFocus;
@@ -1312,8 +1314,8 @@ export function createThread(list, scroller, opts) {
         continue;
       }
       if (x.buttons || x.outgoing || x.secretRequest) hasDynamic = true;
-      // Filling in older messages or reusing an identical non-interactive row: node is already current — skip msgHtml().
-      if (have && have.x === x && (drawOpts.older || (!x.buttons && !x.outgoing && !x.secretRequest && sameMentionLabels(have.mentionLabels, mentionLabels)))) {
+      // Filling in older messages or warm-reattaching an identical non-interactive row: node is already current — skip msgHtml().
+      if (have && have.x === x && (drawOpts.older || (drawOpts.reattach && !x.buttons && !x.outgoing && !x.secretRequest && sameMentionLabels(have.mentionLabels, mentionLabels)))) {
         const want = prev ? prev.nextSibling : list.firstChild;
         if (have.node !== want) { if (have.node.parentNode === list) stopIn(have.node); list.insertBefore(have.node, want); }
         prev = have.node;
@@ -1565,7 +1567,6 @@ export function createThread(list, scroller, opts) {
     }
     for (const v of nodes.values()) v.handle?.unmount();
     nodes.clear(); pollNodes.clear(); outgoingKeys.clear(); rovingNode = null;
-    list.textContent = "";
     armDay();
     armPolls();
   }
