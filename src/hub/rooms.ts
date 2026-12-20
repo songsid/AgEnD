@@ -97,6 +97,18 @@ export interface HubRoomEntryView extends HubRoomEntry {
   /** M-3596: an open question's progress — when it was handed to the agent, else how many open questions to it came first. */
   reopened?:true; ownPost?:true; startedAt?: number; ahead?: number; idempotencyKey?: string; via?:{id:string;name:string}; buttons?: import("./answer-button-set.js").HubButtonSetView; pollResult?: true; expired?: boolean; questionRemoved?: "author" | "retention" | "with-question"; answerRemoved?: "owner" | "retention" | "with-question"; deletedQuestionAndAnswer?: true; retentionDays?: number; questionFiles?: HubFileView[]; answerFiles?: HubFileView[] }
 /** Internal event selection, never a browser-supplied history option. Authority and projection remain shared. */
+interface DirectStreamBinding {
+  room: RoomRow;
+  ownerId: string;
+  fleetId: string;
+  deadline: number;
+  generation: number;
+  version: number;
+}
+type DirectReadAccess = Pick<DirectStreamBinding, "room" | "ownerId"> & {
+  asker: import("./types.js").PersonKey;
+  permit: HubOperationPermit;
+};
 type BrowserHistory = {
   person: import("./types.js").PersonKey;
   sessionId: string;
@@ -815,13 +827,84 @@ export class HubRoomsService {
     finally { finish(); }
   }
 
+  /** Only bind active person grants on current Fleet publications. Other rooms
+   * (including rooms created after open) retain the ordinary per-event lookup. */
+  streamBindings(person: string, sessionDeadline: number): DirectStreamBinding[] {
+    return this.core.readAtomic(db => {
+      const rows = db.prepare(`SELECT r.*, e.owner, e.fleet_id, g.expires_at, p.last_checked_at
+        FROM hub_rooms r JOIN hub_exposures e ON e.id=r.exposure_id AND e.owner=r.owner_at_creation
+        JOIN hub_grants g ON g.id=r.grant_id AND g.exposure_id=e.id AND g.owner=e.owner
+        JOIN hub_people p ON p.person=e.owner AND p.status='active'
+        WHERE r.asker=? AND r.state='active' AND g.subject_kind='person' AND g.subject=r.asker
+          AND g.state='active' AND g.starts_at<=? AND e.source_kind='fleet' AND e.state='published'
+          AND e.sharing_paused=0 AND e.revision=g.exposure_revision AND e.revision>e.frozen_through
+        LIMIT 64`).all(person, this.core.now()) as (RoomRow & {
+          owner: string; fleet_id: string; expires_at: number; last_checked_at: number;
+        })[];
+      if (!rows.length) return [];
+      const state = this.core.deps.store.read();
+      const bindings: DirectStreamBinding[] = [];
+      for (const row of rows) {
+        const fleet = state.fleets.find(f => f.id === row.fleet_id);
+        const deadline = Math.min(sessionDeadline, row.expires_at, row.last_checked_at + HUB_ELIGIBILITY_STALE_MS);
+        if (fleet?.status !== "active" || personKeyString(fleet.owner) !== row.owner ||
+          !Number.isSafeInteger(deadline) || deadline <= this.core.now()) continue;
+        bindings.push({ room: row, ownerId: row.owner, fleetId: fleet.id, deadline,
+          generation: fleet.generation, version: state.revocationVersion });
+      }
+      return bindings;
+    });
+  }
+
+  /** The enrolled proof replaces repeated session/eligibility lookups only.
+   * Obtain a fresh role/resource decision (and denial audit) for every event.
+   * Keep projection synchronous from the last policy await through delivery. */
+  async streamDirect(ctx: HubRequestContext, binding: DirectStreamBinding, current: () => boolean,
+    messageId: string | undefined, deliver: (room: HubRoomListItem, entries: HubRoomEntryView[], check: () => void) => void) {
+    const { room, ownerId } = binding, asker = personFromString(room.asker);
+    const groups = this.core.deps.groups;
+    const valid = () => {
+      if (!current() || this.core.deps.groups !== groups) return false;
+      const head = this.core.deps.store.fleetHead(binding.fleetId);
+      return head?.status === "active" && head.generation === binding.generation &&
+        head.revocationVersion === binding.version && this.core.now() < binding.deadline;
+    };
+    if (!valid()) throw new HubProtocolError("revoked");
+    const policy = groups && await this.core.groupExposure(room.exposure_id, asker,
+      { requestId: ctx.requestId, current: valid, listingRead: true });
+    const assertCurrent = () => {
+      policy?.assertCurrent();
+      if (!valid()) throw new HubProtocolError("revoked");
+    };
+    const permit = { assertCurrent };
+    if (messageId !== undefined) {
+      if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}(?::answer)?$/.test(messageId)) throw new HubProtocolError("invalid");
+      const page = this.readSnapshot(ctx, room.id, 0, { before: null, limit: 100, messageId },
+        { asker, room, ownerId, permit });
+      deliver(page.room, page.entries, assertCurrent);
+    } else {
+      const view = this.core.readAtomic(db => {
+        this.askerRoom(db, room.id, asker, this.core.now(), "read-own-room");
+        const row = db.prepare(`${ROOM_VIEW_SQL} WHERE r.id=? AND r.asker=?`).get(room.id, room.asker) as RoomViewRow | undefined;
+        if (!row || row.grant_id !== room.grant_id || row.exposure_id !== room.exposure_id) throw new HubProtocolError("revoked");
+        return this.roomListItem(db, row, this.featuresOf(row.fleet_id));
+      }, permit);
+      deliver(view, [], assertCurrent);
+    }
+  }
+
   private async readCurrent(ctx: HubRequestContext, roomId: string, after: number, page?: RoomPageSelection, listingRead?: true, browser?: BrowserHistory): Promise<{ entries: readonly HubRoomEntryView[]; room: HubRoomListItem; grantProof?: HubGrantSubjectProof; more?: boolean }> {
     if (page && (!Number.isSafeInteger(page.limit) || page.limit < 1 || page.limit > 100)) throw new HubProtocolError("invalid");
     if (page?.messageId !== undefined && (typeof page.messageId !== "string" || page.before !== null || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}(?::answer)?$/.test(page.messageId))) throw new HubProtocolError("invalid");
     // #5153 review: a set of messages at once (a person's pins: at most ROOM_PINS_MAX), under the same single authorization.
     if (page?.messageIds !== undefined && (!Array.isArray(page.messageIds) || page.messageIds.length < 1 || page.messageIds.length > ROOM_PINS_MAX
       || page.before !== null || page.messageId !== undefined || !page.messageIds.every((id) => typeof id === "string" && DIRECT_PIN_ID.test(id)))) throw new HubProtocolError("invalid");
-    const { asker, room, ownerId, permit } = await this.ownerEligible(ctx, roomId, listingRead, browser);
+    const access = await this.ownerEligible(ctx, roomId, listingRead, browser);
+    return this.readSnapshot(ctx, roomId, after, page, access, browser);
+  }
+
+  private readSnapshot(ctx: HubRequestContext, roomId: string, after: number, page: RoomPageSelection | undefined,
+    { asker, room, ownerId, permit }: DirectReadAccess, browser?: BrowserHistory) {
     return this.core.readAtomic(db => {
       const fresh = db.prepare(`${ROOM_VIEW_SQL} WHERE r.id=? AND r.asker=?`).get(roomId, personKeyString(asker)) as RoomViewRow | undefined;
       if (!fresh || fresh.exposure_id !== room.exposure_id || fresh.grant_id !== room.grant_id

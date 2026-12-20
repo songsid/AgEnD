@@ -68,7 +68,7 @@ import { HubSessions, hubClearCookie, hubSetCookie, hubCookieName } from "../ses
 import { HubCatalogService, HubGrantNotLonger, exposureOf, grantOf, readDirectAccess, readExposure } from "../catalog.js";
 import { HubGrantSearch } from "../grant-search.js";
 import { HubPolicyService } from "../policy.js";
-import { HubRoomsService } from "../rooms.js";
+import { HubRoomsService, type HubRoomEntryView, type HubRoomListItem } from "../rooms.js";
 import { HubRoomAdmin } from "../rooms/admin.js";
 import { HubButtonRefusal } from "../answer-button-set.js";
 import { HubGroupRooms, HubRoomRefusal } from "../rooms/service.js";
@@ -1625,16 +1625,30 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       if (streams.size >= 64 || !ctx.isCurrent?.()) throw new HubProtocolError("backpressure");
       const membership = enrollment && groupRooms.streamMembership(ctx, streamPerson);
       const deadline = membership && sessions.streamDeadline(streamSession.sessionId);
+      const bindings = enrollment && typeof deadline === "number" && !ctx.application
+        ? rooms.streamBindings(streamPerson, deadline) : [];
       const releaseSlot = streamSlot(streamSession.sessionId);
       res.writeHead(200, { ...API_HEADERS, "Content-Type": "text/event-stream; charset=utf-8", ...(req.httpVersionMajor < 2 ? { Connection: "keep-alive" } : {}), "X-Accel-Buffering": "no" });
       let ended = false, queued = 0, tail = Promise.resolve(), noticesRunning = false, noticesDirty = false;
       let offNotices = () => {};
       const projectionLife = new AbortController();
-      const close = () => { if (ended) return; ended = true; fast?.release(); projectionLife.abort(); off(); offNotices(); clearInterval(heartbeat); streams.delete(close); releaseSlot(); res.end(); };
+      const direct = new Map<string, { binding: typeof bindings[number]; current(): boolean; release(): void }>();
+      const close = () => { if (ended) return; ended = true; fast?.release();
+        for (const proof of direct.values()) proof.release();
+        direct.clear();
+        projectionLife.abort(); off(); offNotices(); clearInterval(heartbeat); streams.delete(close); releaseSlot(); res.end(); };
       const fast = enrollment && membership && typeof deadline === "number"
         ? authority?.enroll(enrollment, { person: streamPerson, session: streamSession.sessionId,
           rooms: new Set(membership.keys()), deadline }, close) : undefined;
-      const writeProjection = (event: RoomEvent, data: Record<string, unknown> | null, useFast = false) => {
+      if (fast && authority && enrollment) {
+        for (const binding of bindings) {
+          const { room, ownerId, deadline } = binding;
+          const proof = authority.enroll(enrollment, { person: streamPerson, session: streamSession.sessionId,
+            rooms: new Set(), deadline, direct: { room: room.id, grant: room.grant_id, exposure: room.exposure_id, owner: ownerId } }, close);
+          if (proof) direct.set(room.id, { binding, current: proof.current, release: proof.release });
+        }
+      }
+      const writeProjection = (event: RoomEvent, data: Record<string, unknown> | null, useFast = false, check?: () => void) => {
         if (ended || !live() || !useFast && !ctx.isCurrent?.()) return close();
         if (!data) return;
         const frame = (name: typeof event.type, body: Record<string, unknown>) => `event: ${name}\ndata: ${JSON.stringify(body)}\n\n`;
@@ -1644,6 +1658,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
           const unreadFrame = frame("unread.changed", { roomId: event.roomId, unread });
           payload = data.message ? frame(event.type, messageData) + unreadFrame : unreadFrame;
         } else payload = frame(event.type, data);
+        check?.();
         if (fast && !fast.current() || !res.write(payload)) close();
       };
       // M-3951 S-1: a viewer-addressed event carries only which room/message; its projection reads the current state when
@@ -1686,21 +1701,31 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
                   // M-3340: the person's own pins changed (another tab or device): which room only; the page reads them again.
                   data = personKeyString(await ctx.requirePerson()) === event.audiencePerson ? { roomId: event.roomId } : null;
                 } else {
-                  if (event.type === "unread.changed") {
-                    const view = await rooms.view(ctx, event.roomId, true);
-                    data = { roomId: event.roomId, unread: directUnread(core, view) };
-                  } else if (event.type === "room.changed") {
-                    const view = await rooms.view(ctx, event.roomId, true);
-                    data = { roomId: event.roomId, room: directRoomView(view, directPresence(view.exposureId), directUnread(core, view), intros.projection(view.exposureId), groupRooms.agents.reported(view.exposureId)) };
-                  }
-                  else {
-                    // readPage owns the complete current proof and its room projection. Do not acquire a second,
-                    // unused room proof before it; nothing is retained across this event or its viewer's session.
+                  if (event.audiencePerson !== streamPerson) return close();
+                  const roomId = event.roomId;
+                  const project = (view: HubRoomListItem, entries: readonly HubRoomEntryView[]) => {
+                    if (event.type === "unread.changed") return { roomId, unread: directUnread(core, view) };
+                    if (event.type === "room.changed") return { roomId, room: directRoomView(view, directPresence(view.exposureId),
+                      directUnread(core, view), intros.projection(view.exposureId), groupRooms.agents.reported(view.exposureId)) };
+                    const message = directMessages(view, entries, streamSession.displayName).find(m => m.id === event.data.messageId);
+                    return message ? { roomId, message } : null;
+                  };
+                  let messageId: string | undefined;
+                  if (event.type !== "unread.changed" && event.type !== "room.changed") {
                     if (typeof event.data.messageId !== "string") throw new HubProtocolError("invalid");
-                    // M-3955: outside the session's polling allowance (a live stream's projection, not a poll).
-                    const page = await rooms.readStreamMessage(ctx, event.roomId, event.data.messageId);
-                    const message = directMessages(page.room, page.entries, streamSession.displayName).find(m => m.id === event.data.messageId);
-                    data = message ? { roomId: event.roomId, message } : null;
+                    messageId = event.data.messageId;
+                  }
+                  const enrolled = direct.get(roomId);
+                  if (enrolled) {
+                    await rooms.streamDirect(ctx, enrolled.binding, enrolled.current, messageId,
+                      (view, entries, check) => writeProjection(event, project(view, entries), true, check));
+                    return;
+                  }
+                  if (messageId === undefined) data = project(await rooms.view(ctx, roomId, true), []);
+                  else {
+                    // Outside the polling allowance. The exact-message read owns the full proof.
+                    const page = await rooms.readStreamMessage(ctx, roomId, messageId);
+                    data = project(page.room, page.entries);
                   }
                 }
                 break;

@@ -4,18 +4,34 @@ import { s3bRig } from "./helpers/hub-s3b-rig.js";
 import { HubRoomsService } from "../src/hub/rooms.js";
 import { HubProtocolError } from "../src/hub/validation.js";
 import { advanceHubSessionEpoch } from "../src/hub/session-epoch.js";
+import { createRoomStreamAuthority, installRoomStreamTriggers, sqliteRoomStreamVersion } from "../src/hub/http/stream-authority.js";
+import { HUB_DIRECTORY_SETTINGS_MIGRATION } from "../src/hub/settings-directory-decision.js";
+import { HUB_WEB_ADDRESS_MIGRATION } from "../src/hub/settings-web-address-decision.js";
+import { HUB_MEMBER_ADDRESS_MIGRATION } from "../src/hub/settings-member-address-decision.js";
+
 let r: Awaited<ReturnType<typeof s3bRig>> | undefined;
 afterEach(async () => { vi.restoreAllMocks(); await r?.close(); r = undefined; });
-async function world() {
-  r = await s3bRig(); const owner = r.addPerson("owner", "Owner"), asker = r.addPerson("asker", "Asker");
+async function world(mounted = false) {
+  r = await s3bRig({ realAudit: mounted }); const owner = r.addPerson("owner", "Owner"), asker = r.addPerson("asker", "Asker");
   const fleetId = randomUUID(), exposureId = randomUUID(), link = r.link(fleetId, owner);
+  let held = true;
+  if (mounted) {
+    for (const migration of [HUB_DIRECTORY_SETTINGS_MIGRATION, HUB_WEB_ADDRESS_MIGRATION, HUB_MEMBER_ADDRESS_MIGRATION]) migration.up(r.db);
+    r.store.mutate({ at: Date.now(), requestId: randomUUID(), actor: { kind: "local-host" }, action: "fixture", result: "completed" },
+      state => { state.fleets.push({ id: fleetId, owner, generation: 1, status: "active", credentialHash: null }); });
+    const authority = createRoomStreamAuthority({ dataVersion: sqliteRoomStreamVersion(r.db), now: Date.now,
+      held: () => held, retired: vi.fn() });
+    expect(installRoomStreamTriggers(r.db, authority)).toBe(true);
+    r.httpDeps.roomStreamAuthority = () => authority;
+    await r.restartHttp();
+  }
   await r.http.receive(r.frame("exposure.snapshot", { revision: 1, exposures: [{ id: exposureId, fleetId, owner, displayName: "Synthetic", revision: 1, state: "published", dataViewId: "v", allowedTools: [], policyDigest: "b".repeat(64) }] }, link) as never, link);
   const o = await r.signIn("owner"), a = await r.signIn("asker");
   const granted = await r.fixtureGrant(o, { exposureId, exposureRevision: 1, login: "asker", days: 7 });
   const opened = await r.call(a, "POST", "/hub/v1/rooms", { exposureId, grantId: granted.json.grant.id }); expect(opened.status).toBe(200);
   const text = "protected direct event", asked = await r.call(a, "POST", `/hub/v1/rooms/${opened.json.room.id}/messages`, { text, idempotencyKey: randomUUID() }); expect(asked.status).toBe(200);
   const receipt = () => r!.http.receive(r!.frame("receipt", { messageId: asked.json.id, contentDigest: createHash("sha256").update(text).digest("hex"), stage: "delivered", sequence: 1, at: Date.now() }, link) as never, link);
-  return { o, a, asker, grantId: granted.json.grant.id, roomId: opened.json.room.id, messageId: asked.json.id, receipt, text };
+  return { o, a, asker, loseLease() { held = false; }, grantId: granted.json.grant.id, roomId: opened.json.room.id, messageId: asked.json.id, receipt, text };
 }
 async function openedStream(cookie: string) {
   const stop = new AbortController(), deadline = setTimeout(() => stop.abort(), 3000);
@@ -92,4 +108,114 @@ it("uses the checked asker on submit and one proof for history plus its room pro
   expect(page.json.room.id).toBe(w.roomId);
   expect(page.json.messages.some((m: { text: string }) => m.text === w.text)).toBe(true);
   expect(view).not.toHaveBeenCalled();
+});
+
+it("projects the receipt and unread update through the enrolled viewer on open and reconnect", async () => {
+  const w = await world(true);
+  const first = await openedStream(w.a.cookie);
+  first.cleanup();
+  const stream = await openedStream(w.a.cookie);
+  const direct = vi.spyOn(HubRoomsService.prototype, "streamDirect");
+  const fallback = vi.spyOn(HubRoomsService.prototype, "readStreamMessage");
+  try {
+    await w.receipt();
+    let wire = "";
+    while (!wire.includes("event: unread.changed")) {
+      const chunk = await stream.reader.read();
+      expect(chunk.done).toBe(false);
+      wire += new TextDecoder().decode(chunk.value);
+    }
+    expect(wire).toContain("event: message.updated");
+    expect(wire).toContain(w.text);
+    expect(direct.mock.calls.some(args => args[3] === w.messageId)).toBe(true);
+    expect(fallback).not.toHaveBeenCalled();
+  } finally { stream.cleanup(); }
+});
+
+it.each(["grant", "lease", "fleet", "version", "viewer", "session", "owner", "room", "exposure"] as const)(
+  "does not write projected bytes after losing %s immediately before delivery", async change => {
+    const w = await world(true), stream = await openedStream(w.a.cookie);
+    const hub = r!, original = HubRoomsService.prototype.streamDirect;
+    let narrowed = false;
+    vi.spyOn(HubRoomsService.prototype, "streamDirect").mockImplementation(function (this: HubRoomsService, ctx, binding, current, id, deliver) {
+      return original.call(this, ctx, binding, current, id, (room, entries, check) => {
+        if (id === w.messageId) {
+          switch (change) {
+            case "grant": hub.db.prepare("UPDATE hub_grants SET state='revoked' WHERE id=?").run(w.grantId); break;
+            case "lease": w.loseLease(); break;
+            case "fleet": hub.store.mutate({ at: Date.now(), requestId: randomUUID(), actor: { kind: "local-host" }, action: "fixture", result: "completed" },
+              state => { state.fleets[0]!.generation++; }); break;
+            case "version": hub.store.mutate({ at: Date.now(), requestId: randomUUID(), actor: { kind: "local-host" }, action: "fixture", result: "completed" },
+              state => { state.revocationVersion++; }); break;
+            case "viewer": hub.db.prepare("UPDATE hub_people SET status='disabled' WHERE person=?").run(binding.room.asker); break;
+            case "session": hub.db.exec("UPDATE hub_sessions SET state='ended'"); break;
+            case "owner": hub.db.prepare("UPDATE hub_people SET status='disabled' WHERE person=?").run(binding.ownerId); break;
+            case "room": hub.db.prepare("UPDATE hub_rooms SET state='held' WHERE id=?").run(w.roomId); break;
+            case "exposure": hub.db.prepare("UPDATE hub_exposures SET sharing_paused=1 WHERE id=?").run(binding.room.exposure_id); break;
+          }
+          narrowed = true;
+        }
+        deliver(room, entries, check);
+      });
+    });
+    try {
+      await w.receipt();
+      let wire = "";
+      for (;;) {
+        const chunk = await stream.reader.read();
+        if (chunk.done) break;
+        wire += new TextDecoder().decode(chunk.value);
+      }
+      expect(narrowed).toBe(true);
+      expect(wire).not.toContain(w.text);
+      expect(wire).not.toContain("event: message.updated");
+    } finally { stream.cleanup(); }
+  });
+
+it("falls back to the exact reader when a direct binding cannot be established", async () => {
+  const w = await world(true);
+  r!.forgetEligibility("owner");
+  const stream = await openedStream(w.a.cookie);
+  const direct = vi.spyOn(HubRoomsService.prototype, "streamDirect");
+  const fallback = vi.spyOn(HubRoomsService.prototype, "readStreamMessage");
+  try {
+    await w.receipt();
+    let wire = "";
+    while (!wire.includes(w.text)) {
+      const chunk = await stream.reader.read();
+      expect(chunk.done).toBe(false);
+      wire += new TextDecoder().decode(chunk.value);
+    }
+    expect(fallback).toHaveBeenCalled();
+    expect(direct).not.toHaveBeenCalled();
+  } finally { stream.cleanup(); }
+});
+
+it("rechecks the provider's role decision at the write even with a current Fleet and grant", async () => {
+  const w = await world(true), hub = r!;
+  let permitted = true, refused = false;
+  const decide = async () => ({ source: "group", assertCurrent() {
+    if (!permitted) { refused = true; throw new HubProtocolError("revoked"); }
+  } });
+  hub.httpDeps.groups = { asker: decide, check: decide } as unknown as typeof hub.httpDeps.groups;
+  await hub.restartHttp();
+  const stream = await openedStream(w.a.cookie);
+  const original = HubRoomsService.prototype.streamDirect;
+  vi.spyOn(HubRoomsService.prototype, "streamDirect").mockImplementation(function (this: HubRoomsService, ctx, binding, current, id, deliver) {
+    return original.call(this, ctx, binding, current, id, (room, entries, check) => {
+      if (id === w.messageId) permitted = false;
+      deliver(room, entries, check);
+    });
+  });
+  try {
+    await w.receipt();
+    let wire = "";
+    for (;;) {
+      const chunk = await stream.reader.read();
+      if (chunk.done) break;
+      wire += new TextDecoder().decode(chunk.value);
+    }
+    expect(refused).toBe(true);
+    expect(wire).not.toContain(w.text);
+  } finally { stream.cleanup(); }
 });
