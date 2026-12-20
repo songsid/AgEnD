@@ -14,7 +14,7 @@ import type { HubAuditRecord, HubExposure, HubRequestContext, HubTx, PersonKey }
 import { exposureOf, readExposure, readDirectAccess, grantOf } from "../catalog.js";
 import { HubGroupAuthorizationError, type HubGroupPermit } from "../group-policy/authorization.js";
 import { HubGroupPolicyError, HubGroupReadOverload, type GroupCheckContext } from "../group-policy/store.js";
-import type { Eligibility } from "../directory/types.js";
+import type { DirectoryPerson, Eligibility } from "../directory/types.js";
 import { MAX_POLICY_MEMBERSHIPS, type PolicyGroupFacts } from "../directory/groups.js";
 import { HUB_ELIGIBILITY_REFRESH_MS, HUB_ELIGIBILITY_STALE_MS } from "../kept-age.js";
 import { prepareGrantAccess, type HubGrantSubjectProof } from "../grant-access.js";
@@ -56,7 +56,15 @@ export function listCheckpoint() {
   };
 }
 
+type PersonDisplay = Pick<DirectoryPerson, "login" | "displayName" | "department" | "email">;
+interface DisplaySlot {
+  checked: number | undefined;
+  directory: HubHttpDeps["directory"];
+  saved?: { at: number; fields: PersonDisplay };
+}
+
 export class HubCore {
+  private readonly displays = new Map<string, DisplaySlot>();
   private measuring = false;
   readonly sendTiming: HubSendTiming | undefined;
   /** Captured at HTTP mount. A held continuation never silently adopts a newer directory epoch. */
@@ -148,6 +156,51 @@ export class HubCore {
     const fence = ctx.isCurrent?.bind(ctx);
     return { requestId: ctx.requestId, current: () => this.live() && fence?.() === true };
   }
+  /** Only display attributes can be reused. A removed slot also fences any
+   * lookup that started before a sign-in, recheck or definitive refusal. */
+  async personDisplay(viewer: PersonKey, ctx: GroupCheckContext, key: PersonKey) {
+    const id = personKeyString(key), directory = this.deps.directory;
+    const stamp = (db: Database.Database) => {
+      const row = db.prepare("SELECT status,last_checked_at FROM hub_people WHERE person=?").get(id) as
+        { status: string; last_checked_at: number } | undefined;
+      if (row?.status === "disabled") throw new HubProtocolError("not-found");
+      return row?.status === "active" ? row.last_checked_at : undefined;
+    };
+    const checked = this.atomic(stamp);
+    let slot = this.displays.get(id);
+    if (!slot || slot.checked !== checked || slot.directory !== directory) {
+      slot = { checked, directory };
+      this.displays.set(id, slot);
+      if (this.displays.size > 256) this.displays.delete(this.displays.keys().next().value!);
+    }
+    const now = this.now(), saved = slot.saved;
+    const reusable = (at: number) => saved && checked !== undefined && checked <= at
+      && at - checked < HUB_ELIGIBILITY_STALE_MS && saved.at <= at && at - saved.at < 60_000;
+    const hit = reusable(now);
+    const assertCurrent = (db: Database.Database) => {
+      if ((hit && !reusable(this.now())) || this.displays.get(id) !== slot || this.deps.directory !== directory || stamp(db) !== checked)
+        throw new HubProtocolError("revoked");
+    };
+    if (saved && hit) return { fields: saved.fields, assertCurrent };
+    const result = await this.freshPerson(viewer, ctx, key);
+    if (!result.eligible) throw new HubProtocolError(result.reason === "unavailable" ? "unavailable" : "not-found");
+    if (personKeyString(result.person.key) !== id) throw new HubProtocolError("not-found");
+    this.atomic(assertCurrent);
+    const { login, displayName, department, email } = result.person;
+    const fields = { login, displayName, department, email };
+    if (checked !== undefined) slot.saved = { at: now, fields };
+    return { fields, assertCurrent };
+  }
+
+  async freshPerson(actor: PersonKey, ctx: GroupCheckContext, key: PersonKey) {
+    return this.readDirectory(actor, ctx, async () => {
+      const result = await this.deps.directory.checkEligibility(key);
+      if (result.eligible ? personKeyString(result.person.key) !== personKeyString(key) : result.reason !== "unavailable")
+        this.displays.delete(personKeyString(key));
+      return result;
+    });
+  }
+
   /** Room pickers share the mount's physical directory owner; callers keep their own room/creator checks. */
   async readDirectory<T>(actor: PersonKey, ctx: GroupCheckContext, read: () => Promise<T>): Promise<T> {
     const directory = this.deps.directory;
@@ -500,6 +553,7 @@ export class HubCore {
    * already in flight does not store its (possibly older) answer afterwards (Fable R1, #4805).
    */
   dropKeptGroups(db: Database.Database, id: string): void {
+    this.displays.delete(id);
     db.prepare("DELETE FROM hub_people_groups WHERE person=?").run(id);
     db.prepare(`INSERT INTO hub_people_groups_generation(person, generation) VALUES(?, 1)
       ON CONFLICT(person) DO UPDATE SET generation=generation+1`).run(id);
@@ -562,6 +616,7 @@ export class HubCore {
   }
   private writeEligibility(db: Database.Database, tx: HubTx, id: string, to: "active" | "disabled" | "unknown", audit: string | false, login: string | undefined, keepDisabled: boolean): void {
     {
+      this.displays.delete(id);
       const before = db.prepare("SELECT status FROM hub_people WHERE person=?").get(id) as { status: string } | undefined;
       if (!before || (keepDisabled && before.status === "disabled")) return;
       db.prepare("UPDATE hub_people SET status=?, last_checked_at=? WHERE person=?").run(to, this.now(), id);

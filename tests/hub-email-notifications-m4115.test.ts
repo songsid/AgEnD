@@ -756,3 +756,18 @@ it("keeps note URLs inert and strips controls and bidi overrides from the sender
   expect(msg.text).toContain("https://hub.example.test/ui/hub?view=notices&request=" + ask.json.id);
   expect(msg.html || "").not.toContain("example.test/path");
 });
+
+it("does not bypass directory admission when looking up a fresh delivery address", async () => {
+  const f = await fixture();
+  await f.configure();
+  const check = vi.spyOn(f.r.directory, "checkEligibility");
+  const fence = { current: () => true, requestId: "occupied" };
+  let release!: () => void;
+  const wait = new Promise<void>(resolve => release = resolve);
+  const full = Array.from({ length: 4 }, () => f.core.readDirectory(f.asterKey, fence, () => wait));
+  try {
+    expect(await worker!.test(personKeyString(f.asterKey), { assertCurrent() {} })).toEqual({ ok: false, reason: "directory" });
+    expect(check).not.toHaveBeenCalled();
+    expect(f.mail.received).toHaveLength(0);
+  } finally { release(); await Promise.all(full); }
+});

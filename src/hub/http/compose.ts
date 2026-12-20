@@ -914,13 +914,12 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       const id = core.atomic(resolve);
       const key = validated(personSchema, personFromString(id));
       if (key.realm !== deps.directory.realm) throw new HubProtocolError("not-found");
-      const found = await guard(() => core.readDirectory(viewer, core.groupContext(ctx), () => deps.directory.checkEligibility(key)));
-      if (!found.eligible) throw new HubProtocolError(found.reason === "unavailable" ? "unavailable" : "not-found");
-      if (personKeyString(found.person.key) !== id) throw new HubProtocolError("not-found");
-      const { login, displayName, department, email } = found.person;
+      const display = await guard(() => core.personDisplay(viewer, core.groupContext(ctx), key));
+      const { login, displayName, department, email } = display.fields;
       const accessRequest = await guard(() => access.status(ctx, id));
       const result = await guard(() => catalog.withVisible(ctx, (view, db) => {
         if (!ctx.isCurrent?.() || resolve(db) !== id) throw new HubProtocolError("revoked");
+        display.assertCurrent(db);
         // Use New chat's current grants, including owner access. Never include
         // room discovery, pending shares, grant details or hidden totals.
         const candidates = view.askable.map(row => row.exposure);

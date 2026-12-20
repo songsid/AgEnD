@@ -1,5 +1,5 @@
 /** Real SQLite transactions and inert directory: no external AD or agent calls. */
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import type { IncomingMessage } from "node:http";
 import { s3bRig } from "./helpers/hub-s3b-rig.js";
 import { HubCore } from "../src/hub/http/core.js";
@@ -47,9 +47,20 @@ it("AD group creation is explicit and a policy change during its lookup fails cl
   Object.assign(r!.directory,{groupPolicy:"ad-direct-guid"});
   r!.directory.checkPolicyGroup = async key => ({ok:true,group:{key,dn:"CN=Managers,DC=test"}});
   await w.teams.saveSettings(w.admin,{revision:1,creators:[{kind:"group",id:group}]});
-  r!.directory.readPolicyGroups = async person => ({kind:"complete",person,groups:[group],observedAt:Date.now()});
+  let lookups = 0;
+  r!.directory.readPolicyGroups = async person => { lookups++; return {kind:"complete",person,groups:[group],observedAt:Date.now()}; };
   expect((await w.teams.settings(w.manager)).canCreate).toBe(true);
-  expect((await w.teams.create(w.manager,{name:"Department free"})).department).toBeNull();
+  expect((await w.teams.settings(w.manager)).canCreate).toBe(true);
+  expect(lookups).toBe(1);
+  const check = vi.spyOn(r!.directory, "checkEligibility");
+  const team = await w.teams.create(w.manager,{name:"Department free"});
+  expect(team.department).toBeNull();
+  expect(lookups).toBe(2);
+  expect(check).toHaveBeenCalled();
+  check.mockClear();
+  expect((await w.teams.get(w.manager, team.id)).leadEligible).toBe(true);
+  expect(check).not.toHaveBeenCalled();
+  check.mockRestore();
   let entered!:()=>void,release!:()=>void; const start=new Promise<void>(r => entered=r), held=new Promise<void>(r => release=r);
   r!.directory.readPolicyGroups = async person => {entered();await held;return {kind:"complete",person,groups:[group],observedAt:Date.now()};};
   const creating=w.teams.create(w.manager,{name:"Stale permission"}); await start;
