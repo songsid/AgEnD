@@ -65,7 +65,13 @@ type PostRow = RoomPostRow;
 type PostHooks = { before?: (db: DB, tx: HubTx, me: string) => void; after?: (db: DB, post: PostRow) => void; assertCurrent?: () => void };
 type UnreadMember = Pick<MemberRow, "id" | "subject" | "joined_sequence" | "read_sequence">;
 type UnreadSnapshot = UnreadMember & { count: number };
-type RoomListener = (event: RoomEvent, unread?: UnreadSnapshot) => void;
+// Created once per routed event and viewer. Never shared across people or retained by the service.
+interface StreamRoute {
+  member: UnreadMember;
+  multiple: boolean;
+  cached?: { version: number; data: Record<string, unknown> | null };
+}
+type RoomListener = (event: RoomEvent, unread?: UnreadSnapshot, route?: StreamRoute) => void;
 const STREAM_UNREAD_POSTS = 1024;
 const unreadPosts = (room: "?" | "viewer.room_id") => `FROM hub_room_posts p
   LEFT JOIN hub_room_post_lineage l ON l.post_id=p.id
@@ -323,9 +329,12 @@ export class HubGroupRooms {
     this.emit({ type: "member.changed", roomId, data: { roomId } });
   }
   private emit(event: RoomEvent): void {
-    const notify = (person: string, unread?: UnreadSnapshot) => {
-      for (const listener of this.listeners.get(person) ?? []) {
-        try { listener(event, unread); } catch { /* a disconnected viewer cannot fail a committed write */ }
+    const notify = (person: string, unread?: UnreadSnapshot, member?: UnreadMember) => {
+      const listeners = this.listeners.get(person);
+      if (!listeners) return;
+      const route = member && { member, multiple: listeners.size > 1 };
+      for (const listener of listeners) {
+        try { listener(event, unread, route); } catch { /* a disconnected viewer cannot fail a committed write */ }
       }
     };
     const addressed = event.audiencePerson ?? event.removedPerson;
@@ -341,7 +350,7 @@ export class HubGroupRooms {
         return { members, unread: event.includeUnread || event.type === "unread.changed" ? this.streamUnread(db, event.roomId, members) : undefined };
       });
     } catch { return; /* a routing failure cannot fail a committed write */ }
-    for (const member of routing.members) notify(member.subject, routing.unread?.get(member.subject));
+    for (const member of routing.members) notify(member.subject, routing.unread?.get(member.subject), member);
   }
   /** One bounded read of the unread ranges for this event's subscribers. Only the aggregate leaves this transaction. */
   private streamUnread(db: DB, roomId: string, members: UnreadMember[]): Map<string, UnreadSnapshot> | undefined {
@@ -2010,11 +2019,44 @@ export class HubGroupRooms {
     ).all(person) as MemberRow[]).map(row => [row.room_id, row])), this.fence(ctx));
   }
 
-  /** Caller holds a current stream proof. Display reads run synchronously and cannot grant membership. */
-  streamEvent(member: MemberRow, event: RoomEvent, snapshot: UnreadSnapshot | undefined): Record<string, unknown> | null {
-    if (!snapshot || snapshot.subject !== member.subject || snapshot.id !== member.id ||
-      snapshot.joined_sequence !== member.joined_sequence) return null;
-    return this.core.atomic(db => this.projectEvent(db, { ...member, read_sequence: snapshot.read_sequence }, event, snapshot));
+  private streamChanges?: Database.Statement;
+
+  /** Undefined requests the fresh path. Null is an authorized projection with no visible frame.
+   * The caller checks its own proof on both sides of this synchronous projection, including cache hits. */
+  streamEvent(member: MemberRow, event: RoomEvent, snapshot: UnreadSnapshot | undefined, route: StreamRoute) {
+    const routed = route.member;
+    if (event.removedPerson || event.audiencePerson || event.roomId !== member.room_id ||
+      routed.subject !== member.subject || routed.id !== member.id || routed.joined_sequence !== member.joined_sequence ||
+      event.readPerson && event.readPerson !== member.subject) return undefined;
+    if ((event.includeUnread || event.type === "unread.changed") && !snapshot) return undefined;
+    if (snapshot && (snapshot.subject !== member.subject || snapshot.id !== member.id ||
+      snapshot.joined_sequence !== member.joined_sequence)) return undefined;
+    if (event.type === "unread.changed") return { roomId: event.roomId, unread: snapshot!.count };
+    if ((event.type === "presence.changed" || event.type === "member.changed") &&
+      !event.includeUnread && event.sequence === undefined && !event.data.message) return event.data;
+    if (event.type === "room.changed" && event.sequence === undefined && !event.includeUnread && !event.data.message) {
+      // Session expiry and assistant presence can change without any SQL writes.
+      return this.core.atomic(db => {
+        const current = this.countedMembers(db, member.subject, event.roomId)[0];
+        if (!current || current.id !== member.id || current.joined_sequence !== member.joined_sequence) return undefined;
+        return { roomId: event.roomId, room: this.summary(db, this.room(db, event.roomId), current, current) };
+      });
+    }
+    if (event.type !== "message.added" && event.type !== "message.updated") return undefined;
+
+    // A local write between paced tabs can change lineage, deletion or agent ownership.
+    // total_changes() covers writes on this handle. The stream proof fences foreign writers.
+    const cached = route.cached;
+    if (cached && this.streamChanges?.get() === cached.version) return cached.data;
+    return this.core.atomic(db => {
+      const data = this.projectEvent(db, { ...member, read_sequence: routed.read_sequence }, event, snapshot);
+      if (route.multiple) {
+        const changes = this.streamChanges ??= db.prepare("SELECT total_changes()").pluck();
+        const version = changes.get();
+        if (typeof version === "number" && Number.isSafeInteger(version)) route.cached = { version, data };
+      }
+      return data;
+    });
   }
 
   /** Deliver in the same synchronous turn as the fresh membership and history-floor checks. */

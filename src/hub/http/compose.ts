@@ -1666,7 +1666,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       // later one is dropped, never projected twice (each projection re-checks the viewer's authority). It is forgotten
       // as its projection starts, so a change made during a projection is always read again.
       const waiting = new Set<string>();
-      const off = groupRooms.subscribe(streamPerson, (event, unread) => {
+      const off = groupRooms.subscribe(streamPerson, (event, unread, route) => {
         if (ended) return;
         const key = event.audiencePerson ? `${event.type}\0${event.roomId}\0${typeof event.data.messageId === "string" ? event.data.messageId : ""}` : null;
         if (key !== null && waiting.has(key)) return;
@@ -1687,11 +1687,12 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
                   // Even a fast stream must yield between batches: hundreds of ready
                   // promise continuations can otherwise delay socket polling together.
                   await withGroupProjection(projectionLife.signal, async () => {
-                    if (fast && member && unread && !event.removedPerson &&
-                      (event.type === "unread.changed" || event.type === "message.added" && event.includeUnread)) {
+                    if (fast && member && route && !event.removedPerson) {
                       if (!fast.current()) return close();
-                      writeProjection(event, groupRooms.streamEvent(member, event, unread), true);
-                    } else await groupRooms.event(ctx, event, unread, data => writeProjection(event, data));
+                      const projected = groupRooms.streamEvent(member, event, unread, route);
+                      if (projected !== undefined) return writeProjection(event, projected, true);
+                    }
+                    await groupRooms.event(ctx, event, unread, data => writeProjection(event, data));
                   });
                   return;
                 }
