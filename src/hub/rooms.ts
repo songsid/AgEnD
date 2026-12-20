@@ -3,7 +3,7 @@ import { uuid } from "./validation.js";
 import { HUB_QUESTION_WITHDRAW_CAPABILITY, withinNotice } from "./question-withdraw-model.js";
 import { HUB_ELIGIBILITY_STALE_MS } from "./kept-age.js";
 import { previewSharePage, type PreviewPage } from "./preview-share-source.js";
-import { effectiveExposureState, exposureShared } from "./exposure-state.js";
+import { effectiveExposureState, exposurePublishedSql, exposureShared } from "./exposure-state.js";
 import { ownerPreview, type OwnerMessagePreview } from "./rooms/owner-preview.js";
 import { sharingWaitReason, expiredSharingWait, type HubSharingWait } from "./sharing-wait-model.js";
 import { reopenDirectRoom, reopenMembershipRoom } from "./direct-room-regrant.js";
@@ -836,8 +836,8 @@ export class HubRoomsService {
         JOIN hub_grants g ON g.id=r.grant_id AND g.exposure_id=e.id AND g.owner=e.owner
         JOIN hub_people p ON p.person=e.owner AND p.status='active'
         WHERE r.asker=? AND r.state='active' AND g.subject_kind='person' AND g.subject=r.asker
-          AND g.state='active' AND g.starts_at<=? AND e.source_kind='fleet' AND e.state='published'
-          AND e.sharing_paused=0 AND e.revision=g.exposure_revision AND e.revision>e.frozen_through
+          AND g.state='active' AND g.starts_at<=? AND e.source_kind='fleet'
+          AND e.revision=g.exposure_revision AND ${exposurePublishedSql("e")}
         LIMIT 64`).all(person, this.core.now()) as (RoomRow & {
           owner: string; fleet_id: string; expires_at: number; last_checked_at: number;
         })[];

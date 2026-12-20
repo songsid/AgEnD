@@ -3,6 +3,8 @@ import { randomUUID, createHash } from "node:crypto";
 import { s3bRig } from "./helpers/hub-s3b-rig.js";
 import { HubRoomsService } from "../src/hub/rooms.js";
 import { HubProtocolError } from "../src/hub/validation.js";
+import { HUB_ELIGIBILITY_STALE_MS } from "../src/hub/kept-age.js";
+import { personKeyString } from "../src/hub/identity.js";
 import { advanceHubSessionEpoch } from "../src/hub/session-epoch.js";
 import { createRoomStreamAuthority, installRoomStreamTriggers, sqliteRoomStreamVersion } from "../src/hub/http/stream-authority.js";
 import { HUB_DIRECTORY_SETTINGS_MIGRATION } from "../src/hub/settings-directory-decision.js";
@@ -11,15 +13,15 @@ import { HUB_MEMBER_ADDRESS_MIGRATION } from "../src/hub/settings-member-address
 
 let r: Awaited<ReturnType<typeof s3bRig>> | undefined;
 afterEach(async () => { vi.restoreAllMocks(); await r?.close(); r = undefined; });
-async function world(mounted = false) {
-  r = await s3bRig({ realAudit: mounted }); const owner = r.addPerson("owner", "Owner"), asker = r.addPerson("asker", "Asker");
+async function world(mounted = false, now = Date.now) {
+  r = await s3bRig({ realAudit: mounted, now }); const owner = r.addPerson("owner", "Owner"), asker = r.addPerson("asker", "Asker");
   const fleetId = randomUUID(), exposureId = randomUUID(), link = r.link(fleetId, owner);
   let held = true;
   if (mounted) {
     for (const migration of [HUB_DIRECTORY_SETTINGS_MIGRATION, HUB_WEB_ADDRESS_MIGRATION, HUB_MEMBER_ADDRESS_MIGRATION]) migration.up(r.db);
     r.store.mutate({ at: Date.now(), requestId: randomUUID(), actor: { kind: "local-host" }, action: "fixture", result: "completed" },
       state => { state.fleets.push({ id: fleetId, owner, generation: 1, status: "active", credentialHash: null }); });
-    const authority = createRoomStreamAuthority({ dataVersion: sqliteRoomStreamVersion(r.db), now: Date.now,
+    const authority = createRoomStreamAuthority({ dataVersion: sqliteRoomStreamVersion(r.db), now,
       held: () => held, retired: vi.fn() });
     expect(installRoomStreamTriggers(r.db, authority)).toBe(true);
     r.httpDeps.roomStreamAuthority = () => authority;
@@ -31,7 +33,7 @@ async function world(mounted = false) {
   const opened = await r.call(a, "POST", "/hub/v1/rooms", { exposureId, grantId: granted.json.grant.id }); expect(opened.status).toBe(200);
   const text = "protected direct event", asked = await r.call(a, "POST", `/hub/v1/rooms/${opened.json.room.id}/messages`, { text, idempotencyKey: randomUUID() }); expect(asked.status).toBe(200);
   const receipt = () => r!.http.receive(r!.frame("receipt", { messageId: asked.json.id, contentDigest: createHash("sha256").update(text).digest("hex"), stage: "delivered", sequence: 1, at: Date.now() }, link) as never, link);
-  return { o, a, asker, loseLease() { held = false; }, grantId: granted.json.grant.id, roomId: opened.json.room.id, messageId: asked.json.id, receipt, text };
+  return { o, a, owner, asker, loseLease() { held = false; }, grantId: granted.json.grant.id, roomId: opened.json.room.id, messageId: asked.json.id, receipt, text };
 }
 async function openedStream(cookie: string) {
   const stop = new AbortController(), deadline = setTimeout(() => stop.abort(), 3000);
@@ -108,6 +110,32 @@ it("uses the checked asker on submit and one proof for history plus its room pro
   expect(page.json.room.id).toBe(w.roomId);
   expect(page.json.messages.some((m: { text: string }) => m.text === w.text)).toBe(true);
   expect(view).not.toHaveBeenCalled();
+});
+
+it("closes without a frame at the owner's eligibility deadline even after renewal", async () => {
+  let now = Date.now();
+  const w = await world(true, () => now), hub = r!;
+  const cutoff = now + 1000;
+  hub.db.prepare("UPDATE hub_people SET last_checked_at=? WHERE person=?")
+    .run(cutoff - HUB_ELIGIBILITY_STALE_MS, personKeyString(w.owner));
+  const enroll = vi.spyOn(hub.httpDeps.roomStreamAuthority!()!, "enroll");
+  const stream = await openedStream(w.a.cookie);
+  try {
+    const index = enroll.mock.calls.findIndex(([, proof]) => proof.direct?.room === w.roomId);
+    expect(index).toBeGreaterThanOrEqual(0);
+    const result = enroll.mock.results[index]!;
+    if (result.type !== "return" || !result.value) throw Error("Expected a direct proof");
+    const direct = result.value;
+    const session = enroll.mock.calls.find(([, proof]) => !proof.direct)![1];
+    expect(session.deadline).toBeGreaterThan(cutoff);
+    now = cutoff - 1;
+    expect(direct.current()).toBe(true);
+    direct.renew(session.deadline);
+    now = cutoff;
+    await w.receipt();
+    expect((await stream.reader.read()).done).toBe(true);
+    expect((await hub.call(w.a, "GET", "/hub/v1/session")).status).toBe(200);
+  } finally { stream.cleanup(); }
 });
 
 it("projects the receipt and unread update through the enrolled viewer on open and reconnect", async () => {

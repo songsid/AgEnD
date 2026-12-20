@@ -81,6 +81,21 @@ describe("mounted room stream authority", () => {
     expect(authority.enroll(authority.beginProof()!, proof, vi.fn())?.current()).toBe(true);
   });
 
+  it("renews the session proof without extending a direct proof past the owner's eligibility deadline", () => {
+    const { authority, setTime } = rig();
+    const start = authority.beginProof()!;
+    const session = authority.enroll(start, proof, vi.fn())!;
+    const direct = authority.enroll(start, { ...proof,
+      direct: { room: "direct", grant: "g", exposure: "e", owner: "bob" } }, vi.fn())!;
+    setTime(proof.deadline - 1);
+    expect(direct.current()).toBe(true);
+    session.renew(300);
+    direct.renew(300);
+    setTime(proof.deadline);
+    expect(session.current()).toBe(true);
+    expect(direct.current()).toBe(false);
+  });
+
   it("refuses at the exact deadline and retires all streams after clock setback", () => {
     const { authority, retired, setTime } = rig();
     const alice = authority.enroll(authority.beginProof()!, proof, vi.fn())!;
