@@ -55,7 +55,7 @@ const tmp = (prefix: string) => { const d = mkdtempSync(join(tmpdir(), prefix));
 const TINY_PNG = Buffer.from("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082", "hex");
 
 function pngFetch(ok = true, bytes: Uint8Array = TINY_PNG, contentType = "image/png"): typeof fetch {
-  return vi.fn(async () => new Response(ok ? bytes : null, {
+  return vi.fn(async () => new Response(ok ? Buffer.from(bytes) : null, {
     status: ok ? 200 : 404,
     headers: ok ? { "content-type": contentType } : {},
   })) as unknown as typeof fetch;
@@ -126,7 +126,7 @@ describe("#5582: DiscordAdapter.resolveGuildMember requires NO GuildMembers priv
     const adapter = new DiscordAdapter({
       id: "dc",
       botToken: "fake-token",
-      accessManager: new AccessManager({ mode: "pairing", allowed_users: [] }, join(dir, "access.json")),
+      accessManager: new AccessManager({ mode: "pairing", allowed_users: [], max_pending_codes: 10, code_expiry_minutes: 10 }, join(dir, "access.json")),
       inboxDir: join(dir, "inbox"),
       guildId: "999000111222333444",
       registerCommands: false,
@@ -175,7 +175,7 @@ describe("#5582: DiscordAdapter.resolveGuildMember requires NO GuildMembers priv
   });
 
   it("searches by @username via REST GET /guilds/{id}/members/search, filters bots, and ranks exact username first", async () => {
-    const restGet = vi.fn(async () => [
+    const restGet = vi.fn(async (_route: string, _opts?: { query?: URLSearchParams }) => [
       { user: { id: "111000111222333444", username: "mira_bot", bot: true } },
       { user: { id: "222000111222333444", username: "mira_other", global_name: "Mira Other" } },
       { user: { id: "333000111222333444", username: "mira", global_name: "Mira Exact" } },
@@ -185,8 +185,8 @@ describe("#5582: DiscordAdapter.resolveGuildMember requires NO GuildMembers priv
     expect(restGet).toHaveBeenCalledTimes(1);
     const [route, opts] = restGet.mock.calls[0]!;
     expect(route).toBe("/guilds/999000111222333444/members/search");
-    expect(opts.query.get("query")).toBe("mira");
-    expect(opts.query.get("limit")).toBe("10");
+    expect(opts?.query?.get("query")).toBe("mira");
+    expect(opts?.query?.get("limit")).toBe("10");
     expect(out.map((m) => [m.userId, m.username, m.displayName])).toEqual([
       ["333000111222333444", "mira", "Mira Exact"],
       ["222000111222333444", "mira_other", "Mira Other"],
@@ -291,7 +291,7 @@ describe("#5582: FleetManager.lookupDiscordGuest, guestGrantRefusal, guestBadge,
     const sent = await fm.sendGuestCodeByAdmin({ adapterId: "dc", userId: "555000111222333444" }, "session:A");
     expect([sent.status, sent.body.outcome]).toEqual([200, "sent"]);
     expect(dms.map((d) => d.user)).toEqual(["555000111222333444", "555000111222333444"]);
-    expect(issuedSpy.mock.calls[0]?.[0]?.recipient).toEqual({ adapterId: "dc", userId: "555000111222333444", username: "Mira Chen" });
+    expect((issuedSpy.mock.calls[0]?.[0] as { recipient?: unknown } | undefined)?.recipient).toEqual({ adapterId: "dc", userId: "555000111222333444", username: "Mira Chen" });
     s.eventLog.close();
   });
 
