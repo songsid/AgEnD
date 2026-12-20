@@ -247,3 +247,55 @@ it("rechecks the provider's role decision at the write even with a current Fleet
     expect(wire).not.toContain(w.text);
   } finally { stream.cleanup(); }
 });
+
+it("uses independent direct encodings and checks each binding before writing", async () => {
+  const w = await world(true);
+  const tabs = [await openedStream(w.a.cookie), await openedStream(w.a.cookie)];
+  const direct = vi.spyOn(HubRoomsService.prototype, "streamDirect");
+  const stringify = vi.spyOn(JSON, "stringify");
+  try {
+    await w.receipt();
+    const frames = await Promise.all(tabs.map(async tab => {
+      let wire = "";
+      while (!wire.includes("event: unread.changed")) {
+        const chunk = await tab.reader.read();
+        if (chunk.done) throw Error("receipt missing");
+        wire += new TextDecoder().decode(chunk.value);
+      }
+      return wire;
+    }));
+    expect(frames[0]).toContain(w.text);
+    expect(frames[0]).toBe(frames[1]);
+    expect(direct.mock.calls.filter(a => a[3] === w.messageId)).toHaveLength(2);
+    expect(stringify.mock.calls.filter(([v]) => v?.message?.id === w.messageId)).toHaveLength(2);
+  } finally { for (const tab of tabs) tab.cleanup(); }
+});
+
+it("a direct receipt cannot deliver to a sibling tab after its grant is revoked", async () => {
+  const w = await world(true), hub = r!;
+  const tabs = [await openedStream(w.a.cookie), await openedStream(w.a.cookie)];
+  const original = HubRoomsService.prototype.streamDirect;
+  let projected = 0;
+  vi.spyOn(HubRoomsService.prototype, "streamDirect").mockImplementation(function (this: HubRoomsService, ctx, binding, current, id, deliver) {
+    return original.call(this, ctx, binding, current, id, (room, entries, check) => {
+      if (id === w.messageId && ++projected === 2) {
+        hub.db.prepare("UPDATE hub_grants SET state='revoked' WHERE id=?").run(w.grantId);
+      }
+      deliver(room, entries, check);
+    });
+  });
+  try {
+    await w.receipt();
+    const visible = await Promise.all(tabs.map(async tab => {
+      let wire = "";
+      while (!wire.includes(w.text)) {
+        const chunk = await tab.reader.read();
+        if (chunk.done) return false;
+        wire += new TextDecoder().decode(chunk.value);
+      }
+      return true;
+    }));
+    expect(projected).toBe(2);
+    expect(visible.filter(Boolean)).toHaveLength(1);
+  } finally { for (const tab of tabs) tab.cleanup(); }
+});

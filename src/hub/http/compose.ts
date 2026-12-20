@@ -1,3 +1,4 @@
+import { sharedRoomFrame, type RoomDispatch } from "../rooms/room-frame.js";
 import {AgentGateway} from "../gateway/server.js";
 import { candidateReply } from "../people-resolve.js";
 import { z } from "zod";
@@ -1648,12 +1649,14 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
           if (proof) direct.set(room.id, { binding, current: proof.current, release: proof.release });
         }
       }
-      const writeProjection = (event: RoomEvent, data: Record<string, unknown> | null, useFast = false, check?: () => void) => {
+      const writeProjection = (event: RoomEvent, data: Record<string, unknown> | null, useFast = false, check?: () => void, dispatch?: RoomDispatch) => {
         if (ended || !live() || !useFast && !ctx.isCurrent?.()) return close();
         if (!data) return;
         const frame = (name: typeof event.type, body: Record<string, unknown>) => `event: ${name}\ndata: ${JSON.stringify(body)}\n\n`;
+        const shared = dispatch && sharedRoomFrame(dispatch, event, data, postUnread);
         let payload: string;
-        if (event.includeUnread && (!data.message || !postUnread)) {
+        if (shared !== undefined) payload = shared;
+        else if (event.includeUnread && (!data.message || !postUnread)) {
           const { unread, ...messageData } = data;
           const unreadFrame = frame("unread.changed", { roomId: event.roomId, unread });
           payload = data.message ? frame(event.type, messageData) + unreadFrame : unreadFrame;
@@ -1666,7 +1669,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       // later one is dropped, never projected twice (each projection re-checks the viewer's authority). It is forgotten
       // as its projection starts, so a change made during a projection is always read again.
       const waiting = new Set<string>();
-      const off = groupRooms.subscribe(streamPerson, (event, unread, route) => {
+      const off = groupRooms.subscribe(streamPerson, (event, unread, route, dispatch) => {
         if (ended) return;
         const key = event.audiencePerson ? `${event.type}\0${event.roomId}\0${typeof event.data.messageId === "string" ? event.data.messageId : ""}` : null;
         if (key !== null && waiting.has(key)) return;
@@ -1690,7 +1693,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
                     if (fast && member && route && !event.removedPerson) {
                       if (!fast.current()) return close();
                       const projected = groupRooms.streamEvent(member, event, unread, route);
-                      if (projected !== undefined) return writeProjection(event, projected, true);
+                      if (projected !== undefined) return writeProjection(event, projected, true, undefined, dispatch);
                     }
                     await groupRooms.event(ctx, event, unread, data => writeProjection(event, data));
                   });

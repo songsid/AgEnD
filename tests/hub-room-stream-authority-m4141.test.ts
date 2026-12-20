@@ -334,7 +334,11 @@ it("retires a stream at socket backpressure and drops its following frames", asy
     await mountAuthority(hub);
     const person = personKeyString(hub.addPerson("viewer"));
     const [admin, viewer] = await Promise.all([hub.signIn("admin"), hub.signIn("viewer")]);
-    const room = (await hub.call(admin, "POST", "/hub/v1/rooms", { name: "Full socket", people: [person] })).json.room.id;
+    const others = Array.from({ length: 6 }, (_, i) => "fanout" + i);
+    const people = [person, ...others.map(login => personKeyString(hub.addPerson(login)))];
+    const room = (await hub.call(admin, "POST", "/hub/v1/rooms", { name: "Full socket", people })).json.room.id;
+    const readers = [];
+    for (const login of others) readers.push(await openStream(hub.base, (await hub.signIn(login)).cookie, signal));
     let writes = 0;
     hub.server.prependOnceListener("request", (_req, res) => {
       const write = res.write;
@@ -346,14 +350,26 @@ it("retires a stream at socket backpressure and drops its following frames", asy
     });
     const stream = await openStream(hub.base, viewer.cookie, signal);
     await stream.until(": connected");
-    const path = `/hub/v1/rooms/${room}/messages`;
-    for (const text of ["Last accepted frame", "Must never be written"]) {
-      expect((await hub.call(admin, "POST", path, { text, idempotencyKey: randomUUID() })).status).toBe(200);
-    }
-    const tail = await stream.remaining();
-    expect(tail).toContain("Last accepted frame");
-    expect(tail).not.toContain("Must never be written");
-    expect(writes).toBe(1);
+    const sibling = await openStream(hub.base, viewer.cookie, signal);
+    const sender = await openStream(hub.base, admin.cookie, signal);
+    const encoded = vi.spyOn(JSON, "stringify");
+    try {
+      const path = `/hub/v1/rooms/${room}/messages`;
+      for (const text of ["Last accepted frame", "Must never be written"]) {
+        expect((await hub.call(admin, "POST", path, { text, idempotencyKey: randomUUID() })).status).toBe(200);
+      }
+      const tail = await stream.remaining();
+      expect(tail).toContain("Last accepted frame");
+      expect(tail).not.toContain("Must never be written");
+      expect(writes).toBe(1);
+      const delivered = await sibling.until("Must never be written");
+      expect(delivered.indexOf("Last accepted frame")).toBeGreaterThan(-1);
+      expect(delivered.indexOf("Last accepted frame")).toBeLessThan(delivered.indexOf("Must never be written"));
+      expect(delivered).toContain('"unread":2');
+      expect(await sender.until("Must never be written")).toContain('"unread":0');
+      for (const reader of readers) expect(await reader.until("Must never be written")).toContain('"unread":2');
+      expect(encoded.mock.calls.filter(([v]) => v?.message?.text === "Last accepted frame" && v?.roomId === room)).toHaveLength(1);
+    } finally { encoded.mockRestore(); }
   } finally { await hub.close(); }
 });
 
