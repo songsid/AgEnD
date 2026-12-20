@@ -6008,12 +6008,21 @@ export class Daemon extends EventEmitter {
       }
       reason = "observer-rejected";
       if (!this.observeInteractionPane(pane, captureAt, captureMono, dialogs, order)) return false;
-      const input = this.inputRegion(pane);
-      reason = "composer-unreadable";
-      if (!input) return false;
-      // M-4268: a draft or queued text in the box waits its turn: the notice stays owed and a later scan pastes it.
-      reason = "composer-not-empty";
-      if (input.text.trim() || input.collapsedPastes || input.queued) return false;
+      if (this.readsInput()) {
+        const input = this.inputRegion(pane);
+        reason = "composer-unreadable";
+        if (!input) return false;
+        // M-4268: a draft or queued text in the box waits its turn: the notice stays owed and a later scan pastes it.
+        reason = "composer-not-empty";
+        if (input.text.trim() || input.collapsedPastes || input.queued) return false;
+      } else {
+        // M-4879: backends without a structural input reader (e.g. OpenCode 2) wait until their ready prompt is back
+        // and not busy before pasting a deferred dialog notice.
+        const ready = this.backend?.getReadyPattern?.();
+        const busy = this.backend?.getBusyPattern?.();
+        reason = "pane-not-ready";
+        if ((busy && busy.test(pane)) || (ready && !ready.test(pane))) return false;
+      }
       reason = "paste-failed";
       return true;
     };
@@ -14708,11 +14717,21 @@ export class Daemon extends EventEmitter {
     }
     if (current && !current()) return false;
     this.rememberPaste(text, pasteGeneration);
-    const acceptsDraft = pasteOutcome ? (pane: string) => {
-      const input = this.inputRegion(pane);
-      return !!input && !input.queued && !input.collapsedPastes
-        && input.text.replace(/\s+/g, "") === text.replace(/\s+/g, "");
-    } : undefined;
+    const acceptsDraft = pasteOutcome
+      ? this.readsInput()
+        ? (pane: string) => {
+            const input = this.inputRegion(pane);
+            return !!input && !input.queued && !input.collapsedPastes
+              && input.text.replace(/\s+/g, "") === text.replace(/\s+/g, "");
+          }
+        : (pane: string) => {
+            // M-4879: without a structural input reader, still run sendDeliveryEnterAfterAvailability's live-dialog
+            // guard and require the pane to stay ready (not busy) right before sending Enter.
+            const ready = this.backend?.getReadyPattern?.();
+            const busy = this.backend?.getBusyPattern?.();
+            return (!busy || !busy.test(pane)) && (!ready || ready.test(pane));
+          }
+      : undefined;
     await new Promise(r => setTimeout(r, NORMAL_ENTER_SETTLE_MS));
     if (!(await this.sendDeliveryEnter(label, current, undefined, undefined, acceptsDraft))) return false;
     this.commitPreInputQuotaHistory(baseline);
@@ -14745,7 +14764,7 @@ export class Daemon extends EventEmitter {
       // exists to remove — visible text is also what a strand looks like.
       if (this.systemPasteOptions().retryEnter) {
         await new Promise(r => setTimeout(r, 1_000));
-        await this.sendDeliveryEnter(`${label}-defensive-retry`, current);
+        await this.sendDeliveryEnter(`${label}-defensive-retry`, current, undefined, undefined, acceptsDraft);
       }
       return true; // best effort, exactly as before — nothing here is verified
     }
@@ -14770,7 +14789,7 @@ export class Daemon extends EventEmitter {
         if (!(await this.sendDeliveryEnterAfterAvailability(retryPhase, current, undefined, undefined, acceptsDraft))) return false;
       } else {
         // Row-only backends retain their ordinary availability wait and retry.
-        if (!(await this.sendDeliveryEnter(retryPhase, current))) return false;
+        if (!(await this.sendDeliveryEnter(retryPhase, current, undefined, undefined, acceptsDraft))) return false;
       }
       proof = await this.confirmSubmitted(signature, baseline);
       if (current && !current()) return false;

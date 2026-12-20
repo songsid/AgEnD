@@ -1,6 +1,7 @@
 import { displayWidth } from "../ls-rows.js";
 import { prepareManagedClaudeLaunch, type ManagedClaudeLaunch, type ManagedClaudeBinding, type ManagedClaudeRuntime } from "../claude-credential-launch.js";
-import { writeClaudeDangerGuard } from "./claude-danger-guard.js";
+import { CLAUDE_DANGEROUS_COMMAND_BLOCKED_NOTICE, writeClaudeDangerGuard } from "./claude-danger-guard.js";
+export { CLAUDE_DANGEROUS_COMMAND_BLOCKED_NOTICE };
 import { claudeUsageCreditsPrompt } from "./claude-usage-credits.js";
 import { staticBackendVersion } from "../backend-version-static.js";
 import { CLAUDE_MESSAGE_MARK, CLAUDE_MINIMUM_ERROR } from "../claude-model-minimum.js";
@@ -2192,10 +2193,6 @@ export function claudeDangerousBlockedNotice(pane: string): string {
 
 /** M-4433: the Esc fallback is for a dangerous-command prompt only — Claude's own danger warning, in its place (above). */
 const dangerPromptUnreadable = (pane: string): boolean => dangerPromptUnknown(pane) && claudeDangerWarning(pane) !== null;
-
-/** The static fallback (a notice that cannot be built): code-owned, never the command. */
-export const CLAUDE_DANGEROUS_COMMAND_BLOCKED_NOTICE =
-  "[system:dangerous-command-blocked]\nAgEnD's safety guard automatically denied your last dangerous command. The person did not decline it, and it did not run. Do not retry it or rewrite it to get past the guard: a literal path is denied as well. If the files still need to go, move them to the trash or recycle bin, or ask the person to run the command themselves.";
 
 /**
  * Entries for one two-option confirm dialog (trust, Bypass Permissions): one per
