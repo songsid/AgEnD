@@ -112,7 +112,9 @@ export const TEAMS_FEATURE = "teams-v1";
  */
 /** M-4116: a refused rooms stream is joined again after ROOM_STREAM_RETRY_MS, doubling up to ROOM_STREAM_RETRY_MAX_MS. */
 export const ROOM_STREAM_RETRY_MS = 2_000, ROOM_STREAM_RETRY_MAX_MS = 30_000;
-export const ROOM_EVENTS = Object.freeze(["message.added", "message.updated", "presence.changed", "member.changed", "room.changed", "unread.changed", "invitation.changed"]);
+export const ROOM_EVENTS = Object.freeze(["message.added", "message.updated", "presence.changed", "member.changed", "room.changed", "unread.changed", "invitation.changed", "pins.changed"]);
+/** W2-13 (P7i): settle window (ms) shared by visibility, focus, and EventSource reconnects before falling back to catch-up. */
+export const WAKE_SETTLE_MS = 250;
 /**
  * Today's room (one asker, one agent; GET /hub/v1/rooms before ROOMS_FEATURE) in the rooms list's shape: a direct room
  * named after its agent, the old item kept under `legacy` (its state, its agent's state, its grant's end, its features),
@@ -366,7 +368,7 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     let json = null;
     try { json = await r.json(); } catch { json = null; }
     if (method === "GET" && signal?.aborted) return unreachable();
-    if (r.status === 401 && mine === generation) { retireReads(); clearSessionState(); for (const fn of ended) { try { fn(); } catch { /* a listener's own failure */ } } }
+    if (r.status === 401 && mine === generation) { retireReads(); stream.lastProvenAt = -Infinity; stream.lastProvenGen = -1; clearSessionState(); for (const fn of ended) { try { fn(); } catch { /* a listener's own failure */ } } }
     if (!r.ok) return { ok: false, status: r.status, code: (json && typeof json.code === "string" && json.code) || "failed", retryAfter: Number(r.headers.get("Retry-After")) || 0,
       ...(method === "POST" && path === "/hub/v1/admin/enrolment-codes" && r.status === 429 && json?.code === "backpressure"
         && ["live-code-limit", "hourly-code-limit"].includes(json.reason) ? { reason: json.reason } : {}), ...roomRefusal(json), ...hubUpdateRefusal(method, path, json), ...addressRefusal(json) };
@@ -401,7 +403,16 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
   // M-4023: `reopeners` — subscribers told when the stream opens AGAIN (EventSource reconnects by itself after a drop, and
   // nothing sent meanwhile is replayed). `opened`: this source has opened before, so any later open is a reconnect — also for
   // a subscriber that joined while it was reconnecting. A subscriber that joined before the first open is armed by it.
-  const stream = { source: null, url: "", listeners: new Map(), dispatchers: new Map(), closers: new Set(), reopeners: new Set(), opened: false };
+  // M-4849 W2-13: one shared WAKE_SETTLE_MS (250 ms) settle window coalesces visibilitychange, focus, and native EventSource
+  // reconnects; a server-proven `room.resume {"complete":true}` on the same native connection suppresses reconnect catch-up,
+  // while `{"complete":false}`, absent signal, older servers, or a replaced EventSource fall back to ordinary catch-up.
+  // Late signals from older connections are ignored (`sourceGen`/`openSeq` check). Revocations never wait for the window.
+  const stream = {
+    source: null, url: "", sourceGen: 0, openSeq: 0,
+    listeners: new Map(), dispatchers: new Map(), closers: new Set(), reopeners: new Set(),
+    opened: false, pending: null, lastProvenAt: -Infinity, lastProvenGen: -1,
+  };
+  const clockNow = () => (typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now());
   const attach = (name) => { if (stream.source && !stream.dispatchers.has(name)) { const fn = dispatch(name); stream.dispatchers.set(name, fn); stream.source.addEventListener(name, fn); } };
   const notify = (name, data) => {
     for (const fn of [...(stream.listeners.get(name) || [])]) { try { fn(data); } catch { /* a listener's own failure */ } }
@@ -417,11 +428,69 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
       notify("unread.changed", { roomId: data.roomId, unread: data.unread });
     }
   };
+  const flushPending = (complete) => {
+    const p = stream.pending;
+    if (!p) return;
+    stream.pending = null;
+    if (p.timer !== null) { clearTimeout(p.timer); p.timer = null; }
+    const proven = complete === true && p.native === true && p.source !== null
+      && stream.source === p.source && stream.sourceGen === p.sourceGen && stream.openSeq === p.openSeq;
+    if (proven) { stream.lastProvenAt = clockNow(); stream.lastProvenGen = stream.sourceGen; }
+    const reconnected = p.reconnectArmed.size > 0;
+    const info = { complete: proven, reconnected };
+    for (const r of [...p.reconnectArmed]) {
+      if (!stream.reopeners.has(r)) continue;
+      try { r.fn(info); } catch { /* a subscriber's own failure */ }
+    }
+    for (const fn of [...p.wakeCallbacks]) {
+      try { fn(info); } catch { /* a subscriber's own failure */ }
+    }
+  };
+  const armPending = ({ source = null, sourceGen = stream.sourceGen, openSeq = stream.openSeq, native = false, armed = null, wake = null, resetTimer = false } = {}) => {
+    let p = stream.pending;
+    if (!p) {
+      p = { source, sourceGen, openSeq, native, timer: null, wakeCallbacks: new Set(), reconnectArmed: new Set() };
+      stream.pending = p;
+    } else if (native) {
+      p.source = source; p.sourceGen = sourceGen; p.openSeq = openSeq; p.native = true;
+    }
+    if (armed) for (const r of armed) p.reconnectArmed.add(r);
+    if (wake) p.wakeCallbacks.add(wake);
+    if (p.timer === null || resetTimer) {
+      if (p.timer !== null) clearTimeout(p.timer);
+      p.timer = setTimeout(() => flushPending(false), WAKE_SETTLE_MS);
+    }
+    return p;
+  };
+  const clearStreamSource = () => {
+    stream.source = null; stream.sourceGen++; stream.dispatchers.clear(); stream.opened = false;
+    stream.lastProvenAt = -Infinity; stream.lastProvenGen = -1;
+    if (stream.pending) { stream.pending.native = false; stream.pending.source = null; }
+  };
+  const scheduleWake = (fn) => {
+    if (typeof fn !== "function") return () => {};
+    // If a native reconnect on this same live EventSource already proved continuity moments earlier (within WAKE_SETTLE_MS),
+    // honour that proof without scheduling a duplicate wake catch-up.
+    if (stream.source && stream.source.readyState === 1 && stream.lastProvenGen === stream.sourceGen
+      && (clockNow() - stream.lastProvenAt) <= WAKE_SETTLE_MS) {
+      let live = true;
+      queueMicrotask(() => { if (live) { try { fn({ complete: true, reconnected: false }); } catch { /* a subscriber's own failure */ } } });
+      return () => { live = false; };
+    }
+    const p = armPending({ wake: fn, resetTimer: false });
+    return () => {
+      p.wakeCallbacks.delete(fn);
+      if (stream.pending === p && !p.wakeCallbacks.size && !p.reconnectArmed.size) {
+        if (p.timer !== null) clearTimeout(p.timer);
+        stream.pending = null;
+      }
+    };
+  };
   // M-4116: `rejoin` — a subscriber joining again after a refused stream: whatever opens next is a reconnect for it (it
   // catches up); joining a stream that is already open, it catches up at once.
   function listen(url, handlers, onClosed, onReopened, rejoin = false) {
     if (typeof EventSource === "undefined") return () => {};
-    if (stream.source && stream.url !== url) { stream.source.close(); stream.source = null; stream.dispatchers.clear(); }   // the session changed what it may hear
+    if (stream.source && stream.url !== url) { stream.source.close(); clearStreamSource(); }   // the session changed what it may hear
     const mine = [];
     for (const [name, fn] of Object.entries(handlers)) {
       if (typeof fn !== "function") continue;
@@ -433,19 +502,50 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     // The stream has opened before: whatever opens from here on is a reconnect for this subscriber.
     const reopener = typeof onReopened === "function" ? { fn: onReopened, armed: rejoin || (!!stream.source && stream.opened) } : null;
     if (reopener) stream.reopeners.add(reopener);
-    if (reopener && rejoin && stream.source && stream.opened) queueMicrotask(() => { if (stream.reopeners.has(reopener)) { try { reopener.fn(); } catch { /* a subscriber's own failure */ } } });
+    if (reopener && rejoin && stream.source && stream.opened) queueMicrotask(() => { if (stream.reopeners.has(reopener)) { try { reopener.fn({ complete: false, reconnected: true }); } catch { /* a subscriber's own failure */ } } });
     if (!stream.source) {
-      const source = new EventSource(url); stream.source = source; stream.url = url; stream.dispatchers.clear(); stream.opened = false;
+      const source = new EventSource(url);
+      const mineGen = ++stream.sourceGen;
+      stream.source = source; stream.url = url; stream.dispatchers.clear(); stream.opened = false;
+      stream.lastProvenAt = -Infinity; stream.lastProvenGen = -1;
       for (const name of stream.listeners.keys()) attachFor(name);
+      source.addEventListener("room.resume", (event) => {
+        // Strict connection-generation and open-sequence fence: ignore late signals from older or replaced connections.
+        if (stream.source !== source || stream.sourceGen !== mineGen) return;
+        const p = stream.pending;
+        if (!p || !p.native || p.source !== source || p.sourceGen !== mineGen || p.openSeq !== stream.openSeq) return;
+        let data = null;
+        try { data = JSON.parse(event.data); } catch { data = null; }
+        flushPending(!!data && typeof data === "object" && data.complete === true);
+      });
       source.addEventListener("open", () => {
-        if (stream.source !== source) return;
+        if (stream.source !== source || stream.sourceGen !== mineGen) return;
+        const wasOpened = stream.opened;
         stream.opened = true;
-        for (const r of [...stream.reopeners]) { if (!r.armed) { r.armed = true; continue; } try { r.fn(); } catch { /* a subscriber's own failure */ } }
+        const openSeq = ++stream.openSeq;
+        stream.lastProvenAt = -Infinity; stream.lastProvenGen = -1;
+        const ready = [];
+        for (const r of [...stream.reopeners]) { if (!r.armed) { r.armed = true; continue; } ready.push(r); }
+        if (!ready.length) return;
+        if (wasOpened) {
+          // Native reconnect on the SAME EventSource: settle up to WAKE_SETTLE_MS waiting for server `room.resume`.
+          armPending({ source, sourceGen: mineGen, openSeq, native: true, armed: ready, resetTimer: true });
+        } else {
+          // Replaced EventSource (rejoin after CLOSED): browser sent no Last-Event-ID — never suppress ordinary catch-up.
+          armPending({ source, sourceGen: mineGen, openSeq, native: false, armed: ready, resetTimer: false });
+          flushPending(false);
+        }
       });
       source.addEventListener("error", () => {
+        if (stream.source !== source || stream.sourceGen !== mineGen) return;
+        // Any disconnect (transient CONNECTING or fatal CLOSED) immediately invalidates prior proven continuity.
+        stream.lastProvenAt = -Infinity; stream.lastProvenGen = -1;
         // A refused handshake is CLOSED, unlike a transient disconnect that EventSource itself reconnects.
-        if (stream.source !== source || source.readyState !== 2) return;
-        source.close(); stream.source = null; stream.listeners.clear(); stream.dispatchers.clear(); stream.reopeners.clear();
+        if (source.readyState !== 2) return;
+        source.close();
+        clearStreamSource();
+        stream.listeners.clear(); stream.reopeners.clear();
+        flushPending(false);
         const closers = [...stream.closers]; stream.closers.clear();
         for (const fn of closers) { try { fn(); } catch { /* a subscriber's own failure */ } }
       });
@@ -455,8 +555,8 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
       if (!live) return; live = false;
       for (const [name, fn] of mine) { const set = stream.listeners.get(name); set?.delete(fn); if (set && !set.size) stream.listeners.delete(name); }
       stream.closers.delete(onClosed);
-      if (reopener) stream.reopeners.delete(reopener);
-      if (!stream.listeners.size && stream.source) { stream.source.close(); stream.source = null; stream.dispatchers.clear(); }
+      if (reopener) { stream.reopeners.delete(reopener); stream.pending?.reconnectArmed.delete(reopener); }
+      if (!stream.listeners.size && stream.source) { stream.source.close(); clearStreamSource(); if (stream.pending && !stream.pending.wakeCallbacks.size) { clearTimeout(stream.pending.timer); stream.pending = null; } }
     };
   }
   const noticeVersion = (version) => version === 3 && codeNotices ? 3 : 2;
@@ -602,7 +702,7 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
       }
       let json = null;
       try { json = await r.json(); } catch { json = null; }
-      if (r.status === 401 && mine === generation) { retireReads(); clearSessionState(); for (const fn of ended) { try { fn(); } catch { /* a listener's own failure */ } } }
+      if (r.status === 401 && mine === generation) { retireReads(); stream.lastProvenAt = -Infinity; stream.lastProvenGen = -1; clearSessionState(); for (const fn of ended) { try { fn(); } catch { /* a listener's own failure */ } } }
       if (!r.ok) return { ok: false, status: r.status, code: (json && typeof json.code === "string" && json.code) || "failed" };
       return { ok: true, ...(json && typeof json === "object" ? json : {}) };
     },
@@ -693,7 +793,7 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
       // reload (the list's badge then waited for its 30 s read). Now onClosed is told and the subscription joins the stream
       // again after a backoff (2 s, doubling, at most 30 s; back to 2 s once a stream opens), then catches up as on a reconnect.
       let off = null, timer = null, stopped = false, tries = 0;
-      const reopened = () => { tries = 0; if (typeof handlers.reconnected === "function") handlers.reconnected(); };
+      const reopened = (info) => { tries = 0; if (typeof handlers.reconnected === "function") handlers.reconnected(info); };
       const join = (again) => {
         off = listen(streamUrl(codeNotices ? 3 : 2), mine, () => {
           off = null;
@@ -705,6 +805,9 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
       join(false);
       return () => { stopped = true; if (timer) clearTimeout(timer); timer = null; off?.(); off = null; };
     },
+    /** W2-13: coalesce a foreground/focus wake into the stream's 250 ms settle window. */
+    scheduleWake,
+    wakeSettleMs: WAKE_SETTLE_MS,
     // Seam 3: agents enter a room by their owner's consent.
     inviteToRoom(roomId, input) { return call("POST", `/hub/v1/rooms/${id(roomId)}/invitations`, input); },
     invitations() { return call("GET", "/hub/v1/invitations"); },

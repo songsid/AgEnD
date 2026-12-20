@@ -930,12 +930,13 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
    * held rows can't be joined to the new ones, so the thread restarts from the newest page (older ones load on scroll).
    */
   let catching = null, catchAgain = false, catchAfterLoad = false;
-  function catchUp() {
+  function catchUp({ coalesce = false, skipDetail = false } = {}) {
     // Prism #4670 (1): the stream came back while the first page is still out — that page may predate what was missed.
     if (st.live && !st.loaded) { catchAfterLoad = true; return Promise.resolve(); }
     if (!st.live) return Promise.resolve();
-    if (catching) { catchAgain = true; return catching; }
+    if (catching) { if (!coalesce) catchAgain = true; return catching; }
     catching = (async () => {
+      let skipNextDetail = skipDetail;
       do {
         catchAgain = false;
         const since = liveTick;
@@ -943,7 +944,8 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
         const held = new Set(st.messages.filter((m) => !m.id.startsWith("local:")).map((m) => m.id));
         // M-4127: the detail too — a presence change missed while away (working → idle) is not kept on screen. On its own:
         // it never holds the recovered messages back, and a failed message read doesn't drop it (Prism #4776).
-        void askDetail().then((a) => { if (a.take()) changed(); });
+        if (!skipNextDetail) void askDetail().then((a) => { if (a.take()) changed(); });
+        skipNextDetail = false;
         let page = await client.roomMessages(roomId, { limit: 50 });
         if (!st.live || !page.ok) return;
         let fresh = page.messages || [], more = page.more === true;
@@ -1071,8 +1073,9 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
       changed();
       if ((st.detail?.room?.kind ?? d.room?.kind) === "group") void readDetail().then(changed);
     },
-    // M-4023: the stream dropped and is back; what was sent meanwhile is read, not lost. Parked rooms defer catch-up until resume.
-    reconnected: () => { if (st.parked) { dirtyWhileParked = true; return; } void catchUp(); },
+    // M-4023 / W2-13: the stream dropped and is back; when server proves continuity (`complete === true`), skip catch-up
+    // (including for parked rooms, which already received replayed events). Otherwise mark parked rooms dirty or catch up.
+    reconnected: (info) => { if (info?.complete === true) return; if (st.parked) { dirtyWhileParked = true; return; } void catchUp(); },
   }) : () => {};
   /** One page older than what is held (the server's `before=`). False when there was nothing to fetch. */
   async function older() {
@@ -1142,7 +1145,7 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
         if (!viewDirty && st.view.length > 0 && !outbox.list().length && detailRenderKey(st.detail) === prevKey) notify();
         else changed();
         if (!st.loaded) { dirtyWhileParked = false; pinsDirty = false; void refresh(); return; }
-        if (dirtyWhileParked || outbox.list().length > 0) { dirtyWhileParked = false; void catchUp(); }
+        if (dirtyWhileParked || outbox.list().length > 0) { dirtyWhileParked = false; void catchUp({ skipDetail: true }); }
         if (pinsDirty || (pinsOn && st.pins === null)) { pinsDirty = false; void readPins(); }
         return;
       }
@@ -1960,11 +1963,25 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
   useEffect(() => { if (store.loaded() && ready && shown()) void markRead(); }, [store.loaded(), ready, newest, pane?.behindFloat]);
   useEffect(() => {
     if (typeof document === "undefined") return undefined;
-    // M-4023: back in the foreground, read what the stream may have missed first, then mark the room's real newest row read.
-    const onVisible = () => { if (store.loaded() && !document.hidden) void store.catchUp().then(() => { if (alive.current && shown()) void markRead(); }); };
+    // M-4023 / W2-13: back in the foreground, settle for WAKE_SETTLE_MS (250 ms) with any concurrent focus / EventSource
+    // reconnect. If the server proves continuity (`complete === true`), skip catch-up and mark read; if a reconnect already
+    // triggered catch-up in this same settle flush, join it (`coalesce: true`) instead of issuing a second read.
+    let cancelWake = null;
+    const onVisible = () => {
+      if (!store.loaded() || document.hidden) return;
+      cancelWake?.(); cancelWake = null;
+      const run = (info) => {
+        cancelWake = null;
+        if (!alive.current || document.hidden || !store.loaded()) return;
+        if (info?.complete === true) { if (shown()) void markRead(); return; }
+        void store.catchUp({ coalesce: info?.reconnected === true }).then(() => { if (alive.current && shown()) void markRead(); });
+      };
+      if (typeof client?.scheduleWake === "function") cancelWake = client.scheduleWake(run);
+      else run({ complete: false, reconnected: false });
+    };
     document.addEventListener("visibilitychange", onVisible);
-    return () => document.removeEventListener("visibilitychange", onVisible);
-  }, [store]);
+    return () => { cancelWake?.(); cancelWake = null; document.removeEventListener("visibilitychange", onVisible); };
+  }, [store, client]);
   // The room's own mention labels, accented in every bubble as 「@Notes」 is (Lumen): @所有 Agent, the assistant, each member —
   // memoized per (members, lang) in deterministic order so chat-thread.js gets a stable array reference (M-4849 W2-10).
   const labelsCacheRef = useRef({ members: null, lang: null, value: [] });
