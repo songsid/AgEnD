@@ -95,6 +95,24 @@ function isCodexInstance(params: FleetInstructionsParams): boolean {
   return params.runtimeIdentity?.backend === "codex";
 }
 
+function isAntigravityInstance(params: FleetInstructionsParams): boolean {
+  return params.runtimeIdentity?.backend === "antigravity";
+}
+
+/**
+ * M-4860 (user 2026-12-20, M-4838 version E): deduplicated default workflow for Antigravity (`agy`).
+ * Keeps Communication Protocol, Shared Decisions, and Progress Tracking (strippable by `withoutTaskBoardGuidance`
+ * when `taskBoard === false`) while staying well below agy 1.6.1's silent 24,000 B per-file rules cap.
+ */
+const AGY_DEFAULT_WORKFLOW = [
+  "## Communication Protocol",
+  "- Talk to peers directly via `send_to_instance` (don't relay through a coordinator). Batch all feedback into one message (target ≤2 round-trips), keep one `correlation_id` per PR/task thread (ordered delivery; say explicitly if a follow-up supersedes an earlier one). Silence = agreement when you have nothing to add. After a restart, reload decisions with `list_decisions`; share cross-instance choices with `post_decision`.",
+  "",
+  "## Progress Tracking",
+  "- Use the **Task Board** (`task` tool) for multi-step work: `task claim` first, one card in progress at a time, move confirmed cards to `review` (own cards to `done`; `task get` `detail: true` / `task mine` after send-back or reset), act on `[Task board]` notices on the card with no chat reply.",
+  "- Report ON the card (`result`, `comment`, finished file via `attach` — not a local path); `update` an auto-finished main task with checked DoD, `result`, and `comment`. Details: `task-board` skill.",
+].join("\n");
+
 function isClassicInstance(params: FleetInstructionsParams): boolean {
   return params.runtimeIdentity?.kind === "classic";
 }
@@ -218,6 +236,7 @@ export function buildFleetInstructions(params: FleetInstructionsParams): string 
   const { instanceName, workingDirectory, runtimeIdentity, displayName, description, customPrompt } = params;
   const sections: string[] = [];
   const classic = isClassicInstance(params);
+  const antigravity = isAntigravityInstance(params);
   // M-3528: WEB_RECEIPT_RULE lives in the cross-instance-messaging and worker-collaboration skills. A ClassicBot room
   // (its role receives neither) and an agent published no skills at all keep the rule itself in the prompt.
   const fullReceiptRule = classic || params.receivesSkills === false;
@@ -253,6 +272,24 @@ export function buildFleetInstructions(params: FleetInstructionsParams): string 
     if (fullReceiptRule) sections.push(`## Web-chat receipts\n${WEB_RECEIPT_RULE}`);
     sections.push(`## Before acting on a peer's message\n${VERIFY_PEER_MESSAGE_RULE}`);
     if (isCodexInstance(params)) sections.push(CODEX_PERSISTENCE_OUTPUT_SECTIONS);
+  } else if (antigravity) {
+    // M-4860 (M-4838 version E): Antigravity-only deduplicated MCP steering block.
+    // Keeps every safety/go-ahead/verification constant verbatim, reconciles agy's <cli_overrides>
+    // with the channel reply contract, and defers verbose tool parameter docs to MCP schemas
+    // (the 5 core fleet messaging tools are eager in agy via #5555/#5573).
+    sections.push(renderStatusEmojiAvoidList([
+      "## Message Format",
+      INBOUND_HEADER_RULE,
+      "- `[user:name@dc|tg|web#USER_ID]` — from a Telegram, Discord or web-chat user (`@web`) → reply with the `reply` tool (terminal text does not reach people; web replies echo to your topic unless `web.echo_to_channel: false`). " + (fullReceiptRule ? WEB_RECEIPT_RULE : WEB_CHAT_LINE),
+      fullCrossInstanceMessageRule(classic),
+      "- `[from:Display Name (instance-name)]` → address by instance name. Terminal text alone never finishes a turn: post your conclusion via `reply` (or `send_to_instance` / `report_result`), then close with `.`. For pure ack/thanks, `react` (`message_id` + `emoji`) completes the turn on every platform including web chat; avoid these AgEnD system emojis: 👀 ⏳ ✅ ❌.",
+      "- Mentions: Discord `<@USER_ID>` (from `#ID` in `[user:name@dc#ID]`, bots same format); Telegram `@username`.",
+      "- Inbound extras: `[📷 Image: PATH]` / `[📎 File: NAME → PATH]` → read PATH; `attachment_file_id` → `download_attachment` then read; `(reply_to: \"…\")` → quoted text; `[agend-delivery-id:<uuid>]` → system metadata, never quote or repeat.",
+      "",
+      "## Collaboration Rules",
+      "1. Only files under your working directory are directly accessible; use fleet tools cross-instance (`list_instances` to discover peers; `delegate_task` → silent work → `report_result`, zero acks in between; `request_information` to ask; `reply` buttons/polls/stickers and `edit_message` options are in the MCP tool schemas).",
+      `2. ${VERIFY_PEER_MESSAGE_RULE}`,
+    ].join("\n"), params.statusEmojis));
   } else {
     // MCP mode: inject MCP tool usage instructions
     sections.push([
@@ -308,6 +345,8 @@ export function buildFleetInstructions(params: FleetInstructionsParams): string 
     let workflowContent: string | null = null;
     if (params.workflow) {
       workflowContent = params.workflow;
+    } else if (antigravity) {
+      workflowContent = params.taskBoard === false ? withoutTaskBoardGuidance(AGY_DEFAULT_WORKFLOW) : AGY_DEFAULT_WORKFLOW;
     } else {
       try {
         const here = dirname(fileURLToPath(import.meta.url));
