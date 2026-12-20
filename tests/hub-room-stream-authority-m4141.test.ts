@@ -21,8 +21,11 @@ function migrateMountHeads(db: Database.Database): void {
   }
 }
 
-async function openStream(base: string, cookie: string, signal: AbortSignal) {
-  const response = await fetch(base + "/hub/v1/rooms/events?postUnread=1", { headers: { Cookie: cookie }, signal });
+// Only standalone cursor blocks differ. Keep the entire dispatched wire byte comparison.
+const withoutIds = (wire: string) => wire.replace(/^id: [a-f0-9-]{36}\n\n/gm, "");
+
+async function openStream(base: string, cookie: string, signal: AbortSignal, last?: string) {
+  const response = await fetch(base + "/hub/v1/rooms/events?postUnread=1", { headers: { Cookie: cookie, ...(last ? { "Last-Event-ID": last } : {}) }, signal });
   expect(response.status).toBe(200);
   const reader = response.body!.getReader();
   let wire = "";
@@ -450,10 +453,10 @@ it("projects the same posted and read frames as the fresh path for an admitted v
     const path = `/hub/v1/rooms/${room}`;
     expect((await hub.call(admin, "POST", path + "/messages", { text, idempotencyKey: randomUUID() })).status).toBe(200);
     const [fastPost, freshPost] = await Promise.all([fast.until(text), fresh.until(text)]);
-    expect(fastPost).toBe(freshPost);
+    expect(withoutIds(fastPost)).toBe(withoutIds(freshPost));
     expect((await hub.call(viewer, "POST", path + "/read", {})).status).toBe(200);
     const [fastRead, freshRead] = await Promise.all([fast.until('"unread":0'), fresh.until('"unread":0')]);
-    expect(fastRead).toBe(freshRead);
+    expect(withoutIds(fastRead)).toBe(withoutIds(freshRead));
   } finally { await hub.close(); }
 });
 
@@ -586,8 +589,9 @@ it("shares group updates only between proven tabs of one viewer and matches fres
     const rooms = subscribe.mock.contexts[0] as HubGroupRooms;
     const compare = async (marker: string) => {
       const frames = await Promise.all(tabs.map(tab => tab.until(marker)));
-      expect(frames[0]).toBe(frames[2]);
-      expect(frames[1]).toBe(frames[2]);
+      expect(frames[0]).not.toBe(frames[1]);
+      expect(withoutIds(frames[0])).toBe(withoutIds(frames[2]));
+      expect(withoutIds(frames[1])).toBe(withoutIds(frames[2]));
     };
     const post = await hub.call(admin, "POST", `/hub/v1/rooms/${roomId}/messages`,
       { text: "shared-event", idempotencyKey: randomUUID() });
@@ -634,4 +638,38 @@ it("shares group updates only between proven tabs of one viewer and matches fres
     subscribe.mockRestore(); fast.mockRestore(); fresh.mockRestore();
     await hub.close();
   }
+});
+
+it("replays a missed group post before live updates and refuses a foreign or revoked cursor", async () => {
+  const hub = await s3bRig({ realAudit: true });
+  const stop = new AbortController();
+  const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(8000)]);
+  try {
+    await mountAuthority(hub);
+    const person = personKeyString(hub.addPerson("reader"));
+    const admin = await hub.signIn("admin"), viewer = await hub.signIn("reader");
+    const id = (await hub.call(admin, "POST", "/hub/v1/rooms", { name: "Replay", people: [person] })).json.room.id;
+    const post = async (text: string) => expect((await hub.call(admin, "POST", `/hub/v1/rooms/${id}/messages`,
+      { text, idempotencyKey: randomUUID() })).status).toBe(200);
+    const first = new AbortController();
+    const stream = await openStream(hub.base, viewer.cookie, AbortSignal.any([first.signal, signal]));
+    const cursor = (await stream.until("id: ")).match(/^id: (.+)$/m)![1];
+    first.abort();
+    await post("missed text");
+    const foreign = await openStream(hub.base, admin.cookie, signal, cursor);
+    expect(await foreign.until("room.resume")).toContain('{"complete":false}');
+    const resumed = await openStream(hub.base, viewer.cookie, signal, cursor);
+    await post("live text");
+    const wire = await resumed.until("live text");
+    expect(wire).toMatch(/missed text[\s\S]*event: room.resume\ndata: {"complete":true}\n\nid: [^\n]+\n\n[\s\S]*live text/);
+    expect(wire.match(/missed text/g)).toHaveLength(1);
+    expect(wire).toContain('"unread":');
+    const last = [...wire.matchAll(/^id: (.+)$/gm)].at(-1)![1];
+    hub.db.prepare("DELETE FROM hub_room_members WHERE room_id=? AND subject=?").run(id, person);
+    await post("hidden text");
+    const denied = await openStream(hub.base, viewer.cookie, signal, last);
+    const fallback = await denied.until("room.resume");
+    expect(fallback).toContain('{"complete":false}');
+    expect(fallback).not.toContain("hidden text");
+  } finally { stop.abort(); await hub.close(); }
 });

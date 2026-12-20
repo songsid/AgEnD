@@ -265,7 +265,9 @@ it("uses independent direct encodings and checks each binding before writing", a
       return wire;
     }));
     expect(frames[0]).toContain(w.text);
-    expect(frames[0]).toBe(frames[1]);
+    expect(frames[0]).not.toBe(frames[1]);
+    const payloads = frames.map(frame => frame.replace(/^id: [a-f0-9-]{36}\n\n/gm, ""));
+    expect(payloads[0]).toBe(payloads[1]);
     expect(direct.mock.calls.filter(a => a[3] === w.messageId)).toHaveLength(2);
     expect(stringify.mock.calls.filter(([v]) => v?.message?.id === w.messageId)).toHaveLength(2);
   } finally { for (const tab of tabs) tab.cleanup(); }
@@ -298,4 +300,34 @@ it("a direct receipt cannot deliver to a sibling tab after its grant is revoked"
     expect(projected).toBe(2);
     expect(visible.filter(Boolean)).toHaveLength(1);
   } finally { for (const tab of tabs) tab.cleanup(); }
+});
+
+it("reprojects a disconnected direct receipt and refuses the old cursor after grant loss", async () => {
+  const w = await world(true);
+  const open = async (last?: string) => {
+    const stop = new AbortController();
+    const response = await fetch(r!.base + "/hub/v1/rooms/events", {
+      headers: { Cookie: w.a.cookie, ...(last ? { "Last-Event-ID": last } : {}) },
+      signal: AbortSignal.any([stop.signal, AbortSignal.timeout(5000)]),
+    });
+    const reader = response.body!.getReader();
+    let wire = "";
+    try {
+      while (!wire.includes("id: ")) {
+        const chunk = await reader.read();
+        if (chunk.done) throw Error("early close");
+        wire += new TextDecoder().decode(chunk.value);
+      }
+      return wire;
+    } finally { stop.abort(); }
+  };
+  const cursor = (await open()).match(/^id: (.+)$/m)![1];
+  await w.receipt();
+  const wire = await open(cursor);
+  expect(wire).toContain(w.text);
+  expect(wire).toContain('event: room.resume\ndata: {"complete":true}');
+  expect((await r!.fixtureRevokeGrant(w.o, w.grantId, 1)).status).toBe(200);
+  const denied = await open(cursor);
+  expect(denied).toContain('{"complete":false}');
+  expect(denied).not.toContain(w.text);
 });
