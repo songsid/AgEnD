@@ -574,4 +574,49 @@ describe("W2-11 Hub room parking & warm reuse", () => {
       expect(pg.root.textContent || "").toContain("Outbox survives switch");
     } finally { restore(); }
   });
+
+  it("newly created room store is not readyForDisplay until its first authority check completes", async () => {
+    const roomGate = deferred<any>();
+    const msgsGate = deferred<any>();
+    const fakeClient = {
+      room: () => roomGate.promise,
+      roomMessages: () => msgsGate.promise,
+      subscribeRooms: () => () => {},
+    };
+    const s = roomThread.createRoomStore("r-new-auth", { client: fakeClient, meId: "me" });
+    // Immediately on creation (before GET /rooms/:id answers): NOT readyForDisplay.
+    expect(s.readyForDisplay()).toBe(false);
+
+    // Even if messages resolve first while GET /rooms/:id is still pending: STILL NOT readyForDisplay.
+    msgsGate.resolve({
+      ok: true,
+      messages: [{ id: "m1", roomId: "r-new-auth", sequence: 1, at: Date.now(), author: { kind: "person", id: "me", name: "Me" }, text: "hi", mentions: [] }],
+      more: false,
+    });
+    await settle(5);
+    expect(s.readyForDisplay()).toBe(false);
+
+    // Once GET /rooms/:id resolves 200 OK: readyForDisplay becomes true.
+    roomGate.resolve({
+      ok: true,
+      room: { id: "r-new-auth", kind: "group", name: "New Room", state: "active", archived: false },
+      me: { id: "me", name: "Me", role: "member" },
+      members: [{ kind: "person", id: "me", name: "Me", role: "member" }],
+      settings: {},
+    });
+    await until(() => s.readyForDisplay());
+    expect(s.readyForDisplay()).toBe(true);
+
+    // If parked and resumed with a transient 500 error (not 200 OK): stays NOT readyForDisplay (coldFallback never applies after park).
+    const retryGate = deferred<any>();
+    fakeClient.room = () => retryGate.promise;
+    s.park();
+    expect(s.readyForDisplay()).toBe(false);
+    s.resume();
+    expect(s.readyForDisplay()).toBe(false);
+    retryGate.resolve({ ok: false, status: 500, code: "failed" });
+    await settle(5);
+    expect(s.readyForDisplay()).toBe(false);
+    s.stop();
+  });
 });

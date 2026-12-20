@@ -619,8 +619,8 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
   // M-3340: `pins` — my own pins in this group room (null: this Hub offers none, or not read yet); nobody else's, ever.
   // `error`: the room read's (a refusal, or a read that failed with nothing read yet); `pageError`: the message pages'. Kept
   // apart (Prism on #4841): a page's outcome never writes over, or clears, what the room's read said.
-  const st = { live: true, parked: false, revalidating: false, needsRevalidate: false, readingUp: false, detail: null, messages: [], loaded: false, error: null, pageError: null, removed: false, more: false, view: [], pins: null };
-  let loadingOlder = false, findingQuoted = false, dirtyWhileParked = false, pinsDirty = false, viewDirty = true, revalidateSeq = 0;
+  const st = { live: true, parked: false, revalidating: false, verified: false, coldFallback: false, readingUp: false, detail: null, messages: [], loaded: false, error: null, pageError: null, removed: false, more: false, view: [], pins: null };
+  let loadingOlder = false, findingQuoted = false, dirtyWhileParked = false, pinsDirty = false, viewDirty = true, everParked = false, revalidateSeq = 0;
   let cachedNamesMembers = null, cachedNamesLang = null, cachedNames = new Map();
   let cachedWorkers = [], cachedPendingAnswers = [], cachedOpenQuestions = [];
   const detailRenderKey = (d) => {
@@ -721,7 +721,7 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
   };
   const wipe = () => {
     st.detail = null; st.messages = []; st.view = []; st.pins = null;
-    st.loaded = false; st.more = false; st.needsRevalidate = true; st.revalidating = false; viewDirty = true;
+    st.loaded = false; st.more = false; st.verified = false; st.coldFallback = false; st.revalidating = false; viewDirty = true;
     cachedWorkers = []; cachedPendingAnswers = []; cachedOpenQuestions = [];
     rowAt.clear(); askAt.clear(); liveAsk.clear(); entered.clear(); expanded.clear();
   };
@@ -828,7 +828,7 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
         if (!st.live || st.removed || req <= detailApplied) return false;
         if (d?.ok) {
           if (REFUSALS.has(st.error)) return false;
-          st.needsRevalidate = false;
+          st.verified = true; st.coldFallback = false;
           if (since !== detailEvent && st.detail) return false;
           detailApplied = req; st.detail = withLivePresence(d, presenceSince); st.error = null; return true;
         }
@@ -906,7 +906,15 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
     const [asked, page] = await Promise.all([detail, client.roomMessages(roomId, { limit: 50 })]);
     if (!st.live) return;
     const d = asked.d || { ok: false };
-    if (page.ok) { applyPageRows(page.messages || [], since); st.more = page.more === true; st.loaded = true; st.pageError = null; }
+    if (page.ok) {
+      applyPageRows(page.messages || [], since); st.more = page.more === true; st.loaded = true; st.pageError = null;
+      // M-4170: on a cold (never-parked) open where GET /rooms/:id suffered a transient non-refusal failure, THIS
+      // visit's 200 OK GET /rooms/:id/messages already authorized the viewer; allow displaying those fresh rows beside
+      // the dock retry banner. Parked revisits and refusals (403/404/401) never set coldFallback.
+      if (!everParked && !st.verified && !st.removed && !REFUSALS.has(st.error) && !REFUSALS.has(d.code) && d.status !== 401) {
+        st.coldFallback = true;
+      }
+    }
     else if (d.ok && d.room?.kind === "direct" && d.room.state === "closed" && d.room.archived && page.status === 403 && page.code === "revoked") {
       st.messages = []; st.more = false; st.loaded = true; st.pageError = null;
     } else st.pageError = page.code || "failed";
@@ -1107,13 +1115,15 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
   function park() {
     if (!st.live) return;
     revalidateSeq++;
-    st.parked = true; st.readingUp = false; st.revalidating = false; st.needsRevalidate = true;
+    everParked = true;
+    st.parked = true; st.readingUp = false; st.revalidating = false; st.verified = false; st.coldFallback = false;
     trimLive();
   }
   function resume() {
     if (!st.live || st.removed || REFUSALS.has(st.error)) return false;
     const seq = ++revalidateSeq;
-    st.parked = false; st.revalidating = true; st.needsRevalidate = true;
+    everParked = true;
+    st.parked = false; st.revalidating = true; st.verified = false; st.coldFallback = false;
     notify();
     void askDetail().then((a) => {
       if (!st.live || st.removed || REFUSALS.has(st.error)) return;
@@ -1128,7 +1138,7 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
         const prevKey = detailRenderKey(st.detail);
         a.take();
         if (st.removed || REFUSALS.has(st.error)) return;
-        st.needsRevalidate = false; st.revalidating = false; st.error = null;
+        st.verified = true; st.coldFallback = false; st.revalidating = false; st.error = null;
         if (!viewDirty && st.view.length > 0 && !outbox.list().length && detailRenderKey(st.detail) === prevKey) notify();
         else changed();
         if (!st.loaded) { dirtyWhileParked = false; pinsDirty = false; void refresh(); return; }
@@ -1136,7 +1146,7 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
         if (pinsDirty || (pinsOn && st.pins === null)) { pinsDirty = false; void readPins(); }
         return;
       }
-      st.needsRevalidate = true; st.revalidating = false;
+      st.verified = false; st.coldFallback = false; st.revalidating = false;
       if (!REFUSALS.has(st.error)) st.error = d?.code || "failed";
       changed();
     });
@@ -1148,7 +1158,7 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
     subscribe(fn) { subs.add(fn); return () => subs.delete(fn); },
     subscribePresence(fn) { presenceSubs.add(fn); return () => presenceSubs.delete(fn); },
     detail: () => st.detail, raw: () => st.messages, messages: () => st.view, loaded: () => st.loaded, error: () => st.error || st.pageError, readError: () => st.error,
-    readyForDisplay: () => st.live && !st.removed && !REFUSALS.has(st.error) && !st.needsRevalidate && !st.revalidating,
+    readyForDisplay: () => st.live && !st.removed && !REFUSALS.has(st.error) && !st.revalidating && (st.verified || st.coldFallback),
     isParked: () => st.parked,
     setReadingUp(on) {
       const next = !!on;
