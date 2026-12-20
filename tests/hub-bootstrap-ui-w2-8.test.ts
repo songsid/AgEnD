@@ -515,6 +515,7 @@ describe("M-4849 W2-8 client bootstrap consumption", () => {
           // Rooms is shed so HubRoomPage waits for fallback GET /hub/v1/rooms while SSE is already subscribed!
           return { status: 200, body: makeBootstrapBody({ rooms: { ok: false, status: 413, code: "size-limit" } }) };
         }
+        if (method === "GET" && url === "/hub/v1/session") return jsonResp(makeSession());
         if (method === "GET" && url.startsWith("/hub/v1/rooms?v=2")) {
           roomsStarted();
           return roomsHeld;
@@ -568,5 +569,259 @@ describe("M-4849 W2-8 client bootstrap consumption", () => {
     expect(c.previewSharesOffered()).toBe(false);
     expect(c.ownerRequestsLive()).toBe(false);
     expect(c.roomDiscoveryLive()).toBe(false);
+  });
+
+  it("client.bootstrap() retires without applying Alice's flags/CSRF if generation changes right as call() settles", async () => {
+    // Exercise the exact microtask window between call("GET", "/hub/v1/bootstrap") settling and bootstrap() resuming:
+    // if another sign-out/sign-in bumps generation right after call() resolves, bootstrap()'s `mine !== generation`
+    // guard must return retired() and never overwrite flags or CSRF with Alice's stale payload.
+    for (const ticks of [0, 1, 2, 3, 4]) {
+      let resolveJson!: (v: unknown) => void;
+      const jsonPromise = new Promise((resolve) => { resolveJson = resolve; });
+      const c = clientMod.createHubWebClient({
+        fetchImpl: async (url: string, init: any = {}) => {
+          const method = init.method || "GET";
+          if (method === "GET" && url === "/hub/v1/bootstrap") {
+            return { ok: true, status: 200, json: () => jsonPromise, headers: { get: () => null } };
+          }
+          if (method === "POST" && url === "/hub/v1/session") {
+            return jsonResp(makeSession({ login: "bob", displayName: "Bob", admin: false, csrf: "b".repeat(64), features: [] }));
+          }
+          return jsonResp({ ok: true });
+        },
+      });
+      const bootP = c.bootstrap();
+      // Schedule Bob's signIn at `ticks` microtasks after Alice's json() settles.
+      let chain = jsonPromise.then(() => {});
+      for (let i = 0; i < ticks; i++) chain = chain.then(() => {});
+      const signInP = chain.then(() => c.signIn("bob", "pw"));
+      resolveJson({
+        session: makeSession({
+          login: "alice", displayName: "Alice", admin: true, csrf: "a".repeat(64),
+          features: ["rooms-v1", "teams-v1", "preview-shares-v1", "room-owner-requests-v1", "room-agent-discovery-v1"],
+        }),
+      });
+      const [bootOut, signInOut] = await Promise.all([bootP, signInP]);
+      expect(signInOut.ok).toBe(true);
+      // If Bob signed in before bootstrap() applied state, bootOut must be retired; either way, Bob's non-admin
+      // flags and CSRF must NEVER be overwritten by Alice's admin flags or CSRF.
+      if (ticks <= 3) expect(bootOut).toEqual({ ok: false, status: 401, code: "unauthenticated" });
+      expect(c.hubAdmin()).toBe(false);
+      expect(c.roomsLive()).toBe(false);
+      expect(c.teamsLive()).toBe(false);
+      expect(c.previewSharesOffered()).toBe(false);
+      expect(c.previewShareScope()).toBe("b".repeat(64));
+    }
+  });
+
+  it("fences in-flight readSession() via sessionGen when another account signs in without aborting the client fetch", async () => {
+    // 1. Bootstrap path: Alice's bootstrap is in flight, Bob becomes the active session via setSession (no client.signOut).
+    let releaseAlice!: (v: { status: number; body: unknown }) => void;
+    const aliceHeld = new Promise<{ status: number; body: unknown }>((resolve) => { releaseAlice = resolve; });
+    let aliceStarted!: () => void;
+    const started = new Promise<void>((resolve) => { aliceStarted = resolve; });
+
+    const bobSession = makeSession({ login: "bob", displayName: "Bob", person: { realm: "corp", objectId: "p-bob" }, csrf: "b".repeat(64), admin: false });
+    const first = await mountHub({
+      handler: async (method, url) => {
+        if (method === "GET" && url.startsWith("/hub/v1/bootstrap")) {
+          aliceStarted();
+          return aliceHeld;
+        }
+        if (method === "GET" && url === "/hub/v1/session") return jsonResp(makeSession());
+        if (method === "GET" && url.startsWith("/hub/v1/rooms?v=2")) {
+          return { status: 200, body: { ok: true, rooms: [makeRoomRow(ROOM_UUID, { name: "Bob Room", lastText: "Bob latest" })], me: {} } };
+        }
+        if (method === "GET" && url === `/hub/v1/rooms/${ROOM_UUID}`) {
+          return { status: 200, body: makeRoomDetail(ROOM_UUID, { room: { id: ROOM_UUID, kind: "group", name: "Bob Room", archived: false }, me: { id: "corp/p-bob", role: "member" } }) };
+        }
+        if (method === "GET" && url === `/hub/v1/rooms/${ROOM_UUID}/messages?limit=50`) {
+          return { status: 200, body: { ok: true, messages: [makeMessage(ROOM_UUID, "mb1", "Bob live message", 1)], more: false } };
+        }
+        if (method === "GET" && url === `/hub/v1/rooms/${ROOM_UUID}/pins`) return { status: 200, body: { ok: true, pins: [] } };
+        if (method === "GET" && url === "/hub/v1/me/prefs") return { status: 200, body: { ok: true, favorites: [], revision: 1, initialized: true } };
+        if (method === "GET" && url === "/hub/v1/teams") return { status: 200, body: { ok: true, teams: [] } };
+        return { status: 200, body: { ok: true } };
+      },
+    });
+    await started;
+    // Switch to Bob mid-flight without calling client.signOut() so the client fetch resolves ok=true
+    first.client.roomsLive = () => true;
+    first.client.roomList = async () => ({ ok: true, rooms: [makeRoomRow(ROOM_UUID, { name: "Bob Room", lastText: "Bob latest" })], me: {} });
+    hubPanelMod.setHubSessionForTests(bobSession);
+    await until(() => first.pg.root.textContent?.includes("Bob live message"));
+    // Now Alice's late bootstrap resolves with ok=true and Alice's secret room
+    releaseAlice({
+      status: 200,
+      body: makeBootstrapBody({
+        session: { login: "alice", displayName: "Alice", admin: true, csrf: "a".repeat(64) },
+        prefs: { ok: true, favorites: [OTHER_UUID], revision: 9, initialized: true },
+        rooms: { ok: true, rooms: [makeRoomRow(ROOM_UUID, { name: "Alice Room", lastText: "Alice secret" })], me: {} },
+        selectedRoom: {
+          roomId: ROOM_UUID,
+          detail: makeRoomDetail(ROOM_UUID, { room: { id: ROOM_UUID, kind: "group", name: "Alice Room", archived: false } }),
+          messages: { ok: true, messages: [makeMessage(ROOM_UUID, "ma1", "Alice secret message", 1)], more: false },
+          pins: { ok: true, pins: [] },
+        },
+      }),
+    });
+    await settle(25);
+    expect(first.pg.root.textContent).toContain("Bob live message");
+    expect(first.pg.root.textContent).not.toContain("Alice secret message");
+    expect(favMod.favoritesStore.get().ids).toEqual([]);
+    await first.pg.unmount(); mounted.splice(0); first.pg.restore();
+
+    // 2. Fallback /hub/v1/session path: bootstrap returns 404, session() is in flight, Bob signs in before session() resolves.
+    let releaseSession!: (v: { status: number; body: unknown }) => void;
+    const sessionHeld = new Promise<{ status: number; body: unknown }>((resolve) => { releaseSession = resolve; });
+    let sessionStarted!: () => void;
+    const sStarted = new Promise<void>((resolve) => { sessionStarted = resolve; });
+
+    const second = await mountHub({
+      path: "/ui/hub",
+      handler: async (method, url) => {
+        if (method === "GET" && url.startsWith("/hub/v1/bootstrap")) return { status: 404, body: { code: "not-found" } };
+        if (method === "GET" && url === "/hub/v1/session") { sessionStarted(); return sessionHeld; }
+        if (method === "GET" && url.startsWith("/hub/v1/rooms")) return { status: 200, body: { ok: true, rooms: [], me: {} } };
+        if (method === "GET" && url === "/hub/v1/me/prefs") return { status: 200, body: { ok: true, favorites: [], revision: 1, initialized: true } };
+        if (method === "GET" && url === "/hub/v1/teams") return { status: 200, body: { ok: true, teams: [] } };
+        return { status: 200, body: { ok: true } };
+      },
+    });
+    await sStarted;
+    hubPanelMod.setHubSessionForTests(bobSession);
+    await until(() => second.pg.root.textContent?.includes("Bob"));
+    releaseSession({ status: 200, body: makeSession({ login: "alice", displayName: "Alice", admin: true, csrf: "a".repeat(64) }) });
+    await settle(25);
+    expect(second.pg.root.textContent).toContain("Bob");
+    expect(second.pg.root.textContent).not.toContain("Alice");
+  });
+
+  it("clears and rejects any captured bootstrapSeed when the session changes to another account before consumption", async () => {
+    let releaseAliceRooms!: (v: { status: number; body: unknown }) => void;
+    const aliceRoomsHeld = new Promise<{ status: number; body: unknown }>((resolve) => { releaseAliceRooms = resolve; });
+    let roomsAttempt = 0;
+
+    const { pg, calls } = await mountHub({
+      handler: async (method, url) => {
+        if (method === "GET" && url.startsWith("/hub/v1/bootstrap")) {
+          // Rooms shed (413) so selectedRoom stays captured in bootstrapSeed before HubRoomPage mounts
+          return {
+            status: 200,
+            body: makeBootstrapBody({
+              session: { login: "alice", displayName: "Alice", csrf: "a".repeat(64) },
+              rooms: { ok: false, status: 413, code: "size-limit" },
+              teams: { ok: true, teams: [{ id: "ta", name: "Alice Team", members: [] }] },
+              selectedRoom: {
+                roomId: ROOM_UUID,
+                detail: makeRoomDetail(ROOM_UUID, { room: { id: ROOM_UUID, kind: "group", name: "Alice Room", archived: false } }),
+                messages: { ok: true, messages: [makeMessage(ROOM_UUID, "ma1", "Alice captured secret", 1)], more: false },
+                pins: { ok: true, pins: [] },
+              },
+            }),
+          };
+        }
+        if (method === "GET" && url === "/hub/v1/session") return jsonResp(makeSession());
+        if (method === "GET" && url.startsWith("/hub/v1/rooms?v=2")) {
+          roomsAttempt++;
+          if (roomsAttempt === 1) return aliceRoomsHeld;
+          return { status: 200, body: { ok: true, rooms: [makeRoomRow(ROOM_UUID, { name: "Bob Room" })], me: {} } };
+        }
+        if (method === "GET" && url === `/hub/v1/rooms/${ROOM_UUID}`) {
+          return { status: 200, body: makeRoomDetail(ROOM_UUID, { room: { id: ROOM_UUID, kind: "group", name: "Bob Room", archived: false }, me: { id: "corp/p-bob", role: "member" } }) };
+        }
+        if (method === "GET" && url === `/hub/v1/rooms/${ROOM_UUID}/messages?limit=50`) {
+          return { status: 200, body: { ok: true, messages: [makeMessage(ROOM_UUID, "mb1", "Bob fresh fetch", 1)], more: false } };
+        }
+        if (method === "GET" && url === `/hub/v1/rooms/${ROOM_UUID}/pins`) return { status: 200, body: { ok: true, pins: [] } };
+        if (method === "GET" && url === "/hub/v1/me/prefs") return { status: 200, body: { ok: true, favorites: [], revision: 1, initialized: true } };
+        if (method === "GET" && url === "/hub/v1/teams") return { status: 200, body: { ok: true, teams: [{ id: "tb", name: "Bob Team", members: [] }] } };
+        return { status: 200, body: { ok: true } };
+      },
+    });
+    await until(() => roomsAttempt === 1);
+    // Switch session to Bob while Alice's captured selectedRoom seed has not been consumed yet
+    hubPanelMod.setHubSessionForTests(makeSession({ login: "bob", displayName: "Bob", person: { realm: "corp", objectId: "p-bob" }, csrf: "b".repeat(64) }));
+    releaseAliceRooms({ status: 200, body: { ok: true, rooms: [makeRoomRow(ROOM_UUID, { name: "Alice Room" })], me: {} } });
+
+    await until(() => pg.root.textContent?.includes("Bob fresh fetch"));
+    await settle(15);
+    const gets = calls.filter(c => c.method === "GET").map(c => c.url);
+    expect(gets).toContain(`/hub/v1/rooms/${ROOM_UUID}`);
+    expect(gets).toContain(`/hub/v1/rooms/${ROOM_UUID}/messages?limit=50`);
+    expect(gets).toContain(`/hub/v1/rooms/${ROOM_UUID}/pins`);
+    expect(pg.root.textContent).toContain("Bob fresh fetch");
+    expect(pg.root.textContent).not.toContain("Alice captured secret");
+  });
+
+  it("rejects a captured bootstrapSeed if hubClient() is swapped before HubRoomPage or HubMyTeamsEntry consumes it", async () => {
+    let releaseRooms!: (v: { status: number; body: unknown }) => void;
+    const roomsHeld = new Promise<{ status: number; body: unknown }>((resolve) => { releaseRooms = resolve; });
+    let roomsStarted!: () => void;
+    const started = new Promise<void>((resolve) => { roomsStarted = resolve; });
+
+    const { pg } = await mountHub({
+      handler: async (method, url) => {
+        if (method === "GET" && url.startsWith("/hub/v1/bootstrap")) {
+          // Rooms shed (413) so selectedRoom stays captured in bootstrapSeed bound to clientA
+          return {
+            status: 200,
+            body: makeBootstrapBody({
+              rooms: { ok: false, status: 413, code: "size-limit" },
+              selectedRoom: {
+                roomId: ROOM_UUID,
+                detail: makeRoomDetail(ROOM_UUID, { room: { id: ROOM_UUID, kind: "group", name: "ClientA Room", archived: false } }),
+                messages: { ok: true, messages: [makeMessage(ROOM_UUID, "ma1", "ClientA secret", 1)], more: false },
+                pins: { ok: true, pins: [] },
+              },
+            }),
+          };
+        }
+        if (method === "GET" && url === "/hub/v1/session") return jsonResp(makeSession());
+        if (method === "GET" && url.startsWith("/hub/v1/rooms?v=2")) {
+          roomsStarted();
+          return roomsHeld;
+        }
+        return { status: 200, body: { ok: true } };
+      },
+    });
+    await started;
+
+    // Swap hubClient() to clientB WITHOUT calling setSession/resetHubSession, so bootstrapSeed is still non-null
+    // and only the seed's `b.client !== client` guard prevents clientB from consuming clientA's captured seed.
+    const clientBCalls: string[] = [];
+    const clientB = clientMod.createHubWebClient({
+      fetchImpl: async (url: string, init: any = {}) => {
+        const method = init.method || "GET";
+        clientBCalls.push(`${method} ${url}`);
+        if (method === "GET" && url === "/hub/v1/session") return jsonResp(makeSession());
+        if (method === "GET" && url.startsWith("/hub/v1/rooms?v=2")) {
+          return jsonResp({ ok: true, rooms: [makeRoomRow(ROOM_UUID, { name: "ClientB Room" })], me: {} });
+        }
+        if (method === "GET" && url === `/hub/v1/rooms/${ROOM_UUID}`) {
+          return jsonResp(makeRoomDetail(ROOM_UUID, { room: { id: ROOM_UUID, kind: "group", name: "ClientB Room", archived: false } }));
+        }
+        if (method === "GET" && url === `/hub/v1/rooms/${ROOM_UUID}/messages?limit=50`) {
+          return jsonResp({ ok: true, messages: [makeMessage(ROOM_UUID, "mb1", "ClientB fresh message", 1)], more: false });
+        }
+        if (method === "GET" && url === `/hub/v1/rooms/${ROOM_UUID}/pins`) return jsonResp({ ok: true, pins: [] });
+        if (method === "GET" && url === "/hub/v1/teams") return jsonResp({ ok: true, teams: [] });
+        return jsonResp({ ok: true });
+      },
+    });
+    clientB.subscribeRooms = () => () => {};
+    await clientB.session();
+    clientBCalls.length = 0;
+    clientMod.setHubClient(clientB);
+    releaseRooms({ status: 200, body: { ok: true, rooms: [makeRoomRow(ROOM_UUID, { name: "ClientA Room" })], me: {} } });
+    await settle(10);
+    // Trigger rooms load on clientB so HubRoomPage mounts against clientB while clientA's seed is still in bootstrapSeed
+    await hubPanelMod.refreshRooms();
+
+    await until(() => pg.root.textContent?.includes("ClientB fresh message"));
+    expect(clientBCalls).toContain(`GET /hub/v1/rooms/${ROOM_UUID}`);
+    expect(clientBCalls).toContain(`GET /hub/v1/rooms/${ROOM_UUID}/messages?limit=50`);
+    expect(pg.root.textContent).toContain("ClientB fresh message");
+    expect(pg.root.textContent).not.toContain("ClientA secret");
   });
 });
