@@ -15,6 +15,8 @@ export const POLL_MS = 10_000;
 export const PAGE = 100;
 /** How often (every n-th read) an open entry older than the tail page is read from its own place (each in turn). */
 export const FAR_EVERY = 6;
+/** W2-11 (P7g): max settled live entries retained per direct chat when at the live bottom or parked. */
+export const HUB_CHAT_LIVE_HELD = 200;
 /** Settled for paging: an uncertain question can still be withdrawn, so keep refreshing it. */
 const SETTLED = new Set(["answered", "rejected", "cancelled", "failed"]);
 const iso = (ms) => (Number.isFinite(ms) && ms > 0 ? new Date(ms).toISOString() : undefined);
@@ -64,14 +66,23 @@ export function hubEntryToMessages(entry, room, { me = "", reason = (code) => co
  * question being worked on, if any: { since }), `closed()`, `loaded()` (first successful history read); `refresh()` (a read now); `send(text, extras)`;
  * F's `clickButton(setId, index)`, `vote(setId, options)`, `busy(setId)`, `mine(setId)`; `stop()`.
  */
-export function createHubChatStore(room, { client = hubClient(), me = "", reason, progress, timers = globalThis, doc = typeof document !== "undefined" ? document : null } = {}) {
+export function createHubChatStore(room, { client = hubClient(), me = "", reason, progress, timers = globalThis, doc = typeof document !== "undefined" ? document : null, onEvict = null } = {}) {
   const subs = new Set();
-  const st = { live: true, timer: 0, inflight: false, entries: [], room: { ...room }, closed: false, loaded: false, error: null, accessDenied: false, accessEpoch: 0, availabilityEpoch: 0, pending: [], full: false, reads: 0, farTurn: 0 };
+  const st = { live: true, parked: false, revalidating: false, verified: true, readingUp: false, timer: 0, inflight: false, entries: [], room: { ...room }, closed: false, loaded: false, error: null, accessDenied: false, accessEpoch: 0, availabilityEpoch: 0, pending: [], full: false, reads: 0, farTurn: 0 };
   // Announcements keep their existing sender batches. Motion gets thread keys
   // only for live polls, never for pages filling a gap after an outage.
   let historyComplete = false, recovering = false;
   const pendingSequence = index => (st.entries.at(-1)?.sequence || 0) + 1 + index;
   const emit = (incoming, arrivals) => { for (const fn of subs) { try { fn(incoming, arrivals); } catch { /* a subscriber's own failure */ } } };
+  const trimLive = () => {
+    if ((!st.parked && st.readingUp) || st.entries.length <= HUB_CHAT_LIVE_HELD) return;
+    const tailStart = st.entries.length - HUB_CHAT_LIVE_HELD;
+    // Keep newest HUB_CHAT_LIVE_HELD entries plus any older unsettled / open-button entries so active turns never drop.
+    st.entries = st.entries.filter((e, idx) => idx >= tailStart || !SETTLED.has(e.receipt && e.receipt.stage) || e.buttons?.state === "open");
+  };
+  const wipe = () => {
+    st.entries = []; st.pending = []; st.loaded = false; st.verified = false; st.revalidating = false;
+  };
   const merge = (got) => {
     const byId = new Map(st.entries.map((e) => [e.messageId, e]));
     const answers = [];
@@ -85,14 +96,15 @@ export function createHubChatStore(room, { client = hubClient(), me = "", reason
       byId.set(e.messageId, next);
     }
     st.entries = [...byId.values()].sort((a, b) => a.sequence - b.sequence);
+    trimLive();
     return answers;
   };
-  const schedule = (ms) => { timers.clearTimeout(st.timer); if (st.live && !st.closed) st.timer = timers.setTimeout(poll, ms); };
+  const schedule = (ms) => { timers.clearTimeout(st.timer); if (st.live && !st.closed && !st.parked) st.timer = timers.setTimeout(poll, ms); };
   async function poll() {
     // S-344 F8: a read asked for while one is on its way (a button's answer, the tab coming back, "check again") follows it,
     // instead of waiting a whole POLL_MS: the answer it was asked for may have landed after the running read began.
     if (st.inflight) { st.again = true; return; }
-    if (!st.live || st.closed) return;
+    if (!st.live || st.closed || st.parked) return;
     if (doc && doc.hidden) { recovering = true; schedule(POLL_MS); return; }
     st.inflight = true;
     const accessEpoch = st.accessEpoch, availabilityEpoch = st.availabilityEpoch;
@@ -113,8 +125,9 @@ export function createHubChatStore(room, { client = hubClient(), me = "", reason
     try { r = await client.read(st.room.id, after); } catch { r = { ok: false, code: "unreachable" }; }
     st.inflight = false;
     const again = st.again === true; st.again = false;
-    if (!st.live) return;
+    if (!st.live || st.closed) return;
     if (r.ok) {
+      if (accessEpoch !== st.accessEpoch && st.accessDenied) return;
       const got = r.entries || [], known = st.entries.length ? st.entries[st.entries.length - 1].sequence : 0;
       const answers = merge(got);
       // More may follow only when a page came back full AND reached past what was known (a re-read tail page of exactly
@@ -130,19 +143,20 @@ export function createHubChatStore(room, { client = hubClient(), me = "", reason
       st.pending = st.pending.filter((p) => !st.entries.some((e) => e.messageId === p.messageId));
       if (r.room && accessEpoch === st.accessEpoch) st.accessDenied = false;
       if (!st.full) historyComplete = true;
-      st.loaded = true; st.error = null;
+      st.loaded = true; st.verified = true; st.revalidating = false; st.error = null;
       emit(answers.length ? answers.map(() => ({ sender: st.room.exposureName, reply: true })) : undefined,
         recovering ? undefined : answers);
       if (!st.full) recovering = false;
       schedule(availabilityCurrent && !again ? POLL_MS : 0); return;
     }
     recovering = true;
-    if (r.code === "revoked" || r.code === "not-found") { st.closed = true; emit(); return; }
-    if (r.code === "denied") { st.accessDenied = true; st.accessEpoch++; }
+    if (r.code === "revoked" || r.code === "not-found") { st.closed = true; wipe(); onEvict?.(); emit(); return; }
+    if (r.code === "denied") { st.accessDenied = true; st.accessEpoch++; wipe(); onEvict?.(); }
+    else if (st.revalidating) { st.verified = false; st.revalidating = false; }
     st.error = r.code || "failed"; emit();
     schedule(r.code === "backpressure" ? Math.max(POLL_MS, (r.retryAfter || 10) * 1000) : POLL_MS);
   }
-  const onVisible = () => { recovering = true; if (doc && !doc.hidden) schedule(0); };
+  const onVisible = () => { recovering = true; if (doc && !doc.hidden && !st.parked) schedule(0); };
   if (doc) doc.addEventListener("visibilitychange", onVisible);
   poll();
   const newKey = () => {
@@ -160,6 +174,27 @@ export function createHubChatStore(room, { client = hubClient(), me = "", reason
     closed: () => st.closed,
     accessDenied: () => st.accessDenied,
     loaded: () => st.loaded,
+    readyForDisplay: () => st.live && !st.closed && !st.accessDenied && st.verified && !st.revalidating,
+    isParked: () => st.parked,
+    setReadingUp(on) {
+      const next = !!on;
+      if (st.readingUp === next) return;
+      st.readingUp = next;
+      if (!next) trimLive();
+    },
+    park() {
+      if (!st.live) return;
+      st.parked = true; st.readingUp = false;
+      timers.clearTimeout(st.timer);
+      trimLive();
+    },
+    resume() {
+      if (!st.live || st.closed || st.accessDenied) return false;
+      st.parked = false; st.revalidating = true; recovering = true;
+      emit();
+      void poll();
+      return true;
+    },
     error: () => st.error,
     entries: () => st.entries,
     messages() {
@@ -197,7 +232,8 @@ export function createHubChatStore(room, { client = hubClient(), me = "", reason
     busy: actions.busy,
     mine: actions.mine,
     stop() {
-      st.live = false; actions.stop(); timers.clearTimeout(st.timer); subs.clear();
+      st.live = false; st.parked = false; actions.stop(); timers.clearTimeout(st.timer); subs.clear();
+      wipe();
       if (doc) doc.removeEventListener("visibilitychange", onVisible);
     },
   };

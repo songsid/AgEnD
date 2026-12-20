@@ -536,21 +536,99 @@ export function toThreadMessages(messages, { meId, ids, roomId, direct = false, 
 
 /** The Hub's answers that end this person's access to a room (hub-client.js codes), as against a read that failed. */
 const REFUSALS = new Set(["denied", "not-member", "revoked", "not-found"]);
+/** W2-11 (P7g): max live rows kept per room when at the live bottom or parked; older rows paginate via before=. */
+export const HUB_LIVE_HELD = 200;
+/** W2-11 (P7g): bounded session-scoped pool of parked Hub room stores (paired with panel-hub's parked threads). */
+export const HUB_ROOM_STORE_KEEP = 8;
+export const HUB_ROOM_STORE_KEEP_NARROW = 4;
+const hubRoomStorePool = new Map(); // key ("room\n<scope>\n<roomId>") -> { key, scope, roomId, client, store, refs, reply }
+let hubRoomEvictHook = null;
+/** panel-hub registers its parked-thread disposal callback so store eviction/access-loss disposes DOM too. */
+export function setHubRoomEvictHook(fn) { hubRoomEvictHook = typeof fn === "function" ? fn : null; }
+const hubRoomKeepLimit = () => (typeof matchMedia === "function" && matchMedia("(max-width: 720px)").matches ? HUB_ROOM_STORE_KEEP_NARROW : HUB_ROOM_STORE_KEEP);
+function dropRoomStoreEntry(key, forceStop = false) {
+  const entry = hubRoomStorePool.get(key);
+  if (!entry) return;
+  hubRoomStorePool.delete(key);
+  if (forceStop || entry.refs <= 0) { try { entry.store.stop(); } catch { /* stopped */ } }
+  try { hubRoomEvictHook?.(key); } catch { /* detached */ }
+}
+function trimRoomStorePool(protectKey = null) {
+  const limit = hubRoomKeepLimit();
+  while (hubRoomStorePool.size > limit) {
+    let victim = null;
+    for (const [k, e] of hubRoomStorePool) {
+      if (k !== protectKey && e.refs <= 0) { victim = k; break; }
+    }
+    if (!victim) break;
+    dropRoomStoreEntry(victim);
+  }
+}
+export function acquireHubRoomStore(key, roomId, opts) {
+  if (!key) {
+    const store = createRoomStore(roomId, opts);
+    return { store, pooled: false, key: "" };
+  }
+  const existing = hubRoomStorePool.get(key);
+  if (existing && existing.client === opts.client && !existing.store.removed() && !REFUSALS.has(existing.store.error())) {
+    hubRoomStorePool.delete(key);
+    hubRoomStorePool.set(key, existing);
+    const wasParked = existing.refs <= 0;
+    existing.refs += 1;
+    if (wasParked) existing.store.resume();
+    return { store: existing.store, pooled: true, key };
+  }
+  if (existing) dropRoomStoreEntry(key);
+  const store = createRoomStore(roomId, { ...opts, onEvict: () => { dropRoomStoreEntry(key); opts.onEvict?.(); } });
+  const entry = { key, scope: opts.scope || "", roomId, client: opts.client, store, refs: 1, reply: null };
+  hubRoomStorePool.set(key, entry);
+  trimRoomStorePool(key);
+  return { store, pooled: true, key };
+}
+export function releaseHubRoomStore(key, store) {
+  if (!key) { store.stop(); return; }
+  const entry = hubRoomStorePool.get(key);
+  if (!entry || entry.store !== store) { store.stop(); return; }
+  entry.refs = Math.max(0, entry.refs - 1);
+  if (entry.refs > 0) return;
+  if (store.removed() || store.closed() || REFUSALS.has(store.error())) { dropRoomStoreEntry(key); return; }
+  store.park();
+  trimRoomStorePool(null);
+}
+export function evictHubRoomStore(roomIdOrKey, scope = null) {
+  if (hubRoomStorePool.has(roomIdOrKey)) { dropRoomStoreEntry(roomIdOrKey); return; }
+  for (const [k, e] of [...hubRoomStorePool]) {
+    if (e.roomId === roomIdOrKey && (scope === null || e.scope === scope)) dropRoomStoreEntry(k);
+  }
+}
+export function forgetHubRoomStores() {
+  for (const k of [...hubRoomStorePool.keys()]) dropRoomStoreEntry(k, true);
+}
+export function hubRoomStorePoolSize() { return hubRoomStorePool.size; }
+function keptRoomReply(key) { return key ? (hubRoomStorePool.get(key)?.reply ?? null) : null; }
+function setKeptRoomReply(key, reply) { const e = key && hubRoomStorePool.get(key); if (e) e.reply = reply || null; }
+
 /**
  * One room's store: `subscribe(fn)` → unsubscribe (fn receives senders only for live messages); `detail()` (the room GET: room, me, members, settings), `messages()`
  * (the thread's), `raw()` (seam-1 messages), `loaded()`, `error()`, `closed()` (archived, or I am no longer in it), `room()`;
  * `send(text, { mentions, replyTo })` → the client's answer (a refusal's code is the caller's to word; a soft warning is
  * stored and drawn), `older()`, `findQuoted(key)`, `markRead()`, `refresh()`, `stop()`. M-3127 B: `clickButton` / `vote` / `busy` / `mine` are the direct chat's button actions (hub-button-actions.js), on group and supported direct rooms.
  */
-export function createRoomStore(roomId, { client, meId = "", pinsOn = false, outbox = makeOutbox(), describeOut = null, initialSeed = null } = {}) {
+export function createRoomStore(roomId, { client, meId = "", pinsOn = false, outbox = makeOutbox(), describeOut = null, onEvict = null, initialSeed = null } = {}) {
   const subs = new Set(), presenceSubs = new Set(), ids = new Map(), expanded = new Set();
   // M-3340: `pins` — my own pins in this group room (null: this Hub offers none, or not read yet); nobody else's, ever.
   // `error`: the room read's (a refusal, or a read that failed with nothing read yet); `pageError`: the message pages'. Kept
   // apart (Prism on #4841): a page's outcome never writes over, or clears, what the room's read said.
-  const st = { live: true, detail: null, messages: [], loaded: false, error: null, pageError: null, removed: false, more: false, view: [], pins: null };
-  let loadingOlder = false;
+  const st = { live: true, parked: false, revalidating: false, verified: false, coldFallback: false, readingUp: false, detail: null, messages: [], loaded: false, error: null, pageError: null, removed: false, more: false, view: [], pins: null };
+  let loadingOlder = false, findingQuoted = false, dirtyWhileParked = false, pinsDirty = false, viewDirty = true, everParked = false, revalidateSeq = 0;
   let cachedNamesMembers = null, cachedNamesLang = null, cachedNames = new Map();
   let cachedWorkers = [], cachedPendingAnswers = [], cachedOpenQuestions = [];
+  const detailRenderKey = (d) => {
+    if (!d) return "";
+    const r = d.room || {};
+    const ms = Array.isArray(d.members) ? d.members.map((m) => `${m?.id || ""}:${m?.kind || ""}:${m?.name || ""}`).join(",") : "";
+    return `${r.kind || ""}|${r.archived === true}|${r.agent?.reported === true}|${r.agent?.presence || ""}|${d.me?.id || ""}|${lang()}|${ms}`;
+  };
   const namesOf = () => {
     const members = st.detail?.members || null, curLang = lang();
     if (members === cachedNamesMembers && curLang === cachedNamesLang) return cachedNames;
@@ -622,9 +700,39 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
     }
     cachedOpenQuestions = out;
   };
+  const trimLive = () => {
+    if ((!st.parked && (st.readingUp || findingQuoted)) || st.messages.length <= HUB_LIVE_HELD) return;
+    const tailStart = st.messages.length - HUB_LIVE_HELD;
+    const kept = [];
+    let dropped = false;
+    for (let i = 0; i < st.messages.length; i++) {
+      const m = st.messages[i];
+      if (i >= tailStart || m?.id?.startsWith("local:")) kept.push(m);
+      else dropped = true;
+    }
+    if (!dropped) return;
+    st.messages = kept;
+    st.more = true;
+    viewDirty = true;
+    const keptIds = new Set(kept.map((m) => m?.id).filter(Boolean));
+    for (const id of rowAt.keys()) if (!keptIds.has(id)) rowAt.delete(id);
+    for (const id of askAt.keys()) if (!keptIds.has(id)) { askAt.delete(id); liveAsk.delete(id); }
+    for (const id of entered) if (!keptIds.has(id)) entered.delete(id);
+  };
+  const wipe = () => {
+    st.detail = null; st.messages = []; st.view = []; st.pins = null;
+    st.loaded = false; st.more = false; st.verified = false; st.coldFallback = false; st.revalidating = false; viewDirty = true;
+    cachedWorkers = []; cachedPendingAnswers = []; cachedOpenQuestions = [];
+    rowAt.clear(); askAt.clear(); liveAsk.clear(); entered.clear(); expanded.clear();
+  };
   // The optional second subscriber argument identifies just the rows to animate
   // after render. Pages, reconnects and outbox patches never supply arrivals.
-  const changed = (notice, arrival) => { settleEnded(); ordered(); recomputeLive(); st.view = toThreadMessages(st.messages, { roomId, meId: st.detail?.me?.id || meId, ids, direct: st.detail?.room?.kind === "direct", expanded,
+  const changed = (notice, arrival) => {
+    settleEnded(); ordered(); trimLive();
+    // W2-11: while parked with no active view subscribers, skip rebuilding the full thread projection until resume.
+    if (st.parked && subs.size === 0) { viewDirty = true; return; }
+    viewDirty = false;
+    recomputeLive(); st.view = toThreadMessages(st.messages, { roomId, meId: st.detail?.me?.id || meId, ids, direct: st.detail?.room?.kind === "direct", expanded,
     summarise: st.detail?.room?.kind === "group" && (st.detail?.members || []).some((x) => x.kind === "assistant") && !closedNow(),
     names: namesOf(),
     // M-4127: a 1:1's agent reported (by its fleet) as working on a turn; the Hub's room.changed keeps it current.
@@ -717,13 +825,15 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
     return asked.catch(() => null).then((d) => ({ d,
       /** Applies it if it is still the newest: true when applied. */
       take: () => {
-        if (!st.live || req <= detailApplied) return false;
+        if (!st.live || st.removed || req <= detailApplied) return false;
         if (d?.ok) {
+          if (REFUSALS.has(st.error)) return false;
+          st.verified = true; st.coldFallback = false;
           if (since !== detailEvent && st.detail) return false;
           detailApplied = req; st.detail = withLivePresence(d, presenceSince); st.error = null; return true;
         }
-        if (!REFUSALS.has(d?.code)) return false;
-        detailApplied = req; st.error = d.code; return true;
+        if (!REFUSALS.has(d?.code) && d?.status !== 401) return false;
+        detailApplied = req; st.error = d?.code || "revoked"; wipe(); onEvict?.(); return true;
       } }));
   };
   const rowAt = new Map();
@@ -796,7 +906,15 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
     const [asked, page] = await Promise.all([detail, client.roomMessages(roomId, { limit: 50 })]);
     if (!st.live) return;
     const d = asked.d || { ok: false };
-    if (page.ok) { applyPageRows(page.messages || [], since); st.more = page.more === true; st.loaded = true; st.pageError = null; }
+    if (page.ok) {
+      applyPageRows(page.messages || [], since); st.more = page.more === true; st.loaded = true; st.pageError = null;
+      // M-4170: on a cold (never-parked) open where GET /rooms/:id suffered a transient non-refusal failure, THIS
+      // visit's 200 OK GET /rooms/:id/messages already authorized the viewer; allow displaying those fresh rows beside
+      // the dock retry banner. Parked revisits and refusals (403/404/401) never set coldFallback.
+      if (!everParked && !st.verified && !st.removed && !REFUSALS.has(st.error) && !REFUSALS.has(d.code) && d.status !== 401) {
+        st.coldFallback = true;
+      }
+    }
     else if (d.ok && d.room?.kind === "direct" && d.room.state === "closed" && d.room.archived && page.status === 403 && page.code === "revoked") {
       st.messages = []; st.more = false; st.loaded = true; st.pageError = null;
     } else st.pageError = page.code || "failed";
@@ -932,14 +1050,29 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
       st.detail = { ...st.detail, members: nextMembers };
       for (const fn of [...presenceSubs]) { try { fn(); } catch { /* a subscriber's own failure */ } }
     },
-    "member.changed": (d) => { if (st.live && d && d.roomId === roomId) void readDetail().then(changed); },
-    "pins.changed": (d) => { if (st.live && d && d.roomId === roomId) void readPins(); },
+    "member.changed": (d) => {
+      if (!st.live || !d || d.roomId !== roomId) return;
+      if (st.parked) { dirtyWhileParked = true; return; }
+      void readDetail().then(changed);
+    },
+    "pins.changed": (d) => {
+      if (!st.live || !d || d.roomId !== roomId) return;
+      if (st.parked) { pinsDirty = true; return; }
+      void readPins();
+    },
     // M-4237: a group room's event carries its list row, not its settings (who may add agents, @all, history): the room is
     // read again, after the event, so that read is the newest and a change saved here (or by another manager) is drawn.
-    "room.changed": on((d) => { detailEvent++; if (d.removed) st.removed = true; else if (d.room && st.detail) st.detail = { ...st.detail, room: { ...st.detail.room, ...d.room } };
-      if (!d.removed && (st.detail?.room?.kind ?? d.room?.kind) === "group") void readDetail().then(changed); }),
-    // M-4023: the stream dropped and is back; what was sent meanwhile is read, not lost.
-    reconnected: () => { void catchUp(); },
+    "room.changed": (d) => {
+      if (!st.live || !d || d.roomId !== roomId) return;
+      detailEvent++;
+      if (d.removed) { st.removed = true; wipe(); onEvict?.(); changed(); return; }
+      if (d.room && st.detail) st.detail = { ...st.detail, room: { ...st.detail.room, ...d.room } };
+      if (st.parked) { dirtyWhileParked = true; return; }
+      changed();
+      if ((st.detail?.room?.kind ?? d.room?.kind) === "group") void readDetail().then(changed);
+    },
+    // M-4023: the stream dropped and is back; what was sent meanwhile is read, not lost. Parked rooms defer catch-up until resume.
+    reconnected: () => { if (st.parked) { dirtyWhileParked = true; return; } void catchUp(); },
   }) : () => {};
   /** One page older than what is held (the server's `before=`). False when there was nothing to fetch. */
   async function older() {
@@ -953,7 +1086,7 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
       const heldIds = new Set(st.messages.map((x) => x.id));
       const incoming = (page.messages || []).filter((m) => !heldIds.has(m.id));
       if (!incoming.length) st.more = false;
-      else { st.messages = [...incoming, ...st.messages]; st.more = page.more === true; did = true; }
+      else { st.readingUp = true; st.messages = [...incoming, ...st.messages]; st.more = page.more === true; did = true; }
     } finally { loadingOlder = false; }
     changed();
     return did;
@@ -968,22 +1101,67 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
       return null;
     })();
     if (!wanted) return false;
-    while (st.live && !st.messages.some((m) => m.id === wanted) && st.more) {
-      const n = st.messages.length;
-      await older();
-      if (st.messages.length === n) break;
-    }
-    return st.messages.some((m) => m.id === wanted);
+    findingQuoted = true;
+    try {
+      while (st.live && !st.messages.some((m) => m.id === wanted) && st.more) {
+        const n = st.messages.length;
+        await older();
+        if (st.messages.length === n) break;
+      }
+      return st.messages.some((m) => m.id === wanted);
+    } finally { findingQuoted = false; }
+  }
+  const notify = () => { for (const fn of [...subs]) { try { fn(); } catch { /* a subscriber's own failure */ } } };
+  function park() {
+    if (!st.live) return;
+    revalidateSeq++;
+    everParked = true;
+    st.parked = true; st.readingUp = false; st.revalidating = false; st.verified = false; st.coldFallback = false;
+    trimLive();
+  }
+  function resume() {
+    if (!st.live || st.removed || REFUSALS.has(st.error)) return false;
+    const seq = ++revalidateSeq;
+    everParked = true;
+    st.parked = false; st.revalidating = true; st.verified = false; st.coldFallback = false;
+    notify();
+    void askDetail().then((a) => {
+      if (!st.live || st.removed || REFUSALS.has(st.error)) return;
+      const d = a.d;
+      if (REFUSALS.has(d?.code) || d?.status === 401) {
+        a.take();
+        if (seq === revalidateSeq) { st.revalidating = false; changed(); }
+        return;
+      }
+      if (seq !== revalidateSeq || st.parked) return;
+      if (d?.ok) {
+        const prevKey = detailRenderKey(st.detail);
+        a.take();
+        if (st.removed || REFUSALS.has(st.error)) return;
+        st.verified = true; st.coldFallback = false; st.revalidating = false; st.error = null;
+        if (!viewDirty && st.view.length > 0 && !outbox.list().length && detailRenderKey(st.detail) === prevKey) notify();
+        else changed();
+        if (!st.loaded) { dirtyWhileParked = false; pinsDirty = false; void refresh(); return; }
+        if (dirtyWhileParked || outbox.list().length > 0) { dirtyWhileParked = false; void catchUp(); }
+        if (pinsDirty || (pinsOn && st.pins === null)) { pinsDirty = false; void readPins(); }
+        return;
+      }
+      st.verified = false; st.coldFallback = false; st.revalidating = false;
+      if (!REFUSALS.has(st.error)) st.error = d?.code || "failed";
+      changed();
+    });
+    return true;
   }
   const isShedSection = (sec) => !!sec && !sec.ok && ((sec.status === 413 && sec.code === "size-limit") || (sec.status === 429 && sec.code === "backpressure"));
   function hydrateFromSeed(seed) {
     const d = seed.detail;
     if (!d.ok) {
       detailAsked = 1; detailApplied = 1; st.error = d.code || "failed";
+      if (REFUSALS.has(d.code) || d.status === 401) { wipe(); onEvict?.(); }
       changed();
       return;
     }
-    detailAsked = 1; detailApplied = 1; st.detail = withLivePresence(d, 0); st.error = null;
+    detailAsked = 1; detailApplied = 1; st.verified = true; st.coldFallback = false; st.detail = withLivePresence(d, 0); st.error = null;
     const messages = seed.messages;
     const closedDirectRevoked = d.room?.kind === "direct" && d.room.state === "closed" && d.room.archived && messages?.status === 403 && messages?.code === "revoked";
     if (messages?.ok) {
@@ -1021,6 +1199,15 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
     subscribe(fn) { subs.add(fn); return () => subs.delete(fn); },
     subscribePresence(fn) { presenceSubs.add(fn); return () => presenceSubs.delete(fn); },
     detail: () => st.detail, raw: () => st.messages, messages: () => st.view, loaded: () => st.loaded, error: () => st.error || st.pageError, readError: () => st.error,
+    readyForDisplay: () => st.live && !st.removed && !REFUSALS.has(st.error) && !st.revalidating && (st.verified || st.coldFallback),
+    isParked: () => st.parked,
+    setReadingUp(on) {
+      const next = !!on;
+      if (st.readingUp === next) return;
+      st.readingUp = next;
+      if (!next) { trimLive(); if (!st.parked) changed(); }
+    },
+    park, resume,
     closed: closedNow, removed: () => st.removed, more: () => st.more,
     room: () => ({ ...(st.detail?.room || {}), ownerName: "" }),
     // M-3125: this store carries files (pageCarriesFiles reads the mark), sent as the post's `files`.
@@ -1167,7 +1354,7 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
     // M-4116: my own message still being sent (`local:`, no Hub id yet) is not a place to read to: the row before it is.
     markRead() { let last = null; for (let i = st.messages.length - 1; i >= 0 && !last; i--) if (!st.messages[i].id.startsWith("local:")) last = st.messages[i]; return last ? client.markRoomRead(roomId, last.id) : Promise.resolve({ ok: true }); },
     refresh, catchUp, clickButton: actions.clickButton, vote: actions.vote, busy: actions.busy, mine: actions.mine,
-    stop() { st.live = false; subs.clear(); presenceSubs.clear(); unsubscribe(); actions.stop(); offOutbox(); },
+    stop() { st.live = false; st.parked = false; revalidateSeq++; subs.clear(); presenceSubs.clear(); unsubscribe(); actions.stop(); offOutbox(); wipe(); },
   };
 }
 
@@ -1474,12 +1661,14 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
   const bubbleRef = useRef(null);
   const refusalOf = (r) => bubbleRef.current?.refusal?.(r) || (r && (r.error || r.code)) || "failed";
   // M-4396 (Prism on #5159): this signed-in room's sends, kept beyond this page (hubOutbox above).
+  const storeKey = scope ? `room\n${scope}\n${roomId}` : "";
   const outbox = useMemo(() => hubOutbox(draftKey || `${scope}\u0000${roomId}`), [roomId, scope, draftKey]);
-  const store = useMemo(() => createRoomStore(roomId, { client, meId, pinsOn, outbox, describeOut: (r) => refusalOf(r),
-    initialSeed: typeof takeInitialSeed === "function" ? takeInitialSeed() : null }), [roomId, scope]);
+  const acquired = useMemo(() => acquireHubRoomStore(storeKey, roomId, { client, meId, pinsOn, outbox, scope, describeOut: (r) => refusalOf(r),
+    initialSeed: typeof takeInitialSeed === "function" ? takeInitialSeed() : null }), [roomId, scope, client]);
+  const store = acquired.store;
   useEffect(() => { outbox.store = store; return () => { if (outbox.store === store) outbox.store = null; }; }, [outbox, store]);
   const [pinsOpen, setPinsOpen] = useState(false);
-  useEffect(() => () => store.stop(), [store]);
+  useEffect(() => () => releaseHubRoomStore(acquired.key, store), [acquired.key, store]);
   const [, tick] = useState(0);
   // The first read may land before this subscribes: read once more on subscribing.
   useEffect(() => {
@@ -1489,7 +1678,9 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
     bump();
     return () => { off(); offP(); };
   }, [store]);
-  const [reply, setReply] = useState(null), [rail, setRailState] = useState(roomRailOpen), [sheet, setSheet] = useState(false);
+  const [reply, setReplyState] = useState(() => keptRoomReply(storeKey)), [rail, setRailState] = useState(roomRailOpen), [sheet, setSheet] = useState(false);
+  const setReply = (next) => { setKeptRoomReply(storeKey, next); setReplyState(next); };
+  useEffect(() => { setReplyState(keptRoomReply(storeKey)); }, [storeKey]);
   const setRail = (open) => { setRailState(open); setRoomRailPref(open); };
   // M-3125: the room's pending files, as in a 1:1 chat (hub-attachments.js): Attach left of the box, chips inside it.
   // The ref moves with every set, not on the next render: uploadChosen reads it between its own sets (as panel-hub.js does).
@@ -1567,20 +1758,22 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
     const id = store.detail()?.me?.id || meId;
     if (!id) return;                      // M-4169: not before this visit's own read names me (the menu holds it disabled)
     const r = await m.leaveRoom(client, roomId, id);
-    // Carbon on #5287: left — the room's draft and its files go with it (nothing can send them now).
-    if (r.ok) { setFiles([]); roomComposer.clearHubDraft?.(draftKey); onLeft(); } else setLeaveError(r.text);
+    // Carbon on #5287: left — the room's draft, files, and parked store/DOM go with it (nothing can send them now).
+    if (r.ok) { setFiles([]); roomComposer.clearHubDraft?.(draftKey); evictHubRoomStore(storeKey || roomId, scope || null); onLeft(); } else setLeaveError(r.text);
   };
-  // M-4169: this visit's read, and nothing else; until it answers the list's row names the room and the page holds its
-  // frame (`waiting`). Removed from the room, or refused it: none of the read is shown and the box is closed.
+  // M-4169 / W2-11: this visit's verified authority, and nothing else; until it answers the list's row names the room and
+  // the page holds its frame (`waiting`). Removed from the room, or refused it: none of the read is shown and the box is closed.
   const read = store.detail();
+  const ready = typeof store.readyForDisplay === "function" ? store.readyForDisplay() : true;
   const gone = store.removed() || REFUSALS.has(store.error());
-  const detail = gone ? null : read;
+  const detail = gone || !ready ? null : read;
   // A read that failed (not a refusal) keeps the frame held, with the retry (Prism on #4841): never an open box unread.
-  const waiting = !read && !gone && !store.closed();
+  const waiting = (!read || !ready) && !gone && !store.closed();
   const readFailed = waiting && !!store.readError();
   const closed = gone || store.closed();
   // Carbon on #5287: a room closed to me (archived, removed) can't send its files, and its box hides their chips: they go.
   useEffect(() => { if (closed && filesRef.current.length) setFiles([]); }, [closed]);
+  useEffect(() => { if (gone) setReply(null); }, [gone]);
   const room = detail?.room || listed || {}, group = room.kind === "group";
   // M-4052 (Sentinel's M-4048 #6): the owner paused (or froze) this shared agent. The chat stays readable; it says so
   // where a question would go — never "ask your first question" — and the box is back once sharing resumes.
@@ -1764,7 +1957,7 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
   // M-4116: once the Hub has it, the list's badge goes at once, not when the stream or the list's next read says so.
   // `onRead(roomId)` is called as the read is sent and answers what to call when the Hub confirms it (panel-hub.js beginRoomRead).
   const markRead = () => { const done = onRead(roomId); return store.markRead().then((r) => { if (r?.ok && typeof done === "function") done(); }, () => {}); };
-  useEffect(() => { if (store.loaded() && shown()) void markRead(); }, [store.loaded(), newest, pane?.behindFloat]);
+  useEffect(() => { if (store.loaded() && ready && shown()) void markRead(); }, [store.loaded(), ready, newest, pane?.behindFloat]);
   useEffect(() => {
     if (typeof document === "undefined") return undefined;
     // M-4023: back in the foreground, read what the stream may have missed first, then mark the room's real newest row read.
@@ -1956,7 +2149,7 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
         onMention=${(m) => { mentionNext.current = m; onView("chat"); }} onOpenChat=${chatWith} more=${officeMore} onMore=${setOfficeMore} />` : null}
       ${leaveError ? html`<p class="err hub-room-leave-err" role="alert">${leaveError}</p>` : null}
       ${room.closureReason === "owner-stopped-sharing" ? html`<p class="note" role="status">${hroom("noAnswerStopped", room.ownerName || room.agent?.owner?.name || "")}</p>` : null}
-      ${inOffice ? null : html`<${Thread} store=${store} name=${title} panelKey=${panelKey} threadRef=${threadRef} extra=${extra}
+      ${inOffice ? null : html`<${Thread} store=${store} parkKey=${storeKey} name=${title} panelKey=${panelKey} threadRef=${threadRef} extra=${extra}
         emptyView=${room.assistant ? html`<div class="hub-assistant-empty"><${Empty} icon="bot" title=${hroom("hubAssistant")} hint=${hroom("hubAssistantEmpty")} /></div>`
           : group ? html`<p class="note">${hroom("composerHint")}</p>`
           : sharePaused ? html`<${Empty} icon="chat" title=${t("hubSharing.paused")} />` : null} />`}   ${/* the why is at the composer, once */ ""}
@@ -1970,13 +2163,13 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
         ${room.kind==="direct"&&room.directMessagesMuted?html`<p class="note" role="status">${t("hubDirectPosts.mutedNotice",title)}</p>`:null}
         ${/* The room's read failed while the thread is in (the thread says it itself when it is not): the shared retry. */ ""}
         ${readFailed && store.loaded() ? html`<${ErrorState} onRetry=${() => { void store.refresh(); }} />` : null}
-        <${RoomComposer} hidden=${inOffice} pane=${pane} bubbleRef=${bubbleRef} draftKey=${draftKey} store=${sendStore} detail=${detail || (waiting && room.kind ? { room: { id: roomId, kind: room.kind } } : null)} waiting=${waiting} readFailed=${readFailed} reply=${reply} onReply=${setReply} closed=${closed} blockedNote=${sharePaused ? pausedNote : null} inputRef=${input} insertRef=${insert} editRef=${editDraft}
+        <${RoomComposer} hidden=${inOffice} pane=${pane} bubbleRef=${bubbleRef} draftKey=${draftKey} store=${sendStore} detail=${detail || (waiting && room.kind ? { room: { id: roomId, kind: room.kind } } : null)} waiting=${waiting} readFailed=${readFailed} reply=${ready && !gone ? reply : null} onReply=${setReply} closed=${closed} blockedNote=${sharePaused ? pausedNote : null} inputRef=${input} insertRef=${insert} editRef=${editDraft}
           attach=${attach} pending=${pending} canSendEmpty=${files.some((f) => f.state === "ready" || f.state === "failed")}
           withdraw=${!files.length && store.myOpenQuestion?.() ? { busy: withdrawing, onClick: () => { void withdrawQuestion(); } } : null} />
       </div></div>`}
     </section>
     ${/* M-3591: the office has no thread, so no page panel beside it (leaving for the office closes it). */ ""}
-    ${inOffice ? null : html`<${PreviewPanel} name=${panelKey} split=${split} msgs=${() => store.messages()} subscribe=${(fn) => store.subscribe(() => fn(panelKey, "msgs"))}
+    ${inOffice ? null : html`<${PreviewPanel} name=${panelKey} split=${split} msgs=${() => (ready ? store.messages() : [])} subscribe=${(fn) => store.subscribe(() => fn(panelKey, "msgs"))}
       keyOf=${msgKey} reveal=${(k) => threadRef.current && threadRef.current.reveal(k)} download=${downloadHtml} allow=${(commit) => setHubPreviewOptIn(true, commit)} />`}
     ${showRail ? html`<${RailFrame} trust="hub-context" label=${hroom("members")} title=${hroom("members")} closeLabel=${hroom("cancel")} onClose=${() => setRail(false)}>${panel || (readFailed ? null : html`<${Skeleton} variant="rows" lines=${4} />`)}</${RailFrame}>` : null}
     ${!wide && sheet && panel && group ? html`<${Dialog} title=${hroom("members")} label=${hroom("members")} onClose=${() => setSheet(false)}><div class="hub-rail-sheet">${panel}</div></${Dialog}>` : null}
