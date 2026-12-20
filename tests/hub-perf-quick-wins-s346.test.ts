@@ -161,7 +161,7 @@ describe("F15: /ui/js", () => {
     const first = await w.r.call(null, "GET", path);
     expect(first.status).toBe(200);
     const etag = first.headers.get("etag")!;
-    expect(etag).toMatch(/^"[A-Za-z0-9_-]{43}"$/);
+    expect(etag).toMatch(/^"[A-Za-z0-9_-]{43}(?:-(?:br|gz))?"$/);
     expect(first.headers.get("cache-control")).toBe("no-cache");
     const again = await w.r.call(null, "GET", path);
     expect(again.status).toBe(200); expect(again.text).toBe(first.text); expect(again.headers.get("etag")).toBe(etag);

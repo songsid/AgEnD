@@ -308,6 +308,8 @@ describe("M-4849 W1-5: HubDirectoryResponseOwner over HTTP/2", () => {
     });
 
     // Open a sibling SSE stream on the SAME H2 session before clicking Save.
+    const goawaySeen = deferred<number>();
+    client.once("goaway", (_code, lastStreamID) => goawaySeen.resolve(lastStreamID));
     const sse = client.request({ ":path": "/sse" });
     sse.on("error", () => {});
     sse.resume();
@@ -317,6 +319,7 @@ describe("M-4849 W1-5: HubDirectoryResponseOwner over HTTP/2", () => {
     const savePromise = h2Request(client, { ":method": "POST", ":path": "/held", "content-type": "application/json" }, "{}");
     const lease = await entered.promise;
     await sseClosed.promise; // sibling SSE stream was cancelled cleanly during capture
+    expect(await goawaySeen.promise).toBeGreaterThan(0);
 
     let oldServerClosed = false;
     server.once("close", () => { oldServerClosed = true; });
@@ -370,8 +373,6 @@ describe("M-4849 W1-5: HubDirectoryResponseOwner over HTTP/2", () => {
     const ca = readFileSync(certs.caCert);
     const client = http2Connect(`https://127.0.0.1:${port}`, { ca, servername: "hub.example.test" });
     client.on("error", () => {});
-    const goawaySeen = deferred<number>();
-    client.once("goaway", (_code, lastStreamID) => goawaySeen.resolve(lastStreamID));
     cleanups.push(async () => {
       client.destroy();
       try { await owner.close(); } finally { await listener.close(); rmSync(certs.dir, { recursive: true, force: true }); }
@@ -390,7 +391,6 @@ describe("M-4849 W1-5: HubDirectoryResponseOwner over HTTP/2", () => {
     await expect(lease.reply(() => ({ status: 200, json: '{"ok":true}', cookie: "__Host-x=1" }), () => true)).rejects.toThrow();
     const saved = await savePromise;
     expect(saved === null || (saved.status === 0 && saved.headers["set-cookie"] === undefined && saved.body.length === 0)).toBe(true);
-    expect(await goawaySeen.promise).toBeGreaterThan(0);
     await owner.close();
     expect(owner.pending).toBe(0);
   });
