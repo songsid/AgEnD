@@ -936,20 +936,33 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
             browserCertificate.activate();
             const detachCertificate = options.browserCertificateReady?.(browserCertificate);
             if (detachCertificate) teardown.add("the host browser certificate Settings", detachCertificate);
-            retentionTimer = setInterval(() => {
-              if (!live()) return;
-              try {
-                const policy = retention.read();
-                audit.purge(policy, undefined, retainedContent);
-                // Files follow the content policy; expired uploads and unfinished transfers go too.
-                db.transaction(() => attachments.purge(db, now() - policy.contentDays * 86_400_000)).immediate();
-              } catch (err) {
-                options.log("warn", "Hub retention could not run", { err: (err as Error).message });
-              }
-            }, options.retentionEveryMs ?? 86_400_000);
+            let retentionRun: Promise<void> | null = null;
+            const runRetention = (): void => {
+              if (!live() || retentionRun) return;
+              retentionRun = (async () => {
+                try {
+                  const res = await audit.purgeChunked(() => retention.read(), undefined, retainedContent, { current: live });
+                  if (res.stopped || !live()) return;
+                  // Files follow the content policy; expired uploads and unfinished transfers go too.
+                  db.transaction(() => {
+                    if (!live()) return;
+                    const policy = retention.read();
+                    attachments.purge(db, now() - policy.contentDays * 86_400_000);
+                  }).immediate();
+                } catch (err) {
+                  if (live()) options.log("warn", "Hub retention could not run", { err: (err as Error).message });
+                } finally {
+                  retentionRun = null;
+                }
+              })();
+            };
+            retentionTimer = setInterval(runRetention, options.retentionEveryMs ?? 86_400_000);
             retentionTimer.unref();
             const timer = retentionTimer;
-            teardown.add("the retention timer", () => clearInterval(timer));
+            teardown.add("the retention timer", async () => {
+              clearInterval(timer);
+              await retentionRun;
+            });
             const detach = options.retentionReady?.(retention);
             if (detach) teardown.add("the host retention Settings", detach);
             if (http.features?.includes("group-policy-v1")) {

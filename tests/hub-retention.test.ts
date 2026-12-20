@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import Database from "better-sqlite3";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { HUB_RETENTION_DEFAULTS, parseHubRetention } from "../src/hub-retention-policy.js";
+import { createHubAudit, HUB_AUDIT_MIGRATION } from "../src/hub/audit/index.js";
+import { createHubUnitOfWork, HUB_INSTANCE_MIGRATION } from "../src/hub/db.js";
 import { createHubRetentionControl, retentionMigration } from "../src/hub/retention.js";
 import { isSettingsMutation, prepareSettingsEffect } from "../src/settings-effect.js";
 import type { FleetConfig } from "../src/types.js";
@@ -85,5 +87,61 @@ describe("Hub retention policy", () => {
     expect(a.summary.join(" ")).toContain("7 days"); expect(a.summary.join(" ")).toContain("30 days");
     expect(prepareSettingsEffect("PUT", path, { ...input, eventDays: 90 }, context).diff!.fingerprint).not.toBe(a.fingerprint);
     expect(() => prepareSettingsEffect("PUT", path, { ...input, eventDays: -1 }, context)).toThrow("invalid_retention");
+  });
+
+  it("re-reads live retention control across chunk yields so a policy update or fence takes effect before the next commit", async () => {
+    const db = new Database(":memory:"); databases.push(db);
+    const hubId = randomUUID(); let live = true; let t = Date.UTC(2026, 0, 1);
+    const DAY = 86_400_000;
+    HUB_INSTANCE_MIGRATION.up(db);
+    HUB_AUDIT_MIGRATION.up(db);
+    retentionMigration(hubId, { contentDays: 1, eventDays: 1 }).up(db);
+    const audit = createHubAudit({ db, contentKey: randomBytes(32), now: () => t });
+    const uow = createHubUnitOfWork(db);
+    const control = createHubRetentionControl({ db, hubId, audit, current: () => live, now: () => t });
+    const add = (action: string, text: string) => uow.atomic((tx) => {
+      const ref = audit.content.put(tx, { question: text });
+      audit.append(tx, { id: randomUUID(), sequence: 0, at: t, requestId: "seed", actor: { kind: "local-host" },
+        action, result: "completed", policyVersion: 1, contentRef: ref });
+    });
+    for (let i = 0; i < 4; i += 1) add(`ancient.${i}`, `old-${i}`);
+    t += 20 * DAY;
+    for (let i = 0; i < 4; i += 1) add(`recent.${i}`, `mid-${i}`);
+    t += 5 * DAY; // ancient = 25d old, recent = 5d old
+
+    let updated = false;
+    const res = await audit.purgeChunked(() => control.read(), undefined, undefined, {
+      contentBatchRows: 2,
+      eventBatchRows: 2,
+      current: () => live,
+      yieldTurn: async () => {
+        if (!updated) {
+          updated = true;
+          control.update({ contentDays: 10, eventDays: 10, revision: 1 }, () => true);
+        }
+      },
+    });
+    expect(res.stopped).toBeUndefined();
+    expect(res.content).toBe(4);
+    expect(res.events).toBe(4);
+    const remaining = (db.prepare("SELECT action FROM hub_audit ORDER BY sequence").all() as { action: string }[]).map(r => r.action);
+    expect(remaining).toEqual(["recent.0", "recent.1", "recent.2", "recent.3", "retention.changed", "audit.purge"]);
+    expect(audit.verifyChain().ok).toBe(true);
+
+    // Fencing mid-purge stops immediately without writing audit.purge.
+    t += 20 * DAY;
+    const beforeHead = db.prepare("SELECT sequence FROM hub_audit_head").get();
+    let fenced = false;
+    const stopped = await audit.purgeChunked(() => control.read(), undefined, undefined, {
+      contentBatchRows: 1,
+      eventBatchRows: 1,
+      current: () => live,
+      yieldTurn: async () => {
+        if (!fenced) { fenced = true; live = false; }
+      },
+    });
+    expect(stopped.stopped).toBe(true);
+    expect(db.prepare("SELECT sequence FROM hub_audit_head").get()).toEqual(beforeHead);
+    expect(audit.verifyChain().ok).toBe(true);
   });
 });
