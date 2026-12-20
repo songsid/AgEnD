@@ -17,6 +17,9 @@ const schema = buildSettingsImpactSchema();
 let p: AppPage, fleet: any, overview: any, sendCodeAnswer: any = { ok: true, outcome: "sent", expiresAt: Date.now() + 600_000 };
 let lookupAnswer: { status: number; body: unknown } | null = null;
 let lookupHold: Promise<void> | null = null;
+let tgInviteAnswer: { status: number; body: unknown } | null = null;
+let tgInviteHold: Promise<void> | null = null;
+let tgCancelAnswer: { status: number; body: unknown } | null = null;
 let sent: Array<{ method: string; path: string; body: any }> = [];
 /** #2367 review: what PUT /api/settings/fleet/web answers (default: ok). */
 let webAnswer: { status: number; body: unknown } | null = null;
@@ -41,6 +44,17 @@ const fakeFetch = async (path: string, init: { method?: string; body?: string } 
       return { ok: a.status >= 200 && a.status < 300, status: a.status, json: async () => a.body };
     }
   }
+  if (method === "POST" && path === "/api/settings/guests/telegram-invite") {
+    if (tgInviteHold) { const held = tgInviteHold; tgInviteHold = null; await held; }
+    if (tgInviteAnswer) {
+      const a = tgInviteAnswer;
+      return { ok: a.status >= 200 && a.status < 300, status: a.status, json: async () => a.body };
+    }
+  }
+  if (method === "POST" && path === "/api/settings/guests/telegram-invite/cancel" && tgCancelAnswer) {
+    const a = tgCancelAnswer;
+    return { ok: a.status >= 200 && a.status < 300, status: a.status, json: async () => a.body };
+  }
   const body = (() => {
     if (method === "POST" && path === "/api/settings/apply") return { id: "job-1", status: "done", targets: [] };
     if (method === "POST" && path === "/api/settings/guests/revoke") return { ok: true, count: 1, durable: true };
@@ -59,7 +73,7 @@ const fakeFetch = async (path: string, init: { method?: string; body?: string } 
 };
 beforeAll(() => { p = page({ url: "http://127.0.0.1:19280/settings/web" }); (globalThis as any).fetch = fakeFetch; });
 afterAll(() => { p.restore(); (globalThis as any).fetch = realFetch; });
-beforeEach(() => { sent = []; webAnswer = null; webHold = null; rawHold = null; lookupAnswer = null; lookupHold = null; p.window.confirm = () => true; (globalThis as any).confirm = () => true; });
+beforeEach(() => { sent = []; webAnswer = null; webHold = null; rawHold = null; lookupAnswer = null; lookupHold = null; tgInviteAnswer = null; tgInviteHold = null; tgCancelAnswer = null; p.window.confirm = () => true; (globalThis as any).confirm = () => true; });
 afterEach(async () => {
   await p.unmount();
   p.document.body.removeAttribute("data-public-link");
@@ -629,5 +643,137 @@ describe("#5582: Add by Discord ID / @username", () => {
     expect(sent.filter((s) => s.path === "/api/settings/guests/lookup-discord")).toHaveLength(1);
     release();
     await settle(4);
+  });
+});
+
+describe("#5582: Add by Telegram invite link", () => {
+  const TG_CONNS = [
+    { id: "dc", type: "discord", mode: "pairing", named: [] },
+    { id: "tg", type: "telegram", mode: "pairing", named: [], botUsername: "agend_fleet_bot" },
+  ];
+
+  it("creates a one-time Telegram link, lists pending/linked invites, cancels pending, and stages a grant via Choose agents", async () => {
+    const inviteUrl = `https://t.me/agend_fleet_bot?start=gi_${"a".repeat(32)}`;
+    tgInviteAnswer = {
+      status: 200,
+      body: {
+        ok: true,
+        invite: {
+          id: "inv-new", adapterId: "tg", label: "Dana Lin",
+          createdAt: 1_800_000_000_000, expiresAt: 1_800_086_400_000,
+          redeemedAt: null, redeemedUserId: null, redeemedUsername: null, redeemedDisplayName: null,
+          url: inviteUrl,
+        },
+      },
+    };
+    const w = await open(undefined, {
+      connections: TG_CONNS,
+      telegramInvites: [
+        {
+          id: "inv-pending", adapterId: "tg", label: "Pending Sam",
+          createdAt: 1_800_000_000_000, expiresAt: 1_800_086_400_000,
+          redeemedAt: null, redeemedUserId: null, redeemedUsername: null, redeemedDisplayName: null,
+        },
+        {
+          id: "inv-linked", adapterId: "tg", label: "Dana Note",
+          createdAt: 1_800_000_000_000, expiresAt: 1_800_086_400_000,
+          redeemedAt: 1_800_000_010_000, redeemedUserId: "777001", redeemedUsername: "dana_lin", redeemedDisplayName: "Dana Lin",
+        },
+      ],
+    }, true);
+    expect(w.$("#grantsTgAdd")).not.toBeNull();
+    expect(w.$("#grantsTgConn"), "single Telegram connection hides selector").toBeNull();
+
+    // Create invite with note
+    await w.type(w.$("#grantsTgLabel"), "Dana Lin");
+    await w.click(w.$("#grantsTgCreate"));
+    await settle(6);
+    const req = sent.find((s) => s.path === "/api/settings/guests/telegram-invite");
+    expect(req?.body).toEqual({ adapterId: "tg", label: "Dana Lin" });
+    expect(w.$("#grantsTgLinkUrl")?.value).toBe(inviteUrl);
+    expect(w.$("#grantsTgCreated").textContent).toContain("Shown once");
+
+    // Cancel pending invite
+    const pendingRow = p.root.querySelector('#grantsTgInvites [data-invite="inv-pending"]') as any;
+    expect(pendingRow.textContent).toContain("Pending Sam");
+    await w.click(w.button("Cancel", pendingRow));
+    await settle(6);
+    expect(sent.find((s) => s.path === "/api/settings/guests/telegram-invite/cancel")?.body).toEqual({ id: "inv-pending" });
+
+    // Choose agents on linked invite -> stages grant draft, ticks alpha, saves via PUT
+    const linkedRow = p.root.querySelector('#grantsTgInvites [data-account="tg:777001"]') as any;
+    expect(linkedRow.textContent).toContain("Dana Lin");
+    expect(linkedRow.textContent).toContain("@dana_lin");
+    expect(linkedRow.textContent).toContain("Linked");
+    await w.click(w.button("Choose agents", linkedRow));
+    await settle(4);
+    expect(w.row("tg:777001").textContent).toContain("Dana Lin");
+    await w.check(w.name(w.row("tg:777001"), "alpha"), true);
+    await w.apply();
+    expect(w.writes().map((s) => s.body)).toEqual([{
+      guests: { grants: { "tg:777001": { name: "Dana Lin", instances: ["alpha"] } } },
+    }]);
+  });
+
+  it("shows connection picker for >1 Telegram connections, hides block without Telegram or in readOnly mode", async () => {
+    const wMulti = await open(undefined, {
+      connections: [{ id: "tg1", type: "telegram", mode: "pairing", named: [] }, { id: "tg2", type: "telegram", mode: "pairing", named: [] }],
+    });
+    expect([...wMulti.$("#grantsTgConn").querySelectorAll("option")].map((o: any) => o.value)).toEqual(["tg1", "tg2"]);
+
+    const wDcOnly = await open(undefined, { connections: [{ id: "dc", type: "discord", mode: "pairing", named: [] }] });
+    expect(wDcOnly.$("#grantsTgAdd")).toBeNull();
+
+    const { GuestsSection } = await import("/ui/js/settings-guests.js");
+    fleet = { defaults: { locale: "en" }, instances: { alpha: {}, beta: {} }, channels: [], web: { guests: { enabled: true, grants: structuredClone(GRANTS) } } };
+    overview = { ...structuredClone(OVERVIEW), connections: TG_CONNS };
+    await p.unmount();
+    await p.mount(h(GuestsSection, { ctx: { fleet, schema, readOnly: true, stage: () => {}, unstage: () => {} } }));
+    await settle(12);
+    expect(p.root.querySelector("#grantsTgAdd")).toBeNull();
+  });
+
+  it("shows clear EN and zh-TW messages for bot_username_unavailable, limit_reached, and rate_limited, and guards Enter during IME/busy", async () => {
+    const i18n = await import("/assets/app-i18n.js");
+    const w = await open(undefined, { connections: TG_CONNS });
+
+    tgInviteAnswer = { status: 409, body: { ok: false, code: "bot_username_unavailable" } };
+    await w.click(w.$("#grantsTgCreate"));
+    await settle(6);
+    expect(w.$("#grantsTgError").textContent).toContain("username isn't known");
+
+    tgInviteAnswer = { status: 429, body: { ok: false, code: "limit_reached" } };
+    await w.click(w.$("#grantsTgCreate"));
+    await settle(6);
+    expect(w.$("#grantsTgError").textContent).toContain("Too many active invite links");
+
+    // IME composition and concurrent Enter guard
+    let release!: () => void;
+    tgInviteHold = new Promise<void>((r) => { release = r; });
+    tgInviteAnswer = { status: 429, body: { ok: false, code: "rate_limited" } };
+    const before = sent.filter((s) => s.path === "/api/settings/guests/telegram-invite").length;
+    const input = w.$("#grantsTgLabel");
+    fire(input, "keydown", { key: "Enter", isComposing: true });
+    await settle(4);
+    expect(sent.filter((s) => s.path === "/api/settings/guests/telegram-invite")).toHaveLength(before);
+    fire(input, "keydown", { key: "Enter", isComposing: false });
+    await settle(4);
+    fire(input, "keydown", { key: "Enter", isComposing: false });
+    await settle(4);
+    expect(sent.filter((s) => s.path === "/api/settings/guests/telegram-invite")).toHaveLength(before + 1);
+    release();
+    await settle(6);
+    expect(w.$("#grantsTgError").textContent).toContain("Too many invite links created recently");
+
+    i18n.setLang("zh-TW", { store: false });
+    try {
+      const wZh = await open(undefined, { connections: TG_CONNS });
+      tgInviteAnswer = { status: 409, body: { ok: false, code: "bot_username_unavailable" } };
+      await wZh.click(wZh.$("#grantsTgCreate"));
+      await settle(6);
+      expect(wZh.$("#grantsTgError").textContent).toContain("還沒取得這個 Telegram bot 的使用者名稱");
+    } finally {
+      i18n.setLang("en", { store: false });
+    }
   });
 });
