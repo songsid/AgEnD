@@ -216,3 +216,71 @@ export function CompanyJoinAdminCard({ entry = false, groups = false } = {}) {
     ${entry && admitted === true && view ? html`<${DirectoryCodes} features=${features} enabled=${view.enabled === true} webOrigin=${view.webOrigin} onChanged=${read} />` : null}
   </section>`;
 }
+
+/** M-4849 W2-9: join-aware sign-in page, loaded lazily by panel-hub.js only when ?join=<uuid> is present. */
+export function HubJoinSignIn({ onSignedIn, addressRefusalText, rememberLogin, linkHubSigninCss, closeDrawer, hw }) {
+  const company = useCompanyJoinContext();
+  const generation = useRef(0);
+  const approval = useJoinApproval({ requestId: company.requestId, deadline: company.view?.outerDeadline, approve: approveCompanyJoin, current: () => joinRequest() === company.requestId });
+  useEffect(() => {
+    linkHubSigninCss();
+    closeDrawer();
+    const body = typeof document !== "undefined" ? document.body : null;
+    if (body) body.classList.add("hub-signed-out");
+    return () => { if (body) body.classList.remove("hub-signed-out"); };
+  }, []);
+  const name = typeof document !== "undefined" ? (document.body.dataset.hubName || "") : "";
+  const [form, setForm] = useState({ login: "", password: "" });
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState(null);
+  useEffect(() => { setBusy(false); setMsg(null); return () => { generation.current++; }; }, [company.requestId]);
+  const submit = async (e) => {
+    e.preventDefault();
+    if (busy) return;
+    const submittedLogin = e.currentTarget?.querySelector("#hubLogin")?.value ?? form.login;
+    const submittedPassword = e.currentTarget?.querySelector("#hubPassword")?.value ?? form.password;
+    if (!submittedLogin.trim() || !submittedPassword) {
+      const doc = typeof document !== "undefined" ? document : null;
+      doc?.getElementById(!submittedLogin.trim() ? "hubLogin" : "hubPassword")?.focus();
+      return;
+    }
+    const mine = ++generation.current, requestId = company.requestId;
+    setForm({ login: submittedLogin, password: submittedPassword });
+    setBusy(true); setMsg(null);
+    const r = await hubClient().signIn(submittedLogin.trim(), submittedPassword);
+    if (mine !== generation.current || joinRequest() !== requestId) return;
+    if (r.ok) {
+      rememberLogin(submittedLogin, submittedPassword);
+      if (company.requestId) {
+        const joined = await approval.run(r.csrf);
+        if (mine !== generation.current || joined.code === "retired") return;
+        if (!joined.ok) { setBusy(false); onSignedIn({ ...r, companyJoinFailure: { requestId: company.requestId, code: joined.code, reason: joined.reason } }); return; }
+      }
+      setBusy(false); onSignedIn(r); return;
+    }
+    setBusy(false);
+    setForm((f) => ({ ...f, password: "" }));
+    setMsg(r.code === "backpressure" ? hw("errBusyHub") : r.code === "unavailable" ? hw("errDirectory")
+      : r.code === "cross-site" ? addressRefusalText(r.webOrigin) : hw("errSignIn"));
+  };
+  return html`<main class="hub-signin-page"><section class="hub-signin hub-signin-card" aria-labelledby="hubSignInTitle">
+    <div class="hub-signin-brand"><strong>${t("hubShell.brand")}</strong>${name ? html`<span>${name}</span>` : null}</div>
+    <h1 id="hubSignInTitle">${hw("signInTitle")}</h1>
+    <${CompanyJoinLead} context=${company.view?.ok ? company.view : null} />
+    <p class="note hub-signin-preview">${hw("signInPreview")}</p>
+    ${company.requestId && company.view === undefined ? html`<${Skeleton} variant="form" lines=${2} label=${hj("loading")} />` : company.requestId && company.view && !company.view.ok ? html`<${ErrorState} message=${joinError(company.view.code)} onRetry=${company.retry} />` : null}
+    ${!company.requestId || company.view?.ok && company.view.state === "pending" ? html`<form class="hub-signin-form" onSubmit=${submit}>
+      <label for="hubLogin">${hw("login")}</label>
+      <input id="hubLogin" name="username" autocomplete="username" spellcheck=${false} autocapitalize="none"
+        value=${form.login} onInput=${(e) => { const v = e.target.value; setForm((f) => ({ ...f, login: v })); }} />
+      ${typeof document !== "undefined" && document.body?.dataset?.hubLogin === "email-or-account" ? html`<p class="note">${hw("loginEmailHint")}</p>` : null}
+      <label for="hubPassword">${hw("password")}</label>
+      <input id="hubPassword" name="password" type="password" autocomplete="current-password"
+        value=${form.password} onInput=${(e) => { const v = e.target.value; setForm((f) => ({ ...f, password: v })); }} />
+      <button type="submit" class="hub-signin-go" disabled=${busy || company.requestId && !company.view?.ok}>${hj("signInConnect")}</button>
+    </form>` : company.view?.ok ? html`<p role="status">${joinError(company.view.reason || company.view.state)}</p>` : null}
+    ${approval.queued ? html`<p class="note" role="status">${queueMessage(approval.retryAttempt)}</p>` : null}
+    <p class="hub-signin-msg" role=${msg ? "alert" : undefined}>${msg || ""}</p>
+    ${company.requestId && (msg || company.view?.state !== "pending") && company.view?.returnPath ? html`<a class="btn btn-sm" href=${company.view.returnPath} rel="noreferrer">${hj("return")}</a>` : null}
+  </section></main>`;
+}

@@ -10,7 +10,7 @@ import { ErrorState, Skeleton } from "/assets/ui-states.js";
 import { confirmDialog } from "/assets/ui-confirm.js";
 import { navigate } from "/assets/app-nav.js";
 import { Icon } from "/assets/ui-icons.js";
-import { setTitle } from "/assets/app-shell.js";
+import { setTitle } from "/assets/hub-shell.js";
 import { hubClient } from "./hub-client.js";
 import { register, t } from "/assets/app-i18n.js";
 import { hg } from "./hub-group-strings.js";

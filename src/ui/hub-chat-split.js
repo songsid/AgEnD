@@ -2,7 +2,7 @@
 // Keep both room pages mounted in key order, including when the visual order changes.
 import { html, useEffect, useLayoutEffect, useMemo, useRef, useState } from "/assets/app-html.js";
 import { register, t } from "/assets/app-i18n.js";
-import { isMacLike } from "/assets/app-shell.js";
+import { isMacLike } from "/assets/hub-shell.js";
 import { Dialog } from "/assets/ui-dialog.js";
 import { useStore } from "/assets/app-store.js";
 import { floatBox, splitSize } from "/assets/pane-geometry.js";
