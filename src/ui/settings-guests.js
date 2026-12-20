@@ -586,7 +586,7 @@ export function GuestsSection({ ctx, staged }) {
             const title = inv.label || PLATFORMS.telegram;
             return html`<li key=${inv.id} class="g-cand" data-invite=${inv.id}>
               <span class="g-av" aria-hidden="true">${title.slice(0, 1).toUpperCase()}</span>
-              <div class="g-id"><strong>${title}</strong> <span class="note">${PLATFORMS.telegram}${telegramConnections.length > 1 ? ` · ${inv.adapterId}` : ""} · <span class="g-when">${ga("tgWaiting", dateTimeText(inv.expiresAt))}</span></span></div>
+              <div class="g-id"><strong>${title}</strong> <span class="note">${PLATFORMS.telegram}${telegramConnections.length > 1 ? ` · ${inv.adapterId}` : ""} · ${ga("tgWaiting", dateTimeText(inv.expiresAt))}</span></div>
               <button type="button" class="btn btn-sm" disabled=${tgCancelling === inv.id} onClick=${() => cancelTelegramInvite(inv.id)}>${ga("tgCancel")}</button></li>`;
           })}</ul>` : null}
         </div>` : null}</div></details>`}
