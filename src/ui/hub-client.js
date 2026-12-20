@@ -231,12 +231,54 @@ export function createStubClient({ now = () => Date.now(), agents = () => [] } =
  * session cookie (HttpOnly; this page never sees it) and the CSRF token /hub/v1/session gives a same-origin read.
  * Every answer is { ok: true, ...body } or { ok: false, status, code }; a 401 also tells the page the session ended.
  */
-export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTimeoutMs = 120_000 } = {}) {
-  // The factory override is for owned transports/rehearsals; the page uses the finite default.
+export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTimeoutMs = 120_000, maxConcurrentReads = 4 } = {}) {
+  // The factory overrides are for owned transports/rehearsals; the page uses finite bounded defaults.
   const readBudget = Number.isInteger(readTimeoutMs) && readTimeoutMs > 0 && readTimeoutMs <= 300_000 ? readTimeoutMs : 120_000;
+  const readSlots = Number.isInteger(maxConcurrentReads) && maxConcurrentReads >= 1 && maxConcurrentReads <= 4 ? maxConcurrentReads : 4;
   let csrf = null, codeNotices = false, roomsLive = false, teamsLive = false, hubAdmin = false, ownerRequestsLive = false, roomDiscoveryLive = false, generation = 0;
   const ended = new Set(), pendingReads = new Map(), waits = new Set(), readControllers = new Set();
-  let readTail = Promise.resolve();
+  let activeReads = 0;
+  const readQueue = [];
+  const admitNextRead = () => {
+    while (activeReads < readSlots && readQueue.length > 0) {
+      const next = readQueue.shift();
+      if (next.cancelled) continue;
+      activeReads++;
+      next.admit();
+    }
+  };
+  const acquireReadSlot = (mine, controller) => {
+    if (mine !== generation || controller.signal.aborted) return Promise.resolve(false);
+    if (activeReads < readSlots) { activeReads++; return Promise.resolve(true); }
+    return new Promise(resolve => {
+      const entry = {
+        cancelled: false,
+        admit: () => {
+          controller.signal.removeEventListener("abort", onAbort);
+          if (entry.cancelled || mine !== generation || controller.signal.aborted) {
+            activeReads--;
+            resolve(false);
+            admitNextRead();
+            return;
+          }
+          resolve(true);
+        },
+      };
+      const onAbort = () => {
+        if (entry.cancelled) return;
+        entry.cancelled = true;
+        const idx = readQueue.indexOf(entry);
+        if (idx >= 0) readQueue.splice(idx, 1);
+        resolve(false);
+      };
+      controller.signal.addEventListener("abort", onAbort, { once: true });
+      readQueue.push(entry);
+    });
+  };
+  const releaseReadSlot = () => {
+    activeReads--;
+    admitNextRead();
+  };
   const retired = () => ({ ok: false, status: 401, code: "unauthenticated" });
   const unreachable = () => ({ ok: false, status: 0, code: "unreachable" });
   const retireReads = () => {
@@ -249,8 +291,9 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     const timer = setTimeout(wake, ms); waits.add(wake); signal.addEventListener("abort", wake, { once: true });
     if (signal.aborted) wake();
   });
-  // Private reads share fresh directory eligibility admission. Only simultaneous signal-less GETs coalesce;
-  // a caller-owned signal stays independent. No successful-response cache and no automatic write replay.
+  // M-4849 W2-7: up to `readSlots` (default 4) concurrent private GETs share fresh eligibility admission without
+  // serializing independent page/room reads. Only simultaneous signal-less GETs coalesce; a caller-owned signal stays
+  // independent. No successful-response cache and no automatic write replay.
   function call(method, path, body, signal) {
     if (method !== "GET") { pendingReads.clear(); return request(method, path, body, signal); }
     if (!signal && pendingReads.has(path)) return pendingReads.get(path);
@@ -264,25 +307,28 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     signal?.addEventListener("abort", cancel, { once: true });
     if (signal?.aborted) cancel();
     const run = async () => {
-      for (let attempt = 0; ; attempt++) {
-        if (mine !== generation) return retired();
-        if (controller.signal.aborted) return aborted();
-        // Budget begins when this attempt is admitted, and covers BOTH headers and JSON body. Abort the actual
-        // transport before settling the timeout; the race also fences late/non-cooperative transport completions.
-        const timer = setTimeout(() => { timedOut = true; cancel(); }, readBudget);
-        let result;
-        try { result = await Promise.race([request(method, path, body, controller.signal), stopped]); }
-        finally { clearTimeout(timer); }
-        if (mine !== generation) return retired();
-        if (controller.signal.aborted) return aborted();
-        if (result.ok || result.status !== 429 || result.code !== "backpressure" || attempt === 3) return result;
-        await pause(Math.min(2000, Math.max(500 * 2 ** attempt, Number(result.retryAfter) * 1000 || 0)), controller.signal);
+      const admitted = await acquireReadSlot(mine, controller);
+      if (!admitted) return aborted();
+      try {
+        for (let attempt = 0; ; attempt++) {
+          if (mine !== generation) return retired();
+          if (controller.signal.aborted) return aborted();
+          // Budget begins when this attempt is admitted, and covers BOTH headers and JSON body. Abort the actual
+          // transport before settling the timeout; the race also fences late/non-cooperative transport completions.
+          const timer = setTimeout(() => { timedOut = true; cancel(); }, readBudget);
+          let result;
+          try { result = await Promise.race([request(method, path, body, controller.signal), stopped]); }
+          finally { clearTimeout(timer); }
+          if (mine !== generation) return retired();
+          if (controller.signal.aborted) return aborted();
+          if (result.ok || result.status !== 429 || result.code !== "backpressure" || attempt === 3) return result;
+          await pause(Math.min(2000, Math.max(500 * 2 ** attempt, Number(result.retryAfter) * 1000 || 0)), controller.signal);
+        }
+      } finally {
+        releaseReadSlot();
       }
     };
-    const queued = readTail.then(run, run);
-    // A queued caller can cancel promptly, but does not let later work jump its still-running predecessor.
-    readTail = queued.then(() => {}, () => {});
-    const result = Promise.race([queued, stopped]);
+    const result = Promise.race([run(), stopped]);
     const forget = () => {
       readControllers.delete(controller); controller.signal.removeEventListener("abort", stop);
       signal?.removeEventListener("abort", cancel);
