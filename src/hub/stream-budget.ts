@@ -39,9 +39,9 @@ export class StreamBudget {
     };
     return {
       reserve,
-      write(res: ServerResponse, frame: string) {
+      write(res: ServerResponse, frame: string, flushed?: () => void) {
         const release = reserve(Buffer.byteLength(frame));
-        return !!release && res.write(frame, release);
+        return !!release && res.write(frame, flushed ? () => { release(); flushed(); } : release);
       },
       close: () => {
         closed = true;
