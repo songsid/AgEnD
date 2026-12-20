@@ -1,3 +1,4 @@
+import { countNeeds } from "./needs-read.js";
 import { TopNotice } from "./top-notice.js";
 import { stripText } from "./strip-text.js";
 // #1408 §2/§7: the app's frame — the sidebar (a drawer on a phone), the main area with its panel, the bottom tabs on a
@@ -145,14 +146,8 @@ function SidebarResize() {
   ]} />`;
 }
 
-// M-3710 (#4447 capture check): Needs you's "N contact requests need a verified browser" counts as its N requests, so a
-// count stays the same when the browser is verified and the requests replace the line.
-const needsWeight = (i) => (i?.type === "contact" && i.reason === "contact_verify_needed" ? Math.max(1, Math.floor(Number(i.contactVerify?.count) || 1)) : 1);
-const needsTotal = (needs) => needs.reduce((n, i) => n + needsWeight(i), 0);
-appStore.subscribe((s) => {
-  // #4487 review P3: AgEnD's own update item (app-update.js keeps it in appStore) counts in the tab's title too.
-  setTitleCount((Array.isArray(s.needs) ? needsTotal(s.needs) : 0) + (s.updateNeeds ? 1 : 0));
-});
+// The tab title, installed badge and navigation share the personal unread projection.
+appStore.subscribe(s => setTitleCount(needsCount(s)));
 
 // ── The parts ──
 
@@ -412,10 +407,7 @@ register("phoneNav", {
 /** What Needs you counts: its items and the agents' proposals (the tab's badge, the sidebar's). */
 /** M-3381: the rooms' restricted-mode suggestions count once (one group on the page), however many rooms. */
 export function needsCount(app) {
-  const needs = Array.isArray(app.needs) ? app.needs : [], proposals = Array.isArray(app.proposals) ? app.proposals : [];
-  const suggestions = needs.filter(i => i?.type === "contact" && i.reason === "contact_restricted_suggestion").length;
-  // #4487 review P2: AgEnD's own update item (app-update.js keeps it in appStore), counted once.
-  return needsTotal(needs) - suggestions + (suggestions ? 1 : 0) + proposals.length + (app.updateNeeds ? 1 : 0);
+  return countNeeds(app, app.needsReads);
 }
 
 export function PanelHeader({ title, sub, children, headingRef, nav, notice, pageControls, pageActions, back = null }) {

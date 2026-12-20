@@ -10312,9 +10312,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * M-3710: how many contact requests wait, and since when — no ids, people or text. Needs you tells an admin session with
    * no verified person behind it (contactActor null) that they exist, so a request is never silently missing there.
    */
-  contactPendingCount(): { count: number; since: number } {
+  contactPendingCount(): { count: number; since: number; revision: string } {
     const pending = this.contactService().host.store.pending();
-    return { count: pending.length, since: pending.reduce((at, ticket) => Math.min(at, Date.parse(ticket.createdAt) || at), Date.now()) };
+    return { count: pending.length, revision: createHash("sha256").update(JSON.stringify(pending.map(t => t.id).sort())).digest("hex"), since: pending.reduce((at, ticket) => Math.min(at, Date.parse(ticket.createdAt) || at), Date.now()) };
   }
   contactNeeds(actor: ContactPerson): WebNeedsItem[] {
     const service = this.contactService();
