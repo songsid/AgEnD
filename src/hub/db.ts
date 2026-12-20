@@ -239,7 +239,7 @@ export function hubTxBuffer<T>(tx: HubTx, init: () => T, flush: (data: T) => voi
 /** HubUnitOfWork over one database: immediate transactions; nested calls are savepoints; async work is refused. */
 export function createHubUnitOfWork(db: Database.Database): HubUnitOfWork {
   return {
-    atomic<T>(work: (tx: HubTx) => T): T {
+    atomic<T>(work: (tx: HubTx) => T, mode?: "deferred"): T {
       const run = db.transaction(() => {
         const tx: HubTx = Object.freeze({ id: randomUUID() });
         const parent = currentTx.get(db);
@@ -257,7 +257,7 @@ export function createHubUnitOfWork(db: Database.Database): HubUnitOfWork {
           liveTx.delete(tx);
         }
       });
-      return db.inTransaction ? run() : run.immediate();
+      return db.inTransaction ? run() : mode === "deferred" ? run.deferred() : run.immediate();
     },
   };
 }

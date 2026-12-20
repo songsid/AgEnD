@@ -1284,10 +1284,10 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
                   data = personKeyString(await ctx.requirePerson()) === event.audiencePerson ? { roomId: event.roomId } : null;
                 } else {
                   if (event.type === "unread.changed") {
-                    const view = await rooms.view(ctx, event.roomId);
+                    const view = await rooms.view(ctx, event.roomId, true);
                     data = { roomId: event.roomId, unread: directUnread(core, view) };
                   } else if (event.type === "room.changed") {
-                    const view = await rooms.view(ctx, event.roomId);
+                    const view = await rooms.view(ctx, event.roomId, true);
                     data = { roomId: event.roomId, room: directRoomView(view, directPresence(view.exposureId), directUnread(core, view), intros.projection(view.exposureId), groupRooms.agents.reported(view.exposureId)) };
                   }
                   else {
@@ -1389,7 +1389,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
         if(Object.keys(b).length!==1||typeof b.directMessagesMuted!=="boolean")throw new HubProtocolError("invalid");
         const room=await guard(()=>rooms.view(ctx,roomId));await ctx.current();directPosts.setMuted(roomId,personKeyString(room.asker),b.directMessagesMuted);return send(res,200,{ok:true});
       } else if (method === "GET") {
-        const room = await guard(() => rooms.view(ctx, roomId)); const person = personKeyString(room.asker), name = signedIn().displayName;
+        const room = await guard(() => rooms.view(ctx, roomId, true)); const person = personKeyString(room.asker), name = signedIn().displayName;
         return send(res, 200, { room: directRoomView(room, directPresence(room.exposureId), directUnread(core, room), intros.projection(room.exposureId), groupRooms.agents.reported(room.exposureId)), me: { id: person, role: "member" },
           members: [{ id: person, kind: "person", name, role: "member", presence: "online" }, { id: room.exposureId, kind: "agent", name: room.exposureName,
             ...(room.answerOnly?{answerOnly:true}:{}), owner: { name: room.ownerName }, role: "member", presence: directPresence(room.exposureId), canAsk: room.state === "active" }],
@@ -1531,9 +1531,9 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
         const finishTiming = core.sendTiming?.start("submit");
         try {
         const receipt = await guard(() => rooms.ask(ctx, roomId, uuid(b.idempotencyKey), typeof b.text === "string" ? b.text : "", files));
-        const room = await guard(() => rooms.view(ctx, roomId));
-        groupRooms.publish({ type: "message.added", roomId, data: { roomId, messageId: receipt.messageId }, audiencePerson: personKeyString(room.asker) });
-        return send(res, 200, { id: receipt.messageId, roomId, at: receipt.at, author: { kind: "person", id: personKeyString(room.asker), name: signedIn().displayName },
+        const session = signedIn(), author = personKeyString(session.person);
+        groupRooms.publish({ type: "message.added", roomId, data: { roomId, messageId: receipt.messageId }, audiencePerson: author });
+        return send(res, 200, { id: receipt.messageId, roomId, at: receipt.at, author: { kind: "person", id: author, name: session.displayName },
           text: typeof b.text === "string" ? b.text : "", mentions: [], idempotencyKey: b.idempotencyKey, receiptStage: receipt.stage, receipt });
         } finally { finishTiming?.(); }
       }

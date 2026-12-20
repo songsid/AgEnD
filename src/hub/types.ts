@@ -360,7 +360,7 @@ export interface HubLocalProposal {
 
 export interface HubTx { readonly id: string } // opaque, issued only by the store
 export interface HubUnitOfWork {
-  atomic<T>(work: (tx: HubTx) => T): T; // synchronous DB changes only; no network awaits
+  atomic<T>(work: (tx: HubTx) => T, mode?: "deferred"): T; // synchronous DB changes only; no network awaits
 }
 export interface HubAuditContent {
   recordId: string; question?: string; answer?: string; audience: readonly PersonKey[];

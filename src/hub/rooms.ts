@@ -132,28 +132,27 @@ export class HubRoomsService {
     return exposure.fleet_id&&this.links.get(exposure.fleet_id)?.current() ? "idle" : "offline";
   }
 
-  private roomListItem(r:RoomViewRow,features:readonly string[]):HubRoomListItem {
+  private roomListItem(db: RoomDb, r:RoomViewRow,features:readonly string[]):HubRoomListItem {
     const item = { ...roomListItem(r,features), canDeleteOwn: this.core.deps.content.removeMessage !== undefined };
-    return this.core.atomic(db => {
-      const own = directPostsAvailable(db);
-      const lastPost = own ? db.prepare("SELECT created_at,content_ref,deleted_at FROM hub_direct_posts WHERE room_id=? ORDER BY sequence DESC LIMIT 1")
-        .get(r.id) as { created_at:number; content_ref:string; deleted_at:number|null } | undefined : undefined;
-      const mute = own ? db.prepare("SELECT muted FROM hub_direct_mutes WHERE room_id=?").get(r.id) as { muted:number } | undefined : undefined;
-      let lastRemoved: HubRoomListItem["lastRemoved"];
-      if (r.state === "active" && item.canDeleteOwn) {
-        const message = db.prepare("SELECT deleted_at,answer_deleted_at,question_ref,answer_ref FROM hub_messages WHERE room_id=? ORDER BY sequence DESC LIMIT 1")
-          .get(r.id) as Pick<MessageRow, "deleted_at" | "answer_deleted_at" | "question_ref" | "answer_ref"> | undefined;
-        if (lastPost && lastPost.created_at >= item.lastAt) {
-          if (lastPost.deleted_at != null) lastRemoved = "owner";
-          else if (this.core.deps.content.get(lastPost.content_ref) === undefined) lastRemoved = "retention";
-        } else if (message) {
-          if (message.deleted_at != null && (!message.answer_ref || !this.core.deps.content.get(message.answer_ref))) lastRemoved = "author";
-          else if (message.answer_deleted_at != null) lastRemoved = "owner";
-          else if (this.core.deps.content.get(message.answer_ref ?? message.question_ref) === undefined) lastRemoved = "retention";
-        }
+    const own = directPostsAvailable(db);
+    const lastPost = own ? db.prepare("SELECT created_at,content_ref,deleted_at FROM hub_direct_posts WHERE room_id=? ORDER BY sequence DESC LIMIT 1")
+      .get(r.id) as { created_at:number; content_ref:string; deleted_at:number|null } | undefined : undefined;
+    const mute = own ? db.prepare("SELECT muted FROM hub_direct_mutes WHERE room_id=?").get(r.id) as { muted:number } | undefined : undefined;
+    let lastRemoved: HubRoomListItem["lastRemoved"];
+    if (r.state === "active" && item.canDeleteOwn) {
+      const message = db.prepare("SELECT deleted_at,answer_deleted_at,question_ref,answer_ref FROM hub_messages WHERE room_id=? ORDER BY sequence DESC LIMIT 1")
+        .get(r.id) as Pick<MessageRow, "deleted_at" | "answer_deleted_at" | "question_ref" | "answer_ref"> | undefined;
+      if (lastPost && lastPost.created_at >= item.lastAt) {
+        if (lastPost.deleted_at != null) lastRemoved = "owner";
+        else if (this.core.deps.content.get(lastPost.content_ref) === undefined) lastRemoved = "retention";
+      } else if (message) {
+        if (message.deleted_at != null && (!message.answer_ref || !this.core.deps.content.get(message.answer_ref))) lastRemoved = "author";
+        else if (message.answer_deleted_at != null) lastRemoved = "owner";
+        else if (this.core.deps.content.get(message.answer_ref ?? message.question_ref) === undefined) lastRemoved = "retention";
       }
-      return { ...item, ...(lastRemoved ? { lastRemoved } : {}), ...(own ? { lastAt: Math.max(item.lastAt,lastPost?.created_at ?? 0), directMessagesMuted: !!mute?.muted } : {}) };
-    });
+    }
+    return { ...item, ...(lastRemoved ? { lastRemoved } : {}), ...(own ? { lastAt: Math.max(item.lastAt,lastPost?.created_at ?? 0), directMessagesMuted: !!mute?.muted } : {}) };
+
   }
   private store(): HubAttachmentStore { const s = this.core.deps.attachments; if (!s) throw new HubProtocolError("incompatible"); return s; }
   /** The optional features of a fleet's current link (empty while it has none: nothing new is offered or sent). */
@@ -179,9 +178,11 @@ export class HubRoomsService {
   }
   private async ownerEligible(ctx: HubRequestContext, roomId: string, listingRead?: true): Promise<{ asker: import("./types.js").PersonKey; room: RoomRow; ownerId: string; permit: HubOperationPermit }> {
     const asker = await ctx.requirePerson(), me = personKeyString(asker);
-    const room = this.core.atomic((db) => readHubSqlRow(db, "SELECT * FROM hub_direct_room_access WHERE id=?", roomId) as RoomRow | undefined);
-    if (!room || room.asker !== me) throw new HubProtocolError("not-found");
-    const ownerId = this.core.atomic((db) => readExposure(db, room.exposure_id)?.owner);
+    const { room, ownerId } = this.core.readAtomic(db => {
+      const room = readHubSqlRow(db, "SELECT * FROM hub_direct_room_access WHERE id=?", roomId) as RoomRow | undefined;
+      if (!room || room.asker !== me) throw new HubProtocolError("not-found");
+      return { room, ownerId: readExposure(db, room.exposure_id)?.owner };
+    });
     if (!ownerId || !(await this.core.eligible(personFromString(ownerId)))) throw new HubProtocolError("revoked");
     await ctx.current();
     const permit = await this.core.exposureGrant(room.exposure_id, room.grant_id, asker, { ...this.core.groupContext(ctx), listingRead });
@@ -338,7 +339,7 @@ export class HubRoomsService {
             else fresh.state = "held";
           }
           if (fresh.hidden) { hasRemovedChat = true; continue; }
-          selected.set(fresh.id, this.roomListItem(fresh, fresh.state === "active" ? this.featuresOf(fresh.fleet_id) : []));
+          selected.set(fresh.id, this.roomListItem(db, fresh, fresh.state === "active" ? this.featuresOf(fresh.fleet_id) : []));
           if (selected.size === 100) break;
         }
       }), { assertCurrent() { askerPermit.assertCurrent(); subject.assertCurrent(); } });
@@ -390,9 +391,9 @@ export class HubRoomsService {
       if (!fresh) throw new HubProtocolError("not-found");
       if (fresh.state === "active") {
         const grant = readDirectAccess(db, fresh.grant_id);
-        if (!grant || !grantSubjectApplies(grantOf(grant), asker, permit.grant)) return this.roomListItem({ ...fresh, state: "held" }, []);
+        if (!grant || !grantSubjectApplies(grantOf(grant), asker, permit.grant)) return this.roomListItem(db, { ...fresh, state: "held" }, []);
       }
-      return this.roomListItem(fresh, this.featuresOf(fresh.fleet_id));
+      return this.roomListItem(db, fresh, this.featuresOf(fresh.fleet_id));
     }, permit);
   }
 
@@ -407,13 +408,7 @@ export class HubRoomsService {
     // M-4144: with files the words may be empty, as in a group room (M-3125) and the Fleet chat: an image alone is a question.
     if (typeof text !== "string" || (!text.trim() && !fileIds.length) || Buffer.byteLength(text, "utf8") > HUB_LIMITS.question || !scalarString(text)) throw new HubProtocolError("invalid");
     if (!/^[a-f0-9-]{36}$/.test(idempotencyKey)) throw new HubProtocolError("invalid");
-    const asker = await ctx.requirePerson(), me = personKeyString(asker);
-    const room = this.core.atomic((db) => db.prepare("SELECT * FROM hub_direct_room_access WHERE id=?").get(roomId) as RoomRow | undefined);
-    if (!room || room.asker !== me) throw new HubProtocolError("not-found");
-    const ownerId = this.core.atomic((db) => readExposure(db, room.exposure_id)?.owner);
-    if (!ownerId || !(await this.core.eligible(personFromString(ownerId)))) throw new HubProtocolError("revoked");
-    await ctx.current();
-    const permit = await this.core.exposureGrant(room.exposure_id, room.grant_id, asker, this.core.groupContext(ctx));
+    const { asker, permit } = await this.ownerEligible(ctx, roomId);
     const out = this.core.atomic((db, tx) => this.insertQuestion(db, tx, {
       roomId, asker, idempotencyKey, text, requestId: ctx.requestId, actor: { kind: "person", person: asker }, grantProof: permit.grant,
     }, fileIds,ctx.application,true), permit);
@@ -637,7 +632,7 @@ export class HubRoomsService {
   async directPins(ctx: HubRequestContext, roomId: string): Promise<Array<{ messageId: string; pinnedAt: number }>> {
     if (ctx.application) throw new HubProtocolError("denied");
     const me = personKeyString(await ctx.requirePerson());
-    await this.view(ctx, roomId);
+    await this.view(ctx, roomId, true);
     return this.core.atomic((db) => directPinRows(db, roomId, me));
   }
   /**
@@ -741,7 +736,7 @@ export class HubRoomsService {
    */
   async readStreamMessage(ctx: HubRequestContext, roomId: string, messageId: string): Promise<{ entries: readonly HubRoomEntryView[]; room: HubRoomListItem; grantProof?: HubGrantSubjectProof; more?: boolean }> {
     this.core.check();
-    return this.readCurrent(ctx, roomId, 0, { before: null, limit: 100, messageId });
+    return this.readCurrent(ctx, roomId, 0, { before: null, limit: 100, messageId }, true);
   }
 
   /**
@@ -750,7 +745,7 @@ export class HubRoomsService {
    */
   async readPinned(ctx: HubRequestContext, roomId: string, viewIds: readonly string[]): Promise<{ entries: readonly HubRoomEntryView[]; room: HubRoomListItem }> {
     this.core.check();
-    return this.readCurrent(ctx, roomId, 0, { before: null, limit: 100, messageIds: viewIds });
+    return this.readCurrent(ctx, roomId, 0, { before: null, limit: 100, messageIds: viewIds }, true);
   }
 
   /** Keep the HTTP room projection under the same physical-work and disclosure fences as its history. */
@@ -789,100 +784,98 @@ export class HubRoomsService {
     // #5153 review: a set of messages at once (a person's pins: at most ROOM_PINS_MAX), under the same single authorization.
     if (page?.messageIds !== undefined && (!Array.isArray(page.messageIds) || page.messageIds.length < 1 || page.messageIds.length > ROOM_PINS_MAX
       || page.before !== null || page.messageId !== undefined || !page.messageIds.every((id) => typeof id === "string" && DIRECT_PIN_ID.test(id)))) throw new HubProtocolError("invalid");
-    const { asker, room, permit } = await this.ownerEligible(ctx, roomId, listingRead);
-    const view = await this.view(ctx, roomId, listingRead);
-    let ownRows:DirectPostRow[]=[];
-    let reopens: { id: string; sequence: number; at: number }[] = [];
-    let selectedCount=0;
-    const rows = this.core.atomic((db) => {
-      const now = this.core.now(); // A grant may have expired while the directory/group checks were in flight.
-      const r = db.prepare("SELECT * FROM hub_direct_room_access WHERE id=?").get(roomId) as RoomRow;
-      const e = readExposure(db, r.exposure_id), g = readDirectAccess(db, r.grant_id);
-      if (r.state !== "active" || !e || !g) throw new HubProtocolError("revoked");
-      const grant = grantOf(g), exposure = exposureOf(e);
-      // History stays readable while the grant does (a later exposure revision or a freeze stops new questions only).
-      if (grant.state !== "active" || now >= grant.expiresAt || !grantSubjectApplies(grant, asker, permit.grant) || !grant.permissions.includes("read-own-room")
-        || exposure.state === "withdrawn") throw new HubProtocolError("revoked");
-      const own=directPostsAvailable(db);
-      const posts=own?"SELECT id,sequence,0 AS own FROM hub_messages WHERE room_id=@room UNION ALL SELECT id,sequence,1 AS own FROM hub_direct_posts WHERE room_id=@room":"SELECT id,sequence,0 AS own FROM hub_messages WHERE room_id=@room";
-      const timeline = posts + " UNION ALL SELECT id,sequence,2 AS own FROM hub_direct_reopens WHERE room_id=@room";
-      let before=Number.MAX_SAFE_INTEGER;
-      if(page?.before){
-        const id=page.before.replace(/:answer$/, ""), target=db.prepare(`SELECT * FROM (${timeline}) WHERE id=@id`).get({room:roomId,id}) as {sequence:number;own:number}|undefined;
-        if(!target)throw new HubProtocolError("not-found");
-        if(page.before.endsWith(":answer")&&(target.own||!db.prepare("SELECT 1 FROM hub_messages WHERE id=? AND answer_id IS NOT NULL").get(id)))throw new HubProtocolError("not-found");
-        before=target.sequence;
+    const { asker, room, ownerId, permit } = await this.ownerEligible(ctx, roomId, listingRead);
+    return this.core.readAtomic(db => {
+      const fresh = db.prepare(`${ROOM_VIEW_SQL} WHERE r.id=? AND r.asker=?`).get(roomId, personKeyString(asker)) as RoomViewRow | undefined;
+      if (!fresh || fresh.exposure_id !== room.exposure_id || fresh.grant_id !== room.grant_id
+        || readExposure(db, fresh.exposure_id)?.owner !== ownerId) throw new HubProtocolError("revoked");
+      this.askerRoom(db, roomId, asker, this.core.now(), "read-own-room", permit.grant);
+      const view = this.roomListItem(db, fresh, this.featuresOf(fresh.fleet_id));
+      let ownRows:DirectPostRow[]=[];
+      let reopens: { id: string; sequence: number; at: number }[] = [];
+      let selectedCount=0;
+      const rows = (() => {
+        const own=directPostsAvailable(db);
+        const posts=own?"SELECT id,sequence,0 AS own FROM hub_messages WHERE room_id=@room UNION ALL SELECT id,sequence,1 AS own FROM hub_direct_posts WHERE room_id=@room":"SELECT id,sequence,0 AS own FROM hub_messages WHERE room_id=@room";
+        const timeline = posts + " UNION ALL SELECT id,sequence,2 AS own FROM hub_direct_reopens WHERE room_id=@room";
+        let before=Number.MAX_SAFE_INTEGER;
+        if(page?.before){
+          const id=page.before.replace(/:answer$/, ""), target=db.prepare(`SELECT * FROM (${timeline}) WHERE id=@id`).get({room:roomId,id}) as {sequence:number;own:number}|undefined;
+          if(!target)throw new HubProtocolError("not-found");
+          if(page.before.endsWith(":answer")&&(target.own||!db.prepare("SELECT 1 FROM hub_messages WHERE id=? AND answer_id IS NOT NULL").get(id)))throw new HubProtocolError("not-found");
+          before=target.sequence;
+        }
+        const picked = page?.messageIds !== undefined ? [...new Set(page.messageIds.map((id) => id.replace(/:answer$/, "")))] : null;
+        const selections=(picked
+          ? db.prepare(`SELECT * FROM (${timeline}) WHERE id IN (${picked.map((_, i) => `@p${i}`).join(",")})`).all(Object.fromEntries([["room", roomId], ...picked.map((id, i) => [`p${i}`, id])]))
+          : page?.messageId !== undefined
+          ? db.prepare(`SELECT * FROM (${timeline}) WHERE id=@id`).all({room:roomId,id:page.messageId.replace(/:answer$/, "")})
+          : db.prepare(`SELECT * FROM (${timeline}) WHERE sequence ${page?(page.before?.endsWith(":answer")?"<=":"<"):">"} @bound ORDER BY sequence ${page?"DESC":"ASC"} LIMIT @limit`).all({room:roomId,bound:page?before:after,limit:page?page.limit+1:100})) as {id:string;own:number}[];
+        selectedCount=selections.length;if(page)selections.splice(page.limit);
+        reopens=selections.filter(r=>r.own===2).map(r=>db.prepare("SELECT id,sequence,at FROM hub_direct_reopens WHERE id=?").get(r.id) as typeof reopens[number]);
+        ownRows=selections.filter(r=>r.own===1).map(r=>db.prepare("SELECT * FROM hub_direct_posts WHERE id=?").get(r.id) as DirectPostRow);
+        return selections.filter(r=>!r.own).map(r=>db.prepare("SELECT * FROM hub_messages WHERE id=?").get(r.id) as MessageRow).sort((a,b)=>a.sequence-b.sequence);
+      })();
+      const more = !!page && selectedCount > page.limit;
+      const store = this.core.deps.attachments;
+      const files = store ? new Map(rows.map(m => [m.id, { question: store.forMessage(db, m.id, "question"), answer: store.forMessage(db, m.id, "answer") }])) : null;
+      const views = new Map(rows.map(m => [m.id, this.buttons.view(db, m.id)]));
+      // The exact agent prompt stays in durable delivery, not in the asker's prose. Use the server-owned result
+      // binding (including pre-existing rows), never a text prefix a person could also type. Bound the projection
+      // query to this authorized page; no schema or delivery/digest change is needed.
+      const pollResults = rows.length ? new Set((db.prepare(`SELECT result_message_id FROM hub_answer_buttons
+        WHERE room_id=? AND result_message_id IN (${rows.map(() => "?").join(",")})`).all(roomId, ...rows.map(m => m.id)) as { result_message_id: string }[])
+        .map(row => row.result_message_id)) : new Set<string>();
+      const appOrigins=this.appOrigins&&rows.length?new Map((db.prepare(`SELECT message_id,app_id,app_name FROM hub_mcp_direct_questions
+        WHERE message_id IN (${rows.map(()=>"?").join(",")})`).all(...rows.map(m=>m.id)) as {message_id:string;app_id:string;app_name:string}[])
+        .map(a=>[a.message_id,{id:a.app_id,name:a.app_name}])):new Map<string,{id:string;name:string}>();
+      // M-3596: an open question's progress, for its asker's status line: when it was last handed to the agent (the Hub's own
+      // begin lease, issued right before the hand-off; never a member's say-so; a later attempt after a hold restarts it — the
+      // thread also reads the agent's reported state, so a hand-off that never reached it does not read "working"), else how many open questions to the same agent
+      // came first — a count only, never whose or what.
+      const open = rows.filter(m => m.grant_id === room.grant_id && !m.answer_id && (m.stage === "queued" || m.stage === "delivered" || m.stage === "consumed"));
+      const progress = open.length ? (() => {
+        const begun = new Map((db.prepare(`SELECT message_id, MAX(expires_at) AS at FROM hub_leases WHERE phase='begin' AND message_id IN (${open.map(() => "?").join(",")})
+          GROUP BY message_id`).all(...open.map(m => m.id)) as { message_id: string; at: number }[]).map(r => [r.message_id, r.at - LEASE_MS]));
+        const ahead = db.prepare(`SELECT COUNT(*) AS n FROM hub_messages WHERE exposure_id=? AND id<>? AND created_at<? AND answer_id IS NULL
+          AND stage IN ('queued','delivered','consumed')`);
+        return new Map(open.map(m => [m.id, begun.has(m.id) ? { startedAt: begun.get(m.id)! }
+          : { ahead: (ahead.get(m.exposure_id, m.id, m.created_at) as { n: number }).n }]));
+      })() : new Map<string, { startedAt: number } | { ahead: number }>();
+      const entries:HubRoomEntryView[] = rows.map((m) => {
+        const derived = m.deleted_at != null && m.reason_code === "author-deleted-derived";
+        const q = m.deleted_at == null ? this.core.deps.content.get(m.question_ref) : undefined;
+        const a = m.answer_ref && !derived && m.answer_deleted_at == null ? this.core.deps.content.get(m.answer_ref) : undefined;
+        const questionRemoved = derived ? "with-question" as const : m.deleted_at != null ? "author" as const : q === undefined ? "retention" as const : undefined;
+        const answerRemoved = m.answer_deleted_at != null ? "owner" as const
+          : m.deleted_at != null && a === undefined ? "with-question" as const
+          : m.answer_ref !== null && a === undefined ? "retention" as const : undefined;
+        const expired = questionRemoved === "retention" || answerRemoved === "retention";
+        // #3226 B: when it was asked (the chat's time on the question), beside the receipt's stage time; D: the files, as B maps them.
+        const f = files?.get(m.id), qf = f?.question.map(r => fileView(roomId, r)) ?? [], af = f?.answer.map(r => fileView(roomId, r)) ?? [];
+        return { messageId: m.id, sequence: m.sequence, receipt: m.grant_id !== room.grant_id && !m.answer_id && (["queued","consumed","delivered","uncertain"].includes(m.stage) || ["revoked","owner-stopped-sharing","stale"].includes(m.reason_code ?? ""))
+          ? { ...receiptOf(m), stage: "cancelled" as const, reasonCode: "access-ended" } : m.stage === "queued" && expiredSharingWait(m.reason_code) && this.core.now() >= m.expires_at
+            ? { ...receiptOf(m), stage: "failed" as const, reasonCode: expiredSharingWait(m.reason_code)! } : receiptOf(m), askedAt: m.created_at, idempotencyKey: m.idempotency_key,...(appOrigins.has(m.id)?{via:appOrigins.get(m.id)!}:{}), ...(views.get(m.id) ? { buttons: views.get(m.id) } : {}),
+          // Explicit blank also replaces the old prompt in a cached tab's merged entry; old renderers show no text.
+          ...(pollResults.has(m.id) ? { pollResult: true as const, question: "" } : q?.question !== undefined ? { question: q.question } : {}),
+          ...(a?.answer !== undefined ? { answer: a.answer } : {}), ...(expired ? { expired: true, retentionDays: this.core.deps.contentRetentionDays?.() } : {}),
+          ...(questionRemoved ? { questionRemoved } : {}), ...(answerRemoved ? { answerRemoved } : {}),
+          ...(questionRemoved === "author" && m.deleted_answer === 1 ? { deletedQuestionAndAnswer: true as const } : {}),
+          ...(qf.length ? { questionFiles: qf } : {}), ...(af.length ? { answerFiles: af } : {}), ...(progress.get(m.id) ?? {}) };
+      });
+      for(const post of ownRows){
+        const answer=post.deleted_at == null ? this.core.deps.content.get(post.content_ref)?.answer : undefined;
+        const refs=this.core.deps.attachments?this.core.deps.attachments.forMessage(db,post.id,"answer"):[];
+        entries.push({ownPost:true,messageId:post.id,sequence:post.sequence,askedAt:post.created_at,receipt:{messageId:post.id,contentDigest:post.digest,stage:"answered",sequence:0,at:post.created_at},...(post.deleted_at != null ? { answerRemoved: "owner" as const } : answer===undefined?{expired:true,answerRemoved:"retention" as const,retentionDays:this.core.deps.contentRetentionDays?.()}:{answer}),...(refs.length?{answerFiles:refs.map(f=>fileView(roomId,f))}:{})});
       }
-      const picked = page?.messageIds !== undefined ? [...new Set(page.messageIds.map((id) => id.replace(/:answer$/, "")))] : null;
-      const selections=(picked
-        ? db.prepare(`SELECT * FROM (${timeline}) WHERE id IN (${picked.map((_, i) => `@p${i}`).join(",")})`).all(Object.fromEntries([["room", roomId], ...picked.map((id, i) => [`p${i}`, id])]))
-        : page?.messageId !== undefined
-        ? db.prepare(`SELECT * FROM (${timeline}) WHERE id=@id`).all({room:roomId,id:page.messageId.replace(/:answer$/, "")})
-        : db.prepare(`SELECT * FROM (${timeline}) WHERE sequence ${page?(page.before?.endsWith(":answer")?"<=":"<"):">"} @bound ORDER BY sequence ${page?"DESC":"ASC"} LIMIT @limit`).all({room:roomId,bound:page?before:after,limit:page?page.limit+1:100})) as {id:string;own:number}[];
-      selectedCount=selections.length;if(page)selections.splice(page.limit);
-      reopens=selections.filter(r=>r.own===2).map(r=>db.prepare("SELECT id,sequence,at FROM hub_direct_reopens WHERE id=?").get(r.id) as typeof reopens[number]);
-      ownRows=selections.filter(r=>r.own===1).map(r=>db.prepare("SELECT * FROM hub_direct_posts WHERE id=?").get(r.id) as DirectPostRow);
-      return selections.filter(r=>!r.own).map(r=>db.prepare("SELECT * FROM hub_messages WHERE id=?").get(r.id) as MessageRow).sort((a,b)=>a.sequence-b.sequence);
-    });
-    const more = !!page && selectedCount > page.limit;
-    const store = this.core.deps.attachments;
-    const files = store ? this.core.atomic((db) => new Map(rows.map(m => [m.id, { question: store.forMessage(db, m.id, "question"), answer: store.forMessage(db, m.id, "answer") }]))) : null;
-    const views = this.core.atomic(db => new Map(rows.map(m => [m.id, this.buttons.view(db, m.id)])));
-    // The exact agent prompt stays in durable delivery, not in the asker's prose. Use the server-owned result
-    // binding (including pre-existing rows), never a text prefix a person could also type. Bound the projection
-    // query to this authorized page; no schema or delivery/digest change is needed.
-    const pollResults = rows.length ? this.core.atomic(db => new Set((db.prepare(`SELECT result_message_id FROM hub_answer_buttons
-      WHERE room_id=? AND result_message_id IN (${rows.map(() => "?").join(",")})`).all(roomId, ...rows.map(m => m.id)) as { result_message_id: string }[])
-      .map(row => row.result_message_id))) : new Set<string>();
-    const appOrigins=this.appOrigins&&rows.length?this.core.atomic(db=>new Map((db.prepare(`SELECT message_id,app_id,app_name FROM hub_mcp_direct_questions
-      WHERE message_id IN (${rows.map(()=>"?").join(",")})`).all(...rows.map(m=>m.id)) as {message_id:string;app_id:string;app_name:string}[])
-      .map(a=>[a.message_id,{id:a.app_id,name:a.app_name}]))):new Map<string,{id:string;name:string}>();
-    // M-3596: an open question's progress, for its asker's status line: when it was last handed to the agent (the Hub's own
-    // begin lease, issued right before the hand-off; never a member's say-so; a later attempt after a hold restarts it — the
-    // thread also reads the agent's reported state, so a hand-off that never reached it does not read "working"), else how many open questions to the same agent
-    // came first — a count only, never whose or what.
-    const open = rows.filter(m => m.grant_id === room.grant_id && !m.answer_id && (m.stage === "queued" || m.stage === "delivered" || m.stage === "consumed"));
-    const progress = open.length ? this.core.atomic(db => {
-      const begun = new Map((db.prepare(`SELECT message_id, MAX(expires_at) AS at FROM hub_leases WHERE phase='begin' AND message_id IN (${open.map(() => "?").join(",")})
-        GROUP BY message_id`).all(...open.map(m => m.id)) as { message_id: string; at: number }[]).map(r => [r.message_id, r.at - LEASE_MS]));
-      const ahead = db.prepare(`SELECT COUNT(*) AS n FROM hub_messages WHERE exposure_id=? AND id<>? AND created_at<? AND answer_id IS NULL
-        AND stage IN ('queued','delivered','consumed')`);
-      return new Map(open.map(m => [m.id, begun.has(m.id) ? { startedAt: begun.get(m.id)! }
-        : { ahead: (ahead.get(m.exposure_id, m.id, m.created_at) as { n: number }).n }]));
-    }) : new Map<string, { startedAt: number } | { ahead: number }>();
-    const entries:HubRoomEntryView[] = rows.map((m) => {
-      const derived = m.deleted_at != null && m.reason_code === "author-deleted-derived";
-      const q = m.deleted_at == null ? this.core.deps.content.get(m.question_ref) : undefined;
-      const a = m.answer_ref && !derived && m.answer_deleted_at == null ? this.core.deps.content.get(m.answer_ref) : undefined;
-      const questionRemoved = derived ? "with-question" as const : m.deleted_at != null ? "author" as const : q === undefined ? "retention" as const : undefined;
-      const answerRemoved = m.answer_deleted_at != null ? "owner" as const
-        : m.deleted_at != null && a === undefined ? "with-question" as const
-        : m.answer_ref !== null && a === undefined ? "retention" as const : undefined;
-      const expired = questionRemoved === "retention" || answerRemoved === "retention";
-      // #3226 B: when it was asked (the chat's time on the question), beside the receipt's stage time; D: the files, as B maps them.
-      const f = files?.get(m.id), qf = f?.question.map(r => fileView(roomId, r)) ?? [], af = f?.answer.map(r => fileView(roomId, r)) ?? [];
-      return { messageId: m.id, sequence: m.sequence, receipt: m.grant_id !== room.grant_id && !m.answer_id && (["queued","consumed","delivered","uncertain"].includes(m.stage) || ["revoked","owner-stopped-sharing","stale"].includes(m.reason_code ?? ""))
-        ? { ...receiptOf(m), stage: "cancelled" as const, reasonCode: "access-ended" } : m.stage === "queued" && expiredSharingWait(m.reason_code) && this.core.now() >= m.expires_at
-          ? { ...receiptOf(m), stage: "failed" as const, reasonCode: expiredSharingWait(m.reason_code)! } : receiptOf(m), askedAt: m.created_at, idempotencyKey: m.idempotency_key,...(appOrigins.has(m.id)?{via:appOrigins.get(m.id)!}:{}), ...(views.get(m.id) ? { buttons: views.get(m.id) } : {}),
-        // Explicit blank also replaces the old prompt in a cached tab's merged entry; old renderers show no text.
-        ...(pollResults.has(m.id) ? { pollResult: true as const, question: "" } : q?.question !== undefined ? { question: q.question } : {}),
-        ...(a?.answer !== undefined ? { answer: a.answer } : {}), ...(expired ? { expired: true, retentionDays: this.core.deps.contentRetentionDays?.() } : {}),
-        ...(questionRemoved ? { questionRemoved } : {}), ...(answerRemoved ? { answerRemoved } : {}),
-        ...(questionRemoved === "author" && m.deleted_answer === 1 ? { deletedQuestionAndAnswer: true as const } : {}),
-        ...(qf.length ? { questionFiles: qf } : {}), ...(af.length ? { answerFiles: af } : {}), ...(progress.get(m.id) ?? {}) };
-    });
-    for(const post of ownRows){
-      const answer=post.deleted_at == null ? this.core.deps.content.get(post.content_ref)?.answer : undefined;
-      const refs=this.core.deps.attachments?this.core.atomic(db=>this.core.deps.attachments!.forMessage(db,post.id,"answer")):[];
-      entries.push({ownPost:true,messageId:post.id,sequence:post.sequence,askedAt:post.created_at,receipt:{messageId:post.id,contentDigest:post.digest,stage:"answered",sequence:0,at:post.created_at},...(post.deleted_at != null ? { answerRemoved: "owner" as const } : answer===undefined?{expired:true,answerRemoved:"retention" as const,retentionDays:this.core.deps.contentRetentionDays?.()}:{answer}),...(refs.length?{answerFiles:refs.map(f=>fileView(roomId,f))}:{})});
-    }
-    for (const event of reopens) entries.push({ reopened:true, messageId:event.id, sequence:event.sequence,
-      receipt:{messageId:event.id,contentDigest:sha("direct-reopened"),stage:"answered",sequence:0,at:event.at} });
-    entries.sort((a,b)=>a.sequence-b.sequence);
-    // Recheck the room and grant after the final await and the message reads.
-    this.core.atomic(db => { this.askerRoom(db, roomId, asker, this.core.now(), "read-own-room", permit.grant); }, permit);
-    if (ctx.isCurrent && !ctx.isCurrent()) throw new HubProtocolError("revoked");
-    return { entries, room: view, grantProof: permit.grant, ...(page ? { more } : {}) };
+      for (const event of reopens) entries.push({ reopened:true, messageId:event.id, sequence:event.sequence,
+        receipt:{messageId:event.id,contentDigest:sha("direct-reopened"),stage:"answered",sequence:0,at:event.at} });
+      entries.sort((a,b)=>a.sequence-b.sequence);
+      // Recheck the room and grant after the final await and the message reads.
+      this.askerRoom(db, roomId, asker, this.core.now(), "read-own-room", permit.grant);
+      if (ctx.isCurrent && !ctx.isCurrent()) throw new HubProtocolError("revoked");
+      return { entries, room: view, grantProof: permit.grant, ...(page ? { more } : {}) };
+    }, permit);
   }
 
   /**
