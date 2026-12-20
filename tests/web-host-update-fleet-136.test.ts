@@ -429,10 +429,10 @@ describe("OpenCode 2 private host install (#5265)", () => {
     expect(await fm.startWebInstall("opencode2", r, undefined, mode)).toEqual({ started: true });
     const command = fakeSessions[0]!.flow.command;
     expect(command).toContain('--prefix "$HOME/.opencode/agend-v2"');
-    expect(command).toContain("@opencode/cli@2.6.4");
-    put("2.6.4");
+    expect(command).toContain("@opencode/cli@2.6.6");
+    put("2.6.6");
     await fakeSessions[0]!.events.onDone({ ok: true, detail: "clean exit" });
-    expect(r.done.mock.calls[0]![0]).toMatchObject({ verified: true, version: "2.6.4", signIn: false });
+    expect(r.done.mock.calls[0]![0]).toMatchObject({ verified: true, version: "2.6.6", signIn: false });
     expect(process.env.PATH).toBe(path);
     expect(await fm.isCliInstalledOffLoop("opencode2")).toBe(true);
     expect(await fm.startWebInstall("opencode2", r, undefined, "update")).toEqual({ refused: "up_to_date" });
@@ -447,7 +447,7 @@ describe("OpenCode 2 private host install (#5265)", () => {
     const sendText = vi.fn(async (_chatId: string, _text: string, _options?: unknown) => "message");
     const adapter = { type: "telegram", sendText, editMessage: vi.fn(async () => {}) };
     await fm.startInstallSession("opencode2", { adapter: adapter as any, adapterId: "test", chatId: "test" });
-    put("2.6.4");
+    put("2.6.6");
     symlinkSync("opencode2", join(home, ".opencode/agend-v2/node_modules/.bin/opencode"));
     await fakeSessions[0]!.events.onDone({ ok: true, detail: "clean exit" });
     expect(sendText).toHaveBeenCalledWith("test", t("install.success_no_login", "opencode2"), expect.anything());
@@ -461,7 +461,7 @@ describe("OpenCode 2 private host install (#5265)", () => {
     const r = reporter();
     expect(await fm.startWebInstall("opencode2", r, undefined, mode)).toEqual({ started: true });
     const read = vi.spyOn(fm.backendAvailability, "freshVersion").mockResolvedValue({
-      version: "2.6.4", path: join(home, ".opencode/bin/opencode"),
+      version: "2.6.6", path: join(home, ".opencode/bin/opencode"),
     });
     await fakeSessions[0]!.events.onDone({ ok: true, detail: "clean exit" });
     expect(read).toHaveBeenCalledWith("opencode2");
@@ -472,7 +472,7 @@ describe("OpenCode 2 private host install (#5265)", () => {
     const { fm, reporter } = fleet();
     const r = reporter();
     expect(await fm.startWebInstall("opencode2", r)).toEqual({ started: true });
-    put(kind === "stub" ? "2.6.4" : "2.4.0", kind === "stub");
+    put(kind === "stub" ? "2.6.6" : "2.4.0", kind === "stub");
     await fakeSessions[0]!.events.onDone({ ok: true, detail: "clean exit" });
     expect(r.done.mock.calls[0]![0].verified).toBe(false);
   });
