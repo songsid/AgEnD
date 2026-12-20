@@ -25,6 +25,19 @@ const same = (a: PersonKey, b: PersonKey) => personKeyString(a) === personKeyStr
 const bytes = (g: HubGrant) => JSON.stringify(g);
 /** One bounded directory observation can prove several grant subjects for the SAME asker in one catalog operation. */
 export async function prepareGrantAccess(core: HubCore, ids: readonly string[], input: PersonKey, incoming: GroupCheckContext): Promise<HubGrantSubjectProof> {
+  const proof = prepareSubject(core, ids, input, incoming, false);
+  if (!proof) throw new HubProtocolError("unavailable");
+  return proof;
+}
+
+/** Return no proof when the selection needs an asynchronous directory read. */
+export function localGrantAccess(core: HubCore, id: string, asker: PersonKey, ctx: GroupCheckContext) {
+  const proof = prepareSubject(core, [id], asker, ctx, true);
+  if (proof instanceof Promise) throw new HubProtocolError("unavailable");
+  return proof;
+}
+
+function prepareSubject(core: HubCore, ids: readonly string[], input: PersonKey, incoming: GroupCheckContext, localOnly: boolean) {
   const time = () => { const at = core.now(); if (!Number.isSafeInteger(at) || at < 0) throw new HubProtocolError("unavailable"); return at; };
   const asker = Object.freeze({ ...validated(person, input) }), current = incoming.current.bind(incoming);
   const ctx = { requestId: incoming.requestId, current: () => core.live() && current() === true };
@@ -50,7 +63,11 @@ export async function prepareGrantAccess(core: HubCore, ids: readonly string[], 
     } });
   };
   let facts: PolicyGroupFacts = { kind: "unknown" }, physical: HubOperationPermit | undefined;
-  if (groupNeeded) {
+  if (groupNeeded && localOnly) return undefined;
+  if (groupNeeded) return observeGroups();
+  return finish();
+
+  async function observeGroups() {
     if (directory.groupPolicy !== "ad-direct-guid" || !read || directory.realm !== asker.realm) throw new HubProtocolError("unavailable");
     const started = time();
     // M-4150 B: the asker's kept group facts (HubCore.keptGroups), read live only when missing or older than 13 h.
@@ -68,72 +85,76 @@ export async function prepareGrantAccess(core: HubCore, ids: readonly string[], 
     if (nestedIds.length && (!Array.isArray(value.nestedGroups) || value.nestedGroups.length > nestedIds.length
       || value.nestedGroups.some(id => !nestedIds.includes(id)) || new Set(value.nestedGroups).size !== value.nestedGroups.length)) throw new HubProtocolError("unavailable");
     facts = { kind: "complete", ...(nestedIds.length ? { nestedGroups: Object.freeze([...value.nestedGroups!]) } : {}), person: asker, groups: Object.freeze([...new Set(value.groups)]), observedAt: value.observedAt };
+    return finish();
   }
-  // A finite operation proof, not a session grant. Each use is also bounded by THAT grant's own recorded expiry.
-  const created = time();
-  const subjectMatches = (g: HubGrant) => g.subject.kind === "person" ? same(g.subject.person, asker)
-    : g.subject.kind === "team" ? teamObservations.get(g.subject.teamId)?.member === true
-    : facts.kind === "complete" && g.subject.group.realm === asker.realm && (g.subject.includeNested ? facts.nestedGroups ?? [] : facts.groups).includes(g.subject.group.objectId);
-  // M-4150 B: the proof lives 5 s from now, and never past the kept answer's 13-hour bound.
-  let deadline = Math.min(created + 5_000, facts.kind === "complete" ? facts.observedAt + HUB_ELIGIBILITY_STALE_MS : Infinity);
-  for (const g of grants.values()) if (g && g.state === "active" && g.startsAt <= created && created < g.expiresAt
-    && subjectMatches(g)) deadline = Math.min(deadline, g.expiresAt);
-  if (facts.kind === "complete" && facts.observedAt > created) throw new HubProtocolError("unavailable");
-  const used = new Map<string, HubGrant>();
-  let lastObserved = created, clockRetired = false, actionRetired = false;
-  const proofTime = () => {
-    if (clockRetired) throw new HubProtocolError("unavailable");
-    let at: number;
-    try { at = time(); }
-    catch (error) { clockRetired = actionRetired = true; throw error; }
-    if (at < lastObserved) { clockRetired = actionRetired = true; throw new HubProtocolError("unavailable"); }
-    lastObserved = at; return at;
-  };
-  const assertSelectionCurrent = () => {
-    proofTime();
-    assertContext(); physical?.assertCurrent(); assertTeams();
-    if (used.size) core.atomic(db => { for (const [id, g] of used) {
-      const row = readDirectAccess(db, id);
-      if (!row || bytes(grantOf(row)) !== bytes(g) || proofTime() < g.startsAt || proofTime() >= g.expiresAt) throw new HubProtocolError("revoked");
-    } });
-    if (proofTime() < created || core.revocationVersion() !== epoch || core.deps.directory !== directory
-      || (groupNeeded && directory.readPolicyGroups !== read)) throw new HubProtocolError("unavailable");
-  };
-  const assertCurrent = () => {
-    if (actionRetired) throw new HubProtocolError("unavailable");
-    assertSelectionCurrent();
-    if (proofTime() >= deadline) { actionRetired = true; throw new HubProtocolError("unavailable"); }
-  };
-  const matches = (g: HubGrant, who: PersonKey) => {
-    const captured = grants.get(g.id), now = proofTime();
-    if (!same(who, asker) || !captured || bytes(captured) !== bytes(g) || g.state !== "active" || now < g.startsAt || now >= g.expiresAt) return false;
-    const match = subjectMatches(g);
-    if (!match) return false;
-    const fresh = core.atomic(db => readDirectAccess(db, g.id));
-    if (!fresh || bytes(grantOf(fresh)) !== bytes(g)) return false;
-    used.set(g.id, g); return true;
-  };
-  const proof: HubGrantSubjectProof = {
-    expiresAt: deadline, assertCurrent, assertSelectionCurrent,
-    allows(g, who) { assertCurrent(); return matches(g, who); },
-    projectList(work) {
-      // Rechecking every previous grant before each row made lists quadratic.
-      // Still read each exact grant, and fence the full set on BOTH sides.
-      assertCurrent();
-      let open = true;
-      try {
-        const result = work({ expiresAt: deadline, assertCurrent, assertSelectionCurrent, allows(g, who) {
-          if (!open) throw new HubProtocolError("unavailable");
-          return matches(g, who);
-        } });
-        if (typeof (result as { then?: unknown } | null)?.then === "function") {
-          void Promise.resolve(result).catch(() => {});
-          throw new HubProtocolError("invalid");
-        }
+
+  function finish(): HubGrantSubjectProof {
+    // A finite operation proof, not a session grant. Each use is also bounded by THAT grant's own recorded expiry.
+    const created = time();
+    const subjectMatches = (g: HubGrant) => g.subject.kind === "person" ? same(g.subject.person, asker)
+      : g.subject.kind === "team" ? teamObservations.get(g.subject.teamId)?.member === true
+      : facts.kind === "complete" && g.subject.group.realm === asker.realm && (g.subject.includeNested ? facts.nestedGroups ?? [] : facts.groups).includes(g.subject.group.objectId);
+    // M-4150 B: the proof lives 5 s from now, and never past the kept answer's 13-hour bound.
+    let deadline = Math.min(created + 5_000, facts.kind === "complete" ? facts.observedAt + HUB_ELIGIBILITY_STALE_MS : Infinity);
+    for (const g of grants.values()) if (g && g.state === "active" && g.startsAt <= created && created < g.expiresAt
+      && subjectMatches(g)) deadline = Math.min(deadline, g.expiresAt);
+    if (facts.kind === "complete" && facts.observedAt > created) throw new HubProtocolError("unavailable");
+    const used = new Map<string, HubGrant>();
+    let lastObserved = created, clockRetired = false, actionRetired = false;
+    const proofTime = () => {
+      if (clockRetired) throw new HubProtocolError("unavailable");
+      let at: number;
+      try { at = time(); }
+      catch (error) { clockRetired = actionRetired = true; throw error; }
+      if (at < lastObserved) { clockRetired = actionRetired = true; throw new HubProtocolError("unavailable"); }
+      lastObserved = at; return at;
+    };
+    const assertSelectionCurrent = () => {
+      proofTime();
+      assertContext(); physical?.assertCurrent(); assertTeams();
+      if (used.size) core.atomic(db => { for (const [id, g] of used) {
+        const row = readDirectAccess(db, id);
+        if (!row || bytes(grantOf(row)) !== bytes(g) || proofTime() < g.startsAt || proofTime() >= g.expiresAt) throw new HubProtocolError("revoked");
+      } });
+      if (proofTime() < created || core.revocationVersion() !== epoch || core.deps.directory !== directory
+        || (groupNeeded && directory.readPolicyGroups !== read)) throw new HubProtocolError("unavailable");
+    };
+    const assertCurrent = () => {
+      if (actionRetired) throw new HubProtocolError("unavailable");
+      assertSelectionCurrent();
+      if (proofTime() >= deadline) { actionRetired = true; throw new HubProtocolError("unavailable"); }
+    };
+    const matches = (g: HubGrant, who: PersonKey) => {
+      const captured = grants.get(g.id), now = proofTime();
+      if (!same(who, asker) || !captured || bytes(captured) !== bytes(g) || g.state !== "active" || now < g.startsAt || now >= g.expiresAt) return false;
+      const match = subjectMatches(g);
+      if (!match) return false;
+      const fresh = core.atomic(db => readDirectAccess(db, g.id));
+      if (!fresh || bytes(grantOf(fresh)) !== bytes(g)) return false;
+      used.set(g.id, g); return true;
+    };
+    const proof: HubGrantSubjectProof = {
+      expiresAt: deadline, assertCurrent, assertSelectionCurrent,
+      allows(g, who) { assertCurrent(); return matches(g, who); },
+      projectList(work) {
+        // Rechecking every previous grant before each row made lists quadratic.
+        // Still read each exact grant, and fence the full set on BOTH sides.
         assertCurrent();
-        return result;
-      } finally { open = false; }
-    },
-  };
-  assertCurrent(); return Object.freeze(proof);
+        let open = true;
+        try {
+          const result = work({ expiresAt: deadline, assertCurrent, assertSelectionCurrent, allows(g, who) {
+            if (!open) throw new HubProtocolError("unavailable");
+            return matches(g, who);
+          } });
+          if (typeof (result as { then?: unknown } | null)?.then === "function") {
+            void Promise.resolve(result).catch(() => {});
+            throw new HubProtocolError("invalid");
+          }
+          assertCurrent();
+          return result;
+        } finally { open = false; }
+      },
+    };
+    assertCurrent(); return Object.freeze(proof);
+  }
 }

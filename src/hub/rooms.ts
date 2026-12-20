@@ -97,6 +97,11 @@ export interface HubRoomEntryView extends HubRoomEntry {
   /** M-3596: an open question's progress — when it was handed to the agent, else how many open questions to it came first. */
   reopened?:true; ownPost?:true; startedAt?: number; ahead?: number; idempotencyKey?: string; via?:{id:string;name:string}; buttons?: import("./answer-button-set.js").HubButtonSetView; pollResult?: true; expired?: boolean; questionRemoved?: "author" | "retention" | "with-question"; answerRemoved?: "owner" | "retention" | "with-question"; deletedQuestionAndAnswer?: true; retentionDays?: number; questionFiles?: HubFileView[]; answerFiles?: HubFileView[] }
 /** Internal event selection, never a browser-supplied history option. Authority and projection remain shared. */
+type BrowserHistory = {
+  person: import("./types.js").PersonKey;
+  sessionId: string;
+  project(db: RoomDb, room: HubRoomListItem, proof?: HubGrantSubjectProof): object;
+};
 type RoomPageSelection = { before: string | null; limit: number; messageId?: string; messageIds?: readonly string[] };
 const FILES = "attachments-v1";
 const b64 = (data: string): Buffer => { const b = Buffer.from(data, "base64"); if (b.toString("base64") !== data) throw new HubProtocolError("invalid"); return b; };
@@ -176,7 +181,23 @@ export class HubRoomsService {
       throw new HubProtocolError("revoked");
     return { room: r, exposure, grant };
   }
-  private async ownerEligible(ctx: HubRequestContext, roomId: string, listingRead?: true): Promise<{ asker: import("./types.js").PersonKey; room: RoomRow; ownerId: string; permit: HubOperationPermit }> {
+  private async ownerEligible(ctx: HubRequestContext, roomId: string, listingRead?: true, browser?: BrowserHistory): Promise<{ asker: import("./types.js").PersonKey; room: RoomRow; ownerId: string; permit: HubOperationPermit }> {
+    const identity = ctx.isIdentityCurrent?.bind(ctx);
+    if (browser && identity && !ctx.application) {
+      const asker = browser.person;
+      const kept = this.core.readAtomic(db => {
+        if (!identity(asker, browser.sessionId)) throw new HubProtocolError("revoked");
+        if (!this.core.keptEligible(db, asker)) return;
+        const room = readHubSqlRow(db, "SELECT * FROM hub_direct_room_access WHERE id=?", roomId) as RoomRow | undefined;
+        if (!room || room.asker !== personKeyString(asker)) throw new HubProtocolError("not-found");
+        const ownerId = readExposure(db, room.exposure_id)?.owner;
+        if (ownerId && this.core.keptEligible(db, personFromString(ownerId))) return { room, ownerId };
+      });
+      if (kept) {
+        const permit = await this.core.exposureGrant(kept.room.exposure_id, kept.room.grant_id, asker, { ...this.core.groupContext(ctx), listingRead });
+        return { asker, ...kept, permit };
+      }
+    }
     const asker = await ctx.requirePerson(), me = personKeyString(asker);
     const { room, ownerId } = this.core.readAtomic(db => {
       const room = readHubSqlRow(db, "SELECT * FROM hub_direct_room_access WHERE id=?", roomId) as RoomRow | undefined;
@@ -770,21 +791,21 @@ export class HubRoomsService {
     };
   }
 
-  async readPage(ctx: HubRequestContext, roomId: string, after: number, sessionKey: string, page?: RoomPageSelection, listingRead?: true): Promise<{ entries: readonly HubRoomEntryView[]; room: HubRoomListItem; grantProof?: HubGrantSubjectProof; more?: boolean }> {
+  async readPage(ctx: HubRequestContext, roomId: string, after: number, sessionKey: string, page?: RoomPageSelection, listingRead?: true, browser?: BrowserHistory): Promise<{ entries: readonly HubRoomEntryView[]; room: HubRoomListItem; grantProof?: HubGrantSubjectProof; more?: boolean }> {
     if (!Number.isSafeInteger(after) || after < 0) throw new HubProtocolError("invalid");
     this.core.check();
     const finish = this.polls.enter(sessionKey);
-    try { return await this.readCurrent(ctx, roomId, after, page, listingRead); }
+    try { return await this.readCurrent(ctx, roomId, after, page, listingRead, browser); }
     finally { finish(); }
   }
 
-  private async readCurrent(ctx: HubRequestContext, roomId: string, after: number, page?: RoomPageSelection, listingRead?: true): Promise<{ entries: readonly HubRoomEntryView[]; room: HubRoomListItem; grantProof?: HubGrantSubjectProof; more?: boolean }> {
+  private async readCurrent(ctx: HubRequestContext, roomId: string, after: number, page?: RoomPageSelection, listingRead?: true, browser?: BrowserHistory): Promise<{ entries: readonly HubRoomEntryView[]; room: HubRoomListItem; grantProof?: HubGrantSubjectProof; more?: boolean }> {
     if (page && (!Number.isSafeInteger(page.limit) || page.limit < 1 || page.limit > 100)) throw new HubProtocolError("invalid");
     if (page?.messageId !== undefined && (typeof page.messageId !== "string" || page.before !== null || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}(?::answer)?$/.test(page.messageId))) throw new HubProtocolError("invalid");
     // #5153 review: a set of messages at once (a person's pins: at most ROOM_PINS_MAX), under the same single authorization.
     if (page?.messageIds !== undefined && (!Array.isArray(page.messageIds) || page.messageIds.length < 1 || page.messageIds.length > ROOM_PINS_MAX
       || page.before !== null || page.messageId !== undefined || !page.messageIds.every((id) => typeof id === "string" && DIRECT_PIN_ID.test(id)))) throw new HubProtocolError("invalid");
-    const { asker, room, ownerId, permit } = await this.ownerEligible(ctx, roomId, listingRead);
+    const { asker, room, ownerId, permit } = await this.ownerEligible(ctx, roomId, listingRead, browser);
     return this.core.readAtomic(db => {
       const fresh = db.prepare(`${ROOM_VIEW_SQL} WHERE r.id=? AND r.asker=?`).get(roomId, personKeyString(asker)) as RoomViewRow | undefined;
       if (!fresh || fresh.exposure_id !== room.exposure_id || fresh.grant_id !== room.grant_id
@@ -871,10 +892,11 @@ export class HubRoomsService {
       for (const event of reopens) entries.push({ reopened:true, messageId:event.id, sequence:event.sequence,
         receipt:{messageId:event.id,contentDigest:sha("direct-reopened"),stage:"answered",sequence:0,at:event.at} });
       entries.sort((a,b)=>a.sequence-b.sequence);
+      const projected = browser?.project(db, view, permit.grant);
       // Recheck the room and grant after the final await and the message reads.
       this.askerRoom(db, roomId, asker, this.core.now(), "read-own-room", permit.grant);
       if (ctx.isCurrent && !ctx.isCurrent()) throw new HubProtocolError("revoked");
-      return { entries, room: view, grantProof: permit.grant, ...(page ? { more } : {}) };
+      return { entries, room: projected ? { ...view, ...projected } : view, grantProof: permit.grant, ...(page ? { more } : {}) };
     }, permit);
   }
 

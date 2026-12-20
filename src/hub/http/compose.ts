@@ -1499,23 +1499,29 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
     }
     if ((r = m(/^\/hub\/v1\/rooms\/([^/]+)\/messages$/))) {
       const roomId = uuid(r[1]);
-      if (groupRooms.has(roomId)) {
-        if (method === "GET") { signedIn(); return send(res, 200, await guard(() => groupRooms.messages(ctx, roomId, query.get("before"), int(query.get("limit") ?? "50")))); }
-        if (method === "POST") { csrf(); const b = await body(); return send(res, 200, await guard(() => groupRooms.post(ctx, roomId, b))); }
-        throw new HttpError(405, "method");
-      }
       if (method === "GET") {
-        const s = signedIn();
+        // Commit any session expiry before returning a sign-in failure.
+        const { group, s } = core.atomic(() => ({ group: groupRooms.has(roomId), s: sessions.session(ctx.token) }));
+        if (!s) throw new SignedOut();
+        askedBy.set(req, s.person);
+        if (group) return send(res, 200, await guard(() => groupRooms.messages(ctx, roomId, query.get("before"), int(query.get("limit") ?? "50"))));
         // #3226 B + G: the room comes with its entries, fresh each poll — its view (state, grant's end, what its link
         // negotiated) and its quota projection (G; absent when hidden or not shared).
-        const { entries, room: view, grantProof, more } = await guard(() => rooms.readPage(ctx, roomId, int(query.get("after") ?? "0"), s.sessionId,
-          query.has("after") ? undefined : { before: query.get("before"), limit: int(query.get("limit") ?? "50") }, true));
+        const { entries, room: view, more } = await guard(() => rooms.readPage(ctx, roomId, int(query.get("after") ?? "0"), s.sessionId,
+          query.has("after") ? undefined : { before: query.get("before"), limit: int(query.get("limit") ?? "50") }, true, {
+            person: s.person, sessionId: s.sessionId,
+            project: (db, room, proof) => ({ ...intros.projection(room.exposureId, db), ...quota.roomProjection(room, proof, db) }),
+          }));
         let messages = directMessages(view, entries, s.displayName);
         const cursor = query.get("before"), index = cursor ? messages.findIndex(m => m.id === cursor) : -1;
         if (index >= 0) messages = messages.slice(0, index);
         const limit = int(query.get("limit") ?? "50"), overflow = !query.has("after") && messages.length > limit;
         if (overflow) messages = messages.slice(-limit);
-        return send(res, 200, { entries, room: { ...view, ...intros.projection(view.exposureId), ...quota.roomProjection(view, grantProof) }, messages, more: (more ?? false) || overflow });
+        return send(res, 200, { entries, room: view, messages, more: (more ?? false) || overflow });
+      }
+      if (groupRooms.has(roomId)) {
+        if (method === "POST") { csrf(); const b = await body(); return send(res, 200, await guard(() => groupRooms.post(ctx, roomId, b))); }
+        throw new HttpError(405, "method");
       }
       if (method === "POST") {
         csrf(); const b = await body();

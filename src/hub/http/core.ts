@@ -17,7 +17,7 @@ import { HubGroupPolicyError, HubGroupReadOverload, type GroupCheckContext } fro
 import type { DirectoryPerson, Eligibility } from "../directory/types.js";
 import { MAX_POLICY_MEMBERSHIPS, type PolicyGroupFacts } from "../directory/groups.js";
 import { HUB_ELIGIBILITY_REFRESH_MS, HUB_ELIGIBILITY_STALE_MS } from "../kept-age.js";
-import { prepareGrantAccess, type HubGrantSubjectProof } from "../grant-access.js";
+import { localGrantAccess, prepareGrantAccess, type HubGrantSubjectProof } from "../grant-access.js";
 import type { HubHttpDeps, HubTxDatabase } from "./deps.js";
 import { readHubSessionEpoch } from "../session-epoch.js";
 import type { HubManagementPermission } from "../roles/authority.js";
@@ -251,7 +251,9 @@ export class HubCore {
     return prepareGrantAccess(this, ids, asker, ctx);
   }
   async withGrant(permit: HubOperationPermit, ids: readonly string[], asker: PersonKey, ctx: GroupCheckContext, refusal: "revoked" | "not-found" = "revoked"): Promise<HubOperationPermit> {
-    const grant = await this.grantAccess(ids, asker, ctx);
+    return this.bindGrant(permit, ids, asker, await this.grantAccess(ids, asker, ctx), refusal);
+  }
+  private bindGrant(permit: HubOperationPermit, ids: readonly string[], asker: PersonKey, grant: HubGrantSubjectProof, refusal: "revoked" | "not-found") {
     this.atomic(db => { for (const id of ids) {
       const row = readDirectAccess(db, id);
       if (!row || !grant.allows(grantOf(row), asker)) throw new HubProtocolError(refusal);
@@ -259,7 +261,32 @@ export class HubCore {
     return { grant, assertCurrent() { grant.assertCurrent(); permit.assertCurrent(); } };
   }
   async exposureGrant(exposureId: string, grantId: string, asker: PersonKey, ctx: GroupCheckContext, refusal: "revoked" | "not-found" = "revoked"): Promise<HubOperationPermit> {
-    const base = await this.groupExposure(exposureId, asker, ctx), permit = await this.withGrant(base, [grantId], asker, ctx, refusal);
+    // A provider can suspend a resource or record a refusal. Always finish
+    // that work outside the transaction used for the local grant proof.
+    let base: HubOperationPermit | undefined;
+    if (ctx.listingRead) {
+      if (this.deps.groups) base = await this.groupExposure(exposureId, asker, ctx);
+      const local = this.atomic(db => {
+        let permission = base;
+        if (!permission) {
+          const row = readExposure(db, exposureId);
+          if (!row || row.source_kind === "personal" || this.deps.groups) return;
+          const { assertExposure } = this.fleetFence(exposureOf(row), ctx, false);
+          assertExposure();
+          permission = { source: "legacy", assertCurrent: assertExposure };
+        }
+        const grant = localGrantAccess(this, grantId, asker, ctx);
+        if (!grant) return;
+        const permit = this.bindGrant(permission, [grantId], asker, grant, refusal);
+        return this.checkGrantOwner(exposureId, grantId, permit, refusal);
+      });
+      if (local) return local;
+    }
+    base ??= await this.groupExposure(exposureId, asker, ctx);
+    const permit = await this.withGrant(base, [grantId], asker, ctx, refusal);
+    return this.checkGrantOwner(exposureId, grantId, permit, refusal);
+  }
+  private checkGrantOwner(exposureId: string, grantId: string, permit: HubOperationPermit, refusal: "revoked" | "not-found") {
     this.atomic(db => {
       const grant = readDirectAccess(db, grantId), exposure = readExposure(db, exposureId);
       if (!grant || !exposure || grant.exposure_id !== exposure.id || grant.owner !== exposure.owner) throw new HubProtocolError(refusal);
@@ -301,21 +328,7 @@ export class HubCore {
       const permit={source:groups?undefined:"legacy" as const,assertCurrent:()=>{assertSource();for(const p of permits)p.assertCurrent();}};
       permit.assertCurrent();return permit;
     }
-    const bytes = (e: HubExposure) => {
-      if (!sharingChange) return JSON.stringify(e);
-      const { sharingEpoch: _epoch, ...rest } = e;
-      return JSON.stringify({ ...rest, state: rest.state === "paused" ? "published" : rest.state });
-    };
-    const serializedExposure = bytes(exposure);
-    const assertExposure = () => {
-      if (!this.live() || ctx.current() !== true) throw new HubProtocolError("unavailable");
-      const row = this.atomic(db => readExposure(db, exposureId));
-      if (this.deps.groups !== groups || !row || bytes(exposureOf(row)) !== serializedExposure) throw new HubProtocolError("stale");
-    };
-    const fleet = this.deps.store.read().fleets.find(f => f.id === exposure.fleetId);
-    // Revocation advances generation without enrolling the retired Fleet again.
-    // Refuse its retained publication before looking up that nonexistent generation.
-    if (fleet?.status === "revoked") throw new HubProtocolError("revoked");
+    const { fleet, assertExposure, bytes, serializedExposure } = this.fleetFence(exposure, ctx, sharingChange);
     if (!groups) { assertExposure(); return { source: "legacy", assertCurrent: assertExposure }; }
     if (!fleet || personKeyString(fleet.owner) !== personKeyString(exposure.owner)) throw new HubProtocolError("revoked");
     const serializedFleet = JSON.stringify(fleet), permits: HubOperationPermit[] = [];
@@ -333,6 +346,25 @@ export class HubCore {
         || JSON.stringify(this.deps.store.read().fleets.find(f => f.id === fleet.id)) !== serializedFleet) throw new HubProtocolError("stale");
     } };
     permit.assertCurrent(); return permit;
+  }
+  private fleetFence(exposure: HubExposure, ctx: GroupCheckContext, sharingChange: boolean) {
+    const groups = this.deps.groups, exposureId = exposure.id;
+    const bytes = (e: HubExposure) => {
+      if (!sharingChange) return JSON.stringify(e);
+      const { sharingEpoch: _epoch, ...rest } = e;
+      return JSON.stringify({ ...rest, state: rest.state === "paused" ? "published" : rest.state });
+    };
+    const serializedExposure = bytes(exposure);
+    const assertExposure = () => {
+      if (!this.live() || ctx.current() !== true) throw new HubProtocolError("unavailable");
+      const row = this.atomic(db => readExposure(db, exposureId));
+      if (this.deps.groups !== groups || !row || bytes(exposureOf(row)) !== serializedExposure) throw new HubProtocolError("stale");
+    };
+    const fleet = this.deps.store.read().fleets.find(f => f.id === exposure.fleetId);
+    // Revocation advances generation without enrolling the retired Fleet again.
+    // Refuse its retained publication before looking up that nonexistent generation.
+    if (fleet?.status === "revoked") throw new HubProtocolError("revoked");
+    return { fleet, assertExposure, bytes, serializedExposure };
   }
   /** Audit inside the caller's transaction: a failed append aborts the whole unit (hub.md §4). */
   audit(tx: HubTx, event: HubAuditEvent): void {
@@ -384,6 +416,11 @@ export class HubCore {
     // choosing who a grant or a pairing goes to is a write, not an ordinary request, so it reads the directory now.
     const current = await this.readEligibility(selected);
     return current && current.login.toLowerCase() === login.toLowerCase() ? selected : null;
+  }
+  /** Only a fresh affirmative answer can skip current() and its refresh path. */
+  keptEligible(db: Database.Database, person: PersonKey): boolean {
+    return !!db.prepare("SELECT 1 FROM hub_people WHERE person=? AND status='active' AND last_checked_at>?")
+      .get(personKeyString(validated(personSchema, person)), this.now() - HUB_ELIGIBILITY_STALE_MS);
   }
   /**
    * Whether the person is eligible, by the Hub's kept directory answer (current(), M-4143). Ineligible or, for someone the
