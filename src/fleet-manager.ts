@@ -8543,6 +8543,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       }
       e.notice(t("secret.open_dashboard", r.instance));
     }) as never);
+    // #5582: one-time Telegram guest invite redemption in private chat (`/start gi_<32 hex>`).
+    adapter.on("guest_invite_start", ((e: { token: string; userId: string; username: string | null; displayName: string; reply(text: string): void }) => {
+      if (!isCurrentAdapter() || this.shuttingDown) { e.reply(t("web.guest_invite_invalid")); return; }
+      this.handleGuestTelegramInviteStart(adapterId, e);
+    }) as never);
   }
 
   /**
@@ -16818,16 +16823,18 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    */
   guestOverview(): {
     enabled: boolean; chat: boolean; explicit: boolean; instances: string[]; rooms: Array<{ name: string; display_name?: string }>;
-    connections: Array<{ id: string; type: string; mode: "open" | "allowlist"; named: string[] }>;
+    connections: Array<{ id: string; type: string; mode: "open" | "allowlist"; named: string[]; botUsername?: string }>;
     guests: Array<{ adapterId: string; userId: string; name: string; platform: string; scope: string[]; reach: string[]; sessions: number; lastSeen: number | null; devices: number; narrow: string[] | null;
       grant: { name?: string; instances: string[] } | null; code?: { at: number; outcome: string; expiresAt?: number; reason?: string; platform?: string; startUrl?: string } }>;
     audit: GuestAuditEntry[];
+    telegramInvites: import("./guest-telegram-invites.js").GuestTelegramInviteView[];
   } {
     this.initializeWebSessions();
     const cfg = this.fleetConfig?.web?.guests;
     const own = <T>(map: Record<string, T> | undefined, key: string): T | undefined => (map && Object.hasOwn(map, key) ? map[key] : undefined);
     const connections = [...this.worlds.entries()].map(([id, w]) => ({ id, type: w.adapter.type, mode: (w.accessManager.getMode() === "open" ? "open" : "allowlist") as "open" | "allowlist",
-      named: [...(own(cfg?.open_instances, id) ?? [])] }));
+      named: [...(own(cfg?.open_instances, id) ?? [])],
+      ...(w.adapter.type === "telegram" && w.botUsername && /^[A-Za-z0-9_]{5,32}$/.test(w.botUsername) ? { botUsername: w.botUsername } : {}) }));
     const accounts = new Map<string, { adapterId: string; userId: string; sessions: number; lastSeen: number | null }>();
     for (const a of this.webSessions!.guestActivity()) accounts.set(`${a.adapterId}\u0000${a.userId}`, a);
     const devices = this.returningDevices!.guestCounts();
@@ -16860,8 +16867,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         return { name: r.instanceName, ...(shown && shown !== r.instanceName ? { display_name: shown } : {}) };
       })
       .sort((x, y) => (x.name < y.name ? -1 : x.name > y.name ? 1 : 0));
+    const telegramInvites = this.deliveryOutbox?.isOpen
+      ? this.deliveryOutbox.listGuestTelegramInvites().filter((inv) => this.worlds.has(inv.adapterId))
+      : [];
     return { enabled: cfg?.enabled === true, chat: cfg?.chat !== false, explicit: cfg?.grants !== undefined, instances: Object.keys(this.fleetConfig?.instances ?? {}).sort(), rooms, connections, guests,
-      audit: this.guestAudit() };
+      audit: this.guestAudit(), telegramInvites };
   }
 
   /**
@@ -16928,6 +16938,100 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private static readonly ADMIN_DISCORD_LOOKUP_WINDOW_MS = 60_000;
   private readonly verifiedDiscordGuests = new Map<string, { at: number; username: string; displayName: string }>();
   private readonly adminDiscordLookups = new Map<string, number[]>();
+  private static readonly ADMIN_TG_INVITE_MAX = 10;
+  private static readonly ADMIN_TG_INVITE_WINDOW_MS = 10 * 60_000;
+  private readonly adminTelegramInvites = new Map<string, number[]>();
+
+  /**
+   * #5582: Settings → Guests → Add by Telegram invite link. Creates a single-use 24 h start link
+   * (`https://t.me/<bot>?start=gi_<32 hex>`); only `sha256(token)` is persisted in SQLite, never logged.
+   */
+  createGuestTelegramInvite(
+    input: { adapterId: string; label?: string },
+    by: string,
+    current: () => boolean = () => true,
+  ): { status: number; body: Record<string, unknown> } {
+    if (this.shuttingDown || !current()) return { status: 401, body: { ok: false, code: "revoked", error: "no longer authorized" } };
+    const world = this.worlds.get(input.adapterId);
+    if (!world || world.adapter.type !== "telegram") {
+      return { status: 404, body: { ok: false, code: "connection_unavailable", error: "Telegram connection is not available" } };
+    }
+    const username = world.botUsername;
+    if (!username || !/^[A-Za-z0-9_]{5,32}$/.test(username)) {
+      return { status: 409, body: { ok: false, code: "bot_username_unavailable", error: "This Telegram bot's username is not known yet" } };
+    }
+    if (!this.deliveryOutbox?.isOpen) {
+      return { status: 503, body: { ok: false, code: "unavailable", error: "Invite storage is not ready" } };
+    }
+    const nowPerf = performance.now();
+    const mine = (this.adminTelegramInvites.get(by) ?? []).filter((at) => nowPerf - at < FleetManager.ADMIN_TG_INVITE_WINDOW_MS);
+    if (mine.length >= FleetManager.ADMIN_TG_INVITE_MAX) {
+      return { status: 429, body: { ok: false, code: "rate_limited", retryAfterMs: Math.max(1000, Math.ceil(FleetManager.ADMIN_TG_INVITE_WINDOW_MS - (nowPerf - mine[0]!))) } };
+    }
+    const created = this.deliveryOutbox.createGuestTelegramInvite({ adapterId: input.adapterId, label: input.label, createdBy: by });
+    if (!created.ok) {
+      return { status: 429, body: { ok: false, code: "limit_reached", error: "Too many active invite links — cancel an unused link first" } };
+    }
+    this.adminTelegramInvites.set(by, [...mine, nowPerf]);
+    while (this.adminTelegramInvites.size > 256) this.adminTelegramInvites.delete(this.adminTelegramInvites.keys().next().value as string);
+    this.logger.info({ by, adapterId: input.adapterId, inviteId: created.invite.id }, "Guest Telegram invite link created");
+    try { this.eventLog?.insert("fleet", "guest_telegram_invite_created", { by, adapterId: input.adapterId, inviteId: created.invite.id }); } catch { /* log stands */ }
+    const url = `https://t.me/${username}?start=gi_${created.rawToken}`;
+    return { status: 200, body: { ok: true, invite: { ...created.invite, url } } };
+  }
+
+  /** #5582: cancel an unused Telegram guest invite link immediately. */
+  cancelGuestTelegramInvite(
+    id: string,
+    by: string,
+    current: () => boolean = () => true,
+  ): { status: number; body: Record<string, unknown> } {
+    if (this.shuttingDown || !current()) return { status: 401, body: { ok: false, code: "revoked", error: "no longer authorized" } };
+    if (!this.deliveryOutbox?.isOpen) return { status: 503, body: { ok: false, code: "unavailable", error: "Invite storage is not ready" } };
+    const revoked = this.deliveryOutbox.revokeGuestTelegramInvite(id);
+    if (!revoked) return { status: 404, body: { ok: false, code: "not_found", error: "Invite link not found or already used" } };
+    this.logger.info({ by, inviteId: id }, "Guest Telegram invite link cancelled");
+    try { this.eventLog?.insert("fleet", "guest_telegram_invite_cancelled", { by, inviteId: id }); } catch { /* log stands */ }
+    return { status: 200, body: { ok: true } };
+  }
+
+  /**
+   * #5582: redeem a one-time Telegram guest invite in private chat (`/start gi_<32 hex>`).
+   * Binds the Telegram account so Settings → Guests can grant them agents; grants zero agents automatically
+   * and never logs the raw token.
+   */
+  handleGuestTelegramInviteStart(
+    adapterId: string,
+    e: { token: string; userId: string; username: string | null; displayName: string; reply(text: string): void },
+  ): void {
+    if (!this.deliveryOutbox?.isOpen || !this.worlds.has(adapterId)) {
+      e.reply(t("web.guest_invite_invalid"));
+      return;
+    }
+    if (this.isFleetAdmin(e.userId, adapterId)) {
+      e.reply(t("web.guest_invite_admin"));
+      return;
+    }
+    const redeemed = this.deliveryOutbox.redeemGuestTelegramInvite({
+      adapterId,
+      rawToken: e.token,
+      userId: e.userId,
+      username: e.username,
+      displayName: e.displayName,
+    });
+    if (!redeemed) {
+      e.reply(t("web.guest_invite_invalid"));
+      return;
+    }
+    this.logger.info({ adapterId, inviteId: redeemed.id, userId: e.userId }, "Guest Telegram invite link redeemed");
+    try { this.eventLog?.insert("fleet", "guest_telegram_invite_redeemed", { adapterId, inviteId: redeemed.id, account: `${adapterId}:${e.userId}` }); } catch { /* log stands */ }
+    const owner = { adapterId, userId: e.userId };
+    if (this.guestScope(owner).size > 0) {
+      e.reply(t("web.guest_invite_ready"));
+    } else {
+      e.reply(t("web.guest_invite_linked"));
+    }
+  }
 
   private isVerifiedDiscordGuest(adapterId: string, userId: string): boolean {
     const key = `${adapterId}\u0000${userId}`;
@@ -16997,14 +17101,16 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   /**
-   * #2348 / #5582: why this account may not be given a grant, or null. Someone AgEnD has seen in chat, or a Discord
-   * guild member verified via Settings lookup, on a connection the fleet runs, who is not a fleet admin of it.
+   * #2348 / #5582: why this account may not be given a grant, or null. Someone AgEnD has seen in chat, a Discord
+   * guild member verified via Settings lookup, or a Telegram user who redeemed a one-time invite link, on a
+   * connection the fleet runs, who is not a fleet admin of it.
    */
   guestGrantRefusal(adapterId: string, userId: string): string | null {
     if (!this.worlds.has(adapterId) && !this.fleetConfig?.channels?.some((c) => (c.id ?? c.type) === adapterId)) return "no such connection in this fleet";
     if (this.isFleetAdmin(userId, adapterId)) return "a fleet admin signs in as an admin, not as a guest";
     const seen = !!this.deliveryOutbox?.isOpen && this.deliveryOutbox.isSeenPerson(adapterId, userId);
-    if (!seen && !this.isVerifiedDiscordGuest(adapterId, userId)) return "only someone AgEnD has seen in chat (or verified in this server) can be given guest access";
+    const redeemedTg = !!this.deliveryOutbox?.isOpen && this.deliveryOutbox.isRedeemedTelegramGuest(adapterId, userId);
+    if (!seen && !this.isVerifiedDiscordGuest(adapterId, userId) && !redeemedTg) return "only someone AgEnD has seen in chat (or verified in this server) can be given guest access";
     return null;
   }
 
@@ -17055,7 +17161,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     this.guestCodeInFlight.add(key);
     const grantsMap = guests?.grants;
     const grantName = grantsMap && Object.hasOwn(grantsMap, `${owner.adapterId}:${owner.userId}`) ? grantsMap[`${owner.adapterId}:${owner.userId}`]?.name : undefined;
-    const verifiedName = this.verifiedDiscordGuests.get(key)?.displayName;
+    const verifiedName = this.verifiedDiscordGuests.get(key)?.displayName
+      ?? (this.deliveryOutbox?.isOpen ? this.deliveryOutbox.redeemedTelegramGuestInfo(owner.adapterId, owner.userId)?.displayName : undefined);
     const initialUsername = grantName || verifiedName;
     try {
       await this.issueGuestCode({ replyHere: async () => undefined, ...(initialUsername ? { username: initialUsername } : {}) }, owner, key, adapter, token, (o) => { outcome = o; }, current);
@@ -17080,7 +17187,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const grants = this.fleetConfig?.web?.guests?.grants;
     const grantKey = `${owner.adapterId}:${owner.userId}`;
     const grantName = grants && Object.hasOwn(grants, grantKey) ? grants[grantKey]?.name : undefined;
-    const name = person.name !== WEB_NAME_FALLBACK ? person.name : (grantName || person.name);
+    const redeemedName = this.deliveryOutbox?.isOpen ? this.deliveryOutbox.redeemedTelegramGuestInfo(owner.adapterId, owner.userId)?.displayName : undefined;
+    const name = person.name !== WEB_NAME_FALLBACK ? person.name : (grantName || redeemedName || person.name);
     return { name, platform: this.worlds.get(owner.adapterId)?.adapter.type ?? owner.adapterId };
   }
 

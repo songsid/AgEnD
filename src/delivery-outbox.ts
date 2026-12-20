@@ -17,6 +17,18 @@ import { RequestContextMigrationShadow, type RequestMigrationHost } from "./requ
 import { RequestContactGate, type RequestContactGateHost } from "./request-contact-gate.js";
 import { WorkingRecoveryStore, WORKING_RECOVERY_KIND, type RecoveryEpisode } from "./working-recovery.js";
 import { initializeSeenPeople, isSeenPerson, listSeenPeople, noteSeenPerson, pruneSeenPeople, SEEN_PEOPLE_KEEP_DAYS, type SeenPerson } from "./guest-seen-people.js";
+import {
+  createGuestTelegramInviteRow,
+  initializeGuestTelegramInvites,
+  isRedeemedTelegramGuest,
+  listGuestTelegramInviteRows,
+  pruneGuestTelegramInvites,
+  redeemedTelegramGuestInfo,
+  redeemGuestTelegramInviteRow,
+  revokeGuestTelegramInviteRow,
+  type CreateGuestTelegramInviteResult,
+  type GuestTelegramInviteView,
+} from "./guest-telegram-invites.js";
 import { measureSyncWork } from "./sync-work-attribution.js";
 import Database from "better-sqlite3";
 import { createHash, randomUUID } from "node:crypto";
@@ -1084,6 +1096,7 @@ export class DeliveryOutbox extends EventEmitter {
     this.migrateReplyObligationExpiry();
     initializeHumanReceipts(this.db);
     initializeSeenPeople(this.db);                                  // #2348: Settings → Guests' people (after the receipts: its backfill reads them)
+    initializeGuestTelegramInvites(this.db);                        // #5582: Settings → Guests' one-time Telegram start-link invites
     // Additive migration: existing Phase 1 databases keep their row identities,
     // foreign keys, and WAL while gaining reconciliation evidence columns.
     this.ensureColumn("deliveries", "reconciliation_pending", "INTEGER NOT NULL DEFAULT 0");
@@ -1801,6 +1814,19 @@ export class DeliveryOutbox extends EventEmitter {
   /** #2348: the people seen in chat, for Settings → Guests (admin only), and whether one was. */
   seenPeople(limit?: number): SeenPerson[] { return listSeenPeople(this.db, limit); }
   isSeenPerson(adapterId: string, userId: string): boolean { return isSeenPerson(this.db, adapterId, userId); }
+  /** #5582: one-time Telegram guest invites (only sha256(token) persisted; raw token returned once on creation). */
+  createGuestTelegramInvite(input: { adapterId: string; label?: string | null; createdBy: string; now?: number; ttlMs?: number }): CreateGuestTelegramInviteResult {
+    return createGuestTelegramInviteRow(this.db, input);
+  }
+  redeemGuestTelegramInvite(input: { adapterId: string; rawToken: string; userId: string; username: string | null; displayName: string; now?: number }): GuestTelegramInviteView | null {
+    return redeemGuestTelegramInviteRow(this.db, input);
+  }
+  revokeGuestTelegramInvite(id: string, now?: number): boolean { return revokeGuestTelegramInviteRow(this.db, id, now); }
+  listGuestTelegramInvites(now?: number, limit?: number): GuestTelegramInviteView[] { return listGuestTelegramInviteRows(this.db, now, limit); }
+  isRedeemedTelegramGuest(adapterId: string, userId: string): boolean { return isRedeemedTelegramGuest(this.db, adapterId, userId); }
+  redeemedTelegramGuestInfo(adapterId: string, userId: string): { username: string | null; displayName: string } | null {
+    return redeemedTelegramGuestInfo(this.db, adapterId, userId);
+  }
   /** #1939 §10: the highest epoch a stored receipt carries (authority-state.ts must not be behind it). */
   maxWebAuthorityEpoch(): number { return maxWebAuthorityEpoch(this.db); }
   /** #2122: delivered messages per instance and UTC hour in [from, to). */
@@ -2817,6 +2843,7 @@ export class DeliveryOutbox extends EventEmitter {
     pruneMessageHours(this.db, Date.now() - 400 * 24 * 60 * 60_000);
     // #2348: the people seen in chat, the same 400 days since last seen.
     try { pruneSeenPeople(this.db, new Date(Date.now() - SEEN_PEOPLE_KEEP_DAYS * 24 * 60 * 60_000).toISOString()); } catch { /* next pass */ }
+    try { pruneGuestTelegramInvites(this.db); } catch { /* next pass */ }
     // Human rows are evidence only: retention never schedules or retries them.
     for (;;) {
       if (!this.db.open) break;

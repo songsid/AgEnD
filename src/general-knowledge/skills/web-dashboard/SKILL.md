@@ -114,8 +114,10 @@ who is not a fleet admin gets a code privately, by sending `/web` or from an adm
 as their own Discord or Telegram account. What a guest sees:
 - **With explicit grants** (`web.guests.grants`, set in Settings → Access & security → Guests): exactly the agents an
   admin granted that person, nothing else (default deny once the key exists). Under **Add a person**, the admin either
-  picks someone AgEnD has seen writing to an agent, or uses **Add by Discord ID** (#5582) to look up a member of this
+  picks someone AgEnD has seen writing to an agent, uses **Add by Discord ID** (#5582) to look up a member of this
   Fleet's Discord server by user ID or `@username` (no channel access or earlier message needed; clicks **Choose agents**),
+  or uses **Add by Telegram invite link** (#5582) to create a one-time 24-hour start link that binds the guest's Telegram
+  account in a private chat with the bot (then clicks **Choose agents**),
   ticks their agents (or ClassicBot rooms, #2667), saves (giving access or more agents waits for a fleet admin in
   General; taking away applies at once and ends their sessions), then presses **Send sign-in code**, a DM, never a post
   (if Discord blocks the DM, the status tells the admin to ask the guest to allow direct messages from server members).

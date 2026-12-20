@@ -63,6 +63,26 @@ register("guestsAdd", {
     discordInvalid: "Enter a Discord user ID or @username (2–32 characters).",
     discordFailed: "Couldn't look up this account right now.",
     dmFailedDiscord: "Couldn't DM {0}: ask them to allow direct messages from server members, and confirm they're still in the server.",
+    tgTitle: "Add by Telegram invite link",
+    tgHint: "Create a one-time link (valid 24 hours). When they open it in a private chat with the bot, their account appears here so you can choose their agents.",
+    tgConnection: "Telegram connection",
+    tgLabelPlaceholder: "Optional note (e.g. name)",
+    tgCreate: "Create invite link",
+    tgCreating: "Creating…",
+    tgCopy: "Copy link",
+    tgCopied: "Invite link copied.",
+    tgCopyFailed: "Couldn't copy — select the link and copy it manually.",
+    tgShownOnce: "Shown once — copy and send it privately to the guest.",
+    tgRefresh: "Refresh",
+    tgWaiting: "Waiting to link · expires {0}",
+    tgLinked: "Linked",
+    tgCancel: "Cancel",
+    tgCancelled: "Invite link cancelled.",
+    tgCancelFailed: "Couldn't cancel this invite link.",
+    tgNoBotUsername: "This Telegram bot's username isn't ready yet. Try again after the bot connects.",
+    tgLimitReached: "Too many active invite links. Cancel an unused link first.",
+    tgRateLimited: "Too many invite links created recently. Wait a moment and try again.",
+    tgFailed: "Couldn't create an invite link right now.",
   },
   "zh-TW": {
     discordTitle: "透過 Discord ID 新增",
@@ -79,6 +99,26 @@ register("guestsAdd", {
     discordInvalid: "請輸入 Discord 使用者 ID 或 @使用者名稱（2–32 字元）。",
     discordFailed: "現在無法查詢這個帳號，請稍後再試。",
     dmFailedDiscord: "無法私訊 {0}：請對方在 Discord 開啟「允許來自伺服器成員的私訊」，並確認仍在伺服器內。",
+    tgTitle: "透過 Telegram 邀請連結新增",
+    tgHint: "建立一個 24 小時內有效的一次性連結。對方在私訊中打開後，帳號會出現在這裡，讓你選擇 Agent。",
+    tgConnection: "Telegram 連線",
+    tgLabelPlaceholder: "選填備註（例如姓名）",
+    tgCreate: "建立邀請連結",
+    tgCreating: "建立中…",
+    tgCopy: "複製連結",
+    tgCopied: "已複製邀請連結。",
+    tgCopyFailed: "無法複製，請直接選取連結手動複製。",
+    tgShownOnce: "只顯示這一次，請複製後私下傳給訪客。",
+    tgRefresh: "重新整理",
+    tgWaiting: "等待對方開啟連結 · 到期 {0}",
+    tgLinked: "已綁定",
+    tgCancel: "取消",
+    tgCancelled: "已取消邀請連結。",
+    tgCancelFailed: "無法取消這個邀請連結。",
+    tgNoBotUsername: "這個 Telegram Bot 的使用者名稱尚未就緒，請等連線後再試。",
+    tgLimitReached: "進行中的邀請連結太多，請先取消未使用的連結。",
+    tgRateLimited: "短時間內建立太多邀請連結，請稍後再試。",
+    tgFailed: "現在無法建立邀請連結，請稍後再試。",
   },
 });
 const ga = (k, ...v) => t(`guestsAdd.${k}`, ...v);
@@ -202,6 +242,11 @@ export function GuestsSection({ ctx, staged }) {
   const [dcConn, setDcConn] = useState(""), [dcQuery, setDcQuery] = useState(""), [dcBusy, setDcBusy] = useState(false);
   const [dcResult, setDcResult] = useState(null);             // { matches } | { error }
   const [knownDiscord, setKnownDiscord] = useState({});       // { "adapter:userId": { username, displayName, avatarUrl } }
+  const [tgConn, setTgConn] = useState(""), [tgLabel, setTgLabel] = useState(""), [tgBusy, setTgBusy] = useState(false);
+  const [tgCancelling, setTgCancelling] = useState("");
+  const [tgCreated, setTgCreated] = useState(null);           // { id, url, label, expiresAt }
+  const [tgError, setTgError] = useState("");
+  const [knownTelegram, setKnownTelegram] = useState({});     // { "adapter:userId": { username, displayName } }
   const load = async () => {
     let r = null;
     try { r = await api("/api/settings/guests"); } catch { r = null; }
@@ -270,15 +315,18 @@ export function GuestsSection({ ctx, staged }) {
   const connections = (overview && overview.connections) || [];
   const discordConnections = connections.filter((c) => c.type === "discord");
   const activeDcConn = discordConnections.some((c) => c.id === dcConn) ? dcConn : (discordConnections[0] ? discordConnections[0].id : "");
+  const telegramConnections = connections.filter((c) => c.type === "telegram");
+  const activeTgConn = telegramConnections.some((c) => c.id === tgConn) ? tgConn : (telegramConnections[0] ? telegramConnections[0].id : "");
+  const telegramInvites = (overview && Array.isArray(overview.telegramInvites) && overview.telegramInvites) || [];
   const instances = (overview && overview.instances) || [];
   const rooms = (overview && Array.isArray(overview.rooms) && overview.rooms) || [];
   const choosable = [...instances, ...rooms.map((r) => r.name)];
   const who = (k) => {
-    const g = guests.find((x) => accountKey(x) === k), p = (people || []).find((x) => accountKey(x) === k), d = knownDiscord[k];
+    const g = guests.find((x) => accountKey(x) === k), p = (people || []).find((x) => accountKey(x) === k), d = knownDiscord[k], tg = knownTelegram[k];
     const grant = (f.grants && f.grants[k]) || (original.grants && original.grants[k]);
     const at = k.indexOf(":");
-    return { key: k, adapterId: k.slice(0, at), userId: k.slice(at + 1), name: (d && d.displayName) || (p && p.name) || (grant && grant.name) || (g && g.name) || k.slice(at + 1),
-      platform: (g && g.platform) || (p && p.platform) || (d ? "discord" : ""), username: (d && d.username) || (p && p.username), wrote: (p && p.instances) || [], guest: g };
+    return { key: k, adapterId: k.slice(0, at), userId: k.slice(at + 1), name: (d && d.displayName) || (tg && tg.displayName) || (p && p.name) || (grant && grant.name) || (g && g.name) || k.slice(at + 1),
+      platform: (g && g.platform) || (p && p.platform) || (d ? "discord" : tg ? "telegram" : ""), username: (d && d.username) || (tg && tg.username) || (p && p.username), wrote: (p && p.instances) || [], guest: g };
   };
   const lookupDiscord = async () => {
     if (dcBusy) return;
@@ -302,6 +350,65 @@ export function GuestsSection({ ctx, staged }) {
     setKnownDiscord((prev) => ({ ...prev, [k]: { username: m.username, displayName: m.displayName, avatarUrl: m.avatarUrl } }));
     if (!(f.grants && own(f.grants, k))) {
       setGrant(k, { ...(m.displayName ? { name: m.displayName.slice(0, 100) } : {}), instances: [] });
+    }
+    setViewedGuest(k); setEditing(k);
+  };
+  const createTelegramInvite = async () => {
+    if (tgBusy || !activeTgConn) return;
+    setTgBusy(true); setTgError(""); setTgCreated(null);
+    let r = null;
+    try {
+      const label = tgLabel.trim();
+      r = await api("/api/settings/guests/telegram-invite", {
+        method: "POST",
+        body: JSON.stringify({ adapterId: activeTgConn, ...(label ? { label } : {}) }),
+      });
+    } catch { r = null; }
+    setTgBusy(false);
+    const b = (r && r.body) || {};
+    if (r && r.ok && b.invite && b.invite.url) {
+      setTgCreated(b.invite);
+      setTgLabel("");
+      load();
+      return;
+    }
+    const errKey = b.code === "bot_username_unavailable" ? "tgNoBotUsername"
+      : b.code === "limit_reached" ? "tgLimitReached"
+      : b.code === "rate_limited" ? "tgRateLimited"
+      : "tgFailed";
+    setTgError(ga(errKey));
+  };
+  const cancelTelegramInvite = async (id) => {
+    if (tgCancelling) return;
+    setTgCancelling(id);
+    let r = null;
+    try { r = await api("/api/settings/guests/telegram-invite/cancel", { method: "POST", body: JSON.stringify({ id }) }); } catch { r = null; }
+    setTgCancelling("");
+    if (r && r.ok) {
+      if (tgCreated && tgCreated.id === id) setTgCreated(null);
+      toast(ga("tgCancelled"));
+      load();
+    } else {
+      toast(ga("tgCancelFailed"), false);
+    }
+  };
+  const copyTelegramLink = async (url) => {
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        await navigator.clipboard.writeText(url);
+        toast(ga("tgCopied"));
+        return;
+      }
+    } catch { /* fall through */ }
+    toast(ga("tgCopyFailed"), false);
+  };
+  const addTelegramInvite = (inv) => {
+    if (!inv || !inv.redeemedUserId) return;
+    const k = `${inv.adapterId}:${inv.redeemedUserId}`;
+    const displayName = inv.redeemedDisplayName || inv.label || inv.redeemedUserId;
+    setKnownTelegram((prev) => ({ ...prev, [k]: { username: inv.redeemedUsername || "", displayName } }));
+    if (!(f.grants && own(f.grants, k))) {
+      setGrant(k, { ...(displayName ? { name: displayName.slice(0, 100) } : {}), instances: [] });
     }
     setViewedGuest(k); setEditing(k);
   };
@@ -447,6 +554,40 @@ export function GuestsSection({ ctx, staged }) {
                 : html`<span class="g-av" aria-hidden="true">${(m.displayName || m.username || "?").slice(0, 1).toUpperCase()}</span>`}
               <div class="g-id"><strong>${m.displayName}</strong> <span class="note">${PLATFORMS.discord}${` · @${m.username} · ${m.userId}`}</span></div>
               <button type="button" class="btn btn-sm" onClick=${() => addDiscordMatch(m)}>${exists ? ga("discordAdded") : ga("discordChoose")}</button></li>`;
+          })}</ul>` : null}
+        </div>` : null}
+        ${telegramConnections.length ? html`<div class="g-tg-add" id="grantsTgAdd">
+          <div class="g-tg-head"><h4>${ga("tgTitle")}</h4>
+            <button type="button" class="btn btn-sm" id="grantsTgRefresh" onClick=${load}>${ga("tgRefresh")}</button></div>
+          <p class="note">${ga("tgHint")}</p>
+          <div class="g-tg-form">
+            ${telegramConnections.length > 1 ? html`<select class="input" id="grantsTgConn" aria-label=${ga("tgConnection")} value=${activeTgConn} onChange=${(e) => { setTgConn(e.target.value); setTgError(""); }}>${telegramConnections.map((c) => html`<option key=${c.id} value=${c.id}>${c.id}</option>`)}</select>` : null}
+            <input type="text" class="input g-search" id="grantsTgLabel" maxlength="80" value=${tgLabel} aria-label=${ga("tgLabelPlaceholder")} placeholder=${ga("tgLabelPlaceholder")}
+              onInput=${(e) => setTgLabel(e.target.value)} onKeyDown=${(e) => { if (e.key === "Enter" && !e.isComposing && !tgBusy) { e.preventDefault(); createTelegramInvite(); } }} />
+            <button type="button" class="btn btn-sm" id="grantsTgCreate" disabled=${tgBusy || !activeTgConn} onClick=${createTelegramInvite}>${tgBusy ? ga("tgCreating") : ga("tgCreate")}</button>
+          </div>
+          ${tgError ? html`<p class="note g-error" id="grantsTgError" role="alert">${tgError}</p>` : null}
+          ${tgCreated ? html`<div class="g-tg-created" id="grantsTgCreated">
+            <div class="g-tg-form">
+              <input type="text" class="input g-tg-link" id="grantsTgLinkUrl" readonly value=${tgCreated.url} aria-label=${ga("tgTitle")} onFocus=${(e) => e.target.select && e.target.select()} />
+              <button type="button" class="btn btn-sm" id="grantsTgCopy" onClick=${() => copyTelegramLink(tgCreated.url)}>${ga("tgCopy")}</button>
+            </div>
+            <p class="note">${ga("tgShownOnce")}</p>
+          </div>` : null}
+          ${telegramInvites.length ? html`<ul class="g-pick" id="grantsTgInvites">${telegramInvites.map((inv) => {
+            if (inv.redeemedAt && inv.redeemedUserId) {
+              const k = `${inv.adapterId}:${inv.redeemedUserId}`, exists = !!(f.grants && own(f.grants, k));
+              const shown = inv.redeemedDisplayName || inv.label || inv.redeemedUserId;
+              return html`<li key=${inv.id} class="g-cand" data-invite=${inv.id} data-account=${k}>
+                <span class="g-av" aria-hidden="true">${shown.slice(0, 1).toUpperCase()}</span>
+                <div class="g-id"><strong>${shown}</strong> <span class="note">${PLATFORMS.telegram}${inv.redeemedUsername ? ` · @${inv.redeemedUsername}` : ""}${inv.label && inv.label !== shown ? ` · ${inv.label}` : ""} · ${ga("tgLinked")}</span></div>
+                <button type="button" class="btn btn-sm" onClick=${() => addTelegramInvite(inv)}>${exists ? ga("discordAdded") : ga("discordChoose")}</button></li>`;
+            }
+            const title = inv.label || PLATFORMS.telegram;
+            return html`<li key=${inv.id} class="g-cand" data-invite=${inv.id}>
+              <span class="g-av" aria-hidden="true">${title.slice(0, 1).toUpperCase()}</span>
+              <div class="g-id"><strong>${title}</strong> <span class="note">${PLATFORMS.telegram}${telegramConnections.length > 1 ? ` · ${inv.adapterId}` : ""} · <span class="g-when">${ga("tgWaiting", dateTimeText(inv.expiresAt))}</span></span></div>
+              <button type="button" class="btn btn-sm" disabled=${tgCancelling === inv.id} onClick=${() => cancelTelegramInvite(inv.id)}>${ga("tgCancel")}</button></li>`;
           })}</ul>` : null}
         </div>` : null}</div></details>`}
     </fieldset>

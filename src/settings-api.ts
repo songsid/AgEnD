@@ -307,6 +307,9 @@ export interface SettingsApiContext extends AppShellContext {
   guestPeople?(): unknown;
   /** #5582: look up a Discord member strictly within a configured guild so an admin can add them before they ever write. */
   lookupDiscordGuest?(input: { adapterId: string; query: string }, by: string, current?: () => boolean): Promise<{ status: number; body: Record<string, unknown> }>;
+  /** #5582: create or cancel a one-time Telegram guest start-link invite (only sha256(token) persisted). */
+  createGuestTelegramInvite?(input: { adapterId: string; label?: string }, by: string, current?: () => boolean): { status: number; body: Record<string, unknown> };
+  cancelGuestTelegramInvite?(id: string, by: string, current?: () => boolean): { status: number; body: Record<string, unknown> };
   /** #2348: why an account may not be granted (not seen in chat, a fleet admin, an unknown connection), or null. */
   guestGrantRefusal?(adapterId: string, userId: string): string | null;
   /** #2348: an admin's "Send sign-in code": DM only; the outcome as the Settings card shows it. */
@@ -1471,6 +1474,42 @@ export function handleSettingsRequest(
         return json(res, 400, { ok: false, code: "invalid_query", error: "adapterId and query required" });
       }
       const out = await ctx.lookupDiscordGuest!({ adapterId: body.adapterId, query: body.query }, caller, () => guestSettingsCaller(req, url, ctx) === caller);
+      res.setHeader("Cache-Control", "no-store");
+      json(res, out.status, out.body);
+    }).catch(() => json(res, 400, { error: "bad request" }));
+    return true;
+  }
+  if (path === "/api/settings/guests/telegram-invite" && method === "POST") {
+    if (!ctx.createGuestTelegramInvite) { json(res, 404, { error: "not available" }); return true; }
+    const caller = guestSettingsCaller(req, url, ctx);
+    if (!caller) { json(res, 401, { error: "not authorized" }); return true; }
+    readBody(req, 4096).then(buf => {
+      if (!permitWebContinuation(req, res, ctx)) return;
+      if (guestSettingsCaller(req, url, ctx) !== caller) return json(res, 401, { error: "no longer authorized" });
+      let body: { adapterId?: unknown; label?: unknown };
+      try { body = JSON.parse(buf.toString("utf-8")); } catch { return json(res, 400, { error: "invalid JSON" }); }
+      if (typeof body?.adapterId !== "string" || !body.adapterId || (body.label !== undefined && typeof body.label !== "string")) {
+        return json(res, 400, { ok: false, code: "invalid_input", error: "adapterId required" });
+      }
+      const out = ctx.createGuestTelegramInvite!({ adapterId: body.adapterId, ...(body.label !== undefined ? { label: body.label } : {}) }, caller, () => guestSettingsCaller(req, url, ctx) === caller);
+      res.setHeader("Cache-Control", "no-store");
+      json(res, out.status, out.body);
+    }).catch(() => json(res, 400, { error: "bad request" }));
+    return true;
+  }
+  if (path === "/api/settings/guests/telegram-invite/cancel" && method === "POST") {
+    if (!ctx.cancelGuestTelegramInvite) { json(res, 404, { error: "not available" }); return true; }
+    const caller = guestSettingsCaller(req, url, ctx);
+    if (!caller) { json(res, 401, { error: "not authorized" }); return true; }
+    readBody(req, 2048).then(buf => {
+      if (!permitWebContinuation(req, res, ctx)) return;
+      if (guestSettingsCaller(req, url, ctx) !== caller) return json(res, 401, { error: "no longer authorized" });
+      let body: { id?: unknown };
+      try { body = JSON.parse(buf.toString("utf-8")); } catch { return json(res, 400, { error: "invalid JSON" }); }
+      if (typeof body?.id !== "string" || !body.id.trim()) {
+        return json(res, 400, { ok: false, code: "invalid_input", error: "id required" });
+      }
+      const out = ctx.cancelGuestTelegramInvite!(body.id.trim(), caller, () => guestSettingsCaller(req, url, ctx) === caller);
       res.setHeader("Cache-Control", "no-store");
       json(res, out.status, out.body);
     }).catch(() => json(res, 400, { error: "bad request" }));

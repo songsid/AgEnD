@@ -322,6 +322,9 @@ const CALLBACK_ANSWER_FALLBACK_MS = 5_000;
 export const TELEGRAM_SECRET_START = promptCallbackPattern(SECRET_ASK_BUTTON_PREFIX, /([0-9a-f]{32})$/);
 export const TELEGRAM_SECRET_CANCEL = promptCallbackPattern(SECRET_CANCEL_CALLBACK_PREFIX, /([0-9a-f]{32})$/);
 const TELEGRAM_SECRET_DEEP_LINK = /^\/start(?:@\w+)?\s+sr_([0-9a-f]{32})\s*$/;
+// #5582: one-time guest invite deep link (`https://t.me/<bot>?start=gi_<32 hex>`). Captures any `gi_<payload>` in a
+// private chat so even mistyped/truncated links are handled safely without leaking tokens or spawning ClassicBot /start.
+const TELEGRAM_GUEST_INVITE_DEEP_LINK = /^\/start(?:@(\w+))?\s+gi_(\S+)\s*$/;
 
 export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
   readonly type = "telegram";
@@ -518,6 +521,26 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
     }
     return false;
   }
+  /** #5582: consume `/start gi_<token>` in a private chat before any raw-text logging or ClassicBot /start handling. */
+  private takeGuestInviteUpdate(m: { from?: { id?: number; is_bot?: boolean; username?: string; first_name?: string; last_name?: string }; chat?: { id?: number; type?: string }; text?: string }): boolean {
+    const from = m.from?.id;
+    if (from == null || m.from?.is_bot === true || m.chat?.type !== "private" || m.chat.id !== from) return false;
+    const text = typeof m.text === "string" ? m.text : undefined;
+    const match = text !== undefined ? TELEGRAM_GUEST_INVITE_DEEP_LINK.exec(text) : null;
+    if (!match) return false;
+    const mention = match[1];
+    const botUsername = this.bot.botInfo?.username;
+    if (mention && botUsername && mention.toLowerCase() !== botUsername.toLowerCase()) return false;
+    const token = match[2]!;
+    const userId = String(from);
+    const username = typeof m.from?.username === "string" ? m.from.username : null;
+    const displayName = [m.from?.first_name, m.from?.last_name].filter((s): s is string => typeof s === "string" && s.trim().length > 0).join(" ").trim() || username || userId;
+    const reply = (notice: string) => { void this.bot.api.sendMessage(from, notice).catch(() => {}); };
+    if (!this.emit("guest_invite_start", { token, userId, username, displayName, reply })) {
+      reply(t("web.guest_invite_invalid"));
+    }
+    return true;
+  }
   private takeSecretCallback(ctx: Context): boolean {
     const q = ctx.callbackQuery;
     const data = q?.data ?? "";
@@ -554,6 +577,7 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
       const sender = message?.from?.id;
       if (sender != null && sender === this.bot.botInfo?.id) return;
       if (message && this.takeSecretUpdate(message)) return;
+      if (message && this.takeGuestInviteUpdate(message)) return;
 
       // Age cap / stale callbacks apply to the downtime queue (pages until a short getUpdates).
       const isBacklog = typeof updateId === "number" && this.backlogUpdateIds.has(updateId);
