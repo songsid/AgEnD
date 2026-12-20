@@ -218,6 +218,69 @@ it("M3519 poll retains a safety-review empty card and its derived Needs item", a
 });
 
 describe("personal Needs you reads (#5629)", () => {
+  it("keeps reads passive, denies bound guests and lets local read-only viewers see but never change their marks", async () => {
+    const { mkdtempSync, rmSync, readdirSync } = await import("node:fs");
+    const dataDir = mkdtempSync((await import("node:path")).join((await import("node:os")).tmpdir(), "needs-viewer-"));
+    try {
+      let now = Date.now();
+      const store = new WebSessionStore({ now: () => now }), c = ctx(store, { dataDir });
+      const login = (tier: "admin" | "guest" | "read", gateway = false) => store.create({
+        tier, label: "test", tokenEpoch: tokenEpoch(token), owner: { adapterId: "dc", userId: "123" },
+        ...(gateway ? { surface: "gateway", exposureId } as const : { surface: "local" } as const),
+      });
+      const begin = (s: ReturnType<typeof login>, method: "GET" | "POST", gateway = false, crossSite = false) => {
+        const origin = gateway ? pub : local;
+        const h = request("/ui/needs/read", method, {
+          cookie: `${gateway ? "__Host-" : ""}agend_session=${s.sessionId}`, origin: crossSite ? "https://other.invalid" : origin, "x-agend-csrf": csrfTokenFor(s.sessionId),
+        }, new URL(origin).host);
+        if (gateway) bindGatewayRequest(h.req, { surface: "gateway", exposureId, expectedOrigin: pub, isCurrent: () => true });
+        handleWebRequest(h.req as never, h.res as never, new URL(h.req.url, origin), c);
+        return h;
+      };
+      const key = "a".repeat(16), revision = "b".repeat(16);
+      const patch = (epoch: string) => ({ key, revision, epoch, read: true });
+      const guest = login("guest"), reader = login("read"), admin = login("admin");
+      const seen = admin.record.lastSeen;
+      now += 60_000;
+      expect(begin(admin, "GET").status()).toBe(200);
+      expect(admin.record.lastSeen).toBe(seen);
+      expect(isPassiveWebRead("GET", "/ui/needs/read")).toBe(true);
+      const foreign = begin(admin, "POST", false, true);
+      foreign.feed(patch(admin.record.handle));
+      await flush();
+      expect(foreign.status()).toBe(401); // The outer web gate rejects the origin before routing.
+      expect(begin(guest, "GET").status()).toBe(403);
+      for (const s of [guest, reader]) {
+        const h = begin(s, "POST");
+        h.feed(patch(s.record.handle));
+        await flush();
+        expect(h.status()).toBe(403);
+      }
+      const revoked = login("admin"), pending = begin(revoked, "POST");
+      expect(pending.status()).toBe(0);
+      store.revokeById(revoked.sessionId);
+      pending.feed(patch(revoked.record.handle));
+      await flush();
+      expect(pending.status()).toBe(403);
+
+      // A disconnected public response fails continuation even with a still-valid admin session.
+      const remote = login("admin", true), disconnected = begin(remote, "POST", true);
+      expect(disconnected.status()).toBe(0);
+      disconnected.res.destroyed = true;
+      disconnected.feed(patch(remote.record.handle));
+      await flush();
+      expect(disconnected.status()).toBe(0);
+      expect(readdirSync(dataDir)).toEqual([]);
+      const save = begin(admin, "POST");
+      save.feed(patch(admin.record.handle));
+      await flush();
+      expect(save.status()).toBe(200);
+      const read = begin(reader, "GET");
+      expect(read.status()).toBe(200);
+      expect(read.json()).toEqual({ epoch: reader.record.handle, writable: false, reads: { [key]: revision } });
+    } finally { rmSync(dataDir, { recursive: true, force: true }); }
+  });
+
   it("shares only within a bound viewer on this Fleet, checks the page epoch, and never acknowledges", async () => {
     const { mkdtempSync, rmSync, readdirSync, readFileSync } = await import("node:fs");
     const { join } = await import("node:path");
