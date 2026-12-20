@@ -73,6 +73,7 @@ const hasSubTopics = (key) => key in subTopics && typeof subTopics[key] === "fun
 export const chipHidden = (pane) => narrowScreen() || !!pane || new URLSearchParams(location.search).get("presentation") === "popout";
 const isSubTopicMenuItem = (item) => (hasSubTopics("isSubTopicMenuItem") ? subTopics.isSubTopicMenuItem(item) : false);
 const subTopicFirstLine = (inst) => (hasSubTopics("subTopicFirstLine") ? subTopics.subTopicFirstLine(inst) : "");
+import { CliProductMark } from "./cli-picker.js";
 import { modelLabel, modelPickerStyles, mw } from "./model-picker.js";
 /** An effort level as a word: low → Low, xhigh → XHigh (the CLIs' own names). Local: a tab on an older model-picker.js still has it. */
 const effortWord = (level) => ({ xhigh: "XHigh" }[level] || String(level).charAt(0).toUpperCase() + String(level).slice(1));
@@ -560,6 +561,7 @@ export async function setPreviewOptIn(on, commit = (apply) => apply()) {
 /** Once per page, in "full" mode: the store on the app's stream, previews (#1306), the sidebar's chat controls. */
 export function boot({ stream, boot: bootData, deps = {} }) {
   if (store) return store;
+  appStore.set({ cliProductMark: CliProductMark });
   store = createChatStore({
     fetch: (...a) => fetch(...a), toast, announce, t, setTimeout: (fn, ms) => setTimeout(fn, ms), confirm: confirmDialog,
     XMLHttpRequest: typeof XMLHttpRequest === "function" ? XMLHttpRequest : undefined,   // an upload's progress (chat-store.js)
@@ -867,11 +869,17 @@ function ChatView({ name, inst, lease, navKey, exec, awaiting }) {
   const pick = (command) => store.runCommand(name, command, "", { alive: () => lease.current() });
   modelPickerStyles();
   const sub = html`<span class="status"><span class=${`dot ${cls}`} aria-hidden="true"></span>${statusLabel(inst, exec, awaiting)}</span>
+    ${inst.backend ? html`<span class="chat-cli">
+      ${!guest && supportsInstanceFeature(inst,"commands") ? html`
+        <button type="button" class="hd-chip chat-model-entry" title=${mw("backend")} aria-label=${`${mw("backend")} · ${backendLabel(inst.backend)}`}
+          onClick=${() => inst.runtime === "windows" ? navigate(sectionPath("agents")) : pick("backend")}><${CliProductMark} id=${inst.backend} size=${14} />${backendLabel(inst.backend)}</button>
+        <span aria-hidden="true">·</span><button type="button" class="hd-chip chat-model-entry" title=${inst.model ? t("chat.chipModel", modelText(inst)) : mw("model")} aria-label=${inst.model ? t("chat.chipModel", modelText(inst)) : mw("model")}
+          onClick=${(e) => { noteModelMenuAnchor(e.currentTarget); pick("model"); }}><bdi>${inst.model ? modelLabel(modelText(inst)) : mw("model")}</bdi></button>`
+        : html`<${CliProductMark} id=${inst.backend} size=${14} />${backendLabel(inst.backend)}${!guest && inst.model ? ` · ${modelText(inst)}` : ""}`}
+    </span>` : null}
     <${SubTopicChildLine} name=${name} inst=${inst} /><${SubTopicChip} name=${name} inst=${inst} />
     ${inst.runtime === "windows" ? html`<span class="tag">Windows</span>` : null}
     ${nativeCliTag(inst)}${inst.machine_id ? html`<span class="tag runtime-machine-tag" title=${t("chat.machineName",machineName(inst.machine_id,inst.machine_name))}>${machineName(inst.machine_id,inst.machine_name)}</span>${inst.machine_status !== "online" ? html`<span class="tag runtime-machine-offline">${t(inst.machine_status === "revoked" ? "chat.machineRevoked" : "chat.machineOffline")}</span>` : null}` : null}
-    ${!guest && supportsInstanceFeature(inst,"commands") ? html`<button type="button" class="hd-chip chat-model-entry" title=${mw("backend")} aria-label=${mw("backend")} onClick=${() => inst.runtime === "windows" ? navigate(sectionPath("agents")) : pick("backend")}>${backendLabel(inst.backend)} ▾</button>
-      <button type="button" class="hd-chip chat-model-entry" title=${t("chat.chipModel", modelText(inst))} aria-label=${t("chat.chipModel", modelText(inst))} onClick=${(e) => { noteModelMenuAnchor(e.currentTarget); pick("model"); }}>${modelLabel(inst.model || modelText(inst))} ▾</button>` : null}
     ${effortChip(inst) && supportsInstanceFeature(inst,"effort") ? html`<button type="button" class="hd-chip" title=${t("chat.chipEffort", effortChip(inst))} aria-label=${t("chat.chipEffort", effortChip(inst))} onClick=${() => pick("effort")}>${effortChip(inst)} ▾</button>` : null}`;
 
   return html`<div class=${`panel p-chat${wrap ? " wrap-code" : ""}`} data-width=${wide ? "full" : undefined} ref=${view}>

@@ -93,6 +93,21 @@ describe("the sidebar", () => {
     });
     const rows = (pg: AppPage) => [...pg.root.querySelectorAll("[data-agent-row]")].map((el: any) => el.getAttribute("data-agent-row"));
     const toggle = (pg: AppPage) => pg.root.querySelector(".topic-toggle") as any;
+    it.each([false, true])("repeats the CLI on both children and keeps one mark when folded (phone=%s)", async narrow => {
+      const { pg, nav } = await sidebar([I("atlas", 10), topic("first", 1), topic("second", 2)], { narrow });
+      const { appStore } = await import("/assets/app-store.js");
+      const { CliProductMark } = await import("/ui/js/cli-picker.js");
+      appStore.set({ cliProductMark: CliProductMark });
+      nav.sidebarDensityStore.set({ value: narrow ? "detailed" : "compact", layout: narrow ? "phone" : "desk" });
+      await settle();
+      const marked = () => rows(pg).filter(name =>
+        pg.root.querySelector(`[data-agent-row="${name}"] .cli-product-mark`)?.getAttribute("data-cli") === "claude-code");
+      expect(marked()).toEqual(["atlas", "first", "second"]);
+      fire(toggle(pg), "click"); await settle();
+      expect(marked()).toEqual(["atlas"]);
+      fire(toggle(pg), "click"); await settle();
+      expect(marked()).toEqual(["atlas", "first", "second"]);
+    });
     it("sorts parents independently and keeps a starred child under its parent, excluding archived stars", async () => {
       const { pg } = await sidebar([topic("old", 9), I("atlas", 30), topic("fresh", 1), I("other", 5),
         topic("busy", null, { last_agent_turn: ago(0) }), topic("gone", 0, { sub_topic: { state: "archived" } })],

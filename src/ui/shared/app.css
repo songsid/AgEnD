@@ -126,9 +126,9 @@ html:has(.shell), html:has(.shell) body { overflow: hidden; }
 /* #1630: the avatar (a picture, an emoji or the first character), its status dot, and an optional ring in its bot's colour (--ring, set through the CSSOM). */
 .av { position: relative; flex-shrink: 0; width: 28px; height: 28px; border-radius: 50%; background: var(--surface-2); color: var(--text-2);
   display: inline-flex; align-items: center; justify-content: center; font-size: var(--fs-sm); font-weight: var(--fw-semibold); line-height: 1; }
-.av img { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; }
+.av > img { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; }
 .av.av-emoji { background: transparent; font-size: 18px; font-weight: normal; }
-.av.av-emoji img { width: 22px; height: 22px; border-radius: 0; object-fit: contain; }
+.av.av-emoji > img { width: 22px; height: 22px; border-radius: 0; object-fit: contain; }
 /* #1958: an instance's identity colour — both modes' values set on the row through the CSSOM (identity-color.js), the
    page's mode picks one (the same selectors as tokens.css). Places: .id-ring (the avatar's ring, every face), .id-bar (a
    bar at the row's left edge), .id-name (the name, in a shade readable on the page and the sidebar). */
@@ -1977,6 +1977,11 @@ img.amb-p { object-fit: contain; }
   .fleet-side > .side-nav + .inst-nav > .side-section { padding-top: var(--s-1); }
   .fleet-side .inst-nav .inst-head > .side-label { padding-block: var(--s-1); }
   .inst-nav:not(.compact) .v-li { gap: var(--s-2); }
+  /* Give nested names room beside the CLI without moving the shared time and context column. */
+  .inst-nav.compact .v-inst:has(.inst-branch) { padding-inline-start: var(--s-1); gap: var(--s-1); }
+  .inst-nav.compact .inst-text:has(.inst-branch) { gap: var(--s-1); }
+  .inst-nav.compact .inst-line:has(> .inst-branch) { gap: 2px; }
+  .inst-nav.compact .inst-branch { margin-right: 0; }
 }
 .inst-nav.compact .inst-name:has(.inst-id-start) { display: flex; min-width: 0; }
 .inst-id-start { overflow: hidden; text-overflow: ellipsis; }
@@ -5851,7 +5856,7 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
   .sidebar.fleet-side:not(.drawer-narrow) .v-inst { min-height: 76px; gap: var(--s-2); padding: var(--s-3); }
   .sidebar.fleet-side:not(.drawer-narrow) .v-inst .av { width: var(--tap); height: var(--tap); margin-top: 0; font-size: var(--fs-lg); }
   .sidebar.fleet-side:not(.drawer-narrow) .v-inst .av.av-emoji { font-size: calc(var(--fs-xl) * 1.4); }
-  .sidebar.fleet-side:not(.drawer-narrow) .v-inst .av.av-emoji img { width: 40px; height: 40px; }
+  .sidebar.fleet-side:not(.drawer-narrow) .v-inst .av.av-emoji > img { width: 40px; height: 40px; }
   .sidebar.fleet-side:not(.drawer-narrow) .v-inst .av .av-dot { right: 0; bottom: 0; width: 10px; height: 10px; box-shadow: 0 0 0 2.5px var(--bg-sidebar); }
   .sidebar.fleet-side:not(.drawer-narrow) .v-inst:is(.active, :hover) .av .av-dot { box-shadow: 0 0 0 2.5px var(--surface-2); }
   .sidebar.fleet-side:not(.drawer-narrow) .v-inst .inst-name { font-size: var(--fs-lg); line-height: calc(22px * var(--text-scale)); font-weight: var(--fw-semibold); }
@@ -6421,3 +6426,9 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 @media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
   .composer-shortcuts > .qr { flex-basis: 100%; }
 }
+
+/* #5552: keep the compact row's name flexible and the CLI mark at its natural width. */
+.inst-cli, .av-cli, .org-chip { display: inline-flex; align-items: center; justify-content: center; gap: var(--s-1); }
+.inst-cli { flex: none; align-self: center; color: var(--text-2); font-size: var(--fs-xs); }
+.av-cli .cli-product-mark img { object-fit: contain; width: 12px; height: 12px; border-radius: 0; }
+.oc-cli { display: grid; place-items: center; width: 100%; height: 100%; background: var(--surface); border-radius: 50%; }

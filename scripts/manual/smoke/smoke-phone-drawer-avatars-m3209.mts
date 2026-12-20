@@ -71,7 +71,8 @@ try {
         const box = (e: Element) => { const b = (e as HTMLElement).getBoundingClientRect(); return { l: b.left, t: b.top, w: b.width, h: b.height }; };
         return { open: !!sb && sb.getBoundingClientRect().left >= -1 && shown(sb),
           rows: [...sb.querySelectorAll(".v-inst")].filter(shown).map((row) => {
-            const av = row.querySelector(".av"), img = av?.querySelector("img"), txt = av?.querySelector(".av-text"), dot = row.querySelector(".av-dot, .inst-status");
+            // A CLI badge can contain its own image even on an initial-only avatar.
+            const av = row.querySelector(".av"), img = av?.querySelector(":scope > img"), txt = av?.querySelector(".av-text"), dot = row.querySelector(".av-dot, .inst-status");
             return { av: av && shown(av) ? box(av) : null, img: img && shown(img) ? { ...box(img), loaded: (img as HTMLImageElement).naturalWidth > 0 } : null,
               txt: txt && shown(txt) ? (txt.textContent || "").trim() : null, dot: dot && shown(dot) ? box(dot) : null,
               dotAbs: dot ? getComputedStyle(dot).position === "absolute" : false, compactDot: !!dot?.classList.contains("inst-status") };

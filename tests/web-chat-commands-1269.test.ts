@@ -243,7 +243,7 @@ describe("the chat's commands (the real page modules)", () => {
     });
   }
 
-  it("/backend (#1806): one choice at a time, each with its question; the last asks in the dialog, labelled as the switch it is", async () => {
+  it.each(["command", "header"])("/backend (#1806, #5552) via %s opens the same choices and confirmation", async entry => {
     const c = await chatPage();
     const ui = await import("/assets/ui-confirm.js" as string);
     (globalThis as any).confirm = undefined;                                   // drive the app's own dialog
@@ -256,7 +256,12 @@ describe("the chat's commands (the real page modules)", () => {
       fire([...c.card().querySelectorAll(".cmd-choices button")].find((b: any) => b.textContent === label), "click");
       await settle(8);
     };
-    await c.type("/backend"); await c.key("Enter");
+    if (entry === "command") { await c.type("/backend"); await c.key("Enter"); }
+    else {
+      const button = c.p.root.querySelector(".chat-cli button");
+      expect(button?.getAttribute("aria-label")).toContain("Claude Code");
+      fire(button, "click"); await settle(8);
+    }
     expect(c.card().querySelector("pre.cmd-text").textContent).toBe("Now: claude-code\nSelect a backend:");
     await pick("codex");
     expect(c.card().querySelector("pre.cmd-text").textContent).toBe("Model for codex:");
@@ -496,11 +501,30 @@ describe("the chat's commands (the real page modules)", () => {
     });
   });
 
+  it("shows the inherited CLI and model alongside a sub-topic’s parent link", async () => {
+    const child = inst("w", { backend: "codex", model: "gpt-6.3", parent: "atlas", sub_topic: { title: "Layout", state: "open" } });
+    const c = await chatPage(child);
+    c.stream.emit("status", { uptime: 2, instances: [inst("atlas", { backend: "codex", model: "gpt-6.3" }), child] });
+    await settle();
+    const head = c.p.root.querySelector(".panel-head");
+    expect(head.querySelector(".chat-cli .cli-product-mark").getAttribute("data-cli")).toBe("codex");
+    expect(head.querySelector(".chat-cli").textContent.replace(/\s/g, "")).toBe("Codex·gpt-6.3");
+    expect(head.querySelector(".sub-topic-of a").getAttribute("href")).toBe("/ui/chat/atlas");
+  });
+
+  it("keeps the full model ID isolated and accessible when the header clips its prefix", async () => {
+    const model = "provider/extended-context-model-gpt-6.3";
+    const c = await chatPage({ model });
+    const button = c.p.root.querySelectorAll(".hd-chip")[1];
+    expect(button.querySelector("bdi").textContent).toBe(model);
+    expect(button.getAttribute("aria-label")).toContain(model);
+  });
+
   it("the header shows the model and effort it runs; each opens its list (/model, /effort)", async () => {
     const c = await chatPage({ context_pct: 69.4, model: "claude-opus-5-5", effort: "high" });
     expect(!!c.p.root.querySelector(".quick-actions"), "69% is under the line").toBe(false);
     const chips = c.p.root.querySelectorAll(".hd-chip");
-    expect(chips.map((b: any) => b.textContent)).toEqual(["Claude Code ▾", "claude-opus-5-5 ▾", "high ▾"]);
+    expect(chips.map((b: any) => b.textContent)).toEqual(["Claude Code", "claude-opus-5-5", "high ▾"]);
     fire(chips[0], "click"); await settle();
     fire(chips[1], "click"); await settle();
     fire(chips[2], "click"); await settle();
@@ -510,7 +534,7 @@ describe("the chat's commands (the real page modules)", () => {
   it("the effort chip is always there for a backend that takes an effort, 'auto' while none is set (AGEND-176)", async () => {
     const c = await chatPage({ model: "claude-opus-5-5", effort: null, effort_supported: true });
     const chips = c.p.root.querySelectorAll(".hd-chip");
-    expect(chips.map((b: any) => b.textContent)).toEqual(["Claude Code ▾", "claude-opus-5-5 ▾", "auto ▾"]);   // M-4756: the caret, as its neighbours
+    expect(chips.map((b: any) => b.textContent)).toEqual(["Claude Code", "claude-opus-5-5", "auto ▾"]);
     expect(chips[2].getAttribute("aria-label")).toContain("auto");
     fire(chips[2], "click"); await settle();
     expect(c.commands().map((x) => x.body)).toEqual([{ instance: "w", command: "effort" }]);
@@ -526,7 +550,7 @@ describe("the chat's commands (the real page modules)", () => {
   ] as Array<[string, Record<string, unknown>, string[]]>) {
     it(`effort chip: ${why}`, async () => {
       const c = await chatPage({ model: "m", ...over });
-      expect(c.p.root.querySelectorAll(".hd-chip").map((b: any) => b.textContent)).toEqual(["Claude Code ▾", "m ▾", ...expected]);
+      expect(c.p.root.querySelectorAll(".hd-chip").map((b: any) => b.textContent)).toEqual(["Claude Code", "m", ...expected]);
     });
   }
 
