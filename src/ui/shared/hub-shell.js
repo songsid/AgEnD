@@ -290,7 +290,6 @@ export function HubShell({ panels, hubModule = null }) {
     ${popout ? null : html`<${HubSidebar} route=${nav.route} hubModule=${hubModule} />`}
     <div class="scrim" onClick=${closeDrawer} aria-hidden="true"></div>
     <main id="main" class="main" tabindex="-1" inert=${shell.drawer && narrow() ? true : undefined}>
-      ${shell.banner ? html`<div class="conn" role="status">${shell.banner}</div>` : null}
       <${Outlet} route=${nav.route} seq=${nav.seq} panels=${panels} />
     </main>
     ${shell.dialog ? html`<${shell.dialog.Component} ...${shell.dialog.props} onClose=${closeDialog} />` : null}

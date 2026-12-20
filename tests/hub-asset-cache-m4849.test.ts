@@ -274,7 +274,7 @@ describe("M-4849 W1-4: Hub asset versioning, modulepreload, RAM cache & 304", ()
       await settle(20);
       expect(pg.root.querySelector('[data-stale-tab="1"]')).toBeTruthy();
 
-      // 2. Optional chrome slot stays quiet on SyntaxError.
+      // 2. Optional chrome slot stays quiet on SyntaxError or network failure.
       await pg.unmount();
       await pg.mount(htm.html`<${panelHub.LazyRoomPart}
         load=${() => Promise.reject(new SyntaxError("AgEnD was updated"))}
@@ -283,6 +283,22 @@ describe("M-4849 W1-4: Hub asset versioning, modulepreload, RAM cache & 304", ()
       />`);
       await settle(20);
       expect(pg.root.querySelector('[data-stale-tab="1"]')).toBeNull();
+      expect(pg.root.querySelector(".error-state")).toBeNull();
+
+      // 2b. Non-optional LazyRoomPart renders ErrorState with working Retry on transient network failure (W2-9 review).
+      await pg.unmount();
+      let tries = 0;
+      const flakyLoad = () => ++tries === 1
+        ? Promise.reject(new TypeError("Failed to fetch dynamically imported module"))
+        : Promise.resolve({ HubAdminPage: () => htm.html`<div data-recovered="1">OK</div>` });
+      await pg.mount(htm.html`<${panelHub.LazyRoomPart} load=${flakyLoad} name="HubAdminPage" />`);
+      await settle(20);
+      expect(pg.root.querySelector(".error-state")).toBeTruthy();
+      expect(pg.root.querySelector('[data-stale-tab="1"]')).toBeNull();
+      (pg.root.querySelector(".error-state button") as any).click();
+      await settle(20);
+      expect(pg.root.querySelector('[data-recovered="1"]')).toBeTruthy();
+      expect(tries).toBe(2);
 
       // 3. RoomOffice renders StaleTabPrompt (not Retry ErrorState) when load() rejects with SyntaxError.
       await pg.unmount();

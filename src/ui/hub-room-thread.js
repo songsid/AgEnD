@@ -57,14 +57,25 @@ let roomOfficeComp = null, roomOfficeLoad = null;
 function LazyRoomOffice(props) {
   const [Comp, setComp] = useState(() => roomOfficeComp);
   const [stale, setStale] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     if (Comp) return undefined;
     let live = true;
-    (roomOfficeLoad ??= import("./hub-room-office.js").then(m => { roomOfficeComp = m.RoomOffice; return m.RoomOffice; }, err => { roomOfficeLoad = null; throw err; }))
-      .then(C => { if (live && typeof C === "function") setComp(() => C); }, err => { if (live && isStaleModuleError(err)) setStale(true); });
+    setStale(false);
+    setFailed(false);
+    const url = attempt ? `./hub-room-office.js?retry=${attempt}` : "./hub-room-office.js";
+    (roomOfficeLoad ??= import(url).then(m => { roomOfficeComp = m.RoomOffice; return m.RoomOffice; }, err => { roomOfficeLoad = null; throw err; }))
+      .then(C => { if (live && typeof C === "function") setComp(() => C); }, err => {
+        if (!live) return;
+        if (isStaleModuleError(err)) setStale(true);
+        else setFailed(true);
+      });
     return () => { live = false; };
-  }, [Comp]);
-  return stale ? html`<${StaleTabPrompt} />` : Comp ? html`<${Comp} ...${props} />` : null;
+  }, [Comp, attempt]);
+  if (stale) return html`<${StaleTabPrompt} />`;
+  if (failed) return html`<${ErrorState} message=${t("app.loadFailed")} onRetry=${() => setAttempt((n) => n + 1)} />`;
+  return Comp ? html`<${Comp} ...${props} />` : null;
 }
 // M-3591: an HTML page in a room opens in the side panel, as in a one-to-one chat (panel-hub.js HubRoomView).
 import { PreviewPanel, closePanel, panelStore } from "/assets/preview-panel.js";

@@ -540,11 +540,15 @@ function linkHubSigninCss(doc = typeof document !== "undefined" ? document : nul
   } catch { /* the page still works without it */ }
 }
 function HubSignIn() {
-  // M-4849 W2-9: delegate ?join=<uuid> sign-ins to lazy hub-company-join.js so normal sign-ins carry zero join code.
+  // M-4849 W2-9: delegate ?join=<uuid> sign-ins to lazy hub-company-join.js so normal sign-ins carry zero join code,
+  // while keeping hook order unconditional across history/popstate transitions between ?join= and plain sign-in.
   if (joinRequest()) {
     return html`<${LazyRoomPart} load=${() => import("./hub-company-join.js")} name="HubJoinSignIn"
       props=${{ onSignedIn: setSession, addressRefusalText, rememberLogin, linkHubSigninCss, closeDrawer, hw }} />`;
   }
+  return html`<${HubPlainSignIn} />`;
+}
+function HubPlainSignIn() {
   const generation = useRef(0);
   useEffect(() => {
     linkHubSigninCss();
@@ -1846,14 +1850,21 @@ function LazyDirectory({ session }) {
  * shows StaleTabPrompt unless `optional` marks a quiet chrome slot.
  */
 export function LazyRoomPart({ load, name, props = {}, optional = false }) {
-  const [loaded, setLoaded] = useState(null), [stale, setStale] = useState(false);
+  const [loaded, setLoaded] = useState(null), [stale, setStale] = useState(false), [failed, setFailed] = useState(false), [attempt, setAttempt] = useState(0);
   const C = loaded?.name === name ? loaded.Component : null;
   const held = useHoldWhileLoading(C);                // M-4170: on a held page, the page waits for this part
   // Inline loaders change identity on render; the requested component name identifies the page.
-  useEffect(() => { let live = true; setStale(false); const release = held();
-    load().then((m) => { if (live && typeof m[name] === "function") setLoaded({ name, Component: m[name] }); else release(); }, (err) => { release(); if (live && isStaleModuleError(err)) setStale(true); });
-    return () => { live = false; release(); }; }, [name]);
-  return stale && !optional ? html`<${StaleTabPrompt} />` : C ? html`<${C} ...${props} />` : null;
+  useEffect(() => { let live = true; setStale(false); setFailed(false); const release = held();
+    load().then((m) => { if (live && typeof m[name] === "function") setLoaded({ name, Component: m[name] }); else release(); }, (err) => {
+      release();
+      if (!live) return;
+      if (isStaleModuleError(err)) setStale(true);
+      else if (!optional) setFailed(true);
+    });
+    return () => { live = false; release(); }; }, [name, attempt]);
+  if (stale && !optional) return html`<${StaleTabPrompt} />`;
+  if (failed && !optional) return html`<${ErrorState} message=${t("app.loadFailed")} onRetry=${() => setAttempt((n) => n + 1)} />`;
+  return C ? html`<${C} ...${props} />` : null;
 }
 const teamsLive = () => { const c = hubClient(); return typeof c.teamsLive === "function" && c.teamsLive() === true; };
 const roomPurposeLive=()=>session?.features?.includes("room-purpose-v1")&&hubClient().roomPurposeV1===true;
