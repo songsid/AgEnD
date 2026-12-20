@@ -71,7 +71,7 @@ interface StreamRoute {
   multiple: boolean;
   cached?: { version: number; data: Record<string, unknown> | null };
 }
-type RoomListener = (event: RoomEvent, unread?: UnreadSnapshot, route?: StreamRoute) => void;
+type RoomListener = (event: RoomEvent, unread?: UnreadSnapshot, route?: StreamRoute, dispatch?: object) => void;
 const STREAM_UNREAD_POSTS = 1024;
 const unreadPosts = (room: "?" | "viewer.room_id") => `FROM hub_room_posts p
   LEFT JOIN hub_room_post_lineage l ON l.post_id=p.id
@@ -329,12 +329,14 @@ export class HubGroupRooms {
     this.emit({ type: "member.changed", roomId, data: { roomId } });
   }
   private emit(event: RoomEvent): void {
+    let dispatch: object | undefined;
     const notify = (person: string, unread?: UnreadSnapshot, member?: UnreadMember) => {
       const listeners = this.listeners.get(person);
       if (!listeners) return;
+      if (listeners.size > 1) dispatch ??= {};
       const route = member && { member, multiple: listeners.size > 1 };
       for (const listener of listeners) {
-        try { listener(event, unread, route); } catch { /* a disconnected viewer cannot fail a committed write */ }
+        try { listener(event, unread, route, dispatch); } catch { /* a disconnected viewer cannot fail a committed write */ }
       }
     };
     const addressed = event.audiencePerson ?? event.removedPerson;
@@ -350,6 +352,7 @@ export class HubGroupRooms {
         return { members, unread: event.includeUnread || event.type === "unread.changed" ? this.streamUnread(db, event.roomId, members) : undefined };
       });
     } catch { return; /* a routing failure cannot fail a committed write */ }
+    if (routing.members.length > 1) dispatch = {};
     for (const member of routing.members) notify(member.subject, routing.unread?.get(member.subject), member);
   }
   /** One bounded read of the unread ranges for this event's subscribers. Only the aggregate leaves this transaction. */

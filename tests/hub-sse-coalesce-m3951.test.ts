@@ -5,6 +5,7 @@
  * fewer of them means the 1:1 chat's updates arrive sooner. A change made while a projection runs is still read again.
  */
 import { afterEach, expect, it, vi } from "vitest";
+import { roomFrame } from "../src/hub/http/room-frame.js";
 import { randomUUID } from "node:crypto";
 import { s3bRig } from "./helpers/hub-s3b-rig.js";
 import { HubRoomsService } from "../src/hub/rooms.js";
@@ -96,4 +97,28 @@ it("different events are never merged: a message event and an unread event both 
     await until(() => s.events.some((e) => e.type === "message.added"));
     expect(s.events.map((e) => e.type)).toEqual(expect.arrayContaining(["room.changed", "message.added"]));
   } finally { s.stop(); }
+});
+
+it("serializes the common message once per dispatch, keeping capabilities and unread local", () => {
+  const roomId = "room", message = { id: "m", text: "hi\n世界", nested: { stage: "queued" } };
+  const event = { type: "message.added", roomId, includeUnread: true, data: { roomId, message } } as const;
+  const first = { ...event.data, unread: 3 }, next = { ...event.data, unread: 0 };
+  const dispatch = {};
+  const expected = roomFrame(event, first, true), split = roomFrame(event, next, false);
+  const spy = vi.spyOn(JSON, "stringify");
+  const count = () => spy.mock.calls.filter(([v]) => v?.message?.id === "m").length;
+  expect(roomFrame(event, first, true, dispatch)).toBe(expected);
+  expect(roomFrame(event, next, false, dispatch)).toBe(split);
+  expect(count()).toBe(1);
+  expect(roomFrame(event, next, true, dispatch)).toContain('"unread":0');
+  expect(roomFrame(event, { roomId, unread: 0 }, true, dispatch)).not.toContain("hi");
+  const owner = { ...first, message: { ...message, canDeleteAsOwner: true } };
+  expect(roomFrame(event, owner, true, dispatch)).toContain("canDeleteAsOwner");
+  expect(roomFrame(event, first, true, dispatch)).toBe(expected);
+  expect(count()).toBe(2);
+  message.nested.stage = "answered";
+  expect(roomFrame(event, next, true, dispatch)).toContain("answered");
+  expect(count()).toBe(3);
+  roomFrame(event, next, true, {});
+  expect(count()).toBe(4);
 });

@@ -346,6 +346,8 @@ it("retires a stream at socket backpressure and drops its following frames", asy
     });
     const stream = await openStream(hub.base, viewer.cookie, signal);
     await stream.until(": connected");
+    const sibling = await openStream(hub.base, viewer.cookie, signal);
+    const sender = await openStream(hub.base, admin.cookie, signal);
     const path = `/hub/v1/rooms/${room}/messages`;
     for (const text of ["Last accepted frame", "Must never be written"]) {
       expect((await hub.call(admin, "POST", path, { text, idempotencyKey: randomUUID() })).status).toBe(200);
@@ -354,6 +356,11 @@ it("retires a stream at socket backpressure and drops its following frames", asy
     expect(tail).toContain("Last accepted frame");
     expect(tail).not.toContain("Must never be written");
     expect(writes).toBe(1);
+    const delivered = await sibling.until("Must never be written");
+    expect(delivered.indexOf("Last accepted frame")).toBeGreaterThan(-1);
+    expect(delivered.indexOf("Last accepted frame")).toBeLessThan(delivered.indexOf("Must never be written"));
+    expect(delivered).toContain('"unread":2');
+    expect(await sender.until("Must never be written")).toContain('"unread":0');
   } finally { await hub.close(); }
 });
 
