@@ -54,6 +54,8 @@ function declared(db: Database.Database, fleetId: string, sha256: string, mime: 
 }
 /** How long a retired row or file may outlive a revocation that sent no report (withdrawals sweep at once). */
 export const HUB_PICTURES_SWEEP_MS = 60_000;
+/** Bounded recovery sweep interval when pictures are held and no change has occurred since the last sweep. */
+export const HUB_PICTURES_RECOVERY_MS = 15 * 60_000;
 /** An agent's pictures as a room may show them: only pictures the Hub holds; `tooLarge` is for its owner alone. */
 export interface HubAgentPictureLook { disc?: string; portrait?: string; character?: HubCharacterLook; tooLarge?: HubPictureOmitted[] }
 interface Assembly { sha256: string; mime: HubPictureMime; size: number; count: number; next: number; parts: Buffer[] }
@@ -94,24 +96,39 @@ export class HubAgentPictures {
   }
   /** Drop rows whose agent is no longer a published share of a current Fleet, then files no row names. */
   private sweep(db: Database.Database): void {
-    const fleets = this.core.deps.store.read().fleets;
-    for (const row of db.prepare("SELECT exposure_id,fleet_id,generation FROM hub_agent_pictures").all() as Row[]) {
-      const f = fleets.find(x => x.id === row.fleet_id), e = readExposure(db, row.exposure_id);
-      if (!f || f.status !== "active" || f.generation !== row.generation || !e || e.fleet_id !== row.fleet_id || !exposureShared(e))
+    const state = this.core.deps.store.read();
+    const fleetsById = new Map(state.fleets.map(x => [x.id, x]));
+    const rows = db.prepare("SELECT exposure_id,fleet_id,generation FROM hub_agent_pictures").all() as Row[];
+    let removed = 0;
+    for (const row of rows) {
+      const f = fleetsById.get(row.fleet_id), e = readExposure(db, row.exposure_id);
+      if (!f || f.status !== "active" || f.generation !== row.generation || !e || e.fleet_id !== row.fleet_id || !exposureShared(e)) {
         db.prepare("DELETE FROM hub_agent_pictures WHERE exposure_id=?").run(row.exposure_id);
+        removed++;
+      }
     }
     // M-3533 R2c: a character lives only with its agent's pictures row of the same report.
-    db.prepare(`DELETE FROM hub_agent_character_strips WHERE NOT EXISTS (SELECT 1 FROM hub_agent_pictures p WHERE p.exposure_id = hub_agent_character_strips.exposure_id
-      AND p.fleet_id = hub_agent_character_strips.fleet_id AND p.generation = hub_agent_character_strips.generation)`).run();
+    const removedStrips = db.prepare(`DELETE FROM hub_agent_character_strips WHERE NOT EXISTS (SELECT 1 FROM hub_agent_pictures p WHERE p.exposure_id = hub_agent_character_strips.exposure_id
+      AND p.fleet_id = hub_agent_character_strips.fleet_id AND p.generation = hub_agent_character_strips.generation)`).run().changes;
     // A file lives only while some row names it as it is — its type and size (Prism #4393 R2): a reference that declares it
     // otherwise is never shown and keeps nothing alive, whatever order the reports and uploads came in.
-    db.prepare(`DELETE FROM hub_agent_picture_files WHERE NOT EXISTS (SELECT 1 FROM hub_agent_pictures p WHERE
-      (p.disc = hub_agent_picture_files.sha256 AND p.disc_mime = hub_agent_picture_files.mime AND p.disc_size = length(hub_agent_picture_files.bytes))
-      OR (p.portrait = hub_agent_picture_files.sha256 AND p.portrait_mime = hub_agent_picture_files.mime AND p.portrait_size = length(hub_agent_picture_files.bytes)))
-      AND NOT EXISTS (SELECT 1 FROM hub_agent_character_strips c WHERE c.sha256 = hub_agent_picture_files.sha256 AND c.mime = hub_agent_picture_files.mime
-      AND c.size = length(hub_agent_picture_files.bytes))`).run();
+    if (removed > 0 || removedStrips > 0 || this.dirty || this.hasStoredData !== false) {
+      db.prepare(`DELETE FROM hub_agent_picture_files WHERE NOT EXISTS (SELECT 1 FROM hub_agent_pictures p WHERE
+        (p.disc = hub_agent_picture_files.sha256 AND p.disc_mime = hub_agent_picture_files.mime AND p.disc_size = length(hub_agent_picture_files.bytes))
+        OR (p.portrait = hub_agent_picture_files.sha256 AND p.portrait_mime = hub_agent_picture_files.mime AND p.portrait_size = length(hub_agent_picture_files.bytes)))
+        AND NOT EXISTS (SELECT 1 FROM hub_agent_character_strips c WHERE c.sha256 = hub_agent_picture_files.sha256 AND c.mime = hub_agent_picture_files.mime
+        AND c.size = length(hub_agent_picture_files.bytes))`).run();
+    }
+    const remainingRows = rows.length - removed;
+    const hasFiles = remainingRows > 0 || !!db.prepare("SELECT 1 FROM hub_agent_picture_files LIMIT 1").get();
+    this.hasStoredData = remainingRows > 0 || hasFiles;
+    this.sweptVersion = `${state.revision}:${state.revocationVersion}`;
+    this.dirty = false;
   }
-  prune(): void { this.core.atomic(db => this.sweep(db)); }
+  prune(): void {
+    this.core.atomic(db => this.sweep(db));
+    this.arm();
+  }
 
   /** `agent.pictures`: this Fleet's agents and their pictures now; the answer names the hashes the Hub still needs. */
   report(value: unknown, link: HubLinkContext): HubAgentPicturesResult {
@@ -164,6 +181,7 @@ export class HubAgentPictures {
       return [...want];
     });
     this.assembling.delete(link);
+    this.arm();
     if (changed.length) this.notify(changed);
     return { ok: true, need };
   }
@@ -198,6 +216,8 @@ export class HubAgentPictures {
         ...(db.prepare("SELECT exposure_id FROM hub_agent_character_strips WHERE sha256=?").all(a!.sha256) as { exposure_id: string }[])].map(r => r.exposure_id))];
     });
     if (!exposures) return { ok: false, code: "not-wanted" };
+    this.hasStoredData = true;
+    this.arm();
     this.notify(exposures);
     return { ok: true, stored: true };
   }
@@ -228,13 +248,63 @@ export class HubAgentPictures {
       return row ? { mime: row.mime, bytes: Buffer.from(row.bytes) } : null;
     });
   }
-  disconnected(fleetId: string): void { this.links.delete(fleetId); }
+  disconnected(fleetId: string): void {
+    const had = this.links.delete(fleetId);
+    if (had || this.hasStoredData !== false) this.noteChange();
+  }
+  /** Arm the prompt sweep after a revocation, disconnect, or withdrawal without waiting for the recovery interval. */
+  noteChange(): void {
+    this.dirty = true;
+    this.arm();
+  }
   private timer: ReturnType<typeof setInterval> | null = null;
-  /** Sweep retired rows and unnamed files every HUB_PICTURES_SWEEP_MS (a revoked Fleet sends no report); reads hide them at once. */
-  start(): void {
-    if (this.timer) return;
-    this.timer = setInterval(() => { try { this.prune(); } catch { /* the next sweep */ } }, HUB_PICTURES_SWEEP_MS);
+  private timerMs: number | null = null;
+  private started = false;
+  private closed = false;
+  private dirty = true;
+  private hasStoredData: boolean | null = null;
+  private sweptVersion: string | null = null;
+  private desiredIntervalMs(): number | null {
+    if (!this.started || this.closed) return null;
+    if (this.dirty) return HUB_PICTURES_SWEEP_MS;
+    if (this.hasStoredData === false) return null;
+    return HUB_PICTURES_RECOVERY_MS;
+  }
+  private arm(): void {
+    const want = this.desiredIntervalMs();
+    if (want === null) {
+      if (this.timer) { clearInterval(this.timer); this.timer = null; }
+      this.timerMs = null;
+      return;
+    }
+    if (this.timer && this.timerMs === want) return;
+    if (this.timer) clearInterval(this.timer);
+    this.timerMs = want;
+    this.timer = setInterval(() => {
+      if (this.closed) return;
+      try {
+        if (!this.dirty && this.sweptVersion !== null) {
+          const v = this.core.deps.store.readVersion();
+          const vKey = `${v.revision}:${v.revocationVersion}`;
+          if (vKey === this.sweptVersion && this.hasStoredData === false) { this.arm(); return; }
+        }
+        this.prune();
+      } catch { /* the next sweep */ }
+    }, want);
     this.timer.unref?.();
   }
-  close(): void { this.links.clear(); if (this.timer) clearInterval(this.timer); this.timer = null; }
+  /** Sweep retired rows and unnamed files on startup or change, relaxing to bounded recovery sweeps when idle; reads hide them at once. */
+  start(): void {
+    if (this.started || this.closed) return;
+    this.started = true;
+    this.dirty = true;
+    this.arm();
+  }
+  close(): void {
+    this.closed = true;
+    this.started = false;
+    this.links.clear();
+    if (this.timer) { clearInterval(this.timer); this.timer = null; }
+    this.timerMs = null;
+  }
 }

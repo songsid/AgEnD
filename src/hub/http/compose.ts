@@ -312,25 +312,143 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
   const invitations = deps.roomInvitations?.(core, groupRooms.invitationHost());
   const access = new AccessRequests(core, catalog);
   // One Needs you item opens the whole owner inbox. No request text or URL crosses the member link.
+  const ACCESS_WALK_BATCH = 32;
+  const ACCESS_RECOVERY_SWEEP_MS = 15 * 60_000;
   const accessLinks = new Map<string, HubLinkContext>();
+  const accessOwnerExpiry = new Map<string, number>();
   const sent = new WeakMap<HubLinkContext, string>();
-  const refreshAccess = () => {
-    for (const [fleetId, link] of accessLinks) {
-      try {
+  let accessTimer: ReturnType<typeof setTimeout> | null = null;
+  let accessBatchTimer: ReturnType<typeof setTimeout> | null = null;
+  let accessArmedAt: number | null = null;
+  let accessWalkQueue: string[] = [];
+
+  const clearAccessTimers = () => {
+    if (accessTimer) { clearTimeout(accessTimer); accessTimer = null; }
+    if (accessBatchTimer) { clearTimeout(accessBatchTimer); accessBatchTimer = null; }
+    accessArmedAt = null;
+    accessWalkQueue = [];
+  };
+  const pruneDisconnectedAccessOwners = () => {
+    if (accessOwnerExpiry.size === 0) return;
+    const connectedOwners = new Set<string>();
+    for (const link of accessLinks.values()) connectedOwners.add(personKeyString(link.owner));
+    for (const owner of accessOwnerExpiry.keys()) if (!connectedOwners.has(owner)) accessOwnerExpiry.delete(owner);
+  };
+  const armAccessTimer = () => {
+    if (closed || !live() || accessLinks.size === 0) {
+      if (accessTimer) { clearTimeout(accessTimer); accessTimer = null; }
+      accessArmedAt = null;
+      return;
+    }
+    pruneDisconnectedAccessOwners();
+    const now = core.now();
+    let earliest: number | null = null;
+    for (const exp of accessOwnerExpiry.values()) if (earliest === null || exp < earliest) earliest = exp;
+    const targetAt = earliest !== null
+      ? Math.min(now + ACCESS_RECOVERY_SWEEP_MS, Math.max(now, earliest))
+      : now + ACCESS_RECOVERY_SWEEP_MS;
+    if (accessTimer && accessArmedAt !== null && accessArmedAt === targetAt) return;
+    if (accessTimer) clearTimeout(accessTimer);
+    accessArmedAt = targetAt;
+    accessTimer = setTimeout(() => {
+      accessTimer = null;
+      accessArmedAt = null;
+      if (closed || !live()) return;
+      refreshAccess();
+    }, Math.max(0, targetAt - now));
+    accessTimer.unref?.();
+  };
+  const refreshAccessSlice = (fleetIds: string[]) => {
+    if (closed || !live()) return;
+    const active: Array<[string, HubLinkContext, string]> = [];
+    const owners = new Set<string>();
+    for (const fleetId of fleetIds) {
+      const link = accessLinks.get(fleetId);
+      if (!link) continue;
+      if (!link.current()) { accessLinks.delete(fleetId); continue; }
+      const owner = personKeyString(link.owner);
+      active.push([fleetId, link, owner]);
+      owners.add(owner);
+    }
+    if (!active.length) return;
+    try {
+      const firstByOwner = new Map<string, { id: string; since: number } | undefined>();
+      core.atomic(db => {
+        const now = core.now();
+        const firstStmt = db.prepare("SELECT id,created AS since FROM hub_access_requests WHERE owner=? AND state='pending' AND expires>? ORDER BY created,id LIMIT 1");
+        const nextExpStmt = db.prepare("SELECT MIN(expires) AS next FROM hub_access_requests WHERE owner=? AND state='pending' AND expires>?");
+        for (const owner of owners) {
+          const first = firstStmt.get(owner, now) as { id: string; since: number } | undefined;
+          firstByOwner.set(owner, first);
+          const next = (nextExpStmt.get(owner, now) as { next: number | null } | undefined)?.next ?? null;
+          if (next !== null) accessOwnerExpiry.set(owner, next);
+          else accessOwnerExpiry.delete(owner);
+        }
+      });
+      const transport = deps.transport();
+      if (!transport) return;
+      for (const [fleetId, link, owner] of active) {
         if (!link.current()) { accessLinks.delete(fleetId); continue; }
-        const first = core.atomic(db => db.prepare("SELECT id,created AS since FROM hub_access_requests WHERE owner=? AND state='pending' AND expires>? ORDER BY created,id LIMIT 1")
-          .get(personKeyString(link.owner),core.now()) as { id: string; since: number } | undefined);
+        const first = firstByOwner.get(owner);
         const key = first?.id ?? "";
-        const transport = deps.transport();
-        if (!transport || sent.get(link) === key) continue;
-        sent.set(link,key);
-        void transport.send(fleetId, { v:1, type:"access.pending", linkEpoch:link.linkEpoch, requestId:randomUUID(),
-          payload:{ first:first ?? null } }).catch(() => sent.delete(link));
-      } catch { sent.delete(link); }
+        if (sent.get(link) === key) continue;
+        sent.set(link, key);
+        void transport.send(fleetId, { v: 1, type: "access.pending", linkEpoch: link.linkEpoch, requestId: randomUUID(),
+          payload: { first: first ?? null } }).catch(() => sent.delete(link));
+      }
+    } catch {
+      for (const [, link] of active) sent.delete(link);
     }
   };
-  const accessTimer = setInterval(refreshAccess, 60_000);
-  accessTimer.unref();
+  const drainAccessWalk = () => {
+    if (closed || !live()) { accessWalkQueue = []; return; }
+    const slice = accessWalkQueue.splice(0, ACCESS_WALK_BATCH);
+    if (slice.length) refreshAccessSlice(slice);
+    if (accessWalkQueue.length > 0) {
+      if (!accessBatchTimer) {
+        accessBatchTimer = setTimeout(() => {
+          accessBatchTimer = null;
+          drainAccessWalk();
+        }, 0);
+        accessBatchTimer.unref?.();
+      }
+    } else {
+      armAccessTimer();
+    }
+  };
+  const refreshAccess = (scope?: { fleetId?: string; owner?: string; requestId?: string }) => {
+    if (closed || !live()) return;
+    if (accessLinks.size === 0) {
+      accessOwnerExpiry.clear();
+      armAccessTimer();
+      return;
+    }
+    let targets: string[];
+    if (scope?.fleetId) {
+      targets = accessLinks.has(scope.fleetId) ? [scope.fleetId] : [];
+    } else {
+      let targetOwner = scope?.owner;
+      if (!targetOwner && scope?.requestId) {
+        try {
+          targetOwner = (core.atomic(db => db.prepare("SELECT owner FROM hub_access_requests WHERE id=?").get(scope.requestId)) as { owner: string } | undefined)?.owner;
+        } catch { targetOwner = undefined; }
+      }
+      targets = [];
+      for (const [fleetId, link] of accessLinks) {
+        if (targetOwner && personKeyString(link.owner) !== targetOwner) continue;
+        targets.push(fleetId);
+      }
+    }
+    if (!targets.length) { armAccessTimer(); return; }
+    if (targets.length <= ACCESS_WALK_BATCH && accessWalkQueue.length === 0) {
+      refreshAccessSlice(targets);
+      armAccessTimer();
+      return;
+    }
+    const existing = new Set(accessWalkQueue);
+    for (const id of targets) if (!existing.has(id)) { existing.add(id); accessWalkQueue.push(id); }
+    drainAccessWalk();
+  };
   const roomAgentRequests = deps.roomAgentRequests?.(core, groupRooms.invitationHost());
   const roomDiscovery = core.atomic(roomDiscoverySupported) ? new HubRoomAgentDiscovery(core) : null;
   const roomAdmin = new HubRoomAdmin(core, event => groupRooms.publish(event), id => { groupRooms.assistant.forget(id); groupRooms.agents.sweep(id); });
@@ -888,14 +1006,14 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       csrf();
       const input = await body();
       const result = await guard(() => access.submit(ctx, input));
-      refreshAccess(); return send(res, 200, result);
+      refreshAccess({ requestId: result.id }); return send(res, 200, result);
     }
     if ((r = m(/^\/hub\/v1\/access-requests\/([^/]+)$/))) {
       if (method !== "POST") throw new HttpError(405, "method");
       csrf();
       const id = uuid(r[1]), input = await body();
       const result = await guard(() => access.decide(ctx, id, input));
-      refreshAccess(); return send(res, 200, result);
+      refreshAccess({ requestId: id }); return send(res, 200, result);
     }
     if (path === "/hub/v1/person") {
       if (method !== "POST") throw new HttpError(405, "method");
@@ -1733,7 +1851,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
     }
     if ((r = /^\/hub\/v1\/admin\/fleets\/([^/]+)\/revoke$/.exec(path))) {
       if (method !== "POST") throw new HttpError(405, "method");
-      csrf(); await guard(() => deps.pairing.revoke(ctx, uuid(r![1]))); agentCatalogs.prune(); deps.pairingNotices?.committed();
+      csrf(); await guard(() => deps.pairing.revoke(ctx, uuid(r![1]))); agentCatalogs.prune(); try { agentPictures.prune(); } catch { agentPictures.noteChange(); } deps.pairingNotices?.committed();
       outcome("Hub Fleet removed", { fleetId: r![1] }, req); return send(res, 200, { ok: true });
     }
     if ((r = /^\/hub\/v1\/admin\/exposures\/([^/]+)\/freeze$/.exec(path))) {
@@ -2022,11 +2140,11 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
     // S1 has validated the frame discriminator against the closed member protocol.
     receive: (frame, link) => withHubOperation("hub.member." + frame.type, () => receive(frame, link)),
     ...(deps.issuer.signRoomAsker?{roomAskerIdentityV1:true as const}:{}),
-    memberReady: link => withHubCallback("hub.link.ready", () => { if (link.features.has("person-access-v1")) { accessLinks.set(link.fleetId,link); refreshAccess(); } recommendations.ready(link); fleetUpdates.ready(link); }),
+    memberReady: link => withHubCallback("hub.link.ready", () => { if (link.features.has("person-access-v1")) { accessLinks.set(link.fleetId, link); refreshAccess({ fleetId: link.fleetId }); } recommendations.ready(link); fleetUpdates.ready(link); }),
     memberConnected: link => withHubCallback("hub.link.connected", () => { fleetVersions.connected(link); agentCatalogs.connected(link); }),
-    memberClosed: fleetId => withHubCallback("hub.link.closed", () => { accessLinks.delete(fleetId); if (live()) groupRooms.agents.disconnected(fleetId); }),
+    memberClosed: fleetId => withHubCallback("hub.link.closed", () => { accessLinks.delete(fleetId); armAccessTimer(); deps.pairingNotices?.dropLink(fleetId); agentPictures.disconnected(fleetId); if (live()) groupRooms.agents.disconnected(fleetId); }),
     agentIntroV1: true, agentPicturesV1: true,agentCharactersV1: true, features: Object.freeze(["person-access-v1", "agent-intro-defaults-v1", "agent-sharing-v1", "agent-intros-v1", "admin-dashboard-v1", "fleet-update-v1", "rooms-v1", "room-purpose-v1", "room-ask-v1", "room-post-v1", HUB_DIRECT_POST_CAPABILITY, HUB_ROOM_CONTEXT_CAPABILITY, HUB_ROOM_BRIEF_CAPABILITY, HUB_ROOM_MEMBERS_CAPABILITY, HUB_ROOM_HISTORY_CAPABILITY, HUB_ROOM_ANSWER_STATUS_CAPABILITY, HUB_ROOM_REACT_ACK_CAPABILITY, "person-prefs-v1", ...(email ? ["email-notifications-v1"] : []), ...(roomAgentRequests ? ["room-owner-requests-v1"] : []), ...(roomDiscovery ? ["room-agent-discovery-v1"] : []), ...(teams ? ["teams-v1"] : []), ...(deps.roleAdmin ? ["role-settings-v1"] : []), ...(deps.roomAssistant && deps.assistantAdmin ? ["room-assistant-v1"] : []), ...(deps.refreshAuthorization ? ["sharing-pause-v1"] : []), ...(deps.groupHttp ? [GROUP_POLICY_FEATURE, ...(deps.pairingNotices ? ["quick-pairing-v1", HUB_PAIRING_NOTICE_REVIEW_CAPABILITY] : [])] : []),
       ...(deps.directoryNotices ? ["directory-security-notices-v1"] : []), ...(deps.memberAddressNotices ? ["member-address-notices-v1"] : []), ...(deps.directorySettings ? [HUB_DIRECTORY_SETTINGS_FEATURE, HUB_DIRECTORY_CA_FEATURE, HUB_DIRECTORY_EDITOR_FEATURE] : [])]),
-    async close() { closed = true; gateway.close(); clearInterval(accessTimer); accessLinks.clear(); await email?.close(); agentCatalogs.close(); agentPictures.close(); fleetUpdates.close(); recommendations.close(); fleetVersions.close(); grantSearch.close(); for (const end of streams) end(); await mcp.close(); await groupRooms.close(); await rooms.buttons.close(); rooms.forget(); quota.close(); },
+    async close() { closed = true; gateway.close(); clearAccessTimers(); accessLinks.clear(); accessOwnerExpiry.clear(); await email?.close(); agentCatalogs.close(); agentPictures.close(); fleetUpdates.close(); recommendations.close(); fleetVersions.close(); grantSearch.close(); for (const end of streams) end(); await mcp.close(); await groupRooms.close(); await rooms.buttons.close(); rooms.forget(); quota.close(); },
   };
 }
