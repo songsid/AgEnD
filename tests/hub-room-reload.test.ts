@@ -1,5 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
+import { personKeyString } from "../src/hub/identity.js";
+import { HUB_ELIGIBILITY_STALE_MS } from "../src/hub/kept-age.js";
 import { HubCore } from "../src/hub/http/core.js";
 import { s3bRig } from "./helpers/hub-s3b-rig.js";
 
@@ -42,6 +44,33 @@ it("rechecks owner eligibility and the exact session before disclosing a reload"
   rig!.setEligible("owner", true); await rig!.refreshPerson("owner");await rig!.call(a, "DELETE", "/hub/v1/session");
   expect((await rig!.call(a, "GET", path)).status).toBe(401);
 });
+it.each(["asker", "owner"] as const)("refreshes a stale active %s before returning history", async role => {
+  const now = Date.now();
+  const world = await chat({ now: () => now });
+  const r = rig!, person = world[role], id = personKeyString(person);
+  const age = r.db.prepare("UPDATE hub_people SET last_checked_at=? WHERE person=? AND status='active'");
+  const read = () => r.call(world.a, "GET", world.path);
+  const check = vi.spyOn(r.directory, "checkEligibility");
+  try {
+    expect(age.run(now - HUB_ELIGIBILITY_STALE_MS + 1, id).changes).toBe(1);
+    expect((await read()).status).toBe(200);
+    expect(check).not.toHaveBeenCalled();
+
+    // An outage keeps the active answer but must not renew its timestamp.
+    check.mockResolvedValueOnce({ eligible: false, reason: "unavailable" });
+    expect(age.run(now - HUB_ELIGIBILITY_STALE_MS - 1, id).changes).toBe(1);
+    expect((await read()).status).toBe(200);
+    expect(check).toHaveBeenCalledExactlyOnceWith(person);
+
+    r.setEligible(role, false);
+    const denied = await read();
+    expect(check).toHaveBeenCalledTimes(2);
+    expect(check).toHaveBeenLastCalledWith(person);
+    expect(denied.status).toBe(role === "asker" ? 401 : 403);
+    expect(denied.text).not.toContain("History survives");
+  } finally { check.mockRestore(); }
+});
+
 it("reading then sending another question returns the new history, not a stale snapshot", async () => {
   const { a, path } = await chat();
   const first = await rig!.call(a, "GET", path);
