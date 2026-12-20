@@ -61,7 +61,7 @@ type Mode = typeof modes[number];
 
 it.each(modes)("checks both TLS legs and credential redaction (%s)", async mode => {
   // Ubuntu 26.04 can reset a loopback CONNECT tunnel during the TLS handshake
-  // (M-4816). Only retry that pre-upgrade failure, with a fresh fixture. Each
+  // (M-4816, M-4857). Use a fresh fixture only for a handshake reset. Each
   // attempt still checks raw output for leaks and the last must pass in full.
   for (let attempt = 0; attempt < 2; attempt++) {
     if (await checkTunnel(mode, true) !== "reset") return;
@@ -87,9 +87,14 @@ async function checkTunnel(mode: Mode, canRetry: boolean) {
     }
     res.end(JSON.stringify({ ticket, epoch, after: 0 }));
   });
-  let reset = false;
+  let reset = false, reconnectReset = false;
   server.on("tlsClientError", (error: NodeJS.ErrnoException) => {
-    if (error.code === "ECONNRESET") reset = true;
+    if (error.code !== "ECONNRESET") return;
+    reset = true;
+    // The helper can lose its second ticket POST before it reaches HTTP.
+    // Only the third tunnel after the two verified proxied legs qualifies.
+    reconnectReset = via.size === 3 && legs.length === 2 &&
+      legs[0] === "ticket:true" && legs[1] === "ws:true";
   });
   const ws = new WebSocketServer({ server, path: "/mcp/fleet/events" });
   ws.on("connection", (socket, req) => {
@@ -151,6 +156,7 @@ req.end(JSON.stringify({ mode: "messages" }));
       }
       expect(records(output)).toContainEqual({ type: "ready", epoch, high: 0, oldest: 0 });
       expect(records(output)).toContainEqual({ error: "credential" });
+      if (canRetry && reconnectReset && via.size === 3 && legs.length === 2) return "reset";
       expect(legs).toEqual(["ticket:true", "ws:true", "ticket:true"]);
       return;
     }
