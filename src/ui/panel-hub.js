@@ -1192,12 +1192,30 @@ function HubChats() {
   const emptyList = rs.rooms.every(r => r.hiddenFromList);
   const alone = launch || (rs.loaded && !rs.error && emptyList);
   return html`<${PanelHeader} title=${launch ? hc("newChat") : hc("chats")}><span class="hub-head-tools"><${InstallAppButton} /></span></${PanelHeader}>
-  ${/* M-3137 (versions spec §2.3): the signed-in person whose own Fleet is behind is told here, once per sign-in (lazy in W2-9). */ ""}
-  ${s?.features?.includes("fleet-versions-v1") ? html`<${LazyRoomPart} load=${() => import("./hub-fleet-versions.js")} name="OlderFleetBanner" optional=${true} props=${{ client: hubClient(), signIn: s?.csrf || "" }} />` : null}
+  ${/* M-3137 (versions spec §2.3): the signed-in person whose own Fleet is behind is told here, once per sign-in (loads hub-fleet-versions.js only when a Fleet is behind). */ ""}
+  <${LazyOlderFleetBanner} client=${hubClient()} signIn=${s?.csrf || ""} />
   <div class=${`hub-home${alone ? " is-launch" : ""}`}>
     <div class="hub-home-list"><${HubHomeList} /></div>
     <div class="hub-home-pick hub-home-launch">${rs.error && emptyList ? html`<${ErrorState} message=${rs.error} onRetry=${refreshRooms} />` : html`<${ChatLauncher} />`}</div>
   </div>`;
+}
+
+const BEHIND_FLEET_STATES = ["too-old-rooms", "needs-update", "unknown"];
+function LazyOlderFleetBanner({ client, signIn = "" }) {
+  const [behindFleets, setBehindFleets] = useState(null);
+  useEffect(() => {
+    setBehindFleets(null);
+    if (typeof client?.myFleets !== "function") return undefined;
+    let live = true;
+    client.myFleets().then((r) => {
+      if (!live || !r || r.ok === false || !Array.isArray(r.fleets)) return;
+      const behind = r.fleets.filter((f) => BEHIND_FLEET_STATES.includes(f?.versionState));
+      if (behind.length) setBehindFleets(behind);
+    }, () => {});
+    return () => { live = false; };
+  }, [client, signIn]);
+  if (!behindFleets?.length) return null;
+  return html`<${LazyRoomPart} load=${() => import("./hub-fleet-versions.js")} name="OlderFleetBanner" optional=${true} props=${{ client, signIn, initialMine: behindFleets }} />`;
 }
 
 /**
