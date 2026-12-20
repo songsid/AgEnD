@@ -31,8 +31,9 @@ async function setup() {
   const executable = join(home, "fixture"), account = join(home, "account");
   writeFileSync(executable, "fixture", { mode: 0o700 });
   mkdirSync(account, { mode: 0o700 });
+  const roots: { id: string; path: string; writable: boolean }[] = [];
   const input = { origin:"https://example.test", name:"Build", code:"1234-abcd-9876", acceptExecution:true,
-    accounts:[{ backend:"codex", name:"work", executable, profile:account, writable:false }], roots:[] };
+    accounts:[{ backend:"codex", name:"work", executable, profile:account, writable:false }], roots };
   const machineId = randomUUID(), credential = randomBytes(32).toString("hex");
   const pending = { status:"pending", machineId, claimSecret:randomBytes(32).toString("hex"), expiresAt:Date.now()+60000 };
   const approved = { status:"approved", machineId, credential };
@@ -65,6 +66,34 @@ describe.skipIf(process.platform !== "linux" || !process.getuid?.())("explicit s
     localEnrollment.disconnect(folder);
     expect(localEnrollment.read(folder)).toBeUndefined();
   });
+  it.each([0o775, 0o777])("rejects a shared writable project root before pairing (mode %i)", async mode => {
+    const { env, input, run, send, file } = await setup();
+    const project = join(env.home, "project");
+    mkdirSync(project);
+    chmodSync(project, mode); // Explicit chmod avoids masking the bits under a restrictive umask.
+    input.roots.push({ id: "project", path: project, writable: false });
+    await expect(run()).rejects.toThrow("enrollment-failed");
+    expect(send).not.toHaveBeenCalled();
+    expect(existsSync(file)).toBe(false);
+
+    chmodSync(project, 0o755);
+    await expect(run()).resolves.toMatchObject({ paired: true });
+  });
+
+  it("requires a private profile folder for both enrollment and reading an existing grant", async () => {
+    const { folder, run, send, file, approved } = await setup();
+    chmodSync(folder, 0o755);
+    await expect(run()).rejects.toThrow();
+    expect(send).not.toHaveBeenCalled();
+    expect(existsSync(file)).toBe(false);
+
+    chmodSync(folder, 0o700);
+    await run();
+    expect(localEnrollment.read(folder)?.credential).toBe(approved.credential);
+    chmodSync(folder, 0o755);
+    expect(() => localEnrollment.read(folder)).toThrow("enrollment-failed");
+  });
+
   it("rejects unsafe or unapproved local inputs before contacting the server", async () => {
     const { input, run, send, env, state } = await setup();
     for (const origin of ["http://example.test","https://user@example.test","https://example.test/path"]) {
