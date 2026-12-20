@@ -673,3 +673,47 @@ it("replays a missed group post before live updates and refuses a foreign or rev
     expect(fallback).not.toContain("hidden text");
   } finally { stop.abort(); await hub.close(); }
 });
+
+it.each(["epoch", "missing-post", "unrecordable", "routing"] as const)(
+  "never signals complete after a replay gap (%s)", async fault => {
+    const hub = await s3bRig({ realAudit: true });
+    const stop = new AbortController();
+    const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(5000)]);
+    const attach = HubGroupRooms.prototype.subscribe;
+    const subscribe = vi.spyOn(HubGroupRooms.prototype, "subscribe");
+    try {
+      const authority = await mountAuthority(hub);
+      const admin = await hub.signIn("admin");
+      const roomId = (await hub.call(admin, "POST", "/hub/v1/rooms", { name: "Gap", people: [] })).json.room.id;
+      const stream = await openStream(hub.base, admin.cookie, signal);
+      const cursor = (await stream.until("id: ")).match(/^id: (.+)$/m)![1];
+      const rooms = subscribe.mock.contexts[0] as HubGroupRooms;
+      if (fault === "epoch") {
+        // Invalidate after journal selection but before the empty replay's
+        // promise continuation. Neither stream is itself marked for close.
+        subscribe.mockImplementationOnce((person, listener) => {
+          const off = attach.call(rooms, person, listener);
+          authority.invalidate("person", "other");
+          return off;
+        });
+      } else if (fault === "routing") {
+        const prepare = vi.spyOn(hub.db, "prepare").mockImplementationOnce(() => { throw Error("routing failed"); });
+        try {
+          rooms.publish({ type: "member.changed", roomId, data: { roomId } });
+          expect(prepare).toHaveBeenCalled();
+        } finally { prepare.mockRestore(); }
+      } else {
+        const message = fault === "missing-post" ? { id: randomUUID() } : {};
+        rooms.publish({ type: "message.updated", roomId, sequence: 1, data: { roomId, message } });
+      }
+      const reconnected = await openStream(hub.base, admin.cookie, signal, cursor);
+      const wire = await reconnected.until("event: room.resume");
+      expect(wire).toContain('event: room.resume\ndata: {"complete":false}');
+      expect(wire).not.toContain("event: message.updated");
+    } finally {
+      stop.abort();
+      subscribe.mockRestore();
+      await hub.close();
+    }
+  },
+);
