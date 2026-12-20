@@ -287,6 +287,7 @@ describe.skipIf(process.platform !== "linux" || !process.getuid?.() || process.a
     const manifest = JSON.parse(readFileSync(join(out, "bundle-manifest.json"), "utf8"));
     const entry = join(out, manifest.file);
     const bytes = readFileSync(entry);
+    expect(bytes.toString("utf8").startsWith("// agend-runtime linux x64 " + manifest.version + "\n")).toBe(true);
     expect(manifest).toMatchObject({ platform: "linux", arch: "x64", bytes: bytes.length,
       sha256: createHash("sha256").update(bytes).digest("hex") });
     const preload = join(out, "simulate.mjs");

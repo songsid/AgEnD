@@ -10,6 +10,7 @@ const { version } = JSON.parse(await readFile(join(root, "package.json"), "utf8"
 const dir = resolve(process.argv[2] || join(root, ".artifacts", "linux-runtime"));
 const result = await build({
   absWorkingDir: root, entryPoints: ["src/linux-runtime-cli.ts"], platform: "node", target: "node22",
+  banner: { js: "// agend-runtime linux x64 " + version },
   bundle: true, format: "esm", write: false, metafile: true,
   define: { AGEND_LINUX_VERSION: JSON.stringify(version) },
 });
