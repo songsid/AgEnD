@@ -95,7 +95,7 @@ export function handleRuntimeRequest(req: IncomingMessage, res: ServerResponse, 
   const machineFor = (machine: RuntimeMachine): RuntimeMachine => accountIdentityVisible(req, url, ctx) ? machine : machineWithoutAccountIdentity(machine);
   // `enrollments` is what the page shows next to a token it issued (a status and a time, never the token or its hash), so a computer that joins is noticed on the next refresh. Only the administrator
   // session that makes and revokes them is shown them: the header token (an agent's) gets none.
-  // Linux pairing is injected only by acceptance hosts. Keep its records out of the Windows picker.
+  // Paired Linux requires the separate Fleet opt-in. Keep its records out of the Windows picker.
   // #5285 requires the local dashboard. The public link cannot carry the Runtime connection,
   // and a remote pairing approval could grant control of a computer running as root.
   const linuxAdmin = () => !gatewayRequestContext(req) && nativeCliAuthorization(req, url, ctx) && runtimePairingAdmin(req, url, ctx);

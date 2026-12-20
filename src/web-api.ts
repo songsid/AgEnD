@@ -617,7 +617,7 @@ export interface WebApiContext extends ClaudeCredentialApi {
     health_port?: number;
     web?: { echo_to_channel?: boolean; usage_panel?: boolean; usage_report_on_public_link?: boolean; office_levels?: boolean; upload_max_file_mb?: number; upload_max_total_mb?: number; search?: { enabled?: boolean; public_link?: boolean } };
     defaults?: { backend?: string; effort?: string; task_board?: { archive_after_days?: number } };
-    instances: Record<string, { topic_id?: number | string; working_directory: string; description?: string; display_name?: string; backend?: string; model?:string; backend_options?:Record<string,Record<string,unknown>>; runtime?: "wsl" | "windows"; machine_id?: string; native_agent_id?: string; native_sandbox?: "read-only" | "workspace-write" }>;
+    instances: Record<string, { topic_id?: number | string; working_directory: string; description?: string; display_name?: string; backend?: string; model?:string; backend_options?:Record<string,Record<string,unknown>>; runtime?: import("./types.js").InstanceConfig["runtime"]; machine_id?: string; native_agent_id?: string; native_sandbox?: "read-only" | "workspace-write" }>;
     teams?: Record<string, { members: string[]; description?: string }>;
   } | null;
   readonly instanceIpcClients: Map<string, { send(msg: unknown): void }>;
@@ -6290,7 +6290,7 @@ function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebAp
       const linux = pairedLinux(assigned);
       const native = isWindowsInstance(assigned);
       if (linux) {
-        if (!nativeCliAuthorization(req, new URL(req.url ?? "/", "http://localhost"), ctx) || guestRequestOf(req)) {
+        if (gatewayRequestContext(req) || !nativeCliAuthorization(req, new URL(req.url ?? "/", "http://localhost"), ctx) || guestRequestOf(req)) {
           json(res, 403, { error: "admin_required" }); return;
         }
         if (attachments.length || room || replyTo || /^\s*\//.test(typed)) {
@@ -6399,7 +6399,7 @@ function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebAp
       // finished response marks destroyed (S-30: every web-chat turn to a Windows agent was refused).
       const authorityCurrent = () => admission !== null && admissionOf(req, requestUrl, ctx) === admission
         && (!guest || (guest.current() && !guestChatRefusal(guest, instance)))
-        && (linux ? ctx.fleetConfig?.instances[instance] === assigned && pairedLinux(assigned) && nativeCliAuthorization(req, requestUrl, ctx)
+        && (linux ? !gatewayRequestContext(req) && ctx.fleetConfig?.instances[instance] === assigned && pairedLinux(assigned) && nativeCliAuthorization(req, requestUrl, ctx)
           : native ? isWindowsInstance(ctx.fleetConfig?.instances[instance]) && nativeCliAuthorization(req, requestUrl, ctx)
           : registered ? registeredChatInstance(ctx, instance) : ctx.instanceIpcClients.has(instance));
       const stillCurrent = () => !res.destroyed && authorityCurrent();

@@ -1231,7 +1231,7 @@ export class InstanceLifecycle {
     // and hits the quota of, the account it started with. AGEND-251: and a change saved while the START was still awaiting is "after the launch" too, backend included.
     // A missing binding or a Windows runtime is not evidence of a shared host login.
     const instance = this.ctx.fleetConfig?.instances?.[name];
-    const hostBound = instance ? !isWindowsInstance(instance) : launch !== undefined;
+    const hostBound = instance ? instance.runtime !== "linux" && !isWindowsInstance(instance) : launch !== undefined;
     const launchedBackend = launch?.backend ?? this.backendOf(name);
     const launchedProfile = launch ? launch.profile : this.profileOf(name, launchedBackend);
     const agySlot = launchedBackend === "antigravity" ? antigravityCapKey(launchedProfile) : null;
@@ -2138,6 +2138,7 @@ export class InstanceLifecycle {
     published?: (daemon: InstanceRunner) => void,
     requestContextStart?: RequestContextStartPreparation,
   ): Promise<void> {
+    if (config.runtime === "linux" || this.ctx.fleetConfig?.instances[name]?.runtime === "linux") throw Error("Invalid paired Linux assignment");
     const epoch = this.epochOf(name);
     // M-3302 (Fable F1 on #4149): only THIS start's own binary check is evidence. An earlier start's record must never turn a
     // failure before this start's check (General binding, mkdir, instance dir, imports) into "binary missing".
