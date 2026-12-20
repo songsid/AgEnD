@@ -312,14 +312,17 @@ and everything else defaults to `worker` (`resolveToolSet`, `:201-208`).
 ## Needs you
 
 The dashboard's `/ui/needs` queue plus the `needs_you` config: items parked
-for a person — permission prompts, usage-limit holds, dialogs the agent must
+for a person — permission prompts, usage-limit holds (grouped as one line per
+AI account under **AI accounts**, expandable to list the paused agents, with
+**Got it** to hide until state changes or 24 h pass), dialogs the agent must
 not answer, unconfirmed deliveries.
 
-- Can: be acknowledged per item.
+- Can: be acknowledged per item (or dismissed per account for quota-paused
+  agents with **Got it**).
 - Can't: be answered by an agent on the person's behalf.
 - Code: `src/config.ts:309-317` (`needsYouConfig`); `src/web-api.ts` (`/ui/needs/ack`);
-  `src/daemon.ts:1564`, `:2071`, `:9888`.
-- Refs: —
+  `src/needs-you.ts`, `src/needs-you-hub.ts`; `src/daemon.ts:1564`, `:2071`, `:9888`.
+- Refs: #5607
 
 ## dangerous-command guard
 

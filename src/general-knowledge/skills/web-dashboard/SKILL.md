@@ -364,6 +364,7 @@ tab title. Items, grouped by instance, oldest first:
 - the CLI waiting: "Permission needed", "Dangerous command waiting", "Waiting to connect its AI account", "Waiting at a dialog", "May be
   waiting for input", "Waiting at its terminal", "Not responding", "Exited";
 - the instance: "Paused: AI account not connected", "Crashed", and a confirmed Claude model switch (safeguards, availability, or a different served model with cause unknown);
+- **AI accounts** (quota-paused agents): agents on the same AI account show as one line with a count and an expandable list of paused agents (counted once in chat digests). **Got it** (「知道了」) hides the line across restarts until the paused set changes, the reset passes, or a resume fails (24 h max); the line clears itself when they resume;
 - deliveries from the last 24 h: "Could not confirm delivery", "Delivery failed" (source → target · kind). Only messages someone must act on: AgEnD's own notices and broadcasts are left out, and a row whose later proof arrives (the CLI's own record shows the message taken) clears itself.
 
 "Asking you a question" is a kiro V3 question card, posted to the instance's chat with a button per answer and a box
@@ -835,7 +836,7 @@ screen** (「顯示當時的畫面」, #2966). Confirmed Claude account conversa
 
 **OpenCode 2** (`opencode2`) runs separately from **OpenCode** (`opencode`, 1.x). Choose it in Settings or with `/backend`. Existing agents keep their backend. In **AI accounts & keys**, Install and Update put the checked version in `~/.opencode/agend-v2`. AgEnD prefers this copy for OpenCode 2 and leaves your terminal commands alone. `/login`, `agend doctor` and `agend backend doctor opencode2` recognize this private copy even when it is outside PATH. Choose your provider in OpenCode 2. Fleet Usage reads each OpenCode 2 agent's token counts and steps from its local sessions. Subscription plans show no amount. OpenCode 2 runs shell commands and accesses files outside the project without asking by default. Set `skipPermissions: false` to require approval for both. AgEnD rejects dangerous commands it detects in either mode. The guard checks the full shell command even if the terminal wraps or cuts it off.
 
-OpenCode 2 pauses at a usage limit. Needs you lists the agent, and messages wait until you wake it. Usage shows a monthly Google AI Ultra limit reported by OpenCode 2.
+OpenCode 2 pauses at a usage limit. Needs you groups quota-paused agents into one line per account with **Got it**, and messages wait until you wake it. Usage shows a monthly Google AI Ultra limit reported by OpenCode 2.
 
 For Gemini 4 Neon and Hydrogen on Google AI Plan, choose `low`, `medium`, `high` or `xhigh` under **Reasoning effort** or with `/effort`. The change applies when the agent restarts. OpenCode 2’s footer may still show its saved preference even when requests use the effort set in AgEnD.
 

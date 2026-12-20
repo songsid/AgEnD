@@ -486,7 +486,7 @@ import { envFileKeys } from "./token-env-name.js";
 import { discordGeneralChannelId } from "./discord-general.js";
 import { parseEnvText } from "./env-file.js";
 import { isDisallowedIntentsError, isRejectedTokenError } from "./discord-permissions.js";
-import { filterUsageProviders, forgetAntigravityUsage, formatDiscordUsageActivity, getUsageSnapshot, handleUsageRequest, isUsagePath, refreshUsageAccount, usagePayloadForKeys, refreshUsageAfterSignIn, setCapacityLookup, usageProviderIdForBackend } from "./usage/usage-api.js";
+import { cachedAccountResetAt, filterUsageProviders, forgetAntigravityUsage, formatDiscordUsageActivity, getUsageSnapshot, handleUsageRequest, isUsagePath, refreshUsageAccount, usagePayloadForKeys, refreshUsageAfterSignIn, setCapacityLookup, usageProviderIdForBackend } from "./usage/usage-api.js";
 import { LOGIN_FLOWS, checkAuthStatus, checkAuthSignedOut, checkAuthIdentity, authIdentitySupported, LOGIN_BACKEND_ALIASES, type LoginFlow, type AuthCheckResult } from "./login-flows.js";
 import { structuredSignInSupported } from "./structured-signin.js";
 import { proveFolderIsolation } from "./account-isolation.js";
@@ -575,7 +575,7 @@ import { adapterRefusal, UnsupportedAdapterError } from "./adapters/select.js";
 import { CODEX_INLINE_MODEL_MIN, codexModelCommand } from "./backend/codex-model-switch.js";
 import { CLI_RUNTIME_SWITCH, type CliSwitchWant } from "./backend/cli-runtime-switch.js";
 import { readKiroLedger } from "./backend/kiro-engine-ledger.js";
-import { clearPausedMarker, isOpenCodeLimit, isSignInPause, readPausedAt, readPausedLogin, readPauseReason, writePausedLogin, writePausedMarker } from "./pause-marker.js";
+import { clearPausedMarker, isOpenCodeLimit, isQuotaPause, isSignInPause, readPausedAt, readPausedLogin, readPauseReason, writePausedLogin, writePausedMarker } from "./pause-marker.js";
 import { readBackgroundWorkEndedMarker } from "./background-work-ended.js";
 import { DEFAULT_WARM_OVERFLOW, WakeCoordinator } from "./wake-coordinator.js";
 import { TargetQueueWorker } from "./target-queue-worker.js";
@@ -6107,6 +6107,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   /** Pause reason/time read from the marker, per paused instance; dropped on any attention change of it, and at most
    *  NEEDS_PAUSE_TTL_MS old — so a recompute does not re-read the file every time (#1386 §4.3). */
   private readonly needsPauseCache = new Map<string, { reason: string | null; pausedAt: number | null; readAt: number }>();
+  /** M-4863 (#5607): quota-paused instances whose automatic or explicit resume failed (cleared on wake or unpause). */
+  private readonly quotaResumeFailed = new Map<string, number>();
   /** #2675: the nonce of each instance's posted card. */
   private readonly remoteCardPosts = new Map<string, string>();
   /** #2675: replies taken as a card's answer (`<chatId>|<messageId>` → monotonic expiry), so another bot's copy is dropped. */
@@ -14533,7 +14535,17 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       pauseReason: target => { this.liftSignInPauseAfterLoginChange(target); return readPauseReason(this.getInstanceDir(target)); },
       isRestarting: target => this.isInstanceRestarting(target),
       wake: async target => {
-        await this.lifecycle.wake(target, 30_000, undefined, { source: "coordinator" });
+        const wasQuota = isQuotaPause(readPauseReason(this.getInstanceDir(target)));
+        try {
+          await this.lifecycle.wake(target, 30_000, undefined, { source: "coordinator" });
+          this.quotaResumeFailed.delete(target);
+        } catch (err) {
+          if (wasQuota && isQuotaPause(readPauseReason(this.getInstanceDir(target)))) {
+            this.quotaResumeFailed.set(target, Date.now());
+            this.needsYou?.poke();
+          }
+          throw err;
+        }
         // The soft cap still applies: evict a different, unleased idle instance.
         this.enforceWarmCap(target);
       },
@@ -14602,10 +14614,18 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       if (!retryStoppedSession) throw new SessionOomStoppedError(false, readSessionOomStop(this.getInstanceDir(name)));
       return this.restartSingleInstance(name, { explicit: true });
     }
+    const wasQuota = this.lifecycle.isPaused(name) && isQuotaPause(readPauseReason(this.getInstanceDir(name)));
     const token = await this.acquireWakeSlot(name);
     try {
       if (reason) await this.lifecycle.wake(name, timeoutMs, undefined, { reason });
       else await this.lifecycle.wake(name, timeoutMs);
+      this.quotaResumeFailed.delete(name);
+    } catch (err) {
+      if (wasQuota && isQuotaPause(readPauseReason(this.getInstanceDir(name)))) {
+        this.quotaResumeFailed.set(name, Date.now());
+        this.needsYou?.poke();
+      }
+      throw err;
     } finally {
       this.releaseWakeSlot(name, token);
     }
@@ -15853,10 +15873,15 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     this.lifecycle.markActivitySeedNow(name);
     try {
       await start();
+      this.quotaResumeFailed.delete(name);
     } catch (err) {
       if (wasPaused && !this.daemons.has(name)) {
         writePausedMarker(instanceDir, pausedAt ?? Date.now(), reason);
         if (pausedLogin && isSignInPause(reason)) writePausedLogin(instanceDir, pausedLogin);
+        if (isQuotaPause(reason)) {
+          this.quotaResumeFailed.set(name, Date.now());
+          this.needsYou?.poke();
+        }
       }
       throw err;
     } finally {
@@ -18659,7 +18684,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         send: (target, text) => target === "/notices" ? this.recordWebNotice("fleet", text) : this.notifyInstanceTopic(target, text),
         warn: err => this.logger.warn({ err }, "Optional quota reminders held: could not retain dispatch state"),
       });
-      this.stopQuotaObserver = onUsageSnapshot(payload => { void this.quotaNotices?.observe(payload); });
+      this.stopQuotaObserver = onUsageSnapshot(payload => { void this.quotaNotices?.observe(payload); this.needsYou?.poke(); });
     }
     if (this.quotaReadTimer) clearInterval(this.quotaReadTimer);
     this.quotaReadTimer = setInterval(() => { void this.backgroundQuotaRead(); }, FleetManager.QUOTA_BACKGROUND_READ_MS);
@@ -26150,6 +26175,35 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return this.needsYou.webAcknowledge(id, principal);
   }
 
+  /** M-4863 (#5607): account identity + cached reset time (zero vendor API calls) for quota-paused agents. */
+  private usageAccountForInstance(
+    name: string,
+    pauseReason: string | null | undefined,
+    daemonResetAt: number | null,
+  ): import("./needs-you.js").UsageAccountInfo {
+    const backend = this.backendNameForInstance(name);
+    const profile = this.credentialProfileOf(name, backend);
+    const provider = usageProviderIdForBackend(backend);
+    const providerId = provider ? (profile ? `${provider}:${profile}` : provider) : null;
+    const resetsAt = daemonResetAt ?? (providerId ? cachedAccountResetAt(providerId) : null);
+    const resumeFailed = this.quotaResumeFailed?.has(name) ? true as const : undefined;
+    if (pauseReason === "opencode2_ultra") {
+      return {
+        key: profile ? `opencode2:google-ai:${profile}` : "opencode2:google-ai",
+        label: profile ? `OpenCode · Google AI · ${profile}` : "OpenCode · Google AI",
+        resetsAt,
+        ...(resumeFailed ? { resumeFailed } : {}),
+      };
+    }
+    const backendLabel = backend === "claude-code" ? "Claude" : BACKEND_LABELS[backend] ?? backend;
+    return {
+      key: `${provider ?? backend}:${profile ?? "default"}`,
+      label: profile ? `${backendLabel} · ${profile}` : backendLabel,
+      resetsAt,
+      ...(resumeFailed ? { resumeFailed } : {}),
+    };
+  }
+
   private needsYouInstances(): InstanceInput[] {
     const names = new Set<string>(Object.keys(this.fleetConfig?.instances ?? {}));
     for (const ch of this.classicChannels?.getAll() ?? []) names.add(ch.instanceName);
@@ -26206,9 +26260,27 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         })() } : null,
         modelSwitch: this.modelObservationForInstance(name)?.active ?? null,
         modelUnavailable: this.daemons.get(name)?.codexModelIssue?.() ?? null,
-        usageHold: isOpenCodeLimit(pauseReason)
-          ? { model: pauseReason === "opencode2_ultra" ? "Google AI Ultra" : "OpenCode 2", since: pausedAt ?? 0 }
-          : this.daemons.get(name)?.usageHold?.() ?? null,
+        usageHold: (() => {
+          if (isQuotaPause(pauseReason)) {
+            const account = this.usageAccountForInstance(name, pauseReason, null);
+            return {
+              model: pauseReason === "opencode2_ultra" ? "Google AI Ultra" : account.label,
+              since: pausedAt ?? 0,
+              account,
+            };
+          }
+          const daemonHold = this.daemons.get(name)?.usageHold?.() ?? null;
+          if (daemonHold) {
+            return { ...daemonHold, account: this.usageAccountForInstance(name, null, null) };
+          }
+          const pauseInfo = this.daemons.get(name)?.usagePauseInfo?.() ?? null;
+          if (pauseInfo) {
+            const account = this.usageAccountForInstance(name, null, pauseInfo.resetAt);
+            return { model: account.label, since: pauseInfo.since, account };
+          }
+          this.quotaResumeFailed?.delete(name);
+          return null;
+        })(),
         connectorSignin: this.daemons.get(name)?.connectorSignin?.() ?? null,
         mcpMissing: (() => { const m = this.daemons.get(name)?.mcpMissing?.(); return m ? { names: m.names, from: this.claudeProfileLabel(m.fromConfigDir), to: this.claudeProfileLabel(m.toConfigDir), since: m.since } : null; })(),
         nativeDeliveryHold: this.daemons.get(name)?.nativeDeliveryHold?.() ?? null,
