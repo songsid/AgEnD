@@ -313,11 +313,11 @@ export function createThread(list, scroller, opts) {
     return `<div class="ws-review-card">${content}<button type="button" data-trust="thread-control" class="btn btn-sm" data-act="openReview">${escAttr(tr("review.open"))}</button></div>`;
   }
 
-  function msgHtml(x, mentionLabels) {
+  function msgHtml(x) {
     // #1770: the label ("17:38", "Yesterday 17:38", "10/11 17:38") depends on today, so it is not part of the html a node
     // is kept by: it is written into the node (timeLabels) — crossing midnight relabels in place and reloads no preview.
     const time = x.ts ? `<span class="time" data-ts="${escAttr(x.ts)}" title="${escAttr(chatTimeFull(x.ts))}"></span>` : `<span class="time"></span>`;
-    if (x.outgoing) return outgoingHtml(x, mentionLabels);
+    if (x.outgoing) return outgoingHtml(x);
     // M-4428 PR3: a compaction line, in the page's words (the Fleet chat's opts.compactionLine); a page without them draws
     // the row's own text as any status line.
     const compaction = x.role === "status" && typeof opts.compactionLine === "function" ? opts.compactionLine(x) : null;
@@ -345,7 +345,7 @@ export function createThread(list, scroller, opts) {
     // M-3339: a contact request's badge (聯絡申請 #R… / 已准轉交 #R…) — escaped HTML from the Fleet chat's hook; a Hub passes none.
     const contact = typeof opts.contactBadge === "function" && x.contactTicket ? String(opts.contactBadge(x) || "") : "";
     // M-3092 (Hub rooms): another person's message, a bubble on the left (`msg-person`); the fleet never sets x.person.
-    return `<div class="msg ${u ? "user" : "agent"}${x.person ? " msg-person" : ""}" data-key="${escAttr(key)}" tabindex="-1">${act}<div class="meta"><span class="sender"${badge}>${escAttr(senderOf(x))}</span>${time}${ticks}${contact}</div>${quoteHtml(x.replyTo)}<div class="body">${clicked ? clickHtml(x.click) : reviewHtml(x) || `<div class="md">${x.externalAnswer ? escAttr(String(x.text || "")).replace(/\n/g,"<br>") : renderedMarkdown(x.text, x.role === "agent", opts.emojis, opts.mentions, mentionLabels, x.role === "user" || x.role === "agent" ? opts.taskRefs : undefined)}</div>`}${R().attachmentsHtml(x.attachments, { htmlCards: x.role === "agent" || x.htmlFileCards === true, goneTitle: tr(x.archived ? "chat.attNotKeptTitle" : "chat.attGone"), goneLabel: tr(x.archived ? "chat.attNotKept" : "chat.attUnavailable"), inlinePreviews: !PUBLIC_LINK(), textPreviews: true })}${buttons}</div>${Array.isArray(x.reactionBar) ? reactBarHtml(x, key, reactable) : R().reactionsHtml(x.reactions, tr("chat.reactedBy", x.instance || ""))}${tools}${resend}${ownNote}</div>`;
+    return `<div class="msg ${u ? "user" : "agent"}${x.person ? " msg-person" : ""}" data-key="${escAttr(key)}" tabindex="-1">${act}<div class="meta"><span class="sender"${badge}>${escAttr(senderOf(x))}</span>${time}${ticks}${contact}</div>${quoteHtml(x.replyTo)}<div class="body">${clicked ? clickHtml(x.click) : reviewHtml(x) || `<div class="md">${x.externalAnswer ? escAttr(String(x.text || "")).replace(/\n/g,"<br>") : renderedMarkdown(x.text, x.role === "agent", opts.emojis, opts.mentions, opts.mentionLabels?.(), x.role === "user" || x.role === "agent" ? opts.taskRefs : undefined)}</div>`}${R().attachmentsHtml(x.attachments, { htmlCards: x.role === "agent" || x.htmlFileCards === true, goneTitle: tr(x.archived ? "chat.attNotKeptTitle" : "chat.attGone"), goneLabel: tr(x.archived ? "chat.attNotKept" : "chat.attUnavailable"), inlinePreviews: !PUBLIC_LINK(), textPreviews: true })}${buttons}</div>${Array.isArray(x.reactionBar) ? reactBarHtml(x, key, reactable) : R().reactionsHtml(x.reactions, tr("chat.reactedBy", x.instance || ""))}${tools}${resend}${ownNote}</div>`;
   }
   /** M-3127: a room's words for its reaction controls (opts.reactText(key)), English when the page gives none. */
   function reactText(k, ...a) {
@@ -400,7 +400,7 @@ export function createThread(list, scroller, opts) {
    * progress() (the html does not hold the numbers, so a moving bar never redraws the bubble). No data-key: it is no
    * message yet (nothing replies to it, links to it or copies it).
    */
-  function outgoingHtml(x, mentionLabels) {
+  function outgoingHtml(x) {
     const st = x.outgoing.state, going = st === "queued" || st === "sending";
     const files = (x.files || []).map((f, i) => {
       const pic = f.url ? `<img class="out-pic" src="${escAttr(f.url)}" alt="${escAttr(f.name)}">` : `<span class="out-doc" aria-hidden="true"></span>`;
@@ -422,7 +422,7 @@ export function createThread(list, scroller, opts) {
       ? `${x.ts ? `<span class="time" data-ts="${escAttr(x.ts)}" title="${escAttr(chatTimeFull(x.ts))}"></span>` : ""}${R().deliveryHtml("failed", { failed: outFailedLabel() })}` : "";
     const state = going ? `<span class="out-state" role="status"><span class="out-spin" aria-hidden="true"></span>${escAttr(tr("chat.sending"))}</span>` : failedMeta;
     return `<div class="msg user out out-${st}" data-out="${escAttr(x.clientId)}"${going ? ' aria-busy="true"' : ""} tabindex="-1"><div class="meta"><span class="sender">${escAttr(x.sender)}</span>${state}</div>`
-      + `${quoteHtml(x.replyTo)}<div class="body">${x.text ? reviewHtml(x) || `<div class="md">${renderedMarkdown(x.text, false, opts.emojis, opts.mentions, mentionLabels, opts.taskRefs)}</div>` : ""}`
+      + `${quoteHtml(x.replyTo)}<div class="body">${x.text ? reviewHtml(x) || `<div class="md">${renderedMarkdown(x.text, false, opts.emojis, opts.mentions, opts.mentionLabels?.(), opts.taskRefs)}</div>` : ""}`
       + `${files ? `<div class="out-files">${files}</div>` : ""}</div>${cancel}${failed}</div>`;
   }
   const outgoingKeys = new Set();
@@ -1250,7 +1250,6 @@ export function createThread(list, scroller, opts) {
       if (rovingNode === v.node) rovingNode = null;
       stopIn(v.node); v.handle?.unmount(); v.node.remove(); nodes.delete(k);
     }
-    const mentionLabels = opts.mentionLabels?.();
     const newFolded = [];
     let prev = null, added = 0;
     for (const x of shown) {
@@ -1272,7 +1271,7 @@ export function createThread(list, scroller, opts) {
       }
       // Filling in older messages: a node drawn from this very message object is current — not drawn again.
       if (drawOpts.older && have && have.x === x) { prev = have.node; continue; }
-      const html = msgHtml(x, mentionLabels);
+      const html = msgHtml(x);
       if (!have || have.html !== html || (x.clientId && have.x.clientId !== x.clientId && entering.has("out:" + x.clientId))) {
         const stopped = have ? stopIn(have.node) : [];
         if (have) { pollNodes.delete(have.node); stale.delete(have.node); if (rovingNode === have.node) rovingNode = null; }
