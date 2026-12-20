@@ -21,6 +21,15 @@ const FORMAT = 1;
 
 export interface WebChatStoreLogger { warn(obj: unknown, msg?: string): void; debug?(obj: unknown, msg?: string): void }
 
+export interface WebChatStoreFs {
+  mkdir: typeof mkdir;
+  open: typeof open;
+  rename: typeof rename;
+  unlink: typeof unlink;
+}
+
+const DEFAULT_FS: WebChatStoreFs = { mkdir, open, rename, unlink };
+
 /** The rule instance paths are held to: no separator, no control character, no traversal. */
 export function isSafeInstanceDirName(name: string): boolean {
   return typeof name === "string" && name.length > 0 && name.length <= 128 && !/[/\\\u0000-\u001f\u007f]/.test(name) && name !== "." && !name.includes("..");
@@ -30,22 +39,26 @@ export class WebChatDiskStore {
   private readonly home: string;
   private readonly logger: WebChatStoreLogger;
   private readonly debounceMs: number;
+  private readonly fs: WebChatStoreFs;
   /**
    * Who the instance is now: a fleet agent's working directory, a ClassicBot room's channel. Written with the file
    * and required to match when it is read, so a later instance that only shares the name (deleted while the fleet was
    * down, then created again elsewhere) never gets another one's history. Null: not configured — not written.
    */
   private readonly ownerOf: (instance: string) => string | null;
-  /** instance → its pending write (a timer) and whether one is in flight. */
-  private readonly pending = new Map<string, { timer: ReturnType<typeof setTimeout> | null; writing: Promise<void> | null; again: boolean; snapshot: () => StoredWebChatMessage[] }>();
-  /** Instances forgotten: a write already under way must not bring the file back. */
-  private readonly gone = new Set<string>();
+  /** Monotonic per-instance generation, bumped on every remove() so any older write sees it is stale even if the name is reused. */
+  private readonly gen = new Map<string, number>();
+  /** instance → its pending debounced write timer, queued resnapshot flag, and latest snapshot callback. */
+  private readonly pending = new Map<string, { timer: ReturnType<typeof setTimeout> | null; again: boolean; snapshot: () => StoredWebChatMessage[] }>();
+  /** instance → currently executing disk op (write or remove); serialized per instance and always drained by flush(). */
+  private readonly active = new Map<string, Promise<void>>();
 
-  constructor(opts: { home: string; logger: WebChatStoreLogger; debounceMs?: number; ownerOf: (instance: string) => string | null }) {
+  constructor(opts: { home: string; logger: WebChatStoreLogger; debounceMs?: number; ownerOf: (instance: string) => string | null; fs?: WebChatStoreFs }) {
     this.home = opts.home;
     this.ownerOf = opts.ownerOf;
     this.logger = opts.logger;
     this.debounceMs = opts.debounceMs ?? 300;
+    this.fs = opts.fs ?? DEFAULT_FS;
   }
 
   pathOf(instance: string): string | null {
@@ -92,59 +105,70 @@ export class WebChatDiskStore {
     return d.messages;
   }
 
-  /** The instance's history changed: write it soon (debounced; one write in flight; the latest snapshot wins). */
+  /** The instance's history changed: write it soon (debounced; serialized per instance; the latest snapshot wins). */
   schedule(instance: string, snapshot: () => StoredWebChatMessage[]): void {
     if (!this.pathOf(instance)) return;
-    this.gone.delete(instance);
     let p = this.pending.get(instance);
-    if (!p) { p = { timer: null, writing: null, again: false, snapshot }; this.pending.set(instance, p); }
+    if (!p) { p = { timer: null, again: false, snapshot }; this.pending.set(instance, p); }
     p.snapshot = snapshot;
-    if (p.writing) { p.again = true; return; }
+    if (this.active.has(instance)) { p.again = true; return; }
     if (p.timer) return;
-    p.timer = setTimeout(() => { p!.timer = null; this.write(instance); }, this.debounceMs);
+    p.timer = setTimeout(() => { p!.timer = null; this.startWrite(instance); }, this.debounceMs);
     p.timer.unref?.();
   }
 
-  private write(instance: string): void {
+  private startWrite(instance: string): void {
     const p = this.pending.get(instance);
-    if (!p || this.gone.has(instance)) return;
+    if (!p || this.active.has(instance)) return;
+    const writeGen = this.gen.get(instance) ?? 0;
     const messages = p.snapshot();
-    p.writing = this.writeFile(instance, messages).catch((err) => {
+    p.again = false;
+    const op = this.writeFile(instance, messages, writeGen).catch((err) => {
       this.logger.warn({ instance, err: (err as Error).message }, "web chat history: could not be written");
     }).finally(() => {
-      p.writing = null;
-      if (p.again && !this.gone.has(instance)) { p.again = false; this.write(instance); }
-      else if (!p.timer) this.pending.delete(instance);
+      if (this.active.get(instance) === op) this.active.delete(instance);
+      const cur = this.pending.get(instance);
+      if (cur && cur.again && !this.active.has(instance)) {
+        this.startWrite(instance);
+      } else if (cur && !cur.timer && !cur.again) {
+        this.pending.delete(instance);
+      }
     });
+    this.active.set(instance, op);
   }
 
-  private async writeFile(instance: string, messages: StoredWebChatMessage[]): Promise<void> {
+  private async writeFile(instance: string, messages: StoredWebChatMessage[], writeGen: number): Promise<void> {
     const path = this.pathOf(instance)!;
     const owner = this.ownerOf(instance);
     if (owner === null) return;                       // not a configured instance: nothing to keep it for
+    if ((this.gen.get(instance) ?? 0) !== writeGen) return;
     const dir = join(this.home, "workspaces", instance);
-    await mkdir(dir, { recursive: true, mode: 0o700 });
+    await this.fs.mkdir(dir, { recursive: true, mode: 0o700 });
+    if ((this.gen.get(instance) ?? 0) !== writeGen) return;
     const tmp = `${path}.tmp-${process.pid}`;
     const body = JSON.stringify({ format: FORMAT, instance, owner, messages });
-    const fh = await open(tmp, constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | (constants.O_NOFOLLOW ?? 0), 0o600);
+    const fh = await this.fs.open(tmp, constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | (constants.O_NOFOLLOW ?? 0), 0o600);
     try {
       await fh.writeFile(body, "utf-8");
       await fh.sync();
     } finally { await fh.close(); }
-    if (this.gone.has(instance)) { await unlink(tmp).catch(() => {}); return; }
-    await rename(tmp, path);
+    if ((this.gen.get(instance) ?? 0) !== writeGen) { await this.fs.unlink(tmp).catch(() => {}); return; }
+    await this.fs.rename(tmp, path);
   }
 
-  /** Every pending write done (tests; a clean shutdown). */
+  /** Every pending write and removal done (tests; a clean shutdown). */
   async flush(): Promise<void> {
     for (;;) {
-      const busy = [...this.pending.entries()];
-      if (!busy.length) return;
-      for (const [instance, p] of busy) {
-        if (p.timer) { clearTimeout(p.timer); p.timer = null; this.write(instance); }
+      for (const [instance, p] of [...this.pending.entries()]) {
+        if (p.timer) { clearTimeout(p.timer); p.timer = null; this.startWrite(instance); }
+        else if (p.again && !this.active.has(instance)) { this.startWrite(instance); }
       }
-      await Promise.all([...this.pending.values()].map((p) => p.writing ?? Promise.resolve()));
-      if ([...this.pending.values()].every((p) => !p.writing && !p.timer && !p.again)) { this.pending.clear(); return; }
+      const running = [...this.active.values()];
+      if (running.length) {
+        await Promise.all(running);
+        continue;
+      }
+      if (![...this.pending.values()].some((p) => p.timer || p.again)) return;
     }
   }
 
@@ -152,12 +176,22 @@ export class WebChatDiskStore {
   async remove(instance: string): Promise<void> {
     const path = this.pathOf(instance);
     if (!path) return;
-    this.gone.add(instance);
+    this.gen.set(instance, (this.gen.get(instance) ?? 0) + 1);
     const p = this.pending.get(instance);
     if (p?.timer) { clearTimeout(p.timer); p.timer = null; }
-    if (p?.writing) await p.writing;
     this.pending.delete(instance);
-    await unlink(path).catch((err: NodeJS.ErrnoException) => { if (err.code !== "ENOENT") this.logger.warn({ instance, err: err.message }, "web chat history: could not be deleted"); });
-    await unlink(`${path}.tmp-${process.pid}`).catch(() => {});
+    const prev = this.active.get(instance) ?? Promise.resolve();
+    const op = prev.then(async () => {
+      await this.fs.unlink(path).catch((err: NodeJS.ErrnoException) => { if (err.code !== "ENOENT") this.logger.warn({ instance, err: err.message }, "web chat history: could not be deleted"); });
+      await this.fs.unlink(`${path}.tmp-${process.pid}`).catch(() => {});
+    }).finally(() => {
+      if (this.active.get(instance) === op) this.active.delete(instance);
+      const cur = this.pending.get(instance);
+      if (cur && cur.again && !this.active.has(instance)) {
+        this.startWrite(instance);
+      }
+    });
+    this.active.set(instance, op);
+    await op;
   }
 }
