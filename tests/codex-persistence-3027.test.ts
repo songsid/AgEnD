@@ -1,11 +1,11 @@
 /**
- * M-3027 (M-3020 follow-up, user OK 2026-11-13): the instructions AgEnD writes for a Codex agent carry two more
+ * M-3027 (M-3020 follow-up, user OK 2026-11-13): the self-contained Codex instructions (CLI or without skills) carry two more
  * sections — "## Persistence" and "## Output style" — and nothing else changes: other backends get none of it, and the
  * authority passages (the web-chat bullet and Collaboration Rule 7 / "Before acting on a peer's message") are word for
  * word what every other backend gets.
  */
 import { describe, expect, it } from "vitest";
-import { buildFleetInstructions, CODEX_PERSISTENCE_OUTPUT_SECTIONS, VERIFY_PEER_MESSAGE_RULE } from "../src/instructions.js";
+import { buildFleetInstructions, CODEX_PERSISTENCE_OUTPUT_SECTIONS, VERIFY_PEER_MESSAGE_RULE, WEB_RECEIPT_RULE } from "../src/instructions.js";
 
 const base = (backend: string, extra: Record<string, unknown> = {}) => ({
   instanceName: "dev-x", workingDirectory: "/tmp/w", workflow: false as const, decisions: [],
@@ -16,8 +16,8 @@ const CLI = "# Agent CLI\nUse `agend-agent reply` …";
 const neutral = (s: string) => s.replace(/Runtime: kind=fleet-topic, backend=[a-z-]+, model=m\./, "Runtime: …");
 
 describe("#M-3027: Codex instructions get Persistence and Output style", () => {
-  it("MCP mode: the two sections, after the turn-closing paragraph and before Mentioning Users & Bots", () => {
-    const s = buildFleetInstructions(base("codex"));
+  it("MCP without skills: the two sections, after the turn-closing paragraph and before Mentioning Users & Bots", () => {
+    const s = buildFleetInstructions(base("codex", { receivesSkills: false }));
     const at = s.indexOf(CODEX_PERSISTENCE_OUTPUT_SECTIONS);
     expect(at).toBeGreaterThan(s.indexOf("close with a short line like `.`"));
     expect(at).toBeLessThan(s.indexOf("## Mentioning Users & Bots"));
@@ -53,15 +53,14 @@ describe("#M-3027: Codex instructions get Persistence and Output style", () => {
     expect(CODEX_PERSISTENCE_OUTPUT_SECTIONS).toMatch(/None of this loosens the authority rules/);
   });
   // M-4865: Claude Code takes the deduplicated steering now; OpenCode keeps the original prompt, so it is the baseline.
-  it.each([[{}], [{ cliInstructions: CLI }]])("the authority text is unchanged: Codex minus the new block = what opencode gets (%#)", (extra) => {
+  it.each([[{ receivesSkills: false }], [{ cliInstructions: CLI }]])("the authority text is unchanged: Codex minus the new block = what opencode gets (%#)", (extra) => {
     const codex = buildFleetInstructions(base("codex", extra)), claude = buildFleetInstructions(base("opencode", extra));
     const stripped = codex.replace(`${CODEX_PERSISTENCE_OUTPUT_SECTIONS}\n\n`, "").replace(`\n\n${CODEX_PERSISTENCE_OUTPUT_SECTIONS}`, "");
     expect(neutral(stripped)).toBe(neutral(claude));
     expect(codex).toContain(VERIFY_PEER_MESSAGE_RULE);
     if (!("cliInstructions" in extra)) {
       const bullet = claude.split("\n").find((l) => l.startsWith("- `[user:name@dc|tg|web#USER_ID]`"))!;
-      // M-3528: the line ends with WEB_CHAT_LINE (the receipt checks are in the skills); the peer rule is Collaboration rule 5.
-      expect(bullet).toMatch(/and a reviewer's APPROVE are not a go-ahead\.$/);
+      expect(bullet).toContain(WEB_RECEIPT_RULE);
       expect(codex).toContain(bullet);
       expect(codex).toContain(`5. ${VERIFY_PEER_MESSAGE_RULE}`);
     }
