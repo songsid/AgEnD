@@ -1770,16 +1770,29 @@ function HubThread({ store, parkKey = "", name, panelKey, threadRef, extra = nul
     } else {
       e = makeHubThreadEntry("", doc, name, panelKey, extraRef.current, sink);
     }
-    const thread = e.thread, list = e.list;
+    const thread = e.thread, list = e.list, hostEl = host.current, sc = scroller.current;
     list.setAttribute("aria-label", name);
     list.classList.toggle("wrap-code", storedCodeWrap());
     th.current = thread;
     if (threadRef) threadRef.current = thread;
-    host.current.append(list);
-    thread.attach(scroller.current);
+    // W2-11: on warm reattach at the live bottom, reuse app.css's `.ws-resizing .thread > .msg` (content-visibility: auto)
+    // for the first paint frame so off-screen rows skip initial layout, then release immediately after paint.
+    const fastAttach = kept && e.scrollMemo == null;
+    if (fastAttach) hostEl.classList.add("ws-resizing");
+    hostEl.append(list);
+    thread.attach(sc);
     thread.render(store.messages(), kept ? { restore: e.scrollMemo } : undefined);
     if (kept) thread.refreshCards();
-    const sc = scroller.current;
+    let releaseFrame = null, releaseTimer = null;
+    if (fastAttach) {
+      const release = () => {
+        releaseFrame = null; releaseTimer = null;
+        hostEl.classList.remove("ws-resizing");
+        if (e.scrollMemo === null && sc) sc.scrollTop = sc.scrollHeight;
+      };
+      if (typeof requestAnimationFrame === "function") releaseFrame = requestAnimationFrame(() => { releaseTimer = setTimeout(release, 0); });
+      else releaseTimer = setTimeout(release, 0);
+    }
     // The next `before=` page when the reader is at the top, or when the held messages do not fill the view. createThread
     // already grows through what is held; a tall room at the bottom must not fetch the whole history on open.
     let paging = true;
@@ -1875,6 +1888,9 @@ function HubThread({ store, parkKey = "", name, panelKey, threadRef, extra = nul
     const offCells = installTableSelection(list, { phone });
     return () => {
       offActions(); offQuote(); offCells();
+      if (releaseFrame !== null && typeof cancelAnimationFrame === "function") cancelAnimationFrame(releaseFrame);
+      if (releaseTimer !== null) clearTimeout(releaseTimer);
+      hostEl.classList.remove("ws-resizing");
       paging = false;
       off(); offOpt(); offPanel(); wrapSet.delete(onWrap); sc.removeEventListener("scroll", onScroll); list.removeEventListener("click", thread.onClick);
       clearTimeout(clearAnnouncements); announcements.remove();

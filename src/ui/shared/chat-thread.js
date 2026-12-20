@@ -611,10 +611,14 @@ export function createThread(list, scroller, opts) {
     return node;
   }
 
+  let lastCodeWrap = null, htmlCardCount = 0;
   const isWrapped = () => (typeof opts.codeWrap === "function" ? !!opts.codeWrap() : !!(list.classList.contains("wrap-code") || list.closest?.(".wrap-code")));
   /** M-4524: keep every code block's Wrap button aria-pressed in sync with the thread's wrap state. */
-  function syncWrap(on = isWrapped()) {
-    const pressed = on ? "true" : "false";
+  function syncWrap(on = isWrapped(), force = false) {
+    const next = !!on;
+    if (!force && lastCodeWrap === next) return;
+    lastCodeWrap = next;
+    const pressed = next ? "true" : "false";
     for (const b of list.querySelectorAll('.codeblock .cb-head [data-act="toggleWrap"]')) b.setAttribute("aria-pressed", pressed);
   }
   // Code blocks: a header (language, Wrap, Copy); a long one is folded until opened. Built from nodes.
@@ -951,6 +955,7 @@ export function createThread(list, scroller, opts) {
     optB.onclick = () => { menu.open = false; opts.setPreviewOptIn(!P().optedIn()); };
     neverB.onclick = () => { menu.open = false; P().setNever(!P().never()); refreshCards(); };
     cardRefresh.set(ph, refresh);
+    htmlCardCount++;
     // #2053: a kept card is shown again later. A read still waiting when its chat left is dropped then: its answer —
     // whenever it comes — starts nothing (no preview, no panel without a new click), and the card is not left Loading
     // (shown again, it is refreshed: refreshCards).
@@ -959,6 +964,7 @@ export function createThread(list, scroller, opts) {
   }
   /** Re-read this device's preview choice on every card in this thread. */
   function refreshCards() {
+    if (!htmlCardCount) return;
     for (const node of list.querySelectorAll(".html-card[data-card], .html-card[data-att]")) { const f = cardRefresh.get(node); if (f) f(); }
   }
 
@@ -1153,6 +1159,13 @@ export function createThread(list, scroller, opts) {
     });
     return anchor;
   }
+  const sameMentionLabels = (a, b) => {
+    if (a === b) return true;
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+    return true;
+  };
+  let lastRenderedMsgs = null, lastRenderedMentionLabels = null, lastRenderedFocusOn = false, lastHasDynamic = false;
   /** Draw `next` (this instance's messages). `restore`: the scroll position to return to (null = the bottom). */
   function render(next, renderOpts = {}) {
     // M-3272: `keep` — a page of scroll-back: never pulled to the bottom (a page appended below the reader is read, not
@@ -1167,6 +1180,7 @@ export function createThread(list, scroller, opts) {
       nodes.clear(); pollNodes.clear(); outgoingKeys.clear(); rovingNode = null;
       drawnRows = []; wouldHide = 0;      // M-4432: nothing drawn, nothing hidden — said to the page below (reportJump)
       firstKey = null; fillingGaps = false;
+      lastRenderedMsgs = null; lastRenderedMentionLabels = null; lastRenderedFocusOn = false; lastHasDynamic = false; htmlCardCount = 0;
       armDay(); armPolls();
       list.textContent = "";
       opts.onEmpty(true);
@@ -1174,9 +1188,32 @@ export function createThread(list, scroller, opts) {
       return;
     }
     opts.onEmpty(false);
+    // W2-11: exact warm reattach fast path — when the store's projected view array and mention labels are identical
+    // and no row carries dynamic buttons/polls/outgoing state, the parked DOM is already current: skip draw()/msgHtml().
+    const curFocus = focusOn();
+    const curMentions = opts.mentionLabels?.();
+    if (msgs === lastRenderedMsgs && drawnRows.length > 0 && !renderOpts.refilter && !renderOpts.liveSteps
+      && !curFocus && !lastRenderedFocusOn && !lastHasDynamic && !outgoingKeys.size && !pollNodes.size
+      && sameMentionLabels(curMentions, lastRenderedMentionLabels)
+      && !("restore" in renderOpts && renderOpts.restore != null && startIndex() > 0)) {
+      { const day = dayKey(); if (day !== labelled) relabel(day); }
+      armDay(); armPolls();
+      const w = list.clientWidth || 0;
+      if (w && w !== lastFitWidth) { lastFitWidth = w; fitStatus(); }
+      const startAfter = startIndex();
+      if (startAfter > 0) scheduleGrow();
+      if ("restore" in renderOpts) {
+        unseen = 0;
+        if (renderOpts.restore == null) toBottom();
+        else { scroller.scrollTop = renderOpts.restore; pinned = nearBottom(); mark(); }
+      } else if (stick) toBottom();
+      askOlder();
+      reportJump();
+      return;
+    }
     // M-4708: Show all can restore hundreds of folded messages. Paint the tail first, as on a cold
     // open, but keep the mounted replies. A reader above the bottom needs the full range for anchoring.
-    if (focusOn()) fillingGaps = false;
+    if (curFocus) fillingGaps = false;
     else if (renderOpts.refilter && stick && wouldHide > THREAD_CHUNK) {
       firstKey = msgKey(msgs[Math.max(0, msgs.length - THREAD_TAIL)]);
       fillingGaps = true;
@@ -1184,6 +1221,9 @@ export function createThread(list, scroller, opts) {
     // A position to return to that is not the bottom needs the messages above it: all of them, at once (as before).
     if ("restore" in renderOpts && renderOpts.restore != null) firstKey = msgKey(msgs[0]);
     const added = draw({ liveSteps: renderOpts.liveSteps });
+    lastRenderedMsgs = msgs;
+    lastRenderedMentionLabels = curMentions;
+    lastRenderedFocusOn = curFocus;
     const startAfter = startIndex();
     if (firstKey === null || startAfter > 0) { firstKey = msgKey(msgs[startAfter]); scheduleGrow(); }
     if ("restore" in renderOpts) {
@@ -1252,11 +1292,12 @@ export function createThread(list, scroller, opts) {
     }
     const mentionLabels = opts.mentionLabels?.();
     const newFolded = [];
-    let prev = null, added = 0;
+    let prev = null, added = 0, hasDynamic = false;
     for (const x of shown) {
       const key = msgKey(x);
       let have = nodes.get(key);
       if (x.role === "activity") {
+        hasDynamic = true;
         // One node for the life of the group (a live turn, then the reply it becomes): its island is updated in place,
         // so what the reader opened stays open and nothing remounts or jumps.
         if (!have) {
@@ -1270,8 +1311,14 @@ export function createThread(list, scroller, opts) {
         prev = have.node;
         continue;
       }
-      // Filling in older messages: a node drawn from this very message object is current — not drawn again.
-      if (drawOpts.older && have && have.x === x) { prev = have.node; continue; }
+      if (x.buttons || x.outgoing || x.secretRequest) hasDynamic = true;
+      // Filling in older messages or reusing an identical non-interactive row: node is already current — skip msgHtml().
+      if (have && have.x === x && (drawOpts.older || (!x.buttons && !x.outgoing && !x.secretRequest && sameMentionLabels(have.mentionLabels, mentionLabels)))) {
+        const want = prev ? prev.nextSibling : list.firstChild;
+        if (have.node !== want) { if (have.node.parentNode === list) stopIn(have.node); list.insertBefore(have.node, want); }
+        prev = have.node;
+        continue;
+      }
       const html = msgHtml(x, mentionLabels);
       if (!have || have.html !== html || (x.clientId && have.x.clientId !== x.clientId && entering.has("out:" + x.clientId))) {
         const stopped = have ? stopIn(have.node) : [];
@@ -1285,12 +1332,12 @@ export function createThread(list, scroller, opts) {
         const wasGoing = have ? !!have.node.matches?.(GOING) : !!(x.clientId && wentOut.has(x.clientId));
         if (x.clientId) wentOut.delete(x.clientId);
         if (have) have.node.replaceWith(node); else added++;
-        have = { html, node, x }; nodes.set(key, have);
+        have = { html, node, x, mentionLabels }; nodes.set(key, have);
         if (node.querySelector(".poll-left[data-deadline]")) pollNodes.add(node);
         if (node.classList?.contains("status-line") && node.classList.contains("folded")) newFolded.push(node);
         if (wasGoing && !node.matches?.(GOING) && !node.classList.contains("out-failed")) settle(node, key);
         else if (settling.has(key)) { const a = settling.get(key), t2 = settleTarget(node); if (a.effect && t2) a.effect.target = t2; }
-      } else have.x = x;   // M-4381: its label is written when the node is made, and again when the day moves (below)
+      } else { have.x = x; have.mentionLabels = mentionLabels; }   // M-4381: its label is written when the node is made, and again when the day moves (below)
       if (x.outgoing && x.files && x.files.length) outgoingKeys.add(key); else outgoingKeys.delete(key);
       // A preceding post can change without changing this one. Keep previews mounted.
       if (x.roomMessage) have.node.classList.toggle("hub-continuation", x.hubContinuation === true);
@@ -1299,6 +1346,7 @@ export function createThread(list, scroller, opts) {
       if (have.node !== want) { if (have.node.parentNode === list) stopIn(have.node); list.insertBefore(have.node, want); }
       prev = have.node;
     }
+    lastHasDynamic = hasDynamic;
     { const day = dayKey(); if (day !== labelled) relabel(day); }
     armDay();
     armPolls();
@@ -1494,7 +1542,6 @@ export function createThread(list, scroller, opts) {
   function attach(sc) {
     if (!parked) watchReader(scroller, false);   // moved from the scroller it was made with
     parked = false;
-    lastFitWidth = -1;
     scroller = sc;
     watchReader(sc, true);
     if (ro) ro.disconnect();
@@ -1506,6 +1553,7 @@ export function createThread(list, scroller, opts) {
   function dispose(own = false) {
     closePicker();
     disposed = true;
+    lastRenderedMsgs = null; lastRenderedMentionLabels = null; lastRenderedFocusOn = false; lastHasDynamic = false; htmlCardCount = 0; lastCodeWrap = null;
     if (olderAsk !== null) { clearTimeout(olderAsk); olderAsk = null; }   // M-4432
     if (!parked) watchReader(scroller, false);
     if (ro) ro.disconnect();

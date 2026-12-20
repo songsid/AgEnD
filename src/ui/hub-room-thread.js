@@ -620,9 +620,15 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
   // `error`: the room read's (a refusal, or a read that failed with nothing read yet); `pageError`: the message pages'. Kept
   // apart (Prism on #4841): a page's outcome never writes over, or clears, what the room's read said.
   const st = { live: true, parked: false, revalidating: false, verified: false, readingUp: false, detail: null, messages: [], loaded: false, error: null, pageError: null, removed: false, more: false, view: [], pins: null };
-  let loadingOlder = false, findingQuoted = false, dirtyWhileParked = false, pinsDirty = false, revalidateSeq = 0;
+  let loadingOlder = false, findingQuoted = false, dirtyWhileParked = false, pinsDirty = false, viewDirty = true, revalidateSeq = 0;
   let cachedNamesMembers = null, cachedNamesLang = null, cachedNames = new Map();
   let cachedWorkers = [], cachedPendingAnswers = [], cachedOpenQuestions = [];
+  const detailRenderKey = (d) => {
+    if (!d) return "";
+    const r = d.room || {};
+    const ms = Array.isArray(d.members) ? d.members.map((m) => `${m?.id || ""}:${m?.kind || ""}:${m?.name || ""}`).join(",") : "";
+    return `${r.kind || ""}|${r.archived === true}|${r.agent?.reported === true}|${r.agent?.presence || ""}|${d.me?.id || ""}|${lang()}|${ms}`;
+  };
   const namesOf = () => {
     const members = st.detail?.members || null, curLang = lang();
     if (members === cachedNamesMembers && curLang === cachedNamesLang) return cachedNames;
@@ -707,6 +713,7 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
     if (!dropped) return;
     st.messages = kept;
     st.more = true;
+    viewDirty = true;
     const keptIds = new Set(kept.map((m) => m?.id).filter(Boolean));
     for (const id of rowAt.keys()) if (!keptIds.has(id)) rowAt.delete(id);
     for (const id of askAt.keys()) if (!keptIds.has(id)) { askAt.delete(id); liveAsk.delete(id); }
@@ -714,7 +721,7 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
   };
   const wipe = () => {
     st.detail = null; st.messages = []; st.view = []; st.pins = null;
-    st.loaded = false; st.more = false; st.verified = false; st.revalidating = false;
+    st.loaded = false; st.more = false; st.verified = false; st.revalidating = false; viewDirty = true;
     cachedWorkers = []; cachedPendingAnswers = []; cachedOpenQuestions = [];
     rowAt.clear(); askAt.clear(); liveAsk.clear(); entered.clear(); expanded.clear();
   };
@@ -723,7 +730,8 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
   const changed = (notice, arrival) => {
     settleEnded(); ordered(); trimLive();
     // W2-11: while parked with no active view subscribers, skip rebuilding the full thread projection until resume.
-    if (st.parked && subs.size === 0) return;
+    if (st.parked && subs.size === 0) { viewDirty = true; return; }
+    viewDirty = false;
     recomputeLive(); st.view = toThreadMessages(st.messages, { roomId, meId: st.detail?.me?.id || meId, ids, direct: st.detail?.room?.kind === "direct", expanded,
     summarise: st.detail?.room?.kind === "group" && (st.detail?.members || []).some((x) => x.kind === "assistant") && !closedNow(),
     names: namesOf(),
@@ -1117,10 +1125,12 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
       }
       if (seq !== revalidateSeq || st.parked) return;
       if (d?.ok) {
+        const prevKey = detailRenderKey(st.detail);
         a.take();
         if (st.removed || REFUSALS.has(st.error)) return;
         st.verified = true; st.revalidating = false; st.error = null;
-        changed();
+        if (!viewDirty && st.view.length > 0 && !outbox.list().length && detailRenderKey(st.detail) === prevKey) notify();
+        else changed();
         if (!st.loaded) { dirtyWhileParked = false; pinsDirty = false; void refresh(); return; }
         if (dirtyWhileParked) { dirtyWhileParked = false; void catchUp(); }
         if (pinsDirty || (pinsOn && st.pins === null)) { pinsDirty = false; void readPins(); }
