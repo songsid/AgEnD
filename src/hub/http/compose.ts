@@ -1703,7 +1703,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
         tail = tail.then(() => withHubOperation("hub.sse.project", async () => {
           if (key !== null) waiting.delete(key);
           if (ended) return;
-          if (replaying && (!complete || !scopeCurrent())) { complete = false; return; }
+          if (replaying && (!complete || event.audiencePerson && !scopeCurrent())) { complete = false; return; }
           const finishTiming = core.sendTiming?.start("sse.project");
           try {
             let data: Record<string, unknown> | null;
@@ -1716,12 +1716,16 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
                   // Even a fast stream must yield between batches: hundreds of ready
                   // promise continuations can otherwise delay socket polling together.
                   await withGroupProjection(projectionLife.signal, async () => {
+                    if (replaying) {
+                      if (!member || member.subject !== streamPerson || !scopeCurrent()) { complete = false; return; }
+                      return writeProjection(event, groupRooms.replayEvent(member, event), true);
+                    }
                     if (fast && member && route && !event.removedPerson) {
                       if (!fast.current()) return close();
                       const projected = groupRooms.streamEvent(member, event, unread, route);
                       if (projected !== undefined) return writeProjection(event, projected, true, undefined, dispatch);
                     }
-                    await groupRooms.event(ctx, event, unread, data => writeProjection(event, data), replaying);
+                    await groupRooms.event(ctx, event, unread, data => writeProjection(event, data));
                   });
                   return;
                 }
@@ -1772,7 +1776,11 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       // Snapshot, attach and queue without yielding. Live callbacks append
       // after the replay barrier, sharing the same pacing and 64-event limit.
       const off = groupRooms.subscribe(streamPerson, (...args) => enqueue(false, ...args));
+      let flushed: (() => void) | undefined;
       if (last) {
+        // Keep the queue ordered, but let the opening bytes reach the socket
+        // before any reconnect work competes with other tabs opening.
+        tail = new Promise<void>(resolve => { flushed = () => { setImmediate(resolve); }; });
         for (const event of window?.pending?.splice(0) ?? []) enqueue(true, event);
         tail = tail.then(() => {
           if (ended || !live() || !ctx.isCurrent?.() || fast && !fast.current()) return close();
@@ -1808,7 +1816,10 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       catch { close(); return; }
       streams.add(close); res.on("close", close);
       if (initialNotices && (!res.write(`event: notices\ndata: ${JSON.stringify({ notices: initialNotices })}\n\n`))) return close();
-      if (!res.write(": connected\n\n" + (!last && window ? window.checkpoint(window.through) : ""))) close();
+      const connected = ": connected\n\n";
+      if (flushed) {
+        if (!res.write(connected, flushed)) close();
+      } else if (!res.write(connected + (window?.checkpoint(window.through) ?? ""))) close();
       return;
     }
     if (path === "/hub/v1/rooms") {

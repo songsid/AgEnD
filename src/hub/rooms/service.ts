@@ -2067,38 +2067,49 @@ export class HubGroupRooms {
 
   /** Deliver in the same synchronous turn as the fresh membership and history-floor checks. */
   async event(ctx: HubRequestContext, event: RoomEvent, snapshot: UnreadSnapshot | undefined,
-    deliver: (data: Record<string, unknown> | null) => void, replay = false): Promise<void> {
+    deliver: (data: Record<string, unknown> | null) => void): Promise<void> {
     const me = await this.who(ctx);
     const data = this.core.atomic(db => {
       if (event.removedPerson) return event.removedPerson === me ? event.data : null;
       const member = db.prepare("SELECT * FROM hub_room_members WHERE room_id=? AND kind='person' AND subject=?").get(event.roomId, me) as MemberRow | undefined;
-      if (!member) return null;
-      if (replay) {
-        const { roomId, data } = event;
-        if (event.type === "message.added" || event.type === "message.updated") {
-          const row = db.prepare("SELECT * FROM hub_room_posts WHERE room_id=? AND id=?").get(roomId, data.messageId) as PostRow | undefined;
-          if (!row || row.sequence !== event.sequence || row.sequence < member.joined_sequence) return null;
-          const projected: Record<string, unknown> = { roomId, message: this.projection(row, db) };
-          if (data.parentId !== undefined) {
-            if (row.answer_to !== data.parentId) return null;
-            const parent = db.prepare("SELECT * FROM hub_room_posts WHERE room_id=? AND id=? AND sequence>=?")
-              .get(roomId, row.answer_to, member.joined_sequence) as PostRow | undefined;
-            if (!parent) return null;
-            projected.parent = { id: parent.id, ask: this.projection(parent, db).ask };
-          }
-          event = { ...event, data: projected };
-        } else if (event.type === "presence.changed") {
-          const memberId = data.memberId;
-          if (typeof memberId !== "string" || !db.prepare(
-            "SELECT 1 FROM hub_room_members WHERE room_id=? AND kind IN ('assistant','agent') AND subject=?"
-          ).get(roomId, memberId)) return null;
-          const status = memberId === "assistant" ? { presence: this.assistant.presence(roomId) } : this.agents.presence(memberId, db);
-          event = { ...event, data: { roomId, memberId, ...status } };
-        }
-      }
-      return this.projectEvent(db, member, event, snapshot);
+      return member ? this.projectEvent(db, member, event, snapshot) : null;
     }, this.fence(ctx));
     deliver(data);
+  }
+
+  /** Replay uses this tab's fresh stream enrollment, never another tab's
+   * projection. The caller checks its authority epoch and policy version
+   * immediately before this read and again before writing, without yielding. */
+  replayEvent(enrolled: MemberRow, event: RoomEvent) {
+    if (event.audiencePerson || event.removedPerson || enrolled.room_id !== event.roomId) return null;
+    return this.core.atomic(db => {
+      const member = db.prepare("SELECT * FROM hub_room_members WHERE room_id=? AND kind='person' AND subject=?")
+        .get(event.roomId, enrolled.subject) as MemberRow | undefined;
+      if (!member || member.id !== enrolled.id || member.joined_sequence !== enrolled.joined_sequence ||
+          member.role !== enrolled.role) return null;
+      const { roomId, data } = event;
+      if (event.type === "message.added" || event.type === "message.updated") {
+        const row = db.prepare("SELECT * FROM hub_room_posts WHERE room_id=? AND id=?").get(roomId, data.messageId) as PostRow | undefined;
+        if (!row || row.sequence !== event.sequence || row.sequence < member.joined_sequence) return null;
+        const projected: Record<string, unknown> = { roomId, message: this.projection(row, db) };
+        if (data.parentId !== undefined) {
+          if (row.answer_to !== data.parentId) return null;
+          const parent = db.prepare("SELECT * FROM hub_room_posts WHERE room_id=? AND id=? AND sequence>=?")
+            .get(roomId, row.answer_to, member.joined_sequence) as PostRow | undefined;
+          if (!parent) return null;
+          projected.parent = { id: parent.id, ask: this.projection(parent, db).ask };
+        }
+        event = { ...event, data: projected };
+      } else if (event.type === "presence.changed") {
+        const memberId = data.memberId;
+        if (typeof memberId !== "string" || !db.prepare(
+          "SELECT 1 FROM hub_room_members WHERE room_id=? AND kind IN ('assistant','agent') AND subject=?"
+        ).get(roomId, memberId)) return null;
+        const status = memberId === "assistant" ? { presence: this.assistant.presence(roomId) } : this.agents.presence(memberId, db);
+        event = { ...event, data: { roomId, memberId, ...status } };
+      }
+      return this.projectEvent(db, member, event, undefined);
+    });
   }
 
   private projectEvent(db: DB, member: MemberRow, event: RoomEvent, snapshot: UnreadSnapshot | undefined) {

@@ -717,3 +717,41 @@ it.each(["epoch", "missing-post", "unrecordable", "routing"] as const)(
     }
   },
 );
+
+it("replays one group post only to the tab whose own history floor permits it", async () => {
+  const hub = await s3bRig({ realAudit: true });
+  const stop = new AbortController();
+  const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(5000)]);
+  try {
+    await mountAuthority(hub);
+    const people = ["early", "late"].map(name => personKeyString(hub.addPerson(name)));
+    const admin = await hub.signIn("admin");
+    const viewers = [await hub.signIn("early"), await hub.signIn("late")];
+    const id = (await hub.call(admin, "POST", "/hub/v1/rooms", { name: "Floors", people })).json.room.id;
+    const post = await hub.call(admin, "POST", `/hub/v1/rooms/${id}/messages`,
+      { text: "only for early", idempotencyKey: randomUUID() });
+    const sequence = hub.db.prepare("SELECT sequence FROM hub_room_posts WHERE id=?").pluck().get(post.json.id) as number;
+    hub.db.prepare("UPDATE hub_room_members SET joined_sequence=? WHERE room_id=? AND subject=?")
+      .run(sequence + 1, id, people[1]);
+    const subscribe = vi.spyOn(HubGroupRooms.prototype, "subscribe");
+    try {
+      const first = new AbortController();
+      const cursors = await Promise.all(viewers.map(async v => {
+        const stream = await openStream(hub.base, v.cookie, AbortSignal.any([signal, first.signal]));
+        return (await stream.until("id: ")).match(/^id: (.+)$/m)![1];
+      }));
+      first.abort();
+      const rooms = subscribe.mock.contexts[0] as HubGroupRooms;
+      rooms.publish({ type: "message.updated", roomId: id, sequence,
+        data: { roomId: id, message: { id: post.json.id, text: "discard producer bytes" } } });
+      const [early, late] = await Promise.all(viewers.map(async (v, i) =>
+        (await openStream(hub.base, v.cookie, signal, cursors[i])).until("room.resume")));
+      expect(early).toContain("only for early");
+      expect(early).not.toContain("discard producer bytes");
+      expect(early).toContain('{"complete":true}');
+      expect(late).not.toContain("event: message.updated");
+      expect(late).not.toContain("only for early");
+      expect(late).toContain('{"complete":false}');
+    } finally { subscribe.mockRestore(); }
+  } finally { stop.abort(); await hub.close(); }
+});

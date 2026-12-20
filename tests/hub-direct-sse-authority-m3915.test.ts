@@ -1,3 +1,4 @@
+import { HubGroupRooms } from "../src/hub/rooms/service.js";
 import { afterEach, expect, it, vi } from "vitest";
 import { randomUUID, createHash } from "node:crypto";
 import { s3bRig } from "./helpers/hub-s3b-rig.js";
@@ -330,4 +331,30 @@ it("reprojects a disconnected direct receipt and refuses the old cursor after gr
   const denied = await open(cursor);
   expect(denied).toContain('{"complete":false}');
   expect(denied).not.toContain(w.text);
+});
+
+it("fences a direct grant revoked between reconnect enrollment and replay", async () => {
+  const w = await world(true);
+  const path = r!.base + "/hub/v1/rooms/events";
+  const first = new AbortController();
+  const headers = { Cookie: w.a.cookie };
+  const response = await fetch(path, { headers, signal: AbortSignal.any([first.signal, AbortSignal.timeout(5000)]) });
+  const firstChunk = await response.body!.getReader().read();
+  const cursor = new TextDecoder().decode(firstChunk.value).match(/^id: (.+)$/m)![1];
+  first.abort();
+  await w.receipt();
+  const subscribe = HubGroupRooms.prototype.subscribe;
+  let revoked = 0;
+  vi.spyOn(HubGroupRooms.prototype, "subscribe").mockImplementationOnce(function (this: HubGroupRooms, person, listener) {
+    const off = subscribe.call(this, person, listener);
+    revoked = r!.db.prepare("UPDATE hub_grants SET state='revoked' WHERE id=?").run(w.grantId).changes;
+    return off;
+  });
+  const reconnect = await fetch(path, { headers: { ...headers, "Last-Event-ID": cursor }, signal: AbortSignal.timeout(5000) });
+  expect(reconnect.status).toBe(200);
+  const wire = await reconnect.text();
+  expect(revoked).toBe(1);
+  expect(wire).not.toContain(w.text);
+  expect(wire).not.toContain("event: message.updated");
+  expect(wire).not.toContain('{"complete":true}');
 });
