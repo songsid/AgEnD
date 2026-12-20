@@ -120,23 +120,57 @@ const MENTION_IDS = /<(@!?|@&|#)(\d{15,25})>/g;
 const MENTION_KINDS = { "@": "u", "@!": "u", "@&": "r", "#": "c" };
 /** A text that may name a task card (#M-3, #s3): the quick test before the exact one. */
 const TASK_REF_HINT = /#[MmSs]-?\d/;
+const labelMetaCache = new WeakMap();
+function getLabelMeta(labels) {
+  let meta = labelMetaCache.get(labels);
+  if (meta) return meta;
+  const dedup = [], seen = new Set();
+  let allAt = true;
+  for (let i = 0; i < labels.length; i++) {
+    const l = labels[i];
+    if (typeof l !== "string" || l.length <= 1 || seen.has(l)) continue;
+    seen.add(l);
+    dedup.push(l);
+    if (l.charCodeAt(0) !== 64) allAt = false;
+  }
+  if (dedup.length > 1) dedup.sort((a, b) => b.length - a.length || (a < b ? -1 : a > b ? 1 : 0));
+  meta = { canonical: dedup, allAt };
+  labelMetaCache.set(labels, meta);
+  return meta;
+}
 export function renderedMarkdown(text, cards, emojis, mentions, labels, taskRefs) {
   const src = typeof text === "string" ? text : String(text == null ? "" : text);
   let sig = cards ? "c" : "-";
-  // M-3092: a Hub room's mention labels change the drawing, so they are part of its key.
-  if (Array.isArray(labels) && labels.length) sig += `|L${labels.join("\u0001")}`;
+  const hasNul = src.includes("\u0000");
+  const seen = hasNul ? src.replace(/\u0000/g, "") : src;
+  // M-3092 / M-4849 W2-10: only mention labels actually present in `seen` affect the rendered HTML.
+  // Canonicalizing (dedupe + deterministic sort) and scoping the key to matched labels prevents member order
+  // or unrelated joins/leaves from busting mdCache across unaffected messages.
+  let activeLabels = null;
+  if (Array.isArray(labels) && labels.length) {
+    const { canonical, allAt } = getLabelMeta(labels);
+    if (canonical.length && (!allAt || seen.includes("@"))) {
+      for (let i = 0; i < canonical.length; i++) {
+        const l = canonical[i];
+        if (seen.includes(l)) {
+          if (!activeLabels) activeLabels = [l];
+          else activeLabels.push(l);
+        }
+      }
+      if (activeLabels) sig += `|L${activeLabels.join("\u0001")}`;
+    }
+  }
   // A person's or an agent's task numbers are chips while the page knows the card (what it knows, its words included, is in the key).
   if (typeof taskRefs === "function" && typeof R().taskRefCodes === "function" && TASK_REF_HINT.test(src)) for (const code of R().taskRefCodes(src)) { const info = taskRefs(code); sig += `|t${code}=${info && typeof info === "object" ? JSON.stringify(info) : "-"}`; }
   if (src.includes("<")) {
     // Read as renderMarkdown reads it: it drops NUL first (its placeholder mark), so "<@\0id>" is a mention there too.
-    const seen = src.includes("\u0000") ? src.replace(/\u0000/g, "") : src;
     for (const m of seen.matchAll(EMOJI_IDS)) sig += `|e${m[1]}${emojis && emojis(m[1]) ? 1 : 0}`;
     for (const m of seen.matchAll(MENTION_IDS)) { const name = mentions ? mentions(MENTION_KINDS[m[1]], m[2]) : null; sig += `|m${m[1]}${m[2]}=${typeof name === "string" ? name.length + ":" + name : "-"}`; }
   }
   const key = `${sig}\u0000${src}`;
   let html = mdCache.get(key);
-  // The fleet's call is unchanged; only a Hub room passes its mention labels (M-3092).
-  if (html === undefined) html = Array.isArray(labels) && labels.length ? R().renderMarkdown(src, { htmlCards: cards, emojis, mentions, mentionLabels: labels })
+  // The fleet's call is unchanged; only a Hub room passes its matched mention labels (M-3092).
+  if (html === undefined) html = activeLabels ? R().renderMarkdown(src, { htmlCards: cards, emojis, mentions, mentionLabels: activeLabels })
     : typeof taskRefs === "function" ? R().renderMarkdown(src, { htmlCards: cards, emojis, mentions, taskRefs })
     : R().renderMarkdown(src, { htmlCards: cards, emojis, mentions });
   else mdCache.delete(key);
@@ -279,11 +313,11 @@ export function createThread(list, scroller, opts) {
     return `<div class="ws-review-card">${content}<button type="button" data-trust="thread-control" class="btn btn-sm" data-act="openReview">${escAttr(tr("review.open"))}</button></div>`;
   }
 
-  function msgHtml(x) {
+  function msgHtml(x, mentionLabels) {
     // #1770: the label ("17:38", "Yesterday 17:38", "10/11 17:38") depends on today, so it is not part of the html a node
     // is kept by: it is written into the node (timeLabels) — crossing midnight relabels in place and reloads no preview.
     const time = x.ts ? `<span class="time" data-ts="${escAttr(x.ts)}" title="${escAttr(chatTimeFull(x.ts))}"></span>` : `<span class="time"></span>`;
-    if (x.outgoing) return outgoingHtml(x);
+    if (x.outgoing) return outgoingHtml(x, mentionLabels);
     // M-4428 PR3: a compaction line, in the page's words (the Fleet chat's opts.compactionLine); a page without them draws
     // the row's own text as any status line.
     const compaction = x.role === "status" && typeof opts.compactionLine === "function" ? opts.compactionLine(x) : null;
@@ -311,7 +345,7 @@ export function createThread(list, scroller, opts) {
     // M-3339: a contact request's badge (聯絡申請 #R… / 已准轉交 #R…) — escaped HTML from the Fleet chat's hook; a Hub passes none.
     const contact = typeof opts.contactBadge === "function" && x.contactTicket ? String(opts.contactBadge(x) || "") : "";
     // M-3092 (Hub rooms): another person's message, a bubble on the left (`msg-person`); the fleet never sets x.person.
-    return `<div class="msg ${u ? "user" : "agent"}${x.person ? " msg-person" : ""}" data-key="${escAttr(key)}" tabindex="-1">${act}<div class="meta"><span class="sender"${badge}>${escAttr(senderOf(x))}</span>${time}${ticks}${contact}</div>${quoteHtml(x.replyTo)}<div class="body">${clicked ? clickHtml(x.click) : reviewHtml(x) || `<div class="md">${x.externalAnswer ? escAttr(String(x.text || "")).replace(/\n/g,"<br>") : renderedMarkdown(x.text, x.role === "agent", opts.emojis, opts.mentions, opts.mentionLabels?.(), x.role === "user" || x.role === "agent" ? opts.taskRefs : undefined)}</div>`}${R().attachmentsHtml(x.attachments, { htmlCards: x.role === "agent" || x.htmlFileCards === true, goneTitle: tr(x.archived ? "chat.attNotKeptTitle" : "chat.attGone"), goneLabel: tr(x.archived ? "chat.attNotKept" : "chat.attUnavailable"), inlinePreviews: !PUBLIC_LINK(), textPreviews: true })}${buttons}</div>${Array.isArray(x.reactionBar) ? reactBarHtml(x, key, reactable) : R().reactionsHtml(x.reactions, tr("chat.reactedBy", x.instance || ""))}${tools}${resend}${ownNote}</div>`;
+    return `<div class="msg ${u ? "user" : "agent"}${x.person ? " msg-person" : ""}" data-key="${escAttr(key)}" tabindex="-1">${act}<div class="meta"><span class="sender"${badge}>${escAttr(senderOf(x))}</span>${time}${ticks}${contact}</div>${quoteHtml(x.replyTo)}<div class="body">${clicked ? clickHtml(x.click) : reviewHtml(x) || `<div class="md">${x.externalAnswer ? escAttr(String(x.text || "")).replace(/\n/g,"<br>") : renderedMarkdown(x.text, x.role === "agent", opts.emojis, opts.mentions, mentionLabels, x.role === "user" || x.role === "agent" ? opts.taskRefs : undefined)}</div>`}${R().attachmentsHtml(x.attachments, { htmlCards: x.role === "agent" || x.htmlFileCards === true, goneTitle: tr(x.archived ? "chat.attNotKeptTitle" : "chat.attGone"), goneLabel: tr(x.archived ? "chat.attNotKept" : "chat.attUnavailable"), inlinePreviews: !PUBLIC_LINK(), textPreviews: true })}${buttons}</div>${Array.isArray(x.reactionBar) ? reactBarHtml(x, key, reactable) : R().reactionsHtml(x.reactions, tr("chat.reactedBy", x.instance || ""))}${tools}${resend}${ownNote}</div>`;
   }
   /** M-3127: a room's words for its reaction controls (opts.reactText(key)), English when the page gives none. */
   function reactText(k, ...a) {
@@ -333,7 +367,8 @@ export function createThread(list, scroller, opts) {
   }
   /** M-3127: a reaction control `el` (its message key and emoji) → the page's react(message, emoji, on). */
   function reactFrom(el, on) {
-    const x = msgs.find(y => msgKey(y) === el.dataset.arg);
+    const key = el.dataset.arg;
+    const x = nodes.get(key)?.x ?? msgs.find(y => msgKey(y) === key);
     if (x && typeof el.dataset.emoji === "string") opts.react?.(x, el.dataset.emoji, on);
   }
   /** M-3127: the quick picker under a message's Add reaction (one open at a time; Escape or a pick closes it). */
@@ -365,7 +400,7 @@ export function createThread(list, scroller, opts) {
    * progress() (the html does not hold the numbers, so a moving bar never redraws the bubble). No data-key: it is no
    * message yet (nothing replies to it, links to it or copies it).
    */
-  function outgoingHtml(x) {
+  function outgoingHtml(x, mentionLabels) {
     const st = x.outgoing.state, going = st === "queued" || st === "sending";
     const files = (x.files || []).map((f, i) => {
       const pic = f.url ? `<img class="out-pic" src="${escAttr(f.url)}" alt="${escAttr(f.name)}">` : `<span class="out-doc" aria-hidden="true"></span>`;
@@ -387,13 +422,15 @@ export function createThread(list, scroller, opts) {
       ? `${x.ts ? `<span class="time" data-ts="${escAttr(x.ts)}" title="${escAttr(chatTimeFull(x.ts))}"></span>` : ""}${R().deliveryHtml("failed", { failed: outFailedLabel() })}` : "";
     const state = going ? `<span class="out-state" role="status"><span class="out-spin" aria-hidden="true"></span>${escAttr(tr("chat.sending"))}</span>` : failedMeta;
     return `<div class="msg user out out-${st}" data-out="${escAttr(x.clientId)}"${going ? ' aria-busy="true"' : ""} tabindex="-1"><div class="meta"><span class="sender">${escAttr(x.sender)}</span>${state}</div>`
-      + `${quoteHtml(x.replyTo)}<div class="body">${x.text ? reviewHtml(x) || `<div class="md">${renderedMarkdown(x.text, false, opts.emojis, opts.mentions, opts.mentionLabels?.(), opts.taskRefs)}</div>` : ""}`
+      + `${quoteHtml(x.replyTo)}<div class="body">${x.text ? reviewHtml(x) || `<div class="md">${renderedMarkdown(x.text, false, opts.emojis, opts.mentions, mentionLabels, opts.taskRefs)}</div>` : ""}`
       + `${files ? `<div class="out-files">${files}</div>` : ""}</div>${cancel}${failed}</div>`;
   }
+  const outgoingKeys = new Set();
   /** The pending bubbles' upload bars and percentages, as their files stand now (in place: CSSOM, no redraw). */
   function progress() {
-    for (const v of nodes.values()) {
-      const x = v.x;
+    for (const k of outgoingKeys) {
+      const v = nodes.get(k);
+      const x = v?.x;
       if (!x || !x.outgoing || !x.files || !x.files.length) continue;
       for (const el of v.node.querySelectorAll(".out-file[data-i]")) {
         const f = x.files[Number(el.dataset.i)];
@@ -543,10 +580,11 @@ export function createThread(list, scroller, opts) {
     }
   }
   // #1823: while an open poll is on screen, its time left is rewritten every second.
+  const pollNodes = new Set();
   let pollTick = null;
   function armPolls() {
-    const open = nodes.size > 0 && !!list.querySelector(".poll-left[data-deadline]");
-    if (open && !pollTick) pollTick = setInterval(() => pollLeft(list), 1000);
+    const open = pollNodes.size > 0;
+    if (open && !pollTick) pollTick = setInterval(() => { for (const n of pollNodes) pollLeft(n); }, 1000);
     else if (!open && pollTick) { clearInterval(pollTick); pollTick = null; }
   }
 
@@ -965,37 +1003,52 @@ export function createThread(list, scroller, opts) {
     const want = f > 0.001 && f < 0.999 ? (1 - f) + "px" : "0px";
     if (want !== snapped) { snapped = want; list.style.setProperty("--thread-snap", want); }
   }
+  let lastFitWidth = -1;
   // Sizes change without a scroll event (layout after the render, the dock under the thread): while pinned, the view
   // stays flush with the bottom; a reader who scrolled up is never moved.
-  const resized = () => { fitStatus(); if (pinned && !atBottom()) toBottom(); reportJump(); };
+  // M-4849 W2-10: height-only resizes (composer growing while typing, new messages appending) do not change line wrap, so
+  // skip scanning folded status lines when list.clientWidth is positive and unchanged.
+  const resized = () => {
+    const w = list.clientWidth || 0;
+    if (w === 0 || w !== lastFitWidth) { lastFitWidth = w; fitStatus(); }
+    if (pinned && !atBottom()) toBottom();
+    reportJump();
+  };
   /**
    * The user (hmsg-d6ac6dfb): a folded status line whose first two rows fit is plain two lines, no control; one with a
-   * row clipped at the width it is drawn at gets its "open" control (`overflows`). Measured after each draw and resize;
-   * a line with more than two rows always overflows (data-lines). Nothing laid out (no width): the guess it was drawn with.
+   * row clipped at the width it is drawn at gets its "open" control (`overflows`). Measured in two phases (all reads
+   * before any classList writes: M-4849 W2-10) so N folded status lines trigger at most one layout instead of N.
    */
-  function fitStatus() {
-    for (const m of list.querySelectorAll(".msg.status-line.folded")) if (!fitLine(m)) stale.add(m);
-    if (stale.size) watchStale();
-  }
-  /**
-   * One folded line; false when it was not measured because its contents are skipped. M-3486: a line whose contents the
-   * browser is skipping (content-visibility on the row while the split divider is dragged, #4277) is not measured:
-   * reading a size inside it lays that row out on its own, then locks it again — once per line, each frame (4,560 forced
-   * layouts in one drag of two real chats). It keeps its last answer until it is shown again (watchStale).
-   */
-  function fitLine(m) {
-    const btn = m.querySelector(".st-more");
-    if (!btn || btn.dataset.lines) return true;
-    const rows = [...m.querySelectorAll(".st-ln")].slice(0, STATUS_FOLD_LINES);
-    if (rows[0]?.checkVisibility && !rows[0].checkVisibility({ contentVisibilityAuto: true })) return false;
-    let measured = false, over = false;
-    for (const row of rows) {
-      if (!row.clientWidth) continue;
-      measured = true;
-      if (row.scrollWidth > row.clientWidth + 1) over = true;
+  function fitLines(targets) {
+    const writes = [];
+    const skipped = [];
+    // Phase 1 (reads only)
+    for (const m of targets) {
+      if (!m || m.isConnected === false) continue;
+      const btn = m.querySelector(".st-more");
+      if (!btn || btn.dataset.lines) continue;
+      const rows = [...m.querySelectorAll(".st-ln")].slice(0, STATUS_FOLD_LINES);
+      if (rows[0]?.checkVisibility && !rows[0].checkVisibility({ contentVisibilityAuto: true })) {
+        skipped.push(m);
+        continue;
+      }
+      let measured = false, over = false;
+      for (const row of rows) {
+        if (!row.clientWidth) continue;
+        measured = true;
+        if (row.scrollWidth > row.clientWidth + 1) over = true;
+      }
+      if (measured && m.classList.contains("overflows") !== over) writes.push([m, over]);
     }
-    if (measured && m.classList.contains("overflows") !== over) m.classList.toggle("overflows", over);
-    return true;
+    // Phase 2 (writes only)
+    for (let i = 0; i < writes.length; i++) writes[i][0].classList.toggle("overflows", writes[i][1]);
+    return skipped;
+  }
+  function fitStatus(targets = null) {
+    const listTargets = targets ?? list.querySelectorAll(".msg.status-line.folded");
+    const skipped = fitLines(listTargets);
+    for (let i = 0; i < skipped.length; i++) stale.add(skipped[i]);
+    if (stale.size) watchStale();
   }
   /**
    * #4295 review (Prism): a skipped line is measured as soon as it is shown again — the drag ended, or it was scrolled to —
@@ -1008,7 +1061,10 @@ export function createThread(list, scroller, opts) {
     if (staleFrame !== null || disposed || parked || typeof requestAnimationFrame !== "function") return;
     staleFrame = requestAnimationFrame(() => {
       staleFrame = null;
-      for (const m of [...stale]) if (!m.isConnected || fitLine(m)) stale.delete(m);
+      const pending = [...stale];
+      stale.clear();
+      const stillSkipped = fitLines(pending);
+      for (let i = 0; i < stillSkipped.length; i++) stale.add(stillSkipped[i]);
       if (stale.size) watchStale();
     });
   }
@@ -1041,6 +1097,7 @@ export function createThread(list, scroller, opts) {
 
   /** Where drawing starts in `msgs`: at the oldest drawn message, or (none yet) the newest THREAD_TAIL. */
   function startIndex() {
+    if (!fillingGaps && firstKey !== null && msgs.length && msgKey(msgs[0]) === firstKey) return 0;
     const i = firstKey === null ? -1 : msgs.findIndex((x) => msgKey(x) === firstKey);
     if (fillingGaps && i >= 0) return i;
     // Whatever is drawn stays drawn: the list may have reordered (merged across fleet restarts) or lost its oldest to
@@ -1107,10 +1164,10 @@ export function createThread(list, scroller, opts) {
     msgs = next || [];
     if (!msgs.length) {
       for (const v of nodes.values()) { stopIn(v.node); v.handle?.unmount(); }
-      nodes.clear();
+      nodes.clear(); pollNodes.clear(); outgoingKeys.clear(); rovingNode = null;
       drawnRows = []; wouldHide = 0;      // M-4432: nothing drawn, nothing hidden — said to the page below (reportJump)
       firstKey = null; fillingGaps = false;
-      armDay();
+      armDay(); armPolls();
       list.textContent = "";
       opts.onEmpty(true);
       reportJump();
@@ -1127,7 +1184,8 @@ export function createThread(list, scroller, opts) {
     // A position to return to that is not the bottom needs the messages above it: all of them, at once (as before).
     if ("restore" in renderOpts && renderOpts.restore != null) firstKey = msgKey(msgs[0]);
     const added = draw({ liveSteps: renderOpts.liveSteps });
-    if (firstKey === null || startIndex() > 0) { firstKey = msgKey(msgs[startIndex()]); scheduleGrow(); }
+    const startAfter = startIndex();
+    if (firstKey === null || startAfter > 0) { firstKey = msgKey(msgs[startAfter]); scheduleGrow(); }
     if ("restore" in renderOpts) {
       unseen = 0;
       if (renderOpts.restore == null) toBottom();
@@ -1188,8 +1246,12 @@ export function createThread(list, scroller, opts) {
     drawnRows = shown;
     for (const [k, v] of nodes) if (!keep.has(k)) {
       if (v.x?.clientId && v.node.matches?.(GOING)) { wentOut.add(v.x.clientId); if (wentOut.size > 50) wentOut.delete(wentOut.values().next().value); }
+      pollNodes.delete(v.node); outgoingKeys.delete(k); stale.delete(v.node);
+      if (rovingNode === v.node) rovingNode = null;
       stopIn(v.node); v.handle?.unmount(); v.node.remove(); nodes.delete(k);
     }
+    const mentionLabels = opts.mentionLabels?.();
+    const newFolded = [];
     let prev = null, added = 0;
     for (const x of shown) {
       const key = msgKey(x);
@@ -1210,9 +1272,10 @@ export function createThread(list, scroller, opts) {
       }
       // Filling in older messages: a node drawn from this very message object is current — not drawn again.
       if (drawOpts.older && have && have.x === x) { prev = have.node; continue; }
-      const html = msgHtml(x);
+      const html = msgHtml(x, mentionLabels);
       if (!have || have.html !== html || (x.clientId && have.x.clientId !== x.clientId && entering.has("out:" + x.clientId))) {
         const stopped = have ? stopIn(have.node) : [];
+        if (have) { pollNodes.delete(have.node); stale.delete(have.node); if (rovingNode === have.node) rovingNode = null; }
         const node = msgNode(html, x, stopped);
         if (entering.size) {
           const sent = x.role === "user" && x.clientId;
@@ -1223,9 +1286,12 @@ export function createThread(list, scroller, opts) {
         if (x.clientId) wentOut.delete(x.clientId);
         if (have) have.node.replaceWith(node); else added++;
         have = { html, node, x }; nodes.set(key, have);
+        if (node.querySelector(".poll-left[data-deadline]")) pollNodes.add(node);
+        if (node.classList?.contains("status-line") && node.classList.contains("folded")) newFolded.push(node);
         if (wasGoing && !node.matches?.(GOING) && !node.classList.contains("out-failed")) settle(node, key);
         else if (settling.has(key)) { const a = settling.get(key), t2 = settleTarget(node); if (a.effect && t2) a.effect.target = t2; }
       } else have.x = x;   // M-4381: its label is written when the node is made, and again when the day moves (below)
+      if (x.outgoing && x.files && x.files.length) outgoingKeys.add(key); else outgoingKeys.delete(key);
       // A preceding post can change without changing this one. Keep previews mounted.
       if (x.roomMessage) have.node.classList.toggle("hub-continuation", x.hubContinuation === true);
       const want = prev ? prev.nextSibling : list.firstChild;
@@ -1238,19 +1304,29 @@ export function createThread(list, scroller, opts) {
     armPolls();
     rove();
     progress();
-    fitStatus();
+    const w = list.clientWidth || 0;
+    if (w === 0 || w !== lastFitWidth) { lastFitWidth = w; fitStatus(); }
+    else if (newFolded.length) fitStatus(newFolded);
     return added;
   }
   /**
    * #2272 (review): one message in the thread is in the Tab order — the last one focused while it is still drawn, else
    * the newest; ↑/↓ move between messages (chat-msg-actions.js). The rest are -1, so Tab passes the thread in one step.
    */
-  let roving = null;
+  let roving = null, rovingNode = null;
   function rove(key) {
     if (key !== undefined) roving = key;
-    const at = (roving && nodes.has(roving) ? nodes.get(roving).node : null) || [...list.querySelectorAll(".msg[data-key]")].at(-1) || null;
-    for (const el of list.querySelectorAll('.msg[data-key][tabindex="0"]')) if (el !== at) el.setAttribute("tabindex", "-1");
-    if (at) at.setAttribute("tabindex", "0");
+    let at = roving && nodes.has(roving) ? nodes.get(roving).node : null;
+    if (at && !at.dataset?.key) at = null;
+    if (!at) {
+      for (let i = drawnRows.length - 1; i >= 0; i--) {
+        const n = nodes.get(msgKey(drawnRows[i]))?.node;
+        if (n && n.dataset?.key) { at = n; break; }
+      }
+    }
+    if (rovingNode && rovingNode !== at) rovingNode.setAttribute("tabindex", "-1");
+    if (at && at.getAttribute("tabindex") !== "0") at.setAttribute("tabindex", "0");
+    rovingNode = at;
   }
 
   function onScroll() {
@@ -1329,7 +1405,7 @@ export function createThread(list, scroller, opts) {
       return;
     }
     const act = el.dataset.act;
-    if (act === "copyMsg") { const x = msgs.find(y => msgKey(y) === el.dataset.arg); if (x) copyFrom(el, x.text); }
+    if (act === "copyMsg") { const x = messageOf(el.dataset.arg); if (x) copyFrom(el, x.text); }
     else if (act === "openReview") opts.openReview?.();
     else if (act === "copyCode") { const pre = el.closest(".codeblock")?.querySelector("pre"); if (pre) copyFrom(el, pre.textContent); }
     else if (act === "statusAction") opts.statusAction?.(el.dataset.arg);
@@ -1353,7 +1429,7 @@ export function createThread(list, scroller, opts) {
       const request = msgs.find(x => x.role === "agent" && x.secretRequest?.id === el.dataset.arg)?.secretRequest;
       if (request?.state === "open") opts.openSecretRequest?.(request);
     } else if (act === "showButtons") { const x = msgs.find(y => y.buttons && y.buttons.id === el.dataset.arg); if (x) reveal(msgKey(x)); }
-    else if (act === "reply") { const x = msgs.find(y => msgKey(y) === el.dataset.arg); if (x) opts.startReply?.(x); }
+    else if (act === "reply") { const x = messageOf(el.dataset.arg); if (x) opts.startReply?.(x); }
     else if (act === "reactPick") openPicker(el);
     else if (act === "reactAdd") { closePicker(true); reactFrom(el, true); }                       // a quick pick: mine added
     else if (act === "reactToggle") reactFrom(el, el.getAttribute("aria-pressed") !== "true");      // a chip: mine on or off
@@ -1389,7 +1465,7 @@ export function createThread(list, scroller, opts) {
     return reveal(key);
   }
   /** #2272: a drawn message's row (for the message menu and gestures), or undefined. */
-  function messageOf(key) { return msgs.find(y => msgKey(y) === key); }
+  function messageOf(key) { return nodes.get(key)?.x ?? msgs.find(y => msgKey(y) === key); }
 
   /** The thread goes (the chat left, or another instance opened): every preview in it stops first. */
   /**
@@ -1416,6 +1492,7 @@ export function createThread(list, scroller, opts) {
   function attach(sc) {
     if (!parked) watchReader(scroller, false);   // moved from the scroller it was made with
     parked = false;
+    lastFitWidth = -1;
     scroller = sc;
     watchReader(sc, true);
     if (ro) ro.disconnect();
@@ -1433,7 +1510,7 @@ export function createThread(list, scroller, opts) {
     unwatchStale(); stale.clear();
     if (P()) { if (own) P().stopIn(list); else P().stopAll("leave"); }
     for (const v of nodes.values()) v.handle?.unmount();
-    nodes.clear();
+    nodes.clear(); pollNodes.clear(); outgoingKeys.clear(); rovingNode = null;
     armDay();
     armPolls();
   }

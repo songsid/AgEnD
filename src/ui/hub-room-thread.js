@@ -23,7 +23,7 @@ import { confirmDialog } from "/assets/ui-confirm.js";
 import { Menu } from "/assets/ui-menu.js";
 import { toast } from "/assets/ui-toast.js";
 import { isStaleModuleError, StaleTabPrompt } from "/assets/stale-tab.js";
-import { register, t } from "/assets/app-i18n.js";
+import { lang, register, t } from "/assets/app-i18n.js";
 import "./hub-strings.js";
 import { hroom, styleName } from "./hub-room-strings.js";
 import { hc } from "./hub-chat-strings.js";
@@ -197,30 +197,20 @@ export function askState(ask) {
  * ! not delivered, ⊘ dropped). From the Hub's receipt stage, and its answer row: one that is working, or an answer,
  * means the agent has it. Null when the Hub sent no stage (an older Hub): no mark, as before.
  */
-export function directDelivery(m, messages) {
+function directDeliveryFromAnswer(m, answer) {
   const stage = m && m.receiptStage;
   if (typeof stage !== "string") return null;
-  const answer = Array.isArray(messages) ? messages.find((x) => x && x.answerTo === m.id && x.author?.kind === "agent") : null;
   if (stage === "answered" || stage === "consumed" || answer?.stage === "working" || (answer && answer.text)) return "delivered";
   if (stage === "delivered") return "processing";
   if (stage === "queued") return "queued";
   if (stage === "cancelled" || stage === "uncertain") return "cancelled";
   return "failed";
 }
-/**
- * M-4127: whether my queued 1:1 question `m` is next after my own previous one, which the agent is answering now: that
- * earlier question of mine, still with the agent (handed over; not answered, cancelled or failed), has a working answer row
- * (the Hub began its turn), and `m`'s queued row counts exactly one open
- * question to this agent before it (the count is across askers, so that one is mine).
- */
-function nextAfterMine(m, messages, meId) {
-  const rowOf = (q) => messages.find((x) => x && x.answerTo === q.id && x.author?.kind === "agent" && !x.text);
-  const own = rowOf(m);
-  if (!own || own.stage !== "queued" || own.ahead !== 1) return false;
-  const at = messages.indexOf(m);
-  // The previous question still in the agent's hands (handed over, not answered, cancelled or failed), its turn begun.
-  const active = (p) => (p.receiptStage === "delivered" || p.receiptStage === "consumed") && p.stage !== "not-answered";
-  return messages.some((p, i) => i < at && p && !p.answerTo && p.author?.kind === "person" && !p.author.via && p.author.id === meId && active(p) && rowOf(p)?.stage === "working");
+export function directDelivery(m, messages) {
+  const stage = m && m.receiptStage;
+  if (typeof stage !== "string") return null;
+  const answer = Array.isArray(messages) ? messages.find((x) => x && x.answerTo === m.id && x.author?.kind === "agent") : null;
+  return directDeliveryFromAnswer(m, answer);
 }
 /** M-4522: an answer that ended because its asker withdrew the question (an agent's or the assistant's; no text). */
 function withdrawnAnswer(m) {
@@ -231,11 +221,12 @@ function withdrawnAnswer(m) {
  * M-4522 (Prism #5297): answers this page already holds as withdrawn (a withdraw here, before the Hub's next event for the
  * question) count as withdrawn: taken from the open ones (working, then later), never from settled ones; worked out on
  * every draw, so a page read that brings the question's older counts is reconciled the same way.
+ * M-4849 W2-10: reads pre-indexed child counts in O(1) instead of rescanning `messages`.
  */
-function askOf(m, messages) {
+function askOfIndexed(m, info) {
   let ask = m && m.ask;
   if (!ask) return ask;
-  const ended = messages.filter((x) => x && x.answerTo === m.id && withdrawnAnswer(x)).length;
+  const ended = info ? info.withdrawnCount : 0;
   if (ended > count(ask.withdrawn)) {
     let extra = ended - count(ask.withdrawn);
     const fromWorking = Math.min(extra, count(ask.working)); extra -= fromWorking;
@@ -245,7 +236,7 @@ function askOf(m, messages) {
       ...(ask.total === 1 && withdrawn === 1 ? { reason: "withdrawn" } : {}) };
   }
   if (Number.isSafeInteger(ask.failed) || Number.isSafeInteger(ask.blocked) || Number.isSafeInteger(ask.withdrawn)) return ask;
-  const notAns = messages.filter((x) => x.answerTo === m.id && x.stage === "not-answered").length;
+  const notAns = info ? info.notAnsweredCount : 0;
   return notAns ? { ...ask, failed: notAns } : ask;
 }
 /**
@@ -314,24 +305,89 @@ export function membershipCard(row) {
  * (the thread's keys and quotes are numbers), extended here in arrival order and kept by the caller.
  */
 export function toThreadMessages(messages, { meId, ids, roomId, direct = false, expanded = new Set(), summarise = false, names = new Map(), agentBusy = false }) {
-  // Compare identities across loaded messages, including older pages and folded answers.
-  // Repeated posts from one agent do not make its name ambiguous.
+  // Single O(N) pre-pass (M-4849 W2-10): index sender identities, byId, first message index, mention-stop buckets,
+  // and per-parent answer metadata so the projection loop below does O(1) lookups per message.
   const senders = new Map();
   const nameKey = (a) => String(a.name || "").trim().normalize().toLowerCase();
-  for (const { author } of messages) {
-    if (!author?.name || author.kind === "system") continue;
-    const name = nameKey(author);
-    const identity = JSON.stringify([author.kind, author.id, author.owner?.id ?? author.owner?.name]);
-    if (!senders.has(name)) senders.set(name, identity);
-    else if (senders.get(name) !== identity) senders.set(name, null);
-  }
-  const stops = messages.filter(m => m?.system?.kind === "agent-mention-stopped"), ordered = messages.filter(m => !stops.includes(m));
-  for (const stop of stops) { const parent = ordered.findIndex(m => m.id === stop.system.sourceId); if (parent < 0) ordered.push(stop); else { let i = parent + 1; while (ordered[i]?.system?.sourceId === stop.system.sourceId) i++; ordered.splice(i, 0, stop); } }
-  const out = [], byId = new Map(messages.map((m) => [m.id, m]));
-  // Each question's answers that have text, in arrival order: past ANSWERS_SHOWN they wait behind one 「展開其餘 N 則」.
-  const answersOf = new Map();
+  const byId = new Map();
+  const msgIndex = new Map();
+  const answersByParent = new Map();
+  const answerPos = new Map();
+  const nonStops = [], stops = [], nonStopIds = new Set(), stopsBySource = new Map();
   const drawn = (m) => !withdrawnAnswer(m) && (!!m.text || (Array.isArray(m.files) && m.files.length > 0) || m.stage === "not-answered");   // its text or files (M-3125), or that none came (Ridge); M-4522: never a withdrawn one (not drawn)
-  for (const m of messages) if (m && m.answerTo && drawn(m)) answersOf.set(m.answerTo, [...(answersOf.get(m.answerTo) || []), m.id]);
+  const getParentInfo = (parentId) => {
+    let info = answersByParent.get(parentId);
+    if (!info) {
+      info = { drawnIds: [], withdrawnCount: 0, notAnsweredCount: 0, hasFinishedWithoutAnswer: false, firstAgentAnswer: null, firstEmptyAgentAnswer: null };
+      answersByParent.set(parentId, info);
+    }
+    return info;
+  };
+  for (let i = 0; i < messages.length; i++) {
+    const m = messages[i];
+    if (!m) continue;
+    if (!msgIndex.has(m)) msgIndex.set(m, i);
+    byId.set(m.id, m);
+    const author = m.author;
+    if (author?.name && author.kind !== "system") {
+      const name = nameKey(author);
+      const identity = JSON.stringify([author.kind, author.id, author.owner?.id ?? author.owner?.name]);
+      if (!senders.has(name)) senders.set(name, identity);
+      else if (senders.get(name) !== identity) senders.set(name, null);
+    }
+    if (m.system?.kind === "agent-mention-stopped") {
+      stops.push(m);
+      const sid = m.system.sourceId;
+      let bucket = stopsBySource.get(sid);
+      if (!bucket) { bucket = []; stopsBySource.set(sid, bucket); }
+      bucket.push(m);
+    } else {
+      nonStops.push(m);
+      nonStopIds.add(m.id);
+    }
+    if (m.answerTo) {
+      const info = getParentInfo(m.answerTo);
+      if (drawn(m)) {
+        const pos = info.drawnIds.length;
+        info.drawnIds.push(m.id);
+        if (!answerPos.has(m.id)) answerPos.set(m.id, pos);
+      }
+      if (withdrawnAnswer(m)) info.withdrawnCount++;
+      if (m.stage === "not-answered") info.notAnsweredCount++;
+      if (m.reasonCode === "finished-without-answer") info.hasFinishedWithoutAnswer = true;
+      if (author?.kind === "agent") {
+        if (!info.firstAgentAnswer) info.firstAgentAnswer = m;
+        if (!m.text && !info.firstEmptyAgentAnswer) info.firstEmptyAgentAnswer = m;
+      }
+    }
+  }
+  // Linear mention-stop reordering: insert each source's stops right after its source message (preserving stop order).
+  let ordered;
+  if (!stops.length) {
+    ordered = nonStops;
+  } else {
+    ordered = [];
+    for (let i = 0; i < nonStops.length; i++) {
+      const m = nonStops[i];
+      ordered.push(m);
+      const bucket = stopsBySource.get(m.id);
+      if (bucket) { for (let j = 0; j < bucket.length; j++) ordered.push(bucket[j]); stopsBySource.delete(m.id); }
+    }
+    for (let i = 0; i < stops.length; i++) {
+      if (!nonStopIds.has(stops[i].system?.sourceId)) ordered.push(stops[i]);
+    }
+  }
+  // M-4127: precompute the earliest active working own 1:1 question index once in O(N) so nextAfterMine is O(1).
+  let earliestWorkingMineIdx = Infinity;
+  if (direct && agentBusy) {
+    for (let i = 0; i < messages.length; i++) {
+      const p = messages[i];
+      if (!p || p.answerTo || p.author?.kind !== "person" || p.author.via || p.author.id !== meId) continue;
+      if ((p.receiptStage !== "delivered" && p.receiptStage !== "consumed") || p.stage === "not-answered") continue;
+      if (answersByParent.get(p.id)?.firstEmptyAgentAnswer?.stage === "working") { earliestWorkingMineIdx = i; break; }
+    }
+  }
+  const out = [];
   const num = (id) => { if (!ids.has(id)) ids.set(id, ids.size * 2 + 2); return ids.get(id); };
   for (const m of ordered) {
     if (!m || typeof m.id !== "string") continue;
@@ -352,7 +408,7 @@ export function toThreadMessages(messages, { meId, ids, roomId, direct = false, 
     // last one shown (until it is opened). Fewer than FOLD_FROM: every answer shows.
     let foldAfter = null, lastShown = false;
     if (m.answerTo) {
-      const list = answersOf.get(m.answerTo) || [], at = list.indexOf(m.id);
+      const list = answersByParent.get(m.answerTo)?.drawnIds || [], at = answerPos.has(m.id) ? answerPos.get(m.id) : -1;
       const folded = !direct && !expanded.has(m.answerTo) && list.length >= FOLD_FROM;
       if (folded && at >= ANSWERS_SHOWN) continue;
       if (folded && at === ANSWERS_SHOWN - 1) foldAfter = { label: hroom("expandRest", String(list.length - ANSWERS_SHOWN)), arg: m.answerTo };
@@ -379,7 +435,8 @@ export function toThreadMessages(messages, { meId, ids, roomId, direct = false, 
     const continues = kind === "person" && !author.via && !!author.id &&
       previous?.author?.kind === "person" && !previous.author.via && previous.author.id === author.id &&
       Number.isFinite(previous.at) && Number.isFinite(m.at) && dayKey(previous.at) === dayKey(m.at);
-    const state = askState(askOf(m, messages)), sourceBadge = kind === "person" && !author.via && author.id && roomId
+    const parentInfo = answersByParent.get(m.id);
+    const state = askState(askOfIndexed(m, parentInfo)), sourceBadge = kind === "person" && !author.via && author.id && roomId
       ? { kind: "person", id: author.id, room: roomId } : roomSource(author);
     const sender = authorLine(author, mine, direct);
     if (kind === "agent" && !author.via && author.name && author.owner?.name && sourceBadge) {
@@ -388,7 +445,8 @@ export function toThreadMessages(messages, { meId, ids, roomId, direct = false, 
       if (senders.get(nameKey(author))) sourceBadge.shortName = String(author.name);
     }
     const neutralNoReply=direct&&state?.reason==="finished-without-answer";
-    const child=direct&&mine?messages.find(x=>x.answerTo===m.id&&x.author?.kind==="agent"):null;
+    const child=direct&&mine?parentInfo?.firstAgentAnswer ?? null:null;
+    const directDel = direct && mine ? directDeliveryFromAnswer(m, child) : null;
     const uncertain = direct && kind === "person" && m.receiptStage === "uncertain" && m.stage === "not-answered";
     const deliveredLine=direct&&mine&&state?.delivery==="processing"&&child?.author?.name?hroom("directDelivered",child.author.name):null;
     if(m.stage==="not-answered"&&m.reasonCode==="finished-without-answer"){
@@ -398,7 +456,9 @@ export function toThreadMessages(messages, { meId, ids, roomId, direct = false, 
     // Hub shows that turn is my previous message (its answer row is working) and that nothing else is ahead of this one
     // (its own queued row counts the open questions before it: exactly that one). Prism #4776: presence alone can't say so.
     // A note on the message itself (right under my bubble), never a line of the thread's own.
-    const busyNote = direct && mine && agentBusy && !deliveredLine && !state?.line && directDelivery(m, messages) === "queued" && nextAfterMine(m, messages, meId) ? hroom("directBusyNext") : null;
+    const ownEmpty = parentInfo?.firstEmptyAgentAnswer;
+    const isNextAfterMine = ownEmpty?.stage === "queued" && ownEmpty.ahead === 1 && earliestWorkingMineIdx < msgIndex.get(m);
+    const busyNote = direct && mine && agentBusy && !deliveredLine && !state?.line && directDel === "queued" && isNextAfterMine ? hroom("directBusyNext") : null;
     out.push({ boot: BOOT, id, role: kind === "person" && !author.via ? "user" : "agent", sender, ts: iso(m.at), text: String(m.text || ""), mine, ...(busyNote ? { statusNote: busyNote } : {}),
       ...(sourceBadge ? { sourceBadge } : {}), ...(kind === "agent" && author.id ? { authorMember: String(author.id) } : {}),
       ...(kind === "person" && !mine && !author.via ? { person: true } : {}),
@@ -412,7 +472,7 @@ export function toThreadMessages(messages, { meId, ids, roomId, direct = false, 
       canDeleteAsOwner: m.canDeleteAsOwner === true, isAnswer: !!m.answerTo,
       ...(direct && kind === "agent" && m.id === `${quotedId}:answer`
         && quoted?.removed === "author" && !quoted.deletedQuestionAndAnswer && !quoted.author?.via && quoted.author?.id === meId
-        ? { deleteQuestionId: quotedId } : {}), ...(m.id.startsWith("local:") ? { pending: true } : {}), ...(direct && mine && directDelivery(m, messages) ? { delivery: directDelivery(m, messages) }
+        ? { deleteQuestionId: quotedId } : {}), ...(m.id.startsWith("local:") ? { pending: true } : {}), ...(directDel ? { delivery: directDel }
         : mine && state?.delivery && !neutralNoReply && !deliveredLine ? { delivery: state.delivery } : {}),
       // M-3125: a post's files, as the 1:1 chat maps them (images inline through the Hub's own route; HTML gets its preview card).
       ...(() => { const files = Array.isArray(m.files) ? m.files.map(hubFileAttachment).filter(Boolean) : []; return files.length ? { attachments: files } : {}; })(),
@@ -436,12 +496,12 @@ export function toThreadMessages(messages, { meId, ids, roomId, direct = false, 
     // M-4522 (Lumen #6): a question withdrawn (its only answer ended so) says it in one line — the asker's 「你已撤回這個問題」,
     // everyone else's 「提問的人已撤回」 — unless a 1:1's own withdrawn line (above) already said it.
     // Its answers' own end counts too: right after a withdraw here, before the Hub's next read brings the question's `ask`.
-    const answersWithdrawn = kind === "person" && messages.some((x) => x && x.answerTo === m.id && withdrawnAnswer(x));
+    const answersWithdrawn = kind === "person" && (parentInfo?.withdrawnCount || 0) > 0;
     const withdrawnLine = (state?.reason === "withdrawn" || (answersWithdrawn && !state?.line))
       && !(kind === "person" && m.stage === "not-answered" && m.reasonCode === "asker-withdrawn")
       ? t(mine ? "hubWithdraw.lineMine" : "hubWithdraw.line") : "";
     const line = policyLine || deliveredLine || state?.line, why = !line && withdrawnLine ? withdrawnLine
-      : !line && mine && !(neutralNoReply&&messages.some(x=>x.answerTo===m.id&&x.reasonCode==="finished-without-answer")) ? askReason(state?.reason, true) : "";
+      : !line && mine && !(neutralNoReply && parentInfo?.hasFinishedWithoutAnswer) ? askReason(state?.reason, true) : "";
     // Its status, not an event: under it, without a time of its own.
     if (line) out.push({ boot: BOOT, id: id + 1, role: "status", sender: "", text: line, progressOf: m.id, bare: true });
     else if (why) out.push({ boot: BOOT, id: id + 1, role: "status", sender: "", text: why, progressOf: m.id, bare: true, wrap: state?.reason === "share-needs-reshare" });
@@ -459,16 +519,35 @@ const REFUSALS = new Set(["denied", "not-member", "revoked", "not-found"]);
  * stored and drawn), `older()`, `findQuoted(key)`, `markRead()`, `refresh()`, `stop()`. M-3127 B: `clickButton` / `vote` / `busy` / `mine` are the direct chat's button actions (hub-button-actions.js), on group and supported direct rooms.
  */
 export function createRoomStore(roomId, { client, meId = "", pinsOn = false, outbox = makeOutbox(), describeOut = null } = {}) {
-  const subs = new Set(), ids = new Map(), expanded = new Set();
+  const subs = new Set(), presenceSubs = new Set(), ids = new Map(), expanded = new Set();
   // M-3340: `pins` — my own pins in this group room (null: this Hub offers none, or not read yet); nobody else's, ever.
   // `error`: the room read's (a refusal, or a read that failed with nothing read yet); `pageError`: the message pages'. Kept
   // apart (Prism on #4841): a page's outcome never writes over, or clears, what the room's read said.
   const st = { live: true, detail: null, messages: [], loaded: false, error: null, pageError: null, removed: false, more: false, view: [], pins: null };
   let loadingOlder = false;
+  let cachedNamesMembers = null, cachedNamesLang = null, cachedNames = new Map();
+  let cachedWorkers = [], cachedPendingAnswers = [], cachedOpenQuestions = [];
+  const namesOf = () => {
+    const members = st.detail?.members || null, curLang = lang();
+    if (members === cachedNamesMembers && curLang === cachedNamesLang) return cachedNames;
+    cachedNamesMembers = members; cachedNamesLang = curLang;
+    cachedNames = new Map((members || []).filter((x) => x && typeof x.id === "string").map((x) => [x.id, x.kind === "assistant" ? hroom("roomAssistant") : String(x.name || "")]));
+    return cachedNames;
+  };
   // The room's committed order (Ridge: `sequence`, from the stored row): a waiting answer replaced in place, or an event that
   // arrives out of order, is drawn where the room has it. Rows without it (a direct chat, an older Hub) keep arrival order.
   const closedNow = () => st.removed || st.detail?.room?.archived === true;
-  const ordered = () => { if (st.messages.length && st.messages.every((m) => Number.isSafeInteger(m.sequence))) st.messages.sort((a, b) => a.sequence - b.sequence); };
+  const ordered = () => {
+    const msgs = st.messages;
+    if (!msgs.length) return;
+    let sorted = true;
+    for (let i = 0; i < msgs.length; i++) {
+      const seq = msgs[i].sequence;
+      if (!Number.isSafeInteger(seq)) return;
+      if (i > 0 && msgs[i - 1].sequence > seq) sorted = false;
+    }
+    if (!sorted) msgs.sort((a, b) => a.sequence - b.sequence);
+  };
   // M-4399 (Prism #5154, rounds 1–2): a 1:1 question that has ended unanswered (withdrawn here, in another tab or device)
   // has no answer still coming, so its waiting row goes — derived from the question each time the thread is drawn, not
   // stamped once: a history page read before the withdraw that lands after it (and brings the old working row back, or
@@ -477,44 +556,99 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
   const agentDirect = () => st.detail?.room?.kind === "direct" && !st.detail?.room?.assistant;
   const settleEnded = () => {
     if (!agentDirect()) return;
+    let byId = null;
     for (let i = 0; i < st.messages.length; i++) {
       const row = st.messages[i];
       if (!row?.answerTo || row.text || row.removed || (row.stage !== "working" && row.stage !== "queued") || row.id !== `${row.answerTo}:answer`) continue;
-      const q = st.messages.find((x) => x.id === row.answerTo);
+      if (!byId) {
+        byId = new Map();
+        for (let j = 0; j < st.messages.length; j++) { const m = st.messages[j]; if (m) byId.set(m.id, m); }
+      }
+      const q = byId.get(row.answerTo);
       if (q && q.stage === "not-answered")
         st.messages[i] = { id: row.id, roomId, at: row.at, author: row.author, sequence: row.sequence, text: "", mentions: [], removed: "with-question" };
     }
   };
+  const recomputeLive = () => {
+    const workers = [], pending = [], pendingParents = new Set(), liveAnswerIds = new Set(), anyAnswerIds = new Set();
+    for (let i = 0; i < st.messages.length; i++) {
+      const m = st.messages[i];
+      if (!m) continue;
+      if (m.id.endsWith(":answer")) {
+        anyAnswerIds.add(m.id);
+        if (!m.removed) liveAnswerIds.add(m.id);
+      }
+      if (m.answerTo && !m.text && (m.stage === "working" || m.stage === "queued")) {
+        pending.push(m);
+        pendingParents.add(m.answerTo);
+        if (m.stage === "working" && !m.reasonCode && m.author?.name)
+          workers.push({ kind: m.author.kind === "assistant" ? "assistant" : "agent", name: String(m.author.name) });
+      }
+    }
+    cachedWorkers = workers;
+    cachedPendingAnswers = pending;
+    if (closedNow()) { cachedOpenQuestions = []; return; }
+    const me = st.detail?.me?.id || meId, direct = agentDirect(), out = [];
+    for (let i = st.messages.length - 1; i >= 0; i--) {
+      const q = st.messages[i];
+      if (!q || q.answerTo || q.removed || q.id.startsWith("local:") || q.author?.kind !== "person" || q.author.via || q.author.id !== me) continue;
+      if (pendingParents.has(q.id)
+        || (direct && q.receiptStage === "uncertain" && q.stage === "not-answered" && !liveAnswerIds.has(`${q.id}:answer`))
+        || (direct && q.stage === "working" && !anyAnswerIds.has(`${q.id}:answer`))) out.push(q.id);
+    }
+    cachedOpenQuestions = out;
+  };
   // The optional second subscriber argument identifies just the rows to animate
   // after render. Pages, reconnects and outbox patches never supply arrivals.
-  const changed = (notice, arrival) => { settleEnded(); ordered(); st.view = toThreadMessages(st.messages, { roomId, meId: st.detail?.me?.id || meId, ids, direct: st.detail?.room?.kind === "direct", expanded,
+  const changed = (notice, arrival) => { settleEnded(); ordered(); recomputeLive(); st.view = toThreadMessages(st.messages, { roomId, meId: st.detail?.me?.id || meId, ids, direct: st.detail?.room?.kind === "direct", expanded,
     summarise: st.detail?.room?.kind === "group" && (st.detail?.members || []).some((x) => x.kind === "assistant") && !closedNow(),
-    names: new Map((st.detail?.members || []).filter((x) => x && typeof x.id === "string").map((x) => [x.id, x.kind === "assistant" ? hroom("roomAssistant") : String(x.name || "")])),
+    names: namesOf(),
     // M-4127: a 1:1's agent reported (by its fleet) as working on a turn; the Hub's room.changed keeps it current.
     agentBusy: st.detail?.room?.kind === "direct" && st.detail.room.agent?.reported === true && st.detail.room.agent?.presence === "working" });
     // M-4396: my messages still being sent (or failed), after the room's rows — the shared thread's sending bubble, from the
     // room's outbox (it outlives this store). Once the room is read, one the Hub already has (its key came back on the
     // stream, or is in a page read after the room was opened again, even when the send's own answer was lost) is retired
     // in favour of that copy: reconciled before it is ever shown as failed.
+    let viewByRoomMsg = null;
+    const findViewRow = (msgId) => {
+      if (!viewByRoomMsg) {
+        viewByRoomMsg = new Map();
+        for (let i = 0; i < st.view.length; i++) { const v = st.view[i]; if (v.roomMessage) viewByRoomMsg.set(v.roomMessage, v); }
+      }
+      return viewByRoomMsg.get(msgId);
+    };
     if (st.loaded) {
       // Prism on #5159: the Hub scopes a post's key to the room and its author — only my own row with the key confirms it.
       const me = st.detail?.me?.id || meId;
       // A bubble is matched only once its post is bound (its exact payload and wire key): before that its key is the
       // composer's guess, which an earlier post with other files may hold.
-      if (me) for (const e of outbox.list()) {
-        const ack = e.bound && st.messages.find((m) => mineWithKey(m, e.key, me) && rowIsPost(m, e.post));
-        if (!ack) continue;
-        // Transfer the pending animation to a fast acknowledgement without restarting its clock.
-        const row = st.view.find((x) => x.roomMessage === ack.id);
-        if (row) row.clientId = e.clientId;
-        outbox.retire(e.clientId, { quiet: true });
+      const pendingOut = outbox.list();
+      if (me && pendingOut.length) {
+        const mineByKey = new Map();
+        for (let i = 0; i < st.messages.length; i++) {
+          const m = st.messages[i];
+          if (m && m.idempotencyKey && mineWithKey(m, m.idempotencyKey, me)) {
+            let arr = mineByKey.get(m.idempotencyKey);
+            if (!arr) { arr = []; mineByKey.set(m.idempotencyKey, arr); }
+            arr.push(m);
+          }
+        }
+        for (const e of pendingOut) {
+          const cands = e.bound && e.key ? mineByKey.get(e.key) : null;
+          const ack = cands ? cands.find((m) => rowIsPost(m, e.post)) : null;
+          if (!ack) continue;
+          // Transfer the pending animation to a fast acknowledgement without restarting its clock.
+          const row = findViewRow(ack.id);
+          if (row) row.clientId = e.clientId;
+          outbox.retire(e.clientId, { quiet: true });
+        }
       }
       const outs = outbox.list();
       if (outs.length) st.view = [...st.view, ...outs.map((e) => ({ ...e, files: e.files.map((f) => ({ ...f })),
         outgoing: e.outgoing.state === "failed" && !e.outgoing.error ? { ...e.outgoing, error: (describeOut && describeOut(e.outgoing.refusal || {})) || String(e.outgoing.refusal?.code || "failed") } : e.outgoing }))];
     }
     const incoming = notice?.sender ? [notice] : undefined;
-    const row = typeof arrival === "string" ? st.view.find((x) => x.roomMessage === arrival) : arrival;
+    const row = typeof arrival === "string" ? findViewRow(arrival) : arrival;
     for (const fn of [...subs]) { try { fn(incoming, row ? [row] : undefined); } catch { /* a subscriber's own failure */ } } };
   // A completed direct reply carries replyTo instead of answerTo and no stage. Replace its placeholder
   // wholesale so a file-only answer cannot inherit "working", or a late group reply inherit a hidden marker.
@@ -594,12 +728,38 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
     if (askAt.get(m.id) > since) next = { ...next, ask: liveAsk.get(m.id) };
     return next;
   };
-  /** A row from a page read that started at `since`. */
-  const fromPage = (m, since) => {
-    if (!m || m.roomId !== roomId || typeof m.id !== "string") return;
-    const i = st.messages.findIndex((x) => sameRow(x, m));
-    const row = pageRow(m, since, i >= 0 ? st.messages[i] : undefined);
-    if (i >= 0) st.messages[i] = row; else st.messages.push(row);
+  const idemKeyOf = (m) => (m?.idempotencyKey && m.author?.id && !m.author.via ? `${m.author.kind || ""}\u0000${m.author.id}\u0000${m.idempotencyKey}` : null);
+  /** Apply a batch of page rows read starting at `since` in O(N + P) using temporary id/idempotency indexes. */
+  const applyPageRows = (rows, since) => {
+    const byIdIdx = new Map(), byIdemIdx = new Map();
+    for (let i = 0; i < st.messages.length; i++) {
+      const x = st.messages[i];
+      if (!x) continue;
+      if (!byIdIdx.has(x.id)) byIdIdx.set(x.id, i);
+      const ik = idemKeyOf(x);
+      if (ik && !byIdemIdx.has(ik)) byIdemIdx.set(ik, i);
+    }
+    for (const m of rows) {
+      if (!m || m.roomId !== roomId || typeof m.id !== "string") continue;
+      let i = byIdIdx.get(m.id);
+      if (i === undefined) {
+        const ik = idemKeyOf(m);
+        if (ik !== null) i = byIdemIdx.get(ik);
+      }
+      const row = pageRow(m, since, i !== undefined ? st.messages[i] : undefined);
+      if (i !== undefined) {
+        st.messages[i] = row;
+        byIdIdx.set(row.id, i);
+        const rik = idemKeyOf(row);
+        if (rik) byIdemIdx.set(rik, i);
+      } else {
+        const idx = st.messages.length;
+        st.messages.push(row);
+        byIdIdx.set(row.id, idx);
+        const rik = idemKeyOf(row);
+        if (rik && !byIdemIdx.has(rik)) byIdemIdx.set(rik, idx);
+      }
+    }
   };
   /** A room read's outcome, through the order fence; a read that failed (not a refusal) is said only while nothing is read. */
   const takeDetail = (a) => { if (!a.take() && !a.d?.ok && !st.detail && !REFUSALS.has(st.error)) st.error = a.d?.code || "failed"; };
@@ -612,7 +772,7 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
     const [asked, page] = await Promise.all([detail, client.roomMessages(roomId, { limit: 50 })]);
     if (!st.live) return;
     const d = asked.d || { ok: false };
-    if (page.ok) { for (const m of page.messages || []) fromPage(m, since); st.more = page.more === true; st.loaded = true; st.pageError = null; }
+    if (page.ok) { applyPageRows(page.messages || [], since); st.more = page.more === true; st.loaded = true; st.pageError = null; }
     else if (d.ok && d.room?.kind === "direct" && d.room.state === "closed" && d.room.archived && page.status === 403 && page.code === "revoked") {
       st.messages = []; st.more = false; st.loaded = true; st.pageError = null;
     } else st.pageError = page.code || "failed";
@@ -654,16 +814,28 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
           more = page.more === true;
         }
         const joined = !held.size || fresh.some((m) => held.has(m.id)) || !more;
+        const prevById = new Map(), prevByIdem = new Map();
+        for (let i = 0; i < st.messages.length; i++) {
+          const y = st.messages[i];
+          if (!y) continue;
+          if (!prevById.has(y.id)) prevById.set(y.id, y);
+          const ik = idemKeyOf(y);
+          if (ik && !prevByIdem.has(ik)) prevByIdem.set(ik, y);
+        }
+        const freshIds = new Set(), freshIdems = new Set();
         const merged = fresh.map((m) => {
+          freshIds.add(m.id);
+          const ik = idemKeyOf(m);
+          if (ik) freshIdems.add(ik);
           // M-4031: a whole live copy newer than this read stays; a live `ask` alone is laid over the page's row.
-          return pageRow(m, since, st.messages.find((y) => sameRow(y, m)));
+          const prev = prevById.get(m.id) ?? (ik ? prevByIdem.get(ik) : undefined);
+          return pageRow(m, since, prev);
         });
-        const inFresh = (x) => fresh.some((m) => m.id === x.id || (m.idempotencyKey && x.idempotencyKey === m.idempotencyKey && sameAuthor(x, m)));
+        const inFresh = (x) => freshIds.has(x.id) || (!!idemKeyOf(x) && freshIdems.has(idemKeyOf(x)));
         // Held before the read and not in it: older than the page (it reaches back to a held row). Arrived during the read,
         // or still being sent: after it.
         // M-4127 (Prism #4776): a held answer-to-come whose question is in the page but which the page no longer has is gone
         // (the question was answered, cancelled or failed meanwhile): never kept as "working" or "queued".
-        const freshIds = new Set(fresh.map((m) => m.id));
         const gonePending = (x) => x.answerTo && !x.text && (x.stage === "working" || x.stage === "queued") && freshIds.has(x.answerTo);
         const older = joined ? st.messages.filter((x) => before.has(x.id) && !x.id.startsWith("local:") && !inFresh(x) && !gonePending(x)) : [];
         const after = st.messages.filter((x) => (!before.has(x.id) || x.id.startsWith("local:")) && !inFresh(x));
@@ -715,12 +887,29 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
     "message.added": onMessage(true),
     "message.updated": onMessage(false),
     // The member's live state as sent: presence, and its note and reason only while the event carries them (a reason
-    // alone updates it; an event without one clears it — never a stale reason).
-    "presence.changed": on((d) => { livePresence.set(d.memberId, { at: ++presenceTick, presence: d.presence, presenceNote: d.presenceNote, presenceReason: d.presenceReason });
-      const m = st.detail?.members?.find((x) => x.id === d.memberId); if (m) { m.presence = d.presence;
-      for (const k of ["presenceNote", "presenceReason"]) { if (d[k]) m[k] = d[k]; else delete m[k]; } } }),
-    "member.changed": on(() => { void readDetail().then(changed); }),
-    "pins.changed": on(() => { void readPins(); }),
+    // alone updates it; an event without one clears it — never a stale reason). M-4849 W2-10: deduplicate unchanged
+    // presence events and notify presenceSubs only (never rebuild the message projection or re-render the thread).
+    "presence.changed": (d) => {
+      if (!st.live || !d || d.roomId !== roomId) return;
+      livePresence.set(d.memberId, { at: ++presenceTick, presence: d.presence, presenceNote: d.presenceNote, presenceReason: d.presenceReason });
+      const members = st.detail?.members;
+      if (!Array.isArray(members)) return;
+      const idx = members.findIndex((x) => x && x.id === d.memberId);
+      if (idx < 0) return;
+      const m = members[idx];
+      const same = m.presence === d.presence
+        && (d.presenceNote ? m.presenceNote === d.presenceNote : !("presenceNote" in m))
+        && (d.presenceReason ? m.presenceReason === d.presenceReason : !("presenceReason" in m));
+      if (same) return;
+      const next = { ...m, presence: d.presence };
+      for (const k of PRESENCE_KEYS.slice(1)) { if (d[k]) next[k] = d[k]; else delete next[k]; }
+      const nextMembers = members.slice();
+      nextMembers[idx] = next;
+      st.detail = { ...st.detail, members: nextMembers };
+      for (const fn of [...presenceSubs]) { try { fn(); } catch { /* a subscriber's own failure */ } }
+    },
+    "member.changed": (d) => { if (st.live && d && d.roomId === roomId) void readDetail().then(changed); },
+    "pins.changed": (d) => { if (st.live && d && d.roomId === roomId) void readPins(); },
     // M-4237: a group room's event carries its list row, not its settings (who may add agents, @all, history): the room is
     // read again, after the event, so that read is the newest and a change saved here (or by another manager) is drawn.
     "room.changed": on((d) => { detailEvent++; if (d.removed) st.removed = true; else if (d.room && st.detail) st.detail = { ...st.detail, room: { ...st.detail.room, ...d.room } };
@@ -737,7 +926,8 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
     try {
       const page = await client.roomMessages(roomId, { before: first.id, limit: 50 });
       if (!st.live || !page.ok) return false;
-      const incoming = (page.messages || []).filter((m) => !st.messages.some((x) => x.id === m.id));
+      const heldIds = new Set(st.messages.map((x) => x.id));
+      const incoming = (page.messages || []).filter((m) => !heldIds.has(m.id));
       if (!incoming.length) st.more = false;
       else { st.messages = [...incoming, ...st.messages]; st.more = page.more === true; did = true; }
     } finally { loadingOlder = false; }
@@ -765,6 +955,7 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
   const offOutbox = outbox.subscribe((added) => { if (st.live) changed(undefined, added); });
   return {
     subscribe(fn) { subs.add(fn); return () => subs.delete(fn); },
+    subscribePresence(fn) { presenceSubs.add(fn); return () => presenceSubs.delete(fn); },
     detail: () => st.detail, raw: () => st.messages, messages: () => st.view, loaded: () => st.loaded, error: () => st.error || st.pageError, readError: () => st.error,
     closed: closedNow, removed: () => st.removed, more: () => st.more,
     room: () => ({ ...(st.detail?.room || {}), ownerName: "" }),
@@ -838,11 +1029,11 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
     /** 「展開其餘 N 則」: show every answer of that question. */
     expand(messageId) { if (typeof messageId === "string" && !expanded.has(messageId)) { expanded.add(messageId); changed(); } },
     /** Who is working on an answer in this room now (its answer row has no text yet): their names, in arrival order. */
-    working() { return this.workers().map((w) => w.name); },
+    working() { return cachedWorkers.map((w) => w.name); },
     /** M-3596: the answer rows still without text (a 1:1 room's open question: working or queued), for its status line. */
-    pendingAnswers() { return st.messages.filter((m) => m.answerTo && !m.text && (m.stage === "working" || m.stage === "queued")); },
+    pendingAnswers() { return cachedPendingAnswers; },
     /** The same, as members ({ kind, name }) — what workingLine() words (the room assistant by its own name). */
-    workers() { return st.messages.filter((m) => m.answerTo && !m.text && m.stage === "working" && !m.reasonCode && m.author?.name).map((m) => ({ kind: m.author.kind === "assistant" ? "assistant" : "agent", name: String(m.author.name) })); },
+    workers() { return cachedWorkers; },
     /**
      * M-3127: add or take back my reaction on a message of this group room. The answer's reactions are drawn at once (the
      * stream's message.updated brings the same); a refusal leaves the message as it was → the client's answer.
@@ -859,23 +1050,8 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
      * offers it; null when none. Mine: a person's own words (not an app's on my behalf), not one still being sent.
      */
     /** M-4522: every question of mine that can still be withdrawn, newest first (myOpenQuestion is the first). */
-    openQuestions() {
-      if (closedNow()) return [];
-      const me = st.detail?.me?.id || meId, direct = agentDirect(), out = [];
-      const pending = new Set(this.pendingAnswers().map((x) => x.answerTo));
-      // One pass, newest first, over both ways a question of mine shows it is open: an answer row still queued or being
-      // worked on; or (a 1:1 with an agent) the question itself still working with no answer row yet — one that came in
-      // live, from my other tab or device, has none until the next read (rule-3 walk; Prism #5154: the newest wins).
-      for (let i = st.messages.length - 1; i >= 0; i--) {
-        const q = st.messages[i];
-        if (!q || q.answerTo || q.removed || q.id.startsWith("local:") || q.author?.kind !== "person" || q.author.via || q.author.id !== me) continue;
-        if (pending.has(q.id)
-          || (direct && q.receiptStage === "uncertain" && q.stage === "not-answered" && !st.messages.some((x) => x.id === `${q.id}:answer` && !x.removed))
-          || (direct && q.stage === "working" && !st.messages.some((x) => x.id === `${q.id}:answer`))) out.push(q.id);
-      }
-      return out;
-    },
-    myOpenQuestion() { return this.openQuestions()[0] ?? null; },
+    openQuestions() { return cachedOpenQuestions; },
+    myOpenQuestion() { return cachedOpenQuestions[0] ?? null; },
     /** M-4399: withdraw my open question; its open answers end as withdrawn here at once (the stream brings the same). */
     async withdraw(messageId) {
       if (typeof client.withdrawRoomQuestion !== "function") return { ok: false, code: "closed" };
@@ -927,7 +1103,7 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
     // M-4116: my own message still being sent (`local:`, no Hub id yet) is not a place to read to: the row before it is.
     markRead() { let last = null; for (let i = st.messages.length - 1; i >= 0 && !last; i--) if (!st.messages[i].id.startsWith("local:")) last = st.messages[i]; return last ? client.markRoomRead(roomId, last.id) : Promise.resolve({ ok: true }); },
     refresh, catchUp, clickButton: actions.clickButton, vote: actions.vote, busy: actions.busy, mine: actions.mine,
-    stop() { st.live = false; subs.clear(); unsubscribe(); actions.stop(); offOutbox(); },
+    stop() { st.live = false; subs.clear(); presenceSubs.clear(); unsubscribe(); actions.stop(); offOutbox(); },
   };
 }
 
@@ -1241,7 +1417,13 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
   useEffect(() => () => store.stop(), [store]);
   const [, tick] = useState(0);
   // The first read may land before this subscribes: read once more on subscribing.
-  useEffect(() => { const off = store.subscribe(() => tick((n) => n + 1)); tick((n) => n + 1); return off; }, [store]);
+  useEffect(() => {
+    const bump = () => tick((n) => n + 1);
+    const off = store.subscribe(bump);
+    const offP = store.subscribePresence?.(bump) ?? (() => {});
+    bump();
+    return () => { off(); offP(); };
+  }, [store]);
   const [reply, setReply] = useState(null), [rail, setRailState] = useState(roomRailOpen), [sheet, setSheet] = useState(false);
   const setRail = (open) => { setRailState(open); setRoomRailPref(open); };
   // M-3125: the room's pending files, as in a 1:1 chat (hub-attachments.js): Attach left of the box, chips inside it.
@@ -1526,8 +1708,19 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
     return () => document.removeEventListener("visibilitychange", onVisible);
   }, [store]);
   // The room's own mention labels, accented in every bubble as 「@Notes」 is (Lumen): @所有 Agent, the assistant, each member —
-  // read when the thread draws (the thread keeps its options from its first render, before the room's members are known).
-  const labels = () => [hroom("mentionAll"), hroom("mentionAssistant"), ...(store.detail()?.members || []).filter((m) => m.kind !== "assistant").map((m) => `@${m.name}`)];
+  // memoized per (members, lang) in deterministic order so chat-thread.js gets a stable array reference (M-4849 W2-10).
+  const labelsCacheRef = useRef({ members: null, lang: null, value: [] });
+  const labels = () => {
+    const members = store.detail()?.members || null, curLang = lang(), c = labelsCacheRef.current;
+    if (c.members === members && c.lang === curLang) return c.value;
+    const seen = new Set(), out = [];
+    for (const raw of [hroom("mentionAll"), hroom("mentionAssistant"), ...(members || []).filter((m) => m && m.kind !== "assistant").map((m) => `@${m.name}`)]) {
+      if (typeof raw === "string" && raw.length > 1 && !seen.has(raw)) { seen.add(raw); out.push(raw); }
+    }
+    out.sort((a, b) => b.length - a.length || (a < b ? -1 : a > b ? 1 : 0));
+    c.members = members; c.lang = curLang; c.value = out;
+    return out;
+  };
   const deleteLabel = (x) => {
     const room = store.detail()?.room;
     if (room?.kind === "direct" && !room.assistant) return hroom("deleteQuestion");
@@ -1671,7 +1864,7 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
     const direct = rooms.find((r) => r.kind === "direct" && r.agent?.exposureId === m.id);
     if (direct) openRoom(direct.id);
   };
-  const panel = Panel === STALE_MEMBERS_PANEL ? html`<${StaleTabPrompt} />` : Panel && detail ? html`<${Panel} client=${client} roomId=${roomId} detail=${detail}
+  const panel = Panel === STALE_MEMBERS_PANEL ? html`<${StaleTabPrompt} />` : Panel && detail ? html`<${Panel} client=${client} roomId=${roomId} detail=${detail} livePresence=${true}
         onMention=${(m) => { setSheet(false); insertMention(m); }}
         onOpenChat=${chatWith} focus=${focus}
         onSettings=${() => { setSheet(false); openSettings(); }} onAddAgents=${() => { setSheet(false); openOwnAgents(); }} />` : null;

@@ -7,7 +7,7 @@ import { hi } from "./hub-agent-intro.js";
 // opens a small card: @ it here, chat with it one-to-one (only when I may ask it), and, for a manager, remove it.
 // The dots use the Fleet sidebar's colours (.dot ok / busy / warn / off), so a state reads the same in both.
 // The shell owns the room's detail (and reads it again on member.changed); this panel applies presence.changed in place.
-import { html, useEffect, useState } from "/assets/app-html.js";
+import { html, useEffect, useMemo, useRef, useState } from "/assets/app-html.js";
 import { lang, register, t } from "/assets/app-i18n.js";
 register("hubExternalMembers",{
   "en": {
@@ -105,11 +105,19 @@ function AgentAvatar({ m, roomId = null }) {
   // R2b: the disc its owner's sidebar shows, filling the circle as there (instance-nav.js .av img); one that fails to load
   // gives the R2a avatar back.
   const src = agentPictureSrc(roomId, m?.id, "disc", m?.look?.disc), [broken, setBroken] = useState(null);
-  if (src && broken !== src) return html`<span class="hub-agent-av pic" aria-hidden="true"><img src=${src} alt="" loading="lazy" decoding="async" onError=${() => setBroken(src)} /></span>`;
-  const a = agentAvatar(m);
+  const elRef = useRef(null);
+  const showPic = !!(src && broken !== src);
+  const a = showPic ? null : agentAvatar(m);
+  const color = a?.color || null, ink = a?.ink || null;
   // The colour goes in through the CSSOM (no style attribute: the dashboard's CSP, web-csp-1300).
-  const paint = (el) => { if (!el?.style) return; if (a.color) { el.style.setProperty("--av", a.color); el.style.setProperty("--av-ink", a.ink); } else { el.style.removeProperty("--av"); el.style.removeProperty("--av-ink"); } };
-  return html`<span class=${`hub-agent-av${a.emoji ? " emoji" : ""}${a.color ? "" : " neutral"}`} aria-hidden="true" data-av=${a.text} ref=${paint}></span>`;
+  useEffect(() => {
+    const el = elRef.current;
+    if (!el?.style) return;
+    if (color) { el.style.setProperty("--av", color); el.style.setProperty("--av-ink", ink); }
+    else { el.style.removeProperty("--av"); el.style.removeProperty("--av-ink"); }
+  }, [showPic, color, ink]);
+  if (showPic) return html`<span class="hub-agent-av pic" aria-hidden="true"><img src=${src} alt="" loading="lazy" decoding="async" onError=${() => setBroken(src)} /></span>`;
+  return html`<span class=${`hub-agent-av${a.emoji ? " emoji" : ""}${a.color ? "" : " neutral"}`} aria-hidden="true" data-av=${a.text} ref=${elRef}></span>`;
 }
 
 /** 「林小華的 Agent」, but 「Alex 的 Agent」: a name ending in a Latin letter or digit takes a space before 的 (Lumen). */
@@ -131,7 +139,7 @@ export function ownerAgent(name) {
  * - purposeCard (M-4170): the page shows the purpose card (with its own "Add a purpose"), so no second one here; a set
  *   purpose is still shown.
  */
-export function RoomMembersPanel({ client = hubClient(), roomId, detail, onMention, onOpenChat, onSettings, onAddAgents, compact: force = undefined, focus = null, purposeCard = false } = {}) {
+export function RoomMembersPanel({ client = hubClient(), roomId, detail, onMention, onOpenChat, onSettings, onAddAgents, compact: force = undefined, focus = null, purposeCard = false, livePresence = false } = {}) {
   const [presence, setPresence] = useState({}), [open, setOpen] = useState(null), [expanded, setExpanded] = useState(false);
   // M-3565: `focus` ({ id, n }: a message's agent name pressed): that agent's card open, its owner's group unfolded, in view.
   useEffect(() => {
@@ -142,23 +150,55 @@ export function RoomMembersPanel({ client = hubClient(), roomId, detail, onMenti
     return () => clearTimeout(t);
   }, [focus && focus.n]);
   const [busy, setBusy] = useState(false), [failed, setFailed] = useState(false), [gone, setGone] = useState({}), [q, setQ] = useState("");
-  useEffect(() => { setPresence({}); setGone({}); }, [detail]);
-  useEffect(() => client.subscribeRooms?.({
-    // The whole state each time: presence, its reason code and note. One the event omits is cleared (undefined), so a
-    // stale reason or note never outlives the presence it came with.
-    "presence.changed": (e) => { if (e?.roomId === roomId && typeof e.memberId === "string") setPresence(old => ({ ...old, [e.memberId]: { presence: e.presence, presenceReason: e.presenceReason, presenceNote: e.presenceNote } })); },
-  }) ?? (() => {}), [client, roomId]);
-  if (!detail || !Array.isArray(detail.members)) return html`<aside class="hub-room-members" aria-busy="true"></aside>`;
-  const data = { role: detail.me?.role === "manager" ? "manager" : "member",
-    members: detail.members.filter(m => m && !gone[m.id]).map(m => presence[m.id] ? { ...m, ...presence[m.id] } : m) };
-  const meId = detail.me?.id;
-  const manager = data.role === "manager";
-  // Me first, then who is online, then the offline and those who have never signed in (spec 8224c4675).
-  const personRank = (m) => m.id === meId ? 0 : m.presence === "online" ? 1 : 2;
-  const people = data.members.filter(m => m.kind === "person").sort((a, b) => personRank(a) - personRank(b));
-  const external=data.members.filter(m=>m.kind==="external");
-  const agents = sortAgents(data.members), heads = headerCounts(data.members);
-  const assistant = data.members.find(m => m.kind === "assistant");
+  const memberByIdRef = useRef(new Map());
+  useEffect(() => {
+    setPresence((old) => (Object.keys(old).length ? {} : old));
+    setGone((old) => (Object.keys(old).length ? {} : old));
+  }, [detail]);
+  useEffect(() => {
+    if (livePresence) return () => {};
+    return client.subscribeRooms?.({
+      // The whole state each time: presence, its reason code and note. One the event omits is cleared (undefined), so a
+      // stale reason or note never outlives the presence it came with. Deduplicate unchanged/unknown presence events (M-4849 W2-10).
+      "presence.changed": (e) => {
+        if (e?.roomId !== roomId || typeof e.memberId !== "string") return;
+        const base = memberByIdRef.current.get(e.memberId);
+        if (!base) return;
+        const nextP = e.presence, nextR = e.presenceReason ?? undefined, nextN = e.presenceNote ?? undefined;
+        setPresence((old) => {
+          const cur = old[e.memberId] || base;
+          if (cur.presence === nextP && (cur.presenceReason ?? undefined) === nextR && (cur.presenceNote ?? undefined) === nextN) return old;
+          return { ...old, [e.memberId]: { presence: nextP, presenceReason: nextR, presenceNote: nextN } };
+        });
+      },
+    }) ?? (() => {});
+  }, [client, roomId, livePresence]);
+  const locale = lang();
+  const derived = useMemo(() => {
+    const byId = new Map();
+    if (Array.isArray(detail?.members)) for (const m of detail.members) if (m && typeof m.id === "string") byId.set(m.id, m);
+    memberByIdRef.current = byId;
+    if (!detail || !Array.isArray(detail.members)) return null;
+    const role = detail.me?.role === "manager" ? "manager" : "member";
+    const meId = detail.me?.id;
+    const members = detail.members.filter(m => m && !gone[m.id]).map(m => presence[m.id] ? { ...m, ...presence[m.id] } : m);
+    const personRank = (m) => m.id === meId ? 0 : m.presence === "online" ? 1 : 2;
+    const people = members.filter(m => m.kind === "person").sort((a, b) => personRank(a) - personRank(b));
+    const external = members.filter(m => m.kind === "external");
+    const agents = sortAgents(members), heads = headerCounts(members);
+    const assistant = members.find(m => m.kind === "assistant");
+    const orderedPeople = peopleOrder(people, meId, locale);
+    const onlinePeople = [], offlinePeople = [];
+    for (const m of orderedPeople) {
+      if (m.id === meId || m.presence === "online") onlinePeople.push(m);
+      else offlinePeople.push(m);
+    }
+    const owners = byOwner(agents, locale);
+    return { role, meId, members, people, external, agents, heads, assistant, onlinePeople, offlinePeople, owners };
+  }, [detail, presence, gone, locale]);
+  if (!derived) return html`<aside class="hub-room-members" aria-busy="true"></aside>`;
+  const { meId, people, external, agents, heads, assistant, onlinePeople, offlinePeople, owners } = derived;
+  const manager = derived.role === "manager";
   const fold = collapse(agents, AGENTS_SHOWN), shown = expanded ? agents : fold.shown;
   const remove = async (m) => {
     setBusy(true); setFailed(false);
@@ -171,21 +211,23 @@ export function RoomMembersPanel({ client = hubClient(), roomId, detail, onMenti
   const compact = typeof force === "boolean" ? force : people.length + agents.length > COMPACT_OVER;
   // An agent's second line names whose it is beside its state (「處理中 · 林小華的 Agent」), always shown, not only on hover.
   // M1: in a compact list a row is one line — the name, its state — and the owner and introduction move into its card.
-  const row = (m, extra = null) => {
-    const v = memberStatus(m), owner = !compact && (m.kind === "agent" || m.kind === "later") && m.owner?.name ? (v.update ? hm("askOwner", m.owner.name) : ownerAgent(m.owner.name)) : "";
+  const row = (m, extra = null, preStatus = null, preSource = null) => {
+    const v = preStatus || memberStatus(m), owner = !compact && (m.kind === "agent" || m.kind === "later") && m.owner?.name ? (v.update ? hm("askOwner", m.owner.name) : ownerAgent(m.owner.name)) : "";
     // R2a: an agent's avatar takes the source mark's slot (the source in the row's title, accessible name and card). The
     // room assistant has the sidebar's 「Hub 助理」 disc (its first character, "H"), so the column lines up.
     const agentRow = m.kind === "agent" || m.kind === "later";
-    const mark = agentRow ? html`<${AgentAvatar} m=${m} roomId=${roomId} />` : m.kind === "assistant" ? html`<${AgentAvatar} m=${{ name: hroom("hubAssistant") }} />` : html`<${RoomSourceMark} source=${roomSource(m)} decorative=${true} />`;
+    const mark = agentRow ? html`<${AgentAvatar} m=${m} roomId=${roomId} />` : m.kind === "assistant" ? html`<${AgentAvatar} m=${{ name: hroom("hubAssistant") }} />` : html`<${RoomSourceMark} source=${preSource || roomSource(m)} decorative=${true} />`;
     return html`<span class="hub-member-name">${mark}${m.kind === "person" ? personLink(m.id, m.name, roomId) : m.name}${extra}</span><span class="hub-member-state"><span class=${`dot ${v.dot}`} aria-hidden="true"></span><span>${v.text}</span>${owner ? html`<span class="hub-member-owner">· ${owner}</span>` : null}</span>${!compact&&(m.intro||m.kind==="assistant")?html`<small class="note">${m.kind==="assistant"?hi("assistant"):m.intro}</small>`:null}`;
   };
   const person = (m) => html`<li class="hub-member" key=${m.id}>${row(m, html`${m.id === meId ? html` <span class="tag">${hroom("roleYou")}</span>` : null}${m.role === "manager" ? html` <span class="tag">${hroom("roleManager")}</span>` : null}`)}</li>`;
-  const agentItem = (m) => html`<li class="hub-member hub-member-agent" key=${m.id} data-member=${m.id}>
-        <button type="button" class="hub-member-open" title=${roomSource(m)?.label || ""} aria-label=${`${m.name}. ${memberStatus(m).text}. ${roomSource(m)?.label || ""}`} aria-expanded=${open === m.id} onClick=${() => { setFailed(false); setOpen(open === m.id ? null : m.id); }}>${row(m)}</button>
+  const agentItem = (m) => {
+    const st = memberStatus(m), src = roomSource(m), srcLabel = src?.label || "";
+    return html`<li class="hub-member hub-member-agent" key=${m.id} data-member=${m.id}>
+        <button type="button" class="hub-member-open" title=${srcLabel} aria-label=${`${m.name}. ${st.text}. ${srcLabel}`} aria-expanded=${open === m.id} onClick=${() => { setFailed(false); setOpen(open === m.id ? null : m.id); }}>${row(m, null, st, src)}</button>
         ${open === m.id ? html`<div class="hub-member-card" role="group" aria-label=${m.name}>
           <strong>${m.name}</strong>${m.intro?html`<p class="note">${m.intro}</p>`:null}${m.owner?.name ? html`<small class="note">${hm("ownerOf", m.owner.name)}</small>` : null}
-          <small class="note hub-source-explanation">${roomSource(m)?.label}</small>
-          <small class="note">${memberStatus(m).text}</small>
+          <small class="note hub-source-explanation">${srcLabel}</small>
+          <small class="note">${st.text}</small>
           <div class="field-row">
             <button type="button" class="btn" onClick=${() => { setOpen(null); onMention?.(m); }}>${hroom("mentionHere")}</button>
             ${m.canAsk === true ? html`<button type="button" class="btn" onClick=${() => { setOpen(null); onOpenChat?.(m); }}>${hroom("chatOneToOne")}</button>` : null}
@@ -194,16 +236,17 @@ export function RoomMembersPanel({ client = hubClient(), roomId, detail, onMenti
           ${failed ? html`<p class="note" role="alert">${hm("removeFailed")}</p>` : null}
         </div>` : null}
       </li>`;
+  };
   // M1: the compact list (§2.6) — the summary, the filter, who is online, the rest folded; the agents by owner, folded.
   // A filter opens every group with a match and shows only the matches; the summary keeps the room's counts, and the two
   // headings say how many match of how many (the leader, #4366: clear that the list is filtered).
   const compactList = () => {
-    const locale = lang(), ordered = peopleOrder(people, meId, locale);
-    const online = ordered.filter((m) => m.id === meId || m.presence === "online"), owners = byOwner(agents, locale);
-    const on = online.filter((m) => memberMatches(m, q)), off = ordered.filter((m) => !online.includes(m) && memberMatches(m, q));
-    const groups = owners.map((g) => ({ ...g, shown: g.agents.filter((m) => memberMatches(m, q)) })).filter((g) => g.shown.length);
     const filtering = !!q.trim();
-    return html`<p class="note hub-members-sum">${hm("summary", people.length, online.length, agents.length, owners.length)}</p>
+    const on = filtering ? onlinePeople.filter((m) => memberMatches(m, q)) : onlinePeople;
+    const off = filtering ? offlinePeople.filter((m) => memberMatches(m, q)) : offlinePeople;
+    const groups = filtering ? owners.map((g) => ({ ...g, shown: g.agents.filter((m) => memberMatches(m, q)) })).filter((g) => g.shown.length)
+      : owners.map((g) => ({ ...g, shown: g.agents }));
+    return html`<p class="note hub-members-sum">${hm("summary", people.length, onlinePeople.length, agents.length, owners.length)}</p>
     <input class="hub-members-filter" type="search" value=${q} placeholder=${hm("filter")} aria-label=${hm("filterLabel")} onInput=${(e) => setQ(e.target.value)} />
     ${filtering && !on.length && !off.length && !groups.length ? html`<p class="note hub-members-none" role="status">${hm("noMatch")}</p>` : null}
     <section class="hub-members-people"><h4>${filtering ? hm("membersMatch", on.length + off.length, people.length) : heads.member}</h4>
