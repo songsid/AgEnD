@@ -442,3 +442,267 @@ describe("review #3113 regressions", () => {
     }
   });
 });
+
+describe("W2-14 chunked audit retention", () => {
+  const DAY = 86_400_000;
+
+  function setupChunked() {
+    let t = Date.UTC(2026, 0, 1);
+    const h = home();
+    const key = randomBytes(32);
+    const db = openHubDatabase(h, "hub/hub.sqlite", { create: true });
+    applyHubMigrations(db, [HUB_INSTANCE_MIGRATION, HUB_AUDIT_MIGRATION]);
+    const audit = createHubAudit({ db, contentKey: key, now: () => t });
+    const uow = createHubUnitOfWork(db);
+    const add = (action: string, text?: string, at = t) => uow.atomic((tx) => {
+      const ref = text !== undefined ? audit.content.put(tx, { question: text }) : undefined;
+      const rec = record({ at, action, ...(ref ? { contentRef: ref } : {}) });
+      audit.append(tx, rec);
+      return { id: rec.id, ref };
+    });
+    return {
+      h, key, db, audit, uow, add,
+      now: () => t,
+      advance: (days: number) => { t += days * DAY; },
+      reopen: () => {
+        db.close();
+        const db2 = openHubDatabase(h, "hub/hub.sqlite", { create: false });
+        return { db: db2, audit: createHubAudit({ db: db2, contentKey: key, now: () => t }), uow: createHubUnitOfWork(db2) };
+      },
+    };
+  }
+
+  it("matches synchronous purge on remaining rows, protected content, checkpoint and final chain parity", async () => {
+    const syncW = setupChunked(), chunkW = setupChunked();
+    const populate = (w: ReturnType<typeof setupChunked>) => {
+      const refs: string[] = [];
+      for (let i = 0; i < 12; i += 1) {
+        const entry = w.add(`old.n${i}`, `payload-${i}`);
+        if (entry.ref) refs.push(entry.ref);
+      }
+      const protectedEntry = w.add("old.protected", "must-stay");
+      for (let i = 0; i < 5; i += 1) w.add(`after.n${i}`, `after-${i}`);
+      w.advance(40);
+      w.add("fresh.n0", "fresh-payload");
+      return { protectedRef: protectedEntry.ref! };
+    };
+    const pSync = populate(syncW), pChunk = populate(chunkW);
+    const rSync = syncW.audit.purge({ contentDays: 30, eventDays: 30 }, (r) => r.action === "old.n9", { protectedContentRefs: () => [pSync.protectedRef] });
+    const rChunk = await chunkW.audit.purgeChunked(
+      { contentDays: 30, eventDays: 30 },
+      (r) => r.action === "old.n9",
+      { protectedContentRefs: () => [pChunk.protectedRef] },
+      { contentBatchRows: 3, eventBatchRows: 4 },
+    );
+    expect({ content: rChunk.content, events: rChunk.events }).toEqual(rSync);
+    expect(rChunk.contentChunks).toBeGreaterThan(1);
+    expect(rChunk.eventChunks).toBeGreaterThan(1);
+    expect(rChunk.stopped).toBeUndefined();
+    const actions = (db: Database.Database) => (db.prepare("SELECT sequence, action FROM hub_audit ORDER BY sequence").all() as { sequence: number; action: string }[]);
+    expect(actions(chunkW.db)).toEqual(actions(syncW.db));
+    expect(chunkW.audit.content.get(pChunk.protectedRef)).toEqual({ question: "must-stay" });
+    expect((chunkW.db.prepare("SELECT COUNT(*) AS n FROM hub_audit_content").get() as { n: number }).n)
+      .toBe((syncW.db.prepare("SELECT COUNT(*) AS n FROM hub_audit_content").get() as { n: number }).n);
+    // Only one checkpoint row added for the chunked run, matching the final prefix sequence.
+    const ckSync = syncW.db.prepare("SELECT sequence FROM hub_audit_checkpoint ORDER BY sequence").all();
+    const ckChunk = chunkW.db.prepare("SELECT sequence FROM hub_audit_checkpoint ORDER BY sequence").all();
+    expect(ckChunk).toEqual(ckSync);
+    expect(syncW.audit.verifyChain().ok).toBe(true);
+    expect(chunkW.audit.verifyChain().ok).toBe(true);
+    expect(chunkW.db.pragma("secure_delete", { simple: true })).toBe(1);
+    expect(chunkW.db.pragma("synchronous", { simple: true })).toBe(2);
+  });
+
+  it("survives crash/restart between chunks with a valid chain and resumes cleanly", async () => {
+    const w = setupChunked();
+    for (let i = 0; i < 15; i += 1) w.add(`old.n${i}`, `body-${i}`);
+    w.advance(40);
+    w.add("fresh.tail", "keep");
+
+    // Stop mid-event-phase via simulated fence/crash after 2 event chunks.
+    let yields = 0;
+    let alive = true;
+    const partial = await w.audit.purgeChunked(
+      { contentDays: 30, eventDays: 30 },
+      undefined,
+      undefined,
+      {
+        contentBatchRows: 5,
+        eventBatchRows: 4,
+        current: () => alive,
+        yieldTurn: async () => {
+          yields += 1;
+          expect(w.audit.verifyChain().ok).toBe(true);
+          if (yields === 5) alive = false; // mid event phase
+        },
+      },
+    );
+    expect(partial.stopped).toBe(true);
+    expect(partial.events).toBeGreaterThan(0);
+    expect(partial.events).toBeLessThan(15);
+
+    // Simulate process restart by reopening the SQLite file.
+    const restarted = w.reopen();
+    try {
+      expect(restarted.audit.verifyChain().ok).toBe(true);
+      const finished = await restarted.audit.purgeChunked({ contentDays: 30, eventDays: 30 }, undefined, undefined, { contentBatchRows: 5, eventBatchRows: 4 });
+      expect(finished.stopped).toBeUndefined();
+      expect(partial.content + finished.content).toBe(15);
+      expect(partial.events + finished.events).toBe(15);
+      expect(restarted.audit.verifyChain().ok).toBe(true);
+      expect((restarted.db.prepare("SELECT action FROM hub_audit ORDER BY sequence").all() as { action: string }[]).map(r => r.action)).toEqual(["fresh.tail", "audit.purge"]);
+    } finally {
+      restarted.db.close();
+    }
+  });
+
+  it("rechecks retention roots per chunk so new anchors added between chunks are protected and broken anchors abort", async () => {
+    const w = setupChunked();
+    const items: Array<{ id: string; ref?: string }> = [];
+    for (let i = 0; i < 12; i += 1) items.push(w.add(`old.n${i}`, `body-${i}`));
+    w.advance(40);
+    w.add("fresh.tail", "stay");
+
+    const protectedRefs: string[] = [];
+    let yieldCount = 0;
+    const res = await w.audit.purgeChunked(
+      { contentDays: 30, eventDays: 30 },
+      undefined,
+      { protectedContentRefs: () => protectedRefs },
+      {
+        contentBatchRows: 3,
+        eventBatchRows: 3,
+        yieldTurn: async () => {
+          yieldCount += 1;
+          // After chunk 1 of content, add item[7] as a newly protected root before content chunk 3 reaches it.
+          if (yieldCount === 1) protectedRefs.push(items[7]!.ref!);
+        },
+      },
+    );
+    expect(res.content).toBe(11);
+    expect(res.events).toBe(7); // stops right before item[7] anchor
+    expect(w.audit.content.get(items[7]!.ref!)).toEqual({ question: "body-7" });
+    expect(w.db.prepare("SELECT id FROM hub_audit WHERE id = ?").get(items[7]!.id)).toEqual({ id: items[7]!.id });
+    expect(w.audit.verifyChain().ok).toBe(true);
+
+    // If an anchor is corrupted between chunks, the failing chunk rolls back and the chain stays valid.
+    const w2 = setupChunked();
+    const items2: Array<{ id: string; ref?: string }> = [];
+    for (let i = 0; i < 8; i += 1) items2.push(w2.add(`old.n${i}`, `body-${i}`));
+    w2.advance(40);
+    let broken = false;
+    await expect(w2.audit.purgeChunked(
+      { contentDays: 30, eventDays: 30 },
+      undefined,
+      { protectedContentRefs: () => (broken ? ["0".repeat(32)] : []) },
+      { contentBatchRows: 3, eventBatchRows: 3, yieldTurn: async () => { broken = true; } },
+    )).rejects.toThrow(/no matching audit anchor/);
+    expect(w2.audit.verifyChain().ok).toBe(true);
+  });
+
+  it("preserves concurrent writes and rolls back a failing event chunk atomically", async () => {
+    const w = setupChunked();
+    for (let i = 0; i < 12; i += 1) w.add(`old.n${i}`, `body-${i}`);
+    w.advance(40);
+
+    let written = 0;
+    const res = await w.audit.purgeChunked(
+      { contentDays: 30, eventDays: 30 },
+      undefined,
+      undefined,
+      {
+        contentBatchRows: 4,
+        eventBatchRows: 4,
+        yieldTurn: async () => {
+          written += 1;
+          w.add(`concurrent.w${written}`, `live-${written}`);
+          expect(w.audit.verifyChain().ok).toBe(true);
+        },
+      },
+    );
+    expect(res.content).toBe(12);
+    expect(res.events).toBe(12);
+    expect(written).toBeGreaterThan(0);
+    const liveActions = (w.db.prepare("SELECT action FROM hub_audit ORDER BY sequence").all() as { action: string }[]).map(r => r.action);
+    expect(liveActions.filter(a => a.startsWith("concurrent.w"))).toHaveLength(written);
+    expect(liveActions.at(-1)).toBe("audit.purge");
+    expect(w.audit.verifyChain().ok).toBe(true);
+
+    // Injected failure on the second event chunk rolls back its checkpoint + delete together.
+    const w2 = setupChunked();
+    for (let i = 0; i < 10; i += 1) w2.add(`old.n${i}`);
+    w2.advance(40);
+    w2.add("fresh.keep");
+    let eventYields = 0;
+    await expect(w2.audit.purgeChunked(
+      { contentDays: 30, eventDays: 30 },
+      undefined,
+      undefined,
+      {
+        eventBatchRows: 3,
+        yieldTurn: async () => {
+          eventYields += 1;
+          if (eventYields === 1) {
+            w2.db.exec("CREATE TRIGGER fail_second_chunk BEFORE DELETE ON hub_audit BEGIN SELECT RAISE(ABORT, 'injected chunk failure'); END");
+          }
+        },
+      },
+    )).rejects.toThrow(/injected chunk failure/);
+    // Chunk 1 (seq 1..3) committed cleanly; chunk 2 rolled back completely with no orphan checkpoint.
+    expect((w2.db.prepare("SELECT MAX(sequence) AS s FROM hub_audit_checkpoint").get() as { s: number }).s).toBe(3);
+    expect((w2.db.prepare("SELECT MIN(sequence) AS s FROM hub_audit").get() as { s: number }).s).toBe(4);
+    expect(w2.audit.verifyChain().ok).toBe(true);
+    w2.db.exec("DROP TRIGGER fail_second_chunk");
+    const retry = await w2.audit.purgeChunked({ contentDays: 30, eventDays: 30 }, undefined, undefined, { eventBatchRows: 3 });
+    expect(retry.events).toBe(7);
+    expect(w2.audit.verifyChain().ok).toBe(true);
+  });
+
+  it("honours policy tightening and shortening mid-purge and advances past dense protected content", async () => {
+    // 1. Policy tightened (1d -> 30d) after first chunk protects 10-day-old rows.
+    const w = setupChunked();
+    for (let i = 0; i < 4; i += 1) w.add(`ancient.n${i}`, `a-${i}`);
+    w.advance(30);
+    for (let i = 0; i < 4; i += 1) w.add(`mid.n${i}`, `m-${i}`);
+    w.advance(10); // ancient = 40d old, mid = 10d old
+    let policy = { contentDays: 1, eventDays: 1 };
+    let switched = false;
+    const res = await w.audit.purgeChunked(
+      () => policy,
+      undefined,
+      undefined,
+      {
+        contentBatchRows: 2,
+        eventBatchRows: 2,
+        yieldTurn: async () => {
+          if (!switched) {
+            switched = true;
+            policy = { contentDays: 30, eventDays: 30 };
+          }
+        },
+      },
+    );
+    expect(res.content).toBe(4);
+    expect(res.events).toBe(4);
+    expect((w.db.prepare("SELECT action FROM hub_audit ORDER BY sequence").all() as { action: string }[]).map(r => r.action))
+      .toEqual(["mid.n0", "mid.n1", "mid.n2", "mid.n3", "audit.purge"]);
+    expect(w.audit.verifyChain().ok).toBe(true);
+
+    // 2. Dense protected refs (> contentBatchRows) and byte cap advance without looping.
+    const w2 = setupChunked();
+    const keptRefs: string[] = [];
+    for (let i = 0; i < 5; i += 1) keptRefs.push(w2.add(`prot.n${i}`, `p-${i}`).ref!);
+    for (let i = 0; i < 4; i += 1) w2.add(`big.n${i}`, "x".repeat(4096));
+    w2.advance(40);
+    const res2 = await w2.audit.purgeChunked(
+      { contentDays: 30, eventDays: 30 },
+      undefined,
+      { protectedContentRefs: () => keptRefs },
+      { contentBatchRows: 2, contentBatchBytes: 5000, eventBatchRows: 2 },
+    );
+    expect(res2.content).toBe(4);
+    expect(res2.contentChunks).toBeGreaterThanOrEqual(4);
+    for (const ref of keptRefs) expect(w2.audit.content.get(ref)).toBeDefined();
+    expect(w2.audit.verifyChain().ok).toBe(true);
+  });
+});
