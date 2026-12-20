@@ -19,13 +19,14 @@ import {
  */
 import { PromptWindow } from "./prompts/window.js";
 import { PromptReplyReceipts } from "./prompts/reply-receipts.js";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { writeFileAtomic } from "./backend/kiro-engine-ledger.js";
 import type { ChannelAdapter } from "./channel/types.js";
 import { isMessageEditLoss } from "./channel/message-edit-errors.js";
 import {
-  deriveNeedsYou, itemsForWorld, itemsForLane, lanesOf, renderLiveMessage, renderSignature, messageLink, instanceLink,
+  deliveryDigest, digestAge, deriveNeedsYou, itemsForWorld, itemsForLane, lanesOf, renderLiveMessage, renderSignature, messageLink, instanceLink,
   type BackendSignInInput, type DeliveryInput, type InstanceInput, type MissedOfflineInput, type NeedsYouItem, type PromptInput, type TaskInput, type WorldPlace,
 } from "./needs-you.js";
 import { GroupMembership, topicUrl } from "./topic-link.js";
@@ -174,6 +175,7 @@ interface AckEntry {
   /** What the button does: Acknowledge a delivery, or a person's move on a task card. */
   verb: "ack" | TaskVerb;
   deliveryId?: string;
+  deliveryIds?: readonly string[];
   missedId?: string;
   /** M-3749: Acknowledge dismisses this instance's missing-MCP item. */
   mcpMissing?: true;
@@ -194,7 +196,7 @@ export interface AckCallback {
 }
 
 /** What the web receives: the items without their chat coordinates. */
-export type WebNeedsItem = Omit<NeedsYouItem, "promptAt">;
+export type WebNeedsItem = Omit<NeedsYouItem, "promptAt" | "deliveryIds">;
 
 /** What a renderer is built for, besides its adapter: platform and group. */
 function placeKey(place: WorldPlace): string {
@@ -257,9 +259,20 @@ export class NeedsYouHub {
     this.pending = this.ctx.setTimer(() => { this.pending = null; this.recompute(); }, 0);
   }
 
+  // Keep recent rendered groups across SSE replacements so a click in flight
+  // cannot pick up new arrivals. Unknown/evicted keys never select by agent.
+  private readonly webGroups = new Map<string, readonly string[]>();
+
   /** The current list for the web (global, §5.0). */
   webItems(): WebNeedsItem[] {
-    return this.items.map(({ promptAt: _promptAt, ...rest }) => rest);
+    return deliveryDigest(this.items).map(({ promptAt: _promptAt, deliveryIds, ...row }) => {
+      if (!deliveryIds) return row;
+      const id = "delivery-group:" + createHash("sha256").update(JSON.stringify([row.instance, deliveryIds])).digest("hex");
+      this.webGroups.delete(id);
+      this.webGroups.set(id, deliveryIds);
+      if (this.webGroups.size > 256) this.webGroups.delete(this.webGroups.keys().next().value!);
+      return { ...row, id };
+    });
   }
 
   recompute(): void {
@@ -380,6 +393,7 @@ export class NeedsYouHub {
 
   /** A line's words: why it waits — and for a card, which card and what it asks or lacks (the chat shows no detail). */
   private lineTitle(item: NeedsYouItem): string {
+    if (item.deliveryCount) return this.ctx.t("needs.delivery_group", item.deliveryCount);
     // #2822: a usage-limit hold names its model in the title (the chat shows no detail line).
     if (item.modelSwitch) {
       const s = item.modelSwitch;
@@ -432,7 +446,7 @@ export class NeedsYouHub {
       worldExists: () => ctx.worlds().some(w => w.id === world.id && w.adapter === world.adapter && placeKey(w.place) === placeKey(world.place)),
       content: () => {
         const mine = itemsForLane(this.items, world.id, lane);
-        const lines = mine.map(item => ({
+        const lines = deliveryDigest(mine).map(item => ({
           item, title: this.lineTitle(item),
           link: item.promptAt ? messageLink(world.place, item.promptAt) : instanceLink(world.place, ctx.instanceTopic(item.instance)),
           ...(item.instance && ctx.instanceName ? { name: ctx.instanceName(item.instance) } : {}),
@@ -469,6 +483,7 @@ export class NeedsYouHub {
         title: (item.card?.code || (item.instance && (this.ctx.instanceName?.(item.instance) || item.instance)) || item.missedId || "").replace(/[\p{C}]/gu, " ").trim().slice(0, 80),
         deadline: this.ctx.mono() + ACK_TTL_MS, chatId: place.chatId, ...(place.threadId !== undefined ? { threadId: place.threadId } : {}),
         ...(place.messageId ? { messageId: place.messageId } : {}), verb, instance: item.instance, ...(lane ? { lane } : {}),
+        ...(item.deliveryIds ? { deliveryIds: item.deliveryIds } : {}),
         ...(item.deliveryId ? { deliveryId: item.deliveryId } : {}), ...(item.missedId ? { missedId: item.missedId } : {}), ...(item.card ? { card: { ...item.card } } : {}),
         ...(item.reason === "mcp_missing" ? { mcpMissing: true as const } : {}),
       };
@@ -477,6 +492,7 @@ export class NeedsYouHub {
       return { id: `${NEEDS_ACK_PREFIX}${nonce}:${verb}`, label };
     };
     const choices = items.flatMap(item => {
+      if (item.deliveryIds) return [mint(item, "ack", this.ctx.t("needs.ack_group", item.deliveryIds.length, item.instance))];
       if (item.deliveryId) return [mint(item, "ack", this.ctx.t("needs.ack_button", item.instance))];
       if (item.missedId) return [mint(item, "ack", this.ctx.t("needs.ack_button", item.instance || item.missedId))];
       if (item.reason === "mcp_missing") return [mint(item, "ack", this.ctx.t("needs.ack_button", item.instance))];
@@ -527,6 +543,7 @@ export class NeedsYouHub {
       const who = `${platform}:${data.userId}`;
       const outcome = entry.mcpMissing ? this.acknowledgeMcpMissing(entry.instance, who)
         : entry.missedId ? this.acknowledgeMissed(entry.missedId, who)
+        : entry.deliveryIds ? this.acknowledgeGroup(entry.deliveryIds, who)
         : this.acknowledge(entry.deliveryId!, who);
       data.ack?.(this.ctx.t(`needs.ack_${outcome}`));
       return true;
@@ -687,6 +704,12 @@ export class NeedsYouHub {
 
   /** The web's Acknowledge: any item (the web is global, §5.0). `principal` is "web:<session handle>" or "cli". */
   webAcknowledge(itemId: string, principal: string): { status: 200 | 400 | 404 | 409 | 500; message: string } {
+    if (itemId.startsWith("delivery-group:")) {
+      const ids = this.webGroups.get(itemId);
+      if (!ids) return { status: 409, message: this.ctx.t("needs.ack_stale") };
+      const outcome = this.acknowledgeGroup(ids, principal);
+      return { status: outcome === "failed" ? 500 : 200, message: this.ctx.t(`needs.ack_${outcome}`) };
+    }
     const delivery = /^delivery:([A-Za-z0-9._:-]{1,128})$/.exec(itemId);
     const missed = /^missed:([A-Za-z0-9._:-]{1,128})$/.exec(itemId);
     const mcp = itemId.startsWith("mcp-missing:") ? this.items.find(i => i.id === itemId && i.reason === "mcp_missing") : undefined;
@@ -696,6 +719,16 @@ export class NeedsYouHub {
     const outcome = mcp ? this.acknowledgeMcpMissing(mcp.instance, principal)
       : missed ? this.acknowledgeMissed(itemId, principal) : this.acknowledge(delivery![1], principal);
     return { status: outcome === "failed" ? 500 : 200, message: this.ctx.t(`needs.ack_${outcome}`) };
+  }
+
+  private acknowledgeGroup(ids: readonly string[], by: string): "done" | "already" | "failed" {
+    let changed = false;
+    for (const id of ids) {
+      const result = this.acknowledge(id, by);
+      if (result === "failed") return result;
+      if (result === "done") changed = true;
+    }
+    return changed ? "done" : "already";
   }
 
   /** done: this call acknowledged it; already: acknowledged, delivered or gone meanwhile; failed: not recorded. */
@@ -808,10 +841,11 @@ export class NeedsYouHub {
 
   /** A DM's text: its items, with links (browser URLs) only when `linked`. */
   private dmText(items: readonly NeedsYouItem[], place: WorldPlace, linked: boolean): string {
-    return [this.ctx.t("needs.dm_header", items.length), ...items.slice(0, 10).map(item => {
+    const rows = deliveryDigest(items);
+    return [this.ctx.t("needs.dm_header", rows.length), ...rows.slice(0, 10).map(item => {
       const link = !linked ? undefined
         : item.promptAt ? messageLink(place, item.promptAt) : topicUrl(place, this.ctx.instanceTopic(item.instance));
-      return `• ${item.instance} — ${this.lineTitle(item)}${link ? ` · ${link}` : ""}`;
+      return `• ${item.instance} — ${this.lineTitle(item)}${item.deliveryCount ? ` (${digestAge(item, this.ctx.now())})` : ""}${link ? ` · ${link}` : ""}`;
     })].join("\n");
   }
 
