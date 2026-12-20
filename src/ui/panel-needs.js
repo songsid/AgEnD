@@ -55,6 +55,7 @@ register("needs", {
     open: "Open chat", kiroOpen: "Open agent", kiroMigration: "Migration instructions", openCard: "Open the card", noAssignee: "Task board (nobody assigned)", hubGroup: "Hub", fleetSignIns: "AI accounts", signIn: "Connect account",
     signInDismiss: "Not using it", signInDismissing: "Saving…", signInDismissTitle: "Stop asking about {0}?", signInDismissConfirm: "Stop asking",
     signInDismissMessage: "{0} leaves Needs you and stays gone after a restart. You can still connect it later in Settings → Accounts.",
+    deliveryGroup: "Could not confirm delivery of {0} messages", acknowledgeGroup: "Acknowledge all {0}",
     checklist: "{0} of {1} checklist items ticked", acknowledge: "Acknowledge", acknowledging: "Acknowledging…", answering: "Answering…",
     hubClose: "Close this question", hubClosing: "Closing…", hubCloseTitle: "Close this question?", hubCloseConfirm: "Close question", hubCloseDetail: "Close this question to end it here.", hubCloseMessage: "The Hub tells the asker this question is closed, and closing is final. The asker can send a new question. An answer already sent stays visible, and work the agent has started carries on.", hubCloseDone: "The question is closed on the Hub.", hubCloseAnswered: "An answer already reached the Hub; it was kept.", hubCloseVerify: "Verify your admin account, then close this question again.", hubCloseForbidden: "Only an admin who manages this agent can close its question.", hubCloseUnsupported: "Update the Hub to close this question. It is still held.", hubCloseUnavailable: "The Hub didn't confirm the closure. Check its connection and close it again.",
     ownerQuestion: "Hub question waiting for your decision", ownerAllow: "Let {0} answer", ownerDecline: "Don’t answer", ownerDecided: "Decision saved.",
@@ -94,6 +95,7 @@ register("needs", {
     open: "開啟聊天", kiroOpen: "開啟 Agent", kiroMigration: "遷移說明", openCard: "打開卡片", noAssignee: "任務看板（沒有負責人）", hubGroup: "Hub", fleetSignIns: "AI 帳號", signIn: "連接帳號",
     signInDismiss: "不使用", signInDismissing: "儲存中…", signInDismissTitle: "不再提醒 {0}？", signInDismissConfirm: "不再提醒",
     signInDismissMessage: "{0} 會從「等你處理」移除，重新啟動後也不會再出現。之後仍可在「設定 → 帳號」連接。",
+    deliveryGroup: "有 {0} 則訊息無法確認是否送達", acknowledgeGroup: "全部確認（{0} 則）",
     checklist: "清單已勾 {0}/{1} 項", acknowledge: "確認", acknowledging: "確認中…", answering: "回覆中…",
     hubClose: "不處理這題", hubClosing: "結束中…", hubCloseTitle: "不處理這題？", hubCloseConfirm: "不處理這題", hubCloseDetail: "可以在這裡結束這題。", hubCloseMessage: "Hub 會告訴提問者這題已結束，結束後無法復原。提問者可以另問一題。已經送出的答案會保留，Agent 已經開始的工作會繼續進行。", hubCloseDone: "Hub 已確認結束這題。", hubCloseAnswered: "答案已經送達 Hub，原有答案會保留。", hubCloseVerify: "請先驗證管理員帳號，再結束這題。", hubCloseForbidden: "只有管理這個 Agent 的管理員可以結束這題。", hubCloseUnsupported: "請先更新 Hub，才能結束這題。目前仍保留暫停項目。", hubCloseUnavailable: "Hub 沒有確認結束，請檢查連線後再結束一次。",
     ownerQuestion: "Hub 提問正在等你決定", ownerAllow: "讓 {0} 回答", ownerDecline: "不要回答", ownerDecided: "已儲存決定。",
@@ -132,6 +134,7 @@ register("needs", {
 const tn = (k, ...v) => t(`needs.${k}`, ...v);
 /** Stale shells keep the old app-i18n.js; a missing key would otherwise show as app.needs_reason_*. */
 function itemReason(item) {
+  if (item.deliveryCount) return tn("deliveryGroup", item.deliveryCount);
   if (item.runtimeUpdate) return runtimeUpdateText("attention");
   const text = reasonText(item);
   if (item.reason === "claude_session_refused" && text === "app.needs_reason_claude_session_refused") return item.detail;
@@ -506,7 +509,7 @@ function NeedsItem({ item, nowMs, owner, agentName }) {
   return html`<article data-trust="permission" class=${`n-item${BAD.has(item.reason) ? " bad" : ""}${item.reason === "codex_policy_recourse" ? " n-policy-recourse" : ""}`}>
     <span class="n-icon"><${Icon} name=${ICON[item.type] || "alert"} size=${18} /></span>
     <div class="n-body">
-      <div class="n-title"><strong>${item.type==='host'?hostAlertName(item.hostAlert):itemReason(item)}</strong>${policyHanded ? null : html`<span class="n-age">${item.type==='host'?hostAlertText('started')+age(item.since, nowMs):age(item.since, nowMs)}</span>`}</div>
+      <div class="n-title"><strong>${item.type==='host'?hostAlertName(item.hostAlert):itemReason(item)}</strong>${policyHanded ? null : html`<span class="n-age">${item.type==='host'?hostAlertText('started')+age(item.since, nowMs):age(item.since, nowMs)}${item.newestSince != null ? " → " + age(item.newestSince, nowMs) : ""}</span>`}</div>
       ${policyRecourse ? html`
         ${policyHanded ? html`<p class="n-detail" role="status">${t("app.needs_policy_recourse_handed")} · ${age(item.policyHandoff.at ?? item.since, nowMs)}</p>`
           : html`<p class="n-detail" aria-live="polite">${handingOff ? t("app.needs_policy_recourse_pending") : t("app.needs_policy_recourse_next")}</p>`}
@@ -536,7 +539,7 @@ function NeedsItem({ item, nowMs, owner, agentName }) {
             disabled=${!!policyAck} onClick=${() => choosePolicy(ch.level)}>${policyAck === "busy" ? tn("hubPolicySaving") : ch.title}</button>`) : null}
         ${item.type === "hub" && item.hubClose ? html`<button type="button" class="btn btn-sm hub-close" disabled=${!!closeAck || !!hubAck} onClick=${closeHub}>${tn(closeAck === "busy" ? "hubClosing" : "hubClose")}</button>` : null}
         ${item.type === "delivery" || item.type === "missed" || item.reason === "mcp_missing" ? html`<button type="button" class="btn btn-sm" disabled=${!!ack} onClick=${acknowledge}>
-            <${Icon} name="check" size=${14} />${ack === "busy" ? tn("acknowledging") : tn("acknowledge")}</button>` : null}
+            <${Icon} name="check" size=${14} />${ack === "busy" ? tn("acknowledging") : item.deliveryCount ? tn("acknowledgeGroup", item.deliveryCount) : tn("acknowledge")}</button>` : null}
         ${(item.reason === "auth_paused" || item.reason === "backend_signin") && item.signIn && signInOffered() ? html`<button type="button" class="btn btn-sm btn-primary" onClick=${() => openSignIn(item.signIn)}>${tn("signIn")}</button>` : null}
         ${item.reason === "backend_signin" && item.signInChecklist && signInOffered() ? html`<button type="button" class="btn btn-sm" disabled=${!!dismissAck} onClick=${dismissSignIn}>${dismissAck === "busy" ? tn("signInDismissing") : tn("signInDismiss")}</button>` : null}
         ${item.type === "task" && item.card ? html`<a class="btn btn-sm" href=${`/ui/fleet?card=${encodeURIComponent(item.card.code)}`}>${tn("openCard")}</a>` : null}
