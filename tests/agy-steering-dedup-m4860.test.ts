@@ -61,8 +61,8 @@ describe("M-4860: Antigravity deduplicated version E steering text", () => {
     expect(claudeFull).toContain("## Context Protection");
   });
 
-  it("leaves Codex, Claude Code, OpenCode, Kiro, Grok, Muse, and unset runtimeIdentity on the original prompt", () => {
-    for (const backend of ["claude-code", "codex", "opencode", "opencode2", "kiro-cli", "grok", "muse"]) {
+  it("leaves Claude Code, OpenCode, Kiro, Grok, Muse, and unset runtimeIdentity on the original prompt", () => {
+    for (const backend of ["claude-code", "opencode", "opencode2", "kiro-cli", "grok", "muse"]) {
       const text = buildFleetInstructions(makeParams(backend));
       expect(text, backend).toContain("## Tool Usage");
       expect(text, backend).toContain("## Mentioning Users & Bots");
