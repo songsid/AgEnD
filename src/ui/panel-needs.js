@@ -328,7 +328,7 @@ export function NeedsPanel({ navKey }) {
   return html`<div data-effect-panel="needs" class="panel p-needs">
     <${PanelHeader} title=${tn("title")} sub=${shownCount ? t("app.needsCount", shownCount) : null} />
     <div data-trust="panel-content" class="panel-body"><div class="col">
-      ${shownCount && app.saveNeedsRead ? html`<div class="n-actions n-read-summary">
+      ${shownCount && needsReads ? html`<div class="n-actions n-read-summary">
         <span class="muted">${t("needsRead.unread", countNeeds(app, needsReads))}</span>
         ${hasHidden ? html`<button type="button" class="btn btn-sm" aria-expanded=${showRead} onClick=${() => setShowRead(!showRead)}>${t(showRead ? "needsRead.hide" : "needsRead.show")}</button>` : null}
       </div>` : null}

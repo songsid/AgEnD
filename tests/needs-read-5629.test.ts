@@ -44,6 +44,9 @@ describe("display-only reads", () => {
     expect(isRead({ hostAlert: { value: 22, updatedAt: 20 } }, mark({ hostAlert: { value: 21, updatedAt: 19 } }))).toBe(true);
     expect(isRead(proposalNeed({ id: "p", remaining_ms: 5 }), mark(proposalNeed({ id: "p", remaining_ms: 6 })))).toBe(true);
     expect(isRead(updateNeedOf({card:{ failureId: "new" }}, "failed"), mark(updateNeedOf({card:{ failureId: "old" }}, "failed")))).toBe(false);
+    const quota = { stateHash: "same", resetsAt: 10, resetPassed: false };
+    expect(isRead({quotaGroup: {...quota, resetsAt: 11}}, mark({quotaGroup: quota}))).toBe(true);
+    expect(isRead({quotaGroup: {...quota, resetPassed: true}}, mark({quotaGroup: quota}))).toBe(false);
     expect(personalNotice(ends)).toBe(true);
     expect(isRead({ ...ends, detail: "New deadline" }, mark(ends))).toBe(false);
     expect(personalNotice({ ...ends, id: "keepalive:needs_sign_in:claude-code:studio:2" })).toBe(false);
@@ -88,6 +91,14 @@ describe("display-only reads", () => {
       expect(p.root.textContent).toContain("studio");
       await click("Mark as unread");
       expect(shell.needsCount(appStore.get())).toBe(1);
+      // A read-only session for this person can inspect a hidden reminder, without writing.
+      appStore.set({ needs: [ends], needsReads: mark(ends), saveNeedsRead: null });
+      await settle(4);
+      await click("Hide read");
+      expect(p.root.textContent).not.toContain("studio");
+      await click("Show read");
+      expect(p.root.textContent).toContain("studio");
+      expect(p.root.textContent).not.toContain("Mark as unread");
       expect(fetch.mock.calls.filter(([,opts]) => opts?.body).map(([url]) => url)).toEqual(Array(3).fill("/ui/needs/read"));
     } finally { await p.unmount(); p.restore(); globalThis.fetch = original; }
   });

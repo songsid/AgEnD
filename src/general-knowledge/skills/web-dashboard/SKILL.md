@@ -360,7 +360,11 @@ account counts for contact permissions (Revoke web authority, Clear retained ori
 ## Needs you
 
 `/ui/needs`, the sidebar row **Needs you** with a count, the phone tab of the same name, and "(N)" in the browser
-tab title. Items, grouped by instance, oldest first:
+tab title. Choose **Got it** on a reminder to hide it until it changes,
+or **Mark as read** on a decision to lower your unread count while the item and its buttons stay visible. Use
+**Show read** to see hidden reminders and **Mark as unread** to undo a personal read.
+
+Items, grouped by instance, oldest first:
 - the CLI waiting: "Permission needed", "Dangerous command waiting", "Waiting to connect its AI account", "Waiting at a dialog", "May be
   waiting for input", "Waiting at its terminal", "Not responding", "Exited";
 - the instance: "Paused: AI account not connected", "Crashed", and a confirmed Claude model switch (safeguards, availability, or a different served model with cause unknown);

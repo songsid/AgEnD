@@ -17,7 +17,7 @@ export function occurrence(item) {
   const key = fingerprint([row.type, row.id]);
   const revision = fingerprint([row,
     hostAlert && [hostAlert.kind, hostAlert.level, hostAlert.openedAt],
-    quotaGroup && [quotaGroup.stateHash, quotaGroup.resetsAt, quotaGroup.resetPassed],
+    quotaGroup && [quotaGroup.stateHash, quotaGroup.resetPassed],
     prompt && [prompt.kind, prompt.text, prompt.actions, prompt.view],
     requestContextCutover && [requestContextCutover.phase, requestContextCutover.enableFailed, requestContextCutover.blockers],
   ]);
