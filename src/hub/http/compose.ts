@@ -1253,7 +1253,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
     // M-3127 C: message search across the group rooms I am in (Ctrl K).
     if (path === "/hub/v1/rooms/search") {
       if (method !== "GET") throw new HttpError(405, "method");
-      signedIn(); return send(res, 200, await guard(() => groupRooms.search(ctx, query.get("q") ?? "", query.get("limit") ?? "20", query.get("cursor"))));
+      signedIn(); return send(res, 200, await guard(() => groupRooms.search(ctx, query.get("q") ?? "", query.get("limit") ?? "20", query.get("cursor"), () => live() && !res.destroyed)));
     }
     if ((r = m(/^\/hub\/v1\/rooms\/([^/]+)\/own-agent-candidates$/))) {
       if (method !== "GET") throw new HttpError(405, "method");

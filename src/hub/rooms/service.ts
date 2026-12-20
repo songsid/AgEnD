@@ -1738,7 +1738,7 @@ export class HubGroupRooms {
    * retention deletes it, so there is no plaintext index: a bounded scan (ROOM_SEARCH_SCAN posts a request), and `cursor`
    * when more remain ("search older messages"). Every word must appear (NFKC, case-folded). ROOM_SEARCH_PER_MINUTE each.
    */
-  async search(ctx: HubRequestContext, q: unknown, limit: unknown = 20, cursor: unknown = null) {
+  async search(ctx: HubRequestContext, q: unknown, limit: unknown = 20, cursor: unknown = null, connected = () => true) {
     const query = typeof q === "string" ? q.trim() : "", n = typeof limit === "number" ? limit : Number(limit);
     const terms = [...new Set(fold(query).split(/\s+/).filter(Boolean))].slice(0, 8);
     if (query.length < 1 || query.length > 100 || !terms.length || !Number.isSafeInteger(n) || n < 1 || n > ROOM_SEARCH_LIMIT) throw new HubProtocolError("invalid");
@@ -1755,33 +1755,63 @@ export class HubGroupRooms {
     if (recent.length >= ROOM_SEARCH_PER_MINUTE) { this.searches.set(me, recent); throw new HubRoomRefusal(429, "busy"); }
     this.searches.set(me, [...recent, now]);
     if (this.searches.size > 10_000) for (const [k, v] of this.searches) if (!v.some(t => t > now - 60_000)) this.searches.delete(k);
-    {
-      return this.core.atomic(db => {
-        const rows = db.prepare(`SELECT p.*,r.name AS room_name FROM hub_room_posts p
-          JOIN hub_room_members m ON m.room_id=p.room_id AND m.kind='person' AND m.subject=?
-          JOIN hub_group_rooms r ON r.id=p.room_id
-          WHERE p.sequence>=m.joined_sequence AND COALESCE((SELECT audience_sequence FROM hub_room_post_lineage l WHERE l.post_id=p.id),p.sequence)>=m.joined_sequence
-            AND p.author_kind<>'system' AND (p.stage IS NULL OR p.stage='answered')
-            AND (p.answer_to IS NULL OR EXISTS(SELECT 1 FROM hub_room_posts o WHERE o.id=p.answer_to AND o.sequence>=m.joined_sequence))
-            AND (? IS NULL OR p.created_at<? OR p.created_at=? AND p.id<?)
-          ORDER BY p.created_at DESC,p.id DESC LIMIT ?`).all(me, after?.at ?? null, after?.at ?? 0, after?.at ?? 0, after?.id ?? "", ROOM_SEARCH_SCAN) as (PostRow & { room_name: string })[];
-        const hits: { roomId: string; roomName: string; messageId: string; sequence: number; at: number; author: { kind: string; name: string }; snippet: string; marks: [number, number][] }[] = [];
-        let last: PostRow | null = null;
-        for (const row of rows) {
-          last = row;
-          const text = this.core.deps.content.get(row.content_ref)?.question;
-          if (!text) continue;   // retention removed it
-          const lower = fold(text);
-          if (!terms.every(t => lower.includes(t))) continue;
-          const author = this.projection(row).author;
-          hits.push({ roomId: row.room_id, roomName: row.room_name, messageId: row.id, sequence: row.sequence, at: row.created_at,
-            author: { kind: author.kind, name: author.name }, ...searchSnippet(text, terms) });
-          if (hits.length >= n) break;
+    // Freeze the original ordering and scan budget once. Only carry keys across
+    // turns, so a new arrival cannot move the cursor or displace a candidate.
+    const scope = `FROM hub_room_posts p
+      JOIN hub_room_members m ON m.room_id=p.room_id AND m.kind='person' AND m.subject=?
+      JOIN hub_group_rooms r ON r.id=p.room_id
+      WHERE p.sequence>=m.joined_sequence AND COALESCE((SELECT audience_sequence FROM hub_room_post_lineage l WHERE l.post_id=p.id),p.sequence)>=m.joined_sequence
+        AND p.author_kind<>'system' AND (p.stage IS NULL OR p.stage='answered')
+        AND (p.answer_to IS NULL OR EXISTS(SELECT 1 FROM hub_room_posts o WHERE o.id=p.answer_to AND o.sequence>=m.joined_sequence))`;
+    const fence = this.fence(ctx);
+    const check = () => { if (!connected()) throw new HubProtocolError("stale"); };
+    check();
+    const candidates = this.core.readAtomic(db => db.prepare(`SELECT p.id, p.created_at ${scope}
+      AND (? IS NULL OR p.created_at<? OR p.created_at=? AND p.id<?)
+      ORDER BY p.created_at DESC,p.id DESC LIMIT ?`).all(me, after?.at ?? null, after?.at ?? 0, after?.at ?? 0, after?.id ?? "", ROOM_SEARCH_SCAN) as Pick<PostRow, "id" | "created_at">[], fence);
+    const visible = (db: DB) => {
+      const query = db.prepare(`SELECT p.*, r.name AS room_name ${scope} AND p.id=? AND p.created_at=?`);
+      return (index: number) => {
+        const key = candidates[index]!;
+        return query.get(me, key.id, key.created_at) as (PostRow & { room_name: string }) | undefined;
+      };
+    };
+    const match = (row: PostRow | undefined) => {
+      if (!row || row.deleted_at != null) return;
+      const text = this.core.deps.content.get(row.content_ref)?.question;
+      if (!text) return;
+      const lower = fold(text);
+      if (terms.every(term => lower.includes(term))) return text;
+    };
+    const matches: number[] = [];
+    let scanned = 0;
+    while (scanned < candidates.length && matches.length < n) {
+      if (scanned) await new Promise<void>(resolve => setImmediate(resolve));
+      check();
+      this.core.readAtomic(db => {
+        const current = visible(db), end = Math.min(scanned + 32, candidates.length);
+        while (scanned < end && matches.length < n) {
+          if (match(current(scanned))) matches.push(scanned);
+          scanned++;
         }
-        const more = !!last && (hits.length >= n ? last !== rows[rows.length - 1] || rows.length === ROOM_SEARCH_SCAN : rows.length === ROOM_SEARCH_SCAN);
-        return { hits, ...(more && last ? { cursor: `${last.created_at}.${last.id}` } : {}) };
-      }, this.fence(ctx));
+      }, fence);
     }
+    // A previous slice may predate a withdrawal, retention sweep or loss of
+    // membership. Rebuild only surviving hits in one final read snapshot.
+    check();
+    return this.core.readAtomic(db => {
+      const current = visible(db);
+      const hits = matches.flatMap(index => {
+        const row = current(index), text = match(row);
+        if (!row || !text) return [];
+        const author = { kind: row.author_kind, name: this.viaAuthor(row, db).name ?? row.author_name };
+        return [{ roomId: row.room_id, roomName: row.room_name, messageId: row.id, sequence: row.sequence,
+          at: row.created_at, author, ...searchSnippet(text, terms) }];
+      });
+      const more = scanned < candidates.length || scanned === ROOM_SEARCH_SCAN;
+      const last = more && current(scanned - 1);
+      return { hits, ...(last ? { cursor: `${last.created_at}.${last.id}` } : {}) };
+    }, fence);
   }
   /** M-3125: before any upload body is read — a member of a room that is not archived, and room in their pending budget. */
   async uploadAdmit(ctx: HubRequestContext, id: string, declaredBytes: number): Promise<void> {

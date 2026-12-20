@@ -1,9 +1,11 @@
 /** M-3127 C: message search across the group rooms I am in — real HTTP + SQLite (the S3b rig). */
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import { s3bRig } from "./helpers/hub-s3b-rig.js";
 import { personKeyString } from "../src/hub/identity.js";
-import { searchSnippet } from "../src/hub/rooms/service.js";
+import { HubCore } from "../src/hub/http/core.js";
+import type { HubRequestContext } from "../src/hub/types.js";
+import { HubGroupRooms, searchSnippet } from "../src/hub/rooms/service.js";
 
 let r: Awaited<ReturnType<typeof s3bRig>> | undefined;
 afterEach(async () => { await r?.close(); r = undefined; });
@@ -119,4 +121,78 @@ it("searchSnippet keeps whole characters around the first hit and merges marks",
   expect(s.snippet.slice(s.marks[0]![0], s.marks[0]![1])).toBe("這裡");
   expect(searchSnippet("abcabc", ["abc", "bca"]).marks).toEqual([[0, 6]]);
   expect(searchSnippet("line\n\nbreaks", ["breaks"]).snippet).toBe("line breaks");
+});
+
+// Clone a bound fixture row to exercise cursor order without hitting the posting rate limit.
+async function history(count = 65) {
+  const w = await world(), rig = r!;
+  const template = await w.say(w.a, w.weekly, "ordinary");
+  const hit = await w.say(w.a, w.weekly, "needle");
+  const insert = rig.db.prepare(`INSERT INTO hub_room_posts
+    (id,room_id,sequence,author_kind,author_id,author_subject,author_name,content_ref,digest,mentions,created_at)
+    SELECT ?,room_id,?,author_kind,author_id,author_subject,author_name,content_ref,digest,mentions,created_at FROM hub_room_posts WHERE id=?`);
+  const ids = rig.db.transaction(() => Array.from({ length: count - 1 }, (_, i) => {
+    const id = randomUUID();
+    insert.run(id, 100 + i, template);
+    return id;
+  }))();
+  return { ...w, rig, hit, ids: [...ids, template].sort().reverse(), insert };
+}
+
+it("keeps equal-time keys in order when the last hit of a page ends a slice", async () => {
+  const w = await history();
+  w.rig.db.prepare("UPDATE hub_room_posts SET stage='not-answered' WHERE id=?").run(w.hit);
+  const one = (await search(w.a, "ordinary", "&limit=32")).json;
+  expect(one.hits.map((h: any) => h.messageId)).toEqual(w.ids.slice(0, 32));
+  expect(one.cursor).toBe(`${one.hits[31].at}.${w.ids[31]}`);
+  const two = (await search(w.a, "ordinary", "&limit=33&cursor=" + one.cursor)).json;
+  expect(two.hits.map((h: any) => h.messageId)).toEqual(w.ids.slice(32));
+  expect(two.cursor).toBeUndefined();
+});
+
+it.each(["withdraw", "retention", "leave", "arrival"])("rechecks hits across a search yield (%s)", async change => {
+  const w = await history(), { db, httpDeps, contents } = w.rig;
+  let between = false;
+  const get = httpDeps.content.get.bind(httpDeps.content);
+  vi.spyOn(httpDeps.content, "get").mockImplementationOnce(ref => {
+    const value = get(ref);
+    expect(value?.question).toBe("needle");
+    setImmediate(() => {
+      between = !db.inTransaction;
+      if (change === "leave") db.prepare("DELETE FROM hub_room_members WHERE room_id=?").run(w.weekly);
+      if (change === "withdraw") db.prepare("UPDATE hub_room_posts SET deleted_at=1 WHERE id=?").run(w.hit);
+      if (change === "retention") contents.delete(ref);
+      if (change === "arrival") w.insert.run(randomUUID(), 999, w.hit);
+    });
+    return value;
+  });
+  const result = await search(w.a, "needle");
+  expect(between).toBe(true);
+  expect(result.status).toBe(200);
+  expect(result.json.hits.map((h: any) => h.messageId)).toEqual(change === "arrival" ? [w.hit] : []);
+  if (change === "arrival") expect((await search(w.a, "needle")).json.hits).toHaveLength(2);
+});
+
+it("stops opening content at the first yield after a disconnect", async () => {
+  const { rig } = await history(), rooms = new HubGroupRooms(new HubCore(rig.httpDeps, rig.sql));
+  const ctx = { requirePerson: async () => rig.people.get("alex")!.key, isCurrent: () => true } as HubRequestContext;
+  let connected = true;
+  const get = vi.spyOn(rig.httpDeps.content, "get");
+  setImmediate(() => { connected = false; });
+  try {
+    await expect(rooms.search(ctx, "absent", 20, null, () => connected)).rejects.toMatchObject({ code: "stale" });
+    expect(get.mock.calls.length).toBeGreaterThan(0);
+    expect(get.mock.calls.length).toBeLessThanOrEqual(32);
+  } finally { await rooms.close(); }
+});
+
+it("continues past exactly 2,000 nonmatches without scanning the older hit early", async () => {
+  const w = await history(2000);
+  w.rig.db.prepare("UPDATE hub_room_posts SET created_at=1 WHERE id=?").run(w.hit);
+  const page = (await search(w.a, "needle")).json;
+  expect(page.hits).toEqual([]);
+  expect(page.cursor).toMatch(new RegExp("\\." + w.ids[1999] + "$"));
+  const older = (await search(w.a, "needle", "&cursor=" + page.cursor)).json;
+  expect(older.hits.map((h: any) => h.messageId)).toEqual([w.hit]);
+  expect(older.cursor).toBeUndefined();
 });
