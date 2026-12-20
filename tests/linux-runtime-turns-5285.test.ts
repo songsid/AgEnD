@@ -39,6 +39,41 @@ describe.runIf(process.platform === "linux")("Linux Runtime turn receipts", () =
     } finally { hub.close(); }
   });
 
+  it("checks only a negotiated, ready generation and drops late or disconnected responses", async () => {
+    const hub = new RuntimeCoordinator(dir, {linuxPairing:true,linuxDispatch:true});
+    const dispatcher = hub.linux!.dispatch!;
+    const frames: any[] = [];
+    const header = {v:1,generation:1,machineId:machine};
+    const selection = {agentId:randomUUID(),backend:"codex",name:"work",workspace:{kind:"private"}} as const;
+    const attach = (readiness:boolean) => dispatcher.attach(machine,{
+      readiness, generation:1,current:()=>true,send:value=>frames.push(JSON.parse(value)),
+      inventory:()=>({accounts:[{backend:"codex",name:"work",status:"ready",writable:false}],roots:[]}),
+    });
+    try {
+      const older = attach(false);
+      older.receive({...header,type:"turn.ready"});
+      expect(await dispatcher.check(machine,1,selection)).toBe(false);
+      older.detach();
+      const link = attach(true);
+      expect(await dispatcher.check(machine,1,selection)).toBe(false);
+      link.receive({...header,type:"turn.ready"});
+      await expect(dispatcher.check(machine,1,{...selection,permission:"workspace-write"})).rejects.toThrow();
+      expect(frames.some(frame=>frame.type==="turn.check")).toBe(false);
+      const first = dispatcher.check(machine,1,selection);
+      const {requestId} = frames.at(-1);
+      const reply = {...header,type:"turn.checked",requestId,ok:true};
+      link.receive({...reply,requestId:randomUUID()});
+      expect(await dispatcher.check(machine,1,selection)).toBe(false);
+      link.receive(reply);
+      expect(await first).toBe(true);
+      const second = dispatcher.check(machine,1,selection);
+      link.receive(reply);
+      link.detach();
+      expect(await second).toBe(false);
+      expect(dispatcher.receipt(machine,{agentId:selection.agentId,requestId})).toBeUndefined();
+    } finally { hub.close(); }
+  });
+
   it("requires reconciliation, rejects stale connections and spends a request ID only once", async () => {
     const worker = open(1), id = turn(), run = vi.fn<LinuxRunner>(async () => "completed");
     expect(() => worker.start(1, id, run)).toThrow();

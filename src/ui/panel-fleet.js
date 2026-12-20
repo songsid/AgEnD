@@ -1,3 +1,4 @@
+import { LinuxChoice, LinuxLocationDialog } from "./linux-location.js";
 import { QuickSettings } from "./quick-replies.js";
 // #1408 step 1: the Fleet panel (/ui/fleet[/<tab>]) — tasks (the task board: fleet-tasks.js), schedules, teams, the org
 // chart, cache and usage (#2347 §10: its config tab moved to Settings) — and the "New instance" dialog. Behind the
@@ -510,6 +511,7 @@ export function CreateInstanceDialog({ onClose }) {
   const [nativeAdapter,setNativeAdapter]=useState("exec");
   // A Claude account on the chosen computer, by name ("" = that computer's own sign-in); never a folder.
   const [credentialProfile,setCredentialProfile]=useState("");
+  const [linuxTarget,setLinuxTarget] = useState(null);
   const machineCatalog = useRuntimeCatalog();
   // A computer paired a moment ago must show up: ask for a fresh list whenever the dialog opens (the hook then keeps polling).
   useEffect(() => { void machineCatalog.refresh(); },[]);
@@ -607,6 +609,7 @@ export function CreateInstanceDialog({ onClose }) {
   const actions = ({busy,go}) => step === 3 ? html`<button type="button" class="btn" onClick=${onClose}>${tr("finish")}</button><button type="button" class="btn btn-primary" onClick=${() => { onClose(); navigate(destination || "/settings/agents"); }}>${tr(destination ? "openChat" : "viewAgents")}<${Icon} name="forward" size=${16} /></button>`
     : html`<button type="button" class="btn" disabled=${busy || assistBusy} onClick=${step === 1 ? onClose : () => setStep(1)}>${step === 1 ? t("fleet.cancel") : tr("back")}</button>
       <button type="button" class="btn btn-primary" disabled=${busy || (step === 1 ? !canNext : !canCreate)} onClick=${step === 1 ? advance : go}>${step === 1 ? tr("next") : busy ? t("fleet.creating") : t("fleet.create")}${step === 1 ? html`<${Icon} name="forward" size=${16} />` : null}</button>`;
+  if (linuxTarget) return html`<${LinuxLocationDialog} target=${linuxTarget} catalog=${machineCatalog} back=${()=>setLinuxTarget(null)} onClose=${onClose} done=${result=>{ setLinuxTarget(null); setCreated(result); setStep(3); }} />`;
   return html`<${FormDialog} title=${tr("title")} onClose=${onClose} submit=${submit} ready=${canCreate} wide=${true} renderActions=${actions}
     onSubmit=${({busy,go}) => { if (!busy) { if (step === 1) advance(); else if (step === 2) go(); } }}
     onCreated=${result => { setCreated(result); setStep(3); }}>
@@ -614,6 +617,7 @@ export function CreateInstanceDialog({ onClose }) {
     <ol class="agent-create-steps" aria-label=${tr("progress")}>${["runtimeStep","configureStep","doneStep"].map((label,index) => html`<li key=${label} class=${index+1 === step ? "current" : index+1 < step ? "complete" : ""} aria-current=${index+1 === step ? "step" : undefined}><span class="agent-create-step-number">${index+1 < step ? html`<${Icon} name="check" size=${13} />` : index+1}</span><span>${tr(label)}</span></li>`)}</ol>
     ${step === 1 ? html`<section class="agent-create-stage"><h3 ref=${heading} tabindex="-1">${tr("where")}</h3><p class="note">${tr("runtimeLead")}</p>
       <${RuntimePicker} value=${runtime} onChange=${chooseRuntime} windowsEnabled=${windowsCli} legend=${tr("environment")} machineId=${machineId} machines=${machines} onMachineChange=${id => chooseRuntime("windows",id)} onRefresh=${machineCatalog.refresh} loaded=${!!machineCatalog.data && !machineCatalog.error} />
+      <${LinuxChoice} catalog=${machineCatalog} onPick=${setLinuxTarget} />
       ${machineCatalog.loading && !machineCatalog.data ? html`<${Skeleton} variant="rows" lines=${2} label=${tr("machineLoading")} />` : null}
       ${machineCatalog.error ? html`<p class="note" role="alert">${tr("machineFailed")}</p>` : null}
       <a class="note runtime-manage-link" href="/settings/runtimes">${tr("manage")}</a>
@@ -631,7 +635,7 @@ export function CreateInstanceDialog({ onClose }) {
       ${field(t("fleet.tags"), html`<input value=${f.tags} onInput=${set("tags")} placeholder=${t("fleet.tagsHint")} />`)}
     `}
     ${field(t("fleet.systemPrompt"), html`<textarea rows="3" value=${f.prompt} onInput=${set("prompt")} placeholder=${t("fleet.systemPromptHint")}></textarea>`)}
-    </fieldset></section>` : html`<section class="agent-create-stage agent-create-success"><span class="agent-create-success-icon"><${Icon} name="check" size=${28} /></span><h3 ref=${heading} tabindex="-1">${tr("success")}</h3><p class="note">${tr("successLead")}</p><dl><dt>${t("fleet.topic")}</dt><dd>${createdName}</dd><dt>Runtime</dt><dd>${runtimeLabel} · ${cliLabel}</dd><dt>${t("fleet.directory")}</dt><dd><code>${created?.agent?.cwd || created?.worktree_path || f.dir || tr("autoWorkspace")}</code></dd></dl></section>`}
+    </fieldset></section>` : html`<section class="agent-create-stage agent-create-success"><span class="agent-create-success-icon"><${Icon} name="check" size=${28} /></span><h3 ref=${heading} tabindex="-1">${tr("success")}</h3><p class="note">${tr("successLead")}</p><dl><dt>${t("fleet.topic")}</dt><dd>${createdName}</dd><dt>Runtime</dt><dd>${created?.location || runtimeLabel} · ${created?.cli || cliLabel}</dd><dt>${t("fleet.directory")}</dt><dd><code>${created?.workspace || created?.agent?.cwd || created?.worktree_path || f.dir || tr("autoWorkspace")}</code></dd></dl></section>`}
     </div>
   </${FormDialog}>`;
 }

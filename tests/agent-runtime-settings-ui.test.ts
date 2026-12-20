@@ -1,3 +1,4 @@
+let linuxLocations:any[]|undefined;
 import {afterAll,afterEach,beforeAll,beforeEach,describe,it,expect,vi} from "vitest";
 import {page,settle,h,type AppPage} from "./helpers/app-harness.js";
 import {fire} from "./helpers/mini-dom.js";
@@ -12,10 +13,11 @@ beforeAll(async()=>{
  p=page({url:"http://localhost/settings/agents",storage:{agend_lang:"en"}});
  globalThis.fetch=(async(path:string,options:any={})=>{
   reads?.push(path);
+  if(path.startsWith("/ui/runtimes/linux/")){posts.push(JSON.parse(options.body));return path.endsWith("/check")?response({ticket:a}):response({},409);}
   if(path==="/ui/instances/agent-1/runtime"){
    if(options.method==="POST"){posts.push(JSON.parse(options.body));return new Promise((yes,no)=>{complete=()=>error?no(Error("Connection lost")):yes(response({ok:true}));});}return response(source);
   }
-  if(path==="/ui/runtimes")return response({enabled:true,machines:[{id:a,name:"Desktop",status:"online",inventory:{clis:[cli]}},{id:b,name:"Laptop",status:"online",inventory:{clis:[cli,{...cli,id:"grok",readOnlySupport:false}]}}]});
+  if(path==="/ui/runtimes")return response({enabled:true,linuxLocations,machines:[{id:a,name:"Desktop",status:"online",inventory:{clis:[cli]}},{id:b,name:"Laptop",status:"online",inventory:{clis:[cli,{...cli,id:"grok",readOnlySupport:false}]}}]});
   if(path==="/ui/backends")return response({backends:[{name:"claude-code",installed:true,state:"usable"}]});
   if(path==="/ui/windows-cli/probe")return response({clis:[cli]});
   if(path.startsWith("/ui/models?"))return response({models:[{id:"model-b",label:"Laptop model"}],source:"cli-cache"});
@@ -23,7 +25,7 @@ beforeAll(async()=>{
  }) as any;
  const {setLang}=await import("/assets/app-i18n.js");setLang("en",{store:false});app=await import("/assets/app-store.js");catalog=await import("/ui/js/runtime-catalog.js");windows=await import("/ui/js/windows-cli-catalog.js");models=await import("/ui/js/settings-catalog.js");Section=(await import("/ui/js/agent-runtime-settings.js")).AgentRuntimeSettings;Dialog=(await import("/ui/js/agent-runtime-settings.js")).AgentRuntimeChangeDialog;
 });
-beforeEach(()=>{posts=[];reads=[];complete=null;error=false;app.appStore.set({windowsCli:true});catalog.forgetRuntimeCatalog();windows.forgetWindowsCliCatalog();models.forgetCatalogs();});
+beforeEach(()=>{linuxLocations=undefined;posts=[];reads=[];complete=null;error=false;app.appStore.set({windowsCli:true});catalog.forgetRuntimeCatalog();windows.forgetWindowsCliCatalog();models.forgetCatalogs();});
 afterEach(async()=>{await p.unmount();catalog.forgetRuntimeCatalog();});afterAll(()=>{p.restore();globalThis.fetch=originalFetch;});
 async function configure(){
  await p.mount(h(Dialog,{name:"agent-1",inst,onClose:vi.fn(),onChanged:vi.fn()}));await settle(8);
@@ -68,4 +70,26 @@ describe("a General Agent",()=>{
   await p.mount(h(Section,{name:"agent-1",inst,onChanged:vi.fn()}));await settle(4);
   expect(p.root.querySelectorAll("button").some((node:any)=>node.textContent.includes("Change runtime"))).toBe(true);expect(p.root.querySelector(".agent-runtime-general")).toBeNull();
  });
+});
+
+it("requires fresh consent to switch to Linux and keeps an unknown save out of the normal flow",async()=>{
+ linuxLocations=[{id:b,name:"Build",generation:1,online:true,inventory:{accounts:[{name:"work",backend:"codex",status:"ready"}],roots:[]}}];
+ const done=vi.fn();
+ await p.mount(h(Dialog,{name:"agent-1",inst,onClose:vi.fn(),onChanged:done}));await settle(8);
+ p.root.querySelector(".linux-locations button").click();await settle(5);
+ const [cli,account]=p.root.querySelectorAll("dialog select");
+ cli.value="codex";fire(cli,"change");await settle(4);
+ account.value="work";fire(account,"change");await settle(4);
+ button("Check readiness").click();await settle(5);
+ expect(posts[0]).toMatchObject({name:"agent-1",machineId:b,revision:source.revision});
+ expect(button("Save runtime change").disabled).toBe(true);
+ const accept=p.root.querySelector('dialog input[type="checkbox"]');
+ accept.checked=true;fire(accept,"change");await settle(5);
+ button("Save runtime change").click();await settle(5);
+ expect(posts[1]).toEqual({ticket:a,confirmed:true});
+ expect(done).not.toHaveBeenCalled();
+ expect(p.root.textContent).toContain("Could not confirm the result");
+ expect(button("Cancel")).toBeTruthy();
+ expect(p.root.textContent).not.toContain("fleet.cancel");
+ expect(button("Check readiness").disabled).toBe(true);
 });

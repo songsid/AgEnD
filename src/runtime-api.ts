@@ -17,7 +17,7 @@ import type { RuntimeInstallService } from "./runtime-install.js";
 import { LATEST_ACK_FIELD } from "./cli-audited.js";
 import { cachedSettingsBody, isSettingsReplay, settingsRequestExecution, settingsRequestLocalAdmin, settingsRequestRequester } from "./settings-request-capability.js";
 
-export interface RuntimeApiContext extends WindowsCliApiContext { runtimeCoordinator?(): RuntimeCoordinator; runtimeInstaller?(): RuntimeInstallService }
+export interface RuntimeApiContext extends WindowsCliApiContext { linuxDashboard?: import("./linux-runtime-dashboard.js").LinuxDashboard; runtimeCoordinator?(): RuntimeCoordinator; runtimeInstaller?(): RuntimeInstallService }
 /**
  * #3190 Part 3b: one CLI install the dashboard asked a computer for. Kept in memory only (never the journal, never a file): who asked, which CLI and
  * how it ended. The text is the Runtime's own refusal sentence (it carries no path, URL or output), or a fixed one of ours.
@@ -99,12 +99,29 @@ export function handleRuntimeRequest(req: IncomingMessage, res: ServerResponse, 
   // #5285 requires the local dashboard. The public link cannot carry the Runtime connection,
   // and a remote pairing approval could grant control of a computer running as root.
   const linuxAdmin = () => !gatewayRequestContext(req) && nativeCliAuthorization(req, url, ctx) && runtimePairingAdmin(req, url, ctx);
+  const locations = hub.linux?.dispatch && ctx.linuxDashboard?.linux === hub.linux ? ctx.linuxDashboard : undefined;
   if (method === "GET" && url.pathname === "/ui/runtimes") {
     json(res, 200, {
       enabled: true, machines: hub.listMachines().map(machineFor),
       enrollments: accountIdentityVisible(req, url, ctx) ? hub.listEnrollments() : [],
+      ...(locations && linuxAdmin() ? { linuxLocations: locations.machines() } : {}),
       ...(hub.linux && linuxAdmin() ? { linuxMachines: hub.linux.list() } : {}),
     });
+    return true;
+  }
+  if (locations && method === "POST" && !url.search &&
+      (url.pathname === "/ui/runtimes/linux/check" || url.pathname === "/ui/runtimes/linux/save")) {
+    const actor = linuxAdmin() && remoteSetupActor(req,url,ctx);
+    if (!actor) { json(res,403,{}); return true; }
+    const current = () => !req.aborted && !res.destroyed && linuxAdmin() && remoteSetupActor(req,url,ctx) === actor &&
+      ctx.linuxDashboard === locations && ctx.runtimeCoordinator?.().linux === locations.linux;
+    void (async () => {
+      const body = await readBoundedWebBody(req,8192);
+      if (!current()) return json(res,403,{});
+      const result = await locations.run(url.pathname.endsWith("/check") ? "check" : "save", JSON.parse(body.toString("utf8")),actor,current);
+      if (!current()) return json(res,403,{});
+      json(res,200,result);
+    })().catch(() => json(res,current()?409:403,{}));
     return true;
   }
   if (url.pathname.startsWith("/ui/runtimes/linux/")) {

@@ -1,3 +1,4 @@
+import { LinuxDashboard } from "../src/linux-runtime-dashboard.js";
 import {describe,it,expect,vi} from "vitest";
 import {AgentRuntimeChanges,type AgentRuntimeChangeHost} from "../src/agent-runtime-change.js";
 import {WebChatHistory} from "../src/web-chat-history.js";
@@ -64,5 +65,55 @@ describe("Agent runtime ownership",()=>{
   const r=rig();expect(()=>r.service.change("agent-1",{...r.target(),startNewConversation:false},r.allowed)).toThrow();
   expect(()=>r.service.change("agent-1",{...r.target(),runtime:"wsl"},r.allowed)).toThrow();
   expect(()=>r.service.change("agent-1",{...r.target(),expectedRevision:"0".repeat(64)},r.allowed)).toThrow("reopen");expect(r.prepare).not.toHaveBeenCalled();
+ });
+});
+
+describe("Dormant paired Linux location",()=>{
+ function location(){
+  const r=rig(),commit=vi.fn(),check=vi.fn(async()=>true),canCheck=vi.fn(()=>true);
+  let now=0;
+  const dashboard=new LinuxDashboard({dispatch:{check,canCheck}} as any,
+   {changes:r.service,commit,available:()=>true},()=>now);
+  const input={name:"agent-1",revision:r.service.describe("agent-1").revision,machineId,generation:1,
+   backend:"codex",account:"test",workspace:{kind:"private"},permission:"read-only"};
+  const issue=async(body:unknown=input)=>(await dashboard.run("check",body,"actor",r.allowed) as {ticket:string}).ticket;
+  const save=(ticket:string,actor="actor")=>dashboard.run("save",{ticket,confirmed:true},actor,r.allowed);
+  return {...r,commit,check,canCheck,issue,save,expire:()=>{now=120000;},input};
+ }
+ it("rechecks the same selection, stops the old owner and commits only through the injected host",async()=>{
+  const r=location(),ticket=await r.issue();
+  expect(r.stop).not.toHaveBeenCalled();
+  await expect(r.save(ticket,"other")).rejects.toThrow();
+  await expect(r.save(ticket)).resolves.toMatchObject({ok:true,started:false,historyPreserved:true});
+  expect(r.stop).toHaveBeenCalledOnce();
+  expect(r.host.closed).toHaveBeenCalledOnce();
+  expect(r.check.mock.calls[0]).toEqual(r.check.mock.calls[1]);
+  expect(r.commit).toHaveBeenCalledWith("agent-1",r.original,expect.objectContaining({machineId}));
+  expect(r.host.save).not.toHaveBeenCalled();
+  await expect(r.save(ticket)).rejects.toThrow();
+ });
+ it("creates only after rechecking and refuses a revoked session during the check",async()=>{
+  const r=location(),body={...r.input,revision:null};
+  await r.save(await r.issue(body));
+  expect(r.commit).toHaveBeenCalledWith("agent-1",undefined,expect.anything());
+  expect(r.stop).not.toHaveBeenCalled();
+  const ticket=await r.issue(body);
+  r.check.mockImplementationOnce(async()=>{r.setValid(false);return true;});
+  await expect(r.save(ticket)).rejects.toThrow();
+  expect(r.commit).toHaveBeenCalledOnce();
+ });
+ it.each(["expired","offline","changed","failed probe","busy","unknown stop"])("blocks %s with no fallback",async kind=>{
+  const r=location(),ticket=await r.issue();
+  if(kind==="expired")r.expire();
+  if(kind==="offline")r.canCheck.mockReturnValue(false);
+  if(kind==="changed")r.advance();
+  if(kind==="failed probe")r.check.mockResolvedValue(false);
+  if(kind==="busy")r.setIdle(false);
+  if(kind==="unknown stop")vi.mocked(r.host.closed).mockResolvedValue(false);
+  await expect(r.save(ticket)).rejects.toThrow();
+  if(kind!=="unknown stop")expect(r.stop).not.toHaveBeenCalled();
+  expect(r.commit).not.toHaveBeenCalled();
+  expect(r.prepare).not.toHaveBeenCalled();
+  expect(r.host.save).not.toHaveBeenCalled();
  });
 });

@@ -1,6 +1,7 @@
 /** Dormant Fleet dispatcher. One coordinator owns the pairing store and this
  * journal. Reserve an agent across all machines before sending anything. Never
  * infer a stop from a disconnect, a timeout or a missing target receipt. */
+import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { linuxMachineId } from "./linux-runtime.js";
@@ -22,6 +23,7 @@ interface Active {
   release?: () => void;
 }
 interface Link {
+  readiness?: boolean;
   generation: number;
   current(): boolean;
   send(json: string): void;
@@ -31,6 +33,7 @@ interface Link {
 interface Session extends Link {
   ready: boolean;
   live: Map<string, Active>;
+  probe?: { requestId: string; finish(ok: boolean): void };
 }
 const invalid = () => Error("invalid-linux-dispatch");
 const exact = (value: object, keys: string[]) =>
@@ -40,13 +43,17 @@ const exact = (value: object, keys: string[]) =>
  * from the Fleet. The target still checks its own account and filesystem. */
 function payload(input: LinuxExecInput, inventory: LinuxInventory | undefined) {
   const { agentId, requestId, prompt, model, selection } = input;
-  const { backend, name, permission = "read-only", workspace } = selection;
-  const account = inventory?.accounts.find(a => a.backend === backend && a.name === name);
-  if (!linuxMachineId(agentId) || !linuxMachineId(requestId) || selection.agentId !== agentId ||
-      !account || account.status !== "ready" || !localLabel(name) ||
-      !(permission === "read-only" || (permission === "workspace-write" && account.writable)) ||
+  if (!linuxMachineId(requestId) || selection.agentId !== agentId ||
       typeof prompt !== "string" || !prompt.trim() || prompt.length > 24576 || prompt.includes("\0") ||
       (model !== undefined && (typeof model !== "string" || !model.trim() || model.length > 256))) throw invalid();
+  return { agentId, requestId, prompt, model, selection: checkedSelection(selection, inventory) };
+}
+
+function checkedSelection(selection: LinuxExecInput["selection"], inventory: LinuxInventory | undefined) {
+  const { agentId, backend, name, permission = "read-only", workspace } = selection;
+  const account = inventory?.accounts.find(a => a.backend === backend && a.name === name);
+  if (!linuxMachineId(agentId) || !account || account.status !== "ready" || !localLabel(name) ||
+      !(permission === "read-only" || (permission === "workspace-write" && account.writable))) throw invalid();
   if (workspace.kind === "project") {
     const { root, relative } = workspace;
     const project = inventory?.roots.find(r => r.id === root);
@@ -55,7 +62,7 @@ function payload(input: LinuxExecInput, inventory: LinuxInventory | undefined) {
         relative.length > 1024 || /[\\\x00-\x1f\x7f]/.test(relative) ||
         (relative && relative.split("/").some(p => !p || p === "." || p === ".."))) throw invalid();
   } else if (workspace.kind !== "private" || !exact(workspace, ["kind"])) throw invalid();
-  return { agentId, requestId, prompt, model, selection: { agentId, backend, name, permission, workspace } };
+  return { agentId, backend, name, permission, workspace };
 }
 
 export class LinuxDispatch {
@@ -127,6 +134,7 @@ export class LinuxDispatch {
   private detach(machine: string, session: Session) {
     if (this.sessions.get(machine) !== session) return;
     this.sessions.delete(machine);
+    session.probe?.finish(false);
     for (const run of session.live.values()) {
       run.release?.();
       run.resolve({ ...run.id, state: "unknown" });
@@ -137,6 +145,30 @@ export class LinuxDispatch {
   private send(session: Session, machineId: string, type: string, body: object) {
     if (!session.current()) throw invalid();
     session.send(JSON.stringify({ v: 1, type, machineId, generation: session.generation, ...body }));
+  }
+
+  canCheck(machine: string, generation: number) {
+    const session = this.sessions.get(machine);
+    return !!session?.ready && session.readiness === true && session.generation === generation && session.current();
+  }
+
+  /** No prompt or turn is dispatched. A check is valid only on this live generation. */
+  async check(machine: string, generation: number, selection: LinuxExecInput["selection"]) {
+    const session = this.sessions.get(machine);
+    if (!session || session.probe || !this.canCheck(machine, generation)) return false;
+    const requestId = randomUUID();
+    const target = checkedSelection(selection, session.inventory());
+    return new Promise<boolean>(resolve => {
+      const timer = setTimeout(() => finish(false), 15_000);
+      const finish = (ok: boolean) => {
+        clearTimeout(timer);
+        if (session.probe?.requestId === requestId) delete session.probe;
+        resolve(ok && this.canCheck(machine, generation));
+      };
+      session.probe = { requestId, finish };
+      try { this.send(session, machine, "turn.check", { requestId, selection: target }); }
+      catch { finish(false); }
+    });
   }
 
   start(machine: string, generation: number, input: LinuxExecInput, emit: Active["emit"], grant?: LinuxToolGrant) {
@@ -174,6 +206,12 @@ export class LinuxDispatch {
   private receive(session: Session, machine: string, frame: Record<string, unknown>) {
     const common = ["v", "type", "machineId", "generation"];
     if (frame.v !== 1 || frame.machineId !== machine || frame.generation !== session.generation) throw invalid();
+    if (frame.type === "turn.checked" && session.readiness && session.ready &&
+        exact(frame, [...common, "requestId", "ok"]) && linuxMachineId(frame.requestId) && typeof frame.ok === "boolean") {
+      // A late answer after timeout cannot satisfy a later request.
+      if (session.probe?.requestId === frame.requestId) session.probe.finish(frame.ok);
+      return;
+    }
     if (frame.type === "turn.ready") {
       if (session.ready || !exact(frame, common)) throw invalid();
       session.ready = true;

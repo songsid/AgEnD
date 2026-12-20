@@ -6,6 +6,8 @@ import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RuntimeCoordinator } from "../src/runtime-coordinator.js";
+import { AgentRuntimeChanges } from "../src/agent-runtime-change.js";
+import { LinuxDashboard } from "../src/linux-runtime-dashboard.js";
 import { handleRuntimeRequest, type RuntimeApiContext } from "../src/runtime-api.js";
 import { WebSessionStore, csrfTokenFor, tokenEpoch } from "../src/web-session.js";
 import { WEB_SESSION_COOKIE, WEB_SESSION_COOKIE_SECURE } from "../src/web-auth.js";
@@ -14,8 +16,8 @@ import { RuntimeInstallService } from "../src/runtime-install.js";
 import { createHash } from "node:crypto";
 
 const token = "t".repeat(48), homes: string[] = [], hubs: RuntimeCoordinator[] = [], servers: Server[] = [];
-function context(linuxPairing?: true) {
-  const home = mkdtempSync(join(tmpdir(), "agend-runtime-api-")); homes.push(home); const hub = new RuntimeCoordinator(home, { linuxPairing }); hubs.push(hub);
+function context(linuxPairing?: true, linuxDispatch?: true) {
+  const home = mkdtempSync(join(tmpdir(), "agend-runtime-api-")); homes.push(home); const hub = new RuntimeCoordinator(home, { linuxPairing, linuxDispatch }); hubs.push(hub);
   const ctx: RuntimeApiContext = { webToken: token, runtimeCoordinator: () => hub }; return { hub, ctx };
 }
 function request(path: string, method = "GET", body: unknown = {}): IncomingMessage {
@@ -409,4 +411,69 @@ describe("local Linux pairing (#5285)", () => {
     await post(url+"/revoke", {}, 200);
     expect(list()).toMatchObject([{ id:a.machineId, status:"revoked" }, { id:b.machineId, approved:false }]);
   });
+});
+
+it("keeps Linux placement behind dispatch and the same local session through the body read",async()=>{
+  const check="/ui/runtimes/linux/check", save="/ui/runtimes/linux/save";
+  for(const {ctx} of [context(),context(true),context(true,true)]){
+    const admin=adminSession(ctx);
+    expect(JSON.parse(admin.run("/ui/runtimes").res.body)).not.toHaveProperty("linuxLocations");
+    for(const path of [check,save]) expect(admin.run(path,"POST").res.status).toBe(404);
+  }
+  const {ctx,hub}=context(true,true),admin=adminSession(ctx);
+  const operation=vi.fn(async()=>({ticket:"test"}));
+  ctx.linuxDashboard={linux:hub.linux,machines:()=>[],run:operation} as any;
+  expect(JSON.parse(admin.run("/ui/runtimes").res.body).linuxLocations).toEqual([]);
+  expect(JSON.parse(run(ctx,"/ui/runtimes").res.body)).not.toHaveProperty("linuxLocations");
+  expect(run(ctx,check,"POST").res.status).toBe(403);
+  const ok=admin.run(check,"POST").res;
+  await vi.waitFor(()=>expect(ok.status).toBe(200));
+  const held=admin.run(save,"POST").res;
+  admin.store.revokeByHandle(admin.record.handle);
+  await vi.waitFor(()=>expect(held.status).toBe(403));
+  expect(operation).toHaveBeenCalledOnce();
+});
+
+it.each([false,true])("distinguishes a rejected Linux check from session loss during the probe (revoked=%s)",async revoked=>{
+  const {ctx,hub}=context(true,true), admin=adminSession(ctx);
+  const operation=vi.fn(async()=>{
+    if(revoked) admin.store.revokeByHandle(admin.record.handle);
+    throw Error("private probe detail");
+  });
+  ctx.linuxDashboard={linux:hub.linux,machines:()=>[],run:operation} as any;
+  const {res}=admin.run("/ui/runtimes/linux/check","POST");
+  await vi.waitFor(()=>expect(res.status).not.toBe(0));
+  expect(operation).toHaveBeenCalledOnce();
+  expect(res.status).toBe(revoked?403:409);
+  expect(JSON.parse(res.body)).toEqual({});
+});
+
+it("refuses a Linux ticket for a General with a custom name before probing the machine", async () => {
+  const { ctx, hub } = context(true, true), admin = adminSession(ctx);
+  const linux = hub.linux!, dispatch = linux.dispatch!;
+  const probe = vi.spyOn(dispatch, "check").mockResolvedValue(true);
+  vi.spyOn(dispatch, "canCheck").mockReturnValue(true);
+  const config: import("../src/types.js").InstanceConfig = {
+    backend: "codex", working_directory: "/project", general_topic: true, log_level: "info",
+    restart_policy: { max_retries: 3, backoff: "linear", reset_after: 60 },
+  };
+  const changes = new AgentRuntimeChanges({
+    config: () => config, defaults: () => ({}), generation: () => "boot", epoch: () => 1,
+    transition: vi.fn(), idle: vi.fn(), prepare: vi.fn(), closed: vi.fn(), fresh: vi.fn(), save: vi.fn(), changed: vi.fn(),
+  });
+  ctx.linuxDashboard = new LinuxDashboard(linux, { changes, available: () => true, commit: vi.fn() });
+  const check = async () => {
+    const { res } = admin.run("/ui/runtimes/linux/check", "POST", {
+      name: "Juniper", revision: changes.describe("Juniper").revision,
+      machineId: "22345678-1234-4321-abcd-123456789012", generation: 1,
+      backend: "codex", account: "studio", workspace: { kind: "private" }, permission: "read-only",
+    });
+    await vi.waitFor(() => expect(res.status).not.toBe(0));
+    return { status: res.status, body: JSON.parse(res.body) };
+  };
+  expect(await check()).toEqual({ status: 409, body: {} });
+  expect(probe).not.toHaveBeenCalled();
+  config.general_topic = false;
+  expect(await check()).toEqual({ status: 200, body: { ticket: expect.any(String) } });
+  expect(probe).toHaveBeenCalledOnce();
 });
