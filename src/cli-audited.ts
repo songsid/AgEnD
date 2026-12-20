@@ -112,7 +112,8 @@ export const AUDITED_CLI_VERSIONS: Readonly<Record<CliId, readonly string[]>> = 
   // M-4507 and #5269: isolated 2.5.1 permission, launch and resume audit.
   // 2.6.1: M-4725: audited in the 12-17 CLI watch.
   // 2.6.4: M-4783: audited in the 12-18 CLI watch (precheck flag a false alarm).
-  opencode2: Object.freeze(["2.5.1", "2.6.1", "2.6.4"]),
+  // 2.6.6: audited in the 12-20 CLI watch (no hard hits or hints).
+  opencode2: Object.freeze(["2.5.1", "2.6.1", "2.6.4", "2.6.6"]),
   opencode: Object.freeze(["1.18.34", "1.19.5", "1.19.6"]),
 });
 
