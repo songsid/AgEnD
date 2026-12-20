@@ -46,12 +46,31 @@ async function world(n: number) {
 const countTransactions = async (r: Rig, run: () => Promise<unknown>) => {
   let transactions = 0, atomics = 0;
   const orig = r.httpDeps.uow.atomic.bind(r.httpDeps.uow);
-  const uow = vi.spyOn(r.httpDeps.uow, "atomic").mockImplementation(((work: any) => {
+  const uow = vi.spyOn(r.httpDeps.uow, "atomic").mockImplementation(((work: any, mode?: "deferred") => {
     atomics++; if (!r.db.inTransaction) transactions++;
-    return orig(work);
+    return orig(work, mode);
   }) as any);
   try { await run(); return { transactions, atomics }; } finally { uow.mockRestore(); }
 };
+
+it("uses at most four top-level transactions for the entire routine direct history GET", async () => {
+  const { r, a, rooms } = await world(1);
+  const path = `/hub/v1/rooms/${rooms[0]}/messages`;
+  const text = "one complete history page";
+  expect((await r.call(a, "POST", path, { idempotencyKey: randomUUID(), text })).status).toBe(200);
+  for (const query of ["", "?after=0"]) {
+    const before = r.audits.length;
+    const counts = await countTransactions(r, async () => {
+      const response = await r.call(a, "GET", path + query);
+      expect(response.status).toBe(200);
+      expect(response.json.room.id).toBe(rooms[0]);
+      expect(response.text).toContain(text);
+    });
+    expect(r.audits).toHaveLength(before);
+    expect(counts.transactions).toBeGreaterThan(0);
+    expect(counts.transactions).toBeLessThanOrEqual(4);
+  }
+});
 
 describe("F5: the v2 rooms list", () => {
   it("runs the same number of transactions for 2 and for 8 direct rooms", async () => {
