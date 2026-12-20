@@ -550,3 +550,72 @@ it("fences pending direct enrollment and queued writes when a direct authority s
     }
   } finally { await hub.close(); }
 });
+
+it("shares group updates only between proven tabs of one viewer and matches fresh bytes", async () => {
+  const hub = await s3bRig({ realAudit: true });
+  const signal = AbortSignal.timeout(9000);
+  const subscribe = vi.spyOn(HubGroupRooms.prototype, "subscribe");
+  const fast = vi.spyOn(HubGroupRooms.prototype, "streamEvent");
+  const fresh = vi.spyOn(HubGroupRooms.prototype, "event");
+  try {
+    const authority = await mountAuthority(hub);
+    const person = personKeyString(hub.addPerson("reader"));
+    const admin = await hub.signIn("admin"), viewer = await hub.signIn("reader");
+    const roomId = (await hub.call(admin, "POST", "/hub/v1/rooms", { name: "Parity", people: [person] })).json.room.id;
+    const open = () => openStream(hub.base, viewer.cookie, signal);
+    const tabs = [await open(), await open()];
+    hub.httpDeps.roomStreamAuthority = () => undefined;
+    tabs.push(await open());
+    hub.httpDeps.roomStreamAuthority = () => authority;
+    const rooms = subscribe.mock.contexts[0] as HubGroupRooms;
+    const compare = async (marker: string) => {
+      const frames = await Promise.all(tabs.map(tab => tab.until(marker)));
+      expect(frames[0]).toBe(frames[2]);
+      expect(frames[1]).toBe(frames[2]);
+    };
+    const post = await hub.call(admin, "POST", `/hub/v1/rooms/${roomId}/messages`,
+      { text: "shared-event", idempotencyKey: randomUUID() });
+    expect(post.status).toBe(200);
+    await compare("shared-event");
+    const message = { id: post.json.id, sequence: 100, text: "placeholder", stage: "queued" };
+    const update = { type: "message.updated", roomId, sequence: 100, data: { roomId, message } } as const;
+    rooms.publish(update);
+    await compare("placeholder");
+    expect(fast.mock.calls.filter(call => call[1] === update)).toHaveLength(2);
+    expect(fresh.mock.calls.filter(call => call[1] === update)).toHaveLength(1);
+    const [member, , snapshot, route] = fast.mock.calls.find(call => call[1] === update)!;
+    expect(route.cached?.data).toBe(update.data);
+    // A writer between tabs can change visibility without changing membership.
+    const lineage = hub.db.prepare("UPDATE hub_room_post_lineage SET audience_sequence=? WHERE post_id=?");
+    expect(lineage.run(member.joined_sequence - 1, post.json.id).changes).toBe(1);
+    expect(rooms.streamEvent(member, update, snapshot, route)).toBeNull();
+    expect(lineage.run(100, post.json.id).changes).toBe(1);
+    expect(rooms.streamEvent(member, update, snapshot, route)).toBe(update.data);
+    expect(rooms.streamEvent({ ...member, id: randomUUID() }, update, snapshot, route)).toBeUndefined();
+    for (const extra of [{ buttons: { poll: true } }, { reactions: [{ count: 2 }] }, { removed: "author" }]) {
+      rooms.publish({ ...update, data: { roomId, message: { ...message, ...extra } } });
+      await compare('"' + Object.keys(extra)[0] + '":');
+    }
+    rooms.publish({ ...update, data: { roomId, message: { ...message, text: "hidden", answerTo: randomUUID() } } });
+    for (const type of ["presence.changed", "member.changed", "room.changed"] as const) {
+      rooms.publish({ type, roomId, data: { roomId } });
+      await compare("event: " + type);
+    }
+    expect(await tabs[0]!.until("event: room.changed")).not.toContain("hidden");
+    const insert = hub.db.prepare(`INSERT INTO hub_room_posts(id,room_id,sequence,author_kind,author_id,
+      author_subject,author_name,content_ref,digest,mentions,created_at) VALUES(?,?,?,'person','author','other','Reader','ref','digest','[]',1)`);
+    hub.db.transaction(() => {
+      for (let i = 0; i < 1025; i++) insert.run(randomUUID(), roomId, 200 + i);
+    })();
+    const overflow = { type: "unread.changed", roomId, data: { roomId } } as const;
+    rooms.publish(overflow);
+    await compare('"unread":1026');
+    expect(fresh.mock.calls.filter(call => call[1] === overflow)).toHaveLength(3);
+    rooms.publish({ type: "room.changed", roomId, removedPerson: person, data: { roomId, removed: true } });
+    await compare('"removed":true');
+    expect(fast.mock.calls.some(call => call[1].removedPerson)).toBe(false);
+  } finally {
+    subscribe.mockRestore(); fast.mockRestore(); fresh.mockRestore();
+    await hub.close();
+  }
+});
