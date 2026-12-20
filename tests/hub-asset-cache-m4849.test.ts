@@ -1,6 +1,7 @@
 /**
- * M-4849 W1-4 (P2a): Hub immutable asset versioning (M-3314), importmap, modulepreload
- * (11 waves -> 1 wave), in-memory /assets/* cache (0 warm readFileSync), and agent picture 304.
+ * M-4849 W1-4 (P2a) + W2-9 (P7d): Hub immutable asset versioning (M-3314), importmap, modulepreload
+ * (11 waves -> 1 wave), in-memory /assets/* cache (0 warm readFileSync), agent picture 304,
+ * and Hub-only entry (/assets/hub-app.js) with lazy-split admin/notifications/owner/office modules.
  */
 import { createHash, randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -35,7 +36,7 @@ afterEach(async () => {
 const OLD = "0123456789ab";
 
 describe("M-4849 W1-4: Hub asset versioning, modulepreload, RAM cache & 304", () => {
-  it("Hub shell is no-store, carries importmap + nonced CSP, and preloads app.js + panel-hub.js in 1 wave", async () => {
+  it("Hub shell is no-store, carries importmap + nonced CSP, and preloads hub-app.js + panel-hub.js in 1 wave without Fleet or lazy modules", async () => {
     const r = await s3bRig();
     rigs.push(r);
     const V = assetVersion();
@@ -49,7 +50,8 @@ describe("M-4849 W1-4: Hub asset versioning, modulepreload, RAM cache & 304", ()
     expect(res.text).toContain(`<script type="application/json" id="agend-modules">`);
     expect(res.text).not.toContain("/ui/js/settings-discord.js");
     expect(res.text).not.toContain("/ui/js/workspace-panel.js");
-    expect(res.text).toContain(`src="/assets/v-${V}/app.js"`);
+    expect(res.text).toContain(`src="/assets/v-${V}/hub-app.js"`);
+    expect(res.text).not.toContain(`src="/assets/v-${V}/app.js"`);
 
     // Importmap inline script carries the CSP nonce and precedes modulepreloads.
     const csp = res.headers.get("content-security-policy") ?? "";
@@ -58,15 +60,41 @@ describe("M-4849 W1-4: Hub asset versioning, modulepreload, RAM cache & 304", ()
     expect(res.text).toContain(`<script type="importmap" nonce="${nonce}">`);
     expect(res.text.indexOf('type="importmap"')).toBeLessThan(res.text.indexOf("modulepreload"));
 
-    // Preload links cover the full static closure of app.js + panel-hub.js -> 1 wave (down from 11 without preloads).
+    // Preload links cover the full static closure of hub-app.js + panel-hub.js -> 1 wave.
     const preloaded = new Set<string>();
     const prefix = new RegExp(`^/(assets|ui/js)/v-${V}/`);
     for (const m of res.text.matchAll(/<link rel="modulepreload" href="([^"]+)">/g)) {
       preloaded.add(m[1]!.replace(prefix, "/$1/"));
     }
     const graph = appModuleGraph();
-    expect(loadWaves(graph, ["/assets/app.js", "/ui/js/panel-hub.js"], new Set())).toBeGreaterThanOrEqual(5);
-    expect(loadWaves(graph, ["/assets/app.js", "/ui/js/panel-hub.js"], preloaded)).toBe(1);
+    expect(loadWaves(graph, ["/assets/hub-app.js", "/ui/js/panel-hub.js"], new Set())).toBeGreaterThanOrEqual(4);
+    expect(loadWaves(graph, ["/assets/hub-app.js", "/ui/js/panel-hub.js"], preloaded)).toBe(1);
+
+    // W2-9: Fleet-only modules and lazy Hub modules stay off the cold-boot preload closure.
+    const forbidden = [
+      "/assets/app.js", "/assets/app-shell.js", "/assets/instance-nav.js", "/assets/usage-dialog.js",
+      "/assets/app-update.js", "/assets/update-card-ui.js", "/assets/app-stream.js", "/assets/app-prefs.js",
+      "/assets/app-themes.js", "/assets/owner-css.js", "/assets/agent-widget.js", "/assets/web-authorize.js",
+      "/ui/js/hub-admin-manage.js", "/ui/js/hub-notifications-section.js", "/ui/js/hub-owner-pages.js",
+      "/ui/js/hub-fleet-versions.js", "/ui/js/hub-company-join.js", "/ui/js/hub-join-steps.js",
+      "/ui/js/hub-quick-pairing.js", "/ui/js/hub-ai-apps.js", "/ui/js/hub-room-office.js",
+      "/ui/js/hub-preview-sharing.js",
+    ];
+    for (const path of forbidden) expect(preloaded.has(path), `${path} must stay off Hub cold preload`).toBe(false);
+
+    // W2-9: every new public Hub entry asset and lazy Hub UI module is served cleanly under v-<V> and returns stale stub on old <V>.
+    for (const asset of ["hub-app.js", "hub-shell.js", "shell-core.js", "text-size.js", "grapheme.js"]) {
+      const ok = await r.call(null, "GET", `/assets/v-${V}/${asset}`);
+      expect([ok.status, ok.headers.get("cache-control")], asset).toEqual([200, IMMUTABLE_PUBLIC]);
+      const stale = await r.call(null, "GET", `/assets/v-${OLD}/${asset}`);
+      expect([stale.status, stale.text, stale.headers.get("cache-control")], asset).toEqual([200, STALE_MODULE_BODY, "no-store"]);
+    }
+    for (const mod of ["hub-admin-manage.js", "hub-notifications-section.js", "hub-owner-pages.js"]) {
+      const ok = await r.call(null, "GET", `/ui/js/v-${V}/${mod}`);
+      expect([ok.status, ok.headers.get("cache-control")], mod).toEqual([200, IMMUTABLE_PRIVATE]);
+      const stale = await r.call(null, "GET", `/ui/js/v-${OLD}/${mod}`);
+      expect([stale.status, stale.text, stale.headers.get("cache-control")], mod).toEqual([200, STALE_MODULE_BODY, "no-store"]);
+    }
   });
 
   it("serves /assets/v-<V>/* as public immutable from RAM cache (0 warm readFileSync) and rewrites CSS urls", async () => {
@@ -151,9 +179,9 @@ describe("M-4849 W1-4: Hub asset versioning, modulepreload, RAM cache & 304", ()
     const shellV1 = await r.call(null, "GET", "/ui/hub");
     expect(shellV1.status).toBe(200);
     expect(shellV1.headers.get("cache-control")).toBe("no-store");
-    expect(shellV1.text).toContain(`/assets/v-${V1}/app.js`);
+    expect(shellV1.text).toContain(`/assets/v-${V1}/hub-app.js`);
     expect(shellV1.text).toContain(`/ui/js/v-${V1}/panel-hub.js`);
-    const v1Asset = await r.call(null, "GET", `/assets/v-${V1}/app.js`);
+    const v1Asset = await r.call(null, "GET", `/assets/v-${V1}/hub-app.js`);
     expect(v1Asset.status).toBe(200);
     expect(v1Asset.headers.get("cache-control")).toBe(IMMUTABLE_PUBLIC);
 
@@ -173,11 +201,11 @@ describe("M-4849 W1-4: Hub asset versioning, modulepreload, RAM cache & 304", ()
     const shellV2 = await r.call(null, "GET", "/ui/hub");
     expect(shellV2.status).toBe(200);
     expect(shellV2.headers.get("cache-control")).toBe("no-store");
-    expect(shellV2.text).toContain(`/assets/v-${V2}/app.js`);
+    expect(shellV2.text).toContain(`/assets/v-${V2}/hub-app.js`);
     expect(shellV2.text).toContain(`/ui/js/v-${V2}/panel-hub.js`);
     expect(shellV2.text).not.toContain(`/assets/v-${V1}/`);
 
-    const v2Asset = await r.call(null, "GET", `/assets/v-${V2}/app.js`);
+    const v2Asset = await r.call(null, "GET", `/assets/v-${V2}/hub-app.js`);
     const v2Mod = await r.call(null, "GET", `/ui/js/v-${V2}/panel-hub.js`);
     expect(v2Asset.status).toBe(200);
     expect(v2Asset.headers.get("cache-control")).toBe(IMMUTABLE_PUBLIC);
@@ -246,7 +274,7 @@ describe("M-4849 W1-4: Hub asset versioning, modulepreload, RAM cache & 304", ()
       await settle(20);
       expect(pg.root.querySelector('[data-stale-tab="1"]')).toBeTruthy();
 
-      // 2. Optional chrome slot stays quiet on SyntaxError.
+      // 2. Optional chrome slot stays quiet on SyntaxError or network failure.
       await pg.unmount();
       await pg.mount(htm.html`<${panelHub.LazyRoomPart}
         load=${() => Promise.reject(new SyntaxError("AgEnD was updated"))}
@@ -255,6 +283,22 @@ describe("M-4849 W1-4: Hub asset versioning, modulepreload, RAM cache & 304", ()
       />`);
       await settle(20);
       expect(pg.root.querySelector('[data-stale-tab="1"]')).toBeNull();
+      expect(pg.root.querySelector(".error-state")).toBeNull();
+
+      // 2b. Non-optional LazyRoomPart renders ErrorState with working Retry on transient network failure (W2-9 review).
+      await pg.unmount();
+      let tries = 0;
+      const flakyLoad = () => ++tries === 1
+        ? Promise.reject(new TypeError("Failed to fetch dynamically imported module"))
+        : Promise.resolve({ HubAdminPage: () => htm.html`<div data-recovered="1">OK</div>` });
+      await pg.mount(htm.html`<${panelHub.LazyRoomPart} load=${flakyLoad} name="HubAdminPage" />`);
+      await settle(20);
+      expect(pg.root.querySelector(".error-state")).toBeTruthy();
+      expect(pg.root.querySelector('[data-stale-tab="1"]')).toBeNull();
+      (pg.root.querySelector(".error-state button") as any).click();
+      await settle(20);
+      expect(pg.root.querySelector('[data-recovered="1"]')).toBeTruthy();
+      expect(tries).toBe(2);
 
       // 3. RoomOffice renders StaleTabPrompt (not Retry ErrorState) when load() rejects with SyntaxError.
       await pg.unmount();

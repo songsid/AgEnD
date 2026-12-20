@@ -26,6 +26,8 @@ import { effortDefault } from "./effort-shown.js";
 import { identityClasses, identityOf, paintIdentity, useIdentityColors } from "./identity-color.js";
 import { dateTimeText } from "./clock-text.js";
 import { reportingTree } from "./reporting-tree.js";
+import { MAX_FAVORITES, firstCharacter } from "./grapheme.js";
+export { MAX_FAVORITES, firstCharacter };
 
 // M-4827: the filter button's name, here with its only reader (never in the shared view strings a stale tab may hold).
 register("navFilter", { en: { filter: "Filter" }, "zh-TW": { filter: "篩選" } });
@@ -301,7 +303,6 @@ function setCollapsed(collapsed) { navStore.set({ collapsed }); savePref("nav.co
 onPrefsChanged((keys) => { if (keys.has("nav.order") || keys.has("nav.collapsed") || keys.has("nav.filter") || keys.has("nav.favorites") || keys.has("nav.sort")) loadNavPrefs(); });
 
 // ── #1664: favorites — starred instances, pinned at the top in the order they were starred (or moved) ──
-export const MAX_FAVORITES = 50;
 /** The favorites that are instances now (`known`: the names listed): what is shown, and the base of every change — so
  *  a deleted instance is dropped, never sent back to the host (which would refuse it). */
 function liveFavorites(known) { return navStore.get().favorites.filter((n) => known.has(n)); }
@@ -341,15 +342,6 @@ function persistOrder(groupNames, instByGroup) {
 // The server decides (the status frame's `avatar` / `accent`); the page only draws it. The anonymous View roster has
 // neither: its rows get the first character. A picture is only ever a same-origin /ui/img/ path — never a platform's
 // CDN (CSP img-src stays 'self'); one that fails to load falls back to the first character, never a broken image.
-
-const GRAPHEMES = typeof Intl !== "undefined" && typeof Intl.Segmenter === "function" ? new Intl.Segmenter(undefined, { granularity: "grapheme" }) : null;
-/** The first user-perceived character, upper-cased where that means anything. */
-export function firstCharacter(text) {
-  const s = String(text == null ? "" : text).trim();
-  if (!s) return "?";
-  if (GRAPHEMES) for (const { segment } of GRAPHEMES.segment(s)) return segment.toLocaleUpperCase();
-  return Array.from(s)[0].toLocaleUpperCase();
-}
 /** What a row is called: the display name when it has one, else the instance name (shown on hover and in Details). */
 export function labelOf(it) {
   const sub = subTopicTitle(it);

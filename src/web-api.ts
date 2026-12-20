@@ -6978,11 +6978,16 @@ function shellBodyTag(req: IncomingMessage, ctx: AppShellContext, mode: AppShell
  * — no cookie (the fleet's or the Hub's), no session, no Host: who is signed in is the page's own /hub/v1/session.
  */
 export const HUB_SHELL_DROPS = '<script src="/assets/agend-auth.js"></script>';
+export const HUB_SHELL_ENTRY_FROM = '<script type="module" src="/assets/app.js"></script>';
+export const HUB_SHELL_ENTRY_TO = '<script type="module" src="/assets/hub-app.js"></script>';
 export function serveHubWorkspaceShell(res: ServerResponse, hub: { name: string; preview?: Readonly<import("./hub/preview.js").HubPreviewView>; loginWithEmail?: boolean; modules?: readonly string[] }): void {
   try {
     // Without the fleet's fetch wrapper (agend-auth.js): it reads the fleet's /auth/session for a CSRF value and answers
     // a 401 with the fleet's "session ended" banner. The Hub's pages carry the Hub's own CSRF (hub-client.js).
-    const html = readFileSync(join(__dirname, "ui", "app.html"), "utf-8").replace(HUB_SHELL_DROPS, "");
+    // M-4849 W2-9: swap app.js for the dedicated Hub-only entry hub-app.js so Fleet-only modules stay off the Hub path.
+    const html = readFileSync(join(__dirname, "ui", "app.html"), "utf-8")
+      .replace(HUB_SHELL_DROPS, "")
+      .replace(HUB_SHELL_ENTRY_FROM, HUB_SHELL_ENTRY_TO);
     const attr = (v: string) => v.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
     const name = hubNameOf(hub.name);
     // The Hub has not checked this browser's session yet. Its pre-module frame
@@ -6998,7 +7003,7 @@ export function serveHubWorkspaceShell(res: ServerResponse, hub: { name: string;
     const graph = appModuleGraph();
     const allowedUi = hub.modules ? new Set(hub.modules.map(f => `/ui/js/${f}`)) : null;
     const hubGraph = new Map([...graph].filter(([k]) => k !== "/assets/agend-auth.js" && (!allowedUi || !k.startsWith("/ui/js/") || allowedUi.has(k))));
-    const preload = staticClosure(hubGraph, ["/assets/app.js", "/ui/js/panel-hub.js"]);
+    const preload = staticClosure(hubGraph, ["/assets/hub-app.js", "/ui/js/panel-hub.js"]);
     const shell = assetsUnchanged() ? versionShell(rawShell, assetVersion(), preload, hubGraph) : rawShell;
     sendPanelHtml(res, shell, 200, { "Cache-Control": "no-store" }, { mediaSrc: "'none'", ...(preview?.previewOrigin ? { frameSrc: `${preview.previewOrigin}/frame` } : {}) });
   } catch {

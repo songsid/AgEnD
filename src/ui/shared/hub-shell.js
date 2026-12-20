@@ -1,0 +1,300 @@
+// Dedicated lightweight Hub workspace shell (M-4849 W2-9): zero Fleet-only imports.
+import { html, useEffect, useLayoutEffect, useRef, useState } from "./app-html.js";
+import { lang, onLang, setLang, t } from "./app-i18n.js";
+import { navStore } from "./app-nav.js";
+import { useStore } from "./app-store.js";
+import { Icon } from "./ui-icons.js";
+import { Toasts } from "./ui-toast.js";
+import { ConfirmHost } from "./ui-confirm.js";
+import { showCarriedNotice } from "./page-reload.js";
+import { initSettingsContentWidth } from "./settings-width.js";
+import * as paneContext from "./app-ctx.js";
+import {
+  Outlet, SidebarResize, closeDialog, closeDrawer, isMacLike, narrow, openDrawer, retryable,
+  searchShortcut, setTitle, shellStore, showDialog, toggleSidebar,
+} from "./shell-core.js";
+
+export {
+  Outlet, closeDialog, closeDrawer, isMacLike, openDrawer, retryable,
+  searchShortcut, setTitle, shellStore, showDialog, toggleSidebar,
+};
+
+/** Hub-only theme (system/light/dark) and language selector — no Fleet themes or instance-nav stores. */
+export function DevicePrefs({ labels = false, fields = ["theme", "language"] } = {}) {
+  const [theme, setTheme] = useState(typeof AgendTheme !== "undefined" ? AgendTheme.get() : "system");
+  const [l, setL] = useState(lang());
+  useEffect(() => globalThis.AgendTheme?.onChange?.((value) => setTheme(value)), []);
+  useEffect(() => onLang(setL), []);
+  const shows = (field) => fields.includes(field);
+  return html`<div class=${`prefs${labels ? " labelled" : ""}`}>
+    ${shows("theme") ? html`<label class="pref"><${Icon} name="sun" size=${16} /><span class=${labels ? "pref-label" : "sr-only"}>${t("app.theme")}</span>
+      <select id=${labels ? "pref-theme" : undefined} value=${theme} aria-label=${t("app.theme")} onChange=${(e) => { const value = e.target.value; setTheme(value); if (typeof AgendTheme !== "undefined") AgendTheme.set(value); }}>
+        <option value="system">${t("app.themeSystem")}</option><option value="light">${t("app.themeLight")}</option><option value="dark">${t("app.themeDark")}</option></select></label>` : null}
+    ${shows("language") ? html`<label class="pref"><${Icon} name="globe" size=${16} /><span class=${labels ? "pref-label" : "sr-only"}>${t("app.language")}</span>
+      <select id=${labels ? "pref-lang" : undefined} value=${l} aria-label=${t("app.language")} onChange=${(e) => { setL(e.target.value); setLang(e.target.value); }}>
+        <option value="en">English</option><option value="zh-TW">中文</option></select></label>` : null}
+  </div>`;
+}
+
+export function PanelHeader({ title, sub, children, headingRef, nav, notice, pageControls, pageActions, back = null }) {
+  const shell = useStore(shellStore);
+  const pane = paneContext.usePane?.();
+  if (pane?.Header) return html`<${pane.Header} title=${title} sub=${sub} headingRef=${headingRef} nav=${nav} notice=${notice}
+    pageControls=${pageControls} pageActions=${pageActions} />`;
+  return html`<header data-trust="header" class=${`panel-head${shell.collapsed ? " collapsed" : ""}`}>
+    ${back && narrow() ? html`<a id="sbOpen" class="icon-btn sb-open sb-back sb-up" href=${back.href} aria-label=${back.label} title=${back.label}
+      ><${Icon} name="menu" cls="ic-menu" /><${Icon} name="back" cls="ic-back" /></a>`
+    : html`<button type="button" id="sbOpen" class="icon-btn sb-open" onClick=${() => (narrow() ? openDrawer() : toggleSidebar())}
+      aria-label=${narrow() ? t("app.openMenu") : t("app.expand")}
+      title=${narrow() ? t("app.openMenu") : t("app.expand")} aria-controls="sidebar" aria-expanded=${shell.drawer ? "true" : "false"}><${Icon} name="menu" cls="ic-menu" /></button>`}
+    <div class="panel-title"><h1 ref=${headingRef} tabindex="-1">${title}</h1>${sub ? html`<div class="panel-sub">${sub}</div>` : null}</div>
+    ${nav || null}
+    <div class="panel-actions">${children}</div>
+    ${notice || null}
+  </header>`;
+}
+PanelHeader.workspaceVersion = 1;
+
+function HubSidebar({ route, hubModule }) {
+  const name = String(document.body?.dataset?.hubName || "").trim();
+  const tab = route && route.panel === "hub" ? route.tab : "ask";
+  const row = (key, href, icon) => html`<a class=${`side-row${tab === key ? " active" : ""}`} href=${href}
+    aria-current=${tab === key ? "page" : undefined} onClick=${closeDrawer}><${Icon} name=${icon} /><span class="grow">${t(`hubShell.${key}`)}</span></a>`;
+  const mod = hubModule;
+  const side = mod?.HubSide ? html`<${mod.HubSide} onPick=${closeDrawer} />`
+    : mod?.HubNav ? html`<nav data-trust="navigation" class="side-nav hub-side-nav" aria-label=${t("app.menu")}><${mod.HubNav} onPick=${closeDrawer} /></nav>`
+    : html`<nav data-trust="navigation" class="side-nav" aria-label=${t("app.menu")}>${row("ask", "/ui/hub", "chat")}${row("admin", "/ui/hub/admin", "key")}</nav>`;
+  const foot = mod?.HubFoot ? html`<${mod.HubFoot} />` : mod?.HubSessionMenu ? html`<${mod.HubSessionMenu} />` : null;
+  return html`<aside id="sidebar" class="sidebar" aria-label=${t("app.menu")}>
+    <div class="side-head" data-trust="navigation">
+      <span class="side-brand"><span class="side-brand-line"><a class="brand" href="/ui/hub" onClick=${closeDrawer}>${t("hubShell.brand")}</a><span class="tag warn hub-preview-tag">${t("hubShell.preview")}</span></span>${name ? html`<small class="side-brand-name" title=${name}>${name}</small>` : null}</span>
+      <button type="button" class="icon-btn side-collapse" onClick=${toggleSidebar} aria-label=${narrow() ? t("app.closeMenu") : t("app.collapse")} title=${narrow() ? t("app.closeMenu") : t("app.collapse")} aria-controls="sidebar"><${Icon} name=${narrow() ? "close" : "sidebar"} /></button>
+    </div>
+    ${side}
+    <div class="side-foot" data-trust="navigation">${foot}</div>
+    <${SidebarResize} />
+  </aside>`;
+}
+
+const KEYBOARD_MIN_PX = 150;
+const keyboardUp = (height, tallest, typing) => !!typing && tallest - height > KEYBOARD_MIN_PX;
+const NOT_TYPED = /^(button|checkbox|radio|range|color|file|submit|reset|image|hidden)$/i;
+function isTextEntry(el) {
+  if (!el || !el.tagName) return false;
+  const tag = String(el.tagName).toUpperCase();
+  if (tag === "TEXTAREA") return !el.readOnly && !el.disabled;
+  if (tag === "INPUT") return !NOT_TYPED.test(el.type || "text") && !el.readOnly && !el.disabled;
+  return el.isContentEditable === true;
+}
+
+/** Mobile virtual-keyboard viewport fitting (parity with app-shell.js Shell for Hub composers on iOS/Android). */
+function useKeyboardFit(root) {
+  useEffect(() => {
+    const vv = typeof window !== "undefined" ? window.visualViewport : null;
+    if (!vv || typeof document === "undefined") return undefined;
+    let width = -1, tallest = 0, held = false, lowest = 0, upLowest = 0, composing = null, downSince = 0, downTimer = 0;
+    const DOWN_HOLD_MS = 300, FOLLOW_MS = 800, STALE_MS = 700, KB_SEEN = "agend_kb_px", IME_GROW_HOLD_MS = 2000, NUDGE_PX = 12, CLOSE_MS = 320, TAP_MS = 350;
+    const coarse = () => typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
+    let raf = 0, followUntil = 0, fitH = 0, fitTop = 0, fitW = -1, moveSince = 0, moveTimer = 0;
+    let tapAt = 0, tapTimer = 0, tapQueue = [];
+    const tapHeld = () => tapQueue.length > 0 && !isTextEntry(document.activeElement);
+    let turned = false, focusedAt = 0, staleTimer = 0, facing = "", learned = null, settledKb = null, pendingKb = null;
+    let composedAt = -Infinity, pendH = 0, pendTop = 0, leaving = false, closingUntil = 0;
+    const ios = () => typeof navigator !== "undefined" && (/iP(hone|ad|od)/.test(navigator.userAgent || "") || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1));
+    const standalone = () => (typeof navigator !== "undefined" && navigator.standalone === true)
+      || (typeof matchMedia === "function" && matchMedia("(display-mode: standalone)").matches);
+    const affected = () => ios() && standalone();
+    const unzoomed = () => Math.abs((Number(vv.scale) || 1) - 1) < 0.01;
+    const orientation = () => (vv.width > tallest ? "landscape" : "portrait");
+    const now = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
+    const frame = typeof requestAnimationFrame === "function" ? requestAnimationFrame : null;
+    const kbLearned = () => {
+      if (learned) return learned;
+      try { const v = JSON.parse(localStorage.getItem(KB_SEEN) || "{}"); learned = v && typeof v === "object" ? { ...v } : {}; } catch { learned = {}; }
+      return learned;
+    };
+    const noteKb = (key, px) => {
+      const t0 = now();
+      if (pendingKb && t0 - pendingKb.since >= DOWN_HOLD_MS) settledKb = { key: pendingKb.key, px: pendingKb.px };
+      if (!pendingKb || pendingKb.key !== key || Math.abs(pendingKb.px - px) > NUDGE_PX) pendingKb = { key, px, since: t0 };
+    };
+    const retireKb = () => {
+      if (pendingKb && now() - pendingKb.since >= DOWN_HOLD_MS) settledKb = { key: pendingKb.key, px: pendingKb.px };
+      pendingKb = null;
+    };
+    const keepKb = () => {
+      if (pendingKb && now() - pendingKb.since >= DOWN_HOLD_MS) settledKb = { key: pendingKb.key, px: pendingKb.px };
+      const last = settledKb; settledKb = null; pendingKb = null;
+      if (!last || Number(kbLearned()[last.key]) === last.px) return;
+      learned[last.key] = last.px;
+      try { localStorage.setItem(KB_SEEN, JSON.stringify(learned)); } catch { /* ignored */ }
+    };
+    const typingOn = (typing) => typing || (focusedAt > 0 && !leaving);
+    const unreported = (typing) => turned && typingOn(typing) && !held && tallest > 2 * KEYBOARD_MIN_PX && focusedAt > 0 && now() - focusedAt >= STALE_MS
+      && coarse() && unzoomed() && affected() && tallest - vv.height <= KEYBOARD_MIN_PX;
+    const viewHeight = (typing) => {
+      if (!unreported(typing)) return vv.height;
+      const seen = Number(kbLearned()[orientation()]);
+      const kb = seen > KEYBOARD_MIN_PX && seen < tallest * 0.75 ? seen : Math.round(tallest * (orientation() === "landscape" ? 0.6 : 0.43));
+      return Math.max(tallest - kb, Math.round(tallest / 4));
+    };
+    const unpan = (top) => { if (top > 0 && typeof window.scrollTo === "function") { try { window.scrollTo(0, 0); } catch { /* ignored */ } } };
+    const closing = (el, on) => { if (el?.setAttribute) { if (on) el.setAttribute("data-kb-closing", ""); else el.removeAttribute("data-kb-closing"); } };
+    const unfit = (el) => { if (el?.style) { el.style.removeProperty("height"); el.style.removeProperty("transform"); el.style.removeProperty("--view-h"); } closing(el, false); closingUntil = 0; };
+    const fit = () => {
+      const el = root.current;
+      if (!el?.style || tapHeld()) return;
+      const typingNow = coarse() && isTextEntry(document.activeElement);
+      const on = coarse() && (shellStore.get().keyboard || typingNow || now() < followUntil) && unzoomed();
+      if (!on) { unfit(el); fitH = 0; fitTop = 0; fitW = -1; moveSince = 0; return; }
+      const composingNow = !!composing && composing.isConnected !== false && document.activeElement === composing;
+      const seen = Math.round(viewHeight(typingNow)), top = Math.max(0, Math.round(Number(vv.offsetTop) || 0)), w = Math.round(vv.width);
+      const h = composingNow && fitH && w === fitW && seen > fitH ? fitH : seen;
+      const settled = fitH && typingNow && w === fitW && now() >= followUntil;
+      if (settled && Math.abs(h - fitH) <= NUDGE_PX && Math.abs(top - fitTop) <= NUDGE_PX) { moveSince = 0; return; }
+      if (settled && (h !== fitH || top !== fitTop) && !(fitH - h > KEYBOARD_MIN_PX) && !(top - fitTop > KEYBOARD_MIN_PX)) {
+        if (!moveSince || Math.abs(h - pendH) > NUDGE_PX || Math.abs(top - pendTop) > NUDGE_PX) { moveSince = now(); pendH = h; pendTop = top; }
+        const holdLeft = DOWN_HOLD_MS - (now() - moveSince);
+        const growWait = h > fitH && h - fitH <= KEYBOARD_MIN_PX ? composedAt + IME_GROW_HOLD_MS - now() : 0;
+        if (holdLeft > 0 || growWait > 0) {
+          if (holdLeft <= 0 && Math.abs(top - fitTop) > NUDGE_PX) { fitTop = top; unpan(top); }
+          const left = holdLeft > 0 ? holdLeft : growWait;
+          if (!moveTimer && typeof setTimeout === "function") moveTimer = setTimeout(() => { moveTimer = 0; fit(); }, left + 20);
+          return;
+        }
+      }
+      moveSince = 0;
+      const pending = downSince && now() - downSince < DOWN_HOLD_MS && fitH;
+      const left = leaving && !typingNow && !composingNow;
+      const gone = left && tallest > h;
+      if (gone && !(now() < closingUntil) && tallest - fitH > KEYBOARD_MIN_PX) closingUntil = now() + CLOSE_MS;
+      fitH = gone ? tallest : left ? h : pending ? fitH : h;
+      fitTop = top; fitW = w;
+      closing(el, now() < closingUntil);
+      el.style.setProperty("height", `${fitH}px`);
+      el.style.setProperty("--view-h", `${fitH}px`);
+      el.style.removeProperty("transform");
+      unpan(top);
+    };
+    const follow = () => {
+      if (!frame || !coarse()) return;
+      followUntil = now() + FOLLOW_MS;
+      if (raf) return;
+      const step = () => { raf = 0; check(); if (now() < followUntil) raf = frame(step); };
+      raf = frame(step);
+    };
+    const check = () => {
+      if (tapHeld()) return;
+      if (composing && composing.isConnected !== false && document.activeElement === composing) { fit(); return; }
+      composing = null;
+      const typing = coarse() && isTextEntry(document.activeElement);
+      const w = Math.round(vv.width), h = vv.height;
+      if (w !== width) {
+        held = width !== -1 && typing && shellStore.get().keyboard;
+        const face = vv.width > vv.height ? "landscape" : "portrait";
+        if (facing && face !== facing && unzoomed() && !typing) turned = true;
+        facing = face; width = w; tallest = 0; lowest = h;
+      }
+      if (!held) tallest = Math.max(tallest, window.innerHeight || 0, typing ? 0 : h);
+      const reading = typing && tallest > 0 && tallest - h > KEYBOARD_MIN_PX;
+      if (reading) turned = false;
+      if (reading && affected() && unzoomed()) noteKb(orientation(), Math.round(tallest - h)); else retireKb();
+      const shown = viewHeight(typing);
+      if (held) {
+        lowest = Math.min(lowest, h);
+        if (!typing || h - lowest > KEYBOARD_MIN_PX) held = false;
+      }
+      const was = shellStore.get().keyboard;
+      let up = held || keyboardUp(shown, tallest, typing || unreported(typing));
+      if (!up && was && typing && h - upLowest <= KEYBOARD_MIN_PX) up = true;
+      if (!up && was && typing) {
+        if (!downSince) downSince = now();
+        if (now() - downSince < DOWN_HOLD_MS) {
+          up = true;
+          if (!downTimer && typeof setTimeout === "function") downTimer = setTimeout(() => { downTimer = 0; check(); }, DOWN_HOLD_MS + 20);
+        }
+      } else downSince = 0;
+      upLowest = up ? (was ? Math.min(upLowest, h) : h) : 0;
+      if (up !== was) shellStore.set({ keyboard: up });
+      fit();
+    };
+    const tapped = (e) => { if (coarse() && (e?.pointerType === "touch" || e?.pointerType === "pen")) tapAt = now(); };
+    const flushTap = () => {
+      if (tapTimer && typeof clearTimeout === "function") clearTimeout(tapTimer);
+      tapTimer = 0; tapAt = 0;
+      const queue = tapQueue; tapQueue = [];
+      for (const run of queue) run();
+    };
+    const untapped = () => { tapAt = 0; if (tapQueue.length) flushTap(); };
+    const clicked = () => { if (tapQueue.length && typeof setTimeout === "function") setTimeout(flushTap, 0); else tapAt = 0; };
+    const focusTaken = (e) => {
+      leaving = e?.type === "focusout" && !isTextEntry(e.relatedTarget);
+      if (e?.type === "focusin" && isTextEntry(e.target)) {
+        if (!(focusedAt > 0 && now() - focusedAt >= STALE_MS)) focusedAt = now();
+        if (staleTimer && typeof clearTimeout === "function") clearTimeout(staleTimer);
+        if (typeof setTimeout === "function") staleTimer = setTimeout(() => { staleTimer = 0; check(); }, STALE_MS + 20);
+      } else if (leaving) { focusedAt = 0; turned = false; keepKb(); }
+      check(); follow();
+    };
+    const focusChanged = (e) => {
+      const toText = e?.type === "focusin" ? isTextEntry(e.target) : isTextEntry(e?.relatedTarget);
+      if (toText) { if (tapQueue.length) flushTap(); focusTaken(e); return; }
+      if (tapAt && now() - tapAt < TAP_MS && typeof setTimeout === "function") {
+        tapQueue.push(() => focusTaken(e));
+        if (!tapTimer) tapTimer = setTimeout(flushTap, TAP_MS);
+        return;
+      }
+      focusTaken(e);
+    };
+    const start = (e) => { composing = (e && e.target) || document.activeElement || null; };
+    const end = () => { composing = null; composedAt = now(); check(); };
+    check();
+    vv.addEventListener("resize", check); vv.addEventListener("scroll", fit);
+    document.addEventListener("focusin", focusChanged); document.addEventListener("focusout", focusChanged);
+    document.addEventListener("pointerdown", tapped, true); document.addEventListener("pointerup", tapped, true);
+    document.addEventListener("pointercancel", untapped, true); document.addEventListener("keydown", untapped, true);
+    document.addEventListener("click", clicked, true);
+    document.addEventListener("compositionstart", start, true); document.addEventListener("compositionend", end, true);
+    return () => {
+      vv.removeEventListener("resize", check); vv.removeEventListener("scroll", fit);
+      document.removeEventListener("focusin", focusChanged); document.removeEventListener("focusout", focusChanged);
+      document.removeEventListener("pointerdown", tapped, true); document.removeEventListener("pointerup", tapped, true);
+      document.removeEventListener("pointercancel", untapped, true); document.removeEventListener("keydown", untapped, true);
+      document.removeEventListener("click", clicked, true);
+      if (tapTimer && typeof clearTimeout === "function") clearTimeout(tapTimer);
+      tapQueue = [];
+      if (raf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(raf);
+      if (downTimer && typeof clearTimeout === "function") clearTimeout(downTimer);
+      if (moveTimer && typeof clearTimeout === "function") clearTimeout(moveTimer);
+      if (staleTimer && typeof clearTimeout === "function") clearTimeout(staleTimer);
+      unfit(root.current);
+      document.removeEventListener("compositionstart", start, true); document.removeEventListener("compositionend", end, true);
+    };
+  }, []);
+}
+
+export function HubShell({ panels, hubModule = null }) {
+  const nav = useStore(navStore);
+  const shell = useStore(shellStore);
+  const root = useRef(null);
+  useLayoutEffect(() => { initSettingsContentWidth(); }, []);
+  useEffect(() => { showCarriedNotice(); }, []);
+  const [, relang] = useState(0);
+  useEffect(() => onLang(() => relang(n => n + 1)), []);
+  useEffect(() => { closeDrawer(); }, [nav.seq]);
+  useKeyboardFit(root);
+  const popout = shell.hubPopout === true;
+  const cls = ["shell", popout ? "chat-popout" : "", shell.collapsed ? "sb-collapsed" : "", shell.drawer ? "sb-open" : "", shell.keyboard ? "kb-open" : ""].filter(Boolean).join(" ");
+  return html`<div ref=${root} class=${cls}>
+    <a data-trust="navigation" class="skip" href="#main">${t("app.skip")}</a>
+    ${popout ? null : html`<${HubSidebar} route=${nav.route} hubModule=${hubModule} />`}
+    <div class="scrim" onClick=${closeDrawer} aria-hidden="true"></div>
+    <main id="main" class="main" tabindex="-1" inert=${shell.drawer && narrow() ? true : undefined}>
+      <${Outlet} route=${nav.route} seq=${nav.seq} panels=${panels} />
+    </main>
+    ${shell.dialog ? html`<${shell.dialog.Component} ...${shell.dialog.props} onClose=${closeDialog} />` : null}
+    <${ConfirmHost} />
+    <${Toasts} />
+  </div>`;
+}
+HubShell.popoutVersion = 1;

@@ -36,7 +36,7 @@ import { hpo } from "./hub-popout.js";
 import { holdFiles, reloadPage } from "/assets/page-reload.js";
 // M-4396: the room outboxes' holds, through the namespace — a tab that kept an older page-reload.js still links.
 import * as pageReload from "/assets/page-reload.js";
-import { TextSizeButton, TEXT_SIZES, setTextSize, textSizeStore } from "/assets/header-tools.js";
+import { TextSizeButton, TEXT_SIZES, setTextSize, textSizeStore } from "/assets/text-size.js";
 import { useStore } from "/assets/app-store.js";
 import { notifyStore, notifySupport } from "/assets/app-needs.js";
 import { HubNotifyToggle } from "./hub-room-notify.js";
@@ -52,7 +52,31 @@ import { DropOverlay, MAX_FILES, PendingFiles, hf, hubFileAttachment, pageCarrie
 import * as hubAttachments from "./hub-attachments.js";
 import { LightboxHost, openLightbox } from "/assets/image-lightbox.js";
 import { ROOM_PINS_MAX, RoomPinsButton, RoomPinsDialog } from "./hub-room-pins.js";
-import { RoomOffice } from "./hub-room-office.js";
+// M-4849 W2-9: RoomOffice is lazy-loaded only when the Office tab is opened (defers hub-room-office.js from chat cold boot).
+let roomOfficeComp = null, roomOfficeLoad = null;
+function LazyRoomOffice(props) {
+  const [Comp, setComp] = useState(() => roomOfficeComp);
+  const [stale, setStale] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    if (Comp) return undefined;
+    let live = true;
+    setStale(false);
+    setFailed(false);
+    const url = attempt ? `./hub-room-office.js?retry=${attempt}` : "./hub-room-office.js";
+    (roomOfficeLoad ??= import(url).then(m => { roomOfficeComp = m.RoomOffice; return m.RoomOffice; }, err => { roomOfficeLoad = null; throw err; }))
+      .then(C => { if (live && typeof C === "function") setComp(() => C); }, err => {
+        if (!live) return;
+        if (isStaleModuleError(err)) setStale(true);
+        else setFailed(true);
+      });
+    return () => { live = false; };
+  }, [Comp, attempt]);
+  if (stale) return html`<${StaleTabPrompt} />`;
+  if (failed) return html`<${ErrorState} message=${t("app.loadFailed")} onRetry=${() => setAttempt((n) => n + 1)} />`;
+  return Comp ? html`<${Comp} ...${props} />` : null;
+}
 // M-3591: an HTML page in a room opens in the side panel, as in a one-to-one chat (panel-hub.js HubRoomView).
 import { PreviewPanel, closePanel, panelStore } from "/assets/preview-panel.js";
 import { chatTime, chatTimeFull } from "/assets/chat-time.js";
@@ -1887,7 +1911,7 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
           onClick=${() => { if (!wide) { setSheet(true); return; } if (panelOpen && !inOffice) { closePanel(); setRail(true); return; } setRail(!rail); }}><${Icon} name="team" size=${18} /></button>` : null}
         ${menuItems.length ? html`<${Menu} cls="hub-room-menu" label=${hroom("menu")} fit=${true} ownerKey=${roomId} items=${menuItems} disabled=${waiting} />` : null}
       </header>
-      ${inOffice ? html`<${RoomOffice} key=${roomId} client=${client} roomId=${roomId} members=${detail?.members || []}
+      ${inOffice ? html`<${LazyRoomOffice} key=${roomId} client=${client} roomId=${roomId} members=${detail?.members || []}
         onMention=${(m) => { mentionNext.current = m; onView("chat"); }} onOpenChat=${chatWith} more=${officeMore} onMore=${setOfficeMore} />` : null}
       ${leaveError ? html`<p class="err hub-room-leave-err" role="alert">${leaveError}</p>` : null}
       ${room.closureReason === "owner-stopped-sharing" ? html`<p class="note" role="status">${hroom("noAnswerStopped", room.ownerName || room.agent?.owner?.name || "")}</p>` : null}

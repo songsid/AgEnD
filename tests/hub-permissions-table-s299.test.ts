@@ -22,6 +22,7 @@ beforeAll(async () => {
   words = await import("/assets/app-i18n.js"); clients = await import("/ui/js/hub-client.js");
   sum = await import("/ui/js/hub-permissions-summary.js"); panel = await import("/ui/js/panel-hub.js");
   editor = await import("/ui/js/hub-group-policy.js"); note = await import("/ui/js/hub-ad-groups-note.js");
+  await import("/ui/js/hub-join-steps.js");
   p.restore();
 });
 afterEach(async () => { for (const p of pages.splice(0)) { await p.unmount(); p.restore(); } panel.resetHubSession(); clients.setHubClient(null); vi.restoreAllMocks(); vi.unstubAllGlobals(); words.setLang("en"); });

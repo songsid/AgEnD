@@ -7,7 +7,7 @@
 // an older Hub still uses local storage. The source changes, not the list's rules.
 import { useEffect, useState } from "/assets/app-html.js";
 import { createStore, useStore } from "/assets/app-store.js";
-import { MAX_FAVORITES } from "/assets/instance-nav.js";
+import { MAX_FAVORITES } from "/assets/grapheme.js";
 
 export { MAX_FAVORITES };
 const KEY_PREFIX = "agend_hub_favorites.";

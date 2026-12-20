@@ -23,7 +23,7 @@ import { hroom } from "./hub-room-strings.js";
 import { agentPictureSrc, collapse, headerCounts, presenceDot, presenceView, sortAgents } from "./hub-room-presence.js";
 import { hn, linkRoomsU2Css } from "./hub-room-new-strings.js";
 import { roomSource, RoomSourceMark } from "./hub-room-source.js";
-import { firstCharacter } from "/assets/instance-nav.js";
+import { firstCharacter } from "/assets/grapheme.js";
 
 linkRoomsU2Css();
 

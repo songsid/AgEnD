@@ -12,7 +12,7 @@ import { html, useEffect, useLayoutEffect, useRef, useState } from "/assets/app-
 import { register, t } from "/assets/app-i18n.js";
 // M-4523: a namespace (an older composer a tab kept has neither export: no mark, and the list still links).
 import * as roomComposer from "./hub-room-composer.js";
-import { firstCharacter, MAX_FAVORITES } from "/assets/instance-nav.js";
+import { firstCharacter, MAX_FAVORITES } from "/assets/grapheme.js";
 import { Menu } from "/assets/ui-menu.js";
 import { Icon } from "/assets/ui-icons.js";
 import "./hub-room-strings.js";

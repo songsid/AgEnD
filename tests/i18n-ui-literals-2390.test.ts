@@ -21,6 +21,7 @@ const files = (d: string): string[] => readdirSync(d).flatMap((n) => {
 const ALLOWED = new Map<string, string>([
   ["shared/identity-color.js\tplaceholder\t#rrggbb", "a colour format"],
   ["shared/app-shell.js\ttext\tEnglish", "the language's own name in the language menu"],
+  ["shared/hub-shell.js\ttext\tEnglish", "the language's own name in the language menu"],
   ["settings-wizard.js\tplaceholder\t/home/you/projects/app", "an example path"],
   ["settings-mods.js\tplaceholder\tmy-look", "an example mod name"],
   ["settings-dialogs.js\tplaceholder\te.g. file:prompts/dev.md", "an example value (file: syntax)"],
