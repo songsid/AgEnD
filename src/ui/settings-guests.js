@@ -281,6 +281,7 @@ export function GuestsSection({ ctx, staged }) {
       platform: (g && g.platform) || (p && p.platform) || (d ? "discord" : ""), username: (d && d.username) || (p && p.username), wrote: (p && p.instances) || [], guest: g };
   };
   const lookupDiscord = async () => {
+    if (dcBusy) return;
     const qText = dcQuery.trim();
     if (!activeDcConn || !qText) { setDcResult({ error: ga("discordInvalid") }); return; }
     setDcBusy(true); setDcResult(null);
@@ -435,7 +436,7 @@ export function GuestsSection({ ctx, staged }) {
           <div class="g-discord-form">
             ${discordConnections.length > 1 ? html`<select class="input" id="grantsDiscordConn" aria-label=${ga("discordConnection")} value=${activeDcConn} onChange=${(e) => { setDcConn(e.target.value); setDcResult(null); }}>${discordConnections.map((c) => html`<option key=${c.id} value=${c.id}>${c.id}</option>`)}</select>` : null}
             <input type="text" class="input g-search" id="grantsDiscordQuery" value=${dcQuery} aria-label=${ga("discordPlaceholder")} placeholder=${ga("discordPlaceholder")}
-              onInput=${(e) => setDcQuery(e.target.value)} onKeyDown=${(e) => { if (e.key === "Enter") { e.preventDefault(); lookupDiscord(); } }} />
+              onInput=${(e) => setDcQuery(e.target.value)} onKeyDown=${(e) => { if (e.key === "Enter" && !e.isComposing && !dcBusy) { e.preventDefault(); lookupDiscord(); } }} />
             <button type="button" class="btn btn-sm" id="grantsDiscordLookup" disabled=${dcBusy || !dcQuery.trim()} onClick=${lookupDiscord}>${dcBusy ? ga("discordLooking") : ga("discordLookup")}</button>
           </div>
           ${dcResult && dcResult.error ? html`<p class="note g-error" id="grantsDiscordError" role="alert">${dcResult.error}</p>` : null}

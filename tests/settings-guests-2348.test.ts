@@ -16,6 +16,7 @@ import { readFileSync } from "node:fs";
 const schema = buildSettingsImpactSchema();
 let p: AppPage, fleet: any, overview: any, sendCodeAnswer: any = { ok: true, outcome: "sent", expiresAt: Date.now() + 600_000 };
 let lookupAnswer: { status: number; body: unknown } | null = null;
+let lookupHold: Promise<void> | null = null;
 let sent: Array<{ method: string; path: string; body: any }> = [];
 /** #2367 review: what PUT /api/settings/fleet/web answers (default: ok). */
 let webAnswer: { status: number; body: unknown } | null = null;
@@ -33,9 +34,12 @@ const fakeFetch = async (path: string, init: { method?: string; body?: string } 
     const a = webAnswer;
     return { ok: a.status >= 200 && a.status < 300, status: a.status, json: async () => a.body };
   }
-  if (method === "POST" && path === "/api/settings/guests/lookup-discord" && lookupAnswer) {
-    const a = lookupAnswer;
-    return { ok: a.status >= 200 && a.status < 300, status: a.status, json: async () => a.body };
+  if (method === "POST" && path === "/api/settings/guests/lookup-discord") {
+    if (lookupHold) { const held = lookupHold; lookupHold = null; await held; }
+    if (lookupAnswer) {
+      const a = lookupAnswer;
+      return { ok: a.status >= 200 && a.status < 300, status: a.status, json: async () => a.body };
+    }
   }
   const body = (() => {
     if (method === "POST" && path === "/api/settings/apply") return { id: "job-1", status: "done", targets: [] };
@@ -55,7 +59,7 @@ const fakeFetch = async (path: string, init: { method?: string; body?: string } 
 };
 beforeAll(() => { p = page({ url: "http://127.0.0.1:19280/settings/web" }); (globalThis as any).fetch = fakeFetch; });
 afterAll(() => { p.restore(); (globalThis as any).fetch = realFetch; });
-beforeEach(() => { sent = []; webAnswer = null; webHold = null; rawHold = null; lookupAnswer = null; p.window.confirm = () => true; (globalThis as any).confirm = () => true; });
+beforeEach(() => { sent = []; webAnswer = null; webHold = null; rawHold = null; lookupAnswer = null; lookupHold = null; p.window.confirm = () => true; (globalThis as any).confirm = () => true; });
 afterEach(async () => {
   await p.unmount();
   p.document.body.removeAttribute("data-public-link");
@@ -605,5 +609,25 @@ describe("#5582: Add by Discord ID / @username", () => {
       i18n.setLang("en", { store: false });
       sendCodeAnswer = { ok: true, outcome: "sent", expiresAt: Date.now() + 600_000 };
     }
+  });
+
+  it("ignores Enter during IME composition and does not fire duplicate lookups while one is in flight", async () => {
+    let release!: () => void;
+    lookupHold = new Promise<void>((r) => { release = r; });
+    lookupAnswer = { status: 200, body: { ok: true, matches: [] } };
+    const w = await open();
+    const input = w.$("#grantsDiscordQuery");
+    await w.type(input, "555000111222333444");
+    fire(input, "keydown", { key: "Enter", isComposing: true });
+    await settle(4);
+    expect(sent.filter((s) => s.path === "/api/settings/guests/lookup-discord")).toHaveLength(0);
+
+    fire(input, "keydown", { key: "Enter", isComposing: false });
+    await settle(4);
+    fire(input, "keydown", { key: "Enter", isComposing: false });
+    await settle(4);
+    expect(sent.filter((s) => s.path === "/api/settings/guests/lookup-discord")).toHaveLength(1);
+    release();
+    await settle(4);
   });
 });

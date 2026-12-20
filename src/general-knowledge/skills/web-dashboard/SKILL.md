@@ -113,9 +113,12 @@ public link `/view` always needs sign-in.
 who is not a fleet admin gets a code privately, by sending `/web` or from an admin's **Send sign-in code**, and signs in
 as their own Discord or Telegram account. What a guest sees:
 - **With explicit grants** (`web.guests.grants`, set in Settings → Access & security → Guests): exactly the agents an
-  admin granted that person, nothing else (default deny once the key exists). The admin picks the person from people
-  AgEnD has seen writing to an agent, ticks their agents (or ClassicBot rooms, #2667), saves (giving access or more agents waits for a fleet admin in
-  General; taking away applies at once and ends their sessions), then presses **Send sign-in code**, a DM, never a post.
+  admin granted that person, nothing else (default deny once the key exists). Under **Add a person**, the admin either
+  picks someone AgEnD has seen writing to an agent, or uses **Add by Discord ID** (#5582) to look up a member of this
+  Fleet's Discord server by user ID or `@username` (no channel access or earlier message needed; clicks **Choose agents**),
+  ticks their agents (or ClassicBot rooms, #2667), saves (giving access or more agents waits for a fleet admin in
+  General; taking away applies at once and ends their sessions), then presses **Send sign-in code**, a DM, never a post
+  (if Discord blocks the DM, the status tells the admin to ask the guest to allow direct messages from server members).
   Each code sent and each change to someone's access is in the event log (`guest_code_sent`, `guest_grant_changed`),
   shown to admins under **Recent changes** in that section (no agent's Log tab shows them).
 - **Without grants** (before an admin saves the first one): the agents they can already use in chat: their connection's
