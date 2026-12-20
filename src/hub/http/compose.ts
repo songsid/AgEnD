@@ -51,7 +51,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { DIRECTORY_TOTAL } from "../directory/admission.js";
+import { HUB_STREAM_LIMIT, StreamBudget, StreamTurns, retainedBytes } from "../stream-budget.js";
 import type { RoomEvent } from "../rooms/types.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { HubProtocolError, parseStrictJson, validated, uuid as uuidSchema, person as personSchema } from "../validation.js";
@@ -503,7 +503,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
   const streams = new Set<() => void>();
   // M-3955 (Fable): at most STREAMS_PER_SESSION open event streams (rooms and notices alike) per sign-in session. A page
   // opens one per tab. A stream's message projection is not charged to the session's polling allowance, so this bounds
-  // how far one session's events fan out, and keeps one person from taking the Hub-wide 64. Past it a new stream is
+  // how far one session's events fan out, and keeps one person from taking the Hub-wide allowance. Past it a new stream is
   // refused (backpressure; the page retries), never by closing an older one (two tabs would take turns closing each other).
   const sessionStreams = new Map<string, number>();
   const streamSlot = (sessionId: string): (() => void) => {
@@ -518,51 +518,25 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
     };
   };
 
-  // Reserve half the physical directory capacity for ordinary requests. Group
-  // projections also yield between batches so a fan-out of immediate reads
-  // gives socket I/O (including direct authorize and receipt frames) a turn.
-  const groupProjectionWaiters = new Set<() => void>();
-  const groupProjectionLimit = Math.floor(DIRECTORY_TOTAL / 2);
-  const groupProjectionsPerTurn = 4;
-  let activeGroupProjections = 0;
-  let groupProjectionScheduled = false;
-  function scheduleGroupProjections(): void {
-    if (groupProjectionScheduled || activeGroupProjections >= groupProjectionLimit || !groupProjectionWaiters.size) return;
-    groupProjectionScheduled = true;
-    setImmediate(() => {
-      groupProjectionScheduled = false;
-      for (let i = 0; i < groupProjectionsPerTurn && activeGroupProjections < groupProjectionLimit; i++) {
-        const next = groupProjectionWaiters.values().next().value;
-        if (!next) break;
-        groupProjectionWaiters.delete(next);
-        activeGroupProjections++;
-        next();
-      }
-      scheduleGroupProjections();
-    });
-  }
-  const withGroupProjection = async (signal: AbortSignal, work: () => Promise<void>): Promise<void> => {
-    if (signal.aborted) return;
-    const acquired = await new Promise<boolean>(resolve => {
-      const start = () => {
-        signal.removeEventListener("abort", cancel);
-        resolve(true);
-      };
-      const cancel = () => {
-        groupProjectionWaiters.delete(start);
-        resolve(false);
-      };
-      groupProjectionWaiters.add(start);
-      signal.addEventListener("abort", cancel, { once: true });
-      scheduleGroupProjections();
-    });
-    if (!acquired) return;
-    try {
-      if (!signal.aborted) await work();
-    } finally {
-      activeGroupProjections--;
-      scheduleGroupProjections();
-    }
+  const budget = new StreamBudget();
+  const projections = new StreamTurns(), heartbeats = new StreamTurns();
+  const sizes = new WeakMap<RoomDispatch, number>();
+  const eventSize = (event: RoomEvent, dispatch?: RoomDispatch) => {
+    if (!dispatch || event !== dispatch.event) return retainedBytes(event);
+    const size = sizes.get(dispatch) ?? retainedBytes(event);
+    sizes.set(dispatch, size);
+    return size;
+  };
+  const beat = (signal: AbortSignal, work: () => void, close: () => void) => {
+    let pending = false;
+    const timer = setInterval(() => {
+      if (pending) return;
+      pending = true;
+      void heartbeats.run(signal, async () => { withHubCallback("hub.sse.heartbeat", work); })
+        .catch(close).finally(() => { pending = false; });
+    }, 15_000);
+    timer.unref();
+    return timer;
   };
 
   /** One API request: method and path enumerated, mutations same-origin with the session's CSRF token. */
@@ -1161,29 +1135,37 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       }
       if (path === "/hub/v1/notices/events") {
         if (method !== "GET") throw new HttpError(405, "method");
-        const noticeSession = signedIn(); if (streams.size >= 64) throw new HubProtocolError("backpressure");
+        const noticeSession = signedIn(); if (streams.size >= HUB_STREAM_LIMIT) throw new HubProtocolError("backpressure");
         const initial = await guard(() => notices.forSession(ctx, query.get("v") === "3" ? 3 : query.get("v") === "2" ? 2 : 1));
-        if (streams.size >= 64 || !live() || ctx.isCurrent?.() !== true) throw new HubProtocolError("backpressure");
+        if (res.destroyed || streams.size >= HUB_STREAM_LIMIT || !live() || ctx.isCurrent?.() !== true) throw new HubProtocolError("backpressure");
         const releaseSlot = streamSlot(noticeSession.sessionId);
+        const client = budget.client(), life = new AbortController();
+        let off = () => {};
         res.writeHead(200, { ...API_HEADERS, "Content-Type": "text/event-stream; charset=utf-8", ...(req.httpVersionMajor < 2 ? { Connection: "keep-alive" } : {}), "X-Accel-Buffering": "no" });
         let ended = false, running = false, dirty = false;
-        const close = () => { if (ended) return; ended = true; off(); clearInterval(heartbeat); streams.delete(close); releaseSlot(); res.end(); };
+        const close = () => { if (ended) return; ended = true; life.abort(); client.close(); off(); clearInterval(heartbeat); streams.delete(close); releaseSlot(); res.end(); };
         const push = async () => {
           if (ended) return;
           if (running) { dirty = true; return; }
           running = true;
           try {
             do {
-              dirty = false; const rows = await notices.forSession(ctx, query.get("v") === "3" ? 3 : query.get("v") === "2" ? 2 : 1);
-              if (ended || !ctx.isCurrent?.()) return close();
-              res.write(`event: notices\ndata: ${JSON.stringify({ notices: rows })}\n\n`);
-            } while (dirty);
+              dirty = false;
+              await projections.run(life.signal, async () => {
+                const rows = await notices.forSession(ctx, query.get("v") === "3" ? 3 : query.get("v") === "2" ? 2 : 1);
+                if (ended || !live() || !ctx.isCurrent?.()) return close();
+                if (!client.write(res, `event: notices\ndata: ${JSON.stringify({ notices: rows })}\n\n`)) close();
+              });
+            } while (!ended && dirty);
           } catch { close(); } finally { running = false; }
         };
-        const off = notices.subscribe(() => void withHubOperation("hub.sse.notices", push));
-        const heartbeat = setInterval(() => withHubCallback("hub.sse.heartbeat", () => { if (!live() || !ctx.isCurrent?.()) close(); else res.write(": heartbeat\n\n"); }), 15_000); heartbeat.unref();
+        const heartbeat = beat(life.signal, () => {
+          if (!live() || !ctx.isCurrent?.() || !client.write(res, ": heartbeat\n\n")) close();
+        }, close);
+        try { off = notices.subscribe(() => void withHubOperation("hub.sse.notices", push)); }
+        catch { close(); return; }
         streams.add(close); res.on("close", close);
-        res.write(`event: notices\ndata: ${JSON.stringify({ notices: initial })}\n\n`);
+        if (!client.write(res, `event: notices\ndata: ${JSON.stringify({ notices: initial })}\n\n`)) close();
         return;
       }
     }
@@ -1618,12 +1600,14 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
     if (path === "/hub/v1/rooms/events") {
       if (method !== "GET") throw new HttpError(405, "method");
       const authority = deps.roomStreamAuthority?.(), enrollment = authority?.beginProof();
-      const streamSession = signedIn(), streamPerson = personKeyString(await guard(() => ctx.requirePerson()));
+      const streamSession = signedIn();
+      if (streams.size >= HUB_STREAM_LIMIT) throw new HubProtocolError("backpressure");
+      const streamPerson = personKeyString(await guard(() => ctx.requirePerson()));
       const requestedNotices = query.get("notices"), notices = deps.pairingNotices;
       const postUnread = query.get("postUnread") === "1";
       const noticeVersion = requestedNotices === "3" && deps.companyJoin ? 3 : requestedNotices === "2" || requestedNotices === "3" ? 2 : null;
       const initialNotices = notices && noticeVersion ? await guard(() => notices.forSession(ctx, noticeVersion)) : null;
-      if (streams.size >= 64 || !ctx.isCurrent?.()) throw new HubProtocolError("backpressure");
+      if (res.destroyed || streams.size >= HUB_STREAM_LIMIT || !ctx.isCurrent?.()) throw new HubProtocolError("backpressure");
       const membership = enrollment && groupRooms.streamMembership(ctx, streamPerson);
       const deadline = membership && sessions.streamDeadline(streamSession.sessionId);
       const bindings = enrollment && typeof deadline === "number" && !ctx.application
@@ -1632,12 +1616,12 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       res.writeHead(200, { ...API_HEADERS, "Content-Type": "text/event-stream; charset=utf-8", ...(req.httpVersionMajor < 2 ? { Connection: "keep-alive" } : {}), "X-Accel-Buffering": "no" });
       let ended = false, queued = 0, tail = Promise.resolve(), noticesRunning = false, noticesDirty = false;
       let offNotices = () => {};
-      const projectionLife = new AbortController();
+      const projectionLife = new AbortController(), client = budget.client();
       const direct = new Map<string, { binding: typeof bindings[number]; current(): boolean; release(): void }>();
       const close = () => { if (ended) return; ended = true; fast?.release();
         for (const proof of direct.values()) proof.release();
         direct.clear();
-        projectionLife.abort(); off(); offNotices(); clearInterval(heartbeat); streams.delete(close); releaseSlot(); res.end(); };
+        projectionLife.abort(); client.close(); off(); offNotices(); clearInterval(heartbeat); streams.delete(close); releaseSlot(); res.end(); };
       const fast = enrollment && membership && typeof deadline === "number"
         ? authority?.enroll(enrollment, { person: streamPerson, session: streamSession.sessionId,
           rooms: new Set(membership.keys()), deadline }, close) : undefined;
@@ -1662,7 +1646,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
           payload = data.message ? frame(event.type, messageData) + unreadFrame : unreadFrame;
         } else payload = frame(event.type, data);
         check?.();
-        if (fast && !fast.current() || !res.write(payload)) close();
+        if (fast && !fast.current() || !client.write(res, payload)) close();
       };
       // M-3951 S-1: a viewer-addressed event carries only which room/message; its projection reads the current state when
       // it runs. One such event still waiting in this stream's queue therefore already covers a later identical one: the
@@ -1673,9 +1657,11 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
         if (ended) return;
         const key = event.audiencePerson ? `${event.type}\0${event.roomId}\0${typeof event.data.messageId === "string" ? event.data.messageId : ""}` : null;
         if (key !== null && waiting.has(key)) return;
-        if (++queued > 64) { close(); return; }
+        if (++queued > 64) return close();
+        const release = client.reserve(eventSize(event, dispatch) + 256);
+        if (!release) return close();
         if (key !== null) waiting.add(key);
-        tail = tail.then(() => withHubOperation("hub.sse.project", async () => {
+        tail = tail.then(() => projections.run(projectionLife.signal, () => withHubOperation("hub.sse.project", async () => {
           if (key !== null) waiting.delete(key);
           if (ended) return;
           const finishTiming = core.sendTiming?.start("sse.project");
@@ -1687,16 +1673,12 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
               try {
                 if (!event.audiencePerson) {
                   const member = membership && membership.get(event.roomId);
-                  // Even a fast stream must yield between batches: hundreds of ready
-                  // promise continuations can otherwise delay socket polling together.
-                  await withGroupProjection(projectionLife.signal, async () => {
-                    if (fast && member && route && !event.removedPerson) {
-                      if (!fast.current()) return close();
-                      const projected = groupRooms.streamEvent(member, event, unread, route);
-                      if (projected !== undefined) return writeProjection(event, projected, true, undefined, dispatch);
-                    }
-                    await groupRooms.event(ctx, event, unread, data => writeProjection(event, data));
-                  });
+                  if (fast && member && route && !event.removedPerson) {
+                    if (!fast.current()) return close();
+                    const projected = groupRooms.streamEvent(member, event, unread, route);
+                    if (projected !== undefined) return writeProjection(event, projected, true, undefined, dispatch);
+                  }
+                  await groupRooms.event(ctx, event, unread, data => writeProjection(event, data));
                   return;
                 }
                 if (event.type === "invitation.changed") {
@@ -1741,7 +1723,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
             }
             writeProjection(event, data);
           } finally { finishTiming?.(); }
-        })).catch(close).finally(() => { queued--; });
+        }))).catch(close).finally(() => { release(); queued--; });
       });
       const pushNotices = async () => {
         if (ended || !notices || !noticeVersion) return;
@@ -1749,14 +1731,17 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
         noticesRunning = true;
         try {
           do {
-            noticesDirty = false; const rows = await notices.forSession(ctx, noticeVersion);
-            if (ended || !live() || !ctx.isCurrent?.()) return close();
-            const payload = `event: notices\ndata: ${JSON.stringify({ notices: rows })}\n\n`;
-            if (fast && !fast.current() || !res.write(payload)) return close();
-          } while (noticesDirty);
+            noticesDirty = false;
+            await projections.run(projectionLife.signal, async () => {
+              const rows = await notices.forSession(ctx, noticeVersion);
+              if (ended || !live() || !ctx.isCurrent?.()) return close();
+              const payload = `event: notices\ndata: ${JSON.stringify({ notices: rows })}\n\n`;
+              if (fast && !fast.current() || !client.write(res, payload)) close();
+            });
+          } while (!ended && noticesDirty);
         } catch { close(); } finally { noticesRunning = false; }
       };
-      const heartbeat = setInterval(() => withHubCallback("hub.sse.heartbeat", () => {
+      const heartbeat = beat(projectionLife.signal, () => {
         if (!live() || !ctx.isCurrent?.() || fast && !fast.current()) return close();
         if (fast) {
           const nextDeadline = sessions.streamDeadline(streamSession.sessionId);
@@ -1764,13 +1749,13 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
           fast.renew(nextDeadline);
           if (!fast.current()) return close();
         }
-        if (!res.write(": heartbeat\n\n")) close();
-      }), 15_000); heartbeat.unref();
+        if (!client.write(res, ": heartbeat\n\n")) close();
+      }, close);
       try { if (notices && noticeVersion) offNotices = notices.subscribe(() => void withHubOperation("hub.sse.notices", pushNotices)); }
       catch { close(); return; }
       streams.add(close); res.on("close", close);
-      if (initialNotices && (!res.write(`event: notices\ndata: ${JSON.stringify({ notices: initialNotices })}\n\n`))) return close();
-      if (!res.write(": connected\n\n")) close();
+      if (initialNotices && (!client.write(res, `event: notices\ndata: ${JSON.stringify({ notices: initialNotices })}\n\n`))) return close();
+      if (!client.write(res, ": connected\n\n")) close();
       return;
     }
     if (path === "/hub/v1/rooms") {

@@ -40,7 +40,8 @@ export function createRoomStreamAuthority(options: {
     closeScheduled = true;
     setImmediate(() => {
       closeScheduled = false;
-      for (let i = 0; i < 8; i++) {
+      const until = performance.now() + 8;
+      for (let i = 0; i < 8 && (i === 0 || performance.now() < until); i++) {
         const stream = closing.values().next().value;
         if (!stream) break;
         closing.delete(stream);

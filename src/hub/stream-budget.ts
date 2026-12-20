@@ -1,0 +1,101 @@
+import type { ServerResponse } from "node:http";
+import { DIRECTORY_TOTAL } from "./directory/admission.js";
+
+export const HUB_STREAM_LIMIT = 256;
+const CLIENT_BYTES = 2 * 1024 * 1024;
+const HUB_BYTES = 32 * 1024 * 1024;
+
+// Count retained plain data without re-encoding the shared frame per tab.
+// Include keys, UTF-8 strings and an allowance for references and containers.
+export function retainedBytes(value: unknown): number {
+  if (typeof value === "string") return 24 + Buffer.byteLength(value);
+  if (!value || typeof value !== "object") return 16;
+  let bytes = 64;
+  for (const [key, child] of Object.entries(value)) {
+    bytes += 16 + Buffer.byteLength(key) + retainedBytes(child);
+    if (bytes > CLIENT_BYTES) break;
+  }
+  return bytes;
+}
+
+/** One ledger per HTTP mount. A reservation lasts through projection or
+ * through the write callback. Closing a client releases all its charges once. */
+export class StreamBudget {
+  pending = 0;
+
+  client() {
+    let bytes = 0, closed = false;
+    const reserve = (size: number) => {
+      if (closed || bytes + size > CLIENT_BYTES || this.pending + size > HUB_BYTES) return;
+      bytes += size;
+      this.pending += size;
+      let released = false;
+      return () => {
+        if (closed || released) return;
+        released = true;
+        bytes -= size;
+        this.pending -= size;
+      };
+    };
+    return {
+      reserve,
+      write(res: ServerResponse, frame: string) {
+        const release = reserve(Buffer.byteLength(frame));
+        return !!release && res.write(frame, release);
+      },
+      close: () => {
+        closed = true;
+        this.pending -= bytes;
+        bytes = 0;
+      },
+    };
+  }
+}
+
+// Start one subscriber per event-loop turn. Even when projection completes
+// synchronously, poll I/O before starting another. Never wait for a directory
+// response to run a heartbeat. One slow operation cannot be preempted.
+export class StreamTurns {
+  private readonly waiting = new Set<() => void>();
+  private active = 0;
+  private scheduled = false;
+
+  private schedule() {
+    if (this.scheduled || this.active >= DIRECTORY_TOTAL / 2 || !this.waiting.size) return;
+    this.scheduled = true;
+    setImmediate(() => {
+      this.scheduled = false;
+      const start = this.waiting.values().next().value;
+      if (start) {
+        this.waiting.delete(start);
+        this.active++;
+        start();
+      }
+      this.schedule();
+    });
+  }
+
+  async run(signal: AbortSignal, work: () => Promise<void>): Promise<void> {
+    if (signal.aborted) return;
+    const acquired = await new Promise<boolean>(resolve => {
+      const start = () => {
+        signal.removeEventListener("abort", cancel);
+        resolve(true);
+      };
+      const cancel = () => {
+        this.waiting.delete(start);
+        resolve(false);
+      };
+      this.waiting.add(start);
+      signal.addEventListener("abort", cancel, { once: true });
+      this.schedule();
+    });
+    if (!acquired) return;
+    try {
+      if (!signal.aborted) await work();
+    } finally {
+      this.active--;
+      this.schedule();
+    }
+  }
+}
