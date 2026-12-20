@@ -220,26 +220,42 @@ export class HubRoomsService {
     }, permit);
   }
   /** The asker's file for a later question in this room: only while the fleet's link takes files. Pending one hour. */
-  async upload(ctx: HubRequestContext, roomId: string, name: string, bytes: Buffer): Promise<HubFileView> {
-    const store = this.store(), { asker, permit } = await this.ownerEligible(ctx, roomId), now = this.core.now();
-    return this.core.atomic((db, tx) => {
-      const { room, exposure, grant } = this.askerRoom(db, roomId, asker, now, "ask", permit.grant);
+  async upload(ctx: HubRequestContext, roomId: string, name: string, bytes: Buffer, _settle?: undefined, connected = () => true): Promise<HubFileView> {
+    const store = this.store(), { asker, permit } = await this.ownerEligible(ctx, roomId);
+    const check = () => { if (!connected() || !this.core.live() || ctx.isCurrent?.() !== true) throw new HubProtocolError("revoked"); };
+    this.core.readAtomic(db => {
+      const { exposure } = this.askerRoom(db, roomId, asker, this.core.now(), "ask", permit.grant);
       this.requireFiles(exposure.fleetId);
-      const ref = store.createUpload(db, { roomId: room.id, uploader: personKeyString(asker), name, bytes });
+    }, permit);
+    return store.upload(name, bytes, check, save => this.core.atomic((db, tx) => {
+      const { room, exposure, grant } = this.askerRoom(db, roomId, asker, this.core.now(), "ask", permit.grant);
+      this.requireFiles(exposure.fleetId);
+      if (!this.core.keptEligible(db, exposure.owner) || !this.core.keptEligible(db, asker)) throw new HubProtocolError("revoked");
+      const ref = save(db, room.id, personKeyString(asker));
       this.core.audit(tx, { requestId: ctx.requestId, actor: { kind: "person", person: asker }, action: "file.upload", result: "allowed",
         reasonCode: `question:${ref.size}:${ref.mime}:${ref.sha256}`, contentRef: this.core.deps.content.put(tx, { question: ref.name }),
         roomId, fleetId: exposure.fleetId??undefined, exposureId: exposure.id, ownerAtEvent: exposure.owner, grantId: grant.id, grantRevision: grant.revision });
       return fileView(roomId, ref);
-    }, permit);
+    }, permit));
   }
   /** One of this room's files, for its asker while read-own-room holds; every read is audited. */
-  async download(ctx: HubRequestContext, roomId: string, fileId: string): Promise<{ name: string; mime: string; image: boolean; bytes: Buffer }> {
-    const store = this.store(), { asker, permit } = await this.ownerEligible(ctx, roomId), now = this.core.now();
-    return this.core.atomic((db, tx) => {
+  async download(ctx: HubRequestContext, roomId: string, fileId: string, connected = () => true): Promise<{ name: string; mime: string; image: boolean; bytes: Buffer }> {
+    const store = this.store(), { asker, permit } = await this.ownerEligible(ctx, roomId);
+    const check = () => { if (!connected() || !this.core.live() || ctx.isCurrent?.() !== true) throw new HubProtocolError("revoked"); };
+    const visible = (db: RoomDb) => {
+      const now = this.core.now();
       const { exposure, grant } = this.askerRoom(db, roomId, asker, now, "read-own-room", permit.grant);
       const row = store.row(db, fileId);
       if (!row || row.room_id !== roomId || row.state !== "bound" && !(row.state === "pending" && row.uploader === personKeyString(asker) && (row.expires_at ?? 0) > now)) throw new HubProtocolError("not-found");
-      const bytes = store.read(db, row.sha256);
+      return { row, exposure, grant };
+    };
+    const before = this.core.readAtomic(db => visible(db).row, permit);
+    const bytes = await store.download(before, work => this.core.readAtomic(work), check);
+    check();
+    return this.core.atomic((db, tx) => {
+      const { row, exposure, grant } = visible(db);
+      if (!this.core.keptEligible(db, exposure.owner) || !this.core.keptEligible(db, asker)) throw new HubProtocolError("revoked");
+      store.assertSameFile(db, before, row);
       this.core.audit(tx, { requestId: ctx.requestId, actor: { kind: "person", person: asker }, action: "file.read", result: "allowed",
         reasonCode: `${row.direction}:${row.size}:${row.mime}:${row.sha256}`, ...(row.message_id ? { messageId: row.message_id } : {}),
         roomId, fleetId: exposure.fleetId??undefined, exposureId: exposure.id, ownerAtEvent: exposure.owner, grantId: grant.id, grantRevision: grant.revision });
@@ -1112,10 +1128,12 @@ export class HubRoomsService {
     }, permit);
   }
   /** attachments-v1: one chunk of an answer's file from the member, before the answer that names it. */
-  attachmentPut(input: HubAttachmentChunk, link: HubLinkContext): { id: string; offset: number } {
+  async attachmentPut(input: HubAttachmentChunk, link: HubLinkContext): Promise<{ id: string; offset: number }> {
     if (!link.features.has(FILES)) throw new HubProtocolError("incompatible");
     const store = this.store(), data = b64(input.data);
-    const staged = this.core.atomic((db) => store.stage(db, link.fleetId, { id: input.id, offset: input.offset, total: input.total, sha256: input.sha256, data }));
+    const check = () => { if (!this.core.live() || !link.current()) throw new HubProtocolError("stale"); };
+    const staged = await store.receive(link.fleetId, { id: input.id, offset: input.offset, total: input.total, sha256: input.sha256, data },
+      work => this.core.readAtomic(work), work => this.core.atomic(work, { assertCurrent: check }), check);
     if (staged.discarded) throw new HubProtocolError("invalid");             // after its own commit dropped the chunks
     return { id: input.id, offset: input.offset };
   }

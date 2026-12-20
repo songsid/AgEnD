@@ -1792,27 +1792,35 @@ export class HubGroupRooms {
    * M-3125: a member's file for a later post in this room, pending one hour (as in a 1:1 chat). M-4254: `settle` runs in the
    * same transaction (an AI app's operation receipt), so the file and its receipt commit together or not at all.
    */
-  async upload(ctx: HubRequestContext, id: string, name: string, bytes: Buffer, settle?: (db: DB, fileId: string) => void): Promise<GroupRoomFileView> {
+  async upload(ctx: HubRequestContext, id: string, name: string, bytes: Buffer, settle?: (db: DB, fileId: string) => void, connected = () => true): Promise<GroupRoomFileView> {
     const me = await this.who(ctx), store = this.store();
-    return this.core.atomic((db, tx) => {
+    const check = () => { if (!connected() || !this.core.live() || ctx.isCurrent?.() !== true) throw new HubProtocolError("revoked"); };
+    this.core.readAtomic(db => {
       this.member(db, id, me); if (this.room(db, id).archived) throw new HubRoomRefusal(409, "archived");
-      const ref = store.createUpload(db, { roomId: id, uploader: me, name, bytes });
+    }, this.fence(ctx));
+    return store.upload(name, bytes, check, save => this.core.atomic((db, tx) => {
+      this.member(db, id, me); if (this.room(db, id).archived) throw new HubRoomRefusal(409, "archived");
+      const ref = save(db, id, me);
       this.core.audit(tx, { requestId: ctx.requestId, actor: { kind: "person", person: personFromString(me) }, action: "file.upload", result: "allowed",
         reasonCode: `question:${ref.size}:${ref.mime}:${ref.sha256}`, contentRef: this.core.deps.content.put(tx, { question: ref.name }), roomId: id,
         ...(ctx.application ? { codeId: ctx.application.id } : {}) });   // M-4254: an upload through an AI app names the app
       settle?.(db, ref.id);
       return groupFileView(id, ref);
-    }, this.fence(ctx));
+    }, this.fence(ctx)));
   }
   /**
    * M-3125: one of this room's files, for a current member: a file on a post they can see (at or after their join floor, the
    * room's history rule) or their own pending upload. Every read is audited.
    */
-  async download(ctx: HubRequestContext, id: string, fileId: string): Promise<{ name: string; mime: string; image: boolean; bytes: Buffer }> {
-    const me = await this.who(ctx), store = this.store(), now = this.core.now();
+  async download(ctx: HubRequestContext, id: string, fileId: string, connected = () => true): Promise<{ name: string; mime: string; image: boolean; bytes: Buffer }> {
+    const me = await this.who(ctx), store = this.store();
+    const check = () => { if (!connected() || !this.core.live() || ctx.isCurrent?.() !== true) throw new HubProtocolError("revoked"); };
+    const before = this.core.readAtomic(db => this.readableFile(db, store, id, me, fileId, this.core.now()), this.fence(ctx));
+    const bytes = await store.download(before, work => this.core.readAtomic(work), check);
+    check();
     return this.core.atomic((db, tx) => {
-      const row = this.readableFile(db, store, id, me, fileId, now);
-      const bytes = store.read(db, row.sha256);
+      const row = this.readableFile(db, store, id, me, fileId, this.core.now());
+      store.assertSameFile(db, before, row);
       // M-4254: a read through an AI app names the app (its grant id) in the record.
       this.core.audit(tx, { requestId: ctx.requestId, actor: { kind: "person", person: personFromString(me) }, action: "file.read", result: "allowed",
         reasonCode: `${row.direction}:${row.size}:${row.mime}:${row.sha256}`, ...(row.message_id ? { messageId: row.message_id } : {}), roomId: id,

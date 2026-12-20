@@ -294,3 +294,84 @@ describe("paged attachment cleanup", () => {
     expect(r.store.read(r.db, sha(bytes))).toEqual(bytes);
   });
 });
+
+describe("yielding attachment transfers", () => {
+  function transfer() {
+    const r = rig(), body = Buffer.alloc(HUB_ATTACHMENT_CHUNK * 5 + 1, 65);
+    const transaction = <T>(work: (db: Database.Database) => T) => r.tx(() => work(r.db));
+    const upload = (check = () => {}) => r.store.upload("a.txt", body, check, save => transaction(db => save(db, "room", "u")));
+    const count = () => r.db.prepare("SELECT count(*) FROM hub_attachment_blobs").pluck().get();
+    return { ...r, body, transaction, upload, count };
+  }
+
+  it("seals and opens outside transactions, deduplicates concurrent publication and reads both formats", async () => {
+    const r = transfer();
+    const ops = r.store as unknown as { seal: (...args: unknown[]) => unknown; open: (...args: unknown[]) => unknown };
+    const old = r.tx(() => r.store.createUpload(r.db, { name: "old.txt", bytes, roomId: "room", uploader: "u" }));
+    for (const method of ["seal", "open"] as const) {
+      const original = ops[method].bind(r.store);
+      ops[method] = (...args) => { expect(r.db.inTransaction).toBe(false); return original(...args); };
+    }
+    const [a, b] = await Promise.all([r.upload(), r.upload()]);
+    expect(a.id).not.toBe(b.id);
+    expect(r.count()).toBe(2);
+    for (const ref of [old, a]) {
+      const row = r.store.row(r.db, ref.id)!;
+      const got = await r.store.download(row, r.transaction, () => {});
+      expect(got.equals(ref === old ? bytes : r.body)).toBe(true);
+      expect(r.store.read(r.db, ref.sha256).equals(got)).toBe(true);
+    }
+    r.db.prepare("UPDATE hub_attachment_segments SET ciphertext=zeroblob(length(ciphertext)) WHERE sha256=? AND idx=4").run(a.sha256);
+    await expect(r.store.download(r.store.row(r.db, a.id)!, r.transaction, () => {})).rejects.toThrow();
+  });
+
+  it("stops at a yield, rejects buffer changes and rolls back a failed settlement", async () => {
+    const r = transfer();
+    let live = true;
+    setImmediate(() => { live = false; });
+    await expect(r.upload(() => { if (!live) throw Error("closed"); })).rejects.toThrow("closed");
+    setImmediate(() => { r.body[0] = 66; });
+    await expect(r.upload()).rejects.toThrow();
+    await expect(r.store.upload("x.txt", r.body, () => {}, save => r.transaction(db => {
+      save(db, "r", "u"); throw Error("settlement");
+    }))).rejects.toThrow("settlement");
+    expect(r.count()).toBe(0);
+    expect(r.db.prepare("SELECT 1 FROM hub_attachments").get()).toBeUndefined();
+    expect(r.db.prepare("SELECT 1 FROM hub_attachment_segments").get()).toBeUndefined();
+  });
+
+  it("limits simultaneous jobs, releases their slots and checks quota under the commit lock", async () => {
+    const r = transfer();
+    const store = new HubAttachmentStore({ contentKey: randomBytes(32), budget: { files: 1 } });
+    const run = (user = "u") => store.upload("q.txt", r.body, () => {}, save => r.transaction(db => save(db, "room", user)));
+    const pending = Array.from({ length: 8 }, () => run());
+    await expect(run("other")).rejects.toThrow();
+    expect((await Promise.allSettled(pending)).filter(x => x.status === "fulfilled")).toHaveLength(1);
+    expect((await run("other")).size).toBe(r.body.length);
+  });
+
+  it.each(["expired", "disconnected", "replaced", "ok"])("rechecks an answer at publication (%s)", async mode => {
+    const r = transfer(), id = randomUUID(), digest = sha(r.body);
+    let live = true;
+    const put = (offset: number) => r.store.receive("fleet", { id, offset, total: r.body.length, sha256: digest,
+      data: r.body.subarray(offset, offset + HUB_ATTACHMENT_CHUNK) }, r.transaction, r.transaction, () => {
+      if (!live) throw Error("disconnected");
+    });
+    const last = r.body.length - 1;
+    for (let offset = 0; offset < last; offset += HUB_ATTACHMENT_CHUNK) await put(offset);
+    setImmediate(() => {
+      if (mode === "expired") r.at(6_000_000);
+      if (mode === "disconnected") live = false;
+      if (mode === "replaced") r.db.prepare("UPDATE hub_attachment_staging SET nonce=randomblob(12) WHERE id=? AND idx=0").run(id);
+    });
+    if (mode === "ok") {
+      expect(await put(last)).toEqual({ complete: true });
+      expect(await put(last)).toEqual({ complete: true });
+      expect(r.store.read(r.db, digest).equals(r.body)).toBe(true);
+    } else {
+      await expect(put(last)).rejects.toThrow();
+      expect(r.store.row(r.db, id)).toBeUndefined();
+      expect(r.count()).toBe(0);
+    }
+  });
+});
