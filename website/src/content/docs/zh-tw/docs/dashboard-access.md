@@ -33,4 +33,4 @@ title: 儀表板的存取與日常操作
 
 管理員可向上捲到聊天頂端，載入已封存的訊息。訪客只能查看最近的訊息。封存的按鈕與投票保留結果供查閱。管理員可在「設定 → 網頁儀表板」查看封存聊天檔案的容量；達到上限時會先移除最舊的附件。
 
-[2.4 更新重點](../whats-new/) · [2.4.0 發行說明](https://github.com/songsid/AgEnD/blob/release/2.3.5-alpha/docs/release-notes/2.4.0.zh-TW.md) · [安裝與入門](https://github.com/songsid/AgEnD/blob/release/2.3.5-alpha/README.zh-TW.md)
+[2.4 更新重點](../whats-new-2-4/) · [2.4.0 發行說明](https://github.com/songsid/AgEnD/blob/release/2.3.5-alpha/docs/release-notes/2.4.0.zh-TW.md) · [安裝與入門](https://github.com/songsid/AgEnD/blob/release/2.3.5-alpha/README.zh-TW.md)

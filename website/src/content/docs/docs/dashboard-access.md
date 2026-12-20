@@ -33,4 +33,4 @@ Choose the model and effort control beside the composer to adjust this agent. Ch
 
 Administrators can scroll to the top of a conversation to load archived messages. Guests can see only recent messages. Archived buttons and polls remain readable. In **Settings → Web dashboard**, administrators can check the archived chat files limit. When storage reaches the limit, the oldest files are removed first.
 
-[What’s new in 2.4](../whats-new/) · [2.4.0 release notes](https://github.com/songsid/AgEnD/blob/release/2.3.5-alpha/docs/release-notes/2.4.0.md) · [Installation and first steps](https://github.com/songsid/AgEnD/blob/release/2.3.5-alpha/README.md)
+[What’s new in 2.4](../whats-new-2-4/) · [2.4.0 release notes](https://github.com/songsid/AgEnD/blob/release/2.3.5-alpha/docs/release-notes/2.4.0.md) · [Installation and first steps](https://github.com/songsid/AgEnD/blob/release/2.3.5-alpha/README.md)

@@ -18,7 +18,7 @@
     "cta": "快速開始",
     "github": "GitHub",
     "badges": "macOS · Linux · Windows (WSL) · MIT 授權",
-    "whatsNew": "2.4 新功能 →"
+    "whatsNew": "2.5 新功能 →"
   },
   "terminal": {
     "cmd": "$ agend start",
