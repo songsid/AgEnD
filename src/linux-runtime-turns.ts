@@ -13,6 +13,7 @@ export interface LinuxReceipt extends LinuxTurnId { state: State }
 interface Active {
   agentId: string;
   controller: AbortController;
+  persistent: boolean;
 }
 const invalid = () => Error("invalid-turn");
 const unavailable = () => Error("turn-store-unavailable");
@@ -113,7 +114,8 @@ export class LinuxTurns {
     if (generation !== this.generation) return;
     this.generation = 0;
     this.reconciled = false;
-    for (const run of this.active.values()) run.controller.abort();
+    // A terminal loses its writer on disconnect, not its child.
+    for (const run of this.active.values()) if (!run.persistent) run.controller.abort();
   }
 
   private receipt(id: LinuxTurnId): LinuxReceipt | undefined {
@@ -144,6 +146,23 @@ export class LinuxTurns {
   /** Commit the replay fence before invoking the adapter, even if its first
    * action throws. No automatic eviction of old IDs. */
   start(generation: number, input: LinuxTurnId, runner: LinuxRunner): Promise<LinuxReceipt> {
+    return this.admit(generation, input, runner, false);
+  }
+
+  startTerminal(generation: number, input: LinuxTurnId, runner: LinuxRunner) {
+    this.db.exec(`CREATE TABLE IF NOT EXISTS terminal_input (
+      id TEXT PRIMARY KEY, session TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('unknown','written'))
+    ) STRICT`);
+    return this.admit(generation, input, runner, true);
+  }
+
+  /** Also used by the injected switch host. A crash or disconnect is not an exit. */
+  busy(agentId: string) {
+    if (!linuxMachineId(agentId)) throw invalid();
+    return !!this.db.prepare("SELECT 1 FROM receipt WHERE agent=? AND state='unknown'").get(agentId);
+  }
+
+  private admit(generation: number, input: LinuxTurnId, runner: LinuxRunner, persistent: boolean) {
     const id = checked(input);
     this.transaction(() => {
       this.current(generation);
@@ -161,8 +180,47 @@ export class LinuxTurns {
       this.db.prepare("INSERT INTO receipt VALUES (?,?,'unknown')").run(id.requestId, id.agentId);
     });
     const controller = new AbortController();
-    this.active.set(id.requestId, { agentId: id.agentId, controller });
+    this.active.set(id.requestId, { agentId: id.agentId, controller, persistent });
     return this.run(id, controller, runner);
+  }
+
+  /** Reserve durably before touching the PTY. A crash in either direction
+   * leaves an unknown result, never permission to write the bytes again. */
+  terminalWrite(generation: number, session: LinuxTurnId, inputId: string, write: () => void) {
+    const { requestId, agentId } = checked(session);
+    if (!linuxMachineId(inputId)) throw invalid();
+    const check = () => {
+      this.current(generation);
+      const active = this.active.get(requestId);
+      if (!this.reconciled || !active?.persistent || active.controller.signal.aborted ||
+          active.agentId !== agentId || this.receiptState(requestId, agentId) !== "unknown") throw invalid();
+    };
+    this.transaction(() => {
+      check();
+      if (this.db.prepare("SELECT 1 FROM terminal_input WHERE id=?").get(inputId)) throw invalid();
+      this.db.prepare("INSERT INTO terminal_input VALUES (?,?,'unknown')").run(inputId, requestId);
+    });
+    try {
+      // Serialize the synchronous write with generation changes and recovery.
+      this.transaction(() => {
+        check();
+        write();
+        this.db.prepare("UPDATE terminal_input SET state='written' WHERE id=?").run(inputId);
+      });
+      return "written" as const;
+    } catch { return "unknown" as const; }
+  }
+
+  private receiptState(request: string, agent: string) {
+    return this.db.prepare("SELECT state FROM receipt WHERE request=? AND agent=?").get(request, agent)?.state;
+  }
+
+  terminalUnknown(generation: number, session: LinuxTurnId): string[] {
+    this.current(generation);
+    const id = checked(session);
+    if (!this.reconciled || !this.receiptState(id.requestId, id.agentId)) throw invalid();
+    return this.db.prepare("SELECT id FROM terminal_input WHERE session=? AND state='unknown'")
+      .all(id.requestId).map(row => row.id as string);
   }
 
   private async run(id: LinuxTurnId, controller: AbortController, runner: LinuxRunner): Promise<LinuxReceipt> {
