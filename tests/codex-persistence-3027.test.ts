@@ -52,8 +52,9 @@ describe("#M-3027: Codex instructions get Persistence and Output style", () => {
     expect(CODEX_PERSISTENCE_OUTPUT_SECTIONS).toMatch(/check it with `delivery_status`, then confirm \(or resend only if it shows `failed`\)/);
     expect(CODEX_PERSISTENCE_OUTPUT_SECTIONS).toMatch(/None of this loosens the authority rules/);
   });
-  it.each([[{}], [{ cliInstructions: CLI }]])("the authority text is unchanged: Codex minus the new block = what claude-code gets (%#)", (extra) => {
-    const codex = buildFleetInstructions(base("codex", extra)), claude = buildFleetInstructions(base("claude-code", extra));
+  // M-4865: Claude Code takes the deduplicated steering now; OpenCode keeps the original prompt, so it is the baseline.
+  it.each([[{}], [{ cliInstructions: CLI }]])("the authority text is unchanged: Codex minus the new block = what opencode gets (%#)", (extra) => {
+    const codex = buildFleetInstructions(base("codex", extra)), claude = buildFleetInstructions(base("opencode", extra));
     const stripped = codex.replace(`${CODEX_PERSISTENCE_OUTPUT_SECTIONS}\n\n`, "").replace(`\n\n${CODEX_PERSISTENCE_OUTPUT_SECTIONS}`, "");
     expect(neutral(stripped)).toBe(neutral(claude));
     expect(codex).toContain(VERIFY_PEER_MESSAGE_RULE);
