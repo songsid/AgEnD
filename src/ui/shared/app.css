@@ -6441,4 +6441,6 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .linux-locations .btn, .linux-location bdi, .linux-locations bdi { min-width: 0; max-width: 100%; overflow-wrap: anywhere; white-space: normal; }
 .linux-location fieldset { min-width: 0; border: 0; padding: 0; }
 .agent-runtime-picker.linux-locations > div { grid-template-columns: minmax(0, 1fr); }
+.linux-locations > div + div { margin-block-start: 8px; }
+.linux-locations .btn { height: auto; padding-block: 8px; }
 .linux-locations .note.lbar, .linux-location .note.lbar { padding-inline-start: 13px; }
