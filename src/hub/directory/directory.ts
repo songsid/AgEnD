@@ -1,17 +1,18 @@
 /**
- * The Hub's directory client (S-43). Every operation opens its own connection, proves it is verified TLS before any
- * bind, and closes it; nothing is cached, so each Hub request sees the directory's current answer (design #3095 §4).
+ * The Hub's directory client (S-43). The mounted Hub may reuse service-bound TLS sockets for
+ * sign-in searches and eligibility reads. Every search still goes to the directory.
  *
  * Transport rules:
  * - ldaps:// only (decision 7e5b8a8f); the certificate is verified against the configured CA (or Node's roots) and the
  *   host name, always. A plain ldap:// socket is never created: createConnection refuses outright.
- * - One TLS connection per client. ldapts would otherwise reconnect transparently after a drop; every operation is a
- *   fresh session instead, and a bind is sent only on the verified socket this session opened.
+ * - One TLS connection per client. ldapts would otherwise reconnect transparently after a drop; a broken socket
+ *   is discarded. Never replay an operation or a password on a replacement socket.
  * - The library is imported lazily, so it never loads while the Hub is off.
  *
  * Passwords: the user's password is used for exactly one bind and is never stored, logged or returned. An empty
  * password is refused before the network (to LDAP it would be an unauthenticated bind that "succeeds").
  */
+import { ServicePool } from "./service-pool.js";
 import { GRANT_RESOLVE_MAX } from "./types.js";
 import { validPeopleQuery } from "../people-query.js";
 import { isIP } from "node:net";
@@ -48,6 +49,7 @@ export interface HubDirectoryDiagnostic {
 export type IndexReadStep = "bad-scope" | "connect" | "group-lookup" | "group-not-unique" | "group-not-security" | "member-read" | "everyone-read" | "deadline" | "closed" | "unsupported" | "too-many";
 
 export interface HubDirectoryOptions {
+  readonly poolServiceReads?: boolean;
   /** Called once per refused or failed operation. */
   readonly onDiagnostic?: (event: HubDirectoryDiagnostic) => void;
   /** Test seam for expiry checks. */
@@ -179,6 +181,14 @@ class Session {
     if (!s || s.destroyed || !s.authorized || !s.encrypted || this.connections !== 1 || !this.client.isConnected) {
       throw new InsecureTransportError("hub directory: no verified TLS connection; refusing to send credentials");
     }
+  }
+
+  healthy(): boolean {
+    try {
+      this.assertSecure();
+      const socket = this.tlsSocket!;
+      return socket.readable && socket.writable && Date.parse(socket.getPeerCertificate().valid_to) > Date.now();
+    } catch { return false; }
   }
 
   async bind(dn: string, password: string): Promise<void> {
@@ -383,6 +393,14 @@ export function createHubDirectory(config: unknown, secrets: HubDirectorySecrets
       throw new ServiceBindError(err);
     }
   };
+
+  // Never share across mounts, trust changes or settings proofs. Bulk, paged and
+  // short-timeout searches keep their own sockets and physical close guarantees.
+  const pool = options.poolServiceReads && !expectedServerFingerprint ? new ServicePool<Session>() : undefined;
+  const acquire = (observe?: (session: Session) => void) =>
+    pool ? pool.take(() => openService(cfg, observe)) : openService(cfg, observe);
+  const release = (session: Session | undefined, failed: boolean, physical = false) =>
+    session && pool ? pool.release(session, failed) : session?.close(physical);
 
   const findById = async (session: Session, objectId: string): Promise<Entry[]> => {
     const match = objectIdMatch(cfg.profile, objectId);
@@ -633,13 +651,14 @@ export function createHubDirectory(config: unknown, secrets: HubDirectorySecrets
       if (!groupSupport || closed || !who || who.realm !== cfg.realm || !objectIdMatch("ad", who.objectId)) return { kind: "unknown" };
       if (!Array.isArray(nestedGroupIds) || nestedGroupIds.length > MAX_POLICY_MEMBERSHIPS || nestedGroupIds.some(id => !objectIdMatch("ad", id))) return { kind: "unknown" };
       const requested = [...new Set(nestedGroupIds)];
-      let service: Session | undefined, expired = false;
-      const deadline = requested.length ? setTimeout(() => { expired = true; service?.abort(); }, 5000).unref() : undefined;
+      let service: Session | undefined, opening: Session | undefined, failed = false, expired = false;
+      const deadline = requested.length ? setTimeout(() => { expired = true; (service ?? opening)?.abort(); }, 5000).unref() : undefined;
       try {
-        service = await openService(cfg, current => {
-          service = current;
+        service = await acquire(current => {
+          opening = current;
           if (expired) { current.abort(); throw new IncompleteDirectoryResult(); }
         });
+        if (expired || closed) throw new IncompleteDirectoryResult();
         const { Control, AndFilter, EqualityFilter, FilterParser } = await loadLdapts();
         class ExtendedDn extends Control {
           constructor() { super(AD_EXTENDED_DN, { critical: true }); }
@@ -683,13 +702,13 @@ export function createHubDirectory(config: unknown, secrets: HubDirectorySecrets
         if (closed || expired || current.length !== 1 || readObjectId("ad", current[0]!) !== who.objectId
           || current[0]!.dn.toLowerCase() !== userDn.toLowerCase() || isDisabled("ad", current[0]!, now())) return { kind: "unknown" };
         return Object.freeze({ kind: "complete", person: who, groups, nestedGroups: Object.freeze(nestedGroups.sort()), observedAt });
-      } catch (err) { const failure = directoryFailure(err); report("group-membership", "unknown", undefined, failure); return { kind: "unknown", failure }; }
-      finally { clearTimeout(deadline); await service?.close(!!deadline); }
+      } catch (err) { failed = true; const failure = directoryFailure(err); report("group-membership", "unknown", undefined, failure); return { kind: "unknown", failure }; }
+      finally { clearTimeout(deadline); await release(service, failed || expired, !!deadline); }
     },
 
     async close(): Promise<void> {
-      // Nothing is pooled; after close every call refuses (fail closed) instead of opening a new connection.
       closed = true;
+      await pool?.close();
     },
 
     lookupForInitialization(login: string): Promise<InitializationLookupResult> {
@@ -771,9 +790,9 @@ export function createHubDirectory(config: unknown, secrets: HubDirectorySecrets
         report("sign-in", "bad-input");
         return { ok: false, reason: "bad-input" };
       }
-      let service: Session | undefined;
+      let service: Session | undefined, failed = false;
       try {
-        service = await openService();
+        service = await acquire();
         const selected = await selectLogin(service, login, true);
         if (!selected.ok) {
           const reason = selected.reason === "not-found" || cfg.profile === "ad" && selected.detail === "the login matches more than one entry" ? "invalid-credentials" : selected.reason;
@@ -798,7 +817,7 @@ export function createHubDirectory(config: unknown, secrets: HubDirectorySecrets
           }
           throw err;
         } finally {
-          await user.close();
+          await user.close(true);
         }
 
         // The bound DN must still be the same object, still enabled (closes a delete/recreate race during the bind).
@@ -810,6 +829,7 @@ export function createHubDirectory(config: unknown, secrets: HubDirectorySecrets
         }
         return checked;
       } catch (err) {
+        failed = true;
         // LDAP refuses 3+ exact matches at the bounded search limit. Ambiguity is the same public
         // sign-in refusal as zero matches, not an infrastructure error or an account-enumeration hint.
         const SizeLimitExceededError = (await ldaptsModule?.catch(() => undefined))?.SizeLimitExceededError;
@@ -820,7 +840,7 @@ export function createHubDirectory(config: unknown, secrets: HubDirectorySecrets
         report("sign-in", "unavailable", err);
         return { ok: false, reason: "unavailable" };
       } finally {
-        await service?.close();
+        await release(service, failed);
       }
     },
 
@@ -830,10 +850,11 @@ export function createHubDirectory(config: unknown, secrets: HubDirectorySecrets
         report("eligibility", "gone", "not a person key of this realm");
         return { eligible: false, reason: "gone" };
       }
-      let service: Session | undefined;
+      let service: Session | undefined, failed = false;
       try {
-        service = await openService();
+        service = await acquire();
         const found = await findById(service, key.objectId);
+        if (closed) return { eligible: false, reason: "unavailable" };
         if (found.length > 1) {
           report("eligibility", "unavailable", "the object id matches more than one entry");
           return { eligible: false, reason: "unavailable" };
@@ -849,10 +870,11 @@ export function createHubDirectory(config: unknown, secrets: HubDirectorySecrets
         }
         return { eligible: true, person: toPerson(entry, key.objectId) };
       } catch (err) {
+        failed = true;
         report("eligibility", "unavailable", err);
         return { eligible: false, reason: "unavailable" };
       } finally {
-        await service?.close();
+        await release(service, failed);
       }
     },
   };

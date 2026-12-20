@@ -1,7 +1,8 @@
 /** Inert driver interleavings; real TLS/BER listener coverage is in hub-group-directory-wire. */
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { DirectoryTestSocket } from "./support/hub-directory-socket.js";
 const f = vi.hoisted(() => ({ searches: [] as any[], binds: [] as any[], tls: [] as any[], responses: [] as any[], afterSearch: undefined as (() => void) | undefined, onBind: undefined as (() => void) | undefined }));
-vi.mock("node:tls", async original => ({ ...await original<typeof import("node:tls")>(), connect: (options: any) => { f.tls.push(options); return { authorized: true, encrypted: true, destroyed: false }; } }));
+vi.mock("node:tls", async original => ({ ...await original<typeof import("node:tls")>(), connect: (options: any) => { f.tls.push(options); return new DirectoryTestSocket(); } }));
 vi.mock("ldapts", async original => ({ ...await original<typeof import("ldapts")>(), Client: class {
   isConnected = false;
   constructor(private options: any) {}
