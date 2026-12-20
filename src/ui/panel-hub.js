@@ -377,7 +377,10 @@ function setSession(next, seed = null) {
     if (next && typeof c?.subscribeRooms === "function") unreadOff = c.subscribeRooms({ "unread.changed": noteLiveUnread, "room.changed": noteRoomChanged,
       "message.added": noteRoomMessage, "message.updated": noteRoomMessage,
       "member.changed": (d) => { invalidateSelectedRoomSeed(d?.roomId); rereadRoomsSoon(); }, "invitation.changed": rereadRoomsSoon,
-      reconnected: () => { invalidateSelectedRoomSeed(); void refreshRoomsAfterWrite(); } });
+      reconnected: (info) => {
+        if (info?.complete === true) return;
+        invalidateSelectedRoomSeed(); void refreshRoomsAfterWrite();
+      } });
   }
   for (const fn of sessionSubs) { try { fn(next); } catch { /* a subscriber's own failure */ } }
 }
@@ -1027,17 +1030,24 @@ export function useOnReturn(fn) {
   latest.current = fn;
   useEffect(() => {
     if (typeof document === "undefined") return undefined;
-    let last = -Infinity;
+    let last = -Infinity, cancelWake = null;
     const back = () => {
       if (document.hidden) return;
       const now = typeof performance !== "undefined" ? performance.now() : Date.now();   // a gap, not a date
       if (now - last < RETURN_MIN_MS) return;
-      last = now; latest.current();
+      last = now;
+      cancelWake?.(); cancelWake = null;
+      const c = hubClient();
+      if (typeof c?.scheduleWake === "function") {
+        cancelWake = c.scheduleWake((info) => { cancelWake = null; latest.current(info); });
+      } else {
+        latest.current({ complete: false, reconnected: false });
+      }
     };
     document.addEventListener("visibilitychange", back);
     const w = typeof window !== "undefined" ? window : null;
     w?.addEventListener?.("focus", back);
-    return () => { document.removeEventListener("visibilitychange", back); w?.removeEventListener?.("focus", back); };
+    return () => { cancelWake?.(); cancelWake = null; document.removeEventListener("visibilitychange", back); w?.removeEventListener?.("focus", back); };
   }, []);
 }
 /** Keeps the list fresh while something shows it (every roomsPollMs(), paused while the page is hidden; again on return). */
@@ -1048,7 +1058,7 @@ function useRooms() {
     const tick = setInterval(() => { if (session && (typeof document === "undefined" || !document.hidden)) refreshRooms(); }, every);
     return () => clearInterval(tick);
   }, [every]);
-  useOnReturn(() => { if (session) refreshRooms(); });
+  useOnReturn((info) => { if (session && info?.complete !== true && info?.reconnected !== true) refreshRooms(); });
   return rs;
 }
 // A room's id as the list gives it (today's are UUIDs; a Hub with rooms may name them otherwise): matched against the list
