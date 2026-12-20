@@ -542,7 +542,7 @@ const REFUSALS = new Set(["denied", "not-member", "revoked", "not-found"]);
  * `send(text, { mentions, replyTo })` → the client's answer (a refusal's code is the caller's to word; a soft warning is
  * stored and drawn), `older()`, `findQuoted(key)`, `markRead()`, `refresh()`, `stop()`. M-3127 B: `clickButton` / `vote` / `busy` / `mine` are the direct chat's button actions (hub-button-actions.js), on group and supported direct rooms.
  */
-export function createRoomStore(roomId, { client, meId = "", pinsOn = false, outbox = makeOutbox(), describeOut = null } = {}) {
+export function createRoomStore(roomId, { client, meId = "", pinsOn = false, outbox = makeOutbox(), describeOut = null, initialSeed = null } = {}) {
   const subs = new Set(), presenceSubs = new Set(), ids = new Map(), expanded = new Set();
   // M-3340: `pins` — my own pins in this group room (null: this Hub offers none, or not read yet); nobody else's, ever.
   // `error`: the room read's (a refusal, or a read that failed with nothing read yet); `pageError`: the message pages'. Kept
@@ -975,7 +975,47 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
     }
     return st.messages.some((m) => m.id === wanted);
   }
-  void refresh();
+  const isShedSection = (sec) => !!sec && !sec.ok && ((sec.status === 413 && sec.code === "size-limit") || (sec.status === 429 && sec.code === "backpressure"));
+  function hydrateFromSeed(seed) {
+    const d = seed.detail;
+    if (!d.ok) {
+      detailAsked = 1; detailApplied = 1; st.error = d.code || "failed";
+      changed();
+      return;
+    }
+    detailAsked = 1; detailApplied = 1; st.detail = withLivePresence(d, 0); st.error = null;
+    const messages = seed.messages;
+    const closedDirectRevoked = d.room?.kind === "direct" && d.room.state === "closed" && d.room.archived && messages?.status === 403 && messages?.code === "revoked";
+    if (messages?.ok) {
+      applyPageRows(messages.messages || [], 0); st.more = messages.more === true; st.loaded = true; st.pageError = null;
+    } else if (closedDirectRevoked) {
+      st.messages = []; st.more = false; st.loaded = true; st.pageError = null;
+    } else if (!messages || isShedSection(messages)) {
+      const since = liveTick;
+      void (async () => {
+        let page;
+        try { page = await client.roomMessages(roomId, { limit: 50 }); } catch { page = { ok: false, code: "failed" }; }
+        if (!st.live) return;
+        if (page.ok) { applyPageRows(page.messages || [], since); st.more = page.more === true; st.loaded = true; st.pageError = null; }
+        else if (d.room?.kind === "direct" && d.room.state === "closed" && d.room.archived && page.status === 403 && page.code === "revoked") {
+          st.messages = []; st.more = false; st.loaded = true; st.pageError = null;
+        } else st.pageError = page.code || "failed";
+        changed();
+        if (st.loaded && catchAfterLoad) { catchAfterLoad = false; void catchUp(); }
+      })();
+    } else {
+      st.pageError = messages.code || "failed";
+    }
+    const kind = d.room?.kind;
+    if (pinsOn && !closedDirectRevoked && (kind === "group" || kind === "direct")) {
+      const pins = seed.pins;
+      if (pins?.ok && Array.isArray(pins.pins)) st.pins = pins.pins.filter((p) => p && typeof p.messageId === "string");
+      else if (!pins || isShedSection(pins)) void readPins();
+    }
+    changed();
+  }
+  if (initialSeed && initialSeed.roomId === roomId && initialSeed.detail && !isShedSection(initialSeed.detail)) hydrateFromSeed(initialSeed);
+  else void refresh();
   const offOutbox = outbox.subscribe((added) => { if (st.live) changed(undefined, added); });
   return {
     subscribe(fn) { subs.add(fn); return () => subs.delete(fn); },
@@ -1427,7 +1467,7 @@ async function deliverOut(box, client, roomId, clientId, ticket) {
   } finally { void ticket.before.then(ticket.done); }
 }
 export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey = "", listed = null, Thread, client, meId = "", scope = "", rooms = [], openRoom = () => {}, openDirect = null, goList = () => {}, onLeft = () => {}, onMe = () => {}, pinsOn = false, onRead = () => {},
-  view = "chat", onView = () => {}, officeHref = (v) => v }) {
+  view = "chat", onView = () => {}, officeHref = (v) => v, takeInitialSeed = null }) {
   // M-4169 (Prism on #4841): another sign-in on this page is another store — a read in flight for the last one lands nowhere.
   // M-4396: the composer's words for a refusal and its put-back, through a ref it fills (an older composer a tab kept has
   // neither: the code itself, and the words straight into the box).
@@ -1435,7 +1475,8 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
   const refusalOf = (r) => bubbleRef.current?.refusal?.(r) || (r && (r.error || r.code)) || "failed";
   // M-4396 (Prism on #5159): this signed-in room's sends, kept beyond this page (hubOutbox above).
   const outbox = useMemo(() => hubOutbox(draftKey || `${scope}\u0000${roomId}`), [roomId, scope, draftKey]);
-  const store = useMemo(() => createRoomStore(roomId, { client, meId, pinsOn, outbox, describeOut: (r) => refusalOf(r) }), [roomId, scope]);
+  const store = useMemo(() => createRoomStore(roomId, { client, meId, pinsOn, outbox, describeOut: (r) => refusalOf(r),
+    initialSeed: typeof takeInitialSeed === "function" ? takeInitialSeed() : null }), [roomId, scope]);
   useEffect(() => { outbox.store = store; return () => { if (outbox.store === store) outbox.store = null; }; }, [outbox, store]);
   const [pinsOpen, setPinsOpen] = useState(false);
   useEffect(() => () => store.stop(), [store]);
