@@ -375,4 +375,204 @@ describe("W2-13: one wake-up reconciliation and room.resume continuity", () => {
 
     off();
   });
+
+  it("ignores late room.resume from old source1 while source2 has a native pending reconnect, and ignores spurious room.resume when p.native is false", async () => {
+    vi.useFakeTimers();
+    const { es, client, calls } = await setupRoomClient();
+    const activeStore = roomThread.createRoomStore("room-weekly", { client, meId: FIXTURE_ME.id });
+    await vi.advanceTimersByTimeAsync(10);
+    const source1 = es.latest();
+    source1.emitOpen();
+    await vi.advanceTimersByTimeAsync(10);
+
+    // Fatal CLOSED on source1 -> backoff -> replacement source2 opens and completes initial catch-up.
+    source1.emitCloseError();
+    await vi.advanceTimersByTimeAsync(2100);
+    const source2 = es.latest();
+    expect(source2).not.toBe(source1);
+    source2.emitOpen();
+    await vi.advanceTimersByTimeAsync(50);
+    calls.length = 0;
+
+    // Now source2 natively reconnects (transient drop + open), creating an active native pending on source2.
+    source2.emitDropTransient();
+    source2.emitOpen();
+    await vi.advanceTimersByTimeAsync(20);
+
+    // Late room.resume {complete:true} on old source1 MUST be ignored even though a native pending exists on source2.
+    source1.emitEvent("room.resume", { complete: true });
+    await vi.advanceTimersByTimeAsync(180); // t=200ms: still settling, not flushed early
+    expect(calls.filter((c) => c === "GET /hub/v1/rooms/room-weekly/messages")).toHaveLength(0);
+
+    // Past 250 ms: source2's settle timer expires and runs exactly ONE catch-up GET.
+    await vi.advanceTimersByTimeAsync(70);
+    expect(calls.filter((c) => c === "GET /hub/v1/rooms/room-weekly/messages")).toHaveLength(1);
+
+    // Spurious room.resume {complete:true} while only scheduleWake is pending (p.native === false) MUST be ignored.
+    let wakeSeen: any = null;
+    client.scheduleWake((info: any) => { wakeSeen = info; });
+    await vi.advanceTimersByTimeAsync(20);
+    source2.emitEvent("room.resume", { complete: true });
+    await vi.advanceTimersByTimeAsync(180); // t=200ms: must NOT have flushed as complete:true
+    expect(wakeSeen).toBeNull();
+    await vi.advanceTimersByTimeAsync(70);
+    expect(wakeSeen).toEqual({ complete: false, reconnected: false });
+
+    // Consecutive drops on the same source (drop, open, drop, open) reset the 250 ms settle window and fall back once.
+    calls.length = 0;
+    source2.emitDropTransient();
+    source2.emitOpen();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(calls.filter((c) => c === "GET /hub/v1/rooms/room-weekly/messages")).toHaveLength(0);
+    source2.emitDropTransient();
+    source2.emitOpen();
+    await vi.advanceTimersByTimeAsync(100); // Past first open's 250 ms, but only 100 ms into second open's window.
+    expect(calls.filter((c) => c === "GET /hub/v1/rooms/room-weekly/messages")).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(170);
+    expect(calls.filter((c) => c === "GET /hub/v1/rooms/room-weekly/messages")).toHaveLength(1);
+
+    activeStore.stop();
+  });
+
+  it("proof invalidated when stream drops and reopens (readyState back to 1) within 250 ms without a new resume, or on bare reopen / stream replacement", async () => {
+    vi.useFakeTimers();
+    const { es, client, calls } = await setupRoomClient();
+    const activeStore = roomThread.createRoomStore("room-weekly", { client, meId: FIXTURE_ME.id });
+    await vi.advanceTimersByTimeAsync(10);
+    const source1 = es.latest();
+    source1.emitOpen();
+    await vi.advanceTimersByTimeAsync(10);
+
+    // 1. Establish proof at t=0, then drop + reopen (readyState back to 1) at t=20ms with NO new room.resume.
+    source1.emitDropTransient();
+    source1.emitOpen();
+    source1.emitEvent("room.resume", { complete: true });
+    await vi.advanceTimersByTimeAsync(20);
+    calls.length = 0;
+
+    source1.emitDropTransient();
+    source1.emitOpen();
+    expect(source1.readyState).toBe(1);
+    let seenDropReopen: any = null;
+    client.scheduleWake((info: any) => { seenDropReopen = info; });
+    await vi.advanceTimersByTimeAsync(300);
+    expect(seenDropReopen).toEqual({ complete: false, reconnected: true });
+    expect(calls.filter((c) => c === "GET /hub/v1/rooms/room-weekly/messages")).toHaveLength(1);
+
+    // 2. Establish proof, then bare reopen (open without prior error) within 250 ms with no resume -> complete: false.
+    source1.emitDropTransient();
+    source1.emitOpen();
+    source1.emitEvent("room.resume", { complete: true });
+    await vi.advanceTimersByTimeAsync(20);
+
+    source1.emitOpen();
+    expect(source1.readyState).toBe(1);
+    let seenBareReopen: any = null;
+    client.scheduleWake((info: any) => { seenBareReopen = info; });
+    await vi.advanceTimersByTimeAsync(300);
+    expect(seenBareReopen).toEqual({ complete: false, reconnected: true });
+
+    // 3. Establish proof, then close last listener (clearStreamSource) and resubscribe on new source2 within 250 ms -> complete: false.
+    source1.emitDropTransient();
+    source1.emitOpen();
+    source1.emitEvent("room.resume", { complete: true });
+    await vi.advanceTimersByTimeAsync(20);
+    activeStore.stop(); // closes source1 via clearStreamSource()
+
+    const off2 = client.subscribeRooms({ reconnected: () => {} });
+    const source2 = es.latest();
+    expect(source2).not.toBe(source1);
+    source2.emitOpen();
+    expect(source2.readyState).toBe(1);
+    let seenReplaced: any = null;
+    client.scheduleWake((info: any) => { seenReplaced = info; });
+    await vi.advanceTimersByTimeAsync(300);
+    expect(seenReplaced).toEqual({ complete: false, reconnected: false });
+    off2();
+  });
+
+  it("proof invalidated immediately on HTTP 401 from a normal client request while stream readyState is still 1", async () => {
+    vi.useFakeTimers();
+    const { es, client } = await setupRoomClient();
+    const off = client.subscribeRooms({ reconnected: () => {} });
+    const src = es.latest();
+    src.emitOpen();
+    src.emitDropTransient();
+    src.emitOpen();
+    src.emitEvent("room.resume", { complete: true });
+    await vi.advanceTimersByTimeAsync(20);
+
+    const prevFetch = g.fetch;
+    g.fetch = async () => ({ ok: false, status: 401, headers: { get: () => null }, json: async () => ({ code: "unauthenticated" }) });
+    const res = await client.room("room-weekly");
+    expect(res.ok).toBe(false);
+    expect(res.status).toBe(401);
+    g.fetch = prevFetch;
+
+    // Stream readyState is still 1 and only 20 ms elapsed, yet 401 invalidated the proof.
+    expect(src.readyState).toBe(1);
+    let seen: any = null;
+    client.scheduleWake((info: any) => { seen = info; });
+    await vi.advanceTimersByTimeAsync(300);
+    expect(seen).toEqual({ complete: false, reconnected: false });
+    off();
+  });
+
+  it("proof invalidated immediately on HTTP 401 from upload() while stream readyState is still 1", async () => {
+    vi.useFakeTimers();
+    const { es, client } = await setupRoomClient();
+    const off = client.subscribeRooms({ reconnected: () => {} });
+    const src = es.latest();
+    src.emitOpen();
+    src.emitDropTransient();
+    src.emitOpen();
+    src.emitEvent("room.resume", { complete: true });
+    await vi.advanceTimersByTimeAsync(20);
+
+    const prevFetch = g.fetch;
+    g.fetch = async () => ({ ok: false, status: 401, headers: { get: () => null }, json: async () => ({ code: "unauthenticated" }) });
+    const res = await client.upload("room-weekly", new Blob(["x"], { type: "text/plain" }));
+    expect(res.ok).toBe(false);
+    expect(res.status).toBe(401);
+    g.fetch = prevFetch;
+
+    expect(src.readyState).toBe(1);
+    let seen: any = null;
+    client.scheduleWake((info: any) => { seen = info; });
+    await vi.advanceTimersByTimeAsync(300);
+    expect(seen).toEqual({ complete: false, reconnected: false });
+    off();
+  });
+
+  it("wake arriving more than 250 ms after proven room.resume on a healthy stream gets complete:false and runs one catch-up", async () => {
+    vi.useFakeTimers();
+    const { es, client, calls } = await setupRoomClient();
+    const activeStore = roomThread.createRoomStore("room-weekly", { client, meId: FIXTURE_ME.id });
+    await vi.advanceTimersByTimeAsync(10);
+    const src = es.latest();
+    src.emitOpen();
+    await vi.advanceTimersByTimeAsync(10);
+
+    // Establish proof at t=0.
+    src.emitDropTransient();
+    src.emitOpen();
+    src.emitEvent("room.resume", { complete: true });
+    await vi.advanceTimersByTimeAsync(10);
+    calls.length = 0;
+
+    // Advance past WAKE_SETTLE_MS (250 ms) on the same healthy stream (readyState === 1).
+    await vi.advanceTimersByTimeAsync(260);
+    expect(src.readyState).toBe(1);
+
+    let seen: any = null;
+    client.scheduleWake((info: any) => {
+      seen = info;
+      if (info?.complete !== true) void activeStore.catchUp();
+    });
+    await vi.advanceTimersByTimeAsync(300);
+
+    expect(seen).toEqual({ complete: false, reconnected: false });
+    expect(calls.filter((c) => c === "GET /hub/v1/rooms/room-weekly/messages")).toHaveLength(1);
+    activeStore.stop();
+  });
 });
