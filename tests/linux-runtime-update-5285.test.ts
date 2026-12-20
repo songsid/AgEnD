@@ -1,13 +1,16 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync,
   statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { handoffLinuxUpdate, type LinuxSupervisor } from "../src/linux-runtime-handoff.js";
+import { LinuxTurns } from "../src/linux-runtime-turns.js";
 import { stageLinuxUpdate, type LinuxUpdateHost } from "../src/linux-runtime-update.js";
 
 const homes: string[] = [];
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true });
 });
@@ -172,5 +175,243 @@ describe("dormant Linux target staging (#5285)", () => {
     }
     await expect(r.stage()).rejects.toThrow();
     r.unchanged();
+  });
+});
+
+async function paired() {
+  const r = fixture(), stage = await r.stage();
+  const installed = join(r.dir, file), lock = r.dir + ".lock";
+  const state: ReturnType<LinuxSupervisor["observe"]> = { idle: true, owner: { sha256: stage.current.sha256 } };
+  const stop = vi.fn<LinuxSupervisor["stop"]>(async expected => {
+    expect(state.owner).toEqual(expected);
+    state.owner = "stopped";
+  });
+  const trial = vi.fn<LinuxSupervisor["trial"]>(async (path, attempt) => {
+    expect(state.owner).toBe("stopped");
+    expect(readFileSync(installed, "utf8")).toBe("old");
+    expect(path).toBe(stage.path);
+    state.owner = { sha256: stage.next.sha256, attempt };
+    return { attempt, origin, machineId: r.pair.machineId, profile, version, sha256: stage.next.sha256,
+      capabilities: ["linux", "exec", "linux-turns", "linux-check"] };
+  });
+  const restart = vi.fn<LinuxSupervisor["restartInstalled"]>(async sha256 => {
+    expect(state.owner).toBe("stopped");
+    expect(sha(readFileSync(installed))).toBe(sha256);
+    state.owner = { sha256 };
+  });
+  const promote = vi.fn<LinuxSupervisor["promote"]>(async expected => {
+    expect(state.owner).toEqual(expected);
+    expect(sha(readFileSync(installed))).toBe(expected.sha256);
+    state.owner = { sha256: expected.sha256 };
+  });
+  const supervisor = { observe: () => state, stop, trial, promote, restartInstalled: restart };
+  const update = () => handoffLinuxUpdate(r.host, supervisor, stage);
+  const recover = () => handoffLinuxUpdate(r.host, supervisor);
+  return { ...r, stage, installed, lock, state, stop, trial, promote, restart, supervisor, update, recover };
+}
+
+async function ready() {
+  const r = await paired();
+  const turns = new LinuxTurns(r.dir, r.pair.machineId);
+  turns.connect(r.pair.machineId, 1);
+  turns.reconcile(1, []);
+  const start = () => turns.start(1, { requestId: randomUUID(), agentId: randomUUID() }, async () => "completed");
+  return { ...r, turns, start };
+}
+
+describe.runIf(process.platform === "linux")("target handoff (#5285)", () => {
+  it("updates a freshly paired target before its first turn journal opens", async () => {
+    const r = await paired();
+    expect(readdirSync(r.dir).some(name => name.endsWith(".sqlite"))).toBe(false);
+    await expect(r.update()).resolves.toBe("updated");
+    expect(r.promote).toHaveBeenCalledTimes(1);
+    expect(existsSync(r.lock)).toBe(false);
+  });
+
+  it("commits only after a fresh trial, fencing other handoffs, dispatch and approval replay", async () => {
+    const r = await ready(), hello = r.trial.getMockImplementation()!;
+    r.trial.mockImplementationOnce(async (...args) => {
+      expect(existsSync(r.lock)).toBe(true);
+      expect(() => r.start()).toThrow();
+      await expect(r.recover()).rejects.toThrow();
+      return hello(...args);
+    });
+    await expect(handoffLinuxUpdate(r.host, r.supervisor, { ...r.stage })).rejects.toThrow();
+    await expect(r.update()).resolves.toBe("updated");
+    expect(readFileSync(r.installed)).toEqual(code);
+    expect(r.stop).toHaveBeenCalledOnce();
+    expect(r.promote).toHaveBeenCalledOnce();
+    expect(r.trial).toHaveBeenCalledOnce();
+    expect(r.restart).not.toHaveBeenCalled();
+    expect(existsSync(r.lock)).toBe(false);
+    await expect(r.update()).rejects.toThrow();
+    r.turns.close();
+  });
+
+  it.each(["busy", "unknown", "other", "receipt", "staged", "binding", "installed", "locked"])("blocks %s before stop", async kind => {
+    const r = await ready();
+    if (kind === "busy") r.state.idle = false;
+    if (kind === "unknown") r.state.owner = "unknown";
+    if (kind === "other") r.state.owner = { sha256: "0".repeat(64) };
+    if (kind === "receipt") await r.turns.start(1, { requestId: randomUUID(), agentId: randomUUID() }, async () => { throw Error(); }).catch(() => {});
+    if (kind === "staged") writeFileSync(r.stage.path, "changed");
+    if (kind === "binding") r.pair.revision = "other";
+    if (kind === "installed") writeFileSync(r.installed, "changed");
+    if (kind === "locked") mkdirSync(r.lock);
+    await expect(r.update()).rejects.toThrow();
+    expect(r.stop).not.toHaveBeenCalled();
+    expect(r.trial).not.toHaveBeenCalled();
+    r.turns.close();
+  });
+
+  it.each(["attempt","machineId","profile","origin","version","sha256","capabilities","timeout","abort-rejection"])("restores only the prior build for bad trial %s", async key => {
+    const r = await ready(), hello = r.trial.getMockImplementation()!;
+    const timed = key === "timeout" || key === "abort-rejection";
+    const aborted = vi.fn();
+    if (timed) vi.useFakeTimers();
+    r.trial.mockImplementationOnce(async (...args) => {
+      const result = await hello(...args);
+      if (key === "abort-rejection") return new Promise<never>((_, reject) => {
+        args[2].addEventListener("abort", () => {
+          aborted();
+          reject(Error("trial cancelled"));
+        }, { once: true });
+      });
+      if (key === "timeout") return new Promise<never>(() => {});
+      return { ...result, [key]: key === "capabilities" ? ["linux","exec"] : "wrong" };
+    });
+    const result = r.update();
+    if (timed) await vi.advanceTimersByTimeAsync(30_001);
+    if (key === "abort-rejection") expect(aborted).toHaveBeenCalledTimes(1);
+    await expect(result).resolves.toBe("restored");
+    expect(r.stop).toHaveBeenCalledTimes(2);
+    expect(r.restart).toHaveBeenCalledExactlyOnceWith(r.stage.current.sha256);
+    expect(readFileSync(r.installed, "utf8")).toBe("old");
+    expect(existsSync(r.lock)).toBe(false);
+    r.turns.close();
+  });
+
+  it("preserves the fence across interruption after stop and refuses a substituted prior build", async () => {
+    const r = await ready();
+    r.stop.mockImplementationOnce(async () => { r.state.owner = "stopped"; throw Error("interrupted"); });
+    await expect(r.update()).rejects.toThrow("interrupted");
+    expect(() => r.start()).toThrow();
+    writeFileSync(r.installed, "another older build");
+    await expect(r.recover()).rejects.toThrow();
+    expect(r.restart).not.toHaveBeenCalled();
+    writeFileSync(r.installed, "old");
+    await expect(r.recover()).resolves.toBe("restored");
+    expect(r.trial).not.toHaveBeenCalled();
+    await expect(r.recover()).rejects.toThrow();
+    expect(r.restart).toHaveBeenCalledOnce();
+    await expect(r.start()).resolves.toMatchObject({ state: "completed" });
+    r.turns.close();
+  });
+
+  it("requires positive stop proof for both old and trial owners", async () => {
+    const r = await ready();
+    r.stop.mockResolvedValueOnce(undefined);
+    await expect(r.update()).rejects.toThrow();
+    expect(r.trial).not.toHaveBeenCalled();
+    expect(existsSync(r.lock)).toBe(true);
+    await expect(r.recover()).resolves.toBe("restored");
+    expect(r.restart).not.toHaveBeenCalled();
+    r.turns.close();
+
+    const t = await ready(), hello = t.trial.getMockImplementation()!;
+    t.trial.mockImplementationOnce(async (...args) => {
+      await hello(...args);
+      t.stop.mockResolvedValueOnce(undefined);
+      throw Error("trial failed");
+    });
+    await expect(t.update()).rejects.toThrow();
+    expect(t.restart).not.toHaveBeenCalled();
+    expect(existsSync(t.lock)).toBe(true);
+    await expect(t.recover()).resolves.toBe("restored");
+    expect(t.trial).toHaveBeenCalledOnce();
+    expect(t.restart).toHaveBeenCalledExactlyOnceWith(t.stage.current.sha256);
+    t.turns.close();
+  });
+
+  it.each(["changed", "revoked", "unknown"])("rechecks %s before commit", async kind => {
+    const r = await ready(), hello = r.trial.getMockImplementation()!;
+    r.trial.mockImplementationOnce(async (...args) => {
+      const result = await hello(...args);
+      if (kind === "changed") writeFileSync(r.stage.path, "edited");
+      if (kind === "revoked") r.pair.revision = "new";
+      if (kind === "unknown") r.state.owner = "unknown";
+      return result;
+    });
+    await expect(r.update()).rejects.toThrow();
+    expect(existsSync(r.lock)).toBe(true);
+    expect(readFileSync(r.installed, "utf8")).toBe("old");
+    expect(r.restart).not.toHaveBeenCalled();
+    r.turns.close();
+  });
+
+  it("adopts a surviving trial after commit without starting a second process", async () => {
+    const r = await ready();
+    r.promote.mockRejectedValueOnce(Error("interrupted"));
+    await expect(r.update()).rejects.toThrow("interrupted");
+    expect(() => r.start()).toThrow();
+    r.host.service.bundle = code;
+    r.host.version = version;
+    await expect(r.recover()).resolves.toBe("updated");
+    expect(r.trial).toHaveBeenCalledOnce();
+    expect(r.restart).not.toHaveBeenCalled();
+    expect(r.state.owner).toEqual({ sha256: r.target.sha256 });
+    r.turns.close();
+  });
+
+  it("keeps an interrupted rollback fenced until the observed prior process is confirmed", async () => {
+    const r = await ready();
+    r.trial.mockRejectedValueOnce(Error("trial failed"));
+    r.restart.mockImplementationOnce(async () => {
+      r.state.owner = "unknown";
+      throw Error("interrupted");
+    });
+    await expect(r.update()).rejects.toThrow("interrupted");
+    await expect(r.recover()).rejects.toThrow();
+    expect(() => r.start()).toThrow();
+    r.state.owner = { sha256: r.stage.current.sha256 };
+    await expect(r.recover()).resolves.toBe("restored");
+    expect(r.restart).toHaveBeenCalledOnce();
+    expect(r.trial).toHaveBeenCalledOnce();
+    r.turns.close();
+  });
+
+  it("will not restore a different prior build named by an edited journal", async () => {
+    const r = await ready();
+    r.stop.mockImplementationOnce(async () => { r.state.owner = "stopped"; throw Error("interrupted"); });
+    await expect(r.update()).rejects.toThrow("interrupted");
+    const journal = JSON.parse(readFileSync(r.lock, "utf8"));
+    const other = Buffer.from("another build");
+    journal.current.sha256 = sha(other);
+    writeFileSync(r.lock, JSON.stringify(journal));
+    writeFileSync(r.installed, other);
+    await expect(r.recover()).rejects.toThrow();
+    expect(r.restart).not.toHaveBeenCalled();
+    expect(existsSync(r.lock)).toBe(true);
+    r.turns.close();
+  });
+
+  it("recognizes an interrupted commit from the installed digest without replay or downgrade", async () => {
+    const r = await ready();
+    const observe = r.supervisor.observe;
+    r.supervisor.observe = () => {
+      if (readFileSync(r.installed).equals(code)) throw Error("interrupted");
+      return observe();
+    };
+    await expect(r.update()).rejects.toThrow("interrupted");
+    r.supervisor.observe = observe;
+    expect(existsSync(r.lock)).toBe(true);
+    r.state.owner = "stopped";
+    r.host.service.bundle = code;
+    r.host.version = version;
+    await expect(r.recover()).resolves.toBe("updated");
+    expect(r.trial).toHaveBeenCalledOnce();
+    expect(r.restart).toHaveBeenCalledExactlyOnceWith(r.stage.next.sha256);
+    expect(readFileSync(r.installed)).toEqual(code);
+    r.turns.close();
   });
 });

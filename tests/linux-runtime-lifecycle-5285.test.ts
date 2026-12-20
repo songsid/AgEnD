@@ -88,6 +88,33 @@ function setup() {
 }
 
 describe.skipIf(process.platform !== "linux" || !process.getuid?.())("Linux user service with a recording manager", () => {
+  it("allows foreground startup on either side of service lock removal", async () => {
+    const { home, run, worker } = setup();
+    await run("install");
+    const lock = folder(home) + ".lock";
+    mkdirSync(lock);
+    await run("run");
+    rmSync(lock, { recursive: true });
+    await run("run");
+    expect(worker.run).toHaveBeenCalledTimes(2);
+    symlinkSync("missing", lock);
+    await expect(run("run")).rejects.toThrow("unavailable");
+    expect(worker.run).toHaveBeenCalledTimes(2);
+  });
+
+  it("blocks ordinary start and foreground run during unfinished handoff", async () => {
+    const { home, run, worker, manage } = setup();
+    await run("install");
+    manage.mockClear();
+    const journal = folder(home) + ".lock";
+    writeFileSync(journal, "pending", { mode: 0o600 });
+    await expect(run("run")).rejects.toThrow("unavailable");
+    await expect(run("start")).rejects.toThrow();
+    expect(worker.run).not.toHaveBeenCalled();
+    expect(manage).not.toHaveBeenCalled();
+    expect(readFileSync(journal, "utf8")).toBe("pending");
+  });
+
   it("keeps registration separate from start, stops before disconnect and preserves unrelated data", async () => {
     const { home, run, manage, worker } = setup();
     await run("install");

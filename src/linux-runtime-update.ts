@@ -17,7 +17,7 @@ const refused = (): never => { throw Error("update-refused"); };
 
 interface Build { version: string; sha256: string }
 interface Pair { origin: string; machineId: string; revision: string }
-interface Approval extends Pair {
+export interface LinuxUpdateApproval extends Pair {
   profile: string;
   current: Readonly<Build>;
   next: Readonly<Build>;
@@ -31,7 +31,15 @@ export interface LinuxUpdateHost {
    * Return nothing unless this profile still owns its service (including root consent). */
   pairing(folder: string): Pair | undefined;
   /** Injected by the target only. Never sourced from a command frame or web request. */
-  confirmLocally(offer: Readonly<Approval>): Promise<boolean>;
+  confirmLocally(offer: Readonly<LinuxUpdateApproval>): Promise<boolean>;
+}
+
+// Only a completed target-local staging operation can authorize a handoff.
+// Losing this in-memory proof before the journal exists requires fresh consent.
+export type StagedLinuxUpdate = Readonly<LinuxUpdateApproval & { path: string }>;
+const staged = new WeakMap<StagedLinuxUpdate, LinuxUpdateHost>();
+export function consumeLinuxStage(host: LinuxUpdateHost, candidate: StagedLinuxUpdate) {
+  if (staged.get(candidate) !== host || !staged.delete(candidate)) refused();
 }
 
 function request(value: unknown): Build {
@@ -149,6 +157,8 @@ export async function stageLinuxUpdate(host: LinuxUpdateHost, raw: unknown) {
   mkdirSync(lock, { mode: 0o700 });
   try {
     recheck();
-    return { ...offer, path: stage(folder, code) };
+    const candidate = Object.freeze({ ...offer, path: stage(folder, code) });
+    staged.set(candidate, host);
+    return candidate;
   } finally { rmdirSync(lock); }
 }
