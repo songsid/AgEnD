@@ -6,6 +6,8 @@ import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RuntimeCoordinator } from "../src/runtime-coordinator.js";
+import { AgentRuntimeChanges } from "../src/agent-runtime-change.js";
+import { LinuxDashboard } from "../src/linux-runtime-dashboard.js";
 import { handleRuntimeRequest, type RuntimeApiContext } from "../src/runtime-api.js";
 import { WebSessionStore, csrfTokenFor, tokenEpoch } from "../src/web-session.js";
 import { WEB_SESSION_COOKIE, WEB_SESSION_COOKIE_SECURE } from "../src/web-auth.js";
@@ -444,4 +446,34 @@ it.each([false,true])("distinguishes a rejected Linux check from session loss du
   expect(operation).toHaveBeenCalledOnce();
   expect(res.status).toBe(revoked?403:409);
   expect(JSON.parse(res.body)).toEqual({});
+});
+
+it("refuses a Linux ticket for a General with a custom name before probing the machine", async () => {
+  const { ctx, hub } = context(true, true), admin = adminSession(ctx);
+  const linux = hub.linux!, dispatch = linux.dispatch!;
+  const probe = vi.spyOn(dispatch, "check").mockResolvedValue(true);
+  vi.spyOn(dispatch, "canCheck").mockReturnValue(true);
+  const config: import("../src/types.js").InstanceConfig = {
+    backend: "codex", working_directory: "/project", general_topic: true, log_level: "info",
+    restart_policy: { max_retries: 3, backoff: "linear", reset_after: 60 },
+  };
+  const changes = new AgentRuntimeChanges({
+    config: () => config, defaults: () => ({}), generation: () => "boot", epoch: () => 1,
+    transition: vi.fn(), idle: vi.fn(), prepare: vi.fn(), closed: vi.fn(), fresh: vi.fn(), save: vi.fn(), changed: vi.fn(),
+  });
+  ctx.linuxDashboard = new LinuxDashboard(linux, { changes, available: () => true, commit: vi.fn() });
+  const check = async () => {
+    const { res } = admin.run("/ui/runtimes/linux/check", "POST", {
+      name: "Juniper", revision: changes.describe("Juniper").revision,
+      machineId: "22345678-1234-4321-abcd-123456789012", generation: 1,
+      backend: "codex", account: "studio", workspace: { kind: "private" }, permission: "read-only",
+    });
+    await vi.waitFor(() => expect(res.status).not.toBe(0));
+    return { status: res.status, body: JSON.parse(res.body) };
+  };
+  expect(await check()).toEqual({ status: 409, body: {} });
+  expect(probe).not.toHaveBeenCalled();
+  config.general_topic = false;
+  expect(await check()).toEqual({ status: 200, body: { ticket: expect.any(String) } });
+  expect(probe).toHaveBeenCalledOnce();
 });
