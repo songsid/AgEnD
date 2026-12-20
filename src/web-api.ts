@@ -81,6 +81,7 @@ import { servedAssets } from "./auth-api.js";
 import { assetIntact, assetsUnchanged, assetVersion, assetVersionMark, answerStaleAsset, buildModuleGraph, staticClosure, versionShell, IMMUTABLE_PRIVATE, type ModuleGraph } from "./web-asset-version.js";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { needsReads, needsReadPatch } from "./needs-read.js";
 import { createHash, createHmac, randomUUID } from "node:crypto";
 import type { LifecycleCreateArgs } from "./instance-lifecycle.js";
 import { CreateInstanceArgs, CreateScheduleArgs, UpdateScheduleArgs, validateArgs } from "./outbound-schemas.js";
@@ -390,7 +391,7 @@ function contactNeedsFor(req: IncomingMessage, url: URL, ctx: WebApiContext, bas
   // person behind it is told how many requests wait and to authorize this browser — the count only, never which.
   const waiting = admin ? ctx.contactPendingCount?.() : undefined;
   const verify = waiting && waiting.count > 0 ? [{ id: "contact-verify", type: "contact", reason: "contact_verify_needed", instance: "",
-    since: waiting.since, detail: "", contactVerify: { count: waiting.count } }] : [];
+    since: waiting.since, detail: "", contactVerify: { count: waiting.count, ...(waiting.revision ? { revision: waiting.revision } : {}) } }] : [];
   return [...ordinary, ...verify, ...suggestions];
 }
 
@@ -567,7 +568,7 @@ export interface WebApiContext extends ClaudeCredentialApi {
   contactActor?(req: IncomingMessage, url: URL): import("./contact-auth-types.js").ContactPerson | null;
   contactNeeds?(actor: import("./contact-auth-types.js").ContactPerson): unknown[];
   /** M-3710: the pending contact requests' count and the oldest one's time — nothing that names them. */
-  contactPendingCount?(): { count: number; since: number };
+  contactPendingCount?(): { count: number; since: number; revision?: string };
   acknowledgeContactSuggestion?(instance: string, actor: import("./contact-auth-types.js").ContactPerson): void;
   acknowledgeContactSuggestionFromWeb?(instance: string, req: IncomingMessage, url: URL): void;
   contactSuggestionActor?(req: IncomingMessage, url: URL): import("./contact-auth-types.js").ContactPerson | null;
@@ -4760,6 +4761,28 @@ export function handleWebRequest(
       const out = retry(id);
       json(res, out.status, out.status === 200 ? { ok: true, code: out.code } : { error: out.code, code: out.code });
     })().catch(() => { if (!res.headersSent) json(res, 500, { error: "failed" }); });
+    return true;
+  }
+  if ((method === "GET" || method === "POST") && path === "/ui/needs/read") {
+    res.setHeader("Cache-Control", "private, no-store");
+    const first = prefsViewer(req, url, ctx);
+    if (!first?.epoch || !first.person || first.guest || first.via !== "session") { json(res, 403, {}); return true; }
+    const epoch = first.epoch;
+    const viewer = first.person === OPERATOR ? "session:" + epoch : "person:" + first.person;
+    (async () => {
+      let patch;
+      if (method === "POST") {
+        try { patch = needsReadPatch(await parseBody(req)); } catch { /* malformed */ }
+        if (!permitWebContinuation(req, res, ctx)) return;
+        if (!patch) { json(res, 400, {}); return; }
+        const current = prefsViewer(req, url, ctx);
+        if (patch.epoch !== epoch || current?.epoch !== epoch || current.person !== first.person || current.guest || !current.canWrite) {
+          json(res, 403, {}); return;
+        }
+      }
+      try { json(res, 200, { epoch, writable: first.canWrite, reads: needsReads(ctx.dataDir, viewer, patch) }); }
+      catch { json(res, 500, {}); }
+    })();
     return true;
   }
   if (method === "POST" && path === "/ui/needs/ack") {

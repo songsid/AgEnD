@@ -1,3 +1,4 @@
+import { countNeeds, isRead, personalNotice, proposalNeed, updateNeedOf } from "/assets/needs-read.js";
 import {HostAlertActions,hostAlertText,hostAlertName,hostAlertDescription} from './host-alerts.js';
 import { dateTimeText, timeText } from "/assets/clock-text.js";
 import { modelSwitchText } from "/assets/model-observation.js";
@@ -36,7 +37,7 @@ import { decideProposal, installProposals } from "./agent-proposals.js";
 import { GeneralLocation } from "./general-location.js";
 import { runtimeUpdateText } from "./runtime-update-status.js";
 import { ContactNeedsItem, ContactSuggestionsGroup, isRestrictedSuggestion } from "./contact-needs.js";
-import { ContactVerifyNeed, contactVerifyCount, isContactVerify } from "./contact-verify-need.js";
+import { ContactVerifyNeed, isContactVerify } from "./contact-verify-need.js";
 import { RequestContextNeed } from "./request-context-control.js";
 import { HostDirectoryNotices, hostDirectoryNoticesOffered } from "./hub-host-security-notices.js";
 // M-3770 1.4: AgEnD's own update in Needs you — only a failure or "can't update here" (design §3.1).
@@ -260,9 +261,35 @@ export function groupNeeds(items) {
  */
 export const decisions = createStore({});
 
+register("needsRead", {
+  en: { show: "Show read", hide: "Hide read", mark: "Mark as read", undo: "Mark as unread", read: "Read", unread: "{0} unread",
+    hint: "Only you see this as read. It still needs your attention.", failed: "Couldn’t save your read status. Try again." },
+  "zh-TW": { show: "顯示已讀", hide: "隱藏已讀", mark: "標為已讀", undo: "標為未讀", read: "已讀", unread: "{0} 件未讀",
+    hint: "只有你會看到已讀狀態。這項要求仍在等你處理。", failed: "無法儲存已讀狀態，請再試一次。" },
+});
+
+function PersonalRead({ item }) {
+  const { needsReads, saveNeedsRead, savingNeedsRead } = useStore(appStore, s => ({ needsReads: s.needsReads, saveNeedsRead: s.saveNeedsRead, savingNeedsRead: s.savingNeedsRead }));
+  if (!saveNeedsRead) return null;
+  const read = isRead(item, needsReads);
+  const hide = personalNotice(item);
+  const save = async () => {
+    try { await saveNeedsRead(item, !read); }
+    catch { toast(t("needsRead.failed"), false); }
+  };
+  return html`<div class="n-personal n-actions">
+    <button type="button" class="btn btn-sm btn-ghost" disabled=${savingNeedsRead} title=${hide ? undefined : t("needsRead.hint")} onClick=${save}>
+      ${read ? t("needsRead.undo") : hide ? tn("quotaGotIt") : t("needsRead.mark")}</button>
+    ${read ? html`<span class="muted">${t("needsRead.read")}</span>` : null}
+    ${read && !hide ? html`<span class="muted">${t("needsRead.hint")}</span>` : null}
+  </div>`;
+}
+
 export function NeedsPanel({ navKey }) {
   const lease = useLease(navKey);
-  const { ready, needsLoaded, needs, chatOwner: owner, instances, connections, proposals } = useStore(appStore);
+  const app = useStore(appStore);
+  const { ready, needsLoaded, needs, chatOwner: owner, instances, connections, proposals, needsReads } = app;
+  const [showRead, setShowRead] = useState(false);
   // A tab opened before an upgrade has this panel but not the app.js that installs the list (it never set `proposals`):
   // install it here then. On a current page app.js already did, and this panel reads nothing itself (#1374).
   useEffect(() => { if (appStore.get().proposals === undefined) installProposals(); }, []);
@@ -274,7 +301,9 @@ export function NeedsPanel({ navKey }) {
   const names = useStore(namesStore);
   // #1630/#1722: a group is headed by the instance's leading name (the "Names" preference), as the sidebar shows it.
   const nameFor = (instance) => { const it = (instances || []).find((i) => i && i.name === instance); return it ? namesOf(it, names.primary).primary : instance; };
-  const items = Array.isArray(needs) ? needs : [];
+  const all = Array.isArray(needs) ? needs : [];
+  const hidden = item => personalNotice(item) && isRead(item, needsReads);
+  const items = showRead ? all : all.filter(item => !hidden(item));
   const [, tick] = useState(0);
   useEffect(() => { setTitle(tn("title")); }, [navKey]);
   // Ages move on: a redraw every 30 s while the panel is open (display only — nothing is read).
@@ -289,35 +318,48 @@ export function NeedsPanel({ navKey }) {
   const groups = groupNeeds(items.filter(item => !item.runtimeUpdate && !isRestrictedSuggestion(item) && !isContactVerify(item)));
   // M-3710: the verify line counts as the requests it stands for (as the badge and tab title do).
   // #4487 review P2: AgEnD's own update item — rendered, counted and weighed for the empty state from the one answer.
-  const updateInfo = useStore(updateStore).info, updateNeed = !!updateAttention(updateInfo);
-  const shownCount = items.length - suggestions.length + (suggestions.length ? 1 : 0) + asks.length + (verify ? contactVerifyCount(verify) - 1 : 0) + (updateNeed ? 1 : 0);
+  const updateInfo = useStore(updateStore).info, kind = updateAttention(updateInfo);
+  const updateRow = kind && updateNeedOf(updateInfo, kind);
+  const updateNeed = updateRow && (showRead || !hidden(updateRow));
+  const hasHidden = all.some(hidden) || (updateRow && hidden(updateRow));
+  const shownCount = countNeeds(app);
   if (updates.length) groups.push({ instance: "", items: updates });
   const nowMs = Date.now();
   return html`<div data-effect-panel="needs" class="panel p-needs">
     <${PanelHeader} title=${tn("title")} sub=${shownCount ? t("app.needsCount", shownCount) : null} />
     <div data-trust="panel-content" class="panel-body"><div class="col">
+      ${shownCount && app.saveNeedsRead ? html`<div class="n-actions n-read-summary">
+        <span class="muted">${t("needsRead.unread", countNeeds(app, needsReads))}</span>
+        ${hasHidden ? html`<button type="button" class="btn btn-sm" aria-expanded=${showRead} onClick=${() => setShowRead(!showRead)}>${t(showRead ? "needsRead.hide" : "needsRead.show")}</button>` : null}
+      </div>` : null}
       ${asks.length || decidedHere.length ? html`<section class="n-group n-proposals" aria-label=${tn("proposals")}>
         <h2 class="n-group-head">${tn("proposals")}</h2>
         ${asks.map((p) => html`<${ProposalItem} key=${p.id} proposal=${p} nowMs=${nowMs} />`)}
         ${decidedHere.map(([id, d]) => html`<${ProposalResult} key=${id} result=${d} />`)}
       </section>` : null}
-      ${verify ? html`<${ContactVerifyNeed} item=${verify} />` : null}
-      ${updateNeed ? html`<${UpdateNeedsItem} info=${updateInfo} deps=${cardDeps} settingsHref=${`${settingsPath("advanced")}#settings-update`} />` : null}
+      ${verify ? html`<${ContactVerifyNeed} item=${verify} /><${PersonalRead} item=${verify} />` : null}
+      ${updateNeed ? html`<${UpdateNeedsItem} info=${updateInfo} deps=${cardDeps} settingsHref=${`${settingsPath("advanced")}#settings-update`} /><${PersonalRead} item=${updateRow} />` : null}
       ${(!ready || needsLoaded === false) && !items.length && !asks.length && !updateNeed ? html`<${Skeleton} variant="rows" lines=${3} />`
-        : !items.length && !asks.length && !decidedHere.length ? updateNeed ? null : hostDirectoryNoticesOffered() ? html`<p class="muted">${tn("otherEmpty")}</p>` : html`<${Empty} icon="check" title=${tn("empty")} hint=${tn(chatApp ? "emptyHint" : "emptyHintWeb")} />`
+        : !items.length && !asks.length && !decidedHere.length ? updateNeed || hasHidden ? null : hostDirectoryNoticesOffered() ? html`<p class="muted">${tn("otherEmpty")}</p>` : html`<${Empty} icon="check" title=${tn("empty")} hint=${tn(chatApp ? "emptyHint" : "emptyHintWeb")} />`
         : groups.map((g) => html`<section key=${JSON.stringify([g.instance, g.items[0]?.type === "config", g.items[0]?.type === "host", !!g.items[0]?.runtimeUpdate, !g.instance && g.items[0]?.type === "hub", !g.instance && g.items[0]?.type === "backend"])} class="n-group" aria-label=${g.items[0]?.runtimeUpdate ? runtimeUpdateText("attention") : g.instance ? nameFor(g.instance) : g.items[0]?.type === "backend" ? tn("fleetSignIns") : g.items[0]?.type === "hub" ? tn("hubGroup") : ""}>
           <h2 class="n-group-head">${g.items[0]?.runtimeUpdate ? runtimeUpdateText("attention") : g.instance ? html`<a href=${chatPath(g.instance)} title=${g.instance}>${nameFor(g.instance)}</a>` : g.items[0]?.id==='host:monitoring-suggestion'?hostAlertText('monitoring'):g.items[0]?.type==='host'?hostAlertText('title'):g.items[0]?.type === "config" ? t("app.settings") : g.items[0]?.type === "hub" ? tn("hubGroup") : tn(g.items.some(i => i.type === "backend") ? "fleetSignIns" : "noAssignee")}</h2>
-          ${g.items.map((item) => item.id === 'host:monitoring-suggestion'
+          ${g.items.map((item) => html`<${ReadRow} key=${item.id} item=${item}>
+          ${item.id === 'host:monitoring-suggestion'
             ? html`<a class="n-detail" key=${item.id} href=${sectionPath('notifications')+'#host-monitoring'}>${hostAlertText('suggest')}</a>`
             : item.reason === "request_context_cutover" ? html`<${RequestContextNeed} key=${item.id} item=${item} />` : item.type === "contact"
             // M-3339: a contact request or the restricted-mode suggestion — its own card (contact-needs.js; references only).
             ? html`<${ContactNeedsItem} key=${item.id} item=${item} />`
-            : html`<${NeedsItem} key=${item.id} item=${item} nowMs=${nowMs} owner=${owner} agentName=${nameFor(item.instance)} nameFor=${nameFor} />`)}
-        </section>`).concat(suggestions.length ? [html`<${ContactSuggestionsGroup} key="contact-suggestions" items=${suggestions} />`] : [])}
+            : html`<${NeedsItem} key=${item.id} item=${item} nowMs=${nowMs} owner=${owner} agentName=${nameFor(item.instance)} nameFor=${nameFor} />`}<//>`)}
+        </section>`).concat(suggestions.length ? [html`<${ContactSuggestionsGroup} ReadRow=${ReadRow} key="contact-suggestions" items=${suggestions} />`] : [])}
       <${HostDirectoryNotices} />
       <${NotifyToggle} />
     </div></div>
   </div>`;
+}
+
+function ReadRow({ item, children }) {
+  const inline = item.type === "backend" && item.reason === "backend_signin";
+  return html`${children}${inline ? null : html`<${PersonalRead} item=${item} />`}`;
 }
 
 function promptActions(item) {
@@ -600,6 +642,7 @@ function NeedsItem({ item, nowMs, owner, agentName, nameFor }) {
             <${Icon} name="check" size=${14} />${ack === "busy" ? tn("acknowledging") : item.deliveryCount ? tn("acknowledgeGroup", item.deliveryCount) : tn("acknowledge")}</button>` : null}
         ${(item.reason === "auth_paused" || item.reason === "backend_signin") && item.signIn && signInOffered() ? html`<button type="button" class="btn btn-sm btn-primary" onClick=${() => openSignIn(item.signIn)}>${tn("signIn")}</button>` : null}
         ${item.reason === "backend_signin" && item.signInChecklist && signInOffered() ? html`<button type="button" class="btn btn-sm" disabled=${!!dismissAck} onClick=${dismissSignIn}>${dismissAck === "busy" ? tn("signInDismissing") : tn("signInDismiss")}</button>` : null}
+        ${item.type === "backend" && item.reason === "backend_signin" ? html`<${PersonalRead} item=${item} />` : null}
         ${item.type === "task" && item.card ? html`<a class="btn btn-sm" href=${`/ui/fleet?card=${encodeURIComponent(item.card.code)}`}>${tn("openCard")}</a>` : null}
         ${item.runtimeUpdate ? html`<a class="btn btn-sm" href="/settings/runtimes">${runtimeUpdateText("open")}</a>` : null}
         ${item.kiroChoice === true ? html`<a class="btn btn-sm" href="https://github.com/songsid/AgEnD/blob/main/src/general-knowledge/skills/kiro-engine-migration/SKILL.md" target="_blank" rel="noopener noreferrer">${tn("kiroMigration")}</a>` : null}
@@ -688,6 +731,7 @@ function ProposalItem({ proposal: p, nowMs }) {
     <div class="n-body">
       <div class="n-title"><strong>${tn("proposalFrom", p.requested_by)}</strong><span class="n-age">${age(p.requested_at, nowMs)} · ${minutes >= 1 ? tn("expiresIn", minutes) : tn("expiresSoon")}</span></div>
       <ul class="n-detail">${proposalLines(p.summary).map((line, i) => html`<li key=${i}>${line}</li>`)}</ul>
+      <${PersonalRead} item=${proposalNeed(p)} />
       <p class="note">${tn("proposalHint")}</p>
       ${failed ? html`<p class="note n-proposal-error" role="alert">${failed}</p>` : null}
       <div class="n-actions">

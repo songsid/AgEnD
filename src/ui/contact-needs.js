@@ -108,11 +108,11 @@ export const isRestrictedSuggestion = (item) => item?.type === "contact" && item
  * low-key group, closed until opened — "N existing ClassicBot rooms can switch to restricted mode" — each room's card
  * (switch / preview / later) inside it.
  */
-export function ContactSuggestionsGroup({ items }) {
+export function ContactSuggestionsGroup({ items, ReadRow }) {
   if (!items?.length) return null;
   return html`<details class="n-group n-suggestions" data-trust="permission">
     <summary class="n-group-head">${ca("suggestGroup", items.length)}</summary>
-    ${items.map((item) => html`<${ContactNeedsItem} key=${item.id} item=${item} />`)}
+    ${items.map((item) => ReadRow ? html`<${ReadRow} key=${item.id} item=${item}><${ContactNeedsItem} item=${item} /><//>` : html`<${ContactNeedsItem} key=${item.id} item=${item} />`)}
   </details>`;
 }
 

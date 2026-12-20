@@ -216,3 +216,38 @@ it("M3519 poll retains a safety-review empty card and its derived Needs item", a
   expect(h.json().prompts).toMatchObject([{ instance: "demo", actions: [] }]);
   expect(h.json().needs).toMatchObject([{ instance: "demo", type: "prompt", actions: [] }]);
 });
+
+describe("personal Needs you reads (#5629)", () => {
+  it("shares only within a bound viewer on this Fleet, checks the page epoch, and never acknowledges", async () => {
+    const { mkdtempSync, rmSync, readdirSync, readFileSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const dataDir = mkdtempSync(join((await import("node:os")).tmpdir(), "needs-read-"));
+    try {
+      const store = new WebSessionStore(), c = ctx(store, { dataDir });
+      const login = (userId?: string) => store.create({ tier: "admin", surface: "local", label: "test", tokenEpoch: tokenEpoch(token),
+        ...(userId ? { owner: { adapterId: "dc", userId } } : {}) });
+      const a = login("123"), b = login("456"), local1 = login(), local2 = login();
+      const call = async (s: ReturnType<typeof login>, body?: unknown, csrf = true) => {
+        const h = request("/ui/needs/read", body ? "POST" : "GET", { cookie: `agend_session=${s.sessionId}`, origin: local,
+          ...(csrf ? { "x-agend-csrf": csrfTokenFor(s.sessionId) } : {}) });
+        handleWebRequest(h.req as never, h.res as never, new URL(h.req.url, local), c);
+        if (body) h.feed(body);
+        await flush();
+        return h;
+      };
+      const key = "a".repeat(16), revision = "b".repeat(16), patch = { key, revision, epoch: a.record.handle, read: true };
+      expect((await call(a, patch, false)).status()).toBe(401);
+      expect((await call(a, { ...patch, key: "delivery:d1" })).status()).toBe(400);
+      expect((await call(b, patch)).status()).toBe(403);
+      expect((await call(a, patch)).status()).toBe(200);
+      expect((await call(login("123"))).json().reads).toEqual({ [key]: revision });
+      expect((await call(b)).json().reads).toEqual({});
+      expect((await call(local1, { ...patch, epoch: local1.record.handle })).status()).toBe(200);
+      expect((await call(local2)).json().reads).toEqual({});
+      for (const file of readdirSync(dataDir)) expect(JSON.parse(readFileSync(join(dataDir, file), "utf8"))).toEqual([[key, revision]]);
+      expect((await call(a, { ...patch, revision: key, read: false })).json().reads).toEqual({ [key]: revision });
+      expect((await call(a, { ...patch, read: false })).json().reads).toEqual({});
+      expect(c.acknowledgeNeedsItem).not.toHaveBeenCalled();
+    } finally { rmSync(dataDir, { recursive: true, force: true }); }
+  });
+});

@@ -1,3 +1,4 @@
+import { updateNeedOf } from "./needs-read.js";
 // M-2738 (#3332): updating AgEnD from the web — the app-wide line (a new version for admins, the update's progress in
 // every open tab, its failure, and the reload a tab still on the old version needs) and the one confirmation, shared by
 // the line, Settings → Advanced's "Version and update" card and /update typed in a chat. The update is the server's:
@@ -84,7 +85,12 @@ export const updateStore = createStore({ info: null, loadedVersion: null, skew: 
   dismissed: remembered(DISMISSED_KEY), reloadDismissed: null, log: null, laterHub: remembered(LATER_HUB_KEY), cardOpen: false, cardAsking: false });
 // #4487 review P2: AgEnD's own update item (a failure, or can't update here) counts in Needs you like any other — its badge,
 // the tab's and the page's count and empty state read it from appStore (app-shell.js needsCount; panel-needs.js).
-updateStore.subscribe((st) => { const n = updateAttention(st && st.info) ? 1 : 0; if ((appStore.get().updateNeeds || 0) !== n) appStore.set({ updateNeeds: n }); });
+updateStore.subscribe(st => {
+  const kind = updateAttention(st?.info);
+  const updateRow = kind ? updateNeedOf(st.info, kind) : null;
+  if (JSON.stringify(appStore.get().updateRow ?? null) !== JSON.stringify(updateRow))
+    appStore.set({ updateNeeds: kind ? 1 : 0, updateRow });
+});
 
 /** Semver "a > b" (major.minor.patch, then a release over its prereleases, then prerelease identifiers) — the server's rule. */
 export function newerVersion(a, b) {
