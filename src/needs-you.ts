@@ -47,6 +47,10 @@ export interface NeedsYouItem {
     /** M-4558: no discard digest could be made (a nested repository, or a worktree that couldn't be read): Discard keeps
      *  it until the person has cleaned it up. */
     unchecked?: true };
+  /** Digest only. The web gets the count and range, never a writable list of IDs. */
+  deliveryIds?: readonly string[];
+  deliveryCount?: number;
+  newestSince?: number;
   /** missed (Telegram downtime): the persisted row; Acknowledge offered. */
   missedId?: string;
   /** auth_paused (#2233): the login the dashboard can sign in for it (its backend, and its credential profile). */
@@ -507,6 +511,30 @@ export function deriveNeedsYou(inputs: NeedsYouInputs): NeedsYouItem[] {
     (oldest.get(a.instance)! - oldest.get(b.instance)!) || a.instance.localeCompare(b.instance) || (a.since - b.since) || a.id.localeCompare(b.id));
 }
 
+/** Collapse only after routing. Keep the oldest row in place and preserve the
+ * individual IDs in the source list for notification, refresh and replay checks. */
+export function deliveryDigest(items: readonly NeedsYouItem[]): NeedsYouItem[] {
+  const eligible = (item: NeedsYouItem) => item.type === "delivery" && item.reason === "delivery_uncertain" && !!item.deliveryId;
+  const groups = new Map<string, NeedsYouItem[]>();
+  for (const item of items) {
+    if (!eligible(item)) continue;
+    const group = groups.get(item.instance);
+    if (group) group.push(item);
+    else groups.set(item.instance, [item]);
+  }
+  const rows: NeedsYouItem[] = [];
+  for (const item of items) {
+    const group = eligible(item) && groups.get(item.instance);
+    if (!group || group.length < 2) rows.push(item);
+    else if (item === group[0]) {
+      const { deliveryId: _single, ...row } = item;
+      rows.push({ ...row, detail: "", deliveryIds: group.map(i => i.deliveryId!), deliveryCount: group.length,
+        newestSince: group[group.length - 1].since });
+    }
+  }
+  return rows;
+}
+
 /** §5.0: the items a world's chat surfaces show — only those whose instance it owns. */
 export function itemsForWorld(items: readonly NeedsYouItem[], world: string): NeedsYouItem[] {
   return items.filter(item => item.owner === world);
@@ -532,6 +560,11 @@ export function ageLabel(sinceMs: number, nowMs: number): string {
   if (minutes < 60) return `${minutes}m`;
   const hours = Math.floor(minutes / 60);
   return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
+}
+
+export function digestAge(item: NeedsYouItem, nowMs: number): string {
+  const oldest = ageLabel(item.since, nowMs);
+  return item.newestSince === undefined ? oldest : `${oldest} → ${ageLabel(item.newestSince, nowMs)}`;
 }
 
 /**
@@ -587,14 +620,14 @@ export function renderLiveMessage(
   if (lines.length === 0) return { text: t("needs.live_empty"), ackable: [] };
   const shown = lines.slice(0, LIVE_MAX_LINES);
   const body = shown.map(l => {
-    const age = ageLabel(l.item.since, nowMs);
+    const age = digestAge(l.item, nowMs);
     const who = l.name ?? l.item.instance;
     const head = `• ${l.item.instance ? `${who} — ` : ""}${l.title} (${age})`;
     return l.link ? `${head} · ${l.link}` : head;
   });
   if (lines.length > shown.length) body.push(t("needs.live_more", lines.length - shown.length));
   const ackable = shown.filter(l => l.item.type === "delivery" || l.item.type === "missed").map(l => l.item)
-    .sort((a, b) => b.since - a.since).slice(0, LIVE_MAX_ACKS);
+    .sort((a, b) => (b.newestSince ?? b.since) - (a.newestSince ?? a.since)).slice(0, LIVE_MAX_ACKS);
   const tasks = shown.filter(l => l.item.type === "task" && l.item.card).map(l => l.item).slice(0, LIVE_MAX_TASKS);
   return { text: [t(header, lines.length), ...body].join("\n"), ackable: [...ackable, ...tasks] };
 }
