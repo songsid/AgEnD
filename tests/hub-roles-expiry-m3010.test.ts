@@ -37,8 +37,9 @@ function fixture(){
 describe("inactive role expiry settlement",()=>{
  it("plans only unsettled terms and rereads changed or removed deadlines",async()=>{
   const w=fixture();expect(w.settlement.nextExpiry()).toBe(200);
+  expect(w.settlement.scheduleUnchanged()).toBe(true);
   const p=w.saved();p.assignments[0]!.expiresAt=300;
-  w.db.prepare("UPDATE hub_group_policy SET body=?").run(JSON.stringify(p));expect(w.settlement.nextExpiry()).toBe(300);
+  w.db.prepare("UPDATE hub_group_policy SET body=?").run(JSON.stringify(p));expect(w.settlement.scheduleUnchanged()).toBe(false);expect(w.settlement.nextExpiry()).toBe(300);
   w.time(200);expect(await w.settlement.settle()).toEqual({ok:true,settled:1});expect(w.settlement.nextExpiry()).toBeNull();
   p.assignments[0]!.expiresAt=400;w.db.prepare("UPDATE hub_group_policy SET body=?").run(JSON.stringify(p));expect(w.settlement.nextExpiry()).toBe(400);
   p.assignments=[];w.db.prepare("UPDATE hub_group_policy SET body=?").run(JSON.stringify(p));expect(w.settlement.nextExpiry()).toBeNull();
