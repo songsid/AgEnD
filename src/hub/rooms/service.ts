@@ -1621,16 +1621,16 @@ export class HubGroupRooms {
       if (!b.poll && row.asker_member !== member.id) throw new HubButtonRefusal("not-asker");
       const { picked, digest } = this.buttons.selection(b, body);
       const dup = db.prepare("SELECT set_id,digest FROM hub_room_button_operations WHERE room_id=? AND member_id=? AND idempotency_key=?").get(id, member.id, body.idempotencyKey) as { set_id: string; digest: string } | undefined;
-      if (dup) { if (dup.set_id !== body.setId || dup.digest !== digest) throw new HubRoomRefusal(409, "conflict"); return { answer, click: null as PostRow | null, line: null as PostRow | null, changed: false, expiredNow: false, next: null as number | null }; }
+      if (dup) { if (dup.set_id !== body.setId || dup.digest !== digest) throw new HubRoomRefusal(409, "conflict"); return { answer, click: null as PostRow | null, expiredClosed: null as { roomId: string; answerSequence: number; answerMessage: RoomMessage; lineId: string | null; lineSequence: number; lineMessage: RoomMessage | null } | null, changed: false, expiredNow: false, next: null as number | null }; }
       // W2-19 (P8f): enforce the deadline authoritatively inside click without stalling on unrelated due sets;
       // if this target set is already past its deadline, close only this row once, emit its transition, and refuse.
       const now = this.core.now();
       if (row.state === "open" && now >= row.expires_at) {
         const closed = this.closeButtonRow(db, tx, row, now);
         return {
-          answer: closed?.answer ?? answer,
+          answer,
           click: null as PostRow | null,
-          line: closed?.line ?? null,
+          expiredClosed: closed,
           changed: !!closed,
           expiredNow: true,
           next: this.buttons.nextDeadline(db),
@@ -1654,10 +1654,10 @@ export class HubGroupRooms {
         this.buttons.voted(db, row);
       }
       db.prepare("INSERT INTO hub_room_button_operations VALUES(?,?,?,?,?)").run(id, member.id, body.idempotencyKey, body.setId, digest);
-      return { answer, click, line: null as PostRow | null, changed: true, expiredNow: false, next: null as number | null };
+      return { answer, click, expiredClosed: null as { roomId: string; answerSequence: number; answerMessage: RoomMessage; lineId: string | null; lineSequence: number; lineMessage: RoomMessage | null } | null, changed: true, expiredNow: false, next: null as number | null };
     }, this.fence(ctx));
     if (done.expiredNow) {
-      if (done.changed) this.publishClosedButtons([{ answer: done.answer, line: done.line }]);
+      if (done.expiredClosed) this.publishClosedButtons([done.expiredClosed]);
       this.armButtons(undefined, done.next);
       throw new HubButtonRefusal("expired", 409);
     }
@@ -1729,13 +1729,16 @@ export class HubGroupRooms {
     }, Math.min(wait, 2 ** 31 - 1));
     this.buttonsTimer.unref?.();
   }
-  /** Close one due button/poll row inside an open write transaction; returns null when already closed (zero duplicate effects). */
-  private closeButtonRow(db: DB, tx: HubTx, row: RoomButtonsRow, now: number): { answer: PostRow; line: PostRow | null } | null {
+  /** Close one due button/poll row inside an open write transaction; projects messages using `db` (zero extra atomic() calls). */
+  private closeButtonRow(db: DB, tx: HubTx, row: RoomButtonsRow, now: number): {
+    roomId: string; answerSequence: number; answerMessage: RoomMessage;
+    lineId: string | null; lineSequence: number; lineMessage: RoomMessage | null;
+  } | null {
     const b = this.buttons.choices(row);
     const answer = db.prepare("SELECT * FROM hub_room_posts WHERE id=?").get(row.post_id) as PostRow | undefined;
     if (!b?.poll || !answer) {
       if (!this.buttons.close(db, row, now, "expired")) return null;
-      return answer ? { answer, line: null } : null;
+      return answer ? { roomId: answer.room_id, answerSequence: answer.sequence, answerMessage: this.projection(answer, db), lineId: null, lineSequence: 0, lineMessage: null } : null;
     }
     if (!this.buttons.close(db, row, now, "closed")) return null;
     const votes = this.buttons.votes(db, row.id);
@@ -1753,14 +1756,24 @@ export class HubGroupRooms {
     if (d && agentHere && askerHere && !room.archived)
       this.agents.enqueue(db, tx, { ...line, mentions: JSON.stringify([answer.author_id]) }, d.asker_member, { asker: d.asker, name: "Poll results", text });
     this.core.audit(tx, { requestId: row.id, actor: { kind: "local-host" }, action: "room.poll-closed", result: "completed", roomId: row.room_id, messageId: line.id, contentRef: line.content_ref });
-    return { answer, line };
+    return {
+      roomId: answer.room_id,
+      answerSequence: answer.sequence,
+      answerMessage: this.projection(answer, db),
+      lineId: line.id,
+      lineSequence: line.sequence,
+      lineMessage: this.projection(line, db),
+    };
   }
-  private publishClosedButtons(closed: Array<{ answer: PostRow; line: PostRow | null }>): void {
-    for (const { answer, line } of closed) {
-      this.emit({ type: "message.updated", roomId: answer.room_id, data: { roomId: answer.room_id, message: this.projection(answer) }, sequence: answer.sequence });
-      if (line) { this.emit({ type: "message.added", roomId: line.room_id, data: { roomId: line.room_id, message: this.projection(line) }, sequence: line.sequence }); this.agents.publishQueued(line.id); }
+  private publishClosedButtons(closed: Array<{ roomId: string; answerSequence: number; answerMessage: RoomMessage; lineId: string | null; lineSequence: number; lineMessage: RoomMessage | null }>): void {
+    for (const item of closed) {
+      this.emit({ type: "message.updated", roomId: item.roomId, data: { roomId: item.roomId, message: item.answerMessage }, sequence: item.answerSequence });
+      if (item.lineId && item.lineMessage) {
+        this.emit({ type: "message.added", roomId: item.roomId, data: { roomId: item.roomId, message: item.lineMessage }, sequence: item.lineSequence });
+        this.agents.publishQueued(item.lineId);
+      }
     }
-    if (closed.some(x => x.line)) this.agents.wake();
+    if (closed.some(x => x.lineId !== null)) this.agents.wake();
   }
   /**
    * M-3127 B / W2-19: close at most ROOM_BUTTONS_CLOSE_BATCH (32) sets past their deadline in one transaction,
@@ -1770,7 +1783,7 @@ export class HubGroupRooms {
     if (this.buttonsClosed || !this.core.live()) return { closed: 0, next: null };
     const limit = scope?.limit ?? ROOM_BUTTONS_CLOSE_BATCH;
     const out = this.core.atomic((db, tx) => {
-      const changed: { answer: PostRow; line: PostRow | null }[] = [];
+      const changed: Array<{ roomId: string; answerSequence: number; answerMessage: RoomMessage; lineId: string | null; lineSequence: number; lineMessage: RoomMessage | null }> = [];
       const rows = scope?.roomId ? this.buttons.dueInRoom(db, scope.roomId, limit) : this.buttons.due(db, limit);
       for (const row of rows) {
         const res = this.closeButtonRow(db, tx, row, this.core.now());
