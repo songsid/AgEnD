@@ -1,3 +1,4 @@
+import { linuxAdapters } from "../src/linux-runtime-identity.js";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { page, settle, h, type AppPage } from "./helpers/app-harness.js";
@@ -1161,6 +1162,7 @@ it("selects a paired target explicitly and invalidates readiness when the name c
   const input=p.root.querySelector("dialog input");
   input.value="Atlas";fire(input,"input");await settle(4);
   const [cli,account]=p.root.querySelectorAll("dialog select");
+  expect([...cli.querySelectorAll("option")].map(option=>option.value).filter(Boolean)).toEqual(linuxAdapters);
   cli.value="codex";fire(cli,"change");await settle(4);
   account.value="work";fire(account,"change");await settle(4);
   button("Check readiness").click();await settle(6);

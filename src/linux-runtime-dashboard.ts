@@ -1,6 +1,7 @@
 /** Acceptance hosts supply lifecycle and storage. Production has no Linux config writer. */
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import { linuxAdapters } from "./linux-runtime-identity.js";
 import type { AgentRuntimeChanges, LinuxMove } from "./agent-runtime-change.js";
 import type { LinuxPairings } from "./linux-runtime-pairing.js";
 import type { InstanceConfig } from "./types.js";
@@ -10,7 +11,7 @@ const check = z.object({
   name: z.string().min(1).max(128).regex(/^[^/\\\x00-\x1f\x7f]+$/),
   revision: z.string().regex(/^[a-f0-9]{64}$/).nullable(),
   machineId: z.string().uuid(), generation: z.number().int().positive(),
-  backend: z.enum(["claude-code","codex"]), account: alias,
+  backend: z.enum(linuxAdapters), account: alias,
   permission: z.enum(["read-only","workspace-write"]),
   workspace: z.discriminatedUnion("kind", [
     z.object({ kind:z.literal("private") }).strict(),

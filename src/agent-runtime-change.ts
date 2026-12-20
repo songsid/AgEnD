@@ -45,7 +45,7 @@ export interface LinuxMove {
   requestId: string;
   expectedRevision: string;
   machineId: string;
-  backend: "claude-code" | "codex";
+  backend: import("./linux-runtime-inventory.js").LinuxBackend;
   selection: import("./linux-runtime-readiness.js").LinuxSelection;
   generation: number;
 }
