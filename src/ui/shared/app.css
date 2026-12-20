@@ -2845,6 +2845,13 @@ textarea.s-yaml { white-space: pre; overflow-x: auto; }
 .n-title strong, .n-notify-title strong { font-size: var(--fs-sm); }
 .n-age { color: var(--text-3); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
 .n-detail, .n-notify-note { color: var(--text-2); font-size: var(--fs-sm); overflow-wrap: anywhere; white-space: pre-wrap; }
+/* M-4863 (#5607): quota-paused account group — expandable agent list and resume-failed note. */
+.n-quota-agents { white-space: normal; }
+.n-quota-agents > summary { cursor: pointer; }
+.n-quota-agents > ul { margin: var(--s-1) 0 0; padding-left: 1.2em; display: flex; flex-direction: column; gap: 2px; }
+.n-quota-agents a { color: var(--text); }
+.n-quota-agents a:hover { text-decoration: underline; }
+.n-quota-resume-failed { color: var(--warn); }
 .n-actions, .n-notify-actions { display: flex; gap: var(--s-2); flex-wrap: wrap; margin-top: var(--s-1); }
 /* Keep the native policy choices complete on a phone; their wording is not clipped or translated. */
 .n-policy-recourse .n-actions > button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }

@@ -2604,8 +2604,8 @@ export class Daemon extends EventEmitter {
   static readonly USAGE_LIMIT_RESET = /^Usage limit reset\b/i;
   /** Repeats of one usage pause ("reached again" every few minutes) collapse into the first notice for this long. */
   static readonly USAGE_PAUSE_NOTICE_WINDOW_MS = 30 * 60_000;
-  /** The usage-pause notice told last: when (monotonic), Claude's words for the reset, and that reset (wall clock). */
-  private usagePauseNotice: { at: number; when: string; resetAt: number | null } | null = null;
+  /** The usage-pause notice told last: when (monotonic and wall clock), Claude's words for the reset, and that reset (wall clock). */
+  private usagePauseNotice: { at: number; wallAt: number; when: string; resetAt: number | null } | null = null;
 
   /** Coarse status for the representative quota hint; never exports model names or transcript text. */
   quotaPaused(): boolean {
@@ -2614,6 +2614,16 @@ export class Daemon extends EventEmitter {
     return !!pause && (pause.resetAt === null
       ? performance.now() - pause.at < Daemon.USAGE_PAUSE_NOTICE_WINDOW_MS
       : Date.now() < pause.resetAt);
+  }
+
+  /** M-4863 (#5607): active Claude usage-pause window details for Needs you account grouping (null when not active). */
+  usagePauseInfo(): { since: number; resetAt: number | null } | null {
+    const pause = this.usagePauseNotice;
+    if (!pause) return null;
+    const active = pause.resetAt === null
+      ? performance.now() - pause.at < Daemon.USAGE_PAUSE_NOTICE_WINDOW_MS
+      : Date.now() < pause.resetAt;
+    return active ? { since: pause.wallAt, resetAt: pause.resetAt } : null;
   }
 
   /** #3186 review: the lifecycle's second opinion dropped the notice (usage has capacity): nothing was told. */
@@ -2646,7 +2656,7 @@ export class Daemon extends EventEmitter {
       this.logger.debug({ when }, "Claude usage-limit note repeats a pause already told — collapsed");
       return;
     }
-    this.usagePauseNotice = { at: now, when, resetAt };
+    this.usagePauseNotice = { at: now, wallAt: wallNow, when, resetAt };
     this.emit("pty_error", { name: this.name, type: "quota", action: "notify", verifyQuota: true, skipCooldown: true, skipRecoveryWait: true,
       message: `Claude Code usage limit reached — paused; continuing automatically ${when}`,
       notice: quotaPausedLine("Claude", "usage", claudeResetTime(when)) });

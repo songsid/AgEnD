@@ -883,6 +883,44 @@ export async function getUsageSnapshot(force = false, providerIds?: Iterable<str
   return projectUsage(await usage(force, opts.allowStale === true), providerIds);
 }
 
+/**
+ * M-4863 (#5607): read-only lookup of a provider's cached reset time (epoch ms) from the in-memory usage cache.
+ * Never triggers a vendor read or disk I/O. Ignores `resetKind === "expiry"` (bonus-credit expiry is not a reset).
+ * When one or more windows are exhausted (≥ 100% or used ≥ limit), returns the latest exhausted reset time so the
+ * account is not reported reset while a longer window is still full; otherwise returns the highest-used window's reset.
+ */
+export function cachedAccountResetAt(providerId: string): number | null {
+  const row = cache?.payload.providers.find(p => p.id === providerId);
+  if (!row?.metrics?.length) return null;
+  let exhaustedMax: number | null = null;
+  let bestScore = -1;
+  let bestNonModel = false;
+  let bestReset: number | null = null;
+  for (const m of row.metrics) {
+    if (m.resetKind === "expiry" || typeof m.resetsAt !== "string") continue;
+    const ms = Date.parse(m.resetsAt);
+    if (!Number.isFinite(ms)) continue;
+    const ratio = m.type === "percent" && typeof m.used === "number"
+      ? m.used / 100
+      : m.type === "dollars" && typeof m.used === "number" && typeof m.limit === "number" && m.limit > 0
+        ? m.used / m.limit
+        : -1;
+    if (ratio >= 1) {
+      exhaustedMax = exhaustedMax === null ? ms : Math.max(exhaustedMax, ms);
+    } else if (ratio >= 0) {
+      const nonModel = m.scope !== "model";
+      if (ratio > bestScore || (ratio === bestScore && nonModel && !bestNonModel)) {
+        bestScore = ratio;
+        bestNonModel = nonModel;
+        bestReset = ms;
+      }
+    } else if (bestReset === null) {
+      bestReset = ms;
+    }
+  }
+  return exhaustedMax ?? bestReset;
+}
+
 function currentRows(snapshot: UsagePayload): UsagePayload {
   const providers = snapshot.providers.filter(currentReading);
   return providers.length === snapshot.providers.length ? snapshot : { ...snapshot, providers };

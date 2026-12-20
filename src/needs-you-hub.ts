@@ -26,8 +26,8 @@ import { writeFileAtomic } from "./backend/kiro-engine-ledger.js";
 import type { ChannelAdapter } from "./channel/types.js";
 import { isMessageEditLoss } from "./channel/message-edit-errors.js";
 import {
-  deliveryDigest, digestAge, deriveNeedsYou, itemsForWorld, itemsForLane, lanesOf, renderLiveMessage, renderSignature, messageLink, instanceLink,
-  type BackendSignInInput, type DeliveryInput, type InstanceInput, type MissedOfflineInput, type NeedsYouItem, type PromptInput, type TaskInput, type WorldPlace,
+  deliveryDigest, digestAge, deriveNeedsYou, formatQuotaResetTime, itemsForWorld, itemsForLane, lanesOf, quotaDigest, quotaStateHash, renderLiveMessage, renderSignature, messageLink, instanceLink,
+  type BackendSignInInput, type DeliveryInput, type InstanceInput, type MissedOfflineInput, type NeedsYouItem, type PromptInput, type QuotaGroup, type TaskInput, type WorldPlace,
 } from "./needs-you.js";
 import { GroupMembership, topicUrl } from "./topic-link.js";
 import { NeedsYouLiveMessage, canonicalTarget, samePlace, type LiveAcks, type LivePointer, type LiveTarget } from "./needs-you-live.js";
@@ -39,6 +39,8 @@ export const TASK_REPLY_TTL_MS = 10 * 60_000;
 export const TASK_REPLY_MAX = 32;
 const BACKSTOP_MS = 10_000;
 const ATTENTION_WINDOW_MS = 24 * 60 * 60_000;
+/** M-4863 (#5607): a dismissed quota-account line returns on its own after this ceiling even if nothing else changed. */
+export const QUOTA_ACK_CEILING_MS = 24 * 60 * 60_000;
 /** awaiting_input pings (DM, browser) only once it has lasted this long; the list itself is never delayed (§6.3). */
 export const AWAITING_PING_MIN_MS = 5_000;
 const DM_MIN_MS = 60_000;
@@ -183,10 +185,21 @@ interface AckEntry {
   missedId?: string;
   /** M-3749: Acknowledge dismisses this instance's missing-MCP item. */
   mcpMissing?: true;
+  /** M-4863 (#5607): "Got it" dismisses this account's quota-paused group until state changes or ceiling passes. */
+  quotaAck?: QuotaGroup;
   card?: { code: string; version: number };
   instance: string;
   /** #2352: the lane whose message showed it (absent: General). */
   lane?: string;
+}
+
+interface QuotaAckRecord {
+  stateHash: string;
+  agents: string[];
+  resetsAt: number | null;
+  resumeFailedAgents: string[];
+  dismissedAt: number;
+  by: string;
 }
 
 export interface AckCallback {
@@ -199,8 +212,8 @@ export interface AckCallback {
   ack?(notice?: string): void;
 }
 
-/** What the web receives: the items without their chat coordinates. */
-export type WebNeedsItem = Omit<NeedsYouItem, "promptAt" | "deliveryIds">;
+/** What the web receives: the items without their chat coordinates or internal grouping scratch fields. */
+export type WebNeedsItem = Omit<NeedsYouItem, "promptAt" | "deliveryIds" | "usageAccount">;
 
 /** What a renderer is built for, besides its adapter: platform and group. */
 function placeKey(place: WorldPlace): string {
@@ -245,10 +258,13 @@ export class NeedsYouHub {
 
   /** #1990: a DM links into the group only for a confirmed member. */
   private readonly membership: GroupMembership;
+  /** M-4863 (#5607): persisted per-account "Got it" acknowledgements (needs-you-quota-acks.json, mode 0o600). */
+  private readonly quotaAcks = new Map<string, QuotaAckRecord>();
 
   constructor(private readonly ctx: NeedsYouHubContext) {
     this.membership = new GroupMembership({ now: () => ctx.mono() });
     this.replyReceipts = new PromptReplyReceipts(join(ctx.dataDir, "needs-you-replies.json"), () => ctx.now());
+    this.loadQuotaAcks();
   }
 
   start(): void {
@@ -266,10 +282,120 @@ export class NeedsYouHub {
   // Keep recent rendered groups across SSE replacements so a click in flight
   // cannot pick up new arrivals. Unknown/evicted keys never select by agent.
   private readonly webGroups = new Map<string, readonly string[]>();
+  private readonly webQuotaGroups = new Map<string, QuotaGroup>();
+
+  private quotaAckPath(): string { return join(this.ctx.dataDir, "needs-you-quota-acks.json"); }
+
+  private loadQuotaAcks(): void {
+    try {
+      const parsed = JSON.parse(readFileSync(this.quotaAckPath(), "utf8")) as unknown;
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
+      for (const [accountKey, raw] of Object.entries(parsed as Record<string, unknown>)) {
+        const v = raw as Partial<QuotaAckRecord>;
+        if (!v || typeof v !== "object") continue;
+        if (typeof v.stateHash !== "string" || !Array.isArray(v.agents) || !v.agents.every(a => typeof a === "string")) continue;
+        if (v.resetsAt !== null && (typeof v.resetsAt !== "number" || !Number.isFinite(v.resetsAt))) continue;
+        if (!Array.isArray(v.resumeFailedAgents) || !v.resumeFailedAgents.every(a => typeof a === "string")) continue;
+        if (typeof v.dismissedAt !== "number" || !Number.isFinite(v.dismissedAt) || typeof v.by !== "string") continue;
+        this.quotaAcks.set(accountKey, {
+          stateHash: v.stateHash,
+          agents: [...new Set(v.agents)].sort(),
+          resetsAt: v.resetsAt,
+          resumeFailedAgents: [...new Set(v.resumeFailedAgents)].sort(),
+          dismissedAt: v.dismissedAt,
+          by: v.by,
+        });
+      }
+    } catch { /* missing or unreadable: start empty */ }
+  }
+
+  private saveQuotaAcks(): boolean {
+    const out: Record<string, QuotaAckRecord> = {};
+    for (const [k, v] of this.quotaAcks) out[k] = v;
+    try {
+      writeFileAtomic(this.quotaAckPath(), JSON.stringify(out, null, 2) + "\n");
+      return true;
+    } catch (err) {
+      this.ctx.log("warn", "Needs you: could not save quota acknowledgements", { err: String((err as Error)?.message ?? err) });
+      return false;
+    }
+  }
+
+  private isQuotaDismissed(group: QuotaGroup, nowMs: number): boolean {
+    const rec = this.quotaAcks.get(group.accountKey);
+    if (!rec) return false;
+    // Trigger 4: 24 h ceiling.
+    if (nowMs - rec.dismissedAt >= QUOTA_ACK_CEILING_MS) return false;
+    // Trigger 2: known reset time passed while agents are still paused (only if dismissed before that reset).
+    const effectiveReset = rec.resetsAt ?? group.resetsAt;
+    if (effectiveReset !== null && nowMs >= effectiveReset && rec.dismissedAt < effectiveReset) return false;
+    // Trigger 1: another agent on that account ran out of quota.
+    if (group.agents.some(a => !rec.agents.includes(a))) return false;
+    // Trigger 3: quota returned and an agent failed to resume.
+    if (group.resumeFailedAgents.some(a => !rec.resumeFailedAgents.includes(a))) return false;
+    return true;
+  }
+
+  /**
+   * Once seeded, prune accounts whose agents have all resumed (so a future outage re-appears fresh),
+   * and shrink partially-resumed agent sets so a resumed agent running out again triggers return.
+   */
+  private pruneQuotaAcks(): void {
+    if (this.quotaAcks.size === 0) return;
+    const activeByAccount = new Map<string, Set<string>>();
+    const failedByAccount = new Map<string, Set<string>>();
+    for (const item of this.items) {
+      if (item.reason !== "usage_limit" || !item.usageAccount || !item.instance) continue;
+      const key = item.usageAccount.key;
+      let set = activeByAccount.get(key);
+      if (!set) { set = new Set(); activeByAccount.set(key, set); }
+      set.add(item.instance);
+      if (item.usageAccount.resumeFailed) {
+        let fset = failedByAccount.get(key);
+        if (!fset) { fset = new Set(); failedByAccount.set(key, fset); }
+        fset.add(item.instance);
+      }
+    }
+    let changed = false;
+    for (const [accountKey, rec] of [...this.quotaAcks]) {
+      const active = activeByAccount.get(accountKey);
+      if (!active || active.size === 0) {
+        this.quotaAcks.delete(accountKey);
+        changed = true;
+        continue;
+      }
+      const nextAgents = rec.agents.filter(a => active.has(a));
+      const failed = failedByAccount.get(accountKey);
+      const nextFailed = rec.resumeFailedAgents.filter(a => failed?.has(a));
+      if (nextAgents.length === 0) {
+        this.quotaAcks.delete(accountKey);
+        changed = true;
+      } else if (nextAgents.length !== rec.agents.length || nextFailed.length !== rec.resumeFailedAgents.length) {
+        this.quotaAcks.set(accountKey, {
+          ...rec,
+          agents: nextAgents,
+          resumeFailedAgents: nextFailed,
+          stateHash: quotaStateHash(accountKey, nextAgents, nextFailed),
+        });
+        changed = true;
+      }
+    }
+    if (changed) this.saveQuotaAcks();
+  }
+
+  private quotaDigestFor(items: readonly NeedsYouItem[], nowMs: number): NeedsYouItem[] {
+    return quotaDigest(items, nowMs, (group, now) => this.isQuotaDismissed(group, now));
+  }
 
   /** The current list for the web (global, §5.0). */
   webItems(): WebNeedsItem[] {
-    return deliveryDigest(this.items).map(({ promptAt: _promptAt, deliveryIds, ...row }) => {
+    const digested = deliveryDigest(this.quotaDigestFor(this.items, this.ctx.now()));
+    return digested.map(({ promptAt: _promptAt, deliveryIds, usageAccount: _usageAccount, ...row }) => {
+      if (row.quotaGroup) {
+        this.webQuotaGroups.delete(row.id);
+        this.webQuotaGroups.set(row.id, row.quotaGroup);
+        if (this.webQuotaGroups.size > 256) this.webQuotaGroups.delete(this.webQuotaGroups.keys().next().value!);
+      }
       if (!deliveryIds) return row;
       const id = "delivery-group:" + createHash("sha256").update(JSON.stringify([row.instance, deliveryIds])).digest("hex");
       this.webGroups.delete(id);
@@ -307,7 +433,8 @@ export class NeedsYouHub {
 
     this.items.push(...(this.ctx.compatibilityUpdates?.() ?? []));
     this.items.push(...(this.ctx.hostAlerts?.() ?? []));
-    const webSig = renderSignature(this.items, now);
+    if (this.seeded) this.pruneQuotaAcks();
+    const webSig = renderSignature(this.quotaDigestFor(this.items, now), now);
     if (webSig !== this.webSignature) {
       this.webSignature = webSig;
       this.ctx.emitSse("needs", { items: this.webItems() });
@@ -339,7 +466,7 @@ export class NeedsYouHub {
     this.seeded = true;
     const saved = settings.liveMessage ? Object.keys(this.readPointers()) : [];
     for (const world of worlds) {
-      const mine = itemsForWorld(this.items, world.id);
+      const mine = this.quotaDigestFor(itemsForWorld(this.items, world.id), now);
       if (seeding) this.dmSeen.set(world.id, new Set(mine.map(i => i.id)));
       if (settings.liveMessage) {
         // General, every lane with cards now, and every lane whose message is still out there (from before a restart,
@@ -349,7 +476,7 @@ export class NeedsYouHub {
         for (const [, pinned] of this.live) if (pinned.world === world.id && pinned.lane !== null) lanes.add(pinned.lane);
         for (const lane of [null, ...[...lanes].filter(l => this.laneUsable(l, world.id))]) {
           const key = liveKey(world.id, lane);
-          const listed = itemsForLane(this.items, world.id, lane);
+          const listed = this.quotaDigestFor(itemsForLane(this.items, world.id, lane), now);
           if (seeding) this.worldSeen.set(key, new Set(listed.map(i => i.id)));
           const seen = this.worldSeen.get(key) ?? new Set<string>();
           const fresh = listed.filter(i => !i.quiet && !seen.has(i.id));
@@ -397,8 +524,27 @@ export class NeedsYouHub {
   }
 
   /** A line's words: why it waits — and for a card, which card and what it asks or lacks (the chat shows no detail). */
-  private lineTitle(item: NeedsYouItem): string {
+  private lineTitle(item: NeedsYouItem, nowMs = this.ctx.now()): string {
     if (item.deliveryCount) return this.ctx.t("needs.delivery_group", item.deliveryCount);
+    // M-4863 (#5607): one line per quota-paused account with compact agent list and reset status.
+    if (item.quotaGroup) {
+      const g = item.quotaGroup;
+      const count = g.agents.length;
+      const base = g.resetPassed
+        ? this.ctx.t(count === 1 ? "needs.quota_account_passed_one" : "needs.quota_account_passed", g.accountLabel, count)
+        : g.resetsAt !== null
+          ? this.ctx.t(count === 1 ? "needs.quota_account_resets_one" : "needs.quota_account_resets", g.accountLabel, count, formatQuotaResetTime(g.resetsAt, nowMs))
+          : this.ctx.t(count === 1 ? "needs.quota_account_unknown_one" : "needs.quota_account_unknown", g.accountLabel, count);
+      const sep = this.ctx.t("needs.mcp_missing_sep");
+      const names = g.agents.map(a => this.ctx.instanceName?.(a) || a);
+      const compact = names.length <= 3
+        ? names.join(sep)
+        : [...names.slice(0, 3), this.ctx.t("needs.quota_agents_more", names.length - 3)].join(sep);
+      const failed = g.resumeFailedAgents.length > 0
+        ? this.ctx.t("needs.quota_resume_failed", g.resumeFailedAgents.map(a => this.ctx.instanceName?.(a) || a).join(sep))
+        : "";
+      return [base, compact, failed].filter(Boolean).join(" · ");
+    }
     // #2822: a usage-limit hold names its model in the title (the chat shows no detail line).
     if (item.modelSwitch) {
       const s = item.modelSwitch;
@@ -450,13 +596,14 @@ export class NeedsYouHub {
       // The same world means the same adapter object and place it was built for, not just the same id.
       worldExists: () => ctx.worlds().some(w => w.id === world.id && w.adapter === world.adapter && placeKey(w.place) === placeKey(world.place)),
       content: () => {
-        const mine = itemsForLane(this.items, world.id, lane);
-        const lines = deliveryDigest(mine).map(item => ({
-          item, title: this.lineTitle(item),
+        const now = ctx.now();
+        const mine = deliveryDigest(this.quotaDigestFor(itemsForLane(this.items, world.id, lane), now));
+        const lines = mine.map(item => ({
+          item, title: this.lineTitle(item, now),
           link: item.promptAt ? messageLink(world.place, item.promptAt) : instanceLink(world.place, ctx.instanceTopic(item.instance)),
           ...(item.instance && ctx.instanceName ? { name: ctx.instanceName(item.instance) } : {}),
         }));
-        const rendered = renderLiveMessage(lines, ctx.now(), (k, ...a) => ctx.t(k, ...a), lane ? "needs.live_header_lane" : "needs.live_header");
+        const rendered = renderLiveMessage(lines, now, (k, ...a) => ctx.t(k, ...a), lane ? "needs.live_header_lane" : "needs.live_header");
         return { empty: mine.length === 0, ...rendered };
       },
       post: async (target, text, choices) => {
@@ -485,18 +632,20 @@ export class NeedsYouHub {
     const mint = (item: NeedsYouItem, verb: AckEntry["verb"], label: string) => {
       const entry: AckEntry = {
         world, owner,
-        title: (item.card?.code || (item.instance && (this.ctx.instanceName?.(item.instance) || item.instance)) || item.missedId || "").replace(/[\p{C}]/gu, " ").trim().slice(0, 80),
+        title: (item.card?.code || item.quotaGroup?.accountLabel || (item.instance && (this.ctx.instanceName?.(item.instance) || item.instance)) || item.missedId || "").replace(/[\p{C}]/gu, " ").trim().slice(0, 80),
         deadline: this.ctx.mono() + ACK_TTL_MS, chatId: place.chatId, ...(place.threadId !== undefined ? { threadId: place.threadId } : {}),
         ...(place.messageId ? { messageId: place.messageId } : {}), verb, instance: item.instance, ...(lane ? { lane } : {}),
         ...(item.deliveryIds ? { deliveryIds: item.deliveryIds } : {}),
         ...(item.deliveryId ? { deliveryId: item.deliveryId } : {}), ...(item.missedId ? { missedId: item.missedId } : {}), ...(item.card ? { card: { ...item.card } } : {}),
         ...(item.reason === "mcp_missing" ? { mcpMissing: true as const } : {}),
+        ...(item.quotaGroup ? { quotaAck: item.quotaGroup } : {}),
       };
       const nonce = this.acks.mint(entry);
       minted.push(entry);
       return { id: `${NEEDS_ACK_PREFIX}${nonce}:${verb}`, label };
     };
     const choices = items.flatMap(item => {
+      if (item.quotaGroup) return [mint(item, "ack", this.ctx.t("needs.quota_got_it_button", item.quotaGroup.accountLabel))];
       if (item.deliveryIds) return [mint(item, "ack", this.ctx.t("needs.ack_group", item.deliveryIds.length, item.instance))];
       if (item.deliveryId) return [mint(item, "ack", this.ctx.t("needs.ack_button", item.instance))];
       if (item.missedId) return [mint(item, "ack", this.ctx.t("needs.ack_button", item.instance || item.missedId))];
@@ -536,8 +685,12 @@ export class NeedsYouHub {
     }
     if (wrongPlace) { data.ack?.(this.ctx.t("buttons.wrong_place")); return true; }
     if (!data.userId || !this.ctx.isFleetAdmin(data.userId, adapterId)) { data.ack?.(this.ctx.t("buttons.admin_only")); return true; }
-    // §5.0: the item must still belong to this world — for a laned card, its lane's world (#2352).
-    if (this.ctx.ownerOf(entry.lane ?? entry.instance) !== adapterId) { data.ack?.(this.ctx.t("needs.ack_not_this_world")); return true; }
+    // §5.0: the item must still belong to this world — for a laned card, its lane's world (#2352);
+    // for an account-level quota group, at least one of its paused agents belongs to this world.
+    const ownedByWorld = entry.quotaAck
+      ? entry.quotaAck.agents.some(agent => this.ctx.ownerOf(agent) === adapterId)
+      : this.ctx.ownerOf(entry.lane ?? entry.instance) === adapterId;
+    if (!ownedByWorld) { data.ack?.(this.ctx.t("needs.ack_not_this_world")); return true; }
     // #2352: and a card must still wait where this button showed it (its lead or dispatcher changed: elsewhere now).
     // #2355 review: read now — the card's route (a lead changed) and the list's place (a lane's topic moved or went).
     if (entry.card && (!this.stillInLane(entry.card.code, entry.lane) || !this.placeStill(adapterId, entry.lane, entry.chatId, entry.threadId))) {
@@ -546,6 +699,11 @@ export class NeedsYouHub {
     const platform = this.ctx.worlds().find(w => w.id === adapterId)?.place.type ?? "chat";
     if (entry.verb === "ack") {
       const who = `${platform}:${data.userId}`;
+      if (entry.quotaAck) {
+        const outcome = this.acknowledgeQuota(entry.quotaAck, who);
+        data.ack?.(outcome === "done" ? this.ctx.t("needs.quota_ack_done") : this.ctx.t(`needs.ack_${outcome}`));
+        return true;
+      }
       const outcome = entry.mcpMissing ? this.acknowledgeMcpMissing(entry.instance, who)
         : entry.missedId ? this.acknowledgeMissed(entry.missedId, who)
         : entry.deliveryIds ? this.acknowledgeGroup(entry.deliveryIds, who)
@@ -709,6 +867,17 @@ export class NeedsYouHub {
 
   /** The web's Acknowledge: any item (the web is global, §5.0). `principal` is "web:<session handle>" or "cli". */
   webAcknowledge(itemId: string, principal: string): { status: 200 | 400 | 404 | 409 | 500; message: string } {
+    if (itemId.startsWith("quota-ack:")) {
+      const group = this.webQuotaGroups.get(itemId);
+      if (!group) return { status: 409, message: this.ctx.t("needs.ack_stale") };
+      const stillActive = this.items.some(i => i.reason === "usage_limit" && i.usageAccount?.key === group.accountKey);
+      if (!stillActive) return { status: 409, message: this.ctx.t("needs.ack_already") };
+      const outcome = this.acknowledgeQuota(group, principal);
+      return {
+        status: outcome === "failed" ? 500 : 200,
+        message: outcome === "done" ? this.ctx.t("needs.quota_ack_done") : this.ctx.t(`needs.ack_${outcome}`),
+      };
+    }
     if (itemId.startsWith("delivery-group:")) {
       const ids = this.webGroups.get(itemId);
       if (!ids) return { status: 409, message: this.ctx.t("needs.ack_stale") };
@@ -724,6 +893,36 @@ export class NeedsYouHub {
     const outcome = mcp ? this.acknowledgeMcpMissing(mcp.instance, principal)
       : missed ? this.acknowledgeMissed(itemId, principal) : this.acknowledge(delivery![1], principal);
     return { status: outcome === "failed" ? 500 : 200, message: this.ctx.t(`needs.ack_${outcome}`) };
+  }
+
+  private acknowledgeQuota(group: QuotaGroup, by: string): "done" | "already" | "failed" {
+    const now = this.ctx.now();
+    if (this.isQuotaDismissed(group, now)) return "already";
+    const prev = this.quotaAcks.get(group.accountKey);
+    const prevActive = !!prev
+      && now - prev.dismissedAt < QUOTA_ACK_CEILING_MS
+      && !(prev.resetsAt !== null && now >= prev.resetsAt && prev.dismissedAt < prev.resetsAt);
+    const agents = prevActive ? [...new Set([...prev.agents, ...group.agents])].sort() : [...group.agents].sort();
+    const resumeFailedAgents = prevActive
+      ? [...new Set([...prev.resumeFailedAgents, ...group.resumeFailedAgents])].sort()
+      : [...group.resumeFailedAgents].sort();
+    const next: QuotaAckRecord = {
+      stateHash: quotaStateHash(group.accountKey, agents, resumeFailedAgents),
+      agents,
+      resetsAt: group.resetsAt ?? (prevActive ? prev.resetsAt : null),
+      resumeFailedAgents,
+      dismissedAt: now,
+      by,
+    };
+    this.quotaAcks.set(group.accountKey, next);
+    if (!this.saveQuotaAcks()) {
+      if (prev) this.quotaAcks.set(group.accountKey, prev);
+      else this.quotaAcks.delete(group.accountKey);
+      return "failed";
+    }
+    this.poke();
+    this.ctx.log("info", "Needs you: quota account dismissed", { account: group.accountKey, agents, by });
+    return "done";
   }
 
   private acknowledgeGroup(ids: readonly string[], by: string): "done" | "already" | "failed" {
@@ -822,7 +1021,8 @@ export class NeedsYouHub {
     const world = this.ctx.worlds().find(w => w.id === worldId);
     if (!world || !world.adapter.sendDirect) return;
     // Owned by this world NOW — asked of the fleet per item, not taken from the last derivation (#1398 review r2).
-    const still = this.items.filter(i => ids.has(i.id) && this.ctx.ownerOf(i.instance) === worldId);
+    const worldOwned = () => this.quotaDigestFor(this.items.filter(i => this.ctx.ownerOf(i.instance) === worldId), this.ctx.now());
+    const still = worldOwned().filter(i => ids.has(i.id));
     if (still.length === 0) return;
     this.dmLastAt.set(worldId, this.ctx.mono());
     // #1990: links only for an admin the platform confirms is in the group (a DM reader may not be); a browser URL
@@ -836,7 +1036,7 @@ export class NeedsYouHub {
         const now = this.ctx.worlds().find(w => w.id === worldId);
         if (!now?.adapter.sendDirect || now.adapter !== asked.adapter || placeKey(now.place) !== asked.placeKey) return;
         if (!this.ctx.fleetAdmins(worldId).includes(admin)) return;
-        const current = this.items.filter(i => ids.has(i.id) && this.ctx.ownerOf(i.instance) === worldId);
+        const current = worldOwned().filter(i => ids.has(i.id));
         if (current.length === 0) return;
         // Telegram: only an admin who has started the bot can be messaged; the send fails otherwise, and that is fine.
         return now.adapter.sendDirect(admin, this.dmText(current, now.place, member));
@@ -846,11 +1046,13 @@ export class NeedsYouHub {
 
   /** A DM's text: its items, with links (browser URLs) only when `linked`. */
   private dmText(items: readonly NeedsYouItem[], place: WorldPlace, linked: boolean): string {
+    const now = this.ctx.now();
     const rows = deliveryDigest(items);
     return [this.ctx.t("needs.dm_header", rows.length), ...rows.slice(0, 10).map(item => {
       const link = !linked ? undefined
         : item.promptAt ? messageLink(place, item.promptAt) : topicUrl(place, this.ctx.instanceTopic(item.instance));
-      return `• ${item.instance} — ${this.lineTitle(item)}${item.deliveryCount ? ` (${digestAge(item, this.ctx.now())})` : ""}${link ? ` · ${link}` : ""}`;
+      const prefix = item.instance ? `${item.instance} — ` : "";
+      return `• ${prefix}${this.lineTitle(item, now)}${item.deliveryCount ? ` (${digestAge(item, now)})` : ""}${link ? ` · ${link}` : ""}`;
     })].join("\n");
   }
 

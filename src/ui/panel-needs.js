@@ -1,5 +1,5 @@
 import {HostAlertActions,hostAlertText,hostAlertName,hostAlertDescription} from './host-alerts.js';
-import { dateTimeText } from "/assets/clock-text.js";
+import { dateTimeText, timeText } from "/assets/clock-text.js";
 import { modelSwitchText } from "/assets/model-observation.js";
 // #1408 step 4 = #1386 part (b): the "Needs you" panel (/ui/needs) — everything waiting on the person, from every
 // world, in one list. Behind the session gate (/ui/js/), loaded the first time it is opened.
@@ -56,6 +56,15 @@ register("needs", {
     signInDismiss: "Not using it", signInDismissing: "Saving…", signInDismissTitle: "Stop asking about {0}?", signInDismissConfirm: "Stop asking",
     signInDismissMessage: "{0} leaves Needs you and stays gone after a restart. You can still connect it later in Settings → Accounts.",
     deliveryGroup: "Could not confirm delivery of {0} messages", acknowledgeGroup: "Acknowledge all {0}",
+    quotaAccountUnknownOne: "{0}: 1 agent out of quota · reset time unknown",
+    quotaAccountUnknown: "{0}: {1} agents out of quota · reset time unknown",
+    quotaAccountResetsOne: "{0}: 1 agent out of quota · resets {2}",
+    quotaAccountResets: "{0}: {1} agents out of quota · resets {2}",
+    quotaAccountPassedOne: "{0}: 1 agent out of quota · reset time passed",
+    quotaAccountPassed: "{0}: {1} agents out of quota · reset time passed",
+    quotaResumeFailed: "resume failed: {0}", quotaResumeFailedTag: "resume failed", quotaSep: ", ",
+    quotaShowAgentsOne: "Show 1 paused agent", quotaShowAgents: "Show {0} paused agents",
+    quotaGotIt: "Got it", quotaGotItBusy: "Saving…",
     checklist: "{0} of {1} checklist items ticked", acknowledge: "Acknowledge", acknowledging: "Acknowledging…", answering: "Answering…",
     hubClose: "Close this question", hubClosing: "Closing…", hubCloseTitle: "Close this question?", hubCloseConfirm: "Close question", hubCloseDetail: "Close this question to end it here.", hubCloseMessage: "The Hub tells the asker this question is closed, and closing is final. The asker can send a new question. An answer already sent stays visible, and work the agent has started carries on.", hubCloseDone: "The question is closed on the Hub.", hubCloseAnswered: "An answer already reached the Hub; it was kept.", hubCloseVerify: "Verify your admin account, then close this question again.", hubCloseForbidden: "Only an admin who manages this agent can close its question.", hubCloseUnsupported: "Update the Hub to close this question. It is still held.", hubCloseUnavailable: "The Hub didn't confirm the closure. Check its connection and close it again.",
     ownerQuestion: "Hub question waiting for your decision", ownerAllow: "Let {0} answer", ownerDecline: "Don’t answer", ownerDecided: "Decision saved.",
@@ -96,6 +105,15 @@ register("needs", {
     signInDismiss: "不使用", signInDismissing: "儲存中…", signInDismissTitle: "不再提醒 {0}？", signInDismissConfirm: "不再提醒",
     signInDismissMessage: "{0} 會從「等你處理」移除，重新啟動後也不會再出現。之後仍可在「設定 → 帳號」連接。",
     deliveryGroup: "有 {0} 則訊息無法確認是否送達", acknowledgeGroup: "全部確認（{0} 則）",
+    quotaAccountUnknownOne: "{0}：1 個 Agent 用量已達上限 · 恢復時間未知",
+    quotaAccountUnknown: "{0}：{1} 個 Agent 用量已達上限 · 恢復時間未知",
+    quotaAccountResetsOne: "{0}：1 個 Agent 用量已達上限 · 預計 {2} 恢復",
+    quotaAccountResets: "{0}：{1} 個 Agent 用量已達上限 · 預計 {2} 恢復",
+    quotaAccountPassedOne: "{0}：1 個 Agent 用量已達上限 · 已過預計恢復時間",
+    quotaAccountPassed: "{0}：{1} 個 Agent 用量已達上限 · 已過預計恢復時間",
+    quotaResumeFailed: "無法自動恢復：{0}", quotaResumeFailedTag: "無法自動恢復", quotaSep: "、",
+    quotaShowAgentsOne: "顯示 1 個暫停中的 Agent", quotaShowAgents: "顯示 {0} 個暫停中的 Agent",
+    quotaGotIt: "知道了", quotaGotItBusy: "儲存中…",
     checklist: "清單已勾 {0}/{1} 項", acknowledge: "確認", acknowledging: "確認中…", answering: "回覆中…",
     hubClose: "不處理這題", hubClosing: "結束中…", hubCloseTitle: "不處理這題？", hubCloseConfirm: "不處理這題", hubCloseDetail: "可以在這裡結束這題。", hubCloseMessage: "Hub 會告訴提問者這題已結束，結束後無法復原。提問者可以另問一題。已經送出的答案會保留，Agent 已經開始的工作會繼續進行。", hubCloseDone: "Hub 已確認結束這題。", hubCloseAnswered: "答案已經送達 Hub，原有答案會保留。", hubCloseVerify: "請先驗證管理員帳號，再結束這題。", hubCloseForbidden: "只有管理這個 Agent 的管理員可以結束這題。", hubCloseUnsupported: "請先更新 Hub，才能結束這題。目前仍保留暫停項目。", hubCloseUnavailable: "Hub 沒有確認結束，請檢查連線後再結束一次。",
     ownerQuestion: "Hub 提問正在等你決定", ownerAllow: "讓 {0} 回答", ownerDecline: "不要回答", ownerDecided: "已儲存決定。",
@@ -227,7 +245,8 @@ export function groupNeeds(items) {
   for (const item of items) {
     // Configuration issues belong to Settings, not the unassigned task/sign-in group. M-4148: so a Hub item that names no
     // agent (a held Hub side: server or this Fleet's connection) is its own "Hub" group, never the task board's.
-    const key = JSON.stringify([item.instance, !item.instance && item.type === "config",item.type==='host', !item.instance && item.type === "hub"]);
+    // M-4863 (#5607): account-level backend items ("AI accounts") stay separate from unassigned task cards too.
+    const key = JSON.stringify([item.instance, !item.instance && item.type === "config", item.type === "host", !item.instance && item.type === "hub", !item.instance && item.type === "backend"]);
     const group = groups.get(key);
     if (group) group.items.push(item);
     else groups.set(key, { instance: item.instance, items: [item] });
@@ -286,14 +305,14 @@ export function NeedsPanel({ navKey }) {
       ${updateNeed ? html`<${UpdateNeedsItem} info=${updateInfo} deps=${cardDeps} settingsHref=${`${settingsPath("advanced")}#settings-update`} />` : null}
       ${(!ready || needsLoaded === false) && !items.length && !asks.length && !updateNeed ? html`<${Skeleton} variant="rows" lines=${3} />`
         : !items.length && !asks.length && !decidedHere.length ? updateNeed ? null : hostDirectoryNoticesOffered() ? html`<p class="muted">${tn("otherEmpty")}</p>` : html`<${Empty} icon="check" title=${tn("empty")} hint=${tn(chatApp ? "emptyHint" : "emptyHintWeb")} />`
-        : groups.map((g) => html`<section key=${JSON.stringify([g.instance, g.items[0]?.type === "config",g.items[0]?.type === 'host', !!g.items[0]?.runtimeUpdate, !g.instance && g.items[0]?.type === "hub"])} class="n-group" aria-label=${g.items[0]?.runtimeUpdate ? runtimeUpdateText("attention") : g.instance}>
+        : groups.map((g) => html`<section key=${JSON.stringify([g.instance, g.items[0]?.type === "config", g.items[0]?.type === "host", !!g.items[0]?.runtimeUpdate, !g.instance && g.items[0]?.type === "hub", !g.instance && g.items[0]?.type === "backend"])} class="n-group" aria-label=${g.items[0]?.runtimeUpdate ? runtimeUpdateText("attention") : g.instance ? nameFor(g.instance) : g.items[0]?.type === "backend" ? tn("fleetSignIns") : g.items[0]?.type === "hub" ? tn("hubGroup") : ""}>
           <h2 class="n-group-head">${g.items[0]?.runtimeUpdate ? runtimeUpdateText("attention") : g.instance ? html`<a href=${chatPath(g.instance)} title=${g.instance}>${nameFor(g.instance)}</a>` : g.items[0]?.id==='host:monitoring-suggestion'?hostAlertText('monitoring'):g.items[0]?.type==='host'?hostAlertText('title'):g.items[0]?.type === "config" ? t("app.settings") : g.items[0]?.type === "hub" ? tn("hubGroup") : tn(g.items.some(i => i.type === "backend") ? "fleetSignIns" : "noAssignee")}</h2>
           ${g.items.map((item) => item.id === 'host:monitoring-suggestion'
             ? html`<a class="n-detail" key=${item.id} href=${sectionPath('notifications')+'#host-monitoring'}>${hostAlertText('suggest')}</a>`
             : item.reason === "request_context_cutover" ? html`<${RequestContextNeed} key=${item.id} item=${item} />` : item.type === "contact"
             // M-3339: a contact request or the restricted-mode suggestion — its own card (contact-needs.js; references only).
             ? html`<${ContactNeedsItem} key=${item.id} item=${item} />`
-            : html`<${NeedsItem} key=${item.id} item=${item} nowMs=${nowMs} owner=${owner} agentName=${nameFor(item.instance)} />`)}
+            : html`<${NeedsItem} key=${item.id} item=${item} nowMs=${nowMs} owner=${owner} agentName=${nameFor(item.instance)} nameFor=${nameFor} />`)}
         </section>`).concat(suggestions.length ? [html`<${ContactSuggestionsGroup} key="contact-suggestions" items=${suggestions} />`] : [])}
       <${HostDirectoryNotices} />
       <${NotifyToggle} />
@@ -306,7 +325,24 @@ function promptActions(item) {
   return prompt?.view?.kind === "usage-credits" ? usageCreditsActions(prompt.view, prompt.actions) : prompt?.actions;
 }
 
-function NeedsItem({ item, nowMs, owner, agentName }) {
+function quotaResetText(resetsAt, nowMs) {
+  const d = new Date(resetsAt), n = new Date(nowMs);
+  if (!Number.isFinite(d.getTime())) return "";
+  const sameDay = d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth() && d.getDate() === n.getDate();
+  return sameDay
+    ? timeText(d, { hour: "2-digit", minute: "2-digit" })
+    : dateTimeText(d, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+}
+
+export function quotaGroupTitle(g, nowMs) {
+  const count = Array.isArray(g.agents) ? g.agents.length : 0;
+  const resetPassed = g.resetPassed || (g.resetsAt != null && nowMs >= g.resetsAt);
+  if (resetPassed) return tn(count === 1 ? "quotaAccountPassedOne" : "quotaAccountPassed", g.accountLabel, count);
+  if (g.resetsAt != null) return tn(count === 1 ? "quotaAccountResetsOne" : "quotaAccountResets", g.accountLabel, count, quotaResetText(g.resetsAt, nowMs));
+  return tn(count === 1 ? "quotaAccountUnknownOne" : "quotaAccountUnknown", g.accountLabel, count);
+}
+
+function NeedsItem({ item, nowMs, owner, agentName, nameFor }) {
   const c = useStore(claims);
   const policyRecourse = item.reason === "codex_policy_recourse";
   const policyHanded = policyRecourse && item.policyHandoff?.total > 0 && item.policyHandoff.done === item.policyHandoff.total;
@@ -479,6 +515,28 @@ function NeedsItem({ item, nowMs, owner, agentName }) {
     else if (res?.ok && action === "keep") toast(t("subTopicNeeds.kept", item.subTopicPending.path));
     else if (!res?.ok) toast(typeof body.error === "string" && body.error ? body.error : t("app.failed"), false);
   };
+  if (item.quotaGroup) {
+    const g = item.quotaGroup;
+    const labelOf = (a) => (nameFor ? nameFor(a) : a);
+    const failed = Array.isArray(g.resumeFailedAgents) ? g.resumeFailedAgents : [];
+    const agents = Array.isArray(g.agents) ? g.agents : [];
+    return html`<article data-trust="permission" class="n-item" data-quota-account=${g.accountKey}>
+      <span class="n-icon"><${Icon} name="alert" size=${18} /></span>
+      <div class="n-body">
+        <div class="n-title"><strong>${quotaGroupTitle(g, nowMs)}</strong><span class="n-age">${age(item.since, nowMs)}</span></div>
+        ${failed.length ? html`<p class="n-detail n-quota-resume-failed">${tn("quotaResumeFailed", failed.map(labelOf).join(tn("quotaSep")))}</p>` : null}
+        ${agents.length ? html`<details class="n-detail n-quota-agents">
+          <summary>${tn(agents.length === 1 ? "quotaShowAgentsOne" : "quotaShowAgents", agents.length)}</summary>
+          <ul>${agents.map(agent => html`<li key=${agent}><a href=${chatPath(agent)}><bdi>${labelOf(agent)}</bdi></a>${failed.includes(agent) ? html` <span class="muted">(${tn("quotaResumeFailedTag")})</span>` : null}</li>`)}</ul>
+        </details>` : null}
+        <div class="n-actions">
+          <button type="button" class="btn btn-sm" disabled=${!!ack} onClick=${acknowledge}>
+            <${Icon} name="check" size=${14} />${ack === "busy" ? tn("quotaGotItBusy") : tn("quotaGotIt")}
+          </button>
+        </div>
+      </div>
+    </article>`;
+  }
   if (item.subTopicPending) return html`<article data-trust="permission" class="n-item" data-sub-topic-pending=${item.subTopicPending.child}>
     <span class="n-icon"><${Icon} name="alert" size=${18} /></span>
     <div class="n-body"><div class="n-title"><strong>${itemReason(item)}</strong><span class="n-age">${age(item.since, nowMs)}</span></div>
