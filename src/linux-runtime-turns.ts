@@ -68,7 +68,7 @@ export class LinuxTurns {
   private generation = 0;
   private reconciled = false;
 
-  constructor(dir: string, private readonly machineId: string) {
+  constructor(private readonly dir: string, private readonly machineId: string) {
     try { this.db = open(dir, machineId); }
     catch { throw unavailable(); }
   }
@@ -147,6 +147,13 @@ export class LinuxTurns {
     const id = checked(input);
     this.transaction(() => {
       this.current(generation);
+      // The handoff holds the same SQLite writer lock. If its supervisor
+      // dies mid-trial, the durable marker still fences new admissions.
+      try {
+        if (!lstatSync(this.dir + ".lock").isDirectory()) throw unavailable();
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      }
       if (!this.reconciled || this.receipt(id)) throw invalid();
       const unresolved = this.db.prepare("SELECT request,agent FROM receipt WHERE state='unknown'").all();
       if (unresolved.length >= 128 || unresolved.some(row =>
