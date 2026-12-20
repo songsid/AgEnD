@@ -120,9 +120,9 @@ describe("the fleet: the count, and Needs you again once the account confirms", 
   }
   it("contactPendingCount: how many wait and since the oldest; nothing that names them", () => {
     const { any, hold } = fleet();
-    expect(any.contactPendingCount()).toEqual({ count: 0, since: expect.any(Number) });
+    expect(any.contactPendingCount()).toEqual({ count: 0, since: expect.any(Number), revision: expect.stringMatching(/^[a-f0-9]{64}$/) });
     const first = hold(1); hold(2);
-    expect(any.contactPendingCount()).toEqual({ count: 2, since: Date.parse(first.createdAt) });
+    expect(any.contactPendingCount()).toEqual({ count: 2, since: Date.parse(first.createdAt), revision: expect.stringMatching(/^[a-f0-9]{64}$/) });
   });
   it("an unverified admin sees the line; after Authorize this browser, Needs you is sent again and the request replaces the line", async () => {
     const { any, hold } = fleet();

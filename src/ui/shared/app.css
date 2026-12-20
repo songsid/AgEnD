@@ -6474,3 +6474,8 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .linux-locations > div + div { margin-block-start: 8px; }
 .linux-locations .btn { height: auto; padding-block: 8px; }
 .linux-locations .note.lbar, .linux-location .note.lbar { padding-inline-start: 13px; }
+
+.p-needs .n-read-summary { align-items: center; justify-content: space-between; }
+.p-needs .n-personal { align-items: center; margin: 0 0 var(--s-3); padding: var(--s-1) var(--s-4); font-size: var(--fs-sm); }
+.p-needs .n-item .n-personal { margin: 0; padding: 0; }
+.p-needs .n-personal .muted { overflow-wrap: anywhere; }

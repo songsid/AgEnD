@@ -1,3 +1,4 @@
+import { installNeedsReads } from "./needs-read.js";
 // #1408: the web app's entry. One page for every route of the app (/ui, /ui/chat/<name>, /ui/fleet[/<tab>], /view,
 // /view/<name>, /settings[/<section>], /ui/needs); the server says on <body> which mode this load is in and how live updates travel (app-stream.js).
 //
@@ -86,7 +87,8 @@ if (hubPage) {
   appStore.set({ retryHydration: () => stream.catchUp() });
   appStore.set({ needsLoaded: false });
   if (!guest) {
-    const endAppBadge = install.watchAppBadge?.(appStore, s => s.needsLoaded ? needsCount(s) : null);
+    installNeedsReads(appStore);
+    const endAppBadge = install.watchAppBadge?.(appStore, s => s.needsLoaded && !s.loadingNeedsReads ? needsCount(s) : null);
     if (endAppBadge) {
       appStore.set({ endAppBadge });
       window.AgendAuth?.onSessionEnd?.(endAppBadge);
