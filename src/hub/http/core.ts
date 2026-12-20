@@ -75,6 +75,9 @@ export class HubCore {
     this.directoryEpoch = deps.uow.atomic(tx => readHubSessionEpoch(sql(tx)));
     this.directoryReads = deps.directoryReads ?? createHubDirectoryAdmission(() => this.live());
   }
+  canRefresh(subject: PersonKey): boolean {
+    return this.directoryReads.canRefresh?.(subject) ?? true;
+  }
   now(): number { return this.deps.now?.() ?? Date.now(); }
   /** Refuses once the server is fenced (and before every write: a stale continuation never commits). */
   live(): boolean { try { return this.lifetime() === true && this.deps.current().serverEnabled() === true; } catch { return false; } }

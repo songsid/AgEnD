@@ -79,7 +79,7 @@ import { hubAllowedListUsesTeam } from "../group-policy/team-subjects.js";
 import { createHubGroupWelcome } from "../group-policy/welcome.js";
 import { signAsker, canonicalArguments, sha256, personKeyString } from "../identity.js";
 import { causeOf, createLogLimiter, targetPreview } from "../log-lines.js";
-import { HUB_ELIGIBILITY_TICK_MS } from "../eligibility-refresh.js";
+import { scheduleEligibilityRefresh } from "../eligibility-refresh.js";
 import { signHubWebOrigin } from "../web-origin.js";
 import { signHubRelocation } from "../member-origin.js";
 import { HUB_PAIRING_NOTICE_REVIEW_CAPABILITY, HUB_ACCESS_NOTICE_CAPABILITY, HUB_RESTART_NOTICE_CAPABILITY, HUB_ASKER_NAME_CAPABILITY, HUB_OPTIONAL_CAPABILITIES, HUB_ROOM_ASK_CAPABILITY, HUB_ROOM_POST_CAPABILITY, HUB_FLEET_UPDATE_CAPABILITY } from "../protocol.js";
@@ -757,9 +757,7 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
       keptOnHttp = http.keptEligibility ? (person) => http.keptEligibility!(person) : undefined;
       keptGroupsOnHttp = http.keptGroups ? (person, nestedIds) => http.keptGroups!(person, nestedIds) : undefined;
       // M-4143: the background directory refresh (each person's answer re-read every HUB_ELIGIBILITY_REFRESH_MS, a few per tick).
-      const eligibilityTick = () => { void http.refreshEligibility?.().catch(() => { /* the next tick tries again */ }); };
-      const eligibilityTimer = setInterval(eligibilityTick, HUB_ELIGIBILITY_TICK_MS); eligibilityTimer.unref();
-      teardown.add("the eligibility refresh", () => clearInterval(eligibilityTimer));
+      if (http.refreshEligibility) teardown.add("the eligibility refresh", scheduleEligibilityRefresh(() => http.refreshEligibility!()));
       teardown.add("the Hub web service (S3)", () => http.close());
       const retainedContentRefs = http.retainedContentRefs;
       if (migrations.some(m => m.component === HUB_ROOM_AGENT_REQUESTS_MIGRATION.component) && typeof retainedContentRefs !== "function")
