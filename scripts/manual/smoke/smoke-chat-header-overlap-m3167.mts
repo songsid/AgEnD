@@ -70,12 +70,18 @@ try {
         const bg = (el: Element | null) => el ? getComputedStyle(el).backgroundColor : null;
         const flat = (c: string | null) => c !== null && c !== "rgba(0, 0, 0, 0)" && c !== "transparent";
         const headModel = [...head.querySelectorAll(".panel-sub .chat-model-entry")].some(shown);
+        const phoneBadge = head.querySelector(".panel-sub .cli-badge-btn");
         const meta = document.querySelector(".chat-meta-model");   // M-3166: a phone's model is its meta line's
         const composerModel = (!!pick && shown(pick)) || (!!meta && shown(meta));
         if (flat(bg(pick))) bad.push(`the composer's model chip is a filled block (${bg(pick)})`);
         if (flat(bg(ring))) bad.push(`the context figure is a filled block (${bg(ring)})`);
         if (ring && getComputedStyle(ring.querySelector(".ctx-dial") ?? ring).backgroundImage.indexOf("conic-gradient") < 0) bad.push("the context figure is not a ring");
-        if (!headModel) bad.push("missing header model shortcut");
+        if (innerWidth < 900) {
+          if (!phoneBadge || !shown(phoneBadge)) bad.push("missing phone compact CLI logo");
+          if (headModel) bad.push("phone header still shows wide CLI/model strip");
+        } else if (!headModel) {
+          bad.push("missing header model shortcut");
+        }
         if (innerWidth < 1440 && !composerModel) bad.push("missing compact composer model shortcut");
         return { bad, chips: parts.filter((p) => p.what.startsWith("chip:")).length, nameW: h1 ? Math.round(h1.getBoundingClientRect().width) : 0,
           pickText: pick ? (pick.querySelector("b")?.textContent ?? "") : null };
