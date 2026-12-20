@@ -8,6 +8,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { NeedsYouHub, type NeedsYouHubContext } from "../src/needs-you-hub.js";
+import { tForLocale } from "../src/locale.js";
 import type { DeliveryInput, InstanceInput, MissedOfflineInput, PromptInput } from "../src/needs-you.js";
 
 const dirs: string[] = [];
@@ -580,4 +581,14 @@ describe("live_message off", () => {
     await r.advance(0);
     expect(r.A.calls.at(-1)).toBe("edit A-m1 needs.live_off [0]");
   });
+});
+
+it("labels chat acknowledgements as actions and reserves the completed wording for the result", () => {
+  const labels = (locale: "zh-TW" | "en") => [
+    tForLocale(locale, "needs.ack_button", "alpha"),
+    tForLocale(locale, "needs.ack_group", 3, "alpha"),
+    tForLocale(locale, "needs.ack_done"),
+  ];
+  expect(labels("zh-TW")).toEqual(["確認 alpha", "全部確認（3 則）· alpha", "已確認。"]);
+  expect(labels("en")).toEqual(["Acknowledge alpha", "Acknowledge all 3 · alpha", "Acknowledged."]);
 });
