@@ -1,3 +1,4 @@
+import { HUB_STREAM_LIMIT } from "./stream-budget.js";
 /** S-90 security notices. The queue is in the credential's database transaction; sockets are only delivery. */
 import type Database from "better-sqlite3";
 import { randomUUID } from "node:crypto";
@@ -98,7 +99,7 @@ export class HubPairingNotices {
     this.arm();
   };
   subscribe(listener: () => void): () => void {
-    this.check(); if (this.listeners.size >= 64) throw new HubProtocolError("backpressure");
+    this.check(); if (this.listeners.size >= HUB_STREAM_LIMIT) throw new HubProtocolError("backpressure");
     this.listeners.add(listener); return () => this.listeners.delete(listener);
   }
   /** Read/ack uses current eligible person authority, never pair/publish permission or a URL bearer token. */
