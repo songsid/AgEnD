@@ -86,10 +86,11 @@ it("batches up to four small projections, paces large bursts, then restores batc
       return first;
     } finally { clock.mockRestore(); }
   }
-  expect(await burst(65)).toBe(4);
-  expect(await burst(66)).toBe(1);
-  expect(await burst(60)).toBe(4);
-  expect(await burst(4, true)).toBe(1);
+  expect(await burst(60, true)).toBe(4);
+  expect(await burst(63, true)).toBe(4);
+  expect(await burst(64, true)).toBe(1);
+  expect(await burst(64)).toBe(4);
+  expect(await burst(4, true)).toBe(4);
 });
 
 it("keeps each subscriber's context and continues the batch after a failed projection", async () => {

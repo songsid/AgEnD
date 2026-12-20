@@ -52,12 +52,12 @@ export class StreamBudget {
   }
 }
 
-// At 60 and 65 subscribers, yielding after every projection cost more
-// than the previous four-start batch. Use ready work, not open connections,
-// to identify a large fan-out. Keep pacing until that burst has drained.
-const SMALL_BURST = 65;
+// In matched runs, checking the clock between starts helped at 64 ready
+// projections but regressed at 60. Below 64 keep the original four-start
+// batch. Count ready jobs, so idle tabs never change scheduling.
+const TIMED_FANOUT = 64;
 export class StreamTurns {
-  private readonly waiting = new Set<() => void>();
+  private readonly waiting = new Set<(timed: boolean) => void>();
   private active = 0;
   private scheduled = false;
   private paced = false;
@@ -71,8 +71,20 @@ export class StreamTurns {
     if (this.scheduled || this.active >= DIRECTORY_TOTAL / 2 || !this.waiting.size) return;
     this.scheduled = true;
     setImmediate(() => {
+      if (this.lane === "projection" && !this.paced) {
+        this.scheduled = false;
+        for (let i = 0; i < 4 && this.active < DIRECTORY_TOTAL / 2; i++) {
+          const start = this.waiting.values().next().value;
+          if (!start) break;
+          this.waiting.delete(start);
+          this.active++;
+          start(false);
+        }
+        this.schedule();
+        return;
+      }
       this.until = performance.now() + 8;
-      this.remaining = this.lane === "projection" && !this.paced ? 4 : 1;
+      this.remaining = this.lane === "projection" ? 4 : 1;
       this.advance();
     });
   }
@@ -83,7 +95,7 @@ export class StreamTurns {
       this.waiting.delete(start);
       this.remaining--;
       this.active++;
-      start();
+      start(true);
       return;
     }
     this.scheduled = false;
@@ -95,23 +107,27 @@ export class StreamTurns {
     if (signal.aborted) return;
     // Resume in the subscriber's own promise scope without creating an
     // AsyncResource per projection or a separate scheduling microtask.
-    const acquired = await new Promise<boolean>(resolve => {
-      const start = () => {
+    const timed = await new Promise<boolean | undefined>(resolve => {
+      const start = (timed: boolean) => {
         signal.removeEventListener("abort", cancel);
-        resolve(true);
+        resolve(timed);
       };
       const cancel = () => {
         this.waiting.delete(start);
         if (!this.waiting.size) this.paced = false;
-        resolve(false);
+        resolve(undefined);
       };
       this.waiting.add(start);
-      if (this.waiting.size > SMALL_BURST) this.paced = true;
+      if (this.waiting.size >= TIMED_FANOUT) this.paced = true;
       signal.addEventListener("abort", cancel, { once: true });
       this.schedule();
     });
-    if (!acquired) return;
+    if (timed === undefined) return;
     try {
+      if (!timed) {
+        if (!signal.aborted) await work();
+        return;
+      }
       let pending: Promise<void> | undefined;
       try {
         if (!signal.aborted) pending = work();
