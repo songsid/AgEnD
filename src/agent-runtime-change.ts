@@ -77,6 +77,7 @@ export class AgentRuntimeChanges {
     if(!authorized())throw Error("Runtime change requires a current dashboard administrator");
     // General's location has its own journalled switch (Shared agent settings → General location, #3036): it holds deliveries,
     // confirms the old host exited and clears the Linux-only fields. This path does none of that, so it is not offered.
+    if(this.host.config(name)?.runtime === "linux")throw Error("Invalid paired Linux assignment");
     if(this.isGeneral(name,this.host.config(name)))throw Error(GENERAL_USES_LOCATION_SWITCH);
     if(old?.id===target.requestId){if(old.digest!==digest)throw Error("Runtime request ID belongs to another change");return old.result;}
     if(old?.pending)throw Error("A Runtime change is already in progress for this Agent");

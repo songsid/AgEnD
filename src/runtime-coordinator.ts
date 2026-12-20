@@ -205,6 +205,7 @@ export interface RuntimeCoordinatorEvent { type: "machine" | "task" | "pane"; ma
 export interface RuntimeCoordinatorOptions {
   /** Internal opt-in only. Never inferred from a request, configuration or persisted record. */
   linuxPairing?: true;
+  linuxNonrootOnly?: true;
   linuxDispatch?: true;
   /** Internal dormant rollout seam, not a remote configuration knob. */
   requestContextProtocol?: 1;
@@ -347,7 +348,7 @@ export class RuntimeCoordinator {
       catch { delete row.machine.updateReport; } // A damaged diagnostic never prevents normal Runtime admission.
     }
     this.save();
-    if (options.linuxPairing === true) this.linux = new LinuxPairings(home, () => this.now(), options.linuxDispatch);
+    if (options.linuxPairing === true) this.linux = new LinuxPairings(home, () => this.now(), options.linuxDispatch, options.linuxNonrootOnly);
     this.heartbeat = setInterval(() => {
       this.linux?.heartbeat();
       for (const connection of this.connections.values()) {

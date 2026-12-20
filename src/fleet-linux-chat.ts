@@ -1,5 +1,4 @@
-/** Dormant web chat bridge. Only the host supplies a target, never the request.
- * Production config still rejects paired Linux and installs no bridge. */
+/** Per-turn web chat only. A Fleet-owned binding supplies the target. */
 import type { InstanceConfig } from "./types.js";
 import type { LinuxPairings } from "./linux-runtime-pairing.js";
 import type { LinuxSelection } from "./linux-runtime-readiness.js";
@@ -54,7 +53,7 @@ export class FleetLinuxChat {
     const chunks: string[] = [];
     // Reserving the durable ID is synchronous. A failed reservation never
     // reaches a local daemon. An uncertain send keeps the dispatch fence.
-    const result = dispatch.start(machineId, generation, { agentId, requestId, selection, prompt, model: config.model },
+    const result = dispatch.start(machineId, generation, { agentId, requestId, selection, prompt, model: config.model || undefined },
       chunk => { chunks.push(chunk.text); });
     void result.then(receipt => {
       if (receipt.agentId !== agentId || receipt.requestId !== requestId || receipt.state === "unknown" || !current()) return;

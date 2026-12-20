@@ -105,7 +105,8 @@ export interface InstanceConfig {
   /** Display-only parent, keyed by fleet instance name. */
   reports_to?: string;
   /** Execution host. Unset preserves the existing Linux/WSL runtime. */
-  runtime?: "wsl" | "windows";
+  runtime?: "wsl" | "windows" | "linux";
+  linux_location?: { account:string; workspace:import("./linux-runtime-readiness.js").LinuxSelection["workspace"] };
   /** Paired execution machine. Unset keeps the existing local runtime and provider session. */
   machine_id?: string;
   /** Stable native conversation/profile identity; set only for Windows instances. */

@@ -44,7 +44,7 @@ export class LinuxPairings {
 
   readonly dispatch?: LinuxDispatch;
 
-  constructor(home: string, private readonly now: () => number = Date.now, dispatch?: true) {
+  constructor(home: string, private readonly now: () => number = Date.now, dispatch?: true, private readonly nonrootOnly = false) {
     this.store = new LinuxMachineStore(home);
     this.records = this.store.read();
     if (dispatch === true) this.dispatch = new LinuxDispatch(home);
@@ -239,7 +239,7 @@ export class LinuxPairings {
         try {
           if (binary || !Buffer.isBuffer(data) || data.length > 8192) throw refused();
           const frame = JSON.parse(data.toString());
-          if (!validLinuxHello(frame) || frame.environment !== row.environment || frame.machineId !== id) throw refused();
+          if (!validLinuxHello(frame) || (this.nonrootOnly && frame.root === true) || frame.environment !== row.environment || frame.machineId !== id) throw refused();
           const generation = row.generation + 1;
           // Last reported effective identity, never a source of permission.
           const { root: _previousRoot, ...machine } = row;
