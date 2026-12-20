@@ -24,7 +24,7 @@ it("bounds per-client and aggregate bytes and releases stalled writes exactly on
 });
 
 it("yields to I/O between subscribers and skips cancelled work without delaying peers", async () => {
-  const turns = new StreamTurns(), order: number[] = [];
+  const turns = new StreamTurns("heartbeat"), order: number[] = [];
   const controller = new AbortController(), cancelled = new AbortController();
   const first = turns.run(controller.signal, async () => { order.push(1); });
   setImmediate(() => order.push(2));
@@ -69,4 +69,24 @@ it("shares session capacity across room and notice streams and closes both on a 
     stop.abort();
     await rig.close();
   }
+});
+
+it("batches up to four small projections, paces large bursts, then restores batching", async () => {
+  const turns = new StreamTurns("projection");
+  async function burst(count: number, expire = false) {
+    let starts = 0;
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => expire && starts ? 9 : 0);
+    try {
+      const tasks = Array.from({ length: count }, () =>
+        turns.run(new AbortController().signal, async () => { starts++; }));
+      const first = await new Promise<number>(resolve => setImmediate(() => resolve(starts)));
+      await Promise.all(tasks);
+      expect(starts).toBe(count);
+      return first;
+    } finally { clock.mockRestore(); }
+  }
+  expect(await burst(65)).toBe(4);
+  expect(await burst(66)).toBe(1);
+  expect(await burst(60)).toBe(4);
+  expect(await burst(4, true)).toBe(1);
 });

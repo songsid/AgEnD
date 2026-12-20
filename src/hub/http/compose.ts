@@ -519,7 +519,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
   };
 
   const budget = new StreamBudget();
-  const projections = new StreamTurns(), heartbeats = new StreamTurns();
+  const projections = new StreamTurns("projection"), heartbeats = new StreamTurns("heartbeat");
   const sizes = new WeakMap<RoomDispatch, number>();
   const eventSize = (event: RoomEvent, dispatch?: RoomDispatch) => {
     if (!dispatch || event !== dispatch.event) return retainedBytes(event);
@@ -1661,7 +1661,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
         const release = client.reserve(eventSize(event, dispatch) + 256);
         if (!release) return close();
         if (key !== null) waiting.add(key);
-        tail = tail.then(() => projections.run(projectionLife.signal, () => withHubOperation("hub.sse.project", async () => {
+        const projectEvent = () => withHubOperation("hub.sse.project", async () => {
           if (key !== null) waiting.delete(key);
           if (ended) return;
           const finishTiming = core.sendTiming?.start("sse.project");
@@ -1723,7 +1723,11 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
             }
             writeProjection(event, data);
           } finally { finishTiming?.(); }
-        }))).catch(close).finally(() => { release(); queued--; });
+        });
+        // Person-addressed updates target only this viewer. Preserve the
+        // direct promise chain, with the same byte and ordering fences.
+        tail = tail.then(event.audiencePerson ? projectEvent : () => projections.run(projectionLife.signal, projectEvent))
+          .catch(close).finally(() => { release(); queued--; });
       });
       const pushNotices = async () => {
         if (ended || !notices || !noticeVersion) return;

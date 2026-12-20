@@ -52,26 +52,41 @@ export class StreamBudget {
   }
 }
 
-// Start one subscriber per event-loop turn. Even when projection completes
-// synchronously, poll I/O before starting another. Never wait for a directory
-// response to run a heartbeat. One slow operation cannot be preempted.
+// At 60 and 65 subscribers, yielding after every projection cost more
+// than the previous four-start batch. Use ready work, not open connections,
+// to identify a large fan-out. Keep pacing until that burst has drained.
+const SMALL_BURST = 65;
 export class StreamTurns {
   private readonly waiting = new Set<() => void>();
   private active = 0;
   private scheduled = false;
+  private paced = false;
+
+  constructor(private readonly lane: "projection" | "heartbeat") {}
 
   private schedule() {
     if (this.scheduled || this.active >= DIRECTORY_TOTAL / 2 || !this.waiting.size) return;
     this.scheduled = true;
     setImmediate(() => {
-      this.scheduled = false;
-      const start = this.waiting.values().next().value;
-      if (start) {
-        this.waiting.delete(start);
-        this.active++;
-        start();
-      }
-      this.schedule();
+      const until = performance.now() + 8;
+      const advance = (remaining: number) => {
+        const start = this.waiting.values().next().value;
+        if (remaining && start && this.active < DIRECTORY_TOTAL / 2) {
+          this.waiting.delete(start);
+          this.active++;
+          start();
+          // The resolved subscriber runs before this continuation, so
+          // synchronous projection time counts towards the slice.
+          if (remaining > 1 && !this.paced && this.waiting.size) {
+            queueMicrotask(() => advance(performance.now() < until ? remaining - 1 : 0));
+            return;
+          }
+        }
+        this.scheduled = false;
+        if (!this.waiting.size) this.paced = false;
+        this.schedule();
+      };
+      advance(this.lane === "projection" && !this.paced ? 4 : 1);
     });
   }
 
@@ -84,9 +99,11 @@ export class StreamTurns {
       };
       const cancel = () => {
         this.waiting.delete(start);
+        if (!this.waiting.size) this.paced = false;
         resolve(false);
       };
       this.waiting.add(start);
+      if (this.waiting.size > SMALL_BURST) this.paced = true;
       signal.addEventListener("abort", cancel, { once: true });
       this.schedule();
     });
