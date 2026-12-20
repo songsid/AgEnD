@@ -524,16 +524,17 @@ export class NeedsYouHub {
   }
 
   /** A line's words: why it waits — and for a card, which card and what it asks or lacks (the chat shows no detail). */
-  private lineTitle(item: NeedsYouItem, nowMs = this.ctx.now()): string {
+  private lineTitle(item: NeedsYouItem, nowMs?: number): string {
     if (item.deliveryCount) return this.ctx.t("needs.delivery_group", item.deliveryCount);
     // M-4863 (#5607): one line per quota-paused account with compact agent list and reset status.
     if (item.quotaGroup) {
+      const now = nowMs ?? this.ctx.now?.() ?? Date.now();
       const g = item.quotaGroup;
       const count = g.agents.length;
       const base = g.resetPassed
         ? this.ctx.t(count === 1 ? "needs.quota_account_passed_one" : "needs.quota_account_passed", g.accountLabel, count)
         : g.resetsAt !== null
-          ? this.ctx.t(count === 1 ? "needs.quota_account_resets_one" : "needs.quota_account_resets", g.accountLabel, count, formatQuotaResetTime(g.resetsAt, nowMs))
+          ? this.ctx.t(count === 1 ? "needs.quota_account_resets_one" : "needs.quota_account_resets", g.accountLabel, count, formatQuotaResetTime(g.resetsAt, now))
           : this.ctx.t(count === 1 ? "needs.quota_account_unknown_one" : "needs.quota_account_unknown", g.accountLabel, count);
       const sep = this.ctx.t("needs.mcp_missing_sep");
       const names = g.agents.map(a => this.ctx.instanceName?.(a) || a);
