@@ -755,3 +755,45 @@ it("replays one group post only to the tab whose own history floor permits it", 
     } finally { subscribe.mockRestore(); }
   } finally { stop.abort(); await hub.close(); }
 });
+
+it("withholds a pending group post when policy changes after enrollment without a membership change", async () => {
+  const hub = await s3bRig({ realAudit: true });
+  const stop = new AbortController();
+  const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(5000)]);
+  const attach = HubGroupRooms.prototype.subscribe;
+  const subscribe = vi.spyOn(HubGroupRooms.prototype, "subscribe");
+  try {
+    const authority = await mountAuthority(hub);
+    const person = personKeyString(hub.addPerson("reader"));
+    const admin = await hub.signIn("admin"), viewer = await hub.signIn("reader");
+    const roomId = (await hub.call(admin, "POST", "/hub/v1/rooms", { name: "Policy", people: [person] })).json.room.id;
+    const first = new AbortController();
+    const stream = await openStream(hub.base, viewer.cookie, AbortSignal.any([signal, first.signal]));
+    const cursor = (await stream.until("id: ")).match(/^id: (.+)$/m)![1];
+    first.abort();
+    const text = "pending before policy change";
+    expect((await hub.call(admin, "POST", `/hub/v1/rooms/${roomId}/messages`,
+      { text, idempotencyKey: randomUUID() })).status).toBe(200);
+
+    const epoch = authority.beginProof();
+    const version = hub.store.readVersion().revocationVersion;
+    subscribe.mockImplementationOnce(function (this: HubGroupRooms, subject, listener) {
+      const off = attach.call(this, subject, listener);
+      hub.store.mutate({ at: Date.now(), requestId: randomUUID(), actor: { kind: "local-host" },
+        action: "test.policy-changed", result: "completed" }, state => { state.revocationVersion++; });
+      return off;
+    });
+    const reconnected = await openStream(hub.base, viewer.cookie, signal, cursor);
+    const wire = await reconnected.until("event: room.resume");
+    expect(hub.store.readVersion().revocationVersion).toBe(version + 1);
+    expect(authority.beginProof()).toBe(epoch);
+    expect(wire).not.toContain("event: message.added");
+    expect(wire).not.toContain(text);
+    expect(wire).toContain('event: room.resume\ndata: {"complete":false}');
+    expect(wire).not.toContain('{"complete":true}');
+  } finally {
+    stop.abort();
+    subscribe.mockRestore();
+    await hub.close();
+  }
+});
