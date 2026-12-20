@@ -57,7 +57,7 @@ AgEnD 2.5 is about doing more in one chat while keeping your work safe. You can 
 - **Encrypted agent secrets.** AgEnD keeps agents' secrets encrypted outside their workspaces. Agents use saved fields with `agend secret exec`. A **Top secret** can't be read through `agend secret get`; only the person who saved it can let the agent read it later. Discord and Telegram point you to the web form instead of taking secrets in chat.
 - **Deleting an agent keeps uncommitted work unless you choose otherwise.** When an agent's own worktree has uncommitted changes, the Delete dialog says how many, and deleting discards them. If files change after you open the dialog, AgEnD keeps the agent and asks you to review again. An agent's `delete_instance` is refused until it commits or passes `discard_changes: true`. The branch and its commits always stay.
 - **Agents may delete the agents they created.** Besides General and the agent itself, the agent that created another one with `create_instance` or `deploy_template` may delete it. A deleted agent's saved secrets go with it.
-- **Read soul.md after a compaction.** Turn this on in an agent's Details, and after its conversation is compacted AgEnD tells it to read its `soul.md` before it continues. It's off by default and suggested for General and the board leader.
+- **Read soul.md after a compaction.** Turn this on in an agent's Settings tab, under Tools & modes, and after its conversation is compacted AgEnD tells it to read its `soul.md` before it continues. It's off by default and suggested for General and the board leader.
 - **First-run two-agent trial.** On a new install, General may offer once to run the same small task on two agents side by side and keep the better one. It says first that both use your quota, and deletes the other agent only after you confirm.
 - **Back up conversations.** `agend export --restore` backs up each agent's current conversation with the Fleet settings, sign-ins and secrets. Stop the Fleet first, and back up the agents' working folders separately. The backup isn't encrypted, so keep it private.
 
@@ -94,7 +94,7 @@ AgEnD 2.5 is about doing more in one chat while keeping your work safe. You can 
 
 ### Agents and CLIs
 
-- **Shorter instructions.** AgEnD's added text for Claude Code, Codex and Antigravity agents is about a third shorter, with the same rules said once each. Antigravity agents also warn in Details and at startup when their instructions pass the 24,000 bytes Antigravity reads, or when several share one working directory.
+- **Shorter instructions.** AgEnD's added text for Claude Code, Codex and Antigravity agents is about a third shorter, with the same rules said once each. Antigravity agents also warn in their Settings tab and at startup when their instructions pass the 24,000 bytes Antigravity reads, or when several share one working directory.
 - **Trust prompts.** Claude Code's **Trust this repository?** is answered for a folder inside a git repository; a question that would trust your home folder or every worktree still waits for you. Claude Code 2.1.353's folder trust question is recognised again. Muse Code 1.5.1's **Trust this host?** now waits for you in the agent's terminal.
 - **Install / update CLI** offers Kiro CLI 3.13.0, Grok 1.0.116, Antigravity 1.6.1 (also on Windows) and OpenCode 2.6.6.
 - **OpenCode 2** tells the agent why AgEnD declined a dangerous command, and Needs you reads **Dangerous command held: review it**.

@@ -146,6 +146,7 @@ instances:
 |---|---|---|---|
 | `working_directory` | string | auto-created | Absolute path to the project |
 | `backend` | string | `claude-code` | `claude-code`, `codex`, `opencode`, `opencode2`, `kiro-cli`, `antigravity`, `grok`, `muse` |
+| `cli_adapter` | `tmux` | `tmux` | How the agent runs its CLI. `tmux`, the way every agent already runs, is the only value accepted. Set it per agent or under `defaults`. An agent with any other value stays stopped, with an error naming the setting and the value; the rest of the fleet starts as usual, and `agend validate` reports it. A Windows runtime agent refuses this setting |
 | `model` | string | — | Model override; format follows the backend |
 | `model_failover` | string[] | — | Models to fall back to, in order, on a rate limit |
 | `effort` | string | — | `low`/`medium`/`high`/`xhigh`/`max`. Passed at every launch where the installed CLI takes it, clamped to what it accepts (OpenCode 2: `low`/`medium`/`high`/`xhigh` for Gemini 4 Neon and Hydrogen on Google AI Plan, applies on restart). Otherwise the CLI's own setting is used and the Log tab says why. `/effort` changes it from chat |

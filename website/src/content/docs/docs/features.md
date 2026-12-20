@@ -18,11 +18,17 @@ General: → delegating to infra-agent
 
 Instances run in tmux, so closing your terminal changes nothing.
 
+**First-run trial.** On a new install, General may once offer to run the same small task on two agents side by side, picked from your signed-in CLIs or models, and keep one. It says first that both will use your quota, reports a side-by-side summary, and deletes the other only after you confirm. Saying no drops the offer for good; you can still ask for it later.
+
 ## The web dashboard
 
 Turn on **Focus** below the chat box to hide tool activity and exchanges between agents. This browser remembers the choice across chats and tabs. **Show all** brings the hidden lines back.
 
-For a local agent outside Windows, a verified administrator can choose **📎 → Send a secret** (the key button when attachments are unavailable). Enter a name and paste the value into the masked field. The agent receives the name and path in chat. The computer user and other agents sharing that folder can read the file.
+For a local agent outside Windows, a verified administrator can choose **📎 → Send a secret** (the key button when attachments are unavailable). Enter a name, paste the value into the masked box (several lines are fine) and choose **Secret**, which the agent can read, or **Top secret**, which it can use but not read. AgEnD stores secrets encrypted outside the agent's workspace. Agents use saved values with `agend secret exec`, and a top secret can't be read through `agend secret get`; only the person who saved it can later let the agent read it. Deleting an agent removes its saved secrets, and replacing it keeps them. Existing secrets move to the encrypted store as **Secret**; if you go back to an older version, enter them again.
+
+**Sub-topics.** Branch a web chat conversation into a child chat with **Branch into a sub-topic** on a message or **New sub-topic** in the chat header. A sub-topic is a copy of the agent with its own worktree and branch, starts from the recent messages and your brief, and writes a conclusion for the parent agent when you archive it. An agent can propose one, but only your **Start** opens it. See [Sub-topics](/AgEnD/docs/web-guide/#sub-topics).
+
+**Quick replies.** Save messages you send often in an agent's or team's settings and send one with a tap: above the message box in the web chat, as buttons under the message box in Telegram, or with `/q` in Discord. See [Quick replies](/AgEnD/docs/web-guide/#quick-replies).
 
 **high (default)** means no effort is set for this agent and its CLI reports using high. Your own setting takes precedence. With no setting or reported level, agents that support effort show **auto**.
 
@@ -62,19 +68,21 @@ Three tools do most of the work:
 
 Starting and replacing instances needs a tool profile that allows it: `coordinator` and `full` (and the General instance's own profile) can `create_instance` and `start_instance`, and `coordinator`, `full` and the General instance's own profile can `replace_instance`. An ordinary worker can hand work to a peer and cannot spawn one. See [Tool profiles](/AgEnD/docs/configuration/#tool-profiles).
 
+An agent may delete or replace itself or an agent it created with `create_instance` or `deploy_template`; General can delete or replace other agents. AgEnD records who created each agent in fleet.yaml itself, and Settings can't change it. `delete_instance` is refused while the agent's own worktree has uncommitted changes, until it commits them or passes `discard_changes: true`.
+
 `create_instance` takes a `branch`, which puts the new agent in its own git worktree.
 
 ## Contact approvals
 
-In a ClassicBot room in **Restricted** mode, when someone who isn't a fleet admin asks an agent to pass work to another agent, nothing is sent until the target agent's admin presses **Approve once** or **Decline**. `/start` asks for the mode when you create a room, and only fleet admins can pick **Free**; existing rooms keep theirs. A standing grant lets the same person's requests of the same kind through for 1, 7 or 30 days. Each agent's **Permissions** tab shows its room mode, approvers, grants and history, and **Fleet → Authorizations** lists every request. The tool guard covers Claude Code only; other AI tools keep their normal permissions. The newer **Request-based contact approvals** setting is locked in 2.4.0 and can't be turned on yet. See [What's new in 2.4](/AgEnD/docs/whats-new/#contact-approvals-and-permissions).
+In a ClassicBot room in **Restricted** mode, when someone who isn't a fleet admin asks an agent to pass work to another agent, nothing is sent until the target agent's admin presses **Approve once** or **Decline**. `/start` asks for the mode when you create a room, and only fleet admins can pick **Free**; existing rooms keep theirs. A standing grant lets the same person's requests of the same kind through for 1, 7 or 30 days. Each agent's **Permissions** tab shows its room mode, approvers, grants and history, and **Fleet → Authorizations** lists every request. The tool guard covers Claude Code only; other AI tools keep their normal permissions. The newer **Request-based contact approvals** setting is locked in 2.4.0 and can't be turned on yet. See [What's new in 2.4](/AgEnD/docs/whats-new-2-4/#contact-approvals-and-permissions).
 
 ## The task board
 
-**Fleet → Tasks** holds main tasks and their sub tasks. A card opens as a full page, and the board switches between **Board** and **List**. A comment wakes the card's assignee and `@Agent` wakes that agent; both switches are on by default, under **Settings → Shared agent settings → Advanced**, and every wake still follows contact rules. Agents attach their results to cards as Markdown or files, and cards finished longer ago than the days set in Settings move to **Archive**. Comments can be answered in threads and show whether their agent got them, the board marks what is new for you, and a main task shows what its sub tasks' agents are doing. See [What's new in 2.4](/AgEnD/docs/whats-new/#task-board).
+**Fleet → Tasks** holds main tasks and their sub tasks. A card opens as a full page, and the board switches between **Board** and **List**. A comment wakes the card's assignee and `@Agent` wakes that agent; both switches are on by default, under **Settings → Shared agent settings → Advanced**, and every wake still follows contact rules. Agents attach their results to cards as Markdown or files, and cards finished longer ago than the days set in Settings move to **Archive**. Comments can be answered in threads and show whether their agent got them, the board marks what is new for you, and a main task shows what its sub tasks' agents are doing. See [What's new in 2.4](/AgEnD/docs/whats-new-2-4/#task-board).
 
 ## AgEnD Hub (experimental)
 
-The Hub is an experimental preview, off by default, and may change. A Hub lets members share agents across fleets: the owner chooses who may ask each agent and until when, and people talk with shared agents in rooms with `@Agent` or `@all`, or one to one. People sign in with their organization account, including when using a [join code](/AgEnD/docs/hub-join/), and admins manage roles, teams and the audit log. See [What's new in 2.4](/AgEnD/docs/whats-new/#agend-hub-experimental) and [Hub group permissions](/AgEnD/docs/hub-group-permissions/).
+The Hub is an experimental preview, off by default, and may change. A Hub lets members share agents across fleets: the owner chooses who may ask each agent and until when, and people talk with shared agents in rooms with `@Agent` or `@all`, or one to one. People sign in with their organization account, including when using a [join code](/AgEnD/docs/hub-join/), and admins manage roles, teams and the audit log. See [What's new in 2.4](/AgEnD/docs/whats-new-2-4/#agend-hub-experimental) and [Hub group permissions](/AgEnD/docs/hub-group-permissions/).
 
 ## Buttons, polls and stickers
 
@@ -218,11 +226,13 @@ A **template** deploys several instances in one command, optionally registering 
 
 **HTML export** — `agend export-chat` writes the fleet's activity over a date range (`--from`, `--to`) as one self-contained HTML file.
 
+**Backup** — `agend export --restore` backs up each agent's current conversation, with Fleet settings, sign-ins and secrets. It leaves out older conversations and caches.
+
 ## Updating
 
 `agend update` (or `/update` in chat) installs the newest version on the channel you are on — stable, `--beta` or `--alpha` — and restarts the fleet. See [Beta and alpha update channels](https://github.com/songsid/AgEnD/blob/main/docs/features.md#beta-and-alpha-update-channels).
 
-When a new version is out, General posts one update card: **Update now**, **Update when idle**, **Tonight** or **Not now** (which hides it for 7 days). Bare `/update` shows the choices. With `/update now` or **Update now** on the web, only progress is shown, and only a fleet admin's choice counts. On the web the update banner is the same card, with **Pick a time** for tonight, tomorrow morning or a day and time; Settings → Version and update shows it too, with what this machine can do (**Updates on this machine**), times not to update and a pinned version. Before every update, from the web, the chat or the Hub, AgEnD checks that this install can be updated safely: that it is the install npm updates, that `agend` on the PATH is the same file, that it can write there and has room, that the new version runs on this Node, that the update source answers, and that no other fleet or update shares it. If a check fails, the update stops, says why and changes nothing. To go back, see [Roll back to 2.3.5](/AgEnD/docs/whats-new/#roll-back-to-235).
+When a new version is out, General posts one update card: **Update now**, **Update when idle**, **Tonight** or **Not now** (which hides it for 7 days). Bare `/update` shows the choices. With `/update now` or **Update now** on the web, only progress is shown, and only a fleet admin's choice counts. On the web the update banner is the same card, with **Pick a time** for tonight, tomorrow morning or a day and time; Settings → Version and update shows it too, with what this machine can do (**Updates on this machine**), times not to update and a pinned version. Before every update, from the web, the chat or the Hub, AgEnD checks that this install can be updated safely: that it is the install npm updates, that `agend` on the PATH is the same file, that it can write there and has room, that the new version runs on this Node, that the update source answers, and that no other fleet or update shares it. If a check fails, the update stops, says why and changes nothing. To go back, see [Roll back to 2.3.5](/AgEnD/docs/whats-new-2-4/#roll-back-to-235).
 
 ## Backends
 
@@ -237,7 +247,7 @@ When a new version is out, General posts one update card: **Update now**, **Upda
 | OpenCode (1.x) | Existing OpenCode 1.x backend |
 | OpenCode 2 | Separate host backend (`opencode2`); installs into `~/.opencode/agend-v2` without replacing 1.x |
 
-Every backend gets the full fleet instructions through its own route (a system-prompt file, `AGENTS.md`, its agent config); the MCP server's `instructions` field carries only a compact contract. See [Fleet instructions and session context](https://github.com/songsid/AgEnD/blob/main/docs/configuration.md#fleet-instructions-and-session-context).
+Every backend gets the full fleet instructions through its own route (a system-prompt file, `AGENTS.md`, its agent config); the MCP server's `instructions` field carries only a compact contract. The text AgEnD adds for Claude Code, Codex and Antigravity agents is shorter, with the same safety, reply and approval rules; on Antigravity, long instructions are less likely to reach the point where it cuts a rules file off. See [Fleet instructions and session context](https://github.com/songsid/AgEnD/blob/main/docs/configuration.md#fleet-instructions-and-session-context).
 
 ## Extending
 

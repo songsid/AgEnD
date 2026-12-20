@@ -57,7 +57,7 @@ AgEnD 2.5 重點在於一個聊天裡能做更多事，同時讓你的工作更�
 - **加密的 Agent 機密。** AgEnD 會加密 Agent 的機密，並存放在工作區之外。Agent 用 `agend secret exec` 使用已儲存的欄位。「極機密」無法透過 `agend secret get` 讀取，只有儲存它的人能在之後允許 Agent 讀取。Discord 和 Telegram 不會在聊天裡收機密，而是引導你開啟網頁表單。
 - **刪除 Agent 時，未提交的工作會保留，除非你選擇捨棄。** Agent 自己的 worktree 有未提交的變更時，刪除對話框會說有幾項，刪除就會捨棄這些變更。開啟對話框後若檔案又有變動，AgEnD 會保留這個 Agent，請你重新檢查。Agent 呼叫 `delete_instance` 會被拒絕，直到它提交變更，或加上 `discard_changes: true`。分支和已提交的內容一律保留。
 - **Agent 可以刪除自己建立的 Agent。** 除了 General 和 Agent 自己，用 `create_instance` 或 `deploy_template` 建立它的 Agent 也可以刪除它。被刪除的 Agent 已儲存的機密會一併移除。
-- **壓縮對話後讀 soul.md。** 在 Agent 的詳細資料開啟這個選項後，它的對話被壓縮時，AgEnD 會請它先讀 `soul.md` 再繼續。預設關閉，建議 General 和看板負責人開啟。
+- **壓縮對話後讀 soul.md。** 在 Agent 的「設定」分頁、「工具與模式」裡開啟這個選項後，它的對話被壓縮時，AgEnD 會請它先讀 `soul.md` 再繼續。預設關閉，建議 General 和看板負責人開啟。
 - **首次使用雙 Agent 試跑。** 全新安裝時，General 可能會主動提一次：用兩個 Agent 跑同一個小任務，並排比較後留一個。它會先說明兩個都會用到你的額度，經你確認才刪掉另一個。
 - **備份對話。** `agend export --restore` 會備份每個 Agent 目前的對話，以及 Fleet 設定、登入和機密。請先停止 Fleet，Agent 的工作資料夾要另外備份。備份沒有加密，請妥善保管。
 
@@ -94,7 +94,7 @@ AgEnD 2.5 重點在於一個聊天裡能做更多事，同時讓你的工作更�
 
 ### Agent 與 CLI
 
-- **更精簡的指示。** AgEnD 為 Claude Code、Codex 和 Antigravity Agent 加上的文字少了約三分之一，同樣的規則只說一次。Antigravity Agent 的指示超過 Antigravity 會讀的 24,000 位元組，或多個 Agent 共用同一個工作目錄時，詳細資料頁和啟動時也會提醒。
+- **更精簡的指示。** AgEnD 為 Claude Code、Codex 和 Antigravity Agent 加上的文字少了約三分之一，同樣的規則只說一次。Antigravity Agent 的指示超過 Antigravity 會讀的 24,000 位元組，或多個 Agent 共用同一個工作目錄時，Agent 的「設定」分頁和啟動時也會提醒。
 - **信任問題。** Claude Agent 在 git 儲存庫裡的資料夾啟動時，Claude Code 的「Trust this repository?」會自動回答；會信任你的家目錄或所有 worktree 的問題，仍會等你決定。Claude Code 2.1.353 的資料夾信任問題又能辨識了。Muse Code 1.5.1 的「Trust this host?」現在會等你在 Agent 的終端畫面裡回答。
 - **「安裝／更新 CLI」**可以裝到 Kiro CLI 3.13.0、Grok 1.0.116、Antigravity 1.6.1（Windows 也是）和 OpenCode 2.6.6。
 - **OpenCode 2** 會告訴 Agent 為什麼 AgEnD 拒絕了危險指令，「等你處理」會顯示「危險指令已暫停：請檢查」。

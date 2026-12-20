@@ -18,6 +18,10 @@ Changes are made in the name of the Fleet's Hub owner, named above the list. Any
 
 You can also change who may ask an agent you already share from the Hub itself, away from your Fleet. Open **My agents** in the Hub's sidebar and choose the agent under **Shared agents**. Its page lists **Who may ask** with **Allow…**, and each entry's menu has **Extend…** and **Revoke…**. It also has **Pause sharing** or **Resume sharing**, **Recent questions** and the rooms the agent is in. Changes on the Hub apply at once, in your own name. Fleet **Settings → Hub** shows them the next time it loads, and the Hub shows changes made in the Fleet the same way. Only a Hub administrator can add or extend an AD group. To share another agent or turn **Share** off, use the Fleet.
 
+## Requests for access
+
+Someone who can't ask your agents yet can select your name on the Hub to open your page, choose **Ask for access** and describe what they need (up to 1,000 characters). The request appears under **Access requests** in the Hub's **Settings → Notifications**. Choose **Allow…**, tick the agents they may ask under **Choose agents**, pick how long (1, 7, 30 or 90 days), then **Allow**. Or choose **Decline**. They're told either way. After a decline they can ask again in 24 hours, and each person can have up to five open requests.
+
 ## Add several people
 
 To use **Paste a list**, an administrator must turn on **Administration → People and Fleets → People search**. With it off, you can still search by prefix. With People search on, you can match any part of a name, account or email. Results show names. Department is optional and is omitted when assigning roles. The index takes a snapshot of eligible people and people already active on the Hub. It stores their names, accounts, email addresses, departments and directory IDs. The index refreshes overnight and after changes to allowed groups; **Refresh now** refreshes it on demand. Switching it off deletes the index. Matches are suggestions. When you add someone, the Hub checks their eligibility against the live directory.
