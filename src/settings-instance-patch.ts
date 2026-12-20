@@ -8,7 +8,7 @@ export function removesInstanceOverride(key: string, value: unknown): boolean {
 }
 /** Written by the Fleet alone: deploy_template's caller (teardown's authority), a Fleet door operation's marker,
  *  which agent created which (M-4372, instance-provenance.ts), and a sub-topic's parent and record (M-4350, sub-topic.ts). */
-export const FLEET_WRITTEN_INSTANCE_KEYS = ["deployed_by", "door_operation", "agent_nonce", "created_by", "creator_nonce", "parent", "sub_topic"] as const;
+export const FLEET_WRITTEN_INSTANCE_KEYS = ["deployed_by", "door_operation", "agent_nonce", "created_by", "creator_nonce", "parent", "sub_topic", "linux_location"] as const;
 
 /** Fleet-written fields never enter a defaults patch (#5123): projection and the save drop them alike. */
 export function normalizeSettingsDefaultsPatch(body: Record<string, unknown>): Record<string, unknown> {
@@ -26,6 +26,15 @@ export function normalizeSettingsInstancePatch(base: Record<string, any>, patch:
   // value saves unchanged, and a new agent made in Settings gets none.
   for (const key of FLEET_WRITTEN_INSTANCE_KEYS) delete patch[key];
   for (const [key, value] of Object.entries(patch)) if (value === null && !NULLABLE_INSTANCE_OVERRIDES.has(key)) throw new SettingsConfirmationError(400, "unsupported_instance_null");
+  // The actor-bound placement ticket is the only dashboard writer for a
+  // paired assignment. A generic patch cannot redirect or widen a saved grant.
+  if (base.runtime === "linux") {
+    for (const key of ["runtime", "backend", "machine_id", "native_agent_id", "native_adapter", "native_sandbox",
+      "working_directory", "cli_adapter", "general_topic", "native_general_binding"]) {
+      if (Object.hasOwn(patch,key) && patch[key] !== base[key])
+        throw new SettingsConfirmationError(400, "Invalid paired Linux assignment");
+    }
+  }
   const next = { ...base, ...patch };
   if (patch.hang_detector && typeof patch.hang_detector === "object" && !Array.isArray(patch.hang_detector)) {
     const hang = { ...base.hang_detector, ...patch.hang_detector };

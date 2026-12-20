@@ -23,7 +23,9 @@ async function boot(entry = "/assets/hub-app.js", path = "/ui/hub", oldModule = 
   vi.stubGlobal("EventSource", class { addEventListener() {} removeEventListener() {} close() {} });
   vi.stubGlobal("fetch", vi.fn(async (input: string, init: RequestInit = {}) => {
     const path = String(input), method = init.method || "GET"; reads.push(`${method} ${path}`);
-    const body = path === "/hub/v1/session" ? method === "POST" ? signedIn : await pending : { rooms: [], fleets: [], pairings: [], mine: [], askable: [], notices: [] };
+    const body = path.startsWith("/hub/v1/bootstrap") ? { session: await pending, rooms: { ok: true, rooms: [] } }
+      : path === "/hub/v1/session" ? method === "POST" ? signedIn : await pending
+      : { rooms: [], fleets: [], pairings: [], mine: [], askable: [], notices: [] };
     return { ok: true, status: 200, headers: { get: () => null }, json: async () => body };
   }));
   const { options, render } = await import("/assets/preact.module.js");
@@ -31,10 +33,10 @@ async function boot(entry = "/assets/hub-app.js", path = "/ui/hub", oldModule = 
   cleanups.push(() => { render(null, app as any); dom.restore(); });
   if (oldModule) vi.doMock("/ui/js/panel-hub.js", () => ({ HubPanel: () => null, HubWorkspace: undefined }));
   await import(entry);
-  // Settle the entry's module load, while the independent session response stays held.
+  // Settle the entry's module load, while the independent session/bootstrap response stays held.
   if (!oldModule) {
     await import("/ui/js/panel-hub.js");
-    await vi.waitFor(() => expect(reads).toContain("GET /hub/v1/session"));
+    await vi.waitFor(() => expect(reads).toContain("GET /hub/v1/bootstrap"));
   }
   return { app, dom, reads, release };
 }
@@ -45,7 +47,7 @@ describe.each(["/assets/hub-app.js", "/assets/app.js"])("Hub first-frame session
     expect(p.app.textContent).not.toContain("Fixture Hub");
     expect(p.app.querySelector(".session-loading-page")).not.toBeNull();
     expect(p.app.querySelector(".sk-boot")).toBeNull();
-    expect(p.reads.filter(path => path.startsWith("GET /hub/"))).toEqual(["GET /hub/v1/session"]);
+    expect(p.reads.filter(path => path.startsWith("GET /hub/"))).toEqual(["GET /hub/v1/bootstrap"]);
     p.release({ signedIn: false });
     await vi.waitFor(() => expect(p.app.querySelector("#hubLogin")).not.toBeNull());
     expect(p.app.querySelector("#sidebar")).toBeNull();
@@ -57,7 +59,8 @@ describe.each(["/assets/hub-app.js", "/assets/app.js"])("Hub first-frame session
     await vi.waitFor(() => expect(p.app.querySelector(`#main .p-hub-${tab}`)).not.toBeNull());
     expect(p.app.querySelector("#sidebar")).not.toBeNull();
     expect(location.pathname).toBe(`/ui/hub/${tab}`);
-    expect(p.reads.filter(path => path === "GET /hub/v1/session")).toHaveLength(1);
+    expect(p.reads.filter(path => path === "GET /hub/v1/bootstrap")).toHaveLength(1);
+    expect(p.reads.filter(path => path === "GET /hub/v1/session")).toHaveLength(0);
     expect(p.reads.some(path => path.includes("/api/"))).toBe(false);
   });
   it("keeps the deep-link URL through sign-in and opens its page afterwards", async () => {
@@ -70,7 +73,8 @@ describe.each(["/assets/hub-app.js", "/assets/app.js"])("Hub first-frame session
     fire(p.app.querySelector("form")!, "submit");
     await vi.waitFor(() => expect(p.app.querySelector("#main .p-hub-exposures")).not.toBeNull());
     expect(location.pathname + location.search).toBe("/ui/hub/exposures?fixture=kept");
-    expect(p.reads.filter(path => path === "GET /hub/v1/session")).toHaveLength(1);
+    expect(p.reads.filter(path => path === "GET /hub/v1/bootstrap")).toHaveLength(1);
+    expect(p.reads.filter(path => path === "GET /hub/v1/session")).toHaveLength(0);
     expect(p.reads.filter(path => path === "POST /hub/v1/session")).toHaveLength(1);
   });
 

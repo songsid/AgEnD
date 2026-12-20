@@ -15,7 +15,7 @@ export interface WindowsCliApiContext {
   readonly webToken: string | null;
   readonly webSessions?: WebSessionStore | null;
   readonly dataDir?: string;
-  readonly fleetConfig?: {instances:Record<string,{runtime?:"wsl"|"windows";native_agent_id?:string}>}|null;
+  readonly fleetConfig?: {instances:Record<string,{runtime?:import("./types.js").InstanceConfig["runtime"];native_agent_id?:string}>}|null;
   nativeInstanceRuntime?(): FleetWindowsRuntime;
   deliverToInstance?(name:string,payload:Record<string,unknown>,options?:{stillCurrent?:()=>boolean}):Promise<boolean|void>;
   emitSseEvent?(event:string,data:unknown):void;

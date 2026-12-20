@@ -1,5 +1,6 @@
 /** Dormant target adapter. Only the paired host can supply a supervisor and
  * authenticated grants. No PTY, transport or production binding on import. */
+import { LinuxTerminalTail } from "./linux-runtime-transcript.js";
 import { linuxAdapters, linuxMachineId } from "./linux-runtime-identity.js";
 import { linuxReadiness, type LinuxPolicy, type LinuxSelection } from "./linux-runtime-readiness.js";
 import type { LinuxTurns } from "./linux-runtime-turns.js";
@@ -25,7 +26,8 @@ export interface LinuxPty {
 export interface TerminalHost {
   /** Injected target only. Enforce the requested permission or refuse launch.
    * Never inherit credentials, substitute a shell or choose a fallback CLI. */
-  spawn(location: Awaited<ReturnType<typeof linuxReadiness>>, backend: LinuxSelection["backend"]): LinuxPty;
+  spawn(location: Awaited<ReturnType<typeof linuxReadiness>>, backend: LinuxSelection["backend"],
+    output: (text: string) => void): LinuxPty;
   /** Surface ambiguity to the person even if the original connection is gone.
    * Only opaque IDs cross this boundary. */
   uncertain(sessionId: string, inputId: string): void;
@@ -50,6 +52,9 @@ export function startLinuxTerminal(turns: LinuxTurns, host: TerminalHost, policy
 
   let notify!: (available: boolean) => void;
   const ready = new Promise<boolean>(resolve => { notify = resolve; });
+  const tail = new LinuxTerminalTail();
+  let outcome: "ended" | "unknown" | undefined;
+  let accepting = false;
   let child: LinuxPty | undefined;
   let writerEpoch = 0;
   let stopping = false;
@@ -58,7 +63,10 @@ export function startLinuxTerminal(turns: LinuxTurns, host: TerminalHost, policy
     try { location = await linuxReadiness(policy, target); }
     catch { return "failed"; }
     if (signal.aborted || !allowed(grant, generation)) return "cancelled";
-    const pty = host.spawn(location, target.backend);
+    accepting = true;
+    const pty = host.spawn(location, target.backend, text => {
+      if (accepting) tail.push(text);
+    });
     child = pty;
     notify(true);
     const stop = () => {
@@ -71,14 +79,23 @@ export function startLinuxTerminal(turns: LinuxTurns, host: TerminalHost, policy
       await pty.exited;
       return stopping ? "cancelled" : "completed";
     } finally {
+      accepting = false;
       child = undefined;
       signal.removeEventListener("abort", stop);
     }
   });
 
-  void finished.then(() => notify(false));
+  void finished.then(receipt => {
+    accepting = false;
+    outcome = receipt.state === "unknown" ? "unknown" : "ended";
+    notify(false);
+  });
   return {
     ready, finished,
+    read(g: TerminalGrant, after: number) {
+      if (!allowed(g, g.generation)) throw blocked();
+      return tail.read(after, outcome ?? (stopping ? "stopping" : child ? "live" : "starting"));
+    },
     claim(g: TerminalGrant) {
       const epoch = g.generation;
       if (!child || stopping || epoch <= writerEpoch || !allowed(g, epoch)) throw blocked();

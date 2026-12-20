@@ -8,6 +8,7 @@ import { unshareParsed } from "./yaml-shared-nodes.js";
 import { loadYamlKeepingIds } from "./yaml-id-safe.js";
 import { getAgendHome, getTmuxSessionName, ensureWorkspaceGit } from "./paths.js";
 import { normalizeOfficeStorage, dashboardSwitches } from "./dashboard-permissions.js";
+import { linuxMode, linuxSelection } from "./linux-runtime-config.js";
 import { runtimeProblem, windowsAdapterProblem } from "./adapters/config.js";
 import type { CostGuardConfig, HangDetectorConfig, DailySummaryConfig, FleetConfig, FleetDefaults, FleetTemplate, InstanceConfig, RawFleetConfig } from "./types.js";
 import { updatesFromRaw } from "./update-settings.js";
@@ -272,6 +273,7 @@ export function loadFleetConfigSource(raw: string): FleetConfig {
   const rawInstances = parsed.instances ?? {};
   const instances: Record<string, InstanceConfig> = {};
 
+  const linuxIds = new Set<string>();
   for (const [name, written] of Object.entries(rawInstances)) {
     // #2391 review: a dashboard switch written as null follows the default (dashboardSwitches), so it never masks it.
     const overrides = written && typeof written === "object" && written.dashboard !== undefined
@@ -284,8 +286,15 @@ export function loadFleetConfigSource(raw: string): FleetConfig {
       overrides,
     ) as Partial<InstanceConfig>;
 
-    // #5285: until dispatch is enabled, a hand-written paired Linux
-    // assignment must never fall through to a workspace on the Fleet host.
+    // A paired assignment cannot inherit its identity or allocate a local workspace.
+    if ((merged.runtime === "linux" && linuxMode() === "exec") || merged.linux_location !== undefined) {
+      const selection = linuxMode() === "exec" && linuxSelection(name, overrides);
+      if (!selection || !linuxSelection(name, merged) || linuxIds.has(selection.agentId))
+        throw new Error(`instances.${name}.runtime: Invalid paired Linux assignment`);
+      linuxIds.add(selection.agentId);
+      instances[name] = { ...DEFAULT_INSTANCE_CONFIG, ...overrides, working_directory:"", model:overrides.model || "" };
+      continue;
+    }
     const runtimeError = runtimeProblem(merged.runtime);
     if (runtimeError) throw new Error(`instances.${name}.runtime: ${runtimeError}`);
 

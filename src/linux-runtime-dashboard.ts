@@ -1,4 +1,4 @@
-/** Acceptance hosts supply lifecycle and storage. Production has no Linux config writer. */
+/** The host supplies lifecycle and storage only for enabled paired Linux execution. */
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { linuxAdapters } from "./linux-runtime-identity.js";

@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:http";
-import { WEB_CSRF_HEADER, WEB_SESSION_COOKIE } from "../../../src/web-auth.js";
+import { bindGatewayRequest } from "../../../src/web-request-context.js";
+import { WEB_CSRF_HEADER, WEB_SESSION_COOKIE_SECURE, WEB_SESSION_COOKIE } from "../../../src/web-auth.js";
 import { WebSessionStore, csrfTokenFor, tokenEpoch } from "../../../src/web-session.js";
 import { bindGuestRequest } from "../../../src/web-guest-access.js";
 import { vi } from "vitest";
@@ -35,6 +36,15 @@ export async function scratchChat(dir: string, linux: LinuxPairings, machineId: 
   const token = "t".repeat(48);
   const webSessions = new WebSessionStore();
   const admin = webSessions.create({ tier: "admin", surface: "local", label: "fixture", tokenEpoch: tokenEpoch(token) });
+  const exposureId = "a".repeat(32);
+  const gateway = webSessions.create({ tier: "admin", surface: "gateway", exposureId, label: "link", tokenEpoch: tokenEpoch(token) });
+  function asGateway(req: import("node:http").IncomingMessage) {
+    req.headers.cookie = WEB_SESSION_COOKIE_SECURE + "=" + gateway.sessionId;
+    req.headers[WEB_CSRF_HEADER] = csrfTokenFor(gateway.sessionId);
+    req.headers.host = "public.example";
+    req.headers.origin = "https://public.example";
+    bindGatewayRequest(req, { surface: "gateway", exposureId, expectedOrigin: req.headers.origin, isCurrent: () => true });
+  }
   const guest = webSessions.create({ tier: "guest", surface: "local", label: "guest", tokenEpoch: tokenEpoch(token),
     owner: { adapterId: "fixture", userId: "fixture" } });
   const ctx = {
@@ -46,6 +56,7 @@ export async function scratchChat(dir: string, linux: LinuxPairings, machineId: 
     deliverHumanToInstance: delivery.deliverHumanToInstance.bind(delivery),
   } as unknown as WebApiContext;
   const server = createServer((req, res) => {
+    if (req.headers["x-fixture-gateway"]) asGateway(req);
     // Exercise the guest exclusion independently of the underlying admin admission.
     if (req.headers["x-fixture-guest"]) bindGuestRequest(req, {
       owner: { adapterId: "fixture", userId: "fixture" }, current: () => true, chat: () => true,
@@ -60,16 +71,17 @@ export async function scratchChat(dir: string, linux: LinuxPairings, machineId: 
   const url = "http://127.0.0.1:" + address.port;
   const headers = { "x-agend-token": token, "content-type": "application/json" };
   return {
-    agentId, config, fallback, history, fleetConfig, delivery,
+    agentId, config, fallback, history, fleetConfig, delivery, asGateway,
     revoke() { webSessions.revokeById(admin.sessionId); },
     enable() { delivery.fleetLinuxChat = bridge; },
     async send(message: string, clientId = randomUUID() as string, instance = "paired",
-      extra: Record<string, unknown> = {}, as: "header" | "admin" | "guest" | "guestMarker" = "header") {
+      extra: Record<string, unknown> = {}, as: "header" | "admin" | "guest" | "guestMarker" | "gateway" = "header") {
       const sid = as === "guest" ? guest.sessionId : admin.sessionId;
       const auth: Record<string, string> = as === "header" ? headers : {
         cookie: WEB_SESSION_COOKIE + "=" + sid, origin: url, [WEB_CSRF_HEADER]: csrfTokenFor(sid),
         "content-type": "application/json", ...(as === "guest" || as === "guestMarker" ? { "x-fixture-guest": "1" } : {}),
       };
+      if (as === "gateway") auth["x-fixture-gateway"] = "1";
       const res = await fetch(url + "/ui/send", { method: "POST", headers: auth,
         body: JSON.stringify({ instance, clientId, message, ...extra }) });
       return { status: res.status, ...await res.json() as { sent?: boolean; messageId?: string; repeated?: boolean } };

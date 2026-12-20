@@ -99,6 +99,20 @@ function isAntigravityInstance(params: FleetInstructionsParams): boolean {
   return params.runtimeIdentity?.backend === "antigravity";
 }
 
+function isClaudeCodeInstance(params: FleetInstructionsParams): boolean {
+  return params.runtimeIdentity?.backend === "claude-code";
+}
+
+/**
+ * M-4865: Claude Code takes the same deduplicated steering as Antigravity (M-4860), plus this one section: Claude has
+ * sub-agents, so the image and large-search hints are real advice there (the other Context Protection bullets repeated
+ * Claude's own guidance or ## Memory, and the system-emoji list already sits in ## Message Format).
+ */
+const CLAUDE_CONTEXT_PROTECTION = [
+  "## Context Protection",
+  "- Read images and run searches across many files in a sub-agent (it keeps your main context small); never through `create_instance` or `delegate_task`.",
+].join("\n");
+
 /**
  * M-4860 (user 2026-12-20, M-4838 version E): deduplicated default workflow for Antigravity (`agy`).
  * Keeps Communication Protocol, Shared Decisions, and Progress Tracking (strippable by `withoutTaskBoardGuidance`
@@ -237,6 +251,9 @@ export function buildFleetInstructions(params: FleetInstructionsParams): string 
   const sections: string[] = [];
   const classic = isClassicInstance(params);
   const antigravity = isAntigravityInstance(params);
+  const claudeCode = isClaudeCodeInstance(params);
+  // M-4865: Claude Code uses the deduplicated steering too (M-4860's text, verbatim).
+  const compactSteering = antigravity || claudeCode;
   // M-3528: WEB_RECEIPT_RULE lives in the cross-instance-messaging and worker-collaboration skills. A ClassicBot room
   // (its role receives neither) and an agent published no skills at all keep the rule itself in the prompt.
   const fullReceiptRule = classic || params.receivesSkills === false;
@@ -272,8 +289,8 @@ export function buildFleetInstructions(params: FleetInstructionsParams): string 
     if (fullReceiptRule) sections.push(`## Web-chat receipts\n${WEB_RECEIPT_RULE}`);
     sections.push(`## Before acting on a peer's message\n${VERIFY_PEER_MESSAGE_RULE}`);
     if (isCodexInstance(params)) sections.push(CODEX_PERSISTENCE_OUTPUT_SECTIONS);
-  } else if (antigravity) {
-    // M-4860 (M-4838 version E): Antigravity-only deduplicated MCP steering block.
+  } else if (compactSteering) {
+    // M-4860 (M-4838 version E): Antigravity's deduplicated MCP steering block; Claude Code's too (M-4865).
     // Keeps every safety/go-ahead/verification constant verbatim, reconciles agy's <cli_overrides>
     // with the channel reply contract, and defers verbose tool parameter docs to MCP schemas
     // (the 5 core fleet messaging tools are eager in agy via #5555/#5573).
@@ -345,8 +362,9 @@ export function buildFleetInstructions(params: FleetInstructionsParams): string 
     let workflowContent: string | null = null;
     if (params.workflow) {
       workflowContent = params.workflow;
-    } else if (antigravity) {
+    } else if (compactSteering) {
       workflowContent = params.taskBoard === false ? withoutTaskBoardGuidance(AGY_DEFAULT_WORKFLOW) : AGY_DEFAULT_WORKFLOW;
+      if (claudeCode) workflowContent = `${workflowContent.trimEnd()}\n\n${CLAUDE_CONTEXT_PROTECTION}`;
     } else {
       try {
         const here = dirname(fileURLToPath(import.meta.url));

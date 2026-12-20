@@ -439,6 +439,8 @@ import type { RequestContextLocalCall } from "./request-context-call.js";
 import { nativeProviderMcpSupported } from "./windows-cli-providers.js";
 import { cachedNativeModelCatalog, refreshNativeModelCatalogAfterSignIn } from "./native-model-catalog.js";
 import { shapeWebModelCatalog } from "./web-model-groups.js";
+import { linuxMode } from "./linux-runtime-config.js";
+import { fleetLinuxLocation } from "./fleet-linux-location.js";
 import { pairedLinux, type FleetLinuxChat } from "./fleet-linux-chat.js";
 import { isWindowsInstance, isNativePaneInstance, isNativeExecInstance, WINDOWS_CONFIG_REFUSED, WINDOWS_TOOL_SET_REFUSED, nativeCredentialProfile, nativeAgentId } from "./native-instance-registry.js";
 import { createNativeWindowsInstance, updateNativeWindowsInstance } from "./native-instance-api.js";
@@ -2279,7 +2281,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (!fleet) throw new Error("the fleet configuration isn't loaded");
     if (this.startHold()) { this.logger.warn({ hold: this.startHold()?.detail }, "Update commit: the fleet is held; no agent starts"); return; }
     const topicMode = daemonTopicMode(fleet);
-    const entries = Object.entries(fleet.instances).filter(([, config]) => !isNativeExecInstance(config));
+    const entries = Object.entries(fleet.instances).filter(([, config]) => !pairedLinux(config) && !isNativeExecInstance(config));
     const generals = entries.filter(([, cfg]) => cfg.general_topic), others = entries.filter(([, cfg]) => !cfg.general_topic);
     return (async () => {
       for (const [name, cfg] of generals) {
@@ -2793,7 +2795,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   get daemons() { return this.lifecycle.daemons; }
   fleetConfig: FleetConfig | null = null;
   // Supplied by the isolated acceptance host only. No production registration.
-  private readonly fleetLinuxChat?: FleetLinuxChat;
+  private fleetLinuxChat?: FleetLinuxChat;
+  private linuxLocations?: import("./linux-runtime-dashboard.js").LinuxDashboard;
+  get linuxDashboard() {
+    return this.runtimeHub?.linux === this.linuxLocations?.linux && remoteRuntimeEnabled() && linuxMode() === "exec"
+      ? this.linuxLocations : undefined;
+  }
   private fleetWindowsRuntime: FleetWindowsRuntime | null = null;
   private nativeMcpStore: NativeMcpSessions | null = null;
   readonly requestContextPendingWork = new RequestContextPendingWork();
@@ -3046,7 +3053,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if(!this.runtimeHub && this.readPendingOwnerNotices().length)this.scheduleOwnerNoticeFlush(30_000);   // a notice kept before a restart is delivered once the fleet is up
     const graph=this.requestContextNativeGraph||this.requestContextBoot?this.currentRequestContextNativeGraph():null;
     if(this.runtimeHub)return graph?this.requireRequestContextNativeFactory(this.runtimeHub,graph):this.runtimeHub;
+    const mode = linuxMode();
     const hub=new RuntimeCoordinator(this.dataDir,{
+      ...(mode ? { linuxPairing:true as const, linuxNonrootOnly:true as const } : {}),
+      ...(mode === "exec" ? { linuxDispatch:true as const } : {}),
       ...(graph?{requestContextProtocol:1 as const}:{}),
       handleMcp:(machineId,runId,body)=>this.runtimeWindowsExecutor().mcp(machineId,runId,body),
       handlePaneMcp:async(machineId,body,current,stamp)=>stamp?(await this.nativePanes()).handle(machineId,body,current,stamp):(await this.nativePanes()).handle(machineId,body,current),
@@ -3082,6 +3092,17 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         });
       },
     });
+    if (hub.linux?.dispatch) {
+      const location = fleetLinuxLocation(hub.linux, {
+        changes:this.agentRuntimeChanges(), fleet:()=>this.fleetConfig,
+        current:()=>this.runtimeHub === hub && !this.shuttingDown && remoteRuntimeEnabled() && linuxMode() === "exec" && !!this.configPath,
+        vacant:name=>!this.daemons.has(name) && !this.lifecycle.hasWorkLease(name) && !existsSync(this.getInstanceDir(name)),
+        save:()=>this.saveFleetConfig(), changed:()=>this.markStatusDirty(),
+        history:this.webChatHistory, emit:(event,data)=>this.emitSseEvent(event,data),
+      });
+      this.linuxLocations = location.dashboard;
+      this.fleetLinuxChat = location.chat;
+    }
     return this.runtimeHub=graph?this.ownRequestContextNativeFactory(hub,graph):hub;
   }
   private runtimeWindowsExecutor(): RuntimeWindowsBridge {
@@ -12526,7 +12547,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       if (backend) bindings.push([name, backend, profile]);
     };
     for (const [name, config] of Object.entries(this.fleetConfig?.instances ?? {})) {
-      if (isWindowsInstance(config)) continue; // Windows sign-ins and usage do not belong to the Linux account.
+      if (pairedLinux(config) || isWindowsInstance(config)) continue; // Windows sign-ins and usage do not belong to the Linux account.
       // loadFleetConfig() has already merged the fleet default into each row.
       const backend = config.backend ?? this.fleetConfig?.defaults?.backend ?? "claude-code";
       add(name, backend, instanceCredentialProfile(config, this.fleetConfig?.defaults, backend));
@@ -14849,6 +14870,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     execution?: SettingsExecution,
     kiroMigration?: symbol,
   ): Promise<void> {
+    // A paired agent only runs per turn on its target, never via a local daemon.
+    if (pairedLinux(config) || pairedLinux(this.fleetConfig?.instances[name])) return;
     // M-2457 §6: no agent starts on a held tmux server (an old one AgEnD could not prove its own may still run it).
     const held = this.startHold();
     if (held) throw new Error(held.detail);
@@ -15056,7 +15079,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // them before grouping/staggering: startInstance() retains its own guard as
     // a final backstop, but putting a no-op entry in this queue still consumes a
     // full stagger slot for every distinct working directory.
-    const runnableEntries = entries.filter(([name,config]) => !isNativeExecInstance(config) && !this.lifecycle.isPaused(name));
+    const runnableEntries = entries.filter(([name,config]) => !pairedLinux(config) && !isNativeExecInstance(config) && !this.lifecycle.isPaused(name));
     // ClassicBot rooms queue with the fleet instances, at the same pressure pacing (#2642 follow-up): they used to start
     // only after the whole fleet, the chat connections, topics and icons. A name the fleet also configures is the fleet's.
     const fleetNames = new Set(entries.map(([name]) => name));
@@ -15650,7 +15673,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   private configuredStartupInstanceNames(fleet: FleetConfig, includeClassic: boolean): string[] {
-    const names = new Set(Object.entries(fleet.instances).filter(([,config])=>!isNativeExecInstance(config)).map(([name])=>name));
+    const names = new Set(Object.entries(fleet.instances).filter(([,config])=>!pairedLinux(config)&&!isNativeExecInstance(config)).map(([name])=>name));
     if (includeClassic) {
       for (const channel of this.classicChannels?.getAll() ?? []) names.add(channel.instanceName);
     }
@@ -18253,7 +18276,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
     // Phase 1: Start general instances first and wait for them
     // M-2457: a held fleet starts no agent (the hold's Needs-you line says why and what to do).
-    const allEntries = this.startHold() ? [] : Object.entries(fleet.instances).filter(([,config])=>!isNativeExecInstance(config));
+    const allEntries = this.startHold() ? [] : Object.entries(fleet.instances).filter(([,config])=>!pairedLinux(config)&&!isNativeExecInstance(config));
     const generals = allEntries.filter(([_, cfg]) => cfg.general_topic);
     const others = allEntries.filter(([_, cfg]) => !cfg.general_topic);
     const startupProgress = new RestartProgress(
@@ -38080,7 +38103,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     );
 
     // Phase 1: generals first
-    const restartEntries = Object.entries(fleet.instances).filter(([,config])=>!isNativeExecInstance(config));
+    const restartEntries = Object.entries(fleet.instances).filter(([,config])=>!pairedLinux(config)&&!isNativeExecInstance(config));
     const restartGenerals = restartEntries.filter(([_, cfg]) => cfg.general_topic);
     const restartOthers = restartEntries.filter(([_, cfg]) => !cfg.general_topic);
     for (const [name, cfg] of restartGenerals) {

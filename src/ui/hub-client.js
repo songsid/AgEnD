@@ -236,6 +236,22 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
   const readBudget = Number.isInteger(readTimeoutMs) && readTimeoutMs > 0 && readTimeoutMs <= 300_000 ? readTimeoutMs : 120_000;
   const readSlots = Number.isInteger(maxConcurrentReads) && maxConcurrentReads >= 1 && maxConcurrentReads <= 4 ? maxConcurrentReads : 4;
   let csrf = null, codeNotices = false, roomsLive = false, teamsLive = false, hubAdmin = false, ownerRequestsLive = false, roomDiscoveryLive = false, generation = 0;
+  let previewSharesLive = false;
+  const BOOTSTRAP_UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
+  const clearSessionState = () => {
+    csrf = null; previewSharesLive = false; codeNotices = false; roomsLive = false; teamsLive = false; hubAdmin = false; ownerRequestsLive = false; roomDiscoveryLive = false;
+  };
+  const applySessionState = (s, signedIn = s?.signedIn === true) => {
+    if (!signedIn || !s) { clearSessionState(); return; }
+    csrf = s.csrf || null;
+    codeNotices = s.features?.includes("enrolment-code-v1") === true;
+    previewSharesLive = s.features?.includes("preview-shares-v1") === true;
+    roomsLive = s.features?.includes(ROOMS_FEATURE) === true;
+    teamsLive = s.features?.includes(TEAMS_FEATURE) === true;
+    hubAdmin = s.admin === true;
+    ownerRequestsLive = s.features?.includes("room-owner-requests-v1") === true;
+    roomDiscoveryLive = s.features?.includes("room-agent-discovery-v1") === true;
+  };
   const ended = new Set(), pendingReads = new Map(), waits = new Set(), readControllers = new Set();
   let activeReads = 0;
   const readQueue = [];
@@ -350,14 +366,13 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     let json = null;
     try { json = await r.json(); } catch { json = null; }
     if (method === "GET" && signal?.aborted) return unreachable();
-    if (r.status === 401 && mine === generation) { retireReads(); csrf = null; previewSharesLive = false; codeNotices = false; roomsLive = false; teamsLive = false; hubAdmin = false; ownerRequestsLive = false; roomDiscoveryLive = false; for (const fn of ended) { try { fn(); } catch { /* a listener's own failure */ } } }
+    if (r.status === 401 && mine === generation) { retireReads(); clearSessionState(); for (const fn of ended) { try { fn(); } catch { /* a listener's own failure */ } } }
     if (!r.ok) return { ok: false, status: r.status, code: (json && typeof json.code === "string" && json.code) || "failed", retryAfter: Number(r.headers.get("Retry-After")) || 0,
       ...(method === "POST" && path === "/hub/v1/admin/enrolment-codes" && r.status === 429 && json?.code === "backpressure"
         && ["live-code-limit", "hourly-code-limit"].includes(json.reason) ? { reason: json.reason } : {}), ...roomRefusal(json), ...hubUpdateRefusal(method, path, json), ...addressRefusal(json) };
     return { ok: true, ...(json && typeof json === "object" ? json : {}) };
   }
   const id = (v) => encodeURIComponent(String(v));
-  let previewSharesLive = false;
   const ownerRequestCall = async (scope, method, path, body) => {
     if (!scope || scope !== csrf) return retired();
     const mine = generation, result = await call(method, path, body);
@@ -450,9 +465,28 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     stub: false, web: true,
     /** Hear the session end (a 401 anywhere). @returns {() => void} */
     onSignedOut(fn) { ended.add(fn); return () => ended.delete(fn); },
-    async session() { const r = await call("GET", "/hub/v1/session"); if (r.ok) { csrf = r.signedIn ? r.csrf || null : null; codeNotices = r.signedIn === true && r.features?.includes("enrolment-code-v1") === true; previewSharesLive = r.signedIn === true && r.features?.includes("preview-shares-v1") === true; roomsLive = r.signedIn === true && r.features?.includes(ROOMS_FEATURE) === true; teamsLive = r.signedIn === true && r.features?.includes(TEAMS_FEATURE) === true; hubAdmin = r.signedIn === true && r.admin === true; ownerRequestsLive = r.signedIn === true && r.features?.includes("room-owner-requests-v1") === true; roomDiscoveryLive = r.signedIn === true && r.features?.includes("room-agent-discovery-v1") === true; } return r; },
-    async signIn(login, password) { retireReads(); teamsLive = false; hubAdmin = false; ownerRequestsLive = false; roomDiscoveryLive = false; const r = await call("POST", "/hub/v1/session", { login, password }); if (r.ok) { csrf = r.csrf || null; codeNotices = r.features?.includes("enrolment-code-v1") === true; previewSharesLive = r.features?.includes("preview-shares-v1") === true; roomsLive = r.features?.includes(ROOMS_FEATURE) === true; teamsLive = r.features?.includes(TEAMS_FEATURE) === true; hubAdmin = r.admin === true; ownerRequestsLive = r.features?.includes("room-owner-requests-v1") === true; roomDiscoveryLive = r.features?.includes("room-agent-discovery-v1") === true; } return r; },
-    async signOut() { retireReads(); const r = await call("DELETE", "/hub/v1/session"); csrf = null; previewSharesLive = false; codeNotices = false; roomsLive = false; teamsLive = false; hubAdmin = false; ownerRequestsLive = false; roomDiscoveryLive = false; return r; },
+    async session() { const r = await call("GET", "/hub/v1/session"); if (r.ok) applySessionState(r, r.signedIn === true); return r; },
+    async bootstrap({ room, limit } = {}) {
+      const q = new URLSearchParams();
+      if (typeof room === "string" && BOOTSTRAP_UUID.test(room)) {
+        q.set("room", room);
+        if (Number.isSafeInteger(limit) && limit >= 1 && limit <= 50) q.set("limit", String(limit));
+      }
+      const query = q.toString(), mine = generation;
+      const r = await call("GET", `/hub/v1/bootstrap${query ? `?${query}` : ""}`);
+      if (mine !== generation) return retired();
+      if (!r.ok) return r;
+      if (!r.session || typeof r.session !== "object" || typeof r.session.signedIn !== "boolean") {
+        return { ok: false, status: 404, code: "unsupported" };
+      }
+      applySessionState(r.session, r.session.signedIn === true);
+      const rooms = r.session.signedIn && r.rooms?.ok && !roomsLive
+        ? { ...r.rooms, rooms: (Array.isArray(r.rooms.rooms) ? r.rooms.rooms : []).map(legacyRoom).filter(Boolean) }
+        : r.rooms;
+      return { ...r, ...(rooms !== undefined ? { rooms } : {}), session: { ok: true, ...r.session } };
+    },
+    async signIn(login, password) { retireReads(); teamsLive = false; hubAdmin = false; ownerRequestsLive = false; roomDiscoveryLive = false; const r = await call("POST", "/hub/v1/session", { login, password }); if (r.ok) applySessionState(r, true); return r; },
+    async signOut() { retireReads(); const r = await call("DELETE", "/hub/v1/session"); clearSessionState(); return r; },
     previewSharesOffered() { return previewSharesLive; },
     previewShareScope() { return csrf; },
     previewShares(scope, admin = false) { return ownerRequestCall(scope, "GET", admin ? "/hub/v1/admin/preview-shares" : "/hub/v1/preview-shares"); },
@@ -568,7 +602,7 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
       }
       let json = null;
       try { json = await r.json(); } catch { json = null; }
-      if (r.status === 401 && mine === generation) { retireReads(); csrf = null; for (const fn of ended) { try { fn(); } catch { /* a listener's own failure */ } } }
+      if (r.status === 401 && mine === generation) { retireReads(); clearSessionState(); for (const fn of ended) { try { fn(); } catch { /* a listener's own failure */ } } }
       if (!r.ok) return { ok: false, status: r.status, code: (json && typeof json.code === "string" && json.code) || "failed" };
       return { ok: true, ...(json && typeof json === "object" ? json : {}) };
     },

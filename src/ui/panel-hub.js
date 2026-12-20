@@ -269,13 +269,58 @@ const ROOMS_EMPTY = Object.freeze({ loaded: false, rooms: [], error: null, pause
 function retireRooms() { roomsScope++; roomsReading = null; roomsStore.set(ROOMS_EMPTY); }
 // The page's one view of the Hub session, shared by the panel and the sidebar's session row.
 let session;                                     // undefined: not read yet; null: signed out; else the session
+let sessionGen = 0;                              // bumped on every session change, sign-out or reset (fences in-flight bootstrap)
+let bootstrapSeed = null;                        // one-shot startup snapshot bound to { gen, client, scope }
 let unreadOff = null;                            // the list's unread.changed subscription, for the signed-in person
 const sessionSubs = new Set();
-function setSession(next) {
+const BOOTSTRAP_UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
+const BOOTSTRAP_FALLBACK_STATUS = new Set([404, 405, 501]);
+const isShedSection = (sec) => !!sec && !sec.ok && ((sec.status === 413 && sec.code === "size-limit") || (sec.status === 429 && sec.code === "backpressure"));
+function clearBootstrapSeed() { bootstrapSeed = null; }
+function invalidateSelectedRoomSeed(roomId) {
+  if (!bootstrapSeed?.selectedRoom) return;
+  if (!roomId || bootstrapSeed.selectedRoom.roomId === roomId) bootstrapSeed.selectedRoomStale = true;
+}
+function takeTeamsSeed(client, slot) {
+  const b = bootstrapSeed;
+  if (!b || b.gen !== sessionGen || b.client !== client || b.scope !== signedInAs()) return null;
+  if (slot === "nav") {
+    const teams = b.teamsNav;
+    b.teamsNav = null;
+    return teams ? { teams } : null;
+  }
+  const teams = b.teamsPage, teamSettings = b.teamSettingsPage;
+  b.teamsPage = null; b.teamSettingsPage = null;
+  return teams || teamSettings ? { teams, teamSettings } : null;
+}
+function takeSelectedRoomSeed(client, roomId, scope) {
+  const b = bootstrapSeed;
+  if (!b || b.gen !== sessionGen || b.client !== client || !scope || b.scope !== scope) return null;
+  const sr = b.selectedRoom;
+  if (!sr || sr.roomId !== roomId) return null;
+  b.selectedRoom = null;
+  return b.selectedRoomStale ? null : sr;
+}
+const EMAIL_LANG_PREFIX = "agend_hub_email_lang.";
+const syncedEmailLangMem = new Map();
+function readSyncedEmailLang(login) {
+  if (!login) return null;
+  if (syncedEmailLangMem.has(login)) return syncedEmailLangMem.get(login);
+  try { return globalThis.localStorage?.getItem(EMAIL_LANG_PREFIX + login) || null; } catch { return null; }
+}
+function writeSyncedEmailLang(login, value) {
+  if (!login || !value) return;
+  syncedEmailLangMem.set(login, value);
+  try { globalThis.localStorage?.setItem(EMAIL_LANG_PREFIX + login, value); } catch { /* this page only */ }
+}
+function setSession(next, seed = null) {
   const was = session;
+  const changedUser = !next || !was || was.login !== next.login;
+  const changedSession = changedUser || was.csrf !== next.csrf;
+  if (changedSession) { sessionGen++; clearBootstrapSeed(); reading = null; }
   // The notifier's remembered person id belongs to the signed-in login: a sign-out, or in as someone else on the
   // same tab, forgets it (the next login's id is learned again from a room detail or the lazy resolve).
-  if (!next || !was || was.login !== next.login) clearHubMeId();
+  if (changedUser) clearHubMeId();
   // M-4394 (#5146 review): drafts are one sign-in's — a sign-out, or in as someone else, drops them (and fences the sends
   // still out under the old session: a refusal that lands later restores nothing). #5160 (leader): the same login signing
   // in again in this page gets its drafts back — hubDraftsSessionChanged parks them for that login (an older composer a
@@ -290,39 +335,100 @@ function setSession(next) {
   } else if (!was && next && typeof hubComposer.hubDraftsSessionChanged === "function") hubComposer.hubDraftsSessionChanged(null, `${next.login}\n${next.csrf || ""}`);
   else if (!next) forgetHubKeptRooms();
   session = next;
+  const c = hubClient();
   if (!was || was.login !== next?.login) loadRoomSections(next?.login);
   hubComposer.setHubDraftSession?.(signedInAs());   // M-4381 PR2 (#5160): who a reload keeps the Hub's drafts for, and under which key
-  roomFavorites.configureHubFavorites?.(hubClient(), next);
+  roomFavorites.configureHubFavorites?.(c, next, seed?.prefs?.ok ? seed.prefs : null);
   // #3226 B: the conversation list is this person's: cleared when no one is signed in, read again when someone is.
-  if (!next || !was || was.login !== next.login) retireRooms();
-  if (next && (!was || was.login !== next.login)) void refreshRooms();
+  if (changedUser) retireRooms();
+  if (next && seed) {
+    const onTeams = viewParam() === "teams";
+    bootstrapSeed = {
+      gen: sessionGen, client: c, scope: signedInAs(),
+      teamsNav: seed.teams ?? null,
+      teamsPage: onTeams ? (seed.teams ?? null) : null,
+      teamSettingsPage: onTeams ? (seed.teamSettings ?? null) : null,
+      selectedRoom: seed.selectedRoom ?? null,
+      selectedRoomStale: false,
+    };
+    if (seed.selectedRoom?.detail?.ok && seed.selectedRoom.detail.me?.id) noteHubMeId(seed.selectedRoom.roomId, seed.selectedRoom.detail.me.id);
+  }
+  if (next && changedUser) {
+    const seededRooms = seed?.rooms;
+    if (seededRooms && !isShedSection(seededRooms)) {
+      const since = ++unreadTick;
+      if (seededRooms.ok) applyOkRooms(seededRooms, since);
+      else {
+        const scope = roomsScope;
+        const apply = applyRoomsResult(seededRooms, { client: c, scope, since })
+          .finally(() => { if (roomsReading === apply) roomsReading = null; });
+        roomsReading = apply;
+      }
+    } else void refreshRooms();
+  }
   // M-3260: each room's unread as the Hub counts it for this person (unread.changed { roomId, unread }), into the list at once
   // rather than at its next read: the open room's read clears its badge, a message in another room raises it.
-  if (!next || !was || was.login !== next.login) {
+  if (changedUser) {
     unreadOff?.(); unreadOff = null; unreadAt.clear(); seenAt.clear(); rowAt.clear();   // M-4116: one sign-in's stamps are not the next one's
-    const c = hubClient();
     // M-4116: back after a drop or a refused stream, the list is read again (the unread.changed sent meanwhile is not replayed).
     // A list read already in flight started before the drop: a fresh one follows it (as after a write), never only that one.
     // S-356 (S-344 F7): the list follows the stream — a room's row as it changes, a message moving its room up; what the events
     // carry no row for (members, invitations) is one coalesced read.
     if (next && typeof c?.subscribeRooms === "function") unreadOff = c.subscribeRooms({ "unread.changed": noteLiveUnread, "room.changed": noteRoomChanged,
-      "message.added": noteRoomMessage, "message.updated": noteRoomMessage, "member.changed": rereadRoomsSoon, "invitation.changed": rereadRoomsSoon,
-      reconnected: () => { void refreshRoomsAfterWrite(); } });
+      "message.added": noteRoomMessage, "message.updated": noteRoomMessage,
+      "member.changed": (d) => { invalidateSelectedRoomSeed(d?.roomId); rereadRoomsSoon(); }, "invitation.changed": rereadRoomsSoon,
+      reconnected: () => { invalidateSelectedRoomSeed(); void refreshRoomsAfterWrite(); } });
   }
   for (const fn of sessionSubs) { try { fn(next); } catch { /* a subscriber's own failure */ } }
 }
+function bootstrapRoomParam() {
+  try {
+    const p = location.pathname.replace(/\/+$/, "");
+    if (p !== "/ui/hub") return null;
+    if (companyInfoRequest() || joinRequest()) return null;
+    const v = viewParam();
+    if (v && v !== "office") return null;
+    const id = roomParam();
+    return id && BOOTSTRAP_UUID.test(id) ? id : null;
+  } catch { return null; }
+}
 let reading = null;
-function readSession() {
+function readSession({ useBootstrap = true } = {}) {
+  if (reading) return reading;
   const c = hubClient();
-  if (typeof c.session !== "function") { setSession(null); return Promise.resolve(null); }
-  return reading ??= c.session().then((r) => { setSession(r.ok && r.signedIn ? r : null); return session; }, () => { setSession(null); return null; })
-    .finally(() => { reading = null; });
+  const canBootstrap = useBootstrap && typeof c.bootstrap === "function";
+  if (!canBootstrap && typeof c.session !== "function") { setSession(null); return Promise.resolve(null); }
+  const startGen = sessionGen;
+  const run = (async () => {
+    if (canBootstrap) {
+      const room = bootstrapRoomParam();
+      let r;
+      try { r = await c.bootstrap(room ? { room, limit: 50 } : {}); } catch { r = { ok: false, status: 0, code: "unreachable" }; }
+      if (startGen !== sessionGen || c !== hubClient()) return session;
+      if (r?.ok) { setSession(r.session?.signedIn ? r.session : null, r.session?.signedIn ? r : null); return session; }
+      const unsupported = r && (BOOTSTRAP_FALLBACK_STATUS.has(r.status) || r.code === "unsupported");
+      if (!unsupported || typeof c.session !== "function") { setSession(null); return null; }
+    }
+    try {
+      const r = await c.session();
+      if (startGen !== sessionGen || c !== hubClient()) return session;
+      setSession(r.ok && r.signedIn ? r : null);
+      return session;
+    } catch {
+      if (startGen !== sessionGen || c !== hubClient()) return session;
+      setSession(null);
+      return null;
+    }
+  })().finally(() => { if (reading === run) reading = null; });
+  reading = run;
+  return run;
 }
 let watchingEnd = false;
 export function useSession() {
   const [s, set] = useState(session);
   useEffect(() => {
     sessionSubs.add(set);
+    set(session);
     const c = hubClient();
     if (!watchingEnd && c.onSignedOut) { watchingEnd = true; c.onSignedOut(() => setSession(null)); }
     if (session === undefined) readSession();
@@ -363,12 +469,29 @@ export function HubPanel({ route }) {
   useStore(navStore);                               // ?view= changes without a new route
   const view = viewParam();
   useEffect(() => {
-    if (!emailOffered(s) || !s.csrf) return;
-    const client = hubClient(), scope = s.csrf;
-    const sync = value => { void client.emailLanguage(scope, value); };
-    sync(lang());
-    return onLang(sync);
-  }, [s?.csrf, emailOffered(s)]);
+    if (!emailOffered(s) || !s.csrf || !s.login) return undefined;
+    let live = true;
+    const client = hubClient(), scope = s.csrf, login = s.login;
+    const sync = (value, force = false) => {
+      if (!force && readSyncedEmailLang(login) === value) return;
+      Promise.resolve(client.emailLanguage(scope, value)).then((r) => {
+        if (live && r?.ok && session?.csrf === scope && session?.login === login) writeSyncedEmailLang(login, value);
+      }, () => {});
+    };
+    sync(lang(), false);
+    const off = onLang((value) => sync(value, true));
+    return () => { live = false; off(); };
+  }, [s?.csrf, s?.login, emailOffered(s)]);
+  useEffect(() => {
+    if (!bootstrapSeed) return;
+    if (bootstrapSeed.selectedRoom && (tab !== "ask" || roomParam() !== bootstrapSeed.selectedRoom.roomId)) {
+      bootstrapSeed.selectedRoom = null;
+    }
+    if (view !== "teams") {
+      bootstrapSeed.teamsPage = null;
+      bootstrapSeed.teamSettingsPage = null;
+    }
+  }, [tab, view, roomParam()]);
   // The owner stylesheet holds the page column (.hub-owner, 860 px) every page with a column uses — Notices too (Argon #12).
   // M-4169: the pages' stylesheets from the first page on, so another page is drawn styled in its first frame — a sheet a
   // page links itself arrives after that frame (My agents drew its Refresh row on the left, then moved it right).
@@ -426,7 +549,7 @@ export function HubPanel({ route }) {
   if (s && tab === "ask" && view === "person") return html`<${LazyRoomPart} key=${JSON.stringify([s.login, location.search])} load=${() => import("./hub-owner-pages.js")} name="PersonPage" props=${{ params: new URLSearchParams(location.search) }} />`;
   if (s && tab === "ask" && view === "teams" && teamsLive()) return html`<div data-effect-panel="hub" class="panel p-hub p-hub-teams">
     <${PanelHeader} title=${ht("mine")} /><div data-trust="panel-content" class="panel-body hub-page-body"><div class="col hub-owner">
-      <${LazyRoomPart} load=${() => import("./hub-teams.js")} name="HubTeamsPage" props=${{ client: hubClient(), mode: "lead", person: s.person }} /></div></div></div>`;
+      <${LazyRoomPart} load=${() => import("./hub-teams.js")} name="HubTeamsPage" props=${{ client: hubClient(), mode: "lead", person: s.person, takeInitialSeed: () => takeTeamsSeed(hubClient(), "page") }} /></div></div></div>`;
   // The chats draw their own header (the room's); the other pages keep the panel's.
   // M-4170: keyed — another page is a new panel, not this one's body moved under (or out from under) a header.
   if (s !== null && tab === "ask" && !legacyApps) return html`<div key="hub-chats" data-effect-panel="hub" class="panel p-hub p-hub-ask"><div data-trust="panel-content" class="panel-body hub-chat-body">${body}</div></div>`;
@@ -691,6 +814,7 @@ function rereadRoomsSoon() {
 const listening = (s) => s.loaded && !s.paused && !s.denied;   // a list not read yet, paused or refused waits for its read
 /** room.changed: { roomId, room } — that room's row as the list read gives it — or { roomId, removed: true }. */
 function noteRoomChanged(d) {
+  if (typeof d?.roomId === "string") invalidateSelectedRoomSeed(d.roomId);
   const s = roomsStore.get();
   if (!d || typeof d.roomId !== "string" || !listening(s)) return;
   // Removed: gone from the list. The room open on this page keeps its row, hidden, so the page still says why its box went
@@ -718,6 +842,7 @@ function noteRoomChanged(d) {
 /** message.added / message.updated: the room's last message, as the list read would show it — its time, and (a group or the
  *  assistant's chat) its words and author. A question still waiting for its answer is not the last message yet. */
 function noteRoomMessage(d) {
+  if (typeof d?.roomId === "string") invalidateSelectedRoomSeed(d.roomId);
   const s = roomsStore.get(), m = d && d.message;
   if (!m || typeof m !== "object" || typeof d.roomId !== "string" || !listening(s)) return;
   if (m.stage && m.stage !== "answered") return;
@@ -734,6 +859,32 @@ function noteRoomMessage(d) {
   stampRow(held.id);
   roomsStore.set({ rooms: s.rooms.map((r) => (r.id === held.id ? next : r)) });
 }
+function applyOkRooms(r, since) {
+  // The list as this page will show it: the Hub's read, with what the page learned after the read started (keepNewer).
+  const rooms = keepNewer(r.rooms || [], since);
+  // Prism on #5287: a room this list held that the reconciled list no longer has (a removal event missed) releases its
+  // draft too — judged on that same reconciled list, so a room added while the read was out keeps its draft.
+  const now = new Set(rooms.map((x) => x && x.id)), who = signedInAs();
+  for (const was of roomsStore.get().rooms || []) if (was && !now.has(was.id) && was.id !== roomParam()) releaseRoomDraft(was.id, who);
+  roomsStore.set({ loaded: true, rooms, hasRemovedChat: r.hasRemovedChat === true, me: r.me || null, invitations: Number(r.invitations) || 0, error: null, denied: false, paused: false });
+}
+async function applyRoomsResult(r, { client, scope, since }) {
+  const current = () => scope === roomsScope && client === hubClient();
+  if (!current()) return;
+  if (r.ok) { applyOkRooms(r, since); return; }
+  // roomsStore.set merges into the last state (app-store.js): each answer resets the flags that don't apply to it.
+  // M-4200: with group permissions switched off the Hub refuses the list: 503 "unavailable" on a Hub before M-4226, 403 "denied"
+  // after it. The welcome tells that apart: "suspended" is the administrator's choice, said quietly ("chats are paused").
+  const refused = r.code === "denied" || r.code === "revoked", groupsOn = groupPolicyOn(session, client);
+  const paused = (refused || r.code === "unavailable") && groupsOn && await chatsPaused(client);
+  if (!current()) return;
+  if (paused) { forgetHubKeptRooms(); roomsStore.set({ loaded: true, rooms: [], error: null, paused: true, denied: false, me: null, invitations: 0, hasRemovedChat: false }); return; }
+  // With group permissions on, a person whose groups don't include chatting is refused the list: that is their access, shown
+  // by the welcome, not a failure (Cairn #3372) — the list stays empty and quiet. Every chat action still asks the server.
+  // A real outage ("unavailable" with any other mode, or a welcome that can't be read) stays an error.
+  if (refused && groupsOn) { forgetHubKeptRooms(); roomsStore.set({ ...ROOMS_EMPTY, loaded: true, denied: true }); return; }
+  roomsStore.set({ ...roomsStore.get(), loaded: true, error: errText(r), paused: false });
+}
 export function refreshRooms() {
   const since = ++unreadTick;                     // M-4116: this read's start, a stamp like any other
   // M-3092: the rooms list (docs/design/hub-rooms-split.md seam 1). A Hub without rooms yet answers today's chats in the
@@ -741,30 +892,9 @@ export function refreshRooms() {
   if (roomsReading) return roomsReading;
   // #4924 review: this read belongs to the sign-in and the client it started under; it writes nothing once either changed.
   const scope = roomsScope, client = hubClient(), current = () => scope === roomsScope && client === hubClient();
-  const read = readRoomList(client).then(async (r) => {
-    if (!current()) return;
-    // roomsStore.set merges into the last state (app-store.js): each answer resets the flags that don't apply to it.
-    // M-4200: with group permissions switched off the Hub refuses the list: 503 "unavailable" on a Hub before M-4226, 403 "denied"
-    // after it. The welcome tells that apart: "suspended" is the administrator's choice, said quietly ("chats are paused").
-    const refused = !r.ok && (r.code === "denied" || r.code === "revoked"), groupsOn = groupPolicyOn(session, client);
-    const paused = (refused || (!r.ok && r.code === "unavailable")) && groupsOn && await chatsPaused(client);
-    if (!current()) return;
-    if (paused) { forgetHubKeptRooms(); roomsStore.set({ loaded: true, rooms: [], error: null, paused: true, denied: false, me: null, invitations: 0, hasRemovedChat: false }); return; }
-    // With group permissions on, a person whose groups don't include chatting is refused the list: that is their access, shown
-    // by the welcome, not a failure (Cairn #3372) — the list stays empty and quiet. Every chat action still asks the server.
-    // A real outage ("unavailable" with any other mode, or a welcome that can't be read) stays an error.
-    if (refused && groupsOn) { forgetHubKeptRooms(); roomsStore.set({ ...ROOMS_EMPTY, loaded: true, denied: true }); return; }
-    // The list as this page will show it: the Hub's read, with what the page learned after the read started (keepNewer).
-    const rooms = r.ok ? keepNewer(r.rooms || [], since) : null;
-    // Prism on #5287: a room this list held that the reconciled list no longer has (a removal event missed) releases its
-    // draft too — judged on that same reconciled list, so a room added while the read was out keeps its draft.
-    if (rooms) {
-      const now = new Set(rooms.map((x) => x && x.id)), who = signedInAs();
-      for (const was of roomsStore.get().rooms || []) if (was && !now.has(was.id) && was.id !== roomParam()) releaseRoomDraft(was.id, who);
-    }
-    roomsStore.set(r.ok ? { loaded: true, rooms, hasRemovedChat: r.hasRemovedChat === true, me: r.me || null, invitations: Number(r.invitations) || 0, error: null, denied: false, paused: false } : { ...roomsStore.get(), loaded: true, error: errText(r), paused: false });
-  }, () => { if (current()) roomsStore.set({ ...roomsStore.get(), loaded: true, error: hw("errFailed"), paused: false }); })
-    .finally(() => { if (roomsReading === read) roomsReading = null; });
+  const read = readRoomList(client).then((r) => applyRoomsResult(r, { client, scope, since }), () => {
+    if (current()) roomsStore.set({ ...roomsStore.get(), loaded: true, error: hw("errFailed"), paused: false });
+  }).finally(() => { if (roomsReading === read) roomsReading = null; });
   roomsReading = read;
   return read;
 }
@@ -870,6 +1000,7 @@ function markAllButton(listed) {
 }
 /** One room's unread from the stream: the Hub's count when it was sent, newer than any list read already in flight. */
 function noteLiveUnread(d) {
+  if (typeof d?.roomId === "string") invalidateSelectedRoomSeed(d.roomId);
   const n = Number(d?.unread);
   if (!Number.isSafeInteger(n) || n < 0 || typeof d.roomId !== "string") return;
   const at = ++unreadTick;
@@ -1016,7 +1147,7 @@ export function HubSide({ onPick } = {}) {
   return html`<nav data-trust="navigation" class="side-nav" aria-label=${t("app.menu")}>
       ${row("ask", "/ui/hub", "chat", hc("chats"))}
       ${row("exposures", MY_AGENTS_PATH, "globe", hc("mine"))}
-      ${teamsLive() ? html`<${LazyRoomPart} load=${() => import("./hub-teams.js")} name="HubMyTeamsEntry" optional=${true} props=${{ client: hubClient(), person: s.person, active: here("teams"), onPick }} />` : null}
+      ${teamsLive() ? html`<${LazyRoomPart} load=${() => import("./hub-teams.js")} name="HubMyTeamsEntry" optional=${true} props=${{ client: hubClient(), person: s.person, active: here("teams"), onPick, takeInitialSeed: () => takeTeamsSeed(hubClient(), "nav") }} />` : null}
       ${manages(s) ? row("admin", "/ui/hub/admin", "key", hc("admin")) : null}
       <button type="button" class="side-row side-search" onClick=${openFilter} title=${`${hc("search")} (${searchShortcut()})`}
         aria-keyshortcuts=${isMacLike() ? "Meta+K" : "Control+K"}><${Icon} name="search" /><span class="grow">${hc("navSearch")}</span><kbd class="kbd-hint" aria-hidden="true">${searchShortcut()}</kbd></button>
@@ -1184,7 +1315,8 @@ function HubChats() {
         rooms=${rs.rooms} openRoom=${toRoom} openDirect=${(m) => openDirectChat(m, rs.rooms, pathFor)} goList=${() => (pop ? window.close() : navigate("/ui/hub"))}
         openWindow=${pop || !rendered ? null : () => openHubRoomWindow({ roomId: id, draftKey: `room\n${rendered}\n${id}`, login: s?.login, signedIn: () => signedInAs() === rendered })}
         onLeft=${() => { void refreshRooms(); if (pane.split) pane.close(); else navigate("/ui/hub"); }} onMe=${noteHubMeId} pinsOn=${roomPinsLive()} onRead=${beginRoomRead}
-        view=${viewParam() === "office" ? "office" : "chat"} officeHref=${(v) => viewPathFor(id, v)} onView=${(v) => navigate(viewPathFor(id, v))} />`;
+        view=${viewParam() === "office" ? "office" : "chat"} officeHref=${(v) => viewPathFor(id, v)} onView=${(v) => navigate(viewPathFor(id, v))}
+        takeInitialSeed=${!pane?.split ? () => takeSelectedRoomSeed(hubClient(), id, signedInAs()) : null} />`;
     };
     return html`<${HubChatSplit} key=${rendered} primary=${listed} rooms=${rs.rooms} enabled=${!!rendered && !pop && viewParam() !== "office"}
       go=${toRoom} renderRoom=${renderRoom} />`;
@@ -2063,7 +2195,7 @@ export function WhoCanSignInCard({ directory }) {
 function LazyDirectory({ session }) {
   const [Page, setPage] = useState(null), [stale, setStale] = useState(false);
   useEffect(() => { let live = true; import("./hub-directory-editor.js").then(m => { if (live) setPage(() => m.HubDirectoryPage); }, (err) => { if (live && isStaleModuleError(err)) setStale(true); }); return () => { live = false; }; }, []);
-  return stale ? html`<${StaleTabPrompt} />` : Page ? html`<${Page} client=${hubClient()} offered=${true} login=${session.login} afterSave=${async () => !!(await readSession())} />` : null;
+  return stale ? html`<${StaleTabPrompt} />` : Page ? html`<${Page} client=${hubClient()} offered=${true} login=${session.login} afterSave=${async () => !!(await readSession({ useBootstrap: false }))} />` : null;
 }
 /** M-2682: Administration → This Hub, its own lazy module (an older server doesn't serve it: then it's left out). */
 /**
@@ -2109,4 +2241,4 @@ function sectionParam() { try { return new URLSearchParams(location.search).get(
 // M-4849 W2-9: HubAdminPage lives in lazy hub-admin-manage.js.
 
 /** Tests only: forget the page's session view. */
-export function resetHubSession() { session = undefined; reading = null; watchingEnd = false; sessionSubs.clear(); retireRooms(); unreadAt.clear(); seenAt.clear(); rowAt.clear(); hubComposer.forgetHubDrafts?.(); hubRoomThread.forgetHubOutbox?.(); forgetHubKeptRooms(); }
+export function resetHubSession() { session = undefined; sessionGen++; clearBootstrapSeed(); syncedEmailLangMem.clear(); unreadOff?.(); unreadOff = null; reading = null; watchingEnd = false; sessionSubs.clear(); retireRooms(); unreadAt.clear(); seenAt.clear(); rowAt.clear(); hubComposer.forgetHubDrafts?.(); hubRoomThread.forgetHubOutbox?.(); forgetHubKeptRooms(); }

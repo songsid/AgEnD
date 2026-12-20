@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import * as native from "../src/windows-cli-api.js";
 import { scratchChat } from "./fixtures/linux-runtime-5285/chat.js";
 import { WebSendDedupe } from "../src/web-send-dedupe.js";
 import { OPERATOR } from "../src/web-prefs.js";
@@ -132,6 +133,36 @@ describe("paired Linux Fleet delivery and dashboard", () => {
       expect(chat.fallback).not.toHaveBeenCalled();
       expect(await send({ ...options, linuxChatConfig })).toBe(true);
     } finally { close(); }
+  });
+
+  it("refuses a public-link administrator before admitting a paired Linux turn", async () => {
+    const { chat, start, close } = await setup();
+    try {
+      expect(await chat.send("hi", randomUUID(), "paired", {}, "gateway"))
+        .toMatchObject({ status: 403, error: "admin_required" });
+      expect(start).not.toHaveBeenCalled();
+      expect(await chat.read()).toEqual([]);
+    } finally { close(); }
+  });
+
+  it("rejects gateway authority at handoff even if the first Linux guard was missed", async () => {
+    const { chat, start, close } = await setup();
+    // Bind before admissionOf snapshots the session. Both reads see the same valid
+    // public-link admin, so a session mismatch cannot mask a missing Linux recheck.
+    const authorize = native.nativeCliAuthorization;
+    const first = vi.spyOn(native, "nativeCliAuthorization").mockImplementationOnce((req, url, ctx) => {
+      chat.asGateway(req);
+      return authorize(req, url, ctx);
+    });
+    const deliver = vi.fn((_name, _config, _payload, _current, authorityCurrent: () => boolean) => authorityCurrent());
+    chat.delivery.fleetLinuxChat = { deliver };
+    try {
+      expect(await chat.send("hi", randomUUID(), "paired", {}, "admin"))
+        .toMatchObject({ status: 503, reason: "delivery_changed" });
+      expect(first).toHaveReturnedWith(true);
+      expect(deliver).toHaveReturnedWith(false);
+      expect(start).not.toHaveBeenCalled();
+    } finally { first.mockRestore(); close(); }
   });
 
   it("rejects a guest marker and unsupported message forms at web admission", async () => {

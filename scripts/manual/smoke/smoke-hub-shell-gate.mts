@@ -194,12 +194,16 @@ try {
     await ctx.addInitScript({ content: `try { localStorage.setItem("agend_lang", ${JSON.stringify(c.lang)}); localStorage.setItem("agend_tour_done", "1"); } catch {}
       window.__csp = []; document.addEventListener("securitypolicyviolation", e => window.__csp.push(e.violatedDirective + " " + (e.blockedURI || "")));` });
     // The Hub offers its security notices (the rig composes no notice routes): the session's mark and one retained notice.
-    await ctx.route(/\/hub\/v1\/session$/, async (route: any) => {
+    await ctx.route(/\/hub\/v1\/(?:session|bootstrap)(?:\?.*)?$/, async (route: any) => {
       if (route.request().method() !== "GET") return route.continue();
       const res = await route.fetch(); const json = await res.json().catch(() => null);
-      if (json && json.signedIn) json.features = [...new Set([...(json.features ?? []), "quick-pairing-v1", "teams-v1"])];
-      if (json && json.signedIn) teamPerson = `${json.person?.realm}/${json.person?.objectId}`;
-      if (json && json.signedIn) roomsOffered = (json.features ?? []).includes("rooms-v1");
+      const isBootstrap = new URL(route.request().url()).pathname === "/hub/v1/bootstrap";
+      const s = isBootstrap ? json?.session : json;
+      if (s && s.signedIn) {
+        s.features = [...new Set([...(s.features ?? []), "quick-pairing-v1", "teams-v1"])];
+        teamPerson = `${s.person?.realm}/${s.person?.objectId}`;
+        roomsOffered = (s.features ?? []).includes("rooms-v1");
+      }
       await route.fulfill({ response: res, json });
     });
     // Team service is not mounted in this shell rig: light cases lead one team, dark cases lead none.
