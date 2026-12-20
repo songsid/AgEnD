@@ -350,7 +350,7 @@ describe("yielding attachment transfers", () => {
     expect((await run("other")).size).toBe(r.body.length);
   });
 
-  it.each(["expired", "disconnected", "ok"])("rechecks an answer at publication (%s)", async mode => {
+  it.each(["expired", "disconnected", "replaced", "ok"])("rechecks an answer at publication (%s)", async mode => {
     const r = transfer(), id = randomUUID(), digest = sha(r.body);
     let live = true;
     const put = (offset: number) => r.store.receive("fleet", { id, offset, total: r.body.length, sha256: digest,
@@ -359,7 +359,11 @@ describe("yielding attachment transfers", () => {
     });
     const last = r.body.length - 1;
     for (let offset = 0; offset < last; offset += HUB_ATTACHMENT_CHUNK) await put(offset);
-    setImmediate(() => { if (mode === "expired") r.at(6_000_000); if (mode === "disconnected") live = false; });
+    setImmediate(() => {
+      if (mode === "expired") r.at(6_000_000);
+      if (mode === "disconnected") live = false;
+      if (mode === "replaced") r.db.prepare("UPDATE hub_attachment_staging SET nonce=randomblob(12) WHERE id=? AND idx=0").run(id);
+    });
     if (mode === "ok") {
       expect(await put(last)).toEqual({ complete: true });
       expect(await put(last)).toEqual({ complete: true });
