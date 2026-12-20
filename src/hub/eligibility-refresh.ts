@@ -9,6 +9,7 @@
  * M-4150 B: the same tick then re-reads the kept AD group facts (hub_people_groups) of active people, oldest first, within
  * the same pace; facts unused for HUB_GROUPS_UNUSED_MS (7 days) are dropped instead of refreshed.
  */
+import { DIRECTORY_TOTAL } from "./directory/admission.js";
 import { HubProtocolError } from "./validation.js";
 import { HUB_ELIGIBILITY_REFRESH_MS, HUB_ELIGIBILITY_STALE_MS, HUB_GROUPS_UNUSED_MS, personFromRow, type HubCore } from "./http/core.js";
 import { HubGroupReadOverload } from "./group-policy/errors.js";
@@ -58,7 +59,10 @@ export function createHubEligibilityRefresh(core: HubCore, log?: Log) {
           const stale = now - HUB_ELIGIBILITY_STALE_MS;
           const overdue = (db.prepare("SELECT COUNT(*) AS n FROM hub_people WHERE status='active' AND last_checked_at<=?").get(stale) as { n: number }).n;
           const overdueGroups = (db.prepare("SELECT COUNT(*) AS n FROM hub_people_groups WHERE observed_at<=?").get(stale) as { n: number }).n;
-          const limit = HUB_ELIGIBILITY_PER_TICK + later.size;
+          // A busy person is skipped after SQL selection. Look past one admission
+          // window so a skipped key need not turn a full backlog into an idle poll.
+          // Bound the lookahead even when one busy person has many nested sets.
+          const limit = HUB_ELIGIBILITY_PER_TICK + later.size + DIRECTORY_TOTAL;
           const ready = (row: Candidate) => !later.has(key(row)) && core.canRefresh(personFromRow(row));
           const people = (db.prepare(`SELECT person, realm, object_id FROM hub_people WHERE status IN ('active','disabled') AND last_checked_at<=?
             ORDER BY last_checked_at, person LIMIT ?`).all(cutoff, limit) as Candidate[]).filter(ready);

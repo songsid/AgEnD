@@ -41,7 +41,7 @@ it("drains full turns sooner, polls slowly after a partial turn and never rearms
 
 it("shares a full turn between overdue people and groups and retries unavailable sets only after 15 minutes", async () => {
   const { r, people, refresh, advance } = await setup();
-  const groups = vi.fn(async () => ({ kind: "unknown" as const }));
+  const groups = vi.fn(async (_who: unknown) => ({ kind: "unknown" as const }));
   Object.assign(r.directory, { groupPolicy: "ad-direct-guid", readPolicyGroups: groups });
   r.db.prepare("INSERT INTO hub_people_groups SELECT person,'','{}',last_checked_at,last_checked_at FROM hub_people").run();
   const checks = vi.spyOn(r.directory, "checkEligibility");
@@ -69,6 +69,16 @@ it("leaves eight slots free and skips an already admitted person", async () => {
   const checks = vi.spyOn(r.directory, "checkEligibility");
   await reads.withDirectoryRead(people[0]!, () => refresh.tick());
   expect(checks.mock.calls.map(([who]) => who)).toEqual(people.slice(1, 5));
+});
+
+it("fills a group-only turn past an already admitted person", async () => {
+  const { r, reads, people, refresh } = await setup();
+  const groups = vi.fn(async (_who: unknown) => ({ kind: "unknown" as const }));
+  Object.assign(r.directory, { groupPolicy: "ad-direct-guid", readPolicyGroups: groups });
+  r.db.prepare("INSERT INTO hub_people_groups SELECT person,'','{}',last_checked_at,last_checked_at FROM hub_people").run();
+  r.db.prepare("UPDATE hub_people SET last_checked_at=last_checked_at+?").run(HUB_ELIGIBILITY_REFRESH_MS);
+  expect(await reads.withDirectoryRead(people[0]!, () => refresh.tick())).toBe(4);
+  expect(groups.mock.calls.map(call => call[0])).toEqual(people.slice(1, 5));
 });
 
 it("skips overlapping ticks and a queued key refreshed by Check now", async () => {
