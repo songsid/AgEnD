@@ -113,6 +113,6 @@ it("lists OpenCode 2 independently for host install or audited update without a 
   });
   const both = buildAccountsView({ ...base, targets: [legacy, { ...v2, state: "usable" }], versions });
   expect(both.clis.find(c => c.backend === v2.backend)?.rows[0]?.cliUpdate)
-    .toMatchObject({ audited: "2.6.4", installed: "2.4.0", button: true, via: "dashboard" });
+    .toMatchObject({ audited: "2.6.6", installed: "2.4.0", button: true, via: "dashboard" });
   expect(both.clis.find(c => c.backend === legacy.backend)?.rows[0]?.cliUpdate?.button).toBe(false);
 });
