@@ -50,9 +50,13 @@ describe("which fences get a card (§6.1)", () => {
     // #1630: the same rule, written as a flag; the emoji lookup is the page's own (never message text).
     // #2053: through the memo; its one caller passes the server's role, and the memo hands it on unchanged.
     // M-3092: + a Hub room's mention labels. + the task cards a person's message or an agent's reply names (the roles "user" and "agent": HTML cards stay the agent's alone, the chip is data).
-    expect(THREAD).toContain('renderedMarkdown(x.text, x.role === "agent", opts.emojis, opts.mentions, opts.mentionLabels?.(), x.role === "user" || x.role === "agent" ? opts.taskRefs : undefined)');
+    // M-4849 W2-10: opts.mentionLabels?.() is hoisted once per render pass and threaded into msgHtml/outgoingHtml.
+    expect(THREAD).toContain("const mentionLabels = opts.mentionLabels?.();");
+    expect(THREAD).toContain("const html = msgHtml(x, mentionLabels);");
+    expect(THREAD).toContain("if (x.outgoing) return outgoingHtml(x, mentionLabels);");
+    expect(THREAD).toContain('renderedMarkdown(x.text, x.role === "agent", opts.emojis, opts.mentions, mentionLabels, x.role === "user" || x.role === "agent" ? opts.taskRefs : undefined)');
     // A message this page is still sending is a person's own text: never cards (a literal false, not a role).
-    expect(THREAD).toContain('renderedMarkdown(x.text, false, opts.emojis, opts.mentions, opts.mentionLabels?.(), opts.taskRefs)');
+    expect(THREAD).toContain('renderedMarkdown(x.text, false, opts.emojis, opts.mentions, mentionLabels, opts.taskRefs)');
     expect(THREAD.match(/renderedMarkdown\(/g)?.length, "defined once, called for a message and a pending send").toBe(3);
     expect(THREAD).toContain("R().renderMarkdown(src, { htmlCards: cards, emojis, mentions })");
     const code = (src: string) => src.split("\n").filter(l => !/^\s*(\*|\/\/)/.test(l));
