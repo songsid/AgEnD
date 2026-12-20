@@ -1,4 +1,3 @@
-import { AsyncLocalStorage } from "node:async_hooks";
 import type { ServerResponse } from "node:http";
 import { DIRECTORY_TOTAL } from "./directory/admission.js";
 
@@ -65,51 +64,67 @@ export class StreamTurns {
 
   constructor(private readonly lane: "projection" | "heartbeat") {}
 
+  private remaining = 0;
+  private until = 0;
+
   private schedule() {
     if (this.scheduled || this.active >= DIRECTORY_TOTAL / 2 || !this.waiting.size) return;
     this.scheduled = true;
     setImmediate(() => {
-      const until = performance.now() + 8;
-      const limit = this.lane === "projection" && !this.paced ? 4 : 1;
-      for (let i = 0; i < limit && this.active < DIRECTORY_TOTAL / 2; i++) {
-        const start = this.waiting.values().next().value;
-        if (!start || i > 0 && performance.now() >= until) break;
-        this.waiting.delete(start);
-        this.active++;
-        // Start inline so the time check includes synchronous projection work.
-        start();
-      }
-      this.scheduled = false;
-      if (!this.waiting.size) this.paced = false;
-      this.schedule();
+      this.until = performance.now() + 8;
+      this.remaining = this.lane === "projection" && !this.paced ? 4 : 1;
+      this.advance();
     });
   }
 
-  run(signal: AbortSignal, work: () => Promise<void>): Promise<void> {
-    if (signal.aborted) return Promise.resolve();
-    return new Promise<void>((resolve, reject) => {
-      // A turn can include several viewers. Preserve each caller's own scope.
-      const start = AsyncLocalStorage.bind(async () => {
+  private advance() {
+    const start = this.waiting.values().next().value;
+    if (start && this.remaining && this.active < DIRECTORY_TOTAL / 2) {
+      this.waiting.delete(start);
+      this.remaining--;
+      this.active++;
+      start();
+      return;
+    }
+    this.scheduled = false;
+    if (!this.waiting.size) this.paced = false;
+    this.schedule();
+  }
+
+  async run(signal: AbortSignal, work: () => Promise<void>): Promise<void> {
+    if (signal.aborted) return;
+    // Resume in the subscriber's own promise scope without creating an
+    // AsyncResource per projection or a separate scheduling microtask.
+    const acquired = await new Promise<boolean>(resolve => {
+      const start = () => {
         signal.removeEventListener("abort", cancel);
-        try {
-          if (!signal.aborted) await work();
-          resolve();
-        } catch (error) {
-          reject(error);
-        } finally {
-          this.active--;
-          this.schedule();
-        }
-      });
+        resolve(true);
+      };
       const cancel = () => {
         this.waiting.delete(start);
         if (!this.waiting.size) this.paced = false;
-        resolve();
+        resolve(false);
       };
       this.waiting.add(start);
       if (this.waiting.size > SMALL_BURST) this.paced = true;
       signal.addEventListener("abort", cancel, { once: true });
       this.schedule();
     });
+    if (!acquired) return;
+    try {
+      let pending: Promise<void> | undefined;
+      try {
+        if (!signal.aborted) pending = work();
+      } finally {
+        // Include synchronous work in the slice, but never hold up other
+        // subscribers while waiting for directory I/O.
+        if (this.remaining && performance.now() >= this.until) this.remaining = 0;
+        this.advance();
+      }
+      await pending;
+    } finally {
+      this.active--;
+      this.schedule();
+    }
   }
 }
