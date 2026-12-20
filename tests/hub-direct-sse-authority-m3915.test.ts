@@ -248,7 +248,7 @@ it("rechecks the provider's role decision at the write even with a current Fleet
   } finally { stream.cleanup(); }
 });
 
-it("serializes one direct receipt for two tabs but checks each binding before writing", async () => {
+it("uses independent direct encodings and checks each binding before writing", async () => {
   const w = await world(true);
   const tabs = [await openedStream(w.a.cookie), await openedStream(w.a.cookie)];
   const direct = vi.spyOn(HubRoomsService.prototype, "streamDirect");
@@ -267,11 +267,11 @@ it("serializes one direct receipt for two tabs but checks each binding before wr
     expect(frames[0]).toContain(w.text);
     expect(frames[0]).toBe(frames[1]);
     expect(direct.mock.calls.filter(a => a[3] === w.messageId)).toHaveLength(2);
-    expect(stringify.mock.calls.filter(([v]) => v?.message?.id === w.messageId)).toHaveLength(1);
+    expect(stringify.mock.calls.filter(([v]) => v?.message?.id === w.messageId)).toHaveLength(2);
   } finally { for (const tab of tabs) tab.cleanup(); }
 });
 
-it("a populated dispatch cannot deliver to a sibling tab after its grant is revoked", async () => {
+it("a direct receipt cannot deliver to a sibling tab after its grant is revoked", async () => {
   const w = await world(true), hub = r!;
   const tabs = [await openedStream(w.a.cookie), await openedStream(w.a.cookie)];
   const original = HubRoomsService.prototype.streamDirect;

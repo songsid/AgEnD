@@ -5,7 +5,7 @@
  * fewer of them means the 1:1 chat's updates arrive sooner. A change made while a projection runs is still read again.
  */
 import { afterEach, expect, it, vi } from "vitest";
-import { roomFrame } from "../src/hub/http/room-frame.js";
+import { prepareRoomDispatch, sharedRoomFrame } from "../src/hub/rooms/room-frame.js";
 import { randomUUID } from "node:crypto";
 import { s3bRig } from "./helpers/hub-s3b-rig.js";
 import { HubRoomsService } from "../src/hub/rooms.js";
@@ -99,26 +99,39 @@ it("different events are never merged: a message event and an unread event both 
   } finally { s.stop(); }
 });
 
-it("serializes the common message once per dispatch, keeping capabilities and unread local", () => {
+it("encodes one immutable group revision and keeps each tab's capabilities and unread local", () => {
   const roomId = "room", message = { id: "m", text: "hi\n世界", nested: { stage: "queued" } };
-  const event = { type: "message.added", roomId, includeUnread: true, data: { roomId, message } } as const;
+  const source = { type: "message.added", roomId, includeUnread: true, data: { roomId, message } } as const;
+  expect(prepareRoomDispatch(source, 7)).toBeUndefined();
+  expect(prepareRoomDispatch({ ...source, audiencePerson: "asker" }, 60)).toBeUndefined();
+  const dispatch = prepareRoomDispatch(source, 8)!;
+  const { event } = dispatch;
   const first = { ...event.data, unread: 3 }, next = { ...event.data, unread: 0 };
-  const dispatch = {};
-  const expected = roomFrame(event, first, true), split = roomFrame(event, next, false);
+  const expected = `event: message.added\ndata: ${JSON.stringify(first)}\n\n`;
+  const split = `event: message.added\ndata: ${JSON.stringify(source.data)}\n\nevent: unread.changed\ndata: ${JSON.stringify({ roomId, unread: 0 })}\n\n`;
   const spy = vi.spyOn(JSON, "stringify");
   const count = () => spy.mock.calls.filter(([v]) => v?.message?.id === "m").length;
-  expect(roomFrame(event, first, true, dispatch)).toBe(expected);
-  expect(roomFrame(event, next, false, dispatch)).toBe(split);
-  expect(count()).toBe(1);
-  expect(roomFrame(event, next, true, dispatch)).toContain('"unread":0');
-  expect(roomFrame(event, { roomId, unread: 0 }, true, dispatch)).not.toContain("hi");
+  expect(sharedRoomFrame(dispatch, event, first, true)).toBe(expected);
+  expect(sharedRoomFrame(dispatch, event, next, false)).toBe(split);
+  expect(sharedRoomFrame(dispatch, event, next, true)).toContain('"unread":0');
+  expect(sharedRoomFrame(dispatch, event, { roomId, unread: 0 }, true)).toBeUndefined();
   const owner = { ...first, message: { ...message, canDeleteAsOwner: true } };
-  expect(roomFrame(event, owner, true, dispatch)).toContain("canDeleteAsOwner");
-  expect(roomFrame(event, first, true, dispatch)).toBe(expected);
-  expect(count()).toBe(2);
+  expect(sharedRoomFrame(dispatch, event, owner, true)).toBeUndefined();
+  expect(sharedRoomFrame(dispatch, event, { ...first, extra: true }, true)).toBeUndefined();
+  expect(count()).toBe(1);
   message.nested.stage = "answered";
-  expect(roomFrame(event, next, true, dispatch)).toContain("answered");
-  expect(count()).toBe(3);
-  roomFrame(event, next, true, {});
-  expect(count()).toBe(4);
+  expect(Object.isFrozen((event.data.message as typeof message).nested)).toBe(true);
+  expect(sharedRoomFrame(dispatch, event, first, true)).toBe(expected);
+  const later = prepareRoomDispatch(source, 60)!;
+  expect(sharedRoomFrame(dispatch, later.event, first, true)).toBeUndefined();
+  expect(sharedRoomFrame(later, later.event, { ...later.event.data, unread: 3 }, true)).toContain("answered");
+  expect(count()).toBe(2);
+});
+
+it("does not substitute cached update bytes for a deletion during drain", () => {
+  const roomId = "r", message = { id: "m", text: "visible" };
+  const d = prepareRoomDispatch({ roomId, type: "message.updated", data: { roomId, message } }, 60)!;
+  expect(sharedRoomFrame(d, d.event, d.event.data, false)).toContain("visible");
+  const deleted = { roomId, message: { id: "m", removed: "author" } };
+  expect(sharedRoomFrame(d, d.event, deleted, false)).toBeUndefined();
 });
