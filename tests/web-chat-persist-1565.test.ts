@@ -10,6 +10,7 @@
  */
 import * as fleetManagerModule from "../src/fleet-manager.js";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import { mkdir as mkdirAsync, open as openAsync, rename as renameAsync, unlink as unlinkAsync } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import vm from "node:vm";
@@ -335,8 +336,207 @@ describe("the file", () => {
     expect(existsSync(fileOf(h, "alpha"))).toBe(true);
     say(p.hist, "alpha", "two");                         // pending
     p.hist.forget("alpha");
-    await p.s.flush(); await new Promise(r => setTimeout(r, 30)); await p.s.flush();
+    await p.s.flush();
     expect(existsSync(fileOf(h, "alpha"))).toBe(false);
+    expect(readdirSync(join(h, "workspaces", "alpha")).filter(n => n.includes(".tmp-"))).toEqual([]);
+  });
+  it("M-4880: flush() waits for an in-flight forget() unlink deterministically without sleeps", async () => {
+    const h = home();
+    let unlinkStarted!: () => void;
+    const onUnlinkStarted = new Promise<void>(r => { unlinkStarted = r; });
+    let releaseUnlink!: () => void;
+    const gate = new Promise<void>(r => { releaseUnlink = r; });
+    let holdFirstUnlink = true;
+    const s = new WebChatDiskStore({
+      home: h, logger: { warn: vi.fn() }, debounceMs: 5, ownerOf: n => OWNERS[n] ?? null,
+      fs: {
+        mkdir: mkdirAsync, open: openAsync, rename: renameAsync,
+        unlink: async (target) => {
+          if (holdFirstUnlink && String(target) === fileOf(h, "alpha")) {
+            holdFirstUnlink = false;
+            unlinkStarted();
+            await gate;
+          }
+          return unlinkAsync(target);
+        },
+      },
+    });
+    const hist = new WebChatHistory({ boot: "aa", store: s });
+    say(hist, "alpha", "one");
+    await s.flush();
+    expect(existsSync(fileOf(h, "alpha"))).toBe(true);
+
+    say(hist, "alpha", "two"); // pending debounced write
+    hist.forget("alpha");
+    await onUnlinkStarted;
+    let flushed = false;
+    const flushDone = s.flush().then(() => { flushed = true; });
+    // Flush must not resolve while unlink is still in flight.
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(flushed).toBe(false);
+    expect(existsSync(fileOf(h, "alpha"))).toBe(true);
+
+    releaseUnlink();
+    await flushDone;
+    expect(flushed).toBe(true);
+    expect(existsSync(fileOf(h, "alpha"))).toBe(false);
+  });
+  it("M-4880: an in-flight write aborted by forget() never resurrects the file, even if the same name is rescheduled", async () => {
+    const h = home();
+    let writePaused!: () => void;
+    const onWritePaused = new Promise<void>(r => { writePaused = r; });
+    let releaseWrite!: () => void;
+    const writeGate = new Promise<void>(r => { releaseWrite = r; });
+    let pauseNextOpen = false;
+    let renames = 0;
+    const s = new WebChatDiskStore({
+      home: h, logger: { warn: vi.fn() }, debounceMs: 5, ownerOf: n => OWNERS[n] ?? null,
+      fs: {
+        mkdir: mkdirAsync, unlink: unlinkAsync,
+        open: async (...args) => {
+          const fh = await openAsync(...args);
+          if (pauseNextOpen) {
+            pauseNextOpen = false;
+            writePaused();
+            await writeGate;
+          }
+          return fh;
+        },
+        rename: async (...args) => { renames++; return renameAsync(...args); },
+      },
+    });
+    const hist = new WebChatHistory({ boot: "aa", store: s });
+    say(hist, "alpha", "initial");
+    await s.flush();
+    expect(renames).toBe(1);
+
+    // Start an in-flight write ("stale") and pause it after tmp is opened, before rename.
+    pauseNextOpen = true;
+    say(hist, "alpha", "stale");
+    const firstFlush = s.flush();
+    await onWritePaused;
+
+    // Forget alpha while "stale" is mid-write, then immediately reuse alpha with "fresh".
+    hist.forget("alpha");
+    say(hist, "alpha", "fresh");
+    releaseWrite();
+    await firstFlush;
+    await s.flush();
+
+    // The stale write must not have renamed over web-chat.json; only "fresh" survives on disk.
+    expect(renames).toBe(2);
+    const loaded = s.load("alpha") as Array<{ text: string }> | null;
+    expect(loaded?.map(m => m.text)).toEqual(["fresh"]);
+    expect(readdirSync(join(h, "workspaces", "alpha")).filter(n => n.includes(".tmp-"))).toEqual([]);
+  });
+  it("M-4880: releasing an aborted in-flight write does not clear remove() from active before unlink finishes", async () => {
+    const h = home();
+    let writePaused!: () => void;
+    const onWritePaused = new Promise<void>(r => { writePaused = r; });
+    let releaseWrite!: () => void;
+    const writeGate = new Promise<void>(r => { releaseWrite = r; });
+    let unlinkStarted!: () => void;
+    const onUnlinkStarted = new Promise<void>(r => { unlinkStarted = r; });
+    let releaseUnlink!: () => void;
+    const unlinkGate = new Promise<void>(r => { releaseUnlink = r; });
+    let pauseNextOpen = false;
+    let holdPathUnlink = false;
+    let renames = 0;
+    const s = new WebChatDiskStore({
+      home: h, logger: { warn: vi.fn() }, debounceMs: 5, ownerOf: n => OWNERS[n] ?? null,
+      fs: {
+        mkdir: mkdirAsync,
+        open: async (...args) => {
+          const fh = await openAsync(...args);
+          if (pauseNextOpen) { pauseNextOpen = false; writePaused(); await writeGate; }
+          return fh;
+        },
+        rename: async (...args) => { renames++; return renameAsync(...args); },
+        unlink: async (target) => {
+          if (holdPathUnlink && String(target) === fileOf(h, "alpha")) {
+            holdPathUnlink = false;
+            unlinkStarted();
+            await unlinkGate;
+          }
+          return unlinkAsync(target);
+        },
+      },
+    });
+    const hist = new WebChatHistory({ boot: "aa", store: s });
+    say(hist, "alpha", "initial");
+    await s.flush();
+    expect(renames).toBe(1);
+
+    pauseNextOpen = true;
+    holdPathUnlink = true;
+    say(hist, "alpha", "aborted");
+    const firstFlush = s.flush();
+    await onWritePaused;
+
+    hist.forget("alpha");
+    releaseWrite();
+    await onUnlinkStarted;
+    let secondFlushed = false;
+    const secondFlush = s.flush().then(() => { secondFlushed = true; });
+    await Promise.resolve();
+    await Promise.resolve();
+    // Write 1 finished, but remove()'s unlink is still active: flush() must still wait.
+    expect(secondFlushed).toBe(false);
+    expect(renames).toBe(1);
+
+    releaseUnlink();
+    await Promise.all([firstFlush, secondFlush]);
+    expect(secondFlushed).toBe(true);
+    expect(renames).toBe(1);
+    expect(existsSync(fileOf(h, "alpha"))).toBe(false);
+    expect(readdirSync(join(h, "workspaces", "alpha")).filter(n => n.includes(".tmp-"))).toEqual([]);
+  });
+  it("M-4880: a write scheduled while remove() is mid-unlink runs automatically after unlink without needing flush()", async () => {
+    const h = home();
+    let unlinkStarted!: () => void;
+    const onUnlinkStarted = new Promise<void>(r => { unlinkStarted = r; });
+    let releaseUnlink!: () => void;
+    const unlinkGate = new Promise<void>(r => { releaseUnlink = r; });
+    let renamedAgain!: () => void;
+    const onRenamedAgain = new Promise<void>(r => { renamedAgain = r; });
+    let holdUnlink = true;
+    let watchRename = false;
+    const s = new WebChatDiskStore({
+      home: h, logger: { warn: vi.fn() }, debounceMs: 5, ownerOf: n => OWNERS[n] ?? null,
+      fs: {
+        mkdir: mkdirAsync, open: openAsync,
+        rename: async (...args) => {
+          const out = await renameAsync(...args);
+          if (watchRename) { watchRename = false; renamedAgain(); }
+          return out;
+        },
+        unlink: async (target) => {
+          if (holdUnlink && String(target) === fileOf(h, "alpha")) {
+            holdUnlink = false;
+            unlinkStarted();
+            await unlinkGate;
+          }
+          return unlinkAsync(target);
+        },
+      },
+    });
+    const hist = new WebChatHistory({ boot: "aa", store: s });
+    say(hist, "alpha", "old");
+    await s.flush();
+
+    hist.forget("alpha");
+    await onUnlinkStarted;
+    watchRename = true;
+    // Schedule a brand-new history for alpha while the old unlink is still in flight.
+    say(hist, "alpha", "recreated");
+    releaseUnlink();
+    // Wait for remove().finally() -> startWrite() -> rename WITHOUT calling flush().
+    await onRenamedAgain;
+    await s.flush();
+
+    const loaded = s.load("alpha") as Array<{ text: string }> | null;
+    expect(loaded?.map(m => m.text)).toEqual(["recreated"]);
   });
   it("an instance name that is not a safe directory name is never written", async () => {
     const h = home();

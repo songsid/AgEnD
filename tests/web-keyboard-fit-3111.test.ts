@@ -533,8 +533,9 @@ describe("M-4055: the composer's box keeps to the view the shell is", () => {
     const { vv, focus, blur, pg } = await phone();
     const shell = () => pg.root.querySelector(".shell") as any;
     await focus(); vv.height = 480; vv.emit("resize"); await settle();
-    const up = shell().style["--view-h"] ?? null;
-    await blur(); vv.height = 844; vv.emit("resize"); await new Promise((r) => setTimeout(r, 1000)); await settle();
-    expect([up, shell().style["--view-h"] ?? null]).toEqual(["480px", null]);
+    expect(shell().style["--view-h"]).toBe("480px");
+    await blur(); vv.height = 844; vv.emit("resize");
+    // The shell holds 844px until the last frame after the 800 ms follow window.
+    await vi.waitFor(() => expect(shell().style["--view-h"] ?? null).toBeNull(), { timeout: 5000, interval: 20 });
   });
 });
