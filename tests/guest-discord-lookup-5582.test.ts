@@ -42,6 +42,7 @@ import { WebSessionStore, csrfTokenFor, tokenEpoch } from "../src/web-session.js
 import { WEB_CSRF_HEADER, WEB_SESSION_COOKIE, WEB_SESSION_COOKIE_SECURE } from "../src/web-auth.js";
 import { handleSettingsRequest, type SettingsApiContext } from "../src/settings-api.js";
 import { bindGatewayRequest } from "../src/web-request-context.js";
+import { isPublicWebRoute } from "../src/public-web-gateway.js";
 
 const roots: string[] = [];
 const outboxes: Array<{ close(): void }> = [];
@@ -413,6 +414,8 @@ describe("#5582: settings-api POST /api/settings/guests/lookup-discord access co
     expect(pubAdmin.status).toBe(200);
     expect(pubAdmin.headers["cache-control"]).toBe("no-store");
     expect(h.lookupDiscordGuest).toHaveBeenCalledTimes(2);
+    expect(isPublicWebRoute("POST", "/api/settings/guests/lookup-discord")).toBe(true);
+    expect(isPublicWebRoute("GET", "/api/settings/guests/lookup-discord")).toBe(false);
 
     const bad = await h.post({ adapterId: "dc", query: "   " }, { as: "admin" });
     expect([bad.status, bad.body.code]).toEqual([400, "invalid_query"]);

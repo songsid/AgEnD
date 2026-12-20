@@ -445,7 +445,7 @@ export function GuestsSection({ ctx, staged }) {
             return html`<li key=${k} class="g-cand" data-account=${k}>
               ${isSafeAvatarDataUrl(m.avatarUrl) ? html`<img class="g-av g-av-img" src=${m.avatarUrl} alt="" />`
                 : html`<span class="g-av" aria-hidden="true">${(m.displayName || m.username || "?").slice(0, 1).toUpperCase()}</span>`}
-              <div class="g-id"><strong>${m.displayName}</strong> <span class="note">Discord · @${m.username} · ${m.userId}</span></div>
+              <div class="g-id"><strong>${m.displayName}</strong> <span class="note">${PLATFORMS.discord}${` · @${m.username} · ${m.userId}`}</span></div>
               <button type="button" class="btn btn-sm" onClick=${() => addDiscordMatch(m)}>${exists ? ga("discordAdded") : ga("discordChoose")}</button></li>`;
           })}</ul>` : null}
         </div>` : null}</div></details>`}
