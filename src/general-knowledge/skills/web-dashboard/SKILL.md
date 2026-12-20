@@ -365,7 +365,7 @@ or **Mark as read** on a decision to lower your unread count while the item and 
 **Show read** to see hidden reminders and **Mark as unread** to undo a personal read.
 
 Items, grouped by instance, oldest first:
-- the CLI waiting: "Permission needed", "Dangerous command waiting", "Waiting to connect its AI account", "Waiting at a dialog", "May be
+- the CLI waiting: "Permission needed", "Dangerous command held: review it", "Waiting to connect its AI account", "Waiting at a dialog", "May be
   waiting for input", "Waiting at its terminal", "Not responding", "Exited";
 - the instance: "Paused: AI account not connected", "Crashed", and a confirmed Claude model switch (safeguards, availability, or a different served model with cause unknown);
 - **AI accounts** (quota-paused agents): agents on the same AI account show as one line with a count and an expandable list of paused agents (counted once in chat digests). **Got it** (「知道了」) hides the line across restarts until the paused set changes, the reset passes, or a resume fails (24 h max); the line clears itself when they resume;
