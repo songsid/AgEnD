@@ -299,6 +299,18 @@ describe("its writes are a person's", () => {
     expect(items.map((i: any) => i.querySelectorAll("button").map((b: any) => b.textContent.trim()))).toEqual([["Ask General", "Myself"], [], [], ["Acknowledge"]]);
   });
 
+  it("shows one count, age range and action for a delivery snapshot", async () => {
+    const id = "delivery-group:abc";
+    app.appStore.set({ needs: [{ id, type: "delivery", instance: "ccm", reason: "delivery_uncertain",
+      detail: "", deliveryCount: 5, since: Date.now() - 8 * 3_600_000, newestSince: Date.now() - 5 * 3_600_000 }] });
+    answer = () => ({ acknowledged: true, message: "Acknowledged." });
+    await mount(); await settle(4);
+    expect(p.root.querySelector(".n-title strong")?.textContent).toBe("Could not confirm delivery of 5 messages");
+    expect(p.root.querySelector(".n-age")?.textContent).toBe("8 h ago → 5 h ago");
+    btn(p.root.querySelector(".n-item"), "Acknowledge all 5").click(); await settle(4);
+    expect(reqs).toEqual([{ method: "POST", url: "/ui/needs/ack", body: { id } }]);
+  });
+
   it("a missed-offline item offers Acknowledge and posts its id", async () => {
     app.appStore.set({ needs: [{
       id: "missed:tg:9", type: "missed", instance: "ccm", reason: "missed_offline",
