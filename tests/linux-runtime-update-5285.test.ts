@@ -178,11 +178,8 @@ describe("dormant Linux target staging (#5285)", () => {
   });
 });
 
-async function ready() {
+async function paired() {
   const r = fixture(), stage = await r.stage();
-  const turns = new LinuxTurns(r.dir, r.pair.machineId);
-  turns.connect(r.pair.machineId, 1);
-  turns.reconcile(1, []);
   const installed = join(r.dir, file), lock = r.dir + ".lock";
   const state: ReturnType<LinuxSupervisor["observe"]> = { idle: true, owner: { sha256: stage.current.sha256 } };
   const stop = vi.fn<LinuxSupervisor["stop"]>(async expected => {
@@ -210,11 +207,27 @@ async function ready() {
   const supervisor = { observe: () => state, stop, trial, promote, restartInstalled: restart };
   const update = () => handoffLinuxUpdate(r.host, supervisor, stage);
   const recover = () => handoffLinuxUpdate(r.host, supervisor);
+  return { ...r, stage, installed, lock, state, stop, trial, promote, restart, supervisor, update, recover };
+}
+
+async function ready() {
+  const r = await paired();
+  const turns = new LinuxTurns(r.dir, r.pair.machineId);
+  turns.connect(r.pair.machineId, 1);
+  turns.reconcile(1, []);
   const start = () => turns.start(1, { requestId: randomUUID(), agentId: randomUUID() }, async () => "completed");
-  return { ...r, stage, turns, start, installed, lock, state, stop, trial, promote, restart, supervisor, update, recover };
+  return { ...r, turns, start };
 }
 
 describe.runIf(process.platform === "linux")("target handoff (#5285)", () => {
+  it("updates a freshly paired target before its first turn journal opens", async () => {
+    const r = await paired();
+    expect(readdirSync(r.dir).some(name => name.endsWith(".sqlite"))).toBe(false);
+    await expect(r.update()).resolves.toBe("updated");
+    expect(r.promote).toHaveBeenCalledTimes(1);
+    expect(existsSync(r.lock)).toBe(false);
+  });
+
   it("commits only after a fresh trial, fencing other handoffs, dispatch and approval replay", async () => {
     const r = await ready(), hello = r.trial.getMockImplementation()!;
     r.trial.mockImplementationOnce(async (...args) => {
@@ -251,16 +264,25 @@ describe.runIf(process.platform === "linux")("target handoff (#5285)", () => {
     r.turns.close();
   });
 
-  it.each(["attempt","machineId","profile","origin","version","sha256","capabilities","timeout"])("restores only the prior build for bad trial %s", async key => {
+  it.each(["attempt","machineId","profile","origin","version","sha256","capabilities","timeout","abort-rejection"])("restores only the prior build for bad trial %s", async key => {
     const r = await ready(), hello = r.trial.getMockImplementation()!;
-    if (key === "timeout") vi.useFakeTimers();
+    const timed = key === "timeout" || key === "abort-rejection";
+    const aborted = vi.fn();
+    if (timed) vi.useFakeTimers();
     r.trial.mockImplementationOnce(async (...args) => {
       const result = await hello(...args);
+      if (key === "abort-rejection") return new Promise<never>((_, reject) => {
+        args[2].addEventListener("abort", () => {
+          aborted();
+          reject(Error("trial cancelled"));
+        }, { once: true });
+      });
       if (key === "timeout") return new Promise<never>(() => {});
       return { ...result, [key]: key === "capabilities" ? ["linux","exec"] : "wrong" };
     });
     const result = r.update();
-    if (key === "timeout") await vi.advanceTimersByTimeAsync(30_001);
+    if (timed) await vi.advanceTimersByTimeAsync(30_001);
+    if (key === "abort-rejection") expect(aborted).toHaveBeenCalledTimes(1);
     await expect(result).resolves.toBe("restored");
     expect(r.stop).toHaveBeenCalledTimes(2);
     expect(r.restart).toHaveBeenCalledExactlyOnceWith(r.stage.current.sha256);

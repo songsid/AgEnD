@@ -5,7 +5,7 @@ import { closeSync, fsyncSync, linkSync, lstatSync, openSync, readFileSync, real
   renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { linuxMachineId } from "./linux-runtime-identity.js";
-import { openLinuxJournal } from "./linux-runtime-turns.js";
+import { openLinuxTurnJournal } from "./linux-runtime-turns.js";
 import { consumeLinuxStage, type LinuxUpdateHost, type StagedLinuxUpdate } from "./linux-runtime-update.js";
 import { compareSemver } from "./update-semver.js";
 
@@ -83,7 +83,10 @@ async function handshake(supervisor: LinuxSupervisor, r: Handoff) {
     const expired = new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject(Error("trial-timeout")), 30_000);
     });
-    const hello = await Promise.race([supervisor.trial(r.path, r.attempt, abort.signal), expired]);
+    // A supervisor may reject on abort after the timeout has won.
+    const pending = supervisor.trial(r.path, r.attempt, abort.signal).catch(() => null);
+    const hello = await Promise.race([pending, expired]);
+    if (!hello) { abort.abort(); return false; }
     return hello.attempt === r.attempt && hello.origin === r.origin && hello.profile === r.profile &&
       hello.machineId === r.machineId && hello.version === r.next.version && hello.sha256 === r.next.sha256 &&
       Array.isArray(hello.capabilities) && ["linux", "exec", "linux-turns", "linux-check"].every(c => hello.capabilities.includes(c));
@@ -119,7 +122,7 @@ export async function handoffLinuxUpdate(host: LinuxUpdateHost, supervisor: Linu
   pairing(host, folder, r);
   // Use the same admission transaction as LinuxTurns.start. An active or
   // interrupted request has an unknown receipt until explicitly reconciled.
-  const db = openLinuxJournal(folder, r.machineId);
+  const db = openLinuxTurnJournal(folder, r.machineId);
   try {
     db.exec("BEGIN IMMEDIATE");
     if (db.prepare("SELECT 1 FROM receipt WHERE state='unknown' LIMIT 1").get()) return blocked();

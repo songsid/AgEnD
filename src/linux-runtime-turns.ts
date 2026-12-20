@@ -38,7 +38,7 @@ export function openLinuxJournal(dir: string, id?: string) {
   return new sqlite.DatabaseSync(file);
 }
 
-function open(dir: string, id: string) {
+export function openLinuxTurnJournal(dir: string, id: string) {
   if (!linuxMachineId(id)) throw invalid();
   const db = openLinuxJournal(dir, id);
   try {
@@ -69,7 +69,7 @@ export class LinuxTurns {
   private reconciled = false;
 
   constructor(private readonly dir: string, private readonly machineId: string) {
-    try { this.db = open(dir, machineId); }
+    try { this.db = openLinuxTurnJournal(dir, machineId); }
     catch { throw unavailable(); }
   }
 
