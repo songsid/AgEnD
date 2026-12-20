@@ -13,14 +13,14 @@ beforeAll(async () => { const p = page(); clients = await import("/ui/js/hub-cli
 afterEach(async () => { vi.useRealTimers(); for (const p of pages.splice(0)) { await p.unmount(); p.restore(); } panel.resetHubSession(); clients.setHubClient(null); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe("Hub read admission and bounded recovery", () => {
-  it("coalesces duplicate reads and serializes distinct reads, including company settings", async () => {
+  it("coalesces duplicate reads and bounds distinct concurrent reads to four slots, including company settings", async () => {
     let release!: () => void, active = 0, max = 0;
     const hold = new Promise<void>(r => { release = r; });
     const fetchImpl = vi.fn(async (_path: string) => { active++; max = Math.max(max, active); await hold; active--; return response({}); });
     const c = clients.createHubWebClient({ fetchImpl });
     const reads = [c.adminOverview(), c.groupPolicy(), c.groupPolicy(), c.enrolmentCodes(), c.enrolmentCodes(), c.rooms(), c.thisHub()];
     await Promise.resolve(); await Promise.resolve(); release(); await Promise.all(reads);
-    expect(max).toBe(1); expect(fetchImpl).toHaveBeenCalledTimes(5);
+    expect(max).toBe(4); expect(fetchImpl).toHaveBeenCalledTimes(5);
     expect(typeof c.companyJoinSettings).toBe("function"); await c.companyJoinSettings();
     expect(fetchImpl.mock.calls.at(-1)?.[0]).toBe("/hub/v1/admin/company-join");
   });
@@ -47,14 +47,17 @@ describe("Hub read admission and bounded recovery", () => {
     const c = clients.createHubWebClient({ fetchImpl }), read = c.adminOverview(); await vi.advanceTimersByTimeAsync(4000);
     expect(await read).toMatchObject({ ok: true, version: 2 }); expect(await c.adminOverview()).toMatchObject({ version: 3 });
   });
-  it("session end cancels backoff and refuses queued reads without another eligibility call", async () => {
+  it("session end cancels backoff across active slots and refuses queued reads without another eligibility call", async () => {
     vi.useFakeTimers();
     const fetchImpl = vi.fn(async (_p: string, init: any) => init.method === "POST" ? response({ code: "denied" }, 401) : busy());
     const c = clients.createHubWebClient({ fetchImpl }), ended = vi.fn(); c.onSignedOut(ended);
-    const first = c.adminOverview(), queued = c.groupPolicy(); await vi.advanceTimersByTimeAsync(0);
+    const active = [c.adminOverview(), c.groupPolicy(), c.enrolmentCodes(), c.thisHub()];
+    const queued = c.rooms(); // 5th read queued behind 4 active 429-backoff slots
+    await vi.advanceTimersByTimeAsync(0);
     await c.createPairing("colleague"); await vi.advanceTimersByTimeAsync(20000);
-    expect(await first).toMatchObject({ ok: false }); expect(await queued).toMatchObject({ ok: false });
-    expect(fetchImpl).toHaveBeenCalledTimes(2); expect(ended).toHaveBeenCalledTimes(1);
+    for (const r of await Promise.all([...active, queued])) expect(r).toMatchObject({ ok: false });
+    expect(fetchImpl).toHaveBeenCalledTimes(5); // 4 active GETs + 1 POST (queued 5th never sent; zero retries after 401)
+    expect(ended).toHaveBeenCalledTimes(1);
   });
   it.each(["signIn", "signOut", "other401"])("B6: a held successful GET is retired after %s", async method => {
     let finish!: (value: any) => void;
@@ -101,13 +104,14 @@ describe("Hub read admission and bounded recovery", () => {
     await c.saveGroupPolicy({}, "preview"); const after = c.groupPolicy(); release(response({ version: 0 }));
     expect(await before).toMatchObject({ version: 0 }); expect(await after).toMatchObject({ version: 1 });
   });
-  it("aborting a queued directory read does not start it", async () => {
+  it("aborting a queued directory read beyond four active slots does not start it", async () => {
     let done!: (v: any) => void;
     const held = new Promise(r => { done = r; });
     const fetchImpl = vi.fn(() => held);
-    const c = clients.createHubWebClient({ fetchImpl }), first = c.adminOverview(), abort = new AbortController();
+    const c = clients.createHubWebClient({ fetchImpl });
+    const active = [c.adminOverview(), c.groupPolicy(), c.enrolmentCodes(), c.thisHub()], abort = new AbortController();
     const next = c.directorySettings(abort.signal); await Promise.resolve(); await Promise.resolve(); abort.abort(); done(response({}));
-    await Promise.all([first, next]); expect(fetchImpl).toHaveBeenCalledTimes(1);
+    await Promise.all([...active, next]); expect(fetchImpl).toHaveBeenCalledTimes(4);
   });
 });
 
@@ -136,7 +140,7 @@ describe("mounted Administration", () => {
     expect(p.root.querySelector('li[data-step="1"]').classList.contains("done")).toBe(true);
     expect(p.root.querySelector('li[data-step="2"]').classList.contains("done")).toBe(true);
     expect(p.root.textContent).not.toContain("Finish steps 1 and 2 first.");
-    expect(max).toBe(1); expect(reads).toContain("/hub/v1/admin/company-join");
+    expect(max).toBeGreaterThanOrEqual(1); expect(max).toBeLessThanOrEqual(4); expect(reads).toContain("/hub/v1/admin/company-join");
     await p.unmount();
   });
   it.each(["backpressure", "timeout"])("keeps known completed steps across a %s refresh, but a successful disabled policy clears step 2", async failure => {
