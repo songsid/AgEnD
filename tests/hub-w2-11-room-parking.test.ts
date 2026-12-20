@@ -617,6 +617,56 @@ describe("W2-11 Hub room parking & warm reuse", () => {
     retryGate.resolve({ ok: false, status: 500, code: "failed" });
     await settle(5);
     expect(s.readyForDisplay()).toBe(false);
+
+    // Even when Retry calls refresh() after parking (GET /rooms/:id -> 500 while GET /rooms/:id/messages -> 200 OK),
+    // coldFallback must NOT activate because the room was previously parked (!everParked guard).
+    fakeClient.room = async () => ({ ok: false, status: 500, code: "failed" });
+    fakeClient.roomMessages = async () => ({
+      ok: true,
+      messages: [{ id: "m2", roomId: "r-new-auth", sequence: 2, at: Date.now(), author: { kind: "person", id: "me", name: "Me" }, text: "later", mentions: [] }],
+      more: false,
+    });
+    await s.refresh();
+    expect(s.readyForDisplay()).toBe(false);
     s.stop();
+  });
+
+  it("parked room revisited with GET /rooms/A 500 and refresh GET /rooms/A/messages 200 never attaches parked rows", async () => {
+    let failRoomA = false;
+    let msgGetsDuringFail = 0;
+    const { pg, openRoom, restore } = await mountHub("room-weekly", {
+      intercept: async (url, init, orig) => {
+        const path = new URL(url, "http://localhost").pathname;
+        if (failRoomA && path === "/hub/v1/rooms/room-weekly" && (!init?.method || init.method === "GET")) {
+          return { ok: false, status: 500, headers: { get: () => null }, json: async () => ({ code: "failed" }), text: async () => "" };
+        }
+        if (failRoomA && path === "/hub/v1/rooms/room-weekly/messages" && (!init?.method || init.method === "GET")) {
+          msgGetsDuringFail++;
+          return orig(url, init);
+        }
+        return orig(url, init);
+      },
+    });
+    try {
+      // Open A, park A by opening B.
+      expect(pg.root.querySelectorAll(".hub-room-page .thread .msg").length).toBeGreaterThan(0);
+      await openRoom("room-report");
+
+      // Return to A while GET /rooms/room-weekly returns 500 and GET /rooms/room-weekly/messages returns 200.
+      failRoomA = true;
+      await openRoom("room-weekly", false);
+      await until(() => pg.root.querySelector(".hub-room-page .error-state button"));
+      expect(pg.root.querySelector(".hub-room-page .thread")).toBeNull();
+
+      // Click Retry (triggers store.refresh(): GET /rooms/room-weekly -> 500 + GET /rooms/room-weekly/messages -> 200 OK).
+      const retryBtn = pg.root.querySelector(".hub-room-page .error-state button") as any;
+      fire(retryBtn, "click");
+      await until(() => msgGetsDuringFail >= 1);
+      await settle(15);
+
+      // Parked rows must STILL not attach!
+      expect(msgGetsDuringFail).toBeGreaterThanOrEqual(1);
+      expect(pg.root.querySelector(".hub-room-page .thread")).toBeNull();
+    } finally { restore(); }
   });
 });
