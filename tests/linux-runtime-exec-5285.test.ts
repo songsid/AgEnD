@@ -315,6 +315,61 @@ describe.runIf(process.platform === "linux")("dormant Linux one-turn adapters", 
     return { attach, dispatch, machine };
   }
 
+  it("refuses a revoked turn.tail read even when the authorized Fleet still has a valid cursor", async () => {
+    const agentId = input.agentId, sessionId = randomUUID();
+    let terminal: ReturnType<typeof startLinuxTerminal> | undefined;
+    const current = vi.fn(() => true);
+    const capabilities = ["linux", "exec", "linux-turns", "linux-terminal"];
+    const grant = (generation: number) => ({ machineId: policy.machineId, generation, agentId, sessionId, capabilities, current });
+    const { attach, dispatch, machine } = await paired((_agent, _session, generation) =>
+      terminal && { terminal, grant: grant(generation) });
+    const { generation, frames } = await attach();
+    let exit!: () => void;
+    const exited = new Promise<void>(resolve => { exit = resolve; });
+    terminal = startLinuxTerminal(turns, {
+      uncertain: vi.fn(),
+      spawn(_location, _backend, push) {
+        push("private output");
+        return { exited, stop: exit, write: () => "written" };
+      },
+    }, policy, input.selection, sessionId, grant(generation));
+    try {
+      expect(await terminal.ready).toBe(true);
+      const valid = grant(generation);
+      expect(terminal.read(valid, 0)).toEqual({ kind: "output", sequence: 1, text: "private output" });
+      expect(() => terminal!.read(grant(generation + 1), 0)).toThrow("terminal-unavailable");
+      expect(() => terminal!.read({ ...valid, capabilities: capabilities.slice(0, -1) }, 0)).toThrow("terminal-unavailable");
+      current.mockReturnValue(false);
+      expect(() => terminal!.read(valid, 0)).toThrow("terminal-unavailable");
+      const append = vi.fn(() => true);
+      current.mockClear();
+      expect(await dispatch.resumeTerminal({ machineId: machine, generation, agentId, sessionId,
+        current: () => true, cursor: () => 0, append })).toBe("offline");
+      expect(current).toHaveBeenCalled();
+      expect(frames).not.toContain("turn.tail.result");
+      expect(append).not.toHaveBeenCalled();
+    } finally {
+      exit();
+      await terminal.finished;
+    }
+  });
+
+  it.each(["machineId", "agentId", "sessionId", "generation"])("rejects a turn.tail lookup with mismatched %s before reading", async key => {
+    const read = vi.fn(() => ({ kind: "live" as const }));
+    const lookup: TerminalLookup = (agentId, sessionId, generation) => ({
+      terminal: { read },
+      grant: { machineId: policy.machineId, agentId, sessionId, generation,
+        capabilities: ["linux", "exec", "linux-turns", "linux-terminal"], current: () => true,
+        [key]: key === "generation" ? generation + 1 : randomUUID() },
+    });
+    const { attach, dispatch, machine } = await paired(lookup);
+    const { generation, frames } = await attach();
+    expect(await dispatch.resumeTerminal({ machineId: machine, generation, agentId: input.agentId,
+      sessionId: randomUUID(), current: () => true, cursor: () => 0, append: () => false })).toBe("offline");
+    expect(read).not.toHaveBeenCalled();
+    expect(frames).not.toContain("turn.tail.result");
+  });
+
   it("resumes the same PTY via the paired channel and deduplicates a reply lost mid-output", async () => {
     let terminal: ReturnType<typeof startLinuxTerminal> | undefined;
     const sessionId = randomUUID(), agentId = input.agentId;
