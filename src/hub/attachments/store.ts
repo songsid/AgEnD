@@ -1,7 +1,7 @@
 /**
  * Hub attachments (attachments-v1): files stored by digest, each 180 KiB segment AES-256-GCM under the Hub content key
  * (the audit content key), so serving one chunk decrypts one segment. Rows say which room and message a file belongs
- * to and in which direction it travelled. Every method runs inside the caller's transaction (`db` is that tx's DB).
+ * to and in which direction it travelled. Only purgeChunked owns transactions. Other methods use the caller's transaction.
  *
  * - A question's file starts as the asker's pending upload (one hour), then is bound to the question that names it.
  * - An answer's file arrives from the member in chunks (`attachment.put`), staged under its id until the whole file is
@@ -65,14 +65,26 @@ export class HubAttachmentStore {
   /** Expired uploads/staged files and stale staging, deleted with any blob nothing uses any more (caller's transaction). */
   private sweepExpired(db: Database.Database): void {
     const now = this.now();
-    db.prepare("DELETE FROM hub_attachments WHERE state <> 'bound' AND expires_at IS NOT NULL AND expires_at <= ?").run(now);
+    const removed = db.prepare("DELETE FROM hub_attachments WHERE state <> 'bound' AND expires_at <= ? RETURNING sha256")
+      .all(now) as { sha256: string }[];
     db.prepare("DELETE FROM hub_attachment_staging WHERE created_at <= ?").run(now - STAGING_TTL_MS);
-    this.dropOrphans(db);
+    this.dropUnused(db, removed);
   }
-  private dropOrphans(db: Database.Database): number {
-    const orphans = db.prepare("SELECT sha256 FROM hub_attachment_blobs b WHERE NOT EXISTS (SELECT 1 FROM hub_attachments a WHERE a.sha256 = b.sha256)").all() as { sha256: string }[];
-    for (const o of orphans) { db.prepare("DELETE FROM hub_attachment_segments WHERE sha256=?").run(o.sha256); db.prepare("DELETE FROM hub_attachment_blobs WHERE sha256=?").run(o.sha256); }
-    return orphans.length;
+  /** Recheck the affected digests together under the write lock. There is no
+   * digest index on references, so avoid one full scan per blob. */
+  private dropUnused(db: Database.Database, candidates: { sha256: string }[]): number {
+    if (!candidates.length) return 0;
+    const unused = new Set(candidates.map(row => row.sha256));
+    for (const row of db.prepare("SELECT DISTINCT sha256 FROM hub_attachments WHERE sha256 IN (SELECT value FROM json_each(?))")
+      .iterate(JSON.stringify([...unused])) as Iterable<{ sha256: string }>) unused.delete(row.sha256);
+    const segments = db.prepare("DELETE FROM hub_attachment_segments WHERE sha256=?");
+    const blob = db.prepare("DELETE FROM hub_attachment_blobs WHERE sha256=?");
+    let deleted = 0;
+    for (const digest of unused) {
+      segments.run(digest);
+      deleted += blob.run(digest).changes;
+    }
+    return deleted;
   }
   /** Room for one more waiting file of `size` bytes for this owner (backpressure otherwise). Capacity held by an expired
    * file returns only once its bytes are actually deleted — here, in the same transaction — never by age alone. */
@@ -213,17 +225,62 @@ export class HubAttachmentStore {
   /** Removes the message's bindings and only blobs with no remaining reference. */
   removeMessage(db: Database.Database, roomId: string, messageId: string, direction: "answer" | "question" | null = null): void {
     if (!db.inTransaction) throw new HubProtocolError("unavailable");
-    const removed = db.prepare("DELETE FROM hub_attachments WHERE state='bound' AND room_id=? AND message_id=? AND (? IS NULL OR direction=?)")
-      .run(roomId, messageId, direction, direction);
-    if (removed.changes) this.dropOrphans(db);
+    const removed = db.prepare("DELETE FROM hub_attachments WHERE state='bound' AND room_id=? AND message_id=? AND (? IS NULL OR direction=?) RETURNING sha256")
+      .all(roomId, messageId, direction, direction) as { sha256: string }[];
+    this.dropUnused(db, removed);
   }
 
-  /** Retention: bound files older than `contentCut`, expired uploads and staging, then blobs nothing uses. */
-  purge(db: Database.Database, contentCut: number): { files: number; blobs: number } {
-    const now = this.now();
-    const files = db.prepare("DELETE FROM hub_attachments WHERE created_at < ? OR (state <> 'bound' AND expires_at IS NOT NULL AND expires_at <= ?)").run(contentCut, now).changes;
-    db.prepare("DELETE FROM hub_attachment_staging WHERE created_at <= ?").run(now - STAGING_TTL_MS);
-    return { files, blobs: this.dropOrphans(db) };
+  /** Walk a finite prefix per phase. A restart can safely start at the beginning.
+   * A waiting reference and its last blob leave in the same commit, so a new
+   * admission never spends capacity that is still occupied by expired bytes. */
+  async purgeChunked(db: Database.Database, contentCut: () => number, current: () => boolean,
+    yieldTurn: () => Promise<void> = () => new Promise(resolve => setImmediate(resolve))) {
+    if (db.inTransaction) throw new HubProtocolError("unavailable");
+    let files = 0, blobs = 0;
+    for (const phase of ["hub_attachments", "hub_attachment_staging", "hub_attachment_blobs"] as const) {
+      if (!current()) return { files, blobs, stopped: true };
+      const end = db.prepare(`SELECT max(rowid) FROM ${phase}`).pluck().get() as number | null;
+      if (end === null) continue;
+      let after = 0;
+      while (after < end) {
+        if (!current()) return { files, blobs, stopped: true };
+        db.transaction(() => {
+          const now = this.now();
+          if (phase === "hub_attachment_staging") {
+            // Staging rows are at most one 180 KiB segment each.
+            const last = db.prepare(`SELECT max(rowid) FROM (SELECT rowid FROM hub_attachment_staging
+              WHERE rowid>? AND rowid<=? ORDER BY rowid LIMIT 8)`).pluck().get(after, end) as number | null;
+            db.prepare("DELETE FROM hub_attachment_staging WHERE rowid>? AND rowid<=? AND created_at<=?")
+              .run(after, last ?? end, now - STAGING_TTL_MS);
+            after = last ?? end;
+            return;
+          }
+          const cut = contentCut();
+          const rows = db.prepare(`SELECT rowid, sha256, size FROM ${phase} WHERE rowid>? AND rowid<=? ORDER BY rowid LIMIT 256`)
+            .all(after, end) as { rowid: number; sha256: string; size: number }[];
+          if (!rows.length) { after = end; return; }
+          const first = after;
+          // Keep each digest atomic, even for one file larger than the 2 MiB target.
+          let bytes = 0;
+          for (const row of rows) {
+            if (bytes && bytes + row.size > 2 * 1024 * 1024) break;
+            bytes += row.size;
+            after = row.rowid;
+          }
+          if (phase === "hub_attachments") {
+            const removed = db.prepare(`DELETE FROM hub_attachments WHERE rowid>? AND rowid<=?
+              AND (created_at < ? OR (state <> 'bound' AND expires_at <= ?)) RETURNING sha256`)
+              .all(first, after, cut, now) as { sha256: string }[];
+            files += removed.length;
+            blobs += this.dropUnused(db, removed);
+          } else {
+            blobs += this.dropUnused(db, rows.filter(row => row.rowid <= after));
+          }
+        }).immediate();
+        await yieldTurn();
+      }
+    }
+    return { files, blobs, stopped: !current() };
   }
 }
 export class HubAttachmentRefused extends HubProtocolError {

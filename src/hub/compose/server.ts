@@ -942,11 +942,7 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
                   const res = await audit.purgeChunked(() => retention.read(), undefined, retainedContent, { current: live });
                   if (res.stopped || !live()) return;
                   // Files follow the content policy; expired uploads and unfinished transfers go too.
-                  db.transaction(() => {
-                    if (!live()) return;
-                    const policy = retention.read();
-                    attachments.purge(db, now() - policy.contentDays * 86_400_000);
-                  }).immediate();
+                  await attachments.purgeChunked(db, () => now() - retention.read().contentDays * 86_400_000, live);
                 } catch (err) {
                   if (live()) options.log("warn", "Hub retention could not run", { err: (err as Error).message });
                 } finally {
