@@ -14,8 +14,8 @@ import { RuntimeInstallService } from "../src/runtime-install.js";
 import { createHash } from "node:crypto";
 
 const token = "t".repeat(48), homes: string[] = [], hubs: RuntimeCoordinator[] = [], servers: Server[] = [];
-function context() {
-  const home = mkdtempSync(join(tmpdir(), "agend-runtime-api-")); homes.push(home); const hub = new RuntimeCoordinator(home); hubs.push(hub);
+function context(linuxPairing?: true) {
+  const home = mkdtempSync(join(tmpdir(), "agend-runtime-api-")); homes.push(home); const hub = new RuntimeCoordinator(home, { linuxPairing }); hubs.push(hub);
   const ctx: RuntimeApiContext = { webToken: token, runtimeCoordinator: () => hub }; return { hub, ctx };
 }
 function request(path: string, method = "GET", body: unknown = {}): IncomingMessage {
@@ -333,5 +333,50 @@ describe("runtime non-browser public pairing endpoints", () => {
     expect((await post("/runtime/v1/claim", body)).status).toBe(202); hub.approve(paired.machineId, hub.machine(paired.machineId)?.pairingFingerprint);
     const claim = await post("/runtime/v1/claim", body); expect(claim.status).toBe(200); const identity = await claim.json() as { credential: string }; expect(identity.credential).toMatch(/^[a-f0-9]{64}$/);
     expect((await post("/runtime/v1/claim", body)).status).toBe(400);
+  });
+});
+
+describe("local Linux pairing (#5285)", () => {
+  const path = "/ui/runtimes/linux/pairing";
+  it("leaves no list or operation on a normal host", () => {
+    const { ctx } = context(), admin = adminSession(ctx);
+    expect(JSON.parse(admin.run("/ui/runtimes").res.body)).not.toHaveProperty("linuxMachines");
+    expect(admin.run(path, "POST").res.status).toBe(404);
+  });
+  it("requires a current local admin session even after reading the body", async () => {
+    const { ctx, hub } = context(true), admin = adminSession(ctx), issue = vi.spyOn(hub.linux!, "issue");
+    expect(run(ctx, path, "POST").res.status).toBe(403);
+    expect(JSON.parse(run(ctx, "/ui/runtimes").res.body)).not.toHaveProperty("linuxMachines");
+    const { res } = admin.run(path, "POST");
+    admin.store.revokeByHandle(admin.record.handle);
+    await vi.waitFor(() => expect(res.status).toBe(403));
+    expect(issue).not.toHaveBeenCalled();
+  });
+  it("binds approval to the selected ID, fingerprint and explicit privileges, then revokes", async () => {
+    const { ctx, hub } = context(true), admin = adminSession(ctx);
+    const post = async (url: string, body: object, status: number) => {
+      const { res } = admin.run(url, "POST", body);
+      await vi.waitFor(() => expect(res.status).toBe(status));
+      return JSON.parse(res.body);
+    };
+    const linux = hub.linux!;
+    const { code } = await post(path, {}, 201);
+    const input = { platform:"linux", name:"Build", environment:"wsl2", code };
+    const a = linux.pair(input), b = linux.pair({ ...input, code: linux.issue().code });
+    const list = () => JSON.parse(admin.run("/ui/runtimes").res.body).linuxMachines;
+    const machines = list();
+    expect(machines).toHaveLength(2);
+    expect(JSON.stringify(machines)).not.toContain(a.claimSecret);
+    expect(JSON.stringify(machines)).not.toContain(code);
+    const url = "/ui/runtimes/linux/" + a.machineId;
+    const fingerprint = machines[0].fingerprint;
+    await post(url+"/approve", { fingerprint }, 400);
+    await post(url+"/approve", { fingerprint: machines[1].fingerprint, acceptPrivileges:true }, 400);
+    expect(list().map((m:any)=>m.approved)).toEqual([false,false]);
+    await post(url+"/approve", { fingerprint, acceptPrivileges:true }, 200);
+    const claim = linux.claim({ platform:"linux", machineId:a.machineId, claimSecret:a.claimSecret });
+    expect(claim.status).toBe("approved");
+    await post(url+"/revoke", {}, 200);
+    expect(list()).toMatchObject([{ id:a.machineId, status:"revoked" }, { id:b.machineId, approved:false }]);
   });
 });

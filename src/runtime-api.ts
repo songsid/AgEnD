@@ -95,7 +95,41 @@ export function handleRuntimeRequest(req: IncomingMessage, res: ServerResponse, 
   const machineFor = (machine: RuntimeMachine): RuntimeMachine => accountIdentityVisible(req, url, ctx) ? machine : machineWithoutAccountIdentity(machine);
   // `enrollments` is what the page shows next to a token it issued (a status and a time, never the token or its hash), so a computer that joins is noticed on the next refresh. Only the administrator
   // session that makes and revokes them is shown them: the header token (an agent's) gets none.
-  if (method === "GET" && url.pathname === "/ui/runtimes") { json(res, 200, { enabled: true, machines: hub.listMachines().map(machineFor), enrollments: accountIdentityVisible(req, url, ctx) ? hub.listEnrollments() : [] }); return true; }
+  // Linux pairing is injected only by acceptance hosts. Keep its records out of the Windows picker.
+  const linuxAdmin = () => !gatewayRequestContext(req) && nativeCliAuthorization(req, url, ctx) && runtimePairingAdmin(req, url, ctx);
+  if (method === "GET" && url.pathname === "/ui/runtimes") {
+    json(res, 200, {
+      enabled: true, machines: hub.listMachines().map(machineFor),
+      enrollments: accountIdentityVisible(req, url, ctx) ? hub.listEnrollments() : [],
+      ...(hub.linux && linuxAdmin() ? { linuxMachines: hub.linux.list() } : {}),
+    });
+    return true;
+  }
+  if (url.pathname.startsWith("/ui/runtimes/linux/")) {
+    const linux = hub.linux;
+    const route = /^\/ui\/runtimes\/linux\/(?:pairing|([a-f0-9-]{36})\/(approve|revoke))$/.exec(url.pathname);
+    if (!linux || !route || method !== "POST" || url.search) { json(res, 404, {}); return true; }
+    if (!linuxAdmin()) { json(res, 403, {}); return true; }
+    void (async () => {
+      const raw = await readBoundedWebBody(req, 1024);
+      if (!linuxAdmin()) { json(res, 403, {}); return; }
+      if (req.aborted || res.destroyed) return;
+      const body = JSON.parse(raw.toString("utf8"));
+      const [, id, action] = route;
+      if (!body || typeof body !== "object" || Array.isArray(body)) return json(res, 400, {});
+      if (action === "approve") {
+        if (Object.keys(body).length !== 2 || body.acceptPrivileges !== true || typeof body.fingerprint !== "string")
+          return json(res, 400, {});
+        linux.approve(id, body.fingerprint);
+      } else {
+        if (Object.keys(body).length) return json(res, 400, {});
+        if (!action) return json(res, 201, linux.issue());
+        linux.revoke(id);
+      }
+      json(res, 200, { ok: true });
+    })().catch(() => json(res, linuxAdmin() ? 400 : 403, {}));
+    return true;
+  }
   // One-time install-command tokens. Exactly the people who may create a pairing code (#3327): an administrator signed in on this dashboard (its session and CSRF, the
   // page's own buttons), never the bare header token, because a token is a way to join a computer with nobody approving it. Asked again after the body is read. The token
   // is in the one reply that issues it and nowhere else. `actor` is the opaque session handle the audit record keeps.
