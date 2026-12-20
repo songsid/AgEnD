@@ -166,6 +166,10 @@ describe.skipIf(process.platform !== "linux" || !process.getuid?.() || process.a
       const next = linux.list()[0].generation;
       expect(next).toBeGreaterThan(generation);
       const agentId = randomUUID(), requestId = randomUUID();
+      const selection = { agentId, backend:"codex", name:"test", workspace:{kind:"private"} } as const;
+      expect(await linux.dispatch!.check(machineId,generation,selection)).toBe(false);
+      expect(await linux.dispatch!.check(machineId,next,selection)).toBe(true);
+      expect(existsSync(join(home,".agend-linux-workspaces",machineId,agentId))).toBe(false);
       const text: string[] = [];
       const receipt = await linux.dispatch!.start(machineId, next, {
         agentId, requestId, prompt: "fixture",

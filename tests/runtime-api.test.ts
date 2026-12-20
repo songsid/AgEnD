@@ -14,8 +14,8 @@ import { RuntimeInstallService } from "../src/runtime-install.js";
 import { createHash } from "node:crypto";
 
 const token = "t".repeat(48), homes: string[] = [], hubs: RuntimeCoordinator[] = [], servers: Server[] = [];
-function context(linuxPairing?: true) {
-  const home = mkdtempSync(join(tmpdir(), "agend-runtime-api-")); homes.push(home); const hub = new RuntimeCoordinator(home, { linuxPairing }); hubs.push(hub);
+function context(linuxPairing?: true, linuxDispatch?: true) {
+  const home = mkdtempSync(join(tmpdir(), "agend-runtime-api-")); homes.push(home); const hub = new RuntimeCoordinator(home, { linuxPairing, linuxDispatch }); hubs.push(hub);
   const ctx: RuntimeApiContext = { webToken: token, runtimeCoordinator: () => hub }; return { hub, ctx };
 }
 function request(path: string, method = "GET", body: unknown = {}): IncomingMessage {
@@ -409,4 +409,25 @@ describe("local Linux pairing (#5285)", () => {
     await post(url+"/revoke", {}, 200);
     expect(list()).toMatchObject([{ id:a.machineId, status:"revoked" }, { id:b.machineId, approved:false }]);
   });
+});
+
+it("keeps Linux placement behind dispatch and the same local session through the body read",async()=>{
+  const check="/ui/runtimes/linux/check", save="/ui/runtimes/linux/save";
+  for(const {ctx} of [context(),context(true),context(true,true)]){
+    const admin=adminSession(ctx);
+    expect(JSON.parse(admin.run("/ui/runtimes").res.body)).not.toHaveProperty("linuxLocations");
+    for(const path of [check,save]) expect(admin.run(path,"POST").res.status).toBe(404);
+  }
+  const {ctx,hub}=context(true,true),admin=adminSession(ctx);
+  const operation=vi.fn(async()=>({ticket:"test"}));
+  ctx.linuxDashboard={linux:hub.linux,machines:()=>[],run:operation} as any;
+  expect(JSON.parse(admin.run("/ui/runtimes").res.body).linuxLocations).toEqual([]);
+  expect(JSON.parse(run(ctx,"/ui/runtimes").res.body)).not.toHaveProperty("linuxLocations");
+  expect(run(ctx,check,"POST").res.status).toBe(403);
+  const ok=admin.run(check,"POST").res;
+  await vi.waitFor(()=>expect(ok.status).toBe(200));
+  const held=admin.run(save,"POST").res;
+  admin.store.revokeByHandle(admin.record.handle);
+  await vi.waitFor(()=>expect(held.status).toBe(403));
+  expect(operation).toHaveBeenCalledOnce();
 });
