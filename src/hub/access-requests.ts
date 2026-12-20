@@ -110,7 +110,7 @@ export class AccessRequests {
     const key = validated(person, personFromString(owner));
     if (me === owner || key.realm !== this.core.deps.directory.realm) throw new HubProtocolError("invalid");
     const scope = this.core.groupContext(ctx);
-    const found = await this.core.readDirectory(actor, scope, () => this.core.deps.directory.checkEligibility(key));
+    const found = await this.core.freshPerson(actor, scope, key);
     if (!found.eligible || personKeyString(found.person.key) !== owner) throw new HubProtocolError("not-found");
     const permit = await this.core.groupAsker(actor, scope);
     return this.core.atomic((db,tx) => {

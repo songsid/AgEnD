@@ -174,7 +174,10 @@ export class HubEmail {
 
   private async recipient(person: string): Promise<string | null | undefined> {
     const selected = personFromString(person);
-    const result = await this.core.deps.directory.checkEligibility(selected);
+    // Delivery always needs a fresh address, under the mount's physical read limit.
+    const result = await this.core.freshPerson(selected, {
+      requestId: "email-recipient", current: () => !this.stopped && this.core.live(),
+    }, selected);
     if (!result.eligible) {
       if (result.reason === "unavailable") throw new HubProtocolError("unavailable");
       return undefined;
