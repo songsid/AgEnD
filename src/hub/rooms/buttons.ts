@@ -35,6 +35,11 @@ export class RoomButtons extends HubAnswerButtonSet<RoomButtonsRow> {
   }
   row(db: DB, setId: string): RoomButtonsRow | undefined { return db.prepare("SELECT * FROM hub_room_buttons WHERE id=?").get(setId) as RoomButtonsRow | undefined; }
   forPost(db: DB, postId: string): RoomButtonsRow | undefined { return db.prepare("SELECT * FROM hub_room_buttons WHERE post_id=?").get(postId) as RoomButtonsRow | undefined; }
+  /** W2-19 (P8f): due button sets scoped to one room, using the existing (state, expires_at) index and bounded by limit. */
+  dueInRoom(db: DB, roomId: string, limit = 32): RoomButtonsRow[] {
+    return db.prepare("SELECT * FROM hub_room_buttons WHERE state='open' AND expires_at<=? AND room_id=? ORDER BY expires_at,id LIMIT ?")
+      .all(this.openedAt(), roomId, limit) as RoomButtonsRow[];
+  }
   /** The choices, from the content store; undefined once retention removed them (the set is then inert). */
   choices(row: RoomButtonsRow): HubAnswerButtons | undefined { return this.content.get(row.content_ref)?.buttons; }
   votes(db: DB, setId: string): RoomVote[] {

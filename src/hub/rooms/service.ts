@@ -41,7 +41,7 @@ import { resolveRoomMentions, type MentionMember } from "./mentions.js";
 import type { HubRoomListResult, HubRoomPostResult, HubRoomMembersResult, HubPeopleSearchResult, HubRequestContext, HubTx } from "../types.js";
 import type { RoomEvent, RoomMessage, RoomSystemEvent } from "./types.js";
 import type { RoomInvitationHost } from "../invitations.js";
-import { RoomButtons } from "./buttons.js";
+import { RoomButtons, type RoomButtonsRow } from "./buttons.js";
 import { HubButtonRefusal, parseHubButtonPress } from "../answer-button-set.js";
 import { HUB_ROOM_REACT_CAPABILITY, roomReactSchema } from "../protocol.js";
 import { replyButtonClickText } from "../../reply-button-format.js";
@@ -127,6 +127,12 @@ export class HubRoomRefusal extends Error {
   constructor(readonly status: number, readonly code: string, readonly details: Record<string, string | number> = {}) { super(`Room: ${code}`); }
 }
 /** People chat first; direct agent conversations remain in HubRoomsService. No timers or I/O on import. */
+/** W2-19 (P8f): direct-room 32-item batch precedent for bounded group button/poll expiry. */
+export const ROOM_BUTTONS_CLOSE_BATCH = 32;
+/** W2-19 (P8f): backoff after a failed expiry batch so transient errors never hot-spin. */
+export const ROOM_BUTTONS_BACKOFF_MS = 30_000;
+const ROOM_BUTTONS_YIELD_MS = 1;
+
 export class HubGroupRooms {
   gatewayWake?:()=>void;
   gatewayPresence?:(id:string)=>string;
@@ -161,9 +167,12 @@ export class HubGroupRooms {
   readonly postReplies: RoomPostReplies;
   private readonly directory: RoomDirectoryCandidates;
   private readonly automation: RoomAutomation;
-  /** M-3127 B: answers' buttons and polls; one timer for the next deadline (cleared by close()). */
+  /** M-3127 B / W2-19: answers' buttons and polls; one timer for the next deadline (cleared by close()). */
   private readonly buttons: RoomButtons;
   private buttonsTimer: NodeJS.Timeout | null = null;
+  private buttonsArmedAt: number | null = null;
+  private buttonsYielding = false;
+  private buttonsBackoffUntil = 0;
   private buttonsClosed = false;
   /** M-3127 C (Fable P3b): each person's recent searches (their times), for ROOM_SEARCH_PER_MINUTE. */
   private readonly searches = new Map<string, number[]>();
@@ -237,7 +246,7 @@ export class HubGroupRooms {
       if (!listeners.size && this.listeners.get(person) === listeners) this.listeners.delete(person);
     };
   }
-  async close(): Promise<void> { this.buttonsClosed = true; if (this.buttonsTimer) clearTimeout(this.buttonsTimer); this.buttonsTimer = null; this.listeners.clear(); this.creationHints.clear(); this.directory.close(); this.agentSearch.close(); this.agentReadBuckets.clear(); this.assistant.close(); await this.agents.close(); await this.postReplies.close(); }
+  async close(): Promise<void> { this.buttonsClosed = true; if (this.buttonsTimer) clearTimeout(this.buttonsTimer); this.buttonsTimer = null; this.buttonsArmedAt = null; this.buttonsYielding = false; this.listeners.clear(); this.creationHints.clear(); this.directory.close(); this.agentSearch.close(); this.agentReadBuckets.clear(); this.assistant.close(); await this.agents.close(); await this.postReplies.close(); }
   /** The direct-chat receiver shares this stream without changing its grant-backed delivery path. */
   publish(event: RoomEvent): void { this.emit(event); }
   /** C owns invitation checks; these synchronous effects remain on its current SQL transaction. */
@@ -1204,7 +1213,7 @@ export class HubGroupRooms {
   }
   async messages(ctx: HubRequestContext, id: string, before: string | null, limit = 50) {
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new HubProtocolError("invalid");
-    const me = await this.who(ctx); this.agents.sweep(id); this.settleButtons();
+    const me = await this.who(ctx); this.agents.sweep(id); this.settleButtons(id);
     return this.core.atomic(db => {
       const member = this.member(db, id, me); let until = Number.MAX_SAFE_INTEGER;
       // An app must not learn the notice through an anchor or a page boundary.
@@ -1602,7 +1611,6 @@ export class HubGroupRooms {
    */
   async click(ctx: HubRequestContext, id: string, input: unknown): Promise<{ ok: true }> {
     const body = parseHubButtonPress(input), me = await this.who(ctx);
-    this.settleButtons();
     const done = this.core.atomic((db, tx) => {
       const member = this.member(db, id, me);
       if (this.room(db, id).archived) throw new HubRoomRefusal(409, "archived");
@@ -1613,7 +1621,21 @@ export class HubGroupRooms {
       if (!b.poll && row.asker_member !== member.id) throw new HubButtonRefusal("not-asker");
       const { picked, digest } = this.buttons.selection(b, body);
       const dup = db.prepare("SELECT set_id,digest FROM hub_room_button_operations WHERE room_id=? AND member_id=? AND idempotency_key=?").get(id, member.id, body.idempotencyKey) as { set_id: string; digest: string } | undefined;
-      if (dup) { if (dup.set_id !== body.setId || dup.digest !== digest) throw new HubRoomRefusal(409, "conflict"); return { answer, click: null as PostRow | null, changed: false }; }
+      if (dup) { if (dup.set_id !== body.setId || dup.digest !== digest) throw new HubRoomRefusal(409, "conflict"); return { answer, click: null as PostRow | null, expiredClosed: null as { roomId: string; answerSequence: number; answerMessage: RoomMessage; lineId: string | null; lineSequence: number; lineMessage: RoomMessage | null } | null, changed: false, expiredNow: false, next: null as number | null }; }
+      // W2-19 (P8f): enforce the deadline authoritatively inside click without stalling on unrelated due sets;
+      // if this target set is already past its deadline, close only this row once, emit its transition, and refuse.
+      const now = this.core.now();
+      if (row.state === "open" && now >= row.expires_at) {
+        const closed = this.closeButtonRow(db, tx, row, now);
+        return {
+          answer,
+          click: null as PostRow | null,
+          expiredClosed: closed,
+          changed: !!closed,
+          expiredNow: true,
+          next: this.buttons.nextDeadline(db),
+        };
+      }
       this.buttons.assertOpen(row);
       let click: PostRow | null = null;
       if (!b.poll) {
@@ -1625,15 +1647,20 @@ export class HubGroupRooms {
         this.automation.human(db, click);
         if (db.prepare("SELECT 1 FROM hub_room_members WHERE room_id=? AND kind='agent' AND subject=?").get(id, answer.author_id))
           this.agents.enqueue(db, tx, click, member.id, { asker: me, name, text: replyButtonClickText({ label, value }) });
-        this.buttons.choose(db, row, i, this.core.now(), member.id);
+        this.buttons.choose(db, row, i, now, member.id);
       } else {
         db.prepare("INSERT INTO hub_room_votes(set_id,member_id,options,at) VALUES(?,?,?,?) ON CONFLICT(set_id,member_id) DO UPDATE SET options=excluded.options,at=excluded.at")
-          .run(row.id, member.id, JSON.stringify(picked), this.core.now());
+          .run(row.id, member.id, JSON.stringify(picked), now);
         this.buttons.voted(db, row);
       }
       db.prepare("INSERT INTO hub_room_button_operations VALUES(?,?,?,?,?)").run(id, member.id, body.idempotencyKey, body.setId, digest);
-      return { answer, click, changed: true };
+      return { answer, click, expiredClosed: null as { roomId: string; answerSequence: number; answerMessage: RoomMessage; lineId: string | null; lineSequence: number; lineMessage: RoomMessage | null } | null, changed: true, expiredNow: false, next: null as number | null };
     }, this.fence(ctx));
+    if (done.expiredNow) {
+      if (done.expiredClosed) this.publishClosedButtons([done.expiredClosed]);
+      this.armButtons(undefined, done.next);
+      throw new HubButtonRefusal("expired", 409);
+    }
     if (done.changed) this.emit({ type: "message.updated", roomId: id, data: { roomId: id, message: this.projection(done.answer) }, sequence: done.answer.sequence });
     if (done.click) {
       this.emit({ type: "message.added", roomId: id, data: { roomId: id, message: this.projection(done.click) }, sequence: done.click.sequence, includeUnread: true });
@@ -1641,57 +1668,131 @@ export class HubGroupRooms {
     }
     return { ok: true };
   }
-  /** M-3127 B: the next open set's deadline, once; closes what is due and arms again (30 s after a failure). */
-  private armButtons(delay?: number): void {
+  /** M-3127 B / W2-19: arm one timer for the next open set's deadline; yield and rearm while more sets remain due. */
+  private armButtons(delay?: number, knownNext?: number | null): void {
     if (this.buttonsClosed || !this.core.live()) return;
-    if (this.buttonsTimer) clearTimeout(this.buttonsTimer);
-    let wait = delay;
-    if (wait === undefined) {
-      const next = this.core.atomic(db => this.buttons.nextDeadline(db));
-      if (next === null) { this.buttonsTimer = null; return; }
-      wait = Math.max(0, next - this.core.now());
+    const now = this.core.now();
+    let wait: number;
+    let targetAt: number;
+    let yielding = false;
+    if (delay !== undefined) {
+      wait = Math.max(0, delay);
+      targetAt = now + wait;
+    } else {
+      let next: number | null;
+      if (knownNext !== undefined) {
+        next = knownNext;
+      } else {
+        try { next = this.core.readAtomic(db => this.buttons.nextDeadline(db)); }
+        catch {
+          this.buttonsBackoffUntil = Math.max(this.buttonsBackoffUntil, now + ROOM_BUTTONS_BACKOFF_MS);
+          this.armButtons(ROOM_BUTTONS_BACKOFF_MS);
+          return;
+        }
+      }
+      if (next === null) {
+        if (this.buttonsTimer) clearTimeout(this.buttonsTimer);
+        this.buttonsTimer = null;
+        this.buttonsArmedAt = null;
+        this.buttonsYielding = false;
+        return;
+      }
+      targetAt = Math.max(next, this.buttonsBackoffUntil);
+      if (targetAt <= now) {
+        // Yield a loop turn (direct-room buttons.ts precedent: >=1 ms) so sends/reads interleave while due bursts drain.
+        wait = ROOM_BUTTONS_YIELD_MS;
+        yielding = true;
+      } else {
+        wait = targetAt - now;
+      }
     }
-    this.buttonsTimer = setTimeout(() => { this.buttonsTimer = null; try { this.closeDueButtons(); this.armButtons(); } catch { this.armButtons(30_000); } }, Math.min(wait, 2 ** 31 - 1));
+    if (this.buttonsTimer !== null && this.buttonsArmedAt !== null) {
+      if (yielding && this.buttonsYielding) return;
+      if (!yielding && !this.buttonsYielding && targetAt >= this.buttonsArmedAt && this.buttonsArmedAt > now) return;
+    }
+    if (this.buttonsTimer) clearTimeout(this.buttonsTimer);
+    this.buttonsArmedAt = targetAt;
+    this.buttonsYielding = yielding;
+    this.buttonsTimer = setTimeout(() => {
+      this.buttonsTimer = null;
+      this.buttonsArmedAt = null;
+      this.buttonsYielding = false;
+      if (this.buttonsClosed || !this.core.live()) return;
+      try {
+        const res = this.closeDueButtons();
+        this.buttonsBackoffUntil = 0;
+        this.armButtons(undefined, res.next);
+      } catch {
+        this.buttonsBackoffUntil = this.core.now() + ROOM_BUTTONS_BACKOFF_MS;
+        this.armButtons(ROOM_BUTTONS_BACKOFF_MS);
+      }
+    }, Math.min(wait, 2 ** 31 - 1));
     this.buttonsTimer.unref?.();
   }
-  /**
-   * M-3127 B: sets past their deadline. Buttons expire. A poll closes: one room line (「投票結束」, in the poll's lineage —
-   * Ridge: a system consequence, never a fresh human root) and the results delivered to the agent that asked it, on behalf
-   * of that question's asker (the Fleet chat's [poll results]).
-   */
-  private closeDueButtons(): void {
-    if (this.buttonsClosed || !this.core.live()) return;
-    const out = this.core.atomic((db, tx) => {
-      const changed: { answer: PostRow; line: PostRow | null }[] = [];
-      for (const row of this.buttons.due(db)) {
-        const b = this.buttons.choices(row), now = this.core.now();
-        const answer = db.prepare("SELECT * FROM hub_room_posts WHERE id=?").get(row.post_id) as PostRow | undefined;
-        if (!b?.poll || !answer) { this.buttons.close(db, row, now, "expired"); if (answer) changed.push({ answer, line: null }); continue; }
-        this.buttons.close(db, row, now, "closed");
-        const votes = this.buttons.votes(db, row.id);
-        const ballots: PollBallot[] = votes.map(v => ({ voter: v.member_id, name: this.memberName(db, v.member_id), options: v.options, at: v.at }));
-        const text = pollResultsText({ id: row.id, buttons: b.labels.map((label, i) => ({ label, value: b.values?.[i] ?? label })), createdAt: row.created_at, expiresAt: row.expires_at }, b.poll, ballots, now);
-        // The room line says only that it closed (counts are on the poll; names only with showVoters, on the poll too).
-        const line = this.insert(db, tx, row.room_id, { kind: "system", id: "poll-closed", subject: "system", name: answer.author_name }, systemLines.pollClosed(votes.length));
-        const l = this.automation.lineage(db, answer);
-        db.prepare("INSERT INTO hub_room_post_lineage VALUES(?,?,?,?,NULL)").run(line.id, l.root_id, l.depth, l.audience_sequence);
-        db.prepare("UPDATE hub_room_buttons SET result_post=? WHERE id=?").run(line.id, row.id);
-        const d = db.prepare("SELECT asker,asker_member FROM hub_room_deliveries WHERE id=?").get(row.delivery_id) as { asker: string; asker_member: string } | undefined;
-        const room = this.room(db, row.room_id);
-        const agentHere = db.prepare("SELECT 1 FROM hub_room_members WHERE room_id=? AND kind='agent' AND subject=?").get(row.room_id, answer.author_id);
-        const askerHere = d && db.prepare("SELECT 1 FROM hub_room_members WHERE id=? AND room_id=?").get(d.asker_member, row.room_id);
-        if (d && agentHere && askerHere && !room.archived)
-          this.agents.enqueue(db, tx, { ...line, mentions: JSON.stringify([answer.author_id]) }, d.asker_member, { asker: d.asker, name: "Poll results", text });
-        this.core.audit(tx, { requestId: row.id, actor: { kind: "local-host" }, action: "room.poll-closed", result: "completed", roomId: row.room_id, messageId: line.id, contentRef: line.content_ref });
-        changed.push({ answer, line });
-      }
-      return changed;
-    });
-    for (const { answer, line } of out) {
-      this.emit({ type: "message.updated", roomId: answer.room_id, data: { roomId: answer.room_id, message: this.projection(answer) }, sequence: answer.sequence });
-      if (line) { this.emit({ type: "message.added", roomId: line.room_id, data: { roomId: line.room_id, message: this.projection(line) }, sequence: line.sequence }); this.agents.publishQueued(line.id); }
+  /** Close one due button/poll row inside an open write transaction; projects messages using `db` (zero extra atomic() calls). */
+  private closeButtonRow(db: DB, tx: HubTx, row: RoomButtonsRow, now: number): {
+    roomId: string; answerSequence: number; answerMessage: RoomMessage;
+    lineId: string | null; lineSequence: number; lineMessage: RoomMessage | null;
+  } | null {
+    const b = this.buttons.choices(row);
+    const answer = db.prepare("SELECT * FROM hub_room_posts WHERE id=?").get(row.post_id) as PostRow | undefined;
+    if (!b?.poll || !answer) {
+      if (!this.buttons.close(db, row, now, "expired")) return null;
+      return answer ? { roomId: answer.room_id, answerSequence: answer.sequence, answerMessage: this.projection(answer, db), lineId: null, lineSequence: 0, lineMessage: null } : null;
     }
-    if (out.some(x => x.line)) this.agents.wake();
+    if (!this.buttons.close(db, row, now, "closed")) return null;
+    const votes = this.buttons.votes(db, row.id);
+    const ballots: PollBallot[] = votes.map(v => ({ voter: v.member_id, name: this.memberName(db, v.member_id), options: v.options, at: v.at }));
+    const text = pollResultsText({ id: row.id, buttons: b.labels.map((label, i) => ({ label, value: b.values?.[i] ?? label })), createdAt: row.created_at, expiresAt: row.expires_at }, b.poll, ballots, now);
+    // The room line says only that it closed (counts are on the poll; names only with showVoters, on the poll too).
+    const line = this.insert(db, tx, row.room_id, { kind: "system", id: "poll-closed", subject: "system", name: answer.author_name }, systemLines.pollClosed(votes.length));
+    const l = this.automation.lineage(db, answer);
+    db.prepare("INSERT INTO hub_room_post_lineage VALUES(?,?,?,?,NULL)").run(line.id, l.root_id, l.depth, l.audience_sequence);
+    db.prepare("UPDATE hub_room_buttons SET result_post=? WHERE id=?").run(line.id, row.id);
+    const d = db.prepare("SELECT asker,asker_member FROM hub_room_deliveries WHERE id=?").get(row.delivery_id) as { asker: string; asker_member: string } | undefined;
+    const room = this.room(db, row.room_id);
+    const agentHere = db.prepare("SELECT 1 FROM hub_room_members WHERE room_id=? AND kind='agent' AND subject=?").get(row.room_id, answer.author_id);
+    const askerHere = d && db.prepare("SELECT 1 FROM hub_room_members WHERE id=? AND room_id=?").get(d.asker_member, row.room_id);
+    if (d && agentHere && askerHere && !room.archived)
+      this.agents.enqueue(db, tx, { ...line, mentions: JSON.stringify([answer.author_id]) }, d.asker_member, { asker: d.asker, name: "Poll results", text });
+    this.core.audit(tx, { requestId: row.id, actor: { kind: "local-host" }, action: "room.poll-closed", result: "completed", roomId: row.room_id, messageId: line.id, contentRef: line.content_ref });
+    return {
+      roomId: answer.room_id,
+      answerSequence: answer.sequence,
+      answerMessage: this.projection(answer, db),
+      lineId: line.id,
+      lineSequence: line.sequence,
+      lineMessage: this.projection(line, db),
+    };
+  }
+  private publishClosedButtons(closed: Array<{ roomId: string; answerSequence: number; answerMessage: RoomMessage; lineId: string | null; lineSequence: number; lineMessage: RoomMessage | null }>): void {
+    for (const item of closed) {
+      this.emit({ type: "message.updated", roomId: item.roomId, data: { roomId: item.roomId, message: item.answerMessage }, sequence: item.answerSequence });
+      if (item.lineId && item.lineMessage) {
+        this.emit({ type: "message.added", roomId: item.roomId, data: { roomId: item.roomId, message: item.lineMessage }, sequence: item.lineSequence });
+        this.agents.publishQueued(item.lineId);
+      }
+    }
+    if (closed.some(x => x.lineId !== null)) this.agents.wake();
+  }
+  /**
+   * M-3127 B / W2-19: close at most ROOM_BUTTONS_CLOSE_BATCH (32) sets past their deadline in one transaction,
+   * returning the next open deadline so the scheduler can yield and rearm cleanly without a second transaction.
+   */
+  private closeDueButtons(scope?: { roomId?: string; limit?: number }): { closed: number; next: number | null } {
+    if (this.buttonsClosed || !this.core.live()) return { closed: 0, next: null };
+    const limit = scope?.limit ?? ROOM_BUTTONS_CLOSE_BATCH;
+    const out = this.core.atomic((db, tx) => {
+      const changed: Array<{ roomId: string; answerSequence: number; answerMessage: RoomMessage; lineId: string | null; lineSequence: number; lineMessage: RoomMessage | null }> = [];
+      const rows = scope?.roomId ? this.buttons.dueInRoom(db, scope.roomId, limit) : this.buttons.due(db, limit);
+      for (const row of rows) {
+        const res = this.closeButtonRow(db, tx, row, this.core.now());
+        if (res) changed.push(res);
+      }
+      return { changed, next: this.buttons.nextDeadline(db) };
+    });
+    this.publishClosedButtons(out.changed);
+    return { closed: out.changed.length, next: out.next };
   }
   /**
    * M-3127 (agent reactions, on room-answer-buttons-v1): an agent's reaction (its `react`) to the room question it was asked — only on that delivery's
@@ -1727,10 +1828,20 @@ export class HubGroupRooms {
     if (done.changed && done.post) this.emit({ type: "message.updated", roomId: done.post.room_id, data: { roomId: done.post.room_id, message: this.projection(done.post) }, sequence: done.post.sequence });
     return { messageId: body.messageId, ok: true, ...(body.acknowledge ? { acknowledged: true as const } : {}) };
   }
-  /** A read or a press first closes what is already due (a suspended host's timer may be late): never a stale open poll. */
-  private settleButtons(): void {
-    const next = this.core.atomic(db => this.buttons.nextDeadline(db));
-    if (next !== null && next <= this.core.now()) { this.closeDueButtons(); this.armButtons(); }
+  /** A read first settles due sets in that room (bounded to ROOM_BUTTONS_CLOSE_BATCH) and rearms the scheduler for any rest. */
+  private settleButtons(roomId?: string): void {
+    if (this.buttonsClosed || !this.core.live()) return;
+    const now = this.core.now();
+    const check = this.core.readAtomic(db => {
+      const next = this.buttons.nextDeadline(db);
+      if (next === null || next > now) return { next, roomHasDue: false };
+      const roomHasDue = roomId ? this.buttons.dueInRoom(db, roomId, 1).length > 0 : true;
+      return { next, roomHasDue };
+    });
+    if (check.next === null || check.next > now) return;
+    if (!check.roomHasDue) { this.armButtons(undefined, check.next); return; }
+    const res = this.closeDueButtons(roomId ? { roomId } : undefined);
+    this.armButtons(undefined, res.next);
   }
   /**
    * M-3127 C: messages with these words in the group rooms I am in, newest first — exactly what messages() would show me
