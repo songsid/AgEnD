@@ -42,7 +42,8 @@ describe("M-4860: Antigravity deduplicated version E steering text", () => {
 
     const agyBase = buildFleetInstructions(makeParams("antigravity"));
     const agyFull = buildFleetInstructions(makeParams("antigravity", { description: role, decisions }));
-    const claudeFull = buildFleetInstructions(makeParams("claude-code", { description: role, decisions }));
+    // M-4865: Claude Code takes this text too now, so the full prompt is measured on OpenCode.
+    const claudeFull = buildFleetInstructions(makeParams("opencode", { description: role, decisions }));
 
     const agyBaseBytes = Buffer.byteLength(agyBase, "utf8");
     const agyFullBytes = Buffer.byteLength(agyFull, "utf8");
@@ -61,8 +62,8 @@ describe("M-4860: Antigravity deduplicated version E steering text", () => {
     expect(claudeFull).toContain("## Context Protection");
   });
 
-  it("leaves Claude Code, OpenCode, Kiro, Grok, Muse, and unset runtimeIdentity on the original prompt", () => {
-    for (const backend of ["claude-code", "opencode", "opencode2", "kiro-cli", "grok", "muse"]) {
+  it("leaves OpenCode, Kiro, Grok, Muse, and unset runtimeIdentity on the original prompt", () => {
+    for (const backend of ["opencode", "opencode2", "kiro-cli", "grok", "muse"]) {
       const text = buildFleetInstructions(makeParams(backend));
       expect(text, backend).toContain("## Tool Usage");
       expect(text, backend).toContain("## Mentioning Users & Bots");

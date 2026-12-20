@@ -96,13 +96,14 @@ describe("M-3528: safety rules reach each role through the prompt and published 
     expect(buildMcpCoreInstructions(p("fleet-topic", "codex", false))).toContain("`@app`: unverified.");
   });
   it("rules said twice are said once, in the place that stays (old copy → kept copy)", () => {
-    const mcp = buildFleetInstructions(p("fleet-topic", "claude-code", false));
+    // M-4865: Claude Code and Antigravity take the deduplicated steering; OpenCode keeps the prompt these rules shape.
+    const mcp = buildFleetInstructions(p("fleet-topic", "opencode", false));
     const once = (t: string, s: string) => expect(t.split(s).length - 1, s).toBe(1);
     // Collaboration rule 2 → the Message Format `[from:]` line.
     once(mcp, "`reply required →` in the header means a reply is owed: report_result with that id; without it, answer only if you have something to add.");
     // Template "Task flow" / "Silence = working" → Collaboration rule 3 (kept with `workflow: false` too).
     once(mcp, "Task flow: `delegate_task` → silent work → `report_result`. Zero messages in between. Never send ack/confirmation.");
-    once(buildFleetInstructions({ ...p("fleet-topic", "claude-code", false), workflow: false }), "Never send ack/confirmation.");
+    once(buildFleetInstructions({ ...p("fleet-topic", "opencode", false), workflow: false }), "Never send ack/confirmation.");
     // Tool Usage's list_instances line → Collaboration rule 2.
     once(mcp, "Use list_instances to discover available instances before sending messages; follow the response guidance.");
     // Collaboration rules 1 and 4 → rule 1, both sentences verbatim.

@@ -258,6 +258,7 @@ export class LinuxPairings {
           socket.send(JSON.stringify({ v: RUNTIME_PROTOCOL_VERSION, type: "welcome", machineId: id, generation }));
           if (this.dispatch && frame.runtimeInfo.capabilities.includes("linux-turns"))
             session.turns = this.dispatch.attach(id, { generation, current, send,
+              terminal: frame.runtimeInfo.capabilities.includes("linux-terminal"),
               readiness: frame.runtimeInfo.capabilities.includes("linux-check"),
               inventory: () => session.inventory, tools: session.tools });
         } catch {

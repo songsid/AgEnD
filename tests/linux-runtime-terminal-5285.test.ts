@@ -57,7 +57,7 @@ describe.runIf(process.platform === "linux")("paired Linux terminal ownership (#
   it("fences competing writers, switches, turns and new launches until confirmed exit", async () => {
     const r = fixture(), s = r.open();
     expect(await s.ready).toBe(true);
-    expect(r.host.spawn).toHaveBeenCalledWith(expect.objectContaining({ permission: "read-only" }), "codex");
+    expect(r.host.spawn).toHaveBeenCalledWith(expect.objectContaining({ permission: "read-only" }), "codex", expect.any(Function));
     for (const key of ["machineId","sessionId","agentId"])
       expect(() => s.claim({ ...r.grant, [key]: randomUUID() })).toThrow();
     const writer = s.claim(r.grant);
