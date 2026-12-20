@@ -1,6 +1,8 @@
 import { once } from "node:events";
 import { WebSocket, WebSocketServer } from "ws";
-import { LinuxTurnWorker } from "../src/linux-runtime-worker.js";
+import { startLinuxTerminal } from "../src/linux-runtime-terminal.js";
+import type { TerminalEvent } from "../src/linux-runtime-transcript.js";
+import { LinuxTurnWorker, type TerminalLookup } from "../src/linux-runtime-worker.js";
 import { LinuxPairings } from "../src/linux-runtime-pairing.js";
 import { runtimeClaimFingerprint } from "../src/runtime-protocol.js";
 import { randomUUID } from "node:crypto";
@@ -284,7 +286,7 @@ describe.runIf(process.platform === "linux")("dormant Linux one-turn adapters", 
     };
   }
 
-  async function paired() {
+  async function paired(lookup?: TerminalLookup) {
     const connect = await loopback();
     const dir = file("fleet");
     mkdirSync(dir, { mode: 0o700 });
@@ -297,7 +299,7 @@ describe.runIf(process.platform === "linux")("dormant Linux one-turn adapters", 
     turns.close();
     policy.machineId = machine;
     turns = new LinuxTurns(home, machine);
-    const worker = new LinuxTurnWorker(turns, policy);
+    const worker = new LinuxTurnWorker(turns, policy, lookup);
     const dispatch = linux.dispatch!;
     async function attach() {
       const { socket, peer } = await connect();
@@ -312,6 +314,73 @@ describe.runIf(process.platform === "linux")("dormant Linux one-turn adapters", 
     }
     return { attach, dispatch, machine };
   }
+
+  it("resumes the same PTY via the paired channel and deduplicates a reply lost mid-output", async () => {
+    let terminal: ReturnType<typeof startLinuxTerminal> | undefined;
+    const sessionId = randomUUID(), agentId = input.agentId;
+    const grant = (generation: number) => ({ machineId: policy.machineId, generation, agentId, sessionId,
+      capabilities: ["linux", "exec", "linux-turns", "linux-terminal"], current: () => true });
+    const { attach, dispatch, machine } = await paired((agent, session, generation) =>
+      terminal && agent === agentId && session === sessionId ? { terminal, grant: grant(generation) } : undefined);
+    const first = await attach();
+    let emit!: (text: string) => void, exit!: () => void;
+    const exited = new Promise<void>(resolve => { exit = resolve; });
+    const spawn = vi.fn((_location, _backend, push) => {
+      emit = push;
+      push("before");
+      return { exited, stop: exit, write: () => "written" as const };
+    });
+    terminal = startLinuxTerminal(turns, { spawn, uncertain: vi.fn() }, policy, input.selection, sessionId, grant(first.generation));
+    const history: TerminalEvent[] = [];
+    const source = { machineId: machine, agentId, sessionId, generation: first.generation,
+      current: () => true, cursor: () => history.at(-1)?.sequence ?? 0,
+      append: (expected: number, event: TerminalEvent) => {
+        expect(expected).toBe(history.at(-1)?.sequence ?? 0);
+        history.push(event);
+        return true;
+      } };
+    try {
+      expect(await terminal.ready).toBe(true);
+      expect(await dispatch.resumeTerminal(source)).toBe("output");
+      emit("during");
+      const send = first.socket.send.bind(first.socket);
+      vi.spyOn(first.socket, "send").mockImplementation(data => {
+        if (JSON.parse(String(data)).type === "turn.tail.result") first.stop();
+        else send(data);
+      });
+      expect(await dispatch.resumeTerminal(source)).toBe("offline");
+      expect(await dispatch.resumeTerminal(source)).toBe("offline");
+      emit("after");
+      const second = await attach();
+      expect(await dispatch.resumeTerminal(source)).toBe("stale");
+      source.generation = second.generation;
+      const respond = second.socket.send.bind(second.socket);
+      vi.spyOn(second.socket, "send").mockImplementation(data => { respond(data); respond(data); });
+      expect(await dispatch.resumeTerminal(source)).toBe("output");
+      expect(await dispatch.resumeTerminal(source)).toBe("output");
+      expect(await dispatch.resumeTerminal(source)).toBe("live");
+      expect(history).toEqual(["before", "during", "after"].map((text, i) => ({ kind:"output", sequence:i+1, text })));
+      expect(await dispatch.resumeTerminal({ ...source, sessionId: randomUUID() })).toBe("unknown");
+      expect(await dispatch.resumeTerminal({ ...source, agentId: randomUUID() })).toBe("lost");
+      expect(spawn).toHaveBeenCalledTimes(1);
+      emit("x".repeat(1024 * 258));
+      expect(await dispatch.resumeTerminal(source)).toBe("gap");
+      expect(history.at(-1)).toEqual({ kind:"gap", first:4, sequence:5 });
+      expect(await dispatch.resumeTerminal(source)).toBe("output");
+      expect(history.at(-1)?.sequence).toBe(6);
+    } finally {
+      exit();
+      await terminal.finished;
+    }
+  });
+
+  it("keeps terminal reads off older per-turn connections", async () => {
+    const { attach, dispatch, machine } = await paired();
+    const { generation, frames } = await attach();
+    expect(await dispatch.resumeTerminal({ machineId: machine, generation, agentId: input.agentId,
+      sessionId: randomUUID(), current: () => true, cursor: () => 0, append: () => false })).toBe("unsupported");
+    expect(frames).not.toContain("turn.tail.result");
+  });
 
   it.each(["codex", "claude-code"] as const)("streams the pinned %s fixture over the paired turn channel", async backend => {
     input.selection.backend = policy.accounts[0].backend = backend;

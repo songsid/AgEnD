@@ -7,6 +7,12 @@ import { localLabel } from "./linux-runtime-inventory.js";
 import { checkLinuxLocation, linuxInventory, type LinuxPolicy } from "./linux-runtime-readiness.js";
 import { startLinuxExec, type LinuxExecInput } from "./linux-runtime-exec.js";
 import type { LinuxReceipt, LinuxTurnId, LinuxTurns } from "./linux-runtime-turns.js";
+import type { startLinuxTerminal, TerminalGrant } from "./linux-runtime-terminal.js";
+
+// Only the injected host may look up an existing terminal. It supplies the
+// current local authorization, never a grant constructed from a wire frame.
+export type TerminalLookup = (agent: string, session: string, generation: number) =>
+  { terminal: Pick<ReturnType<typeof startLinuxTerminal>, "read">; grant: TerminalGrant } | undefined;
 
 type Frame = Record<string, unknown>;
 const invalid = () => Error("invalid-turn-frame");
@@ -72,7 +78,8 @@ export class LinuxTurnWorker {
     await Promise.allSettled(this.running);
   }
 
-  constructor(private readonly turns: LinuxTurns, policy: LinuxPolicy) {
+  constructor(private readonly turns: LinuxTurns, policy: LinuxPolicy,
+    private readonly lookup?: TerminalLookup) {
     this.policy = structuredClone(policy);
   }
 
@@ -94,7 +101,8 @@ export class LinuxTurnWorker {
       socket.send(JSON.stringify({ v: 1, type: "hello", platform: "linux", environment,
         ...(process.getuid?.() === 0 ? { root: true } : {}),
         machineId: this.policy.machineId, bootId: this.bootId,
-        runtimeInfo: { protocolVersions: [1], capabilities: ["linux", "exec", "linux-turns", "linux-check"] } }));
+        runtimeInfo: { protocolVersions: [1], capabilities: ["linux", "exec", "linux-turns", "linux-check",
+          ...(this.lookup ? ["linux-terminal"] : [])] } }));
     } catch { this.drop(link); throw invalid(); }
     return () => this.drop(link);
   }
@@ -143,6 +151,23 @@ export class LinuxTurnWorker {
       return;
     }
     if (link.phase !== "ready" || !this.turns.connected(this.policy.machineId, link.generation)) throw invalid();
+    if (frame.type === "turn.tail" && this.lookup) {
+      const { requestId, agentId, sessionId, after } = frame;
+      if (!exact(frame, [...common, "requestId", "agentId", "sessionId", "after"]) ||
+          !linuxMachineId(requestId) || !linuxMachineId(agentId) || !linuxMachineId(sessionId) ||
+          typeof after !== "number" || !Number.isSafeInteger(after) || after < 0) throw invalid();
+      const found = this.lookup(agentId, sessionId, link.generation);
+      const body = { requestId, agentId, sessionId, after };
+      if (!found) {
+        this.send(link, "turn.tail.result", { ...body, page: { kind: this.turns.busy(agentId) ? "unknown" : "lost" } });
+        return;
+      }
+      const { grant, terminal } = found;
+      if (grant.machineId !== this.policy.machineId || grant.agentId !== agentId ||
+          grant.sessionId !== sessionId || grant.generation !== link.generation) throw invalid();
+      this.send(link, "turn.tail.result", { ...body, page: terminal.read(grant, after) });
+      return;
+    }
     if (frame.type === "turn.check" && exact(frame, [...common, "requestId", "selection"]) &&
         linuxMachineId(frame.requestId) && exact(frame.selection, ["agentId", "backend", "name", "permission", "workspace"]) &&
         linuxMachineId(frame.selection.agentId)) {

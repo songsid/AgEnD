@@ -4,11 +4,12 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { linuxMachineId } from "./linux-runtime.js";
+import { linuxMachineId } from "./linux-runtime-identity.js";
 import { localLabel, type LinuxInventory } from "./linux-runtime-inventory.js";
 import type { LinuxExecInput, LinuxText } from "./linux-runtime-exec.js";
 import type { LinuxToolChannel, LinuxToolGrant } from "./linux-runtime-tools.js";
 import { openLinuxJournal, type LinuxReceipt, type LinuxTurnId } from "./linux-runtime-turns.js";
+import { terminalPage, type TerminalCursor, type TerminalPage } from "./linux-runtime-transcript.js";
 
 type End = "completed" | "failed" | "cancelled";
 interface Active {
@@ -24,6 +25,7 @@ interface Active {
 }
 interface Link {
   readiness?: boolean;
+  terminal?: boolean;
   generation: number;
   current(): boolean;
   send(json: string): void;
@@ -33,6 +35,7 @@ interface Link {
 interface Session extends Link {
   ready: boolean;
   live: Map<string, Active>;
+  tail?: { requestId: string; agentId: string; sessionId: string; after: number; finish(page?: TerminalPage): void };
   probe?: { requestId: string; finish(ok: boolean): void };
 }
 const invalid = () => Error("invalid-linux-dispatch");
@@ -134,6 +137,7 @@ export class LinuxDispatch {
   private detach(machine: string, session: Session) {
     if (this.sessions.get(machine) !== session) return;
     this.sessions.delete(machine);
+    session.tail?.finish();
     session.probe?.finish(false);
     for (const run of session.live.values()) {
       run.release?.();
@@ -145,6 +149,38 @@ export class LinuxDispatch {
   private send(session: Session, machineId: string, type: string, body: object) {
     if (!session.current()) throw invalid();
     session.send(JSON.stringify({ v: 1, type, machineId, generation: session.generation, ...body }));
+  }
+
+  /** Pull one page over the existing authenticated link. A retry reads the
+   * durable cursor again. This path cannot launch a process or send input. */
+  async resumeTerminal(source: TerminalCursor) {
+    const { machineId, generation, agentId, sessionId } = source;
+    if (!linuxMachineId(machineId) || !linuxMachineId(agentId) || !linuxMachineId(sessionId) ||
+        !Number.isSafeInteger(generation) || generation < 1 || !source.current()) throw invalid();
+    const session = this.sessions.get(machineId);
+    if (!session?.ready || !session.current()) return "offline";
+    if (session.generation !== generation) return "stale";
+    if (!session.terminal) return "unsupported";
+    if (session.tail) return "pending";
+    const after = source.cursor(), requestId = randomUUID();
+    if (!Number.isSafeInteger(after) || after < 0) throw invalid();
+    const page = await new Promise<TerminalPage | undefined>(resolve => {
+      const timer = setTimeout(() => finish(), 15_000);
+      const finish = (value?: TerminalPage) => {
+        clearTimeout(timer);
+        if (session.tail?.requestId === requestId) delete session.tail;
+        resolve(value);
+      };
+      session.tail = { requestId, agentId, sessionId, after, finish };
+      try { this.send(session, machineId, "turn.tail", { requestId, agentId, sessionId, after }); }
+      catch { finish(); }
+    });
+    if (session !== this.sessions.get(machineId) || !session.current()) return "offline";
+    if (!source.current() || source.machineId !== machineId || source.generation !== generation ||
+        source.agentId !== agentId || source.sessionId !== sessionId || source.cursor() !== after) return "stale";
+    if (!page) return "unknown";
+    if ("sequence" in page && source.append(after, page) !== true) return "stale";
+    return page.kind;
   }
 
   canCheck(machine: string, generation: number) {
@@ -206,6 +242,15 @@ export class LinuxDispatch {
   private receive(session: Session, machine: string, frame: Record<string, unknown>) {
     const common = ["v", "type", "machineId", "generation"];
     if (frame.v !== 1 || frame.machineId !== machine || frame.generation !== session.generation) throw invalid();
+    if (frame.type === "turn.tail.result" && session.ready && session.terminal) {
+      const tail = session.tail;
+      if (!exact(frame, [...common, "requestId", "agentId", "sessionId", "after", "page"])) throw invalid();
+      if (!tail || frame.requestId !== tail.requestId) return; // Late or duplicate response.
+      if (frame.agentId !== tail.agentId || frame.sessionId !== tail.sessionId || frame.after !== tail.after)
+        throw invalid();
+      tail.finish(terminalPage(frame.page, tail.after));
+      return;
+    }
     if (frame.type === "turn.checked" && session.readiness && session.ready &&
         exact(frame, [...common, "requestId", "ok"]) && linuxMachineId(frame.requestId) && typeof frame.ok === "boolean") {
       // A late answer after timeout cannot satisfy a later request.
