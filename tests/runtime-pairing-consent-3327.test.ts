@@ -42,8 +42,8 @@ class Res extends ServerResponse {
   override end(chunk?: unknown): this { this.body += String(chunk ?? ""); return this; }
 }
 type Who = "token" | "admin" | "read" | "guest" | "gateway";
-function routes() {
-  const hub = new RuntimeCoordinator(temp("agend-3327-api-")); hubs.push(hub);
+function routes(linuxPairing?: true) {
+  const hub = new RuntimeCoordinator(temp("agend-3327-api-"), { linuxPairing }); hubs.push(hub);
   const sessions = new WebSessionStore(), ctx: RuntimeApiContext = { webToken: token, webSessions: sessions, runtimeCoordinator: () => hub };
   /** One POST as `who`; `during` runs while the body is still unread (a revocation then). */
   const make = (path: string, body: unknown, who: Who, during?: (handle: string) => void, extra: Record<string, string> = {}) => {
@@ -255,4 +255,19 @@ describe("#3327 a real fleet", () => {
       expect([h.notices.mock.calls[0], add.mock.calls.length]).toEqual([["a security thing", { throttle: false }], 1]);
     } finally { await h.stop(); }
   }, 30_000);
+});
+
+describe("Linux pairing stays local and needs a current administrator (#5285)", () => {
+  it.each(["token", "read", "guest", "gateway"] as const)("blocks %s on all three operations", async who => {
+    const r = routes(true), linux = r.hub.linux!;
+    const { machineId } = linux.pair({ code:linux.issue().code, platform:"linux", name:"Build", environment:"native" });
+    const machine = linux.list()[0];
+    const body = { fingerprint: "fingerprint" in machine ? machine.fingerprint : "", acceptPrivileges:true };
+    const base = "/ui/runtimes/linux/";
+    for (const action of ["pairing", machineId+"/approve", machineId+"/revoke"]) {
+      const res = r.make(base+action, action.endsWith("/approve") ? body : {}, who);
+      await vi.waitFor(() => expect(res.status).toBe(403));
+    }
+    expect(linux.list()).toMatchObject([{ id:machineId, approved:false }]);
+  });
 });
