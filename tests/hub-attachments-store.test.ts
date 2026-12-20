@@ -182,6 +182,51 @@ describe("paged attachment cleanup", () => {
     return { ...r, upload, bind, old, orphan, size };
   }
 
+  it("removes the last blob and all its segments inside message deletion while preserving a shared file", () => {
+    const r = rig(), roomId = randomUUID(), messageId = randomUUID();
+    const upload = (body: Buffer) => r.store.createUpload(r.db, { roomId, uploader: "corp/a", name: "file.txt", bytes: body });
+    const shared = Buffer.from("shared");
+    const { only, other } = r.tx(() => {
+      const only = upload(bytes), first = upload(shared), other = upload(shared);
+      r.store.bindPost(r.db, [only, first], messageId);
+      r.store.bindPost(r.db, [other], randomUUID());
+      return { only, other };
+    });
+    const counts = (digest: string) => [
+      r.db.prepare("SELECT count(*) FROM hub_attachment_blobs WHERE sha256=?").pluck().get(digest),
+      r.db.prepare("SELECT count(*) FROM hub_attachment_segments WHERE sha256=?").pluck().get(digest),
+    ];
+    expect(counts(only.sha256)).toEqual([1, 3]);
+    r.tx(() => {
+      r.store.removeMessage(r.db, roomId, messageId);
+      expect(r.store.row(r.db, only.id)).toBeUndefined();
+      expect(counts(only.sha256)).toEqual([0, 0]);
+      expect(counts(other.sha256)).toEqual([1, 1]);
+      expect(r.store.read(r.db, other.sha256)).toEqual(shared);
+    });
+  });
+
+  it("checks retirement between staging pages and expires segments only at their one-hour boundary", async () => {
+    const r = rig(), fleet = randomUUID(), liveId = randomUUID();
+    const stage = (id: string) => r.tx(() => r.store.stage(r.db, fleet, {
+      id, offset: 0, total: bytes.length, sha256: sha(bytes), data: bytes.subarray(0, HUB_ATTACHMENT_CHUNK),
+    }));
+    for (let i = 0; i < 9; i++) stage(randomUUID());
+    r.at(1_000_001);
+    stage(liveId);
+    r.at(4_600_000);
+    let live = true;
+    const left = () => r.db.prepare("SELECT id FROM hub_attachment_staging ORDER BY rowid").pluck().all();
+    const interrupted = await r.store.purgeChunked(r.db, () => 0, () => live, async () => { live = false; });
+    expect(interrupted.stopped).toBe(true);
+    expect(left()).toHaveLength(2);
+    await r.store.purgeChunked(r.db, () => 0, () => true);
+    expect(left()).toEqual([liveId]);
+    r.at(4_600_001);
+    await r.store.purgeChunked(r.db, () => 0, () => true);
+    expect(left()).toEqual([]);
+  });
+
   it("rechecks references inside deletion, including a new binding to an orphan between phases", async () => {
     const r = seed();
     r.at(1_000_002);
