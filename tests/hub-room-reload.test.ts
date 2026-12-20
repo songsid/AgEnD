@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
-import { HubRoomsService } from "../src/hub/rooms.js";
+import { HubCore } from "../src/hub/http/core.js";
 import { s3bRig } from "./helpers/hub-s3b-rig.js";
 
 type Rig = Awaited<ReturnType<typeof s3bRig>>;
@@ -105,49 +105,73 @@ it("rechecks expiry at disclosure after projecting the current content", async (
   const denied=await rig!.call(a,"GET",path);expect(denied.status).toBe(403);expect(denied.text).not.toContain("History survives");
 });
 
-it("holds the reservation through the real HTTP room-view continuation", async () => {
-  const {a,path}=await chat(), original=HubRoomsService.prototype.view;
-  let release!:()=>void,entered!:()=>void,count=0;const gate=new Promise<void>(r=>release=r),both=new Promise<void>(r=>entered=r);
-  const view=vi.spyOn(HubRoomsService.prototype,"view").mockImplementation(async function(this:HubRoomsService,ctx,roomId){
-    const value=await original.call(this,ctx,roomId);
-    if(count<2){count++;if(count===2)entered();await gate;}
-    return value;
+// Hold the last asynchronous grant decision after it succeeds, before the synchronous page snapshot.
+function holdHistoryGrant(slots = 1) {
+  const original = HubCore.prototype.exposureGrant;
+  let enter!: () => void, release!: () => void, count = 0;
+  const entered = new Promise<void>(resolve => { enter = resolve; });
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const spy = vi.spyOn(HubCore.prototype, "exposureGrant").mockImplementation(async function (this: HubCore, ...args: Parameters<typeof original>) {
+    const permit = await original.apply(this, args);
+    if (++count <= slots) {
+      if (count === slots) enter();
+      await gate;
+    }
+    return permit;
   });
-  const pending=[rig!.call(a,"GET",path),rig!.call(a,"GET",path)];
-  try{await both;expect((await rig!.call(a,"GET",path)).status).toBe(429);expect(count).toBe(2);}
-  finally{release();view.mockRestore();}
-  expect((await Promise.all(pending)).map(r=>r.status)).toEqual([200,200]);
+  return {
+    wait: (...requests: Promise<unknown>[]) => Promise.race([entered, ...requests.map(request => request.then(() => {
+      throw new Error("History returned before the grant barrier");
+    }))]),
+    resume() { release(); spy.mockRestore(); },
+    spy,
+  };
+}
+
+it("holds both reservations through the final HTTP grant check", async () => {
+  const { a, path } = await chat();
+  const hold = holdHistoryGrant(2);
+  const pending = [rig!.call(a, "GET", path), rig!.call(a, "GET", path)];
+  try {
+    await hold.wait(...pending);
+    expect((await rig!.call(a, "GET", path)).status).toBe(429);
+    expect(hold.spy).toHaveBeenCalledTimes(2);
+  } finally { hold.resume(); }
+  expect((await Promise.all(pending)).map(r => r.status)).toEqual([200, 200]);
 });
-it("cannot disclose history when a grant expires in the final awaited room view", async () => {
-  let now=1000;const {a,path,grant}=await chat({now:()=>now}),original=HubRoomsService.prototype.view;
-  rig!.db.prepare("UPDATE hub_grants SET expires_at=? WHERE id=?").run(now+100,grant.id);
-  let release!:()=>void,entered!:()=>void;const gate=new Promise<void>(r=>release=r),started=new Promise<void>(r=>entered=r);
-  const view=vi.spyOn(HubRoomsService.prototype,"view").mockImplementation(async function(this:HubRoomsService,ctx,roomId){
-    const value=await original.call(this,ctx,roomId);entered();await gate;return value;
-  });
-  const pending=rig!.call(a,"GET",path);
-  try{await started;now+=101;}finally{release();view.mockRestore();}
-  const denied=await pending;expect(denied.status).toBe(403);expect(denied.text).not.toContain("History survives");
+it("cannot disclose history when a grant expires after the final awaited grant check", async () => {
+  let now = 1000;
+  const { a, path, grant } = await chat({ now: () => now });
+  rig!.db.prepare("UPDATE hub_grants SET expires_at=? WHERE id=?").run(now + 100, grant.id);
+  const hold = holdHistoryGrant();
+  const pending = rig!.call(a, "GET", path);
+  try { await hold.wait(pending); now += 101; }
+  finally { hold.resume(); }
+  const denied = await pending;
+  expect(denied.status).toBe(403);
+  expect(denied.text).not.toContain("History survives");
 });
-it("a signout during the final room view cannot release retained history", async () => {
-  const {a,path}=await chat(),original=HubRoomsService.prototype.view;
-  let release!:()=>void,entered!:()=>void;const gate=new Promise<void>(r=>release=r),started=new Promise<void>(r=>entered=r);
-  const view=vi.spyOn(HubRoomsService.prototype,"view").mockImplementation(async function(this:HubRoomsService,ctx,roomId){
-    const value=await original.call(this,ctx,roomId);entered();await gate;return value;
-  });
-  const pending=rig!.call(a,"GET",path);
-  try{await started;expect((await rig!.call(a,"DELETE","/hub/v1/session")).status).toBe(200);}
-  finally{release();view.mockRestore();}
-  const denied=await pending;expect(denied.status).toBe(401);expect(denied.text).not.toContain("History survives");
+it("a signout after the final awaited grant check cannot release history", async () => {
+  const { a, path } = await chat();
+  const hold = holdHistoryGrant();
+  const pending = rig!.call(a, "GET", path);
+  try {
+    await hold.wait(pending);
+    expect((await rig!.call(a, "DELETE", "/hub/v1/session")).status).toBe(200);
+  } finally { hold.resume(); }
+  const denied = await pending;
+  expect(denied.status).toBe(401);
+  expect(denied.text).not.toContain("History survives");
 });
-it("a real grant revocation during the final room view cannot disclose history", async () => {
-  const {a,o,path,grant}=await chat(),original=HubRoomsService.prototype.view;
-  let release!:()=>void,entered!:()=>void;const gate=new Promise<void>(r=>release=r),started=new Promise<void>(r=>entered=r);
-  const view=vi.spyOn(HubRoomsService.prototype,"view").mockImplementation(async function(this:HubRoomsService,ctx,roomId){
-    const value=await original.call(this,ctx,roomId);entered();await gate;return value;
-  });
-  const pending=rig!.call(a,"GET",path);
-  try{await started;expect((await rig!.fixtureRevokeGrant(o, grant.id, 1)).status).toBe(200);}
-  finally{release();view.mockRestore();}
-  const denied=await pending;expect(denied.status).toBe(403);expect(denied.text).not.toContain("History survives");
+it("a real grant revocation after the final awaited grant check cannot disclose history", async () => {
+  const { a, o, path, grant } = await chat();
+  const hold = holdHistoryGrant();
+  const pending = rig!.call(a, "GET", path);
+  try {
+    await hold.wait(pending);
+    expect((await rig!.fixtureRevokeGrant(o, grant.id, 1)).status).toBe(200);
+  } finally { hold.resume(); }
+  const denied = await pending;
+  expect(denied.status).toBe(403);
+  expect(denied.text).not.toContain("History survives");
 });
