@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { expect, it, vi } from "vitest";
 import type { ServerResponse } from "node:http";
 import { StreamBudget, StreamTurns, retainedBytes } from "../src/hub/stream-budget.js";
@@ -89,4 +90,17 @@ it("batches up to four small projections, paces large bursts, then restores batc
   expect(await burst(66)).toBe(1);
   expect(await burst(60)).toBe(4);
   expect(await burst(4, true)).toBe(1);
+});
+
+it("keeps each subscriber's context and continues the batch after a failed projection", async () => {
+  const scope = new AsyncLocalStorage<number>();
+  const turns = new StreamTurns("projection");
+  const seen: number[] = [];
+  const results = await Promise.allSettled([1, 2, 3].map(id => scope.run(id, () =>
+    turns.run(new AbortController().signal, async () => {
+      seen.push(scope.getStore()!);
+      if (id === 2) throw Error("closed");
+    }))));
+  expect(seen).toEqual([1, 2, 3]);
+  expect(results.map(r => r.status)).toEqual(["fulfilled", "rejected", "fulfilled"]);
 });
