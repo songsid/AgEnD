@@ -49,7 +49,12 @@ it("identifies the current lead for navigation without requiring a person key in
 it("shows Team detail to a member without granting edit authority", async () => {
   const w = await world(), team = await w.create(), read = vi.spyOn(w.core, "readDirectory");
   expect((await w.teams.get(w.o, team.id)).canManage).toBe(false);
-  expect(read).toHaveBeenCalled();
+  expect(read).not.toHaveBeenCalled();
+  // A missing lead observation still uses the member's bounded directory slot.
+  r!.db.prepare("UPDATE hub_people SET last_checked_at=0 WHERE person=?").run(w.leadId);
+  expect(await w.teams.get(w.o, team.id)).toMatchObject({ canManage: false, leadEligible: true });
+  expect(read).toHaveBeenCalledOnce();
+  expect(read).toHaveBeenCalledWith(w.other, expect.anything(), expect.any(Function));
   expect((await w.teams.get(w.l, team.id)).memberInfo).toHaveLength(2);
   expect((await w.teams.get(w.admin, team.id)).memberInfo).toHaveLength(2);
 });
@@ -72,8 +77,12 @@ it("replacing the lead includes the new person and permits explicit former-lead 
 });
 it("a disabled lead stays in the roster with a warning observation and no automatic replacement", async () => {
   const w = await world(), team = await w.create();
+  expect((await w.teams.get(w.admin, team.id)).leadEligible).toBe(true);
   r!.people.get("lead")!.eligible = false;
+  expect(await r!.http.checkPerson!(w.lead)).toBe(false);
+  const read = vi.spyOn(r!.directory, "checkEligibility");
   const detail = await w.teams.get(w.admin, team.id);
+  expect(read).not.toHaveBeenCalled();
   expect(detail.leadEligible).toBe(false); expect(detail.lead).toBe(w.leadId); expect(detail.members).toContain(w.leadId);
   expect(w.teams.read(r!.db, team.id)?.revision).toBe(2);
 });
