@@ -350,4 +350,50 @@ describe("W2-18: accessTimer arms on next pending expiry, stays quiet on idle, p
     const cleared = r.sent.filter((s) => s.frame.type === "access.pending" && (s.frame.payload as any).first === null);
     expect(cleared).toHaveLength(total + 1);
   }, 30_000);
+
+  it("isolates per-owner first pending request when multiple owners refresh together in one walk", async () => {
+    vi.useFakeTimers();
+    const w = await world();
+    const r = w.r;
+    const caps = ["welcome-caps-v1", HUB_ACCESS_NOTICE_CAPABILITY];
+    const ownerA = w.owner;
+    const ownerB: PersonKey = { realm: w.owner.realm, objectId: randomUUID() };
+    const ownerC: PersonKey = { realm: w.owner.realm, objectId: randomUUID() };
+    const fleetA = w.fleetId;
+    const fleetB = randomUUID();
+    const fleetC = randomUUID();
+    const t0 = w.now();
+    const insertReq = (id: string, requester: string, owner: PersonKey, created: number, expires: number) => {
+      r.db.prepare(
+        "INSERT INTO hub_access_requests (id, requester, owner, days, note_ref, digest, created, expires, state) VALUES (?, ?, ?, 1, 'ref', 'dig', ?, ?, 'pending')",
+      ).run(id, requester, personKeyString(owner), created, expires);
+    };
+    const reqA0 = `req-a0-${randomUUID()}`;
+    const reqA1 = `req-a1-${randomUUID()}`;
+    const reqB0 = `req-b0-${randomUUID()}`;
+    const reqB1 = `req-b1-${randomUUID()}`;
+    const reqC0 = `req-c0-${randomUUID()}`;
+    insertReq(reqA0, "requester-1", ownerA, t0, t0 + 2_000);
+    insertReq(reqA1, "requester-2", ownerA, t0 + 100, t0 + 60_000);
+    insertReq(reqB0, "requester-3", ownerB, t0, t0 + 2_000);
+    insertReq(reqB1, "requester-4", ownerB, t0 + 200, t0 + 60_000);
+    insertReq(reqC0, "requester-5", ownerC, t0, t0 + 2_000);
+
+    // Connect all three owners' Fleets; initial per-link refresh sends reqA0, reqB0, reqC0 and arms accessTimer for +2s.
+    r.http.memberReady!(r.link(fleetA, ownerA, 1, caps));
+    r.http.memberReady!(r.link(fleetB, ownerB, 1, caps));
+    r.http.memberReady!(r.link(fleetC, ownerC, 1, caps));
+    r.sent.length = 0;
+
+    // Expire reqA0, reqB0, reqC0 together: one accessTimer walk refreshes [fleetA, fleetB, fleetC] in one refreshAccessSlice.
+    w.advance(2_000);
+    await vi.advanceTimersByTimeAsync(2_000);
+
+    const frames = r.sent.filter((s) => s.frame.type === "access.pending");
+    expect(frames).toHaveLength(3);
+    const byFleet = new Map(frames.map((s) => [s.fleetId, (s.frame.payload as { first: { id: string; since: number } | null }).first]));
+    expect(byFleet.get(fleetA)).toEqual({ id: reqA1, since: t0 + 100 });
+    expect(byFleet.get(fleetB)).toEqual({ id: reqB1, since: t0 + 200 });
+    expect(byFleet.get(fleetC)).toBeNull();
+  }, 30_000);
 });
