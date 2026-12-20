@@ -426,6 +426,7 @@ export function useSession() {
   const [s, set] = useState(session);
   useEffect(() => {
     sessionSubs.add(set);
+    set(session);
     const c = hubClient();
     if (!watchingEnd && c.onSignedOut) { watchingEnd = true; c.onSignedOut(() => setSession(null)); }
     if (session === undefined) readSession();
