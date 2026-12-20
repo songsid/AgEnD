@@ -46,6 +46,11 @@ register("nativecli", {
   en: { unverified:"Not yet verified", unverifiedHint:"{0} {1}: AgEnD has not tested this version in Windows panes yet. It still runs; any screen AgEnD does not recognise stops and waits for you in Needs you." },
   "zh-TW": { unverified:"尚未驗證", unverifiedHint:"{0} {1}：AgEnD 還沒在 Windows 面板中測試過這個版本。它仍然可以執行；遇到 AgEnD 認不得的畫面時，會停下來在「需要你」等你處理。" },
 });
+// M-4856: phone top-bar compact CLI logo button accessible labels (registered here for safe mixed-version loads).
+register("chatCli", {
+  en: { label: "CLI and model: {0}", cliOnly: "CLI: {0}" },
+  "zh-TW": { label: "CLI 與模型：{0}", cliOnly: "CLI：{0}" },
+});
 /**
  * The effort chip's text: the effort set; else the level the CLI reports in use, marked as the default (M-4466,
  * 「high（預設）」); else "auto" (the CLI's own default) for a backend that takes an effort setting (`effort_supported`,
@@ -867,16 +872,19 @@ function ChatView({ name, inst, lease, navKey, exec, awaiting }) {
   const guest = guestPage();
   // #1269 quick actions: the model and effort it runs, each a way to /model or /effort (the same pick list).
   const pick = (command) => store.runCommand(name, command, "", { alive: () => lease.current() });
+  const narrow = useMedia(PHONE_Q);
   modelPickerStyles();
   const sub = html`<span class="status"><span class=${`dot ${cls}`} aria-hidden="true"></span>${statusLabel(inst, exec, awaiting)}</span>
-    ${inst.backend ? html`<span class="chat-cli">
+    ${inst.backend ? (narrow
+      ? html`<${PhoneCliBadge} name=${name} inst=${inst} guest=${guest} />`
+      : html`<span class="chat-cli">
       ${!guest && supportsInstanceFeature(inst,"commands") ? html`
         <button type="button" class="hd-chip chat-model-entry" title=${mw("backend")} aria-label=${`${mw("backend")} · ${backendLabel(inst.backend)}`}
           onClick=${() => inst.runtime === "windows" ? navigate(sectionPath("agents")) : pick("backend")}><${CliProductMark} id=${inst.backend} size=${14} />${backendLabel(inst.backend)}</button>
         <span aria-hidden="true">·</span><button type="button" class="hd-chip chat-model-entry" title=${inst.model ? t("chat.chipModel", modelText(inst)) : mw("model")} aria-label=${inst.model ? t("chat.chipModel", modelText(inst)) : mw("model")}
           onClick=${(e) => { noteModelMenuAnchor(e.currentTarget); pick("model"); }}><bdi>${inst.model ? modelLabel(modelText(inst)) : mw("model")}</bdi></button>`
         : html`<${CliProductMark} id=${inst.backend} size=${14} />${backendLabel(inst.backend)}${!guest && inst.model ? ` · ${modelText(inst)}` : ""}`}
-    </span>` : null}
+    </span>`) : null}
     <${SubTopicChildLine} name=${name} inst=${inst} /><${SubTopicChip} name=${name} inst=${inst} />
     ${inst.runtime === "windows" ? html`<span class="tag">Windows</span>` : null}
     ${nativeCliTag(inst)}${inst.machine_id ? html`<span class="tag runtime-machine-tag" title=${t("chat.machineName",machineName(inst.machine_id,inst.machine_name))}>${machineName(inst.machine_id,inst.machine_name)}</span>${inst.machine_status !== "online" ? html`<span class="tag runtime-machine-offline">${t(inst.machine_status === "revoked" ? "chat.machineRevoked" : "chat.machineOffline")}</span>` : null}` : null}
@@ -953,7 +961,81 @@ export function threadsToLetGo(kept, current, { keep, maxNodes, favorites, prote
   }
   return out;
 }
-const narrowScreen = () => typeof matchMedia === "function" && matchMedia("(max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px)").matches;
+const PHONE_Q = "(max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px)";
+const narrowScreen = () => typeof matchMedia === "function" && matchMedia(PHONE_Q).matches;
+
+/**
+ * M-4856: on phone widths the chat top bar shrinks the #5567 CLI marker to a small backend logo beside the name
+ * and status dot so the name isn't truncated; tapping (or activating via keyboard) shows the full "CLI · model".
+ */
+function PhoneCliBadge({ name, inst, guest }) {
+  const [open, setOpen] = useState(false);
+  const btn = useRef(null), pop = useRef(null);
+  const cli = backendLabel(inst.backend);
+  const model = !guest && inst.model ? modelLabel(modelText(inst)) : "";
+  const full = model ? `${cli} · ${model}` : cli;
+  const label = model ? t("chatCli.label", full) : t("chatCli.cliOnly", full);
+  const popId = `cli-pop-${String(name || "").replace(/[^A-Za-z0-9_-]/g, "_")}`;
+
+  useEffect(() => { setOpen(false); }, [name]);
+
+  useLayoutEffect(() => {
+    if (!open || !btn.current || !pop.current) return undefined;
+    const place = () => {
+      const anchor = btn.current, card = pop.current;
+      if (!anchor || !card) return;
+      const r = anchor.getBoundingClientRect?.();
+      const pr = card.getBoundingClientRect?.();
+      if (!r || !pr) return;
+      const vw = (typeof window !== "undefined" && window.innerWidth) || 390;
+      const left = Math.max(8, Math.min(r.left + r.width / 2 - pr.width / 2, vw - pr.width - 8));
+      const top = Math.max(8, r.bottom + 6);
+      card.style.setProperty("--cli-pop-x", `${Math.round(left)}px`);
+      card.style.setProperty("--cli-pop-y", `${Math.round(top)}px`);
+    };
+    place();
+    window.addEventListener?.("resize", place);
+    window.addEventListener?.("scroll", place, true);
+    return () => {
+      window.removeEventListener?.("resize", place);
+      window.removeEventListener?.("scroll", place, true);
+    };
+  }, [open, full]);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const onDown = (e) => {
+      if (btn.current?.contains(e.target) || pop.current?.contains(e.target)) return;
+      setOpen(false);
+    };
+    const onKey = (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setOpen(false);
+        btn.current?.focus({ preventScroll: true });
+      } else if (e.key === "Tab") {
+        setOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", onDown, true);
+    document.addEventListener("keydown", onKey, true);
+    return () => {
+      document.removeEventListener("pointerdown", onDown, true);
+      document.removeEventListener("keydown", onKey, true);
+    };
+  }, [open]);
+
+  return html`<span class="cli-badge">
+    <button ref=${btn} type="button" class="cli-badge-btn" aria-label=${label} title=${full}
+      aria-expanded=${open ? "true" : "false"} aria-controls=${open ? popId : undefined}
+      onClick=${() => setOpen((v) => !v)}><${CliProductMark} id=${inst.backend} size=${16} /></button>
+    ${open ? html`<div ref=${pop} id=${popId} class="cli-badge-pop" role="status">
+      <${CliProductMark} id=${inst.backend} size=${16} />
+      <span class="cli-badge-text"><span>${cli}</span>${model ? html`<span class="cli-badge-sep" aria-hidden="true"> · </span><bdi>${model}</bdi>` : null}</span>
+    </div>` : null}
+  </span>`;
+}
 /**
  * M-3167: the composer's own model picker and context ring, below this width. The header's chips give way to them
  * there (chat-work-bar.css, the same width), so the model is always in one place and never under the agent's tabs.
