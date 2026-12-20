@@ -4,7 +4,7 @@ const routes = new Set(`
   admin/email admin/email/test admin/enrolment-codes admin/fleet-updates admin/overview admin/pairings
   admin/people-index admin/people-index/refresh admin/people/check admin/people/known admin/people/permissions
   admin/preview-shares admin/recommended-version admin/recommended-version/preview admin/rooms admin/rooms/creators
-  admin/session-limits agent-messages agent-requests audit email/unsubscribe exposures grants grants/preview
+  admin/session-limits agent-messages agent-requests audit bootstrap email/unsubscribe exposures grants grants/preview
   invitations join/approve join/browser me/agent-request-settings me/email me/fleets me/intro-notice me/prefs
   notices notices/events pairings preview-shares quick-pairing roles roles/apply roles/audit roles/notices
   roles/preview roles/resolve roles/root-self/apply roles/root-self/preview roles/search rooms rooms/candidates
