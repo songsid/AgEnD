@@ -121,7 +121,7 @@ export function handleRuntimeRequest(req: IncomingMessage, res: ServerResponse, 
       const result = await locations.run(url.pathname.endsWith("/check") ? "check" : "save", JSON.parse(body.toString("utf8")),actor,current);
       if (!current()) return json(res,403,{});
       json(res,200,result);
-    })().catch(() => json(res,409,{}));
+    })().catch(() => json(res,current()?409:403,{}));
     return true;
   }
   if (url.pathname.startsWith("/ui/runtimes/linux/")) {

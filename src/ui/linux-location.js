@@ -98,7 +98,7 @@ export function LinuxLocationDialog({ target, catalog, name, revision, back, onC
     finally { claim.current=false;if(lease.current())setBusy(false); }
   };
   return html`<${Dialog} title=${text("title")} cls="linux-location" wide=${true} busy=${busy} onClose=${()=>{if(!claim.current)onClose()}}
-    actions=${html`<button type="button" class="btn" disabled=${busy} onClick=${uncertain?onClose:back}>${t(uncertain?"fleet.cancel":"runtime.back")}</button>
+    actions=${html`<button type="button" class="btn" disabled=${busy} onClick=${uncertain?onClose:back}>${t(uncertain?"app.cancel":"runtime.back")}</button>
       <button type="button" class="btn btn-primary" disabled=${busy||!valid||uncertain||(current&&name&&!confirmed)} onClick=${()=>submit(current)}>
         ${current?t(name?"runtimeChange.apply":"fleet.create"):text("probe")}</button>`}>
     <div class="form">

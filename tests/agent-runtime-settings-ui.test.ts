@@ -89,5 +89,7 @@ it("requires fresh consent to switch to Linux and keeps an unknown save out of t
  expect(posts[1]).toEqual({ticket:a,confirmed:true});
  expect(done).not.toHaveBeenCalled();
  expect(p.root.textContent).toContain("Could not confirm the result");
+ expect(button("Cancel")).toBeTruthy();
+ expect(p.root.textContent).not.toContain("fleet.cancel");
  expect(button("Check readiness").disabled).toBe(true);
 });

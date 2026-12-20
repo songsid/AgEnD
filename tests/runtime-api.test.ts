@@ -431,3 +431,17 @@ it("keeps Linux placement behind dispatch and the same local session through the
   await vi.waitFor(()=>expect(held.status).toBe(403));
   expect(operation).toHaveBeenCalledOnce();
 });
+
+it.each([false,true])("distinguishes a rejected Linux check from session loss during the probe (revoked=%s)",async revoked=>{
+  const {ctx,hub}=context(true,true), admin=adminSession(ctx);
+  const operation=vi.fn(async()=>{
+    if(revoked) admin.store.revokeByHandle(admin.record.handle);
+    throw Error("private probe detail");
+  });
+  ctx.linuxDashboard={linux:hub.linux,machines:()=>[],run:operation} as any;
+  const {res}=admin.run("/ui/runtimes/linux/check","POST");
+  await vi.waitFor(()=>expect(res.status).not.toBe(0));
+  expect(operation).toHaveBeenCalledOnce();
+  expect(res.status).toBe(revoked?403:409);
+  expect(JSON.parse(res.body)).toEqual({});
+});
