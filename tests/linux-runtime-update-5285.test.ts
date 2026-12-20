@@ -133,6 +133,18 @@ describe("dormant Linux target staging (#5285)", () => {
     r.unchanged();
   });
 
+  it("refuses a different module digest even with the approved marker and byte count", async () => {
+    const r = fixture();
+    const altered = code.toString("utf8").replace("never", "still");
+    expect(altered.startsWith(marker)).toBe(true);
+    expect(Buffer.byteLength(altered)).toBe(r.manifest.bytes);
+    expect(sha(Buffer.from(altered))).not.toBe(r.target.sha256);
+    r.fetcher.mockResolvedValueOnce(Response.json(r.manifest)).mockResolvedValueOnce(new Response(altered));
+    await expect(r.stage()).rejects.toThrow("update-refused");
+    expect(r.fetcher).toHaveBeenCalledTimes(2);
+    r.unchanged(); // The profile contains only the original entry, no staging directory.
+  });
+
   it.each(["redirect", "size", "short", "tamper", "compressed"])("rejects %s during transfer", async kind => {
     const r = fixture();
     r.fetcher.mockResolvedValueOnce(Response.json(r.manifest)).mockResolvedValueOnce(
