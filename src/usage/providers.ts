@@ -2077,6 +2077,23 @@ function hostLoginRows(config: UsageFleetConfig, provider: UsageProvider, backen
   ];
 }
 
+/** Rebuild only public inventory labels for invalidated panel slots. Never
+ * copy even a hint or plan from the retired login, or revive a removed login. */
+export function unavailableUsageCards(ids: Set<string>): Map<string, ProviderUsage> {
+  const cards = new Map<string, ProviderUsage>();
+  for (const p of providersForConfig(readFleetConfigForUsage(), PROVIDERS, { includeIdleDefaults: true })) {
+    if (!ids.has(p.id)) continue;
+    const backend = usageRowBackend(p.id);
+    if (!backend) continue;
+    const spec = credentialHomeSpec(backend);
+    const present = p.profile
+      ? credentialProfileLogin(getAgendHome(), backend, p.profile).state === "logged-in"
+      : spec?.hasLogin?.(spec.sharedRoot());
+    if (present) cards.set(p.id, { id: p.id, name: p.name, ...rowTags(p), status: "error", metrics: [] });
+  }
+  return cards;
+}
+
 /** What a row says about whose login it reads: its profile (#2014), or that it is the default login beside profiles. */
 function rowTags(p: UsageProvider): Pick<ProviderUsage, "profile" | "defaultLogin" | "noAgents" | "backend"> {
   const backend = usageRowBackend(p.id);

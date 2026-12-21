@@ -370,8 +370,11 @@ it("keeps brief renewal feedback on the right account across other presses and s
   await poll([b, { ...a, via: "usage-signin", stale: true }]);
   pending();
   const buttons = p.root.querySelectorAll(".u-account-refresh");
-  expect(buttons[0]!.getAttribute("title")).toBe("Refresh usage for Claude (spare)");
-  expect(buttons[1]!.getAttribute("title")).toContain("Refresh usage for Claude (Han2)");
+  // M-4931: the poll reversed the response, but the stale card and
+  // renewal action stay together in their original first position.
+  expect(buttons[0]!.getAttribute("title")).toContain("Refresh usage for Claude (Han2)");
+  expect(buttons[1]!.getAttribute("title")).toBe("Refresh usage for Claude (spare)");
+  expect(p.root.querySelectorAll(".u-provider")[0]!.classList.contains("is-stale")).toBe(true);
   await renew();
   expect(posts.at(-1)).toEqual({ id: a.id, action: "renew-usage-signin" });
   await poll([b, { ...a, via: "usage-signin" }]);
