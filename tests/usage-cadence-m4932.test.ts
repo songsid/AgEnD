@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { writeMuseUsageSnapshot } from "../src/muse-usage-relay.js";
@@ -36,6 +36,7 @@ beforeEach(() => {
   vi.stubGlobal("fetch", async (_url: string, options: RequestInit) => {
     calls.push(new Headers(options.headers).get("authorization")!.slice(7));
     return { status: 200, ok: true, json: async () => ({
+      five_hour: { utilization: 40 },
       rate_limit: { primary_window: { used_percent: 40, reset_after_seconds: resetSeconds } },
     }) };
   });
@@ -161,4 +162,35 @@ it("an expired Claude file cannot vouch for a fallback environment login across 
     await getUsageSnapshot();
     expect(http).toHaveBeenCalledTimes([1, 1, 2, 3][i]!);
   }
+});
+
+it("does not let a stamped, unexpired refresh-only file vouch for the environment token", async () => {
+  vi.stubEnv("CLAUDE_HOME", home);
+  // A usable, unexpired file access token would always win over the environment.
+  writeFileSync(join(home, ".credentials.json"), JSON.stringify({
+    claudeAiOauth: { refreshToken: "different-login", expiresAt: start + 60 * minute },
+  }));
+  setUsageProvidersForTests([{ id: "claude", name: "Claude", fetch: fetchClaudeUsage }]);
+  for (const [index, token] of ["env-one", "env-two"].entries()) {
+    clock(index);
+    vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN", token);
+    writeFileSync(join(home, "fleet.yaml"), "#".repeat(index + 1));
+    await getUsageSnapshot();
+  }
+  expect(calls).toEqual(["env-one", "env-two"]);
+});
+
+it("rechecks the default Claude file stamp even when expiry and token length match", async () => {
+  vi.stubEnv("CLAUDE_HOME", home);
+  setUsageProvidersForTests([{ id: "claude", name: "Claude", fetch: fetchClaudeUsage }]);
+  for (const [index, accessToken] of ["one", "two"].entries()) {
+    clock(index);
+    writeFileSync(join(home, "replacement"), JSON.stringify({
+      claudeAiOauth: { accessToken, expiresAt: start + 60 * minute },
+    }));
+    renameSync(join(home, "replacement"), join(home, ".credentials.json"));
+    writeMuseUsageSnapshot(join(home, "instances", "relay"), { observedAt: Date.now() });
+    await getUsageSnapshot();
+  }
+  expect(calls).toEqual(["one", "two"]);
 });
