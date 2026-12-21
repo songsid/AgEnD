@@ -42,6 +42,21 @@ describe("M-4945: a tall dangerous-command card (scroll row under the options)",
   });
 });
 
+describe("M-4945: a tall card with its title on screen", () => {
+  it("is answered No in an 80-row window (real, no scroll row), and in m365's shape with the scroll row", () => {
+    expect(act(pane("tall-bypass-160"))).toEqual(["Down"]);
+    expect(act(pane("tall-default-80-down"))).toEqual(["Enter"]);
+    // m365 (12-21): the title, the box, then "↑ 10 more lines" between "2. No" and the footer. Synthetic: the real
+    // 80-row card above with that row added where m365's pane had it (its raw stream; no capture-pane of it exists).
+    const m365 = pane("tall-titled-scroll-bypass-160.SYNTHETIC");
+    expect(m365).toMatch(/^[ \t]*Bash command/m);
+    expect(claudeDangerousCommandPromptState(m365)).toEqual({ active: true, cursor: "yes" });
+    expect(claudeDangerWarning(m365)).toEqual({ op: "rm" });
+    expect(act(m365)).toEqual(["Down"]);
+    expect(act(m365.replace("❯ 1. Yes", "  1. Yes").replace("   2. No", " ❯ 2. No"))).toEqual(["Enter"]);
+  });
+});
+
 describe("M-4945: the short card, at 160 and 80 columns, bypass and default", () => {
   it("is answered No (Down, then Enter), as before", () => {
     for (const n of ["short-bypass-160", "short-bypass-80", "short-default-160"]) expect(act(pane(n)), n).toEqual(["Down"]);
