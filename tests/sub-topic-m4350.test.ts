@@ -372,6 +372,28 @@ describe("SubTopicController", () => {
     expect(boot.calls.removed).toEqual([["topic", false]]);
   });
 
+  it("gives a long-idle child seven days after the first sweep archives it, even across restart", async () => {
+    const h = harness({ instances: { dev: { working_directory: "/w" } as InstanceConfig, topic: child("dev") } });
+    h.state.active.topic = T0;
+    const archived = T0 + 45 * DAY;
+    h.state.now = archived;
+    await h.ctl.sweep();
+    expect(h.calls.removed).toEqual([]);
+    expect(h.instances.topic!.sub_topic).toMatchObject({
+      state: "archived", archived_by: "idle", archived_at: new Date(archived).toISOString(),
+      retention_from: new Date(T0).toISOString(),
+    });
+    expect(h.calls.told).toEqual([]);
+
+    const boot = harness({ instances: structuredClone(h.instances) });
+    boot.state.now = archived + 7 * DAY - 1;
+    await boot.ctl.sweep();
+    expect(boot.calls.removed).toEqual([]);
+    boot.state.now++;
+    await boot.ctl.sweep();
+    expect(boot.calls.removed).toEqual([["topic", false]]);
+  });
+
   it("a failed history read at Close keeps the full archive window", async () => {
     const h = harness({ instances: { dev: { working_directory: "/w" } as InstanceConfig, topic: child("dev") } });
     const host = (h.ctl as unknown as { host: SubTopicHost }).host;

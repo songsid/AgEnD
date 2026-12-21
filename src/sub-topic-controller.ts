@@ -8,7 +8,7 @@
  * - Close (§9): `closing` persisted, one conclusion turn (10 minutes), then the conclusion card in the parent's chat and a
  *   held note; the child pauses, `archived`. A failed or late turn closes without a conclusion.
  * - Idle: 7 days with no activity archives without a conclusion turn. Reopen wakes it in the same folder (caps again).
- * - Retention: 30 days from last activity (legacy: from archive), or over 20 archived per agent, it is deleted by the clean-only rule; uncommitted
+ * - Retention: 30 days from activity and at least 7 days since archive, or over 20 archived per agent. Clean-only removal: uncommitted
  *   work raises Needs you instead (Keep, Commit to the branch, Discard), and nothing is removed until a person chooses.
  * - A child whose parent is gone is archived and deleted by the same rule. At start, a `closing` child finishes its close.
  *
@@ -24,7 +24,7 @@ import type { LifecycleCreateArgs } from "./instance-lifecycle.js";
 import {
   activeSince, capRefusalOf, childName, childrenOf, cleanTitle, conclusionPrompt, handoffText, handoffWindow, notesBlock, subTopicBranch, subTopicOf,
   SUB_TOPIC_ARCHIVED_PER_AGENT, SUB_TOPIC_BRIEF_MAX, SUB_TOPIC_CONCLUSION_TIMEOUT_MS, SUB_TOPIC_DEPTH_REFUSAL, SUB_TOPIC_IDLE_ARCHIVE_MS,
-  SUB_TOPIC_INHERITED_KEYS, SUB_TOPIC_NOTES_HELD, SUB_TOPIC_RETENTION_MS, SUB_TOPIC_SUMMARY_MAX, SUB_TOPIC_TITLE_REFUSAL,
+  SUB_TOPIC_INHERITED_KEYS, SUB_TOPIC_MIN_ARCHIVE_MS, SUB_TOPIC_NOTES_HELD, SUB_TOPIC_RETENTION_MS, SUB_TOPIC_SUMMARY_MAX, SUB_TOPIC_TITLE_REFUSAL,
   type HandoffMessage, type SubTopicCapRefusal, type SubTopicNote, type SubTopicRefusal, type SubTopicRecord,
 } from "./sub-topic.js";
 import { copyParentFiles, present } from "./sub-topic-files.js";
@@ -581,7 +581,7 @@ export class SubTopicController {
         try { await this.sweepChild(name, r); }
         catch (err) { this.host.logger.warn({ err, child: name }, "A sub-topic's sweep step failed; the sweep goes on"); }
       }
-      // Retention: an orphan at once; else 30 days from last activity (legacy: from archive), and the oldest archived over 20 per agent.
+      // Orphans and the oldest archives over the cap are independent of time-based retention.
       // Each due child with its identity as selected (Prism on #5364): one replaced meanwhile is another, left alone.
       const due = new Map<string, string>();
       const byParent = new Map<string, Array<[string, SubTopicRecord]>>();
@@ -589,7 +589,14 @@ export class SubTopicController {
         const r = subTopicOf(config);
         if (!r || r.state !== "archived" || r.keep) continue;
         if (!this.parentCurrent(config)) { due.set(name, identityOf(r)); continue; }
-        if (r.archived_at && now - Date.parse(r.retention_from ?? r.archived_at) >= SUB_TOPIC_RETENTION_MS) due.set(name, identityOf(r));
+        // After downtime a child may already be 30 days idle when first archived.
+        // Leave a week to reopen it. Legacy archives keep their full 30 days from archive.
+        if (r.archived_at) {
+          const archived = Date.parse(r.archived_at);
+          const last = r.retention_from == null ? archived : Date.parse(r.retention_from);
+          const deadline = Math.max(last + SUB_TOPIC_RETENTION_MS, archived + SUB_TOPIC_MIN_ARCHIVE_MS);
+          if (now >= deadline) due.set(name, identityOf(r));
+        }
         byParent.set(config.parent!, [...(byParent.get(config.parent!) ?? []), [name, r]]);
       }
       for (const list of byParent.values()) {

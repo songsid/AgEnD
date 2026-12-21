@@ -16,6 +16,8 @@ export const SUB_TOPIC_OPEN_PER_FLEET = 10;
 export const SUB_TOPIC_ARCHIVED_PER_AGENT = 20;
 export const SUB_TOPIC_IDLE_PAUSE_MS = 2 * 3600_000;
 export const SUB_TOPIC_IDLE_ARCHIVE_MS = 7 * 24 * 3600_000;
+/** Minimum time to reopen after a late sweep, independent of the idle archive threshold. */
+export const SUB_TOPIC_MIN_ARCHIVE_MS = 7 * 24 * 3600_000;
 export const SUB_TOPIC_RETENTION_MS = 30 * 24 * 3600_000;
 /** §9: a conclusion turn that hasn't answered in 10 minutes closes without one. */
 export const SUB_TOPIC_CONCLUSION_TIMEOUT_MS = 10 * 60_000;
