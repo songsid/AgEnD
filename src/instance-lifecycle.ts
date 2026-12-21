@@ -31,6 +31,7 @@ import { execFileSync } from "node:child_process";
 import { execFile } from "./child-process.js";
 import { join, basename, dirname, resolve, sep as pathSep } from "node:path";
 import { access, unlink, rm } from "node:fs/promises";
+import { ownWorkspace, checkWorkspace, WORKSPACE_REFUSAL } from "./sub-topic-workspace.js";
 import { getAgendHome, ensureWorkspaceGit } from "./paths.js";
 import type { InstanceConfig, FleetConfig } from "./types.js";
 import type { TopicDeleteOutcome } from "./instance-topic-delete.js";
@@ -3290,8 +3291,23 @@ export class InstanceLifecycle {
       if (!allowed) respond(null, `Directory "${path}" is not under project_roots. Allowed: ${roots.join(", ")}`);
       return allowed;
     };
+    // Only the internal sub-topic call may use its own managed Git source and derived destination.
+    const managed = subTopic?.record.folder === "worktree" && directory && ownWorkspace(getAgendHome(), subTopic.parent, directory);
+    const validManaged = (destination?: string): boolean => {
+      try {
+        if (subTopic && branch && !detach && branch === subTopic.record.branch && args.start_point
+          && directory === this.ctx.fleetConfig?.instances[subTopic.parent]?.working_directory
+          && destination === join(getAgendHome(), "sub-topics", subTopic.name)) {
+          checkWorkspace(getAgendHome(), subTopic.parent, subTopic.name, true);
+          return true;
+        }
+      } catch { /* refuse on any inaccessible or redirected component */ }
+      respond(null, WORKSPACE_REFUSAL);
+      return false;
+    };
+    if (managed && !validManaged(args.worktree_path)) return;
     // Folder-kind sub-topics use AgEnD's own empty folder.
-    if (directory && subTopic?.record.folder !== "folder" && !allowedDirectory(directory)) return;
+    if (directory && subTopic?.record.folder !== "folder" && !managed && !allowedDirectory(directory)) return;
 
     // Check for duplicate early (before worktree creation) — only when directory is known and no branch
     if (directory && !branch) {
@@ -3387,7 +3403,10 @@ export class InstanceLifecycle {
           return;
         }
 
-        if (!allowedDirectory(worktreePath, true)) return;
+        if (managed) {
+          if (branchExists) { respond(null, WORKSPACE_REFUSAL); return; }
+          if (!validManaged(worktreePath)) return;
+        } else if (!allowedDirectory(worktreePath, true)) return;
         const acquired = (): void => { acquiredWorktree = true; workDir = worktreePath!; acquiredDirectory = statSync(workDir); };
         if (detach) {
           await execFileAsync("git", ["worktree", "add", "--detach", worktreePath, branch], { cwd: directory }, acquired);

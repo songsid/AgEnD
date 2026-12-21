@@ -47,10 +47,10 @@ start one).
 
 - Folder: its own worktree on a new branch `sub/<parent>/<slug-of-title>`
   (falling back to the child id when the title has no ASCII slug, with the
-  child id appended on collision) from the parent's current commit — or, if
-  the parent's folder is not a git
-  repo, its own empty folder (discussion only; it can still read the parent's
-  files).
+  child id appended on collision) from the parent's current commit.
+  If the parent's folder isn't a Git repository, or AgEnD created it and it
+  has no commits yet, the child gets its own empty folder. It can still read
+  the parent's files.
 - Brief: say what to decide and what to leave alone. Example titles:
   "Compare the two log formats" （例如：比較兩種記錄格式）.
 - Compare: compare the child's work with the parent's approach before

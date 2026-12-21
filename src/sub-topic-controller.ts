@@ -15,6 +15,7 @@
  * Held notes (§9): the last 10 per parent, delivered with the parent's next eligible message and consumed only once that
  * delivery is accepted.
  */
+import { checkWorkspace, ownWorkspace, workspaceHead, WORKSPACE_REFUSAL } from "./sub-topic-workspace.js";
 import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { randomBytes } from "node:crypto";
@@ -237,7 +238,7 @@ export class SubTopicController {
     const r = await this.startOnce(input);
     if (!("error" in r) || r.code) return r;
     this.host.logger.warn({ parent: input.parent, err: r.error }, "A sub-topic could not be started");
-    return { error: r.error, code: "sub_topic_not_created" };
+    return { error: r.error, code: r.error === WORKSPACE_REFUSAL ? "sub_topic_workspace" : "sub_topic_not_created" };
   }
 
   private async startOnce(input: SubTopicStart): Promise<{ child: string } | SubTopicRefusal> {
@@ -267,6 +268,7 @@ export class SubTopicController {
       if (!samePinned(this.config(input.parent))) return `${input.parent} changed while the sub-topic was starting.`;
       // M-4759 (Fable on #5472): the parent's tool_set as the start copied it, still, at the commit (one lowered meanwhile
       // creates nothing: the child is never above its parent).
+      if (managed && this.config(input.parent)?.working_directory !== parentDir) return WORKSPACE_REFUSAL;
       if (this.config(input.parent)?.tool_set !== inherited.tool_set) return `${input.parent}'s tool_set changed while the sub-topic was starting.`;
       admitCap = capRefusalOf(this.host.instances(), input.parent, this.active);
       return admitCap?.error ?? null;
@@ -276,10 +278,21 @@ export class SubTopicController {
     // A name whose folder is still there (for example after a failed cleanup) is skipped too: never a
     // previous child's files or CLI session.
     const subTopicsRoot = join(this.host.agendHome, "sub-topics");
-    const name = childName(instances, input.parent, n => existsSync(this.host.instanceDir(n)) || present(join(subTopicsRoot, n)));
+    let name: string;
+    try { name = childName(instances, input.parent, n => existsSync(this.host.instanceDir(n)) || present(join(subTopicsRoot, n))); }
+    catch { return { error: WORKSPACE_REFUSAL }; }
     const parentDir = parentConfig.working_directory.replace(/^~/, process.env.HOME || "~");
     let top: string | null = null;
-    try { top = (await this.host.git(parentDir, ["rev-parse", "--show-toplevel"])).trim() || null; } catch { top = null; }
+    const managed = ownWorkspace(this.host.agendHome, input.parent, parentDir);
+    let managedHead: string | null = null;
+    if (managed) {
+      try {
+        managedHead = await workspaceHead(this.host.agendHome, input.parent, name, (cwd, args) => this.host.git(cwd, args));
+        if (managedHead) top = parentDir;
+      } catch { return { error: WORKSPACE_REFUSAL }; }
+    } else {
+      try { top = (await this.host.git(parentDir, ["rev-parse", "--show-toplevel"])).trim() || null; } catch { top = null; }
+    }
 
     const inherited: Partial<InstanceConfig> = {};
     for (const key of SUB_TOPIC_INHERITED_KEYS) if (parentConfig[key] !== undefined) (inherited as Record<string, unknown>)[key] = structuredClone(parentConfig[key]);
@@ -289,18 +302,19 @@ export class SubTopicController {
       folder = "worktree";
       branch = subTopicBranch(input.parent, title, name);
       try { await this.host.git(top, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]); branch = `${branch}-${name}`; } catch { /* free */ }
-      const head = (await this.host.git(parentDir, ["rev-parse", "HEAD"]).catch(() => "")).trim();
-      childDir = join(dirname(top), `${basename(top)}-${name}`);
+      const head = managedHead ?? (await this.host.git(parentDir, ["rev-parse", "HEAD"]).catch(() => "")).trim();
+      childDir = managed ? join(subTopicsRoot, name) : join(dirname(top), `${basename(top)}-${name}`);
       Object.assign(args, { directory: top, branch, worktree_path: childDir, ...(head ? { start_point: head } : {}) });
     } else {
       folder = "folder";
       childDir = join(subTopicsRoot, name);
       // A new folder of its own: the root is a real folder (not a link), and the child's folder is made here, fresh.
       try {
+        if (managed) checkWorkspace(this.host.agendHome, input.parent, name, false);
         if (!present(subTopicsRoot)) mkdirSync(subTopicsRoot, { mode: 0o700 });
         if (lstatSync(subTopicsRoot).isSymbolicLink() || !lstatSync(subTopicsRoot).isDirectory()) return { error: `${subTopicsRoot} is not a folder` };
         mkdirSync(childDir, { mode: 0o700 });
-      } catch (err) { return { error: `the sub-topic's folder could not be made: ${(err as Error).message}` }; }
+      } catch (err) { return { error: managed ? WORKSPACE_REFUSAL : `the sub-topic's folder could not be made: ${(err as Error).message}` }; }
       args.directory = childDir;
     }
     const record: SubTopicRecord = {
