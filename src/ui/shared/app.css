@@ -2025,6 +2025,7 @@ img.amb-p { object-fit: contain; }
 .inst-nav.compact .inst-text { container-type: inline-size; container-name: nav-row; }
 .inst-ctx { display: none; }
 .inst-nav.compact .inst-ctx { display: inline; flex: none; font-size: var(--fs-xs); line-height: var(--lh-xs); color: var(--text-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.inst-nav.compact .inst-meta-empty { flex: none; font-size: var(--fs-xs); line-height: var(--lh-xs); color: var(--text-3); white-space: nowrap; }
 /* M-4428: at or past 85 % of where it last compacted on its own. */
 .inst-nav .inst-meta > .inst-ctx.near { color: var(--warn); }
 .inst-nav.compact .inst-when-short { display: none; }
@@ -5886,6 +5887,7 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
   .sidebar.fleet-side:not(.drawer-narrow) .v-inst:is(.active, :hover) .av .av-dot { box-shadow: 0 0 0 2.5px var(--surface-2); }
   .sidebar.fleet-side:not(.drawer-narrow) .v-inst .inst-name { font-size: var(--fs-lg); line-height: calc(22px * var(--text-scale)); font-weight: var(--fw-semibold); }
   .sidebar.fleet-side:not(.drawer-narrow) .inst-nav.compact .v-inst .inst-when { font-size: var(--fs-md); line-height: var(--lh-sm); }
+  .sidebar.fleet-side:not(.drawer-narrow) .inst-nav.compact .v-inst .inst-meta-empty { font-size: var(--fs-md); line-height: var(--lh-sm); }
   .sidebar.fleet-side:not(.drawer-narrow) .inst-nav:not(.compact) .v-inst :is(.inst-alt, .inst-when, .inst-machine, .v-meta) { font-size: var(--fs-sm); line-height: var(--lh-sm); }
   .sidebar.fleet-side:not(.drawer-narrow) .v-inst .inst-line2 { margin-top: 2px; }
   .sidebar.fleet-side:not(.drawer-narrow) .inst-nav.compact .v-li, .sidebar.fleet-side:not(.drawer-narrow) .inst-nav.compact .v-inst { height: 52px; min-height: 52px; padding-block: 0; }
