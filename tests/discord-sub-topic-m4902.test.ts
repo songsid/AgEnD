@@ -8,6 +8,8 @@ import { DiscordAdapter } from "../src/channel/adapters/discord.js";
 import { SubTopicDiscord } from "../src/sub-topic-discord.js";
 import { FleetManager } from "../src/fleet-manager.js";
 import { DeliveryOutbox } from "../src/delivery-outbox.js";
+import { dispatchAgentOperation } from "../src/agent-endpoint.js";
+import { nativeHumanOrigin } from "../src/human-delivery-receipts.js";
 import { AdapterWorld } from "../src/adapter-world.js";
 import { t } from "../src/locale.js";
 
@@ -648,4 +650,104 @@ it.each(["removed", "replaced"])("isolates a %s room's retained child from Fleet
   expect(fm.requestContextOwnersReady()).toBe(true);
   work.set("worker", { incarnation: "stale" });
   expect(fm.requestContextOwnersReady()).toBe(false);
+});
+
+async function roomOutput() {
+  const { fm, h, issue, create } = await roomRig();
+  expect(await issue()).toBe(t("subtopic.created"));
+  const child = create.mock.calls[0]![1].name;
+  const frames: any[] = [];
+  fm.instanceIpcClients.set(child, { send: (frame: any) => { frames.push(frame); return true; } });
+  const direct = vi.spyOn(h.adapter, "sendText").mockResolvedValue({ chatId: "1", messageId: "90" });
+  const react = vi.spyOn(h.adapter, "react").mockResolvedValue(undefined);
+  const edit = vi.spyOn(h.adapter, "editMessage").mockResolvedValue(undefined);
+  const ipc = async (tool: string, args: Record<string, unknown>) => {
+    const requestId = frames.length + 1;
+    await fm.handleOutboundFromInstance(child, { type: "fleet_outbound", requestId, tool, args });
+    return frames.find(frame => frame.requestId === requestId);
+  };
+  return { fm, h, child, ipc, direct, react, edit };
+}
+
+it("refuses direct room child reactions, edits and restricted files through IPC and the agent endpoint", async () => {
+  const { fm, h, child, ipc, direct, react, edit } = await roomOutput();
+  const count = h.posts.length;
+  const refusal = { error: "Room sub-topics support text replies only" };
+  for (const [tool, op, args] of [
+    ["react", "react", { message_id: "6", emoji: "👍" }],
+    ["edit_message", "edit", { message_id: "6", text: "edited" }],
+    ["reply", "reply", { text: "attachment", files: [join(h.dir, "fixture.txt")] }],
+  ] as const) {
+    expect(await ipc(tool, { ...args })).toMatchObject(refusal);
+    expect(await dispatchAgentOperation(fm, child, op, { ...args })).toMatchObject(refusal);
+  }
+  vi.spyOn(fm, "captureWebOnlyReply").mockReturnValue(undefined);
+  expect(await dispatchAgentOperation(fm, child, "reply", { text: "no sink" })).toMatchObject(refusal);
+  expect(direct).not.toHaveBeenCalled();
+  expect(react).not.toHaveBeenCalled();
+  expect(edit).not.toHaveBeenCalled();
+  expect(h.posts).toHaveLength(count);
+  expect(fm.webChatHistory.list(child)).toHaveLength(0);
+});
+
+it("routes an owned Discord room child reply through web history and exactly one thread echo", async () => {
+  const { fm, h, child, ipc, direct } = await roomOutput();
+  const count = h.posts.length;
+  const target = { adapterId: "discord", chatId: "1", threadId: "3" };
+  const replyRoute = { target, current: () => true };
+  fm.requestContextPolicy = { assert: vi.fn() };
+  vi.spyOn(fm, "requestContextCallOf").mockReturnValue({ replyRoute, current: () => true });
+  const response = await ipc("reply", { text: "Thread answer" });
+  expect(response.error).toBeUndefined();
+  expect(fm.requestContextPolicy.assert).toHaveBeenCalledWith(expect.objectContaining({ replyRoute }));
+  await vi.waitFor(() => expect(h.posts).toHaveLength(count + 1));
+  expect(h.thread.send).toHaveBeenLastCalledWith(expect.objectContaining({ content: "Thread answer" }));
+  expect(fm.webChatHistory.list(child).map((row: any) => row.text)).toEqual(["Thread answer"]);
+  expect(direct).not.toHaveBeenCalled();
+});
+
+it("blocks an open room child's system delivery before dispatch and again at the input boundary", async () => {
+  const { fm, issue, room, create } = await roomRig();
+  expect(await issue()).toBe(t("subtopic.created"));
+  const child = create.mock.calls[0]![1].name;
+  const send = vi.spyOn(fm, "sendWhenConnected").mockResolvedValue(true);
+  const deliver = () => fm.deliverToInstance(child, { type: "fleet_inbound", content: "Conclusion", meta: {} },
+    { subTopicSystem: true, waitForIdle: false });
+  expect(await deliver()).toBe(true);
+  send.mockImplementationOnce(async (_n: unknown, _p: unknown, _epoch: unknown, current: any) => {
+    room.createdAt = "replacement";
+    return current();
+  });
+  expect(await deliver()).toBe(false);
+  expect(fm.fleetConfig.instances[child].sub_topic.state).toBe("open");
+  expect(await deliver()).toBe(false);
+  expect(send).toHaveBeenCalledTimes(2);
+});
+
+it("rejects a different native thread or channel in the same guild at admission and recovery", async () => {
+  const { fm, h, issue, create } = await roomRig();
+  expect(await issue()).toBe(t("subtopic.created"));
+  const child = create.mock.calls[0]![1].name;
+  const box = new DeliveryOutbox(join(h.dir, "other-thread.db"), "boot", { requestContextDispatchVersion: 1 });
+  try {
+    box.activateRequestContextBarrier();
+    Object.assign(fm, { deliveryOutbox: box, managerBootId: "boot", ensureDeliveryOutbox: () => {} });
+    const admit = fm.makeRequestContextHumanAdmission();
+    for (const roomId of ["2", "9"]) {
+      const basis = { kind: "guild" as const, id: "1", roomId };
+      const origin = nativeHumanOrigin("discord", "discord", "user", "Ann", false, "msg-" + roomId, undefined, basis)!;
+      expect(() => admit(child, { type: "fleet_inbound", meta: { chat_id: "1", thread_id: "3" } }, origin, "Hello"))
+        .toThrow("Accepted Classic admission basis is unavailable");
+      // Persist independent evidence, bypassing the admission under test to exercise recovery itself.
+      const saved = box.createHumanReceiptWithRequestContext({
+        targetInstance: child, originalBody: "Hello", origin, inputKind: "fleet_inbound", managerBootId: "boot",
+      }, {
+        incarnation: fm.contactGeneration(child), room: { restricted: true }, web: null,
+        classic: { ...basis, adapterId: "discord" }, platform: () => "discord",
+        route: { kind: "room", adapterId: "discord", chatId: "1", threadId: roomId },
+      });
+      expect(saved.context.ingress).toBe("restricted-room");
+      expect(fm.requestContextNativeAdmissionCurrent(saved.context)).toBe(false);
+    }
+  } finally { box.close(); }
 });
