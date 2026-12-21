@@ -27,7 +27,16 @@ function harness(reduce: boolean) {
   const query = globalThis.matchMedia;
   vi.stubGlobal("matchMedia", (q: string) => q === "(prefers-reduced-motion: reduce)" ? { matches: reduce } : query(q));
   const animate = vi.fn(function(this: MiniElement, frames: unknown, timing: unknown) {
-    return { effect: { target: this }, cancel() {}, frames, timing };
+    const rec: any = {
+      effect: { target: this },
+      connectedAtCall: this.isConnected,
+      ownerDocAtCall: this.ownerDocument,
+      timelineAtCall: this.ownerDocument?.timeline,
+      cancelled: false,
+      cancel() { rec.cancelled = true; rec.oncancel?.(); },
+      frames, timing,
+    };
+    return rec;
   });
   (MiniElement.prototype as any).animate = animate;
   return animate;
@@ -60,11 +69,18 @@ it.each([false, true])("only the local send and live reply enter (reduced=%s)", 
   expect(settles().length, "sending → sent fades once (never under reduced motion)").toBe(reduce ? 0 : 1);
   if (!reduce) {
     const [e] = entries(), [st] = settles();
+    const enterAnim = animate.mock.results[e].value;
+    const settleAnim = animate.mock.results[st].value;
     expect(animate.mock.calls[e][0]).toEqual([{ transform: "translateY(4px)", opacity: 0 }, { transform: "translateY(0)", opacity: 1 }]);
-    expect(animate.mock.results[e].value.effect.target).toBe(pg.document.querySelector(".msg.user .body"));
+    expect(enterAnim.effect.target).toBe(pg.document.querySelector(".msg.user .body"));
+    expect(enterAnim.effect.target.isConnected).toBe(true);
+    expect(enterAnim.effect.target.ownerDocument).toBe(pg.document);
     expect(animate.mock.calls[st][0]).toEqual([{ opacity: 0.72 }, { opacity: 1 }]);
+    // M-4883: settle() must run after node adoption/insertion, never on <template>.content's inert document timeline.
+    expect([settleAnim.connectedAtCall, settleAnim.ownerDocAtCall === pg.document, settleAnim.timelineAtCall?.currentTime !== null])
+      .toEqual([true, true, true]);
     // The delivered tick redraws the row: the fade moves onto the new node (its effect's target), never left on a gone one.
-    expect(pg.document.querySelector(".msg.user .body")!.contains(animate.mock.results[st].value.effect.target)).toBe(true);
+    expect(pg.document.querySelector(".msg.user .body")!.contains(settleAnim.effect.target)).toBe(true);
   }
   const reply = { ...row, id: 3, text: "first\n\nsecond" };
   for (let i = 0; i < 2; i++) {
@@ -149,4 +165,72 @@ it("keeps a Hub slide on the receipt's question when another tab took its provis
     expect(animate).toHaveBeenCalledTimes(1);
     expect(effect.target === bodies[1]).toBe(true);
   } finally { store.stop(); thread.dispose(); }
+});
+
+it("M-4883: template.content is inert in mini-dom, settle() guards disconnected targets, and park/dispose/empty clear settling", async () => {
+  const animate = harness(false);
+  // 1. mini-dom models <template>.content in an inert template document (distinct ownerDocument, inactive timeline).
+  const tpl = pg.document.createElement("template");
+  tpl.innerHTML = `<div class="msg"><div class="md">hi</div></div>`;
+  const tplNode = tpl.content!.firstElementChild!;
+  const tplMd = tplNode.querySelector(".md")!;
+  expect([tplNode.ownerDocument === pg.document, tplMd.ownerDocument === pg.document, tplMd.ownerDocument.timeline.currentTime, tplMd.isConnected])
+    .toEqual([false, false, null, false]);
+  const host = pg.document.createElement("div");
+  pg.document.body.append(host);
+  host.insertBefore(tplNode, null);
+  expect([tplNode.ownerDocument === pg.document, tplMd.ownerDocument === pg.document, tplMd.ownerDocument.timeline.currentTime, tplMd.isConnected])
+    .toEqual([true, true, 0, true]);
+
+  // 2. settle() skips disconnected lists (defensive guard against binding an inactive timeline).
+  const { createThread } = await import("/ui/js/chat-thread.js");
+  const detachedScroller = pg.document.createElement("div"), detachedList = pg.document.createElement("div");
+  detachedScroller.append(detachedList);
+  const detached = createThread(detachedList, detachedScroller, {
+    t: (k: string) => k, tf: (k: string) => k, isUser: (x: any) => x.role === "user", settleSent: true, onJump() {}, onEmpty() {},
+  });
+  const ts = new Date().toISOString();
+  const c0 = "c" + "0".repeat(24);
+  detached.render([{ boot: "out", id: 1, instance: "w", role: "user", sender: "You", text: "detached", ts, clientId: c0, outgoing: { state: "sending" }, files: [] }]);
+  detached.render([{ boot: "b1", id: 1, instance: "w", role: "user", sender: "han", text: "detached", ts, clientId: c0, messageId: "m0" }]);
+  expect(animate, "disconnected target never starts settle()").not.toHaveBeenCalled();
+  detached.dispose();
+
+  // 3. Connected thread: park(), render([]), and dispose() cancel in-flight settling/entering animations and clear wentOut.
+  const scroller = pg.document.createElement("div"), list = pg.document.createElement("div");
+  scroller.append(list);
+  pg.document.body.append(scroller);
+  const thread = createThread(list, scroller, {
+    t: (k: string) => k, tf: (k: string) => k, isUser: (x: any) => x.role === "user", settleSent: true, onJump() {}, onEmpty() {},
+  });
+  try {
+    const c1 = "c" + "1".repeat(24);
+    thread.render([{ boot: "out", id: 1, instance: "w", role: "user", sender: "You", text: "one", ts, clientId: c1, outgoing: { state: "sending" }, files: [] }]);
+    thread.enter({ boot: "out", id: 1 });
+    thread.render([{ boot: "b1", id: 1, instance: "w", role: "user", sender: "han", text: "one", ts, clientId: c1, messageId: "m1" }]);
+    const [enter1, settle1] = animate.mock.results.map((r) => r.value);
+    expect([settle1.connectedAtCall, settle1.ownerDocAtCall === pg.document, settle1.cancelled]).toEqual([true, true, false]);
+    thread.park();
+    expect([enter1.cancelled, settle1.cancelled], "park() cancels both entering and settling").toEqual([true, true]);
+
+    // Reattach, start another settle, then clear with render([]).
+    thread.attach(scroller);
+    const c2 = "c" + "2".repeat(24);
+    thread.render([{ boot: "out", id: 2, instance: "w", role: "user", sender: "You", text: "two", ts, clientId: c2, outgoing: { state: "sending" }, files: [] }]);
+    thread.render([{ boot: "b1", id: 2, instance: "w", role: "user", sender: "han", text: "two", ts, clientId: c2, messageId: "m2" }]);
+    const settle2 = animate.mock.results.at(-1)!.value;
+    expect(settle2.cancelled).toBe(false);
+    thread.render([]);
+    expect(settle2.cancelled, "render([]) cancels in-flight settling").toBe(true);
+
+    // Start another settle + enter, then dispose().
+    const c3 = "c" + "3".repeat(24);
+    thread.render([{ boot: "out", id: 3, instance: "w", role: "user", sender: "You", text: "three", ts, clientId: c3, outgoing: { state: "sending" }, files: [] }]);
+    thread.enter({ boot: "out", id: 3 });
+    thread.render([{ boot: "b1", id: 3, instance: "w", role: "user", sender: "han", text: "three", ts, clientId: c3, messageId: "m3" }]);
+    const [enter3, settle3] = animate.mock.results.slice(-2).map((r) => r.value);
+    expect([enter3.cancelled, settle3.cancelled]).toEqual([false, false]);
+    thread.dispose();
+    expect([enter3.cancelled, settle3.cancelled], "dispose() cancels both entering and settling").toEqual([true, true]);
+  } finally { thread.dispose(); }
 });

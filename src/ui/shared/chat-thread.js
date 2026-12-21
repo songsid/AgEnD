@@ -215,11 +215,19 @@ export function createThread(list, scroller, opts) {
   const GOING = ".msg.out.out-queued, .msg.out.out-sending";
   const wentOut = new Set(), settling = new Map();   // key → its running fade, moved onto the row's next node if redrawn
   const settleTarget = (node) => node.querySelector(".body .md") || node.querySelector(".body");
+  function clearMotion() {
+    for (const anim of entering.values()) anim.cancel();
+    entering.clear();
+    for (const anim of settling.values()) anim.cancel();
+    settling.clear();
+    wentOut.clear();
+  }
   function settle(node, key) {
     if (!opts.settleSent || parked || globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
     const target = settleTarget(node);
     const duration = msOf(motionToken("--t-med", "200ms"));
-    if (!target?.animate || !(duration > 0)) return;
+    // Never bind Web Animations to <template>.content's inert document timeline (its currentTime stays null, freezing opacity at 0.72).
+    if (!target?.animate || !target.isConnected || target.ownerDocument !== list.ownerDocument || !(duration > 0)) return;
     const anim = target.animate([{ opacity: 0.72 }, { opacity: 1 }], { duration, easing: motionToken("--ease-out", "cubic-bezier(0.16, 1, 0.3, 1)") });
     settling.set(key, anim); anim.onfinish = anim.oncancel = () => { if (settling.get(key) === anim) settling.delete(key); };
   }
@@ -1176,6 +1184,7 @@ export function createThread(list, scroller, opts) {
     const anchor = renderOpts.keep || (renderOpts.refilter && !stick) ? screenAnchor() : null;
     msgs = next || [];
     if (!msgs.length) {
+      clearMotion();
       for (const v of nodes.values()) { stopIn(v.node); v.handle?.unmount(); }
       nodes.clear(); pollNodes.clear(); outgoingKeys.clear(); rovingNode = null;
       drawnRows = []; wouldHide = 0;      // M-4432: nothing drawn, nothing hidden — said to the page below (reportJump)
@@ -1288,6 +1297,7 @@ export function createThread(list, scroller, opts) {
     drawnRows = shown;
     for (const [k, v] of nodes) if (!keep.has(k)) {
       if (v.x?.clientId && v.node.matches?.(GOING)) { wentOut.add(v.x.clientId); if (wentOut.size > 50) wentOut.delete(wentOut.values().next().value); }
+      const sa = settling.get(k); if (sa) { sa.cancel(); settling.delete(k); }
       pollNodes.delete(v.node); outgoingKeys.delete(k); stale.delete(v.node);
       if (rovingNode === v.node) rovingNode = null;
       stopIn(v.node); v.handle?.unmount(); v.node.remove(); nodes.delete(k);
@@ -1326,15 +1336,17 @@ export function createThread(list, scroller, opts) {
         const stopped = have ? stopIn(have.node) : [];
         if (have) { pollNodes.delete(have.node); stale.delete(have.node); if (rovingNode === have.node) rovingNode = null; }
         const node = msgNode(html, x, stopped);
+        const wasGoing = have ? !!have.node.matches?.(GOING) : !!(x.clientId && wentOut.has(x.clientId));
+        if (x.clientId) wentOut.delete(x.clientId);
+        // Adopt and connect the new node into `list` before starting or retargeting animations so Web Animations bind to the live document timeline.
+        if (have) have.node.replaceWith(node);
+        else { added++; list.insertBefore(node, prev ? prev.nextSibling : list.firstChild); }
+        have = { html, node, x, mentionLabels }; nodes.set(key, have);
         if (entering.size) {
           const sent = x.role === "user" && x.clientId;
           const anim = entering.get(sent ? "out:" + x.clientId : key);
           if (anim?.effect) anim.effect.target = entryTarget(node, sent || opts.isUser(x));
         }
-        const wasGoing = have ? !!have.node.matches?.(GOING) : !!(x.clientId && wentOut.has(x.clientId));
-        if (x.clientId) wentOut.delete(x.clientId);
-        if (have) have.node.replaceWith(node); else added++;
-        have = { html, node, x, mentionLabels }; nodes.set(key, have);
         if (node.querySelector(".poll-left[data-deadline]")) pollNodes.add(node);
         if (node.classList?.contains("status-line") && node.classList.contains("folded")) newFolded.push(node);
         if (wasGoing && !node.matches?.(GOING) && !node.classList.contains("out-failed")) settle(node, key);
@@ -1527,8 +1539,7 @@ export function createThread(list, scroller, opts) {
     closePicker();
     parked = true;
     if (olderAsk !== null) { clearTimeout(olderAsk); olderAsk = null; }
-    for (const anim of entering.values()) anim.cancel();
-    entering.clear();
+    clearMotion();
     watchReader(scroller, false);
     if (P()) P().stopAll("leave");
     for (const node of list.querySelectorAll(".html-card[data-att], .text-card[data-att]")) { const f = cardDrop.get(node); if (f) f(); }
@@ -1557,6 +1568,7 @@ export function createThread(list, scroller, opts) {
     disposed = true;
     lastRenderedMsgs = null; lastRenderedMentionLabels = null; lastRenderedFocusOn = false; lastHasDynamic = false; htmlCardCount = 0; lastCodeWrap = null;
     if (olderAsk !== null) { clearTimeout(olderAsk); olderAsk = null; }   // M-4432
+    clearMotion();
     if (!parked) watchReader(scroller, false);
     if (ro) ro.disconnect();
     unwatchStale(); stale.clear();
