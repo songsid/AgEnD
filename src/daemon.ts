@@ -5863,7 +5863,7 @@ export class Daemon extends EventEmitter {
               } else {
                 resolved = true;
               }
-              if (dialog.dismissIncident) this.emitDismissIncident(dialog);
+              if (dialog.dismissIncident) this.emitDismissIncident(dialog, currentPane, afterKeysPane, patterns);
             } else if (dialog.keys.length > 0) {
               // Did the keys take? Read the pane again. The same request still there is an answer that did nothing. A request
               // the backend names as DIFFERENT (the next queued one), or no dialog at all, means it took. Without a
@@ -6228,11 +6228,22 @@ export class Daemon extends EventEmitter {
    * the usage check (the modal was the proof) and arms no pane gate: nothing on screen is its evidence, so nothing
    * stale can raise it again.
    */
-  private emitDismissIncident(dialog: RuntimeDialog): void {
+  private emitDismissIncident(dialog: RuntimeDialog, beforePane = "", afterPane = "", patterns: ErrorPattern[] = []): void {
     const inc = dialog.dismissIncident!;
     this.logger.warn({ errorType: inc.type, action: inc.action, dialog: dialog.description }, `Dialog incident: ${inc.message}`);
+    // Rebase matching quota error counts on the post-dismiss pane so an error line directly above the closed modal
+    // does not fire a second duplicate incident on a subsequent scan.
+    if (inc.type === "quota" && afterPane) {
+      for (const ep of patterns) {
+        if (ep.type !== "quota") continue;
+        const count = Daemon.countOccurrences(ep.pattern, afterPane);
+        if (count > 0) this.lastErrorCount.set(Daemon.errorPatternKey(ep), count);
+      }
+    }
+    const notice = typeof inc.notice === "function" ? inc.notice(beforePane) : inc.notice;
     this.emit("pty_error", { name: this.name, type: inc.type, action: inc.action, message: inc.message, skipUsageVerify: true,
-      ...(inc.notice ? { notice: inc.notice } : {}) });
+      ...(inc.accountCap === false ? { accountCap: false } : {}),
+      ...(notice ? { notice } : {}) });
   }
 
   /** M-4093: record one low-usage reminder. No gate, no Hub answer failure: the turn it appeared in goes on. */

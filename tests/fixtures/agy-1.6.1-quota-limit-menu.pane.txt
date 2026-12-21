@@ -1,0 +1,27 @@
+────────────────────────────────────────────────────────────
+> [agend-delivery-id:00000000-0000-4000-8000-000000000001]
+  [from:peer-instance] Check the task status.
+
+⚠ You've reached your Google AI Ultra quota limit. Resets Dec 28 at 1:07 AM.
+Upgrade your plan:
+https://antigravity.google/g1-upgrade?utm_campaign=argon_cli_limit
+Error ID: 00000000-0000-4000-8000-000000000002-001
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+Antigravity CLI  quota limit reached
+Quota limit reached  (Google AI Ultra)
+
+> Upgrade your plan
+  Higher rate limits and faster quota refreshes
+  Use AI credits
+  Use existing AI credits when plan quota runs out
+  Switch model
+  Continue with another available model (/model)
+  Not now
+  Wait until quota resets Dec 28 at 1:07 AM
+
+Keyboard: ↑/↓ Navigate  enter Select  esc Close
+
+Context 30% used

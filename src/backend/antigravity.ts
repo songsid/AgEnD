@@ -30,6 +30,7 @@ import {
   type CliBackendConfig,
   type ErrorPattern,
   type InputBox,
+  type InputDraft,
   type RemoteQuestionCard,
   type RuntimeDialog,
   type StartupDialog,
@@ -43,7 +44,7 @@ import { AGY_RULE_FILE_MAX_BYTES } from "../instruction-file-sizes.js";
 import { getAgendHome } from "../paths.js";
 import { PIE_CLASS } from "../tui-glyphs.js";
 import { t } from "../locale.js";
-import { quotaLine } from "../quota-notice.js";
+import { quotaLine, quotaPausedLine, type QuotaReset } from "../quota-notice.js";
 
 /**
  * Board 0340ec89: the instructions file agy reads, relative to the workspace. agy (verified 1.3.6) loads
@@ -336,8 +337,84 @@ const AGY_COMPOSER_PLACEHOLDERS = new Set([
 const AGY_COLLAPSED_PASTE = /\[Pasted text #\d+ (?:\+\d+ lines?|\d+ chars)\]/g;
 const AGY_BOX_MAX_ROWS = 40;
 
-function locateAgyInputBox(pane: string): { box: InputBox; rows: string[]; top: number } | null {
-  if (agyFeedbackSurveyActive(pane) || agyRetryPromptActive(pane) || agyPermissionPromptActive(pane)) return null;
+/**
+ * M-4946: agy 1.6.1's interactive quota-limit menu, painted directly below the empty composer box
+ * (captured live from agy-opus-開發-t590960, 2026-12-21):
+ *
+ *   Antigravity CLI  quota limit reached
+ *   Quota limit reached  (Google AI Ultra)
+ *
+ *   > Upgrade your plan
+ *     Higher rate limits and faster quota refreshes
+ *     Use AI credits          (or: Add AI credits)
+ *     ...
+ *     Switch model
+ *     Continue with another available model (/model)
+ *     Not now
+ *     Wait until quota resets Dec 28 at 1:07 AM
+ *
+ *   Keyboard: ↑/↓ Navigate  enter Select  esc Close
+ *   Context 30% used
+ *
+ * Because the empty `>` composer stays above this menu, bare `^>\s*$` matched getReadyPattern() and
+ * an idle delivery's Enter selected `> Upgrade your plan` (`/upgrade`). Bottom-anchored and fenced so
+ * quoted prose in replies never matches.
+ */
+const AGY_QUOTA_MENU_LEGEND = /^Keyboard:\s*↑\/↓\s*Navigate\s+enter\s+Select\s+esc\s+Close$/;
+const AGY_QUOTA_MENU_TITLE = /^ ?Quota limit reached(?:\s+\([^)\n]+\))?$/;
+const AGY_QUOTA_MENU_ACTION_OPTION = /^ {0,2}(?:[>❯›] )?(?:Upgrade your plan|Use AI credits|Add AI credits|Switch model)$/;
+const AGY_QUOTA_MENU_NOT_NOW = /^ {0,2}(?:[>❯›] )?Not now$/;
+const AGY_QUOTA_MENU_MAX_ROWS = 18;
+const AGY_QUOTA_MENU_FOOTER = /^(?:Context \d+% used|\? for shortcuts.*| {20,}\S.*)$/;
+
+export function agyQuotaLimitDialogActive(pane: string): boolean {
+  const rows = pane.replace(/\r/g, "").split("\n").map(r => r.trimEnd());
+  // Walk from bottom: skip blank lines and at most one optional status footer row to reach the keyboard legend.
+  let legend = -1;
+  let sawFooter = false;
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const row = rows[i]!;
+    if (row === "") continue;
+    if (AGY_QUOTA_MENU_LEGEND.test(row)) { legend = i; break; }
+    if (sawFooter || !AGY_QUOTA_MENU_FOOTER.test(row)) return false;
+    sawFooter = true;
+  }
+  if (legend < 3) return false;
+  // Find the Quota limit reached title within AGY_QUOTA_MENU_MAX_ROWS rows above the legend, with no composer rule below it.
+  let title = -1;
+  for (let i = legend - 1; i >= Math.max(0, legend - AGY_QUOTA_MENU_MAX_ROWS); i--) {
+    if (AGY_RULE_ROW.test(rows[i]!)) return false;
+    if (AGY_QUOTA_MENU_TITLE.test(rows[i]!)) { title = i; break; }
+  }
+  if (title < 0) return false;
+  const body = rows.slice(title + 1, legend);
+  const hasAction = body.some(r => AGY_QUOTA_MENU_ACTION_OPTION.test(r));
+  const hasNotNow = body.some(r => AGY_QUOTA_MENU_NOT_NOW.test(r));
+  if (!hasAction || !hasNotNow) return false;
+  // Reject quoted menus inside markdown code fences.
+  let fence: string | null = null;
+  for (const row of rows.slice(0, title)) {
+    const marker = /^ {0,3}(`{3,}|~{3,})/.exec(row)?.[1];
+    if (!marker) continue;
+    if (fence === null) fence = marker;
+    else if (marker[0] === fence[0] && marker.length >= fence.length) fence = null;
+  }
+  return fence === null;
+}
+
+/** Extract the reset phrase from agy 1.6.1's quota-limit menu or warning line, if present. */
+export function agyQuotaLimitReset(pane: string): QuotaReset | undefined {
+  const clean = pane.replace(/\r/g, "");
+  const menuMatches = [...clean.matchAll(/Wait until quota resets[ \t]+([^\n]+)/gi)];
+  const warnMatches = [...clean.matchAll(/^ ?⚠ You've reached your [^\n]{1,80}? quota limit\.\s*Resets[ \t]+([^.\n]+)/gmi)];
+  const raw = (menuMatches.at(-1)?.[1] ?? warnMatches.at(-1)?.[1])?.trim().replace(/\.$/, "");
+  if (!raw) return undefined;
+  return /^in\s+/i.test(raw) ? { in: raw.replace(/^in\s+/i, "") } : { at: raw };
+}
+
+function locateAgyInputBox(pane: string): { box: InputBox; rows: string[]; top: number; width: number } | null {
+  if (agyFeedbackSurveyActive(pane) || agyRetryPromptActive(pane) || agyPermissionPromptActive(pane)
+    || agyModelResolvePrompt(pane) !== null || agyQuotaLimitDialogActive(pane)) return null;
   const rows = pane.replace(/\r/g, "").split("\n").map(row => row.trimEnd());
   let bottom = -1, footer: string | null = null;
   for (let i = rows.length - 1; i >= 0; i--) {
@@ -377,12 +454,59 @@ function locateAgyInputBox(pane: string): { box: InputBox; rows: string[]; top: 
   if (lines.length === 1 && AGY_COMPOSER_PLACEHOLDERS.has(text)) text = "";
   const box: InputBox = { text, collapsedPastes: text.match(AGY_COLLAPSED_PASTE)?.length ?? 0 };
   if (footer !== null && AGY_QUEUED_FOOTER_ROW.test(footer)) box.queued = true;
-  return { box, rows, top };
+  return { box, rows, top, width: rows[top]!.length };
 }
 
 /** #4948: what agy's live input box holds, or null when the bottom of the screen is not that box. */
 export function readAgyInputBox(pane: string): InputBox | null {
   return locateAgyInputBox(pane)?.box ?? null;
+}
+
+/**
+ * M-4946: agy's live composer draft for Daemon.clearRestoredInputDraft (#829). Returns `{ rows: [], width }` when
+ * empty, `{ rows, width }` when occupied (including collapsed pastes or prefilled text AgEnD did not type), and null
+ * when the bottom of the screen is not agy's composer box.
+ */
+export function agyInputDraft(pane: string): InputDraft | null {
+  const found = locateAgyInputBox(pane);
+  if (!found) return null;
+  if (found.box.text === "" && found.box.collapsedPastes === 0) return { rows: [], width: found.width };
+  return { rows: found.box.text.split("\n"), width: found.width };
+}
+
+/**
+ * M-4946: whether `draft` shows `text` (one of AgEnD's own pastes in this spawn generation), allowing agy's 2-column
+ * prefix wrapping (`width - 2` usable columns). A collapsed paste or foreign text (e.g. `/upgrade` or a human draft)
+ * returns false so delivery never clears or submits text AgEnD did not type.
+ */
+export function agyDraftShows(draft: InputDraft, text: string): boolean {
+  const full = Math.max(1, draft.width - 2);
+  let i = 0;
+  for (const line of text.replace(/\r/g, "").split("\n").map(l => l.replace(/ +$/, ""))) {
+    let rest = line;
+    for (;;) {
+      const row = draft.rows[i];
+      if (row === undefined) return false;
+      i++;
+      if (rest === "") {
+        if (row !== "") return false;
+        break;
+      }
+      if (row === "" || !rest.startsWith(row)) return false;
+      rest = rest.slice(row.length);
+      if (rest === "") break;
+      if (!/^[\x20-\x7e]*$/.test(row + rest)) return false;
+      const gap = /^ */.exec(rest)![0].length;
+      if (gap > 0) {
+        const word = rest.slice(gap).split(" ")[0];
+        if (word === "" || row.length + gap + word.length <= full - 1) return false;
+        rest = rest.slice(gap);
+      } else if (row.length !== full) {
+        return false;
+      }
+    }
+  }
+  return i === draft.rows.length;
 }
 
 /**
@@ -859,6 +983,26 @@ exec ${shellQuote(process.execPath)} -e ${shellQuote(js)}
     return readAgyTakenMarkers(pane);
   }
 
+  /**
+   * M-4946: idle delivery requires agy's real composer box at the bottom of the screen (fail closed on the quota-limit
+   * menu or any future unrecognized overlay painted below the composer).
+   */
+  idleComposerReady(pane: string): boolean {
+    return locateAgyInputBox(pane) !== null;
+  }
+
+  /** M-4946: live composer draft so Daemon.clearRestoredInputDraft never pastes onto or submits unknown text. */
+  inputDraft(pane: string): InputDraft | null {
+    return agyInputDraft(pane);
+  }
+
+  inputDraftShows(draft: InputDraft, text: string): boolean {
+    return agyDraftShows(draft, text);
+  }
+
+  /** Readline/Bubble Tea clear sequence for clearing a provably AgEnD-owned restored draft (verified on agy 1.6.1). */
+  getClearInputKeys(): readonly string[] { return ["C-u", "C-k", "BSpace", "DC"]; }
+
   getContextUsage(): number | null {
     return null;
   }
@@ -976,6 +1120,19 @@ exec ${shellQuote(process.execPath)} -e ${shellQuote(js)}
         },
         skipRecoveryWait: true,
       },
+      // M-4946: agy 1.6.1 per-plan/pool quota limit ("⚠ You've reached your [plan] quota limit.[ Resets <time>.]").
+      // Anchored to the warning glyph so quoted prose never matches. Pauses ONLY this instance (reason: "quota" → Needs you
+      // "AI account limit") and sets accountCap: false so other pools on the same profile (e.g. Gemini) stay visible in Usage.
+      {
+        pattern: /^ ?⚠ You've reached your (?:[^\n]{1,80}? )?quota limit\.[^\n]*/m,
+        type: "quota",
+        action: "pause",
+        accountCap: false,
+        message: "Antigravity quota limit reached",
+        formatMessage: m => m[0].replace(/^ ?⚠\s*/, "").trim(),
+        notice: (m) => quotaPausedLine("Antigravity", "quota", m ? agyQuotaLimitReset(m[0]) : undefined),
+        skipRecoveryWait: true,
+      },
       { pattern: /\bRESOURCE_EXHAUSTED\b/i, type: "quota", action: "notify", message: "Quota exhausted", notice: () => quotaLine("Antigravity", "quota") },
       { pattern: /error.*authentication|UNAUTHENTICATED/i, type: "auth_error", action: "pause", message: "Antigravity authentication error — needs re-login" },
       // Model generation change pins the resumed session to a dead model placeholder
@@ -1006,7 +1163,35 @@ exec ${shellQuote(process.execPath)} -e ${shellQuote(js)}
       this.trustHoldDialog(),
       this.permissionHoldDialog(),
       this.modelResolveHoldDialog(),
+      // M-4946: if a resumed pane already shows the quota-limit menu at startup, hold it so ready-check never passes.
+      { ...this.quotaLimitDialog(), keys: [], holdOnly: true, verifyAfterKeys: false, answeredByAgend: false, dismissIncident: undefined },
     ];
+  }
+
+  /**
+   * M-4946: agy 1.6.1's Quota limit reached menu (Rules 4 & 11). Default cursor sits on `Upgrade your plan` (paid).
+   * Escape closes the menu without selecting any paid or model-switch option, then dismissIncident pauses only this
+   * instance with reason "quota" (Needs you "AI account limit") without overwriting Usage's other pools on the profile.
+   */
+  private quotaLimitDialog(): RuntimeDialog {
+    return {
+      pattern: /Quota limit reached/,
+      isActive: agyQuotaLimitDialogActive,
+      keys: ["Escape"],
+      description: "Antigravity quota limit menu — Escape closes it without selecting Upgrade or AI credits",
+      blocksDelivery: true,
+      inputBlocked: true,
+      verifyAfterKeys: true,
+      autoResolutionKey: "antigravity-quota-limit",
+      answeredByAgend: true,
+      dismissIncident: {
+        type: "quota",
+        action: "pause",
+        accountCap: false,
+        message: "Antigravity quota limit reached — paused",
+        notice: pane => quotaPausedLine("Antigravity", "quota", agyQuotaLimitReset(pane)),
+      },
+    };
   }
 
   /** M-4782: agy 1.6.0's "Failed to resolve model selection" screen, at start-up and at runtime: never keyed by AgEnD. */
@@ -1067,6 +1252,7 @@ exec ${shellQuote(process.execPath)} -e ${shellQuote(js)}
       ...agyOnboardingDialogs(),
       this.trustHoldDialog(),
       this.permissionHoldDialog(),
+      this.quotaLimitDialog(),
       {
         // M-3933: agy 1.5.20's error-retry prompt. Enter would resend the failed message (a pasted message would be lost
         // or the old one duplicated), so AgEnD never answers it: deliveries are held and, if it stays, a person is asked.
