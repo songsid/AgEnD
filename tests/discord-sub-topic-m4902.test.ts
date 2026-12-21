@@ -202,6 +202,19 @@ it.each(["archive", "detach"])("consumes stale thread text after %s without ordi
   expect(delivered).not.toHaveBeenCalled();
 });
 
+it.each(["updateTrial", "updateTrialLeaving"])("defers Discord backfill during %s", async phase => {
+  const { h, fm } = await fleetRig();
+  fm.fleetConfig.web.echo_to_channel = true;
+  fm[phase] = phase === "updateTrial" ? { attemptId: "trial" } : true;
+  fm.backfillChildThreads();
+  expect(fm.childRoute("child")).toBeUndefined();
+  expect(fm.discordChildren).toBeUndefined();
+  fm[phase] = phase === "updateTrial" ? null : false;
+  fm.backfillChildThreads();
+  await vi.waitFor(() => expect(h.posts).toHaveLength(2));
+  expect(h.parent.send).toHaveBeenCalledOnce();
+});
+
 it("Fleet backfill excludes opt-outs, archived children and private fleets, and bridges the real web reply sink", async () => {
   const { h, fm, child } = await fleetRig();
   fm.backfillChildThreads();
@@ -220,7 +233,8 @@ it("Fleet backfill excludes opt-outs, archived children and private fleets, and 
   await Promise.all(work);
   expect(delivered).not.toHaveBeenCalled();
   h.access.isAllowed.mockReturnValue(true);
-  h.send({ id: "7" });
+  const longMessage = "x".repeat(2001);
+  h.send({ id: "7", content: longMessage });
   await Promise.all(work);
   expect(delivered).toHaveBeenCalledOnce();
   expect(delivered.mock.calls[0][2]).toMatchObject({ platform: "discord", platform_message_id: "7" });
@@ -233,7 +247,7 @@ it("Fleet backfill excludes opt-outs, archived children and private fleets, and 
   await vi.waitFor(() => expect(h.posts).toHaveLength(4));
   expect(h.posts[2].content).toContain("From web");
   expect(h.posts[3].content).toBe("Final");
-  expect(fm.webChatHistory.list("child").map((row: any) => row.text)).toEqual(["Hello", "From web", "Final"]);
+  expect(fm.webChatHistory.list("child").map((row: any) => row.text)).toEqual([longMessage, "From web", "Final"]);
   child.sub_topic.state = "archived";
   Object.assign(child.sub_topic, { archived_by: "idle" });
   fm.syncChild("child");

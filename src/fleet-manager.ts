@@ -2296,6 +2296,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       const classic = topicMode && (fleet.channel || fleet.channels?.length) ? this.classicChannels?.getAll() ?? [] : [];
       if (others.length > 0 || classic.length > 0) await this.startInstancesWithConcurrency(others, topicMode, () => {}, classic);
       await this.announceUpdateCommitted(fleet, topicMode);
+      this.backfillChildThreads();
       if (topicMode && (fleet.channel || fleet.channels?.length)) this.startPublicLinkAutoOpen();  // trials open only on commit
       this.clearSettledUpdateMarker(this.updateTrialBootMarker);                                  // now the post-update fleet
       this.updateTrialBootMarker = null;
@@ -20033,6 +20034,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   private discordParent(name: string) {
+    // Rollback can restore the binding file, but cannot undo a Discord starter.
+    if (this.updateTrial || this.updateTrialLeaving) return;
     if (this.fleetConfig?.web?.echo_to_channel === false) return;
     const channel = this.discordParentConfig(name);
     const world = this.getWorldForInstance(name);
@@ -20384,6 +20387,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       },
       event: (instance, kind, data) => {
         this.eventLog?.insert(instance, kind, data);
+        if (this.updateTrial || this.updateTrialLeaving) return;
         if (kind === "sub_topic_deleted") void this.discordChildren?.forget(instance);
         else this.syncChild(instance, data.conclusion === true);
       },
