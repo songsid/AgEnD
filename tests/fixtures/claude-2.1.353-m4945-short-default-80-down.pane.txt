@@ -1,0 +1,50 @@
+
+ ▐▛███▛█   Claude Code v2.1.353
+▝▜██████▀  Opus 5.5 · API Usage Billing
+ ▝▝   ▝▝   /home/user/project
+
+
+❯ DANGERQ1 go
+
+  Cleanup
+  ⎿  $ rm -rf "$(echo "$(echo "$(echo "$(echo "$(echo
+     /tmp/agend-safe-probe/x)")")")")"
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────
+ Bash command
+ cleanup
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ rm -rf "$(echo "$(echo "$(echo "$(echo "$(echo
+  /tmp/agend-safe-probe/x)")")")")"
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ │ Dangerous rm operation on statically-unresolvable target: command
+ │ substitution output
+
+ Do you want to proceed?
+   1. Yes
+ ❯ 2. No
+
+ tab to amend · esc to cancel
