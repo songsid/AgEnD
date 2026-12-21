@@ -79,6 +79,8 @@ export class SettingsHttpConfirmation {
     directCompanyJoin?: boolean;
     /** M-4266: a company-join request this gate refused (its route, HTTP status and code), for the Fleet log. */
     companyJoinRefused?(route: string, status: number, code: string): void;
+    /** M-4892: a connector mutation this gate refused (method, path, HTTP status, code and problem paths only — never values). */
+    connectorRefused?(method: string, path: string, status: number, code: string, problems?: readonly string[]): void;
     /** Fresh Fleet role and this admin’s own enforced-code policy, independent of message authority. */
     companyJoinPolicy?(req: IncomingMessage): boolean;
   }) {}
@@ -154,10 +156,13 @@ export class SettingsHttpConfirmation {
     // role's (the leader's (a): a change that opens a link too, by Apply now or the code).
     void this.prepare(req, res, url, next, installPrincipal).catch(err => {
       const status = err instanceof SettingsConfirmationError ? err.status : 409, error = err instanceof SettingsConfirmationError ? err.code : "settings_confirmation_unavailable";
+      const problems = err instanceof SettingsConfirmationError && err.problems?.length ? [...err.problems] : undefined;
       // M-4266: a company join refused before it is even proposed (private_session_required…) is said in the Fleet log.
       if (url.pathname.startsWith("/api/hub/member/company-join/")) { try { this.options.companyJoinRefused?.(url.pathname.slice("/api/hub/member/company-join/".length), status, error); } catch { /* logging only */ } }
+      // M-4892: a connector change refused before confirmation is logged (problem paths/keys only, never values).
+      if (isConnectorMutation(method, url.pathname)) { try { this.options.connectorRefused?.(method, url.pathname, status, error, problems); } catch { /* logging only */ } }
       const message = err instanceof SettingsConfirmationError ? err.detail : undefined;
-      json(res, status, { error, ...(message ? { message } : {}) });
+      json(res, status, { error, ...(message ? { message } : {}), ...(problems ? { problems } : {}) });
     });
     return true;
   }

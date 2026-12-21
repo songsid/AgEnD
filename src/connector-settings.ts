@@ -17,7 +17,7 @@
  * - No response, error or summary of this module carries a secret value.
  */
 import { randomBytes } from "node:crypto";
-import { connectorIdProblem, connectorServerProblems, connectorUrlProblem, declaredSecrets, isLoopbackHost, type ConnectorServerConfig } from "./connector-registry.js";
+import { connectorIdProblem, connectorServerProblems, declaredSecrets, isLoopbackHost, type ConnectorServerConfig } from "./connector-registry.js";
 import { CONNECTOR_SECRET_MIN, ConnectorSecrets, connectorSecretValueProblem, type ConnectorSecretKind } from "./connector-secrets.js";
 import { CONNECTOR_START_MS, openConnectorSession, type ConnectorOpen } from "./connector-gateway.js";
 import { ConnectorToolsError, liveConnectorTools, readConnectorTools, recordConnectorTools, removeConnectorTools } from "./connector-tools.js";
@@ -44,6 +44,8 @@ export interface ConnectorSettingsDeps {
   toolsChanged?(id: string): boolean;
   /** The servers found in the AI tools' own settings (connector-import.ts), values included. Server-side only. */
   imports?(): ImportedConnector[];
+  /** M-4892: warn logger for connector storage warnings (never receives secret or setting values). */
+  logger?: { warn(fields: Record<string, unknown>, message: string): void };
   now?(): number;
   startMs?: number;
 }
@@ -140,6 +142,16 @@ export interface ConnectorPlan {
 type RawPatch = { path: Array<string | number>; value?: unknown; remove?: boolean };
 
 const PATH = /^\/api\/settings\/connectors\/servers\/([^/]+)(\/agents|\/review)?$/;
+const ROUTE_WITH_ID = /^\/api\/settings\/connectors\/servers\/[^/]+(\/agents|\/review|\/test)?$/;
+/** M-4892: normalized route label for warn logs — never echoes raw user-typed server ids. */
+export function connectorRouteLabel(method: string, path: string): string {
+  const m = ROUTE_WITH_ID.exec(path);
+  return `${method} ${m ? `/api/settings/connectors/servers/:id${m[1] ?? ""}` : path}`;
+}
+function decodeId(raw: string): string {
+  try { return decodeURIComponent(raw); }
+  catch { throw new ConnectorSettingsError(400, "server_id_invalid", ["id is not valid URL encoding"]); }
+}
 /** The held routes: what changes fleet.yaml or the recorded tools. */
 export function isConnectorMutation(method: string, path: string): boolean {
   const m = PATH.exec(path);
@@ -169,25 +181,44 @@ function namesPath(server: ImportedConnector): boolean {
   return (server.args ?? []).some(a => a === "." || a === ".." || /^(?:\.{1,2}[\\/]|[\\/~]|[A-Za-z]:[\\/])/.test(a));
 }
 
+/**
+ * Query positions of an http URL. Unique parameter names keep `query:<name>`. Repeated names get one position per
+ * occurrence (`query-at:<index>:<name>`) so a secret carried in a second occurrence cannot hide behind a plain first one (C25, M-4892).
+ */
+function queryPlaces(url: URL): Array<ImportPosition & { paramName: string }> {
+  const entries = [...url.searchParams.entries()];
+  const counts = new Map<string, number>();
+  for (const [name] of entries) counts.set(name, (counts.get(name) ?? 0) + 1);
+  const seen = new Map<string, number>();
+  return entries.map(([paramName], index) => {
+    const total = counts.get(paramName) ?? 1;
+    if (total === 1) return { key: `query:${paramName}`, where: "query" as const, name: paramName, paramName };
+    const ordinal = (seen.get(paramName) ?? 0) + 1;
+    seen.set(paramName, ordinal);
+    return { key: `query-at:${index}:${paramName}`, where: "query" as const, name: `${paramName} (${ordinal})`, paramName };
+  });
+}
+
 /** The positions of an imported server's values, in a stable order, each with what the preview may show of it. */
 export function importPositions(server: ImportedConnector): ImportPosition[] {
   const args = server.kind === "stdio" ? server.args ?? [] : [];
   return importPlaces(server).map(p => {
     // An argument is named by the flag before it (`--token abc`); any other value by its own name.
     const before = p.where === "arg" ? args[Number(p.name) - 2] : undefined;
-    const name = p.where === "arg" ? (before !== undefined && /^--?[A-Za-z][\w-]*$/.test(before) ? before : "") : p.name;
+    const name = p.where === "arg" ? (before !== undefined && /^--?[A-Za-z][\w-]*$/.test(before) ? before : "") : p.paramName ?? p.name;
     const value = importedValue(server, p.key), kind = value === undefined ? null : importValueClass(value, name);
-    return kind === "plain" ? { ...p, value: value! } : kind === "key" ? { ...p, key_like: true as const } : p;
+    const out: ImportPosition = { key: p.key, where: p.where, name: p.name };
+    return kind === "plain" ? { ...out, value: value! } : kind === "key" ? { ...out, key_like: true as const } : out;
   });
 }
-function importPlaces(server: ImportedConnector): ImportPosition[] {
-  const out: ImportPosition[] = [];
+function importPlaces(server: ImportedConnector): Array<ImportPosition & { paramName?: string }> {
+  const out: Array<ImportPosition & { paramName?: string }> = [];
   if (server.kind === "stdio") {
     (server.args ?? []).forEach((_, i) => out.push({ key: `arg:${i + 1}`, where: "arg", name: String(i + 1) }));
     for (const name of Object.keys(server.env ?? {})) out.push({ key: `env:${name}`, where: "env", name });
   } else {
     try {
-      for (const name of new Set(new URL(server.url ?? "").searchParams.keys())) out.push({ key: `query:${name}`, where: "query", name });
+      out.push(...queryPlaces(new URL(server.url ?? "")));
     } catch { /* an unusable address is refused below */ }
     for (const name of Object.keys(server.headers ?? {})) out.push({ key: `header:${name}`, where: "header", name });
   }
@@ -272,7 +303,13 @@ export class ConnectorSettings {
     const held = this.hold(binding, { kind: "import", server });
     let address: string | undefined, userinfo = false;
     if (server.kind === "http") {
-      try { const u = new URL(server.url ?? ""); userinfo = !!(u.username || u.password); address = `${u.protocol}//${u.host}${u.pathname}`; } catch { address = undefined; }
+      try {
+        const u = new URL(server.url ?? "");
+        if (u.protocol === "https:" || u.protocol === "http:") {
+          userinfo = !!(u.username || u.password);
+          address = `${u.protocol}//${u.host}${u.pathname}`;
+        }
+      } catch { address = undefined; }
     }
     return {
       import_id: held.id, expires_at: held.expires_at, source: server.source, scope: server.scope, name: server.name, kind: server.kind,
@@ -382,7 +419,7 @@ export class ConnectorSettings {
   plan(method: string, path: string, body: unknown, binding: string): ConnectorPlan {
     const m = PATH.exec(path);
     if (!m || !isConnectorMutation(method, path)) throw new ConnectorSettingsError(404, "not_found");
-    const id = decodeURIComponent(m[1]!);
+    const id = decodeId(m[1]!);
     if (connectorIdProblem(id)) throw new ConnectorSettingsError(400, "server_id_invalid", [`id ${connectorIdProblem(id)}`]);
     const cfg = this.deps.config();
     if (!cfg) throw new ConnectorSettingsError(503, "fleet_unavailable");
@@ -411,8 +448,8 @@ export class ConnectorSettings {
           delete live.mcp_servers[id];
           save(pins);
           const warnings: string[] = [];
-          try { this.secrets.removeServer(id); } catch { warnings.push("secrets_not_removed"); }
-          try { removeConnectorTools(this.deps.dataDir, id); } catch { warnings.push("tools_not_removed"); }
+          try { this.secrets.removeServer(id); } catch { warnings.push("secrets_not_removed"); this.deps.logger?.warn({ serverId: id, warning: "secrets_not_removed" }, "connector settings warning"); }
+          try { removeConnectorTools(this.deps.dataDir, id); } catch { warnings.push("tools_not_removed"); this.deps.logger?.warn({ serverId: id, warning: "tools_not_removed" }, "connector settings warning"); }
           return { warnings };
         },
       };
@@ -539,7 +576,10 @@ export class ConnectorSettings {
         try {
           this.secrets.reconcile(id, def);
           for (const s of [...values, ...fromImport]) this.secrets.save(id, def, s.kind, s.name, s.value);
-        } catch { warnings.push("secrets_not_saved"); }
+        } catch {
+          warnings.push("secrets_not_saved");
+          this.deps.logger?.warn({ serverId: id, warning: "secrets_not_saved" }, "connector settings warning");
+        }
         for (const s of secretRefs) this.staged.delete(s.ref);
         if (importRef) this.staged.delete(importRef);
         return { warnings };
@@ -580,7 +620,25 @@ function importedValue(server: ImportedConnector, key: string): string | undefin
   if (where === "arg") { const i = Number(name); return Number.isInteger(i) && i >= 1 ? server.args?.[i - 1] : undefined; }
   if (where === "env") return server.env && Object.hasOwn(server.env, name) ? server.env[name] : undefined;
   if (where === "header") return server.headers && Object.hasOwn(server.headers, name) ? server.headers[name] : undefined;
-  if (where === "query") { try { return new URL(server.url ?? "").searchParams.get(name) ?? undefined; } catch { return undefined; } }
+  if (where === "query") {
+    try {
+      const values = new URL(server.url ?? "").searchParams.getAll(name);
+      return values.length === 1 ? values[0] : undefined;
+    } catch { return undefined; }
+  }
+  if (where === "query-at") {
+    const sep = name.indexOf(":");
+    if (sep <= 0) return undefined;
+    const rawIdx = name.slice(0, sep), paramName = name.slice(sep + 1);
+    if (!/^\d+$/.test(rawIdx)) return undefined;
+    const index = Number(rawIdx);
+    try {
+      const params = new URL(server.url ?? "").searchParams;
+      if (params.getAll(paramName).length < 2) return undefined;
+      const entry = [...params.entries()][index];
+      return entry && entry[0] === paramName ? entry[1] : undefined;
+    } catch { return undefined; }
+  }
   return undefined;
 }
 
@@ -590,32 +648,42 @@ function buildImported(server: ImportedConnector, plainRaw: unknown, displayRaw:
   const plain = new Set(plainRaw ?? []);
   const display = (typeof displayRaw === "string" && displayRaw.trim() ? displayRaw.trim() : server.name).slice(0, 64);
   const secrets: { kind: ConnectorSecretKind; name: string; value: string }[] = [];
+  const badSecrets: string[] = [];
   const secret = (kind: ConnectorSecretKind, name: string, value: string) => {
-    if (value.length < CONNECTOR_SECRET_MIN || connectorSecretValueProblem(value)) throw new ConnectorSettingsError(409, "import_value_not_secret", [`${kind === "env" ? "env" : "header"}:${name}`]);
+    if (value.length < CONNECTOR_SECRET_MIN || connectorSecretValueProblem(value)) {
+      badSecrets.push(`${kind === "env" ? "env" : "header"}:${name}`);
+      return;
+    }
     secrets.push({ kind, name, value });
   };
   if (server.kind === "stdio") {
     const args = server.args ?? [];
-    const opaque = args.findIndex((_, i) => !plain.has(`arg:${i + 1}`));
-    if (opaque >= 0) throw new ConnectorSettingsError(409, "import_arg_opaque", [`arg:${opaque + 1}`]);
+    const opaqueArgs = args.map((_, i) => `arg:${i + 1}`).filter(k => !plain.has(k));
+    if (opaqueArgs.length) throw new ConnectorSettingsError(409, "import_arg_opaque", opaqueArgs);
     const env: Record<string, string> = {}, secretEnv: string[] = [];
     for (const [name, value] of Object.entries(server.env ?? {})) {
       if (plain.has(`env:${name}`)) env[name] = value;
       else { secretEnv.push(name); secret("env", name, value); }
     }
+    if (badSecrets.length) throw new ConnectorSettingsError(409, "import_value_not_secret", badSecrets);
     return { def: { type: "stdio", display_name: display, command: server.command ?? "", ...(args.length ? { args } : {}),
       ...(Object.keys(env).length ? { env } : {}), ...(secretEnv.length ? { secret_env: secretEnv } : {}) }, secrets };
   }
   let url: URL;
   try { url = new URL(server.url ?? ""); } catch { throw new ConnectorSettingsError(409, "import_address_unusable"); }
+  if (url.protocol !== "https:" && url.protocol !== "http:") throw new ConnectorSettingsError(409, "import_address_unusable");
   if (url.username || url.password) throw new ConnectorSettingsError(409, "import_userinfo");
-  for (const name of new Set(url.searchParams.keys())) if (!plain.has(`query:${name}`)) throw new ConnectorSettingsError(409, "import_query_opaque", [`query:${name}`]);
+  const opaqueQueries = queryPlaces(url).map(p => p.key).filter(k => !plain.has(k));
+  if (opaqueQueries.length) throw new ConnectorSettingsError(409, "import_query_opaque", opaqueQueries);
   const headers: Record<string, string> = {}, secretHeaders: string[] = [];
   for (const [name, value] of Object.entries(server.headers ?? {})) {
     if (plain.has(`header:${name}`)) headers[name] = value;
     else { secretHeaders.push(name); secret("header", name, value); }
   }
-  if (secretHeaders.length && connectorUrlProblem(url.href, true)) throw new ConnectorSettingsError(409, "import_http_secret");
+  if (badSecrets.length) throw new ConnectorSettingsError(409, "import_value_not_secret", badSecrets);
+  if (secretHeaders.length && url.protocol === "http:" && !isLoopbackHost(url.hostname)) {
+    throw new ConnectorSettingsError(409, "import_http_secret");
+  }
   return { def: { type: "http", display_name: display, url: url.href, ...(Object.keys(headers).length ? { headers } : {}),
     ...(secretHeaders.length ? { secret_headers: secretHeaders } : {}) }, secrets };
 }

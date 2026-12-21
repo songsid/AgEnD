@@ -237,7 +237,9 @@ describe("bringing a server in (C25)", () => {
   it("suggests ids that pass the name rule", () => {
     for (const [name, id] of [["Wiki Server", "wiki_server"], ["123", "mcp_123"], ["__x__", "x"], ["Ünïcode", "n_code"]]) expect(suggestedConnectorId(name)).toBe(id);
     expect(importPositions({ key: "k", source: "muse", scope: "user", name: "n", kind: "http", url: "https://a.invalid/?a=1&a=2&b=3" })).toEqual([
-      { key: "query:a", where: "query", name: "a", value: "1" }, { key: "query:b", where: "query", name: "b", value: "3" }]);
+      { key: "query-at:0:a", where: "query", name: "a (1)", value: "1" },
+      { key: "query-at:1:a", where: "query", name: "a (2)", value: "2" },
+      { key: "query:b", where: "query", name: "b", value: "3" }]);
   });
 });
 
