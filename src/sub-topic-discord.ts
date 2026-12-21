@@ -62,6 +62,19 @@ export class SubTopicDiscord {
 
   isPaused(name: string) { return this.broken || this.paused.has(name); }
 
+  /** Observe the existing start event without issuing another Discord request. */
+  async threadReady(name: string, route: ChildRoute): Promise<boolean> {
+    const pending = this.pending.get(name);
+    if (pending) {
+      let timeout: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([pending, new Promise<void>(resolve => { timeout = setTimeout(resolve, 8000); })]);
+      } finally { clearTimeout(timeout); }
+    }
+    const b = this.bindings.get(name);
+    return !!b?.first && matches(b, route) && !b.closed && !b.closing && !this.isPaused(name) && route.current();
+  }
+
   private queue(name: string, work: () => Promise<void>) {
     if ((this.count.get(name) ?? 0) >= 64) {
       this.paused.add(name);

@@ -1114,6 +1114,7 @@ export interface ModelCatalog {
  */
 
 interface ClassicStartSlashData {
+  guildText?: boolean;
   humanOrigin?: HumanOrigin;
   command: string;
   channelId: string;
@@ -14221,6 +14222,45 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     }));
   }
 
+  private async handleSubTopicSlash(data: ClassicStartSlashData, adapterId: string, adapter: ChannelAdapter): Promise<void> {
+    const origin = data.humanOrigin;
+    const basis = origin && admittedNativeHumanIngress(origin);
+    if (!origin || origin.platform !== "discord" || origin.ingress !== "action" || !origin.event_id
+      || origin.anchor_message_id !== "" || origin.adapter_id !== adapterId || origin.user_id !== data.userId
+      || basis?.kind !== "guild" || basis.id !== data.guildId || basis.roomId !== data.channelId) {
+      await data.respond(t("admin.required"));
+      return;
+    }
+    const parent = this.routing.resolve(data.channelId)?.name;
+    // Start can wait for Git and child creation. Recheck the owning adapter and exact parent at commit.
+    const current = () => {
+      if (!parent || !data.guildText || this.shuttingDown || adapter.type !== "discord" || adapter.id !== adapterId
+        || this.adapters.get(adapterId) !== adapter || !this.isFleetAdmin(data.userId, adapterId)
+        || this.classicChannels?.isClassicChannel(data.channelId, adapterId)) return false;
+      const target = this.routing.resolve(data.channelId);
+      const cfg = this.fleetConfig?.instances[parent];
+      const world = this.discordParent(parent);
+      return target?.kind === "instance" && target.name === parent && !!cfg && !cfg.general_topic && !cfg.parent
+        && !subTopicOf(cfg) && String(cfg.topic_id) === data.channelId && this.getInstanceAdapterId(parent) === adapterId
+        && world?.adapter === adapter && world.groupId === data.guildId;
+    };
+    if (!parent || !current()) {
+      await data.respond(t(this.fleetConfig?.web?.echo_to_channel === false ? "subtopic.sharing_off" : "subtopic.channel"));
+      return;
+    }
+    const result = await this.subTopics().start({ parent, title: data.options?.title, brief: data.options?.brief,
+      startedBy: origin.username || data.userId, stillAdmitted: current }).catch(() => null);
+    if (!result || "error" in result) {
+      const code = result?.code;
+      await data.respond(t(code === "sub_topic_cap_agent" || code === "sub_topic_cap_fleet" ? "subtopic.limit"
+        : code === "sub_topic_title" ? "subtopic.title" : code === "sub_topic_workspace" ? "subtopic.workspace" : "subtopic.unconfirmed"));
+      return;
+    }
+    const route = this.childRoute(result.child);
+    const ready = route && await this.childThreads().threadReady(result.child, route);
+    await data.respond(t(ready ? "subtopic.created" : "subtopic.web_only"));
+  }
+
   private async handleQuickReplySlash(data: ClassicStartSlashData, adapterId: string, adapter: ChannelAdapter): Promise<void> {
     const choice = () => this.quickReplyChoices(adapterId, data.channelId, data.userId)
       .find(item => item.value === data.options?.message);
@@ -14305,6 +14345,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       await data.respond(reply);
     } else if (data.command === "pause" || data.command === "wake") {
       await this.handlePauseWakeSlash(data, adapterId);
+    } else if (data.command === "subtopic") {
+      await this.handleSubTopicSlash(data, adapterId, adapter);
     } else if (data.command === "q") {
       await this.handleQuickReplySlash(data, adapterId, adapter);
     } else if (data.command === "chat") {
@@ -32467,8 +32509,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         compaction: m.compaction,                        // M-4428 PR3: a compaction line (status only)
         before: m.before,                                // … and the row it stands before
       });
+      // Buttons stay on the web. Echo only the final reply text, never the controls or their values.
       if (subTopicOf(this.fleetConfig?.instances[recorded.instance]) && recorded.text && !m.character &&
-          ((localReply && recorded.role === "agent" && !m.channel && !m.secretRequest && !m.buttons && !m.cards) ||
+          ((localReply && recorded.role === "agent" && !m.channel && !m.secretRequest && !m.cards) ||
            (recorded.role === "user" && m.retryOwner && !m.channel))) {
         const route = this.childRoute(recorded.instance);
         if (route) {

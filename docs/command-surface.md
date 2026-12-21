@@ -28,6 +28,7 @@ Counts checked against main `e1445e51d7f4f0b83b568a4082e21ccccc86fd69`: 28 comma
 | `/start` | ✓ | R | R | R | H:start |
 | `/stop` | ✓ | R | R | H:C | R |
 | `/chat` | ✓ | R | R | H:A | R |
+| `/subtopic` | ✓ | R | H:F | R | R |
 | `/q` | ✓ | H:A | H:A | R | R |
 | `/load` | ✓ | R | R | H:C | R |
 | `/pause` | ✓ | H:F | H:F | H:F/C | R |
@@ -62,6 +63,7 @@ Counts checked against main `e1445e51d7f4f0b83b568a4082e21ccccc86fd69`: 28 comma
 | `/start` | — | ✓ | P | P | R:active | R:active | H:start |
 | `/stop` | — | ✓ | P | P | H:C | H:C | R(C) |
 | `/chat` | — | — | P | P | P | S/P | S/R |
+| `/subtopic` | — | — | P | P | P | S/P | S/R |
 | `/q` | — | — | P | P | P | S/P | S/R |
 | `/load` | — | — | P | P | P | S/P | S/R |
 | `/pause` | ✓ | ✓ | H:F | H:F | H:F/C | H:F/C | R(F) |
