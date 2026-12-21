@@ -515,7 +515,9 @@ async function roomRig() {
   fm.routing.rebuild(config);
   fm.classicChannels = {
     getAll: () => [room], getBackendByInstance: () => "codex", getModel: () => "room-model",
-    getChannelIdByInstance: () => room.channelId, getAdapterIdByInstance: () => room.adapterId,
+    // Only the parent is a registered Classic room. Its child uses the thread bridge.
+    getChannelIdByInstance: (name: string) => name === room.instanceName ? room.channelId : undefined,
+    getAdapterIdByInstance: (name: string) => name === room.instanceName ? room.adapterId : undefined,
     isClassicChannel: (id: string, adapter: string) => id === room.channelId && adapter === room.adapterId,
     getInstanceByChannel: () => room.instanceName, isAdmin: () => true,
   };
