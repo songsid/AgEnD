@@ -255,6 +255,65 @@ it("Fleet backfill excludes opt-outs, archived children and private fleets, and 
   expect(h.posts.at(-1).content).toMatch(/24/);
 });
 
+it("echoes only the text of button and plain replies in order after a backfilled thread receives a message", async () => {
+  const { h, fm } = await fleetRig();
+  cleanup.unshift(async () => { fm.replyButtonsCtl?.stop(); fm.replyButtonsStore?.close(); });
+  fm.fleetConfig.web.echo_to_channel = true;
+  fm.backfillChildThreads();
+  await vi.waitFor(() => expect(h.posts).toHaveLength(2));
+  const delivered = vi.spyOn(fm as FleetManager, "deliverHumanToInstance").mockResolvedValue(true);
+  const work: Promise<void>[] = [];
+  h.adapter.on("message", msg => work.push(fm.handleInboundMessage(msg)));
+  h.send({ content: "Hi" });
+  await Promise.all(work);
+  expect(delivered).toHaveBeenCalledOnce();
+
+  fm.instanceIpcClients.set("child", { send: () => true });
+  const labels = ["One", "Two", "Three", "Four"];
+  const buttons = labels.map(label => ({ label, value: "web-only-" + label }));
+  const reply = (id: number, text: string, choices = true) => fm.handleOutboundFromInstance("child", {
+    type: "fleet_outbound", tool: "reply", adapterId: "discord", fleetRequestId: "tool_" + id,
+    args: { text, ...(choices ? { buttons } : {}) },
+  });
+  await reply(1, "Choose @everyone");
+  await reply(2, "Another choice");
+  await reply(3, "Plain reply", false);
+  await vi.waitFor(() => expect(h.posts.at(-1)?.content).toBe("Plain reply"));
+
+  const rows = fm.webChatHistory.list("child");
+  expect(rows.map((row: { text: string }) => row.text)).toEqual(["Hi", "Choose @everyone", "Another choice", "Plain reply"]);
+  expect(rows[1].buttons).toMatchObject({ labels, state: "open" });
+  expect(rows[2].buttons).toMatchObject({ labels, state: "open" });
+  expect(h.parent.send).toHaveBeenCalledOnce();
+  const copies = h.posts.slice(2);
+  expect(copies.map(p => p.content)).toEqual(["Choose @everyone", "Another choice", "Plain reply"]);
+  for (const copy of copies) {
+    expect(copy.allowedMentions).toEqual({ parse: [] });
+    expect(copy.components).toBeUndefined();
+    expect(JSON.stringify(copy)).not.toContain("web-only-");
+  }
+});
+
+it("keeps the local reply and privacy checks when a child message has buttons", async () => {
+  const { fm } = await fleetRig();
+  fm.fleetConfig.web.echo_to_channel = true;
+  await fm.childThreads().link("child", fm.childRoute("child"));
+  const echo = vi.spyOn(fm.childThreads(), "echo").mockResolvedValue(undefined);
+  const message = { instance: "child", role: "agent", sender: "child", text: "Question",
+    buttons: { id: "a".repeat(32), state: "open", labels: ["Yes", "No"] } };
+  fm.emitSseEvent("message", message, false);
+  fm.emitSseEvent("message", { ...message, channel: true }, true);
+  fm.emitSseEvent("message", { ...message, cards: [{}] }, true);
+  fm.emitSseEvent("message", { ...message, secretRequest: {} }, true);
+  fm.emitSseEvent("message", { ...message, character: "scene" }, true);
+  fm.fleetConfig.web.echo_to_channel = false;
+  fm.emitSseEvent("message", message, true);
+  expect(echo).not.toHaveBeenCalled();
+  fm.fleetConfig.web.echo_to_channel = true;
+  fm.emitSseEvent("message", message, true);
+  expect(echo).toHaveBeenCalledOnce();
+});
+
 it("rejects wrong bot, wrong guild and revoked parent rights", async () => {
   const h = await rig();
   await h.bridge.link("child", h.route);

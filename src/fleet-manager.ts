@@ -32464,8 +32464,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         compaction: m.compaction,                        // M-4428 PR3: a compaction line (status only)
         before: m.before,                                // … and the row it stands before
       });
+      // Buttons stay on the web. Echo only the final reply text, never the controls or their values.
       if (subTopicOf(this.fleetConfig?.instances[recorded.instance]) && recorded.text && !m.character &&
-          ((localReply && recorded.role === "agent" && !m.channel && !m.secretRequest && !m.buttons && !m.cards) ||
+          ((localReply && recorded.role === "agent" && !m.channel && !m.secretRequest && !m.cards) ||
            (recorded.role === "user" && m.retryOwner && !m.channel))) {
         const route = this.childRoute(recorded.instance);
         if (route) {
