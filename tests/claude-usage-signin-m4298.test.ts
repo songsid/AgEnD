@@ -150,6 +150,14 @@ describe("renewal: auth status in its own dir only", () => {
     const { FleetManager } = await import("../src/fleet-manager.js");
     vi.useFakeTimers({ now: NOW, toFake: ["Date", "setTimeout", "clearTimeout"] });
     const home = scratch(), dir = claudeUsageSigninDir(home, "work")!;
+    mkdirSync(join(home, "credential-profiles", "claude-code", "work"), { recursive: true });
+    const vault = new ClaudeCredentialVault(home); vaults.push(vault);
+    vault.write("work", 0, { kind: "setup-token", value: "synthetic-" + "x".repeat(48) }, { adapterId: "host", userId: "operator" });
+    // Each half of eligibility matters. One grant lost its account folder,
+    // the other has a folder but no longer has a managed setup-token.
+    vault.write("orphan", 0, { kind: "setup-token", value: "synthetic-" + "y".repeat(48) }, { adapterId: "host", userId: "operator" });
+    mkdirSync(join(home, "credential-profiles", "claude-code", "other"), { recursive: true });
+    for (const profile of ["orphan", "other"]) login(claudeUsageSigninDir(home, profile)!, { expiresAt: NOW - 1000 });
     const expires = () => readUsageSigninLogin(dir).expiresAt!;
     login(dir, { expiresAt: NOW + 8 * H });
     const run = vi.fn(async (d: string) => {
@@ -291,6 +299,46 @@ describe("Usage: a setup-token profile read through its usage sign-in", () => {
       login(dir);
       return { ...r, target, dir };
     }
+
+    it("retries a pre-expiry no-op on the first expired Default read and restores subscription meters (#5675)", async () => {
+      vi.useFakeTimers({ now: NOW, toFake: ["Date"] });
+      const { home, target, dir } = setup();
+      login(dir, { expiresAt: NOW + 30_000 });
+      const run = vi.fn(async (folder: string) => {
+        if (Date.now() > NOW) login(folder, { expiresAt: Date.now() + 8 * H });
+        return { code: 0, loggedIn: true };
+      });
+      await keepUsageSigninsAlive(home, run);
+      expect(usageSigninView(home, target).lastOutcome).toBe("transient");
+      vi.setSystemTime(NOW + 30_001);
+      setUsageSigninStatusRunnerForTests(run);
+      const get = stubApi(api(44));
+      const row = await fetchClaudeUsage();
+      expect(run.mock.calls).toEqual([[dir], [dir]]);
+      expect(get).toHaveBeenCalledOnce();
+      expect(row.via).toBe("usage-signin");
+      expect(meters(row)).toContain("Fable (weekly) 7");
+      expect(usageSigninView(home, target)).toMatchObject({ connected: true, lastOutcome: "refreshed" });
+    });
+
+    it("starts expired Default retries at two minutes and never renews an ended grant (#5675)", async () => {
+      vi.useFakeTimers({ now: NOW, toFake: ["Date"] });
+      const { home, dir } = setup();
+      login(dir, { expiresAt: NOW + 180_000 });
+      const run = vi.fn(async () => ({ code: 0, loggedIn: true }));
+      for (const seconds of [0, 120, 180, 181, 299]) {
+        vi.setSystemTime(NOW + seconds * 1000);
+        await keepUsageSigninsAlive(home, run);
+      }
+      expect(run).toHaveBeenCalledTimes(3);
+      vi.setSystemTime(NOW + 300_000);
+      await keepUsageSigninsAlive(home, run);
+      expect(run).toHaveBeenCalledTimes(4);
+      login(dir, { expiresAt: NOW, endsAt: NOW });
+      vi.setSystemTime(NOW + 2 * H);
+      await keepUsageSigninsAlive(home, run);
+      expect(run).toHaveBeenCalledTimes(4);
+    });
 
     it("rejects a linked grant before reading usage", async () => {
       const { home, target, dir } = setup();

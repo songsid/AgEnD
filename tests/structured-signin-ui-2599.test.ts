@@ -190,3 +190,14 @@ it("offers subscription sign-in in the single Claude dialog while the agent chec
   dialog.cards.dispose();
   checklist.cards.dispose();
 });
+
+it.each(["en", "zh-TW"])("Default usage dialog asks for sign-in again after a failed renewal (#5675, %s)", async lang => {
+  const h = browser({ dialog: true, focus: "claude-code", lang: () => lang }, {
+    selected: ["claude-code"], pending: ["claude-code"], states: { "claude-code": "invalid" }, usageRenewalNeeded: true,
+  });
+  await h.flush();
+  expect(h.texts()).toContain(lang === "en" ? "Sign in again" : "需要重新登入");
+  expect(h.texts()).not.toContain(lang === "en" ? "Connected ✓" : "已連接 ✓");
+  expect(h.nodes().filter(n => n.tag === "button").map(n => n.textContent)).toEqual([lang === "en" ? "Sign in again" : "重新登入"]);
+  h.cards.dispose();
+});

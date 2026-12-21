@@ -157,7 +157,7 @@ export function AgentsTip({ p, name, reportFor, manage = null }) {
   // Nobody on it: a profile's "No agents on this profile" (M-3248's words), the default sign-in's, or a CLI's only login's.
   const none = word(!isDefault ? "none" : p.defaultLogin ? "noneDefault" : "noneAccount");
   const link = manage ? html`<a class="u-manage-account" href=${manage}>${t("usagePanel.manageAccount")}</a>` : null;   // M-4801
-  const advice = p.needsUsageSignin || link ? html`${p.needsUsageSignin ? html`<span class="u-signin-advice">${t("usagePanel.usageAddSignin")}</span>` : null}${link}` : null;
+  const advice = p.needsUsageSignin || link ? html`${p.needsUsageSignin ? html`<span class="u-signin-advice">${t(p.id === "claude" ? "usagePanel.loginEnded" : "usagePanel.usageAddSignin")}</span>` : null}${link}` : null;
   if (!agents) {
     // As before (M-3248): the server's own mark, when this page cannot list the agents.
     // M-4801 (agy): with the link the bubble is a region (focus can move into it), not a tooltip that hides on blur.

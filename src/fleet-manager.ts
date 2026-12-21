@@ -30111,6 +30111,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   get profileSignIns(): ProfileSignIns {
     return this.profileSignInsInstance ??= new ProfileSignIns({
       // M-4464: a usage sign-in only for a profile M-4298 offers one to (an AgEnD-saved setup-token); its own folder, so the setup-token's suppression does not apply.
+      defaultUsageView: profile => usageSigninView(this.dataDir, profile),
       busy: (backend, profile, usage) => usage && backend === "claude-code" && this.usageSigninBusy.has(profile.toLowerCase()),
       allowed:(backend,profile,usage)=>usage?backend==="claude-code"&&this.usageSigninOffered(profile):backend!=="claude-code"||!claudeSubscriptionSuppressed(this.dataDir,profile),
       lock: this.loginWindow,
@@ -30737,7 +30738,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const tick = (delay: number) => {
       this.usageSigninKeeper = setTimeout(() => {
         this.pruneDefaultUsageGrants();
-        void keepUsageSigninsAlive(this.dataDir, this.usageSigninStatus)
+        void keepUsageSigninsAlive(this.dataDir, this.usageSigninStatus, Date.now, profile =>
+          this.usageSigninOffered(profile) && (isDefaultUsageTarget(profile) || accountFolderExists(this.dataDir, "claude-code", profile)))
           .catch(err => this.logger.debug({ err: (err as Error).message }, "Usage sign-in keep-alive pass failed"))
           .finally(() => { if (this.usageSigninKeeper) tick(USAGE_SIGNIN_CHECK_MS); });
       }, delay);
