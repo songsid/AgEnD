@@ -135,7 +135,7 @@ describe("the scan", () => {
     const db = new Database(path); db.prepare("INSERT INTO gen_metadata VALUES (?, ?)").run(1, gen({ id: "r2", model: "m", at: T(10) })); db.close();
     expect(scanAntigravityUsage(input(c, { [u.key]: { sig: u.sig, after: u.after } }, first.index)).instances[0]!.updates[0]!.turns.map(t => t.t)).toEqual([T(10)]);
   });
-  it("ignores symlinked .db entries inside a conversations directory without following them", () => {
+  it("ignores symlinked .db and .db-wal entries inside a conversations directory without following them", () => {
     const c = conversations();
     const outside = join(c.root, "outside.db");
     const db = new Database(outside);
@@ -144,6 +144,10 @@ describe("the scan", () => {
     db.prepare("INSERT INTO gen_metadata VALUES (?, ?)").run(0, gen({ id: "escaped", model: "gemini-4-neon", out: 999, at: T(9) }));
     db.close();
     symlinkSync(outside, join(c.dir, "linked.db"));
+    const regular = c.make("wal-linked", c.cwd, T(8), [[0, gen({ id: "wal-escaped", model: "gemini-4-neon", out: 123, at: T(9) })]]);
+    const outsideWal = join(c.root, "outside-wal");
+    writeFileSync(outsideWal, "");
+    symlinkSync(outsideWal, `${regular}-wal`);
     const r = scanAntigravityUsage(input(c)).instances[0]!;
     expect([r.failed, r.live, r.updates]).toEqual([false, [], []]);
   });
