@@ -2,7 +2,7 @@ import { EventEmitter } from "node:events";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { ChannelType, MessageType, PermissionFlagsBits as P, Status } from "discord.js";
+import { type Client, ChannelType, MessageType, PermissionFlagsBits as P, Status } from "discord.js";
 import { afterEach, expect, it, vi } from "vitest";
 import { DiscordAdapter } from "../src/channel/adapters/discord.js";
 import { SubTopicDiscord } from "../src/sub-topic-discord.js";
@@ -43,21 +43,20 @@ async function rig() {
     guild: { members: { fetch: async ({ user }: any) => ({ id: user, user: { bot: user === "bot" }, isCommunicationDisabled: () => false }) } },
     send: vi.fn(async (payload: any) => { posts.push(payload); return starter; }),
   };
-  let gateway: any;
+  class MockGateway extends EventEmitter {
+    user = { id: "bot", username: "bot", setActivity: vi.fn() };
+    ws = { status: Status.Ready, shards: new Map() };
+    channels = { fetch: async (id: string) => id === "2" ? parent : id === "3" ? thread : null };
+    ready = false;
+    isReady() { return this.ready; }
+    async login() { this.ready = true; this.emit("clientReady", this); return "test"; }
+    destroy() { this.ready = false; }
+  }
+  const gateway = new MockGateway();
   const access = { isAllowed: vi.fn(() => true) } as any;
   const adapter = new DiscordAdapter({
     id: "discord", guildId: "1", inboxDir: dir, accessManager: access, registerCommands: false, botToken: "test",
-    clientFactory: () => {
-      const client = Object.assign(new EventEmitter(), {
-        user: { id: "bot", username: "bot", setActivity: vi.fn() },
-        ws: { status: Status.Ready, shards: new Map() }, ready: false,
-        channels: { fetch: async (id: string) => id === "2" ? parent : id === "3" ? thread : null },
-        isReady() { return this.ready; },
-        async login() { this.ready = true; this.emit("clientReady", this); return "test"; },
-        destroy() { this.ready = false; },
-      });
-      return gateway = client;
-    },
+    clientFactory: () => gateway as unknown as Client,
   });
   cleanup.push(async () => { await adapter.stop(); rmSync(dir, { recursive: true, force: true }); });
   await adapter.start();
@@ -79,7 +78,7 @@ it("runs the Discord adapter against a mock gateway, backfills once across races
   await bridge.link("child", h.route);
   expect(h.posts.map(p => p.content)).toEqual(["Plan", "Plan\nhttps://example.org/ui/chat/child"]);
   expect(h.starter.startThread).toHaveBeenCalledExactlyOnceWith({ name: "Plan", autoArchiveDuration: 1440 });
-  const delivered = vi.fn(async () => {});
+  const delivered = vi.fn<Parameters<SubTopicDiscord["receive"]>[2]>(async () => {});
   const work: unknown[] = [];
   h.adapter.on("message", msg => work.push(bridge.receive(msg, () => h.route, delivered)));
   h.send(); h.send(); h.send({ id: "7", webhookId: "hook" }); h.send({ id: "8", system: true });
@@ -154,7 +153,7 @@ it.each([
   const { h, fm } = await fleetRig();
   fm.fleetConfig.web.echo_to_channel = true;
   await fm.childThreads().link("child", fm.childRoute("child"));
-  const delivered = vi.spyOn(fm, "deliverHumanToInstance").mockResolvedValue(true);
+  const delivered = vi.spyOn(fm as FleetManager, "deliverHumanToInstance").mockResolvedValue(true);
   const work: Promise<void>[] = [];
   h.adapter.on("message", msg => work.push(fm.handleInboundMessage(msg)));
   h.userPermits[scope] &= ~bit;
@@ -167,7 +166,7 @@ it.each([
   await Promise.all(work);
   expect(delivered).toHaveBeenCalledOnce();
   h.userPermits[scope] &= ~bit;
-  expect(await delivered.mock.calls[0][4].beforeInput()).toBe(false);
+  expect(await delivered.mock.calls[0][4]?.beforeInput?.()).toBe(false);
 });
 
 it.each([
@@ -193,7 +192,7 @@ it.each(["archive", "detach"])("consumes stale thread text after %s without ordi
     expect(h.thread.archived).toBe(true);
   } else delete fm.fleetConfig.instances.dev.topic_id;
   const fallback = vi.spyOn(fm, "handleInboundMessageCore").mockResolvedValue(undefined);
-  const delivered = vi.spyOn(fm, "deliverHumanToInstance").mockResolvedValue(true);
+  const delivered = vi.spyOn(fm as FleetManager, "deliverHumanToInstance").mockResolvedValue(true);
   const work: Promise<void>[] = [];
   h.adapter.on("message", msg => work.push(fm.handleInboundMessage(msg)));
   h.send({ id: "10" });
@@ -213,7 +212,7 @@ it("Fleet backfill excludes opt-outs, archived children and private fleets, and 
   fm.backfillChildThreads();
   await vi.waitFor(() => expect(h.posts).toHaveLength(2));
   expect(h.posts.map(p => p.content)).toEqual(["Plan", "Plan\nhttps://example.org/ui/chat/child"]);
-  const delivered = vi.spyOn(fm, "deliverHumanToInstance").mockResolvedValue(true);
+  const delivered = vi.spyOn(fm as FleetManager, "deliverHumanToInstance").mockResolvedValue(true);
   const work: unknown[] = [];
   h.adapter.on("message", msg => work.push(fm.handleInboundMessage(msg)));
   h.access.isAllowed.mockReturnValue(false);
@@ -225,9 +224,9 @@ it("Fleet backfill excludes opt-outs, archived children and private fleets, and 
   await Promise.all(work);
   expect(delivered).toHaveBeenCalledOnce();
   expect(delivered.mock.calls[0][2]).toMatchObject({ platform: "discord", platform_message_id: "7" });
-  expect(await delivered.mock.calls[0][4].beforeInput()).toBe(true);
+  expect(await delivered.mock.calls[0][4]?.beforeInput?.()).toBe(true);
   h.access.isAllowed.mockReturnValue(false);
-  expect(await delivered.mock.calls[0][4].beforeInput()).toBe(false);
+  expect(await delivered.mock.calls[0][4]?.beforeInput?.()).toBe(false);
   fm.emitSseEvent("message", { instance: "child", role: "user", sender: "Person", text: "From web", retryOwner: "admin", messageId: "w1" });
   fm.instanceIpcClients.set("child", { send: () => true });
   await fm.handleOutboundFromInstance("child", { type: "fleet_outbound", tool: "reply", args: { text: "Final" }, requestId: 1 });
