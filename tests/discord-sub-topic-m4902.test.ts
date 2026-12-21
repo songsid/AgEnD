@@ -17,7 +17,7 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
-async function rig() {
+async function rig(adapterId = "discord") {
   const dir = mkdtempSync(join(tmpdir(), "discord-child-"));
   vi.stubEnv("AGEND_HOME", dir);
   const file = join(dir, "links");
@@ -56,7 +56,7 @@ async function rig() {
   const gateway = new MockGateway();
   const access = { isAllowed: vi.fn(() => true) } as any;
   const adapter = new DiscordAdapter({
-    id: "discord", guildId: "1", inboxDir: dir, accessManager: access, registerCommands: false, botToken: "test",
+    id: adapterId, guildId: "1", inboxDir: dir, accessManager: access, registerCommands: false, botToken: "test",
     clientFactory: () => gateway as unknown as Client,
   });
   cleanup.push(async () => { await adapter.stop(); rmSync(dir, { recursive: true, force: true }); });
@@ -377,6 +377,41 @@ it("rejects bots, non-admins, fabricated origins, non-text rooms and stale bindi
   config.instances.dev.topic_id = "other";
   expect(await issue()).toBe(t("subtopic.channel"));
   expect(start).not.toHaveBeenCalled();
+});
+
+it("refuses an admin of another Discord adapter in the same guild, including a rebind at commit", async () => {
+  const second = await rig("second");
+  const { fm, h, config, issue, ctl, dispatch, create, tell } = await slashRig();
+  const channel = { ...config.channel, id: "second", access: { mode: "locked", allowed_users: ["other"] } };
+  config.channels = [config.channel, channel];
+  fm.adapters.set("second", second.adapter);
+  fm.worlds.set("second", new AdapterWorld("second", second.adapter, second.access, channel));
+  config.instances.dev.channel_id = "second";
+  expect(fm.discordParent("dev").adapter).toBe(second.adapter);
+  expect(fm.isFleetAdmin("user", "discord")).toBe(true);
+  expect(fm.isFleetAdmin("user", "second")).toBe(false);
+  const start = vi.spyOn(ctl, "start");
+  expect(await issue()).toBe(t("slash.other_bot"));
+
+  // The dispatcher already refused. Exercise the handler's own check with the same native interaction.
+  const respond = vi.fn();
+  await fm.handleSubTopicSlash({ ...dispatch.mock.calls[0]![0], respond }, "discord", h.adapter);
+  expect(respond).toHaveBeenCalledWith(t("subtopic.channel"));
+  expect(start).not.toHaveBeenCalled();
+  expect(create).not.toHaveBeenCalled();
+
+  config.instances.dev.channel_id = "discord";
+  const original = create.getMockImplementation()!;
+  create.mockImplementationOnce((args, sub) => {
+    config.instances.dev.channel_id = "second";
+    return original(args, sub);
+  });
+  expect(await issue()).toBe(t("subtopic.unconfirmed"));
+  expect(create).toHaveBeenCalledOnce();
+  expect(Object.keys(config.instances)).toEqual(["dev"]);
+  expect(tell).not.toHaveBeenCalled();
+  expect(h.posts).toEqual([]);
+  expect(second.posts).toEqual([]);
 });
 
 it.each(["admin", "channel", "adapter"])("rechecks the %s at create commit", async what => {
