@@ -2,12 +2,13 @@ import { EventEmitter } from "node:events";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { type Client, ChannelType, MessageType, PermissionFlagsBits as P, Status } from "discord.js";
+import { type Client, ChannelType, MessageFlags, MessageType, PermissionFlagsBits as P, Status } from "discord.js";
 import { afterEach, expect, it, vi } from "vitest";
 import { DiscordAdapter } from "../src/channel/adapters/discord.js";
 import { SubTopicDiscord } from "../src/sub-topic-discord.js";
 import { FleetManager } from "../src/fleet-manager.js";
 import { AdapterWorld } from "../src/adapter-world.js";
+import { t } from "../src/locale.js";
 
 const cleanup: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -16,7 +17,7 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
-async function rig() {
+async function rig(adapterId = "discord") {
   const dir = mkdtempSync(join(tmpdir(), "discord-child-"));
   vi.stubEnv("AGEND_HOME", dir);
   const file = join(dir, "links");
@@ -55,7 +56,7 @@ async function rig() {
   const gateway = new MockGateway();
   const access = { isAllowed: vi.fn(() => true) } as any;
   const adapter = new DiscordAdapter({
-    id: "discord", guildId: "1", inboxDir: dir, accessManager: access, registerCommands: false, botToken: "test",
+    id: adapterId, guildId: "1", inboxDir: dir, accessManager: access, registerCommands: false, botToken: "test",
     clientFactory: () => gateway as unknown as Client,
   });
   cleanup.push(async () => { await adapter.stop(); rmSync(dir, { recursive: true, force: true }); });
@@ -68,7 +69,7 @@ async function rig() {
     url: "https://example.org/ui/chat/child", port: adapter.subTopicChannel(), current: () => true };
   const restart = () => new SubTopicDiscord(file, () => {});
   const bridge = restart();
-  return { userPermits, dir, file, thread, parent, starter, adapter, access, route, send, posts, bridge, restart, deny: (bit: bigint) => { permits &= ~bit; } };
+  return { gateway, userPermits, dir, file, thread, parent, starter, adapter, access, route, send, posts, bridge, restart, deny: (bit: bigint) => { permits &= ~bit; } };
 }
 
 it("runs the Discord adapter against a mock gateway, backfills once across races and restarts, and scopes every copy", async () => {
@@ -255,6 +256,65 @@ it("Fleet backfill excludes opt-outs, archived children and private fleets, and 
   expect(h.posts.at(-1).content).toMatch(/7 days|7 天/);
 });
 
+it("echoes only the text of button and plain replies in order after a backfilled thread receives a message", async () => {
+  const { h, fm } = await fleetRig();
+  cleanup.unshift(async () => { fm.replyButtonsCtl?.stop(); fm.replyButtonsStore?.close(); });
+  fm.fleetConfig.web.echo_to_channel = true;
+  fm.backfillChildThreads();
+  await vi.waitFor(() => expect(h.posts).toHaveLength(2));
+  const delivered = vi.spyOn(fm as FleetManager, "deliverHumanToInstance").mockResolvedValue(true);
+  const work: Promise<void>[] = [];
+  h.adapter.on("message", msg => work.push(fm.handleInboundMessage(msg)));
+  h.send({ content: "Hi" });
+  await Promise.all(work);
+  expect(delivered).toHaveBeenCalledOnce();
+
+  fm.instanceIpcClients.set("child", { send: () => true });
+  const labels = ["One", "Two", "Three", "Four"];
+  const buttons = labels.map(label => ({ label, value: "web-only-" + label }));
+  const reply = (id: number, text: string, choices = true) => fm.handleOutboundFromInstance("child", {
+    type: "fleet_outbound", tool: "reply", adapterId: "discord", fleetRequestId: "tool_" + id,
+    args: { text, ...(choices ? { buttons } : {}) },
+  });
+  await reply(1, "Choose @everyone");
+  await reply(2, "Another choice");
+  await reply(3, "Plain reply", false);
+  await vi.waitFor(() => expect(h.posts.at(-1)?.content).toBe("Plain reply"));
+
+  const rows = fm.webChatHistory.list("child");
+  expect(rows.map((row: { text: string }) => row.text)).toEqual(["Hi", "Choose @everyone", "Another choice", "Plain reply"]);
+  expect(rows[1].buttons).toMatchObject({ labels, state: "open" });
+  expect(rows[2].buttons).toMatchObject({ labels, state: "open" });
+  expect(h.parent.send).toHaveBeenCalledOnce();
+  const copies = h.posts.slice(2);
+  expect(copies.map(p => p.content)).toEqual(["Choose @everyone", "Another choice", "Plain reply"]);
+  for (const copy of copies) {
+    expect(copy.allowedMentions).toEqual({ parse: [] });
+    expect(copy.components).toBeUndefined();
+    expect(JSON.stringify(copy)).not.toContain("web-only-");
+  }
+});
+
+it("keeps the local reply and privacy checks when a child message has buttons", async () => {
+  const { fm } = await fleetRig();
+  fm.fleetConfig.web.echo_to_channel = true;
+  await fm.childThreads().link("child", fm.childRoute("child"));
+  const echo = vi.spyOn(fm.childThreads(), "echo").mockResolvedValue(undefined);
+  const message = { instance: "child", role: "agent", sender: "child", text: "Question",
+    buttons: { id: "a".repeat(32), state: "open", labels: ["Yes", "No"] } };
+  fm.emitSseEvent("message", message, false);
+  fm.emitSseEvent("message", { ...message, channel: true }, true);
+  fm.emitSseEvent("message", { ...message, cards: [{}] }, true);
+  fm.emitSseEvent("message", { ...message, secretRequest: {} }, true);
+  fm.emitSseEvent("message", { ...message, character: "scene" }, true);
+  fm.fleetConfig.web.echo_to_channel = false;
+  fm.emitSseEvent("message", message, true);
+  expect(echo).not.toHaveBeenCalled();
+  fm.fleetConfig.web.echo_to_channel = true;
+  fm.emitSseEvent("message", message, true);
+  expect(echo).toHaveBeenCalledOnce();
+});
+
 it("rejects wrong bot, wrong guild and revoked parent rights", async () => {
   const h = await rig();
   await h.bridge.link("child", h.route);
@@ -300,4 +360,145 @@ it("rechecks the live route across awaits, suppresses old posts and reuses the s
   await second.receive(rows[1], () => h.route, deliver);
   expect(active).toBe(false);
   expect(deliver).not.toHaveBeenCalled();
+});
+
+async function slashRig() {
+  const { fm, h } = await fleetRig();
+  const config = fm.fleetConfig;
+  config.web.echo_to_channel = true;
+  config.channel.access.allowed_users = ["user"];
+  config.instances = { dev: config.instances.dev };
+  fm.adapters.set("discord", h.adapter);
+  fm.routing.rebuild(config);
+  const ctl = fm.subTopics();
+  const create = vi.fn(async (args: any, sub: any) => {
+    const error = sub.admit();
+    if (error) return { error };
+    config.instances[sub.name] = { working_directory: args.directory, parent: sub.parent, sub_topic: sub.record };
+    return { name: sub.name };
+  });
+  const tell = vi.fn(async () => true);
+  Object.assign(ctl.host, { create, tell, chatLine: vi.fn(), history: () => [], save: vi.fn() });
+  const dispatch = vi.fn((data: any) => fm.dispatchSlash(data, "discord", h.adapter));
+  h.adapter.on("slash_command", dispatch);
+  async function issue(over = {}) {
+    const editReply = vi.fn(async (_body: any) => ({ id: "reply" }));
+    const deferReply = vi.fn(async () => {});
+    const count = dispatch.mock.calls.length;
+    h.gateway.emit("interactionCreate", {
+      id: "event", isButton: () => false, isStringSelectMenu: () => false, isChatInputCommand: () => true,
+      commandName: "subtopic", channelId: "2", channel: h.parent, guildId: "1", createdTimestamp: Date.now(),
+      user: { id: "user", username: "Ann", bot: false }, deferReply, editReply,
+      options: { data: [{ name: "title", value: "Plan" }, { name: "brief", value: "Private instructions" }] }, ...over,
+    });
+    await vi.waitFor(() => expect(dispatch).toHaveBeenCalledTimes(count + 1));
+    await dispatch.mock.results[count]!.value;
+    expect(deferReply).toHaveBeenCalledWith({ flags: MessageFlags.Ephemeral });
+    expect(editReply).toHaveBeenCalledOnce();
+    return editReply.mock.calls[0]![0].content;
+  }
+  return { fm, h, ctl, config, issue, create, tell, dispatch };
+}
+
+it("starts through the real Discord slash and controller paths, with one title-only thread", async () => {
+  const { h, issue, create, tell } = await slashRig();
+  expect(await issue()).toBe(t("subtopic.created"));
+  expect(create).toHaveBeenCalledOnce();
+  expect(create.mock.calls[0]![1]).toMatchObject({ parent: "dev", record: { title: "Plan", started_by: "Ann" } });
+  expect(tell).toHaveBeenCalledWith(expect.any(String), expect.stringContaining("Private instructions"));
+  expect(h.starter.startThread).toHaveBeenCalledOnce();
+  expect(h.posts.map(p => p.content)).toEqual(["Plan", "Plan"]);
+});
+
+it("keeps the web child when thread permission is missing", async () => {
+  const { h, issue, create } = await slashRig();
+  h.deny(P.CreatePublicThreads);
+  expect(await issue()).toBe(t("subtopic.web_only"));
+  expect(create).toHaveBeenCalledOnce();
+  expect(h.starter.startThread).not.toHaveBeenCalled();
+});
+
+it("rejects bots, non-admins, fabricated origins, non-text rooms and stale bindings", async () => {
+  const { h, fm, ctl, issue, config, dispatch } = await slashRig();
+  const start = vi.spyOn(ctl, "start");
+  expect(await issue({ user: { id: "user", bot: true } })).toBe(t("admin.required"));
+  expect(await issue({ user: { id: "other", bot: false } })).toBe(t("admin.required"));
+  expect(await issue({ channel: h.thread })).toBe(t("subtopic.channel"));
+  const data = dispatch.mock.calls[2]![0];
+  const respond = vi.fn();
+  await fm.dispatchSlash({ ...data, guildText: true, humanOrigin: { ...data.humanOrigin }, respond }, "discord", h.adapter);
+  expect(respond).toHaveBeenCalledWith(t("admin.required"));
+  await fm.dispatchSlash({ ...data, guildText: true, userId: "user", humanOrigin: dispatch.mock.calls[1]![0].humanOrigin, respond }, "discord", h.adapter);
+  expect(respond).toHaveBeenLastCalledWith(t("admin.required"));
+  config.web.echo_to_channel = false;
+  expect(await issue()).toBe(t("subtopic.sharing_off"));
+  config.web.echo_to_channel = true;
+  config.instances.dev.topic_id = "other";
+  expect(await issue()).toBe(t("subtopic.channel"));
+  expect(start).not.toHaveBeenCalled();
+});
+
+it("refuses an admin of another Discord adapter in the same guild, including a rebind at commit", async () => {
+  const second = await rig("second");
+  const { fm, h, config, issue, ctl, dispatch, create, tell } = await slashRig();
+  const channel = { ...config.channel, id: "second", access: { mode: "locked", allowed_users: ["other"] } };
+  config.channels = [config.channel, channel];
+  fm.adapters.set("second", second.adapter);
+  fm.worlds.set("second", new AdapterWorld("second", second.adapter, second.access, channel));
+  config.instances.dev.channel_id = "second";
+  expect(fm.discordParent("dev").adapter).toBe(second.adapter);
+  expect(fm.isFleetAdmin("user", "discord")).toBe(true);
+  expect(fm.isFleetAdmin("user", "second")).toBe(false);
+  const start = vi.spyOn(ctl, "start");
+  expect(await issue()).toBe(t("slash.other_bot"));
+
+  // The dispatcher already refused. Exercise the handler's own check with the same native interaction.
+  const respond = vi.fn();
+  await fm.handleSubTopicSlash({ ...dispatch.mock.calls[0]![0], respond }, "discord", h.adapter);
+  expect(respond).toHaveBeenCalledWith(t("subtopic.channel"));
+  expect(start).not.toHaveBeenCalled();
+  expect(create).not.toHaveBeenCalled();
+
+  config.instances.dev.channel_id = "discord";
+  const original = create.getMockImplementation()!;
+  create.mockImplementationOnce((args, sub) => {
+    config.instances.dev.channel_id = "second";
+    return original(args, sub);
+  });
+  expect(await issue()).toBe(t("subtopic.unconfirmed"));
+  expect(create).toHaveBeenCalledOnce();
+  expect(Object.keys(config.instances)).toEqual(["dev"]);
+  expect(tell).not.toHaveBeenCalled();
+  expect(h.posts).toEqual([]);
+  expect(second.posts).toEqual([]);
+});
+
+it.each(["admin", "channel", "adapter"])("rechecks the %s at create commit", async what => {
+  const { config, create, fm, h, issue, tell } = await slashRig();
+  const original = create.getMockImplementation()!;
+  create.mockImplementationOnce((args, sub) => {
+    if (what === "admin") config.channel.access.allowed_users = [];
+    if (what === "channel") config.instances.dev.topic_id = "other";
+    if (what === "adapter") fm.adapters.delete("discord");
+    return original(args, sub);
+  });
+  expect(await issue()).toBe(t("subtopic.unconfirmed"));
+  expect(create).toHaveBeenCalledOnce();
+  expect(tell).not.toHaveBeenCalled();
+  expect(h.posts).toEqual([]);
+});
+
+it("returns localized title, depth and cap refusals without creating a child", async () => {
+  const { create, config, issue } = await slashRig();
+  expect(await issue({ options: { data: [] } })).toBe(t("subtopic.title"));
+  config.instances.dev.parent = "another";
+  expect(await issue()).toBe(t("subtopic.channel"));
+  delete config.instances.dev.parent;
+  for (let n = 1; n <= 3; n++) config.instances["dev-sub" + n] = { parent: "dev",
+    sub_topic: { title: "Plan", started_at: "today", state: "open", folder: "folder" } };
+  expect(await issue()).toBe(t("subtopic.limit"));
+  for (let n = 1; n <= 10; n++) config.instances["dev-sub" + n] = { parent: "other" + n,
+    sub_topic: { title: "Plan", started_at: "today", state: "open", folder: "folder" } };
+  expect(await issue()).toBe(t("subtopic.limit"));
+  expect(create).not.toHaveBeenCalled();
 });

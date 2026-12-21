@@ -1,3 +1,4 @@
+import { SUB_TOPIC_TITLE_MAX, SUB_TOPIC_BRIEF_MAX } from "../../sub-topic.js";
 import { DiscordSubTopic } from "./discord-sub-topic.js";
 import { downloadEmbedImage } from "../embed-download.js";
 import {
@@ -1021,6 +1022,7 @@ export class DiscordAdapter extends EventEmitter implements ChannelAdapter {
             }
             this.emitFromClient(client, generation, "slash_command", {
               command: interaction.commandName,
+              ...(interaction.commandName === "subtopic" ? { guildText: interaction.channel?.type === ChannelType.GuildText } : {}),
               channelId: interaction.channelId,
               channelName,
               guildId: interaction.guildId ?? undefined,
@@ -1499,6 +1501,13 @@ export class DiscordAdapter extends EventEmitter implements ChannelAdapter {
           {
             name: "q", description: slashLock("q") + t("slash.q"),
             options: [{ name: "message", description: t("slash.q_message"), type: 3, required: true, autocomplete: true }],
+          },
+          {
+            name: "subtopic", description: slashLock("subtopic") + t("slash.subtopic"),
+            options: [
+              { name: "title", description: t("slash.subtopic_title"), type: ApplicationCommandOptionType.String, required: true, maxLength: SUB_TOPIC_TITLE_MAX },
+              { name: "brief", description: t("slash.subtopic_brief"), type: ApplicationCommandOptionType.String, required: false, maxLength: SUB_TOPIC_BRIEF_MAX },
+            ],
           },
           { name: "status", description: slashLock("status") + t("slash.status") },
           { name: "sysinfo", description: slashLock("sysinfo") + t("slash.sysinfo") },

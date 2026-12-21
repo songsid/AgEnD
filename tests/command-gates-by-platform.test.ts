@@ -216,6 +216,7 @@ const TG_EXPECTED: Array<{ name: string; text: string; label: string; general: T
   { name: "start", text: "/start", label: "start", general: PASS_, fleet: PASS_, classic: PASS_ /* replaced: see the /start tests */, none: "pass" },
   { name: "stop", text: "/stop", label: "stop", general: PASS_, fleet: PASS_, classic: CA_ONLY, none: "refuse" },
   { name: "chat", text: "/chat hi", label: "agent", general: PASS_, fleet: PASS_, classic: ALL, none: "pass" },
+  { name: "subtopic", text: "/subtopic", label: "subtopic", general: PASS_, fleet: PASS_, classic: PASS_, none: "pass" },
   { name: "q", text: "/q", label: "q", general: PASS_, fleet: PASS_, classic: PASS_, none: "pass" },
   { name: "load", text: "/load f.json", label: "load", general: PASS_, fleet: PASS_, classic: PASS_, none: "pass" },
   // fleet topic: NO check; ClassicBot chat: a ClassicBot admin only (a fleet admin alone is refused)
