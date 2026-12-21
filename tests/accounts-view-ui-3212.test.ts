@@ -248,3 +248,17 @@ describe("Settings → Agents → Accounts (#3212)", () => {
     finally { (globalThis as any).fetch = fetchFake; }
   });
 });
+
+it.each(["en", "zh-TW"])("Default usage card agrees with the dialog after a failed renewal (#5675, %s)", async lang => {
+  i18n.setLang(lang, { store: false });
+  view = { clis: [{ ...VIEW.clis[0], rows: [{ ...VIEW.clis[0]!.rows[0],
+    credential: { source: "managed", kind: "setup-token", state: "verified" },
+    usageSignin: { connected: false, defaultTarget: "@default-12345678-1234-1234-1234-123456789abc-3",
+      renewalPending: true, keepAlive: true, meterSource: "agent", lastOutcome: "transient" },
+  }] }] };
+  await mount();
+  const line = card("claude-code").querySelector("[data-usage-signin]");
+  expect(text(line.querySelector(".s-auth-state"))).toBe(lang === "en" ? "Sign in again" : "需要重新登入");
+  expect(text(line.querySelector(".btn-primary"))).toBe(lang === "en" ? "Sign in again" : "重新登入");
+  expect(line.querySelector("[data-usage-renew]")).toBeNull();
+});

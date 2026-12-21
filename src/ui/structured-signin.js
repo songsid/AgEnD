@@ -13,6 +13,7 @@ export const SIGNIN_STRINGS = {
     // M-3238: the provider's page and its code as numbered steps.
     stepOpen: "Open sign-in page", stepCode: "Enter this code on that page", stepBack: "Come back here when you're done. This page updates by itself.",
     copy: "Copy", copyLink: "Copy link", copied: "Copied",
+    usageRequired: "Sign in again", usageReconnect: "Sign in again",
     cancel: "Cancel connecting", signIn: "Connect account", signInAgain: "Reconnect", later: "Connect later", submit: "Submit {0}",
     relogin: "Reconnect {0}? It disconnects its current account first.", reloginReplace: "Reconnect {0}? The new connection replaces the account it uses now.", ready: "You can continue setup.",
     field_code: "Paste the authorization code", field_start_url: "Organization Start URL", field_region: "AWS region",
@@ -58,6 +59,7 @@ export const SIGNIN_STRINGS = {
     openProvider: "前往官方網站完成授權", deviceCode: "授權碼：", answerSent: "已送出。等待下一個畫面；不會重複送出。",
     stepOpen: "開啟登入頁面", stepCode: "在那個頁面輸入這組授權碼", stepBack: "完成後回到這裡，這個畫面會自動更新。",
     copy: "複製", copyLink: "複製連結", copied: "已複製",
+    usageRequired: "需要重新登入", usageReconnect: "重新登入",
     cancel: "取消連接", signIn: "連接帳號", signInAgain: "重新連接", later: "稍後連接", submit: "送出{0}",
     relogin: "要重新連接 {0} 嗎？會先撤銷目前帳號的連接。", reloginReplace: "要重新連接 {0} 嗎？新的連接會取代目前使用的帳號。", ready: "可以繼續設定了。",
     field_code: "貼上取得的授權碼", field_start_url: "組織的 Start URL", field_region: "AWS 區域",
@@ -190,6 +192,7 @@ export function mountStructuredSignIns(root, { endpoint, fetcher = fetch, change
       const single = dialog && !!focus;
       if (!single) el("h3", name(backend), card);
       const state = single && backend === "claude-code" && view.claudeAgentOnly ? "invalid" : view.states[backend], pending = view.pending.includes(backend), skipped = view.skipped.includes(backend);
+      const usageRequired = backend === "claude-code" && view.usageRenewalNeeded === true;
       const login = view.login?.backend === backend ? view.login : null;
       const active = login && login.phase !== "done" && !(login.phase === "failed" && login.reason);
       let url = null;
@@ -198,7 +201,7 @@ export function mountStructuredSignIns(root, { endpoint, fetcher = fetch, change
       // "Console only" is the first-run list's word for a CLI it does not sign in; Settings → Accounts (`dialog`, or a computer's own sign-in) does, so there it is a sign-in that is needed.
       // While the steps show, the one-account dialog does not repeat "Not connected" above them.
       const missing = backend === "claude-code" && !machine ? "claudeUnavailable" : "notInstalled";
-      if (!(single && active)) el("p", tr(skipped ? "skipped" : state === "valid" ? "valid" : state === "not_installed" ? missing : state === "console_only" && !(dialog || machine) ? "consoleOnly" : "needed"), card);
+      if (!(single && active)) el("p", tr(usageRequired ? "usageRequired" : skipped ? "skipped" : state === "valid" ? "valid" : state === "not_installed" ? missing : state === "console_only" && !(dialog || machine) ? "consoleOnly" : "needed"), card);
       if (active) {
         if (!(single && stepped)) el("p", login.phase === "waiting" || login.phase === "starting" ? tr("waiting") : tr("login", phaseName(login.phase)), card);
         if (login.phase === "method" && login.canAct) for (const choice of login.choices || []) {
@@ -244,8 +247,8 @@ export function mountStructuredSignIns(root, { endpoint, fetcher = fetch, change
         // Ridge #3321 S01: the question names THIS card's CLI, and says what a sign-in again does to it — only Kiro signs out
         // first (logoutArgv); Claude Code and Codex sign in again over the account they have. The dashboard passes its own
         // in-app confirmation (`ask`); the setup page, which loads nothing else, keeps the browser's.
-        if (usable) button(card, tr(state === "valid" ? "signInAgain" : "signIn"), async () => {
-          const relogin = state === "valid";
+        if (usable) button(card, tr(usageRequired ? "usageReconnect" : state === "valid" ? "signInAgain" : "signIn"), async () => {
+          const relogin = usageRequired || state === "valid";
           if (relogin && !machine) {
             const question = tr(backend === "kiro-cli" ? "relogin" : "reloginReplace", name(backend));
             if (!(await (ask ? ask(question, name(backend)) : globalThis.confirm(question)))) return;

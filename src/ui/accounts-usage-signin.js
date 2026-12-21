@@ -29,6 +29,7 @@ register("accountsUsageSignin", {
     renewCost: "This uses a little of your quota.",
     renewed: "Usage sign-in renewed.",
     stillPending: "Renewal is still pending. Sign in again to see your plan and model limits.",
+    required: "Sign in again",
     pending: "Renewal pending",
     pendingHint: "Claude hasn't renewed this usage sign-in yet. You can sign in again to see your plan and model limits.",
     ended: "This usage sign-in has ended. Sign in again to read usage.",
@@ -52,6 +53,7 @@ register("accountsUsageSignin", {
     renewCost: "這會用掉少量額度。",
     renewed: "用量登入已更新。",
     stillPending: "用量登入仍在等待更新。請重新登入，查看方案和各模型的限額。",
+    required: "需要重新登入",
     pending: "等待更新",
     pendingHint: "Claude 尚未更新這個用量登入。你可以重新登入，查看方案和各模型的限額。",
     ended: "這個用量登入已結束。重新登入才能讀取用量。",
@@ -100,14 +102,15 @@ export function UsageSigninLine({ row, onSaved, blocked = false }) {
     } finally { if (live.current) setBusy(false); }
   };
   const state = u.ended ? "ended" : u.renewalPending ? "pending" : u.connected ? "connected" : "none";
+  const required = u.defaultTarget && (state === "pending" || state === "ended");
   const needsSignIn = state !== "connected" || u.endsSoon === true || (retry && u.canRenew);
   return html`<div class="s-account-usage-signin s-account-title-bar" data-usage-signin=${state}>
     <span class="s-usage-signin-head s-account-title-left">
       <span class="s-usage-signin-label" data-usage-signin-pending=${state === "pending" ? "" : null}>
         <strong>${tu("label")}</strong>
-        <${InfoTip} text=${state === "pending" ? html`<span>${tu("pendingHint")}</span><span>${tu("hint")}</span>` : tu("hint")} name=${tu("label")} />
+        <${InfoTip} text=${state === "pending" && !required ? html`<span>${tu("pendingHint")}</span><span>${tu("hint")}</span>` : tu("hint")} name=${tu("label")} />
       </span>
-      <span class=${`tag s-auth-state is-${state === "connected" ? "usable" : state === "ended" ? "not_signed_in" : "unknown"}`}>${state === "connected" ? tu("connected") : state === "pending" ? tu("pending") : tu("notConnected")}</span>
+      <span class=${`tag s-auth-state is-${state === "connected" ? "usable" : state === "ended" ? "not_signed_in" : "unknown"}`}>${required ? tu("required") : state === "connected" ? tu("connected") : state === "pending" ? tu("pending") : tu("notConnected")}</span>
       ${u.plan ? html`<small>${tu("plan", u.plan)}</small>` : null}</span>
     <span class="s-actions">
       ${u.canRenew ? html`<button type="button" class="btn btn-sm btn-primary" data-usage-renew disabled=${busy || blocked} onClick=${() => act({ renew: true })}>${tu("renew")}</button>` : null}
