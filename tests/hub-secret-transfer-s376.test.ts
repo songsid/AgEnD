@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
-import { SecretReceiver, SecretTransfers, type SecretLink, type SecretPacket } from "../src/hub/secret-transfer.js";
+import { secretPacket, SecretReceiver, SecretTransfers, type SecretLink, type SecretPacket } from "../src/hub/secret-transfer.js";
 import { receiveHubSecret } from "../src/hub/secret-receive.js";
 
 const target = { issuer: "i", realm: "r", person: "A", membership: 1, fleet: "f", agent: "atlas",
@@ -179,4 +179,11 @@ it("refuses new operations at 4096 live replay entries and frees space only on e
   expect(f.receiver.receive(randomUUID(), packet, apply).state).toBe("refused");
   vi.advanceTimersByTime(15000);
   expect(f.receiver.receive(randomUUID(), { ...packet, issued: Date.now() }, apply).state).toBe("deleted");
+});
+
+it("accepts Unicode agent IDs without widening the packet's secret names", () => {
+  const packet = { link: randomUUID(), issued: Date.now(), target: { ...target, agent: "開發-t123" }, name: "token", action: add };
+  expect(secretPacket.parse(packet)).toEqual(packet);
+  expect(secretPacket.safeParse({ ...packet, name: "密碼" }).success).toBe(false);
+  expect(secretPacket.safeParse({ ...packet, target: { ...target, agent: "../開發" } }).success).toBe(false);
 });

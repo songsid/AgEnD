@@ -134,3 +134,22 @@ it("reports only a use count and safe executable name for the current value", ()
   store.put("token", "new-value", { ...owner, replace: true });
   expect(store.list(false, true)).toMatchObject([{ usage: undefined }]);
 });
+
+it("keeps legacy paths and separates exact Unicode IDs even on normalizing filesystems", () => {
+  const { home } = world();
+  const legacy = "Atlas_1.2-test";
+  expect(new AgentSecretStore(home, legacy).directory).toBe(join(home, "agent-secrets", legacy));
+  const ids = ["研發", "研發-t123", "Équipe", "E\u0301quipe", "équipe", "測".repeat(100)];
+  const stores = ids.map(id => new AgentSecretStore(home, id));
+  expect(new Set(stores.map(store => store.directory)).size).toBe(ids.length);
+  for (const store of stores) {
+    expect(store.directory).toMatch(/[\\/]~[a-f0-9]{64}$/);
+    store.put("token", store.instance, { ...owner, level: "secret" });
+    expect(() => store.put("密碼", sample, owner)).toThrow("invalid_name");
+    expect(() => store.use("a".repeat(65))).toThrow("invalid_name");
+  }
+  for (const id of ids) expect(new AgentSecretStore(home, id).get("token", "raw")).toBe(id);
+  for (const id of ["", ".", "..", "../測", "測/試", "測\\試", "測\0試", "測\n", "測\ud800", "~" + "a".repeat(64)]) {
+    expect(() => new AgentSecretStore(home, id)).toThrow("invalid_name");
+  }
+});

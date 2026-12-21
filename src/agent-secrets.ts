@@ -42,6 +42,10 @@ const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[
 export function validSecretName(name: unknown): name is string {
   return typeof name === "string" && SECRET_NAME.test(name);
 }
+/** Fleet IDs can include Unicode letters. Never use this predicate for the secret's own name. */
+export function validSecretInstance(instance: unknown): instance is string {
+  return typeof instance === "string" && /^[\p{L}0-9][\p{L}\p{M}0-9._-]{0,127}$/u.test(instance);
+}
 export function validSecretValue(value: unknown): value is string {
   if (typeof value !== "string" || value.length === 0 || value.includes("\0") || LONE_SURROGATE.test(value)) return false;
   let n = 0;
