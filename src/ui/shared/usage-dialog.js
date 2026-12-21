@@ -459,10 +459,42 @@ export function setGroupMode(base, mode) {
 if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
   window.addEventListener("storage", (e) => { if (!e || e.key === GROUP_MODE_KEY || e.key === null) usageGroupStore.set({ modes: readGroupModes() }); });
 }
-/** The window that binds a login: its most used percent window (any pool, any model), or null. */
+function isAntigravity(p) {
+  if (!p) return false;
+  if (p.backend === "antigravity") return true;
+  const id = typeof p.id === "string" ? p.id : "";
+  return id === "antigravity" || id.startsWith("antigravity:") || providerTitle(p).base === "Antigravity";
+}
+function isAgyClaudeOthers(m) {
+  if (m.pool?.label === "Claude & others" || m.pool?.labelI18n?.key === "usage.metric.agy_claude_others") return true;
+  const key = m.labelI18n?.key;
+  if (key === "usage.metric.agy_claude_others" || key === "usage.metric.agy_claude_others_session" || key === "usage.metric.agy_claude_others_weekly") return true;
+  return /^Claude & others\b/i.test(String(m.label || ""));
+}
+function isAgyGemini(m) {
+  if (m.pool && typeof m.pool.label === "string") return m.pool.label === "Gemini";
+  const args = m.labelI18n?.args;
+  if (Array.isArray(args) && args[0] === "Gemini") return true;
+  return /^Gemini\s*(?:\((?:session|weekly)\)|$)/i.test(String(m.label || ""));
+}
+/**
+ * The window that binds a login: its most used percent window (any pool, any model), or null.
+ * #5676: for Antigravity, the collapsed row and collapsed group header follow the Gemini limit (weekly, or session when
+ * that is the binding Gemini window) and never surface Claude & others.
+ */
 export function bindingMetric(p) {
-  const pct = ((p && p.metrics) || []).filter((m) => m && m.type === "percent" && !m.resetPassed);
-  return pct.length ? pct.reduce((a, b) => ((b.used ?? 0) > (a.used ?? 0) ? b : a)) : null;
+  const agy = isAntigravity(p);
+  let pct = ((p && p.metrics) || []).filter((m) => m && m.type === "percent" && !m.resetPassed);
+  if (agy) {
+    const gemini = pct.filter(isAgyGemini);
+    pct = gemini.length ? gemini : pct.filter((m) => !isAgyClaudeOthers(m));
+  }
+  if (!pct.length) return null;
+  return pct.reduce((a, b) => {
+    const au = a.used ?? 0, bu = b.used ?? 0;
+    if (bu !== au) return bu > au ? b : a;
+    return agy && (Number(b.windowMs) || 0) > (Number(a.windowMs) || 0) ? b : a;
+  });
 }
 /**
  * A group's most used window, and whose: the collapsed header's number. A failed login has none. A stale login's cached
