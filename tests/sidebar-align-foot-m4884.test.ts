@@ -2,8 +2,10 @@
  * M-4884:
  * 1. Compact sidebar agent rows without meta (no reply time, no context %) keep a fixed meta column so the backend
  *    icon stays in the same column across all rows, and show "No info" (en) / 「無資訊」 (zh-TW).
- * 2. Sidebar bottom row (.side-foot.account-row) puts the Settings gear before the account pill in DOM & keyboard
- *    tab order while preserving accessible labels and M-4870/#5623 .kb-open / safe-area rules.
+ * 2. Sidebar bottom row (.side-foot.account-row) makes Settings the wide button on the left (gear + label) and the
+ *    account control a compact square status-dot button on the right (accessible name & tooltip "Signed in" / 「已登入」
+ *    when signed in, "Sign in" / 「登入」 when signed out; popover opens upward across the row) while preserving M-4870
+ *    .kb-open / safe-area rules.
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -104,8 +106,9 @@ describe("M-4884: compact row fixed meta column and placeholder", () => {
   });
 });
 
-describe("M-4884: sidebar bottom row swaps Settings gear before account pill", () => {
-  it("renders Settings gear first and account pill second in DOM/tab order with intact accessible labels (en and zh-TW)", async () => {
+describe("M-4884: sidebar bottom row makes Settings wide on the left and account a small square dot button on the right", () => {
+  it("renders wide Settings button first and dot-only account button second with intact accessible labels, tooltips, and popover (en and zh-TW)", async () => {
+    const { fire } = await import("./helpers/mini-dom.js");
     const session = { label: "Alex", tier: "admin", expiresAt: Date.now() + 3_600_000, idleMs: 600_000 };
     const { pg, i18n } = await mountSidebar([], { path: "/settings", session });
     const foot = pg.root.querySelector("#sidebar .side-foot.account-row") as any;
@@ -114,31 +117,61 @@ describe("M-4884: sidebar bottom row swaps Settings gear before account pill", (
     const direct = [...foot.children];
     expect(direct).toHaveLength(2);
     expect(direct[0].tagName.toLowerCase()).toBe("a");
-    expect(direct[0].classList.contains("side-gear")).toBe(true);
+    expect(direct[0].classList.contains("side-row")).toBe(true);
+    expect(direct[0].classList.contains("side-settings")).toBe(true);
     expect(direct[0].getAttribute("href")).toBe("/settings");
-    expect(direct[0].getAttribute("aria-label")).toBe("Settings");
+    expect(direct[0].textContent.trim()).toBe("Settings");
     expect(direct[0].getAttribute("aria-current")).toBe("page");
 
     expect(direct[1].classList.contains("session")).toBe(true);
-    const pillBtn = direct[1].querySelector("button.side-row");
-    expect(pillBtn).toBeTruthy();
-    expect(pillBtn.textContent.trim()).toBe("Signed inAlex");
-    expect(pillBtn.getAttribute("aria-label")).toBe("Session · Signed in");
+    const dotBtn = direct[1].querySelector("button.icon-btn.side-session-dot");
+    expect(dotBtn).toBeTruthy();
+    expect(dotBtn.textContent.trim()).toBe("");
+    expect(dotBtn.querySelector(".dot.ok")).toBeTruthy();
+    expect(dotBtn.getAttribute("aria-label")).toBe("Signed in");
+    expect(dotBtn.getAttribute("title")).toBe("Signed in");
 
-    // Focusable / tab order inside .side-foot puts Settings gear before account pill
+    // Focusable / tab order inside .side-foot puts wide Settings button before square status-dot button
     const tabbables = [...foot.querySelectorAll("a[href], button")];
     expect(tabbables[0]).toBe(direct[0]);
-    expect(tabbables[1]).toBe(pillBtn);
+    expect(tabbables[1]).toBe(dotBtn);
+
+    // Clicking the dot button opens the unchanged Session dialog
+    fire(dotBtn, "click");
+    await settle(6);
+    const pop = direct[1].querySelector(".pop[role='dialog']");
+    expect(pop).toBeTruthy();
+    expect(pop.querySelector("h3")?.textContent).toContain("Signed in · Alex");
 
     i18n.setLang("zh-TW", { store: false });
     await settle(4);
-    expect(direct[0].getAttribute("aria-label")).toBe("設定");
-    expect(pillBtn.getAttribute("aria-label")).toBe("登入狀態 · 已登入");
+    expect(direct[0].textContent.trim()).toBe("設定");
+    expect(dotBtn.getAttribute("aria-label")).toBe("已登入");
+    expect(dotBtn.getAttribute("title")).toBe("已登入");
   });
 
-  it("keeps .inst-meta-empty styling and M-4870 .kb-open / safe-area rules intact in app.css", () => {
+  it("shows a grey dot (no .ok) with 'Sign in' / '登入' accessible name and tooltip when signed out", async () => {
+    const { pg, i18n } = await mountSidebar([], { path: "/ui" });
+    const dotBtn = pg.root.querySelector("#sidebar .side-foot.account-row .session button.icon-btn.side-session-dot") as any;
+    expect(dotBtn).toBeTruthy();
+    expect(dotBtn.textContent.trim()).toBe("");
+    expect(dotBtn.querySelector(".dot")).toBeTruthy();
+    expect(dotBtn.querySelector(".dot.ok")).toBeNull();
+    expect(dotBtn.getAttribute("aria-label")).toBe("Sign in");
+    expect(dotBtn.getAttribute("title")).toBe("Sign in");
+
+    i18n.setLang("zh-TW", { store: false });
+    await settle(4);
+    expect(dotBtn.getAttribute("aria-label")).toBe("登入");
+    expect(dotBtn.getAttribute("title")).toBe("登入");
+  });
+
+  it("keeps .inst-meta-empty styling, swapped account-row sizing, and M-4870 .kb-open / safe-area rules intact in app.css", () => {
     const css = readFileSync(join(process.cwd(), "src", "ui", "shared", "app.css"), "utf8");
     expect(css).toContain(".inst-nav.compact .inst-meta-empty { flex: none; font-size: var(--fs-xs); line-height: var(--lh-xs); color: var(--text-3); white-space: nowrap; }");
+    expect(css).toContain(".account-row > .session { flex: none; }");
+    expect(css).toContain(".account-row .session > .icon-btn { width: 36px; height: 36px; }");
+    expect(css).toContain(".sidebar.fleet-side .account-row .session > .icon-btn { width: var(--tap); height: var(--tap); }");
     expect(css).toContain(".kb-open .sidebar.fleet-side { bottom: auto; height: var(--view-h, 100dvh); padding-bottom: 0; }");
     expect(css).toContain(".kb-open .sidebar.fleet-side .side-foot { display: none; }");
   });
