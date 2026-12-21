@@ -17,7 +17,7 @@ import type { Logger } from "pino";
 import { antigravityCapKey, bindAntigravityLogin, retireAntigravityLogin } from "./provider-alerts.js";
 import { currentReading, loginCurrent } from "./codex-generation.js";
 import { deferred, measured } from "./read-receipt.js";
-import { agyReadingBinding, agyStoreStamp, defaultUsageProviderIds, redactManagedClaudeUsage, fetchAllUsage, isHostLoginUsageProvider, isIdleUsageAccount, type ProviderUsage, type UsageMetric, type UsageStaleCause } from "./providers.js";
+import { unavailableUsageCards, agyReadingBinding, agyStoreStamp, defaultUsageProviderIds, redactManagedClaudeUsage, fetchAllUsage, isHostLoginUsageProvider, isIdleUsageAccount, type ProviderUsage, type UsageMetric, type UsageStaleCause } from "./providers.js";
 import { museUsageRevision } from "../muse-usage-relay.js";
 import { credentialProfileLogin } from "../backend/credential-profile.js";
 import { hostFacts } from "../cli-registry.js";
@@ -631,6 +631,18 @@ function currentSnapshot(snapshot: UsageCache): boolean {
   return cache === snapshot && sameOwner(snapshot.owner, { configKey: usageConfigKey(), museRevision: museUsageRevision() });
 }
 
+/** A login can change while its request is in flight. Preserve only its
+ * position in the internal batch. Like a subsequently invalidated cache
+ * hit, this is never a reading for observers, tools or last-good storage. */
+function batchRows(raw: UsagePayload, waits?: Map<string, number>): UsagePayload {
+  const valid = withStaleFallback(raw, waits);
+  if (valid.providers.length === raw.providers.length) return valid;
+  const rows = new Map(valid.providers.map(p => [p.id, p]));
+  return { ...valid, providers: raw.providers.map(({ id, profile }) => rows.get(id) ?? {
+    id, profile, name: "", status: "error", metrics: [], [loginCurrent]: () => false,
+  }) };
+}
+
 /** A passive cache hit can finish a previously skipped row. Leave the batch
  * clock, expiry, other receipts and manual budgets alone. */
 async function refreshDue(snapshot: UsageCache, due: Set<string>): Promise<UsageCache | void> {
@@ -644,7 +656,7 @@ async function refreshDue(snapshot: UsageCache, due: Set<string>): Promise<Usage
     recordServiceWaits(fresh, Date.now(), { discarded: true });
     return;
   }
-  const observed = withStaleFallback(fresh);
+  const observed = batchRows(fresh);
   const updated = new Map(observed.providers.map(row => [row.id, row]));
   for (const id of due) snapshot.pending.delete(id);
   snapshot.payload = { ...snapshot.payload, providers: snapshot.payload.providers.flatMap(row =>
@@ -657,7 +669,7 @@ async function refreshDue(snapshot: UsageCache, due: Set<string>): Promise<Usage
 async function readBatch(owner: UsageOwner, force: boolean): Promise<{ snapshot: UsagePayload; answer: UsagePayload; observed?: UsagePayload; pending?: Set<string>; attempted: boolean; transient: boolean }> {
   if (fetcher !== fetchAllUsage) {
     const payload = await fetcher();
-    const snapshot = withStaleFallback(payload);
+    const snapshot = batchRows(payload);
     return { snapshot, answer: snapshot, attempted: true, transient: hasTransientEmpty(payload) };
   }
   const now = Date.now();
@@ -716,7 +728,7 @@ async function readBatch(owner: UsageOwner, force: boolean): Promise<{ snapshot:
     return true;
   }, { includeIdleDefaults: true });
   const transient = hasTransientEmpty(fresh); // Inspect before a last-good row masks a token rollover.
-  const snapshot = withStaleFallback(fresh, waits);
+  const snapshot = batchRows(fresh, waits);
   if (!waits.size) return { snapshot, answer: snapshot, attempted: true, transient };
   const attempted = order.length > waits.size;
   // Observers use fetchedAt when a service has no observation timestamp.
@@ -921,13 +933,20 @@ export function cachedAccountResetAt(providerId: string): number | null {
   return exhaustedMax ?? bestReset;
 }
 
-function currentRows(snapshot: UsagePayload): UsagePayload {
+function currentRows(snapshot: UsagePayload, panel = false): UsagePayload {
   const providers = snapshot.providers.filter(currentReading);
-  return providers.length === snapshot.providers.length ? snapshot : { ...snapshot, providers };
+  if (providers.length === snapshot.providers.length) return snapshot;
+  if (!panel) return { ...snapshot, providers };
+
+  // Only the panel needs positions. Recheck inventory on a gap and run
+  // reconstructed empty cards through the usual visibility filters.
+  const valid = new Set(providers);
+  const cards = unavailableUsageCards(new Set(snapshot.providers.filter(p => !valid.has(p)).map(p => p.id)));
+  return { ...snapshot, providers: snapshot.providers.flatMap(p => valid.has(p) ? p : cards.get(p.id) ?? []) };
 }
 
-function projectUsage(snapshot: UsagePayload, providerIds?: Iterable<string>, adminPanel = false): UsagePayload {
-  const payload = withCapacity(filterUsageProviders(reageStale(currentRows(snapshot), Date.now()), providerIds, { hostLogins: true, adminPanel }));
+function projectUsage(snapshot: UsagePayload, providerIds?: Iterable<string>, { adminPanel = false, panel = false } = {}): UsagePayload {
+  const payload = withCapacity(filterUsageProviders(reageStale(currentRows(snapshot, panel), Date.now()), providerIds, { hostLogins: true, adminPanel }));
   return {...payload,providers:payload.providers.map(p => redactManagedClaudeUsage(p))};
 }
 
@@ -949,7 +968,7 @@ export async function refreshUsageAccount(
       { configKey: usageConfigKey(), museRevision: reply ? snapshot.owner.museRevision : museUsageRevision() });
   };
   if (!owns()) return null;
-  const visible = (candidate = snapshot) => projectUsage(candidate.payload, active(), adminPanel).providers.find(p => p.id === id);
+  const visible = (candidate = snapshot) => projectUsage(candidate.payload, active(), { adminPanel }).providers.find(p => p.id === id);
   const row = visible();
   if (!row) return null;
   // Projection has already checked the live binding and scanned the status lines.
@@ -1330,13 +1349,13 @@ export function handleUsageRequest(
   usage(usageForce(req, url), true)
     .then(snapshot => {
       const active = ctx.getActiveUsageProviderIds?.();
-      const payload = projectUsage(snapshot, active);
+      const payload = projectUsage(snapshot, active, { panel: true });
       // Managed redaction rebuilds empty and statusline rows. Apply the
       // session-only renewal warning last, outside the shared snapshot.
       const safe = payload.providers.filter(currentReading);
       // Check session authority after the await. Guest links always retain the ordinary projection.
       const providers = guestRequestOf(req) ? safe : ctx.accountUsageForPanel?.(req, url, safe,
-        () => projectUsage(snapshot, active, true).providers) ?? safe;
+        () => projectUsage(snapshot, active, { panel: true, adminPanel: true }).providers) ?? safe;
       json(res, 200, usagePayloadForKeys({ ...payload, providers }, usageKeysGeneration(url)));
     })
     .catch(err => {

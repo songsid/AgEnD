@@ -618,7 +618,15 @@ export function UsageBody({ owner, focus = "" }) {
       const d = await r.json();
       if (!d || !Array.isArray(d.providers)) throw new Error("no providers");
       if (reads.live(token)) {
-        setData(previous => force ? d : keepWait(previous, d)); setFailed(false);
+        setData(previous => {
+          const next = force ? d : keepWait(previous, d);
+          // Retain positions only. Missing accounts disappear and new ones
+          // follow survivors. Explicit moves still win at render time.
+          return previous?.providers
+            ? { ...next, providers: ordered(next.providers, previous.providers.map(key)) }
+            : next;
+        });
+        setFailed(false);
         setFeedback(old => new Map([...old].filter(([id, notice]) => {
           const row = d.providers.find(item => item.id === id);
           return row && (!notice.reading || (!force && notice.reading === readingKey(row))) && !notice.failed &&
@@ -724,8 +732,8 @@ export function UsageBody({ owner, focus = "" }) {
       ${renewal ? t(renewal) + " " : ""}${status.message && t(status.message, status.value)}
     </div>`;
   };
-  const ordered = (providers) => {
-    const rank = new Map(order.map((id, i) => [id, i]));
+  const ordered = (providers, ids = order) => {
+    const rank = new Map(ids.map((id, i) => [id, i]));
     return providers.map((p, i) => ({ p, i })).sort((a, b) => {
       const ar = rank.has(key(a.p)) ? rank.get(key(a.p)) : Infinity, br = rank.has(key(b.p)) ? rank.get(key(b.p)) : Infinity;
       return ar === br ? a.i - b.i : ar - br;
