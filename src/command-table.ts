@@ -138,7 +138,7 @@ export const COMMANDS: readonly CommandSpec[] = [
   { name: "chat", slash: true, denied: NOT_AUTHORIZED, scopes: classicOnly("anyone", NO_AGENT_START), telegram: tg(PASS, PASS, ANYONE) },
   { name: "subtopic", slash: true, denied: ["admin.required"],
     scopes: { fleet: { level: "fleet-admin" }, general: { refuse: ["subtopic.channel"] },
-      classic: { refuse: ["subtopic.channel"] }, none: { refuse: ["subtopic.channel"] } },
+      classic: { level: "fleet-admin" }, none: { refuse: ["subtopic.channel"] } },
     telegram: tg(PASS, PASS, PASS) },
   { name: "q", slash: true, denied: NOT_AUTHORIZED,
     scopes: { fleet: ANYONE, general: ANYONE, classic: { refuse: NO_AGENT }, none: { refuse: NO_AGENT } },

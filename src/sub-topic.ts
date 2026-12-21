@@ -34,6 +34,8 @@ export type SubTopicState = "open" | "closing" | "archived";
 
 /** What the Fleet records on a child (`sub_topic` on its fleet.yaml entry). */
 export interface SubTopicRecord {
+  /** Exact ClassicBot room registration. Never resolve it as a Fleet agent of the same name. */
+  room?: string;
   /** A per-child opt-out survives restart, reopen and automatic backfill. */
   discord?: false;
   title: string;

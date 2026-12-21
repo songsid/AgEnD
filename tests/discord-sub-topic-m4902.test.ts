@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { type Client, ChannelType, MessageFlags, MessageType, PermissionFlagsBits as P, Status } from "discord.js";
@@ -7,6 +7,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { DiscordAdapter } from "../src/channel/adapters/discord.js";
 import { SubTopicDiscord } from "../src/sub-topic-discord.js";
 import { FleetManager } from "../src/fleet-manager.js";
+import { DeliveryOutbox } from "../src/delivery-outbox.js";
 import { AdapterWorld } from "../src/adapter-world.js";
 import { t } from "../src/locale.js";
 
@@ -501,4 +502,114 @@ it("returns localized title, depth and cap refusals without creating a child", a
     sub_topic: { title: "Plan", started_at: "today", state: "open", folder: "folder" } };
   expect(await issue()).toBe(t("subtopic.limit"));
   expect(create).not.toHaveBeenCalled();
+});
+
+async function roomRig() {
+  const rig = await slashRig();
+  const { fm, h, config } = rig;
+  const room = { adapterId: "discord", channelId: "2", instanceName: "room", createdAt: "registration",
+    restrictedMode: true, webEcho: true };
+  config.instances = {};
+  fm.routing.rebuild(config);
+  fm.classicChannels = {
+    getAll: () => [room], getBackendByInstance: () => "codex", getModel: () => "room-model",
+    getChannelIdByInstance: () => room.channelId, getAdapterIdByInstance: () => room.adapterId,
+    isClassicChannel: (id: string, adapter: string) => id === room.channelId && adapter === room.adapterId,
+    getInstanceByChannel: () => room.instanceName, isAdmin: () => true,
+  };
+  mkdirSync(join(h.dir, "workspaces", "room"), { recursive: true });
+  return { ...rig, room };
+}
+
+it("requires Fleet admin on the owning guild even for a ClassicBot admin", async () => {
+  const { issue, create, room, h, ctl } = await roomRig();
+  expect(await issue({ user: { id: "other", bot: false } })).toBe(t("admin.required"));
+  await issue({ guildId: "elsewhere" });
+  room.webEcho = false;
+  expect(await issue()).toBe(t("subtopic.sharing_off"));
+  h.parent.guildId = "elsewhere";
+  expect(await ctl.start({ parent: "room", title: "Web", startedBy: "Admin", discord: false })).toHaveProperty("error");
+  expect(create).not.toHaveBeenCalled();
+});
+
+it("pins a room thread to its registration and follows the live contact mode", async () => {
+  const { fm, issue, create, room, ctl, h } = await roomRig();
+  expect(await issue()).toBe(t("subtopic.created"));
+  const sub = create.mock.calls[0]![1];
+  expect(sub.inherited).toMatchObject({ model: "room-model", backend: "codex", channel_id: "discord" });
+  const route = fm.childRoute(sub.name);
+  expect(route.current()).toBe(true);
+  expect(h.starter.startThread).toHaveBeenCalledOnce();
+  expect(fm.classicContactRestricted(sub.name)).toBe(true);
+  room.restrictedMode = false;
+  expect(fm.classicContactRestricted(sub.name)).toBe(false);
+  room.createdAt = "replacement";
+  expect(fm.classicContactRestricted(sub.name)).toBe(true);
+  expect(route.current()).toBe(false);
+  expect(fm.childRoute(sub.name)).toBeUndefined();
+  expect(ctl.close(sub.name)).toHaveProperty("error");
+  expect(fm.configureClassicRestriction.bind(fm, sub.name, {})).toThrow();
+});
+
+it("refuses a room registration replaced between Discord admission and save", async () => {
+  const { issue, create, room, tell } = await roomRig();
+  create.mockImplementationOnce(async (_args: any, sub: any) => {
+    room.createdAt = "replacement";
+    return { error: sub.admit() };
+  });
+  expect(await issue()).toBe(t("subtopic.unconfirmed"));
+  expect(create).toHaveBeenCalledOnce();
+  expect(tell).not.toHaveBeenCalled();
+});
+
+it("checks live room and thread permissions again at input and never follows an old thread", async () => {
+  const { fm, h, issue, room, create } = await roomRig();
+  expect(await issue()).toBe(t("subtopic.created"));
+  const child = create.mock.calls[0]![1].name;
+  const rows: any[] = [];
+  h.adapter.on("message", message => rows.push(message));
+  const deliver = vi.spyOn(fm as FleetManager, "deliverHumanToInstance").mockResolvedValue(false);
+  h.userPermits.thread &= ~P.SendMessagesInThreads;
+  h.send();
+  await fm.receiveChildText(rows[0]);
+  expect(deliver).not.toHaveBeenCalled();
+  h.userPermits.thread |= P.SendMessagesInThreads;
+  h.send({ id: "7" });
+  await fm.receiveChildText(rows[1]);
+  expect(deliver).toHaveBeenCalledOnce();
+  expect(deliver.mock.calls[0]![0]).toBe(child);
+  const controls = deliver.mock.calls[0]![4] as any;
+  expect(await controls.beforeInput()).toBe(true);
+  h.userPermits.parent &= ~P.ViewChannel;
+  expect(await controls.beforeInput()).toBe(false);
+  h.userPermits.parent |= P.ViewChannel;
+  room.channelId = "8";
+  expect(controls.stillCurrent()).toBe(false);
+  h.send({ id: "8" });
+  await fm.receiveChildText(rows[2]);
+  expect(deliver).toHaveBeenCalledOnce();
+});
+
+it("keeps the native thread requester and checks the exact binding on scoped contact recovery", async () => {
+  const { fm, h, issue, room, create } = await roomRig();
+  expect(await issue()).toBe(t("subtopic.created"));
+  const child = create.mock.calls[0]![1].name;
+  const rows: any[] = [];
+  h.adapter.on("message", message => rows.push(message));
+  h.send();
+  const box = new DeliveryOutbox(join(h.dir, "child.db"), "boot", { requestContextDispatchVersion: 1 });
+  try {
+    box.activateRequestContextBarrier();
+    Object.assign(fm, { deliveryOutbox: box, managerBootId: "boot", ensureDeliveryOutbox: () => {} });
+    const admit = fm.makeRequestContextHumanAdmission();
+    const receipt = admit(child, { type: "fleet_inbound", meta: { chat_id: "1", thread_id: "3" } }, rows[0].humanOrigin, "Hello");
+    const root = box.requestContextHumans.read(receipt.receipt_id)!.context;
+    expect(root.ingress).toBe("restricted-room");
+    expect(root.initiatingActor).toMatchObject({ platform: "discord", userId: "user" });
+    expect(fm.requestContextNativeAdmissionCurrent(root)).toBe(true);
+    room.restrictedMode = false;
+    expect(fm.requestContextSourceRoomRestricted(root)).toBe(false);
+    room.createdAt = "replacement";
+    expect(fm.requestContextNativeAdmissionCurrent(root)).toBe(false);
+  } finally { box.close(); }
 });

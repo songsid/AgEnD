@@ -1,3 +1,4 @@
+import { subTopicOf } from "./sub-topic.js";
 import {requireRequestContextPolicy} from "./request-context-policy.js";
 import {withHubRoomReplyWarning} from "./hub-room-reply-warning.js";
 import { replyPreviews } from "./reply-preview-spec.js";
@@ -551,6 +552,10 @@ async function dispatchOwnedAgentOperation(
       // Hub input deliberately has no chat address. Only an explicit, already-authorized
       // reply can use the dashboard sink. A previous channel binding may be stale.
       const web = tool === "reply" && !restricted ? ctx.captureWebOnlyReply?.(instance) : undefined;
+      if (subTopicOf(ctx.fleetConfig?.instances[instance])?.room && (!web ||
+          ctx.classicContactRestricted?.(instance) && [args.files, args.previews].some(value => Array.isArray(value) && value.length))) {
+        return { error: "Room sub-topics support text replies only" };
+      }
       const previewDelivered = tool === "reply" && !web ? ctx.captureReplyPreview?.(instance, args) : undefined;
       const persisted = web ? null : readPersistedReplyContext(ctx.dataDir, instance);
       const configuredThreadId = ctx.fleetConfig?.instances[instance]?.topic_id != null

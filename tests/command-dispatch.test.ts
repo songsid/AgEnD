@@ -82,7 +82,7 @@ const EXPECTED: Record<string, Row> = {
   start: { fleet: refuse("classic.topic_bound"), general: refuse("classic.topic_bound"), classic: refuse("classic.already_active"), none: ALL },
   stop: classicOnly(CLASSIC_ADMIN, NO_AGENT),                                             // was: anyone (Discord; "the guild allowlist is the boundary"). Telegram always needed a ClassicBot admin — and ONLY that, not a fleet admin
   chat: classicOnly(ALL, NO_AGENT_START),
-  subtopic: { general: refuse("subtopic.channel"), fleet: FLEET_ADMIN, classic: refuse("subtopic.channel"), none: refuse("subtopic.channel") },
+  subtopic: { general: refuse("subtopic.channel"), fleet: FLEET_ADMIN, classic: FLEET_ADMIN, none: refuse("subtopic.channel") },
   q: { general: ALL, fleet: ALL, classic: NO_AGENT, none: NO_AGENT },
   load: classicOnly(CLASSIC_ADMIN, NO_AGENT_START),                                       // unchanged: ClassicBot admins only
   pause: agentChannels(FLEET_ADMIN, CHANNEL_ADMIN_IN_CLASSIC, NO_AGENT),                  // Discord, in a ClassicBot channel: was classic admin only (a fleet admin was refused). Telegram still is.
