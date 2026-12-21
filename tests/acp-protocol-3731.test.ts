@@ -6,6 +6,8 @@
  */
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { spawn as nodeSpawn } from "node:child_process";
+import { EventEmitter, once } from "node:events";
+import { PassThrough } from "node:stream";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -347,17 +349,37 @@ describe("the client against the fake agent", () => {
   });
 
   /**
-   * A real child whose stdout and stderr stop being read once `hold()` is called, until a moment after it has exited: Node may report
-   * `exit` before the last of its output is read, and this makes that order certain.
+   * A real agent process behind a stand-in child whose stdout and stderr the test feeds. Until `hold()` the process's output is passed on as it
+   * comes. After it, the output is kept back: the stand-in emits `exit` when the process exits, writes what was kept only `LATE_MS` later
+   * (once the process's own pipes have ended), then ends both streams, and only then emits `close`. So `exit` certainly comes first, and the
+   * agent's last words arrive a whole `LATE_MS` after it. (Pausing the real streams cannot make that order: Node resumes a child's stdio itself
+   * right after `exit`.)
    */
+  const LATE_MS = 300;
   const lateReader = () => {
-    let child: import("node:child_process").ChildProcess | null = null;
+    let held = false;
     const spawn = ((command: string, args: readonly string[], options: Record<string, unknown>) => {
-      child = nodeSpawn(command, args as string[], options);
-      child.once("exit", () => setTimeout(() => { child!.stdout!.resume(); child!.stderr!.resume(); }, 50));
+      const real = nodeSpawn(command, args as string[], options);
+      const out = new PassThrough(), err = new PassThrough(), kept: [PassThrough, Buffer][] = [];
+      const pipesEnded = Promise.all([once(real.stdout!, "end"), once(real.stderr!, "end")]);
+      const relayEnded = Promise.all([once(out, "end"), once(err, "end")]);
+      for (const [from, to] of [[real.stdout!, out], [real.stderr!, err]] as const) from.on("data", (c: Buffer) => { if (held) kept.push([to, c]); else to.write(c); });
+      const child = Object.assign(new EventEmitter(), { pid: real.pid, stdin: real.stdin, stdout: out, stderr: err, kill: (sig?: NodeJS.Signals) => real.kill(sig) });
+      real.once("spawn", () => child.emit("spawn"));
+      real.once("error", e => child.emit("error", e));
+      real.once("exit", (code, signal) => {
+        child.emit("exit", code, signal);
+        setTimeout(() => void (async () => {
+          await pipesEnded;
+          for (const [to, c] of kept) to.write(c);
+          out.end(); err.end();
+          await relayEnded;
+          child.emit("close", code, signal);
+        })(), LATE_MS);
+      });
       return child;
     }) as never;
-    return { spawn, hold: () => { child!.stdout!.pause(); child!.stderr!.pause(); } };
+    return { spawn, hold: () => { held = true; } };
   };
 
   it("an answer the agent wrote just before it exited settles its request: the request gets that error, not a transport error", async () => {

@@ -1,3 +1,4 @@
+import { DiscordSubTopic } from "./discord-sub-topic.js";
 import { downloadEmbedImage } from "../embed-download.js";
 import {
   BACKEND_SELECT_CALLBACK_PREFIX,
@@ -857,6 +858,8 @@ export class DiscordAdapter extends EventEmitter implements ChannelAdapter {
         timestamp: msg.createdAt,
         isBotMessage,
         humanOriginalBody,
+        ...(humanOrigin && !msg.webhookId && !messageSnapshots?.size && !msg.reference?.type && msg.channel?.type === ChannelType.PublicThread
+          ? { discordThreadText: true } : {}),
         humanOrigin,
         attachments: attachments.length > 0 ? attachments : undefined,
         replyTo: replyReference?.messageId ?? undefined,
@@ -1203,6 +1206,8 @@ export class DiscordAdapter extends EventEmitter implements ChannelAdapter {
     this.reconnectPromise = reconnect;
     return reconnect;
   }
+
+  subTopicChannel(): DiscordSubTopic { return new DiscordSubTopic(() => this.readyClient(), this.guildId); }
 
   private async readyClient(): Promise<Client> {
     // A few focused unit tests install a minimal REST-only client stand-in. Real

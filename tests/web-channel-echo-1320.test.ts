@@ -445,6 +445,20 @@ describe("fleet-topic web echo (#1320 A)", () => {
   it("Telegram rich-only own messages are dropped before either ingress middleware", async () => {
     const h = await harness("telegram"); await h.feed("web echo", "self", true); expect(h.ingress).toEqual([]); expect(h.received).toEqual([]);
   });
+  it("does not route a web child through its legacy Discord topic or pass that route to the agent", async () => {
+    const h = await harness("discord");
+    const worker = h.s.fleetConfig.instances.worker;
+    expect(worker.topic_id).toBe(h.topic);
+    Object.assign(worker, { parent: "dev", sub_topic: { title: "Plan", state: "open", discord: false } });
+    expect((await send(h.fm)).status).toBe(200);
+    await flush();
+    expect(h.received).toHaveLength(1);
+    expect(h.received[0].meta).toMatchObject({ chat_id: "", thread_id: "", source: "web" });
+    expect(h.received[0].meta.adapter_id).toBeUndefined();
+    expect(h.adapter.sendText).not.toHaveBeenCalled();
+    expect(h.primary.sendText).not.toHaveBeenCalled();
+    expect(h.sent).toEqual([]);
+  });
   it.each(["disabled", "classic", "web-only", "no-topic"])("%s skips echoes and leaves delivery intact", async kind => {
     const h = await harness("telegram");
     if (kind === "disabled") h.s.fleetConfig.web = { echo_to_channel: false };

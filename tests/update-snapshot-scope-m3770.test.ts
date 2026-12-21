@@ -7,7 +7,7 @@ import { classify, preserveOnRestore, rollbackEligible, WRITER_INVENTORY, type W
 
 describe("M-3770 §5.1: the scope", () => {
   it("includes everything not on the exclude list — the Hub, the databases, fleet.yaml, instances' state", () => {
-    for (const rel of ["fleet.yaml", "events.db", "events.db-wal", "scheduler.db", "hub", "hub/hub.db", "instances/a/session.jsonl", "classicBot.yaml", "web-themes.json", "marks.json", "host-monitoring-suggestion-dismissed"]) {
+    for (const rel of ["fleet.yaml", "events.db", "events.db-wal", "scheduler.db", "hub", "hub/hub.db", "instances/a/session.jsonl", "classicBot.yaml", "sub-topic-discord.json", "web-themes.json", "marks.json", "host-monitoring-suggestion-dismissed"]) {
       expect(classify(rel), rel).toEqual({ included: true });
     }
   });
@@ -118,7 +118,7 @@ describe("M-3770 §5.1: the writer inventory's gate", () => {
 describe("M-3770 §5.1: rollback eligibility", () => {
   it("today's inventory is eligible: no pre-commit writer touches excluded user state, an unrestored outside path, or a cache an older build wouldn't rebuild", () => {
     expect(rollbackEligible()).toEqual({ ok: true });
-    for (const name of ["agent-secrets", "secret-keys"]) {
+    for (const name of ["agent-secrets", "secret-keys", "sub-topic-discord.json"]) {
       expect(WRITER_INVENTORY.find(x => x.path === name), name).toMatchObject({ phase: "post-commit" });
     }
     // The three excluded caches are written at fleet start (pre-commit) and each is marked as rebuilt (Fable #4520 F2).

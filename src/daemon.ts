@@ -1,3 +1,4 @@
+import { activeSince, subTopicOf, SUB_TOPIC_IDLE_PAUSE_MS } from "./sub-topic.js";
 import { AutoPauseController, readLastInboundAt, writeLastInboundAt } from "./auto-pause.js";
 export { AutoPauseController, readLastInboundAt, writeLastInboundAt };
 import { HubReplyInputs, hubReplyRecoveryPrompt, type HubReplyRoute } from "./hub-reply-route.js";
@@ -3407,9 +3408,12 @@ export class Daemon extends EventEmitter {
     // #3035 review: the one rule (an agent named general unticked — general_topic: false — is a worker).
     const isGeneral = config.general_topic === true || generalByName(name, config);
     const autoPauseMinutes = isGeneral ? 0 : (typeof config.auto_pause_after === "number" ? config.auto_pause_after : 0); // default: disabled
+    // Use the normal idle/lease checks and wake-on-delivery path, independent of inherited settings.
+    const child = subTopicOf(config);
+    const inbound = readLastInboundAt(instanceDir);
     this.autoPauseController = new AutoPauseController(
-      Math.max(0, autoPauseMinutes) * 60_000,
-      readLastInboundAt(instanceDir) ?? Date.now(),
+      child ? SUB_TOPIC_IDLE_PAUSE_MS : Math.max(0, autoPauseMinutes) * 60_000,
+      child ? activeSince(child, inbound ?? 0) || Date.now() : inbound ?? Date.now(),
     );
     // #1209: every real completion clears the in-flight marker, so a
     // finished turn can never resume after a later restart. reset() is
@@ -9974,7 +9978,7 @@ export class Daemon extends EventEmitter {
       const previousAutoPause = typeof this.config.auto_pause_after === "number" ? this.config.auto_pause_after : 0;
       if (update.auto_pause_after === null) delete this.config.auto_pause_after;
       else this.config.auto_pause_after = nextAutoPause;
-      if (nextAutoPause !== previousAutoPause) {
+      if (nextAutoPause !== previousAutoPause && !subTopicOf(this.config)) {
         const isGeneral = this.config.general_topic === true || generalByName(this.name, this.config);
         this.autoPauseController.reconfigure((isGeneral ? 0 : nextAutoPause) * 60_000);
       }

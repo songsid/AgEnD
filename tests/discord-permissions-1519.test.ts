@@ -11,7 +11,7 @@ import { DISCORD_ADMINISTRATOR_BIT, DISCORD_BOT_PERMISSIONS, DISCORD_PERMISSION_
 import { listDiscordTextChannels } from "../src/provider-probe.js";
 import { runProviderProbe } from "../src/quickstart-api.js";
 
-const ADAPTER = readFileSync(join(process.cwd(), "src", "channel", "adapters", "discord.ts"), "utf8");
+const ADAPTER = readFileSync(join(process.cwd(), "src", "channel", "adapters", "discord-sub-topic.ts"), "utf8") + readFileSync(join(process.cwd(), "src", "channel", "adapters", "discord.ts"), "utf8");
 const P = BigInt(DISCORD_BOT_PERMISSIONS);
 const has = (bit: bigint) => (P & (1n << bit)) !== 0n;
 const B = DISCORD_PERMISSION_BITS;
@@ -27,6 +27,7 @@ const CALLS: Array<[string, RegExp, bigint[]]> = [
   ["edit its own message", /msg\.edit\(/, [B.VIEW_CHANNEL, B.READ_MESSAGE_HISTORY]],
   ["delete its own message", /msg\.delete\(\)/, [B.VIEW_CHANNEL, B.READ_MESSAGE_HISTORY]],
   ["react / unreact (REST reactions/@me)", /reactions\/\$\{encoded\}\/@me/, [B.VIEW_CHANNEL, B.READ_MESSAGE_HISTORY, B.ADD_REACTIONS, B.USE_EXTERNAL_EMOJIS]],
+  ["start a public thread", /starter\.startThread\(/, [B.CREATE_PUBLIC_THREADS]],
   ["create the topic category and topic channels", /guild\.channels\.create\(/, [B.MANAGE_CHANNELS]],
   ["delete a topic channel it created", /\(channel as \{ delete\(\): Promise<unknown> \}\)\.delete\(\)/, [B.MANAGE_CHANNELS]],
 ];
@@ -40,7 +41,7 @@ describe("the one Discord permission set", () => {
     const needed = new Set(CALLS.flatMap(([, , bits]) => bits));
     expect(Object.entries(B).filter(([, bit]) => !needed.has(bit)).map(([name]) => name), "replies in threads need SEND_MESSAGES_IN_THREADS").toEqual(["SEND_MESSAGES_IN_THREADS"]);
     expect(has(DISCORD_ADMINISTRATOR_BIT)).toBe(false);
-    expect(DISCORD_BOT_PERMISSIONS, "bits 4, 6, 10, 11, 15, 16, 18, 38").toBe("274878270544");
+    expect(DISCORD_BOT_PERMISSIONS, "bits 4, 6, 10, 11, 15, 16, 18, 35, 38").toBe("309238008912");
     // Slash commands: no bit — registering them is authorized by the applications.commands scope (#1533 review).
     expect([has(31n), /application\?\.commands\.set\(/.test(ADAPTER), discordInviteUrl("1").includes("scope=bot%20applications.commands")]).toEqual([false, true, true]);
   });

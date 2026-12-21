@@ -8,7 +8,7 @@ roles: [general, worker]
 
 A sub-topic is a child chat of one agent's conversation: a cloned instance that
 works in its own folder and usually writes a conclusion when archived by hand
-(the 24-hour idle path archives without one). A person-started sub-topic
+(the 7-day idle path archives without one). A person-started sub-topic
 carries the parent's recent messages up to that point plus a brief; an
 agent-proposed one starts from the agent's summary. Depth is 1 — a sub-topic
 cannot have sub-topics of its own.
@@ -24,9 +24,10 @@ cannot have sub-topics of its own.
   a time. If both sides need a branch, say so in the proposal.
 
 When not to: a quick question the parent can answer in one turn; anything
-that must live on Telegram or Discord (sub-topics are created and held in the
-web chat only); anything needing a third level (refused: a sub-topic cannot
-start one).
+that must live on Telegram, or anything needing a third level (refused: a
+sub-topic cannot start one).
+
+For a Fleet agent with a linked Discord text channel, Share to Discord starts checked. Anyone who can see the channel can read the thread. Clear it to keep this sub-topic on the web. Existing open sub-topics also get threads. Only new text and replies sync, never the earlier conversation. The web chat keeps working if Discord is unavailable.
 
 ## How one starts
 
@@ -41,8 +42,10 @@ start one).
   go-ahead. Start a new sub-topic in the web chat. A Fleet admin can also
   answer an agent’s proposal in that agent’s Discord channel. The first
   answer counts in both places.
-- Limits: at most 3 open sub-topics per agent and 10 per Fleet; a sub-topic
-  idle 24 hours is archived automatically, without a conclusion. A cap refusal
+- Limits: at most 3 open sub-topics per agent and 10 per Fleet.
+  After 2 hours idle a sub-topic pauses but stays open. A message wakes it. After 7 days idle it archives
+  without a conclusion. After 30 days since the last activity, AgEnD removes it if its folder is clean,
+  or asks you first about uncommitted changes. Older archives keep their original 30 days from archive. A cap refusal
   in the web form names the sub-topic idle longest, with an Open link.
 
 ## The branch: folder, brief, compare, close

@@ -1,3 +1,4 @@
+import { subTopicOf, SUB_TOPIC_IDLE_PAUSE_MS } from "./sub-topic.js";
 import { setNoticeMode } from "./notice-delivery.js";
 import { PaneContextCache } from "./pane-context-cache.js";
 import { sanitizeInstanceName } from "./instance-names.js";
@@ -1168,10 +1169,8 @@ export class TopicCommands {
       // Classic instance: channel → classicBot defaults → fleet defaults
       minutes = this.ctx.classicChannels.getAutoPauseAfterByInstance?.(instanceName, fleetDefault) ?? fleetDefault ?? 0;
     } else {
-      // Fleet-topic instance: instance override → fleet defaults → 0
-      minutes = this.ctx.fleetConfig?.instances[instanceName]?.auto_pause_after
-        ?? fleetDefault
-        ?? 0;
+      const config = this.ctx.fleetConfig?.instances[instanceName];
+      minutes = subTopicOf(config) ? SUB_TOPIC_IDLE_PAUSE_MS / 60_000 : config?.auto_pause_after ?? fleetDefault ?? 0;
     }
     if (!minutes) return `\n${t("ctx.auto_pause_disabled")}`;
     return `\n${t("ctx.auto_pause", `${minutes}m`)}`;
@@ -1973,6 +1972,8 @@ export class TopicCommands {
     const channels = this.ctx.fleetConfig?.channels ?? (this.ctx.fleetConfig?.channel ? [this.ctx.fleetConfig.channel] : []);
     for (const [name, config] of Object.entries(this.ctx.fleetConfig.instances)) {
       if (only && !only.has(name)) continue;
+      // A child may have a Discord thread, never a standalone channel (even after restart).
+      if (config.sub_topic) continue;
       // Native headless runtimes currently publish through shared web chat, not an external channel binding.
       if (config.runtime === "windows") continue;
       if (config.topic_id != null) continue;
