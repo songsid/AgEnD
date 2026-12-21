@@ -1450,6 +1450,10 @@ function takeSubTopicNotesCarry(payload: Record<string, unknown>): { payload: Re
   const { [SUB_TOPIC_NOTES_CARRY]: _carry, ...rest } = meta!;
   return { payload: { ...payload, meta: rest }, token };
 }
+function isRoomChild(config: FleetConfig | null | undefined, name: string): boolean {
+  return subTopicOf(config?.instances?.[name])?.room !== undefined;
+}
+
 /**
  * M-4350 §9 / Prism #5126 r1 (7): an archived or closing sub-topic takes nothing but the Fleet's own sub-topic work (the
  * conclusion prompt): asked at entry and again at the input boundary (stillCurrent), so a send admitted before a Close
@@ -1755,7 +1759,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       prepared:null as ReturnType<FleetManager["prepareRequestContextDaemonOwner"]>|null}));
     // Retire and prove every captured daemon, including an orphan awaiting the
     // archive sweep. Only live registrations can receive replacement owners.
-    const replacements = rows.filter(row => !this.detachedRoomChild(row.name));
+    const replacements = rows.filter(row => !FleetManager.detachedRoomChild(this, row.name));
     const originalPrepare=this.prepareRequestContextStart,originalConfigure=this.configureRequestContextBeforeStart;
     let alive=true,committed=false,rollingBack=false,undoAfterRetirement:(()=>Promise<void>)|undefined;
     const processOwned=()=>{try{return alive&&!this.shuttingDown&&this.managerBootId===boot&&lease.current()
@@ -1801,7 +1805,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         if(!processOwned())throw failed(row.name);
         if(this.daemons.get(row.name)===row.daemon)await this.lifecycle.stopIfCurrent(row.name,row.daemon);
         // A deleted, re-targeted or externally replaced owner is never resurrected from this captured config.
-        if(!configured(row)||this.detachedRoomChild(row.name)||this.daemons.has(row.name))continue;
+        if(!configured(row)||FleetManager.detachedRoomChild(this, row.name)||this.daemons.has(row.name))continue;
         if(!await row.retirement.retired()||!processOwned())throw failed(row.name);
         await this.startInstance(row.name,row.spec.config,row.spec.topicMode,row.spec.kind);
       }
@@ -8839,18 +8843,18 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private contactRoom(name: string) { return this.classicChannels?.getAll?.().find(room => room.instanceName === name); }
   // Policy follows the live room. Keep the child out of the room-management and registration APIs.
   private policyRoom(name: string) {
-    const child = this.fleetConfig?.instances[name];
+    const child = this.fleetConfig?.instances?.[name];
     const pin = subTopicOf(child)?.room;
     if (pin === undefined) return this.contactRoom(name);
     if (pin && child?.parent && this.classicSubTopicParent(child.parent)?.agent_nonce === pin) return this.contactRoom(child.parent);
   }
 
-  private detachedRoomChild(name: string): boolean {
-    return subTopicOf(this.fleetConfig?.instances[name])?.room !== undefined && !this.policyRoom(name);
+  private static detachedRoomChild(fleet: FleetManager, name: string): boolean {
+    return isRoomChild(fleet.fleetConfig, name) && !fleet.policyRoom(name);
   }
 
   classicContactRestricted(instance: string): boolean {
-    return this.policyRoom(instance)?.restrictedMode === true || this.detachedRoomChild(instance);
+    return this.policyRoom(instance)?.restrictedMode === true || FleetManager.detachedRoomChild(this, instance);
   }
   inheritContactOrigin(source: string, target: string): void {
     const service = this.contactService();
@@ -8914,7 +8918,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   configureClassicRestriction(name: string, daemon: InstanceRunner): void {
-    if (this.detachedRoomChild(name)) throw Error("Room unavailable");
+    if (FleetManager.detachedRoomChild(this, name)) throw Error("Room unavailable");
     const room = this.policyRoom(name);
     if (!room) return;
     const guarded = daemon as Daemon & { setClassicRestriction?(plan: unknown): void };
@@ -8930,7 +8934,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private contactSnapshotGeneration(name: string): string {
     // A retained orphan still appears in contact snapshots. Live incarnations are
     // bare SHA-256 hex, so this tombstone cannot match any pre-detach authority.
-    if (this.detachedRoomChild(name)) {
+    if (FleetManager.detachedRoomChild(this, name)) {
       const child = this.fleetConfig!.instances[name]!;
       return "detached:" + requestContextDigest([name, child.parent, subTopicOf(child)!.room]);
     }
@@ -8938,7 +8942,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   private contactGeneration(name: string): string {
-    if (this.detachedRoomChild(name)) throw Error("Room unavailable");
+    if (FleetManager.detachedRoomChild(this, name)) throw Error("Room unavailable");
     // Reuse the existing durable incarnation fence: replacement/retarget rotates it,
     // while an ordinary pause or daemon restart must not strand an approved request.
     const incarnation = this.hubAgentToken(name);
@@ -9317,7 +9321,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private requestContextOwnerNames(): string[] {
     const names = new Set([...Object.keys(this.fleetConfig?.instances ?? {}),
       ...(this.classicChannels?.getAll() ?? []).map(room => room.instanceName)]);
-    return [...names].filter(name => !this.detachedRoomChild(name));
+    return [...names].filter(name => !FleetManager.detachedRoomChild(this, name));
   }
 
   private async prepareRequestContextFutureOwners():Promise<void>{
@@ -9773,7 +9777,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     }
     const policy = store.writePolicy(name, input, actor, instance => this.contactGeneration(instance));
     for (const [child, cfg] of Object.entries(this.fleetConfig?.instances ?? {})) {
-      if (cfg.parent !== name || !subTopicOf(cfg)?.room || this.detachedRoomChild(child)) continue;
+      if (cfg.parent !== name || !subTopicOf(cfg)?.room || FleetManager.detachedRoomChild(this, child)) continue;
       if (input.mode === "restricted" && before.mode !== "restricted") this.inheritContactOrigin(name, child);
       const running = this.daemons.get(child);
       if (running) this.configureClassicRestriction(child, running);
@@ -13846,12 +13850,14 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         origin: { ...origin }, inputKind: String(payload.type), managerBootId: this.managerBootId });
     // Installed work uses its admitted request only; lifetime history is no longer a permission input or shadow.
     const contactStore = scoped?undefined:this.deliveryOutbox.contactAuthorizations;
-    if (!scoped && this.classicContactRestricted(instanceName) && !contactStore) throw Error("Contact origin storage unavailable");
+    const restricted = !scoped && (isRoomChild(this.fleetConfig, instanceName)
+      ? this.classicContactRestricted(instanceName) : this.contactRoom(instanceName)?.restrictedMode === true);
+    if (restricted && !contactStore) throw Error("Contact origin storage unavailable");
     // M-3830 (user 11-26, Fable): a person's message becomes contact origin only in a restricted ClassicBot room. Who may
     // talk to a fleet agent in its own topic is the admin's channel access (#754); recording it only once some earlier
     // inheritance had created a row made a cleared agent re-arm on its next topic message (a project lead, 11-26). What an
     // agent inherits from peers, rooms, new instances and board notes still carries its origin.
-    if (contactStore && this.classicContactRestricted(instanceName)) {
+    if (contactStore && restricted) {
       const authority = origin.authority;
       const identity = origin.platform === "web" && isWebSessionIdentity(origin.web_identity) ? origin.web_identity : undefined;
       const actor = origin.platform === "web" ? identity ?? (authority?.kind === "web-verified" ? authority.actor : null)
@@ -13864,7 +13870,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           adapterId: actor.adapter_id, userId: actor.user_id, label: origin.username ?? actor.user_id } : undefined;
       contactStore.inheritOrigin(instanceName, { kind: person ? "human" : "unknown", people: person ? [person] : [],
         receiptIds: [row.message_id], chain: [instanceName] });
-      if (this.classicContactRestricted(instanceName) && (!person || !this.contactAdminOf(instanceName, person))
+      if ((!person || !this.contactAdminOf(instanceName, person))
         && typeof payload.content === "string" && (payload.type === "fleet_inbound" || payload.type === "steer")) {
         payload = { ...payload, content: `${t(person ? "contact.originNonAdmin" : "contact.originUnknown")}\n\n${payload.content}` };
       }
@@ -13941,7 +13947,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   async deliverHumanToInstance(instanceName: string, payload: Record<string, unknown>, origin: HumanOrigin | undefined,
     originalBody: string, options?: DeliveryOptions): Promise<boolean | void> {
-    if (this.detachedRoomChild(instanceName)) return false;
+    if (FleetManager.detachedRoomChild(this, instanceName)) return false;
     const carried = takeSubTopicNotesCarry(payload);
     const admitted = this.humanReceiptPayload(instanceName, carried.payload, origin, originalBody);
     const id = (admitted.meta as Record<string, string> | undefined)?.human_receipt_id;
@@ -14064,11 +14070,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     payload: Record<string, unknown>,
     options: DeliveryOptions = {},
   ): Promise<boolean | void> {
-    if (this.detachedRoomChild(instanceName) || !subTopicDeliverable(this.fleetConfig, instanceName, options)) return false;
+    if (FleetManager.detachedRoomChild(this, instanceName) || !subTopicDeliverable(this.fleetConfig, instanceName, options)) return false;
     // A carry token on a delivery that made no human receipt: never delivered; its notes are held again after the wait.
     payload = takeSubTopicNotesCarry(payload).payload;
     { const asked = options, still = asked.stillCurrent;
-      if (subTopicOf(this.fleetConfig?.instances[instanceName])) options = { ...asked, stillCurrent: () => !this.detachedRoomChild(instanceName) && subTopicDeliverable(this.fleetConfig, instanceName, asked) && still?.() !== false }; }
+      if (subTopicOf(this.fleetConfig?.instances?.[instanceName])) options = { ...asked, stillCurrent: () => !FleetManager.detachedRoomChild(this, instanceName) && subTopicDeliverable(this.fleetConfig, instanceName, asked) && still?.() !== false }; }
     if (this.requestContextAdmission && !await this.requestContextAdmission.wait(() => !this.shuttingDown && options.stillCurrent?.() !== false,requestPayloadContinuations.get(payload))) return false;
     if (this.generalLocationDeliveryHold(instanceName)) return false;
     const target = this.fleetConfig?.instances[instanceName];
@@ -21726,9 +21732,15 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     }
   }
 
+  private static restrictedChannel(fleet: FleetManager, name: string): boolean {
+    return isRoomChild(fleet.fleetConfig, name)
+      ? fleet.classicContactRestricted(name)
+      : fleet.classicChannels?.getAll?.().some(room => room.instanceName === name && room.restrictedMode === true) === true;
+  }
+
   private checkToolPermission(sink: ToolSink, instanceName: string, tool: string): { allowed: boolean; message: string } {
-    if (this.detachedRoomChild(instanceName)) return { allowed: false, message: "Room unavailable" };
-    if (this.classicContactRestricted(instanceName) && !CLASSIC_RESTRICTED_TOOLS.includes(tool)) {
+    if (FleetManager.detachedRoomChild(this, instanceName)) return { allowed: false, message: "Room unavailable" };
+    if (FleetManager.restrictedChannel(this, instanceName) && !CLASSIC_RESTRICTED_TOOLS.includes(tool)) {
       return { allowed: false, message: "This Classic room is restricted. This tool is not in its room tool allowance." };
     }
     if (isCanvasWorkerTool(tool)) return { allowed: false, message: CANVAS_WORKER_EXPERIMENTAL_MESSAGE };   // #2799: removed
@@ -21767,7 +21779,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const ownedReplyRoute=this.requestContextPolicy&&["reply","react","edit_message"].includes(tool)?originatingCall?.replyRoute:undefined;
     // A room child only sends text via the pinned thread bridge. A receipt's channel
     // address must not turn a reply into a direct send or bypass the web-only opt-out.
-    const roomChild = !!subTopicOf(this.fleetConfig?.instances[instanceName])?.room;
+    const roomChild = isRoomChild(this.fleetConfig, instanceName);
     const ownedReplyTarget = roomChild ? undefined : ownedReplyRoute?.target;
     const requestId = msg.requestId as number | undefined;
     const fleetRequestId = msg.fleetRequestId as string | undefined;
@@ -21846,7 +21858,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       if (outcome.ok) respond("ok"); else respond(null, outcome.message);
       return;
     }
-    if (roomChild && usesChannelAddress(tool) && (tool !== "reply" || this.classicContactRestricted(instanceName)
+    if (roomChild && usesChannelAddress(tool) && (tool !== "reply" || FleetManager.restrictedChannel(this, instanceName)
         && [args.files, args.previews].some(value => Array.isArray(value) && value.length))) {
       respond(null, "Room sub-topics support text replies only");
       return;
@@ -21856,7 +21868,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       return;
     }
     // #2305: a reaction to a web chat message is the web chat's own (any fleet, web-only included): never an adapter's.
-    if (tool === "react" && !this.classicContactRestricted(instanceName) && typeof args.message_id === "string" && isWebMessageId(args.message_id)) {
+    if (tool === "react" && !FleetManager.restrictedChannel(this, instanceName) && typeof args.message_id === "string" && isWebMessageId(args.message_id)) {
       // The socket's own instance, never a session name the caller wrote itself (as checkToolPermission: it was not
       // identified) — a channel tool's call from a daemon carries none anyway (#2310 review).
       const r = await this.reactToWebMessage(instanceName, args.message_id, args.emoji,ownedReplyRoute);
@@ -22191,7 +22203,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   captureWebOnlyReply(instance: string) {
     const child = subTopicOf(this.fleetConfig?.instances[instance]);
-    if (child?.room ? this.detachedRoomChild(instance) : !this.isWebOnlyFleet() || this.worlds.size ||
+    if (child?.room ? FleetManager.detachedRoomChild(this, instance) : !this.isWebOnlyFleet() || this.worlds.size ||
         !Object.hasOwn(this.fleetConfig!.instances, instance) || this.isClassicInstance(instance)) return;
     const identity = this.webChatIdentity(instance);
     return {

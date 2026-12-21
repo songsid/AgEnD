@@ -808,6 +808,21 @@ describe("general administrator orchestration tools (decision 9e3bea6c, #3043)",
     expect(new Set(TOOL_PROFILES.general).size).toBe(TOOL_PROFILES.general.length);
   });
 
+  it("checks ordinary agents and restricted Classic rooms without a child policy resolver", () => {
+    const check = (fleetManagerModule.FleetManager.prototype as unknown as {
+      checkToolPermission(sink: string, instance: string, tool: string): { allowed: boolean; message: string };
+    }).checkToolPermission;
+    const context = {
+      fleetConfig: { defaults: {}, instances: { worker: {} } },
+      classicChannels: { getAll: () => [{ instanceName: "room", restrictedMode: true }] },
+      logger: { warn: vi.fn(), debug: vi.fn() },
+    };
+    expect(check.call(context, "ipc-outbound", "worker", "reply").allowed).toBe(true);
+    expect(check.call(context, "ipc-outbound", "room", "create_instance")).toMatchObject({
+      allowed: false, message: expect.stringContaining("Classic room is restricted"),
+    });
+  });
+
   it("allows General to call delete_instance, stop_instance, pause_instance, update_instance_config, update_fleet_defaults and create_team through the real permission check, while refusing a worker", async () => {
     const { FleetManager } = fleetManagerModule;
     const check = (FleetManager.prototype as unknown as {
