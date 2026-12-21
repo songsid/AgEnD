@@ -160,7 +160,7 @@ instances:
 | `tool_progress` | `off` \| `standard` \| `verbose` | `off` | 頻道裡顯示的工具活動。`verbose` 會加上截斷過的指令預覽 |
 | `cross_instance_visibility` | `full` \| `summary` \| `hidden` | `full` | bot 之間的訊息在這個 instance 的 topic 和網頁聊天裡顯示多少。不影響投遞。也可用 `/visibility` |
 | `status_emojis` | object | — | 這個 instance 自己的狀態反應，覆蓋 channel 的設定 |
-| `auto_pause_after` | number | `0`（關閉） | 閒置幾分鐘後暫停 |
+| `auto_pause_after` | number | 新 Fleet 為 `120`（`0` 為關閉） | 閒置幾分鐘後暫停 |
 | `backend_options` | object | — | 各後端專屬設定，用後端名稱當 key。見[憑證 profile](#憑證-profile) |
 | `terminal.enabled` | boolean | `true` | `false` 會把視窗固定成 80x24 |
 | `terminal.columns` / `.rows` | number | `120` / `36` | 終端機大小 |
@@ -292,6 +292,7 @@ instances:
 - **Claude Code** 會保留對話：AgEnD 在重啟時把 session 複製到新 profile，舊 profile 也保有自己那份。複製不成時，會像 Kiro 一樣開新對話，並說明原因。
 - **Kiro** 會開新對話，因為 kiro 把對話和登入放在一起。AgEnD 會把最近的訊息交接給新 session。
 - **Codex** 各 profile 共用對話儲存，只有登入不同。
+- **Antigravity** 會保留對話：每個 Agent 把對話存在各自的 `agy-home/conversations/` 資料夾，換帳號只換登入。
 
 Kiro 只複製登入資訊：kiro 下載的大型執行環境會連回共用的那一份，所以多開一個 profile 只花幾 MB。新的 Kiro profile 沒有 `knowledge_bases` 和 shell 歷史；想要兩邊都有，請手動複製。
 
