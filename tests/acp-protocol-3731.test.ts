@@ -5,6 +5,7 @@
  * Nothing here is wired to an instance yet.
  */
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { spawn as nodeSpawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -343,6 +344,65 @@ describe("the client against the fake agent", () => {
     const err = await h.client.request("session/new", { cwd: "/work", mcpServers: [] }).then(() => null, (e: unknown) => e as AcpRpcError);
     expect(err).toBeInstanceOf(AcpRpcError);
     expect(err?.authRequired).toBe(true);
+  });
+
+  /**
+   * A real child whose stdout and stderr stop being read once `hold()` is called, until a moment after it has exited: Node may report
+   * `exit` before the last of its output is read, and this makes that order certain.
+   */
+  const lateReader = () => {
+    let child: import("node:child_process").ChildProcess | null = null;
+    const spawn = ((command: string, args: readonly string[], options: Record<string, unknown>) => {
+      child = nodeSpawn(command, args as string[], options);
+      child.once("exit", () => setTimeout(() => { child!.stdout!.resume(); child!.stderr!.resume(); }, 50));
+      return child;
+    }) as never;
+    return { spawn, hold: () => { child!.stdout!.pause(); child!.stderr!.pause(); } };
+  };
+
+  it("an answer the agent wrote just before it exited settles its request: the request gets that error, not a transport error", async () => {
+    const late = lateReader();
+    const h = fake({ FAKE_ACP_LAST_WORDS: "2" }, { spawn: late.spawn });
+    const exits: unknown[] = [];
+    h.client.on("exit", e => exits.push(e));
+    await h.client.start();
+    await h.client.request("initialize", { protocolVersion: 1, clientCapabilities: {} });
+    late.hold();
+    const err = await h.client.request("session/new", { cwd: "/work", mcpServers: [] }).then(() => null, (e: unknown) => e as Error);
+    expect(err, `${err?.name}: ${err?.message?.slice(0, 160)}`).toBeInstanceOf(AcpRpcError);
+    expect((err as AcpRpcError).code).toBe(-32000);
+    expect(err?.message).toBe("Authentication required: sign in again");
+    expect(await settle(() => exits.length > 0, 2000)).toBe(true);   // then the exit is reported (once its pipes closed), once
+    expect(exits).toEqual([{ code: 1, signal: null }]);
+    expect(h.client.isRunning).toBe(false);
+  });
+
+  it("a request the agent never answered is failed only once its stderr has been read to the end: the error carries its last line", async () => {
+    const late = lateReader();
+    const h = fake({ FAKE_ACP_LAST_WORDS: "2", FAKE_ACP_LAST_WORDS_ANSWER: "none" }, { spawn: late.spawn });
+    await h.client.start();
+    await h.client.request("initialize", { protocolVersion: 1, clientCapabilities: {} });
+    late.hold();
+    const err = await h.client.request("session/new", { cwd: "/work", mcpServers: [] }).then(() => null, (e: unknown) => e as Error);
+    expect(err).toBeInstanceOf(AcpTransportError);
+    expect(err?.message).toMatch(/^the agent process exited \(code 1\): /);
+    expect(err?.message).toMatch(/LAST-STDERR-LINE$/);
+  });
+
+  it("an agent that exits while something it started still holds its stdout open: what is pending is failed after the drain time, not left waiting", async () => {
+    const h = fake({}, { drainMs: 300 });
+    await h.client.start();
+    const { sessionId } = await opened(h.client);
+    const exits: unknown[] = [];
+    h.client.on("exit", e => exits.push(e));
+    const started = Date.now();
+    const err = await Promise.race([prompt(h.client, sessionId, "#exithold").then(() => null, (e: unknown) => e as Error), sleep(3000).then(() => "still waiting after 3 s")]);
+    expect(err).toBeInstanceOf(AcpTransportError);
+    expect((err as Error).message).toMatch(/exited \(code 0\)/);
+    expect(exits).toEqual([{ code: 0, signal: null }]);
+    expect(Date.now() - started).toBeLessThan(4000);
+    const tool = h.calls().find(c => c.toolPid)?.toolPid;
+    if (tool && alive(tool)) process.kill(tool, "SIGKILL");
   });
 
   it("a child that exits in the middle of a turn fails what is pending with a transport error, once, and says how it ended", async () => {
