@@ -49,14 +49,16 @@ const MANAGED_HEADERS = new Set(["host", "content-length", "transfer-encoding", 
   "mcp-session-id", "mcp-protocol-version", "cookie", "upgrade", "te", "trailer", "keep-alive", "proxy-authorization"]);
 /** The connector's own variables and the loader's: a server's environment never sets them. */
 const RESERVED_ENV = new Set(["PATH", "HOME", "NODE_OPTIONS", "LD_PRELOAD", "LD_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES", "BASH_ENV", "ENV"]);
+export const isReservedEnvName = (name: string): boolean => RESERVED_ENV.has(name) || /^AGEND_/i.test(name);
+export const isManagedHeaderName = (name: string): boolean => MANAGED_HEADERS.has(name.toLowerCase());
 export function envNameProblem(name: string): string | null {
   if (!ENV_NAME.test(name)) return "is not a valid environment variable name";
-  if (RESERVED_ENV.has(name) || /^AGEND_/i.test(name)) return "is reserved";
+  if (isReservedEnvName(name)) return "is reserved";
   return null;
 }
 export function headerNameProblem(name: string): string | null {
   if (!HEADER_NAME.test(name)) return "is not a valid header name";
-  if (MANAGED_HEADERS.has(name.toLowerCase())) return "is set by AgEnD";
+  if (isManagedHeaderName(name)) return "is set by AgEnD";
   return null;
 }
 const PLAIN_VALUE = /^[^\r\n\0]*$/;

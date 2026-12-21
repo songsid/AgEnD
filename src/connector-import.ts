@@ -158,7 +158,7 @@ function definitionOf(
   if (!isObject(value) || value.disabled === true || value.enabled === false) return null;
   const { type, command, url, args, env } = value;
   const kind = type === "stdio" || (type === undefined && nonEmpty(command)) ? "stdio"
-    : type === "http" || type === "sse" || (type === undefined && nonEmpty(url)) ? "http" : null;
+    : type === "http" || type === "sse" || type === "streamable-http" || type === "streamableHttp" || (type === undefined && nonEmpty(url)) ? "http" : null;
 
   if (kind === "stdio") {
     if (!nonEmpty(command)) { report("missing_command_or_url"); return null; }
@@ -243,8 +243,10 @@ function readKiro(opts: ConnectorImportOptions, out: ImportedConnector[], emit: 
     const kiroDirs: [scope: string, dir: string][] = [["user", envDir(opts.env.KIRO_HOME) ?? join(opts.home, ".kiro")]];
     const seen = new Set<string>();
     for (const workspace of opts.workspaces ?? []) {
-      if (typeof workspace !== "string" || !nonEmpty(workspace) || !isAbsolute(workspace)) continue;
-      const cwd = resolve(workspace);
+      if (typeof workspace !== "string" || !nonEmpty(workspace)) continue;
+      const expanded = workspace === "~" ? opts.home : workspace.startsWith("~/") ? join(opts.home, workspace.slice(2)) : workspace;
+      if (!isAbsolute(expanded)) continue;
+      const cwd = resolve(expanded);
       if (seen.has(cwd)) continue;
       seen.add(cwd);
       kiroDirs.push([`workspace:${cwd}`, join(cwd, ".kiro")]);
