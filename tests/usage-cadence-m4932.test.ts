@@ -1,10 +1,11 @@
+import Database from "better-sqlite3";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { writeMuseUsageSnapshot } from "../src/muse-usage-relay.js";
 import { clearProviderRateLimitsForTests, reportProviderRateLimit } from "../src/usage/provider-alerts.js";
-import { fetchAntigravityUsage, fetchClaudeUsage, fetchCodexUsage, setUsageProvidersForTests } from "../src/usage/providers.js";
+import { fetchAntigravityUsage, fetchClaudeUsage, fetchCodexUsage, fetchKiroUsage, setUsageProvidersForTests } from "../src/usage/providers.js";
 import { getUsageSnapshot, onUsageSnapshot, refreshUsageAccount, setRunningUsageProviders, setUsageFetcherForTests } from "../src/usage/usage-api.js";
 import { setUsageAttemptLogger, usageFetch, withUsageCause } from "../src/usage/vendor-attempts.js";
 
@@ -193,4 +194,47 @@ it("rechecks the default Claude file stamp even when expiry and token length mat
     await getUsageSnapshot();
   }
   expect(calls).toEqual(["one", "two"]);
+});
+
+it("reads the new Kiro login after a WAL-only change across a config revision", async () => {
+  vi.stubEnv("KIRO_CLI_HOME", home);
+  setUsageProvidersForTests([{ id: "kiro", name: "Kiro", fetch: fetchKiroUsage }]);
+  vi.stubGlobal("fetch", async (_url: string, options: RequestInit) => {
+    const token = new Headers(options.headers).get("authorization");
+    calls.push(token!);
+    return Response.json({ usageBreakdownList: [
+      { resourceType: "CREDIT", currentUsage: token === "Bearer first" ? 10 : 70, usageLimit: 100 },
+    ] });
+  });
+  const file = join(home, "data.sqlite3");
+  const stamp = () => {
+    const s = statSync(file, { bigint: true });
+    return [s.dev, s.ino, s.size, s.ctimeNs, s.mtimeNs];
+  };
+  const usage = async () => (await getUsageSnapshot()).providers[0]?.metrics[0]?.used;
+  // Keep the writer open so closing the usage reader cannot checkpoint the WAL.
+  const db = new Database(file);
+  try {
+    db.pragma("journal_mode = WAL");
+    db.pragma("wal_autocheckpoint = 0");
+    db.exec("CREATE TABLE auth_kv(key TEXT PRIMARY KEY, value TEXT)");
+    const save = db.prepare("INSERT OR REPLACE INTO auth_kv VALUES ('kirocli:odic:token', ?)");
+    const signIn = (access_token: string) => save.run(JSON.stringify({ access_token, provider: "builder-id" }));
+    signIn("first");
+    const main = stamp();
+    const walSize = statSync(file + "-wal").size;
+    expect(await usage()).toBe(10);
+    clock(1);
+    writeFileSync(join(home, "fleet.yaml"), "# unrelated edit");
+    expect(await usage()).toBe(10);
+    expect(calls).toEqual(["Bearer first"]);
+
+    signIn("second");
+    expect(stamp()).toEqual(main);
+    expect(statSync(file + "-wal").size).toBeGreaterThan(walSize);
+    clock(2);
+    writeFileSync(join(home, "fleet.yaml"), "# another unrelated edit");
+    expect(await usage()).toBe(70);
+    expect(calls).toEqual(["Bearer first", "Bearer second"]);
+  } finally { db.close(); }
 });
