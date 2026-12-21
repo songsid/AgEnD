@@ -216,46 +216,54 @@ function addServers(
  * `projects[<path>].mcpServers` for every project entry.
  */
 function readClaude(opts: ConnectorImportOptions, out: ImportedConnector[], emit: EmitDiagnostic): void {
-  const configDir = envDir(opts.env.CLAUDE_CONFIG_DIR);
-  const cfg = readJsonObject(configDir ? join(configDir, ".claude.json") : join(opts.home, ".claude.json"), "claude", "user", emit);
-  if (!cfg) return;
-  addServers(out, "claude", "user", cfg.mcpServers, "headers", emit);
-  if (!isObject(cfg.projects)) return;
-  for (const [path, project] of Object.entries(cfg.projects)) {
-    if (nonEmpty(path) && isObject(project)) addServers(out, "claude", `local:${path}`, project.mcpServers, "headers", emit);
-  }
+  try {
+    const configDir = envDir(opts.env.CLAUDE_CONFIG_DIR);
+    const cfg = readJsonObject(configDir ? join(configDir, ".claude.json") : join(opts.home, ".claude.json"), "claude", "user", emit);
+    if (!cfg) return;
+    addServers(out, "claude", "user", cfg.mcpServers, "headers", emit);
+    if (!isObject(cfg.projects)) return;
+    for (const [path, project] of Object.entries(cfg.projects)) {
+      if (nonEmpty(path) && isObject(project)) addServers(out, "claude", `local:${path}`, project.mcpServers, "headers", emit);
+    }
+  } catch { emit({ source: "claude", scope: "user", reason: "reader_failed" }); }
 }
 
 /** Codex: `<CODEX_HOME or home/.codex>/config.toml`, its `[mcp_servers.<name>]` tables. `bearer_token_env_var` names a variable, not a value, and is not read. */
 function readCodex(opts: ConnectorImportOptions, out: ImportedConnector[], emit: EmitDiagnostic): void {
-  const codexHome = envDir(opts.env.CODEX_HOME) ?? join(opts.home, ".codex");
-  const cfg = readTomlObject(join(codexHome, "config.toml"), "codex", "user", emit);
-  addServers(out, "codex", "user", cfg?.mcp_servers, "http_headers", emit);
+  try {
+    const codexHome = envDir(opts.env.CODEX_HOME) ?? join(opts.home, ".codex");
+    const cfg = readTomlObject(join(codexHome, "config.toml"), "codex", "user", emit);
+    addServers(out, "codex", "user", cfg?.mcp_servers, "http_headers", emit);
+  } catch { emit({ source: "codex", scope: "user", reason: "reader_failed" }); }
 }
 
 /** Kiro: `<KIRO_HOME or home/.kiro>/settings/mcp.json`, and `<workspace>/.kiro/settings/mcp.json` for each absolute workspace. */
 function readKiro(opts: ConnectorImportOptions, out: ImportedConnector[], emit: EmitDiagnostic): void {
-  const kiroDirs: [scope: string, dir: string][] = [["user", envDir(opts.env.KIRO_HOME) ?? join(opts.home, ".kiro")]];
-  const seen = new Set<string>();
-  for (const workspace of opts.workspaces ?? []) {
-    if (typeof workspace !== "string" || !nonEmpty(workspace) || !isAbsolute(workspace)) continue;
-    const cwd = resolve(workspace);
-    if (seen.has(cwd)) continue;
-    seen.add(cwd);
-    kiroDirs.push([`workspace:${cwd}`, join(cwd, ".kiro")]);
-  }
-  const isOwn = (def: Definition) => def.command !== undefined && isAgendWrapper(def.command, opts.instancesRoot);
-  for (const [scope, dir] of kiroDirs) {
-    const cfg = readJsonObject(join(dir, "settings", "mcp.json"), "kiro", scope, emit);
-    addServers(out, "kiro", scope, cfg?.mcpServers, "headers", emit, isOwn);
-  }
+  try {
+    const kiroDirs: [scope: string, dir: string][] = [["user", envDir(opts.env.KIRO_HOME) ?? join(opts.home, ".kiro")]];
+    const seen = new Set<string>();
+    for (const workspace of opts.workspaces ?? []) {
+      if (typeof workspace !== "string" || !nonEmpty(workspace) || !isAbsolute(workspace)) continue;
+      const cwd = resolve(workspace);
+      if (seen.has(cwd)) continue;
+      seen.add(cwd);
+      kiroDirs.push([`workspace:${cwd}`, join(cwd, ".kiro")]);
+    }
+    const isOwn = (def: Definition) => def.command !== undefined && isAgendWrapper(def.command, opts.instancesRoot);
+    for (const [scope, dir] of kiroDirs) {
+      const cfg = readJsonObject(join(dir, "settings", "mcp.json"), "kiro", scope, emit);
+      addServers(out, "kiro", scope, cfg?.mcpServers, "headers", emit, isOwn);
+    }
+  } catch { emit({ source: "kiro", scope: "user", reason: "reader_failed" }); }
 }
 
 /** Muse: `<XDG_CONFIG_HOME or home/.config>/muse/settings.json`. */
 function readMuse(opts: ConnectorImportOptions, out: ImportedConnector[], emit: EmitDiagnostic): void {
-  const configHome = envDir(opts.env.XDG_CONFIG_HOME) ?? join(opts.home, ".config");
-  const cfg = readJsonObject(join(configHome, "muse", "settings.json"), "muse", "user", emit);
-  addServers(out, "muse", "user", cfg?.mcpServers, "headers", emit);
+  try {
+    const configHome = envDir(opts.env.XDG_CONFIG_HOME) ?? join(opts.home, ".config");
+    const cfg = readJsonObject(join(configHome, "muse", "settings.json"), "muse", "user", emit);
+    addServers(out, "muse", "user", cfg?.mcpServers, "headers", emit);
+  } catch { emit({ source: "muse", scope: "user", reason: "reader_failed" }); }
 }
 
 const compareText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
@@ -273,15 +281,8 @@ function compareCandidates(a: ImportedConnector, b: ImportedConnector): number {
 export function findImportableConnectors(opts: ConnectorImportOptions): ImportedConnector[] {
   const out: ImportedConnector[] = [];
   const emit: EmitDiagnostic = diag => { try { opts.onDiagnostic?.(diag); } catch { /* diagnostic logging never breaks discovery */ } };
-  const readers: Array<[ConnectorImportSource, (o: ConnectorImportOptions, out: ImportedConnector[], emit: EmitDiagnostic) => void]> = [
-    ["claude", readClaude], ["codex", readCodex], ["kiro", readKiro], ["muse", readMuse],
-  ];
-  for (const [source, read] of readers) {
-    try {
-      read(opts, out, emit);
-    } catch {
-      emit({ source, scope: "user", reason: "reader_failed" });
-    }
+  for (const read of [readClaude, readCodex, readKiro, readMuse]) {
+    read(opts, out, emit);
   }
   return out.sort(compareCandidates);
 }
