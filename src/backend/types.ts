@@ -200,6 +200,8 @@ export interface ErrorPattern {
   notice?: (match: RegExpMatchArray | null) => string;
   /** Run the backend's live quota check before surfacing a quota notice. */
   verifyQuota?: boolean;
+  /** M-4946: false for per-pool/plan limits that already show in their own usage bucket and must not overwrite the whole account's Usage row (Antigravity). Defaults to true when omitted. */
+  accountCap?: boolean;
   /** A quota pause the live usage-window check cannot judge (codex workspace credits and spend caps are not one of
    * its windows): pause without asking it. Only for rows anchored to the CLI's own error decoration. */
   skipUsageVerify?: boolean;
@@ -562,7 +564,7 @@ export interface RuntimeDialog {
    * a quota modal that leaves no error row behind (grok's weekly limit) still pauses the instance with one notice.
    * Never from the pane: a stale screen cannot raise it, so a wake cannot pause again on it.
    */
-  dismissIncident?: { type: ErrorType; action: ErrorActionType; message: string; notice?: string };
+  dismissIncident?: { type: ErrorType; action: ErrorActionType; message: string; notice?: string | ((pane: string) => string); accountCap?: boolean };
   /**
    * #2872: send `keys` that are not special keys as typed characters (`send-keys -l`), never as a paste: a paste ends
    * with Enter, which on a picker submits the option under the cursor.
