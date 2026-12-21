@@ -43,20 +43,42 @@ register("agendConnectors", {
     fleetDefault: "New agents get this connector", saveAgents: "Save choice",
     importEmpty: "No MCP servers were found in the settings of Claude Code, Codex, Kiro or Muse.",
     scopeUser: "user settings", scopeLocal: "project {0}", scopeWorkspace: "working folder {0}",
-    bringIn: "Bring in", positionsHint: "Values that are clearly not secret, such as flags, package names, web addresses and short values, start as Plain. Any other value stays secret until you mark it Plain. Mark it Plain only when you know it isn't secret.",
+    bringIn: "Bring in", replaceAndBringIn: "Replace and bring in",
+    positionsHint: "Values that are clearly not secret, such as flags, package names, web addresses and short values, start as Plain. Any other value stays secret until you mark it Plain. Mark it Plain only when you know it isn't secret.",
     looksLikeKey: "Looks like a key, so it stays secret.",
+    looksLikeKeyArg: "Looks like a key. Don't mark it Plain.",
+    moveToSecretEnv: "Move {0} to secret environment variable {1} (keeps the key out of the command line)",
+    tlsVerifyDisabled: "NODE_TLS_REJECT_UNAUTHORIZED is set to 0, which turns off TLS certificate checks for this server. Keep it only if this server uses a self-signed certificate you trust.",
+    skippedManaged: "Skipped because AgEnD sets these itself: {0}",
+    existsBadge: "Already in AgEnD",
+    replaceExisting: "Replace existing connector {0} (keeps its agent selection)",
+    userinfoPreview: "This address carries a user and password and can't be imported directly. Add the connector manually without them, and put the credential in a header.",
+    addressUnusablePreview: "This server's web address isn't a valid https:// or http:// URL and can't be imported directly. Add it manually with the full address.",
     plain: "Plain", posArg: "argument {0}", posEnv: "environment variable {0}", posHeader: "header {0}", posQuery: "query value {0}",
     namesPath: "This server's command names a folder. A server that works in the agent's working folder (files, git) would run from the AgEnD folder here, so keep such a server in the AI tool's own settings.",
     afterImport: "The key is still in {0}'s own settings. Remove it there when nothing else needs it.",
     problems: "Some settings need fixing:",
+    err_import_load_failed: "Could not read your AI tools' settings. Reload and try again.",
+    err_import_not_found: "This server is no longer in that AI tool's settings. Go back to refresh the list.",
+    err_position_not_found: "That setting could not be found in this preview. Start the import again.",
+    err_import_address_unusable: "This server's web address isn't a valid https:// or http:// URL. Add the connector manually with the full address.",
     err_import_query_opaque: "This address carries a value in its query. Mark it Plain if it is not secret, or use a header for the key.",
-    err_import_arg_opaque: "This server takes a value in its command line. Mark it Plain if it is not secret, or set the server up to read the key from an environment variable.",
+    err_import_arg_opaque: "This server's command line has a hidden value. Don't mark a key or token Plain. Use \"Move to secret environment variable\" if it's offered, or set the server up to read the key from an environment variable. Mark only non-secret arguments, like a package name or folder path, Plain.",
     err_import_userinfo: "This address carries a user and password. Enter the address again without them, and put the credential in a header.",
-    err_import_http_secret: "A key can only be sent to an https:// address, or to one on this computer.",
-    err_import_value_not_secret: "A value is too short to keep as a key. Mark it Plain if it isn't secret.",
+    err_import_http_secret: "A key can only be sent to an https:// address, or to one on this computer. Switch the address to https://, or mark non-secret headers Plain.",
+    err_import_value_not_secret: "One or more values can't be saved as a key (a key must be one line of at least 8 characters, with no spaces at either end). Mark non-secret ones Plain, or add the connector manually.",
     err_staged_secret_expired: "A key you typed expired before the change was confirmed. Type it again.",
     err_import_expired: "This import expired. Start it again.",
-    err_server_exists: "A connector with this name already exists.",
+    err_server_exists: "A connector with this short name already exists. Choose a different short name, or check \"Replace existing connector\" to update it.",
+    err_server_id_invalid: "This short name isn't valid. Start with a lowercase letter, use only a-z, 0-9 and _, and don't use __ or end with _.",
+    err_connectors_local_only: "AgEnD connectors can only be changed on the AgEnD computer's own dashboard, or by a verified administrator on the fixed link.",
+    err_admin_required: "Only a Fleet administrator can change AgEnD connectors. Sign in as an administrator and try again.",
+    err_connectors_unavailable: "AgEnD isn't ready to save connectors right now. Wait a moment and try again.",
+    err_fleet_unavailable: "AgEnD isn't ready to save connectors right now. Wait a moment and try again.",
+    err_pending_withdrawn: "You cancelled this change. Try again when ready.",
+    err_pending_rejected: "This change wasn't approved. Check with a Fleet administrator before trying again.",
+    err_pending_expired: "Confirmation timed out before the change was approved. Try again.",
+    err_pending_stale: "Settings changed before this change was confirmed. Reload and try again.",
     err_test_running: "A test of this connector is already running. Wait for it to finish.",
     err_tools_not_listable: "Some of its tools can't be listed:",
     err_tools_changed_again: "Its tools changed again. Test it once more.",
@@ -95,20 +117,42 @@ register("agendConnectors", {
     fleetDefault: "新的 Agent 也會使用", saveAgents: "儲存選擇",
     importEmpty: "在 Claude Code、Codex、Kiro 或 Muse 的設定中沒有找到 MCP 伺服器。",
     scopeUser: "使用者設定", scopeLocal: "專案 {0}", scopeWorkspace: "工作資料夾 {0}",
-    bringIn: "匯入", positionsHint: "明顯不是秘密的值（例如 -y 這類選項、套件名稱、網址和很短的值）一開始就是一般值。其他值會先當作秘密保存，確定不是秘密時再標為一般值。",
+    bringIn: "匯入", replaceAndBringIn: "覆蓋並匯入",
+    positionsHint: "明顯不是秘密的值（例如 -y 這類選項、套件名稱、網址和很短的值）一開始就是一般值。其他值會先當作秘密保存，確定不是秘密時再標為一般值。",
     looksLikeKey: "看起來像金鑰，會當作秘密保存。",
+    looksLikeKeyArg: "看起來像金鑰，請勿標為一般值。",
+    moveToSecretEnv: "將 {0} 移到機密環境變數 {1}（避免金鑰留在指令列中）",
+    tlsVerifyDisabled: "NODE_TLS_REJECT_UNAUTHORIZED 設為 0，這會關閉這個伺服器的 TLS 憑證檢查。只有在這個伺服器使用你信任的自簽憑證時才保留這項設定。",
+    skippedManaged: "以下項目由 AgEnD 自行管理，匯入時會略過：{0}",
+    existsBadge: "已在 AgEnD 中",
+    replaceExisting: "覆蓋現有的連接器 {0}（保留已選擇的 Agent）",
+    userinfoPreview: "這個網址帶有使用者名稱和密碼，無法直接匯入。請改用手動新增不含它們的網址，並把憑證放在標頭中。",
+    addressUnusablePreview: "這個伺服器的網址不是有效的 https:// 或 http:// 網址，無法直接匯入。請改用手動新增並輸入完整網址。",
     plain: "一般值", posArg: "第 {0} 個參數", posEnv: "環境變數 {0}", posHeader: "標頭 {0}", posQuery: "查詢值 {0}",
     namesPath: "這個伺服器的指令指定了資料夾。在 Agent 工作資料夾中運作的伺服器（檔案、git）在這裡會從 AgEnD 的資料夾執行，這類伺服器請留在 AI 工具自己的設定中。",
     afterImport: "金鑰仍在 {0} 自己的設定中。沒有其他用途時，請到那裡移除。",
     problems: "有些設定需要修正：",
+    err_import_load_failed: "無法讀取 AI 工具的設定。請重新整理後再試。",
+    err_import_not_found: "在該 AI 工具的設定中找不到這個伺服器。請返回並重新整理清單。",
+    err_position_not_found: "在這次預覽中找不到這個設定。請重新開始匯入。",
+    err_import_address_unusable: "這個伺服器的網址不是有效的 https:// 或 http:// 網址。請改用手動新增並輸入完整網址。",
     err_import_query_opaque: "這個網址的查詢字串帶有值。如果它不是秘密，請標為一般值，否則請改用標頭傳送金鑰。",
-    err_import_arg_opaque: "這個伺服器的指令列帶有值。如果它不是秘密，請標為一般值，否則請把伺服器設定成從環境變數讀取金鑰。",
+    err_import_arg_opaque: "這個伺服器的指令列帶有隱藏的值。請勿把金鑰或權杖標為一般值，如果有提供「移到機密環境變數」選項請改用它，或把伺服器設定成從環境變數讀取金鑰。只有確定不是機密的參數（例如套件名稱或資料夾路徑）才可以標為一般值。",
     err_import_userinfo: "這個網址帶有使用者名稱和密碼。請重新輸入不含它們的網址，並把憑證放在標頭中。",
-    err_import_http_secret: "金鑰只能傳送到 https:// 網址，或這台電腦上的網址。",
-    err_import_value_not_secret: "有一個值太短，無法當作金鑰保存。如果它不是秘密，請標為一般值。",
+    err_import_http_secret: "金鑰只能傳送到 https:// 網址，或這台電腦上的網址。請改用 https:// 網址，或把不是機密的標頭標為一般值。",
+    err_import_value_not_secret: "有值無法當作金鑰保存（金鑰必須是單行、至少 8 個字元，且前後沒有空白）。如果不是機密，請標為一般值，或改用手動新增。",
     err_staged_secret_expired: "你輸入的金鑰在變更確認前已過期，請重新輸入。",
     err_import_expired: "這次匯入已過期，請重新開始。",
-    err_server_exists: "已有同名的連接器。",
+    err_server_exists: "已有這個簡稱的連接器。請改用其他簡稱，或勾選「覆蓋現有的連接器」來更新它。",
+    err_server_id_invalid: "這個簡稱格式不符。請以小寫英文字母開頭，只使用 a-z、0-9 和 _，且不要包含 __ 或以 _ 結尾。",
+    err_connectors_local_only: "AgEnD 連接器只能在 AgEnD 電腦上的儀表板變更，或由已驗證的管理員透過固定連結變更。",
+    err_admin_required: "只有 Fleet 管理員可以變更 AgEnD 連接器。請以管理員身分登入後再試。",
+    err_connectors_unavailable: "AgEnD 目前無法儲存連接器設定。請稍候再試。",
+    err_fleet_unavailable: "AgEnD 目前無法儲存連接器設定。請稍候再試。",
+    err_pending_withdrawn: "你已取消這次變更。準備好後請再試。",
+    err_pending_rejected: "這次變更未獲同意。請向 Fleet 管理員確認後再試。",
+    err_pending_expired: "變更在確認前已逾時，請再試一次。",
+    err_pending_stale: "設定在這次變更確認前已變動，請重新整理後再試。",
     err_test_running: "這個連接器正在測試中，請等它完成。",
     err_tools_not_listable: "它有些工具無法列出：",
     err_tools_changed_again: "工具又變動了，請再測試一次。",
@@ -118,14 +162,42 @@ register("agendConnectors", {
 });
 const ct = (key, ...args) => t(`agendConnectors.${key}`, ...args);
 const SOURCES = { claude: "Claude Code", codex: "Codex", kiro: "Kiro", muse: "Muse" };
-const ERRORS = new Set(["import_query_opaque", "import_arg_opaque", "import_userinfo", "import_http_secret", "import_value_not_secret", "staged_secret_expired",
-  "import_expired", "server_exists", "tools_not_listable", "tools_changed_again", "secret_value_invalid", "test_running"]);
-/** A refused request in words, with the paths or tool names the server listed (never a value). */
-function errorOf(r) {
-  const code = r && r.body && r.body.error;
-  const problems = (r && r.body && Array.isArray(r.body.problems) && r.body.problems) || [];
-  if (code === "server_invalid") return { text: ct("problems"), problems };
-  return { text: ERRORS.has(code) ? ct(`err_${code}`) : ct("err_failed"), problems };
+const ERRORS = new Set([
+  "import_query_opaque", "import_arg_opaque", "import_userinfo", "import_http_secret", "import_value_not_secret",
+  "import_address_unusable", "import_not_found", "position_not_found", "staged_secret_expired", "import_expired",
+  "server_exists", "server_id_invalid", "connectors_local_only", "admin_required", "connectors_unavailable",
+  "fleet_unavailable", "tools_not_listable", "tools_changed_again", "secret_value_invalid", "test_running",
+]);
+function formatProblem(raw, positions) {
+  if (typeof raw !== "string") return String(raw);
+  const pos = Array.isArray(positions) ? positions.find((p) => p.key === raw) : null;
+  if (pos) return posText(pos);
+  const [where, ...rest] = raw.split(":"), name = rest.join(":");
+  if (where === "arg" && /^\d+$/.test(name)) return ct("posArg", name);
+  if (where === "env" && name) return ct("posEnv", name);
+  if (where === "header" && name) return ct("posHeader", name);
+  if (where === "query" && name) return ct("posQuery", name);
+  if (where === "query-at") {
+    const sep = name.indexOf(":");
+    if (sep > 0) return ct("posQuery", name.slice(sep + 1));
+  }
+  return raw;
+}
+/** A refused request in words, with localized position labels or paths the server listed (never a value). */
+function errorOf(r, { fallback = "err_failed", positions } = {}) {
+  const code = r && r.body && typeof r.body.error === "string" ? r.body.error : "";
+  const rawProblems = (r && r.body && Array.isArray(r.body.problems) && r.body.problems) || [];
+  const problems = rawProblems.map((p) => formatProblem(p, positions));
+  if (code === "server_invalid") return { code, rawProblems, text: ct("problems"), problems };
+  if (ERRORS.has(code)) return { code, rawProblems, text: ct(`err_${code}`), problems };
+  const applied = /apply_rejected:\s*([a-z0-9_]+)/i.exec(code);
+  if (applied && ERRORS.has(applied[1])) return { code: applied[1], rawProblems, text: ct(`err_${applied[1]}`), problems };
+  const pendingState = r && r.body && r.body.pending_state;
+  const reasonCode = r && r.confirmed && r.confirmed.outcome && r.confirmed.outcome.reason_code;
+  if (pendingState === "rejected") return { code, rawProblems, text: ct(reasonCode === "withdrawn" || code === "withdrawn" ? "err_pending_withdrawn" : "err_pending_rejected"), problems };
+  if (pendingState === "expired") return { code, rawProblems, text: ct("err_pending_expired"), problems };
+  if (pendingState === "stale") return { code, rawProblems, text: ct("err_pending_stale"), problems };
+  return { code, rawProblems, text: ct(fallback), problems };
 }
 const lines = (text) => text.split("\n").map((l) => l.trim()).filter(Boolean);
 function pairs(text, sep) {
@@ -337,51 +409,104 @@ function ServerCard({ server, agents, reload }) {
   </section>`;
 }
 
-function ImportFlow({ onDone, onCancel }) {
-  const [found, setFound] = useState(null), [preview, setPreview] = useState(null);
-  const [id, setId] = useState(""), [plain, setPlain] = useState({}), [busy, setBusy] = useState(false), [note, setNote] = useState(null);
+function ImportFlow({ existingIds, onDone, onCancel }) {
+  const [found, setFound] = useState(null), [loadError, setLoadError] = useState(null), [preview, setPreview] = useState(null);
+  const [id, setId] = useState(""), [plain, setPlain] = useState({}), [extract, setExtract] = useState(() => new Set());
+  const [replaceExisting, setReplaceExisting] = useState(false), [collidedId, setCollidedId] = useState(""), [busy, setBusy] = useState(false), [note, setNote] = useState(null);
   useEffect(() => {
     let live = true;
-    api("/api/settings/connectors/import").then((r) => { if (live) setFound(r.ok ? r.body.servers : []); }, () => { if (live) setFound([]); });
+    api("/api/settings/connectors/import").then((r) => {
+      if (!live) return;
+      if (r.ok && r.body && Array.isArray(r.body.servers)) { setFound(r.body.servers); setLoadError(null); }
+      else { setFound([]); setLoadError({ error: true, ...errorOf(r, { fallback: "err_import_load_failed" }) }); }
+    }, () => { if (live) { setFound([]); setLoadError({ error: true, text: ct("err_import_load_failed") }); } });
     return () => { live = false; };
   }, []);
   const pick = async (key) => {
-    setBusy(true); setNote(null);
+    setBusy(true); setNote(null); setCollidedId("");
     try {
       const r = await api("/api/settings/connectors/import/preview", { method: "POST", body: JSON.stringify({ key }) });
-      // M-4243: a value the Fleet shows in the preview is plainly not a key: it starts Plain, with its value.
-      if (r.ok) { setPreview(r.body); setId(r.body.suggested_id); setPlain(Object.fromEntries((r.body.positions || []).filter((p) => typeof p.value === "string").map((p) => [p.key, p.value]))); }
-      else setNote({ error: true, ...errorOf(r) });
+      // M-4243: values the Fleet shows start Plain; M-4892: extractable mcp-remote --header args default to Move to secret env.
+      if (r.ok) {
+        setPreview(r.body); setId(r.body.suggested_id); setReplaceExisting(false);
+        const positions = r.body.positions || [];
+        setPlain(Object.fromEntries(positions.filter((p) => typeof p.value === "string" && !p.extractable_header).map((p) => [p.key, p.value])));
+        setExtract(new Set(positions.filter((p) => !!p.extractable_header).map((p) => p.key)));
+      } else setNote({ error: true, ...errorOf(r) });
     } catch { setNote({ error: true, text: ct("err_failed") }); } finally { setBusy(false); }
   };
   // Marking a value Plain is the one place any other value is shown.
   const mark = async (position, on) => {
-    if (!on) { setPlain((p) => { const n = { ...p }; delete n[position]; return n; }); return; }
+    if (!on) { setPlain((p) => { const n = { ...p }; delete n[position]; return n; }); setNote(null); return; }
     const r = await api("/api/settings/connectors/import/reveal", { method: "POST", body: JSON.stringify({ import_id: preview.import_id, position }) }).catch(() => null);
-    if (r && r.ok) setPlain((p) => ({ ...p, [position]: r.body.value })); else setNote({ error: true, ...errorOf(r) });
+    if (r && r.ok) {
+      setExtract((ex) => { if (!ex.has(position)) return ex; const n = new Set(ex); n.delete(position); return n; });
+      setPlain((p) => ({ ...p, [position]: r.body.value }));
+      setNote(null);
+    } else setNote({ error: true, ...errorOf(r, { positions: preview && preview.positions }) });
   };
+  const toggleExtract = (position, on) => {
+    setExtract((ex) => { const n = new Set(ex); if (on) n.add(position); else n.delete(position); return n; });
+    if (on) setPlain((p) => { if (!(position in p)) return p; const n = { ...p }; delete n[position]; return n; });
+    setNote(null);
+  };
+  const trimmedId = id.trim();
+  const targetExists = !!trimmedId && (
+    (existingIds && existingIds.has(trimmedId))
+    || (!!preview && !!preview.exists && trimmedId === preview.suggested_id)
+    || trimmedId === collidedId
+  );
   const bringIn = async () => {
     setBusy(true); setNote(null);
     try {
-      const r = await confirmedWrite(`/api/settings/connectors/servers/${encodeURIComponent(id.trim())}`, { method: "PUT", label: ct("bringIn"),
-        body: { import_id: preview.import_id, plain: Object.keys(plain) } });
+      const body = {
+        import_id: preview.import_id,
+        plain: Object.keys(plain),
+        ...(extract.size ? { extract_header_args: [...extract] } : {}),
+        ...(targetExists && replaceExisting ? { replace_existing: true } : {}),
+      };
+      const r = await confirmedWrite(`/api/settings/connectors/servers/${encodeURIComponent(trimmedId)}`, {
+        method: "PUT", label: targetExists && replaceExisting ? ct("replaceAndBringIn") : ct("bringIn"), body,
+      });
       if (r.ok) onDone(preview.positions.some((p) => !(p.key in plain)) ? ct("afterImport", SOURCES[preview.source] || preview.source) : "");
-      else setNote({ error: true, ...errorOf(r) });
+      else {
+        const err = errorOf(r, { positions: preview.positions });
+        if (err.code === "server_exists") setCollidedId(trimmedId);
+        setNote({ error: true, ...err });
+      }
     } catch { setNote({ error: true, text: ct("err_failed") }); } finally { setBusy(false); }
   };
+  // M-4892 (Art c10284): place position-specific refusal guidance directly next to the failing field, not below the env list.
+  const positionKeys = new Set(((preview && preview.positions) || []).map((p) => p.key));
+  const inlineErrorKeys = new Set(note && Array.isArray(note.rawProblems) ? note.rawProblems.filter((k) => positionKeys.has(k)) : []);
+  const firstInlineKey = inlineErrorKeys.size ? ((preview && preview.positions) || []).find((p) => inlineErrorKeys.has(p.key))?.key : null;
+  const remainingProblems = note && Array.isArray(note.rawProblems) ? note.rawProblems.filter((k) => !positionKeys.has(k)).map((k) => formatProblem(k, preview && preview.positions)) : (note && note.problems) || [];
+  const bottomNote = !note ? null : inlineErrorKeys.size && !remainingProblems.length ? null : { ...note, problems: remainingProblems };
   return html`<section class="card agend-connector-import"><h3>${ct("import")}</h3>
-    ${found === null ? html`<${Skeleton} lines=${3} />` : !preview ? (found.length ? html`<ul class="agend-connector-found">${found.map((s) => html`<li key=${s.key}>
-        <strong>${s.name}</strong> <span class="note">${SOURCES[s.source] || s.source} · ${scopeText(s.scope)} · ${ct(s.kind === "stdio" ? "kindStdio" : "kindHttp")}</span>
+    ${found === null ? html`<${Skeleton} lines=${3} />` : !preview ? (loadError ? html`<${Feedback} note=${loadError} />` : found.length ? html`<ul class="agend-connector-found">${found.map((s) => html`<li key=${s.key}>
+        <strong>${s.name}</strong> <span class="note">${SOURCES[s.source] || s.source} · ${scopeText(s.scope)} · ${ct(s.kind === "stdio" ? "kindStdio" : "kindHttp")}${s.exists || (existingIds && existingIds.has(s.suggested_id)) ? ` · ${ct("existsBadge")}` : ""}</span>
         <button type="button" class="btn btn-sm" disabled=${busy} onClick=${() => pick(s.key)}>${ct("bringIn")}</button></li>`)}</ul>` : html`<p class="note">${ct("importEmpty")}</p>`)
     : html`<div class="agend-connector-preview">
-        <label class="field">${ct("id")}<input type="text" value=${id} disabled=${busy} onInput=${(e) => setId(e.target.value)} /><span class="note">${ct("idHint")}</span></label>
+        ${preview.name || preview.source ? html`<p class="note agend-connector-source"><strong>${preview.name || preview.suggested_id}</strong>${preview.source ? ` · ${SOURCES[preview.source] || preview.source}` : ""}${preview.scope ? ` · ${scopeText(preview.scope)}` : ""}</p>` : null}
+        <label class="field">${ct("id")}<input type="text" value=${id} disabled=${busy} onInput=${(e) => { setId(e.target.value); setReplaceExisting(false); }} /><span class="note">${ct("idHint")}</span></label>
         <p>${preview.kind === "stdio" ? ct("runs", preview.command) : ct("address", preview.address || "")}</p>
+        ${preview.userinfo ? html`<p class="feedback error">${ct("userinfoPreview")}</p>` : null}
+        ${preview.kind === "http" && !preview.address ? html`<p class="feedback error">${ct("addressUnusablePreview")}</p>` : null}
+        ${preview.tls_verify_disabled ? html`<p class="feedback error agend-connector-tls-warn" role="status">${ct("tlsVerifyDisabled")}</p>` : null}
+        ${preview.skipped_managed && preview.skipped_managed.length ? html`<p class="note agend-connector-skipped">${ct("skippedManaged", preview.skipped_managed.join(", "))}</p>` : null}
         ${preview.names_path ? html`<p class="note">${ct("namesPath")}</p>` : null}
-        ${preview.positions.length ? html`<p class="note">${ct("positionsHint")}</p><ul class="agend-connector-positions">${preview.positions.map((p) => html`<li key=${p.key}>
-          <label class="check"><input type="checkbox" checked=${p.key in plain} disabled=${busy} onChange=${(e) => mark(p.key, e.target.checked)} /><span>${ct("plain")}</span></label>
-          <span>${posText(p)}</span>${p.key in plain ? html` <code>${plain[p.key]}</code>` : p.key_like ? html` <span class="note">${ct("looksLikeKey")}</span>` : null}</li>`)}</ul>` : null}
-        <button type="button" class="btn btn-primary" disabled=${busy || !id.trim()} onClick=${bringIn}>${ct("bringIn")}</button></div>`}
-    <${Feedback} note=${note} />
+        ${preview.positions.length ? html`<p class="note">${ct("positionsHint")}</p><ul class="agend-connector-positions">${preview.positions.map((p) => html`<li key=${p.key} data-position=${p.key} class=${inlineErrorKeys.has(p.key) ? "has-error" : ""}>
+          <div class="agend-connector-pos-row">
+            <span class="agend-connector-pos-head"><span>${posText(p)}</span>${p.key in plain ? html` <code>${plain[p.key]}</code>` : !extract.has(p.key) && p.key_like ? html` <span class="note">${p.where === "arg" || p.where === "query" ? ct("looksLikeKeyArg") : ct("looksLikeKey")}</span>` : null}</span>
+            <span class="agend-connector-pos-controls">
+              ${p.extractable_header ? html`<label class="check agend-connector-extract"><input type="checkbox" checked=${extract.has(p.key)} disabled=${busy} onChange=${(e) => toggleExtract(p.key, e.target.checked)} /><span>${ct("moveToSecretEnv", p.extractable_header.header, p.extractable_header.env_name)}</span></label>` : null}
+              <label class="check"><input type="checkbox" checked=${p.key in plain} disabled=${busy || extract.has(p.key)} onChange=${(e) => mark(p.key, e.target.checked)} /><span>${ct("plain")}</span></label>
+            </span>
+          </div>
+          ${inlineErrorKeys.has(p.key) ? html`<p class="feedback error agend-connector-pos-error" role=${p.key === firstInlineKey ? "alert" : "status"}>${note.text}</p>` : null}</li>`)}</ul>` : null}
+        ${targetExists ? html`<label class="check agend-connector-replace"><input type="checkbox" checked=${replaceExisting} disabled=${busy} onChange=${(e) => { setReplaceExisting(e.target.checked); setNote(null); }} /><span>${ct("replaceExisting", trimmedId)}</span></label>` : null}
+        <button type="button" class="btn btn-primary" disabled=${busy || !trimmedId} onClick=${bringIn}>${targetExists && replaceExisting ? ct("replaceAndBringIn") : ct("bringIn")}</button></div>`}
+    <${Feedback} note=${bottomNote} />
     <button type="button" class="btn" disabled=${busy} onClick=${onCancel}>${ct("cancel")}</button></section>`;
 }
 
@@ -426,7 +551,7 @@ function LocalConnectorsSection() {
         <button type="button" class="btn" disabled=${!data} onClick=${() => { setMode("import"); setNotice(""); }}>${ct("import")}</button></div>
       ${notice ? html`<p role="status" class="note">${notice}</p>` : null}</section>
     ${mode === "add" ? html`<${ServerForm} onDone=${() => { setMode(""); reload(); }} onCancel=${() => setMode("")} />` : null}
-    ${mode === "import" ? html`<${ImportFlow} onDone=${(text) => { setMode(""); setNotice(text); reload(); }} onCancel=${() => setMode("")} />` : null}
+    ${mode === "import" ? html`<${ImportFlow} existingIds=${new Set((data && data.servers ? data.servers : []).map((s) => s.id))} onDone=${(text) => { setMode(""); setNotice(text); reload(); }} onCancel=${() => setMode("")} />` : null}
     ${failed ? html`<p class="feedback error" role="alert">${ct("err_failed")}</p>`
       : !data ? html`<${Skeleton} variant="form" lines=${4} />`
       : data.servers.length ? data.servers.map((s) => html`<${ServerCard} key=${s.id} server=${s} agents=${data.agents} reload=${reload} />`)

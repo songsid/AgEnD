@@ -27,7 +27,7 @@ import { applyAppearanceChanges, applyGuestsPatch, applyVerifiedAuthorityPatch, 
 import { mbText, servedCeilingBytes, uploadLimits } from "./web-upload.js";
 import { APPEARANCE_BOUNDS, APPEARANCE_DEFAULTS, effectiveAppearanceLimits } from "./web-appearance-limits.js";
 import { permitWebContinuation } from "./web-continuation.js";
-import { isConnectorMutation } from "./connector-settings.js";
+import { connectorRouteLabel, isConnectorMutation } from "./connector-settings.js";
 import { WEB_NAME_FALLBACK } from "./web-profile.js";
 import { MuseDoorTokens } from "./muse-door-tokens.js";
 import { parseRuntimesSettingsBody, runtimeSettingsView } from "./runtime-switches.js";
@@ -1070,14 +1070,22 @@ export function handleSettingsRequest(
   // the recorded tools is a held change (settings-effect.ts), replayed here. M-4291: over the public link, only on the
   // fixed link and only for an admin with the settings role (connectorsOverLink), asked again after the body and the work.
   if (path === "/api/settings/connectors" || path.startsWith("/api/settings/connectors/")) {
+    const route = connectorRouteLabel(method, path);
+    const logRefused = (status: number, code: string, problems?: readonly string[], errName?: string) => {
+      ctx.logger?.warn?.({ route, status, code, ...(problems?.length ? { problems } : {}), ...(errName ? { errName } : {}) }, "connector settings request refused");
+    };
     const linkRefused = (): boolean => !!gatewayRequestContext(req) && ctx.connectorsOverLink?.(req) !== true;
-    if (linkRefused()) { json(res, 403, { error: "connectors_local_only" }, true); return true; }
-    if (linkNonAdmin(req, url, ctx)) { json(res, 403, { error: "admin_required" }, true); return true; }
+    if (linkRefused()) { logRefused(403, "connectors_local_only"); json(res, 403, { error: "connectors_local_only" }, true); return true; }
+    if (linkNonAdmin(req, url, ctx)) { logRefused(403, "admin_required"); json(res, 403, { error: "admin_required" }, true); return true; }
     const connectors = ctx.connectors?.() ?? null, fleet = ctx.fleetConfig;
-    if (!connectors || !fleet) { json(res, 503, { error: "connectors_unavailable" }, true); return true; }
+    if (!connectors || !fleet) { logRefused(503, "connectors_unavailable"); json(res, 503, { error: "connectors_unavailable" }, true); return true; }
     const refused = (err: unknown) => {
       const e = err as { status?: number; code?: string; problems?: string[] };
-      if (typeof e?.code !== "string" || typeof e.status !== "number") return json(res, 500, { ok: false, error: "connectors_failed" }, true);
+      if (typeof e?.code !== "string" || typeof e.status !== "number") {
+        logRefused(500, "connectors_failed", undefined, err instanceof Error ? err.name : typeof err);
+        return json(res, 500, { ok: false, error: "connectors_failed" }, true);
+      }
+      logRefused(e.status, e.code, e.problems);
       json(res, e.status, { ok: false, error: e.code, ...(e.problems?.length ? { problems: e.problems } : {}) }, true);
     };
     // `recheck`: ask again after the work whether the caller may still see the answer (a read). A confirmed write's
@@ -1085,16 +1093,16 @@ export function handleSettingsRequest(
     const withBody = (max: number, run: (body: Record<string, unknown>) => unknown | Promise<unknown>, recheck = true) => {
       readBody(req, max).then(async buf => {
         if (!permitWebContinuation(req, res, ctx)) return;
-        if (linkRefused()) return json(res, 403, { ok: false, error: "connectors_local_only" }, true);
+        if (linkRefused()) { logRefused(403, "connectors_local_only"); return json(res, 403, { ok: false, error: "connectors_local_only" }, true); }
         let body: unknown;
-        try { body = JSON.parse(buf.toString("utf-8") || "{}"); } catch { return json(res, 400, { ok: false, error: "invalid JSON" }, true); }
-        if (!body || typeof body !== "object" || Array.isArray(body)) return json(res, 400, { ok: false, error: "expected an object" }, true);
+        try { body = JSON.parse(buf.toString("utf-8") || "{}"); } catch { logRefused(400, "invalid_json"); return json(res, 400, { ok: false, error: "invalid JSON" }, true); }
+        if (!body || typeof body !== "object" || Array.isArray(body)) { logRefused(400, "expected_object"); return json(res, 400, { ok: false, error: "expected an object" }, true); }
         let value: unknown;
         try { value = await run(body as Record<string, unknown>); } catch (err) { return refused(err); }
         if (recheck && !permitWebContinuation(req, res, ctx)) return;
-        if (recheck && linkRefused()) return json(res, 403, { ok: false, error: "connectors_local_only" }, true);
+        if (recheck && linkRefused()) { logRefused(403, "connectors_local_only"); return json(res, 403, { ok: false, error: "connectors_local_only" }, true); }
         json(res, 200, { ok: true, ...(value as object) }, true);
-      }).catch(() => json(res, 400, { ok: false, error: "bad request" }, true));
+      }).catch(() => { logRefused(400, "bad_request"); json(res, 400, { ok: false, error: "bad request" }, true); });
       return true;
     };
     if (method === "GET" && path === "/api/settings/connectors") { json(res, 200, connectors.view(), true); return true; }

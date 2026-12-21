@@ -780,7 +780,7 @@ import { ratesFor } from "./cache-prices.js";
 import { ownTranscript } from "./log-transcript-paths.js";
 import { ConnectorCallError, ConnectorGateway } from "./connector-gateway.js";
 import { connectorServersFor, type ConnectorServerConfig } from "./connector-registry.js";
-import { ConnectorSettings } from "./connector-settings.js";
+import { ConnectorSettings, connectorRouteLabel } from "./connector-settings.js";
 import { findImportableConnectors } from "./connector-import.js";
 import { CONNECTOR_CALL_TOOL, CONNECTOR_HUB_REFUSAL } from "./connector-tools.js";
 import { connectorsOnlyLive } from "./agend-connectors-only.js";
@@ -6939,6 +6939,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       directHostInstall: true,
       directCompanyJoin: true,
       companyJoinRefused: (route, status, code) => logJoinRoute(this, route, status, code, "confirmation"),
+      connectorRefused: (method, path, status, code, problems) => this.logger.warn(
+        { route: connectorRouteLabel(method, path), status, code, ...(problems?.length ? { problems } : {}) },
+        "connector settings proposal refused",
+      ),
       companyJoinPolicy: req => this.settingsCompanyJoinAllowed(req),
       job: async id => {
         const settlement = this.settingsJobSettlements.get(id);
@@ -21437,9 +21441,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       config: () => this.fleetConfig,
       raw: () => this.getRawFleetConfig(),
       toolsChanged: id => this.connectorGateway?.toolsChanged(id) === true,
+      logger: this.logger,
       imports: () => findImportableConnectors({
         home: homedir(), env: process.env, instancesRoot: join(this.dataDir, "instances"),
         workspaces: Object.values(this.fleetConfig?.instances ?? {}).map(inst => inst.working_directory).filter((dir): dir is string => typeof dir === "string" && !!dir),
+        onDiagnostic: diag => this.logger.warn(diag, "connector import skipped"),
       }),
     });
   }
