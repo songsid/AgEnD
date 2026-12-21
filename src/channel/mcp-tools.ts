@@ -189,7 +189,7 @@ const DEFS: Array<[string, ZodType, string]> = [
   ["create_instance", schemas.CreateInstanceToolArgs,
     "Create a new instance bound to a project directory with a channel topic. If directory is omitted, a workspace is auto-created at ~/.agend/workspaces/<instance-name>. Use backend_options.codex.provider (for example, 'glm') to select a Codex custom provider. tool_set is capped at the caller's own profile, never full or general; the refusal names the cap. No confirmation card. The new agent starts on that profile. A resolved self-target is refused. skipPermissions is refused for everyone. The fleet reconciles automatically after create — do not run `agend reload` afterwards (a redundant reload will restart every instance whose config changed, including ones you did not intend to touch)."],
   ["delete_instance", schemas.DeleteInstanceArgs,
-    "Only the instance, General or its creator (create_instance/deploy_template) may delete it. AgEnD tries to delete its topic by default. Uncommitted worktree changes block deletion unless discard_changes is true."],
+    "Delete an instance (stops it and removes its config). Only the instance, General or its creator (create_instance/deploy_template) may delete it. AgEnD tries to delete its topic by default. Uncommitted worktree changes block deletion unless discard_changes is true."],
   ["replace_instance", schemas.ReplaceInstanceArgs,
     "Only the instance, General or its creator may replace it. Windows runtime instances cannot be replaced. Recreates the instance with the same config and handover context (daemon ring buffer fallback)."],
   ["set_display_name", schemas.SetDisplayNameArgs,
