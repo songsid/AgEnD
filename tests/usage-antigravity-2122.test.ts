@@ -303,6 +303,10 @@ describe("in the usage report", () => {
       "agy-han": { input: 25_654, cacheRead: 50_000, output: 633, reasoning: 100, requests: 2 },
     });
     const byModel = buildUsageReport({ now: NOW, zone: "UTC", range: { kind: "7d" }, group: "model", messages: [], scanning: data.scanning, instances: mapped });
+    const opus = byModel.rows.find(r => r.key === "claude-opus-5-5-high")!;
+    expect(opus.priced).toBe("all");
+    expect(opus.amount).toBeCloseTo((23_654 * 4 + 233 * 20) / 1e6, 10);
+    expect(byInst.rows.find(r => r.key === "agy-han")!.unpriced).toEqual(["gemini-4-neon"]);
     expect(Object.fromEntries(byModel.rows.map(r => [r.key, { input: r.input, output: r.output, reasoning: r.reasoning, requests: r.requests }]))).toEqual({
       "gemini-4-neon": { input: 12_730, output: 1762, reasoning: 518, requests: 2 },
       "claude-opus-5-5-high": { input: 23_654, output: 233, reasoning: 0, requests: 1 },

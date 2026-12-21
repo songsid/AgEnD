@@ -86,6 +86,8 @@ const TABLE: Record<string, Row> = {
 export function priceKey(model: string | null | undefined): string | null {
   if (typeof model !== "string") return null;
   let id = model.trim().toLowerCase().replace(/\[[^\]]*\]$/, "").replace(/-\d{8}$/, "");
+  // Antigravity can append an effort level. The remaining ID must still match a full table key.
+  id = id.replace(/-(?:low|medium|high|xhigh)$/, "");
   if (id.startsWith("claude-")) id = id.replace(/(\d)\.(\d)/g, "$1-$2");
   return Object.prototype.hasOwnProperty.call(TABLE, id) ? id : null;
 }
