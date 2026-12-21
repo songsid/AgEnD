@@ -37,3 +37,49 @@
 @media (prefers-reduced-motion: reduce) { .skeleton { animation: none; opacity: 1; } }
 /* #5674 (B): align Settings → Preferences "Language and content" card with the page. */
 .p-settings .s-pref-content > .prefs { margin-left: 0; }
+/* #5674 (D): phone tap targets in Settings (>= --tap / 44 px) without changing desktop layout. */
+@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
+  .p-settings select,
+  .p-settings .s-pref-stack .prefs.labelled select,
+  .p-settings .s-settings-content-width > select,
+  .p-settings .s-agent-filter-controls select,
+  .p-settings input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="range"]):not([type="color"]):not(.sr-only),
+  .p-settings .s-search input {
+    height: auto;
+    min-height: var(--tap);
+  }
+  .p-settings summary {
+    min-height: var(--tap);
+    padding-block: 10px;
+  }
+  .p-settings .seg-item,
+  .p-settings .s-look-identity-controls .card-size .seg-item {
+    min-height: var(--tap);
+  }
+  .p-settings .s-tipbtn {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--tap);
+  }
+  .p-settings a.s-learn {
+    position: relative;
+    width: var(--tap);
+    height: var(--tap);
+    min-width: var(--tap);
+    min-height: var(--tap);
+    margin: calc((20px - var(--tap)) / 2);
+    border-color: transparent;
+  }
+  .p-settings a.s-learn::before {
+    content: "";
+    position: absolute;
+    inset: calc((var(--tap) - 20px) / 2);
+    border: 1px solid var(--border);
+    border-radius: var(--r-full);
+    pointer-events: none;
+  }
+  .p-settings a.s-learn:hover::before,
+  .p-settings a.s-learn:focus-visible::before {
+    border-color: var(--text-3);
+  }
+}
