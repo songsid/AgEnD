@@ -4,7 +4,7 @@
  */
 const explicitRemovalBrand: unique symbol = Symbol("agend.explicit-instance-removal");
 
-/** "sub-topic-retention" (M-4350 PR 2): the retention the user decided for sub-topics (30 days after archiving, over 20
+/** "sub-topic-retention" (M-4350 PR 2): the retention the user decided for sub-topics (30 days from last activity or legacy archive, over 20
  *  archived per agent, or its parent deleted, sub-topic-chats.md §9). Never with discardChanges: uncommitted work makes it
  *  ask a person (Needs you), whose Discard is a dashboard-confirmed removal. */
 export type ExplicitInstanceRemovalSource = "dashboard-confirmed" | "delete-instance-tool" | "sub-topic-retention";

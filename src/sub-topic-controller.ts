@@ -7,8 +7,8 @@
  *   line, and the parent agent a held note.
  * - Close (§9): `closing` persisted, one conclusion turn (10 minutes), then the conclusion card in the parent's chat and a
  *   held note; the child pauses, `archived`. A failed or late turn closes without a conclusion.
- * - Idle: 24 hours with no activity archives without a conclusion turn. Reopen wakes it in the same folder (caps again).
- * - Retention: 30 days after archiving, or over 20 archived per agent, it is deleted by the clean-only rule; uncommitted
+ * - Idle: 7 days with no activity archives without a conclusion turn. Reopen wakes it in the same folder (caps again).
+ * - Retention: 30 days from activity and at least 7 days since archive, or over 20 archived per agent. Clean-only removal: uncommitted
  *   work raises Needs you instead (Keep, Commit to the branch, Discard), and nothing is removed until a person chooses.
  * - A child whose parent is gone is archived and deleted by the same rule. At start, a `closing` child finishes its close.
  *
@@ -24,7 +24,7 @@ import type { LifecycleCreateArgs } from "./instance-lifecycle.js";
 import {
   activeSince, capRefusalOf, childName, childrenOf, cleanTitle, conclusionPrompt, handoffText, handoffWindow, notesBlock, subTopicBranch, subTopicOf,
   SUB_TOPIC_ARCHIVED_PER_AGENT, SUB_TOPIC_BRIEF_MAX, SUB_TOPIC_CONCLUSION_TIMEOUT_MS, SUB_TOPIC_DEPTH_REFUSAL, SUB_TOPIC_IDLE_ARCHIVE_MS,
-  SUB_TOPIC_INHERITED_KEYS, SUB_TOPIC_NOTES_HELD, SUB_TOPIC_RETENTION_MS, SUB_TOPIC_SUMMARY_MAX, SUB_TOPIC_TITLE_REFUSAL,
+  SUB_TOPIC_INHERITED_KEYS, SUB_TOPIC_MIN_ARCHIVE_MS, SUB_TOPIC_NOTES_HELD, SUB_TOPIC_RETENTION_MS, SUB_TOPIC_SUMMARY_MAX, SUB_TOPIC_TITLE_REFUSAL,
   type HandoffMessage, type SubTopicCapRefusal, type SubTopicNote, type SubTopicRefusal, type SubTopicRecord,
 } from "./sub-topic.js";
 import { copyParentFiles, present } from "./sub-topic-files.js";
@@ -421,6 +421,22 @@ export class SubTopicController {
   }
 
   // ── close (§9) ──────────────────────────────────────────────────────────────
+  /** Preserve the clock even if the daemon and chat history are gone at the next sweep. */
+  private archive(child: string, reason: "close" | "idle" | "orphan", last = 0): void {
+    // A failed history read must not strand a manual close or shorten retention.
+    if (reason === "close") {
+      try { last = this.active(child); }
+      catch (err) { this.host.logger.warn({ err, child }, "Using the archive time because activity was unavailable"); }
+    }
+    this.setRecord(child, rec => {
+      rec.state = "archived";
+      rec.archived_at = this.iso();
+      rec.archived_by = reason;
+      rec.retention_from = last > 0 && last <= this.host.now() ? new Date(last).toISOString() : rec.archived_at;
+      delete rec.closing_at;
+    });
+  }
+
   /** A person's Close: returns at once; the conclusion turn runs in the background. */
   close(child: string): { ok: true } | { error: string } {
     const r = this.record(child);
@@ -478,7 +494,7 @@ export class SubTopicController {
       this.host.logger.warn({ err, child }, "A sub-topic's close could not finish; it is archived without a conclusion");
       const now = this.record(child);
       if (!now || now.state !== "closing" || closeIdentity(now) !== pin) return;
-      this.setRecord(child, rec => { rec.state = "archived"; rec.archived_at = this.iso(); rec.archived_by = "close"; delete rec.closing_at; });
+      this.archive(child, "close");
       this.startPause(child);
     }
   }
@@ -513,7 +529,7 @@ export class SubTopicController {
       this.host.chatLine(parent, text, { label: r.title, route: `/ui/chat/${encodeURIComponent(child)}` }, { kind: "closed", child, title: r.title, conclusion, ...(uncommitted ? { uncommitted } : {}) });
       this.hold(parent, conclusion !== null ? { kind: "closed", title: r.title, child, text: conclusion } : { kind: "closed_no_conclusion", title: r.title, child });
     }
-    this.setRecord(child, rec => { rec.state = "archived"; rec.archived_at = this.iso(); rec.archived_by = "close"; delete rec.closing_at; });
+    this.archive(child, "close");
     this.host.event(child, "sub_topic_closed", { parent, title: r.title, conclusion: conclusion !== null });
     // The conclusion reply is seen while the child's turn is still ending, and a busy agent's pause takes no effect.
     this.startPause(child);
@@ -544,7 +560,7 @@ export class SubTopicController {
     if (!this.parentCurrent(config)) return { error: `${config.parent} is gone` };
     const capped = capRefusalOf(this.host.instances(), config.parent!, this.active, child);
     if (capped) return capped;
-    this.setRecord(child, rec => { rec.state = "open"; rec.reopened_at = this.iso(); delete rec.archived_at; delete rec.archived_by; delete rec.keep; });
+    this.setRecord(child, rec => { rec.state = "open"; rec.reopened_at = this.iso(); delete rec.archived_at; delete rec.retention_from; delete rec.archived_by; delete rec.keep; });
     this.pendingDeletes.delete(child);
     await this.host.wake(child);
     if (!this.parentCurrent(config)) return { ok: true };
@@ -565,7 +581,7 @@ export class SubTopicController {
         try { await this.sweepChild(name, r); }
         catch (err) { this.host.logger.warn({ err, child: name }, "A sub-topic's sweep step failed; the sweep goes on"); }
       }
-      // Retention: an orphan at once; else 30 days after archiving, and the oldest archived over 20 per agent.
+      // Orphans and the oldest archives over the cap are independent of time-based retention.
       // Each due child with its identity as selected (Prism on #5364): one replaced meanwhile is another, left alone.
       const due = new Map<string, string>();
       const byParent = new Map<string, Array<[string, SubTopicRecord]>>();
@@ -573,7 +589,14 @@ export class SubTopicController {
         const r = subTopicOf(config);
         if (!r || r.state !== "archived" || r.keep) continue;
         if (!this.parentCurrent(config)) { due.set(name, identityOf(r)); continue; }
-        if (r.archived_at && now - Date.parse(r.archived_at) >= SUB_TOPIC_RETENTION_MS) due.set(name, identityOf(r));
+        // After downtime a child may already be 30 days idle when first archived.
+        // Leave a week to reopen it. Legacy archives keep their full 30 days from archive.
+        if (r.archived_at) {
+          const archived = Date.parse(r.archived_at);
+          const last = r.retention_from == null ? archived : Date.parse(r.retention_from);
+          const deadline = Math.max(last + SUB_TOPIC_RETENTION_MS, archived + SUB_TOPIC_MIN_ARCHIVE_MS);
+          if (now >= deadline) due.set(name, identityOf(r));
+        }
         byParent.set(config.parent!, [...(byParent.get(config.parent!) ?? []), [name, r]]);
       }
       for (const list of byParent.values()) {
@@ -609,11 +632,12 @@ export class SubTopicController {
     }
     if (r.state === "open") {
       if (live.started_at !== r.started_at || live.reopened_at !== r.reopened_at) return;
-      if (!orphan && this.host.now() - activeSince(live, this.host.lastActive(name)) < SUB_TOPIC_IDLE_ARCHIVE_MS) return;
-      this.setRecord(name, rec => { rec.state = "archived"; rec.archived_at = this.iso(); rec.archived_by = orphan ? "orphan" : "idle"; });
+      const last = orphan ? 0 : activeSince(live, this.host.lastActive(name));
+      if (!orphan && this.host.now() - last < SUB_TOPIC_IDLE_ARCHIVE_MS) return;
+      this.archive(name, orphan ? "orphan" : "idle", last);
       this.startPause(name);
       if (!orphan) {
-        this.host.chatLine(liveConfig.parent!, `Sub-topic archived after 24 hours idle: ${live.title}`, { label: live.title, route: `/ui/chat/${encodeURIComponent(name)}` }, { kind: "archived_idle", child: name, title: live.title });
+        this.host.chatLine(liveConfig.parent!, `Sub-topic archived after 7 days idle: ${live.title}`, { label: live.title, route: `/ui/chat/${encodeURIComponent(name)}` }, { kind: "archived_idle", child: name, title: live.title });
         this.hold(liveConfig.parent!, { kind: "archived_idle", title: live.title, child: name });
       }
       this.host.event(name, "sub_topic_archived", { parent: liveConfig.parent, reason: orphan ? "orphan" : "idle" });

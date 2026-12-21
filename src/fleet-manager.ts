@@ -20087,7 +20087,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (!closed || !this.discordChildren) return;
     const idle = subTopicOf(this.fleetConfig?.instances[name])?.archived_by === "idle";
     const zh = getLocale() === "zh-TW";
-    const status = idle ? (zh ? "閒置 24 小時，已封存。" : "Archived after 24 hours idle.")
+    const status = idle ? (zh ? "閒置 7 天，已封存。" : "Archived after 7 days idle.")
       : concluded ? (zh ? "已封存。結論已送回原對話。" : "Archived. The parent chat has the conclusion.")
         : (zh ? "已封存，沒有結論。" : "Archived without a conclusion.");
     void this.discordChildren.close(name, closed, closed.title + "\n" + status);
@@ -20212,6 +20212,13 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return held.block ? { meta: { sub_topic_notes: held.block }, carry: held.carry, release: held.release } : null;
   }
 
+  /** A reply may be newer than the saved inbound. Use the same clock at boot and at archive. */
+  lastSubTopicActivity(name: string): number {
+    const last = this.webChatHistory.list(name).at(-1);
+    return Math.max(this.lastActivityMs(name), last ? Date.parse(last.ts) || 0 : 0,
+      readLastInboundAt(this.getInstanceDir(name)) ?? 0);
+  }
+
   /** The Fleet's side of the sub-topic lifecycle. */
   private subTopicHost(): SubTopicHost {
     const history = (instance: string): WebChatMessage[] => this.webChatHistory.list(instance);
@@ -20221,7 +20228,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       dataDir: this.dataDir,
       agendHome: getAgendHome(),
       instanceDir: name => this.getInstanceDir(name),
-      // Wall-clock: the record's times are ISO and outlive a restart (24 hours idle, 30 days archived).
+      // Wall-clock: the record's times are ISO and outlive a restart (7 days idle, 30 days since activity).
       now: () => Date.now(),
       create: (args, sub) => new Promise(resolve => {
         const lifecycle = this.lifecycle;
@@ -20373,11 +20380,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       pause: name => this.lifecycle.pause(name, "operator"),
       paused: name => this.lifecycle.isPaused(name) || !this.daemons.has(name),
       wake: name => this.explicitWake(name, 30_000, true),
-      // Activity seen by this process, else the last message of its chat (kept across a restart).
-      lastActive: name => {
-        const rows = history(name), last = rows.length ? Date.parse(rows[rows.length - 1]!.ts) || 0 : 0;
-        return Math.max(this.lastActivityMs(name), last);
-      },
+      lastActive: name => this.lastSubTopicActivity(name),
       remove: async (name, discard, stillGranted, expectedWorktree) => {
         // M-4539: a discard is checked against what the person reviewed (as the web delete dialog's is), never forced.
         await this.removeInstance(name, authorizeExplicitInstanceRemoval(discard ? "dashboard-confirmed" : "sub-topic-retention",
@@ -33207,7 +33210,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   /** Track activity timestamp for idle detection */
   touchActivity(instanceName: string): void {
-    this.lastActivity.set(instanceName, Date.now());
+    const now = Date.now();
+    this.lastActivity.set(instanceName, now);
+    if (subTopicOf(this.fleetConfig?.instances[instanceName])) this.daemons.get(instanceName)?.seedActivityNow?.(now);
   }
 
   /** Start periodic idle archive checker */

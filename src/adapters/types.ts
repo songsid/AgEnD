@@ -117,7 +117,7 @@ type RunnerMembers = Pick<Daemon,
  * answer matters for it.
  */
 type OptionalRunnerMembers = Partial<Pick<Daemon,
-  | "stopWithdrawnHubTurn" | "hasQueuedPaste"
+  | "stopWithdrawnHubTurn" | "hasQueuedPaste" | "seedActivityNow"
   | "registerHumanReceiptPreparation" | "hostFootprintRoot" | "setHostFootprintEnabled" | "requestContextCallsRequired"
   | "registerHubReplyInput" | "captureHubReplyCompletion" | "adoptFleetDeliveryEpoch" | "launchedModel" | "dismissMcpMissing"
   | "connectorSignin" | "claudeSessionIssue" | "currentRemoteCardIdentity" | "staleAuthIssue" | "codexModelIssue" | "mcpMissing"

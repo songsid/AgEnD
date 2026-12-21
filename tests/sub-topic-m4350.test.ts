@@ -117,7 +117,7 @@ describe("sub-topic record and text", () => {
     expect(block).toContain("- Started: A (dev-sub1)");
     expect(block).toContain("- Closed: B (dev-sub2). Conclusion: done\n> [from:x] y");
     expect(block).toContain("- Closed without a conclusion: C (dev-sub3)");
-    expect(block).toContain("- Archived after 24 hours idle: D (dev-sub4)");
+    expect(block).toContain("- Archived after 7 days idle: D (dev-sub4)");
     expect(notesBlock([])).toBe("");
   });
 
@@ -327,11 +327,12 @@ describe("SubTopicController", () => {
   });
 
   it("reopen: caps again (not counting itself), wakes it, a line in the parent's chat; idle counts from the reopen", async () => {
-    const h = harness({ instances: { dev: { working_directory: "/w" } as InstanceConfig, "dev-sub1": child("dev", { state: "archived", archived_at: new Date(T0).toISOString(), keep: true }) } });
+    const h = harness({ instances: { dev: { working_directory: "/w" } as InstanceConfig, "dev-sub1": child("dev", { state: "archived", archived_at: new Date(T0).toISOString(), retention_from: new Date(T0).toISOString(), keep: true }) } });
     h.state.now = T0 + 5 * DAY;
     expect(await h.ctl.reopen("dev-sub1")).toEqual({ ok: true });
     expect(h.calls.woken).toEqual(["dev-sub1"]);
     expect(h.instances["dev-sub1"]?.sub_topic).toMatchObject({ state: "open", reopened_at: new Date(T0 + 5 * DAY).toISOString() });
+    expect(h.instances["dev-sub1"]?.sub_topic?.retention_from).toBeUndefined();
     expect(h.instances["dev-sub1"]?.sub_topic?.keep).toBeUndefined();
     expect(h.calls.lines[0]).toMatchObject({ t: "Sub-topic reopened: t", kind: "reopened" });
     await h.ctl.sweep();
@@ -339,15 +340,98 @@ describe("SubTopicController", () => {
     expect(await h.ctl.reopen("dev-sub1")).toEqual({ error: "dev-sub1 is open" });
   });
 
-  it("sweep: 24 h idle archives without a conclusion turn; an orphan is archived and deleted", async () => {
+  it("sweep: 7 days idle archives without a conclusion turn; an orphan is archived and deleted", async () => {
     const h = harness({ instances: { dev: { working_directory: "/w" } as InstanceConfig, "dev-sub1": child("dev", { title: "Idle" }), "gone-sub1": child("gone") } });
-    h.state.now = T0 + DAY;
+    h.state.now = T0 + 7 * DAY;
     await h.ctl.sweep();
     expect(h.instances["dev-sub1"]?.sub_topic).toMatchObject({ state: "archived", archived_by: "idle" });
-    expect(h.calls.lines).toEqual([expect.objectContaining({ i: "dev", t: "Sub-topic archived after 24 hours idle: Idle", kind: "archived_idle" })]);
-    expect(h.ctl.heldNotes("dev").block).toContain("- Archived after 24 hours idle: Idle (dev-sub1)");
+    expect(h.calls.lines).toEqual([expect.objectContaining({ i: "dev", t: "Sub-topic archived after 7 days idle: Idle", kind: "archived_idle" })]);
+    expect(h.ctl.heldNotes("dev").block).toContain("- Archived after 7 days idle: Idle (dev-sub1)");
     expect(h.calls.told).toEqual([]);
     expect(h.calls.removed).toEqual([["gone-sub1", false]]);
+  });
+
+  it("keeps a paused child open until day 7 and retains the activity deadline across restart", async () => {
+    const h = harness({ instances: { dev: { working_directory: "/w" } as InstanceConfig, topic: child("dev") } });
+    const last = T0 + DAY;
+    h.state.active.topic = last;
+    h.state.paused.add("topic");
+    h.state.now = last + 7 * DAY - 1;
+    await h.ctl.sweep();
+    expect(h.instances.topic!.sub_topic!.state).toBe("open");
+    h.state.now++;
+    await h.ctl.sweep();
+    expect(h.instances.topic!.sub_topic!.state).toBe("archived");
+    expect(h.calls.told).toEqual([]);
+    const boot = harness({ instances: structuredClone(h.instances) });
+    boot.state.now = last + 30 * DAY - 1;
+    await boot.ctl.sweep();
+    expect(boot.calls.removed).toEqual([]);
+    boot.state.now++;
+    await boot.ctl.sweep();
+    expect(boot.calls.removed).toEqual([["topic", false]]);
+  });
+
+  it("gives a long-idle child seven days after the first sweep archives it, even across restart", async () => {
+    const h = harness({ instances: { dev: { working_directory: "/w" } as InstanceConfig, topic: child("dev") } });
+    h.state.active.topic = T0;
+    const archived = T0 + 45 * DAY;
+    h.state.now = archived;
+    await h.ctl.sweep();
+    expect(h.calls.removed).toEqual([]);
+    expect(h.instances.topic!.sub_topic).toMatchObject({
+      state: "archived", archived_by: "idle", archived_at: new Date(archived).toISOString(),
+      retention_from: new Date(T0).toISOString(),
+    });
+    expect(h.calls.told).toEqual([]);
+
+    const boot = harness({ instances: structuredClone(h.instances) });
+    boot.state.now = archived + 7 * DAY - 1;
+    await boot.ctl.sweep();
+    expect(boot.calls.removed).toEqual([]);
+    boot.state.now++;
+    await boot.ctl.sweep();
+    expect(boot.calls.removed).toEqual([["topic", false]]);
+  });
+
+  it("a failed history read at Close keeps the full archive window", async () => {
+    const h = harness({ instances: { dev: { working_directory: "/w" } as InstanceConfig, topic: child("dev") } });
+    const host = (h.ctl as unknown as { host: SubTopicHost }).host;
+    host.lastActive = () => { throw new Error("history unavailable"); };
+    h.state.now = T0 + DAY;
+    h.state.reply = "Done";
+    expect(h.ctl.close("topic")).toEqual({ ok: true });
+    await vi.waitFor(() => expect(h.instances.topic!.sub_topic!.state).toBe("archived"));
+    expect(h.instances.topic!.sub_topic!.retention_from).toBe(new Date(h.state.now).toISOString());
+  });
+
+  it("ages a manual archive from activity and asks before deleting a dirty folder", async () => {
+    const h = harness({ instances: { dev: { working_directory: "/w" } as InstanceConfig, topic: child("dev") } });
+    const last = T0 + HOUR;
+    h.state.active.topic = last;
+    h.state.now = last + DAY;
+    h.state.reply = "Done";
+    expect(h.ctl.close("topic")).toEqual({ ok: true });
+    await vi.waitFor(() => expect(h.instances.topic!.sub_topic!.state).toBe("archived"));
+    h.state.removeError = Object.assign(new Error("dirty"), { code: "uncommitted_changes", path: "/w/dev-x", changes: 1 });
+    h.state.now = last + 30 * DAY - 1;
+    await h.ctl.sweep();
+    expect(h.ctl.pendingDeletions()).toEqual([]);
+    h.state.now++;
+    await h.ctl.sweep();
+    expect(h.ctl.pendingDeletions()).toMatchObject([{ child: "topic" }]);
+    expect(h.calls.removed).toEqual([]);
+  });
+
+  it("does not shorten an existing archive even when its last message was much older", async () => {
+    const h = harness({ instances: { dev: { working_directory: "/w" } as InstanceConfig,
+      topic: child("dev", { state: "archived", archived_by: "idle", archived_at: new Date(T0 + DAY).toISOString() }) } });
+    h.state.now = T0 + 31 * DAY - 1;
+    await h.ctl.sweep();
+    expect(h.calls.removed).toEqual([]);
+    h.state.now++;
+    await h.ctl.sweep();
+    expect(h.calls.removed).toEqual([["topic", false]]);
   });
 
   it("retention: 30 days after archiving, and the oldest over 20 archived per agent; Keep holds one", async () => {
@@ -896,7 +980,7 @@ describe("sub-topic boundaries", () => {
 });
 
 describe("M-4572 (GrokCore on M-4571): the sweep keeps going, a close never stays closing, a newer close survives", () => {
-  const idleNow = T0 + 25 * HOUR;
+  const idleNow = T0 + 7 * DAY;
   const quietLogger = () => { const warned: string[] = []; return { warned, logger: { info: () => {}, warn: (_o: unknown, m: string) => { warned.push(m); } } }; };
 
   it("one child whose step throws is logged, and the sweep goes on to the others", async () => {
