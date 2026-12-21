@@ -141,6 +141,51 @@ describe("M-4946: idle composer readiness & foreign-draft protection (DoD #2 & R
     expect(pasteBuffer).not.toHaveBeenCalled();
   });
 
+  it("Daemon.clearRestoredInputDraft rejects real agy 1.6.1 > /upgrade + slash dropdown as foreign-draft (0 keys) and fails closed on quota menu TOCTOU", async () => {
+    const SLASH_DROPDOWN_PANE = readFileSync(join(import.meta.dirname, "fixtures/agy-1.6.1-slash-upgrade-dropdown.pane.txt"), "utf8");
+
+    expect(backend.idleComposerReady(SLASH_DROPDOWN_PANE)).toBe(false);
+    expect(agyInputDraft(SLASH_DROPDOWN_PANE)).toEqual({ rows: ["/upgrade"], width: 120 });
+
+    const makeDaemon = (name: string, pane: string) => {
+      const dir = tempDir(`agend-m4946-${name}-`);
+      const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+      const d = new Daemon(`agy-m4946-${name}`, {
+        working_directory: dir,
+        backend: "antigravity",
+        restart_policy: { max_retries: 0, backoff: "linear", reset_after: 0 },
+        context_guardian: { grace_period_ms: 600_000, max_age_hours: 0 },
+        log_level: "silent",
+      } as any, dir, false, backend, undefined, { child: () => logger } as any) as any;
+      const sendKeySequence = vi.fn(async () => true);
+      const sendSpecialKey = vi.fn(async () => true);
+      const pasteBuffer = vi.fn(async () => true);
+      d.tmux = { capturePane: vi.fn(async () => pane), sendKeySequence, sendSpecialKey, pasteBuffer };
+      return { d, sendKeySequence, sendSpecialKey, pasteBuffer };
+    };
+
+    // 1. Real agy 1.6.1 capture with "> /upgrade" + slash autocomplete dropdown -> foreign-draft, 0 keys.
+    const slash = makeDaemon("slash-dropdown", SLASH_DROPDOWN_PANE);
+    expect(await slash.d.clearRestoredInputDraft(false, () => true)).toBe("foreign-draft");
+    expect(slash.sendKeySequence).not.toHaveBeenCalled();
+    expect(slash.sendSpecialKey).not.toHaveBeenCalled();
+    expect(slash.pasteBuffer).not.toHaveBeenCalled();
+
+    // 2. Even if the composer text above the dropdown matched a remembered paste, never send clear keys into an active overlay.
+    const slashOwned = makeDaemon("slash-dropdown-owned", SLASH_DROPDOWN_PANE);
+    slashOwned.d.rememberPaste("/upgrade", slashOwned.d.spawnGeneration);
+    expect(await slashOwned.d.clearRestoredInputDraft(false, () => true)).toBe("unreadable");
+    expect(slashOwned.sendKeySequence).not.toHaveBeenCalled();
+
+    // 3. Quota limit menu TOCTOU under write lock (empty composer above menu) -> unreadable, 0 keys.
+    const quotaToctou = makeDaemon("quota-menu-toctou", QUOTA_MENU_PANE);
+    expect(agyInputDraft(QUOTA_MENU_PANE)).toBeNull();
+    expect(await quotaToctou.d.clearRestoredInputDraft(false, () => true)).toBe("unreadable");
+    expect(quotaToctou.sendKeySequence).not.toHaveBeenCalled();
+    expect(quotaToctou.sendSpecialKey).not.toHaveBeenCalled();
+    expect(quotaToctou.pasteBuffer).not.toHaveBeenCalled();
+  });
+
   it("Daemon.clearRestoredInputDraft clears a provably AgEnD-owned restored paste", async () => {
     const dir = tempDir("agend-m4946-owned-");
     const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };

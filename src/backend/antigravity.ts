@@ -406,10 +406,68 @@ export function agyQuotaLimitDialogActive(pane: string): boolean {
 export function agyQuotaLimitReset(pane: string): QuotaReset | undefined {
   const clean = pane.replace(/\r/g, "");
   const menuMatches = [...clean.matchAll(/Wait until quota resets[ \t]+([^\n]+)/gi)];
-  const warnMatches = [...clean.matchAll(/^ ?⚠ You've reached your [^\n]{1,80}? quota limit\.\s*Resets[ \t]+([^.\n]+)/gmi)];
+  const warnMatches = [...clean.matchAll(/^ ?⚠ You've reached your (?:[^\n]{1,80}? )?quota limit\.\s*Resets[ \t]+([^.\n]+)/gmi)];
   const raw = (menuMatches.at(-1)?.[1] ?? warnMatches.at(-1)?.[1])?.trim().replace(/\.$/, "");
   if (!raw) return undefined;
   return /^in\s+/i.test(raw) ? { in: raw.replace(/^in\s+/i, "") } : { at: raw };
+}
+
+function isOutsideCodeFence(rows: readonly string[], limit: number): boolean {
+  let fence: string | null = null;
+  for (let i = 0; i < limit; i++) {
+    const m = rows[i]!.match(/^\s*(`{3,}|~{3,})/);
+    if (!m) continue;
+    const marker = m[1]!;
+    if (fence === null) fence = marker;
+    else if (marker[0] === fence[0] && marker.length >= fence.length) fence = null;
+  }
+  return fence === null;
+}
+
+function parseAgyComposerBox(rows: readonly string[], top: number, bottom: number): InputBox | null {
+  const lines: string[] = [];
+  for (let i = top + 1; i < bottom; i++) {
+    const row = rows[i]!;
+    if (i === top + 1) {
+      const prompt = /^>(?: (.*))?$/.exec(row);
+      if (!prompt) return null;
+      lines.push(prompt[1] ?? "");
+    } else if (row === "") lines.push("");
+    else if (row.startsWith("  ")) lines.push(row.slice(2));
+    else return null;
+  }
+  let text = lines.join("\n").trimEnd();
+  if (lines.length === 1 && AGY_COMPOSER_PLACEHOLDERS.has(text)) text = "";
+  return { text, collapsedPastes: text.match(AGY_COLLAPSED_PASTE)?.length ?? 0 };
+}
+
+/**
+ * M-4946: fallback reader for agyInputDraft when an overlay (such as agy 1.6.1's slash-command autocomplete dropdown
+ * painted below `/upgrade`) sits below the composer so locateAgyInputBox returns null. Scans bottom-up near the end of
+ * the pane for an occupied composer frame (matching rule pair, `>` prompt row, non-placeholder text) outside a code
+ * fence so Daemon.clearRestoredInputDraft explicitly classifies it as `foreign-draft` while idleComposerReady stays false.
+ */
+function locateAgyOccupiedComposerAboveOverlay(pane: string): InputDraft | null {
+  const rows = pane.replace(/\r/g, "").split("\n").map(row => row.trimEnd());
+  let end = rows.length - 1;
+  while (end >= 0 && rows[end] === "") end--;
+  if (end < 2) return null;
+  const nonEmptyFloor = Math.max(0, end - 24);
+  for (let bottom = end; bottom >= nonEmptyFloor + 2; bottom--) {
+    if (!AGY_RULE_ROW.test(rows[bottom]!)) continue;
+    let top = bottom - 1;
+    while (top >= 0 && !AGY_RULE_ROW.test(rows[top]!)) {
+      if (bottom - top > AGY_BOX_MAX_ROWS) { top = -1; break; }
+      top--;
+    }
+    if (top < 0 || bottom - top < 2 || rows[top] !== rows[bottom]) continue;
+    if (!isOutsideCodeFence(rows, top)) continue;
+    const box = parseAgyComposerBox(rows, top, bottom);
+    if (!box) continue;
+    if (box.text === "" && box.collapsedPastes === 0) return null;
+    return { rows: box.text.split("\n"), width: rows[top]!.length };
+  }
+  return null;
 }
 
 function locateAgyInputBox(pane: string): { box: InputBox; rows: string[]; top: number; width: number } | null {
@@ -439,20 +497,8 @@ function locateAgyInputBox(pane: string): { box: InputBox; rows: string[]; top: 
     for (let i = top + 1; i < bottom; i++) if (!AGY_RUNNING_ROW.test(rows[i]!)) return null;
     bottom = top;
   }
-  const lines: string[] = [];
-  for (let i = top + 1; i < bottom; i++) {
-    const row = rows[i]!;
-    if (i === top + 1) {
-      const prompt = /^>(?: (.*))?$/.exec(row);
-      if (!prompt) return null;
-      lines.push(prompt[1] ?? "");
-    } else if (row === "") lines.push("");
-    else if (row.startsWith("  ")) lines.push(row.slice(2));
-    else return null;
-  }
-  let text = lines.join("\n").trimEnd();
-  if (lines.length === 1 && AGY_COMPOSER_PLACEHOLDERS.has(text)) text = "";
-  const box: InputBox = { text, collapsedPastes: text.match(AGY_COLLAPSED_PASTE)?.length ?? 0 };
+  const box = parseAgyComposerBox(rows, top, bottom);
+  if (!box) return null;
   if (footer !== null && AGY_QUEUED_FOOTER_ROW.test(footer)) box.queued = true;
   return { box, rows, top, width: rows[top]!.length };
 }
@@ -464,12 +510,12 @@ export function readAgyInputBox(pane: string): InputBox | null {
 
 /**
  * M-4946: agy's live composer draft for Daemon.clearRestoredInputDraft (#829). Returns `{ rows: [], width }` when
- * empty, `{ rows, width }` when occupied (including collapsed pastes or prefilled text AgEnD did not type), and null
- * when the bottom of the screen is not agy's composer box.
+ * empty at the bottom of the screen, `{ rows, width }` when occupied (including prefilled text or `/upgrade` with
+ * agy's slash-command suggestion dropdown open below the composer), and null when no occupied composer box is present.
  */
 export function agyInputDraft(pane: string): InputDraft | null {
   const found = locateAgyInputBox(pane);
-  if (!found) return null;
+  if (!found) return locateAgyOccupiedComposerAboveOverlay(pane);
   if (found.box.text === "" && found.box.collapsedPastes === 0) return { rows: [], width: found.width };
   return { rows: found.box.text.split("\n"), width: found.width };
 }
