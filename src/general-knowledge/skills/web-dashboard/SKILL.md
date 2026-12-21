@@ -374,7 +374,7 @@ Items, grouped by instance, oldest first:
 "Asking you a question" is a kiro V3 question card, posted to the instance's chat with a button per answer and a box
 for answering in words (on Discord/Telegram: reply to the post); an MCP input request offers Decline / Cancel and is
 filled in at the terminal (View).
-A Claude Code agent set to ask before acting asks in **Needs you** and its chat before it reads or writes a file outside its folder. Check the path and the choice: a session grant can also turn on accept edits for the whole folder. AgEnD never answers for you.
+A Claude Code agent set to ask before acting asks in **Needs you** and its chat before it reads or writes a file outside its folder. Check the path. For a read, option 2 allows reading that folder for the session. For an edit or a new file, option 2 also turns on accept edits for the whole session, so later file edits and common file commands run without asking. AgEnD never answers for you.
 Claude Code's usage-credits prompt ("Fable 5.2 now uses usage credits", before a turn on a model the plan bills to
 usage credits) is "Waiting at a dialog": AgEnD never answers it (its default, and Esc, switch the model), and a signed-in
 administrator picks one of its own choices on the card; a choice that may spend credits asks to be confirmed first.
