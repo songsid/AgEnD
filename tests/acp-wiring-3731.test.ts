@@ -246,7 +246,7 @@ describe("a sub-topic of an ACP agent", () => {
       const host = h.fm.subTopicHost();
       let inherited: Partial<InstanceConfig> | undefined;
       host.create = async (_args: unknown, sub: { inherited: Partial<InstanceConfig> }) => { inherited = sub.inherited; return { error: "stopped by the test" }; };
-      expect(await new SubTopicController(host).start({ parent: "dev", title: "Fix", startedBy: "Ann", summary: "s" })).toEqual({ error: "stopped by the test" });
+      expect(await new SubTopicController(host).start({ parent: "dev", title: "Fix", startedBy: "Ann", summary: "s" })).toMatchObject({ error: "stopped by the test" });   // (the result also names its code)
       expect(inherited).toMatchObject({ backend: "grok", cli_adapter: "acp", skipPermissions: false });
     }
   });

@@ -3,6 +3,7 @@ import { appendFileSync, existsSync, readFileSync, renameSync, writeFileSync } f
 import { join } from "node:path";
 import { bounded, promptAnchor, replyAnchor, replyResult, stepBody, stepInput, stepSubject, TEXT_MAX, type LogStep, type StepCat } from "../../log-steps.js";
 import type { AdapterEvent } from "../types.js";
+import { ACP_MCP_SERVER_NAME } from "./profiles.js";
 import { toolNameOf } from "./translate.js";
 
 /** A thought can be long, and "the full thought" is the point of showing it: more room than an assistant reply. */
@@ -16,17 +17,16 @@ const COMPACT_AT = 3000;
 /** AgEnD's reply tool as a transcript names it (what the chat's grouping looks for). */
 const REPLY_TOOL_NAME = "mcp__agend__reply";
 /**
- * The CLIs' own spellings: grok `agend_acp__reply`, agy `mcp_agend_acp_reply` (older agy titles lead it with "Run "), and agy 1.5.27 and
- * later `agend_acp__reply`, the name the translator gives its `call_mcp_tool` (whose title is only "MCP Tool reply").
+ * AgEnD's own `reply` as the CLIs name the call (the tool event's `name`, from the translator), on the one MCP server AgEnD gives them:
+ * grok's `use_tool` and agy 1.5.27 or later's `call_mcp_tool` give `agend_acp__reply`, agy before 1.5.27 `mcp_agend_acp_reply`. Exactly these:
+ * not another server's `reply` (whatever its name starts with), and never a display title, which the model's own words can fill.
  */
-const OWN_REPLY = /^(?:run\s+)?(?:mcp_{1,2})?agend[\w-]*?_{1,2}reply$/i;
+const OWN_REPLY_NAMES: ReadonlySet<string> = new Set([`${ACP_MCP_SERVER_NAME}__reply`, `mcp_${ACP_MCP_SERVER_NAME}_reply`]);
 /** The call's input when this tool call is AgEnD's own `reply` (never a look-alike such as another server's `reply`). */
 function replyCall(e: Extract<AdapterEvent, { kind: "tool" }>): { input: unknown } | null {
+  if (typeof e.name !== "string" || !OWN_REPLY_NAMES.has(e.name)) return null;
   const raw = e.rawInput && typeof e.rawInput === "object" ? e.rawInput as Record<string, unknown> : {};
-  // The tool's own name first (the translator's `toolNameOf`), then grok's nested MCP tool name, then the title older releases put it in.
-  const name = typeof e.name === "string" && e.name ? e.name : typeof raw.tool_name === "string" ? raw.tool_name : e.title;
-  if (!OWN_REPLY.test(name.trim())) return null;
-  // grok nests the model's arguments under `tool_input`; agy's `call_mcp_tool` under `Arguments`.
+  // grok: `tool_input`; agy's `call_mcp_tool`: `Arguments`; agy before it: the arguments themselves.
   return { input: raw.tool_input !== undefined ? raw.tool_input : raw.Arguments !== undefined ? raw.Arguments : e.rawInput };
 }
 

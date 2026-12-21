@@ -58,11 +58,17 @@ export interface AcpClientOptions {
    */
   readonly processGroup?: boolean;
   readonly processes?: ProcessPorts;
+  /**
+   * How long after the child exits to wait for its stdout and stderr to close before failing what is pending anyway
+   * (something it left running may hold them open). Default 3000 ms.
+   */
+  readonly drainMs?: number;
 }
 
 const STDERR_KEEP = 4096;
 const DEFAULT_MAX_PENDING = 64;
 const DEFAULT_MAX_PERMISSIONS = 16;
+const DEFAULT_DRAIN_MS = 3000;
 
 /**
  * The ACP transport for one agent process: JSON-RPC 2.0 over the child's stdin/stdout.
@@ -72,7 +78,8 @@ const DEFAULT_MAX_PERMISSIONS = 16;
  * `terminal/*` never work even if an agent sends them (and none is advertised). The child is spawned without a shell,
  * with exactly the environment it was given.
  *
- * Events: `exit` ({ code, signal }) once, when the process is gone and every pending request has been failed.
+ * Events: `exit` ({ code, signal }) once, when the process is gone, its stdout and stderr have been read to the end
+ * (a last answer it wrote before exiting still settles its request), and every request still pending has been failed.
  */
 export class AcpClient extends EventEmitter {
   private child: ChildProcessPipes | null = null;
@@ -82,6 +89,8 @@ export class AcpClient extends EventEmitter {
   private readonly permissions = new Map<string, JsonRpcId>();
   private stderrTail = "";
   private exited = false;
+  private finished = false;
+  private exitStatus: { code: number | null; signal: NodeJS.Signals | null } | null = null;
   private lastFrameAt = 0;
 
   constructor(private readonly opts: AcpClientOptions) {
@@ -125,6 +134,7 @@ export class AcpClient extends EventEmitter {
       child.once("error", err => {
         if (!settled) { settled = true; reject(err); }
         this.handleExit(null, null);
+        this.finish(null, null);
       });
       child.once("spawn", () => { if (!settled) { settled = true; resolve(); } });
       child.stdout.on("data", (chunk: Buffer) => { for (const line of this.framer.push(chunk)) this.handleLine(line); });
@@ -134,6 +144,8 @@ export class AcpClient extends EventEmitter {
       // A write to a dead child raises EPIPE on stdin; the exit handler owns reporting it.
       child.stdin.on("error", () => { /* handled by exit */ });
       child.once("exit", (code, signal) => this.handleExit(code, signal));
+      // `exit` can come before the last of stdout and stderr is read; `close` comes after both ended.
+      child.once("close", (code, signal) => this.finish(code, signal));
     });
   }
 
@@ -178,7 +190,8 @@ export class AcpClient extends EventEmitter {
   /** End the child and its process group: SIGTERM, then SIGKILL after `graceMs`. Resolves when the child has exited. */
   close(graceMs = 3000): Promise<void> {
     const child = this.child;
-    if (!child || this.exited) return Promise.resolve();
+    if (!child || this.finished) return Promise.resolve();
+    if (this.exited) return new Promise(resolve => this.once("exit", () => resolve()));
     return new Promise(resolve => {
       this.once("exit", () => { clearTimeout(kill); resolve(); });
       try { child.stdin.end(); } catch { /* already closed */ }
@@ -246,21 +259,34 @@ export class AcpClient extends EventEmitter {
     this.opts.onPermissionRequest({ key, sessionId: p.sessionId, toolCall, options });
   }
 
+  /** The process is gone: nothing more is written to it, and what it left running in its group goes with it. */
   private handleExit(code: number | null, signal: NodeJS.Signals | null): void {
     if (this.exited) return;
     this.exited = true;
+    this.exitStatus = { code, signal };
+    this.permissions.clear();
+    // The agent process is gone: what it started (a tool still running) goes with it, never outliving it in its group.
+    if (this.grouped) {
+      const ports = this.opts.processes ?? hostProcesses, pgid = this.child!.pid!;
+      if (ports.groupAlive(pgid)) { ports.killGroup(pgid, "SIGTERM"); const t = setTimeout(() => { if (ports.groupAlive(pgid)) ports.killGroup(pgid, "SIGKILL"); }, 2000); t.unref?.(); }
+    }
+    // Something it left running (outside its group) may hold stdout open: do not wait for `close` forever.
+    const t = setTimeout(() => this.finish(code, signal), this.opts.drainMs ?? DEFAULT_DRAIN_MS);
+    t.unref?.();
+  }
+
+  /** stdout and stderr have ended (or will not): what is still pending was never answered. */
+  private finish(code: number | null, signal: NodeJS.Signals | null): void {
+    if (this.finished) return;
+    this.handleExit(code, signal);
+    this.finished = true;
+    ({ code, signal } = this.exitStatus!);
     const why = signal ? `signal ${signal}` : `code ${code}`;
     const err = new AcpTransportError(`the agent process exited (${why})${this.stderrTail ? `: ${this.stderrTail.trim().slice(-300)}` : ""}`);
     for (const [id, entry] of [...this.pending]) {
       this.pending.delete(id);
       if (entry.timer) clearTimeout(entry.timer);
       entry.reject(err);
-    }
-    this.permissions.clear();
-    // The agent process is gone: what it started (a tool still running) goes with it, never outliving it in its group.
-    if (this.grouped) {
-      const ports = this.opts.processes ?? hostProcesses, pgid = this.child!.pid!;
-      if (ports.groupAlive(pgid)) { ports.killGroup(pgid, "SIGTERM"); const t = setTimeout(() => { if (ports.groupAlive(pgid)) ports.killGroup(pgid, "SIGKILL"); }, 2000); t.unref?.(); }
     }
     this.emit("exit", { code, signal });
   }

@@ -21,7 +21,14 @@ const store = () => { const d = mkdtempSync(join(tmpdir(), "acp-steps-")); dirs.
 
 const WIRE = "[agend-human-id:hmsg-1111-aaaa]\nhello\n(message_id: web-m1 | verification_id: v1)";
 const replyCall = (rawOutput?: unknown, status: "in_progress" | "completed" = "completed") =>
-  ({ kind: "tool" as const, id: "c2", title: "agend__reply", toolKind: "other", status, rawInput: { variant: "UseTool", tool_name: "agend__reply", tool_input: { text: "Hi there" } }, ...(rawOutput !== undefined ? { rawOutput } : {}) });
+  ({ kind: "tool" as const, id: "c2", name: "agend_acp__reply", title: "agend_acp__reply", toolKind: "other", status, rawInput: { variant: "UseTool", tool_name: "agend_acp__reply", tool_input: { text: "Hi there" } }, ...(rawOutput !== undefined ? { rawOutput } : {}) });
+
+/** The tool step is not AgEnD's reply: not a message, and no reply anchor. */
+const notOwnReply = (s: AcpStepStore, what: string) => {
+  const step = s.snapshot(undefined, { thoughts: true }).steps.find(x => x.kind === "tool")!;
+  expect(step.cat, what).not.toBe("message");
+  expect(step.anchor?.replyText, what).toBeUndefined();
+};
 
 describe("a turn's steps", () => {
   it("the user step carries the ids written into the prompt, though its body is what the person typed", () => {
@@ -33,10 +40,15 @@ describe("a turn's steps", () => {
   });
 
   it("the reply call is AgEnD's reply by name and anchor, whatever the CLI calls it, and learns its message id from the result", () => {
-    for (const title of ["agend__reply", "mcp_agend_reply", "Run mcp_agend_reply"]) {
+    const calls = [
+      { name: "agend_acp__reply", title: "agend_acp__reply", toolKind: "other", rawInput: { variant: "UseTool", tool_name: "agend_acp__reply", tool_input: { text: "Hi there" } } },   // grok
+      { name: "mcp_agend_acp_reply", title: "Run mcp_agend_acp_reply", toolKind: "other", rawInput: { text: "Hi there" } },                                                 // agy before 1.5.27
+      { name: "agend_acp__reply", title: "MCP Tool reply", toolKind: "execute", rawInput: { Arguments: { text: "Hi there" }, ServerName: "agend_acp", ToolName: "reply" } },  // agy 1.5.27 and later
+    ];
+    for (const ev of calls) {
       const s = store();
       s.beginTurn("1", "hello", undefined, WIRE);
-      s.apply({ kind: "tool", id: "c2", title, toolKind: "other", status: "completed", rawInput: { text: "Hi there" }, rawOutput: '{"chatId":"web","messageId":"web-r1"}' });
+      s.apply({ kind: "tool", id: "c2", ...ev, status: "completed", rawOutput: '{"chatId":"web","messageId":"web-r1"}' });
       const call = s.snapshot(undefined, { thoughts: true }).steps.find(x => x.kind === "tool")!;
       expect(isReplyStep(call)).toBe(true);
       expect(call.anchor).toEqual({ replyText: "Hi there", messageId: "web-r1" });
@@ -46,18 +58,60 @@ describe("a turn's steps", () => {
   it("grok's MCP result nests the reply's message id in output.OkayOutput; it still anchors the call by id", () => {
     const s = store();
     s.beginTurn("1", "hello", undefined, WIRE);
-    s.apply({ kind: "tool", id: "c2", title: "agend__reply", toolKind: "other", status: "completed",
-      rawInput: { variant: "UseTool", tool_name: "agend__reply", tool_input: { text: "OK", reply_to: "web-m1" } },
-      rawOutput: { type: "MCP", tool_name: "reply", server_name: "agend", output: { OkayOutput: "{\"chatId\":\"web\",\"messageId\":\"web-r9\"}" } } });
+    s.apply({ kind: "tool", id: "c2", name: "agend_acp__reply", title: "agend_acp__reply", toolKind: "other", status: "completed",
+      rawInput: { variant: "UseTool", tool_name: "agend_acp__reply", tool_input: { text: "OK", reply_to: "web-m1" } },
+      rawOutput: { type: "MCP", tool_name: "reply", server_name: "agend_acp", output: { OkayOutput: "{\"chatId\":\"web\",\"messageId\":\"web-r9\"}" } } });
     const call = s.snapshot(undefined, { thoughts: true }).steps.find(x => x.kind === "tool")!;
     expect(call.anchor).toEqual({ replyText: "OK", messageId: "web-r9" });
   });
 
-  it("another server's reply-looking tool is not taken for AgEnD's", () => {
-    const s = store();
-    s.beginTurn("1", "hello", undefined, WIRE);
-    s.apply({ kind: "tool", id: "c2", title: "other__reply", toolKind: "other", status: "completed", rawInput: { text: "x" } });
-    expect(isReplyStep(s.snapshot(undefined, { thoughts: true }).steps.find(x => x.kind === "tool")!)).toBe(false);
+  it("another server's reply-looking tool is not taken for AgEnD's, whatever its name starts with", () => {
+    const names = [
+      "other__reply", "agend__reply", "agendx__reply", "agend_other__reply", "agend-tools__reply", "agend_acpx__reply", "agend_acp_extra__reply",
+      "mcp_agend_reply", "mcp_agend_other_reply", "mcp_agendx_reply", "mcp__agend__reply", "mcp__agend_acp__reply",
+      "agend_acp__reply_all", "agend_acp__replyx", "Agend_acp__reply", "AGEND_ACP__REPLY", "Run mcp_agend_acp_reply", " agend_acp__reply", "agend_acp__reply ",
+    ];
+    for (const name of names) {
+      const s = store();
+      s.beginTurn("1", "hello", undefined, WIRE);
+      s.apply({ kind: "tool", id: "c2", name, title: name, toolKind: "other", status: "completed", rawInput: { text: "x" } });
+      notOwnReply(s, name);
+    }
+  });
+
+  it("a display title is never taken for AgEnD's reply: a call with no name, or with another tool's name, is not one", () => {
+    const calls = [
+      { title: "agend_acp__reply", toolKind: "other", rawInput: { text: "x" } },
+      { title: "Run mcp_agend_acp_reply", toolKind: "other", rawInput: { text: "x" } },
+      { title: "MCP Tool reply", toolKind: "execute", rawInput: { Arguments: { text: "x" } } },
+      { name: "run_command", title: "Run mcp_agend_acp_reply", toolKind: "execute", rawInput: { CommandLine: "mcp_agend_acp_reply" } },
+      { name: "search_tool", title: "agend_acp__reply", toolKind: "other", rawInput: { variant: "UseTool", tool_name: "agend_acp__reply", tool_input: { text: "x" } } },
+      { name: "call_mcp_tool", title: "MCP Tool reply", toolKind: "execute", rawInput: { Arguments: { text: "x" }, ServerName: "agend_other", ToolName: "reply" } },
+    ];
+    for (const call of calls) {
+      const s = store();
+      s.beginTurn("1", "hello", undefined, WIRE);
+      s.apply({ kind: "tool", id: "c2", ...call, status: "completed" });
+      notOwnReply(s, JSON.stringify(call));
+    }
+  });
+
+  it("the replies in real recordings are recognised: grok 1.0.92, agy 1.5.24, and agy 1.5.27 to 1.5.32 (call_mcp_tool)", () => {
+    const recorded = ["grok-1.0.92-agend-tool.jsonl", "agy-1.5.24-agend-tool-no-permission.jsonl", "agy-1.5.27-agend-tool-no-permission.jsonl",
+      "agy-1.5.28-agend-tool-no-permission.jsonl", "agy-1.5.29-agend-tool-no-permission.jsonl",
+      "agy-1.5.30-agend-tool-no-permission.jsonl", "agy-1.5.31-agend-tool-no-permission.jsonl", "agy-1.5.32-agend-tool-no-permission.jsonl"];
+    for (const file of recorded) {
+      const s = store(), t = new UpdateTranslator();
+      s.beginTurn("1", "hello", undefined, WIRE);
+      for (const line of readFileSync(join(FIX, file), "utf8").split("\n").filter(Boolean)) {
+        const row = JSON.parse(line);
+        if (row.dir === "in" && row.frame?.method === "session/update") for (const e of t.translate(row.frame.params?.update)) s.apply(e);
+      }
+      const steps = s.snapshot(undefined, { thoughts: true }).steps.filter(x => x.kind === "tool");
+      const replies = steps.filter(x => isReplyStep(x));
+      expect(replies.length, `${file}: ${steps.map(x => x.tool).join(", ")}`).toBe(1);
+      expect(replies[0]!.anchor?.replyText, file).toBe("OK");
+    }
   });
 
   it("thinking, a tool and the reply group above the reply's row by its id; the tool is cut to `standard` like any backend's", () => {
@@ -176,7 +230,7 @@ describe("the exact anchor, not the text, names the reply's row", () => {
     const s = new AcpStepStore(d);
     s.beginTurn("T", "go", undefined, "[agend-human-id:hmsg-9999-cccc]\ngo\n(message_id: web-ug | verification_id: v)");
     s.anchorReply("hello", "web-k1");
-    s.apply({ kind: "tool", id: "x1", title: "mcp_agend_reply", toolKind: "other", status: "completed", rawInput: { text: "hello" } });
+    s.apply({ kind: "tool", id: "x1", name: "mcp_agend_acp_reply", title: "Run mcp_agend_acp_reply", toolKind: "other", status: "completed", rawInput: { text: "hello" } });
     expect(s.snapshot(undefined, { thoughts: true }).steps.find(x => x.cat === "message")?.anchor).toEqual({ replyText: "hello", messageId: "web-k1" });
   });
 
@@ -184,7 +238,7 @@ describe("the exact anchor, not the text, names the reply's row", () => {
     const d = mkdtempSync(join(tmpdir(), "acp-anchor-")); dirs.push(d);
     const s = new AcpStepStore(d);
     s.beginTurn("T", "go", undefined, "[agend-human-id:hmsg-9999-cccc]\ngo\n(message_id: web-ug | verification_id: v)");
-    s.apply({ kind: "tool", id: "x1", title: "mcp_agend_reply", toolKind: "other", status: "completed", rawInput: { text: "hello" } });
+    s.apply({ kind: "tool", id: "x1", name: "mcp_agend_acp_reply", title: "Run mcp_agend_acp_reply", toolKind: "other", status: "completed", rawInput: { text: "hello" } });
     s.apply({ kind: "tool", id: "x2", title: "ls", toolKind: "execute", status: "completed", rawInput: { command: "ls" } });
     s.anchorReply("hello", "web-k1");                                      // the fleet's answer, after the next tool was already written
     const order = (st: AcpStepStore) => st.snapshot(undefined, { thoughts: true }).steps.map(x => x.id);
@@ -197,10 +251,10 @@ describe("the exact anchor, not the text, names the reply's row", () => {
     const s = new AcpStepStore(d, () => (t += 10));
     s.beginTurn("T", "go", undefined, "[agend-human-id:hmsg-9999-cccc]\ngo\n(message_id: web-ug | verification_id: v)");
     s.apply({ kind: "thought", text: "one" });
-    s.apply({ kind: "tool", id: "x1", title: "mcp_agend_reply", toolKind: "other", status: "completed", rawInput: { text: "ok" } });
+    s.apply({ kind: "tool", id: "x1", name: "mcp_agend_acp_reply", title: "Run mcp_agend_acp_reply", toolKind: "other", status: "completed", rawInput: { text: "ok" } });
     s.anchorReply("ok", "web-k1");
     s.apply({ kind: "thought", text: "two" });
-    s.apply({ kind: "tool", id: "x2", title: "mcp_agend_reply", toolKind: "other", status: "completed", rawInput: { text: "ok" } });
+    s.apply({ kind: "tool", id: "x2", name: "mcp_agend_acp_reply", title: "Run mcp_agend_acp_reply", toolKind: "other", status: "completed", rawInput: { text: "ok" } });
     s.anchorReply("ok", "web-k2");
     s.apply({ kind: "turn_end", stopReason: "end_turn" });
     const ids = s.snapshot(undefined, { thoughts: true }).steps.filter(x => x.cat === "message").map(x => x.anchor?.messageId);
@@ -215,8 +269,8 @@ describe("the exact anchor, not the text, names the reply's row", () => {
     s.apply({ kind: "turn_end", stopReason: "end_turn" });
     s.anchorReply("The command finished: A", "web-late");                    // the fleet's answer: no prompt is running, nothing is announced yet
     s.beginTurn("T2", "and the date?", undefined, "[agend-human-id:hmsg-8888-dddc]\nand the date?\n(message_id: web-u2 | verification_id: v)");
-    s.apply({ kind: "tool", id: "x1", title: "mcp_agend_reply", toolKind: "other", status: "completed", rawInput: { text: "The command finished: A" } });   // agy's updates, flushed with the new prompt
-    s.apply({ kind: "tool", id: "x2", title: "mcp_agend_reply", toolKind: "other", status: "completed", rawInput: { text: "Today is the 17th." } });
+    s.apply({ kind: "tool", id: "x1", name: "mcp_agend_acp_reply", title: "Run mcp_agend_acp_reply", toolKind: "other", status: "completed", rawInput: { text: "The command finished: A" } });   // agy's updates, flushed with the new prompt
+    s.apply({ kind: "tool", id: "x2", name: "mcp_agend_acp_reply", title: "Run mcp_agend_acp_reply", toolKind: "other", status: "completed", rawInput: { text: "Today is the 17th." } });
     s.anchorReply("Today is the 17th.", "web-date");
     s.apply({ kind: "turn_end", stopReason: "end_turn" });
     const ids = s.snapshot(undefined, { thoughts: true }).steps.filter(x => x.cat === "message").map(x => [x.anchor?.replyText, x.anchor?.messageId]);
@@ -230,7 +284,7 @@ describe("the exact anchor, not the text, names the reply's row", () => {
     s.apply({ kind: "turn_end", stopReason: "end_turn" });
     s.anchorReply("never announced", "web-stray");
     s.beginTurn("T2", "next", undefined, "[agend-human-id:hmsg-8888-dddc]\nnext\n(message_id: web-u2 | verification_id: v)");
-    s.apply({ kind: "tool", id: "x1", title: "mcp_agend_reply", toolKind: "other", status: "completed", rawInput: { text: "something else" } });
+    s.apply({ kind: "tool", id: "x1", name: "mcp_agend_acp_reply", title: "Run mcp_agend_acp_reply", toolKind: "other", status: "completed", rawInput: { text: "something else" } });
     s.apply({ kind: "turn_end", stopReason: "end_turn" });
     expect(s.snapshot(undefined, { thoughts: true }).steps.filter(x => x.cat === "message").map(x => x.anchor)).toEqual([{ replyText: "something else" }]);
   });
@@ -357,7 +411,7 @@ describe("in the timeline the notice is a line, not something said", () => {
   const events = [
     { kind: "tool", id: "c1", title: "sleep 20; echo A", toolKind: "execute", status: "completed", rawInput: { command: "sleep 20; echo A" }, rawOutput: "A" },
     ...new UpdateTranslator().translate(UPDATE),
-    { kind: "tool", id: "c2", title: "mcp_agend_reply", toolKind: "other", status: "completed", rawInput: { text: "指令執行完成，輸出為：`A`" } },
+    { kind: "tool", id: "c2", name: "mcp_agend_acp_reply", title: "Run mcp_agend_acp_reply", toolKind: "other", status: "completed", rawInput: { text: "指令執行完成，輸出為：`A`" } },
   ];
   it("the notice is one state line named `malformed_call` with the CLI's words as its body; there is no assistant step", () => {
     const s = replay(events as never);
