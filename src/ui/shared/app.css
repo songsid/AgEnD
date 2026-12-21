@@ -1996,9 +1996,8 @@ img.amb-p { object-fit: contain; }
   .fleet-side > .side-nav + .inst-nav > .side-section { padding-top: var(--s-1); }
   .fleet-side .inst-nav .inst-head > .side-label { padding-block: var(--s-1); }
   .inst-nav:not(.compact) .v-li { gap: var(--s-2); }
-  /* Give nested names room beside the CLI without moving the shared time and context column. */
+  /* Give nested names room beside the CLI without moving the shared CLI/meta column (M-4895: keep .inst-text gap at --s-2). */
   .inst-nav.compact .v-inst:has(.inst-branch) { padding-inline-start: var(--s-1); gap: var(--s-1); }
-  .inst-nav.compact .inst-text:has(.inst-branch) { gap: var(--s-1); }
   .inst-nav.compact .inst-line:has(> .inst-branch) { gap: 2px; }
   .inst-nav.compact .inst-branch { margin-right: 0; }
 }
@@ -2052,6 +2051,13 @@ img.amb-p { object-fit: contain; }
 /* The time and % never give way: the name takes what is left and ellipsizes. */
 .inst-nav.compact .inst-line { min-width: 0; }
 .inst-nav.compact .inst-row-menu > .icon-btn { height: 28px; min-height: 28px; }
+/* M-4895: when any compact row has a sub-topic toggle, reserve one fixed toggle column so normal rows,
+   parent rows (▾/▸), and indented sub-topic rows share the exact same backend-icon and meta x-position. */
+.inst-nav.compact { --topic-w: 28px; }
+@media (pointer: coarse) { .inst-nav.compact { --topic-w: var(--tap); } }
+.inst-nav.compact .topic-toggle { box-sizing: border-box; width: var(--topic-w); min-width: var(--topic-w); }
+.inst-nav.compact .v-li:has(> .topic-toggle) > .v-inst { padding-inline-end: var(--s-2); }
+.inst-nav.compact:has(.topic-toggle) .v-li:not(:has(> .topic-toggle)) > .v-inst { padding-inline-end: calc(var(--s-2) + 2px + var(--topic-w)); }
 .inst-status.off { background: var(--text-2); }
 .inst-status.hollow { box-sizing: border-box; background: var(--bg-sidebar); border: 2px solid var(--text-2); }
 @media (max-width: 899px), (pointer: coarse) {
