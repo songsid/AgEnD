@@ -33,13 +33,14 @@ For a Fleet agent with a linked Discord text channel, Share to Discord starts ch
 
 - The person starts one in the web chat's "New sub-topic" form
   （新增子主題）.
+- A Fleet admin can use `/subtopic title:<title> [brief:<instructions>]` in the agent’s linked Discord text channel. Anyone who can see the channel can read the thread. The command isn’t available in General, ClassicBot rooms, threads or Telegram.
 - The agent proposes one with `propose_sub_topic`: `title` and `summary`
   required, `brief` optional. The summary is what the child starts from —
   include the needed context in it, or the child misses it.
   The person sees a card — "{agent} proposes a sub-topic: {title}"
   （{agent} 提議開一個子主題：{title}) — with Start （開始） and Not now
   （先不要）. An agent never starts one alone; the person's click is the
-  go-ahead. Start a new sub-topic in the web chat. A Fleet admin can also
+  go-ahead. A Fleet admin can also
   answer an agent’s proposal in that agent’s Discord channel. The first
   answer counts in both places.
 - Limits: at most 3 open sub-topics per agent and 10 per Fleet; a sub-topic

@@ -82,6 +82,7 @@ const EXPECTED: Record<string, Row> = {
   start: { fleet: refuse("classic.topic_bound"), general: refuse("classic.topic_bound"), classic: refuse("classic.already_active"), none: ALL },
   stop: classicOnly(CLASSIC_ADMIN, NO_AGENT),                                             // was: anyone (Discord; "the guild allowlist is the boundary"). Telegram always needed a ClassicBot admin — and ONLY that, not a fleet admin
   chat: classicOnly(ALL, NO_AGENT_START),
+  subtopic: { general: refuse("subtopic.channel"), fleet: FLEET_ADMIN, classic: refuse("subtopic.channel"), none: refuse("subtopic.channel") },
   q: { general: ALL, fleet: ALL, classic: NO_AGENT, none: NO_AGENT },
   load: classicOnly(CLASSIC_ADMIN, NO_AGENT_START),                                       // unchanged: ClassicBot admins only
   pause: agentChannels(FLEET_ADMIN, CHANNEL_ADMIN_IN_CLASSIC, NO_AGENT),                  // Discord, in a ClassicBot channel: was classic admin only (a fleet admin was refused). Telegram still is.
@@ -179,6 +180,7 @@ async function rig(opts: { primaryMode?: "open" | "locked"; ownerGone?: boolean;
   anyFm.handleClassicStartSlash = marks("start");
   anyFm.handleClassicStop = async () => { reached.push("stop"); return "ok:stop"; };
   anyFm.handlePauseWakeSlash = async (data: { command: string; respond(text: string): Promise<unknown> }) => { reached.push(data.command); await data.respond(`ok:${data.command}`); };
+  anyFm.handleSubTopicSlash = marks("subtopic");
   anyFm.handleQuickReplySlash = marks("q");
   anyFm.handleSlashSave = marks("save");
   anyFm.handleModelSlash = marks("model");
@@ -387,7 +389,7 @@ describe("the lock emoji is generated from the table", () => {
   it("is on exactly the commands that ask for more than 'anyone' somewhere", () => {
     const locked = COMMANDS.filter(isLocked).map(c => c.name).sort();
     expect(locked).toEqual(
-      ["clear", "collab", "compact", "dashboard", "doctor", "effort", "load", "login", "model", "backend", "pause", "profile", "restart", "save", "status", "stop", "update", "visibility", "wake"].sort(),
+      ["clear", "collab", "compact", "dashboard", "doctor", "effort", "load", "login", "model", "backend", "pause", "profile", "restart", "save", "status", "stop", "subtopic", "update", "visibility", "wake"].sort(),
     );
     for (const spec of COMMANDS) expect(slashLock(spec.name), spec.name).toBe(isLocked(spec) ? "🔒 " : "");
     expect(slashLock("not-a-command")).toBe("");
