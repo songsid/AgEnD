@@ -416,7 +416,8 @@ describe("M-4054: a home-screen app turned to landscape and back — the keyboar
     const stood = vars()[0];
     vv.height = 470; vv.emit("resize"); await wait(400); vv.emit("resize"); await settle();   // a settled change holds DOWN_HOLD_MS
     const real = [kb(), vars()[0]];
-    await blur(); vv.height = 844; vv.emit("resize"); await wait(1000); await settle();          // past the follow window
+    await blur(); vv.height = 844; vv.emit("resize");
+    await vi.waitFor(() => expect(vars()[0]).toBeNull(), { timeout: 5000, interval: 20 });
     expect([stood, real, kb(), vars()[0]]).toEqual(["490px", [true, "470px"], false, null]);
   });
   it("home-screen app, nothing seen yet on this phone: an estimate of the keyboard, never the whole screen", async () => {
@@ -537,5 +538,83 @@ describe("M-4055: the composer's box keeps to the view the shell is", () => {
     await blur(); vv.height = 844; vv.emit("resize");
     // The shell holds 844px until the last frame after the 800 ms follow window.
     await vi.waitFor(() => expect(shell().style["--view-h"] ?? null).toBeNull(), { timeout: 5000, interval: 20 });
+  });
+
+  // M-4937: deterministic regression for the TOCTOU race in follow()'s rAF step().
+  // When fit() reads now() < followUntil and step()'s trailing now() check crosses followUntil,
+  // step() must still schedule one final frame so unfit(el) runs and clears height / --view-h.
+  it.each(["app-shell", "hub-shell"] as const)("M-4937 (%s): a frame straddling followUntil still schedules the cleanup frame and clears height / --view-h", async (which) => {
+    let clock = 1_000;
+    const nowSpy = vi.spyOn(performance, "now").mockImplementation(() => clock);
+    const rafQueue = new Map<number, () => void>();
+    let rafId = 0;
+    try {
+      const pg = page({ url: which === "hub-shell" ? "http://127.0.0.1:19280/ui/hub" : "http://127.0.0.1:19280/ui/chat/web-dev", storage: { agend_tour_done: "1" }, matchNarrow: true });
+      mounted.push(pg);
+      (globalThis as any).matchMedia = (q: string) => ({ matches: /max-width/.test(q) || /pointer:\s*coarse/.test(q), addEventListener() {}, removeEventListener() {} });
+      (globalThis as any).navigator.userAgent = IPHONE_UA;
+      (globalThis as any).requestAnimationFrame = (fn: () => void) => { const id = ++rafId; rafQueue.set(id, fn); return id; };
+      (globalThis as any).cancelAnimationFrame = (id: number) => { rafQueue.delete(id); };
+      const vv = fakeViewport(390, 844);
+      pg.window.visualViewport = vv; pg.window.innerHeight = 844;
+      pg.window.scrollTo = () => {};
+      (globalThis as any).fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+      const { startRouter } = await import("/assets/app-nav.js");
+      startRouter(pg.window);
+      if (which === "hub-shell") {
+        const { HubShell, shellStore } = await import("/assets/hub-shell.js");
+        shellStore.set({ keyboard: false });
+        await pg.mount(h(HubShell, { panels: new Map([["hub", Stub("hub")]]) }));
+      } else {
+        const { applyStatus } = await import("/assets/app-store.js");
+        const { Shell, shellStore } = await import("/assets/app-shell.js");
+        shellStore.set({ keyboard: false });
+        applyStatus({ instances: [{ name: "web-dev", status: "running", backend: "claude-code" }] });
+        await pg.mount(h(Shell, { panels: PANELS, onNewInstance() {} }));
+      }
+      await settle(3);
+
+      const shell = pg.root.querySelector(".shell") as any;
+      const box = pg.root.querySelector("#box") as any;
+      box.focus(); fire(box, "focusin"); await settle();
+      vv.height = 480; vv.emit("resize"); await settle();
+      expect(shell.style["--view-h"]).toBe("480px");
+
+      // Leave the field at t = 2000 -> followUntil = 2800.
+      clock = 2_000;
+      box.blur(); fire(box, "focusout"); await settle();
+      vv.height = 844; vv.emit("resize"); await settle();
+      expect(shell.style["--view-h"]).toBe("844px");
+      expect(rafQueue.size).toBe(1);
+
+      // Simulate the exact race: step() begins at 2799.5 (< 2800) so fit() keeps 844px,
+      // then the clock crosses 2800.5 (>= 2800) before step() finishes.
+      const origSetProp = shell.style.setProperty.bind(shell.style);
+      let crossed = false;
+      shell.style.setProperty = (k: string, v: string) => {
+        origSetProp(k, v);
+        if (k === "--view-h" && clock === 2_799.5) { clock = 2_800.5; crossed = true; }
+      };
+      clock = 2_799.5;
+      const runOneFrame = () => {
+        const next = rafQueue.entries().next();
+        if (next.done) return false;
+        const [id, fn] = next.value;
+        rafQueue.delete(id);
+        fn();
+        return true;
+      };
+      expect(runOneFrame()).toBe(true);
+      expect(crossed).toBe(true);
+      // Bounded drain: at most a handful of follow-up frames should clear inline height and --view-h, then stop.
+      let drained = 0;
+      while (drained < 5 && runOneFrame()) drained++;
+      expect(shell.style["--view-h"] ?? null).toBeNull();
+      expect(shell.style.height || null).toBeNull();
+      expect(shell.hasAttribute("data-kb-closing")).toBe(false);
+      expect(rafQueue.size).toBe(0);
+    } finally {
+      nowSpy.mockRestore();
+    }
   });
 });
