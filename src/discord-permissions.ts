@@ -13,6 +13,7 @@ export const DISCORD_PERMISSION_BITS = {
   READ_MESSAGE_HISTORY: 16n,      // messages.fetch before editing/deleting/reacting to its own messages
   USE_EXTERNAL_EMOJIS: 18n,       // a status emoji from another server the bot is in (#1056)
   MANAGE_CHANNELS: 4n,            // the topic category and topic channels (createTopic, deleteTopic)
+  CREATE_PUBLIC_THREADS: 35n,    // public sub-topic on the parent bot message
   SEND_MESSAGES_IN_THREADS: 38n,  // a reply into a thread
 } as const;
 

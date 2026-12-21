@@ -85,6 +85,7 @@ export interface DiscordGuildMemberMatch {
 }
 
 export interface ChannelAdapter extends EventEmitter {
+  subTopicChannel?(): import("./adapters/discord-sub-topic.js").DiscordSubTopic;
   readonly type: string;
   readonly id: string;
   /** Fleet-owned lookups, scoped to this adapter. Undefined means this is not a Fleet topic. */
@@ -348,6 +349,8 @@ export interface OutboundMessage {
 }
 
 export interface InboundMessage {
+  /** Only a native Discord post or reply, never a forwarded snapshot, system event or webhook. */
+  discordThreadText?: boolean;
   /** Trusted adapter facts, absent for bots and unknown actor identity. */
   humanOrigin?: import("../human-delivery-receipts.js").HumanOrigin;
   humanOriginalBody?: string;
