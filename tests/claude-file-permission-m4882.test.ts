@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { ClaudeCodeBackend } from "../src/backend/claude-code.js";
 import { claudeFilePermission as dialog } from "../src/backend/claude-file-permission.js";
 import { answerRemoteCard, type RemoteCardIo } from "../src/remote-card-answer.js";
+import { SELECTION_REQUEST_MAX } from "../src/selection-card.js";
 import { remoteCardPrompt } from "../src/remote-card-prompt.js";
 
 const pane = (name: string) => readFileSync(new URL(`./fixtures/claude-${name}.pane.txt`, import.meta.url), "utf8");
@@ -58,6 +59,21 @@ describe("M-4882 Claude manual file permissions", () => {
       expect(dialog.isActive!(bad)).toBe(true);
       expect(read(bad)).toBeNull();
     }
+  });
+  it.each([
+    ["clipped Read grant", frame("ro").replace("reading from /tmp/out", "reading from /tmp/…")],
+    ["clipped Edit grant", frame("edit").replace("access to /tmp/out", "access to /tmp/…")],
+    ["clipped Edit path", frame("edit").replace("../out/", "../…/")],
+    ["clipped Create path", frame("new").replace("../out/", "../…/")],
+    ["clipped Overwrite path", frame("overwrite").replace("../out/", "../…/")],
+    ["non-diff preview row", frame("edit").replace(" 2 +TWO", "  … omitted lines")],
+    ["oversized pane", frame("ro").padStart(SELECTION_REQUEST_MAX + 1, "x")],
+  ])("holds a %s without keys or a card", (_, screen) => {
+    const active = launch(false).getRuntimeDialogs().filter(d => d.isActive ? d.isActive(screen) : d.pattern.test(screen));
+    expect(active[0]).toBe(dialog);
+    expect(active[0]).toMatchObject({ holdOnly: true, blocksDelivery: true, inputBlocked: true, humanOnly: true, keys: [] });
+    expect(active[0]!.remoteCard!(screen)).toBeNull();
+    expect(active.filter(d => !d.holdOnly)).toEqual([]);
   });
   it("binds the path, diff and folder, and stops before Enter if the request changes mid-walk", async () => {
     const base = frame("edit");

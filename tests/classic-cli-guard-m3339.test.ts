@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { ClaudeCodeBackend } from "../src/backend/claude-code.js";
+import { claudeFilePermission } from "../src/backend/claude-file-permission.js";
 import type { CliBackendConfig } from "../src/backend/types.js";
 import { classicGuardStatus, classicOwnerMcpServers, classicPlanDigest, invalidateClassicGuard, stageClaudeClassicGuard, type ClassicRestrictedPlan } from "../src/classic-cli-guard.js";
 import { CLASSIC_RESTRICTED_TOOLS } from "../src/contact-auth-types.js";
@@ -13,13 +14,13 @@ vi.mock("../src/backend-version-static.js", async original => ({ ...await origin
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 
-it("loads a fail-closed room guard instead of the unrestricted Claude launch", async () => {
+it.each([undefined, false])("loads the room guard without manual file prompts (skipPermissions=%s)", async skipPermissions => {
   const root = mkdtempSync(join(tmpdir(), "classic-guard-test-")); roots.push(root);
   const instanceDir = join(root, "instance"), cwd = join(root, "room");
   mkdirSync(instanceDir); mkdirSync(cwd);
   const binary = join(root, "fixture-binary"); writeFileSync(binary, "fixture only, never executed");
   const backend = new ClaudeCodeBackend(instanceDir); backend.refreshLaunchBinary(binary);
-  const config = { instanceDir, workingDirectory: cwd, instanceName: "sample-room", skipResume: true,
+  const config = { instanceDir, skipPermissions, workingDirectory: cwd, instanceName: "sample-room", skipResume: true,
     mcpServers: { agend: { command: process.execPath, args: ["/fixture/mcp-server.js"], env: {} } },
     classicRestriction: { roomKey: "sample-room", policyRevision: 1, publicRead: true,
       allowedAgendTools: ["reply"], allowedMcpTools: [] } } as CliBackendConfig;
@@ -27,6 +28,8 @@ it("loads a fail-closed room guard instead of the unrestricted Claude launch", a
   backend.writeConfig(config);
   const command = backend.buildCommand(config);
   expect(command).toContain(binary);
+  expect(command).toContain("--permission-mode dontAsk");
+  expect(backend.getRuntimeDialogs()).not.toContain(claudeFilePermission);
   expect(command).toContain("--strict-mcp-config");
   expect(command).toContain("--setting-sources ''");
   expect(command).toContain("--tools 'WebSearch,WebFetch'");
