@@ -723,6 +723,7 @@ import { kiroHome } from "./backend/kiro-kas-store.js";
 import { claudeSubscriptionArgs, hasClaudeEnvToken } from "./claude-env-login.js";
 import {
   antigravityAgentConversationsDir,
+  antigravityAgentHome,
   ensureAntigravityAgentHome,
   existingAntigravityAgentHome,
   hasActiveAntigravityAgentHome,
@@ -31234,14 +31235,41 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // #3305 review P2-3: the logout holds the shared login window from before it runs until its cleanup is done — no
     // sign-in (chat, dashboard, install) and no other logout starts meanwhile; one already running refuses this.
     const signingIn = (this.loginController?.signingIn(backend, named) ?? false) || (named !== null && (this.profileSignInsInstance?.signingIn(backend, named) ?? false));
+    const agyBoundInstances = (): string[] => {
+      if (backend !== "antigravity") return [];
+      const uses = this.accountUses?.();
+      if (!uses) return [];
+      const sameProfile = (p: string | null) =>
+        named === null ? p === null : (p !== null && p.toLowerCase() === named.toLowerCase());
+      const names = new Set<string>();
+      for (const a of uses.agents) if (a.backend === "antigravity" && sameProfile(a.profile)) names.add(a.name);
+      for (const c of uses.classic) if (c.backend === "antigravity" && sameProfile(c.profile)) names.add(c.name);
+      return [...names];
+    };
+    const agyInstances = agyBoundInstances();
+    const agyAgentHomes = agyInstances.map(n => antigravityAgentHome(join(this.dataDir, "instances", n)));
     const claim = signingIn ? null : this.loginWindow.tryClaim("account", backend);
     let result: SignOutResult;
     if (!claim) result = { ok: false, error: "signing_in" };
-    else result = await this.withAccountWriter(claim, deps => signOutAccount(this.dataDir, { backend, profile: profile ?? null, confirm, signingIn: false }, deps));
+    else result = await this.withAccountWriter(claim, deps => signOutAccount(
+      this.dataDir,
+      { backend, profile: profile ?? null, confirm, signingIn: false },
+      { ...deps, ...(agyAgentHomes.length ? { agentTokenHomes: agyAgentHomes } : {}) },
+    ));
     // AGEND-119: the audit record of a sign-out — who, which backend's account (a name, never a path or an e-mail) and how it ended.
     try { this.eventLog?.insert("login", "account_signout", { backend, profile: shown, by, ok: result.ok, ...(result.ok ? (result.unverified ? { unverified: true } : {}) : { refused: result.error }) }); } catch { /* safe metadata only */ }
     if (result.ok) {
-      if (backend === "antigravity") forgetAntigravityUsage(named);
+      if (backend === "antigravity") {
+        forgetAntigravityUsage(named);
+        // #5669: agy 1.6.1 replaces the symlink with a real file on refresh, and a running process
+        // can also hold a refreshed token in memory. Stop any running Antigravity agents on the
+        // signed-out account so sign-out takes effect immediately.
+        for (const instName of agyInstances) {
+          if (this.daemons?.has(instName) && typeof this.stopInstance === "function") {
+            await this.stopInstance(instName).catch(err => this.logger.warn({ instance: instName, err }, "Failed to stop Antigravity agent after account sign-out"));
+          }
+        }
+      }
       this.logger.info({ backend, profile: shown, by, ...(result.keychainLeft ? { keychainLeft: true } : {}), ...(result.unverified ? { unverified: true } : {}) }, "Account signed out from Settings → Accounts");
       this.forgetSignInIdentities();
       void this.backendAvailability.refresh([backend], { force: true }).catch(() => {});

@@ -23,8 +23,13 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { signOutAccount } from "../src/accounts-signout.js";
+import { readAntigravityIdentityIn } from "../src/antigravity-identity.js";
+import { antigravityStoreHasLogin, readAntigravityStoreMeta } from "../src/antigravity-store.js";
 import { AntigravityBackend } from "../src/backend/antigravity.js";
+import { FleetManager } from "../src/fleet-manager.js";
+import { LoginWindowLock } from "../src/login-window-lock.js";
 import {
   AGY_LAUNCH_ID_ENV,
   AGY_MIGRATION_MARKER,
@@ -226,6 +231,7 @@ describe("#5669: Antigravity per-agent home, token symlink & --conversation resu
     expect(resolve(dirname(tokenLink), readlinkSync(tokenLink))).toBe(join(w.acct("han"), "antigravity-oauth-token"));
     const warning = be.consumeLaunchWarning();
     expect(warning).toContain("replaced antigravity-oauth-token");
+    expect(warning).not.toMatch(/tok-|ref-|forked/);
     const backups = readdirSync(agyHome).filter(n => n.startsWith("antigravity-oauth-token.replaced-"));
     expect(backups).toHaveLength(1);
     expect(lstatSync(join(agyHome, backups[0]!)).mode & 0o777).toBe(0o600);
@@ -265,6 +271,88 @@ describe("#5669: Antigravity per-agent home, token symlink & --conversation resu
     const linkB = join(antigravityAgentHome(a2.instanceDir), "antigravity-oauth-token");
     expect(lstatSync(linkB).isSymbolicLink()).toBe(true);
     expect(existsSync(join(w.acct("b"), "antigravity-oauth-token"))).toBe(true);
+  });
+
+  it("signOutAccount clears replaced real token copies + .replaced-* backups for that account's agents and stops running agents on it, leaving other accounts untouched", async () => {
+    const w = setupWorld();
+    writeToken(w.acct("a"), "a@example.invalid");
+    writeToken(w.acct("b"), "b@example.invalid");
+    const a1 = w.makeAgent("agent-a"), a2 = w.makeAgent("agent-b");
+
+    const cfgA = { workingDirectory: w.workDir, instanceDir: a1.instanceDir, instanceName: "agent-a", mcpServers: {}, backendOptions: { credential_profile: "a" } } as never;
+    const cfgB = { workingDirectory: w.workDir, instanceDir: a2.instanceDir, instanceName: "agent-b", mcpServers: {}, backendOptions: { credential_profile: "b" } } as never;
+    a1.be.writeConfig(cfgA); a2.be.writeConfig(cfgB);
+
+    // Simulate agy 1.6.1 replacing both symlinks with real files on hourly refresh + an older .replaced-* copy
+    const homeA = antigravityAgentHome(a1.instanceDir);
+    const homeB = antigravityAgentHome(a2.instanceDir);
+    rmSync(join(homeA, "antigravity-oauth-token"));
+    writeFileSync(join(homeA, "antigravity-oauth-token"), JSON.stringify({ token: { access_token: "refreshed-a" } }), { mode: 0o600 });
+    writeFileSync(join(homeA, "antigravity-oauth-token.replaced-123"), "old-copy-a", { mode: 0o600 });
+    rmSync(join(homeB, "antigravity-oauth-token"));
+    writeFileSync(join(homeB, "antigravity-oauth-token"), JSON.stringify({ token: { access_token: "refreshed-b" } }), { mode: 0o600 });
+
+    const stopped: string[] = [];
+    const fm: any = {
+      dataDir: w.agendHome,
+      logger: { info: vi.fn(), warn: vi.fn(), debug: vi.fn() },
+      fleetConfig: { defaults: {}, instances: {} },
+      sseClients: new Set(),
+      daemons: new Map([["agent-a", {}], ["agent-b", {}]]),
+      stopInstance: vi.fn(async (name: string) => { stopped.push(name); }),
+      accountUses: () => ({
+        agents: [
+          { name: "agent-a", backend: "antigravity", profile: "a" },
+          { name: "agent-b", backend: "antigravity", profile: "b" },
+        ],
+        classic: [],
+        fleetDefaults: new Map(),
+      }),
+      loginWindow: new LoginWindowLock(),
+      loginController: { signingIn: () => false, activeBackend: null },
+      withAccountWriter: (FleetManager.prototype as any).withAccountWriter,
+      accountWriters: new Set(),
+      forgetSignInIdentities: () => {},
+      backendAvailability: { refresh: async () => {} },
+      accountSignOutDeps: { platform: "linux", run: async () => ({ code: 0 }), keychainHas: async () => false, verify: async () => "invalid" },
+    };
+
+    const res = await (FleetManager.prototype as any).signOutAccount.call(fm, "antigravity", "a", true, "test");
+    expect(res).toEqual({ ok: true });
+    // Account A's token AND agent-a's replaced real file AND .replaced-* backup are all gone
+    expect(existsSync(join(w.acct("a"), "antigravity-oauth-token"))).toBe(false);
+    expect(existsSync(join(homeA, "antigravity-oauth-token"))).toBe(false);
+    expect(existsSync(join(homeA, "antigravity-oauth-token.replaced-123"))).toBe(false);
+    // Only agent-a was stopped; account B and agent-b's replaced real file are completely untouched
+    expect(stopped).toEqual(["agent-a"]);
+    expect(existsSync(join(w.acct("b"), "antigravity-oauth-token"))).toBe(true);
+    expect(existsSync(join(homeB, "antigravity-oauth-token"))).toBe(true);
+
+    // Direct signOutAccount also unlinks symlinks in unlisted instances pointing at the signed-out account
+    writeToken(w.acct("a"), "a@example.invalid");
+    const a3 = w.makeAgent("agent-a3");
+    a3.be.writeConfig({ workingDirectory: w.workDir, instanceDir: a3.instanceDir, instanceName: "agent-a3", mcpServers: {}, backendOptions: { credential_profile: "a" } } as never);
+    const out2 = await signOutAccount(w.agendHome, { backend: "antigravity", profile: "a", confirm: true, signingIn: false }, {
+      run: async () => ({ code: 0 }), keychainHas: async () => false, verify: async () => "invalid",
+    });
+    expect(out2).toEqual({ ok: true });
+    expect(existsSync(join(antigravityAgentHome(a3.instanceDir), "antigravity-oauth-token"))).toBe(false);
+  });
+
+  it("stale account folder file (expired access_token while agent refreshed its own copy) still reads connected + hasRefresh + identity", () => {
+    const w = setupWorld();
+    const expiredIso = "2020-01-01T00:00:00.000Z";
+    mkdirSync(w.acct("han"), { recursive: true, mode: 0o700 });
+    writeFileSync(
+      join(w.acct("han"), "antigravity-oauth-token"),
+      JSON.stringify({ token: { access_token: "stale-at", refresh_token: "valid-rt", expiry: expiredIso }, id_token_email: "han@example.invalid" }),
+      { mode: 0o600 },
+    );
+    expect(antigravityStoreHasLogin(w.acct("han"))).toBe(true);
+    expect(readAntigravityStoreMeta(w.acct("han"))).toEqual({
+      state: "ok", hasRefresh: true, expiresAt: Date.parse(expiredIso),
+    });
+    expect(readAntigravityIdentityIn(w.acct("han"))).toEqual({ maskedEmail: "han@example.invalid" });
   });
 
   it("refuses symlinked agy-home, symlinked conversations dir, symlinked account folder, or symlinked account token", () => {
