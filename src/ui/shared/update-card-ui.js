@@ -704,8 +704,8 @@ export function UpdatesControls() {
   const toggleDay = (i, d) => setRow(i, { days: pause[i].days.includes(d) ? pause[i].days.filter((x) => x !== d) : [...pause[i].days, d].sort() });
   return html`<div class="uc-controls">
     <label class="field">
-      <span><input type="checkbox" role="switch" disabled=${busy} checked=${cfg.compatibility}
-        onChange=${(e) => { const next = e.currentTarget.checked; e.currentTarget.checked = cfg.compatibility; void save({ compatibility: next }); }} /> ${tc("compatibility")}</span>
+      <span class="check"><input class="s-ui-toggle" type="checkbox" role="switch" disabled=${busy} checked=${cfg.compatibility}
+        onChange=${(e) => { const next = e.currentTarget.checked; e.currentTarget.checked = cfg.compatibility; void save({ compatibility: next }); }} /><span>${tc("compatibility")}</span></span>
       <span class="muted uc-hint">${tc("compatibilityHint")}</span>
     </label>
     <fieldset class="uc-pause"><legend>${tc("pauseTitle")}</legend>
