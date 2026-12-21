@@ -83,6 +83,7 @@ export class MiniNode extends Target {
     if (n.nodeType === 11) { for (const c of [...n.childNodes]) this.insertBefore(c, ref); return n; }
     if (n === ref) return n;
     this._detach(n);
+    if (n.ownerDocument !== this.ownerDocument) adoptTree(n, this.ownerDocument);
     const i = ref ? this.childNodes.indexOf(ref) : -1;
     if (i < 0) this.childNodes.push(n); else this.childNodes.splice(i, 0, n);
     n.parentNode = this as any;
@@ -135,6 +136,12 @@ export class MiniText extends MiniNode {
   get nodeName() { return "#text"; }
 }
 
+function adoptTree(n: MiniNode, doc: MiniDocument) {
+  n.ownerDocument = doc;
+  for (const c of n.childNodes) adoptTree(c, doc);
+  if ((n as MiniElement)._shadow) adoptTree((n as MiniElement)._shadow!, doc);
+}
+
 function walk(root: MiniNode, fn: (el: MiniElement) => void) {
   for (const c of root.childNodes) { if (c.nodeType === 1) { fn(c as MiniElement); walk(c, fn); } else if (c.nodeType === 11) walk(c, fn); }
   if ((root as any).content) walk((root as any).content, fn);
@@ -155,7 +162,7 @@ export class MiniElement extends MiniNode {
     super(); this.ownerDocument = doc; this.localName = tag.toLowerCase(); this.namespaceURI = ns;
     const style: Record<string, any> = { setProperty(k: string, v: string) { style[k] = v; }, removeProperty(k: string) { delete style[k]; }, cssText: "" };
     this.style = style;
-    if (this.localName === "template") this.content = new MiniFragment(doc);
+    if (this.localName === "template") this.content = new MiniFragment(doc._inertTemplateDoc());
   }
   get tagName() { return this.localName.toUpperCase(); }
   get nodeName() { return this.tagName; }
@@ -205,7 +212,7 @@ export class MiniElement extends MiniNode {
   get src() { return this.getAttribute("src") ?? ""; } set src(v: string) { this.setAttribute("src", v); }
   get tabIndex() { return Number(this.getAttribute("tabindex") ?? -1); } set tabIndex(v: number) { this.setAttribute("tabindex", v); }
   get innerHTML(): string { return this.childNodes.map(serialize).join(""); }
-  set innerHTML(html: string) { const target: MiniNode = this.content ?? this; target.childNodes = []; for (const n of parseHtml(this.ownerDocument, html)) target.appendChild(n); }
+  set innerHTML(html: string) { const target: MiniNode = this.content ?? this; target.childNodes = []; for (const n of parseHtml(target.ownerDocument, html)) target.appendChild(n); }
   get outerHTML(): string { return serialize(this); }
   matches(sel: string) { return matches(this, sel, null); }
   closest(sel: string): MiniElement | null { let n: any = this; while (n && n.nodeType === 1) { if (matches(n, sel, null)) return n; n = n.parentNode; } return null; }
@@ -239,6 +246,8 @@ export class MiniShadowRoot extends MiniNode {
 export class MiniDocument extends MiniNode {
   documentElement: MiniElement; head: MiniElement; body: MiniElement; activeElement: MiniElement;
   readyState = "complete"; title = "";
+  timeline: { currentTime: number | null } = { currentTime: 0 };
+  private _templateDoc: MiniDocument | null = null;
   constructor() {
     super(); this.nodeType = 9; this.ownerDocument = this;
     this.documentElement = new MiniElement(this, "html");
@@ -246,6 +255,21 @@ export class MiniDocument extends MiniNode {
     this.documentElement.appendChild(this.head); this.documentElement.appendChild(this.body);
     this.childNodes = [this.documentElement]; this.documentElement.parentNode = this as any;
     this.activeElement = this.body;
+  }
+  /** HTML §4.12.3: associated inert template document (distinct ownerDocument, inactive timeline). */
+  _inertTemplateDoc(): MiniDocument {
+    if (!this._templateDoc) {
+      const d = new MiniDocument();
+      d.timeline = { currentTime: null };
+      (d as any).defaultView = null;
+      this._templateDoc = d;
+    }
+    return this._templateDoc;
+  }
+  adoptNode<T extends MiniNode>(node: T): T {
+    if (node.parentNode) node.parentNode.removeChild(node);
+    adoptTree(node, this);
+    return node;
   }
   createElement(tag: string) { return new MiniElement(this, tag, null); }
   createElementNS(ns: string, tag: string) { return new MiniElement(this, tag, ns); }
@@ -278,7 +302,7 @@ export function parseHtml(doc: MiniDocument, html: string): MiniNode[] {
     if (m[2]) {
       const tag = m[2].toLowerCase();
       const parentNs = (top as MiniElement).namespaceURI;
-      const el = new MiniElement(doc, tag, tag === "svg" || parentNs === SVG_NS ? SVG_NS : null);
+      const el = new MiniElement(top.ownerDocument, tag, tag === "svg" || parentNs === SVG_NS ? SVG_NS : null);
       const attrRe = /([^\s"'>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
       let a: RegExpExecArray | null;
       while ((a = attrRe.exec(m[3] ?? ""))) el.setAttribute(a[1]!.toLowerCase(), decode(a[2] ?? a[3] ?? a[4] ?? ""));
@@ -287,7 +311,7 @@ export function parseHtml(doc: MiniDocument, html: string): MiniNode[] {
       if (!VOID.has(tag) && !m[4]) stack.push(tag === "template" ? el.content! : el);
       continue;
     }
-    if (m[5]) top.appendChild(doc.createTextNode(decode(m[5])));
+    if (m[5]) top.appendChild(top.ownerDocument.createTextNode(decode(m[5])));
   }
   return [...root.childNodes];
 }
