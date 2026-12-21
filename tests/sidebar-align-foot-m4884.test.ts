@@ -3,9 +3,9 @@
  * 1. Compact sidebar agent rows without meta (no reply time, no context %) keep a fixed meta column so the backend
  *    icon stays in the same column across all rows, and show "No info" (en) / 「無資訊」 (zh-TW).
  * 2. Sidebar bottom row (.side-foot.account-row) makes Settings the wide button on the left (gear + label) and the
- *    account control a compact square status-dot button on the right (accessible name & tooltip "Signed in" / 「已登入」
- *    when signed in, "Sign in" / 「登入」 when signed out; popover opens upward across the row) while preserving M-4870
- *    .kb-open / safe-area rules.
+ *    account control a compact square person-icon + corner status-dot button on the right (accessible name & tooltip
+ *    "Signed in" / 「已登入」 when signed in, "Sign in" / 「登入」 when signed out; popover opens upward across the
+ *    row) while preserving M-4870 .kb-open / safe-area rules.
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -127,7 +127,8 @@ describe("M-4884: sidebar bottom row makes Settings wide on the left and account
     const dotBtn = direct[1].querySelector("button.icon-btn.side-session-dot");
     expect(dotBtn).toBeTruthy();
     expect(dotBtn.textContent.trim()).toBe("");
-    expect(dotBtn.querySelector(".dot.ok")).toBeTruthy();
+    expect(dotBtn.querySelector(".side-session-ic svg")).toBeTruthy();
+    expect(dotBtn.querySelector(".side-session-ic .dot.ok")).toBeTruthy();
     expect(dotBtn.getAttribute("aria-label")).toBe("Signed in");
     expect(dotBtn.getAttribute("title")).toBe("Signed in");
 
@@ -155,8 +156,9 @@ describe("M-4884: sidebar bottom row makes Settings wide on the left and account
     const dotBtn = pg.root.querySelector("#sidebar .side-foot.account-row .session button.icon-btn.side-session-dot") as any;
     expect(dotBtn).toBeTruthy();
     expect(dotBtn.textContent.trim()).toBe("");
-    expect(dotBtn.querySelector(".dot")).toBeTruthy();
-    expect(dotBtn.querySelector(".dot.ok")).toBeNull();
+    expect(dotBtn.querySelector(".side-session-ic svg")).toBeTruthy();
+    expect(dotBtn.querySelector(".side-session-ic .dot")).toBeTruthy();
+    expect(dotBtn.querySelector(".side-session-ic .dot.ok")).toBeNull();
     expect(dotBtn.getAttribute("aria-label")).toBe("Sign in");
     expect(dotBtn.getAttribute("title")).toBe("Sign in");
 
@@ -171,6 +173,7 @@ describe("M-4884: sidebar bottom row makes Settings wide on the left and account
     expect(css).toContain(".inst-nav.compact .inst-meta-empty { flex: none; font-size: var(--fs-xs); line-height: var(--lh-xs); color: var(--text-3); white-space: nowrap; }");
     expect(css).toContain(".account-row > .session { flex: none; }");
     expect(css).toContain(".account-row .session > .icon-btn { width: 36px; height: 36px; }");
+    expect(css).toContain(".side-session-ic > .dot { position: absolute; right: -2px; bottom: -2px; width: 8px; height: 8px; box-shadow: 0 0 0 2px var(--surface); }");
     expect(css).toContain(".sidebar.fleet-side .account-row .session > .icon-btn { width: var(--tap); height: var(--tap); }");
     expect(css).toContain(".kb-open .sidebar.fleet-side { bottom: auto; height: var(--view-h, 100dvh); padding-bottom: 0; }");
     expect(css).toContain(".kb-open .sidebar.fleet-side .side-foot { display: none; }");

@@ -240,6 +240,9 @@ html:has(.shell), html:has(.shell) body { overflow: hidden; }
 .account-row .side-settings:hover, .account-row .session > .icon-btn:hover { background: var(--surface-2); }
 .account-row .side-settings.active, .account-row .session > .icon-btn[aria-expanded="true"] { background: var(--surface-2); color: var(--text); }
 .account-row .session > .icon-btn { width: 36px; height: 36px; }
+.side-session-ic { position: relative; display: inline-flex; }
+.side-session-ic > .dot { position: absolute; right: -2px; bottom: -2px; width: 8px; height: 8px; box-shadow: 0 0 0 2px var(--surface); }
+.account-row .session > .icon-btn:is(:hover, [aria-expanded="true"]) .side-session-ic > .dot { box-shadow: 0 0 0 2px var(--surface-2); }
 /* #1920 phase 3: a guest's page says who it is signed in as, beside its session. */
 .guest-chip { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--s-1); margin: 0; padding: 6px var(--s-2); border-radius: var(--r-sm);
   background: var(--surface-2); color: var(--text-2); font-size: var(--fs-sm); }
