@@ -24,9 +24,10 @@ cannot have sub-topics of its own.
   a time. If both sides need a branch, say so in the proposal.
 
 When not to: a quick question the parent can answer in one turn; anything
-that must live on Telegram or Discord (sub-topics are created and held in the
-web chat only); anything needing a third level (refused: a sub-topic cannot
-start one).
+that must live on Telegram, or anything needing a third level (refused: a
+sub-topic cannot start one).
+
+For a Fleet agent with a linked Discord text channel, Share to Discord starts checked. Anyone who can see the channel can read the thread. Clear it to keep this sub-topic on the web. Existing open sub-topics also get threads. Only new text and replies sync, never the earlier conversation. The web chat keeps working if Discord is unavailable.
 
 ## How one starts
 

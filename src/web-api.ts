@@ -3949,7 +3949,7 @@ export function handleWebRequest(
             const parent = name("parent");
             if (!parent || !registeredChatInstance(ctx, parent)) { json(res, 404, { error: "Instance not found" }); return; }
             const branchMessage = typeof b.branch_message === "string" && /^[\w-]{1,80}$/.test(b.branch_message) ? b.branch_message : undefined;
-            done(await ctl.start({ parent, title: b.title, brief: b.brief, startedBy: person.name, ...(branchMessage ? { branchMessage } : {}), stillAdmitted }));
+            done(await ctl.start({ parent, ...(b.discord === false ? { discord: false } : {}), title: b.title, brief: b.brief, startedBy: person.name, ...(branchMessage ? { branchMessage } : {}), stillAdmitted }));
             return;
           }
           case "close": { const child = name("child"); if (!child) { json(res, 400, { error: "child required" }); return; } done(ctl.close(child)); return; }
@@ -3957,7 +3957,7 @@ export function handleWebRequest(
           case "proposal": {
             const parent = name("parent"), id = typeof b.id === "string" ? b.id : "", action = b.action;
             if (!parent || !id || (action !== "start" && action !== "decline")) { json(res, 400, { error: "parent, id and action (start or decline) required" }); return; }
-            done(await ctl.answer(id, parent, action, person.name, stillAdmitted));
+            done(await ctl.answer(id, parent, action, person.name, stillAdmitted, b.discord === false ? false : undefined));
             return;
           }
           case "pending": {
@@ -6449,9 +6449,11 @@ function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebAp
       // enabling reply tool even when first message comes from Web UI.
       // Pure Web UI mode (no channel config) leaves these empty; the agent's reply then comes back to the
       // web chat alone (FleetManager's web-only reply sink).
-      const syncAdapter = ctx.getAdapterForInstance ? ctx.getAdapterForInstance(instance) : ctx.adapter;
-      const groupId = ctx.getGroupIdForInstance?.(instance) ?? String(ctx.fleetConfig?.channel?.group_id ?? "");
-      const topicId = ctx.fleetConfig?.instances[instance]?.topic_id;
+      // A legacy child may have acquired an ordinary topic_id at restart. Never mirror to it.
+      const child = subTopicOf(ctx.fleetConfig?.instances[instance]);
+      const syncAdapter = child ? null : ctx.getAdapterForInstance ? ctx.getAdapterForInstance(instance) : ctx.adapter;
+      const groupId = child ? "" : ctx.getGroupIdForInstance?.(instance) ?? String(ctx.fleetConfig?.channel?.group_id ?? "");
+      const topicId = child ? undefined : ctx.fleetConfig?.instances[instance]?.topic_id;
       const canEcho = ctx.fleetConfig?.web?.echo_to_channel !== false
         && !ctx.isClassicInstance?.(instance) && syncAdapter && groupId && topicId != null;
       // Add no runtime credentials or local attachment paths to the display copy. A reply opens with the line it

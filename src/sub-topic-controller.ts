@@ -90,6 +90,7 @@ export interface SubTopicTell { system?: boolean; onInput?: (ms: number) => void
   /** This close still the current one (the same child, the same close, within its time): asked through the hand-off. */ stillCurrent?: () => boolean }
 
 export interface SubTopicStart {
+  discord?: false;
   parent: string;
   title: unknown;
   brief?: unknown;
@@ -318,6 +319,7 @@ export class SubTopicController {
       args.directory = childDir;
     }
     const record: SubTopicRecord = {
+      ...(input.discord === false ? { discord: false } : {}),
       title, started_by: input.startedBy, started_at: this.iso(), state: "open", folder,
       ...(branch ? { branch } : {}), ...(input.branchMessage ? { branch_message: input.branchMessage } : {}),
     };
@@ -380,7 +382,7 @@ export class SubTopicController {
   }
   proposalsOf(parent: string): SubTopicProposal[] { return [...this.proposals.values()].filter(p => p.parent === parent && this.proposal(p.id)); }
   /** A person's Start or Not now on a proposal card. `parent` is the chat the click came from. */
-  async answer(id: string, parent: string, action: "start" | "decline", person: string, stillAdmitted?: () => boolean): Promise<{ child?: string } | SubTopicRefusal> {
+  async answer(id: string, parent: string, action: "start" | "decline", person: string, stillAdmitted?: () => boolean, discord?: false): Promise<{ child?: string } | SubTopicRefusal> {
     const p = this.proposals.get(id);
     if (!p || !this.proposal(id) || p.parent !== parent) return { error: "unknown proposal" };
     if (p.state !== "pending") return { error: "already answered" };
@@ -392,7 +394,7 @@ export class SubTopicController {
     // Claimed while it starts: a Not now (or a second Start) meanwhile is "already answered", never overwritten.
     this.proposals.set(id, { ...p, state: "starting", by: person });
     const started = await this.start({ parent: p.parent, title: p.title, brief: p.brief, startedBy: `${person} (proposed by ${p.parent})`, summary: p.summary,
-      ...(stillAdmitted ? { stillAdmitted } : {}) }).catch((err: unknown) => ({ error: (err as Error).message }));
+      discord, ...(stillAdmitted ? { stillAdmitted } : {}) }).catch((err: unknown) => ({ error: (err as Error).message }));
     if ("error" in started) { this.proposals.set(id, { ...p, state: "pending" }); return started; }
     this.proposals.set(id, { ...p, state: "started", child: started.child, by: person });
     this.store("sub-topic-proposals.json", this.proposals);

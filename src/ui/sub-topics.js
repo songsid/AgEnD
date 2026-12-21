@@ -15,6 +15,9 @@ import { namesOf } from "/assets/instance-nav.js";
 
 register("subTopic", {
   en: {
+    shareDiscord: "Share to Discord", discordAudience: "Anyone who can see the parent channel can read this thread.",
+    discordOff: "Discord sharing is unavailable because Web echo is off.",
+    discordPaused: "Discord sync paused. You can keep chatting here.",
     branchHere: "Branch into a sub-topic", newSub: "New sub-topic", formTitle: "New sub-topic of {0}", title: "Title", brief: "Brief (optional)",
     titleExample: "For example: Compare the two log formats", briefExample: "For example: what to decide, and what to leave alone", folder: "Folder",
     briefHint: "What the sub-topic is for. It starts from {0}'s last messages up to this point, plus this brief.",
@@ -40,6 +43,9 @@ register("subTopic", {
     notCreated: "The sub-topic couldn't be started. Try again in a moment.",
   },
   "zh-TW": {
+    shareDiscord: "分享到 Discord", discordAudience: "看得到原頻道的人都能閱讀這個討論串。",
+    discordOff: "Web 同步已關閉，無法分享到 Discord。",
+    discordPaused: "Discord 同步已暫停，你可以繼續在這裡聊天。",
     branchHere: "從這裡開子主題", newSub: "新增子主題", formTitle: "{0} 的新子主題", title: "標題", brief: "說明（選填）",
     titleExample: "例如：比較兩種記錄格式", briefExample: "例如：要決定什麼、哪些不要動", folder: "資料夾",
     briefHint: "這個子主題要做什麼。它會帶著 {0} 到這裡為止的最近訊息，加上這段說明開始。",
@@ -155,6 +161,8 @@ export function SubTopicStartHost({ name }) {
  * folded under Folder, and Starting… in the form while it runs (no toast left behind after the child opens or a refusal).
  */
 export function SubTopicStartDialog({ parent, branchMessage = null, onClose }) {
+  const discord = instOf(parent)?.discord_sub_topics;
+  const [share, setShare] = useState(true);
   const [title, setTitle] = useState(""), [brief, setBrief] = useState("");
   const [busy, setBusy] = useState(false), [missing, setMissing] = useState(false), [refusal, setRefusal] = useState(null);
   const [repo, setRepo] = useState(repoKnown.has(parent) ? repoKnown.get(parent) : null);
@@ -163,7 +171,7 @@ export function SubTopicStartDialog({ parent, branchMessage = null, onClose }) {
     if (busy) return;
     if (!title.trim()) { setMissing(true); return; }
     setBusy(true); setRefusal(null);
-    const r = await post("/ui/sub-topics/start", { parent, title: title.trim(), ...(brief.trim() ? { brief: brief.trim() } : {}), ...(branchMessage ? { branch_message: branchMessage } : {}) });
+    const r = await post("/ui/sub-topics/start", { parent, title: title.trim(), ...(!share || discord === false ? { discord: false } : {}), ...(brief.trim() ? { brief: brief.trim() } : {}), ...(branchMessage ? { branch_message: branchMessage } : {}) });
     setBusy(false);
     if (!r.ok) { if (r.code === "sub_topic_title") setMissing(true); else setRefusal(r); return; }
     onClose();
@@ -183,6 +191,10 @@ export function SubTopicStartDialog({ parent, branchMessage = null, onClose }) {
     <label class="field"><span>${ts("brief")}</span>
       <textarea rows=${4} maxLength=${4000} value=${brief} placeholder=${ts("briefExample")} onInput=${(e) => setBrief(e.target.value)}></textarea>
       <small class="hint">${ts("briefHint", shown)}</small></label>
+    ${discord == null ? null : html`<label class="field"><span>
+      <input type="checkbox" disabled=${!discord || busy} checked=${!!discord && share}
+        onChange=${(e) => setShare(e.target.checked)} /> ${ts("shareDiscord")}</span>
+      <small class="hint">${ts(discord ? "discordAudience" : "discordOff")}</small></label>`}
     ${folder ? html`<details class="sub-topic-folder"><summary>${ts("folder")}</summary><p class="note" data-sub-topic-folder=${repo ? "git" : "plain"}>${folder}</p></details>` : null}
     ${busy ? html`<p class="note" role="status">${ts("starting")}</p>` : null}
     ${refusal ? html`<${Refusal} r=${refusal} onOpen=${openIdle} />` : null}
@@ -267,6 +279,7 @@ export function SubTopicChildLine({ name, inst }) {
   const busy = useArchiving(name);
   if (!sub) return null;
   return html`<span class="sub-topic-of"><a class="sub-topic-hd" href=${chatPath(inst.parent)}>${ts("of", shownAs(inst.parent))}</a>
+    ${!guestPage() && sub.state === "open" && sub.discord_paused ? html`<span role="status">${ts("discordPaused")}</span>` : null}
     ${guestPage() ? null : sub.state === "open" ? html`<button type="button" class="sub-topic-hd" disabled=${busy} onClick=${() => closeSubTopic(name)}>${ts("close")}</button>`
       : sub.state === "closing" ? html`<span class="sub-topic-hd" role="status">${ts("writing")}</span>` : null}</span>`;
 }
@@ -360,7 +373,9 @@ export function subTopicCardHtml(x, parent) {
       if (p && p.state === "started") return `${head}<p class="sub-topic-answer">${esc(ts("startedBy", p.by || ""))}${openLink(p.child)}</p></div>`;
       if (p && p.state === "declined") return `${head}<p class="sub-topic-answer">${esc(ts("notStarted"))}</p></div>`;
       if (guestPage() || !SAFE_NAME.test(s.proposal || "")) return `${head}</div>`;
-      return `${head}<div class="sub-topic-actions" data-trust="thread-control">`
+      const discord = instOf(parent)?.discord_sub_topics;
+      const share = discord == null ? "" : `<label><input type="checkbox" data-share-discord ${discord ? "checked" : "disabled"}> ${esc(ts("shareDiscord"))} <small>${esc(ts(discord ? "discordAudience" : "discordOff"))}</small></label>`;
+      return `${head}<div class="sub-topic-actions" data-trust="thread-control">${share}`
         + `<button type="button" class="btn btn-sm btn-primary" data-act="subTopic" data-arg="start:${esc(s.proposal)}">${esc(ts("start"))}</button>`
         + `<button type="button" class="btn btn-sm" data-act="subTopic" data-arg="decline:${esc(s.proposal)}">${esc(ts("notNow"))}</button></div></div>`;
     }
@@ -373,7 +388,8 @@ export async function subTopicThreadAction(arg, el, parent) {
   if (!m) return;
   const box = el && el.closest ? el.closest(".sub-topic-actions") : null;
   for (const b of box ? box.querySelectorAll("button") : []) b.disabled = true;
-  const r = await post("/ui/sub-topics/proposal", { parent, id: m[2], action: m[1] });
+  const share = box?.querySelector?.("[data-share-discord]");
+  const r = await post("/ui/sub-topics/proposal", { parent, id: m[2], action: m[1], ...(share && !share.checked ? { discord: false } : {}) });
   if (!r.ok) { toast(refusalText(r), false); for (const b of box ? box.querySelectorAll("button") : []) b.disabled = false; }
   await loadProposals(parent, true);
   if (r.ok && m[1] === "start" && typeof r.child === "string" && r.child) navigate(chatPath(r.child));
