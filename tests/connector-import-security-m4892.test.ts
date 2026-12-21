@@ -230,7 +230,7 @@ describe("M-4892 PR-A: SettingsConfirmationError preserves problems & logs refus
   it("carries problems through PUT confirmation proposals and logs normalized routes without echoing raw ids or secrets", async () => {
     const srv: ImportedConnector = {
       key: "claude:user:res", source: "claude", scope: "user", name: "res", kind: "stdio",
-      command: "npx", args: ["-y", "./a", "./b"], env: { PATH: "/usr/bin", LANG: "zh-TW", TOKEN: SYN_SECRET },
+      command: "npx", args: ["-y", "./a", "./b"], env: { "BAD-ENV": "value", LANG: "zh-TW", TOKEN: SYN_SECRET },
     };
     const h = httpHarness([srv]);
     const p = await h.call("POST", "/api/settings/connectors/import/preview", { key: srv.key });
@@ -241,12 +241,12 @@ describe("M-4892 PR-A: SettingsConfirmationError preserves problems & logs refus
     expect(rArgs).toEqual({ status: 409, body: { error: "import_arg_opaque", problems: ["arg:2", "arg:3"] } });
 
     // 2. Short non-secret env -> problems carried
-    const rShort = await h.call("PUT", "/api/settings/connectors/servers/res", { import_id: p.body.import_id, plain: ["arg:1", "arg:2", "arg:3", "env:PATH"] });
+    const rShort = await h.call("PUT", "/api/settings/connectors/servers/res", { import_id: p.body.import_id, plain: ["arg:1", "arg:2", "arg:3", "env:BAD-ENV"] });
     expect(rShort).toEqual({ status: 409, body: { error: "import_value_not_secret", problems: ["env:LANG"] } });
 
-    // 3. Reserved env -> server_invalid with problems carried
-    const rReserved = await h.call("PUT", "/api/settings/connectors/servers/res", { import_id: p.body.import_id, plain: ["arg:1", "arg:2", "arg:3", "env:PATH", "env:LANG"] });
-    expect(rReserved).toEqual({ status: 400, body: { error: "server_invalid", problems: ["mcp_servers.res.env.PATH is reserved"] } });
+    // 3. Invalid env name -> server_invalid with problems carried
+    const rInvalid = await h.call("PUT", "/api/settings/connectors/servers/res", { import_id: p.body.import_id, plain: ["arg:1", "arg:2", "arg:3", "env:BAD-ENV", "env:LANG"] });
+    expect(rInvalid).toEqual({ status: 400, body: { error: "server_invalid", problems: ["mcp_servers.res.env.BAD-ENV is not a valid environment variable name"] } });
 
     // 4. Accidentally pasted secret in the server id segment -> refused AND never echoed in logs
     const rBadId = await h.call("PUT", `/api/settings/connectors/servers/${encodeURIComponent(SYN_OTHER)}`, { import_id: p.body.import_id, plain: ["arg:1"] });
