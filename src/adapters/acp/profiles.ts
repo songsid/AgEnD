@@ -214,13 +214,13 @@ export const AGY_PROFILE: AcpProfile = {
   binary: "agy",
   minVersion: "1.5.8",
   verified: {
-    // agy 1.5.24, 1.5.27, 1.5.28, 1.5.29, 1.5.30, 1.5.31 and 1.5.32 run the instance's own MCP tools without asking at all (tests/fixtures/acp/agy-1.5.2{4,7,8,9}-agend-tool-no-permission.jsonl, agy-1.5.3{0,1,2}-…),
+    // agy 1.5.24, 1.5.27, 1.5.28, 1.5.29, 1.5.30, 1.5.31, 1.5.32 and 1.6.1 run the instance's own MCP tools without asking at all (tests/fixtures/acp/agy-1.5.2{4,7,8,9}-agend-tool-no-permission.jsonl, agy-1.5.3{0,1,2}-…, agy-1.6.1-…),
     // so there is no request whose shape could be checked (from 1.5.27 the call is also reported differently: `call_mcp_tool`, kind `execute`): the range stays at
     // the release that asked. A request on any other release asks a person.
     ownTool: { from: "1.5.9", through: "1.5.9", fixtures: ["agy-1.5.9-agend-acp-tool-permission.json"] },
-    interject: { from: "1.5.24", through: "1.5.32", fixtures: ["agy-1.5.24-interject-fold.jsonl", "agy-1.5.27-interject-fold.jsonl", "agy-1.5.28-interject-fold.jsonl", "agy-1.5.29-interject-fold.jsonl", "agy-1.5.30-interject-fold.jsonl", "agy-1.5.31-interject-fold.jsonl", "agy-1.5.32-interject-fold.jsonl"] },
-    cancelAfterLoad: { from: "1.5.24", through: "1.5.32", fixtures: ["agy-1.5.24-cancel-after-load.jsonl", "agy-1.5.27-cancel-after-load.jsonl", "agy-1.5.28-cancel-after-load.jsonl", "agy-1.5.29-cancel-after-load.jsonl", "agy-1.5.30-cancel-after-load.jsonl", "agy-1.5.31-cancel-after-load.jsonl", "agy-1.5.32-cancel-after-load.jsonl"] },
-    // agy asked before running a tool on 1.5.8 and 1.5.9 (agy-1.5.8-tool.jsonl, agy-1.5.9-tool.jsonl); from 1.5.24 through 1.5.32 it asks for none
+    interject: { from: "1.5.24", through: "1.6.1", fixtures: ["agy-1.5.24-interject-fold.jsonl", "agy-1.5.27-interject-fold.jsonl", "agy-1.5.28-interject-fold.jsonl", "agy-1.5.29-interject-fold.jsonl", "agy-1.5.30-interject-fold.jsonl", "agy-1.5.31-interject-fold.jsonl", "agy-1.5.32-interject-fold.jsonl", "agy-1.6.1-interject-fold.jsonl"] },
+    cancelAfterLoad: { from: "1.5.24", through: "1.6.1", fixtures: ["agy-1.5.24-cancel-after-load.jsonl", "agy-1.5.27-cancel-after-load.jsonl", "agy-1.5.28-cancel-after-load.jsonl", "agy-1.5.29-cancel-after-load.jsonl", "agy-1.5.30-cancel-after-load.jsonl", "agy-1.5.31-cancel-after-load.jsonl", "agy-1.5.32-cancel-after-load.jsonl", "agy-1.6.1-cancel-after-load.jsonl"] },
+    // agy asked before running a tool on 1.5.8 and 1.5.9 (agy-1.5.8-tool.jsonl, agy-1.5.9-tool.jsonl); from 1.5.24 through 1.6.1 it asks for none
     // (the *-agend-tool-no-permission.jsonl and *-interject-fold.jsonl fixtures run a shell tool and an MCP tool unasked), so the range ends at 1.5.9.
     asksPermission: { from: "1.5.8", through: "1.5.9", fixtures: ["agy-1.5.8-tool.jsonl", "agy-1.5.9-tool.jsonl"] },
   },
@@ -237,7 +237,7 @@ export const AGY_PROFILE: AcpProfile = {
   },
   // agy folds a second `session/prompt` sent for the same session while the first runs into the running turn: the tool in progress is not cancelled, the first request is
   // answered `end_turn` at once and the work goes on, and the second request answers (`end_turn`) when everything is done (recorded on 1.5.24,
-  // tests/fixtures/acp/agy-1.5.24-interject-fold.jsonl; the same on 1.5.27, 1.5.28, 1.5.29, 1.5.30, 1.5.31 and 1.5.32). Used only on a release in `verified.interject`.
+  // tests/fixtures/acp/agy-1.5.24-interject-fold.jsonl; the same on 1.5.27, 1.5.28, 1.5.29, 1.5.30, 1.5.31, 1.5.32 and 1.6.1). Used only on a release in `verified.interject`.
   interject: { via: "prompt" },
   passEnv: ["GEMINI_API_KEY", "GOOGLE_API_KEY", /^GOOGLE_/, /^ANTIGRAVITY_/],
   // The same launch the terminal backend gives a named agy account (`--app_data_dir <folder relative to ~/.gemini>` right after the binary, and the registry's pin that keeps the sign-in in the folder's file).

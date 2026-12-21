@@ -87,7 +87,7 @@ describe("profiles and the version gate", () => {
   it("the policy is a floor for starting, and a verified range per non-standard behaviour (#3731 review, must-fix 4), not a list", () => {
     expect([GROK_PROFILE.minVersion, AGY_PROFILE.minVersion]).toEqual(["1.0.77", "1.5.8"]);
     expect(GROK_PROFILE.verified).toMatchObject({ ownTool: { from: "1.0.77", through: "1.0.92" }, interject: { from: "1.0.92", through: "1.0.92" } });
-    expect(AGY_PROFILE.verified).toMatchObject({ ownTool: { from: "1.5.9", through: "1.5.9" }, interject: { from: "1.5.24", through: "1.5.32" }, cancelAfterLoad: { from: "1.5.24", through: "1.5.32" } });
+    expect(AGY_PROFILE.verified).toMatchObject({ ownTool: { from: "1.5.9", through: "1.5.9" }, interject: { from: "1.5.24", through: "1.6.1" }, cancelAfterLoad: { from: "1.5.24", through: "1.6.1" } });
     expect(Object.hasOwn(GROK_PROFILE, "supportedVersions") || Object.hasOwn(AGY_PROFILE, "supportedVersions")).toBe(false);
   });
   it("refuses a release older than the floor, saying the floor and how to upgrade, and not that it falls back to tmux", () => {
