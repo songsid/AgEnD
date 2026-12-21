@@ -598,8 +598,23 @@ describe("#5553 single idle submission with a new working frame but no visible m
     it(name + " rejects a pre-existing spinner, an idle redraw, unreadable baseline and unrelated draft", async () => {
       const draft = name === "agy" ? busy.replace(/^>$/m, "> other") : BUSY_PASTED;
       expect(draft).not.toEqual(busy);
-      for (const [before, after] of [[busy, busy], [idle, idle], ["?", busy], [idle, draft]]) {
+      for (const [before, after] of [[busy, busy], [idle, idle], [idle, draft]]) {
         expect((await submit(before, after)).state).toBe("uncertain");
+      }
+      if (name === "agy") {
+        // M-4946: agy's write-lock composer guard refuses to write onto an unreadable pane at all (no paste, retry_wait).
+        const refused = await submit("?", busy);
+        expect(refused.state).toBe("retry_wait");
+        expect(refused.tmux.pasteBuffer).not.toHaveBeenCalled();
+        expect(refused.s.enters).toBe(0);
+        // If the pane turns unreadable only after clearRestoredInputDraft (at pasteBaseline), #5553 still rejects it.
+        const lateUnreadable = await deliverToMuse(
+          s => (s.enters ? busy : s.captures === 1 ? idle : "?"),
+          "xmsg-5553", "ready", "hello", { frameBackend: name },
+        );
+        expect(lateUnreadable.state).toBe("uncertain");
+      } else {
+        expect((await submit("?", busy)).state).toBe("uncertain");
       }
     });
   }

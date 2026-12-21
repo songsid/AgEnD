@@ -5886,7 +5886,7 @@ export class Daemon extends EventEmitter {
               } else {
                 resolved = true;
               }
-              if (dialog.dismissIncident) this.emitDismissIncident(dialog);
+              if (dialog.dismissIncident) this.emitDismissIncident(dialog, currentPane, afterKeysPane, patterns);
             } else if (dialog.keys.length > 0) {
               // Did the keys take? Read the pane again. The same request still there is an answer that did nothing. A request
               // the backend names as DIFFERENT (the next queued one), or no dialog at all, means it took. Without a
@@ -6260,11 +6260,22 @@ export class Daemon extends EventEmitter {
    * the usage check (the modal was the proof) and arms no pane gate: nothing on screen is its evidence, so nothing
    * stale can raise it again.
    */
-  private emitDismissIncident(dialog: RuntimeDialog): void {
+  private emitDismissIncident(dialog: RuntimeDialog, beforePane = "", afterPane = "", patterns: ErrorPattern[] = []): void {
     const inc = dialog.dismissIncident!;
     this.logger.warn({ errorType: inc.type, action: inc.action, dialog: dialog.description }, `Dialog incident: ${inc.message}`);
+    // Rebase matching quota error counts on the post-dismiss pane so an error line directly above the closed modal
+    // does not fire a second duplicate incident on a subsequent scan.
+    if (inc.type === "quota" && afterPane) {
+      for (const ep of patterns) {
+        if (ep.type !== "quota") continue;
+        const count = Daemon.countOccurrences(ep.pattern, afterPane);
+        if (count > 0) this.lastErrorCount.set(Daemon.errorPatternKey(ep), count);
+      }
+    }
+    const notice = typeof inc.notice === "function" ? inc.notice(beforePane) : inc.notice;
     this.emit("pty_error", { name: this.name, type: inc.type, action: inc.action, message: inc.message, skipUsageVerify: true,
-      ...(inc.notice ? { notice: inc.notice } : {}) });
+      ...(inc.accountCap === false ? { accountCap: false } : {}),
+      ...(notice ? { notice } : {}) });
   }
 
   /** M-4093: record one low-usage reminder. No gate, no Hub answer failure: the turn it appeared in goes on. */
@@ -12698,11 +12709,11 @@ export class Daemon extends EventEmitter {
     const tmux = this.tmux;
     const keys = backend?.getClearInputKeys?.();
     if (!backend?.inputDraft || !keys?.length || handingOffToNativeQueue || !tmux) return "clear";
-    // undefined: the capture itself failed. null: read, but not a layout the backend knows.
-    const read = async (): Promise<InputDraft | null | undefined> => {
+    // undefined: the capture itself failed. draft===null: read, but not a layout the backend knows.
+    const read = async (): Promise<{ pane: string; draft: InputDraft | null } | undefined> => {
       let pane: string;
       try { pane = await tmux.capturePane(); } catch { return undefined; }
-      return backend.inputDraft!(pane);
+      return { pane, draft: backend.inputDraft!(pane) };
     };
     const first = await read();
     if (!current()) return "stale";
@@ -12710,14 +12721,35 @@ export class Daemon extends EventEmitter {
       this.logger.warn("Could not read the input box before this delivery — not writing it");
       return "unreadable";
     }
-    // A screen the backend does not recognise keeps today's behaviour; the
-    // readiness checks before this one decide whether it is writable at all.
-    if (first === null || first.rows.length === 0) return "clear";
-    if (!this.ownsInputDraft(first)) {
-      this.logger.warn({ rows: first.rows.length }, "The input box holds text AgEnD did not put there — not clearing it, and not writing this delivery onto it");
+    const composerReady = !backend.idleComposerReady || backend.idleComposerReady(first.pane);
+    // A screen the backend does not recognise keeps today's behaviour when the
+    // backend has no idleComposerReady reader; a backend that requires its own
+    // live composer box (e.g. agy) fails closed under the write lock too, so a
+    // newly painted overlay or menu never waves a paste through.
+    if (first.draft === null) {
+      if (!composerReady) {
+        this.logger.warn("The input box is not readable under the write lock — not writing this delivery");
+        return "unreadable";
+      }
+      return "clear";
+    }
+    if (first.draft.rows.length === 0) {
+      if (!composerReady) {
+        this.logger.warn("The idle composer is covered by an overlay under the write lock — not writing this delivery");
+        return "unreadable";
+      }
+      return "clear";
+    }
+    if (!this.ownsInputDraft(first.draft)) {
+      this.logger.warn({ rows: first.draft.rows.length }, "The input box holds text AgEnD did not put there — not clearing it, and not writing this delivery onto it");
       return "foreign-draft";
     }
-    const original = first.rows;
+    // Never send clear keys into an active overlay/dropdown (e.g. agy's slash autocomplete).
+    if (!composerReady) {
+      this.logger.warn("An overlay is active over the composer — not clearing or writing this delivery");
+      return "unreadable";
+    }
+    const original = first.draft.rows;
     // A round removes whole lines from one end: what is left is the original's
     // first or last rows, unchanged.
     const remainderOk = (rows: readonly string[]): boolean => rows.length <= original.length
@@ -12734,19 +12766,19 @@ export class Daemon extends EventEmitter {
       if (!current()) return "stale";
       if (!sent) return "not-cleared";
       const deadline = Date.now() + INPUT_RESIDUE_ROUND_WAIT_MS;
-      let next: InputDraft | null | undefined;
+      let next: { pane: string; draft: InputDraft | null } | undefined;
       do {
         await new Promise(r => setTimeout(r, INPUT_RESIDUE_POLL_MS));
         next = await read();
         if (!current()) return "stale";
-      } while (next && next.rows.length > 0 && same(next.rows, before) && Date.now() < deadline);
-      if (!next) return "not-cleared";
-      if (next.rows.length === 0) return "clear";
-      if (!remainderOk(next.rows)) {
-        this.logger.warn({ rows: next.rows.length }, "The input box changed to text AgEnD did not put there — stopped clearing, not writing this delivery");
+      } while (next?.draft && next.draft.rows.length > 0 && same(next.draft.rows, before) && Date.now() < deadline);
+      if (!next?.draft) return "not-cleared";
+      if (next.draft.rows.length === 0) return "clear";
+      if (!remainderOk(next.draft.rows)) {
+        this.logger.warn({ rows: next.draft.rows.length }, "The input box changed to text AgEnD did not put there — stopped clearing, not writing this delivery");
         return "foreign-draft";
       }
-      rows = next.rows;
+      rows = next.draft.rows;
     }
     this.logger.error({ rows: rows.length }, "The input box did not empty — not writing this delivery onto it");
     return "not-cleared";
