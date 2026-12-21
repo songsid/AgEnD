@@ -1954,6 +1954,8 @@ export class TopicCommands {
     const channels = this.ctx.fleetConfig?.channels ?? (this.ctx.fleetConfig?.channel ? [this.ctx.fleetConfig.channel] : []);
     for (const [name, config] of Object.entries(this.ctx.fleetConfig.instances)) {
       if (only && !only.has(name)) continue;
+      // A child may have a Discord thread, never a standalone channel (even after restart).
+      if (config.sub_topic) continue;
       // Native headless runtimes currently publish through shared web chat, not an external channel binding.
       if (config.runtime === "windows") continue;
       if (config.topic_id != null) continue;

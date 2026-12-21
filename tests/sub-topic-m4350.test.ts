@@ -215,7 +215,8 @@ describe("SubTopicController", () => {
 
   it("start outside git: an empty folder of its own under the AgEnD home", async () => {
     const h = harness();
-    await h.ctl.start({ parent: "dev", title: "Talk", startedBy: "Ann" });
+    await h.ctl.start({ parent: "dev", title: "Talk", discord: false, startedBy: "Ann" });
+    expect(h.instances["dev-sub1"]?.sub_topic?.discord).toBe(false);
     const { args } = h.calls.created[0]!;
     expect(args).toEqual({ topic_name: "dev-sub1", description: "Talk", directory: join(h.home, "sub-topics", "dev-sub1") });
     expect(existsSync(join(h.home, "sub-topics", "dev-sub1"))).toBe(true);

@@ -31,6 +31,8 @@ export type SubTopicState = "open" | "closing" | "archived";
 
 /** What the Fleet records on a child (`sub_topic` on its fleet.yaml entry). */
 export interface SubTopicRecord {
+  /** A per-child opt-out survives restart, reopen and automatic backfill. */
+  discord?: false;
   title: string;
   /** Who started it: a person's name, or the agent that proposed it with the person who clicked Start. */
   started_by: string;

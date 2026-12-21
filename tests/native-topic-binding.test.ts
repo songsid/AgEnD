@@ -37,3 +37,14 @@ describe("native runtimes do not acquire external channel topics automatically",
     expect(f.createForumTopic).not.toHaveBeenCalled();expect(f.saveFleetConfig).not.toHaveBeenCalled();expect(f.fleet).toEqual(before);
   });
 });
+
+it("never creates a standalone channel for a child on restart, including Discord opt-outs", async () => {
+  const f = fixture("discord");
+  f.fleet.instances.linux.topic_id = "2";
+  for (const discord of [undefined, false] as const) {
+    f.fleet.instances.child = { ...f.fleet.instances.linux, topic_id: undefined, parent: "linux",
+      sub_topic: { title: "Plan", state: "open", started_by: "Ann", started_at: "today", folder: "folder", discord } };
+    await f.commands.autoCreateTopics();
+  }
+  expect(f.createForumTopic).not.toHaveBeenCalled();
+});

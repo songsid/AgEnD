@@ -133,6 +133,7 @@ describe("M-3770 2.5 wiring part 4: the barrier through the commit", () => {
 describe("M-3770 2.5 wiring part 4: the updater's commit hands over the mailbox", () => {
   it("in order: leave the trial (tmux, Hub, admissions), start the agents (General first), deliver the inbox (hold down in the same turn), run the occurrences", async () => {
     const f = trialAtCommit();
+    const backfill = vi.spyOn(f.fm, "backfillChildThreads");
     // The old fleet held a turn with a receipt; the trial held one too (its own, this boot) and an occurrence.
     writeInboxItem(f.home, ID, 1, "adapter", { kind: "copy", body: turn("old", "hr-old"), target: "worker" });
     f.fm.updateBarrier.barrier.bind({ ...f.attempt, stage: "proving" });                              // reload the seq past the old file
@@ -146,7 +147,9 @@ describe("M-3770 2.5 wiring part 4: the updater's commit hands over the mailbox"
     const marker = { startedAt: 1, receipt: null };
     f.fm.updateTrialBootMarker = marker;                                                             // adopted at the trial's start
     f.fm.clearSettledUpdateMarker = vi.fn();
+    expect(backfill).not.toHaveBeenCalled();
     expect(await run("startAgents")).toBe(true);
+    expect(backfill).toHaveBeenCalledOnce();
     expect(f.calls.slice(5)).toEqual(["start:general", "start-rest:worker", "ready-line"]);
     expect(f.fm.clearSettledUpdateMarker).toHaveBeenCalledWith(marker);                              // now the post-update fleet
     expect(await run("deliverInbox")).toBe(true);
