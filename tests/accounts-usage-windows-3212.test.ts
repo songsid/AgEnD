@@ -14,6 +14,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../src/usage/usage-api.js", async (importOriginal) => ({ ...(await importOriginal<typeof import("../src/usage/usage-api.js")>()), getUsageSnapshot: vi.fn() }));
 import { getUsageSnapshot, usageProviderIdForBackend } from "../src/usage/usage-api.js";
+import { ClaudeCredentialVault } from "../src/claude-credential-vault.js";
+import { ensureClaudeUsageSigninDir } from "../src/usage/claude-usage-signin.js";
+import { fetchClaudeUsage } from "../src/usage/providers.js";
 import { FleetManager } from "../src/fleet-manager.js";
 import { accountUsage, buildAccountsView, usageWindowKind, type AccountsInput } from "../src/accounts-view.js";
 
@@ -174,6 +177,43 @@ describe("FleetManager.accountsView takes every window from one usage snapshot",
     vi.spyOn(fm as any, "refreshSignInIdentities").mockImplementation(() => {});
     return fm;
   };
+  it.skipIf(process.platform === "darwin")("Default accepts only its revision-bound usage sign-in and keeps stale readings dated", async () => {
+    const fm = fleet();
+    const home = dirs[dirs.length - 1]!;
+    vi.stubEnv("AGEND_HOME", home);
+    vi.stubEnv("HOME", home);
+    const vault = new ClaudeCredentialVault(home);
+    const actor = { adapterId: "host", userId: "operator" };
+    const row = async () => (await fm.accountsView(500)).clis.find(c => c.backend === "claude-code")!.rows.find(r => r.profile === null)!;
+    try {
+      const value = "synthetic-" + "x".repeat(48);
+      vault.write(null, 0, { kind: "setup-token", value }, actor);
+      vi.mocked(getUsageSnapshot).mockResolvedValue({ providers: [{ id: "claude", metrics: [m(5 * H, 98)] }] } as never);
+      const before = await row();
+      expect(before.usageGroups).toBeUndefined();
+      const target = before.usageSignin!.defaultTarget!;
+      expect(fm.usageSigninOffered(target)).toBe(true);
+      const dir = ensureClaudeUsageSigninDir(home, target)!;
+      const file = join(dir, ".credentials.json");
+      const oauth = { accessToken: "synthetic-access", refreshToken: "synthetic-refresh", expiresAt: Date.now() + H, subscriptionType: "team" };
+      writeFileSync(file, JSON.stringify({ claudeAiOauth: oauth }));
+      vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, status: 200, headers: { get: () => null },
+        json: async () => ({ seven_day: { utilization: 23, resets_at: new Date(Date.now() + DAY).toISOString() } }) })));
+      const reading = { id: "claude", name: "Claude", ...await fetchClaudeUsage() };
+      const cachedAt = new Date().toISOString();
+      vi.mocked(getUsageSnapshot).mockResolvedValue({ providers: [{ ...reading, stale: true, staleCause: "transient", cachedAt }] } as never);
+      expect(await row()).toMatchObject({ usageSignin: { connected: true, unconfirmed: true, plan: "team", meterSource: "subscription" },
+        usageStaleInfo: { cachedAt }, usageGroups: [{ windows: [{ percent: 23 }] }] });
+      writeFileSync(file, JSON.stringify({ claudeAiOauth: { ...oauth, accessToken: "" } }));
+      expect((await row()).usageGroups).toBeUndefined();
+      expect((fm as any).usagePanelRow({ id: "claude" }).needsUsageSignin).toBe(true);
+      vault.write(null, 1, { kind: "setup-token", value: value + "2" }, actor);
+      expect(fm.usageSigninOffered(target)).toBe(false);
+      expect(fm.setUsageSigninKeepAlive(target, false, "test")).toBe(false);
+      expect(await fm.disconnectUsageSignin(target, "test")).toBe(false);
+      expect((await row()).usageSignin?.connected).toBe(false);
+    } finally { vault.close(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); }
+  });
   it("the default and a named account each get their own windows; a model quota is left out, a reset-passed window is kept and flagged", async () => {
     const fm = fleet();
     const pid = usageProviderIdForBackend("claude-code")!;

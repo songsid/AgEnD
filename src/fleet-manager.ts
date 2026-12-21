@@ -1,3 +1,6 @@
+import { defaultUsageTarget, isDefaultUsageTarget } from "./usage/default-usage-target.js";
+import { redactManagedClaudeUsage, type ProviderUsage } from "./usage/providers.js";
+import { lastSeat, rememberSeat } from "./usage/claude-usage-signin.js";
 import {
   BACKEND_SELECT_CALLBACK_PREFIX,
   CANCEL_CALLBACK_PREFIX,
@@ -29711,7 +29714,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       lock: this.loginWindow,
       current: owner => this.browserSignInOwnerCurrent(owner),
       installed: backend => this.isCliInstalledOffLoop(backend),
-      known: (backend, profile, usage) => usage ? (accountFolderExists(this.dataDir, backend, profile) && this.usageSigninOffered(profile) ? "exists" : "unknown")
+      known: (backend, profile, usage) => usage ? ((isDefaultUsageTarget(profile) || accountFolderExists(this.dataDir, backend, profile)) && this.usageSigninOffered(profile) ? "exists" : "unknown")
         : accountFolderExists(this.dataDir, backend, profile) ? "exists" : this.configuredProfileNames(backend).has(profile) ? "configured" : "unknown",
       add: (backend, profile) => {
         const result = addAccountProfile(this.dataDir, backend, profile, this.configuredProfileNames(backend));
@@ -29740,6 +29743,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         // M-4464: a usage sign-in changes only what Usage reads: no agent, model list or keep-alive of the profile's own login is touched.
         if (event.usage === true) {
           if (event.phase === "done") {
+            rememberSeat(event.profile, "unknown");
             resetUsageSigninRetry(this.dataDir, event.profile);
             this.usageAfterSignIn();
           }
@@ -29747,7 +29751,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           // The same notice as every dashboard sign-in, naming the usage sign-in (as M-4298's window did).
           if (event.phase === "starting" && this.browserSignInOwnerCurrent(owner)) {
             const record = owner as SessionRecord;
-            this.notifyFleetError(t("login.web_dashboard_notice", t("login.usage_label", event.profile), record.label, record.handle.slice(0, 8)));
+            this.notifyFleetError(t("login.web_dashboard_notice", t("login.usage_label", isDefaultUsageTarget(event.profile) ? "Claude Code" : event.profile), record.label, record.handle.slice(0, 8)));
           }
           return;
         }
@@ -29909,6 +29913,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const { agents, classic, fleetDefaults } = this.accountUses();
     // Every pool's and every window's usage, from the usage panel's own (cached, never forced) read.
     const usage = new Map<string, AccountUsage>();
+    let defaultClaude: ProviderUsage | undefined;
     const ids = new Map<string, string>();                                   // provider id → backend\0profile
     for (const backend of ACCOUNT_CLIS) {
       const pid = usageProviderIdForBackend(backend); if (!pid) continue;
@@ -29918,6 +29923,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     try {
       const payload = await Promise.race([getUsageSnapshot(false, undefined, { allowStale: true }), new Promise<null>(r => { const tm = setTimeout(() => r(null), usageWaitMs); tm.unref?.(); })]);
       for (const provider of payload?.providers ?? []) {
+        if (provider.id === "claude" && !provider.profile) defaultClaude = provider;
         const at = ids.get(provider.id); if (!at) continue;
         const u = accountUsage(at.split("\0")[0]!, provider as never); if (u) usage.set(at, u);
       }
@@ -29959,6 +29965,25 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       if(row.credentialUnavailable||row.credential?.source==="managed"){
         delete row.identity;delete row.usageGroups;delete row.usageStale;delete row.usageStaleInfo;delete row.keepAlive;delete row.reconnect;
         row.state=row.credential?.kind||row.credentialUnavailable?"unknown":"not_signed_in";
+        // Recheck after awaiting the machine list. Never reuse the runner's subscription groups.
+        if (row.profile === null && row.credential?.kind === "setup-token" && !row.credentialUnavailable) {
+          const target = defaultUsageTarget(this.dataDir);
+          if (target) {
+            const line = usageSigninView(this.dataDir, target);
+            const reading = defaultClaude && redactManagedClaudeUsage(defaultClaude);
+            const source = reading?.via === "usage-signin" ? "subscription" : reading?.hintI18n?.key?.startsWith("usage.hint.statusline_token_") ? "agent" : undefined;
+            const meters = source && accountUsage("claude-code", reading as never, Date.now(), true);
+            row.usageSignin = { ...line, defaultTarget: target,
+              ...(meters ? { meterSource: source } : {}),
+              ...(line.connected && lastSeat(target) === "unknown" ? { unconfirmed: true } : {}) };
+            if (line.seat === "different" || !line.connected) delete row.usageSignin.plan;
+            if (meters) {
+              row.usageGroups = meters.groups;
+              row.usageStale = meters.stale;
+              row.usageStaleInfo = meters.staleInfo;
+            }
+          }
+        }
       }
     }
     return view;
@@ -30338,6 +30363,14 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private usagePanelRow(row: import("./usage/providers.js").ProviderUsage): import("./usage/providers.js").ProviderUsage & {
     canRenewUsageSignin?: boolean; needsUsageSignin?: boolean; usageSigninMismatch?: boolean;
   } {
+    if (row.id === "claude" && !row.profile) {
+      const target = defaultUsageTarget(this.dataDir);
+      if (target) {
+        const line = usageSigninView(this.dataDir, target);
+        if (line.ended || line.renewalPending) return { ...row, needsUsageSignin: true };
+        if (line.seat === "different") return { ...row, usageSigninMismatch: true };
+      }
+    }
     switch (this.usageRefreshAction(row)) {
       case "renew": return { ...row, canRenewUsageSignin: true };
       case "missing": return { ...row, needsUsageSignin: true };
@@ -30407,6 +30440,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   async renewUsageSignin(profile: string, current: () => boolean, refreshPanel = true): Promise<"renewed" | "pending" | "ended" | null> {
+    if (isDefaultUsageTarget(profile)) return null;
     return this.withUsageSigninReservation(profile, async () => {
       const outcome = await renewUsageSigninNow(this.dataDir, profile, this.usageSigninStatus, {
         current: () => current() && this.usageSigninOffered(profile),
@@ -30420,6 +30454,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   async disconnectUsageSignin(profile: string, by: string): Promise<boolean> {
+    if (isDefaultUsageTarget(profile) && !this.usageSigninOffered(profile)) return false;
     // M-4464 (Fable, Prism): not while a sign-in of this account runs, nor beside another Disconnect of it — and reserved before the logout is awaited, so a
     // usage sign-in cannot start in the meantime and have its folder removed from under it.
     const key = profile.toLowerCase();
@@ -30429,6 +30464,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     try { done = await disconnectUsageSignin(this.dataDir, profile, dir => keepAliveRunners.claudeLogout!(dir, dir, AbortSignal.timeout(60_000))); }
     finally { this.usageSigninBusy.delete(key); }
     if (done) {
+      rememberSeat(profile, "unknown");
       this.logger.info({ profile, by }, "Usage sign-in disconnected from Settings → Accounts"); this.forgetSignInIdentities();
       // M-4464 (Prism P2): the dialog's answer for this usage sign-in (its last read and a finished run) goes too, or Connect would still say signed in.
       try { this.profileSignInsInstance?.forget({ backend: "claude-code", profile, usage: true }); } catch { /* not a name the sign-in takes: nothing kept for it */ }
@@ -30941,7 +30977,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (!opts.skipAuthCheck) this.recordLoginFlow(wanted, "login", chat.userId);
     const backend=LOGIN_BACKEND_ALIASES[backendArg.toLowerCase()]??backendArg.toLowerCase();
     // M-4298: a usage sign-in is offered only beside a profile whose agents run on a setup-token.
-    if(opts.usage)return this.usageSigninOffered(opts.profile??null)?this.webLogin.start(backendArg, chat, opts):t("login.usage_unsupported");
+    if(opts.usage)return opts.profile && !isDefaultUsageTarget(opts.profile) && this.usageSigninOffered(opts.profile)?this.webLogin.start(backendArg, chat, opts):t("login.usage_unsupported");
     if(backend==="claude-code"&&claudeSubscriptionSuppressed(this.dataDir,opts.profile??null))return t("login.managed_credentials");
     return this.webLogin.start(backendArg, chat, opts);
   }
@@ -30949,6 +30985,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   /** M-4298: may this profile have a usage-only sign-in? A setup-token profile's, on Linux or Windows (macOS keeps the login in the Keychain). */
   usageSigninOffered(profile: string | null): boolean {
     if (!profile || process.platform === "darwin") return false;
+    if (isDefaultUsageTarget(profile)) return defaultUsageTarget(this.dataDir) === profile;
     try { const m = readClaudeCredentialSelection(this.dataDir, profile); return m?.source === "managed" && m.kind === "setup-token"; } catch { return false; }
   }
 

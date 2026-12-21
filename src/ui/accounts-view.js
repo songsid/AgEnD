@@ -535,7 +535,7 @@ function Row({ cli, row, onMove, onRemove, onSignIn = openSignIn, onSignOut, onV
   const installRun = !machine && !row.profile ? runFor(installState, row.backend) : null;
   const installingNow = !!installRun && installRun.phase === "running";
   // Every pool and every window the account reports, as the server gives them (accounts-view.ts `accountUsage`); the page lays them out, it does not pick.
-  const usageGroups = !managed && Array.isArray(row.usageGroups) ? row.usageGroups.filter((g) => g && Array.isArray(g.windows) && g.windows.length) : [];
+  const usageGroups = (!managed || row.usageSignin?.meterSource) && Array.isArray(row.usageGroups) ? row.usageGroups.filter((g) => g && Array.isArray(g.windows) && g.windows.length) : [];
   const why = machine && machine.readOnlyReason && !MACHINE_LEVEL.has(machine.readOnlyReason) ? reasonText(machine.readOnlyReason, machine.name, cliLabel(row.backend), (capsOf(row.backend) && capsOf(row.backend).structuredMinVersion) || "") : "";
   // Four layers in one box: the title bar (name, state, default tag · the buttons), the meta bar (who, used by), the usage block (every pool and window it reports) and Keep connection alive as the box's foot.
   // M-4801: this host's row is the usage panel's "Manage this account" target (its id) and links back with View usage.
@@ -567,7 +567,7 @@ function Row({ cli, row, onMove, onRemove, onSignIn = openSignIn, onSignOut, onV
       ${machine ? html`<small class="s-account-usage is-none" title=${tx("machineNoUsageHint")}>${tx("machineNoUsage")}</small>` : null}
     </div>
     ${!managed && !machine && !row.reconnect && row.loginEnds && loginEndsText(row.loginEnds) ? html`<p class="note s-account-ends" data-login-ends>${loginEndsText(row.loginEnds)}</p>` : null}
-    ${managed?html`<p class="note">${credentialText("usage")}</p>`:null}
+    ${managed && !row.usageSignin?html`<p class="note">${credentialText("usage")}</p>`:null}
     ${managed&&credentialRequestHint(row.credential)?html`<p class="note" data-credential-request-hint>${credentialRequestHint(row.credential)}</p>`:null}
     ${managed && !readOnly && row.usageSignin ? html`<${UsageSigninLine} row=${row} blocked=${running} onSaved=${() => refreshAccounts({ fresh: true })} />` : null}
     ${usageGroups.length ? html`<${UsageBlock} groups=${usageGroups} stale=${row.usageStale === true} staleInfo=${row.usageStaleInfo} tagOf=${usageTag} label=${tx("usageLabel")} staleText=${tx("winStale")} />` : null}

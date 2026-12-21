@@ -1,3 +1,4 @@
+import { defaultUsageTarget, isDefaultUsageTarget } from "./default-usage-target.js";
 import { measured, projected, type UsageRead } from "./read-receipt.js";
 import { agyArgonPool, agyModelPool } from "./agy-pool.js";
 import { claudeSubscriptionSuppressed, readClaudeCredentialSelection } from "../claude-credential-launch.js";
@@ -502,16 +503,21 @@ export interface ClaudeUsageScope { statusChecked?: boolean; profile?: string; b
 export function redactManagedClaudeUsage(provider:ProviderUsage,now:number=Date.now()):ProviderUsage{
  if(provider.id!=="claude"&&!provider.id.startsWith("claude:"))return provider;
  const profile=provider.profile??(provider.id.startsWith("claude:")?provider.id.slice(7):null);
- if(!claudeSubscriptionSuppressed(getAgendHome(),profile))return provider;
+ if(!claudeSubscriptionSuppressed(getAgendHome(),profile)){
+   // A cached usage-only grant cannot turn into the ordinary Default login.
+   if (!profile && provider.via === "usage-signin") return { id: provider.id, name: provider.name, status: "ok", metrics: [] };
+   return provider;
+ }
+ const target = profile ?? defaultUsageTarget(getAgendHome());
  // M-4298: read through the profile's usage sign-in, while that sign-in is still in place and not another account's.
- const readable = provider.via === "usage-signin" && profile && usageSigninReadable(profile, provider, now);
+ const readable = provider.via === "usage-signin" && target && usageSigninReadable(target, provider, now);
  if (readable && !provider.stale) return provider;
  // M-4084: a profile signed in by setup-token has its own agents' statusline limits, when they are provably this token's.
  const token=tokenStatusline(profile,now);
  // A bound agent can reply during the cache lifetime. Prefer that reading
  // over saved service meters, without carrying over the service plan.
  if (readable && !token?.reading) return provider;
- const dir = token && profile ? claudeUsageSigninDir(getAgendHome(), profile) : null;
+ const dir = token && target ? claudeUsageSigninDir(getAgendHome(), target) : null;
  const local = token && (!dir || readUsageSigninLogin(dir).state === "missing");
  const account = { ...(local ? { recordOnly: true as const } : {}), id: provider.id, name: provider.name, ...(provider.profile ? { profile: provider.profile } : {}),
    ...(provider.defaultLogin ? { defaultLogin: true as const } : {}), ...(provider.backend ? { backend: provider.backend } : {}) };
@@ -557,6 +563,8 @@ function usageSigninReadable(profile: string, provider: ProviderUsage, now: numb
   if (!dir || lastSeat(profile) === "different") return false;
   const login = readUsageSigninLogin(dir);
   if (login.state !== "ok" || (login.endsAt !== undefined && login.endsAt <= now)) return false;
+  if (isDefaultUsageTarget(profile)) return !!provider[usageGrant] && provider[usageGrant] === profile + ":" + grantVersion(dir)
+    && (login.expiresAt === undefined || login.expiresAt > now);
   return !provider.stale || (!!provider[usageGrant] && provider[usageGrant] === grantVersion(dir));
 }
 /**
@@ -572,7 +580,8 @@ async function usageSigninUsage(profile:string, statusChecked = false, now:numbe
  const home=getAgendHome(),dir=claudeUsageSigninDir(home,profile);
  if(!dir)return null;
  const login=readUsageSigninLogin(dir);
- if(login.state!=="ok")return null;
+ const isDefault = isDefaultUsageTarget(profile);
+ if(login.state!=="ok" || (isDefault && login.endsAt !== undefined && login.endsAt <= now))return null;
  // A fast renewal keeps the first read after expiry out of the five-minute fallback cache.
  // A keeper run may take 60s. Leave the full 10s GET inside the 16s provider deadline (#720).
  const due = usageSigninDue(login, now);
@@ -587,17 +596,21 @@ async function usageSigninUsage(profile:string, statusChecked = false, now:numbe
    finally { clearTimeout(timer); }
  }
  const version = grantVersion(dir);
+ const current = () => !!version && defaultUsageTarget(home) === profile && grantVersion(dir) === version;
+ if (isDefault && !current()) return null;
  const file = await readClaudeCredentialsFile(dir);
  if (due && (!file?.expiresAt || file.expiresAt <= Date.now())) return null;
  const auth=resolveClaudeAuth(file,{},()=>null);
  if(!auth||"error" in auth)return null;
+ if (isDefault && !current()) return null;
  const read=await claudeApiUsage(auth.token,auth.plan,null);
+ if (isDefault && !current()) return null;
  if(read.status!=="ok"||read.metrics.length===0){
   // Preserve a temporary failure for withStaleFallback instead of turning
   // it into a successful empty row. A live bound statusline still wins.
   if (read.retryAfterSec || read.errorI18n?.key === "usage.error.unreachable"
       || (read.errorI18n?.key === "usage.error.http" && Number(read.errorI18n.args?.[0]) >= 500)) {
-    const fallback = redactManagedClaudeUsage({ id: "claude:" + profile, profile, name: "Claude", status: "ok", metrics: [] });
+    const fallback = redactManagedClaudeUsage({ ...(isDefault ? { id: "claude" } : { id: "claude:" + profile, profile }), name: "Claude", status: "ok", metrics: [] });
     if (fallback.metrics.length) return { ...fallback, retryAfterSec: read.retryAfterSec };
     return { ...read, via: "usage-signin" };
   }
@@ -605,17 +618,18 @@ async function usageSigninUsage(profile:string, statusChecked = false, now:numbe
   if(!due && read.errorI18n?.key==="usage.error.token_rejected")renewInBackground(home,profile);
   return null;
  }
- const weekly=read.metrics.find(m=>m.label==="Weekly"),agents=tokenStatusline(profile,now)?.reading;
+ const weekly=read.metrics.find(m=>m.label==="Weekly"),agents=tokenStatusline(isDefault ? null : profile,now)?.reading;
  const verdict=judgeSeat(
   weekly&&typeof weekly.used==="number"?{usedPercent:weekly.used,resetsAtMs:weekly.resetsAt?Date.parse(weekly.resetsAt):null,observedAtMs:now}:null,
   agents?.sevenDay?{usedPercent:agents.sevenDay.usedPercent,resetsAtMs:agents.sevenDay.resetsAtMs,observedAtMs:agents.observedAtMs}:null,now);
  rememberSeat(profile,verdict);
- return verdict==="different"?null:{...read,via:"usage-signin",[usageGrant]:version};
+ return verdict==="different"?null:{...read,via:"usage-signin",[usageGrant]:isDefault ? profile + ":" + version : version, ...(isDefault ? { [loginCurrent]: current } : {})};
 }
 export async function fetchClaudeUsage(storeHome?: string, scope: UsageFetchScope = {}): Promise<Omit<ProviderUsage, "id" | "name">> {
  const profile=scope.profile??null;
  if(claudeSubscriptionSuppressed(getAgendHome(),profile)){
-  const viaUsage=profile?await usageSigninUsage(profile, scope.statusChecked):null;
+  const target = profile ?? defaultUsageTarget(getAgendHome());
+  const viaUsage=target?await usageSigninUsage(target, scope.statusChecked):null;
   if(viaUsage)return viaUsage;
   return redactManagedClaudeUsage({id:"claude"+(profile?":"+profile:""),name:"Claude",...(profile?{profile}:{}),status:"ok",metrics:[]});
  }
