@@ -56,9 +56,9 @@ async function rig(revokeAfterDispatch = false) {
 describe("sub-topic web routes", () => {
   it("an admin starts, closes, reopens and answers; the person's name is who started it", async () => {
     const r = await rig();
-    const started = await r.call("/ui/sub-topics/start", { parent: "dev", title: "Fix", brief: "b", branch_message: "boot1-7" });
+    const started = await r.call("/ui/sub-topics/start", { parent: "dev", discord: false, title: "Fix", brief: "b", branch_message: "boot1-7" });
     expect([started.status, await started.json()]).toEqual([200, { ok: true, child: "dev-sub1" }]);
-    expect(r.calls[0][1]).toMatchObject({ parent: "dev", title: "Fix", brief: "b", branchMessage: "boot1-7" });
+    expect(r.calls[0][1]).toMatchObject({ parent: "dev", discord: false, title: "Fix", brief: "b", branchMessage: "boot1-7" });
     expect(typeof r.calls[0][1].startedBy).toBe("string");
     expect((await r.call("/ui/sub-topics/close", { child: "dev-sub1" })).status).toBe(200);
     expect((await r.call("/ui/sub-topics/reopen", { child: "dev-sub1" })).status).toBe(200);

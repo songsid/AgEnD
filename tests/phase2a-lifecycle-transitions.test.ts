@@ -52,7 +52,7 @@ vi.mock("../src/daemon.js", async importOriginal => {
     setDecisionSource() {}
     setStatusEmojiAvoidList() {}
     setWorkLeaseCheck(check: () => boolean) { this.leaseCheck = check; }
-    seedActivityNow() { this.seeded = true; }
+    seedActivityNow = vi.fn((_now?: number) => { this.seeded = true; });
     requestPauseWhenIdle() {}
     async start() {
       const hold = fake.hold;
@@ -338,6 +338,21 @@ describe("a failed marker-only wake keeps the pause reason", () => {
 });
 
 describe("the activity seed (2a ②)", () => {
+  it("a boot preserves child activity, including a reply after the last inbound, until new work arrives", async () => {
+    const { fm, config } = fleet();
+    const last = Date.now() - 3_600_000;
+    config.parent = "dev";
+    config.sub_topic = { state: "open", started_at: new Date(last - 1000).toISOString() };
+    vi.spyOn((fm as any).webChatHistory, "list").mockReturnValue([{ role: "agent", ts: new Date(last).toISOString() }]);
+    await fm.startInstance("worker", config, false);
+    const seed = fake.created[0].seedActivityNow;
+    expect(seed).toHaveBeenCalledWith(last);
+    expect(fm.lastSubTopicActivity("worker")).toBe(last);
+    fm.touchActivity("worker");
+    expect(fm.lastSubTopicActivity("worker")).toBeGreaterThan(last);
+    expect(seed).toHaveBeenLastCalledWith(fm.lastActivityMs("worker"));
+  });
+
   it("a marker-only wake starts its daemon with a fresh idle window; a boot start does not", async () => {
     const { fm, config, dir } = fleet();
     await fm.startInstance("worker", config, false); // boot/reconcile path

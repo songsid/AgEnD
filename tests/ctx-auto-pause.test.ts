@@ -32,6 +32,7 @@ afterEach(() => {
 });
 
 function commandsFor(opts: {
+  child?: boolean;
   instanceAutoPause?: number;
   defaultAutoPause?: number;
   instanceStatus?: "running" | "paused" | "stopped" | "crashed";
@@ -46,6 +47,7 @@ function commandsFor(opts: {
       instances: {
         [inst]: {
           backend: "claude-code",
+          ...(opts.child ? { parent: "dev", sub_topic: { state: "open" } } : {}),
           ...(opts.instanceAutoPause !== undefined
             ? { auto_pause_after: opts.instanceAutoPause }
             : {}),
@@ -68,6 +70,10 @@ function commandsFor(opts: {
 }
 
 describe("/ctx auto-pause line (#951)", () => {
+  it("shows the fixed child threshold even when the Fleet disables auto-pause", async () => {
+    expect(await commandsFor({ child: true, defaultAutoPause: 0 }).getCtxText(inst)).toContain("Auto-pause: 120m");
+  });
+
   it("shows Auto-pause: disabled when fleet-topic has no setting (default 0)", async () => {
     // Mutation guard: if this line is omitted from output, the test fails.
     const text = await commandsFor({}).getCtxText(inst);

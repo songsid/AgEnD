@@ -1339,7 +1339,7 @@ Idle instances can be automatically paused to save resources, and automatically 
 
 ```yaml
 defaults:
-  auto_pause_after: 0    # 0 = disabled (default). Set minutes > 0 to enable.
+  auto_pause_after: 120  # New Fleet setup writes 120. Existing Fleets without this key stay at 0 (disabled).
 
 instances:
   my-agent:

@@ -332,3 +332,26 @@ describe("items 9 and 10: the start form and the child's first line", () => {
     }
   });
 });
+
+describe("Discord sub-topic opt-out", () => {
+  it.each([true, false])("checks sharing by default only when Web echo is on (%s)", async enabled => {
+    const { pg, sub } = await load([{ ...parent, discord_sub_topics: enabled }], "en");
+    const calls = fetchStub({ "/ui/workspace": { repo: true }, "/ui/sub-topics/start": { status: 409, body: capBody } });
+    await pg.mount(h(sub.SubTopicStartDialog, { parent: parent.name, onClose() {} }));
+    const box = pg.root.querySelector('input[type="checkbox"]');
+    expect(!!box.checked).toBe(enabled);
+    expect(!!box.disabled).toBe(!enabled);
+    expect(pg.root.textContent).toContain(enabled ? "Anyone who can see" : "Web echo is off");
+    if (enabled) {
+      box.checked = false;
+      box.dispatchEvent(ev("change"));
+    }
+    const input = pg.root.querySelector('input[type="text"]');
+    input.value = "Plan";
+    input.dispatchEvent(ev("input"));
+    await settle();
+    pg.root.querySelector(".btn-primary").dispatchEvent(ev("click"));
+    await settle();
+    expect(calls.at(-1)?.body).toMatchObject({ discord: false });
+  });
+});

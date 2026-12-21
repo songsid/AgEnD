@@ -302,7 +302,8 @@ import type { AdapterHealthSnapshot, ChannelAdapter, InboundMessage, InboundReac
 import { ParkedNotices, PARKED_NOTICE_LEDGER_FILE } from "./parked-notices.js";
 import { formatFleetTime } from "./tz-utils.js";
 import { createAdapter } from "./channel/factory.js";
-import { isWebChannelEcho, hasChannelEchoLabel } from "./web-channel-echo.js";
+import { SubTopicDiscord, type ChildRoute } from "./sub-topic-discord.js";
+import { formatWebChannelEcho, isWebChannelEcho, hasChannelEchoLabel } from "./web-channel-echo.js";
 import { TelegramAdapter, toThreadId, type MissedOfflineInbound } from "./channel/adapters/telegram.js";
 import { MissedOfflineStore } from "./missed-offline.js";
 import { createBackend } from "./backend/factory.js";
@@ -2295,6 +2296,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       const classic = topicMode && (fleet.channel || fleet.channels?.length) ? this.classicChannels?.getAll() ?? [] : [];
       if (others.length > 0 || classic.length > 0) await this.startInstancesWithConcurrency(others, topicMode, () => {}, classic);
       await this.announceUpdateCommitted(fleet, topicMode);
+      this.backfillChildThreads();
       if (topicMode && (fleet.channel || fleet.channels?.length)) this.startPublicLinkAutoOpen();  // trials open only on commit
       this.clearSettledUpdateMarker(this.updateTrialBootMarker);                                  // now the post-update fleet
       this.updateTrialBootMarker = null;
@@ -18445,7 +18447,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // case with no Discord bot reading. Each tick decides for itself whether to read (backgroundQuotaRead).
     this.startQuotaBackgroundReads();
     // M-4350 PR 2: sub-topics' idle archive, retention, and a close a restart cut short (after the instances started).
-    this.startSubTopicSweep();
+    const firstSweep = this.startSubTopicSweep();
 
     if (topicMode && (fleet.channel || fleet.channels?.length)) {
       await adapterStartup;
@@ -18481,6 +18483,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       const routeSummary = this.routing.rebuild(this.fleetConfig!);
       this.reregisterClassicChannels();
       this.logger.info(`Routes: ${routeSummary}`);
+      void firstSweep.then(() => this.backfillChildThreads());
 
       // Resolve topic icon emoji IDs and start idle archive poller
       await this.resolveTopicIcons();
@@ -20020,6 +20023,92 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   // ── M-4350 PR 2: sub-topics (docs/design/sub-topic-chats.md, sub-topic-controller.ts) ──────────────────────────
+  private discordChildren?: SubTopicDiscord;
+  private childThreads(): SubTopicDiscord {
+    return this.discordChildren ??= new SubTopicDiscord(join(this.dataDir, "sub-topic-discord.json"), () => this.markStatusDirty());
+  }
+
+  // The opt-out must stay visible even before the configured adapter connects.
+  private discordParentConfig(name: string) {
+    const config = this.fleetConfig?.instances[name];
+    if (!config?.topic_id || config.parent || config.runtime === "windows" || this.isClassicInstance(name)) return;
+    const id = this.getInstanceAdapterId(name);
+    const channel = this.getChannelConfig(id);
+    if (id && channel?.type === "discord" && (channel.id ?? channel.type) === id && channel.group_id) return channel;
+  }
+
+  private discordParent(name: string) {
+    // Rollback can restore the binding file, but cannot undo a Discord starter.
+    if (this.updateTrial || this.updateTrialLeaving) return;
+    if (this.fleetConfig?.web?.echo_to_channel === false) return;
+    const channel = this.discordParentConfig(name);
+    const world = this.getWorldForInstance(name);
+    if (channel && world?.type === "discord" && world.groupId === String(channel.group_id) && world.adapter.subTopicChannel) return world;
+  }
+
+  private childRoute(name: string, state: "open" | "archived" = "open"): ChildRoute | undefined {
+    const child = this.fleetConfig?.instances[name];
+    const record = subTopicOf(child);
+    if (!child?.parent || !record || record.state !== state || record.discord === false) return;
+    const parentName = child.parent;
+    const parent = this.fleetConfig?.instances[parentName];
+    const world = this.discordParent(parentName);
+    if (!world || !parent || (child.creator_nonce && child.creator_nonce !== parent.agent_nonce)) return;
+    const channel = String(parent.topic_id), guild = world.groupId;
+    const generation = JSON.stringify([name, record.started_at, child.agent_nonce, parentName, parent.agent_nonce]);
+    let url: string | undefined;
+    try {
+      const web = this.fleetConfig?.web;
+      const live = publicLinkNamedHostname(web) && this.publicWebLink?.openSignin();
+      if (live) {
+        const origin = new URL(live.url);
+        if (origin.protocol === "https:" && origin.hostname === web?.public_link?.hostname)
+          url = origin.origin + "/ui/chat/" + encodeURIComponent(name);
+      }
+    } catch { /* A local-only dashboard never publishes a login token or local address. */ }
+    const started = record.started_at, reopened = record.reopened_at;
+    return {
+      generation, adapter: world.id, guild, channel, title: record.title, reopened, url,
+      port: world.adapter.subTopicChannel!(),
+      current: () => {
+        const now = subTopicOf(child);
+        return !this.shuttingDown && this.fleetConfig?.instances[name] === child && child.parent === parentName &&
+          this.fleetConfig.instances[parentName] === parent && this.discordParent(parentName) === world &&
+          String(parent.topic_id) === channel && world.groupId === guild && now?.state === state &&
+          now.discord !== false && now.started_at === started && now.reopened_at === reopened;
+      },
+    };
+  }
+
+  private syncChild(name: string, concluded?: boolean): void {
+    const route = this.childRoute(name);
+    if (route) { void this.childThreads().link(name, route); return; }
+    const closed = this.childRoute(name, "archived");
+    if (!closed || !this.discordChildren) return;
+    const idle = subTopicOf(this.fleetConfig?.instances[name])?.archived_by === "idle";
+    const zh = getLocale() === "zh-TW";
+    const status = idle ? (zh ? "閒置 7 天，已封存。" : "Archived after 7 days idle.")
+      : concluded ? (zh ? "已封存。結論已送回原對話。" : "Archived. The parent chat has the conclusion.")
+        : (zh ? "已封存，沒有結論。" : "Archived without a conclusion.");
+    void this.discordChildren.close(name, closed, closed.title + "\n" + status);
+  }
+
+  private receiveChildText(msg: InboundMessage) {
+    return this.discordChildren?.receive(msg, name => this.childRoute(name), async (name, current, recheck) => {
+      const allowed = () => current() && this.worlds.get(msg.adapterId)?.accessManager.isAllowed(msg.userId) === true;
+      if (!allowed()) return;
+      const text = msg.humanOriginalBody!;
+      const accepted = await this.deliverHumanToInstance(name, {
+        type: "fleet_inbound", content: text, targetSession: name,
+        meta: { chat_id: msg.chatId, message_id: msg.messageId, user: msg.username, user_id: msg.userId,
+          ts: msg.timestamp.toISOString(), thread_id: msg.threadId, adapter_id: msg.adapterId, source: "discord" },
+      }, msg.humanOrigin, text, { stillCurrent: allowed, beforeInput: async () => allowed() && await recheck() && allowed() });
+      if (accepted === false || !allowed()) return;
+      this.lastInboundUser.set(name, msg.username);
+      this.emitPlatformInbound(name, msg, text);
+    });
+  }
+
   private subTopicsCtl: SubTopicController | null = null;
   private subTopicQuietWaiters = new Map<string, (answer: { empty: boolean; settledAt: number; inputsThrough?: number }) => void>();
   /** The daemon each instance's last Fleet write went to (M-4350). */
@@ -20123,6 +20212,13 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return held.block ? { meta: { sub_topic_notes: held.block }, carry: held.carry, release: held.release } : null;
   }
 
+  /** A reply may be newer than the saved inbound. Use the same clock at boot and at archive. */
+  lastSubTopicActivity(name: string): number {
+    const last = this.webChatHistory.list(name).at(-1);
+    return Math.max(this.lastActivityMs(name), last ? Date.parse(last.ts) || 0 : 0,
+      readLastInboundAt(this.getInstanceDir(name)) ?? 0);
+  }
+
   /** The Fleet's side of the sub-topic lifecycle. */
   private subTopicHost(): SubTopicHost {
     const history = (instance: string): WebChatMessage[] => this.webChatHistory.list(instance);
@@ -20132,7 +20228,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       dataDir: this.dataDir,
       agendHome: getAgendHome(),
       instanceDir: name => this.getInstanceDir(name),
-      // Wall-clock: the record's times are ISO and outlive a restart (24 hours idle, 30 days archived).
+      // Wall-clock: the record's times are ISO and outlive a restart (7 days idle, 30 days since activity).
       now: () => Date.now(),
       create: (args, sub) => new Promise(resolve => {
         const lifecycle = this.lifecycle;
@@ -20284,11 +20380,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       pause: name => this.lifecycle.pause(name, "operator"),
       paused: name => this.lifecycle.isPaused(name) || !this.daemons.has(name),
       wake: name => this.explicitWake(name, 30_000, true),
-      // Activity seen by this process, else the last message of its chat (kept across a restart).
-      lastActive: name => {
-        const rows = history(name), last = rows.length ? Date.parse(rows[rows.length - 1]!.ts) || 0 : 0;
-        return Math.max(this.lastActivityMs(name), last);
-      },
+      lastActive: name => this.lastSubTopicActivity(name),
       remove: async (name, discard, stillGranted, expectedWorktree) => {
         // M-4539: a discard is checked against what the person reviewed (as the web delete dialog's is), never forced.
         await this.removeInstance(name, authorizeExplicitInstanceRemoval(discard ? "dashboard-confirmed" : "sub-topic-retention",
@@ -20300,19 +20392,32 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         const { stdout } = await promisify(execFile)("git", ["-C", cwd, ...args], { timeout: 30_000, maxBuffer: 16 * 1024 * 1024, encoding: "utf8" });
         return String(stdout);
       },
-      event: (instance, kind, data) => this.eventLog?.insert(instance, kind, data),
+      event: (instance, kind, data) => {
+        this.eventLog?.insert(instance, kind, data);
+        if (this.updateTrial || this.updateTrialLeaving) return;
+        if (kind === "sub_topic_deleted") void this.discordChildren?.forget(instance);
+        else this.syncChild(instance, data.conclusion === true);
+      },
       needsYouChanged: () => this.needsYou?.poke(),
       logger: this.logger,
     };
   }
 
   /** At start and every 30 minutes: idle archive, a close cut short, orphans and retention (§9, §11). */
-  private startSubTopicSweep(): void {
-    if (this.subTopicSweepTimer) return;
-    const sweep = () => { void this.subTopics().sweep().catch(err => this.logger.warn({ err }, "Sub-topic sweep failed")); };
-    if (Object.values(this.fleetConfig?.instances ?? {}).some(c => subTopicOf(c))) sweep();
-    this.subTopicSweepTimer = setInterval(sweep, 30 * 60_000);
+  private startSubTopicSweep(): Promise<void> {
+    if (this.subTopicSweepTimer) return Promise.resolve();
+    const sweep = () => this.subTopics().sweep().catch(err => { this.logger.warn({ err }, "Sub-topic sweep failed"); });
+    const hasChildren = Object.values(this.fleetConfig?.instances ?? {}).some(c => subTopicOf(c));
+    if (hasChildren) this.childThreads();
+    this.subTopicSweepTimer = setInterval(() => void sweep().then(() => this.backfillChildThreads()), 30 * 60_000);
     this.subTopicSweepTimer.unref?.();
+    return hasChildren ? sweep() : Promise.resolve();
+  }
+
+  private backfillChildThreads() {
+    for (const [name, config] of Object.entries(this.fleetConfig?.instances ?? {})) {
+      if (subTopicOf(config)?.state === "open") this.syncChild(name);
+    }
   }
 
   /**
@@ -20609,6 +20714,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       msg = pasted.msg;
       if (pasted.live) await this.takeBackPastedLoginToken(msg);
     }
+    const childDelivery = this.receiveChildText(msg);
+    if (childDelivery) return childDelivery;
     if (msg.isBotMessage) return withSpawnHoldReply(undefined, () => this.handleInboundMessageCore(msg));
     return withSpawnHoldReply(text => this.inboundNoticeAdapter(msg)?.sendText(msg.chatId, text, { threadId: msg.threadId }) ?? Promise.resolve(),
       () => this.handleInboundMessageCore(msg));
@@ -32360,6 +32467,15 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         compaction: m.compaction,                        // M-4428 PR3: a compaction line (status only)
         before: m.before,                                // … and the row it stands before
       });
+      if (subTopicOf(this.fleetConfig?.instances[recorded.instance]) && recorded.text && !m.character &&
+          ((localReply && recorded.role === "agent" && !m.channel && !m.secretRequest && !m.buttons && !m.cards) ||
+           (recorded.role === "user" && m.retryOwner && !m.channel))) {
+        const route = this.childRoute(recorded.instance);
+        if (route) {
+          const text = recorded.role === "user" ? formatWebChannelEcho(recorded.sender, recorded.text, t("web.echo_full_text")) : recorded.text;
+          void this.childThreads().echo(recorded.instance, route, String(m.messageId ?? m.anchor ?? recorded.boot + "-" + recorded.id), text);
+        }
+      }
       if (localReply && recorded.role === "agent") this.withAssistantStream(stream => stream.record(recorded));
       // A sending page's own id for its pending bubble rides on the live copy only: never recorded, never replayed.
       const clientId = typeof (data as { clientId?: unknown }).clientId === "string" ? (data as { clientId: string }).clientId : "";
@@ -33094,7 +33210,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   /** Track activity timestamp for idle detection */
   touchActivity(instanceName: string): void {
-    this.lastActivity.set(instanceName, Date.now());
+    const now = Date.now();
+    this.lastActivity.set(instanceName, now);
+    if (subTopicOf(this.fleetConfig?.instances[instanceName])) this.daemons.get(instanceName)?.seedActivityNow?.(now);
   }
 
   /** Start periodic idle archive checker */
@@ -40068,8 +40186,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       // M-4350 PR 2: a sub-topic names its parent and its state (the sidebar nests it; its chat shows Close or Reopen).
       const subTopic = subTopicOf(this.fleetConfig?.instances[name]);
       const reporting = {
+        ...(this.discordParentConfig(name) ? { discord_sub_topics: this.fleetConfig?.web?.echo_to_channel !== false } : {}),
         ...(parent === undefined ? {} : { reports_to: parent }),
         ...(subTopic ? { parent: this.fleetConfig!.instances[name]!.parent, sub_topic: {
+          ...(this.discordChildren?.isPaused(name) ? { discord_paused: true } : {}),
           title: subTopic.title, state: subTopic.state, folder: subTopic.folder, started_by: subTopic.started_by, started_at: subTopic.started_at,
           ...(subTopic.branch ? { branch: subTopic.branch } : {}), ...(subTopic.archived_at ? { archived_at: subTopic.archived_at } : {}),
         } } : {}),

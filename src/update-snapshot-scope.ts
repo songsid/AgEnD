@@ -163,6 +163,7 @@ export const WRITER_INVENTORY: readonly Writer[] = [
   home("secret-keys", "post-commit", "agent secrets key (via agent-secret-store)"),
   home("sub-topics", "post-commit", "sub-topic start, outside git (src/sub-topic-controller.ts: the child's own folder)"),
   home("sub-topic-notes.json", "post-commit", "sub-topic close: a parent's held notes (src/sub-topic-controller.ts)"),
+  home("sub-topic-discord.json", "post-commit", "Discord sub-topic bindings and deduplication receipts (src/sub-topic-discord.ts)"),
   home("sub-topic-proposals.json", "post-commit", "propose_sub_topic: an agent's open proposals (src/sub-topic-controller.ts)"),
   home("credential-profiles", "post-commit", "agent launch (the CLIs' homes, each profile's .claude.json)"),
   home("cx", "post-commit", "codex backend at agent launch"),
