@@ -1,10 +1,10 @@
 /**
- * #2122 §10 step 6: Antigravity's usage, measured — each generation's usage in agy's conversation databases (a protobuf
- * in SQLite, tokscale's field map), by the workspace the conversation records. The databases are built here with the
- * same tables and field numbers agy 1.4.6 wrote on the host.
+ * #2122 §10 step 6 & M-4938: Antigravity's usage, measured — each generation's usage in agy's conversation databases
+ * (a protobuf in SQLite, tokscale's field map), by the workspace the conversation records. The databases are built here
+ * with the same tables and field numbers agy 1.4.6 and 1.6.1 wrote on the host.
  */
 import Database from "better-sqlite3";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -37,8 +37,17 @@ const pb = (fields: PB): Buffer => Buffer.from(fields.flatMap(([n, v]) => {
   return [...varint(n * 8 + 2), ...varint(body.length), ...body];
 }));
 const ts = (ms: number): PB => [[1, Math.floor(ms / 1000)], [2, (ms % 1000) * 1e6]];
-const gen = (o: { input?: number; read?: number; out?: number; think?: number; id?: string; model?: string; label?: string; at?: number }): Buffer => pb([[1, [
-  [4, [[1, 1132], [2, o.input ?? 500], ...(o.read ? [[5, o.read] as [number, number]] : []), ...(o.out !== undefined ? [[9, o.out] as [number, number]] : []), [10, o.think ?? 40], ...(o.id ? [[11, o.id] as [number, string]] : [])]],
+const gen = (o: { modelEnum?: number; input?: number; totalOut?: number; write?: number; read?: number; think?: number; out?: number; id?: string; model?: string; label?: string; at?: number }): Buffer => pb([[1, [
+  [4, [
+    [1, o.modelEnum ?? 1532],
+    ...(o.input !== undefined ? [[2, o.input] as [number, number]] : [[2, 500] as [number, number]]),
+    ...(o.totalOut !== undefined ? [[3, o.totalOut] as [number, number]] : []),
+    ...(o.write !== undefined ? [[4, o.write] as [number, number]] : []),
+    ...(o.read ? [[5, o.read] as [number, number]] : []),
+    ...(o.think !== undefined ? [[9, o.think] as [number, number]] : [[9, 40] as [number, number]]),
+    ...(o.out !== undefined ? [[10, o.out] as [number, number]] : []),
+    ...(o.id ? [[11, o.id] as [number, string]] : []),
+  ]],
   ...(o.at ? [[9, [[4, ts(o.at)]]] as [number, PB]] : []),
   ...(o.model ? [[19, o.model] as [number, string]] : []), ...(o.label ? [[21, o.label] as [number, string]] : []),
 ]]]);
@@ -62,15 +71,24 @@ const input = (c: ReturnType<typeof conversations>, cursors: AntigravityScanInpu
 
 describe("a generation", () => {
   const at = { steps: new Map<string, number>(), byIdx: new Map<number, number>(), fallback: T(1) };
-  it("input = system prompt + new input, cache read apart, output = text + thinking with thinking as reasoning", () => {
-    expect(antigravityGeneration(0, gen({ input: 500, read: 16_000, out: 300, think: 40, id: "r1", model: "gemini-3-flash-a", at: T(9) }), at))
-      .toMatchObject({ t: T(9), model: "gemini-3-flash-a", uncached: 1632, read: 16_000, output: 340, reasoning: 40, prompt: 17_632, write: null });
+  it("excludes #1 model enum from input, splits #9 thinking / #10 response output, and records #4 cache write", () => {
+    expect(antigravityGeneration(0, gen({ modelEnum: 1532, input: 10_730, totalOut: 1780, read: 498_174, think: 418, out: 1362, id: "r1", model: "gemini-4-neon", at: T(9) }), at))
+      .toMatchObject({ t: T(9), model: "gemini-4-neon", uncached: 10_730, read: 498_174, output: 1780, reasoning: 418, prompt: 508_904, write: null });
+    expect(antigravityGeneration(1, gen({ modelEnum: 1402, input: 23_654, totalOut: 233, think: 0, out: 233, id: "r2", model: "claude-opus-5-5-high", at: T(9) }), at))
+      .toMatchObject({ t: T(9), model: "claude-opus-5-5-high", uncached: 23_654, read: 0, output: 233, reasoning: 0, prompt: 23_654, write: null });
+    expect(antigravityGeneration(2, gen({ input: 500, read: 16_000, write: 125, think: 40, out: 300, id: "r3", model: "claude-sonnet-4-6", at: T(9) }), at))
+      .toMatchObject({ uncached: 500, read: 16_000, write: 125, prompt: 16_625, output: 340, reasoning: 40 });
   });
-  it("no #9 output text is 0 (thinking only); the routing label is no model; the time from the steps when the row has none", () => {
+  it("falls back to #3 total output - #9 thinking when #10 is absent; ignores routing label; reads step timestamps", () => {
     const steps = { ...at, steps: new Map([["r2", T(10)]]), byIdx: new Map([[7, T(11)]]) };
     expect(antigravityGeneration(0, gen({ id: "r2", model: "gemini-default" }), steps)).toMatchObject({ t: T(10), model: "", output: 40, reasoning: 40 });
+    expect(antigravityGeneration(1, gen({ input: 100, totalOut: 500, think: 120, id: "r3", model: "gemini-4-neon" }), steps))
+      .toMatchObject({ uncached: 100, output: 500, reasoning: 120 });
     expect(antigravityGeneration(7, gen({}), steps)).toMatchObject({ t: T(11) });
     expect(antigravityGeneration(8, gen({}), steps)).toMatchObject({ t: T(1) });
+  });
+  it("ignores a row carrying only the #1 model enum and zero token fields", () => {
+    expect(antigravityGeneration(0, gen({ modelEnum: 1532, input: 0, think: 0 }), at)).toBeNull();
   });
 });
 
@@ -82,6 +100,16 @@ describe("the scan", () => {
     c.make("b", c.other, T(8), [[0, gen({ id: "x", model: "gemini-3-flash-a", at: T(9) })]]);
     const r = scanAntigravityUsage(input(c)).instances[0]!;
     expect([r.failed, r.live.length, r.updates[0]!.turns.map(t => [t.t, t.model])]).toEqual([false, 1, [[T(9), "claude-sonnet-4-6"], [T(10), "claude-sonnet-4-6"]]]);
+  });
+  it("falls back to verified #21 display labels when no sibling row has #19, without overriding ambiguous labels", () => {
+    const c = conversations();
+    c.make("a", c.cwd, T(8), [
+      [0, gen({ id: "r1", model: "gemini-default", label: "Gemini 3.5 Flash (Medium)", at: T(9) })],
+      [1, gen({ id: "r2", label: "Gemini 3.5 Flash (High)", at: T(10) })],
+      [2, gen({ id: "r3", label: "toString", at: T(11) })],
+    ]);
+    expect(scanAntigravityUsage(input(c)).instances[0]!.updates[0]!.turns.map(t => t.model))
+      .toEqual(["gemini-3.5-flash-medium", "gemini-3.5-flash-high", "unknown"]);
   });
   it("a label two models share is ambiguous: a row without #19 stays unknown (Prism #2609)", () => {
     const c = conversations();
@@ -107,6 +135,22 @@ describe("the scan", () => {
     const db = new Database(path); db.prepare("INSERT INTO gen_metadata VALUES (?, ?)").run(1, gen({ id: "r2", model: "m", at: T(10) })); db.close();
     expect(scanAntigravityUsage(input(c, { [u.key]: { sig: u.sig, after: u.after } }, first.index)).instances[0]!.updates[0]!.turns.map(t => t.t)).toEqual([T(10)]);
   });
+  it("ignores symlinked .db and .db-wal entries inside a conversations directory without following them", () => {
+    const c = conversations();
+    const outside = join(c.root, "outside.db");
+    const db = new Database(outside);
+    db.exec("CREATE TABLE trajectory_metadata_blob (data BLOB); CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB); CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, metadata BLOB)");
+    db.prepare("INSERT INTO trajectory_metadata_blob VALUES (?)").run(pb([[1, [[1, pathToFileURL(c.cwd).href]]], [2, ts(T(8))]]));
+    db.prepare("INSERT INTO gen_metadata VALUES (?, ?)").run(0, gen({ id: "escaped", model: "gemini-4-neon", out: 999, at: T(9) }));
+    db.close();
+    symlinkSync(outside, join(c.dir, "linked.db"));
+    const regular = c.make("wal-linked", c.cwd, T(8), [[0, gen({ id: "wal-escaped", model: "gemini-4-neon", out: 123, at: T(9) })]]);
+    const outsideWal = join(c.root, "outside-wal");
+    writeFileSync(outsideWal, "");
+    symlinkSync(outsideWal, `${regular}-wal`);
+    const r = scanAntigravityUsage(input(c)).instances[0]!;
+    expect([r.failed, r.live, r.updates]).toEqual([false, [], []]);
+  });
   it("a database that can't be read fails every instance's scan (whose it is is unknown); none at all is nothing", async () => {
     const c = conversations();
     writeFileSync(join(c.dir, "broken.db"), "not sqlite");
@@ -121,14 +165,14 @@ describe("the scan", () => {
 });
 
 describe("the version gate (design §10.4: the field map is reverse-engineered)", () => {
-  it("the checked line is read; another version, or none recorded yet, is not", () => {
-    expect(["1.4.6", "1.4.7", "agy 1.4.12"].map(antigravityUsageSupported)).toEqual([true, true, true]);
-    expect(["1.5.0", "1.3.9", "2.0.0", "", null, undefined].map(antigravityUsageSupported)).toEqual([false, false, false, false, false, false]);
+  it("the checked lines (1.4.x–1.6.x) are read; another version, or none recorded yet, is not", () => {
+    expect(["1.4.6", "1.4.7", "agy 1.4.12", "1.5.0", "1.6.1", "agy 1.6.9"].map(antigravityUsageSupported)).toEqual([true, true, true, true, true, true]);
+    expect(["1.7.0", "1.3.9", "2.0.0", "", null, undefined].map(antigravityUsageSupported)).toEqual([false, false, false, false, false, false]);
   });
   it("an unchecked version: not read, listed as not measured, nothing covered — its history kept", async () => {
     const c = conversations();
     c.make("a", c.cwd, T(8), [[0, gen({ id: "r1", model: "claude-sonnet-4-6", at: T(9) })]]);
-    for (const version of ["1.5.0", null]) {
+    for (const version of ["1.7.0", null]) {
       let scans = 0;
       const inst: CacheInstance = { name: "agy", backend: "antigravity", workingDirectory: c.cwd, ledgerPath: join(c.root, `agy-${version}`, "cache-ledger.json"), profile: "default" };
       const svc = service({ instances: () => [inst], claudeProjectsDir: () => join(c.root, "c"), claudeKey: (d) => d, codexSessionsDir: () => join(c.root, "x"),
@@ -209,20 +253,60 @@ describe("in the usage report", () => {
       instances: data.instances.map(d => ({ name: d.inst.name, backend: d.inst.backend, team: null, status: d.status, ledger: d.ledger, days: d.days })) });
     expect(Object.fromEntries(report.rows.map(r => [r.key, [r.requests, r.output]]))).toEqual({ default: [1, 10], work: [1, 20] });
   });
-  it("measured per instance with reasoning; Claude at list price, Gemini not priced; out of the cache analysis", async () => {
+  it("measured per instance with reasoning on agy 1.6.1; Claude at list price, Gemini not priced; out of the cache analysis", async () => {
     const c = conversations();
-    c.make("a", c.cwd, T(8), [[0, gen({ id: "r1", model: "claude-sonnet-4-6", out: 300, at: T(9) })], [1, gen({ id: "r2", model: "gemini-3-flash-a", out: 100, at: T(10) })]]);
+    c.make("a", c.cwd, T(8), [
+      [0, gen({ id: "r1", model: "claude-sonnet-4-6", input: 500, out: 300, think: 40, write: 125, at: T(9) })],
+      [1, gen({ id: "r2", model: "gemini-4-neon", input: 1000, read: 40_000, out: 1362, think: 418, totalOut: 1780, at: T(10) })],
+    ]);
     const inst: CacheInstance = { name: "agy", backend: "antigravity", workingDirectory: c.cwd, ledgerPath: join(c.root, "agy", "cache-ledger.json"), profile: "default" };
     const svc = service({ instances: () => [inst], claudeProjectsDir: () => join(c.root, "c"), claudeKey: (d) => d, codexSessionsDir: () => join(c.root, "x"),
-      listRollouts: () => [], metaPath: join(c.root, "m.json"), now: () => NOW, zone: () => "UTC", antigravityDir: () => c.dir, antigravityVersion: () => "1.4.7", antigravityScan: async (i) => scanAntigravityUsage(i) });
+      listRollouts: () => [], metaPath: join(c.root, "m.json"), now: () => NOW, zone: () => "UTC", antigravityDir: () => c.dir, antigravityVersion: () => "1.6.1", antigravityScan: async (i) => scanAntigravityUsage(i) });
     await svc.pass(); await svc.pass();
     const data = await svc.usageData();
     const r = buildUsageReport({ now: NOW, zone: "UTC", range: { kind: "7d" }, group: "model", messages: [], scanning: data.scanning,
       instances: data.instances.map(d => ({ name: d.inst.name, backend: d.inst.backend, team: null, status: d.status, ledger: d.ledger, days: d.days })) });
+    expect(r.notMeasured).toEqual([]);
     const by = Object.fromEntries(r.rows.map(x => [x.key, x]));
-    expect(by["claude-sonnet-4-6"]).toMatchObject({ requests: 1, input: 1632, output: 300, reasoning: 40, reasoningReported: true, priced: "all" });
-    expect(by["gemini-3-flash-a"]).toMatchObject({ amount: null, flags: ["not_priced"] });
+    expect(by["claude-sonnet-4-6"]).toMatchObject({ requests: 1, input: 500, output: 300, reasoning: 40, cacheWrite: 125, reasoningReported: true, priced: "all" });
+    expect(by["gemini-4-neon"]).toMatchObject({ requests: 1, input: 1000, cacheRead: 40_000, output: 1362, reasoning: 418, amount: null, flags: ["not_priced"] });
     expect((await svc.report("7d")).instances[0]).toMatchObject({ status: "unsupported" });
+  });
+
+  it("M-4938 measures default and named profiles per instance and model on agy 1.6.1 without notMeasured", async () => {
+    const def = conversations(), han = conversations();
+    def.make("s1", def.cwd, T(8), [
+      [0, gen({ modelEnum: 1532, id: "d1", model: "gemini-4-neon", input: 10_730, read: 498_174, think: 418, out: 1362, totalOut: 1780, at: T(9) })],
+    ]);
+    han.make("s2", han.cwd, T(8), [
+      [0, gen({ modelEnum: 1402, id: "h1", model: "claude-opus-5-5-high", input: 23_654, read: 0, think: 0, out: 233, totalOut: 233, at: T(9) })],
+      [1, gen({ modelEnum: 1532, id: "h2", model: "gemini-4-neon", input: 2000, read: 50_000, think: 100, out: 400, totalOut: 500, at: T(10) })],
+    ]);
+    const insts: CacheInstance[] = [
+      { name: "agy-default", backend: "antigravity", workingDirectory: def.cwd, ledgerPath: join(def.root, "d-ledger", "cache-ledger.json"), profile: "default" },
+      { name: "agy-han", backend: "antigravity", workingDirectory: han.cwd, ledgerPath: join(han.root, "h-ledger", "cache-ledger.json"), profile: "Han" },
+    ];
+    const svc = service({
+      instances: () => insts, claudeProjectsDir: () => def.root, claudeKey: d => d, codexSessionsDir: () => def.root,
+      listRollouts: () => [], metaPath: join(def.root, "m.json"), now: () => NOW, zone: () => "UTC",
+      antigravityDir: p => p === "default" ? def.dir : han.dir,
+      antigravityVersion: () => "1.6.1",
+      antigravityScan: async i => scanAntigravityUsage(i),
+    });
+    await svc.pass();
+    const data = await svc.usageData();
+    const mapped = data.instances.map(d => ({ name: d.inst.name, backend: d.inst.backend, team: null, status: d.status, ledger: d.ledger, days: d.days }));
+    const byInst = buildUsageReport({ now: NOW, zone: "UTC", range: { kind: "7d" }, group: "instance", messages: [], scanning: data.scanning, instances: mapped });
+    expect(byInst.notMeasured).toEqual([]);
+    expect(Object.fromEntries(byInst.rows.map(r => [r.key, { input: r.input, cacheRead: r.cacheRead, output: r.output, reasoning: r.reasoning, requests: r.requests }]))).toEqual({
+      "agy-default": { input: 10_730, cacheRead: 498_174, output: 1362, reasoning: 418, requests: 1 },
+      "agy-han": { input: 25_654, cacheRead: 50_000, output: 633, reasoning: 100, requests: 2 },
+    });
+    const byModel = buildUsageReport({ now: NOW, zone: "UTC", range: { kind: "7d" }, group: "model", messages: [], scanning: data.scanning, instances: mapped });
+    expect(Object.fromEntries(byModel.rows.map(r => [r.key, { input: r.input, output: r.output, reasoning: r.reasoning, requests: r.requests }]))).toEqual({
+      "gemini-4-neon": { input: 12_730, output: 1762, reasoning: 518, requests: 2 },
+      "claude-opus-5-5-high": { input: 23_654, output: 233, reasoning: 0, requests: 1 },
+    });
   });
 
   it("teardown retains storage until a report's background catch-up and writes have drained", async () => {

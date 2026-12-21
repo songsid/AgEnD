@@ -6,7 +6,7 @@ mappings parts of AgEnD follow, with their licences.
 ## tokscale
 
 - **Project:** tokscale, https://github.com/junhoyeo/tokscale
-- **Version read:** commit `669fdaeec54502a30468adbfa97789bb7ee2b762` (2026-10-23)
+- **Version read:** commit `669fdaeec54502a30468adbfa97789bb7ee2b762` (2026-10-23); Antigravity field map updated to commit `253254c3` (2026-12-13, including `#1611` / `#1790`)
 - **Used in:**
   - `src/kiro-usage.ts`: Kiro's usage estimate (#2122 §10) follows the formula and field mapping of tokscale's
     `crates/tokscale-core/src/sessions/kiro.rs`.
