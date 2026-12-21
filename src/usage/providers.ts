@@ -25,6 +25,7 @@ import { claudeUsageSigninDir, judgeSeat, lastSeat, readUsageSigninLogin, refres
  */
 import { normalizeSubscriptionType } from "../claude-auth-status.js";
 import { readFile, writeFile, access, constants } from "node:fs/promises";
+import { usageFetch } from "./vendor-attempts.js";
 import { bindLogin, loginCurrent } from "./codex-generation.js";
 import { lstatSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
@@ -104,6 +105,7 @@ export type UsageStaleCause = "expired" | "transient" | "error";
 
 // An in-memory file version follows object spreads but never JSON or the
 // persisted last-good cache. A replaced sign-in cannot inherit stale meters.
+const storeUnchanged = Symbol("storeUnchanged");
 const usageGrant = Symbol("usageGrant");
 function grantVersion(dir: string): string | undefined {
   try {
@@ -120,6 +122,7 @@ export interface ProviderUsage {
   [loginCurrent]?: () => boolean;
   [agyStoreStamp]?: string;
   [usageGrant]?: string;
+  [storeUnchanged]?: () => boolean;
   read?: UsageRead;
   /** Real observation time for local CLI/relay readings (not the time the API served them). */
   observedAt?: string;
@@ -558,14 +561,15 @@ export function setUsageSigninStatusRunnerForTests(run: UsageSigninStatusRunner 
  usageSigninStatus = run ?? readUsageSigninStatus;
 }
 /** A usage sign-in whose numbers may still be shown: signed in, and not judged another account's. */
-function usageSigninReadable(profile: string, provider: ProviderUsage, now: number): boolean {
+function usageSigninReadable(profile: string, provider: ProviderUsage, now: number, requireVersion = false): boolean {
   const dir = claudeUsageSigninDir(getAgendHome(), profile);
   if (!dir || lastSeat(profile) === "different") return false;
   const login = readUsageSigninLogin(dir);
   if (login.state !== "ok" || (login.endsAt !== undefined && login.endsAt <= now)) return false;
+  if (requireVersion && login.expiresAt !== undefined && login.expiresAt <= now) return false;
   if (isDefaultUsageTarget(profile)) return !!provider[usageGrant] && provider[usageGrant] === profile + ":" + grantVersion(dir)
     && (login.expiresAt === undefined || login.expiresAt > now);
-  return !provider.stale || (!!provider[usageGrant] && provider[usageGrant] === grantVersion(dir));
+  return (!requireVersion && !provider.stale) || (!!provider[usageGrant] && provider[usageGrant] === grantVersion(dir));
 }
 /**
  * M-4298: a setup-token profile's usage through its usage-only sign-in, or null (none, signed out, refused, or judged
@@ -642,9 +646,12 @@ export async function fetchClaudeUsage(storeHome?: string, scope: UsageFetchScop
     const loginFile = join(profileHome, ".credentials.json");
     try { scope.onLoginBound?.(bindLogin(loginFile, readFileSync(loginFile))); } catch { /* no login file: nothing to bind */ }
   }
+  const shared = process.env.CLAUDE_HOME || process.env.CLAUDE_CONFIG_DIR?.trim() || join(homedir(), ".claude");
+  const sharedFile = join(shared, ".credentials.json");
+  const stamp = profileHome === null ? usageFileStamp(sharedFile) : undefined;
   const file = profileHome !== null
     ? await readClaudeProfileLogin(profileHome)
-    : await readClaudeCredentialsFile(process.env.CLAUDE_HOME || process.env.CLAUDE_CONFIG_DIR?.trim() || join(homedir(), ".claude"));
+    : await readClaudeCredentialsFile(shared);
 
   // Read before anything else: it costs one stat per instance, needs no token,
   // and it is what keeps the panel useful when the API path cannot run at all.
@@ -690,7 +697,15 @@ export async function fetchClaudeUsage(storeHome?: string, scope: UsageFetchScop
     if (statusline) return statuslineUsage(statusline, auth.plan);
     return { status: "error", plan: auth.plan, error: auth.error, errorI18n: i18n("usage.error.claude_token_expired"), metrics: [] };
   }
-  return claudeApiUsage(auth.token, auth.plan, statusline);
+  // The default can fall through to an environment or shell token. A
+  // coincidentally present credentials file cannot vouch for that source.
+  const expiresAt = file?.expiresAt;
+  const fromFile = file?.accessToken?.trim() === auth.token && (!expiresAt || expiresAt > Date.now());
+  const result = await claudeApiUsage(auth.token, auth.plan, statusline);
+  if (stamp && fromFile) {
+    result[storeUnchanged] = () => (!expiresAt || expiresAt > Date.now()) && stamp === usageFileStamp(sharedFile);
+  }
+  return result;
 }
 
 /** `api/oauth/usage` with this token, as meters. Every API failure degrades to the statusline (when there is one). */
@@ -702,7 +717,7 @@ async function claudeApiUsage(token: string, plan: string | null, statusline: St
 
   let res: Response;
   try {
-    res = await fetch(CLAUDE_USAGE_URL, {
+    res = await usageFetch("claude", CLAUDE_USAGE_URL, {
       headers: {
         Authorization: `Bearer ${auth.token}`,
         Accept: "application/json",
@@ -1098,7 +1113,7 @@ function agyTokenFile(storeHome?: string): string {
 
 // Bind the read before I/O. Only a regular file with unchanged identity can
 // vouch for a saved reading after restart. Never persist its path or contents.
-function agyFileStamp(file: string): string | undefined {
+function usageFileStamp(file: string): string | undefined {
   try {
     // Follow links just like readFile so a retargeted login changes the stamp.
     const st = statSync(file, { bigint: true });
@@ -1106,19 +1121,51 @@ function agyFileStamp(file: string): string | undefined {
   } catch { /* no reuse without a verifiable login */ }
 }
 
+// Additional guard for reusing HTTP readings across inventory rebuilds.
+// This never authorizes stale fallback, nor is it serialized with the row.
+function bindUsageStore(p: UsageProvider): (() => boolean) | undefined {
+  let file: string;
+  if (p.id === "grok") file = join(process.env.GROK_HOME || join(homedir(), ".grok"), "auth.json");
+  else if (p.id === "kiro" || p.id.startsWith("kiro:")) {
+    file = join(p.profile ? credentialProfileStoreHome(getAgendHome(), "kiro-cli", p.profile) : kiroDefaultHome(), "data.sqlite3");
+  } else return;
+  const stamp = usageFileStamp(file);
+  if (!stamp) return;
+  const wal = file.endsWith(".sqlite3") ? file + "-wal" : undefined;
+  const before = wal && usageFileStamp(wal);
+  return () => stamp === usageFileStamp(file) && (!wal || before === usageFileStamp(wal));
+}
+
+export function sameUsageStore(row: ProviderUsage, now: number): boolean {
+  if (row.id === "antigravity" || row.id.startsWith("antigravity:")) {
+    // The pane cap is local and overrides even a fresh service reading.
+    if (getProviderRateLimit(row.id.toLowerCase(), now) || row.errorI18n?.key === "usage.error.agy_cap"
+      || row.hintI18n?.key === "usage.error.agy_cap") return false;
+  }
+  if (row.id === "claude" || row.id.startsWith("claude:")) {
+    if (claudeSubscriptionSuppressed(getAgendHome(), row.profile ?? null)) {
+      const target = row.profile ?? defaultUsageTarget(getAgendHome());
+      return row.via === "usage-signin" && !!target && !!row[usageGrant]
+        && usageSigninReadable(target, row, now, true);
+    }
+    if (row.via === "usage-signin") return false;
+  }
+  return row[loginCurrent]?.() ?? row[storeUnchanged]?.() ?? false;
+}
+
 export function agyReadingBinding(id: string) {
   const profile = id === "antigravity" ? null : id.slice("antigravity:".length);
   if (profile !== null && !isCredentialProfileName(profile)) return {};
   const file = agyTokenFile(profile ? credentialProfileStoreHome(getAgendHome(), "antigravity", profile) : undefined);
-  const stamp = agyFileStamp(file);
+  const stamp = usageFileStamp(file);
   const current = bindAntigravityLogin(id);
-  return { [agyStoreStamp]: stamp, [loginCurrent]: () => current() && stamp === agyFileStamp(file) };
+  return { [agyStoreStamp]: stamp, [loginCurrent]: () => current() && stamp === usageFileStamp(file) };
 }
 
 /** `storeHome` (AGEND-119): a named account's own folder, which holds its `antigravity-oauth-token`; none: the default sign-in's (`~/.gemini/antigravity-cli`). */
 async function agyAccessToken(storeHome: string | undefined, current: () => boolean): Promise<{ token: string } | { error: string; errorI18n: UsageI18nRef } | null> {
   const file = agyTokenFile(storeHome);
-  const stamp = agyFileStamp(file);
+  const stamp = usageFileStamp(file);
   let raw: unknown;
   try {
     raw = JSON.parse(await readFile(file, "utf8"));
@@ -1144,7 +1191,7 @@ async function agyAccessToken(storeHome: string | undefined, current: () => bool
     };
   }
   try {
-    const res = await fetch("https://oauth2.googleapis.com/token", {
+    const res = await usageFetch("antigravity", "https://oauth2.googleapis.com/token", {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({
@@ -1159,7 +1206,7 @@ async function agyAccessToken(storeHome: string | undefined, current: () => bool
     const body = await res.json() as { access_token?: string; expires_in?: number };
     if (!body.access_token) return { error: "Google token refresh returned no token.", errorI18n: i18n("usage.error.agy_refresh_empty") };
     if (stamp && current()) agyTokenCache.set(file, {
-      current: () => current() && stamp === agyFileStamp(file),
+      current: () => current() && stamp === usageFileStamp(file),
       token: body.access_token,
       until: Date.now() + Math.max(60, (body.expires_in ?? 3600) - 120) * 1000,
     });
@@ -1210,7 +1257,7 @@ type AgyOptionalRead<T> = { within(budgetMs: number): Promise<T | null>; cancel(
 function agyOptionalRead<T extends object>(base: string, token: string, method: string, requestBody: string): AgyOptionalRead<T> {
   const abort = new AbortController();
   const result = (async () => {
-    const res = await fetch(`${base}/v1internal:${method}`, {
+    const res = await usageFetch("antigravity", `${base}/v1internal:${method}`, {
       method: "POST",
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", "User-Agent": agyUserAgent() },
       body: requestBody,
@@ -1284,7 +1331,7 @@ export async function fetchAntigravityUsage(storeHome?: string, scope: ClaudeUsa
     try {
       let res: Response;
       try {
-        res = await fetch(`${base}/v1internal:retrieveUserQuotaSummary`, {
+        res = await usageFetch("antigravity", `${base}/v1internal:retrieveUserQuotaSummary`, {
           method: "POST",
           headers: {
             Authorization: `Bearer ${auth.token}`,
@@ -1421,7 +1468,7 @@ async function codexNearestTicketExpiry(headers: Record<string, string>, nowMs: 
   // The timer both aborts the request and settles the race, so a fetch that ignores its signal cannot hold the row.
   const timedOut = new Promise<null>(resolve => { timer = setTimeout(() => { abort.abort(); resolve(null); }, budgetMs); });
   const lookup = (async () => {
-    const res = await fetch(CODEX_RESET_CREDITS_URL, { headers, signal: abort.signal });
+    const res = await usageFetch("codex", CODEX_RESET_CREDITS_URL, { headers, signal: abort.signal });
     if (!res.ok) return null;
     return codexTicketsNearestExpiry(await res.json(), nowMs);
   })().catch(() => null);
@@ -1479,7 +1526,7 @@ async function readCodexMeters(auth: CodexAuth, profile: boolean, startedAt: num
 
   let res: Response;
   try {
-    res = await fetch(CODEX_USAGE_URL, { headers, signal: AbortSignal.timeout(10_000) });
+    res = await usageFetch("codex", CODEX_USAGE_URL, { headers, signal: AbortSignal.timeout(10_000) });
   } catch {
     return { status: "error", error: "Could not reach chatgpt.com.", errorI18n: i18n("usage.error.unreachable", "chatgpt.com"), metrics: [] };
   }
@@ -1611,7 +1658,7 @@ async function grokRefreshAndPersist(
 
   let res: Response;
   try {
-    res = await fetch(GROK_REFRESH_URL, {
+    res = await usageFetch("grok", GROK_REFRESH_URL, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({ grant_type: "refresh_token", client_id: clientId, refresh_token: refreshToken }),
@@ -1677,8 +1724,8 @@ async function fetchGrokUsage(): Promise<Omit<ProviderUsage, "id" | "name">> {
 
   const fetchBoth = async (tok: string) => {
     const [credits, settings] = await Promise.all([
-      fetch(GROK_CREDITS_URL, { headers: grokHeaders(tok), signal: AbortSignal.timeout(10_000) }),
-      fetch(GROK_SETTINGS_URL, { headers: grokHeaders(tok), signal: AbortSignal.timeout(10_000) }).catch(() => null),
+      usageFetch("grok", GROK_CREDITS_URL, { headers: grokHeaders(tok), signal: AbortSignal.timeout(10_000) }),
+      usageFetch("grok", GROK_SETTINGS_URL, { headers: grokHeaders(tok), signal: AbortSignal.timeout(10_000) }).catch(() => null),
     ]);
     return { credits, settings };
   };
@@ -1809,7 +1856,7 @@ export async function fetchKiroUsage(storeHome?: string): Promise<Omit<ProviderU
   if (!endpoint) return unknown("region");
   let res: Response;
   try {
-    res = await fetch(endpoint, {
+    res = await usageFetch("kiro", endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/x-amz-json-1.0", "X-Amz-Target": KIRO_TARGET, Authorization: `Bearer ${token.access_token}` },
       body: JSON.stringify(profileArn ? { profileArn } : {}),
@@ -2331,7 +2378,9 @@ export async function fetchAllUsage(
   const readOne = async (p: UsageProvider): Promise<ProviderUsage> => {
     // The deadline can win before the provider returns. Keep the guard from
     // the actual request so a timeout cannot be attributed to a later login.
-    const binding: Pick<ProviderUsage, typeof loginCurrent> = {};
+    const binding: Pick<ProviderUsage, typeof loginCurrent | typeof storeUnchanged> = {};
+    const unchanged = bindUsageStore(p);
+    if (unchanged) binding[storeUnchanged] = unchanged;
     if (p.id.split(":")[0] === "antigravity") Object.assign(binding, agyReadingBinding(p.id));
     const scope: UsageFetchScope = statusChecked ? { statusChecked: true } : {};
     // M-4802: Claude's named profiles bind their login file too.

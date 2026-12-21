@@ -5,7 +5,7 @@
  * mismatch falls back to the agents' own numbers. Keep sign-in alive is on by default. Scratch AGEND_HOME; no CLI runs.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -20,7 +20,8 @@ import {
   USAGE_SIGNIN_ARGS, claudeUsageSigninDir, claudeUsageSigninRoot, disconnectUsageSignin, ensureClaudeUsageSigninDir, judgeSeat, lastSeat, keepUsageSigninsAlive,
   readUsageSigninLogin, usagePanelAction, refreshUsageSignin, rememberSeat, setUsageSigninKeepAlive, usageSigninKeepAlive, usageSigninView,
 } from "../src/usage/claude-usage-signin.js";
-import { fetchAllUsage, fetchClaudeUsage, redactManagedClaudeUsage, setUsageSigninStatusRunnerForTests, type ProviderUsage } from "../src/usage/providers.js";
+import { loginCurrent } from "../src/usage/codex-generation.js";
+import { sameUsageStore, fetchAllUsage, fetchClaudeUsage, redactManagedClaudeUsage, setUsageSigninStatusRunnerForTests, type ProviderUsage } from "../src/usage/providers.js";
 
 const dirs: string[] = [], vaults: ClaudeCredentialVault[] = [];
 afterEach(() => {
@@ -253,6 +254,34 @@ describe("Usage: a setup-token profile read through its usage sign-in", () => {
     vi.stubGlobal("fetch", f); return f;
   };
   const meters = (p: { metrics: Array<{ label: string; used?: number }> }) => p.metrics.map(m => `${m.label} ${m.used}`);
+
+  it.skipIf(process.platform === "darwin")("M-4932 rejects a usage sign-in after switching to subscription despite a current file", async () => {
+    const r = rig();
+    login(r.usageDir);
+    stubApi(api(45));
+    // Isolate source selection from the independent file-identity check.
+    const row: ProviderUsage = { id: "claude:work", name: "Claude", profile: "work",
+      ...await fetchClaudeUsage(undefined, { profile: "work" }), [loginCurrent]: () => true };
+    expect(row.via).toBe("usage-signin");
+    expect(sameUsageStore(row, NOW)).toBe(true);
+    r.vault.write("work", r.record.revision, "subscription", actor);
+    expect(sameUsageStore(row, NOW)).toBe(false);
+  });
+
+  it.skipIf(process.platform === "darwin")("M-4932 requires the current grant version even on a fresh named sign-in row", async () => {
+    const r = rig();
+    login(r.usageDir);
+    stubApi(api(45));
+    const row: ProviderUsage = { id: "claude:work", name: "Claude", profile: "work",
+      ...await fetchClaudeUsage(undefined, { profile: "work" }) };
+    expect(row.via).toBe("usage-signin");
+    expect(row.stale).toBeFalsy();
+    expect(sameUsageStore(row, NOW)).toBe(true);
+    const replacement = scratch();
+    login(replacement, { access: "replacement" });
+    renameSync(join(replacement, ".credentials.json"), join(r.usageDir, ".credentials.json"));
+    expect(sameUsageStore(row, NOW)).toBe(false);
+  });
 
   describe.skipIf(process.platform === "darwin")("Default usage grant (#5642)", () => {
     function setup() {
