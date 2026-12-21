@@ -46,10 +46,6 @@ export function guestPage() {
 export function guestTrusted() {
   return guestPage() && document.body.dataset.guestLevel === "trusted";
 }
-/** M-4936 (D9): guests are read-only (web.guests.chat: false, marked data-guest-chat="0" on <body>). */
-export function guestReadOnly() {
-  return guestPage() && document.body.dataset.guestChat === "0";
-}
 /** Who a guest's page is signed in as: its web name and its platform (the server's, on <body>). */
 export function guestBadge() {
   const d = typeof document !== "undefined" && document.body ? document.body.dataset : {};

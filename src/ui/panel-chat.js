@@ -19,7 +19,9 @@ import { html, Fragment, useEffect, useLayoutEffect, useRef, useState } from "/a
 import { JUMP_IDLE_MS, useJumpIdle } from "/assets/jump-idle.js";
 import { lang, register, t } from "/assets/app-i18n.js";
 import { AgentSheetButton, AgentSheet } from "/assets/agent-sheet.js";
-import { appStore, createStore, guestPage, guestReadOnly, guestTrusted, useStore } from "/assets/app-store.js";
+import { appStore, createStore, guestPage, guestTrusted, useStore } from "/assets/app-store.js";
+/** M-4936 (D9): guest page whose host has `web.guests.chat: false` (read-only). Defined locally for stale-tab safety. */
+const guestReadOnly = () => guestPage() && typeof document !== "undefined" && !!document.body && document.body.dataset.guestChat === "0";
 import { ComposerAuth, useWebAuthorization } from "/assets/web-authorize.js";
 import { useLease } from "/assets/app-ctx.js";
 import * as paneContext from "/assets/app-ctx.js";
