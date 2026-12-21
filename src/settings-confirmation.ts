@@ -145,7 +145,8 @@ interface RecordEntry {
 }
 export class SettingsConfirmationError extends Error {
   /** `detail`: a plain sentence for the requester, when the code alone would not tell them what to fix (M-4386). */
-  constructor(readonly status: number, readonly code: string, readonly detail?: string) { super(code); }
+  /** `problems`: settings paths or import position keys (never values) for connector validation refusals (M-4892). */
+  constructor(readonly status: number, readonly code: string, readonly detail?: string, readonly problems?: readonly string[]) { super(code); }
 }
 
 /** One memory-only owner for chat and host claims. No HTTP confirmation method. */

@@ -324,8 +324,9 @@ export function prepareSettingsEffect(method: string, path: string, body: unknow
     let plan: { summary: SettingsSummaryLine[]; fingerprint: unknown; stdioCommand?: true };
     try { plan = context.connectorChange(method, path, body, binding); }
     catch (err) {
-      const e = err as { status?: number; code?: string };
-      throw new SettingsConfirmationError(typeof e.status === "number" ? e.status : 400, typeof e.code === "string" ? e.code : "invalid_connector_change");
+      const e = err as { status?: number; code?: string; problems?: unknown };
+      const problems = Array.isArray(e?.problems) && e.problems.every((p): p is string => typeof p === "string") && e.problems.length ? [...e.problems] : undefined;
+      throw new SettingsConfirmationError(typeof e?.status === "number" ? e.status : 400, typeof e?.code === "string" ? e.code : "invalid_connector_change", undefined, problems);
     }
     const diff = settingsChangeDiff({}, {}, { operation, force: true })!;
     return { diff: { ...diff, fingerprint: settingsFingerprint([operation, plan.fingerprint]), ...settingsSummary(plan.summary),
