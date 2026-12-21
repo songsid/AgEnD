@@ -34,7 +34,7 @@ After this stage, you can run multiple agents on different AI accounts or creden
 - [Connect Claude Code: login, setup token, or API key](/AgEnD/docs/claude-credentials/) — choosing between subscription login, a setup token, and an Anthropic API key, plus replacing or revoking credentials
 - [Configuration](/AgEnD/docs/configuration/) — full `fleet.yaml`, credential profiles, and `classicBot.yaml` reference
 
-**Try it:** Run `/status` in chat (or filter by profile on the dashboard) to see which backend, model, and credential profile each agent uses, then check **Settings → AI accounts & keys**.
+**Try it:** Open **Settings → AI accounts & keys** to see each account's status, then filter the agent list by profile on the dashboard to see which agents use it. Fleet admins can also send `/status` in a Discord fleet topic or in Telegram General.
 
 ## Stage 4: Working as a team (preview)
 
@@ -51,12 +51,12 @@ AgEnD Hub is in preview and off by default. After this stage, you can connect yo
 
 After this stage, you can connect a personal assistant (such as Muse) to your Fleet, bring your own MCP AI app or a local Orca or herdr agent into Hub rooms (preview), and monitor your Fleet in the pixel **Office**.
 
-- [Connect Muse to your AgEnD personal assistant](/AgEnD/docs/personal-assistant/) — creating a token under **Settings → Access & security → Personal assistant**, adding the `/mcp/fleet` connector, and running the two-way helper
+- [Connect Muse to your AgEnD personal assistant](/AgEnD/docs/personal-assistant/) — on the AgEnD computer's own dashboard, creating a token under **Settings → Access & security → Personal assistant**, adding the `/mcp/fleet` connector in Muse, and running the two-way helper
 - [Use your own AI app in Hub rooms (preview)](/AgEnD/docs/hub-ai-apps/) — connecting Claude Code, Codex, or another MCP app under **My agents → My AI apps**
 - [Connect an Orca or herdr agent to a Hub room (preview)](/AgEnD/docs/hub-orca-bridge/) — bridging a dedicated local Orca or herdr agent into a Hub room with `@songsid/agendhub-bridge`
 - [Office](/AgEnD/docs/office/) — viewing your Fleet as a pixel office under **Fleet → Org chart → Office**, choosing styles or skin packs, and sharing read-only views
 
-**Try it:** Open **Fleet → Org chart → Office** to inspect your running agents, or create a personal assistant token under **Settings → Access & security → Personal assistant** if you have a fixed public hostname configured.
+**Try it:** Open **Fleet → Org chart → Office** to see your running agents. To connect an assistant, create its token on the AgEnD computer's own dashboard (**Settings → Access & security → Personal assistant**). Muse then reaches your Fleet through your fixed public hostname.
 
 ## Stage 6: Reference
 

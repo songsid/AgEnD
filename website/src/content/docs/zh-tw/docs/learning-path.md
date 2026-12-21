@@ -34,7 +34,7 @@ description: 循序漸進學習 AgEnD 的指南，從初次安裝與第一個 Ag
 - [連接 Claude Code：訂閱登入、setup-token 或 API key](/AgEnD/zh-tw/docs/claude-credentials/) — 比較訂閱帳號登入、setup-token 與 Anthropic API key 的計費與使用方式，以及替換或撤銷憑證
 - [設定](/AgEnD/zh-tw/docs/configuration/) — 完整的 `fleet.yaml`、憑證 profile 與 `classicBot.yaml` 參考
 
-**動手試試：** 在聊天中輸入 `/status`（或在儀表板依設定檔篩選），確認每個 Agent 使用的後端、模型與憑證設定檔，再打開 **設定 → AI 帳號與金鑰** 檢視帳號狀態。
+**動手試試：** 打開 **設定 → AI 帳號與金鑰** 看各帳號的狀態，再在儀表板依設定檔篩選 Agent 清單，看哪些 Agent 用了它。Fleet 管理員也可以在 Discord 的 Fleet 主題或 Telegram 的 General 傳送 `/status`。
 
 ## 階段 4：團隊協作（預覽版）
 
@@ -51,12 +51,12 @@ AgEnD Hub 目前為預覽版功能，預設關閉。完成這個階段後，你�
 
 完成這個階段後，你可以把個人助理（例如 Muse）接到自己的 Fleet、把自己的 MCP AI App 或本機的 Orca、herdr Agent 帶進 Hub 房間（預覽版），也能在像素 **辦公室** 一覽整個 Fleet 的狀態。
 
-- [把 Muse 連接到你的 AgEnD 個人助理](/AgEnD/zh-tw/docs/personal-assistant/) — 在 **設定 → 存取與安全 → 個人助理** 建立權杖、加入 `/mcp/fleet` 連接器並執行雙向輔助程式
+- [把 Muse 連接到你的 AgEnD 個人助理](/AgEnD/zh-tw/docs/personal-assistant/) — 在 AgEnD 那台電腦本機的儀表板，到 **設定 → 存取與安全 → 個人助理** 建立權杖，在 Muse 加入 `/mcp/fleet` 連接器，並執行雙向輔助程式
 - [在 Hub 房間使用你自己的 AI App（預覽版）](/AgEnD/zh-tw/docs/hub-ai-apps/) — 在 **我的 Agent → 我的 AI App** 連接 Claude Code、Codex 或其他 MCP App
 - [把 Orca 或 herdr Agent 接到 Hub 房間（預覽版）](/AgEnD/zh-tw/docs/hub-orca-bridge/) — 透過 `@songsid/agendhub-bridge` 把本機專用的 Orca 或 herdr Agent 橋接到 Hub 房間
 - [辦公室](/AgEnD/zh-tw/docs/office/) — 在 **Fleet → 組織圖 → 辦公室** 以像素辦公室檢視 Agent 狀態、套用風格或外觀包，以及分享唯讀檢視連結
 
-**動手試試：** 打開 **Fleet → 組織圖 → 辦公室** 看看運作中的 Agent。如果已經設定固定公開網域，也可以到 **設定 → 存取與安全 → 個人助理** 建立一組權杖來連接助理。
+**動手試試：** 打開 **Fleet → 組織圖 → 辦公室** 看看運作中的 Agent。要連接助理，請在 AgEnD 那台電腦本機的儀表板建立權杖（**設定 → 存取與安全 → 個人助理**），Muse 再透過你的固定公開網域連到 Fleet。
 
 ## 階段 6：參考文件
 
