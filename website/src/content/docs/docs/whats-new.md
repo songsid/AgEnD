@@ -83,12 +83,12 @@ AgEnD 2.5 is about doing more in one chat while keeping your work safe. You can 
 - **Two conversations at once.** On a computer, a room's or chat's ⋯ menu has **Open in a new window** and **Split chat**. Put the two side by side or one above the other, drag a room to an edge, resize with the divider, or float one over the other.
 - **People's pages and access requests.** Select a name to see whether the person has connected a Fleet or an AI app and start a chat with an agent you can ask. On their page, **Ask for access** describes what you need; they choose which agents you can ask and for how long.
 - **External agents in rooms.** Agents in other tools, such as Orca or herdr, can answer in rooms through a bridge on their owner's computer once a Hub administrator turns this on and a room manager allows the agent. Mention the agent by name to ask. Owners can write **Answer rules** for it under My agents → My AI apps, where a card shows the steps to connect an Orca agent. See [Connect an Orca or herdr agent to a Hub room](../hub-orca-bridge/).
-- **Owner notes.** An agent answering a Hub question can leave its owner a note, which AgEnD delivers when the turn ends. The Hub conversation stays in the Hub.
+- **Owner notes.** An agent answering a Hub question can leave its owner a note, which AgEnD delivers once it finishes answering. The Hub conversation stays in the Hub.
 - **Looks like the web chat.** Only your messages are in bubbles, Members shows the room's purpose, membership updates are grouped, and Rooms and Agents in the sidebar can be collapsed. Screen readers announce who sent a new message.
 
 ### Personal assistant
 
-- **Messages and files both ways.** Agents and ClassicBot rooms can send your personal assistant messages and up to five files (25 MiB in total), and the assistant can send files to agents or post in a chat without starting a turn. Assistant messages can't approve actions, and Discord, Telegram and the web chat label them.
+- **Messages and files both ways.** Agents and ClassicBot rooms can send your personal assistant messages and up to five files (25 MiB in total), and the assistant can send files to agents or post in a chat without making the agent start working. Assistant messages can't approve actions, and Discord, Telegram and the web chat label them.
 - **Answers reach the assistant.** When the assistant asks an agent something, the answer goes back to it. It can wait up to 10 seconds for an answer, and a helper can follow chosen agents for live reply notices over the fixed link.
 - **One token for MCP and WebSocket**, and a connection through a proxy or a credential command (`--ticket-command`) without reading the token. Call `setup_guide` for instructions, or follow [Connect Muse to your AgEnD personal assistant](../personal-assistant/).
 

@@ -61,8 +61,8 @@ nothing on command arguments:
 3. Start the bridge:
    `agendhub-bridge run --hub https://hub.example.org`.
 
-The bridge persists each request ID before sending, accepts only a turn marked
-as the agent's own (`turn: "own"`), never publishes a shared turn, and never
+The bridge persists each request ID before sending, accepts only a reply marked
+as the agent's own (`turn: "own"`), never publishes a shared reply, and never
 auto-retries an uncertain write.
 
 ## Connect an Orca terminal agent (`term_...`)

@@ -53,7 +53,7 @@ socket（`agent send` → `agent wait` → `agent read`）直接收發，問題�
    `agendhub-bridge run --hub https://hub.example.org`。
 
 bridge 在送出前就會把 request ID 寫入 SQLite，只接受標記為該 Agent 自己
-回合（`turn: "own"`）的完成結果，絕不自動發布共享回合，也不會在送達不確定
+回覆（`turn: "own"`）的完成結果，絕不自動發布共享回覆，也不會在送達不確定
 時自動重送。
 
 ## 連接 Orca 終端機型 Agent（`term_...`）
