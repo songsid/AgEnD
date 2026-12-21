@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { selectionCard } from "../src/selection-card.js";
 import { ClaudeCodeBackend } from "../src/backend/claude-code.js";
+import { claudeFilePermission } from "../src/backend/claude-file-permission.js";
 import { CodexBackend } from "../src/backend/codex.js";
 import { remoteCardPrompt } from "../src/remote-card-prompt.js";
 import { answerRemoteCard, type RemoteCardIo } from "../src/remote-card-answer.js";
@@ -173,6 +174,18 @@ describe("#2910 D4 / #3334 the fleet: dialogs reach the dashboard and the instan
     return { fm, any: fm as any, posted };
   }
   const CHAT = { channel: { type: "telegram", mode: "topic", bot_token_env: "T", group_id: "-100", access: { mode: "locked", allowed_users: ["1"] } } };
+  it("M-4882 posts human-only admin choices on the dashboard and in the owning chat", async () => {
+    const card = claudeFilePermission.remoteCard!(fixture("claude-2.1.353-m4882-ro.pane.txt"))!;
+    for (const adapterId of ["web", "tg"]) {
+      const target = fleet(adapterId === "web" ? {} : CHAT);
+      if (adapterId === "tg") vi.spyOn(target.any, "remoteCardPlace").mockReturnValue({ adapter: {}, adapterId, chatId: "-100", threadId: "7" });
+      await target.fm.postRemoteCard("agent-1", card);
+      const post = target.posted.mock.calls[0]![0] as any;
+      expect(post.adapterId).toBe(adapterId);
+      expect(post.extra.remoteCard).toMatchObject({ requiresAdmin: true, humanOnly: true, identity: card.identity });
+      expect(post.choices.map((choice: any) => choice.action)).toEqual(["opt-1", "opt-2", "opt-3"]);
+    }
+  });
   it("web-only keeps its dashboard choices; a chat fleet posts the same choices in its topic", async () => {
     const card = selectionCard(fixture("claude-2.1.291-background-work-exit.pane.txt"), "Claude Code")!;
     const web = fleet();

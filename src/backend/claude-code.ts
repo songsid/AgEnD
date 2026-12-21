@@ -7,6 +7,7 @@ import { staticBackendVersion } from "../backend-version-static.js";
 import { CLAUDE_MESSAGE_MARK, CLAUDE_MINIMUM_ERROR } from "../claude-model-minimum.js";
 import { EFFORT_CAPABILITIES, parseClaudeEffortCapability } from "./effort-metadata.js";
 import { SELECTION_REQUEST_MAX, SHELL_TITLE, selectionCard } from "../selection-card.js";
+import { claudeFilePermission } from "./claude-file-permission.js";
 import { cliHelp, flagEffort, helpOption } from "./launch-effort.js";
 import { classicGuardStatus, classicOwnerMcpServers, classicPlanDigest, stageClaudeClassicGuard, type ClassicGuardLaunch, type ClassicRestrictedPlan } from "../classic-cli-guard.js";
 import type { ContactGuardStatus } from "../contact-auth-types.js";
@@ -2330,6 +2331,7 @@ export const CLAUDE_RESUME_STARTUP_BUDGET_MS = 60_000;
 
 /** Pane-only detectors: construction performs no provider, config or session discovery. */
 export class ClaudePaneDetectors {
+  protected manualPermissions = false;
   readonly binaryName = "claude";
   readonly replyCompletionGuard = true;
   /**
@@ -2636,6 +2638,7 @@ export class ClaudePaneDetectors {
 
   getRuntimeDialogs(): RuntimeDialog[] {
     return [
+      ...(this.manualPermissions ? [claudeFilePermission] : []),
       {
         // Claude Code shows a session resume prompt when session is old/large —
         // sometimes only after loading the session, i.e. after the startup scan
@@ -2966,6 +2969,7 @@ export class ClaudeCodeBackend extends ClaudePaneDetectors implements CliBackend
       throw new UnsupportedCliError("Managed Claude launch reference is stale or not prepared");
     this.observationModel = config.model;
     const guard = config.classicRestriction ? this.classicGuardLaunch : undefined;
+    this.manualPermissions = !guard && config.skipPermissions === false;
     if (guard && (!this.classicPreparedBinaryStamp || this.classicPreparedBinaryStamp !== this.classicBinaryStamp()))
       throw Error("Restricted room CLI binary changed while preparing its guard");
     if (config.classicRestriction && (this.classicGuardPending.state === "failed"
