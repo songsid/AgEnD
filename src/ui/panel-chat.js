@@ -1212,9 +1212,13 @@ function threadEntry(name, doc) {
 function follow(name, thread) {
   // #1630: the server-emoji list is read once a message shows a tag; when it arrives, those messages are drawn again.
   // #1682: the same for mention names — asked for the ids the messages carry; when names arrive, drawn again.
+  let sawProposal = false;
   const wantEmojis = (msgs) => { if (emojiIndex && emojiIndex.wants(msgs)) emojiIndex.ensure(); if (mentionIndex) mentionIndex.ensure(msgs); if (taskRefIndex) taskRefIndex.ensure(msgs);
-    if (hasProposal(msgs)) void loadProposals(name); };   // M-4350 PR 2: a proposal card's state (pending, started, not started)
+    if (hasProposal(msgs)) { void loadProposals(name, !sawProposal); sawProposal = true; } };   // M-4350 PR 2: a proposal card's state (pending, started, not started)
   const offs = [];
+  const streamOn = appStore.get().streamOn;
+  if (typeof streamOn === "function" && hasSubTopics("followProposals"))
+    offs.push(subTopics.followProposals(streamOn, name, () => store.state.msgs[name]));
   offs.push(proposalsStore.subscribe(() => thread.render(rowsOf(name))));
   if (emojiIndex) offs.push(emojiIndex.subscribe(() => thread.render(rowsOf(name))));
   if (mentionIndex) offs.push(mentionIndex.subscribe(() => thread.render(rowsOf(name))));
