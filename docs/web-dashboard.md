@@ -80,6 +80,8 @@ If the server cannot save the change (a disk problem), the reply says so: everyo
 
 ## The chat (`/ui`)
 
+- **Sub-topics** pause after 2 hours idle and stay open. A message wakes them. After 7 days idle they archive without a conclusion. Reopen to continue in the same folder. After 30 days since the last activity, AgEnD removes a clean sub-topic or asks you first about uncommitted changes. Sub-topics already archived at upgrade keep their 30 days from archive. An agent keeps at most 20 archived sub-topics; over that, the oldest is deleted first.
+
 Turn on **Focus** below the chat box to hide tool activity and exchanges between agents. This browser remembers the choice across chats and tabs. **Show all** brings the hidden lines back. While it is on, a **Show only messages for you · N hidden** bar floats at the top of the chat; it appears and fades out together with the ↓ **Latest** button, so it never moves the messages. **Show all** on the bar works while it is shown.
 
 For a local agent outside Windows, a verified administrator can choose **📎 → Send a secret** (the key button when attachments are unavailable). Enter a name and paste the value into the masked field. The agent receives the name and path in chat. The computer user and other agents sharing that folder can read the file.

@@ -63,7 +63,7 @@ describe("the status-line cards", () => {
     const none = sub.subTopicCardHtml(status({ kind: "closed", title: "Plan", concluded: false }, "Sub-topic archived: Plan\nIt was archived without…"), "atlas");
     expect(none).toContain("It was archived without a conclusion, because the conclusion turn didn&#39;t finish.");
     expect(none).not.toContain("uncommitted");
-    expect(sub.subTopicCardHtml(status({ kind: "archived_idle", title: "Plan", child: "atlas-sub1" }), "atlas")).toContain("Sub-topic archived after 24 hours idle: Plan");
+    expect(sub.subTopicCardHtml(status({ kind: "archived_idle", title: "Plan", child: "atlas-sub1" }), "atlas")).toContain("Sub-topic archived after 7 days idle: Plan");
     expect(sub.subTopicCardHtml(status({ kind: "reopened", title: "Plan", child: "atlas-sub1" }), "atlas")).toContain("Sub-topic reopened: Plan");
     // Not a sub-topic line, or not a status row: the thread draws it as usual.
     expect(sub.subTopicCardHtml(status({}), "atlas")).toBe("");

@@ -252,7 +252,7 @@ it("Fleet backfill excludes opt-outs, archived children and private fleets, and 
   Object.assign(child.sub_topic, { archived_by: "idle" });
   fm.syncChild("child");
   await vi.waitFor(() => expect(h.thread.archived).toBe(true));
-  expect(h.posts.at(-1).content).toMatch(/24/);
+  expect(h.posts.at(-1).content).toMatch(/7 days|7 天/);
 });
 
 it("rejects wrong bot, wrong guild and revoked parent rights", async () => {

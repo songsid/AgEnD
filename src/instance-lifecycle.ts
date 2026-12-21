@@ -19,7 +19,7 @@ type Daemon = InstanceType<typeof import("./daemon.js").Daemon>;
 import { adapterOf, requestContextTmuxRunner } from "./adapters/registry.js";
 import { adapterConfigOf, selectAdapter } from "./adapters/select.js";
 import { REMOVED_BACKENDS, isRemovedBackend, removedBackendMessage } from "./backend/removed.js";
-import { subTopicOf } from "./sub-topic.js";
+import { activeSince, subTopicOf } from "./sub-topic.js";
 
 /** M-4759: a sub-topic's tool_set is its parent's as the start read it; anything else (a named one, a parent changed since)
  *  creates nothing. */
@@ -339,6 +339,7 @@ export interface LifecycleContext {
   /** Remove instance with full cleanup (scheduler, IPC, routing, config). */
   removeInstance(name: string, authorization: ExplicitInstanceRemoval): Promise<void>;
   touchActivity(name: string): void;
+  lastSubTopicActivity?(name: string): number;
   sendHangNotification(name: string, unchangedForMs?: number): Promise<void>;
   /**
    * Returns whether the notice was dispatched. Production (FleetManager) says
@@ -2280,7 +2281,12 @@ export class InstanceLifecycle {
     });
     daemon.setDeliveryOutboxPort(this.ctx.deliveryOutbox ?? undefined);
     daemon.setWorkLeaseCheck(() => this.hasWorkLease(name));
+    const child = subTopicOf(config);
     if (seedNow) daemon.seedActivityNow();
+    else if (child && this.ctx.lastSubTopicActivity) {
+      const last = activeSince(child, this.ctx.lastSubTopicActivity(name));
+      if (last > 0) daemon.seedActivityNow(last);
+    }
     // Read at each spawn, like the peers below: joining or leaving a team changes the next launch's Active Decisions.
     daemon.setDecisionTeams(() => instanceTeams(this.ctx.fleetConfig?.teams, name));
     daemon.setDecisionSource(this.ctx.activeDecisions ? () => this.ctx.activeDecisions!() : undefined);
@@ -2430,7 +2436,8 @@ export class InstanceLifecycle {
     this.attachDeliveryStatusHandlers(name, daemon);
 
     this.ctx.setTopicIcon(name, "green");
-    this.ctx.touchActivity(name);
+    // Booting the Fleet is not activity in a child chat. Keep its persisted idle clock.
+    if (seedNow || !child) this.ctx.touchActivity(name);
     // Last: handlers attached and daemon registered, so a held startup incident
     // (pause, notify) finds both.
     (daemon as IncidentEventSource).releaseStartupIncidents?.();

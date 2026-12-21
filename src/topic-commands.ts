@@ -1,3 +1,4 @@
+import { subTopicOf, SUB_TOPIC_IDLE_PAUSE_MS } from "./sub-topic.js";
 import { setNoticeMode } from "./notice-delivery.js";
 import { PaneContextCache } from "./pane-context-cache.js";
 import { sanitizeInstanceName } from "./instance-names.js";
@@ -1157,10 +1158,8 @@ export class TopicCommands {
       // Classic instance: channel → classicBot defaults → fleet defaults
       minutes = this.ctx.classicChannels.getAutoPauseAfterByInstance?.(instanceName, fleetDefault) ?? fleetDefault ?? 0;
     } else {
-      // Fleet-topic instance: instance override → fleet defaults → 0
-      minutes = this.ctx.fleetConfig?.instances[instanceName]?.auto_pause_after
-        ?? fleetDefault
-        ?? 0;
+      const config = this.ctx.fleetConfig?.instances[instanceName];
+      minutes = subTopicOf(config) ? SUB_TOPIC_IDLE_PAUSE_MS / 60_000 : config?.auto_pause_after ?? fleetDefault ?? 0;
     }
     if (!minutes) return `\n${t("ctx.auto_pause_disabled")}`;
     return `\n${t("ctx.auto_pause", `${minutes}m`)}`;
