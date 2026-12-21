@@ -36,10 +36,10 @@ AgEnD 2.5 is about doing more in one chat while keeping your work safe. You can 
 
 ### Web chat and dashboard
 
-- **Sub-topics.** On a message, choose **Branch into a sub-topic**, or press **New sub-topic** in the chat header. A sub-topic is a copy of the agent with its own worktree and branch (or its own folder outside git), started from the recent messages and your brief. It appears under its agent in the sidebar, where a collapsed list shows a count and marks for unread replies, work in progress and requests that need you. When you archive it, it writes a conclusion for the parent agent, and you can reopen it later. A sub-topic idle for 24 hours is archived, and an archived one is deleted after 30 days; if it has uncommitted changes, you're asked first, and only a person can discard them. An agent can propose a sub-topic, but only your **Start** opens it. Up to 3 can be open per agent and 10 per Fleet. Sub-topics are in the web chat only for now, and guests can't open them.
+- **Sub-topics.** On a message, choose **Branch into a sub-topic**, or press **New sub-topic** in the chat header. A sub-topic is a copy of the agent with its own worktree and branch (or its own folder outside git), started from the recent messages and your brief. Sub-topics also work for agents without a project folder: if the folder has no commits yet, the sub-topic gets an empty folder of its own, otherwise it starts from the agent's current commit. Open sub-topics are listed directly under their agent in the sidebar without a row toggle, keeping status and unread dots; to collapse or expand them, open the agent's **⋯** menu (**Collapse sub-topics** / **Expand sub-topics**). When you archive a sub-topic, it writes a conclusion for the parent agent, and you can reopen it later. Idle sub-topics pause after 2 hours (send a message to wake one), archive without a conclusion after 7 days without activity, and are deleted after 30 days without activity if the folder is clean (at least 7 days after archiving); if it has uncommitted changes, you're asked first, and only a person can discard them. An agent can propose a sub-topic, and only a person's **Start** opens it. For agents with a linked Discord text channel, new messages and replies sync both ways to a public thread (anyone who can see the channel can read it; uncheck **Share to Discord** to keep a new sub-topic on the web, and use reply buttons in the web chat). Fleet admins can answer proposals with **Start** or **Not now** in the agent's Discord channel, or start a sub-topic with `/subtopic` in an agent's Discord text channel or a ClassicBot room on the bot's own server; ClassicBot rooms also support sub-topics and follow the room's contact rules. Up to 3 can be open per agent and 10 per Fleet, and guests can't open them.
 - **Quick replies.** Save up to three messages in an agent's or team's settings. They sit in one row above that agent's message box; scroll the row sideways if they don't all fit. In Telegram they appear as buttons under the message box in the agent's topic after the bot's next message; in Discord, type `/q` and choose one. Admins can set the list size from 1 to 10.
 - **CLI marks.** The sidebar, the chat header and the Fleet overview show each agent's CLI. On a phone, the chat header shows a small CLI logo beside the name; tap it to see the CLI and model.
-- **A simpler sidebar bottom.** One row holds the search field and a filter button, with **Status** and **CLI** in its menu and a count of how many filters are set. On a phone, sort and + sit in that row too, and the menus slide up from the bottom. Your sign-in state and a gear for Settings share one row. Filters you set while AgEnD is starting are kept.
+- **A simpler sidebar bottom.** One row holds the search field and a filter button, with **Status** and **CLI** in its menu and a count of how many filters are set. On a phone, sort and + sit in that row too, and the menus slide up from the bottom. At the bottom, **Settings** sits first as the wide button with **Signed in** beside it. In the compact agent list, a row with nothing to show reads **No info** so every CLI icon lines up. Filters you set while AgEnD is starting are kept.
 - **Reloads keep your work.** An idle tab updates to a new version on its own while you're away, and a reload keeps your unsent messages. If you attached files, it asks first. A tab left open for a long time catches up in one pass.
 - **Badges on installed apps.** While the installed apps are open, the dashboard's icon shows how many items need you, and the Hub's shows your unread messages.
 - **HTML previews** leave more room for the page: the toolbar shares the title row when it fits, and the rest is under ⋯.
@@ -54,7 +54,7 @@ AgEnD 2.5 is about doing more in one chat while keeping your work safe. You can 
 
 ### Agents, secrets and worktrees
 
-- **Encrypted agent secrets.** AgEnD keeps agents' secrets encrypted outside their workspaces. Agents use saved fields with `agend secret exec`. A **Top secret** can't be read through `agend secret get`; only the person who saved it can let the agent read it later. Discord and Telegram point you to the web form instead of taking secrets in chat.
+- **Encrypted agent secrets.** AgEnD keeps agents' secrets encrypted outside their workspaces. Agents use saved fields with `agend secret exec`. A **Top secret** can't be read through `agend secret get`; only the person who saved it can let the agent read it later. Discord and Telegram point you to the web form instead of taking secrets in chat. Agents with Chinese or other non-Latin names can use secrets too, and saving a secret now says why it failed instead of only "Try again".
 - **Deleting an agent keeps uncommitted work unless you choose otherwise.** When an agent's own worktree has uncommitted changes, the Delete dialog says how many, and deleting discards them. If files change after you open the dialog, AgEnD keeps the agent and asks you to review again. An agent's `delete_instance` is refused until it commits or passes `discard_changes: true`. The branch and its commits always stay.
 - **Agents may delete the agents they created.** Besides General and the agent itself, the agent that created another one with `create_instance` or `deploy_template` may delete it. A deleted agent's saved secrets go with it.
 - **Read soul.md after a compaction.** Turn this on in an agent's Settings tab, under Tools & modes, and after its conversation is compacted AgEnD tells it to read its `soul.md` before it continues. It's off by default and suggested for General and the board leader.
@@ -69,6 +69,9 @@ AgEnD 2.5 is about doing more in one chat while keeping your work safe. You can 
 - **Accounts without agents.** Administrators see signed-in accounts that no agent uses, on this computer and over the fixed link.
 - **From usage to settings and back.** An account's ⓘ has **Manage this account**, which opens it in Settings → AI accounts & keys; there, **View usage** goes back.
 - **Clean up old Claude conversation copies** in Settings → AI accounts & keys, and restore them within 7 days.
+- **Antigravity keeps its conversation on account switch.** Moving an Antigravity agent to another account keeps its conversation, as Codex does, instead of starting a new one. Each agent keeps its conversations in its own folder and only the sign-in changes (existing agents carry their current conversation over on their first start after updating; usage still counts toward the account that was in use at the time). External tools that read Antigravity conversations from account folders, such as usage reporters, should now read each agent's `agy-home/conversations/` folder.
+- **Usage limits on the Default Claude Code connection.** Connect a **usage sign-in** on the Default Claude Code connection to see your plan and model limits while agents keep using the setup-token.
+- **Less frequent subscription usage checks.** Changing settings no longer re-reads every account, and accounts with no running agents are checked about every 30 minutes. You can still refresh an account by hand.
 - **Tidier usage cards.** Healthy accounts take less space, and on phones the rows line up and the last card is no longer cut off.
 
 ### AgEnD Hub (experimental)
@@ -98,6 +101,9 @@ AgEnD 2.5 is about doing more in one chat while keeping your work safe. You can 
 - **Trust prompts.** Claude Code's **Trust this repository?** is answered for a folder inside a git repository; a question that would trust your home folder or every worktree still waits for you. Claude Code 2.1.353's folder trust question is recognised again. Muse Code 1.5.1's **Trust this host?** now waits for you in the agent's terminal.
 - **Install / update CLI** offers Kiro CLI 3.13.0, Grok 1.0.116, Antigravity 1.6.1 (also on Windows) and OpenCode 2.6.6.
 - **OpenCode 2** tells the agent why AgEnD declined a dangerous command, and Needs you reads **Dangerous command held: review it**.
+- **Claude permission prompts and long dangerous commands.** For a Claude agent set to ask before acting, questions about files outside its folder now reach you in Needs you and in the agent's chat. A dangerous command too long for Claude Code's confirmation card is now answered No like other dangerous commands, or kept for you when AgEnD can't tell what the card is.
+- **More agents pick up interrupted work after a restart.** AgEnD can remind Codex, Muse, OpenCode, Grok and Kiro agents about unfinished tasks when it confirms the same session resumed. Antigravity agents receive the reminder only for an unfinished task card still assigned to them.
+- **Safer connector imports from AI tools.** Repeated keys in a web address can no longer be saved as plain text, keys passed to `mcp-remote` on the command line can move into AgEnD secrets, and re-importing can update an existing connector while keeping its agents. The preview notes skipped settings and warns when TLS certificate checks are off, and failed imports list every field that needs fixing without logging secret values.
 
 ### Updates
 
@@ -108,6 +114,7 @@ AgEnD 2.5 is about doing more in one chat while keeping your work safe. You can 
 ### Guests and channels
 
 - **Add guests before they write.** In Settings → Access & security → Guests → **Add a person**, look up a Discord member by user ID or @username, or create a 24-hour Telegram invite link for a private chat with your bot.
+- **Guests see the same agent details, read-only.** Guests now see each agent's CLI, model, reasoning effort and context in the sidebar and chat header without changing them, and can pick their own theme and language. Trusted guests see Claude Code's earlier conversation in View, and read-only guests see a notice instead of a message box.
 
 ### Office
 
@@ -121,6 +128,11 @@ AgEnD 2.5 is about doing more in one chat while keeping your work safe. You can 
 - Accounts stay visible during a partial usage refresh, waiting accounts show usage sooner, and a usage reading never moves to a recreated account.
 - On phones, the drawer's agent filter sits right above the iPhone keyboard, and showing or hiding quick replies no longer makes the message box jump.
 - AgEnD uses less CPU when several parts read the same agent's screen, and stays responsive while loading large usage records.
+- When a Claude usage sign-in's access token can't be renewed, the account card, sign-in dialog and sidebar all prompt you to sign in again instead of showing "Connected" or "Waiting for update".
+- Accounts keep their place in the usage panel when a refresh fails, showing an error card instead of disappearing.
+- Fleet Usage measures Antigravity agents on agy 1.5 and 1.6 accurately and estimates costs for models with an effort level in their name (such as `claude-opus-5-5-high`).
+- Antigravity agents no longer run `/upgrade` when they reach a quota limit; AgEnD closes the menu, pauses only that agent, keeps models with remaining quota visible in Usage, and holds messages when it can't read the input box.
+- A deleted agent's web chat history no longer comes back if AgEnD shuts down right after deletion.
 
 ## Going back to 2.4
 
