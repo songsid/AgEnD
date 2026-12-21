@@ -1,5 +1,5 @@
 /** Real manager, daemon, task board and SQLite; no native CLI, tmux or network. */
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
@@ -11,6 +11,13 @@ vi.mock("node:child_process", async load => ({ ...await load<typeof import("node
 vi.mock("node:net", async load => ({ ...await load<typeof import("node:net")>(), createServer: io.forbidden, connect: io.forbidden, createConnection: io.forbidden }));
 vi.mock("../src/backend/factory.js", () => ({ createBackend: io.forbidden }));
 vi.mock("../src/logger.js", async load => ({ ...await load<typeof import("../src/logger.js")>(), createLogger: () => pino({ level: "silent" }) }));
+import { AntigravityBackend } from "../src/backend/antigravity.js";
+import { CodexBackend } from "../src/backend/codex.js";
+import { GrokBackend } from "../src/backend/grok.js";
+import { MuseBackend } from "../src/backend/muse.js";
+import { KiroBackend } from "../src/backend/kiro.js";
+import { OpenCodeBackend } from "../src/backend/opencode.js";
+import { OpenCode2Backend } from "../src/backend/opencode2.js";
 import { Daemon } from "../src/daemon.js";
 import { FleetManager } from "../src/fleet-manager.js";
 import { Scheduler } from "../src/scheduler/index.js";
@@ -28,12 +35,12 @@ afterEach(() => {
   vi.clearAllTimers(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllEnvs();
   roots.splice(0).forEach(p => rmSync(p, { recursive: true, force: true })); expect(io.forbidden).not.toHaveBeenCalled();
 });
-function fixture() {
+function fixture(cli = "claude-code", previous: string | null = "owned-session") {
   const root = mkdtempSync(join(tmpdir(), "working-recovery-fleet-")); roots.push(root);
   vi.stubEnv("AGEND_HOME", root); vi.stubEnv("HOME", root);
   const fm = new FleetManager(root) as any; fleets.push(fm);
   fm.fleetConfig = { defaults: { delivery_worker: "off" }, instances: {
-    worker: { backend: "claude-code", working_directory: root }, general: { backend: "claude-code", working_directory: root, general_topic: true },
+    worker: { backend: cli, working_directory: root }, general: { backend: "claude-code", working_directory: root, general_topic: true },
   }, web: { log_tab: true } };
   fm.scheduleDeliveryOutboxPump = vi.fn(); fm.emitSseEvent = vi.fn();
   fm.scheduler = new Scheduler(join(root, "scheduler.db"), () => {}, { max_schedules: 100, default_timezone: "UTC", retry_count: 3, retry_interval_ms: 1000 }, () => true);
@@ -48,7 +55,12 @@ function fixture() {
   const d = new Daemon("worker", fm.fleetConfig.instances.worker, dir, true, backend, undefined, pino({ level: "silent" }) as any) as any;
   d.processStatus = "running"; d.instanceState = "idle"; d.recoveryBootSettled = true; d.saveSessionId();
   d.ipcServer = { broadcast: vi.fn() }; d.mcpServerAlive = () => ({ alive: true, source: "connection" });
-  d.start = d.wake = d.trySpawn = d.pushChannelMessage = io.forbidden;
+  d.start = d.wake = d.pushChannelMessage = io.forbidden;
+  if (cli === "claude-code") d.trySpawn = io.forbidden;
+  else {
+    d.trySpawnInsideGate = vi.fn(async () => true);
+    d.ensureBackendAgent = vi.fn(async () => {});
+  }
   const paste = vi.fn(async (_text, opts) => opts.guard()), enter = vi.fn(async () => true);
   d.tmux = { capturePane: vi.fn(async () => "READY"), getPaneInputMode: vi.fn(async () => "raw"),
     pasteBuffer: paste, sendSpecialKey: enter, getWindowId: () => "@scratch" };
@@ -63,7 +75,7 @@ function fixture() {
   const created = board.createCards(actor, { cards: [{ title: "private task text", assignee: "worker" }] }).cards[0];
   board.moveCard(actor, created.code, "claimed"); const card = board.findCard(created.uuid);
   const old: any = { version: 1, managerBootId: "previous-manager", observedAt: 1, reason: "before_stop", lastActivityAt: 1,
-    observation: { ...d.getWorkingStateObservation(), executionState: "working" }, references: [{ kind: "task", id: card.uuid, version: card.version, status: card.status }], totalReferences: 1, unavailable: [] };
+    observation: { ...d.getWorkingStateObservation(), sessionId: previous, executionState: "working" }, references: [{ kind: "task", id: card.uuid, version: card.version, status: card.status }], totalReferences: 1, unavailable: [] };
   fm.deliveryOutbox.observeWorkingState("worker", old);
   fm.onDaemonReady("worker", d.bootId); // real publication discovers the retained prior snapshot
   const stable = async () => { fm.startupComplete = true; fm.workingRecovery.ready(); fm.workingRecovery.tick(); await vi.advanceTimersByTimeAsync(120_000); fm.workingRecovery.tick(); };
@@ -72,7 +84,7 @@ function fixture() {
     if (row) { const sending = fm.dispatchDurableDelivery(row); await vi.advanceTimersByTimeAsync(1000); await sending; }
     return row;
   };
-  return { fm, d, card, board, paste, enter, stable, dispatch, pressure: (v: string) => { level = v; } };
+  return { fm, d, dir, card, board, paste, enter, stable, dispatch, pressure: (v: string) => { level = v; } };
 }
 describe("#2473 manager recovery wiring", () => {
   it.each(["manual_restart", "update", "host_update"])("records completed SIGTERM shutdown intent as %s", async cause => {
@@ -270,5 +282,136 @@ describe("#2473 manager recovery wiring", () => {
     const f = fixture(); await f.stable(); f.board.moveCard({ kind: "instance", name: "worker" }, f.card.code, "done", { result: "Fixture task complete; inert assertions checked." });
     expect(await f.dispatch()).toBeUndefined(); expect(f.paste).not.toHaveBeenCalled();
     expect(f.fm.deliveryOutbox.listPending().filter((r: any) => r.targetInstance === "worker")).toEqual([]);
+  });
+});
+
+describe("M-4934 tmux recovery across a fleet update", () => {
+  const id = "00000000-0000-7000-8000-000000000175";
+  const pane = (file: string) => readFileSync(join(import.meta.dirname, "fixtures", file), "utf8");
+  // Supply the selected launch plan, never the operator's real CLI configuration.
+  const cases = [
+    ["codex", CodexBackend, { resumedRollout: { id }, isolatedCodexHome: "scratch" }, pane("codex-audit-0175/01750/idle.pane.txt")],
+    ["muse", MuseBackend, { launchedSessionId: id }, pane("muse-1.4.28-queue/idle-after-run.pane.txt")],
+    ["grok", GrokBackend, { deliverySessionId: id }, pane("grok-1.0.112-audit/panes/main-idle.pane.txt")],
+    ["opencode", OpenCodeBackend, { launchedSessionId: id }, pane("opencode-1.18.34-ready-after-tool-auto.pane.txt")],
+    ["opencode2", OpenCode2Backend, { session: id }, pane("opencode2-2.5.1-idle-context.pane.txt")],
+    ["kiro-cli", KiroBackend, { activeUi: "legacy", builtLaunch: { engine: "v1" }, activePlan: { mode: "resume", id } }, "51% !>"],
+  ] as const;
+  for (const [cli, Backend, plan, screen] of cases) {
+    async function launch(previous: string | null) {
+      const f = fixture(cli, previous);
+      const b = Object.assign(Object.create(Backend.prototype), plan);
+      const target = f.d.backend;
+      target.workingSessionId = b.workingSessionId.bind(b);
+      target.getSessionId = () => "unrelated-cwd-checkpoint";
+      if (b.emptyRecoveryInput) {
+        delete target.readInputRow;
+        target.emptyRecoveryInput = b.emptyRecoveryInput.bind(b);
+      } else target.readInputRow = b.readInputRow.bind(b);
+      target.getReadyPattern = b.getReadyPattern.bind(b);
+      f.d.tmux.capturePane.mockResolvedValue(screen);
+      await f.d.trySpawn();
+      expect(f.d.getWorkingStateObservation().sessionId).toBe(id);
+      f.d.saveSessionId();
+      expect(f.d.getWorkingRecoveryState().sessionId).toBe(id);
+      return f;
+    }
+    it(cli + " resumes the same conversation and submits once", async () => {
+      const f = await launch(id);
+      await f.stable();
+      await f.dispatch();
+      f.fm.workingRecovery.tick();
+      await f.dispatch();
+      expect(f.paste).toHaveBeenCalledOnce();
+      expect(f.enter).toHaveBeenCalledOnce();
+    });
+    it(cli + " never nudges a replacement session", async () => {
+      const f = await launch("old-private-session");
+      const info = vi.spyOn(f.fm.logger, "info").mockImplementation(() => {});
+      await f.stable();
+      expect(f.fm.deliveryOutbox.workingRecovery.get("worker").reason).toBe("session_changed");
+      expect(f.fm.deliveryOutbox.listPending()).toHaveLength(0);
+      const log = info.mock.calls.find((a: any[]) => a[1] === "Interrupted work recovery decision")?.[0];
+      expect(log).toMatchObject({ previousSessionPresent: true, liveSessionPresent: true, sameSession: false });
+      expect(JSON.stringify(log)).not.toContain(id);
+      expect(JSON.stringify(log)).not.toContain("old-private-session");
+    });
+    it(cli + " never pastes over a draft", async () => {
+      const f = await launch(id);
+      const draft = screen.replace("Ask Codex to do anything", "draft").replace("51% !>", "51% !> draft").replace(/❯(?= *[│]?$)/m, "❯ draft")
+        .replace(/\n  ┃\n  ┃\n  ┃\n/, "\n  ┃\n  ┃  draft\n  ┃\n");
+      expect(draft).not.toBe(screen);
+      if (cli === "muse") expect(f.d.backend.readInputRow(draft)?.text).toBe("draft");
+      f.d.tmux.capturePane.mockResolvedValue(draft);
+      await f.stable();
+      expect(await f.dispatch()).toBeTruthy();
+      expect(f.paste).not.toHaveBeenCalled();
+    });
+  }
+
+  it("does not paste to a Codex pane that switched threads after admission", async () => {
+    const f = fixture("codex", id);
+    const backend = Object.assign(Object.create(CodexBackend.prototype), { isolatedCodexHome: "scratch" });
+    f.d.recordWorkingSession(id);
+    delete f.d.backend.readInputRow;
+    f.d.backend.emptyRecoveryInput = backend.emptyRecoveryInput.bind(backend);
+    f.d.backend.getReadyPattern = backend.getReadyPattern.bind(backend);
+    const screen = pane("codex-audit-0175/01750/idle.pane.txt").replace(id, id.slice(0, -1) + "6");
+    expect(backend.readRawPasteSession(screen)?.sessionId).toBe(id.slice(0, -1) + "6");
+    f.d.tmux.capturePane.mockResolvedValue(screen);
+    await f.stable();
+    expect(await f.dispatch()).toBeTruthy();
+    expect(f.paste).not.toHaveBeenCalled();
+  });
+
+  it("logs the missing side for a Claude child without guessing the prior session", async () => {
+    const f = fixture("claude-code", null);
+    await f.stable();
+    const log = f.fm.eventLog.query({ instance: "worker", type: "working_state" })
+      .find((e: any) => e.payload.reason === "session_unknown");
+    expect(log.payload).toMatchObject({ previousSessionPresent: false, liveSessionPresent: true, sameSession: null });
+    expect(f.fm.deliveryOutbox.listPending()).toHaveLength(0);
+  });
+
+  it("Muse pins the explicit resume argument and clears it on a fresh command", () => {
+    const { dir } = fixture();
+    const b = Object.assign(Object.create(MuseBackend.prototype), { instanceDir: dir, binaryPath: "muse" });
+    writeFileSync(join(dir, "session-id"), id);
+    const config = { instanceName: "worker", instanceDir: dir, workingDirectory: dir };
+    expect(b.buildCommand(config)).toContain("resume " + id);
+    expect(b.workingSessionId()).toBe(id);
+    b.buildCommand({ ...config, skipResume: true });
+    expect(b.workingSessionId()).toBeNull();
+  });
+
+  it("12-21 Antigravity --continue sends one card-only advisory, without inferring an id", async () => {
+    const f = fixture("antigravity", null);
+    f.d.backend.readInputRow = AntigravityBackend.prototype.readInputRow;
+    f.d.backend.getReadyPattern = AntigravityBackend.prototype.getReadyPattern;
+    f.d.tmux.capturePane.mockResolvedValue(pane("agy-1.3.1-idle-after-reply.pane.txt"));
+    await f.d.trySpawn();
+    await f.stable();
+    const row = await f.dispatch();
+    expect(row.payload.content).toContain("Advisory: AgEnD could not confirm this is the same conversation");
+    expect(row.payload.content).toContain(f.card.uuid);
+    expect(row.payload.content).not.toContain("private task text");
+    f.fm.workingRecovery.tick();
+    expect(f.fm.deliveryOutbox.listPending()).toHaveLength(0);
+    expect(f.enter).toHaveBeenCalledOnce();
+    const event = f.fm.eventLog.query({ instance: "worker", type: "working_state" })
+      .find((e: any) => e.payload.outcome === "admitted");
+    expect(event.payload).toMatchObject({ previousSessionPresent: false, liveSessionPresent: false,
+      sameSession: null, reason: "advisory_session_unverified" });
+  });
+
+  it("does not turn a failed or fresh Antigravity launch into --continue", async () => {
+    const f = fixture("antigravity", null);
+    f.d.trySpawnInsideGate.mockResolvedValueOnce(false);
+    await f.d.trySpawn();
+    expect(f.d.getWorkingRecoveryState().unverifiedContinue).toBe(false);
+    f.d.skipResume = true;
+    await f.d.trySpawn();
+    await f.stable();
+    expect(f.fm.deliveryOutbox.listPending()).toHaveLength(0);
   });
 });

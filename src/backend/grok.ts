@@ -619,6 +619,7 @@ export class GrokBackend implements CliBackend {
   }
 
   private deliverySessionId: string | null = null;
+  workingSessionId(): string | null { return this.deliverySessionId; }
   getDeliverySessionId(): string | null { return this.deliverySessionId; }
 
   private launchResumes = false;

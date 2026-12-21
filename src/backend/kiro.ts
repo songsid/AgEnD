@@ -2501,6 +2501,16 @@ export class KiroBackend implements CliBackend {
     };
   }
 
+  workingSessionId(): string | null {
+    // TUI/V3 use the live /session-id proof instead. Legacy --resume alone has no pin.
+    return this.activeUi === "legacy" ? this.transcriptLaunch()?.sessionId ?? null : null;
+  }
+
+  emptyRecoveryInput(pane: string): boolean {
+    return this.activeUi === "legacy" ? kiroLegacyPromptAtBottom(pane.split("\n")) === ""
+      : readKiroCommandComposer(pane) === "";
+  }
+
   getSessionId(): string | null {
     // Kiro manages sessions internally via SQLite keyed by working directory.
     // No external session ID needed — --resume handles it automatically.

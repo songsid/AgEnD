@@ -133,6 +133,7 @@ describe("kiro /session-id and /title after a tui/V3 launch", () => {
     expect(r.pasteBuffer).toHaveBeenCalledWith("/session-id", expect.objectContaining({ timeoutMs: 1_000 }));
     expect(r.sendSpecialKey).toHaveBeenCalledWith("Enter", 1_000);
     expect(r.warnings).toEqual([]);
+    expect(r.daemon.getWorkingRecoveryState().sessionId).toBe("conv-1");
     expect(r.logger.info).toHaveBeenCalledWith({ id: "conv-1", kind: "match" }, "kiro /session-id on the pane");
   });
 
@@ -141,6 +142,7 @@ describe("kiro /session-id and /title after a tui/V3 launch", () => {
     await run(r.daemon);
     expect(r.k.submitted).toEqual(["/session-id", "/title worker"]);
     expect(r.warnings).toEqual([]);
+    expect(r.daemon.getWorkingRecoveryState().sessionId).toBe("fresh-id");
     expect(r.logger.info).toHaveBeenCalledWith({ id: "fresh-id", kind: "fresh" }, "kiro /session-id on the pane");
   });
 
@@ -148,6 +150,7 @@ describe("kiro /session-id and /title after a tui/V3 launch", () => {
     const r = rig({ kiro: { answer: "other-b" } });
     await run(r.daemon);
     expect(r.k.submitted).toEqual(["/session-id", "/title worker"]);
+    expect(r.daemon.getWorkingRecoveryState().sessionId).toBeNull();
     expect(r.events).toEqual([{ name: "worker", message: t("kiro.session_id_mismatch", "conv-1", "other-b") }]);
     expect(r.logger.warn).toHaveBeenCalledWith(
       expect.objectContaining({ pinned: "conv-1", observed: "other-b" }),
@@ -167,6 +170,7 @@ describe("kiro /session-id and /title after a tui/V3 launch", () => {
   it("Session ID: none with a pin is a mismatch", async () => {
     const r = rig({ kiro: { answer: "none" } });
     await run(r.daemon);
+    expect(r.daemon.getWorkingRecoveryState().sessionId).toBeNull();
     expect(r.events).toEqual([{ name: "worker", message: t("kiro.session_id_mismatch", "conv-1", "none") }]);
   });
 
@@ -324,6 +328,7 @@ describe("#2683 P2 (Prism): an announcement that was already there is never proo
     const r = rig({ kiro: { history: quoted } });
     await run(r.daemon);
     expect(r.warnings).toEqual([]);
+    expect(r.daemon.getWorkingRecoveryState().sessionId).toBe("conv-1");
     expect(r.logger.info).toHaveBeenCalledWith({ id: "conv-1", kind: "match" }, "kiro /session-id on the pane");
   });
 });
