@@ -1297,7 +1297,7 @@ OpenCode 2（`backend: opencode2`）是獨立於 OpenCode 1.x 的 Fleet 主機�
 
 ```yaml
 defaults:
-  auto_pause_after: 0    # 0 = 停用（預設）。設成大於 0 的分鐘數即啟用。
+  auto_pause_after: 120  # 新 Fleet 初次設定會寫入 120。既有 Fleet 若未設定則維持 0（停用）。
 
 instances:
   my-agent:
