@@ -137,21 +137,34 @@ describe("M-4936 server projection, enforcement and D3/D9", () => {
   });
 
   it("server refuses guest model, effort, backend, compact and clear changes (403) and admin settings routes", async () => {
-    const setModel = vi.fn(async () => ({ status: 200, text: "ok" }));
-    const setEffort = vi.fn(async () => ({ status: 200, text: "ok" }));
-    const setBackend = vi.fn(async () => ({ status: 200, text: "ok" }));
+    const applyModel = vi.fn(async () => "ok");
+    const modelChoices = vi.fn(() => null);
+    const modelAction = vi.fn(async () => ({ text: "ok" }));
+    const applyEffort = vi.fn(async () => "ok");
+    const effortChoices = vi.fn(() => null);
+    const backendStep = vi.fn(async () => ({ text: "ok" }));
+    const backendConfirm = vi.fn(async () => ({ status: 200, text: "ok" }));
     const compact = vi.fn(async () => ({ sent: true as const, text: "ok", watch: null }));
-    const clearRequest = vi.fn(() => ({ token: "t", message: "m" }));
+    const clearAsk = vi.fn(() => ({ token: "t", message: "m" }));
     const deps: WebCommandDeps = {
       scope: () => "fleet",
       platform: () => "discord",
-      report: async () => ({ title: "", columns: [], rows: [], notes: [] }),
+      report: async () => ({ text: "", report: { title: "", columns: [], rows: [], notes: [] } }),
       ctx: async () => "ok",
       compact,
-      model: setModel as never,
-      effort: setEffort as never,
-      backend: setBackend as never,
-      clearRequest,
+      applyModel,
+      modelChoices,
+      modelAction,
+      applyEffort,
+      effortChoices,
+      backendStep,
+      backendConfirm,
+      cancel: () => true,
+      steer: () => "ok",
+      btw: () => "ok",
+      pauseWake: async () => "ok",
+      save: async () => "ok",
+      clearAsk,
       clearConfirm: async () => ({ status: 200, text: "ok" }),
       t: (k, ...a) => `${k}:${a.join(",")}`,
     };
@@ -168,11 +181,15 @@ describe("M-4936 server projection, enforcement and D3/D9", () => {
     }
     const rAction = await runWebCommand(deps, { instance: "alpha", command: "model", action: "refresh" }, { publicLink: false, guest: true });
     expect(rAction.status).toBe(403);
-    expect(setModel).not.toHaveBeenCalled();
-    expect(setEffort).not.toHaveBeenCalled();
-    expect(setBackend).not.toHaveBeenCalled();
+    expect(applyModel).not.toHaveBeenCalled();
+    expect(modelChoices).not.toHaveBeenCalled();
+    expect(modelAction).not.toHaveBeenCalled();
+    expect(applyEffort).not.toHaveBeenCalled();
+    expect(effortChoices).not.toHaveBeenCalled();
+    expect(backendStep).not.toHaveBeenCalled();
+    expect(backendConfirm).not.toHaveBeenCalled();
     expect(compact).not.toHaveBeenCalled();
-    expect(clearRequest).not.toHaveBeenCalled();
+    expect(clearAsk).not.toHaveBeenCalled();
 
     expect(guestRouteDecision("POST", new URL("http://localhost/api/settings/apply"), new Set(["alpha"])).kind).toBe("deny");
     expect(guestRouteDecision("PATCH", new URL("http://localhost/ui/instances/alpha"), new Set(["alpha"])).kind).toBe("deny");
