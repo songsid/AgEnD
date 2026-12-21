@@ -2638,7 +2638,7 @@ export class ClaudePaneDetectors {
 
   getRuntimeDialogs(): RuntimeDialog[] {
     return [
-      ...(this.manualPermissions ? [claudeFilePermission] : []),
+      ...(this?.manualPermissions === true ? [claudeFilePermission] : []),
       {
         // Claude Code shows a session resume prompt when session is old/large —
         // sometimes only after loading the session, i.e. after the startup scan

@@ -26,6 +26,9 @@ function launch(skipPermissions: boolean) {
 }
 
 describe("M-4882 Claude manual file permissions", () => {
+  it("omits the manual file dialog when the table is read without a launch", () => {
+    expect(ClaudeCodeBackend.prototype.getRuntimeDialogs.call(null)).not.toContain(dialog);
+  });
   it.each(["ro", "edit", "new", "overwrite"])("holds %s without any automatic key and offers the complete choices", op => {
     const p = frame(op);
     const backend = launch(false);
