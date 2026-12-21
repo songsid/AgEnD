@@ -1683,6 +1683,7 @@ export class InstanceLifecycle {
       message: string;
       fleetWide?: boolean;
       verifyQuota?: boolean;
+      accountCap?: boolean;
       quotaAdvisory?: true;
       openCodeLimit?: import("./opencode2-quota.js").OpenCodeLimit;
       skipUsageVerify?: boolean;
@@ -1715,7 +1716,10 @@ export class InstanceLifecycle {
       // API keeps reporting its buckets as barely used while the CLI is blocked
       // (verified live — 0% used and "Individual quota reached" in the same
       // minute). Remember it so /usage can overlay the truth on that row.
-      if (data.type === "quota" && agySlot && sameAgyLogin?.()) {
+      // M-4946: per-pool/plan limits (accountCap === false, e.g. Claude & others
+      // on Google AI Ultra while Gemini is still usable) already show 100% in
+      // their own bucket and must not overwrite the whole account's Usage row.
+      if (data.type === "quota" && data.accountCap !== false && agySlot && sameAgyLogin?.()) {
         reportProviderRateLimit(agySlot, data.message);
       }
 
