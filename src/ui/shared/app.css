@@ -229,14 +229,20 @@ html:has(.shell), html:has(.shell) body { overflow: hidden; }
 .side-foot > .session { position: static; }
 .side-foot .side-row span:not(.dot):not(.meta) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .side-foot .session .meta { display: none; }
-/* M-4827: the Fleet sidebar's account row — the sign-in state (its menu opens upward over the whole row) and a gear for
-   Settings, both framed like the filter field (its radius, its surface), one 44 px row. */
-/* M-4827 (Art): the filter row's inset (12 px), so the filter button sits over the gear; every control here is 36 px on a desk. */
+/* M-4827 / M-4884: the Fleet sidebar's account row — wide Settings button on the left (gear + label) and a compact
+   square status-dot button on the right (its menu still opens upward over the whole row), both framed like the filter
+   field (its radius, its surface), one 44 px row. */
+/* M-4827 (Art): the filter row's inset (12 px), so the filter button sits over the right square button; every control here is 36 px on a desk. */
 .account-row { min-height: 44px; padding-inline: var(--s-3); }
-.account-row .session > .side-row, .account-row .side-gear { border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface); }
-.account-row .session > .side-row { gap: var(--s-2); }
-.account-row .side-gear { width: 36px; height: 36px; color: var(--text-2); }
-.account-row .side-gear.active { background: var(--surface-2); color: var(--text); }
+.account-row > .session { flex: none; }
+.account-row .side-settings, .account-row .session > .icon-btn { border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface); }
+.account-row .side-settings { gap: var(--s-2); }
+.account-row .side-settings:hover, .account-row .session > .icon-btn:hover { background: var(--surface-2); }
+.account-row .side-settings.active, .account-row .session > .icon-btn[aria-expanded="true"] { background: var(--surface-2); color: var(--text); }
+.account-row .session > .icon-btn { width: 36px; height: 36px; }
+.side-session-ic { position: relative; display: inline-flex; }
+.side-session-ic > .dot { position: absolute; right: -2px; bottom: -2px; width: 8px; height: 8px; box-shadow: 0 0 0 2px var(--surface); }
+.account-row .session > .icon-btn:is(:hover, [aria-expanded="true"]) .side-session-ic > .dot { box-shadow: 0 0 0 2px var(--surface-2); }
 /* #1920 phase 3: a guest's page says who it is signed in as, beside its session. */
 .guest-chip { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--s-1); margin: 0; padding: 6px var(--s-2); border-radius: var(--r-sm);
   background: var(--surface-2); color: var(--text-2); font-size: var(--fs-sm); }
@@ -2025,6 +2031,7 @@ img.amb-p { object-fit: contain; }
 .inst-nav.compact .inst-text { container-type: inline-size; container-name: nav-row; }
 .inst-ctx { display: none; }
 .inst-nav.compact .inst-ctx { display: inline; flex: none; font-size: var(--fs-xs); line-height: var(--lh-xs); color: var(--text-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.inst-nav.compact .inst-meta-empty { flex: none; font-size: var(--fs-xs); line-height: var(--lh-xs); color: var(--text-3); white-space: nowrap; }
 /* M-4428: at or past 85 % of where it last compacted on its own. */
 .inst-nav .inst-meta > .inst-ctx.near { color: var(--warn); }
 .inst-nav.compact .inst-when-short { display: none; }
@@ -5886,6 +5893,7 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
   .sidebar.fleet-side:not(.drawer-narrow) .v-inst:is(.active, :hover) .av .av-dot { box-shadow: 0 0 0 2.5px var(--surface-2); }
   .sidebar.fleet-side:not(.drawer-narrow) .v-inst .inst-name { font-size: var(--fs-lg); line-height: calc(22px * var(--text-scale)); font-weight: var(--fw-semibold); }
   .sidebar.fleet-side:not(.drawer-narrow) .inst-nav.compact .v-inst .inst-when { font-size: var(--fs-md); line-height: var(--lh-sm); }
+  .sidebar.fleet-side:not(.drawer-narrow) .inst-nav.compact .v-inst .inst-meta-empty { font-size: var(--fs-md); line-height: var(--lh-sm); }
   .sidebar.fleet-side:not(.drawer-narrow) .inst-nav:not(.compact) .v-inst :is(.inst-alt, .inst-when, .inst-machine, .v-meta) { font-size: var(--fs-sm); line-height: var(--lh-sm); }
   .sidebar.fleet-side:not(.drawer-narrow) .v-inst .inst-line2 { margin-top: 2px; }
   .sidebar.fleet-side:not(.drawer-narrow) .inst-nav.compact .v-li, .sidebar.fleet-side:not(.drawer-narrow) .inst-nav.compact .v-inst { height: 52px; min-height: 52px; padding-block: 0; }
@@ -5998,9 +6006,9 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
     .sidebar.fleet-side:not(.drawer-narrow) .side-foot { padding-bottom: max(var(--s-3), env(safe-area-inset-bottom)); }
   }
   .sidebar.fleet-side:not(.drawer-narrow) .inst-nav:not(.compact) .v-inst { position: relative; border-radius: var(--r-md); }
-  /* Every Fleet-side footer's session button keeps the 44 px tap (the guest's footer has no account row: agy review). */
-  .sidebar.fleet-side .side-foot .session > .side-row, .sidebar.fleet-side .account-row .side-gear { min-height: var(--tap); }
-  .sidebar.fleet-side .account-row .side-gear { width: var(--tap); height: var(--tap); }
+  /* Every Fleet-side footer's controls keep the 44 px tap (the guest's footer has no account row: agy review). */
+  .sidebar.fleet-side .side-foot .session > .side-row, .sidebar.fleet-side .account-row .side-settings, .sidebar.fleet-side .account-row .session > .icon-btn { min-height: var(--tap); }
+  .sidebar.fleet-side .account-row .session > .icon-btn { width: var(--tap); height: var(--tap); }
   /* The avatar carries the identity tint. Reserve the inset bar for the current chat. */
   .sidebar.fleet-side:not(.drawer-narrow) .inst-nav:not(.compact) .v-inst:not(.active)::before { content: none; }
   .sidebar.fleet-side:not(.drawer-narrow) .inst-nav:not(.compact) .v-inst.active::before {

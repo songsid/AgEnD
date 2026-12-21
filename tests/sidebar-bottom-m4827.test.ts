@@ -71,13 +71,15 @@ describe("M-4827 heights and the divider (the user, 12-19: 「沒對上高度」
   });
 });
 
-describe("M-4827 the account row", () => {
-  it("one row: the sign-in state and a gear, framed like the field (its radius), 44 px on a phone", () => {
-    const frame = decl(".account-row .session > .side-row");
+describe("M-4827 / M-4884 the account row", () => {
+  it("one row: wide Settings button and compact square status-dot button, framed like the field (its radius), 44 px on a phone", () => {
+    const frame = decl(".account-row .side-settings");
     expect(frame).toMatch(/border-radius:\s*var\(--r-sm\)/);
+    expect(decl(".account-row .session > .icon-btn")).toMatch(/border-radius:\s*var\(--r-sm\)/);
     expect(decl(".v-filter-box")).toMatch(/border-radius:\s*var\(--r-sm\)/);
-    expect(decl(".account-row .side-gear")).toMatch(/width:\s*36px/);
-    // Art: on a desk every control in the two rows is 36 px and both rows share the filter row's 12 px inset (filter over gear).
+    expect(decl(".account-row > .session")).toMatch(/flex:\s*none/);
+    expect(decl(".account-row .session > .icon-btn")).toMatch(/width:\s*36px/);
+    // Art: on a desk every control in the two rows is 36 px and both rows share the filter row's 12 px inset (filter over square button).
     expect(decl(".nav-filter-btn")).toMatch(/width:\s*36px; height:\s*36px/);
     expect(decl(".v-filter-box input")).toMatch(/height:\s*36px/);
     expect(decl(".account-row")).toMatch(/padding-inline:\s*var\(--s-3\)/);
@@ -86,7 +88,8 @@ describe("M-4827 the account row", () => {
     expect(decl(".account-row")).toMatch(/min-height:\s*44px/);
     // Every Fleet-side footer's session button, the guest's included (no account row there): agy review.
     expect(decl(".sidebar.fleet-side .side-foot .session > .side-row")).toMatch(/min-height:\s*var\(--tap\)/);
-    expect(decl(".sidebar.fleet-side .account-row .side-gear")).toMatch(/width:\s*var\(--tap\)/);
+    expect(decl(".sidebar.fleet-side .account-row .side-settings")).toMatch(/min-height:\s*var\(--tap\)/);
+    expect(decl(".sidebar.fleet-side .account-row .session > .icon-btn")).toMatch(/width:\s*var\(--tap\)/);
     expect(css, "the old round pill is gone").not.toMatch(/side-foot \.session > \.side-row \{[^}]*--r-full/);
   });
   it("the state itself, not 「登入狀態」: only where the shell asks for it (status), the menu unchanged", () => {

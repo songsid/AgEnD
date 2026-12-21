@@ -99,13 +99,13 @@ describe("a guest's shell", () => {
     const { pg } = await shell(true, true);
     expect(texts(pg, "#sidebar .side-nav .side-row")).toEqual(["SearchCtrl K"]);
     expect(texts(pg, "#sidebar .side-foot a.side-row"), "still no Settings").toEqual([]);
-    expect(pg.root.querySelector("#sidebar .side-foot a.side-gear"), "nor its gear (M-4827)").toBeNull();
+    expect(pg.root.querySelector("#sidebar .side-foot a.side-settings"), "nor its Settings button (M-4884)").toBeNull();
   });
   it("control: an admin's shell keeps all of it", async () => {
     const { pg, prefs } = await shell(false);
     expect(pg.root.querySelector("#sidebar .guest-chip")).toBeNull();
     expect(pg.root.querySelector("#sidebar .side-nav")).not.toBeNull();
-    expect(pg.root.querySelector("#sidebar .side-foot a.side-gear")?.getAttribute("aria-label"), "Settings: the account row's gear (M-4827)").toBe("Settings");
+    expect(texts(pg, "#sidebar .side-foot a.side-settings"), "Settings: the account row's wide button (M-4884)").toEqual(["Settings"]);
     expect(pg.root.querySelector("#sidebar .v-filter")).not.toBeNull();
     expect(pg.root.querySelector("nav.tabs")).not.toBeNull();
     expect(texts(pg, "#sidebar .inst-name"), "the kept filter applies to an admin — only the open one, pinned (#1936) — so the guest case can tell").toEqual(["web-dev"]);
