@@ -1828,7 +1828,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/daemon.ts",
-     "line": 1311,
+     "line": 1312,
      "symbol": "detectMalformedClaudeToolCall.closingTags"
     },
     {
@@ -3496,7 +3496,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/daemon.ts",
-     "line": 934,
+     "line": 935,
      "symbol": "LEGACY_NO_CONVERSATION"
     },
     {
@@ -3504,7 +3504,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/daemon.ts",
-     "line": 934,
+     "line": 935,
      "symbol": "LEGACY_NO_CONVERSATION"
     },
     {
@@ -3512,7 +3512,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/daemon.ts",
-     "line": 934,
+     "line": 935,
      "symbol": "LEGACY_NO_CONVERSATION"
     },
     {
@@ -3520,7 +3520,7 @@
      "kind": "regex",
      "surface": "exit",
      "file": "src/daemon.ts",
-     "line": 6961,
+     "line": 6973,
      "symbol": "Daemon.isCodexResumeScreen"
     },
     {
@@ -3652,7 +3652,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/daemon.ts",
-     "line": 934,
+     "line": 935,
      "symbol": "LEGACY_NO_CONVERSATION"
     },
     {
@@ -3660,7 +3660,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/daemon.ts",
-     "line": 934,
+     "line": 935,
      "symbol": "LEGACY_NO_CONVERSATION"
     },
     {
@@ -3668,7 +3668,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/daemon.ts",
-     "line": 934,
+     "line": 935,
      "symbol": "LEGACY_NO_CONVERSATION"
     },
     {
@@ -3676,7 +3676,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 16862,
+     "line": 16944,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -3684,7 +3684,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 16863,
+     "line": 16945,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -3692,7 +3692,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 16863,
+     "line": 16945,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -3700,7 +3700,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 16863,
+     "line": 16945,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -3708,7 +3708,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 16863,
+     "line": 16945,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -3716,7 +3716,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 16863,
+     "line": 16945,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -3724,7 +3724,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 16863,
+     "line": 16945,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -3732,7 +3732,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 16864,
+     "line": 16946,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -3740,7 +3740,7 @@
      "kind": "string",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 16966,
+     "line": 17048,
      "symbol": "Daemon.dismissDialogsUntilReady"
     },
     {
@@ -3748,7 +3748,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 17100,
+     "line": 17182,
      "symbol": "Daemon.dismissDialogsUntilReady"
     },
     {
@@ -3756,7 +3756,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 17100,
+     "line": 17182,
      "symbol": "Daemon.dismissDialogsUntilReady"
     }
    ]
@@ -4176,7 +4176,7 @@
      "kind": "regex",
      "surface": "exit",
      "file": "src/backend/muse.ts",
-     "line": 758,
+     "line": 761,
      "symbol": "MUSE_LOCAL_WORK_QUIT"
     },
     {
@@ -4184,7 +4184,7 @@
      "kind": "regex",
      "surface": "exit",
      "file": "src/backend/muse.ts",
-     "line": 759,
+     "line": 762,
      "symbol": "MUSE_QUIT_HINT"
     },
     {
@@ -4192,7 +4192,7 @@
      "kind": "regex",
      "surface": "exit",
      "file": "src/backend/muse.ts",
-     "line": 760,
+     "line": 763,
      "symbol": "MUSE_QUIT_OPT_1"
     },
     {
@@ -4200,7 +4200,7 @@
      "kind": "regex",
      "surface": "exit",
      "file": "src/backend/muse.ts",
-     "line": 761,
+     "line": 764,
      "symbol": "MUSE_QUIT_OPT_2"
     },
     {
@@ -4208,7 +4208,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/backend/muse.ts",
-     "line": 820,
+     "line": 823,
      "symbol": "MUSE_QUESTION_RUNNING"
     },
     {
@@ -4216,7 +4216,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/backend/muse.ts",
-     "line": 824,
+     "line": 827,
      "symbol": "MUSE_QUESTION_PATTERN"
     },
     {
@@ -4224,7 +4224,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/backend/muse.ts",
-     "line": 824,
+     "line": 827,
      "symbol": "MUSE_QUESTION_PATTERN"
     },
     {
@@ -4232,7 +4232,7 @@
      "kind": "regex",
      "surface": "input-box",
      "file": "src/backend/muse.ts",
-     "line": 826,
+     "line": 829,
      "symbol": "MUSE_QUESTION_FOOTER"
     },
     {
@@ -4240,7 +4240,7 @@
      "kind": "string",
      "surface": "input-box",
      "file": "src/backend/muse.ts",
-     "line": 827,
+     "line": 830,
      "symbol": "MUSE_QUESTION_SINGLE_FOOTER"
     },
     {
@@ -4248,7 +4248,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/backend/muse.ts",
-     "line": 829,
+     "line": 832,
      "symbol": "MUSE_QUESTION_REVIEW"
     },
     {
@@ -4256,7 +4256,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/backend/muse.ts",
-     "line": 830,
+     "line": 833,
      "symbol": "MUSE_QUESTION_REVIEW_LAST"
     },
     {
@@ -4264,7 +4264,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/backend/muse.ts",
-     "line": 837,
+     "line": 840,
      "symbol": "MUSE_QUESTION_NONE_WIDE"
     },
     {
@@ -4272,7 +4272,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/backend/muse.ts",
-     "line": 838,
+     "line": 841,
      "symbol": "MUSE_QUESTION_NONE_NARROW"
     },
     {
@@ -4280,7 +4280,7 @@
      "kind": "string",
      "surface": "dialog",
      "file": "src/backend/muse.ts",
-     "line": 942,
+     "line": 945,
      "symbol": "MUSE_QUESTION_NONE_HINT"
     },
     {
@@ -4288,7 +4288,7 @@
      "kind": "string",
      "surface": "dialog",
      "file": "src/backend/muse.ts",
-     "line": 943,
+     "line": 946,
      "symbol": "MUSE_QUESTION_INSTRUCTION"
     },
     {
@@ -4296,7 +4296,7 @@
      "kind": "string",
      "surface": "dialog",
      "file": "src/backend/muse.ts",
-     "line": 944,
+     "line": 947,
      "symbol": "MUSE_QUESTION_INSTRUCTION_HINT"
     },
     {
@@ -4304,7 +4304,7 @@
      "kind": "string",
      "surface": "other",
      "file": "src/backend/muse.ts",
-     "line": 1211,
+     "line": 1214,
      "symbol": "MuseBackend.mirrorSharedConfigEntries"
     },
     {
@@ -4312,7 +4312,7 @@
      "kind": "string",
      "surface": "other",
      "file": "src/backend/muse.ts",
-     "line": 1266,
+     "line": 1269,
      "symbol": "MuseBackend.checkOnlyAgendConnectors.detail"
     },
     {
@@ -4320,7 +4320,7 @@
      "kind": "string",
      "surface": "other",
      "file": "src/backend/muse.ts",
-     "line": 1270,
+     "line": 1273,
      "symbol": "MuseBackend.checkOnlyAgendConnectors.detail"
     },
     {
@@ -4328,7 +4328,7 @@
      "kind": "regex",
      "surface": "idle-busy",
      "file": "src/backend/muse.ts",
-     "line": 1371,
+     "line": 1374,
      "symbol": "MuseBackend.getReadyPattern"
     },
     {
@@ -4336,7 +4336,7 @@
      "kind": "string",
      "surface": "error",
      "file": "src/backend/muse.ts",
-     "line": 1451,
+     "line": 1454,
      "symbol": "MuseBackend.getErrorPatterns.type"
     },
     {
@@ -4344,7 +4344,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/muse.ts",
-     "line": 1451,
+     "line": 1454,
      "symbol": "MuseBackend.getErrorPatterns.pattern"
     },
     {
@@ -4352,7 +4352,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/muse.ts",
-     "line": 1464,
+     "line": 1467,
      "symbol": "MuseBackend.getErrorPatterns.pattern"
     },
     {
@@ -4360,7 +4360,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/muse.ts",
-     "line": 1465,
+     "line": 1468,
      "symbol": "MuseBackend.getErrorPatterns.pattern"
     },
     {
@@ -4368,7 +4368,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/muse.ts",
-     "line": 1466,
+     "line": 1469,
      "symbol": "MuseBackend.getErrorPatterns.pattern"
     },
     {
@@ -4376,7 +4376,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/muse.ts",
-     "line": 1467,
+     "line": 1470,
      "symbol": "MuseBackend.getErrorPatterns.pattern"
     },
     {
@@ -4384,7 +4384,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/muse.ts",
-     "line": 1467,
+     "line": 1470,
      "symbol": "MuseBackend.getErrorPatterns.pattern"
     },
     {
@@ -4392,7 +4392,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/muse.ts",
-     "line": 1468,
+     "line": 1471,
      "symbol": "MuseBackend.getErrorPatterns.pattern"
     },
     {
@@ -4400,7 +4400,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/muse.ts",
-     "line": 1468,
+     "line": 1471,
      "symbol": "MuseBackend.getErrorPatterns.pattern"
     },
     {
@@ -4408,7 +4408,7 @@
      "kind": "string",
      "surface": "error",
      "file": "src/backend/muse.ts",
-     "line": 1470,
+     "line": 1473,
      "symbol": "MuseBackend.getErrorPatterns.type"
     },
     {
@@ -4416,7 +4416,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/muse.ts",
-     "line": 1472,
+     "line": 1475,
      "symbol": "MuseBackend.getErrorPatterns.pattern"
     },
     {
@@ -4424,7 +4424,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/muse.ts",
-     "line": 1472,
+     "line": 1475,
      "symbol": "MuseBackend.getErrorPatterns.pattern"
     },
     {
@@ -4432,7 +4432,7 @@
      "kind": "regex",
      "surface": "trust",
      "file": "src/backend/muse.ts",
-     "line": 1484,
+     "line": 1487,
      "symbol": "MuseBackend.getStartupDialogs.pattern"
     },
     {
@@ -4440,7 +4440,7 @@
      "kind": "regex",
      "surface": "trust",
      "file": "src/backend/muse.ts",
-     "line": 1493,
+     "line": 1496,
      "symbol": "MuseBackend.getStartupDialogs.pattern"
     },
     {
@@ -4448,7 +4448,7 @@
      "kind": "regex",
      "surface": "trust",
      "file": "src/backend/muse.ts",
-     "line": 1493,
+     "line": 1496,
      "symbol": "MuseBackend.getStartupDialogs.pattern"
     },
     {
@@ -4456,7 +4456,7 @@
      "kind": "regex",
      "surface": "trust",
      "file": "src/backend/muse.ts",
-     "line": 1493,
+     "line": 1496,
      "symbol": "MuseBackend.getStartupDialogs.pattern"
     },
     {
@@ -4464,7 +4464,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/backend/muse.ts",
-     "line": 1657,
+     "line": 1662,
      "symbol": "MuseBackend.resumeMissingPattern"
     },
     {
@@ -4472,7 +4472,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/backend/muse.ts",
-     "line": 1657,
+     "line": 1662,
      "symbol": "MuseBackend.resumeMissingPattern"
     }
    ]
@@ -5542,7 +5542,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/daemon.ts",
-     "line": 934,
+     "line": 935,
      "symbol": "LEGACY_NO_CONVERSATION"
     },
     {
@@ -5550,7 +5550,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/daemon.ts",
-     "line": 934,
+     "line": 935,
      "symbol": "LEGACY_NO_CONVERSATION"
     },
     {
@@ -5558,7 +5558,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/daemon.ts",
-     "line": 934,
+     "line": 935,
      "symbol": "LEGACY_NO_CONVERSATION"
     },
     {
@@ -6114,7 +6114,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/daemon.ts",
-     "line": 934,
+     "line": 935,
      "symbol": "LEGACY_NO_CONVERSATION"
     },
     {
@@ -6122,7 +6122,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/daemon.ts",
-     "line": 934,
+     "line": 935,
      "symbol": "LEGACY_NO_CONVERSATION"
     },
     {
@@ -6130,7 +6130,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/daemon.ts",
-     "line": 934,
+     "line": 935,
      "symbol": "LEGACY_NO_CONVERSATION"
     },
     {
@@ -6342,7 +6342,7 @@
      "kind": "regex",
      "surface": "onboarding",
      "file": "src/backend/antigravity.ts",
-     "line": 103,
+     "line": 123,
      "symbol": "agyLoginScreenActive"
     },
     {
@@ -6350,7 +6350,7 @@
      "kind": "regex",
      "surface": "onboarding",
      "file": "src/backend/antigravity.ts",
-     "line": 104,
+     "line": 124,
      "symbol": "agyLoginScreenActive"
     },
     {
@@ -6358,7 +6358,7 @@
      "kind": "regex",
      "surface": "idle-busy",
      "file": "src/backend/antigravity.ts",
-     "line": 113,
+     "line": 133,
      "symbol": "AGY_LEGACY_BUSY_ROW"
     },
     {
@@ -6366,7 +6366,7 @@
      "kind": "string",
      "surface": "error",
      "file": "src/backend/antigravity.ts",
-     "line": 137,
+     "line": 157,
      "symbol": "AGY_RETRY_PROMPT"
     },
     {
@@ -6374,7 +6374,7 @@
      "kind": "string",
      "surface": "input-box",
      "file": "src/backend/antigravity.ts",
-     "line": 169,
+     "line": 189,
      "symbol": "AGY_MODEL_RESOLVE_FOOTER"
     },
     {
@@ -6382,7 +6382,7 @@
      "kind": "regex",
      "surface": "other",
      "file": "src/backend/antigravity.ts",
-     "line": 171,
+     "line": 191,
      "symbol": "AGY_MODEL_RESOLVE_HEAD_ROW"
     },
     {
@@ -6390,7 +6390,7 @@
      "kind": "regex",
      "surface": "other",
      "file": "src/backend/antigravity.ts",
-     "line": 173,
+     "line": 193,
      "symbol": "AGY_MODEL_RESOLVE_ACTIVE_ROW"
     },
     {
@@ -6398,7 +6398,7 @@
      "kind": "regex",
      "surface": "approval",
      "file": "src/backend/antigravity.ts",
-     "line": 214,
+     "line": 234,
      "symbol": "AGY_PERMISSION_ALLOW_ROW"
     },
     {
@@ -6406,7 +6406,7 @@
      "kind": "regex",
      "surface": "approval",
      "file": "src/backend/antigravity.ts",
-     "line": 214,
+     "line": 234,
      "symbol": "AGY_PERMISSION_ALLOW_ROW"
     },
     {
@@ -6414,7 +6414,7 @@
      "kind": "regex",
      "surface": "approval",
      "file": "src/backend/antigravity.ts",
-     "line": 214,
+     "line": 234,
      "symbol": "AGY_PERMISSION_ALLOW_ROW"
     },
     {
@@ -6422,7 +6422,7 @@
      "kind": "regex",
      "surface": "approval",
      "file": "src/backend/antigravity.ts",
-     "line": 214,
+     "line": 234,
      "symbol": "AGY_PERMISSION_ALLOW_ROW"
     },
     {
@@ -6430,7 +6430,7 @@
      "kind": "regex",
      "surface": "approval",
      "file": "src/backend/antigravity.ts",
-     "line": 215,
+     "line": 235,
      "symbol": "AGY_PERMISSION_DENY_ROW"
     },
     {
@@ -6438,7 +6438,7 @@
      "kind": "regex",
      "surface": "approval",
      "file": "src/backend/antigravity.ts",
-     "line": 215,
+     "line": 235,
      "symbol": "AGY_PERMISSION_DENY_ROW"
     },
     {
@@ -6446,7 +6446,7 @@
      "kind": "regex",
      "surface": "approval",
      "file": "src/backend/antigravity.ts",
-     "line": 215,
+     "line": 235,
      "symbol": "AGY_PERMISSION_DENY_ROW"
     },
     {
@@ -6454,7 +6454,7 @@
      "kind": "regex",
      "surface": "approval",
      "file": "src/backend/antigravity.ts",
-     "line": 227,
+     "line": 247,
      "symbol": "agyPermissionPromptActive.footer"
     },
     {
@@ -6462,7 +6462,7 @@
      "kind": "string",
      "surface": "dialog",
      "file": "src/backend/antigravity.ts",
-     "line": 243,
+     "line": 263,
      "symbol": "AGY_FEEDBACK_SURVEY_TITLE"
     },
     {
@@ -6470,7 +6470,7 @@
      "kind": "regex",
      "surface": "input-box",
      "file": "src/backend/antigravity.ts",
-     "line": 284,
+     "line": 304,
      "symbol": "AGY_AUTO_MODE_COMPOSER"
     },
     {
@@ -6478,7 +6478,7 @@
      "kind": "string",
      "surface": "input-box",
      "file": "src/backend/antigravity.ts",
-     "line": 311,
+     "line": 331,
      "symbol": "AGY_COMPOSER_PLACEHOLDERS"
     },
     {
@@ -6486,7 +6486,7 @@
      "kind": "string",
      "surface": "input-box",
      "file": "src/backend/antigravity.ts",
-     "line": 312,
+     "line": 332,
      "symbol": "AGY_COMPOSER_PLACEHOLDERS"
     },
     {
@@ -6494,7 +6494,7 @@
      "kind": "string",
      "surface": "input-box",
      "file": "src/backend/antigravity.ts",
-     "line": 313,
+     "line": 333,
      "symbol": "AGY_COMPOSER_PLACEHOLDERS"
     },
     {
@@ -6502,7 +6502,7 @@
      "kind": "string",
      "surface": "input-box",
      "file": "src/backend/antigravity.ts",
-     "line": 314,
+     "line": 334,
      "symbol": "AGY_COMPOSER_PLACEHOLDERS"
     },
     {
@@ -6510,15 +6510,95 @@
      "kind": "regex",
      "surface": "input-box",
      "file": "src/backend/antigravity.ts",
-     "line": 317,
+     "line": 337,
      "symbol": "AGY_COLLAPSED_PASTE"
+    },
+    {
+     "text": "Navigate enter Select esc Close",
+     "kind": "regex",
+     "surface": "error",
+     "file": "src/backend/antigravity.ts",
+     "line": 363,
+     "symbol": "AGY_QUOTA_MENU_LEGEND"
+    },
+    {
+     "text": "Quota limit reached",
+     "kind": "regex",
+     "surface": "error",
+     "file": "src/backend/antigravity.ts",
+     "line": 364,
+     "symbol": "AGY_QUOTA_MENU_TITLE"
+    },
+    {
+     "text": "Add AI credits",
+     "kind": "regex",
+     "surface": "error",
+     "file": "src/backend/antigravity.ts",
+     "line": 365,
+     "symbol": "AGY_QUOTA_MENU_ACTION_OPTION"
+    },
+    {
+     "text": "Switch model",
+     "kind": "regex",
+     "surface": "error",
+     "file": "src/backend/antigravity.ts",
+     "line": 365,
+     "symbol": "AGY_QUOTA_MENU_ACTION_OPTION"
+    },
+    {
+     "text": "Upgrade your plan",
+     "kind": "regex",
+     "surface": "error",
+     "file": "src/backend/antigravity.ts",
+     "line": 365,
+     "symbol": "AGY_QUOTA_MENU_ACTION_OPTION"
+    },
+    {
+     "text": "Use AI credits",
+     "kind": "regex",
+     "surface": "error",
+     "file": "src/backend/antigravity.ts",
+     "line": 365,
+     "symbol": "AGY_QUOTA_MENU_ACTION_OPTION"
+    },
+    {
+     "text": "Not now",
+     "kind": "regex",
+     "surface": "error",
+     "file": "src/backend/antigravity.ts",
+     "line": 366,
+     "symbol": "AGY_QUOTA_MENU_NOT_NOW"
+    },
+    {
+     "text": "Wait until quota resets",
+     "kind": "regex",
+     "surface": "error",
+     "file": "src/backend/antigravity.ts",
+     "line": 408,
+     "symbol": "agyQuotaLimitReset.menuMatches"
+    },
+    {
+     "text": "You've reached your",
+     "kind": "regex",
+     "surface": "error",
+     "file": "src/backend/antigravity.ts",
+     "line": 409,
+     "symbol": "agyQuotaLimitReset.warnMatches"
+    },
+    {
+     "text": "quota limit",
+     "kind": "regex",
+     "surface": "error",
+     "file": "src/backend/antigravity.ts",
+     "line": 409,
+     "symbol": "agyQuotaLimitReset.warnMatches"
     },
     {
      "text": "Do you trust the contents of this project",
      "kind": "regex",
      "surface": "trust",
      "file": "src/backend/antigravity.ts",
-     "line": 408,
+     "line": 597,
      "symbol": "agyTrustDialogState"
     },
     {
@@ -6526,7 +6606,7 @@
      "kind": "regex",
      "surface": "trust",
      "file": "src/backend/antigravity.ts",
-     "line": 411,
+     "line": 600,
      "symbol": "agyTrustDialogState.yes"
     },
     {
@@ -6534,7 +6614,7 @@
      "kind": "regex",
      "surface": "trust",
      "file": "src/backend/antigravity.ts",
-     "line": 412,
+     "line": 601,
      "symbol": "agyTrustDialogState"
     },
     {
@@ -6542,7 +6622,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/antigravity.ts",
-     "line": 918,
+     "line": 1158,
      "symbol": "AntigravityBackend.getErrorPatterns.pattern"
     },
     {
@@ -6550,7 +6630,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/antigravity.ts",
-     "line": 924,
+     "line": 1164,
      "symbol": "AntigravityBackend.getErrorPatterns.notice.resets"
     },
     {
@@ -6558,7 +6638,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/antigravity.ts",
-     "line": 929,
+     "line": 1182,
      "symbol": "AntigravityBackend.getErrorPatterns.pattern"
     },
     {
@@ -6566,7 +6646,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/antigravity.ts",
-     "line": 930,
+     "line": 1183,
      "symbol": "AntigravityBackend.getErrorPatterns.pattern"
     },
     {
@@ -6574,7 +6654,7 @@
      "kind": "string",
      "surface": "error",
      "file": "src/backend/antigravity.ts",
-     "line": 930,
+     "line": 1183,
      "symbol": "AntigravityBackend.getErrorPatterns.type"
     },
     {
@@ -6582,7 +6662,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/antigravity.ts",
-     "line": 936,
+     "line": 1189,
      "symbol": "AntigravityBackend.getErrorPatterns.pattern"
     },
     {
@@ -6590,7 +6670,7 @@
      "kind": "string",
      "surface": "error",
      "file": "src/backend/antigravity.ts",
-     "line": 936,
+     "line": 1189,
      "symbol": "AntigravityBackend.getErrorPatterns.type"
     },
     {
@@ -6598,7 +6678,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/antigravity.ts",
-     "line": 936,
+     "line": 1189,
      "symbol": "AntigravityBackend.getErrorPatterns.pattern"
     },
     {
@@ -6606,7 +6686,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/backend/antigravity.ts",
-     "line": 1010,
+     "line": 1291,
      "symbol": "AntigravityBackend.getRuntimeDialogs.pattern"
     },
     {
@@ -6614,7 +6694,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/daemon.ts",
-     "line": 934,
+     "line": 935,
      "symbol": "LEGACY_NO_CONVERSATION"
     },
     {
@@ -6622,7 +6702,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/daemon.ts",
-     "line": 934,
+     "line": 935,
      "symbol": "LEGACY_NO_CONVERSATION"
     },
     {
@@ -6630,7 +6710,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/daemon.ts",
-     "line": 934,
+     "line": 935,
      "symbol": "LEGACY_NO_CONVERSATION"
     },
     {
