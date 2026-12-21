@@ -71,6 +71,33 @@ describe("the agent page's Secrets card", () => {
     fire(f.button("Save"), "click"); await settle(8);
     expect(f.q(".secret-dialog .feedback").textContent).toBe("Only a verified administrator can send or manage secrets.");
   });
+  for (const language of ["en", "zh-TW"]) {
+    const zh = language === "zh-TW";
+    const folder = zh ? "AgEnD 無法使用 Agent 的機密儲存空間。" : "AgEnD couldn't use its private secret store for this agent.";
+    const refused = zh ? "AgEnD 無法取代這項機密。請到 Agent 頁面查看最新版本與等級。"
+      : "AgEnD couldn’t replace this secret. Check its latest version and level on the agent’s page.";
+    const write = zh ? "AgEnD 無法確認機密是否已儲存。再次傳送前，請先到 Agent 頁面查看機密清單。"
+      : "AgEnD couldn’t confirm the save. Check the agent’s secrets before sending again.";
+    it.each([
+      ["secret_no_folder", 404, folder], ["secret_folder", 500, folder], ["secret_request_folder", 500, folder],
+      ["secret_refused", 403, refused], ["secret_write", 500, write], ["secret_request_write", 500, write],
+      ["unknown", 500, zh ? "無法儲存機密，請再試一次。" : "Couldn't save the secret. Try again."],
+    ] as const)(`${language} save feedback for %s`, async (error, status, expected) => {
+      const f = await fixture({ language, save: () => ({ status, body: { error, message: "private detail" } }) });
+      const { SecretDialog } = await import("/ui/js/agent-secrets.js");
+      const request = error.startsWith("secret_request_") ? { id: "a".repeat(32), name: "api", purpose: "Upload" } : undefined;
+      await f.pg.mount(h(SecretDialog, { instance: "alpha", fixedName: "api", request, onClose() {} }));
+      await settle(5);
+      await f.type(f.q("textarea"), "synthetic");
+      fire(f.button(zh ? "儲存" : "Save"), "click"); await settle(8);
+      expect(f.calls.filter(c => c.method === "POST").map(c => c.path)).toEqual([request ? "/ui/secret-request" : "/ui/secrets"]);
+      expect(f.q(".secret-dialog .feedback").textContent).toBe(expected);
+    });
+  }
+  it("does not apply replacement advice to a list failure", async () => {
+    const f = await fixture({ list: { status: 403, body: { error: "secret_refused" } } });
+    expect(f.text()).not.toContain("replace this secret");
+  });
   it("Save waits for a valid name and a value", async () => {
     const f = await fixture();
     fire(f.button("Add a secret"), "click"); await settle(4);
