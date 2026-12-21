@@ -35,7 +35,7 @@ For a local agent outside Windows, a verified administrator can choose **📎 �
 
 **high (default)** means no effort is set for this agent and its CLI reports using high. Your own setting takes precedence. With no setting or reported level, agents that support effort show **auto**.
 
-The sidebar, the chat header and the Fleet overview show which CLI each agent uses; select it in the chat header to switch. On a phone, the header shows a small CLI logo next to the agent's name instead: tap it to see the CLI and model. At the bottom of the sidebar, one row holds the search field and a filter button whose menu has **Status** and **CLI**, with a count of how many are set. On a phone, sort and **+** sit in that row too.
+The sidebar, the chat header and the Fleet overview show which CLI each agent uses; select it in the chat header to switch. On a phone, the header shows a small CLI logo next to the agent's name instead: tap it to see the CLI and model. In the compact agent list, a row with nothing to show reads **No info** so every CLI icon lines up. At the bottom of the sidebar, one row holds the search field and a filter button whose menu has **Status** and **CLI**, with a count of how many are set. On a phone, sort and **+** sit in that row too.
 
 An HTML preview's toolbar shares the title row when it fits. In a narrow panel, open **⋯** for more options.
 
@@ -53,10 +53,10 @@ Save messages you send often under **Quick replies** in an agent's or a team's s
 
 Branch a conversation into a child chat: choose **Branch into a sub-topic** on a message, or **New sub-topic** in the chat header. Give it a **Title** and an optional **Brief**, then press **Start**.
 
-- A sub-topic is a copy of the agent with its own worktree and branch (or its own folder when the agent's folder is not in git). It starts from the recent messages and your brief, and takes its settings from its agent.
-- Sub-topics appear under their agent in the sidebar. Collapse the list to see a count and marks for unread replies, work in progress and requests that need you.
-- **Archive sub-topic** first has it write a conclusion for the parent agent. Its folder and branch stay, and **Reopen** continues it. A sub-topic idle for 24 hours is archived, and an archived one is deleted after 30 days. If it has uncommitted changes you are asked first, and only a person can discard them.
-- An agent can propose a sub-topic; it opens only when you press **Start**. An agent can have up to 3 open and the Fleet up to 10. Guests cannot open sub-topics, and they are in the web chat only for now.
+- A sub-topic is a copy of the agent with its own worktree and branch (or its own folder when the agent's folder is not in git). Sub-topics also work for agents without a project folder: if the folder has no commits yet, the sub-topic gets an empty folder of its own, otherwise it starts from the agent's current commit. It starts from the recent messages and your brief, and takes its settings from its agent.
+- Open sub-topics appear directly under their agent in the sidebar without a row toggle, keeping status and unread dots. To collapse or expand them, open the agent's **⋯** menu and choose **Collapse sub-topics** or **Expand sub-topics**.
+- **Archive sub-topic** first has it write a conclusion for the parent agent. Its folder and branch stay, and **Reopen** continues it. Idle sub-topics pause after 2 hours (send a message to wake one), archive without a conclusion after 7 days without activity, and are deleted after 30 days without activity if the folder is clean (at least 7 days after archiving). If it has uncommitted changes you are asked first, and only a person can discard them.
+- An agent can propose a sub-topic; it opens only when a person presses **Start** (Fleet admins can also choose **Start** or **Not now** in the agent's Discord channel). For agents with a linked Discord text channel, new messages and replies sync both ways to a public thread (anyone who can see the channel can read it; uncheck **Share to Discord** to keep a new sub-topic on the web, and use reply buttons in the web chat). Fleet admins can also start one with `/subtopic` in an agent's Discord text channel or a ClassicBot room on the bot's own server; ClassicBot rooms support sub-topics too and follow the room's contact rules. An agent can have up to 3 open and the Fleet up to 10. Guests cannot open sub-topics.
 
 ## Needs you
 
@@ -84,7 +84,7 @@ The button is missing when public links are turned off (`web.public_link.allow_p
 - A sign-in on the AgEnD computer lasts **48 hours**, or until it is unused for 48 hours. **Settings → Access & security** can change both.
 - A sign-in through the public link lasts at most 8 hours (30 minutes unused), and ends when the link closes. With your own domain, `web.session.public_link` can extend it (absolute 1–168 hours, idle 5 minutes–24 hours).
 - A browser that signed in with a `/web` code gets **Send me a new code** on the sign-in page next time, so you do not have to go back to chat.
-- The bottom row of the sidebar shows your sign-in state, with a gear that opens Settings. Your sign-in state opens the **Session** menu, which shows your role and a **Manage devices** link to Settings → Access & security → Devices & sign-in, which lists the fleet's signed-in devices, each with **Sign out**, and has **Sign out everywhere**.
+- At the bottom of the sidebar, **Settings** sits first as the wide button, with **Signed in** (your sign-in state) beside it. **Signed in** opens the **Session** menu, which shows your role and a **Manage devices** link to Settings → Access & security → Devices & sign-in, which lists the fleet's signed-in devices, each with **Sign out**, and has **Sign out everywhere**.
 
 Saw a sign-in you did not make? Sign every browser out:
 
