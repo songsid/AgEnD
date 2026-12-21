@@ -32,6 +32,11 @@ instance AgEnD copies the session transcript into the new profile and resumes it
 (see "Switching an agent to another profile" below). Say which one you are talking
 about.
 
+With a file-based sign-in, Antigravity keeps each agent's conversations in
+`<instanceDir>/agy-home/conversations/`. Only the sign-in token links to the selected account.
+On the first start after the update, AgEnD brings over the current conversation when it can
+identify it. An older agent using only the system keyring can still use its original account folder.
+
 When Claude Code asks about a conversation started on another account after a
 switch, AgEnD automatically copies the conversation to the new account and
 continues, recording the confirmed copy in the agent's **Log** tab (and daemon
@@ -352,6 +357,8 @@ and log it in, so report it as such rather than as a missing subscription.
   `conversation_note` when carry succeeds. For Codex, copy nothing: the history
   stays where it is and the normal resume path runs. Relay the actual
   `conversation_carried_over` and `conversation_note`.
+- Moving an Antigravity agent to another account keeps its conversation. Usage still
+  counts toward the account in use at the time.
 
 ## Do not
 
