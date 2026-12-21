@@ -840,3 +840,10 @@ it.each(["en", "zh-TW"] as const)("shows the Antigravity reset alongside the las
   expect(p.root.querySelector(".u-stale-detail")?.textContent).toContain(lang === "en" ? "Resets in about 3d" : "約 3d 後重置");
   expect(p.root.textContent).toContain("42%");
 });
+
+it.each(["en", "zh-TW"] as const)("Default sidebar and account tip agree on re-login despite agent meters (#5675, %s)", async lang => {
+  const p = await mount(lang, true, INSTANCES, [{ ...PROVIDERS[0]!, needsUsageSignin: true }]);
+  const action = lang === "en" ? "Sign in again in AI accounts & keys" : "請到「AI 帳號與金鑰」重新登入";
+  expect(p.root.textContent).toContain(action);
+  expect((await open(p.root)).textContent).toContain(action);
+});
