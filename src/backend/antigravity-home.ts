@@ -16,8 +16,6 @@ import {
   chmodSync,
   closeSync,
   constants,
-  copyFileSync,
-  existsSync,
   fstatSync,
   lstatSync,
   mkdirSync,
@@ -25,13 +23,14 @@ import {
   readdirSync,
   readFileSync,
   readlinkSync,
+  readSync,
   realpathSync,
   renameSync,
-  rmSync,
   statSync,
   symlinkSync,
   unlinkSync,
   writeFileSync,
+  writeSync,
   type Stats,
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -316,7 +315,7 @@ function inspectLegacyConversationDb(dbPath: string): { workspace: string | null
   if (!st || !st.isFile() || st.isSymbolicLink()) return null;
   let walMtime = 0;
   const walSt = lstatOrNull(`${dbPath}-wal`);
-  if (walSt && !walSt.isFile()) return null; // skip symlinked wal
+  if (walSt && (!walSt.isFile() || walSt.isSymbolicLink())) return null; // skip symlinked wal
   if (walSt) walMtime = walSt.mtimeMs;
 
   let db: Database.Database | null = null;
@@ -403,25 +402,51 @@ function parseLeadingTimestampMs(buf: Uint8Array): number | null {
   return null;
 }
 
-/** Read-only copy of a regular file (never follows a symlink; bounded by maxBytes). */
+/** Read-only copy of a regular file (never follows a symlink; copies strictly from the O_NOFOLLOW fd; bounded by maxBytes). */
 function copyRegularFileNoFollow(src: string, dst: string, maxBytes?: number): boolean {
   const st = lstatOrNull(src);
   if (!st || !st.isFile() || st.isSymbolicLink()) return false;
   if (maxBytes !== undefined && st.size > maxBytes) return false;
-  let fd: number | null = null;
+  let srcFd: number | null = null;
+  let dstFd: number | null = null;
+  let wroteDst = false;
   try {
-    fd = openSync(src, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
-    const fst = fstatSync(fd);
+    srcFd = openSync(src, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+    const fst = fstatSync(srcFd);
     if (!fst.isFile() || (maxBytes !== undefined && fst.size > maxBytes)) return false;
-    closeSync(fd); fd = null;
     mkdirSync(dirname(dst), { recursive: true, mode: 0o700 });
-    copyFileSync(src, dst);
+    const dstSt = lstatOrNull(dst);
+    if (dstSt?.isSymbolicLink()) return false;
+    dstFd = openSync(
+      dst,
+      constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | (constants.O_NOFOLLOW ?? 0),
+      0o600,
+    );
+    wroteDst = true;
+    const buf = Buffer.allocUnsafe(64 * 1024);
+    let total = 0;
+    for (;;) {
+      const n = readSync(srcFd, buf, 0, buf.length, null);
+      if (n <= 0) break;
+      total += n;
+      if (maxBytes !== undefined && total > maxBytes) {
+        throw new Error("source file grew beyond maxBytes during copy");
+      }
+      let off = 0;
+      while (off < n) {
+        off += writeSync(dstFd, buf, off, n - off);
+      }
+    }
+    closeSync(dstFd); dstFd = null;
     chmodSync(dst, 0o600);
     return true;
   } catch {
+    if (dstFd !== null) { try { closeSync(dstFd); } catch { /* ignore */ } dstFd = null; }
+    if (wroteDst) { try { unlinkSync(dst); } catch { /* ignore */ } }
     return false;
   } finally {
-    if (fd !== null) { try { closeSync(fd); } catch { /* ignore */ } }
+    if (srcFd !== null) { try { closeSync(srcFd); } catch { /* ignore */ } }
+    if (dstFd !== null) { try { closeSync(dstFd); } catch { /* ignore */ } }
   }
 }
 
@@ -482,8 +507,13 @@ function snapshotAndCheckpointDb(srcConvDir: string, dstConvDir: string, id: str
       throw new Error(`source DB unreadable or symlink: ${srcDb}`);
     }
     const walSt = lstatOrNull(srcWal);
-    if (walSt?.isFile() && !walSt.isSymbolicLink() && walSt.size > 0) {
-      copyRegularFileNoFollow(srcWal, stageWal);
+    if (walSt) {
+      if (!walSt.isFile() || walSt.isSymbolicLink()) {
+        throw new Error(`source WAL is not a regular file: ${srcWal}`);
+      }
+      if (walSt.size > 0 && !copyRegularFileNoFollow(srcWal, stageWal)) {
+        throw new Error(`source WAL unreadable or symlink: ${srcWal}`);
+      }
     }
 
     // Open ONLY the private staging copy read-write to fold any copied WAL and verify integrity.
@@ -604,7 +634,8 @@ export function migrateLegacyAntigravityConversation(opts: AgyMigrationOptions):
     hadLegacyConversation = true;
     const recDb = join(srcConvDir, `${recorded}.db`);
     const recSt = lstatOrNull(recDb);
-    if (recSt?.isFile() && !recSt.isSymbolicLink()) {
+    const recWalSt = lstatOrNull(`${recDb}-wal`);
+    if (recSt?.isFile() && !recSt.isSymbolicLink() && (!recWalSt || (recWalSt.isFile() && !recWalSt.isSymbolicLink()))) {
       chosenId = recorded;
       chosenSource = "recorded";
     }

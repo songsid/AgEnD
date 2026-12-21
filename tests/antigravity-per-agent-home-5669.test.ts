@@ -24,7 +24,7 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { signOutAccount } from "../src/accounts-signout.js";
+import { clearAntigravityAgentTokenCopies, signOutAccount } from "../src/accounts-signout.js";
 import { readAntigravityIdentityIn } from "../src/antigravity-identity.js";
 import { antigravityStoreHasLogin, readAntigravityStoreMeta } from "../src/antigravity-store.js";
 import { AntigravityBackend } from "../src/backend/antigravity.js";
@@ -34,6 +34,7 @@ import {
   AGY_LAUNCH_ID_ENV,
   AGY_MIGRATION_MARKER,
   AGY_STATUSLINE_DATA_FILE,
+  agyConversationDbExists,
   antigravityAgentConversationsDir,
   antigravityAgentHome,
   consumeAgyMigrationHandover,
@@ -145,6 +146,7 @@ function setupWorld() {
 
 const UUID_A = "11111111-1111-4111-8111-111111111111";
 const UUID_B = "22222222-2222-4222-8222-222222222222";
+const UUID_C = "33333333-3333-4333-8333-333333333333";
 
 describe("#5669: Antigravity per-agent home, token symlink & --conversation resume", () => {
   it("credentialSwitchStartsFresh('antigravity') is false", () => {
@@ -339,6 +341,72 @@ describe("#5669: Antigravity per-agent home, token symlink & --conversation resu
     expect(existsSync(join(antigravityAgentHome(a3.instanceDir), "antigravity-oauth-token"))).toBe(false);
   });
 
+  it("clearAntigravityAgentTokenCopies boundary: keeps non-bound agents' symlinks to OTHER accounts and refuses non-owned/symlinked agentTokenHomes", async () => {
+    const w = setupWorld();
+    writeToken(w.acct("a"), "a@example.invalid");
+    writeToken(w.acct("b"), "b@example.invalid");
+
+    // Non-bound agent-a-link points to account A; non-bound agent-b-link points to account B
+    const aLink = w.makeAgent("unbound-a");
+    const bLink = w.makeAgent("unbound-b");
+    aLink.be.writeConfig({ workingDirectory: w.workDir, instanceDir: aLink.instanceDir, instanceName: "unbound-a", mcpServers: {}, backendOptions: { credential_profile: "a" } } as never);
+    bLink.be.writeConfig({ workingDirectory: w.workDir, instanceDir: bLink.instanceDir, instanceName: "unbound-b", mcpServers: {}, backendOptions: { credential_profile: "b" } } as never);
+
+    // Build 4 invalid agentTokenHomes targets, each with both antigravity-oauth-token and .replaced-1
+    const seedVictim = (dir: string) => {
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      writeFileSync(join(dir, "antigravity-oauth-token"), "keep-me", { mode: 0o600 });
+      writeFileSync(join(dir, "antigravity-oauth-token.replaced-1"), "keep-backup", { mode: 0o600 });
+    };
+    // (1) Path outside instances/
+    const outsideHome = join(w.root, "outside-dir", "agy-home");
+    seedVictim(outsideHome);
+    // (2) Deeper path under instances/
+    const deeperHome = join(w.agendHome, "instances", "nested", "sub", "agy-home");
+    seedVictim(deeperHome);
+    // (3) Symlinked <name> directory under instances/
+    const symInstTarget = join(w.root, "sym-inst-target");
+    const symInstRealHome = join(symInstTarget, "agy-home");
+    seedVictim(symInstRealHome);
+    const symInstLink = join(w.agendHome, "instances", "sym-inst");
+    symlinkSync(symInstTarget, symInstLink);
+    // (4) Symlinked agy-home inside a real <name> directory
+    const symHomeTarget = join(w.root, "sym-home-target");
+    seedVictim(symHomeTarget);
+    const realInstDir = join(w.agendHome, "instances", "real-inst-sym-home");
+    mkdirSync(realInstDir, { recursive: true, mode: 0o700 });
+    const symHomeLink = join(realInstDir, "agy-home");
+    symlinkSync(symHomeTarget, symHomeLink);
+
+    // Also test direct clearAntigravityAgentTokenCopies and signOutAccount with all 4 rejected entries
+    const out = await signOutAccount(w.agendHome, { backend: "antigravity", profile: "a", confirm: true, signingIn: false }, {
+      run: async () => ({ code: 0 }),
+      keychainHas: async () => false,
+      verify: async () => "invalid",
+      agentTokenHomes: [outsideHome, deeperHome, join(symInstLink, "agy-home"), symHomeLink],
+    });
+    expect(out).toEqual({ ok: true });
+
+    // Non-bound agent pointing to A was unlinked; non-bound agent pointing to B KEPT its symlink intact
+    expect(existsSync(join(antigravityAgentHome(aLink.instanceDir), "antigravity-oauth-token"))).toBe(false);
+    const bTok = join(antigravityAgentHome(bLink.instanceDir), "antigravity-oauth-token");
+    expect(lstatSync(bTok).isSymbolicLink()).toBe(true);
+    expect(resolve(dirname(bTok), readlinkSync(bTok))).toBe(join(w.acct("b"), "antigravity-oauth-token"));
+
+    // All 4 non-owned / symlinked targets were left completely untouched
+    for (const dir of [outsideHome, deeperHome, symInstRealHome, symHomeTarget]) {
+      expect(readFileSync(join(dir, "antigravity-oauth-token"), "utf8")).toBe("keep-me");
+      expect(readFileSync(join(dir, "antigravity-oauth-token.replaced-1"), "utf8")).toBe("keep-backup");
+    }
+
+    // Calling clearAntigravityAgentTokenCopies directly with an invalid root still leaves them untouched
+    clearAntigravityAgentTokenCopies(w.agendHome, w.acct("a"), [outsideHome, deeperHome, join(symInstLink, "agy-home"), symHomeLink]);
+    for (const dir of [outsideHome, deeperHome, symInstRealHome, symHomeTarget]) {
+      expect(existsSync(join(dir, "antigravity-oauth-token"))).toBe(true);
+      expect(existsSync(join(dir, "antigravity-oauth-token.replaced-1"))).toBe(true);
+    }
+  });
+
   it("stale account folder file (expired access_token while agent refreshed its own copy) still reads connected + hasRefresh + identity", () => {
     const w = setupWorld();
     const expiredIso = "2020-01-01T00:00:00.000Z";
@@ -404,6 +472,43 @@ describe("#5669: Antigravity per-agent home, token symlink & --conversation resu
     expect(existsSync(dataPath)).toBe(false);
     expect(cmd).not.toContain("--conversation");
     expect(cmd).not.toContain("--continue");
+  });
+
+  it("resume DB guard: recorded UUID with missing or symlinked <agy-home>/conversations/<id>.db launches without --conversation", () => {
+    const w = setupWorld();
+    writeToken(w.acct("han"), "han@example.invalid");
+    const { instanceDir, be } = w.makeAgent("resume-guard");
+    const cfg = {
+      workingDirectory: w.workDir, instanceDir, instanceName: "resume-guard", mcpServers: {},
+      backendOptions: { credential_profile: "han" },
+    } as never;
+
+    // 1. Recorded UUID with NO <agy-home>/conversations/<id>.db -> must NOT pass --conversation
+    writeFileSync(join(instanceDir, "session-id"), UUID_A);
+    be.writeConfig(cfg);
+    const agyHome = antigravityAgentHome(instanceDir);
+    expect(agyConversationDbExists(agyHome, UUID_A)).toBe(false);
+    expect(agyConversationDbExists(agyHome, "../escape")).toBe(false);
+    const cmdMissing = be.buildCommand(cfg);
+    expect(cmdMissing).not.toContain("--conversation");
+    expect(cmdMissing).not.toContain("--continue");
+
+    // 2. Recorded UUID where <agy-home>/conversations/<id>.db is a SYMLINK to an outside real DB -> must NOT pass --conversation
+    const outsideDir = scratch();
+    const outsideDb = makeConvDb(outsideDir, UUID_A, w.workDir, Date.UTC(2026, 11, 21, 10));
+    const linkDb = join(antigravityAgentConversationsDir(instanceDir), `${UUID_A}.db`);
+    symlinkSync(outsideDb, linkDb);
+    expect(agyConversationDbExists(agyHome, UUID_A)).toBe(false);
+    const cmdSymlink = be.buildCommand(cfg);
+    expect(cmdSymlink).not.toContain("--conversation");
+    expect(cmdSymlink).not.toContain("--continue");
+
+    // 3. Regular DB in this agent's own agy-home -> resumes with --conversation
+    rmSync(linkDb);
+    makeConvDb(antigravityAgentConversationsDir(instanceDir), UUID_A, w.workDir, Date.UTC(2026, 11, 21, 10));
+    expect(agyConversationDbExists(agyHome, UUID_A)).toBe(true);
+    const cmdReal = be.buildCommand(cfg);
+    expect(cmdReal).toContain(`--conversation '${UUID_A}'`);
   });
 });
 
@@ -504,5 +609,84 @@ describe("#5669: one-time read-only migration for existing agents", () => {
     const handover = consumeAgyMigrationHandover(instanceDir);
     expect(handover).toContain("shared with another Antigravity agent");
     expect(consumeAgyMigrationHandover(instanceDir)).toBeNull(); // consumed once
+  });
+
+  it("migration symlink skips: refuses symlinked .db, symlinked .db-wal (ineligible), symlinked annotations/<id>.pbtxt, and symlinked brain/<id>/ entries", () => {
+    const w = setupWorld();
+    writeToken(w.acct(null), "default@example.invalid");
+    const outside = scratch();
+    const outsideSecretFile = join(outside, "secret.txt");
+    writeFileSync(outsideSecretFile, "TOP-SECRET-OUTSIDE");
+    const outsideSecretDir = join(outside, "secret-dir");
+    mkdirSync(outsideSecretDir, { recursive: true });
+    writeFileSync(join(outsideSecretDir, "nested.txt"), "NESTED-SECRET");
+    const outsideDb = makeConvDb(outside, UUID_C, w.workDir, Date.UTC(2026, 11, 21, 12));
+
+    const srcConv = join(w.acct(null), "conversations");
+    mkdirSync(srcConv, { recursive: true });
+    // Newer DB (UUID_C) is a SYMLINK to an outside real DB -> must NOT be copied
+    symlinkSync(outsideDb, join(srcConv, `${UUID_C}.db`));
+    // Next-newest DB (UUID_B) is a real DB whose -wal is a SYMLINK to an outside file -> DB is INELIGIBLE
+    makeConvDb(srcConv, UUID_B, w.workDir, Date.UTC(2026, 11, 21, 11));
+    symlinkSync(outsideSecretFile, join(srcConv, `${UUID_B}.db-wal`));
+    // Oldest DB (UUID_A) is a real DB with NO symlinked WAL -> eligible, but its annotation and brain entries are symlinks
+    makeConvDb(srcConv, UUID_A, w.workDir, Date.UTC(2026, 11, 21, 10));
+    mkdirSync(join(w.acct(null), "annotations"), { recursive: true });
+    symlinkSync(outsideSecretFile, join(w.acct(null), "annotations", `${UUID_A}.pbtxt`));
+    const brainSrc = join(w.acct(null), "brain", UUID_A);
+    mkdirSync(brainSrc, { recursive: true });
+    writeFileSync(join(brainSrc, "real.md"), "safe-note");
+    symlinkSync(outsideSecretFile, join(brainSrc, "sym-file.txt"));
+    symlinkSync(outsideSecretDir, join(brainSrc, "sym-dir"));
+
+    // Workspace-scan migration must reject UUID_C (symlinked .db) and UUID_B (symlinked .db-wal),
+    // pick UUID_A, and skip the symlinked annotation + symlinked brain file/dir.
+    const a1 = w.makeAgent("sym-mig-ws");
+    const agyHome1 = ensureAntigravityAgentHome(a1.instanceDir);
+    const res1 = migrateLegacyAntigravityConversation({
+      instanceDir: a1.instanceDir,
+      agyHome: agyHome1,
+      sourceAccountFolder: w.acct(null),
+      sourceProfile: null,
+      workingDirectory: w.workDir,
+    });
+    expect(res1).toEqual({ status: "migrated", conversationId: UUID_A, source: "workspace" });
+    expect(existsSync(join(agyHome1, "conversations", `${UUID_A}.db`))).toBe(true);
+    expect(existsSync(join(agyHome1, "conversations", `${UUID_B}.db`))).toBe(false);
+    expect(existsSync(join(agyHome1, "conversations", `${UUID_B}.db-wal`))).toBe(false);
+    expect(existsSync(join(agyHome1, "conversations", `${UUID_C}.db`))).toBe(false);
+    expect(existsSync(join(agyHome1, "annotations", `${UUID_A}.pbtxt`))).toBe(false);
+    expect(readFileSync(join(agyHome1, "brain", UUID_A, "real.md"), "utf8")).toBe("safe-note");
+    expect(existsSync(join(agyHome1, "brain", UUID_A, "sym-file.txt"))).toBe(false);
+    expect(existsSync(join(agyHome1, "brain", UUID_A, "sym-dir"))).toBe(false);
+
+    // Recorded session-id pointing at a DB with a symlinked -wal is also ineligible (falls back / never copies symlinked WAL)
+    const a2 = w.makeAgent("sym-mig-rec-wal");
+    writeFileSync(join(a2.instanceDir, "session-id"), UUID_B);
+    const agyHome2 = ensureAntigravityAgentHome(a2.instanceDir);
+    const res2 = migrateLegacyAntigravityConversation({
+      instanceDir: a2.instanceDir,
+      agyHome: agyHome2,
+      sourceAccountFolder: w.acct(null),
+      sourceProfile: null,
+      workingDirectory: w.workDir,
+    });
+    expect(res2).toEqual({ status: "migrated", conversationId: UUID_A, source: "workspace" });
+    expect(existsSync(join(agyHome2, "conversations", `${UUID_B}.db`))).toBe(false);
+
+    // A symlinked brain/<id> root directory itself is also skipped
+    rmSync(brainSrc, { recursive: true, force: true });
+    symlinkSync(outsideSecretDir, brainSrc);
+    const a3 = w.makeAgent("sym-mig-brain-root");
+    const agyHome3 = ensureAntigravityAgentHome(a3.instanceDir);
+    const res3 = migrateLegacyAntigravityConversation({
+      instanceDir: a3.instanceDir,
+      agyHome: agyHome3,
+      sourceAccountFolder: w.acct(null),
+      sourceProfile: null,
+      workingDirectory: w.workDir,
+    });
+    expect(res3).toEqual({ status: "migrated", conversationId: UUID_A, source: "workspace" });
+    expect(existsSync(join(agyHome3, "brain", UUID_A))).toBe(false);
   });
 });
