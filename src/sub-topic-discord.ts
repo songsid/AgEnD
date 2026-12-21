@@ -160,6 +160,11 @@ export class SubTopicDiscord {
     });
   }
 
+  ownsThread(name: string, route: ChildRoute, id: string): boolean {
+    const b = this.bindings.get(name);
+    return !!b && b.starter === id && !!b.first && !b.closed && !b.closing && matches(b, route) && route.current();
+  }
+
   /** Even a stale binding consumes the route. It must never fall through to General or Classic. */
   receive(msg: InboundMessage, resolve: (name: string) => ChildRoute | undefined,
     deliver: (name: string, current: () => boolean, recheck: () => Promise<boolean>) => Promise<void>): Promise<void> | undefined {

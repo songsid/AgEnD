@@ -27,6 +27,11 @@ export class DiscordSubTopic {
     return { client, parent, me };
   }
 
+  async verifyRoom(target: DiscordThreadTarget): Promise<boolean> {
+    try { await this.parent(target); return true; }
+    catch { return false; }
+  }
+
   async starter(target: DiscordThreadTarget, title: string, nonce: string, current: () => boolean, reserve?: () => void) {
     const { parent } = await this.parent(target, true);
     if (!current()) throw Error("stale binding");

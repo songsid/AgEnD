@@ -28,7 +28,7 @@
 | `/start` | ✓ | R | R | R | H:start |
 | `/stop` | ✓ | R | R | H:C | R |
 | `/chat` | ✓ | R | R | H:A | R |
-| `/subtopic` | ✓ | R | H:F | R | R |
+| `/subtopic` | ✓ | R | H:F | H:F | R |
 | `/q` | ✓ | H:A | H:A | R | R |
 | `/load` | ✓ | R | R | H:C | R |
 | `/pause` | ✓ | H:F | H:F | H:F/C | R |

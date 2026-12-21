@@ -44,6 +44,9 @@ export interface SubTopicLineMeta {
 }
 
 export interface SubTopicHost {
+  classicParent?(name: string): InstanceConfig | undefined;
+  verifyRoom?(name: string): Promise<boolean>;
+  foldOrigin?(child: string, parent: string): void;
   instances(): Record<string, InstanceConfig>;
   save(): void;
   dataDir: string;
@@ -155,7 +158,7 @@ export class SubTopicController {
 
   private config(name: string): InstanceConfig | undefined {
     const all = this.host.instances();
-    return Object.hasOwn(all, name) ? all[name] : undefined;
+    return Object.hasOwn(all, name) ? all[name] : this.host.classicParent?.(name);
   }
   private record(name: string): SubTopicRecord | null { return subTopicOf(this.config(name)); }
   private setRecord(name: string, change: (r: SubTopicRecord) => void): void {
@@ -180,6 +183,9 @@ export class SubTopicController {
   }
 
   private parentCurrent(child: InstanceConfig): boolean {
+    const room = subTopicOf(child)?.room;
+    if (room !== undefined) return !!room && this.host.classicParent?.(child.parent!)?.agent_nonce === room;
+    if (!Object.hasOwn(this.host.instances(), child.parent!)) return false;
     const parent = this.config(child.parent!);
     return !!parent && (!child.creator_nonce || child.creator_nonce === parent.agent_nonce);
   }
@@ -248,6 +254,9 @@ export class SubTopicController {
     if (!parentConfig) return { error: `unknown agent: ${input.parent}` };
     if (subTopicOf(parentConfig) || parentConfig.parent) return { error: SUB_TOPIC_DEPTH_REFUSAL };
     if (parentConfig.runtime === "windows") return { error: "sub-topics are not available for Windows agents" };
+    const classic = !Object.hasOwn(this.host.instances(), input.parent);
+    if (classic && (!parentConfig.agent_nonce || !await this.host.verifyRoom?.(input.parent)
+      || this.host.classicParent?.(input.parent)?.agent_nonce !== parentConfig.agent_nonce)) return { error: "Room unavailable" };
     const title = cleanTitle(input.title);
     if (!title) return { error: SUB_TOPIC_TITLE_REFUSAL, code: "sub_topic_title" };
     const brief = typeof input.brief === "string" ? input.brief.trim().slice(0, SUB_TOPIC_BRIEF_MAX) : "";
@@ -319,7 +328,9 @@ export class SubTopicController {
       } catch (err) { return { error: managed ? WORKSPACE_REFUSAL : `the sub-topic's folder could not be made: ${(err as Error).message}` }; }
       args.directory = childDir;
     }
+    if (classic) inherited.channel_id = parentConfig.channel_id;
     const record: SubTopicRecord = {
+      ...(classic ? { room: pin } : {}),
       ...(input.discord === false ? { discord: false } : {}),
       title, started_by: input.startedBy, started_at: this.iso(), state: "open", folder,
       ...(branch ? { branch } : {}), ...(input.branchMessage ? { branch_message: input.branchMessage } : {}),
@@ -361,6 +372,7 @@ export class SubTopicController {
     const config = this.config(parent);
     if (!config) return { error: `unknown agent: ${parent}` };
     if (subTopicOf(config) || config.parent) return { error: SUB_TOPIC_DEPTH_REFUSAL };
+    if (!Object.hasOwn(this.host.instances(), parent)) return { error: "Room proposals are unavailable" };
     const title = cleanTitle(input.title);
     if (!title) return { error: SUB_TOPIC_TITLE_REFUSAL };
     const id = randomBytes(9).toString("base64url");
@@ -441,6 +453,7 @@ export class SubTopicController {
   close(child: string): { ok: true } | { error: string } {
     const r = this.record(child);
     if (!r) return { error: `not a sub-topic: ${child}` };
+    if (r.room !== undefined && !this.parentCurrent(this.config(child)!)) return { error: "Room unavailable" };
     if (r.state !== "open") return { error: `${child} is already ${r.state}` };
     this.setRecord(child, rec => { rec.state = "closing"; rec.closing_at = this.iso(); });
     this.startClose(child);
@@ -526,6 +539,7 @@ export class SubTopicController {
     // The text is the line as it reads without the page (search, the public link); the page words it from `meta`.
     const text = `Sub-topic archived: ${r.title}\n${conclusion ?? "It was archived without a conclusion, because the conclusion turn didn't finish."}`;
     if (this.parentCurrent(config)) {
+      if (r.room && conclusion !== null) this.host.foldOrigin!(child, parent);
       this.host.chatLine(parent, text, { label: r.title, route: `/ui/chat/${encodeURIComponent(child)}` }, { kind: "closed", child, title: r.title, conclusion, ...(uncommitted ? { uncommitted } : {}) });
       this.hold(parent, conclusion !== null ? { kind: "closed", title: r.title, child, text: conclusion } : { kind: "closed_no_conclusion", title: r.title, child });
     }

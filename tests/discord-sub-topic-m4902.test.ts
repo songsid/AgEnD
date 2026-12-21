@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { type Client, ChannelType, MessageFlags, MessageType, PermissionFlagsBits as P, Status } from "discord.js";
@@ -7,6 +7,9 @@ import { afterEach, expect, it, vi } from "vitest";
 import { DiscordAdapter } from "../src/channel/adapters/discord.js";
 import { SubTopicDiscord } from "../src/sub-topic-discord.js";
 import { FleetManager } from "../src/fleet-manager.js";
+import { DeliveryOutbox } from "../src/delivery-outbox.js";
+import { dispatchAgentOperation } from "../src/agent-endpoint.js";
+import { nativeHumanOrigin } from "../src/human-delivery-receipts.js";
 import { AdapterWorld } from "../src/adapter-world.js";
 import { t } from "../src/locale.js";
 
@@ -501,4 +504,252 @@ it("returns localized title, depth and cap refusals without creating a child", a
     sub_topic: { title: "Plan", started_at: "today", state: "open", folder: "folder" } };
   expect(await issue()).toBe(t("subtopic.limit"));
   expect(create).not.toHaveBeenCalled();
+});
+
+async function roomRig() {
+  const rig = await slashRig();
+  const { fm, h, config } = rig;
+  const room = { adapterId: "discord", channelId: "2", instanceName: "room", createdAt: "registration",
+    restrictedMode: true, webEcho: true };
+  config.instances = {};
+  fm.routing.rebuild(config);
+  fm.classicChannels = {
+    getAll: () => [room], getBackendByInstance: () => "codex", getModel: () => "room-model",
+    // Only the parent is a registered Classic room. Its child uses the thread bridge.
+    getChannelIdByInstance: (name: string) => name === room.instanceName ? room.channelId : undefined,
+    getAdapterIdByInstance: (name: string) => name === room.instanceName ? room.adapterId : undefined,
+    isClassicChannel: (id: string, adapter: string) => id === room.channelId && adapter === room.adapterId,
+    getInstanceByChannel: () => room.instanceName, isAdmin: () => true,
+  };
+  mkdirSync(join(h.dir, "workspaces", "room"), { recursive: true });
+  return { ...rig, room };
+}
+
+it("requires Fleet admin on the owning guild even for a ClassicBot admin", async () => {
+  const { issue, create, room, h, ctl } = await roomRig();
+  expect(await issue({ user: { id: "other", bot: false } })).toBe(t("admin.required"));
+  await issue({ guildId: "elsewhere" });
+  room.webEcho = false;
+  expect(await issue()).toBe(t("subtopic.sharing_off"));
+  h.parent.guildId = "elsewhere";
+  expect(await ctl.start({ parent: "room", title: "Web", startedBy: "Admin", discord: false })).toHaveProperty("error");
+  expect(create).not.toHaveBeenCalled();
+});
+
+it("pins a room thread to its registration and follows the live contact mode", async () => {
+  const { fm, issue, create, room, ctl, h } = await roomRig();
+  expect(await issue()).toBe(t("subtopic.created"));
+  const sub = create.mock.calls[0]![1];
+  expect(sub.inherited).toMatchObject({ model: "room-model", backend: "codex", channel_id: "discord" });
+  const route = fm.childRoute(sub.name);
+  expect(route.current()).toBe(true);
+  expect(h.starter.startThread).toHaveBeenCalledOnce();
+  expect(fm.classicContactRestricted(sub.name)).toBe(true);
+  room.restrictedMode = false;
+  expect(fm.classicContactRestricted(sub.name)).toBe(false);
+  room.createdAt = "replacement";
+  expect(fm.classicContactRestricted(sub.name)).toBe(true);
+  expect(route.current()).toBe(false);
+  expect(fm.childRoute(sub.name)).toBeUndefined();
+  expect(ctl.close(sub.name)).toHaveProperty("error");
+  expect(fm.configureClassicRestriction.bind(fm, sub.name, {})).toThrow();
+});
+
+it("refuses a room registration replaced between Discord admission and save", async () => {
+  const { issue, create, room, tell } = await roomRig();
+  create.mockImplementationOnce(async (_args: any, sub: any) => {
+    room.createdAt = "replacement";
+    return { error: sub.admit() };
+  });
+  expect(await issue()).toBe(t("subtopic.unconfirmed"));
+  expect(create).toHaveBeenCalledOnce();
+  expect(tell).not.toHaveBeenCalled();
+});
+
+it("checks live room and thread permissions again at input and never follows an old thread", async () => {
+  const { fm, h, issue, room, create } = await roomRig();
+  expect(await issue()).toBe(t("subtopic.created"));
+  const child = create.mock.calls[0]![1].name;
+  const rows: any[] = [];
+  h.adapter.on("message", message => rows.push(message));
+  const deliver = vi.spyOn(fm as FleetManager, "deliverHumanToInstance").mockResolvedValue(false);
+  h.userPermits.thread &= ~P.SendMessagesInThreads;
+  h.send();
+  await fm.receiveChildText(rows[0]);
+  expect(deliver).not.toHaveBeenCalled();
+  h.userPermits.thread |= P.SendMessagesInThreads;
+  h.send({ id: "7" });
+  await fm.receiveChildText(rows[1]);
+  expect(deliver).toHaveBeenCalledOnce();
+  expect(deliver.mock.calls[0]![0]).toBe(child);
+  const controls = deliver.mock.calls[0]![4] as any;
+  expect(await controls.beforeInput()).toBe(true);
+  h.userPermits.parent &= ~P.ViewChannel;
+  expect(await controls.beforeInput()).toBe(false);
+  h.userPermits.parent |= P.ViewChannel;
+  room.channelId = "8";
+  expect(controls.stillCurrent()).toBe(false);
+  h.send({ id: "8" });
+  await fm.receiveChildText(rows[2]);
+  expect(deliver).toHaveBeenCalledOnce();
+});
+
+it("keeps the native thread requester and checks the exact binding on scoped contact recovery", async () => {
+  const { fm, h, issue, room, create } = await roomRig();
+  expect(await issue()).toBe(t("subtopic.created"));
+  const child = create.mock.calls[0]![1].name;
+  const rows: any[] = [];
+  h.adapter.on("message", message => rows.push(message));
+  h.send();
+  const box = new DeliveryOutbox(join(h.dir, "child.db"), "boot", { requestContextDispatchVersion: 1 });
+  try {
+    box.activateRequestContextBarrier();
+    Object.assign(fm, { deliveryOutbox: box, managerBootId: "boot", ensureDeliveryOutbox: () => {} });
+    const admit = fm.makeRequestContextHumanAdmission();
+    const receipt = admit(child, { type: "fleet_inbound", meta: { chat_id: "1", thread_id: "3" } }, rows[0].humanOrigin, "Hello");
+    const root = box.requestContextHumans.read(receipt.receipt_id)!.context;
+    expect(root.ingress).toBe("restricted-room");
+    expect(root.initiatingActor).toMatchObject({ platform: "discord", userId: "user" });
+    expect(fm.requestContextNativeAdmissionCurrent(root)).toBe(true);
+    room.restrictedMode = false;
+    expect(fm.requestContextSourceRoomRestricted(root)).toBe(false);
+    room.createdAt = "replacement";
+    expect(fm.requestContextNativeAdmissionCurrent(root)).toBe(false);
+  } finally { box.close(); }
+});
+
+it.each(["removed", "replaced"])("isolates a %s room's retained child from Fleet contact views and future owners", async change => {
+  const { fm, issue, room, create, config } = await roomRig();
+  expect(await issue()).toBe(t("subtopic.created"));
+  const child = create.mock.calls[0]![1].name;
+  config.instances.worker = { working_directory: fm.dataDir };
+  const box = fm.contactService().host.store;
+  box.inheritOrigin("worker", { kind: "unknown", people: [], receiptIds: [], chain: ["worker"] });
+  const old = fm.contactGeneration(child);
+  const current = fm.contactGeneration("worker");
+  expect(fm.contactState().retained_origins).toContainEqual(expect.objectContaining({ target: "worker" }));
+  if (change === "removed") fm.classicChannels.getAll = () => [];
+  else room.createdAt = "replacement";
+
+  expect(fm.contactState().retained_origins).toContainEqual(expect.objectContaining({ target: "worker" }));
+  expect(fm.contactSnapshotGeneration(child)).not.toBe(old);
+  expect(() => fm.contactService().host.generation(child)).toThrow("Room unavailable");
+  const receipt = vi.spyOn(fm, "humanReceiptPayload");
+  expect(await fm.deliverHumanToInstance(child, { type: "fleet_inbound" }, undefined, "Hello")).toBe(false);
+  expect(receipt).not.toHaveBeenCalled();
+  expect(fm.contactGeneration("worker")).toBe(current);
+  expect(fm.checkToolPermission("ipc-outbound", child, "reply").allowed).toBe(false);
+  expect(await fm.deliverToInstance(child, { type: "fleet_inbound" })).toBe(false);
+
+  const beforeStart = vi.fn();
+  fm.requestContextFactoryOwner = { current: () => true, beforeStart };
+  const work = new Map([[child, { incarnation: old }], ["worker", { incarnation: current }]]);
+  if (change === "replaced") work.set("room", { incarnation: fm.contactGeneration("room") });
+  vi.spyOn(fm.deliveryOutbox, "requestContextWork", "get").mockReturnValue({ read: (name: string) => work.get(name) });
+  await fm.prepareRequestContextFutureOwners();
+  expect(beforeStart).toHaveBeenCalledWith("worker", expect.anything());
+  expect(beforeStart).not.toHaveBeenCalledWith(child, expect.anything());
+  expect(fm.requestContextOwnersReady()).toBe(true);
+  work.set("worker", { incarnation: "stale" });
+  expect(fm.requestContextOwnersReady()).toBe(false);
+});
+
+async function roomOutput() {
+  const { fm, h, issue, create } = await roomRig();
+  expect(await issue()).toBe(t("subtopic.created"));
+  const child = create.mock.calls[0]![1].name;
+  const frames: any[] = [];
+  fm.instanceIpcClients.set(child, { send: (frame: any) => { frames.push(frame); return true; } });
+  const direct = vi.spyOn(h.adapter, "sendText").mockResolvedValue({ chatId: "1", messageId: "90" });
+  const react = vi.spyOn(h.adapter, "react").mockResolvedValue(undefined);
+  const edit = vi.spyOn(h.adapter, "editMessage").mockResolvedValue(undefined);
+  const ipc = async (tool: string, args: Record<string, unknown>) => {
+    const requestId = frames.length + 1;
+    await fm.handleOutboundFromInstance(child, { type: "fleet_outbound", requestId, tool, args });
+    return vi.waitUntil(() => frames.find(frame => frame.requestId === requestId));
+  };
+  return { fm, h, child, ipc, direct, react, edit };
+}
+
+it("refuses direct room child reactions, edits and restricted files through IPC and the agent endpoint", async () => {
+  const { fm, h, child, ipc, direct, react, edit } = await roomOutput();
+  const count = h.posts.length;
+  const refusal = { error: "Room sub-topics support text replies only" };
+  for (const [tool, op, args] of [
+    ["react", "react", { message_id: "6", emoji: "👍" }],
+    ["edit_message", "edit", { message_id: "6", text: "edited" }],
+    ["reply", "reply", { text: "attachment", files: [join(h.dir, "fixture.txt")] }],
+  ] as const) {
+    expect(await ipc(tool, { ...args })).toMatchObject(refusal);
+    expect(await dispatchAgentOperation(fm, child, op, { ...args })).toMatchObject(refusal);
+  }
+  vi.spyOn(fm, "captureWebOnlyReply").mockReturnValue(undefined);
+  expect(await dispatchAgentOperation(fm, child, "reply", { text: "no sink" })).toMatchObject(refusal);
+  expect(direct).not.toHaveBeenCalled();
+  expect(react).not.toHaveBeenCalled();
+  expect(edit).not.toHaveBeenCalled();
+  expect(h.posts).toHaveLength(count);
+  expect(fm.webChatHistory.list(child)).toHaveLength(0);
+});
+
+it("routes an owned Discord room child reply through web history and exactly one thread echo", async () => {
+  const { fm, h, child, ipc, direct } = await roomOutput();
+  const count = h.posts.length;
+  const target = { adapterId: "discord", chatId: "1", threadId: "3" };
+  const replyRoute = { target, current: () => true };
+  fm.requestContextPolicy = { assert: vi.fn() };
+  vi.spyOn(fm, "requestContextCallOf").mockReturnValue({ replyRoute, current: () => true });
+  const response = await ipc("reply", { text: "Thread answer" });
+  expect(response.error).toBeUndefined();
+  expect(fm.requestContextPolicy.assert).toHaveBeenCalledWith(expect.objectContaining({ replyRoute }));
+  await vi.waitFor(() => expect(h.posts).toHaveLength(count + 1));
+  expect(h.thread.send).toHaveBeenLastCalledWith(expect.objectContaining({ content: "Thread answer" }));
+  expect(fm.webChatHistory.list(child).map((row: any) => row.text)).toEqual(["Thread answer"]);
+  expect(direct).not.toHaveBeenCalled();
+});
+
+it("blocks an open room child's system delivery before dispatch and again at the input boundary", async () => {
+  const { fm, issue, room, create } = await roomRig();
+  expect(await issue()).toBe(t("subtopic.created"));
+  const child = create.mock.calls[0]![1].name;
+  const send = vi.spyOn(fm, "sendWhenConnected").mockResolvedValue(true);
+  const deliver = () => fm.deliverToInstance(child, { type: "fleet_inbound", content: "Conclusion", meta: {} },
+    { subTopicSystem: true, waitForIdle: false });
+  expect(await deliver()).toBe(true);
+  send.mockImplementationOnce(async (_n: unknown, _p: unknown, _epoch: unknown, current: any) => {
+    room.createdAt = "replacement";
+    return current();
+  });
+  expect(await deliver()).toBe(false);
+  expect(fm.fleetConfig.instances[child].sub_topic.state).toBe("open");
+  expect(await deliver()).toBe(false);
+  expect(send).toHaveBeenCalledTimes(2);
+});
+
+it("rejects a different native thread or channel in the same guild at admission and recovery", async () => {
+  const { fm, h, issue, create } = await roomRig();
+  expect(await issue()).toBe(t("subtopic.created"));
+  const child = create.mock.calls[0]![1].name;
+  const box = new DeliveryOutbox(join(h.dir, "other-thread.db"), "boot", { requestContextDispatchVersion: 1 });
+  try {
+    box.activateRequestContextBarrier();
+    Object.assign(fm, { deliveryOutbox: box, managerBootId: "boot", ensureDeliveryOutbox: () => {} });
+    const admit = fm.makeRequestContextHumanAdmission();
+    for (const roomId of ["3", "2", "9"]) {
+      const basis = { kind: "guild" as const, id: "1", roomId };
+      const origin = nativeHumanOrigin("discord", "discord", "user", "Ann", false, "msg-" + roomId, undefined, basis)!;
+      if (roomId !== "3") expect(() => admit(child, { type: "fleet_inbound", meta: { chat_id: "1", thread_id: "3" } }, origin, "Hello"))
+        .toThrow("Accepted Classic admission basis is unavailable");
+      // Persist independent evidence, bypassing the admission under test to exercise recovery itself.
+      const saved = box.createHumanReceiptWithRequestContext({
+        targetInstance: child, originalBody: "Hello", origin, inputKind: "fleet_inbound", managerBootId: "boot",
+      }, {
+        incarnation: fm.contactGeneration(child), room: { restricted: true }, web: null,
+        classic: { ...basis, adapterId: "discord" }, platform: () => "discord",
+        route: { kind: "room", adapterId: "discord", chatId: "1", threadId: roomId },
+      });
+      expect(saved.context.ingress).toBe("restricted-room");
+      expect(fm.requestContextNativeAdmissionCurrent(saved.context)).toBe(roomId === "3");
+    }
+  } finally { box.close(); }
 });
