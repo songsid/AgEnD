@@ -138,7 +138,8 @@ import { buildFleetInstructions } from "./instructions.js";
 import { SubagentService } from "./subagent-service.js";
 import { QuotaNotices, type QuotaNoticePolicy } from "./usage/quota-notices.js";
 import { quotaNoticeRule } from "./quota-notice-config.js";
-import { setUsageWaitLogger, usageRefreshContext, onUsageSnapshot, tokenRefusedUsageProviderIds, usageReadsTokenRefused } from "./usage/usage-api.js";
+import { setUsageAttemptLogger } from "./usage/vendor-attempts.js";
+import { setRunningUsageProviders, setUsageWaitLogger, usageRefreshContext, onUsageSnapshot, tokenRefusedUsageProviderIds, usageReadsTokenRefused } from "./usage/usage-api.js";
 import { codexLocation, codexProcessHeld, reserveCodexProcess } from "./codex-holders.js";
 import { supportsVerifiedKiroMigration, getCachedKiroCliCompatibility, kiroV1DbPath, kiroV2SessionsDir } from "./backend/kiro.js";
 import { listKiroV1Sessions, readKiroClassicLinks } from "./backend/kiro-identity.js";
@@ -12465,12 +12466,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * rows do not keep a usage card alive, while persisted paused instances do.
    * Classic channels use their effective backend merge chain, not the raw row.
    */
-  getActiveUsageProviderIds(): ReadonlySet<string> {
+  getActiveUsageProviderIds(runningOnly = false): ReadonlySet<string> {
     const providers = new Set<string>();
     // Per instance, not per backend: two agents on two kiro subscriptions are
     // two rows, and filtering by the bare backend id would hide both.
     for (const [name, backend, profile] of this.activeBackendBindings()) {
-      void name;
+      if (runningOnly && this.getInstanceStatus(name) !== "running") continue;
       const provider = usageProviderIdForBackend(backend);
       if (!provider) continue;
       providers.add(profile ? `${provider}:${profile}` : provider);
@@ -18730,6 +18731,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   private startQuotaBackgroundReads(): void {
+    setRunningUsageProviders(() => this.getActiveUsageProviderIds(true));
+    setUsageAttemptLogger(event => this.logger.info(event, "Usage vendor attempt"));
     setUsageWaitLogger(event => this.logger.info(event, "Usage read deferred"));
     if (!this.quotaNotices) {
       this.quotaNotices = new QuotaNotices({
@@ -36370,6 +36373,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (this.quotaReadTimer) { clearInterval(this.quotaReadTimer); this.quotaReadTimer = null; }
     if (this.capacityTimer) { clearInterval(this.capacityTimer); this.capacityTimer = null; }
     setCapacityLookup(null);
+    setRunningUsageProviders(null);
+    setUsageAttemptLogger(null);
     setUsageWaitLogger(null);
     if (this.discordPresenceEagerTimer) { clearTimeout(this.discordPresenceEagerTimer); this.discordPresenceEagerTimer = null; }
     this.discordPresenceEagerPending = false;

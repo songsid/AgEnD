@@ -14,10 +14,11 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { FleetConfig } from "../types.js";
 import type { Logger } from "pino";
-import { antigravityCapKey, bindAntigravityLogin, retireAntigravityLogin } from "./provider-alerts.js";
+import { antigravityCapKey, bindAntigravityLogin, getProviderRateLimit, retireAntigravityLogin } from "./provider-alerts.js";
 import { currentReading, loginCurrent } from "./codex-generation.js";
 import { deferred, measured } from "./read-receipt.js";
-import { unavailableUsageCards, agyReadingBinding, agyStoreStamp, defaultUsageProviderIds, redactManagedClaudeUsage, fetchAllUsage, isHostLoginUsageProvider, isIdleUsageAccount, type ProviderUsage, type UsageMetric, type UsageStaleCause } from "./providers.js";
+import { withUsageCause } from "./vendor-attempts.js";
+import { sameUsageStore, unavailableUsageCards, agyReadingBinding, agyStoreStamp, defaultUsageProviderIds, redactManagedClaudeUsage, fetchAllUsage, isHostLoginUsageProvider, isIdleUsageAccount, type ProviderUsage, type UsageMetric, type UsageStaleCause } from "./providers.js";
 import { museUsageRevision } from "../muse-usage-relay.js";
 import { credentialProfileLogin } from "../backend/credential-profile.js";
 import { hostFacts } from "../cli-registry.js";
@@ -104,6 +105,31 @@ export function onUsageSnapshot(observer: (payload: UsagePayload) => void): () =
 }
 
 const CACHE_MS = 5 * 60 * 1000;
+const IDLE_CACHE_MS = 30 * 60_000;
+let runningProviders: (() => ReadonlySet<string>) | null = null;
+export function setRunningUsageProviders(get: typeof runningProviders): void {
+  runningProviders = get;
+}
+
+/** A local inventory change does not reset the clock of a vendor read.
+ * Without live activity information use the shorter active interval. */
+function readUntil(row: ProviderUsage, running: ReadonlySet<string> | undefined): number {
+  const read = row.read;
+  if (!read || (read.source !== "service" && read.source !== "signin") ||
+      read.result === "waiting" || read.result === "busy" || row.transient) return 0;
+  if (row.errorI18n?.key === "usage.error.agy_cap" || row.hintI18n?.key === "usage.error.agy_cap") {
+    return getProviderRateLimit(row.id.toLowerCase())?.resetsAtMs ?? 0;
+  }
+  const at = Date.parse(read.completedAt);
+  let until = at + (running && !running.has(row.id) ? IDLE_CACHE_MS : CACHE_MS);
+  for (const metric of row.metrics) {
+    if (metric.resetKind === "expiry") continue;
+    const reset = Date.parse(metric.resetsAt ?? "");
+    if (reset > at) until = Math.min(until, reset);
+  }
+  return until;
+}
+
 /** Token rollover is routine and normally heals within seconds. */
 const TRANSIENT_CACHE_MS = 30 * 1000;
 /**
@@ -524,8 +550,20 @@ function json(res: ServerResponse, code: number, body: unknown): void {
 
 // Keep the batch clock independent of account waits. Retiring a login
 // removes its extension immediately without shifting any other deadline.
-function batchFresh(snapshot: { baseUntil: number }, now: number) {
-  return now < snapshot.baseUntil || [...retryAfterUntil.values()].some(until => now < until);
+function batchFresh(snapshot: UsageCache, now: number) {
+  if ([...retryAfterUntil.values()].some(until => now < until)) return true;
+  if (now >= snapshot.baseUntil) return false;
+  // An idle login may have gained a running agent since the last batch.
+  // Only consult the fleet when a carried row has reached its active age.
+  if (runningProviders) {
+    let running: ReadonlySet<string> | undefined;
+    for (const row of snapshot.payload.providers) {
+      if (!row.read || snapshot.pending.has(row.id) || now - Date.parse(row.read.completedAt) < CACHE_MS) continue;
+      running ??= runningProviders();
+      if (running.has(row.id) && readUntil(row, running) > 0) return false;
+    }
+  }
+  return true;
 }
 
 async function usage(force: boolean, allowStale = false): Promise<UsagePayload> {
@@ -646,7 +684,7 @@ function batchRows(raw: UsagePayload, waits?: Map<string, number>): UsagePayload
 /** A passive cache hit can finish a previously skipped row. Leave the batch
  * clock, expiry, other receipts and manual budgets alone. */
 async function refreshDue(snapshot: UsageCache, due: Set<string>): Promise<UsageCache | void> {
-  const fresh = await fetchAllUsage(undefined, undefined, false, id => due.has(id), { includeIdleDefaults: true });
+  const fresh = await withUsageCause("deferred", () => fetchAllUsage(undefined, undefined, false, id => due.has(id), { includeIdleDefaults: true }));
   configKeyMemo = null;
   if (!currentSnapshot(snapshot)) {
     snapshot.invalidationLogged = true;
@@ -679,6 +717,8 @@ async function readBatch(owner: UsageOwner, force: boolean): Promise<{ snapshot:
   // Never reuse a whole snapshot across owners or trust an unknown config.
   const previous = owner.configKey !== null && cache?.owner.configKey != null ? cache.payload : undefined;
   const saved = new Map(previous?.providers.map(p => [p.id, p]));
+  const running = runningProviders?.();
+  const reused = new Map<string, ProviderUsage>();
   const held = new Map<string, ProviderUsage>();
   const order: string[] = [];
   const waits = new Map<string, number>();
@@ -724,18 +764,26 @@ async function readBatch(owner: UsageOwner, force: boolean): Promise<{ snapshot:
       }
       return false;
     }
+    const prior = saved.get(id);
+    if (!force && prior && prior.profile === tags.profile && prior.defaultLogin === tags.defaultLogin
+      && readUntil(prior, running) > now && sameUsageStore(prior, now)) {
+      // Only newly enumerated tags can describe the current bindings.
+      const { noAgents, backend, ...reading } = prior;
+      reused.set(id, { ...reading, ...tags });
+      return false;
+    }
     if (force) batchForcedAt.set(id, now);
     return true;
   }, { includeIdleDefaults: true });
   const transient = hasTransientEmpty(fresh); // Inspect before a last-good row masks a token rollover.
   const snapshot = batchRows(fresh, waits);
-  if (!waits.size) return { snapshot, answer: snapshot, attempted: true, transient };
+  if (!waits.size && !reused.size) return { snapshot, answer: snapshot, attempted: true, transient };
   const attempted = order.length > waits.size;
   // Observers use fetchedAt when a service has no observation timestamp.
   // Only the panel and cache may include deferred rows under this batch clock.
   const observed = { ...snapshot };
   const updated = new Map(snapshot.providers.map(p => [p.id, p]));
-  snapshot.providers = order.flatMap(id => (waits.has(id) ? held : updated).get(id) ?? []);
+  snapshot.providers = order.flatMap(id => reused.get(id) ?? (waits.has(id) ? held : updated).get(id) ?? []);
   if (!attempted && previous) snapshot.fetchedAt = previous.fetchedAt;
   const answer = { ...snapshot, providers: snapshot.providers.map(p => {
     const until = waits.get(p.id);
@@ -758,7 +806,9 @@ function fetchFor(owner: UsageOwner, effectiveForce: boolean, again: () => Promi
 
 function startBatch(owner: UsageOwner, effectiveForce = false): Promise<UsagePayload> {
   const startedAt = Date.now();
-  const promise = readBatch(owner, effectiveForce)
+  const cause = effectiveForce ? "manual" : !cache ? "cold" : cache.owner.configKey !== owner.configKey ? "config"
+    : cache.owner.museRevision !== owner.museRevision ? "muse" : "scheduled";
+  const promise = withUsageCause(cause, () => readBatch(owner, effectiveForce))
     .then(({ snapshot: resolved, answer, observed = resolved, attempted, transient, pending = new Set<string>() }) => {
       if (!attempted) {
         if (cache && sameOwner(cache.owner, owner)) cache.pending = pending;
@@ -766,9 +816,16 @@ function startBatch(owner: UsageOwner, effectiveForce = false): Promise<UsagePay
       }
       if (effectiveForce) lastForcedFetchStartedAt = startedAt;
       const at = Date.now();
+      // A partial batch must not extend another account's original deadline.
+      const running = runningProviders?.();
+      let baseUntil = at + (transient ? TRANSIENT_CACHE_MS : CACHE_MS);
+      for (const row of resolved.providers) {
+        if (pending.has(row.id)) continue; // cooldowns use their own refreshDue clock
+        const until = readUntil(row, running);
+        if (until > 0) baseUntil = Math.min(baseUntil, until);
+      }
       cache = {
-        at,
-        baseUntil: at + (transient ? TRANSIENT_CACHE_MS : CACHE_MS),
+        at, baseUntil,
         payload: resolved, pending,
         owner,
       };
@@ -832,7 +889,7 @@ async function readNewAntigravityLogin(slot: string, profile: string | null, onF
       const rows = snapshot.payload.providers;
       const index = rows.findIndex(p => p.id.toLowerCase() === slot);
       const id = rows[index]?.id ?? (profile ? `antigravity:${profile}` : slot);
-      const result = await fetcher(undefined, id);
+      const result = await withUsageCause("sign-in", () => fetcher(undefined, id));
       if (!owns()) return;
       const [fresh] = withStaleFallback({ ...result, providers: result.providers.filter(p => p.id === id) }).providers;
       const providers = rows.slice();
@@ -1027,7 +1084,7 @@ export async function refreshUsageAccount(
   }
   const read = Promise.resolve().then(async () => {
     if (!owns() || !visible()) return;
-    const result = await fetchAllUsage(undefined, id, checked, undefined, { includeIdleDefaults: adminPanel && id === "kiro" });
+    const result = await withUsageCause("row", () => fetchAllUsage(undefined, id, checked, undefined, { includeIdleDefaults: adminPanel && id === "kiro" }));
     if (!owns()) return;
     if (!result.providers.every(currentReading)) return;
     const receipt = result.providers[0]?.read;
