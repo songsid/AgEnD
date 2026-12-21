@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { writeMuseUsageSnapshot } from "../src/muse-usage-relay.js";
 import { clearProviderRateLimitsForTests, reportProviderRateLimit } from "../src/usage/provider-alerts.js";
-import { fetchAntigravityUsage, fetchCodexUsage, setUsageProvidersForTests } from "../src/usage/providers.js";
+import { fetchAntigravityUsage, fetchClaudeUsage, fetchCodexUsage, setUsageProvidersForTests } from "../src/usage/providers.js";
 import { getUsageSnapshot, onUsageSnapshot, refreshUsageAccount, setRunningUsageProviders, setUsageFetcherForTests } from "../src/usage/usage-api.js";
 import { setUsageAttemptLogger, usageFetch, withUsageCause } from "../src/usage/vendor-attempts.js";
 
@@ -144,4 +144,21 @@ it("counts all three Antigravity calls and respects a local cap and its reset du
   clock(3);
   expect((await getUsageSnapshot()).providers[0]?.stale).toBeFalsy();
   expect(events.slice(3)).toEqual(Array(3).fill("antigravity/scheduled"));
+});
+
+it("an expired Claude file cannot vouch for a fallback environment login across revisions", async () => {
+  vi.stubEnv("CLAUDE_HOME", home);
+  vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN", "fallback");
+  setUsageProvidersForTests([{ id: "claude", name: "Claude", fetch: fetchClaudeUsage }]);
+  writeFileSync(join(home, ".credentials.json"), JSON.stringify({
+    claudeAiOauth: { accessToken: "file", expiresAt: start + 2 * minute },
+  }));
+  const http = vi.fn(async () => Response.json({ five_hour: { utilization: 25 } }));
+  vi.stubGlobal("fetch", http);
+  for (let i = 0; i < 4; i++) {
+    clock(i);
+    writeFileSync(join(home, "fleet.yaml"), "#".repeat(i + 1));
+    await getUsageSnapshot();
+    expect(http).toHaveBeenCalledTimes([1, 1, 2, 3][i]!);
+  }
 });

@@ -646,9 +646,12 @@ export async function fetchClaudeUsage(storeHome?: string, scope: UsageFetchScop
     const loginFile = join(profileHome, ".credentials.json");
     try { scope.onLoginBound?.(bindLogin(loginFile, readFileSync(loginFile))); } catch { /* no login file: nothing to bind */ }
   }
+  const shared = process.env.CLAUDE_HOME || process.env.CLAUDE_CONFIG_DIR?.trim() || join(homedir(), ".claude");
+  const sharedFile = join(shared, ".credentials.json");
+  const stamp = profileHome === null ? usageFileStamp(sharedFile) : undefined;
   const file = profileHome !== null
     ? await readClaudeProfileLogin(profileHome)
-    : await readClaudeCredentialsFile(process.env.CLAUDE_HOME || process.env.CLAUDE_CONFIG_DIR?.trim() || join(homedir(), ".claude"));
+    : await readClaudeCredentialsFile(shared);
 
   // Read before anything else: it costs one stat per instance, needs no token,
   // and it is what keeps the panel useful when the API path cannot run at all.
@@ -694,7 +697,15 @@ export async function fetchClaudeUsage(storeHome?: string, scope: UsageFetchScop
     if (statusline) return statuslineUsage(statusline, auth.plan);
     return { status: "error", plan: auth.plan, error: auth.error, errorI18n: i18n("usage.error.claude_token_expired"), metrics: [] };
   }
-  return claudeApiUsage(auth.token, auth.plan, statusline);
+  // The default can fall through to an environment or shell token. A
+  // coincidentally present credentials file cannot vouch for that source.
+  const expiresAt = file?.expiresAt;
+  const fromFile = file?.accessToken?.trim() === auth.token && (!expiresAt || expiresAt > Date.now());
+  const result = await claudeApiUsage(auth.token, auth.plan, statusline);
+  if (stamp && fromFile) {
+    result[storeUnchanged] = () => (!expiresAt || expiresAt > Date.now()) && stamp === usageFileStamp(sharedFile);
+  }
+  return result;
 }
 
 /** `api/oauth/usage` with this token, as meters. Every API failure degrades to the statusline (when there is one). */
@@ -1115,7 +1126,6 @@ function usageFileStamp(file: string): string | undefined {
 function bindUsageStore(p: UsageProvider): (() => boolean) | undefined {
   let file: string;
   if (p.id === "grok") file = join(process.env.GROK_HOME || join(homedir(), ".grok"), "auth.json");
-  else if (p.id === "claude") file = join(process.env.CLAUDE_HOME || process.env.CLAUDE_CONFIG_DIR?.trim() || join(homedir(), ".claude"), ".credentials.json");
   else if (p.id === "kiro" || p.id.startsWith("kiro:")) {
     file = join(p.profile ? credentialProfileStoreHome(getAgendHome(), "kiro-cli", p.profile) : kiroDefaultHome(), "data.sqlite3");
   } else return;
