@@ -210,6 +210,92 @@ describe("M-4892 PR-B: mcp-remote --header extraction, NODE_TLS_REJECT_UNAUTHORI
     expect(cfg.instances.alpha.mcp_servers).toEqual(["outline"]);
     expect(cfg.defaults.mcp_servers).toEqual(["outline"]);
   });
+
+  it("sets stdioCommand: true when replacing an existing server with an identical run and only a rotated secret", () => {
+    const existingCfg = {
+      defaults: {},
+      instances: { alpha: { working_directory: "/w/a", mcp_servers: ["outline"] } },
+      mcp_servers: {
+        outline: {
+          type: "stdio", display_name: "outline", command: "npx",
+          args: ["-y", "mcp-remote", "https://outline.example.invalid/mcp", "--header", "Authorization:${MCP_HEADER_AUTHORIZATION}"],
+          env: { NODE_TLS_REJECT_UNAUTHORIZED: "0" },
+          secret_env: ["MCP_HEADER_AUTHORIZATION"],
+        },
+      },
+    };
+    const rotated = outlineServer(SYN_ROTATED);
+    const { settings } = makeRig([rotated], existingCfg);
+    const p = settings.preview("owner", rotated.key) as any;
+    // runOf(existing) === runOf(def); only fromImport carries the rotated secret value.
+    const plan = settings.plan("PUT", "/api/settings/connectors/servers/outline", {
+      import_id: p.import_id,
+      plain: ["arg:1", "arg:2", "arg:3", "arg:4", "env:NODE_TLS_REJECT_UNAUTHORIZED"],
+      extract_header_args: ["arg:5"],
+      replace_existing: true,
+    }, "owner");
+    expect(plan.stdioCommand).toBe(true);
+  });
+
+  it("binds replace_existing and extract_header_args into the confirmation fingerprint", () => {
+    const srv = outlineServer(SYN_TOKEN);
+    const { settings } = makeRig([srv]);
+    const p = settings.preview("owner", srv.key) as any;
+    const baseBody = {
+      import_id: p.import_id,
+      plain: ["arg:1", "arg:2", "arg:3", "arg:4", "env:NODE_TLS_REJECT_UNAUTHORIZED"],
+      extract_header_args: ["arg:5"],
+    };
+    const planNoReplace = settings.plan("PUT", "/api/settings/connectors/servers/outline", { ...baseBody, replace_existing: false }, "owner");
+    const planReplace = settings.plan("PUT", "/api/settings/connectors/servers/outline", { ...baseBody, replace_existing: true }, "owner");
+    expect(planNoReplace.fingerprint).not.toEqual(planReplace.fingerprint);
+    expect(planNoReplace.fingerprint).toContain(false);
+    expect(planReplace.fingerprint).toContain(true);
+
+    // Distinct extract_header_args sets produce distinct fingerprints.
+    const dual: ImportedConnector = {
+      key: "claude:user:dual", source: "claude", scope: "user", name: "dual", kind: "stdio",
+      command: "npx",
+      args: [
+        "-y", "mcp-remote", "https://outline.example.invalid/mcp",
+        "--header", `Authorization:Bearer ${SYN_TOKEN}`,
+        "--header", `X-Api-Key:${SYN_SECOND}`,
+      ],
+    };
+    const r2 = makeRig([dual]);
+    const p2 = r2.settings.preview("owner", dual.key) as any;
+    const extractBoth = r2.settings.plan("PUT", "/api/settings/connectors/servers/dual", {
+      import_id: p2.import_id, plain: ["arg:1", "arg:2", "arg:3", "arg:4", "arg:6"], extract_header_args: ["arg:5", "arg:7"],
+    }, "owner");
+    const extractOne = r2.settings.plan("PUT", "/api/settings/connectors/servers/dual", {
+      import_id: p2.import_id, plain: ["arg:1", "arg:2", "arg:3", "arg:4", "arg:6", "arg:7"], extract_header_args: ["arg:5"],
+    }, "owner");
+    expect(extractBoth.fingerprint).not.toEqual(extractOne.fingerprint);
+    expect(extractBoth.fingerprint).toContainEqual(["arg:5", "arg:7"]);
+    expect(extractOne.fingerprint).toContainEqual(["arg:5"]);
+  });
+
+  it("restricts mcp-remote header extraction strictly to recognized runners/packages before --header", () => {
+    const cases: Array<[string, ImportedConnector, boolean]> = [
+      ["npx without mcp-remote", { key: "k1", source: "claude", scope: "user", name: "k1", kind: "stdio", command: "npx", args: ["-y", "other-tool", "--header", `X-Key:${SYN_TOKEN}`] }, false],
+      ["non-runner command with mcp-remote arg", { key: "k2", source: "claude", scope: "user", name: "k2", kind: "stdio", command: "python", args: ["mcp-remote", "--header", `X-Key:${SYN_TOKEN}`] }, false],
+      ["mcp-remote only after --header", { key: "k3", source: "claude", scope: "user", name: "k3", kind: "stdio", command: "npx", args: ["-y", "other-tool", "--header", `X-Key:${SYN_TOKEN}`, "mcp-remote"] }, false],
+      ["pinned npx mcp-remote@0.1.38", { key: "k4", source: "claude", scope: "user", name: "k4", kind: "stdio", command: "npx", args: ["-y", "mcp-remote@0.1.38", "https://outline.example.invalid/mcp", "--header", `X-Key:${SYN_TOKEN}`] }, true],
+      ["direct mcp-remote binary", { key: "k5", source: "claude", scope: "user", name: "k5", kind: "stdio", command: "/usr/local/bin/mcp-remote", args: ["https://outline.example.invalid/mcp", "--header", `X-Key:${SYN_TOKEN}`] }, true],
+    ];
+    for (const [label, srv, want] of cases) {
+      const { settings } = makeRig([srv]);
+      const p = settings.preview("owner", srv.key) as any;
+      const ex = p.positions.filter((x: any) => !!x.extractable_header);
+      expect(ex.length > 0, label).toBe(want);
+      if (!want) {
+        const headerIdx = srv.args!.indexOf("--header") + 2;
+        expect(() => settings.plan("PUT", `/api/settings/connectors/servers/${srv.name}`, {
+          import_id: p.import_id, plain: [], extract_header_args: [`arg:${headerIdx}`],
+        }, "owner"), label).toThrow(expect.objectContaining({ status: 400, code: "invalid_extract" }));
+      }
+    }
+  });
 });
 
 describe("M-4892 PR-B: UI import UX (EN & zh-TW)", () => {
