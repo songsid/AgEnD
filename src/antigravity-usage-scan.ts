@@ -2,22 +2,24 @@
  * #2122 §10 step 6: Antigravity's usage — each generation's usage in its conversation databases
  * (`<GEMINI_CLI_HOME or ~/.gemini>/antigravity-cli/conversations/<id>.db`), by the workspace the conversation records.
  * Real counts, per generation, read from a protobuf stored in SQLite. There is no schema: the field numbers below are
- * tokscale's reverse engineering (sessions/antigravity_cli.rs at 669fdaee, MIT; see THIRD_PARTY_NOTICES.md), checked
- * here against the host's 41 databases written by agy 1.4.6:
+ * tokscale's reverse engineering (sessions/antigravity_cli.rs at 253254c3, including #1611, MIT; see
+ * THIRD_PARTY_NOTICES.md), checked here against the host's databases written by agy 1.4.6 and 1.6.1:
  *
- * - `gen_metadata.data` #1 chatModel: #4 usage { #1 fixed system-prompt tokens, #2 new input, #5 cache read, #9 output
- *   text, #10 thinking, #11 responseId }; #19 the model (`gemini-default` is a routing label, not a model), #21 its
- *   display label; #9.#4 a Timestamp (agy ≤ 1.1.17).
+ * - `gen_metadata.data` #1 chatModel: #4 usage { #1 model enum (MODEL_PLACEHOLDER_*, not a token count), #2 uncached
+ *   input, #3 total output (#9 + #10), #4 cache write, #5 cache read, #9 thinking/reasoning, #10 response output text,
+ *   #11 responseId }; #19 the model (`gemini-default` is a routing label, not a model), #21 its display label; #9.#4 a
+ *   Timestamp (agy ≤ 1.1.17).
  * - `steps.metadata` (step_type 15): #1 a Timestamp, #9.#11 the responseId, #20.#3 the generation index — the time of a
  *   generation that carries none.
  * - `trajectory_metadata_blob.data`: #1.#1 the workspace URI, #2 the conversation's created-at.
  *
- * Input is #1 + #2 (tokscale counts the fixed system prompt as input); output is #9 + #10, reasoning (#10) its part
- * (#9 + #10 is the total output). No cache write is recorded. Each generation is counted once (its responseId, and the
- * cursor's last index). Read-only and synchronous: it runs on a worker thread (kiro-usage-run.ts).
+ * Input is #2; cache read is #5; cache write is #4 (0 on agy 1.6.1 in practice, recorded when non-zero); reasoning is
+ * #9; response output text is #10 (falling back to max(0, #3 - #9) when #10 is absent and #3 is present), so Turn.output
+ * is outputText + reasoning. Each generation is counted once (its responseId, and the cursor's last index). Read-only
+ * and synchronous: it runs on a worker thread (kiro-usage-run.ts).
  */
 import Database from "better-sqlite3";
-import { readdirSync, statSync } from "node:fs";
+import { lstatSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Turn } from "./cache-ledger.js";
@@ -76,12 +78,19 @@ const timestamp = (buf: Uint8Array | null): number | null => {
  * The agy versions this reader's field map is checked on (design §10.4: kept behind a version check). The map is
  * reverse-engineered, so another version is not read until it is checked: its instances are "not measured".
  */
-export const ANTIGRAVITY_USAGE_VERIFIED = /^1\.4\.\d+$/;
+export const ANTIGRAVITY_USAGE_VERIFIED = /^1\.[4-6]\.\d+$/;
 /** Whether agy at this version (as AgEnD's cached CLI probe recorded it; null: not known yet) is read. */
 export function antigravityUsageSupported(version: string | null | undefined): boolean {
   const v = typeof version === "string" ? /\d+\.\d+\.\d+/.exec(version)?.[0] : undefined;
   return !!v && ANTIGRAVITY_USAGE_VERIFIED.test(v);
 }
+
+/** Verified `#21` display labels → concrete model ids when no sibling row in the conversation named `#19` (tokscale #1790). */
+const DISPLAY_LABEL_MODELS: ReadonlyMap<string, string> = new Map([
+  ["Gemini 3.5 Flash (Low)", "gemini-3.5-flash-extra-low"],
+  ["Gemini 3.5 Flash (Medium)", "gemini-3.5-flash-medium"],
+  ["Gemini 3.5 Flash (High)", "gemini-3.5-flash-high"],
+]);
 
 /** The workspace a conversation records (a file:// URI made a path), and when it was created. */
 export function antigravityConversation(blob: Uint8Array | null): { workspace: string | null; created: number | null } {
@@ -96,13 +105,16 @@ export interface AntigravityGeneration extends Turn { idx: number; responseId: s
 export function antigravityGeneration(idx: number, blob: Uint8Array, at: { steps: Map<string, number>; byIdx: Map<number, number>; fallback: number }): AntigravityGeneration | null {
   const chat = message(blob, 1), usage = message(chat, 4);
   if (!usage) return null;
-  const input = varint(usage, 1) + varint(usage, 2), read = varint(usage, 5), outputText = varint(usage, 9), thinking = varint(usage, 10);
-  if (!input && !read && !outputText && !thinking) return null;
+  const input = varint(usage, 2), cacheWrite = varint(usage, 4), read = varint(usage, 5);
+  const reasoning = varint(usage, 9), respOut = varint(usage, 10), totalOut = varint(usage, 3);
+  const outputText = respOut > 0 ? respOut : (totalOut > 0 ? Math.max(0, totalOut - reasoning) : 0);
+  if (!input && !read && !cacheWrite && !outputText && !reasoning) return null;
   const responseId = text(usage, 11);
   const t = timestamp(message(message(chat, 9), 4)) ?? (responseId ? at.steps.get(responseId) : undefined) ?? at.byIdx.get(idx) ?? at.fallback;
   const model = text(chat, 19);
   return { idx, responseId, label: text(chat, 21), t, model: model && model.toLowerCase() !== "gemini-default" ? model : "",
-    prompt: input + read, uncached: input, read, write5m: 0, write1h: 0, write: null, output: outputText + thinking, reasoning: thinking };
+    prompt: input + read + cacheWrite, uncached: input, read, write5m: 0, write1h: 0, write: cacheWrite > 0 ? cacheWrite : null,
+    output: outputText + reasoning, reasoning };
 }
 
 export interface AntigravityCursor { sig: string; after: number }
@@ -137,9 +149,14 @@ export function scanAntigravityUsage(input: AntigravityScanInput): AntigravitySc
     const path = join(input.dir, n);
     let sig: string, mtime: number;
     try {
-      const db = statSync(path);
+      const db = lstatSync(path);
+      if (!db.isFile()) continue;
       let wal = { size: 0, mtimeMs: 0, ino: 0 };
-      try { wal = statSync(`${path}-wal`); } catch (err) { if (!gone(err)) throw err; }
+      try {
+        const st = lstatSync(`${path}-wal`);
+        if (!st.isFile()) continue;
+        wal = st;
+      } catch (err) { if (!gone(err)) throw err; }
       sig = `${db.ino}:${db.size}:${db.mtimeMs}|${wal.size}:${wal.mtimeMs}`; mtime = Math.max(db.mtimeMs, wal.mtimeMs);
     } catch (err) { if (!gone(err)) failAll(); continue; }
     if (mtime < input.cutoff) continue;
@@ -191,7 +208,10 @@ export function scanAntigravityUsage(input: AntigravityScanInput): AntigravitySc
         last = Math.max(last, g.idx);
         if (g.idx <= after) continue;
         const { idx: _i, responseId: _r, label, ...turn } = g;
-        turns.push({ ...turn, model: turn.model || (label ? byLabel.get(label) : undefined) || "unknown" });
+        const fromLabel = label
+          ? (byLabel.has(label) ? byLabel.get(label) : DISPLAY_LABEL_MODELS.get(label))
+          : undefined;
+        turns.push({ ...turn, model: turn.model || fromLabel || "unknown" });
       }
       out[k]!.updates.push({ key, sig, after: last, turns });
     } catch {
