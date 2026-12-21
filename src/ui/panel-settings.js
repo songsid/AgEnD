@@ -122,7 +122,7 @@ const APPLY_ERRORS = new Set(["unsupported_sensitive_effect", "confirmation_diff
 export const applyErrorText = (code, message) => (code === "unsupported_sensitive_identity" && typeof message === "string" && message ? message
   : code === "windows_delete_fixed_link_required" ? t("chat.deleteWindowsFixedLink")
   : APPLY_ERRORS.has(code) ? tn(`applyError_${code}`) : tn("applyErrorOther", hostText(String(code), lang())));
-const ICONS = { preferences: "user", look: "palette", agents: "bot", notifications: "sliders", runtimes: "view", accounts: "idcard", connectors: "link", "agent-defaults": "sliders", chat: "chat", "web-dashboard": "globe", access: "key", hub: "plug", advanced: "code" };
+const ICONS = { preferences: "user", look: "palette", agents: "bot", notifications: "bell", runtimes: "view", accounts: "idcard", connectors: "link", "agent-defaults": "sliders", chat: "chat", "web-dashboard": "globe", access: "key", hub: "plug", advanced: "code" };
 
 /** GET under the panel's lease → { ok, status, body }. */
 async function read(lease, path) {
