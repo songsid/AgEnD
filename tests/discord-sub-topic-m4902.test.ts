@@ -22,10 +22,13 @@ async function rig() {
   const file = join(dir, "links");
   const posts: any[] = [];
   let permits = ~0n;
-  const perms = () => ({ has: (bits: bigint) => (bits & permits) === bits });
+  const userPermits = { parent: ~0n, thread: ~0n };
+  const perms = (scope: keyof typeof userPermits) => (member: { id: string }) => ({
+    has: (bits: bigint) => (bits & permits & (member.id === "user" ? userPermits[scope] : ~0n)) === bits,
+  });
   const thread = {
     type: ChannelType.PublicThread, ownerId: "bot", guildId: "1", parentId: "2", id: "3",
-    archived: false, locked: false, permissionsFor: perms,
+    archived: false, locked: false, permissionsFor: perms("thread"),
     send: vi.fn(async (payload: any) => { posts.push(payload); return { id: String(posts.length + 2) }; }),
     setArchived: vi.fn(async (value: boolean) => { thread.archived = value; }),
   };
@@ -35,7 +38,7 @@ async function rig() {
     edit: vi.fn(async () => {}),
   };
   const parent = {
-    type: ChannelType.GuildText, guildId: "1", id: "2", permissionsFor: perms,
+    type: ChannelType.GuildText, guildId: "1", id: "2", permissionsFor: perms("parent"),
     messages: { fetch: async () => starter },
     guild: { members: { fetch: async ({ user }: any) => ({ id: user, user: { bot: user === "bot" }, isCommunicationDisabled: () => false }) } },
     send: vi.fn(async (payload: any) => { posts.push(payload); return starter; }),
@@ -66,7 +69,7 @@ async function rig() {
     url: "https://example.org/ui/chat/child", port: adapter.subTopicChannel(), current: () => true };
   const restart = () => new SubTopicDiscord(file, () => {});
   const bridge = restart();
-  return { dir, file, thread, parent, starter, adapter, access, route, send, posts, bridge, restart, deny: (bit: bigint) => { permits &= ~bit; } };
+  return { userPermits, dir, file, thread, parent, starter, adapter, access, route, send, posts, bridge, restart, deny: (bit: bigint) => { permits &= ~bit; } };
 }
 
 it("runs the Discord adapter against a mock gateway, backfills once across races and restarts, and scopes every copy", async () => {
@@ -128,7 +131,7 @@ it("never duplicates an uncertain starter after the nonce window or a corrupted 
   expect(h.parent.send).toHaveBeenCalledOnce();
 });
 
-it("Fleet backfill excludes opt-outs, archived children and private fleets, and bridges the real web reply sink", async () => {
+async function fleetRig() {
   const h = await rig();
   const fm = new FleetManager(h.dir) as any;
   const channel = { type: "discord", mode: "topic", group_id: "1", access: { mode: "locked" } };
@@ -141,6 +144,67 @@ it("Fleet backfill excludes opt-outs, archived children and private fleets, and 
   expect(fm.discordParentConfig("dev")).toBe(channel);
   expect(fm.discordParent("dev")).toBeUndefined();
   fm.worlds.set("discord", new AdapterWorld("discord", h.adapter, h.access, channel as any));
+  return { h, fm, child };
+}
+
+it.each([
+  ["parent", P.SendMessages], ["parent", P.ViewChannel], ["parent", P.ReadMessageHistory],
+  ["thread", P.ViewChannel], ["thread", P.SendMessagesInThreads], ["thread", P.ReadMessageHistory],
+] as const)("refuses a Fleet-allowed person missing %s permission %s while the bot retains access", async (scope, bit) => {
+  const { h, fm } = await fleetRig();
+  fm.fleetConfig.web.echo_to_channel = true;
+  await fm.childThreads().link("child", fm.childRoute("child"));
+  const delivered = vi.spyOn(fm, "deliverHumanToInstance").mockResolvedValue(true);
+  const work: Promise<void>[] = [];
+  h.adapter.on("message", msg => work.push(fm.handleInboundMessage(msg)));
+  h.userPermits[scope] &= ~bit;
+  h.send();
+  await Promise.all(work);
+  expect(work).toHaveLength(1);
+  expect(delivered).not.toHaveBeenCalled();
+  h.userPermits[scope] |= bit;
+  h.send({ id: "7" });
+  await Promise.all(work);
+  expect(delivered).toHaveBeenCalledOnce();
+  h.userPermits[scope] &= ~bit;
+  expect(await delivered.mock.calls[0][4].beforeInput()).toBe(false);
+});
+
+it.each([
+  ["quick tunnel", undefined, "https://quick.example.org/sign-in"],
+  ["HTTP", "example.org", "http://example.org/sign-in"],
+  ["different host", "example.org", "https://other.example.org/sign-in"],
+  ["inactive", "example.org", undefined],
+])("posts only the title for a %s sign-in origin", async (_, hostname, url) => {
+  const { h, fm } = await fleetRig();
+  fm.fleetConfig.web = { echo_to_channel: true, public_link: { hostname } };
+  fm.publicWebLink = { openSignin: () => url && ({ url }) };
+  await fm.childThreads().link("child", fm.childRoute("child"));
+  expect(h.posts.map(p => p.content)).toEqual(["Plan", "Plan"]);
+});
+
+it.each(["archive", "detach"])("consumes stale thread text after %s without ordinary routing", async change => {
+  const { h, fm, child } = await fleetRig();
+  fm.fleetConfig.web.echo_to_channel = true;
+  await fm.childThreads().link("child", fm.childRoute("child"));
+  if (change === "archive") {
+    child.sub_topic.state = "archived";
+    await fm.childThreads().close("child", fm.childRoute("child", "archived"), "Archived");
+    expect(h.thread.archived).toBe(true);
+  } else delete fm.fleetConfig.instances.dev.topic_id;
+  const fallback = vi.spyOn(fm, "handleInboundMessageCore").mockResolvedValue(undefined);
+  const delivered = vi.spyOn(fm, "deliverHumanToInstance").mockResolvedValue(true);
+  const work: Promise<void>[] = [];
+  h.adapter.on("message", msg => work.push(fm.handleInboundMessage(msg)));
+  h.send({ id: "10" });
+  await Promise.all(work);
+  expect(work).toHaveLength(1);
+  expect(fallback).not.toHaveBeenCalled();
+  expect(delivered).not.toHaveBeenCalled();
+});
+
+it("Fleet backfill excludes opt-outs, archived children and private fleets, and bridges the real web reply sink", async () => {
+  const { h, fm, child } = await fleetRig();
   fm.backfillChildThreads();
   expect(fm.discordChildren).toBeUndefined();
   fm.fleetConfig.web.echo_to_channel = true;
