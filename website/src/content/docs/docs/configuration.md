@@ -160,7 +160,7 @@ instances:
 | `tool_progress` | `off` \| `standard` \| `verbose` | `off` | Tool activity shown in the channel. `verbose` adds truncated command previews |
 | `cross_instance_visibility` | `full` \| `summary` \| `hidden` | `full` | How much of a bot-to-bot message is posted in this instance's topic and web chat. Delivery is never affected. Also `/visibility` |
 | `status_emojis` | object | — | This instance's own status reactions, over the channel's |
-| `auto_pause_after` | number | `0` (off) | Minutes idle before pausing |
+| `auto_pause_after` | number | `120` (new fleets); `0` disables | Minutes idle before pausing |
 | `backend_options` | object | — | Per-backend settings, keyed by backend name. See [Credential profiles](#credential-profiles) |
 | `terminal.enabled` | boolean | `true` | `false` pins the window to 80x24 |
 | `terminal.columns` / `.rows` | number | `120` / `36` | Terminal size |
@@ -292,6 +292,7 @@ What a switch does to the conversation depends on the backend:
 - **Claude Code** keeps it: AgEnD copies the session into the new profile during the restart, and the old profile keeps its own copy. If the copy can't be made, it starts fresh as Kiro does, and says why.
 - **Kiro** starts a new one, because kiro keeps conversations beside the login. AgEnD hands the new session the recent messages instead.
 - **Codex** shares its conversation stores across profiles; only the login changes.
+- **Antigravity** keeps it: each agent stores its conversations in its own `agy-home/conversations/` folder and only the sign-in changes.
 
 For Kiro, only the login is duplicated: the large runtimes kiro downloads link back to the shared copy, so a second profile costs megabytes. A new Kiro profile starts without `knowledge_bases` and shell history; copy them across by hand if you want them in both.
 
