@@ -15,7 +15,7 @@ import { defaultUsageTarget, isDefaultUsageTarget } from "./default-usage-target
  *   has no refresh, so the two never meet.
  * - **Same seat:** a setup-token carries no account ids. Compare fresh weekly reset times once both readings show usage.
  */
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { isCredentialProfileName } from "../backend/credential-profile.js";
 
@@ -190,6 +190,39 @@ export function lastSeat(profile: string): SeatVerdict { return seats.get(profil
 /** Runs `claude auth status --json` with `CLAUDE_CONFIG_DIR` = the dir (keep-alive's runner; code null: it did not finish). */
 export type UsageSigninStatusRunner = (dir: string) => Promise<{ code: number | null; loggedIn?: boolean | null }>;
 const running = new Map<string, Promise<UsageSigninOutcome>>();
+
+/** Synchronous under Fleet's usage reservation. Never follow a link into another account.
+ * A status child can still write its grant, so the next keeper sweep handles a busy folder. */
+export function pruneDefaultUsageSignins(dataDir: string, current: () => string | null,
+  busy: Set<string>, signingIn: (key: string) => boolean): void {
+  const root = claudeUsageSigninRoot(dataDir);
+  const uid = process.getuid?.();
+  for (const path of [dirname(root), root]) {
+    const st = lstatSync(path, { throwIfNoEntry: false });
+    if (!st || !st.isDirectory() || (uid !== undefined && st.uid !== uid)) return;
+  }
+  const targets = readdirSync(root).filter(isDefaultUsageTarget);
+  if (!targets.length) return;
+  // Read the actual stored revision, even if unusable. A vault error aborts the sweep.
+  const keep = current();
+  let failed = false;
+  for (const key of targets) {
+    const dir = join(root, key);
+    if (key === keep || busy.has(key) || signingIn(key) || running.has(dir)) continue;
+    busy.add(key);
+    try {
+      const st = lstatSync(dir, { throwIfNoEntry: false });
+      if (!st || (uid !== undefined && st.uid !== uid)) continue;
+      if (st.isDirectory()) rmSync(dir, { recursive: true, force: true });
+      else unlinkSync(dir); // Includes dangling links. Never recurse through a link.
+      seats.delete(key);
+      if (readSettings(dataDir).has(key)) updateSettings(dataDir, key, () => null);
+    } catch {
+      failed = true; // One locked entry must not prevent cleanup of later revisions.
+    } finally { busy.delete(key); }
+  }
+  if (failed) throw new Error("usage cleanup incomplete");
+}
 
 /** No linked directories or credentials may redirect renewal to a runner's login. */
 function usageFileIdentity(dir: string): string | null {

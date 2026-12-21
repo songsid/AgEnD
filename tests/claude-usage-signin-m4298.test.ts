@@ -157,12 +157,17 @@ describe("renewal: auth status in its own dir only", () => {
       login(d, { expiresAt: Date.now() + 8 * H });
       return { code: 0 };
     });
-    const host = { dataDir: home, usageSigninStatus: run, usageSigninKeeper: null as NodeJS.Timeout | null };
+    const leftover = join(claudeUsageSigninRoot(home), "@default-" + randomUUID() + "-1");
+    mkdirSync(leftover, { mode: 0o700 });
+    const host = Object.assign(Object.create(FleetManager.prototype), {
+      dataDir: home, usageSigninStatus: run, usageSigninKeeper: null, usageSigninBusy: new Set(),
+    });
     (FleetManager.prototype as any).startUsageSigninKeeper.call(host);
     try {
       for (let cycle = 1; cycle <= 2; cycle++) {
         const expiry = expires();
         await vi.advanceTimersByTimeAsync(expiry - Date.now() - 6 * 60_000);
+        expect(existsSync(leftover)).toBe(false);
         expect(run).toHaveBeenCalledTimes(cycle - 1);
         await vi.advanceTimersByTimeAsync(6 * 60_000);
         expect(run).toHaveBeenCalledTimes(cycle);

@@ -1,6 +1,6 @@
-import { defaultUsageTarget, isDefaultUsageTarget } from "./usage/default-usage-target.js";
+import { defaultUsageTarget, isDefaultUsageTarget, storedDefaultUsageTarget } from "./usage/default-usage-target.js";
 import { redactManagedClaudeUsage, type ProviderUsage } from "./usage/providers.js";
-import { lastSeat, rememberSeat } from "./usage/claude-usage-signin.js";
+import { lastSeat, rememberSeat, pruneDefaultUsageSignins } from "./usage/claude-usage-signin.js";
 import {
   BACKEND_SELECT_CALLBACK_PREFIX,
   CANCEL_CALLBACK_PREFIX,
@@ -30334,6 +30334,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (this.usageSigninKeeper || process.platform === "darwin") return;
     const tick = (delay: number) => {
       this.usageSigninKeeper = setTimeout(() => {
+        this.pruneDefaultUsageGrants();
         void keepUsageSigninsAlive(this.dataDir, this.usageSigninStatus)
           .catch(err => this.logger.debug({ err: (err as Error).message }, "Usage sign-in keep-alive pass failed"))
           .finally(() => { if (this.usageSigninKeeper) tick(USAGE_SIGNIN_CHECK_MS); });
@@ -30544,7 +30545,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       if(this.claudeCredentialConsumers(profile).revision!==before.revision)throw new ClaudeCredentialError("conflict");
       return changeIdleClaudeCredential({
         assertCurrent:check,releaseStarts,restart:change!==null,
-        commit:()=>{check();const result=this.withClaudeVault(v=>v.write(profile,revision,change,actor));committed=true;return result;},
+        commit:()=>{check();const result=this.commitClaudeCredential(profile, revision, change, actor);committed=true;return result;},
         consumers:records.map(record=>({name:record.name,
           quiesce:()=>record.daemon.quiesceClaudeCredential(),
           ready:async()=>(await record.daemon.claudeCredentialReady?.())??true,
@@ -30634,7 +30635,24 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       || (profile !== null && uses.fleetDefaults.get("claude-code") === profile)
       || this.loginWindow.holderFor("claude-code")
       || this.keepAliveInUse("claude-code", profile)) throw new ClaudeCredentialError("in-use");
-    return this.withClaudeVault(vault => vault.write(profile, revision, change, actor));
+    return this.commitClaudeCredential(profile, revision, change, actor);
+  }
+
+  private commitClaudeCredential(profile: string | null, revision: number, change: { kind: ClaudeCredentialKind; value: string } | "subscription" | null, actor: CredentialActor) {
+    const result = this.withClaudeVault(vault => vault.write(profile, revision, change, actor));
+    if (profile === null) this.pruneDefaultUsageGrants();
+    return result;
+  }
+
+  private pruneDefaultUsageGrants(): void {
+    if (process.platform === "darwin") return;
+    try {
+      pruneDefaultUsageSignins(this.dataDir, () => storedDefaultUsageTarget(this.claudeCredentialMetadata(null)),
+        this.usageSigninBusy, key => this.profileSignInsInstance?.signingIn("claude-code", key) ?? false);
+    } catch {
+      // The vault write already committed. Do not report a failed credential change or log private paths.
+      this.logger.warn("Could not remove a previous Default usage sign-in. The next usage check will retry.");
+    }
   }
 
   /** #3212 PR 2: Settings → Accounts → + Add account (accounts-profiles.ts). `by`: the session's label, for the fleet log. */
