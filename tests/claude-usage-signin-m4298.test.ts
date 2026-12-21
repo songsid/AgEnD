@@ -9,6 +9,10 @@ import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
+import { defaultUsageTarget } from "../src/usage/default-usage-target.js";
+import { managedClaudeBinding } from "../src/claude-credential-launch.js";
+import { structuredSignInUsageEnvironment, structuredSignInProfileEnvironment } from "../src/structured-signin-transport.js";
+import { accountUsage } from "../src/accounts-view.js";
 import { agentUsage } from "../src/usage/agent-output.js";
 import { getUsageSnapshot, handleUsageRequest, onUsageSnapshot, refreshUsageAccount, setUsageFetcherForTests } from "../src/usage/usage-api.js";
 import { ClaudeCredentialVault } from "../src/claude-credential-vault.js";
@@ -153,12 +157,17 @@ describe("renewal: auth status in its own dir only", () => {
       login(d, { expiresAt: Date.now() + 8 * H });
       return { code: 0 };
     });
-    const host = { dataDir: home, usageSigninStatus: run, usageSigninKeeper: null as NodeJS.Timeout | null };
+    const leftover = join(claudeUsageSigninRoot(home), "@default-" + randomUUID() + "-1");
+    mkdirSync(leftover, { mode: 0o700 });
+    const host = Object.assign(Object.create(FleetManager.prototype), {
+      dataDir: home, usageSigninStatus: run, usageSigninKeeper: null, usageSigninBusy: new Set(),
+    });
     (FleetManager.prototype as any).startUsageSigninKeeper.call(host);
     try {
       for (let cycle = 1; cycle <= 2; cycle++) {
         const expiry = expires();
         await vi.advanceTimersByTimeAsync(expiry - Date.now() - 6 * 60_000);
+        expect(existsSync(leftover)).toBe(false);
         expect(run).toHaveBeenCalledTimes(cycle - 1);
         await vi.advanceTimersByTimeAsync(6 * 60_000);
         expect(run).toHaveBeenCalledTimes(cycle);
@@ -216,16 +225,16 @@ describe("Disconnect", () => {
 describe("Usage: a setup-token profile read through its usage sign-in", () => {
   const actor = { adapterId: "host", userId: "operator" }, value = "synthetic-" + "x".repeat(48);
   const weekReset = NOW + 50 * H;
-  function rig(week = 44) {
+  function rig(week = 44, profile: string | null = "work") {
     const home = scratch();
     vi.stubEnv("HOME", home); vi.stubEnv("AGEND_HOME", home); vi.stubEnv("CLAUDE_CONFIG_DIR", join(home, "claude"));
     writeFileSync(join(home, "fleet.yaml"), "defaults: {}\ninstances: {}\n");
     const vault = new ClaudeCredentialVault(home); vaults.push(vault);
-    const record = vault.write("work", 0, { kind: "setup-token", value }, actor);
-    const profileHome = join(home, "credential-profiles", "claude-code", "work");
+    const record = vault.write(profile, 0, { kind: "setup-token", value }, actor);
+    const profileHome = profile ? join(home, "credential-profiles", "claude-code", profile) : join(home, "claude");
     const dir = join(home, "instances", "agent1"); mkdirSync(dir, { recursive: true });
     const launch = randomUUID();
-    writeFileSync(join(dir, `claude-credential-${randomUUID()}.json`), JSON.stringify({ binding: { home, profile: "work", id: record.id, revision: record.revision, kind: "setup-token" },
+    writeFileSync(join(dir, `claude-credential-${randomUUID()}.json`), JSON.stringify({ binding: { home, profile, id: record.id, revision: record.revision, kind: "setup-token" },
       env: { AGEND_CLAUDE_LAUNCH_ID: launch, CLAUDE_CONFIG_DIR: profileHome }, ready: true }));
     const file = join(dir, "statusline.json");
     writeFileSync(file, JSON.stringify({ transcript_path: join(profileHome, "projects", "-work", "s.jsonl"), _agendLaunchId: launch,
@@ -244,6 +253,94 @@ describe("Usage: a setup-token profile read through its usage sign-in", () => {
     vi.stubGlobal("fetch", f); return f;
   };
   const meters = (p: { metrics: Array<{ label: string; used?: number }> }) => p.metrics.map(m => `${m.label} ${m.used}`);
+
+  describe.skipIf(process.platform === "darwin")("Default usage grant (#5642)", () => {
+    function setup() {
+      const r = rig(44, null);
+      const target = defaultUsageTarget(r.home)!;
+      const dir = structuredSignInUsageEnvironment(r.home, "claude-code", target).CLAUDE_CONFIG_DIR!;
+      login(dir);
+      return { ...r, target, dir };
+    }
+
+    it("rejects a linked grant before reading usage", async () => {
+      const { home, target, dir } = setup();
+      linkSync(join(dir, ".credentials.json"), join(home, "alias"));
+      expect(claudeUsageSigninDir(home, target)).toBeNull();
+      const f = stubApi(api(44));
+      expect((await fetchClaudeUsage()).via).toBeUndefined();
+      expect(f).not.toHaveBeenCalled();
+    });
+
+    it("drops an in-flight response when the launch revision changes", async () => {
+      const { vault } = setup();
+      const f = stubApi(api(44));
+      const respond = f.getMockImplementation()!;
+      f.mockImplementationOnce(async (url, init) => {
+        vault.write(null, 1, { kind: "setup-token", value: value + "next" }, actor);
+        return respond(url, init);
+      });
+      expect((await fetchClaudeUsage()).via).toBeUndefined();
+      expect(f).toHaveBeenCalledOnce();
+    });
+
+    it("isolates the login and checks the grant even on a fresh cache hit after replacement", async () => {
+      const { home, vault, target, dir, record } = setup();
+      expect(dir).not.toBe(claudeUsageSigninDir(home, "default"));
+      expect(dir).not.toBe(process.env.CLAUDE_CONFIG_DIR);
+      if (process.platform !== "win32") expect(lstatSync(dir).mode & 0o777).toBe(0o700);
+      expect(() => structuredSignInProfileEnvironment(home, "claude-code", target)).toThrow();
+      const f = stubApi(api(44));
+      const row: ProviderUsage = { id: "claude", name: "Claude", ...await fetchClaudeUsage() };
+      expect(row.via).toBe("usage-signin");
+      expect(lastSeat(target)).toBe("same");
+      expect(accountUsage("claude-code", row as never, NOW, true)?.groups.some(g => g.pool?.label.includes("Fable"))).toBe(true);
+      expect(redactManagedClaudeUsage(row)).toBe(row);
+      expect(redactManagedClaudeUsage(JSON.parse(JSON.stringify(row))).via).toBeUndefined();
+      expect(f).toHaveBeenCalledTimes(1);
+      expect(vault.metadata(null)).toEqual(record);
+      vault.write(null, 1, { kind: "setup-token", value: value + "next" }, actor);
+      expect(defaultUsageTarget(home)).not.toBe(target);
+      expect(claudeUsageSigninDir(home, target)).toBeNull();
+      expect(() => structuredSignInUsageEnvironment(home, "claude-code", target)).toThrow();
+      expect(redactManagedClaudeUsage(row).metrics).toEqual([]);
+      expect((await fetchClaudeUsage()).via).toBeUndefined();
+      expect(f).toHaveBeenCalledTimes(1);
+      vault.write(null, 2, null, actor);
+      expect(defaultUsageTarget(home)).toBeNull();
+      expect(() => managedClaudeBinding(home, null)).toThrow();
+    });
+
+    it("falls back to the agent numbers for another seat and stops reading an ended login", async () => {
+      const { home, target, dir } = setup();
+      const f = stubApi(api(80, weekReset + D));
+      expect(meters(await fetchClaudeUsage())).toEqual(["Session 12", "Weekly 44"]);
+      expect(usageSigninView(home, target).seat).toBe("different");
+      login(dir, { endsAt: NOW - H });
+      expect(usageSigninView(home, target).ended).toBe(true);
+      expect((await fetchClaudeUsage()).via).toBeUndefined();
+      expect(f).toHaveBeenCalledTimes(1);
+    });
+
+    it("never uses the paid fallback or changes the verified launch binding on disconnect", async () => {
+      const { home, target, dir, vault, record } = setup();
+      vault.observeRequest(null, record.id, record.revision, "setup-token", { at: Date.now(), outcome: "success" });
+      const before = vault.metadata(null);
+      const binding = managedClaudeBinding(home, null);
+      expect(binding?.kind).toBe("setup-token");
+      login(dir, { expiresAt: NOW - H });
+      const { renewUsageSigninNow } = await import("../src/usage/claude-usage-signin.js");
+      const fallback = vi.fn();
+      await renewUsageSigninNow(home, target, vi.fn(), { current: () => true, fallback });
+      expect(fallback).not.toHaveBeenCalled();
+      expect(usageSigninView(home, target).canRenew).toBeUndefined();
+      const logout = vi.fn(async () => {});
+      expect(await disconnectUsageSignin(home, target, logout)).toBe(true);
+      expect(logout).toHaveBeenCalledWith(dir);
+      expect(vault.metadata(null)).toEqual(before);
+      expect(managedClaudeBinding(home, null)).toEqual(binding);
+    });
+  });
 
   it.skipIf(process.platform === "darwin")("get_usage keeps plan and Fable on the first read after eight hours, without changing the setup-token", async () => {
     vi.useFakeTimers({ now: NOW, toFake: ["Date"] });

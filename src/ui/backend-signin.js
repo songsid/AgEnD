@@ -167,7 +167,7 @@ register("signin", {
 });
 const tn = (k, ...v) => t(`signin.${k}`, ...v);
 // M-4298: `usage` — the profile's usage-only sign-in, never its agents' own.
-const shownOf = (backend, profile, usage = false) => (profile ? tn(usage ? "profileUsage" : "profile", cliLabel(backend), profile) : cliLabel(backend));
+const shownOf = (backend, profile, usage = false) => (profile ? tn(usage ? "profileUsage" : "profile", cliLabel(backend), usage && profile.startsWith("@default-") ? tn("defaultAccount") : profile) : cliLabel(backend));
 /** An agent by the name the person sees (its display name). */
 const agentLabel = (n) => { const it = (appStore.get().instances || []).find((i) => i && i.name === n); return (it && typeof it.display_name === "string" && it.display_name.trim()) || n; };
 /**

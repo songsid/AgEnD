@@ -17,6 +17,9 @@ import { openUsageSignIn } from "./backend-signin.js";
 register("accountsUsageSignin", {
   en: {
     label: "Usage sign-in",
+    defaultHint: "Only used to read usage. Agents keep using the setup-token.",
+    subscription: "Usage source: subscription sign-in", agent: "Usage source: agent status line",
+    unconfirmed: "AgEnD can't confirm whether this sign-in and the setup-token belong to the same account.",
     hint: "A normal Claude sign-in used to read this account's usage, per-model limits such as Fable included. The agents keep using the setup-token. Automatic checks never send model requests.",
     connect: "Connect", reconnect: "Sign in again", disconnect: "Disconnect",
     connected: "Connected", notConnected: "Not connected", plan: "Plan: {0}",
@@ -37,6 +40,9 @@ register("accountsUsageSignin", {
   },
   "zh-TW": {
     label: "用量登入",
+    defaultHint: "只用來讀取用量。Agent 仍使用 setup-token。",
+    subscription: "用量來源：訂閱登入", agent: "用量來源：Agent 狀態列",
+    unconfirmed: "目前無法確認這個登入和 setup-token 是否屬於同一個帳號。",
     hint: "一般的 Claude 登入，用來讀取這個帳號的用量，包括 Fable 等各模型的限制。Agent 繼續使用 setup-token。自動檢查不會向模型送出請求。",
     connect: "連接", reconnect: "重新登入", disconnect: "中斷連接",
     connected: "已連接", notConnected: "未連接", plan: "方案：{0}",
@@ -78,12 +84,13 @@ export function UsageSigninLine({ row, onSaved, blocked = false }) {
   const live = useRef(true);
   const [retry, setRetry] = useState(false);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
-  if (!u || !row.profile) return null;
+  const target = u?.defaultTarget || row?.profile;
+  if (!u || !target) return null;
   const act = async (body, okText) => {
     if (busy) return;
     setBusy(true);
     try {
-      const ok = await postUsageSignin({ profile: row.profile, ...body });
+      const ok = await postUsageSignin({ profile: target, ...body });
       if (!live.current) return;
       if (body.renew && ok) {
         setRetry(ok !== "renewed");
@@ -104,12 +111,15 @@ export function UsageSigninLine({ row, onSaved, blocked = false }) {
       ${u.plan ? html`<small>${tu("plan", u.plan)}</small>` : null}</span>
     <span class="s-actions">
       ${u.canRenew ? html`<button type="button" class="btn btn-sm btn-primary" data-usage-renew disabled=${busy || blocked} onClick=${() => act({ renew: true })}>${tu("renew")}</button>` : null}
-      ${needsSignIn ? html`<button type="button" class=${u.canRenew || state === "connected" ? "btn btn-sm" : "btn btn-sm btn-primary"} disabled=${busy || blocked} onClick=${() => openUsageSignIn(row.profile)}>${state === "none" ? tu("connect") : tu("reconnect")}</button>` : null}
+      ${needsSignIn ? html`<button type="button" class=${u.canRenew || state === "connected" ? "btn btn-sm" : "btn btn-sm btn-primary"} disabled=${busy || blocked} onClick=${() => openUsageSignIn(target)}>${state === "none" ? tu("connect") : tu("reconnect")}</button>` : null}
       ${state !== "none" ? html`<button type="button" class="btn btn-sm btn-ghost" disabled=${busy} onClick=${() => act({ disconnect: true }, tu("disconnected"))}>${tu("disconnect")}</button>` : null}
       ${u.canRenew ? html`<span class="s-usage-signin-cost" data-usage-renew-hint>
         <small>${tu("renewCost")}</small><${InfoTip} text=${tu("renewHint")} name=${tu("renew")} />
       </span>` : null}
     </span>
+    ${u.defaultTarget ? html`<p class="note">${tu("defaultHint")}</p>` : null}
+    ${u.meterSource ? html`<p class="note">${tu(u.meterSource)}</p>` : null}
+    ${u.unconfirmed ? html`<p class="note">${tu("unconfirmed")}</p>` : null}
     ${state === "ended" ? html`<p class="note" data-usage-signin-ended>${tu("ended")}</p>` : null}
     ${state === "connected" && u.endsSoon && u.endsAt ? html`<p class="note" data-usage-signin-ends-soon>${tu("endsSoon", stamp(u.endsAt))}</p>` : null}
     ${state === "connected" && u.seat === "different" ? html`<p class="note" data-usage-signin-different>${tu("different")}</p>` : null}

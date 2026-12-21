@@ -1,3 +1,4 @@
+import { defaultUsageTarget, isDefaultUsageTarget } from "./default-usage-target.js";
 /**
  * M-4298: a usage-only Claude sign-in beside a setup-token profile.
  *
@@ -14,7 +15,7 @@
  *   has no refresh, so the two never meet.
  * - **Same seat:** a setup-token carries no account ids. Compare fresh weekly reset times once both readings show usage.
  */
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { isCredentialProfileName } from "../backend/credential-profile.js";
 
@@ -43,7 +44,19 @@ export function claudeUsageSigninRoot(agendHome: string): string {
 
 /** A profile's usage sign-in dir, or null for a name that is not a credential profile's. */
 export function claudeUsageSigninDir(agendHome: string, profile: string): string | null {
-  if (!isCredentialProfileName(profile)) return null;
+  if (isDefaultUsageTarget(profile)) {
+    if (defaultUsageTarget(agendHome) !== profile) return null;
+    const root = claudeUsageSigninRoot(agendHome);
+    const dir = join(root, profile);
+    try {
+      for (const p of [dirname(root), root, dir]) {
+        const st = lstatSync(p, { throwIfNoEntry: false });
+        if (st && (!st.isDirectory() || (p === dir && process.platform !== "win32" && (st.mode & 0o077)))) return null;
+      }
+      const grant = lstatSync(join(dir, ".credentials.json"), { throwIfNoEntry: false });
+      if (grant && (!grant.isFile() || grant.nlink !== 1)) return null;
+    } catch { return null; }
+  } else if (!isCredentialProfileName(profile)) return null;
   return join(claudeUsageSigninRoot(agendHome), profile);
 }
 
@@ -65,7 +78,8 @@ export function claudeUsageSigninEnv(dir: string): { CLAUDE_CONFIG_DIR: string }
 export function claudeUsageSigninProfiles(agendHome: string): string[] {
   let names: string[];
   try { names = readdirSync(claudeUsageSigninRoot(agendHome)); } catch { return []; }
-  return names.filter(name => isCredentialProfileName(name)).sort();
+  const current = defaultUsageTarget(agendHome);
+  return names.filter(name => isCredentialProfileName(name) || name === current).sort();
 }
 
 // ── The stored login, as dates ─────────────────────────────────────────────────────────────────────────────────
@@ -104,7 +118,7 @@ function readSettings(dataDir: string): Map<string, Stored> {
   const profiles = (raw as { profiles?: unknown })?.profiles;
   if (!profiles || typeof profiles !== "object" || Array.isArray(profiles)) return out;
   for (const [name, v] of Object.entries(profiles as Record<string, unknown>)) {
-    if (!isCredentialProfileName(name) || !v || typeof v !== "object") continue;
+    if ((!isCredentialProfileName(name) && !isDefaultUsageTarget(name)) || !v || typeof v !== "object") continue;
     const s = v as Record<string, unknown>;
     out.set(name, {
       ...(typeof s.keepAlive === "boolean" ? { keepAlive: s.keepAlive } : {}),
@@ -177,6 +191,39 @@ export function lastSeat(profile: string): SeatVerdict { return seats.get(profil
 export type UsageSigninStatusRunner = (dir: string) => Promise<{ code: number | null; loggedIn?: boolean | null }>;
 const running = new Map<string, Promise<UsageSigninOutcome>>();
 
+/** Synchronous under Fleet's usage reservation. Never follow a link into another account.
+ * A status child can still write its grant, so the next keeper sweep handles a busy folder. */
+export function pruneDefaultUsageSignins(dataDir: string, current: () => string | null,
+  busy: Set<string>, signingIn: (key: string) => boolean): void {
+  const root = claudeUsageSigninRoot(dataDir);
+  const uid = process.getuid?.();
+  for (const path of [dirname(root), root]) {
+    const st = lstatSync(path, { throwIfNoEntry: false });
+    if (!st || !st.isDirectory() || (uid !== undefined && st.uid !== uid)) return;
+  }
+  const targets = readdirSync(root).filter(isDefaultUsageTarget);
+  if (!targets.length) return;
+  // Read the actual stored revision, even if unusable. A vault error aborts the sweep.
+  const keep = current();
+  let failed = false;
+  for (const key of targets) {
+    const dir = join(root, key);
+    if (key === keep || busy.has(key) || signingIn(key) || running.has(dir)) continue;
+    busy.add(key);
+    try {
+      const st = lstatSync(dir, { throwIfNoEntry: false });
+      if (!st || (uid !== undefined && st.uid !== uid)) continue;
+      if (st.isDirectory()) rmSync(dir, { recursive: true, force: true });
+      else unlinkSync(dir); // Includes dangling links. Never recurse through a link.
+      seats.delete(key);
+      if (readSettings(dataDir).has(key)) updateSettings(dataDir, key, () => null);
+    } catch {
+      failed = true; // One locked entry must not prevent cleanup of later revisions.
+    } finally { busy.delete(key); }
+  }
+  if (failed) throw new Error("usage cleanup incomplete");
+}
+
 /** No linked directories or credentials may redirect renewal to a runner's login. */
 function usageFileIdentity(dir: string): string | null {
   try {
@@ -206,6 +253,7 @@ type ManualRenewal = { current: () => boolean; fallback: UsageSigninStatusRunner
 
 /** A person's press joins any status check already running before deciding whether to retry. */
 export async function renewUsageSigninNow(dataDir: string, profile: string, run: UsageSigninStatusRunner, manual: ManualRenewal): Promise<UsageSigninOutcome> {
+  if (isDefaultUsageTarget(profile)) return "needs_sign_in";
   const dir = claudeUsageSigninDir(dataDir, profile);
   if (!dir || !usageFileIdentity(dir)) return "needs_sign_in";
   const pending = running.get(dir);
@@ -219,6 +267,7 @@ export async function renewUsageSigninNow(dataDir: string, profile: string, run:
 
 /** Renew the usage sign-in once (joined when one already runs for the profile), and record the outcome. */
 export function refreshUsageSignin(dataDir: string, profile: string, run: UsageSigninStatusRunner, now: () => number = Date.now, manual?: ManualRenewal): Promise<UsageSigninOutcome> {
+  if (manual && isDefaultUsageTarget(profile)) return Promise.resolve("needs_sign_in");
   const dir = claudeUsageSigninDir(dataDir, profile);
   if (!dir) return Promise.resolve("needs_sign_in");
   const live = running.get(dir);
@@ -287,7 +336,8 @@ export async function keepUsageSigninsAlive(dataDir: string, run: UsageSigninSta
     const s = settings.get(profile);
     if (s?.keepAlive === false) continue;
 
-    const dir = claudeUsageSigninDir(dataDir, profile)!;
+    const dir = claudeUsageSigninDir(dataDir, profile);
+    if (!dir) continue;
     if (!usageSigninDue(readUsageSigninLogin(dir), now())) continue;
     await refreshUsageSignin(dataDir, profile, run, now);
   }
@@ -314,6 +364,9 @@ export async function disconnectUsageSignin(dataDir: string, profile: string, lo
 // ── The Accounts card's line ───────────────────────────────────────────────────────────────────────────────────
 
 export interface UsageSigninView {
+  defaultTarget?: string;
+  meterSource?: "subscription" | "agent";
+  unconfirmed?: true;
   connected: boolean;
   /** The stored login says it is over (blanked after a refused refresh): sign in again. */
   ended?: true;
@@ -339,11 +392,11 @@ export function usageSigninView(dataDir: string, profile: string, now: number = 
   const login = dir ? readUsageSigninLogin(dir) : { state: "missing" as const };
   if (login.state === "missing") return { connected: false, keepAlive };
   // The current login supersedes old outcomes after a person signs in again.
-  const ended = login.state === "ended";
+  const ended = login.state === "ended" || (isDefaultUsageTarget(profile) && login.endsAt !== undefined && login.endsAt <= now);
   const renewalPending = !ended && login.expiresAt !== undefined && login.expiresAt <= now;
   return {
     connected: !ended && !renewalPending, ...(ended ? { ended: true as const } : {}), keepAlive,
-    ...(usageSigninDue(login, now) ? { canRenew: true as const } : {}),
+    ...(!isDefaultUsageTarget(profile) && usageSigninDue(login, now) ? { canRenew: true as const } : {}),
     ...(renewalPending ? { renewalPending: true as const } : {}),
     ...(login.plan ? { plan: login.plan } : {}),
     ...(login.endsAt !== undefined ? { endsAt: new Date(login.endsAt).toISOString() } : {}),

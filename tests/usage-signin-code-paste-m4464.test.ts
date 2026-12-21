@@ -1,3 +1,5 @@
+import { ClaudeCredentialVault } from "../src/claude-credential-vault.js";
+import { defaultUsageTarget } from "../src/usage/default-usage-target.js";
 /**
  * M-4464: a setup-token profile's usage-only Claude sign-in (M-4298) uses the same controls as adding an account — open Claude's page, paste the code back —
  * not the web-terminal window (a one-time access code, a temporary public link). It still signs in only the usage folder; the profile's own folder (and the
@@ -225,6 +227,27 @@ describe("FleetManager: what a usage sign-in may touch", () => {
     expect(await yes.deps.checkAuth("claude-code", "Han2", true)).toBe("invalid");
     expect(existsSync(join(yes.dir, "credential-profiles", "claude-code-usage")), "a probe makes no folder").toBe(false);
   });
+  it.skipIf(process.platform === "darwin")("rechecks the Default revision and only refreshes usage after sign-in", () => {
+    const h = fleet(false);
+    h.fm.usageSigninOffered.mockRestore();
+    const vault = new ClaudeCredentialVault(h.dir);
+    const actor = { adapterId: "host", userId: "operator" }, value = "synthetic-" + "x".repeat(48);
+    try {
+      const original = vault.write(null, 0, { kind: "setup-token", value }, actor);
+      const profile = defaultUsageTarget(h.dir)!;
+      expect(h.deps.known("claude-code", profile, true)).toBe("exists");
+      expect(h.deps.allowed!("claude-code", profile, true)).toBe(true);
+      expect(h.deps.allowed!("claude-code", "default", true)).toBe(false);
+      h.deps.changed!({ backend: "claude-code", profile, usage: true, phase: "done" }, h.owner, true);
+      expect(h.usageRead).toHaveBeenCalledOnce();
+      for (const effect of [h.recovery, h.models, h.keepAlive]) expect(effect).not.toHaveBeenCalled();
+      expect(vault.metadata(null)).toEqual(original);
+      vault.write(null, 1, { kind: "setup-token", value: value + "next" }, actor);
+      expect(h.deps.known("claude-code", profile, true)).toBe("unknown");
+      expect(h.deps.allowed!("claude-code", profile, true)).toBe(false);
+    } finally { vault.close(); }
+  });
+
   function renewable() {
     const h = fleet(true);
     vi.spyOn(h.fm, "claudeCredentialMetadata").mockReturnValue({ profile: "Han2", source: "managed", kind: "setup-token", state: "verified" });
@@ -887,6 +910,15 @@ describe("the route: ?backend=claude-code&profile=<name>&usage=1", () => {
     vi.useRealTimers();
     return { ...h, call };
   }
+  it("accepts a revision-bound Default only for the Claude usage flow", async () => {
+    const h = await http();
+    const profile = "@default-12345678-1234-1234-1234-123456789abc-3";
+    const base = "?backend=claude-code&profile=" + encodeURIComponent(profile);
+    expect((await h.call(base)).status).toBe(404);
+    expect((await h.call(base + "&usage=1", { operation: "start", backend: "claude-code" })).status).toBe(200);
+    expect(h.transportFor).toHaveBeenCalledWith({ backend: "claude-code", profile, usage: true });
+    expect(h.add).not.toHaveBeenCalled();
+  });
   it("reads and starts the usage sign-in of that account (the transport is built for the usage folder)", async () => {
     const h = await http();
     const read = await h.call("?backend=claude-code&profile=Han2&usage=1");

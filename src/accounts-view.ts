@@ -382,13 +382,14 @@ const resetElapsed = (m: Record<string, unknown>, now: number): boolean => typeo
  *  - `kind` is `usageWindowKind`: what cli-capability.ts calls the kinds of window, which `host.usage.windows` lists for the CLI. tests/cli-registry-usage-shape.test.ts holds real payloads to it.
  * The percent is rounded and kept within 0–100. Undefined when the payload has no such window.
  */
-export function accountUsage(backend: string, provider: { metrics?: ReadonlyArray<Record<string, unknown>>; stale?: boolean; staleCause?: unknown; cachedAt?: unknown; hint?: unknown; hintI18n?: unknown } | undefined, now: number = Date.now()): AccountUsage | undefined {
+export function accountUsage(backend: string, provider: { metrics?: ReadonlyArray<Record<string, unknown>>; stale?: boolean; staleCause?: unknown; cachedAt?: unknown; hint?: unknown; hintI18n?: unknown } | undefined, now: number = Date.now(), includeModels = false): AccountUsage | undefined {
   if (!provider || !Array.isArray(provider.metrics)) return undefined;
   const several = hostFacts(backend, "usage")?.pools === "several";
   const groups = new Map<string, AccountUsageGroup>();
   for (const m of provider.metrics) {
-    if (!m || m.scope === "model" || m.type !== "percent" || typeof m.used !== "number" || !Number.isFinite(m.used)) continue;
-    const pool = several ? poolOf(m) : undefined;
+    if (!m || (!includeModels && m.scope === "model") || m.type !== "percent" || typeof m.used !== "number" || !Number.isFinite(m.used)) continue;
+    const pool = includeModels && m.scope === "model" ? poolOf({ pool: { label: m.label } }) : several ? poolOf(m) : undefined;
+    if (m.scope === "model" && !pool) continue;
     const name = pool?.label ?? "";
     let group = groups.get(name);
     if (!group) { group = { ...(pool ? { pool } : {}), windows: [] }; groups.set(name, group); }

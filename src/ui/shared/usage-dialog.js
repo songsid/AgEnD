@@ -49,6 +49,7 @@ register("usagePanel", {
     cost: "This may use a little of your quota.",
     noReading: "No new usage reading.",
     updated: "Usage updated.",
+    loginEnded: "Sign in again in AI accounts & keys to see subscription limits.",
     mismatch: "The usage sign-in looks like a different account. In AI accounts & keys, sign in again with the agent's account or disconnect the usage sign-in.",
     agentReading: "Showing the agent’s reading from {0}.",
     statuslineRefreshFailed: "Couldn’t refresh usage. The last reading came from an agent. Check the usage sign-in in Settings → AI accounts & keys → Accounts.",
@@ -83,6 +84,7 @@ register("usagePanel", {
     cost: "這可能會用掉少量額度。",
     noReading: "這次未取得新用量。",
     updated: "用量已更新。",
+    loginEnded: "請到「AI 帳號與金鑰」重新登入，查看訂閱額度。",
     mismatch: "用量登入看起來是另一個帳號。請到「AI 帳號與金鑰」用 Agent 的帳號重新登入，或中斷用量登入的連接。",
     agentReading: "顯示的是 Agent 在 {0} 的用量。",
     statuslineRefreshFailed: "無法更新用量。上次的數據來自 Agent。請到「設定」→「AI 帳號與金鑰」→「帳號」檢查用量登入。",
@@ -706,6 +708,7 @@ export function UsageBody({ owner, focus = "" }) {
   const outcome = p => {
     const status = busy.has(p.id) ? { message: "view.usageRefreshing" } : feedback.get(p.id);
     const renewal = !compact && status?.renewal;
+    if (p.id === "claude" && p.needsUsageSignin && !status) return html`<div class="u-account-result note" role="status">${t("usagePanel.loginEnded")}</div>`;
     if (p.usageSigninMismatch) {
       const time = p.metrics?.length && p.hintI18n?.key?.startsWith("usage.hint.statusline_token_") && readingTime(p.observedAt);
       const progress = status && ["view.usageRefreshing", "usagePanel.inProgress", "usagePanel.wait", "usagePanel.waitOne"].includes(status.message);

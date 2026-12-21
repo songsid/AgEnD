@@ -1,3 +1,4 @@
+import { isDefaultUsageTarget } from "./usage/default-usage-target.js";
 /**
  * #3212: dashboard sign-in for a NAMED account (credential profile) on this host — the same controls as the default account's (#2599 `StructuredSignIn`: press
  * Sign in, open the provider's page, paste the code back), instead of the old web-terminal flow (a temporary public link, a terminal page, a one-time access code).
@@ -93,7 +94,7 @@ export class ProfileSignIns {
   private cleanupFailed(run: Run | null): boolean { return !!run && run.session.view(run.owner).reason === "cleanup_failed"; }
   private valid(target: ProfileSignInTarget): asserts target is ProfileSignInTarget & { backend: StructuredBackend } {
     if (!target || typeof target.backend !== "string" || typeof target.profile !== "string" || !structuredSignInSupported(target.backend)
-      || !STRUCTURED_PROFILE_BACKENDS.has(target.backend) || !isCredentialProfileName(target.profile)
+      || !STRUCTURED_PROFILE_BACKENDS.has(target.backend) || !(isCredentialProfileName(target.profile) || (target.usage === true && isDefaultUsageTarget(target.profile)))
       || (target.usage !== undefined && (target.usage !== true || target.backend !== "claude-code"))) throw new Error("invalid_signin_target");
   }
 

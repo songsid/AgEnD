@@ -1,3 +1,4 @@
+import { isDefaultUsageTarget } from "./usage/default-usage-target.js";
 /** Native adapter for the closed driver. Tests inject TerminalBackend; never a fleet pane. */
 import { claudeSubscriptionArgs } from "./claude-env-login.js";
 import { claudeUsageSigninEnv, ensureClaudeUsageSigninDir } from "./usage/claude-usage-signin.js";
@@ -66,9 +67,9 @@ export function structuredSignInProfileEnvironment(dataDir: string, backend: str
  * account must exist (its own folder, made by Add). Throws as `structuredSignInProfileEnvironment` does.
  */
 export function structuredSignInUsageEnvironment(dataDir: string, backend: string, profile: string): Record<string, string> {
-  if (typeof profile !== "string" || !isCredentialProfileName(profile)) throw new Error("signin_profile_invalid");
+  if (typeof profile !== "string" || !(isCredentialProfileName(profile) || isDefaultUsageTarget(profile))) throw new Error("signin_profile_invalid");
   if (backend !== "claude-code") throw new Error("signin_profile_unsupported");
-  if (!accountFolderThere(dataDir, backend, profile)) throw new Error("signin_profile_unknown");
+  if (!isDefaultUsageTarget(profile) && !accountFolderThere(dataDir, backend, profile)) throw new Error("signin_profile_unknown");
   let dir: string | null = null;
   try { dir = ensureClaudeUsageSigninDir(dataDir, profile); } catch { dir = null; }
   if (!dir) throw new Error("signin_profile_failed");
