@@ -338,9 +338,10 @@ describe("M-4934 tmux recovery across a fleet update", () => {
     });
     it(cli + " never pastes over a draft", async () => {
       const f = await launch(id);
-      const draft = screen.replace("Ask Codex to do anything", "draft").replace("51% !>", "51% !> draft").replace("❯", "❯ draft")
+      const draft = screen.replace("Ask Codex to do anything", "draft").replace("51% !>", "51% !> draft").replace(/❯(?= *[│]?$)/m, "❯ draft")
         .replace(/\n  ┃\n  ┃\n  ┃\n/, "\n  ┃\n  ┃  draft\n  ┃\n");
       expect(draft).not.toBe(screen);
+      if (cli === "muse") expect(f.d.backend.readInputRow(draft)?.text).toBe("draft");
       f.d.tmux.capturePane.mockResolvedValue(draft);
       await f.stable();
       expect(await f.dispatch()).toBeTruthy();
