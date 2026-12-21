@@ -80,7 +80,7 @@ describe("Settings → AgEnD connectors", () => {
     expect(importCard()).not.toContain("wiki-mcp@1.2.3");
     fire(button(pg, "Bring in"), "click");
     await until(() => pg.root.textContent.includes("command line"));
-    expect(pg.root.textContent).toContain("This server takes a value in its command line. Mark it Plain if it is not secret");
+    expect(pg.root.textContent).toContain("This server's command line has a hidden value. Don't mark a key or token Plain.");
     const plain = pg.root.querySelector(".agend-connector-positions input[type=checkbox]") as any;
     plain.checked = true; fire(plain, "change"); await until(() => importCard().includes("wiki-mcp@1.2.3"));
     expect(importCard()).toContain("wiki-mcp@1.2.3");
