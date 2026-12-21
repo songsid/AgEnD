@@ -725,7 +725,7 @@ export class AntigravityBackend implements CliBackend {
   }
 
   private preparePerAgentHome(config: CliBackendConfig, ctx: { profile: string | null; accountFolder: string; agyHome: string }): void {
-    const mig = migrateLegacyAntigravityConversation({
+    migrateLegacyAntigravityConversation({
       instanceDir: this.instanceDir,
       agyHome: ctx.agyHome,
       sourceAccountFolder: ctx.accountFolder,
@@ -733,9 +733,6 @@ export class AntigravityBackend implements CliBackend {
       workingDirectory: config.workingDirectory,
       peerWorkingDirectories: config.peerWorkingDirectories,
     });
-    if (mig.status === "migrated") {
-      this.quietLaunchNotes.push(`Migrated Antigravity conversation ${mig.conversationId} (${mig.source}) into per-agent folder.`);
-    }
     const link = linkAntigravityAuthFile(ctx.agyHome, ctx.accountFolder);
     if (link.warning && !this.pendingLaunchWarning) {
       this.pendingLaunchWarning = link.warning;
@@ -809,7 +806,7 @@ export class AntigravityBackend implements CliBackend {
     // agy may expose human-readable model names containing spaces/parens.
     if (launch.model) cmd += ` --model ${shellQuote(launch.model)}`;
     if (launch.effort) cmd += ` --effort ${launch.effort}`;
-    this.quietLaunchNotes = [...this.quietLaunchNotes, effort.note, launch.note].filter((note): note is string => !!note);
+    this.quietLaunchNotes = [effort.note, launch.note].filter((note): note is string => !!note);
     return cmd;
   }
 

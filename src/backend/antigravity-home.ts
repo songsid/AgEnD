@@ -36,6 +36,7 @@ import {
 import { dirname, join, resolve } from "node:path";
 import { AGY_TOKEN_NAME } from "../antigravity-store.js";
 import { antigravityConversation } from "../antigravity-usage-scan.js";
+import { ensureInstanceDir } from "../private-dir.js";
 import { shellQuote } from "./types.js";
 
 export const AGY_HOME_DIR_NAME = "agy-home";
@@ -114,6 +115,7 @@ export function ensureAntigravityAgentHome(instanceDir: string): string {
   if (st && !st.isDirectory()) {
     throw new Error(`Antigravity agent home exists and is not a directory: ${home}`);
   }
+  ensureInstanceDir(instanceDir);
   mkdirSync(home, { recursive: true, mode: 0o700 });
   chmodSync(home, 0o700);
   const convDir = join(home, "conversations");
@@ -122,6 +124,7 @@ export function ensureAntigravityAgentHome(instanceDir: string): string {
     throw new Error(`Antigravity agent conversations directory is a symlink, so it is not isolated: ${convDir}`);
   }
   mkdirSync(convDir, { recursive: true, mode: 0o700 });
+  chmodSync(convDir, 0o700);
   return home;
 }
 
@@ -215,7 +218,7 @@ export function linkAntigravityAuthFile(agyHome: string, accountFolder: string):
  * `Context N% used` on stdout so `/ctx` scraping continues unchanged.
  */
 export function writeAgyStatusLineScript(instanceDir: string): string {
-  mkdirSync(instanceDir, { recursive: true, mode: 0o700 });
+  ensureInstanceDir(instanceDir);
   const dataPath = join(instanceDir, AGY_STATUSLINE_DATA_FILE);
   const jsPath = join(instanceDir, AGY_STATUSLINE_JS_NAME);
   const shPath = join(instanceDir, AGY_STATUSLINE_SCRIPT_NAME);

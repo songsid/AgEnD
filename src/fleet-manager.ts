@@ -31245,16 +31245,17 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         for (const a of uses.agents) if (a.backend === "antigravity" && sameProfile(a.profile)) names.add(a.name);
         for (const c of uses.classic) if (c.backend === "antigravity" && sameProfile(c.profile)) names.add(c.key);
       }
+      const defaultBackend = this.fleetConfig?.defaults?.backend;
       for (const ch of this.classicChannels?.getAll() ?? []) {
-        const chBackend = this.classicChannels?.getBackendByInstance(ch.instanceName, this.fleetConfig?.defaults?.backend) ?? this.fleetConfig?.defaults?.backend ?? "claude-code";
-        if (chBackend !== "antigravity") continue;
-        if (sameProfile(this.credentialProfileOf(ch.instanceName, "antigravity"))) names.add(ch.instanceName);
+        const chBackend = this.classicChannels?.getBackendByInstance(ch.instanceName, defaultBackend) ?? defaultBackend;
+        if (chBackend !== backend) continue;
+        if (sameProfile(this.credentialProfileOf(ch.instanceName, backend))) names.add(ch.instanceName);
       }
       for (const [instName, daemon] of this.daemons ?? []) {
         const snapshot = daemon.getConfigSnapshot?.();
         if (!snapshot || isWindowsInstance(snapshot)) continue;
-        const b = snapshot.backend ?? this.fleetConfig?.defaults?.backend ?? "claude-code";
-        if (b !== "antigravity") continue;
+        const b = snapshot.backend ?? defaultBackend;
+        if (b !== backend) continue;
         if (sameProfile(resolveCredentialProfile(snapshot.backend_options?.[b]))) names.add(instName);
       }
       return [...names];
