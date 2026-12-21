@@ -13,7 +13,7 @@ import { ReplyPreviewsSchema } from "./reply-preview-spec.js";
 // ── Shared field schemas ────────────────────────────────────────────────
 // Reused across multiple tools; declaring once avoids drift.
 
-export const HubOwnerNoteArgs = z.strictObject({ text: z.string().trim().min(1).refine(text => [...text].length <= 1000) });
+export const HubOwnerNoteArgs = z.strictObject({ text: z.string().trim().min(1).refine(text => [...text].length <= 1000).describe("Note for the owner, 1–1,000 characters.") });
 
 const NonEmptyString = z.string().min(1);
 
@@ -121,7 +121,7 @@ export const CreateScheduleArgs = z.strictObject({
 
 export const ListSchedulesArgs = z.object({
   detail: z.boolean().optional().describe("Return the legacy full answer; omit limit/cursor"),
-  limit: z.number().int().min(1).max(100).optional().describe("Page size, default20; maximum100"),
+  limit: z.number().int().min(1).max(100).optional().describe("Page size, default 20, maximum 100"),
   cursor: z.string().min(1).max(128).optional().describe("next_cursor from the previous page; keep the same filters"),
 
   target: z.string().optional().describe("Filter by target instance name"),
@@ -149,7 +149,7 @@ export const DeleteScheduleArgs = z.object({
 
 export const TaskBoardArgs = z.object({
   detail: z.boolean().optional().describe("Return the legacy full answer; omit limit/cursor"),
-  limit: z.number().int().min(1).max(100).optional().describe("Page size, default20; maximum100"),
+  limit: z.number().int().min(1).max(100).optional().describe("Page size, default 20, maximum 100"),
   cursor: z.string().min(1).max(128).optional().describe("next_cursor from the previous page; keep the same filters"),
 
   action: z.enum(["create", "list", "claim", "done", "update", "get", "mine", "move", "projects", "create_project", "move_project", "watch", "unwatch", "attach", "edit_comment"])
@@ -218,7 +218,7 @@ export const PostDecisionArgs = z.object({
 
 export const ListDecisionsArgs = z.object({
   detail: z.boolean().optional().describe("Return the legacy full answer; omit limit/cursor"),
-  limit: z.number().int().min(1).max(100).optional().describe("Page size, default20; maximum100"),
+  limit: z.number().int().min(1).max(100).optional().describe("Page size, default 20, maximum 100"),
   cursor: z.string().min(1).max(128).optional().describe("next_cursor from the previous page; keep the same filters"),
 
   include_archived: z.boolean().optional()
@@ -408,7 +408,7 @@ export const ListInstancesArgs = z.object({
   name: z.string().optional().describe("Filter by name (fuzzy match, contains) — also matches display_name"),
   backend: z.string().optional().describe("Filter by backend (exact match)"),
   status: z.enum(["running", "paused", "stopped", "crashed"]).optional().describe("Filter by status"),
-  credential_profile: z.string().optional(),
+  credential_profile: z.string().optional().describe("Filter by credential profile name. Use default for the shared login."),
 });
 
 export const DescribeInstanceArgs = z.object({
@@ -475,13 +475,13 @@ const Person = NonEmptyString.optional()
 const Places = z.array(z.enum(["name", "bar", "ring"])).max(3);
 export const GetWebSettingsArgs = z.object({ person: Person }).strict();
 export const QuickRepliesArgs = z.object({
-  action: z.enum(["list", "add", "edit", "remove", "reorder"]),
-  scope: z.enum(["agent", "team"]),
-  team: NonEmptyString.optional(),
+  action: z.enum(["list", "add", "edit", "remove", "reorder"]).describe("List replies or add, edit, remove or reorder one reply."),
+  scope: z.enum(["agent", "team"]).describe("Choose this agent’s list or a team list."),
+  team: NonEmptyString.optional().describe("Team name. Required for team scope, omitted for agent scope."),
   // M-4755: a list holds up to the admin's limit (Settings → Quick replies, 1–10; default 3); `list` says which.
-  position: z.number().int().min(1).max(10).optional(),
-  to: z.number().int().min(1).max(10).optional(),
-  text: z.string().optional(),
+  position: z.number().int().min(1).max(10).optional().describe("Current position, starting at 1, for edit, remove or reorder."),
+  to: z.number().int().min(1).max(10).optional().describe("New position, starting at 1, for reorder."),
+  text: z.string().optional().describe("Reply to add or edit, up to 2,000 characters. Cannot start with a slash."),
 }).strict();
 export const SetWebSettingsArgs = z.object({
   person: Person,
@@ -547,7 +547,7 @@ export const GetUsageReportArgs = z.object({
 
 export const ListModelsArgs = z.object({
   backend: NonEmptyString.optional()
-    .describe("Backend to list the account catalog for (claude-code, kiro-cli, codex, grok, opencode, antigravity). Defaults to the fleet default backend."),
+    .describe("Backend to list the account catalog for (claude-code, kiro-cli, codex, grok, opencode, opencode2, antigravity, muse). Defaults to the fleet default backend."),
   instance_name: NonEmptyString.optional()
     .describe("List through this instance's own backend config instead. Prefer this before setting a model on an existing instance — an instance on a custom provider can have a different catalog from the account."),
 });
@@ -678,8 +678,8 @@ const ForwardMessageIds = z.array(z.string().min(1).max(256).refine(v => /^[^\s\
   .optional().describe("Grant read access to delivered receipts you can read. Forward IDs at every hop; quoting grants no access.");
 
 export const SendToAssistantArgs = z.strictObject({
-  text: z.string().max(16_384).optional(),
-  files: z.array(z.string().min(1).max(1024)).max(5).optional(),
+  text: z.string().max(16_384).optional().describe("Message to the assistant, up to 16,384 characters."),
+  files: z.array(z.string().min(1).max(1024)).max(5).optional().describe("Up to five file paths relative to your working folder."),
 });
 
 export const SendToInstanceArgs = z.object({
