@@ -28,6 +28,7 @@ export default defineConfig({
         { label: "What's new in 2.3", translations: { 'zh-TW': '2.3 更新重點' }, slug: 'docs/whats-new-2-3' },
         { label: "What's new in 2.2", translations: { 'zh-TW': '2.2 更新重點' }, slug: 'docs/whats-new-2-2' },
         { label: 'Getting Started', slug: 'docs/getting-started' },
+        { label: 'Learning path', translations: { 'zh-TW': '學習路線' }, slug: 'docs/learning-path' },
         { label: 'Web Guide', translations: { 'zh-TW': '網頁使用說明' }, slug: 'docs/web-guide' },
         { label: 'Settings guide', translations: { 'zh-TW': '設定指南' }, slug: 'docs/settings-guide' },
         { label: 'Office', translations: { 'zh-TW': '辦公室' }, slug: 'docs/office' },
