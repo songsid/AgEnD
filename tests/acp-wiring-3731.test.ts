@@ -290,4 +290,18 @@ describe("a sub-topic of an ACP agent", () => {
     await h.fm.postRemoteCard("dev-sub1", terminal);                         // a tmux CLI's dialog: no place, the parked notice stands, as before
     expect(post).not.toHaveBeenCalled();
   });
+  it("its permission card is a dashboard prompt, never a chat message: a sub-topic's Discord thread, which mirrors chat messages (also those with buttons, #5648 / #5656), never carries it", async () => {
+    const h = fleet("    backend: grok\n    cli_adapter: acp\n");
+    h.fm.fleetConfig.instances["dev-sub1"] = { working_directory: "/tmp/x", backend: "grok", cli_adapter: "acp", parent: "dev", sub_topic: record };
+    const events: [string, any][] = [];
+    const emit = h.fm.emitSseEvent.bind(h.fm);
+    vi.spyOn(h.fm, "emitSseEvent").mockImplementation((...args: unknown[]) => { events.push([args[0] as string, args[1]]); return emit(...args); });
+    const card = { kind: "question", identity: "acp-permission:perm-2", title: "Permission", question: "Permission request: Execute `cat notes-7Q2.txt`", page: "options",
+      options: [{ n: 1, title: "Allow once", recommended: false, description: null }, { n: 2, title: "Deny", recommended: false, description: null }],
+      freeText: false, cursor: null, typed: null, rowWidth: 0, noSkip: true, webOnly: true, acpPermission: true };
+    await h.fm.postRemoteCard("dev-sub1", card);
+    const prompts = events.filter(([e]) => e === "prompt").map(([, d]) => d);
+    expect(prompts).toEqual([expect.objectContaining({ instance: "dev-sub1", text: expect.stringContaining("notes-7Q2.txt") })]);
+    expect(events.filter(([e, d]) => e === "message" && JSON.stringify(d).includes("notes-7Q2"))).toEqual([]);
+  });
 });
