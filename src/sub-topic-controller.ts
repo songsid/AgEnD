@@ -56,6 +56,7 @@ export interface SubTopicHost {
     admit: () => string | null; beforeStart: (workDir: string) => void }): Promise<{ name: string } | { error: string }>;
   /** A Fleet message to an agent (the handoff, the conclusion prompt), as a record; true once accepted. */
   tell(name: string, text: string, opts?: SubTopicTell): Promise<boolean>;
+  proposalChanged?(proposal: SubTopicProposal): void;
   /** A status line in an agent's web chat. */
   chatLine(instance: string, text: string, link: { label: string; route: string } | null, meta: SubTopicLineMeta): void;
   /** The agent's web chat up to and including `upTo` (`<boot>-<id>`), or all of it; oldest first. */
@@ -104,7 +105,7 @@ export interface SubTopicStart {
   stillAdmitted?: () => boolean;
 }
 
-export interface SubTopicProposal { id: string; parent: string; title: string; brief: string; summary: string; at: number; state: "pending" | "starting" | "started" | "declined"; child?: string; by?: string }
+export interface SubTopicProposal { discordMessage?: import("./sub-topic-proposal-discord.js").ProposalMessage; id: string; parent: string; title: string; brief: string; summary: string; at: number; state: "pending" | "starting" | "started" | "declined"; child?: string; by?: string }
 
 /** A child whose deletion is waiting on a person: its worktree holds uncommitted work (§8). */
 export interface SubTopicPendingDelete { child: string; parent: string; title: string; path: string; branch?: string; files?: string[]; changes: number | null; since: number;
@@ -376,6 +377,15 @@ export class SubTopicController {
     this.host.chatLine(parent, `${parent} proposes a sub-topic: ${title}`, null, { kind: "proposal", title, proposal: id });
     return { id };
   }
+  /** Sending to Discord can finish after a web answer. Bind only once and reconcile the latest state. */
+  bindProposalMessage(id: string, card: import("./sub-topic-proposal-discord.js").ProposalMessage): void {
+    const p = this.proposals.get(id);
+    if (!p || !this.proposal(id) || p.discordMessage) return;
+    p.discordMessage = card;
+    this.store("sub-topic-proposals.json", this.proposals);
+    if (p.state === "started" || p.state === "declined") this.host.proposalChanged?.(p);
+  }
+
   proposal(id: string): SubTopicProposal | null {
     const p = this.proposals.get(id);
     return p?.parentNonce && p.parentNonce === this.config(p.parent)?.agent_nonce ? p : null;
@@ -389,15 +399,24 @@ export class SubTopicController {
     if (action === "decline") {
       this.proposals.set(id, { ...p, state: "declined", by: person });
       this.store("sub-topic-proposals.json", this.proposals);
+      this.host.proposalChanged?.(this.proposals.get(id)!);
       return {};
     }
     // Claimed while it starts: a Not now (or a second Start) meanwhile is "already answered", never overwritten.
     this.proposals.set(id, { ...p, state: "starting", by: person });
-    const started = await this.start({ parent: p.parent, title: p.title, brief: p.brief, startedBy: `${person} (proposed by ${p.parent})`, summary: p.summary,
-      discord, ...(stillAdmitted ? { stillAdmitted } : {}) }).catch((err: unknown) => ({ error: (err as Error).message }));
-    if ("error" in started) { this.proposals.set(id, { ...p, state: "pending" }); return started; }
-    this.proposals.set(id, { ...p, state: "started", child: started.child, by: person });
+    const started = await this.start({ parent: p.parent, title: p.title, brief: p.brief, startedBy: `${person} (proposed by ${p.parent})`, summary: p.summary, discord,
+      ...(stillAdmitted ? { stillAdmitted } : {}) }).catch((err: unknown) => ({ error: (err as Error).message }));
+    // A Discord message may have been bound while start was awaiting creation.
+    const claimed = this.proposals.get(id);
+    if (!claimed) return started;
+    if ("error" in started) {
+      this.proposals.set(id, { ...p, discordMessage: claimed.discordMessage, state: "pending" });
+      this.store("sub-topic-proposals.json", this.proposals);
+      return started;
+    }
+    this.proposals.set(id, { ...claimed, state: "started", child: started.child, by: person });
     this.store("sub-topic-proposals.json", this.proposals);
+    this.host.proposalChanged?.(this.proposals.get(id)!);
     return started;
   }
 

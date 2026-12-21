@@ -331,18 +331,34 @@ export function SubTopicNotice({ name, inst }) {
 // ── status-line cards (C4–C10, B1–B4), drawn by the thread (chat-thread.js opts.statusCard) ──
 /** A parent's proposals as the server last said: parent → Map(id → { state, child?, by? }). */
 export const proposalsStore = createStore({});
-const asking = new Set();
+const asking = new Map();
 /** Read `parent`'s proposals (once per page unless `again`): a card shows Start / Not now only while one is pending. */
 export async function loadProposals(parent, again = false) {
   if (guestPage() || (!again && (Object.hasOwn(proposalsStore.get(), parent) || asking.has(parent)))) return;
-  asking.add(parent);
+  const request = {};
+  asking.set(parent, request);
   try {
     const res = await fetch(`/ui/sub-topics?parent=${encodeURIComponent(parent)}`);
     const body = res.ok ? await res.json() : null;
+    if (asking.get(parent) !== request || !res.ok) return;
     const map = new Map((Array.isArray(body?.proposals) ? body.proposals : []).map((p) => [p.id, p]));
     proposalsStore.set((s) => ({ ...s, [parent]: map }));
   } catch { /* the card keeps its buttons; a click answers */ }
-  finally { asking.delete(parent); }
+  finally { if (asking.get(parent) === request) asking.delete(parent); }
+}
+
+/** Refresh only visible chats with proposal cards, including after polling or a stream reconnect. */
+export function followProposals(on, parent, rows) {
+  let revision;
+  const refresh = () => { if (hasProposal(rows())) void loadProposals(parent, true); };
+  const status = on("status", data => {
+    const next = data?.sub_topic_proposals_rev;
+    if (!Number.isSafeInteger(next) || next === revision) return;
+    revision = next;
+    refresh();
+  });
+  const connection = on("connection", state => { if (state === "live") refresh(); });
+  return () => { if (typeof status === "function") status(); if (typeof connection === "function") connection(); };
 }
 
 const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));

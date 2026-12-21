@@ -40,6 +40,7 @@ import {
 } from "./prompts/registry.js";
 import { SOUL_AFTER_COMPACT_NOTICE, compactionVisible, soulMemoryKept } from "./soul-after-compact.js";
 import { subTopicOf, SUB_TOPIC_CREATE_REFUSAL, SUB_TOPIC_DEPTH_REFUSAL, SUB_TOPIC_NOTES_CARRY, SUB_TOPIC_REFUSED_TOOLS } from "./sub-topic.js";
+import { answerProposal, sendProposal, settleProposal, PROPOSAL_PREFIX, type ProposalRoute } from "./sub-topic-proposal-discord.js";
 import { SubTopicController, type SubTopicHost } from "./sub-topic-controller.js";
 import { SceneAssetLibrary, SceneAssetSuites } from "./web-scene-asset-library.js";
 import { handoffPolicyRecourse, policyHandoffStatus } from "./codex-policy-handoff.js";
@@ -20168,6 +20169,24 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
   private subTopicSweepTimer: ReturnType<typeof setInterval> | null = null;
 
+  private subTopicProposalsRev = 0;
+  private proposalRoute(parent: string): ProposalRoute | null {
+    const config = this.fleetConfig?.instances[parent];
+    const id = config && this.getInstanceAdapterId(parent);
+    const world = id && this.worlds.get(id);
+    const threadId = config?.topic_id?.toString();
+    if (this.shuttingDown || !world || !threadId || !world.groupId || world.adapter.type !== "discord"
+      || world.adapter.id !== id || this.adapters.get(id) !== world.adapter) return null;
+    return { adapter: world.adapter, chatId: world.groupId, threadId };
+  }
+
+  protected override async dispatchAdapterCallback(data: AdapterCallbackData, adapterId: string, adapter: ChannelAdapter | undefined): Promise<boolean> {
+    if (!data.callbackData.startsWith(PROPOSAL_PREFIX)) return super.dispatchAdapterCallback(data, adapterId, adapter);
+    await answerProposal(this.subTopics(), data, adapterId, adapter, parent => this.proposalRoute(parent),
+      user => this.isFleetAdmin(user, adapterId));
+    return true;
+  }
+
   /** The sub-topic lifecycle (made on first use). */
   subTopics(): SubTopicController {
     return this.subTopicsCtl ??= new SubTopicController(this.subTopicHost());
@@ -20309,7 +20328,20 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         if (row.state === "delivered") return "delivered";
         return (DELIVERY_ON_ITS_WAY_STATES as readonly string[]).includes(row.state) ? "pending" : "failed";
       },
+      proposalChanged: p => {
+        this.subTopicProposalsRev++;
+        this.markStatusDirty();
+        void settleProposal(p, this.proposalRoute(p.parent)).catch(() => this.logger.warn("Could not update a Discord sub-topic proposal"));
+      },
       chatLine: (instance, text, link, meta) => {
+        if (meta.kind === "proposal" && meta.proposal) {
+          this.subTopicProposalsRev++;
+          this.markStatusDirty();
+          const route = this.proposalRoute(instance);
+          const proposal = this.subTopics().proposal(meta.proposal);
+          if (route && proposal) void sendProposal(this.subTopics(), proposal, route)
+            .catch(() => this.logger.warn("Could not post a Discord sub-topic proposal"));
+        }
         const at = link ? text.indexOf(link.label) : -1;
         this.emitSseEvent("message", {
           instance, role: "status", sender: "AgEnD", text, ts: new Date().toISOString(),
@@ -40295,6 +40327,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       // alpha.2 (M-2300, #2997 review): agents' requests changed — the owner's page reads GET /ui/agent-proposals again.
       // M-4326: every fleet — a chat fleet's web-verified admin decides agents' requests in Needs you too.
       agent_proposals_rev: this.agentProposalsRev,
+      sub_topic_proposals_rev: this.subTopicProposalsRev,
       // #2015: the largest processes while it lasts (name, pid, RSS, and whose: an instance, the fleet or tmux).
       ...(this.hostMemoryIndicator() && this.memoryTop ? { host_memory_top: this.memoryTop.processes } : {}),
     };
