@@ -1,8 +1,10 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import type { CLI_SPECS, HostCliWith } from "../cli-registry.js";
 
 // Closed labels only. In particular never pass a provider id (can contain a
 // profile), request, URL, response body or thrown error to the logger.
-type Service = "claude" | "codex" | "antigravity" | "grok" | "kiro";
+// Muse reads local reply records and makes no vendor request.
+type Service = Exclude<(typeof CLI_SPECS)[HostCliWith<"usage">]["host"]["usage"]["providerId"], "muse">;
 type Cause = "cold" | "scheduled" | "config" | "muse" | "manual" | "row" | "sign-in" | "deferred" | "direct";
 type Attempt = { service: Service; cause: Cause; count: number; durationMs: number; status: number };
 const causes = new AsyncLocalStorage<Cause>();
