@@ -119,3 +119,16 @@ it("first-On relaunch follows General through the real lifecycle queue without b
   await stage.rollback();
  }finally{execution.close();}
 });
+
+it("retires a detached room child without restarting it on activation or rollback", async () => {
+ const r = rig();
+ r.m.fleetConfig = { instances: r.configurations };
+ Object.assign(r.configurations.one, { parent: "removed", sub_topic: { room: "previous-registration" } });
+ const stage = await r.prepare();
+ expect(r.originals[0].retired()).toBe(true);
+ expect(stage.ready()).toBe(true);
+ expect(stage.owners().map((entry: { name: string }) => entry.name)).toEqual(["two"]);
+ await stage.rollback();
+ expect(r.events.some(event => event.startsWith("start:one:"))).toBe(false);
+ expect(r.map.has("two")).toBe(true);
+});

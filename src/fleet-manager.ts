@@ -1691,11 +1691,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       },execution);
       execution?.assert();factory!.adopt(relaunch.owners());
       // Do not start deliberately stopped agents. Prepare only their future owned start/exec closures.
-      const names=[...new Set([...Object.keys(this.fleetConfig!.instances),...(this.classicChannels?.getAll()??[]).map(room=>room.instanceName)])].sort();
+      const names=this.requestContextOwnerNames().sort();
       const configurations=names.map(name=>[name,this.hubAgentConfig(name)]as const),rosterImage=requestContextDigest(configurations);
       for(const [name,config]of configurations){if(!config)throw Error("Request owner configuration unavailable");if(!this.daemons.has(name))await factory!.beforeStart(name,config);execution?.assert();}
       const sameRoster=()=>requestContextDigest(names.map(name=>[name,this.hubAgentConfig(name)]))===rosterImage
-        &&requestContextDigest([...new Set([...Object.keys(this.fleetConfig?.instances??{}),...(this.classicChannels?.getAll()??[]).map(room=>room.instanceName)])].sort())===requestContextDigest(names);
+        &&requestContextDigest(this.requestContextOwnerNames().sort())===requestContextDigest(names);
       const baseReady=()=>owned()&&first.fence.current()&&connection.current()&&relaunch!.ready()&&factory!.current()&&inventory!.current()
         &&sameRoster()&&durableDrained();
       const candidates=relaunch.owners(),readHelpers=()=>captureRequestContextHelpers(candidates,name=>requestContextTmuxRunnerOrSkip(this.daemons.get(name)));
@@ -1749,15 +1749,18 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const box=this.deliveryOutbox,admission=this.requestContextAdmission,lease=captureProcessFleetLease(this.dataDir),boot=this.managerBootId;
     if(!box||box.requestContextInstallation().read()!==null||!admission||admission.available()||!lease?.current()||!fence.current())throw Error("Request relaunch preparation unavailable");
     const inventory=await this.captureRequestContextOwnedLaunches();
-    const rows=inventory.records.map(row=>({...row,spec:row.daemon.getRequestContextLaunchSpec(),incarnation:this.contactGeneration(row.name),
+    const rows=inventory.records.map(row=>({...row,spec:row.daemon.getRequestContextLaunchSpec(),incarnation:this.contactSnapshotGeneration(row.name),
       target:requestContextDigest(this.hubAgentConfig(row.name)),stopped:false,published:false,candidate:null as Daemon|null,
       startup:null as ReturnType<Daemon["prepareRequestContextStartupRetirement"]>|null,
       prepared:null as ReturnType<FleetManager["prepareRequestContextDaemonOwner"]>|null}));
+    // Retire and prove every captured daemon, including an orphan awaiting the
+    // archive sweep. Only live registrations can receive replacement owners.
+    const replacements = rows.filter(row => !this.detachedRoomChild(row.name));
     const originalPrepare=this.prepareRequestContextStart,originalConfigure=this.configureRequestContextBeforeStart;
     let alive=true,committed=false,rollingBack=false,undoAfterRetirement:(()=>Promise<void>)|undefined;
     const processOwned=()=>{try{return alive&&!this.shuttingDown&&this.managerBootId===boot&&lease.current()
       &&this.requestContextAdmission===admission&&(committed||fence.owned()&&!admission.available());}catch{return false;}};
-    const configured=(row:typeof rows[number])=>{try{return this.contactGeneration(row.name)===row.incarnation
+    const configured=(row:typeof rows[number])=>{try{return this.contactSnapshotGeneration(row.name)===row.incarnation
       &&requestContextDigest(this.hubAgentConfig(row.name))===row.target;}catch{return false;}};
     const rosterOwned=()=>processOwned()&&[...this.daemons.keys()].every(name=>rows.some(row=>row.name===name))
       &&rows.every(row=>{const now=this.daemons.get(row.name);return row.candidate?now===row.candidate||!row.published&&!now:row.stopped?!now:now===row.daemon;});
@@ -1798,7 +1801,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         if(!processOwned())throw failed(row.name);
         if(this.daemons.get(row.name)===row.daemon)await this.lifecycle.stopIfCurrent(row.name,row.daemon);
         // A deleted, re-targeted or externally replaced owner is never resurrected from this captured config.
-        if(!configured(row)||this.daemons.has(row.name))continue;
+        if(!configured(row)||this.detachedRoomChild(row.name)||this.daemons.has(row.name))continue;
         if(!await row.retirement.retired()||!processOwned())throw failed(row.name);
         await this.startInstance(row.name,row.spec.config,row.spec.topicMode,row.spec.kind);
       }
@@ -1817,23 +1820,23 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         if(!current()||!await row.retirement.retired()||!current())throw failed(row.name);
       }
       if(afterRetirement){undoAfterRetirement=await afterRetirement();if(!current()||!fence.current()||!durableDrained())throw Error("Request relaunch preparation changed");}
-      for(const row of rows){
+      for(const row of replacements){
         if(!current()||!fence.current()||!durableDrained())throw failed(row.name);
         row.prepared=this.prepareRequestContextDaemonOwner(row.name,row.spec.config,policy,registration,()=>committed?processOwned()&&this.contactGeneration(row.name)===row.incarnation&&this.daemons.get(row.name)===row.candidate:current());
         execution?.assert();await this.startInstance(row.name,row.spec.config,row.spec.topicMode,row.spec.kind,false,undefined,execution);
         execution?.assert();row.published=true;
         if(!current())throw failed(row.name);row.prepared.sealRegistered();
       }
-      const ready=()=>!rollingBack&&current()&&hooksOwned()&&fence.current()&&durableDrained()&&rows.every(row=>row.prepared?.bound());
+      const ready=()=>!rollingBack&&current()&&hooksOwned()&&fence.current()&&durableDrained()&&replacements.every(row=>row.prepared?.bound());
       if(!ready())throw Error("Request relaunch preparation changed");
       return Object.freeze({
         ready,
-        owners:()=>rows.map(row=>{if(!row.candidate||!row.startup||!row.prepared?.bound())throw Error("Request relaunch owner unavailable");return Object.freeze({name:row.name,daemon:row.candidate,prepared:row.prepared,resources:row.startup});}),
+        owners:()=>replacements.map(row=>{if(!row.candidate||!row.startup||!row.prepared?.bound())throw Error("Request relaunch owner unavailable");return Object.freeze({name:row.name,daemon:row.candidate,prepared:row.prepared,resources:row.startup});}),
         /** Synchronous initializer inside activation's outer SQLite transaction. */
-        retain:()=>{if(!ready())throw Error("Request relaunch preparation changed");for(const row of rows)row.prepared!.work.retainPrepared();if(!ready())throw Error("Request relaunch preparation changed");},
+        retain:()=>{if(!ready())throw Error("Request relaunch preparation changed");for(const row of replacements)row.prepared!.work.retainPrepared();if(!ready())throw Error("Request relaunch preparation changed");},
         /** Post-COMMIT only. The installer replaces the start hooks with its capable owner factory before releasing admission. */
-        seal:()=>{if(rollingBack||!current()||!hooksOwned()||!rows.every(row=>row.prepared?.bound())||box.requestContextInstallation().read()===null)throw Error("Request relaunch has not committed");
-          for(const row of rows)row.prepared!.work.sealRetained();committed=true;},
+        seal:()=>{if(rollingBack||!current()||!hooksOwned()||!replacements.every(row=>row.prepared?.bound())||box.requestContextInstallation().read()===null)throw Error("Request relaunch has not committed");
+          for(const row of replacements)row.prepared!.work.sealRetained();committed=true;},
         executionCurrent:()=>committed&&processOwned(),
         releaseStartHooks:()=>{if(!committed||!current())throw Error("Request relaunch has not committed");restoreHooks();},
         rollback,
@@ -8924,6 +8927,16 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       roomTools: policy.roomTools, policyRevision: policy.revision });
   }
 
+  private contactSnapshotGeneration(name: string): string {
+    // A retained orphan still appears in contact snapshots. Live incarnations are
+    // bare SHA-256 hex, so this tombstone cannot match any pre-detach authority.
+    if (this.detachedRoomChild(name)) {
+      const child = this.fleetConfig!.instances[name]!;
+      return "detached:" + requestContextDigest([name, child.parent, subTopicOf(child)!.room]);
+    }
+    return this.contactGeneration(name);
+  }
+
   private contactGeneration(name: string): string {
     if (this.detachedRoomChild(name)) throw Error("Room unavailable");
     // Reuse the existing durable incarnation fence: replacement/retarget rotates it,
@@ -9299,16 +9312,24 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     });
     this.requestContextControl=controller;this.requestContextControlBox=box;
   }
+  // Retention keeps the files and Fleet entry, but a detached child cannot be
+  // started. Use the same roster for preparation, commit and boot readiness.
+  private requestContextOwnerNames(): string[] {
+    const names = new Set([...Object.keys(this.fleetConfig?.instances ?? {}),
+      ...(this.classicChannels?.getAll() ?? []).map(room => room.instanceName)]);
+    return [...names].filter(name => !this.detachedRoomChild(name));
+  }
+
   private async prepareRequestContextFutureOwners():Promise<void>{
     const factory=this.requestContextFactoryOwner;if(!factory?.current())throw Error("Request owner factory unavailable");
-    const names=[...new Set([...Object.keys(this.fleetConfig?.instances??{}),...(this.classicChannels?.getAll()??[]).map(row=>row.instanceName)])];
+    const names=this.requestContextOwnerNames();
     for(const name of names)if(!this.daemons.has(name)){const config=this.hubAgentConfig(name);if(!config)throw Error("Request owner configuration unavailable");await factory.beforeStart(name,config);}
   }
   private requestContextOwnersReady():boolean {
     try{
       const factory=this.requestContextFactoryOwner,box=this.deliveryOutbox;if(!factory?.current()||!box)return false;
       for(const [name,runner]of this.daemons){const daemon=requestContextTmuxRunnerOrSkip(runner);if(!daemon)continue;if(!factory.bound(name,daemon)||daemon.requestContextHelperReadiness()?.ready!==true)return false;}
-      const names=[...new Set([...Object.keys(this.fleetConfig?.instances??{}),...(this.classicChannels?.getAll()??[]).map(row=>row.instanceName)])];
+      const names=this.requestContextOwnerNames();
       return names.every(name=>box.requestContextWork.read(name)?.incarnation===this.contactGeneration(name));
     }catch{return false;}
   }
@@ -9684,7 +9705,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         return {platform:actor.platform,adapterId,userId:actor.userId,label:actor.displayName??actor.userId};
       },
       managedTargets:person=>names().filter(name=>manage(name,person)),
-      roleRevision:()=>settingsFingerprint([settingsRevision(this.configPath),this.settingsRuntimeRevision,this.fleetConfig,names().map(name=>[name,this.contactGeneration(name),legacy.host.defaultApprovers(name),legacy.host.store.policySnapshot(name).revision])]),
+      roleRevision:()=>settingsFingerprint([settingsRevision(this.configPath),this.settingsRuntimeRevision,this.fleetConfig,names().map(name=>[name,this.contactSnapshotGeneration(name),legacy.host.defaultApprovers(name),legacy.host.store.policySnapshot(name).revision])]),
       label:name=>this.fleetConfig?.instances[name]?.display_name??this.classicChannels?.getAll().find(room=>room.instanceName===name)?.displayName??name,
       deliveryState:ticket=>ticket.deliveryId?outbox.get(ticket.deliveryId)?.state:undefined,
       legacyCurrent:request=>!this.hubContactRestricted(request.source)&&this.contactGeneration(request.source)===request.sourceGeneration&&this.contactGeneration(request.target)===request.targetGeneration,
@@ -9787,7 +9808,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const service = this.contactService(), store = service.host.store;
     const names = [...new Set([...Object.keys(this.fleetConfig?.instances ?? {}), ...(this.classicChannels?.getAll?.() ?? []).map(room => room.instanceName)])];
     return contactStateView({
-      store, names: () => names, restricts: n => service.needsApplication(n), now: () => Date.now(), generation: n => this.contactGeneration(n),
+      store, names: () => names, restricts: n => service.needsApplication(n), now: () => Date.now(), generation: n => this.contactSnapshotGeneration(n),
       label: n => this.fleetConfig?.instances[n]?.display_name || this.contactRoom(n)?.displayName || n,
       roomMode: n => { const room = this.contactRoom(n); return room ? room.restrictedMode ? "restricted" : "legacy" : undefined; },
     }, agent ? { agent } : {});
@@ -13920,6 +13941,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   async deliverHumanToInstance(instanceName: string, payload: Record<string, unknown>, origin: HumanOrigin | undefined,
     originalBody: string, options?: DeliveryOptions): Promise<boolean | void> {
+    if (this.detachedRoomChild(instanceName)) return false;
     const carried = takeSubTopicNotesCarry(payload);
     const admitted = this.humanReceiptPayload(instanceName, carried.payload, origin, originalBody);
     const id = (admitted.meta as Record<string, string> | undefined)?.human_receipt_id;

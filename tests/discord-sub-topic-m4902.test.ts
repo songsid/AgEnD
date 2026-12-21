@@ -613,3 +613,39 @@ it("keeps the native thread requester and checks the exact binding on scoped con
     expect(fm.requestContextNativeAdmissionCurrent(root)).toBe(false);
   } finally { box.close(); }
 });
+
+it.each(["removed", "replaced"])("isolates a %s room's retained child from Fleet contact views and future owners", async change => {
+  const { fm, issue, room, create, config } = await roomRig();
+  expect(await issue()).toBe(t("subtopic.created"));
+  const child = create.mock.calls[0]![1].name;
+  config.instances.worker = { working_directory: fm.dataDir };
+  const box = fm.contactService().host.store;
+  box.inheritOrigin("worker", { kind: "unknown", people: [], receiptIds: [], chain: ["worker"] });
+  const old = fm.contactGeneration(child);
+  const current = fm.contactGeneration("worker");
+  expect(fm.contactState().retained_origins).toContainEqual(expect.objectContaining({ target: "worker" }));
+  if (change === "removed") fm.classicChannels.getAll = () => [];
+  else room.createdAt = "replacement";
+
+  expect(fm.contactState().retained_origins).toContainEqual(expect.objectContaining({ target: "worker" }));
+  expect(fm.contactSnapshotGeneration(child)).not.toBe(old);
+  expect(() => fm.contactService().host.generation(child)).toThrow("Room unavailable");
+  const receipt = vi.spyOn(fm, "humanReceiptPayload");
+  expect(await fm.deliverHumanToInstance(child, { type: "fleet_inbound" }, undefined, "Hello")).toBe(false);
+  expect(receipt).not.toHaveBeenCalled();
+  expect(fm.contactGeneration("worker")).toBe(current);
+  expect(fm.checkToolPermission("ipc-outbound", child, "reply").allowed).toBe(false);
+  expect(await fm.deliverToInstance(child, { type: "fleet_inbound" })).toBe(false);
+
+  const beforeStart = vi.fn();
+  fm.requestContextFactoryOwner = { current: () => true, beforeStart };
+  const work = new Map([[child, { incarnation: old }], ["worker", { incarnation: current }]]);
+  if (change === "replaced") work.set("room", { incarnation: fm.contactGeneration("room") });
+  vi.spyOn(fm.deliveryOutbox, "requestContextWork", "get").mockReturnValue({ read: (name: string) => work.get(name) });
+  await fm.prepareRequestContextFutureOwners();
+  expect(beforeStart).toHaveBeenCalledWith("worker", expect.anything());
+  expect(beforeStart).not.toHaveBeenCalledWith(child, expect.anything());
+  expect(fm.requestContextOwnersReady()).toBe(true);
+  work.set("worker", { incarnation: "stale" });
+  expect(fm.requestContextOwnersReady()).toBe(false);
+});
