@@ -374,32 +374,23 @@ Items, grouped by instance, oldest first:
 "Asking you a question" is a kiro V3 question card, posted to the instance's chat with a button per answer and a box
 for answering in words (on Discord/Telegram: reply to the post); an MCP input request offers Decline / Cancel and is
 filled in at the terminal (View).
-When a Claude Code agent set to ask before acting wants to read, edit, create or overwrite a file outside its folder,
-a Fleet administrator can answer in **Needs you** or in the agent's chat. Check the path and the scope of the choice.
-A session grant can also switch Claude to accept edits and allow access to a whole folder. AgEnD never chooses for you.
+A Claude Code agent set to ask before acting asks in **Needs you** and its chat before it reads or writes a file outside its folder. Check the path and the choice: a session grant can also turn on accept edits for the whole folder. AgEnD never answers for you.
 Claude Code's usage-credits prompt ("Fable 5.2 now uses usage credits", before a turn on a model the plan bills to
 usage credits) is "Waiting at a dialog": AgEnD never answers it (its default, and Esc, switch the model), and a signed-in
 administrator picks one of its own choices on the card; a choice that may spend credits asks to be confirmed first.
 A prompt shows its own answer buttons (first answer wins); a delivery has **Acknowledge** (clears it everywhere);
-A held contact request (an agent or ClassicBot room asking another agent, waiting for approval) is shown in one of two
-ways, depending on whether this fleet has the same-card approval flow (M-3736; off until it is turned on):
-- **Today's flow** (the same-card route answers 404): only a verified administrator sees the request, with **Approve
-  once** / **Decline**. A browser not yet verified (Authorize this browser not done, or run out) sees one line instead
-  — "N contact requests need a verified browser" with **Authorize this browser** (or why this browser can't be
-  authorized here) — the count only, never who or what; once the account confirms in its DM, the requests replace the
-  line.
-- **The same card** (once turned on): every recognized administrator who manages the target sees the same card, before
-  verifying too — "*Agent* wants to contact *Agent*", one line with the reason and its scope ("Continue = this request
-  and its follow-up contacts only." for a new request, "Approve once = this one request only." for an older one), and
-  **What it asks** folded (the message, who asked, where replies go, the times). Its buttons are **Continue (with
-  follow-ups)** (or **Approve once** for an older request), **Set allowed contacts…** (it opens "Set allowed contacts for these
-  people" — or "for this person"), **Decline**. After a
-  decision the line says what happened ("Continued · Forwarded to *Agent*."). Not verified: the buttons are off, with "Authorize this
-  browser to decide." and **Authorize this browser**; verifying decides nothing — the card is read again and then one
-  click on a button decides. A request decided elsewhere, or a decision whose answer was lost, is read again and shown
-  as it is now (never sent twice). Fleet → **Authorizations** lists the same cards. If the dashboard can't tell which flow
-  is on (signed out, refused, the server unavailable), it says so with **Try again** instead of falling back.
-The same on the public link.
+Held contact requests from agents and ClassicBot rooms work the same on local and public links.
+- **Default** (same-card route returns 404). Verified administrators can **Approve once** or **Decline**.
+  Until verified, a browser shows only "N contact requests need a verified browser" (the count only, never who or what) and **Authorize this browser** or an explanation if unavailable. Confirm in the account's DM to see the requests.
+- **Same-card approval** (M-3736, opt-in). Administrators managing the target see "*Agent* wants to contact *Agent*",
+  the reason and scope. Expand **What it asks** for the message, requester, reply destination and times.
+  **Continue (with follow-ups)** covers this request and its follow-up contacts only. Older requests offer
+  **Approve once** for that request alone. **Set allowed contacts…** opens the contact settings for the people
+  involved. **Decline** refuses the request. Fleet → **Authorizations** lists the same cards.
+  If buttons are disabled, choose **Authorize this browser**. Verification refreshes the card without deciding.
+  Choose an action to see the result, such as "Continued · Forwarded to *Agent*." If someone else decided or
+  the reply was lost, the dashboard refreshes the result without resending the decision.
+If the dashboard cannot determine the flow, it offers **Try again** and never falls back.
 "Paused: AI account not connected" and "AI account needs connecting" have **Connect account** when the dashboard can run that login (#2233), in the group **AI accounts**; every item has **Open chat**. **Notify me on this device** (Turn on / Turn off) gives desktop notifications while the
 tab is hidden — per browser, not on phones or plain-HTTP addresses. Config: `needs_you.live_message` (default on),
 `needs_you.dm` (default off), `needs_you.task_board` (default off: the task board's cards waiting
