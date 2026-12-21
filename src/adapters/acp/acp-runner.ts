@@ -9,6 +9,7 @@ import { formatHumanInboundMessage, humanBodyHash, humanOwnerObjectId } from "..
 import { formatCrossInstanceInboundMessage } from "../../cross-instance-envelope.js";
 import { AutoPauseController, readLastInboundAt, writeLastInboundAt } from "../../auto-pause.js";
 import { generalByName } from "../../general-instance.js";
+import { activeSince, subTopicOf, SUB_TOPIC_IDLE_PAUSE_MS } from "../../sub-topic.js";
 import { HangDetector } from "../../hang-detector.js";
 import { clearPausedMarker, readPausedAt, writePausedMarker, type PauseReason } from "../../pause-marker.js";
 import { turnExpectsPersonReply } from "../../turn-reply-guard.js";
@@ -225,7 +226,9 @@ export class AcpRunner extends EventEmitter {
     this.config = opts.config;
     this.now = opts.now ?? Date.now;
     this.stateChangedAt = this.now();
-    this.autoPause = new AutoPauseController(this.autoPauseMs(this.config), readLastInboundAt(opts.instanceDir) ?? this.now());
+    // A sub-topic child counts from its own last activity (or its start / reopening), as the terminal daemon does (#5654).
+    const child = subTopicOf(this.config), inbound = readLastInboundAt(opts.instanceDir);
+    this.autoPause = new AutoPauseController(this.autoPauseMs(this.config), child ? activeSince(child, inbound ?? 0) || this.now() : inbound ?? this.now());
     this.steps = new AcpStepStore(opts.instanceDir, this.now, () => this.config.skipPermissions !== false);
     this.steps.onChange(() => { this.emit("steps_changed"); this.syncPermissionCards(); });
     this.restoreLastChat();
@@ -235,8 +238,12 @@ export class AcpRunner extends EventEmitter {
     if (stored !== null) { this.pausedAt = stored; this.autoPause.markPaused(stored); }
   }
 
-  /** The idle threshold in ms (`auto_pause_after` minutes; unset or 0: never). General is the dispatcher and is never auto-paused, as in a terminal. */
+  /**
+   * The idle threshold in ms (`auto_pause_after` minutes; unset or 0: never). General is the dispatcher and is never auto-paused, as in a terminal.
+   * A sub-topic child pauses after two idle hours whatever it inherited (#5654), as in a terminal.
+   */
   private autoPauseMs(config: InstanceConfig): number {
+    if (subTopicOf(config)) return SUB_TOPIC_IDLE_PAUSE_MS;
     const general = config.general_topic === true || generalByName(this.opts.name, config);
     const minutes = typeof config.auto_pause_after === "number" && Number.isFinite(config.auto_pause_after) ? config.auto_pause_after : 0;
     return general ? 0 : Math.max(0, minutes) * 60_000;

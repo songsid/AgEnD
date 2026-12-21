@@ -68,6 +68,17 @@ describe("an idle ACP instance with auto_pause_after", () => {
     h.runner.checkAutoPause();
     expect(h.requests).toHaveLength(1);
   });
+  it("a sub-topic child pauses after two idle hours whatever it inherited, counted from its start (#5654, as in a terminal)", async () => {
+    for (const inherited of [{}, { auto_pause_after: 0 }, { auto_pause_after: 600 }]) {
+      const clock = { t: Date.parse("2026-12-21T02:00:00.000Z") };
+      const sub_topic = { title: "Fix", started_by: "Ann", started_at: new Date(clock.t - 60 * MIN).toISOString(), state: "open", folder: "f" };   // started an hour ago, idle since
+      const h = await boot({ clock, name: "dev-sub1", config: { ...inherited, parent: "dev", sub_topic } as Partial<InstanceConfig> });
+      clock.t += 59 * MIN; h.runner.checkAutoPause();
+      expect(h.requests, JSON.stringify(inherited)).toEqual([]);
+      clock.t += 2 * MIN; h.runner.checkAutoPause();
+      expect(h.requests, JSON.stringify(inherited)).toMatchObject([{ name: "dev-sub1", reason: "idle" }]);
+    }
+  });
   it("the timer asks on its own", async () => {
     const clock = { t: 1_000_000 };
     const h = await boot({ clock, config: { auto_pause_after: 1 }, hangCheckEveryMs: 20 });
