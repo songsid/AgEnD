@@ -418,7 +418,14 @@ export class FleetWindowsRuntime {
     if (["raw_paste","steer"].includes(String(payload.type))) throw new Error("This Windows runtime supports messages, not terminal input or steering");
     const requestId=validWindowsAgentId(payload.requestId) ? payload.requestId : randomUUID();
     const meta=payload.meta && typeof payload.meta === "object" ? payload.meta as Record<string,unknown> : {};
-    const prompt=meta.source === "app" ? formatHumanInboundMessage(raw,{source:"app"},"mcp") : raw;
+    // Local-app and personal-assistant input keep the origin line other agents already get.
+    // A bare prompt is the operator's own text. Assistant meta is copied only as strings.
+    const stringMeta = (key: string) => typeof meta[key] === "string" ? { [key]: meta[key] as string } : {};
+    const prompt = meta.source === "app" || meta.source === "muse-door"
+      ? formatHumanInboundMessage(raw, meta.source === "muse-door"
+        ? { source: "muse-door", ...stringMeta("user"), ...stringMeta("user_id"), ...stringMeta("message_id") }
+        : { source: "app" }, "mcp")
+      : raw;
     const authority=options.authorityCurrent ?? options.stillCurrent;
     const existing=agent.turns.some(turn=>turn.id===requestId);
     const contextText=[

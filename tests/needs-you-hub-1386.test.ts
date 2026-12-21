@@ -8,6 +8,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { NeedsYouHub, type NeedsYouHubContext } from "../src/needs-you-hub.js";
+import { tForLocale } from "../src/locale.js";
 import type { DeliveryInput, InstanceInput, MissedOfflineInput, PromptInput } from "../src/needs-you.js";
 
 const dirs: string[] = [];
@@ -46,7 +47,7 @@ function adapter(name: string) {
   };
 }
 
-function rig() {
+function rig(platform: "discord" | "telegram" = "discord") {
   const dir = mkdtempSync(join(tmpdir(), "hub-1386-")); dirs.push(dir);
   let wall = 1_000_000, mono = 0;
   const timers: Array<{ at: number; fn: () => void; id: number }> = [];
@@ -81,7 +82,7 @@ function rig() {
     hubExecution: () => { if (state.hubStorageUnavailable) throw Error("unreadable"); return state.hubExecution; },
     ownerOf: i => state.owners[i],
     worlds: () => [
-      { id: "dcA", place: { type: "discord", groupId: state.groupA }, adapter: worldAdapters.dcA },
+      { id: "dcA", place: { type: platform, groupId: state.groupA }, adapter: worldAdapters.dcA },
       { id: "dcB", place: { type: "discord", groupId: "222222" }, adapter: worldAdapters.dcB },
     ],
     noticeTarget: w => (w === "dcA" ? { chatId: "111111", threadId: "900001" } : { chatId: "222222", threadId: "900002" }),
@@ -191,6 +192,49 @@ describe("§5.2 Acknowledge from chat", () => {
     const handled = r.hub.handleCallback({ callbackData, chatId, threadId, messageId, userId, ack: n => acks.push(n ?? "") }, world);
     return { handled, acks };
   };
+
+  it.each(["discord", "telegram"] as const)("groups only uncertain deliveries in %s and binds the button to the displayed IDs", async platform => {
+    const r = rig(platform);
+    const hour = 3_600_000;
+    r.tick(8 * hour);
+    r.state.deliveries = [
+      { ...delivery("second", "alpha"), finishedAt: 999_000 + 3 * hour },
+      delivery("first", "alpha"), delivery("other", "beta"),
+    ];
+    r.hub.start(); await r.advance(0);
+    const post = r.A.a.notifyAlert.mock.calls[0][1];
+    expect(post.message).toContain("needs.delivery_group(2) (8h → 5h)");
+    expect(post.choices).toEqual([expect.objectContaining({ label: "needs.ack_group(2,alpha)" })]);
+    const msg = (await r.A.a.notifyAlert.mock.results[0].value).messageId;
+    r.state.deliveries.push(delivery("later", "alpha"));
+    const press = (user: string) => click(r, "dcA", post.choices[0].id, "111111", "900001", msg, user);
+    expect(press("200").acks).toEqual(["buttons.admin_only"]);
+    expect(r.state.acked.size).toBe(0);
+    expect(press("100").acks).toEqual(["needs.ack_done"]);
+    expect([...r.state.acked]).toEqual([["first", platform + ":100"], ["second", platform + ":100"]]);
+    await r.advance(0);
+    expect(r.hub.webItems().map(i => i.deliveryId).sort()).toEqual(["later", "other"]);
+  });
+
+  it("web snapshots survive a refresh without including new or failed deliveries", async () => {
+    const r = rig();
+    r.state.deliveries = [delivery("a", "alpha"), delivery("b", "alpha"), { ...delivery("c", "alpha"), state: "failed" }];
+    r.hub.start(); await r.advance(0);
+    const [group, failed] = r.hub.webItems();
+    expect(group).toMatchObject({ deliveryCount: 2, id: expect.stringMatching(/^delivery-group:/) });
+    expect(group).not.toHaveProperty("deliveryIds");
+    expect(failed.deliveryId).toBe("c");
+    r.state.deliveries.push(delivery("d", "alpha")); r.hub.recompute();
+    expect(r.hub.webItems()[0].id).not.toBe(group.id);
+    expect(r.hub.webAcknowledge("delivery-group:alpha", "web:x").status).toBe(409);
+    r.state.ackThrows = true;
+    expect(r.hub.webAcknowledge(group.id, "web:x").status).toBe(500);
+    r.state.ackThrows = false;
+    expect(r.hub.webAcknowledge(group.id, "web:x").status).toBe(200);
+    expect([...r.state.acked.keys()]).toEqual(["a", "b"]);
+    await r.advance(0);
+    expect(r.hub.webItems().map(i => i.deliveryId)).toEqual(["c", "d"]);
+  });
 
   it("A's admin on A's message: acknowledged (recorded as discord:<user>), every surface re-renders without it", async () => {
     const { r, ackA, msgA } = await started();
@@ -537,4 +581,14 @@ describe("live_message off", () => {
     await r.advance(0);
     expect(r.A.calls.at(-1)).toBe("edit A-m1 needs.live_off [0]");
   });
+});
+
+it("labels chat acknowledgements as actions and reserves the completed wording for the result", () => {
+  const labels = (locale: "zh-TW" | "en") => [
+    tForLocale(locale, "needs.ack_button", "alpha"),
+    tForLocale(locale, "needs.ack_group", 3, "alpha"),
+    tForLocale(locale, "needs.ack_done"),
+  ];
+  expect(labels("zh-TW")).toEqual(["確認 alpha", "全部確認（3 則）· alpha", "已確認。"]);
+  expect(labels("en")).toEqual(["Acknowledge alpha", "Acknowledge all 3 · alpha", "Acknowledged."]);
 });

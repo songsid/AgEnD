@@ -396,7 +396,7 @@ describe("the stylesheets: the theme's colours only, layers float, the box does 
     expect(rule(css, ".s-account-usage")).toContain("grid-template-columns: repeat(auto-fit, minmax(220px, 1fr))");
     expect(css).toContain(".s-account-usage.is-stale .u-cm-pct { color: var(--text-3); }");
     expect(css).toContain(".s-account-usage.is-stale .u-cm-fill { background: var(--text-3); }");
-    expect(readFileSync(new URL("../src/ui/shared/app.css", import.meta.url), "utf8")).toContain(".u-cm { display: grid; grid-template-columns: 2.2em minmax(0, 1fr) 2.9em 3.7em;");
+    expect(readFileSync(new URL("../src/ui/shared/app.css", import.meta.url), "utf8")).toContain(".u-cm { display: grid; grid-template-columns: var(--u-cm-tag) minmax(0, 1fr) 2.9em var(--u-cm-reset);");
   });
   it("the buttons group hides when empty; a computer's “—” usage is not drawn; the status bar is the theme's --ok, --warn or --text-3", () => {
     expect(css).toContain(".s-account-row .s-actions:empty { display: none; }");

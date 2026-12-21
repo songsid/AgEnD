@@ -220,6 +220,18 @@ describe("§2 POST /ui/secrets", () => {
     expect(store.use("existing").fields.raw).toBe("fixture-old");
     expect(h.got).toEqual([]);
   });
+  it("saves and lists a Chinese agent's secret without exposing the value to the web", async () => {
+    const h = rig(), a = session(h), instance = "研究員";
+    const instances = h.fm.fleetConfig!.instances;
+    instances[instance] = { ...instances.general!, general_topic: false, topic_id: "T2" };
+    const save = await web(h, "POST", "/ui/secrets", a, { instance, name: "gh", value: CANARY });
+    expect(save.status).toBe(200);
+    const list = await web(h, "GET", "/ui/secrets?instance=" + encodeURIComponent(instance), a);
+    expect(list).toMatchObject({ status: 200, body: { secrets: [{ name: "gh" }] } });
+    expect(new AgentSecretStore(h.dir, instance).use("gh").fields.raw).toBe(CANARY);
+    expect(new AgentSecretStore(h.dir, "general").list()).toEqual([]);
+    nowhere(h, save.out + list.out);
+  });
   it("a web-verified admin saves one: an encrypted record holds it, the agent is handed one line with the name and CLI instructions, as the person", async () => {
     const h = rig(), a = session(h);
     const r = await web(h, "POST", "/ui/secrets", a, { instance: "general", name: "gh", value: CANARY, clientId: "c1" });

@@ -1,3 +1,4 @@
+import { appStore } from "/assets/app-store.js";
 import { modelSwitchText, modelName, observationLabel } from "/assets/model-observation.js";
 // #1389: Fleet → Org chart (/ui/fleet/org) — General at the top, then the teams fleet.yaml defines, then their
 // instances; each node names the instance, says what it does, which backend and model it runs, how it is doing now,
@@ -130,6 +131,9 @@ function OrgNodes({ rows, sending, nested = false }) {
 }
 
 function Node({ n, sending, children = [] }) {
+  // The public Office drawing also imports this module. Only the authenticated
+  // dashboard supplies the CLI picker artwork through chat boot.
+  const Mark = appStore.get().cliProductMark;
   const outgoing = sending?.get(n.name);
   const alias = n.i && typeof n.i.display_name === "string" && n.i.display_name.trim() && n.i.display_name.trim() !== n.name ? n.i.display_name.trim() : "";
   const thread = n.info.thread;
@@ -144,7 +148,7 @@ function Node({ n, sending, children = [] }) {
     ${n.info.description ? html`<p class="org-desc" title=${n.info.description}>${n.info.description}</p>` : null}
     ${n.manager ? html`<p class="muted org-manager">${to("reportsTo", namesOf(n.manager).primary)}</p>` : null}
     ${outgoing?.length ? html`<${Sending} list=${outgoing} />` : null}
-    ${n.i ? html`<div class="org-meta">${n.i.backend ? html`<span class="org-chip">${n.i.backend}</span>` : null}
+    ${n.i ? html`<div class="org-meta">${n.i.backend ? html`<span class="org-chip">${Mark ? html`<${Mark} id=${n.i.backend} size=${14} />` : null}${backendLabel(n.i.backend)}</span>` : null}
       ${model ? html`<span class="org-model mono" title=${model}>${model}</span>` : null}
       ${n.info.classic ? html`<span class="org-chip">${to("classic")}</span>` : null}</div>` : null}
     ${n.i?.model_observation?.active ? html`<p class="note model-switch" role="status">${modelSwitchText(n.i.model_observation.active)}</p>` : null}

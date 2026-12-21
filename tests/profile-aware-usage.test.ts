@@ -2,7 +2,7 @@ import * as fleetManagerModule from "../src/fleet-manager.js";
 import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Database from "better-sqlite3";
 import { fetchAllUsage, fetchKiroUsage, providersForConfig, setUsageProvidersForTests } from "../src/usage/providers.js";
 import { listConfiguredProfiles, instanceCredentialProfile } from "../src/backend/credential-profile.js";
@@ -15,6 +15,8 @@ function tempDir(): string {
   dirs.push(dir);
   return dir;
 }
+
+beforeEach(() => { process.env.KIRO_CLI_HOME = join(tempDir(), "no-shared-login"); });
 
 afterEach(() => {
   setUsageProvidersForTests(null);
@@ -149,7 +151,7 @@ describe("reading two stores", () => {
     return dir;
   }
 
-  it("reads each profile's own store, and neither is the shared one", async () => {
+  it("reads each profile from its own store and the idle shared login separately", async () => {
     const dataDir = tempDir();
     process.env.AGEND_HOME = dataDir;
     const shared = makeStore(join(tempDir(), "kiro-cli"), "shared-token");
@@ -161,17 +163,33 @@ describe("reading two stores", () => {
     const seen: string[] = [];
     setUsageProvidersForTests([{
       id: "kiro", name: "Kiro",
-      fetch: async (home?: string) => { seen.push(home ?? "(shared)"); return { status: "ok", metrics: [] }; },
+      fetch: async (home?: string) => {
+        const store = home ?? "(shared)";
+        seen.push(store);
+        return { status: "ok", plan: store, metrics: [] };
+      },
     }]);
 
-    const payload = await fetchAllUsage(configWith(["work", "personal"]));
+    const config = configWith(["work", "personal"]);
+    const ordinary = await fetchAllUsage(config);
+    expect(ordinary.providers.map(p => p.id)).toEqual(["kiro:personal", "kiro:work"]);
+    expect(seen).toHaveLength(2);
+    expect(seen).not.toContain("(shared)");
+    seen.length = 0;
 
-    expect(payload.providers.map(p => p.id)).toEqual(["kiro:personal", "kiro:work"]);
+    const payload = await fetchAllUsage(config, undefined, false, undefined, { includeIdleDefaults: true });
+
+    expect(payload.providers.map(p => [p.id, p.plan])).toEqual([
+      ["kiro", "(shared)"],
+      ["kiro:personal", join(dataDir, "credential-profiles", "kiro-cli", "personal", "kiro-cli")],
+      ["kiro:work", join(dataDir, "credential-profiles", "kiro-cli", "work", "kiro-cli")],
+    ]);
     expect(seen.sort()).toEqual([
+      "(shared)",
       join(dataDir, "credential-profiles", "kiro-cli", "personal", "kiro-cli"),
       join(dataDir, "credential-profiles", "kiro-cli", "work", "kiro-cli"),
     ]);
-    // Never the shared login, and never written to.
+    // Neither profile is pointed at the shared store, and discovery never writes to it.
     expect(seen).not.toContain(shared);
     const sharedAfter = statSync(join(shared, "data.sqlite3"));
     expect(sharedAfter.mtimeMs).toBe(sharedBefore.mtimeMs);

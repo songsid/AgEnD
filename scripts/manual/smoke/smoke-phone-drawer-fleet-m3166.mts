@@ -6,7 +6,7 @@
 //             sideways when it does not fit, and the open last tab (用量) is in view
 //   3-memory  a host-memory warning (the header's subtitle) stays, on its own line under ☰ and the tabs
 //   2-drawer  ☰ opens the drawer: the screen's width (M-3211; it was 300 px); the agent filter at the top with [+] beside it; Fleet 概覽 and 等你處理 (no count),
-//             no 搜尋 / 通知 rows, no filter block at the bottom; agent rows ≥ 48 px with no CLI mark, % or ⋯ (their faces:
+//             no 搜尋 / 通知 rows, filter buttons below the search field; agent rows ≥ 48 px with no CLI mark, % or ⋯ (their faces:
 //             smoke-phone-drawer-avatars-m3209)
 // The desk: the sidebar as before (its search row, its filters) and Fleet's title; no phone tabs. No horizontal overflow, no page error.
 // Run it on the base too (SMOKE_NAME=…-before): every phone case FAILs there.
@@ -84,7 +84,7 @@ try {
     });
     const zh = c.lang === "zh-TW";
     need(d.w === 390 && d.filterTop && d.plusBeside, `the drawer: the screen's width (M-3211), the filter at the top with [+] beside it (${JSON.stringify(d)})`);
-    need(JSON.stringify(d.links) === JSON.stringify(zh ? ["Fleet 概覽", "等你處理"] : ["Fleet", "Needs you"]) && d.counts === 0 && !d.facets, `two links, no count, no filter block (${JSON.stringify(d.links)}, ${d.counts}, ${d.facets})`);
+    need(JSON.stringify(d.links) === JSON.stringify(zh ? ["Fleet 概覽", "等你處理"] : ["Fleet", "Needs you"]) && d.counts === 0 && d.facets, `two links, no count, filter buttons visible (${JSON.stringify(d.links)}, ${d.counts}, ${d.facets})`);
     need(d.rowMin >= 47.5 && d.extra === 0, `agent rows ≥ 48 px, no CLI mark, % or ⋯ (${d.rowMin}, ${d.extra})`);
     await page.screenshot({ path: shotPath(SMOKE, caseName(c), "2-drawer") });
     // The tab bar's room goes; only a list page keeps the home-indicator inset: never inside an agent's pages (the dock keeps

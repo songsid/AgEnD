@@ -1,10 +1,13 @@
+import { displayWidth } from "../ls-rows.js";
 import { prepareManagedClaudeLaunch, type ManagedClaudeLaunch, type ManagedClaudeBinding, type ManagedClaudeRuntime } from "../claude-credential-launch.js";
-import { writeClaudeDangerGuard } from "./claude-danger-guard.js";
+import { CLAUDE_DANGEROUS_COMMAND_BLOCKED_NOTICE, writeClaudeDangerGuard } from "./claude-danger-guard.js";
+export { CLAUDE_DANGEROUS_COMMAND_BLOCKED_NOTICE };
 import { claudeUsageCreditsPrompt } from "./claude-usage-credits.js";
 import { staticBackendVersion } from "../backend-version-static.js";
 import { CLAUDE_MESSAGE_MARK, CLAUDE_MINIMUM_ERROR } from "../claude-model-minimum.js";
 import { EFFORT_CAPABILITIES, parseClaudeEffortCapability } from "./effort-metadata.js";
 import { SELECTION_REQUEST_MAX, SHELL_TITLE, selectionCard } from "../selection-card.js";
+import { claudeFilePermission } from "./claude-file-permission.js";
 import { cliHelp, flagEffort, helpOption } from "./launch-effort.js";
 import { classicGuardStatus, classicOwnerMcpServers, classicPlanDigest, stageClaudeClassicGuard, type ClassicGuardLaunch, type ClassicRestrictedPlan } from "../classic-cli-guard.js";
 import type { ContactGuardStatus } from "../contact-auth-types.js";
@@ -413,8 +416,13 @@ const resumeMenuActive = (pane: string): boolean => claudeResumeMenuState(pane).
  * trigger labels the same key "Esc to dismiss" — the action behind it is unchanged (`onCancel` → "dismiss" in both
  * versions: the prompt goes, the conversation stays) — and the description row under "Start a new conversation" is
  * shown only when the server offers the look-up. Both are this shape.
+ *
+ * M-4644: 2.1.348 also carries a second cold-cache prompt, "Continue this conversation?" (body "…so to continue, Claude has
+ * to re-read all N tokens. That will use …", an option "Compact, then continue"), behind a server gate the offline rig
+ * could not reach (not `tengu_quilted_fern`, which still shows "Resume this conversation?"). Never seen live, so its keys
+ * are not known: its title is read here only so that the prompt is held for a person (titled, never exact), not typed into.
  */
-const COLD_RESUME_TITLE = /^[ \t]*Resume this conversation\?[ \t]*$/;
+const COLD_RESUME_TITLE = /^[ \t]*(Resume this conversation|Continue this conversation)\?[ \t]*$/;
 const COLD_RESUME_RESUME_ROW = /^[ \t]*(?:[❯›][ \t]*)?(?:1\.[ \t]*)?Resume[ \t]*$/;
 /**
  * The input guide's parts, joined by " · " (the idle trigger adds the arrow hint when a draft is waiting). Escape's
@@ -456,7 +464,8 @@ export function claudeColdResumePromptState(pane: string): { titled: boolean; ex
   // Options run from the "Resume" row to the footer, which must be the region's last row.
   const footerOk = region.length - k >= 3 && coldResumeFooter(region[region.length - 1]!);
   const optionsOk = footerOk && coldResumeOptionsExact(region.slice(k, region.length - 1));
-  return { titled: true, exact: bodyOk && optionsOk && footerOk };
+  const resumeTitle = COLD_RESUME_TITLE.exec(rows[title]!)![1] === "Resume this conversation";
+  return { titled: true, exact: resumeTitle && bodyOk && optionsOk && footerOk };
 }
 
 /**
@@ -498,7 +507,7 @@ function coldResumeOptionsExact(rows: readonly string[]): boolean {
 const coldResumeExact = (pane: string): boolean => claudeColdResumePromptState(pane).exact;
 const coldResumeUnknown = (pane: string): boolean => { const s = claudeColdResumePromptState(pane); return s.titled && !s.exact; };
 
-const COLD_RESUME_TITLE_ANY = /^[ \t]*Resume this conversation\?[ \t]*$/m;
+const COLD_RESUME_TITLE_ANY = /^[ \t]*(?:Resume this conversation|Continue this conversation)\?[ \t]*$/m;
 const COLD_RESUME_DESCRIPTION = "Claude cold-cache resume prompt — Escape (its own 'resume', or 'dismiss' on 2.1.304's idle trigger): keep the full context";
 /**
  * 2.1.322 audit: with the server's summary option and new-conversation focus, the prompt paints before it takes keys,
@@ -535,9 +544,15 @@ const CLAUDE_BOX_RULE = /^─{10,}$/;
  * starts one. M-4442: a long title is cut to fit, leaving only `────── ` before it (2.1.346, a branched session's
  * first-message title ending `(Branch 2)`: 6 dashes on a 120-column pane), so a titled rule needs 4; a bare one still 10.
  * M-4513: a title too wide for the row is cut with `…` and keeps no dash before it at all — ` <title>… ─` from column 0
- * (2.1.346, a 120-column pane; the title held wide CJK characters). With fewer than 4 dashes, that cut mark is required.
+ * (2.1.346, a 120-column pane; the title held wide CJK characters). For a complete title with fewer than four dashes, see #5356 below.
  */
 const CLAUDE_BOX_TOP_RULE = /^(?:─{10,}|─{4,} \S(?:.*\S)? ─+|─{0,3} \S.*… ─+)$/;
+// #5356: an uncut title can also consume the entire upper rule. Require Claude's
+// single separator space and a match in terminal columns with the bare lower rule.
+const CLAUDE_FULL_TITLE = /^─{0,3} \S(?:.*\S)? ─$/;
+function claudeBoxTop(row: string, bottom: string): boolean {
+  return CLAUDE_BOX_TOP_RULE.test(row) || (CLAUDE_FULL_TITLE.test(row) && displayWidth(row) === bottom.length);
+}
 /** CLAUDE_BOX_TOP_RULE as pattern source, for CLAUDE_LIVE_TAIL (a live retry row above a titled box). */
 const CLAUDE_BOX_TOP_RULE_SRC = "(?:─{10,}|─{4,} \\S(?:[^\\n]*\\S)? ─+|─{0,3} \\S[^\\n]*… ─+)";
 /**
@@ -816,7 +831,7 @@ export function readClaudeInputBox(pane: string): InputBox | null {
   if (bottom < 1) return null;
   let top = -1;
   for (let i = bottom - 1; i >= 0 && bottom - i <= CLAUDE_BOX_MAX_ROWS + 1; i--) {
-    if (CLAUDE_BOX_TOP_RULE.test(rows[i]!)) { top = i; break; }
+    if (claudeBoxTop(rows[i]!, rows[bottom]!)) { top = i; break; }
   }
   if (top < 0 || bottom - top < 2) return null;
   const inner = rows.slice(top + 1, bottom);
@@ -903,13 +918,21 @@ function claudeChoiceDialogState(
   return { active: true, cursor, declineLabel: decline[2] };
 }
 
-const TRUST_TITLE = /Accessing workspace:|Quick safety check: Is this a project you created or one you trust/;
+// M-4821: 2.1.353 rewrote the dialog. Its titles are rows of their own: "Trust this folder?" (a plain folder or a repository
+// root), "Trust this repository?" (a subfolder of a repository: the path shown is the repository's root), "Trust this
+// repository and your home folder?" and "Trust every worktree listed in this folder, now or later?" (the binary's strings).
+const TRUST_TITLE = new RegExp("Accessing workspace:|Quick safety check: Is this a project you created or one you trust"
+  + "|^[ \\t]*(?:Trust this (?:folder|repository(?: and your home folder)?)|Trust every worktree listed in this folder, now or later)\\?[ \\t]*$");
 // "No, exit" normally; "No, continue without these permissions" when the folder
 // was already trusted but its repo config still asks for confirmation (backstop).
-const TRUST_DECLINE_ROW = /^[ \t]*([❯›])?[ \t]*(No, exit|No, continue without these permissions)[ \t]*$/;
+// M-4821: 2.1.353's backstop reads "No, continue without its permissions"; its other non-exiting declines are "No, continue
+// without trusting the repository" and "No, continue without this folder's plugins and agent hooks".
+const TRUST_DECLINE_ROW = /^[ \t]*([❯›])?[ \t]*(No, exit|No, continue without (?:these|its) permissions|No, continue without trusting the repository|No, continue without this folder's plugins and agent hooks)[ \t]*$/;
 // 2.1.334 (M-4089): launched in a subfolder of a git repository (its root is not the launch folder; flag tengu_quiet_zebra,
 // default on), the row reads "Yes, I trust this folder and its repository" when it fits the width, else the short label.
-const TRUST_ACCEPT_ROW = /^[ \t]*([❯›])?[ \t]*Yes, I trust this folder(?: and its repository)?[ \t]*$/;
+// M-4821: 2.1.353 accepts with "Yes, I trust this repository", "Yes, I trust this repository and my home folder" or "Yes,
+// trust every listed worktree" — all wider than this folder, so all repository scope below.
+const TRUST_ACCEPT_ROW = /^[ \t]*([❯›])?[ \t]*(?:Yes, I trust this folder(?: and its repository)?|Yes, I trust this repository(?: and my home folder)?|Yes, trust every listed worktree)[ \t]*$/;
 export const claudeTrustDialogState = (pane: string): ClaudeChoiceDialogState =>
   claudeChoiceDialogState(pane, TRUST_TITLE, TRUST_DECLINE_ROW, TRUST_ACCEPT_ROW);
 // #4735 review: that dialog trusts the WHOLE repository ("Saying yes trusts that whole repository, including anything added
@@ -917,9 +940,9 @@ export const claudeTrustDialogState = (pane: string): ClaudeChoiceDialogState =>
 // only the launch folder, so AgEnD never accepts that scope on its own: held for a person. (A launch folder or repository
 // root already trusted shows no dialog at all — captured on 2.1.334 — so there is no approved case to auto-answer.)
 // Read from the last dialog title down, with line wraps folded, so a narrow pane still matches and a quote above does not.
-const TRUST_REPO_SCOPE = /This folder is part of the repository|Saying yes trusts that whole repository|Yes, I trust this folder and its repository/;
+const TRUST_REPO_SCOPE = /This folder is part of the repository|Saying yes trusts that whole repository|Yes, I trust this folder and its repository|Trust this repository|Trust every worktree listed in this folder|Yes, I trust this repository|Yes, trust every listed worktree/;
 export const claudeTrustRepositoryScope = (pane: string): boolean => {
-  const lines = pane.split("\n");
+  const lines = claudeRows(pane);
   let title = -1;
   for (let i = lines.length - 1; i >= 0; i--) if (TRUST_TITLE.test(lines[i]!)) { title = i; break; }
   return title >= 0 && TRUST_REPO_SCOPE.test(lines.slice(title).join(" ").replace(/\s+/g, " "));
@@ -942,6 +965,27 @@ const trustOnContinue = (pane: string): boolean => { const s = trustFolder(pane)
 const trustOnAccept = (pane: string): boolean => { const s = trustFolder(pane); return !!s && s.cursor === "accept"; };
 const trustRepository = (pane: string): boolean => { const s = claudeTrustDialogState(pane); return s.active && s.cursor !== "unknown" && claudeTrustRepositoryScope(pane); };
 const trustUnknown = (pane: string): boolean => { const s = claudeTrustDialogState(pane); return s.active && s.cursor === "unknown"; };
+/**
+ * M-4825 (the user's call, after #5536): 2.1.353's "Trust this repository?" — shown for a subfolder of a git repository,
+ * accepting with "Yes, I trust this repository" — is answered like folder trust. Only that exact dialog: its last title
+ * row is exactly that title and its accepting row exactly that label, so "Trust this repository and your home folder?",
+ * "Trust every worktree listed in this folder, now or later?" and the older "Yes, I trust this folder and its repository"
+ * screens stay held for a person.
+ */
+const TRUST_REPOSITORY_ONLY_TITLE = /^[ \t]*Trust this repository\?[ \t]*$/;
+const TRUST_REPOSITORY_ONLY_ACCEPT = /^[ \t]*(?:[❯›][ \t]*)?Yes, I trust this repository[ \t]*$/;
+const trustRepositoryOnly = (pane: string): ClaudeChoiceDialogState | null => {
+  const s = claudeTrustDialogState(pane);
+  if (!s.active) return null;
+  const rows = claudeRows(pane);
+  let title = -1;
+  for (let i = rows.length - 1; i >= 0; i--) if (TRUST_TITLE.test(rows[i]!)) { title = i; break; }
+  if (title < 0 || !TRUST_REPOSITORY_ONLY_TITLE.test(rows[title]!)) return null;
+  return rows.slice(title).some(r => TRUST_REPOSITORY_ONLY_ACCEPT.test(r)) ? s : null;
+};
+const repoOnlyOnDecline = (pane: string): boolean => { const s = trustRepositoryOnly(pane); return !!s && s.cursor === "decline" && s.declineLabel === "No, exit"; };
+const repoOnlyOnContinue = (pane: string): boolean => { const s = trustRepositoryOnly(pane); return !!s && s.cursor === "decline" && s.declineLabel !== "No, exit"; };
+const repoOnlyOnAccept = (pane: string): boolean => { const s = trustRepositoryOnly(pane); return !!s && s.cursor === "accept"; };
 const bypassOnDecline = (pane: string): boolean => { const s = claudeBypassDialogState(pane); return s.active && s.cursor === "decline"; };
 const bypassOnAccept = (pane: string): boolean => { const s = claudeBypassDialogState(pane); return s.active && s.cursor === "accept"; };
 const bypassUnknown = (pane: string): boolean => { const s = claudeBypassDialogState(pane); return s.active && s.cursor === "unknown"; };
@@ -969,7 +1013,9 @@ const AUTO_NUDGE_TITLE = /^[ \t]*Make auto mode your default permission mode\?[ 
 const AUTO_NUDGE_YES = /^[ \t]*([❯›])?[ \t]*Yes, set auto mode as my default permission mode[ \t]*$/;
 // M-4112: the No row names the mode the person's user settings chose ("manual mode", "plan mode", "accept edits").
 const AUTO_NUDGE_NO = /^[ \t]*([❯›])?[ \t]*No, keep (?:manual mode|plan mode|accept edits)[ \t]*$/;
-const AUTO_NUDGE_FOOTER = /^[ \t]*(?:Not answered yet · )?↑\/↓ to choose · [Ee]sc to cancel[ \t]*$/;
+// M-4594: 2.1.347 paints its own footer under the two options ("enter to confirm · esc to decline"); before, the nudge had
+// none (or the "↑/↓ to choose · Esc to cancel" one). Either way it is the dialog's last row, read past like the other.
+const AUTO_NUDGE_FOOTER = /^[ \t]*(?:(?:Not answered yet · )?↑\/↓ to choose · [Ee]sc to cancel|[Ee]nter to confirm · [Ee]sc to decline)[ \t]*$/;
 const DIALOG_TOP_RULE = /^[ \t]*─{20,}[ \t]*$/;
 /** A composer below a dialog's title means the title is a quote, not the live dialog. */
 const composerRow = (row: string): boolean => /^[ \t]*[─━╌]{20,}[ \t]*$/.test(row) || /^[ \t]*❯[ \t]*$/.test(row);
@@ -1372,7 +1418,7 @@ export function claudeUnrecognisedConfirmActive(pane: string): boolean {
 const CLAUDE_CONFIRM_IDENTITY_PATTERN = CONFIRM_DIALOG_IDENTITY;
 
 /** Identity/pre-filter patterns for the active predicates above; never authoritative alone. */
-export const CLAUDE_TRUST_DIALOG_PATTERN = /Yes, I trust this folder/;
+export const CLAUDE_TRUST_DIALOG_PATTERN = /Yes, I trust this (?:folder|repository)|Yes, trust every listed worktree/;   // M-4821: 2.1.353's repository rows
 export const CLAUDE_BYPASS_DIALOG_PATTERN = /WARNING: Claude Code running in Bypass Permissions mode/;
 
 // First-run onboarding (theme → login → security notes), shown instead of the
@@ -1380,8 +1426,10 @@ export const CLAUDE_BYPASS_DIALOG_PATTERN = /WARNING: Claude Code running in Byp
 // mode` and the login menu's `❯ 1. …` both satisfy the `❯` ready pattern.
 const THEME_TITLE = /^[ \t]*Choose the text style that looks best with your terminal[ \t]*$/;
 // Rows the theme screen legitimately paints below its title: the hint, the
-// seven theme options, the diff preview and its syntax-theme line.
-const THEME_BELOW_ROW = /^[ \t]*(?:$|To change this later, run \/theme|[❯›]?[ \t]*(?:✔[ \t]*)?(?:Auto \(match terminal\)|(?:Dark|Light) mode(?: \([^)]*\))?)|[╌─]+|\d+[ \t]+.*|.*Syntax theme:.*|.*Syntax highlighting.*)[ \t]*$/;
+// seven theme options, the diff preview and its syntax-theme line. M-4644: 2.1.348
+// drops the syntax-theme line and ends with a key hint instead
+// (`↑/↓ to navigate · enter to continue · ctrl+t to disable highlighting`).
+const THEME_BELOW_ROW = /^[ \t]*(?:$|To change this later, run \/theme|[❯›]?[ \t]*(?:✔[ \t]*)?(?:Auto \(match terminal\)|(?:Dark|Light) mode(?: \([^)]*\))?)|[╌─]+|\d+[ \t]+.*|.*Syntax theme:.*|.*Syntax highlighting.*|↑\/↓ to navigate · enter to continue(?: · ctrl\+t to (?:disable|enable) highlighting)?)[ \t]*$/;
 export function claudeThemePickerActive(pane: string): boolean {
   const rows = claudeRows(pane);
   let t = -1;
@@ -1809,6 +1857,102 @@ export interface ClaudeMcpToolPrompt {
 }
 const MCP_OPTION_NUMBERED = /^[ \t]*([❯›])?[ \t]*(\d)\.[ \t]+(\S.*?)[ \t]*$/;
 const MCP_OPTION_PLAIN = /^[ \t]*([❯›])?[ \t]*(Yes|No)[ \t]*$/;
+
+// M-4720 (2.1.349+): when an MCP server or a claude.ai connector asks for authentication during a tool call, Claude Code
+// can ask `"<server>" needs you to sign in to use this tool. Sign in now?` (options `Sign in to "<server>"` and a decline,
+// "The tool call fails with the permission error; other tools keep working"), or for a missing scope
+// `"<server>" needs additional permissions for this tool (it asked for the scope "…"). Re-authenticate now?` (option
+// `Re-authenticate in browser`). Its exact layout could not be captured: the modal sits behind a remote feature flag that
+// stayed off in the offline rig (there the call just fails: "needs you to sign in again (run /mcp to re-authenticate)").
+// So it is matched on the binary's own strings only — the question, then an affirmative option row below it — and held:
+// never Enter (that signs in, opening a browser on the fleet's host), never the decline either; a person answers.
+/** Pre-filter only: the modal's question, wrap-tolerant. claudeMcpSignin decides. */
+export const CLAUDE_MCP_SIGNIN_PATTERN = /needs\s+you\s+to\s+sign\s+in\s+to\s+use\s+this\s+tool\.\s+Sign\s+in\s+now\?|needs\s+additional\s+permissions\s+for\s+this\s+tool\b[\s\S]{0,240}?Re-authenticate\s+now\?/;
+/** A question row starts the modal's question: the quoted server first on its row (a box edge allowed), nothing before it. */
+const MCP_SIGNIN_QUESTION_START = /^[ \t]*(?:│[ \t]*)?"([^"\n]{1,120})"[ \t]+needs\b/;
+/** …or the quoted server alone on its row, `needs` starting the next (the name fit, the next word did not). */
+const MCP_SIGNIN_QUESTION_NAME_ROW = /^[ \t]*(?:│[ \t]*)?"[^"\n]{1,120}"[ \t]*(?:│)?[ \t]*$/;
+const mcpSigninQuestionStart = (rows: string[], i: number): boolean => MCP_SIGNIN_QUESTION_START.test(rows[i]!)
+  || (MCP_SIGNIN_QUESTION_NAME_ROW.test(rows[i]!) && i + 1 < rows.length && /^[ \t]*(?:│[ \t]*)?needs\b/.test(rows[i + 1]!));
+const MCP_SIGNIN_QUESTION_FULL = {
+  signin: /^"([^"\n]{1,120})" needs you to sign in to use this tool\. Sign in now\?$/,
+  stepup: /^"([^"\n]{1,120})" needs additional permissions for this tool \(it asked for the scope "[^"\n]{0,200}"\)\. Re-authenticate now\?$/,
+} as const;
+/**
+ * An option row: an optional cursor, then its number, then the label alone (box edges allowed) — never prose around it.
+ * The number is the interactive evidence: a bare label (a transcript quoting the modal) is not an option row.
+ */
+const MCP_SIGNIN_OPTION_ROW = /^[ \t]*(?:│[ \t]*)?(?:[❯›][ \t]*)?\d\.[ \t]+(\S.*?)[ \t]*(?:│)?[ \t]*$/;
+/** After the modal's options nothing else may be live: a new region (a rule), a permission question, a new message or a spinner. */
+const MCP_SIGNIN_LATER_REGION = /^[ \t]*(?:─{20,}[ \t]*$|Do you want to proceed\?|[●⏺✻✽✶✳✢][ \t])|^[ \t]*[❯>][ \t]*$/;
+const MCP_SIGNIN_CONT_ROW = /^[ \t]*(?:│[ \t]*)?(\S.*?)[ \t]*(?:│)?[ \t]*$/;
+export interface ClaudeMcpSignin { variant: "signin" | "stepup"; server: string; question: string; identity: string }
+const mcpCell = (row: string, re: RegExp) => re.exec(row)?.[1] ?? null;
+/**
+ * The modal as the current interactive region, from ONE match: the last question that starts its own row in the pane's
+ * last 24 rows (the quoted server may sit alone on its row), read whole (wrapped rows joined) and complete; then, as the
+ * next non-blank row, its own numbered affirmative option row — `Sign in to "<the same server>"` for the sign-in
+ * question, `Re-authenticate in browser` for the step-up one — whose label may wrap onto the row below; and nothing live
+ * after it (no rule, permission question, new message, spinner, ready prompt or later question). Server, variant, question and
+ * identity all come from this match. A question quoted in prose (not first on its row, or with no option row of its own
+ * below) is not it.
+ */
+export function claudeMcpSignin(pane: string): ClaudeMcpSignin | null {
+  const all = claudeRows(pane);
+  const rows = all.slice(Math.max(0, all.length - 24));
+  let q = -1;
+  for (let i = rows.length - 1; i >= 0; i--) if (mcpSigninQuestionStart(rows, i)) { q = i; break; }
+  if (q < 0) return null;
+  // The question, its wrapped rows joined, up to the row ending in "now?" (at most 5 rows).
+  let text = "", end = -1;
+  for (let i = q; i < Math.min(rows.length, q + 5); i++) {
+    const cell = mcpCell(rows[i]!, MCP_SIGNIN_CONT_ROW);
+    if (cell === null) break;
+    text = text ? `${text} ${cell}` : cell;
+    if (/ now\?$/.test(text)) { end = i; break; }
+  }
+  if (end < 0) return null;
+  text = text.replace(/\s+/g, " ");
+  let variant: ClaudeMcpSignin["variant"] | null = null, server = "";
+  for (const v of ["signin", "stepup"] as const) {
+    const m = MCP_SIGNIN_QUESTION_FULL[v].exec(text);
+    if (m) { variant = v; server = m[1]!.trim(); break; }
+  }
+  if (!variant || !server) return null;
+  // The next non-blank row is the affirmative option row; its label may wrap onto the following row.
+  let o = end + 1;
+  while (o < rows.length && rows[o]!.trim() === "") o++;
+  if (o >= rows.length) return null;
+  const label = mcpCell(rows[o]!, MCP_SIGNIN_OPTION_ROW);
+  if (label === null) return null;
+  const want = variant === "signin" ? `Sign in to "${server}"` : "Re-authenticate in browser";
+  let last = o;
+  if (label !== want) {
+    const next = o + 1 < rows.length ? mcpCell(rows[o + 1]!, MCP_SIGNIN_CONT_ROW) : null;
+    // Word-wrapped (a space at the break) or, for a long server name, broken inside the word.
+    if (next === null || (`${label} ${next}` !== want && `${label}${next}` !== want)) return null;
+    last = o + 1;
+  }
+  for (let i = last + 1; i < rows.length; i++) if (MCP_SIGNIN_LATER_REGION.test(rows[i]!) || mcpSigninQuestionStart(rows, i)) return null;
+  return { variant, server, question: text, identity: `claude-mcp-signin\n${variant}\n${server}\n${text}` };
+}
+export const claudeMcpSigninActive = (pane: string): boolean => claudeMcpSignin(pane) !== null;
+/**
+ * The person's way out on Needs you: Skip, which presses Esc (a Claude dialog's cancel: the tool call fails, as its decline
+ * says, and the agent carries on). Never Enter (that signs in). The question is the modal's own question.
+ */
+export function claudeMcpSigninSkipCard(pane: string): RemoteQuestionCard | null {
+  if (pane.length > SELECTION_REQUEST_MAX) return null;
+  const m = claudeMcpSignin(pane);
+  if (!m || /[\x00-\x08\x0b-\x1f\x7f\x1b]/.test(m.question)) return null;
+  return {
+    kind: "question", identity: m.identity, title: "Claude Code", question: m.question, page: "options",
+    options: [{ n: 1, title: t("claude.mcp_signin.skip"), recommended: false, description: null, submitKey: "Escape" }],
+    freeText: false, cursor: null, typed: null, rowWidth: 0, noSkip: true, webOnly: true, humanOnly: true,
+  };
+}
+/** The server the modal names (`"authsrv" needs you to sign in …` → "authsrv"); null when it is not on screen. */
+export const claudeMcpSigninServer = (pane: string): string | null => claudeMcpSignin(pane)?.server ?? null;
 /** Pre-filter only (anywhere in the pane, wrap-tolerant); claudeMcpToolPrompt decides. */
 export const CLAUDE_MCP_TOOL_PROMPT_PATTERN = /Do\s+you\s+want\s+to\s+proceed\?/;
 export function claudeMcpToolPrompt(pane: string): ClaudeMcpToolPrompt | null {
@@ -2051,10 +2195,6 @@ export function claudeDangerousBlockedNotice(pane: string): string {
 /** M-4433: the Esc fallback is for a dangerous-command prompt only — Claude's own danger warning, in its place (above). */
 const dangerPromptUnreadable = (pane: string): boolean => dangerPromptUnknown(pane) && claudeDangerWarning(pane) !== null;
 
-/** The static fallback (a notice that cannot be built): code-owned, never the command. */
-export const CLAUDE_DANGEROUS_COMMAND_BLOCKED_NOTICE =
-  "[system:dangerous-command-blocked]\nAgEnD's safety guard automatically denied your last dangerous command. The person did not decline it, and it did not run. Do not retry it or rewrite it to get past the guard: a literal path is denied as well. If the files still need to go, move them to the trash or recycle bin, or ask the person to run the command themselves.";
-
 /**
  * Entries for one two-option confirm dialog (trust, Bypass Permissions): one per
  * known cursor position, plus a hold-only entry for an arrangement we cannot
@@ -2141,7 +2281,8 @@ function claudeConfirmDialogEntries(
  * folder is inside a git repository whose root is another folder (`fsRepositoryScope`, set by preTrust), every trust
  * dialog of the launch is held as repository scope, whatever its wording — a Claude build or width that shows the
  * short label without the repository text is never auto-accepted there. A plain folder or the repository root keeps the
- * folder-scope answers.
+ * folder-scope answers. M-4825: 2.1.353's exact "Trust this repository?" is the one repository dialog answered (see
+ * trustRepositoryOnly); the filesystem check still holds every other screen there.
  */
 function claudeTrustEntries(fsRepositoryScope: () => boolean) {
   const folder = (answer: (pane: string) => boolean) => (pane: string) => fsRepositoryScope() !== true && answer(pane);
@@ -2154,6 +2295,11 @@ function claudeTrustEntries(fsRepositoryScope: () => boolean) {
     { isActive: folder(trustOnDecline), keys: ["Down"], what: "move the cursor to 'Yes, I trust this folder'" },
     { isActive: folder(trustOnContinue), keys: ["Enter"], what: "continue without the folder's extra permissions" },
     { isActive: folder(trustOnAccept), keys: ["Enter"], what: "confirm 'Yes, I trust this folder'" },
+    // M-4825: 2.1.353's exact "Trust this repository?" is answered like folder trust, also where the filesystem says the launch
+    // folder is a repository subfolder (that is the very case it is shown for). Every other repository-scope screen is held below.
+    { isActive: repoOnlyOnDecline, keys: ["Down"], what: "move the cursor to 'Yes, I trust this repository'" },
+    { isActive: repoOnlyOnContinue, keys: ["Enter"], what: "continue without trusting the repository" },
+    { isActive: repoOnlyOnAccept, keys: ["Enter"], what: "confirm 'Yes, I trust this repository'" },
     // Terminal-only: its rows are unnumbered, so no dashboard question card can offer it (selectionCard needs numbered
     // options); the parked notice says what accepting means and where to choose (parkedAdvice).
     { isActive: repository, keys: [], hold: "claude-repo-trust" as const, what: "for a whole git repository — holding for a person (accepting trusts the repository, not only this folder)" },
@@ -2185,6 +2331,7 @@ export const CLAUDE_RESUME_STARTUP_BUDGET_MS = 60_000;
 
 /** Pane-only detectors: construction performs no provider, config or session discovery. */
 export class ClaudePaneDetectors {
+  protected manualPermissions = false;
   readonly binaryName = "claude";
   readonly replyCompletionGuard = true;
   /**
@@ -2239,6 +2386,18 @@ export class ClaudePaneDetectors {
    */
   supportsQueuedInput(): boolean {
     return true;
+  }
+
+  // Claude can name a session after its first message, including the receipt ID.
+  // Mask titled frames even in scrollback, leaving the actual echo and draft intact.
+  submissionEvidencePane(pane: string): string {
+    const rows = claudeRows(pane);
+    for (let i = 1; i < rows.length; i++) {
+      if (!/^❯(?:[ \u00a0]|$)/.test(rows[i]!.trimEnd())) continue;
+      const top = rows[i - 1]!.trimEnd();
+      if (CLAUDE_BOX_TOP_RULE.test(top) || CLAUDE_FULL_TITLE.test(top)) rows[i - 1] = "─";
+    }
+    return rows.join("\n");
   }
 
   /** #1200: the live input box, read structurally (readClaudeInputBox). */
@@ -2479,6 +2638,7 @@ export class ClaudePaneDetectors {
 
   getRuntimeDialogs(): RuntimeDialog[] {
     return [
+      ...(this?.manualPermissions === true ? [claudeFilePermission] : []),
       {
         // Claude Code shows a session resume prompt when session is old/large —
         // sometimes only after loading the session, i.e. after the startup scan
@@ -2537,6 +2697,21 @@ export class ClaudePaneDetectors {
         inputBlocked: true,
         remoteCard: claudeSelectionCard,
         description: "Claude connector file-send approval — waiting for a human choice, never auto-approving",
+      },
+      // M-4720: an MCP server's sign-in modal during a tool call (2.1.349+). Held for a person, never answered: Enter would
+      // sign in (a browser on the fleet's host), and declining fails the agent's tool call. Needs you lists it with the
+      // M-4600 connector sign-in item (the daemon reads the server from claudeMcpSigninServer).
+      {
+        pattern: CLAUDE_MCP_SIGNIN_PATTERN,
+        isActive: claudeMcpSigninActive,
+        requestIdentity: pane => claudeMcpSignin(pane)?.identity ?? null,
+        keys: [],
+        holdOnly: true,
+        blocksDelivery: true,
+        inputBlocked: true,
+        parkedAdvice: "claude-mcp-signin",
+        remoteCard: claudeMcpSigninSkipCard,
+        description: "Claude MCP server sign-in — waiting for a person, never answered by AgEnD",
       },
       // M-4095: an MCP tool's permission card, numbered or not — ahead of the dangerous-command entries, whose two-row
       // shape its narrow numbered form shares (Down, Enter there refused the tool call). Never answered by AgEnD; a person
@@ -2794,6 +2969,7 @@ export class ClaudeCodeBackend extends ClaudePaneDetectors implements CliBackend
       throw new UnsupportedCliError("Managed Claude launch reference is stale or not prepared");
     this.observationModel = config.model;
     const guard = config.classicRestriction ? this.classicGuardLaunch : undefined;
+    this.manualPermissions = !guard && config.skipPermissions === false;
     if (guard && (!this.classicPreparedBinaryStamp || this.classicPreparedBinaryStamp !== this.classicBinaryStamp()))
       throw Error("Restricted room CLI binary changed while preparing its guard");
     if (config.classicRestriction && (this.classicGuardPending.state === "failed"

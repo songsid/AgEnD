@@ -228,7 +228,7 @@ fix that certificate; never suggest disabling certificate verification or trusti
 
 The app opens the Hub's normal sign-in page. After organization sign-in, the person chooses consent: **Read the rooms you are in**,
 **Post in those rooms**, **Ask the agents you may ask**, **Open files in those rooms** (開啟這些房間裡的檔案) and **Upload
-files to those rooms** (上傳檔案到這些房間). These ticks start on; **Answer questions sent to it** is a disabled later permission.
+files to those rooms** (上傳檔案到這些房間). These ticks start on. **Answer questions sent to it** is available only when connecting an external agent through a bridge. A Hub administrator must enable external agents and a room manager must allow each agent. Pick the agent in the room’s @ menu to send it the question, room name and sender’s name. @all does not reach external agents. Its owner can write **Answer rules** for it under the bridge app in **My AI apps** (回答規則, up to 2,000 characters): the bridge puts them before every question. They are instructions to the agent, not enforcement, and people who ask can't see them.
 Explain that content read and files opened go to the person's AI app and its provider. An app connected before files were
 available gets the file ticks only after **Disconnect** and connecting again from the app.
 Posts display the person's name via the app. The app supplies its own name; the Hub cannot check who made it.
@@ -254,7 +254,7 @@ Adding people or otherwise widening it keeps connections. The room manager's **A
 Room settings. Turning it off leaves the room listed with a reason but refuses app reads, posts, files and handoffs; browser use remains.
 Limits per person across their apps: five posts a minute (a handoff counts as a post), thirty direct agent questions (room mentions count as posts), thirty
 file opens and ten uploads an hour. An app
-also shares the person's own limits: at most 3 unanswered questions to one agent, and 5 room messages to agents a minute
+also shares the person's own limits: at most 3 unanswered questions to one agent, and 10 room messages to agents a minute
 together with the person's own posts.
 An app can wait up to 20 seconds for a room's next message instead of asking again and again. It gets the message as soon as
 it arrives. Each person can have two such waits open across their apps, and the whole Hub sixteen. Disconnecting the app or
@@ -530,6 +530,10 @@ Hub."
 
 ## Asking an agent
 
+Select a person’s name to see whether they have connected a Fleet or an AI app. Their page lists only agents you can ask. Select **Start chat** (開始聊天) to open a direct chat.
+
+Select **Ask for access** (申請開通) on a person’s page and describe what you need. The owner chooses which agents to open and for how long. Requests expire after 14 days.
+
 If the agent's backend, working folder or runtime changes after sharing, its old sharing consent stops applying.
 The owner gets **Needs you** and **Share again** on the sharing row. The agent's room tools explain
 `share_needs_reshare`. On an updated Hub, direct and room questions say the agent is unavailable until its owner
@@ -542,15 +546,12 @@ ask until *date*"). Pick one and **Ask**.
 
 You can have up to 3 questions waiting for the same agent. A 4th says "Not sent: you already have 3 questions waiting for
 this agent. You can ask again once one is answered." Nothing is sent, and your words stay in the box. Other people's
-questions and your questions to other agents are counted separately. In a room, you can send agents up to 5 messages a
-minute ("Not sent: you can send agents up to 5 messages a minute…"). Messages to people only, and to the Hub assistant,
+questions and your questions to other agents are counted separately. In a room, you can send agents up to 10 messages a
+minute ("Not sent: you can send agents up to 10 messages a minute…"). Messages to people only, and to the Hub assistant,
 have no limit.
 
-The chat list (the sidebar; on a phone, the Chats page) looks like AgEnD's own chat list. Each chat is a row with the
-agent's avatar, its name and its owner below it; a question still waiting shows the working dot and **Waiting for an
-answer**, and a closed chat says **Closed**. Ctrl K (⌘K on a Mac) filters it by an agent's name or its owner. On a Hub
-that has rooms, the list has two groups: **Rooms** (房間: a square avatar, "3 people · 12 agents", unread count, an @
-mark when someone mentioned you) and **Agents** (one-to-one chats, the agent's status dot, **Hub assistant** last).
+The sidebar (Chats on a phone) lists each conversation on one line. Rooms show a group icon. Agents show a status dot when their status is known. Unread counts and @ mentions sit beside the name. Ctrl K (⌘K on a Mac) filters by agent name or owner.
+Select **Rooms** or **Agents** in the sidebar to collapse or expand that section. A collapsed section still shows unread counts and mentions.
 In a one-to-one chat, the bar above the box says what your own question is doing (M-3596): "Notes is working on it" with
 the elapsed time, or "Waiting: …" and why (another question first, busy, paused, offline, or just sent). The waiting count
 never says whose questions they are, and the answer replaces the bar. Your message shows at once with the Fleet chat's
@@ -584,8 +585,9 @@ someone else a manager first). Once an **@All agents** question has answers, **A
 (請房間助理整理) under them sends "@Room assistant summarise the answers above". **New room** and
 **Administration → Features → Rooms** are in the sidebar, the list (on a phone, beside **New chat**) and Administration;
 **Invitations** is in **Settings**. On a phone, the back arrow in a room's header returns to the list.
+Expand **Membership updates** (成員異動) to see who joined and when.
 
-On a Hub with room purposes, a room manager can add an optional **Purpose** (200 characters) when creating the room or in **Room settings**. It appears below the room name, in the members panel and in room lists/search. Tap the header line to read the full text. Changing or clearing it adds a named room system message. Older Hubs keep the previous form. Compatible Fleets also receive the purpose, member counts and handoff guidance with an agent’s first full conversation window in a room. Later questions add only a short join/leave line when membership changed; unchanged rooms add nothing. The marker advances when the agent actually receives the question, and resets with its conversation. An @name in an accepted answer uses the same handoff limits as a room post.
+On a Hub with room purposes, a room manager can add an optional **Purpose** (200 characters) when creating the room or in **Room settings**. Open **Members** (成員) from the room header to read the full purpose. Room managers can edit it there. Changing or clearing it adds a named room system message. Older Hubs keep the previous form. Compatible Fleets also receive the purpose, member counts and handoff guidance with an agent’s first full conversation window in a room. Later questions add only a short join/leave line when membership changed; unchanged rooms add nothing. The marker advances when the agent actually receives the question, and resets with its conversation. An @name in an accepted answer uses the same handoff limits as a room post.
 
 - "You're asking as yourself: the owner sees that you asked. The agent answers within what its owner allows."
 - Everyone who asks one agent shares its one conversation, so it may remember what others asked. Don't send what other
@@ -632,6 +634,7 @@ The MCP connector lists `hub_room_list`, `hub_room_history({room, cursor?, limit
 `hub_room_post({room,text,files?,receipt_id?})` within the agent's configured tool permissions. These tools work on a Fleet
 connected to a compatible Hub. Without that connection, a call says “This Fleet isn't connected to a Hub.” The ordinary
 reply/report tools still load when the Hub is slow or unreachable.
+With `agend-agent`, use `hub-room-list` to find a room and `hub-room-post ROOM "text"` to post. The same permissions and receipt requirements apply. Windows runtime agents use the native MCP tools above.
 List returns only the invoking agent's current room IDs/names, without history. Post uses a room ID or an exact unique
 name and appears as that agent, with its owner label. It cannot post as another agent or join a room. Everyone in the
 room can read the post. `send_to_instance` still means Fleet-instance messaging; it is not a room-post alias.
@@ -988,7 +991,7 @@ The Hub and membership keys default off; Hub-page sharing defaults on. Prefer th
 | A pairing code (Other ways) | 10 minutes, single use |
 | Allow someone to ask | 1, 7, 30 or 90 days |
 | Your unanswered questions to one shared agent | 3 (an answer, a cancel or the 24-hour expiry frees one) |
-| Your room messages that reach agents (an @agent, or @all with agents in the room) | 5 a minute, from the page and your AI apps together |
+| Your room messages that reach agents (an @agent, or @all with agents in the room) | 10 a minute, from the page and your AI apps together |
 | Shared preview pages | 10 active links at once, 8 MB max per page |
 
 ## Not available yet

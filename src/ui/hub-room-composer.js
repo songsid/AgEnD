@@ -11,6 +11,14 @@ import {hp} from "./hub-personal-agent-strings.js";
 import { html, useEffect, useLayoutEffect, useMemo, useState, useRef } from "/assets/app-html.js";
 import { ComposerInput, touchScreen } from "/assets/chat-composer.js";
 import { register, t } from "/assets/app-i18n.js";
+register("hubExternalComposer",{
+  "en": {
+    "external": "External agent"
+  },
+  "zh-TW": {
+    "external": "外部 Agent"
+  }
+});
 import { Icon } from "/assets/ui-icons.js";
 import { hroom } from "./hub-room-strings.js";
 import { presenceDot } from "./hub-room-presence.js";
@@ -46,6 +54,8 @@ export function mentionOptions(detail, query = "") {
   if ((detail?.members || []).some((m) => m.kind === "assistant") && hit(hroom("mentionAssistant")))
     out.push({ kind: "assistant", key: "assistant", label: hroom("mentionAssistant"), hint: hi("assistant") });
   for (const a of agents) if (hit(a.name, a.owner?.name)) out.push({ kind: "agent", key: a.id, label: `@${a.name}`, ...(a.answerOnly?{answerOnly:true}:{}), hint: [a.intro,a.answerOnly?hp("answerOnlyAsker"):a.owner?.name].filter(Boolean).join(" · "), dot: presenceDot(a.presence, a.presenceReason) });
+  for(const a of (detail?.members||[]).filter(m=>m.kind==="external")) if(hit(a.name,a.owner?.name))
+    out.push({kind:"external",key:a.id,label:`@${a.name}`,hint:[t("hubExternalComposer.external"),a.owner?.name].join(" · ")});
   for (const p of (detail?.members || []).filter((m) => m.kind === "person" && m.id !== detail?.me?.id)) if (hit(p.name)) out.push({ kind: "person", key: p.id, label: `@${p.name}`, hint: "" });
   return out;
 }
@@ -66,14 +76,26 @@ export function mentionsIn(text, detail) {
   if (s.includes(hroom("mentionAll"))) out.push("all");
   if (s.includes(hroom("mentionAssistant"))) out.push("assistant");
   for (const a of agentsOf(detail)) if (atName(a.name).test(s)) out.push(a.id);
-  const me = detail?.me?.id, named = [...agentsOf(detail).map((a) => ({ name: a.name, person: null })),
+  const external = (detail?.members || []).filter(m => m.kind === "external");
+  const me = detail?.me?.id, named = [
+    ...external.map(a => ({ name: a.name, external: a.id, person: null })),
+    ...agentsOf(detail).map((a) => ({ name: a.name, person: null })),
     ...(detail?.members || []).filter((m) => m.kind === "person" && m.name).map((m) => ({ name: m.name, person: m.id }))]
     .sort((x, y) => String(y.name).length - String(x.name).length);
   // A name two members share names no one (as the Hub reads it, #4132 review F1): the Hub decides who is reminded.
   const shared = new Map();
   for (const n of named) { const k = String(n.name).toLocaleLowerCase("en-US"); shared.set(k, (shared.get(k) || 0) + 1); }
-  let rest = s;
+  // A broadcast or assistant label cannot address a local program, even
+  // when it shares a prefix with one. Keep matching longest names first.
+  const reserved = /@(All agents|Room assistant|所有 Agent|房間助理|all)(?![\w-])/gi;
+  let rest = external.length ? s.replace(reserved, hit => " ".repeat(hit.length)) : s;
   for (const n of named) {
+    if (n.external) {
+      const token = new RegExp(`(?:^|\\s)${atName(n.name).source}`, "g");
+      if (shared.get(n.name.toLocaleLowerCase("en-US")) === 1 && token.test(rest)) out.push(n.external);
+      rest = rest.replace(token, hit => " ".repeat(hit.length));
+      continue;
+    }
     if (!atName(n.name, "", !!n.person).test(rest)) continue;
     if (n.person && n.person !== me && shared.get(String(n.name).toLocaleLowerCase("en-US")) === 1) out.push(n.person);
     rest = rest.replace(atName(n.name, "g", !!n.person), (hit) => " ".repeat(hit.length));
@@ -143,7 +165,7 @@ export function boundMentions(text, detail, bindings = []) {
   for (const [k, list] of byName) {
     const name = list[0].name, said = (s.match(atName(name, "g")) || []).length;
     if (list.length < said) continue;
-    const same = new Set(agentsOf(detail).filter((a) => String(a.name).toLocaleLowerCase("en-US") === k).map((a) => a.id));
+    const same = new Set([...agentsOf(detail), ...(detail?.members || []).filter(m => m.kind === "external")].filter((a) => String(a.name).toLocaleLowerCase("en-US") === k).map((a) => a.id));
     result = [...result.filter((id) => !same.has(id)), ...list.map((b) => b.id)];
   }
   return [...new Set(result)];
@@ -165,10 +187,10 @@ register("hubWithdrawButton", { en: { label: "Withdraw", title: "Withdraw your l
   "zh-TW": { label: "撤回", title: "撤回你最新的問題（Esc）", titleTouch: "撤回你最新的問題" } });
 // M-4523 (M-4431 item 5): a draft brought back by a reload, whose files could not come with it.
 register("hubDraftFiles", { en: { lost: "Attachments weren't kept. Attach them again." }, "zh-TW": { lost: "附件沒有保留，請重新附加。" } });
-// M-4217: a person's messages to agents go at 5 a minute (the box keeps the words; send again in a moment).
+// M-4217: a person's messages to agents go at 10 a minute (the box keeps the words; send again in a moment).
 register("hubRoomPace", {
-  en: { agentsPaced: "Not sent: you can send agents up to 5 messages a minute. Wait a moment and send it again." },
-  "zh-TW": { agentsPaced: "沒有送出：每分鐘最多傳 5 則訊息給 Agent。請稍等一下再傳送。" },
+  en: { agentsPaced: "Not sent: you can send agents up to 10 messages a minute. Wait a moment and send it again." },
+  "zh-TW": { agentsPaced: "沒有送出：每分鐘最多傳 10 則訊息給 Agent。請稍等一下再傳送。" },
 });
 /**
  * A refusal in words (spec §4); the network's own failure as the Fleet chat says it. M-3604: only a send that never got an
@@ -523,6 +545,7 @@ export function RoomComposer({ hidden = false, pane = null, bubbleRef = null, dr
   const complete = (o) => {
     const next = `${value.slice(0, at.start)}${o.label} ${value.slice(caret)}`;
     bindings.current = shiftBindings(value, next, bindings.current, { a: at.start, b: caret, c: at.start + o.label.length + 1 });
+    if(o.kind==="external")bindings.current.push({id:o.key,name:o.label.slice(1),start:at.start});
     setValue(next); setPick(0);
     setTimeout(() => { const el = input.current; if (el) { const n = at.start + o.label.length + 1; el.focus(); try { el.setSelectionRange(n, n); } catch { /* not a text field */ } setCaret(n); } }, 0);
   };

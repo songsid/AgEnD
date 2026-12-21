@@ -61,6 +61,14 @@ async function app(width: number, inst: Record<string, unknown> = {}) {
 const $ = (pg: AppPage, sel: string) => pg.root.querySelector(`.p-chat ${sel}`) as any;
 
 describe("M-3167: one composer between a phone and a wide desk", () => {
+  it("keeps the grouped CLI controls out of split and pop-out headers", () => {
+    const css = readFileSync(join(process.cwd(), "src/ui/shared/model-picker.css"), "utf8");
+    expect(css).toContain(".ws-pane-head .panel-sub .chat-cli { display: none; }");
+    const selectors = css.split("\n").filter(line => line.includes(".chat-cli") && !line.startsWith(".ws-pane-head"));
+    expect(selectors.length).toBeGreaterThan(0);
+    for (const selector of selectors) expect(selector).toContain(".panel-head:not(.ws-pane-head)");
+  });
+
   it("at 920 px: the ring and the short model chip (the full name its title); ", async () => {
     const { pg } = await app(920);
     expect([$(pg, ".composer-tools .ctx-ring") !== null, $(pg, ".composer-pick b")?.textContent, $(pg, ".composer-pick")?.getAttribute("title")])

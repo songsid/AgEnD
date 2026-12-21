@@ -28,7 +28,7 @@ beforeAll(async () => {
 const realES = g.EventSource, realFetch = g.fetch;
 afterEach(async () => { for (const p of mounted.splice(0)) { await p.unmount(); p.restore(); } client.setHubClient(null); g.EventSource = realES; g.fetch = realFetch; vi.restoreAllMocks(); });
 
-type Opts = { refuseFirst?: boolean; hold?: () => boolean; holdRead?: () => boolean; holdReadUncommitted?: () => boolean; patchList?: (body: any) => any; csrf?: () => string | null };
+type Opts = { appBadge?: number[]; refuseFirst?: boolean; hold?: () => boolean; holdRead?: () => boolean; holdReadUncommitted?: () => boolean; patchList?: (body: any) => any; csrf?: () => string | null };
 /** room-weekly open; `reads` every POST /read as [roomId, body]. `refuseFirst`: the page's first stream is refused (CLOSED). */
 async function openRoom(fx = createHubRoomsFixture(), opts: Opts = {}) {
   const reads: Array<[string, any]> = [], held: Array<() => void> = [], heldReads: Array<() => void> = [];
@@ -68,10 +68,16 @@ async function openRoom(fx = createHubRoomsFixture(), opts: Opts = {}) {
   }
   g.EventSource = Stream;
   const pg = page({ url: "http://127.0.0.1:19280/ui/hub?room=room-weekly", storage: { agend_tour_done: "1" } });
+  if (opts.appBadge) {
+    g.navigator.standalone = true;
+    g.navigator.setAppBadge = async (n: number) => { opts.appBadge!.push(n); };
+    g.navigator.clearAppBadge = async () => { opts.appBadge!.push(0); };
+  }
   pg.document.body.setAttribute("data-hub", "hub"); pg.document.body.setAttribute("data-hub-name", "Team Hub"); mounted.push(pg);
   i18n.setLang("en", { store: false });
   client.setHubClient(client.createHubWebClient()); hubPanel.resetHubSession(); router.startRouter(pg.window); store.applyStatus({ instances: [] });
-  await pg.mount(h(shell.Shell, { panels: new Map([["hub", { Component: hubPanel.HubPanel }]]), onNewInstance() {} }));
+  const tree = h(shell.Shell, { panels: new Map([["hub", { Component: hubPanel.HubPanel }]]), onNewInstance() {} });
+  await pg.mount(opts.appBadge ? h(hubPanel.HubWorkspace, {}, tree) : tree);
   await until(() => pg.root.querySelectorAll(".hub-room-page .thread .msg").length > 5 && reads.length > 0);
   const shell2 = () => h(shell.Shell, { panels: new Map([["hub", { Component: hubPanel.HubPanel }]]), onNewInstance() {} });
   return { pg, fx, reads, held, heldReads, remount: async () => { await pg.unmount(); hubPanel.resetHubSession(); await pg.mount(shell2()); } };
@@ -134,20 +140,64 @@ describe("M-4116: a room's unread clears at once, and can be cleared without ope
     expect(menuItem(pg, "Mark as read")).toBeUndefined();
   });
 
+  it("keeps the list and every row mounted while the open room gains and clears unread", async () => {
+    const fx = createHubRoomsFixture();
+    for (const room of fx.rooms) room.readUpTo = room.messages.at(-1)?.id ?? null;
+    let hold = false;
+    const { pg, heldReads } = await openRoom(fx, { holdReadUncommitted: () => hold });
+    const room = fx.rooms.find(r => r.id === "room-weekly")!;
+    await until(() => !pg.root.querySelector(".hub-read-all-btn"));
+    const section = pg.root.querySelector("#sidebar .hub-side-rooms .side-section")!;
+    const children = () => [...section.children];
+    const before = children();
+    const nodes = [...section.querySelectorAll(".hub-rooms > [data-room]")];
+    expect(nodes.length).toBeGreaterThan(1);
+    const emptyTime = section.querySelector('[data-room="room-assistant"] .v-meta')!;
+    expect(emptyTime.childNodes.length).toBe(0);
+    section.scrollTop = 42;
+    const stable = () => {
+      expect(children().length).toBe(before.length);
+      before.forEach((node, i) => expect(children()[i] === node).toBe(true));
+      for (const node of nodes) expect(section.querySelector('[data-room="' + node.getAttribute("data-room") + '"]') === node).toBe(true);
+      expect(section.scrollTop).toBe(42);
+    };
+    hold = true;
+    const author = room.messages.find(m => m.author.kind === "person" && m.author.id !== FIXTURE_ME.id)!.author;
+    for (let i = 1; i <= 3; i++) {
+      const message = { id: "incoming-" + i, roomId: room.id, at: Date.now() + i * 60000, text: "Update " + i, author, mentions: [] };
+      room.messages.push(message);
+      fx.emit("message.added", { roomId: room.id, message, unread: 1 });
+      await until(() => heldReads.length > 0 && !!section.querySelector(".hub-read-all-btn"));
+      expect(badge(pg, room.id)).toBe("1");
+      expect(section.querySelector(".hub-read-all-btn")).toBeTruthy();
+      stable();
+      expect(heldReads).toHaveLength(1);
+      heldReads.shift()!();
+      await until(() => !section.querySelector(".hub-read-all-btn"));
+      expect(badge(pg, room.id)).toBeNull();
+      stable();
+    }
+  });
+
   it("Mark all as read reads every unread room, and goes when nothing is unread", async () => {
     const fx = withUnreadRd();
     // a one-to-one with its agent's messages unread too: two rooms to read
     const direct = fx.rooms.find((r: any) => r.kind === "direct" && !r.archived && r.messages.some((m: any) => m.author.kind === "agent" && m.text))!;
     expect(direct).toBeTruthy();
     direct.readUpTo = null;
-    const { pg, reads } = await openRoom(fx);
+    const appBadge: number[] = [];
+    const { pg, reads } = await openRoom(fx, { appBadge });
     await until(() => !!pg.root.querySelector(".hub-read-all-btn") && badge(pg, direct.id) !== null);
     expect(badge(pg, "room-rd")).toBe("1");
+    expect(appBadge.at(-1)).toBe(1 + Number(badge(pg, direct.id)));
+    const n = landInRd(fx, "new-unread");
+    expect(appBadge.at(-1)).toBe(n + Number(badge(pg, direct.id)));
     const btn = pg.root.querySelector(".hub-read-all-btn") as any;
     expect(btn.textContent.trim()).toBe("Mark all as read");
     const before = reads.length;
     btn.click();
     await until(() => !pg.root.querySelector(".hub-read-all-btn"));
+    expect(appBadge.at(-1)).toBe(0);
     expect(reads.slice(before).map(([id]) => id).sort()).toEqual([direct.id, "room-rd"].sort());
     expect(reads.slice(before).every(([, body]) => JSON.stringify(body) === "{}")).toBe(true);
     expect([badge(pg, "room-rd"), badge(pg, direct.id)]).toEqual([null, null]);

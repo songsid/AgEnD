@@ -6,7 +6,8 @@
  * projection is not a poll: it is now read outside that allowance (its own authority checks are unchanged). Polling
  * reads stay paced as before.
  */
-import { afterEach, expect, it } from "vitest";
+import { watchHubWork } from "../src/hub-stall-work.js";
+import { afterEach, expect, it, vi } from "vitest";
 import { createHash, randomUUID } from "node:crypto";
 import { s3bRig } from "./helpers/hub-s3b-rig.js";
 import { messageContentDigest } from "../src/hub/identity.js";
@@ -116,4 +117,24 @@ it(`three back-to-back sends with ${STREAMS_PER_SESSION} streams open: every str
     await until(() => streams.every((s) => ids.every((id) => answered(s, id))));
     for (const s of streams) { expect(s.ended()).toBe(false); for (const id of ids) expect(answered(s, id)).toBe(true); }
   } finally { for (const s of streams) s.stop(); }
+});
+
+it("attributes the live heartbeat, stream projection and direct queue separately from the opening GET", async () => {
+  const w = await world();
+  const timers = vi.spyOn(globalThis, "setInterval");
+  const work = watchHubWork();
+  let s: Awaited<ReturnType<typeof stream>> | undefined;
+  try {
+    s = await stream(w.a.cookie);
+    const heartbeat = timers.mock.calls.find(([, ms]) => ms === 15_000)?.[0];
+    if (typeof heartbeat !== "function") throw Error("missing room heartbeat");
+    heartbeat();
+    const id = await w.send(1);
+    await until(() => s!.events.some(e => e.data.message?.id === id + ":answer"));
+    work.probe(true);
+    const snapshot = work.finishWindow(true);
+    expect(snapshot.hubRequests["GET rooms/events"]).toBe(1);
+    expect(snapshot.hubWorkInLongestProbeGap?.map(item => item.caller)).toEqual(
+      expect.arrayContaining(["hub.sse.heartbeat", "hub.sse.project", "hub.queue.direct"]));
+  } finally { timers.mockRestore(); work.stop(); s?.stop(); }
 });

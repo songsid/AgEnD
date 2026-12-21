@@ -58,7 +58,8 @@ const rowNames = () => p.root.querySelectorAll(".v-inst").filter((a: any) => !in
 const groupHeads = () => p.root.querySelectorAll(".v-group-head").filter((h: any) => !inPinned(h)).map((b: any) => b.querySelector(".grow")!.textContent);
 const input = () => p.root.querySelector("#filterInput")!;
 const typeInto = async (value: string) => { input().value = value; fire(input(), "input"); await settle(); };
-const count = () => p.root.querySelector(".v-filter .note")!.textContent;
+// M-4827: the count shows only while the filter filters (at the field's right end); with no filter there is none.
+const count = () => p.root.querySelector(".v-filter .note")?.textContent ?? null;
 
 // The pure part: the same fixtures as the wiring, with the public labels.
 const byName = new Map(ROSTER.map(r => [r.instance_name as string, r as Record<string, unknown>]));
@@ -119,7 +120,7 @@ describe("sidebar filter wiring (#999)", () => {
     expect(groupHeads()).toEqual(["AgEnD", "Games", "Other"]);
     expect(rowNames()).toEqual(["agend-dev-claude", "leader", "games-server-codex", "grok-scout"]);
     expect(p.root.querySelectorAll(".v-inst").map((a: any) => a.getAttribute("href"))).toContain("/view/leader");
-    expect(count()).toBe("4 / 4");
+    expect(count()).toBeNull();
   });
 
   it("the filter sits after the groups, inside the roster, with its input, clear button and count", async () => {
@@ -152,7 +153,7 @@ describe("sidebar filter wiring (#999)", () => {
     expect(count()).toBe("1 / 4 shown");
     await typeInto("");
     expect(rowNames()).toHaveLength(4);
-    expect(count()).toBe("4 / 4");
+    expect(count()).toBeNull();
   });
 
   it("keeps the query across the roster's 5-second refresh: a new roster renders through the same filter", async () => {
@@ -186,7 +187,7 @@ describe("sidebar filter wiring (#999)", () => {
     fire(input(), "keydown", { key: "Escape" });
     await settle();
     expect(input().value).toBe("");
-    expect(count()).toBe("4 / 4");
+    expect(count()).toBeNull();
   });
 
   it("while a filter hides rows, groups and rows are not draggable (a filtered reorder is ambiguous)", async () => {

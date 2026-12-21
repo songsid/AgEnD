@@ -474,6 +474,15 @@ const Person = NonEmptyString.optional()
   .describe("Whose own settings (custom CSS): a `person` from get_web_settings' people — the one whose platform id is the user's. Default: the host operator. Host settings are everyone's on this host.");
 const Places = z.array(z.enum(["name", "bar", "ring"])).max(3);
 export const GetWebSettingsArgs = z.object({ person: Person }).strict();
+export const QuickRepliesArgs = z.object({
+  action: z.enum(["list", "add", "edit", "remove", "reorder"]),
+  scope: z.enum(["agent", "team"]),
+  team: NonEmptyString.optional(),
+  // M-4755: a list holds up to the admin's limit (Settings → Quick replies, 1–10; default 3); `list` says which.
+  position: z.number().int().min(1).max(10).optional(),
+  to: z.number().int().min(1).max(10).optional(),
+  text: z.string().optional(),
+}).strict();
 export const SetWebSettingsArgs = z.object({
   person: Person,
   change: z.discriminatedUnion("what", [
@@ -662,9 +671,16 @@ export const CreateInstanceToolArgs = CreateInstanceArgs.extend({
 
 // ── Cross-instance communication ────────────────────────────────────────
 
-const ForwardMessageIds = z.array(z.string().min(1).max(256).regex(/^[^\s\u0000-\u001f\u007f]+$/))
+// Use .refine() instead of .regex() so JSON Schema doesn't emit a JS `\u` escape
+// that Go RE2 (agy 1.6.1 eager MCP toolbox validation) rejects at turn start.
+const ForwardMessageIds = z.array(z.string().min(1).max(256).refine(v => /^[^\s\u0000-\u001f\u007f]+$/.test(v)))
   .max(16).refine(ids => new Set(ids).size === ids.length, "Each forwarded message ID must appear only once")
   .optional().describe("Grant read access to delivered receipts you can read. Forward IDs at every hop; quoting grants no access.");
+
+export const SendToAssistantArgs = z.strictObject({
+  text: z.string().max(16_384).optional(),
+  files: z.array(z.string().min(1).max(1024)).max(5).optional(),
+});
 
 export const SendToInstanceArgs = z.object({
   detail: z.boolean().optional().describe("Full legacy acknowledgement. Default: IDs and warnings."),

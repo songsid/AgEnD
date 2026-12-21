@@ -54,6 +54,6 @@ describe("M3377 original static Meadow wallpaper", () => {
   });
   it("keeps every token outside Meadow byte-identical to the dev base", () => {
     const rest = css.replace(/((?::root\[data-palette="meadow"\]|\.theme-swatch\[data-palette="meadow"\])[^{}]*\{)[^{}]*(\})/g, (_all, start, end) => start + end);
-    expect(createHash("sha256").update(rest).digest("hex")).toBe("d14eaffe253982a8344c38a85adebedb83080180af2ab734d67a50550826b7fa");
+    expect(createHash("sha256").update(rest).digest("hex")).toBe("0405700cb6772a4dc4e98da5ffa21919bfc8916934ab15ef8a565b2aab94475d");
   });
 });

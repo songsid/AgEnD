@@ -1,4 +1,4 @@
-import { AgentSecretError, validSecretName } from "./agent-secrets.js";
+import { AgentSecretError, validSecretInstance, validSecretName } from "./agent-secrets.js";
 import { AgentSecretStore } from "./agent-secret-store.js";
 import { localSecretAgent, localSecretWorkspaces, type AgentSecretEntries } from "./agent-secret-target.js";
 import { HubSecretPartition } from "./hub-secret-partition.js";
@@ -31,7 +31,7 @@ export function hubSecretManagement(home: string, instances: AgentSecretEntries,
 }
 
 export function hubSecretNotice(agent: string, scope: HubSecretPartition, name: string) {
-  if (!validSecretName(agent) || !validSecretName(name)) throw new AgentSecretError("invalid_name");
+  if (!validSecretInstance(agent) || !validSecretName(name)) throw new AgentSecretError("invalid_name");
   return { agent, sender: encodeURIComponent(scope.identity.person), display: scope.display,
     reference: "agent-secrets/" + agent + "/" + scope.reference + "/" + name, level: "top_secret" as const };
 }

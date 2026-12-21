@@ -30,3 +30,34 @@ it("wraps the owner's agent room projection in rooms for the shared client", asy
   // M-4225: the owner's Hub page reads the same projection.
   expect(await r.call(admin, "GET", `/hub/v1/exposures/${exposure}/rooms`)).toMatchObject({ status: 200, json: { rooms: (answer.result as any).value.rooms } });
 });
+it("GET /hub/v1/bootstrap matches the individual startup room and session DTOs", async () => {
+  r = await s3bRig();
+  const admin = await r.signIn("admin");
+  const made = await r.call(admin, "POST", "/hub/v1/rooms", { name: "Bootstrap contract room", agents: [] });
+  expect(made.status).toBe(200);
+  const roomId = made.json.room.id as string;
+  const posted = await r.call(admin, "POST", `/hub/v1/rooms/${roomId}/messages`, { text: "hello bootstrap", idempotencyKey: randomUUID(), mentions: [] });
+  expect(posted.status).toBe(200);
+  const msgId = (posted.json.id ?? posted.json.message?.id) as string;
+  expect((await r.call(admin, "PUT", `/hub/v1/rooms/${roomId}/pins/${msgId}`)).status).toBe(200);
+
+  const [session, prefs, rooms, detail, messages, pins, boot] = await Promise.all([
+    r.call(admin, "GET", "/hub/v1/session"),
+    r.call(admin, "GET", "/hub/v1/me/prefs"),
+    r.call(admin, "GET", "/hub/v1/rooms?v=2&ownerRequests=1"),
+    r.call(admin, "GET", `/hub/v1/rooms/${roomId}`),
+    r.call(admin, "GET", `/hub/v1/rooms/${roomId}/messages?limit=50`),
+    r.call(admin, "GET", `/hub/v1/rooms/${roomId}/pins`),
+    r.call(admin, "GET", `/hub/v1/bootstrap?room=${roomId}&limit=50`),
+  ]);
+  expect(boot.status).toBe(200);
+  expect(boot.json.session).toEqual(session.json);
+  expect(boot.json.prefs).toEqual({ ok: true, ...prefs.json });
+  expect(boot.json.rooms).toEqual({ ok: true, ...rooms.json });
+  expect(boot.json.selectedRoom).toEqual({
+    roomId,
+    detail: { ok: true, ...detail.json },
+    messages: { ok: true, ...messages.json },
+    pins: { ok: true, ...pins.json },
+  });
+});

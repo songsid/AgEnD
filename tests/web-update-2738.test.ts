@@ -149,6 +149,24 @@ describe("M-2738: /ui/update on the dashboard", () => {
     } finally { await f.stop(); }
   });
 
+  it("only an admin can dismiss a failed card, without launching an update (M-4703)", async () => {
+    const f = await fleet();
+    try {
+      const card = f.fm.ensureUpdateCard();
+      card.beginRun("2.3.5-beta.3");
+      card.settleRunning({ state: "failed" });
+      const admin = f.session("admin");
+      const readCard = async () => (await raw(f.port, "GET", "/ui/update", admin.read)).body.card;
+      const { failureId } = await readCard();
+      const body = JSON.stringify({ action: "dismiss", failureId });
+      expect((await raw(f.port, "POST", "/ui/update/answer", f.session("read").write("read-dismiss"), body)).status).toBe(403);
+      expect(await readCard()).toMatchObject({ state: "failed", failureId });
+      expect(await raw(f.port, "POST", "/ui/update/answer", admin.write("admin-dismiss"), body)).toEqual({ status: 200, body: { card: null } });
+      expect(await readCard()).toBeNull();
+      expect(spawned).toEqual([]);
+    } finally { await f.stop(); }
+  });
+
   it("Update: chat /update's own launch (the installed agend, independently), a web progress target, once per key", async () => {
     const f = await fleet();
     try {

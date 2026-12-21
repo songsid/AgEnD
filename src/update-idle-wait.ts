@@ -63,7 +63,7 @@ export interface IdleWaitDeps {
  * idle: go on. timeout: still busy when `maxMs` ran out — nothing was opened. superseded: a restart or another update
  * replaced the waiting record. `asIs`: no answer, or a refusal that isn't
  * passing (pin, pause, shutdown, ...) — the update goes on as before and the barrier gives its own reason.
- * A fleet still starting is waited for like a busy one.
+ * Startup and reconciliation (including periodic topic checks) are transient. Wait for both before opening an attempt.
  */
 export async function waitForIdleFleet(d: IdleWaitDeps): Promise<"idle" | "timeout" | "asIs" | "superseded"> {
   const start = d.now(), maxPoll = d.maxPollMs ?? IDLE_WAIT_MAX_POLL_MS;
@@ -73,7 +73,7 @@ export async function waitForIdleFleet(d: IdleWaitDeps): Promise<"idle" | "timeo
     if (waiting && d.stillMine && !d.stillMine()) return "superseded";
     if (!answer) return "asIs";
     if (answer.idle === "idle") return "idle";
-    if (answer.idle === "refused" && answer.why !== "starting") return "asIs";
+    if (answer.idle === "refused" && answer.why !== "starting" && answer.why !== "reconcile") return "asIs";
     const left = d.maxMs - (d.now() - start);
     if (left <= 0) return "timeout";
     if (!waiting) { waiting = true; d.onWait?.(); d.log(`  … ${t("update.terminal.wait", waitWords(d.maxMs))}`); }

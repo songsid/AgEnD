@@ -120,9 +120,9 @@ describe("S-241 point 8: an answered card is one line on a phone", () => {
     expect(css).toContain(".uc-answered { display: contents; }");
     expect(css).toContain(".uc-short, .uc-fold { display: none; }");
     const phone = css.slice(css.indexOf("S-241 (Lumen's point 8)"));
-    // The app's own phone condition (app-shell.js narrow(): 899 px, or a landscape touch screen), never the banner's 700 px (#4558 review).
+    // The app's own phone condition (shell-core.js narrow(), shared by app-shell.js and hub-shell.js: 899 px, or a landscape touch screen), never the banner's 700 px (#4558 review).
     const media = "@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {";
-    const shell = readFileSync(new URL("../src/ui/shared/app-shell.js", import.meta.url), "utf8");
+    const shell = readFileSync(new URL("../src/ui/shared/shell-core.js", import.meta.url), "utf8");
     expect(shell).toContain('matchMedia("(max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px)")');
     expect(phone.indexOf(media), "the compact rules use the shell's phone condition").toBeGreaterThan(-1);
     const block = phone.slice(phone.indexOf(media), phone.indexOf("} }", phone.indexOf(media)) + 3);

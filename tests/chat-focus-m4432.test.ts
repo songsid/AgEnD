@@ -120,6 +120,34 @@ describe("M-4432 the thread: hidden rows filtered once per pass, and what is on 
   });
   // ── Prism on #5171 ──
   const status = (id: number) => row(id, { role: "status", crossInstance: true, text: `Leader → w: ${id}` });
+  it("M-4708: a sparse older page reaches its one reply in the same draw, with one rule check per held row", () => {
+    let calls = 0;
+    const { th, list } = mount({ rule: (x: any) => { calls++; return x.role !== "status"; }, on: () => true });
+    const held = Array.from({ length: 200 }, (_, i) => status(i + 101));
+    th.render(held);
+    calls = 0;
+    th.render([row(1, { role: "agent" }), ...Array.from({ length: 99 }, (_, i) => status(i + 2)), ...held], { keep: true });
+    expect(list.querySelector('[data-key="b-1"]')).toBeTruthy();
+    expect(th.hiddenCount).toBe(299);
+    expect(calls).toBe(300);
+  });
+  it("M-4708: pinned Show all fills in across frames, preserving replies and allowing an immediate jump", () => {
+    let on = true;
+    const { th, list } = mount({ rule: (x: any) => x.role !== "status", on: () => on });
+    const held = Array.from({ length: 500 }, (_, i) => i === 1 ? row(2, { role: "agent" }) : status(i + 1));
+    th.render(held);
+    const reply = list.querySelector('[data-key="b-2"]');
+    expect(reply).toBeTruthy();
+    on = false;
+    th.render(held, { refilter: true });
+    expect(list.children.length).toBeLessThan(50);
+    expect(list.textContent).toContain("Leader → w: 500");
+    expect(list.querySelector('[data-key="b-2"]')).toBe(reply);
+    expect(th.reveal("b-1")).toBe(true);
+    expect(list.children.length).toBe(500);
+    expect(list.querySelector('[data-key="b-2"]')).toBe(reply);
+    expect(th.unseen).toBe(0);
+  });
   it("the hidden count is kept with the draw, and a scroll never runs the rule over the history", () => {
     let calls = 0;
     const { th, scroller } = mount({ rule: (x: any) => { calls++; return x.role !== "status"; }, on: () => false });

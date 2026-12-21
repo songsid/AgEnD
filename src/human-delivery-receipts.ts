@@ -356,13 +356,18 @@ export function formatHumanInboundMessage(content: string, meta: Record<string, 
   const compact = presentation.dialect !== "legacy";
   const safe = compact || presentation.escape === true;
   // M-4320: the Fleet's Muse door — the same compact origin as app traffic, but the
-  // header names the bound owner ("{name} (via Muse)"), not the fixed Local app label.
+  // header names the bound owner’s assistant, not the fixed Local app label.
   if (meta.source === "app" || meta.source === "muse-door") {
     const who = meta.source === "app" ? "Local app@app#local-connector"
       : `${safe ? escapeInboundField(meta.user || "unknown") : meta.user || "unknown"}@muse-door#${safe ? escapeInboundField(meta.user_id || "") : meta.user_id || ""}`;
     const rule = meta.source === "app" ? APP_MESSAGE_RULE : MUSE_DOOR_MESSAGE_RULE;
-    return `[user:${who}]\n[App origin: ` + rule + "]\n"
-      + escapeInboundBody(content) + renderCrossInstanceHandoffMetadata({ message_id: meta.message_id ?? "" }, "")
+    const body = `[user:${who}]\n[App origin: ` + rule + "]\n"
+      + escapeInboundBody(content) + renderCrossInstanceHandoffMetadata({ message_id: meta.message_id ?? "" }, "");
+    if (meta.source === "muse-door") {
+      const target = mode === "cli" ? 'agend-agent send-to-assistant "…"' : "the send_to_assistant tool";
+      return body + `\n(Answer Muse with ${target}. Muse's [自動回覆] acknowledgments need no answer.)`;
+    }
+    return body
       + (mode === "cli" ? '\n(Answer with agend-agent reply "…"; terminal text does not reach them.)'
         : "\n(Answer with the reply tool; terminal text does not reach them.)");
   }
@@ -380,9 +385,14 @@ export function formatHumanInboundMessage(content: string, meta: Record<string, 
   if (meta.pending_reactions) body = "[Recent reactions: " + (safe ? escapeInboundField(meta.pending_reactions) : meta.pending_reactions) + "]\n" + body;
   // Reaction/reply addressing keeps the actual platform ID. Only verification uses hmsg.
   body += renderCrossInstanceHandoffMetadata(meta, "", { omitVerification: compact && !!meta.verification_id, legacy: !safe });
-  if (presentation.replyHint !== false || !compact) body += mode === "cli"
+  if (presentation.replyHint !== false) body += mode === "cli"
     ? '\n(Answer with agend-agent reply "…"; terminal text does not reach them.)'
     : "\n(Answer with the reply tool; terminal text does not reach them.)";
+  if (presentation.quickReplyHint && web && meta.web_guest !== "1") {
+    body += presentation.quickReplyTool
+      ? "\n(This web chat has no quick replies. You can offer to set them up with quick_replies. Show the list and wait for agreement before saving.)"
+      : "\n(This web chat has no quick replies. You can tell the person they can save some with + above the message box, or in the agent's or team's settings.)";
+  }
   if (meta.reply_to_text) body += '\n(reply_to: "' + (safe ? escapeInboundField(meta.reply_to_text) : meta.reply_to_text) + '")';
   // M-4350 PR 2 (§9): the sub-topic notes held for this agent, after the message in its own block. The Fleet builds the
   // block with every value already quoted as data (sub-topic.ts notesBlock).

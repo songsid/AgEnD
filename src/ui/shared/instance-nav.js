@@ -26,7 +26,11 @@ import { effortDefault } from "./effort-shown.js";
 import { identityClasses, identityOf, paintIdentity, useIdentityColors } from "./identity-color.js";
 import { dateTimeText } from "./clock-text.js";
 import { reportingTree } from "./reporting-tree.js";
+import { MAX_FAVORITES, firstCharacter } from "./grapheme.js";
+export { MAX_FAVORITES, firstCharacter };
 
+// M-4827: the filter button's name, here with its only reader (never in the shared view strings a stale tab may hold).
+register("navFilter", { en: { filter: "Filter" }, "zh-TW": { filter: "篩選" } });
 register("reporting", {
   en: { reportsTo: "Reports to {0}" },
   "zh-TW": { reportsTo: "直屬於 {0}" },
@@ -34,8 +38,8 @@ register("reporting", {
 
 // M-4350 PR 2: a sub-topic's row, nested under its parent with a branch mark — its words for a screen reader (D8).
 register("subTopicNav", {
-  en: { of: "Sub-topic of {0}" },
-  "zh-TW": { of: "{0} 的子主題" },
+  en: { of: "Sub-topic of {0}", count: "Sub-topics · {0}", unread: "Unread" },
+  "zh-TW": { of: "{0} 的子主題", count: "子主題 · {0}", unread: "未讀" },
 });
 /** M-4350 PR 2: a status row that is a sub-topic (it names its parent and carries its record). */
 const subTopicParent = (it) => (it && typeof it.parent === "string" && it.parent && it.sub_topic && typeof it.sub_topic === "object" ? it.parent : null);
@@ -45,8 +49,8 @@ const subTopicTitle = (it) => (subTopicParent(it) && typeof it.sub_topic.title =
 
 // Keep new copy beside its caller: a retained view-strings.js still links and renders the menu.
 register("agentRow", {
-  en: { actions: "Actions for {0}", add: "Add to favorites", remove: "Remove from favorites", contextAdd: "Add to favorites", contextRemove: "Remove from favorites" },
-  "zh-TW": { actions: "{0} 的操作", add: "加入最愛", remove: "移出最愛", contextAdd: "加到我的最愛", contextRemove: "從我的最愛移除" },
+  en: { actions: "Actions for {0}", add: "Add to favorites", remove: "Remove from favorites", contextAdd: "Add to favorites", contextRemove: "Remove from favorites", noInfo: "No info" },
+  "zh-TW": { actions: "{0} 的操作", add: "加入最愛", remove: "移出最愛", contextAdd: "加到我的最愛", contextRemove: "從我的最愛移除", noInfo: "無資訊" },
 });
 
 /** view.* text with named values. */
@@ -299,7 +303,6 @@ function setCollapsed(collapsed) { navStore.set({ collapsed }); savePref("nav.co
 onPrefsChanged((keys) => { if (keys.has("nav.order") || keys.has("nav.collapsed") || keys.has("nav.filter") || keys.has("nav.favorites") || keys.has("nav.sort")) loadNavPrefs(); });
 
 // ── #1664: favorites — starred instances, pinned at the top in the order they were starred (or moved) ──
-export const MAX_FAVORITES = 50;
 /** The favorites that are instances now (`known`: the names listed): what is shown, and the base of every change — so
  *  a deleted instance is dropped, never sent back to the host (which would refuse it). */
 function liveFavorites(known) { return navStore.get().favorites.filter((n) => known.has(n)); }
@@ -313,23 +316,14 @@ export function toggleFavorite(name, known) {
   return true;
 }
 /** Move a favorite one place up (-1) or down (+1). */
-export function moveFavorite(name, delta, known) {
+export function moveFavorite(name, delta, known, visible) {
   const cur = liveFavorites(known);
-  const from = cur.indexOf(name), to = from + delta;
+  // A starred topic stays nested. Skip its saved slot when swapping visible parents.
+  const from = cur.indexOf(name), to = visible ? cur.indexOf(visible[visible.indexOf(name) + delta]) : from + delta;
   if (from < 0 || to < 0 || to >= cur.length) return;
-  cur.splice(to, 0, cur.splice(from, 1)[0]);
+  [cur[from], cur[to]] = [cur[to], cur[from]];
   setFavorites(cur);
 }
-// ── #1700: the filter's facet groups, open or folded — per device (localStorage; blocked or full storage: this page only) ──
-const FACETS_KEY = "agend_nav_facets";
-function readFacetsOpen() {
-  try {
-    const v = JSON.parse(stored(FACETS_KEY) || "{}");
-    return { status: !!(v && v.status === true), cli: !!(v && v.cli === true) };
-  } catch { return { status: false, cli: false }; }
-}
-function writeFacetsOpen(open) { try { localStorage.setItem(FACETS_KEY, JSON.stringify({ status: !!open.status, cli: !!open.cli })); } catch { /* this page only */ } }
-
 /** The Favorites group's key among the tag groups: no tag can be it (a group name is never a control character). */
 const FAV_GROUP = "\u0000favorites";
 /** #3008 G2: a web-only fleet's General (its status row says `general: true`), pinned first under its own head. */
@@ -348,15 +342,6 @@ function persistOrder(groupNames, instByGroup) {
 // The server decides (the status frame's `avatar` / `accent`); the page only draws it. The anonymous View roster has
 // neither: its rows get the first character. A picture is only ever a same-origin /ui/img/ path — never a platform's
 // CDN (CSP img-src stays 'self'); one that fails to load falls back to the first character, never a broken image.
-
-const GRAPHEMES = typeof Intl !== "undefined" && typeof Intl.Segmenter === "function" ? new Intl.Segmenter(undefined, { granularity: "grapheme" }) : null;
-/** The first user-perceived character, upper-cased where that means anything. */
-export function firstCharacter(text) {
-  const s = String(text == null ? "" : text).trim();
-  if (!s) return "?";
-  if (GRAPHEMES) for (const { segment } of GRAPHEMES.segment(s)) return segment.toLocaleUpperCase();
-  return Array.from(s)[0].toLocaleUpperCase();
-}
 /** What a row is called: the display name when it has one, else the instance name (shown on hover and in Details). */
 export function labelOf(it) {
   const sub = subTopicTitle(it);
@@ -450,6 +435,12 @@ export function namesOf(it, primary = namesStore.get().primary) {
 
 /** #1722: the CLI on the avatar's corner — a letter, so it reads without colour (its name is in the row's text too). */
 const CLI_MONOGRAM = { "claude-code": "C", codex: "X", "kiro-cli": "K", grok: "G", antigravity: "A", opencode: "O", opencode2: "O2", muse: "M" };
+// The authenticated chat supplies the product artwork. Public viewers and older shells
+// retain the same letter badges without importing any session-only modules.
+function CliMark({ backend, size = 16 }) {
+  const Mark = appStore.get().cliProductMark;
+  return Mark && KNOWN_BACKENDS.has(backend) ? html`<${Mark} id=${backend} size=${size} />` : CLI_MONOGRAM[backend] || "·";
+}
 // One path segment under /ui/img/<kind>/ — no further slash or backslash, and not a dot segment ("." / ".." or their
 // %2e spellings, which a browser resolves too): the picture can only ever be one of those routes (#1642 review).
 const sameOrigin = (src) => typeof src === "string"
@@ -505,7 +496,7 @@ export function InstanceAvatar({ it, state, cli = false }) {
   return html`<span class=${`av${a.kind === "emoji" ? " av-emoji" : ""}`}>
     ${src ? html`<img src=${src} alt="" decoding="async" onError=${() => setBroken(src)} />` : html`<span class="av-text" aria-hidden="true">${text}</span>`}
     <span class=${`av-dot dot ${cls}`} role="img" aria-label=${label} title=${label}></span>${cli
-      ? html`<span class="av-cli" aria-hidden="true" title=${backendLabel(it.backend)}>${CLI_MONOGRAM[it.backend] || "·"}</span>` : null}</span>`;
+      ? html`<span class="av-cli" aria-hidden="true" title=${backendLabel(it.backend)}><${CliMark} backend=${it.backend} size=${12} /></span>` : null}</span>`;
 }
 
 function InstanceStatusDot({ state }) {
@@ -602,6 +593,47 @@ function byRecentReply(age) {
 /** The group that holds every non-favorite row in "recent" mode: no tag or team can be it, and it is never saved. */
 const RECENT_GROUP = "\u0000recent";
 
+/**
+ * M-4827 (the user's plan A): ONE filter button beside the field — its badge is how many filters are set — and one menu
+ * with every group (狀態, CLI) and Clear. On a phone the menu is a bottom sheet (app.css), on a desk a card that opens
+ * upward from the filter row, as wide as its content. Native checkboxes: Tab moves, Space toggles without closing.
+ * A restored sidebar never opens it or steals focus.
+ */
+function FilterMenu({ groups, flip, reset }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef(null);
+  const count = groups.reduce((n, g) => n + g.selected.length, 0);
+  useLayoutEffect(() => {
+    if (!open) return undefined;
+    const root = box.current, doc = root && root.ownerDocument;
+    if (!doc) return undefined;
+    const button = root.querySelector(".nav-filter-btn");
+    const close = (refocus) => { setOpen(false); if (refocus) button?.focus({ preventScroll: true }); };
+    const away = (e) => { if (!root.contains(e.target)) close(false); };   // a tap or a Tab out of it
+    const esc = (e) => { if (e.key !== "Escape" || e.isComposing) return; e.preventDefault(); e.stopPropagation(); close(true); };   // the drawer stays
+    root.querySelector(".nav-filter-menu input")?.focus({ preventScroll: true });
+    doc.addEventListener("pointerdown", away, true);
+    doc.addEventListener("focusin", away, true);
+    doc.addEventListener("keydown", esc, true);
+    return () => { doc.removeEventListener("pointerdown", away, true); doc.removeEventListener("focusin", away, true); doc.removeEventListener("keydown", esc, true); };
+  }, [open]);
+  const name = t("navFilter.filter");
+  return html`<div class="nav-filter" ref=${box}>
+    <button type="button" class=${`icon-btn nav-filter-btn${count ? " on" : ""}`} aria-haspopup="dialog" aria-expanded=${open ? "true" : "false"}
+      aria-label=${count ? `${name} · ${tn("facetSelected", { n: count })}` : name} title=${name} onClick=${() => setOpen(current => !current)}>
+      <${Icon} name="sliders" />${count ? html`<span class="nav-filter-n" aria-hidden="true">${count}</span>` : null}</button>
+    ${open ? html`<div class="nav-sheet-scrim" aria-hidden="true" onClick=${() => setOpen(false)}></div>
+      <div class="nav-filter-menu nav-sheet" role="dialog" aria-label=${name}>
+      ${groups.map(g => html`<fieldset key=${g.id} class="nav-filter-group"><legend>${g.label}</legend>
+        ${g.values.map(value => html`<label key=${value} class="nav-chip"><input type="checkbox" checked=${g.selected.includes(value)}
+          onChange=${() => flip(g.id, value)} />${g.id === "cli" && appStore.get().cliProductMark ? html`<span class="inst-cli" aria-hidden="true"><${CliMark} backend=${value} /></span>` : null}<span>${g.text(value)}</span></label>`)}</fieldset>`)}
+      ${/* Clear goes once nothing is set: focus moves to the menu's first box, never left on the page (audit P3). */
+        count ? html`<button type="button" class="btn btn-sm nav-filter-reset" onClick=${() => {
+          reset(); box.current?.querySelector(".nav-filter-menu input")?.focus({ preventScroll: true }); }}>${tn("filterFacetsReset")}</button>` : null}
+    </div>` : null}
+  </div>`;
+}
+
 /** #2179: the sort button and its menu — how the list sorts, said on the button. */
 function SortMenu({ sort, phone = false }) {
   const [open, setOpen] = useState(false);
@@ -612,6 +644,8 @@ function SortMenu({ sort, phone = false }) {
     const fit = () => {
       const menu = popup.current;
       if (!menu) return;
+      // M-4827: on a phone it is a bottom sheet (fixed, sized by app.css): no height from the list section's bottom.
+      if (menu.ownerDocument.defaultView?.getComputedStyle?.(menu).position === "fixed") { menu.style.removeProperty("max-height"); return; }
       const clip = menu.closest(".side-section")?.getBoundingClientRect();
       const bottom = Math.min(window.innerHeight, clip?.bottom ?? window.innerHeight);
       menu.style.maxHeight = `${Math.max(0, bottom - menu.getBoundingClientRect().top - 8)}px`;
@@ -624,7 +658,12 @@ function SortMenu({ sort, phone = false }) {
     const doc = box.current && box.current.ownerDocument;
     if (!doc) return undefined;
     const away = (e) => { if (box.current && !box.current.contains(e.target)) setOpen(false); };
-    const esc = (e) => { if (e.key === "Escape") { e.preventDefault(); setOpen(false); } };
+    // M-4827: the drawer stays (the shell's Escape would close it too), as the filter menu's does.
+    const esc = (e) => {
+      if (e.key !== "Escape" || e.isComposing) return;
+      e.preventDefault(); e.stopPropagation(); setOpen(false);
+      box.current?.querySelector(".nav-sort-btn")?.focus({ preventScroll: true });   // back to its button, as the filter menu's does (agy)
+    };
     doc.addEventListener("pointerdown", away, true);
     doc.addEventListener("keydown", esc, true);
     return () => { doc.removeEventListener("pointerdown", away, true); doc.removeEventListener("keydown", esc, true); };
@@ -648,7 +687,8 @@ function SortMenu({ sort, phone = false }) {
       aria-label=${`${tn("sortTitle")}: ${tn(recent ? "sortRecent" : "sortCustom")}`} title=${tn("sortTitle")} onClick=${() => setOpen(!open)}><${Icon} name="sort" /></button>`
     : html`<button type="button" class=${`chip-btn nav-sort-btn${recent ? " on" : ""}`} aria-haspopup="dialog" aria-expanded=${open ? "true" : "false"}
       title=${tn("sortTitle")} onClick=${() => setOpen(!open)}><${Icon} name="sort" size=${12} /><span>${tn(recent ? "sortRecent" : "sortCustom")}</span></button>`}
-    ${open ? html`<div ref=${popup} class="nav-sort-menu" role="dialog" aria-label=${tn("sortTitle")}>
+    ${open && phone ? html`<div class="nav-sheet-scrim" aria-hidden="true" onClick=${() => setOpen(false)}></div>` : null}
+    ${open ? html`<div ref=${popup} class=${`nav-sort-menu${phone ? " nav-sheet" : ""}`} role="dialog" aria-label=${tn("sortTitle")}>
       <fieldset><legend>${tn("sortTitle")}</legend>
         ${radio("mode", "custom", tn("sortCustom"), tn("sortCustomHint"))}
         ${radio("mode", "recent", tn("sortRecent"), tn("sortRecentHint"))}</fieldset>
@@ -678,6 +718,52 @@ function SortMenu({ sort, phone = false }) {
 /** M-4428 (Prism on #5167): an id part with no separator inside it — the text's UTF-8 bytes in hex (never "-"). */
 const idHex = (v) => [...new TextEncoder().encode(String(v ?? ""))].map((b) => b.toString(16).padStart(2, "0")).join("");
 let navListSeq = 0;
+// #5495: only roots participate in sorting and dragging. A partial roster may
+// omit a parent. Keep that accessible row reachable.
+function topicFamilies(items, byName) {
+  const children = new Map(), parentOf = new Map();
+  const roots = items.filter(it => {
+    const parent = subTopicParent(it);
+    if (!parent) return true;
+    if (it.sub_topic.state === "archived") return false;
+    if (!byName.has(parent) || subTopicParent(byName.get(parent))) return true;
+    if (!children.has(parent)) children.set(parent, []);
+    children.get(parent).push(nameOf(it));
+    parentOf.set(nameOf(it), parent);
+    return false;
+  });
+  return { roots, children, parentOf };
+}
+
+// Browser-local only. A forced expansion never overwrites the person's choice.
+function useTopicState(open) {
+  const key = "agend_closed_topics";
+  const [closed, setClosed] = useState(() => {
+    try { return new Set(strings(JSON.parse(stored(key) || "[]"))); } catch { return new Set(); }
+  });
+  const seen = useRef(new Map());
+  const name = open && nameOf(open), reply = open?.last_reply;
+  useLayoutEffect(() => {
+    if (!name || !reply) return;
+    seen.current.set(name, reply);
+    try { localStorage.setItem("agend_topic_seen:" + name, reply); } catch { /* private browser */ }
+  }, [name, reply]);
+  return {
+    closed,
+    toggle(n) {
+      const next = new Set(closed);
+      if (!next.delete(n)) next.add(n);
+      setClosed(next);
+      try { localStorage.setItem(key, JSON.stringify([...next])); } catch { /* private browser */ }
+    },
+    unread(it) {
+      const n = nameOf(it);
+      const last = stored("agend_topic_seen:" + n) || seen.current.get(n);
+      return Date.parse(it.last_reply) > (Date.parse(last) || 0);
+    },
+  };
+}
+
 export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting = {}, viewOnly = false, onPick, onNew = null }) {
   // This list's own prefix for its rows' description ids (two lists on one page never share one).
   const listId = useRef(0);
@@ -741,9 +827,6 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
   // #2179: the reply times and their highlight move on by themselves — the list is drawn again every 30 s.
   const [, setTick] = useState(0);
   useLayoutEffect(() => { const id = setInterval(() => setTick((n) => n + 1), 30000); return () => clearInterval(id); }, []);
-  // #1700: which facet groups are open — this device's (screen layout, not a synced preference), read when the list mounts.
-  const [facetOpen, setFacetOpen] = useState(readFacetsOpen);
-  const toggleFacet = (key) => setFacetOpen((cur) => { const next = { ...cur, [key]: !cur[key] }; writeFacetsOpen(next); return next; });
   // #1664: "☆ Edit" — the stars on every row (on a phone the only way to them) and ↑ ↓ on the favorites — only on the
   // full list, as drag: in a filtered one the row above may not be the one above in the list (#1677 review).
   const [editing, setEditing] = useState(false);
@@ -759,17 +842,18 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
   const own = (map, name) => Object.prototype.hasOwnProperty.call(map, name);
   const byName = new Map(items.map((it) => [nameOf(it), it]));
   const facetOf = (name) => statusFacet(byName.get(name), own(exec, name) ? exec[name] : null, own(awaiting, name) ? awaiting[name] : null);
-  // M-4350 PR 2: an archived sub-topic leaves the list (its parent's chat lists it), unless it is the one open now.
-  const { groupNames, instByGroup } = computeOrder(items.filter((it) => !(subTopicParent(it) && it.sub_topic.state === "archived" && nameOf(it) !== active)), nav.order);
+  const { roots, children, parentOf } = topicFamilies(items, byName);
+  const { groupNames, instByGroup } = computeOrder(roots, nav.order);
+  const topics = useTopicState(route?.panel === "chat" && parentOf.has(active) ? byName.get(active) : null);
   // #1664: the favorites that are instances now, as a group of their own on top; the other groups keep the rest, in
   // their order. Changing them: a signed-in page that may write preferences (not the public link, not the anonymous
   // reader — they still see the list).
   const known = new Set(byName.keys());
   // #3008 G2: the General, when the server marks one (a web-only fleet), comes first — out of every other group.
-  const general = items.find((it) => it && it.general === true);
+  const general = roots.find((it) => it && it.general === true);
   const generalName = general ? nameOf(general) : null;
-  const favs = nav.favorites.filter((n) => known.has(n) && n !== generalName);
-  const favSet = new Set(favs);
+  const favSet = new Set(nav.favorites.filter((n) => known.has(n) && n !== generalName));
+  const favs = [...favSet].filter(n => !parentOf.has(n) && byName.get(n).sub_topic?.state !== "archived");
   const canStar = !viewOnly && prefsWritable("nav.favorites");
   const canConfigure = !viewOnly && !guestPage();      // Details needs a session: not the anonymous reader, not a guest
   // #1920: a guest's list is not reordered (the order is the host's). #2855: it stars, sorts and filters as its own
@@ -797,12 +881,17 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
   }
   if (generalName) { shownGroups = [GENERAL_GROUP, ...shownGroups]; shownInsts.set(GENERAL_GROUP, [generalName]); }
   const f = nav.filter;
-  const shown = filterSidebar(shownGroups, shownInsts, byName, f.q, backendLabel, { status: f.status, cli: f.cli, statusOf: facetOf });
-  // #1936: while a filter is on, the instance you have open stays on top, pinned and marked "Current", whether or not
-  // it matches; a match is not repeated below. "N / M" still counts the filter's matches (the pinned row counts only
-  // when it is one). Clearing the filter puts it back in its place, and the list scrolls to it again.
-  const pinned = shown.active && active && byName.has(active) ? active : null;
-  const listed = pinned ? shown.groups.map((x) => ({ ...x, names: x.names.filter((n) => n !== pinned) })).filter((x) => x.names.length) : shown.groups;
+  // Filter individual rows for accurate counts, then restore the parents of matches.
+  // Pin the current family once, even if the selected child didn't match.
+  const families = new Map([...shownInsts].map(([g, names]) => [g, names.flatMap(n => [n, ...(children.get(n) || [])])]));
+  const shown = filterSidebar(shownGroups, families, byName, f.q, backendLabel, { status: f.status, cli: f.cli, statusOf: facetOf });
+  const matches = new Set(shown.groups.flatMap(x => x.names));
+  const selectedParent = parentOf.get(active);
+  const pinned = shown.active && active && byName.has(active) && byName.get(active).sub_topic?.state !== "archived"
+    ? selectedParent || active : null;
+  const listed = shown.groups.map(({ group, names }) => ({
+    group, names: [...new Set(names.map(n => parentOf.get(n) || n))].filter(n => n !== pinned),
+  })).filter(x => x.names.length);
   useLayoutEffect(() => { keepActiveInView(list.current); }, [active, items.length, loaded, shown.active]);
   // M-4452: the time + % column fits the rows drawn — after every draw (a time ticks, a row comes or goes) and when the
   // list's width changes (a narrow row shows the short time).
@@ -838,6 +927,7 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
     },
     onDragEnd: (e) => { workspace?.dragEnd?.(); e.currentTarget.classList.remove("dragging"); drag.current = null; },
     onDragOver: (e) => {
+      if (!reorder) return;
       const d = drag.current;
       if (!d || d.type !== item.type || d.name === item.name || (item.type === "instance" && d.group !== item.group)) return;
       e.preventDefault();
@@ -848,6 +938,7 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
     },
     onDragLeave: (e) => e.currentTarget.classList.remove("drop-before", "drop-after"),
     onDrop: (e) => {
+      if (!reorder) return;
       e.preventDefault();
       const before = e.currentTarget.classList.contains("drop-before");
       e.currentTarget.classList.remove("drop-before", "drop-after");
@@ -861,24 +952,12 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
     },
     };
   };
-  // #1700: a facet group (Status, CLI) folds under a real header button. Folded with a filter set, the header says so:
-  // one or two choices by name, more as "N selected" — a filter is never out of sight.
-  const chips = (key, values, label, text) => {
-    const open = !!facetOpen[key];
-    const sel = f[key];
-    const summary = !open && sel.length ? (sel.length <= 2 ? sel.map(text).join(", ") : tn("facetSelected", { n: sel.length })) : "";
-    const hint = tn(open ? "facetHide" : "facetShow", { group: label });
-    return html`<div class=${`nav-facet${open ? " open" : ""}${summary ? " has-sum" : ""}`}>
-      <button type="button" class="nav-facet-head" aria-expanded=${open ? "true" : "false"} aria-controls=${`nav-facet-${key}`}
-        title=${summary ? `${hint} (${label} · ${summary})` : hint} onClick=${() => toggleFacet(key)}>
-        <${Icon} name="chevron" size=${12} cls=${open ? "caret" : "caret folded"} /><span class="nav-facet-label">${label}</span>
-        ${summary ? html`<span class="nav-facet-sum">· ${summary}</span>` : sel.length ? html`<span class="nav-facet-n">${sel.length}</span>` : null}
-      </button>
-      ${open ? html`<div id=${`nav-facet-${key}`} class="nav-facet-list" role="group" aria-label=${label}>${values.map((value) => html`<label key=${value} class="nav-chip">
-        <input type="checkbox" checked=${sel.includes(value)} onChange=${() => flip(key, value)} /><span>${text(value)}</span></label>`)}</div>` : null}
-    </div>`;
-  };
-  const row = (name, g, i, count, depth = 0) => {
+  // M-4827: the filter menu's groups — 狀態 (not on a read-only view) and CLI (with more than one backend, or one picked).
+  const filterGroups = [
+    ...(viewOnly ? [] : [{ id: "status", values: STATUS_FACETS, label: tn("filterStatus"), text: statusText, selected: f.status }]),
+    ...(backends.length > 1 || f.cli.length ? [{ id: "cli", values: backends, label: tn("filterCli"), text: backendLabel, selected: f.cli }] : []),
+  ];
+  const row = (name, g, i, count, depth, toggleTopics = null) => {
     const it = byName.get(name);
     const manager = !guest && !viewOnly ? byName.get(it.reports_to) : null;
     const subOf = subTopicParent(it);
@@ -893,10 +972,10 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
     const facet = facetOf(name);
     const waiting = own(awaiting, name) ? awaiting[name] : null;
     const on = name === active;
-    const fav = g === FAV_GROUP, starred = favSet.has(name);
+    const fav = g === FAV_GROUP && !subOf, starred = favSet.has(name);
     // #1958: its identity colour — the ring, a left bar and/or the name, as resolved; painted through the CSSOM.
     const id = identityOf(it, { sidebar: true });
-    const full = !starred && favs.length >= MAX_FAVORITES;
+    const full = !starred && favSet.size >= MAX_FAVORITES;
     // #2179 (B5, the user's pick): the % (and the ★ beside the row) on the name's line; the time of the last reply at the
     // end of the second line, highlighted for REPLY_FRESH_MIN minutes, fading by itself (a reply under a minute pulses once).
     const mins = ageOf(name), fade = replyFade(mins);
@@ -908,8 +987,8 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
     const share = compact ? ctxText(it) : "";
     const two = !!secondary || !!act || !!share;
     // Prism on #5167: a compact row's link is named by its names alone (aria-label); its time and share are its
-    // description — one time, and the share in the tooltip's own words (「上下文：99%」).
-    const desc = compact ? [act?.text, share ? tn("tooltipContext", { value: share }) : null].filter(Boolean).join(" · ") : "";
+    // description — one time, and the share in the tooltip's own words (「上下文：99%」); M-4884: "No info" when neither.
+    const desc = compact ? ([act?.text, share ? tn("tooltipContext", { value: share }) : null].filter(Boolean).join(" · ") || t("agentRow.noInfo")) : "";
     // Each part encoded so no two rows can meet (group "a-b" with agent "c" is never group "a" with agent "b-c").
     const descId = desc ? `inst-desc-${listId.current}--${idHex(g)}--${idHex(name)}` : undefined;
     const menuItems = [
@@ -925,10 +1004,10 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
       ...(fav && editing && canStar ? [
         { key: "up", label: tn("favUp", { name: label }), icon: "up", disabled: shown.active || favsSorted || i === 0,
           title: shown.active ? tn("favFiltered") : favsSorted ? tn("favSorted") : tn("favUp", { name: label }),
-          onSelect: () => { if (!shown.active && !favsSorted) { focusRow.current = name; moveFavorite(name, -1, known); } } },
+          onSelect: () => { if (!shown.active && !favsSorted) { focusRow.current = name; moveFavorite(name, -1, known, favs); } } },
         { key: "down", label: tn("favDown", { name: label }), icon: "down", disabled: shown.active || favsSorted || i === count - 1,
           title: shown.active ? tn("favFiltered") : favsSorted ? tn("favSorted") : tn("favDown", { name: label }),
-          onSelect: () => { if (!shown.active && !favsSorted) { focusRow.current = name; moveFavorite(name, 1, known); } } },
+          onSelect: () => { if (!shown.active && !favsSorted) { focusRow.current = name; moveFavorite(name, 1, known, favs); } } },
       ] : []),
     ].filter(Boolean);
     const favorite = menuItems.find(item => item.key === "favorite");
@@ -936,33 +1015,53 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
       onSelect: () => { setContext(null); favorite.onSelect(); } } : null;
     return html`<li key=${name} data-agent-row=${name} data-reporting-depth=${depth ? Math.min(depth, 4) : undefined} class=${`v-li${!compact && two ? " two-line" : ""}`} ...${contextEvents(name)}><a class=${`inst v-inst${on ? " active" : ""}${starred ? " inst-favorite" : ""}${fade > 0 ? " replied" : ""}${mins != null && mins < 1 ? " just" : ""} ${identityClasses(id)}`}
         ref=${(el) => { paintIdentity(el, id); paintReply(el, fade); }} href=${rowPath(name)} title=${[instanceTooltip(it), reporting].filter(Boolean).join("\n")}
-        aria-label=${compact ? [...new Set([label, subOf ? "" : name, labelOf(it), reporting].filter(Boolean))].join(" · ") : undefined} aria-describedby=${descId}
-        aria-current=${on ? "page" : undefined} onClick=${onPick} ...${dragProps({ type: "instance", name, group: g }, !fav)}>
+        aria-label=${compact ? [...new Set([label, subOf ? "" : name, labelOf(it), it.backend && backendLabel(it.backend), reporting].filter(Boolean))].join(" · ") : undefined} aria-describedby=${descId}
+        aria-current=${on ? "page" : undefined} onClick=${onPick} ...${dragProps({ type: "instance", name, group: g }, !fav && !subOf)}>
       ${compact ? html`<${InstanceStatusDot} state=${dotState(it, own(exec, name) ? exec[name] : null, waiting)} />`
         : html`<${InstanceAvatar} it=${it} state=${dotState(it, own(exec, name) ? exec[name] : null, waiting)} cli=${true} />`}
       <span class="inst-text"><span class="inst-line">${subOf ? html`<span class="inst-branch" aria-hidden="true">↳</span>` : null}<span class="inst-name" title=${label}>${splitId ? html`<span class="inst-id-start">${name.slice(0, -4)}</span><span class="inst-id-end">${name.slice(-4)}</span>` : label}</span>
+          ${compact && it.backend ? html`<span class="inst-cli" title=${backendLabel(it.backend)} aria-hidden="true"><${CliMark} backend=${it.backend} /></span>` : null}
           ${!compact ? html`<span class=${`v-meta${it.runtime !== "windows" && nearAutocompact(it) ? " near" : ""}`}>${it.runtime === "windows" ? "Windows" : it.context_pct != null ? `${Math.round(it.context_pct)}%` : ""}</span>` : null}</span>
-        ${two ? html`<span class="inst-line inst-line2">${!compact ? html`<span class="inst-alt" title=${secondary || undefined}>${secondary || ""}</span>` : null}
-          ${compact && (act || share) ? html`<span class="inst-meta">
-            ${when}
-            ${act && compact ? html`<span class=${`inst-when inst-when-short${fade > 0 && act.person ? " fresh" : ""}`} title=${act.title}>${shortWhen(act.text)}</span>` : null}
-            ${share ? html`<span class=${`inst-ctx${nearAutocompact(it) ? " near" : ""}`}>${share}</span>` : null}</span>`
-            : when}</span>` : null}
+        ${compact ? html`<span class="inst-line inst-line2"><span class="inst-meta">
+          ${act || share ? html`${when}${act ? html`<span class=${`inst-when inst-when-short${fade > 0 && act.person ? " fresh" : ""}`} title=${act.title}>${shortWhen(act.text)}</span>` : null}${share ? html`<span class=${`inst-ctx${nearAutocompact(it) ? " near" : ""}`}>${share}</span>` : null}`
+            : html`<span class="inst-meta-empty">${t("agentRow.noInfo")}</span>`}</span></span>`
+          : two ? html`<span class="inst-line inst-line2"><span class="inst-alt" title=${secondary || undefined}>${secondary || ""}</span>${when}</span>` : null}
         ${!compact && it.machine_id ? html`<span class=${`inst-machine${it.machine_status !== "online" ? " offline" : ""}`} title=${tn("tooltipMachine",{value:machineName(it.machine_id,it.machine_name)})}><span class="inst-machine-name">${machineName(it.machine_id,it.machine_name)}</span>${it.machine_status !== "online" ? html`<span class="inst-machine-status">${tn(it.machine_status === "revoked" ? "machineRevoked" : "machineOffline")}</span>` : null}</span>` : null}
         ${!compact && facet === "needs" ? html`<span class="inst-sub"><span class="badge-await" title=${waiting || t("app.approxNote")}>${t("app.needsYou")}</span></span>` : null}
         ${reporting && !depth && !recent && !compact ? html`<span class="inst-manager" title=${reporting}>${reporting}</span>` : null}
         ${reporting && depth ? html`<span class="sr-only">${reporting}</span>` : null}
         ${descId ? html`<span class="sr-only" id=${descId}>${desc}</span>` : null}
         <span class="sr-only">${tn("tooltipBackend", { value: backendLabel(it.backend) })}</span></span>
-    </a>${menuItems.length ? html`<${Menu} cls=${`inst-workspace inst-row-menu agent-menu${starred ? " is-favorite" : ""}`} fit=${true} topLayer=${true}
+    </a>${toggleTopics}${menuItems.length ? html`<${Menu} cls=${`inst-workspace inst-row-menu agent-menu${starred ? " is-favorite" : ""}`} fit=${true} topLayer=${true}
       ownerKey=${name} label=${t("agentRow.actions", label)} items=${menuItems}
       trigger=${styledMenus ? html`<span class="inst-menu-star" aria-hidden="true">${starred ? html`<${Icon} name="star" size=${14} />` : null}</span><span class="inst-menu-more" aria-hidden="true"><${Icon} name="more" size=${16} /></span>` : undefined} />`
       : starred ? html`<span class="inst-favorite-mark" aria-hidden="true"><${Icon} name="star" size=${14} /></span>` : null}
       ${contextAllowed() && context?.name === name ? html`<${app.sidebarChatMenu} key=${context.id} inst=${it} context=${context} favorite=${contextFavorite} onClose=${() => setContext(null)} />` : null}</li>`;
   };
-  // #2401: an open list of two or more lines leaves room under the count for "shown" and Clear (stacked); otherwise compact.
-  const facetSet = f.status.length > 0 || f.cli.length > 0;
-  const stacked = (!viewOnly && facetOpen.status) || (facetOpen.cli && backends.length > 1);
+  const needsTopics = new Set(viewOnly ? [] : app.needs.map(item => item.instance));
+  const activityAge = n => Math.min(ageOf(n) ?? Infinity, agentTurnAge(byName.get(n), now) ?? Infinity);
+  const family = (name, g, i, count, depth = 0) => {
+    const all = children.get(name);
+    if (!all) return row(name, g, i, count, depth);
+    const visible = all.filter(n => matches.has(n) || n === active);
+    const forced = shown.active || selectedParent === name;
+    const folded = !forced && topics.closed.has(name);
+    const marks = [];
+    if (folded) {
+      if (!viewOnly && all.some(n => topics.unread(byName.get(n)))) marks.push("unread");
+      // Evaluate execution independently of the Needs you mark, but respect lifecycle state.
+      if (all.some(n => own(exec, n) && statusFacet(byName.get(n), exec[n]) === "working")) marks.push("working");
+      if (all.some(n => needsTopics.has(n) || facetOf(n) === "needs")) marks.push("needs");
+    }
+    const title = [t("subTopicNav.count", visible.length), ...marks.map(k => k === "unread" ? t("subTopicNav.unread") : statusText(k))].join(" · ");
+    const toggleTopics = visible.length ? html`<button type="button" class="topic-toggle" aria-expanded=${folded ? "false" : "true"}
+      aria-label=${title} title=${title} disabled=${forced} onClick=${() => topics.toggle(name)}>
+      <span aria-hidden="true">${folded ? "▸" : "▾"}${folded ? visible.length : ""}</span>
+      ${marks.length ? html`<span class="topic-marks" aria-hidden="true">${marks.map(k => html`<span key=${k} class=${k}></span>`)}</span>` : null}
+    </button>` : null;
+    return [row(name, g, i, count, depth, toggleTopics), ...(folded ? [] :
+      visible.sort(byRecentReply(activityAge)).map(n => row(n, g, i, count, depth + 1)))];
+  };
   // The list scrolls; the filter under it stays in view (#999), so it sits outside the scrolling section.
   return html`<div class=${`view-roster inst-nav${compact ? " compact" : ""}${editing && canStar ? " fav-editing" : ""}`}>
     <div data-trust="navigation" class="side-section" id="instanceList" ref=${list} onScroll=${e => updateEdge(e.currentTarget)}>
@@ -974,61 +1073,50 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
     ${!loaded ? html`<${Skeleton} lines=${4} />` : !items.length ? html`<p class="side-empty">${t("app.noInstances")}</p>` : null}
     ${pinned ? html`<div key=${PINNED_GROUP} class="v-group v-pinned" role="group" aria-label=${tn("pinnedLabel")}>
       <div class="v-group-head pinned-head"><span class="grow">${tn("pinnedCurrent")}</span></div>
-      <ul class="inst-list">${row(pinned, PINNED_GROUP, 0, 1)}</ul></div>` : null}
+      <ul class="inst-list">${family(pinned, PINNED_GROUP, 0, 1)}</ul></div>` : null}
     ${listed.map(({ group: g, names }) => {
       // #2179: in "recent" mode every other row is one list — open, not dragged, not saved as a group.
       if (g === RECENT_GROUP) return html`<div key=${g} class="v-group v-recent" role="group" aria-label=${tn("recentOthers")}>
         <div class="v-group-head recent-head"><${Icon} name="clock" size=${14} /><span class="grow">${tn("recentOthers")}</span><span class="count">${names.length}</span></div>
-        <ul class="inst-list">${names.map((name, i) => row(name, g, i, names.length))}</ul></div>`;
+        <ul class="inst-list">${names.map((name, i) => family(name, g, i, names.length))}</ul></div>`;
       // #3008 G2: the General — always open, first, not dragged or starred into another place.
       if (g === GENERAL_GROUP) return html`<div key=${g} class="v-group v-general" role="group" aria-label=${tn("generalGroup")}>
         <div class="v-group-head general-head"><span class="grow">${tn("generalGroup")}</span></div>
-        <ul class="inst-list">${names.map((name, i) => row(name, g, i, names.length))}</ul></div>`;
+        <ul class="inst-list">${names.map((name, i) => family(name, g, i, names.length))}</ul></div>`;
       // #1664: Favorites — always open, not dragged (↑ ↓ in Edit), named in the page's language.
       if (g === FAV_GROUP) return html`<div key=${g} class="v-group v-fav" role="group" aria-label=${tn("favorites")}>
         <div class="v-group-head fav-head"><${Icon} name="star" size=${14} cls="fav-mark" /><span class="grow">${tn("favorites")}</span><span class="count">${names.length}</span></div>
-        <ul class="inst-list">${names.map((name, i) => row(name, g, i, names.length))}</ul></div>`;
-      const folded = nav.collapsed.has(g);
+        <ul class="inst-list">${names.map((name, i) => family(name, g, i, names.length))}</ul></div>`;
+      const forceGroup = names.some(n => children.has(n) && (shown.active || selectedParent === n));
+      const folded = nav.collapsed.has(g) && !forceGroup;
       const tree = folded ? [] : reportingTree(names, (name) => name,
         (name) => subTopicParent(byName.get(name)) ?? (!guest && !viewOnly ? byName.get(name)?.reports_to : undefined)).ordered;
       return html`<div key=${g} class="v-group">
-        <button type="button" class="v-group-head" aria-expanded=${folded ? "false" : "true"} onClick=${() => toggle(g)}
+        <button type="button" class="v-group-head" aria-expanded=${folded ? "false" : "true"} disabled=${forceGroup} onClick=${() => toggle(g)}
           title=${tn(folded ? "expandGroup" : "collapseGroup", { group: groupLabel(g) })} ...${dragProps({ type: "group", name: g })}>
           <${Icon} name="chevron" size=${14} cls=${folded ? "caret folded" : "caret"} /><${GroupMark} group=${g} /><span class="grow">${groupLabel(g)}</span><span class="count">${names.length}</span></button>
-        ${folded ? null : html`<ul class="inst-list">${tree.map(({ item, depth }, i) => row(item, g, i, tree.length, depth))}</ul>`}
+        ${folded ? null : html`<ul class="inst-list">${tree.map(({ item, depth }, i) => family(item, g, i, tree.length, depth))}</ul>`}
       </div>`;
     })}
     ${loaded && shown.active && !shown.groups.length ? html`<p class="side-empty">${tn("filterNone")}</p>` : null}
     </div>
     ${html`<div class="v-filter">
       <label class="v-filter-box"><${Icon} name="search" size=${14} /><span class="sr-only">${tn("filterPh")}</span>
-        <input ref=${filterRef} id="filterInput" type="text" autocomplete="off" spellcheck=${false} placeholder=${tn("filterPh")} value=${f.q}
+        ${/* M-4827 (Art): while the count shows, the short placeholder (篩選) — the long one was cut beside it on a phone. The
+          field's name stays the full sentence (the label above). */ ""}
+        <input ref=${filterRef} id="filterInput" type="text" autocomplete="off" spellcheck=${false} placeholder=${shown.active ? t("navFilter.filter") : tn("filterPh")} value=${f.q}
           onInput=${(e) => setNavFilter({ q: e.target.value })}
           onKeyDown=${(e) => { if (e.key === "Escape" && f.q) { e.preventDefault(); e.stopPropagation(); recordEdit(e.target); setNavFilter({ q: "" }); } }} />
         ${f.q ? html`<button type="button" class="icon-btn v-filter-clear" aria-label=${tn("filterClear")} title=${tn("filterClear")}
           onClick=${() => { recordEdit(filterRef.current); setNavFilter({ q: "" }); filterRef.current && filterRef.current.focus(); }}><${Icon} name="close" size=${14} /></button>` : null}
+        ${/* M-4827: how many agents the filter leaves, only while it filters, at the field's right end. */
+          shown.active ? html`<span class="note nav-shown" aria-live="polite">${shown.shown} / ${shown.total}<span class="nav-shown-word"> ${tn("filterShown")}</span></span>` : null}
       </label>
+      ${filterGroups.length ? html`<${FilterMenu} groups=${filterGroups} flip=${flip} reset=${() => setNavFilter({ status: [], cli: [] })} />` : null}
       ${/* M-3212: 自訂 on a phone — beside the filter (app.css shows it in the phone drawer only). */ canStar && items.length ? html`<${SortMenu} sort=${nav.sort} phone=${true} />` : null}
       ${/* M-3217 (the user, beta.6, a Fleet in a Hub): + on a phone is in the filter's own row (app.css shows it in the phone
           drawer only). It was placed at a fixed height under the brand, so the Hub switch's row put it on top of the switch. */
         onNew ? html`<button type="button" class="icon-btn v-filter-new" aria-label=${t("app.newAgent")} title=${t("app.newAgent")} onClick=${onNew}><${Icon} name="plus" /></button>` : null}
-      <div class=${`nav-facets${stacked ? "" : " compact"}`}>
-        <div class="nav-facet-groups">
-          ${viewOnly ? null : chips("status", STATUS_FACETS, tn("filterStatus"), statusText)}
-          ${backends.length > 1 || f.cli.length ? chips("cli", backends, tn("filterCli"), backendLabel) : null}
-        </div>
-        ${/* #2401: the count, its "shown" and Clear stack at the row's right end — beside an open list there is room under
-            the count, so setting a facet adds no row (a word beside the count, or Clear beside it, wrapped CLI under the
-            list). With no such list (.compact) they share one cell of one line: a facet set, Clear takes the count's place
-            (the count kept for a screen reader and in Clear's title). Either way the column keeps Clear's width (idle, there
-            unseen at no height: .is-idle, a class — never a style attribute, #1300), and stacked the word's too
-            (data-reserve, drawn unseen at no height), so the headers' box beside it never narrows. */ ""}
-        <div class="nav-facet-end" data-reserve=${tn("filterShown")}>
-          <p class=${`note nav-shown${facetSet ? " is-set" : ""}`} aria-live="polite">${shown.shown} / ${shown.total}${shown.active ? html`<span class="nav-shown-word"> ${tn("filterShown")}</span>` : ""}</p>
-          <button type="button" class=${`chip-btn nav-facet-reset${facetSet ? "" : " is-idle"}`} title=${facetSet ? `${shown.shown} / ${shown.total} ${tn("filterShown")}` : undefined}
-            onClick=${() => setNavFilter({ status: [], cli: [] })}>${tn("filterFacetsReset")}</button>
-        </div>
-      </div>
     </div>`}
   </div>`;
 }

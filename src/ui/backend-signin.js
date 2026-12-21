@@ -1,3 +1,5 @@
+import { TopNotice } from "/assets/top-notice.js";
+import { stripText } from "/assets/strip-text.js";
 // #2233: signing a backend in from the dashboard — the dialog, the line every admin page shows while a sign-in runs,
 // and the list Settings → Agents shows. Behind the session gate (/ui/js/); a guest's page never loads it.
 //
@@ -165,7 +167,7 @@ register("signin", {
 });
 const tn = (k, ...v) => t(`signin.${k}`, ...v);
 // M-4298: `usage` — the profile's usage-only sign-in, never its agents' own.
-const shownOf = (backend, profile, usage = false) => (profile ? tn(usage ? "profileUsage" : "profile", cliLabel(backend), profile) : cliLabel(backend));
+const shownOf = (backend, profile, usage = false) => (profile ? tn(usage ? "profileUsage" : "profile", cliLabel(backend), usage && profile.startsWith("@default-") ? tn("defaultAccount") : profile) : cliLabel(backend));
 /** An agent by the name the person sees (its display name). */
 const agentLabel = (n) => { const it = (appStore.get().instances || []).find((i) => i && i.name === n); return (it && typeof it.display_name === "string" && it.display_name.trim()) || n; };
 /**
@@ -492,13 +494,10 @@ export function SignInLine() {
   const { login, structured } = useStore(signInStore);
   const active = structured?.login;
   if ((!login || login.phase !== "running") && active && active.phase !== "done" && !(active.phase === "failed" && active.reason)) {
-    return html`<div data-trust="status" class="conn op-line signin-line" role="status"><span>${tn("browserRunning", cliLabel(active.backend))}</span>
-      <button type="button" class="btn btn-sm" onClick=${() => openSignIn({ backend: active.backend })}>${tn("open")}</button></div>`;
+    return html`<${TopNotice} cls="conn op-line signin-line" summary=${stripText("browserRunning", cliLabel(active.backend))} actions=${html`<button type="button" class="btn btn-sm" onClick=${() => openSignIn({ backend: active.backend })}>${tn("open")}</button>`}><span>${tn("browserRunning", cliLabel(active.backend))}</span></${TopNotice}>`;
   }
   if (!login || login.phase !== "running") return null;
-  return html`<div data-trust="status" class="conn op-line signin-line" role="status">
-    <span>${tn("running", shownOf(login.backend, login.profile, login.usage === true), login.startedOn)}</span>
-    <button type="button" class="btn btn-sm" onClick=${() => openRunning(login)}>${tn("open")}</button></div>`;
+  return html`<${TopNotice} cls="conn op-line signin-line" summary=${stripText("running", cliLabel(login.backend))} actions=${html`<button type="button" class="btn btn-sm" onClick=${() => openRunning(login)}>${tn("open")}</button>`}><span>${tn("running", shownOf(login.backend, login.profile, login.usage === true), login.startedOn)}</span></${TopNotice}>`;
 }
 
 /** Which account a Claude Code sign-in is (masked e-mail and plan, as the host's own `claude auth status` said). An older server sends none: then nothing is shown. */

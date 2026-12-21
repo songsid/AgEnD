@@ -1,3 +1,4 @@
+import { updateNeedOf } from "./needs-read.js";
 // M-2738 (#3332): updating AgEnD from the web — the app-wide line (a new version for admins, the update's progress in
 // every open tab, its failure, and the reload a tab still on the old version needs) and the one confirmation, shared by
 // the line, Settings → Advanced's "Version and update" card and /update typed in a chat. The update is the server's:
@@ -8,6 +9,7 @@ import { register, t } from "./app-i18n.js";
 import { appStore, createStore, useStore } from "./app-store.js";
 import { confirmDialog } from "./ui-confirm.js";
 import { Dialog } from "./ui-dialog.js";
+import { TopNotice } from "./top-notice.js";
 import { Icon } from "./ui-icons.js";
 import { toast } from "./ui-toast.js";
 import { quietReload, reloadPage } from "./page-reload.js";
@@ -83,7 +85,12 @@ export const updateStore = createStore({ info: null, loadedVersion: null, skew: 
   dismissed: remembered(DISMISSED_KEY), reloadDismissed: null, log: null, laterHub: remembered(LATER_HUB_KEY), cardOpen: false, cardAsking: false });
 // #4487 review P2: AgEnD's own update item (a failure, or can't update here) counts in Needs you like any other — its badge,
 // the tab's and the page's count and empty state read it from appStore (app-shell.js needsCount; panel-needs.js).
-updateStore.subscribe((st) => { const n = updateAttention(st && st.info) ? 1 : 0; if ((appStore.get().updateNeeds || 0) !== n) appStore.set({ updateNeeds: n }); });
+updateStore.subscribe(st => {
+  const kind = updateAttention(st?.info);
+  const updateRow = kind ? updateNeedOf(st.info, kind) : null;
+  if (JSON.stringify(appStore.get().updateRow ?? null) !== JSON.stringify(updateRow))
+    appStore.set({ updateNeeds: kind ? 1 : 0, updateRow });
+});
 
 /** Semver "a > b" (major.minor.patch, then a release over its prereleases, then prerelease identifiers) — the server's rule. */
 export function newerVersion(a, b) {
@@ -119,8 +126,21 @@ function hubLaterActive(laterHub, rec, now = Date.now()) {
 
 export function updateActive(info) { return !!(info && info.progress && ACTIVE.has(info.progress.stage)); }
 
+// A poll or manual check can return an already dismissed failure. Remember only IDs
+// dismissed during that read, so a response reporting a different attempt still applies.
+const pendingReads = new Set();
+async function trackRead(read) {
+  const dismissed = new Set();
+  pendingReads.add(dismissed);
+  try { return await read(dismissed); }
+  finally { pendingReads.delete(dismissed); }
+}
+
 /** Ask the server; a failed read keeps what was known (the server may be restarting). */
 export async function refreshUpdate() {
+  return trackRead(refresh);
+}
+async function refresh(dismissed) {
   let r;
   try { r = await fetch("/ui/update", { cache: "no-store" }); } catch { return null; }
   if (!r.ok) {
@@ -131,17 +151,22 @@ export async function refreshUpdate() {
   try { body = await r.json(); } catch { return null; }
   if (!body || typeof body !== "object" || typeof body.current !== "string") return null;
   const s = updateStore.get();
+  if (dismissed.has(body.card?.failureId)) return s.info;
   updateStore.set({ info: body, loadedVersion: s.loadedVersion || body.current, skew: typeof body.now === "number" ? Date.now() - body.now : 0 });
   return body;
 }
 
 /** POST /ui/update/check: look now. The answer replaces what was known. */
 export async function checkUpdateNow(loginPath = false) {
+  return trackRead(dismissed => check(loginPath, dismissed));
+}
+async function check(loginPath, dismissed) {
   let r;
   try { r = await fetch("/ui/update/check", { method: "POST", headers: { "Content-Type": "application/json" }, body: loginPath ? JSON.stringify({ loginPath: true }) : "{}" }); } catch { return { ok: false, status: 0 }; }
   let body = null;
   try { body = await r.json(); } catch { body = null; }
-  if (r.ok && body && typeof body.current === "string") updateStore.set({ info: body });
+  if (dismissed.has(body?.card?.failureId)) body = updateStore.get().info;
+  else if (r.ok && body && typeof body.current === "string") updateStore.set({ info: body });
   return { ok: r.ok, status: r.status, body };
 }
 
@@ -241,16 +266,77 @@ function usePolling() {
   }, [fast]);
 }
 
-function Line({ tone, icon, spinner, title, sub = [], children, progress }) {
-  return html`<div data-trust="status" class=${`conn update-line${tone ? ` ${tone}` : ""}`} role=${tone === "bad" ? "alert" : "status"}>
-    <div class="update-text">
-      ${spinner ? html`<span class="update-spinner" aria-hidden="true"></span>` : icon ? html`<span class="update-icon"><${Icon} name=${icon} size=${18} /></span>` : null}
-      <div class="update-words"><div class="update-title">${title}</div>
-        ${sub.filter(Boolean).map((s) => html`<div class="update-sub">${s}</div>`)}
-        ${progress ? html`<div class="update-bar" role="progressbar" aria-valuemin="0" aria-valuemax="4" aria-valuenow=${progress}><span class=${`update-fill s${progress}`}></span></div>` : null}</div>
+register("updateSummary", {
+  "en": {
+    available: "Update available · {0}",
+    short: "Update available",
+    manual: "Update available · Install manually",
+    restart: "Update available · Restart manually",
+    waiting: "Waiting for idle agents to update",
+    scheduled: "Update scheduled for {0}",
+    hub: "Hub recommends {0}",
+    preparing: "Preparing update · Restart follows",
+    downloading: "Installing · Restart follows",
+    installed: "Installed · Restarting AgEnD",
+    starting: "Starting AgEnD {0}",
+    startingShort: "Starting AgEnD",
+    goingBack: "Restoring {0}",
+    current: "AgEnD is up to date",
+    unchanged: "Update failed · Version unchanged",
+    afterInstall: "Update failed · Restart incomplete",
+    back: "Restored {0} · Reload",
+    backShort: "Restored · Reload",
+    restored: "Restored {0}",
+    unknown: "Go back failed · Check the log",
+    rolledBack: "Go back failed · Version unchanged",
+    updated: "Updated to {0} · Reload",
+    updatedShort: "Updated · Reload",
+  },
+  "zh-TW": {
+    available: "可更新至 {0}",
+    short: "有可用更新",
+    manual: "有新版，請手動更新",
+    restart: "有新版，更新後請手動重啟",
+    waiting: "等 Agent 閒置後更新",
+    scheduled: "已排定 {0} 更新",
+    hub: "Hub 建議更新至 {0}",
+    preparing: "正在準備更新，完成後會重啟",
+    downloading: "正在安裝，完成後會重啟",
+    installed: "已安裝，正在重啟 AgEnD",
+    starting: "正在啟動 AgEnD {0}",
+    startingShort: "正在啟動 AgEnD",
+    goingBack: "正在退回 {0}",
+    current: "AgEnD 已是最新版",
+    unchanged: "更新失敗，版本未變",
+    afterInstall: "更新失敗，未完成重啟",
+    back: "已退回 {0}，請重新載入",
+    backShort: "已退回，請重新載入",
+    restored: "已退回 {0}",
+    unknown: "退回失敗，請查看紀錄",
+    rolledBack: "退回失敗，版本未變",
+    updated: "已更新至 {0}，請重新載入",
+    updatedShort: "已更新，請重新載入",
+  },
+});
+
+function Line({ tone, icon, spinner, title, sub = [], children, progress, summary, narrow }) {
+  const mark = spinner ? html`<span class="update-spinner" aria-hidden="true"></span>`
+    : icon ? html`<span class="update-icon"><${Icon} name=${icon} size=${18} /></span>` : null;
+  const bar = progress ? html`<div class="update-bar" role="progressbar" aria-valuemin="0" aria-valuemax="4" aria-valuenow=${progress}><span class=${`update-fill s${progress}`}></span></div>` : null;
+  const actions = children ? html`<div class=${`update-actions${!summary && mark ? " indent" : ""}`}>${children}</div>` : null;
+  const words = html`<div class="update-text">
+    ${!summary && mark}
+    <div class="update-words"><div class="update-title">${title}</div>
+      ${sub.filter(Boolean).map(s => html`<div class="update-sub">${s}</div>`)}
+      ${!summary && bar}
     </div>
-    ${children ? html`<div class=${`update-actions${icon || spinner ? " indent" : ""}`}>${children}</div>` : null}
   </div>`;
+  const cls = `conn update-line${tone ? " " + tone : ""}`;
+  const role = tone === "bad" ? "alert" : "status";
+  // /update opens the complete card. Answered cards have their own Change control on phones.
+  if (!summary) return html`<div data-trust="status" class=${cls} role=${role}>${words}${actions}</div>`;
+  return html`<${TopNotice} cls=${cls} role=${role} summary=${summary} narrow=${narrow}
+    mark=${mark} progress=${bar} actions=${actions}>${words}</${TopNotice}>`;
 }
 function Dismiss({ onClick }) {
   return html`<button type="button" class="btn btn-sm update-x" aria-label=${t("update.dismiss")} title=${t("update.dismiss")} onClick=${onClick}><${Icon} name="close" size=${16} /></button>`;
@@ -349,6 +435,7 @@ export function UpdateLine() {
   }, [newer]);
   if (!info) return html`<${LogDialog} /><${CardDialog} />`;
   const p = info.progress;
+  const brief = (key, value) => t(`updateSummary.${key}`, value);
   let line = null;
   // S-329: how the last web Go back ended, after the restart (the boot keeps which attempt; the journal says how). Went
   // back is everyone's (it replaces "updated" on the reload line); a Go back that didn't finish is an admin's.
@@ -356,13 +443,15 @@ export function UpdateLine() {
   const stale = !!s.loadedVersion && info.current !== s.loadedVersion;
   const dismissGoBack = () => { const k = `go-back:${gb.startedAt}`; remember(DISMISSED_KEY, k); updateStore.set({ dismissed: k, ...(stale ? { reloadDismissed: info.current } : {}) }); };
   if (gb && !active && gb.outcome === "went-back" && gb.version === info.current) {
-    line = html`<${Line} tone="ok" icon="check" title=${t("update.wentBack", gb.version)}
+    line = html`<${Line} tone="ok" icon="check" summary=${brief(stale ? "back" : "restored", gb.version)} narrow=${stale && brief("backShort")}
+      title=${t("update.wentBack", gb.version)}
       sub=${[...(gb.installed ? [t("update.wentBackSub", gb.version, gb.installed)] : []), ...(stale ? [t("update.wentBackReload", gb.version)] : [])]}>
       ${stale ? html`<button type="button" class="btn btn-sm btn-primary" onClick=${() => void reloadPage()}>${t("update.reload")}</button>` : null}
       <${Dismiss} onClick=${dismissGoBack} /></${Line}>`;
   } else if (gb && !active && info.admin && (gb.outcome === "rolled-back" || gb.outcome === "unknown")) {
     // The fallback (no outcome in the journal) says nothing about what changed: the log does.
-    line = html`<${Line} tone="bad" icon="alert" title=${t("update.goBackFailed")}
+    line = html`<${Line} tone="bad" icon="alert" summary=${brief(gb.outcome === "rolled-back" ? "rolledBack" : "unknown")}
+      title=${t("update.goBackFailed")}
       sub=${gb.outcome === "rolled-back" ? [t("update.goBackRolledBackSub", info.current)] : []}>
       <button type="button" class="btn btn-sm" onClick=${openLog}>${t("update.fullLog")}</button>
       <${Dismiss} onClick=${dismissGoBack} /></${Line}>`;
@@ -370,7 +459,8 @@ export function UpdateLine() {
     // Prism #4897 P2-2: a fleet now on an OLDER version than this tab loaded went back (a Go back to a version without
     // S-329 says nothing of it): never "updated".
     const back = isOlderVersion(info.current, s.loadedVersion);
-    line = html`<${Line} tone="ok" icon="check" title=${t(back ? "update.wentBack" : "update.updated", info.current)} sub=${[back ? t("update.wentBackReload", info.current) : t("update.reloadSub")]}>
+    line = html`<${Line} tone="ok" icon="check" summary=${brief(back ? "back" : "updated", info.current)} narrow=${brief(back ? "backShort" : "updatedShort")}
+      title=${t(back ? "update.wentBack" : "update.updated", info.current)} sub=${[back ? t("update.wentBackReload", info.current) : t("update.reloadSub")]}>
       <button type="button" class="btn btn-sm btn-primary" onClick=${() => void reloadPage()}>${t("update.reload")}</button>
       <${Dismiss} onClick=${() => updateStore.set({ reloadDismissed: info.current })} /></${Line}>`;
   } else if (!info.admin) {
@@ -380,33 +470,38 @@ export function UpdateLine() {
     const key = p.stage === "stopping" ? "installed" : p.stage;
     const elapsed = Math.max(0, Math.floor((Date.now() - s.skew - p.started_at) / 1000));
     // S-327: a Go back's progress says so (its version is the one it returns to); an update's stage strings are unchanged.
-    line = html`<${Line} spinner title=${p.kind === "go-back" ? t("update.goingBack", v) : t(`update.stage_${key}`, v)} progress=${STEP[p.stage]}
+    line = html`<${Line} spinner summary=${brief(p.kind === "go-back" ? "goingBack" : key, v)} narrow=${key === "starting" && p.kind !== "go-back" && brief("startingShort")}
+      title=${p.kind === "go-back" ? t("update.goingBack", v) : t(`update.stage_${key}`, v)} progress=${STEP[p.stage]}
       sub=${[t("update.step", STEP[p.stage], elapsed), t("update.stepHint"), t("update.closeOk")]} />`;
   } else if (p && p.stage === "failed" && s.dismissed !== String(p.started_at)) {
     const early = !p.failed_stage || p.failed_stage === "preparing" || p.failed_stage === "downloading";
     const goBack = p.kind === "go-back", retry = !goBack && info.offer && info.offer.installable;
-    line = html`<${Line} tone="bad" icon="alert" title=${goBack ? t("update.goBackFailed") : t(`update.failed_${p.cause || "other"}`)}
+    line = html`<${Line} tone="bad" icon="alert" summary=${brief(goBack ? "unknown" : early ? "unchanged" : "afterInstall")}
+      title=${goBack ? t("update.goBackFailed") : t(`update.failed_${p.cause || "other"}`)}
       sub=${[early ? t("update.unchanged", info.current) : t("update.afterInstall")]}>
       ${retry ? html`<button type="button" class="btn btn-sm btn-primary" onClick=${openUpdateDialog}>${t("update.retry")}</button>` : null}
       <button type="button" class="btn btn-sm" onClick=${openLog}>${t("update.fullLog")}</button>
       <${Dismiss} onClick=${() => { remember(DISMISSED_KEY, String(p.started_at)); updateStore.set({ dismissed: String(p.started_at) }); }} /></${Line}>`;
   } else if (p && p.stage === "complete" && p.web && s.dismissed !== String(p.started_at)) {
-    line = html`<${Line} tone="ok" icon="check" title=${t("update.current", info.current)}>
+    line = html`<${Line} tone="ok" icon="check" summary=${brief("current")}
+      title=${t("update.current", info.current)}>
       <${Dismiss} onClick=${() => { remember(DISMISSED_KEY, String(p.started_at)); updateStore.set({ dismissed: String(p.started_at) }); }} /></${Line}>`;
   } else if (hubNeed(info) && !hubLaterActive(s.laterHub, hubNeed(info))) {
     // M-3140 (spec §3.3): who is asking, then today's buttons — Update now pinned to the advised version.
     const rec = hubNeed(info);
-    line = html`<${Line} title=${t("update.hubAvailable", rec.hubName, rec.version, info.current)} sub=${[t("update.hubSub")]}>
+    line = html`<${Line} summary=${brief("hub", rec.version)} narrow=${brief("short")}
+      title=${t("update.hubAvailable", rec.hubName, rec.version, info.current)} sub=${[t("update.hubSub")]}>
       <button type="button" class="btn btn-sm btn-primary" disabled=${s.starting} onClick=${() => { void openHubUpdateDialog(); }}>${t("update.now")}</button>
       <button type="button" class="btn btn-sm" onClick=${() => { const v = `${rec.hubId}:${rec.revision}@${Date.now()}`; remember(LATER_HUB_KEY, v); updateStore.set({ laterHub: v }); }}>${t("update.later")}</button></${Line}>`;
   } else if (info.card !== undefined) {
     // M-3770 1.4: a server with the update card — its line (offered, waiting for idle, scheduled, can't), never the
     // per-browser Later below (Not now is the server's, for the whole fleet).
     // The leader (S-237): Settings has the card's own controls; the top line would say it twice there.
-    line = nav.route && nav.route.panel === "settings" ? null : cardLine(info, { Line, busy: s.starting, deps: cardDeps });
+    line = nav.route && nav.route.panel === "settings" ? null : cardLine(info, { Line, busy: s.starting, deps: cardDeps, brief, phone });
   } else if (info.offer && info.offer.installable && s.later !== info.offer.version && !hubNeed(info)) {
     const o = info.offer;
-    line = html`<${Line} title=${t("update.available", o.version, info.current)} sub=${[t("update.availableSub", channelWord(o.channel))]}>
+    line = html`<${Line} summary=${brief("available", o.version)} narrow=${brief("short")}
+      title=${t("update.available", o.version, info.current)} sub=${[t("update.availableSub", channelWord(o.channel))]}>
       <button type="button" class="btn btn-sm btn-primary" disabled=${s.starting} onClick=${openUpdateDialog}>${t("update.now")}</button>
       <button type="button" class="btn btn-sm" onClick=${() => { remember(LATER_KEY, o.version); updateStore.set({ later: o.version }); }}>${t("update.later")}</button></${Line}>`;
   }
@@ -415,7 +510,9 @@ export function UpdateLine() {
   return html`${line}<${LogDialog} /><${CardDialog} /><${PickTimeHost} />`;
 }
 /** M-3770 1.4: what update-card-ui.js needs from this module, passed in (it never imports this one). */
-export const cardDeps = { refresh: () => refreshUpdate(), setInfo: (info) => updateStore.set({ info }), getInfo: () => updateStore.get().info,
+export const cardDeps = {
+  dismissed: id => { for (const ids of pendingReads) ids.add(id); },
+  refresh: () => refreshUpdate(), setInfo: (info) => updateStore.set({ info }), getInfo: () => updateStore.get().info,
   setStarting: (starting) => updateStore.set({ starting }) };
 /** M-3967: the card's dialog steps aside while its own question (Update now, Pick a time) is open, and comes back after a Cancel. */
 const dialogDeps = { ...cardDeps, asking: (open, answered = false) => updateStore.set(open ? { cardAsking: true } : { cardAsking: false, ...(answered ? { cardOpen: false } : {}) }) };

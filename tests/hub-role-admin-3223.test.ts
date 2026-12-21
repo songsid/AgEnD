@@ -1,4 +1,5 @@
 /** Real role authority, sessions, SQLite and audit; directory is inert and owned. No live Hub/account. */
+import {indexedPicker} from "./helpers/hub-indexed-picker.js";
 import {expect,it} from "vitest";
 import {randomUUID} from "node:crypto";
 import {personKeyString} from "../src/hub/identity.js";
@@ -23,6 +24,20 @@ it("presents a second admin and grants a request-owned admin proof without recur
  expect(await w.ctx.ctx.requireAdmin()).toMatchObject({kind:"directory",person:w.admin});expect(w.ctx.ctx.isCurrent?.()).toBe(true);
  w.policy.assignments=[];w.save(w.policy);expect(w.ctx.ctx.isCurrent?.()).toBe(false);
  const fresh=await w.browser(w.admin);await expect(fresh.ctx.requireAdmin()).rejects.toMatchObject({code:"denied"});
+});
+it("#5359 keeps delegated roles.assign search and paste inside the index without hub.admin",async()=>{
+ const w=await world(),exact=await indexedPicker(w.directory);
+ w.policy.roles.push({id:"assigner",name:"Assigner",kind:"custom",permissions:["roles.assign"],defaultMaxFleets:0});
+ w.policy.assignments.push({id:"assigner",roleId:"assigner",subject:{kind:"person",person:w.other},scope:{kind:"hub"},maxFleets:null,startsAt:0,expiresAt:null,assignedBy:w.root,assignedAt:0});
+ w.save(w.policy);
+ const {ctx}=await w.browser(w.other),miss={kind:"person",q:"outside"},list={entries:["xming","outside"]};
+ expect(await w.control.search(ctx,{kind:"person",q:"xming"})).toMatchObject([{login:"xming"}]);
+ expect.soft(await w.control.search(ctx,miss)).toEqual([]);
+ expect.soft(await w.control.resolve(ctx,list)).toMatchObject({resolved:[{match:"exact",candidates:[{login:"xming"}]},{match:"none",candidates:[]}]});
+ expect(exact).not.toHaveBeenCalled();
+ const admin=(await w.browser(w.admin)).ctx;
+ expect(await w.control.search(admin,miss)).toMatchObject([{login:"outside",fromDirectory:true}]);
+ expect(await w.control.resolve(admin,list)).toMatchObject({resolved:[{match:"exact"},{candidates:[{fromDirectory:true}]}]});
 });
 it("metadata audit permission is distinct from assigning or editing roles",async()=>{
  const w=await world();w.policy.roles.push({id:"auditor",name:"Auditor",kind:"custom",permissions:["audit.view"],defaultMaxFleets:0});
@@ -134,4 +149,38 @@ it("M-3975: a pasted list resolves under roles.assign, remembers its candidates'
  await expect(w.control.resolve((await w.browser(w.other)).ctx,{entries:["alex"]})).rejects.toBeTruthy();
  (w.directory as any).resolveGrantPeople=async()=>({ok:false,reason:"unsupported"});
  expect(await w.control.resolve(w.ctx.ctx,{entries:["alex"]})).toEqual({resolved:null,reason:"people-search-off"});
+});
+
+it("#5359 checks Hub admin authority for role search and paste and keeps directory labels out of membership",async()=>{
+ const w=await world(),ctx=w.ctx.ctx,hit={person:w.other,login:"outside",displayName:"Outside",fromDirectory:true as const};
+ let checks=0;
+ const authorize=async(options?:import("../src/hub/directory/types.js").PeopleOptions)=>{
+  const proof=await options?.exactAdmin?.();expect(proof).toBeTypeOf("function");proof!();checks++;
+ };
+ w.directory.searchGrantPeople=async(q,opts)=>{
+  await authorize(opts);
+  return q==="disabled"?{ok:true,people:[],accountUnavailable:true,truncated:false}:{ok:true,people:[hit],truncated:false};
+ };
+ w.directory.resolveGrantPeople=async(entries,opts)=>{
+  await authorize(opts);
+  return {ok:true,rows:entries.map(entry=>({entry,match:"exact",people:[hit]}))};
+ };
+ expect(await w.control.search(ctx,{kind:"person",q:"outside"})).toEqual([{kind:"person",key:w.other,name:"Outside",login:"outside",fromDirectory:true}]);
+ const feedback={};
+ expect(await w.control.search(ctx,{kind:"person",q:"disabled"},feedback)).toEqual([]);
+ expect(feedback).toEqual({accountUnavailable:true});
+ expect(await w.control.resolve(ctx,{entries:["outside"]})).toMatchObject({resolved:[{match:"exact",candidates:[{key:w.other,fromDirectory:true}]}]});
+ expect(checks).toBe(3);
+ expect(w.db.prepare("SELECT 1 FROM hub_people WHERE person=?").get(personKeyString(w.other))).toBeUndefined();
+});
+
+it("#5359 withholds the exact match when the administrator loses authority during lookup",async()=>{
+ const w=await world();
+ w.directory.searchGrantPeople=async(_q,opts)=>{
+  const proof=await opts!.exactAdmin!();proof!();
+  w.policy.assignments=[];w.save(w.policy);
+  return {ok:true,people:[{person:w.other,login:"outside",displayName:"Outside",fromDirectory:true}],truncated:false};
+ };
+ await expect(w.control.search(w.ctx.ctx,{kind:"person",q:"outside"})).rejects.toMatchObject({code:"unavailable"});
+ expect(w.db.prepare("SELECT 1 FROM hub_room_people WHERE person=?").get(personKeyString(w.other))).toBeUndefined();
 });

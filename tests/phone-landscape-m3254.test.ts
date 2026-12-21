@@ -48,8 +48,8 @@ describe("M-3254: one phone query", () => {
       for (const m of read(f).matchAll(/"([^"]*\b899px[^"]*)"/g)) { (m[1] === PHONE ? seen : bad).push(`${f}: ${m[1]}`); }
     }
     expect(bad).toEqual([]);
-    // The shell's drawer, the app's swipe, the sheets, Fleet, the chat, the agent list's density (M-3252), the Office.
-    for (const f of ["src/ui/shared/app-shell.js", "src/ui/shared/app.js", "src/ui/shared/agent-sheet.js", "src/ui/panel-fleet.js", "src/ui/panel-chat.js",
+    // The shell's drawer (shell-core.js, shared by app-shell.js and hub-shell.js), the app's swipe, the sheets, Fleet, the chat, the agent list's density (M-3252), the Office.
+    for (const f of ["src/ui/shared/shell-core.js", "src/ui/shared/app.js", "src/ui/shared/agent-sheet.js", "src/ui/panel-fleet.js", "src/ui/panel-chat.js",
       "src/ui/shared/instance-nav.js", "src/ui/fleet-office.js"]) expect(seen.some((s) => s.startsWith(`${f}:`)), f).toBe(true);
   });
   it("every stylesheet's phone block is the one query (or a wider touch one); every desk-only block is DESK", () => {

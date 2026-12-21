@@ -107,6 +107,27 @@ async function deliver(h: ReturnType<typeof harness>, origin: HumanOrigin | null
 }
 
 describe("owned human receipt production (#1756)", () => {
+  it.each(["worker", "standard", "general", "disabled"])("#5444 the %s setup hint follows live permissions and team settings", async tool_set => {
+    const h = harness();
+    h.fm.dataDir = h.root;
+    h.fm.fleetConfig = { instances: { leader: tool_set === "disabled" ? { tool_set: "general", dashboard: { web_settings: false } } : { tool_set } }, teams: { Ops: { members: ["leader"] } } };
+    const send = async () => {
+      const payload = { type: "fleet_inbound", content: "hello", meta: { source: "web", user: "person", user_id: "42" } };
+      await h.fm.deliverHumanToInstance("leader", payload, webHumanOrigin(), "hello");
+      await vi.advanceTimersByTimeAsync(60000);
+      const p = h.fm.instanceIpcClients.get("leader").send.mock.calls.at(-1)[0];
+      return h.outbox.getHumanReceipt(p.meta.human_receipt_id)!;
+    };
+    const first = await send();
+    expect(first.wire_body).toContain("no quick replies");
+    expect(first.wire_body).toContain(tool_set === "general" ? "quick_replies" : "settings");
+    if (tool_set !== "general") expect(first.wire_body).not.toContain("quick_replies");
+    expect(first.original_body).toBe("hello");
+    expect(h.fm.webPrefs.updateReplies("team:Ops", ["status?"]).ok).toBe(true);
+    h.daemon.resetInboundPresentation();
+    h.state.pane = codexIdle;
+    expect((await send()).wire_body).not.toContain("no quick replies");
+  });
   it.each(["idle", "native"] as const)("%s uses the real unique-ID judge; immutable raw body differs from contextual wire", async mode => {
     const h = harness(mode);
     const r = await deliver(h, person, "fleet_inbound", "[Chat log]\nold text\n[User message]\nReset only resource A", "Reset only resource A");
@@ -533,16 +554,22 @@ describe("compact owned human presentation (#3074)", () => {
     expect(h.daemon.humanReminders.prepare("next").replyHint).toBe(written);
   });
 
-  it("uses the real FM binder and unique marker proof across the ten-message cadence", async () => {
-    const h = harness(); h.daemon.installCompactInboundInstructions();
+  it.each(["fresh", "resumed", "legacy"])("keeps the ten-message cadence across proven %s deliveries and reset", async context => {
+    const h = harness();
+    if (context === "fresh") h.daemon.installCompactInboundInstructions();
+    if (context === "resumed") h.daemon.inboundCompatibilityPending = true;
+    // A legacy pane without a pending notice stays on the old grammar even after proof.
     const reminders: number[] = [];
     for (let n = 1; n <= 12; n++) {
       h.state.pane = codexIdle; // the previous mock-model turn has ended
       const r = await deliver(h);
       expect(r.row?.state, `human message ${n}`).toBe("delivered");
-      expect(r.row?.wire_body).toMatch(/^\[hid:hmsg-/);
-      expect(r.row?.wire_body).toContain("[user:person@tg#42]");
-      expect(r.row?.wire_body?.split(r.row.message_id)).toHaveLength(2);
+      const notice = context === "resumed" && n === 1;
+      const legacy = context === "legacy" || notice;
+      expect(r.row?.wire_body?.includes("[system:headers]")).toBe(notice);
+      expect(r.row?.wire_body).toMatch(legacy ? /^\[agend-human-id:hmsg-/ : /^\[hid:hmsg-/);
+      expect(r.row?.wire_body).toContain(legacy ? "[user:person via telegram, id:42]" : "[user:person@tg#42]");
+      expect(r.row?.wire_body?.split(r.row.message_id)).toHaveLength(legacy ? 3 : 2);
       if (r.row?.wire_body?.includes("Answer with the reply tool")) reminders.push(n);
     }
     expect(reminders).toEqual([1, 11]);

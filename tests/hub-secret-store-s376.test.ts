@@ -147,3 +147,17 @@ it("requires a revision even below management, explicit confirmation above it, a
   expect(() => a.store.removePartition(() => {}, () => {})).toThrow("refused");
   expect(a.store.use("token").fields.raw).toBe(canary);
 });
+
+it("keeps a Chinese agent's Hub records in its own partition with the original notice identity", () => {
+  const agent = "測試-qa", { scope, op } = setup();
+  const owner = new AgentSecretStore(home, agent);
+  const sender = new AgentSecretStore(home, agent, [], scope);
+  expect(sender.directory).toBe(join(owner.directory, "hub", scope.segment));
+  hubSecretManagement(home, { [agent]: {} }, agent, scope).save("token", canary, op);
+  expect(sender.use("token").fields.raw).toBe(canary);
+  expect(owner.list()).toEqual([]);
+  expect(hubSecretNotice(agent, scope, "token")).toMatchObject({ agent, reference: `agent-secrets/${agent}/${scope.reference}/token` });
+  expect(() => hubSecretNotice(agent, scope, "密碼")).toThrow("invalid_name");
+  owner.removePartition(() => {}, () => {});
+  expect(sender.list()).toEqual([]);
+});

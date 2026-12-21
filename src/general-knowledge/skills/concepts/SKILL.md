@@ -312,14 +312,17 @@ and everything else defaults to `worker` (`resolveToolSet`, `:201-208`).
 ## Needs you
 
 The dashboard's `/ui/needs` queue plus the `needs_you` config: items parked
-for a person — permission prompts, usage-limit holds, dialogs the agent must
+for a person — permission prompts, usage-limit holds (grouped as one line per
+AI account under **AI accounts**, expandable to list the paused agents, with
+**Got it** to hide until state changes or 24 h pass), dialogs the agent must
 not answer, unconfirmed deliveries.
 
-- Can: be acknowledged per item.
+- Can: be acknowledged per item (or dismissed per account for quota-paused
+  agents with **Got it**).
 - Can't: be answered by an agent on the person's behalf.
 - Code: `src/config.ts:309-317` (`needsYouConfig`); `src/web-api.ts` (`/ui/needs/ack`);
-  `src/daemon.ts:1564`, `:2071`, `:9888`.
-- Refs: —
+  `src/needs-you.ts`, `src/needs-you-hub.ts`; `src/daemon.ts:1564`, `:2071`, `:9888`.
+- Refs: #5607
 
 ## dangerous-command guard
 
@@ -573,7 +576,7 @@ too, but they are connected only from the dashboard (Settings → Accounts);
 
 ## managed Claude credentials (Settings → AI accounts)
 
-**Managed Claude credentials (M-3419)** — Accounts → Connect (also Needs you → Connect account) offers the existing subscription login, a token obtained with setup-token, or an Anthropic API key. Pasting and removing saved credentials require the local dashboard and a current verified administrator, even though ordinary subscription login can run over a public link. Never put a key/token in chat, an agent tool call or a proposal. Values are encrypted; Save makes no model request and reports saved-unverified. Source-class checks are not provider validation. A fresh normal successful request bound to the current launch/profile/credential revision marks it Verified with a timestamp. A 401/403 shows Needs replacement; network/unconfirmed errors stay Unknown and do not mean the credential is invalid. No extra model request is sent. Replacing, removing or changing source clears the stamp. Managed profiles do not show an old subscription identity, meters or keep-alive. Used-profile changes list affected users, require idle local panes and positive old-pane retirement before commit; busy/paused/unknown consumers refuse, and failed restarts are listed. Removing the saved value leaves the profile disconnected; explicitly choosing Subscription switches back to its native login. Profile/conversation assignments stay. A managed secret must be removed before deleting its profile. Removing AgEnD's copy does not revoke it at Anthropic. The launcher clears ambient credentials and uses a private API-key helper or child-only setup-token environment. Organization-managed Claude settings are unsupported. Same-OS-user agents are not isolated from runtime secrets.
+**Managed Claude credentials (M-3419)** — Accounts → Connect (also Needs you → Connect account) offers the existing subscription login, a token obtained with setup-token, or an Anthropic API key. Pasting and removing saved credentials require the local dashboard and a current verified administrator, even though ordinary subscription login can run over a public link. Never put a key/token in chat, an agent tool call or a proposal. Values are encrypted; Save makes no model request and reports saved-unverified. Source-class checks are not provider validation. A fresh normal successful request bound to the current launch/profile/credential revision marks it Verified with a timestamp. A 401/403 shows Needs replacement; network/unconfirmed errors stay Unknown and do not mean the credential is invalid. No extra model request is sent. Replacing, removing or changing source clears the stamp. A saved credential hides the previous subscription identity and meters. On Linux and Windows, a setup-token connection, including Default, can have a separate Usage sign-in for subscription limits. Agents always use the setup-token. Replacing or removing the Default token disconnects its usage binding. If the usage sign-in expires, sign in again in AI accounts. Automatic checks send no model requests. Used-profile changes list affected users, require idle local panes and positive old-pane retirement before commit; busy/paused/unknown consumers refuse, and failed restarts are listed. Removing the saved value leaves the profile disconnected; explicitly choosing Subscription switches back to its native login. Profile/conversation assignments stay. A managed secret must be removed before deleting its profile. Removing AgEnD's copy does not revoke it at Anthropic. The launcher clears ambient credentials and uses a private API-key helper or child-only setup-token environment. Organization-managed Claude settings are unsupported. Same-OS-user agents are not isolated from runtime secrets.
 
 For the token method, **Get a token for me** opens a private browser sign-in on the local host. On this computer, an administrator signed in with `agend web` can also use **Get a token for me**. It uses a 10-minute Connect-account deadline and an owned cleanup; only safe sign-in controls reach the page, and the printed token goes directly to encrypted storage after cleanup. Cancel or expiry never changes the selected source; if saving is uncertain, read account status before retrying. No model request is made by this flow.
 
@@ -705,7 +708,8 @@ right after the agent's Role, with a fixed preface.
   leaves it out unless the person ticks it (it names people and systems).
 - Also: Details → "Loaded every session" lists the files the agent's CLI reads
   each session with their sizes, and warns over 50 KB per file (Codex: over its
-  32 KiB project-doc cut-off, past which Codex never sees the rest).
+  32 KiB project-doc cut-off; Antigravity: over its 24,000-byte per-file rules
+  cut-off, past which the CLI never sees the rest).
 - Code: `src/instructions.ts` (`GO_AHEAD_SCOPE_RULE`, `OPERATIONS_PREFACE`);
   `src/instruction-file-sizes.ts`.
 

@@ -667,8 +667,11 @@ it.each(["zh-TW", "en"] as const)("applies %s to queued mail, then restores the 
   await f.tick(15 * minute);
   const check = (index: number, lang: string) => {
     const message = f.mail.received[index]!;
-    const subject = message.subject.replace(/=\?UTF-8\?B\?([^?]+)\?=/gi, (_, data) => Buffer.from(data, "base64").toString());
-    expect(subject).toBe(lang === "en" ? "Unread activity on your Hub" : "Hub 有未讀動態");
+    expect(message.subject).toBe(lang === "en" ? "[Team Hub] Hub Admin mentioned you in Sample Room" : "[Team Hub] Hub Admin 在「Sample Room」提及你");
+    expect(message.html).toContain(`<html lang="${lang}">`);
+    expect(message.html).toContain(`href="https://hub.example.test/ui/hub?room=${f.room}"`);
+    expect(message.mime).toMatch(/Content-Type: multipart\/alternative/i);
+    expect(message.mime).toContain('From: "Team Hub (AgEnD Hub)" <hub@example.test>');
     for (const phrase of lang === "en"
       ? ["You have unread activity", "Mention ·", "Open Hub:", "Turn off emails for (Mention)", "Please don't reply."]
       : ["你的 Hub 有未讀動態。", "提及你 ·", "開啟 Hub:", "關閉這類電子郵件通知 (提及你)", "這是自動通知，請勿回覆。"]) {
@@ -682,4 +685,89 @@ it.each(["zh-TW", "en"] as const)("applies %s to queued mail, then restores the 
   await f.configure(follow);
   await f.tick(30 * minute);
   check(1, personal);
+});
+
+it("keeps the display name on legacy saves, sends it with the original address and allows clearing it", async () => {
+  const f = await fixture();
+  const custom = { ...f.settings, senderName: "Studio Notices" };
+  expect((await f.configure(custom)).defaultSenderName).toBe("Team Hub (AgEnD Hub)");
+  expect((await f.configure()).senderName).toBe(custom.senderName);
+  expect((await f.r.call(f.admin, "PUT", "/hub/v1/admin/email", { ...custom, senderName: "X\r\nBcc: x@example.test" })).status).toBe(400);
+  await f.post("@Aster private content");
+  await f.tick(15 * minute);
+  const message = f.mail.received[0]!;
+  expect(message.mime).toContain("From: Studio Notices <hub@example.test>");
+  expect(message.html).not.toContain("private content");
+  expect(message.html).toContain(message.text.match(/https:\/\/hub.example.test\/hub\/email\/unsubscribe#[^\s]+/)![0]);
+  const cleared = { ...custom, senderName: " " };
+  expect((await f.configure(cleared)).senderName).toBe("");
+});
+
+it("sends the need only to the owner, and the decision back to the requester", async () => {
+  const f = await fixture();
+  await f.configure();
+  const path = "/hub/v1/access-requests";
+  const ask = await f.r.call(f.aster,"POST",path,{owner:f.roseKey,days:1,need:"Review the plan"});
+  expect(ask.status).toBe(200);
+  await f.tick();
+  expect(f.mail.received[0]).toMatchObject({to:"<rose@example.test>",text:expect.stringContaining("Review the plan")});
+  expect(f.mail.received[0]!.text).toContain(ask.json.id);
+  expect((await f.r.call(f.rose,"POST",path+"/"+ask.json.id,{action:"decline"})).status).toBe(200);
+  await f.tick(); await f.tick();
+  expect(f.mail.received).toHaveLength(2);
+  expect(f.mail.received[1]).toMatchObject({to:"<aster@example.test>",text:expect.stringContaining("declined your request")});
+  expect(f.mail.received[1]!.text).not.toContain("Review the plan");
+});
+
+it("names only grants still open at mail delivery and at notice read", async () => {
+  const f = await fixture();
+  await f.configure();
+  const owner = f.roseKey, fleetId = randomUUID(), link = f.r.link(fleetId, owner);
+  const exposures = ["Visible", "Withdrawn"].map(displayName => ({
+    id: randomUUID(), fleetId, owner, displayName, revision: 1, state: "published", dataViewId: "v",
+    allowedTools: [], policyDigest: "b".repeat(64),
+  }));
+  await f.r.http.receive(f.r.frame("exposure.snapshot", {revision: 1, exposures}, link) as never, link);
+  const path = "/hub/v1/access-requests";
+  const ask = await f.r.call(f.aster, "POST", path, { owner, days: 7, need: "Review my work" });
+  expect(ask.status).toBe(200);
+  const agents = exposures.map(({ id, revision }) => ({ id, revision }));
+  expect((await f.r.call(f.rose, "POST", path + "/" + ask.json.id, { action: "allow", days: 1, agents })).status).toBe(200);
+  f.r.db.prepare("UPDATE hub_grants SET state='revoked' WHERE exposure_id=?").run(exposures[1]!.id);
+  await f.tick();
+  expect(f.mail.received).toHaveLength(1);
+  expect(f.mail.received[0]).toMatchObject({ to: "<aster@example.test>", text: expect.stringContaining("Visible") });
+  expect(f.mail.received[0]!.text).not.toContain("Withdrawn");
+  expect((await f.r.call(f.aster, "GET", path)).json.requests).toMatchObject([{ state: "allowed", agents: ["Visible"] }]);
+});
+
+it("keeps note URLs inert and strips controls and bidi overrides from the sender and note", async () => {
+  const f = await fixture();
+  await f.configure();
+  const need = "Draft\u202e\nhttps://example.test/path www.sample.test mailto:a@example.test";
+  const ask = await f.r.call(f.aster, "POST", "/hub/v1/access-requests", { owner: f.roseKey, days: 7, need });
+  expect(ask.status).toBe(200);
+  f.r.db.prepare("UPDATE hub_people SET display_name=? WHERE person=?").run("A\u2067ster\rName", personKeyString(f.asterKey));
+  await f.tick();
+  const msg = f.mail.received[0]!;
+  expect(msg.text).toContain("A ster Name");
+  expect(msg.text).toContain("Draft  https[:]//example[.]test/path");
+  expect(msg.text).not.toMatch(/sample\.test|example\.test\/path|mailto:|\u2067|\u202e/);
+  expect(msg.text).toContain("https://hub.example.test/ui/hub?view=notices&request=" + ask.json.id);
+  expect(msg.html || "").not.toContain("example.test/path");
+});
+
+it("does not bypass directory admission when looking up a fresh delivery address", async () => {
+  const f = await fixture();
+  await f.configure();
+  const check = vi.spyOn(f.r.directory, "checkEligibility");
+  const fence = { current: () => true, requestId: "occupied" };
+  let release!: () => void;
+  const wait = new Promise<void>(resolve => release = resolve);
+  const full = Array.from({ length: 4 }, () => f.core.readDirectory(f.asterKey, fence, () => wait));
+  try {
+    expect(await worker!.test(personKeyString(f.asterKey), { assertCurrent() {} })).toEqual({ ok: false, reason: "directory" });
+    expect(check).not.toHaveBeenCalled();
+    expect(f.mail.received).toHaveLength(0);
+  } finally { release(); await Promise.all(full); }
 });

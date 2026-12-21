@@ -13,6 +13,7 @@ process.env.AGEND_HOME = home;                         // before the fleet's mod
 
 const { FleetManager } = await import("../src/fleet-manager.js");
 const { OPERATOR } = await import("../src/web-prefs.js");
+const { validateArgs, QuickRepliesArgs } = await import("../src/outbound-schemas.js");
 const { TOOL_PROFILES, resolveToolSet } = await import("../src/tool-permissions.js");
 const { outboundHandlers } = await import("../src/outbound-handlers.js");
 const { checkOwnerCss } = await import("../src/web-owner-css.js");
@@ -33,8 +34,8 @@ const host = () => fm.webPrefs.read(OPERATOR).values as Record<string, unknown>;
 
 describe("who may: General, coordinators and full profiles — never a worker or the lean profiles", () => {
   it("the profiles", () => {
-    for (const p of ["general", "coordinator", "full"] as const) expect(["get_web_settings", "set_web_settings"].every((t) => TOOL_PROFILES[p].includes(t)), p).toBe(true);
-    for (const p of ["worker", "standard", "minimal"] as const) expect(TOOL_PROFILES[p].some((t) => t === "get_web_settings" || t === "set_web_settings"), p).toBe(false);
+    for (const p of ["general", "coordinator", "full"] as const) expect(["get_web_settings", "set_web_settings", "quick_replies"].every((t) => TOOL_PROFILES[p].includes(t)), p).toBe(true);
+    for (const p of ["worker", "standard", "minimal"] as const) expect(TOOL_PROFILES[p].some((t) => t === "get_web_settings" || t === "set_web_settings" || t === "quick_replies"), p).toBe(false);
     expect(resolveToolSet(fm.fleetConfig.instances.general, "general")).toBe("general");
     expect(resolveToolSet(fm.fleetConfig.instances.alpha, "alpha")).toBe("worker");
   });
@@ -206,6 +207,50 @@ describe("set_web_settings: as the page changes it", () => {
 describe("the tool handlers (the dispatch every sink uses)", () => {
   const call = (tool: string, args: unknown) => new Promise<{ result: any; error: any }>((resolve) =>
     outboundHandlers.get(tool)!(fm, args as Record<string, unknown>, (result: unknown, error?: unknown) => resolve({ result, error }), { instanceName: "general" } as never));
+  it("M-4755: the tool follows the admin's limit (default 3, 1–10); a lowered limit keeps a longer list but blocks adding", async () => {
+    const run = async (fields: Record<string, unknown>) => (await call("quick_replies", { scope: "agent", ...fields })).result;
+    const key = "agent:general", limit = (n: number | null) => fm.webPrefs.write(OPERATOR, new Map([["chat.quickRepliesLimit", n]]));
+    fm.webPrefs.updateReplies(key, []);
+    try {
+      for (const text of ["1", "2", "3"]) await run({ action: "add", text });
+      expect(await run({ action: "add", text: "4" }), "default 3").toEqual({ ok: false, error: "quick_replies_limit",
+        detail: "This list holds at most 3 quick replies (Settings → Quick replies). Remove or edit one instead." });
+      limit(6);
+      for (const text of ["4", "5", "6"]) expect(await run({ action: "add", text })).toMatchObject({ ok: true, limit: 6 });
+      expect(await run({ action: "add", text: "7" })).toMatchObject({ ok: false, error: "quick_replies_limit" });
+      expect(await run({ action: "reorder", position: 6, to: 1 }), "positions past 3 work").toMatchObject({ replies: ["6", "1", "2", "3", "4", "5"] });
+      limit(2);
+      expect(await run({ action: "list" }), "lowered: nothing deleted").toEqual({ ok: true, replies: ["6", "1", "2", "3", "4", "5"], limit: 2 });
+      expect(await run({ action: "edit", position: 6, text: "five" })).toMatchObject({ ok: true, replies: ["6", "1", "2", "3", "4", "five"] });
+      expect(await run({ action: "add", text: "x" })).toMatchObject({ ok: false, error: "quick_replies_limit" });
+      for (let i = 0; i < 5; i++) await run({ action: "remove", position: 1 });
+      expect(await run({ action: "add", text: "back" }), "under the limit again: adding works").toMatchObject({ ok: true, replies: ["five", "back"] });
+      // The page's write (/ui/prefs → updateReplies) keeps the same rule: never longer past the limit, shorter or equal is fine.
+      expect(fm.webPrefs.updateReplies(key, ["a", "b", "c"])).toMatchObject({ ok: false, status: 400, error: "quick_replies_limit" });
+      limit(null);
+      expect(fm.webPrefs.replyLimit(), "null: the default").toBe(3);
+      expect(validateArgs(QuickRepliesArgs, { action: "remove", scope: "agent", position: 10 }, "quick_replies").ok).toBe(true);
+      expect(validateArgs(QuickRepliesArgs, { action: "remove", scope: "agent", position: 11 }, "quick_replies").ok).toBe(false);
+    } finally { fm.webPrefs.updateReplies(key, []); limit(null); }
+  });
+  it("#5444 manages the calling agent's list using the same validation as the page", async () => {
+    const run = async (action: string, fields = {}) => (await call("quick_replies", { scope: "agent", action, ...fields })).result;
+    expect(await run("list")).toEqual({ ok: true, replies: [], limit: 3 });   // M-4755: the limit in force
+    for (const text of ["one", "two", "three"]) expect(await run("add", { text })).toMatchObject({ ok: true });
+    expect(await run("add", { text: "four" })).toMatchObject({ ok: false });
+    for (const text of ["/stop", "x".repeat(2001), " "]) expect(await run("edit", { position: 1, text })).toMatchObject({ ok: false });
+    expect(await run("edit", { position: 2, text: "second" })).toMatchObject({ replies: ["one", "second", "three"] });
+    expect(await run("reorder", { position: 1, to: 3 })).toMatchObject({ replies: ["second", "three", "one"] });
+    expect(await run("remove", { position: 2 })).toMatchObject({ replies: ["second", "one"] });
+    expect(await run("remove", { position: 3 })).toMatchObject({ ok: false });
+    expect(fm.webPrefs.quickReplies("general")).toEqual(["second", "one"]);
+    expect(fm.webPrefs.quickReplies("alpha")).toEqual([]);
+    expect(await run("add", { scope: "team", team: "missing", text: "one" })).toMatchObject({ ok: false });
+    fm.fleetConfig.teams = { Ops: { members: ["alpha"] } };
+    expect(await run("add", { scope: "team", team: "Ops", text: "shared" })).toMatchObject({ replies: ["shared"] });
+    expect(fm.webPrefs.quickReplies("alpha", ["Ops"])).toEqual(["shared"]);
+    expect(fm.webPrefs.quickReplies("general", ["Ops"])).toEqual(["second", "one"]);
+  });
   it("get_web_settings answers; set_web_settings validates the change's shape first (the schema) and answers the store's verdict", async () => {
     expect((await call("get_web_settings", {})).result.summary.length).toBeGreaterThan(5);
     expect((await call("set_web_settings", { change: { what: "host", set: { colour_places: ["glow"] } } })).error).toMatch(/colour_places/);

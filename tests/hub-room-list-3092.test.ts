@@ -2,8 +2,8 @@
  * M-3092 PR 1b (Hub rooms, track U): the Hub's conversation list on the Fleet roster's rows (src/ui/hub-room-list.js),
  * docs/design/hub-rooms-ux.md §2, against tests/support/hub-rooms-fixture.ts:
  * - two groups — 「房間」 then 「Agent」 — unread first, then by the last message, archived last; 「Hub 助理」 last;
- * - the Fleet row (`li.v-li > a.inst.v-inst`, `.av` with `.av-dot`, `.inst-name`, `.inst-alt`, `.nav-count`): a square
- *   avatar for a room, the agent's presence dot for a chat, an unread count and an @ mark;
+ * - the Fleet row (`li.v-li > a.inst.v-inst`): a group
+ *   icon for a room, the agent's presence dot for a chat, an unread count and an @ mark;
  * - today's chats (a Hub without rooms): no dot or count they don't have, waiting and closed still said;
  * - an open tab whose client is older than this page (no roomList()): the same list from rooms().
  */
@@ -30,10 +30,10 @@ beforeAll(async () => {
 });
 afterEach(async () => { for (const p of mounted.splice(0)) { await p.unmount(); p.restore(); } client.setHubClient(null); i18n.setLang("en", { store: false }); });
 
-async function hubApp(fetchImpl: (url: string, init?: any) => Promise<any>, lang = "en") {
+async function hubApp(fetchImpl: (url: string, init?: any) => Promise<any>, lang = "en", saved: Record<string, string> = {}) {
   const realFetch = g.fetch;
   g.fetch = fetchImpl;
-  const pg = page({ url: "http://127.0.0.1:19280/ui/hub", storage: { agend_tour_done: "1" } });
+  const pg = page({ url: "http://127.0.0.1:19280/ui/hub", storage: { ...saved, agend_tour_done: "1" } });
   pg.document.body.setAttribute("data-hub", "hub"); pg.document.body.setAttribute("data-hub-name", "Team Hub");
   mounted.push(pg);
   i18n.setLang(lang, { store: false });
@@ -63,6 +63,17 @@ describe("the list's groups and rows (pure)", () => {
     expect(list.rowView(answer.rooms.find((r: any) => r.name === "report-bot"))).toMatchObject({ line2: "吳小安", avatar: { square: false }, dot: "off" });
     expect(list.rowView(answer.rooms.find((r: any) => r.assistant))).toMatchObject({ title: "Hub 助理", line2: "Hub 提供的助理，根據這個房間的對話回答。", dot: "ok" });
     expect(list.rowView(answer.rooms.find((r: any) => r.name === "去年專案"))).toMatchObject({ archived: true });
+  });
+  it("the open room keeps its badge without jumping ahead of another unread room during read confirmation", () => {
+    const current = { id: "open", kind: "group", unread: 1, lastAt: 30 };
+    const rows = [current, { id: "other", kind: "group", unread: 1, lastAt: 10 },
+      { id: "older", kind: "group", unread: 0, lastAt: 20 }];
+    const ids = (open: string | null) => list.groupRooms(rows, "", [], open)[0].items.map((r: any) => r.id);
+    expect(ids("open")).toEqual(["other", "open", "older"]);
+    expect(list.rowView(current).unread).toBe(1);
+    expect(ids(null)).toEqual(["open", "other", "older"]);
+    current.unread = 0;
+    expect(ids("open")).toEqual(["other", "open", "older"]);
   });
   it("archived stays last and the Hub assistant stays last, whatever their time or unread (Fable via Muse)", () => {
     const at = (n: number) => 1_000_000 + n;
@@ -100,6 +111,48 @@ describe("the list's groups and rows (pure)", () => {
 });
 
 describe("the sidebar, drawn as the Fleet roster", () => {
+  it("collapses sections independently and retains the unread sum and mentions in the accessible heading (#5405)", async () => {
+    const fx = createHubRoomsFixture();
+    const second = fx.rooms.find(r => r.kind === "group" && r.id !== "room-weekly" && !r.archived)!;
+    second.readUpTo = second.messages.at(-2)!.id;
+    second.messages.at(-1)!.mentions = [fx.me.id];
+    const { pg, restore } = await hubApp(fx.fetch);
+    try {
+      await until(() => rows(pg).length === 6);
+      const toggles = () => [...pg.root.querySelectorAll("#sidebar .hub-section-toggle")] as any[];
+      const [rooms, agents] = toggles();
+      expect(rooms.tagName.toLowerCase()).toBe("button");
+      expect(rooms.getAttribute("aria-expanded")).toBe("true");
+      fire(rooms, "click"); await settle(5);
+      expect(rooms.getAttribute("aria-expanded")).toBe("false");
+      expect(rooms.getAttribute("aria-label")).toBe("Rooms, 3, 3 unread, Mentioned you");
+      expect(rooms.querySelector(".nav-count").textContent).toBe("3");
+      expect(rooms.querySelector(".hub-room-at").textContent).toBe("@");
+      expect(rows(pg)).toHaveLength(3);
+      fire(agents, "click"); await settle(5);
+      expect(rows(pg)).toHaveLength(0);
+      expect(JSON.parse(g.localStorage.getItem("agend_hub_collapsed.wang"))).toEqual({ rooms: true, agents: true });
+      fire(rooms, "click"); await settle(5);
+      expect(rows(pg)).toHaveLength(3);
+      expect(rooms.querySelector(".nav-count")).toBeNull();
+      expect(agents.getAttribute("aria-expanded")).toBe("false");
+    } finally { restore(); }
+  });
+  it("reads only this person's persisted choices and ignores malformed flags (#5405)", async () => {
+    const fx = createHubRoomsFixture();
+    const { pg, restore } = await hubApp(fx.fetch, "zh-TW", {
+      "agend_hub_collapsed.wang": JSON.stringify({ rooms: true, agents: "false" }),
+      "agend_hub_collapsed.other": JSON.stringify({ rooms: false, agents: true }),
+    });
+    try {
+      await until(() => rows(pg).length === 3);
+      const [rooms, agents] = [...pg.root.querySelectorAll("#sidebar .hub-section-toggle")] as any[];
+      expect(rooms.getAttribute("aria-expanded")).toBe("false");
+      expect(rooms.getAttribute("aria-label")).toContain("房間, 3, 2 則未讀");
+      expect(agents.getAttribute("aria-expanded")).toBe("true");
+      expect(rows(pg)[0].getAttribute("href")).toContain("room-helper");
+    } finally { restore(); }
+  });
   it("a Hub with rooms: both groups with their counts; the Fleet row's parts; square room avatars, presence dots, unread, @ mark", async () => {
     const fx = createHubRoomsFixture();
     const { pg, restore } = await hubApp((url: string, init?: any) => fx.fetch(url, init), "zh-TW");
@@ -109,9 +162,13 @@ describe("the sidebar, drawn as the Fleet roster", () => {
       expect([...pg.root.querySelectorAll("#sidebar .hub-room-group .inst-head .count")].map((x: any) => x.textContent)).toEqual(["3", "3"]);
       expect(rows(pg).map((a) => a.querySelector(".inst-name").textContent)).toEqual(["每週主管會議", "專案例會", "去年專案", "project-helper", "report-bot", "Hub 助理"]);
       const weekly = rows(pg)[0];
-      expect([weekly.closest("li").className, !!weekly.querySelector(".av.av-square"), weekly.querySelector(".av-dot"), weekly.querySelector(".inst-alt").textContent,
-        weekly.querySelector(".nav-count").textContent]).toEqual(["v-li two-line", true, null, "3 人 · 12 個 Agent", "2"]);
-      expect(rows(pg).map((a) => a.querySelector(".av-dot")?.className.replace("av-dot dot ", "") ?? null)).toEqual([null, null, null, "busy", "off", "ok"]);
+      expect(weekly.closest(".inst-nav.compact")).toBeTruthy();
+      expect(weekly.querySelector(".inst-line2")).toBeNull();
+      expect(weekly.querySelector(".inst-alt.sr-only")).toBeTruthy();
+      expect(weekly.querySelector(".inst-text > .nav-count")).toBeTruthy();
+      expect([weekly.closest("li").className, !!weekly.querySelector(".hub-room-glyph"), weekly.querySelector(".inst-status"), weekly.querySelector(".inst-alt").textContent,
+        weekly.querySelector(".nav-count").textContent]).toEqual(["v-li", true, null, "3 人 · 12 個 Agent", "2"]);
+      expect(rows(pg).map((a) => a.querySelector(".inst-status")?.className.replace("inst-status dot ", "") ?? null)).toEqual([null, null, null, "busy", "off", "ok"]);
       expect(rows(pg)[2].className).toContain("hub-room-archived");
       expect(rows(pg)[0].getAttribute("href")).toBe("/ui/hub?room=room-weekly");
     } finally { restore(); }

@@ -895,6 +895,81 @@ describe("the chat panel's prompts (the real page modules)", () => {
     expect(card.querySelector("img"), "the text is text, never markup").toBeNull();
   });
 
+  /** #5501: the page's motion tokens (the test DOM has no stylesheet) and a recording Element.animate, for one test. */
+  function motion(c: { p: AppPage }, tokens: Record<string, string>) {
+    const doc = c.p.document as any, proto = Object.getPrototypeOf(c.p.root) as any;
+    const view = doc.defaultView ?? globalThis, had = Object.getOwnPropertyDescriptor(view, "getComputedStyle");
+    Object.defineProperty(view, "getComputedStyle", { configurable: true, writable: true, value: () => ({ getPropertyValue: (n: string) => tokens[n] ?? "" }) });
+    const calls: Array<{ el: any; frames: any; timing: any }> = [];
+    proto.animate = function (this: any, frames: any, timing: any) { calls.push({ el: this, frames, timing }); return { effect: { target: this }, cancel() {}, finish() {} }; };
+    return { calls, restore() { delete proto.animate; if (had) Object.defineProperty(view, "getComputedStyle", had); else delete view.getComputedStyle; } };
+  }
+  const TOKENS = { "--t-med": "200ms", "--t-exit": "160ms", "--t-leave": "560ms" };
+  const A = "a".repeat(32), B = "b".repeat(32);
+  const ask = (c: { stream: any }, nonce: string, text: string) =>
+    c.stream.emit("prompt", { kind: "answer", instance: "w", nonce, text, actions: [{ id: "wait", label: "Wait" }], expiresAt: Date.now() + 60_000 });
+
+  it("#5501: a card there when the chat opens stays still; one arriving live rises 4px and fades in, once", async () => {
+    const c = await chatPage();
+    const m = motion(c, TOKENS);
+    try {
+      c.stream.emit("status", frame(inst("w")));
+      ask(c, A, "there already");
+      await c.mount("w"); await settle();
+      expect([cards(c).length, m.calls.length], "the open chat's card: no motion").toEqual([1, 0]);
+      ask(c, B, "arrives live");
+      await settle();
+      expect(cards(c)).toHaveLength(2);
+      expect(m.calls.map(x => [x.el, x.frames, x.timing.duration])).toEqual([[cards(c)[1], [{ opacity: 0, transform: "translateY(4px)" }, { opacity: 1, transform: "none" }], 200]]);
+      expect(cards(c)[1].className, "its class is untouched (Web Animations)").toBe("prompt");
+      ask(c, B, "arrives live"); await settle();
+      expect(m.calls, "drawn again: it never enters twice").toHaveLength(1);
+    } finally { m.restore(); }
+  });
+
+  it("#5501: a card that goes fades and collapses (inert), and leaves the DOM only after --t-exit + --t-leave; reduced motion: at once", async () => {
+    const c = await chatPage();
+    const m = motion(c, TOKENS);
+    try {
+      c.stream.emit("status", frame(inst("w")));
+      await c.mount("w");
+      ask(c, A, "stays"); ask(c, B, "goes");
+      await settle();
+      c.stream.emit("prompt_resolved", { webPrompt: true, instance: "w", nonce: B, decision: { actor: "Alice", at: Date.now() } });
+      await settle();
+      const going = cards(c)[1];
+      expect([cards(c).length, going.className, going.hasAttribute("inert")], "still there, leaving").toEqual([2, "prompt prompt-leave", true]);
+      await new Promise(r => setTimeout(r, 400)); await settle();
+      expect(cards(c), "not before the collapse ends").toHaveLength(2);
+      await new Promise(r => setTimeout(r, 450)); await settle();
+      expect(cards(c).map((x: any) => txt(x)), "gone after 720 ms").toEqual(["stays"]);
+      // Reduced motion: the duration tokens are 0, so a card that goes leaves at once.
+      m.restore();
+      const r = motion(c, { "--t-med": "0ms", "--t-exit": "0ms", "--t-leave": "0ms" });
+      try {
+        c.stream.emit("prompt_resolved", { webPrompt: true, instance: "w", nonce: A, decision: { actor: "Alice", at: Date.now() } });
+        await settle();
+        expect(cards(c)).toHaveLength(0);
+        ask(c, B, "again"); await settle();
+        expect(r.calls, "nothing animates").toHaveLength(0);
+      } finally { r.restore(); }
+    } finally { m.restore(); }
+  });
+
+  it("#5501: a chat switch replays no card motion", async () => {
+    const c = await chatPage();
+    const m = motion(c, TOKENS);
+    try {
+      c.stream.emit("status", frame(inst("w"), inst("x")));
+      await c.mount("w");
+      ask(c, A, "live"); await settle();
+      expect(m.calls).toHaveLength(1);
+      await c.mount("x"); await settle();
+      await c.mount("w"); await settle();
+      expect([cards(c).length, m.calls.length]).toEqual([1, 1]);
+    } finally { m.restore(); }
+  });
+
   it("localizes the deadline and refusal and removes an ended prompt even after a stale snapshot", async () => {
     const c = await chatPage();
     const { setLang } = await load("/assets/app-i18n.js");

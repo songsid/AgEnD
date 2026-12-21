@@ -90,10 +90,14 @@ describe("what needs a go-ahead: one positive rule", () => {
       expect(GO_AHEAD_SCOPE_RULE, s).toContain(s);
     }
   });
-  it.each(BACKENDS)("is in every mode of a %s agent exactly once, before the messaging rules", (backend) => {
+  it.each(BACKENDS)("is in every mode of a %s agent exactly once, with the answering rules in Codex D and before messaging otherwise", (backend) => {
     for (const text of modes(backend)) {
       expect(count(text, `## What needs a go-ahead\n${GO_AHEAD_SCOPE_RULE}`)).toBe(1);
       // Before the messaging rules: the MCP Message Format, or the CLI reference.
+      if (backend === "codex" && text.includes("## Answering")) {
+        expect(text.indexOf("## What needs a go-ahead")).toBeGreaterThan(text.indexOf("## Answering"));
+        continue;
+      }
       const messaging = Math.max(text.indexOf("## Message Format"), text.indexOf("# AgEnD Agent CLI Reference"));
       expect(messaging).toBeGreaterThan(-1);
       expect(text.indexOf("## What needs a go-ahead")).toBeLessThan(messaging);
@@ -118,15 +122,18 @@ describe("no go-ahead check weakens", () => {
       for (const skill of Object.values(SKILLS)) expect(skill, s).toContain(s);
     }
     // A native worker (modes()[2]) is published no skills, so it keeps the rule itself (M-3528, #4347 review).
-    for (const backend of BACKENDS) modes(backend).forEach((text, i) => expect(count(text, i === 2 ? WEB_RECEIPT_RULE : WEB_CHAT_LINE), `${backend} #${i}`).toBe(1));
+    for (const backend of BACKENDS) modes(backend).forEach((text, i) => {
+      if (backend === "codex" && (i === 0 || i === 3)) expect(text).toContain("Discord or Telegram receipt or `@web:v` with `authority.kind: web-verified`");
+      else expect(count(text, i === 2 ? WEB_RECEIPT_RULE : WEB_CHAT_LINE), `${backend} #${i}`).toBe(1);
+    });
     for (const kind of ["a Discord or Telegram receipt, or a `@web:v` one", "`authority.kind: web-verified`", "before you act", "a guest (`@web:g`, let in only to chat)", "are not a go-ahead"]) {
       expect(WEB_CHAT_LINE, kind).toContain(kind);
     }
   });
-  it("every peer-verification sentence (receipts, forwards, @web:v) survives verbatim in both modes", () => {
+  it("self-contained Codex modes retain every peer-verification sentence", () => {
     for (const s of PEER_SENTENCES) {
       expect(VERIFY_PEER_MESSAGE_RULE, s).toContain(s);
-      for (const text of modes("codex")) expect(text, s).toContain(s);
+      for (const text of modes("codex", { receivesSkills: false })) expect(text, s).toContain(s);
     }
   });
   it("the local-app rule survives verbatim on each local-app message (M-3528 rec 14: no longer repeated in the prompt)", () => {

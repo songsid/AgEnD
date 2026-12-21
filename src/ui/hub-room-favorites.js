@@ -7,7 +7,7 @@
 // an older Hub still uses local storage. The source changes, not the list's rules.
 import { useEffect, useState } from "/assets/app-html.js";
 import { createStore, useStore } from "/assets/app-store.js";
-import { MAX_FAVORITES } from "/assets/instance-nav.js";
+import { MAX_FAVORITES } from "/assets/grapheme.js";
 
 export { MAX_FAVORITES };
 const KEY_PREFIX = "agend_hub_favorites.";
@@ -39,8 +39,14 @@ let source = localFavoritesSource;
 export function setFavoritesSource(next) { source = next || localFavoritesSource; }
 
 /** A session-owned cache: serialized writes, first-write migration, and refresh on focus or another tab's write. */
-export function createHubFavoritesSource(client, session) {
-  let ids = [], ready = false, active = false, pending = null, writing = null, refreshing = null, revision = 0, edits = 0;
+export function createHubFavoritesSource(client, session, initialPrefs = null) {
+  const seeded = initialPrefs?.ok === true && Number.isSafeInteger(initialPrefs.revision) && Array.isArray(initialPrefs.favorites);
+  let ids = seeded && initialPrefs.initialized === true ? cleanIds(initialPrefs.favorites) : [];
+  let ready = seeded && initialPrefs.initialized === true;
+  let active = false, pending = null, writing = null, refreshing = null;
+  let revision = seeded && initialPrefs.initialized === true ? initialPrefs.revision : 0;
+  let edits = 0, needsSeed = seeded && initialPrefs.initialized === false;
+  if (ready) localFavoritesSource.write(session.login, ids);
   let changed = () => {};
   const apply = (out) => {
     if (!active || !out.ok || !Number.isSafeInteger(out.revision) || out.revision < revision) return;
@@ -58,6 +64,14 @@ export function createHubFavoritesSource(client, session) {
       else revision = Math.max(revision, out.revision || 0);
     }
   })().finally(() => { writing = null; });
+  const seedOnce = () => refreshing ??= (async () => {
+    await drain();
+    if (!active || pending) return;
+    const before = edits;
+    let out;
+    try { out = await client.savePersonPrefs(session.csrf, localFavoritesSource.read(session.login), true); } catch { return; }
+    if (edits === before) apply(out);
+  })().finally(() => { refreshing = null; });
   const refresh = () => refreshing ??= (async () => {
     await drain();
     if (!active || pending) return;
@@ -79,7 +93,8 @@ export function createHubFavoritesSource(client, session) {
       const unwatch = localFavoritesSource.watch(session.login, () => { void refresh(); });
       const focus = () => { void refresh(); };
       globalThis.addEventListener?.("focus", focus);
-      void refresh();
+      if (needsSeed) { needsSeed = false; void seedOnce(); }
+      else if (!ready) void refresh();
       return () => { active = false; changed = () => {}; unwatch(); globalThis.removeEventListener?.("focus", focus); };
     },
   };
@@ -87,13 +102,13 @@ export function createHubFavoritesSource(client, session) {
 
 let configuredClient, configuredCsrf;
 /** Called by the session owner; optional from the shell so an older cached module still loads. */
-export function configureHubFavorites(client, session) {
+export function configureHubFavorites(client, session, initialPrefs = null) {
   const remote = session?.features?.includes("person-prefs-v1") && typeof client.personPrefs === "function" && typeof client.savePersonPrefs === "function";
   const csrf = remote ? session.csrf : null;
   if (configuredClient === client && configuredCsrf === csrf) return;
   configuredClient = client; configuredCsrf = csrf;
   loadFavorites(null); // retire the previous person's listener and late responses
-  source = remote ? createHubFavoritesSource(client, session) : localFavoritesSource;
+  source = remote ? createHubFavoritesSource(client, session, initialPrefs) : localFavoritesSource;
   loadFavorites(session?.login);
 }
 

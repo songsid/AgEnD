@@ -364,6 +364,8 @@ export class AcpRunner extends EventEmitter {
   noteLegacyRestartReminder(): void { /* no legacy continuation */ }
   async kiroMigrationIdle(): Promise<boolean> { return false; }
   async kiroMigrationObservation(): Promise<null> { return null; }
+  /** Not a Codex instance: a Codex model switch never restarts it. */
+  async codexSwitchRestartIdle(): Promise<null> { return null; }
   getPaneContextSource(): null { return null; }
   compactPaneUi(): null { return null; }
   confirmAuthFailure(): boolean { return false; }

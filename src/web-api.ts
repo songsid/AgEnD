@@ -1,3 +1,4 @@
+import { isDefaultUsageTarget } from "./usage/default-usage-target.js";
 import { webPromptCompletion, webPromptDelivery, type WebPrompt, type WebPromptCompletion, type WebPromptViewer } from "./prompts/web.js";
 import { subTopicOf } from "./sub-topic.js";
 import type { NonceButtonEntry } from "./prompts/spec.js";
@@ -54,7 +55,7 @@ import { SKIN_WIRE_BYTES, skinPictureType, type OfficeSkinStore } from "./web-of
 import type { OfficeActs } from "./web-office-acts.js";
 import type { OfficePackTools } from "./web-office-pack-tools.js";
 import type { WebAppearance } from "./web-appearance.js";
-import { gatewayRequestContext } from "./web-request-context.js";
+import { gatewayRequestContext, idleAccountsInScope } from "./web-request-context.js";
 import type { WebUpdateHost } from "./web-update.js";
 import { crossInstanceVisibility } from "./cross-instance-notice.js";
 import { UPDATE_TRIAL_RETRY_SECONDS } from "./update-quiescence.js";
@@ -81,6 +82,7 @@ import { servedAssets } from "./auth-api.js";
 import { assetIntact, assetsUnchanged, assetVersion, assetVersionMark, answerStaleAsset, buildModuleGraph, staticClosure, versionShell, IMMUTABLE_PRIVATE, type ModuleGraph } from "./web-asset-version.js";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { needsReads, needsReadPatch } from "./needs-read.js";
 import { createHash, createHmac, randomUUID } from "node:crypto";
 import type { LifecycleCreateArgs } from "./instance-lifecycle.js";
 import { CreateInstanceArgs, CreateScheduleArgs, UpdateScheduleArgs, validateArgs } from "./outbound-schemas.js";
@@ -112,7 +114,7 @@ import { resolveFollowSteps, type FollowStep } from "./workspace-follow.js";
 import { isGeneralInstance } from "./general-instance.js";
 import { resolveToolSet } from "./tool-permissions.js";
 import type { WebSessionStore, SessionRecord, WebDeviceRow } from "./web-session.js";
-import { OPERATOR, isOwnerEffectKey, type WebPrefsStore } from "./web-prefs.js";
+import { OPERATOR, QUICK_REPLIES, QUICK_REPLIES_LIMIT, isOwnerEffectKey, type WebPrefsStore } from "./web-prefs.js";
 import { WEB_NAME_FALLBACK, type WebAccount, webPersonKey } from "./web-profile.js";
 import { updateAnswerLabel } from "./update-card.js";
 import { isUpdateFix, SERVICE_FIX_CONFIRM } from "./update-fix.js";
@@ -390,7 +392,7 @@ function contactNeedsFor(req: IncomingMessage, url: URL, ctx: WebApiContext, bas
   // person behind it is told how many requests wait and to authorize this browser — the count only, never which.
   const waiting = admin ? ctx.contactPendingCount?.() : undefined;
   const verify = waiting && waiting.count > 0 ? [{ id: "contact-verify", type: "contact", reason: "contact_verify_needed", instance: "",
-    since: waiting.since, detail: "", contactVerify: { count: waiting.count } }] : [];
+    since: waiting.since, detail: "", contactVerify: { count: waiting.count, ...(waiting.revision ? { revision: waiting.revision } : {}) } }] : [];
   return [...ordinary, ...verify, ...suggestions];
 }
 
@@ -567,13 +569,14 @@ export interface WebApiContext extends ClaudeCredentialApi {
   contactActor?(req: IncomingMessage, url: URL): import("./contact-auth-types.js").ContactPerson | null;
   contactNeeds?(actor: import("./contact-auth-types.js").ContactPerson): unknown[];
   /** M-3710: the pending contact requests' count and the oldest one's time — nothing that names them. */
-  contactPendingCount?(): { count: number; since: number };
+  contactPendingCount?(): { count: number; since: number; revision?: string };
   acknowledgeContactSuggestion?(instance: string, actor: import("./contact-auth-types.js").ContactPerson): void;
   acknowledgeContactSuggestionFromWeb?(instance: string, req: IncomingMessage, url: URL): void;
   contactSuggestionActor?(req: IncomingMessage, url: URL): import("./contact-auth-types.js").ContactPerson | null;
   recoverNativePane?(name:string,launchId:string,authorized:()=>boolean,consent?:"stopped"|"close"):Promise<void>;
   startFreshNativePane?(name:string,launchId:string,sessionId:string|null,authorized:()=>boolean):Promise<void>;
   nativeInstanceRuntime?(): import("./fleet-windows-runtime.js").FleetWindowsRuntime;
+  linuxDashboard?: import("./linux-runtime-dashboard.js").LinuxDashboard;
   agentRuntimeChanges?(): import("./agent-runtime-change.js").AgentRuntimeChanges;
   createNativePaneInstance?(profile:Record<string,unknown>,channelId:string|undefined,authorized:()=>boolean,execution:import("./settings-transaction.js").SettingsExecution):Promise<unknown>;
   updateNativePaneConfig?(name:string,patch:Partial<import("./fleet-windows-runtime.js").NativeRuntimePatch>,authorized:()=>boolean,execution?:import("./settings-transaction.js").SettingsExecution):Promise<unknown>;
@@ -616,7 +619,7 @@ export interface WebApiContext extends ClaudeCredentialApi {
     health_port?: number;
     web?: { echo_to_channel?: boolean; usage_panel?: boolean; usage_report_on_public_link?: boolean; office_levels?: boolean; upload_max_file_mb?: number; upload_max_total_mb?: number; search?: { enabled?: boolean; public_link?: boolean } };
     defaults?: { backend?: string; effort?: string; task_board?: { archive_after_days?: number } };
-    instances: Record<string, { topic_id?: number | string; working_directory: string; description?: string; display_name?: string; backend?: string; model?:string; backend_options?:Record<string,Record<string,unknown>>; runtime?: "wsl" | "windows"; machine_id?: string; native_agent_id?: string; native_sandbox?: "read-only" | "workspace-write" }>;
+    instances: Record<string, { topic_id?: number | string; working_directory: string; description?: string; display_name?: string; backend?: string; model?:string; backend_options?:Record<string,Record<string,unknown>>; runtime?: import("./types.js").InstanceConfig["runtime"]; machine_id?: string; native_agent_id?: string; native_sandbox?: "read-only" | "workspace-write" }>;
     teams?: Record<string, { members: string[]; description?: string }>;
   } | null;
   readonly instanceIpcClients: Map<string, { send(msg: unknown): void }>;
@@ -642,7 +645,7 @@ export interface WebApiContext extends ClaudeCredentialApi {
   setUsageSigninKeepAlive?(profile: string, enabled: boolean, by: string): boolean;
   /** Manual renewal must recheck the same admin before the optional model call. */
   usageRefreshContext?(id: string): { profile: string; source: "token" | "statusline" | "unknown" } | null;
-  refreshAccountUsage?(id: string, generation: number, current: () => boolean, renewIfDue: boolean): Promise<{
+  refreshAccountUsage?(id: string, generation: number, current: () => boolean, explicitRenewal: boolean, includeIdle: boolean): Promise<{
     providers: import("./usage/providers.js").ProviderUsage[]; result: "renewed" | "pending" | "ended" | null;
     retryAfterSec?: number; inProgress?: true; updated?: true;
   } | null>;
@@ -1990,7 +1993,7 @@ function handleBrowserBackendSignIns(req: IncomingMessage, res: ServerResponse, 
     else if (keys.length === 3 && new Set(keys).size === 3 && computer && profile && validCredentialProfileName(profile) && isRuntimeDefaultLoginCli(backend) && MACHINE_ACCOUNT_CLIS.has(backend)) target = { machine: machine!, backend, profile };
     else if (shape && backend !== null && STRUCTURED_PROFILE_BACKENDS.has(backend) && !machine) account = { backend, profile };
     // M-4464: `?backend=claude-code&profile=<name>&usage=1` is that account's usage-only sign-in (its own folder; the account's own login is not touched): exactly these three keys.
-    else if (keys.length === 3 && new Set(keys).size === 3 && backend === "claude-code" && profile && validCredentialProfileName(profile) && url.searchParams.get("usage") === "1" && !machine) account = { backend, profile, usage: true };   // a CLI whose named account is signed in with these controls (registry: `host.structuredSignIn.named`)
+    else if (keys.length === 3 && new Set(keys).size === 3 && backend === "claude-code" && profile && (validCredentialProfileName(profile) || isDefaultUsageTarget(profile)) && url.searchParams.get("usage") === "1" && !machine) account = { backend, profile, usage: true };   // a CLI whose named account is signed in with these controls (registry: `host.structuredSignIn.named`)
     else { json(res, 404, { error: "not_found" }); return true; }
   }
   // Only the one that is asked for is looked up: the host's creates its checklist state, a computer's or a named account's does not need it.
@@ -2372,7 +2375,12 @@ function handleAccountUsageSignin(req: IncomingMessage, res: ServerResponse, url
       return;
     }
     if (url.pathname === "/ui/accounts/usage-refresh") {
-      const target = z.strictObject({ id: z.string().min(1).max(192), renewIfDue: z.literal(true).optional() }).safeParse(body);
+      // A cached panel sent renewIfDue on an ordinary refresh. It cannot authorize a model request.
+      const target = z.strictObject({
+        id: z.string().min(1).max(192),
+        renewIfDue: z.literal(true).optional(),
+        action: z.literal("renew-usage-signin").optional(),
+      }).refine(input => !(input.action && input.renewIfDue)).safeParse(body);
       if (!target.success) { json(res, 400, { error: "accounts_args" }); return; }
       // Capture the pre-press source. A peer disconnect can precede the provider result.
       const reading = ctx.usageRefreshContext?.(target.data.id);
@@ -2382,7 +2390,8 @@ function handleAccountUsageSignin(req: IncomingMessage, res: ServerResponse, url
         const failure = res.writableFinished ? { status: res.statusCode } : { transport: "client_disconnected" };
         ctx.logger.info({ profile, source: reading?.source ?? "unknown", ...failure }, "Account usage refresh failed");
       });
-      const result = await ctx.refreshAccountUsage?.(target.data.id, usageKeysGeneration(url), current, target.data.renewIfDue === true);
+      const result = await ctx.refreshAccountUsage?.(target.data.id, usageKeysGeneration(url), current,
+        target.data.action === "renew-usage-signin", idleAccountsInScope(req));   // M-4753: local or the fixed link
       if (!current()) { json(res, 409, { error: "accounts_session_changed" }); return; }
       json(res, result ? 200 : 409, result ?? { error: "usage_unavailable" });
       return;
@@ -4450,6 +4459,22 @@ export function handleWebRequest(
       const now = prefsViewer(req, url, ctx);
       if (!now?.canWrite) { refuse(now); return; }
       if (now.person !== first.person || now.epoch !== first.epoch || now.via !== first.via) { json(res, 409, { error: "prefs_person_changed" }); return; }
+      // #5444 / M-4755: a temporary (unnamed) link may use quick replies but never change them: neither a list nor the
+      // fleet-wide limit, alone or inside a mixed patch. One check for both keys.
+      if (parsed.patch.has(QUICK_REPLIES) || parsed.patch.has(QUICK_REPLIES_LIMIT)) {
+        const link = gatewayRequestContext(req);
+        if (link && !link.named) { refuse(now); return; }
+      }
+      if (parsed.patch.has(QUICK_REPLIES)) {
+        const entries = Object.entries(parsed.patch.get(QUICK_REPLIES) ?? {});
+        if (parsed.patch.size !== 1 || entries.length !== 1) { json(res, 400, { error: "invalid_scope" }); return; }
+        const [key, replies] = entries[0]!;
+        const result = prefs.updateReplies(key, replies);
+        if (!result.ok) { json(res, result.status, { error: result.error }); return; }
+        if (result.changed.length) statusChanged(ctx);
+        json(res, 200, { ...prefs.readForViewer(now.person), ...prefsScope(now), changed: result.changed });
+        return;
+      }
       const personal = [...parsed.patch.keys()].some(isOwnerEffectKey);
       // #2799: a person's own effect selections were Canvas Worker effects' (removed): refused, as before.
       if (personal) { json(res, 403, { error: "canvas_worker_experimental", message: CANVAS_WORKER_EXPERIMENTAL_MESSAGE }); return; }
@@ -4767,6 +4792,28 @@ export function handleWebRequest(
       const out = retry(id);
       json(res, out.status, out.status === 200 ? { ok: true, code: out.code } : { error: out.code, code: out.code });
     })().catch(() => { if (!res.headersSent) json(res, 500, { error: "failed" }); });
+    return true;
+  }
+  if ((method === "GET" || method === "POST") && path === "/ui/needs/read") {
+    res.setHeader("Cache-Control", "private, no-store");
+    const first = prefsViewer(req, url, ctx);
+    if (!first?.epoch || !first.person || first.guest || first.via !== "session") { json(res, 403, {}); return true; }
+    const epoch = first.epoch;
+    const viewer = first.person === OPERATOR ? "session:" + epoch : "person:" + first.person;
+    (async () => {
+      let patch;
+      if (method === "POST") {
+        try { patch = needsReadPatch(await parseBody(req)); } catch { /* malformed */ }
+        if (!permitWebContinuation(req, res, ctx)) return;
+        if (!patch) { json(res, 400, {}); return; }
+        const current = prefsViewer(req, url, ctx);
+        if (patch.epoch !== epoch || current?.epoch !== epoch || current.person !== first.person || current.guest || !current.canWrite) {
+          json(res, 403, {}); return;
+        }
+      }
+      try { json(res, 200, { epoch, writable: first.canWrite, reads: needsReads(ctx.dataDir, viewer, patch) }); }
+      catch { json(res, 500, {}); }
+    })();
     return true;
   }
   if (method === "POST" && path === "/ui/needs/ack") {
@@ -5828,6 +5875,7 @@ export function handleWebRequest(
     if (!ctx.fleetConfig?.teams || !Object.hasOwn(ctx.fleetConfig.teams, name)) { json(res, 404, { error: `Team not found: ${name}` }); return true; }
     delete (ctx.fleetConfig.teams as Record<string, unknown>)[name];
     ctx.saveFleetConfig();
+    ctx.webPrefs?.forgetReplies("team:" + name);
     json(res, 200, { deleted: name });
     return true;
   }
@@ -6296,7 +6344,7 @@ function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebAp
       const linux = pairedLinux(assigned);
       const native = isWindowsInstance(assigned);
       if (linux) {
-        if (!nativeCliAuthorization(req, new URL(req.url ?? "/", "http://localhost"), ctx) || guestRequestOf(req)) {
+        if (gatewayRequestContext(req) || !nativeCliAuthorization(req, new URL(req.url ?? "/", "http://localhost"), ctx) || guestRequestOf(req)) {
           json(res, 403, { error: "admin_required" }); return;
         }
         if (attachments.length || room || replyTo || /^\s*\//.test(typed)) {
@@ -6405,7 +6453,7 @@ function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebAp
       // finished response marks destroyed (S-30: every web-chat turn to a Windows agent was refused).
       const authorityCurrent = () => admission !== null && admissionOf(req, requestUrl, ctx) === admission
         && (!guest || (guest.current() && !guestChatRefusal(guest, instance)))
-        && (linux ? ctx.fleetConfig?.instances[instance] === assigned && pairedLinux(assigned) && nativeCliAuthorization(req, requestUrl, ctx)
+        && (linux ? !gatewayRequestContext(req) && ctx.fleetConfig?.instances[instance] === assigned && pairedLinux(assigned) && nativeCliAuthorization(req, requestUrl, ctx)
           : native ? isWindowsInstance(ctx.fleetConfig?.instances[instance]) && nativeCliAuthorization(req, requestUrl, ctx)
           : registered ? registeredChatInstance(ctx, instance) : ctx.instanceIpcClients.has(instance));
       const stillCurrent = () => !res.destroyed && authorityCurrent();
@@ -6984,11 +7032,16 @@ function shellBodyTag(req: IncomingMessage, ctx: AppShellContext, mode: AppShell
  * — no cookie (the fleet's or the Hub's), no session, no Host: who is signed in is the page's own /hub/v1/session.
  */
 export const HUB_SHELL_DROPS = '<script src="/assets/agend-auth.js"></script>';
-export function serveHubWorkspaceShell(res: ServerResponse, hub: { name: string; preview?: Readonly<import("./hub/preview.js").HubPreviewView>; loginWithEmail?: boolean }): void {
+export const HUB_SHELL_ENTRY_FROM = '<script type="module" src="/assets/app.js"></script>';
+export const HUB_SHELL_ENTRY_TO = '<script type="module" src="/assets/hub-app.js"></script>';
+export function serveHubWorkspaceShell(res: ServerResponse, hub: { name: string; preview?: Readonly<import("./hub/preview.js").HubPreviewView>; loginWithEmail?: boolean; modules?: readonly string[] }): void {
   try {
     // Without the fleet's fetch wrapper (agend-auth.js): it reads the fleet's /auth/session for a CSRF value and answers
     // a 401 with the fleet's "session ended" banner. The Hub's pages carry the Hub's own CSRF (hub-client.js).
-    const html = readFileSync(join(__dirname, "ui", "app.html"), "utf-8").replace(HUB_SHELL_DROPS, "");
+    // M-4849 W2-9: swap app.js for the dedicated Hub-only entry hub-app.js so Fleet-only modules stay off the Hub path.
+    const html = readFileSync(join(__dirname, "ui", "app.html"), "utf-8")
+      .replace(HUB_SHELL_DROPS, "")
+      .replace(HUB_SHELL_ENTRY_FROM, HUB_SHELL_ENTRY_TO);
     const attr = (v: string) => v.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
     const name = hubNameOf(hub.name);
     // The Hub has not checked this browser's session yet. Its pre-module frame
@@ -7000,7 +7053,13 @@ export function serveHubWorkspaceShell(res: ServerResponse, hub: { name: string;
       + (preview.previewOrigin && preview.bootId ? ` data-preview-origin="${attr(preview.previewOrigin)}" data-preview-boot="${attr(preview.bootId)}"`
         : ` data-preview-reason-code="${attr(preview.reasonCode ?? "notOffered")}" data-preview-reason="${attr(preview.reason ?? "")}"`) : "";
     const body = `<body data-mode="full" data-web-transport="none" data-usage-panel="0" data-log-tab="0" data-hub="hub"${name ? ` data-hub-name="${attr(name)}"` : ""}${hub.loginWithEmail ? ` data-hub-login="email-or-account"` : ""}${previewAttrs}>`;
-    sendPanelHtml(res, withAppIconLinks(page, "hub").replace("<body>", body), 200, { "Cache-Control": "no-store" }, { mediaSrc: "'none'", ...(preview?.previewOrigin ? { frameSrc: `${preview.previewOrigin}/frame` } : {}) });
+    const rawShell = withAppIconLinks(page, "hub").replace("<body>", body);
+    const graph = appModuleGraph();
+    const allowedUi = hub.modules ? new Set(hub.modules.map(f => `/ui/js/${f}`)) : null;
+    const hubGraph = new Map([...graph].filter(([k]) => k !== "/assets/agend-auth.js" && (!allowedUi || !k.startsWith("/ui/js/") || allowedUi.has(k))));
+    const preload = staticClosure(hubGraph, ["/assets/hub-app.js", "/ui/js/panel-hub.js"]);
+    const shell = assetsUnchanged() ? versionShell(rawShell, assetVersion(), preload, hubGraph) : rawShell;
+    sendPanelHtml(res, shell, 200, { "Cache-Control": "no-store" }, { mediaSrc: "'none'", ...(preview?.previewOrigin ? { frameSrc: `${preview.previewOrigin}/frame` } : {}) });
   } catch {
     json(res, 500, { error: "app.html not found" });
   }

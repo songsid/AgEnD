@@ -4,10 +4,11 @@ import { scheduleHubRoleExpiry } from "../src/hub/roles/expiry-schedule.js";
 
 const schedules: ReturnType<typeof scheduleHubRoleExpiry>[] = [];
 afterEach(async () => { for (const s of schedules.splice(0)) await s.close(); vi.useRealTimers(); });
-function rig() {
+function rig(scheduleUnchanged?: () => boolean) {
   vi.useFakeTimers({ toFake: ["Date", "performance", "setTimeout", "clearTimeout"] }); vi.setSystemTime(100_000);
   let deadline: number | null = null, current = true;
   const expiry = {
+    scheduleUnchanged,
     nextExpiry: vi.fn(() => deadline),
     settle: vi.fn(async (): Promise<RoleExpiryResult> => { if (deadline !== null && deadline <= Date.now()) deadline = null; return { ok: true as const, settled: 0 }; }),
     close: vi.fn(),
@@ -18,6 +19,28 @@ function rig() {
 }
 const flush = () => vi.advanceTimersByTimeAsync(0);
 describe("Hub expiry deadline scheduling", () => {
+  it("skips idle settlements, retains a bounded recovery and wakes at the actual term", async () => {
+    const same = vi.fn(() => true), r = rig(same);
+    r.deadline(Date.now() + 65_000); await flush();
+    await vi.advanceTimersByTimeAsync(64_999);
+    expect(same).toHaveBeenCalledTimes(2);
+    expect(r.expiry.nextExpiry).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(r.expiry.settle).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(r.expiry.settle).toHaveBeenCalledTimes(3);
+  });
+  it("rechecks external edits and clock rollback and respects a new earlier deadline", async () => {
+    const same = vi.fn(() => true), r = rig(same); await flush();
+    same.mockReturnValueOnce(false);
+    await vi.advanceTimersByTimeAsync(30_000);
+    vi.setSystemTime(Date.now() - 60_000);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(r.expiry.settle).toHaveBeenCalledTimes(3);
+    r.deadline(Date.now() + 20); r.s.replan();
+    await vi.advanceTimersByTimeAsync(20);
+    expect(r.expiry.settle).toHaveBeenCalledTimes(4);
+  });
   it("settles at the nearest deadline rather than the old 30-second poll", async () => {
     const r = rig(); r.deadline(Date.now() + 250); await flush();
     expect(r.expiry.settle).toHaveBeenCalledTimes(1);

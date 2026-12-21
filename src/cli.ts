@@ -193,6 +193,7 @@ const NO_START_BANNER = new Set(["fleet", "completion", "web-token", "health"]);
 program.hook("preAction", async (_hooked, action) => {
   let top = action;
   while (top.parent && top.parent !== program) top = top.parent;
+  if (top.name() === "update" && top.opts().forcedCheck !== undefined) return;
   if (NO_START_BANNER.has(top.name()) || (action.opts() as { json?: unknown }).json) return;
   try {
     const { checkStartFailure } = await import("./start-failure.js");
@@ -1744,6 +1745,7 @@ access
 program
   .command("update")
   .description("Update AgEnD to the selected release and restart the fleet service")
+  .option("--forced-check <table.json>", t("compat.preview.help"))
   .option("--version <ver>", "Specific version to install")
   .option("--alpha", "Install from the alpha channel (the default when an alpha is installed)")
   .option("--beta", "Install from the beta channel (the default when a beta is installed)")
@@ -1755,7 +1757,13 @@ program
   .addOption(new Option("--clear <attempt-or-path>", "With --resolve: clear a manual-recovery attempt (its id) or an unreadable journal (its path), once put right").hideHelp())
   .option("--recover", "Recover an interrupted update whose updater is gone")
   .addOption(new Option("--go-back <attempt>", "Go back to the version before a committed update (Settings → Version offers it)").hideHelp())
-  .action(async (opts: { version?: string; alpha?: boolean; beta?: boolean; stable?: boolean; force?: boolean; yes?: boolean; resolve?: boolean; clear?: string; recover?: boolean; goBack?: string }) => {
+  .action(async (opts: { forcedCheck?: string; version?: string; alpha?: boolean; beta?: boolean; stable?: boolean; force?: boolean; yes?: boolean; resolve?: boolean; clear?: string; recover?: boolean; goBack?: string }) => {
+    if (opts.forcedCheck !== undefined) {
+      const { forcedCheck } = await import("./forced-check.js");
+      try { console.log((await forcedCheck(opts.forcedCheck, pkgVersion)).join("\n")); }
+      catch (error) { console.error((error as Error).message); process.exitCode = 1; }
+      return;
+    }
     // S-327: Go back acts on a committed attempt's retained artifacts only (no npm); it stops and restarts the fleet.
     if (opts.goBack !== undefined) {
       if (opts.version || opts.alpha || opts.beta || opts.stable || opts.force || opts.resolve || opts.recover || opts.clear !== undefined) {
@@ -1764,6 +1772,11 @@ program
         return;
       }
       if (!gateFleetControl(DATA_DIR, "update", { yes: opts.yes })) process.exit(1);
+      if (process.env.AGEND_UPDATE_TX !== "1") {
+        console.error(getLocale() === "zh-TW" ? "預設的更新方式不提供退回。" : "The default updater doesn't offer Go back.");
+        process.exitCode = 1;
+        return;
+      }
       await goBackFromCli(opts.goBack);
       return;
     }
@@ -2153,14 +2166,14 @@ program
 
     // ── M-3770 2.5: the update transaction (Phase 2), only where selection says so; Phase 1 below otherwise, unchanged ──
     // The journal comes first (Fable #4551 F1): an open or unresolved attempt refuses either updater. S-261: the switch is
-    // on unless AGEND_UPDATE_TX=0 (the way back to today's updater alone); off, nothing more is asked — no registry read,
+    // opt-in with AGEND_UPDATE_TX=1. Otherwise there is no transaction metadata lookup and
     // no readiness run.
     {
       const phase = await import("./update-phase.js");
       const { readCurrent } = await import("./update-journal.js");
       const journal = readCurrent(DATA_DIR);
       const service = await transactionServiceOf();
-      const switchedOn = process.env.AGEND_UPDATE_TX !== "0";
+      const switchedOn = process.env.AGEND_UPDATE_TX === "1";
       const runQuiet = (command: string, args: string[]) => { const r = spawnSync(command, args, { encoding: "utf-8", timeout: 60_000, stdio: ["ignore", "pipe", "ignore"] }); return { status: r.status, stdout: r.stdout ?? "" }; };
       // S-252: the readiness check is the running fleet's own (P2 and P3 judge the fleet, not this updater), or this
       // process's with no fleet on this home. Asked only with the switch on and a known target.
@@ -2736,9 +2749,13 @@ program
       // A service file means the service manager owns this fleet. Falling back
       // to a detached process here creates a second fleet when the bus recovers.
       console.error("Failed to start the installed AgEnD service; refusing to start a detached duplicate.");
-      console.error(t("cli.service_retry", process.platform === "darwin" ? `launchctl print ${launchdServiceDomain()}/com.agend.fleet` : systemServicePath ? "systemctl status agend" : "systemctl --user status com.agend.fleet"));
-      // #2356: a service file that cannot run here (never activated, no session for it) would otherwise leave no start.
-      console.error(t("cli.service_direct_hint"));
+      const busHint = !systemServicePath && fleetServiceOwner.userBusHint(undefined, getLocale());
+      if (busHint) console.error(busHint);
+      else {
+        console.error(t("cli.service_retry", process.platform === "darwin" ? `launchctl print ${launchdServiceDomain()}/com.agend.fleet` : systemServicePath ? "systemctl status agend" : "systemctl --user status com.agend.fleet"));
+        // #2356: a service file that cannot run here (never activated, no session for it) would otherwise leave no start.
+        console.error(t("cli.service_direct_hint"));
+      }
       process.exitCode = 1;
     }
   });
@@ -2891,6 +2908,10 @@ program
         : "systemctl status agend";
       if (systemdTarget.state === "unavailable") {
         console.error(`Cannot reach the ${scope} manager; refusing a detached restart that could duplicate the fleet.`);
+        if (systemdTarget.user) {
+          const busHint = fleetServiceOwner.userBusHint(undefined, getLocale());
+          if (busHint) console.error(busHint);
+        }
         console.error(`Check: ${statusCommand}`);
         process.exitCode = 1;
         return;
@@ -3666,14 +3687,20 @@ program
   });
 
 // === Export / Import ===
+function archiveCommandError(error: unknown): void {
+  console.error(error instanceof Error ? error.message : String(error));
+  process.exitCode = 1;
+}
+
 program
   .command("export")
   .description("Export configuration for migration to another device")
   .argument("[output]", "Output file path")
   .option("--full", "Include all instance data (not just config)")
-  .action(async (output?: string, opts?: { full?: boolean }) => {
+  .option("--restore", "Back up Fleet state, sign-ins, secrets and each agent's current conversation. Stop the Fleet and its CLIs first.")
+  .action(async (output?: string, opts?: { full?: boolean; restore?: boolean }) => {
     const { exportConfig } = await import("./export-import.js");
-    await exportConfig(DATA_DIR, output, opts?.full ?? false);
+    await exportConfig(DATA_DIR, output, opts?.full ?? false, opts?.restore).catch(archiveCommandError);
   });
 
 program
@@ -3682,7 +3709,7 @@ program
   .argument("<file>", "Path to export tarball")
   .action(async (file: string) => {
     const { importConfig } = await import("./export-import.js");
-    await importConfig(DATA_DIR, file);
+    await importConfig(DATA_DIR, file).catch(archiveCommandError);
   });
 
 // === Quick management commands ===
@@ -4001,7 +4028,7 @@ async function lsAction(opts: { json?: boolean; namesOnly?: boolean; resources?:
 
     // Row collection runs concurrently (see ls-rows.ts): the per-instance
     // tmux captures overlap instead of stacking their 2s bounds serially.
-    const { collectLsRows, capturePaneAsync, formatTimeSince, lsStatusIcon, lsStatusLabel, displayWidth, computeLsNameWidth, padToDisplayWidth } =
+    const { collectLsRows, capturePaneAsync, enrichLsRowsFromFleetApi, formatTimeSince, lsStatusIcon, lsStatusLabel, displayWidth, computeLsNameWidth, padToDisplayWidth } =
       await import("./ls-rows.js");
     const { tmuxSocket } = await import("./tmux-binary.js");
     const socketName = tmuxSocket();
@@ -4027,53 +4054,14 @@ async function lsAction(opts: { json?: boolean; namesOnly?: boolean; resources?:
       },
     );
 
-    // Enrich with idle state from fleet API (if fleet is running)
-    try {
-      const port = (config as any).health_port ?? 19280;
-      const resp = await fetch(`http://127.0.0.1:${port}/api/fleet`, { signal: AbortSignal.timeout(2000) });
-      const apiData = await resp.json() as { instances?: Array<{
-        name: string;
-        backend?: string;
-        status?: "running" | "paused" | "stopped" | "crashed";
-        idle?: boolean;
-        state?: "idle" | "working" | "stuck" | "paused" | null;
-        classic?: boolean;
-        channelId?: string;
-        adapterId?: string | null;
-        lastActivity?: number | null;
-        lastAgentTurn?: string | null;
-      }> };
-      for (const inst of apiData.instances ?? []) {
-        let row = rows.find(r => r.name === inst.name);
-        if (!row && inst.classic) {
-          classicNames.add(inst.name);
-          const channelId = inst.channelId ?? "";
-          row = {
-            name: inst.name,
-            backend: inst.backend ?? "claude-code",
-            status: inst.status ?? "stopped",
-            teams: ["(classic)"],
-            source: inst.adapterId?.toLowerCase().includes("telegram") || channelId.startsWith("-") || (channelId.length > 0 && channelId.length < 17) ? "TG" : "DC",
-            context: null,
-            memMb: null,
-            lastActivity: inst.lastActivity ? formatTimeSince(new Date(inst.lastActivity).toISOString()) : null,
-            classic: true,
-            idle: inst.idle,
-            state: inst.state,
-          };
-          rows.push(row);
-        }
-        if (row) {
-          row.idle = inst.idle;
-          if (inst.status) row.status = inst.status;
-          if (inst.backend) row.backend = inst.backend;
-          if (inst.classic) row.classic = true;
-          if (inst.state) row.state = inst.state;
-          if (inst.lastActivity) row.lastActivity = formatTimeSince(new Date(inst.lastActivity).toISOString());
-          if (typeof inst.lastAgentTurn === "string") row.lastAgentTurn = formatTimeSince(inst.lastAgentTurn);
-        }
-      }
-    } catch { /* fleet not running or API unreachable */ }
+    // Enrich with idle state from fleet API (if fleet is running; M-4728: the
+    // request carries the CLI header token, or the gate answers 401 and every
+    // running row falls through to Idle).
+    await enrichLsRowsFromFleetApi(rows, {
+      port: (config as any).health_port ?? 19280,
+      dataDir: DATA_DIR,
+      classicNames,
+    });
 
     // Assign stable global indices BEFORE any filtering (#P2-1 — filters must not
     // renumber rows, so `agend attach N` always resolves the same instance).

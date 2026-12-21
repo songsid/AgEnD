@@ -95,6 +95,24 @@ describe("the app's modules", () => {
 
   // ── #1669 review r1 ──
   const ticks = async (n = 30) => { for (let i = 0; i < n; i++) await Promise.resolve(); };
+  it("#5444 a tool update refreshes the chips without persisting message text in the device cache", async () => {
+    const m = await boot({ host: {} });
+    const { replyKey } = await import("/ui/js/quick-replies.js");
+    const updates: string[][] = [];
+    m.onPrefsChanged((keys: Set<string>) => updates.push([...keys]));
+    const teams = ["First", "Next"];
+    const scope = () => replyKey(m.quickReplies.current(), "a", teams);
+    expect(scope()).toBe("agent:a");
+    hostValues["chat.quickReplies"] = { "team:Next": ["other"], "team:First": ["shared"] };
+    hostRev++;
+    await m.refresh();
+    expect(scope()).toBe("team:First");
+    expect(updates).toContainEqual(["chat.quickReplies"]);
+    expect(await m.quickReplies.save("agent:a", ["status?"])).toBe(true);
+    expect(scope()).toBe("agent:a");
+    expect(posts()).toEqual([{ set: { "chat.quickReplies": { "agent:a": ["status?"] } } }]);
+    expect(JSON.stringify([...pg.storage])).not.toContain("status?");
+  });
   it("P2-2 ①: a read answered while this page's write is still out does not undo it, nor does the write's own answer", async () => {
     const m = await boot({ storage: { agend_prefs_synced: "1" }, host: { theme: "light" }, rev: 1 });
     const write = held();

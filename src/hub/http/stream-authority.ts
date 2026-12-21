@@ -3,6 +3,7 @@ import type Database from "better-sqlite3";
 export interface RoomStreamProof {
   readonly person: string;
   readonly session: string;
+  readonly direct?: { readonly room: string; readonly grant: string; readonly exposure: string; readonly owner: string };
   readonly rooms: ReadonlySet<string>;
   readonly deadline: number;
 }
@@ -13,10 +14,10 @@ interface Stream extends Omit<RoomStreamProof, "deadline"> {
   disconnect(): void;
 }
 
-type Scope = "all" | "person" | "session" | "room";
+type Scope = "all" | "person" | "session" | "room" | "direct" | "grant" | "exposure";
 
 /**
- * Mount-local authority for group-room streams. SQL callbacks only invalidate in memory.
+ * Mount-local authority for room streams. SQL callbacks only invalidate in memory.
  * Socket teardown is deferred so it cannot reenter SQLite from an authority writer.
  */
 export function createRoomStreamAuthority(options: {
@@ -39,7 +40,8 @@ export function createRoomStreamAuthority(options: {
     closeScheduled = true;
     setImmediate(() => {
       closeScheduled = false;
-      for (let i = 0; i < 8; i++) {
+      const until = performance.now() + 8;
+      for (let i = 0; i < 8 && (i === 0 || performance.now() < until); i++) {
         const stream = closing.values().next().value;
         if (!stream) break;
         closing.delete(stream);
@@ -61,7 +63,10 @@ export function createRoomStreamAuthority(options: {
     epoch = Symbol();
     for (const stream of streams) {
       if (scope === "all" || scope === "room" && stream.rooms.has(id!) ||
-        scope === "person" && stream.person === id || scope === "session" && stream.session === id) drop(stream);
+        scope === "direct" && stream.direct?.room === id ||
+        scope === "grant" && stream.direct?.grant === id ||
+        scope === "exposure" && stream.direct?.exposure === id ||
+        scope === "person" && (stream.person === id || stream.direct?.owner === id) || scope === "session" && stream.session === id) drop(stream);
     }
   }
 
@@ -101,7 +106,7 @@ export function createRoomStreamAuthority(options: {
           return false;
         },
         renew(deadline: number) {
-          if (stream.valid && Number.isFinite(deadline)) stream.deadline = deadline;
+          if (stream.valid && !stream.direct && Number.isFinite(deadline)) stream.deadline = deadline;
         },
         release() {
           stream.valid = false;
@@ -134,12 +139,22 @@ interface AuthorityTable {
 }
 
 /**
- * The group stream proof reads only these authority inputs. Direct, invitation and notice
+ * Direct proofs also depend on the owner, room, grant and exposure. Invitation and notice
  * projections still authorize their own reads and do not use the room proof.
  */
 const authorityTables: readonly AuthorityTable[] = [
-  { table: "hub_people", scope: "person", key: "person", watched: ["person", "realm", "object_id", "status"],
-    ignored: ["display_name", "login_label", "last_checked_at"], insert: false },
+  { table: "hub_rooms", scope: "direct", key: "id", insert: false,
+    watched: ["id", "asker", "exposure_id", "owner_at_creation", "grant_id", "state", "created_at"], ignored: [] },
+  { table: "hub_grants", scope: "grant", key: "id", insert: false,
+    watched: ["id", "revision", "owner", "exposure_id", "exposure_revision", "approved_by", "approved_at",
+      "subject", "permissions", "starts_at", "expires_at", "state", "subject_kind", "subject_label", "include_nested"], ignored: [] },
+  { table: "hub_exposures", scope: "exposure", key: "id", insert: false,
+    watched: ["id", "fleet_id", "owner", "display_name", "revision", "state", "data_view_id", "allowed_tools",
+      "policy_digest", "frozen_through", "sharing_paused", "sharing_epoch", "personal_agent_id", "source_kind", "answer_only"],
+    ignored: ["updated_at"] },
+  { table: "hub_people", scope: "person", key: "person", watched: ["person", "realm", "object_id", "status", "last_checked_at"],
+    ignored: ["display_name", "login_label"], insert: false,
+    compare: column => column === "last_checked_at" ? "NEW.last_checked_at < OLD.last_checked_at" : different(column) },
   { table: "hub_sessions", scope: "session", key: "id",
     watched: ["id", "person", "token_hash", "state", "created_at", "expires_at", "directory_epoch", "seen_at"],
     ignored: [], insert: false, compare: column => column === "seen_at" ? "NEW.seen_at < OLD.seen_at" : different(column) },

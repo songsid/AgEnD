@@ -218,7 +218,7 @@ describe("S-327: cli.ts wires --go-back", () => {
     expect(at).toBeGreaterThan(0);
     expect(at).toBeLessThan(cli.indexOf("if (opts.resolve || opts.recover || opts.clear !== undefined) {"));
     expect(at).toBeLessThan(installer);
-    expect(cli.slice(at, at + 600)).toMatch(/--go-back takes no other update option[\s\S]*gateFleetControl\(DATA_DIR, "update", \{ yes: opts\.yes \}\)[\s\S]*await goBackFromCli\(opts\.goBack\);\s*return;/);
+    expect(cli.slice(at, cli.indexOf("if (opts.resolve || opts.recover || opts.clear !== undefined) {", at))).toMatch(/--go-back takes no other update option[\s\S]*gateFleetControl\(DATA_DIR, "update", \{ yes: opts\.yes \}\)[\s\S]*if \(process\.env\.AGEND_UPDATE_TX !== "1"\) \{[\s\S]*return;\s*\}\s*await goBackFromCli\(opts\.goBack\);\s*return;/);
   });
 
   it("goBackFromCli: S-230's real guard, an update marked running only through claimGoBackProgress, no stage written, no launchd", () => {

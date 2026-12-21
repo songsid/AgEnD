@@ -11,12 +11,16 @@ import { buildSettingsImpactSchema } from "../src/instance-config-impact.js";
 
 const schema = buildSettingsImpactSchema();
 let p: AppPage, fleet: any, i18n: any, museTokens: unknown[] = [], museReads = 0;
+let refusal: string | null = null;
 /** When set, the next muse-door read samples the tokens now and answers only once this resolves. */
 let holdNextRead: Promise<void> | null = null;
 const copied: string[] = [];
 const realFetch = (globalThis as any).fetch;
 const fakeFetch = async (path: string, init: { method?: string } = {}) => {
   const method = init.method ?? "GET";
+  if (method === "GET" && path === "/api/settings/muse-door" && refusal) {
+    return { ok: false, status: 403, json: async () => ({ error: refusal }) };
+  }
   if (method === "GET" && path === "/api/settings/muse-door" && holdNextRead) {
     museReads++;
     const sampled = { tokens: museTokens }, hold = holdNextRead;
@@ -44,7 +48,7 @@ beforeAll(async () => {
   i18n = await import("/assets/app-i18n.js");
 });
 afterAll(() => { i18n.setLang("en"); p.restore(); (globalThis as any).fetch = realFetch; });
-beforeEach(() => { copied.length = 0; museTokens = []; museReads = 0; holdNextRead = null; i18n.setLang("en"); });
+beforeEach(() => { copied.length = 0; museTokens = []; museReads = 0; refusal = null; holdNextRead = null; i18n.setLang("en"); });
 afterEach(async () => { await p.unmount(); });
 
 async function openMuse(hostname?: string, lang = "en", link: Record<string, unknown> = {}) {
@@ -64,6 +68,32 @@ async function openMuse(hostname?: string, lang = "en", link: Record<string, unk
   return { $, text };
 }
 
+describe("M-4724: Personal assistant token management", () => {
+  it.each([
+    ["en", "Tokens can only be managed on this computer's local dashboard.", "Couldn't save", "Create token"],
+    ["zh-TW", "只能在這台電腦的本機儀表板管理權杖。", "沒能儲存", "建立權杖"],
+  ])("explains the fixed-link 403 in %s and offers no creation action", async (lang, note, failed, create) => {
+    refusal = "muse_door_local_only";
+    const { text } = await openMuse("demo.example.org", lang);
+    expect(text()).toContain(note);
+    expect(text()).not.toContain(failed);
+    expect(text()).not.toContain(create);
+  });
+
+  it("keeps creation available locally even with a fixed link configured", async () => {
+    const { text } = await openMuse("demo.example.org");
+    expect(text()).toContain("Create token");
+    expect(text()).not.toContain("Tokens can only");
+  });
+
+  it("does not mislabel other refusals as local-only", async () => {
+    refusal = "other";
+    const { text } = await openMuse("demo.example.org");
+    expect(text()).toContain("Couldn't save");
+    expect(text()).not.toContain("Tokens can only");
+  });
+});
+
 describe("M-4378: the Personal assistant card's address", () => {
   it.each([
     ["en", "Personal assistant", "Connect your personal assistant (for example Muse, Grok Bot, Dot, Claude Duet) to this Fleet's agents."],
@@ -72,6 +102,9 @@ describe("M-4378: the Personal assistant card's address", () => {
     const w = await openMuse(undefined, lang);
     expect(w.$("museDoor").querySelector("h3").textContent).toBe(label);
     expect(w.text()).toContain(lead);
+    expect(w.text()).toContain(lang === "en" ? "Use one token for both connections." : "兩種連線方式共用同一個權杖。");
+    expect(w.text()).toContain("MCP");
+    expect(w.text()).toContain("WSS");
   });
   it("with a fixed hostname: https://<hostname>/mcp/fleet first, with Copy, and the cloud note; localhost after it", async () => {
     const w = await openMuse("https://Agend.Example.net/");

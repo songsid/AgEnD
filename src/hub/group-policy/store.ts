@@ -1,4 +1,5 @@
 /** Durable policy state; composed never-enabled. Activation still requires the confirmed impact/enrollment flow. */
+import { readHubSqlRow } from "../read-statement.js";
 import type Database from "better-sqlite3";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -37,7 +38,7 @@ export type HubGroupPolicyBinding = { readonly kind: "ready" } | {
 export function inspectHubGroupPolicyBinding(db: Database.Database, hubId: string, realm: string, generation: string): HubGroupPolicyBinding {
   try {
     const binding = initialGroupPolicy(realm, generation);
-    const row = db.prepare("SELECT hub_id, body FROM hub_group_policy WHERE singleton=1").get() as { hub_id: string; body: string } | undefined;
+    const row = readHubSqlRow(db, "SELECT hub_id, body FROM hub_group_policy WHERE singleton=1") as { hub_id: string; body: string } | undefined;
     if (!row || row.hub_id !== validated(identifier, hubId)) return { kind: "repair-required", legacy: false };
     const document = parseCanonicalPolicy(row.body), policy = document.policy;
     if (policy.realm !== binding.realm) return { kind: "repair-required", legacy: false };
@@ -61,7 +62,7 @@ export interface GroupCheckContext {
    * registration): read the directory now, as before, not the person's kept answer. Server-set only.
    */
   fresh?: true;
-  /** Opt in only for the HTTP agent and v2 room lists. Resource checks still verify active provenance. */
+  /** Opt in only for the HTTP agent and room lists and direct message history. Resource checks still verify active provenance. */
   listingRead?: true;
 }
 export type HubOperationalPolicy = HubCanonicalPolicy["policy"];

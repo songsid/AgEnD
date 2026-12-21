@@ -63,7 +63,7 @@ import { isOpenCodeLimit, readPauseReason, clearPausedMarker, writePausedMarker,
 import { writeBackgroundWorkEndedMarker } from "./background-work-ended.js";
 import { resolveTmuxLogicalSize, TmuxManager } from "./tmux-manager.js";
 import type { ClaudePromptObservation } from "./transcript-records.js";
-import { TranscriptMonitor } from "./transcript-monitor.js";
+import { claudeStatuslineBinding, TranscriptMonitor } from "./transcript-monitor.js";
 import { FollowLog } from "./workspace-follow.js";
 import { createTranscriptSource, type TranscriptSource } from "./transcript-sources.js";
 import { TranscriptTurnLedger, type TranscriptTurnEvent } from "./transcript-turns.js";
@@ -151,7 +151,7 @@ import {
 import type { TurnFingerprint } from "./backend/session-signals.js";
 import { codexLiveRowMatches } from "./backend/codex.js";
 import { codexPackageProblemMessage } from "./backend/codex-package.js";
-import { claudeConfigDirFor, claudeJsonPath, claudeProfileConfigDir, claudeProjectKey, claudeSwitchDialog, claudeSwitchTargetMatches } from "./backend/claude-code.js";
+import { claudeConfigDirFor, claudeJsonPath, claudeMcpSignin, claudeProfileConfigDir, claudeProjectKey, claudeSwitchDialog, claudeSwitchTargetMatches } from "./backend/claude-code.js";
 import { checkClaudeMcpAtLaunch, dismissClaudeMcpMissing, type McpMissing } from "./backend/claude-mcp-carry.js";
 import { MuseBackend } from "./backend/muse.js";
 import { BACKEND_LABELS, InteractionObservation, INTERACTION_CONFIRM_MS, sameInteractionOwner, type InteractionEvidence } from "./interaction-observation.js";
@@ -186,14 +186,14 @@ const WEB_THEME_IPC: Readonly<Record<string, string>> = Object.freeze({
 });
 /** The largest picture any slot may take (a card slot's ceiling; the fleet checks the limit in force): read no more. */
 const WEB_THEME_ASSET_MAX_BYTES = ASSET_UPLOAD_MAX_BYTES;
-const CROSS_INSTANCE_TOOLS = new Set(["hub_owner_note", "hub_policy", "hub_offer_policy", "hub_set_intro", "hub_room_status", "hub_room_list", "hub_room_post", "hub_room_history", "hub_room_members", "hub_people_search", "send_to_instance", "broadcast", "list_instances", "start_instance", "restart_instance", "create_instance", "delete_instance", "replace_instance", "request_information", "delegate_task", "report_result", "delivery_status", "describe_instance", CONNECTOR_CALL_TOOL]);
+const CROSS_INSTANCE_TOOLS = new Set(["hub_owner_note", "hub_policy", "hub_offer_policy", "hub_set_intro", "hub_room_status", "hub_room_list", "hub_room_post", "hub_room_history", "hub_room_members", "hub_people_search", "send_to_assistant", "send_to_instance", "broadcast", "list_instances", "start_instance", "restart_instance", "create_instance", "delete_instance", "replace_instance", "request_information", "delegate_task", "report_result", "delivery_status", "describe_instance", CONNECTOR_CALL_TOOL]);
 const SCHEDULE_TOOLS = new Set(["create_schedule", "list_schedules", "update_schedule", "delete_schedule"]);
 const DECISION_TOOLS = new Set(["post_decision", "list_decisions", "update_decision"]);
 const TASK_TOOL = "task";
 // Tools whose success proves the agent performed an outbound action this turn.
 // While any of these succeeded, a dead-MCP proxy reply would duplicate output.
 const TURN_OUTBOUND_TOOLS = new Set([
-  "reply", "react", "edit_message", "send_to_instance", "report_result",
+  "reply", "react", "edit_message", "send_to_assistant", "send_to_instance", "report_result",
   "request_information", "delegate_task", "broadcast",
 ]);
 // These actions reach the human-facing channel and satisfy reply-completion:
@@ -629,6 +629,7 @@ type SubmitProof = "submitted" | "stranded" | "unproven" | "unverifiable";
  * a redraw swallowed.
  */
 interface PaneEvidence {
+  working?: boolean;
   /** A positively owned Codex composer still contains an earlier AgEnD envelope; idle does not authorize appending. */
   unsubmittedAgendInput?: true;
   /** Metadata from this pre-input picture; committed only after a successful, still-owned input submission. */
@@ -2468,6 +2469,66 @@ export class Daemon extends EventEmitter {
     return this.usageLimitHold ? { ...this.usageLimitHold } : null;
   }
 
+  // M-4600 (#5372): a claude.ai connector's first use. Its `authenticate` tool call returns only once the connector is
+  // connected on the account (in claude.ai or the Claude app); until then the turn waits, silently — 28 minutes in the
+  // report, with no card or link anywhere. A live call still open after the grace below is listed in Needs you (an account
+  // already connected answers at once, so it never flashes); its own tool_result ends it.
+  static readonly CONNECTOR_SIGNIN_GRACE_MS = 10_000;
+  private readonly connectorAuthOpen = new Map<string, { connector: string; since: number; timer: ReturnType<typeof setTimeout> | null }>();
+  /** The connectors whose authenticate call waits past the grace now (Needs you lists them), the oldest first; null when none. */
+  connectorSignin(): { connectors: string[]; since: number } | null {
+    const waiting = [...this.connectorAuthOpen.values()].filter(c => c.timer === null).map(c => ({ connector: c.connector, since: c.since }));
+    // M-4720: Claude's own MCP sign-in modal, held on screen (claude-code.ts: claudeMcpSigninActive) — the same Needs-you item.
+    if (this.mcpSigninHeld) waiting.push(this.mcpSigninHeld);
+    waiting.sort((a, b) => a.since - b.since);
+    return waiting.length ? { connectors: [...new Set(waiting.map(c => c.connector))], since: waiting[0]!.since } : null;
+  }
+  /** M-4720: the server whose sign-in modal is held on screen and reported (its notice out); null when none. */
+  private mcpSigninHeld: { connector: string; since: number } | null = null;
+  /** M-4720: the identity (variant, server, question) of the sign-in modal being timed; a different one is a new hold. */
+  private mcpSigninParkId: string | null = null;
+  private setMcpSigninHeld(held: { connector: string; since: number } | null): void {
+    if (!held && !this.mcpSigninHeld) return;
+    this.mcpSigninHeld = held;
+    this.emit("connector_signin", { name: this.name, held: this.connectorSignin() !== null });
+  }
+  /** `mcp__claude_ai_Google_Drive__authenticate` → "Google Drive"; null for any other tool. */
+  static connectorOfAuthTool(name: string): string | null {
+    const m = /^mcp__claude_ai_(.+)__authenticate$/.exec(name);
+    return m ? m[1]!.replace(/_+/g, " ").trim() || null : null;
+  }
+  /** A live authenticate call: listed once it has waited the grace (from when Claude wrote it), unless its result comes first. */
+  private noteConnectorAuthCall(name: string, id: string, at: number | null): void {
+    const connector = Daemon.connectorOfAuthTool(name);
+    if (!connector || this.connectorAuthOpen.has(id)) return;
+    const since = at ?? Date.now();
+    const timer = setTimeout(() => {
+      const call = this.connectorAuthOpen.get(id);
+      if (!call || call.timer !== timer) return;
+      call.timer = null;
+      this.logger.info({ connector }, "Waiting for a claude.ai connector to be connected (its authenticate call has not returned)");
+      this.emit("connector_signin", { name: this.name, held: true });
+    }, Math.max(0, since + Daemon.CONNECTOR_SIGNIN_GRACE_MS - Date.now()));
+    timer.unref?.();
+    this.connectorAuthOpen.set(id, { connector, since, timer });
+  }
+  private noteConnectorAuthResult(id: string): void {
+    const call = this.connectorAuthOpen.get(id);
+    if (!call) return;
+    this.connectorAuthOpen.delete(id);
+    if (call.timer) { clearTimeout(call.timer); return; }   // answered within the grace: never listed
+    this.logger.info({ connector: call.connector }, "A claude.ai connector's authenticate call returned");
+    this.emit("connector_signin", { name: this.name, held: this.connectorSignin() !== null });
+  }
+  /** A new turn, a new transcript, or the agent stopping: no authenticate call of the old one is waiting any more. */
+  private clearConnectorSignin(): void {
+    const listed = this.connectorSignin() !== null;
+    for (const call of this.connectorAuthOpen.values()) if (call.timer) clearTimeout(call.timer);
+    this.connectorAuthOpen.clear();
+    if (listed) this.emit("connector_signin", { name: this.name, held: false });
+  }
+
+
   /** #2834: Claude's account is out of API credits — its own record; the same pause as the pane pattern it replaces. */
   static readonly CREDIT_BALANCE_LOW = CLAUDE_CREDIT_BALANCE_LOW;
   /** #2834 (#816): Claude's usage-limit auto-continue note, as it records it (`system` / `informational`). */
@@ -2477,8 +2538,8 @@ export class Daemon extends EventEmitter {
   static readonly USAGE_LIMIT_RESET = /^Usage limit reset\b/i;
   /** Repeats of one usage pause ("reached again" every few minutes) collapse into the first notice for this long. */
   static readonly USAGE_PAUSE_NOTICE_WINDOW_MS = 30 * 60_000;
-  /** The usage-pause notice told last: when (monotonic), Claude's words for the reset, and that reset (wall clock). */
-  private usagePauseNotice: { at: number; when: string; resetAt: number | null } | null = null;
+  /** The usage-pause notice told last: when (monotonic and wall clock), Claude's words for the reset, and that reset (wall clock). */
+  private usagePauseNotice: { at: number; wallAt: number; when: string; resetAt: number | null } | null = null;
 
   /** Coarse status for the representative quota hint; never exports model names or transcript text. */
   quotaPaused(): boolean {
@@ -2487,6 +2548,16 @@ export class Daemon extends EventEmitter {
     return !!pause && (pause.resetAt === null
       ? performance.now() - pause.at < Daemon.USAGE_PAUSE_NOTICE_WINDOW_MS
       : Date.now() < pause.resetAt);
+  }
+
+  /** M-4863 (#5607): active Claude usage-pause window details for Needs you account grouping (null when not active). */
+  usagePauseInfo(): { since: number; resetAt: number | null } | null {
+    const pause = this.usagePauseNotice;
+    if (!pause) return null;
+    const active = pause.resetAt === null
+      ? performance.now() - pause.at < Daemon.USAGE_PAUSE_NOTICE_WINDOW_MS
+      : Date.now() < pause.resetAt;
+    return active ? { since: pause.wallAt, resetAt: pause.resetAt } : null;
   }
 
   /** #3186 review: the lifecycle's second opinion dropped the notice (usage has capacity): nothing was told. */
@@ -2519,7 +2590,7 @@ export class Daemon extends EventEmitter {
       this.logger.debug({ when }, "Claude usage-limit note repeats a pause already told — collapsed");
       return;
     }
-    this.usagePauseNotice = { at: now, when, resetAt };
+    this.usagePauseNotice = { at: now, wallAt: wallNow, when, resetAt };
     this.emit("pty_error", { name: this.name, type: "quota", action: "notify", verifyQuota: true, skipCooldown: true, skipRecoveryWait: true,
       message: `Claude Code usage limit reached — paused; continuing automatically ${when}`,
       notice: quotaPausedLine("Claude", "usage", claudeResetTime(when)) });
@@ -2742,6 +2813,7 @@ export class Daemon extends EventEmitter {
    */
   private noteClaudePrompt(_prompt?: ClaudePromptObservation): void {
     ++this.transcriptEventSeq;
+    this.clearConnectorSignin();   // M-4600: a new turn supersedes the old one: none of its authenticate calls waits now
   }
 
   /**
@@ -3084,6 +3156,8 @@ export class Daemon extends EventEmitter {
     return since === null ? null : now - Math.max(since, this.transcriptActivityAt);
   }
   private requestContextHelper?:RequestContextHelperAdmission;
+  // Set by host lifecycle only. Respawns and wakes also need their own receipt.
+  reserveCodexProcess?: () => { started(pid: number | null | undefined): void };
   private requestContextStartupResources?: {
     pending:number; unknown:boolean;
     windows:Array<{session:string;window:string;pid:number}>;
@@ -4360,6 +4434,7 @@ export class Daemon extends EventEmitter {
         this.recordToolProgress(name, input);
       });
       this.transcriptMonitor.on("tool_result", (name: string, _output: unknown) => {
+        this.noteConnectorAuthResult(name);   // `name` is the tool_use id here
         this.recordRecentEvent({ type: "tool_result", name });
         // The tool finished; whatever comes next has not started yet. Better to
         // show only elapsed time than to leave a stale "Bash: npm test" on screen.
@@ -4368,6 +4443,12 @@ export class Daemon extends EventEmitter {
       this.transcriptMonitor.on("api_error", (text: string, status: number | null, at: number | null, errorKind: string | null) =>
         this.noteClaudeApiError(text, status, errorKind, at));
       this.transcriptMonitor.on("system_informational", (text: string, at: number | null) => this.noteClaudeInformational(text, at));
+      // M-4600: live calls only (a resumed transcript's history never seeds a sign-in: the monitor drops it as history).
+      this.transcriptMonitor.on("connector_auth_call", (name: string, id: string, at: number | null) => this.noteConnectorAuthCall(name, id, at));
+      // M-4600: a new transcript — a new session, or Claude's own move to another file (Prism on #5373: an automatic path
+      // change emits workspace_reset only): no authenticate call of the old one is waiting.
+      this.transcriptMonitor.on("reset", () => this.clearConnectorSignin());
+      this.transcriptMonitor.on("workspace_reset", () => this.clearConnectorSignin());
       this.transcriptMonitor.on("user_prompt", (prompt?: ClaudePromptObservation) => this.noteClaudePrompt(prompt));
       this.transcriptMonitor.on("model_answer", () => this.noteClaudeAnswer());
       this.transcriptMonitor.on("assistant_text", (text: string) => {
@@ -5861,12 +5942,21 @@ export class Daemon extends EventEmitter {
       }
       reason = "observer-rejected";
       if (!this.observeInteractionPane(pane, captureAt, captureMono, dialogs, order)) return false;
-      const input = this.inputRegion(pane);
-      reason = "composer-unreadable";
-      if (!input) return false;
-      // M-4268: a draft or queued text in the box waits its turn: the notice stays owed and a later scan pastes it.
-      reason = "composer-not-empty";
-      if (input.text.trim() || input.collapsedPastes || input.queued) return false;
+      if (this.readsInput()) {
+        const input = this.inputRegion(pane);
+        reason = "composer-unreadable";
+        if (!input) return false;
+        // M-4268: a draft or queued text in the box waits its turn: the notice stays owed and a later scan pastes it.
+        reason = "composer-not-empty";
+        if (input.text.trim() || input.collapsedPastes || input.queued) return false;
+      } else {
+        // M-4879: backends without a structural input reader (e.g. OpenCode 2) wait until their ready prompt is back
+        // and not busy before pasting a deferred dialog notice.
+        const ready = this.backend?.getReadyPattern?.();
+        const busy = this.backend?.getBusyPattern?.();
+        reason = "pane-not-ready";
+        if ((busy && busy.test(pane)) || (ready && !ready.test(pane))) return false;
+      }
       reason = "paste-failed";
       return true;
     };
@@ -6417,7 +6507,13 @@ export class Daemon extends EventEmitter {
     };
     const takeCheckpoint = () => {
       owner = launchIdentity(this.interactionOwner());
-      const path = this.logTranscriptPath();
+      let path = this.logTranscriptPath();
+      // ClassicBot rooms skip the Claude transcript monitor. Read the live status hook at the
+      // paste, never a cached path from before a profile switch. Fleet still checks this path.
+      if (!path && this.config.lightweight && (this.config.backend ?? "claude-code") === "claude-code") {
+        const launch = this.backend?.modelObservationLaunch?.();
+        if (launch) path = claudeStatuslineBinding(this.instanceDir, launch)?.transcriptPath ?? null;
+      }
       checkpoint = null;
       if (!path) return;
       try { const st = statSync(path); checkpoint = { path, ino: st.ino, size: st.size }; } catch { checkpoint = null; }
@@ -6572,6 +6668,28 @@ export class Daemon extends EventEmitter {
       notifyWritten,
       msg.context_reset === "clear" || msg.context_reset === "compact" ? msg.context_reset : undefined,
     );
+  }
+
+  /** A busy switch may have timed out with a stale idle badge. Require a fresh
+   * pane and retain a synchronous veto until the fleet actually stops this CLI. */
+  async codexSwitchRestartIdle(): Promise<(() => boolean) | null> {
+    const tmux = this.tmux, owner = this.interactionOwner(), epoch = this.deliveryEpoch;
+    const turn = this.turnReplyGuard.snapshot(), revision = this.requestContextPendingWork.revision;
+    const current = () => {
+      const state = this.requestContextLaunchObservation();
+      return this.tmux === tmux && sameInteractionOwner(owner, state.observation.owner)
+        && this.deliveryEpoch === epoch && this.requestContextPendingWork.revision === revision
+        && !state.starting && !state.stopping && !this.runtimeMonitorsFrozen && !this.pendingWork.hasPendingWork()
+        && !state.transcriptOpen && !state.queuedInputs && !state.paneWriteBusy && !state.pendingCalls && !state.responseWaiters
+        && state.observation.executionState === "idle" && state.observation.backgroundWork !== true
+        && state.observation.turn?.generation === turn?.generation
+        && (!state.observation.turn || state.observation.turn.cancelled || state.observation.turn.completionDelivered);
+    };
+    if (!tmux || !current()) return null;
+    const pane = await tmux.capturePane(2000).catch(() => null);
+    if (!pane || !current() || !this.paneAuthoritativelyIdle(pane) || this.inputTransientInPane(pane)
+      || this.backend?.backgroundWorkRunning?.(pane) === true) return null;
+    return current;
   }
 
   /**
@@ -6994,6 +7112,7 @@ export class Daemon extends EventEmitter {
   async stop(options: { nativePane?: "detach" | "close"; preserveWorkspace?: boolean } = {}): Promise<void> {
     this.publishWorkingState("before_stop");
     this.logger.info("Stopping daemon instance");
+    this.clearConnectorSignin();   // M-4600: the agent stops (or restarts): its waiting sign-in goes with it
     this.clearQuitRelaunchWatch();
     this.fenceDeliveryWritesForStop();
     this.requestContextHelper?.revoke();
@@ -7963,6 +8082,8 @@ export class Daemon extends EventEmitter {
       // the last tool pinned to the progress line for the rest of the session.
       this.publishActivity(null);
       this.resetToolProgress();
+      // M-4600 (leader): NOT the connector sign-in — during that very wait the pane can look idle, and the person still
+      // needs the notice. It clears on its authenticate call's result, a new turn, or a restart/stop.
       // Must run before the mcpRestartPending branch below: the pane text is the
       // only copy of the answer, and the revival restart is about to clear it.
       if (acceptedIdle) this.maybeProxyReplyOnTurnEnd(pane);
@@ -8617,11 +8738,24 @@ export class Daemon extends EventEmitter {
     this.broadcastFleetMessage({ type: "turn_activity", instanceName: this.name, at: now });
   }
 
+  // #5553: one successful idle Enter can own only the next working → settled idle edge.
+  // This is a presentation hint, never a consumed receipt or authority to forward.
+  private turnSubmit?: { id: string; attempt: number; current: () => boolean; started: boolean; until: number };
+
+  private tracksWorkingSubmit(): boolean {
+    return this.backend?.binaryName === "agy" || this.backend?.binaryName === "muse";
+  }
+
   /**
    * M-3239: on the pane's idle edge, after a moment for the transcript's last lines: the turn's final text, when it
    * messaged no one — the fleet tells the dispatcher of a claimed card if that text asks a question.
    */
   private noteTurnEdge(state: string): void {
+    if (this.turnSubmit && state !== "idle") {
+      if (state === "working" && !this.turnSubmit.started && Date.now() <= this.turnSubmit.until && this.turnSubmit.current()) {
+        this.turnSubmit.started = true;
+      } else this.turnSubmit = undefined;
+    }
     if (state !== "idle") {
       if (this.turnEndTimer) { clearTimeout(this.turnEndTimer); this.turnEndTimer = null; }
       if (state === "working") {this.turnWatch.begin(Date.now());this.hubRoomTurnActivityStart??=this.hubRoomTranscriptActivity;{const hubTurn=this.hubAnswerTurn;if(hubTurn)hubTurn.sawWorking=true;}}
@@ -8635,6 +8769,12 @@ export class Daemon extends EventEmitter {
     this.turnEndTimer = setTimeout(() => {
       this.turnEndTimer = null;                                        // a working edge before this cancels it: the turn went on
       const turn = this.turnWatch.end();
+      const submitted = this.turnSubmit;
+      this.turnSubmit = undefined;
+      if (turn && submitted?.started && submitted.current()) {
+        try { this.deliveryOutbox?.clearTurnAttention?.(submitted.id, this.bootId, submitted.attempt); }
+        catch (err) { this.logger.warn({ err }, "Could not retire delivery alert"); }
+      }
       // A Claude/Codex compaction spinner is not a completed model turn. Require fresh tool/text evidence.
       const bin=this.backend?.binaryName,needsTranscript=bin==="claude"||bin==="codex";
       const realWork=!needsTranscript||this.hubRoomTurnActivityStart!==null&&this.hubRoomTranscriptActivity>this.hubRoomTurnActivityStart;
@@ -9982,18 +10122,20 @@ export class Daemon extends EventEmitter {
     receiptId: string;
     prepare: (presentation: HumanPresentation) => { wire: string; meta: Record<string, string> };
     abandon?: () => void;
+    emptyWebChat?: () => boolean;
     prepared?: { wire: string; meta: Record<string, string>; stamp: HumanReminderStamp };
   }>();
   private humanReminderAttempts = new Map<string, HumanReminderStamp>();
 
   /** Manager-owned admission capability. Never derived from a body marker. */
   registerHumanReceiptPreparation(receiptId: string,
-    prepare: (presentation: HumanPresentation) => { wire: string; meta: Record<string, string> }, abandon?: () => void): string {
+    prepare: (presentation: HumanPresentation) => { wire: string; meta: Record<string, string> }, abandon?: () => void,
+    emptyWebChat?: () => boolean): string {
     this.humanPreparations ??= new Map();
     this.humanReminderAttempts ??= new Map();
     this.humanReminders ??= new HumanReminderState();
     const token = randomUUID();
-    this.humanPreparations.set(token, { receiptId, prepare, abandon });
+    this.humanPreparations.set(token, { receiptId, prepare, abandon, emptyWebChat });
     return token;
   }
 
@@ -10010,10 +10152,10 @@ export class Daemon extends EventEmitter {
     if (!meta.human_prepare_token) return fallback;
     const preparation = this.humanPreparations.get(meta.human_prepare_token);
     if (!preparation || preparation.receiptId !== meta.human_receipt_id) throw new Error("Human delivery preparation is unavailable");
-    const stamp = preparation.prepared?.stamp ?? this.humanReminders.prepare(preparation.receiptId);
+    const stamp = preparation.prepared?.stamp ?? this.humanReminders.prepare(preparation.receiptId, preparation.emptyWebChat?.());
     if (!this.humanReminders.current(stamp)) throw new Error("Human delivery context changed");
     const dialect = this.compactInboundInstructions ? "compact" : "legacy";
-    const prepared = preparation.prepared ?? { ...preparation.prepare({ dialect, replyHint: stamp.replyHint, escape: true,
+    const prepared = preparation.prepared ?? { ...preparation.prepare({ dialect, replyHint: stamp.replyHint, quickReplyHint: stamp.quickReplyHint, escape: true,
       ...(this.inboundCompatibilityPending ? { compatibilityNotice: "[system:headers] " + INBOUND_HEADER_RULE } : {}) }), stamp };
     preparation.prepared = prepared;
     Object.assign(meta, prepared.meta);
@@ -11955,6 +12097,7 @@ export class Daemon extends EventEmitter {
   private retireParkedNotice(owner: "parked" | "answer"): void {
     if (this.parkedNoticeOut !== owner) return;
     this.parkedNoticeOut = null;
+    if (owner === "parked") this.setMcpSigninHeld(null);   // M-4720: the sign-in modal's Needs-you item goes with its notice
     this.emit("dialog_unparked", { name: this.name });
   }
 
@@ -11967,14 +12110,29 @@ export class Daemon extends EventEmitter {
       this.heldReasonLoggedKey = null;
       this.dialogParkedInteractionEpisode = null;
       this.dialogParkedReported = false;
+      this.mcpSigninParkId = null;
       // #2897: whatever it posted is out of date — the fleet takes its notices back.
       this.retireParkedNotice("parked");
+      this.setMcpSigninHeld(null);
       return;
     }
     const key = Daemon.dialogKey(dialog);
     const interaction = this.getInteractionSnapshot();
     const episode = this.interactionDialogKey === key ? interaction.episode : null;
+    // M-4720 (Prism #5438 P2): one sign-in modal replaced by another (a different server or question) under the same
+    // pattern key is a new hold — the old one's notice and Needs-you item go now, and the new one waits its own delay.
+    const signin = dialog.parkedAdvice === "claude-mcp-signin" ? claudeMcpSignin(pane) : null;
+    if (signin && this.mcpSigninParkId !== null && signin.identity !== this.mcpSigninParkId && this.dialogParkedKey === key) {
+      this.retireParkedNotice("parked");
+      this.setMcpSigninHeld(null);
+      this.dialogParkedSince = 0;
+    }
+    if (signin) this.mcpSigninParkId = signin.identity;
+    else if (dialog.parkedAdvice !== "claude-mcp-signin") this.mcpSigninParkId = null;
     if (episode !== null && this.dialogParkedInteractionEpisode !== null && episode !== this.dialogParkedInteractionEpisode) {
+      // M-4720: a new episode of the sign-in modal is a new hold — its old notice and Needs-you item go, timed afresh.
+      if (dialog.parkedAdvice === "claude-mcp-signin") this.retireParkedNotice("parked");
+      this.setMcpSigninHeld(null);
       this.dialogParkedSince = 0;
     }
     if (episode !== null) this.dialogParkedInteractionEpisode = episode;
@@ -12000,6 +12158,7 @@ export class Daemon extends EventEmitter {
         ...(dialog.parkedAdvice ? { advice: dialog.parkedAdvice } : {}),
         ...(episode !== null && interaction.kind ? { kind: interaction.kind, episode, backend: this.config.backend ?? "claude-code" } : {}),
         ...(unrecognised ? { unrecognised: true, question: this.unrecognisedPrompt?.shape.question ?? null } : {}) });
+      if (signin) this.setMcpSigninHeld({ connector: signin.server, since: this.dialogParkedSince });
     }
   }
 
@@ -12886,6 +13045,8 @@ export class Daemon extends EventEmitter {
     onInputHeld?: (why: EnterHeldReason) => void,
     acceptsDraft?: (pane: string) => boolean,
   ): Promise<boolean> {
+    // Muse's routine second Enter belongs to the same paste.
+    if (phase !== "queue-less-defensive-retry") this.turnSubmit = undefined;
     if (!(await this.waitForInputTransientToClear(phase))) return false;
     return this.sendDeliveryEnterAfterAvailability(phase, stillCurrent, durableAttempt, onInputHeld, acceptsDraft);
   }
@@ -13054,6 +13215,7 @@ export class Daemon extends EventEmitter {
 
   /** A pre-existing native busy-paste race: retry bytes only after an exact, owned zero-input acknowledgement. */
   private async sendDeliveryPaste(text: string, stillCurrent?: () => boolean): Promise<boolean> {
+    this.turnSubmit = undefined;
     const pane = this.tmux!, native = this.nativePaneLifecycle;
     if (!native) return pane.pasteBuffer(text);
     const backend = this.backend, generation = this.spawnGeneration, fence = this.launchFenceEpoch, windowId = pane.getWindowId();
@@ -13494,6 +13656,20 @@ export class Daemon extends EventEmitter {
         if (steerComposerProof && performance.now() > steerEnterDeadline) return this.failDelivery(verdict, status, "submit-enter", "pre-enter-deadline");
         return this.failDelivery(verdict, status, "submit-enter", "tmux-send-keys-failed");
       }
+      // An immediate new busy frame can prove submission even if the echo has
+      // scrolled away. Only an owned, single idle paste in an empty pane qualifies.
+      const workingSubmit = attempt === 1 && !nativeOwner && !rawPaste && !steer && !handingOffToNativeQueue
+        && !humanAttempt && !humanVerificationId && !!signature.takenMarker && !!windowId && this.tracksWorkingSubmit()
+        && pasteBaseline?.working === false && pasteBaseline.inputEmpty && pasteBaseline.queueKnown
+        && !pasteBaseline.queued && !pasteBaseline.payload
+        ? () => steerCurrent() && tmuxAtWrite?.getWindowId() === windowId : undefined;
+      if (workingSubmit && durableAttempt && workingSubmit()) {
+        // #5553: a swallowed Enter followed by an unattributed turn within 10s
+        // can still retire the display-only alert. The row remains uncertain in
+        // delivery_status, with no consumption, retry or forwarding authority.
+        this.turnSubmit = { id: durableAttempt.deliveryId, attempt: durableAttempt.attemptNo,
+          current: workingSubmit, started: false, until: Date.now() + 10_000 };
+      }
       this.commitPreInputQuotaHistory(pasteBaseline);
       // The proof's whole budget, from the Enter: every capture and dialog probe inside it, a late answer dropped.
       const steerProofDeadline = performance.now() + NATIVE_QUEUE_PASTE_VERIFY_MS + POST_ENTER_PROOF_WINDOW_MS;
@@ -13790,6 +13966,7 @@ export class Daemon extends EventEmitter {
           pasteBaseline,
           "idle-to-busy-retry",
           !rawPaste,
+          workingSubmit,
         );
         if (becameBusy) {
           if (status) this.emit("message_confirmed", status); // ✅
@@ -13946,6 +14123,7 @@ export class Daemon extends EventEmitter {
     baseline: PaneEvidence | null,
     retryPhase: string,
     allowRecoveryEnter = true,
+    workingSubmit?: () => boolean,
   ): Promise<boolean> {
     // The window this confirmation is about (#1490). The waits below can span a recoverWindow, which replaces
     // this.tmux with a new TmuxManager, so its identity (with the spawn generation) is the fence. A recovery Enter or
@@ -13980,7 +14158,8 @@ export class Daemon extends EventEmitter {
       // proves a swallowed Enter only once it outlasts the window; an early one is polled through. Codex keeps its rule.
       const strandMustPersist = !!this.backend?.readInputRow;
       for (;;) {
-        proof = await proofNow();
+        proof = await this.confirmSubmitted(signature, baseline, current, workingSubmit
+          ? () => Date.now() <= firstDeadline && workingSubmit() : undefined);
         if (!current()) return false;
         if (proof === "submitted") return true;
         if ((proof === "stranded" && !strandMustPersist) || Date.now() >= firstDeadline) break;
@@ -14046,7 +14225,7 @@ export class Daemon extends EventEmitter {
   }
 
   private async confirmSubmitted(
-    signature: SubmissionSignature, baseline: PaneEvidence | null, owned?: () => boolean,
+    signature: SubmissionSignature, baseline: PaneEvidence | null, owned?: () => boolean, workingSubmit?: () => boolean,
   ): Promise<SubmitProof> {
     // `owned`: the attempt's window fence (#1514 review), asked before the capture and again before judging it —
     // judging can retire the spawn's input guard, so a capture of a replaced window must not even be judged.
@@ -14058,6 +14237,15 @@ export class Daemon extends EventEmitter {
     if (owned && !owned()) return "unproven";
     const onPane = pane === null ? "unproven" : this.judgeSubmission(pane, signature, baseline);
     if (onPane === "submitted") return onPane;
+    // Only the initial live viewport can prove the transition. Never use scrollback,
+    // a retry, or this fallback for a human receipt. A draft or queue vetoes it.
+    if (workingSubmit && pane && onPane === "unproven" && workingSubmit()) {
+      const seen = this.paneEvidence(pane, signature);
+      if (seen.working && seen.inputEmpty && seen.queueKnown && !seen.queued
+        && !this.backend?.getRuntimeDialogs?.().some(d => Daemon.dialogMatches(d, pane))) {
+        return this.submittedProof();
+      }
+    }
     const t = signature.transcript;
     const found = await this.transcriptLook(signature);
     if (t?.validate && !await t.validate()) return "unproven";
@@ -14348,9 +14536,10 @@ export class Daemon extends EventEmitter {
       queued: this.backend?.readInputRow
         ? (input?.queued ? input.queuedEntries ?? 1 : 0)
         : marker ? pane.split(/\r?\n/).filter(row => marker.test(row)).length : 0,
-      payload: countOccurrences(pane.replace(/\s+/g, ""), signature.value),
+      payload: countOccurrences((this.backend?.submissionEvidencePane?.(pane) ?? pane).replace(/\s+/g, ""), signature.value),
       strandedInput: input != null && inputShowsPastedText(input.text, signature.value),
       collapsedPastes: input?.collapsedPastes ?? 0,
+      working: this.tracksWorkingSubmit() && this.backend?.getBusyPattern?.()?.test(pane),
       inputReadable: input != null,
       inputEmpty: input != null && input.text === "" && !input.collapsedPastes,
       queueKnown: input?.queueKnown !== false,
@@ -14462,11 +14651,21 @@ export class Daemon extends EventEmitter {
     }
     if (current && !current()) return false;
     this.rememberPaste(text, pasteGeneration);
-    const acceptsDraft = pasteOutcome ? (pane: string) => {
-      const input = this.inputRegion(pane);
-      return !!input && !input.queued && !input.collapsedPastes
-        && input.text.replace(/\s+/g, "") === text.replace(/\s+/g, "");
-    } : undefined;
+    const acceptsDraft = pasteOutcome
+      ? this.readsInput()
+        ? (pane: string) => {
+            const input = this.inputRegion(pane);
+            return !!input && !input.queued && !input.collapsedPastes
+              && input.text.replace(/\s+/g, "") === text.replace(/\s+/g, "");
+          }
+        : (pane: string) => {
+            // M-4879: without a structural input reader, still run sendDeliveryEnterAfterAvailability's live-dialog
+            // guard and require the pane to stay ready (not busy) right before sending Enter.
+            const ready = this.backend?.getReadyPattern?.();
+            const busy = this.backend?.getBusyPattern?.();
+            return (!busy || !busy.test(pane)) && (!ready || ready.test(pane));
+          }
+      : undefined;
     await new Promise(r => setTimeout(r, NORMAL_ENTER_SETTLE_MS));
     if (!(await this.sendDeliveryEnter(label, current, undefined, undefined, acceptsDraft))) return false;
     this.commitPreInputQuotaHistory(baseline);
@@ -14499,7 +14698,7 @@ export class Daemon extends EventEmitter {
       // exists to remove — visible text is also what a strand looks like.
       if (this.systemPasteOptions().retryEnter) {
         await new Promise(r => setTimeout(r, 1_000));
-        await this.sendDeliveryEnter(`${label}-defensive-retry`, current);
+        await this.sendDeliveryEnter(`${label}-defensive-retry`, current, undefined, undefined, acceptsDraft);
       }
       return true; // best effort, exactly as before — nothing here is verified
     }
@@ -14524,7 +14723,7 @@ export class Daemon extends EventEmitter {
         if (!(await this.sendDeliveryEnterAfterAvailability(retryPhase, current, undefined, undefined, acceptsDraft))) return false;
       } else {
         // Row-only backends retain their ordinary availability wait and retry.
-        if (!(await this.sendDeliveryEnter(retryPhase, current))) return false;
+        if (!(await this.sendDeliveryEnter(retryPhase, current, undefined, undefined, acceptsDraft))) return false;
       }
       proof = await this.confirmSubmitted(signature, baseline);
       if (current && !current()) return false;
@@ -15423,6 +15622,7 @@ export class Daemon extends EventEmitter {
     // #2897: a relaunched CLI shows none of the old dialogs — whatever notice was out for one is out of date.
     // A dialog still tracked when the new CLI shows it again is reported afresh (its old notice is gone).
     if (this.parkedNoticeOut) { this.parkedNoticeOut = null; this.dialogParkedReported = false; this.emit("dialog_unparked", { name: this.name }); }
+    this.setMcpSigninHeld(null);   // M-4720: a relaunched CLI shows no sign-in modal
     this.cancelCapacityNudge("the instance was stopped, paused or respawned");
     this.lastErrorEpisode = null;
     this.quotaReplay = null;
@@ -16733,6 +16933,7 @@ export class Daemon extends EventEmitter {
     admit();
     let windowId: string;
     this.assertSessionOomAdmission();
+    const codexReceipt = this.reserveCodexProcess?.();
     const retirementResources=this.requestContextStartupResources;
     if(retirementResources)retirementResources.pending++;
     try {
@@ -16747,10 +16948,13 @@ export class Daemon extends EventEmitter {
       windowId = await this.tmux!.createWindow(cmd, resolvedCwd, this.name);
       if (retired && retired !== windowId) this.controlClient?.unregisterWindow(retired);
     }
-    if(retirementResources){
-      const pid=await this.paneHost.getPanePid(this.tmuxSessionName,windowId);
-      if(!pid||!Number.isSafeInteger(pid)||pid<=1)throw Error("Request startup process identity unavailable");
-      retirementResources.windows.push({session:this.tmuxSessionName,window:windowId,pid});
+    if (codexReceipt || retirementResources) {
+      const pid = await this.paneHost.getPanePid(this.tmuxSessionName, windowId).catch(() => null);
+      codexReceipt?.started(pid);
+      if (retirementResources) {
+        if (!pid || !Number.isSafeInteger(pid) || pid <= 1) throw Error("Request startup process identity unavailable");
+        retirementResources.windows.push({session:this.tmuxSessionName,window:windowId,pid});
+      }
     }
     }catch(error){if(retirementResources)retirementResources.unknown=true;throw error;}
     finally{if(retirementResources)retirementResources.pending--;}

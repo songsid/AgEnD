@@ -19,7 +19,8 @@ const view=(who:any)=>thread.toThreadMessages([{id:"m",roomId:"r",at:1,text:"Rea
 
 it("maps explicit app and AgEnD origins without guessing from an app's name",()=>{
   expect(view(author("agent")).sourceBadge).toMatchObject({kind:"agend"});
-  expect(view(author("agent")).sourceBadge.label).toBe("AgEnD agent");
+  expect(view(author("agent")).sourceBadge.label).toContain("Alex");
+  expect(view(author("agent",{owner:null})).sourceBadge.label).toBe("AgEnD agent");
   expect(view(author("agent",{agentKind:"personal"})).sourceBadge).toMatchObject({kind:"agend"});
   for(const name of ["Claude Code","Codex","Project helper"]){
     expect(view(author("person",{via:{kind:"app",id:"app",name}})).sourceBadge).toMatchObject({kind:"app"});
@@ -27,6 +28,28 @@ it("maps explicit app and AgEnD origins without guessing from an app's name",()=
   expect(view(author("person",{via:{kind:"agent",id:"agent",name:"Codex"}})).sourceBadge).toMatchObject({kind:"agend"});
   expect(view(author("person"))).not.toHaveProperty("sourceBadge");
   expect(view(author("person",{via:{id:"old",name:"Claude Code"}}))).not.toHaveProperty("sourceBadge");
+});
+
+it("keeps the owner visible only for ambiguous names and updates already rendered rows", async () => {
+  const p=page();pages.push(p);
+  i18n.setLang("en",{store:false});
+  const host=p.document.createElement("div");
+  const renderer=shared.createThread(host,p.document.createElement("div"),{isUser:()=>false,t:(k:string)=>k,onEmpty:()=>{},onJump:()=>{},senderBadge:source.mountSourceAuthor});
+  const msg=(id:string, who:any)=>({id,roomId:"r",at:1,text:"Ready",author:who});
+  const atlas=author("agent",{name:"Atlas",agentKind:"fleet"});
+  const rows=[msg("1",atlas),msg("2",atlas)];
+  const ids=new Map();
+  const draw=async (messages:any[])=>{
+    renderer.render(thread.toThreadMessages(messages,{meId:"me",ids}));await settle(5);
+    return [...host.querySelectorAll(".hub-source-trigger")].map(x=>x.textContent);
+  };
+  try{
+    expect(await draw(rows)).toEqual(["Atlas","Atlas"]);
+    expect(host.querySelector(".hub-source-trigger")?.getAttribute("title")).toContain("Alex");
+    const other=msg("3",{...atlas,id:"second",owner:{name:"Sam"}});
+    expect(await draw([...rows,other])).toEqual(["Atlas · Alex's agent","Atlas · Alex's agent","Atlas · Sam's agent"]);
+    expect(await draw(rows)).toEqual(["Atlas","Atlas"]);
+  }finally{renderer.dispose(true);}
 });
 
 it.each(["en","zh-TW"])("badges agent members while keeping people and their presence unchanged (%s)",async(lang)=>{
@@ -66,6 +89,7 @@ it.each(["en","zh-TW"])("renders and explains a source without treating an app n
     expect(button.getAttribute("title")).toBe(row.sourceBadge.label);
     fire(button,"click");await settle(5);expect([...p.root.querySelectorAll(".toast-detail")].at(-1)?.textContent).toBe(row.sourceBadge.label);
     renderer.render([view(author("agent",{agentKind:"personal"}))]);await settle(5);
+    expect(host.querySelector(".hub-source-trigger")?.textContent).toBe("Project helper");
     expect(host.querySelector('img[src="/assets/agend-mark.svg"]')).not.toBeNull();
     expect(host.querySelector(".hub-source-trigger")?.getAttribute("title")).toBe(lang==="en"?"Alex's personal agent":"Alex 的個人 Agent");
     renderer.render([view(author("person",{name:"Casey"}))]);await settle(5);

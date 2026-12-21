@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { policyRecourseChoices } from "./codex-policy-recourse-copy.js";
 import type { ModelSwitch } from "./claude-model-observation.js";
 /**
@@ -47,6 +48,10 @@ export interface NeedsYouItem {
     /** M-4558: no discard digest could be made (a nested repository, or a worktree that couldn't be read): Discard keeps
      *  it until the person has cleaned it up. */
     unchecked?: true };
+  /** Digest only. The web gets the count and range, never a writable list of IDs. */
+  deliveryIds?: readonly string[];
+  deliveryCount?: number;
+  newestSince?: number;
   /** missed (Telegram downtime): the persisted row; Acknowledge offered. */
   missedId?: string;
   /** auth_paused (#2233): the login the dashboard can sign in for it (its backend, and its credential profile). */
@@ -77,6 +82,7 @@ export interface NeedsYouItem {
    * P2's fallback; otherwise the item opens the agent's chat, where it asks. Never the question or the asker. Each choice's
    * `text` is exactly what a press saves; the page shows it before the press, as P2's chat card does.
    */
+  hubAccessUrl?: string;
   hubPolicy?: { holdId: string; count: number; expiresAt: number; choiceId?: string; choices?: Array<{ level: 1 | 2 | 3; title: string; text: string }> };
   /** M-3632: held Hub work the owner may send back through the Hub's checks (Needs you → "Try again"). */
   hubRetry?: true;
@@ -92,20 +98,52 @@ export interface NeedsYouItem {
   signInChecklist?: { backend: string };
   /** M-3749: the missing MCP servers and the profiles, for each surface to word in its own language (detail is the fallback). */
   mcpMissing?: { names: string[]; from: string; to: string };
+  /** M-4600 (#5372): the claude.ai connectors an agent's turn waits on (to be connected on the account). */
+  connectorSignin?: { connectors: string[] };
+  /** M-4863 (#5607): internal per-instance account metadata, collapsed by quotaDigest() before rendering. */
+  usageAccount?: UsageAccountInfo;
+  /** M-4863 (#5607): account-grouped quota item (one line per account, expandable agents, "Got it" dismiss). */
+  quotaGroup?: QuotaGroup;
+}
+
+export interface UsageAccountInfo {
+  /** Account key (`<provider>:<profile>`). */
+  key: string;
+  /** Human-readable account label (`<Backend> · <profile>` or `<Backend>`). */
+  label: string;
+  /** Cached reset epoch ms, or null when reset time is unknown. */
+  resetsAt: number | null;
+  /** True when quota returned and this agent failed to resume. */
+  resumeFailed?: true;
+}
+
+export interface QuotaGroup {
+  accountKey: string;
+  accountLabel: string;
+  /** Sorted unique paused agent names in this account group. */
+  agents: string[];
+  /** Known reset epoch ms (latest non-null across agents, or null if unknown). */
+  resetsAt: number | null;
+  /** True when resetsAt is known and nowMs >= resetsAt while agents are still paused. */
+  resetPassed: boolean;
+  /** Sorted unique agent names in this group that failed to resume. */
+  resumeFailedAgents: string[];
+  /** SHA-256 hash of [accountKey, agents, resumeFailedAgents] (no resetsAt — rolling vendor windows drift). */
+  stateHash: string;
 }
 
 export type NeedsYouReason =
   | "request_context_cutover"
-  | "host_health"
+  | "host_health" | "compatibility"
   | "contact_request" | "contact_restricted_suggestion"
   | "hang" | "exited" | "assist" | "question"                       // prompt
   | "permission" | "dangerous_command" | "login" | "dialog" | "grok_free_usage" | "terminal_input" | "codex_policy_recourse"   // awaiting_input
   | "general_windows_offline" | "general_location_hold"
-  | "model_unavailable" | "model_switch" | "auth_paused" | "stale_auth" | "claude_session_refused" | "crashed" | "usage_limit" | "native_pane_hold" | "backend_missing" | "mcp_missing"  // instance
+  | "model_unavailable" | "model_switch" | "auth_paused" | "stale_auth" | "claude_session_refused" | "crashed" | "usage_limit" | "native_pane_hold" | "backend_missing" | "mcp_missing" | "connector_signin"  // instance
   | "delivery_uncertain" | "delivery_failed"                        // delivery
   | "missed_offline"                                                // missed while the fleet was down
   | "task_review" | "task_blocked" | "task_stalled" | "backend_signin" | "config_invalid" | "config_fallback"
-  | "hub_proposal" | "hub_execution_hold" | "hub_unavailable" | "hub_member_unavailable" | "hub_share_lapsed" | "hub_policy_setup"
+  | "hub_proposal" | "hub_execution_hold" | "hub_unavailable" | "hub_member_unavailable" | "hub_share_lapsed" | "hub_access" | "hub_policy_setup"
   | "tmux_hold"                                                     // M-2457: the bundled tmux's server/window held
   | "sub_topic_uncommitted";                                        // M-4350 PR 2: a sub-topic due for deletion holds uncommitted work
 
@@ -183,7 +221,7 @@ export interface InstanceInput {
   /** #2822: on a usage-limit hold (no known reset time): the model, and since when. */
   modelSwitch?: ModelSwitch | null;
   modelUnavailable?: { model: string; since: number } | null;
-  usageHold?: { model: string; since: number } | null;
+  usageHold?: { model: string; since: number; account?: UsageAccountInfo } | null;
   generalLocation?: { key: string; detail: string; since: number; offline: boolean } | null;
   paneRecovery?: { key: string; detail: string; since: number } | null;
   nativeDeliveryHold?: { key: string; since: number } | null;
@@ -192,6 +230,8 @@ export interface InstanceInput {
   backendMissing?: { backend: string; binary: string; since: number; fix: string } | null;
   /** M-3749: MCP servers it had under its previous credential profile (`from`) and does not have now (`to`) — names only. */
   mcpMissing?: { names: string[]; from: string; to: string; since: number } | null;
+  /** M-4600 (#5372): claude.ai connectors whose authenticate call waits (the turn is held until they are connected). */
+  connectorSignin?: { connectors: string[]; since: number } | null;
 }
 
 export interface DeliveryInput {
@@ -254,6 +294,7 @@ export interface NeedsYouInputs {
   hubExecution?: HubExecutionAttentionInput[];
   hubHolds?: HubHoldInput[];
   hubShareLapses?: HubShareLapseInput[];
+  hubAccess?: { id: string; since: number; url: string };
   hubPolicyHolds?: HubPolicyHoldInput[];
   runtimeUpdates?: RuntimeUpdateAttentionInput[];
   tmuxHolds?: TmuxHoldInput[];
@@ -367,7 +408,13 @@ export function deriveNeedsYou(inputs: NeedsYouInputs): NeedsYouItem[] {
     }
     if (inst.usageHold) {
       items.push({ id: `usage:${inst.name}:${inst.usageHold.since}`, type: "instance", instance: inst.name, reason: "usage_limit",
-        detail: inst.usageHold.model, since: inst.usageHold.since });
+        detail: inst.usageHold.model, since: inst.usageHold.since,
+        ...(inst.usageHold.account ? { usageAccount: inst.usageHold.account } : {}) });
+    }
+    if (inst.connectorSignin?.connectors.length) {
+      const c = inst.connectorSignin;
+      items.push({ id: `connector-signin:${inst.name}:${c.since}`, type: "instance", instance: inst.name, reason: "connector_signin",
+        detail: oneLine(c.connectors.join(", ")), since: c.since, connectorSignin: { connectors: [...c.connectors] } });
     }
     if (inst.backendMissing) {
       const m = inst.backendMissing;
@@ -422,6 +469,10 @@ export function deriveNeedsYou(inputs: NeedsYouInputs): NeedsYouItem[] {
   });
 
   // S-51: a held Hub says so once per side, with why; it is display-only (repair is local: settings, init, restart).
+  if (inputs.hubAccess) items.push({
+    id: `hub-access:${inputs.hubAccess.id}`, type: "hub", instance: "", reason: "hub_access",
+    detail: "", since: inputs.hubAccess.since, hubAccessUrl: inputs.hubAccess.url,
+  });
   for (const hold of inputs.hubHolds ?? []) items.push({
     id: `hub-hold:${hold.side}:${hold.code}:${hold.since}`, type: "hub", instance: "",
     // M-4142: the member side is this Fleet's connection to a Hub (the Hub itself may be running); the server side is the Hub here.
@@ -494,6 +545,109 @@ export function deriveNeedsYou(inputs: NeedsYouInputs): NeedsYouItem[] {
     (oldest.get(a.instance)! - oldest.get(b.instance)!) || a.instance.localeCompare(b.instance) || (a.since - b.since) || a.id.localeCompare(b.id));
 }
 
+/** Collapse only after routing. Keep the oldest row in place and preserve the
+ * individual IDs in the source list for notification, refresh and replay checks. */
+export function deliveryDigest(items: readonly NeedsYouItem[]): NeedsYouItem[] {
+  const eligible = (item: NeedsYouItem) => item.type === "delivery" && item.reason === "delivery_uncertain" && !!item.deliveryId;
+  const groups = new Map<string, NeedsYouItem[]>();
+  for (const item of items) {
+    if (!eligible(item)) continue;
+    const group = groups.get(item.instance);
+    if (group) group.push(item);
+    else groups.set(item.instance, [item]);
+  }
+  const rows: NeedsYouItem[] = [];
+  for (const item of items) {
+    const group = eligible(item) && groups.get(item.instance);
+    if (!group || group.length < 2) rows.push(item);
+    else if (item === group[0]) {
+      const { deliveryId: _single, ...row } = item;
+      rows.push({ ...row, detail: "", deliveryIds: group.map(i => i.deliveryId!), deliveryCount: group.length,
+        newestSince: group[group.length - 1].since });
+    }
+  }
+  return rows;
+}
+
+/**
+ * M-4863 (#5607): state hash for an account's quota-paused group.
+ * Intentionally excludes resetsAt (rolling vendor windows drift on every poll);
+ * resetsAt still drives trigger 2 (reset passed while paused) and the line text.
+ */
+export function quotaStateHash(accountKey: string, agents: readonly string[], resumeFailedAgents: readonly string[]): string {
+  return createHash("sha256")
+    .update(JSON.stringify([accountKey, [...agents].sort(), [...resumeFailedAgents].sort()]))
+    .digest("hex");
+}
+
+/**
+ * M-4863 (#5607): collapse quota-paused items carrying `usageAccount` into one line per account,
+ * mirroring `deliveryDigest`. Items without `usageAccount` (legacy/direct unit inputs) pass through unchanged.
+ * Dismissed groups are omitted so counts, signatures, web, live chat, and DMs all agree.
+ */
+export function quotaDigest(
+  items: readonly NeedsYouItem[],
+  nowMs: number,
+  isDismissed?: (group: QuotaGroup, nowMs: number) => boolean,
+): NeedsYouItem[] {
+  const eligible = (item: NeedsYouItem) => item.reason === "usage_limit" && !!item.usageAccount;
+  const groups = new Map<string, NeedsYouItem[]>();
+  for (const item of items) {
+    if (!eligible(item)) continue;
+    const key = item.usageAccount!.key;
+    const group = groups.get(key);
+    if (group) group.push(item);
+    else groups.set(key, [item]);
+  }
+  const rows: NeedsYouItem[] = [];
+  for (const item of items) {
+    const group = eligible(item) ? groups.get(item.usageAccount!.key) : undefined;
+    if (!group) { rows.push(item); continue; }
+    if (item !== group[0]) continue;
+    const first = group[0]!.usageAccount!;
+    const agents = [...new Set(group.map(i => i.instance).filter(Boolean))].sort();
+    const resumeFailedAgents = [...new Set(group.filter(i => i.usageAccount?.resumeFailed).map(i => i.instance).filter(Boolean))].sort();
+    let resetsAt: number | null = null;
+    for (const member of group) {
+      const r = member.usageAccount?.resetsAt;
+      if (typeof r === "number" && Number.isFinite(r)) resetsAt = resetsAt === null ? r : Math.max(resetsAt, r);
+    }
+    const resetPassed = resetsAt !== null && nowMs >= resetsAt;
+    const stateHash = quotaStateHash(first.key, agents, resumeFailedAgents);
+    const quotaGroup: QuotaGroup = {
+      accountKey: first.key,
+      accountLabel: first.label,
+      agents,
+      resetsAt,
+      resetPassed,
+      resumeFailedAgents,
+      stateHash,
+    };
+    if (isDismissed?.(quotaGroup, nowMs)) continue;
+    const sharedOwner = group[0]!.owner !== undefined && group.every(i => i.owner === group[0]!.owner) ? group[0]!.owner : undefined;
+    rows.push({
+      id: `quota-ack:${first.key}:${stateHash}`,
+      type: "backend",
+      instance: "",
+      ...(sharedOwner !== undefined ? { owner: sharedOwner } : {}),
+      reason: "usage_limit",
+      detail: first.label,
+      since: Math.min(...group.map(i => i.since)),
+      quotaGroup,
+    });
+  }
+  return rows;
+}
+
+/** 24-hour local reset clock for chat digest lines (HH:MM today, MM-DD HH:MM on another day). */
+export function formatQuotaResetTime(resetsAt: number, nowMs: number): string {
+  const d = new Date(resetsAt), n = new Date(nowMs);
+  const pad = (v: number) => String(v).padStart(2, "0");
+  const hm = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  const sameDay = d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth() && d.getDate() === n.getDate();
+  return sameDay ? hm : `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${hm}`;
+}
+
 /** §5.0: the items a world's chat surfaces show — only those whose instance it owns. */
 export function itemsForWorld(items: readonly NeedsYouItem[], world: string): NeedsYouItem[] {
   return items.filter(item => item.owner === world);
@@ -521,6 +675,11 @@ export function ageLabel(sinceMs: number, nowMs: number): string {
   return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
 }
 
+export function digestAge(item: NeedsYouItem, nowMs: number): string {
+  const oldest = ageLabel(item.since, nowMs);
+  return item.newestSince === undefined ? oldest : `${oldest} → ${ageLabel(item.newestSince, nowMs)}`;
+}
+
 /**
  * §4.2: what a surface shows, as a string — ids in order, each item's displayed text and age bucket, and its action
  * coordinates (the prompt message it links to, its owning world). Two lists with the same signature render the same.
@@ -537,6 +696,15 @@ export function renderSignature(items: readonly NeedsYouItem[], nowMs: number): 
     i.hubRetry ?? false, i.hubClose ?? false,
     i.runtimeUpdate ?? false,
     i.hostAlert ?? null,
+    i.quotaGroup ? [
+      i.quotaGroup.accountKey,
+      i.quotaGroup.accountLabel,
+      i.quotaGroup.agents,
+      i.quotaGroup.resetsAt !== null ? Math.floor(i.quotaGroup.resetsAt / 60_000) : null,
+      i.quotaGroup.resetPassed,
+      i.quotaGroup.resumeFailedAgents,
+      i.quotaGroup.stateHash,
+    ] : null,
   ]));
 }
 
@@ -574,14 +742,15 @@ export function renderLiveMessage(
   if (lines.length === 0) return { text: t("needs.live_empty"), ackable: [] };
   const shown = lines.slice(0, LIVE_MAX_LINES);
   const body = shown.map(l => {
-    const age = ageLabel(l.item.since, nowMs);
+    const age = digestAge(l.item, nowMs);
     const who = l.name ?? l.item.instance;
     const head = `• ${l.item.instance ? `${who} — ` : ""}${l.title} (${age})`;
     return l.link ? `${head} · ${l.link}` : head;
   });
   if (lines.length > shown.length) body.push(t("needs.live_more", lines.length - shown.length));
   const ackable = shown.filter(l => l.item.type === "delivery" || l.item.type === "missed").map(l => l.item)
-    .sort((a, b) => b.since - a.since).slice(0, LIVE_MAX_ACKS);
+    .sort((a, b) => (b.newestSince ?? b.since) - (a.newestSince ?? a.since)).slice(0, LIVE_MAX_ACKS);
+  const quota = shown.filter(l => !!l.item.quotaGroup).map(l => l.item).slice(0, LIVE_MAX_ACKS);
   const tasks = shown.filter(l => l.item.type === "task" && l.item.card).map(l => l.item).slice(0, LIVE_MAX_TASKS);
-  return { text: [t(header, lines.length), ...body].join("\n"), ackable: [...ackable, ...tasks] };
+  return { text: [t(header, lines.length), ...body].join("\n"), ackable: [...ackable, ...quota, ...tasks] };
 }

@@ -1,3 +1,4 @@
+import { ownedFact } from "./owned-facts.js";
 import { createHubHeadDecode } from "./head-decode.js";
 import { readHubSqlRow } from "./read-statement.js";
 /** #3428 SQL participant of the sealed-settings writer. It never writes files or authorizes an HTTP caller. */
@@ -90,7 +91,7 @@ export function createHubWebAddressDecision(options: {
 }) {
     const { db, home, hubId } = options, initial = { ...options.initial };
     const headDecode = createHubHeadDecode((raw, id) => decodeOperation(raw, id).revision);
-    const head = () => readHead(db, headDecode);
+    const head = ownedFact(db, () => readHead(db, headDecode));
     const tls = () => {
         const row = readHubSqlRow(db, "SELECT hub_id,revision,material_id,material_digest FROM hub_browser_tls WHERE singleton=1") as {
             hub_id: string;

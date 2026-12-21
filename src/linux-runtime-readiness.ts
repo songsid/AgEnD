@@ -98,9 +98,22 @@ function privateDir(path: string) {
   return directory(path, true);
 }
 
-function workspace(policy: LinuxPolicy, request: LinuxSelection, write: boolean) {
+function workspace(policy: LinuxPolicy, request: LinuxSelection, write: boolean, probe: boolean) {
   const choice = request.workspace;
   if (choice.kind === "private" && Object.keys(choice).length === 1) {
+    // A cancelled dashboard check must not leave an orphaned agent workspace.
+    if (probe) {
+      let parent = directory(policy.home);
+      for (const segment of [".agend-linux-workspaces", policy.machineId, request.agentId]) {
+        const next = join(parent, segment);
+        if (!lstatSync(next, { throwIfNoEntry:false })) {
+          accessSync(parent, constants.W_OK | constants.X_OK);
+          break;
+        }
+        parent = directory(next, true);
+      }
+      return parent;
+    }
     const base = privateDir(join(directory(policy.home), ".agend-linux-workspaces"));
     const pairing = privateDir(join(base, policy.machineId));
     return privateDir(join(pairing, request.agentId));
@@ -119,6 +132,14 @@ function workspace(policy: LinuxPolicy, request: LinuxSelection, write: boolean)
 
 /** Call again immediately before dispatch. This result stays on the target. */
 export async function linuxReadiness(policy: LinuxPolicy, request: LinuxSelection) {
+  return resolveReadiness(policy, request, false);
+}
+
+export async function checkLinuxLocation(policy: LinuxPolicy, request: LinuxSelection, signal: AbortSignal) {
+  await resolveReadiness(policy, request, true, signal);
+}
+
+async function resolveReadiness(policy: LinuxPolicy, request: LinuxSelection, probe: boolean, signal?: AbortSignal) {
   // Keep selection and consent stable across the asynchronous status check.
   request = structuredClone(request);
   policy = structuredClone(policy);
@@ -134,7 +155,7 @@ export async function linuxReadiness(policy: LinuxPolicy, request: LinuxSelectio
   if (choice?.kind === "project" && permission === "workspace-write" &&
       !policy.roots.some(r => r.id === choice.root && r.writable === true))
     throw Error("unsupported-permission");
-  const state = await status(policy.home, account);
+  const state = await status(policy.home, account, signal);
   if (state.status !== "ready") throw Error(state.reason?.startsWith("rebind-required") ? state.reason : state.status);
   const changed = launcherIssue(account);
   if (changed) throw Error(changed);
@@ -142,7 +163,7 @@ export async function linuxReadiness(policy: LinuxPolicy, request: LinuxSelectio
     if (profileIssue(account.backend, account.profile, process.getuid!())) throw Error("unsafe-profile");
     const env = profileEnv(policy.home, account);
     const binary = account.executable;
-    const cwd = workspace(policy, request, permission === "workspace-write");
+    const cwd = workspace(policy, request, permission === "workspace-write", probe);
     if (permission === "workspace-write") accessSync(cwd, constants.W_OK);
     return { binary, env, cwd, permission };
   } catch { throw Error("location-unavailable"); }

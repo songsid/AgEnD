@@ -569,3 +569,83 @@ describe("S-234 one update offer", () => {
     expect(updatesFromRaw(undefined)).toBeUndefined();
   });
 });
+
+describe("failed update notices (M-4703)", () => {
+  const target = "2.5.0-alpha.2";
+  function fail(h: H) {
+    h.card.beginRun(target);
+    h.card.settleRunning({ state: "failed" });
+  }
+
+  it.each([
+    ["2.5.0-alpha.3", target, "2.5.0-alpha.3"],
+    ["2.5.0-alpha.3", "2.5.0-alpha.3", null],
+    [undefined, target, null],
+    [undefined, "2.5.0-alpha.3", target],
+  ] as const)("settles a failed marker targeting %s across restart on %s", (version, running, expected) => {
+    let current = "2.5.0-alpha.1";
+    const h = harness({ currentVersion: () => current });
+    h.card.beginRun(target);
+    h.card.noteMarker({ startedAt: h.now(), stage: "failed", version });
+    current = running;
+    const card = h.reopen().view();
+    if (expected) expect(card).toMatchObject({ state: "failed", version: expected });
+    else expect(card).toBeNull();
+  });
+
+  it("clears the persisted failure at boot before the first view, and on a later read", () => {
+    let current: string | null = "2.5.0-alpha.1";
+    const h = harness({ currentVersion: () => current });
+    const file = join(h.dir, "update-card.json");
+    fail(h);
+    current = null;
+    h.reopen();
+    expect(h.card.view()?.state).toBe("failed");
+    current = target;
+    h.reopen();
+    expect(existsSync(file)).toBe(false);
+    expect(h.card.view()).toBeNull();
+    current = "2.5.0-alpha.3";
+    fail(h);
+    expect(h.card.view()?.state).toBe("failed");
+    current = target;
+    expect(h.card.view()).toBeNull();
+    expect(existsSync(file)).toBe(false);
+    h.card.beginRun(target);
+    expect(h.card.view()?.state).toBe("updating");
+  });
+
+  it("dismisses only the observed failure with current authority, even if preflight blocks installing", async () => {
+    const h = harness({ preflight: () => ({ preflight: {} }) });
+    fail(h);
+    const body = { action: "dismiss", failureId: h.card.view()?.failureId };
+    expect(body.failureId).toBeTruthy();
+    expect((await h.card.answer("revoked", "A", body, () => false)).status).toBe(403);
+    expect(h.card.view()?.state).toBe("failed");
+    h.card.beginRun(target);
+    expect((await h.card.answer("running", "A", body)).status).toBe(409);
+    h.card.settleRunning({ state: "failed" });
+    expect((await h.card.answer("missing", "A", { action: "dismiss" })).status).toBe(409);
+    const failureId = h.card.view()?.failureId;
+    expect((await h.card.answer("stale", "A", body)).status).toBe(409);
+    expect(await h.card.answer("fresh", "A", { action: "dismiss", failureId })).toEqual({ ok: true, status: 200, card: null });
+    expect(h.reopen().view()).toBeNull();
+    expect(h.launchNow).not.toHaveBeenCalled();
+    expect(h.cancelHub).not.toHaveBeenCalled();
+  });
+});
+
+it("M-4707: chat never settles a Hub or idle-queue launch from an unrelated progress record", async () => {
+  const hub = harness(), local = harness();
+  const version = "2.4.0-beta.1";
+  hub.card.observeHub(hubRow(randomUUID(), version, "updating", hub.now()));
+  local.offer(version);
+  await answer(local, "wait", { action: "when-idle" });
+  local.card.tick();
+  await vi.waitFor(() => expect(local.card.view()?.state).toBe("updating"));
+  for (const h of [hub, local]) {
+    h.setNow(h.now() + LEFTOVER_RUN_GRACE_MS);
+    h.card.reconcileChatRun({ startedAt: h.now(), stage: "complete", version });
+    expect(h.card.view()?.state).toBe("updating");
+  }
+});

@@ -13,17 +13,28 @@ import { FleetManager } from "../src/fleet-manager.js";
 import { Daemon } from "../src/daemon.js";
 import { TmuxManager } from "../src/tmux-manager.js";
 import { SettingsExecution } from "../src/settings-transaction.js";
-const roots: string[] = [], caps: SettingsExecution[] = [];
-afterEach(() => { for (const c of caps.splice(0)) c.close(); for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
-  processFake.run = null; processFake.calls.length = 0; vi.restoreAllMocks(); vi.unstubAllEnvs(); vi.useRealTimers(); });
+const roots: string[] = [], caps: SettingsExecution[] = [], managers: any[] = [];
+afterEach(() => {
+  try {
+    for (const c of caps.splice(0)) c.close();
+    for (const fm of managers.splice(0)) fm.shuttingDown = true;
+    for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+  } finally {
+    vi.useRealTimers();
+    processFake.run = null; processFake.calls.length = 0; vi.restoreAllMocks(); vi.unstubAllEnvs();
+  }
+});
 function hold<T = void>() { let resolve!: (v: T) => void; const promise = new Promise<T>(r => { resolve = r; }); return { promise, resolve }; }
 function fleet() {
   const root = mkdtempSync(join(tmpdir(), "agend-test-lifecycle-consent-")); roots.push(root); vi.stubEnv("AGEND_HOME", root);
   // The "primary" world below is a configured connection, as every world is in production: a save that names it must
   // validate (#1056: the saver refuses a fleet.yaml that adds an error, such as an instance on an unknown channel).
   const configPath = join(root, "fleet.yaml"); writeFileSync(configPath, "channels:\n  - id: primary\n    type: discord\n    bot_token_env: FAKE_TOKEN\ninstances: {}\n");
-  const fm = new FleetManager(root) as any; fm.loadConfig(configPath);
+  const fm = new FleetManager(root) as any; managers.push(fm); fm.loadConfig(configPath);
   const remove = vi.fn(async () => {}); fm.worlds.set("primary", { adapter: { deleteTopic: remove } });
+  // A standalone start also launches the host history worker. Its incident files can
+  // appear during scratch cleanup, so keep this unrelated writer out of lifecycle tests.
+  vi.spyOn(fm, "startHostMonitoringRuntime").mockImplementation(() => {});
   vi.spyOn(fm, "connectIpcToInstance").mockResolvedValue(undefined);
   let alive = true; const cap = new SettingsExecution({ current: () => alive, snapshot: () => fm.fleetConfig }); caps.push(cap);
   const project = join(root, "project"); mkdirSync(project);

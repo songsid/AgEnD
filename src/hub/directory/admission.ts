@@ -7,6 +7,8 @@ import { HubGroupPolicyError, HubGroupReadOverload } from "../group-policy/error
 export const DIRECTORY_PER_PERSON = 4;
 export const DIRECTORY_TOTAL = 32;
 export interface HubDirectoryReads {
+  /** An advisory check only. The actual read still uses the same admission gate. */
+  canRefresh?(subject: PersonKey): boolean;
   withDirectoryRead<T>(subject: PersonKey, work: () => Promise<T>): Promise<T>;
   withLoginRead<T>(login: string, work: () => Promise<T>): Promise<T>;
 }
@@ -36,6 +38,10 @@ export function createHubDirectoryAdmission(current: () => boolean, onOverload?:
     }
   };
   return {
+    canRefresh(subject: PersonKey) {
+      // Leave eight slots for sign-ins and avoid a competing read of this person.
+      return !fenced && total < DIRECTORY_TOTAL - 8 && !inflight.has(`person:${personKeyString(subject)}`);
+    },
     withDirectoryRead<T>(subject: PersonKey, work: () => Promise<T>): Promise<T> {
       const who = validated(person, subject);
       return run(`person:${personKeyString(who)}`, work);

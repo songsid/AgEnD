@@ -21,7 +21,7 @@ import { atomicWriteFileSync } from "../../atomic-write.js";
 import { sha256 } from "../identity.js";
 import { ensurePrivateDirectory, privatePath, readPrivateFile } from "../private-files.js";
 import { validPeopleQuery } from "../people-query.js";
-import { GRANT_RESOLVE_MAX, type GrantPersonResolve, type GrantPersonSearch, type IndexPeopleRead, type IndexPerson, type HubDirectory } from "./types.js";
+import { GRANT_RESOLVE_MAX, type GrantPersonResolve, type GrantPersonSearch, type IndexPeopleRead, type IndexPerson, type HubDirectory, type PeopleOptions } from "./types.js";
 
 export const HUB_PEOPLE_INDEX_CAP = 20_000;
 export const HUB_PEOPLE_INDEX_FILE = "hub/people-index.json";
@@ -102,6 +102,7 @@ export interface HubPeopleIndexOptions {
 
 export interface HubPeopleIndex {
   status(): HubPeopleIndexStatus;
+  hasIdentifier(entry: string): boolean;
   setEnabled(on: boolean): HubPeopleIndexStatus;
   /** One refresh at a time; a second call joins the running one. */
   refresh(): Promise<HubPeopleIndexStatus>;
@@ -225,6 +226,10 @@ export function createHubPeopleIndex(options: HubPeopleIndexOptions): HubPeopleI
 
   return {
     status,
+    hasIdentifier(entry) {
+      const key = fold(entry);
+      return rows.some(row => row.login === key || row.email === key);
+    },
     resolve,
     setEnabled(on: boolean) {
       if (closed || !options.current()) throw new Error("people index owner changed");
@@ -256,14 +261,48 @@ export function createHubPeopleIndex(options: HubPeopleIndexOptions): HubPeopleI
  * The directory every Hub component already holds, with `searchGrantPeople` answered from the index while it serves.
  * The function identities are stable, so a caller's fence (`directory.searchGrantPeople !== lookup`) still holds.
  */
-export function withHubPeopleIndex<D extends { searchGrantPeople?(q: string, options?: { readonly includeDepartment?: boolean }): Promise<GrantPersonSearch>; resolveGrantPeople?(entries: readonly string[], options?: { readonly includeDepartment?: boolean }): Promise<GrantPersonResolve> }>(
+export function withHubPeopleIndex<D extends Pick<HubDirectory, "searchGrantPeople" | "resolveGrantPeople" | "exactGrantPeople">>(
   directory: D, index: HubPeopleIndex): D {
   const live = directory.searchGrantPeople;
   if (typeof live !== "function") return directory;
-  const searchGrantPeople = async (q: string, options?: { readonly includeDepartment?: boolean }): Promise<GrantPersonSearch> =>
-    index.search(q, options) ?? live.call(directory, q, options);
-  const resolveGrantPeople = async (entries: readonly string[], options?: { readonly includeDepartment?: boolean }): Promise<GrantPersonResolve> =>
-    index.resolve(entries, options) ?? { ok: false, reason: "unsupported" };
+  // The caller already owns its search bucket and physical directory slot. A paste
+  // costs one bounded LDAP query, however many distinct names missed the index.
+  const misses = async (entries: readonly string[], options?: PeopleOptions) => {
+    const exact = directory.exactGrantPeople;
+    if (!options?.exactAdmin || !exact) return null;
+    const keys = [...new Set(entries.filter(s => /^[^\s@*()\\]+(?:@[^\s@*()\\]+\.[^\s@*()\\]+)?$/u.test(s)
+      && !index.hasIdentifier(s)))];
+    if (!keys.length) return null;
+    const check = await options.exactAdmin();
+    if (!check) return null;
+    check();
+    const result = await exact.call(directory, keys, options.includeDepartment === true);
+    check();
+    return result;
+  };
+  const searchGrantPeople = async (q: string, options?: PeopleOptions): Promise<GrantPersonSearch> => {
+    const local = index.search(q, options);
+    if (!local) return live.call(directory, q, options);
+    if (!local.ok) return local;
+    const found = await misses([q.trim()], options);
+    if (!found) return local;
+    if (!found.ok) return local.people.length ? local : { ok: false, reason: "unknown" };
+    const row = found.rows[0], hit = row?.people[0];
+    if (row?.accountUnavailable) return { ...local, accountUnavailable: true };
+    if (!hit) return local;
+    const people = [hit, ...local.people.filter(p => p.person.objectId !== hit.person.objectId)];
+    return { ok: true, people: people.slice(0, RESULTS), truncated: local.truncated || people.length > RESULTS };
+  };
+  const resolveGrantPeople = async (entries: readonly string[], options?: PeopleOptions): Promise<GrantPersonResolve> => {
+    const local = index.resolve(entries, options);
+    if (!local) return { ok: false, reason: "unsupported" };
+    if (!local.ok) return local;
+    const found = await misses(local.rows.map(r => r.entry), options);
+    if (!found) return local;
+    if (!found.ok) return found;
+    const hits = new Map(found.rows.filter(r => r.accountUnavailable || r.people.length).map(r => [r.entry, r]));
+    return { ok: true, rows: local.rows.map(row => hits.get(row.entry) ?? row) };
+  };
   // The original stays the prototype: its other methods, getters and class state are reached unchanged.
   const wrapped = Object.create(directory) as D;
   Object.defineProperty(wrapped, "searchGrantPeople", { value: searchGrantPeople, enumerable: true });

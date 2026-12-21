@@ -10,6 +10,10 @@ On the AgEnD computer's dashboard, open **Settings → AgEnD connectors**. Add o
 
 Under **Settings → Access & security → Personal assistant** on the local dashboard, create a token and copy it when shown. The assistant connects through the local address or the fixed link, and cloud Muse needs the fixed link. Revoke the token here when you disconnect.
 
+Use one token for both connections. The MCP connector calls Fleet tools. The WebSocket (WSS) helper also sends and receives messages and files through your fixed link. Revoking the token disconnects both.
+
+For two-way messaging, run `node dist/connect/assistant-daemon.js https://YOUR_HOST PRIVATE_DIRECTORY` with the token on standard input. Only one assistant can subscribe at a time. Revoke the old token before switching. A `pending` event means a message is stored locally. Your assistant needs an integration to read it. The MCP connector alone does not wake the assistant.
+
 For live reply notifications, give the helper its own token and choose the agents to follow. The helper connects through the fixed link. It shows which agent replied, without the message text. Reading replies is a separate step and may include other conversations with that agent. Check the helper for a ready event. In Settings › Access & security › Personal assistant, the token's last use shows recent activity. Revoke that token to disconnect the helper.
 
 **high (default)** means no effort is set for this agent and its CLI reports using high. Your own setting takes precedence. With no setting or reported level, agents that support effort show **auto**.
@@ -163,6 +167,8 @@ chosen) and **Reasoning effort** under the model (「推理強度」; **Model de
 | General topic (fleet dispatcher) | `general_topic` | AgEnD |
 | Status emojis (Received, Queued, Processing, Delivered, Failed, …) | `status_emojis` | agent |
 
+If a Codex model or effort change needs a restart, AgEnD waits until the agent is idle.
+
 **Runtime** (alpha; Windows computers, #2936/#2953) — **Use this PC's Windows CLIs** (`runtimes.windows_cli`) is first on
 the page (all this computer's own Windows needs; then **This PC → Detect again**); **Runtime policies** hold **Allow
 other Windows PCs to pair** (`runtimes.remote_runtime`) and **Agents at once on each Windows PC** (1–16, default 4);
@@ -243,7 +249,7 @@ Shown read-only ("Set in fleet.yaml"): `web.allowed_hosts`, `view_access`, `prev
 
 **Advanced** — on top, **Version and update** (「版本與更新」): **Current version**, **Update line**, **Latest**,
 **Last checked**, **Check for updates**, the update card with its buttons, **Updates on this machine**, **Don't update
-during** and its own **Advanced** (pin, longest wait for idle) (see [Updating AgEnD](#updating-agend)). Below: fleet.yaml as **YAML / JSON**, **Edit / View**, **Copy**, **Download fleet.yaml**; **Apply**
+during** and its own **Advanced** (pin, longest wait for idle) (see [Updating AgEnD](#updating-agend)). The default updater doesn't offer Go back. Below: fleet.yaml as **YAML / JSON**, **Edit / View**, **Copy**, **Download fleet.yaml**; **Apply**
 (edit mode) adds the edit to the bar, and Save writes it. While it waits, Agents, Shared agent settings and the
 connections are off (and the setup wizard); while those have unsaved changes, the editor only reads.
 

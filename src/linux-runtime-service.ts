@@ -106,6 +106,13 @@ export async function serviceCommand(env: LinuxServiceEnv, command: string, prof
     if (readFileSync(file, "utf8") !== linuxUnit(node, entry, profile, asRoot) || !readFileSync(entry).equals(bundle))
       throw Error("installation-mismatch");
     if (command === "run") {
+      // A regular file here is an unfinished update. Ordinary service
+      // mutations use a directory so systemctl start can still enter.
+      try {
+        if (!lstatSync(lock).isDirectory()) throw Error("unavailable");
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      }
       if (!check.ok || !worker?.ready(folder)) throw Error("unavailable");
       await worker.run(folder, check.environment);
       return { ok: true };

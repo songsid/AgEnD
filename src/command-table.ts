@@ -136,6 +136,9 @@ export const COMMANDS: readonly CommandSpec[] = [
   // would not have let them stop.
   { name: "stop", slash: true, denied: ["classic.admin_only_stop"], scopes: classicOnly("classic-admin", NO_AGENT), telegram: tg(PASS, PASS, CLASSIC_ADMIN, NOBODY_NO_AGENT) },
   { name: "chat", slash: true, denied: NOT_AUTHORIZED, scopes: classicOnly("anyone", NO_AGENT_START), telegram: tg(PASS, PASS, ANYONE) },
+  { name: "q", slash: true, denied: NOT_AUTHORIZED,
+    scopes: { fleet: ANYONE, general: ANYONE, classic: { refuse: NO_AGENT }, none: { refuse: NO_AGENT } },
+    telegram: tg(PASS, PASS, PASS) },
   // Discord only: on Telegram `/load` is not a command (the text goes to the agent).
   { name: "load", slash: true, denied: ["admin.required"], scopes: classicOnly("classic-admin", NO_AGENT_START), telegram: tg(PASS, PASS, PASS) },
 

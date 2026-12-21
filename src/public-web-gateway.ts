@@ -1,3 +1,4 @@
+import { assistantLog, type AssistantLog } from "./connect/diagnostics.js";
 import { publicTunnelHostname } from "./public-tunnel-config.js";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { Socket } from "node:net";
@@ -140,6 +141,7 @@ export function isPublicWebRoute(method: string, path: string): boolean {
   if (method === "POST" && /^\/ui\/api\/instances\/[^/]+\/contact-permissions\/origin-clear$/.test(path)) return true;
   // M-3680 (decision 7933bf90; found by the link-parity audit): Needs you's "Try again" on held Hub work (M-3632) was
   // missing here. The handler admits an admin session only over the link.
+  if ((method === "GET" || method === "POST") && path === "/ui/needs/read") return true;
   if (method === "POST" && path === "/ui/needs/hub-retry") return true;
   // M-3678: same verified target-manager check as the local held-question close.
   if (method === "POST" && (path === "/ui/needs/hub-close" || path === "/ui/needs/hub-owner-question")) return true;
@@ -254,7 +256,7 @@ function isPublicSettingsRoute(method: string, path: string): boolean {
   // fixed address's test and (M-3814) its preview address's check — an admin session's over the link as anywhere (the
   // handlers admit an admin only).
   if (method === "GET" && /^\/api\/settings\/(?:guests|guests\/people|web-authority|fleet\/appearance|chat-archive)$/.test(path)) return true;   // M-3281: chat-archive
-  if (method === "POST" && /^\/api\/settings\/(?:guests\/send-code|guests\/revoke|web-authority\/revoke|public-link\/test|public-link\/preview-test|connections\/[^/]+\/retry)$/.test(path)) return true;
+  if (method === "POST" && /^\/api\/settings\/(?:guests\/send-code|guests\/revoke|guests\/lookup-discord|guests\/telegram-invite|guests\/telegram-invite\/cancel|web-authority\/revoke|public-link\/test|public-link\/preview-test|connections\/[^/]+\/retry)$/.test(path)) return true;
   if (method === "PUT" && path === "/api/settings/fleet/appearance") return true;
   // M-3278 (decision 7933bf90): "Apply now" and the authenticator's confirmation of one's own pending change. The fleet
   // decides who may (settingsSelfConfirmation / settingsCodeSession, by web authority); before, this list refused them
@@ -319,6 +321,7 @@ export function createPublicWebGateway(opts: {
   isCurrent(): boolean;
   isOpen(): boolean;
   dispatch(req: IncomingMessage, res: ServerResponse): void;
+  assistantLogger?: AssistantLog;
   assistant?: () => Pick<import("./muse-door-stream.js").MuseDoorStream, "ticket" | "upgrade">;
   onError?(): void;
   create?: typeof createServer;
@@ -345,7 +348,12 @@ export function createPublicWebGateway(opts: {
       }
     });
   };
-  const reject = (res: ServerResponse, status: number): void => { res.writeHead(status); res.end(JSON.stringify({ error: "public web request refused" })); };
+  const reject = (res: ServerResponse, status: number, reason: "gateway" | "headers" | "closed" = "gateway"): void => {
+    if (res.req?.url?.split("?")[0] === TICKET_PATH)
+      assistantLog(opts.assistantLogger, "ticket", { outcome: "refused", reason });
+    res.writeHead(status);
+    res.end(JSON.stringify({ error: "public web request refused" }));
+  };
   const server = (opts.create ?? createServer)((req, res) => {
     // M-3331: while connections wait for a slot, a served one closes after its response, so the next one gets it now
     // rather than after the keep-alive timeout. Under the cap nothing waits: connections stay kept alive.
@@ -369,7 +377,7 @@ export function createPublicWebGateway(opts: {
         if ((req.method === "GET" || req.method === "HEAD") && url.pathname === "/signin") {
           res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }); res.end(`<html><body>${marker}</body></html>`); return;
         }
-        return reject(res, 503);
+        return reject(res, 503, "closed");
       }
       // #2453: named only on the exact configured hostname (setHost also takes a trycloudflare name: never named).
       const named = !!opts.hostname && publicTunnelHostname(opts.hostname) === host;
@@ -385,7 +393,7 @@ export function createPublicWebGateway(opts: {
       bindGatewayRequest(req, { surface: "gateway", named, exposureId: opts.exposureId, expectedOrigin: `https://${host}`, isCurrent: () => opts.isCurrent() && opts.isOpen() });
       if (url.pathname === TICKET_PATH) {
         if (!named || host.endsWith(".trycloudflare.com") || !opts.assistant || raw !== TICKET_PATH || req.method !== "POST") return reject(res, 404);
-        if (!assistantHeaders(req)) return reject(res, 403);
+        if (!assistantHeaders(req)) return reject(res, 403, "headers");
         const expected = host;
         const timer = setTimeout(() => req.destroy(), PUBLIC_GATEWAY_RECEIVE_MS);
         res.once("close", () => clearTimeout(timer));
@@ -425,7 +433,10 @@ export function createPublicWebGateway(opts: {
         || !opts.isCurrent() || !opts.isOpen() || req.headers.host !== host || req.method !== "GET"
         || req.url !== INBOX_PATH || req.headers.upgrade?.toLowerCase() !== "websocket"
         || !assistantHeaders(req) || req.headers["transfer-encoding"] !== undefined
-        || req.headers["content-length"] !== undefined) return socket.destroy();
+        || req.headers["content-length"] !== undefined) {
+        if (req.url === INBOX_PATH) assistantLog(opts.assistantLogger, "connect", { outcome: "refused", reason: "gateway" });
+        return socket.destroy();
+      }
       opts.assistant().upgrade(req, socket, head, opts.exposureId);
     } catch { socket.destroy(); }
   });

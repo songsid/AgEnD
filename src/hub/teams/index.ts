@@ -12,6 +12,7 @@ import { personKeyString } from "../identity.js";
 import type { HubRequestContext, PersonKey } from "../types.js";
 import type { GrantPersonSearch } from "../directory/types.js";
 import type { PolicyGroupSearch } from "../directory/groups.js";
+import { HubGroupReadOverload } from "../group-policy/store.js";
 import { HubProtocolError, person, plain, uuid, validated } from "../validation.js";
 import type { HubTeams, HubTeamView, TeamCreationSettings } from "./types.js";
 import { hubTeamReader, hubTeamCandidates, readTeamRow, teamVisibility, visibleTeamWhere, teamMembers, teamLeads, writeTeamLeads, type TeamMemberRow, type TeamRow } from "./store.js";
@@ -36,7 +37,7 @@ const suggestionInput = z.strictObject({ kind: z.enum(["person", "group"]), team
   q: plain(256).max(64).regex(/^[^\u0000-\u001f\u007f]+$/).refine(value => value === value.trim() && validPeopleQuery(value)).optional(),
   // M-3975: a pasted list (people only), resolved instead of searched.
   entries: resolveEntries.optional() }).refine(v => (v.q === undefined) !== (v.entries === undefined) && (v.entries === undefined || v.kind === "person"));
-const suggestedPerson = z.strictObject({ person, login: feedbackText.min(1), displayName: feedbackText });
+const suggestedPerson = z.strictObject({ fromDirectory: z.literal(true).optional(), person, login: feedbackText.min(1), displayName: feedbackText });
 const suggestedGroup = z.strictObject({ objectId: uuid, cn: feedbackText.min(1), dn: plain(4096).min(1).max(1024) });
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 type Actor = { person: PersonKey; id: string; admin: boolean };
@@ -68,7 +69,7 @@ class Teams implements HubTeams {
   private checkImage(db: DB, image: ReturnType<Teams["snapshot"]>): void {
     if (!same(this.snapshot(db, image.row.id), image)) throw new HubProtocolError("conflict");
   }
-  async suggestions(ctx: HubRequestContext, input: unknown): Promise<{ kind: "person" | "group"; id: string; name: string; login?: string }[] | HubResolved<{ kind: "person"; id: string; name: string; login: string; department?: string }>> {
+  async suggestions(ctx: HubRequestContext, input: unknown, feedback: import("../people-resolve.js").SearchFeedback = {}): Promise<{ kind: "person" | "group"; id: string; name: string; login?: string }[] | HubResolved<{ kind: "person"; id: string; name: string; login: string; department?: string }>> {
     const query = validated(suggestionInput, input), actor = await this.who(ctx);
     const image = query.teamId ? this.core.atomic(db => this.snapshot(db, query.teamId!)) : null;
     const permit = !actor.admin && !image ? await this.creationPermit(ctx,actor) : null;
@@ -84,6 +85,7 @@ class Teams implements HubTeams {
     this.feedbackBuckets.set(key, { at: bucket?.at ?? at, count: (bucket?.count ?? 0) + units });
     const directory = this.core.deps.directory, realm = directory.realm;
     const groups = directory.searchPolicyGroups, people = directory.searchGrantPeople, resolve = directory.resolveGrantPeople;
+    const exactAdmin = actor.admin ? async () => assertCurrent : undefined;
     const lookup = query.kind === "group" ? groups : people;
     if (!lookup || (query.kind === "group" && directory.groupPolicy !== "ad-direct-guid")) throw new HubProtocolError("unavailable");
     const assertCurrent = () => {
@@ -98,20 +100,21 @@ class Teams implements HubTeams {
     try {
       if (query.entries) {
         const entries = query.entries;
-        const result = resolve ? await this.core.readDirectory<GrantPersonResolve>(actor.person, this.core.groupContext(ctx), () => resolve.call(directory, entries, { includeDepartment: true }))
+        const result = resolve ? await this.core.readDirectory<GrantPersonResolve>(actor.person, this.core.groupContext(ctx), () => resolve.call(directory, entries, { includeDepartment: true, exactAdmin }))
           : { ok: false as const, reason: "unsupported" as const };
         pasted = mapResolved(result, realm, entries, p => ({ kind: "person" as const, id: personKeyString(p.person), name: p.displayName || p.login, login: p.login,
           ...(p.department ? { department: p.department } : {}) }));
       } else {
       const result = await this.core.readDirectory<GrantPersonSearch | PolicyGroupSearch>(actor.person, this.core.groupContext(ctx), () => query.kind === "group"
-        ? groups!.call(directory, query.q!) : people!.call(directory, query.q!));
+        ? groups!.call(directory, query.q!) : people!.call(directory, query.q!, { exactAdmin }));
       if (!result.ok || typeof result.truncated !== "boolean") throw new HubProtocolError("unavailable");
       if (query.kind === "group" && "groups" in result) {
         outcome = validated(z.array(suggestedGroup).max(20), result.groups).map(row => ({ kind: "group", id: row.objectId, name: row.cn }));
       } else if (query.kind === "person" && "people" in result) {
+        if (result.accountUnavailable) feedback.accountUnavailable = true;
         const found = validated(z.array(suggestedPerson).max(20), result.people);
         if (found.some(row => row.person.realm !== realm)) throw new HubProtocolError("unavailable");
-        outcome = found.map(row => ({ kind: "person", id: personKeyString(row.person), name: row.displayName || row.login, login: row.login }));
+        outcome = found.map(row => ({ ...(row.fromDirectory ? { fromDirectory: true } : {}), kind: "person", id: personKeyString(row.person), name: row.displayName || row.login, login: row.login }));
       } else throw new HubProtocolError("unavailable");
       if (new Set(outcome.map(row => row.id)).size !== outcome.length) throw new HubProtocolError("unavailable");
       }
@@ -124,12 +127,18 @@ class Teams implements HubTeams {
     return pasted ?? outcome;
   }
   private policy(db: DB) { return db.prepare("SELECT revision,creators FROM hub_team_creation_policy WHERE id=1").get() as {revision:number;creators:string}; }
-  private async creationPermit(ctx: HubRequestContext, actor: Actor) {
+  private async creationPermit(ctx: HubRequestContext, actor: Actor, purpose: "settings" | "selection" = "selection") {
     const image = this.core.atomic(db => this.policy(db)), creators = JSON.parse(image.creators) as TeamCreationSettings["creators"];
     let allowed = actor.admin || creators.some(row => row.kind === "person" && row.id === actor.id);
     const directory = this.core.deps.directory, method = directory.readPolicyGroups;
     if (!allowed && creators.some(row => row.kind === "group") && method && directory.groupPolicy === "ad-direct-guid") {
-      const facts = await this.core.readDirectory(actor.person, this.core.groupContext(ctx), () => method.call(directory,actor.person));
+      // Settings is advisory. Both selection and creation still demand live membership.
+      const facts = purpose === "settings"
+        ? await this.core.keptGroups(actor.person).catch(error => {
+          if (error instanceof HubGroupReadOverload) throw new HubProtocolError("backpressure");
+          throw error;
+        })
+        : await this.core.readDirectory(actor.person, this.core.groupContext(ctx), () => method.call(directory,actor.person));
       allowed = facts.kind === "complete" && personKeyString(facts.person) === actor.id && creators.some(row => row.kind === "group" && facts.groups.includes(row.id));
     }
     return {allowed, image, assertCurrent: () => {
@@ -138,7 +147,7 @@ class Teams implements HubTeams {
     }};
   }
   async settings(ctx: HubRequestContext): Promise<TeamCreationSettings> {
-    const actor = await this.who(ctx), permit = await this.creationPermit(ctx,actor); permit.assertCurrent();
+    const actor = await this.who(ctx), permit = await this.creationPermit(ctx,actor,"settings"); permit.assertCurrent();
     // S-305: departments are AD groups; a directory that cannot list them gets no Department field (Lumen).
     const directory = this.core.deps.directory, departments = directory.groupPolicy === "ad-direct-guid" && typeof directory.searchPolicyGroups === "function";
     return {revision:permit.image.revision, creators:actor.admin ? JSON.parse(permit.image.creators) : [], canCreate:permit.allowed, canConfigure:actor.admin, departments};
@@ -169,7 +178,7 @@ class Teams implements HubTeams {
     for (const id of ids) {
       const key = validated(person, personFromString(id));
       if (key.realm !== directory.realm) throw new HubProtocolError("invalid");
-      const result = await this.core.readDirectory(actor.person, this.core.groupContext(ctx), () => method.call(directory, key));
+      const result = await this.core.freshPerson(actor.person, this.core.groupContext(ctx), key);
       if (!result.eligible) throw new HubProtocolError(result.reason === "unavailable" ? "unavailable" : "not-found");
       if (personKeyString(result.person.key) !== id) throw new HubProtocolError("conflict");
       rows.push({ team_id: "", person: id, display_name: (result.person.displayName || result.person.login).slice(0, 256),
@@ -217,9 +226,12 @@ class Teams implements HubTeams {
   async get(ctx: HubRequestContext, id: string) {
     const actor = await this.who(ctx), image = this.core.atomic(db => this.snapshot(db, id));
     if (!actor.admin && !image.members.some(member => member.person === actor.id)) throw new HubProtocolError("denied");
-    const directory = this.core.deps.directory;
     let eligible: boolean | null = null;
-    try { const result = await this.core.readDirectory(actor.person, this.core.groupContext(ctx), () => directory.checkEligibility(personFromString(image.row.lead)));
+    try {
+      const key = personFromString(image.row.lead);
+      const kept = this.core.peekKeptEligibility(key);
+      const result = kept.eligible || kept.reason !== "unavailable" ? kept
+        : await this.core.freshPerson(actor.person, this.core.groupContext(ctx), key);
       eligible = result.eligible ? personKeyString(result.person.key) === image.row.lead : result.reason === "unavailable" ? null : false;
     } catch (error) { this.fence(ctx).assertCurrent(); if (!(error instanceof HubProtocolError) || !["backpressure", "unavailable"].includes(error.code)) throw error; }
     return this.core.atomic(db => { this.checkImage(db, image); return this.view(db, image.row, actor, true, eligible); }, this.fence(ctx));

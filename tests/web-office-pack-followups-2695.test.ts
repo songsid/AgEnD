@@ -79,6 +79,56 @@ const pngs = (dir: string) => readdirSync(dir).filter(n => n.endsWith(".png")).s
 const ORPHAN = `${"a".repeat(32)}.png`;
 
 describe("(a) office_pack_check has its own budget", () => {
+  it("checks large batches off the loop, with the same answer and digest validation", async () => {
+    const { t, skins } = tools();
+    const source = SOURCE();
+    const batch = encodePackBatch([source] as never)!;
+    const padded = Buffer.concat([batch, Buffer.alloc(1024 * 1024, 32)]);
+    const run = (bytes: Buffer, corrupt = false) => sendPackBatchInParts(bytes, {}, async args => {
+      if (corrupt) (args.part as { sha256: string }).sha256 = "0".repeat(64);
+      return t.handle("alpha", "office_pack_check", args);
+    });
+    const small = await run(batch);
+    expect(small.result).toBe("PACK OK");
+    let settled = false;
+    const checking = run(padded).finally(() => { settled = true; });
+    await new Promise(resolve => setImmediate(resolve));
+    expect(settled).toBe(false);
+    expect(await checking).toEqual(small);
+    expect(await run(padded, true)).toMatchObject({ error: "pack_part", message: expect.stringMatching(/sha256/) });
+    expect(skins.get("snug")).toBeFalsy();
+  }, 15_000);
+
+  it("submits large uploads in order and keeps the second version on disk", async () => {
+    const { t, dir } = tools({ approval: "apply" });
+    const upload = (seed: number) => {
+      const batch = encodePackBatch([SOURCE({ seed })] as never)!;
+      const padded = Buffer.concat([batch, Buffer.alloc(1024 * 1024, 32)]);
+      return sendPackBatchInParts(padded, {}, async args => {
+        const result = t.handle("alpha", "office_pack_upload", args);
+        expect(result).not.toBeInstanceOf(Promise);
+        return result;
+      });
+    };
+    const first = await upload(1), second = await upload(9);
+    const store = new OfficeSkinStore(dir);
+    const previous = store.records().previous.get("snug")!.sha;
+    expect(first).toMatchObject({ applied: [{ id: "snug", version: previous }] });
+    expect(second).toMatchObject({ applied: [{ id: "snug", version: store.get("snug")!.sha, replaced: previous }] });
+    expect(store.get("snug")!.sha).not.toEqual(previous);
+  });
+
+  it("a cold pack scan yields and cannot replace a write made between directories", async () => {
+    const { t, dir } = tools({ approval: "apply" });
+    expect(await send(t, "office_pack_upload", [SOURCE()])).toMatchObject({ applied: [{ id: "snug" }] });
+    const cold = new OfficeSkinStore(dir);
+    expect(cold.loadNextDirectory()).toBe(false);
+    expect(cold.get("snug")).toBeTruthy();
+    expect(cold.remove("snug").ok).toBe(true);
+    expect(cold.loadNextDirectory()).toBe(true);
+    expect(cold.get("snug")).toBeFalsy();
+  });
+
   it("the stated defaults: 60 batches and 1 GiB of wire bytes an hour, room for several of the largest batch", () => {
     expect([OFFICE_PACK_TOOL_LIMITS.checkBatchesPerHour, OFFICE_PACK_TOOL_LIMITS.checkBytesPerHour]).toEqual([60, 1024 * 1024 * 1024]);
     expect(OFFICE_PACK_TOOL_LIMITS.checkBytesPerHour).toBeGreaterThan(4 * PACK_BATCH_WIRE_BYTES);

@@ -54,6 +54,8 @@ register("agentSecrets", {
     e_invalid_value: "The value must be 1 to 4,000 characters.",
     e_not_supported: "Secrets aren't available for this agent.",
     e_folder: "AgEnD couldn't use its private secret store for this agent.",
+    e_replace_refused: "AgEnD couldn’t replace this secret. Check its latest version and level on the agent’s page.",
+    e_save_unconfirmed: "AgEnD couldn’t confirm the save. Check the agent’s secrets before sending again.",
     e_failed: "Couldn't save the secret. Try again.",
     e_updating: "AgEnD is finishing an update. Try again in a moment.",
   },
@@ -98,6 +100,8 @@ register("agentSecrets", {
     e_invalid_value: "內容須為 1 到 4,000 個字元。",
     e_not_supported: "這個 Agent 無法使用機密。",
     e_folder: "AgEnD 無法使用 Agent 的機密儲存空間。",
+    e_replace_refused: "AgEnD 無法取代這項機密。請到 Agent 頁面查看最新版本與等級。",
+    e_save_unconfirmed: "AgEnD 無法確認機密是否已儲存。再次傳送前，請先到 Agent 頁面查看機密清單。",
     e_failed: "無法儲存機密，請再試一次。",
     e_updating: "AgEnD 正在完成更新，請稍後再試。",
   },
@@ -106,10 +110,12 @@ export const sx = (key, ...args) => t(`agentSecrets.${key}`, ...args);
 
 const ERRORS = { secret_not_verified: "e_not_verified", secret_not_allowed: "e_not_verified", secret_invalid_name: "e_invalid_name",
   secret_invalid_value: "e_invalid_value", secret_not_supported: "e_not_supported", secret_folder: "e_folder", secret_updating: "e_updating" };
+const SAVE_ERRORS = { ...ERRORS, secret_no_folder: "e_folder", secret_request_folder: "e_folder",
+  secret_refused: "e_replace_refused", secret_write: "e_save_unconfirmed", secret_request_write: "e_save_unconfirmed" };
 /** A refusal in words (the server's code, never its text). */
-export function secretError(res) {
+export function secretError(res, errors = ERRORS) {
   const code = res && res.body && typeof res.body.error === "string" ? res.body.error : "";
-  return sx(Object.prototype.hasOwnProperty.call(ERRORS, code) ? ERRORS[code] : "e_failed");
+  return sx(Object.prototype.hasOwnProperty.call(errors, code) ? errors[code] : "e_failed");
 }
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const chars = (v) => [...v].length;
@@ -142,7 +148,7 @@ export function SecretDialog({ instance, label = instance, request, current, fix
     }
     if (!res.ok) {
       const code = request && res.body?.error?.replace(/^secret_request_|^secret_/, "");
-      setError(["gone", "not_for_you", "invalid_value", "not_verified", "updating"].includes(code) ? t(`secretAsk.e_${code}`) : secretError(res));
+      setError(["gone", "not_for_you", "invalid_value", "not_verified", "updating"].includes(code) ? t(`secretAsk.e_${code}`) : secretError(res, SAVE_ERRORS));
       setBusy(false); return;
     }
     toast(sx(res.body && res.body.told === false ? "savedNotTold" : "saved", name), res.body && res.body.told !== false);

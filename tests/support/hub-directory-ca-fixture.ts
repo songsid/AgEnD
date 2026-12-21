@@ -35,6 +35,7 @@ export function directoryCertificates() {
   } catch (error) { rmSync(home, { recursive: true, force: true }); throw error; }
 }
 export async function directoryCaFixture(material: { cert: string; key: string }, caPem: string, mode: {
+  person?: boolean;
   requireBind?: boolean; dropAfterBind?: boolean; wrongCa?: boolean; referral?: string; duplicate?: boolean; oversized?: boolean; afterSearch?: () => void;
 } = {}) {
   const sockets = new Set<TLSSocket>(), binds: Array<{ dn: string; password: string }> = [], searches: any[] = [];
@@ -63,7 +64,16 @@ export async function directoryCaFixture(material: { cert: string; key: string }
           while (r.offset < end) attributes.push(r.readString()!);
           searches.push({ base, scope, deref, sizeLimit, timeLimit, typesOnly, filter, attributes });
           if (mode.requireBind && !bound) status(id, 0x65, 50);
-          else {
+          else if (mode.person) {
+            reply(id, 0x64, w => {
+              w.writeString("uid=alice,dc=example,dc=test"); w.startSequence();
+              for (const [key, value] of [["uid", "alice"], ["entryUUID", "11111111-2222-3333-4444-555555555555"]]) {
+                w.startSequence(); w.writeString(key); w.startSequence(0x31); w.writeString(value); w.endSequence(); w.endSequence();
+              }
+              w.endSequence();
+            });
+            status(id, 0x65);
+          } else {
             if (mode.referral) reply(id, 0x73, w => w.writeString(mode.referral!));
             reply(id, 0x64, w => {
               w.writeString(CA_DN); w.startSequence(); w.startSequence(); w.writeString("cACertificate;binary"); w.startSequence(0x31);
@@ -86,6 +96,6 @@ export async function directoryCaFixture(material: { cert: string; key: string }
   server.on("connection", s => { rawConnections++; rawSockets.add(s); s.on("close", () => rawSockets.delete(s)); });
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   const url = `ldaps://127.0.0.1:${(server.address() as { port: number }).port}`;
-  return { url, binds, searches, connections: () => connections, rawConnections: () => rawConnections, applicationBytes: () => applicationBytes, rotate: (pair: { cert: string; key: string }) => server.setSecureContext(pair),
+  return { url, binds, searches, sockets, connections: () => connections, rawConnections: () => rawConnections, applicationBytes: () => applicationBytes, rotate: (pair: { cert: string; key: string }) => server.setSecureContext(pair),
     close: async () => { for (const s of rawSockets) s.destroy(); await new Promise<void>(resolve => server.close(() => resolve())); } };
 }

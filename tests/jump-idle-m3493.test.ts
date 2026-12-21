@@ -62,8 +62,10 @@ describe("useJumpIdle (shared by the Fleet chat and the Hub)", () => {
   it("both panels wire 最新 to it (one behaviour, no second copy); the module is a public asset (the Hub serves /assets from that list)", () => {
     const read = (...p: string[]) => readFileSync(join(process.cwd(), ...p), "utf8");
     const button = /ref=\$\{jumpIdle\.ref\} class=\$\{`jump-latest\$\{jumpIdle\.idle \? " is-idle" : ""\}`\}[\s\S]{0,400}onFocus=\$\{jumpIdle\.onFocus\} onBlur=\$\{jumpIdle\.onBlur\}/;
+    // #5500: the Fleet chat's pill is always mounted (hidden while not needed); the same idle hook drives it.
+    const chatButton = /ref=\$\{jumpIdle\.ref\} class=\$\{`jump-latest\$\{!jump\.show \? " is-hidden is-idle" : jumpIdle\.idle \? " is-idle" : ""\}`\}[\s\S]{0,800}onFocus=\$\{jumpIdle\.onFocus\} onBlur=\$\{jumpIdle\.onBlur\}/;
     const chat = read("src", "ui", "panel-chat.js"), hub = read("src", "ui", "panel-hub.js");
-    expect([/useJumpIdle\(scroller, jump\.show, name\)/.test(chat), button.test(chat), /useJumpIdle\(scroller, jump\.show, store\)/.test(hub), button.test(hub)]).toEqual([true, true, true, true]);
+    expect([/useJumpIdle\(scroller, jump\.show, name\)/.test(chat), chatButton.test(chat), /useJumpIdle\(scroller, jump\.show, store\)/.test(hub), button.test(hub)]).toEqual([true, true, true, true]);
     expect([/setTimeout\([^)]*JUMP_IDLE_MS/.test(chat), /setTimeout\([^)]*JUMP_IDLE_MS/.test(hub)], "no second copy of the timer").toEqual([false, false]);
     expect(read("src", "auth-api.ts")).toMatch(/"jump-idle\.js",/);
   });

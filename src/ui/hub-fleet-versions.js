@@ -204,18 +204,19 @@ function signInMark(v) {
  * (`signIn`: what tells one sign-in from the next — the session's CSRF token, new at every sign-in) and comes back on
  * the next while still true.
  */
-export function OlderFleetBanner({ client, signIn = "" }) {
-  const [mine, setMine] = useState(null);
+export function OlderFleetBanner({ client, signIn = "", initialMine = null }) {
+  const [mine, setMine] = useState(() => (Array.isArray(initialMine) ? initialMine : null));
   const mark = signInMark(signIn);
   const seen = () => { try { return sessionStorage.getItem(SEEN_KEY) === mark; } catch { return false; } };
   const [, redraw] = useState(0);
   const closed = seen();                                    // read each time: a new sign-in has a new mark
   useEffect(() => {
+    if (Array.isArray(initialMine)) { setMine(initialMine); return undefined; }
     if (closed || typeof client?.myFleets !== "function") return undefined;
     let live = true;
     client.myFleets().then((r) => { if (live && r && r.ok !== false && Array.isArray(r.fleets)) setMine(r.fleets.filter(behind)); }, () => {});
     return () => { live = false; };
-  }, [closed, mark]);
+  }, [closed, mark, initialMine]);
   if (closed || !mine || !mine.length) return null;
   const one = mine.length === 1 ? mine[0] : null;
   const text = one ? (!one.label ? hv("bannerOneNoName") : one.version ? hv("bannerOne", one.label, one.version) : hv("bannerOneUnknown", one.label))

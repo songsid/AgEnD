@@ -1,3 +1,4 @@
+import { ownedFact } from "./owned-facts.js";
 /**
  * M-3592: how long a Hub sign-in lasts, set by the Hub administrator (Administration → Sign-in). Two limits:
  * - absolute: from sign-in, whatever the person does (default 8 h; 1 h – 7 d);
@@ -6,6 +7,7 @@
  * A lower limit applies to every session at once; a higher one to sessions signed in from then on (their end was set at
  * sign-in). No row: the defaults (a Hub never configured, or one from before this setting).
  */
+import { readHubSqlRow } from "./read-statement.js";
 import { z } from "zod";
 import type Database from "better-sqlite3";
 import { validated } from "./validation.js";
@@ -36,7 +38,7 @@ const within = (n: unknown, b: { min: number; max: number }) => Number.isInteger
 /** The stored row, or null (none saved, or a database without the table: an old or partial Hub schema). */
 function row(db: Database.Database): Row | null {
   let r: Row | undefined;
-  try { r = db.prepare("SELECT absolute_minutes, idle_minutes, revision, set_at FROM hub_session_limits WHERE singleton=1").get() as Row | undefined; }
+  try { r = readHubSqlRow(db, "SELECT absolute_minutes, idle_minutes, revision, set_at FROM hub_session_limits WHERE singleton=1") as Row | undefined; }
   catch (e) { if (/no such table/i.test(String((e as Error)?.message))) return null; throw e; }
   if (!r) return null;
   // The table's CHECKs hold these; a row out of bounds anyway is never trusted to lengthen a session.
@@ -44,7 +46,16 @@ function row(db: Database.Database): Row | null {
   return r;
 }
 /** The limits in force (ms): the saved ones, else the defaults. Cheap: one indexed read, inside the caller's transaction. */
+const readers = new WeakMap<Database.Database, () => HubSessionLimits>();
 export function hubSessionLimits(db: Database.Database): HubSessionLimits {
+  let reader = readers.get(db);
+  if (!reader) {
+    reader = ownedFact(db, () => load(db));
+    readers.set(db, reader);
+  }
+  return { ...reader() };
+}
+function load(db: Database.Database): HubSessionLimits {
   const r = row(db);
   return r ? { absoluteMs: r.absolute_minutes * MIN, idleMs: r.idle_minutes * MIN } : { ...HUB_SESSION_DEFAULT_LIMITS };
 }

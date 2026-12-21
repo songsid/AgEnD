@@ -103,7 +103,7 @@ export const touchScreen = () => typeof matchMedia === "function" && matchMedia(
  *   and drop still attach at once (the caller's). Without it, Attach opens the picker directly.
  */
 export function ComposerInput({ inputRef, value, placeholder, onValue, onKeyDown, onPaste, attach = null, stop, send,
-  controls, expanded = false, activeDescendant, ids = {}, tools = null, held = false, secret = null }) {
+  controls, expanded = false, activeDescendant, ids = {}, tools = null, held = false, firstReply = null, secret = null }) {
   const own = useRef(null), input = inputRef || own, fileIn = useRef(null);
   const pickFiles = () => fileIn.current && fileIn.current.click();
   const composing = useRef(false);
@@ -135,11 +135,13 @@ export function ComposerInput({ inputRef, value, placeholder, onValue, onKeyDown
   const onCompositionEnd = (e) => { if (!composing.current) return; composing.current = false; if (remeasure.current) refit(); onValue(e.target.value); };
   return html`<div class="composer" data-composer-focus onPointerDown=${(e) => focusComposerPadding(e, input.current)} onClick=${(e) => focusComposerPadding(e, input.current)}>
       ${/* A retained older Menu (no triggerId: the chat tour could not find #attachBtn) keeps the plain picker and its own 🔑. */ ""}
-      ${attach && secret && attach.disabled !== true && Menu.triggerIdVersion === 1
+      ${attach && (secret || firstReply) && attach.disabled !== true && Menu.triggerIdVersion === 1
         ? html`<${Menu} cls="composer-attach" icon="attach" label=${attach.title} triggerId=${ids.attachBtn || "attachBtn"}
             items=${[{ key: "file", label: attach.menuLabel || attach.title, icon: "attach", onSelect: pickFiles },
-              { key: "secret", label: secret.title, icon: "key", onSelect: secret.onClick }]} />`
+              ...(secret ? [{ key: "secret", label: secret.title, icon: "key", onSelect: secret.onClick }] : []),
+              ...(firstReply ? [{ key: "quick", label: firstReply.label, icon: "plus", onSelect: firstReply.onClick }] : [])]} />`
         : attach ? html`<button id=${ids.attachBtn || "attachBtn"} type="button" class="icon-btn" title=${attach.title} aria-label=${attach.title} disabled=${attach.disabled === true} onClick=${pickFiles}><${Icon} name="attach" /></button>` : null}
+      ${firstReply && (!attach || attach.disabled === true || Menu.triggerIdVersion !== 1) ? html`<button type="button" class="icon-btn" title=${firstReply.label} aria-label=${firstReply.label} onClick=${firstReply.onClick}>+</button>` : null}
       ${attach ? html`<input ref=${fileIn} type="file" multiple hidden
         onChange=${(e) => { attach.onFiles(e.target.files); e.target.value = ""; }} />` : null}
       ${/* An agent that takes no files: Send a secret is the row's one extra action, its own 🔑 (no menu of one). */ ""}
@@ -167,8 +169,8 @@ export function ComposerInput({ inputRef, value, placeholder, onValue, onKeyDown
  * see (`awaiting`, with `note`). `elapsed`: the time it has been at it, as the caller words it (it ticks the caller's way).
  * `stop` (M-2904): { disabled, title, label, onClick } — Stop, beside what it stops; null: none.
  */
-export function WorkBarView({ kind, label, note, noteTitle, elapsed, elapsedTitle, stop = null, ids = {} }) {
-  return html`<div class=${`work-bar ${kind}`} data-composer-focus><span class="pulse" data-composer-focus aria-hidden="true"></span><span class="lbl" data-composer-focus>${label}</span>
+export function WorkBarView({ kind, label, note, noteTitle, elapsed, elapsedTitle, stop = null, ids = {}, barRef = undefined }) {
+  return html`<div class=${`work-bar ${kind}`} ref=${barRef} data-composer-focus><span class="pulse" data-composer-focus aria-hidden="true"></span><span class="lbl" data-composer-focus>${label}</span>
     ${kind === "awaiting" ? html`<span class="note" data-composer-focus title=${noteTitle}>${note}</span>`
       : html`<span class="elapsed" data-composer-focus title=${elapsedTitle} aria-hidden="true">${elapsed}</span>`}
     ${stop ? html`<button id=${ids.stopBtn || "stopBtn"} type="button" class="btn btn-sm btn-stop" title=${stop.title} aria-label=${stop.label}

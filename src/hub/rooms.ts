@@ -1,8 +1,9 @@
+import { readHubSqlRow, runHubSql } from "./read-statement.js";
 import { uuid } from "./validation.js";
 import { HUB_QUESTION_WITHDRAW_CAPABILITY, withinNotice } from "./question-withdraw-model.js";
 import { HUB_ELIGIBILITY_STALE_MS } from "./kept-age.js";
 import { previewSharePage, type PreviewPage } from "./preview-share-source.js";
-import { effectiveExposureState, exposureShared } from "./exposure-state.js";
+import { effectiveExposureState, exposurePublishedSql, exposureShared } from "./exposure-state.js";
 import { ownerPreview, type OwnerMessagePreview } from "./rooms/owner-preview.js";
 import { sharingWaitReason, expiredSharingWait, type HubSharingWait } from "./sharing-wait-model.js";
 import { reopenDirectRoom, reopenMembershipRoom } from "./direct-room-regrant.js";
@@ -37,9 +38,9 @@ import { isInlineImage } from "./attachments/limits.js";
 import type { HubAnswer, HubExposure, HubGrant, HubReceipt, HubReconcile, HubReconcileReply, HubRequestContext, HubRoom, HubRoomEntry, HubServerFrame } from "./types.js";
 import type { HubLinkContext } from "./server.js";
 import { exposureOf, grantApplies, grantSubjectApplies, grantOf, readExposure, readGrant, readDirectAccess } from "./catalog.js";
-import type { HubGrantSubjectProof } from "./grant-access.js";
+import { projectGrantList, type HubGrantSubjectProof } from "./grant-access.js";
 import { LEASE_MS, POSITIVE, QUESTION_LIFETIME_MS, TERMINAL, messageFacts, readMessage, type HubPolicyService, type MessageRow } from "./policy.js";
-import { personFromString, type HubCore, type HubOperationPermit } from "./http/core.js";
+import { withHubOperation, listCheckpoint, personFromString, type HubCore, type HubOperationPermit } from "./http/core.js";
 import { RoomReadPacer, ROOM_READ_BURST } from "./room-read-pacer.js";
 import { HubSharingPaused } from "./sharing.js";
 import { HubOpenQuestionsLimit, OPEN_QUESTIONS_PER_AGENT } from "./fairness.js";
@@ -96,6 +97,23 @@ export interface HubRoomEntryView extends HubRoomEntry {
   /** M-3596: an open question's progress — when it was handed to the agent, else how many open questions to it came first. */
   reopened?:true; ownPost?:true; startedAt?: number; ahead?: number; idempotencyKey?: string; via?:{id:string;name:string}; buttons?: import("./answer-button-set.js").HubButtonSetView; pollResult?: true; expired?: boolean; questionRemoved?: "author" | "retention" | "with-question"; answerRemoved?: "owner" | "retention" | "with-question"; deletedQuestionAndAnswer?: true; retentionDays?: number; questionFiles?: HubFileView[]; answerFiles?: HubFileView[] }
 /** Internal event selection, never a browser-supplied history option. Authority and projection remain shared. */
+interface DirectStreamBinding {
+  room: RoomRow;
+  ownerId: string;
+  fleetId: string;
+  deadline: number;
+  generation: number;
+  version: number;
+}
+type DirectReadAccess = Pick<DirectStreamBinding, "room" | "ownerId"> & {
+  asker: import("./types.js").PersonKey;
+  permit: HubOperationPermit;
+};
+type BrowserHistory = {
+  person: import("./types.js").PersonKey;
+  sessionId: string;
+  project(db: RoomDb, room: HubRoomListItem, proof?: HubGrantSubjectProof): object;
+};
 type RoomPageSelection = { before: string | null; limit: number; messageId?: string; messageIds?: readonly string[] };
 const FILES = "attachments-v1";
 const b64 = (data: string): Buffer => { const b = Buffer.from(data, "base64"); if (b.toString("base64") !== data) throw new HubProtocolError("invalid"); return b; };
@@ -131,28 +149,27 @@ export class HubRoomsService {
     return exposure.fleet_id&&this.links.get(exposure.fleet_id)?.current() ? "idle" : "offline";
   }
 
-  private roomListItem(r:RoomViewRow,features:readonly string[]):HubRoomListItem {
+  private roomListItem(db: RoomDb, r:RoomViewRow,features:readonly string[]):HubRoomListItem {
     const item = { ...roomListItem(r,features), canDeleteOwn: this.core.deps.content.removeMessage !== undefined };
-    return this.core.atomic(db => {
-      const own = directPostsAvailable(db);
-      const lastPost = own ? db.prepare("SELECT created_at,content_ref,deleted_at FROM hub_direct_posts WHERE room_id=? ORDER BY sequence DESC LIMIT 1")
-        .get(r.id) as { created_at:number; content_ref:string; deleted_at:number|null } | undefined : undefined;
-      const mute = own ? db.prepare("SELECT muted FROM hub_direct_mutes WHERE room_id=?").get(r.id) as { muted:number } | undefined : undefined;
-      let lastRemoved: HubRoomListItem["lastRemoved"];
-      if (r.state === "active" && item.canDeleteOwn) {
-        const message = db.prepare("SELECT deleted_at,answer_deleted_at,question_ref,answer_ref FROM hub_messages WHERE room_id=? ORDER BY sequence DESC LIMIT 1")
-          .get(r.id) as Pick<MessageRow, "deleted_at" | "answer_deleted_at" | "question_ref" | "answer_ref"> | undefined;
-        if (lastPost && lastPost.created_at >= item.lastAt) {
-          if (lastPost.deleted_at != null) lastRemoved = "owner";
-          else if (this.core.deps.content.get(lastPost.content_ref) === undefined) lastRemoved = "retention";
-        } else if (message) {
-          if (message.deleted_at != null && (!message.answer_ref || !this.core.deps.content.get(message.answer_ref))) lastRemoved = "author";
-          else if (message.answer_deleted_at != null) lastRemoved = "owner";
-          else if (this.core.deps.content.get(message.answer_ref ?? message.question_ref) === undefined) lastRemoved = "retention";
-        }
+    const own = directPostsAvailable(db);
+    const lastPost = own ? db.prepare("SELECT created_at,content_ref,deleted_at FROM hub_direct_posts WHERE room_id=? ORDER BY sequence DESC LIMIT 1")
+      .get(r.id) as { created_at:number; content_ref:string; deleted_at:number|null } | undefined : undefined;
+    const mute = own ? db.prepare("SELECT muted FROM hub_direct_mutes WHERE room_id=?").get(r.id) as { muted:number } | undefined : undefined;
+    let lastRemoved: HubRoomListItem["lastRemoved"];
+    if (r.state === "active" && item.canDeleteOwn) {
+      const message = db.prepare("SELECT deleted_at,answer_deleted_at,question_ref,answer_ref FROM hub_messages WHERE room_id=? ORDER BY sequence DESC LIMIT 1")
+        .get(r.id) as Pick<MessageRow, "deleted_at" | "answer_deleted_at" | "question_ref" | "answer_ref"> | undefined;
+      if (lastPost && lastPost.created_at >= item.lastAt) {
+        if (lastPost.deleted_at != null) lastRemoved = "owner";
+        else if (this.core.deps.content.get(lastPost.content_ref) === undefined) lastRemoved = "retention";
+      } else if (message) {
+        if (message.deleted_at != null && (!message.answer_ref || !this.core.deps.content.get(message.answer_ref))) lastRemoved = "author";
+        else if (message.answer_deleted_at != null) lastRemoved = "owner";
+        else if (this.core.deps.content.get(message.answer_ref ?? message.question_ref) === undefined) lastRemoved = "retention";
       }
-      return { ...item, ...(lastRemoved ? { lastRemoved } : {}), ...(own ? { lastAt: Math.max(item.lastAt,lastPost?.created_at ?? 0), directMessagesMuted: !!mute?.muted } : {}) };
-    });
+    }
+    return { ...item, ...(lastRemoved ? { lastRemoved } : {}), ...(own ? { lastAt: Math.max(item.lastAt,lastPost?.created_at ?? 0), directMessagesMuted: !!mute?.muted } : {}) };
+
   }
   private store(): HubAttachmentStore { const s = this.core.deps.attachments; if (!s) throw new HubProtocolError("incompatible"); return s; }
   /** The optional features of a fleet's current link (empty while it has none: nothing new is offered or sent). */
@@ -164,7 +181,7 @@ export class HubRoomsService {
   private requireFiles(fleetId: string|null): asserts fleetId is string { if (!fleetId||!this.features(fleetId).includes(FILES)) throw new HubProtocolError("incompatible"); }
   /** The asker's room, its grant applying now with `permission`, inside a transaction. */
   private askerRoom(db: Parameters<Parameters<HubCore["atomic"]>[0]>[0], roomId: string, asker: import("./types.js").PersonKey, now: number, permission: "ask" | "read-own-room", proof?: HubGrantSubjectProof) {
-    const r = db.prepare("SELECT * FROM hub_direct_room_access WHERE id=?").get(roomId) as RoomRow | undefined;
+    const r = readHubSqlRow(db, "SELECT * FROM hub_direct_room_access WHERE id=?", roomId) as RoomRow | undefined;
     if (!r || r.asker !== personKeyString(asker)) throw new HubProtocolError("not-found");
     if (r.state !== "active") throw new HubProtocolError("revoked");
     const e = readExposure(db, r.exposure_id), g = readDirectAccess(db, r.grant_id);
@@ -176,14 +193,32 @@ export class HubRoomsService {
       throw new HubProtocolError("revoked");
     return { room: r, exposure, grant };
   }
-  private async ownerEligible(ctx: HubRequestContext, roomId: string): Promise<{ asker: import("./types.js").PersonKey; room: RoomRow; ownerId: string; permit: HubOperationPermit }> {
+  private async ownerEligible(ctx: HubRequestContext, roomId: string, listingRead?: true, browser?: BrowserHistory): Promise<{ asker: import("./types.js").PersonKey; room: RoomRow; ownerId: string; permit: HubOperationPermit }> {
+    const identity = ctx.isIdentityCurrent?.bind(ctx);
+    if (browser && identity && !ctx.application) {
+      const asker = browser.person;
+      const kept = this.core.readAtomic(db => {
+        if (!identity(asker, browser.sessionId)) throw new HubProtocolError("revoked");
+        if (!this.core.keptEligible(db, asker)) return;
+        const room = readHubSqlRow(db, "SELECT * FROM hub_direct_room_access WHERE id=?", roomId) as RoomRow | undefined;
+        if (!room || room.asker !== personKeyString(asker)) throw new HubProtocolError("not-found");
+        const ownerId = readExposure(db, room.exposure_id)?.owner;
+        if (ownerId && this.core.keptEligible(db, personFromString(ownerId))) return { room, ownerId };
+      });
+      if (kept) {
+        const permit = await this.core.exposureGrant(kept.room.exposure_id, kept.room.grant_id, asker, { ...this.core.groupContext(ctx), listingRead });
+        return { asker, ...kept, permit };
+      }
+    }
     const asker = await ctx.requirePerson(), me = personKeyString(asker);
-    const room = this.core.atomic((db) => db.prepare("SELECT * FROM hub_direct_room_access WHERE id=?").get(roomId) as RoomRow | undefined);
-    if (!room || room.asker !== me) throw new HubProtocolError("not-found");
-    const ownerId = this.core.atomic((db) => readExposure(db, room.exposure_id)?.owner);
+    const { room, ownerId } = this.core.readAtomic(db => {
+      const room = readHubSqlRow(db, "SELECT * FROM hub_direct_room_access WHERE id=?", roomId) as RoomRow | undefined;
+      if (!room || room.asker !== me) throw new HubProtocolError("not-found");
+      return { room, ownerId: readExposure(db, room.exposure_id)?.owner };
+    });
     if (!ownerId || !(await this.core.eligible(personFromString(ownerId)))) throw new HubProtocolError("revoked");
     await ctx.current();
-    const permit = await this.core.exposureGrant(room.exposure_id, room.grant_id, asker, this.core.groupContext(ctx));
+    const permit = await this.core.exposureGrant(room.exposure_id, room.grant_id, asker, { ...this.core.groupContext(ctx), listingRead });
     return { asker, room, ownerId, permit };
   }
 
@@ -197,26 +232,42 @@ export class HubRoomsService {
     }, permit);
   }
   /** The asker's file for a later question in this room: only while the fleet's link takes files. Pending one hour. */
-  async upload(ctx: HubRequestContext, roomId: string, name: string, bytes: Buffer): Promise<HubFileView> {
-    const store = this.store(), { asker, permit } = await this.ownerEligible(ctx, roomId), now = this.core.now();
-    return this.core.atomic((db, tx) => {
-      const { room, exposure, grant } = this.askerRoom(db, roomId, asker, now, "ask", permit.grant);
+  async upload(ctx: HubRequestContext, roomId: string, name: string, bytes: Buffer, _settle?: undefined, connected = () => true): Promise<HubFileView> {
+    const store = this.store(), { asker, permit } = await this.ownerEligible(ctx, roomId);
+    const check = () => { if (!connected() || !this.core.live() || ctx.isCurrent?.() !== true) throw new HubProtocolError("revoked"); };
+    this.core.readAtomic(db => {
+      const { exposure } = this.askerRoom(db, roomId, asker, this.core.now(), "ask", permit.grant);
       this.requireFiles(exposure.fleetId);
-      const ref = store.createUpload(db, { roomId: room.id, uploader: personKeyString(asker), name, bytes });
+    }, permit);
+    return store.upload(name, bytes, check, save => this.core.atomic((db, tx) => {
+      const { room, exposure, grant } = this.askerRoom(db, roomId, asker, this.core.now(), "ask", permit.grant);
+      this.requireFiles(exposure.fleetId);
+      if (!this.core.keptEligible(db, exposure.owner) || !this.core.keptEligible(db, asker)) throw new HubProtocolError("revoked");
+      const ref = save(db, room.id, personKeyString(asker));
       this.core.audit(tx, { requestId: ctx.requestId, actor: { kind: "person", person: asker }, action: "file.upload", result: "allowed",
         reasonCode: `question:${ref.size}:${ref.mime}:${ref.sha256}`, contentRef: this.core.deps.content.put(tx, { question: ref.name }),
         roomId, fleetId: exposure.fleetId??undefined, exposureId: exposure.id, ownerAtEvent: exposure.owner, grantId: grant.id, grantRevision: grant.revision });
       return fileView(roomId, ref);
-    }, permit);
+    }, permit));
   }
   /** One of this room's files, for its asker while read-own-room holds; every read is audited. */
-  async download(ctx: HubRequestContext, roomId: string, fileId: string): Promise<{ name: string; mime: string; image: boolean; bytes: Buffer }> {
-    const store = this.store(), { asker, permit } = await this.ownerEligible(ctx, roomId), now = this.core.now();
-    return this.core.atomic((db, tx) => {
+  async download(ctx: HubRequestContext, roomId: string, fileId: string, connected = () => true): Promise<{ name: string; mime: string; image: boolean; bytes: Buffer }> {
+    const store = this.store(), { asker, permit } = await this.ownerEligible(ctx, roomId);
+    const check = () => { if (!connected() || !this.core.live() || ctx.isCurrent?.() !== true) throw new HubProtocolError("revoked"); };
+    const visible = (db: RoomDb) => {
+      const now = this.core.now();
       const { exposure, grant } = this.askerRoom(db, roomId, asker, now, "read-own-room", permit.grant);
       const row = store.row(db, fileId);
       if (!row || row.room_id !== roomId || row.state !== "bound" && !(row.state === "pending" && row.uploader === personKeyString(asker) && (row.expires_at ?? 0) > now)) throw new HubProtocolError("not-found");
-      const bytes = store.read(db, row.sha256);
+      return { row, exposure, grant };
+    };
+    const before = this.core.readAtomic(db => visible(db).row, permit);
+    const bytes = await store.download(before, work => this.core.readAtomic(work), check);
+    check();
+    return this.core.atomic((db, tx) => {
+      const { row, exposure, grant } = visible(db);
+      if (!this.core.keptEligible(db, exposure.owner) || !this.core.keptEligible(db, asker)) throw new HubProtocolError("revoked");
+      store.assertSameFile(db, before, row);
       this.core.audit(tx, { requestId: ctx.requestId, actor: { kind: "person", person: asker }, action: "file.read", result: "allowed",
         reasonCode: `${row.direction}:${row.size}:${row.mime}:${row.sha256}`, ...(row.message_id ? { messageId: row.message_id } : {}),
         roomId, fleetId: exposure.fleetId??undefined, exposureId: exposure.id, ownerAtEvent: exposure.owner, grantId: grant.id, grantRevision: grant.revision });
@@ -298,6 +349,7 @@ export class HubRoomsService {
   /** Internal projection carries its own short-lived proof to the synchronous quota renderer. */
   async listAuthorized(ctx: HubRequestContext, listingRead?: true): Promise<{ rooms: readonly HubRoomListItem[]; hasRemovedChat: boolean; chatUse: { person: string; permit: HubOperationPermit }; grantProof: HubGrantSubjectProof }> {
     const asker = await ctx.requirePerson(), me = personKeyString(asker), context = { ...this.core.groupContext(ctx), listingRead };
+    const checkpoint = listCheckpoint();
     const askerPermit = await this.core.groupAsker(asker, context);
     const proofs = new Map<string, HubOperationPermit | null>();
     const selected = new Map<string, HubRoomListItem>();
@@ -310,33 +362,36 @@ export class HubRoomsService {
       const rows = this.core.atomic(db => db.prepare(`${ROOM_VIEW_SQL} WHERE r.asker=? ORDER BY (r.state='active') DESC,
         ${directPostsAvailable(db)?"MAX(last_at,COALESCE((SELECT MAX(created_at) FROM hub_direct_posts dp WHERE dp.room_id=r.id),0))":"last_at"} DESC,r.id LIMIT 100 OFFSET ?`).all(me, offset) as RoomViewRow[]);
       for (const row of rows) if (!proofs.has(row.exposure_id)) {
+        await checkpoint();
         try { proofs.set(row.exposure_id, await this.core.groupExposure(row.exposure_id, null, context)); }
         catch (e) { if (e instanceof HubProtocolError && (e.code === "denied" || e.code === "revoked")) proofs.set(row.exposure_id, null); else throw e; }
       }
+      await checkpoint();
       const subject = await this.core.grantAccess(rows.filter(r => r.state === "active").map(r => r.grant_id), asker, context);
       pages.push(subject);
-      this.core.atomic(db => {
+      this.core.atomic(db => projectGrantList(subject, projection => {
         // S-346 F7: each distinct exposure proof once per transaction (rows of one exposure share its proof; nothing
         // else writes while this synchronous transaction runs).
+        const readFresh = db.prepare(`SELECT v.*, EXISTS(SELECT 1 FROM hub_hidden_direct_chats h
+            WHERE h.room_id=v.id AND h.grant_id=v.grant_id) AS hidden FROM (${ROOM_VIEW_SQL}) v
+            WHERE v.id=? AND v.asker=?`);
         const asserted = new Set<object>();
         for (const row of rows) {
           const proof = proofs.get(row.exposure_id);
           if (!proof) continue;
           if (!asserted.has(proof)) { proof.assertCurrent(); asserted.add(proof); }
-          const fresh = db.prepare(`SELECT v.*, EXISTS(SELECT 1 FROM hub_hidden_direct_chats h
-            WHERE h.room_id=v.id AND h.grant_id=v.grant_id) AS hidden FROM (${ROOM_VIEW_SQL}) v
-            WHERE v.id=? AND v.asker=?`).get(row.id, me) as (RoomViewRow & { hidden: number }) | undefined;
+          const fresh = readFresh.get(row.id, me) as (RoomViewRow & { hidden: number }) | undefined;
           if (!fresh || fresh.state === "closed" && openExposures.has(fresh.exposure_id)) continue;
           if (fresh.state === "active") {
             const grant = readDirectAccess(db, fresh.grant_id);
-            if (grant && grantSubjectApplies(grantOf(grant), asker, subject)) openExposures.add(fresh.exposure_id);
+            if (grant && grantSubjectApplies(grantOf(grant), asker, projection)) openExposures.add(fresh.exposure_id);
             else fresh.state = "held";
           }
           if (fresh.hidden) { hasRemovedChat = true; continue; }
-          selected.set(fresh.id, this.roomListItem(fresh, fresh.state === "active" ? this.featuresOf(fresh.fleet_id) : []));
+          selected.set(fresh.id, this.roomListItem(db, fresh, fresh.state === "active" ? this.featuresOf(fresh.fleet_id) : []));
           if (selected.size === 100) break;
         }
-      }, { assertCurrent() { askerPermit.assertCurrent(); subject.assertCurrent(); } });
+      }), { assertCurrent() { askerPermit.assertCurrent(); subject.assertCurrent(); } });
       if (rows.length < 100) break;
     }
     for (const proof of proofs.values()) proof?.assertCurrent();
@@ -374,20 +429,20 @@ export class HubRoomsService {
    * One room as `list` draws it — its asker only, else not-found (checked here, not left to the caller: the messages
    * route asks it after its own read, but this answers alone). The messages answer carries it, fresh each poll.
    */
-  async view(ctx: HubRequestContext, roomId: string): Promise<HubRoomListItem> {
+  async view(ctx: HubRequestContext, roomId: string, listingRead?: true): Promise<HubRoomListItem> {
     const asker = await ctx.requirePerson(), me = personKeyString(asker);
     const row = this.core.atomic((db) => db.prepare(`${ROOM_VIEW_SQL} WHERE r.id=? AND r.asker=?`).get(roomId, me) as RoomViewRow | undefined);
     if (!row) throw new HubProtocolError("not-found");
-    const context = this.core.groupContext(ctx), base = await this.core.groupExposure(row.exposure_id, asker, context);
+    const context = { ...this.core.groupContext(ctx), listingRead }, base = await this.core.groupExposure(row.exposure_id, asker, context);
     const permit = row.state === "active" ? await this.core.withGrant(base, [row.grant_id], asker, context) : base;
     return this.core.atomic(db => {
       const fresh = db.prepare(`${ROOM_VIEW_SQL} WHERE r.id=? AND r.asker=?`).get(roomId, me) as RoomViewRow | undefined;
       if (!fresh) throw new HubProtocolError("not-found");
       if (fresh.state === "active") {
         const grant = readDirectAccess(db, fresh.grant_id);
-        if (!grant || !grantSubjectApplies(grantOf(grant), asker, permit.grant)) return this.roomListItem({ ...fresh, state: "held" }, []);
+        if (!grant || !grantSubjectApplies(grantOf(grant), asker, permit.grant)) return this.roomListItem(db, { ...fresh, state: "held" }, []);
       }
-      return this.roomListItem(fresh, this.featuresOf(fresh.fleet_id));
+      return this.roomListItem(db, fresh, this.featuresOf(fresh.fleet_id));
     }, permit);
   }
 
@@ -402,13 +457,7 @@ export class HubRoomsService {
     // M-4144: with files the words may be empty, as in a group room (M-3125) and the Fleet chat: an image alone is a question.
     if (typeof text !== "string" || (!text.trim() && !fileIds.length) || Buffer.byteLength(text, "utf8") > HUB_LIMITS.question || !scalarString(text)) throw new HubProtocolError("invalid");
     if (!/^[a-f0-9-]{36}$/.test(idempotencyKey)) throw new HubProtocolError("invalid");
-    const asker = await ctx.requirePerson(), me = personKeyString(asker);
-    const room = this.core.atomic((db) => db.prepare("SELECT * FROM hub_direct_room_access WHERE id=?").get(roomId) as RoomRow | undefined);
-    if (!room || room.asker !== me) throw new HubProtocolError("not-found");
-    const ownerId = this.core.atomic((db) => readExposure(db, room.exposure_id)?.owner);
-    if (!ownerId || !(await this.core.eligible(personFromString(ownerId)))) throw new HubProtocolError("revoked");
-    await ctx.current();
-    const permit = await this.core.exposureGrant(room.exposure_id, room.grant_id, asker, this.core.groupContext(ctx));
+    const { asker, permit } = await this.ownerEligible(ctx, roomId);
     const out = this.core.atomic((db, tx) => this.insertQuestion(db, tx, {
       roomId, asker, idempotencyKey, text, requestId: ctx.requestId, actor: { kind: "person", person: asker }, grantProof: permit.grant,
     }, fileIds,ctx.application,true), permit);
@@ -445,9 +494,9 @@ export class HubRoomsService {
     const id = randomUUID(), ref = this.core.deps.content.put(tx, { question: text });
     if(application){if(!this.core.deps.content.bindMessage)throw new HubProtocolError("unavailable");this.core.deps.content.bindMessage(tx,ref,id);}
     if (files.length) { this.requireFiles(exposure.fleetId);store!.bindQuestion(db, files, id, exposure.fleetId); }
-    db.prepare(`INSERT INTO hub_messages(id, room_id, idempotency_key, sequence, fleet_id, exposure_id, exposure_revision, grant_id, grant_revision, asker, owner,
-      content_digest, question_ref, stage, stage_at, created_at, expires_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'queued',?,?,?)`)
-      .run(id, roomId, idempotencyKey, sequence, exposure.fleetId, exposure.id, exposure.revision, grant.id, grant.revision, me, personKeyString(exposure.owner), digest, ref, now, now, now + QUESTION_LIFETIME_MS);
+    runHubSql(db, `INSERT INTO hub_messages(id, room_id, idempotency_key, sequence, fleet_id, exposure_id, exposure_revision, grant_id, grant_revision, asker, owner,
+      content_digest, question_ref, stage, stage_at, created_at, expires_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'queued',?,?,?)`,
+      id, roomId, idempotencyKey, sequence, exposure.fleetId, exposure.id, exposure.revision, grant.id, grant.revision, me, personKeyString(exposure.owner), digest, ref, now, now, now + QUESTION_LIFETIME_MS);
     if(application)db.prepare("INSERT INTO hub_mcp_direct_questions VALUES(?,?,?)").run(id,application.id,application.name);
     this.core.audit(tx, { requestId: input.requestId, actor: input.actor, action: "question.accepted", result: "allowed",
       messageId: id, roomId, fleetId: exposure.fleetId??undefined, exposureId: exposure.id, ownerAtEvent: exposure.owner, grantId: grant.id, grantRevision: grant.revision,...(application?{}:{contentRef:ref}) });
@@ -632,7 +681,7 @@ export class HubRoomsService {
   async directPins(ctx: HubRequestContext, roomId: string): Promise<Array<{ messageId: string; pinnedAt: number }>> {
     if (ctx.application) throw new HubProtocolError("denied");
     const me = personKeyString(await ctx.requirePerson());
-    await this.view(ctx, roomId);
+    await this.view(ctx, roomId, true);
     return this.core.atomic((db) => directPinRows(db, roomId, me));
   }
   /**
@@ -736,7 +785,7 @@ export class HubRoomsService {
    */
   async readStreamMessage(ctx: HubRequestContext, roomId: string, messageId: string): Promise<{ entries: readonly HubRoomEntryView[]; room: HubRoomListItem; grantProof?: HubGrantSubjectProof; more?: boolean }> {
     this.core.check();
-    return this.readCurrent(ctx, roomId, 0, { before: null, limit: 100, messageId });
+    return this.readCurrent(ctx, roomId, 0, { before: null, limit: 100, messageId }, true);
   }
 
   /**
@@ -745,7 +794,7 @@ export class HubRoomsService {
    */
   async readPinned(ctx: HubRequestContext, roomId: string, viewIds: readonly string[]): Promise<{ entries: readonly HubRoomEntryView[]; room: HubRoomListItem }> {
     this.core.check();
-    return this.readCurrent(ctx, roomId, 0, { before: null, limit: 100, messageIds: viewIds });
+    return this.readCurrent(ctx, roomId, 0, { before: null, limit: 100, messageIds: viewIds }, true);
   }
 
   /** Keep the HTTP room projection under the same physical-work and disclosure fences as its history. */
@@ -770,114 +819,184 @@ export class HubRoomsService {
     };
   }
 
-  async readPage(ctx: HubRequestContext, roomId: string, after: number, sessionKey: string, page?: RoomPageSelection): Promise<{ entries: readonly HubRoomEntryView[]; room: HubRoomListItem; grantProof?: HubGrantSubjectProof; more?: boolean }> {
+  async readPage(ctx: HubRequestContext, roomId: string, after: number, sessionKey: string, page?: RoomPageSelection, listingRead?: true, browser?: BrowserHistory): Promise<{ entries: readonly HubRoomEntryView[]; room: HubRoomListItem; grantProof?: HubGrantSubjectProof; more?: boolean }> {
     if (!Number.isSafeInteger(after) || after < 0) throw new HubProtocolError("invalid");
     this.core.check();
     const finish = this.polls.enter(sessionKey);
-    try { return await this.readCurrent(ctx, roomId, after, page); }
+    try { return await this.readCurrent(ctx, roomId, after, page, listingRead, browser); }
     finally { finish(); }
   }
 
-  private async readCurrent(ctx: HubRequestContext, roomId: string, after: number, page?: RoomPageSelection): Promise<{ entries: readonly HubRoomEntryView[]; room: HubRoomListItem; grantProof?: HubGrantSubjectProof; more?: boolean }> {
+  /** Only bind active person grants on current Fleet publications. Other rooms
+   * (including rooms created after open) retain the ordinary per-event lookup. */
+  streamBindings(person: string, sessionDeadline: number): DirectStreamBinding[] {
+    return this.core.readAtomic(db => {
+      const rows = db.prepare(`SELECT r.*, e.owner, e.fleet_id, g.expires_at, p.last_checked_at
+        FROM hub_rooms r JOIN hub_exposures e ON e.id=r.exposure_id AND e.owner=r.owner_at_creation
+        JOIN hub_grants g ON g.id=r.grant_id AND g.exposure_id=e.id AND g.owner=e.owner
+        JOIN hub_people p ON p.person=e.owner AND p.status='active'
+        WHERE r.asker=? AND r.state='active' AND g.subject_kind='person' AND g.subject=r.asker
+          AND g.state='active' AND g.starts_at<=? AND e.source_kind='fleet'
+          AND e.revision=g.exposure_revision AND ${exposurePublishedSql("e")}
+        LIMIT 64`).all(person, this.core.now()) as (RoomRow & {
+          owner: string; fleet_id: string; expires_at: number; last_checked_at: number;
+        })[];
+      if (!rows.length) return [];
+      const state = this.core.deps.store.read();
+      const bindings: DirectStreamBinding[] = [];
+      for (const row of rows) {
+        const fleet = state.fleets.find(f => f.id === row.fleet_id);
+        const deadline = Math.min(sessionDeadline, row.expires_at, row.last_checked_at + HUB_ELIGIBILITY_STALE_MS);
+        if (fleet?.status !== "active" || personKeyString(fleet.owner) !== row.owner ||
+          !Number.isSafeInteger(deadline) || deadline <= this.core.now()) continue;
+        bindings.push({ room: row, ownerId: row.owner, fleetId: fleet.id, deadline,
+          generation: fleet.generation, version: state.revocationVersion });
+      }
+      return bindings;
+    });
+  }
+
+  /** The enrolled proof replaces repeated session/eligibility lookups only.
+   * Obtain a fresh role/resource decision (and denial audit) for every event.
+   * Keep projection synchronous from the last policy await through delivery. */
+  async streamDirect(ctx: HubRequestContext, binding: DirectStreamBinding, current: () => boolean,
+    messageId: string | undefined, deliver: (room: HubRoomListItem, entries: HubRoomEntryView[], check: () => void) => void) {
+    const { room, ownerId } = binding, asker = personFromString(room.asker);
+    const groups = this.core.deps.groups;
+    const valid = () => {
+      if (!current() || this.core.deps.groups !== groups) return false;
+      const head = this.core.deps.store.fleetHead(binding.fleetId);
+      return head?.status === "active" && head.generation === binding.generation &&
+        head.revocationVersion === binding.version && this.core.now() < binding.deadline;
+    };
+    if (!valid()) throw new HubProtocolError("revoked");
+    const policy = groups && await this.core.groupExposure(room.exposure_id, asker,
+      { requestId: ctx.requestId, current: valid, listingRead: true });
+    const assertCurrent = () => {
+      policy?.assertCurrent();
+      if (!valid()) throw new HubProtocolError("revoked");
+    };
+    const permit = { assertCurrent };
+    if (messageId !== undefined) {
+      if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}(?::answer)?$/.test(messageId)) throw new HubProtocolError("invalid");
+      const page = this.readSnapshot(ctx, room.id, 0, { before: null, limit: 100, messageId },
+        { asker, room, ownerId, permit });
+      deliver(page.room, page.entries, assertCurrent);
+    } else {
+      const view = this.core.readAtomic(db => {
+        this.askerRoom(db, room.id, asker, this.core.now(), "read-own-room");
+        const row = db.prepare(`${ROOM_VIEW_SQL} WHERE r.id=? AND r.asker=?`).get(room.id, room.asker) as RoomViewRow | undefined;
+        if (!row || row.grant_id !== room.grant_id || row.exposure_id !== room.exposure_id) throw new HubProtocolError("revoked");
+        return this.roomListItem(db, row, this.featuresOf(row.fleet_id));
+      }, permit);
+      deliver(view, [], assertCurrent);
+    }
+  }
+
+  private async readCurrent(ctx: HubRequestContext, roomId: string, after: number, page?: RoomPageSelection, listingRead?: true, browser?: BrowserHistory): Promise<{ entries: readonly HubRoomEntryView[]; room: HubRoomListItem; grantProof?: HubGrantSubjectProof; more?: boolean }> {
     if (page && (!Number.isSafeInteger(page.limit) || page.limit < 1 || page.limit > 100)) throw new HubProtocolError("invalid");
     if (page?.messageId !== undefined && (typeof page.messageId !== "string" || page.before !== null || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}(?::answer)?$/.test(page.messageId))) throw new HubProtocolError("invalid");
     // #5153 review: a set of messages at once (a person's pins: at most ROOM_PINS_MAX), under the same single authorization.
     if (page?.messageIds !== undefined && (!Array.isArray(page.messageIds) || page.messageIds.length < 1 || page.messageIds.length > ROOM_PINS_MAX
       || page.before !== null || page.messageId !== undefined || !page.messageIds.every((id) => typeof id === "string" && DIRECT_PIN_ID.test(id)))) throw new HubProtocolError("invalid");
-    const { asker, room, permit } = await this.ownerEligible(ctx, roomId);
-    const view = await this.view(ctx, roomId);
-    let ownRows:DirectPostRow[]=[];
-    let reopens: { id: string; sequence: number; at: number }[] = [];
-    let selectedCount=0;
-    const rows = this.core.atomic((db) => {
-      const now = this.core.now(); // A grant may have expired while the directory/group checks were in flight.
-      const r = db.prepare("SELECT * FROM hub_direct_room_access WHERE id=?").get(roomId) as RoomRow;
-      const e = readExposure(db, r.exposure_id), g = readDirectAccess(db, r.grant_id);
-      if (r.state !== "active" || !e || !g) throw new HubProtocolError("revoked");
-      const grant = grantOf(g), exposure = exposureOf(e);
-      // History stays readable while the grant does (a later exposure revision or a freeze stops new questions only).
-      if (grant.state !== "active" || now >= grant.expiresAt || !grantSubjectApplies(grant, asker, permit.grant) || !grant.permissions.includes("read-own-room")
-        || exposure.state === "withdrawn") throw new HubProtocolError("revoked");
-      const own=directPostsAvailable(db);
-      const posts=own?"SELECT id,sequence,0 AS own FROM hub_messages WHERE room_id=@room UNION ALL SELECT id,sequence,1 AS own FROM hub_direct_posts WHERE room_id=@room":"SELECT id,sequence,0 AS own FROM hub_messages WHERE room_id=@room";
-      const timeline = posts + " UNION ALL SELECT id,sequence,2 AS own FROM hub_direct_reopens WHERE room_id=@room";
-      let before=Number.MAX_SAFE_INTEGER;
-      if(page?.before){
-        const id=page.before.replace(/:answer$/, ""), target=db.prepare(`SELECT * FROM (${timeline}) WHERE id=@id`).get({room:roomId,id}) as {sequence:number;own:number}|undefined;
-        if(!target)throw new HubProtocolError("not-found");
-        if(page.before.endsWith(":answer")&&(target.own||!db.prepare("SELECT 1 FROM hub_messages WHERE id=? AND answer_id IS NOT NULL").get(id)))throw new HubProtocolError("not-found");
-        before=target.sequence;
+    const access = await this.ownerEligible(ctx, roomId, listingRead, browser);
+    return this.readSnapshot(ctx, roomId, after, page, access, browser);
+  }
+
+  private readSnapshot(ctx: HubRequestContext, roomId: string, after: number, page: RoomPageSelection | undefined,
+    { asker, room, ownerId, permit }: DirectReadAccess, browser?: BrowserHistory) {
+    return this.core.readAtomic(db => {
+      const fresh = db.prepare(`${ROOM_VIEW_SQL} WHERE r.id=? AND r.asker=?`).get(roomId, personKeyString(asker)) as RoomViewRow | undefined;
+      if (!fresh || fresh.exposure_id !== room.exposure_id || fresh.grant_id !== room.grant_id
+        || readExposure(db, fresh.exposure_id)?.owner !== ownerId) throw new HubProtocolError("revoked");
+      this.askerRoom(db, roomId, asker, this.core.now(), "read-own-room", permit.grant);
+      const view = this.roomListItem(db, fresh, this.featuresOf(fresh.fleet_id));
+      let ownRows:DirectPostRow[]=[];
+      let reopens: { id: string; sequence: number; at: number }[] = [];
+      let selectedCount=0;
+      const rows = (() => {
+        const own=directPostsAvailable(db);
+        const posts=own?"SELECT id,sequence,0 AS own FROM hub_messages WHERE room_id=@room UNION ALL SELECT id,sequence,1 AS own FROM hub_direct_posts WHERE room_id=@room":"SELECT id,sequence,0 AS own FROM hub_messages WHERE room_id=@room";
+        const timeline = posts + " UNION ALL SELECT id,sequence,2 AS own FROM hub_direct_reopens WHERE room_id=@room";
+        let before=Number.MAX_SAFE_INTEGER;
+        if(page?.before){
+          const id=page.before.replace(/:answer$/, ""), target=db.prepare(`SELECT * FROM (${timeline}) WHERE id=@id`).get({room:roomId,id}) as {sequence:number;own:number}|undefined;
+          if(!target)throw new HubProtocolError("not-found");
+          if(page.before.endsWith(":answer")&&(target.own||!db.prepare("SELECT 1 FROM hub_messages WHERE id=? AND answer_id IS NOT NULL").get(id)))throw new HubProtocolError("not-found");
+          before=target.sequence;
+        }
+        const picked = page?.messageIds !== undefined ? [...new Set(page.messageIds.map((id) => id.replace(/:answer$/, "")))] : null;
+        const selections=(picked
+          ? db.prepare(`SELECT * FROM (${timeline}) WHERE id IN (${picked.map((_, i) => `@p${i}`).join(",")})`).all(Object.fromEntries([["room", roomId], ...picked.map((id, i) => [`p${i}`, id])]))
+          : page?.messageId !== undefined
+          ? db.prepare(`SELECT * FROM (${timeline}) WHERE id=@id`).all({room:roomId,id:page.messageId.replace(/:answer$/, "")})
+          : db.prepare(`SELECT * FROM (${timeline}) WHERE sequence ${page?(page.before?.endsWith(":answer")?"<=":"<"):">"} @bound ORDER BY sequence ${page?"DESC":"ASC"} LIMIT @limit`).all({room:roomId,bound:page?before:after,limit:page?page.limit+1:100})) as {id:string;own:number}[];
+        selectedCount=selections.length;if(page)selections.splice(page.limit);
+        reopens=selections.filter(r=>r.own===2).map(r=>db.prepare("SELECT id,sequence,at FROM hub_direct_reopens WHERE id=?").get(r.id) as typeof reopens[number]);
+        ownRows=selections.filter(r=>r.own===1).map(r=>db.prepare("SELECT * FROM hub_direct_posts WHERE id=?").get(r.id) as DirectPostRow);
+        return selections.filter(r=>!r.own).map(r=>db.prepare("SELECT * FROM hub_messages WHERE id=?").get(r.id) as MessageRow).sort((a,b)=>a.sequence-b.sequence);
+      })();
+      const more = !!page && selectedCount > page.limit;
+      const store = this.core.deps.attachments;
+      const files = store ? new Map(rows.map(m => [m.id, { question: store.forMessage(db, m.id, "question"), answer: store.forMessage(db, m.id, "answer") }])) : null;
+      const views = new Map(rows.map(m => [m.id, this.buttons.view(db, m.id)]));
+      // The exact agent prompt stays in durable delivery, not in the asker's prose. Use the server-owned result
+      // binding (including pre-existing rows), never a text prefix a person could also type. Bound the projection
+      // query to this authorized page; no schema or delivery/digest change is needed.
+      const pollResults = rows.length ? new Set((db.prepare(`SELECT result_message_id FROM hub_answer_buttons
+        WHERE room_id=? AND result_message_id IN (${rows.map(() => "?").join(",")})`).all(roomId, ...rows.map(m => m.id)) as { result_message_id: string }[])
+        .map(row => row.result_message_id)) : new Set<string>();
+      const appOrigins=this.appOrigins&&rows.length?new Map((db.prepare(`SELECT message_id,app_id,app_name FROM hub_mcp_direct_questions
+        WHERE message_id IN (${rows.map(()=>"?").join(",")})`).all(...rows.map(m=>m.id)) as {message_id:string;app_id:string;app_name:string}[])
+        .map(a=>[a.message_id,{id:a.app_id,name:a.app_name}])):new Map<string,{id:string;name:string}>();
+      // M-3596: an open question's progress, for its asker's status line: when it was last handed to the agent (the Hub's own
+      // begin lease, issued right before the hand-off; never a member's say-so; a later attempt after a hold restarts it — the
+      // thread also reads the agent's reported state, so a hand-off that never reached it does not read "working"), else how many open questions to the same agent
+      // came first — a count only, never whose or what.
+      const open = rows.filter(m => m.grant_id === room.grant_id && !m.answer_id && (m.stage === "queued" || m.stage === "delivered" || m.stage === "consumed"));
+      const progress = open.length ? (() => {
+        const begun = new Map((db.prepare(`SELECT message_id, MAX(expires_at) AS at FROM hub_leases WHERE phase='begin' AND message_id IN (${open.map(() => "?").join(",")})
+          GROUP BY message_id`).all(...open.map(m => m.id)) as { message_id: string; at: number }[]).map(r => [r.message_id, r.at - LEASE_MS]));
+        const ahead = db.prepare(`SELECT COUNT(*) AS n FROM hub_messages WHERE exposure_id=? AND id<>? AND created_at<? AND answer_id IS NULL
+          AND stage IN ('queued','delivered','consumed')`);
+        return new Map(open.map(m => [m.id, begun.has(m.id) ? { startedAt: begun.get(m.id)! }
+          : { ahead: (ahead.get(m.exposure_id, m.id, m.created_at) as { n: number }).n }]));
+      })() : new Map<string, { startedAt: number } | { ahead: number }>();
+      const entries:HubRoomEntryView[] = rows.map((m) => {
+        const derived = m.deleted_at != null && m.reason_code === "author-deleted-derived";
+        const q = m.deleted_at == null ? this.core.deps.content.get(m.question_ref) : undefined;
+        const a = m.answer_ref && !derived && m.answer_deleted_at == null ? this.core.deps.content.get(m.answer_ref) : undefined;
+        const questionRemoved = derived ? "with-question" as const : m.deleted_at != null ? "author" as const : q === undefined ? "retention" as const : undefined;
+        const answerRemoved = m.answer_deleted_at != null ? "owner" as const
+          : m.deleted_at != null && a === undefined ? "with-question" as const
+          : m.answer_ref !== null && a === undefined ? "retention" as const : undefined;
+        const expired = questionRemoved === "retention" || answerRemoved === "retention";
+        // #3226 B: when it was asked (the chat's time on the question), beside the receipt's stage time; D: the files, as B maps them.
+        const f = files?.get(m.id), qf = f?.question.map(r => fileView(roomId, r)) ?? [], af = f?.answer.map(r => fileView(roomId, r)) ?? [];
+        return { messageId: m.id, sequence: m.sequence, receipt: m.grant_id !== room.grant_id && !m.answer_id && (["queued","consumed","delivered","uncertain"].includes(m.stage) || ["revoked","owner-stopped-sharing","stale"].includes(m.reason_code ?? ""))
+          ? { ...receiptOf(m), stage: "cancelled" as const, reasonCode: "access-ended" } : m.stage === "queued" && expiredSharingWait(m.reason_code) && this.core.now() >= m.expires_at
+            ? { ...receiptOf(m), stage: "failed" as const, reasonCode: expiredSharingWait(m.reason_code)! } : receiptOf(m), askedAt: m.created_at, idempotencyKey: m.idempotency_key,...(appOrigins.has(m.id)?{via:appOrigins.get(m.id)!}:{}), ...(views.get(m.id) ? { buttons: views.get(m.id) } : {}),
+          // Explicit blank also replaces the old prompt in a cached tab's merged entry; old renderers show no text.
+          ...(pollResults.has(m.id) ? { pollResult: true as const, question: "" } : q?.question !== undefined ? { question: q.question } : {}),
+          ...(a?.answer !== undefined ? { answer: a.answer } : {}), ...(expired ? { expired: true, retentionDays: this.core.deps.contentRetentionDays?.() } : {}),
+          ...(questionRemoved ? { questionRemoved } : {}), ...(answerRemoved ? { answerRemoved } : {}),
+          ...(questionRemoved === "author" && m.deleted_answer === 1 ? { deletedQuestionAndAnswer: true as const } : {}),
+          ...(qf.length ? { questionFiles: qf } : {}), ...(af.length ? { answerFiles: af } : {}), ...(progress.get(m.id) ?? {}) };
+      });
+      for(const post of ownRows){
+        const answer=post.deleted_at == null ? this.core.deps.content.get(post.content_ref)?.answer : undefined;
+        const refs=this.core.deps.attachments?this.core.deps.attachments.forMessage(db,post.id,"answer"):[];
+        entries.push({ownPost:true,messageId:post.id,sequence:post.sequence,askedAt:post.created_at,receipt:{messageId:post.id,contentDigest:post.digest,stage:"answered",sequence:0,at:post.created_at},...(post.deleted_at != null ? { answerRemoved: "owner" as const } : answer===undefined?{expired:true,answerRemoved:"retention" as const,retentionDays:this.core.deps.contentRetentionDays?.()}:{answer}),...(refs.length?{answerFiles:refs.map(f=>fileView(roomId,f))}:{})});
       }
-      const picked = page?.messageIds !== undefined ? [...new Set(page.messageIds.map((id) => id.replace(/:answer$/, "")))] : null;
-      const selections=(picked
-        ? db.prepare(`SELECT * FROM (${timeline}) WHERE id IN (${picked.map((_, i) => `@p${i}`).join(",")})`).all(Object.fromEntries([["room", roomId], ...picked.map((id, i) => [`p${i}`, id])]))
-        : page?.messageId !== undefined
-        ? db.prepare(`SELECT * FROM (${timeline}) WHERE id=@id`).all({room:roomId,id:page.messageId.replace(/:answer$/, "")})
-        : db.prepare(`SELECT * FROM (${timeline}) WHERE sequence ${page?(page.before?.endsWith(":answer")?"<=":"<"):">"} @bound ORDER BY sequence ${page?"DESC":"ASC"} LIMIT @limit`).all({room:roomId,bound:page?before:after,limit:page?page.limit+1:100})) as {id:string;own:number}[];
-      selectedCount=selections.length;if(page)selections.splice(page.limit);
-      reopens=selections.filter(r=>r.own===2).map(r=>db.prepare("SELECT id,sequence,at FROM hub_direct_reopens WHERE id=?").get(r.id) as typeof reopens[number]);
-      ownRows=selections.filter(r=>r.own===1).map(r=>db.prepare("SELECT * FROM hub_direct_posts WHERE id=?").get(r.id) as DirectPostRow);
-      return selections.filter(r=>!r.own).map(r=>db.prepare("SELECT * FROM hub_messages WHERE id=?").get(r.id) as MessageRow).sort((a,b)=>a.sequence-b.sequence);
-    });
-    const more = !!page && selectedCount > page.limit;
-    const store = this.core.deps.attachments;
-    const files = store ? this.core.atomic((db) => new Map(rows.map(m => [m.id, { question: store.forMessage(db, m.id, "question"), answer: store.forMessage(db, m.id, "answer") }]))) : null;
-    const views = this.core.atomic(db => new Map(rows.map(m => [m.id, this.buttons.view(db, m.id)])));
-    // The exact agent prompt stays in durable delivery, not in the asker's prose. Use the server-owned result
-    // binding (including pre-existing rows), never a text prefix a person could also type. Bound the projection
-    // query to this authorized page; no schema or delivery/digest change is needed.
-    const pollResults = rows.length ? this.core.atomic(db => new Set((db.prepare(`SELECT result_message_id FROM hub_answer_buttons
-      WHERE room_id=? AND result_message_id IN (${rows.map(() => "?").join(",")})`).all(roomId, ...rows.map(m => m.id)) as { result_message_id: string }[])
-      .map(row => row.result_message_id))) : new Set<string>();
-    const appOrigins=this.appOrigins&&rows.length?this.core.atomic(db=>new Map((db.prepare(`SELECT message_id,app_id,app_name FROM hub_mcp_direct_questions
-      WHERE message_id IN (${rows.map(()=>"?").join(",")})`).all(...rows.map(m=>m.id)) as {message_id:string;app_id:string;app_name:string}[])
-      .map(a=>[a.message_id,{id:a.app_id,name:a.app_name}]))):new Map<string,{id:string;name:string}>();
-    // M-3596: an open question's progress, for its asker's status line: when it was last handed to the agent (the Hub's own
-    // begin lease, issued right before the hand-off; never a member's say-so; a later attempt after a hold restarts it — the
-    // thread also reads the agent's reported state, so a hand-off that never reached it does not read "working"), else how many open questions to the same agent
-    // came first — a count only, never whose or what.
-    const open = rows.filter(m => m.grant_id === room.grant_id && !m.answer_id && (m.stage === "queued" || m.stage === "delivered" || m.stage === "consumed"));
-    const progress = open.length ? this.core.atomic(db => {
-      const begun = new Map((db.prepare(`SELECT message_id, MAX(expires_at) AS at FROM hub_leases WHERE phase='begin' AND message_id IN (${open.map(() => "?").join(",")})
-        GROUP BY message_id`).all(...open.map(m => m.id)) as { message_id: string; at: number }[]).map(r => [r.message_id, r.at - LEASE_MS]));
-      const ahead = db.prepare(`SELECT COUNT(*) AS n FROM hub_messages WHERE exposure_id=? AND id<>? AND created_at<? AND answer_id IS NULL
-        AND stage IN ('queued','delivered','consumed')`);
-      return new Map(open.map(m => [m.id, begun.has(m.id) ? { startedAt: begun.get(m.id)! }
-        : { ahead: (ahead.get(m.exposure_id, m.id, m.created_at) as { n: number }).n }]));
-    }) : new Map<string, { startedAt: number } | { ahead: number }>();
-    const entries:HubRoomEntryView[] = rows.map((m) => {
-      const derived = m.deleted_at != null && m.reason_code === "author-deleted-derived";
-      const q = m.deleted_at == null ? this.core.deps.content.get(m.question_ref) : undefined;
-      const a = m.answer_ref && !derived && m.answer_deleted_at == null ? this.core.deps.content.get(m.answer_ref) : undefined;
-      const questionRemoved = derived ? "with-question" as const : m.deleted_at != null ? "author" as const : q === undefined ? "retention" as const : undefined;
-      const answerRemoved = m.answer_deleted_at != null ? "owner" as const
-        : m.deleted_at != null && a === undefined ? "with-question" as const
-        : m.answer_ref !== null && a === undefined ? "retention" as const : undefined;
-      const expired = questionRemoved === "retention" || answerRemoved === "retention";
-      // #3226 B: when it was asked (the chat's time on the question), beside the receipt's stage time; D: the files, as B maps them.
-      const f = files?.get(m.id), qf = f?.question.map(r => fileView(roomId, r)) ?? [], af = f?.answer.map(r => fileView(roomId, r)) ?? [];
-      return { messageId: m.id, sequence: m.sequence, receipt: m.grant_id !== room.grant_id && !m.answer_id && (["queued","consumed","delivered","uncertain"].includes(m.stage) || ["revoked","owner-stopped-sharing","stale"].includes(m.reason_code ?? ""))
-        ? { ...receiptOf(m), stage: "cancelled" as const, reasonCode: "access-ended" } : m.stage === "queued" && expiredSharingWait(m.reason_code) && this.core.now() >= m.expires_at
-          ? { ...receiptOf(m), stage: "failed" as const, reasonCode: expiredSharingWait(m.reason_code)! } : receiptOf(m), askedAt: m.created_at, idempotencyKey: m.idempotency_key,...(appOrigins.has(m.id)?{via:appOrigins.get(m.id)!}:{}), ...(views.get(m.id) ? { buttons: views.get(m.id) } : {}),
-        // Explicit blank also replaces the old prompt in a cached tab's merged entry; old renderers show no text.
-        ...(pollResults.has(m.id) ? { pollResult: true as const, question: "" } : q?.question !== undefined ? { question: q.question } : {}),
-        ...(a?.answer !== undefined ? { answer: a.answer } : {}), ...(expired ? { expired: true, retentionDays: this.core.deps.contentRetentionDays?.() } : {}),
-        ...(questionRemoved ? { questionRemoved } : {}), ...(answerRemoved ? { answerRemoved } : {}),
-        ...(questionRemoved === "author" && m.deleted_answer === 1 ? { deletedQuestionAndAnswer: true as const } : {}),
-        ...(qf.length ? { questionFiles: qf } : {}), ...(af.length ? { answerFiles: af } : {}), ...(progress.get(m.id) ?? {}) };
-    });
-    for(const post of ownRows){
-      const answer=post.deleted_at == null ? this.core.deps.content.get(post.content_ref)?.answer : undefined;
-      const refs=this.core.deps.attachments?this.core.atomic(db=>this.core.deps.attachments!.forMessage(db,post.id,"answer")):[];
-      entries.push({ownPost:true,messageId:post.id,sequence:post.sequence,askedAt:post.created_at,receipt:{messageId:post.id,contentDigest:post.digest,stage:"answered",sequence:0,at:post.created_at},...(post.deleted_at != null ? { answerRemoved: "owner" as const } : answer===undefined?{expired:true,answerRemoved:"retention" as const,retentionDays:this.core.deps.contentRetentionDays?.()}:{answer}),...(refs.length?{answerFiles:refs.map(f=>fileView(roomId,f))}:{})});
-    }
-    for (const event of reopens) entries.push({ reopened:true, messageId:event.id, sequence:event.sequence,
-      receipt:{messageId:event.id,contentDigest:sha("direct-reopened"),stage:"answered",sequence:0,at:event.at} });
-    entries.sort((a,b)=>a.sequence-b.sequence);
-    // Recheck the room and grant after the final await and the message reads.
-    this.core.atomic(db => { this.askerRoom(db, roomId, asker, this.core.now(), "read-own-room", permit.grant); }, permit);
-    if (ctx.isCurrent && !ctx.isCurrent()) throw new HubProtocolError("revoked");
-    return { entries, room: view, grantProof: permit.grant, ...(page ? { more } : {}) };
+      for (const event of reopens) entries.push({ reopened:true, messageId:event.id, sequence:event.sequence,
+        receipt:{messageId:event.id,contentDigest:sha("direct-reopened"),stage:"answered",sequence:0,at:event.at} });
+      entries.sort((a,b)=>a.sequence-b.sequence);
+      const projected = browser?.project(db, view, permit.grant);
+      // Recheck the room and grant after the final await and the message reads.
+      this.askerRoom(db, roomId, asker, this.core.now(), "read-own-room", permit.grant);
+      if (ctx.isCurrent && !ctx.isCurrent()) throw new HubProtocolError("revoked");
+      return { entries, room: projected ? { ...view, ...projected } : view, grantProof: permit.grant, ...(page ? { more } : {}) };
+    }, permit);
   }
 
   /**
@@ -885,7 +1004,10 @@ export class HubRoomsService {
    * whose facts no longer hold are cancelled. Expired ones fail. Without a transport or a current link nothing moves.
    */
   /** Resolves false when a send was refused (the link not ready yet, or gone): the caller may try again shortly. */
-  async flush(fleetId: string): Promise<boolean> {
+  flush(fleetId: string): Promise<boolean> {
+    return withHubOperation("hub.queue.direct", () => this.flushDirect(fleetId));
+  }
+  private async flushDirect(fleetId: string): Promise<boolean> {
     if (this.flushing.has(fleetId)) return true;
     this.flushing.add(fleetId);
     const finishTiming = this.core.sendTiming?.start("relay");
@@ -946,7 +1068,7 @@ export class HubRoomsService {
         // same message id, which the member dedups.
         try { permit?.assertCurrent(); await transport.send(fleetId, frame); } catch { return false; }
         this.core.atomic((db, tx) => {
-          db.prepare("UPDATE hub_messages SET sent_epoch=? WHERE id=? AND stage='queued'").run(link.linkEpoch, first.id);
+          runHubSql(db, "UPDATE hub_messages SET sent_epoch=? WHERE id=? AND stage='queued'", link.linkEpoch, first.id);
           this.core.audit(tx, { requestId: frame.requestId, actor: { kind: "local-host" }, action: "question.sent", result: "allowed",
             messageId: first.id, roomId: first.room_id, fleetId, exposureId: first.exposure_id, ownerAtEvent: personFromString(first.owner), grantId: first.grant_id, grantRevision: first.grant_revision });
         });
@@ -990,7 +1112,7 @@ export class HubRoomsService {
       const msg = readMessage(db, r.messageId);
       if (!msg || msg.fleet_id !== link.fleetId) throw new HubProtocolError("not-found");
       if (msg.content_digest !== r.contentDigest) throw new HubProtocolError("conflict");
-      const seen = db.prepare("SELECT message_id, stage, content_digest FROM hub_receipts WHERE fleet_id=? AND sequence=?").get(link.fleetId, r.sequence) as { message_id: string; stage: string; content_digest: string } | undefined;
+      const seen = readHubSqlRow(db, "SELECT message_id, stage, content_digest FROM hub_receipts WHERE fleet_id=? AND sequence=?", link.fleetId, r.sequence) as { message_id: string; stage: string; content_digest: string } | undefined;
       if (seen) {
         if (seen.message_id !== r.messageId || seen.stage !== r.stage || seen.content_digest !== r.contentDigest) throw new HubProtocolError("conflict");
         return r;                                          // the same evidence again: the same ACK
@@ -998,8 +1120,8 @@ export class HubRoomsService {
       if (r.sequence <= msg.member_sequence) throw new HubProtocolError("stale");
       const known = RANK[msg.stage] ?? 0, next = RANK[r.stage] ?? 0;
       if (POSITIVE.includes(msg.stage) && next !== 0 && next < known) throw new HubProtocolError("stale");   // never downgrade evidence
-      db.prepare("INSERT INTO hub_receipts(fleet_id, sequence, message_id, content_digest, stage, at, member_delivery_id, reason_code) VALUES(?,?,?,?,?,?,?,?)")
-        .run(link.fleetId, r.sequence, r.messageId, r.contentDigest, r.stage, r.at, r.memberDeliveryId ?? null, r.reasonCode ?? null);
+      runHubSql(db, "INSERT INTO hub_receipts(fleet_id, sequence, message_id, content_digest, stage, at, member_delivery_id, reason_code) VALUES(?,?,?,?,?,?,?,?)",
+        link.fleetId, r.sequence, r.messageId, r.contentDigest, r.stage, r.at, r.memberDeliveryId ?? null, r.reasonCode ?? null);
       const stopped = msg.stage === "cancelled" && (msg.reason_code === "owner-stopped-sharing" || msg.reason_code === "share-needs-reshare" || msg.reason_code === "owner-declined" || msg.reason_code === "author-deleted" || msg.reason_code === "author-deleted-derived" || msg.reason_code === "author-withdrawn");
       const policyExpired = r.stage === "failed" && (msg.reason_code === "sharing-policy-expired"
         || msg.reason_code === "sharing-policy-wait" && now >= msg.expires_at);
@@ -1009,8 +1131,8 @@ export class HubRoomsService {
       if (stopped || (r.stage === "queued" && expiredWait)) reason = msg.reason_code;
       else if (policyExpired) reason = expiredWait ?? "sharing-policy-expired";
       else if (r.stage === "failed" && now >= msg.expires_at && expiredWait) reason = expiredWait;
-      db.prepare("UPDATE hub_messages SET stage=?, member_sequence=?, reason_code=?, stage_at=? WHERE id=?")
-        .run(stage, r.sequence, reason, stopped ? msg.stage_at : now, msg.id);
+      runHubSql(db, "UPDATE hub_messages SET stage=?, member_sequence=?, reason_code=?, stage_at=? WHERE id=?",
+        stage, r.sequence, reason, stopped ? msg.stage_at : now, msg.id);
       this.core.audit(tx, { requestId: randomUUID(), actor: { kind: "member", fleetId: link.fleetId }, action: `receipt.${r.stage}`, result: r.stage === "uncertain" ? "held" : "completed",
         reasonCode: r.reasonCode, messageId: msg.id, roomId: msg.room_id, fleetId: link.fleetId, exposureId: msg.exposure_id, ownerAtEvent: personFromString(msg.owner),
         grantId: msg.grant_id, grantRevision: msg.grant_revision });
@@ -1051,7 +1173,7 @@ export class HubRoomsService {
             exposureId: msg.exposure_id, ownerAtEvent: personFromString(msg.owner), grantId: msg.grant_id, grantRevision: msg.grant_revision });
         }
         this.buttons.record(db, tx, msg, a, now);
-        db.prepare("UPDATE hub_messages SET answer_id=?, answer_digest=?, answer_ref=?, stage='answered', stage_at=?, answered_at=COALESCE(answered_at,?) WHERE id=?").run(a.answerId, a.contentDigest, ref, now, now, msg.id);
+        runHubSql(db, "UPDATE hub_messages SET answer_id=?, answer_digest=?, answer_ref=?, stage='answered', stage_at=?, answered_at=COALESCE(answered_at,?) WHERE id=?", a.answerId, a.contentDigest, ref, now, now, msg.id);
         this.core.audit(tx, { requestId: a.releaseLease.decisionId, actor: { kind: "member", fleetId: link.fleetId }, action: "answer.accepted", result: "completed",
           messageId: msg.id, roomId: msg.room_id, fleetId: link.fleetId, exposureId: msg.exposure_id, ownerAtEvent: personFromString(msg.owner),
           grantId: msg.grant_id, grantRevision: msg.grant_revision, contentRef: ref });
@@ -1089,10 +1211,12 @@ export class HubRoomsService {
     }, permit);
   }
   /** attachments-v1: one chunk of an answer's file from the member, before the answer that names it. */
-  attachmentPut(input: HubAttachmentChunk, link: HubLinkContext): { id: string; offset: number } {
+  async attachmentPut(input: HubAttachmentChunk, link: HubLinkContext): Promise<{ id: string; offset: number }> {
     if (!link.features.has(FILES)) throw new HubProtocolError("incompatible");
     const store = this.store(), data = b64(input.data);
-    const staged = this.core.atomic((db) => store.stage(db, link.fleetId, { id: input.id, offset: input.offset, total: input.total, sha256: input.sha256, data }));
+    const check = () => { if (!this.core.live() || !link.current()) throw new HubProtocolError("stale"); };
+    const staged = await store.receive(link.fleetId, { id: input.id, offset: input.offset, total: input.total, sha256: input.sha256, data },
+      work => this.core.readAtomic(work), work => this.core.atomic(work, { assertCurrent: check }), check);
     if (staged.discarded) throw new HubProtocolError("invalid");             // after its own commit dropped the chunks
     return { id: input.id, offset: input.offset };
   }

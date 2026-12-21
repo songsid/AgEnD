@@ -134,16 +134,33 @@ describe("the thread's mapping (pure)", () => {
     expect(hubPanel.reasonText("direct-reopened")).toBe(reopened);
   });
 
+  it("uses You only for the known viewer, including in direct quotes", () => {
+    i18n.setLang("en", { store: false });
+    const messages = [
+      { id: "1", at: 1, text: "First", author: { kind: "person", id: "p", name: "Alex" } },
+      { id: "2", at: 2, text: "Second", author: { kind: "person", id: "q", name: "Alex" }, replyTo: "1" },
+      { id: "3", at: 3, text: "Third", author: { kind: "person", id: "p", name: "Alex", via: { name: "Bot" } } },
+      { id: "4", at: 4, text: "Fourth", author: { kind: "agent", id: "p", name: "Bot" }, replyTo: "3" },
+    ];
+    const rows = thread.toThreadMessages(messages, { meId: "p", ids: new Map(), direct: true });
+    expect(rows[0]).toMatchObject({ mine: true, sender: "You" });
+    expect(rows[1]).toMatchObject({ mine: false, person: true, sender: "Alex", replyTo: { sender: "You" } });
+    expect(rows[2].sender).toContain("Bot");
+    expect(rows[3]).toMatchObject({ mine: false, sender: "Bot", replyTo: { sender: rows[2].sender } });
+    const [unknown] = thread.toThreadMessages([{ ...messages[0], author: { kind: "person" } }], { ids: new Map() });
+    expect(unknown.mine).toBe(false);
+  });
+
   it("authors, mine, quotes, progress lines; an answer still to come is not a row; a soft warning drawn", async () => {
     const fx = createHubRoomsFixture();
     const page1 = await (await fx.fetch("/hub/v1/rooms/room-weekly/messages?limit=100")).json();
     i18n.setLang("zh-TW", { store: false });
     const out = thread.toThreadMessages(page1.messages, { meId: FIXTURE_ME.id, ids: new Map() });
     const all = out.find((x: any) => x.text.startsWith("@所有 Agent"));
-    expect(all).toMatchObject({ role: "user", mine: true, sender: "" });
+    expect(all).toMatchObject({ role: "user", mine: true, sender: "你" });
     expect(out[out.indexOf(all) + 1]).toMatchObject({ role: "status", text: "已回答 6 · 處理中 1 · 稍後回覆 5" });
     const answer = out.find((x: any) => x.sender.startsWith("spec-writer"));
-    expect(answer).toMatchObject({ role: "agent", sender: "spec-writer · 陳主任的 Agent", replyTo: { boot: "room", id: all.id, text: all.text.slice(0, 120) } });
+    expect(answer).toMatchObject({ role: "agent", sender: "spec-writer · 陳主任的 Agent", replyTo: { boot: "room", id: all.id, sender: "你", text: all.text.slice(0, 120) } });
     expect(out.filter((x: any) => x.role === "agent" && !x.text)).toEqual([]);                           // queued/working answers: no empty bubble
     // Past three answers, one 「展開其餘 N 則」 line (an action the page answers); progress lines carry no time of their own.
     const more = out.filter((x: any) => x.action);
@@ -269,6 +286,61 @@ describe("a send answered with the bare message, before any stream (Ridge's serv
     expect(st.raw().length).toBe(before + 1);
     expect(st.messages().some((x: any) => x.text === "bare answer please")).toBe(true);
     st.stop();
+  });
+});
+
+describe("M-4735 consecutive Hub posts", () => {
+  const person = (id: string) => ({ kind: "person", id, name: "Alex" });
+  const start = Date.parse("2026-12-17T09:13:00Z");
+  const post = (id: string, author = person("a"), minutes = 0) =>
+    ({ id, author, at: start + minutes * 60000, text: id, mentions: [] });
+  const rows = (...messages: unknown[]) => thread.toThreadMessages(messages, { meId: "me", ids: new Map() });
+
+  it("groups by identity across minutes, preserving each message, time and copy action", async () => {
+    const pg = page(); mounted.push(pg);
+    await import("/assets/chat-render.js");
+    const { createThread } = await import("/assets/chat-thread.js");
+    const scroller = pg.document.createElement("div"), list = pg.document.createElement("div");
+    scroller.append(list); pg.document.body.append(scroller);
+    const view = createThread(list, scroller, { t: (k: string) => k, tf: (k: string) => k,
+      isUser: (x: any) => x.mine, onJump() {}, onEmpty() {}, toggleWrap() {}, setPreviewOptIn() {} });
+    const a = post("first"), b = post("second", person("a"), 3), c = post("third", person("b"), 4);
+    view.render(rows(a, b, c, post("mine", person("me")), post("also mine", person("me"))));
+    const messages = [...list.querySelectorAll(".msg")];
+    expect(messages.map(m => m.classList.contains("hub-continuation"))).toEqual([false, true, false, false, true]);
+    expect(messages[1].querySelector(".sender")?.textContent).toBe("Alex");
+    expect(messages[1].querySelector(".time")?.getAttribute("data-ts")).toBe(new Date(b.at).toISOString());
+    expect(messages[1].querySelector('[data-act="copyMsg"]')).toBeTruthy();
+    // Only the preceding author changes. The next post loses grouping without remounting.
+    view.render(rows(post("first", person("b")), b));
+    expect(list.querySelectorAll(".msg")[1]).toBe(messages[1]);
+    expect(list.querySelector(".hub-continuation")).toBeNull();
+    view.render(rows(a, { ...b, removed: "author" }, post("third")));
+    expect(list.querySelector(".hub-continuation")).toBeNull();
+    view.dispose();
+  });
+
+  it("breaks at events, day changes, unknown IDs and agent or app provenance", () => {
+    const a = post("a"), b = post("b");
+    for (const middle of [{ ...post("m"), author: { kind: "system" }, system: { kind: "direct-reopened" } },
+      { ...post("m"), author: { ...person("a"), via: { kind: "app", name: "App" } } },
+      post("m", { ...person("a"), kind: "agent" })]) {
+      expect(rows(a, middle, b).some((m: any) => m.hubContinuation)).toBe(false);
+    }
+    for (const author of [person(""), { ...person("a"), kind: "agent" }])
+      expect(rows(post("a", author), post("b", author))[1].hubContinuation).toBeUndefined();
+    expect(rows(a, post("b", person("a"), 1440))[1].hubContinuation).toBeUndefined();
+  });
+
+  it("keeps the first visible sender, compacts only continuations, and scopes list padding to list items", () => {
+    const css = readFileSync(join(process.cwd(), "src/ui/shared/hub-rooms-u2.css"), "utf8");
+    expect(css).toContain(".hub-room-page .msg + .hub-continuation > .meta > .sender");
+    expect(css).toMatch(/\.msg \+ \.hub-continuation\s*\{[^}]*margin-block-start: calc\(-1 \* var\(--s-4\)\)/);
+    expect(css).toMatch(/\.msg-person:has\(\+ \.hub-continuation\)\s*\{[^}]*display: grid/);
+    expect(css).toContain("grid-template-columns: minmax(0, max-content) 1fr;");
+    expect(css).toContain("> .msg-tools { place-self: center start; }");
+    expect(css).toContain("li.hub-settings-row, .hub-agent-rooms li");
+    expect(css).not.toMatch(/(^|[},])\s*\.hub-settings-row\s*[,\{]/m);
   });
 });
 
@@ -453,6 +525,7 @@ describe("a room's committed order (Ridge's `sequence`)", () => {
     const { pg, fx, restore } = await roomPage("room-report");
     try {
       const room = fx.rooms.find((r: any) => r.id === "room-report")!, q = room.messages.find((m: any) => m.author.kind === "person")!;
+      expect(pg.root.querySelector(".hub-room-page")!.getAttribute("data-room-kind")).toBe("direct");
       const name = pg.root.querySelector(".hub-room-page .hub-chat-head strong")!.textContent;
       const bar = () => pg.root.querySelector(".hub-room-page .work-bar") as any;
       const row = { id: `${q.id}:answer`, roomId: "room-report", at: q.at + 1, author: { kind: "agent", id: "exp-x", name }, text: "", mentions: [], answerTo: q.id };
@@ -521,13 +594,14 @@ describe("a room on the page", () => {
     const W = await import("/ui/js/hub-room-working.js");
     const { pg, fx, restore } = await roomPage("room-weekly");
     try {
+      expect(pg.root.querySelector(".hub-room-page")!.getAttribute("data-room-kind")).toBe("group");
       expect(pg.root.querySelector(".hub-room-page .hub-chat-head strong")!.textContent).toBe("每週主管會議");
       // Another person's @ of an agent is accented once the room's members are known (the labels are read live).
       const chen = msgs(pg).find((m) => (m.textContent || "").includes("剛剛那一點再說清楚")) as any;
       expect(chen.querySelector(".mention")?.textContent).toBe("@project-helper");
       // A room's own line (created …): no message tools, Copy included (Lumen).
       expect([...pg.root.querySelectorAll(".hub-room-page .thread .status-line")].every((el: any) => !el.querySelector(".msg-tools"))).toBe(true);
-      expect(msgs(pg).filter((m) => m.classList.contains("user") && m.querySelector(".sender").textContent === "")).not.toHaveLength(0);
+      expect(msgs(pg).filter((m) => m.classList.contains("user") && m.querySelector(".sender").textContent === "You")).not.toHaveLength(0);
       expect(pg.root.querySelector(".hub-room-page .hub-room-hint")!.textContent).toContain("seen only by people in the room");
       // The working bar: who is on an answer now (project-helper's answer row arrives, still being worked on), worded by
       // workingLine() (S-148); none before it.
@@ -573,7 +647,7 @@ describe("a room on the page", () => {
   it("「Show the other N」 opens a question's remaining answers in place (the thread's own click)", async () => {
     const { pg, restore } = await roomPage("room-weekly");
     try {
-      const answers = () => msgs(pg).filter((m) => /'s agent$/.test(m.querySelector(".sender")?.textContent || "") && /進度/.test(m.textContent)).length;
+      const answers = () => msgs(pg).filter((m) => m.querySelector('.sender [data-room-source="agend"]') && /進度/.test(m.textContent)).length;
       expect(answers()).toBe(3);
       const btn = pg.root.querySelector(".hub-room-page .thread .st-action") as any;
       expect(btn.textContent).toBe("Show 3 more");
@@ -1028,8 +1102,8 @@ describe("Hub message motion (#5242)", () => {
       fire(pg.root.querySelector(".hub-room-page #sendBtn") as any, "click");
       await settle(12);
       expect(calls).toHaveLength(1);
-      expect(calls[0].frames).toEqual([{ transform: "translateY(6px)", opacity: 0 }, { transform: "translateY(0)", opacity: 1 }]);
-      expect(calls[0].timing.duration).toBe(150);
+      expect(calls[0].frames).toEqual([{ transform: "translateY(4px)", opacity: 0 }, { transform: "translateY(0)", opacity: 1 }]);
+      expect(calls[0].timing.duration).toBe(200);   // #5500: --t-med (its fallback here: the test DOM has no tokens.css)
       const acknowledged = msgs(pg).find(m => !m.classList.contains("out") && m.textContent.includes("Local send"));
       expect(acknowledged?.querySelector(".body") === calls[0].effect.target).toBe(true);
       const post = { id: "motion", roomId, at: Date.now(), text: "Hello", mentions: [], author: { kind: "person", id: "alex", name: "Alex" } };
@@ -1054,4 +1128,21 @@ describe("Hub message motion (#5242)", () => {
       expect(calls).toHaveLength(3);
     } finally { delete (MiniElement.prototype as any).animate; restore(); }
   });
+});
+
+it.each([["en", "Membership updates (2)"], ["zh-TW", "成員異動（2）"]])("groups only consecutive routine joins and preserves names and times (%s)", (lang, label) => {
+  i18n.setLang(lang, { store: false });
+  const messages = ["member-joined", "member-joined", "admin-joined", "member-joined", "purpose-changed", "member-joined"]
+    .map((kind, i) => ({ id: String(i), at: Date.now() + i * 60000, author: { kind: "system" },
+      system: { kind, name: "<guest" + i + ">", purpose: "Design" } }));
+  const rows = thread.toThreadMessages(messages, { ids: new Map() });
+  expect(rows).toHaveLength(5);
+  const card = thread.membershipCard(rows[0]);
+  expect(card).toContain("<summary>" + label + "</summary>");
+  expect(card).toMatch(/&lt;guest0&gt;.*&lt;guest1&gt;/);
+  expect(card.match(/<time /g)).toHaveLength(2);
+  expect(rows[1].text).toContain("<guest2>");
+  expect(rows[3].text).toContain("Design");
+  for (const row of rows.slice(1)) expect(thread.membershipCard(row)).toBe("");
+  expect(thread.toThreadMessages(messages, { ids: new Map(), direct: true })).toHaveLength(6);
 });

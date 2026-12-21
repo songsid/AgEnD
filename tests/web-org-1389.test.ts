@@ -178,6 +178,8 @@ beforeAll(async () => {
   p = page({ url: "http://127.0.0.1:19280/ui/fleet/org" });
   (globalThis as any).fetch = fetchFake;
   app = await import("/assets/app-store.js");
+  // Mirror the authenticated chat boot without loading it on the public Office page.
+  app.appStore.set({ cliProductMark: (await import("/ui/js/cli-picker.js")).CliProductMark });
   fleet = await import("/ui/js/panel-fleet.js");
   O = await import("/ui/js/fleet-org.js");
 });
@@ -219,7 +221,8 @@ describe("the page: General → teams → instances", () => {
     const lead = nodes(p.root.querySelector(".org-top"))[0];
     expect(lead.querySelector(".org-alias").textContent).toBe("Leader");
     expect(lead.querySelector(".org-desc").textContent).toBe("Coordinates");
-    expect(lead.querySelectorAll(".org-meta .org-chip, .org-meta .org-model").map((e: any) => e.textContent)).toEqual(["claude-code", "opus"]);
+    expect(lead.querySelectorAll(".org-meta .org-chip, .org-meta .org-model").map((e: any) => e.textContent)).toEqual(["Claude Code", "opus"]);
+    expect(lead.querySelector(".org-chip .cli-product-mark")?.getAttribute("data-cli")).toBe("claude-code");
     expect(lead.querySelector(".org-state").textContent).toBe("Working");
     const [thread, chat] = lead.querySelectorAll(".org-link");
     expect(thread.getAttribute("href")).toBe(`https://discord.com/channels/${GUILD}/${TOPIC}`);

@@ -18,6 +18,7 @@ register("musedoor", {
     tokens: "Tokens",
     empty: "No tokens yet.",
     address: "Address",
+    connections: "Use one token for both connections. The MCP connector calls Fleet tools. The WebSocket (WSS) helper also sends and receives messages and files through your fixed link. Revoking the token disconnects both.",
     setup: "In Muse, add this address and token as a custom connector.",
     cloudAddress: "Address for Muse in the cloud",
     cloudNote: "If Muse runs in the cloud, use this address. It reaches this Fleet while your fixed named link is open.",
@@ -39,6 +40,7 @@ register("musedoor", {
     revokeTitle: "Revoke {0}?",
     revokeLead: "Revoking stops it at once. Removing the connector in Muse leaves the token valid, so revoke it here too.",
     revoked: "Token revoked.",
+    localOnly: "Tokens can only be managed on this computer's local dashboard.",
     failed: "Couldn't save. Try again.",
     done: "Done",
   },
@@ -49,6 +51,7 @@ register("musedoor", {
     tokens: "權杖",
     empty: "還沒有權杖。",
     address: "網址",
+    connections: "兩種連線方式共用同一個權杖。MCP 連接器可以呼叫 Fleet 工具。WebSocket（WSS）輔助程式還能透過固定網址收發訊息和檔案。撤銷權杖會中斷這兩種連線。",
     setup: "在 Muse 中把這個網址和權杖新增為自訂連接器。",
     cloudAddress: "雲端 Muse 用的網址",
     cloudNote: "如果 Muse 在雲端執行，請用這個網址。固定網址開啟時，它就能連到這個 Fleet。",
@@ -70,6 +73,7 @@ register("musedoor", {
     revokeTitle: "撤銷 {0}？",
     revokeLead: "撤銷後立即失效。只在 Muse 移除連接器的話，權杖仍然有效，請也在這裡撤銷。",
     revoked: "已撤銷權杖。",
+    localOnly: "只能在這台電腦的本機儀表板管理權杖。",
     failed: "沒能儲存，請再試一次。",
     done: "完成",
   },
@@ -114,7 +118,8 @@ export function MuseDoorCard({ hostname = "", active = true } = {}) {
     let next;
     try {
       const r = await api("/api/settings/muse-door");
-      next = r.ok && r.body && Array.isArray(r.body.tokens) ? r.body.tokens : false;
+      if (r.status === 403 && r.body?.error === "muse_door_local_only") next = "localOnly";
+      else next = r.ok && r.body && Array.isArray(r.body.tokens) ? r.body.tokens : false;
     } catch { next = false; }
     if (mine === reads.current) setRows(next);
   };
@@ -155,6 +160,7 @@ export function MuseDoorCard({ hostname = "", active = true } = {}) {
   return html`<section class="card" id="museDoor">
     <h3>${to("title")}</h3>
     <p class="note">${to("lead")}</p>
+    <p class="note">${to("connections")}</p>
     <p class="note">${to("setup")}</p>
     ${cloud ? html`<h4>${to("cloudAddress")}</h4>
     <p class="note">${to("cloudNote")}</p>
@@ -164,6 +170,7 @@ export function MuseDoorCard({ hostname = "", active = true } = {}) {
     <p class="note mono" id="museLocalAddress">${doorUrl()}</p>` : html`<p class="note mono" id="museLocalAddress">${doorUrl()}</p>
     <p class="note" id="museNeedsFixed">${to("needsFixed")}</p>`}
     <h4>${to("tokens")}</h4>
+    ${rows === "localOnly" ? html`<p class="note" role="status">${to("localOnly")}</p>` : html`
     ${rows === null ? html`<p class="note">${to("empty")}</p>` : rows === false ? html`<p class="note">${to("failed")}</p>` : rows.length === 0 ? html`<p class="note">${to("empty")}</p>` : html`<ul class="s-muse-tokens">${rows.map((row) => html`<li>
       <span><strong>${row.label}</strong><small>${to("bound", row.person)} · ${to("createdOn", museTime(row.created_at))} · <span class="s-muse-last-used">${row.last_used_at ? to("lastUsed", museTime(row.last_used_at)) : to("neverUsed")}</span>${row.revoked_at ? " · " + to("revoked") : ""}</small></span>
       ${!row.revoked_at ? html`<button type="button" class="btn btn-danger" onClick=${() => revoke(row)}>${to("revoke")}</button>` : null}
@@ -181,5 +188,6 @@ export function MuseDoorCard({ hostname = "", active = true } = {}) {
       <p class="note">${to("once")}</p>
       <p class="note mono" id="museFreshSecret">${fresh.secret}</p>
     </${Dialog}>` : null}
+    `}
   </section>`;
 }

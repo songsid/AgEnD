@@ -14,6 +14,7 @@
  * - Local-host repair sign-in is reserved: P1 refuses it (requireAdmin is the configured administrator's current
  *   directory identity).
  */
+import { readHubSqlRow, runHubSql } from "./read-statement.js";
 import { hubAcceptsOrigin } from "./web-aliases.js";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage } from "node:http";
@@ -156,16 +157,16 @@ export class HubSessions {
       const { absoluteMs } = hubSessionLimits(db);                // M-3592: the administrator's limit at sign-in
       // A person row is created only by successful directory sign-in. Its first insertion is the durable claim
       // witness; checking it in this same transaction keeps concurrent sign-ins from claiming/auditing twice.
-      const firstAdmin = this.isAdmin(person) && !db.prepare("SELECT 1 FROM hub_people WHERE person=?").get(id);
-      db.prepare(`INSERT INTO hub_people(person, realm, object_id, display_name, login_label, status, last_checked_at) VALUES(?,?,?,?,?,'active',?)
-        ON CONFLICT(person) DO UPDATE SET display_name=excluded.display_name, login_label=excluded.login_label, status='active', last_checked_at=excluded.last_checked_at`)
-        .run(id, person.realm, person.objectId, displayName, result.person.login.slice(0, LOGIN_MAX), now);
+      const firstAdmin = this.isAdmin(person) && !readHubSqlRow(db, "SELECT 1 FROM hub_people WHERE person=?", id);
+      runHubSql(db, `INSERT INTO hub_people(person, realm, object_id, display_name, login_label, status, last_checked_at) VALUES(?,?,?,?,?,'active',?)
+        ON CONFLICT(person) DO UPDATE SET display_name=excluded.display_name, login_label=excluded.login_label, status='active', last_checked_at=excluded.last_checked_at`,
+        id, person.realm, person.objectId, displayName, result.person.login.slice(0, LOGIN_MAX), now);
       this.core.dropKeptGroups(db, id);   // M-4150 B (Fable R2, #4805): a sign-in reads the person's AD groups again
-      db.prepare("INSERT INTO hub_sessions(token_hash, id, person, created_at, seen_at, expires_at, state, directory_epoch) VALUES(?,?,?,?,?,?,'active',?)")
-        .run(digest(token), sessionId, id, now, now, now + absoluteMs, this.core.directoryEpoch);
-      db.prepare("INSERT INTO hub_session_authentication VALUES(?,?,?)").run(sessionId, this.core.directoryEpoch, now);
+      runHubSql(db, "INSERT INTO hub_sessions(token_hash, id, person, created_at, seen_at, expires_at, state, directory_epoch) VALUES(?,?,?,?,?,?,'active',?)",
+        digest(token), sessionId, id, now, now, now + absoluteMs, this.core.directoryEpoch);
+      runHubSql(db, "INSERT INTO hub_session_authentication VALUES(?,?,?)", sessionId, this.core.directoryEpoch, now);
       if (typeof origin === "string" && origin !== this.core.deps.config.webOrigin && hubAcceptsOrigin(origin, this.core.deps.config)) {
-        db.prepare("INSERT INTO hub_session_origins(session_id, origin) VALUES(?,?)").run(sessionId, origin);
+        runHubSql(db, "INSERT INTO hub_session_origins(session_id, origin) VALUES(?,?)", sessionId, origin);
       }
       this.core.audit(tx, { requestId: randomUUID(), actor: { kind: "person", person }, action: "session.signed-in", result: "completed" });
       if (firstAdmin) this.core.audit(tx, { requestId: randomUUID(), actor: { kind: "person", person }, action: "administrator.claimed", result: "completed" });
@@ -192,22 +193,22 @@ export class HubSessions {
     if (!token) return null;
     const now = this.core.now();
     try { return this.core.atomic((db) => {
-      const row = db.prepare(`SELECT s.id, s.person, s.created_at, s.seen_at, s.expires_at, s.state, s.directory_epoch, p.realm, p.object_id, p.display_name, p.login_label, o.origin
-        FROM hub_sessions s JOIN hub_people p ON p.person = s.person LEFT JOIN hub_session_origins o ON o.session_id = s.id WHERE s.token_hash = ?`).get(digest(token)) as (SessionRow & { origin: string | null }) | undefined;
+      const row = readHubSqlRow(db, `SELECT s.id, s.person, s.created_at, s.seen_at, s.expires_at, s.state, s.directory_epoch, p.realm, p.object_id, p.display_name, p.login_label, o.origin
+        FROM hub_sessions s JOIN hub_people p ON p.person = s.person LEFT JOIN hub_session_origins o ON o.session_id = s.id WHERE s.token_hash = ?`, digest(token)) as (SessionRow & { origin: string | null }) | undefined;
       if (!row || row.state !== "active" || row.directory_epoch !== this.core.directoryEpoch) return null;
       // M-4300: signed in at one of the Hub's other addresses that is no longer listed: that session ends.
       if (row.origin !== null && !hubAcceptsOrigin(row.origin, this.core.deps.config)) {
-        db.prepare("UPDATE hub_sessions SET state='ended' WHERE id=?").run(row.id);
+        runHubSql(db, "UPDATE hub_sessions SET state='ended' WHERE id=?", row.id);
         return null;
       }
       // M-3592: the administrator's limits now. A lower absolute limit ends a session signed in before it (by its sign-in
       // time); a higher one never lengthens one (its expires_at was set at sign-in).
       const limits = hubSessionLimits(db);
       if (row.expires_at <= now || !withinHubSessionLimits(row, limits, now)) {
-        db.prepare("UPDATE hub_sessions SET state='ended' WHERE id=?").run(row.id);
+        runHubSql(db, "UPDATE hub_sessions SET state='ended' WHERE id=?", row.id);
         return null;
       }
-      if (now - row.seen_at > 60_000) db.prepare("UPDATE hub_sessions SET seen_at=? WHERE id=?").run(now, row.id);
+      if (now - row.seen_at > 60_000) runHubSql(db, "UPDATE hub_sessions SET seen_at=? WHERE id=?", now, row.id);
       const person = { realm: row.realm, objectId: row.object_id };
       return { token, sessionId: row.id, person, displayName: row.display_name, login: row.login_label, admin: this.isAdmin(person), csrf: hubCsrfOf(token) };
     }); } catch (error) {
@@ -220,9 +221,9 @@ export class HubSessions {
   /** Call after the session's current check in the same synchronous turn. */
   streamDeadline(sessionId: string): number | null {
     return this.core.atomic(db => {
-      const row = db.prepare(`SELECT s.created_at, s.seen_at, s.expires_at, p.last_checked_at
+      const row = readHubSqlRow(db, `SELECT s.created_at, s.seen_at, s.expires_at, p.last_checked_at
         FROM hub_sessions s JOIN hub_people p ON p.person=s.person
-        WHERE s.id=? AND s.state='active' AND p.status='active'`).get(sessionId) as
+        WHERE s.id=? AND s.state='active' AND p.status='active'`, sessionId) as
         (Pick<SessionRow, "created_at" | "seen_at" | "expires_at"> & { last_checked_at: number }) | undefined;
       if (!row || !Number.isSafeInteger(row.last_checked_at)) return null;
       const limits = hubSessionLimits(db);
@@ -235,10 +236,9 @@ export class HubSessions {
   signOut(token: string | null): void {
     if (!token) return;
     this.core.atomic((db, tx) => {
-      const row = db.prepare("SELECT s.id, p.realm, p.object_id FROM hub_sessions s JOIN hub_people p ON p.person = s.person WHERE s.token_hash=? AND s.state='active'")
-        .get(digest(token)) as { id: string; realm: string; object_id: string } | undefined;
+      const row = readHubSqlRow(db, "SELECT s.id, p.realm, p.object_id FROM hub_sessions s JOIN hub_people p ON p.person = s.person WHERE s.token_hash=? AND s.state='active'", digest(token)) as { id: string; realm: string; object_id: string } | undefined;
       if (!row) return;
-      db.prepare("UPDATE hub_sessions SET state='ended' WHERE id=?").run(row.id);
+      runHubSql(db, "UPDATE hub_sessions SET state='ended' WHERE id=?", row.id);
       this.core.deps.companyJoin?.sessionEnded(row.id);
       this.core.audit(tx, { requestId: randomUUID(), actor: { kind: "person", person: { realm: row.realm, objectId: row.object_id } }, action: "session.signed-out", result: "completed" });
     });

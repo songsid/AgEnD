@@ -1,6 +1,8 @@
+import { defaultUsageTarget } from "../src/usage/default-usage-target.js";
+import { ensureClaudeUsageSigninDir, claudeUsageSigninRoot } from "../src/usage/claude-usage-signin.js";
 import Database from "better-sqlite3";
 import { afterEach, expect, it, vi } from "vitest";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, symlinkSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { changeIdleClaudeCredential } from "../src/claude-credential-change.js";
@@ -12,14 +14,14 @@ import { TurnReplyGuard } from "../src/turn-reply-guard.js";
 const cleanup:Array<()=>void|Promise<void>>=[];
 afterEach(async()=>{vi.restoreAllMocks();vi.unstubAllEnvs();for(const fn of cleanup.splice(0).reverse())await fn();});
 const actor={adapterId:"host",userId:"operator"},value="synthetic-"+"x".repeat(48);
-function rig(){
+function rig(kind: "api-key" | "setup-token" = "api-key"){
  const home=mkdtempSync(join(tmpdir(),"claude-change-"));cleanup.push(()=>rmSync(home,{recursive:true,force:true}));
  vi.stubEnv("HOME",home);vi.stubEnv("AGEND_HOME",home);vi.stubEnv("CLAUDE_CONFIG_DIR",join(home,"claude"));
- const v=new ClaudeCredentialVault(home);v.write(null,0,{kind:"api-key",value},actor);v.close();
+ const v=new ClaudeCredentialVault(home);v.write(null,0,{kind,value},actor);v.close();
  const fm:any=Object.create(FleetManager.prototype),epochs=new Map([["helper",1]]),config={backend:"claude-code",working_directory:home};
  Object.defineProperty(fm,"daemons",{value:new Map(),writable:true,configurable:true});
  const daemon={getConfigSnapshot:()=>config,quiesceClaudeCredential:vi.fn(async()=>true),claudeCredentialRetired:vi.fn(async()=>true)};
- Object.assign(fm,{dataDir:home,fleetConfig:{defaults:{backend:"claude-code"},instances:{helper:config}},settingsGeneration:1,shuttingDown:false,
+ Object.assign(fm,{usageSigninBusy:new Set(),dataDir:home,fleetConfig:{defaults:{backend:"claude-code"},instances:{helper:config}},settingsGeneration:1,shuttingDown:false,
   daemons:new Map([["helper",daemon]]),loginWindow:new LoginWindowLock(),claudeCredentialChanges:new Map(),credentialLeases:new Map(),keepAliveRenewing:new Map(),credentialOrphans:new Map(),accountWriters:new Set(),sseClients:new Set(),
   lifecycle:{epochOf:(name:string)=>epochs.get(name)??0,runTransition:async(name:string,fn:any)=>fn({name,token:Symbol(name)})},
   accountUses:()=>({agents:[{name:"helper",backend:"claude-code",profile:null}],classic:[],fleetDefaults:new Map()}),keepAliveInUse:()=>false,
@@ -185,4 +187,63 @@ it("M-4058: a live login, a managed token or a non-subscription change keeps the
  await expect(token.fm.changeClaudeCredential(null,2,{kind:"setup-token",value},actor,{restart:true,consumersRevision:tv.revision},()=>true)).rejects.toThrow("in-use");
  await expect(token.fm.changeClaudeCredential(null,2,{kind:"setup-token",value},actor,{},()=>true)).rejects.toThrow("in-use");
  expect(token.fm.claudeCredentialMetadata(null)).toMatchObject({source:"subscription",revision:2});
+});
+
+it.skipIf(process.platform === "darwin")("Default commit removes old local usage grants and the keeper preserves the new sign-in", async () => {
+  const { home, fm, change } = rig("setup-token");
+  const old = defaultUsageTarget(home)!;
+  const dir = ensureClaudeUsageSigninDir(home, old)!;
+  const named = ensureClaudeUsageSigninDir(home, "default")!;
+  writeFileSync(join(dir, ".credentials.json"), "synthetic");
+  await expect(change(() => false)).rejects.toThrow("session-changed");
+  expect(existsSync(dir)).toBe(true);
+  await change();
+  expect(existsSync(dir)).toBe(false);
+  const next = defaultUsageTarget(home)!;
+  const fresh = ensureClaudeUsageSigninDir(home, next)!;
+  writeFileSync(join(fresh, ".credentials.json"), "new");
+  mkdirSync(dir); // crash leftover
+  fm.usageSigninBusy.add(old);
+  fm.profileSignInsInstance = { signingIn: (_: string, key: string) => key === next };
+  fm.pruneDefaultUsageGrants();
+  expect(existsSync(dir)).toBe(true);
+  fm.usageSigninBusy.clear();
+  fm.profileSignInsInstance = { signingIn: (_: string, key: string) => key === old };
+  fm.pruneDefaultUsageGrants();
+  expect(existsSync(dir)).toBe(true);
+  fm.profileSignInsInstance = { signingIn: (_: string, key: string) => key === next };
+  fm.pruneDefaultUsageGrants();
+  expect(existsSync(dir)).toBe(false);
+  expect(existsSync(join(fresh, ".credentials.json"))).toBe(true);
+  fm.profileSignInsInstance = undefined;
+  fm.pruneDefaultUsageGrants();
+  expect(existsSync(fresh)).toBe(true);
+  fm.daemons.clear();
+  fm.accountUses = () => ({ agents: [], classic: [], fleetDefaults: new Map() });
+  fm.writeClaudeCredential(null, 2, null, actor);
+  expect(existsSync(fresh)).toBe(false);
+  expect(existsSync(named)).toBe(true);
+  expect(fm.usageSigninBusy.size).toBe(0);
+});
+
+it.skipIf(process.platform !== "linux")("unlinks obsolete Default links without entering them or a redirected root", async () => {
+  const { home, fm, change } = rig("setup-token");
+  const old = defaultUsageTarget(home)!;
+  const root = claudeUsageSigninRoot(home);
+  const named = ensureClaudeUsageSigninDir(home, "default")!;
+  const file = join(named, ".credentials.json");
+  writeFileSync(file, "synthetic");
+  symlinkSync(named, join(root, old));
+  await change();
+  expect(existsSync(join(root, old))).toBe(false);
+  expect(existsSync(file)).toBe(true);
+  writeFileSync(join(root, old), "not a directory");
+  fm.pruneDefaultUsageGrants();
+  expect(existsSync(join(root, old))).toBe(false);
+  const outside = join(home, "outside");
+  mkdirSync(join(outside, old), { recursive: true });
+  rmSync(root, { recursive: true });
+  symlinkSync(outside, root);
+  fm.pruneDefaultUsageGrants();
+  expect(existsSync(join(outside, old))).toBe(true);
 });

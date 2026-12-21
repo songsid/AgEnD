@@ -67,6 +67,12 @@ async function mount(lang: "en" | "zh-TW", compact: boolean, instances: unknown[
 const rowOf = (p: AppPage, name: string) => [...p.root.querySelectorAll(".u-crow")].find((r: any) => r.querySelector(".u-crow-name")?.textContent === name) as any;
 const tipOf = (el: any) => el.querySelector(".u-agents-tip");
 const open = async (el: any) => { fire(tipOf(el).querySelector(".info-tip-btn"), "click"); await settle(); return tipOf(el).querySelector(".info-tip-body"); };
+// M-4801: a login whose agents the page can't list still has its ⓘ for "Manage this account" — and nothing about agents.
+const onlyManage = async (row: any) => {
+  const body = await open(row);
+  expect(body.querySelectorAll(".u-agents-row, .u-agents-title")).toHaveLength(0);
+  expect(body.textContent.trim()).toBe("Manage this account");
+};
 const rowsIn = (body: any) => [...body.querySelectorAll(".u-agents-row")].map((r: any) => [r.querySelector(".u-agents-name").textContent, r.querySelector(".u-agents-state")?.textContent ?? null]);
 const hourlyReport = (q: URLSearchParams, total: number, changes: Record<string, string | number> = {}) => ({
   range: { hours: { fromMs: Number(q.get("fromMs")), toMs: Number(q.get("toMs")), backend: q.get("backend"), profile: q.get("profile"), ...changes } },
@@ -227,7 +233,7 @@ describe("the bubble", () => {
     const guest = guestStatus({ instances: INSTANCES }, new Set(INSTANCES.map(i => i.name)));
     expect(guest.instances.some(i => "credential_profile" in i || "backend" in i)).toBe(false);
     const p = await mount("en", true, guest.instances);
-    expect(tipOf(rowOf(p, "Han2"))).toBeNull();
+    await onlyManage(rowOf(p, "Han2"));
     expect(tipOf(rowOf(p, "spare")).querySelector(".info-tip-btn").getAttribute("aria-label")).toBe("No agents on this profile");
   });
 });
@@ -250,7 +256,7 @@ describe("an agent whose account the fleet could not work out (Prism on #4659)",
   });
   it("on the page: the unknown CLI's rows show only the server's no-agents mark (if any); a guest's frame keeps neither field", async () => {
     const p = await mount("en", true, [...INSTANCES, unresolved]);
-    expect(tipOf(rowOf(p, "Han2"))).toBeNull();
+    await onlyManage(rowOf(p, "Han2"));
     expect(tipOf(rowOf(p, "spare")).querySelector(".info-tip-btn").getAttribute("aria-label")).toBe("No agents on this profile");
     expect(rowsIn(await open(rowOf(p, "wii")))).toEqual([["Codex dev", "Running"]]);
     const guest = guestStatus({ instances: [...INSTANCES, unresolved] }, new Set([...INSTANCES, unresolved].map(i => i.name)));
@@ -264,21 +270,29 @@ it("each usage row names its CLI from the usage spec's provider id", () => {
 });
 
 it.each([
-  ["en", "Refresh usage for Claude (Han2). If its usage sign-in has expired or is about to, AgEnD renews it, which may use a little of your quota."],
-  ["zh-TW", "重新整理 Claude (Han2) 的用量。如果用量登入已過期或快到期，AgEnD 會一併更新，可能會用掉少量額度。"],
-] as const)("discloses quota use before expiry in both the tooltip and accessible label (%s)", async (lang, warning) => {
-  const p = await mount(lang, true, INSTANCES, [{ ...PROVIDERS[1], renewOnRefresh: true }]);
+  ["en", "Refresh usage for Claude (Han2)", "Renew usage sign-in", "This may use a little of your quota."],
+  ["zh-TW", "重新整理 Claude (Han2) 的用量", "立即更新用量登入", "這可能會用掉少量額度。"],
+] as const)("discloses renewal and cost on the eligible refresh button (%s)", async (lang, label, renew, cost) => {
+  const a = { ...PROVIDERS[1]!, canRenewUsageSignin: true };
+  const p = await mount(lang, false, INSTANCES, [a]);
   const button = p.root.querySelector(".u-account-refresh")!;
-  expect(button.getAttribute("title")).toBe(warning);
-  expect(button.getAttribute("aria-label")).toBe(warning);
+  for (const attr of ["title", "aria-label"]) {
+    for (const text of [label, renew, cost]) expect(button.getAttribute(attr)).toContain(text);
+  }
+  expect(button.getAttribute("title")).toContain("Claude Haiku");
+  expect(button.getAttribute("title")).toContain(lang === "en" ? "quota. AgEnD" : "額度。AgEnD");
+  expect(p.root.querySelector(".u-account-renew")).toBeNull();
+  const post = vi.fn(async (_url: string, _init: RequestInit) => ({ ok: true, json: async () => ({ providers: [a] }) }));
+  (globalThis as any).fetch = post;
+  fire(button, "click"); await settle(20);
+  expect(post).toHaveBeenCalledOnce();
+  expect(JSON.parse(String(post.mock.calls[0]![1].body))).toEqual({ id: a.id, action: "renew-usage-signin" });
 });
 
-it.each([true, false])("refreshes and requests renewal once on the warned account (compact %s)", async compact => {
-  const a = { ...PROVIDERS[1], renewOnRefresh: true };
+it.each([true, false])("requests renewal only in full mode and keeps compact refresh free (compact %s)", async compact => {
+  const a = { ...PROVIDERS[1]!, canRenewUsageSignin: true };
   const p = await mount("en", compact, INSTANCES, [a]);
   const button = p.root.querySelector(".u-account-refresh")!;
-  expect(button.getAttribute("title")).toContain("may use a little of your quota");
-  expect(button.getAttribute("aria-label")).toBe(button.getAttribute("title"));
   const calls: unknown[] = [];
   let release!: () => void;
   const wait = new Promise<void>(done => { release = done; });
@@ -288,21 +302,38 @@ it.each([true, false])("refreshes and requests renewal once on the warned accoun
     return { ok: true, json: async () => ({ providers: [a], result: "pending" }) };
   };
   fire(button, "click"); await settle();
-  expect(button.getAttribute("aria-busy")).toBe("true");
+  expect(button.hasAttribute("disabled")).toBe(true);
   expect(p.root.querySelector(".u-account-result")?.textContent).toBe("Updating…");
   release(); await settle(20);
-  expect(calls).toEqual([[`/ui/accounts/usage-refresh?keys=${USAGE_KEYS_GENERATION}`, { id: "claude:Han2", renewIfDue: true }]]);
+  expect(calls).toEqual([[`/ui/accounts/usage-refresh?keys=${USAGE_KEYS_GENERATION}`, compact ? { id: a.id } : { id: a.id, action: "renew-usage-signin" }]]);
+  for (const attr of ["title", "aria-label"]) {
+    expect(button.getAttribute(attr)?.includes("quota")).toBe(!compact);
+    expect(button.getAttribute(attr)?.includes("Renew usage sign-in")).toBe(!compact);
+  }
   expect(!!rowOf(p, "Han2")).toBe(compact);
   const result = p.root.querySelector(".u-account-result")!;
   expect(result.querySelector("button")).toBeFalsy();
-  expect(p.root.textContent).not.toContain("little of your quota");
-  expect(result.textContent).toContain("Renewal is still pending");
+  expect(result.textContent).toContain("No new usage reading.");
+  expect(result.textContent?.includes("Renewal is still pending")).toBe(!compact);
 });
 
-it.each([true, false])("keeps brief renewal feedback on the right account across other presses and stale polls (compact %s)", async compact => {
-  const a = { ...PROVIDERS[1]!, renewOnRefresh: true }, b = PROVIDERS[2]!;
+it("keeps a compact account free even after its individual card expands", async () => {
+  const a = { ...PROVIDERS[1]!, canRenewUsageSignin: true };
+  const p = await mount("en", true, INSTANCES, [a]);
+  fire(rowOf(p, a.profile!).querySelector(".u-crow-open"), "click");
+  await settle(20);
+  const button = p.root.querySelector(".u-provider .u-account-refresh")!;
+  expect(button.getAttribute("title")).not.toContain("quota");
+  const post = vi.fn(async (_url: string, _init: RequestInit) => ({ ok: true, json: async () => ({ providers: [a] }) }));
+  (globalThis as any).fetch = post;
+  fire(button, "click"); await settle(20);
+  expect(JSON.parse(String(post.mock.calls[0]![1].body))).toEqual({ id: a.id });
+});
+
+it("keeps brief renewal feedback on the right account across other presses and stale polls", async () => {
+  const a = { ...PROVIDERS[1]!, canRenewUsageSignin: true }, b = PROVIDERS[2]!;
   const intervals = vi.spyOn(globalThis, "setInterval");
-  const p = await mount("en", compact, INSTANCES, [a, b]).catch(error => { intervals.mockRestore(); throw error; });
+  const p = await mount("en", false, INSTANCES, [a, b]).catch(error => { intervals.mockRestore(); throw error; });
   const tick = intervals.mock.calls.find(([, ms]) => ms === 60_000)?.[0] as () => void;
   intervals.mockRestore();
   const posts: unknown[] = [];
@@ -315,17 +346,21 @@ it.each([true, false])("keeps brief renewal feedback on the right account across
     const target = body.id === a.id ? a : b;
     return { ok: !fail, json: async () => ({ providers: [target], result: target === a ? "pending" : null }) };
   };
-  const refresh = async (index: number) => {
-    fire(p.root.querySelectorAll(".u-account-refresh")[index]!, "click"); await settle(20);
+  const renew = async () => {
+    const button = [...p.root.querySelectorAll(".u-account-refresh")].find(el => el.getAttribute("title")?.includes(a.name));
+    fire(button!, "click"); await settle(20);
+  };
+  const refreshOther = async () => {
+    fire(p.root.querySelectorAll(".u-account-refresh")[1]!, "click"); await settle(20);
   };
   const pending = () => expect(p.root.textContent).toContain("Renewal is still pending");
-  await refresh(0);
+  await renew();
   pending();
-  await refresh(1);
+  await refreshOther();
   pending();
-  expect(posts).toEqual([{ id: a.id, renewIfDue: true }, { id: b.id }]);
+  expect(posts).toEqual([{ id: a.id, action: "renew-usage-signin" }, { id: b.id }]);
   fail = true;
-  await refresh(1);
+  await refreshOther();
   pending();
   fail = false;
   const poll = async (rows: unknown[]) => {
@@ -336,25 +371,57 @@ it.each([true, false])("keeps brief renewal feedback on the right account across
   pending();
   const buttons = p.root.querySelectorAll(".u-account-refresh");
   expect(buttons[0]!.getAttribute("title")).toBe("Refresh usage for Claude (spare)");
-  expect(buttons[1]!.getAttribute("title")).toContain("quota");
-  await refresh(1);
-  expect(posts.at(-1)).toEqual({ id: a.id, renewIfDue: true });
+  expect(buttons[1]!.getAttribute("title")).toContain("Refresh usage for Claude (Han2)");
+  await renew();
+  expect(posts.at(-1)).toEqual({ id: a.id, action: "renew-usage-signin" });
   await poll([b, { ...a, via: "usage-signin" }]);
   expect(p.root.querySelector(".u-account-result")).toBeFalsy();
-  await refresh(1);
+  await renew();
   pending();
   await poll([b]);
   await poll([a, b]);
   expect(p.root.querySelector(".u-account-result")).toBeFalsy();
 });
 
-it.each([true, false])("replaces the no-meters hint from the renewal response without a poll (compact %s)", async compact => {
-  const a = { ...PROVIDERS[1]!, renewOnRefresh: true, metrics: [], hint: "Saved credentials have no subscription meters." };
-  const p = await mount("en", compact, INSTANCES, [a]);
-  expect(p.root.textContent).toContain(compact ? "no data" : "no subscription meters");
+it("reports a renewed login separately from a throttled read without repeating the request", async () => {
+  const a = { ...PROVIDERS[1]!, canRenewUsageSignin: true };
+  const p = await mount("en", false, INSTANCES, [a]);
+  const post = vi.fn(async () => ({ ok: true, json: async () => ({
+    providers: [PROVIDERS[1]], result: "renewed", retryAfterSec: 17,
+  }) }));
+  (globalThis as any).fetch = post;
+  const button = p.root.querySelector(".u-account-refresh")!;
+  fire(button, "click"); fire(button, "click"); await settle(20);
+  expect(post).toHaveBeenCalledOnce();
+  expect(p.root.querySelector(".u-account-result")?.textContent).toContain("Usage sign-in renewed. Try refreshing again in 17 seconds.");
+});
+
+it("keeps the add sign-in note in the last account’s info bubble only", async () => {
+  const p = await mount("zh-TW", true, INSTANCES, [PROVIDERS[1], { ...PROVIDERS[2], needsUsageSignin: true }]);
+  expect(p.root.querySelector(".u-account-result")).toBeNull();
+  expect((await open(rowOf(p, "Han2"))).textContent).not.toContain("新增用量登入");
+  expect((await open(rowOf(p, "spare"))).textContent).toContain("新增用量登入");
+  expect(p.root.querySelectorAll(".u-signin-advice")).toHaveLength(1);
+});
+
+it.each([true, false])("keeps the last usage sign-in meters and offers renewal only in full mode (compact %s)", async compact => {
+  const row = { ...PROVIDERS[1]!, noAgents: true, via: "usage-signin", canRenewUsageSignin: true,
+    stale: true, staleCause: "transient", cachedAt: new Date().toISOString() };
+  const p = await mount("zh-TW", compact, [], [row]);
+  expect(p.root.textContent).toContain("60%");
+  expect(p.root.querySelector(".u-account-refresh")?.getAttribute("title")?.includes("額度")).toBe(!compact);
+  expect(p.root.textContent).not.toContain("新增用量登入");
+  expect(p.root.textContent).not.toContain("還沒有讀數");
+});
+
+it("replaces the no-meters hint from the renewal response without a poll", async () => {
+  const a = { ...PROVIDERS[1]!, canRenewUsageSignin: true, metrics: [], hint: "Saved credentials have no subscription meters.", read: { source: "none", result: "empty" } };
+  const p = await mount("en", false, INSTANCES, [a]);
+  expect(p.root.querySelector(".u-read-details")).toBeNull();
+  expect(p.root.textContent).toContain("no subscription meters");
   expect(p.root.querySelector(".u-account-refresh")?.getAttribute("title")).toContain("quota");
   const post = vi.fn(async (_url: string, _init: RequestInit) => ({ ok: true, json: async () => ({
-    providers: [{ ...PROVIDERS[1]!, via: "usage-signin", plan: "Team" }], result: "renewed",
+    providers: [{ ...PROVIDERS[1]!, via: "usage-signin", plan: "Team" }], result: "renewed", updated: true,
   }) }));
   // The renewed meter starts a local rolling-window read. Keep that separate from the account refresh and reject a panel poll.
   const read = (globalThis as any).fetch;
@@ -369,14 +436,25 @@ it.each([true, false])("replaces the no-meters hint from the renewal response wi
   expect(windows).toHaveLength(1);
   expect(post).toHaveBeenCalledOnce();
   expect(post.mock.calls[0]![0]).toBe(`/ui/accounts/usage-refresh?keys=${USAGE_KEYS_GENERATION}`);
-  expect(JSON.parse(String(post.mock.calls[0]![1].body))).toEqual({ id: a.id, renewIfDue: true });
+  expect(JSON.parse(String(post.mock.calls[0]![1].body))).toEqual({ id: a.id, action: "renew-usage-signin" });
   expect(p.root.textContent).not.toContain("no subscription meters");
   expect(p.root.textContent).toContain("60%");
+  expect(p.root.textContent).toContain("Usage sign-in renewed. Usage updated.");
+  expect(p.root.querySelector(".u-account-refresh")?.getAttribute("title")).not.toContain("quota");
+});
+
+it.each([
+  ["en", true, false], ["zh-TW", true, true], ["en", false, true], ["zh-TW", false, false],
+] as const)("shows the waiting hint in %s (compact %s, missing sign-in %s)", async (lang, compact, needsUsageSignin) => {
+  const row = { ...PROVIDERS[1]!, metrics: [], needsUsageSignin, hint: "fallback", hintI18n: { key: "usage.hint.claude_token_waiting" } };
+  const p = await mount(lang, compact, INSTANCES, [row]);
+  expect(p.root.textContent).toContain(lang === "en" ? "Usage will appear here" : "使用這個帳號的 Agent 回覆並回報用量後");
+  if (needsUsageSignin) expect((await open(p.root)).textContent).toContain(lang === "en" ? "add a usage sign-in" : "新增用量登入");
 });
 
 it.each([true, false])("points to adding a missing usage sign-in without a quota warning (compact %s)", async compact => {
   const p = await mount("en", compact, INSTANCES, [{ ...PROVIDERS[1]!, needsUsageSignin: true, metrics: [] }]);
-  expect(p.root.textContent).toContain("add a usage sign-in in Settings");
+  expect((await open(p.root)).textContent).toContain("add a usage sign-in in Settings");
   expect(p.root.querySelector(".u-account-refresh")?.getAttribute("title")).not.toContain("quota");
 });
 
@@ -386,7 +464,8 @@ it.each([true, false])("keeps the missing sign-in instructions after a successfu
   (globalThis as any).fetch = async () => ({ ok: true, json: async () => ({ providers: [row], result: null }) });
   fire(p.root.querySelector(".u-account-refresh")!, "click");
   await settle(20);
-  expect(p.root.querySelector(".u-account-result")?.textContent).toContain("新增用量登入");
+  expect(p.root.querySelector(".u-account-result")?.textContent).not.toContain("新增用量登入");
+  expect((await open(p.root)).textContent).toContain("新增用量登入");
   expect(p.root.textContent).not.toContain("無法更新，顯示上次的數據");
 });
 
@@ -413,7 +492,7 @@ it("renders the local usage hint with the retained view dictionary", async () =>
   // A tab opened before this feature has the shared dictionary but no new hint.
   expect(i18n.t("view.usageAddSignin")).toBe("view.usageAddSignin");
   const p = await mount("zh-TW", false, INSTANCES, [{ ...PROVIDERS[1]!, needsUsageSignin: true, metrics: [] }]);
-  expect(p.root.textContent).toContain("新增用量登入");
+  expect((await open(p.root)).textContent).toContain("新增用量登入");
   expect(p.root.textContent).not.toContain("usageAddSignin");
 });
 
@@ -578,4 +657,182 @@ it("keeps the mismatch explanation during cooldown without inventing a reading f
   expect(text).toContain("different account");
   expect(text).toContain("17 seconds");
   expect(text).not.toContain("reading from");
+});
+
+it.each([["en", true], ["zh-TW", false]] as const)("shows separate local clocks and counts down without sending another request (%s)", async (lang, compact) => {
+  const start = new Date(2026, 11, 17, 15, 14, 0).getTime();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(start);
+  const intervals = vi.spyOn(globalThis, "setInterval");
+  try {
+    const en = lang === "en";
+    const a = { ...PROVIDERS[1]!, canRenewUsageSignin: true, read: {
+      source: "statusline", result: "record", requestedAt: new Date(start).toISOString(),
+      recordedAt: new Date(start - 60_000).toISOString(),
+    } };
+    const p = await mount(lang, compact, INSTANCES, [a]);
+    const details = () => p.root.querySelector(".u-read-details")!.textContent!;
+    expect(p.root.querySelector(".u-read-details")).toBeNull();
+    const post = vi.fn(async () => ({ ok: true, json: async () => ({
+      providers: [{ ...a, read: { ...a.read, result: "waiting", reason: "rate", retryAt: new Date(start + 3000).toISOString() } }],
+      result: "renewed", retryAfterSec: 3,
+    }) }));
+    (globalThis as any).fetch = post;
+    fire(p.root.querySelector(".u-account-refresh")!, "click"); await settle(20);
+    expect(details()).toContain(en ? "Agent status line" : "Agent 狀態列");
+    expect(details()).toContain(en ? "Last successful service check —" : "上次成功查詢服務的時間 —");
+    expect(details()).toContain(en ? "Requested" : "要求時間");
+    expect(details()).toContain(en ? "Recorded" : "紀錄時間");
+    expect(details()).toContain("15:14");
+    expect(details()).toContain("15:13");
+    expect(details()).toContain(en ? "The service limited requests." : "服務限制了查詢次數。");
+    expect(details()).toContain(en ? "3 seconds" : "3 秒");
+    const buttons = () => [...p.root.querySelectorAll(".u-account-refresh")].map(btn => btn.hasAttribute("disabled"));
+    expect(buttons()).toEqual([true]);
+    const tick = intervals.mock.calls.find(([, ms]) => ms === 1000)![0] as () => void;
+    const poll = intervals.mock.calls.find(([, ms]) => ms === 60_000)![0] as () => void;
+    (globalThis as any).fetch = async () => ({ ok: true, json: async () => ({ providers: [a] }) });
+    poll(); await settle(20);
+    expect(buttons()).toEqual([true]);
+    clock.mockReturnValue(start + 2000); tick(); await settle(20);
+    expect(details()).toContain(en ? "1 second." : "1 秒");
+    clock.mockReturnValue(start + 3000); tick(); await settle(20);
+    expect(buttons()).toEqual([false]);
+    expect(details()).not.toContain(en ? "Try refreshing" : "請在");
+    expect(post).toHaveBeenCalledOnce();
+  } finally {
+    intervals.mockRestore();
+    clock.mockRestore();
+  }
+});
+
+it.each([["en", true], ["zh-TW", false]] as const)("checks independent rows and compares service numbers and local records in %s", async (lang, compact) => {
+  const at = "2026-01-01T00:00:00Z";
+  const later = "2026-01-01T00:01:00Z";
+  const direct = { ...PROVIDERS[3]!, read: { source: "service", result: "read", serviceAt: at, recordedAt: at } };
+  const local = { ...PROVIDERS[1]!, recordOnly: true, read: { source: "statusline", result: "unchanged", recordedAt: at } };
+  const p = await mount(lang, compact, INSTANCES, [direct, local]);
+  const buttons = () => [...p.root.querySelectorAll(".u-account-refresh")];
+  const record = () => buttons().find(b => b.getAttribute("title")?.includes("Han2"))!;
+  const check = buttons().find(b => b !== record())!;
+  expect(record().getAttribute("aria-label")).toBe(lang === "en" ? "Check the latest record for Claude (Han2)" : "查看 Claude (Han2) 的最新紀錄");
+  let resume!: () => void;
+  const held = new Promise<void>(done => { resume = done; });
+  const calls: string[] = [];
+  (globalThis as any).fetch = async (_: string, init: any) => {
+    const id = JSON.parse(init.body).id;
+    calls.push(id);
+    if (id === direct.id) await held;
+    const row = id === direct.id ? { ...direct, read: { ...direct.read, serviceAt: later, recordedAt: later } }
+      : { ...local, read: { ...local.read, recordedAt: later } };
+    return { ok: true, json: async () => ({ providers: [row], updated: id === direct.id }) };
+  };
+  fire(check, "click"); await settle(20);
+  expect(record().hasAttribute("disabled")).toBe(false);
+  fire(record(), "click"); await settle(20);
+  expect(p.root.textContent).toContain(lang === "en" ? "New usage record received." : "已收到新的用量紀錄。");
+  expect(p.root.textContent).not.toContain(lang === "en" ? "No newer record" : "沒有較新的紀錄");
+  resume(); await settle(20);
+  expect(p.root.textContent).toContain(lang === "en" ? "Checked just now. Usage is unchanged." : "剛剛已查詢，用量沒有變化。");
+  fire(record(), "click"); await settle(20);
+  expect(p.root.textContent).not.toContain(lang === "en" ? "New usage record received." : "已收到新的用量紀錄。");
+  expect(calls).toEqual([direct.id, local.id, local.id]);
+});
+
+it("a manual batch compares each service reading and replaces earlier notices when a row must wait", async () => {
+  const time = new Date().toISOString();
+  const read = { source: "service", result: "read", serviceAt: time, recordedAt: time, requestedAt: time };
+  const a = { ...PROVIDERS[3]!, read }, b = { ...PROVIDERS[4]!, read };
+  const p = await mount("en", false, INSTANCES, [a, b]);
+  const changed = { ...b, metrics: [pct("Weekly", 28)] };
+  let rows: unknown[] = [changed, a];
+  (globalThis as any).fetch = async () => ({ ok: true, json: async () => ({ fetchedAt: time, providers: rows }) });
+  const press = async () => { fire(p.root.querySelector(".u-foot button")!, "click"); await settle(20); };
+  await press();
+  expect(p.root.textContent).toContain("Checked just now. Usage is unchanged.");
+  expect(p.root.textContent).toContain("Usage updated.");
+  expect(p.root.querySelectorAll(".u-read-details")).toHaveLength(2);
+  rows = [a, changed].map(row => ({ ...row, read: { ...read, result: "waiting", reason: "cooldown", retryAt: new Date(Date.now() + 25000).toISOString() } }));
+  await press();
+  expect(p.root.textContent).toContain("Waiting between refreshes");
+  expect(p.root.textContent).not.toContain("Usage updated.");
+  expect(p.root.textContent).not.toContain("Checked just now.");
+});
+
+it.each([true, false])("keeps an idle default visible and refreshable alongside a named login (compact %s)", async compact => {
+  const idle = { ...PROVIDERS[3]!, id: "codex", name: "Codex (default)", profile: undefined, defaultLogin: true };
+  const p = await mount("en", compact, INSTANCES, [idle, PROVIDERS[3]]);
+  const buttons = [...p.root.querySelectorAll(".u-account-refresh")];
+  expect(buttons).toHaveLength(2);
+  const post = vi.fn(async (_url: string, _init: any) => ({ ok: true, json: async () => ({ providers: [idle], updated: true }) }));
+  (globalThis as any).fetch = post;
+  fire(buttons.find(b => b.getAttribute("title")?.includes("(default)"))!, "click");
+  await settle(20);
+  expect(JSON.parse(post.mock.calls[0]![1].body)).toEqual({ id: "codex" });
+  expect(p.root.textContent).toContain("Usage updated.");
+});
+
+describe("source and result visibility", () => {
+  const read = { source: "service", result: "read", serviceAt: "2026-12-17T08:00:00Z" };
+  const healthy = { ...PROVIDERS[3]!, read };
+  it.each([
+    ["Codex 401", { status: "error", metrics: [], error: "Refresh the login.", read: { ...read, result: "failed" } }, "Refresh the login."],
+    ["empty", { metrics: [], hint: "Waiting for a reply.", read: { source: "none", result: "empty" } }, "Waiting for a reply."],
+    ["cached", { stale: true, hint: "Last known numbers." }, "Last known numbers."],
+    ["expired", { stale: true, staleCause: "expired", cachedAt: read.serviceAt, hint: "Reconnect this account.", read: { ...read, result: "saved", reason: "expired" } }, "Reconnect this account."],
+    ["failed sign-in", { status: "no-credentials", metrics: [], hint: "Sign in first." }, "Sign in first."],
+  ] as const)("keeps %s advice", async (_, changes, advice) => {
+    const p = await mount("en", false, INSTANCES, [{ ...healthy, ...changes }]);
+    expect(p.root.querySelector(".u-read-details")?.textContent).toContain(advice);
+  });
+
+  it("keeps a failed reading visible past feedback and hides it on passive recovery", async () => {
+    const intervals = vi.spyOn(globalThis, "setInterval");
+    const timers = vi.spyOn(globalThis, "setTimeout");
+    try {
+      const p = await mount("en", true, INSTANCES, [healthy]);
+      let row: unknown = { ...healthy, read: { ...read, result: "failed", reason: "expired" } };
+      (globalThis as any).fetch = async () => ({ ok: true, json: async () => ({ providers: [row] }) });
+      fire(p.root.querySelector(".u-account-refresh")!, "click"); await settle(20);
+      const end = timers.mock.calls.find(([, ms]) => ms === 6000)![0] as () => void;
+      end(); await settle(20);
+      expect(p.root.querySelector(".u-read-details")?.textContent).toContain("Couldn’t read usage");
+      row = healthy;
+      const poll = intervals.mock.calls.find(([, ms]) => ms === 60_000)![0] as () => void;
+      poll(); await settle(20);
+      expect(p.root.querySelector(".u-read-details")).toBeNull();
+    } finally { intervals.mockRestore(); timers.mockRestore(); }
+  });
+
+  it.each([true, false])("shows only the refreshed account for six seconds, compact=%s", async compact => {
+    const rows = [healthy, { ...PROVIDERS[4]!, read }, { ...PROVIDERS[0]!, metrics: [], unlimited: true, read }];
+    const p = await mount("en", compact, INSTANCES, rows);
+    const details = () => p.root.querySelectorAll(".u-read-details");
+    expect(details()).toHaveLength(0);
+    const timers = vi.spyOn(globalThis, "setTimeout");
+    try {
+      (globalThis as any).fetch = async (_: string, init: any) => ({ ok: true, json: async () => ({
+        providers: rows.filter(row => row.id === JSON.parse(init.body).id), updated: true,
+      }) });
+      const press = async () => { fire(p.root.querySelector(".u-account-refresh")!, "click"); await settle(20); };
+      await press();
+      expect(details()).toHaveLength(1);
+      await press();
+      const ends = timers.mock.calls.filter(([, ms]) => ms === 6000).map(([fn]) => fn as () => void);
+      expect(ends).toHaveLength(2);
+      ends[0]!(); await settle(20);
+      expect(details()).toHaveLength(1);
+      ends[1]!(); await settle(20);
+      expect(details()).toHaveLength(0);
+    } finally { timers.mockRestore(); }
+  });
+});
+
+it.each(["en", "zh-TW"] as const)("shows the Antigravity reset alongside the last reading and its time (%s)", async lang => {
+  const cachedAt = new Date(Date.now() - 120_000).toISOString();
+  const p = await mount(lang, false, [], [{ id: "antigravity", name: "Antigravity", status: "ok",
+    stale: true, cachedAt, staleCause: "error", metrics: [pct("Weekly", 42)],
+    hintI18n: { key: "usage.error.agy_cap", args: ["3d"] } }]);
+  expect(p.root.querySelector(".u-stale")?.textContent).toContain(usage.usageClock(cachedAt));
+  expect(p.root.querySelector(".u-stale-detail")?.textContent).toContain(lang === "en" ? "Resets in about 3d" : "約 3d 後重置");
+  expect(p.root.textContent).toContain("42%");
 });

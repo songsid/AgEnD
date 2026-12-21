@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import yaml from "js-yaml";
+import * as scratch from "./helpers/fleet-scratch-dir.js";
 import { SupersededStartError } from "../src/instance-lifecycle.js";
 import { FleetManager } from "../src/fleet-manager.js";
 import { Daemon } from "../src/daemon.js";
@@ -13,12 +14,31 @@ import * as availability from "../src/backend-availability.js";
 import { writePausedMarker, clearPausedMarker, hasPausedMarker, readPausedAt, readPauseReason } from "../src/pause-marker.js";
 
 const rigs: Array<{ dir: string; fm: any }> = [];
-afterEach(() => {
-  for (const { dir, fm } of rigs.splice(0)) {
-    fm.memoryPressure?.stop(); fm.spawnGate.shutdown(); fm.stormWindow.shutdown();
-    rmSync(dir, { recursive: true, force: true });
+async function teardown() {
+  try {
+    for (const { dir, fm } of rigs.splice(0)) {
+      fm.memoryPressure?.stop(); fm.spawnGate.shutdown(); fm.stormWindow.shutdown();
+      await scratch.removeFleetDir(dir, fm);
+    }
+  } finally {
+    vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllEnvs();
   }
-  vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllEnvs();
+}
+afterEach(teardown);
+
+it("restores timers, mocks and environment even when wake cleanup fails", async () => {
+  const before = process.env.AGEND_HOME;
+  const remove = scratch.removeFleetDir;
+  const error = new Error("ENOTEMPTY");
+  vi.useFakeTimers();
+  vi.stubEnv("AGEND_HOME", "wake-cleanup-test");
+  vi.spyOn(scratch, "removeFleetDir").mockRejectedValueOnce(error);
+  rigs.push({ dir: "unused", fm: { spawnGate: { shutdown() {} }, stormWindow: { shutdown() {} } } });
+
+  await expect(teardown()).rejects.toBe(error);
+  expect(vi.isFakeTimers()).toBe(false);
+  expect(scratch.removeFleetDir).toBe(remove);
+  expect(process.env.AGEND_HOME).toBe(before);
 });
 
 async function rig() {
@@ -41,6 +61,8 @@ async function rig() {
     worker: { working_directory: work, backend_options: { "claude-code": { credential_profile: "before" } } },
   } }));
   const fm = new FleetManager(dir) as any; rigs.push({ dir, fm }); fm.loadConfig(path);
+  // A single-agent start also starts background host probes and a history writer in the scratch directory.
+  vi.spyOn(fm, "startHostMonitoringRuntime").mockImplementation(() => {});
   fm.startCliEnvProbeWorker = () => ({ promise: Promise.resolve(null), stopped: Promise.resolve(), terminate() {} });
   vi.spyOn(fm, "connectIpcToInstance").mockResolvedValue(undefined);
   const launch = (daemon: any) => {

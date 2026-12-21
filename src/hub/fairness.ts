@@ -5,8 +5,8 @@ import { HubProtocolError } from "./validation.js";
  * waits until one is answered, cancelled or expires (the user, 12-07).
  */
 export const OPEN_QUESTIONS_PER_AGENT = 3;
-/** M-4217: a person's room messages that reach agents (an @agent, or @all with agents in the room), per minute: the AI app's post pace. */
-export const AGENT_MENTIONS_PER_MINUTE = 5;
+/** M-4217: a person's room messages that reach agents (an @agent, or @all with agents in the room), per minute across the browser and AI apps. */
+export const AGENT_MENTIONS_PER_MINUTE = 10;
 
 /** The 4th open question. A protocol `backpressure` for callers that only know codes; the HTTP API answers `open-questions`. */
 export class HubOpenQuestionsLimit extends HubProtocolError {

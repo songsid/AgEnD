@@ -1,7 +1,12 @@
+import { RoomReplay } from "./room-replay.js";
+import { sharedRoomFrame, type RoomDispatch } from "../rooms/room-frame.js";
+import {AgentGateway} from "../gateway/server.js";
+import { candidateReply } from "../people-resolve.js";
 import { z } from "zod";
 import { HubAudiencePolicy } from "../mcp/policy.js";
 import { previewPageSchema } from "../preview-share-source.js";
 import { HUB_PAIRING_NOTICE_REVIEW_CAPABILITY } from "../protocol.js";
+import { AccessRequests, roomPerson } from "../access-requests.js";
 import { HubEmail } from "../email/service.js";
 import {HUB_ROOM_HISTORY_CAPABILITY} from "../room-history-model.js";
 import { HUB_ROOM_REACT_ACK_CAPABILITY } from "../room-react-ack-model.js";
@@ -47,10 +52,10 @@ import { createHash, randomUUID } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { DIRECTORY_TOTAL } from "../directory/admission.js";
+import { HUB_STREAM_LIMIT, StreamBudget, StreamTurns, retainedBytes } from "../stream-budget.js";
 import type { RoomEvent } from "../rooms/types.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { HubProtocolError, parseStrictJson, validated, uuid as uuidSchema } from "../validation.js";
+import { HubProtocolError, parseStrictJson, validated, uuid as uuidSchema, person as personSchema } from "../validation.js";
 import { personKeyString } from "../identity.js";
 import { causeOf, createLogLimiter, personTag, routePattern } from "../log-lines.js";
 import { parsePersonPrefs, readPersonPrefs, writePersonPrefs } from "../person-prefs.js";
@@ -62,13 +67,13 @@ import type { HubDirectoryBrowserSessions } from "../settings-directory-runtime.
 import type { Eligibility } from "../directory/types.js";
 import type { PolicyGroupFacts } from "../directory/groups.js";
 import { HubSessions, hubClearCookie, hubSetCookie, hubCookieName } from "../sessions.js";
-import { HubCatalogService, HubGrantNotLonger } from "../catalog.js";
+import { HubCatalogService, HubGrantNotLonger, exposureOf, grantOf, readDirectAccess, readExposure } from "../catalog.js";
 import { HubGrantSearch } from "../grant-search.js";
 import { HubPolicyService } from "../policy.js";
-import { HubRoomsService } from "../rooms.js";
+import { HubRoomsService, type HubRoomEntryView, type HubRoomListItem } from "../rooms.js";
 import { HubRoomAdmin } from "../rooms/admin.js";
 import { HubButtonRefusal } from "../answer-button-set.js";
-import { HubGroupRooms, HubRoomRefusal } from "../rooms/service.js";
+import { HubGroupRooms, HubRoomRefusal, type RoomListener } from "../rooms/service.js";
 import { HUB_ROOM_OFFICE_FEATURE, type RoomCharacter, type RoomOfficeLook } from "../rooms/office.js";
 import { SHARE_MODULES } from "../../office-share-page.js";
 import { HubDirectPosts, HUB_DIRECT_POST_CAPABILITY } from "../direct-posts.js";
@@ -77,7 +82,9 @@ import { DIRECT_PIN_ID } from "../direct-pins.js";
 import { HubAttachmentRefused } from "../attachments/store.js";
 import { HubQuotaService } from "../quota.js";
 import { HubOwnerManage } from "../owner-manage.js";
-import { HubCore, pairingOwnerByLogin, personFromRow, personFromString } from "./core.js";
+import { projectGrantList } from "../grant-access.js";
+import { countHubRequest } from "../../hub-stall-work.js";
+import { HubCore, withHubCallback, withHubOperation, pairingOwnerByLogin, personFromRow, personFromString } from "./core.js";
 import { createHubEligibilityRefresh } from "../eligibility-refresh.js";
 import { HubSharingPaused, HubSharingService } from "../sharing.js";
 import { HubOpenQuestionsLimit } from "../fairness.js";
@@ -86,6 +93,7 @@ import type { HubHttpDeps, HubTxDatabase } from "./deps.js";
 import { handleWebIconRequest } from "../../web-icons.js";
 import { serveHubWorkspaceShell } from "../../web-api.js";
 import { servePublicAsset } from "../../auth-api.js";
+import { answerStaleAsset, assetHashMatches, assetVersionMark, IMMUTABLE_PRIVATE, selectAssetRepresentation, takeAssetVersion, warmAssetVersion, type CompressedAsset } from "../../web-asset-version.js";
 import { handleCompanyJoin, companyFlowCookie } from "../join/http.js";
 import { CompanyJoinCodeRefusal, CompanyJoinLimit, CompanyJoinOfferPending } from "../join/service.js";
 import { HubMemberAddressError } from "../settings-member-address-policy.js";
@@ -103,7 +111,7 @@ export type { HubHttpDeps, HubTxDatabase };
  * page's modules but its own page — the same drawing a share link shows, read-only, no fleet read behind it.
  */
 export const HUB_OFFICE_MODULES: readonly string[] = Object.freeze(SHARE_MODULES.filter(f => f !== "office-share-page.js"));
-export const HUB_UI_MODULES = Object.freeze(["panel-hub.js", "hub-notify-keep.js", "hub-personal-agent-strings.js", "hub-client.js", "hub-strings.js", "hub-chat-store.js", "hub-chat-strings.js", "hub-quota.js", "hub-agent-intro.js", "hub-intro-notice.js", "hub-owner-strings.js", "hub-grant-strings.js", "hub-button-actions.js", "hub-preview.js", "hub-attachments.js",
+export const HUB_UI_MODULES = Object.freeze(["panel-hub.js", "hub-admin-manage.js", "hub-notifications-section.js", "hub-owner-pages.js", "hub-person.js", "hub-notify-keep.js", "hub-personal-agent-strings.js", "hub-client.js", "hub-strings.js", "hub-chat-store.js", "hub-chat-strings.js", "hub-quota.js", "hub-agent-intro.js", "hub-intro-notice.js", "hub-owner-strings.js", "hub-grant-strings.js", "hub-button-actions.js", "hub-preview.js", "hub-attachments.js",
   // #3298 S-89 (lazy; loaded only when the session says "group-policy-v1"): the welcome, Group permissions and their words.
   "hub-welcome.js", "hub-group-policy.js", "hub-group-strings.js", "hub-read-strings.js", "hub-quick-pairing.js", "hub-quick-strings.js", "hub-company-join.js", "hub-company-join-strings.js", "hub-this-hub.js", "hub-self-update.js", "hub-directory-notices.js", "hub-directory-notice-strings.js", "hub-directory-editor.js", "hub-directory-editor-strings.js",
   // Hub UX U2 (M-2932): the group-search picker (its own words inside), shared with B2's join-code scope.
@@ -144,8 +152,13 @@ const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const HEX64 = /^[a-f0-9]{64}$/;
 const API_HEADERS = { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
   "Referrer-Policy": "no-referrer", "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'" } as const;
+const BOOTSTRAP_HEADERS = { "Cache-Control": "private, no-store", Vary: "Cookie" } as const;
+const BOOTSTRAP_MAX_BYTES = 1_048_576;
+const BOOTSTRAP_LIMIT_MAX = 50;
 
 export interface HubHttp {
+  upgradeAgents?(req: IncomingMessage,socket:import("node:stream").Duplex,head:Buffer):Promise<void>;
+  fenceAgents?():void;
   handle(req: IncomingMessage, res: ServerResponse): boolean;
   receive(frame: Exclude<HubMemberFrame, { type: "hello" }>, link: HubLinkContext): Promise<HubServerFrame | void>;
   close(): Promise<void>;
@@ -247,6 +260,10 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
   // Keep the caller's other dependency reads live, without installing Team state on its shared object.
   const mountedDeps: HubHttpDeps = teamFactory ? Object.create(deps) : deps;
   const core = new HubCore(mountedDeps, sql, () => !closed);
+  // An optional query accelerator only. Build once at mount, including on
+  // existing Hubs, without raising the schema floor for older readers.
+  core.atomic(db => db.exec(`CREATE INDEX IF NOT EXISTS hub_direct_pending ON hub_messages(exposure_id,created_at)
+    WHERE answer_id IS NULL AND stage IN ('queued','delivered','consumed')`));
   const eligibilityRefresh = createHubEligibilityRefresh(core, deps.log);
   const teams = teamFactory?.(core);
   if (teams) Object.defineProperties(mountedDeps, {
@@ -272,7 +289,8 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
   const ownerIntro=(e:{id:string;fleetId:string|null},batchDb?:Parameters<typeof intros.projection>[1],_state?:unknown)=>intros.projection(e.id,batchDb);
 
   const rooms = new HubRoomsService(core, policy);
-  const groupRooms = new HubGroupRooms(core, deps.roomOffice === true);
+  const replay = new RoomReplay(() => core.now());
+  const groupRooms = new HubGroupRooms(core, deps.roomOffice === true, replay);
   const previewShares = deps.previewShares;
   const previewPolicy = previewShares && new HubAudiencePolicy(core, () => previewShares.store.endAll(), "previewShares");
   const directPosts=new HubDirectPosts(core,(roomId,asker,id)=>{
@@ -292,11 +310,151 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
   // S-346 F5: every direct row of a rooms list in one transaction (presence, intro, quota) with the unread counts batched.
   const directRows = (view: Awaited<ReturnType<typeof rooms.listAuthorized>>) => view.rooms.length === 0 ? [] : core.atomic(db => {
     const unread = directUnreadIn(db, view.rooms.filter(room => room.state === "active").map(room => room.id));
-    return view.rooms.map(room => ({ ...directRoomView(room, directPresence(room.exposureId, db), room.state === "active" ? unread.get(room.id) ?? 0 : 0,
-      intros.projection(room.exposureId, db), groupRooms.agents.reported(room.exposureId)), ...quota.roomProjection(room, view.grantProof, db) }));
+    return projectGrantList(view.grantProof, proof => view.rooms.map(room => ({ ...directRoomView(room, directPresence(room.exposureId, db), room.state === "active" ? unread.get(room.id) ?? 0 : 0,
+      intros.projection(room.exposureId, db), groupRooms.agents.reported(room.exposureId)), ...quota.roomProjection(room, proof, db) })));
   });
   const mcp = new HubMcpDoor(core,sessions,{groups:groupRooms,direct:rooms,catalog});
+  const gateway=new AgentGateway(core,mcp.auth,groupRooms);
   const invitations = deps.roomInvitations?.(core, groupRooms.invitationHost());
+  const access = new AccessRequests(core, catalog);
+  // One Needs you item opens the whole owner inbox. No request text or URL crosses the member link.
+  const ACCESS_WALK_BATCH = 32;
+  const ACCESS_RECOVERY_SWEEP_MS = 15 * 60_000;
+  const accessLinks = new Map<string, HubLinkContext>();
+  const accessOwnerExpiry = new Map<string, number>();
+  const sent = new WeakMap<HubLinkContext, string>();
+  let accessTimer: ReturnType<typeof setTimeout> | null = null;
+  let accessBatchTimer: ReturnType<typeof setTimeout> | null = null;
+  let accessArmedAt: number | null = null;
+  let accessWalkQueue: string[] = [];
+
+  const clearAccessTimers = () => {
+    if (accessTimer) { clearTimeout(accessTimer); accessTimer = null; }
+    if (accessBatchTimer) { clearTimeout(accessBatchTimer); accessBatchTimer = null; }
+    accessArmedAt = null;
+    accessWalkQueue = [];
+  };
+  const pruneDisconnectedAccessOwners = () => {
+    if (accessOwnerExpiry.size === 0) return;
+    const connectedOwners = new Set<string>();
+    for (const link of accessLinks.values()) connectedOwners.add(personKeyString(link.owner));
+    for (const owner of accessOwnerExpiry.keys()) if (!connectedOwners.has(owner)) accessOwnerExpiry.delete(owner);
+  };
+  const armAccessTimer = () => {
+    if (closed || !live() || accessLinks.size === 0) {
+      if (accessTimer) { clearTimeout(accessTimer); accessTimer = null; }
+      accessArmedAt = null;
+      return;
+    }
+    pruneDisconnectedAccessOwners();
+    const now = core.now();
+    let earliest: number | null = null;
+    for (const exp of accessOwnerExpiry.values()) if (earliest === null || exp < earliest) earliest = exp;
+    const targetAt = earliest !== null
+      ? Math.min(now + ACCESS_RECOVERY_SWEEP_MS, Math.max(now, earliest))
+      : now + ACCESS_RECOVERY_SWEEP_MS;
+    if (accessTimer && accessArmedAt !== null && accessArmedAt === targetAt) return;
+    if (accessTimer) clearTimeout(accessTimer);
+    accessArmedAt = targetAt;
+    accessTimer = setTimeout(() => {
+      accessTimer = null;
+      accessArmedAt = null;
+      if (closed || !live()) return;
+      refreshAccess();
+    }, Math.max(0, targetAt - now));
+    accessTimer.unref?.();
+  };
+  const refreshAccessSlice = (fleetIds: string[]) => {
+    if (closed || !live()) return;
+    const active: Array<[string, HubLinkContext, string]> = [];
+    const owners = new Set<string>();
+    for (const fleetId of fleetIds) {
+      const link = accessLinks.get(fleetId);
+      if (!link) continue;
+      if (!link.current()) { accessLinks.delete(fleetId); continue; }
+      const owner = personKeyString(link.owner);
+      active.push([fleetId, link, owner]);
+      owners.add(owner);
+    }
+    if (!active.length) return;
+    try {
+      const firstByOwner = new Map<string, { id: string; since: number } | undefined>();
+      core.atomic(db => {
+        const now = core.now();
+        const firstStmt = db.prepare("SELECT id,created AS since FROM hub_access_requests WHERE owner=? AND state='pending' AND expires>? ORDER BY created,id LIMIT 1");
+        const nextExpStmt = db.prepare("SELECT MIN(expires) AS next FROM hub_access_requests WHERE owner=? AND state='pending' AND expires>?");
+        for (const owner of owners) {
+          const first = firstStmt.get(owner, now) as { id: string; since: number } | undefined;
+          firstByOwner.set(owner, first);
+          const next = (nextExpStmt.get(owner, now) as { next: number | null } | undefined)?.next ?? null;
+          if (next !== null) accessOwnerExpiry.set(owner, next);
+          else accessOwnerExpiry.delete(owner);
+        }
+      });
+      const transport = deps.transport();
+      if (!transport) return;
+      for (const [fleetId, link, owner] of active) {
+        if (!link.current()) { accessLinks.delete(fleetId); continue; }
+        const first = firstByOwner.get(owner);
+        const key = first?.id ?? "";
+        if (sent.get(link) === key) continue;
+        sent.set(link, key);
+        void transport.send(fleetId, { v: 1, type: "access.pending", linkEpoch: link.linkEpoch, requestId: randomUUID(),
+          payload: { first: first ?? null } }).catch(() => sent.delete(link));
+      }
+    } catch {
+      for (const [, link] of active) sent.delete(link);
+    }
+  };
+  const drainAccessWalk = () => {
+    if (closed || !live()) { accessWalkQueue = []; return; }
+    const slice = accessWalkQueue.splice(0, ACCESS_WALK_BATCH);
+    if (slice.length) refreshAccessSlice(slice);
+    if (accessWalkQueue.length > 0) {
+      if (!accessBatchTimer) {
+        accessBatchTimer = setTimeout(() => {
+          accessBatchTimer = null;
+          drainAccessWalk();
+        }, 0);
+        accessBatchTimer.unref?.();
+      }
+    } else {
+      armAccessTimer();
+    }
+  };
+  const refreshAccess = (scope?: { fleetId?: string; owner?: string; requestId?: string }) => {
+    if (closed || !live()) return;
+    if (accessLinks.size === 0) {
+      accessOwnerExpiry.clear();
+      armAccessTimer();
+      return;
+    }
+    let targets: string[];
+    if (scope?.fleetId) {
+      targets = accessLinks.has(scope.fleetId) ? [scope.fleetId] : [];
+    } else {
+      let targetOwner = scope?.owner;
+      if (!targetOwner && scope?.requestId) {
+        try {
+          targetOwner = (core.atomic(db => db.prepare("SELECT owner FROM hub_access_requests WHERE id=?").get(scope.requestId)) as { owner: string } | undefined)?.owner;
+        } catch { targetOwner = undefined; }
+      }
+      targets = [];
+      for (const [fleetId, link] of accessLinks) {
+        if (targetOwner && personKeyString(link.owner) !== targetOwner) continue;
+        targets.push(fleetId);
+      }
+    }
+    if (!targets.length) { armAccessTimer(); return; }
+    if (targets.length <= ACCESS_WALK_BATCH && accessWalkQueue.length === 0) {
+      refreshAccessSlice(targets);
+      armAccessTimer();
+      return;
+    }
+    const existing = new Set(accessWalkQueue);
+    for (const id of targets) if (!existing.has(id)) { existing.add(id); accessWalkQueue.push(id); }
+    drainAccessWalk();
+  };
   const roomAgentRequests = deps.roomAgentRequests?.(core, groupRooms.invitationHost());
   const roomDiscovery = core.atomic(roomDiscoverySupported) ? new HubRoomAgentDiscovery(core) : null;
   const roomAdmin = new HubRoomAdmin(core, event => groupRooms.publish(event), id => { groupRooms.assistant.forget(id); groupRooms.agents.sweep(id); });
@@ -326,13 +484,15 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
   const fleetUpdates = new HubFleetUpdates(core, fleetVersions, recommendations);
   const dashboard = new HubAdminDashboard(core, fleetVersions, recommendations);
   const uiDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "ui");
-  // S-346 F15: /ui/js modules from memory, keyed by file and mtime (an update replacing a file is read again), with a
-  // strong ETag so the browser's no-cache revalidation is a 304 instead of the whole module.
-  const uiModules = new Map<string, { mtimeMs: number; size: number; body: Buffer; etag: string }>();
+  warmAssetVersion();
+  // S-346 F15 + M-4849 W1-4/W1-5: /ui/js modules from memory, keyed by file and mtime (an update replacing a file is read
+  // again), with sha256 (versioned integrity), strong ETag, and lazily pre-compressed br/gzip representations.
+  const uiModules = new Map<string, { mtimeMs: number; size: number; sha256: string; asset: CompressedAsset }>();
   const uiModule = (file: string) => {
     const path = join(uiDir, file), stat = statSync(path), known = uiModules.get(file);
     if (known && known.mtimeMs === stat.mtimeMs && known.size === stat.size) return known;
-    const body = readFileSync(path), entry = { mtimeMs: stat.mtimeMs, size: stat.size, body, etag: `"${createHash("sha256").update(body).digest("base64url")}"` };
+    const body = readFileSync(path), digest = createHash("sha256").update(body).digest();
+    const entry = { mtimeMs: stat.mtimeMs, size: stat.size, sha256: digest.toString("hex"), asset: { raw: body, baseEtag: `"${digest.toString("base64url")}"` } };
     uiModules.set(file, entry); return entry;
   };
   const live = () => !closed && core.live();
@@ -345,7 +505,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
   const streams = new Set<() => void>();
   // M-3955 (Fable): at most STREAMS_PER_SESSION open event streams (rooms and notices alike) per sign-in session. A page
   // opens one per tab. A stream's message projection is not charged to the session's polling allowance, so this bounds
-  // how far one session's events fan out, and keeps one person from taking the Hub-wide 64. Past it a new stream is
+  // how far one session's events fan out, and keeps one person from taking the Hub-wide allowance. Past it a new stream is
   // refused (backpressure; the page retries), never by closing an older one (two tabs would take turns closing each other).
   const sessionStreams = new Map<string, number>();
   const streamSlot = (sessionId: string): (() => void) => {
@@ -360,51 +520,25 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
     };
   };
 
-  // Reserve half the physical directory capacity for ordinary requests. Group
-  // projections also yield between batches so a fan-out of immediate reads
-  // gives socket I/O (including direct authorize and receipt frames) a turn.
-  const groupProjectionWaiters = new Set<() => void>();
-  const groupProjectionLimit = Math.floor(DIRECTORY_TOTAL / 2);
-  const groupProjectionsPerTurn = 4;
-  let activeGroupProjections = 0;
-  let groupProjectionScheduled = false;
-  function scheduleGroupProjections(): void {
-    if (groupProjectionScheduled || activeGroupProjections >= groupProjectionLimit || !groupProjectionWaiters.size) return;
-    groupProjectionScheduled = true;
-    setImmediate(() => {
-      groupProjectionScheduled = false;
-      for (let i = 0; i < groupProjectionsPerTurn && activeGroupProjections < groupProjectionLimit; i++) {
-        const next = groupProjectionWaiters.values().next().value;
-        if (!next) break;
-        groupProjectionWaiters.delete(next);
-        activeGroupProjections++;
-        next();
-      }
-      scheduleGroupProjections();
-    });
-  }
-  const withGroupProjection = async (signal: AbortSignal, work: () => Promise<void>): Promise<void> => {
-    if (signal.aborted) return;
-    const acquired = await new Promise<boolean>(resolve => {
-      const start = () => {
-        signal.removeEventListener("abort", cancel);
-        resolve(true);
-      };
-      const cancel = () => {
-        groupProjectionWaiters.delete(start);
-        resolve(false);
-      };
-      groupProjectionWaiters.add(start);
-      signal.addEventListener("abort", cancel, { once: true });
-      scheduleGroupProjections();
-    });
-    if (!acquired) return;
-    try {
-      if (!signal.aborted) await work();
-    } finally {
-      activeGroupProjections--;
-      scheduleGroupProjections();
-    }
+  const budget = new StreamBudget();
+  const projections = new StreamTurns("projection"), heartbeats = new StreamTurns("heartbeat");
+  const sizes = new WeakMap<RoomDispatch, number>();
+  const eventSize = (event: RoomEvent, dispatch?: RoomDispatch) => {
+    if (!dispatch || event !== dispatch.event) return retainedBytes(event);
+    const size = sizes.get(dispatch) ?? retainedBytes(event);
+    sizes.set(dispatch, size);
+    return size;
+  };
+  const beat = (signal: AbortSignal, work: () => void, close: () => void) => {
+    let pending = false;
+    const timer = setInterval(() => {
+      if (pending) return;
+      pending = true;
+      void heartbeats.run(signal, async () => { withHubCallback("hub.sse.heartbeat", work); })
+        .catch(close).finally(() => { pending = false; });
+    }, 15_000);
+    timer.unref();
+    return timer;
   };
 
   /** One API request: method and path enumerated, mutations same-origin with the session's CSRF token. */
@@ -563,10 +697,10 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
         send(res, 200, { fleets });
       });
     }
-    const offered = [...(previewPolicy && previewShares?.current() ? ["preview-shares-v1"] : []), "agent-intro-defaults-v1", "agent-sharing-v1", "agent-intros-v1", "admin-dashboard-v1", "rooms-v1", "room-purpose-v1", "room-pins-v1", "person-prefs-v1", "person-directory-check-v1", "person-permissions-v1", ...(email ? ["email-notifications-v1"] : []), ...(deps.peopleIndex ? ["people-index-v1"] : []), ...(roomAgentRequests ? ["room-owner-requests-v1"] : []), ...(roomDiscovery ? ["room-agent-discovery-v1"] : []), ...(teams ? ["teams-v1"] : []), ...(deps.roleAdmin ? ["role-settings-v1"] : []), ...(deps.roomAssistant && deps.assistantAdmin ? ["room-assistant-v1"] : []), ...(deps.refreshAuthorization ? ["sharing-pause-v1"] : []), ...(deps.groupHttp ? [GROUP_POLICY_FEATURE, ...(deps.pairingNotices ? ["quick-pairing-v1", HUB_PAIRING_NOTICE_REVIEW_CAPABILITY] : [])] : []), "owner-who-may-ask-v1", ...(grantSubjectsOffered() ? ["grant-subjects-v1"] : []),
+    const offered = ["person-access-v1", ...(previewPolicy && previewShares?.current() ? ["preview-shares-v1"] : []), "agent-intro-defaults-v1", "agent-sharing-v1", "agent-intros-v1", "admin-dashboard-v1", "rooms-v1", "room-purpose-v1", "room-pins-v1", "person-prefs-v1", "person-directory-check-v1", "person-permissions-v1", ...(email ? ["email-notifications-v1"] : []), ...(deps.peopleIndex ? ["people-index-v1"] : []), ...(roomAgentRequests ? ["room-owner-requests-v1"] : []), ...(roomDiscovery ? ["room-agent-discovery-v1"] : []), ...(teams ? ["teams-v1"] : []), ...(deps.roleAdmin ? ["role-settings-v1"] : []), ...(deps.roomAssistant && deps.assistantAdmin ? ["room-assistant-v1"] : []), ...(deps.refreshAuthorization ? ["sharing-pause-v1"] : []), ...(deps.groupHttp ? [GROUP_POLICY_FEATURE, ...(deps.pairingNotices ? ["quick-pairing-v1", HUB_PAIRING_NOTICE_REVIEW_CAPABILITY] : [])] : []), "owner-who-may-ask-v1", ...(grantSubjectsOffered() ? ["grant-subjects-v1"] : []),
       ...(deps.companyJoin ? ["company-join-v1", "enrolment-code-v1"] : []), ...(deps.directoryNotices ? ["directory-security-notices-v1"] : []), ...(deps.memberAddressNotices ? ["member-address-notices-v1"] : []),
       ...(deps.directorySettings ? [HUB_DIRECTORY_SETTINGS_FEATURE, HUB_DIRECTORY_CA_FEATURE, HUB_DIRECTORY_EDITOR_FEATURE] : [])];
-    offered.push("mcp-apps-v1");
+    offered.push("mcp-apps-v1", "bootstrap-v1");
     if (deps.selfUpdate) offered.push(HUB_SELF_UPDATE_FEATURE);
     if (deps.content.removeContent) offered.push("message-moderation-v1", "owner-message-preview-v1");
     if (deps.roomOffice) offered.push(HUB_ROOM_OFFICE_FEATURE);
@@ -635,6 +769,289 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
         if (personKeyString(current.person) !== personKeyString(person)) throw new SignedOut();
         return input ? writePersonPrefs(db, personKeyString(person), input) : readPersonPrefs(db, personKeyString(person));
       }));
+    }
+    // M-4849 W2-6: read-only startup snapshot combining session, prefs, rooms, teams/teamSettings, and an optional
+    // selectedRoom (detail, messages, pins). Reuses each service's exact guard and DTO; never writes read cursors,
+    // prefs, or email language. Any session end/swap aborts the entire response with 401.
+    if (path === "/hub/v1/bootstrap") {
+      if (method !== "GET") throw new HttpError(405, "method");
+      for (const key of query.keys()) {
+        if ((key !== "room" && key !== "limit") || query.getAll(key).length !== 1) throw new HubProtocolError("invalid");
+      }
+      const hasRoom = query.has("room"), hasLimit = query.has("limit");
+      if (hasLimit && !hasRoom) throw new HubProtocolError("invalid");
+      const roomId = hasRoom ? uuid(query.get("room")) : null;
+      const limit = hasLimit ? int(query.get("limit")) : BOOTSTRAP_LIMIT_MAX;
+      if (limit < 1 || limit > BOOTSTRAP_LIMIT_MAX) throw new HubProtocolError("invalid");
+
+      const initial = sessions.session(ctx.token);
+      if (!initial) {
+        return send(res, 200, { session: { signedIn: false, hub: { name: deps.config.name } } }, BOOTSTRAP_HEADERS);
+      }
+      askedBy.set(req, initial.person);
+      const initialSessionId = initial.sessionId;
+      const initialPersonKey = personKeyString(initial.person);
+      const assertSameSession = () => {
+        if (!live()) throw new HubProtocolError("unavailable");
+        const now = core.now();
+        const row = core.readAtomic(db => db.prepare(`SELECT s.state, s.expires_at, s.directory_epoch, p.status, p.display_name
+          FROM hub_sessions s JOIN hub_people p ON p.person = s.person
+          WHERE s.id = ? AND s.person = ?`).get(initialSessionId, initialPersonKey) as
+          { state: string; expires_at: number; directory_epoch: number; status: string; display_name: string } | undefined);
+        if (!row || row.state !== "active" || row.status !== "active" || row.directory_epoch !== core.directoryEpoch || row.expires_at <= now) {
+          sessions.session(ctx.token); // commit expiry if applicable
+          throw new SignedOut();
+        }
+        return { displayName: row.display_name };
+      };
+      type BootstrapError = { ok: false; status: number; code: string; [key: string]: unknown };
+      type BootstrapSection = ({ ok: true } & Record<string, unknown>) | BootstrapError;
+      const sectionError = (e: unknown): BootstrapError => {
+        if (e instanceof SignedOut) throw e;
+        if (e instanceof HubProtocolError && e.code === "revoked" && !sessions.session(ctx.token)) throw new SignedOut();
+        assertSameSession();
+        if (e instanceof HubRoomRefusal) return { ok: false, status: e.status, code: e.code, ...e.details };
+        if (e instanceof HttpError) return { ok: false, status: e.status, code: e.code };
+        if (e instanceof HubProtocolError) return { ok: false, status: STATUS[e.code] ?? 400, code: e.code };
+        throw e;
+      };
+
+      const roleView = deps.roleAdmin ? await guard(() => deps.roleAdmin!.presentation(ctx)) : {};
+      assertSameSession();
+      const sessionPayload = {
+        signedIn: true as const,
+        displayName: initial.displayName,
+        login: initial.login,
+        admin: initial.admin,
+        csrf: initial.csrf,
+        hub: { name: deps.config.name },
+        ...features,
+        ...roleView,
+      };
+
+      let prefsSection: BootstrapSection;
+      try {
+        const person = await guard(() => ctx.requirePerson());
+        if (personKeyString(person) !== initialPersonKey) throw new SignedOut();
+        assertSameSession();
+        prefsSection = { ok: true, ...core.readAtomic(db => readPersonPrefs(db, initialPersonKey)) };
+      } catch (e) {
+        prefsSection = sectionError(e);
+      }
+
+      let roomsSection: BootstrapSection;
+      try {
+        const view = await guard(() => rooms.listAuthorized(ctx, true));
+        const groups = await guard(() => groupRooms.list(ctx, view.chatUse));
+        const pending = invitations ? await guard(() => invitations.pending(ctx)) : null;
+        const ownerRequests = roomAgentRequests ? await guard(() => roomAgentRequests.pendingCount(ctx)) : 0;
+        assertSameSession();
+        roomsSection = {
+          ok: true,
+          ...(view.hasRemovedChat ? { hasRemovedChat: true } : {}),
+          ...groups,
+          invitations: (pending?.invitations.length ?? 0) + ownerRequests,
+          rooms: [...groups.rooms, ...directRows(view)],
+        };
+      } catch (e) {
+        roomsSection = sectionError(e);
+      }
+
+      let teamsSection: BootstrapSection | undefined;
+      let teamSettingsSection: BootstrapSection | undefined;
+      if (teams) {
+        try {
+          const list = await guard(() => teams.list(ctx));
+          assertSameSession();
+          teamsSection = { ok: true, teams: list };
+        } catch (e) {
+          teamsSection = sectionError(e);
+        }
+        try {
+          const settings = await guard(() => teams.settings(ctx));
+          assertSameSession();
+          teamSettingsSection = { ok: true, settings };
+        } catch (e) {
+          teamSettingsSection = sectionError(e);
+        }
+      }
+
+      type BootstrapSelectedRoom = {
+        roomId: string;
+        detail: BootstrapSection;
+        messages?: BootstrapSection;
+        pins?: BootstrapSection;
+      };
+      let selectedRoom: BootstrapSelectedRoom | undefined;
+      let selectedIsGroup = false;
+      if (roomId !== null) {
+        selectedIsGroup = groupRooms.has(roomId);
+        let detail: BootstrapSection;
+        try {
+          if (selectedIsGroup) {
+            const view = await guard(() => groupRooms.detail(ctx, roomId));
+            const invited = invitations && view.me.role === "manager" && !view.room.archived ? await guard(() => invitations.forRoom(ctx, roomId)) : [];
+            const ownerRequests = roomAgentRequests && view.me.role === "manager" && !view.room.archived
+              ? await guard(() => roomAgentRequests.forRoom(ctx, roomId)) : null;
+            assertSameSession();
+            detail = {
+              ok: true,
+              ...view,
+              invited,
+              ...(ownerRequests ? { settings: { ...view.settings, ownerAgentRequests: true }, agentRequests: ownerRequests } : {}),
+            };
+          } else {
+            const room = await guard(() => rooms.view(ctx, roomId, true));
+            const current = assertSameSession();
+            const person = personKeyString(room.asker);
+            const { presence, unread, intro } = core.readAtomic(db => ({
+              presence: directPresence(room.exposureId, db),
+              unread: room.state === "active" ? directUnreadIn(db, [room.id]).get(room.id) ?? 0 : 0,
+              intro: intros.projection(room.exposureId, db),
+            }));
+            detail = {
+              ok: true,
+              room: directRoomView(room, presence, unread, intro, groupRooms.agents.reported(room.exposureId)),
+              me: { id: person, role: "member" },
+              members: [
+                { id: person, kind: "person", name: current.displayName, role: "member", presence: "online" },
+                { id: room.exposureId, kind: "agent", name: room.exposureName, ...(room.answerOnly ? { answerOnly: true } : {}),
+                  owner: { name: room.ownerName }, role: "member", presence, canAsk: room.state === "active" },
+              ],
+              settings: { allMention: false, historyForNew: "all" },
+              invited: [],
+            };
+          }
+        } catch (e) {
+          detail = sectionError(e);
+        }
+        selectedRoom = { roomId, detail };
+
+        if (detail.ok) {
+          let messagesSection: BootstrapSection;
+          try {
+            if (selectedIsGroup) {
+              const page = await guard(() => groupRooms.messages(ctx, roomId, null, limit));
+              assertSameSession();
+              messagesSection = { ok: true, ...page };
+            } else {
+              const { entries, room: view, more } = await guard(() => rooms.readPage(ctx, roomId, 0, initialSessionId,
+                { before: null, limit }, true, {
+                  person: initial.person, sessionId: initialSessionId,
+                  project: (db, room, proof) => ({ ...intros.projection(room.exposureId, db), ...quota.roomProjection(room, proof, db) }),
+                }));
+              const current = assertSameSession();
+              let messages = directMessages(view, entries, current.displayName);
+              const overflow = messages.length > limit;
+              if (overflow) messages = messages.slice(-limit);
+              messagesSection = { ok: true, entries, room: view, messages, more: (more ?? false) || overflow };
+            }
+          } catch (e) {
+            messagesSection = sectionError(e);
+          }
+          selectedRoom.messages = messagesSection;
+
+          if (selectedIsGroup || messagesSection.ok) {
+            let pinsSection: BootstrapSection;
+            try {
+              if (selectedIsGroup) {
+                const pins = await guard(() => groupRooms.pins(ctx, roomId));
+                assertSameSession();
+                pinsSection = { ok: true, ...pins };
+              } else {
+                const pins = await directPinsView(roomId, initial.displayName);
+                assertSameSession();
+                pinsSection = { ok: true, pins };
+              }
+            } catch (e) {
+              pinsSection = sectionError(e);
+            }
+            selectedRoom.pins = pinsSection;
+          }
+        }
+      }
+
+      // Final pre-emission revalidation: confirm the pinned session (limits, origin, state), person status, and selected-room authority still hold.
+      const finalSession = sessions.session(ctx.token);
+      if (!finalSession || finalSession.sessionId !== initialSessionId || personKeyString(finalSession.person) !== initialPersonKey) {
+        throw new SignedOut();
+      }
+      const recheckNow = core.now();
+      core.readAtomic(db => {
+        const sRow = db.prepare(`SELECT s.state, s.expires_at, s.directory_epoch, p.status
+          FROM hub_sessions s JOIN hub_people p ON p.person = s.person
+          WHERE s.id = ? AND s.person = ?`).get(initialSessionId, initialPersonKey) as
+          { state: string; expires_at: number; directory_epoch: number; status: string } | undefined;
+        if (!sRow || sRow.state !== "active" || sRow.status !== "active" || sRow.directory_epoch !== core.directoryEpoch || sRow.expires_at <= recheckNow) {
+          throw new SignedOut();
+        }
+        if (roomsSection.ok && Array.isArray(roomsSection.rooms) && roomsSection.rooms.length > 0) {
+          const currentGroupIds = new Set(
+            (db.prepare("SELECT room_id FROM hub_room_members WHERE kind = 'person' AND subject = ?").all(initialPersonKey) as { room_id: string }[])
+              .map(row => row.room_id),
+          );
+          roomsSection.rooms = (roomsSection.rooms as Array<{ id?: string; kind?: string }>).filter(
+            room => room.kind !== "group" || (typeof room.id === "string" && currentGroupIds.has(room.id)),
+          );
+        }
+        if (selectedRoom && selectedRoom.detail.ok) {
+          if (selectedIsGroup) {
+            const member = db.prepare("SELECT 1 FROM hub_room_members WHERE room_id = ? AND kind = 'person' AND subject = ?")
+              .get(selectedRoom.roomId, initialPersonKey);
+            if (!member) {
+              selectedRoom = { roomId: selectedRoom.roomId, detail: { ok: false, status: 403, code: "not-member" } };
+            }
+          } else {
+            const directRow = db.prepare("SELECT state, exposure_id, grant_id FROM hub_direct_room_access WHERE id = ? AND asker = ?")
+              .get(selectedRoom.roomId, initialPersonKey) as { state: string; exposure_id: string; grant_id: string } | undefined;
+            if (!directRow) {
+              selectedRoom = { roomId: selectedRoom.roomId, detail: { ok: false, status: 404, code: "not-found" } };
+            } else if (selectedRoom.messages?.ok) {
+              let revoked = directRow.state !== "active";
+              if (!revoked) {
+                const expRow = readExposure(db, directRow.exposure_id);
+                const grantRow = readDirectAccess(db, directRow.grant_id);
+                if (!expRow || !grantRow) revoked = true;
+                else {
+                  const exp = exposureOf(expRow), grant = grantOf(grantRow);
+                  if (exp.state === "withdrawn" || grant.state !== "active" || recheckNow >= grant.expiresAt || !grant.permissions.includes("read-own-room")) {
+                    revoked = true;
+                  }
+                }
+              }
+              if (revoked) {
+                selectedRoom.messages = { ok: false, status: 403, code: "revoked" };
+                delete selectedRoom.pins;
+              }
+            }
+          }
+        }
+      });
+
+      const payload: Record<string, unknown> = {
+        session: sessionPayload,
+        prefs: prefsSection,
+        rooms: roomsSection,
+        ...(teams ? { teams: teamsSection, teamSettings: teamSettingsSection } : {}),
+        ...(selectedRoom ? { selectedRoom } : {}),
+      };
+      const sizeLimit: BootstrapError = { ok: false, status: 413, code: "size-limit" };
+      let bodyText = JSON.stringify(payload);
+      const fits = () => Buffer.byteLength(bodyText, "utf8") <= BOOTSTRAP_MAX_BYTES;
+      if (!fits()) {
+        const shrink = (mutate: () => void) => { if (!fits()) { mutate(); bodyText = JSON.stringify(payload); } };
+        if (selectedRoom?.pins?.ok) shrink(() => { selectedRoom!.pins = sizeLimit; });
+        if (selectedRoom?.messages?.ok) shrink(() => { selectedRoom!.messages = sizeLimit; });
+        if (teams && teamSettingsSection?.ok) shrink(() => { payload.teamSettings = sizeLimit; });
+        if (teams && teamsSection?.ok) shrink(() => { payload.teams = sizeLimit; });
+        if (selectedRoom?.detail.ok) shrink(() => { selectedRoom!.detail = sizeLimit; delete selectedRoom!.messages; delete selectedRoom!.pins; });
+        if (roomsSection.ok) shrink(() => { payload.rooms = sizeLimit; });
+      }
+      if (!res.headersSent && !res.writableEnded) {
+        res.writeHead(200, { ...API_HEADERS, ...BOOTSTRAP_HEADERS });
+        res.end(bodyText);
+      }
+      return;
     }
     if (deps.memberAddressNotices) {
       const notices = deps.memberAddressNotices;
@@ -720,29 +1137,37 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       }
       if (path === "/hub/v1/notices/events") {
         if (method !== "GET") throw new HttpError(405, "method");
-        const noticeSession = signedIn(); if (streams.size >= 64) throw new HubProtocolError("backpressure");
+        const noticeSession = signedIn(); if (streams.size >= HUB_STREAM_LIMIT) throw new HubProtocolError("backpressure");
         const initial = await guard(() => notices.forSession(ctx, query.get("v") === "3" ? 3 : query.get("v") === "2" ? 2 : 1));
-        if (streams.size >= 64 || !live() || ctx.isCurrent?.() !== true) throw new HubProtocolError("backpressure");
+        if (res.destroyed || streams.size >= HUB_STREAM_LIMIT || !live() || ctx.isCurrent?.() !== true) throw new HubProtocolError("backpressure");
         const releaseSlot = streamSlot(noticeSession.sessionId);
-        res.writeHead(200, { ...API_HEADERS, "Content-Type": "text/event-stream; charset=utf-8", Connection: "keep-alive", "X-Accel-Buffering": "no" });
+        const client = budget.client(), life = new AbortController();
+        let off = () => {};
+        res.writeHead(200, { ...API_HEADERS, "Content-Type": "text/event-stream; charset=utf-8", ...(req.httpVersionMajor < 2 ? { Connection: "keep-alive" } : {}), "X-Accel-Buffering": "no" });
         let ended = false, running = false, dirty = false;
-        const close = () => { if (ended) return; ended = true; off(); clearInterval(heartbeat); streams.delete(close); releaseSlot(); res.end(); };
+        const close = () => { if (ended) return; ended = true; life.abort(); client.close(); off(); clearInterval(heartbeat); streams.delete(close); releaseSlot(); res.end(); };
         const push = async () => {
           if (ended) return;
           if (running) { dirty = true; return; }
           running = true;
           try {
             do {
-              dirty = false; const rows = await notices.forSession(ctx, query.get("v") === "3" ? 3 : query.get("v") === "2" ? 2 : 1);
-              if (ended || !ctx.isCurrent?.()) return close();
-              res.write(`event: notices\ndata: ${JSON.stringify({ notices: rows })}\n\n`);
-            } while (dirty);
+              dirty = false;
+              await projections.run(life.signal, async () => {
+                const rows = await notices.forSession(ctx, query.get("v") === "3" ? 3 : query.get("v") === "2" ? 2 : 1);
+                if (ended || !live() || !ctx.isCurrent?.()) return close();
+                if (!client.write(res, `event: notices\ndata: ${JSON.stringify({ notices: rows })}\n\n`)) close();
+              });
+            } while (!ended && dirty);
           } catch { close(); } finally { running = false; }
         };
-        const off = notices.subscribe(() => void push());
-        const heartbeat = setInterval(() => { if (!live() || !ctx.isCurrent?.()) close(); else res.write(": heartbeat\n\n"); }, 15_000); heartbeat.unref();
+        const heartbeat = beat(life.signal, () => {
+          if (!live() || !ctx.isCurrent?.() || !client.write(res, ": heartbeat\n\n")) close();
+        }, close);
+        try { off = notices.subscribe(() => void withHubOperation("hub.sse.notices", push)); }
+        catch { close(); return; }
         streams.add(close); res.on("close", close);
-        res.write(`event: notices\ndata: ${JSON.stringify({ notices: initial })}\n\n`);
+        if (!client.write(res, `event: notices\ndata: ${JSON.stringify({ notices: initial })}\n\n`)) close();
         return;
       }
     }
@@ -845,6 +1270,58 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       outcome(b.paused === true ? "Hub sharing paused" : "Hub sharing resumed", { exposureId, role: "owner" }, req);
       return send(res, 200, { ok: true });
     }
+    if (path === "/hub/v1/access-requests") {
+      signedIn();
+      if (method === "GET") return send(res, 200, await guard(() => access.list(ctx)));
+      if (method !== "POST") throw new HttpError(405, "method");
+      csrf();
+      const input = await body();
+      const result = await guard(() => access.submit(ctx, input));
+      refreshAccess({ requestId: result.id }); return send(res, 200, result);
+    }
+    if ((r = m(/^\/hub\/v1\/access-requests\/([^/]+)$/))) {
+      if (method !== "POST") throw new HttpError(405, "method");
+      csrf();
+      const id = uuid(r[1]), input = await body();
+      const result = await guard(() => access.decide(ctx, id, input));
+      refreshAccess({ requestId: id }); return send(res, 200, result);
+    }
+    if (path === "/hub/v1/person") {
+      if (method !== "POST") throw new HttpError(405, "method");
+      csrf();
+      const input = validated(z.union([z.strictObject({ self: z.literal(true) }), z.strictObject({ person: personSchema }),
+        z.strictObject({ room: uuidSchema, member: uuidSchema })]), await body());
+      const viewer = await guard(() => ctx.requirePerson());
+      const me = personKeyString(viewer);
+      // Room membership IDs stay scoped to that room. Resolve them here rather
+      // than adding directory IDs to every room post and agent event.
+      const resolve = (db: import("better-sqlite3").Database) => {
+        if ("self" in input) return me;
+        if ("person" in input) return personKeyString(input.person);
+        return roomPerson(db, input, me);
+      };
+      const id = core.atomic(resolve);
+      const key = validated(personSchema, personFromString(id));
+      if (key.realm !== deps.directory.realm) throw new HubProtocolError("not-found");
+      const display = await guard(() => core.personDisplay(viewer, core.groupContext(ctx), key));
+      const { login, displayName, department, email } = display.fields;
+      const accessRequest = await guard(() => access.status(ctx, id));
+      const result = await guard(() => catalog.withVisible(ctx, (view, db) => {
+        if (!ctx.isCurrent?.() || resolve(db) !== id) throw new HubProtocolError("revoked");
+        display.assertCurrent(db);
+        // Use New chat's current grants, including owner access. Never include
+        // room discovery, pending shares, grant details or hidden totals.
+        const candidates = view.askable.map(row => row.exposure);
+        if (me === id) candidates.push(...view.mine.filter(e => e.canAskAsOwner));
+        const agents = new Map<string, string>();
+        for (const e of candidates) if (e.state === "published" && personKeyString(e.owner) === id) agents.set(e.id, e.displayName);
+        return { accessRequest, login, name: displayName || login, department, email, self: me === id,
+          fleetConnected: deps.store.read().fleets.some(f => f.status === "active" && personKeyString(f.owner) === id && fleetVersions.view(f.id, null, db).connected),
+          appConnected: mcp.auth.hasConnectedApp(id, db),
+          agents: [...agents].map(([id, name]) => ({ id, name })) };
+      }, { listingRead: true }));
+      return send(res, 200, result);
+    }
     if (path === "/hub/v1/exposures") {
       if (method !== "GET") throw new HttpError(405, "method");
       signedIn();
@@ -869,7 +1346,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
         if (path === "/hub/v1/roles") { if (query.size) throw new HubProtocolError("invalid"); return answer({view:await guard(() => roles.read(ctx))}); }
         if (path === "/hub/v1/roles/search") {
           if ([...query.keys()].some(k => !["kind","q"].includes(k)) || query.getAll("kind").length !== 1 || query.getAll("q").length !== 1) throw new HubProtocolError("invalid");
-          return answer({candidates:await guard(() => roles.search(ctx,{kind:query.get("kind"),q:query.get("q")}))});
+          return answer(await candidateReply(feedback => guard(() => roles.search(ctx,{kind:query.get("kind"),q:query.get("q")},feedback))));
         }
         if (path === "/hub/v1/roles/audit") {
           const fields=["cursor","from","to","person","action"];
@@ -901,9 +1378,9 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       if (method === "POST") { csrf(); if ([...query.keys()].length) throw new HubProtocolError("invalid"); const b = await body(), out = await guard(() => teams.suggestions(ctx, b)); return send(res, 200, Array.isArray(out) ? { candidates: out } : out); }
       if (method !== "GET") throw new HttpError(405, "method");
       signedIn();
-      return send(res, 200, { candidates: await guard(() => teams.suggestions(ctx, {
+      return send(res, 200, await candidateReply(feedback => guard(() => teams.suggestions(ctx, {
         kind: query.get("kind"), q: query.get("q"), ...(query.has("teamId") ? { teamId: query.get("teamId") } : {}),
-      })) });
+      }, feedback))));
     }
     if (path === "/hub/v1/teams") {
       if (!teams) throw new HttpError(404, "not-found");
@@ -1047,7 +1524,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
     // M-3127 C: message search across the group rooms I am in (Ctrl K).
     if (path === "/hub/v1/rooms/search") {
       if (method !== "GET") throw new HttpError(405, "method");
-      signedIn(); return send(res, 200, await guard(() => groupRooms.search(ctx, query.get("q") ?? "", query.get("limit") ?? "20", query.get("cursor"))));
+      signedIn(); return send(res, 200, await guard(() => groupRooms.search(ctx, query.get("q") ?? "", query.get("limit") ?? "20", query.get("cursor"), () => live() && !res.destroyed)));
     }
     if ((r = m(/^\/hub\/v1\/rooms\/([^/]+)\/own-agent-candidates$/))) {
       if (method !== "GET") throw new HttpError(405, "method");
@@ -1057,7 +1534,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       // M-3975: POST resolves a pasted list of people (same access, rate bucket and fences as the GET search).
       if (method === "POST") { csrf(); if ([...query.keys()].length) throw new HubProtocolError("invalid"); const b = await body(); return send(res, 200, await guard(() => groupRooms.resolveCandidates(ctx, b))); }
       if (method !== "GET") throw new HttpError(405, "method");
-      signedIn(); return send(res, 200, { candidates: await guard(() => groupRooms.candidates(ctx, query.get("q") ?? "", query.get("kind") ?? "person", !!roomDiscovery && query.get("discovery") === "1")) });
+      signedIn(); return send(res, 200, await candidateReply(feedback => guard(() => groupRooms.candidates(ctx, query.get("q") ?? "", query.get("kind") ?? "person", !!roomDiscovery && query.get("discovery") === "1", feedback))));
     }
     if ((r = m(/^\/hub\/v1\/rooms\/candidates\/group\/([^/]+)$/))) {
       if (method !== "GET") throw new HttpError(405, "method");
@@ -1125,49 +1602,94 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
     if (path === "/hub/v1/rooms/events") {
       if (method !== "GET") throw new HttpError(405, "method");
       const authority = deps.roomStreamAuthority?.(), enrollment = authority?.beginProof();
-      const streamSession = signedIn(), streamPerson = personKeyString(await guard(() => ctx.requirePerson()));
+      const streamSession = signedIn();
+      if (streams.size >= HUB_STREAM_LIMIT) throw new HubProtocolError("backpressure");
+      const streamPerson = personKeyString(await guard(() => ctx.requirePerson()));
       const requestedNotices = query.get("notices"), notices = deps.pairingNotices;
       const postUnread = query.get("postUnread") === "1";
       const noticeVersion = requestedNotices === "3" && deps.companyJoin ? 3 : requestedNotices === "2" || requestedNotices === "3" ? 2 : null;
       const initialNotices = notices && noticeVersion ? await guard(() => notices.forSession(ctx, noticeVersion)) : null;
-      if (streams.size >= 64 || !ctx.isCurrent?.()) throw new HubProtocolError("backpressure");
+      if (res.destroyed || streams.size >= HUB_STREAM_LIMIT || !ctx.isCurrent?.()) throw new HubProtocolError("backpressure");
       const membership = enrollment && groupRooms.streamMembership(ctx, streamPerson);
       const deadline = membership && sessions.streamDeadline(streamSession.sessionId);
+      const bindings = enrollment && typeof deadline === "number" && !ctx.application
+        ? rooms.streamBindings(streamPerson, deadline) : [];
+      const last = req.headers["last-event-id"];
+      const policyVersion = enrollment ? core.revocationVersion() : undefined;
       const releaseSlot = streamSlot(streamSession.sessionId);
-      res.writeHead(200, { ...API_HEADERS, "Content-Type": "text/event-stream; charset=utf-8", Connection: "keep-alive", "X-Accel-Buffering": "no" });
+      res.writeHead(200, { ...API_HEADERS, "Content-Type": "text/event-stream; charset=utf-8", ...(req.httpVersionMajor < 2 ? { Connection: "keep-alive" } : {}), "X-Accel-Buffering": "no" });
       let ended = false, queued = 0, tail = Promise.resolve(), noticesRunning = false, noticesDirty = false;
       let offNotices = () => {};
-      const projectionLife = new AbortController();
-      const close = () => { if (ended) return; ended = true; fast?.release(); projectionLife.abort(); off(); offNotices(); clearInterval(heartbeat); streams.delete(close); releaseSlot(); res.end(); };
+      const projectionLife = new AbortController(), client = budget.client();
+      const direct = new Map<string, { binding: typeof bindings[number]; current(): boolean; release(): void }>();
+      const close = () => { if (ended) return; ended = true; fast?.release();
+        for (const proof of direct.values()) proof.release();
+        direct.clear();
+        projectionLife.abort(); client.close(); off(); offNotices(); clearInterval(heartbeat); streams.delete(close); releaseSlot(); res.end(); };
       const fast = enrollment && membership && typeof deadline === "number"
         ? authority?.enroll(enrollment, { person: streamPerson, session: streamSession.sessionId,
           rooms: new Set(membership.keys()), deadline }, close) : undefined;
-      const writeProjection = (event: RoomEvent, data: Record<string, unknown> | null, useFast = false) => {
-        if (ended || !live() || !useFast && !ctx.isCurrent?.()) return close();
-        if (!data) return;
-        const frame = (name: typeof event.type, body: Record<string, unknown>) => `event: ${name}\ndata: ${JSON.stringify(body)}\n\n`;
-        let payload: string;
-        if (event.includeUnread && (!data.message || !postUnread)) {
-          const { unread, ...messageData } = data;
-          const unreadFrame = frame("unread.changed", { roomId: event.roomId, unread });
-          payload = data.message ? frame(event.type, messageData) + unreadFrame : unreadFrame;
-        } else payload = frame(event.type, data);
-        if (fast && !fast.current() || !res.write(payload)) close();
-      };
+      if (fast && authority && enrollment) {
+        for (const binding of bindings) {
+          const { room, ownerId, deadline } = binding;
+          const proof = authority.enroll(enrollment, { person: streamPerson, session: streamSession.sessionId,
+            rooms: new Set(), deadline, direct: { room: room.id, grant: room.grant_id, exposure: room.exposure_id, owner: ownerId } }, close);
+          if (proof) direct.set(room.id, { binding, current: proof.current, release: proof.release });
+        }
+      }
+      const window = fast && enrollment && membership && typeof deadline === "number" && !ctx.application
+        ? replay.open({
+          epoch: enrollment, deadline: Math.min(deadline, ...bindings.map(b => b.deadline)),
+          identity: JSON.stringify([streamSession.sessionId, streamPerson, postUnread, policyVersion,
+            bindings.map(b => [b.room.id, b.generation])]),
+        }, typeof last === "string" ? last : undefined, event => {
+          const target = event.audiencePerson ?? event.removedPerson ?? event.readPerson;
+          return target ? target === streamPerson : membership.has(event.roomId);
+        }) : undefined;
+      let complete = !!window?.pending, replayBytes = 0;
+      const scopeCurrent = () => window?.timely() && authority?.beginProof() === enrollment &&
+        core.revocationVersion() === policyVersion && fast?.current();
       // M-3951 S-1: a viewer-addressed event carries only which room/message; its projection reads the current state when
       // it runs. One such event still waiting in this stream's queue therefore already covers a later identical one: the
       // later one is dropped, never projected twice (each projection re-checks the viewer's authority). It is forgotten
       // as its projection starts, so a change made during a projection is always read again.
       const waiting = new Set<string>();
-      const off = groupRooms.subscribe(streamPerson, (event, unread) => {
+      const enqueue = (replaying: boolean, ...args: Parameters<RoomListener>) => {
+        const [event, unread, route, dispatch] = args;
+        const sequence = replay.sequence;
+        const writeProjection = (event: RoomEvent, data: Record<string, unknown> | null, useFast = false, check?: () => void, dispatch?: RoomDispatch) => {
+          if (ended || !live() || !useFast && !ctx.isCurrent?.()) return close();
+          if (!data || replaying && (!complete || !scopeCurrent())) {
+            if (replaying) complete = false;
+            return;
+          }
+          const frame = (name: typeof event.type, body: Record<string, unknown>) => `event: ${name}\ndata: ${JSON.stringify(body)}\n\n`;
+          const shared = dispatch && sharedRoomFrame(dispatch, event, data, postUnread);
+          let payload: string;
+          if (shared !== undefined) payload = shared;
+          else if (event.includeUnread && (!data.message || !postUnread)) {
+            const { unread, ...messageData } = data;
+            const unreadFrame = frame("unread.changed", { roomId: event.roomId, unread });
+            payload = data.message ? frame(event.type, messageData) + unreadFrame : unreadFrame;
+          } else payload = frame(event.type, data);
+          if (replaying && (replayBytes += Buffer.byteLength(payload)) > 128 * 1024) {
+            complete = false;
+            return;
+          }
+          check?.();
+          if (fast && !fast.current() || !client.write(res, replaying || !window ? payload : payload + window.checkpoint(sequence))) close();
+        };
         if (ended) return;
-        const key = event.audiencePerson ? `${event.type}\0${event.roomId}\0${typeof event.data.messageId === "string" ? event.data.messageId : ""}` : null;
+        const key = !replaying && event.audiencePerson ? `${event.type}\0${event.roomId}\0${typeof event.data.messageId === "string" ? event.data.messageId : ""}` : null;
         if (key !== null && waiting.has(key)) return;
-        if (++queued > 64) { close(); return; }
+        if (++queued > 64) return close();
+        const release = client.reserve(eventSize(event, dispatch) + 256);
+        if (!release) return close();
         if (key !== null) waiting.add(key);
-        tail = tail.then(async () => {
+        const projectEvent = () => withHubOperation("hub.sse.project", async () => {
           if (key !== null) waiting.delete(key);
           if (ended) return;
+          if (replaying && (!complete || event.audiencePerson && !scopeCurrent())) { complete = false; return; }
           const finishTiming = core.sendTiming?.start("sse.project");
           try {
             let data: Record<string, unknown> | null;
@@ -1177,15 +1699,16 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
               try {
                 if (!event.audiencePerson) {
                   const member = membership && membership.get(event.roomId);
-                  // Even a fast stream must yield between batches: hundreds of ready
-                  // promise continuations can otherwise delay socket polling together.
-                  await withGroupProjection(projectionLife.signal, async () => {
-                    if (fast && member && unread && !event.removedPerson &&
-                      (event.type === "unread.changed" || event.type === "message.added" && event.includeUnread)) {
-                      if (!fast.current()) return close();
-                      writeProjection(event, groupRooms.streamEvent(member, event, unread), true);
-                    } else await groupRooms.event(ctx, event, unread, data => writeProjection(event, data));
-                  });
+                  if (replaying) {
+                    if (!member || member.subject !== streamPerson || !scopeCurrent()) { complete = false; return; }
+                    return writeProjection(event, groupRooms.replayEvent(member, event), true);
+                  }
+                  if (fast && member && route && !event.removedPerson) {
+                    if (!fast.current()) return close();
+                    const projected = groupRooms.streamEvent(member, event, unread, route);
+                    if (projected !== undefined) return writeProjection(event, projected, true, undefined, dispatch);
+                  }
+                  await groupRooms.event(ctx, event, unread, data => writeProjection(event, data));
                   return;
                 }
                 if (event.type === "invitation.changed") {
@@ -1194,21 +1717,31 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
                   // M-3340: the person's own pins changed (another tab or device): which room only; the page reads them again.
                   data = personKeyString(await ctx.requirePerson()) === event.audiencePerson ? { roomId: event.roomId } : null;
                 } else {
-                  if (event.type === "unread.changed") {
-                    const view = await rooms.view(ctx, event.roomId);
-                    data = { roomId: event.roomId, unread: directUnread(core, view) };
-                  } else if (event.type === "room.changed") {
-                    const view = await rooms.view(ctx, event.roomId);
-                    data = { roomId: event.roomId, room: directRoomView(view, directPresence(view.exposureId), directUnread(core, view), intros.projection(view.exposureId), groupRooms.agents.reported(view.exposureId)) };
-                  }
-                  else {
-                    // readPage owns the complete current proof and its room projection. Do not acquire a second,
-                    // unused room proof before it; nothing is retained across this event or its viewer's session.
+                  if (event.audiencePerson !== streamPerson) return close();
+                  const roomId = event.roomId;
+                  const project = (view: HubRoomListItem, entries: readonly HubRoomEntryView[]) => {
+                    if (event.type === "unread.changed") return { roomId, unread: directUnread(core, view) };
+                    if (event.type === "room.changed") return { roomId, room: directRoomView(view, directPresence(view.exposureId),
+                      directUnread(core, view), intros.projection(view.exposureId), groupRooms.agents.reported(view.exposureId)) };
+                    const message = directMessages(view, entries, streamSession.displayName).find(m => m.id === event.data.messageId);
+                    return message ? { roomId, message } : null;
+                  };
+                  let messageId: string | undefined;
+                  if (event.type !== "unread.changed" && event.type !== "room.changed") {
                     if (typeof event.data.messageId !== "string") throw new HubProtocolError("invalid");
-                    // M-3955: outside the session's polling allowance (a live stream's projection, not a poll).
-                    const page = await rooms.readStreamMessage(ctx, event.roomId, event.data.messageId);
-                    const message = directMessages(page.room, page.entries, streamSession.displayName).find(m => m.id === event.data.messageId);
-                    data = message ? { roomId: event.roomId, message } : null;
+                    messageId = event.data.messageId;
+                  }
+                  const enrolled = direct.get(roomId);
+                  if (enrolled) {
+                    await rooms.streamDirect(ctx, enrolled.binding, enrolled.current, messageId,
+                      (view, entries, check) => writeProjection(event, project(view, entries), true, check));
+                    return;
+                  }
+                  if (messageId === undefined) data = project(await rooms.view(ctx, roomId, true), []);
+                  else {
+                    // Outside the polling allowance. The exact-message read owns the full proof.
+                    const page = await rooms.readStreamMessage(ctx, roomId, messageId);
+                    data = project(page.room, page.entries);
                   }
                 }
                 break;
@@ -1220,22 +1753,45 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
             }
             writeProjection(event, data);
           } finally { finishTiming?.(); }
-        }).catch(close).finally(() => { queued--; });
-      });
+        });
+        // Person-addressed updates target only this viewer. Preserve the
+        // direct promise chain, with the same byte and ordering fences.
+        tail = tail.then(event.audiencePerson ? projectEvent : () => projections.run(projectionLife.signal, projectEvent))
+          .catch(close).finally(() => { release(); queued--; });
+      };
+      // Snapshot, attach and queue without yielding. Live callbacks append
+      // after the replay barrier, sharing the same pacing and 64-event limit.
+      const off = groupRooms.subscribe(streamPerson, (...args) => enqueue(false, ...args));
+      let flushed: (() => void) | undefined;
+      if (last) {
+        // Keep the queue ordered, but let the opening bytes reach the socket
+        // before any reconnect work competes with other tabs opening.
+        tail = new Promise<void>(resolve => { flushed = () => { setImmediate(resolve); }; });
+        for (const event of window?.pending?.splice(0) ?? []) enqueue(true, event);
+        tail = tail.then(() => {
+          if (ended || !live() || !ctx.isCurrent?.() || fast && !fast.current()) return close();
+          const proven = Boolean(complete && scopeCurrent());
+          const marker = `event: room.resume\ndata: ${JSON.stringify({ complete: proven })}\n\n`;
+          if (!client.write(res, marker + (window?.checkpoint(window.through) ?? ""))) close();
+        }).catch(close);
+      }
       const pushNotices = async () => {
         if (ended || !notices || !noticeVersion) return;
         if (noticesRunning) { noticesDirty = true; return; }
         noticesRunning = true;
         try {
           do {
-            noticesDirty = false; const rows = await notices.forSession(ctx, noticeVersion);
-            if (ended || !live() || !ctx.isCurrent?.()) return close();
-            const payload = `event: notices\ndata: ${JSON.stringify({ notices: rows })}\n\n`;
-            if (fast && !fast.current() || !res.write(payload)) return close();
-          } while (noticesDirty);
+            noticesDirty = false;
+            await projections.run(projectionLife.signal, async () => {
+              const rows = await notices.forSession(ctx, noticeVersion);
+              if (ended || !live() || !ctx.isCurrent?.()) return close();
+              const payload = `event: notices\ndata: ${JSON.stringify({ notices: rows })}\n\n`;
+              if (fast && !fast.current() || !client.write(res, payload)) close();
+            });
+          } while (!ended && noticesDirty);
         } catch { close(); } finally { noticesRunning = false; }
       };
-      const heartbeat = setInterval(() => {
+      const heartbeat = beat(projectionLife.signal, () => {
         if (!live() || !ctx.isCurrent?.() || fast && !fast.current()) return close();
         if (fast) {
           const nextDeadline = sessions.streamDeadline(streamSession.sessionId);
@@ -1243,21 +1799,24 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
           fast.renew(nextDeadline);
           if (!fast.current()) return close();
         }
-        if (!res.write(": heartbeat\n\n")) close();
-      }, 15_000); heartbeat.unref();
-      try { if (notices && noticeVersion) offNotices = notices.subscribe(() => void pushNotices()); }
+        if (!client.write(res, ": heartbeat\n\n")) close();
+      }, close);
+      try { if (notices && noticeVersion) offNotices = notices.subscribe(() => void withHubOperation("hub.sse.notices", pushNotices)); }
       catch { close(); return; }
       streams.add(close); res.on("close", close);
-      if (initialNotices && (!res.write(`event: notices\ndata: ${JSON.stringify({ notices: initialNotices })}\n\n`))) return close();
-      if (!res.write(": connected\n\n")) close();
+      if (initialNotices && (!client.write(res, `event: notices\ndata: ${JSON.stringify({ notices: initialNotices })}\n\n`))) return close();
+      const connected = ": connected\n\n";
+      if (flushed) {
+        if (!client.write(res, connected, flushed)) close();
+      } else if (!client.write(res, connected + (window?.checkpoint(window.through) ?? ""))) close();
       return;
     }
     if (path === "/hub/v1/rooms") {
       if (method === "GET") { signedIn();
         const v2 = query.get("v") === "2";
-        const view = await guard(() => rooms.listAuthorized(ctx, v2 ? true : undefined));
+        const view = await guard(() => rooms.listAuthorized(ctx, true));
         // Cached clients draw every row as a direct agent conversation. New roomList() opts into group rows.
-        if (!v2) return send(res, 200, { ...(view.hasRemovedChat ? { hasRemovedChat: true } : {}), rooms: view.rooms.map(room => ({ ...room, ...intros.projection(room.exposureId), ...quota.roomProjection(room, view.grantProof) })) });
+        if (!v2) return send(res, 200, { ...(view.hasRemovedChat ? { hasRemovedChat: true } : {}), rooms: projectGrantList(view.grantProof, proof => view.rooms.map(room => ({ ...room, ...intros.projection(room.exposureId), ...quota.roomProjection(room, proof) }))) });
         const groups = await guard(() => groupRooms.list(ctx, view.chatUse));
         const pending = invitations ? await guard(() => invitations.pending(ctx)) : null;
         const ownerRequests = roomAgentRequests && query.get("ownerRequests") === "1" ? await guard(() => roomAgentRequests.pendingCount(ctx)) : 0;
@@ -1300,7 +1859,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
         if(Object.keys(b).length!==1||typeof b.directMessagesMuted!=="boolean")throw new HubProtocolError("invalid");
         const room=await guard(()=>rooms.view(ctx,roomId));await ctx.current();directPosts.setMuted(roomId,personKeyString(room.asker),b.directMessagesMuted);return send(res,200,{ok:true});
       } else if (method === "GET") {
-        const room = await guard(() => rooms.view(ctx, roomId)); const person = personKeyString(room.asker), name = signedIn().displayName;
+        const room = await guard(() => rooms.view(ctx, roomId, true)); const person = personKeyString(room.asker), name = signedIn().displayName;
         return send(res, 200, { room: directRoomView(room, directPresence(room.exposureId), directUnread(core, room), intros.projection(room.exposureId), groupRooms.agents.reported(room.exposureId)), me: { id: person, role: "member" },
           members: [{ id: person, kind: "person", name, role: "member", presence: "online" }, { id: room.exposureId, kind: "agent", name: room.exposureName,
             ...(room.answerOnly?{answerOnly:true}:{}), owner: { name: room.ownerName }, role: "member", presence: directPresence(room.exposureId), canAsk: room.state === "active" }],
@@ -1411,23 +1970,29 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
     }
     if ((r = m(/^\/hub\/v1\/rooms\/([^/]+)\/messages$/))) {
       const roomId = uuid(r[1]);
-      if (groupRooms.has(roomId)) {
-        if (method === "GET") { signedIn(); return send(res, 200, await guard(() => groupRooms.messages(ctx, roomId, query.get("before"), int(query.get("limit") ?? "50")))); }
-        if (method === "POST") { csrf(); const b = await body(); return send(res, 200, await guard(() => groupRooms.post(ctx, roomId, b))); }
-        throw new HttpError(405, "method");
-      }
       if (method === "GET") {
-        const s = signedIn();
+        // Commit any session expiry before returning a sign-in failure.
+        const { group, s } = core.atomic(() => ({ group: groupRooms.has(roomId), s: sessions.session(ctx.token) }));
+        if (!s) throw new SignedOut();
+        askedBy.set(req, s.person);
+        if (group) return send(res, 200, await guard(() => groupRooms.messages(ctx, roomId, query.get("before"), int(query.get("limit") ?? "50"))));
         // #3226 B + G: the room comes with its entries, fresh each poll — its view (state, grant's end, what its link
         // negotiated) and its quota projection (G; absent when hidden or not shared).
-        const { entries, room: view, grantProof, more } = await guard(() => rooms.readPage(ctx, roomId, int(query.get("after") ?? "0"), s.sessionId,
-          query.has("after") ? undefined : { before: query.get("before"), limit: int(query.get("limit") ?? "50") }));
+        const { entries, room: view, more } = await guard(() => rooms.readPage(ctx, roomId, int(query.get("after") ?? "0"), s.sessionId,
+          query.has("after") ? undefined : { before: query.get("before"), limit: int(query.get("limit") ?? "50") }, true, {
+            person: s.person, sessionId: s.sessionId,
+            project: (db, room, proof) => ({ ...intros.projection(room.exposureId, db), ...quota.roomProjection(room, proof, db) }),
+          }));
         let messages = directMessages(view, entries, s.displayName);
         const cursor = query.get("before"), index = cursor ? messages.findIndex(m => m.id === cursor) : -1;
         if (index >= 0) messages = messages.slice(0, index);
         const limit = int(query.get("limit") ?? "50"), overflow = !query.has("after") && messages.length > limit;
         if (overflow) messages = messages.slice(-limit);
-        return send(res, 200, { entries, room: { ...view, ...intros.projection(view.exposureId), ...quota.roomProjection(view, grantProof) }, messages, more: (more ?? false) || overflow });
+        return send(res, 200, { entries, room: view, messages, more: (more ?? false) || overflow });
+      }
+      if (groupRooms.has(roomId)) {
+        if (method === "POST") { csrf(); const b = await body(); return send(res, 200, await guard(() => groupRooms.post(ctx, roomId, b))); }
+        throw new HttpError(405, "method");
       }
       if (method === "POST") {
         csrf(); const b = await body();
@@ -1442,9 +2007,9 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
         const finishTiming = core.sendTiming?.start("submit");
         try {
         const receipt = await guard(() => rooms.ask(ctx, roomId, uuid(b.idempotencyKey), typeof b.text === "string" ? b.text : "", files));
-        const room = await guard(() => rooms.view(ctx, roomId));
-        groupRooms.publish({ type: "message.added", roomId, data: { roomId, messageId: receipt.messageId }, audiencePerson: personKeyString(room.asker) });
-        return send(res, 200, { id: receipt.messageId, roomId, at: receipt.at, author: { kind: "person", id: personKeyString(room.asker), name: signedIn().displayName },
+        const session = signedIn(), author = personKeyString(session.person);
+        groupRooms.publish({ type: "message.added", roomId, data: { roomId, messageId: receipt.messageId }, audiencePerson: author });
+        return send(res, 200, { id: receipt.messageId, roomId, at: receipt.at, author: { kind: "person", id: author, name: session.displayName },
           text: typeof b.text === "string" ? b.text : "", mentions: [], idempotencyKey: b.idempotencyKey, receiptStage: receipt.stage, receipt });
         } finally { finishTiming?.(); }
       }
@@ -1470,7 +2035,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
         await guard(() => owner.uploadAdmit(ctx, roomId, Number(declared)));
         const bytes = await readRaw(req, Number(declared)); if (!live()) throw new HubProtocolError("unavailable");
         if (bytes.length !== Number(declared)) throw new HubProtocolError("invalid");
-        return send(res, 200, { file: await guard(() => owner.upload(ctx, roomId, name, bytes)) });
+        return send(res, 200, { file: await guard(() => owner.upload(ctx, roomId, name, bytes, undefined, () => live() && !res.destroyed)) });
       } finally {
         const n = (uploading.get(s.sessionId) ?? 1) - 1; if (n > 0) uploading.set(s.sessionId, n); else uploading.delete(s.sessionId); uploadingTotal--;
       }
@@ -1482,15 +2047,19 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       if (method !== "GET") throw new HttpError(405, "method");
       const roomId = uuid(r[1]), exposureId = uuid(r[2]); signedIn();
       const file = await guard(() => r![3] ? groupRooms.picture(ctx, roomId, exposureId, r![3] as "disc" | "portrait") : groupRooms.characterStrip(ctx, roomId, exposureId, r![4]!));
-      res.writeHead(200, { "Content-Type": file.mime, "Content-Length": String(file.bytes.length), "X-Content-Type-Options": "nosniff",
+      const etag = `"${file.sha256}"`;
+      const headers = { "Content-Type": file.mime, "X-Content-Type-Options": "nosniff",
         "Content-Security-Policy": "default-src 'none'; sandbox", "Cache-Control": query.get("v") === file.sha256 ? "private, max-age=86400" : "private, no-cache",
-        ETag: `"${file.sha256}"`, "Referrer-Policy": "no-referrer", "Cross-Origin-Resource-Policy": "same-origin" });
+        ETag: etag, "Referrer-Policy": "no-referrer", "Cross-Origin-Resource-Policy": "same-origin" };
+      const match = req.headers["if-none-match"];
+      if (typeof match === "string" && match.split(",").some(tag => tag.trim() === etag)) { res.writeHead(304, headers); res.end(); return; }
+      res.writeHead(200, { ...headers, "Content-Length": String(file.bytes.length) });
       res.end(file.bytes); return;
     }
     if ((r = m(/^\/hub\/v1\/rooms\/([^/]+)\/files\/([^/]+)(\/inline)?$/))) {
       if (method !== "GET") throw new HttpError(405, "method");
       const roomId = uuid(r[1]), fileId = uuid(r[2]); signedIn();
-      const file = await guard(() => (groupRooms.has(roomId) ? groupRooms : rooms).download(ctx, roomId, fileId));
+      const file = await guard(() => (groupRooms.has(roomId) ? groupRooms : rooms).download(ctx, roomId, fileId, () => live() && !res.destroyed));
       // Never executed or sniffed: a download, in a sandbox; only a magic-checked image may show inline when asked.
       const inline = (query.get("inline") === "1" || r[3] === "/inline") && file.image;
       res.writeHead(200, { "Content-Type": file.mime, "Content-Length": String(file.bytes.length), "X-Content-Type-Options": "nosniff",
@@ -1604,7 +2173,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
         const name = (key: { realm: string; objectId: string }) => {
           const id = personKeyString(key);
           const row = db.prepare("SELECT display_name, login_label FROM hub_people WHERE person=?").get(id) as { display_name: string; login_label: string } | undefined;
-          return row ? { name: row.display_name, login: row.login_label } : null;
+          return row ? { name: row.display_name, login: row.login_label, person: { realm: key.realm, objectId: key.objectId } } : null;
         };
         const result={
           permissions:[...(canFleets?["fleets.manage"]:[]),...(canJoin?["join.manage"]:[])],
@@ -1635,7 +2204,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
     }
     if ((r = /^\/hub\/v1\/admin\/fleets\/([^/]+)\/revoke$/.exec(path))) {
       if (method !== "POST") throw new HttpError(405, "method");
-      csrf(); await guard(() => deps.pairing.revoke(ctx, uuid(r![1]))); agentCatalogs.prune(); deps.pairingNotices?.committed();
+      csrf(); await guard(() => deps.pairing.revoke(ctx, uuid(r![1]))); agentCatalogs.prune(); try { agentPictures.prune(); } catch { agentPictures.noteChange(); } deps.pairingNotices?.committed();
       outcome("Hub Fleet removed", { fleetId: r![1] }, req); return send(res, 200, { ok: true });
     }
     if ((r = /^\/hub\/v1\/admin\/exposures\/([^/]+)\/freeze$/.exec(path))) {
@@ -1660,40 +2229,51 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
     } catch { /* diagnostics cannot replace the response */ }
   }
   function answer(res: ServerResponse, e: unknown, method: string, path: string): void {
-    if (e instanceof HubButtonRefusal) return send(res, e.status, { code: e.code });
-    if (e instanceof HubRoomRefusal) return send(res, e.status, { code: e.code, ...e.details });
-    if (e instanceof HubEnrolmentCodeLimit) return send(res, 429, { code: "backpressure", reason: e.reason });
-    if (e instanceof CompanyJoinCodeRefusal) return send(res, 403, { code: "denied", reason: e.reason });
-    if (e instanceof CompanyJoinOfferPending) return send(res, 409, { code: "offer-pending" });
-    if (e instanceof CompanyJoinLimit) return send(res, 429, { code: "limit-reached" });
-    if (e instanceof SignedOut) return send(res, 401, { code: "signed-out" });
+    const extra: Record<string, string> = path === "/hub/v1/bootstrap" ? { ...BOOTSTRAP_HEADERS } : {};
+    if (e instanceof HubButtonRefusal) return send(res, e.status, { code: e.code }, extra);
+    if (e instanceof HubRoomRefusal) return send(res, e.status, { code: e.code, ...e.details }, extra);
+    if (e instanceof HubEnrolmentCodeLimit) return send(res, 429, { code: "backpressure", reason: e.reason }, extra);
+    if (e instanceof CompanyJoinCodeRefusal) return send(res, 403, { code: "denied", reason: e.reason }, extra);
+    if (e instanceof CompanyJoinOfferPending) return send(res, 409, { code: "offer-pending" }, extra);
+    if (e instanceof CompanyJoinLimit) return send(res, 429, { code: "limit-reached" }, extra);
+    if (e instanceof SignedOut) return send(res, 401, { code: "signed-out" }, extra);
     // M-4300: a refused page address is told which address this Hub accepts (the page knows it already: no new fact).
-    if (e instanceof HttpError) return send(res, e.status, { code: e.code, ...(e.code === "cross-site" ? { webOrigin: deps.config.webOrigin } : {}) });
-    if (e instanceof HubSharingPaused) return send(res, 409, { code: "sharing-paused" });
+    if (e instanceof HttpError) return send(res, e.status, { code: e.code, ...(e.code === "cross-site" ? { webOrigin: deps.config.webOrigin } : {}) }, extra);
+    if (e instanceof HubSharingPaused) return send(res, 409, { code: "sharing-paused" }, extra);
     // M-4225: Extend never shortens; a length that ends no later than the grant does now is this answer, as on owner-manage-v1.
-    if (e instanceof HubGrantNotLonger) return send(res, 409, { code: "not-longer" });
-    if (e instanceof HubOpenQuestionsLimit) return send(res, 429, { code: "open-questions", limit: e.limit });
-    if (e instanceof HubMemberAddressError) return send(res, STATUS[e.code] ?? 503, { code: e.code });
-    if (e instanceof HubAttachmentRefused) return send(res, 415, { code: e.refusal });
+    if (e instanceof HubGrantNotLonger) return send(res, 409, { code: "not-longer" }, extra);
+    if (e instanceof HubOpenQuestionsLimit) return send(res, 429, { code: "open-questions", limit: e.limit }, extra);
+    if (e instanceof HubMemberAddressError) return send(res, STATUS[e.code] ?? 503, { code: e.code }, extra);
+    if (e instanceof HubAttachmentRefused) return send(res, 415, { code: e.refusal }, extra);
     if (e instanceof HubProtocolError) {
       const status = STATUS[e.code] ?? 400;
       if (status === 503) {
         try { deps.log?.("warn", "Hub HTTP unavailable", { method, path, code: e.code,
           cause: e.cause instanceof HubGroupPolicyError ? e.cause.message : e.code }); } catch { /* diagnostics cannot replace the response */ }
       }
-      return send(res, status, { code: e.code }, status === 429 ? { "Retry-After": "10" } : {});
+      return send(res, status, { code: e.code }, status === 429 ? { ...extra, "Retry-After": "10" } : extra);
     }
-    send(res, 500, { code: "unavailable" });
+    send(res, 500, { code: "unavailable" }, extra);
   }
 
   function handle(req: IncomingMessage, res: ServerResponse): boolean {
+    takeAssetVersion(req);
     let url: URL;
     try { url = new URL(req.url ?? "/", "http://hub.invalid"); } catch { return false; }
     const path = url.pathname, method = req.method ?? "GET";
     if(mcp.handle(req,res,url))return true;
     if (deps.companyJoin && live() && handleCompanyJoin(req, res, deps.companyJoin, "browser", deps.log)) return true;
     if (path.startsWith("/hub/v1/")) {
-      void api(req, res, path, url.searchParams).catch((e) => fail(res, e, method, path, req));
+      countHubRequest(path, method, url.searchParams.get("v") === "2");
+      // Fixed labels only. Raw paths can contain names, ids or arbitrary input.
+      const caller = path === "/hub/v1/bootstrap" ? "hub.http.bootstrap"
+        : /^\/hub\/v1\/rooms\/[^/]+\/messages(?:\/[^/]+)?$/.test(path)
+        ? method === "GET" ? "hub.http.messages.read" : "hub.http.messages.write"
+        : path === "/hub/v1/exposures" ? "hub.http.exposures"
+        : path === "/hub/v1/rooms" ? "hub.http.rooms"
+        : path.startsWith("/hub/v1/rooms/") ? "hub.http.room"
+        : path.startsWith("/hub/v1/admin/") ? "hub.http.admin" : "hub.http.other";
+      void withHubOperation(caller, () => api(req, res, path, url.searchParams)).catch((e) => fail(res, e, method, path, req));
       return true;
     }
     if (email && path === "/hub/email/unsubscribe" && method === "POST") {
@@ -1723,21 +2303,30 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       return true;
     }
     if (path === "/web" || path === "/ui" || path === "/ui/hub" || path === "/ui/hub/exposures" || path === "/ui/hub/personal-agent" || path === "/ui/hub/admin") {
-      serveHubWorkspaceShell(res, { name: deps.config.name, preview: deps.preview, loginWithEmail: deps.config.loginWithEmail === true });
+      serveHubWorkspaceShell(res, { name: deps.config.name, preview: deps.preview, loginWithEmail: deps.config.loginWithEmail === true, modules: [...HUB_UI_MODULES, ...HUB_OFFICE_MODULES] });
       return true;
     }
     if (path.startsWith("/ui/js/")) {
       const file = path.slice("/ui/js/".length);
       if (!HUB_UI_MODULES.includes(file) && !HUB_OFFICE_MODULES.includes(file)) return false;
+      const mark = assetVersionMark(req);
+      if (mark && !mark.current) { answerStaleAsset(res, path); return true; }
       try {
-        const js = uiModule(file), headers = { "Content-Type": "application/javascript; charset=utf-8", "X-Content-Type-Options": "nosniff", "Cache-Control": "no-cache", ETag: js.etag };
+        const js = uiModule(file);
+        if (mark && !assetHashMatches(file, js.sha256)) { answerStaleAsset(res, path); return true; }
+        const rep = selectAssetRepresentation(js.asset, req.headers["accept-encoding"]);
+        const headers = { "Content-Type": "application/javascript; charset=utf-8", "X-Content-Type-Options": "nosniff",
+          "Cache-Control": mark ? IMMUTABLE_PRIVATE : "no-cache", ETag: rep.etag, Vary: "Accept-Encoding" };
         const match = req.headers["if-none-match"];
-        if (typeof match === "string" && match.split(",").some(tag => tag.trim() === js.etag)) { res.writeHead(304, headers); res.end(); }
-        else { res.writeHead(200, headers); res.end(js.body); }
+        if (typeof match === "string" && match.split(",").some(tag => tag.trim() === rep.etag)) { res.writeHead(304, headers); res.end(); }
+        else {
+          res.writeHead(200, { ...headers, ...(rep.encoding !== "identity" ? { "Content-Encoding": rep.encoding } : {}), "Content-Length": String(rep.body.length) });
+          res.end(method === "HEAD" ? undefined : rep.body);
+        }
       } catch { send(res, 404, { code: "not-found" }); }
       return true;
     }
-    if (path.startsWith("/assets/")) return servePublicAsset(res, path.slice("/assets/".length));
+    if (path.startsWith("/assets/")) return servePublicAsset(res, path.slice("/assets/".length), req);
     return false;
   }
 
@@ -1847,7 +2436,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       }
       case "attachment.get": return { ...reply, type: "attachment.chunk", payload: await (groupRooms.agents.ownsFile(frame.payload.id)
         ? groupRooms.agents.attachmentGet(frame.payload, link) : rooms.attachmentGet(frame.payload, link)) };
-      case "attachment.put": return { ...reply, type: "attachment.ack", payload: rooms.attachmentPut(frame.payload, link) };
+      case "attachment.put": return { ...reply, type: "attachment.ack", payload: await rooms.attachmentPut(frame.payload, link) };
       case "error": return;
     }
   }
@@ -1875,12 +2464,12 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
     groupRooms.publish({ type: "unread.changed", roomId: row.room_id, data: { roomId: row.room_id }, audiencePerson: row.asker });
   }
   function flushSoon(link: HubLinkContext, attempt = 0): void {
-    const t = setTimeout(() => {
+    const t = setTimeout(() => withHubCallback("hub.queue.wake", () => {
       if (!live() || !link.current()) return;
       void rooms.flush(link.fleetId).then((sent) => { if (!sent && attempt < 5) flushSoon(link, attempt + 1); }, () => {});
       groupRooms.agents.wake();
       void deps.pairingNotices?.flushFleet(link).catch(() => {});
-    }, attempt === 0 ? 0 : 100 * attempt);
+    }), attempt === 0 ? 0 : 100 * attempt);
     t.unref?.();
   }
 
@@ -1889,8 +2478,9 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
   recordHubUpdateOutcome(deps.selfUpdate, o => { if (closed) return; core.atomic((_db, tx) => core.audit(tx, { requestId: randomUUID(), actor: { kind: "local-host" },
     action: "hub.update.outcome", result: o.result === "updated" ? "completed" : "denied", reasonCode: `${o.result}:${o.version}`.slice(0, 96) })); });
   return {
-    ...(roomAgentRequests ? { retainedContentRefs: () => roomAgentRequests.retainedNoteRefs() } : {}),
-    refreshEligibility: () => closed ? Promise.resolve(0) : eligibilityRefresh.tick(),
+    upgradeAgents:gateway.upgrade.bind(gateway),fenceAgents:()=>gateway.close(),
+    retainedContentRefs: () => [...(roomAgentRequests?.retainedNoteRefs() ?? []), ...access.retained()],
+    refreshEligibility: () => closed ? Promise.resolve(0) : withHubOperation("hub.eligibility", () => eligibilityRefresh.tick()),
     checkPerson: async (person) => (await core.readEligibility(person, false, "eligibility-refresh")) !== null,
     recordIneligible: (person) => { if (!closed) core.recordIneligible(person); },
     keptEligibility: (person) => { if (closed) return Promise.reject(new HubProtocolError("unavailable")); return core.keptEligibility(person); },
@@ -1900,9 +2490,16 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       prepareDirectoryRotation: (token, actor) => sessions.prepareDirectoryRotation(token, actor),
       completeDirectoryRotation: (rotation, operationId) => sessions.completeDirectoryRotation(rotation, operationId),
     } satisfies HubDirectoryBrowserSessions),
-    owner: (request, link) => closed ? Promise.resolve({ result: { ok: false as const, code: "unavailable" as const, retryable: true } }) : ownerManage.receive(request, link), ownerManageV1: true as const,
-    handle, receive,...(deps.issuer.signRoomAsker?{roomAskerIdentityV1:true as const}:{}), memberReady: link => { recommendations.ready(link); fleetUpdates.ready(link); }, memberConnected: link => { fleetVersions.connected(link); agentCatalogs.connected(link); }, memberClosed: fleetId => { if (live()) groupRooms.agents.disconnected(fleetId); }, agentIntroV1: true, agentPicturesV1: true,agentCharactersV1: true, features: Object.freeze(["agent-intro-defaults-v1", "agent-sharing-v1", "agent-intros-v1", "admin-dashboard-v1", "fleet-update-v1", "rooms-v1", "room-purpose-v1", "room-ask-v1", "room-post-v1", HUB_DIRECT_POST_CAPABILITY, HUB_ROOM_CONTEXT_CAPABILITY, HUB_ROOM_BRIEF_CAPABILITY, HUB_ROOM_MEMBERS_CAPABILITY, HUB_ROOM_HISTORY_CAPABILITY, HUB_ROOM_ANSWER_STATUS_CAPABILITY, HUB_ROOM_REACT_ACK_CAPABILITY, "person-prefs-v1", ...(email ? ["email-notifications-v1"] : []), ...(roomAgentRequests ? ["room-owner-requests-v1"] : []), ...(roomDiscovery ? ["room-agent-discovery-v1"] : []), ...(teams ? ["teams-v1"] : []), ...(deps.roleAdmin ? ["role-settings-v1"] : []), ...(deps.roomAssistant && deps.assistantAdmin ? ["room-assistant-v1"] : []), ...(deps.refreshAuthorization ? ["sharing-pause-v1"] : []), ...(deps.groupHttp ? [GROUP_POLICY_FEATURE, ...(deps.pairingNotices ? ["quick-pairing-v1", HUB_PAIRING_NOTICE_REVIEW_CAPABILITY] : [])] : []),
+    owner: (request, link) => closed ? Promise.resolve({ result: { ok: false as const, code: "unavailable" as const, retryable: true } }) : withHubOperation("hub.owner", () => ownerManage.receive(request, link)), ownerManageV1: true as const,
+    handle,
+    // S1 has validated the frame discriminator against the closed member protocol.
+    receive: (frame, link) => withHubOperation("hub.member." + frame.type, () => receive(frame, link)),
+    ...(deps.issuer.signRoomAsker?{roomAskerIdentityV1:true as const}:{}),
+    memberReady: link => withHubCallback("hub.link.ready", () => { if (link.features.has("person-access-v1")) { accessLinks.set(link.fleetId, link); refreshAccess({ fleetId: link.fleetId }); } recommendations.ready(link); fleetUpdates.ready(link); }),
+    memberConnected: link => withHubCallback("hub.link.connected", () => { fleetVersions.connected(link); agentCatalogs.connected(link); }),
+    memberClosed: fleetId => withHubCallback("hub.link.closed", () => { accessLinks.delete(fleetId); armAccessTimer(); deps.pairingNotices?.dropLink(fleetId); agentPictures.disconnected(fleetId); if (live()) groupRooms.agents.disconnected(fleetId); }),
+    agentIntroV1: true, agentPicturesV1: true,agentCharactersV1: true, features: Object.freeze(["person-access-v1", "agent-intro-defaults-v1", "agent-sharing-v1", "agent-intros-v1", "admin-dashboard-v1", "fleet-update-v1", "rooms-v1", "room-purpose-v1", "room-ask-v1", "room-post-v1", HUB_DIRECT_POST_CAPABILITY, HUB_ROOM_CONTEXT_CAPABILITY, HUB_ROOM_BRIEF_CAPABILITY, HUB_ROOM_MEMBERS_CAPABILITY, HUB_ROOM_HISTORY_CAPABILITY, HUB_ROOM_ANSWER_STATUS_CAPABILITY, HUB_ROOM_REACT_ACK_CAPABILITY, "person-prefs-v1", ...(email ? ["email-notifications-v1"] : []), ...(roomAgentRequests ? ["room-owner-requests-v1"] : []), ...(roomDiscovery ? ["room-agent-discovery-v1"] : []), ...(teams ? ["teams-v1"] : []), ...(deps.roleAdmin ? ["role-settings-v1"] : []), ...(deps.roomAssistant && deps.assistantAdmin ? ["room-assistant-v1"] : []), ...(deps.refreshAuthorization ? ["sharing-pause-v1"] : []), ...(deps.groupHttp ? [GROUP_POLICY_FEATURE, ...(deps.pairingNotices ? ["quick-pairing-v1", HUB_PAIRING_NOTICE_REVIEW_CAPABILITY] : [])] : []),
       ...(deps.directoryNotices ? ["directory-security-notices-v1"] : []), ...(deps.memberAddressNotices ? ["member-address-notices-v1"] : []), ...(deps.directorySettings ? [HUB_DIRECTORY_SETTINGS_FEATURE, HUB_DIRECTORY_CA_FEATURE, HUB_DIRECTORY_EDITOR_FEATURE] : [])]),
-    async close() { closed = true; await email?.close(); agentCatalogs.close(); agentPictures.close(); fleetUpdates.close(); recommendations.close(); fleetVersions.close(); grantSearch.close(); for (const end of streams) end(); await mcp.close(); await groupRooms.close(); await rooms.buttons.close(); rooms.forget(); quota.close(); },
+    async close() { closed = true; replay.gap(); gateway.close(); clearAccessTimers(); accessLinks.clear(); accessOwnerExpiry.clear(); await email?.close(); agentCatalogs.close(); agentPictures.close(); fleetUpdates.close(); recommendations.close(); fleetVersions.close(); grantSearch.close(); for (const end of streams) end(); await mcp.close(); await groupRooms.close(); await rooms.buttons.close(); rooms.forget(); quota.close(); },
   };
 }

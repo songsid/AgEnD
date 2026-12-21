@@ -58,7 +58,7 @@ import {
   DeliveryStatusArgs,
   RequestInformationArgs,
   RestartInstanceArgs,
-  SendToInstanceArgs,
+  SendToAssistantArgs, SendToInstanceArgs,
   PauseInstanceArgs,
   WakeInstanceArgs,
   StopInstanceArgs,
@@ -75,6 +75,7 @@ import {
   GetCacheReportArgs,
   GetUsageReportArgs,
   GetWebSettingsArgs,
+  QuickRepliesArgs,
   SetWebSettingsArgs,
   ListModelsArgs,
   GetFleetConfigArgs,
@@ -97,6 +98,7 @@ function hubContactRefusal(ctx: OutboundContext, agent: string): string {
 
 /** Shared context available to all outbound tool handlers. */
 export interface OutboundContext {
+  sendToAssistant?(instance: string, id: string, text: string, files: string[]): unknown;
   requestContextPolicy?:RequestContextPolicyPort;
   requestContextRelay?:import("./request-context-relay.js").RequestContextRelayPort;
   requestDeliveryView?(deliveryId:string):{view:import("./request-context-view.js").RequestProvenanceView;body:string}|null;
@@ -2544,6 +2546,7 @@ const deleteTeam: Handler = (ctx, rawArgs, respond) => {
   if (!ctx.fleetConfig?.teams?.[name]) { respond(null, `Team not found: ${name}`); return; }
   delete ctx.fleetConfig.teams[name];
   ctx.saveFleetConfig();
+  ctx.webSettings?.forgetTeamReplies(name);
   respond({ deleted: name });
 };
 
@@ -3014,6 +3017,16 @@ export const outboundHandlers = new Map<string, Handler>([
   ["hub_room_members", hubRoom("members")],
   ["hub_people_search", hubRoom("people")],
   ["delivery_status", deliveryStatus],
+  ["send_to_assistant", (ctx, args, respond, meta) => {
+    const input = SendToAssistantArgs.safeParse(args);
+    if (!input.success || (!input.data.text?.trim() && !input.data.files?.length)) return respond({ status: "invalid" });
+    if (!ctx.sendToAssistant || (meta.callerCurrent && !meta.callerCurrent()) ||
+        (meta.sourceDaemonBootId && ctx.getDaemonBootId?.(meta.instanceName) !== meta.sourceDaemonBootId))
+      return respond({ status: "unavailable" });
+    try {
+      respond(ctx.sendToAssistant(meta.instanceName, meta.operationId ?? randomUUID(), input.data.text ?? "", input.data.files ?? []));
+    } catch { respond({ status: "refused" }); }
+  }],
   ["send_to_instance", sendToInstance],
   ["broadcast", broadcast],
   ["list_instances", listInstances],
@@ -3049,6 +3062,15 @@ export const outboundHandlers = new Map<string, Handler>([
   ["get_cache_report", getCacheReport],
   ["get_usage_report", getUsageReport],
   ["get_web_settings", getWebSettings],
+  ["quick_replies", (ctx, args, respond, meta) => {
+    const v = validateArgs(QuickRepliesArgs, args, "quick_replies");
+    if (!v.ok) return respond(null, v.error);
+    if (!ctx.webSettings) return respond(null, "quick_replies: unavailable");
+    const admission = meta.requestContextAdmission ?? ctx.requestContextCallAdmission;
+    if (ctx.requestContextPolicy && !admission) return respond(null, "quick_replies: unknown_person");
+    try { respond(ctx.webSettings.quickReplies(meta.instanceName, v.data, admission)); }
+    catch { respond(null, "quick_replies: unavailable"); }
+  }],
   ["set_web_settings", setWebSettings],
   ["list_models", listModels],
   ["get_instance_logs", getInstanceLogs],

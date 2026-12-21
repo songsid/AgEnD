@@ -255,6 +255,10 @@ export const CLAUDE_DANGER_GUARD_REASONS: Record<"find-delete" | "cd-delete" | "
   "cd-variable": "AgEnD's safety guard denied this command: it runs `cd` on a variable that may be empty, which can send `cd` to your home folder or to a place you didn't mean. The person did not decline it, and it did not run. Use `cd \"${VAR:?}\"` or a literal path, run the `cd` on its own, check `pwd`, and then continue.",
 };
 
+/** The static fallback (a notice that cannot be built): code-owned, never the command. */
+export const CLAUDE_DANGEROUS_COMMAND_BLOCKED_NOTICE =
+  "[system:dangerous-command-blocked]\nAgEnD's safety guard automatically denied your last dangerous command. The person did not decline it, and it did not run. Do not retry it or rewrite it to get past the guard: a literal path is denied as well. If the files still need to go, move them to the trash or recycle bin, or ask the person to run the command themselves.";
+
 const LOG_CAP = 256 * 1024;
 
 /** The hook program. Node only, no dependencies; any failure ends in "allow" (exit 0, no decision on stdout). */

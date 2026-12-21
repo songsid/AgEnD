@@ -9,6 +9,7 @@ import { existsSync, symlinkSync, mkdirSync, mkdtempSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FleetManager } from "../src/fleet-manager.js";
+import { nativeHumanOrigin } from "../src/human-delivery-receipts.js";
 import { SUB_TOPIC_CREATE_REFUSAL, SUB_TOPIC_DEPTH_REFUSAL, type SubTopicRecord } from "../src/sub-topic.js";
 
 const dirs: string[] = [];
@@ -517,4 +518,132 @@ it.each(["outside", "link", "sibling", "inside"])("M-4458 checks the %s Git dest
     expect(error).toContain("not under project_roots");
     expect(execFileSync("git", ["-C", repo, "branch", "--list", "topic"], { encoding: "utf8" })).toBe("");
   }
+});
+
+describe("Discord sub-topic proposal buttons", () => {
+  const guild = "101", room = "202", message = "303";
+  async function proposal(late = false) {
+    const { fm } = fleet();
+    const config = { type: "discord", id: "primary", group_id: guild, access: { allowed_users: ["1"] } };
+    fm.fleetConfig.channels = [config];
+    fm.fleetConfig.channel = config;
+    const dev = fm.fleetConfig.instances.dev;
+    dev.channel_id = "primary";
+    dev.topic_id = room;
+    const sent = { chatId: guild, threadId: room, messageId: message };
+    let release!: () => void;
+    const wait = new Promise<void>(r => { release = r; });
+    const adapter = { id: "primary", type: "discord", sendText: vi.fn(async (_chat: string, _text: string, _opts: any) => {
+      if (late) await wait;
+      return sent;
+    }), editMessageRemoveButtons: vi.fn(async () => {}) };
+    fm.worlds.set("primary", { groupId: guild, adapter, channelConfig: config });
+    fm.adapters.set("primary", adapter);
+    vi.spyOn(fm, "markStatusDirty").mockImplementation(() => {});
+    vi.spyOn(fm, "emitSseEvent").mockImplementation(() => {});
+    const ctl = fm.subTopics();
+    const create = vi.fn(async (_args: unknown, sub: any) => {
+      const error = sub.admit();
+      return error ? { error } : { name: sub.name };
+    });
+    Object.assign(ctl.host, { create, tell: vi.fn(async () => true), event: vi.fn() });
+    const { id } = ctl.propose("dev", { title: "Check", summary: "private summary", brief: "private brief" });
+    await Promise.resolve();
+    const click = async (action = "start", user = "1", more = {}, source = adapter) => {
+      const ack = vi.fn();
+      const humanOrigin = nativeHumanOrigin("discord", "primary", user, "Operator", false, null,
+        { anchor: message, event: "event" }, { kind: "guild", id: guild, roomId: room });
+      await fm.receiveAdapterCallback({ ...sent, callbackData: "subtopic:" + id + ":" + action, userId: user,
+        humanOrigin, clickedButtonPresent: true, ack, ...more }, "primary", source, () => true);
+      return ack.mock.calls[0]?.[0];
+    };
+    return { fm, dev, adapter, ctl, id, click, config, create, release };
+  }
+
+  it("uses the web controller once, with the summary, and retires both views", async () => {
+    const h = await proposal();
+    const [where, text, opts] = h.adapter.sendText.mock.calls[0]!;
+    expect(where).toBe(guild);
+    expect(text).not.toContain("private");
+    expect(opts).toMatchObject({ threadId: room, allowedMentions: { parse: [] },
+      replyButtons: ["start", "decline"].map(a => ({ id: "subtopic:" + h.id + ":" + a })) });
+    const rev = h.fm.subTopicProposalsRev;
+    const starting = h.click();
+    expect(await h.ctl.answer(h.id, "dev", "decline", "Web")).toHaveProperty("error");
+    await starting;
+    expect(h.ctl.proposal(h.id)).toMatchObject({ state: "started", by: "Operator" });
+    expect(h.ctl.host.tell.mock.calls[0][1]).toContain("private summary");
+    expect(h.fm.subTopicProposalsRev).toBeGreaterThan(rev);
+    expect(h.adapter.editMessageRemoveButtons).toHaveBeenCalledWith(guild, message, expect.stringContaining("Check"), room);
+    expect(await h.click()).toBeTruthy();
+    expect(h.create).toHaveBeenCalledOnce();
+  });
+
+  it("a web answer while the Discord post is in flight settles the late message", async () => {
+    const h = await proposal(true);
+    await h.ctl.answer(h.id, "dev", "decline", "Web");
+    h.release();
+    await vi.waitFor(() => expect(h.adapter.editMessageRemoveButtons).toHaveBeenCalledOnce());
+    expect(await h.click()).toBeTruthy();
+    expect(h.create).not.toHaveBeenCalled();
+  });
+
+  it("privately refuses non-admin, missing origin, copied and stale clicks without consuming the proposal", async () => {
+    const h = await proposal();
+    expect(await h.click("decline", "2")).toBeTruthy();
+    for (const bad of [{ humanOrigin: undefined }, { clickedButtonPresent: false }, { messageId: "other" },
+      { threadId: "other" }, { chatId: "other" }, { userId: "2" }]) expect(await h.click("start", "1", bad)).toBeTruthy();
+    expect(await h.click("start", "1", {}, { ...h.adapter })).toBeTruthy();
+    h.dev.topic_id = "another";
+    expect(await h.click()).toBeTruthy();
+    h.dev.topic_id = room;
+    expect(h.ctl.proposal(h.id).state).toBe("pending");
+    expect(h.adapter.sendText).toHaveBeenCalledOnce();
+    expect(h.adapter.editMessageRemoveButtons).not.toHaveBeenCalled();
+    await h.click("decline");
+    expect(h.ctl.proposal(h.id).state).toBe("declined");
+    expect(h.adapter.editMessageRemoveButtons).toHaveBeenCalledOnce();
+    expect(await h.ctl.answer(h.id, "dev", "start", "Web")).toHaveProperty("error");
+    expect(h.create).not.toHaveBeenCalled();
+  });
+
+  it("checks the native guild even when the adapter normalized chatId, and rejects a replacement parent", async () => {
+    const h = await proposal();
+    const humanOrigin = nativeHumanOrigin("discord", "primary", "1", "Operator", false, null,
+      { anchor: message, event: "event" }, { kind: "guild", id: "other", roomId: room });
+    expect(await h.click("start", "1", { humanOrigin })).toBeTruthy();
+    expect(h.ctl.proposal(h.id).state).toBe("pending");
+    h.dev.agent_nonce = "replacement";
+    expect(await h.click()).toBeTruthy();
+    expect(h.create).not.toHaveBeenCalled();
+    expect(h.adapter.editMessageRemoveButtons).not.toHaveBeenCalled();
+  });
+
+  it("persists the bound message and the first answer across controller restarts", async () => {
+    const h = await proposal();
+    h.fm.subTopicsCtl = null;
+    await h.click("decline");
+    expect(h.adapter.editMessageRemoveButtons).toHaveBeenCalledOnce();
+    h.fm.subTopicsCtl = null;
+    expect(h.fm.subTopics().proposal(h.id).state).toBe("declined");
+    expect(await h.click()).toBeTruthy();
+  });
+
+  it("rechecks admin at commit, and leaves a refused start pending", async () => {
+    const h = await proposal();
+    const original = h.create.getMockImplementation()!;
+    h.create.mockImplementationOnce((args, sub) => { h.config.access.allowed_users = []; return original(args, sub); });
+    expect(await h.click()).toBeTruthy();
+    expect(h.create).toHaveBeenCalledOnce();
+    expect(h.ctl.proposal(h.id).state).toBe("pending");
+    expect(h.adapter.editMessageRemoveButtons).not.toHaveBeenCalled();
+  });
+
+  it("enforces the existing open-child cap", async () => {
+    const h = await proposal();
+    for (let n = 1; n <= 3; n++) h.fm.fleetConfig.instances["dev-sub" + n] = { parent: "dev", sub_topic: { ...record } };
+    expect(await h.click()).toBeTruthy();
+    expect(h.create).not.toHaveBeenCalled();
+    expect(h.ctl.proposal(h.id).state).toBe("pending");
+  });
 });

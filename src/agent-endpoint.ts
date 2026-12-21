@@ -78,6 +78,7 @@ const OP_MAP: Record<string, string> = {
   "hub-room-history":"hub_room_history",
   "hub-room-members": "hub_room_members",
   "hub-people-search": "hub_people_search",
+  "send-to-assistant": "send_to_assistant",
   send: "send_to_instance",
   delegate: "delegate_task",
   "hub-owner-note": "hub_owner_note",
@@ -104,6 +105,8 @@ const OP_MAP: Record<string, string> = {
   teardown: "teardown_deployment",
   "deploy-list": "list_deployments",
 };
+
+export const agentEndpointOps = Object.freeze([...new Set([...Object.keys(OP_MAP), ...Object.keys(EARLY_AGENT_OP_TOOLS)])]);
 
 /** Schedule/decision/task ops handled separately (they go through fleet-manager CRUD methods) */
 type CrudHandler = (ctx: OutboundContext, instance: string, args: Record<string, unknown>) => Promise<unknown>;
@@ -147,7 +150,8 @@ export interface AgentEndpointContext extends OutboundContext {
 
 const DURABLE_HTTP_TOOLS = new Set([
   "hub_room_post",
-  "send_to_instance",
+  "hub_set_intro",
+  "send_to_assistant", "send_to_instance",
   "broadcast",
   "report_result",
   "delegate_task",
@@ -443,7 +447,7 @@ async function dispatchOwnedAgentOperation(
 
   // Decision CRUD
   if (op.startsWith("decision-")) {
-    const subOp = op.replace("decision-", "");
+    const subOp = op === "decision-create" ? "post" : op.replace("decision-", "");
     return ctx.handleDecisionCrudHttp(instance, subOp, args);
   }
 

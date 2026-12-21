@@ -21,8 +21,11 @@ function migrateMountHeads(db: Database.Database): void {
   }
 }
 
-async function openStream(base: string, cookie: string, signal: AbortSignal) {
-  const response = await fetch(base + "/hub/v1/rooms/events?postUnread=1", { headers: { Cookie: cookie }, signal });
+// Only standalone cursor blocks differ. Keep the entire dispatched wire byte comparison.
+const withoutIds = (wire: string) => wire.replace(/^id: [a-f0-9-]{36}\n\n/gm, "");
+
+async function openStream(base: string, cookie: string, signal: AbortSignal, last?: string) {
+  const response = await fetch(base + "/hub/v1/rooms/events?postUnread=1", { headers: { Cookie: cookie, ...(last ? { "Last-Event-ID": last } : {}) }, signal });
   expect(response.status).toBe(200);
   const reader = response.body!.getReader();
   let wire = "";
@@ -79,6 +82,21 @@ describe("mounted room stream authority", () => {
     await new Promise<void>(resolve => setImmediate(resolve));
     expect(disconnect).toHaveBeenCalledOnce();
     expect(authority.enroll(authority.beginProof()!, proof, vi.fn())?.current()).toBe(true);
+  });
+
+  it("renews the session proof without extending a direct proof past the owner's eligibility deadline", () => {
+    const { authority, setTime } = rig();
+    const start = authority.beginProof()!;
+    const session = authority.enroll(start, proof, vi.fn())!;
+    const direct = authority.enroll(start, { ...proof,
+      direct: { room: "direct", grant: "g", exposure: "e", owner: "bob" } }, vi.fn())!;
+    setTime(proof.deadline - 1);
+    expect(direct.current()).toBe(true);
+    session.renew(300);
+    direct.renew(300);
+    setTime(proof.deadline);
+    expect(session.current()).toBe(true);
+    expect(direct.current()).toBe(false);
   });
 
   it("refuses at the exact deadline and retires all streams after clock setback", () => {
@@ -319,7 +337,11 @@ it("retires a stream at socket backpressure and drops its following frames", asy
     await mountAuthority(hub);
     const person = personKeyString(hub.addPerson("viewer"));
     const [admin, viewer] = await Promise.all([hub.signIn("admin"), hub.signIn("viewer")]);
-    const room = (await hub.call(admin, "POST", "/hub/v1/rooms", { name: "Full socket", people: [person] })).json.room.id;
+    const others = Array.from({ length: 6 }, (_, i) => "fanout" + i);
+    const people = [person, ...others.map(login => personKeyString(hub.addPerson(login)))];
+    const room = (await hub.call(admin, "POST", "/hub/v1/rooms", { name: "Full socket", people })).json.room.id;
+    const readers = [];
+    for (const login of others) readers.push(await openStream(hub.base, (await hub.signIn(login)).cookie, signal));
     let writes = 0;
     hub.server.prependOnceListener("request", (_req, res) => {
       const write = res.write;
@@ -331,14 +353,26 @@ it("retires a stream at socket backpressure and drops its following frames", asy
     });
     const stream = await openStream(hub.base, viewer.cookie, signal);
     await stream.until(": connected");
-    const path = `/hub/v1/rooms/${room}/messages`;
-    for (const text of ["Last accepted frame", "Must never be written"]) {
-      expect((await hub.call(admin, "POST", path, { text, idempotencyKey: randomUUID() })).status).toBe(200);
-    }
-    const tail = await stream.remaining();
-    expect(tail).toContain("Last accepted frame");
-    expect(tail).not.toContain("Must never be written");
-    expect(writes).toBe(1);
+    const sibling = await openStream(hub.base, viewer.cookie, signal);
+    const sender = await openStream(hub.base, admin.cookie, signal);
+    const encoded = vi.spyOn(JSON, "stringify");
+    try {
+      const path = `/hub/v1/rooms/${room}/messages`;
+      for (const text of ["Last accepted frame", "Must never be written"]) {
+        expect((await hub.call(admin, "POST", path, { text, idempotencyKey: randomUUID() })).status).toBe(200);
+      }
+      const tail = await stream.remaining();
+      expect(tail).toContain("Last accepted frame");
+      expect(tail).not.toContain("Must never be written");
+      expect(writes).toBe(1);
+      const delivered = await sibling.until("Must never be written");
+      expect(delivered.indexOf("Last accepted frame")).toBeGreaterThan(-1);
+      expect(delivered.indexOf("Last accepted frame")).toBeLessThan(delivered.indexOf("Must never be written"));
+      expect(delivered).toContain('"unread":2');
+      expect(await sender.until("Must never be written")).toContain('"unread":0');
+      for (const reader of readers) expect(await reader.until("Must never be written")).toContain('"unread":2');
+      expect(encoded.mock.calls.filter(([v]) => v?.message?.text === "Last accepted frame" && v?.roomId === room)).toHaveLength(1);
+    } finally { encoded.mockRestore(); }
   } finally { await hub.close(); }
 });
 
@@ -419,10 +453,10 @@ it("projects the same posted and read frames as the fresh path for an admitted v
     const path = `/hub/v1/rooms/${room}`;
     expect((await hub.call(admin, "POST", path + "/messages", { text, idempotencyKey: randomUUID() })).status).toBe(200);
     const [fastPost, freshPost] = await Promise.all([fast.until(text), fresh.until(text)]);
-    expect(fastPost).toBe(freshPost);
+    expect(withoutIds(fastPost)).toBe(withoutIds(freshPost));
     expect((await hub.call(viewer, "POST", path + "/read", {})).status).toBe(200);
     const [fastRead, freshRead] = await Promise.all([fast.until('"unread":0'), fresh.until('"unread":0')]);
-    expect(fastRead).toBe(freshRead);
+    expect(withoutIds(fastRead)).toBe(withoutIds(freshRead));
   } finally { await hub.close(); }
 });
 
@@ -497,4 +531,269 @@ it("disconnects an idle viewer on directory revocation without a member-link fra
     expect(await stream.remaining()).not.toContain("event: message.added");
     expect([401, 403]).toContain((await hub.call(viewer, "GET", "/hub/v1/rooms?v=2")).status);
   } finally { await hub.close(); }
+});
+
+it("fences pending direct enrollment and queued writes when a direct authority source narrows", async () => {
+  const hub = await s3bRig({ realAudit: true });
+  try {
+    const { db } = hub;
+    migrateMountHeads(db);
+    const { authority } = rig();
+    expect(installRoomStreamTriggers(db, authority)).toBe(true);
+    const owner = personKeyString(hub.addPerson("owner", "Owner"));
+    await hub.signIn("owner");
+    db.prepare(`INSERT INTO hub_exposures(id,fleet_id,owner,display_name,revision,state,data_view_id,allowed_tools,policy_digest,updated_at)
+      VALUES ('e','fleet',?,'Agent',1,'published','v','[]','digest',1)`).run(owner);
+    db.prepare(`INSERT INTO hub_grants(id,revision,owner,exposure_id,exposure_revision,approved_by,approved_at,subject,permissions,starts_at,expires_at,state)
+      VALUES ('g',1,?,'e',1,?,1,'alice','[]',1,200,'active')`).run(owner, owner);
+    db.prepare(`INSERT INTO hub_rooms(id,asker,exposure_id,owner_at_creation,grant_id,state,created_at)
+      VALUES ('direct','alice','e',?,'g','active',1)`).run(owner);
+    const direct = { ...proof, direct: { room: "direct", grant: "g", exposure: "e", owner } };
+    const group = authority.enroll(authority.beginProof()!, proof, vi.fn())!;
+    for (const sql of [
+      "UPDATE hub_rooms SET state='held' WHERE id='direct'",
+      "UPDATE hub_grants SET state='revoked' WHERE id='g'",
+      "UPDATE hub_exposures SET sharing_paused=1 WHERE id='e'",
+      "UPDATE hub_people SET status='unknown' WHERE person=?",
+    ]) {
+      const start = authority.beginProof()!;
+      const queued = authority.enroll(start, direct, vi.fn())!;
+      db.exec("SAVEPOINT narrow");
+      try {
+        expect(db.prepare(sql).run(...(sql.includes("?") ? [owner] : [])).changes).toBe(1);
+        expect(queued.current(), sql).toBe(false);
+        expect(authority.enroll(start, direct, vi.fn()), sql).toBeNull();
+        expect(group.current(), sql).toBe(true);
+      } finally { db.exec("ROLLBACK TO narrow; RELEASE narrow"); }
+      expect(queued.current()).toBe(false);
+    }
+  } finally { await hub.close(); }
+});
+
+it("shares group updates only between proven tabs of one viewer and matches fresh bytes", async () => {
+  const hub = await s3bRig({ realAudit: true });
+  const signal = AbortSignal.timeout(9000);
+  const subscribe = vi.spyOn(HubGroupRooms.prototype, "subscribe");
+  const fast = vi.spyOn(HubGroupRooms.prototype, "streamEvent");
+  const fresh = vi.spyOn(HubGroupRooms.prototype, "event");
+  try {
+    const authority = await mountAuthority(hub);
+    const person = personKeyString(hub.addPerson("reader"));
+    const admin = await hub.signIn("admin"), viewer = await hub.signIn("reader");
+    const roomId = (await hub.call(admin, "POST", "/hub/v1/rooms", { name: "Parity", people: [person] })).json.room.id;
+    const open = () => openStream(hub.base, viewer.cookie, signal);
+    const tabs = [await open(), await open()];
+    hub.httpDeps.roomStreamAuthority = () => undefined;
+    tabs.push(await open());
+    hub.httpDeps.roomStreamAuthority = () => authority;
+    const rooms = subscribe.mock.contexts[0] as HubGroupRooms;
+    const compare = async (marker: string) => {
+      const frames = await Promise.all(tabs.map(tab => tab.until(marker)));
+      expect(frames[0]).not.toBe(frames[1]);
+      expect(withoutIds(frames[0])).toBe(withoutIds(frames[2]));
+      expect(withoutIds(frames[1])).toBe(withoutIds(frames[2]));
+    };
+    const post = await hub.call(admin, "POST", `/hub/v1/rooms/${roomId}/messages`,
+      { text: "shared-event", idempotencyKey: randomUUID() });
+    expect(post.status).toBe(200);
+    await compare("shared-event");
+    const message = { id: post.json.id, sequence: 100, text: "placeholder", stage: "queued" };
+    const update = { type: "message.updated", roomId, sequence: 100, data: { roomId, message } } as const;
+    rooms.publish(update);
+    await compare("placeholder");
+    expect(fast.mock.calls.filter(call => call[1] === update)).toHaveLength(2);
+    expect(fresh.mock.calls.filter(call => call[1] === update)).toHaveLength(1);
+    const [member, , snapshot, route] = fast.mock.calls.find(call => call[1] === update)!;
+    expect(route.cached?.data).toBe(update.data);
+    // A writer between tabs can change visibility without changing membership.
+    const lineage = hub.db.prepare("UPDATE hub_room_post_lineage SET audience_sequence=? WHERE post_id=?");
+    expect(lineage.run(member.joined_sequence - 1, post.json.id).changes).toBe(1);
+    expect(rooms.streamEvent(member, update, snapshot, route)).toBeNull();
+    expect(lineage.run(100, post.json.id).changes).toBe(1);
+    expect(rooms.streamEvent(member, update, snapshot, route)).toBe(update.data);
+    expect(rooms.streamEvent({ ...member, id: randomUUID() }, update, snapshot, route)).toBeUndefined();
+    for (const extra of [{ buttons: { poll: true } }, { reactions: [{ count: 2 }] }, { removed: "author" }]) {
+      rooms.publish({ ...update, data: { roomId, message: { ...message, ...extra } } });
+      await compare('"' + Object.keys(extra)[0] + '":');
+    }
+    rooms.publish({ ...update, data: { roomId, message: { ...message, text: "hidden", answerTo: randomUUID() } } });
+    for (const type of ["presence.changed", "member.changed", "room.changed"] as const) {
+      rooms.publish({ type, roomId, data: { roomId } });
+      await compare("event: " + type);
+    }
+    expect(await tabs[0]!.until("event: room.changed")).not.toContain("hidden");
+    const insert = hub.db.prepare(`INSERT INTO hub_room_posts(id,room_id,sequence,author_kind,author_id,
+      author_subject,author_name,content_ref,digest,mentions,created_at) VALUES(?,?,?,'person','author','other','Reader','ref','digest','[]',1)`);
+    hub.db.transaction(() => {
+      for (let i = 0; i < 1025; i++) insert.run(randomUUID(), roomId, 200 + i);
+    })();
+    const overflow = { type: "unread.changed", roomId, data: { roomId } } as const;
+    rooms.publish(overflow);
+    await compare('"unread":1026');
+    expect(fresh.mock.calls.filter(call => call[1] === overflow)).toHaveLength(3);
+    rooms.publish({ type: "room.changed", roomId, removedPerson: person, data: { roomId, removed: true } });
+    await compare('"removed":true');
+    expect(fast.mock.calls.some(call => call[1].removedPerson)).toBe(false);
+  } finally {
+    subscribe.mockRestore(); fast.mockRestore(); fresh.mockRestore();
+    await hub.close();
+  }
+});
+
+it("replays a missed group post before live updates and refuses a foreign or revoked cursor", async () => {
+  const hub = await s3bRig({ realAudit: true });
+  const stop = new AbortController();
+  const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(8000)]);
+  try {
+    await mountAuthority(hub);
+    const person = personKeyString(hub.addPerson("reader"));
+    const admin = await hub.signIn("admin"), viewer = await hub.signIn("reader");
+    const id = (await hub.call(admin, "POST", "/hub/v1/rooms", { name: "Replay", people: [person] })).json.room.id;
+    const post = async (text: string) => expect((await hub.call(admin, "POST", `/hub/v1/rooms/${id}/messages`,
+      { text, idempotencyKey: randomUUID() })).status).toBe(200);
+    const first = new AbortController();
+    const stream = await openStream(hub.base, viewer.cookie, AbortSignal.any([first.signal, signal]));
+    const cursor = (await stream.until("id: ")).match(/^id: (.+)$/m)![1];
+    first.abort();
+    await post("missed text");
+    const foreign = await openStream(hub.base, admin.cookie, signal, cursor);
+    expect(await foreign.until("room.resume")).toContain('{"complete":false}');
+    const resumed = await openStream(hub.base, viewer.cookie, signal, cursor);
+    await post("live text");
+    const wire = await resumed.until("live text");
+    expect(wire).toMatch(/missed text[\s\S]*event: room.resume\ndata: {"complete":true}\n\nid: [^\n]+\n\n[\s\S]*live text/);
+    expect(wire.match(/missed text/g)).toHaveLength(1);
+    expect(wire).toContain('"unread":');
+    const last = [...wire.matchAll(/^id: (.+)$/gm)].at(-1)![1];
+    hub.db.prepare("DELETE FROM hub_room_members WHERE room_id=? AND subject=?").run(id, person);
+    await post("hidden text");
+    const denied = await openStream(hub.base, viewer.cookie, signal, last);
+    const fallback = await denied.until("room.resume");
+    expect(fallback).toContain('{"complete":false}');
+    expect(fallback).not.toContain("hidden text");
+  } finally { stop.abort(); await hub.close(); }
+});
+
+it.each(["epoch", "missing-post", "unrecordable", "routing"] as const)(
+  "never signals complete after a replay gap (%s)", async fault => {
+    const hub = await s3bRig({ realAudit: true });
+    const stop = new AbortController();
+    const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(5000)]);
+    const attach = HubGroupRooms.prototype.subscribe;
+    const subscribe = vi.spyOn(HubGroupRooms.prototype, "subscribe");
+    try {
+      const authority = await mountAuthority(hub);
+      const admin = await hub.signIn("admin");
+      const roomId = (await hub.call(admin, "POST", "/hub/v1/rooms", { name: "Gap", people: [] })).json.room.id;
+      const stream = await openStream(hub.base, admin.cookie, signal);
+      const cursor = (await stream.until("id: ")).match(/^id: (.+)$/m)![1];
+      const rooms = subscribe.mock.contexts[0] as HubGroupRooms;
+      if (fault === "epoch") {
+        // Invalidate after journal selection but before the empty replay's
+        // promise continuation. Neither stream is itself marked for close.
+        subscribe.mockImplementationOnce((person, listener) => {
+          const off = attach.call(rooms, person, listener);
+          authority.invalidate("person", "other");
+          return off;
+        });
+      } else if (fault === "routing") {
+        const prepare = vi.spyOn(hub.db, "prepare").mockImplementationOnce(() => { throw Error("routing failed"); });
+        try {
+          rooms.publish({ type: "member.changed", roomId, data: { roomId } });
+          expect(prepare).toHaveBeenCalled();
+        } finally { prepare.mockRestore(); }
+      } else {
+        const message = fault === "missing-post" ? { id: randomUUID() } : {};
+        rooms.publish({ type: "message.updated", roomId, sequence: 1, data: { roomId, message } });
+      }
+      const reconnected = await openStream(hub.base, admin.cookie, signal, cursor);
+      const wire = await reconnected.until("event: room.resume");
+      expect(wire).toContain('event: room.resume\ndata: {"complete":false}');
+      expect(wire).not.toContain("event: message.updated");
+    } finally {
+      stop.abort();
+      subscribe.mockRestore();
+      await hub.close();
+    }
+  },
+);
+
+it("replays one group post only to the tab whose own history floor permits it", async () => {
+  const hub = await s3bRig({ realAudit: true });
+  const stop = new AbortController();
+  const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(5000)]);
+  try {
+    await mountAuthority(hub);
+    const people = ["early", "late"].map(name => personKeyString(hub.addPerson(name)));
+    const admin = await hub.signIn("admin");
+    const viewers = [await hub.signIn("early"), await hub.signIn("late")];
+    const id = (await hub.call(admin, "POST", "/hub/v1/rooms", { name: "Floors", people })).json.room.id;
+    const post = await hub.call(admin, "POST", `/hub/v1/rooms/${id}/messages`,
+      { text: "only for early", idempotencyKey: randomUUID() });
+    const sequence = hub.db.prepare("SELECT sequence FROM hub_room_posts WHERE id=?").pluck().get(post.json.id) as number;
+    hub.db.prepare("UPDATE hub_room_members SET joined_sequence=? WHERE room_id=? AND subject=?")
+      .run(sequence + 1, id, people[1]);
+    const subscribe = vi.spyOn(HubGroupRooms.prototype, "subscribe");
+    try {
+      const first = new AbortController();
+      const cursors = await Promise.all(viewers.map(async v => {
+        const stream = await openStream(hub.base, v.cookie, AbortSignal.any([signal, first.signal]));
+        return (await stream.until("id: ")).match(/^id: (.+)$/m)![1];
+      }));
+      first.abort();
+      const rooms = subscribe.mock.contexts[0] as HubGroupRooms;
+      rooms.publish({ type: "message.updated", roomId: id, sequence,
+        data: { roomId: id, message: { id: post.json.id, text: "discard producer bytes" } } });
+      const [early, late] = await Promise.all(viewers.map(async (v, i) =>
+        (await openStream(hub.base, v.cookie, signal, cursors[i])).until("room.resume")));
+      expect(early).toContain("only for early");
+      expect(early).not.toContain("discard producer bytes");
+      expect(early).toContain('{"complete":true}');
+      expect(late).not.toContain("event: message.updated");
+      expect(late).not.toContain("only for early");
+      expect(late).toContain('{"complete":false}');
+    } finally { subscribe.mockRestore(); }
+  } finally { stop.abort(); await hub.close(); }
+});
+
+it("withholds a pending group post when policy changes after enrollment without a membership change", async () => {
+  const hub = await s3bRig({ realAudit: true });
+  const stop = new AbortController();
+  const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(5000)]);
+  const attach = HubGroupRooms.prototype.subscribe;
+  const subscribe = vi.spyOn(HubGroupRooms.prototype, "subscribe");
+  try {
+    const authority = await mountAuthority(hub);
+    const person = personKeyString(hub.addPerson("reader"));
+    const admin = await hub.signIn("admin"), viewer = await hub.signIn("reader");
+    const roomId = (await hub.call(admin, "POST", "/hub/v1/rooms", { name: "Policy", people: [person] })).json.room.id;
+    const first = new AbortController();
+    const stream = await openStream(hub.base, viewer.cookie, AbortSignal.any([signal, first.signal]));
+    const cursor = (await stream.until("id: ")).match(/^id: (.+)$/m)![1];
+    first.abort();
+    const text = "pending before policy change";
+    expect((await hub.call(admin, "POST", `/hub/v1/rooms/${roomId}/messages`,
+      { text, idempotencyKey: randomUUID() })).status).toBe(200);
+
+    const epoch = authority.beginProof();
+    const version = hub.store.readVersion().revocationVersion;
+    subscribe.mockImplementationOnce(function (this: HubGroupRooms, subject, listener) {
+      const off = attach.call(this, subject, listener);
+      hub.store.mutate({ at: Date.now(), requestId: randomUUID(), actor: { kind: "local-host" },
+        action: "test.policy-changed", result: "completed" }, state => { state.revocationVersion++; });
+      return off;
+    });
+    const reconnected = await openStream(hub.base, viewer.cookie, signal, cursor);
+    const wire = await reconnected.until("event: room.resume");
+    expect(hub.store.readVersion().revocationVersion).toBe(version + 1);
+    expect(authority.beginProof()).toBe(epoch);
+    expect(wire).not.toContain("event: message.added");
+    expect(wire).not.toContain(text);
+    expect(wire).toContain('event: room.resume\ndata: {"complete":false}');
+    expect(wire).not.toContain('{"complete":true}');
+  } finally {
+    stop.abort();
+    subscribe.mockRestore();
+    await hub.close();
+  }
 });

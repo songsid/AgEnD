@@ -45,7 +45,7 @@ export const DASHBOARD_FEATURE_TOOLS: Readonly<Record<DashboardFeature, readonly
     "set_web_ambient", "clear_web_ambient",
   ],
   task_board: ["task"],
-  web_settings: ["get_web_settings", "set_web_settings"],
+  web_settings: ["get_web_settings", "set_web_settings", "quick_replies"],
   office: ["office_view", "office_set"],
   // #2692: the skin packs (everyone's), and which pack a stored office is drawn in.
   office_packs: ["office_pack_check", "office_pack_upload", "office_pack_delete", "office_pack_restore", "office_pack_list", "office_set_style"],

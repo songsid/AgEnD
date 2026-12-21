@@ -1,9 +1,14 @@
 import { once } from "node:events";
 import { createServer, type Socket } from "node:net";
 
+function decodeQuoted(value: string) {
+  return Buffer.from(value.replace(/=\n/g, "").replace(/=([0-9A-F]{2})/g,
+    (_, hex) => String.fromCharCode(parseInt(hex, 16))), "latin1").toString();
+}
+
 export async function fakeSmtp({ advertiseAuth = false } = {}) {
   const commands: string[] = [];
-  const sockets = new Set<Socket>(), received: { to: string; subject: string; text: string; mime: string }[] = [];
+  const sockets = new Set<Socket>(), received: { to: string; subject: string; text: string; html: string; mime: string }[] = [];
   let reject = false;
   const server = createServer(socket => {
     sockets.add(socket);
@@ -22,11 +27,19 @@ export async function fakeSmtp({ advertiseAuth = false } = {}) {
           const boundary = data.indexOf("");
           const header = data.slice(0, boundary).join("\n").replace(/\n[ \t]+/g, " ");
           const body = data.slice(boundary + 1).join("\n");
-          const text = /Content-Transfer-Encoding: base64/i.test(header) ? Buffer.from(body, "base64").toString()
-            : /Content-Transfer-Encoding: quoted-printable/i.test(header)
-              ? Buffer.from(body.replace(/=\n/g, "").replace(/=([0-9A-F]{2})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16))), "latin1").toString()
-              : body;
-          if (!reject) received.push({ to, subject: /^Subject: (.*)$/im.exec(header)?.[1] ?? "", text, mime: data.join("\r\n") });
+          const delimiter = /boundary="([^"]+)"/i.exec(header)?.[1];
+          const parts = delimiter ? body.split("--" + delimiter).slice(1, -1) : [header + "\n\n" + body];
+          const part = (type: string) => {
+            const raw = parts.find(p => p.toLowerCase().includes("content-type: " + type));
+            if (!raw) return "";
+            const split = raw.indexOf("\n\n"), headers = raw.slice(0, split), value = raw.slice(split + 2).trimEnd();
+            if (/Content-Transfer-Encoding: base64/i.test(headers)) return Buffer.from(value, "base64").toString();
+            return /Content-Transfer-Encoding: quoted-printable/i.test(headers) ? decodeQuoted(value) : value;
+          };
+          const subject = (/^Subject: (.*)$/im.exec(header)?.[1] ?? "").replace(/\?=\s+=\?/g, "?==?")
+            .replace(/=\?UTF-8\?([BQ])\?([^?]+)\?=/gi, (_, encoding, word) =>
+              encoding.toUpperCase() === "B" ? Buffer.from(word, "base64").toString() : decodeQuoted(word.replaceAll("_", " ")));
+          if (!reject) received.push({ to, subject, text: part("text/plain"), html: part("text/html"), mime: data.join("\r\n") });
           data = undefined;
           socket.write(reject ? "451 synthetic relay failure\r\n" : "250 accepted\r\n");
         } else if (/^(EHLO|HELO) /i.test(line)) {

@@ -80,7 +80,9 @@ describe("M-3526: shorter words, the same schemas", () => {
     // #5051 adds 0.3 KB (create_instance and deploy_template reports_to, which defaults to the creator): 67,933 bytes measured.
     // Merged with release/2.3.5-alpha at 3d009aad (list_instances' "crashed" status and others): 68,000 bytes measured.
     // M-4350 PR 2 adds 0.9 KB (propose_sub_topic: an agent offers a person a sub-topic chat): 68,940 bytes measured.
-    expect(Buffer.byteLength(JSON.stringify(menu("general")))).toBeLessThan(69_200);
+    // 2026-12-17 #5422 adds send_to_assistant (+469 bytes). General measured 68,990 → 69,459, worker 45,476 → 45,945.
+    // 2026-12-18 #5444 adds quick_replies (+565 bytes). General 69,459 → 70,024, worker unchanged at 45,945.
+    expect(Buffer.byteLength(JSON.stringify(menu("general")))).toBeLessThan(70_225);
   });
   it("the task tool tells an agent how to point at a card (#M-3, not a URL) in one sentence — what it costs: tests/task-card-ref-hint.test.ts", () => {
     const description = TOOLS.find(t => t.name === "task")!.description!;

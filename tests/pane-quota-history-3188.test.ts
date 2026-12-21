@@ -1,8 +1,9 @@
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readdirSync, appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import Database from "better-sqlite3";
+import { codexLocation, reserveCodexProcess } from "../src/codex-holders.js";
 import { Daemon } from "../src/daemon.js";
 import { CodexBackend } from "../src/backend/codex.js";
 import { GrokBackend } from "../src/backend/grok.js";
@@ -72,6 +73,26 @@ function setup(kind: "codex" | "grok", pane: string) {
   };
   return { d, backend, instance, state, tmux, quota, scan, admit, saved, spawn, record, path, logger, monitor };
 }
+
+describe("Codex pane lifetime at the spawn boundary", () => {
+  it.each([false, true])("reserves before launch and records the pane PID (reuse=%s)", async reuse => {
+    const { d, tmux, instance, spawn } = setup("codex", OLD);
+    const root = dirname(instance), location = codexLocation(join(root, "codex"));
+    const dir = join(root, "codex-holders");
+    const receipts = () => readdirSync(dir).map(file => JSON.parse(readFileSync(join(dir, file), "utf8")));
+    d.reserveCodexProcess = () => reserveCodexProcess(root, location);
+    const launch = vi.fn(async () => {
+      expect(receipts()).toMatchObject([{ location, keeper: false, pid: null }]);
+      return "@9";
+    });
+    if (reuse) tmux.respawnWindow.mockImplementation(async () => { await launch(); });
+    else tmux.createWindow.mockImplementation(launch);
+    vi.spyOn(TmuxManager, "getPanePid").mockResolvedValue(424242);
+    await spawn(reuse);
+    expect(launch).toHaveBeenCalledOnce();
+    expect(receipts()).toMatchObject([{ location, keeper: false, pid: 424242 }]);
+  });
+});
 
 describe("quota history at the actual resume admission boundary", () => {
   it("keeps the requested thread identity when its indexed rollout is missing", async () => {

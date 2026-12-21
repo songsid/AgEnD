@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { measureSyncWork } from "../src/sync-work-attribution.js";
 import { startStallReporter, type StallReporter } from "../src/stall-reporter.js";
 
 const dirs: string[] = [];
@@ -23,9 +24,10 @@ describe.skipIf(process.platform !== "linux")("the stall reporter (#3009)", () =
     const log = join(tmp(), "daemon.log");
     reporters.push(startStallReporter({ logFile: log, stallMs: 400, checkMs: 50, heartbeatMs: 50 })!);
     await sleep(300);                                               // the worker is up and has seen heartbeats
-    blockMainThread(1_500);
+    measureSyncWork("boot.chatRestore", () => blockMainThread(1_500));
     // Written while the main thread was blocked: it cannot have been this thread that wrote it.
     const during = read(log);
+    expect(during).toContain("step=boot.chatRestore");
     // The call number is the architecture's (#3017 review, Prism P3): futex is 202 on x86_64, 98 on arm64.
     expect(during).toMatch(/ERROR: The fleet's main thread has not run for \d+ s \(#3009 stall report\): state=S wchan=\S+ syscall=\d+ /);
     const futex = ({ x64: "202", arm64: "98" } as Record<string, string>)[process.arch];

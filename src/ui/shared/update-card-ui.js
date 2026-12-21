@@ -46,6 +46,8 @@ register("updatecard", {
     noChange: "Nothing changed.", readFailed: "Couldn't read the update settings, so they can't be changed here right now.", readRetry: "Try again",
     settingsLabel: "When AgEnD updates", pending: "Waiting for confirmation: this lets updates go ahead sooner.", applied: "Confirmed and saved.",
     advanced: "Advanced", pin: "Pin to a version", pinHint: "No update is offered while a version is pinned. Leave empty for none.",
+    compatibility: "Automatic compatibility updates",
+    compatibilityHint: "If Claude Code has a serious compatibility issue, AgEnD updates on your channel after waiting up to six hours for the Fleet to go idle. AgEnD also updates outdated Codex versions. Pinning AgEnD pauses both updates.",
     maxWait: "Longest wait for idle (hours)", maxWaitHint: "After this, AgEnD asks again instead of waiting (1–168, default 24).",
     days: "Sun,Mon,Tue,Wed,Thu,Fri,Sat",
     c_checkout: "AgEnD runs from a source checkout, not from an install npm updates. Update it with git.",
@@ -123,6 +125,8 @@ register("updatecard", {
     noChange: "沒有變更。", readFailed: "讀不到更新設定，所以現在無法在這裡修改。", readRetry: "再試一次",
     settingsLabel: "AgEnD 何時更新", pending: "等待確認中：這項變更會讓更新提早進行。", applied: "已確認並儲存。",
     advanced: "進階", pin: "固定在某個版本", pinHint: "固定版本時不會提供任何更新。留空表示不固定。",
+    compatibility: "自動相容性更新",
+    compatibilityHint: "當 Claude Code 有嚴重的相容性問題時，AgEnD 會等 Fleet 閒置後（最多等六小時），在你目前的管道更新到新版。過舊的 Codex 也會一併更新。固定 AgEnD 版本會暫停這兩種自動更新。",
     maxWait: "等 Agent 閒下來的上限（小時）", maxWaitHint: "超過之後，AgEnD 會再問你，而不是繼續等（1–168，預設 24）。",
     days: "日,一,二,三,四,五,六",
     c_checkout: "AgEnD 是從原始碼資料夾執行的，不是 npm 會更新的安裝。請用 git 更新。",
@@ -346,7 +350,7 @@ export function dayTimes(step = 15) { const out = []; for (let m = 0; m < 24 * 6
  * POST /ui/update/answer. The answer's card replaces the store's; 412 carries a fresh pre-flight; 409 card_changed reads
  * again. `refresh` is app-update.js's, `setInfo` writes the store (passed in: this module never imports app-update.js).
  */
-export async function answerCard(body, { refresh, setInfo, getInfo }) {
+export async function answerCard(body, { refresh, setInfo, getInfo, dismissed }) {
   const key = `answer-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
   let res = null, out = null;
   try {
@@ -354,7 +358,15 @@ export async function answerCard(body, { refresh, setInfo, getInfo }) {
     try { out = await res.json(); } catch { out = null; }
   } catch { res = null; }
   const info = getInfo();
-  if (res && res.ok && out && "card" in out) { if (info) setInfo({ ...info, card: out.card }); return { ok: true, card: out.card }; }
+  if (res && res.ok && out && "card" in out) {
+    // A poll may already have shown a different attempt while the POST was in flight.
+    if (body.action === "dismiss") {
+      dismissed?.(body.failureId);
+      if (info?.card?.failureId !== body.failureId) return { ok: true, card: info?.card };
+    }
+    if (info) setInfo({ ...info, card: out.card });
+    return { ok: true, card: out.card };
+  }
   if (res && res.status === 412 && out && out.preflight) {
     if (info) setInfo({ ...info, preflight: out.preflight });
     const first = failedChecks(out.preflight)[0];
@@ -519,7 +531,7 @@ export function cardActions(info, deps) {
   if (c.state === "scheduled") return [press && now, cancel].filter(Boolean);
   return [];
 }
-export function cardLine(info, { Line, busy, deps, full = false }) {
+export function cardLine(info, { Line, busy, deps, full = false, brief, phone }) {
   const c = info && info.card;
   if (!c || !info.admin) return null;
   const press = pressHere(info), fails = failedChecks(info.preflight);
@@ -529,18 +541,20 @@ export function cardLine(info, { Line, busy, deps, full = false }) {
   const how = fails.length ? html`<details class="uc-how"><summary>${tc("howTo")}</summary>${fails.map((f) => html`<p>${checkRich(f, c.version)}</p>`)}</details>` : null;
   if (c.state === "offered") {
     const sub = press ? [backSentence(info)] : [tc("pressOnlyLine"), how];
-    return html`<${Line} title=${tc("ready", c.version)} sub=${sub}>${buttons}</${Line}>`;
+    const manualRestart = info.preflight?.checks?.some(check => check?.id === "P3" && !check.ok);
+    const summary = brief?.(!press ? "manual" : manualRestart ? "restart" : "available", c.version);
+    return html`<${Line} summary=${summary} narrow=${press && !manualRestart && brief?.("short")} title=${tc("ready", c.version)} sub=${sub}>${buttons}</${Line}>`;
   }
   if (c.state === "waiting-idle") {
     const names = Array.isArray(c.waitingFor) && c.waitingFor.length ? tc("waitingFor", namesShown(c.waitingFor)) : null;
     // M-3967: `full` (the card in /update's dialog) is never folded to the phone's one line.
     if (full) return html`<${Line} key="waiting-idle" spinner title=${tc("waiting", c.version)} sub=${[names]}>${buttons}</${Line}>`;
-    return html`<${AnsweredLine} key="waiting-idle" Line=${Line} spinner title=${tc("waiting", c.version)} short=${tc("waitingShort")} sub=${[names]} buttons=${buttons} />`;
+    return html`<${AnsweredLine} key="waiting-idle" summary=${!phone && brief?.("waiting")} Line=${Line} spinner title=${tc("waiting", c.version)} short=${tc("waitingShort")} sub=${[names]} buttons=${buttons} />`;
   }
   if (c.state === "scheduled" && full) return html`<${Line} key="scheduled" icon="clock" title=${tc("scheduled", c.version, fmtTime(c.scheduledAt))}>${buttons}</${Line}>`;
-  if (c.state === "scheduled") return html`<${AnsweredLine} key="scheduled" Line=${Line} icon="clock" title=${tc("scheduled", c.version, fmtTime(c.scheduledAt))}
+  if (c.state === "scheduled") return html`<${AnsweredLine} key="scheduled" summary=${!phone && brief?.("scheduled", fmtShort(c.scheduledAt))} Line=${Line} icon="clock" title=${tc("scheduled", c.version, fmtTime(c.scheduledAt))}
     short=${tc("scheduledShort", fmtShort(c.scheduledAt))} buttons=${buttons} />`;
-  if (c.state === "updating" && !(info.progress && info.progress.stage)) return html`<${Line} spinner title=${tc("starting", c.version)} />`;
+  if (c.state === "updating" && !(info.progress && info.progress.stage)) return html`<${Line} spinner summary=${brief?.("preparing")} title=${tc("starting", c.version)} />`;
   return null;
 }
 
@@ -551,12 +565,12 @@ export function cardLine(info, { Line, busy, deps, full = false }) {
  * narrow() asks it, which includes a landscape touch screen). A new state starts closed.
  * The wrapper is `display: contents`, so the line lays out exactly as before.
  */
-function AnsweredLine({ Line, spinner, icon, title, short, sub = [], buttons }) {
+function AnsweredLine({ Line, summary, spinner, icon, title, short, sub = [], buttons }) {
   const [open, setOpen] = useState(false);
   const words = html`<span class="uc-long">${title}</span><span class="uc-short">${short}</span>`;
   const fold = html`<button type="button" key="fold" class="btn btn-sm uc-fold" aria-expanded=${open ? "true" : "false"}
     onClick=${() => setOpen(!open)}>${tc(open ? "foldClose" : "foldOpen")}<${Icon} name="chevron" size=${14} /></button>`;
-  return html`<div class=${`uc-answered${open ? " open" : ""}`}><${Line} spinner=${spinner} icon=${icon} title=${words} sub=${sub}>${buttons}${fold}</${Line}></div>`;
+  return html`<div class=${`uc-answered${open ? " open" : ""}`}><${Line} summary=${summary} spinner=${spinner} icon=${icon} title=${words} sub=${sub}>${buttons}${fold}</${Line}></div>`;
 }
 
 /** Settings → Version and update: the card's state, the pre-flight result, and the controls (two + Advanced). */
@@ -638,7 +652,7 @@ export function UpdatesControls() {
         if (!body.instances || typeof body.instances !== "object" || Array.isArray(body.instances)) throw new Error("the fleet config is not loaded");
         const u = body.updates && typeof body.updates === "object" ? body.updates : {};
         if (!alive) return;
-        const read = { pause: Array.isArray(u.pause) ? u.pause.map((w) => ({ days: [...(w.days || [])], from: w.from || "09:00", to: w.to || "18:00" })) : [],
+        const read = { compatibility: u.compatibility === true, pause: Array.isArray(u.pause) ? u.pause.map((w) => ({ days: [...(w.days || [])], from: w.from || "09:00", to: w.to || "18:00" })) : [],
           pin: typeof u.pin === "string" ? u.pin : "", wait: Number.isInteger(u.maxIdleWait) ? u.maxIdleWait : 24 };
         setCfg(read); setPause(read.pause); setPin(read.pin); setWait(String(read.wait));
       } catch { if (alive) setCfg("failed"); }
@@ -666,7 +680,7 @@ export function UpdatesControls() {
     if (r && r.ok) {
       // What is saved is the new baseline: a later Save compares with it.
       setCfg((was) => (was && was !== "failed" ? { ...was, ...("pause" in patch ? { pause: patch.pause } : {}), ...("pin" in patch ? { pin: patch.pin ?? "" } : {}),
-        ...("maxIdleWait" in patch ? { wait: patch.maxIdleWait } : {}) } : was));
+        ...("compatibility" in patch ? { compatibility: patch.compatibility } : {}), ...("maxIdleWait" in patch ? { wait: patch.maxIdleWait } : {}) } : was));
       toast(tc(waiting ? "applied" : "saved")); return true;
     }
     const out = r && r.body;
@@ -689,6 +703,11 @@ export function UpdatesControls() {
   const setRow = (i, next) => setPause((rows) => rows.map((r, j) => (j === i ? { ...r, ...next } : r)));
   const toggleDay = (i, d) => setRow(i, { days: pause[i].days.includes(d) ? pause[i].days.filter((x) => x !== d) : [...pause[i].days, d].sort() });
   return html`<div class="uc-controls">
+    <label class="field">
+      <span><input type="checkbox" role="switch" disabled=${busy} checked=${cfg.compatibility}
+        onChange=${(e) => { const next = e.currentTarget.checked; e.currentTarget.checked = cfg.compatibility; void save({ compatibility: next }); }} /> ${tc("compatibility")}</span>
+      <span class="muted uc-hint">${tc("compatibilityHint")}</span>
+    </label>
     <fieldset class="uc-pause"><legend>${tc("pauseTitle")}</legend>
       <p class="muted uc-hint">${tc("pauseHint")}</p>
       ${pause.map((w, i) => html`<div class="uc-pause-row" key=${i}>
@@ -721,13 +740,14 @@ export function updateAttention(info) {
   if ((c.state === "cant" || (info.preflight && info.preflight.class === "stop")) && c.state !== "not-now") return "cant";
   return null;
 }
-export function UpdateNeedsItem({ info, settingsHref }) {
+export function UpdateNeedsItem({ info, settingsHref, deps }) {
   const kind = updateAttention(info);
   if (!kind) return null;
   const c = info.card, fails = failedChecks(info.preflight);
   if (kind === "failed") return html`<section class="n-group uc-needs"><div class="n-item"><strong>${t("update.failed_" + ((c.failed && c.failed.cause) || "other"))}</strong>
     <p class="muted">${c.failed && c.failed.rolledBack ? t("update.unchanged", info.current) : t("update.afterInstall")}</p>
-    <a class="btn btn-sm" href=${settingsHref}>${t("app.settings")}</a></div></section>`;
+    <div class="n-actions"><a class="btn btn-sm" href=${settingsHref}>${t("app.settings")}</a>
+      ${deps && c.failureId ? html`<button type="button" class="btn btn-sm" onClick=${() => answerCard({ action: "dismiss", failureId: c.failureId }, deps)}>${t("update.dismiss")}</button>` : null}</div></div></section>`;
   // Can't update here: the reason itself is the one line (the leader's copy pass), with the way to Settings.
   const first = fails[0];
   return html`<section class="n-group uc-needs"><div class="n-item"><strong>${first ? checkRich(first, c.version) : tc("cantTitle")}</strong>

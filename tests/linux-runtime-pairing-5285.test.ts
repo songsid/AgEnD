@@ -260,6 +260,21 @@ describe("dormant Linux pairing on the existing Runtime transport", () => {
     expect(next.list()).toEqual([]);
   });
 
+  it("refuses root at the nonroot Fleet boundary before welcome", async () => {
+    const hub = new RuntimeCoordinator(home,{linuxPairing:true,linuxDispatch:true,linuxNonrootOnly:true});
+    hubs.push(hub);
+    const base = await listen(hub), {auth,id} = register(hub);
+    const ws = open(base,auth);
+    await once(ws,"open");
+    const message = vi.fn();
+    ws.on("message",message);
+    const closed = once(ws,"close");
+    ws.send(JSON.stringify({...hello(id),root:true}));
+    expect((await closed)[0]).toBe(1008);
+    expect(message).not.toHaveBeenCalled();
+    expect(hub.linux!.list()[0].online).toBe(false);
+  });
+
   it("shows the last root report on the paired target across restart and clears it on non-root reconnect", async () => {
     const hub = make(), base = await listen(hub), { auth, id } = register(hub);
     const ws = open(base, auth);

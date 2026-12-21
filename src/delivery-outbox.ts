@@ -17,6 +17,18 @@ import { RequestContextMigrationShadow, type RequestMigrationHost } from "./requ
 import { RequestContactGate, type RequestContactGateHost } from "./request-contact-gate.js";
 import { WorkingRecoveryStore, WORKING_RECOVERY_KIND, type RecoveryEpisode } from "./working-recovery.js";
 import { initializeSeenPeople, isSeenPerson, listSeenPeople, noteSeenPerson, pruneSeenPeople, SEEN_PEOPLE_KEEP_DAYS, type SeenPerson } from "./guest-seen-people.js";
+import {
+  createGuestTelegramInviteRow,
+  initializeGuestTelegramInvites,
+  isRedeemedTelegramGuest,
+  listGuestTelegramInviteRows,
+  pruneGuestTelegramInvites,
+  redeemedTelegramGuestInfo,
+  redeemGuestTelegramInviteRow,
+  revokeGuestTelegramInviteRow,
+  type CreateGuestTelegramInviteResult,
+  type GuestTelegramInviteView,
+} from "./guest-telegram-invites.js";
 import { measureSyncWork } from "./sync-work-attribution.js";
 import Database from "better-sqlite3";
 import { createHash, randomUUID } from "node:crypto";
@@ -42,6 +54,7 @@ export const DURABLE_DELIVERY_ABORT_BACKOFF_MS = 5_000;
 export const DEFAULT_REPLY_OBLIGATION_TTL_MS = 24 * 60 * 60_000;
 
 export interface DaemonDeliveryPort {
+  clearTurnAttention?(deliveryId: string, targetBootId: string, attemptNo: number): void;
   begin(deliveryId: string, targetBootId: string, attemptNo: number, evidence?: DeliveryAttemptEvidence): "begun" | "duplicate" | "stale";
   markEnterStarted(deliveryId: string, targetBootId: string, attemptNo: number): boolean;
   abort(deliveryId: string, targetBootId: string, attemptNo: number, reason: string): boolean;
@@ -372,10 +385,24 @@ function readRuntimeAttemptReference(text: string | null, evidence: RuntimeAttem
  * (source `agend-system`: reply reminders, delivery-outcome and quota notices) and broadcasts (information sent to
  * many, nothing to answer) are left out; the agent-to-agent and human messages stay, failed or unconfirmed.
  */
+// #5553: a later reverse message answers the same thread at admission (as for
+// reply obligations). Read it here so old rows and replies racing complete()
+// work too. Keep both lookups indexed and filter before the per-digest limit.
 export const NEEDS_ATTENTION_SQL = `
   SELECT delivery_id, state, source_instance, target_instance, kind, finished_at, last_error
   FROM deliveries INDEXED BY idx_delivery_attention
   WHERE state IN ('uncertain','failed') AND acknowledged_at IS NULL AND finished_at >= ?
+    AND (state = 'failed' OR (
+      (turn_settled_at IS NULL OR COALESCE(last_error, '') NOT IN ('post-submit-proof:unproven','post-submit-proof:unverifiable'))
+      AND NOT (kind IN ('fleet_inbound','steer') AND correlation_id IS NOT NULL AND correlation_id <> ''
+        AND source_instance <> target_instance AND EXISTS (
+          SELECT 1 FROM deliveries AS answer INDEXED BY idx_delivery_correlation_seq
+          WHERE answer.correlation_id=deliveries.correlation_id AND answer.created_seq>deliveries.created_seq
+            AND answer.created_at>=COALESCE(deliveries.submitted_at,deliveries.created_at)
+            AND answer.source_instance=deliveries.target_instance AND answer.target_instance=deliveries.source_instance
+            AND answer.kind IN ('fleet_inbound','steer')
+        ))
+    ))
     AND NOT (kind = 'raw_paste' AND source_key LIKE 'schedule:%')
     AND source_instance <> 'agend-system' AND kind <> 'broadcast'
   ORDER BY finished_at DESC LIMIT ?`;
@@ -1069,6 +1096,7 @@ export class DeliveryOutbox extends EventEmitter {
     this.migrateReplyObligationExpiry();
     initializeHumanReceipts(this.db);
     initializeSeenPeople(this.db);                                  // #2348: Settings → Guests' people (after the receipts: its backfill reads them)
+    initializeGuestTelegramInvites(this.db);                        // #5582: Settings → Guests' one-time Telegram start-link invites
     // Additive migration: existing Phase 1 databases keep their row identities,
     // foreign keys, and WAL while gaining reconciliation evidence columns.
     this.ensureColumn("deliveries", "reconciliation_pending", "INTEGER NOT NULL DEFAULT 0");
@@ -1122,6 +1150,8 @@ export class DeliveryOutbox extends EventEmitter {
     // bounds needsAttention()'s scan to the recent, unacknowledged rows — required there with INDEXED BY.
     this.ensureColumn("deliveries", "acknowledged_at", "TEXT");
     this.ensureColumn("deliveries", "acknowledged_by", "TEXT");
+    // #5553: separate from operator acknowledgement, consumption and request-context authority.
+    this.ensureColumn("deliveries", "turn_settled_at", "TEXT");
     this.db.exec(`CREATE INDEX IF NOT EXISTS idx_delivery_attention ON deliveries(finished_at)
       WHERE state IN ('uncertain','failed') AND acknowledged_at IS NULL`);
     // S-349, additive: expireStale filters waiting rows by created_at; the pump finds each target's lane from the index
@@ -1784,6 +1814,19 @@ export class DeliveryOutbox extends EventEmitter {
   /** #2348: the people seen in chat, for Settings → Guests (admin only), and whether one was. */
   seenPeople(limit?: number): SeenPerson[] { return listSeenPeople(this.db, limit); }
   isSeenPerson(adapterId: string, userId: string): boolean { return isSeenPerson(this.db, adapterId, userId); }
+  /** #5582: one-time Telegram guest invites (only sha256(token) persisted; raw token returned once on creation). */
+  createGuestTelegramInvite(input: { adapterId: string; label?: string | null; createdBy: string; now?: number; ttlMs?: number }): CreateGuestTelegramInviteResult {
+    return createGuestTelegramInviteRow(this.db, input);
+  }
+  redeemGuestTelegramInvite(input: { adapterId: string; rawToken: string; userId: string; username: string | null; displayName: string; now?: number }): GuestTelegramInviteView | null {
+    return redeemGuestTelegramInviteRow(this.db, input);
+  }
+  revokeGuestTelegramInvite(id: string, now?: number): boolean { return revokeGuestTelegramInviteRow(this.db, id, now); }
+  listGuestTelegramInvites(now?: number, limit?: number): GuestTelegramInviteView[] { return listGuestTelegramInviteRows(this.db, now, limit); }
+  isRedeemedTelegramGuest(adapterId: string, userId: string): boolean { return isRedeemedTelegramGuest(this.db, adapterId, userId); }
+  redeemedTelegramGuestInfo(adapterId: string, userId: string): { username: string | null; displayName: string } | null {
+    return redeemedTelegramGuestInfo(this.db, adapterId, userId);
+  }
   /** #1939 §10: the highest epoch a stored receipt carries (authority-state.ts must not be behind it). */
   maxWebAuthorityEpoch(): number { return maxWebAuthorityEpoch(this.db); }
   /** #2122: delivered messages per instance and UTC hour in [from, to). */
@@ -1916,7 +1959,17 @@ export class DeliveryOutbox extends EventEmitter {
     return new Set(rows.map(row => row.target_instance));
   }
 
-  /** Rows addressed to `target` in any of `states` (indexed: target_instance, state). */
+  /** The first uninterrupted turn after one idle Enter can settle before complete().
+   * Only an ambiguous post-submit result may use this signal in Needs you. */
+  clearTurnAttention(deliveryId: string, targetBootId: string, attemptNo: number): void {
+    this.db.prepare(`
+      UPDATE deliveries SET turn_settled_at=?
+      WHERE delivery_id=? AND target_daemon_boot_id=? AND attempt_no=?
+        AND state IN ('submission_started','uncertain') AND turn_settled_at IS NULL
+        AND kind='fleet_inbound'
+    `).run(new Date().toISOString(), deliveryId, targetBootId, attemptNo);
+  }
+
   /**
    * #1386: the deliveries an operator should look at — `uncertain` or `failed`, not acknowledged, finished at or
    * after `sinceIso` — newest first, at most `limit`. Acknowledged rows are excluded before the cap, and the scan
@@ -1975,6 +2028,7 @@ export class DeliveryOutbox extends EventEmitter {
     })();
   }
 
+  /** Rows addressed to `target` in any of `states` (indexed: target_instance, state). */
   countForTarget(target: string, states: readonly OutboxState[]): number {
     if (states.length === 0) return 0;
     const row = this.db.prepare(`
@@ -2181,7 +2235,7 @@ export class DeliveryOutbox extends EventEmitter {
         runtimeTranscript,
       );
       this.db.prepare(`
-        UPDATE deliveries SET state='submission_started', submitted_at=?, updated_at=?
+        UPDATE deliveries SET state='submission_started', turn_settled_at=NULL, submitted_at=?, updated_at=?
         WHERE delivery_id=? AND state='delivering'
       `).run(now, now, deliveryId);
       return { outcome: "begun", failed: false, mismatch };
@@ -2789,6 +2843,7 @@ export class DeliveryOutbox extends EventEmitter {
     pruneMessageHours(this.db, Date.now() - 400 * 24 * 60 * 60_000);
     // #2348: the people seen in chat, the same 400 days since last seen.
     try { pruneSeenPeople(this.db, new Date(Date.now() - SEEN_PEOPLE_KEEP_DAYS * 24 * 60 * 60_000).toISOString()); } catch { /* next pass */ }
+    try { pruneGuestTelegramInvites(this.db); } catch { /* next pass */ }
     // Human rows are evidence only: retention never schedules or retries them.
     for (;;) {
       if (!this.db.open) break;

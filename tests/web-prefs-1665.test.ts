@@ -63,6 +63,8 @@ function setup(opts: { tier?: "admin" | "read"; publicLink?: boolean } = {}) {
 
 describe("the registry: each key validated on its own, unknown keys refused", () => {
   const VALID: Record<string, unknown> = {
+    "chat.quickReplies": { "agent:a": ["👋".repeat(2000)] },
+    "chat.quickRepliesLimit": 7,   // M-4755
     theme: "dark", lang: "zh-TW",
     ...Object.fromEntries(["fx.sidebar", "fx.header", "fx.page", "fx.box", "fx.cursor"].map(k => [k, "a".repeat(32)])),
     "nav.order": [{ item_type: "group", item_name: "Ops", sort_index: 0, group_name: null }, { item_type: "instance", item_name: "alpha", sort_index: 0, group_name: "Ops" }],
@@ -73,6 +75,9 @@ describe("the registry: each key validated on its own, unknown keys refused", ()
     "widget.sidebar": { spec: { v: 1, title: "Fleet", items: [{ type: "stat", label: "Idle", bind: "fleet.idle" }] }, data: {} },
   };
   const INVALID: Record<string, unknown[]> = {
+    // M-4755: 10 is the most any limit allows (the limit in force is checked where a list is written: updateReplies).
+    "chat.quickReplies": [["  /stop"], [" "], [false], ["x".repeat(2001)], Array(11).fill("x"), "a"].map(list => ({ "agent:a": list })),
+    "chat.quickRepliesLimit": [0, 11, 3.5, "3", -1],
     theme: ["blue", "", 1],
     ...Object.fromEntries(["fx.sidebar", "fx.header", "fx.page", "fx.box", "fx.cursor"].map(k => [k, ["", "bad", true, {}, "a".repeat(31)]])),
     lang: ["fr", "zh", true],
@@ -192,6 +197,47 @@ describe("the store: one operator bucket on disk", () => {
 });
 
 describe("/ui/prefs", () => {
+  it("#5444 keeps lists across reopen, resolves in team order and falls back after removal", () => {
+    const dir = tmp(), prefs = new WebPrefsStore(dir);
+    for (const key of ["team:B", "team:A", "agent:a"]) expect(prefs.updateReplies(key, [key]).ok).toBe(true);
+    const reopened = new WebPrefsStore(dir);
+    expect(reopened.quickReplies("a", ["A", "B"])).toEqual(["agent:a"]);
+    reopened.updateReplies("agent:a", []);
+    expect(reopened.quickReplies("a", ["missing", "A", "B"])).toEqual(["team:A"]);
+    expect(reopened.quickReplies("a", ["B", "A"])).toEqual(["team:B"]);
+    expect(reopened.quickReplies("a")).toEqual([]);
+  });
+  it("#5444 temporary links can use but cannot write a list, including through mixed patches", async () => {
+    for (const publicLink of [true, false]) {
+      const t = setup({ publicLink });
+      const set = { "chat.quickReplies": { "agent:a": ["hello"] } };
+      const w = t.write({ set });
+      await flush();
+      expect(w.status()).toBe(publicLink ? 403 : 200);
+      if (publicLink) {
+        expect(t.prefs.rev()).toBe(0);
+        t.prefs.updateReplies("agent:a", ["hello"]);
+      }
+      expect(t.read().json().values).toEqual(set);
+      const mixed = t.write({ set: { "chat.quickReplies": null, theme: "dark" } });
+      await flush();
+      expect(mixed.status()).toBe(publicLink ? 403 : 400);
+      expect(t.read().json().values).toEqual(set);
+    }
+  });
+  it("M-4755 temporary links cannot change the quick-reply limit, alone or inside a mixed patch", async () => {
+    for (const publicLink of [true, false]) {
+      const t = setup({ publicLink });
+      const alone = t.write({ set: { "chat.quickRepliesLimit": 7 } });
+      await flush();
+      expect(alone.status()).toBe(publicLink ? 403 : 200);
+      const mixed = t.write({ set: { "chat.quickRepliesLimit": 9, theme: "dark" } });
+      await flush();
+      expect(mixed.status()).toBe(publicLink ? 403 : 200);
+      expect(t.read().json().values).toEqual(publicLink ? {} : { "chat.quickRepliesLimit": 9, theme: "dark" });
+      if (publicLink) expect(t.prefs.rev(), "nothing written").toBe(0);
+    }
+  });
   it("a signed-in session reads and writes; the change is announced in the next status frame", async () => {
     const t = setup();
     const w = t.write({ set: { theme: "dark", "nav.collapsed": ["Ops"] } });

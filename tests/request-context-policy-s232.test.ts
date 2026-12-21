@@ -1,4 +1,5 @@
 import {labelUnprovedRequest} from "../src/request-context-unproved-label.js";
+import {TOOLS} from "../src/channel/mcp-tools.js";
 import {randomUUID} from "node:crypto";
 import {expect,it,vi} from "vitest";
 import {FleetManager} from "../src/fleet-manager.js";
@@ -72,6 +73,7 @@ it.each(["free-room","restricted-room","guest"] as const)("%s cannot borrow a ro
 it("unknown Hub recovery may request one peer approval, but keeps private-read, derivative, receipt and output refusals",()=>{
  const f=fixture(),context={...f.context,initiatingActor:{kind:"unknown"as const,reason:"unproved-recovery"as const},sourceAudience:{kind:"instance"as const,ref:f.context.ref.rootContextId},returnAudience:{kind:"instance"as const,ref:f.context.ref.rootContextId}},lease=captureRequestContextCall({...f.admission.lease.snapshot,context},()=>true);
  const call=(tool:string,args:Record<string,unknown>={})=>assertRequestContextOperation({instance:"demo-source",tool,args,admission:{coverage:"covered",lease}},"en");
+ expect(() => call("hub_owner_note", { text: "summary" })).toThrow(REQUEST_CONTEXT_POLICY_COPY.en.settings);
  expect(call("send_to_instance",{instance_name:"peer"}).kind).toBe("needs-approval");
  const oldAudience=captureRequestContextCall({...lease.snapshot,context:{...context,sourceAudience:f.context.sourceAudience,returnAudience:f.context.sourceAudience}},()=>true);
  expect(()=>assertRequestContextOperation({instance:"demo-source",tool:"send_to_instance",args:{instance_name:"peer"},admission:{coverage:"covered",lease:oldAudience}})).toThrow();
@@ -119,5 +121,18 @@ it("only a live root Hub request can leave an owner note under request-context p
   expect(() => hub.call("hub_owner_note")).toThrow(REQUEST_CONTEXT_POLICY_COPY.en.stale);
   expect(() => fixture("owner").call("hub_owner_note")).toThrow(REQUEST_CONTEXT_POLICY_COPY.en.settings);
   expect(() => fixture("hub", "room", true).call("hub_owner_note")).toThrow(REQUEST_CONTEXT_POLICY_COPY.en.settings);
-  expect(() => assertSharingPolicyAnswer("hub-q", "hub_owner_note", { text: "summary" })).toThrow();
+});
+
+it.each(["hub-", "hub-room-"])("saved-policy %s turns allow only a deferred text note and the bound answer", prefix => {
+  const cid = prefix + randomUUID();
+  const check = (args: Record<string, unknown>) => assertSharingPolicyAnswer(cid, "hub_owner_note", args);
+  expect(() => check({ text: "summary" })).not.toThrow();
+  for (const args of [{}, { text: " " }, { text: "x".repeat(1001) }, { text: "x", forwards: ["receipt"] },
+    { text: "x", target_instance: "someone" }, { text: "x", files: ["file"] }]) {
+    expect(() => check(args)).toThrow();
+  }
+  for (const { name } of TOOLS) {
+    if (name === "hub_owner_note" || name === "report_result") continue;
+    expect(() => assertSharingPolicyAnswer(cid, name, { text: "x" }), name).toThrow();
+  }
 });

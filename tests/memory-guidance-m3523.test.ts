@@ -37,6 +37,12 @@ describe("the Memory section", () => {
   cases.push(["no workflow template", { instanceName: "a", workingDirectory: "/w", workflow: false }]);
   it.each(cases)("appears exactly once for %s, after the workflow and before the decisions", (_label, params) => {
     const text = buildFleetInstructions({ ...params, decisions: [{ title: "T", content: "C." }] });
+    if (params.runtimeIdentity?.backend === "codex" && params.runtimeIdentity.kind === "fleet-topic") {
+      expect(count(text, "`soul.md`")).toBe(1);
+      expect(text).toContain("Read `soul.md` on resume");
+      expect(text.indexOf("`soul.declined`")).toBeLessThan(text.indexOf("## Active Decisions"));
+      return;
+    }
     expect(count(text, MEMORY_SECTION)).toBe(1);
     expect(text.indexOf(MEMORY_SECTION)).toBeLessThan(text.indexOf("## Active Decisions"));
     if (params.workflow !== false) expect(text.indexOf("## Communication Protocol")).toBeLessThan(text.indexOf(MEMORY_SECTION));
@@ -56,7 +62,9 @@ describe("General's core rules keep only their own part", () => {
   });
   it("keeps fleet decisions short and the skills directories", () => {
     expect(memory).toContain("**Fleet decisions**");
-    expect(memory).toContain("resent with every request");
+    expect(memory).not.toContain("resent with every request");
+    expect(memory).toContain("up to 15 decision titles");
+    expect(memory).toContain("list_decisions { id, detail: true }");
     for (const dir of [".kiro/skills/", ".claude/skills/", ".agents/skills/", ".grok/skills/"]) expect(memory).toContain(dir);
   });
 });

@@ -18,8 +18,10 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { Daemon } from "../src/daemon.js";
+import { humanReceiptMarker } from "../src/inbound-presentation.js";
 import { humanBodyHash, prepareDeliveryWire } from "../src/human-delivery-receipts.js";
 import { DeliveryOutbox } from "../src/delivery-outbox.js";
+import { AntigravityBackend } from "../src/backend/antigravity.js";
 import { MuseBackend, museShowsPaste, museShowsWhole, readMuseInputBox } from "../src/backend/muse.js";
 import type { CliBackend } from "../src/backend/types.js";
 
@@ -110,6 +112,8 @@ describe("the backend", () => {
       "muse-1.4.28-queue/busy-queued.pane.txt", "muse-1.4.28-queue/busy-two-queued.pane.txt",
       // The 1.4.28 audit's plain Enter mid-turn (M-4287), on the echo provider: the same queue, before "esc to send now".
       "muse-1.4.28/control/echo-busy-enter.pane.txt", "muse-1.4.28/echo-busy-enter.pane.txt",
+      // The 1.5.1 audit's rig run (M-4822): the same plain Enter mid-turn.
+      "muse-1.5.1/live/echo-busy-enter.pane.txt",
     ].sort());
     for (const f of files) {
       const text = readFileSync(join(FIX, f), "utf8");
@@ -176,6 +180,7 @@ describe("the backend", () => {
 });
 
 interface Screen {
+  onEnter?: () => void;
   pasted: boolean; enters: number; captures: number; waited: number;
   /** What was pasted last (the delivery's exact text). */
   text: string;
@@ -188,7 +193,7 @@ const roots: string[] = [];
 afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 const logger = { info() {}, warn() {}, error() {}, debug() {}, child() { return this; } } as any;
 
-function makeDaemon(root: string, backend: MuseBackend, screen: (s: Screen) => string, readiness: "busy" | "ready" = "busy") {
+function makeDaemon(root: string, backend: MuseBackend | AntigravityBackend, screen: (s: Screen) => string, readiness: "busy" | "ready" = "busy") {
   const instanceDir = join(root, "instances", "worker");
   mkdirSync(instanceDir, { recursive: true });
   writeFileSync(join(instanceDir, "window-id"), "@worker");
@@ -198,7 +203,7 @@ function makeDaemon(root: string, backend: MuseBackend, screen: (s: Screen) => s
     waitUntilIdle: vi.fn(async () => true),
   };
   const daemon: any = new Daemon("worker", {
-    working_directory: root, log_level: "error", backend: "muse",
+    working_directory: root, log_level: "error", backend: backend.binaryName === "agy" ? "antigravity" : "muse",
     restart_policy: { max_retries: 10, backoff: "exponential", reset_after: 300 },
     context_guardian: { max_age_hours: 4, grace_period_ms: 600_000 },
   }, instanceDir, false, backend as any, control as any, logger);
@@ -206,7 +211,7 @@ function makeDaemon(root: string, backend: MuseBackend, screen: (s: Screen) => s
     capturePane: vi.fn(async () => { s.captures++; return screen(s); }),
     capturePaneWithHistory: vi.fn(async () => screen(s)),
     pasteBuffer: vi.fn(async (text: string) => { s.pasted = true; s.text = text; s.pastedAt = s.captures; s.pastedAfterWaits ??= s.waited; return true; }),
-    sendSpecialKey: vi.fn(async (key: string) => { if (key === "Enter") s.enters++; return true; }),
+    sendSpecialKey: vi.fn(async (key: string) => { if (key === "Enter" && ++s.enters === 1) s.onEnter?.(); return true; }),
     getLastPasteError: vi.fn(), isLastPasteFailureRecoverable: vi.fn(() => true), getLastSendSpecialKeyError: vi.fn(),
     getWindowId: () => "@worker",
   };
@@ -220,11 +225,11 @@ function makeDaemon(root: string, backend: MuseBackend, screen: (s: Screen) => s
 }
 
 async function deliverToMuse(screen: (s: Screen) => string, messageId = "xmsg-QMsgOne", readiness: "busy" | "ready" = "busy", content = "hello",
-  opts: { steer?: boolean; before?: (daemon: Daemon) => void } = {}) {
+  opts: { turnAt?: number; frameBackend?: "agy" | "muse"; steer?: boolean; before?: (daemon: Daemon) => void } = {}) {
   vi.useFakeTimers();
   const root = mkdtempSync(join(tmpdir(), "agend-m4323-")); roots.push(root);
   const outbox = new DeliveryOutbox(join(root, "delivery-outbox.db"), "manager-test");
-  const { daemon, tmux, control, s } = makeDaemon(root, new MuseBackend(join(root, "instances", "worker")), screen, readiness);
+  const { daemon, tmux, control, s } = makeDaemon(root, opts.frameBackend === "agy" ? new AntigravityBackend(root) : new MuseBackend(join(root, "instances", "worker")), screen, readiness);
   daemon.setDeliveryOutboxPort(outbox);
   const row = outbox.admit({
     operationId: "op", sourceKey: "s:op:w:fleet_inbound", sourceInstance: "source", sourceDaemonBootId: "sb",
@@ -233,6 +238,10 @@ async function deliverToMuse(screen: (s: Screen) => string, messageId = "xmsg-QM
   const claimed = outbox.claimNext("manager-test", () => daemon.bootId, new Set())!;
   const failed = vi.fn(); daemon.on("message_failed", failed);
   opts.before?.(daemon);
+  if (opts.turnAt !== undefined) s.onEnter = () => setTimeout(() => {
+    daemon.noteTurnEdge("working");
+    setTimeout(() => daemon.noteTurnEdge("idle"), 100);
+  }, opts.turnAt);
   (opts.steer ? daemon.steerMessage.bind(daemon) : daemon.pushChannelMessage.bind(daemon))(content, {
     delivery_id: row.deliveryId, delivery_attempt: String(claimed.attemptNo), from_instance: "source", correlation_id: "c",
     user: "instance:source", user_id: "instance:source", message_id: messageId, chat_id: "chat", thread_id: "", ts: new Date().toISOString(),
@@ -240,9 +249,9 @@ async function deliverToMuse(screen: (s: Screen) => string, messageId = "xmsg-QM
   for (let i = 0; i < 120 && !(tmux.pasteBuffer.mock.calls.length > 0 && outbox.get(row.deliveryId)?.state !== "delivering"); i++) {
     await vi.advanceTimersByTimeAsync(1_000);
   }
-  await vi.advanceTimersByTimeAsync(5_000);
+  await vi.advanceTimersByTimeAsync(opts.frameBackend ? 15_000 : 5_000);
   const attempt = (outbox as any).db.prepare("SELECT evidence, submission_mode FROM delivery_attempts WHERE delivery_id=?").get(row.deliveryId) as { evidence: string | null; submission_mode: string | null };
-  return { state: outbox.get(row.deliveryId)?.state, evidence: attempt?.evidence ?? null, mode: attempt?.submission_mode ?? null, tmux, control, failed, s };
+  return { daemon, outbox, id: row.deliveryId, state: outbox.get(row.deliveryId)?.state, evidence: attempt?.evidence ?? null, mode: attempt?.submission_mode ?? null, tmux, control, failed, s };
 }
 
 describe("an ordinary delivery to a BUSY muse pane", () => {
@@ -507,4 +516,91 @@ describe("#5068: a busy hand-off never takes a person's draft, and two hand-offs
     expect(queue).toHaveLength(2);
     expect(tmux.pasteBuffer).toHaveBeenCalledTimes(2);
   });
+});
+
+describe("#5553 single idle submission with a new working frame but no visible message id", () => {
+  const agyFrame = (name: string) => readFileSync(join(FIX, "agy-1.6.0-m4782", `captured-${name}.txt`), "utf8");
+  for (const [name, idle, busy] of [
+    ["agy", agyFrame("ready"), agyFrame("busy-plain")],
+    ["muse", IDLE, BUSY_EMPTY],
+  ] as const) {
+    const submit = (before: string, after: string, turnAt?: number) => deliverToMuse(s => s.enters ? after : before,
+      "xmsg-5553", "ready", "hello", { frameBackend: name, turnAt });
+    it(name + " accepts the transition without another paste", async () => {
+      const r = await submit(idle, busy);
+      expect(r.mode).toBe("idle_submit");
+      expect(r.state).toBe("delivered");
+      expect(r.tmux.pasteBuffer).toHaveBeenCalledTimes(1);
+      expect(r.s.enters).toBe(name === "muse" ? 2 : 1); // Muse always sends its defensive Enter.
+    });
+    it(name + " never grants a working-edge proof to a retained human control", async () => {
+      // The retained control has BOTH markers. Model its verified binding, so
+      // takenMarker alone cannot accidentally exclude this case from the fallback.
+      const verificationId = "hmsg-5553", marker = humanReceiptMarker(verificationId, "legacy");
+      const owns = vi.fn(() => true);
+      const r = await deliverToMuse(s => s.enters ? busy : idle, "xmsg-5553", "ready", "hello", {
+        frameBackend: name, before: daemon => {
+          const d = daemon as any, write = d.writeMessageToPane.bind(d);
+          vi.spyOn(d.deliveryOutbox, "ownsHumanControlReceipt").mockImplementation(owns);
+          vi.spyOn(d, "writeMessageToPane").mockImplementation((...args: any[]) => {
+            args[0] = `[agend-delivery-id:${args[6].deliveryId}]\n${marker}\nhello`;
+            args[5].humanReceipt = { verificationId, marker, receiptId: "human", ownerKey: "owner",
+              expectedWireHash: humanBodyHash(args[0]), current: () => true };
+            args[9] = verificationId;
+            return write(...args);
+          });
+        },
+      });
+      expect(owns).toHaveBeenCalled();
+      expect(r.s.text).toContain(marker);
+      expect(r.s.enters).toBeGreaterThan(0);
+      expect(r.state).toBe("uncertain");
+      expect(r.daemon.turnSubmit).toBeUndefined();
+    });
+    it(name + " rejects an otherwise working frame covered by a runtime dialog", async () => {
+      const active = vi.fn((pane: string) => pane === busy);
+      const r = await deliverToMuse(s => s.enters ? busy : idle, "xmsg-5553", "ready", "hello", {
+        frameBackend: name, before: daemon => {
+          vi.spyOn((daemon as any).backend, "getRuntimeDialogs").mockReturnValue([
+            { pattern: /dialog/, isActive: active, description: "dialog" },
+          ]);
+        },
+      });
+      expect(active).toHaveBeenCalledWith(busy);
+      expect(r.state).toBe("uncertain");
+    });
+    it.each([10_000, 10_001])(name + " fences the first working edge at %i ms from Enter", async delay => {
+      const r = await submit(idle, idle, delay);
+      await vi.advanceTimersByTimeAsync(10_000);
+      const alerts = r.outbox.needsAttention("2000-01-01T00:00:00Z").map(d => d.deliveryId);
+      expect(alerts.includes(r.id)).toBe(delay > 10_000);
+      expect(r.outbox.get(r.id)?.state).toBe("uncertain");
+    });
+    it.each(["another inbound", "interruption"])(name + " keeps the warning after %s inside the window", async cause => {
+      const r = await deliverToMuse(() => idle, "xmsg-5553", "ready", "hello", {
+        frameBackend: name, turnAt: 9_000,
+        before: daemon => {
+          const d = daemon as any;
+          setTimeout(async () => {
+            if (cause === "another inbound") {
+              await d.sendDeliveryPaste("another inbound");
+              await d.sendDeliveryEnter("initial-submit");
+            } else {
+              d.noteTurnEdge("working");
+              d.noteTurnEdge("stuck");
+            }
+          }, 6_000);
+        },
+      });
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(r.outbox.needsAttention("2000-01-01T00:00:00Z").map(d => d.deliveryId)).toContain(r.id);
+    });
+    it(name + " rejects a pre-existing spinner, an idle redraw, unreadable baseline and unrelated draft", async () => {
+      const draft = name === "agy" ? busy.replace(/^>$/m, "> other") : BUSY_PASTED;
+      expect(draft).not.toEqual(busy);
+      for (const [before, after] of [[busy, busy], [idle, idle], ["?", busy], [idle, draft]]) {
+        expect((await submit(before, after)).state).toBe("uncertain");
+      }
+    });
+  }
 });

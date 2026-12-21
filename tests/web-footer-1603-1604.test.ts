@@ -31,7 +31,7 @@ async function shell(opts: { viewOnly?: boolean; path?: string } = {}) {
   await pg.mount(h(Shell, { panels: new Map(), onNewInstance() {}, viewOnly: !!opts.viewOnly }));
   return pg;
 }
-const conn = (p: AppPage) => p.root.querySelector(".conn")?.textContent?.trim() ?? null;
+const conn = (p: AppPage) => p.root.querySelector(".conn .notice-detail")?.textContent?.trim() ?? null;
 
 describe("#1603: the connection line", () => {
   it("polling (the public link, a buffering proxy) shows nothing — messages still arrive", async () => {
@@ -50,7 +50,7 @@ describe("#1603: the connection line", () => {
     appStore.set({ connection: "live", hydration: "failed", retryHydration: () => {} });
     await settle();
     expect(conn(p)).toContain("Could not load what is open now");
-    expect(!!p.root.querySelector(".conn button")).toBe(true);
+    expect(!!p.root.querySelector(".conn button.btn")).toBe(true);
   });
   it("the strings nothing shows any more are gone", async () => {
     const { t } = await import("/assets/app-i18n.js");
@@ -59,6 +59,7 @@ describe("#1603: the connection line", () => {
 });
 
 describe("#1604: the sidebar footer is one row", () => {
+  // M-4827 / M-4884: one account row — the Settings gear first, then the sign-in state.
   it("signed in: exactly Settings and Session — no preview opt-in, Tour, theme or language rows", async () => {
     const p = await shell();
     const foot = p.root.querySelector(".side-foot")!;

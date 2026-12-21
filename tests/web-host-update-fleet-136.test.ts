@@ -85,12 +85,12 @@ describe("startWebInstall — update", () => {
     const { fm, reporter } = fleet();
     const update = vi.fn<(from: string | null, target: string | null) => void>();
     expect(await fm.startWebInstall("grok", { ...reporter(), update }, undefined, "update")).toEqual({ started: true });
-    expect(update).toHaveBeenCalledWith("1.0.70", "1.0.112");
+    expect(update).toHaveBeenCalledWith("1.0.70", "1.0.116");
     expect(fakeSessions).toHaveLength(1);
     const { flow } = fakeSessions[0]!;
     expect(flow.backend).toBe("grok");
     expect(flow.command).toContain("agend-install");
-    expect(flow.command).toContain("curl -fsSL https://x.ai/cli/install.sh | bash -s 1.0.112");
+    expect(flow.command).toContain("curl -fsSL https://x.ai/cli/install.sh | bash -s 1.0.116");
     expect(flow.command).not.toMatch(/latest/);
     expect((fm as any).loginWindow.heldFor("grok")).toMatchObject({ kind: "install", backend: "grok" });
   });
@@ -99,10 +99,10 @@ describe("startWebInstall — update", () => {
     const { fm, reporter } = fleet();
     const r = reporter();
     await fm.startWebInstall("grok", r, undefined, "update");
-    writeGrok("1.0.112");                                   // what the installer did
+    writeGrok("1.0.116");                                   // what the installer did
     await fakeSessions[0]!.events.onDone({ ok: true, detail: "clean exit" });
     expect(r.done).toHaveBeenCalledTimes(1);
-    expect(r.done.mock.calls[0]![0]).toMatchObject({ ok: true, verified: true, version: "1.0.112" });
+    expect(r.done.mock.calls[0]![0]).toMatchObject({ ok: true, verified: true, version: "1.0.116" });
     expect((fm as any).loginWindow.isHeld).toBe(false);
     expect((fm as any).activeInstall).toBeNull();
   });
@@ -122,7 +122,7 @@ describe("startWebInstall — update", () => {
     await fm.cancelInstallSession();
     expect(fakeSessions[0]!.cancelled).toEqual(["cancelled"]);
   });
-  it.each([["1.0.112", "at the audited release"], ["1.0.113", "newer than anything audited"]])("%s (%s): refused as up_to_date, nothing opens, the window is free", async version => {
+  it.each([["1.0.116", "at the audited release"], ["1.0.117", "newer than anything audited"]])("%s (%s): refused as up_to_date, nothing opens, the window is free", async version => {
     writeGrok(version); onPath();
     const { fm, reporter } = fleet();
     const update = vi.fn();
@@ -153,31 +153,31 @@ describe("startWebInstall — update", () => {
     writeGrok("1.0.72");                                                             // replaced in place, readable: the update goes from what is there NOW
     const update = vi.fn<(from: string | null, target: string | null) => void>();
     expect(await fm.startWebInstall("grok", { ...reporter(), update }, undefined, "update")).toEqual({ started: true });
-    expect(update).toHaveBeenCalledWith("1.0.72", "1.0.112");
+    expect(update).toHaveBeenCalledWith("1.0.72", "1.0.116");
   });
   // AGEND-148 (Prism R3 on #3539, P2-3): the admission decides on the NEWEST observation. The old order read freshVersion, then awaited a forced refresh (a second probe, published) and
-  // still decided with the earlier number — a Grok upgraded to 1.0.113 meanwhile was "updated" to the audited 1.0.112.
-  it("a newer version observed while the update is prepared is not discarded: 1.0.70 first, 1.0.113 after the refresh — refused as up_to_date, nothing opens", async () => {
+  // still decided with the earlier number — a Grok upgraded to 1.0.117 meanwhile was "updated" to the audited 1.0.116.
+  it("a newer version observed while the update is prepared is not discarded: 1.0.70 first, 1.0.117 after the refresh — refused as up_to_date, nothing opens", async () => {
     writeGrok("1.0.70"); onPath();
     const { fm, reporter } = fleet();
     const reads = vi.spyOn(hostAvailabilityProbes, "version");
     reads.mockReset();
-    reads.mockImplementationOnce(async () => "1.0.70").mockImplementation(async () => "1.0.113");   // time-ordered observations of the one executable
+    reads.mockImplementationOnce(async () => "1.0.70").mockImplementation(async () => "1.0.117");   // time-ordered observations of the one executable
     const update = vi.fn();
     expect(await fm.startWebInstall("grok", { ...reporter(), update }, undefined, "update")).toEqual({ refused: "up_to_date" });
     expect(update).not.toHaveBeenCalled();
     expect(fakeSessions).toHaveLength(0);
     expect((fm as any).loginWindow.isHeld).toBe(false);
   });
-  it("the control: the later of the two reads decides in the other direction too (1.0.113 first, then 1.0.70) and the update starts from 1.0.70", async () => {
-    writeGrok("1.0.113"); onPath();
+  it("the control: the later of the two reads decides in the other direction too (1.0.117 first, then 1.0.70) and the update starts from 1.0.70", async () => {
+    writeGrok("1.0.117"); onPath();
     const { fm, reporter } = fleet();
     const reads = vi.spyOn(hostAvailabilityProbes, "version");
     reads.mockReset();
-    reads.mockImplementationOnce(async () => "1.0.113").mockImplementation(async () => "1.0.70");
+    reads.mockImplementationOnce(async () => "1.0.117").mockImplementation(async () => "1.0.70");
     const update = vi.fn<(from: string | null, target: string | null) => void>();
     expect(await fm.startWebInstall("grok", { ...reporter(), update }, undefined, "update")).toEqual({ started: true });
-    expect(update).toHaveBeenCalledWith("1.0.70", "1.0.112");
+    expect(update).toHaveBeenCalledWith("1.0.70", "1.0.116");
   });
   it("freshVersion is not a published value: no executable, or no answer, is null; nothing is cached", async () => {
     const { fm } = fleet();
@@ -191,7 +191,7 @@ describe("startWebInstall — update", () => {
     const { fm, reporter } = fleet();
     const update = vi.fn<(from: string | null, target: string | null) => void>();
     expect(await fm.startWebInstall("grok", { ...reporter(), update }, undefined, "update")).toEqual({ started: true });
-    expect(update).toHaveBeenCalledWith("1.0.70", "1.0.112");
+    expect(update).toHaveBeenCalledWith("1.0.70", "1.0.116");
     expect(fakeSessions).toHaveLength(1);
   });
   it("a CLI that is not installed anywhere is refused as not_installed; one that updates itself with no exception, or that is not a CLI, as unsupported", async () => {
@@ -217,7 +217,7 @@ describe("startWebInstall — update", () => {
     expect(await fm.startWebInstall("grok", { ...reporter(), update })).toEqual({ started: true });
     expect(update).not.toHaveBeenCalled();
     expect(fakeSessions[0]!.flow.command).toContain("https://x.ai/cli/install.sh | bash");
-    expect(fakeSessions[0]!.flow.command).not.toContain("bash -s 1.0.112");
+    expect(fakeSessions[0]!.flow.command).not.toContain("bash -s 1.0.116");
   });
 });
 
@@ -429,10 +429,10 @@ describe("OpenCode 2 private host install (#5265)", () => {
     expect(await fm.startWebInstall("opencode2", r, undefined, mode)).toEqual({ started: true });
     const command = fakeSessions[0]!.flow.command;
     expect(command).toContain('--prefix "$HOME/.opencode/agend-v2"');
-    expect(command).toContain("@opencode/cli@2.5.1");
-    put("2.5.1");
+    expect(command).toContain("@opencode/cli@2.6.6");
+    put("2.6.6");
     await fakeSessions[0]!.events.onDone({ ok: true, detail: "clean exit" });
-    expect(r.done.mock.calls[0]![0]).toMatchObject({ verified: true, version: "2.5.1", signIn: false });
+    expect(r.done.mock.calls[0]![0]).toMatchObject({ verified: true, version: "2.6.6", signIn: false });
     expect(process.env.PATH).toBe(path);
     expect(await fm.isCliInstalledOffLoop("opencode2")).toBe(true);
     expect(await fm.startWebInstall("opencode2", r, undefined, "update")).toEqual({ refused: "up_to_date" });
@@ -447,7 +447,7 @@ describe("OpenCode 2 private host install (#5265)", () => {
     const sendText = vi.fn(async (_chatId: string, _text: string, _options?: unknown) => "message");
     const adapter = { type: "telegram", sendText, editMessage: vi.fn(async () => {}) };
     await fm.startInstallSession("opencode2", { adapter: adapter as any, adapterId: "test", chatId: "test" });
-    put("2.5.1");
+    put("2.6.6");
     symlinkSync("opencode2", join(home, ".opencode/agend-v2/node_modules/.bin/opencode"));
     await fakeSessions[0]!.events.onDone({ ok: true, detail: "clean exit" });
     expect(sendText).toHaveBeenCalledWith("test", t("install.success_no_login", "opencode2"), expect.anything());
@@ -461,7 +461,7 @@ describe("OpenCode 2 private host install (#5265)", () => {
     const r = reporter();
     expect(await fm.startWebInstall("opencode2", r, undefined, mode)).toEqual({ started: true });
     const read = vi.spyOn(fm.backendAvailability, "freshVersion").mockResolvedValue({
-      version: "2.5.1", path: join(home, ".opencode/bin/opencode"),
+      version: "2.6.6", path: join(home, ".opencode/bin/opencode"),
     });
     await fakeSessions[0]!.events.onDone({ ok: true, detail: "clean exit" });
     expect(read).toHaveBeenCalledWith("opencode2");
@@ -472,7 +472,7 @@ describe("OpenCode 2 private host install (#5265)", () => {
     const { fm, reporter } = fleet();
     const r = reporter();
     expect(await fm.startWebInstall("opencode2", r)).toEqual({ started: true });
-    put(kind === "stub" ? "2.5.1" : "2.4.0", kind === "stub");
+    put(kind === "stub" ? "2.6.6" : "2.4.0", kind === "stub");
     await fakeSessions[0]!.events.onDone({ ok: true, detail: "clean exit" });
     expect(r.done.mock.calls[0]![0].verified).toBe(false);
   });

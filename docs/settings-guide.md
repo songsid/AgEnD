@@ -129,6 +129,10 @@ Manage Fleet-wide dashboard features, storage and branding. Fleet administrators
 
 Under **Settings → Access & security → Personal assistant** on the local dashboard, create a token and copy it when shown. The assistant connects through the local address or the fixed link, and cloud Muse needs the fixed link. Revoke the token here when you disconnect.
 
+Use one token for both connections. The MCP connector calls Fleet tools. The WebSocket (WSS) helper also sends and receives messages and files through your fixed link. Revoking the token disconnects both.
+
+For two-way messaging, run `node dist/connect/assistant-daemon.js https://YOUR_HOST PRIVATE_DIRECTORY` with the token on standard input. Only one assistant can subscribe at a time. Revoke the old token before switching. A `pending` event means a message is stored locally. Your assistant needs an integration to read it. The MCP connector alone does not wake the assistant.
+
 For live reply notifications, give the helper its own token and choose the agents to follow. The helper connects through the fixed link. It shows which agent replied, without the message text. Reading replies is a separate step and may include other conversations with that agent. Check the helper for a ready event. In Settings › Access & security › Personal assistant, the token's last use shows recent activity. Revoke that token to disconnect the helper.
 
 Searching Settings for **Preview address** opens **Public & sharing**. If a fixed hostname is missing, the page focuses the prerequisite. On **Guests**, check the current chat permission and the result after saving. Guests can use chat only when guest sign-in is enabled.
@@ -159,7 +163,7 @@ The Hub is experimental and off by default. Use this tab to connect a Fleet, or 
 
 Check for an update or inspect configuration. Fleet administrators can change update policy and edit supported settings. The example installation's version number is fixture data.
 
-- **Version and update** shows current version, channel, latest and last checked. **Check for updates** refreshes the offer. When eligible choose **Update now**, **Update when idle**, **Pick a time** or **Not now** (a week). **Don't update during** starts without a window. Add days and hours, or set a version pin and the longest idle wait (24 hours by default). A pin is initially unset. [Fleet operations](https://github.com/songsid/AgEnD/blob/b3c32977d5586c31d403ffb1bc7944eeba0434b4/docs/fleet-operations.md)
+- **Version and update** shows current version, channel, latest and last checked. **Check for updates** refreshes the offer. When eligible choose **Update now**, **Update when idle**, **Pick a time** or **Not now** (a week). **Don't update during** starts without a window. Add days and hours, or set a version pin and the longest idle wait (24 hours by default). A pin is initially unset. The default updater doesn't offer Go back. [Fleet operations](https://github.com/songsid/AgEnD/blob/b3c32977d5586c31d403ffb1bc7944eeba0434b4/docs/fleet-operations.md)
 - **Configuration editor** starts read-only. Choose YAML or JSON, copy or download the file, or choose Edit. **Apply** stages an edit; **Save** writes it. Staged raw changes lock overlapping forms and the setup wizard until saved or discarded.
 - **Effective settings (read only)** shows the value and its source. Defaults include an empty host allowlist, open View, preview enabled, preview port derived from the dashboard port, no fixed preview origin, preview on public links and usage enabled. Search has no age limit and caps at 300,000 rows. Provider key management is off. Upload limits are 50 MB per file and 100 MB total. Archived messages have no default age limit and share 5 GB of attachments. The browser terminal binds to loopback without a tunnel.
 

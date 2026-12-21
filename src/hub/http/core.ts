@@ -2,6 +2,10 @@
  * AgEnD Hub P1, slice 3: the pieces every S3 service shares — the clock, one atomic unit with its audit, the person
  * rows and their directory answers (M-4143: kept per person, read again in the background; the read is bounded). No I/O on import.
  */
+import { AsyncLocalStorage } from "node:async_hooks";
+import { performance } from "node:perf_hooks";
+import { recordHubWork } from "../../hub-stall-work.js";
+import { noteSyncWork } from "../../sync-work-attribution.js";
 import { randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
 import { HubProtocolError, person as personSchema, uuid, validated } from "../validation.js";
@@ -10,10 +14,10 @@ import type { HubAuditRecord, HubExposure, HubRequestContext, HubTx, PersonKey }
 import { exposureOf, readExposure, readDirectAccess, grantOf } from "../catalog.js";
 import { HubGroupAuthorizationError, type HubGroupPermit } from "../group-policy/authorization.js";
 import { HubGroupPolicyError, HubGroupReadOverload, type GroupCheckContext } from "../group-policy/store.js";
-import type { Eligibility } from "../directory/types.js";
+import type { DirectoryPerson, Eligibility } from "../directory/types.js";
 import { MAX_POLICY_MEMBERSHIPS, type PolicyGroupFacts } from "../directory/groups.js";
 import { HUB_ELIGIBILITY_REFRESH_MS, HUB_ELIGIBILITY_STALE_MS } from "../kept-age.js";
-import { prepareGrantAccess, type HubGrantSubjectProof } from "../grant-access.js";
+import { localGrantAccess, prepareGrantAccess, type HubGrantSubjectProof } from "../grant-access.js";
 import type { HubHttpDeps, HubTxDatabase } from "./deps.js";
 import { readHubSessionEpoch } from "../session-epoch.js";
 import type { HubManagementPermission } from "../roles/authority.js";
@@ -26,7 +30,42 @@ export type HubAuditEvent = Omit<HubAuditRecord, "id" | "sequence" | "at" | "pol
 export interface HubOperationPermit { readonly source?: HubGroupPermit["source"]; readonly grant?: HubGrantSubjectProof; assertCurrent(): void }
 const LEGACY_OPERATION: HubOperationPermit = Object.freeze({ source: "legacy", assertCurrent() {} });
 
+// Carry only the operation label across awaits. Never charge directory or network
+// waits to the main thread, or leave a detached timer labelled as its creator.
+const operation = new AsyncLocalStorage<{ caller?: string }>();
+export function withHubOperation<T>(caller: string, run: () => Promise<T>): Promise<T> {
+  const scope: { caller?: string } = { caller };
+  return operation.run(scope, run).finally(() => { delete scope.caller; });
+}
+
+/** Synchronous callback entry. Detached work gets its own scope at dispatch. */
+export function withHubCallback<T>(caller: string, run: () => T): T {
+  const scope: { caller?: string } = { caller };
+  try { return operation.run(scope, run); }
+  finally { delete scope.caller; }
+}
+
+/** Kept directory answers resolve in microtasks. Give I/O a turn on long
+ * lists, only between independent lookups, before the final authority fence. */
+export function listCheckpoint() {
+  let next = performance.now() + 16;
+  return async () => {
+    if (performance.now() < next) return;
+    await new Promise<void>(resolve => setImmediate(resolve));
+    next = performance.now() + 16;
+  };
+}
+
+type PersonDisplay = Pick<DirectoryPerson, "login" | "displayName" | "department" | "email">;
+interface DisplaySlot {
+  checked: number | undefined;
+  directory: HubHttpDeps["directory"];
+  saved?: { at: number; fields: PersonDisplay };
+}
+
 export class HubCore {
+  private readonly displays = new Map<string, DisplaySlot>();
+  private measuring = false;
   readonly sendTiming: HubSendTiming | undefined;
   /** Captured at HTTP mount. A held continuation never silently adopts a newer directory epoch. */
   readonly directoryEpoch: number;
@@ -35,6 +74,9 @@ export class HubCore {
     this.sendTiming = createHubSendTiming(deps.log);
     this.directoryEpoch = deps.uow.atomic(tx => readHubSessionEpoch(sql(tx)));
     this.directoryReads = deps.directoryReads ?? createHubDirectoryAdmission(() => this.live());
+  }
+  canRefresh(subject: PersonKey): boolean {
+    return this.directoryReads.canRefresh?.(subject) ?? true;
   }
   now(): number { return this.deps.now?.() ?? Date.now(); }
   /** Refuses once the server is fenced (and before every write: a stale continuation never commits). */
@@ -49,23 +91,52 @@ export class HubCore {
   }
   /** One synchronous unit of work on the Hub DB; a promise returned from `work` is refused. */
   atomic<T>(work: (db: Database.Database, tx: HubTx) => T, permit?: HubOperationPermit): T {
+    return this.measure(work, permit, false);
+  }
+  /** Directory and group decisions (including denial audits) must finish before this snapshot. */
+  readAtomic<T>(work: (db: Database.Database) => T, permit?: HubOperationPermit): T {
+    return this.measure(work, permit, true);
+  }
+  private measure<T>(work: (db: Database.Database, tx: HubTx) => T, permit: HubOperationPermit | undefined, read: boolean): T {
+    // Nested savepoints are part of the outer transaction, not extra CPU time.
+    if (this.measuring) return this.transaction(work, permit, read);
+    const caller = operation.getStore()?.caller ?? "hub.atomic";
+    const start = performance.now();
+    this.measuring = true;
+    try { return this.transaction(work, permit, read); }
+    finally {
+      this.measuring = false;
+      const end = performance.now();
+      noteSyncWork(caller, start, end);
+      recordHubWork(caller, end - start);
+    }
+  }
+  private transaction<T>(work: (db: Database.Database, tx: HubTx) => T, permit: HubOperationPermit | undefined, read: boolean): T {
     // S-346 F7: the liveness fence runs once, inside the transaction, before any work. A fenced Hub whose database is
     // already closed fails to open the transaction instead; that failure still reads as "unavailable".
     // The lifetime pre-check reads no SQL: a fenced process refuses before BEGIN IMMEDIATE takes the write lock.
     let alive = false; try { alive = this.lifetime() === true; } catch { /* fenced */ }
     if (!alive) throw new HubProtocolError("unavailable");
     try { return this.deps.uow.atomic((tx) => {
-      this.check();
       const db = this.sql(tx);
-      const assertEpoch = () => { if (readHubSessionEpoch(db) !== this.directoryEpoch) throw new HubProtocolError("unavailable"); };
-      assertEpoch();
-      permit?.assertCurrent();
-      const out = work(db, tx);
-      if (out && typeof (out as { then?: unknown }).then === "function") throw new HubProtocolError("invalid");
-      permit?.assertCurrent();
-      assertEpoch();
-      return out;
-    }); } catch (error) {
+      // DEFERRED alone permits a write upgrade. Fence nested callbacks as well,
+      // preserving an outer snapshot's query_only flag even on refusal.
+      const restore = read && !db.pragma("query_only", { simple: true });
+      if (restore) db.pragma("query_only=ON");
+      try {
+        this.check();
+        const assertEpoch = () => { if (readHubSessionEpoch(db) !== this.directoryEpoch) throw new HubProtocolError("unavailable"); };
+        assertEpoch();
+        permit?.assertCurrent();
+        const out = work(db, tx);
+        if (out && typeof (out as { then?: unknown }).then === "function") throw new HubProtocolError("invalid");
+        permit?.assertCurrent();
+        assertEpoch();
+        return out;
+      } finally {
+        if (restore) db.pragma("query_only=OFF");
+      }
+    }, read ? "deferred" : undefined); } catch (error) {
       if (!(error instanceof HubProtocolError) && !this.live()) throw new HubProtocolError("unavailable");
       throw error;
     }
@@ -88,6 +159,51 @@ export class HubCore {
     const fence = ctx.isCurrent?.bind(ctx);
     return { requestId: ctx.requestId, current: () => this.live() && fence?.() === true };
   }
+  /** Only display attributes can be reused. A removed slot also fences any
+   * lookup that started before a sign-in, recheck or definitive refusal. */
+  async personDisplay(viewer: PersonKey, ctx: GroupCheckContext, key: PersonKey) {
+    const id = personKeyString(key), directory = this.deps.directory;
+    const stamp = (db: Database.Database) => {
+      const row = db.prepare("SELECT status,last_checked_at FROM hub_people WHERE person=?").get(id) as
+        { status: string; last_checked_at: number } | undefined;
+      if (row?.status === "disabled") throw new HubProtocolError("not-found");
+      return row?.status === "active" ? row.last_checked_at : undefined;
+    };
+    const checked = this.atomic(stamp);
+    let slot = this.displays.get(id);
+    if (!slot || slot.checked !== checked || slot.directory !== directory) {
+      slot = { checked, directory };
+      this.displays.set(id, slot);
+      if (this.displays.size > 256) this.displays.delete(this.displays.keys().next().value!);
+    }
+    const now = this.now(), saved = slot.saved;
+    const reusable = (at: number) => saved && checked !== undefined && checked <= at
+      && at - checked < HUB_ELIGIBILITY_STALE_MS && saved.at <= at && at - saved.at < 60_000;
+    const hit = reusable(now);
+    const assertCurrent = (db: Database.Database) => {
+      if ((hit && !reusable(this.now())) || this.displays.get(id) !== slot || this.deps.directory !== directory || stamp(db) !== checked)
+        throw new HubProtocolError("revoked");
+    };
+    if (saved && hit) return { fields: saved.fields, assertCurrent };
+    const result = await this.freshPerson(viewer, ctx, key);
+    if (!result.eligible) throw new HubProtocolError(result.reason === "unavailable" ? "unavailable" : "not-found");
+    if (personKeyString(result.person.key) !== id) throw new HubProtocolError("not-found");
+    this.atomic(assertCurrent);
+    const { login, displayName, department, email } = result.person;
+    const fields = { login, displayName, department, email };
+    if (checked !== undefined) slot.saved = { at: now, fields };
+    return { fields, assertCurrent };
+  }
+
+  async freshPerson(actor: PersonKey, ctx: GroupCheckContext, key: PersonKey) {
+    return this.readDirectory(actor, ctx, async () => {
+      const result = await this.deps.directory.checkEligibility(key);
+      if (result.eligible ? personKeyString(result.person.key) !== personKeyString(key) : result.reason !== "unavailable")
+        this.displays.delete(personKeyString(key));
+      return result;
+    });
+  }
+
   /** Room pickers share the mount's physical directory owner; callers keep their own room/creator checks. */
   async readDirectory<T>(actor: PersonKey, ctx: GroupCheckContext, read: () => Promise<T>): Promise<T> {
     const directory = this.deps.directory;
@@ -138,7 +254,9 @@ export class HubCore {
     return prepareGrantAccess(this, ids, asker, ctx);
   }
   async withGrant(permit: HubOperationPermit, ids: readonly string[], asker: PersonKey, ctx: GroupCheckContext, refusal: "revoked" | "not-found" = "revoked"): Promise<HubOperationPermit> {
-    const grant = await this.grantAccess(ids, asker, ctx);
+    return this.bindGrant(permit, ids, asker, await this.grantAccess(ids, asker, ctx), refusal);
+  }
+  private bindGrant(permit: HubOperationPermit, ids: readonly string[], asker: PersonKey, grant: HubGrantSubjectProof, refusal: "revoked" | "not-found") {
     this.atomic(db => { for (const id of ids) {
       const row = readDirectAccess(db, id);
       if (!row || !grant.allows(grantOf(row), asker)) throw new HubProtocolError(refusal);
@@ -146,7 +264,32 @@ export class HubCore {
     return { grant, assertCurrent() { grant.assertCurrent(); permit.assertCurrent(); } };
   }
   async exposureGrant(exposureId: string, grantId: string, asker: PersonKey, ctx: GroupCheckContext, refusal: "revoked" | "not-found" = "revoked"): Promise<HubOperationPermit> {
-    const base = await this.groupExposure(exposureId, asker, ctx), permit = await this.withGrant(base, [grantId], asker, ctx, refusal);
+    // A provider can suspend a resource or record a refusal. Always finish
+    // that work outside the transaction used for the local grant proof.
+    let base: HubOperationPermit | undefined;
+    if (ctx.listingRead) {
+      if (this.deps.groups) base = await this.groupExposure(exposureId, asker, ctx);
+      const local = this.atomic(db => {
+        let permission = base;
+        if (!permission) {
+          const row = readExposure(db, exposureId);
+          if (!row || row.source_kind === "personal" || this.deps.groups) return;
+          const { assertExposure } = this.fleetFence(exposureOf(row), ctx, false);
+          assertExposure();
+          permission = { source: "legacy", assertCurrent: assertExposure };
+        }
+        const grant = localGrantAccess(this, grantId, asker, ctx);
+        if (!grant) return;
+        const permit = this.bindGrant(permission, [grantId], asker, grant, refusal);
+        return this.checkGrantOwner(exposureId, grantId, permit, refusal);
+      });
+      if (local) return local;
+    }
+    base ??= await this.groupExposure(exposureId, asker, ctx);
+    const permit = await this.withGrant(base, [grantId], asker, ctx, refusal);
+    return this.checkGrantOwner(exposureId, grantId, permit, refusal);
+  }
+  private checkGrantOwner(exposureId: string, grantId: string, permit: HubOperationPermit, refusal: "revoked" | "not-found") {
     this.atomic(db => {
       const grant = readDirectAccess(db, grantId), exposure = readExposure(db, exposureId);
       if (!grant || !exposure || grant.exposure_id !== exposure.id || grant.owner !== exposure.owner) throw new HubProtocolError(refusal);
@@ -188,21 +331,7 @@ export class HubCore {
       const permit={source:groups?undefined:"legacy" as const,assertCurrent:()=>{assertSource();for(const p of permits)p.assertCurrent();}};
       permit.assertCurrent();return permit;
     }
-    const bytes = (e: HubExposure) => {
-      if (!sharingChange) return JSON.stringify(e);
-      const { sharingEpoch: _epoch, ...rest } = e;
-      return JSON.stringify({ ...rest, state: rest.state === "paused" ? "published" : rest.state });
-    };
-    const serializedExposure = bytes(exposure);
-    const assertExposure = () => {
-      if (!this.live() || ctx.current() !== true) throw new HubProtocolError("unavailable");
-      const row = this.atomic(db => readExposure(db, exposureId));
-      if (this.deps.groups !== groups || !row || bytes(exposureOf(row)) !== serializedExposure) throw new HubProtocolError("stale");
-    };
-    const fleet = this.deps.store.read().fleets.find(f => f.id === exposure.fleetId);
-    // Revocation advances generation without enrolling the retired Fleet again.
-    // Refuse its retained publication before looking up that nonexistent generation.
-    if (fleet?.status === "revoked") throw new HubProtocolError("revoked");
+    const { fleet, assertExposure, bytes, serializedExposure } = this.fleetFence(exposure, ctx, sharingChange);
     if (!groups) { assertExposure(); return { source: "legacy", assertCurrent: assertExposure }; }
     if (!fleet || personKeyString(fleet.owner) !== personKeyString(exposure.owner)) throw new HubProtocolError("revoked");
     const serializedFleet = JSON.stringify(fleet), permits: HubOperationPermit[] = [];
@@ -220,6 +349,25 @@ export class HubCore {
         || JSON.stringify(this.deps.store.read().fleets.find(f => f.id === fleet.id)) !== serializedFleet) throw new HubProtocolError("stale");
     } };
     permit.assertCurrent(); return permit;
+  }
+  private fleetFence(exposure: HubExposure, ctx: GroupCheckContext, sharingChange: boolean) {
+    const groups = this.deps.groups, exposureId = exposure.id;
+    const bytes = (e: HubExposure) => {
+      if (!sharingChange) return JSON.stringify(e);
+      const { sharingEpoch: _epoch, ...rest } = e;
+      return JSON.stringify({ ...rest, state: rest.state === "paused" ? "published" : rest.state });
+    };
+    const serializedExposure = bytes(exposure);
+    const assertExposure = () => {
+      if (!this.live() || ctx.current() !== true) throw new HubProtocolError("unavailable");
+      const row = this.atomic(db => readExposure(db, exposureId));
+      if (this.deps.groups !== groups || !row || bytes(exposureOf(row)) !== serializedExposure) throw new HubProtocolError("stale");
+    };
+    const fleet = this.deps.store.read().fleets.find(f => f.id === exposure.fleetId);
+    // Revocation advances generation without enrolling the retired Fleet again.
+    // Refuse its retained publication before looking up that nonexistent generation.
+    if (fleet?.status === "revoked") throw new HubProtocolError("revoked");
+    return { fleet, assertExposure, bytes, serializedExposure };
   }
   /** Audit inside the caller's transaction: a failed append aborts the whole unit (hub.md §4). */
   audit(tx: HubTx, event: HubAuditEvent): void {
@@ -271,6 +419,11 @@ export class HubCore {
     // choosing who a grant or a pairing goes to is a write, not an ordinary request, so it reads the directory now.
     const current = await this.readEligibility(selected);
     return current && current.login.toLowerCase() === login.toLowerCase() ? selected : null;
+  }
+  /** Only a fresh affirmative answer can skip current() and its refresh path. */
+  keptEligible(db: Database.Database, person: PersonKey): boolean {
+    return !!db.prepare("SELECT 1 FROM hub_people WHERE person=? AND status='active' AND last_checked_at>?")
+      .get(personKeyString(validated(personSchema, person)), this.now() - HUB_ELIGIBILITY_STALE_MS);
   }
   /**
    * Whether the person is eligible, by the Hub's kept directory answer (current(), M-4143). Ineligible or, for someone the
@@ -440,6 +593,7 @@ export class HubCore {
    * already in flight does not store its (possibly older) answer afterwards (Fable R1, #4805).
    */
   dropKeptGroups(db: Database.Database, id: string): void {
+    this.displays.delete(id);
     db.prepare("DELETE FROM hub_people_groups WHERE person=?").run(id);
     db.prepare(`INSERT INTO hub_people_groups_generation(person, generation) VALUES(?, 1)
       ON CONFLICT(person) DO UPDATE SET generation=generation+1`).run(id);
@@ -502,6 +656,7 @@ export class HubCore {
   }
   private writeEligibility(db: Database.Database, tx: HubTx, id: string, to: "active" | "disabled" | "unknown", audit: string | false, login: string | undefined, keepDisabled: boolean): void {
     {
+      this.displays.delete(id);
       const before = db.prepare("SELECT status FROM hub_people WHERE person=?").get(id) as { status: string } | undefined;
       if (!before || (keepDisabled && before.status === "disabled")) return;
       db.prepare("UPDATE hub_people SET status=?, last_checked_at=? WHERE person=?").run(to, this.now(), id);

@@ -1,6 +1,6 @@
 /**
  * #1722 (design: the comment on #1722): the sidebar can be dragged wider (a keyboard separator; this device's width, set
- * through the CSSOM), the ☆ has a slot of its own where the CLI dot was, the CLI is a letter on the avatar's corner
+ * through the CSSOM), the ☆ has a slot of its own where the CLI dot was, the CLI is a product mark on the avatar's corner
  * (named in full for a screen reader), and an instance shows both names — which one leads is a synced preference
  * ("names.primary", #1665) that every surface naming an instance follows: the sidebar, the chat header, Needs you.
  * The real Shell, chat and Needs panels, store and router in a mini DOM.
@@ -254,11 +254,19 @@ describe("the row: one actions slot, the CLI on the avatar", () => {
     expect(rowOf(pg, "agend-reviewer-t1").querySelector(".inst-line").children.map((c: any) => c.className.split(" ")[0]).at(-1), "nothing after the context figure").toBe("v-meta");
   });
 
-  it("the CLI is announced: in the row's text for a screen reader (en and zh-TW), a letter on the avatar for the eye", async () => {
+  it("sizes the avatar image separately from its nested CLI badge in the phone drawer", () => {
+    expect(appCss).toContain(".av > img {");
+    expect(appCss).toContain(".av.av-emoji > img {");
+    expect(appCss).toContain(".sidebar.fleet-side:not(.drawer-narrow) .v-inst .av.av-emoji > img {");
+    expect(appCss).not.toMatch(/\.av(?:\.av-emoji)? img\s*\{/);
+    expect(appCss).toContain(".av-cli .cli-product-mark img { object-fit: contain; width: 12px; height: 12px;");
+  });
+
+  it("the CLI is announced: in the row's text for a screen reader (en and zh-TW), a product mark on the avatar for the eye", async () => {
     const pg = await app("/ui");
     const r = rowOf(pg, "agend-reviewer-t1");
-    expect([r.querySelector(".inst-text .sr-only").textContent, r.querySelector(".av-cli").textContent, r.querySelector(".av-cli").getAttribute("aria-hidden")])
-      .toEqual(["Backend: Codex", "X", "true"]);
+    expect([r.querySelector(".inst-text .sr-only").textContent, r.querySelector(".av-cli .cli-product-mark").getAttribute("data-cli"), r.querySelector(".av-cli").getAttribute("aria-hidden")])
+      .toEqual(["Backend: Codex", "codex", "true"]);
     expect(r.textContent).toContain("Backend: Codex");
     i18n.setLang("zh-TW"); await settle(3);
     expect(rowOf(pg, "agend-reviewer-t1").querySelector(".inst-text .sr-only").textContent).toBe("後端：Codex");

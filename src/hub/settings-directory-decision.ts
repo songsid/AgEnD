@@ -1,3 +1,4 @@
+import { ownedFact } from "./owned-facts.js";
 import { readHubSqlRow } from "./read-statement.js";
 /**
  * #3425 directory-v2 SQL decision for settings-commit.ts, not another file writer or an HTTP authority.
@@ -128,12 +129,16 @@ export function createHubDirectorySettingsDecision(deps: HubDirectoryDecisionDep
     proofBasis = { expected: structuredClone(expected), policy: structuredClone(policy) };
     try { return work(); } finally { proofBasis = null; }
   }
-  function inspect() {
-    const head = readHubDirectorySettingsHead(db), state = transport.readVersion(), row = rawPolicyRow(db);
-    validateCanonicalPolicyBytes(row.body);
-    const policySha = sha256(row.body);
+  const directoryFacts = ownedFact(db, () => {
+    const head = readHubDirectorySettingsHead(db), row = rawPolicyRow(db);
     if (row.hub_id !== hubId) throw new HubProtocolError("uncertain");
-    return { ...head, transportRevision: state.revision, authorizationVersion: state.revocationVersion, policySha };
+    validateCanonicalPolicyBytes(row.body);
+    return { ...head, policySha: sha256(row.body) };
+  });
+  function inspect() {
+    const head = directoryFacts(), state = transport.readVersion();
+    return { operationId: head.operationId, directoryEpoch: head.directoryEpoch, transportRevision: state.revision,
+      authorizationVersion: state.revocationVersion, policySha: head.policySha };
   }
   function assertExpected(expected: z.infer<typeof expectationSchema>) {
     if (!same(inspect(), expected)) throw new HubProtocolError("conflict");

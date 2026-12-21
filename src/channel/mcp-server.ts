@@ -102,7 +102,7 @@ const pendingRequests = new Map<
 
 const DURABLE_OPERATION_TOOLS = new Set([
   "hub_room_post", "hub_set_intro",
-  "send_to_instance",
+  "send_to_assistant", "send_to_instance",
   "broadcast",
   "report_result",
   "delegate_task",

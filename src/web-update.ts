@@ -139,6 +139,24 @@ export function hostTimeZone(): string | null {
 export interface WebGoBackView {
   eligible: { attemptId: string; from: string; version: string; committedAt: number; expiresAt: number } | null;
   unavailable: string | null;
+  /** M-4664: why this Fleet's updates take the previous path (no trial, so never Go back): only with no step back offered,
+   *  and absent when its updates run as trials. */
+  previousPath?: PreviousUpdatePath;
+}
+
+/** M-4664: the three setups whose updates keep the previous path (update-phase.ts selectUpdatePhase), as Settings names them. */
+export type PreviousUpdatePath = "default" | "manual" | "mac" | "approvals";
+/**
+ * M-4664 (2.5.0-alpha.1 Mac testing, M-4663): Go back follows a trial update only. A Fleet with no service (started by
+ * hand), a macOS service install, or request-based contact approvals on updates the previous way, so it is never offered
+ * Go back: which of the three this Fleet is, in selectUpdatePhase's order, or null. An approvals mode that can't be read
+ * ("unknown") also keeps the previous path, but it isn't named as "on".
+ */
+export function previousUpdatePath(i: { servicePath: string | null; platform: "macos" | "linux"; requestContext: "off" | "on" | "unknown" }): PreviousUpdatePath | null {
+  if (!i.servicePath) return "manual";
+  if (i.platform === "macos") return "mac";
+  if (i.requestContext === "on") return "approvals";
+  return null;
 }
 export type WebGoBackChanges = { ok: true; attemptId: string; from: string; committedAt: number; changed: string[] } | { ok: false; status: number; error: string };
 

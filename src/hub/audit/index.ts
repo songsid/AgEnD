@@ -11,7 +11,7 @@
 import type Database from "better-sqlite3";
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from "node:crypto";
 import { personKeyString } from "../directory/index.js";
-import { hubTxDatabase, type HubMigration } from "../db.js";
+import { currentHubTxBuffer, hubTxBuffer, hubTxDatabase, type HubMigration } from "../db.js";
 import type { HubAuditContent, HubAuditRecord, HubAuditSink, HubRequestContext, HubTx, PersonKey } from "../types.js";
 
 export const HUB_AUDIT_MIGRATION: HubMigration = Object.freeze({
@@ -153,7 +153,7 @@ export interface HubContentPayload {
 }
 
 export interface HubContentStore {
-  /** Encrypt and store inside `tx`; returns the S5-generated ref to use as the record's contentRef. */
+  /** Snapshot inside `tx` for sealing at append or message binding; returns the S5-generated ref to use as the record's contentRef. */
   put(tx: HubTx, payload: HubContentPayload): string;
   /** Internal message storage, not an audit disclosure. The caller appends its metadata-only event in this same transaction. */
   bindMessage(tx: HubTx, ref: string, messageId: string): void;
@@ -163,6 +163,28 @@ export interface HubContentStore {
   redactRoomContext(tx: HubTx, ref: string, question: string): void;
   /** For S3's own room projection after its audience check. undefined once retention removed it. */
   get(ref: string): HubContentPayload | undefined;
+}
+
+export interface HubRetentionWindow {
+  contentDays: number;
+  eventDays: number;
+}
+
+export interface HubAuditPurgeChunkOptions {
+  contentBatchRows?: number;
+  contentBatchBytes?: number;
+  eventBatchRows?: number;
+  chunkBudgetMs?: number;
+  current?: () => boolean;
+  yieldTurn?: () => Promise<void>;
+}
+
+export interface HubAuditPurgeResult {
+  content: number;
+  events: number;
+  contentChunks: number;
+  eventChunks: number;
+  stopped?: boolean;
 }
 
 export interface HubAuditStore extends HubAuditSink {
@@ -177,8 +199,19 @@ export interface HubAuditStore extends HubAuditSink {
    * Apply retention: content older than contentDays; a contiguous prefix of events older than eventDays, stopping at
    * the first one `retained` keeps (unresolved dedup/revocation evidence).
    */
-  purge(retention: { contentDays: number; eventDays: number }, retained?: (record: HubAuditRecord) => boolean,
+  purge(retention: HubRetentionWindow, retained?: (record: HubAuditRecord) => boolean,
     roots?: { protectedContentRefs(): readonly string[] }): { content: number; events: number };
+  /**
+   * W2-14 (P8a): Apply retention in bounded, yielding transactions (content phase, then event phase), rechecking
+   * retention policy, live ownership and protected roots inside every commit and advancing the checkpoint atomically
+   * with each deleted event prefix.
+   */
+  purgeChunked(
+    retention: HubRetentionWindow | (() => HubRetentionWindow),
+    retained?: (record: HubAuditRecord) => boolean,
+    roots?: { protectedContentRefs(): readonly string[] },
+    options?: HubAuditPurgeChunkOptions,
+  ): Promise<HubAuditPurgeResult>;
 }
 
 export interface HubAuditOptions {
@@ -198,14 +231,77 @@ export function createHubAudit(options: HubAuditOptions): HubAuditStore {
     exposure_id, owner_at_event, grant_id, grant_revision, policy_version, content_ref, reason_code, code_id, component_sequence, prev_hash, hash)
     VALUES (@sequence, @id, @at, @request_id, @actor, @action, @result, @message_id, @room_id, @fleet_id, @exposure_id, @owner_at_event,
     @grant_id, @grant_revision, @policy_version, @content_ref, @reason_code, @code_id, @component_sequence, @prev_hash, @hash)`);
+  const selectHead = db.prepare("SELECT sequence, hash FROM hub_audit_head WHERE singleton = 1");
+  const upsertHead = db.prepare("INSERT INTO hub_audit_head(singleton, sequence, hash) VALUES(1, ?, ?) ON CONFLICT(singleton) DO UPDATE SET sequence = excluded.sequence, hash = excluded.hash");
+  const selectContent = db.prepare("SELECT record_id, nonce, ciphertext FROM hub_audit_content WHERE ref = ?");
+  const insertContent = db.prepare("INSERT INTO hub_audit_content(ref, record_id, nonce, ciphertext, created_at) VALUES(?, ?, ?, ?, ?)");
+  const deleteContentByRef = db.prepare("DELETE FROM hub_audit_content WHERE ref=?");
+  const deleteMessageContent = db.prepare(`DELETE FROM hub_audit_content WHERE record_id=? OR ref IN (
+        SELECT content_ref FROM hub_audit WHERE message_id=? AND content_ref IS NOT NULL
+      )`);
+  const selectContentRecordId = db.prepare("SELECT record_id FROM hub_audit_content WHERE ref=?");
+  const updateContentBody = db.prepare("UPDATE hub_audit_content SET nonce=?,ciphertext=? WHERE ref=?");
+  const selectAuditor = db.prepare("SELECT 1 FROM hub_auditors WHERE person_id = ?");
+  const selectAuditById = db.prepare("SELECT * FROM hub_audit WHERE id = ?");
+  const selectRootBinding = db.prepare(`SELECT c.record_id, a.content_ref FROM hub_audit_content c
+    LEFT JOIN hub_audit a ON a.id = c.record_id WHERE c.ref = ?`);
+  const selectExpiredContentFirst = db.prepare(`SELECT rowid, ref, created_at, length(ciphertext) AS bytes
+    FROM hub_audit_content WHERE created_at < ? ORDER BY created_at ASC, rowid ASC LIMIT ?`);
+  const selectExpiredContentAfter = db.prepare(`SELECT rowid, ref, created_at, length(ciphertext) AS bytes
+    FROM hub_audit_content WHERE created_at < ? AND (created_at, rowid) > (?, ?) ORDER BY created_at ASC, rowid ASC LIMIT ?`);
+  const deleteContentByRowid = db.prepare("DELETE FROM hub_audit_content WHERE rowid = ?");
+  const selectAuditHeadLean = db.prepare("SELECT sequence, id, at, hash FROM hub_audit ORDER BY sequence ASC LIMIT ?");
+  const selectAuditHeadFull = db.prepare("SELECT * FROM hub_audit ORDER BY sequence ASC LIMIT ?");
+  const insertCheckpoint = db.prepare("INSERT INTO hub_audit_checkpoint(sequence, hash, at) VALUES(?, ?, ?) ON CONFLICT(sequence) DO NOTHING");
+  const deleteCheckpointBySeq = db.prepare("DELETE FROM hub_audit_checkpoint WHERE sequence = ?");
+  const deleteAuditUpTo = db.prepare("DELETE FROM hub_audit WHERE sequence <= ?");
+
+  const validateRetention = (raw: unknown): HubRetentionWindow => {
+    if (raw && (typeof raw === "object" || typeof raw === "function") && typeof (raw as { then?: unknown }).then === "function") {
+      void Promise.resolve(raw).catch(() => {});
+      throw new Error("Hub retention policy must be synchronous");
+    }
+    const r = raw as Partial<HubRetentionWindow> | null | undefined;
+    for (const days of [r?.contentDays, r?.eventDays]) {
+      if (!Number.isSafeInteger(days) || (days as number) < 1) throw new Error("Hub retention must be whole days (no default)");
+    }
+    return { contentDays: r!.contentDays!, eventDays: r!.eventDays! };
+  };
+
+  const resolveRoots = (roots?: { protectedContentRefs(): readonly string[] }): { protectedRefs: Set<string>; anchors: Set<string> } => {
+    const anchors = new Set<string>(), protectedRefs = new Set<string>();
+    if (!roots) return { protectedRefs, anchors };
+    const refs: unknown = roots.protectedContentRefs();
+    if (refs && typeof (refs as { then?: unknown }).then === "function") {
+      void Promise.resolve(refs).catch(() => {}); throw new Error("Hub retention roots must be synchronous");
+    }
+    if (!Array.isArray(refs)) throw new Error("Hub retention roots must be an array");
+    for (const ref of refs) {
+      if (typeof ref !== "string" || !/^[a-f0-9]{32}$/.test(ref)) throw new Error("Invalid Hub retention root");
+      const bound = selectRootBinding.get(ref) as { record_id: string | null; content_ref: string | null } | undefined;
+      if (!bound?.record_id || bound.content_ref !== ref) throw new Error("Hub retention root has no matching audit anchor");
+      protectedRefs.add(ref); anchors.add(bound.record_id);
+    }
+    return { protectedRefs, anchors };
+  };
+
+  const checkRetained = (retained: ((record: HubAuditRecord) => boolean) | undefined, row: AuditRow): boolean => {
+    if (!retained) return false;
+    const keep: unknown = retained(toRecord(row));
+    if (keep && typeof (keep as { then?: unknown }).then === "function") {
+      void Promise.resolve(keep).catch(() => {});
+      throw new Error("Hub retention predicate must be synchronous");
+    }
+    return Boolean(keep);
+  };
 
   const head = (): { sequence: number; hash: string } => {
-    const row = db.prepare("SELECT sequence, hash FROM hub_audit_head WHERE singleton = 1").get() as { sequence: number; hash: string } | undefined;
+    const row = selectHead.get() as { sequence: number; hash: string } | undefined;
     return row ?? { sequence: 0, hash: GENESIS };
   };
 
   /** The one write path. Caller guarantees we are inside a transaction on `db`. */
-  const write = (record: HubAuditRecord): number => {
+  const write = (record: HubAuditRecord, tx?: HubTx): number => {
     if (!db.inTransaction) throw new Error("Hub audit is written only inside a transaction");
     if (record.codeId !== undefined && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(record.codeId)) throw new Error("Hub audit: invalid code id");
     if (!ACTION.test(record.action ?? "")) throw new Error("Hub audit: invalid action");
@@ -236,21 +332,21 @@ export function createHubAudit(options: HubAuditOptions): HubAuditStore {
       component_sequence: Number.isSafeInteger(record.sequence) ? record.sequence : null,
       prev_hash: prev.hash,
     };
-    if (record.contentRef !== undefined) bindContent(record.contentRef, row.id);
+    if (record.contentRef !== undefined) seal(tx, record.contentRef, row.id);
     const hash = chainHash(prev.hash, row);
     insert.run({ ...row, hash });
-    db.prepare("INSERT INTO hub_audit_head(singleton, sequence, hash) VALUES(1, ?, ?) ON CONFLICT(singleton) DO UPDATE SET sequence = excluded.sequence, hash = excluded.hash").run(row.sequence, hash);
+    upsertHead.run(row.sequence, hash);
     return row.sequence;
   };
 
   // GCM authenticated data binds a payload to its ref and, once its record exists, to that record's immutable id
   // (hub-composition.md §4): a ciphertext moved to another ref or record does not decrypt.
   const aad = (ref: string, recordId: string | null) => Buffer.from(`${ref}\n${recordId ?? ""}`);
-  const encrypt = (ref: string, recordId: string | null, payload: HubContentPayload) => {
+  const encrypt = (ref: string, recordId: string | null, json: string) => {
     const nonce = randomBytes(12);
     const cipher = createCipheriv("aes-256-gcm", key, nonce);
     cipher.setAAD(aad(ref, recordId));
-    const body = Buffer.concat([cipher.update(JSON.stringify(payload), "utf8"), cipher.final(), cipher.getAuthTag()]);
+    const body = Buffer.concat([cipher.update(json, "utf8"), cipher.final(), cipher.getAuthTag()]);
     return { nonce, body };
   };
   const decrypt = (ref: string, recordId: string | null, nonce: Buffer, body: Buffer): HubContentPayload => {
@@ -261,19 +357,32 @@ export function createHubAudit(options: HubAuditOptions): HubAuditStore {
     return JSON.parse(plain) as HubContentPayload;
   };
 
-  /** Inside the record's own transaction: the content row gets the record's id, re-encrypted under it. Once only. */
-  const bindContent = (ref: string, recordId: string) => {
-    const row = db.prepare("SELECT record_id, nonce, ciphertext FROM hub_audit_content WHERE ref = ?").get(ref) as { record_id: string | null; nonce: Buffer; ciphertext: Buffer } | undefined;
-    if (!row) throw new Error("Hub audit: contentRef was not stored in this transaction's database");
-    if (row.record_id !== null) throw new Error("Hub audit: this content already belongs to another record");
-    const payload = decrypt(ref, null, row.nonce, row.ciphertext);
-    const { nonce, body } = encrypt(ref, recordId, payload);
-    db.prepare("UPDATE hub_audit_content SET record_id = ?, nonce = ?, ciphertext = ? WHERE ref = ?").run(recordId, nonce, body, ref);
+  // The owner is chosen after put: either the audit UUID or a private message ID.
+  // Snapshot JSON immediately, but seal just once with the final AAD. Each store
+  // has its own buffer per live transaction, including nested savepoints.
+  type Snapshot = { json: string; at: number };
+  const newBatch = () => new Map<string, Snapshot>();
+  const store = (ref: string, owner: string | null, value: Snapshot) => {
+    const { nonce, body } = encrypt(ref, owner, value.json);
+    insertContent.run(ref, owner, nonce, body, value.at);
+  };
+  const batch = (tx: HubTx) => hubTxBuffer(tx, newBatch, loose => {
+    // Preserve the existing retention semantics for unbound, unreadable rows.
+    for (const [ref, value] of loose) store(ref, null, value);
+  });
+  const seal = (tx: HubTx | undefined, ref: string, owner: string) => {
+    // appendInTransaction has only the connection. Resolve its active savepoint,
+    // never an outer transaction or content already committed to disk.
+    const items = tx ? batch(tx) : currentHubTxBuffer(db, newBatch);
+    const value = items?.get(ref);
+    if (!items || !value) throw new Error("Hub audit: contentRef missing from this transaction or already bound to another record");
+    store(ref, owner, value);
+    items.delete(ref);
   };
 
   /** A bound content row, decrypted under its own (ref, record id); `expectedRecordId` must match when given. */
   const readBound = (ref: string, expectedRecordId?: string): HubContentPayload | undefined => {
-    const row = db.prepare("SELECT record_id, nonce, ciphertext FROM hub_audit_content WHERE ref = ?").get(ref) as { record_id: string | null; nonce: Buffer; ciphertext: Buffer } | undefined;
+    const row = selectContent.get(ref) as { record_id: string | null; nonce: Buffer; ciphertext: Buffer } | undefined;
     if (!row || row.record_id === null) return undefined;
     if (expectedRecordId !== undefined && row.record_id !== expectedRecordId) throw new HubAuditAccessError("this content belongs to another record");
     return decrypt(ref, row.record_id, row.nonce, row.ciphertext);
@@ -292,8 +401,7 @@ export function createHubAudit(options: HubAuditOptions): HubAuditStore {
       if (payload.buttons !== undefined) clean.buttons = payload.buttons;
       if (payload.pollBallot !== undefined) clean.pollBallot = payload.pollBallot;
       const ref = randomBytes(16).toString("hex");
-      const { nonce, body } = encrypt(ref, null, clean);
-      db.prepare("INSERT INTO hub_audit_content(ref, record_id, nonce, ciphertext, created_at) VALUES(?, NULL, ?, ?, ?)").run(ref, nonce, body, now());
+      batch(tx).set(ref, { json: JSON.stringify(clean), at: now() });
       return ref;
     },
     bindMessage(tx, ref, messageId) {
@@ -301,27 +409,23 @@ export function createHubAudit(options: HubAuditOptions): HubAuditStore {
       if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(messageId)) throw new Error("Hub content: invalid message binding");
       // Domain-separated from immutable audit-record UUIDs; still authenticated
       // under both the generated ref and its one immutable owner. Never serve loose rows.
-      bindContent(ref, `message:${messageId}`);
+      seal(tx, ref, `message:${messageId}`);
     },
     removeMessage(tx, messageId, refs) {
       sameDb(tx);
-      const remove = db.prepare("DELETE FROM hub_audit_content WHERE ref=?");
-      for (const ref of new Set(refs)) remove.run(ref);
-      db.prepare(`DELETE FROM hub_audit_content WHERE record_id=? OR ref IN (
-        SELECT content_ref FROM hub_audit WHERE message_id=? AND content_ref IS NOT NULL
-      )`).run(`message:${messageId}`, messageId);
+      for (const ref of new Set(refs)) if (!batch(tx).delete(ref)) deleteContentByRef.run(ref);
+      deleteMessageContent.run(`message:${messageId}`, messageId);
     },
     removeContent(tx, refs) {
       sameDb(tx);
-      const remove = db.prepare("DELETE FROM hub_audit_content WHERE ref=?");
-      for (const ref of new Set(refs)) remove.run(ref);
+      for (const ref of new Set(refs)) if (!batch(tx).delete(ref)) deleteContentByRef.run(ref);
     },
     redactRoomContext(tx, ref, question) {
       sameDb(tx);
-      const row = db.prepare("SELECT record_id FROM hub_audit_content WHERE ref=?").get(ref) as { record_id: string | null } | undefined;
+      const row = selectContentRecordId.get(ref) as { record_id: string | null } | undefined;
       if (!row || row.record_id === null) throw new Error("Hub content: missing room context");
-      const { nonce, body } = encrypt(ref, row.record_id, { question });
-      db.prepare("UPDATE hub_audit_content SET nonce=?,ciphertext=? WHERE ref=?").run(nonce, body, ref);
+      const { nonce, body } = encrypt(ref, row.record_id, JSON.stringify({ question }));
+      updateContentBody.run(nonce, body, ref);
     },
     get(ref) {
       if (typeof ref !== "string" || !/^[0-9a-f]{32}$/.test(ref)) return undefined;
@@ -340,7 +444,7 @@ export function createHubAudit(options: HubAuditOptions): HubAuditStore {
     const person = await ctx.requirePerson();
     return { personId: personKeyString(person), actor: { kind: "person", person } };
   };
-  const isAuditor = (personId: string) => db.prepare("SELECT 1 FROM hub_auditors WHERE person_id = ?").get(personId) !== undefined;
+  const isAuditor = (personId: string) => selectAuditor.get(personId) !== undefined;
 
   const recordRead = (ctx: HubRequestContext, actor: HubAuditRecord["actor"], action: string, extra: Partial<HubAuditRecord> = {}) => {
     write({ id: randomUUID(), sequence: 0, at: now(), requestId: ctx.requestId, actor, action, result: "completed", policyVersion: 0, ...extra } as HubAuditRecord);
@@ -349,7 +453,7 @@ export function createHubAudit(options: HubAuditOptions): HubAuditStore {
   return {
     append(tx, record) {
       sameDb(tx);
-      write(record);
+      write(record, tx);
     },
 
     appendInTransaction(record, database) {
@@ -387,7 +491,7 @@ export function createHubAudit(options: HubAuditOptions): HubAuditStore {
     async readContent(ctx, recordId): Promise<HubAuditContent> {
       const who = await identity(ctx);
       return db.transaction(() => {
-        const row = db.prepare("SELECT * FROM hub_audit WHERE id = ?").get(recordId) as AuditRow | undefined;
+        const row = selectAuditById.get(recordId) as AuditRow | undefined;
         if (!row || (!isAuditor(who.personId) && row.owner_at_event !== who.personId)) throw new HubAuditAccessError();
         recordRead(ctx, who.actor, "audit.read-content", { ...(row.message_id ? { messageId: row.message_id } : {}) });
         const payload = row.content_ref ? readBound(row.content_ref, row.id) : undefined;
@@ -429,28 +533,11 @@ export function createHubAudit(options: HubAuditOptions): HubAuditStore {
     },
 
     purge(retention, retained, roots) {
-      for (const days of [retention.contentDays, retention.eventDays]) {
-        if (!Number.isSafeInteger(days) || days < 1) throw new Error("Hub retention must be whole days (no default)");
-      }
+      const policy = validateRetention(retention);
       const t = now();
       return db.transaction(() => {
-        const anchors = new Set<string>(), protectedRefs = new Set<string>();
-        if (roots) {
-          const refs: unknown = roots.protectedContentRefs();
-          if (refs && typeof (refs as { then?: unknown }).then === "function") {
-            void Promise.resolve(refs).catch(() => {}); throw new Error("Hub retention roots must be synchronous");
-          }
-          if (!Array.isArray(refs)) throw new Error("Hub retention roots must be an array");
-          const binding = db.prepare(`SELECT c.record_id,a.content_ref FROM hub_audit_content c
-            LEFT JOIN hub_audit a ON a.id=c.record_id WHERE c.ref=?`);
-          for (const ref of refs) {
-            if (typeof ref !== "string" || !/^[a-f0-9]{32}$/.test(ref)) throw new Error("Invalid Hub retention root");
-            const bound = binding.get(ref) as { record_id: string | null; content_ref: string | null } | undefined;
-            if (!bound?.record_id || bound.content_ref !== ref) throw new Error("Hub retention root has no matching audit anchor");
-            protectedRefs.add(ref); anchors.add(bound.record_id);
-          }
-        }
-        const contentCut = t - retention.contentDays * DAY_MS;
+        const { protectedRefs, anchors } = resolveRoots(roots);
+        const contentCut = t - policy.contentDays * DAY_MS;
         let removedContent: number;
         if (protectedRefs.size) {
           db.exec("CREATE TEMP TABLE IF NOT EXISTS hub_retention_protected_content(ref TEXT PRIMARY KEY)");
@@ -460,25 +547,142 @@ export function createHubAudit(options: HubAuditOptions): HubAuditStore {
           removedContent = db.prepare("DELETE FROM hub_audit_content WHERE created_at < ? AND ref NOT IN (SELECT ref FROM hub_retention_protected_content)").run(contentCut).changes;
           db.prepare("DELETE FROM hub_retention_protected_content").run();
         } else removedContent = db.prepare("DELETE FROM hub_audit_content WHERE created_at < ?").run(contentCut).changes;
-        const eventCut = t - retention.eventDays * DAY_MS;
-        let last: AuditRow | undefined;
-        for (const row of db.prepare("SELECT * FROM hub_audit WHERE at < ? ORDER BY sequence").iterate(eventCut) as IterableIterator<AuditRow>) {
-          if (anchors.has(row.id) || retained?.(toRecord(row))) break;
+        const eventCut = t - policy.eventDays * DAY_MS;
+        let last: { sequence: number; hash: string } | undefined;
+        const iter = (retained
+          ? db.prepare("SELECT * FROM hub_audit ORDER BY sequence").iterate()
+          : db.prepare("SELECT sequence, id, at, hash FROM hub_audit ORDER BY sequence").iterate()) as IterableIterator<AuditRow>;
+        for (const row of iter) {
+          if (row.at >= eventCut || anchors.has(row.id) || checkRetained(retained, row)) break;
           last = row;
         }
         let removedEvents = 0;
         if (last) {
           // A contiguous prefix only, so the chain verifies from the checkpoint onwards.
-          const lowest = (db.prepare("SELECT MIN(sequence) AS s FROM hub_audit").get() as { s: number }).s;
-          const gap = db.prepare("SELECT COUNT(*) AS n FROM hub_audit WHERE sequence BETWEEN ? AND ? AND at >= ?").get(lowest, last.sequence, eventCut) as { n: number };
-          if (gap.n === 0) {
-            db.prepare("INSERT INTO hub_audit_checkpoint(sequence, hash, at) VALUES(?, ?, ?) ON CONFLICT(sequence) DO NOTHING").run(last.sequence, last.hash, t);
-            removedEvents = db.prepare("DELETE FROM hub_audit WHERE sequence <= ?").run(last.sequence).changes;
-          }
+          insertCheckpoint.run(last.sequence, last.hash, t);
+          removedEvents = deleteAuditUpTo.run(last.sequence).changes;
         }
         write({ id: randomUUID(), sequence: 0, at: t, requestId: "retention", actor: { kind: "local-host" }, action: "audit.purge", result: "completed", policyVersion: 0, reasonCode: `content:${removedContent},events:${removedEvents}` } as HubAuditRecord);
         return { content: removedContent, events: removedEvents };
       }).immediate();
+    },
+
+    async purgeChunked(retention, retained, roots, options) {
+      const contentBatchRows = options?.contentBatchRows ?? 128;
+      const contentBatchBytes = options?.contentBatchBytes ?? 262_144;
+      const eventBatchRows = options?.eventBatchRows ?? 250;
+      const chunkBudgetMs = options?.chunkBudgetMs ?? 8;
+      if (!Number.isSafeInteger(contentBatchRows) || contentBatchRows < 1) throw new Error("Hub retention contentBatchRows must be a positive integer");
+      if (!Number.isSafeInteger(contentBatchBytes) || contentBatchBytes < 1) throw new Error("Hub retention contentBatchBytes must be a positive integer");
+      if (!Number.isSafeInteger(eventBatchRows) || eventBatchRows < 1) throw new Error("Hub retention eventBatchRows must be a positive integer");
+      if (!Number.isFinite(chunkBudgetMs) || chunkBudgetMs <= 0) throw new Error("Hub retention chunkBudgetMs must be positive");
+      const rawCurrent = options?.current ?? (() => true);
+      const current = (): boolean => {
+        const ok: unknown = rawCurrent();
+        if (ok && (typeof ok === "object" || typeof ok === "function") && typeof (ok as { then?: unknown }).then === "function") {
+          void Promise.resolve(ok).catch(() => {});
+          throw new Error("Hub retention liveness check must be synchronous");
+        }
+        return Boolean(ok);
+      };
+      const yieldTurn = options?.yieldTurn ?? (() => new Promise<void>((resolve) => setImmediate(resolve)));
+      const readPolicy = (): HubRetentionWindow => validateRetention(typeof retention === "function" ? retention() : retention);
+      // Validate static policy eagerly; dynamic policy is re-read inside every commit.
+      if (typeof retention !== "function") validateRetention(retention);
+
+      let totalContent = 0, totalEvents = 0, contentChunks = 0, eventChunks = 0;
+
+      // Phase 1: bounded content deletion using the (created_at, rowid) index order.
+      let contentCursor: { createdAt: number; rowid: number } | null = null;
+      type ContentRow = { rowid: number; ref: string; created_at: number; bytes: number };
+      const contentStep = db.transaction(() => {
+        if (!current()) return { stopped: true, deleted: 0, done: false, nextCursor: contentCursor };
+        const policy = readPolicy();
+        const t = now();
+        const { protectedRefs } = resolveRoots(roots);
+        const contentCut = t - policy.contentDays * DAY_MS;
+        const rows = (contentCursor === null
+          ? selectExpiredContentFirst.all(contentCut, contentBatchRows)
+          : selectExpiredContentAfter.all(contentCut, contentCursor.createdAt, contentCursor.rowid, contentBatchRows)) as ContentRow[];
+        const start = performance.now();
+        let deleted = 0, bytes = 0, processed = 0;
+        let last: ContentRow | undefined;
+        for (const row of rows) {
+          if (processed > 0 && (bytes >= contentBatchBytes || performance.now() - start >= chunkBudgetMs)) break;
+          processed += 1;
+          last = row;
+          if (protectedRefs.has(row.ref)) continue;
+          deleted += deleteContentByRowid.run(row.rowid).changes;
+          bytes += row.bytes;
+        }
+        const nextCursor = last ? { createdAt: last.created_at, rowid: last.rowid } : contentCursor;
+        const done = processed === rows.length && rows.length < contentBatchRows;
+        return { stopped: false, deleted, done, nextCursor };
+      });
+
+      while (true) {
+        if (!current()) return { content: totalContent, events: totalEvents, contentChunks, eventChunks, stopped: true };
+        const step = contentStep.immediate();
+        if (step.stopped) return { content: totalContent, events: totalEvents, contentChunks, eventChunks, stopped: true };
+        contentCursor = step.nextCursor;
+        totalContent += step.deleted;
+        if (step.deleted > 0 || !step.done) contentChunks += 1;
+        if (step.done) break;
+        await yieldTurn();
+      }
+
+      if (totalContent > 0) await yieldTurn();
+
+      // Phase 2: bounded contiguous-prefix event deletion with atomic checkpoint advancement.
+      let runCheckpointSeq: number | null = null;
+      const eventStep = db.transaction(() => {
+        if (!current()) return { stopped: true, deleted: 0, done: false, checkpointSeq: null as number | null };
+        const policy = readPolicy();
+        const t = now();
+        const { anchors } = resolveRoots(roots);
+        const eventCut = t - policy.eventDays * DAY_MS;
+        const rows = (retained ? selectAuditHeadFull.all(eventBatchRows) : selectAuditHeadLean.all(eventBatchRows)) as AuditRow[];
+        const start = performance.now();
+        let last: { sequence: number; hash: string } | undefined;
+        let hitStop = false, scanned = 0;
+        for (const row of rows) {
+          if (scanned > 0 && performance.now() - start >= chunkBudgetMs) break;
+          scanned += 1;
+          if (row.at >= eventCut || anchors.has(row.id) || checkRetained(retained, row)) {
+            hitStop = true;
+            break;
+          }
+          last = row;
+        }
+        if (!last) return { stopped: false, deleted: 0, done: true, checkpointSeq: null as number | null };
+        insertCheckpoint.run(last.sequence, last.hash, t);
+        if (runCheckpointSeq !== null && runCheckpointSeq < last.sequence) deleteCheckpointBySeq.run(runCheckpointSeq);
+        const deleted = deleteAuditUpTo.run(last.sequence).changes;
+        const done = hitStop || (scanned === rows.length && rows.length < eventBatchRows);
+        return { stopped: false, deleted, done, checkpointSeq: last.sequence };
+      });
+
+      while (true) {
+        if (!current()) return { content: totalContent, events: totalEvents, contentChunks, eventChunks, stopped: true };
+        const step = eventStep.immediate();
+        if (step.stopped) return { content: totalContent, events: totalEvents, contentChunks, eventChunks, stopped: true };
+        if (step.checkpointSeq !== null) runCheckpointSeq = step.checkpointSeq;
+        totalEvents += step.deleted;
+        if (step.deleted > 0) eventChunks += 1;
+        if (step.done) break;
+        await yieldTurn();
+      }
+
+      // Phase 3: record the purge outcome once the server is still current.
+      const recordStep = db.transaction(() => {
+        if (!current()) return false;
+        write({ id: randomUUID(), sequence: 0, at: now(), requestId: "retention", actor: { kind: "local-host" }, action: "audit.purge", result: "completed", policyVersion: 0, reasonCode: `content:${totalContent},events:${totalEvents}` } as HubAuditRecord);
+        return true;
+      });
+      if (!current() || !recordStep.immediate()) {
+        return { content: totalContent, events: totalEvents, contentChunks, eventChunks, stopped: true };
+      }
+      return { content: totalContent, events: totalEvents, contentChunks, eventChunks };
     },
   };
 }

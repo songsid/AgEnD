@@ -25,9 +25,14 @@
 .hub-room-settings fieldset { border: 0; padding: 0; margin: 0; display: flex; flex-direction: column; gap: var(--s-1); }
 .hub-room-settings .hub-nowrap { white-space: nowrap; }
 .hub-settings-people, .hub-settings-agents, .hub-settings-invited, .hub-agent-rooms ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
-.hub-settings-row, .hub-agent-rooms li { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); padding: var(--s-1) 0; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+li.hub-settings-row, .hub-agent-rooms li { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); padding: var(--s-1) 0; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
 .hub-settings-row > span { min-width: 0; overflow-wrap: anywhere; }
-.hub-room-members { display: flex; flex-direction: column; gap: var(--s-4); padding: var(--s-3); }
+.hub-room-members { display: flex; flex-direction: column; gap: var(--s-3); }
+.hub-room-members > section { background: var(--surface); border-radius: var(--r-md); padding: var(--s-3) var(--s-4); }
+.hub-room-members > section > h4 { color: var(--text); font-size: var(--fs-md); line-height: var(--lh-md); font-weight: var(--fw-semibold); }
+.hub-room-members > section > p { margin: 0; }
+.hub-room-members .hub-member-card { border: 0; padding-inline: 0; }
+.hub-room-members .hub-member-state, .hub-room-members .hub-room-who .note { font-size: var(--fs-sm); line-height: var(--lh-sm); color: var(--text-2); }
 .hub-room-members ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-1); }
 .hub-member, .hub-member-open { display: flex; flex-direction: column; gap: 2px; }
 .hub-member-open { width: 100%; background: transparent; border: 0; padding: var(--s-1); border-radius: var(--r-sm); text-align: start; cursor: pointer; color: inherit; font: inherit; }
@@ -83,7 +88,9 @@
 .toasts .toast.toast-detail { white-space: normal; overflow: visible; text-overflow: clip; border-radius: var(--r-md); }
 @media (max-width: 899px), (pointer: coarse) {
   .hub-source-trigger { min-height: var(--tap); min-width: var(--tap); }
-  .hub-room-page .msg .meta { align-items: center; }
+  /* Center the label in its touch target without losing its baseline to the icon. */
+  .hub-room-page .hub-source-trigger { padding-block: max(0px, (var(--tap) - 1lh) / 2); }
+  .hub-room-page .msg .meta:not(:has(.hub-source-trigger)) { align-items: center; }
 }
 
 /* Purpose stays one line in the header; tapping reads the complete room content. */
@@ -140,3 +147,18 @@
 .hub-room-members.compact .hub-member.hub-member-assistant { flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: 2px; }
 .hub-room-members.compact .hub-member-assistant .hub-member-name { max-width: 100%; }
 .hub-room-members.compact .hub-member-assistant .hub-member-state { flex-wrap: wrap; padding-inline-start: 26px; }   /* under the name, past the 20 px disc and its 6 px */
+
+/* A window of history can begin mid-run. Always label its first visible post.
+   Keep individual times, delivery marks, and the accessible sender on each row. */
+.hub-room-page .msg + .hub-continuation { margin-block-start: calc(-1 * var(--s-4)); }
+.hub-room-page .msg + .hub-continuation > .meta > .sender {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+}
+/* The body sizes the first track. Extra width from a spanning quote, name, or reaction
+   bar goes to the flexible track, where Copy stays against the body. */
+.hub-room-page .msg-person:has(+ .hub-continuation) {
+  display: grid; grid-template-columns: minmax(0, max-content) 1fr; column-gap: var(--s-2);
+}
+.hub-room-page .msg-person:has(+ .hub-continuation) > :is(.meta, .msg-quote, .msg-reactions) { grid-column: 1 / -1; }
+.hub-room-page .msg-person:has(+ .hub-continuation) > .msg-reactions { order: 1; }
+.hub-room-page .msg-person:has(+ .hub-continuation) > .msg-tools { place-self: center start; }

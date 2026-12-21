@@ -1,0 +1,5 @@
+Allow calling this tool?
+> Yes, allow once
+  Yes, allow for this task
+  No, deny access
+  ↑/↓ Navigate · enter Confirm

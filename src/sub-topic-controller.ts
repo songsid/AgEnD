@@ -15,6 +15,7 @@
  * Held notes (§9): the last 10 per parent, delivered with the parent's next eligible message and consumed only once that
  * delivery is accepted.
  */
+import { checkWorkspace, ownWorkspace, workspaceHead, WORKSPACE_REFUSAL } from "./sub-topic-workspace.js";
 import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { randomBytes } from "node:crypto";
@@ -55,6 +56,7 @@ export interface SubTopicHost {
     admit: () => string | null; beforeStart: (workDir: string) => void }): Promise<{ name: string } | { error: string }>;
   /** A Fleet message to an agent (the handoff, the conclusion prompt), as a record; true once accepted. */
   tell(name: string, text: string, opts?: SubTopicTell): Promise<boolean>;
+  proposalChanged?(proposal: SubTopicProposal): void;
   /** A status line in an agent's web chat. */
   chatLine(instance: string, text: string, link: { label: string; route: string } | null, meta: SubTopicLineMeta): void;
   /** The agent's web chat up to and including `upTo` (`<boot>-<id>`), or all of it; oldest first. */
@@ -102,7 +104,7 @@ export interface SubTopicStart {
   stillAdmitted?: () => boolean;
 }
 
-export interface SubTopicProposal { id: string; parent: string; title: string; brief: string; summary: string; at: number; state: "pending" | "starting" | "started" | "declined"; child?: string; by?: string }
+export interface SubTopicProposal { discordMessage?: import("./sub-topic-proposal-discord.js").ProposalMessage; id: string; parent: string; title: string; brief: string; summary: string; at: number; state: "pending" | "starting" | "started" | "declined"; child?: string; by?: string }
 
 /** A child whose deletion is waiting on a person: its worktree holds uncommitted work (§8). */
 export interface SubTopicPendingDelete { child: string; parent: string; title: string; path: string; branch?: string; files?: string[]; changes: number | null; since: number;
@@ -228,7 +230,19 @@ export class SubTopicController {
   }
 
   // ── start (§4) ──────────────────────────────────────────────────────────────
+  /**
+   * M-4759: every refusal reaches the page with a code. Those it words by their own (a cap, a missing title, a message
+   * gone) keep theirs; any other (a create refused, a folder, the parent changed) is "sub_topic_not_created", worded
+   * without an id or an internal rule, and its text is logged.
+   */
   async start(input: SubTopicStart): Promise<{ child: string } | SubTopicRefusal> {
+    const r = await this.startOnce(input);
+    if (!("error" in r) || r.code) return r;
+    this.host.logger.warn({ parent: input.parent, err: r.error }, "A sub-topic could not be started");
+    return { error: r.error, code: r.error === WORKSPACE_REFUSAL ? "sub_topic_workspace" : "sub_topic_not_created" };
+  }
+
+  private async startOnce(input: SubTopicStart): Promise<{ child: string } | SubTopicRefusal> {
     const parentConfig = this.config(input.parent);
     if (!parentConfig) return { error: `unknown agent: ${input.parent}` };
     if (subTopicOf(parentConfig) || parentConfig.parent) return { error: SUB_TOPIC_DEPTH_REFUSAL };
@@ -253,6 +267,10 @@ export class SubTopicController {
     const admit = (): string | null => {
       if (input.stillAdmitted && !input.stillAdmitted()) return "admin_only";
       if (!samePinned(this.config(input.parent))) return `${input.parent} changed while the sub-topic was starting.`;
+      // M-4759 (Fable on #5472): the parent's tool_set as the start copied it, still, at the commit (one lowered meanwhile
+      // creates nothing: the child is never above its parent).
+      if (managed && this.config(input.parent)?.working_directory !== parentDir) return WORKSPACE_REFUSAL;
+      if (this.config(input.parent)?.tool_set !== inherited.tool_set) return `${input.parent}'s tool_set changed while the sub-topic was starting.`;
       admitCap = capRefusalOf(this.host.instances(), input.parent, this.active);
       return admitCap?.error ?? null;
     };
@@ -261,10 +279,21 @@ export class SubTopicController {
     // A name whose folder is still there (for example after a failed cleanup) is skipped too: never a
     // previous child's files or CLI session.
     const subTopicsRoot = join(this.host.agendHome, "sub-topics");
-    const name = childName(instances, input.parent, n => existsSync(this.host.instanceDir(n)) || present(join(subTopicsRoot, n)));
+    let name: string;
+    try { name = childName(instances, input.parent, n => existsSync(this.host.instanceDir(n)) || present(join(subTopicsRoot, n))); }
+    catch { return { error: WORKSPACE_REFUSAL }; }
     const parentDir = parentConfig.working_directory.replace(/^~/, process.env.HOME || "~");
     let top: string | null = null;
-    try { top = (await this.host.git(parentDir, ["rev-parse", "--show-toplevel"])).trim() || null; } catch { top = null; }
+    const managed = ownWorkspace(this.host.agendHome, input.parent, parentDir);
+    let managedHead: string | null = null;
+    if (managed) {
+      try {
+        managedHead = await workspaceHead(this.host.agendHome, input.parent, name, (cwd, args) => this.host.git(cwd, args));
+        if (managedHead) top = parentDir;
+      } catch { return { error: WORKSPACE_REFUSAL }; }
+    } else {
+      try { top = (await this.host.git(parentDir, ["rev-parse", "--show-toplevel"])).trim() || null; } catch { top = null; }
+    }
 
     const inherited: Partial<InstanceConfig> = {};
     for (const key of SUB_TOPIC_INHERITED_KEYS) if (parentConfig[key] !== undefined) (inherited as Record<string, unknown>)[key] = structuredClone(parentConfig[key]);
@@ -274,18 +303,19 @@ export class SubTopicController {
       folder = "worktree";
       branch = subTopicBranch(input.parent, title, name);
       try { await this.host.git(top, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]); branch = `${branch}-${name}`; } catch { /* free */ }
-      const head = (await this.host.git(parentDir, ["rev-parse", "HEAD"]).catch(() => "")).trim();
-      childDir = join(dirname(top), `${basename(top)}-${name}`);
+      const head = managedHead ?? (await this.host.git(parentDir, ["rev-parse", "HEAD"]).catch(() => "")).trim();
+      childDir = managed ? join(subTopicsRoot, name) : join(dirname(top), `${basename(top)}-${name}`);
       Object.assign(args, { directory: top, branch, worktree_path: childDir, ...(head ? { start_point: head } : {}) });
     } else {
       folder = "folder";
       childDir = join(subTopicsRoot, name);
       // A new folder of its own: the root is a real folder (not a link), and the child's folder is made here, fresh.
       try {
+        if (managed) checkWorkspace(this.host.agendHome, input.parent, name, false);
         if (!present(subTopicsRoot)) mkdirSync(subTopicsRoot, { mode: 0o700 });
         if (lstatSync(subTopicsRoot).isSymbolicLink() || !lstatSync(subTopicsRoot).isDirectory()) return { error: `${subTopicsRoot} is not a folder` };
         mkdirSync(childDir, { mode: 0o700 });
-      } catch (err) { return { error: `the sub-topic's folder could not be made: ${(err as Error).message}` }; }
+      } catch (err) { return { error: managed ? WORKSPACE_REFUSAL : `the sub-topic's folder could not be made: ${(err as Error).message}` }; }
       args.directory = childDir;
     }
     const record: SubTopicRecord = {
@@ -345,6 +375,15 @@ export class SubTopicController {
     this.host.chatLine(parent, `${parent} proposes a sub-topic: ${title}`, null, { kind: "proposal", title, proposal: id });
     return { id };
   }
+  /** Sending to Discord can finish after a web answer. Bind only once and reconcile the latest state. */
+  bindProposalMessage(id: string, card: import("./sub-topic-proposal-discord.js").ProposalMessage): void {
+    const p = this.proposals.get(id);
+    if (!p || !this.proposal(id) || p.discordMessage) return;
+    p.discordMessage = card;
+    this.store("sub-topic-proposals.json", this.proposals);
+    if (p.state === "started" || p.state === "declined") this.host.proposalChanged?.(p);
+  }
+
   proposal(id: string): SubTopicProposal | null {
     const p = this.proposals.get(id);
     return p?.parentNonce && p.parentNonce === this.config(p.parent)?.agent_nonce ? p : null;
@@ -358,15 +397,24 @@ export class SubTopicController {
     if (action === "decline") {
       this.proposals.set(id, { ...p, state: "declined", by: person });
       this.store("sub-topic-proposals.json", this.proposals);
+      this.host.proposalChanged?.(this.proposals.get(id)!);
       return {};
     }
     // Claimed while it starts: a Not now (or a second Start) meanwhile is "already answered", never overwritten.
     this.proposals.set(id, { ...p, state: "starting", by: person });
     const started = await this.start({ parent: p.parent, title: p.title, brief: p.brief, startedBy: `${person} (proposed by ${p.parent})`, summary: p.summary,
       ...(stillAdmitted ? { stillAdmitted } : {}) }).catch((err: unknown) => ({ error: (err as Error).message }));
-    if ("error" in started) { this.proposals.set(id, { ...p, state: "pending" }); return started; }
-    this.proposals.set(id, { ...p, state: "started", child: started.child, by: person });
+    // A Discord message may have been bound while start was awaiting creation.
+    const claimed = this.proposals.get(id);
+    if (!claimed) return started;
+    if ("error" in started) {
+      this.proposals.set(id, { ...p, discordMessage: claimed.discordMessage, state: "pending" });
+      this.store("sub-topic-proposals.json", this.proposals);
+      return started;
+    }
+    this.proposals.set(id, { ...claimed, state: "started", child: started.child, by: person });
     this.store("sub-topic-proposals.json", this.proposals);
+    this.host.proposalChanged?.(this.proposals.get(id)!);
     return started;
   }
 

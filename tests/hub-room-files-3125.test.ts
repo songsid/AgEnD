@@ -6,7 +6,7 @@
  * the post (the listing's own visibility rule, including the M-3118 lineage audience).
  */
 import { randomUUID } from "node:crypto";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { s3bRig } from "./helpers/hub-s3b-rig.js";
 import { personKeyString } from "../src/hub/identity.js";
 
@@ -124,4 +124,17 @@ describe("a file follows its post's visibility, clause by clause (Fable #3921)",
     set(floor - 1); expect(await read()).toBe(404);
     set(floor); expect(await read()).toBe(200);
   });
+});
+
+it("refuses a still-visible group file whose reference changed during decryption", async () => {
+  const w = await world(), store = w.r.httpDeps.attachments!, download = store.download.bind(store);
+  const f = (await w.upload(w.alex, "original.txt", "original bytes")).json.file;
+  expect((await w.post(w.alex, { files: [f.id] })).status).toBe(200);
+  vi.spyOn(store, "download").mockImplementationOnce(async (...args) => {
+    const bytes = await download(...args);
+    w.r.db.prepare("UPDATE hub_attachments SET name='other.txt' WHERE id=?").run(f.id);
+    return bytes;
+  });
+  expect((await w.r.call(w.admin, "GET", f.url)).status).toBe(410);
+  expect(w.r.db.prepare("SELECT 1 FROM hub_audit WHERE action='file.read' AND result='allowed'").get()).toBeUndefined();
 });

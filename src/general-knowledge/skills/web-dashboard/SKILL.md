@@ -113,9 +113,14 @@ public link `/view` always needs sign-in.
 who is not a fleet admin gets a code privately, by sending `/web` or from an admin's **Send sign-in code**, and signs in
 as their own Discord or Telegram account. What a guest sees:
 - **With explicit grants** (`web.guests.grants`, set in Settings → Access & security → Guests): exactly the agents an
-  admin granted that person, nothing else (default deny once the key exists). The admin picks the person from people
-  AgEnD has seen writing to an agent, ticks their agents (or ClassicBot rooms, #2667), saves (giving access or more agents waits for a fleet admin in
-  General; taking away applies at once and ends their sessions), then presses **Send sign-in code**, a DM, never a post.
+  admin granted that person, nothing else (default deny once the key exists). Under **Add a person**, the admin either
+  picks someone AgEnD has seen writing to an agent, uses **Add by Discord ID** (#5582) to look up a member of this
+  Fleet's Discord server by user ID or `@username` (no channel access or earlier message needed; clicks **Choose agents**),
+  or uses **Add by Telegram invite link** (#5582) to create a one-time 24-hour start link that binds the guest's Telegram
+  account in a private chat with the bot (then clicks **Choose agents**),
+  ticks their agents (or ClassicBot rooms, #2667), saves (giving access or more agents waits for a fleet admin in
+  General; taking away applies at once and ends their sessions), then presses **Send sign-in code**, a DM, never a post
+  (if Discord blocks the DM, the status tells the admin to ask the guest to allow direct messages from server members).
   Each code sent and each change to someone's access is in the event log (`guest_code_sent`, `guest_grant_changed`),
   shown to admins under **Recent changes** in that section (no agent's Log tab shows them).
 - **Without grants** (before an admin saves the first one): the agents they can already use in chat: their connection's
@@ -355,38 +360,37 @@ account counts for contact permissions (Revoke web authority, Clear retained ori
 ## Needs you
 
 `/ui/needs`, the sidebar row **Needs you** with a count, the phone tab of the same name, and "(N)" in the browser
-tab title. Items, grouped by instance, oldest first:
-- the CLI waiting: "Permission needed", "Dangerous command waiting", "Waiting to connect its AI account", "Waiting at a dialog", "May be
+tab title. Choose **Got it** on a reminder to hide it until it changes,
+or **Mark as read** on a decision to lower your unread count while the item and its buttons stay visible. Use
+**Show read** to see hidden reminders and **Mark as unread** to undo a personal read.
+
+Items, grouped by instance, oldest first:
+- the CLI waiting: "Permission needed", "Dangerous command held: review it", "Waiting to connect its AI account", "Waiting at a dialog", "May be
   waiting for input", "Waiting at its terminal", "Not responding", "Exited";
 - the instance: "Paused: AI account not connected", "Crashed", and a confirmed Claude model switch (safeguards, availability, or a different served model with cause unknown);
+- **AI accounts** (quota-paused agents): agents on the same AI account show as one line with a count and an expandable list of paused agents (counted once in chat digests). **Got it** (「知道了」) hides the line across restarts until the paused set changes, the reset passes, or a resume fails (24 h max); the line clears itself when they resume;
 - deliveries from the last 24 h: "Could not confirm delivery", "Delivery failed" (source → target · kind). Only messages someone must act on: AgEnD's own notices and broadcasts are left out, and a row whose later proof arrives (the CLI's own record shows the message taken) clears itself.
 
 "Asking you a question" is a kiro V3 question card, posted to the instance's chat with a button per answer and a box
 for answering in words (on Discord/Telegram: reply to the post); an MCP input request offers Decline / Cancel and is
 filled in at the terminal (View).
+A Claude Code agent set to ask before acting asks in **Needs you** and its chat before it reads or writes a file outside its folder. Check the path. For a read, option 2 allows reading that folder for the session. For an edit or a new file, option 2 also turns on accept edits for the whole session, so later file edits and common file commands run without asking. AgEnD never answers for you.
 Claude Code's usage-credits prompt ("Fable 5.2 now uses usage credits", before a turn on a model the plan bills to
 usage credits) is "Waiting at a dialog": AgEnD never answers it (its default, and Esc, switch the model), and a signed-in
 administrator picks one of its own choices on the card; a choice that may spend credits asks to be confirmed first.
 A prompt shows its own answer buttons (first answer wins); a delivery has **Acknowledge** (clears it everywhere);
-A held contact request (an agent or ClassicBot room asking another agent, waiting for approval) is shown in one of two
-ways, depending on whether this fleet has the same-card approval flow (M-3736; off until it is turned on):
-- **Today's flow** (the same-card route answers 404): only a verified administrator sees the request, with **Approve
-  once** / **Decline**. A browser not yet verified (Authorize this browser not done, or run out) sees one line instead
-  — "N contact requests need a verified browser" with **Authorize this browser** (or why this browser can't be
-  authorized here) — the count only, never who or what; once the account confirms in its DM, the requests replace the
-  line.
-- **The same card** (once turned on): every recognized administrator who manages the target sees the same card, before
-  verifying too — "*Agent* wants to contact *Agent*", one line with the reason and its scope ("Continue = this request
-  and its follow-up contacts only." for a new request, "Approve once = this one request only." for an older one), and
-  **What it asks** folded (the message, who asked, where replies go, the times). Its buttons are **Continue (with
-  follow-ups)** (or **Approve once** for an older request), **Set allowed contacts…** (it opens "Set allowed contacts for these
-  people" — or "for this person"), **Decline**. After a
-  decision the line says what happened ("Continued · Forwarded to *Agent*."). Not verified: the buttons are off, with "Authorize this
-  browser to decide." and **Authorize this browser**; verifying decides nothing — the card is read again and then one
-  click on a button decides. A request decided elsewhere, or a decision whose answer was lost, is read again and shown
-  as it is now (never sent twice). Fleet → **Authorizations** lists the same cards. If the dashboard can't tell which flow
-  is on (signed out, refused, the server unavailable), it says so with **Try again** instead of falling back.
-The same on the public link.
+Held contact requests from agents and ClassicBot rooms work the same on local and public links.
+- **Default** (same-card route returns 404). Verified administrators can **Approve once** or **Decline**.
+  Until verified, a browser shows only "N contact requests need a verified browser" (the count only, never who or what) and **Authorize this browser** or an explanation if unavailable. Confirm in the account's DM to see the requests.
+- **Same-card approval** (M-3736, opt-in). Administrators managing the target see "*Agent* wants to contact *Agent*",
+  the reason and scope. Expand **What it asks** for the message, requester, reply destination and times.
+  **Continue (with follow-ups)** covers this request and its follow-up contacts only. Older requests offer
+  **Approve once** for that request alone. **Set allowed contacts…** opens the contact settings for the people
+  involved. **Decline** refuses the request. Fleet → **Authorizations** lists the same cards.
+  If buttons are disabled, choose **Authorize this browser**. Verification refreshes the card without deciding.
+  Choose an action to see the result, such as "Continued · Forwarded to *Agent*." If someone else decided or
+  the reply was lost, the dashboard refreshes the result without resending the decision.
+If the dashboard cannot determine the flow, it offers **Try again** and never falls back.
 "Paused: AI account not connected" and "AI account needs connecting" have **Connect account** when the dashboard can run that login (#2233), in the group **AI accounts**; every item has **Open chat**. **Notify me on this device** (Turn on / Turn off) gives desktop notifications while the
 tab is hidden — per browser, not on phones or plain-HTTP addresses. Config: `needs_you.live_message` (default on),
 `needs_you.dm` (default off), `needs_you.task_board` (default off: the task board's cards waiting
@@ -830,7 +834,7 @@ screen** (「顯示當時的畫面」, #2966). Confirmed Claude account conversa
 
 **OpenCode 2** (`opencode2`) runs separately from **OpenCode** (`opencode`, 1.x). Choose it in Settings or with `/backend`. Existing agents keep their backend. In **AI accounts & keys**, Install and Update put the checked version in `~/.opencode/agend-v2`. AgEnD prefers this copy for OpenCode 2 and leaves your terminal commands alone. `/login`, `agend doctor` and `agend backend doctor opencode2` recognize this private copy even when it is outside PATH. Choose your provider in OpenCode 2. Fleet Usage reads each OpenCode 2 agent's token counts and steps from its local sessions. Subscription plans show no amount. OpenCode 2 runs shell commands and accesses files outside the project without asking by default. Set `skipPermissions: false` to require approval for both. AgEnD rejects dangerous commands it detects in either mode. The guard checks the full shell command even if the terminal wraps or cuts it off.
 
-OpenCode 2 pauses at a usage limit. Needs you lists the agent, and messages wait until you wake it. Usage shows a monthly Google AI Ultra limit reported by OpenCode 2.
+OpenCode 2 pauses at a usage limit. Needs you groups quota-paused agents into one line per account with **Got it**, and messages wait until you wake it. Usage shows a monthly Google AI Ultra limit reported by OpenCode 2.
 
 For Gemini 4 Neon and Hydrogen on Google AI Plan, choose `low`, `medium`, `high` or `xhigh` under **Reasoning effort** or with `/effort`. The change applies when the agent restarts. OpenCode 2’s footer may still show its saved preference even when requests use the effort set in AgEnD.
 
@@ -842,6 +846,7 @@ Load `web-dashboard-settings` for Settings tabs, controls, and configuration key
 the web's top line, Settings → Advanced → **Version and update** (「版本與更新」), and a message in General's chat topic.
 It is edited to the newest version on the install's own line, never one card per version. Only a fleet admin answers
 it; guests and agents can't update.
+In **Needs you**, an admin can **Dismiss** a failed update. The warning clears automatically when AgEnD is running the target version.
 
 - **The card:** **AgEnD *X* is ready.** (「AgEnD X 可以更新了。」) and one line that says only what is true here. On a
   service install it reads "Your work continues; if the new version won't start, AgEnD tries to roll back to *Y*."
@@ -852,6 +857,7 @@ it; guests and agents can't update.
   **Update now** (「立即更新」), **Pick a time** and **Cancel** (「取消」). Update now asks once, naming how many agents
   are working; they stop for a few minutes and pick up where they were. A wait longer than `updates.maxIdleWait`
   (24 h by default) gives up and the card asks again.
+  With trial updates enabled, AgEnD also waits for background topic checks to finish while waiting for agents to become idle.
 - **Pick a time** (「選個時間」): tonight (22:00), tomorrow morning (08:00), or another day and time within 7 days
   (24-hour). At that time it still waits for idle. While scheduled: **Update now**, **Cancel**. Only a machine where
   AgEnD can update itself takes a schedule (below); elsewhere the button isn't offered.
@@ -862,7 +868,8 @@ it; guests and agents can't update.
   it waits for. Update now asks once. Non-admins are told privately; the buttons stay. Web-only fleet: no chat card.
 - **`/update now`** in a chat (fleet admin) updates at once, after the machine checks. Bare `/update` checks and says
   where it stands with the card (a web chat: in a dialog; on a phone the top line hides while that dialog or its
-  Update now question is open and returns on close; a desktop keeps it). Progress:
+  Update now question is open and returns on close; a desktop keeps it).
+  If AgEnD can't confirm the update status, try `/update` again in a moment. Progress:
   **Step *n* of 4** — preparing, downloading and installing, installed and restarting, starting ("Closing this page does not affect the update."). A failure says why (**the update source
   could not be reached** / **no permission to install** / **did not finish**), whether anything changed ("AgEnD is still
   v*X*; nothing was changed."), with **Try again** and **See the full log**. After it: **AgEnD is updated to v*X*** ·
@@ -900,12 +907,19 @@ version** (no update is offered while pinned; `updates.pin`) and **Longest wait 
 `updates.maxIdleWait`). A change that lets updates go ahead sooner (removing or changing a window, lifting or changing
 a pin) waits for a confirmation, like other held settings; one that only holds updates back applies at once.
 
+**Automatic compatibility updates** (`updates.compatibility`) is off by default. An administrator can enable it for
+serious Claude Code compatibility issues and unsupported Codex versions. AgEnD waits up to six hours for idle before
+updating on the current channel, then updates Codex to its audited version if needed. A Codex below the minimum can
+also update alone. A pin pauses both rules. Check **Needs you** for the trigger and any failure. A failure stops
+automatic updates.
+
+The default updater doesn't offer Go back.
 The card stays on the install's line: an alpha install updates to the newest alpha, a stable one to stable. Going from
 alpha back to stable is `agend rollback <version>` on the host, never offered here.
 Once the admin has answered the update card (waiting for idle, or a picked time), a phone or a narrow window shows it as
 one line: **AgEnD updates when idle** / **AgEnD updates Thu 22:00** (「AgEnD 閒置時更新」 / 「AgEnD 週四 22:00 更新」) and
 **Change** (「變更」), which opens the full words and buttons; **Hide** (「收起」) folds it again. Opening or hiding it
-decides nothing: only Update now, Pick a time or Cancel change the update. A desk window always shows the full line.
+decides nothing: only Update now, Pick a time or Cancel change the update. Hover over a top notice or tap it to see the details.
 
 ## Look
 

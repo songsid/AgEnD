@@ -324,8 +324,8 @@ describe("the Latest pill takes no room in the thread", () => {
     expect([rule(".jump-latest.is-idle:not(:focus-visible)").opacity, rule(".jump-latest.is-idle:not(:focus-visible)")["pointer-events"]]).toEqual(["0", "none"]);
     expect(CSS).toMatch(/@media \(prefers-reduced-motion: reduce\) \{ \.jump-latest \{ transition: none; \} \}/);
   });
-  it("the thread puts the pill in that dock, which stays when the pill goes", () => {
+  it("the thread puts the pill in that dock, which stays; #5500: the pill is always mounted, hidden and inert while not needed", () => {
     const src = readFileSync(join(process.cwd(), "src", "ui", "panel-chat.js"), "utf8");
-    expect(src).toMatch(/<div class="jump-dock">\$\{jump\.show \? html`<button data-trust="thread-control" type="button" ref=\$\{jumpIdle\.ref\} class=\$\{`jump-latest\$\{jumpIdle\.idle \? " is-idle" : ""\}`\}/);
+    expect(src).toMatch(/<div class="jump-dock">\$\{[^}]*\}<button data-trust="thread-control" type="button" ref=\$\{jumpIdle\.ref\} class=\$\{`jump-latest\$\{!jump\.show \? " is-hidden is-idle" : jumpIdle\.idle \? " is-idle" : ""\}`\}\s*inert=\$\{!jump\.show\} aria-hidden=\$\{jump\.show \? undefined : "true"\} tabIndex=\$\{jump\.show \? undefined : -1\} onClick=/);
   });
 });

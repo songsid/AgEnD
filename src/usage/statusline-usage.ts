@@ -153,7 +153,7 @@ export function readStatuslineRateLimits(
 export const TOKEN_STATUSLINE_MAX_AGE_MS = 24 * 60 * 60_000;
 
 /** The saved setup-token a reading must have been written under: the vault record's identity, never its value. */
-export interface TokenBinding { profile: string; id: string; revision: number; profileHome: string }
+export interface TokenBinding { profile: string | null; id: string; revision: number; profileHome: string }
 
 /**
  * M-4084: the 5-hour and weekly limits of a Claude profile signed in by setup-token, from its own agents' statuslines. The

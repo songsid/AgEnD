@@ -1,3 +1,5 @@
+import { TopNotice } from "/assets/top-notice.js";
+import { stripText } from "/assets/strip-text.js";
 import { html, useEffect, useRef, useState } from "/assets/app-html.js";
 import { register, t } from "/assets/app-i18n.js";
 import { useLease } from "/assets/app-ctx.js";
@@ -11,7 +13,7 @@ import { confirmedWrite } from "./settings-confirm.js";
 import { CliProductMark, cliLabel } from "./cli-picker.js";
 import { WindowsCliPanel } from "./panel-windows-cli.js";
 import { useRuntimeCatalog } from "./runtime-catalog.js";
-import { runtimeConnectCommand, runtimeEnrollCommand, runtimeInstallCommand, runtimeInstallOnlyCommand, runtimeWindowsConnectCommand } from "./runtime-commands.js";
+import { safeRuntimeOrigin, runtimeConnectCommand, runtimeEnrollCommand, runtimeInstallCommand, runtimeInstallOnlyCommand, runtimeWindowsConnectCommand } from "./runtime-commands.js";
 import { RuntimeUpdateNotice, runtimeUpdateText, runtimeFreshInstallCommand } from "./runtime-update-status.js";
 import { credentialProfileView, credentialProfileState } from "./credential-profile-select.js";
 import { identityText } from "./account-identity.js";
@@ -441,6 +443,126 @@ function writeSeenJoined(set) { try { localStorage.setItem(JOINED_SEEN_KEY, JSON
 const JOINED_NOTICE_MS = 7 * 24 * 3_600_000;
 /** M-4303: this page was opened over the public or named link (the server marks the page); the installer and the ZIP are refused there (M-3278). */
 const onSharedLink = () => typeof document !== "undefined" && document.body?.dataset?.publicLink === "1";
+register("linuxRuntime", {
+  en: {
+    title: "Linux and WSL 2",
+    add: "Add a Linux computer",
+    setup: "Install the Linux Runtime as the user that will run the agents. In WSL, open that distribution first. Use an HTTPS address you can reach from there.",
+    check: "Run the Runtime’s doctor command on that computer. If it can reach your Fleet, enter the address and one-time code in the pairing prompt.",
+    issue: "Get a one-time code",
+    until: "Expires at {0}",
+    expired: "Code expired. Get a new code to try again.",
+    verify: "Compare the fingerprint with the one on the other computer. Fleet can run commands with that Linux user’s permissions. A Runtime running as root has full control of the computer.",
+    match: "The fingerprints match and I accept these permissions.",
+    waiting: "Approved. Waiting for the computer to finish pairing.",
+    root: "Running as root",
+    wsl: "Start this WSL distribution to reconnect.",
+    offline: "Check the Runtime service and the connection to your Fleet.",
+    failed: "Check the pairing request and try again. It may have expired.",
+  },
+  "zh-TW": {
+    title: "Linux 和 WSL 2",
+    add: "新增 Linux 電腦",
+    setup: "請以要執行 Agent 的使用者身分安裝 Linux Runtime。使用 WSL 時，請先開啟該發行版。請填入從那裡連得到的 HTTPS 位址。",
+    check: "請在該電腦執行 Runtime 的 doctor 指令。確認連得到 Fleet 後，在配對提示中輸入位址和一次性配對碼。",
+    issue: "取得一次性配對碼",
+    until: "到期時間為 {0}",
+    expired: "配對碼已過期。請取得新的配對碼再試一次。",
+    verify: "請核對另一台電腦上的指紋。Fleet 可以用該 Linux 使用者的權限執行指令。若 Runtime 以 root 身分執行，就能完全控制該電腦。",
+    match: "指紋相符，我同意授予這些權限。",
+    waiting: "已核准。正在等待電腦完成配對。",
+    root: "以 root 身分執行",
+    wsl: "啟動此 WSL 發行版即可重新連線。",
+    offline: "請檢查 Runtime 服務和連往 Fleet 的網路。",
+    failed: "請檢查配對要求後再試一次。要求可能已過期。",
+  },
+});
+const linuxText = (key, ...args) => t(`linuxRuntime.${key}`, ...args);
+
+function LinuxMachine({ machine, busy, submit }) {
+  const [accepted, setAccepted] = useState(false);
+  const pending = machine.status === "pending";
+  const revoked = machine.status === "revoked";
+  const status = pending ? "pending" : revoked ? "revoked" : machine.online ? "online" : "offline";
+  const path = `/ui/runtimes/linux/${encodeURIComponent(machine.id)}`;
+  const revoke = async () => {
+    if (await confirmDialog({ message:machineText("revokeAsk"), confirmLabel:machineText("revoke"), danger:true }))
+      submit(path + "/revoke");
+  };
+  return html`<article class="runtime-machine runtime-linux-machine" data-linux-id=${machine.id}>
+    <h4><bdi>${machine.name}</bdi> · ${machine.environment === "wsl2" ? "WSL 2" : "Linux"}</h4>
+    <code class="note">${machine.id}</code>
+    <p role="status">${pending && machine.approved ? linuxText("waiting") : machineText(status)}</p>
+    ${!revoked && machine.root ? html`<p class="note lbar">${linuxText("root")}</p>` : null}
+    ${status === "offline" ? html`<p class="note">${linuxText(machine.environment === "wsl2" ? "wsl" : "offline")}</p>` : null}
+    ${pending && !machine.approved ? html`
+      <p>${machineText("fingerprint")} <strong><bdi>${machine.fingerprint}</bdi></strong></p>
+      <p class="note">${linuxText("until", machineTime(machine.expiresAt))}</p>
+      <p class="note lbar">${linuxText("verify")}</p>
+      <label><input type="checkbox" checked=${accepted} disabled=${busy}
+        onChange=${e => setAccepted(e.currentTarget.checked)} /> ${linuxText("match")}</label>` : null}
+    ${!revoked ? html`<div class="runtime-pair-actions">
+      ${pending && !machine.approved ? html`<button type="button" class="btn btn-sm btn-primary" disabled=${busy || !accepted}
+        onClick=${() => accepted && submit(path + "/approve", { fingerprint:machine.fingerprint, acceptPrivileges:true })}>${machineText("approve")}</button>` : null}
+      <button type="button" class="btn btn-sm" disabled=${busy} onClick=${revoke}>${machineText("revoke")}</button>
+    </div>` : null}
+  </article>`;
+}
+
+function LinuxPairing({ machines, post, refresh }) {
+  const lease = useLease("linux-pairing");
+  const [open, setOpen] = useState(false);
+  const [server, setServer] = useState(() => typeof location === "undefined" ? "" : location.origin);
+  const origin = safeRuntimeOrigin(server);
+  const [code, setCode] = useState(null);
+  const [error, setError] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const writing = useRef(false);
+  useEffect(() => {
+    if (!code?.code) return;
+    const timer = lease.timeout(() => setCode({ expired:true }), Math.max(0, code.expiresAt - Date.now()));
+    return () => lease.clear(timer);
+  }, [code, lease]);
+  const submit = async (path, body) => {
+    if (!lease.current() || writing.current) return;
+    writing.current = true;
+    setBusy(true);
+    setError(false);
+    try {
+      const result = await post(path, body);
+      if (!lease.current()) return;
+      if (result.code) setCode(result);
+      await refresh();
+    } catch {
+      if (lease.current()) setError(true);
+    } finally {
+      writing.current = false;
+      if (lease.current()) setBusy(false);
+    }
+  };
+  return html`<section class="runtime-computers runtime-linux">
+    <div class="runtime-computers-heading"><h3>${linuxText("title")}</h3>
+      <button type="button" class="btn btn-sm" aria-expanded=${String(open)} disabled=${busy}
+        onClick=${() => { setOpen(!open); setCode(null); }}>${linuxText("add")}</button>
+    </div>
+    ${open ? html`<div class="runtime-pair-card">
+      <p class="note">${linuxText("setup")}</p>
+      <label class="field"><span>${machineText("server")}</span><input type="url" value=${server} disabled=${busy}
+        onInput=${e => { setServer(e.currentTarget.value); setCode(null); }} /></label>
+      ${origin.startsWith("https://") ? html`
+        <p class="note">${linuxText("check")}</p>
+        <pre class="runtime-command-text"><code>${`node agend-runtime.mjs doctor "${origin}"`}</code></pre>
+        ${code?.code ? html`<p role="status"><strong><bdi>${code.code}</bdi></strong> · ${linuxText("until",machineTime(code.expiresAt))}</p>
+          <button type="button" class="btn btn-sm" onClick=${() => setCode(null)}>${machineText("closeCode")}</button>` : html`
+          ${code?.expired ? html`<p role="status">${linuxText("expired")}</p>` : null}
+          <button type="button" class="btn btn-sm btn-primary" disabled=${busy} onClick=${() => submit("/ui/runtimes/linux/pairing")}>${linuxText("issue")}</button>`}
+      ` : null}
+    </div>` : null}
+    ${error ? html`<p role="alert">${linuxText("failed")}</p>` : null}
+    <div class="runtime-machines">${machines.map(machine => html`<${LinuxMachine} key=${machine.id} machine=${machine} busy=${busy} submit=${submit} />`)}</div>
+  </section>`;
+}
+
 export function RuntimesPanel({navKey}) {
   const lease=useLease(`runtimes:${navKey}`), state=useRuntimeCatalog(), {windowsCli}=useStore(appStore);
   const localInventory=useWindowsCliCatalog(windowsCli);
@@ -661,7 +783,7 @@ export function RuntimesPanel({navKey}) {
   const joinedNotices=machines.filter(machine => machine.enrolledVia === "install-command" && machine.status !== "revoked" && !revokedHere.has(machine.id) && !seenJoined.has(machine.id) && Date.now()-(machine.approvedAt || 0) < JOINED_NOTICE_MS)
     .map(machine => html`<section key=${machine.id} class="runtime-joined" role="status" data-machine-id=${machine.id}><${Icon} name="info" size=${18} /><div class="runtime-joined-text"><h4>${machineText("joinedTitle")}</h4><p class="note">${machineText("joinedBody",machine.name,machineTime(machine.approvedAt))}</p></div><div class="runtime-joined-actions"><button type="button" class="btn btn-sm" disabled=${!!busy} onClick=${() => action(machine,"revoke")}>${machineText("joinedRevoke")}</button><button type="button" class="btn btn-ghost btn-sm" onClick=${() => dismissJoined(machine.id)}>${machineText("joinedDismiss")}</button></div></section>`);
   const computers = html`<section class="runtime-computers"><div class="runtime-computers-heading"><h3>${machineText("computersTitle")}</h3><div class="note">${state.data ? machineText((allMachines.length) === 1 ? "machineCountOne" : "machineCount",allMachines.length) : !state.error ? html`<${Skeleton} variant="inline" lines=${1} />` : "—"}</div></div>
-    ${waiting.length ? html`<div class="note lbar runtime-pending-banner" role="status"><span>${waiting.length === 1 ? machineText("awaitingOne") : machineText("awaitingMany",waiting.length)}</span><button type="button" class="btn btn-primary btn-sm runtime-pending-review" onClick=${review}>${machineText("awaitingReview")}</button></div>` : null}
+    ${waiting.length ? html`<${TopNotice} cls="note lbar runtime-pending-banner" summary=${stripText(waiting.length === 1 ? "awaitingOne" : "awaitingMany", waiting.length)} actions=${html`<button type="button" class="btn btn-primary btn-sm runtime-pending-review" onClick=${review}>${machineText("awaitingReview")}</button>`}><span>${waiting.length === 1 ? machineText("awaitingOne") : machineText("awaitingMany",waiting.length)}</span></${TopNotice}>` : null}
     ${joinedNotices}
     <section class="runtime-machines" ref=${machinesRef} aria-label=${machineText("machines")}>${!state.data && !state.error ? html`<${Skeleton} variant="cards" lines=${2} label=${machineText("loading")} />` : allMachines.map(machine=>html`<${MachineCard} key=${machine.isLocal ? "local" : machine.id} sameName=${sameNameInfo(allMachines,machine)} lease=${lease} onChanged=${state.refresh} machine=${machine} busy=${!!busy || !!machine.probing} action=${action} openDiagnostics=${openDiagnostics} probe=${probeTarget} repairUpdate=${setRepairMachine} />`)}</section>
     ${asking.length ? html`<${ApproveDialog} key=${asking[0].id} machine=${asking[0]} position=${ask.ids.indexOf(asking[0].id)+1} total=${ask.ids.length} sameName=${sameNameInfo(allMachines,asking[0])?.others.find(other=>other.status !== "pending")} busy=${!!busy} error=${error}
@@ -684,6 +806,8 @@ export function RuntimesPanel({navKey}) {
     ${open && !linkOnly ? html`<section class="runtime-pairing" aria-label=${machineText("pairing")}><header><h3>${machineText("pairing")}</h3><p class="note">${machineText("pairingHint")}</p></header><div class="runtime-pairing-body"><div class="runtime-install">${installTabs}<div id="runtime-install-panel" class="runtime-install-panel" role="tabpanel" aria-labelledby=${`runtime-install-tab-${tab}`} data-install-method=${tab}><ol class="runtime-steps">
       ${tab === "windows" ? windowsSteps : zipSteps}
     </ol></div></div>${tab === "windows" ? enrollAside : zipAside}</div></section>` : null}
+    ${state.data?.enabled && !state.error && Array.isArray(state.data.linuxMachines)
+      ? html`<${LinuxPairing} machines=${state.data.linuxMachines} post=${post} refresh=${state.refresh} />` : null}
     <${RuntimeSwitches} sw=${switches} computers=${computers} />
     ${diagnosticMachineId !== null ? html`<${RuntimeDiagnosticsDialog} key=${diagnosticMachineId || "local"} navKey=${navKey} machineId=${diagnosticMachineId} machine=${target} enabled=${diagnosticMachineId !== "" || windowsCli} drafts=${drafts.current} session=${taskSessions.current.get(diagnosticMachineId)} taskLease=${lease} onChanged=${state.refresh} onClose=${()=>setDiagnosticMachineId(null)} />` : null}
     <p class="note runtime-operations-note">${machineText("operationsNote")}</p>

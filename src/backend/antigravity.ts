@@ -30,6 +30,7 @@ import {
   type CliBackendConfig,
   type ErrorPattern,
   type InputBox,
+  type RemoteQuestionCard,
   type RuntimeDialog,
   type StartupDialog,
   cliBinaryIdentity,
@@ -37,7 +38,8 @@ import {
   shellQuote,
   warnIfModelMismatch,
 } from "./types.js";
-import { appendWithMarker, removeMarker } from "./marker-utils.js";
+import { appendWithMarker, listMarkerIds, removeMarker } from "./marker-utils.js";
+import { AGY_RULE_FILE_MAX_BYTES } from "../instruction-file-sizes.js";
 import { getAgendHome } from "../paths.js";
 import { PIE_CLASS } from "../tui-glyphs.js";
 import { t } from "../locale.js";
@@ -51,6 +53,24 @@ import { quotaLine } from "../quota-notice.js";
  */
 export const AGY_AGENTS_FILE = join(".agents", "AGENTS.md");
 const AGY_LEGACY_AGENTS_FILE = join(".agents", "agents.md");
+
+/**
+ * M-4841: core fleet messaging tools marked eager in agy's `mcp_config.json`
+ * (`mcpServers["agend-fleet"].tools.<name>.eager: true`, verified against agy 1.6.1's
+ * `McpServerToolsValue` schema and `mcp.isActiveEagerTool`). All other tools stay lazy
+ * so agy avoids loading ~54+ non-core schemas on every turn.
+ */
+export const AGY_EAGER_TOOLS = [
+  "reply",
+  "react",
+  "send_to_instance",
+  "report_result",
+  "delivery_status",
+] as const;
+
+export function agyEagerToolsConfig(): Record<string, { eager: true }> {
+  return Object.fromEntries(AGY_EAGER_TOOLS.map(name => [name, { eager: true as const }]));
+}
 
 /** Whether two paths are one file (same device and inode): on a case-insensitive filesystem the two names are. */
 function sameFile(a: string, b: string): boolean {
@@ -113,9 +133,18 @@ const AGY_LEGACY_BUSY_ROW = /^[ \t]*[·✢✶✻✽][ \t]+\p{L}[^\n]*(?:…|\.\.
 /**
  * #1328, agy 1.3.1's live working row (see getBusyPattern): a braille frame at column 0 + verb + ellipsis, directly
  * above the live composer box (separator, 1–8 input rows, separator), then at most 3 footer rows and the pane's end.
+ * M-4782: agy (1.5.32 and 1.6.0 alike, captured in the 1.6.0 audit rig) may paint, between that row and the box, one
+ * rotating tip (`└ Tip: …`) and the rows of messages queued behind the turn (`▸ <message> (alt+m to send immediately)`).
+ * Without them, a working agy with a tip on screen read as idle and ready.
+ * M-4813: the row's elapsed time is agy's own format (%ds, %.1fs, then "%dm %ds" and "%dh %dm" past a minute and an
+ * hour), alone or inside the cancel hint as "(%s · esc to cancel)" (the /compact row). Only "Ns" and a bare
+ * "(esc to cancel)" were read, so a step running past a minute, and every /compact, read as not working.
  */
+const AGY_ELAPSED = "\\d+(?:\\.\\d+)?s|\\d+m(?: \\d+s)?|\\d+h(?: \\d+m)?";
 const AGY_WORKING_ROW_ABOVE_COMPOSER = new RegExp(
-  "^[\\u2800-\\u28FF][ \\t]+\\p{L}[^\\n]*?(?:…|\\.\\.\\.)[ \\t]*(?:\\(esc to cancel\\)|\\d+(?:\\.\\d+)?s)?[ \\t]*\\r?\\n"
+  "^[\\u2800-\\u28FF][ \\t]+\\p{L}[^\\n]*?(?:…|\\.\\.\\.)[ \\t]*"
+  + `(?:\\((?:(?:${AGY_ELAPSED}) · )?esc to cancel\\)|${AGY_ELAPSED})?[ \\t]*\\r?\\n`
+  + "(?:└ Tip: [^\\n]*\\r?\\n)?(?:▸ [^\\n]*\\r?\\n){0,8}"
   + "(?:[ \\t]*\\r?\\n)*─{20,}[ \\t]*\\r?\\n(?:[^\\n]*\\r?\\n){1,8}?─{20,}[ \\t]*(?:\\r?\\n[^\\n]*){0,3}?\\s*(?![\\s\\S])",
   "mu",
 );
@@ -135,6 +164,89 @@ function agyRetryPromptActive(pane: string): boolean {
   if (at === undefined) return false;
   let fence: string | null = null;
   for (const row of rows.slice(0, at)) {
+    const marker = /^ {0,3}(`{3,}|~{3,})/.exec(row)?.[1];
+    if (!marker) continue;
+    if (fence === null) fence = marker;
+    else if (marker[0] === fence[0] && marker.length >= fence.length) fence = null;
+  }
+  return fence === null;
+}
+
+/**
+ * M-4782: agy 1.6.0's model-resolution failure. Its binary holds "Failed to resolve model selection %q." beside
+ * "Current override: %s (not in catalog)" and "Press Enter to retry or Esc to close.". The isolated 1.6.0 rig never showed
+ * it (a --model the catalog does not list, and a --model launch while the catalog request fails, both only warn and fall
+ * back), so its layout is not captured and the reader is narrow, as M-3933's: the exact footer line on its own row among
+ * the last rows of the screen, outside a code fence, with the "Failed to resolve model selection "<model>"." row a few rows
+ * above it. AgEnD never answers it: deliveries are held, and Needs you names the model, with Retry (Enter) and Close (Esc)
+ * for the person to choose.
+ * Prism on #5492: a queued message is painted `▸ <text>`, so the optional leading glyph never takes `▸` (a person's queued
+ * text that reads like the screen is not it); and a working row (or "esc to cancel") anywhere below the pair means agy is
+ * busy (so is a "Press up to edit queued messages" footer), so the pair is stale or quoted and is not the live
+ * screen (a Close there would interrupt the turn).
+ */
+const AGY_MODEL_RESOLVE_FOOTER = "Press Enter to retry or Esc to close.";
+const AGY_MODEL_RESOLVE_FOOTER_ROW = new RegExp(`^ ?(?:[^\\p{L}\\p{N}\\s>▸]\\s+)?${AGY_MODEL_RESOLVE_FOOTER.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[ \\t]*$`, "u");
+const AGY_MODEL_RESOLVE_HEAD_ROW = /^ ?(?:[^\p{L}\p{N}\s>▸]\s+)?Failed to resolve model selection "([^"\n]{1,120})"\.[ \t]*$/u;
+const AGY_MODEL_RESOLVE_GAP_ROWS = 6;
+const AGY_MODEL_RESOLVE_ACTIVE_ROW = /^(?:[\u2800-\u28FF][ \t]+\p{L}[^\n]*?(?:…|\.\.\.)|[ \t]*[·✢✶✻✽][ \t]+\p{L}[^\n]*(?:…|\.\.\.)|esc to cancel\b| {0,2}Press up to edit queued messages\b)/u;
+export function agyModelResolvePrompt(pane: string): { model: string; line: string } | null {
+  const rows = pane.replace(/\r/g, "").split("\n");
+  const nonBlank: number[] = [];
+  for (let i = rows.length - 1; i >= 0 && nonBlank.length < AGY_RETRY_PROMPT_TAIL_ROWS; i--) if (rows[i]!.trim()) nonBlank.push(i);
+  const at = nonBlank.find(i => AGY_MODEL_RESOLVE_FOOTER_ROW.test(rows[i]!));
+  if (at === undefined) return null;
+  let head: RegExpExecArray | null = null, headRow = -1;
+  for (let i = at - 1; i >= Math.max(0, at - AGY_MODEL_RESOLVE_GAP_ROWS); i--) { head = AGY_MODEL_RESOLVE_HEAD_ROW.exec(rows[i]!); if (head) { headRow = i; break; } }
+  if (!head) return null;
+  // Active work below the pair: agy's working row (a spinner frame + verb + ellipsis) or its busy footer.
+  if (rows.slice(headRow + 1).some(row => AGY_MODEL_RESOLVE_ACTIVE_ROW.test(row))) return null;
+  let fence: string | null = null;
+  for (const row of rows.slice(0, headRow)) {
+    const marker = /^ {0,3}(`{3,}|~{3,})/.exec(row)?.[1];
+    if (!marker) continue;
+    if (fence === null) fence = marker;
+    else if (marker[0] === fence[0] && marker.length >= fence.length) fence = null;
+  }
+  return fence === null ? { model: head[1]!, line: rows[headRow]!.trim() } : null;
+}
+/** The person's choice on Needs you: Retry (Enter) or Close (Esc). The question is agy's own line, which names the model. */
+export function agyModelResolveCard(pane: string): RemoteQuestionCard | null {
+  const m = agyModelResolvePrompt(pane);
+  if (!m || /[\x00-\x08\x0b-\x1f\x7f\x1b]/.test(m.line)) return null;
+  return {
+    kind: "question", identity: `agy-model-resolve\n${m.model}`, title: "Antigravity", question: m.line, page: "options",
+    options: [
+      { n: 1, title: t("agy.model_resolve.retry"), recommended: false, description: null, submitKey: "Enter" },
+      { n: 2, title: t("agy.model_resolve.close"), recommended: false, description: null, submitKey: "Escape" },
+    ],
+    freeText: false, cursor: null, typed: null, rowWidth: 0, noSkip: true, webOnly: true, humanOnly: true,
+  };
+}
+
+// M-4646: agy 1.5.32's approval. The binary's string table has several allow and deny families (a tool call, a
+// command, a URL, and the always-allow / always-deny rows). Its changelog resets the selection and waits before
+// accepting a key when a pending approval rotates in. The live rows have not been captured (the account is
+// rate-limited), so a row matches when it starts with one of those families. An unselected option is indented two
+// columns, the same as reply text, so a copy is recognised by what follows it: a composer or more transcript. A
+// copy inside a code fence is ignored. AgEnD sends no key.
+const AGY_PERMISSION_ALLOW_ROW = /^ {0,2}(?:[>❯›] )?(?:Yes, allow |Yes, and always allow |Yes, grant permission|Yes, approve)/;
+const AGY_PERMISSION_DENY_ROW = /^ {0,2}(?:[>❯›] )?(?:No, and always deny |No, deny|No, decline)/;
+const AGY_PERMISSION_TAIL_ROWS = 12;
+function agyPermissionPromptActive(pane: string): boolean {
+  const rows = pane.replace(/\r/g, "").split("\n");
+  const nonBlank: number[] = [];
+  for (let i = rows.length - 1; i >= 0 && nonBlank.length < AGY_PERMISSION_TAIL_ROWS; i--) if (rows[i]!.trim()) nonBlank.push(i);
+  const allow = nonBlank.find(i => AGY_PERMISSION_ALLOW_ROW.test(rows[i]!));
+  const deny = nonBlank.find(i => AGY_PERMISSION_DENY_ROW.test(rows[i]!));
+  if (allow === undefined || deny === undefined || allow > deny || deny - allow > 8) return false;
+  // A composer or more transcript under the options means this is a quote, not the live approval.
+  const after = rows.slice(deny + 1).filter(row => row.trim() !== "");
+  const hint = (row: string) => /Navigate|Confirm|·/.test(row);
+  const footer = (row: string) => hint(row) || /^\? for shortcuts/.test(row.trim()) || /^Context \d+% used/.test(row.trim());
+  if (after.length > 2 || !after.every((row, i) => (i === after.length - 1 ? footer(row) : hint(row)))) return false;
+  let fence: string | null = null;
+  for (const row of rows.slice(0, allow)) {
     const marker = /^ {0,3}(`{3,}|~{3,})/.exec(row)?.[1];
     if (!marker) continue;
     if (fence === null) fence = marker;
@@ -201,11 +313,12 @@ const AGY_AUTO_MODE_COMPOSER = /^─{20,}[ \t]*\r?\n> Auto mode: edits & safe co
  *   ──────────────────────────────          the bottom rule, as wide as the top one
  *   ? for shortcuts            rig-model     at most one footer row, then only blank rows to the pane's end
  *
- * The transcript above also has rules (an echoed message opens with one), so the box is the LAST pair, with nothing but
- * the one footer row below it. Anything else at the bottom — a picker, a survey, the retry prompt, an unknown row — is no
+ * An echoed message also opens with a rule. Only known running-status panels (#5345) and the optional footer
+ * may follow the live box. Anything else at the bottom — a picker, a survey, the retry prompt, an unknown row — is no
  * box this reader can vouch for: null, and the daemon treats the screen as unreadable (never as proof).
  */
 const AGY_RULE_ROW = /^─{20,}$/;
+const AGY_RUNNING_ROW = /^  ● \[(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d\] \S.* running$/;
 /** The footer row under the box: agy's own hints (idle, busy, a held queue) or AgEnD's statusLine, with the model label
  *  right-aligned after them, or the label alone. */
 const AGY_FOOTER_ROW = /^(?:(?:\? for shortcuts|esc to cancel| {0,2}Press up to edit queued messages|Context \d+% used)(?: {2,}\S.*)?| {20,}\S.*)$/;
@@ -224,7 +337,7 @@ const AGY_COLLAPSED_PASTE = /\[Pasted text #\d+ (?:\+\d+ lines?|\d+ chars)\]/g;
 const AGY_BOX_MAX_ROWS = 40;
 
 function locateAgyInputBox(pane: string): { box: InputBox; rows: string[]; top: number } | null {
-  if (agyFeedbackSurveyActive(pane) || agyRetryPromptActive(pane)) return null;
+  if (agyFeedbackSurveyActive(pane) || agyRetryPromptActive(pane) || agyPermissionPromptActive(pane)) return null;
   const rows = pane.replace(/\r/g, "").split("\n").map(row => row.trimEnd());
   let bottom = -1, footer: string | null = null;
   for (let i = rows.length - 1; i >= 0; i--) {
@@ -234,10 +347,21 @@ function locateAgyInputBox(pane: string): { box: InputBox; rows: string[]; top: 
     if (footer !== null || !AGY_FOOTER_ROW.test(row)) return null;
     footer = row;
   }
-  if (bottom < 2) return null;
-  let top = -1;
-  for (let i = bottom - 1; i >= 0 && bottom - i <= AGY_BOX_MAX_ROWS + 1; i--) if (AGY_RULE_ROW.test(rows[i]!)) { top = i; break; }
-  if (top < 0 || bottom - top < 2 || rows[top]!.length !== rows[bottom]!.length) return null;
+  // agy 1.5.31 shares a running panel's top rule with the block above it.
+  // Skip a complete panel only. A draft can itself end in a status-shaped line.
+  let top: number;
+  for (;;) {
+    if (bottom < 2) return null;
+    top = bottom - 1;
+    while (top >= 0 && !AGY_RULE_ROW.test(rows[top]!)) {
+      if (bottom - top > AGY_BOX_MAX_ROWS) return null;
+      top--;
+    }
+    if (top < 0 || bottom - top < 2 || rows[top] !== rows[bottom]) return null;
+    if (rows[top + 1]!.startsWith(">")) break;
+    for (let i = top + 1; i < bottom; i++) if (!AGY_RUNNING_ROW.test(rows[i]!)) return null;
+    bottom = top;
+  }
   const lines: string[] = [];
   for (let i = top + 1; i < bottom; i++) {
     const row = rows[i]!;
@@ -444,7 +568,10 @@ export class AntigravityBackend implements CliBackend {
       // A person's symlink there is theirs: a live one is written through (its file is what agy reads), a dangling one is
       // kept and not followed — nothing is created where it points — and the launch says so.
       if (danglingSymlink(target)) this.pendingLaunchWarning = t("agy.instructions_link_dangling", target);
-      else appendWithMarker(target, config.instanceName, config.instructions);
+      else {
+        appendWithMarker(target, config.instanceName, config.instructions);
+        this.warnIfInstructionsOverBudgetOrShared(target, config.instanceName);
+      }
     }
 
     if (config.agentMode === "mcp" && Object.keys(config.mcpServers).length > 0) {
@@ -458,6 +585,33 @@ export class AntigravityBackend implements CliBackend {
     }
 
     this.enableStatusLine(this.accountFolder(config));
+  }
+
+  /**
+   * M-4841: agy 1.6.1 silently truncates each rule file past 24,000 bytes on line boundaries.
+   * Warn when `.agents/AGENTS.md` exceeds that cap or when multiple AgEnD instances append blocks
+   * into the same workspace file (which typically exceeds 24,000 bytes together).
+   */
+  private warnIfInstructionsOverBudgetOrShared(target: string, instanceName: string): void {
+    try {
+      const content = readFileSync(target, "utf-8");
+      const size = Buffer.byteLength(content, "utf-8");
+      const others = listMarkerIds(content).filter(id => id !== instanceName);
+      const over = size > AGY_RULE_FILE_MAX_BYTES;
+      if (!over && others.length === 0) return;
+      const sizeFmt = size.toLocaleString("en-US");
+      const limitFmt = AGY_RULE_FILE_MAX_BYTES.toLocaleString("en-US");
+      if (over && others.length > 0) {
+        console.warn(`[agend] ${target} is ${size} bytes (exceeds agy's ${AGY_RULE_FILE_MAX_BYTES}-byte per-file limit) and shared with other AgEnD instance(s): ${others.join(", ")} — tail instructions will be truncated`);
+        this.pendingLaunchWarning = t("agy.instructions_truncated_shared", target, sizeFmt, limitFmt, others.join(", "));
+      } else if (over) {
+        console.warn(`[agend] ${target} is ${size} bytes, exceeds agy's ${AGY_RULE_FILE_MAX_BYTES}-byte per-file limit — tail instructions will be truncated`);
+        this.pendingLaunchWarning = t("agy.instructions_truncated", target, sizeFmt, limitFmt);
+      } else {
+        console.warn(`[agend] ${target} contains AgEnD instruction blocks for multiple instances (${[instanceName, ...others].join(", ")}) — combined size (${size} bytes) risks exceeding agy's ${AGY_RULE_FILE_MAX_BYTES}-byte per-file limit`);
+        this.pendingLaunchWarning = t("agy.instructions_shared", target, others.join(", "), sizeFmt, limitFmt);
+      }
+    } catch { /* best effort — never block launch */ }
   }
 
   /**
@@ -560,6 +714,7 @@ export class AntigravityBackend implements CliBackend {
       servers["agend-fleet"] = {
         command: entry.command,
         args: [join(dirname(serverPath), "agy-mcp-launcher.js")],
+        tools: agyEagerToolsConfig(),
       };
       root.mcpServers = servers;
 
@@ -808,8 +963,9 @@ exec ${shellQuote(process.execPath)} -e ${shellQuote(js)}
       // and this cap line must not be reported again on the next scan (#4506).
       // The quota summary API cannot see this cap — its buckets read 0% used
       // while the CLI is blocked — so this pane line is the only source of truth.
+      // 1.5.32's second "quota reached" phrase is "third-party quota reached".
       {
-        pattern: /(?:Individual|Organization) quota reached[^\n]*/i,
+        pattern: /(?:Individual|Organization|third-party) quota reached[^\n]*/i,
         type: "quota",
         action: "notify",
         message: "Antigravity quota reached",
@@ -848,7 +1004,23 @@ exec ${shellQuote(process.execPath)} -e ${shellQuote(js)}
         autoResolutionKey: "antigravity-folder-trust",
       },
       this.trustHoldDialog(),
+      this.permissionHoldDialog(),
+      this.modelResolveHoldDialog(),
     ];
+  }
+
+  /** M-4782: agy 1.6.0's "Failed to resolve model selection" screen, at start-up and at runtime: never keyed by AgEnD. */
+  private modelResolveHoldDialog(): RuntimeDialog {
+    return {
+      pattern: new RegExp(AGY_MODEL_RESOLVE_FOOTER.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")),
+      isActive: pane => agyModelResolvePrompt(pane) !== null,
+      keys: [],
+      holdOnly: true,
+      blocksDelivery: true,
+      inputBlocked: true,
+      remoteCard: agyModelResolveCard,
+      description: "Antigravity could not resolve its model (\u201cFailed to resolve model selection\u201d) — waiting for a person",
+    };
   }
 
   /** Any live agy trust prompt that is not being answered: never keyed, deliveries held (startup and runtime). */
@@ -861,6 +1033,20 @@ exec ${shellQuote(process.execPath)} -e ${shellQuote(js)}
       blocksDelivery: true,
       inputBlocked: true,
       description: "Antigravity folder trust needs human confirmation",
+    };
+  }
+
+  /** agy 1.5.32's approval families. Never keyed: the person chooses in the pane. */
+  private permissionHoldDialog(): RuntimeDialog {
+    return {
+      // The same families as the row matchers. This is only the prefilter; agyPermissionPromptActive is the gate.
+      pattern: /Yes, allow |Yes, and always allow |Yes, grant permission|Yes, approve|No, and always deny |No, deny|No, decline/,
+      isActive: agyPermissionPromptActive,
+      keys: [],
+      holdOnly: true,
+      blocksDelivery: true,
+      inputBlocked: true,
+      description: "Antigravity is asking for permission — waiting for a person",
     };
   }
 
@@ -880,6 +1066,7 @@ exec ${shellQuote(process.execPath)} -e ${shellQuote(js)}
       },
       ...agyOnboardingDialogs(),
       this.trustHoldDialog(),
+      this.permissionHoldDialog(),
       {
         // M-3933: agy 1.5.20's error-retry prompt. Enter would resend the failed message (a pasted message would be lost
         // or the old one duplicated), so AgEnD never answers it: deliveries are held and, if it stays, a person is asked.
@@ -891,6 +1078,7 @@ exec ${shellQuote(process.execPath)} -e ${shellQuote(js)}
         inputBlocked: true,
         description: `Antigravity is asking to retry its last message ("${AGY_RETRY_PROMPT}") — waiting for a person`,
       },
+      this.modelResolveHoldDialog(),
     ];
   }
 }

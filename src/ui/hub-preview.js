@@ -2,7 +2,20 @@
 // pages, Point at it, errors), run at the Hub's own preview address (hub.web.preview_port; the shell's data-preview-*).
 // A module of its own: a tab that loaded panel-hub.js or the Hub's words before E keeps them, so E's words come only from
 // here. Hub sharing uses the Hub’s own session and source references.
-import { HubShareButton } from "./hub-preview-sharing.js";
+// M-4849 W2-9: defer hub-preview-sharing.js (and its hub-ai-apps / hub-people-paste tree) until a preview panel mounts.
+import { html, useEffect, useState } from "/assets/app-html.js";
+let shareButtonComp = null, shareButtonLoad = null;
+function LazyHubShareButton(props) {
+  const [Comp, setComp] = useState(() => shareButtonComp);
+  useEffect(() => {
+    if (Comp) return undefined;
+    let live = true;
+    (shareButtonLoad ??= import("./hub-preview-sharing.js").then(m => { shareButtonComp = m.HubShareButton; return m.HubShareButton; }, err => { shareButtonLoad = null; throw err; }))
+      .then(C => { if (live && typeof C === "function") setComp(() => C); }, () => {});
+    return () => { live = false; };
+  }, [Comp]);
+  return Comp ? html`<${Comp} ...${props} />` : null;
+}
 import { register, t } from "/assets/app-i18n.js";
 import { confirmDialog } from "/assets/ui-confirm.js";
 import "/assets/preview.js";
@@ -63,7 +76,7 @@ export function bootHubPreview(doc = typeof document !== "undefined" ? document 
   const p = P();
   if (!p || !doc || !doc.body || bootedFor === doc) return;
   bootedFor = doc;
-  setShareButton(HubShareButton);
+  setShareButton(LazyHubShareButton);
   p.init(doc.body.dataset, { text: (key, ...v) => {
     if (Object.hasOwn(OWN, key)) return hp(OWN[key], ...v);
     const k = `chat.${key}`, s = t(k, ...v);

@@ -59,3 +59,68 @@
   .model-menu-seg button { min-height: var(--tap); }
 }
 .model-menu-error { margin: 0; padding: var(--s-2) var(--s-3); }
+
+/* #5552: the backend and model are two independent shortcuts in a single strip.
+   Keep them available at the widths where the separate effort chip gives way. */
+/* A very high shrink factor on the name still takes a fraction of a pixel
+   from each button, enough for Chromium to replace its last characters. */
+.p-chat > .panel-head:not(.ws-pane-head) .panel-title:has(.chat-cli) h1 { flex: 0 1 auto; min-width: min(7ch, 28%); }
+.p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub:has(.chat-cli) {
+  flex: none; max-width: calc(100% - min(8ch, 30%) - var(--s-3));
+  display: flex; align-items: center; min-width: 0; gap: var(--s-2); overflow: hidden;
+}
+.p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub:has(.chat-cli) > .chat-cli {
+  display: inline-flex; min-width: 0; align-items: center; gap: var(--s-1);
+  font-size: var(--fs-xs); color: var(--text); overflow: hidden;
+}
+.p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub .chat-cli > .hd-chip {
+  display: block; margin: 0; padding: 0 var(--s-1); border: 0; border-radius: var(--r-sm);
+  min-width: 0; color: inherit; line-height: 24px; outline-offset: -2px;
+}
+.p-chat > .panel-head:not(.ws-pane-head) .panel-title .chat-cli .hd-chip:first-child,
+.p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub:has(.chat-cli) .sub-topic-new { flex: none; }
+/* Clip the start of long IDs. The isolated label keeps its reading order. */
+.p-chat > .panel-head:not(.ws-pane-head) .panel-title .chat-cli .hd-chip:last-child { direction: rtl; }
+.p-chat > .panel-head:not(.ws-pane-head) .chat-cli .cli-product-mark { vertical-align: middle; margin-right: var(--s-1); }
+@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
+  .p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub .chat-cli > .hd-chip { min-height: var(--tap); }
+  /* M-4856: on phone widths keep the top bar to ← name ● [logo] ⋯ so the name isn't truncated.
+     Tapping the small backend logo opens a popover with the full "CLI · model". */
+  .p-chat > .panel-head:not(.ws-pane-head) .panel-title:has(.cli-badge) h1 { flex: 0 1 auto; min-width: 0; }
+  .p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub:has(.cli-badge) {
+    flex: none; display: inline-flex; align-items: center; gap: 2px; overflow: visible;
+  }
+  .p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub > .cli-badge {
+    display: inline-flex; align-items: center; flex: none;
+  }
+  .p-chat > .panel-head:not(.ws-pane-head) .cli-badge-btn {
+    position: relative; display: inline-flex; align-items: center; justify-content: center;
+    width: 28px; height: 28px; padding: 0; margin: 0; border: 0; border-radius: var(--r-sm);
+    background: none; color: var(--text); cursor: pointer;
+  }
+  .p-chat > .panel-head:not(.ws-pane-head) .cli-badge-btn::after {
+    content: ""; position: absolute; inset: calc((28px - var(--tap)) / 2) -6px;
+  }
+  .p-chat > .panel-head:not(.ws-pane-head) .cli-badge-btn:is(:hover, :focus-visible, [aria-expanded="true"]) {
+    background: var(--surface-2);
+  }
+  .p-chat > .panel-head:not(.ws-pane-head) .cli-badge-btn .cli-product-mark {
+    display: inline-flex; align-items: center; justify-content: center;
+  }
+  .p-chat > .panel-head:not(.ws-pane-head) .cli-badge-pop {
+    position: fixed; z-index: 91; left: var(--cli-pop-x, 8px); top: var(--cli-pop-y, 50px);
+    display: inline-flex; align-items: center; gap: var(--s-2);
+    max-width: calc(100vw - 16px); padding: var(--s-2) var(--s-3);
+    border-radius: var(--r-md); background: var(--bg); color: var(--text);
+    box-shadow: var(--shadow-2), 0 0 0 1px var(--border);
+    font-size: var(--fs-sm); line-height: var(--lh-sm, 1.35); white-space: normal;
+  }
+  .p-chat > .panel-head:not(.ws-pane-head) .cli-badge-pop .cli-product-mark {
+    flex: none; display: inline-flex; align-items: center;
+  }
+  .p-chat > .panel-head:not(.ws-pane-head) .cli-badge-text { min-width: 0; overflow-wrap: anywhere; }
+  .p-chat > .panel-head:not(.ws-pane-head) .cli-badge-sep { color: var(--text-2); }
+}
+
+.ws-pane-head .panel-sub .chat-cli { display: none; }
+.ws-pane-head .panel-sub .cli-badge { display: none; }

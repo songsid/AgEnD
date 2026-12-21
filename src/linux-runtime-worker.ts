@@ -4,9 +4,15 @@ import { randomUUID } from "node:crypto";
 import type { WebSocket } from "ws";
 import { linuxAdapters, linuxMachineId } from "./linux-runtime-identity.js";
 import { localLabel } from "./linux-runtime-inventory.js";
-import { linuxInventory, type LinuxPolicy } from "./linux-runtime-readiness.js";
+import { checkLinuxLocation, linuxInventory, type LinuxPolicy } from "./linux-runtime-readiness.js";
 import { startLinuxExec, type LinuxExecInput } from "./linux-runtime-exec.js";
 import type { LinuxReceipt, LinuxTurnId, LinuxTurns } from "./linux-runtime-turns.js";
+import type { startLinuxTerminal, TerminalGrant } from "./linux-runtime-terminal.js";
+
+// Only the injected host may look up an existing terminal. It supplies the
+// current local authorization, never a grant constructed from a wire frame.
+export type TerminalLookup = (agent: string, session: string, generation: number) =>
+  { terminal: Pick<ReturnType<typeof startLinuxTerminal>, "read">; grant: TerminalGrant } | undefined;
 
 type Frame = Record<string, unknown>;
 const invalid = () => Error("invalid-turn-frame");
@@ -27,21 +33,26 @@ function input(value: unknown): LinuxExecInput {
   const { selection, prompt, model } = value;
   if (typeof prompt !== "string" || !prompt.trim() || prompt.includes("\0") || prompt.length > 24576 ||
       (model !== undefined && (typeof model !== "string" || !model.trim() || model.length > 256)) ||
-      !exact(selection, ["agentId", "backend", "name", "permission", "workspace"]) ||
+      !selection) throw invalid();
+  return { agentId, requestId, prompt, model, selection: checkedSelection(selection, agentId) };
+}
+
+function checkedSelection(selection: unknown, agentId: string): LinuxExecInput["selection"] {
+  if (!exact(selection, ["agentId", "backend", "name", "permission", "workspace"]) ||
       selection.agentId !== agentId || !localLabel(selection.name)) throw invalid();
   const { workspace, permission } = selection;
   const backend = linuxAdapters.find(cli => cli === selection.backend);
   if (!backend || (permission !== "read-only" && permission !== "workspace-write")) throw invalid();
   const base = { backend, name: selection.name, permission, agentId } as const;
   if (exact(workspace, ["kind"]) && workspace.kind === "private")
-    return { agentId, requestId, prompt, model, selection: { ...base, workspace: { kind: "private" } } };
+    return { ...base, workspace: { kind: "private" } };
   if (!exact(workspace, ["kind", "root", "relative"]) || workspace.kind !== "project" ||
       !localLabel(workspace.root) || typeof workspace.relative !== "string" || workspace.relative.length > 1024 ||
       /[\\\x00-\x1f\x7f]/.test(workspace.relative) ||
       (workspace.relative && workspace.relative.split("/").some(part => !part || part === "." || part === ".."))) throw invalid();
-  return { agentId, requestId, prompt, model, selection: { ...base, workspace: {
+  return { ...base, workspace: {
     kind: "project", root: workspace.root, relative: workspace.relative,
-  } } };
+  } };
 }
 
 interface Connection {
@@ -49,6 +60,7 @@ interface Connection {
   generation: number;
   phase: "welcome" | "sync" | "probing" | "ready";
   pending: Map<string, string>;
+  checking?: boolean;
   probes: AbortController;
 }
 
@@ -66,7 +78,8 @@ export class LinuxTurnWorker {
     await Promise.allSettled(this.running);
   }
 
-  constructor(private readonly turns: LinuxTurns, policy: LinuxPolicy) {
+  constructor(private readonly turns: LinuxTurns, policy: LinuxPolicy,
+    private readonly lookup?: TerminalLookup) {
     this.policy = structuredClone(policy);
   }
 
@@ -88,7 +101,8 @@ export class LinuxTurnWorker {
       socket.send(JSON.stringify({ v: 1, type: "hello", platform: "linux", environment,
         ...(process.getuid?.() === 0 ? { root: true } : {}),
         machineId: this.policy.machineId, bootId: this.bootId,
-        runtimeInfo: { protocolVersions: [1], capabilities: ["linux", "exec", "linux-turns"] } }));
+        runtimeInfo: { protocolVersions: [1], capabilities: ["linux", "exec", "linux-turns", "linux-check",
+          ...(this.lookup ? ["linux-terminal"] : [])] } }));
     } catch { this.drop(link); throw invalid(); }
     return () => this.drop(link);
   }
@@ -137,6 +151,37 @@ export class LinuxTurnWorker {
       return;
     }
     if (link.phase !== "ready" || !this.turns.connected(this.policy.machineId, link.generation)) throw invalid();
+    if (frame.type === "turn.tail" && this.lookup) {
+      const { requestId, agentId, sessionId, after } = frame;
+      if (!exact(frame, [...common, "requestId", "agentId", "sessionId", "after"]) ||
+          !linuxMachineId(requestId) || !linuxMachineId(agentId) || !linuxMachineId(sessionId) ||
+          typeof after !== "number" || !Number.isSafeInteger(after) || after < 0) throw invalid();
+      const found = this.lookup(agentId, sessionId, link.generation);
+      const body = { requestId, agentId, sessionId, after };
+      if (!found) {
+        this.send(link, "turn.tail.result", { ...body, page: { kind: this.turns.busy(agentId) ? "unknown" : "lost" } });
+        return;
+      }
+      const { grant, terminal } = found;
+      if (grant.machineId !== this.policy.machineId || grant.agentId !== agentId ||
+          grant.sessionId !== sessionId || grant.generation !== link.generation) throw invalid();
+      this.send(link, "turn.tail.result", { ...body, page: terminal.read(grant, after) });
+      return;
+    }
+    if (frame.type === "turn.check" && exact(frame, [...common, "requestId", "selection"]) &&
+        linuxMachineId(frame.requestId) && exact(frame.selection, ["agentId", "backend", "name", "permission", "workspace"]) &&
+        linuxMachineId(frame.selection.agentId)) {
+      const selection = checkedSelection(frame.selection, frame.selection.agentId);
+      const requestId = frame.requestId;
+      if (link.checking) return this.send(link, "turn.checked", { requestId, ok:false });
+      link.checking = true;
+      // The executable, environment, credentials and resolved filesystem path stay on the target.
+      void checkLinuxLocation(this.policy, selection, link.probes.signal).then(() => true, () => false).then(ok => {
+        link.checking = false;
+        if (this.link === link) this.send(link, "turn.checked", { requestId, ok });
+      }).catch(() => this.drop(link));
+      return;
+    }
     if (frame.type === "turn.cancel" && exact(frame, [...common, "agentId", "requestId"])) {
       const pair = id(frame);
       // A stop may cross a terminal response in flight. Never turn an absent

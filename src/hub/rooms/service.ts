@@ -1,3 +1,6 @@
+import { prepareRoomDispatch, type RoomDispatch } from "./room-frame.js";
+import { readHubSqlRow, runHubSql } from "../read-statement.js";
+import * as gateway from "../gateway/rooms.js";
 import { bindSecretOperation, consumeSecretOperation, secretEventName } from "./secret-events.js";
 import type { SecretTarget, SecretResult } from "../secret-transfer.js";
 import { retireQuestion, OPEN_DELIVERIES } from "./delivery-state.js";
@@ -25,19 +28,21 @@ import { HubGrantSearch } from "../grant-search.js";
 import { HubRoomAssistant } from "./assistant.js";
 import { canCreateRoom, everyoneRoomCreation, prepareRoomCreation } from "./admin.js";
 import { HubRoomAgents, type RoomPostRow } from "./agents.js";
+import { systemLines, systemPostLine } from "./system-text.js";
 import { personKeyString } from "../identity.js";
 import { teamInScope, teamVisibility } from "../teams/store.js";
-import { HubCore, personFromString, type HubOperationPermit } from "../http/core.js";
+import { HubCore, listCheckpoint, personFromString, type HubOperationPermit } from "../http/core.js";
 import { uuid, plain, validated, HubProtocolError } from "../validation.js";
 import { HUB_ROOM_POST_CAPABILITY, roomListSchema, roomPostSchema, roomMembersSchema, peopleSearchSchema } from "../protocol.js";
 import type { HubLinkContext } from "../server.js";
 import { RoomAutomation } from "./automation.js";
 import { PersonAgentPacer } from "../fairness.js";
+import { finishExternalAnswer } from "./delivery-state.js";
 import { resolveRoomMentions, type MentionMember } from "./mentions.js";
 import type { HubRoomListResult, HubRoomPostResult, HubRoomMembersResult, HubPeopleSearchResult, HubRequestContext, HubTx } from "../types.js";
 import type { RoomEvent, RoomMessage, RoomSystemEvent } from "./types.js";
 import type { RoomInvitationHost } from "../invitations.js";
-import { RoomButtons } from "./buttons.js";
+import { RoomButtons, type RoomButtonsRow } from "./buttons.js";
 import { HubButtonRefusal, parseHubButtonPress } from "../answer-button-set.js";
 import { HUB_ROOM_REACT_CAPABILITY, roomReactSchema } from "../protocol.js";
 import { replyButtonClickText } from "../../reply-button-format.js";
@@ -61,7 +66,13 @@ type PostRow = RoomPostRow;
 type PostHooks = { before?: (db: DB, tx: HubTx, me: string) => void; after?: (db: DB, post: PostRow) => void; assertCurrent?: () => void };
 type UnreadMember = Pick<MemberRow, "id" | "subject" | "joined_sequence" | "read_sequence">;
 type UnreadSnapshot = UnreadMember & { count: number };
-type RoomListener = (event: RoomEvent, unread?: UnreadSnapshot) => void;
+// Created once per routed event and viewer. Never shared across people or retained by the service.
+interface StreamRoute {
+  member: UnreadMember;
+  multiple: boolean;
+  cached?: { version: number; data: Record<string, unknown> | null };
+}
+export type RoomListener = (event: RoomEvent, unread?: UnreadSnapshot, route?: StreamRoute, dispatch?: RoomDispatch) => void;
 const STREAM_UNREAD_POSTS = 1024;
 const unreadPosts = (room: "?" | "viewer.room_id") => `FROM hub_room_posts p
   LEFT JOIN hub_room_post_lineage l ON l.post_id=p.id
@@ -116,16 +127,44 @@ export function validRoomEmoji(s: unknown): s is string {
   if (!/\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(s)) return false;
   return [...new Intl.Segmenter("en", { granularity: "grapheme" }).segment(s)].length === 1;
 }
-const patchSchema = z.strictObject({ name: label.optional(), purpose:purpose.optional(), allMention: z.boolean().optional(), membersCanAddOwnAgents: z.boolean().optional(), historyForNew: z.enum(["since-join", "all"]).optional(), archived: z.boolean().optional(), assistant: z.boolean().optional(),
+const patchSchema = z.strictObject({ external:z.strictObject({id:uuid,allow:z.boolean()}).optional(), name: label.optional(), purpose:purpose.optional(), allMention: z.boolean().optional(), membersCanAddOwnAgents: z.boolean().optional(), historyForNew: z.enum(["since-join", "all"]).optional(), archived: z.boolean().optional(), assistant: z.boolean().optional(),
   office: z.strictObject({ enabled: z.boolean().optional(), style: z.enum(ROOM_OFFICE_STYLES).optional() }).optional() });
 
 export class HubRoomRefusal extends Error {
   constructor(readonly status: number, readonly code: string, readonly details: Record<string, string | number> = {}) { super(`Room: ${code}`); }
 }
 /** People chat first; direct agent conversations remain in HubRoomsService. No timers or I/O on import. */
+/** W2-19 (P8f): direct-room 32-item batch precedent for bounded group button/poll expiry. */
+export const ROOM_BUTTONS_CLOSE_BATCH = 32;
+/** W2-19 (P8f): backoff after a failed expiry batch so transient errors never hot-spin. */
+export const ROOM_BUTTONS_BACKOFF_MS = 30_000;
+const ROOM_BUTTONS_YIELD_MS = 1;
+
 export class HubGroupRooms {
+  gatewayWake?:()=>void;
+  gatewayPresence?:(id:string)=>string;
+  private externalRoster(db:DB,room:string){
+    return gateway.candidates(db,room,this.core.now()).filter(a=>a.approved).map(a=>({
+      id:a.id,name:a.name,kind:"external" as const,intro:a.intro,owner:{name:a.ownerName},
+      presence:this.gatewayPresence?.(a.id)??"offline"
+    }));
+  }
+  publishExternal(db:DB,tx:HubTx,q:gateway.Question,text:string) {
+    const parent=db.prepare("SELECT * FROM hub_room_posts WHERE id=?").get(q.parent) as PostRow;
+    if(this.automation.admit(db,q.room_id,q.agent_id))throw new HubProtocolError("backpressure");
+    const row=this.insert(db,tx,q.room_id,{kind:"agent",id:q.agent_id,subject:q.owner,name:q.agentName},text);
+    finishExternalAnswer(db,row.id,parent.id,q.agent_id);
+    this.automation.child(db,parent,row.id,q.agent_id);
+    // M-4809: the audit binds the answer's text (contentRef), as every other post does; unbound content reads back empty
+    // on a real Hub (the page showed it as removed by retention).
+    this.core.audit(tx,{requestId:q.id,actor:{kind:"person",person:personFromString(q.owner)},action:"room.message",result:"completed",roomId:q.room_id,messageId:row.id,contentRef:row.content_ref});
+    return ()=>{
+      const message=this.projection({...row,answer_to:parent.id,stage:"answered"});
+      this.emit({type:"message.added",roomId:q.room_id,data:{roomId:q.room_id,message},sequence:row.sequence,includeUnread:true});
+    };
+  }
   private readonly appPosts: boolean;
-  /** M-4217: a person's messages that reach agents, at the AI app's pace (5 a minute); agents' own pace is automation.admit. */
+  /** M-4217: a person's messages that reach agents, at 10 a minute across the browser and AI apps; agents' own pace is automation.admit. */
   private readonly agentPace = new PersonAgentPacer(() => this.core.now());
   /** Display hints only: never retain or reuse an operation permit. */
   private readonly creationHints = new Map<string, RoomCreationHint>();
@@ -135,9 +174,12 @@ export class HubGroupRooms {
   readonly postReplies: RoomPostReplies;
   private readonly directory: RoomDirectoryCandidates;
   private readonly automation: RoomAutomation;
-  /** M-3127 B: answers' buttons and polls; one timer for the next deadline (cleared by close()). */
+  /** M-3127 B / W2-19: answers' buttons and polls; one timer for the next deadline (cleared by close()). */
   private readonly buttons: RoomButtons;
   private buttonsTimer: NodeJS.Timeout | null = null;
+  private buttonsArmedAt: number | null = null;
+  private buttonsYielding = false;
+  private buttonsBackoffUntil = 0;
   private buttonsClosed = false;
   /** M-3127 C (Fable P3b): each person's recent searches (their times), for ROOM_SEARCH_PER_MINUTE. */
   private readonly searches = new Map<string, number[]>();
@@ -189,7 +231,8 @@ export class HubGroupRooms {
     const rooms = this.core.atomic(db => db.prepare(`SELECT DISTINCT room_id FROM hub_room_members WHERE kind='agent' AND subject IN (${ids.map(() => "?").join(",")})`).all(...ids) as { room_id: string }[]);
     for (const { room_id: roomId } of rooms) this.emit({ type: "member.changed", roomId, data: { roomId } });
   }
-  constructor(private readonly core: HubCore, private readonly office = false) { this.appPosts=core.atomic(db=>!!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='hub_mcp_room_posts'").get()); this.postReplies = new RoomPostReplies(core); this.automation = new RoomAutomation(() => core.now()); this.agentSearch = new HubGrantSearch(core);
+  constructor(private readonly core: HubCore, private readonly office = false,
+    private readonly replay?: { record(event: RoomEvent): void; gap(): void }) { this.appPosts=core.atomic(db=>!!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='hub_mcp_room_posts'").get()); this.postReplies = new RoomPostReplies(core); this.automation = new RoomAutomation(() => core.now()); this.agentSearch = new HubGrantSearch(core);
     this.agents = new HubRoomAgents(core, event => this.emit(event), post => this.projection(post), this.automation,
       (db, tx, post) => { this.agentMentions(db, tx, post); this.postReplies.enqueue(db, tx, post); }, id => { this.agentEffects(id); this.postReplies.wake(); });
     this.assistant = new HubRoomAssistant(core, event => this.emit(event), post => this.projection(post)); this.directory = new RoomDirectoryCandidates(core);
@@ -211,7 +254,7 @@ export class HubGroupRooms {
       if (!listeners.size && this.listeners.get(person) === listeners) this.listeners.delete(person);
     };
   }
-  async close(): Promise<void> { this.buttonsClosed = true; if (this.buttonsTimer) clearTimeout(this.buttonsTimer); this.buttonsTimer = null; this.listeners.clear(); this.creationHints.clear(); this.directory.close(); this.agentSearch.close(); this.agentReadBuckets.clear(); this.assistant.close(); await this.agents.close(); await this.postReplies.close(); }
+  async close(): Promise<void> { this.buttonsClosed = true; if (this.buttonsTimer) clearTimeout(this.buttonsTimer); this.buttonsTimer = null; this.buttonsArmedAt = null; this.buttonsYielding = false; this.listeners.clear(); this.creationHints.clear(); this.directory.close(); this.agentSearch.close(); this.agentReadBuckets.clear(); this.assistant.close(); await this.agents.close(); await this.postReplies.close(); }
   /** The direct-chat receiver shares this stream without changing its grant-backed delivery path. */
   publish(event: RoomEvent): void { this.emit(event); }
   /** C owns invitation checks; these synchronous effects remain on its current SQL transaction. */
@@ -288,9 +331,14 @@ export class HubGroupRooms {
     this.emit({ type: "member.changed", roomId, data: { roomId } });
   }
   private emit(event: RoomEvent): void {
-    const notify = (person: string, unread?: UnreadSnapshot) => {
-      for (const listener of this.listeners.get(person) ?? []) {
-        try { listener(event, unread); } catch { /* a disconnected viewer cannot fail a committed write */ }
+    this.replay?.record(event);
+    let dispatch: RoomDispatch | undefined;
+    const notify = (person: string, unread?: UnreadSnapshot, member?: UnreadMember) => {
+      const listeners = this.listeners.get(person);
+      if (!listeners) return;
+      const route = member && { member, multiple: listeners.size > 1 };
+      for (const listener of listeners) {
+        try { listener(event, unread, route, dispatch); } catch { /* a disconnected viewer cannot fail a committed write */ }
       }
     };
     const addressed = event.audiencePerson ?? event.removedPerson;
@@ -305,8 +353,10 @@ export class HubGroupRooms {
           .all(event.roomId, JSON.stringify(people)) as UnreadMember[];
         return { members, unread: event.includeUnread || event.type === "unread.changed" ? this.streamUnread(db, event.roomId, members) : undefined };
       });
-    } catch { return; /* a routing failure cannot fail a committed write */ }
-    for (const member of routing.members) notify(member.subject, routing.unread?.get(member.subject));
+    } catch { this.replay?.gap(); return; /* a routing failure cannot fail a committed write */ }
+    dispatch = prepareRoomDispatch(event, routing.members.length);
+    if (dispatch) event = dispatch.event;
+    for (const member of routing.members) notify(member.subject, routing.unread?.get(member.subject), member);
   }
   /** One bounded read of the unread ranges for this event's subscribers. Only the aggregate leaves this transaction. */
   private streamUnread(db: DB, roomId: string, members: UnreadMember[]): Map<string, UnreadSnapshot> | undefined {
@@ -332,19 +382,19 @@ export class HubGroupRooms {
   private fence(ctx: HubRequestContext) { return { assertCurrent: () => { this.core.check(); if (ctx.isCurrent?.() !== true) throw new HubProtocolError("revoked"); } }; }
   private async who(ctx: HubRequestContext): Promise<string> { const person = await ctx.requirePerson(); this.fence(ctx).assertCurrent(); return personKeyString(person); }
   private room(db: DB, id: string): RoomRow {
-    const row = db.prepare("SELECT * FROM hub_group_rooms WHERE id=?").get(id) as RoomRow | undefined;
+    const row = readHubSqlRow(db, "SELECT * FROM hub_group_rooms WHERE id=?", id) as RoomRow | undefined;
     if (!row) throw new HubRoomRefusal(404, "not-found"); return row;
   }
   private member(db: DB, id: string, person: string, manager = false): MemberRow {
     this.room(db, id);
-    const row = db.prepare("SELECT * FROM hub_room_members WHERE room_id=? AND kind='person' AND subject=?").get(id, person) as MemberRow | undefined;
+    const row = readHubSqlRow(db, "SELECT * FROM hub_room_members WHERE room_id=? AND kind='person' AND subject=?", id, person) as MemberRow | undefined;
     if (!row) throw new HubRoomRefusal(403, "not-member");
     if (manager && row.role !== "manager") throw new HubRoomRefusal(403, "denied"); return row;
   }
   private name(db: DB, person: string): string {
-    return (db.prepare("SELECT display_name FROM hub_people WHERE person=? UNION ALL SELECT display_name FROM hub_room_people WHERE person=? LIMIT 1").get(person, person) as { display_name: string } | undefined)?.display_name ?? person;
+    return (readHubSqlRow(db, "SELECT display_name FROM hub_people WHERE person=? UNION ALL SELECT display_name FROM hub_room_people WHERE person=? LIMIT 1", person, person) as { display_name: string } | undefined)?.display_name ?? person;
   }
-  private maximum(db: DB, id: string): number { return (db.prepare("SELECT COALESCE(MAX(sequence),0) AS n FROM hub_room_posts WHERE room_id=?").get(id) as { n: number }).n; }
+  private maximum(db: DB, id: string): number { return (readHubSqlRow(db, "SELECT COALESCE(MAX(sequence),0) AS n FROM hub_room_posts WHERE room_id=?", id) as { n: number }).n; }
   private projection(row: PostRow, batchDb?: DB): RoomMessage {
     // A history page already owns a synchronous, fenced transaction. Reuse its
     // database for projection; nested atomic calls would reparse mount state per row.
@@ -383,9 +433,11 @@ export class HubGroupRooms {
     }
     // Agent rows retain their owner-at-message in author_subject; a later exposure transfer must not relabel history.
     const agent = row.author_kind === "agent" ? read(db => { const e = readExposure(db, row.author_id);
+      if(!e && db.prepare("SELECT 1 FROM hub_external_agents WHERE id=?").get(row.author_id))
+        return {owner:{name:this.name(db,row.author_subject)},agentKind:"external" as const};
       return { owner: { name: this.name(db, row.author_subject) }, ...(e ? { agentKind: e.source_kind === "personal" ? "personal" as const : "fleet" as const } : {}) }; }) : undefined;
     return { id: row.id, roomId: row.room_id, at: row.created_at, sequence: row.sequence, author: { kind: row.author_kind, id: row.author_id, name: row.author_name, ...agent, ...this.viaAuthor(row, batchDb) },
-      ...(system ? { system } : {}), ...this.agentMetadata(row, batchDb), text: content?.question ?? "", mentions: JSON.parse(row.mentions) as string[],
+      ...(system ? { system } : {}), ...this.agentMetadata(row, batchDb), text: content?.question ?? read(db => systemPostLine(db, row)) ?? "", mentions: JSON.parse(row.mentions) as string[],
       ...(row.reply_to ? { replyTo: row.reply_to } : {}), ...(row.idempotency_key ? { idempotencyKey: row.idempotency_key } : {}),
       ...(row.stage ? { stage: row.stage } : {}), ...(row.answer_to ? { answerTo: row.answer_to } : {}), ...this.filesOf(row, batchDb),
       ...read(db => { const a = this.agents.progress(db, row.id), b = this.assistant.progress(db, row.id);
@@ -448,11 +500,7 @@ export class HubGroupRooms {
     const sourceAgent = (db.prepare("SELECT exposure_id FROM hub_room_agent_operations WHERE post_id=?").get(source.id) as { exposure_id: string } | undefined)?.exposure_id ?? source.author_id;
     const coalesce = reason === "rate" ? JSON.stringify(["rate", source.room_id, sourceAgent, Math.ceil(retryAt! / 60_000)]) : JSON.stringify([source.id, reason, name]);
     if (db.prepare("SELECT 1 FROM hub_room_agent_stops WHERE coalesce_key=?").get(coalesce)) return;
-    const text = reason === "all" ? "Agents can't use @All agents. This message was not sent to other agents."
-      : reason === "ambiguous" ? `More than one member is named "${name}", so this mention was not delivered.`
-      : reason === "depth" ? "Agents have asked each other several times in a row, so this stops here. They can ask each other again after a person writes in the room."
-      : reason === "capacity" ? "The Hub is busy, so this mention was not delivered."
-      : `${name} is posting too often, so this mention was not delivered. It can try again after ${new Date(retryAt!).toISOString()}.`;
+    const text = systemLines.mentionStopped(reason, name, retryAt);
     const row = this.insert(db, tx, source.room_id, { kind: "system", id: "agent-mention-stopped", subject: "system", name }, text);
     if (source.sequence !== undefined) { const l = this.automation.lineage(db, source);
       db.prepare("INSERT INTO hub_room_post_lineage VALUES(?,?,?,?,NULL)").run(row.id, l.root_id, l.depth, l.audience_sequence); }
@@ -504,7 +552,7 @@ export class HubGroupRooms {
     }
     if (resolved.all && onBehalf) accepted.push("all");
     recordPersonalMentionRefusals(this.core,db,tx,post,sourceId,[...new Set(refusedPersonal)]);
-    db.prepare("UPDATE hub_room_posts SET mentions=? WHERE id=?").run(JSON.stringify(accepted), post.id);
+    runHubSql(db, "UPDATE hub_room_posts SET mentions=? WHERE id=?", JSON.stringify(accepted), post.id);
     this.agents.enqueue(db, tx, { ...post, mentions: JSON.stringify(accepted.filter(id => id !== "all")) }, source.id);
     return accepted.filter(id => targets.includes(id)).length;
   }
@@ -575,7 +623,7 @@ export class HubGroupRooms {
       const result=()=>({ok:true as const,roomId:room.id,note:ROOM_HISTORY_NOTE as typeof ROOM_HISTORY_NOTE,messages:[...messages].reverse(),
         ...(messages.length<rows.length&&messages.length?{next_cursor:historyCursor(binding,messages[messages.length-1]!.id)}:{})});
       for(const row of page){
-        const raw=this.core.deps.content.get(row.content_ref)?.question??"",text=boundedRoomText(raw,2048);
+        const raw=this.core.deps.content.get(row.content_ref)?.question??systemPostLine(db,row)??"",text=boundedRoomText(raw,2048);
         const by=this.viaAuthor(row);
         const fileCount = files?.get(row.id);
         messages.push({id:row.id,sequence:row.sequence,at:row.created_at,author:{kind:row.author_kind,name:boundedRoomText(by.name??row.author_name,256),...(by.via?{via:{kind:by.via.kind,name:boundedRoomText(by.via.name,256)}}:{})},text,...(text!==raw?{truncated:true as const}:{}),...(fileCount?{fileCount}:{})});
@@ -600,15 +648,16 @@ export class HubGroupRooms {
           // room's membership row, so an agent can tell one person apart across rooms and private questions.
           return {id:m.subject,kind:m.kind,name:this.name(db,m.subject),presence:db.prepare("SELECT 1 FROM hub_sessions WHERE person=? AND state='active' AND expires_at>?").get(m.subject,this.core.now())?"online":"offline"};
         });
-        return pageRoomMembers(room.id,roomRow.purpose,roster,body,JSON.stringify([source.id,source.owner]));
+        return pageRoomMembers(room.id,roomRow.purpose,link.features.has("external-agent-v1")?[...roster,...this.externalRoster(db,room.id)]:roster,body,JSON.stringify([source.id,source.owner]));
       }
       const members = (db.prepare("SELECT * FROM hub_room_members WHERE room_id=? ORDER BY kind,id LIMIT 201").all(room.id) as MemberRow[]).map(m => {
         if (m.kind === "assistant") return { id: "assistant", kind: m.kind, name: "Hub assistant", presence: this.assistant.presence(room.id) };
         if (m.kind === "agent") { const e = readExposure(db, m.subject); return { id: m.subject, kind: m.kind, name: e?.display_name ?? m.subject, owner: { name: this.name(db, m.owner_at_join ?? "") }, ...this.agents.presence(m.subject) }; }
         return { id: m.subject, kind: m.kind, name: this.name(db, m.subject), presence: db.prepare("SELECT 1 FROM hub_sessions WHERE person=? AND state='active' AND expires_at>?").get(m.subject, this.core.now()) ? "online" : "offline" };
       });
-      if (members.length > 200) throw new HubProtocolError("backpressure");
-      return { ok: true, roomId: room.id, members };
+      const visible=link.features.has("external-agent-v1")?[...members,...this.externalRoster(db,room.id).map(({intro,...m})=>m)]:members;
+      if(visible.length>200)throw new HubProtocolError("backpressure");
+      return {ok:true,roomId:room.id,members:visible};
     }, fence);
   }
   async agentPeople(input: unknown, link: HubLinkContext): Promise<HubPeopleSearchResult> {
@@ -686,8 +735,8 @@ export class HubGroupRooms {
     const row: PostRow = { id: randomUUID(), room_id: roomId, sequence: this.maximum(db, roomId) + 1, author_kind: author.kind, author_id: author.id,
       author_subject: author.subject, author_name: author.name, content_ref: this.core.deps.content.put(tx, { question: text }), digest, mentions: JSON.stringify(mentions),
       reply_to: replyTo, idempotency_key: key, created_at: this.core.now() };
-    db.prepare(`INSERT INTO hub_room_posts(id,room_id,sequence,author_kind,author_id,author_subject,author_name,content_ref,digest,mentions,reply_to,idempotency_key,created_at)
-      VALUES(@id,@room_id,@sequence,@author_kind,@author_id,@author_subject,@author_name,@content_ref,@digest,@mentions,@reply_to,@idempotency_key,@created_at)`).run(row);
+    runHubSql(db, `INSERT INTO hub_room_posts(id,room_id,sequence,author_kind,author_id,author_subject,author_name,content_ref,digest,mentions,reply_to,idempotency_key,created_at)
+      VALUES(@id,@room_id,@sequence,@author_kind,@author_id,@author_subject,@author_name,@content_ref,@digest,@mentions,@reply_to,@idempotency_key,@created_at)`, row);
     return row;
   }
   bindSecret(operation: string, target: SecretTarget): void {
@@ -869,7 +918,7 @@ export class HubGroupRooms {
       if (!allowed(db)) throw new HubRoomRefusal(403, "denied");
     }, this.fence(ctx)));
   }
-  async candidates(ctx: HubRequestContext, q: string, kind: string, discovery = false) {
+  async candidates(ctx: HubRequestContext, q: string, kind: string, discovery = false, feedback: import("../people-resolve.js").SearchFeedback = {}) {
     if (q.length > 64 || /[\u0000-\u001f\u007f]/.test(q) || !["person", "team", "group", "agent"].includes(kind)) throw new HubProtocolError("invalid");
     const me = await this.who(ctx), access = await prepareRoomCreation(this.core, ctx, me,
       db => !!db.prepare(`SELECT 1 FROM hub_room_members m JOIN hub_group_rooms r ON r.id=m.room_id
@@ -878,7 +927,7 @@ export class HubGroupRooms {
     if (kind === "agent") {
       this.core.atomic(db => { if (!allowed(db)) throw new HubRoomRefusal(403, "denied"); }, this.fence(ctx));
       const catalog = new HubCatalogService(this.core);
-      return (discovery ? catalog.withRoomVisible.bind(catalog) : catalog.withVisible.bind(catalog))(ctx, view => {
+      return catalog.withVisible(ctx, view => {
         const hits = [...view.mine.map(e => ({ kind: "agent" as const, id: e.id, name: e.displayName, mine: true, owner: { name: this.core.atomic(db => this.name(db, me)) } })),
           ...view.askable.map(({ exposure: e, ownerName }) => ({ kind: "agent" as const, id: e.id, name: e.displayName, mine: false, owner: { name: ownerName } })),
           ...(view.findable ?? []).map(({ exposure: e, ownerName }) => ({ kind: "agent" as const, id: e.id, name: e.displayName, mine: false, discoverable: true, owner: { name: ownerName } }))]
@@ -886,14 +935,15 @@ export class HubGroupRooms {
         this.fence(ctx).assertCurrent(); return this.core.atomic(db => {
           if (!allowed(db)) throw new HubRoomRefusal(403, "denied");
           return hits.map(row => ({ ...row, ...agentIntro(db, row.id) }));
-      }, this.fence(ctx)); });
+        }, this.fence(ctx));
+      }, { roomDiscovery: discovery ? true : undefined, listingRead: true });
     }
     const groupAdmin = kind === "group" ? await this.groupAdmin(ctx) : () => {};
     if (validPeopleQuery(q.trim()) && (kind === "group" && this.core.deps.directory.searchPolicyGroups || kind === "person" && this.core.deps.directory.searchGrantPeople)) {
       return this.directory.search(ctx, me, q.trim(), kind as "person" | "group", () => this.core.atomic(db => {
         if (!allowed(db)) throw new HubRoomRefusal(403, "denied");
         groupAdmin();
-      }, this.fence(ctx)));
+      }, this.fence(ctx)), feedback);
     }
     if (kind === "team") {
       const viewer = await teamVisibility(ctx, me);
@@ -970,7 +1020,7 @@ export class HubGroupRooms {
       rememberRoomPeople(db, selectedPeople, this.core.now());
       const id = randomUUID(); db.prepare("INSERT INTO hub_group_rooms(id,name,purpose,created_by,created_at,office_enabled) VALUES(?,?,?,?,?,?)").run(id, body.name, body.purpose, me, this.core.now(), newRoomOffice());
       for (const person of people) db.prepare("INSERT INTO hub_room_members(id,room_id,kind,subject,role,joined_sequence) VALUES(?,?,'person',?,?,0)").run(randomUUID(), id, person, person === me ? "manager" : "member");
-      this.insert(db, tx, id, { kind: "system", id: "room-created", subject: me, name: this.name(db, me) }, `${this.name(db, me)} created this room.`);
+      this.insert(db, tx, id, { kind: "system", id: "room-created", subject: me, name: this.name(db, me) }, systemLines.roomCreated(this.name(db, me)));
       for (const agent of body.agents) this.addAgentMember(db, tx, id, agent, me);
       if (body.assistant) this.addAssistant(db, id);
       if(body.purpose)this.recordPurpose(db,tx,id,me,body.purpose,ctx.requestId);
@@ -986,8 +1036,10 @@ export class HubGroupRooms {
     const candidates = this.core.atomic(db => db.prepare(`SELECT g.id,g.exposure_id FROM hub_grants g JOIN hub_room_members m ON m.subject=g.exposure_id
       WHERE m.room_id=? AND m.kind='agent' AND g.state='active' AND g.starts_at<=? AND g.expires_at>? AND (g.subject_kind IN ('group','team') OR g.subject=?)`)
       .all(id, this.core.now(), this.core.now(), me) as { id: string; exposure_id: string }[]);
+    const checkpoint = listCheckpoint();
     for (const g of candidates) {
-      try { const permit = await this.core.exposureGrant(g.exposure_id, g.id, personFromString(me), this.core.groupContext(ctx)); permit.assertCurrent(); directProofs.push(permit); canAsk.add(g.exposure_id); }
+      await checkpoint();
+      try { const permit = await this.core.exposureGrant(g.exposure_id, g.id, personFromString(me), { ...this.core.groupContext(ctx), listingRead: true }); permit.assertCurrent(); directProofs.push(permit); canAsk.add(g.exposure_id); }
       catch { /* A room member may still read the room when a separate direct-chat allowance is held. */ }
     }
     // M-4250: the owner of a published agent in this room may ask it with no grant, as New chat offers (#4728): one
@@ -998,7 +1050,7 @@ export class HubGroupRooms {
     const ownsAny = this.core.atomic(db => !!db.prepare(`SELECT 1 FROM hub_room_members m JOIN hub_exposures e ON e.id=m.subject
       WHERE m.room_id=? AND m.kind='agent' AND e.owner=? LIMIT 1`).get(id, me));
     if (ownsAny && await this.core.eligible(personFromString(me))) {
-      try { ownerPermit = await this.core.groupAsker(personFromString(me), this.core.groupContext(ctx)); }
+      try { ownerPermit = await this.core.groupAsker(personFromString(me), { ...this.core.groupContext(ctx), listingRead: true }); }
       catch { /* Not offered: group policy does not let this person ask. */ }
     }
     return this.core.atomic(db => {
@@ -1035,8 +1087,10 @@ export class HubGroupRooms {
           presence: db.prepare("SELECT 1 FROM hub_sessions WHERE person=? AND state='active' AND expires_at>?").get(m.subject, this.core.now()) ? "online" : "offline" };
       });
       // M-3125: the room takes people's files when this Hub stores files (the 1:1 chat's own attachments-v1 mark).
-      return { room: { ...this.summary(db, room, own), ...(this.filesStore() ? { features: ["attachments-v1"] } : {}) }, me: { id: own.id, role: own.role }, members,
-        settings: { allMention: room.all_mention === 1, membersCanAddOwnAgents: room.members_add_own_agents === 1, historyForNew: room.history_for_new,
+      return { room: { ...this.summary(db, room, own), ...(this.filesStore() ? { features: ["attachments-v1"] } : {}) }, me: { id: own.id, role: own.role }, members:ctx.application?members:[...members,...this.externalRoster(db,id)],
+        settings: {
+          ...(own.role==="manager"&&!ctx.application?{external:gateway.candidates(db,id,this.core.now()).map(a=>({id:a.id,name:a.name,tool:a.tool,owner:a.ownerName,approved:!!a.approved}))}:{}),
+          allMention: room.all_mention === 1, membersCanAddOwnAgents: room.members_add_own_agents === 1, historyForNew: room.history_for_new,
           ...(this.appPosts?{aiApps:(db.prepare("SELECT enabled FROM hub_mcp_room_policy WHERE room_id=?").get(id) as {enabled:number}|undefined)?.enabled!==0}:{}),
           ...(members.some(m => m.kind === "assistant") ? { assistant: true } : {}),
           ...(this.office ? { office: { enabled: officeOn(room.office_enabled), style: room.office_style } } : {}) }, invited: [] };
@@ -1048,6 +1102,10 @@ export class HubGroupRooms {
     const posts=this.core.atomic((db, tx) => {
       this.member(db, id, me, true); const row = this.room(db, id);
       if (row.assistant_for) throw new HubRoomRefusal(403, "denied");
+      if(body.external){
+        if(ctx.application)throw new HubProtocolError("denied");
+        gateway.approveAgent(db,id,this.core.now(),body.external);
+      }
       if (body.assistant === true) this.addAssistant(db, id);
       else if (body.assistant === false) db.prepare("DELETE FROM hub_room_members WHERE room_id=? AND kind='assistant'").run(id);
       const was = officeOn(row.office_enabled), office = body.office?.enabled === undefined ? row.office_enabled : Number(body.office.enabled);
@@ -1110,7 +1168,7 @@ export class HubGroupRooms {
         const seq = this.maximum(db, id) + 1;
         db.prepare("INSERT INTO hub_room_members(id,room_id,kind,subject,role,joined_sequence,read_sequence) VALUES(?,?,'person',?,'member',?,?)")
           .run(randomUUID(), id, person, room.history_for_new === "all" ? 0 : seq, 0);
-        this.insert(db, tx, id, { kind: "system", id: "member-joined", subject: person, name: this.name(db, person) }, `${this.name(db, person)} joined this room.`);
+        this.insert(db, tx, id, { kind: "system", id: "member-joined", subject: person, name: this.name(db, person) }, systemLines.memberJoined(this.name(db, person)));
       }
       this.core.audit(tx, { requestId: ctx.requestId, actor: { kind: "person", person: personFromString(me) }, action: "room.member-added", result: "completed", roomId: id });
     }, this.fence(ctx));
@@ -1146,7 +1204,7 @@ export class HubGroupRooms {
     const seq = this.maximum(db, roomId) + 1;
     db.prepare("INSERT INTO hub_room_members(id,room_id,kind,subject,role,joined_sequence,owner_at_join) VALUES(?,?,'agent',?,'member',?,?)")
       .run(randomUUID(), roomId, exposureId, room.history_for_new === "all" ? 0 : seq, owner);
-    this.insert(db, tx, roomId, { kind: "system", id: "member-joined", subject: exposureId, name: e.display_name }, `${e.display_name} joined this room.`);
+    this.insert(db, tx, roomId, { kind: "system", id: "member-joined", subject: exposureId, name: e.display_name }, systemLines.memberJoined(e.display_name));
   }
   async changeMember(ctx: HubRequestContext, id: string, memberId: string, role?: "manager" | "member") {
     const me = await this.who(ctx);
@@ -1170,7 +1228,7 @@ export class HubGroupRooms {
   }
   async messages(ctx: HubRequestContext, id: string, before: string | null, limit = 50) {
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new HubProtocolError("invalid");
-    const me = await this.who(ctx); this.agents.sweep(id); this.settleButtons();
+    const me = await this.who(ctx); this.agents.sweep(id); this.settleButtons(id);
     return this.core.atomic(db => {
       const member = this.member(db, id, me); let until = Number.MAX_SAFE_INTEGER;
       // An app must not learn the notice through an anchor or a page boundary.
@@ -1232,20 +1290,22 @@ export class HubGroupRooms {
       // room's agents): a person id in it is never taken on trust (#4132 review F1: a page's pick of one of two same-named
       // people, or a crafted id the text does not name, would remind someone the text did not).
       const agentIds = new Set((db.prepare("SELECT subject FROM hub_room_members WHERE room_id=? AND kind='agent'").all(id) as { subject: string }[]).map(m => m.subject));
+      const external=ctx.application?[]:gateway.addressed(db,id,this.core.now(),body.text,body.mentions);
       const routed = body.mentions.filter(m => m === "all" || m === "assistant" || agentIds.has(m));
       // M-4217: one person can't keep the room's agents working: a message that reaches an agent waits its turn (a retry of
       // an accepted one returned above). The Hub's own assistant and posts without agents are not counted.
-      const reachesAgents = routed.some(m => agentIds.has(m)) || (routed.includes("all") && agentIds.size > 0);
+      const reachesAgents = external.length>0 || routed.some(m => agentIds.has(m)) || (routed.includes("all") && agentIds.size > 0);
       const paced = reachesAgents ? this.agentPace.admit(me) : null;
       if (paced !== null) throw new HubRoomRefusal(429, "agents-paced", { retryAt: paced });
       const people = resolveRoomMentions(body.text, this.mentionMembers(db, id), "").people.filter(p => p !== member.id);
-      const post = this.insert(db, tx, id, { kind: "person", id: member.id, subject: me, name: this.name(db, me) }, body.text, [...new Set([...routed, ...people])], body.idempotencyKey, digest, body.replyTo ?? null);
+      const post = this.insert(db, tx, id, { kind: "person", id: member.id, subject: me, name: this.name(db, me) }, body.text, [...new Set([...routed,...external.map(a=>a.id), ...people])], body.idempotencyKey, digest, body.replyTo ?? null);
+      gateway.enqueue(db,external,id,post.id,this.core.now());
       if(ctx.application)db.prepare("INSERT INTO hub_mcp_room_posts VALUES(?,?,?)").run(post.id,ctx.application.id,ctx.application.name);
       if (refs.length) this.store().bindPost(db, refs, post.id);
       if(ctx.application){if(!this.core.deps.content.bindMessage)throw new HubProtocolError("unavailable");this.core.deps.content.bindMessage(tx,post.content_ref,post.id);}
       this.core.audit(tx, { requestId: ctx.requestId, actor: { kind: "person", person: personFromString(me) }, action: "room.message", result: "completed", roomId: id, messageId: post.id, ...(ctx.application?{}:{contentRef: post.content_ref}) });
       this.automation.human(db, post);
-      this.agents.enqueue(db, tx, { ...post, mentions: JSON.stringify(body.mentions.filter(m => m !== "assistant")) }, member.id,
+      this.agents.enqueue(db, tx, { ...post, mentions: JSON.stringify(body.mentions.filter(m => m !== "assistant" && !external.some(a=>a.id===m))) }, member.id,
         ctx.application?{asker:me,name:`${post.author_name} via ${ctx.application.name}`,text:body.text}:undefined);
       if(!ctx.application)this.assistant.enqueue(db, tx, post, member.id, room.assistant_for !== null);
       hooks?.after?.(db, post);
@@ -1256,7 +1316,7 @@ export class HubGroupRooms {
     if (added && counted) this.agentPace.record(me);
     const message = this.projection(row);
     if (added) { this.emit({ type: "message.added", roomId: id, data: { roomId: id, message }, sequence: row.sequence, includeUnread: true }); }
-    if (added) { this.agents.publishQueued(row.id); this.assistant.publishQueued(row.id); }
+    if (added) { this.agents.publishQueued(row.id); this.assistant.publishQueued(row.id); this.gatewayWake?.(); }
     this.agents.wake(); this.assistant.wake(); return message;
   }
   /**
@@ -1301,7 +1361,7 @@ export class HubGroupRooms {
       db.prepare("INSERT INTO hub_mcp_rate_notices VALUES(?,?,?,1,NULL) ON CONFLICT(person,room_id,window) DO UPDATE SET refused=refused+1").run(me,id,window);
       const notice=db.prepare("SELECT refused,post_id FROM hub_mcp_rate_notices WHERE person=? AND room_id=? AND window=?").get(me,id,window) as {refused:number;post_id:string|null};
       if(notice.refused!==3||notice.post_id)return null;
-      const name=this.name(db,me),row=this.insert(db,tx,id,{kind:"system",id:"app-rate-limited",subject:me,name},`${name}'s AI app was slowed down.`);
+      const name=this.name(db,me),row=this.insert(db,tx,id,{kind:"system",id:"app-rate-limited",subject:me,name},systemLines.appRateLimited(name));
       db.prepare("UPDATE hub_mcp_rate_notices SET post_id=? WHERE person=? AND room_id=? AND window=?").run(row.id,me,id,window);return row;
     },this.fence(ctx));
     if(post)this.emit({type:"message.added",roomId:id,data:{roomId:id,message:this.projection(post)},sequence:post.sequence});
@@ -1408,7 +1468,8 @@ export class HubGroupRooms {
         .all(post.id) as Array<{ reply_id: string }>;
       const calls = db.prepare("SELECT reply_id FROM hub_room_assistant_calls WHERE parent_id=? AND state IN ('queued','working')")
         .all(post.id) as Array<{ reply_id: string }>;
-      if (!open.length && !calls.length) throw new HubRoomRefusal(409, "not-open");
+      const withdrawn=db.prepare("UPDATE hub_gateway_questions SET state='withdrawn' WHERE parent=? AND state IN ('queued','sent','admitted','delivered','consumed','uncertain')").run(post.id).changes;
+      if (!open.length && !calls.length && !withdrawn) throw new HubRoomRefusal(409, "not-open");
       const replies = [...open.map(d => d.reply_id), ...calls.map(c => c.reply_id)];
       // M-4399 PR2: the Fleets already sent the question (their agent may be answering it now), told after commit.
       const sent = (db.prepare(`SELECT id,fleet_id FROM hub_room_deliveries WHERE ${OPEN_DELIVERIES} AND state='sent' AND fleet_id IS NOT NULL`).all(post.id) as { id: string; fleet_id: string }[])
@@ -1417,7 +1478,7 @@ export class HubGroupRooms {
       this.core.audit(tx, { requestId: ctx.requestId, actor: { kind: "person", person: personFromString(person) },
         action: "room.question-withdrawn", result: "completed", reasonCode: "author", roomId, messageId: post.id });
       const rows = [post.id, ...replies].map(id => db.prepare("SELECT * FROM hub_room_posts WHERE id=?").get(id) as PostRow);
-      return { count: replies.length, rows, sent };
+      return { count: replies.length+withdrawn, rows, sent };
     }, this.fence(ctx));
     void this.agents.withdrawn(done.sent);   // Prism #5158: after commit, never awaited
     for (const row of done.rows) this.emit({ type: "message.updated", roomId, data: { roomId, message: this.projection(row) }, sequence: row.sequence });
@@ -1565,7 +1626,6 @@ export class HubGroupRooms {
    */
   async click(ctx: HubRequestContext, id: string, input: unknown): Promise<{ ok: true }> {
     const body = parseHubButtonPress(input), me = await this.who(ctx);
-    this.settleButtons();
     const done = this.core.atomic((db, tx) => {
       const member = this.member(db, id, me);
       if (this.room(db, id).archived) throw new HubRoomRefusal(409, "archived");
@@ -1576,7 +1636,21 @@ export class HubGroupRooms {
       if (!b.poll && row.asker_member !== member.id) throw new HubButtonRefusal("not-asker");
       const { picked, digest } = this.buttons.selection(b, body);
       const dup = db.prepare("SELECT set_id,digest FROM hub_room_button_operations WHERE room_id=? AND member_id=? AND idempotency_key=?").get(id, member.id, body.idempotencyKey) as { set_id: string; digest: string } | undefined;
-      if (dup) { if (dup.set_id !== body.setId || dup.digest !== digest) throw new HubRoomRefusal(409, "conflict"); return { answer, click: null as PostRow | null, changed: false }; }
+      if (dup) { if (dup.set_id !== body.setId || dup.digest !== digest) throw new HubRoomRefusal(409, "conflict"); return { answer, click: null as PostRow | null, expiredClosed: null as { roomId: string; answerSequence: number; answerMessage: RoomMessage; lineId: string | null; lineSequence: number; lineMessage: RoomMessage | null } | null, changed: false, expiredNow: false, next: null as number | null }; }
+      // W2-19 (P8f): enforce the deadline authoritatively inside click without stalling on unrelated due sets;
+      // if this target set is already past its deadline, close only this row once, emit its transition, and refuse.
+      const now = this.core.now();
+      if (row.state === "open" && now >= row.expires_at) {
+        const closed = this.closeButtonRow(db, tx, row, now);
+        return {
+          answer,
+          click: null as PostRow | null,
+          expiredClosed: closed,
+          changed: !!closed,
+          expiredNow: true,
+          next: this.buttons.nextDeadline(db),
+        };
+      }
       this.buttons.assertOpen(row);
       let click: PostRow | null = null;
       if (!b.poll) {
@@ -1588,15 +1662,20 @@ export class HubGroupRooms {
         this.automation.human(db, click);
         if (db.prepare("SELECT 1 FROM hub_room_members WHERE room_id=? AND kind='agent' AND subject=?").get(id, answer.author_id))
           this.agents.enqueue(db, tx, click, member.id, { asker: me, name, text: replyButtonClickText({ label, value }) });
-        this.buttons.choose(db, row, i, this.core.now(), member.id);
+        this.buttons.choose(db, row, i, now, member.id);
       } else {
         db.prepare("INSERT INTO hub_room_votes(set_id,member_id,options,at) VALUES(?,?,?,?) ON CONFLICT(set_id,member_id) DO UPDATE SET options=excluded.options,at=excluded.at")
-          .run(row.id, member.id, JSON.stringify(picked), this.core.now());
+          .run(row.id, member.id, JSON.stringify(picked), now);
         this.buttons.voted(db, row);
       }
       db.prepare("INSERT INTO hub_room_button_operations VALUES(?,?,?,?,?)").run(id, member.id, body.idempotencyKey, body.setId, digest);
-      return { answer, click, changed: true };
+      return { answer, click, expiredClosed: null as { roomId: string; answerSequence: number; answerMessage: RoomMessage; lineId: string | null; lineSequence: number; lineMessage: RoomMessage | null } | null, changed: true, expiredNow: false, next: null as number | null };
     }, this.fence(ctx));
+    if (done.expiredNow) {
+      if (done.expiredClosed) this.publishClosedButtons([done.expiredClosed]);
+      this.armButtons(undefined, done.next);
+      throw new HubButtonRefusal("expired", 409);
+    }
     if (done.changed) this.emit({ type: "message.updated", roomId: id, data: { roomId: id, message: this.projection(done.answer) }, sequence: done.answer.sequence });
     if (done.click) {
       this.emit({ type: "message.added", roomId: id, data: { roomId: id, message: this.projection(done.click) }, sequence: done.click.sequence, includeUnread: true });
@@ -1604,57 +1683,131 @@ export class HubGroupRooms {
     }
     return { ok: true };
   }
-  /** M-3127 B: the next open set's deadline, once; closes what is due and arms again (30 s after a failure). */
-  private armButtons(delay?: number): void {
+  /** M-3127 B / W2-19: arm one timer for the next open set's deadline; yield and rearm while more sets remain due. */
+  private armButtons(delay?: number, knownNext?: number | null): void {
     if (this.buttonsClosed || !this.core.live()) return;
-    if (this.buttonsTimer) clearTimeout(this.buttonsTimer);
-    let wait = delay;
-    if (wait === undefined) {
-      const next = this.core.atomic(db => this.buttons.nextDeadline(db));
-      if (next === null) { this.buttonsTimer = null; return; }
-      wait = Math.max(0, next - this.core.now());
+    const now = this.core.now();
+    let wait: number;
+    let targetAt: number;
+    let yielding = false;
+    if (delay !== undefined) {
+      wait = Math.max(0, delay);
+      targetAt = now + wait;
+    } else {
+      let next: number | null;
+      if (knownNext !== undefined) {
+        next = knownNext;
+      } else {
+        try { next = this.core.readAtomic(db => this.buttons.nextDeadline(db)); }
+        catch {
+          this.buttonsBackoffUntil = Math.max(this.buttonsBackoffUntil, now + ROOM_BUTTONS_BACKOFF_MS);
+          this.armButtons(ROOM_BUTTONS_BACKOFF_MS);
+          return;
+        }
+      }
+      if (next === null) {
+        if (this.buttonsTimer) clearTimeout(this.buttonsTimer);
+        this.buttonsTimer = null;
+        this.buttonsArmedAt = null;
+        this.buttonsYielding = false;
+        return;
+      }
+      targetAt = Math.max(next, this.buttonsBackoffUntil);
+      if (targetAt <= now) {
+        // Yield a loop turn (direct-room buttons.ts precedent: >=1 ms) so sends/reads interleave while due bursts drain.
+        wait = ROOM_BUTTONS_YIELD_MS;
+        yielding = true;
+      } else {
+        wait = targetAt - now;
+      }
     }
-    this.buttonsTimer = setTimeout(() => { this.buttonsTimer = null; try { this.closeDueButtons(); this.armButtons(); } catch { this.armButtons(30_000); } }, Math.min(wait, 2 ** 31 - 1));
+    if (this.buttonsTimer !== null && this.buttonsArmedAt !== null) {
+      if (yielding && this.buttonsYielding) return;
+      if (!yielding && !this.buttonsYielding && targetAt >= this.buttonsArmedAt && this.buttonsArmedAt > now) return;
+    }
+    if (this.buttonsTimer) clearTimeout(this.buttonsTimer);
+    this.buttonsArmedAt = targetAt;
+    this.buttonsYielding = yielding;
+    this.buttonsTimer = setTimeout(() => {
+      this.buttonsTimer = null;
+      this.buttonsArmedAt = null;
+      this.buttonsYielding = false;
+      if (this.buttonsClosed || !this.core.live()) return;
+      try {
+        const res = this.closeDueButtons();
+        this.buttonsBackoffUntil = 0;
+        this.armButtons(undefined, res.next);
+      } catch {
+        this.buttonsBackoffUntil = this.core.now() + ROOM_BUTTONS_BACKOFF_MS;
+        this.armButtons(ROOM_BUTTONS_BACKOFF_MS);
+      }
+    }, Math.min(wait, 2 ** 31 - 1));
     this.buttonsTimer.unref?.();
   }
-  /**
-   * M-3127 B: sets past their deadline. Buttons expire. A poll closes: one room line (「投票結束」, in the poll's lineage —
-   * Ridge: a system consequence, never a fresh human root) and the results delivered to the agent that asked it, on behalf
-   * of that question's asker (the Fleet chat's [poll results]).
-   */
-  private closeDueButtons(): void {
-    if (this.buttonsClosed || !this.core.live()) return;
-    const out = this.core.atomic((db, tx) => {
-      const changed: { answer: PostRow; line: PostRow | null }[] = [];
-      for (const row of this.buttons.due(db)) {
-        const b = this.buttons.choices(row), now = this.core.now();
-        const answer = db.prepare("SELECT * FROM hub_room_posts WHERE id=?").get(row.post_id) as PostRow | undefined;
-        if (!b?.poll || !answer) { this.buttons.close(db, row, now, "expired"); if (answer) changed.push({ answer, line: null }); continue; }
-        this.buttons.close(db, row, now, "closed");
-        const votes = this.buttons.votes(db, row.id);
-        const ballots: PollBallot[] = votes.map(v => ({ voter: v.member_id, name: this.memberName(db, v.member_id), options: v.options, at: v.at }));
-        const text = pollResultsText({ id: row.id, buttons: b.labels.map((label, i) => ({ label, value: b.values?.[i] ?? label })), createdAt: row.created_at, expiresAt: row.expires_at }, b.poll, ballots, now);
-        // The room line says only that it closed (counts are on the poll; names only with showVoters, on the poll too).
-        const line = this.insert(db, tx, row.room_id, { kind: "system", id: "poll-closed", subject: "system", name: answer.author_name }, `Poll closed · ${votes.length} voted`);
-        const l = this.automation.lineage(db, answer);
-        db.prepare("INSERT INTO hub_room_post_lineage VALUES(?,?,?,?,NULL)").run(line.id, l.root_id, l.depth, l.audience_sequence);
-        db.prepare("UPDATE hub_room_buttons SET result_post=? WHERE id=?").run(line.id, row.id);
-        const d = db.prepare("SELECT asker,asker_member FROM hub_room_deliveries WHERE id=?").get(row.delivery_id) as { asker: string; asker_member: string } | undefined;
-        const room = this.room(db, row.room_id);
-        const agentHere = db.prepare("SELECT 1 FROM hub_room_members WHERE room_id=? AND kind='agent' AND subject=?").get(row.room_id, answer.author_id);
-        const askerHere = d && db.prepare("SELECT 1 FROM hub_room_members WHERE id=? AND room_id=?").get(d.asker_member, row.room_id);
-        if (d && agentHere && askerHere && !room.archived)
-          this.agents.enqueue(db, tx, { ...line, mentions: JSON.stringify([answer.author_id]) }, d.asker_member, { asker: d.asker, name: "Poll results", text });
-        this.core.audit(tx, { requestId: row.id, actor: { kind: "local-host" }, action: "room.poll-closed", result: "completed", roomId: row.room_id, messageId: line.id, contentRef: line.content_ref });
-        changed.push({ answer, line });
-      }
-      return changed;
-    });
-    for (const { answer, line } of out) {
-      this.emit({ type: "message.updated", roomId: answer.room_id, data: { roomId: answer.room_id, message: this.projection(answer) }, sequence: answer.sequence });
-      if (line) { this.emit({ type: "message.added", roomId: line.room_id, data: { roomId: line.room_id, message: this.projection(line) }, sequence: line.sequence }); this.agents.publishQueued(line.id); }
+  /** Close one due button/poll row inside an open write transaction; projects messages using `db` (zero extra atomic() calls). */
+  private closeButtonRow(db: DB, tx: HubTx, row: RoomButtonsRow, now: number): {
+    roomId: string; answerSequence: number; answerMessage: RoomMessage;
+    lineId: string | null; lineSequence: number; lineMessage: RoomMessage | null;
+  } | null {
+    const b = this.buttons.choices(row);
+    const answer = db.prepare("SELECT * FROM hub_room_posts WHERE id=?").get(row.post_id) as PostRow | undefined;
+    if (!b?.poll || !answer) {
+      if (!this.buttons.close(db, row, now, "expired")) return null;
+      return answer ? { roomId: answer.room_id, answerSequence: answer.sequence, answerMessage: this.projection(answer, db), lineId: null, lineSequence: 0, lineMessage: null } : null;
     }
-    if (out.some(x => x.line)) this.agents.wake();
+    if (!this.buttons.close(db, row, now, "closed")) return null;
+    const votes = this.buttons.votes(db, row.id);
+    const ballots: PollBallot[] = votes.map(v => ({ voter: v.member_id, name: this.memberName(db, v.member_id), options: v.options, at: v.at }));
+    const text = pollResultsText({ id: row.id, buttons: b.labels.map((label, i) => ({ label, value: b.values?.[i] ?? label })), createdAt: row.created_at, expiresAt: row.expires_at }, b.poll, ballots, now);
+    // The room line says only that it closed (counts are on the poll; names only with showVoters, on the poll too).
+    const line = this.insert(db, tx, row.room_id, { kind: "system", id: "poll-closed", subject: "system", name: answer.author_name }, systemLines.pollClosed(votes.length));
+    const l = this.automation.lineage(db, answer);
+    db.prepare("INSERT INTO hub_room_post_lineage VALUES(?,?,?,?,NULL)").run(line.id, l.root_id, l.depth, l.audience_sequence);
+    db.prepare("UPDATE hub_room_buttons SET result_post=? WHERE id=?").run(line.id, row.id);
+    const d = db.prepare("SELECT asker,asker_member FROM hub_room_deliveries WHERE id=?").get(row.delivery_id) as { asker: string; asker_member: string } | undefined;
+    const room = this.room(db, row.room_id);
+    const agentHere = db.prepare("SELECT 1 FROM hub_room_members WHERE room_id=? AND kind='agent' AND subject=?").get(row.room_id, answer.author_id);
+    const askerHere = d && db.prepare("SELECT 1 FROM hub_room_members WHERE id=? AND room_id=?").get(d.asker_member, row.room_id);
+    if (d && agentHere && askerHere && !room.archived)
+      this.agents.enqueue(db, tx, { ...line, mentions: JSON.stringify([answer.author_id]) }, d.asker_member, { asker: d.asker, name: "Poll results", text });
+    this.core.audit(tx, { requestId: row.id, actor: { kind: "local-host" }, action: "room.poll-closed", result: "completed", roomId: row.room_id, messageId: line.id, contentRef: line.content_ref });
+    return {
+      roomId: answer.room_id,
+      answerSequence: answer.sequence,
+      answerMessage: this.projection(answer, db),
+      lineId: line.id,
+      lineSequence: line.sequence,
+      lineMessage: this.projection(line, db),
+    };
+  }
+  private publishClosedButtons(closed: Array<{ roomId: string; answerSequence: number; answerMessage: RoomMessage; lineId: string | null; lineSequence: number; lineMessage: RoomMessage | null }>): void {
+    for (const item of closed) {
+      this.emit({ type: "message.updated", roomId: item.roomId, data: { roomId: item.roomId, message: item.answerMessage }, sequence: item.answerSequence });
+      if (item.lineId && item.lineMessage) {
+        this.emit({ type: "message.added", roomId: item.roomId, data: { roomId: item.roomId, message: item.lineMessage }, sequence: item.lineSequence });
+        this.agents.publishQueued(item.lineId);
+      }
+    }
+    if (closed.some(x => x.lineId !== null)) this.agents.wake();
+  }
+  /**
+   * M-3127 B / W2-19: close at most ROOM_BUTTONS_CLOSE_BATCH (32) sets past their deadline in one transaction,
+   * returning the next open deadline so the scheduler can yield and rearm cleanly without a second transaction.
+   */
+  private closeDueButtons(scope?: { roomId?: string; limit?: number }): { closed: number; next: number | null } {
+    if (this.buttonsClosed || !this.core.live()) return { closed: 0, next: null };
+    const limit = scope?.limit ?? ROOM_BUTTONS_CLOSE_BATCH;
+    const out = this.core.atomic((db, tx) => {
+      const changed: Array<{ roomId: string; answerSequence: number; answerMessage: RoomMessage; lineId: string | null; lineSequence: number; lineMessage: RoomMessage | null }> = [];
+      const rows = scope?.roomId ? this.buttons.dueInRoom(db, scope.roomId, limit) : this.buttons.due(db, limit);
+      for (const row of rows) {
+        const res = this.closeButtonRow(db, tx, row, this.core.now());
+        if (res) changed.push(res);
+      }
+      return { changed, next: this.buttons.nextDeadline(db) };
+    });
+    this.publishClosedButtons(out.changed);
+    return { closed: out.changed.length, next: out.next };
   }
   /**
    * M-3127 (agent reactions, on room-answer-buttons-v1): an agent's reaction (its `react`) to the room question it was asked — only on that delivery's
@@ -1690,10 +1843,20 @@ export class HubGroupRooms {
     if (done.changed && done.post) this.emit({ type: "message.updated", roomId: done.post.room_id, data: { roomId: done.post.room_id, message: this.projection(done.post) }, sequence: done.post.sequence });
     return { messageId: body.messageId, ok: true, ...(body.acknowledge ? { acknowledged: true as const } : {}) };
   }
-  /** A read or a press first closes what is already due (a suspended host's timer may be late): never a stale open poll. */
-  private settleButtons(): void {
-    const next = this.core.atomic(db => this.buttons.nextDeadline(db));
-    if (next !== null && next <= this.core.now()) { this.closeDueButtons(); this.armButtons(); }
+  /** A read first settles due sets in that room (bounded to ROOM_BUTTONS_CLOSE_BATCH) and rearms the scheduler for any rest. */
+  private settleButtons(roomId?: string): void {
+    if (this.buttonsClosed || !this.core.live()) return;
+    const now = this.core.now();
+    const check = this.core.readAtomic(db => {
+      const next = this.buttons.nextDeadline(db);
+      if (next === null || next > now) return { next, roomHasDue: false };
+      const roomHasDue = roomId ? this.buttons.dueInRoom(db, roomId, 1).length > 0 : true;
+      return { next, roomHasDue };
+    });
+    if (check.next === null || check.next > now) return;
+    if (!check.roomHasDue) { this.armButtons(undefined, check.next); return; }
+    const res = this.closeDueButtons(roomId ? { roomId } : undefined);
+    this.armButtons(undefined, res.next);
   }
   /**
    * M-3127 C: messages with these words in the group rooms I am in, newest first — exactly what messages() would show me
@@ -1701,7 +1864,7 @@ export class HubGroupRooms {
    * retention deletes it, so there is no plaintext index: a bounded scan (ROOM_SEARCH_SCAN posts a request), and `cursor`
    * when more remain ("search older messages"). Every word must appear (NFKC, case-folded). ROOM_SEARCH_PER_MINUTE each.
    */
-  async search(ctx: HubRequestContext, q: unknown, limit: unknown = 20, cursor: unknown = null) {
+  async search(ctx: HubRequestContext, q: unknown, limit: unknown = 20, cursor: unknown = null, connected = () => true) {
     const query = typeof q === "string" ? q.trim() : "", n = typeof limit === "number" ? limit : Number(limit);
     const terms = [...new Set(fold(query).split(/\s+/).filter(Boolean))].slice(0, 8);
     if (query.length < 1 || query.length > 100 || !terms.length || !Number.isSafeInteger(n) || n < 1 || n > ROOM_SEARCH_LIMIT) throw new HubProtocolError("invalid");
@@ -1718,33 +1881,63 @@ export class HubGroupRooms {
     if (recent.length >= ROOM_SEARCH_PER_MINUTE) { this.searches.set(me, recent); throw new HubRoomRefusal(429, "busy"); }
     this.searches.set(me, [...recent, now]);
     if (this.searches.size > 10_000) for (const [k, v] of this.searches) if (!v.some(t => t > now - 60_000)) this.searches.delete(k);
-    {
-      return this.core.atomic(db => {
-        const rows = db.prepare(`SELECT p.*,r.name AS room_name FROM hub_room_posts p
-          JOIN hub_room_members m ON m.room_id=p.room_id AND m.kind='person' AND m.subject=?
-          JOIN hub_group_rooms r ON r.id=p.room_id
-          WHERE p.sequence>=m.joined_sequence AND COALESCE((SELECT audience_sequence FROM hub_room_post_lineage l WHERE l.post_id=p.id),p.sequence)>=m.joined_sequence
-            AND p.author_kind<>'system' AND (p.stage IS NULL OR p.stage='answered')
-            AND (p.answer_to IS NULL OR EXISTS(SELECT 1 FROM hub_room_posts o WHERE o.id=p.answer_to AND o.sequence>=m.joined_sequence))
-            AND (? IS NULL OR p.created_at<? OR p.created_at=? AND p.id<?)
-          ORDER BY p.created_at DESC,p.id DESC LIMIT ?`).all(me, after?.at ?? null, after?.at ?? 0, after?.at ?? 0, after?.id ?? "", ROOM_SEARCH_SCAN) as (PostRow & { room_name: string })[];
-        const hits: { roomId: string; roomName: string; messageId: string; sequence: number; at: number; author: { kind: string; name: string }; snippet: string; marks: [number, number][] }[] = [];
-        let last: PostRow | null = null;
-        for (const row of rows) {
-          last = row;
-          const text = this.core.deps.content.get(row.content_ref)?.question;
-          if (!text) continue;   // retention removed it
-          const lower = fold(text);
-          if (!terms.every(t => lower.includes(t))) continue;
-          const author = this.projection(row).author;
-          hits.push({ roomId: row.room_id, roomName: row.room_name, messageId: row.id, sequence: row.sequence, at: row.created_at,
-            author: { kind: author.kind, name: author.name }, ...searchSnippet(text, terms) });
-          if (hits.length >= n) break;
+    // Freeze the original ordering and scan budget once. Only carry keys across
+    // turns, so a new arrival cannot move the cursor or displace a candidate.
+    const scope = `FROM hub_room_posts p
+      JOIN hub_room_members m ON m.room_id=p.room_id AND m.kind='person' AND m.subject=?
+      JOIN hub_group_rooms r ON r.id=p.room_id
+      WHERE p.sequence>=m.joined_sequence AND COALESCE((SELECT audience_sequence FROM hub_room_post_lineage l WHERE l.post_id=p.id),p.sequence)>=m.joined_sequence
+        AND p.author_kind<>'system' AND (p.stage IS NULL OR p.stage='answered')
+        AND (p.answer_to IS NULL OR EXISTS(SELECT 1 FROM hub_room_posts o WHERE o.id=p.answer_to AND o.sequence>=m.joined_sequence))`;
+    const fence = this.fence(ctx);
+    const check = () => { if (!connected()) throw new HubProtocolError("stale"); };
+    check();
+    const candidates = this.core.readAtomic(db => db.prepare(`SELECT p.id, p.created_at ${scope}
+      AND (? IS NULL OR p.created_at<? OR p.created_at=? AND p.id<?)
+      ORDER BY p.created_at DESC,p.id DESC LIMIT ?`).all(me, after?.at ?? null, after?.at ?? 0, after?.at ?? 0, after?.id ?? "", ROOM_SEARCH_SCAN) as Pick<PostRow, "id" | "created_at">[], fence);
+    const visible = (db: DB) => {
+      const query = db.prepare(`SELECT p.*, r.name AS room_name ${scope} AND p.id=? AND p.created_at=?`);
+      return (index: number) => {
+        const key = candidates[index]!;
+        return query.get(me, key.id, key.created_at) as (PostRow & { room_name: string }) | undefined;
+      };
+    };
+    const match = (row: PostRow | undefined) => {
+      if (!row || row.deleted_at != null) return;
+      const text = this.core.deps.content.get(row.content_ref)?.question;
+      if (!text) return;
+      const lower = fold(text);
+      if (terms.every(term => lower.includes(term))) return text;
+    };
+    const matches: number[] = [];
+    let scanned = 0;
+    while (scanned < candidates.length && matches.length < n) {
+      if (scanned) await new Promise<void>(resolve => setImmediate(resolve));
+      check();
+      this.core.readAtomic(db => {
+        const current = visible(db), end = Math.min(scanned + 32, candidates.length);
+        while (scanned < end && matches.length < n) {
+          if (match(current(scanned))) matches.push(scanned);
+          scanned++;
         }
-        const more = !!last && (hits.length >= n ? last !== rows[rows.length - 1] || rows.length === ROOM_SEARCH_SCAN : rows.length === ROOM_SEARCH_SCAN);
-        return { hits, ...(more && last ? { cursor: `${last.created_at}.${last.id}` } : {}) };
-      }, this.fence(ctx));
+      }, fence);
     }
+    // A previous slice may predate a withdrawal, retention sweep or loss of
+    // membership. Rebuild only surviving hits in one final read snapshot.
+    check();
+    return this.core.readAtomic(db => {
+      const current = visible(db);
+      const hits = matches.flatMap(index => {
+        const row = current(index), text = match(row);
+        if (!row || !text) return [];
+        const author = { kind: row.author_kind, name: this.viaAuthor(row, db).name ?? row.author_name };
+        return [{ roomId: row.room_id, roomName: row.room_name, messageId: row.id, sequence: row.sequence,
+          at: row.created_at, author, ...searchSnippet(text, terms) }];
+      });
+      const more = scanned < candidates.length || scanned === ROOM_SEARCH_SCAN;
+      const last = more && current(scanned - 1);
+      return { hits, ...(last ? { cursor: `${last.created_at}.${last.id}` } : {}) };
+    }, fence);
   }
   /** M-3125: before any upload body is read — a member of a room that is not archived, and room in their pending budget. */
   async uploadAdmit(ctx: HubRequestContext, id: string, declaredBytes: number): Promise<void> {
@@ -1755,27 +1948,35 @@ export class HubGroupRooms {
    * M-3125: a member's file for a later post in this room, pending one hour (as in a 1:1 chat). M-4254: `settle` runs in the
    * same transaction (an AI app's operation receipt), so the file and its receipt commit together or not at all.
    */
-  async upload(ctx: HubRequestContext, id: string, name: string, bytes: Buffer, settle?: (db: DB, fileId: string) => void): Promise<GroupRoomFileView> {
+  async upload(ctx: HubRequestContext, id: string, name: string, bytes: Buffer, settle?: (db: DB, fileId: string) => void, connected = () => true): Promise<GroupRoomFileView> {
     const me = await this.who(ctx), store = this.store();
-    return this.core.atomic((db, tx) => {
+    const check = () => { if (!connected() || !this.core.live() || ctx.isCurrent?.() !== true) throw new HubProtocolError("revoked"); };
+    this.core.readAtomic(db => {
       this.member(db, id, me); if (this.room(db, id).archived) throw new HubRoomRefusal(409, "archived");
-      const ref = store.createUpload(db, { roomId: id, uploader: me, name, bytes });
+    }, this.fence(ctx));
+    return store.upload(name, bytes, check, save => this.core.atomic((db, tx) => {
+      this.member(db, id, me); if (this.room(db, id).archived) throw new HubRoomRefusal(409, "archived");
+      const ref = save(db, id, me);
       this.core.audit(tx, { requestId: ctx.requestId, actor: { kind: "person", person: personFromString(me) }, action: "file.upload", result: "allowed",
         reasonCode: `question:${ref.size}:${ref.mime}:${ref.sha256}`, contentRef: this.core.deps.content.put(tx, { question: ref.name }), roomId: id,
         ...(ctx.application ? { codeId: ctx.application.id } : {}) });   // M-4254: an upload through an AI app names the app
       settle?.(db, ref.id);
       return groupFileView(id, ref);
-    }, this.fence(ctx));
+    }, this.fence(ctx)));
   }
   /**
    * M-3125: one of this room's files, for a current member: a file on a post they can see (at or after their join floor, the
    * room's history rule) or their own pending upload. Every read is audited.
    */
-  async download(ctx: HubRequestContext, id: string, fileId: string): Promise<{ name: string; mime: string; image: boolean; bytes: Buffer }> {
-    const me = await this.who(ctx), store = this.store(), now = this.core.now();
+  async download(ctx: HubRequestContext, id: string, fileId: string, connected = () => true): Promise<{ name: string; mime: string; image: boolean; bytes: Buffer }> {
+    const me = await this.who(ctx), store = this.store();
+    const check = () => { if (!connected() || !this.core.live() || ctx.isCurrent?.() !== true) throw new HubProtocolError("revoked"); };
+    const before = this.core.readAtomic(db => this.readableFile(db, store, id, me, fileId, this.core.now()), this.fence(ctx));
+    const bytes = await store.download(before, work => this.core.readAtomic(work), check);
+    check();
     return this.core.atomic((db, tx) => {
-      const row = this.readableFile(db, store, id, me, fileId, now);
-      const bytes = store.read(db, row.sha256);
+      const row = this.readableFile(db, store, id, me, fileId, this.core.now());
+      store.assertSameFile(db, before, row);
       // M-4254: a read through an AI app names the app (its grant id) in the record.
       this.core.audit(tx, { requestId: ctx.requestId, actor: { kind: "person", person: personFromString(me) }, action: "file.read", result: "allowed",
         reasonCode: `${row.direction}:${row.size}:${row.mime}:${row.sha256}`, ...(row.message_id ? { messageId: row.message_id } : {}), roomId: id,
@@ -1813,7 +2014,7 @@ export class HubGroupRooms {
         : db.prepare("SELECT sequence FROM hub_room_posts WHERE id=? AND room_id=? AND sequence>=?").get(target, id, member.joined_sequence) as { sequence: number } | undefined;
       if (!row) throw new HubRoomRefusal(404, "not-found");
       if (row.sequence === null) return;                                    // nothing posted since I joined: nothing to read
-      db.prepare("UPDATE hub_room_members SET read_sequence=MAX(read_sequence,?) WHERE id=?").run(row.sequence, member.id);
+      runHubSql(db, "UPDATE hub_room_members SET read_sequence=MAX(read_sequence,?) WHERE id=?", row.sequence, member.id);
     }, this.fence(ctx));
     this.emit({ type: "unread.changed", roomId: id, data: { roomId: id }, readPerson: me }); return { ok: true };
   }
@@ -1824,11 +2025,44 @@ export class HubGroupRooms {
     ).all(person) as MemberRow[]).map(row => [row.room_id, row])), this.fence(ctx));
   }
 
-  /** Caller holds a current stream proof. Display reads run synchronously and cannot grant membership. */
-  streamEvent(member: MemberRow, event: RoomEvent, snapshot: UnreadSnapshot | undefined): Record<string, unknown> | null {
-    if (!snapshot || snapshot.subject !== member.subject || snapshot.id !== member.id ||
-      snapshot.joined_sequence !== member.joined_sequence) return null;
-    return this.core.atomic(db => this.projectEvent(db, { ...member, read_sequence: snapshot.read_sequence }, event, snapshot));
+  private streamChanges?: Database.Statement;
+
+  /** Undefined requests the fresh path. Null is an authorized projection with no visible frame.
+   * The caller checks its own proof on both sides of this synchronous projection, including cache hits. */
+  streamEvent(member: MemberRow, event: RoomEvent, snapshot: UnreadSnapshot | undefined, route: StreamRoute) {
+    const routed = route.member;
+    if (event.removedPerson || event.audiencePerson || event.roomId !== member.room_id ||
+      routed.subject !== member.subject || routed.id !== member.id || routed.joined_sequence !== member.joined_sequence ||
+      event.readPerson && event.readPerson !== member.subject) return undefined;
+    if ((event.includeUnread || event.type === "unread.changed") && !snapshot) return undefined;
+    if (snapshot && (snapshot.subject !== member.subject || snapshot.id !== member.id ||
+      snapshot.joined_sequence !== member.joined_sequence)) return undefined;
+    if (event.type === "unread.changed") return { roomId: event.roomId, unread: snapshot!.count };
+    if ((event.type === "presence.changed" || event.type === "member.changed") &&
+      !event.includeUnread && event.sequence === undefined && !event.data.message) return event.data;
+    if (event.type === "room.changed" && event.sequence === undefined && !event.includeUnread && !event.data.message) {
+      // Session expiry and assistant presence can change without any SQL writes.
+      return this.core.atomic(db => {
+        const current = this.countedMembers(db, member.subject, event.roomId)[0];
+        if (!current || current.id !== member.id || current.joined_sequence !== member.joined_sequence) return undefined;
+        return { roomId: event.roomId, room: this.summary(db, this.room(db, event.roomId), current, current) };
+      });
+    }
+    if (event.type !== "message.added" && event.type !== "message.updated") return undefined;
+
+    // A local write between paced tabs can change lineage, deletion or agent ownership.
+    // total_changes() covers writes on this handle. The stream proof fences foreign writers.
+    const cached = route.cached;
+    if (cached && this.streamChanges?.get() === cached.version) return cached.data;
+    return this.core.atomic(db => {
+      const data = this.projectEvent(db, { ...member, read_sequence: routed.read_sequence }, event, snapshot);
+      if (route.multiple) {
+        const changes = this.streamChanges ??= db.prepare("SELECT total_changes()").pluck();
+        const version = changes.get();
+        if (typeof version === "number" && Number.isSafeInteger(version)) route.cached = { version, data };
+      }
+      return data;
+    });
   }
 
   /** Deliver in the same synchronous turn as the fresh membership and history-floor checks. */
@@ -1841,6 +2075,41 @@ export class HubGroupRooms {
       return member ? this.projectEvent(db, member, event, snapshot) : null;
     }, this.fence(ctx));
     deliver(data);
+  }
+
+  /** Replay uses this tab's fresh stream enrollment, never another tab's
+   * projection. The caller checks its authority epoch and policy version
+   * immediately before this read and again before writing, without yielding. */
+  replayEvent(enrolled: MemberRow, event: RoomEvent) {
+    if (event.audiencePerson || event.removedPerson || enrolled.room_id !== event.roomId) return null;
+    return this.core.atomic(db => {
+      const member = db.prepare("SELECT * FROM hub_room_members WHERE room_id=? AND kind='person' AND subject=?")
+        .get(event.roomId, enrolled.subject) as MemberRow | undefined;
+      if (!member || member.id !== enrolled.id || member.joined_sequence !== enrolled.joined_sequence ||
+          member.role !== enrolled.role) return null;
+      const { roomId, data } = event;
+      if (event.type === "message.added" || event.type === "message.updated") {
+        const row = db.prepare("SELECT * FROM hub_room_posts WHERE room_id=? AND id=?").get(roomId, data.messageId) as PostRow | undefined;
+        if (!row || row.sequence !== event.sequence || row.sequence < member.joined_sequence) return null;
+        const projected: Record<string, unknown> = { roomId, message: this.projection(row, db) };
+        if (data.parentId !== undefined) {
+          if (row.answer_to !== data.parentId) return null;
+          const parent = db.prepare("SELECT * FROM hub_room_posts WHERE room_id=? AND id=? AND sequence>=?")
+            .get(roomId, row.answer_to, member.joined_sequence) as PostRow | undefined;
+          if (!parent) return null;
+          projected.parent = { id: parent.id, ask: this.projection(parent, db).ask };
+        }
+        event = { ...event, data: projected };
+      } else if (event.type === "presence.changed") {
+        const memberId = data.memberId;
+        if (typeof memberId !== "string" || !db.prepare(
+          "SELECT 1 FROM hub_room_members WHERE room_id=? AND kind IN ('assistant','agent') AND subject=?"
+        ).get(roomId, memberId)) return null;
+        const status = memberId === "assistant" ? { presence: this.assistant.presence(roomId) } : this.agents.presence(memberId, db);
+        event = { ...event, data: { roomId, memberId, ...status } };
+      }
+      return this.projectEvent(db, member, event, undefined);
+    });
   }
 
   private projectEvent(db: DB, member: MemberRow, event: RoomEvent, snapshot: UnreadSnapshot | undefined) {

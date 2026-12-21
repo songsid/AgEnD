@@ -52,6 +52,23 @@ const rowOf = (backend: string, acct: string) => card(backend).querySelector(`.s
 const text = (el: any) => (el?.textContent ?? "").replace(/\s+/g, " ").trim();
 
 describe("Settings → Agents → Accounts (#3212)", () => {
+  it.each([false, true])("Default setup-token keeps its users and shows only sourced meters (connected %s)", async connected => {
+    i18n.setLang("en", { store: false });
+    view = { clis: [{ ...VIEW.clis[0], rows: [{ ...VIEW.clis[0]!.rows[0],
+      credential: { source: "managed", kind: "setup-token", state: "verified" },
+      usageSignin: { connected, defaultTarget: "@default-12345678-1234-1234-1234-123456789abc-3",
+        ...(connected ? { plan: "team", meterSource: "subscription", unconfirmed: true } : {}) },
+    }] }] };
+    await mount();
+    const el = card("claude-code");
+    expect(text(el)).toContain("Usage sign-in");
+    expect(text(el)).toContain(connected ? "Disconnect" : "Connect");
+    expect(text(el)).not.toContain("@default");
+    expect(text(el)).not.toContain("Renew now");
+    expect(text(el).includes("37%")).toBe(connected);
+    if (connected) expect(text(el)).toContain("AgEnD can't confirm");
+  });
+
   it.each(["en", "zh-TW"])("an expired access token with a refresh grant offers sign-in again while renewal is pending (%s)", async language => {
     i18n.setLang(language, { store: false });
     view = { clis: [{ ...VIEW.clis[0], rows: [{ ...VIEW.clis[0]!.rows[2],
@@ -214,7 +231,7 @@ describe("Settings → Agents → Accounts (#3212)", () => {
     await p.mount(h(A.AccountSelect, { id: "ag-account", backend: "claude-code", value: "", onChange: (v: string) => { picked = v; } }));
     await settle(8);
     const opts = [...p.root.querySelectorAll("#ag-account option")] as any[];
-    expect(opts.map((o) => [o.value ?? o.getAttribute("value") ?? "", text(o), !!o.disabled])).toEqual([["", "Fleet default (default connection)", false], ["personal", "personal — not connected", true], ["work", "work", false]]);
+    expect(opts.map((o) => [o.value ?? o.getAttribute("value") ?? "", text(o), !!o.disabled])).toEqual([["", "Fleet default (default connection)", false], ["default", "Default connection", false], ["personal", "personal — not connected", true], ["work", "work", false]]);
     const sel = p.root.querySelector("#ag-account"); sel.value = "work"; fire(sel, "change"); await settle(2);
     expect(picked).toBe("work");
   });

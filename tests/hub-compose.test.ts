@@ -4,7 +4,7 @@
  * built but never signs in), nothing outside the scratch home is touched.
  */
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { request, Server as HttpsServer } from "node:https";
+import { request } from "node:https";
 import { connect as tlsConnect } from "node:tls";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { connect, createServer as createNetServer, type Socket } from "node:net";
@@ -1746,7 +1746,11 @@ describe.skipIf(process.platform === "win32")("directory response survives its o
   });
   it("Stop retains the transferred server until its physical close acknowledges", async () => {
     const r = await directoryResponseRig(), pending = r.begin().catch(() => null); await r.entered;
-    const original = HttpsServer.prototype.close; let held = false, release: (() => void) | undefined, acknowledge!: () => void;
+    const { createSecureServer } = await import("node:http2");
+    const h2Probe = createSecureServer();
+    const h2Proto = Object.getPrototypeOf(h2Probe) as { address(): unknown; close(cb?: (error?: Error) => void): unknown };
+    h2Probe.close();
+    const original = h2Proto.close; let held = false, release: (() => void) | undefined, acknowledge!: () => void;
     const acknowledged = new Promise<void>(resolve => { acknowledge = resolve; });
     let drain!: () => void;
     const draining = new Promise<void>(resolve => { drain = resolve; });
@@ -1755,8 +1759,8 @@ describe.skipIf(process.platform === "win32")("directory response survives its o
     const ownerClose = vi.spyOn(HubDirectoryResponseOwner.prototype, "close").mockImplementation(function(this: HubDirectoryResponseOwner) {
       drain(); return originalDrain.call(this);
     });
-    const close = vi.spyOn(HttpsServer.prototype, "close").mockImplementation(function(this: HttpsServer, callback?: (error?: Error) => void) {
-      const address = this.address(), hold = !held && typeof address === "object" && address?.port === r.hub.webPort;
+    const close = vi.spyOn(h2Proto, "close").mockImplementation(function(this: typeof h2Proto, callback?: (error?: Error) => void) {
+      const address = this.address(), hold = !held && typeof address === "object" && (address as { port?: number } | null)?.port === r.hub.webPort;
       if (hold) held = true;
       return original.call(this, error => { if (hold) { release = () => callback?.(error); acknowledge(); } else callback?.(error); });
     });
@@ -2845,8 +2849,21 @@ describe.skipIf(process.platform === "win32")("M3223 production role activation"
    await r.runtime.close();await r.build().apply(r.hub.config);expect(r.runtime.currentHolds()).toEqual([]);
    const reopened=await directoryBrowser(r.hub,second.cookie,undefined,"/hub/v1/roles");expect(reopened.status).toBe(200);expect(reopened.json.view.policy.assignments).toMatchObject([{id:"second-admin"}]);
    r.deps.uow.atomic(tx=>{const db=hubTxDatabase(tx);expect(db.prepare("SELECT COUNT(*) AS n FROM hub_audit WHERE action='role.migrated'").get()).toEqual({n:1});expect(db.prepare("SELECT COUNT(*) AS n FROM hub_role_cutover").get()).toEqual({n:1});});
-   const own=structuredClone(reopened.json.view.policy);own.assignments[0].maxFleets=1;
-   expect((await directoryBrowser(r.hub,second.cookie,{policy:own},"/hub/v1/roles/preview",{headers:{"X-AgEnD-Hub-CSRF":second.json.csrf}})).status).toBe(403);
+   // #5361: an auxiliary admin may narrow their inherited limit, but cannot grant it back.
+   const own=structuredClone(reopened.json.view.policy);
+   expect(own.assignments[0]).toMatchObject({roleId:"builtin:admin",maxFleets:null});
+   const secondHeaders={"X-AgEnD-Hub-CSRF":second.json.csrf};
+   own.assignments[0].maxFleets=1;
+   const reduction=await directoryBrowser(r.hub,second.cookie,{policy:own},"/hub/v1/roles/preview",{headers:secondHeaders});
+   expect(reduction.status).toBe(200);
+   const reduced=await directoryBrowser(r.hub,second.cookie,{policy:own,previewDigest:reduction.json.previewDigest},"/hub/v1/roles/apply",{headers:secondHeaders});
+   expect(reduced.json).toMatchObject({ok:true,revision:3});
+   const raise=(await directoryBrowser(r.hub,second.cookie,undefined,"/hub/v1/roles")).json.view.policy;
+   expect(raise.assignments[0].maxFleets).toBe(1);
+   raise.assignments[0].maxFleets=null;
+   const refused=await directoryBrowser(r.hub,second.cookie,{policy:raise},"/hub/v1/roles/preview",{headers:secondHeaders});
+   expect(refused.status).toBe(403);
+   expect(refused.json).toMatchObject({code:"self-target"});
    r.deps.uow.atomic(tx=>{const db=hubTxDatabase(tx),policy=parseRolePolicy(JSON.parse((db.prepare("SELECT body FROM hub_group_policy").get() as {body:string}).body));policy.rolesActive=false;policy.revision++;db.prepare("UPDATE hub_group_policy SET body=?").run(JSON.stringify(policy));});
    for(const path of adminReads){
     expect((await directoryBrowser(r.hub,second.cookie,undefined,path)).status,path+" roles off").toBe(403);

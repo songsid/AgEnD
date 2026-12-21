@@ -574,7 +574,7 @@ export interface RuntimeDialog {
    */
   literalKeys?: boolean;
   /** #2872: the parked notice adds this advice (Claude's session-resume prompt only). */
-  parkedAdvice?: "claude-resume" | "claude-repo-trust" | "claude-account-owner" | "codex-hooks-review";
+  parkedAdvice?: "claude-resume" | "claude-repo-trust" | "claude-account-owner" | "codex-hooks-review" | "claude-mcp-signin";
   /**
    * A held dialog that a sibling entry could have answered automatically: why it didn't, as log fields (daemon.log, once
    * per hold). Log only, never shown in a channel; null when there is nothing to add.
@@ -803,6 +803,9 @@ export interface CliBackend {
    * it (stranded), where a backend without one can only say "unverifiable".
    */
   readInputRow?(pane: string): InputBox | null;
+
+  /** Exclude UI labels that can repeat a message ID before counting submission echoes. */
+  submissionEvidencePane?(pane: string): string;
 
   /**
    * M-3098: the lead markers (`[agend-delivery-id:…]`, `[hid:…]`) this CLI shows as taken — echoed into its transcript

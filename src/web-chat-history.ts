@@ -496,22 +496,24 @@ export class WebChatHistory {
   private readonly answerWaiters = new Set<(entry: WebChatMessage) => void>();
 
   /** One-shot notification only. Never retain a request past its deadline or pass reply data to a waiter. */
-  waitForAnswer(instance: string, after: { boot: string; id: number } | undefined, ms: number, signal?: AbortSignal): Promise<void> {
+  waitForAnswer(instance: string, after: { boot: string; id: number } | undefined, ms: number, signal?: AbortSignal): Promise<"reply" | "timeout" | "busy" | "aborted"> {
     // Under pressure degrade to the ordinary non-blocking read.
-    if (signal?.aborted || this.answerWaiters.size >= 32) return Promise.resolve();
+    if (signal?.aborted) return Promise.resolve("aborted");
+    if (this.answerWaiters.size >= 32) return Promise.resolve("busy");
     return new Promise(resolve => {
-      const finish = () => {
+      const abort = () => finish("aborted");
+      const finish = (outcome: "reply" | "timeout" | "aborted") => {
         clearTimeout(timer);
         this.answerWaiters.delete(wake);
-        signal?.removeEventListener("abort", finish);
-        resolve();
+        signal?.removeEventListener("abort", abort);
+        resolve(outcome);
       };
       const wake = (entry: WebChatMessage) => {
-        if (entry.instance === instance && (after?.boot !== entry.boot || this.at(entry) > after.id)) finish();
+        if (entry.instance === instance && (after?.boot !== entry.boot || this.at(entry) > after.id)) finish("reply");
       };
-      const timer = setTimeout(finish, ms);
+      const timer = setTimeout(() => finish("timeout"), ms);
       this.answerWaiters.add(wake);
-      signal?.addEventListener("abort", finish, { once: true });
+      signal?.addEventListener("abort", abort, { once: true });
     });
   }
 
@@ -622,6 +624,14 @@ export class WebChatHistory {
    * messages it restored. Only for an instance with nothing recorded yet in this process.
    */
   restore(instance: string, rows: unknown[] | null): number {
+    const steps = this.restoreSteps(instance, rows);
+    let step = steps.next();
+    while (!step.done) step = steps.next();
+    return step.value;
+  }
+
+  /** Boot can give timers a turn between files. Publish only a complete history. */
+  *restoreSteps(instance: string, rows: unknown[] | null): Generator<void, number> {
     if (!Array.isArray(rows) || this.byInstance.has(instance)) return 0;
     const seen = new Set<string>();
     const out: Array<{ message: WebChatMessage; files: RestoredFile[]; posts: WebChatPost[]; retiredNativeIds: string[] }> = [];
@@ -636,12 +646,13 @@ export class WebChatHistory {
     // The newest within the bounds, in their order.
     let chars = 0, from = out.length;
     while (from > 0 && out.length - from < this.perInstance && chars + out[from - 1]!.message.text.length <= this.perInstanceChars) chars += out[--from]!.message.text.length;
-    const kept = out.slice(from).map((r) => {
-      const message = this.restoreFiles(r, instance);
+    const kept: WebChatMessage[] = [];
+    for (const r of out.slice(from)) {
+      const message = yield* this.restoreFiles(r, instance);
       if (r.posts.length) this.posts.set(message, r.posts);
       if (r.retiredNativeIds.length) this.retiredNativeIds.set(message, r.retiredNativeIds);
-      return message;
-    });
+      kept.push(message);
+    }
     if (!kept.length) return 0;
     this.byInstance.set(instance, { messages: kept, chars });
     for (const m of kept) {
@@ -652,10 +663,10 @@ export class WebChatHistory {
   }
 
   /** #1565: a restored row's files served again (only the rows kept: an older one's file is never registered). */
-  private restoreFiles(r: { message: WebChatMessage; files: RestoredFile[] }, instance: string): WebChatMessage {
+  private *restoreFiles(r: { message: WebChatMessage; files: RestoredFile[] }, instance: string): Generator<void, WebChatMessage> {
     if (!r.files.length) return r.message;
     const seen = new Set<string>();
-    r.message.attachments = r.files.map((f) => {
+    const restore = (f: RestoredFile): WebChatAttachment | WebChatGoneAttachment => {
       const gone: WebChatGoneAttachment = { gone: true, kind: f.kind, name: f.name, size: f.size, mime: f.mime };
       // One id, one file: a second row naming an id again is shown as unavailable rather than served twice.
       if (!f.id || !f.path || !this.files || seen.has(f.id)) return gone;
@@ -663,7 +674,12 @@ export class WebChatHistory {
       if (!served || served.id !== f.id) return gone;
       seen.add(f.id);
       return { id: served.id, kind: served.kind, name: f.name, size: served.size, mime: served.mime, ...drawnSize(served) };
-    });
+    };
+    r.message.attachments = [];
+    for (const file of r.files) {
+      r.message.attachments.push(restore(file));
+      yield;
+    }
     return r.message;
   }
 

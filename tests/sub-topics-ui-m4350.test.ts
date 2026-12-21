@@ -94,6 +94,35 @@ describe("the status-line cards", () => {
     expect(sub.subTopicCardHtml(row, "atlas")).toContain("Not started.");
   });
 
+  it("a Discord answer refreshes an open card and beats a late pending response", async () => {
+    dom = installDom({});
+    await i18n("en");
+    const sub = await import("/ui/js/sub-topics.js") as any;
+    const row = status({ kind: "proposal", title: "Logs", proposal: "p2" });
+    const listeners = new Map<string, (d: unknown) => void>();
+    let release!: (r: Response) => void;
+    const pending = new Promise<Response>(resolve => { release = resolve; });
+    globalThis.fetch = () => pending;
+    const off = sub.followProposals((name: string, fn: (d: unknown) => void) => {
+      listeners.set(name, fn);
+      return () => listeners.delete(name);
+    }, "demo", () => [row]);
+    void sub.loadProposals("demo", true);
+    const calls = fetchStub({ "/ui/sub-topics?parent=demo": { proposals: [{ id: "p2", state: "declined" }] } });
+    listeners.get("status")!({ sub_topic_proposals_rev: 3 });
+    await vi.waitFor(() => expect(sub.subTopicCardHtml(row, "demo")).toContain("Not started."));
+    release({ ok: true, json: async () => ({ proposals: [{ id: "p2", state: "pending" }] }) } as Response);
+    await pending;
+    await Promise.resolve();
+    listeners.get("status")!({ sub_topic_proposals_rev: 3 });
+    expect(calls).toHaveLength(1);
+    listeners.get("connection")!("live");
+    expect(calls).toHaveLength(2);
+    expect(sub.subTopicCardHtml(row, "demo")).not.toContain("data-act");
+    off();
+    expect(listeners.size).toBe(0);
+  });
+
   it("the thread draws a card through opts.statusCard, and its buttons go to opts.subTopicAction (a Hub passes neither)", async () => {
     dom = installDom({});
     const t = await i18n("en");

@@ -67,7 +67,7 @@ const { UPDATE_LAUNCH_RECEIPT_ENV, GO_BACK_SET_ASIDE_ENV } = await import("../sr
 const { beginUpdateProgress } = await import("../src/update-marker.js");
 
 const dirs: string[] = [];
-afterEach(() => { spawned.length = 0; preflight.checks = null; preflight.network = null; preflight.hold = null; preflight.calls.length = 0; installed.ok = true; installed.gate = null; goBack.eligible = true; goBack.reads = 0; goBack.verify = []; goBack.changes = { ok: true, changed: ["fleet.yaml", "instances"] }; vi.useRealTimers(); vi.restoreAllMocks(); for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
+afterEach(() => { vi.unstubAllEnvs(); spawned.length = 0; preflight.checks = null; preflight.network = null; preflight.hold = null; preflight.calls.length = 0; installed.ok = true; installed.gate = null; goBack.eligible = true; goBack.reads = 0; goBack.verify = []; goBack.changes = { ok: true, changed: ["fleet.yaml", "instances"] }; vi.useRealTimers(); vi.restoreAllMocks(); for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
 
 function raw(port: number, method: string, path: string, headers: Record<string, string> = {}, body?: string): Promise<{ status: number; body: any }> {
   return new Promise((resolve, reject) => {
@@ -80,12 +80,15 @@ function raw(port: number, method: string, path: string, headers: Record<string,
 }
 
 async function fleet() {
+  vi.stubEnv("AGEND_UPDATE_TX", "1");
   const dir = mkdtempSync(join(tmpdir(), "agend-web-goback-")); dirs.push(dir);
   const fm = new FleetManager(dir) as any;
   const quiet = () => {};
   fm.logger = { info: quiet, warn: quiet, error: quiet, debug: quiet, trace: quiet, fatal: quiet, child: () => fm.logger };
   fm.fleetConfig = { instances: { alpha: { working_directory: "/tmp" } }, defaults: {} };
   vi.spyOn(fm, "runningAgendVersion").mockReturnValue("2.3.5-beta.2");
+  // M-4664: this host's own setup (its service file) never decides these answers: a Fleet that updates by trial.
+  vi.spyOn(fm, "previousUpdatePathNow").mockReturnValue(null);
   fm.refreshUpdateOffer = async () => {};   // M-3964: Update now looks again first; never the real npm here
   fm.initializeWebAuthTokens(); fm.startHealthServer(0);
   await vi.waitFor(() => expect(fm.getDashboardAccess().ready).toBe(true));
@@ -137,6 +140,20 @@ describe("S-327: Go back on the dashboard's routes", () => {
       expect((await raw(f.port, "GET", `/ui/update/go-back?attempt=${ID}`, admin.read)).status).toBe(409);
       expect(goBack.verify).toEqual([false, true]);
       expect((await raw(f.port, "GET", "/ui/update", admin.read)).body.goBack).toEqual({ eligible: null, unavailable: "the update's Go back window has ended" });
+    } finally { await f.stop(); }
+  });
+
+  it("M-4664: why Go back isn't offered rides only a view with no step back, from either read; an offered one keeps its shape", async () => {
+    const f = await fleet();
+    try {
+      const admin = f.session("admin");
+      f.fm.previousUpdatePathNow.mockReturnValue("mac");
+      // An offered step back (the records): the reason never joins it, and never makes anything eligible.
+      expect((await raw(f.port, "GET", "/ui/update", admin.read)).body.goBack).toEqual({ eligible: expect.objectContaining({ attemptId: ID }), unavailable: null });
+      // The confirmation's verified read finds none: the view it leaves carries the reason, as the records-only read does.
+      goBack.eligible = false;
+      expect((await raw(f.port, "GET", `/ui/update/go-back?attempt=${ID}`, admin.read)).status).toBe(409);
+      expect((await raw(f.port, "GET", "/ui/update", admin.read)).body.goBack).toEqual({ eligible: null, unavailable: "the update's Go back window has ended", previousPath: "mac" });
     } finally { await f.stop(); }
   });
 
@@ -335,4 +352,18 @@ describe("S-329: after the restart, how the web Go back ended", () => {
       expect((await raw(f.port, "GET", "/ui/update", f.session("admin").read)).body.goBackResult).toBeNull();
     } finally { await f.stop(); }
   });
+});
+
+it.each([undefined, "0", "true"])("M-4696 hides retained trials and refuses stale Go back requests with switch %s", async value => {
+  const f = await fleet();
+  try {
+    const admin = f.session("admin");
+    expect((await raw(f.port, "GET", "/ui/update", admin.read)).body.goBack.eligible.attemptId).toBe(ID);
+    vi.stubEnv("AGEND_UPDATE_TX", value);
+    expect((await raw(f.port, "GET", "/ui/update", admin.read)).body.goBack).toEqual({ eligible: null, unavailable: null, previousPath: "default" });
+    expect((await raw(f.port, "GET", `/ui/update/go-back?attempt=${ID}`, admin.read)).status).toBe(409);
+    expect((await raw(f.port, "POST", "/ui/update/go-back", admin.write("k-gb-off-1"), GO())).status).toBe(409);
+    expect(goBack.reads).toBe(1);
+    expect(spawned).toHaveLength(0);
+  } finally { await f.stop(); }
 });

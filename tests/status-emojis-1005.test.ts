@@ -369,7 +369,9 @@ describe("the instance's instructions carry its resolved avoid-list (#1005 adden
     } finally {
       vi.restoreAllMocks();
     }
-    expect(built).toContain("avoid these AgEnD system emojis: :inbox: ⏳ ✅ ❌ (used for delivery status)");
+    // M-4865: Claude Code's deduplicated steering names the list in ## Message Format (M-4860's line).
+    expect(built).toContain("avoid these AgEnD system emojis: :inbox: ⏳ ✅ ❌.");
+    expect(built).not.toContain("👀");
   });
 });
 

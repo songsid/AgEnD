@@ -94,7 +94,7 @@ type RunnerMembers = Pick<Daemon,
   | "isSessionOomStopped" | "isUnclearOomStopped" | "collectHandoverContext"
   | "captureHumanReceiptOwner" | "humanReceiptWire" | "answerRemoteCard" | "repostRemoteCard"
   | "subagentSource" | "sendEscape" | "seedErrorPatternOccurrenceCount" | "noteLegacyRestartReminder"
-  | "kiroMigrationIdle" | "kiroMigrationObservation" | "getPaneContextSource" | "compactPaneUi"
+  | "codexSwitchRestartIdle" | "kiroMigrationIdle" | "kiroMigrationObservation" | "getPaneContextSource" | "compactPaneUi"
   | "confirmAuthFailure" | "clearSuspectedAuthFailure"
   // Windows Runtime (native pane) and later callers: a native pane is a tmux-adapter feature, so these are all `tmux`.
   | "usesNativePane" | "nativePaneCurrent" | "nativePaneHasExited" | "nativePauseReady" | "nativePauseStillReady"
@@ -120,7 +120,8 @@ type OptionalRunnerMembers = Partial<Pick<Daemon,
   | "stopWithdrawnHubTurn" | "hasQueuedPaste"
   | "registerHumanReceiptPreparation" | "hostFootprintRoot" | "setHostFootprintEnabled" | "requestContextCallsRequired"
   | "registerHubReplyInput" | "captureHubReplyCompletion" | "adoptFleetDeliveryEpoch" | "launchedModel" | "dismissMcpMissing"
-  | "claudeSessionIssue" | "currentRemoteCardIdentity" | "staleAuthIssue" | "codexModelIssue" | "mcpMissing"
+  | "connectorSignin" | "claudeSessionIssue" | "currentRemoteCardIdentity" | "staleAuthIssue" | "codexModelIssue" | "mcpMissing"
+  | "usagePauseInfo"
   | "claudeSignInLostIssue" | "holdForEndedSignIn" | "claudeCredentialReady" | "holdPausedClaudeCredential"
   // M-4350: the agent's own process group, ended before its worktree is removed (none: nothing to wait for).
   | "processGroup"

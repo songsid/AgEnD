@@ -1,0 +1,12 @@
+
+  Muse Code 1.5.1
+
+Trust this host? Its messages will reach every app on this machine.
+Compare the host id with the "this host" line of `muse remote hosts trusted` on that machine.
+⟩ 1. Allow once
+  2. Reject
+Enter to confirm · Esc to reject
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  echo · Launch overrides   system SSH configuration projection omitted: source ownership, mode or type does not qualify

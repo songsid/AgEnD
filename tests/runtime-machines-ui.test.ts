@@ -1,3 +1,4 @@
+import { linuxAdapters } from "../src/linux-runtime-identity.js";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { page, settle, h, type AppPage } from "./helpers/app-harness.js";
@@ -9,6 +10,8 @@ const idA="12345678-1234-4321-abcd-123456789012", idB="22345678-1234-4321-abcd-1
 const requests:Array<{path:string;body:any}>=[];
 const cli=()=>({id:"codex",path:"C:\\tools\\codex.exe",runnable:true,authenticated:true,version:"1.0",readOnlySupport:true,supports:{execution:true,resume:true,mcp:true},models:[]});
 const machine=(id:string,name:string,status="online")=>({id,name,status,...(status==="pending"?{pairingFingerprint:"ABCD-1234-5678"}:{}),platform:"win32",version:"1.0",lastSeenAt:Date.now(),inventoryUpdatedAt:Date.now(),inventory:{home:`C:\\${name}`,clis:[cli(),{id:"muse",path:null,runnable:false}]}});
+let linuxLocations:any[]|undefined;
+let linuxMachines: any[] | undefined;
 let installerGate:Promise<void>|null=null, windowsCliOn=false, machines:any[], enabled:boolean, installerMode="ok", enrollments:any[]=[], enrollSeq=0, pairingTtl=60000, enrollSkew=0;
 let localProbeFailure: {status:number; body:{error?:string; code?:string; detail?:string}} | undefined;
 const TOKEN="agend_enroll_"+"Qw3_-".repeat(9).slice(0,43), FINGERPRINT="cd".repeat(32), ENROLL_ID="aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa";
@@ -22,7 +25,14 @@ beforeAll(async()=>{
   p=page({url:"http://localhost/settings/runtimes",storage:{agend_lang:"en"}});
   globalThis.fetch=(async(path:string,options:any={})=>{
     const body=options.body?JSON.parse(options.body):null;requests.push({path,body});
-    if(path==="/ui/runtimes")return response({enabled,machines,enrollments});
+    if(path==="/ui/runtimes")return response({enabled,machines,enrollments,linuxMachines,linuxLocations});
+    if(path==="/ui/runtimes/linux/check")return response({ticket:idB});
+    if(path==="/ui/runtimes/linux/save")return response({ok:true,name:"Atlas"});
+    if(path==="/ui/runtimes/linux/pairing")return response({code:"AAAA-BBBB-CCCC",expiresAt:Date.now()+600000},201);
+    if(path===`/ui/runtimes/linux/${idB}/approve`){
+      linuxMachines=linuxMachines?.map(m=>m.id===idB?{...m,approved:true}:m);
+      return response({ok:true});
+    }
     if(path==="/ui/runtimes/enrollment"){
       enrollSeq++;const issued={id:`${ENROLL_ID.slice(0,-1)}${enrollSeq}`,token:TOKEN,fingerprint:FINGERPRINT,createdAt:Date.now()+enrollSkew,expiresAt:Date.now()+enrollSkew+15*60_000};
       enrollments=[{id:issued.id,status:"unused",createdAt:issued.createdAt,expiresAt:issued.expiresAt},...enrollments.map(row=>row.status==="unused"?{...row,status:"revoked"}:row)];return response(issued,201);
@@ -63,7 +73,7 @@ beforeAll(async()=>{
   windowsCatalog=await import("/ui/js/windows-cli-catalog.js");
   const runtimeUi=await import("/ui/js/panel-runtimes.js");Panel=runtimeUi.RuntimesPanel;connectCommand=runtimeUi.runtimeConnectCommand;installCommand=runtimeUi.runtimeInstallCommand;installOnlyCommand=runtimeUi.runtimeInstallOnlyCommand;windowsConnectCommand=runtimeUi.runtimeWindowsConnectCommand;enrollCommand=runtimeUi.runtimeEnrollCommand;Create=(await import("/ui/js/panel-fleet.js")).CreateInstanceDialog;routes=await import("/assets/app-route.js");
 });
-beforeEach(()=>{installerGate=null;windowsCliOn=false;requests.length=0;enabled=true;installerMode="ok";enrollments=[];enrollSeq=0;pairingTtl=60000;enrollSkew=0;machines=[machine(idA,"Desktop"),machine(idB,"Laptop","pending")];windowsInventory={home:"C:\\Test",hostname:"WINDOWS-DESK",probedAt:1,clis:[cli()]};localProbeFailure=undefined;windowsCatalog.forgetWindowsCliCatalog();catalog.forgetRuntimeCatalog();models.forgetCatalogs();app.appStore.set({windowsCli:false});});
+beforeEach(()=>{linuxLocations=undefined;linuxMachines=undefined;installerGate=null;windowsCliOn=false;requests.length=0;enabled=true;installerMode="ok";enrollments=[];enrollSeq=0;pairingTtl=60000;enrollSkew=0;machines=[machine(idA,"Desktop"),machine(idB,"Laptop","pending")];windowsInventory={home:"C:\\Test",hostname:"WINDOWS-DESK",probedAt:1,clis:[cli()]};localProbeFailure=undefined;windowsCatalog.forgetWindowsCliCatalog();catalog.forgetRuntimeCatalog();models.forgetCatalogs();app.appStore.set({windowsCli:false});});
 afterEach(async()=>{await p.unmount();catalog.forgetRuntimeCatalog();vi.restoreAllMocks();});
 afterAll(()=>{p.restore();globalThis.fetch=originalFetch;});
 
@@ -1094,4 +1104,74 @@ describe("the page says the Runtime keeps running in the background (en and zh-T
   it("no copy still tells a person to keep the Runtime window open for the Runtime to stay connected",()=>{
     expect(source).not.toMatch(/Keep the Runtime window open/);expect(source).not.toMatch(/請保持 Runtime 視窗開啟/);expect(source).not.toMatch(/connects and keeps running; there is nothing to type/);
   });
+});
+
+describe("Linux pairing in Settings (#5285)", () => {
+  it("adds no controls or requests when the capability is absent", async () => {
+    machines=[];
+    await p.mount(h(Panel,{navKey:"no-linux"}));await settle(10);
+    expect(p.root.querySelector(".runtime-linux")).toBeNull();
+    expect(requests.some(r=>r.path.startsWith("/ui/runtimes/linux/"))).toBe(false);
+  });
+  it("requires a reachable HTTPS origin format and keeps the code out of the diagnostic command", async () => {
+    machines=[];linuxMachines=[];
+    await p.mount(h(Panel,{navKey:"linux-issue"}));await settle(10);
+    button("Add a Linux computer").click();await settle();
+    const field=p.root.querySelector(".runtime-linux input");
+    for(const value of ["http://localhost","https://user:password@fleet.test","https://fleet.test/path"]){
+      field.value=value;fire(field,"input");await settle();
+      expect(button("Get a one-time code")).toBeUndefined();
+    }
+    field.value="https://fleet.test";fire(field,"input");await settle();
+    button("Get a one-time code").click();await settle(10);
+    const panel=p.root.querySelector(".runtime-linux");
+    expect(panel.textContent).toContain("AAAA-BBBB-CCCC");
+    expect(panel.querySelector("pre").textContent).toBe('node agend-runtime.mjs doctor "https://fleet.test"');
+    button("Hide pairing code").click();await settle();
+    expect(panel.textContent).not.toContain("AAAA-BBBB-CCCC");
+  });
+  it("keeps consent on the chosen machine across refreshes and shows offline and root guidance", async () => {
+    machines=[];
+    linuxMachines=[idA,idB].map((id,i)=>({id,name:"Build",environment:"wsl2",status:"pending",expiresAt:Date.now()+600000,
+      fingerprint:i?"AAAA-BBBB-CCCC":"1111-2222-3333"}));
+    await p.mount(h(Panel,{navKey:"linux-approve"}));await settle(10);
+    const row=(id:string)=>p.root.querySelector(`[data-linux-id="${id}"]`);
+    expect(row(idB).querySelector("button").disabled).toBe(true);
+    const check=row(idB).querySelector("input");check.checked=true;fire(check,"change");await settle();
+    linuxMachines.reverse();
+    expect(row(idA).querySelector("button").disabled).toBe(true);
+    row(idB).querySelector("button").click();await settle(12);
+    expect(requests.filter(r=>r.path.endsWith("/approve"))).toEqual([{path:`/ui/runtimes/linux/${idB}/approve`,body:{fingerprint:"AAAA-BBBB-CCCC",acceptPrivileges:true}}]);
+    expect(row(idB).textContent).toContain("Waiting for the computer");
+    await p.unmount();catalog.forgetRuntimeCatalog();
+    linuxMachines=[{id:idA,name:"Build",environment:"wsl2",status:"approved",root:true,online:false}];
+    await p.mount(h(Panel,{navKey:"linux-offline"}));await settle(10);
+    expect(row(idA).textContent).toContain("Start this WSL distribution");
+    expect(row(idA).textContent).toContain("Running as root");
+  });
+});
+
+it("selects a paired target explicitly and invalidates readiness when the name changes",async()=>{
+  linuxLocations=[idA,idB].map(id=>({id,name:"Build",generation:2,environment:"wsl2",online:id===idB,
+    inventory:{accounts:[{name:"work",backend:"codex",status:"ready"}],roots:[]}}));
+  await p.mount(h(Create,{onClose(){}}));await settle(8);
+  const [offline,online]=p.root.querySelectorAll(".linux-locations button");
+  expect(offline.disabled).toBe(true);
+  expect(p.root.textContent).toContain("Start this WSL distribution");
+  online.click();await settle(6);
+  const input=p.root.querySelector("dialog input");
+  input.value="Atlas";fire(input,"input");await settle(4);
+  const [cli,account]=p.root.querySelectorAll("dialog select");
+  expect([...cli.querySelectorAll("option")].map(option=>option.value).filter(Boolean)).toEqual(linuxAdapters);
+  cli.value="codex";fire(cli,"change");await settle(4);
+  account.value="work";fire(account,"change");await settle(4);
+  button("Check readiness").click();await settle(6);
+  expect(requests.find(r=>r.path.endsWith("/linux/check"))?.body).toMatchObject({machineId:idB,revision:null,account:"work",permission:"read-only"});
+  input.value="Other";fire(input,"input");await settle(4);
+  expect(button("Check readiness")).toBeTruthy();
+  input.value="Atlas";fire(input,"input");await settle(4);
+  button("Check readiness").click();await settle(6);
+  p.root.querySelector("dialog .btn-primary").click();await settle(6);
+  expect(requests.find(r=>r.path.endsWith("/linux/save"))?.body).toEqual({ticket:idB,confirmed:true});
+  expect(p.root.textContent).toContain(idB);
 });

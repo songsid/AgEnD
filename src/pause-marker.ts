@@ -15,6 +15,9 @@ export type PauseReason = "idle" | "warm_cap" | "operator" | "auth" | "stale_aut
 export function isOpenCodeLimit(reason: string | null | undefined): reason is import("./opencode2-quota.js").OpenCodeLimit {
   return reason === "opencode2_ultra" || reason === "opencode2_rate";
 }
+export function isQuotaPause(reason: string | null | undefined): boolean {
+  return reason === "quota" || isOpenCodeLimit(reason);
+}
 export type WakeReason = "message" | "schedule" | "operator" | "coordinator" | "sign_in";
 const PAUSE_REASONS: readonly PauseReason[] = ["idle", "warm_cap", "operator", "auth", "stale_auth", "error", "quota", "opencode2_ultra", "opencode2_rate"];
 

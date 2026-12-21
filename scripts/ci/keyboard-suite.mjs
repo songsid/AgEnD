@@ -39,7 +39,7 @@ export const KEYBOARD_PATHS = [
   /^scripts\/ci\/keyboard-suite\.mjs$/,
   /^tests\/helpers\/(mini-dom|app-harness)\.ts$/, // the harness every case runs on: a change could make the suite pass for nothing
   /^package(-lock)?\.json$/,                    // vitest, tsx, playwright-core
-  /^tests\/(web-keyboard-2478|web-keyboard-fit-3111|web-typing-steady-m3265|web-composer-2478|web-ime-composition-m3356|keyboard-suite-m3357|composer-scroll-m4055)\.test\.ts$/,
+  /^tests\/(web-keyboard-2478|web-keyboard-fit-3111|web-typing-steady-m3265|web-composer-2478|web-ime-composition-m3356|keyboard-suite-m3357|composer-scroll-m4055|phone-filter-keyboard-m4870)\.test\.ts$/,
   /^scripts\/manual\/smoke\/(smoke-ime-composition|smoke-phone-kb-steady|smoke-phone-ime-keyboard-m3244|smoke-phone-typing-steady-m3265|smoke-phone-keyboard-motion-m3327)\.mts$/,
   /^scripts\/manual\/smoke-fixture\//,
   /^\.github\/workflows\/ci\.yml$/,
@@ -50,6 +50,7 @@ const T2478 = "tests/web-keyboard-2478.test.ts", T3111 = "tests/web-keyboard-fit
 const T3265 = "tests/web-typing-steady-m3265.test.ts", TCOMP = "tests/web-composer-2478.test.ts";
 const T3356 = "tests/web-ime-composition-m3356.test.ts";
 const T4055 = "tests/composer-scroll-m4055.test.ts";
+const T4870 = "tests/phone-filter-keyboard-m4870.test.ts";
 
 /**
  * Every past case. `tests`: file → titles (it(...) as written) that pin it; `smokes`: the WebKit smokes (and their
@@ -144,6 +145,11 @@ export const CASES = [
     tests: { [T4055]: ["at the draft's start a drag toward it, at its end a drag toward it, and a box that does not overflow: cancelled (the page never pans)"] },
     smokes: [],
     revert: { file: COMPOSER, from: "if (room <= 1 || (dy > 0 && el.scrollTop <= 0) || (dy < 0 && el.scrollTop >= room - 1)) e.preventDefault();", to: "void room;" } },
+  { id: "drawer-filter-above-keyboard", refs: ["M-4870"], what: "iPhone mobile drawer: focusing the bottom filter floated the row over a safe-area gap where list rows bled underneath sticky .v-filter, and kept .side-foot below it.",
+    tests: { [T4870]: ["kb-open drops safe-area padding and hides .side-foot so .v-filter docks flush above the keyboard",
+      "short-view (<= 500 px) drops scroll-container safe-area padding so sticky .v-filter never lets rows bleed below it, and keeps it bottom-docked via flex: 1 0 auto"] },
+    smokes: [],
+    revert: { file: "src/ui/shared/app.css", from: ".kb-open .sidebar.fleet-side { bottom: auto; height: var(--view-h, 100dvh); padding-bottom: 0; }\n  .kb-open .sidebar.fleet-side .side-foot { display: none; }", to: ".kb-open .sidebar.fleet-side { bottom: auto; height: var(--view-h, 100dvh); }" } },
 ];
 
 /** The smokes, with the loopback port each boots on in the suite's run (one each). */

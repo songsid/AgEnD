@@ -16,13 +16,16 @@
  * here (refused, as while the effects were off).
  */
 import { CANVAS_WORKER_EXPERIMENTAL_MESSAGE } from "./web-experimental.js";
-import { OPERATOR } from "./web-prefs.js";
+import type { RequestContextCallAdmission } from "./request-context-call.js";
+import type { RequestContextV1 } from "./request-context-protocol.js";
+import { OPERATOR, QUICK_REPLIES, QUICK_REPLIES_LIMIT, replyLimitOf } from "./web-prefs.js";
 import type { WebPrefsStore } from "./web-prefs.js";
 import type { OwnerCssStore } from "./web-owner-css-store.js";
 import { DEFAULT_PLACEMENTS } from "./web-identity-palette.js";
 
 export interface WebSettingsDeps {
   prefs: WebPrefsStore;
+  canWriteReplies?(context: RequestContextV1): boolean;
   ownerCss: OwnerCssStore;
   /** The instances the page lists (fleet and ClassicBot rooms). */
   instances(): string[];
@@ -119,6 +122,36 @@ export class WebSettingsTools {
       case "restore_defaults": return this.restore(person);
       default: return failed("change", `unknown \`what\`: ${change.what}`);
     }
+  }
+
+  forgetTeamReplies(team: string): void { this.deps.prefs.forgetReplies("team:" + team); }
+
+  quickReplies(agent: string, args: { action: string; scope: string; team?: string; position?: number; to?: number; text?: string },
+    admission?: RequestContextCallAdmission): Result {
+    if (admission && (admission.coverage !== "covered" || !admission.lease.current()
+      || admission.lease.snapshot.context.ingress === "guest")) return failed("prefs_read_only");
+    if (admission && args.action !== "list" && !this.deps.canWriteReplies?.(admission.lease.snapshot.context)) return failed("prefs_read_only");
+    if (args.scope === "team" ? !args.team : args.team !== undefined) return failed("invalid_scope");
+    const key = args.scope === "team" ? "team:" + args.team : "agent:" + agent;
+    const view = this.deps.prefs.read();
+    if (view.unreadable) return failed("prefs_unreadable");
+    const replies = [...((view.values[QUICK_REPLIES] as Record<string, string[]> | undefined)?.[key] ?? [])];
+    const { action, position, to, text } = args;
+    const limit = replyLimitOf(view.values[QUICK_REPLIES_LIMIT]);   // M-4755: the admin's limit per list
+    if (action === "list") return { ok: true, replies, limit };
+    if (action === "add" && text !== undefined && replies.length >= limit) {
+      return failed("quick_replies_limit", `This list holds at most ${limit} quick replies (Settings → Quick replies). Remove or edit one instead.`);
+    }
+    if (action === "add" && text !== undefined) replies.push(text);
+    else if (!position || position > replies.length) return failed("position");
+    else if (action === "edit" && text !== undefined) replies[position - 1] = text;
+    else if (action === "remove") replies.splice(position - 1, 1);
+    else if (action === "reorder" && to && to <= replies.length) replies.splice(to - 1, 0, ...replies.splice(position - 1, 1));
+    else return failed("invalid_arguments");
+    const result = this.deps.prefs.updateReplies(key, replies);
+    if (!result.ok) return failed(result.error);
+    if (result.changed.length) this.deps.announce();
+    return { ok: true, replies, limit };
   }
 
   /** The page's /ui/prefs write, for these keys, with its validation (parsePatch) and its announcement. */

@@ -30,40 +30,45 @@ Run it from the AgEnD repo root.
 
 ## Reading the output
 
-The verdict is the last line: `PRECHECK: MAJOR`, `PRECHECK: MINOR` or `PRECHECK: NONE`. The lines just above it, `REASON: …`, say why. Copy both into the report as they are; do not re-judge them.
+The verdict is the last line: `PRECHECK: MAJOR`, `PRECHECK: LOOK` or `PRECHECK: NONE`. The lines just above it, `REASON: …`, say why. Copy both into the report as they are; do not re-judge them.
 
 The sections above them hold the evidence:
 
 | section | means |
 |---|---|
 | `literals in the old artifact: N of M` | how many of the backend's detector literals the old release contains (the rest are AgEnD's own words, or text this CLI never had) |
-| `MISSING` | in the old release, not in the new: **a detector would stop matching** → MAJOR |
-| `COUNT CHANGED` | still present, a different number of times: usually prose churn → MINOR |
-| `APPEARED` | absent before, present now → MINOR |
-| `NEW PROMPT-LIKE STRINGS near a known detector literal` | a new "Do you want…?", "Press … to", "Yes, and…", "Allow …?", "(y/n)", retry or rate-limit string within 600 bytes of a detector literal: a new or changed dialog on that surface → MAJOR |
-| `NEW PROMPT-LIKE STRINGS elsewhere` | the same kind of string, away from every detector literal → MINOR |
+| `MISSING` | in the old release, not in the new (its count dropped to 0): **a detector would stop matching** → MAJOR |
+| `COUNT CHANGED` | still present, a different number of times: usually prose churn → LOOK |
+| `APPEARED` | absent before, present now → LOOK |
+| `NEW DIALOG-SHAPED STRINGS` | a question, option or key hint ("Do you want…?", "Allow …?", "Yes, …", "No, …", "1. Yes", "… (y/n)", "Press … to", "Enter to confirm", "Esc to …", "↑/↓ to choose", "Resume …?") that the old release holds **nowhere** as a whole string: a new or changed dialog, wherever it sits → MAJOR |
+| `VARIANTS OF A DETECTOR LITERAL` | a string with all the words of a detector literal (three words or more, on a dialog, approval, trust, onboarding or resume surface) in order, with words added, that the old release has nowhere: the CLI reworded text a matcher reads, even when an old copy keeps the literal's count above 0 → MAJOR |
+| `NEW PROMPT-LIKE STRINGS to look at` | the rest: an old whole string beside a new neighbour, prompt-like text that is no dialog (retry, rate-limit, resume wording), or dialog text a detector literal already matches → LOOK |
 | `INCOMPLETE (old/new): …` | a part that could not be read in full → MAJOR |
 
 The last two lines are fixed in format, for the schedule to parse:
 
 ```
 BASIS: hard=<int>; hinted=<int>
-PRECHECK: MAJOR|MINOR|NONE
+PRECHECK: MAJOR|LOOK|NONE
 ```
 
-`hard` counts what nothing explains: missing literals, an incomplete scan, no coverage, new prompts near a literal with no hint (and a run that failed: `hard=1`). `hinted` counts new prompts near a literal that carry a hint. `BASIS-DETAIL:` just above says which. The verdict itself never changes with the hints.
+`hard` counts what makes the verdict MAJOR: missing literals, an incomplete scan, no coverage, new dialog-shaped strings and literal variants (and a run that failed: `hard=1`). `hinted` counts the LOOK hits that sit within 600 bytes of a detector literal, where a quick look starts. `BASIS-DETAIL:` just above says which. MAJOR always has `hard>0`.
 
 ### The daily flow (what the schedule does with them)
 
 | last lines | what happens |
 |---|---|
-| `PRECHECK: MAJOR`, `hard>0` | full ffb8104e live audit, and the user is @-mentioned |
-| `PRECHECK: MAJOR`, `hard=0` | haiku hands the report's printed bytes (the hinted strings and the literals near them) to an auditor for a quick look: a false alarm is marked audited with no @-mention; anything else becomes the full audit |
-| `PRECHECK: MINOR` or `NONE` | marked audited (`check-cli-versions.sh --mark-audited <cli> <version>`), the report kept as the record |
+| `PRECHECK: MAJOR` | full ffb8104e live audit, and the user is @-mentioned |
+| `PRECHECK: LOOK`, `hinted>0` | haiku hands the report's printed bytes (the hits near a literal, their hints and the literals near them) to an auditor for a quick look: a false alarm is marked audited with no @-mention; anything else becomes the full audit |
+| `PRECHECK: LOOK`, `hinted=0`, or `NONE` | marked audited (`check-cli-versions.sh --mark-audited <cli> <version>`), the report kept as the record |
 
-**A new string order is only a hint (#1636).** A native binary keeps its strings side by side with no separator, so two neighbours may be read as one string (kiro-cli 2.29.0: `rate limit reached:Please try a shorter message.`). When a later release only stores them in another order, one half looks new and the glued pair looks gone, though no byte of either changed. A new string that is the head or the tail of such a gone old string, cut at a string boundary, whose other half is still somewhere in the new artifact, carries the hint `the old release had it glued to "…", which the new one still has elsewhere (only the string order changed?)`. It is still a new prompt — MAJOR beside a detector literal, counted as `hinted`: the same bytes fit a prompt that lost its warning sentence, or one that moved next to a detector, so only the auditor can tell.
+**Why MAJOR is narrow (M-4652).** On 2026-12-16 all five CLIs came out MAJOR, mostly from a new neighbour of an old string or a count change. MAJOR now needs evidence that a detector would miss something: a literal gone, a dialog-shaped string the old release has nowhere (set-based: where it sits does not matter, so a new flow far from every literal is caught too), or a reworded literal (kiro-cli 3.11.0: "Enter your work email or start URL" replaced the "Enter Start URL" prompt while an old copy of that text stayed in the binary). "Nowhere as a whole string" means: no head of it that ends a string in the old release, where a string ends at a control character, a quote or backslash, an upper-case letter right after sentence punctuation or a lower-case word, or a glued identifier (`tengu_…`). A head also counts as a whole old string when the hit itself shows a join right after it (punctuation run into the next character, as in `back.Couldn`, or a lower-case word into an upper-case letter, as in `retryThis`); the neighbour after that join is then judged on its own. A hit whose every byte is in the old release is not new either. Anything else is LOOK, printed with its bytes and hints. The backtest on every pair from 2026-12-09 to 2026-12-16 is in `backtest-m4652.md`.
 
-A new prompt-like string may carry a `hint:` for the auditor — `has markdown ** (embedded docs?)`, or `the old release has "…"… (only a neighbouring string changed?)` when it begins like an old one. A hint never changes the verdict: neither can be proven from the bytes, so such a string beside a detector literal is still MAJOR, and the auditor decides.
+**Known residual.** A dialog that only lost its tail ("Yes, I trust this folder and its hooks" → "Yes, I trust this folder") is LOOK: every byte of it is in the old release, and a native pool cannot show whether the tail was a separate string. It is printed beside the literals near it (`hinted`), so the quick look sees it. On a trust or approval dialog, an auditor who sees a dropped clause treats the release as a full audit.
+
+**A new string order is only a hint (#1636).** A native binary keeps its strings side by side with no separator, so two neighbours may be read as one string (kiro-cli 2.29.0: `rate limit reached:Please try a shorter message.`). When a later release only stores them in another order, one half looks new and the glued pair looks gone, though no byte of either changed. A new string that is the head or the tail of such a gone old string, cut at a string boundary, whose other half is still somewhere in the new artifact, carries the hint `the old release had it glued to "…", which the new one still has elsewhere (only the string order changed?)`. It is LOOK, counted as `hinted` beside a detector literal: the same bytes fit a prompt that lost its warning sentence, or one that moved next to a detector, so the auditor's quick look decides (before M-4652 it was MAJOR).
+
+A new prompt-like string may carry a `hint:` for the auditor — `has markdown ** (embedded docs?)`, or `the old release has "…"… (only a neighbouring string changed?)` when it begins like an old one. A hint never changes the verdict: a dialog-shaped string the old release has nowhere is MAJOR with or without one.
 | `PROMPT-LIKE STRINGS gone` | for the auditor; not part of the verdict |
 
 Each literal line shows `[surface] old -> new "text" (file:line declaration)`.
@@ -86,8 +91,8 @@ Links inside a directory or archive are listed as notes and not followed.
   - a Bun/JSC string table's next-entry length byte when it is printable (the bytes after it are `00 00 80`);
   - a sentence on a bundled release-note bullet (M-4125: claude 2.1.335's notes). Two complete bullet lines, in the same 400 decoded characters before the sentence, in UTF-8 and in UTF-16LE alike. Each line starts after an actual line ending: a newline, a CRLF (one ending), or the newline escapes a minified string holds. The first line is `- [Surface] Fixed` (or Added, Improved, …) and holds no quote, backslash or control character; the second is the same shape and holds the sentence, with no quote, backslash or control character between its bullet and the sentence. A NUL or any other control character is no line ending, so a release note followed by a NUL and a separate runtime bullet is still a prompt. A bullet in the middle of a runtime line, or a lone bullet with no bullet above it, is still a prompt too. The known residual: a runtime line in the same shape placed directly under a complete bullet line, with a real line ending between them, is excluded, which bytes alone cannot tell apart from a note.
 
-  Nothing else is cut or excused: `connect to OpenAI?` → `connect to GitHub?` beside a detector literal is MAJOR; so is a string in markdown `**bold**`, or an old prompt beside a different neighbour in a native binary (hinted, not excused).
-- **Known false alarms (MAJOR on purpose, for the auditor to dismiss):** a short detector literal found inside the new string itself (`r retry` in "…or retry…"); an old string whose neighbour in a native binary changed with no boundary between them (`…usage response` + `process…`); text the binary embeds for the model or as docs; the first bullet of a bundled release-note list, which has no complete bullet line above it; a note whose line above holds a quote, backslash or control character. Each is printed with its bytes' place and nearby literals, so dismissing one takes a minute.
+  Nothing else is cut or excused: `connect to OpenAI?` → `connect to GitHub?` is MAJOR; so is a dialog-shaped string in markdown `**bold**`. An old whole prompt beside a different neighbour in a native binary is LOOK (listed, with its hint).
+- **Known false alarms (MAJOR on purpose, for the auditor to dismiss):** a dialog-shaped string whose neighbour in a native binary changed with no string end between them that the bytes show (`…Claude Code` + `Hint…`: an upper-case word glued to an upper-case word; `press Enter to install` + `procmem…`: a lower-case word glued to a lower-case word, which the bytes cannot tell from a changed word); a dialog-shaped sentence the binary embeds for the model or as docs; the first bullet of a bundled release-note list, which has no complete bullet line above it; a note whose line above holds a quote, backslash or control character. Each is printed with its bytes' place, nearby literals and hints, so dismissing one takes a minute.
 - **What this does not cover:** file formats AgEnD reads (session journals, rollouts, databases), and behaviour (when a dialog appears, what a key does). The live audit covers those; this is only a gate for it.
 
 ## The manifest
@@ -111,3 +116,45 @@ npx tsx scripts/manual/cli-upstream-precheck/build-manifest.ts --check   # exit 
 ```
 
 `tests/cli-upstream-precheck.test.ts` fails when `manifest.json` no longer matches the source, so a detector literal cannot be added or changed without the manifest. A new detector file or declaration has to be added to `sources.json`; the test fails when a declaration `sources.json` names does not exist. It also removes one real detector literal from a real backend's text and expects MAJOR, with the committed manifest. Line numbers are not compared; they move with any edit above them.
+
+### Maintaining compatibility rules (#5461)
+
+A MAJOR result starts an investigation. Only add a Claude Code rule after
+confirming serious impact and verifying the fix. Review the change alongside
+`src/cli-audited.ts` and name the affected range and fix in the release notes.
+
+Edit `agend.forcedUpdates` in the root package.json of the fixing release.
+Schema 1 uses two arrays, empty when there are no rules.
+
+* `claudeSerious` rows contain `from` and `until` for Claude Code and `minAgend` for the fix.
+* `codexMinimum` rows contain `from` and `until` for AgEnD and `minCodex` for the oldest supported Codex. The audited Codex must meet that floor.
+
+Use exact SemVer strings without a v prefix or build suffix (80 characters
+maximum). Include the lower bound and exclude the upper one. Keep each array
+sorted, with no overlaps and at most 256 rows. Missing or invalid metadata
+disables both rules for that check.
+
+Each tag publishes its own policy in the registry version document selected by
+`dist-tags[tag]`. The fleet reads both fields together with
+`npm view @songsid/agend@<tag> version agend --json`. Check that output for
+each channel after publishing. A stable notice on an alpha install cannot
+supply its rules.
+
+### Preview a test table
+
+From the checkout, run
+
+```sh
+agend update --forced-check scripts/manual/cli-upstream-precheck/forced-check.json
+```
+
+The sample simulates a stable target with fictional compatibility rules.
+Use a copy to try different ranges. Set `version` to the release that would
+carry the fix and put the table in `agend.forcedUpdates`, as in the npm
+response above. The target must be stable or on the installed channel.
+
+The command uses the installed AgEnD, Claude Code and Codex versions. It
+checks rule eligibility even with automatic updates off or a version pinned.
+It skips scheduling, installation and notifications. When AgEnD would
+update first, the new release determines the audited Codex version, so the
+preview defers that check. A missing or invalid file exits with an error.

@@ -92,13 +92,13 @@ it("the room's 30 a minute, spent by other agents' own posts, stops a post on so
 
 it("the person's pace (M-4217) is one, across the browser and posts on their behalf that reach agents", async () => {
   let now = Date.now(); const w = await world(() => now);
-  for (let i = 0; i < 4; i++) expect((await w.browser(`@Agent0 check ${i}`, w.others[0]!)).status).toBe(200);
-  const fifth = await w.post("@Agent1 the fifth", `hmsg-${randomUUID()}`);
-  expect(await w.mentions(fifth.messageId)).toEqual([w.others[1]!.id]);
+  for (let i = 0; i < 9; i++) expect((await w.browser(`@Agent0 check ${i}`, w.others[0]!)).status).toBe(200);
+  const tenth = await w.post("@Agent1 the tenth", `hmsg-${randomUUID()}`);
+  expect(await w.mentions(tenth.messageId)).toEqual([w.others[1]!.id]);
   // Paced: the person's message is posted (it is theirs), and the agent it names is not asked; the notice says when.
-  const sixth = await w.post("@Agent2 the sixth", `hmsg-${randomUUID()}`);
-  expect(sixth.ok).toBe(true);
-  expect(await w.mentions(sixth.messageId)).toEqual([]);
+  const eleventh = await w.post("@Agent2 the eleventh", `hmsg-${randomUUID()}`);
+  expect(eleventh.ok).toBe(true);
+  expect(await w.mentions(eleventh.messageId)).toEqual([]);
   const stops = await w.rateStops();
   expect(stops).toHaveLength(1);
   expect(stops[0].system.name).toBe(`${w.owner} via Notes`);
@@ -119,14 +119,14 @@ it("Prism on #4954: a post on someone's behalf that reaches no agent (the room's
   const out = await w.post(`${w.all} anyone?`, `hmsg-${randomUUID()}`);      // the post is the 30th: no target can go
   expect(out.ok).toBe(true);
   expect(await w.mentions(out.messageId)).toEqual([]);
-  for (let i = 0; i < 5; i++) expect((await w.browser(`@Agent0 check ${i}`, w.others[0]!)).status, `browser post ${i}: the person's five are all theirs`).toBe(200);
+  for (let i = 0; i < 10; i++) expect((await w.browser(`@Agent0 check ${i}`, w.others[0]!)).status, `browser post ${i}: the person's ten are all theirs`).toBe(200);
 });
 
 
 it("an agent's own posts are not in the person's pace", async () => {
   const now = Date.now(), w = await world(() => now);
   for (let i = 0; i < 2; i++) expect((await w.post(`@Agent${i} own ${i}`)).ok).toBe(true);   // two posts, two targets: its five
-  for (let i = 0; i < 5; i++) expect((await w.browser(`@Agent0 check ${i}`, w.others[0]!)).status).toBe(200);
+  for (let i = 0; i < 10; i++) expect((await w.browser(`@Agent0 check ${i}`, w.others[0]!)).status).toBe(200);
 });
 
 it("on someone's behalf, @all reaches the room's agents, never a personal agent it doesn't name, and follows the @all setting", async () => {

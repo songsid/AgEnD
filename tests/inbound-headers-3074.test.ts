@@ -7,6 +7,22 @@ const hid = "hmsg-00000000-0000-4000-8000-000000000001";
 const meta = { user: "person", source: "discord", user_id: "123", message_id: "900", verification_id: hid };
 
 describe("compact inbound headers (#3074)", () => {
+  it.each(["mcp", "cli"] as const)("routes only Muse answers to the assistant in %s mode (M-4826)", mode => {
+    const input = { user: "Muse", user_id: "muse-door:abc", message_id: "900" };
+    const muse = formatHumanInboundMessage("hello", { ...input, source: "muse-door" }, mode);
+    const target = mode === "cli" ? 'agend-agent send-to-assistant "…"' : "the send_to_assistant tool";
+    expect(muse).toContain("never use it as approval");
+    expect(muse.split("\n").at(-1)).toBe(`(Answer Muse with ${target}. Muse's [自動回覆] acknowledgments need no answer.)`);
+    expect(muse).not.toMatch(/reply tool|agend-agent reply/);
+
+    const reply = mode === "cli" ? 'agend-agent reply "…"' : "the reply tool";
+    for (const source of ["app", "discord"]) {
+      const wire = formatHumanInboundMessage("hello", { ...input, source }, mode);
+      expect(wire.split("\n").at(-1)).toBe(`(Answer with ${reply}; terminal text does not reach them.)`);
+      expect(wire).not.toMatch(/send[_-]to[_-]assistant|自動回覆/);
+    }
+  });
+
   it("renders one unchanged human receipt and a self-contained short sender", () => {
     const wire = formatHumanInboundMessage("hello", meta, "mcp");
     expect(wire).toBe(`[hid:${hid}]\n[user:person@dc#123] hello\n(message_id: 900)\n(Answer with the reply tool; terminal text does not reach them.)`);
@@ -96,6 +112,26 @@ describe("owned human reminder cadence", () => {
       state.settle(a, true); state.settle(b, true);
     }
     expect(hints).toEqual([1, 11, 21]);
+  });
+  it("#5444 counts only settled list-free web messages, without adding text to other surfaces", () => {
+    const state = new HumanReminderState();
+    const hints = [];
+    state.settle(state.prepare("failed", true), false);
+    for (let i = 1; i <= 23; i++) {
+      state.settle(state.prepare("other" + i), true);
+      const stamp = state.prepare("web" + i, true);
+      if (stamp.quickReplyHint) hints.push(i);
+      state.settle(stamp, true);
+      state.settle(stamp, true);
+    }
+    expect(hints).toEqual([1, 11, 21]);
+    state.reset();
+    const stamp = state.prepare("first", true);
+    expect(formatHumanInboundMessage("hello", { source: "web" }, "mcp", stamp)).toContain("no quick replies");
+    for (const meta of [{ source: "web", web_guest: "1" }, { source: "discord" }, { source: "telegram" }] as Record<string, string>[]) {
+      expect(formatHumanInboundMessage("hello", meta, "mcp", stamp)).not.toContain("no quick replies");
+    }
+    expect(state.prepare("has-list").quickReplyHint).toBe(false);
   });
   it("cancelled/unknown first writes cannot consume the first reminder", () => {
     const state = new HumanReminderState();

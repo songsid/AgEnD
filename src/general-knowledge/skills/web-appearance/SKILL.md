@@ -54,6 +54,12 @@ them, exactly as the page changes it: the same checks, the same refusals. Custom
 URLs, assets only as `url("asset:<id>")`, at most 64 KiB. Other instances can't; they shape only their own look (the rest
 of this skill).
 
+Use `quick_replies` with scope `agent` for this chat or scope `team` with the team name. List the replies first.
+Suggest messages only from the requester’s own messages in this chat. Show the proposed list and save it only after
+they agree in chat. Use 1-based positions for edit, remove and reorder. Each list holds at most the limit an admin
+set (Settings → Quick replies, 1–10; default 3): `list` returns it as `limit`. A list already longer (the limit was
+lowered) keeps its replies; edit or remove one, but adding is refused (`quick_replies_limit`) until it is under.
+
 1. **Read first:** `get_web_settings` returns a `summary` in plain words (tell the user from it), the values, and
    `people`: the host operator and everyone who has signed in. Host settings are everyone's on this host. Custom CSS is one person's own: pass `person` as the entry whose id is the user's (`person:<adapter>:<their id>`),
    else the host operator's are changed.
@@ -331,6 +337,7 @@ tools are not in your list), you can publish them yourself instead of asking a p
   first refusal. `dir` is a folder with its `manifest.json` and the PNGs at the paths the manifest names, in your working
   directory or the fleet's shared folder (`~/.agend/shared`); a symlink is followed and must stay inside. Only those
   files are read. Or `manifest` (the object) + `files` (`{ "<name it uses>": "<path>" }`); `packs: [...]` for several.
+  If a large check can't finish, try again in a moment. If it keeps failing, use a smaller pack.
 - `office_pack_upload` (the same inputs) keeps it — an id the fleet keeps is **replaced** at once (no delete first; on
   any failure the old one stays) and its previous version is kept. If a stored office's layout overrides would no
   longer fit (a seat count changed, a seat left its area, an item is gone), check and upload refuse with the office

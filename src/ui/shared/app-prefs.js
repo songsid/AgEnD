@@ -22,6 +22,7 @@ import { appStore, guestPage } from "./app-store.js";
 
 const SYNCED_FLAG = "agend_prefs_synced";
 const RETRY_MS = 5000;
+const STARTING_RETRY_MS = 2000;
 const json = { toLocal: (v) => JSON.stringify(v), fromLocal: (s) => { try { return s == null ? undefined : JSON.parse(s); } catch { return undefined; } } };
 /** Each synced preference: its cache key, and how a host value is cached (null: no entry) and read back. */
 export const SYNCED = {
@@ -57,6 +58,7 @@ export const SYNCED = {
 export const OWNER_EFFECT_PREF_KEYS = Object.freeze(["fx.sidebar", "fx.header", "fx.page", "fx.box", "fx.cursor"]);
 for (const spec of Object.values(SYNCED)) spec.scope = "host";
 for (const key of OWNER_EFFECT_PREF_KEYS) SYNCED[key] = Object.freeze({ scope: "person", ls: null });
+SYNCED["chat.quickReplies"] = { scope: "fleet", ls: null };
 for (const spec of Object.values(SYNCED)) Object.freeze(spec);
 Object.freeze(SYNCED);
 const HOST_KEYS = Object.keys(SYNCED).filter(key => SYNCED[key].scope === "host");
@@ -78,12 +80,39 @@ function pageHost() {
 }
 
 const initial = typeof document !== "undefined" ? pageHost() : null;
+// #5444: keep private message text in this page only. Never migrate it from browser storage.
+const quickKey = "chat.quickReplies";
+const quickList = view => view?.values[quickKey] ?? {};
+// M-4755: how many replies one list may hold — fleet-wide, an admin's choice (1–10); absent: 3.
+const limitKey = "chat.quickRepliesLimit";
+const quickLimit = view => { const n = view?.values[limitKey]; return Number.isInteger(n) && n >= 1 && n <= 10 ? n : 3; };
+let replies = quickList(initial), replyLimit = quickLimit(initial);
+export const quickReplies = {
+  current: () => initial && !guestPage() ? replies : null,
+  writable: () => prefsWritable(quickKey) && document.body.dataset.webTransport !== "poll",
+  limit: () => replyLimit,
+  /** The admin's limit for every list (3 is stored as no choice). Lists already longer stay as they are. */
+  async setLimit(n) {
+    if (!this.current() || !this.writable() || !Number.isInteger(n) || n < 1 || n > 10) return false;
+    try { return (await post({ [limitKey]: n === 3 ? null : n }, false)).ok; } catch { return false; }
+  },
+  async save(key, next) {
+    if (!this.current() || !this.writable()) return false;
+    try {
+      const { ok } = await post({ [quickKey]: { [key]: next } }, false);
+      return ok;
+    } catch { return false; }
+  },
+};
 let rev = initial ? initial.rev : null;
 let host = initial ? hostValues(initial.values) : null;
 const pending = new Map();     // key → value chosen here, not sent yet
 const mine = new Map();        // key → value chosen here whose write is not over (pending or out)
 const inflight = new Map();    // key → writes sent and not answered yet
 let flushTimer = null;
+let startingRetry = false;     // true while a flush was deferred on 503 fleet_starting
+let migrating = null;          // in-flight migratePrefs() promise (re-entrancy guard)
+let migrateTimer = null;       // Retry-After timer when migratePrefs() hit 503 fleet_starting
 let writes = Promise.resolve();   // one write at a time, in the order they were made
 const listeners = new Set();
 // #2347: the "You" group's preferences (Settings → Preferences, Look) are saved by the Settings bar's Save like
@@ -148,6 +177,14 @@ function take(body) {
   if (!isView(body) || (rev !== null && body.rev < rev)) return false;
   rev = body.rev;
   host = hostValues(body.values);
+  if (initial) {
+    const next = quickList(body), nextLimit = quickLimit(body);
+    if (JSON.stringify(next) !== JSON.stringify(replies) || nextLimit !== replyLimit) {
+      // A fresh object when only the limit moved: the lists' readers (useReplyLists) redraw with the new limit.
+      replies = nextLimit !== replyLimit ? { ...next } : next; replyLimit = nextLimit;
+      apply(new Set([quickKey]));
+    }
+  }
   return true;
 }
 
@@ -162,6 +199,7 @@ export function savePref(key, value) {
   if (!prefsWritable(key)) return;
   pending.set(key, value);
   mine.set(key, value);
+  startingRetry = false;
   clearTimeout(flushTimer);
   flushTimer = setTimeout(flush, 400);
 }
@@ -211,7 +249,7 @@ export async function savePrefsHeld() {
   notifyHeld();
   if (!keys.length || !prefsWritable()) return;
   clearTimeout(flushTimer);
-  if ((await flush()) === false) throw new Error("preferences not saved");
+  if ((await flush({ noRetry: new Set(keys) })) === false) throw new Error("preferences not saved");
 }
 /** Put back what the host has for every held choice, on this page (theme, language, … and every onPrefsChanged reader). */
 export function discardHeldPrefs() {
@@ -232,6 +270,12 @@ export function withoutHold(fn) {
   }
 }
 
+function retryAfterMs(res) {
+  const raw = res && res.headers && typeof res.headers.get === "function" ? res.headers.get("retry-after") : null;
+  const sec = raw != null && /^\d+$/.test(String(raw).trim()) ? Number(raw) : NaN;
+  return Number.isFinite(sec) ? Math.min(10000, Math.max(500, sec * 1000)) : STARTING_RETRY_MS;
+}
+
 /** One write. ok: the host took it (its answer is a view; an older one than this page has is not taken). */
 async function post(set, onlyIfUnset) {
   const res = await fetch("/ui/prefs", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" },
@@ -239,33 +283,49 @@ async function post(set, onlyIfUnset) {
   const body = await res.json().catch(() => null);
   const ok = res.ok && isView(body);
   if (ok) take(body);
-  return { ok, status: res.status };
+  return { ok, status: res.status, code: body && typeof body.code === "string" ? body.code : null, retryMs: retryAfterMs(res) };
 }
 
-function flush() {
+function flush(opts = {}) {
   flushTimer = null;
+  startingRetry = false;
   if (!pending.size) return writes;
   const set = Object.fromEntries(pending);
   const keys = [...pending.keys()];
   pending.clear();
   for (const k of keys) inflight.set(k, (inflight.get(k) || 0) + 1);
+  const noRetry = opts.noRetry;
   writes = writes.then(async () => {
-    let ok = false;
-    try { ok = (await post(set, false)).ok; } catch { ok = false; }
+    let res = { ok: false, status: 0, code: null, retryMs: STARTING_RETRY_MS };
+    try { res = await post(set, false); } catch { /* network failure */ }
+    // M-4830: while the fleet is still starting (503 fleet_starting), keep local changes in pending/mine and retry once
+    // startup finishes rather than reverting them with a GET /ui/prefs read-back.
+    const fleetStarting = !res.ok && res.status === 503 && res.code === "fleet_starting";
     const released = new Set();
+    let requeued = false;
     for (const k of keys) {
       const n = (inflight.get(k) || 1) - 1;
       if (n) inflight.set(k, n); else inflight.delete(k);
-      if (!n && !pending.has(k) && !held.has(k)) { mine.delete(k); released.add(k); }
+      if (fleetStarting && !(noRetry && noRetry.has(k))) {
+        if (!n && !pending.has(k) && !held.has(k)) { pending.set(k, set[k]); mine.set(k, set[k]); requeued = true; }
+      } else if (!n && !pending.has(k) && !held.has(k)) {
+        mine.delete(k); released.add(k);
+      }
+    }
+    if (requeued && flushTimer === null) {
+      startingRetry = true;
+      flushTimer = setTimeout(flush, res.retryMs);
     }
     // Each key whose last write this was, and not changed here again since, now shows the newest host view this page
     // has — usually its own value; another device's newer one if that arrived while the write was out (held back then,
     // and an older answer to this write cannot overrule it); refused or not sent, what the host has (read back first).
     // Always applied: what the page shows came from this page's own choice, not from the cache, so the cache matching
     // the host (a storage that refused the choice) says nothing about the screen.
-    if (!ok) await refresh();
-    align(released, { force: true });
-    return ok;
+    if (released.size) {
+      if (!res.ok) await refresh();
+      align(released, { force: true });
+    }
+    return res.ok;
   });
   return writes;
 }
@@ -303,6 +363,9 @@ function align(keys, opts = {}) {
     const want = own(host, key) ? k.toLocal(host[key]) : null;
     const copyDiffers = readLocal(k.ls) !== want;
     const moved = !!opts.before && opts.before.get(key) !== want;
+    // M-4830: before the first migration completes (!inStep()), keep unmigrated local values absent from the host
+    // so an intervening refresh() (e.g. prefs_rev mid-migration or after 503 fleet_starting) never wipes them.
+    if (!own(host, key) && !inStep() && !opts.force && !moved) continue;
     if (!copyDiffers && !moved && !opts.force) continue;
     if (copyDiffers) writeLocal(k.ls, want);
     changed.add(key);
@@ -335,17 +398,44 @@ function apply(changed) {
  */
 export async function migratePrefs() {
   if (!initial || inStep() || !HOST_KEYS.some((key) => prefsWritable(key))) return false;
-  for (const key of HOST_KEYS) {
-    if (own(host, key) || !prefsWritable(key)) continue;
-    const local = SYNCED[key].fromLocal(readLocal(SYNCED[key].ls));
-    if (local === undefined) continue;
-    let r;
-    try { r = await post({ [key]: local }, true); } catch { return false; }
-    if (!r.ok && r.status !== 400) return false;
-  }
-  if (!(await refresh())) return false;
-  writeLocal(SYNCED_FLAG, "1");
-  return true;
+  if (migrating) return migrating;
+  const run = (async () => {
+    // M-4830: snapshot pre-existing local values before any await and skip keys actively changed on this page,
+    // so a filter or choice made during the first sync stays owned by savePref()/flush().
+    const toUpload = [];
+    for (const key of HOST_KEYS) {
+      if (own(host, key) || !prefsWritable(key)) continue;
+      if (pending.has(key) || inflight.has(key) || held.has(key)) continue;
+      const local = SYNCED[key].fromLocal(readLocal(SYNCED[key].ls));
+      if (local !== undefined) toUpload.push([key, local]);
+    }
+    for (const [key, local] of toUpload) {
+      if (own(host, key) || !prefsWritable(key)) continue;
+      if (pending.has(key) || inflight.has(key) || held.has(key)) continue;
+      let r;
+      try {
+        const next = writes.then(() => {
+          if (own(host, key) || !prefsWritable(key) || pending.has(key) || inflight.has(key) || held.has(key)) return null;
+          return post({ [key]: local }, true);
+        });
+        writes = next.then(() => {}, () => {});
+        r = await next;
+      } catch { return false; }
+      if (r === null) continue;
+      if (!r.ok && r.status === 503 && r.code === "fleet_starting") {
+        if (migrateTimer === null) migrateTimer = setTimeout(() => { migrateTimer = null; if (!inStep()) void migratePrefs(); }, r.retryMs);
+        return false;
+      }
+      if (!r.ok && r.status !== 400) return false;
+    }
+    if (!(await refresh())) return false;
+    clearTimeout(migrateTimer); migrateTimer = null;
+    writeLocal(SYNCED_FLAG, "1");
+    align(HOST_KEYS);
+    return true;
+  })();
+  migrating = run;
+  try { return await run; } finally { if (migrating === run) migrating = null; }
 }
 
 /** The app's boot ("full" mode): the first-load migration, then another device's changes at each status frame. */
@@ -356,8 +446,16 @@ export function bootPrefs() {
   // on — from its own timer (#4936 review: a frame that repeats the same status notifies nobody, so a quiet fleet sends
   // no later frame to wait for), or from a frame with a newer revision, whichever is first.
   let seen = rev, busy = false, failedAt = -Infinity, retry = null;
+  let wasStarting = !!appStore.get().startup;
   const check = () => {
-    const r = appStore.get().prefsRev;
+    const st = appStore.get();
+    const starting = !!st.startup;
+    if (wasStarting && !starting) {
+      if (startingRetry && pending.size) { clearTimeout(flushTimer); flush(); }
+      if (!inStep()) { clearTimeout(migrateTimer); migrateTimer = null; void migratePrefs(); }
+    }
+    wasStarting = starting;
+    const r = st.prefsRev;
     if (typeof r !== "number" || r === seen || busy) return;
     if (r === rev) { seen = r; return; }
     const wait = RETRY_MS - (now() - failedAt);
@@ -367,5 +465,5 @@ export function bootPrefs() {
       .finally(() => { busy = false; check(); });
   };
   appStore.subscribe(check);
-  migratePrefs();
+  void migratePrefs();
 }

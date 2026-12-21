@@ -322,6 +322,9 @@ const CALLBACK_ANSWER_FALLBACK_MS = 5_000;
 export const TELEGRAM_SECRET_START = promptCallbackPattern(SECRET_ASK_BUTTON_PREFIX, /([0-9a-f]{32})$/);
 export const TELEGRAM_SECRET_CANCEL = promptCallbackPattern(SECRET_CANCEL_CALLBACK_PREFIX, /([0-9a-f]{32})$/);
 const TELEGRAM_SECRET_DEEP_LINK = /^\/start(?:@\w+)?\s+sr_([0-9a-f]{32})\s*$/;
+// #5582: one-time guest invite deep link (`https://t.me/<bot>?start=gi_<32 hex>`). Captures any `gi_<payload>` in a
+// private chat so even mistyped/truncated links are handled safely without leaking tokens or spawning ClassicBot /start.
+const TELEGRAM_GUEST_INVITE_DEEP_LINK = /^\/start(?:@(\w+))?\s+gi_(\S+)\s*$/;
 
 export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
   readonly type = "telegram";
@@ -518,6 +521,26 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
     }
     return false;
   }
+  /** #5582: consume `/start gi_<token>` in a private chat before any raw-text logging or ClassicBot /start handling. */
+  private takeGuestInviteUpdate(m: { from?: { id?: number; is_bot?: boolean; username?: string; first_name?: string; last_name?: string }; chat?: { id?: number; type?: string }; text?: string }): boolean {
+    const from = m.from?.id;
+    if (from == null || m.from?.is_bot === true || m.chat?.type !== "private" || m.chat.id !== from) return false;
+    const text = typeof m.text === "string" ? m.text : undefined;
+    const match = text !== undefined ? TELEGRAM_GUEST_INVITE_DEEP_LINK.exec(text) : null;
+    if (!match) return false;
+    const mention = match[1];
+    const botUsername = this.bot.botInfo?.username;
+    if (mention && botUsername && mention.toLowerCase() !== botUsername.toLowerCase()) return false;
+    const token = match[2]!;
+    const userId = String(from);
+    const username = typeof m.from?.username === "string" ? m.from.username : null;
+    const displayName = [m.from?.first_name, m.from?.last_name].filter((s): s is string => typeof s === "string" && s.trim().length > 0).join(" ").trim() || username || userId;
+    const reply = (notice: string) => { void this.bot.api.sendMessage(from, notice).catch(() => {}); };
+    if (!this.emit("guest_invite_start", { token, userId, username, displayName, reply })) {
+      reply(t("web.guest_invite_invalid"));
+    }
+    return true;
+  }
   private takeSecretCallback(ctx: Context): boolean {
     const q = ctx.callbackQuery;
     const data = q?.data ?? "";
@@ -554,6 +577,7 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
       const sender = message?.from?.id;
       if (sender != null && sender === this.bot.botInfo?.id) return;
       if (message && this.takeSecretUpdate(message)) return;
+      if (message && this.takeGuestInviteUpdate(message)) return;
 
       // Age cap / stale callbacks apply to the downtime queue (pages until a short getUpdates).
       const isBacklog = typeof updateId === "number" && this.backlogUpdateIds.has(updateId);
@@ -1129,6 +1153,49 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
   /** #1266: this adapter puts a reply's buttons (an inline keyboard) on its last message. */
   get supportsReplyButtons(): boolean { return true; }
 
+  topicReplies?: ChannelAdapter["topicReplies"];
+  // A client may still show a keyboard from before restart. Only skip removal
+  // after Telegram has accepted one for this topic since the last keyboard.
+  private readonly keyboardTopics = new Map<string, { generation: number; installing: number; cleared: boolean }>();
+
+  /** Only ordinary Fleet topic messages may carry a reply keyboard. A Telegram
+   * text button sends its caption verbatim. Never translate a typed label. */
+  private async withTopicKeyboard<T>(chatId: string, threadId: string | undefined,
+    send: (extra: { reply_markup?: { keyboard: { text: string }[][]; resize_keyboard: true } | { remove_keyboard: true } }) => Promise<T>): Promise<T> {
+    if (!threadId || !this.topicReplies) return send({});
+    const list = this.topicReplies(chatId, threadId);
+    if (!list) return send({});
+    const key = chatId + ":" + threadId;
+    let state = this.keyboardTopics.get(key);
+    if (!state) {
+      state = { generation: 0, installing: 0, cleared: false };
+      this.keyboardTopics.set(key, state);
+    }
+    const install = list.length > 0;
+    if (!install && state.cleared) return send({});
+    // Invalidate before sending: the client may receive the keyboard even if
+    // the transport loses the response. An overlapping removal proves nothing.
+    if (install) {
+      state.cleared = false;
+      state.generation++;
+      state.installing++;
+    }
+    const removalGeneration = state.installing === 0 ? state.generation : undefined;
+    try {
+      const result = await send({ reply_markup: install
+        ? { keyboard: list.map(text => [{ text }]), resize_keyboard: true }
+        : { remove_keyboard: true } });
+      if (removalGeneration === state.generation) state.cleared = true;
+      return result;
+    } catch (error) {
+      // A rejected button must not lose the reply. Never retry uncertain delivery.
+      if (!(error instanceof GrammyError && error.error_code === 400 && /keyboard|button|reply markup/i.test(error.description))) throw error;
+      return send({});
+    } finally {
+      if (install) state.installing--;
+    }
+  }
+
   async sendText(chatId: string, text: string, opts?: SendOpts): Promise<SentMessage> {
     text = stripPlaceRefs(text);
     if (opts?.replyPoll) return this.sendTextWithReplyButtons(chatId, text, opts, telegramPollKeyboard(opts.replyPoll, Date.now()));
@@ -1138,9 +1205,9 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
     // nothing in the text needs escaping). A longer text is sent as below, without them.
     const links = plainTextLinks(text, opts);
     if (links && text.length <= (opts?.chunkLimit ?? 4096)) {
-      const msg = await this.replyOrPlain(opts?.replyTo, (reply) => this.bot.api.sendMessage(Number(chatId), text, {
-        ...threadOptions(opts?.threadId), entities: links, link_preview_options: { is_disabled: true }, ...reply,
-      }), opts?.replyStrict);
+      const msg = await this.replyOrPlain(opts?.replyTo, (reply) => this.withTopicKeyboard(chatId, opts?.threadId, keyboard => this.bot.api.sendMessage(Number(chatId), text, {
+        ...threadOptions(opts?.threadId), entities: links, link_preview_options: { is_disabled: true }, ...reply, ...keyboard,
+      })), opts?.replyStrict);
       return { messageId: String(msg.message_id), chatId, threadId: opts?.threadId };
     }
     // Try rich message for content with tables, code blocks, headings, etc.
@@ -1150,12 +1217,12 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
         console.warn("[telegram] sendRichMessage is unavailable; falling back to sendMessage");
       } else {
         try {
-          const result: any = await this.replyOrPlain(opts?.replyTo, (reply) => sendRichMessage.call((this.bot.api as any).raw, {
+          const result: any = await this.replyOrPlain(opts?.replyTo, (reply) => this.withTopicKeyboard(chatId, opts?.threadId, keyboard => sendRichMessage.call((this.bot.api as any).raw, {
             chat_id: Number(chatId),
             rich_message: { markdown: text },
             ...threadOptions(opts?.threadId),
-            ...reply,
-          }), opts?.replyStrict);
+            ...reply, ...keyboard,
+          })), opts?.replyStrict);
           return { messageId: String(result.message_id), chatId, threadId: opts?.threadId };
         } catch (err) {
           if (!isDefiniteTelegramRejection(err)) {
@@ -1192,11 +1259,11 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
       }
 
       // Send first chunk directly to get the messageId; enqueue the rest
-      this.replyOrPlain(opts?.replyTo, (reply) => this.sendFormattedChunk(chatId, chunks[0], opts?.format, {
+      this.replyOrPlain(opts?.replyTo, (reply) => this.withTopicKeyboard(chatId, opts?.threadId, keyboard => this.sendFormattedChunk(chatId, chunks[0], opts?.format, {
         ...threadOptions(threadId),
         ...(opts?.disablePreview ? { link_preview_options: { is_disabled: true } } : {}),
-        ...reply,
-      }), opts?.replyStrict)
+        ...reply, ...keyboard,
+      })), opts?.replyStrict)
         .then((msg) => {
           const result: SentMessage = {
             messageId: String(msg.message_id),
@@ -1315,6 +1382,12 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
   get pollCountdownTicks(): boolean { return true; }
   async renderPoll(chatId: string, messageId: string, _threadId: string | undefined, poll: PollRender): Promise<void> {
     await this.editButtons(Number(chatId), Number(messageId), { reply_markup: { inline_keyboard: telegramPollKeyboard(poll, Date.now()) } });
+  }
+
+  async sendAssistantFile(chatId: string, threadId: string | undefined, caption: string, data: Buffer, name: string): Promise<SentMessage> {
+    const msg = await this.bot.api.sendDocument(Number(chatId), new InputFile(data, name),
+      { ...threadOptions(threadId), caption });
+    return { messageId: String(msg.message_id), chatId, threadId };
   }
 
   async sendFile(chatId: string, filePath: string, opts?: SendOpts): Promise<SentMessage> {

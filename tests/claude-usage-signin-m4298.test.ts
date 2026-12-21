@@ -9,14 +9,18 @@ import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
+import { defaultUsageTarget } from "../src/usage/default-usage-target.js";
+import { managedClaudeBinding } from "../src/claude-credential-launch.js";
+import { structuredSignInUsageEnvironment, structuredSignInProfileEnvironment } from "../src/structured-signin-transport.js";
+import { accountUsage } from "../src/accounts-view.js";
 import { agentUsage } from "../src/usage/agent-output.js";
-import { getUsageSnapshot, handleUsageRequest, onUsageSnapshot, setUsageFetcherForTests } from "../src/usage/usage-api.js";
+import { getUsageSnapshot, handleUsageRequest, onUsageSnapshot, refreshUsageAccount, setUsageFetcherForTests } from "../src/usage/usage-api.js";
 import { ClaudeCredentialVault } from "../src/claude-credential-vault.js";
 import {
   USAGE_SIGNIN_ARGS, claudeUsageSigninDir, claudeUsageSigninRoot, disconnectUsageSignin, ensureClaudeUsageSigninDir, judgeSeat, lastSeat, keepUsageSigninsAlive,
-  readUsageSigninLogin, refreshUsageSignin, rememberSeat, setUsageSigninKeepAlive, usageSigninKeepAlive, usageSigninView,
+  readUsageSigninLogin, usagePanelAction, refreshUsageSignin, rememberSeat, setUsageSigninKeepAlive, usageSigninKeepAlive, usageSigninView,
 } from "../src/usage/claude-usage-signin.js";
-import { fetchClaudeUsage, redactManagedClaudeUsage, setUsageSigninStatusRunnerForTests, type ProviderUsage } from "../src/usage/providers.js";
+import { fetchAllUsage, fetchClaudeUsage, redactManagedClaudeUsage, setUsageSigninStatusRunnerForTests, type ProviderUsage } from "../src/usage/providers.js";
 
 const dirs: string[] = [], vaults: ClaudeCredentialVault[] = [];
 afterEach(() => {
@@ -153,12 +157,17 @@ describe("renewal: auth status in its own dir only", () => {
       login(d, { expiresAt: Date.now() + 8 * H });
       return { code: 0 };
     });
-    const host = { dataDir: home, usageSigninStatus: run, usageSigninKeeper: null as NodeJS.Timeout | null };
+    const leftover = join(claudeUsageSigninRoot(home), "@default-" + randomUUID() + "-1");
+    mkdirSync(leftover, { mode: 0o700 });
+    const host = Object.assign(Object.create(FleetManager.prototype), {
+      dataDir: home, usageSigninStatus: run, usageSigninKeeper: null, usageSigninBusy: new Set(),
+    });
     (FleetManager.prototype as any).startUsageSigninKeeper.call(host);
     try {
       for (let cycle = 1; cycle <= 2; cycle++) {
         const expiry = expires();
         await vi.advanceTimersByTimeAsync(expiry - Date.now() - 6 * 60_000);
+        expect(existsSync(leftover)).toBe(false);
         expect(run).toHaveBeenCalledTimes(cycle - 1);
         await vi.advanceTimersByTimeAsync(6 * 60_000);
         expect(run).toHaveBeenCalledTimes(cycle);
@@ -216,16 +225,16 @@ describe("Disconnect", () => {
 describe("Usage: a setup-token profile read through its usage sign-in", () => {
   const actor = { adapterId: "host", userId: "operator" }, value = "synthetic-" + "x".repeat(48);
   const weekReset = NOW + 50 * H;
-  function rig(week = 44) {
+  function rig(week = 44, profile: string | null = "work") {
     const home = scratch();
     vi.stubEnv("HOME", home); vi.stubEnv("AGEND_HOME", home); vi.stubEnv("CLAUDE_CONFIG_DIR", join(home, "claude"));
     writeFileSync(join(home, "fleet.yaml"), "defaults: {}\ninstances: {}\n");
     const vault = new ClaudeCredentialVault(home); vaults.push(vault);
-    const record = vault.write("work", 0, { kind: "setup-token", value }, actor);
-    const profileHome = join(home, "credential-profiles", "claude-code", "work");
+    const record = vault.write(profile, 0, { kind: "setup-token", value }, actor);
+    const profileHome = profile ? join(home, "credential-profiles", "claude-code", profile) : join(home, "claude");
     const dir = join(home, "instances", "agent1"); mkdirSync(dir, { recursive: true });
     const launch = randomUUID();
-    writeFileSync(join(dir, `claude-credential-${randomUUID()}.json`), JSON.stringify({ binding: { home, profile: "work", id: record.id, revision: record.revision, kind: "setup-token" },
+    writeFileSync(join(dir, `claude-credential-${randomUUID()}.json`), JSON.stringify({ binding: { home, profile, id: record.id, revision: record.revision, kind: "setup-token" },
       env: { AGEND_CLAUDE_LAUNCH_ID: launch, CLAUDE_CONFIG_DIR: profileHome }, ready: true }));
     const file = join(dir, "statusline.json");
     writeFileSync(file, JSON.stringify({ transcript_path: join(profileHome, "projects", "-work", "s.jsonl"), _agendLaunchId: launch,
@@ -244,6 +253,94 @@ describe("Usage: a setup-token profile read through its usage sign-in", () => {
     vi.stubGlobal("fetch", f); return f;
   };
   const meters = (p: { metrics: Array<{ label: string; used?: number }> }) => p.metrics.map(m => `${m.label} ${m.used}`);
+
+  describe.skipIf(process.platform === "darwin")("Default usage grant (#5642)", () => {
+    function setup() {
+      const r = rig(44, null);
+      const target = defaultUsageTarget(r.home)!;
+      const dir = structuredSignInUsageEnvironment(r.home, "claude-code", target).CLAUDE_CONFIG_DIR!;
+      login(dir);
+      return { ...r, target, dir };
+    }
+
+    it("rejects a linked grant before reading usage", async () => {
+      const { home, target, dir } = setup();
+      linkSync(join(dir, ".credentials.json"), join(home, "alias"));
+      expect(claudeUsageSigninDir(home, target)).toBeNull();
+      const f = stubApi(api(44));
+      expect((await fetchClaudeUsage()).via).toBeUndefined();
+      expect(f).not.toHaveBeenCalled();
+    });
+
+    it("drops an in-flight response when the launch revision changes", async () => {
+      const { vault } = setup();
+      const f = stubApi(api(44));
+      const respond = f.getMockImplementation()!;
+      f.mockImplementationOnce(async (url, init) => {
+        vault.write(null, 1, { kind: "setup-token", value: value + "next" }, actor);
+        return respond(url, init);
+      });
+      expect((await fetchClaudeUsage()).via).toBeUndefined();
+      expect(f).toHaveBeenCalledOnce();
+    });
+
+    it("isolates the login and checks the grant even on a fresh cache hit after replacement", async () => {
+      const { home, vault, target, dir, record } = setup();
+      expect(dir).not.toBe(claudeUsageSigninDir(home, "default"));
+      expect(dir).not.toBe(process.env.CLAUDE_CONFIG_DIR);
+      if (process.platform !== "win32") expect(lstatSync(dir).mode & 0o777).toBe(0o700);
+      expect(() => structuredSignInProfileEnvironment(home, "claude-code", target)).toThrow();
+      const f = stubApi(api(44));
+      const row: ProviderUsage = { id: "claude", name: "Claude", ...await fetchClaudeUsage() };
+      expect(row.via).toBe("usage-signin");
+      expect(lastSeat(target)).toBe("same");
+      expect(accountUsage("claude-code", row as never, NOW, true)?.groups.some(g => g.pool?.label.includes("Fable"))).toBe(true);
+      expect(redactManagedClaudeUsage(row)).toBe(row);
+      expect(redactManagedClaudeUsage(JSON.parse(JSON.stringify(row))).via).toBeUndefined();
+      expect(f).toHaveBeenCalledTimes(1);
+      expect(vault.metadata(null)).toEqual(record);
+      vault.write(null, 1, { kind: "setup-token", value: value + "next" }, actor);
+      expect(defaultUsageTarget(home)).not.toBe(target);
+      expect(claudeUsageSigninDir(home, target)).toBeNull();
+      expect(() => structuredSignInUsageEnvironment(home, "claude-code", target)).toThrow();
+      expect(redactManagedClaudeUsage(row).metrics).toEqual([]);
+      expect((await fetchClaudeUsage()).via).toBeUndefined();
+      expect(f).toHaveBeenCalledTimes(1);
+      vault.write(null, 2, null, actor);
+      expect(defaultUsageTarget(home)).toBeNull();
+      expect(() => managedClaudeBinding(home, null)).toThrow();
+    });
+
+    it("falls back to the agent numbers for another seat and stops reading an ended login", async () => {
+      const { home, target, dir } = setup();
+      const f = stubApi(api(80, weekReset + D));
+      expect(meters(await fetchClaudeUsage())).toEqual(["Session 12", "Weekly 44"]);
+      expect(usageSigninView(home, target).seat).toBe("different");
+      login(dir, { endsAt: NOW - H });
+      expect(usageSigninView(home, target).ended).toBe(true);
+      expect((await fetchClaudeUsage()).via).toBeUndefined();
+      expect(f).toHaveBeenCalledTimes(1);
+    });
+
+    it("never uses the paid fallback or changes the verified launch binding on disconnect", async () => {
+      const { home, target, dir, vault, record } = setup();
+      vault.observeRequest(null, record.id, record.revision, "setup-token", { at: Date.now(), outcome: "success" });
+      const before = vault.metadata(null);
+      const binding = managedClaudeBinding(home, null);
+      expect(binding?.kind).toBe("setup-token");
+      login(dir, { expiresAt: NOW - H });
+      const { renewUsageSigninNow } = await import("../src/usage/claude-usage-signin.js");
+      const fallback = vi.fn();
+      await renewUsageSigninNow(home, target, vi.fn(), { current: () => true, fallback });
+      expect(fallback).not.toHaveBeenCalled();
+      expect(usageSigninView(home, target).canRenew).toBeUndefined();
+      const logout = vi.fn(async () => {});
+      expect(await disconnectUsageSignin(home, target, logout)).toBe(true);
+      expect(logout).toHaveBeenCalledWith(dir);
+      expect(vault.metadata(null)).toEqual(before);
+      expect(managedClaudeBinding(home, null)).toEqual(binding);
+    });
+  });
 
   it.skipIf(process.platform === "darwin")("get_usage keeps plan and Fable on the first read after eight hours, without changing the setup-token", async () => {
     vi.useFakeTimers({ now: NOW, toFake: ["Date"] });
@@ -320,6 +417,91 @@ describe("Usage: a setup-token profile read through its usage sign-in", () => {
     await vi.waitFor(() => expect(usageSigninView(r.home, "work")).toMatchObject({ connected: false, ended: true }));
   });
 
+  it.skipIf(process.platform === "darwin")("projects a new bound agent reading over saved sign-in meters on a cache hit", async () => {
+    vi.useFakeTimers({ now: NOW, toFake: ["Date"] });
+    const r = rig(44);
+    const file = join(r.home, "instances", "agent1", "statusline.json");
+    const statusline = readFileSync(file);
+    rmSync(file);
+    mkdirSync(join(r.home, "credential-profiles", "claude-code", "work"), { recursive: true });
+    login(r.usageDir, { expiresAt: NOW + H });
+    const service = stubApi(api(100));
+    setUsageSigninStatusRunnerForTests(async () => ({ code: 1 }));
+    setUsageFetcherForTests(() => fetchAllUsage(undefined, "claude:work"));
+    const first = (await getUsageSnapshot(true)).providers[0]!;
+    expect(meters(first)).toContain("Fable (weekly) 7");
+    vi.setSystemTime(NOW + H);
+    const saved = (await getUsageSnapshot(true)).providers[0]!;
+    expect(saved.stale).toBe(true);
+    expect(meters(saved)).toContain("Weekly 100");
+    writeFileSync(file, statusline);
+    utimesSync(file, new Date(), new Date());
+    const row = (await getUsageSnapshot()).providers[0]!;
+    expect(row.read?.source).toBe("statusline");
+    expect(meters(row)).toEqual(["Session 12", "Weekly 44"]);
+    expect(row.plan ?? null).toBeNull();
+    expect(row.stale).toBeFalsy();
+    expect(row.via).toBeUndefined();
+    expect(service).toHaveBeenCalledOnce();
+  });
+
+  it.skipIf(process.platform === "darwin")("keeps a host-only account's last service reading while renewal is pending, only for the same grant", async () => {
+    vi.useFakeTimers({ now: NOW, toFake: ["Date"] });
+    const r = rig();
+    rmSync(join(r.home, "instances"), { recursive: true });
+    login(r.usageDir, { expiresAt: NOW + H, endsAt: NOW + 2 * H });
+    const service = stubApi(api(100));
+    setUsageSigninStatusRunnerForTests(async () => ({ code: 1 }));
+    mkdirSync(join(r.home, "credential-profiles", "claude-code", "work"), { recursive: true });
+    const id = "claude:work";
+    setUsageFetcherForTests(() => fetchAllUsage(undefined, id));
+    const first = (await getUsageSnapshot(true)).providers[0]!;
+    expect(first.via).toBe("usage-signin");
+    vi.setSystemTime(NOW + H);
+    expect(usagePanelAction(r.home, "work", r.record)).toBe("renew");
+    const press = await refreshUsageAccount(id, () => [], () => true, async () => "skip-status", true);
+    expect(press?.row).toMatchObject({ stale: true, read: { source: "signin", result: "saved", serviceAt: first.read!.serviceAt } });
+    expect(meters(press!.row)).toEqual(meters(first));
+    for (const force of [true, false]) {
+      const row = (await getUsageSnapshot(force)).providers[0]!;
+      expect(row).toMatchObject({ noAgents: true, stale: true, via: "usage-signin", plan: first.plan,
+        cachedAt: new Date(NOW).toISOString() });
+      expect(meters(row)).toEqual(meters(first));
+      expect(row.hintI18n?.key).not.toBe("usage.hint.claude_token_waiting");
+    }
+    expect(service).toHaveBeenCalledOnce();
+    rememberSeat("work", "different");
+    expect((await getUsageSnapshot()).providers[0]!.metrics).toEqual([]);
+    rememberSeat("work", "unknown");
+    vi.setSystemTime(NOW + 2 * H);
+    expect((await getUsageSnapshot(true)).providers[0]!.metrics).toEqual([]);
+    vi.setSystemTime(NOW + H);
+    login(r.usageDir, { access: "replacement", expiresAt: NOW });
+    expect((await getUsageSnapshot(true)).providers[0]!.metrics).toEqual([]);
+    rmSync(join(r.usageDir, ".credentials.json"));
+    expect(usagePanelAction(r.home, "work", r.record)).toBe("missing");
+    expect((await getUsageSnapshot(true)).providers[0]!.metrics).toEqual([]);
+  });
+
+  it("an expired usage sign-in stays eligible for an explicit renewal even with local meters", async () => {
+    const r = rig();
+    login(r.usageDir, { expiresAt: NOW - 1 });
+    const id = "claude:work";
+    setUsageFetcherForTests(async () => ({ fetchedAt: new Date().toISOString(), providers: [
+      { id, name: "Claude", profile: "work", status: "ok", metrics: [] },
+    ] }));
+    const row = (await getUsageSnapshot()).providers[0]!;
+    expect(meters(row)).toEqual(["Session 12", "Weekly 44"]);
+    expect(row.recordOnly).toBeUndefined();
+    let current = true;
+    const beforeRead = vi.fn(async () => {
+      current = false; // Stop before any external read.
+      return false;
+    });
+    expect(await refreshUsageAccount(id, () => [id], () => current, beforeRead)).toBeNull();
+    expect(beforeRead).toHaveBeenCalledOnce();
+  });
+
   it.each(["empty", "statusline"])("keeps the admin renewal flag after final GET redaction (%s)", async mode => {
     const r = rig();
     if (mode === "empty") rmSync(join(r.home, "instances", "agent1", "statusline.json"));
@@ -327,20 +509,20 @@ describe("Usage: a setup-token profile read through its usage sign-in", () => {
     setUsageFetcherForTests(async () => ({ fetchedAt: new Date().toISOString(), providers: [
       { id: "claude:work", name: "Claude", profile: "work", status: "ok", metrics: [], plan: "old private plan" },
     ] }));
-    const get = (admin: boolean) => new Promise<ProviderUsage & { renewOnRefresh?: boolean }>((resolve, reject) => {
+    const get = (admin: boolean) => new Promise<ProviderUsage & { canRenewUsageSignin?: boolean }>((resolve, reject) => {
       const res = { writeHead: vi.fn(), end: (body: string) => resolve(JSON.parse(body).providers[0]) };
       handleUsageRequest({ method: "GET" } as import("node:http").IncomingMessage,
         res as unknown as import("node:http").ServerResponse, new URL("http://localhost/api/ai-usage?keys=1"), {
           fleetConfig: null, logger: { debug: reject } as unknown as import("pino").Logger,
-          accountUsageForPanel: (_req, _url, rows) => admin ? rows.map(row => ({ ...row, renewOnRefresh: true })) : rows,
+          accountUsageForPanel: (_req, _url, rows) => admin ? rows.map(row => ({ ...row, canRenewUsageSignin: true })) : rows,
         });
     });
     const row = await get(true);
     expect(row.plan ?? null).toBeNull();
-    expect(row.hintI18n?.key).toBe(mode === "empty" ? "usage.hint.claude_managed_source" : "usage.hint.statusline_token_minutes");
-    expect(row.renewOnRefresh).toBe(true);
-    expect(await get(false)).not.toHaveProperty("renewOnRefresh");
-    expect((await getUsageSnapshot()).providers[0]).not.toHaveProperty("renewOnRefresh");
+    expect(row.hintI18n?.key).toBe(mode === "empty" ? "usage.hint.claude_token_waiting" : "usage.hint.statusline_token_minutes");
+    expect(row.canRenewUsageSignin).toBe(true);
+    expect(await get(false)).not.toHaveProperty("canRenewUsageSignin");
+    expect((await getUsageSnapshot()).providers[0]).not.toHaveProperty("canRenewUsageSignin");
   });
 
   it.skipIf(process.platform === "darwin").each(["symlink", "hardlink"])("never reuses stale meters from a %s", async kind => {

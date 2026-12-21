@@ -4,7 +4,7 @@
  * and Discord presence still wait for a fresh snapshot. A stale snapshot is never served across a fleet-config change,
  * past 60 minutes, or from a browser/proxy cache.
  */
-import { mkdtempSync, rmSync, writeFileSync, utimesSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -129,6 +129,36 @@ describe("the panel opens from the last snapshot at once (#1585)", () => {
     expect(settled).toBe(false);
     gate!();
     expect((await panel).body.refreshing).toBeUndefined();
+  });
+
+  // M-4801 (usage spec §8): the open panel's 60-second poll inside the 5-minute cache adds no provider read; the read
+  // after the expiry is the one that expiry starts anyway.
+  it("the panel's minute poll inside the cache reads no provider; the first poll past it starts one read", async () => {
+    setUsageFetcherForTests(fetcher(0));
+    await getUsageSnapshot();
+    for (let minute = 1; minute <= 4; minute++) {
+      vi.setSystemTime(Date.now() + MIN);
+      expect(label((await get()).body)).toBe("fetch 1");
+    }
+    expect(calls).toBe(1);
+    vi.setSystemTime(Date.now() + MIN + 1);   // past five minutes
+    await get(); await new Promise((r) => setTimeout(r, 0));
+    expect(calls).toBe(2);
+  });
+
+  // M-4801 (usage spec §8, the exact edge): 1 ms under an hour is still answered at once; exactly 60 minutes waits.
+  it.each([[60 * MIN - 1, true], [60 * MIN, false]])("at %i ms old a snapshot is answered at once: %s", async (age, quick) => {
+    setUsageFetcherForTests(fetcher(200));
+    const warm = getUsageSnapshot(); gate!(); await warm;
+    vi.setSystemTime(Date.now() + age);
+    let settled = false;
+    const panel = get().then((r) => { settled = true; return r; });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(settled).toBe(quick);
+    if (quick) expect([label((await panel).body), (await panel).body.refreshing]).toEqual(["fetch 1", true]);
+    gate!();
+    if (!quick) expect([label((await panel).body), (await panel).body.refreshing]).toEqual(["fetch 2", undefined]);
+    expect(calls).toBe(2);
   });
 
   it("force still waits for its fetch (the Refresh button), and its 30 s floor holds", async () => {
@@ -279,4 +309,64 @@ describe("open latency, measured on the real route (#1585)", () => {
       console.log(`[#1585] open latency: cold ${cold.ms.toFixed(0)} ms; expired snapshot ${stale.ms.toFixed(1)} ms (was ~${cold.ms.toFixed(0)} ms)`);
     } finally { Date.now = realNow; }
   }, 15_000);
+});
+
+it("rebuilds a deferred Claude family from last-good before caching five minutes of browser and tool reads", async () => {
+  const { setUsageProvidersForTests } = await import("../src/usage/providers.js");
+  setUsageFetcherForTests(null);
+  const profiles = ["first", "second", "third"];
+  const configure = (names: string[]) => writeFileSync(join(home, "fleet.yaml"), JSON.stringify({
+    instances: Object.fromEntries(names.map(profile => [profile, {
+      working_directory: home, backend: "claude-code", backend_options: { "claude-code": { credential_profile: profile } },
+    }])),
+  }));
+  vi.setSystemTime(new Date("2026-12-18T06:35:22Z"));
+  const reads: string[] = [];
+  try {
+    configure([...profiles, "withdrawn"]);
+    setUsageProvidersForTests([
+      { id: "claude", name: "Claude", fetch: async (_, scope) => {
+        if (!scope?.profile || (scope.hostOnly && scope.profile === "withdrawn")) return { status: "no-credentials", metrics: [] };
+        reads.push(scope.profile);
+        return { status: "ok", retryAfterSec: reads.length === 1 ? 310 : undefined,
+          metrics: [{ type: "percent", label: "Weekly", used: profiles.indexOf(scope.profile) + 20 }] };
+      } },
+      { id: "muse", name: "Muse", fetch: async () => ({ status: "ok", metrics: [] }) },
+    ]);
+    const first = await getUsageSnapshot();
+    expect(first.providers).toHaveLength(5);
+    // Intermediate inventory no longer contains these bindings. Only last-good
+    // still has the readings when the profiles return during service backoff.
+    configure([]);
+    vi.advanceTimersByTime(5_000);
+    expect((await getUsageSnapshot()).providers.map(p => p.id)).toEqual(["muse"]);
+    configure(profiles.slice(0, 2));
+    const { credentialProfileStoreHome } = await import("../src/backend/credential-profile.js");
+    const idle = credentialProfileStoreHome(home, "claude-code", "third");
+    mkdirSync(idle, { recursive: true });
+    writeFileSync(join(idle, ".credentials.json"), JSON.stringify({ claudeAiOauth: { accessToken: "inert-test-token" } }));
+    mkdirSync(credentialProfileStoreHome(home, "claude-code", "withdrawn"), { recursive: true });
+    vi.advanceTimersByTime(5_000);
+    const batch = await getUsageSnapshot();
+    expect(batch.fetchedAt).toBe("2026-12-18T06:35:32.000Z");
+    for (const elapsed of [0, 60, 240, 299]) {
+      vi.setSystemTime(Date.parse(batch.fetchedAt) + elapsed * 1000);
+      for (const snapshot of [await getUsageSnapshot(), (await get()).body]) {
+        expect(snapshot.fetchedAt).toBe(batch.fetchedAt);
+        expect(snapshot.providers.map(p => p.id)).toEqual(["claude:first", "claude:second", "claude:third", "muse"]);
+        expect(snapshot.providers[2]?.noAgents).toBe(true);
+        for (const [index, profile] of profiles.entries()) {
+          expect(snapshot.providers[index]).toMatchObject({ profile, stale: true, cachedAt: first.fetchedAt, metrics: [{ used: index + 20 }] });
+        }
+      }
+    }
+    expect(reads).toEqual([...profiles, "withdrawn"]);
+    vi.setSystemTime(new Date("2026-12-18T06:40:35Z"));
+    const fresh = await getUsageSnapshot(true);
+    expect(fresh.providers).toHaveLength(4);
+    expect(fresh.providers.some(row => row.stale)).toBe(false);
+    expect(reads).toEqual([...profiles, "withdrawn", ...profiles]);
+  } finally {
+    setUsageProvidersForTests(null);
+  }
 });

@@ -1,3 +1,4 @@
+import { ownedFact } from "./owned-facts.js";
 import { createHubHeadDecode } from "./head-decode.js";
 import { readHubSqlRow } from "./read-statement.js";
 /** Member-address SQL participant. Transport revocation, audit, durable notices and the operation share one root COMMIT. */
@@ -112,7 +113,7 @@ function proof(current: () => boolean): void {
 export function createHubMemberAddressDecision(options: { db: Database.Database; home: string; hubId: string; transport: HubTransportStore; now?(): number }) {
   const { db, home, hubId, transport } = options;
   const headDecode = createHubHeadDecode((raw, id) => decodeOperation(raw, id).revision);
-  const head = () => readHead(db, headDecode);
+  const head = ownedFact(db, () => readHead(db, headDecode));
   const stateFleets = () => transport.read().fleets.filter(f => f.status === "active" && f.credentialHash !== null)
     .map(({ id, owner, generation, label }) => ({ id, owner, generation, ...(label === undefined ? {} : { label }) }));
   const inspect = (): HubMemberAddressExpectation => {

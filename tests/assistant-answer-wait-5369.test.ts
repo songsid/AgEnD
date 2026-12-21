@@ -13,10 +13,11 @@ import { museDoorToolsList } from "../src/muse-door.js";
 import { handleWebRequest } from "../src/web-api.js";
 import { WebChatHistory } from "../src/web-chat-history.js";
 
-function fixture() {
+function fixture(lines: string[] = []) {
   const history = new WebChatHistory();
   let identity = {}, visible = true;
   const service = createOwnerAppService({
+    assistantLogger: { info: line => { lines.push(line); } },
     history, current: () => true, agents: () => visible ? [{ name: "A", backend: "test", status: "idle" }] : [],
     identity: () => identity, board: () => null, deliver: async () => false,
   });
@@ -30,6 +31,32 @@ function fixture() {
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
 describe("read_answer wait", () => {
+  it("pairs each wait with its outcome without logging answers or cursors", async () => {
+    vi.useFakeTimers();
+    const lines: string[] = [];
+    const { read, append, history, hide } = fixture(lines);
+    const timeout = read({ wait_ms: 10 });
+    await vi.advanceTimersByTimeAsync(10);
+    await timeout;
+    const abort = new AbortController();
+    const cancelled = read({ wait_ms: 10 }, abort.signal);
+    abort.abort();
+    await expect(cancelled).rejects.toThrow("connection changed");
+    const pending = read({ wait_ms: 10 });
+    append("private message");
+    await pending;
+    const after = history.pollCursor();
+    const lost = read({ after, wait_ms: 10 });
+    hide();
+    append("hidden");
+    await expect(lost).rejects.toThrow();
+    const events = lines.map(line => JSON.parse(line.slice("assistant-inbox ".length)));
+    expect(events.map(e => e.event)).toEqual(Array(4).fill(["wait_start", "wait_end"]).flat());
+    expect(events.filter(e => e.event === "wait_end").map(e => e.outcome)).toEqual(["timeout", "aborted", "reply", "refused"]);
+    expect(lines.join("")).not.toContain("private message");
+    expect(lines.join("")).not.toContain(after);
+  });
+
   it("advertises the integer bound and rejects invalid waits", () => {
     expect(museDoorToolsList().find(t => t.name === "read_answer")?.inputSchema)
       .toMatchObject({ properties: { wait_ms: { type: "integer", minimum: 0, maximum: 10_000 } } });

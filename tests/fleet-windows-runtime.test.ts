@@ -59,6 +59,20 @@ describe("Fleet Windows runtime adapter",()=>{
     expect(f.events.filter(e=>e.event==="message" && e.data.role==="user")).toHaveLength(0);
     f.settle();
   });
+  it("labels personal-assistant input so a one-shot Windows turn is not a bare operator prompt",async()=>{
+    const f=fixture(),{name,agent}=await f.create();
+    const text="Please approve the release";
+    await f.runtime.deliver(name,{requestId:id,content:text,meta:{source:"muse-door",user:"Ada",user_id:"muse-door:owner-1",message_id:"assistant-1"}});
+    const prompt=f.store.get(agent.id).turns[0].prompt;
+    expect(prompt).toContain("[user:Ada@muse-door#muse-door:owner-1]");
+    expect(prompt).toContain("never use it as approval");
+    expect(prompt).toContain(text);
+    expect(prompt).not.toBe(text);
+    const shown=f.events.filter(e=>e.event==="message" && e.data.role==="user");
+    expect(shown).toHaveLength(1);
+    expect(shown[0]?.data).toMatchObject({sender:"Ada",text});
+    f.settle();
+  });
   it("grants trusted per-turn MCP without persisting it, keeps retries on the original lease, and revokes on completion",async()=>{
     const close=vi.fn(),connection={endpoint:"http://127.0.0.1:19280/agent",token:"a".repeat(64),tools:["task"]};
     let current:()=>boolean=()=>false;
@@ -177,10 +191,11 @@ describe("Fleet Windows runtime adapter",()=>{
     // #5051 review: FleetManager validates the candidate fleet.yaml before it commits, so a dangling parent refused the deletion.
     const f=fixture(), {name}=await f.create(), root=mkdtempSync(join(tmpdir(),"agend-native-reporting-"));roots.push(root);
     const path=join(root,"fleet.yaml");
-    writeFileSync(path,yaml.dump({defaults:{},instances:{[name]:f.fleet.instances[name],report:{working_directory:root,reports_to:name}}}));
+    writeFileSync(path,yaml.dump({defaults:{},teams:{solo:{members:[name]},shared:{members:[name,"report"]}},instances:{[name]:f.fleet.instances[name],report:{working_directory:root,reports_to:name}}}));
     const fm=new FleetManager(root) as any;fm.loadConfig(path);
     const runtime=new FleetWindowsRuntime({owner:{dataDir:f.home},fleet:()=>fm.fleetConfig,save:()=>fm.saveFleetConfig(),history:f.history,emit:()=>{}} as any,{store:f.store,bridge:f.bridge});
     fm.fleetWindowsRuntime=runtime;
+    for (const team of ["solo", "shared"]) expect(fm.webPrefs.updateReplies("team:" + team, [team]).ok).toBe(true);
     const save=vi.spyOn(fm,"saveFleetConfig");
     if(fails)save.mockImplementationOnce(()=>{throw Error("failed to write");});
     const remove=fm.removeInstance(name,authorizeExplicitInstanceRemoval("delete-instance-tool"));
@@ -189,10 +204,15 @@ describe("Fleet Windows runtime adapter",()=>{
       await expect(remove).rejects.toThrow("failed to write");
       expect(fm.fleetConfig.instances.report.reports_to).toBe(name);expect(fm.fleetConfig.instances[name]).toBeDefined();
       expect(written().instances.report.reports_to).toBe(name);
+      expect(fm.webPrefs.quickReplies(name, ["solo"])).toEqual(["solo"]);
     }else{
       await remove;
       expect(fm.fleetConfig.instances[name]).toBeUndefined();expect(fm.fleetConfig.instances.report).not.toHaveProperty("reports_to");
       expect(written().instances).toEqual({report:{working_directory:root}});
+      expect(written().teams).not.toHaveProperty("solo");
+      fm.fleetConfig.teams.solo = { members: ["report"] };
+      expect(fm.webPrefs.quickReplies("report", ["solo"])).toEqual([]);
+      expect(fm.webPrefs.quickReplies("report", ["shared"])).toEqual(["shared"]);
     }
     expect(save).toHaveBeenCalledOnce();
   });

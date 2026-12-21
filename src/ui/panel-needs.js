@@ -1,5 +1,6 @@
+import { countNeeds, isRead, personalNotice, proposalNeed, updateNeedOf } from "/assets/needs-read.js";
 import {HostAlertActions,hostAlertText,hostAlertName,hostAlertDescription} from './host-alerts.js';
-import { dateTimeText } from "/assets/clock-text.js";
+import { dateTimeText, timeText } from "/assets/clock-text.js";
 import { modelSwitchText } from "/assets/model-observation.js";
 // #1408 step 4 = #1386 part (b): the "Needs you" panel (/ui/needs) — everything waiting on the person, from every
 // world, in one list. Behind the session gate (/ui/js/), loaded the first time it is opened.
@@ -36,17 +37,17 @@ import { decideProposal, installProposals } from "./agent-proposals.js";
 import { GeneralLocation } from "./general-location.js";
 import { runtimeUpdateText } from "./runtime-update-status.js";
 import { ContactNeedsItem, ContactSuggestionsGroup, isRestrictedSuggestion } from "./contact-needs.js";
-import { ContactVerifyNeed, contactVerifyCount, isContactVerify } from "./contact-verify-need.js";
+import { ContactVerifyNeed, isContactVerify } from "./contact-verify-need.js";
 import { RequestContextNeed } from "./request-context-control.js";
 import { HostDirectoryNotices, hostDirectoryNoticesOffered } from "./hub-host-security-notices.js";
 // M-3770 1.4: AgEnD's own update in Needs you — only a failure or "can't update here" (design §3.1).
 import { UpdateNeedsItem, updateAttention } from "/assets/update-card-ui.js";
-import { updateStore } from "/assets/app-update.js";
+import { cardDeps, updateStore } from "/assets/app-update.js";
 
 // A pre-upgrade tab retains app-i18n.js. Register these reasons when the updated panel is loaded, too.
 register("app", {
-  en: { needs_reason_mcp_missing: "MCP servers missing after an AI account switch", needs_reason_host_health: "Host health", needs_reason_claude_session_refused: "Claude couldn’t send your message on this AI account. Start a fresh session or switch back to the account that started this one, then resend your message. If you switched accounts in Claude’s terminal, restart the agent before resending.", needs_reason_model_unavailable: "Choose an available Codex model", needs_reason_stale_auth: "Codex needs a restart", needs_stale_auth_detail: "Codex cannot refresh this agent’s current sign-in. Restart the agent; sign in again only if Codex asks.", needs_reason_hub_proposal: "Hub action proposed: review locally", needs_reason_hub_execution_hold: "Hub work held: review locally", needs_reason_hub_unavailable: "Hub not running", needs_reason_hub_member_unavailable: "Hub connection not ready", needs_reason_tmux_hold: "Held: an old tmux server or window" },
-  "zh-TW": { needs_reason_mcp_missing: "切換 AI 帳號後缺少 MCP 伺服器", needs_reason_host_health: "主機狀態", needs_reason_claude_session_refused: "Claude 無法使用目前的 AI 帳號傳送這則訊息。請開始新的對話，或切回原本開始這段對話的帳號，再重新傳送訊息。如果是在 Claude 終端機內切換帳號，請先重新啟動 Agent 再傳送。", needs_reason_model_unavailable: "請選擇可用的 Codex 模型", needs_reason_stale_auth: "Codex 需要重新啟動", needs_stale_auth_detail: "Codex 無法更新這個 Agent 執行中使用的登入。請重新啟動 Agent；只有 Codex 要求時才需要重新登入。", needs_reason_hub_proposal: "Hub 提議操作：請在本機檢視", needs_reason_hub_execution_hold: "Hub 工作已暫停：請在本機檢視", needs_reason_hub_unavailable: "Hub 未在執行", needs_reason_hub_member_unavailable: "Hub 連線未就緒", needs_reason_tmux_hold: "已暫停：舊的 tmux 伺服器或視窗" },
+  en: { needs_reason_hub_access: "Access requests", openHubAccess: "Open in Hub", needs_reason_connector_signin: "Waiting for an MCP sign-in", needs_reason_mcp_missing: "MCP servers missing after an AI account switch", needs_reason_host_health: "Host health", needs_reason_claude_session_refused: "Claude couldn’t send your message on this AI account. Start a fresh session or switch back to the account that started this one, then resend your message. If you switched accounts in Claude’s terminal, restart the agent before resending.", needs_reason_model_unavailable: "Choose an available Codex model", needs_reason_stale_auth: "Codex needs a restart", needs_stale_auth_detail: "Codex cannot refresh this agent’s current sign-in. Restart the agent; sign in again only if Codex asks.", needs_reason_hub_proposal: "Hub action proposed: review locally", needs_reason_hub_execution_hold: "Hub work held: review locally", needs_reason_hub_unavailable: "Hub not running", needs_reason_hub_member_unavailable: "Hub connection not ready", needs_reason_tmux_hold: "Held: an old tmux server or window" },
+  "zh-TW": { needs_reason_hub_access: "開通申請", openHubAccess: "在 Hub 開啟", needs_reason_connector_signin: "等待 MCP 登入", needs_reason_mcp_missing: "切換 AI 帳號後缺少 MCP 伺服器", needs_reason_host_health: "主機狀態", needs_reason_claude_session_refused: "Claude 無法使用目前的 AI 帳號傳送這則訊息。請開始新的對話，或切回原本開始這段對話的帳號，再重新傳送訊息。如果是在 Claude 終端機內切換帳號，請先重新啟動 Agent 再傳送。", needs_reason_model_unavailable: "請選擇可用的 Codex 模型", needs_reason_stale_auth: "Codex 需要重新啟動", needs_stale_auth_detail: "Codex 無法更新這個 Agent 執行中使用的登入。請重新啟動 Agent；只有 Codex 要求時才需要重新登入。", needs_reason_hub_proposal: "Hub 提議操作：請在本機檢視", needs_reason_hub_execution_hold: "Hub 工作已暫停：請在本機檢視", needs_reason_hub_unavailable: "Hub 未在執行", needs_reason_hub_member_unavailable: "Hub 連線未就緒", needs_reason_tmux_hold: "已暫停：舊的 tmux 伺服器或視窗" },
 });
 
 register("needs", {
@@ -55,6 +56,16 @@ register("needs", {
     open: "Open chat", kiroOpen: "Open agent", kiroMigration: "Migration instructions", openCard: "Open the card", noAssignee: "Task board (nobody assigned)", hubGroup: "Hub", fleetSignIns: "AI accounts", signIn: "Connect account",
     signInDismiss: "Not using it", signInDismissing: "Saving…", signInDismissTitle: "Stop asking about {0}?", signInDismissConfirm: "Stop asking",
     signInDismissMessage: "{0} leaves Needs you and stays gone after a restart. You can still connect it later in Settings → Accounts.",
+    deliveryGroup: "Could not confirm delivery of {0} messages", acknowledgeGroup: "Acknowledge all {0}",
+    quotaAccountUnknownOne: "{0}: 1 agent out of quota · reset time unknown",
+    quotaAccountUnknown: "{0}: {1} agents out of quota · reset time unknown",
+    quotaAccountResetsOne: "{0}: 1 agent out of quota · resets {2}",
+    quotaAccountResets: "{0}: {1} agents out of quota · resets {2}",
+    quotaAccountPassedOne: "{0}: 1 agent out of quota · reset time passed",
+    quotaAccountPassed: "{0}: {1} agents out of quota · reset time passed",
+    quotaResumeFailed: "resume failed: {0}", quotaResumeFailedTag: "resume failed", quotaSep: ", ",
+    quotaShowAgentsOne: "Show 1 paused agent", quotaShowAgents: "Show {0} paused agents",
+    quotaGotIt: "Got it", quotaGotItBusy: "Saving…",
     checklist: "{0} of {1} checklist items ticked", acknowledge: "Acknowledge", acknowledging: "Acknowledging…", answering: "Answering…",
     hubClose: "Close this question", hubClosing: "Closing…", hubCloseTitle: "Close this question?", hubCloseConfirm: "Close question", hubCloseDetail: "Close this question to end it here.", hubCloseMessage: "The Hub tells the asker this question is closed, and closing is final. The asker can send a new question. An answer already sent stays visible, and work the agent has started carries on.", hubCloseDone: "The question is closed on the Hub.", hubCloseAnswered: "An answer already reached the Hub; it was kept.", hubCloseVerify: "Verify your admin account, then close this question again.", hubCloseForbidden: "Only an admin who manages this agent can close its question.", hubCloseUnsupported: "Update the Hub to close this question. It is still held.", hubCloseUnavailable: "The Hub didn't confirm the closure. Check its connection and close it again.",
     ownerQuestion: "Hub question waiting for your decision", ownerAllow: "Let {0} answer", ownerDecline: "Don’t answer", ownerDecided: "Decision saved.",
@@ -94,6 +105,16 @@ register("needs", {
     open: "開啟聊天", kiroOpen: "開啟 Agent", kiroMigration: "遷移說明", openCard: "打開卡片", noAssignee: "任務看板（沒有負責人）", hubGroup: "Hub", fleetSignIns: "AI 帳號", signIn: "連接帳號",
     signInDismiss: "不使用", signInDismissing: "儲存中…", signInDismissTitle: "不再提醒 {0}？", signInDismissConfirm: "不再提醒",
     signInDismissMessage: "{0} 會從「等你處理」移除，重新啟動後也不會再出現。之後仍可在「設定 → 帳號」連接。",
+    deliveryGroup: "有 {0} 則訊息無法確認是否送達", acknowledgeGroup: "全部確認（{0} 則）",
+    quotaAccountUnknownOne: "{0}：1 個 Agent 用量已達上限 · 恢復時間未知",
+    quotaAccountUnknown: "{0}：{1} 個 Agent 用量已達上限 · 恢復時間未知",
+    quotaAccountResetsOne: "{0}：1 個 Agent 用量已達上限 · 預計 {2} 恢復",
+    quotaAccountResets: "{0}：{1} 個 Agent 用量已達上限 · 預計 {2} 恢復",
+    quotaAccountPassedOne: "{0}：1 個 Agent 用量已達上限 · 已過預計恢復時間",
+    quotaAccountPassed: "{0}：{1} 個 Agent 用量已達上限 · 已過預計恢復時間",
+    quotaResumeFailed: "無法自動恢復：{0}", quotaResumeFailedTag: "無法自動恢復", quotaSep: "、",
+    quotaShowAgentsOne: "顯示 1 個暫停中的 Agent", quotaShowAgents: "顯示 {0} 個暫停中的 Agent",
+    quotaGotIt: "知道了", quotaGotItBusy: "儲存中…",
     checklist: "清單已勾 {0}/{1} 項", acknowledge: "確認", acknowledging: "確認中…", answering: "回覆中…",
     hubClose: "不處理這題", hubClosing: "結束中…", hubCloseTitle: "不處理這題？", hubCloseConfirm: "不處理這題", hubCloseDetail: "可以在這裡結束這題。", hubCloseMessage: "Hub 會告訴提問者這題已結束，結束後無法復原。提問者可以另問一題。已經送出的答案會保留，Agent 已經開始的工作會繼續進行。", hubCloseDone: "Hub 已確認結束這題。", hubCloseAnswered: "答案已經送達 Hub，原有答案會保留。", hubCloseVerify: "請先驗證管理員帳號，再結束這題。", hubCloseForbidden: "只有管理這個 Agent 的管理員可以結束這題。", hubCloseUnsupported: "請先更新 Hub，才能結束這題。目前仍保留暫停項目。", hubCloseUnavailable: "Hub 沒有確認結束，請檢查連線後再結束一次。",
     ownerQuestion: "Hub 提問正在等你決定", ownerAllow: "讓 {0} 回答", ownerDecline: "不要回答", ownerDecided: "已儲存決定。",
@@ -132,6 +153,7 @@ register("needs", {
 const tn = (k, ...v) => t(`needs.${k}`, ...v);
 /** Stale shells keep the old app-i18n.js; a missing key would otherwise show as app.needs_reason_*. */
 function itemReason(item) {
+  if (item.deliveryCount) return tn("deliveryGroup", item.deliveryCount);
   if (item.runtimeUpdate) return runtimeUpdateText("attention");
   const text = reasonText(item);
   if (item.reason === "claude_session_refused" && text === "app.needs_reason_claude_session_refused") return item.detail;
@@ -224,7 +246,8 @@ export function groupNeeds(items) {
   for (const item of items) {
     // Configuration issues belong to Settings, not the unassigned task/sign-in group. M-4148: so a Hub item that names no
     // agent (a held Hub side: server or this Fleet's connection) is its own "Hub" group, never the task board's.
-    const key = JSON.stringify([item.instance, !item.instance && item.type === "config",item.type==='host', !item.instance && item.type === "hub"]);
+    // M-4863 (#5607): account-level backend items ("AI accounts") stay separate from unassigned task cards too.
+    const key = JSON.stringify([item.instance, !item.instance && item.type === "config", item.type === "host", !item.instance && item.type === "hub", !item.instance && item.type === "backend"]);
     const group = groups.get(key);
     if (group) group.items.push(item);
     else groups.set(key, { instance: item.instance, items: [item] });
@@ -238,9 +261,35 @@ export function groupNeeds(items) {
  */
 export const decisions = createStore({});
 
+register("needsRead", {
+  en: { show: "Show read", hide: "Hide read", mark: "Mark as read", undo: "Mark as unread", read: "Read", unread: "{0} unread",
+    hint: "Only you see this as read. It still needs your attention.", failed: "Couldn’t save your read status. Try again." },
+  "zh-TW": { show: "顯示已讀", hide: "隱藏已讀", mark: "標為已讀", undo: "標為未讀", read: "已讀", unread: "{0} 件未讀",
+    hint: "只有你會看到已讀狀態。這項要求仍在等你處理。", failed: "無法儲存已讀狀態，請再試一次。" },
+});
+
+function PersonalRead({ item }) {
+  const { needsReads, saveNeedsRead, savingNeedsRead } = useStore(appStore, s => ({ needsReads: s.needsReads, saveNeedsRead: s.saveNeedsRead, savingNeedsRead: s.savingNeedsRead }));
+  if (!saveNeedsRead) return null;
+  const read = isRead(item, needsReads);
+  const hide = personalNotice(item);
+  const save = async () => {
+    try { await saveNeedsRead(item, !read); }
+    catch { toast(t("needsRead.failed"), false); }
+  };
+  return html`<div class="n-personal n-actions">
+    <button type="button" class="btn btn-sm btn-ghost" disabled=${savingNeedsRead} title=${hide ? undefined : t("needsRead.hint")} onClick=${save}>
+      ${read ? t("needsRead.undo") : hide ? tn("quotaGotIt") : t("needsRead.mark")}</button>
+    ${read ? html`<span class="muted">${t("needsRead.read")}</span>` : null}
+    ${read && !hide ? html`<span class="muted">${t("needsRead.hint")}</span>` : null}
+  </div>`;
+}
+
 export function NeedsPanel({ navKey }) {
   const lease = useLease(navKey);
-  const { ready, needsLoaded, needs, chatOwner: owner, instances, connections, proposals } = useStore(appStore);
+  const app = useStore(appStore);
+  const { ready, needsLoaded, needs, chatOwner: owner, instances, connections, proposals, needsReads } = app;
+  const [showRead, setShowRead] = useState(false);
   // A tab opened before an upgrade has this panel but not the app.js that installs the list (it never set `proposals`):
   // install it here then. On a current page app.js already did, and this panel reads nothing itself (#1374).
   useEffect(() => { if (appStore.get().proposals === undefined) installProposals(); }, []);
@@ -252,7 +301,9 @@ export function NeedsPanel({ navKey }) {
   const names = useStore(namesStore);
   // #1630/#1722: a group is headed by the instance's leading name (the "Names" preference), as the sidebar shows it.
   const nameFor = (instance) => { const it = (instances || []).find((i) => i && i.name === instance); return it ? namesOf(it, names.primary).primary : instance; };
-  const items = Array.isArray(needs) ? needs : [];
+  const all = Array.isArray(needs) ? needs : [];
+  const hidden = item => personalNotice(item) && isRead(item, needsReads);
+  const items = showRead ? all : all.filter(item => !hidden(item));
   const [, tick] = useState(0);
   useEffect(() => { setTitle(tn("title")); }, [navKey]);
   // Ages move on: a redraw every 30 s while the panel is open (display only — nothing is read).
@@ -267,35 +318,48 @@ export function NeedsPanel({ navKey }) {
   const groups = groupNeeds(items.filter(item => !item.runtimeUpdate && !isRestrictedSuggestion(item) && !isContactVerify(item)));
   // M-3710: the verify line counts as the requests it stands for (as the badge and tab title do).
   // #4487 review P2: AgEnD's own update item — rendered, counted and weighed for the empty state from the one answer.
-  const updateInfo = useStore(updateStore).info, updateNeed = !!updateAttention(updateInfo);
-  const shownCount = items.length - suggestions.length + (suggestions.length ? 1 : 0) + asks.length + (verify ? contactVerifyCount(verify) - 1 : 0) + (updateNeed ? 1 : 0);
+  const updateInfo = useStore(updateStore).info, kind = updateAttention(updateInfo);
+  const updateRow = kind && updateNeedOf(updateInfo, kind);
+  const updateNeed = updateRow && (showRead || !hidden(updateRow));
+  const hasHidden = all.some(hidden) || (updateRow && hidden(updateRow));
+  const shownCount = countNeeds(app);
   if (updates.length) groups.push({ instance: "", items: updates });
   const nowMs = Date.now();
   return html`<div data-effect-panel="needs" class="panel p-needs">
     <${PanelHeader} title=${tn("title")} sub=${shownCount ? t("app.needsCount", shownCount) : null} />
     <div data-trust="panel-content" class="panel-body"><div class="col">
+      ${shownCount && needsReads ? html`<div class="n-actions n-read-summary">
+        <span class="muted">${t("needsRead.unread", countNeeds(app, needsReads))}</span>
+        ${hasHidden ? html`<button type="button" class="btn btn-sm" aria-expanded=${showRead} onClick=${() => setShowRead(!showRead)}>${t(showRead ? "needsRead.hide" : "needsRead.show")}</button>` : null}
+      </div>` : null}
       ${asks.length || decidedHere.length ? html`<section class="n-group n-proposals" aria-label=${tn("proposals")}>
         <h2 class="n-group-head">${tn("proposals")}</h2>
         ${asks.map((p) => html`<${ProposalItem} key=${p.id} proposal=${p} nowMs=${nowMs} />`)}
         ${decidedHere.map(([id, d]) => html`<${ProposalResult} key=${id} result=${d} />`)}
       </section>` : null}
-      ${verify ? html`<${ContactVerifyNeed} item=${verify} />` : null}
-      ${updateNeed ? html`<${UpdateNeedsItem} info=${updateInfo} settingsHref=${`${settingsPath("advanced")}#settings-update`} />` : null}
+      ${verify ? html`<${ContactVerifyNeed} item=${verify} /><${PersonalRead} item=${verify} />` : null}
+      ${updateNeed ? html`<${UpdateNeedsItem} info=${updateInfo} deps=${cardDeps} settingsHref=${`${settingsPath("advanced")}#settings-update`} /><${PersonalRead} item=${updateRow} />` : null}
       ${(!ready || needsLoaded === false) && !items.length && !asks.length && !updateNeed ? html`<${Skeleton} variant="rows" lines=${3} />`
-        : !items.length && !asks.length && !decidedHere.length ? updateNeed ? null : hostDirectoryNoticesOffered() ? html`<p class="muted">${tn("otherEmpty")}</p>` : html`<${Empty} icon="check" title=${tn("empty")} hint=${tn(chatApp ? "emptyHint" : "emptyHintWeb")} />`
-        : groups.map((g) => html`<section key=${JSON.stringify([g.instance, g.items[0]?.type === "config",g.items[0]?.type === 'host', !!g.items[0]?.runtimeUpdate, !g.instance && g.items[0]?.type === "hub"])} class="n-group" aria-label=${g.items[0]?.runtimeUpdate ? runtimeUpdateText("attention") : g.instance}>
+        : !items.length && !asks.length && !decidedHere.length ? updateNeed || hasHidden ? null : hostDirectoryNoticesOffered() ? html`<p class="muted">${tn("otherEmpty")}</p>` : html`<${Empty} icon="check" title=${tn("empty")} hint=${tn(chatApp ? "emptyHint" : "emptyHintWeb")} />`
+        : groups.map((g) => html`<section key=${JSON.stringify([g.instance, g.items[0]?.type === "config", g.items[0]?.type === "host", !!g.items[0]?.runtimeUpdate, !g.instance && g.items[0]?.type === "hub", !g.instance && g.items[0]?.type === "backend"])} class="n-group" aria-label=${g.items[0]?.runtimeUpdate ? runtimeUpdateText("attention") : g.instance ? nameFor(g.instance) : g.items[0]?.type === "backend" ? tn("fleetSignIns") : g.items[0]?.type === "hub" ? tn("hubGroup") : ""}>
           <h2 class="n-group-head">${g.items[0]?.runtimeUpdate ? runtimeUpdateText("attention") : g.instance ? html`<a href=${chatPath(g.instance)} title=${g.instance}>${nameFor(g.instance)}</a>` : g.items[0]?.id==='host:monitoring-suggestion'?hostAlertText('monitoring'):g.items[0]?.type==='host'?hostAlertText('title'):g.items[0]?.type === "config" ? t("app.settings") : g.items[0]?.type === "hub" ? tn("hubGroup") : tn(g.items.some(i => i.type === "backend") ? "fleetSignIns" : "noAssignee")}</h2>
-          ${g.items.map((item) => item.id === 'host:monitoring-suggestion'
+          ${g.items.map((item) => html`<${ReadRow} key=${item.id} item=${item}>
+          ${item.id === 'host:monitoring-suggestion'
             ? html`<a class="n-detail" key=${item.id} href=${sectionPath('notifications')+'#host-monitoring'}>${hostAlertText('suggest')}</a>`
             : item.reason === "request_context_cutover" ? html`<${RequestContextNeed} key=${item.id} item=${item} />` : item.type === "contact"
             // M-3339: a contact request or the restricted-mode suggestion — its own card (contact-needs.js; references only).
             ? html`<${ContactNeedsItem} key=${item.id} item=${item} />`
-            : html`<${NeedsItem} key=${item.id} item=${item} nowMs=${nowMs} owner=${owner} agentName=${nameFor(item.instance)} />`)}
-        </section>`).concat(suggestions.length ? [html`<${ContactSuggestionsGroup} key="contact-suggestions" items=${suggestions} />`] : [])}
+            : html`<${NeedsItem} key=${item.id} item=${item} nowMs=${nowMs} owner=${owner} agentName=${nameFor(item.instance)} nameFor=${nameFor} />`}<//>`)}
+        </section>`).concat(suggestions.length ? [html`<${ContactSuggestionsGroup} ReadRow=${ReadRow} key="contact-suggestions" items=${suggestions} />`] : [])}
       <${HostDirectoryNotices} />
       <${NotifyToggle} />
     </div></div>
   </div>`;
+}
+
+function ReadRow({ item, children }) {
+  const inline = item.type === "backend" && item.reason === "backend_signin";
+  return html`${children}${inline ? null : html`<${PersonalRead} item=${item} />`}`;
 }
 
 function promptActions(item) {
@@ -303,7 +367,24 @@ function promptActions(item) {
   return prompt?.view?.kind === "usage-credits" ? usageCreditsActions(prompt.view, prompt.actions) : prompt?.actions;
 }
 
-function NeedsItem({ item, nowMs, owner, agentName }) {
+function quotaResetText(resetsAt, nowMs) {
+  const d = new Date(resetsAt), n = new Date(nowMs);
+  if (!Number.isFinite(d.getTime())) return "";
+  const sameDay = d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth() && d.getDate() === n.getDate();
+  return sameDay
+    ? timeText(d, { hour: "2-digit", minute: "2-digit" })
+    : dateTimeText(d, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+}
+
+export function quotaGroupTitle(g, nowMs) {
+  const count = Array.isArray(g.agents) ? g.agents.length : 0;
+  const resetPassed = g.resetPassed || (g.resetsAt != null && nowMs >= g.resetsAt);
+  if (resetPassed) return tn(count === 1 ? "quotaAccountPassedOne" : "quotaAccountPassed", g.accountLabel, count);
+  if (g.resetsAt != null) return tn(count === 1 ? "quotaAccountResetsOne" : "quotaAccountResets", g.accountLabel, count, quotaResetText(g.resetsAt, nowMs));
+  return tn(count === 1 ? "quotaAccountUnknownOne" : "quotaAccountUnknown", g.accountLabel, count);
+}
+
+function NeedsItem({ item, nowMs, owner, agentName, nameFor }) {
   const c = useStore(claims);
   const policyRecourse = item.reason === "codex_policy_recourse";
   const policyHanded = policyRecourse && item.policyHandoff?.total > 0 && item.policyHandoff.done === item.policyHandoff.total;
@@ -476,6 +557,28 @@ function NeedsItem({ item, nowMs, owner, agentName }) {
     else if (res?.ok && action === "keep") toast(t("subTopicNeeds.kept", item.subTopicPending.path));
     else if (!res?.ok) toast(typeof body.error === "string" && body.error ? body.error : t("app.failed"), false);
   };
+  if (item.quotaGroup) {
+    const g = item.quotaGroup;
+    const labelOf = (a) => (nameFor ? nameFor(a) : a);
+    const failed = Array.isArray(g.resumeFailedAgents) ? g.resumeFailedAgents : [];
+    const agents = Array.isArray(g.agents) ? g.agents : [];
+    return html`<article data-trust="permission" class="n-item" data-quota-account=${g.accountKey}>
+      <span class="n-icon"><${Icon} name="alert" size=${18} /></span>
+      <div class="n-body">
+        <div class="n-title"><strong>${quotaGroupTitle(g, nowMs)}</strong><span class="n-age">${age(item.since, nowMs)}</span></div>
+        ${failed.length ? html`<p class="n-detail n-quota-resume-failed">${tn("quotaResumeFailed", failed.map(labelOf).join(tn("quotaSep")))}</p>` : null}
+        ${agents.length ? html`<details class="n-detail n-quota-agents">
+          <summary>${tn(agents.length === 1 ? "quotaShowAgentsOne" : "quotaShowAgents", agents.length)}</summary>
+          <ul>${agents.map(agent => html`<li key=${agent}><a href=${chatPath(agent)}><bdi>${labelOf(agent)}</bdi></a>${failed.includes(agent) ? html` <span class="muted">(${tn("quotaResumeFailedTag")})</span>` : null}</li>`)}</ul>
+        </details>` : null}
+        <div class="n-actions">
+          <button type="button" class="btn btn-sm" disabled=${!!ack} onClick=${acknowledge}>
+            <${Icon} name="check" size=${14} />${ack === "busy" ? tn("quotaGotItBusy") : tn("quotaGotIt")}
+          </button>
+        </div>
+      </div>
+    </article>`;
+  }
   if (item.subTopicPending) return html`<article data-trust="permission" class="n-item" data-sub-topic-pending=${item.subTopicPending.child}>
     <span class="n-icon"><${Icon} name="alert" size=${18} /></span>
     <div class="n-body"><div class="n-title"><strong>${itemReason(item)}</strong><span class="n-age">${age(item.since, nowMs)}</span></div>
@@ -506,12 +609,13 @@ function NeedsItem({ item, nowMs, owner, agentName }) {
   return html`<article data-trust="permission" class=${`n-item${BAD.has(item.reason) ? " bad" : ""}${item.reason === "codex_policy_recourse" ? " n-policy-recourse" : ""}`}>
     <span class="n-icon"><${Icon} name=${ICON[item.type] || "alert"} size=${18} /></span>
     <div class="n-body">
-      <div class="n-title"><strong>${item.type==='host'?hostAlertName(item.hostAlert):itemReason(item)}</strong>${policyHanded ? null : html`<span class="n-age">${item.type==='host'?hostAlertText('started')+age(item.since, nowMs):age(item.since, nowMs)}</span>`}</div>
+      <div class="n-title"><strong>${item.type==='host'?hostAlertName(item.hostAlert):itemReason(item)}</strong>${policyHanded ? null : html`<span class="n-age">${item.type==='host'?hostAlertText('started')+age(item.since, nowMs):age(item.since, nowMs)}${item.newestSince != null ? " → " + age(item.newestSince, nowMs) : ""}</span>`}</div>
       ${policyRecourse ? html`
         ${policyHanded ? html`<p class="n-detail" role="status">${t("app.needs_policy_recourse_handed")} · ${age(item.policyHandoff.at ?? item.since, nowMs)}</p>`
           : html`<p class="n-detail" aria-live="polite">${handingOff ? t("app.needs_policy_recourse_pending") : t("app.needs_policy_recourse_next")}</p>`}
         <p class="n-detail">${t("app.needs_policy_recourse_agent", agentName || item.instance)}</p>` : null}
       ${item.type==='host'&&item.hostAlert?html`<p class="n-detail">${hostAlertText(item.hostAlert.level)} · ${hostAlertDescription(item.hostAlert)}</p>`:item.type==='host'?html`<p class="n-detail">${hostAlertText('failed')}</p>`:detailOf(item)?html`<p class="n-detail">${detailOf(item)}</p>`:null}
+      ${item.reason === "hub_access" && /^https:\/\//.test(item.hubAccessUrl) ? html`<a class="btn btn-primary btn-sm" href=${item.hubAccessUrl} target="_blank" rel="noopener noreferrer">${t("app.openHubAccess")}</a>` : null}
       ${item.type === "hub" && item.hubClose ? html`<p class="n-detail">${tn("hubCloseDetail")}</p>` : null}
       ${item.type === "hub" && item.hubRetry ? html`<p class="n-detail">${tn("hubHoldDetail")}</p>` : null}
       ${item.type === "hub" && item.hubPolicy ? html`<p class="n-detail">${tn((item.hubPolicy.choices ? "hubPolicyChoose" : "hubPolicyAsk") + (item.hubPolicy.count === 1 ? "One" : "")).replace("{0}", String(item.hubPolicy.count))}</p>` : null}
@@ -535,9 +639,10 @@ function NeedsItem({ item, nowMs, owner, agentName }) {
             disabled=${!!policyAck} onClick=${() => choosePolicy(ch.level)}>${policyAck === "busy" ? tn("hubPolicySaving") : ch.title}</button>`) : null}
         ${item.type === "hub" && item.hubClose ? html`<button type="button" class="btn btn-sm hub-close" disabled=${!!closeAck || !!hubAck} onClick=${closeHub}>${tn(closeAck === "busy" ? "hubClosing" : "hubClose")}</button>` : null}
         ${item.type === "delivery" || item.type === "missed" || item.reason === "mcp_missing" ? html`<button type="button" class="btn btn-sm" disabled=${!!ack} onClick=${acknowledge}>
-            <${Icon} name="check" size=${14} />${ack === "busy" ? tn("acknowledging") : tn("acknowledge")}</button>` : null}
+            <${Icon} name="check" size=${14} />${ack === "busy" ? tn("acknowledging") : item.deliveryCount ? tn("acknowledgeGroup", item.deliveryCount) : tn("acknowledge")}</button>` : null}
         ${(item.reason === "auth_paused" || item.reason === "backend_signin") && item.signIn && signInOffered() ? html`<button type="button" class="btn btn-sm btn-primary" onClick=${() => openSignIn(item.signIn)}>${tn("signIn")}</button>` : null}
         ${item.reason === "backend_signin" && item.signInChecklist && signInOffered() ? html`<button type="button" class="btn btn-sm" disabled=${!!dismissAck} onClick=${dismissSignIn}>${dismissAck === "busy" ? tn("signInDismissing") : tn("signInDismiss")}</button>` : null}
+        ${item.type === "backend" && item.reason === "backend_signin" ? html`<${PersonalRead} item=${item} />` : null}
         ${item.type === "task" && item.card ? html`<a class="btn btn-sm" href=${`/ui/fleet?card=${encodeURIComponent(item.card.code)}`}>${tn("openCard")}</a>` : null}
         ${item.runtimeUpdate ? html`<a class="btn btn-sm" href="/settings/runtimes">${runtimeUpdateText("open")}</a>` : null}
         ${item.kiroChoice === true ? html`<a class="btn btn-sm" href="https://github.com/songsid/AgEnD/blob/main/src/general-knowledge/skills/kiro-engine-migration/SKILL.md" target="_blank" rel="noopener noreferrer">${tn("kiroMigration")}</a>` : null}
@@ -626,6 +731,7 @@ function ProposalItem({ proposal: p, nowMs }) {
     <div class="n-body">
       <div class="n-title"><strong>${tn("proposalFrom", p.requested_by)}</strong><span class="n-age">${age(p.requested_at, nowMs)} · ${minutes >= 1 ? tn("expiresIn", minutes) : tn("expiresSoon")}</span></div>
       <ul class="n-detail">${proposalLines(p.summary).map((line, i) => html`<li key=${i}>${line}</li>`)}</ul>
+      <${PersonalRead} item=${proposalNeed(p)} />
       <p class="note">${tn("proposalHint")}</p>
       ${failed ? html`<p class="note n-proposal-error" role="alert">${failed}</p>` : null}
       <div class="n-actions">

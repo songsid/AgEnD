@@ -1,3 +1,4 @@
+import { ownedFact, usesOwnedFacts } from "../owned-facts.js";
 import { readHubSqlRow } from "../read-statement.js";
 /** Exact canonical policy image. Reading supplies no directory facts or operation authority. */
 import type Database from "better-sqlite3";
@@ -71,19 +72,33 @@ export function createHubCanonicalPolicyReader(options: PolicyReaderOptions): ()
 export function createHubManagementPolicyReader(options: PolicyReaderOptions): () => HubCanonicalPolicy {
   return createReader(options, true);
 }
+function freezeGraph(value: unknown): void {
+  if (value && typeof value === "object") {
+    for (const child of Object.values(value)) freezeGraph(child);
+    Object.freeze(value);
+  }
+}
+
 function createReader(options: PolicyReaderOptions, legacyRepair: boolean): () => HubCanonicalPolicy {
   const hubId = validated(identifier, options.hubId), binding = initialGroupPolicy(options.realm, options.generation), current = options.current;
   let decoded: HubCanonicalPolicy | undefined;
-  return () => {
-    if (current() !== true) throw new HubProtocolError("unavailable");
+  const load = () => {
     const row = readHubSqlRow(options.db, "SELECT hub_id,body FROM hub_group_policy WHERE singleton=1") as { hub_id: string; body: string } | undefined;
     if (!row || row.hub_id !== hubId) throw new HubProtocolError("unavailable");
     const known = decoded?.raw === row.body;
     const result = known ? copyPolicy(decoded!) : parseCanonicalPolicy(row.body);
     const repair = legacyRepair && result.kind === "group" && result.policy.state === "never-enabled";
-    if (result.policy.realm !== binding.realm || result.policy.generation !== binding.generation && !repair
-      || current() !== true) throw new HubProtocolError("unavailable");
-    if (!known) decoded = copyPolicy(result);
+    if (result.policy.realm !== binding.realm || result.policy.generation !== binding.generation && !repair) throw new HubProtocolError("unavailable");
+    if (usesOwnedFacts(options.db)) {
+      freezeGraph(result);
+    } else if (!known) decoded = copyPolicy(result);
+    return result;
+  };
+  const image = ownedFact(options.db, load);
+  return () => {
+    if (current() !== true) throw new HubProtocolError("unavailable");
+    const result = image();
+    if (current() !== true || (usesOwnedFacts(options.db) && image().raw !== result.raw)) throw new HubProtocolError("unavailable");
     return result;
   };
 }

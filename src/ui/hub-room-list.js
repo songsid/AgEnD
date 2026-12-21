@@ -1,11 +1,8 @@
 import { closedChatText } from "./hub-closed-chat-strings.js";
 import { hi } from "./hub-agent-intro.js";
 import {hp} from "./hub-personal-agent-strings.js";
-// M-3092 (Hub rooms, track U): the Hub's conversation list, drawn as the Fleet chat draws its roster — the same row
-// (`li.v-li > a.inst.v-inst`: avatar with its status dot, the name line and the second line), the same section head
-// (`inst-head > side-label`, its count) and the same count badge (`nav-count`). docs/design/hub-rooms-ux.md §2:
-// - two groups: 「房間」 (rooms: a square avatar with the name's first character, "3 人 · 12 個 Agent") and 「Agent」
-//   (chats with one agent: a round avatar with the agent's presence dot, its owner's name; 「Hub 助理」 last, "Hub 提供");
+// Use the compact Fleet roster. Keep owner, draft preview and purpose available in the
+// accessible description and on hover, leaving the name and attention indicators in the row.
 // - unread first, then by the last message; archived ones last in their group; an unread @ to me is marked;
 // - a list from a Hub without rooms yet (`limited`: today's chats) shows no dot and no unread — that Hub has neither;
 // - S-145: 「最愛」 first, as the Fleet sidebar's favourites (#1664): starred from the row's menu, in the order starred or
@@ -15,7 +12,7 @@ import { html, useEffect, useLayoutEffect, useRef, useState } from "/assets/app-
 import { register, t } from "/assets/app-i18n.js";
 // M-4523: a namespace (an older composer a tab kept has neither export: no mark, and the list still links).
 import * as roomComposer from "./hub-room-composer.js";
-import { firstCharacter, MAX_FAVORITES } from "/assets/instance-nav.js";
+import { firstCharacter, MAX_FAVORITES } from "/assets/grapheme.js";
 import { Menu } from "/assets/ui-menu.js";
 import { Icon } from "/assets/ui-icons.js";
 import "./hub-room-strings.js";
@@ -54,15 +51,16 @@ export function countsLine(people, agents) {
   return `${p === 1 ? tr("peopleOne") : tr("peopleMany", String(p))} · ${a === 1 ? tr("agentsOne") : tr("agentsMany", String(a))}`;
 }
 
-const rank = (r) => (r.archived ? 2 : r.unread > 0 ? 0 : 1);
-const order = (a, b) => rank(a) - rank(b) || (b.lastAt || 0) - (a.lastAt || 0) || String(a.name).localeCompare(String(b.name));
-
 /**
  * The list's groups (spec §2): the favourites (S-145: `favs`, ids in their order), rooms, then the chats with one agent
  * (the Hub assistant's last). A favourite is in 「最愛」 only, not also in its own group. `q` filters by the name, an
  * agent's owner and the last line. → [{ key: "favorites" | "rooms" | "agents", items }] (an empty group is left out).
  */
-export function groupRooms(rooms, q = "", favs = []) {
+export function groupRooms(rooms, q = "", favs = [], current = null) {
+  // The open room marks incoming messages read asynchronously. Keep the badge
+  // until confirmed, but don't move it above other unread rooms and back.
+  const rank = (r) => (r.archived ? 2 : r.id !== current && r.unread > 0 ? 0 : 1);
+  const order = (a, b) => rank(a) - rank(b) || (b.lastAt || 0) - (a.lastAt || 0) || String(a.name).localeCompare(String(b.name));
   const needle = String(q || "").trim().toLowerCase();
   const hit = (r) => !needle || [r.name, r.agent?.owner?.name, r.lastText].some((v) => String(v || "").toLowerCase().includes(needle));
   const all = (Array.isArray(rooms) ? rooms : []).filter((r) => r && typeof r.id === "string");
@@ -97,7 +95,7 @@ export function rowView(r) {
 }
 
 const listTime = (ms) => {
-  if (!ms) return "";
+  if (!ms) return null; // Avoid rewriting an empty text node on every stream event.
   const d = new Date(ms), now = new Date();
   return d.toDateString() === now.toDateString() ? timeText(d, { hour: "2-digit", minute: "2-digit" }) : d.toLocaleDateString(undefined, { month: "numeric", day: "numeric" });
 };
@@ -106,7 +104,13 @@ const listTime = (ms) => {
  * The groups as the Fleet roster draws them. `current`: the open room's id; `onGo(e, room)`: a row was chosen; `star`
  * (useRoomStar): the favourites — each row's menu stars it, Edit moves the starred ones (none: no menu, no 「最愛」).
  */
-export function HubRoomRows({ rooms, q = "", current = null, href, onGo, star = null, onRemoveChat = null, onMarkRead = null }) {
+export function HubRoomRows({ rooms, folded = {}, onFold, q = "", current = null, href, onGo, star = null, onRemoveChat = null, onMarkRead = null }) {
+  // A tab may still have the previous panel module. Keep disclosure usable there for this mount.
+  const [localFold, setLocalFold] = useState({});
+  if (!onFold) {
+    folded = localFold;
+    onFold = (key, value) => setLocalFold(prev => ({ ...prev, [key]: value }));
+  }
   const [expanded, setExpanded] = useState(false);
   // M-4523: drawn again when a room starts or stops holding a draft (not on each key typed in the open room).
   const [, marks] = useState(0);
@@ -152,6 +156,23 @@ export function HubRoomRows({ rooms, q = "", current = null, href, onGo, star = 
   const countArchived = listed.filter(archived).length;
   const visible = expanded ? listed : listed.filter(r => !archived(r));
   const favs = star ? star.ids : [];
+  const section = ({ key, items }) => {
+    const closed = folded[key] === true;
+    const label = tr(key === "rooms" ? "roomsGroup" : "agentsGroup");
+    const unread = closed ? items.reduce((sum, r) => sum + (unreadRow(r) ? Math.max(0, Number(r.unread) || 0) : 0), 0) : 0;
+    const mentioned = closed && items.some(r => unreadRow(r) && r.mentioned);
+    const name = [label, items.length, unread && tr("unreadN", String(unread)), mentioned && tr("mentionedYou")].filter(Boolean).join(", ");
+    return html`<div key=${key} class="hub-room-group" data-group=${key}>
+      <h2 class="inst-head hub-section-heading"><button type="button" class="hub-section-toggle"
+        aria-label=${name} aria-expanded=${closed ? "false" : "true"} onClick=${() => onFold(key, !closed)}>
+        <${Icon} name="chevron" size=${14} /><span class="side-label">${label}</span>
+        ${mentioned ? html`<span class="hub-room-at" title=${tr("mentionedYou")}>@</span>` : null}
+        ${unread ? html`<span class="nav-count" title=${tr("unreadN", String(unread))}>${unread > 99 ? "99+" : unread}</span>` : null}
+        <span class="count">${items.length}</span>
+      </button></h2>
+      ${closed ? null : html`<ul class="hub-rooms" role="list">${items.map((r) => row(r, false, 0, 0))}</ul>`}
+    </div>`;
+  };
   const filtered = !!String(q || "").trim();
   // #1664's focus rule: after a star or a move the row is drawn elsewhere — its menu button gets the focus back.
   // (The phone's home list and the sidebar can both be in the page: the one on screen.)
@@ -191,26 +212,27 @@ export function HubRoomRows({ rooms, q = "", current = null, href, onGo, star = 
     if (onRemoveChat && r.kind === "direct" && (chat.grantId || r.assistant)) {
       items.push({ key: "removeChat", label: closedChatText("remove"), onSelect: () => onRemoveChat(chat) });
     }
-    return html`<li key=${r.id} class="v-li two-line" data-room=${r.id} ...${contextEvents(r.id, items.length > 0)}>
+    const status = closedDirect ? t("hubChat.tagClosed") : v.archived ? tr("archived") : r.agent?.answerOnly ? hp("answerOnly") : "";
+    return html`<li key=${r.id} class="v-li" data-room=${r.id} ...${contextEvents(r.id, items.length > 0)}>
         <a data-hub-dock=${r.id} class=${`inst v-inst${on ? " active" : ""}${starred ? " inst-favorite" : ""}${v.archived ? " hub-room-archived" : ""}`} href=${href(r)} aria-current=${on ? "page" : undefined}
           onClick=${(e) => onGo(e, r)}>
-          <span class=${`av${v.avatar.square ? " av-square" : ""}`}><span class="av-text" aria-hidden="true">${v.avatar.text}</span>${v.dot
-            ? html`<span class=${`av-dot dot ${v.dot}`} aria-hidden="true"></span>` : null}</span>
-          <span class="inst-text"><span class="inst-line"><span class="inst-name" title=${v.title}>${v.title}</span><span class="v-meta">${listTime(r.lastAt)}</span></span>
-            <span class="inst-line inst-line2">${draft ? html`<span class="hub-room-draft">${t("hubRoomDraftMark.mark")}</span>` : null}<span class=${`inst-alt${r.agent?.answerOnly && !draftText?" hub-answer-only-note":""}`} title=${(draftText || v.line2) || undefined}>${draftText || subtitle}</span>
-              ${v.mentioned ? html`<span class="hub-room-at" title=${tr("mentionedYou")}>@</span>` : null}
-              ${v.unread ? html`<span class="nav-count" title=${tr("unreadN", String(v.unread))}>${v.unread > 99 ? "99+" : v.unread}</span>` : null}</span></span>
+          ${v.avatar.square ? html`<span class="hub-room-glyph" aria-hidden="true"><${Icon} name="team" size=${14} /></span>`
+            : v.dot ? html`<span class=${`inst-status dot ${v.dot}`} aria-hidden="true"></span>` : null}
+          <span class="inst-text" title=${[v.title, draftText || subtitle].filter(Boolean).join(" · ")}>
+            <span class="inst-name">${v.title}</span>
+            <span class="inst-alt sr-only">${draftText || subtitle}</span>
+            ${draft ? html`<span class="hub-room-draft">${t("hubRoomDraftMark.mark")}</span>` : null}
+            ${v.mentioned ? html`<span class="hub-room-at" title=${tr("mentionedYou")}>@</span>` : null}
+            ${v.unread ? html`<span class="nav-count" title=${tr("unreadN", String(v.unread))}>${v.unread > 99 ? "99+" : v.unread}</span>` : null}
+            <span class=${status ? "v-meta hub-list-state" : "v-meta"}>${status || listTime(r.lastAt)}</span>
+          </span>
         </a>${items.length ? html`<${Menu} cls=${`inst-workspace inst-row-menu agent-menu${starred ? " is-favorite" : ""}`} fit=${true} topLayer=${true}
           ownerKey=${r.id} label=${t("agentRow.actions", v.title)} items=${items} triggerClass="icon-btn icon-btn-row"
           trigger=${styledMenus ? html`<span class="inst-menu-star" aria-hidden="true">${starred ? html`<${Icon} name="star" size=${14} />` : null}</span><span class="inst-menu-more" aria-hidden="true"><${Icon} name="more" size=${16} /></span>` : undefined} />` : null}
         ${items.length && context?.room === r.id ? html`<${Menu} key=${context.id} cls="agent-menu hub-room-context" fit=${true} topLayer=${true} ownerKey=${r.id}
           label=${t("agentRow.actions", v.title)} items=${items.map((it) => ({ ...it, onSelect: () => { setContext(null); it.onSelect(); } }))} context=${{ ...context, onClose: () => setContext(null) }} />` : null}</li>`;
   };
-  // M-4116: 「全部標為已讀」 heads the list while any row it shows has unread (the filter does not narrow it: all of them).
-  const unreadRows = onMarkRead ? listed.filter(unreadRow) : [];
-  const readAll = unreadRows.length ? html`<div class="hub-read-all"><button type="button" class="chip-btn icon-only hub-read-all-btn" onClick=${() => onMarkRead(unreadRows)}>
-    <${Icon} name="check" size=${12} />${tr("markAllRead")}</button></div>` : null;
-  return html`${readAll}${groupRooms(visible, q, favs).map((g) => g.key === "favorites"
+  return html`${groupRooms(visible, q, favs, current).map((g) => g.key === "favorites"
     // #1664: 最愛 — always open, its rows moved with ↑ ↓ in Edit, named in the page's language.
     // Its head is drawn as its neighbours' (「房間」, 「Agent」), with the Fleet's star before the name and its Edit after the count.
     ? html`<div key=${g.key} class=${`hub-room-group hub-room-favs${star?.editing ? " fav-editing" : ""}`} data-group="favorites" role="group" aria-label=${tv("favorites")}>
@@ -218,8 +240,6 @@ export function HubRoomRows({ rooms, q = "", current = null, href, onGo, star = 
         ${g.items.length > 1 ? html`<button type="button" class="chip-btn fav-edit" aria-pressed=${star.editing ? "true" : "false"} onClick=${() => star.setEditing(!star.editing)}>
           ${star.editing ? tv("favDone") : html`<${Icon} name="star" size=${12} />${tv("favEdit")}`}</button>` : null}</div>
       <ul class="hub-rooms" role="list">${g.items.map((r, i) => row(r, true, i, g.items.length))}</ul></div>`
-    : html`<div key=${g.key} class="hub-room-group" data-group=${g.key}>
-      <div class="inst-head"><h2 class="side-label">${tr(g.key === "rooms" ? "roomsGroup" : "agentsGroup")}</h2><span class="count">${g.items.length}</span></div>
-      <ul class="hub-rooms" role="list">${g.items.map((r) => row(r, false, 0, 0))}</ul></div>`)}
+    : section(g))}
     ${countArchived ? html`<button type="button" class="side-row" aria-expanded=${expanded} onClick=${() => setExpanded(!expanded)}>${closedChatText(expanded ? "hide" : "show", String(countArchived))}</button>` : null}`;
 }

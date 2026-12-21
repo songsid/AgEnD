@@ -50,23 +50,36 @@ function useStyle() {
 function StyleWait({ ready, retry }) {
   return html`<p role="status">${ht(ready === false ? "styleFailed" : "styleLoading")}</p>${ready === false ? html`<button type="button" class="btn" onClick=${retry}>${ht("retry")}</button>` : null}`;
 }
-function useTeams(client) {
+const isShedSection = (sec) => !!sec && !sec.ok && ((sec.status === 413 && sec.code === "size-limit") || (sec.status === 429 && sec.code === "backpressure"));
+function useTeams(client, { includeSettings = true, takeInitialSeed = null } = {}) {
   const [settings, setSettings] = useState(null);
   const [rows, setRows] = useState(null), [error, setError] = useState(null), [revision, setRevision] = useState(0), epoch = useRef(0);
   useEffect(() => {
     let live = true; const mine = ++epoch.current;
-    Promise.resolve().then(() => client.teams()).then(out => { if (!live || mine !== epoch.current) return;
-      if (out.ok) { setRows(Array.isArray(out.teams) ? out.teams : []); setError(null); } else setError(errorText(out));
-    }, () => { if (live && mine === epoch.current) setError(ht("failed")); });
-    if (client.teamSettings) Promise.resolve().then(() => client.teamSettings()).then(out => { if (live && mine === epoch.current && out.ok) setSettings(out.settings); }, () => {});
+    const seed = revision === 0 && typeof takeInitialSeed === "function" ? takeInitialSeed() : null;
+    if (seed?.teams && !isShedSection(seed.teams)) {
+      if (seed.teams.ok) { setRows(Array.isArray(seed.teams.teams) ? seed.teams.teams : []); setError(null); }
+      else setError(errorText(seed.teams));
+    } else {
+      Promise.resolve().then(() => client.teams()).then(out => { if (!live || mine !== epoch.current) return;
+        if (out.ok) { setRows(Array.isArray(out.teams) ? out.teams : []); setError(null); } else setError(errorText(out));
+      }, () => { if (live && mine === epoch.current) setError(ht("failed")); });
+    }
+    if (includeSettings && client.teamSettings) {
+      if (seed?.teamSettings && !isShedSection(seed.teamSettings)) {
+        if (seed.teamSettings.ok) setSettings(seed.teamSettings.settings);
+      } else {
+        Promise.resolve().then(() => client.teamSettings()).then(out => { if (live && mine === epoch.current && out.ok) setSettings(out.settings); }, () => {});
+      }
+    }
     const end = client.onSignedOut?.(() => { epoch.current++; setSettings(null); setRows([]); setError(ht("denied")); });
     const refresh = () => setRevision(n => n + 1); changes.add(refresh);
     return () => { live = false; epoch.current++; changes.delete(refresh); end?.(); };
-  }, [client, revision]);
+  }, [client, revision, includeSettings]);
   return { rows, settings, error, refresh: () => setRevision(n => n + 1) };
 }
-export function HubMyTeamsEntry({ client, person, active, onPick }) {
-  const { rows, error } = useTeams(client);
+export function HubMyTeamsEntry({ client, person, active, onPick, takeInitialSeed = null }) {
+  const { rows, error } = useTeams(client, { includeSettings: false, takeInitialSeed });
   if (rows === null || error) return null;
   const href = "/ui/hub?view=teams";
   return html`<a class=${`side-row${active ? " active" : ""}`} href=${href} aria-current=${active ? "page" : undefined}
@@ -93,8 +106,8 @@ export function TeamSuggestions({ client, kind = "person", teamId, disabled, onP
       onInput=${e => { epoch.current++; controller.current?.abort(); setQuery(e.target.value); setAnswer(null); setBusy(false); }}
       onKeyDown=${e => { if (e.key === "Enter") { e.preventDefault(); void search(); } }} /></label>
       <button type="button" class="btn hub-team-button" disabled=${disabled || busy || !searchablePeopleQuery(query)} onClick=${search}>${ht("search")}</button></div>
-    <p class="note" role="status">${busy ? ht("searching") : !answer ? ht(kind === "group" ? "groupHint" : "searchHint") : !answer.ok ? answer.status === 429 ? ht("busy") : ht("searchFailed") : hits.length ? "" : ht("noMatches")}</p>
-    ${hits.length ? html`<ul class="hub-team-hits">${hits.map(row => html`<li key=${row.id}><span class="grow"><strong>${row.name}</strong>${row.login ? html`<small class="note"> · ${row.login}</small>` : null}</span>
+    <p class="note" role="status">${busy ? ht("searching") : !answer ? ht(kind === "group" ? "groupHint" : "searchHint") : !answer.ok ? answer.status === 429 ? ht("busy") : ht("searchFailed") : answer.accountUnavailable ? pasteText("unavailable") : hits.length ? "" : ht("noMatches")}</p>
+    ${hits.length ? html`<ul class="hub-team-hits">${hits.map(row => html`<li key=${row.id}><span class="grow"><strong>${row.name}</strong>${row.fromDirectory ? html`<small class="note"> · ${pasteText("directory")}</small>` : null}${row.login ? html`<small class="note"> · ${row.login}</small>` : null}</span>
       <button type="button" class="btn hub-team-button" disabled=${disabled} aria-label=${ht("choose", row.name)} onClick=${() => { epoch.current++; controller.current?.abort(); onPick(row); setQuery(""); setAnswer(null); }}>${ht("pick")}</button></li>`)}</ul>` : null}
     ${kind === "person" && onPickMany && typeof client.teamResolve === "function" ? html`<${PeoplePaste} resolve=${(entries) => client.teamResolve(entries, teamId)}
       view=${(c) => ({ id: c?.id || "", name: c?.name || "", detail: [c?.login, c?.department].filter(Boolean).join(" · ") })}
@@ -185,8 +198,8 @@ function TeamEditor({ client, id, mode, onSaved, onBack, departments = true }) {
       <div class="hub-team-actions"><button type="button" class="btn hub-team-button" disabled=${busy} onClick=${() => setDeleting(false)}>${ht("cancel")}</button><button type="button" class="btn btn-danger hub-team-button" disabled=${busy} onClick=${remove}>${ht("delete")}</button></div></div>` : null}
   </section>`;
 }
-export function HubTeamsPage({ client, mode = "lead", person }) {
-  const [ready, retry] = useStyle(), { rows, settings, error, refresh } = useTeams(client), [selected, setSelected] = useState(null), me = personId(person);
+export function HubTeamsPage({ client, mode = "lead", person, takeInitialSeed = null }) {
+  const [ready, retry] = useStyle(), { rows, settings, error, refresh } = useTeams(client, { includeSettings: true, takeInitialSeed }), [selected, setSelected] = useState(null), me = personId(person);
   const shown = rows || [];
   return html`<div class="hub-teams"><p class="s-page-lead hub-page-lead">${ht(mode === "admin" ? "pageLead" : "myLead")}</p>
     ${!ready ? html`<${StyleWait} ready=${ready} retry=${retry} />` : html`<div class="s-section-layout">

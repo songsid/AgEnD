@@ -1,3 +1,5 @@
+import { ClaudeCredentialVault } from "../src/claude-credential-vault.js";
+import { defaultUsageTarget } from "../src/usage/default-usage-target.js";
 /**
  * M-4464: a setup-token profile's usage-only Claude sign-in (M-4298) uses the same controls as adding an account — open Claude's page, paste the code back —
  * not the web-terminal window (a one-time access code, a temporary public link). It still signs in only the usage folder; the profile's own folder (and the
@@ -225,6 +227,27 @@ describe("FleetManager: what a usage sign-in may touch", () => {
     expect(await yes.deps.checkAuth("claude-code", "Han2", true)).toBe("invalid");
     expect(existsSync(join(yes.dir, "credential-profiles", "claude-code-usage")), "a probe makes no folder").toBe(false);
   });
+  it.skipIf(process.platform === "darwin")("rechecks the Default revision and only refreshes usage after sign-in", () => {
+    const h = fleet(false);
+    h.fm.usageSigninOffered.mockRestore();
+    const vault = new ClaudeCredentialVault(h.dir);
+    const actor = { adapterId: "host", userId: "operator" }, value = "synthetic-" + "x".repeat(48);
+    try {
+      const original = vault.write(null, 0, { kind: "setup-token", value }, actor);
+      const profile = defaultUsageTarget(h.dir)!;
+      expect(h.deps.known("claude-code", profile, true)).toBe("exists");
+      expect(h.deps.allowed!("claude-code", profile, true)).toBe(true);
+      expect(h.deps.allowed!("claude-code", "default", true)).toBe(false);
+      h.deps.changed!({ backend: "claude-code", profile, usage: true, phase: "done" }, h.owner, true);
+      expect(h.usageRead).toHaveBeenCalledOnce();
+      for (const effect of [h.recovery, h.models, h.keepAlive]) expect(effect).not.toHaveBeenCalled();
+      expect(vault.metadata(null)).toEqual(original);
+      vault.write(null, 1, { kind: "setup-token", value: value + "next" }, actor);
+      expect(h.deps.known("claude-code", profile, true)).toBe("unknown");
+      expect(h.deps.allowed!("claude-code", profile, true)).toBe(false);
+    } finally { vault.close(); }
+  });
+
   function renewable() {
     const h = fleet(true);
     vi.spyOn(h.fm, "claudeCredentialMetadata").mockReturnValue({ profile: "Han2", source: "managed", kind: "setup-token", state: "verified" });
@@ -257,6 +280,48 @@ describe("FleetManager: what a usage sign-in may touch", () => {
       h.fm.getActiveUsageProviderIds = () => new Set([id]);
       return { ...h, fetch, press: (warned = true, current = () => true) => h.fm.refreshAccountUsage(id, 1, current, warned) };
     };
+
+    // M-4801 (spec choice, user 12-18 via M-4767): a plain refresh never spends model quota. The one paid step, the fixed
+    // Haiku fallback, runs only for the explicit, labelled press (the eligible full-view ↻, or Settings' Renew now), and
+    // once however often it is pressed. Plain: the panel's poll and Refresh all (the dashboard GET, with and without force),
+    // get_usage and get_usage(force) (the same snapshot), and a row press without the explicit action (compact ↻, an
+    // expanded compact card, and an older tab's renewIfDue, which the route maps to a plain press).
+    it("a plain refresh never spends quota; only the explicit, labelled press may, once", async () => {
+      const h = await panel();   // the usage sign-in has expired: due for renewal
+      const dashboard = (query: string) => new Promise<void>((resolve) => {
+        const res = { writeHead: vi.fn(), end: () => resolve() };
+        handleUsageRequest({ method: "GET", headers: {} } as unknown as import("node:http").IncomingMessage,
+          res as unknown as import("node:http").ServerResponse, new URL("http://localhost/api/ai-usage?keys=1" + query), h.fm);
+      });
+      for (const force of [false, true, false, true]) {
+        await getUsageSnapshot(force, h.fm.getActiveUsageProviderIds());   // get_usage / get_usage(force)
+        await dashboard(force ? "&force=1" : "");                            // the poll / Refresh all
+        await vi.advanceTimersByTimeAsync(31_000);
+      }
+      for (let i = 0; i < 3; i++) {
+        expect(await h.press(false)).not.toBeNull();   // compact ↻, expanded compact card, an older tab's renewIfDue
+        await vi.advanceTimersByTimeAsync(31_000);
+      }
+      expect(h.fallback).not.toHaveBeenCalled();
+      // The explicit press: twice at once, then again, still a single paid request. (The fallback renews the grant.)
+      h.fallback.mockImplementation(async () => { h.save(Date.now() + 8 * 3_600_000); return { code: 0 }; });
+      const [a, b] = await Promise.all([h.press(true), h.press(true)]);
+      expect([a?.result, b?.result].filter(Boolean)).toContain("renewed");
+      expect(h.fallback).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(31_000);
+      await h.press(false);
+      await getUsageSnapshot(true, h.fm.getActiveUsageProviderIds());
+      expect(h.fallback).toHaveBeenCalledOnce();
+      // Due again, and this time the fallback is slow and doesn't renew: Settings' Renew now and the row's explicit press
+      // overlapping still make one paid request (the account's reservation), not one each.
+      h.save(Date.now() - 1000);
+      await vi.advanceTimersByTimeAsync(31_000);
+      h.fallback.mockImplementation(() => new Promise(resolve => setTimeout(() => resolve({ code: 0 }), 1_000)));
+      const both = Promise.all([h.renew(), h.press(true)]);
+      await vi.advanceTimersByTimeAsync(2_000);
+      await both;
+      expect(h.fallback).toHaveBeenCalledTimes(2);
+    });
 
     it("reports a healthy login's full-round cooldown without renewing or reading twice", async () => {
       const h = await panel();
@@ -385,14 +450,14 @@ describe("FleetManager: what a usage sign-in may touch", () => {
           state: mode === "disconnected" ? "not-connected" : mode === "needs replacement" ? "needs-replacement" : "verified" });
       }
       const session = h.fm.webSessions.create({ tier: "admin", surface: "local", label: "test", tokenEpoch: tokenEpoch("scratch-token") });
-      const row = await new Promise<{ renewOnRefresh?: boolean; needsUsageSignin?: boolean; usageSigninMismatch?: boolean }>(resolve => {
+      const row = await new Promise<{ canRenewUsageSignin?: boolean; needsUsageSignin?: boolean; usageSigninMismatch?: boolean }>(resolve => {
         const req = { method: "GET", headers: { cookie: "agend_session=" + session.sessionId } };
         const res = { writeHead: vi.fn(), end: (body: string) => resolve(JSON.parse(body).providers[0]) };
         handleUsageRequest(req as import("node:http").IncomingMessage, res as unknown as import("node:http").ServerResponse,
           new URL("http://localhost/api/ai-usage?keys=1"), h.fm);
       });
       const due = mode === "expired" || mode === "due";
-      expect(row.renewOnRefresh).toBe(due ? true : undefined);
+      expect(row.canRenewUsageSignin).toBe(due ? true : undefined);
       expect(row.usageSigninMismatch).toBe(mode === "different seat" ? true : undefined);
       expect(row.needsUsageSignin).toBe(mode === "missing" ? true : undefined);
       const result = await h.press(true); // Even a stale or forged opt-in must pass the live check.
@@ -400,7 +465,7 @@ describe("FleetManager: what a usage sign-in may touch", () => {
       expect(h.status).toHaveBeenCalledTimes(due || mode === "unknown expiry" ? 1 : 0);
       if (mode === "ended") expect(result.result).toBe("ended");
       expect(result.providers[0].usageSigninMismatch).toBe(mode === "different seat" ? true : undefined);
-      expect(result.providers[0].renewOnRefresh).toBe(due ? true : undefined);
+      expect(result.providers[0].canRenewUsageSignin).toBe(due ? true : undefined);
       expect(h.fetch).toHaveBeenCalledOnce();
     });
 
@@ -413,7 +478,7 @@ describe("FleetManager: what a usage sign-in may touch", () => {
       });
       const result = await h.press();
       expect(h.fallback).not.toHaveBeenCalled();
-      expect(result.providers[0]).not.toHaveProperty("renewOnRefresh");
+      expect(result.providers[0]).not.toHaveProperty("canRenewUsageSignin");
     });
 
     it.each([["success", "renewed"], ["blanked", "ended"], ["error", "pending"]])(
@@ -459,6 +524,46 @@ describe("FleetManager: what a usage sign-in may touch", () => {
       } finally { release(); await disconnect; }
     });
 
+    it("expands idle defaults only for an admin session, including a targeted press", async () => {
+      const h = fleet(false);
+      vi.stubEnv("AGEND_HOME", h.dir);
+      const { bindGuestRequest } = await import("../src/web-guest-access.js");
+      const ids = ["codex", "grok", "kiro", "muse", "antigravity", "other"];
+      const providers = ids.map(id => ({ id, name: id, fetch: vi.fn(async () => ({
+        status: "ok" as const, metrics: id === "muse" ? [] : [{ label: "Weekly", type: "percent" as const, used: 14 }],
+      })) }));
+      setUsageProvidersForTests(providers);
+      setUsageFetcherForTests(null);
+      h.fm.getActiveUsageProviderIds = () => new Set(["grok"]);
+      const view = async (who: "admin" | "read" | "guest" | "public" | "fixed" | "fixed-read") => {
+        const remote = who === "public" || who.startsWith("fixed"), exposureId = "e".repeat(32);
+        const session = h.fm.webSessions.create({ tier: who === "read" || who === "fixed-read" ? "read" : "admin",
+          surface: remote ? "gateway" : "local", ...(remote ? { exposureId } : {}), label: "test", tokenEpoch: tokenEpoch("scratch-token") });
+        const req = { method: "GET", headers: { cookie: (remote ? "__Host-" : "") + "agend_session=" + session.sessionId } };
+        if (remote) {
+          const { bindGatewayRequest } = await import("../src/web-request-context.js");
+          bindGatewayRequest(req as never, { surface: "gateway", exposureId, expectedOrigin: "https://test.example", isCurrent: () => true,
+            ...(who.startsWith("fixed") ? { named: true } : {}) });
+        }
+        if (who === "guest") bindGuestRequest(req, { owner: { adapterId: "test", userId: "guest" }, scope: () => new Set<string>(), current: () => true });
+        return new Promise<string[]>(resolve => {
+          const res = { writeHead: vi.fn(), end: (body: string) => resolve(JSON.parse(body).providers.map((p: ProviderUsage) => p.id)) };
+          handleUsageRequest(req as import("node:http").IncomingMessage, res as unknown as import("node:http").ServerResponse,
+            new URL("http://localhost/api/ai-usage?keys=1&admin=1"), h.fm);
+        });
+      };
+      expect(await view("admin")).toEqual(["codex", "grok", "kiro", "antigravity"]);
+      expect(await h.fm.refreshAccountUsage("codex", 1, () => true, false, false)).toBeNull();
+      expect(await h.fm.refreshAccountUsage("codex", 1, () => true, false, true)).toMatchObject({ providers: [{ id: "codex" }] });
+      expect(await h.fm.refreshAccountUsage("other", 1, () => true, false, true)).toBeNull();
+      expect(await h.fm.refreshAccountUsage("kiro", 1, () => false, false, true)).toBeNull();
+      for (const who of ["guest", "read", "public", "fixed-read"] as const) expect(await view(who)).toEqual(["grok"]);
+      // M-4753: the admin's fixed (named) link sees what the local dashboard does; the temporary link ("public") does not.
+      expect(await view("fixed")).toEqual(["codex", "grok", "kiro", "antigravity"]);
+      expect((await getUsageSnapshot(false, h.fm.getActiveUsageProviderIds())).providers.map(p => p.id)).toEqual(["grok"]);
+      expect(providers.map(p => p.fetch.mock.calls.length)).toEqual([2, 1, 1, 1, 1, 1]);
+    });
+
     it("marks only eligible Claude rows in an admin session, without changing the shared rows", async () => {
       const h = await panel();
       const rows = ["claude:Han2", "codex:Han2", "claude:other"].map(id => ({ id, profile: "Han2" }));
@@ -467,9 +572,9 @@ describe("FleetManager: what a usage sign-in may touch", () => {
         return h.fm.accountUsageForPanel({ method: "GET", headers: { cookie: "agend_session=" + session.sessionId } },
           new URL("http://localhost/api/ai-usage"), rows);
       };
-      expect(view("admin").map((row: any) => row.renewOnRefresh)).toEqual([true, undefined, undefined]);
+      expect(view("admin").map((row: any) => row.canRenewUsageSignin)).toEqual([true, undefined, undefined]);
       expect(view("read")).toEqual(rows);
-      expect(rows[0]).not.toHaveProperty("renewOnRefresh");
+      expect(rows[0]).not.toHaveProperty("canRenewUsageSignin");
       rememberSeat("Han2", "different");
       expect(view("admin").map((row: any) => row.usageSigninMismatch)).toEqual([true, undefined, undefined]);
       expect(view("read")).toEqual(rows);
@@ -505,13 +610,22 @@ describe("FleetManager: what a usage sign-in may touch", () => {
       expect(h.fetch).toHaveBeenCalledOnce();
     });
 
-    it.each(["healthy", "unwarned", "other CLI", "other mode", "missing", "ended"])("refreshes without manual renewal for %s", async mode => {
+    it.each([-1, 120_000])("plain refresh checks a due login for free (expiry offset %i)", async offset => {
+      const h = await panel();
+      h.save(Date.now() + offset);
+      expect(await h.press(false)).toMatchObject({ result: "pending" });
+      expect(h.status).toHaveBeenCalledOnce();
+      expect(h.fallback).not.toHaveBeenCalled();
+      expect(h.fetch).toHaveBeenCalledOnce();
+    });
+
+    it.each(["healthy", "other CLI", "other mode", "missing", "ended"])("refreshes without manual renewal for %s", async mode => {
       const h = await panel(mode === "other CLI" ? "codex:Han2" : "claude:Han2");
       if (mode === "healthy") h.save(Date.now() + 3_600_000);
       if (mode === "other mode") h.fm.claudeCredentialMetadata.mockReturnValue(null);
       if (mode === "missing") rmSync(h.file);
       if (mode === "ended") h.save(0);
-      expect(await h.press(mode !== "unwarned")).toMatchObject({ result: mode === "ended" ? "ended" : null });
+      expect(await h.press(true)).toMatchObject({ result: mode === "ended" ? "ended" : null });
       expect(h.status).not.toHaveBeenCalled();
       expect(h.fallback).not.toHaveBeenCalled();
       expect(h.fetch).toHaveBeenCalledOnce();
@@ -796,6 +910,15 @@ describe("the route: ?backend=claude-code&profile=<name>&usage=1", () => {
     vi.useRealTimers();
     return { ...h, call };
   }
+  it("accepts a revision-bound Default only for the Claude usage flow", async () => {
+    const h = await http();
+    const profile = "@default-12345678-1234-1234-1234-123456789abc-3";
+    const base = "?backend=claude-code&profile=" + encodeURIComponent(profile);
+    expect((await h.call(base)).status).toBe(404);
+    expect((await h.call(base + "&usage=1", { operation: "start", backend: "claude-code" })).status).toBe(200);
+    expect(h.transportFor).toHaveBeenCalledWith({ backend: "claude-code", profile, usage: true });
+    expect(h.add).not.toHaveBeenCalled();
+  });
   it("reads and starts the usage sign-in of that account (the transport is built for the usage folder)", async () => {
     const h = await http();
     const read = await h.call("?backend=claude-code&profile=Han2&usage=1");

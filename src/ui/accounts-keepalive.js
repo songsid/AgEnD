@@ -29,6 +29,7 @@ register("accountsKeepAlive", {
     standby: "On standby: its agents renew this sign-in while they work. Keep connection alive checks it once they've all been idle for an hour, and takes over when no agent uses this account.",
     standby_named: "On standby: its agents ({0}) renew this sign-in while they work. Keep connection alive checks it once they've all been idle for an hour, and takes over when no agent uses this account.",
     idle_look: "Checked {0} while they were all idle: still signed in.",
+    codexInUse: "An agent is still using this account.",
     takeover: "No agent uses this account now. Keep connection alive takes over at its next check, within the hour.",
     standby_launched: "On standby: {0} still run on this sign-in (they started before their account setting changed) and renew it while they work. Keep connection alive checks it once they've all been idle for an hour, and takes over when they stop using it.",
     on: "Keep connection alive is on.", off: "Keep connection alive is off.", failed: "That didn't work. Try again.",
@@ -47,6 +48,7 @@ register("accountsKeepAlive", {
     standby: "待命中：它的 Agent 運作時會自行續期這個登入。它們都閒置一小時後，保持連接會檢查這個登入，沒有 Agent 使用這個帳號時就由它接手。",
     standby_named: "待命中：它的 Agent（{0}）運作時會自行續期這個登入。它們都閒置一小時後，保持連接會檢查這個登入，沒有 Agent 使用這個帳號時就由它接手。",
     idle_look: "{0} 在它們都閒置時檢查過：仍然登入中。",
+    codexInUse: "這個帳號仍有 Agent 在使用。",
     takeover: "現在沒有 Agent 使用這個帳號。保持連接會在一小時內的下次檢查接手。",
     standby_launched: "待命中：{0} 仍在使用這個登入（它們在帳號設定改變前就已啟動），運作時會自行續期。它們都閒置一小時後，保持連接會檢查這個登入，它們不再使用時就由它接手。",
     on: "已開啟保持連接。", off: "已關閉保持連接。", failed: "沒有成功，請再試一次。",
@@ -124,9 +126,10 @@ export function KeepAliveControl({ row, onSaved }) {
   // The row's agent line reads each agent's setting; keptBy names the agents running on this sign-in as launched (one
   // started before its setting changed still uses it): those are named, not "takes over".
   const kept = Array.isArray(k.keptBy) && k.keptBy.length ? k.keptBy.join(", ") : "";
-  const takeover = k.enabled && k.lastOutcome === "in_use" && unused && !kept;
+  const codexInUse = row.backend === "codex" && k.enabled && k.lastOutcome === "in_use";
+  const takeover = !codexInUse && k.enabled && k.lastOutcome === "in_use" && unused && !kept;
   const standby = k.enabled && k.lastOutcome === "in_use" && row.backend === "claude-code" && !takeover;
-  const last = k.enabled && k.lastAt && k.lastOutcome && !standby && !takeover ? tk("last", stamp(k.lastAt), tk(`o_${k.lastOutcome}`)) : null;
+  const last = !codexInUse && k.enabled && k.lastAt && k.lastOutcome && !standby && !takeover ? tk("last", stamp(k.lastAt), tk(`o_${k.lastOutcome}`)) : null;
   const bad = k.lastOutcome === "needs_sign_in";
   return html`<div class="s-account-keepalive" data-keepalive=${k.enabled ? "on" : "off"}>
     ${/* Ridge #3321 S10: an on/off feature is the shared switch (s-ui-toggle), as Hub membership and web authority; the paid fallback stays a checkbox. */ ""}
@@ -137,6 +140,7 @@ export function KeepAliveControl({ row, onSaved }) {
       <span>${tk("fallback")}</span></label><${InfoTip} text=${tk("fallbackHint")} name=${tk("fallback")} /></span>` : null}
     ${k.planType ? html`<small class="s-keepalive-plan">${tk("plan", k.planType)}</small>` : null}
     ${last ? html`<small class=${`s-keepalive-last${bad ? " is-bad" : ""}`}>${last}</small>` : null}
+    ${codexInUse ? html`<small class="s-keepalive-last">${tk("codexInUse")}</small>` : null}
     ${takeover ? html`<small class="s-keepalive-last s-keepalive-takeover">${tk("takeover")}</small>` : null}
     ${standby ? html`<small class="s-keepalive-last s-keepalive-standby">${kept ? tk(unused ? "standby_launched" : "standby_named", kept) : tk("standby")}</small>` : null}
     ${standby && k.idleLookAt ? html`<small class="s-keepalive-last s-keepalive-idle-look">${tk("idle_look", stamp(k.idleLookAt))}</small>` : null}

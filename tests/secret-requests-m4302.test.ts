@@ -9,6 +9,8 @@ import { EventEmitter } from "node:events";
 import { existsSync, lstatSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { hubReception } from "../src/hub-secret-policy.js";
+import { queueAgentSecretNotice } from "../src/agent-secret-notice.js";
 import { AgentSecretStore } from "../src/agent-secret-store.js";
 const logged: unknown[] = [];
 vi.mock("node:child_process", async original => ({ ...await original<typeof import("node:child_process")>(),
@@ -187,7 +189,8 @@ function discordLike(rec: Rec): ChannelAdapter {
     on() { return this; },
   } as unknown as ChannelAdapter;
 }
-function fleet(opts: { windows?: boolean } = {}) {
+function fleet(opts: { windows?: boolean; instance?: string } = {}) {
+  const instance = opts.instance ?? "w";
   const dir = scratch(), work = scratch();
   const fm = new FleetManager(dir);
   fleets.push(fm);
@@ -195,13 +198,13 @@ function fleet(opts: { windows?: boolean } = {}) {
   const rec: Rec = { sends: [], edits: [] };
   const adapter = discordLike(rec);
   const channel = { id: "dc", type: "discord", mode: "topic", bot_token_env: "X", group_id: "guild", access: { mode: "locked", allowed_users: ["ann", "bob"], max_pending_codes: 0, code_expiry_minutes: 0 } } as unknown as ChannelConfig;
-  any.fleetConfig = { channels: [channel], defaults: {}, instances: { w: { working_directory: work, topic_id: "42", channel_id: "dc", ...(opts.windows ? { runtime: "windows" } : {}) } } };
+  any.fleetConfig = { channels: [channel], defaults: {}, instances: { [instance]: { working_directory: work, topic_id: "42", channel_id: "dc", ...(opts.windows ? { runtime: "windows" } : {}) } } };
   const world = new AdapterWorld("dc", adapter, new AccessManager(channel.access as any, join(dir, "access.json")), channel);
   world.botUserId = "bot-self";
   any.worlds.set("dc", world);
   any.adapter = adapter;
   const answers: any[] = [];
-  any.instanceIpcClients.set("w", { send: (m: unknown) => { answers.push(m); return true; } });
+  any.instanceIpcClients.set(instance, { send: (m: unknown) => { answers.push(m); return true; } });
   any.getInstanceIdle = () => true; any.clearCancelButton = () => {}; any.reactDone = () => {};
   any.deliverToInstance = vi.fn(async () => true);
   const notices: Array<{ set: any; key: string; text: string }> = [];
@@ -211,16 +214,16 @@ function fleet(opts: { windows?: boolean } = {}) {
   any.emitSseEvent = (event: string, data: any) => { sse.push({ event, data }); realEmit(event, data); };
   const reply = async (args: Record<string, unknown>) => {
     const before = answers.length;
-    await any.handleOutboundFromInstance("w", { tool: "reply", args: { chat_id: "guild", ...args }, fleetRequestId: `r${before}` });
+    await any.handleOutboundFromInstance(instance, { tool: "reply", args: { chat_id: "guild", ...args }, fleetRequestId: `r${before}` });
     await vi.waitFor(() => expect(answers.length).toBeGreaterThan(before));
     return answers[answers.length - 1];
   };
-  return { fm, any, rec, sse, notices, reply, work, dir };
+  return { fm, any, rec, sse, notices, reply, work, dir, instance };
 }
 const askIdOf = (rec: Rec) => String(rec.sends.at(-1)!.opts.replyButtons[0].id).slice(SECRET_ASK_BUTTON_PREFIX.length);
 function everywhere(h: ReturnType<typeof fleet>) {
   for (const [what, v] of [["sends", h.rec.sends], ["edits", h.rec.edits], ["sse", h.sse], ["notices", h.notices], ["logs", logged]] as const) expect(JSON.stringify(v), what).not.toContain(CANARY);
-  const history = join(h.dir, "workspaces", "w", "web-chat.json");
+  const history = join(h.dir, "workspaces", h.instance, "web-chat.json");
   if (existsSync(history)) expect(readFileSync(history, "utf8")).not.toContain(CANARY);
 }
 
@@ -317,6 +320,49 @@ describe("§4.1 the fleet: reply { secret_request }", () => {
 });
 
 describe("§4.1 the fleet: the answer", () => {
+  it("requests, uses and retires a secret for a mixed-script instance", async () => {
+    const instance = "demo-開發-t123", h = fleet({ instance });
+    const answer = await h.reply({ text: "Token", secret_request: { name: "gh", for: "Ann@dc#ann" } });
+    expect(answer.error).toBeUndefined();
+    expect(await h.fm.answerSecretRequest(askIdOf(h.rec), { adapterId: "dc", userId: "ann" }, CANARY)).toMatchObject({ ok: true });
+    const store = new AgentSecretStore(h.dir, instance);
+    expect(store.use("gh").fields.raw).toBe(CANARY);
+    const policy = hubReception(store, () => ({ directProof: true, roomProof: false }));
+    const prior = policy.reset();
+    policy.update({ ...prior, mode: "direct" }, () => true);
+    h.fm.resetHubReception(instance, h.any.fleetConfig.instances[instance]);
+    expect(policy.current()).toMatchObject({ mode: "off", generation: expect.not.stringMatching(prior.generation) });
+    h.any.updateTrial = {};
+    expect(() => h.fm.assertInstanceRemovable(instance)).toThrow();
+    h.any.updateTrial = null;
+    h.fm.commitInstanceRemoval(instance, () => {});
+    expect(existsSync(store.directory)).toBe(false);
+    everywhere(h);
+  });
+
+  it("drains notices once and stays quiet on idle ticks for Chinese and mixed IDs", () => {
+    const instance = "測試", h = fleet({ instance });
+    h.any.fleetConfig.instances["qa-審查-t456"] = {};
+    new AgentSecretStore(h.dir, "ascii").put("key", CANARY, { savedBy: "owner" });
+    const deliver = vi.fn();
+    h.any.deliverOwnerNotice = deliver;
+    vi.useFakeTimers();
+    h.any.startAgentSecrets(h.any.fleetConfig);
+    try {
+      vi.advanceTimersByTime(10_000);
+      expect(JSON.stringify(logged)).not.toContain("could not send an agent secret notice");
+      const store = new AgentSecretStore(h.dir, instance);
+      store.put("key", CANARY, { savedBy: "owner" });
+      queueAgentSecretNotice(store, { kind: "split", name: "key", fields: ["value"] });
+      vi.advanceTimersByTime(20_000);
+      expect(deliver).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(instance));
+      expect(JSON.stringify(deliver.mock.calls)).not.toContain(CANARY);
+      expect(JSON.stringify(logged)).not.toContain("could not send an agent secret notice");
+    } finally {
+      clearInterval(h.any.secretNoticeTimer);
+    }
+  });
+
   it("its person answers: saved 0600, the agent told how to use it, the card edited, the web chat's ask saved", async () => {
     const h = fleet();
     await h.reply({ text: "I need a token.", secret_request: { name: "gh", for: "Ann@dc#ann" } });

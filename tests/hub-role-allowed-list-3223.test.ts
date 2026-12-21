@@ -6,7 +6,7 @@ import type {HubGroupPolicy} from "../src/hub/group-policy/model.js";
 import {evaluateRolePolicy} from "../src/hub/roles/evaluate.js";
 import {heldRoleBundle,checkRoleChange} from "../src/hub/roles/delegation.js";
 import {planRoleChange} from "../src/hub/roles/change.js";
-import {parseRolePolicy} from "../src/hub/roles/model.js";
+import {BUILTIN_ROLE_IDS,parseRolePolicy} from "../src/hub/roles/model.js";
 const root={realm:"corp",objectId:randomUUID()},group={realm:"corp",objectId:randomUUID()};
 function fixture(){const old:HubGroupPolicy={realm:"corp",generation:"g1",revision:3,state:"enabled",groups:[{group,dn:"CN=Members",allow:["ask_agents","pair_fleet"],maxFleets:4}],people:[{person:root,name:"Root",allow:[],maxFleets:0}],denies:[]};return convertGroupPolicy(old,{root,now:100,rolesActive:true});}
 it("round-trips carried rules without changing roles, assignment provenance or role mode",()=>{
@@ -42,13 +42,18 @@ it("carries the nested opt-in through conversion, edits and live checks without 
  expect(() => parseRolePolicy(changed)).toThrow();
 });
 it("treats switching to nested as a grant increase for a nested administrator", () => {
- const before = fixture(), draft = projectRoleAllowedList(before);
+ const before = fixture();
+ before.assignments.push({id:"aux", roleId:BUILTIN_ROLE_IDS.admin, subject:{kind:"person",person:root},
+   scope:{kind:"hub"}, maxFleets:0, startsAt:0, expiresAt:null, assignedBy:root, assignedAt:100});
+ const draft = projectRoleAllowedList(before);
  draft.groups[0]!.includeNested = true;
  const after = mergeRoleAllowedList(before,draft,root);
  expect(() => planRoleChange(before,after,root,100)).toThrow();
  const plan = planRoleChange(before,after,root,100,{allowCarriedSelfUse:true});
  const facts = {kind:"complete" as const,person:root,groups:[],nestedGroups:[group.objectId],observedAt:100};
  const bundle = heldRoleBundle(before,root,facts,100,root);
- expect(checkRoleChange(plan,bundle)).toBe("self-target");
- expect(checkRoleChange(plan,bundle,{allowOwnGroupIncrease:true})).toBe("allow");
+ expect(checkRoleChange(plan,bundle)).toBe("allow");
+ const auxiliary = heldRoleBundle(before,root,facts,100,{realm:"corp",objectId:randomUUID()});
+ expect(auxiliary.administrator).toBe(true);
+ expect(checkRoleChange(plan,auxiliary)).toBe("self-target");
 });

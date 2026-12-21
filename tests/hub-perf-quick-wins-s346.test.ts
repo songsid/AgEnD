@@ -12,6 +12,9 @@ import { HUB_MCP_SCOPES } from "../src/hub/mcp/auth.js";
 import { HUB_UI_MODULES } from "../src/hub/http/compose.js";
 import { directUnread, directUnreadIn } from "../src/hub/rooms/direct-view.js";
 import { person, s3bRig } from "./helpers/hub-s3b-rig.js";
+import { groupPolicyMigration, createHubGroupPolicyStore, inspectHubGroupPolicyBinding } from "../src/hub/group-policy/store.js";
+import { HUB_GROUP_RESOURCES_MIGRATION } from "../src/hub/group-policy/resources.js";
+import { createHubGroupAuthorization } from "../src/hub/group-policy/authorization.js";
 import { HubCore } from "../src/hub/http/core.js";
 import { HubTransportStore } from "../src/hub/store.js";
 import { agentPolicyDigest } from "../src/hub/representative.js";
@@ -43,12 +46,31 @@ async function world(n: number) {
 const countTransactions = async (r: Rig, run: () => Promise<unknown>) => {
   let transactions = 0, atomics = 0;
   const orig = r.httpDeps.uow.atomic.bind(r.httpDeps.uow);
-  const uow = vi.spyOn(r.httpDeps.uow, "atomic").mockImplementation(((work: any) => {
+  const uow = vi.spyOn(r.httpDeps.uow, "atomic").mockImplementation(((work: any, mode?: "deferred") => {
     atomics++; if (!r.db.inTransaction) transactions++;
-    return orig(work);
+    return orig(work, mode);
   }) as any);
   try { await run(); return { transactions, atomics }; } finally { uow.mockRestore(); }
 };
+
+it("uses at most four top-level transactions for the entire routine direct history GET", async () => {
+  const { r, a, rooms } = await world(1);
+  const path = `/hub/v1/rooms/${rooms[0]}/messages`;
+  const text = "one complete history page";
+  expect((await r.call(a, "POST", path, { idempotencyKey: randomUUID(), text })).status).toBe(200);
+  for (const query of ["", "?after=0"]) {
+    const before = r.audits.length;
+    const counts = await countTransactions(r, async () => {
+      const response = await r.call(a, "GET", path + query);
+      expect(response.status).toBe(200);
+      expect(response.json.room.id).toBe(rooms[0]);
+      expect(response.text).toContain(text);
+    });
+    expect(r.audits).toHaveLength(before);
+    expect(counts.transactions).toBeGreaterThan(0);
+    expect(counts.transactions).toBeLessThanOrEqual(4);
+  }
+});
 
 describe("F5: the v2 rooms list", () => {
   it("runs the same number of transactions for 2 and for 8 direct rooms", async () => {
@@ -158,7 +180,7 @@ describe("F15: /ui/js", () => {
     const first = await w.r.call(null, "GET", path);
     expect(first.status).toBe(200);
     const etag = first.headers.get("etag")!;
-    expect(etag).toMatch(/^"[A-Za-z0-9_-]{43}"$/);
+    expect(etag).toMatch(/^"[A-Za-z0-9_-]{43}(?:-(?:br|gz))?"$/);
     expect(first.headers.get("cache-control")).toBe("no-cache");
     const again = await w.r.call(null, "GET", path);
     expect(again.status).toBe(200); expect(again.text).toBe(first.text); expect(again.headers.get("etag")).toBe(etag);
@@ -177,7 +199,7 @@ describe("F10: MCP requests", () => {
   const clients: Client[] = [];
   afterEach(async () => { for (const c of clients.splice(0)) await c.close(); });
   async function mcpWorld(agents: number) {
-    let now = Date.now(); const r = await s3bRig({ now: () => now }); rigs.push(r);
+    const at = Date.now(), now = () => at; const r = await s3bRig({ now, realAudit: true }); rigs.push(r);
     const member = r.addPerson("member", "Example Person");
     const admin = await r.signIn("admin"), browser = await r.signIn("member");
     const current = await r.call(admin, "GET", "/hub/v1/admin/ai-apps");
@@ -201,22 +223,40 @@ describe("F10: MCP requests", () => {
     const client = new Client({ name: "S-346 rig", version: "1" }); clients.push(client);
     await client.connect(new StreamableHTTPClientTransport(new URL(r.base + "/mcp"), { requestInit: { headers: { Authorization: `Bearer ${credentials.access_token}` } } }));
     const call = async (name: string) => JSON.parse(((await client.callTool({ name, arguments: {} })).content as { text: string }[])[0]!.text);
+    const group = randomUUID(), audit = r.auditStore!, active = () => true;
+    groupPolicyMigration(r.hubId, "corp", "generation-1").up(r.db);
+    HUB_GROUP_RESOURCES_MIGRATION.up(r.db);
+    Object.assign(r.directory, { groupPolicy: "ad-direct-guid", readPolicyGroups: async (person: typeof member) =>
+      ({ kind: "complete", person, groups: [group], observedAt: now() }) });
+    const policy = createHubGroupPolicyStore({ db: r.db, hubId: r.hubId, realm: "corp", generation: "generation-1",
+      directory: r.directory, audit, current: active, now });
+    policy.replace({ ...policy.read(), state: "enabled", groups: [{ group: { realm: "corp", objectId: group },
+      dn: "CN=Example,DC=example,DC=test", allow: ["ask_agents"], maxFleets: 2 }] }, r.admin, { requestId: randomUUID(), current: active });
+    r.httpDeps.groups = createHubGroupAuthorization({ db: r.db, administrator: r.admin, policy: () => policy,
+      binding: () => inspectHubGroupPolicyBinding(r.db, r.hubId, "corp", "generation-1"), audit, current: active, now,
+      version: () => r.store.read().revocationVersion, advanceAuthorization: () => {}, refreshAuthorization: () => {} });
     return { r, call };
   }
-  it("hub_agent_list reads agent intros in one transaction and resolves the app once per request", async () => {
-    const one = await mcpWorld(1), five = await mcpWorld(5);
-    const measure = async (w: Awaited<ReturnType<typeof mcpWorld>>) => {
-      const tokens = vi.spyOn(Database.prototype, "prepare");
-      const counts = await countTransactions(w.r, async () => { expect((await w.call("hub_agent_list")).data.agents.length).toBeGreaterThan(0); });
-      const tokenReads = tokens.mock.calls.filter(([sql]) => String(sql).includes("FROM hub_mcp_tokens")).length;
-      const appReads = tokens.mock.calls.filter(([sql]) => String(sql).includes("FROM hub_mcp_apps WHERE id=?")).length;
-      tokens.mockRestore(); return { ...counts, tokenReads, appReads };
-    };
-    const a = await measure(one), b = await measure(five);
-    console.log("F10", { one: a, five: b });
-    // Base 46e5235c0: 116 / 120 transactions for 1 / 5 agents (one per agent for its intro), 38 token and 44 app reads.
-    // Now: the same count for 1 and 5 agents, and the second app resolution plus the split token/app reads are gone.
-    expect(b.transactions).toBe(a.transactions);
-    expect(a.transactions).toBeLessThan(116); expect(a.tokenReads).toBeLessThan(38); expect(a.appReads).toBeLessThan(44);
+  it("hub_agent_list bounds bearer checks and avoids routine allow audits with group policy enabled", async () => {
+    for (const n of [1, 5, 20]) {
+      const w = await mcpWorld(n);
+      const list = async () => expect((await w.call("hub_agent_list")).data.agents).toHaveLength(n);
+      const audit = vi.spyOn(w.r.auditStore!, "appendInTransaction");
+      await list(); // The first use must still record asker provenance.
+      expect(audit).toHaveBeenCalled();
+      audit.mockClear();
+      const sql = vi.spyOn(Database.prototype, "prepare");
+      const counts = await countTransactions(w.r, list);
+      const reads = (pattern: RegExp) => sql.mock.calls.filter(([query]) => pattern.test(String(query))).length;
+      const tokenReads = reads(/FROM hub_mcp_tokens/i), appReads = reads(/FROM hub_mcp_apps WHERE id/i);
+      sql.mockRestore();
+      const audits = audit.mock.calls.length;
+      audit.mockRestore();
+      console.log("F10", { agents: n, ...counts, tokenReads, appReads, audits });
+      expect(counts.transactions).toBeLessThanOrEqual(6);
+      expect(tokenReads).toBeLessThanOrEqual(4);
+      expect(appReads).toBeLessThanOrEqual(4);
+      expect(audits).toBe(0);
+    }
   });
 });

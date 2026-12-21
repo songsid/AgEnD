@@ -31,6 +31,8 @@ beforeAll(async () => {
   p = page({ url: "http://127.0.0.1:19280/ui/fleet/org" });
   (globalThis as any).fetch = async (url: string) => ({ ok: true, status: 200, json: async () => (url === "/ui/org" ? orgAnswer : {}) });
   app = await import("/assets/app-store.js");
+  // Mirror the authenticated chat boot without loading it on the public Office page.
+  app.appStore.set({ cliProductMark: (await import("/ui/js/cli-picker.js")).CliProductMark });
   nav = await import("/assets/app-nav.js");
   nav.startRouter(p.window);
   fleet = await import("/ui/js/panel-fleet.js");
@@ -179,6 +181,7 @@ describe("the canvas on the page", () => {
     expect(svg().getAttribute("aria-label")).toContain("Enter opens a chat");
     expect(card("atlas").getAttribute("class")).toContain("lead");
     expect(card("quill").getAttribute("aria-label")).toBe("quill — Working · Codex. Open chat");
+    expect(card("quill").querySelector(".oc-cli .cli-product-mark").getAttribute("data-cli")).toBe("codex");
     expect(card("quill").getAttribute("class")).toContain("st-working");
     expect(card("tide").getAttribute("class")).toContain("st-crashed");
     expect(p.root.querySelectorAll(".oc-team").map((g: any) => g.getAttribute("data-team"))).toEqual(["Platform", "Web", "Research", "Empty", C.REST_KEY]);

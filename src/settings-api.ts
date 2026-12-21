@@ -27,7 +27,7 @@ import { applyAppearanceChanges, applyGuestsPatch, applyVerifiedAuthorityPatch, 
 import { mbText, servedCeilingBytes, uploadLimits } from "./web-upload.js";
 import { APPEARANCE_BOUNDS, APPEARANCE_DEFAULTS, effectiveAppearanceLimits } from "./web-appearance-limits.js";
 import { permitWebContinuation } from "./web-continuation.js";
-import { isConnectorMutation } from "./connector-settings.js";
+import { connectorRouteLabel, isConnectorMutation } from "./connector-settings.js";
 import { WEB_NAME_FALLBACK } from "./web-profile.js";
 import { MuseDoorTokens } from "./muse-door-tokens.js";
 import { parseRuntimesSettingsBody, runtimeSettingsView } from "./runtime-switches.js";
@@ -305,6 +305,11 @@ export interface SettingsApiContext extends AppShellContext {
   noteGuestGrantChange?(change: { by: string | null; via: "direct" | "confirmed"; account: string; added: string[]; removed: string[]; endedSessions: number; level?: "chat" | "trusted" }): void;
   /** #2348: the people AgEnD has seen in chat (the Guests picker), never a fleet admin or a bot. */
   guestPeople?(): unknown;
+  /** #5582: look up a Discord member strictly within a configured guild so an admin can add them before they ever write. */
+  lookupDiscordGuest?(input: { adapterId: string; query: string }, by: string, current?: () => boolean): Promise<{ status: number; body: Record<string, unknown> }>;
+  /** #5582: create or cancel a one-time Telegram guest start-link invite (only sha256(token) persisted). */
+  createGuestTelegramInvite?(input: { adapterId: string; label?: string }, by: string, current?: () => boolean): { status: number; body: Record<string, unknown> };
+  cancelGuestTelegramInvite?(id: string, by: string, current?: () => boolean): { status: number; body: Record<string, unknown> };
   /** #2348: why an account may not be granted (not seen in chat, a fleet admin, an unknown connection), or null. */
   guestGrantRefusal?(adapterId: string, userId: string): string | null;
   /** #2348: an admin's "Send sign-in code": DM only; the outcome as the Settings card shows it. */
@@ -324,6 +329,7 @@ export interface SettingsApiContext extends AppShellContext {
   logger: Logger;
   getRawFleetConfig(): RawFleetConfig;
   saveFleetConfig(explicitPatches?: RawConfigPatch[]): void;
+  compatibilityReenabled?(): void;
   hostMonitoringAvailable?(): boolean;
   hostMonitoringPlatform?():import('./host-monitoring.js').MonitoringPlatform;
   hostAlertSettings?():import('./host-monitoring-alert-settings.js').HostAlertSettings;
@@ -862,7 +868,7 @@ export function handleSettingsRequest(
         const owner = (actor as { owner?: { adapterId?: unknown; userId?: unknown } }).owner;
         const acct = owner && typeof owner.adapterId === "string" && typeof owner.userId === "string"
           ? { adapterId: owner.adapterId, userId: owner.userId } : undefined;
-        // The person's name, not the device label: chats show "{name} (via Muse)".
+        // The person's name, not the device label: used for token ownership.
         // Never a raw id, and never the unset default: without a real name the
         // token speaks as the Owner ("web-user" cannot be chosen as a name).
         const named = ctx.webPerson?.(acct);
@@ -1064,14 +1070,22 @@ export function handleSettingsRequest(
   // the recorded tools is a held change (settings-effect.ts), replayed here. M-4291: over the public link, only on the
   // fixed link and only for an admin with the settings role (connectorsOverLink), asked again after the body and the work.
   if (path === "/api/settings/connectors" || path.startsWith("/api/settings/connectors/")) {
+    const route = connectorRouteLabel(method, path);
+    const logRefused = (status: number, code: string, problems?: readonly string[], errName?: string) => {
+      ctx.logger?.warn?.({ route, status, code, ...(problems?.length ? { problems } : {}), ...(errName ? { errName } : {}) }, "connector settings request refused");
+    };
     const linkRefused = (): boolean => !!gatewayRequestContext(req) && ctx.connectorsOverLink?.(req) !== true;
-    if (linkRefused()) { json(res, 403, { error: "connectors_local_only" }, true); return true; }
-    if (linkNonAdmin(req, url, ctx)) { json(res, 403, { error: "admin_required" }, true); return true; }
+    if (linkRefused()) { logRefused(403, "connectors_local_only"); json(res, 403, { error: "connectors_local_only" }, true); return true; }
+    if (linkNonAdmin(req, url, ctx)) { logRefused(403, "admin_required"); json(res, 403, { error: "admin_required" }, true); return true; }
     const connectors = ctx.connectors?.() ?? null, fleet = ctx.fleetConfig;
-    if (!connectors || !fleet) { json(res, 503, { error: "connectors_unavailable" }, true); return true; }
+    if (!connectors || !fleet) { logRefused(503, "connectors_unavailable"); json(res, 503, { error: "connectors_unavailable" }, true); return true; }
     const refused = (err: unknown) => {
       const e = err as { status?: number; code?: string; problems?: string[] };
-      if (typeof e?.code !== "string" || typeof e.status !== "number") return json(res, 500, { ok: false, error: "connectors_failed" }, true);
+      if (typeof e?.code !== "string" || typeof e.status !== "number") {
+        logRefused(500, "connectors_failed", undefined, err instanceof Error ? err.name : typeof err);
+        return json(res, 500, { ok: false, error: "connectors_failed" }, true);
+      }
+      logRefused(e.status, e.code, e.problems);
       json(res, e.status, { ok: false, error: e.code, ...(e.problems?.length ? { problems: e.problems } : {}) }, true);
     };
     // `recheck`: ask again after the work whether the caller may still see the answer (a read). A confirmed write's
@@ -1079,16 +1093,16 @@ export function handleSettingsRequest(
     const withBody = (max: number, run: (body: Record<string, unknown>) => unknown | Promise<unknown>, recheck = true) => {
       readBody(req, max).then(async buf => {
         if (!permitWebContinuation(req, res, ctx)) return;
-        if (linkRefused()) return json(res, 403, { ok: false, error: "connectors_local_only" }, true);
+        if (linkRefused()) { logRefused(403, "connectors_local_only"); return json(res, 403, { ok: false, error: "connectors_local_only" }, true); }
         let body: unknown;
-        try { body = JSON.parse(buf.toString("utf-8") || "{}"); } catch { return json(res, 400, { ok: false, error: "invalid JSON" }, true); }
-        if (!body || typeof body !== "object" || Array.isArray(body)) return json(res, 400, { ok: false, error: "expected an object" }, true);
+        try { body = JSON.parse(buf.toString("utf-8") || "{}"); } catch { logRefused(400, "invalid_json"); return json(res, 400, { ok: false, error: "invalid JSON" }, true); }
+        if (!body || typeof body !== "object" || Array.isArray(body)) { logRefused(400, "expected_object"); return json(res, 400, { ok: false, error: "expected an object" }, true); }
         let value: unknown;
         try { value = await run(body as Record<string, unknown>); } catch (err) { return refused(err); }
         if (recheck && !permitWebContinuation(req, res, ctx)) return;
-        if (recheck && linkRefused()) return json(res, 403, { ok: false, error: "connectors_local_only" }, true);
+        if (recheck && linkRefused()) { logRefused(403, "connectors_local_only"); return json(res, 403, { ok: false, error: "connectors_local_only" }, true); }
         json(res, 200, { ok: true, ...(value as object) }, true);
-      }).catch(() => json(res, 400, { ok: false, error: "bad request" }, true));
+      }).catch(() => { logRefused(400, "bad_request"); json(res, 400, { ok: false, error: "bad request" }, true); });
       return true;
     };
     if (method === "GET" && path === "/api/settings/connectors") { json(res, 200, connectors.view(), true); return true; }
@@ -1453,6 +1467,60 @@ export function handleSettingsRequest(
     if (!guestSettingsCaller(req, url, ctx)) { json(res, 401, { error: "not authorized" }); return true; }
     res.setHeader("Cache-Control", "no-store");
     json(res, 200, ctx.guestPeople());
+    return true;
+  }
+  if (path === "/api/settings/guests/lookup-discord" && method === "POST") {
+    if (!ctx.lookupDiscordGuest) { json(res, 404, { error: "not available" }); return true; }
+    const caller = guestSettingsCaller(req, url, ctx);
+    if (!caller) { json(res, 401, { error: "not authorized" }); return true; }
+    readBody(req, 4096).then(async buf => {
+      if (!permitWebContinuation(req, res, ctx)) return;
+      if (guestSettingsCaller(req, url, ctx) !== caller) return json(res, 401, { error: "no longer authorized" });
+      let body: { adapterId?: unknown; query?: unknown };
+      try { body = JSON.parse(buf.toString("utf-8")); } catch { return json(res, 400, { error: "invalid JSON" }); }
+      if (typeof body?.adapterId !== "string" || !body.adapterId || typeof body?.query !== "string" || !body.query.trim()) {
+        return json(res, 400, { ok: false, code: "invalid_query", error: "adapterId and query required" });
+      }
+      const out = await ctx.lookupDiscordGuest!({ adapterId: body.adapterId, query: body.query }, caller, () => guestSettingsCaller(req, url, ctx) === caller);
+      res.setHeader("Cache-Control", "no-store");
+      json(res, out.status, out.body);
+    }).catch(() => json(res, 400, { error: "bad request" }));
+    return true;
+  }
+  if (path === "/api/settings/guests/telegram-invite" && method === "POST") {
+    if (!ctx.createGuestTelegramInvite) { json(res, 404, { error: "not available" }); return true; }
+    const caller = guestSettingsCaller(req, url, ctx);
+    if (!caller) { json(res, 401, { error: "not authorized" }); return true; }
+    readBody(req, 4096).then(buf => {
+      if (!permitWebContinuation(req, res, ctx)) return;
+      if (guestSettingsCaller(req, url, ctx) !== caller) return json(res, 401, { error: "no longer authorized" });
+      let body: { adapterId?: unknown; label?: unknown };
+      try { body = JSON.parse(buf.toString("utf-8")); } catch { return json(res, 400, { error: "invalid JSON" }); }
+      if (typeof body?.adapterId !== "string" || !body.adapterId || (body.label !== undefined && typeof body.label !== "string")) {
+        return json(res, 400, { ok: false, code: "invalid_input", error: "adapterId required" });
+      }
+      const out = ctx.createGuestTelegramInvite!({ adapterId: body.adapterId, ...(body.label !== undefined ? { label: body.label } : {}) }, caller, () => guestSettingsCaller(req, url, ctx) === caller);
+      res.setHeader("Cache-Control", "no-store");
+      json(res, out.status, out.body);
+    }).catch(() => json(res, 400, { error: "bad request" }));
+    return true;
+  }
+  if (path === "/api/settings/guests/telegram-invite/cancel" && method === "POST") {
+    if (!ctx.cancelGuestTelegramInvite) { json(res, 404, { error: "not available" }); return true; }
+    const caller = guestSettingsCaller(req, url, ctx);
+    if (!caller) { json(res, 401, { error: "not authorized" }); return true; }
+    readBody(req, 2048).then(buf => {
+      if (!permitWebContinuation(req, res, ctx)) return;
+      if (guestSettingsCaller(req, url, ctx) !== caller) return json(res, 401, { error: "no longer authorized" });
+      let body: { id?: unknown };
+      try { body = JSON.parse(buf.toString("utf-8")); } catch { return json(res, 400, { error: "invalid JSON" }); }
+      if (typeof body?.id !== "string" || !body.id.trim()) {
+        return json(res, 400, { ok: false, code: "invalid_input", error: "id required" });
+      }
+      const out = ctx.cancelGuestTelegramInvite!(body.id.trim(), caller, () => guestSettingsCaller(req, url, ctx) === caller);
+      res.setHeader("Cache-Control", "no-store");
+      json(res, out.status, out.body);
+    }).catch(() => json(res, 400, { error: "bad request" }));
     return true;
   }
   if (path === "/api/settings/guests/send-code" && method === "POST") {
@@ -1979,6 +2047,14 @@ export function handleSettingsRequest(
         if (error instanceof Error && error.message === "admin_required") return json(res, 403, { error: "admin_required" });
         ctx.logger.warn({ error }, "settings: updates save refused");
         return json(res, 500, { error: "updates_save_failed" });
+      }
+      // A pin change or an idempotent save cannot rearm a failed update.
+      if (patch.compatibility === true && current?.compatibility !== true) {
+        try { ctx.compatibilityReenabled?.(); }
+        catch (error) {
+          ctx.logger.warn({ error }, "Compatibility update recovery failed");
+          return json(res, 500, { error: "updates_save_failed" });
+        }
       }
       json(res, 200, { ok: true, updates: resolveUpdates(updatesFromRaw(next)) });
     }).catch(() => { if (!res.headersSent) json(res, 400, { error: "bad request" }); });

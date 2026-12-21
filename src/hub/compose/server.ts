@@ -1,3 +1,4 @@
+import { installOwnedFacts } from "../owned-facts.js";
 import { HUB_ROOM_FILE_COUNT_CAPABILITY } from "../room-file-count-model.js";
 import { HUB_QUESTION_WITHDRAW_CAPABILITY } from "../question-withdraw-model.js";
 import { WebSocketServer } from "ws";
@@ -44,7 +45,10 @@ import { HUB_WEB_INIT_AUDIT_MIGRATION, importHubWebInitAudit } from "../init/web
  */
 import { createHmac, createPrivateKey, randomBytes } from "node:crypto";
 import { createServer as createHttpsServer, type Server } from "node:https";
+import { createSecureServer as createHttp2SecureServer, type Http2SecureServer, type ServerHttp2Session } from "node:http2";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import type { Socket } from "node:net";
+import type { Duplex } from "node:stream";
 import type Database from "better-sqlite3";
 import { createHubAudit, HUB_AUDIT_MIGRATION, type HubAuditStore, type HubContentStore } from "../audit/index.js";
 import {
@@ -75,10 +79,10 @@ import { hubAllowedListUsesTeam } from "../group-policy/team-subjects.js";
 import { createHubGroupWelcome } from "../group-policy/welcome.js";
 import { signAsker, canonicalArguments, sha256, personKeyString } from "../identity.js";
 import { causeOf, createLogLimiter, targetPreview } from "../log-lines.js";
-import { HUB_ELIGIBILITY_TICK_MS } from "../eligibility-refresh.js";
+import { scheduleEligibilityRefresh } from "../eligibility-refresh.js";
 import { signHubWebOrigin } from "../web-origin.js";
 import { signHubRelocation } from "../member-origin.js";
-import { HUB_PAIRING_NOTICE_REVIEW_CAPABILITY, HUB_RESTART_NOTICE_CAPABILITY, HUB_ASKER_NAME_CAPABILITY, HUB_OPTIONAL_CAPABILITIES, HUB_ROOM_ASK_CAPABILITY, HUB_ROOM_POST_CAPABILITY, HUB_FLEET_UPDATE_CAPABILITY } from "../protocol.js";
+import { HUB_PAIRING_NOTICE_REVIEW_CAPABILITY, HUB_ACCESS_NOTICE_CAPABILITY, HUB_RESTART_NOTICE_CAPABILITY, HUB_ASKER_NAME_CAPABILITY, HUB_OPTIONAL_CAPABILITIES, HUB_ROOM_ASK_CAPABILITY, HUB_ROOM_POST_CAPABILITY, HUB_FLEET_UPDATE_CAPABILITY } from "../protocol.js";
 import { BIND_SECRET_REL, bindSecretPath } from "../init/layout.js";
 import type { HubMountedService } from "../mount.js";
 import { HubPairingService } from "../pairing.js";
@@ -179,6 +183,8 @@ export interface HubHttpDeps {
 }
 
 export interface HubHttp {
+  upgradeAgents?(req: IncomingMessage,socket:import("node:stream").Duplex,head:Buffer):Promise<void>;
+  fenceAgents?():void;
   /** Serve a request under /hub/v1/*; false if the path is not S3's. */
   handle(req: IncomingMessage, res: ServerResponse): boolean;
   receive(frame: Exclude<HubMemberFrame, { type: "hello" }>, link: HubLinkContext): Promise<HubServerFrame | void>;
@@ -415,8 +421,9 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
       const uow = createHubUnitOfWork(db);
       const store = new HubTransportStore(db, { floor, appendAudit: (record, database) => audit.appendInTransaction(record, database) });
       if (state === "new") store.initialize();
+      if (ownerLease && readUpdateAttempt(options.home).state === "none") store.enableOwnedReads(ownerLease);
       // Required bootstrap evidence is durable in the Hub chain before either listener opens.
-      importHubWebInitAudit({ home: options.home, db, audit, hubId: settings.hubId, version: store.read().revocationVersion });
+      importHubWebInitAudit({ home: options.home, db, audit, hubId: settings.hubId, version: store.readVersion().revocationVersion });
 
       // Retain the existing actionable secret error before the full material barrier judges the pair.
       if (!bindSecretPath(options.home, settings.directory.bindPasswordRef)) throw new HubStateError("hub-directory-secret", "hub.directory.bindPasswordRef is not the private bind file");
@@ -505,13 +512,14 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
         teardown.add("role migration",()=>cutover.close());const result=cutover.migrate();
         if(!result.ok)throw new HubStateError("hub-state-mismatch",`role migration is held (${result.code})`);
       }
+      if (ownerLease && readUpdateAttempt(options.home).state === "none") installOwnedFacts(db, ownerLease);
       const readManagementPolicy = createHubManagementPolicyReader({ db, hubId: settings.hubId, realm: resolvedDirectory.realm, generation: groupGeneration, current: live });
       // The directory participant alone exposes its exact before-image while checking its own SQL transition.
       const managementPolicy = () => {
         const basis = directoryDecision.proofBasis();
         return basis ? parseCanonicalPolicy(JSON.stringify(basis.policy)) : readManagementPolicy();
       };
-      const managementVersion = () => directoryDecision.proofBasis()?.expected.authorizationVersion ?? store.read().revocationVersion;
+      const managementVersion = () => directoryDecision.proofBasis()?.expected.authorizationVersion ?? store.readVersion().revocationVersion;
       const roleClock = createHubRoleAuthorizationClock({ db, hubId: settings.hubId, realm: resolvedDirectory.realm,
         generation: groupGeneration, root: settings.administrator, transport: store, current: live, policy: managementPolicy, now });
       teardown.add("role authorization clock", () => roleClock.close());
@@ -608,7 +616,7 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
       const groupControl = createHubGroupAdminControl({ db, audit, directory, administrator: settings.administrator,
         directoryReads,
         transport: store, inventory: createHubGroupAdminInventory({ db, transport: store, realm: resolvedDirectory.realm }),
-        authorization: groups, policy, binding, current: live, version: () => store.read().revocationVersion, now,
+        authorization: groups, policy, binding, current: live, version: () => store.readVersion().revocationVersion, now,
         advanceAuthorization: database => {
           if (database !== db || !db.inTransaction) throw new HubStateError("service-unavailable", "the group policy transaction is unavailable");
           store.mutate({ at: now(), requestId: randomBytes(16).toString("hex"), actor: { kind: "local-host" },
@@ -637,13 +645,13 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
           });
         };
         const shared={db,root:settings.administrator,transport:store,policy:policy(),audit,current:live,now};
-        const writer=createHubRoleWriter({db,hubId:settings.hubId,realm:resolvedDirectory.realm,generation:groupGeneration,root:settings.administrator,audit,directory,reads:directoryReads,effects:createHubRoleResourceEffects({...shared,directory}),current:live,version:()=>store.read().revocationVersion,advanceAuthorization,refreshAuthorization:refreshRoleAuthorization,now});
+        const writer=createHubRoleWriter({db,hubId:settings.hubId,realm:resolvedDirectory.realm,generation:groupGeneration,root:settings.administrator,audit,directory,reads:directoryReads,effects:createHubRoleResourceEffects({...shared,directory}),current:live,version:()=>store.readVersion().revocationVersion,advanceAuthorization,refreshAuthorization:refreshRoleAuthorization,now});
         teardown.add("role writer",()=>writer.close());
         roleAdmin=createHubRoleAdminControl({db,root:settings.administrator,directory,reads:directoryReads,management,writer,audit,policy:()=>parseRolePolicy(readHubOperationalPolicy(policy())),current:live,now});
         const admin=roleAdmin;teardown.add("role administration",()=>admin.close());
-        const shortcut=createHubRoleAllowedListControl({db,root:settings.administrator,directory,policy:policy(),legacy:groupControl,management,roleAdmin,writer,inventory:createHubGroupAdminInventory({db,transport:store,realm:resolvedDirectory.realm}),authorization:groups,current:live,now,version:()=>store.read().revocationVersion});
+        const shortcut=createHubRoleAllowedListControl({db,root:settings.administrator,directory,policy:policy(),legacy:groupControl,management,roleAdmin,writer,inventory:createHubGroupAdminInventory({db,transport:store,realm:resolvedDirectory.realm}),authorization:groups,current:live,now,version:()=>store.readVersion().revocationVersion});
         effectiveGroupControl=shortcut;teardown.add("role allowed-list shortcut",()=>shortcut.close());
-        const expiry=createHubRoleExpirySettlement({db,hubId:settings.hubId,realm:resolvedDirectory.realm,generation:groupGeneration,root:settings.administrator,audit,directory,reads:directoryReads,effects:createHubRoleExpiryEffects({...shared,directory,reads:directoryReads}),current:live,version:()=>store.read().revocationVersion,advanceAuthorization,refreshAuthorization:()=>memberServer?.refreshAuthorization(),now});
+        const expiry=createHubRoleExpirySettlement({db,hubId:settings.hubId,realm:resolvedDirectory.realm,generation:groupGeneration,root:settings.administrator,audit,directory,reads:directoryReads,effects:createHubRoleExpiryEffects({...shared,directory,reads:directoryReads}),current:live,version:()=>store.readVersion().revocationVersion,advanceAuthorization,refreshAuthorization:()=>memberServer?.refreshAuthorization(),now});
         expirySchedule=scheduleHubRoleExpiry({expiry,current:live,now,
           held:code=>options.log("warn","Hub role expiry is held",{code}),
           recovered:()=>options.log("info","Hub role expiry hold cleared")});
@@ -676,6 +684,8 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
           });
           if (!installRoomStreamTriggers(db, candidate)) return;
           markHubOwnerProtocol(db, ownerLease);
+          store.enableOwnedReads(ownerLease);
+          installOwnedFacts(db, ownerLease);
           streamAuthority = candidate;
           teardown.add("room stream authority", candidate.close);
         } catch { options.log("warn", "Hub room stream authority could not be mounted"); }
@@ -747,9 +757,7 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
       keptOnHttp = http.keptEligibility ? (person) => http.keptEligibility!(person) : undefined;
       keptGroupsOnHttp = http.keptGroups ? (person, nestedIds) => http.keptGroups!(person, nestedIds) : undefined;
       // M-4143: the background directory refresh (each person's answer re-read every HUB_ELIGIBILITY_REFRESH_MS, a few per tick).
-      const eligibilityTick = () => { void http.refreshEligibility?.().catch(() => { /* the next tick tries again */ }); };
-      const eligibilityTimer = setInterval(eligibilityTick, HUB_ELIGIBILITY_TICK_MS); eligibilityTimer.unref();
-      teardown.add("the eligibility refresh", () => clearInterval(eligibilityTimer));
+      if (http.refreshEligibility) teardown.add("the eligibility refresh", scheduleEligibilityRefresh(() => http.refreshEligibility!()));
       teardown.add("the Hub web service (S3)", () => http.close());
       const retainedContentRefs = http.retainedContentRefs;
       if (migrations.some(m => m.component === HUB_ROOM_AGENT_REQUESTS_MIGRATION.component) && typeof retainedContentRefs !== "function")
@@ -814,7 +822,8 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
 
       // 5. The Hub web listener: every request goes to S3's handler (it serves /hub/v1/*, the Hub-only shell and its
       //    assets without fleet cookies); anything it declines is 404. The personal fleet listener is untouched.
-      let web: Server | null = null;
+      //    M-4849 W1-5: HTTP/2 with HTTP/1.1 fallback (`allowHTTP1: true`) for multiplexed asset/API delivery and WebSocket upgrade.
+      let web: Http2SecureServer | null = null;
       let preview: Server | null = null;
       const browserCertificate = createHubBrowserCertificateControl({ db, home: options.home, hubId: settings.hubId, origin: settings.webOrigin,
         initial: settings.webTls, audit, current: live, now, activate: material => {
@@ -834,7 +843,7 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
           const who = sender(req);
           webLog("warn", "Hub HTTP request failed", { ...who, cause: causeOf(e) }, `${who.remote} ${causeOf(e)}`);
           try {
-            if (!res.headersSent) res.writeHead(500, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", Connection: "close" }).end("Server error");
+            if (!res.headersSent) res.writeHead(500, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", ...(req.httpVersionMajor < 2 ? { Connection: "close" } : {}) }).end("Server error");
             else res.destroy();
           } catch { /* the socket is already gone */ }
         }
@@ -852,7 +861,7 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
         catch {
           const who = sender(req);
           webLog("info", "Hub HTTP malformed request", who, who.remote);
-          res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", Connection: "close" }).end("Bad request"); return;
+          res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", ...(req.httpVersionMajor < 2 ? { Connection: "close" } : {}) }).end("Bad request"); return;
         }
         if ([RUNTIME_ENROLL_HELLO_PATH, RUNTIME_ENROLL_PATH, RUNTIME_ROTATE_PATH, RUNTIME_CONNECT_PATH].includes(url.pathname)) {
           res.writeHead(410, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" })
@@ -883,15 +892,22 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
                 server.listen(settings.preview!.port, settings.preview!.host, () => { server.removeListener("error", reject); resolve(); });
               });
             }
-            const server = createHttpsServer(
-              { ...browserCertificate.material(), minVersion: "TLSv1.2" },
-              serveWeb,
+            const server = createHttp2SecureServer(
+              { ...browserCertificate.material(), minVersion: "TLSv1.2", allowHTTP1: true },
+              (req, res) => serveWeb(req as unknown as IncomingMessage, res as unknown as ServerResponse),
             );
+            const h2Sessions = new Set<ServerHttp2Session>();
+            const rawSockets = new Set<Socket>();
+            server.on("session", session => { h2Sessions.add(session); session.once("close", () => h2Sessions.delete(session)); });
+            server.on("connection", socket => { rawSockets.add(socket); socket.once("close", () => rawSockets.delete(socket)); });
             const retiredRuntime = new WebSocketServer({ noServer: true, clientTracking: false });
-            server.on("upgrade", (req, socket, head) => {
+            (server as unknown as { on(event: "upgrade", fn: (req: IncomingMessage, socket: Duplex, head: Buffer) => void): void }).on("upgrade", (req, socket, head) => {
               let path: string;
               try { path = new URL(req.url ?? "/", settings.webOrigin).pathname; }
               catch { socket.destroy(); return; }
+              if (path === "/hub/v1/agents/connect" && http.upgradeAgents) {
+                void http.upgradeAgents(req,socket,head).catch(()=>socket.destroy());return;
+              }
               if (path !== RUNTIME_CONNECT_PATH) { socket.destroy(); return; }
               retiredRuntime.handleUpgrade(req, socket, head, ws => {
                 ws.on("error", () => {});
@@ -903,7 +919,8 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
             teardown.add("the Hub web listener", () => {
               if (web !== server) return;
               if (responses) return responses.close();
-              server.closeAllConnections?.();
+              for (const session of h2Sessions) session.destroy();
+              for (const socket of rawSockets) socket.destroy();
               return new Promise<void>((resolve, reject) => server.close((err) => (err && (err as NodeJS.ErrnoException).code !== "ERR_SERVER_NOT_RUNNING" ? reject(err) : resolve())));
             });
             web = server;
@@ -917,20 +934,29 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
             browserCertificate.activate();
             const detachCertificate = options.browserCertificateReady?.(browserCertificate);
             if (detachCertificate) teardown.add("the host browser certificate Settings", detachCertificate);
-            retentionTimer = setInterval(() => {
-              if (!live()) return;
-              try {
-                const policy = retention.read();
-                audit.purge(policy, undefined, retainedContent);
-                // Files follow the content policy; expired uploads and unfinished transfers go too.
-                db.transaction(() => attachments.purge(db, now() - policy.contentDays * 86_400_000)).immediate();
-              } catch (err) {
-                options.log("warn", "Hub retention could not run", { err: (err as Error).message });
-              }
-            }, options.retentionEveryMs ?? 86_400_000);
+            let retentionRun: Promise<void> | null = null;
+            const runRetention = (): void => {
+              if (!live() || retentionRun) return;
+              retentionRun = (async () => {
+                try {
+                  const res = await audit.purgeChunked(() => retention.read(), undefined, retainedContent, { current: live });
+                  if (res.stopped || !live()) return;
+                  // Files follow the content policy; expired uploads and unfinished transfers go too.
+                  await attachments.purgeChunked(db, () => now() - retention.read().contentDays * 86_400_000, live);
+                } catch (err) {
+                  if (live()) options.log("warn", "Hub retention could not run", { err: (err as Error).message });
+                } finally {
+                  retentionRun = null;
+                }
+              })();
+            };
+            retentionTimer = setInterval(runRetention, options.retentionEveryMs ?? 86_400_000);
             retentionTimer.unref();
             const timer = retentionTimer;
-            teardown.add("the retention timer", () => clearInterval(timer));
+            teardown.add("the retention timer", async () => {
+              clearInterval(timer);
+              await retentionRun;
+            });
             const detach = options.retentionReady?.(retention);
             if (detach) teardown.add("the host retention Settings", detach);
             if (http.features?.includes("group-policy-v1")) {
@@ -954,6 +980,7 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
         fence() {
           if (roomAssistant) void roomAssistant.close().catch(() => {}); // fence asks now; teardown retains any failed drain
           fenced = true;
+          http.fenceAgents?.();
           directoryReads.fence();
           generation += 1;
           memberServer?.fence();
@@ -961,6 +988,7 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
         async close() {
           if (roomAssistant) void roomAssistant.close().catch(() => {});
           fenced = true;
+          http.fenceAgents?.();
           directoryReads.fence();
           // Rejects while any step is unconfirmed; S1 keeps ownership and retries this close before any replacement.
           await teardown.run();
@@ -994,5 +1022,5 @@ export type { HubPerson };
 
 /** The member-link features this Hub offers (exported so M-3125's negotiation test uses the real list, Fable #3925). */
 export function hubLinkCapabilities(http: { roomAskerIdentityV1?: true; memberConnected?: unknown; memberReady?: unknown; agentIntroV1?:true; agentPicturesV1?: true; agentCharactersV1?: true; ownerManageV1?: true; features?: readonly string[] }): string[] {
-  return [HUB_NO_REPLY_RECEIPT_CAPABILITY, HUB_SHARING_WAIT_CAPABILITY, HUB_QUESTION_CLOSE_CAPABILITY, HUB_QUESTION_WITHDRAW_CAPABILITY, ...HUB_OPTIONAL_CAPABILITIES, ...(http.features?.includes(HUB_PAIRING_NOTICE_REVIEW_CAPABILITY) ? [HUB_PAIRING_NOTICE_REVIEW_CAPABILITY] : []), ...(http.agentIntroV1 ? [HUB_AGENT_INTRO_CAPABILITY] : []), ...(http.agentPicturesV1 ? [HUB_AGENT_PICTURES_CAPABILITY,...(http.agentCharactersV1?[HUB_AGENT_CHARACTERS_CAPABILITY]:[])] : []), ...(http.features?.includes("personal-agents-v1") ? [HUB_ROOM_MENTION_FEEDBACK_CAPABILITY] : []), ...(http.features?.includes(HUB_FLEET_UPDATE_CAPABILITY) ? [HUB_FLEET_UPDATE_CAPABILITY] : []), HUB_ASKER_NAME_CAPABILITY, ...(http.features?.includes(HUB_DIRECT_POST_CAPABILITY)?[HUB_DIRECT_POST_CAPABILITY]:[]), ...(http.memberConnected ? [HUB_FLEET_INFO_CAPABILITY] : []), ...(http.memberReady ? [HUB_RECOMMENDATION_CAPABILITY] : []), ...(http.features?.includes(HUB_ROOM_ASK_CAPABILITY) ? [HUB_ROOM_ASK_CAPABILITY,HUB_ROOM_FILE_COUNT_CAPABILITY,...(http.roomAskerIdentityV1?[HUB_ROOM_ASKER_IDENTITY_CAPABILITY]:[]),...(http.features.includes(HUB_ROOM_ANSWER_STATUS_CAPABILITY)?[HUB_ROOM_ANSWER_STATUS_CAPABILITY]:[]),...(http.features.includes(HUB_ROOM_REACT_ACK_CAPABILITY)?[HUB_ROOM_REACT_ACK_CAPABILITY]:[]), ...(http.features.includes(HUB_ROOM_CONTEXT_CAPABILITY) ? [HUB_ROOM_CONTEXT_CAPABILITY,...(http.features.includes(HUB_ROOM_BRIEF_CAPABILITY)?[HUB_ROOM_BRIEF_CAPABILITY]:[])] : []), ...(http.features.includes(HUB_ROOM_POST_CAPABILITY) ? [HUB_ROOM_POST_CAPABILITY,...(http.features.includes(HUB_ROOM_MEMBERS_CAPABILITY)?[HUB_ROOM_MEMBERS_CAPABILITY]:[]),...(http.features.includes(HUB_ROOM_HISTORY_CAPABILITY)?[HUB_ROOM_HISTORY_CAPABILITY]:[])] : [])] : []), ...(http.ownerManageV1 ? [HUB_OWNER_MANAGE_CAPABILITY] : []), HUB_RESTART_NOTICE_CAPABILITY];
+  return [HUB_NO_REPLY_RECEIPT_CAPABILITY, HUB_SHARING_WAIT_CAPABILITY, HUB_QUESTION_CLOSE_CAPABILITY, HUB_QUESTION_WITHDRAW_CAPABILITY, ...HUB_OPTIONAL_CAPABILITIES, ...(http.features?.includes(HUB_PAIRING_NOTICE_REVIEW_CAPABILITY) ? [HUB_PAIRING_NOTICE_REVIEW_CAPABILITY] : []), ...(http.agentIntroV1 ? [HUB_AGENT_INTRO_CAPABILITY] : []), ...(http.agentPicturesV1 ? [HUB_AGENT_PICTURES_CAPABILITY,...(http.agentCharactersV1?[HUB_AGENT_CHARACTERS_CAPABILITY]:[])] : []), ...(http.features?.includes("personal-agents-v1") ? [HUB_ROOM_MENTION_FEEDBACK_CAPABILITY] : []), ...(http.features?.includes(HUB_FLEET_UPDATE_CAPABILITY) ? [HUB_FLEET_UPDATE_CAPABILITY] : []), HUB_ASKER_NAME_CAPABILITY, ...(http.features?.includes(HUB_DIRECT_POST_CAPABILITY)?[HUB_DIRECT_POST_CAPABILITY]:[]), ...(http.memberConnected ? [HUB_FLEET_INFO_CAPABILITY] : []), ...(http.memberReady ? [HUB_RECOMMENDATION_CAPABILITY] : []), ...(http.features?.includes(HUB_ROOM_ASK_CAPABILITY) ? [HUB_ROOM_ASK_CAPABILITY,HUB_ROOM_FILE_COUNT_CAPABILITY,...(http.roomAskerIdentityV1?[HUB_ROOM_ASKER_IDENTITY_CAPABILITY]:[]),...(http.features.includes(HUB_ROOM_ANSWER_STATUS_CAPABILITY)?[HUB_ROOM_ANSWER_STATUS_CAPABILITY]:[]),...(http.features.includes(HUB_ROOM_REACT_ACK_CAPABILITY)?[HUB_ROOM_REACT_ACK_CAPABILITY]:[]), ...(http.features.includes(HUB_ROOM_CONTEXT_CAPABILITY) ? [HUB_ROOM_CONTEXT_CAPABILITY,...(http.features.includes(HUB_ROOM_BRIEF_CAPABILITY)?[HUB_ROOM_BRIEF_CAPABILITY]:[])] : []), ...(http.features.includes(HUB_ROOM_POST_CAPABILITY) ? [HUB_ROOM_POST_CAPABILITY,...(http.features.includes(HUB_ROOM_MEMBERS_CAPABILITY)?[HUB_ROOM_MEMBERS_CAPABILITY]:[]),...(http.features.includes(HUB_ROOM_HISTORY_CAPABILITY)?[HUB_ROOM_HISTORY_CAPABILITY]:[])] : [])] : []), ...(http.ownerManageV1 ? [HUB_OWNER_MANAGE_CAPABILITY] : []), HUB_RESTART_NOTICE_CAPABILITY, ...(http.features?.includes(HUB_ACCESS_NOTICE_CAPABILITY) ? [HUB_ACCESS_NOTICE_CAPABILITY] : [])];
 }

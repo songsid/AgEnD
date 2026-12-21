@@ -128,11 +128,21 @@ export function createHubRoleExpirySettlement(options: RoleExpiryOptions) {
       return { ok: false, code: !committed && error instanceof Refusal ? error.code : "unavailable" };
     }
   };
+  // A scheduling hint only. Even an unchanged policy never authorizes a reader.
+  let plannedBody: string | undefined;
   return {
+    scheduleUnchanged(): boolean {
+      live();
+      return plannedBody !== undefined && !db.inTransaction && !!db.prepare(
+        "SELECT 1 FROM hub_group_policy WHERE singleton=1 AND hub_id=? AND body=?"
+      ).get(hubId, plannedBody);
+    },
     /** Earliest unsettled term, including overdue work. Read-only; never a permit. */
     nextExpiry(): number | null {
       assertAuthorizationTime();
-      const deadlines = read().policy.assignments.filter(a => a.expiresAt !== null && !settled(a)).map(a => a.expiresAt!);
+      const state = read();
+      const deadlines = state.policy.assignments.filter(a => a.expiresAt !== null && !settled(a)).map(a => a.expiresAt!);
+      plannedBody = state.raw;
       return deadlines.length ? Math.min(...deadlines) : null;
     },
     settle(): Promise<RoleExpiryResult> {

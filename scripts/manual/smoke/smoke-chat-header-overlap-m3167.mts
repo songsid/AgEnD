@@ -2,8 +2,8 @@
 // agent's 聊天/檢視/紀錄/設定 tabs. A real Chrome on the shared fixture (in-process FleetManager, scratch home, loopback only),
 // an agent's chat, swept from a phone's width to a wide desk (the sidebar open on a desk, as the user had it). At every width,
 // in light/dark × en/zh-TW, no two of the header's visible parts may overlap — the name, the status, each chip, the tabs, the
-// tools — and none may run past the header's edge. The name keeps at least a few characters. Where the chips no longer fit,
-// they are not drawn (the composer has the model picker); on a wide desk they all stay. Pictures at 920 and 1440.
+// tools — and none may run past the header’s edge. Keep the header CLI and model at all widths. The compact composer
+// also keeps its model picker below 1440px. Pictures at 920 and 1440.
 // Run it on the base too (REPO=<base checkout> SMOKE_NAME=…-before): the middle widths FAIL there.
 //   PW_DIR=<dir with playwright-core> REPO=<checkout> OUT=<dir> [MATRIX=…] scripts/manual/smoke/run.sh smoke-chat-header-overlap-m3167.mts
 import { bootFixture, caseName, matrix, shotPath } from "../smoke-fixture/index.mts";
@@ -70,12 +70,19 @@ try {
         const bg = (el: Element | null) => el ? getComputedStyle(el).backgroundColor : null;
         const flat = (c: string | null) => c !== null && c !== "rgba(0, 0, 0, 0)" && c !== "transparent";
         const headModel = [...head.querySelectorAll(".panel-sub .chat-model-entry")].some(shown);
+        const phoneBadge = head.querySelector(".panel-sub .cli-badge-btn");
         const meta = document.querySelector(".chat-meta-model");   // M-3166: a phone's model is its meta line's
         const composerModel = (!!pick && shown(pick)) || (!!meta && shown(meta));
         if (flat(bg(pick))) bad.push(`the composer's model chip is a filled block (${bg(pick)})`);
         if (flat(bg(ring))) bad.push(`the context figure is a filled block (${bg(ring)})`);
         if (ring && getComputedStyle(ring.querySelector(".ctx-dial") ?? ring).backgroundImage.indexOf("conic-gradient") < 0) bad.push("the context figure is not a ring");
-        if (headModel === composerModel) bad.push(`the model is ${headModel ? "in both the header and the composer" : "in neither the header nor the composer"}`);
+        if (innerWidth < 900) {
+          if (!phoneBadge || !shown(phoneBadge)) bad.push("missing phone compact CLI logo");
+          if (headModel) bad.push("phone header still shows wide CLI/model strip");
+        } else if (!headModel) {
+          bad.push("missing header model shortcut");
+        }
+        if (innerWidth < 1440 && !composerModel) bad.push("missing compact composer model shortcut");
         return { bad, chips: parts.filter((p) => p.what.startsWith("chip:")).length, nameW: h1 ? Math.round(h1.getBoundingClientRect().width) : 0,
           pickText: pick ? (pick.querySelector("b")?.textContent ?? "") : null };
       });

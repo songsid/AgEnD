@@ -6,7 +6,7 @@ import { execFile } from "../child-process.js";
 import { atomicWriteFileSync } from "../atomic-write.js";
 import { ensureInstanceDir } from "../private-dir.js";
 import { t } from "../locale.js";
-import { analyzeShellCommand, CLAUDE_DANGER_GUARD_REASONS } from "./claude-danger-guard.js";
+import { analyzeShellCommand, CLAUDE_DANGER_GUARD_REASONS, CLAUDE_DANGEROUS_COMMAND_BLOCKED_NOTICE } from "./claude-danger-guard.js";
 import { openCode2Efforts } from "./effort-metadata.js";
 import { writeOpencodeMcpWrapper } from "./opencode.js";
 import { discoverOpenCode2, openCode2Busy, openCode2Ready } from "./opencode2-probe.js";
@@ -135,15 +135,33 @@ export function openCode2Permission(pane: string): string | null {
   return card;
 }
 
-function dangerousShell(pane: string): boolean {
+type OpenCode2DangerRule = keyof typeof CLAUDE_DANGER_GUARD_REASONS;
+
+function dangerousShellRule(pane: string): OpenCode2DangerRule | null {
   const card = openCode2Permission(pane);
   // The 2.x shell card prints "$ command" directly under the heading.
-  if (!card) return false;
+  if (!card) return null;
   // The validated footer is last. A command may itself quote the option.
   const command = card.slice(0, card.lastIndexOf("Allow once")).replace(/^[ ┃│]+/gm, "").trim()
     .match(/^△ Permission required\s+\$ ([\s\S]+)$/)?.[1];
   const hit = command && analyzeShellCommand(command);
-  return !!hit && hit.rule !== "too-deep";
+  return hit && hit.rule !== "too-deep" ? hit.rule : null;
+}
+
+function dangerousShell(pane: string): boolean {
+  return dangerousShellRule(pane) !== null;
+}
+
+/**
+ * M-4879 (rule e836a515; leader copy PASS): the two-line notice to the main agent after AgEnD
+ * declined a dangerous shell prompt with Escape. Uses the rule-specific guard reason and falls
+ * back to the static notice if the rule cannot be read — 100% code-owned words, never the command.
+ */
+export function openCode2DangerousBlockedNotice(pane: string): string {
+  const rule = dangerousShellRule(pane);
+  return rule
+    ? "[system:dangerous-command-blocked]\n" + CLAUDE_DANGER_GUARD_REASONS[rule]
+    : CLAUDE_DANGEROUS_COMMAND_BLOCKED_NOTICE;
 }
 
 export class OpenCode2Backend implements CliBackend {
@@ -255,6 +273,13 @@ export class OpenCode2Backend implements CliBackend {
       inputBlocked: true, blocksDelivery: true, verifyAfterKeys: true,
       autoResolutionKey: "opencode2-dangerous-command", answeredByAgend: true,
       requestIdentity: openCode2Permission,
+      postDismissNotice: {
+        text: CLAUDE_DANGEROUS_COMMAND_BLOCKED_NOTICE,
+        label: "dangerous-command-blocked",
+        retryAfterDismissal: true,
+        build: openCode2DangerousBlockedNotice,
+        completeRequest: openCode2Permission,
+      },
     }];
   }
 

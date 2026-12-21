@@ -1,3 +1,5 @@
+import type { HubOwnerLease } from "./owner-lease.js";
+import { ownsHubTransport } from "./owner-protocol.js";
 import { readHubSqlRow } from "./read-statement.js";
 /** S1's metadata repository. S5 supplies an already-private SQLite DB and audit writer. */
 import type Database from "better-sqlite3";
@@ -37,6 +39,27 @@ export class HubTransportStore {
   private failed = false;
   private decoded?: { raw: string; template: HubTransportState };
   constructor(private readonly db: Database.Database, private readonly options: HubTransportStoreOptions) {}
+  private owner?: { current(): boolean; image?: HubTransportState };
+
+  /** Called only after the package update settles. No durable schema changes.
+   * Same-connection triggers invalidate even on rollback. Never publish a
+   * transaction-local image (including beforePublish's temporary revision). */
+  enableOwnedReads(lease: HubOwnerLease): void {
+    const db = this.db;
+    if (this.owner || !ownsHubTransport(db, lease)) return;
+    const sample = db.prepare("PRAGMA data_version").pluck();
+    const version = sample.get();
+    if (!Number.isSafeInteger(version)) return;
+    db.function("agend_transport_dirty", () => { if (this.owner) this.owner.image = undefined; return null; });
+    db.transaction(() => {
+      for (const op of ["INSERT", "DELETE", "UPDATE"]) {
+        db.exec(`CREATE TEMP TRIGGER agend_transport_${op} BEFORE ${op} ON main.hub_transport_state
+          BEGIN SELECT agend_transport_dirty(); END`);
+      }
+    })();
+    this.owner = { current: () => lease.held() && sample.get() === version };
+    this.checkedImage();
+  }
   initialize(): void {
     if (this.db.prepare("SELECT 1 FROM hub_transport_state WHERE singleton=1").get()) throw new HubProtocolError("conflict");
     if (this.options.floor.read() !== 0) throw new HubProtocolError("uncertain");
@@ -47,10 +70,12 @@ export class HubTransportStore {
   private checkedImage(): HubTransportState {
     if (this.failed) throw new HubProtocolError("uncertain");
     try {
+      const owner = this.owner;
+      if (owner && !owner.current()) throw new HubProtocolError("uncertain");
+      if (owner?.image) return owner.image;
       const row = readHubSqlRow(this.db, "SELECT state FROM hub_transport_state WHERE singleton=1") as { state: string } | undefined;
       if (!row) throw new HubProtocolError("uncertain");
-      // Cache decoding only. The SQL image and independent private floor are still
-      // read on every call. Only owning read() callers receive a full copy.
+      // Legacy mounts and invalidated images always check both authorities.
       const known = this.decoded?.raw === row.state ? this.decoded : undefined;
       const state = known ? known.template : validated(stateSchema, parseStrictJson(row.state, 2 * 1024 * 1024));
       const floor = this.options.floor.read();
@@ -58,6 +83,10 @@ export class HubTransportStore {
         || new Set(state.pairings.map(x => x.id)).size !== state.pairings.length
         || new Set(state.fleets.map(x => x.id)).size !== state.fleets.length) throw new HubProtocolError("uncertain");
       if (!known) this.decoded = { raw: row.state, template: state };
+      if (owner && !this.db.inTransaction) {
+        if (!owner.current()) throw new HubProtocolError("uncertain");
+        owner.image = state;
+      }
       return state;
     } catch { this.failed = true; throw new HubProtocolError("uncertain"); }
   }
@@ -72,7 +101,7 @@ export class HubTransportStore {
   }
   /**
    * S-345/S-346 F6: one Fleet's binding head (status, generation) and the authorization version, as scalars. The same
-   * checked image as read() (SQL bytes and the private floor are still read on every call); no copy of the graph.
+   * checked image as read(), without copying the graph.
    */
   fleetHead(fleetId: string): { status: HubTransportState["fleets"][number]["status"]; generation: number; revocationVersion: number } | null {
     const state = this.checkedImage(), fleet = state.fleets.find(f => f.id === fleetId);
@@ -83,7 +112,7 @@ export class HubTransportStore {
     beforePublish?: () => void): T {
     let writing = false;
     try {
-      return this.db.transaction(() => {
+      const committed = this.db.transaction(() => {
         const state = this.read(), previous = JSON.stringify(state);
         // Schema parsing may reorder known keys. Fence the exact stored image, not a
         // serialization of the parsed value; valid unchanged rows need not share its order.
@@ -95,6 +124,8 @@ export class HubTransportStore {
         writing = true;
         // The independent floor advances before either transactional write. An audit/DB failure must
         // remain unconfirmed after restart, rather than silently restoring the prior authorization.
+        // The audit callback may reenter before SQLite fires a trigger.
+        if (this.owner) this.owner.image = undefined;
         this.options.floor.raise(state.revision);
         const audited: unknown = this.options.appendAudit({ ...event, id: randomUUID(), sequence: state.revision, policyVersion: state.revocationVersion }, this.db);
         if (audited && typeof (audited as { then?: unknown }).then === "function") {
@@ -116,6 +147,9 @@ export class HubTransportStore {
         this.db.prepare("UPDATE hub_transport_state SET state=? WHERE singleton=1").run(JSON.stringify(state));
         return result;
       }).immediate();
+      // Re-read the committed bytes, never retain the mutable callback graph.
+      if (this.owner && !this.db.inTransaction) this.checkedImage();
+      return committed;
     } catch (error) {
       // Validation/refusal may occur before any write. An advanced floor or failed writer freezes every future read.
       if (writing) this.failed = true;

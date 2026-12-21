@@ -1,3 +1,4 @@
+import { HUB_STREAM_LIMIT } from "./stream-budget.js";
 /** S-90 security notices. The queue is in the credential's database transaction; sockets are only delivery. */
 import type Database from "better-sqlite3";
 import { randomUUID } from "node:crypto";
@@ -22,14 +23,26 @@ export const HUB_PAIRING_NOTICES_MIGRATION: HubMigration = Object.freeze({ compo
 } });
 export type PairingNoticeView = import("zod").infer<typeof pairingNoticeV3Schema> & { reviewed?: true };
 interface NoticeRow { reviewed?: number; id: string; fleet_id: string; generation: number; owner: string; initiating_session: string; body: string }
+export const PAIRING_NOTICE_RETRY_MS = 5_000;
+export const PAIRING_NOTICE_RECOVERY_MS = 60_000;
+export const PAIRING_NOTICE_IDLE_SWEEP_MIN_MS = 1_000;
+export const PAIRING_NOTICE_IDLE_SWEEP_MAX_MS = 30_000;
+export const PAIRING_NOTICE_FLUSH_BATCH = 32;
+
 export class HubPairingNotices {
   private closed = false;
+  private started = false;
   private readonly listeners = new Set<() => void>();
   private readonly links = new Map<string, HubLinkContext>();
   private readonly sending = new Set<string>();
-  private readonly sentAt = new Map<string, number>();
-  private timer: ReturnType<typeof setInterval> | undefined;
+  private readonly sentAt = new Map<string, { at: number; wallAt: number }>();
+  private timer: ReturnType<typeof setTimeout> | undefined;
+  private armedAt: number | null = null;
+  private nextQueueCheckAt: number | null = null;
+  private nextLinkSweepAt: number | null = null;
+  private idleSweepDelayMs = PAIRING_NOTICE_IDLE_SWEEP_MIN_MS;
   private idleSweep: MapIterator<[string, HubLinkContext]> | undefined;
+  private pendingBatch: string[] = [];
   constructor(private readonly options: {
     db: Database.Database; store: HubTransportStore; administrator: PersonKey; directory: HubDirectory;
     directoryReads?: Pick<import("./directory/admission.js").HubDirectoryReads, "withDirectoryRead">;
@@ -83,9 +96,10 @@ export class HubPairingNotices {
   committed = (): void => {
     for (const listener of this.listeners) { try { listener(); } catch { /* its authenticated read retries */ } }
     this.flushQueued();
+    this.arm();
   };
   subscribe(listener: () => void): () => void {
-    this.check(); if (this.listeners.size >= 64) throw new HubProtocolError("backpressure");
+    this.check(); if (this.listeners.size >= HUB_STREAM_LIMIT) throw new HubProtocolError("backpressure");
     this.listeners.add(listener); return () => this.listeners.delete(listener);
   }
   /** Read/ack uses current eligible person authority, never pair/publish permission or a URL bearer token. */
@@ -161,6 +175,7 @@ export class HubPairingNotices {
       if (!link.current()) throw new HubProtocolError("revoked");
     }).immediate();
     this.sentAt.delete(`${link.fleetId}/${noticeId}/review/${link.linkEpoch}`);
+    this.arm();
   }
   private pendingReviews(fleetId: string, owner: PersonKey): NoticeRow[] {
     return this.options.db.prepare(`SELECT n.* FROM hub_pairing_notice_targets t JOIN hub_pairing_notices n ON n.id=t.notice_id
@@ -171,8 +186,30 @@ export class HubPairingNotices {
   }
   noteLink(link: HubLinkContext): void {
     if (link.current()) {
-      if (this.links.get(link.fleetId) !== link) for (const key of this.sentAt.keys()) if (key.startsWith(`${link.fleetId}/`)) this.sentAt.delete(key);
+      const changed = this.links.get(link.fleetId) !== link;
+      if (changed) for (const key of this.sentAt.keys()) if (key.startsWith(`${link.fleetId}/`)) this.sentAt.delete(key);
       this.links.set(link.fleetId, link);
+      if (this.started && !this.closed) {
+        this.idleSweepDelayMs = PAIRING_NOTICE_IDLE_SWEEP_MIN_MS;
+        const now = Date.now();
+        if (this.nextLinkSweepAt === null || now + this.idleSweepDelayMs < this.nextLinkSweepAt) this.nextLinkSweepAt = now + this.idleSweepDelayMs;
+        if (changed && (this.nextQueueCheckAt === null || now + PAIRING_NOTICE_IDLE_SWEEP_MIN_MS < this.nextQueueCheckAt)) {
+          this.nextQueueCheckAt = now + PAIRING_NOTICE_IDLE_SWEEP_MIN_MS;
+        }
+        this.arm();
+      }
+    }
+  }
+  dropLink(fleetId: string): void {
+    if (this.links.delete(fleetId)) {
+      for (const key of this.sentAt.keys()) if (key.startsWith(`${fleetId}/`)) this.sentAt.delete(key);
+      if (this.links.size === 0) {
+        this.idleSweep = undefined;
+        this.nextLinkSweepAt = null;
+        this.nextQueueCheckAt = null;
+        this.pendingBatch.length = 0;
+      }
+      this.arm();
     }
   }
   async flushFleet(link: HubLinkContext): Promise<void> {
@@ -182,11 +219,11 @@ export class HubPairingNotices {
     try {
       const rows = this.options.db.prepare(`SELECT n.* FROM hub_pairing_notices n JOIN hub_pairing_notice_targets t ON t.notice_id=n.id
         WHERE t.kind='fleet' AND t.target=? AND t.state<>'delivered' AND (json_extract(n.body,'$.source')='group' OR (?=1 AND json_extract(n.body,'$.source')='manual') OR (?=1 AND json_extract(n.body,'$.source')='code')) ORDER BY n.rowid LIMIT 100`).all(link.fleetId, Number(link.features.has("pairing-notices-v2")), Number(link.features.has("pairing-notices-v3"))) as NoticeRow[];
-      const due = rows.filter(row => { const at = this.sentAt.get(`${link.fleetId}/${row.id}/${link.linkEpoch}`); return at === undefined || this.now() - at >= 5000; });
+      const due = rows.filter(row => { const entry = this.sentAt.get(`${link.fleetId}/${row.id}/${link.linkEpoch}`); return entry === undefined || this.now() - entry.at >= PAIRING_NOTICE_RETRY_MS || Date.now() - entry.wallAt >= PAIRING_NOTICE_RETRY_MS; });
       const reviewKey = (id: string) => `${link.fleetId}/${id}/review/${link.linkEpoch}`;
       const reviews = this.reviewEnabled(link) ? this.pendingReviews(link.fleetId, link.owner).filter(row => {
-        const sent = this.sentAt.get(reviewKey(row.id));
-        return sent === undefined || this.now() - sent >= 5000;
+        const entry = this.sentAt.get(reviewKey(row.id));
+        return entry === undefined || this.now() - entry.at >= PAIRING_NOTICE_RETRY_MS || Date.now() - entry.wallAt >= PAIRING_NOTICE_RETRY_MS;
       }) : [];
       if (!due.length && !reviews.length) return; // No directory polling for an empty or not-yet-due queue.
       const read = () => this.options.directory.checkEligibility(link.owner);
@@ -196,7 +233,7 @@ export class HubPairingNotices {
       if (!fleet || fleet.status !== "active" || !fleet.credentialHash || personKeyString(fleet.owner) !== personKeyString(link.owner)) return;
       for (const row of due) {
         const key = `${link.fleetId}/${row.id}/${link.linkEpoch}`, before = this.sentAt.get(key);
-        if (before !== undefined && this.now() - before < 5000) continue;
+        if (before !== undefined && this.now() - before.at < PAIRING_NOTICE_RETRY_MS && Date.now() - before.wallAt < PAIRING_NOTICE_RETRY_MS) continue;
         const notice = this.view(row);
         if (row.owner !== personKeyString(link.owner) || !link.current()) throw new HubProtocolError("denied");
         this.options.db.transaction(() => this.audit(this.options.db, "pairing.notice-dispatched", notice.fleetId, link.owner, row.id, "allowed")).immediate();
@@ -206,9 +243,9 @@ export class HubPairingNotices {
           if (notice.source === "code") await transport.send(link.fleetId, { v: 1, type: "pairing.notice-v3", requestId: notice.id, linkEpoch: link.linkEpoch, payload: notice });
           else if (notice.source === "manual") await transport.send(link.fleetId, { v: 1, type: "pairing.notice-v2", requestId: notice.id, linkEpoch: link.linkEpoch, payload: notice });
           else await transport.send(link.fleetId, { v: 1, type: "pairing.notice", requestId: notice.id, linkEpoch: link.linkEpoch, payload: { ...notice, source: "group" } });
-          this.sentAt.set(key, this.now()); // Only a retained member ACK means delivered.
+          this.sentAt.set(key, { at: this.now(), wallAt: Date.now() }); // Only a retained member ACK means delivered.
         } catch {
-          this.sentAt.set(key, this.now());
+          this.sentAt.set(key, { at: this.now(), wallAt: Date.now() });
           this.options.db.transaction(() => {
             this.audit(this.options.db, "pairing.notice-failed", notice.fleetId, link.owner, row.id, "denied");
             this.options.db.prepare("UPDATE hub_pairing_notice_targets SET state='failed' WHERE notice_id=? AND kind='fleet' AND target=? AND state<>'delivered'").run(row.id, link.fleetId);
@@ -219,12 +256,15 @@ export class HubPairingNotices {
         if (!link.current()) return;
         const transport = this.options.transport();
         if (!transport) return;
-        this.sentAt.set(reviewKey(row.id), this.now());
+        this.sentAt.set(reviewKey(row.id), { at: this.now(), wallAt: Date.now() });
         try {
           await transport.send(link.fleetId, { v: 1, type: "pairing.notice-reviewed", requestId: row.id, linkEpoch: link.linkEpoch, payload: { id: row.id } });
         } catch { /* A reviewed notice is retained until the Fleet durably acknowledges it. */ }
       }
-    } finally { this.sending.delete(link.fleetId); }
+    } finally {
+      this.sending.delete(link.fleetId);
+      if (this.started && !this.closed) this.arm();
+    }
   }
   acknowledgeFleet(link: HubLinkContext, noticeId: string): void {
     validated(uuid, noticeId); this.check();
@@ -242,46 +282,156 @@ export class HubPairingNotices {
       for (const key of this.sentAt.keys()) if (key.startsWith(`${link.fleetId}/${noticeId}/`)) this.sentAt.delete(key);
       if (!link.current()) throw new HubProtocolError("revoked");
     }).immediate();
+    this.arm();
+  }
+  private earliestRetryAt(): number | null {
+    let earliest: number | null = null;
+    const domainNow = this.now(), wallNow = Date.now();
+    for (const [key, entry] of this.sentAt) {
+      const slash = key.indexOf("/");
+      if (slash <= 0 || !this.links.has(key.slice(0, slash))) continue;
+      const remaining = Math.min(
+        Math.max(0, PAIRING_NOTICE_RETRY_MS - (domainNow - entry.at)),
+        Math.max(0, PAIRING_NOTICE_RETRY_MS - (wallNow - entry.wallAt)),
+      );
+      const dueAt = wallNow + remaining;
+      if (earliest === null || dueAt < earliest) earliest = dueAt;
+    }
+    return earliest;
+  }
+  private drainBatch(): void {
+    const slice = this.pendingBatch.splice(0, PAIRING_NOTICE_FLUSH_BATCH);
+    for (const target of slice) {
+      const link = this.links.get(target);
+      if (link) void this.flushFleet(link).catch(() => undefined);
+    }
   }
   /** Queue lookup schedules work only; flushFleet retains every disclosure/epoch/eligibility fence. */
   private flushQueued(): void {
     if (this.closed) return;
+    const now = Date.now();
+    if (this.links.size === 0) {
+      this.pendingBatch.length = 0;
+      this.nextQueueCheckAt = null;
+      return;
+    }
     try {
+      const dueTargets = new Set<string>();
       const targets = this.options.db.prepare(`SELECT DISTINCT target FROM hub_pairing_notice_targets
         WHERE kind='fleet' AND state<>'delivered'`).all() as Array<{ target: string }>;
-      for (const { target } of targets) {
-        const link = this.links.get(target);
-        if (link) void this.flushFleet(link).catch(() => undefined);
-      }
+      for (const { target } of targets) if (this.links.has(target)) dueTargets.add(target);
       const reviews = this.options.db.prepare(`SELECT DISTINCT t.target FROM hub_pairing_notice_targets t
         JOIN hub_pairing_notices n ON n.id=t.notice_id JOIN hub_pairing_notice_reviews r ON r.notice_id=n.id AND r.kind='person' AND r.target=n.owner
         WHERE t.kind='fleet' AND t.state='delivered' AND NOT EXISTS
           (SELECT 1 FROM hub_pairing_notice_reviews a WHERE a.notice_id=t.notice_id AND a.kind='fleet' AND a.target=t.target)`).all() as { target: string }[];
       for (const { target } of reviews) {
         const link = this.links.get(target);
-        if (link && this.reviewEnabled(link)) void this.flushFleet(link).catch(() => undefined);
+        if (link && this.reviewEnabled(link)) dueTargets.add(target);
       }
-    } catch { /* Delivery is post-commit; the retained queue retries on the next tick. */ }
+      this.pendingBatch = [...dueTargets];
+      this.drainBatch();
+      // Bounded recovery sweep when idle or waiting on disconnected targets; unacked items arm via earliestRetryAt().
+      this.nextQueueCheckAt = now + PAIRING_NOTICE_RECOVERY_MS;
+    } catch {
+      // Delivery is post-commit; retry on a bounded short delay if SQL failed transiently.
+      this.nextQueueCheckAt = now + PAIRING_NOTICE_RETRY_MS;
+    }
   }
-  start(): void {
-    this.check(); if (this.timer) return;
-    this.timer = setInterval(() => {
-      // Idle links have nothing to disclose. Sweep one per tick rather than
-      // re-reading/validating the entire transport and mount image for every link.
-      const next = (this.idleSweep ??= this.links.entries()).next();
-      if (next.done) this.idleSweep = undefined;
-      else {
-        const [id, link] = next.value;
-        if (!link.current() && this.links.get(id) === link) {
-          this.links.delete(id);
-          for (const key of this.sentAt.keys()) if (key.startsWith(`${id}/`)) this.sentAt.delete(key);
+  private sweepOneIdleLink(): void {
+    if (this.links.size === 0) {
+      this.idleSweep = undefined;
+      this.nextLinkSweepAt = null;
+      return;
+    }
+    let next = (this.idleSweep ??= this.links.entries()).next();
+    if (next.done) {
+      this.idleSweep = this.links.entries();
+      next = this.idleSweep.next();
+    }
+    let retired = false;
+    if (!next.done) {
+      const [id, link] = next.value;
+      if (!link.current() && this.links.get(id) === link) {
+        retired = true;
+        this.links.delete(id);
+        for (const key of this.sentAt.keys()) if (key.startsWith(`${id}/`)) this.sentAt.delete(key);
+      }
+    }
+    if (this.links.size === 0) {
+      this.idleSweep = undefined;
+      this.nextLinkSweepAt = null;
+      this.nextQueueCheckAt = null;
+      this.pendingBatch.length = 0;
+      return;
+    }
+    this.idleSweepDelayMs = retired
+      ? PAIRING_NOTICE_IDLE_SWEEP_MIN_MS
+      : Math.min(PAIRING_NOTICE_IDLE_SWEEP_MAX_MS, this.idleSweepDelayMs * 3);
+    this.nextLinkSweepAt = Date.now() + this.idleSweepDelayMs;
+  }
+  private nextWakeAt(): number | null {
+    if (!this.started || this.closed || this.links.size === 0) return null;
+    if (this.pendingBatch.length > 0) return Date.now();
+    let best: number | null = null;
+    for (const candidate of [this.earliestRetryAt(), this.nextQueueCheckAt, this.nextLinkSweepAt]) {
+      if (candidate !== null && (best === null || candidate < best)) best = candidate;
+    }
+    return best;
+  }
+  private arm(): void {
+    const target = this.nextWakeAt();
+    if (target === null) {
+      if (this.timer) { clearTimeout(this.timer); this.timer = undefined; }
+      this.armedAt = null;
+      return;
+    }
+    if (this.timer && this.armedAt !== null && this.armedAt <= target) return;
+    if (this.timer) clearTimeout(this.timer);
+    this.armedAt = target;
+    const delay = Math.max(0, target - Date.now());
+    this.timer = setTimeout(() => {
+      this.timer = undefined;
+      this.armedAt = null;
+      if (this.closed) return;
+      const now = Date.now();
+      if (this.pendingBatch.length > 0) {
+        this.drainBatch();
+      } else {
+        if (this.nextLinkSweepAt !== null && this.nextLinkSweepAt <= now) {
+          this.sweepOneIdleLink();
+        }
+        const retryAt = this.earliestRetryAt();
+        if ((retryAt !== null && retryAt <= now) || (this.nextQueueCheckAt !== null && this.nextQueueCheckAt <= now)) {
+          this.flushQueued();
         }
       }
-      this.flushQueued();
-    }, 1000); this.timer.unref();
+      this.arm();
+    }, delay);
+    this.timer.unref?.();
+  }
+  start(): void {
+    this.check();
+    if (this.started) return;
+    this.started = true;
+    const now = Date.now();
+    if (this.links.size > 0) {
+      this.idleSweepDelayMs = PAIRING_NOTICE_IDLE_SWEEP_MIN_MS;
+      this.nextLinkSweepAt = now + PAIRING_NOTICE_IDLE_SWEEP_MIN_MS;
+      this.nextQueueCheckAt = now + PAIRING_NOTICE_IDLE_SWEEP_MIN_MS;
+      this.arm();
+    }
   }
   close(): void {
-    this.closed = true; if (this.timer) clearInterval(this.timer);
-    this.listeners.clear(); this.links.clear(); this.sentAt.clear(); this.idleSweep = undefined;
+    this.closed = true;
+    this.started = false;
+    if (this.timer) { clearTimeout(this.timer); this.timer = undefined; }
+    this.armedAt = null;
+    this.nextQueueCheckAt = null;
+    this.nextLinkSweepAt = null;
+    this.pendingBatch.length = 0;
+    this.listeners.clear();
+    this.links.clear();
+    this.sentAt.clear();
+    this.idleSweep = undefined;
   }
 }

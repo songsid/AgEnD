@@ -112,7 +112,9 @@ export const TEAMS_FEATURE = "teams-v1";
  */
 /** M-4116: a refused rooms stream is joined again after ROOM_STREAM_RETRY_MS, doubling up to ROOM_STREAM_RETRY_MAX_MS. */
 export const ROOM_STREAM_RETRY_MS = 2_000, ROOM_STREAM_RETRY_MAX_MS = 30_000;
-export const ROOM_EVENTS = Object.freeze(["message.added", "message.updated", "presence.changed", "member.changed", "room.changed", "unread.changed", "invitation.changed"]);
+export const ROOM_EVENTS = Object.freeze(["message.added", "message.updated", "presence.changed", "member.changed", "room.changed", "unread.changed", "invitation.changed", "pins.changed"]);
+/** W2-13 (P7i): settle window (ms) shared by visibility, focus, and EventSource reconnects before falling back to catch-up. */
+export const WAKE_SETTLE_MS = 250;
 /**
  * Today's room (one asker, one agent; GET /hub/v1/rooms before ROOMS_FEATURE) in the rooms list's shape: a direct room
  * named after its agent, the old item kept under `legacy` (its state, its agent's state, its grant's end, its features),
@@ -231,12 +233,70 @@ export function createStubClient({ now = () => Date.now(), agents = () => [] } =
  * session cookie (HttpOnly; this page never sees it) and the CSRF token /hub/v1/session gives a same-origin read.
  * Every answer is { ok: true, ...body } or { ok: false, status, code }; a 401 also tells the page the session ended.
  */
-export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTimeoutMs = 120_000 } = {}) {
-  // The factory override is for owned transports/rehearsals; the page uses the finite default.
+export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTimeoutMs = 120_000, maxConcurrentReads = 4 } = {}) {
+  // The factory overrides are for owned transports/rehearsals; the page uses finite bounded defaults.
   const readBudget = Number.isInteger(readTimeoutMs) && readTimeoutMs > 0 && readTimeoutMs <= 300_000 ? readTimeoutMs : 120_000;
+  const readSlots = Number.isInteger(maxConcurrentReads) && maxConcurrentReads >= 1 && maxConcurrentReads <= 4 ? maxConcurrentReads : 4;
   let csrf = null, codeNotices = false, roomsLive = false, teamsLive = false, hubAdmin = false, ownerRequestsLive = false, roomDiscoveryLive = false, generation = 0;
+  let previewSharesLive = false;
+  const BOOTSTRAP_UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
+  const clearSessionState = () => {
+    csrf = null; previewSharesLive = false; codeNotices = false; roomsLive = false; teamsLive = false; hubAdmin = false; ownerRequestsLive = false; roomDiscoveryLive = false;
+  };
+  const applySessionState = (s, signedIn = s?.signedIn === true) => {
+    if (!signedIn || !s) { clearSessionState(); return; }
+    csrf = s.csrf || null;
+    codeNotices = s.features?.includes("enrolment-code-v1") === true;
+    previewSharesLive = s.features?.includes("preview-shares-v1") === true;
+    roomsLive = s.features?.includes(ROOMS_FEATURE) === true;
+    teamsLive = s.features?.includes(TEAMS_FEATURE) === true;
+    hubAdmin = s.admin === true;
+    ownerRequestsLive = s.features?.includes("room-owner-requests-v1") === true;
+    roomDiscoveryLive = s.features?.includes("room-agent-discovery-v1") === true;
+  };
   const ended = new Set(), pendingReads = new Map(), waits = new Set(), readControllers = new Set();
-  let readTail = Promise.resolve();
+  let activeReads = 0;
+  const readQueue = [];
+  const admitNextRead = () => {
+    while (activeReads < readSlots && readQueue.length > 0) {
+      const next = readQueue.shift();
+      if (next.cancelled) continue;
+      activeReads++;
+      next.admit();
+    }
+  };
+  const acquireReadSlot = (mine, controller) => {
+    if (mine !== generation || controller.signal.aborted) return Promise.resolve(false);
+    if (activeReads < readSlots) { activeReads++; return Promise.resolve(true); }
+    return new Promise(resolve => {
+      const entry = {
+        cancelled: false,
+        admit: () => {
+          controller.signal.removeEventListener("abort", onAbort);
+          if (entry.cancelled || mine !== generation || controller.signal.aborted) {
+            activeReads--;
+            resolve(false);
+            admitNextRead();
+            return;
+          }
+          resolve(true);
+        },
+      };
+      const onAbort = () => {
+        if (entry.cancelled) return;
+        entry.cancelled = true;
+        const idx = readQueue.indexOf(entry);
+        if (idx >= 0) readQueue.splice(idx, 1);
+        resolve(false);
+      };
+      controller.signal.addEventListener("abort", onAbort, { once: true });
+      readQueue.push(entry);
+    });
+  };
+  const releaseReadSlot = () => {
+    activeReads--;
+    admitNextRead();
+  };
   const retired = () => ({ ok: false, status: 401, code: "unauthenticated" });
   const unreachable = () => ({ ok: false, status: 0, code: "unreachable" });
   const retireReads = () => {
@@ -249,8 +309,9 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     const timer = setTimeout(wake, ms); waits.add(wake); signal.addEventListener("abort", wake, { once: true });
     if (signal.aborted) wake();
   });
-  // Private reads share fresh directory eligibility admission. Only simultaneous signal-less GETs coalesce;
-  // a caller-owned signal stays independent. No successful-response cache and no automatic write replay.
+  // M-4849 W2-7: up to `readSlots` (default 4) concurrent private GETs share fresh eligibility admission without
+  // serializing independent page/room reads. Only simultaneous signal-less GETs coalesce; a caller-owned signal stays
+  // independent. No successful-response cache and no automatic write replay.
   function call(method, path, body, signal) {
     if (method !== "GET") { pendingReads.clear(); return request(method, path, body, signal); }
     if (!signal && pendingReads.has(path)) return pendingReads.get(path);
@@ -264,25 +325,28 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     signal?.addEventListener("abort", cancel, { once: true });
     if (signal?.aborted) cancel();
     const run = async () => {
-      for (let attempt = 0; ; attempt++) {
-        if (mine !== generation) return retired();
-        if (controller.signal.aborted) return aborted();
-        // Budget begins when this attempt is admitted, and covers BOTH headers and JSON body. Abort the actual
-        // transport before settling the timeout; the race also fences late/non-cooperative transport completions.
-        const timer = setTimeout(() => { timedOut = true; cancel(); }, readBudget);
-        let result;
-        try { result = await Promise.race([request(method, path, body, controller.signal), stopped]); }
-        finally { clearTimeout(timer); }
-        if (mine !== generation) return retired();
-        if (controller.signal.aborted) return aborted();
-        if (result.ok || result.status !== 429 || result.code !== "backpressure" || attempt === 3) return result;
-        await pause(Math.min(2000, Math.max(500 * 2 ** attempt, Number(result.retryAfter) * 1000 || 0)), controller.signal);
+      const admitted = await acquireReadSlot(mine, controller);
+      if (!admitted) return aborted();
+      try {
+        for (let attempt = 0; ; attempt++) {
+          if (mine !== generation) return retired();
+          if (controller.signal.aborted) return aborted();
+          // Budget begins when this attempt is admitted, and covers BOTH headers and JSON body. Abort the actual
+          // transport before settling the timeout; the race also fences late/non-cooperative transport completions.
+          const timer = setTimeout(() => { timedOut = true; cancel(); }, readBudget);
+          let result;
+          try { result = await Promise.race([request(method, path, body, controller.signal), stopped]); }
+          finally { clearTimeout(timer); }
+          if (mine !== generation) return retired();
+          if (controller.signal.aborted) return aborted();
+          if (result.ok || result.status !== 429 || result.code !== "backpressure" || attempt === 3) return result;
+          await pause(Math.min(2000, Math.max(500 * 2 ** attempt, Number(result.retryAfter) * 1000 || 0)), controller.signal);
+        }
+      } finally {
+        releaseReadSlot();
       }
     };
-    const queued = readTail.then(run, run);
-    // A queued caller can cancel promptly, but does not let later work jump its still-running predecessor.
-    readTail = queued.then(() => {}, () => {});
-    const result = Promise.race([queued, stopped]);
+    const result = Promise.race([run(), stopped]);
     const forget = () => {
       readControllers.delete(controller); controller.signal.removeEventListener("abort", stop);
       signal?.removeEventListener("abort", cancel);
@@ -304,14 +368,13 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     let json = null;
     try { json = await r.json(); } catch { json = null; }
     if (method === "GET" && signal?.aborted) return unreachable();
-    if (r.status === 401 && mine === generation) { retireReads(); csrf = null; previewSharesLive = false; codeNotices = false; roomsLive = false; teamsLive = false; hubAdmin = false; ownerRequestsLive = false; roomDiscoveryLive = false; for (const fn of ended) { try { fn(); } catch { /* a listener's own failure */ } } }
+    if (r.status === 401 && mine === generation) { retireReads(); stream.lastProvenAt = -Infinity; stream.lastProvenGen = -1; clearSessionState(); for (const fn of ended) { try { fn(); } catch { /* a listener's own failure */ } } }
     if (!r.ok) return { ok: false, status: r.status, code: (json && typeof json.code === "string" && json.code) || "failed", retryAfter: Number(r.headers.get("Retry-After")) || 0,
       ...(method === "POST" && path === "/hub/v1/admin/enrolment-codes" && r.status === 429 && json?.code === "backpressure"
         && ["live-code-limit", "hourly-code-limit"].includes(json.reason) ? { reason: json.reason } : {}), ...roomRefusal(json), ...hubUpdateRefusal(method, path, json), ...addressRefusal(json) };
     return { ok: true, ...(json && typeof json === "object" ? json : {}) };
   }
   const id = (v) => encodeURIComponent(String(v));
-  let previewSharesLive = false;
   const ownerRequestCall = async (scope, method, path, body) => {
     if (!scope || scope !== csrf) return retired();
     const mine = generation, result = await call(method, path, body);
@@ -340,7 +403,16 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
   // M-4023: `reopeners` — subscribers told when the stream opens AGAIN (EventSource reconnects by itself after a drop, and
   // nothing sent meanwhile is replayed). `opened`: this source has opened before, so any later open is a reconnect — also for
   // a subscriber that joined while it was reconnecting. A subscriber that joined before the first open is armed by it.
-  const stream = { source: null, url: "", listeners: new Map(), dispatchers: new Map(), closers: new Set(), reopeners: new Set(), opened: false };
+  // M-4849 W2-13: one shared WAKE_SETTLE_MS (250 ms) settle window coalesces visibilitychange, focus, and native EventSource
+  // reconnects; a server-proven `room.resume {"complete":true}` on the same native connection suppresses reconnect catch-up,
+  // while `{"complete":false}`, absent signal, older servers, or a replaced EventSource fall back to ordinary catch-up.
+  // Late signals from older connections are ignored (`sourceGen`/`openSeq` check). Revocations never wait for the window.
+  const stream = {
+    source: null, url: "", sourceGen: 0, openSeq: 0,
+    listeners: new Map(), dispatchers: new Map(), closers: new Set(), reopeners: new Set(),
+    opened: false, pending: null, lastProvenAt: -Infinity, lastProvenGen: -1,
+  };
+  const clockNow = () => (typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now());
   const attach = (name) => { if (stream.source && !stream.dispatchers.has(name)) { const fn = dispatch(name); stream.dispatchers.set(name, fn); stream.source.addEventListener(name, fn); } };
   const notify = (name, data) => {
     for (const fn of [...(stream.listeners.get(name) || [])]) { try { fn(data); } catch { /* a listener's own failure */ } }
@@ -356,11 +428,69 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
       notify("unread.changed", { roomId: data.roomId, unread: data.unread });
     }
   };
+  const flushPending = (complete) => {
+    const p = stream.pending;
+    if (!p) return;
+    stream.pending = null;
+    if (p.timer !== null) { clearTimeout(p.timer); p.timer = null; }
+    const proven = complete === true && p.native === true && p.source !== null
+      && stream.source === p.source && stream.sourceGen === p.sourceGen && stream.openSeq === p.openSeq;
+    if (proven) { stream.lastProvenAt = clockNow(); stream.lastProvenGen = stream.sourceGen; }
+    const reconnected = p.reconnectArmed.size > 0;
+    const info = { complete: proven, reconnected };
+    for (const r of [...p.reconnectArmed]) {
+      if (!stream.reopeners.has(r)) continue;
+      try { r.fn(info); } catch { /* a subscriber's own failure */ }
+    }
+    for (const fn of [...p.wakeCallbacks]) {
+      try { fn(info); } catch { /* a subscriber's own failure */ }
+    }
+  };
+  const armPending = ({ source = null, sourceGen = stream.sourceGen, openSeq = stream.openSeq, native = false, armed = null, wake = null, resetTimer = false } = {}) => {
+    let p = stream.pending;
+    if (!p) {
+      p = { source, sourceGen, openSeq, native, timer: null, wakeCallbacks: new Set(), reconnectArmed: new Set() };
+      stream.pending = p;
+    } else if (native) {
+      p.source = source; p.sourceGen = sourceGen; p.openSeq = openSeq; p.native = true;
+    }
+    if (armed) for (const r of armed) p.reconnectArmed.add(r);
+    if (wake) p.wakeCallbacks.add(wake);
+    if (p.timer === null || resetTimer) {
+      if (p.timer !== null) clearTimeout(p.timer);
+      p.timer = setTimeout(() => flushPending(false), WAKE_SETTLE_MS);
+    }
+    return p;
+  };
+  const clearStreamSource = () => {
+    stream.source = null; stream.sourceGen++; stream.dispatchers.clear(); stream.opened = false;
+    stream.lastProvenAt = -Infinity; stream.lastProvenGen = -1;
+    if (stream.pending) { stream.pending.native = false; stream.pending.source = null; }
+  };
+  const scheduleWake = (fn) => {
+    if (typeof fn !== "function") return () => {};
+    // If a native reconnect on this same live EventSource already proved continuity moments earlier (within WAKE_SETTLE_MS),
+    // honour that proof without scheduling a duplicate wake catch-up.
+    if (stream.source && stream.source.readyState === 1 && stream.lastProvenGen === stream.sourceGen
+      && (clockNow() - stream.lastProvenAt) <= WAKE_SETTLE_MS) {
+      let live = true;
+      queueMicrotask(() => { if (live) { try { fn({ complete: true, reconnected: false }); } catch { /* a subscriber's own failure */ } } });
+      return () => { live = false; };
+    }
+    const p = armPending({ wake: fn, resetTimer: false });
+    return () => {
+      p.wakeCallbacks.delete(fn);
+      if (stream.pending === p && !p.wakeCallbacks.size && !p.reconnectArmed.size) {
+        if (p.timer !== null) clearTimeout(p.timer);
+        stream.pending = null;
+      }
+    };
+  };
   // M-4116: `rejoin` — a subscriber joining again after a refused stream: whatever opens next is a reconnect for it (it
   // catches up); joining a stream that is already open, it catches up at once.
   function listen(url, handlers, onClosed, onReopened, rejoin = false) {
     if (typeof EventSource === "undefined") return () => {};
-    if (stream.source && stream.url !== url) { stream.source.close(); stream.source = null; stream.dispatchers.clear(); }   // the session changed what it may hear
+    if (stream.source && stream.url !== url) { stream.source.close(); clearStreamSource(); }   // the session changed what it may hear
     const mine = [];
     for (const [name, fn] of Object.entries(handlers)) {
       if (typeof fn !== "function") continue;
@@ -372,19 +502,50 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     // The stream has opened before: whatever opens from here on is a reconnect for this subscriber.
     const reopener = typeof onReopened === "function" ? { fn: onReopened, armed: rejoin || (!!stream.source && stream.opened) } : null;
     if (reopener) stream.reopeners.add(reopener);
-    if (reopener && rejoin && stream.source && stream.opened) queueMicrotask(() => { if (stream.reopeners.has(reopener)) { try { reopener.fn(); } catch { /* a subscriber's own failure */ } } });
+    if (reopener && rejoin && stream.source && stream.opened) queueMicrotask(() => { if (stream.reopeners.has(reopener)) { try { reopener.fn({ complete: false, reconnected: true }); } catch { /* a subscriber's own failure */ } } });
     if (!stream.source) {
-      const source = new EventSource(url); stream.source = source; stream.url = url; stream.dispatchers.clear(); stream.opened = false;
+      const source = new EventSource(url);
+      const mineGen = ++stream.sourceGen;
+      stream.source = source; stream.url = url; stream.dispatchers.clear(); stream.opened = false;
+      stream.lastProvenAt = -Infinity; stream.lastProvenGen = -1;
       for (const name of stream.listeners.keys()) attachFor(name);
+      source.addEventListener("room.resume", (event) => {
+        // Strict connection-generation and open-sequence fence: ignore late signals from older or replaced connections.
+        if (stream.source !== source || stream.sourceGen !== mineGen) return;
+        const p = stream.pending;
+        if (!p || !p.native || p.source !== source || p.sourceGen !== mineGen || p.openSeq !== stream.openSeq) return;
+        let data = null;
+        try { data = JSON.parse(event.data); } catch { data = null; }
+        flushPending(!!data && typeof data === "object" && data.complete === true);
+      });
       source.addEventListener("open", () => {
-        if (stream.source !== source) return;
+        if (stream.source !== source || stream.sourceGen !== mineGen) return;
+        const wasOpened = stream.opened;
         stream.opened = true;
-        for (const r of [...stream.reopeners]) { if (!r.armed) { r.armed = true; continue; } try { r.fn(); } catch { /* a subscriber's own failure */ } }
+        const openSeq = ++stream.openSeq;
+        stream.lastProvenAt = -Infinity; stream.lastProvenGen = -1;
+        const ready = [];
+        for (const r of [...stream.reopeners]) { if (!r.armed) { r.armed = true; continue; } ready.push(r); }
+        if (!ready.length) return;
+        if (wasOpened) {
+          // Native reconnect on the SAME EventSource: settle up to WAKE_SETTLE_MS waiting for server `room.resume`.
+          armPending({ source, sourceGen: mineGen, openSeq, native: true, armed: ready, resetTimer: true });
+        } else {
+          // Replaced EventSource (rejoin after CLOSED): browser sent no Last-Event-ID — never suppress ordinary catch-up.
+          armPending({ source, sourceGen: mineGen, openSeq, native: false, armed: ready, resetTimer: false });
+          flushPending(false);
+        }
       });
       source.addEventListener("error", () => {
+        if (stream.source !== source || stream.sourceGen !== mineGen) return;
+        // Any disconnect (transient CONNECTING or fatal CLOSED) immediately invalidates prior proven continuity.
+        stream.lastProvenAt = -Infinity; stream.lastProvenGen = -1;
         // A refused handshake is CLOSED, unlike a transient disconnect that EventSource itself reconnects.
-        if (stream.source !== source || source.readyState !== 2) return;
-        source.close(); stream.source = null; stream.listeners.clear(); stream.dispatchers.clear(); stream.reopeners.clear();
+        if (source.readyState !== 2) return;
+        source.close();
+        clearStreamSource();
+        stream.listeners.clear(); stream.reopeners.clear();
+        flushPending(false);
         const closers = [...stream.closers]; stream.closers.clear();
         for (const fn of closers) { try { fn(); } catch { /* a subscriber's own failure */ } }
       });
@@ -394,8 +555,8 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
       if (!live) return; live = false;
       for (const [name, fn] of mine) { const set = stream.listeners.get(name); set?.delete(fn); if (set && !set.size) stream.listeners.delete(name); }
       stream.closers.delete(onClosed);
-      if (reopener) stream.reopeners.delete(reopener);
-      if (!stream.listeners.size && stream.source) { stream.source.close(); stream.source = null; stream.dispatchers.clear(); }
+      if (reopener) { stream.reopeners.delete(reopener); stream.pending?.reconnectArmed.delete(reopener); }
+      if (!stream.listeners.size && stream.source) { stream.source.close(); clearStreamSource(); if (stream.pending && !stream.pending.wakeCallbacks.size) { clearTimeout(stream.pending.timer); stream.pending = null; } }
     };
   }
   const noticeVersion = (version) => version === 3 && codeNotices ? 3 : 2;
@@ -404,9 +565,28 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     stub: false, web: true,
     /** Hear the session end (a 401 anywhere). @returns {() => void} */
     onSignedOut(fn) { ended.add(fn); return () => ended.delete(fn); },
-    async session() { const r = await call("GET", "/hub/v1/session"); if (r.ok) { csrf = r.signedIn ? r.csrf || null : null; codeNotices = r.signedIn === true && r.features?.includes("enrolment-code-v1") === true; previewSharesLive = r.signedIn === true && r.features?.includes("preview-shares-v1") === true; roomsLive = r.signedIn === true && r.features?.includes(ROOMS_FEATURE) === true; teamsLive = r.signedIn === true && r.features?.includes(TEAMS_FEATURE) === true; hubAdmin = r.signedIn === true && r.admin === true; ownerRequestsLive = r.signedIn === true && r.features?.includes("room-owner-requests-v1") === true; roomDiscoveryLive = r.signedIn === true && r.features?.includes("room-agent-discovery-v1") === true; } return r; },
-    async signIn(login, password) { retireReads(); teamsLive = false; hubAdmin = false; ownerRequestsLive = false; roomDiscoveryLive = false; const r = await call("POST", "/hub/v1/session", { login, password }); if (r.ok) { csrf = r.csrf || null; codeNotices = r.features?.includes("enrolment-code-v1") === true; previewSharesLive = r.features?.includes("preview-shares-v1") === true; roomsLive = r.features?.includes(ROOMS_FEATURE) === true; teamsLive = r.features?.includes(TEAMS_FEATURE) === true; hubAdmin = r.admin === true; ownerRequestsLive = r.features?.includes("room-owner-requests-v1") === true; roomDiscoveryLive = r.features?.includes("room-agent-discovery-v1") === true; } return r; },
-    async signOut() { retireReads(); const r = await call("DELETE", "/hub/v1/session"); csrf = null; previewSharesLive = false; codeNotices = false; roomsLive = false; teamsLive = false; hubAdmin = false; ownerRequestsLive = false; roomDiscoveryLive = false; return r; },
+    async session() { const r = await call("GET", "/hub/v1/session"); if (r.ok) applySessionState(r, r.signedIn === true); return r; },
+    async bootstrap({ room, limit } = {}) {
+      const q = new URLSearchParams();
+      if (typeof room === "string" && BOOTSTRAP_UUID.test(room)) {
+        q.set("room", room);
+        if (Number.isSafeInteger(limit) && limit >= 1 && limit <= 50) q.set("limit", String(limit));
+      }
+      const query = q.toString(), mine = generation;
+      const r = await call("GET", `/hub/v1/bootstrap${query ? `?${query}` : ""}`);
+      if (mine !== generation) return retired();
+      if (!r.ok) return r;
+      if (!r.session || typeof r.session !== "object" || typeof r.session.signedIn !== "boolean") {
+        return { ok: false, status: 404, code: "unsupported" };
+      }
+      applySessionState(r.session, r.session.signedIn === true);
+      const rooms = r.session.signedIn && r.rooms?.ok && !roomsLive
+        ? { ...r.rooms, rooms: (Array.isArray(r.rooms.rooms) ? r.rooms.rooms : []).map(legacyRoom).filter(Boolean) }
+        : r.rooms;
+      return { ...r, ...(rooms !== undefined ? { rooms } : {}), session: { ok: true, ...r.session } };
+    },
+    async signIn(login, password) { retireReads(); teamsLive = false; hubAdmin = false; ownerRequestsLive = false; roomDiscoveryLive = false; const r = await call("POST", "/hub/v1/session", { login, password }); if (r.ok) applySessionState(r, true); return r; },
+    async signOut() { retireReads(); const r = await call("DELETE", "/hub/v1/session"); clearSessionState(); return r; },
     previewSharesOffered() { return previewSharesLive; },
     previewShareScope() { return csrf; },
     previewShares(scope, admin = false) { return ownerRequestCall(scope, "GET", admin ? "/hub/v1/admin/preview-shares" : "/hub/v1/preview-shares"); },
@@ -430,6 +610,8 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     ownerAgentRequests(scope, after) { return ownerRequestCall(scope, "GET", "/hub/v1/agent-requests" + (after ? "?after=" + id(after) : "")); },
     agentRequestSettings(scope, input) { return ownerRequestCall(scope, input === undefined ? "GET" : "PUT", "/hub/v1/me/agent-request-settings", input); },
     aiApps(scope) { return scope && scope === csrf ? call("GET", "/hub/v1/me/ai-apps") : Promise.resolve(retired()); },
+    /** M-4795: the owner sets ({text, version}) or clears (blank text) one external agent's answer rules. */
+    saveAnswerRules(scope, agentId, input) { return scope && scope === csrf ? call("PUT", `/hub/v1/me/external-agents/${id(agentId)}/answer-rules`, input) : Promise.resolve(retired()); },
     disconnectAiApp(scope, appId) { return scope && scope === csrf ? call("DELETE", `/hub/v1/me/ai-apps/${id(appId)}`) : Promise.resolve(retired()); },
     appConsent(scope, request) { return scope && scope === csrf ? call("GET", `/hub/v1/mcp/consent?${new URLSearchParams({request})}`) : Promise.resolve(retired()); },
     saveAppConsent(scope, request, value) { return scope && scope === csrf ? call("POST", "/hub/v1/mcp/consent", {request,...value}) : Promise.resolve(retired()); },
@@ -452,6 +634,10 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     agentIntroDefaultsV1: true,
     introNotice: () => call("GET", "/hub/v1/me/intro-notice"),
     acknowledgeIntroNotice: () => call("DELETE", "/hub/v1/me/intro-notice"),
+    accessRequests() { return call("GET", "/hub/v1/access-requests"); },
+    askAccess(input) { return call("POST", "/hub/v1/access-requests", input); },
+    decideAccess(id, input) { return call("POST", "/hub/v1/access-requests/" + encodeURIComponent(id), input); },
+    personPage(target) { return call("POST", "/hub/v1/person", target); },
     catalog() { return call("GET", "/hub/v1/exposures"); },
     /**
      * M-4225: who may ask an agent the signed-in owner already shared (f2d263d6 amended 12-07): allow, extend, revoke,
@@ -516,7 +702,7 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
       }
       let json = null;
       try { json = await r.json(); } catch { json = null; }
-      if (r.status === 401 && mine === generation) { retireReads(); csrf = null; for (const fn of ended) { try { fn(); } catch { /* a listener's own failure */ } } }
+      if (r.status === 401 && mine === generation) { retireReads(); stream.lastProvenAt = -Infinity; stream.lastProvenGen = -1; clearSessionState(); for (const fn of ended) { try { fn(); } catch { /* a listener's own failure */ } } }
       if (!r.ok) return { ok: false, status: r.status, code: (json && typeof json.code === "string" && json.code) || "failed" };
       return { ok: true, ...(json && typeof json === "object" ? json : {}) };
     },
@@ -607,7 +793,7 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
       // reload (the list's badge then waited for its 30 s read). Now onClosed is told and the subscription joins the stream
       // again after a backoff (2 s, doubling, at most 30 s; back to 2 s once a stream opens), then catches up as on a reconnect.
       let off = null, timer = null, stopped = false, tries = 0;
-      const reopened = () => { tries = 0; if (typeof handlers.reconnected === "function") handlers.reconnected(); };
+      const reopened = (info) => { tries = 0; if (typeof handlers.reconnected === "function") handlers.reconnected(info); };
       const join = (again) => {
         off = listen(streamUrl(codeNotices ? 3 : 2), mine, () => {
           off = null;
@@ -619,6 +805,9 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
       join(false);
       return () => { stopped = true; if (timer) clearTimeout(timer); timer = null; off?.(); off = null; };
     },
+    /** W2-13: coalesce a foreground/focus wake into the stream's 250 ms settle window. */
+    scheduleWake,
+    wakeSettleMs: WAKE_SETTLE_MS,
     // Seam 3: agents enter a room by their owner's consent.
     inviteToRoom(roomId, input) { return call("POST", `/hub/v1/rooms/${id(roomId)}/invitations`, input); },
     invitations() { return call("GET", "/hub/v1/invitations"); },

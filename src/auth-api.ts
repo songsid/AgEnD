@@ -32,8 +32,9 @@ import { gatewayRequestContext, isWebRequestCurrent } from "./web-request-contex
  * See `docs/design/web-unification-secure-login.zh-TW.md` §3.
  */
 import { sendPanelHtml } from "./web-host-guard.js";
-import { assetIntact, assetVersionMark, answerStaleAsset, versionCss, IMMUTABLE_PUBLIC } from "./web-asset-version.js";
-import { readFileSync } from "node:fs";
+import { assetHashMatches, assetIntact, assetVersionMark, answerStaleAsset, isCompressibleAssetType, selectAssetRepresentation, versionCss, IMMUTABLE_PUBLIC, type CompressedAsset } from "./web-asset-version.js";
+import { createHash } from "node:crypto";
+import { readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -178,6 +179,7 @@ const ASSETS: Readonly<Record<string, { file: string; type: string }>> = {
   "test-room.css": { file: join("shared", "test-room.css"), type: "text/css; charset=utf-8" },
   // M-2904: Stop in the chat's working bar (linked by panel-chat.js; an older app.css lacks it).
   "chat-work-bar.css": { file: join("shared", "chat-work-bar.css"), type: "text/css; charset=utf-8" },
+  "chat-motion.css": { file: join("shared", "chat-motion.css"), type: "text/css; charset=utf-8" },
   "host-install.css": { file: join("shared", "host-install.css"), type: "text/css; charset=utf-8" },
   "subagent-row.css": { file: join("shared", "subagent-row.css"), type: "text/css; charset=utf-8" },
   "tokens.css": { file: join("shared", "tokens.css"), type: "text/css; charset=utf-8" },
@@ -193,8 +195,9 @@ const ASSETS: Readonly<Record<string, { file: string; type: string }>> = {
   // Preact + htm (shared/vendor/vendor.json, byte-checked). Static code with no data, like signin.js; the panels that
   // need a session stay behind the gate under /ui/js/ and are reached only by a dynamic import.
   ...Object.fromEntries([
-    "app.js", "app-html.js", "app-i18n.js", "clock-text.js", "prompt-words.js", "app-route.js", "app-nav.js", "app-ctx.js", "app-stream.js", "app-store.js",
-    "model-observation.js", "app-shell.js", "app-session.js", "web-authorize.js", "device-roles.js", "app-needs.js", "app-install.js", "app-swipe.js", "text-undo.js", "composer-focus.js", "ui-confirm.js", "ui-dialog.js", "ui-menu.js", "ui-states.js", "ui-icons.js", "ui-toast.js",
+    "app.js", "hub-app.js", "shell-core.js", "hub-shell.js", "text-size.js", "grapheme.js",
+    "app-html.js", "app-i18n.js", "clock-text.js", "prompt-words.js", "app-route.js", "app-nav.js", "app-ctx.js", "app-stream.js", "app-store.js",
+    "model-observation.js", "app-shell.js", "app-session.js", "web-authorize.js", "device-roles.js", "app-needs.js", "needs-read.js", "app-install.js", "app-swipe.js", "text-undo.js", "composer-focus.js", "ui-confirm.js", "ui-dialog.js", "ui-menu.js", "ui-states.js", "ui-icons.js", "ui-toast.js",
     // #3822: the in-place "this tab is older than AgEnD — reload" prompt the Outlet and lazy panels show (static, no data).
     "stale-tab.js",
     "module-warm.js",
@@ -224,7 +227,7 @@ const ASSETS: Readonly<Record<string, { file: string; type: string }>> = {
     // #1665: the host-kept preferences and their browser cache.
     "app-prefs.js",
     // M-2738: the update line and its confirmation (static code; the update state is read behind the gate).
-    "app-update.js",
+    "app-update.js", "top-notice.js", "strip-text.js",
     // M-4381 PR2: a reload only when the page can't be trusted, keeping unsent text (static code and words; no data).
     "page-reload.js",
     // M-3770 1.4: the update card — its line, answers, pre-flight words and Settings controls (static code; the card is read behind the gate).
@@ -367,17 +370,67 @@ export function bypassesWebGate(
   return (method === "GET" || method === "HEAD") && config?.web?.view_access !== "session" && isViewRead(path);
 }
 
+type PublicAssetEntry = { mtimeMs: number; size: number; sha256: string; asset: CompressedAsset; cssVersion?: string; cssAsset?: CompressedAsset };
+const publicAssetCache = new Map<string, PublicAssetEntry>();
+function cachedPublicAsset(file: string): PublicAssetEntry {
+  const path = join(__dirname, "ui", file);
+  const stat = statSync(path);
+  const known = publicAssetCache.get(file);
+  if (known && known.mtimeMs === stat.mtimeMs && known.size === stat.size) return known;
+  const body = readFileSync(path);
+  const hashBytes = createHash("sha256").update(body).digest();
+  const baseEtag = `"${hashBytes.toString("base64url")}"`;
+  const entry: PublicAssetEntry = { mtimeMs: stat.mtimeMs, size: stat.size, sha256: hashBytes.toString("hex"), asset: { raw: body, baseEtag } };
+  publicAssetCache.set(file, entry);
+  return entry;
+}
+
 /**
  * AgEnD Hub P1: one public, inert asset by its /assets/ name — what a Hub's own listener serves of the app's static
- * closure. It reads no cookie, session or request header. Returns false when there is no such asset.
+ * closure. It reads no cookie, session or request header (except Accept-Encoding / If-None-Match for static caching).
+ * Returns false when there is no such asset.
  */
-export function servePublicAsset(res: ServerResponse, name: string): boolean {
+export function servePublicAsset(res: ServerResponse, name: string, req?: IncomingMessage): boolean {
   const asset = Object.prototype.hasOwnProperty.call(ASSETS, name) ? ASSETS[name] : undefined;
   if (!asset) return false;
+  const mark = req ? assetVersionMark(req) : undefined;
+  if (mark && !mark.current) { answerStaleAsset(res, `/assets/${name}`); return true; }
   try {
-    const body = readFileSync(join(__dirname, "ui", asset.file));
-    res.writeHead(200, { "Content-Type": asset.type, "X-Content-Type-Options": "nosniff" });
-    res.end(body);
+    const entry = cachedPublicAsset(asset.file);
+    if (mark && !assetHashMatches(asset.file, entry.sha256)) { answerStaleAsset(res, `/assets/${name}`); return true; }
+    let target = entry.asset;
+    if (mark && asset.type.startsWith("text/css")) {
+      if (entry.cssVersion !== mark.version || !entry.cssAsset) {
+        entry.cssVersion = mark.version;
+        const cssBody = Buffer.from(versionCss(entry.asset.raw.toString("utf-8"), mark.version), "utf-8");
+        const cssEtag = `"${createHash("sha256").update(cssBody).digest("base64url")}"`;
+        entry.cssAsset = { raw: cssBody, baseEtag: cssEtag };
+      }
+      target = entry.cssAsset;
+    }
+    const compressible = isCompressibleAssetType(asset.type);
+    const rep = compressible
+      ? selectAssetRepresentation(target, req?.headers["accept-encoding"])
+      : { body: target.raw, encoding: "identity" as const, etag: target.baseEtag };
+    const headers: Record<string, string> = {
+      "Content-Type": asset.type,
+      "X-Content-Type-Options": "nosniff",
+      "Cache-Control": mark ? IMMUTABLE_PUBLIC : "no-cache",
+      ETag: rep.etag,
+      ...(compressible ? { Vary: "Accept-Encoding" } : {}),
+    };
+    const match = req?.headers["if-none-match"];
+    if (!mark && typeof match === "string" && match.split(",").some(tag => tag.trim() === rep.etag)) {
+      res.writeHead(304, headers);
+      res.end();
+      return true;
+    }
+    res.writeHead(200, {
+      ...headers,
+      ...(rep.encoding !== "identity" ? { "Content-Encoding": rep.encoding } : {}),
+      "Content-Length": String(rep.body.length),
+    });
+    res.end(req?.method === "HEAD" ? undefined : rep.body);
     return true;
   } catch { return false; }
 }

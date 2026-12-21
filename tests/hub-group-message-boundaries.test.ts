@@ -92,7 +92,7 @@ describe("group audit on HTTP lists", () => {
     };
   }
 
-  it.each(["/hub/v1/exposures", "/hub/v1/rooms?v=2"])("keeps the first registration and omits only routine allows on %s", async route => {
+  it.each(["/hub/v1/exposures", "/hub/v1/rooms?v=2", "/hub/v1/rooms"])("keeps the first registration and omits only routine allows on %s", async route => {
     const w = await world({ realAudit: true }), observe = observeAudit(w.r.db);
     const list = () => w.r.call(w.a, "GET", route);
     const first = await observe(list);
@@ -113,10 +113,9 @@ describe("group audit on HTTP lists", () => {
     expect(w.read.mock.calls.slice(reads).map(([person]) => person)).toEqual([
       w.asker, w.owner, w.owner, w.asker, w.owner, w.owner,
     ]);
-    const legacy = await observe(() => w.r.call(w.a, "GET", "/hub/v1/rooms"));
-    expect(legacy.response.status).toBe(200);
-    expect(legacy.events).toEqual(["ask-agents", "pair-fleet", "publish-agents"].map(capability =>
-      ({ action: "group-policy." + capability, result: "allowed", companion: 1 })));
+    const history = await observe(() => w.r.call(w.a, "GET", `/hub/v1/rooms/${w.roomId}/messages`));
+    expect(history.response.status).toBe(200);
+    expect(history.events).toEqual([]);
     w.r.setTransport(false);
     const asked = await observe(() => w.ask());
     expect(asked.response.status).toBe(200);
@@ -129,7 +128,7 @@ describe("group audit on HTTP lists", () => {
     expect(w.audit.verifyChain()).toMatchObject({ ok: true });
   });
 
-  it.each(["/hub/v1/exposures", "/hub/v1/rooms?v=2"])("keeps hold, denial and suspension evidence on %s", async route => {
+  it.each(["/hub/v1/exposures", "/hub/v1/rooms?v=2", "/hub/v1/rooms"])("keeps hold, denial and suspension evidence on %s", async route => {
     const w = await world({ realAudit: true }), observe = observeAudit(w.r.db);
     const list = () => w.r.call(w.a, "GET", route);
     expect((await list()).status).toBe(200);
@@ -148,6 +147,29 @@ describe("group audit on HTTP lists", () => {
     w.facts.set(w.owner.objectId, "allow");
     const suspended = await observe(list);
     expect(suspended.events).toContainEqual({ action: "group-policy.pair-fleet", result: "allowed", companion: 1 });
+    expect(w.audit.verifyChain()).toMatchObject({ ok: true });
+  });
+
+  it("keeps holds, denials and suspensions on direct history and skips routine room detail and pin reads", async () => {
+    const w = await world({ realAudit: true }), observe = observeAudit(w.r.db);
+    const path = `/hub/v1/rooms/${w.roomId}`;
+    const history = () => w.r.call(w.a, "GET", path + "/messages");
+    const first = await observe(history);
+    expect(first.events).toContainEqual({ action: "group-resource.registered", result: "completed", companion: 0 });
+    expect((await observe(history)).events).toEqual([]);
+    const detail = await observe(() => w.r.call(w.a, "GET", path));
+    expect(detail.response.status).toBe(200);
+    expect(detail.events).toEqual([]);
+    const pins = await observe(() => w.r.call(w.a, "GET", path + "/pins"));
+    expect(pins.response.status).toBe(200);
+    expect(pins.events).toEqual([]);
+    w.facts.set(w.owner.objectId, "unknown");
+    expect((await observe(history)).events).toContainEqual({ action: "group-policy.pair-fleet", result: "held", companion: 1 });
+    w.facts.set(w.owner.objectId, "deny");
+    expect((await observe(history)).events).toEqual(expect.arrayContaining([
+      { action: "group-policy.pair-fleet", result: "denied", companion: 1 },
+      { action: "group-resource.suspended", result: "completed", companion: 0 },
+    ]));
     expect(w.audit.verifyChain()).toMatchObject({ ok: true });
   });
 
