@@ -9,6 +9,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, renameSync, symlinkSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import * as remotes from "../src/remote-credential-check.js";
 import { FleetManager } from "../src/fleet-manager.js";
 import { SUB_TOPIC_TOOL_SET_REFUSAL } from "../src/instance-lifecycle.js";
 import { resolveToolSet } from "../src/tool-permissions.js";
@@ -104,7 +105,7 @@ describe("sub-topics in an AgEnD-created workspace", () => {
       writeFileSync(join(dir, "tracked"), "dirty");
     };
     const start = () => fm.subTopics().start({ parent: "weaver", title: "Plan", startedBy: "Ann", summary: "" });
-    return { fm, dir, root, commit, start, dataDir };
+    return { fm, dir, root, commit, start, dataDir, git };
   }
 
   it("uses an empty child folder on unborn HEAD without making a commit", async () => {
@@ -126,8 +127,87 @@ describe("sub-topics in an AgEnD-created workspace", () => {
     expect((await create(fm, { topic_name: "helper", directory: dir, branch: "other", worktree_path: join(root, "weaver-sub3") })).error).toMatch(/project_roots/);
   });
 
-  it.each(["occupied", "foreign", "sibling"])("rejects a changed %s path at the lifecycle boundary", async kind => {
+  it.each(["other", "nested"])("keeps project_roots for a %s workspace even with the same commit", async kind => {
     const { start, root, dir, commit, fm } = managed();
+    commit();
+    const other = kind === "other" ? join(dir, "..", "other") : join(dir, "nested");
+    execFileSync("git", ["clone", "-q", "--no-hardlinks", dir, other]);
+    fm.fleetConfig.instances.weaver.working_directory = other;
+    expect(await start()).toMatchObject({ error: expect.stringContaining("not under project_roots") });
+    expect(existsSync(join(root, "weaver-sub1"))).toBe(false);
+    expect(execFileSync("git", ["-C", other, "branch", "--list", "sub/*"], { encoding: "utf8" })).toBe("");
+  });
+
+  it.each(["config link", "GIT_DIR", "core.worktree"])("refuses Git redirection via %s", async kind => {
+    const { start, root, dir, commit, dataDir, git } = managed();
+    commit();
+    if (kind === "config link") {
+      const config = join(dir, ".git", "config");
+      const moved = join(dataDir, "moved-config");
+      renameSync(config, moved);
+      symlinkSync(moved, config, "file");
+    } else if (kind === "GIT_DIR") {
+      // Even a matching override must fail independently of the Git realpath checks.
+      vi.stubEnv("GIT_DIR", join(dir, ".git"));
+    } else git("config", "core.worktree", join(dataDir, "projects"));
+    expect(await start()).toMatchObject({ code: "sub_topic_workspace" });
+    expect(existsSync(join(root, "weaver-sub1"))).toBe(false);
+  });
+
+  it.each(["outer repository", "missing branch", "broken ref"])("does not mistake a %s for a fresh workspace", async kind => {
+    const { start, dir, root, git, commit, dataDir } = managed();
+    if (kind === "outer repository") {
+      renameSync(join(dir, ".git"), join(dataDir, ".git"));
+    } else if (kind === "missing branch") {
+      commit();
+      git("symbolic-ref", "HEAD", "refs/heads/missing");
+    } else {
+      git("symbolic-ref", "HEAD", "refs/heads/broken");
+      writeFileSync(join(dir, ".git", "refs", "heads", "broken"), "invalid\n");
+    }
+    expect(await start()).toMatchObject({ code: "sub_topic_workspace" });
+    expect(existsSync(join(root, "weaver-sub1"))).toBe(false);
+  });
+
+  it("rechecks a destination occupied after admission, just before Git could reuse it", async () => {
+    const { start, root, commit, git } = managed();
+    commit();
+    const child = join(root, "weaver-sub1");
+    const check = remotes.secureGitHubRemotesForWorktree;
+    vi.spyOn(remotes, "secureGitHubRemotesForWorktree").mockImplementationOnce(async (...args) => {
+      const repaired = await check(...args);
+      mkdirSync(child); // Git accepts an existing empty folder.
+      return repaired;
+    });
+    expect(await start()).toMatchObject({ code: "sub_topic_workspace" });
+    expect(existsSync(child)).toBe(true);
+    expect(existsSync(join(child, ".git"))).toBe(false);
+    expect(git("branch", "--list", "sub/*")).toBe("");
+  });
+
+  it("rechecks the parent's folder at commit even for an unborn branch", async () => {
+    const { start, fm, dataDir } = managed();
+    const original = fm.lifecycle.handleCreate.bind(fm.lifecycle);
+    vi.spyOn(fm.lifecycle, "handleCreate").mockImplementationOnce((...args: any[]) => {
+      fm.fleetConfig.instances.weaver.working_directory = join(dataDir, "projects");
+      return original(...args);
+    });
+    expect(await start()).toMatchObject({ code: "sub_topic_workspace" });
+    expect(fm.fleetConfig.instances["weaver-sub1"]).toBeUndefined();
+    expect(fm.lifecycle.start).not.toHaveBeenCalled();
+  });
+
+  it("never checks out an existing branch when both the slug and fallback are taken", async () => {
+    const { start, root, commit, git } = managed();
+    commit();
+    git("branch", "sub/weaver/plan");
+    git("branch", "sub/weaver/plan-weaver-sub1");
+    expect(await start()).toMatchObject({ code: "sub_topic_workspace" });
+    expect(existsSync(join(root, "weaver-sub1"))).toBe(false);
+  });
+
+  it.each(["occupied", "foreign", "sibling"])("rejects a changed %s path at the lifecycle boundary", async kind => {
+    const { start, root, dir, commit, fm, git } = managed();
     commit();
     const original = fm.lifecycle.handleCreate.bind(fm.lifecycle);
     vi.spyOn(fm.lifecycle, "handleCreate").mockImplementation((...args: any[]) => {
@@ -138,6 +218,7 @@ describe("sub-topics in an AgEnD-created workspace", () => {
     });
     expect(await start()).toMatchObject({ code: "sub_topic_workspace" });
     expect(fm.fleetConfig.instances["weaver-sub1"]).toBeUndefined();
+    expect(git("branch", "--list", "sub/*")).toBe("");
     expect(existsSync(join(root, "weaver-sub1", ".git"))).toBe(false);
     expect(existsSync(join(root, "weaver-sub2"))).toBe(false);
   });
