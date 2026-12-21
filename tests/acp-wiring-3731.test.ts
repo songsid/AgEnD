@@ -21,6 +21,7 @@ import { UnsupportedCliError } from "../src/backend/types.js";
 import { AcpRunner } from "../src/adapters/acp/acp-runner.js";
 import { AGY_PROFILE, GROK_PROFILE, checkVersion, cliList, cliText, type AcpProfile } from "../src/adapters/acp/profiles.js";
 import { deriveNeedsYou } from "../src/needs-you.js";
+import { countNeeds, isRead, occurrence, personalNotice } from "/assets/needs-read.js";
 import { AcpStepStore } from "../src/adapters/acp/steps.js";
 import { UpdateTranslator } from "../src/adapters/acp/translate.js";
 import { validateFleetConfig } from "../src/config-validator.js";
@@ -211,6 +212,15 @@ describe("Needs you", () => {
     const items = deriveNeedsYou({ prompts: [prompt({ acpPermission: true })], instances: [awaiting] as never, deliveries: [], ownerOf: () => undefined });
     expect(items.map(i => [i.type, i.reason])).toEqual([["prompt", "permission"]]);
     expect(items[0]!.actions?.map(a => a.label)).toEqual(["Allow once", "Deny", "Cancel the turn"]);
+  });
+  it("marked read (#5629), it keeps its buttons and stays a decision; the next request is a new unread item", () => {
+    const one = deriveNeedsYou({ prompts: [prompt({ acpPermission: true })], instances: [awaiting] as never, deliveries: [], ownerOf: () => undefined })[0]!;
+    const two = deriveNeedsYou({ prompts: [prompt({ acpPermission: true, nonce: "n2" })], instances: [awaiting] as never, deliveries: [], ownerOf: () => undefined })[0]!;
+    expect(personalNotice(one)).toBe(false);                  // "Mark as read", never "Got it": it is not hidden
+    const { key, revision } = occurrence(one);
+    expect(isRead(one, { [key]: revision })).toBe(true);
+    expect(isRead(two, { [key]: revision })).toBe(false);
+    expect(countNeeds({ needs: [one, two] }, { [key]: revision })).toBe(1);
   });
   it("another card stays a question", () => {
     expect(deriveNeedsYou({ prompts: [prompt({})], instances: [], deliveries: [], ownerOf: () => undefined }).map(i => i.reason)).toEqual(["question"]);
