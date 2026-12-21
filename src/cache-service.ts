@@ -46,10 +46,12 @@ export interface CacheInstance {
    */
   profile?: string;
   /**
-   * #3066 §1d: a Codex instance's launch timeline (usage/profile-timeline.ts): each turn is tagged with the credential
-   * profile it ran under, by its time — instead of `profile` ("unrecorded") for every turn.
+   * #3066 §1d / #5669: a Codex or Antigravity instance's launch timeline (usage/profile-timeline.ts): each turn is
+   * tagged with the credential profile it ran under, by its time.
    */
   profileTimelinePath?: string;
+  /** #5669: an Antigravity instance's private per-agent conversations directory (`<instanceDir>/agy-home/conversations`). */
+  antigravityConversationsDir?: string;
   /** #2122: a Kiro instance's classic store — its credential profile's `data.sqlite3`; absent = `kiroDbPath()`. */
   kiroDbPath?: string;
 }
@@ -248,7 +250,7 @@ export class CacheService {
   /** Whether this service is told where that reader's stores are (Kiro and Grok are optional). */
   private reads(kind: TranscriptKind): boolean {
     return kind === "kiro" ? !!this.o.kiroDbPath : kind === "grok" ? !!this.o.grokSessionsDir : kind === "muse" ? !!this.o.museSessionsDir
-      : kind === "opencode" ? !!this.o.opencodeDbPath : kind === "antigravity" ? !!this.o.antigravityDir && antigravityUsageSupported(this.o.antigravityVersion?.() ?? null) : true;
+      : kind === "opencode" ? !!this.o.opencodeDbPath : kind === "antigravity" ? (!!this.o.antigravityDir || this.o.instances().some(i => i.backend === "antigravity" && !!i.antigravityConversationsDir)) && antigravityUsageSupported(this.o.antigravityVersion?.() ?? null) : true;
   }
   private zone(): string { return this.o.zone?.() || Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"; }
   private daysPath(inst: CacheInstance): string { return join(dirname(inst.ledgerPath), "usage-days.json"); }
@@ -337,7 +339,9 @@ export class CacheService {
     for (const i of insts) {
       const kind = kindOf(i.backend);
       if (!kind) continue;
-      const source = kind === "antigravity" ? `antigravity:${i.profile ?? "default"}` : kind;
+      const source = kind === "antigravity"
+        ? (i.antigravityConversationsDir ? `antigravity-dir:${i.antigravityConversationsDir}` : `antigravity:${i.profile ?? "default"}`)
+        : kind;
       const keys = kind === "claude" ? [`claude|${this.o.claudeKey(i.workingDirectory)}`] : (await cwdKeys(i.workingDirectory)).map((k) => `${source}|${k}`);
       for (const k of keys) groups.set(k, [...(groups.get(k) ?? []), i.name]);
     }
@@ -723,12 +727,14 @@ export class CacheService {
    * ledgers. As the Kiro pass: a failed scan reads nothing and covers no one, and keeps every cursor.
    */
   private async antigravityPass(insts: CacheInstance[], shared: Map<string, string[]>, cutoff: number): Promise<void> {
-    if (!this.o.antigravityDir || !insts.some(i => i.backend === "antigravity") || !this.reads("antigravity")) return;
+    if ((!this.o.antigravityDir && !insts.some(i => i.backend === "antigravity" && i.antigravityConversationsDir))
+      || !insts.some(i => i.backend === "antigravity") || !this.reads("antigravity")) return;
     const groups = new Map<string, CacheInstance[]>();
     for (const inst of insts) {
       if (inst.backend !== "antigravity" || shared.has(inst.name)) continue;
       const profile = inst.profile ?? "default";
-      const dir = this.o.antigravityDir(profile);
+      const dir = inst.antigravityConversationsDir ?? this.o.antigravityDir?.(profile);
+      if (!dir) continue;
       if (!groups.has(dir)) groups.set(dir, []);
       groups.get(dir)!.push(inst);
     }
@@ -742,9 +748,22 @@ export class CacheService {
       const ledger = await this.ledgerFor(inst);
       for (const [key, f] of Object.entries(ledger.files)) {
         if (f.kind !== "antigravity" || !key.startsWith("agy:") || f.sig === undefined) continue;
-        const cursors = consumed.get(dirname(key.slice(4)));
+        const dbPath = key.slice(4);
+        const cursors = consumed.get(dirname(dbPath));
         if (cursors && (!cursors[key] || (f.after ?? -1) > cursors[key]!.after)) {
           cursors[key] = { sig: f.sig, after: f.after ?? -1 };
+        }
+        // #5669: when an existing agent migrated a conversation DB from a legacy account folder
+        // into its private `agy-home/conversations/`, seed the new path's `after` high-water mark
+        // from the old cursor for the same `<uuid>.db` filename so pre-migration turns are never
+        // counted twice (empty sig forces the first scan to inspect the migrated DB for newer idx).
+        if (inst.backend === "antigravity" && inst.antigravityConversationsDir && dirname(dbPath) !== inst.antigravityConversationsDir) {
+          const perAgentCursors = consumed.get(inst.antigravityConversationsDir);
+          const migratedKey = `agy:${join(inst.antigravityConversationsDir, basename(dbPath))}`;
+          const prevAfter = f.after ?? -1;
+          if (perAgentCursors && (!perAgentCursors[migratedKey] || prevAfter > perAgentCursors[migratedKey]!.after)) {
+            perAgentCursors[migratedKey] = { sig: perAgentCursors[migratedKey]?.sig ?? "", after: prevAfter };
+          }
         }
       }
     }
@@ -762,12 +781,16 @@ export class CacheService {
   private async scanAntigravityDirectory(dir: string, insts: CacheInstance[], cutoff: number,
     cursors: AntigravityScanInput["instances"][number]["cursors"]): Promise<void> {
     const ledgers = new Map<string, Ledger>();
+    const timelines = new Map<string, Awaited<ReturnType<typeof readProfileTimeline>>>();
     const input: AntigravityScanInput = { dir, cutoff, index: this.antigravityIndexes.get(dir) ?? Object.create(null), instances: [] };
     // A profile switch must retain the other directory's cursor for the switch back.
     const belongs = (key: string) => key.startsWith("agy:") && dirname(key.slice(4)) === dir;
     for (const inst of insts) {
       const ledger = await this.ledgerFor(inst);
       ledgers.set(inst.name, ledger);
+      if (inst.profileTimelinePath) {
+        timelines.set(inst.name, await readProfileTimeline(inst.profileTimelinePath));
+      }
       input.instances.push({ name: inst.name, cwds: await cwdKeys(inst.workingDirectory), cursors });
     }
     let out: AntigravityScanOutput;
@@ -784,6 +807,8 @@ export class CacheService {
       await yieldToEventLoop();
       const inst = byName.get(r.name), ledger = ledgers.get(r.name);
       if (!inst || !ledger) continue;
+      const spans = timelines.get(r.name);
+      const profileOf = spans && spans.length ? (t: number) => profileAt(spans, t) : () => inst.profile ?? "default";
       if (r.failed) this.unread.add(r.name);
       else {
         // A database may still exist but belong to a different workspace in this pass.
@@ -791,7 +816,7 @@ export class CacheService {
       }
       for (const u of r.updates) {
         const cur: FileCursor = ledger.files[u.key] ??= { kind: "antigravity", ino: 0, offset: 0 };
-        for (const t of [...u.turns].sort((a, b) => a.t - b.t)) addTurn(ledger, cur, t, cutoff, inst.profile ?? "default");
+        for (const t of [...u.turns].sort((a, b) => a.t - b.t)) addTurn(ledger, cur, t, cutoff, profileOf(t.t));
         cur.sig = u.sig; cur.after = u.after;
         this.dirty.add(r.name);
       }

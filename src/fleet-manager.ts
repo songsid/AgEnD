@@ -346,6 +346,7 @@ import {
   checkBinaryInstalledAsync,
   type LifecycleContext,
   EXACT_NAME_TAKEN,
+  peerWorkingDirectories,
 } from "./instance-lifecycle.js";
 import { TopicArchiver, type ArchiverContext } from "./topic-archiver.js";
 import { StatuslineWatcher, type StatuslineWatcherContext } from "./statusline-watcher.js";
@@ -720,6 +721,14 @@ type ReconcileObserver = (
 ) => void;
 import { kiroHome } from "./backend/kiro-kas-store.js";
 import { claudeSubscriptionArgs, hasClaudeEnvToken } from "./claude-env-login.js";
+import {
+  antigravityAgentConversationsDir,
+  ensureAntigravityAgentHome,
+  existingAntigravityAgentHome,
+  hasActiveAntigravityAgentHome,
+  hasRealAntigravityTokenFile,
+  migrateLegacyAntigravityConversation,
+} from "./backend/antigravity-home.js";
 import { CHAT_PROFILE_LOGIN_BACKENDS, claudeStoreHasLogin, claudeStoreEnded, credentialHomeSpec, credentialProfileHome, credentialProfileEnv, credentialProfileLaunch, credentialProfileLogin, credentialProfileLoginCommand, credentialProfileStoreHome, credentialSwitchCarriesConversation, credentialSwitchStartsFresh, instanceCredentialProfile, isSharedCredentialProfile, listConfiguredProfiles, resolveCredentialProfile } from "./backend/credential-profile.js";
 import { ClaudeTranscriptCopies, type CopyAction, type CopyInventory } from "./backend/claude-transcript-copies.js";
 import { carryClaudeConversation, type CarryResult } from "./backend/claude-carry.js";
@@ -773,7 +782,7 @@ import {
 
 import { getTmuxSession } from "./config.js";
 import { OwnStatusMessages, discordMessageKey } from "./chat-log-ids.js";
-import { PROFILE_TIMELINE_FILE, PROFILE_UNRECORDED, recordProfileLaunch } from "./usage/profile-timeline.js";
+import { ANTIGRAVITY_PROFILE_TIMELINE_FILE, PROFILE_TIMELINE_FILE, PROFILE_UNRECORDED, recordProfileLaunch, seedProfileTimeline } from "./usage/profile-timeline.js";
 import { readQuotaHistory, type QuotaReading } from "./usage/quota-history.js";
 import { estimateCapacity, type CapacityEstimate, type CapacityHour } from "./usage/capacity.js";
 import { covered, hourSources } from "./usage-rollup.js";
@@ -927,6 +936,8 @@ export interface RestartOpts {
   sessionOomRetry?: SessionOomRetry;
   /** Internal pre-invalidation owner fence for an unclear-OOM action. */
   recoveryCurrent?: () => boolean;
+  /** #5669: Antigravity profile switch metadata for timeline update + pre-launch legacy migration. */
+  antigravitySwitch?: { from: string | null; to: string | null };
   /**
    * #1490 row 27: the lifecycle the caller acts for (lifecyclePin), asked before anything is invalidated. A button or
    * menu offered for one instance never restarts a later one of the same name, or one restarted since.
@@ -10583,6 +10594,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (daemon?.bootId === daemonBootId && this.backendNameOf(name) === "codex") {
       void recordProfileLaunch(join(this.getInstanceDir(name), PROFILE_TIMELINE_FILE), this.credentialProfileOf(name, "codex") ?? "default");
     }
+    // #5669: an Antigravity launch records its active profile so per-agent usage attributes turns across switches.
+    if (daemon?.bootId === daemonBootId && this.backendNameOf(name) === "antigravity") {
+      const agyProfile = this.credentialProfileOf(name, "antigravity") ?? "default";
+      const agyTimeline = join(this.getInstanceDir(name), ANTIGRAVITY_PROFILE_TIMELINE_FILE);
+      void seedProfileTimeline(agyTimeline, agyProfile, 0).then(() => recordProfileLaunch(agyTimeline, agyProfile));
+    }
     // #2802: no post-restart notices. The outbox still delivers or fails a row accepted before the restart, and an open
     // request is reminded by the ordinary turn-ended nudge (sweepReplyObligations) once the owner is idle.
     this.scheduleDeliveryOutboxPump();
@@ -16064,6 +16081,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       const gap = this.restartGaps.get(name);
       const carry = gap?.carry ?? opts?.carry;
       if (gap) gap.reached = true;
+      if (opts?.antigravitySwitch) {
+        const launch = launching();
+        if (launch.backend === "antigravity" && launch.profile === opts.antigravitySwitch.to) {
+          await this.prepareAntigravityProfileSwitch(name, opts.antigravitySwitch.from, opts.antigravitySwitch.to, launchedIn);
+        }
+      }
       if (!carry) { if (opts?.freshStart) this.writeFreshStartMarker(name); return; }
       // Only into the login this start really launches: a restart that read its configuration before the switch was
       // saved (one a switch joined) launches the old one — a copy into the new would be reported as carried, falsely.
@@ -16168,11 +16191,56 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   /**
+   * #5669: in the stop → start gap of an Antigravity profile switch, record the
+   * profile boundary in `antigravity-profile-timeline.json` and, if this agent
+   * has not yet migrated from its old shared account folder into `agy-home/`,
+   * perform the one-time read-only migration from `from` while the old CLI is stopped.
+   */
+  private async prepareAntigravityProfileSwitch(
+    name: string,
+    from: string | null,
+    to: string | null,
+    workingDirectory?: string,
+  ): Promise<void> {
+    if (from === to) return;
+    const instanceDir = this.getInstanceDir(name);
+    const timelinePath = join(instanceDir, ANTIGRAVITY_PROFILE_TIMELINE_FILE);
+    await seedProfileTimeline(timelinePath, from ?? "default", 0);
+    await recordProfileLaunch(timelinePath, to ?? "default");
+    if (hasActiveAntigravityAgentHome(instanceDir)) return;
+    const folderOf = (profile: string | null) =>
+      profile ? credentialProfileHome(this.dataDir, "antigravity", profile) : credentialHomeSpec("antigravity")!.sharedRoot();
+    const fromFolder = folderOf(from), toFolder = folderOf(to);
+    if (!hasRealAntigravityTokenFile(fromFolder) || !hasRealAntigravityTokenFile(toFolder)) return;
+    const cwd = workingDirectory || this.fleetConfig?.instances[name]?.working_directory || "";
+    if (!cwd) return;
+    try {
+      const agyHome = ensureAntigravityAgentHome(instanceDir);
+      const peers = () => peerWorkingDirectories(this.fleetConfig, name, "antigravity");
+      const res = migrateLegacyAntigravityConversation({
+        instanceDir,
+        agyHome,
+        sourceAccountFolder: fromFolder,
+        sourceProfile: from,
+        workingDirectory: cwd,
+        peerWorkingDirectories: peers,
+      });
+      this.logger.info({ name, from: from ?? "default", to: to ?? "default", migration: res }, "Prepared Antigravity per-agent home before profile switch");
+    } catch (err) {
+      this.logger.warn({ name, err: (err as Error).message }, "Antigravity pre-switch migration skipped");
+    }
+  }
+
+  /**
    * #1753: a credential-profile switch, between the old CLI's stop and the new one's start. Where the backend can take
    * the conversation along (claude-code), copy it into the new profile and make it the one `--continue` picks; when that
    * cannot be done, or the backend cannot, start fresh as before. Null when nothing was tried.
    */
   private async switchConversation(name: string, sw: { backend: string; from: string | null; to: string | null; workingDirectory?: string }): Promise<CarryResult | null> {
+    if (sw.backend === "antigravity") {
+      await this.prepareAntigravityProfileSwitch(name, sw.from, sw.to, sw.workingDirectory);
+      return null;
+    }
     if (!credentialSwitchCarriesConversation(sw.backend)) {
       if (credentialSwitchStartsFresh(sw.backend)) this.writeFreshStartMarker(name);
       return null;
@@ -26357,25 +26425,41 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
   /** The instances the cache analysis reads: fleet.yaml's, then the ClassicBot rooms (their workspace under the AgEnD home, their own backend). */
   private cacheInstances(): CacheInstance[] {
-    const fleet = Object.entries(this.fleetConfig?.instances ?? {}).filter(([,cfg])=>!isWindowsInstance(cfg)).map(([name, cfg]) => ({
-      name, backend: this.backendNameOf(name), workingDirectory: cfg.working_directory, ledgerPath: join(this.getInstanceDir(name), "cache-ledger.json"),
-      claudeConfigDir: this.claudeConfigDirOf(name), profile: this.usageProfileOf(name, this.backendNameOf(name)),
-      ...(this.backendNameOf(name) === "codex" ? { profileTimelinePath: join(this.getInstanceDir(name), PROFILE_TIMELINE_FILE) } : {}),
-      kiroDbPath: this.kiroDbPathOf(name, this.backendNameOf(name)),
-    }));
+    const agyCacheFields = (instanceDir: string, backend: string): Partial<CacheInstance> => {
+      if (backend !== "antigravity") return {};
+      const perAgent = existingAntigravityAgentHome(instanceDir) ? antigravityAgentConversationsDir(instanceDir) : undefined;
+      return {
+        profileTimelinePath: join(instanceDir, ANTIGRAVITY_PROFILE_TIMELINE_FILE),
+        ...(perAgent ? { antigravityConversationsDir: perAgent } : {}),
+      };
+    };
+    const fleet = Object.entries(this.fleetConfig?.instances ?? {}).filter(([,cfg])=>!isWindowsInstance(cfg)).map(([name, cfg]) => {
+      const backend = this.backendNameOf(name), instDir = this.getInstanceDir(name);
+      return {
+        name, backend, workingDirectory: cfg.working_directory, ledgerPath: join(instDir, "cache-ledger.json"),
+        claudeConfigDir: this.claudeConfigDirOf(name), profile: this.usageProfileOf(name, backend),
+        ...(backend === "codex" ? { profileTimelinePath: join(instDir, PROFILE_TIMELINE_FILE) } : {}),
+        ...agyCacheFields(instDir, backend),
+        kiroDbPath: this.kiroDbPathOf(name, backend),
+      };
+    });
     const taken = new Set(fleet.map(i => i.name));
-    const classic = (this.classicChannels?.getAll() ?? []).filter(ch => !taken.has(ch.instanceName)).map(ch => ({
-      name: ch.instanceName,
-      backend: this.classicChannels?.getBackendByInstance(ch.instanceName, this.fleetConfig?.defaults?.backend) ?? this.fleetConfig?.defaults?.backend ?? "claude-code",
-      workingDirectory: join(getAgendHome(), "workspaces", ch.instanceName),
-      ledgerPath: join(this.getInstanceDir(ch.instanceName), "cache-ledger.json"),
-      claudeConfigDir: this.claudeConfigDirOf(ch.instanceName),
-      profile: this.usageProfileOf(ch.instanceName, this.classicChannels?.getBackendByInstance(ch.instanceName, this.fleetConfig?.defaults?.backend) ?? this.fleetConfig?.defaults?.backend ?? "claude-code"),
-      kiroDbPath: this.kiroDbPathOf(ch.instanceName, this.classicChannels?.getBackendByInstance(ch.instanceName, this.fleetConfig?.defaults?.backend) ?? this.fleetConfig?.defaults?.backend ?? "claude-code"),
-      // #3066 §1d (Fable r1 #2): a ClassicBot Codex room records its launches too (onDaemonReady) — read them the same way.
-      ...((this.classicChannels?.getBackendByInstance(ch.instanceName, this.fleetConfig?.defaults?.backend) ?? this.fleetConfig?.defaults?.backend) === "codex"
-        ? { profileTimelinePath: join(this.getInstanceDir(ch.instanceName), PROFILE_TIMELINE_FILE) } : {}),
-    }));
+    const classic = (this.classicChannels?.getAll() ?? []).filter(ch => !taken.has(ch.instanceName)).map(ch => {
+      const backend = this.classicChannels?.getBackendByInstance(ch.instanceName, this.fleetConfig?.defaults?.backend) ?? this.fleetConfig?.defaults?.backend ?? "claude-code";
+      const instDir = this.getInstanceDir(ch.instanceName);
+      return {
+        name: ch.instanceName,
+        backend,
+        workingDirectory: join(getAgendHome(), "workspaces", ch.instanceName),
+        ledgerPath: join(instDir, "cache-ledger.json"),
+        claudeConfigDir: this.claudeConfigDirOf(ch.instanceName),
+        profile: this.usageProfileOf(ch.instanceName, backend),
+        kiroDbPath: this.kiroDbPathOf(ch.instanceName, backend),
+        // #3066 §1d (Fable r1 #2): a ClassicBot Codex room records its launches too (onDaemonReady) — read them the same way.
+        ...(backend === "codex" ? { profileTimelinePath: join(instDir, PROFILE_TIMELINE_FILE) } : {}),
+        ...agyCacheFields(instDir, backend),
+      };
+    });
     return [...fleet, ...new Map(classic.map(c => [c.name, c])).values()];
   }
 

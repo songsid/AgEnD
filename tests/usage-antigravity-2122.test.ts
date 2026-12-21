@@ -339,4 +339,150 @@ describe("in the usage report", () => {
     expect(svc.scanning().active).toBe(false);
     expect(existsSync(c.root)).toBe(false);
   });
+
+  it("#5669: conversation spanning default → Han splits turns across both accounts and pre-migration turns are never counted twice", async () => {
+    const { ANTIGRAVITY_PROFILE_TIMELINE_FILE, recordProfileLaunch, seedProfileTimeline } = await import("../src/usage/profile-timeline.js");
+    const legacy = conversations();
+    const agentRoot = join(legacy.root, "instances", "dev");
+    const perAgentConv = join(agentRoot, "agy-home", "conversations");
+    mkdirSync(perAgentConv, { recursive: true });
+    const timelinePath = join(agentRoot, ANTIGRAVITY_PROFILE_TIMELINE_FILE);
+    const ledgerPath = join(agentRoot, "cache-ledger.json");
+
+    // Phase 1 (pre-migration): agent ran on "default" in the legacy shared account folder (2 turns at T(8), T(9)).
+    const convId = "33333333-3333-4333-8333-333333333333";
+    legacy.make(convId, legacy.cwd, T(8), [
+      [0, gen({ id: "r0", model: "gemini-4-neon", input: 1_000, think: 100, out: 200, at: T(8) })],
+      [1, gen({ id: "r1", model: "gemini-4-neon", input: 2_000, think: 150, out: 300, at: T(9) })],
+    ]);
+    let inst: CacheInstance = {
+      name: "dev", backend: "antigravity", workingDirectory: legacy.cwd, ledgerPath,
+      profile: "default",
+    };
+    const svc = service({
+      instances: () => [inst],
+      claudeProjectsDir: () => join(legacy.root, "c"),
+      claudeKey: d => d,
+      codexSessionsDir: () => join(legacy.root, "x"),
+      listRollouts: () => [],
+      metaPath: join(legacy.root, "m.json"),
+      now: () => NOW,
+      zone: () => "UTC",
+      antigravityDir: () => legacy.dir,
+      antigravityVersion: () => "1.6.1",
+      antigravityScan: async i => scanAntigravityUsage(i),
+    });
+    await svc.pass();
+
+    // Phase 2 (migrated + switched default → Han at T(10)): copy DB to per-agent dir and append 2 turns at T(11), T(12).
+    await seedProfileTimeline(timelinePath, "default", 0);
+    await recordProfileLaunch(timelinePath, "Han", T(10));
+    const migratedPath = join(perAgentConv, `${convId}.db`);
+    const db = new Database(migratedPath);
+    db.exec("CREATE TABLE trajectory_metadata_blob (data BLOB); CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB); CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, metadata BLOB)");
+    db.prepare("INSERT INTO trajectory_metadata_blob VALUES (?)").run(pb([[1, [[1, pathToFileURL(legacy.cwd).href]]], [2, ts(T(8))]]));
+    db.prepare("INSERT INTO gen_metadata VALUES (?, ?)").run(0, gen({ id: "r0", model: "gemini-4-neon", input: 1_000, think: 100, out: 200, at: T(8) }));
+    db.prepare("INSERT INTO gen_metadata VALUES (?, ?)").run(1, gen({ id: "r1", model: "gemini-4-neon", input: 2_000, think: 150, out: 300, at: T(9) }));
+    db.prepare("INSERT INTO gen_metadata VALUES (?, ?)").run(2, gen({ id: "r2", model: "gemini-4-neon", input: 3_000, think: 200, out: 400, at: T(11) }));
+    db.prepare("INSERT INTO gen_metadata VALUES (?, ?)").run(3, gen({ id: "r3", model: "gemini-4-neon", input: 4_000, think: 250, out: 500, at: T(12) }));
+    db.close();
+
+    inst = {
+      name: "dev", backend: "antigravity", workingDirectory: legacy.cwd, ledgerPath,
+      profile: "Han",
+      antigravityConversationsDir: perAgentConv,
+      profileTimelinePath: timelinePath,
+    };
+    await svc.pass();
+
+    const data = await svc.usageData();
+    const mapped = data.instances.map(d => ({ name: d.inst.name, backend: d.inst.backend, team: null, status: d.status, ledger: d.ledger, days: d.days }));
+    const byProfile = buildUsageReport({ now: NOW, zone: "UTC", range: { kind: "7d" }, group: "profile", messages: [], scanning: data.scanning, instances: mapped });
+    expect(byProfile.notMeasured).toEqual([]);
+    const rows = Object.fromEntries(byProfile.rows.map(r => [r.key, { input: r.input, output: r.output, reasoning: r.reasoning, requests: r.requests }]));
+    // Pre-migration turns (0, 1) stay in "default" (NOT counted twice); post-switch turns (2, 3) land in "Han".
+    expect(rows).toEqual({
+      default: { input: 3_000, output: 500, reasoning: 250, requests: 2 },
+      Han: { input: 7_000, output: 900, reasoning: 450, requests: 2 },
+    });
+  });
+
+  it("#5669: a single per-agent conversation scanned after a default → Han switch splits earlier and later turns by profile timeline", async () => {
+    const { ANTIGRAVITY_PROFILE_TIMELINE_FILE, recordProfileLaunch, seedProfileTimeline } = await import("../src/usage/profile-timeline.js");
+    const base = conversations();
+    const agentRoot = join(base.root, "instances", "single-pass");
+    const perAgentConv = join(agentRoot, "agy-home", "conversations");
+    mkdirSync(perAgentConv, { recursive: true });
+    const timelinePath = join(agentRoot, ANTIGRAVITY_PROFILE_TIMELINE_FILE);
+    await seedProfileTimeline(timelinePath, "default", 0);
+    await recordProfileLaunch(timelinePath, "Han", T(10));
+
+    const db = new Database(join(perAgentConv, "44444444-4444-4444-8444-444444444444.db"));
+    db.exec("CREATE TABLE trajectory_metadata_blob (data BLOB); CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB); CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, metadata BLOB)");
+    db.prepare("INSERT INTO trajectory_metadata_blob VALUES (?)").run(pb([[1, [[1, pathToFileURL(base.cwd).href]]], [2, ts(T(8))]]));
+    db.prepare("INSERT INTO gen_metadata VALUES (?, ?)").run(0, gen({ id: "a0", model: "gemini-4-neon", input: 1_500, think: 50, out: 100, at: T(9) }));
+    db.prepare("INSERT INTO gen_metadata VALUES (?, ?)").run(1, gen({ id: "a1", model: "gemini-4-neon", input: 2_500, think: 75, out: 150, at: T(11) }));
+    db.close();
+
+    const inst: CacheInstance = {
+      name: "sp", backend: "antigravity", workingDirectory: base.cwd,
+      ledgerPath: join(agentRoot, "cache-ledger.json"),
+      profile: "Han", antigravityConversationsDir: perAgentConv, profileTimelinePath: timelinePath,
+    };
+    const svc = service({
+      instances: () => [inst], claudeProjectsDir: () => join(base.root, "c"), claudeKey: d => d,
+      codexSessionsDir: () => join(base.root, "x"), listRollouts: () => [], metaPath: join(base.root, "m.json"),
+      now: () => NOW, zone: () => "UTC", antigravityDir: () => base.dir, antigravityVersion: () => "1.6.1",
+      antigravityScan: async i => scanAntigravityUsage(i),
+    });
+    await svc.pass();
+    const data = await svc.usageData();
+    const mapped = data.instances.map(d => ({ name: d.inst.name, backend: d.inst.backend, team: null, status: d.status, ledger: d.ledger, days: d.days }));
+    const byProfile = buildUsageReport({ now: NOW, zone: "UTC", range: { kind: "7d" }, group: "profile", messages: [], scanning: data.scanning, instances: mapped });
+    expect(Object.fromEntries(byProfile.rows.map(r => [r.key, { input: r.input, requests: r.requests }]))).toEqual({
+      default: { input: 1_500, requests: 1 },
+      Han: { input: 2_500, requests: 1 },
+    });
+  });
+
+  it("#5669: two Antigravity agents sharing a workspace with separate per-agent folders are both measured independently", async () => {
+    const base = conversations();
+    const conv1 = join(base.root, "inst1", "agy-home", "conversations");
+    const conv2 = join(base.root, "inst2", "agy-home", "conversations");
+    mkdirSync(conv1, { recursive: true });
+    mkdirSync(conv2, { recursive: true });
+    const makeIn = (dir: string, id: string, inputTokens: number) => {
+      const db = new Database(join(dir, `${id}.db`));
+      db.exec("CREATE TABLE trajectory_metadata_blob (data BLOB); CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB); CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, metadata BLOB)");
+      db.prepare("INSERT INTO trajectory_metadata_blob VALUES (?)").run(pb([[1, [[1, pathToFileURL(base.cwd).href]]], [2, ts(T(8))]]));
+      db.prepare("INSERT INTO gen_metadata VALUES (?, ?)").run(0, gen({ id: `r-${id}`, model: "gemini-4-neon", input: inputTokens, think: 10, out: 20, at: T(9) }));
+      db.close();
+    };
+    makeIn(conv1, "a1", 1_111);
+    makeIn(conv2, "a2", 2_222);
+
+    const insts: CacheInstance[] = [
+      { name: "agy-1", backend: "antigravity", workingDirectory: base.cwd, ledgerPath: join(base.root, "inst1", "cache-ledger.json"), profile: "Han", antigravityConversationsDir: conv1 },
+      { name: "agy-2", backend: "antigravity", workingDirectory: base.cwd, ledgerPath: join(base.root, "inst2", "cache-ledger.json"), profile: "Han", antigravityConversationsDir: conv2 },
+    ];
+    const svc = service({
+      instances: () => insts,
+      claudeProjectsDir: () => join(base.root, "c"),
+      claudeKey: d => d,
+      codexSessionsDir: () => join(base.root, "x"),
+      listRollouts: () => [],
+      metaPath: join(base.root, "m.json"),
+      now: () => NOW,
+      zone: () => "UTC",
+      antigravityDir: () => base.dir,
+      antigravityVersion: () => "1.6.1",
+      antigravityScan: async i => scanAntigravityUsage(i),
+    });
+    await svc.pass();
+    const data = await svc.usageData();
+    const mapped = data.instances.map(d => ({ name: d.inst.name, backend: d.inst.backend, team: null, status: d.status, ledger: d.ledger, days: d.days }));
+    const byInst = buildUsageReport({ now: NOW, zone: "UTC", range: { kind: "7d" }, group: "instance", messages: [], scanning: data.scanning, instances: mapped });
+    expect(byInst.notMeasured).toEqual([]);
+    expect(Object.fromEntries(byInst.rows.map(r => [r.key, r.input]))).toEqual({ "agy-1": 1_111, "agy-2": 2_222 });
+  });
 });

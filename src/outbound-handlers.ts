@@ -159,7 +159,7 @@ export interface OutboundContext {
   credentialProfileOf?(name: string, backend: string): string | null;
   /** M-3943: the account an agent signs in with — a profile name, "default", "invalid", or null when its backend has none. */
   credentialProfileLabel?(name: string, backend?: string): string | null;
-  restartSingleInstance(name: string, opts?: { freshStart?: boolean; explicit?: boolean; carry?: { backend: string; from: string | null; to: string | null; result?: CarryResult | null } }): Promise<void>;
+  restartSingleInstance(name: string, opts?: { freshStart?: boolean; explicit?: boolean; carry?: { backend: string; from: string | null; to: string | null; result?: CarryResult | null }; antigravitySwitch?: { from: string | null; to: string | null } }): Promise<void>;
   /** M-4314: an agent paused for a sign-in it no longer uses becomes an ordinary pause (its Needs you item clears). */
   liftSignInPauseAfterLoginChange?(name: string, opts?: { force?: boolean }): boolean;
   /** Phase 2b: an operator wake that respects the warm hard cap (FleetManager.explicitWake). */
@@ -1982,7 +1982,16 @@ export function applyInstanceConfigPatch(ctx: OutboundContext, name: string, pat
   // A switch that cannot take the conversation along starts fresh: the new store
   // has no conversation for this directory, so resuming can only spend the
   // resume startup budget waiting for something that is not there.
-  ctx.restartSingleInstance(name, carry ? { carry } : switchLosesConversation || backendSwitched ? { freshStart: true } : undefined).then(
+  const antigravitySwitch = profileSwitched && !backendSwitched && backendAfter === "antigravity"
+    ? { from: profileBefore, to: profileAfter }
+    : undefined;
+  ctx.restartSingleInstance(
+    name,
+    carry ? { carry }
+      : switchLosesConversation || backendSwitched ? { freshStart: true }
+      : antigravitySwitch ? { antigravitySwitch }
+      : undefined,
+  ).then(
     async () => {
       const carried = carry?.result?.carried === true;
       const handoverChars = carried ? 0 : await deliverProfileHandover(ctx, name, profileBefore, profileAfter, handover);

@@ -111,7 +111,7 @@ describe("host lists, as they were", () => {
       // AGEND-119: no variable moves agy's home; its account's folder is an argument, and its launch carries `pin` so the sign-in is kept in that folder's file.
       "antigravity": { env: "", kind: "launch-argument" },
     });
-    expect(hostFacts("antigravity", "namedAccounts")).toEqual({ support: "yes", home: "launch-argument", arg: "--app_data_dir", store: "antigravity-oauth-token", pin: { SSH_CONNECTION: "127.0.0.1 0 127.0.0.1 0" }, carry: "handover" });
+    expect(hostFacts("antigravity", "namedAccounts")).toEqual({ support: "yes", home: "launch-argument", arg: "--app_data_dir", store: "antigravity-oauth-token", pin: { SSH_CONNECTION: "127.0.0.1 0 127.0.0.1 0" }, carry: "keeps" });
   });
 
   it("the install table: binary, command and the unattended form", () => {
@@ -245,7 +245,7 @@ describe("the dashboard scripts' lists, as they were", () => {
   });
 
   it("what a Move between accounts says about the conversation, per CLI", () => {
-    expect(Object.fromEntries(CLI_IDS.map(id => [id, capsOf(id)!.carry]))).toEqual({ "claude-code": "carries", "codex": "keeps", "kiro-cli": "handover", "antigravity": "handover", "grok": null, "muse": null, "opencode": null, "opencode2": null });
+    expect(Object.fromEntries(CLI_IDS.map(id => [id, capsOf(id)!.carry]))).toEqual({ "claude-code": "carries", "codex": "keeps", "kiro-cli": "handover", "antigravity": "keeps", "grok": null, "muse": null, "opencode": null, "opencode2": null });
     expect(Object.fromEntries(CLI_IDS.map(id => [id, capsOf(id)!.carry]))).toEqual(Object.fromEntries(CLI_IDS.map(id => [id, hostFacts(id, "namedAccounts")?.carry ?? null])));
   });
 
