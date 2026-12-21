@@ -38,8 +38,8 @@ register("reporting", {
 
 // M-4350 PR 2: a sub-topic's row, nested under its parent with a branch mark — its words for a screen reader (D8).
 register("subTopicNav", {
-  en: { of: "Sub-topic of {0}", count: "Sub-topics · {0}", unread: "Unread" },
-  "zh-TW": { of: "{0} 的子主題", count: "子主題 · {0}", unread: "未讀" },
+  en: { of: "Sub-topic of {0}", count: "Sub-topics · {0}", unread: "Unread", collapse: "Collapse sub-topics", expand: "Expand sub-topics" },
+  "zh-TW": { of: "{0} 的子主題", count: "子主題 · {0}", unread: "未讀", collapse: "收合子主題", expand: "展開子主題" },
 });
 /** M-4350 PR 2: a status row that is a sub-topic (it names its parent and carries its record). */
 const subTopicParent = (it) => (it && typeof it.parent === "string" && it.parent && it.sub_topic && typeof it.sub_topic === "object" ? it.parent : null);
@@ -959,7 +959,7 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
     ...(viewOnly ? [] : [{ id: "status", values: statusFacets, label: tn("filterStatus"), text: statusText, selected: activeStatus }]),
     ...(backends.length > 1 || f.cli.length ? [{ id: "cli", values: backends, label: tn("filterCli"), text: backendLabel, selected: f.cli }] : []),
   ];
-  const row = (name, g, i, count, depth, toggleTopics = null) => {
+  const row = (name, g, i, count, depth, topicControl = null) => {
     const it = byName.get(name);
     const manager = !guest && !viewOnly ? byName.get(it.reports_to) : null;
     const subOf = subTopicParent(it);
@@ -1003,6 +1003,9 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
         if (workspace && route?.instance) workspace.settings(name);
         else { navigate(`${detailsPath(name)}?cat=basic`); onPick?.(); }
       } } : null,
+      topicControl ? { key: "topics", label: t(topicControl.folded ? "subTopicNav.expand" : "subTopicNav.collapse"), icon: "chevron",
+        iconClass: topicControl.folded ? "caret folded" : "caret", disabled: topicControl.forced,
+        onSelect: () => { topicControl.toggle(); } } : null,
       ...(fav && editing && canStar ? [
         { key: "up", label: tn("favUp", { name: label }), icon: "up", disabled: shown.active || favsSorted || i === 0,
           title: shown.active ? tn("favFiltered") : favsSorted ? tn("favSorted") : tn("favUp", { name: label }),
@@ -1015,13 +1018,17 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
     const favorite = menuItems.find(item => item.key === "favorite");
     const contextFavorite = favorite ? { ...favorite, label: t(`agentRow.${starred ? "contextRemove" : "contextAdd"}`),
       onSelect: () => { setContext(null); favorite.onSelect(); } } : null;
-    return html`<li key=${name} data-agent-row=${name} data-reporting-depth=${depth ? Math.min(depth, 4) : undefined} class=${`v-li${!compact && two ? " two-line" : ""}`} ...${contextEvents(name)}><a class=${`inst v-inst${on ? " active" : ""}${starred ? " inst-favorite" : ""}${fade > 0 ? " replied" : ""}${mins != null && mins < 1 ? " just" : ""} ${identityClasses(id)}`}
+    const topicItem = menuItems.find(item => item.key === "topics");
+    const contextTopics = topicItem ? { ...topicItem, onSelect: () => { setContext(null); topicItem.onSelect(); } } : null;
+    const hasUnread = !viewOnly && ((!!subOf && !on && topics.unread(it)) || !!topicControl?.unread);
+    const nameContent = splitId ? html`<span class="inst-id-start">${name.slice(0, -4)}</span><span class="inst-id-end">${name.slice(-4)}</span>` : label;
+    return html`<li key=${name} data-agent-row=${name} data-reporting-depth=${depth ? Math.min(depth, 4) : undefined} class=${`v-li${!compact && two ? " two-line" : ""}${subOf ? " is-subtopic" : ""}`} ...${contextEvents(name)}><a class=${`inst v-inst${on ? " active" : ""}${starred ? " inst-favorite" : ""}${fade > 0 ? " replied" : ""}${mins != null && mins < 1 ? " just" : ""} ${identityClasses(id)}`}
         ref=${(el) => { paintIdentity(el, id); paintReply(el, fade); }} href=${rowPath(name)} title=${[instanceTooltip(it), reporting].filter(Boolean).join("\n")}
-        aria-label=${compact ? [...new Set([label, subOf ? "" : name, labelOf(it), it.backend && backendLabel(it.backend), reporting].filter(Boolean))].join(" · ") : undefined} aria-describedby=${descId}
+        aria-label=${compact ? [...new Set([label, subOf ? "" : name, labelOf(it), hasUnread ? t("subTopicNav.unread") : "", it.backend && backendLabel(it.backend), reporting].filter(Boolean))].join(" · ") : undefined} aria-describedby=${descId}
         aria-current=${on ? "page" : undefined} onClick=${onPick} ...${dragProps({ type: "instance", name, group: g }, !fav && !subOf)}>
       ${compact ? html`<${InstanceStatusDot} state=${dotState(it, own(exec, name) ? exec[name] : null, waiting)} />`
         : html`<${InstanceAvatar} it=${it} state=${dotState(it, own(exec, name) ? exec[name] : null, waiting)} cli=${true} />`}
-      <span class="inst-text"><span class="inst-line">${subOf ? html`<span class="inst-branch" aria-hidden="true">↳</span>` : null}<span class="inst-name" title=${label}>${splitId ? html`<span class="inst-id-start">${name.slice(0, -4)}</span><span class="inst-id-end">${name.slice(-4)}</span>` : label}</span>
+      <span class="inst-text"><span class="inst-line">${subOf ? html`<span class="inst-branch" aria-hidden="true">↳</span>` : null}<span class=${`inst-name${hasUnread ? " has-unread" : ""}`} title=${label}>${hasUnread ? html`<span class="inst-name-text">${nameContent}</span><span class="inst-unread" aria-hidden="true"></span>` : nameContent}</span>
           ${compact && it.backend ? html`<span class="inst-cli" title=${backendLabel(it.backend)} aria-hidden="true"><${CliMark} backend=${it.backend} /></span>` : null}
           ${!compact ? html`<span class=${`v-meta${it.runtime !== "windows" && nearAutocompact(it) ? " near" : ""}`}>${it.runtime === "windows" ? "Windows" : it.context_pct != null ? `${Math.round(it.context_pct)}%` : ""}</span>` : null}</span>
         ${compact ? html`<span class="inst-line inst-line2"><span class="inst-meta">
@@ -1032,15 +1039,15 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
         ${!compact && facet === "needs" ? html`<span class="inst-sub"><span class="badge-await" title=${waiting || t("app.approxNote")}>${t("app.needsYou")}</span></span>` : null}
         ${reporting && !depth && !recent && !compact ? html`<span class="inst-manager" title=${reporting}>${reporting}</span>` : null}
         ${reporting && depth ? html`<span class="sr-only">${reporting}</span>` : null}
+        ${!compact && hasUnread ? html`<span class="sr-only">${t("subTopicNav.unread")}</span>` : null}
         ${descId ? html`<span class="sr-only" id=${descId}>${desc}</span>` : null}
         ${it.backend ? html`<span class="sr-only">${tn("tooltipBackend", { value: backendLabel(it.backend) })}</span>` : null}</span>
-    </a>${toggleTopics}${menuItems.length ? html`<${Menu} cls=${`inst-workspace inst-row-menu agent-menu${starred ? " is-favorite" : ""}`} fit=${true} topLayer=${true}
+    </a>${menuItems.length ? html`<${Menu} cls=${`inst-workspace inst-row-menu agent-menu${starred ? " is-favorite" : ""}`} fit=${true} topLayer=${true}
       ownerKey=${name} label=${t("agentRow.actions", label)} items=${menuItems}
       trigger=${styledMenus ? html`<span class="inst-menu-star" aria-hidden="true">${starred ? html`<${Icon} name="star" size=${14} />` : null}</span><span class="inst-menu-more" aria-hidden="true"><${Icon} name="more" size=${16} /></span>` : undefined} />`
       : starred ? html`<span class="inst-favorite-mark" aria-hidden="true"><${Icon} name="star" size=${14} /></span>` : null}
-      ${contextAllowed() && context?.name === name ? html`<${app.sidebarChatMenu} key=${context.id} inst=${it} context=${context} favorite=${contextFavorite} onClose=${() => setContext(null)} />` : null}</li>`;
+      ${contextAllowed() && context?.name === name ? html`<${app.sidebarChatMenu} key=${context.id} inst=${it} context=${context} favorite=${contextFavorite} topics=${contextTopics} onClose=${() => setContext(null)} />` : null}</li>`;
   };
-  const needsTopics = new Set(viewOnly ? [] : app.needs.map(item => item.instance));
   const activityAge = n => Math.min(ageOf(n) ?? Infinity, agentTurnAge(byName.get(n), now) ?? Infinity);
   const family = (name, g, i, count, depth = 0) => {
     const all = children.get(name);
@@ -1048,20 +1055,10 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
     const visible = all.filter(n => matches.has(n) || n === active);
     const forced = shown.active || selectedParent === name;
     const folded = !forced && topics.closed.has(name);
-    const marks = [];
-    if (folded) {
-      if (!viewOnly && all.some(n => topics.unread(byName.get(n)))) marks.push("unread");
-      // Evaluate execution independently of the Needs you mark, but respect lifecycle state.
-      if (all.some(n => own(exec, n) && statusFacet(byName.get(n), exec[n]) === "working")) marks.push("working");
-      if (all.some(n => needsTopics.has(n) || facetOf(n) === "needs")) marks.push("needs");
-    }
-    const title = [t("subTopicNav.count", visible.length), ...marks.map(k => k === "unread" ? t("subTopicNav.unread") : statusText(k))].join(" · ");
-    const toggleTopics = visible.length ? html`<button type="button" class="topic-toggle" aria-expanded=${folded ? "false" : "true"}
-      aria-label=${title} title=${title} disabled=${forced} onClick=${() => topics.toggle(name)}>
-      <span aria-hidden="true">${folded ? "▸" : "▾"}${folded ? visible.length : ""}</span>
-      ${marks.length ? html`<span class="topic-marks" aria-hidden="true">${marks.map(k => html`<span key=${k} class=${k}></span>`)}</span>` : null}
-    </button>` : null;
-    return [row(name, g, i, count, depth, toggleTopics), ...(folded ? [] :
+    // M-4927 (Art variant C): no inline toggle in the row; collapse/expand lives in the parent's ⋯ menu.
+    const foldedUnread = folded && !viewOnly && all.some(n => topics.unread(byName.get(n)));
+    const topicControl = visible.length ? { folded, forced, unread: foldedUnread, count: visible.length, toggle: () => topics.toggle(name) } : null;
+    return [row(name, g, i, count, depth, topicControl), ...(folded ? [] :
       visible.sort(byRecentReply(activityAge)).map(n => row(n, g, i, count, depth + 1)))];
   };
   // The list scrolls; the filter under it stays in view (#999), so it sits outside the scrolling section.
