@@ -66,6 +66,7 @@ import { claudeStatuslineBinding, TranscriptMonitor } from "./transcript-monitor
 import { FollowLog } from "./workspace-follow.js";
 import { createTranscriptSource, type TranscriptSource } from "./transcript-sources.js";
 import { TranscriptTurnLedger, type TranscriptTurnEvent } from "./transcript-turns.js";
+import { consumeAgyMigrationHandover } from "./backend/antigravity-home.js";
 import { credentialProfileStoreHome, resolveCredentialProfile } from "./backend/credential-profile.js";
 import { resolveToolSet, toolsFor } from "./tool-permissions.js";
 import { TOOLS } from "./channel/mcp-tools.js";
@@ -17889,8 +17890,9 @@ export class Daemon extends EventEmitter {
 
   private buildSnapshotPrompt(): string | null {
     const snapshotPath = join(this.instanceDir, "rotation-state.json");
+    const agyHandover = consumeAgyMigrationHandover(this.instanceDir);
     try {
-      if (!existsSync(snapshotPath)) return null;
+      if (!existsSync(snapshotPath)) return agyHandover;
       const snapshot: RotationSnapshot = JSON.parse(readFileSync(snapshotPath, "utf-8"));
 
       // Mark consumed in-memory to prevent re-injection on crash respawn.
@@ -17899,6 +17901,10 @@ export class Daemon extends EventEmitter {
       try { unlinkSync(snapshotPath); } catch { /* best effort */ }
 
       const lines: string[] = ["## Previous Session Snapshot", ""];
+      if (agyHandover) {
+        lines.push(agyHandover);
+        lines.push("");
+      }
       lines.push(`Restart reason: ${snapshot.reason}`);
       if (snapshot.context_pct != null) lines.push(`Previous context usage: ${snapshot.context_pct}%`);
       if (snapshot.session_id) lines.push(`Previous session id: ${snapshot.session_id}`);

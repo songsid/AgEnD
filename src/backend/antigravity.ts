@@ -1,11 +1,23 @@
 import { agyOnboardingDialogs } from "./agy-onboarding.js";
 import { ensureAgendHome } from "../agend-home.js";
 import { seedFirstRun } from "../antigravity-first-run.js";
+import {
+  AGY_LAUNCH_ID_ENV,
+  agyConversationDbExists,
+  clearAgyStatusLineData,
+  ensureAntigravityAgentHome,
+  linkAntigravityAuthFile,
+  migrateLegacyAntigravityConversation,
+  readRecordedAgyConversationId,
+  shouldUsePerAgentAntigravityHome,
+  writeAgyStatusLineScript,
+} from "./antigravity-home.js";
 import { credentialHomeSpec, credentialProfileHome, credentialProfileLaunch, credentialProfileLaunchAt, prepareCredentialProfileHome, resolveCredentialProfile } from "./credential-profile.js";
 import { antigravityStoreHasLogin } from "../antigravity-store.js";
 import { CANONICAL_EFFORT, EFFORT_CAPABILITIES, agyEffortLevels, readAgyCliEnv } from "./effort-metadata.js";
 import { flagEffort, readHelpText, resolveAgyLaunch } from "./launch-effort.js";
-import { dirname, join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { dirname, join, resolve } from "node:path";
 import { ensureInstanceDir } from "../private-dir.js";
 import { LAUNCH_TOKEN_ENV, LAUNCH_TOKEN_FILE_ENV, writeLaunchTokenFile } from "../channel/launch-token.js";
 import { homedir } from "node:os";
@@ -655,6 +667,8 @@ export class AntigravityBackend implements CliBackend {
   private readonly launchTokenPath: string;
   /** Recorded by writeConfig, handed to the operator after the launch is built (consumeLaunchWarning). */
   private pendingLaunchWarning: string | null = null;
+  /** #5669: launch ID stamped into AGEND_AGY_LAUNCH_ID so stale statusline JSON from an earlier run is ignored. */
+  private currentLaunchId: string | null = null;
 
   constructor(
     private instanceDir: string,
@@ -677,14 +691,77 @@ export class AntigravityBackend implements CliBackend {
   }
 
   /**
-   * AGEND-119: the named account this instance runs as (`backend_options.antigravity.credential_profile`), or null for the default sign-in (nothing added, nothing created: the command is exactly what it was).
-   * A named account's folder is made here as a sign-in makes it (a real directory, no link, seeded from the default's first run), and agy is told where it is.
+   * Resolve the account folder (credential source of truth) and whether this
+   * instance uses its own per-agent `<instanceDir>/agy-home` (#5669).
+   *
+   * Keyring-only safety: if the agent has not adopted `agy-home` yet and its
+   * account folder has no real `antigravity-oauth-token` file, keep the legacy
+   * launch so keyring-only default sign-ins never start signed out.
    */
-  private profileLaunch(config: CliBackendConfig): { env: string; args: string } | null {
+  private resolveLaunchContext(config: CliBackendConfig): {
+    profile: string | null;
+    accountFolder: string;
+    perAgent: boolean;
+    agyHome: string;
+  } {
     const profile = resolveCredentialProfile(config.backendOptions);
-    if (!profile) return null;
-    this.preparedAccountFolder(config, profile);
-    const launch = credentialProfileLaunch(this.agendHome, "antigravity", profile);
+    const accountFolder = profile
+      ? credentialProfileHome(this.agendHome, "antigravity", profile)
+      : (this.userHome === homedir() && process.env.GEMINI_HOME?.trim()
+          ? resolve(process.env.GEMINI_HOME.trim(), "antigravity-cli")
+          : join(this.userHome, ".gemini", "antigravity-cli"));
+    if (profile) {
+      prepareCredentialProfileHome(credentialHomeSpec("antigravity")!, accountFolder);
+    }
+    const perAgent = shouldUsePerAgentAntigravityHome(this.instanceDir, accountFolder);
+    if (perAgent) {
+      const agyHome = ensureAntigravityAgentHome(this.instanceDir);
+      return { profile, accountFolder, perAgent: true, agyHome };
+    }
+    if (profile) {
+      seedFirstRun(accountFolder, config.workingDirectory, join(this.agendHome, "agy-statusline.sh"));
+    }
+    return { profile, accountFolder, perAgent: false, agyHome: accountFolder };
+  }
+
+  private preparePerAgentHome(config: CliBackendConfig, ctx: { profile: string | null; accountFolder: string; agyHome: string }): void {
+    migrateLegacyAntigravityConversation({
+      instanceDir: this.instanceDir,
+      agyHome: ctx.agyHome,
+      sourceAccountFolder: ctx.accountFolder,
+      sourceProfile: ctx.profile,
+      workingDirectory: config.workingDirectory,
+      peerWorkingDirectories: config.peerWorkingDirectories,
+    });
+    const link = linkAntigravityAuthFile(ctx.agyHome, ctx.accountFolder);
+    if (link.warning && !this.pendingLaunchWarning) {
+      this.pendingLaunchWarning = link.warning;
+    }
+  }
+
+  /**
+   * AGEND-119 / #5669: environment + `--app_data_dir` args for this launch.
+   * For per-agent homes, always points `--app_data_dir` at `<instanceDir>/agy-home`
+   * with the `pin` and per-launch ID. For legacy fallback (no token file yet),
+   * matches the prior behavior (named profile folder + pin, or bare default).
+   */
+  private profileLaunch(
+    config: CliBackendConfig,
+    ctx: { profile: string | null; accountFolder: string; perAgent: boolean; agyHome: string },
+    launchId: string | null,
+  ): { env: string; args: string } | null {
+    if (ctx.perAgent) {
+      const launch = credentialProfileLaunchAt("antigravity", ctx.agyHome);
+      if (!launch) return null;
+      const envEntries: Array<[string, string]> = Object.entries(launch.env);
+      if (launchId) envEntries.push([AGY_LAUNCH_ID_ENV, launchId]);
+      return {
+        env: envEntries.map(([name, value]) => `${name}=${shellQuote(value)} `).join(""),
+        args: launch.args.map(arg => ` ${shellQuote(arg)}`).join(""),
+      };
+    }
+    if (!ctx.profile) return null;
+    const launch = credentialProfileLaunch(this.agendHome, "antigravity", ctx.profile);
     if (!launch) return null;
     return { env: Object.entries(launch.env).map(([name, value]) => `${name}=${shellQuote(value)} `).join(""), args: launch.args.map(arg => ` ${shellQuote(arg)}`).join("") };
   }
@@ -697,11 +774,29 @@ export class AntigravityBackend implements CliBackend {
     const prefix = config.agentMode === "mcp" && existsSync(this.mcpWrapperPath)
       ? `${shellQuote(this.mcpWrapperPath)} `
       : "";
-    // A named account: its variables come before the wrapper (which is `exec "$@"`, so it takes a command, not an assignment) and its folder right after the binary.
-    const profile = this.profileLaunch(config);
+    const ctx = this.resolveLaunchContext(config);
+    if (ctx.perAgent) {
+      this.preparePerAgentHome(config, ctx);
+    }
+    if (config.skipResume) {
+      clearAgyStatusLineData(this.instanceDir);
+    }
+    const launchId = ctx.perAgent ? randomUUID() : null;
+    this.currentLaunchId = launchId;
+    // Variables come before the wrapper (which is `exec "$@"`, so it takes a command, not an assignment) and `--app_data_dir` right after the binary.
+    const profile = this.profileLaunch(config, ctx, launchId);
     let cmd = `${profile?.env ?? ""}${prefix}${this.binaryPath}${profile?.args ?? ""}`;
     if (config.skipPermissions !== false) cmd += " --dangerously-skip-permissions";
-    if (!config.skipResume) cmd += " --continue";
+    if (!config.skipResume) {
+      if (ctx.perAgent) {
+        const pinned = config.resumeSessionId?.trim() || readRecordedAgyConversationId(this.instanceDir);
+        if (pinned && agyConversationDbExists(ctx.agyHome, pinned)) {
+          cmd += ` --conversation ${shellQuote(pinned)}`;
+        }
+      } else {
+        cmd += " --continue";
+      }
+    }
     if (config.model) warnIfModelMismatch("antigravity", config.model);
     // #1811: the configured effort, where this agy takes it (1.0.x has no --effort; launch-effort.ts); else a quiet note.
     const effort = flagEffort("antigravity", config.effort, this.binaryPath);
@@ -754,7 +849,18 @@ export class AntigravityBackend implements CliBackend {
       writeLaunchTokenFile(this.launchTokenPath, undefined);
     }
 
-    this.enableStatusLine(this.accountFolder(config));
+    if (config.skipResume) {
+      clearAgyStatusLineData(this.instanceDir);
+    }
+    const ctx = this.resolveLaunchContext(config);
+    if (ctx.perAgent) {
+      this.preparePerAgentHome(config, ctx);
+      const statusLineScript = writeAgyStatusLineScript(this.instanceDir);
+      seedFirstRun(ctx.agyHome, config.workingDirectory, statusLineScript);
+      this.enableStatusLine(ctx.agyHome, statusLineScript);
+    } else {
+      this.enableStatusLine(ctx.agyHome);
+    }
   }
 
   /**
@@ -921,23 +1027,29 @@ export class AntigravityBackend implements CliBackend {
    * ~/.gemini/antigravity-cli/settings.json. A user's OWN statusLine.command is
    * never overwritten. Best-effort — never blocks launch.
    */
-  private enableStatusLine(agyDir: string): void {
+  private enableStatusLine(agyDir?: string, perInstanceScriptPath?: string): void {
     try {
-      // (Re)write our statusline script each launch so it stays current. agy
-      // pipes JSON telemetry on stdin; we emit "Context N% used" (matches
-      // parseContextPercent). Uses AgEnD's own Node (process.execPath, #1450 C5) rather than jq (not guaranteed) or a
-      // `node` from PATH (maybe absent, maybe too old for `?.`); a parse error prints nothing (empty footer).
-      const scriptPath = join(this.agendHome, "agy-statusline.sh");
-      const js = "let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>{try{const j=JSON.parse(d);console.log('Context '+(Math.round(j.context_window?.used_percentage||0))+'% used')}catch{}})";
-      const script = `#!/bin/bash
+      const globalScriptPath = join(this.agendHome, "agy-statusline.sh");
+      let scriptPath: string;
+      if (perInstanceScriptPath) {
+        scriptPath = perInstanceScriptPath;
+      } else {
+        // (Re)write our legacy global statusline script. agy pipes JSON telemetry on stdin;
+        // we emit "Context N% used" (matches parseContextPercent). Uses AgEnD's own Node
+        // (process.execPath, #1450 C5) rather than jq or a `node` from PATH.
+        scriptPath = globalScriptPath;
+        const js = "let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>{try{const j=JSON.parse(d);console.log('Context '+(Math.round(j.context_window?.used_percentage||0))+'% used')}catch{}})";
+        const script = `#!/bin/bash
 # AgEnD-generated agy statusline — prints "Context N% used" for /ctx to scrape.
 exec ${shellQuote(process.execPath)} -e ${shellQuote(js)}
 `;
-      try {
-        ensureAgendHome(this.agendHome);
-        writeFileSync(scriptPath, script, { mode: 0o755 });
-        chmodSync(scriptPath, 0o755);  // writeFileSync mode only applies on create
-      } catch { /* best effort — a bad script write shouldn't block settings */ }
+        try {
+          ensureAgendHome(this.agendHome);
+          writeFileSync(scriptPath, script, { mode: 0o755 });
+          chmodSync(scriptPath, 0o755);  // writeFileSync mode only applies on create
+        } catch { /* best effort — a bad script write shouldn't block settings */ }
+      }
+      if (!agyDir) return;
 
       const settingsPath = join(agyDir, "settings.json");
       let settings: Record<string, unknown> = {};
@@ -949,8 +1061,10 @@ exec ${shellQuote(process.execPath)} -e ${shellQuote(js)}
 
       let changed = false;
       if (statusLine.enabled !== true) { statusLine.enabled = true; changed = true; }
-      // Only install our script if the user hasn't set their own command.
-      const hasUserCommand = typeof statusLine.command === "string" && statusLine.command.trim() !== "";
+      // Only install our script if the user hasn't set their own command (upgrade from
+      // AgEnD's own global script to the per-instance script is allowed).
+      const existingCmd = typeof statusLine.command === "string" ? statusLine.command.trim() : "";
+      const hasUserCommand = existingCmd !== "" && existingCmd !== globalScriptPath && existingCmd !== scriptPath;
       if (!hasUserCommand && statusLine.command !== scriptPath) { statusLine.command = scriptPath; changed = true; }
 
       if (!changed) return;  // nothing to update — don't rewrite the user's file
@@ -1054,10 +1168,7 @@ exec ${shellQuote(process.execPath)} -e ${shellQuote(js)}
   }
 
   getSessionId(): string | null {
-    try {
-      const f = join(this.instanceDir, "session-id");
-      return readFileSync(f, "utf-8").trim() || null;
-    } catch { return null; }
+    return readRecordedAgyConversationId(this.instanceDir, this.currentLaunchId ?? undefined);
   }
 
   // agy does not implement /quit — it treats it as a normal chat message.
