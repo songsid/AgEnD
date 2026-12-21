@@ -2753,14 +2753,15 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       laneFree: name => !this.isInstanceRestarting(name) && !this.activeDurableTargets.has(name)
         && outbox.countForTarget(name, ["queued", "retry_wait", "delivering", "submission_started", "reconciliation_pending"]) === 0,
       admit: (episode, tasks, advisory) => outbox.admitWorkingRecovery(episode,
-        buildWorkingRecoveryPrompt(tasks, this.workingRecoveryCause, advisory), advisory),
-      log: (episode, outcome, reason) => {
+        buildWorkingRecoveryPrompt(tasks, this.workingRecoveryCause, advisory,
+          episode.snapshot.observation.backend === "antigravity" && !episode.snapshot.observation.sessionId), advisory),
+      log: (episode, outcome, reason, sessions) => {
         const requestedAction = this.workingRecoveryCause === "unknown_interruption" ? null : this.workingRecoveryCause;
-        this.logger.info({ name: episode.instance, episode: episode.key, outcome, reason,
+        this.logger.info({ name: episode.instance, episode: episode.key, outcome, reason, ...sessions,
           observedCause: "unknown_interruption", requestedAction }, "Interrupted work recovery decision");
         this.eventLog?.insert(episode.instance, "working_state", {
           message: `Interrupted work: ${outcome} (${reason}); observed cause unknown_interruption${requestedAction ? `; prior requested action ${requestedAction}` : ""}.`,
-          reason, outcome, observedCause: "unknown_interruption", requestedAction });
+          reason, outcome, ...sessions, observedCause: "unknown_interruption", requestedAction });
       },
     });
     if (this.workingRecoveryTimer) clearInterval(this.workingRecoveryTimer);

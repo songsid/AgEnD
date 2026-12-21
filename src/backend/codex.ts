@@ -1975,6 +1975,14 @@ export class CodexBackend extends CodexPaneDetectors implements CliBackend {
   /** Set by buildCommand when the resume plan fell back; read once by the daemon. */
   private launchWarning: string | null = null;
   private resumedRollout: CodexTranscriptLocation["resumed"] = null;
+  workingSessionId(): string | null { return this.resumedRollout?.id ?? null; }
+
+  emptyRecoveryInput(pane: string, sessionId: string | null): boolean {
+    if (!sessionId || !this.isPeriodicRedrawIdlePane(pane) || this.getQueuedInputMarker()?.test(pane)) return false;
+    const visible = this.readRawPasteSession(pane);
+    return !visible || visible.sessionId === sessionId;
+  }
+
   codexTranscriptLocation() {
     return { sessionsDir: join(this.isolatedCodexHome, "sessions"), resumed: this.resumedRollout };
   }

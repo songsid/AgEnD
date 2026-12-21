@@ -1,3 +1,4 @@
+import { emptyOpenCodeComposer } from "./opencode-composer.js";
 import { randomBytes } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -229,6 +230,9 @@ export class OpenCode2Backend implements CliBackend {
       return /^ses_[A-Za-z0-9]{26}$/.test(id) ? id : null;
     } catch { return null; }
   }
+
+  workingSessionId(): string | null { return this.session; }
+  emptyRecoveryInput(pane: string): boolean { return emptyOpenCodeComposer(pane); }
 
   getSessionId() { return this.session ?? this.savedSession(); }
   getContextUsage() { return null; }

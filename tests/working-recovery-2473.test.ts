@@ -298,3 +298,39 @@ describe("2026-10-25 real update shapes", () => {
     f.coordinator.tick(); f.coordinator.tick(); expect(f.admissions).toEqual([]);
   });
 });
+
+describe("M-4934 interrupted work fences", () => {
+  it("keeps a proven interruption through an idle before_stop without the task store", () => {
+    const f = fixture(), idle = snapshot({ references: [], totalReferences: 0, unavailable: ["tasks"] });
+    idle.observation.executionState = "idle";
+    const prior = f.journal.observe("worker", idle)?.prior;
+    expect(prior?.observation.executionState).toBe("working");
+    f.store.discover("worker", idle);
+    expect(f.store.get("worker")?.snapshot.observation.executionState).toBe("working");
+    f.store.discover("other", idle);
+    expect(f.store.get("other")).toBeNull();
+  });
+
+  it("only advises an id-less continuation for unchanged claimed work and retains every other fence", () => {
+    const before = snapshot();
+    before.observation.backend = "antigravity";
+    before.observation.sessionId = null;
+    const row = episode(before);
+    const state = { ...live(), sessionId: null, unverifiedContinue: true };
+    const decide = (patch: Partial<RecoveryLive> = {}, current: RecoveryCard | undefined = card()) =>
+      decideWorkingRecovery(row, { ...state, ...patch }, true, () => current);
+    expect(decide()).toMatchObject({ outcome: "ready", advisory: true });
+    for (const change of [{ assignee: "other" }, { status: "done" }, { status: "review" }]) {
+      expect(decide({}, { ...card(), ...change })).toEqual({ outcome: "excluded", reason: "session_unverifiable" });
+    }
+    expect(decide({}, { ...card(), version: 4 })).toMatchObject({ reason: "task_changed" });
+    for (const patch of [{ freshChoice: true }, { cancelled: true }, { nativeWork: true }, { paused: true },
+      { background: true }, { legacyCovered: true }, { legacyPending: true }, { unverifiedContinue: false }]) {
+      expect(decide(patch).outcome).not.toBe("ready");
+    }
+    before.observation.backend = "codex";
+    expect(decide()).toEqual({ outcome: "deferred", reason: "session_unknown" });
+    before.observation.sessionId = "prior";
+    expect(decide({ sessionId: "different", crashLoopFresh: true }).outcome).toBe("excluded");
+  });
+});

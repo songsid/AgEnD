@@ -999,6 +999,10 @@ export interface CliBackend {
    * cheap: a backend that has to ask a CLI answers from what `refreshSessionId` last found.
    */
   getSessionId(): string | null;
+  /** Exact conversation selected for this launch. Never infer from newest cwd or a stale checkpoint. */
+  workingSessionId?(): string | null;
+  /** Recovery only, for CLIs without readInputRow. Require a positively empty live composer. */
+  emptyRecoveryInput?(pane: string, sessionId: string | null): boolean;
   /** #3810: exact UUID passed to this launch, never inferred from newest cwd files. */
   getDeliverySessionId?(): string | null;
   /**

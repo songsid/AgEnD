@@ -7359,6 +7359,7 @@ export class Daemon extends EventEmitter {
   }
 
   private ownedWorkingSession: string | null = null;
+  private unverifiedContinue = false;
   private recoveryBootSettled = false;
   private recoveryBootWorkPending = false;
   private recoveryLegacyCovered = false;
@@ -7415,6 +7416,7 @@ export class Daemon extends EventEmitter {
       sessionId: this.ownedWorkingSession, idle: (ownsInput || this.instanceState === "idle") && this.pasteQueueDepth === 0,
       paused: this.isPaused, stopped: this.isSessionOomStopped(), legacyPending: !this.recoveryBootSettled,
       legacyCovered: this.recoveryLegacyCovered, nativeWork: !ownsInput && this.recoveryNativeWork,
+      unverifiedContinue: this.unverifiedContinue,
       freshChoice: this.recoveryFreshChoice || this.isNewSession && !this.bootSkippedResume, crashLoopFresh: this.recoveryCrashLoopFresh,
       cancelled: this.recoveryCancelled, background: this.workingBackgroundObservation };
   }
@@ -7452,7 +7454,10 @@ export class Daemon extends EventEmitter {
         if (!tmux || !current()) return;
         const pane = await tmux.capturePane();
         const input = this.backend?.readInputRow?.(pane);
-        if (!current() || !input || input.text !== "" || input.collapsedPastes !== 0 || input.queued
+        const empty = this.backend?.readInputRow
+          ? input && input.text === "" && input.collapsedPastes === 0 && !input.queued
+          : this.backend?.emptyRecoveryInput?.(pane, this.ownedWorkingSession);
+        if (!current() || !empty
           || !this.paneAuthoritativelyIdle(pane) || this.inputTransientInPane(pane)
           || this.backend?.backgroundWorkRunning?.(pane) === true) return;
         if (this.nativePaneLifecycle ? !this.nativePaneLifecycle.current() || this.nativePaneLifecycle.mcpProof() !== "alive"
@@ -9455,6 +9460,7 @@ export class Daemon extends EventEmitter {
     const confirmed = backend.readRawPasteSession(await tmux.capturePane());
     if (confirmed?.sessionId === session.sessionId && confirmed.sessionsDir === session.sessionsDir && current()
         && !this.ownSwitch && monitor === (this.roomModelMonitor ?? this.transcriptMonitor)) {
+      this.recordWorkingSession(session.sessionId);
       monitor.observeCodexPaneThread(session.sessionId);
     }
   }
@@ -14405,6 +14411,7 @@ export class Daemon extends EventEmitter {
       return true;
     };
     if (!await validate()) return null;
+    this.recordWorkingSession(file.sessionId);
     return { backend: "codex", path: file.path, offset: file.offset, sessionId: file.sessionId,
       ownedCodex: { identity: file.identity, current, validate, retire: () => { retired = true; } } };
   }
@@ -15685,6 +15692,7 @@ export class Daemon extends EventEmitter {
     this.recoveryContinuationId = null;
     this.workingBackgroundObservation = null;
     this.ownedWorkingSession = null;
+    this.unverifiedContinue = false;
     this.recoveryBootSettled = false;
     this.recoveryNativeWork = false;
     this.recoveryCancelled = false;
@@ -16308,6 +16316,7 @@ export class Daemon extends EventEmitter {
           this.logger.warn("kiro /session-id did not answer on the pane; not guessing from files");
           this.emit("backend_launch_warning", { name: this.name, message });
         } else if (verdict.kind === "match" || verdict.kind === "fresh") {
+          if (live()) this.recordWorkingSession(verdict.id);
           this.logger.info({ id: verdict.id, kind: verdict.kind }, "kiro /session-id on the pane");
         }
       }
@@ -16516,7 +16525,13 @@ export class Daemon extends EventEmitter {
     this.startupAdmission?.();
     if (ready) await this.ensureBackendAgent();
     this.startupAdmission?.();
-    if (ready) await this.ensureKiroSessionProof();
+    if (ready && !this.nativePaneLifecycle) {
+      // Record the exact successful launch, never the requested command of a
+      // failed attempt. getSessionId() may instead be a stale or cwd-wide hint.
+      this.unverifiedContinue = this.config.backend === "antigravity" && !this.skipResume;
+      if (this.backend?.workingSessionId) this.recordWorkingSession(this.backend.workingSessionId());
+      await this.ensureKiroSessionProof();
+    }
     this.startupAdmission?.();
     return ready;
   }
@@ -17482,7 +17497,7 @@ export class Daemon extends EventEmitter {
   private roomConversationState: RoomConversationGeneration | null = null;
   roomConversationGeneration(): string | null {
     try {
-      // Local non-Claude backends checkpoint their own session below; do not replace it with a Claude-only field.
+      // Local non-Claude backends checkpoint their own session below; keep room generation separate from recovery launch pins.
       if (this.nativePaneLifecycle || (this.config.backend ?? "claude-code") === "claude-code")
         this.roomConversationState?.observeSession(this.ownedWorkingSession);
     }
@@ -17501,6 +17516,14 @@ export class Daemon extends EventEmitter {
     this.broadcastFleetMessage({type:"hub_room_input",correlationId:meta.correlation_id,generation});
   }
 
+  private recordWorkingSession(id: string | null): void {
+    const owned = id && Buffer.byteLength(id) <= 256 && !/[\u0000-\u001f\u007f]/.test(id) ? id : null;
+    if (this.ownedWorkingSession === owned) return;
+    this.ownedWorkingSession = owned;
+    // An idle instance may have no later state edge before an OOM.
+    this.publishWorkingState("process");
+  }
+
   private saveSessionId(): void {
     if (this.nativePaneLifecycle) {
       try { this.nativePaneLifecycle.checkpointSession(); this.ownedWorkingSession = this.backend?.getSessionId() ?? null;
@@ -17515,13 +17538,7 @@ export class Daemon extends EventEmitter {
       const sid = this.backend?.getSessionId();
       if (!sid) return;
       this.roomConversationState?.observeSession(sid);
-      if ((this.config.backend ?? "claude-code") === "claude-code" && Buffer.byteLength(sid) <= 256
-        && !/[\u0000-\u001f\u007f]/.test(sid) && this.ownedWorkingSession !== sid) {
-        this.ownedWorkingSession = sid;
-        // Reuse this existing owned checkpoint. An idle instance may have no
-        // later state edge before an OOM; its journal must not stay unknown.
-        this.publishWorkingState("process");
-      }
+      if ((this.config.backend ?? "claude-code") === "claude-code") this.recordWorkingSession(sid);
       const path = join(this.instanceDir, "session-id");
       // Idle observations happen after turns. Avoid needless writes (and mtime
       // churn) while still updating the marker when /new changes the session.
