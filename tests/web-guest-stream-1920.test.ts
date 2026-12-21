@@ -40,9 +40,10 @@ const FULL = {
 };
 
 describe("the projections (pure)", () => {
-  it("guestStatus: in-scope instances only; who, how they look, their state — nothing else, nothing of the fleet", () => {
+  it("guestStatus: in-scope instances only; identity, appearance, state, and read-only CLI/model/effort/context — nothing else, nothing of the fleet", () => {
     expect(guestStatus(FULL, new Set(["a"]))).toEqual({ instances: [{ name: "a", display_name: "Atlas", avatar: { kind: "initial", text: "A" }, accent: "#123456", card_v: "v1",
-      color: { auto: "auto:sea" }, color_show: {}, status: "running", state: "working", execution_state: "working" }] });
+      color: { auto: "auto:sea" }, color_show: {}, status: "running", state: "working", execution_state: "working",
+      backend: "claude-code", model: "opus", effort: "high", context_pct: 40 }] });
     expect(guestStatus(FULL, new Set())).toEqual({ instances: [] });
     expect(guestStatus(null, new Set(["a"]))).toEqual({ instances: [] });
     expect(guestStatus({ instances: [null, 7, { name: 1 }, { name: "a" }] }, new Set(["a"]))).toEqual({ instances: [{ name: "a" }] });
@@ -240,7 +241,7 @@ describe("live: the stream, the poll and a file for a guest scoped to `a`", () =
       const status = JSON.parse(/event: status\ndata: (.*)\n/.exec(first)![1]!);
       expect(Object.keys(status)).toEqual(["instances"]);
       expect(status.instances.map((i: { name: string }) => i.name)).toEqual(["a"]);
-      expect(Object.keys(status.instances[0]).filter((k) => ["model", "backend", "effort", "cost", "context_pct", "interaction", "description", "tags"].includes(k))).toEqual([]);
+      expect(Object.keys(status.instances[0]).filter((k) => ["cost", "interaction", "description", "tags", "credential_profile", "teams"].includes(k))).toEqual([]);
       expect(first).not.toMatch(/event: (prompts|needs)\n/);
       expect(first, "#1920 phase 2: its own ticks only (none yet)").toContain("event: deliveries\ndata: []\n");
       g.chunks.length = 0; ad.chunks.length = 0;

@@ -179,14 +179,14 @@ export function instanceTooltip(it) {
   if (subTopicTitle(it)) lines.push(subTopicTitle(it));
   else if (it.display_name && it.display_name !== name) lines.push(it.display_name, `(${name})`);
   else lines.push(name);
-  lines.push(line("tooltipBackend", backendLabel(it.backend)));
+  if (it.backend) lines.push(line("tooltipBackend", backendLabel(it.backend)));
   if (it.runtime) lines.push(`Runtime: ${runtimeLabel(it.runtime)}`);
   if (it.machine_id) lines.push(line("tooltipMachine",machineName(it.machine_id,it.machine_name)));
   if (it.machine_id && it.machine_status !== "online") lines.push(tn(it.machine_status === "revoked" ? "machineRevoked" : "machineOffline"));
   const src = (s) => (s === "instance" || s === "classic" ? tn("srcConfigured") : s === "fleet-default" ? tn("srcFleetDefault") : "");
-  lines.push(line("tooltipModel", (modelText(it) || tn("tooltipUnavailable")) + src(it.model_source)));
+  if (it.model !== undefined || it.model_source) lines.push(line("tooltipModel", (modelText(it) || tn("tooltipUnavailable")) + src(it.model_source)));
   lines.push(line("tooltipStatus", status));
-  lines.push(line("tooltipContext", context));
+  if (it.context_pct !== undefined) lines.push(line("tooltipContext", context));
   // M-4428: the window and tokens in use, and where it last compacted on its own (or that its CLI decides).
   lines.push(...contextWindowLines(it, backendLabel(it.backend)));
   if (it.effort) lines.push(line("tooltipEffort", it.effort + src(it.effort_source)));
@@ -495,7 +495,7 @@ export function InstanceAvatar({ it, state, cli = false }) {
   const label = dotLabel(state);
   return html`<span class=${`av${a.kind === "emoji" ? " av-emoji" : ""}`}>
     ${src ? html`<img src=${src} alt="" decoding="async" onError=${() => setBroken(src)} />` : html`<span class="av-text" aria-hidden="true">${text}</span>`}
-    <span class=${`av-dot dot ${cls}`} role="img" aria-label=${label} title=${label}></span>${cli
+    <span class=${`av-dot dot ${cls}`} role="img" aria-label=${label} title=${label}></span>${cli && it && it.backend
       ? html`<span class="av-cli" aria-hidden="true" title=${backendLabel(it.backend)}><${CliMark} backend=${it.backend} size=${12} /></span>` : null}</span>`;
 }
 
@@ -881,10 +881,11 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
   }
   if (generalName) { shownGroups = [GENERAL_GROUP, ...shownGroups]; shownInsts.set(GENERAL_GROUP, [generalName]); }
   const f = nav.filter;
+  const activeStatus = guest ? f.status.filter((s) => s !== "needs") : f.status;
   // Filter individual rows for accurate counts, then restore the parents of matches.
   // Pin the current family once, even if the selected child didn't match.
   const families = new Map([...shownInsts].map(([g, names]) => [g, names.flatMap(n => [n, ...(children.get(n) || [])])]));
-  const shown = filterSidebar(shownGroups, families, byName, f.q, backendLabel, { status: f.status, cli: f.cli, statusOf: facetOf });
+  const shown = filterSidebar(shownGroups, families, byName, f.q, backendLabel, { status: activeStatus, cli: f.cli, statusOf: facetOf });
   const matches = new Set(shown.groups.flatMap(x => x.names));
   const selectedParent = parentOf.get(active);
   const pinned = shown.active && active && byName.has(active) && byName.get(active).sub_topic?.state !== "archived"
@@ -952,9 +953,10 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
     },
     };
   };
+  const statusFacets = guest ? STATUS_FACETS.filter((s) => s !== "needs") : STATUS_FACETS;
   // M-4827: the filter menu's groups — 狀態 (not on a read-only view) and CLI (with more than one backend, or one picked).
   const filterGroups = [
-    ...(viewOnly ? [] : [{ id: "status", values: STATUS_FACETS, label: tn("filterStatus"), text: statusText, selected: f.status }]),
+    ...(viewOnly ? [] : [{ id: "status", values: statusFacets, label: tn("filterStatus"), text: statusText, selected: activeStatus }]),
     ...(backends.length > 1 || f.cli.length ? [{ id: "cli", values: backends, label: tn("filterCli"), text: backendLabel, selected: f.cli }] : []),
   ];
   const row = (name, g, i, count, depth, toggleTopics = null) => {
@@ -1031,7 +1033,7 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
         ${reporting && !depth && !recent && !compact ? html`<span class="inst-manager" title=${reporting}>${reporting}</span>` : null}
         ${reporting && depth ? html`<span class="sr-only">${reporting}</span>` : null}
         ${descId ? html`<span class="sr-only" id=${descId}>${desc}</span>` : null}
-        <span class="sr-only">${tn("tooltipBackend", { value: backendLabel(it.backend) })}</span></span>
+        ${it.backend ? html`<span class="sr-only">${tn("tooltipBackend", { value: backendLabel(it.backend) })}</span>` : null}</span>
     </a>${toggleTopics}${menuItems.length ? html`<${Menu} cls=${`inst-workspace inst-row-menu agent-menu${starred ? " is-favorite" : ""}`} fit=${true} topLayer=${true}
       ownerKey=${name} label=${t("agentRow.actions", label)} items=${menuItems}
       trigger=${styledMenus ? html`<span class="inst-menu-star" aria-hidden="true">${starred ? html`<${Icon} name="star" size=${14} />` : null}</span><span class="inst-menu-more" aria-hidden="true"><${Icon} name="more" size=${16} /></span>` : undefined} />`
@@ -1087,14 +1089,15 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
       if (g === FAV_GROUP) return html`<div key=${g} class="v-group v-fav" role="group" aria-label=${tn("favorites")}>
         <div class="v-group-head fav-head"><${Icon} name="star" size=${14} cls="fav-mark" /><span class="grow">${tn("favorites")}</span><span class="count">${names.length}</span></div>
         <ul class="inst-list">${names.map((name, i) => family(name, g, i, names.length))}</ul></div>`;
-      const forceGroup = names.some(n => children.has(n) && (shown.active || selectedParent === n));
+      const omitGroupHead = guest && listed.length === 1 && g === "Other";
+      const forceGroup = omitGroupHead || names.some(n => children.has(n) && (shown.active || selectedParent === n));
       const folded = nav.collapsed.has(g) && !forceGroup;
       const tree = folded ? [] : reportingTree(names, (name) => name,
         (name) => subTopicParent(byName.get(name)) ?? (!guest && !viewOnly ? byName.get(name)?.reports_to : undefined)).ordered;
       return html`<div key=${g} class="v-group">
-        <button type="button" class="v-group-head" aria-expanded=${folded ? "false" : "true"} disabled=${forceGroup} onClick=${() => toggle(g)}
+        ${omitGroupHead ? null : html`<button type="button" class="v-group-head" aria-expanded=${folded ? "false" : "true"} disabled=${forceGroup} onClick=${() => toggle(g)}
           title=${tn(folded ? "expandGroup" : "collapseGroup", { group: groupLabel(g) })} ...${dragProps({ type: "group", name: g })}>
-          <${Icon} name="chevron" size=${14} cls=${folded ? "caret folded" : "caret"} /><${GroupMark} group=${g} /><span class="grow">${groupLabel(g)}</span><span class="count">${names.length}</span></button>
+          <${Icon} name="chevron" size=${14} cls=${folded ? "caret folded" : "caret"} /><${GroupMark} group=${g} /><span class="grow">${groupLabel(g)}</span><span class="count">${names.length}</span></button>`}
         ${folded ? null : html`<ul class="inst-list">${tree.map(({ item, depth }, i) => family(item, g, i, tree.length, depth))}</ul>`}
       </div>`;
     })}

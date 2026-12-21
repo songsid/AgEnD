@@ -229,9 +229,10 @@ describe("the bubble", () => {
     expect(bubble.querySelector(".u-local-usage").textContent).toContain("Account usage not recorded");
     expect(bubble.querySelector(".u-local-usage").textContent).not.toContain("99k");
   });
-  it("a guest's frame (no account, no CLI): only what the row showed before — the server's no-agents mark, nothing else", async () => {
+  it("a guest's frame (no account): only what the row showed before — the server's no-agents mark, nothing else", async () => {
     const guest = guestStatus({ instances: INSTANCES }, new Set(INSTANCES.map(i => i.name)));
-    expect(guest.instances.some(i => "credential_profile" in i || "backend" in i)).toBe(false);
+    expect(guest.instances.some(i => "credential_profile" in i || "credential_profile_unknown" in i)).toBe(false);
+    expect(agents.agentsOnRow(PROVIDERS[1], guest.instances)).toBeNull();
     const p = await mount("en", true, guest.instances);
     await onlyManage(rowOf(p, "Han2"));
     expect(tipOf(rowOf(p, "spare")).querySelector(".info-tip-btn").getAttribute("aria-label")).toBe("No agents on this profile");

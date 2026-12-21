@@ -59,11 +59,11 @@ describe("one status build per tick for every open stream", () => {
     for (const s of admins) expect(s.statuses()).toEqual([FULL, FULL, FULL]);
     expect(ga.statuses()).toEqual([guestStatus(FULL, new Set(["a"])), guestStatus(FULL, new Set(["a"])), guestStatus(FULL, new Set(["a"]))]);
     expect(gb.statuses()).toEqual([guestStatus(FULL, new Set(["b"])), guestStatus(FULL, new Set(["b"])), guestStatus(FULL, new Set(["b"]))]);
-    // Nothing admin-only reaches a guest from the shared build: no fleet fields, no other instance, no model, cost, prompt.
+    // Nothing admin-only reaches a guest from the shared build: no fleet fields, no other instance, no cost, role or prompt.
     for (const g of [ga, gb]) for (const st of g.statuses()) {
       expect(Object.keys(st)).toEqual(["instances"]);
       expect(st.instances).toHaveLength(1);
-      expect(JSON.stringify(st)).not.toMatch(/publicLink|host_memory|uptime|opus|gpt|cost|secret role|rm -rf/);
+      expect(JSON.stringify(st)).not.toMatch(/publicLink|host_memory|uptime|cost|secret role|rm -rf/);
     }
   });
   it("two guests with the same scope share a projection; a scope narrowed between ticks is read at the tick", () => {

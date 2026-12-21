@@ -19,7 +19,7 @@ import { html, Fragment, useEffect, useLayoutEffect, useRef, useState } from "/a
 import { JUMP_IDLE_MS, useJumpIdle } from "/assets/jump-idle.js";
 import { lang, register, t } from "/assets/app-i18n.js";
 import { AgentSheetButton, AgentSheet } from "/assets/agent-sheet.js";
-import { appStore, createStore, guestPage, guestTrusted, useStore } from "/assets/app-store.js";
+import { appStore, createStore, guestPage, guestReadOnly, guestTrusted, useStore } from "/assets/app-store.js";
 import { ComposerAuth, useWebAuthorization } from "/assets/web-authorize.js";
 import { useLease } from "/assets/app-ctx.js";
 import * as paneContext from "/assets/app-ctx.js";
@@ -50,6 +50,11 @@ register("nativecli", {
 register("chatCli", {
   en: { label: "CLI and model: {0}", cliOnly: "CLI: {0}" },
   "zh-TW": { label: "CLI 與模型：{0}", cliOnly: "CLI：{0}" },
+});
+// M-4936: read-only guest notice when web.guests.chat is false (registered here for safe mixed-version loads).
+register("guestReadOnly", {
+  en: { notice: "Read-only guest access: you can read this chat, but sending messages is turned off." },
+  "zh-TW": { notice: "訪客目前只能瀏覽對話，無法傳送訊息。" },
 });
 /**
  * The effort chip's text: the effort set; else the level the CLI reports in use, marked as the default (M-4466,
@@ -784,7 +789,8 @@ function ChatView({ name, inst, lease, navKey, exec, awaiting }) {
     if (!pane && new URLSearchParams(location.search).get("presentation") !== "popout") return;
     return observeComposerWidth(bindings.input.current, () => composers.get(name) === bindings, () => bindings.composing);
   }, [name, !!pane]);
-  const attachmentsSupported = supportsInstanceFeature(inst,"attachments");
+  const readOnlyGuest = guestReadOnly();
+  const attachmentsSupported = !readOnlyGuest && supportsInstanceFeature(inst,"attachments");
   const names = useStore(namesStore);   // #1722: which name leads (the title)
   // #1629: this agent's theme, on this surface only; redrawn when the themes, the viewer's switch or the mode move.
   useStore(themesStore);
@@ -842,14 +848,14 @@ function ChatView({ name, inst, lease, navKey, exec, awaiting }) {
       lease.on(el, "dragenter", (e) => { if (attachmentsSupported && hasFiles(e)) { depth++; el.classList.add("dragging"); } }),
       lease.on(el, "dragover", (e) => { if (hasFiles(e)) e.preventDefault(); }),
       lease.on(el, "dragleave", (e) => { if (hasFiles(e) && --depth <= 0) { depth = 0; el.classList.remove("dragging"); } }),
-      lease.on(el, "drop", (e) => { depth = 0; el.classList.remove("dragging"); if (e.dataTransfer && e.dataTransfer.files.length) { e.preventDefault(); if (attachmentsSupported) store.addFiles(name, e.dataTransfer.files); else toast(t("chat.runtimeNoAttachments"),false); } }),
+      lease.on(el, "drop", (e) => { depth = 0; el.classList.remove("dragging"); if (e.dataTransfer && e.dataTransfer.files.length) { e.preventDefault(); if (attachmentsSupported) store.addFiles(name, e.dataTransfer.files); else if (!readOnlyGuest) toast(t("chat.runtimeNoAttachments"),false); } }),
     ];
     return () => offs.forEach(off => off());
-  }, [lease,attachmentsSupported]);
+  }, [lease,attachmentsSupported,readOnlyGuest]);
   // Esc stops the agent's reply (as Esc in its terminal would): from the chat, while it works, and only when nothing
   // else that Esc would close is open (a dialog, a menu, the Session menu).
   useEffect(() => lease.hold(onPanelKey((e) => {
-    if (paneNow.current?.focused === false || e.key !== "Escape" || e.isComposing || e.defaultPrevented) return;
+    if (readOnlyGuest || paneNow.current?.focused === false || e.key !== "Escape" || e.isComposing || e.defaultPrevented) return;
     if (!R().isBusy(store.state.exec[name]) || store.state.stopping[name] || store.state.cancelling[name]) return;
     if (document.querySelector("dialog[open], .menu-list, .pop")) return;
     const active = document.activeElement;
@@ -870,6 +876,8 @@ function ChatView({ name, inst, lease, navKey, exec, awaiting }) {
   // #1920 phase 3: a guest has this chat only — no Details, View or Log to switch to, no lifecycle, colour, theme,
   // effect management or delete (a guest's status frame carries no model or effort either, so those chips do not show).
   const guest = guestPage();
+  const guestCtx = guest && inst.runtime !== "windows" && typeof inst.context_pct === "number" && Number.isFinite(inst.context_pct)
+    ? Math.round(Math.min(100, Math.max(0, inst.context_pct))) : null;
   // #1269 quick actions: the model and effort it runs, each a way to /model or /effort (the same pick list).
   const pick = (command) => store.runCommand(name, command, "", { alive: () => lease.current() });
   const narrow = useMedia(PHONE_Q);
@@ -883,12 +891,15 @@ function ChatView({ name, inst, lease, navKey, exec, awaiting }) {
           onClick=${() => inst.runtime === "windows" ? navigate(sectionPath("agents")) : pick("backend")}><${CliProductMark} id=${inst.backend} size=${14} />${backendLabel(inst.backend)}</button>
         <span aria-hidden="true">·</span><button type="button" class="hd-chip chat-model-entry" title=${inst.model ? t("chat.chipModel", modelText(inst)) : mw("model")} aria-label=${inst.model ? t("chat.chipModel", modelText(inst)) : mw("model")}
           onClick=${(e) => { noteModelMenuAnchor(e.currentTarget); pick("model"); }}><bdi>${inst.model ? modelLabel(modelText(inst)) : mw("model")}</bdi></button>`
-        : html`<${CliProductMark} id=${inst.backend} size=${14} />${backendLabel(inst.backend)}${!guest && inst.model ? ` · ${modelText(inst)}` : ""}`}
+        : html`<${CliProductMark} id=${inst.backend} size=${14} />${backendLabel(inst.backend)}${inst.model ? html` · <bdi>${guest ? modelLabel(modelText(inst)) : modelText(inst)}</bdi>` : ""}`}
     </span>`) : null}
     <${SubTopicChildLine} name=${name} inst=${inst} /><${SubTopicChip} name=${name} inst=${inst} />
     ${inst.runtime === "windows" ? html`<span class="tag">Windows</span>` : null}
     ${nativeCliTag(inst)}${inst.machine_id ? html`<span class="tag runtime-machine-tag" title=${t("chat.machineName",machineName(inst.machine_id,inst.machine_name))}>${machineName(inst.machine_id,inst.machine_name)}</span>${inst.machine_status !== "online" ? html`<span class="tag runtime-machine-offline">${t(inst.machine_status === "revoked" ? "chat.machineRevoked" : "chat.machineOffline")}</span>` : null}` : null}
-    ${effortChip(inst) && supportsInstanceFeature(inst,"effort") ? html`<button type="button" class="hd-chip" title=${t("chat.chipEffort", effortChip(inst))} aria-label=${t("chat.chipEffort", effortChip(inst))} onClick=${() => pick("effort")}>${effortChip(inst)} ▾</button>` : null}`;
+    ${effortChip(inst) && supportsInstanceFeature(inst,"effort") ? (guest
+      ? html`<span class="tag chat-effort-readonly" title=${t("chat.chipEffort", effortChip(inst))}>${effortChip(inst)}</span>`
+      : html`<button type="button" class="hd-chip" title=${t("chat.chipEffort", effortChip(inst))} aria-label=${t("chat.chipEffort", effortChip(inst))} onClick=${() => pick("effort")}>${effortChip(inst)} ▾</button>`) : null}
+    ${guestCtx != null ? html`<span class="tag chat-ctx-readonly" title=${t("chat.chipContext", guestCtx)}>${guestCtx}%</span>` : null}`;
 
   return html`<div class=${`panel p-chat${wrap ? " wrap-code" : ""}`} data-width=${wide ? "full" : undefined} ref=${view}>
     <${PanelHeader} title=${inst.runtime === "windows" ? inst.display_name || name : headerName(namesOf(inst || { name }, names.primary))} sub=${sub}
@@ -972,9 +983,13 @@ function PhoneCliBadge({ name, inst, guest }) {
   const [open, setOpen] = useState(false);
   const btn = useRef(null), pop = useRef(null);
   const cli = backendLabel(inst.backend);
-  const model = !guest && inst.model ? modelLabel(modelText(inst)) : "";
-  const full = model ? `${cli} · ${model}` : cli;
-  const label = model ? t("chatCli.label", full) : t("chatCli.cliOnly", full);
+  const model = inst.model ? modelLabel(modelText(inst)) : "";
+  const effort = guest && supportsInstanceFeature(inst, "effort") ? effortChip(inst) : "";
+  const pct = guest && inst.runtime !== "windows" && typeof inst.context_pct === "number" && Number.isFinite(inst.context_pct)
+    ? `${Math.round(Math.min(100, Math.max(0, inst.context_pct)))}%` : "";
+  const extras = [model, effort, pct].filter(Boolean);
+  const full = extras.length ? `${cli} · ${extras.join(" · ")}` : cli;
+  const label = extras.length ? t("chatCli.label", full) : t("chatCli.cliOnly", full);
   const popId = `cli-pop-${String(name || "").replace(/[^A-Za-z0-9_-]/g, "_")}`;
 
   useEffect(() => { setOpen(false); }, [name]);
@@ -1032,7 +1047,7 @@ function PhoneCliBadge({ name, inst, guest }) {
       onClick=${() => setOpen((v) => !v)}><${CliProductMark} id=${inst.backend} size=${16} /></button>
     ${open ? html`<div ref=${pop} id=${popId} class="cli-badge-pop" role="status">
       <${CliProductMark} id=${inst.backend} size=${16} />
-      <span class="cli-badge-text"><span>${cli}</span>${model ? html`<span class="cli-badge-sep" aria-hidden="true"> · </span><bdi>${model}</bdi>` : null}</span>
+      <span class="cli-badge-text"><span>${cli}</span>${extras.map((part) => html`<span class="cli-badge-sep" aria-hidden="true"> · </span><bdi>${part}</bdi>`)}</span>
     </div>` : null}
   </span>`;
 }
@@ -1168,19 +1183,19 @@ function threadEntry(name, doc) {
     // chat, so the explanation shows when the history answer comes after the first (empty) draw.
     onEmpty: (v) => e.sink?.setEmpty(v && store.allHidden(name) ? "hidden" : v),
     setPreviewOptIn, copyText, download: downloadHtml, toggleWrap, codeWrap: codeWrapNow,
-    clickReplyButton: (id, index) => store.clickReplyButton(name, id, index),      // #1266
+    clickReplyButton: guestReadOnly() ? undefined : (id, index) => store.clickReplyButton(name, id, index),      // #1266
     openSecretRequest: guestPage() ? undefined : request => e.sink?.setAsk({ name, request }),   // M-4302 P2
     contactBadge: (x) => { installBadgeRefresh(); return contactBadgeHtml(x); },   // M-3339: 聯絡申請 #R… / 已准轉交 #R… (kept current)
     reviewCard: guestPage() ? undefined : (text, escape) => reviewCard(text, name, escape),
     openReview: () => showChanges(name),
-    canResend: (message) => store.canResend(name, message),
+    canResend: (message) => !guestReadOnly() && store.canResend(name, message),
     resendMessage: (key) => store.resendMessage(name, key),
     retryOutgoing: (clientId) => store.retryOutgoing(name, clientId),              // a failed send's Retry and Delete
     deleteOutgoing: (clientId) => store.deleteOutgoing(name, clientId),
     ...(typeof store.cancelOutgoing === "function" ? { cancelOutgoing: (clientId) => store.cancelOutgoing(name, clientId) } : {}),
     putBackOutgoing: (clientId) => { recordEdit(composerField(name)); store.putBackOutgoing(name, clientId); },   // undoable, as typing
     // #2272: reply to a message (the bar above the composer), and show the one a reply quotes.
-    startReply: (x) => { store.startReply(name, x); composerField(name)?.focus(); },
+    startReply: guestReadOnly() ? undefined : (x) => { store.startReply(name, x); composerField(name)?.focus(); },
     findQuoted: (key, own) => store.findQuoted(name, key, own), quoteSettled: (own, shown) => store.quoteSettled(name, own, shown),
     // M-3272: scroll-back — older at the very top, the unloaded newest end again at the bottom (chat-store.js loadOlder).
     onTop: () => { if (!guestPage()) void store.loadOlder(name); },   // #4103 review N1: a guest is refused; never asked
@@ -1336,7 +1351,8 @@ function Thread({ name, label = name, th, bindings, firstLine = "" }) {
     ls.addEventListener("click", thread.onClick);
     // #2272: the message menu, swipe left / long-press on a phone, R on a focused message.
     const offActions = installMessageActions(ls, {
-      t, messageOf: thread.messageOf, rove: thread.rove, reply: (x) => { store.startReply(name, x); bindings.input.current?.focus(); },
+      t, messageOf: thread.messageOf, rove: thread.rove, canReply: () => !guestReadOnly(),
+      reply: (x) => { store.startReply(name, x); bindings.input.current?.focus(); },
       copyText, notice: (text, ok = true) => toast(text, ok),
       linkOf: (x) => `${location.origin}/ui/chat/${encodeURIComponent(name)}#m=${msgKey(x)}`,
       // M-3271: Pin / Unpin — an admin's (the host answers who may: pinOffered), on a stored agent or person message.
@@ -1450,6 +1466,12 @@ function SubagentProgress({ name }) {
 function Dock({ name, inst, lease, exec, awaiting, workingLabel, bindings, ids, focused }) {
   useChatTick(name, ["state"]);
   const s = store.state;
+  if (guestReadOnly()) {
+    return html`<div data-trust="composer" class="dock"><div class="dock-col">
+      <${WorkBar} ids=${ids} name=${name} shown=${shownName(inst, name)} lease=${lease} exec=${exec} awaiting=${awaiting} workingLabel=${workingLabel} allowStop=${false} />
+      <div class="sub-topic-notice guest-readonly-notice" role="status"><p>${t("guestReadOnly.notice")}</p></div>
+    </div></div>`;
+  }
   // M-3166 (Argon 0): a phone's one line above the box — model · effort · context, or what the agent is doing — instead of
   // the working bar; the line under the box goes with it (its Not verified is this line's right end).
   const metaLine = useMedia("(max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px)") && !guestPage();
@@ -1697,6 +1719,7 @@ const CTX_HINT_KEY = (name) => `agend_ctx_hint_hidden:${name}`;
 const ctxHintHidden = (name) => { try { return sessionStorage.getItem(CTX_HINT_KEY(name)) === "1"; } catch { return false; } };
 function QuickActions({ name, inst, lease }) {
   const [, rerender] = useState(0);
+  if (guestPage()) return null;
   const pct = inst && typeof inst.context_pct === "number" ? Math.round(inst.context_pct) : null;
   if (pct == null || pct < 70) return null;
   // M-3115: on a phone, one thin line in the status line's place (while the agent is idle) — the words, 壓縮 / 清空… as
@@ -1793,7 +1816,7 @@ function ChatMetaLine({ name, inst, lease, exec, awaiting, ids = {} }) {
       onClick=${() => store.cancelReply(name)}>${t("chat.stopReply")}</button>` : null}<${ComposerAuth} /></span>
   </div>`;
 }
-function WorkBar({ name, shown = name, lease, exec, awaiting, workingLabel, ids }) {
+function WorkBar({ name, shown = name, lease, exec, awaiting, workingLabel, ids, allowStop = true }) {
   const s = store.state;
   const busy = R().isBusy(exec) ? exec : "";
   const kind = awaiting != null ? "awaiting" : s.stopping[name] && busy ? "stopping" : busy;
@@ -1825,7 +1848,7 @@ function WorkBar({ name, shown = name, lease, exec, awaiting, workingLabel, ids 
   // M-2904: Stop is the bar's, while the agent is busy — in the composer row it took the box's width away.
   return html`<${WorkBarView} barRef=${bar} ids=${ids} kind=${kind} label=${label} note=${awaiting || t("chat.approxNote")} noteTitle=${t("chat.approxNote")}
     elapsed=${kind === "awaiting" || since == null ? "" : R().formatElapsed(performance.now() - since)} elapsedTitle=${t("chat.elapsedTitle")}
-    stop=${busy ? { disabled: !!s.cancelling[name], title: t("chat.stopReplyTitle"), label: t("chat.stopReply"), onClick: () => store.cancelReply(name) } : null} />`;
+    stop=${allowStop && busy ? { disabled: !!s.cancelling[name], title: t("chat.stopReplyTitle"), label: t("chat.stopReply"), onClick: () => store.cancelReply(name) } : null} />`;
 }
 
 /** #2272: the reply bar's quote — the first ~80 characters, or what it had instead of text. */

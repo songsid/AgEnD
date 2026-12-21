@@ -185,9 +185,10 @@ export function bindGuestRequest(req: object, guest: GuestRequest): void { guest
 export function guestRequestOf(req: object): GuestRequest | undefined { return guestRequests.get(req); }
 
 /**
- * What a guest's status frame keeps of each in-scope instance: who it is and how it looks, its state — not its model,
- * backend, effort, cost, context, description, tags or what it is waiting for (a prompt's text). And nothing of the
- * fleet identity: no public link, connections, uptime, host memory, revisions.
+ * What a guest's status frame keeps of each in-scope instance: who it is and how it looks, its state (never
+ * awaiting_input, since guests cannot see or answer prompts), and read-only CLI metadata (backend, model, effort,
+ * context_pct) — never cost, description, tags, teams, credential profiles, or what a prompt is waiting for. And
+ * nothing of the fleet identity: no public link, connections, uptime, host memory, revisions.
  */
 const STATUS_FIELDS = ["name", "display_name", "avatar", "accent", "theme_avatar", "theme_accent", "card_v", "color", "color_show", "status", "state", "execution_state", "startup_phase"] as const;
 export function guestStatus(status: unknown, scope: ReadonlySet<string>): { instances: Array<Record<string, unknown>> } {
@@ -199,6 +200,13 @@ export function guestStatus(status: unknown, scope: ReadonlySet<string>): { inst
     if (typeof i.name !== "string" || !scope.has(i.name)) continue;
     const out: Record<string, unknown> = {};
     for (const k of STATUS_FIELDS) if (Object.prototype.hasOwnProperty.call(i, k) && i[k] !== undefined) out[k] = i[k];
+    // M-4936 (D3): guests have no Needs you or prompts; never expose awaiting_input as their state.
+    if (out.state === "awaiting_input") out.state = typeof out.execution_state === "string" ? out.execution_state : "idle";
+    // M-4936: read-only CLI, model, effort and context % (only these four; no cost, tags, teams, sources or profiles).
+    if (typeof i.backend === "string" && i.backend.trim().length > 0) out.backend = i.backend;
+    if (typeof i.model === "string" && i.model.trim().length > 0) out.model = i.model;
+    if (typeof i.effort === "string" && i.effort.trim().length > 0) out.effort = i.effort;
+    if (typeof i.context_pct === "number" && Number.isFinite(i.context_pct)) out.context_pct = i.context_pct;
     // #2855: the sidebar's "Recent" and reply times — the last reply that reached the channel, never one to someone's
     // web-only exchange (`last_reply` itself is not passed on).
     if (typeof i.last_reply_channel === "string") out.last_reply = i.last_reply_channel;
