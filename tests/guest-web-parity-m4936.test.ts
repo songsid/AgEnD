@@ -476,7 +476,7 @@ describe("M-4936 guest chat header, QuickActions guard, and D9 read-only compose
     expect(pg.root.querySelector(".drop-overlay")).toBeNull();
     expect(pg.root.querySelector(".btn-stop")).toBeNull();
     const notice = pg.root.querySelector(".guest-readonly-notice");
-    expect(notice?.textContent).toContain("Read-only guest access");
+    expect(notice?.textContent).toContain("You can read this chat. Sending messages is turned off for your access.");
   });
 });
 

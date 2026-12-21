@@ -53,8 +53,8 @@ register("chatCli", {
 });
 // M-4936: read-only guest notice when web.guests.chat is false (registered here for safe mixed-version loads).
 register("guestReadOnly", {
-  en: { notice: "Read-only guest access: you can read this chat, but sending messages is turned off." },
-  "zh-TW": { notice: "訪客目前只能瀏覽對話，無法傳送訊息。" },
+  en: { notice: "You can read this chat. Sending messages is turned off for your access." },
+  "zh-TW": { notice: "你可以閱讀這個對話，但目前的權限不能傳送訊息。" },
 });
 /**
  * The effort chip's text: the effort set; else the level the CLI reports in use, marked as the default (M-4466,
