@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { validSecretName, validSecretValue } from "../agent-secrets.js";
+import { validSecretInstance, validSecretName, validSecretValue } from "../agent-secrets.js";
 
 const ttl = 15_000;
 /** M-4540: how far a packet's issued time may sit from the Fleet's clock (the Hub lease's own allowance, identity.ts). */
@@ -9,7 +9,7 @@ const id = z.string().min(1).max(512).refine(s => !/[\x00-\x1f\x7f]/.test(s));
 const number = z.number().int().positive();
 const name = z.string().refine(validSecretName);
 export const secretTarget = z.strictObject({
-  issuer: id, realm: id, person: id, membership: number, fleet: id, agent: name, generation: z.uuid(),
+  issuer: id, realm: id, person: id, membership: number, fleet: id, agent: z.string().refine(validSecretInstance), generation: z.uuid(),
   exposure: id, source: z.enum(["direct", "room"]), conversation: id, ask: id.optional(),
   authorization: number, setting: number,
 });

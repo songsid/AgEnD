@@ -1,10 +1,10 @@
 import { HubSecretPartition } from "./hub-secret-partition.js";
 import Database from "better-sqlite3";
-import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from "node:crypto";
 import { readdirSync, realpathSync, renameSync, rmSync, unlinkSync } from "node:fs";
 import { basename, isAbsolute, join, relative, sep } from "node:path";
 import { z } from "zod";
-import { AgentSecretError, validSecretName, validSecretValue } from "./agent-secrets.js";
+import { AgentSecretError, validSecretInstance, validSecretName, validSecretValue } from "./agent-secrets.js";
 import { checkedSecretPath, readAgentSecretKey, readSecretBytes, secretDirectory, syncSecretDirectory, writeSecretBytes } from "./agent-secret-files.js";
 import { AGENT_SECRET_EXPECTED_LABEL, AGENT_SECRET_FIELD, AGENT_SECRET_FIELD_LIMIT, inspectAgentSecret, splitAgentSecret } from "./agent-secret-segments.js";
 
@@ -82,15 +82,20 @@ function checkFields(record: RecordData): void {
 export class AgentSecretStore {
   readonly directory: string;
   private readonly root: string;
+  private readonly agentDirectory: string;
   private readonly keyDirectory: string;
   private readonly keyPath: string;
 
   constructor(home: string, readonly instance: string, workspaceRoots: readonly string[] = [], private readonly hub?: HubSecretPartition) {
     if (hub !== undefined && !(hub instanceof HubSecretPartition)) throw new AgentSecretError("refused");
-    this.instance = nameOf(instance);
+    if (!validSecretInstance(instance)) throw new AgentSecretError("invalid_name");
+    // Preserve existing paths. The reserved prefix cannot be a legacy ID. Hash exact UTF-8
+    // so filesystem normalization cannot merge IDs. AAD and notices still use the original ID.
+    const segment = validSecretName(instance) ? instance : "~" + createHash("sha256").update(instance).digest("hex");
     const homePath = protect(() => realpathSync(home));
     this.root = join(homePath, "agent-secrets");
-    this.directory = hub ? join(this.root, this.instance, "hub", hub.segment) : join(this.root, this.instance);
+    this.agentDirectory = join(this.root, segment);
+    this.directory = hub ? join(this.agentDirectory, "hub", hub.segment) : this.agentDirectory;
     this.keyDirectory = join(homePath, "secret-keys");
     this.keyPath = join(this.keyDirectory, "agent-secrets.key");
     if (workspaceRoots.some(root => [this.root, this.keyDirectory].some(path => sameOrWithin(path, root) || sameOrWithin(root, path)))) {
@@ -137,7 +142,7 @@ export class AgentSecretStore {
   private recordPath(name: string): string { return join(this.directory, `${name}.enc`); }
   private metaPath(name: string): string { return join(this.directory, `${name}.meta.json`); }
   private openDirectory(create: boolean): boolean {
-    return this.hub ? this.hub.open(join(this.root, this.instance), create) : secretDirectory(this.directory, create);
+    return this.hub ? this.hub.open(this.agentDirectory, create) : secretDirectory(this.directory, create);
   }
 
   private aad(name: string, membership = 0): Buffer {

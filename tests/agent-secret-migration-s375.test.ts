@@ -33,6 +33,15 @@ it("verifies each separate encrypted copy before removing a shared plaintext fil
   expect(migrateAgentSecrets(home, instances).moved.size).toBe(0);
 });
 
+it("migrates a shared workspace to separate ASCII and mixed-script stores", async () => {
+  const home = scratch(), work = { working_directory: scratch() };
+  const legacy = await saveAgentSecret(work.working_directory, "key", "fixture");
+  const instances = { atlas: work, "開發-test": work };
+  expect(migrateAgentSecrets(home, instances).retained).toEqual([]);
+  for (const id of Object.keys(instances)) expect(new AgentSecretStore(home, id).get("key", "value")).toBe("fixture");
+  expect(existsSync(legacy.path)).toBe(false);
+});
+
 it("keeps plaintext if any shared agent's copy cannot be verified, then safely retries", async () => {
   const home = scratch(), workspace = scratch();
   const legacy = await saveAgentSecret(workspace, "key", "original-fixture");

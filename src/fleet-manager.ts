@@ -204,7 +204,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { freemem, totalmem, homedir, hostname } from "node:os";
 import { effectiveCpuCount } from "./cpu-quota.js";
 import { access, realpath } from "node:fs/promises";
-import { AgentSecretError, agentSecretSavedLine, validSecretName } from "./agent-secrets.js";
+import { AgentSecretError, agentSecretSavedLine, validSecretInstance, validSecretName } from "./agent-secrets.js";
 import { agentSecretStore, localSecretAgent } from "./agent-secret-target.js";
 import { hubReception, type SecretProofs } from "./hub-secret-policy.js";
 import { migrateAgentSecrets } from "./agent-secret-migration.js";
@@ -8402,7 +8402,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   hubSecretProofs(_name: string): SecretProofs { return { directProof: false, roomProof: false }; }
 
   resetHubReception(name: string, config: InstanceConfig): void {
-    if (!validSecretName(name) || !localSecretAgent(config)) return;
+    if (!validSecretInstance(name) || !localSecretAgent(config)) return;
     const proofs = () => this.hubSecretProofs(name);
     // Keep creation independent of an unused feature on unsupported hosts.
     if (!proofs().directProof && !new AgentSecretStore(this.dataDir, name).ownerSettings(false, () => true)) return;
@@ -23941,14 +23941,14 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   /** M-4539 (LifecycleContext): a removal's commit would refuse now — its secret store's writes are held (an update
    *  trial) or its write lock can't be had. Asked before anything is stopped or discarded. */
   assertInstanceRemovable(name: string): void {
-    if (!validSecretName(name) || process.platform === "win32") return;
+    if (!validSecretInstance(name) || process.platform === "win32") return;
     new AgentSecretStore(this.dataDir, name).assertRemovable(() => {
       if (this.agentSecretWritesHeld()) throw new Error(t("secret.updating"));
     });
   }
 
   commitInstanceRemoval(name: string, persist: () => void): void {
-    if (validSecretName(name) && process.platform !== "win32") {
+    if (validSecretInstance(name) && process.platform !== "win32") {
       const store = new AgentSecretStore(this.dataDir, name);
       const purged = store.removePartition(persist, () => {
         if (this.agentSecretWritesHeld()) throw new Error(t("secret.updating"));
