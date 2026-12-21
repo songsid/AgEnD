@@ -664,7 +664,7 @@ async function roomOutput() {
   const ipc = async (tool: string, args: Record<string, unknown>) => {
     const requestId = frames.length + 1;
     await fm.handleOutboundFromInstance(child, { type: "fleet_outbound", requestId, tool, args });
-    return frames.find(frame => frame.requestId === requestId);
+    return vi.waitUntil(() => frames.find(frame => frame.requestId === requestId));
   };
   return { fm, h, child, ipc, direct, react, edit };
 }
@@ -733,10 +733,10 @@ it("rejects a different native thread or channel in the same guild at admission 
     box.activateRequestContextBarrier();
     Object.assign(fm, { deliveryOutbox: box, managerBootId: "boot", ensureDeliveryOutbox: () => {} });
     const admit = fm.makeRequestContextHumanAdmission();
-    for (const roomId of ["2", "9"]) {
+    for (const roomId of ["3", "2", "9"]) {
       const basis = { kind: "guild" as const, id: "1", roomId };
       const origin = nativeHumanOrigin("discord", "discord", "user", "Ann", false, "msg-" + roomId, undefined, basis)!;
-      expect(() => admit(child, { type: "fleet_inbound", meta: { chat_id: "1", thread_id: "3" } }, origin, "Hello"))
+      if (roomId !== "3") expect(() => admit(child, { type: "fleet_inbound", meta: { chat_id: "1", thread_id: "3" } }, origin, "Hello"))
         .toThrow("Accepted Classic admission basis is unavailable");
       // Persist independent evidence, bypassing the admission under test to exercise recovery itself.
       const saved = box.createHumanReceiptWithRequestContext({
@@ -747,7 +747,7 @@ it("rejects a different native thread or channel in the same guild at admission 
         route: { kind: "room", adapterId: "discord", chatId: "1", threadId: roomId },
       });
       expect(saved.context.ingress).toBe("restricted-room");
-      expect(fm.requestContextNativeAdmissionCurrent(saved.context)).toBe(false);
+      expect(fm.requestContextNativeAdmissionCurrent(saved.context)).toBe(roomId === "3");
     }
   } finally { box.close(); }
 });
