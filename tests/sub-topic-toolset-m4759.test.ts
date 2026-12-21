@@ -5,7 +5,8 @@
  * still meets is coded and worded by the page (no instance id, no #804/#814 text).
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync, renameSync, symlinkSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FleetManager } from "../src/fleet-manager.js";
@@ -75,10 +76,86 @@ describe("M-4759 a person's sub-topic of a full agent", () => {
     const i18n = await import("/assets/app-i18n.js") as any;
     const sub = await import("/ui/js/sub-topics.js") as any;
     i18n.setLang("en", { store: false });
+    expect(sub.refusalText({ code: "sub_topic_workspace" })).toContain("Ask an administrator");
     expect(sub.refusalText(r)).toBe("The sub-topic couldn't be started. Try again in a moment.");
     i18n.setLang("zh-TW", { store: false });
+    expect(sub.refusalText({ code: "sub_topic_workspace" })).toContain("請管理員檢查");
     expect(sub.refusalText(r)).toBe("無法開始子主題，請稍後再試。");
     for (const text of [sub.refusalText(r), sub.refusalText({ ...r, error: "tool_set \"full\" is above weaver's cap (privilege boundary, #804/#814)." })]) expect(text).not.toMatch(/weaver|#804|#814/);
     i18n.setLang("en", { store: false });
+  });
+});
+
+describe("sub-topics in an AgEnD-created workspace", () => {
+  function managed() {
+    const { fm, dataDir } = fleet("own");
+    const dir = join(dataDir, "workspaces", "weaver");
+    const root = join(dataDir, "sub-topics");
+    mkdirSync(dir, { recursive: true });
+    fm.fleetConfig.instances.weaver.working_directory = dir;
+    fm.fleetConfig.project_roots = [join(dataDir, "projects")];
+    mkdirSync(fm.fleetConfig.project_roots[0]);
+    const git = (...args: string[]) => execFileSync("git", ["-C", dir, ...args], { encoding: "utf8" }).trim();
+    git("init", "-q");
+    const commit = () => {
+      writeFileSync(join(dir, "tracked"), "committed");
+      git("add", "tracked");
+      git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "initial");
+      writeFileSync(join(dir, "tracked"), "dirty");
+    };
+    const start = () => fm.subTopics().start({ parent: "weaver", title: "Plan", startedBy: "Ann", summary: "" });
+    return { fm, dir, root, commit, start, dataDir };
+  }
+
+  it("uses an empty child folder on unborn HEAD without making a commit", async () => {
+    const { start, root, dir } = managed();
+    expect(await start()).toEqual({ child: "weaver-sub1" });
+    expect(existsSync(join(root, "weaver-sub1"))).toBe(true);
+    expect(existsSync(join(root, "weaver-sub1", ".git"))).toBe(false);
+    expect(execFileSync("git", ["-C", dir, "rev-list", "--all"], { encoding: "utf8" })).toBe("");
+  });
+
+  it("checks out only committed files in a fresh child, without granting create_instance the same exception", async () => {
+    const { start, root, dir, commit, fm } = managed();
+    commit();
+    mkdirSync(join(root, "weaver-sub1"), { recursive: true });
+    expect(await start()).toEqual({ child: "weaver-sub2" });
+    const child = join(root, "weaver-sub2");
+    expect(readFileSync(join(child, "tracked"), "utf8")).toBe("committed");
+    expect(existsSync(join(child, ".git"))).toBe(true);
+    expect((await create(fm, { topic_name: "helper", directory: dir, branch: "other", worktree_path: join(root, "weaver-sub3") })).error).toMatch(/project_roots/);
+  });
+
+  it.each(["occupied", "foreign", "sibling"])("rejects a changed %s path at the lifecycle boundary", async kind => {
+    const { start, root, dir, commit, fm } = managed();
+    commit();
+    const original = fm.lifecycle.handleCreate.bind(fm.lifecycle);
+    vi.spyOn(fm.lifecycle, "handleCreate").mockImplementation((...args: any[]) => {
+      if (kind === "occupied") mkdirSync(args[0].worktree_path);
+      if (kind === "foreign") fm.fleetConfig.instances.weaver.working_directory = join(dir, "..", "someone-else");
+      if (kind === "sibling") args[0].worktree_path = join(root, "weaver-sub2");
+      return original(...args);
+    });
+    expect(await start()).toMatchObject({ code: "sub_topic_workspace" });
+    expect(fm.fleetConfig.instances["weaver-sub1"]).toBeUndefined();
+    expect(existsSync(join(root, "weaver-sub1", ".git"))).toBe(false);
+    expect(existsSync(join(root, "weaver-sub2"))).toBe(false);
+  });
+
+  it.each(["workspaces", "parent", "destination", "gitfile", "gitlink", "commondir"])("refuses redirected %s", async kind => {
+    const { start, root, dir, commit, dataDir } = managed();
+    commit();
+    const git = join(dir, ".git");
+    if (kind === "commondir") writeFileSync(join(git, "commondir"), ".\n");
+    else if (kind === "destination") symlinkSync(join(dataDir, "projects"), root, "junction");
+    else {
+      const path = kind === "parent" ? dir : kind === "workspaces" ? join(dataDir, "workspaces") : git;
+      const moved = join(dataDir, "moved");
+      renameSync(path, moved);
+      if (kind === "gitfile") writeFileSync(path, "gitdir: " + moved + "\n");
+      else symlinkSync(moved, path, "junction");
+    }
+    expect(await start()).toMatchObject({ code: "sub_topic_workspace" });
+    expect(existsSync(join(root, "weaver-sub1"))).toBe(false);
   });
 });

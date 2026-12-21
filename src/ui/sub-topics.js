@@ -36,6 +36,7 @@ register("subTopic", {
     capAgent: "{0} already has {1} open sub-topics. Archive one first. The one idle longest is {2}.",
     capFleet: "This Fleet already has {0} open sub-topics. Archive one first. The one idle longest is {1}, a sub-topic of {2}.",
     messageGone: "That message is no longer in the chat.", menuItem: "Sub-topic: {0}",
+    workspace: "AgEnD couldn’t verify the workspace. Ask an administrator to check the agent’s folder and Git settings.",
     notCreated: "The sub-topic couldn't be started. Try again in a moment.",
   },
   "zh-TW": {
@@ -60,6 +61,7 @@ register("subTopic", {
     capAgent: "{0} 已經有 {1} 個進行中的子主題，請先封存一個。閒置最久的是「{2}」。",
     capFleet: "這個 Fleet 已經有 {0} 個進行中的子主題，請先封存一個。閒置最久的是 {2} 的「{1}」。",
     messageGone: "那則訊息已經不在對話裡了。", menuItem: "子主題：{0}",
+    workspace: "AgEnD 無法確認工作區是否安全。請管理員檢查 Agent 的資料夾和 Git 設定。",
     notCreated: "無法開始子主題，請稍後再試。",
   },
 });
@@ -111,6 +113,7 @@ export function refusalText(r) {
   if (r && r.code === "sub_topic_cap_fleet" && idle && Number.isInteger(r.limit)) return ts("capFleet", r.limit, idle.title, shownAs(idle.parent));
   if (r && r.code === "sub_topic_title") return ts("needTitle");
   if (r && r.code === "sub_topic_message_gone") return ts("messageGone");
+  if (r && r.code === "sub_topic_workspace") return ts("workspace");
   if (r && r.code === "sub_topic_not_created") return ts("notCreated");
   return String((r && r.error) || t("app.failed"));
 }
