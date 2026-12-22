@@ -39,6 +39,8 @@ interface Options {
 interface World {
   deps: LocalRuntimeDeps; seen: Recorded; files: Record<string, string | Error | undefined>; processes: Record<number, string>;
   listener: { owned: boolean | null };
+  /** What tells one process from a later one with the same id. Default: one value per id; null means "cannot be read". */
+  identities: Record<number, string | null>;
   /** Whether anything answers HTTP on the fleet's address; a test can switch it off between looks. */
   net: { up: boolean };
   /** Ends the process the shell started, as its exit would. */
@@ -58,7 +60,7 @@ function harness(options: Options = {}): World {
   const processes = { ...options.processes };
   const seen: Recorded = { runs: [], spawns: [], requests: [] };
   const listener = { owned: options.listener === undefined ? null : options.listener };
-  const world = { seen, files, processes, listener, net: { up: true }, childExit: () => { /* set by start */ } } as World;
+  const world = { seen, files, processes, listener, identities: {}, net: { up: true }, childExit: () => { /* set by start */ } } as World;
   world.deps = {
     run: async (file, args, { env }) => {
       seen.runs.push({ file, args: [...args], env });
@@ -83,6 +85,7 @@ function harness(options: Options = {}): World {
     realpath: options.realpath ?? (path => path),
     isAlive: pid => pid in processes,
     commandLine: pid => processes[pid] ?? "",
+    processIdentity: pid => (pid in world.identities ? world.identities[pid]! : pid in processes ? `ticks:${pid}00` : null),
     listenerOwnedBy: () => listener.owned,
     request: async (url, init) => {
       seen.requests.push({ url, method: init.method ?? "GET", headers: { ...init.headers } });
@@ -226,6 +229,65 @@ test("once tied, the same lock record and process stay this fleet through a look
   world.processes[FLEET_PID] = FLEET_CMD;
   world.net.up = false;
   assert.equal((await runtime.probe()).fleet.kind, "candidate");
+});
+
+test("after the shell's own child ended, another fleet that got its id is not this fleet, with lock and pid file unchanged", async () => {
+  // Fleet A is started by this shell and crashes: its lock and pid file stay as they were. Before the next look,
+  // fleet B (another folder, another port) starts and is given the same process id. A's address is silent.
+  const world = harness({ ...RUNNING, respond: undefined });
+  const runtime = runtimeWith(world);
+  await runtime.start();
+  assert.equal((await runtime.probe()).fleet.kind, "verified");
+  world.childExit();
+  await new Promise(resolve => setImmediate(resolve));
+  world.identities[FLEET_PID] = "ticks:999999";           // the same number, a later process
+  const look = await runtime.probe();
+  assert.deepEqual(look.fleet, { kind: "candidate", pid: FLEET_PID, generation: GEN });
+  const outcome = await runtime.stop(GEN);
+  assert.equal(outcome.ok, false);
+  assert.equal(world.seen.runs.filter(run => run.args.includes("stop")).length, 0);
+
+  // The same without any change of identity being visible: the exit alone ends what was known about that process.
+  const quiet = harness({ ...RUNNING, respond: undefined });
+  const second = runtimeWith(quiet);
+  await second.start();
+  assert.equal((await second.probe()).fleet.kind, "verified");
+  quiet.childExit();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal((await second.probe()).fleet.kind, "candidate");
+});
+
+test("a tie made through the listening socket is kept only for the same process, told by its identity and not its id", async () => {
+  const world = harness(RUNNING);
+  const runtime = runtimeWith(world);
+  assert.equal((await runtime.probe()).fleet.kind, "verified");
+  world.net.up = false;
+  assert.equal((await runtime.probe()).fleet.kind, "verified", "the same process, one silent look");
+  // The fleet died and another fleet-start process has its id: same lock, same number, another identity.
+  world.identities[FLEET_PID] = "ticks:424299";
+  assert.equal((await runtime.probe()).fleet.kind, "candidate");
+  // Where the identity cannot be read, nothing is remembered: every look must prove the tie afresh.
+  const blind = harness(RUNNING);
+  blind.identities[FLEET_PID] = null;
+  const unreadable = runtimeWith(blind);
+  assert.equal((await unreadable.probe()).fleet.kind, "verified", "the socket proves it");
+  blind.net.up = false;
+  assert.equal((await unreadable.probe()).fleet.kind, "candidate", "and without it nothing does");
+});
+
+test("a pid file that names another living program contradicts a live fleet's lock: unknown, whatever that program is", async () => {
+  const withOther = (cmd: string): Options => ({ ...RUNNING, files: { "fleet.lock": lock(), "fleet.pid": "5555" }, processes: { ...RUNNING.processes, 5555: cmd } });
+  for (const cmd of ["sleep 600", "Xvfb :99", FLEET_CMD, ""]) {
+    const look = await runtimeWith(harness(withOther(cmd))).probe();
+    assert.equal(look.fleet.kind, "unknown", JSON.stringify(cmd));
+    assert.match((look.fleet as { reason: string }).reason, /different programs/);
+    assert.equal(look.listenerIsFleet, null);
+  }
+  // A pid file left by an earlier fleet, naming nobody alive, is only "not written yet".
+  assert.deepEqual(await presence({ ...RUNNING, files: { "fleet.lock": lock(), "fleet.pid": "5555" } }), { kind: "verified", pid: FLEET_PID, generation: GEN, pidFile: false });
+  assert.deepEqual(await presence({ ...RUNNING, files: { "fleet.lock": lock(), "fleet.pid": "garbage" } }), { kind: "verified", pid: FLEET_PID, generation: GEN, pidFile: false });
+  // With no fleet holding the lock, a leftover pid file naming an unrelated program still does not hold up Start.
+  assert.deepEqual(await presence({ files: { "fleet.lock": lock(), "fleet.pid": "5555" }, processes: { 5555: "sleep 600" } }), { kind: "absent" });
 });
 
 test("nothing of the fleet: no files, leftovers of a fleet that is gone, or an id that another program got", async () => {

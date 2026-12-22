@@ -307,6 +307,14 @@ try {
     refusedResult.ok === true && refusedExit !== null && refusedExit.code === 0, { exit: refusedExit, error: refusedResult.error, failed: refusedResult.checks.filter(entry => !entry.ok).map(entry => entry.name) });
   check("after the refused Stop, fleet A is still the same process and still answers", aPid !== null && isAlive(aPid) && pidOf(a) === aPid && (await health(a.port)).startupComplete);
 
+  // ── The smallest window, a long folder name and a dashboard that could not be opened ──
+  const narrowRun = runElectron([harness], harnessEnv("narrow"), "shell-narrow.log");
+  const narrowExit = await endOf(narrowRun, 300_000);
+  const narrowResult = readResult("narrow");
+  for (const entry of narrowResult.checks) checks.push({ ...entry, name: `[narrow window] ${entry.name}` });
+  check("narrow-window run: every check passed and the shell quit by itself",
+    narrowResult.ok === true && narrowExit !== null && narrowExit.code === 0, { exit: narrowExit, error: narrowResult.error, failed: narrowResult.checks.filter(entry => !entry.ok).map(entry => entry.name) });
+
   // ── 4. A new shell finds it, opens the dashboard, and stops only A ──
   // No shell is running now: what listens at this moment is the two fleets'. The second shell must add nothing.
   const baseline = listeningPorts();
@@ -352,7 +360,7 @@ try {
   clearInterval(sampler);
   const read = file => { try { return fs.readFileSync(file, "utf-8").trim(); } catch { return ""; } };
   const tokenA = read(path.join(a.home, "web.token")), tokenB = read(path.join(b.home, "web.token"));
-  const codes = ["squatter", "first", "refused", "second"].flatMap(phase => { try { return JSON.parse(fs.readFileSync(path.join(privateDir, `codes-${phase}.json`), "utf-8")); } catch { return []; } });
+  const codes = ["squatter", "first", "refused", "narrow", "second"].flatMap(phase => { try { return JSON.parse(fs.readFileSync(path.join(privateDir, `codes-${phase}.json`), "utf-8")); } catch { return []; } });
   const secrets = {};
   // Only a value that exists is looked for: an empty one "occurs" in every file and would mean nothing.
   for (const [label, value] of [["token A", tokenA], ["token B", tokenB], ["the token left for the look-alike", fakeToken]]) if (value.length >= 16) secrets[label] = value;

@@ -14,7 +14,7 @@
     "build": "node scripts/build.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "start": "npm run build && electron .",
-    "test": "npm run build && node --test \"dist-test/test/unit/*.test.js\"",
+    "test": "npm run build && node --test --test-timeout=30000 --test-force-exit \"dist-test/test/unit/*.test.js\"",
     "test:e2e": "bash test/e2e/docker-run.sh"
   },
   "dependencies": {

@@ -58,6 +58,11 @@ export interface LocalRuntimeDeps {
   isAlive(pid: number): boolean;
   /** The command line of a live process, words separated by spaces; "" when it cannot be read. */
   commandLine(pid: number): string;
+  /**
+   * A value that is the same for as long as one process lives and different for any later process that gets the same
+   * id; null when it cannot be read. Only ever compared for equality with an earlier reading: no clock is involved.
+   */
+  processIdentity(pid: number): string | null;
   /** Whether `pid` holds the socket listening on 127.0.0.1:`port`: true, false, or null when this system cannot tell. */
   listenerOwnedBy(pid: number, port: number): boolean | null;
   /** HTTP to the fleet on 127.0.0.1, never through a proxy (see loopback-http.ts). */
@@ -118,6 +123,27 @@ function realCommandLine(pid: number): string {
 }
 
 /**
+ * On Linux: when the process started, in clock ticks since boot (/proc/<pid>/stat, field 22), as the text the system
+ * gives. A later process with the same id has another value. Elsewhere: what `ps -o lstart=` prints. It is a label
+ * to compare with an earlier reading, never a time to compare with a clock.
+ */
+function realProcessIdentity(pid: number): string | null {
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf-8");
+    // The command name is in parentheses and may itself hold spaces or parentheses: count fields after the last ")".
+    const ticks = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19];
+    return ticks !== undefined && /^[0-9]+$/.test(ticks) ? `ticks:${ticks}` : null;
+  } catch {
+    try {
+      const text = execFileSync("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf-8", env: { ...process.env, LC_ALL: "C" }, stdio: ["ignore", "pipe", "ignore"], timeout: 2000 }).trim();
+      return text === "" ? null : `lstart:${text}`;
+    } catch {
+      return null;
+    }
+  }
+}
+
+/**
  * Linux only: the listening socket's inode from /proc/net/tcp, looked for among the process's own open files.
  * Null wherever that cannot be read (another system, or a process of another user): "cannot tell", never "yes".
  */
@@ -156,6 +182,7 @@ export const realDeps: LocalRuntimeDeps = {
   realpath: path => realpathSync(path),
   isAlive: realIsAlive,
   commandLine: realCommandLine,
+  processIdentity: realProcessIdentity,
   listenerOwnedBy: realListenerOwnedBy,
   request: loopbackRequest,
   ownExecutable: process.execPath,
@@ -208,8 +235,11 @@ export class LocalRuntime implements DaemonRuntime {
   readonly #port: number;
   /** The daemon this shell started and that is still its child: proof, by itself, that the process is this fleet's. */
   #startedPid: number | null = null;
-  /** The lock record and process last tied to this fleet. The same record and process stay tied on a later look. */
-  #tied: { pid: number; generation: string } | null = null;
+  /**
+   * The lock record and process last tied to this fleet. On a later look they stay tied only if it is the same lock
+   * record AND the same process, told by its identity and not by its id: an id is reused, an identity is not.
+   */
+  #tied: { pid: number; generation: string; identity: string } | null = null;
   #selected: Promise<SelectedRuntime> | null = null;
 
   /**
@@ -294,8 +324,11 @@ export class LocalRuntime implements DaemonRuntime {
     }
     const { pid, generation, pidFile } = holder;
     const listenerIsFleet = answering ? this.#deps.listenerOwnedBy(pid, this.#port) : null;
-    const tied = listenerIsFleet === true || this.#startedPid === pid || (this.#tied !== null && this.#tied.pid === pid && this.#tied.generation === generation);
-    this.#tied = tied ? { pid, generation } : null;
+    const identity = this.#deps.processIdentity(pid);
+    const remembered = this.#tied !== null && identity !== null && this.#tied.pid === pid && this.#tied.generation === generation && this.#tied.identity === identity;
+    const tied = listenerIsFleet === true || this.#startedPid === pid || remembered;
+    // Without a readable identity nothing is remembered: the next look must prove the tie afresh.
+    this.#tied = tied && identity !== null ? { pid, generation, identity } : null;
     const fleet: FleetPresence = tied ? { kind: "verified", pid, generation, pidFile } : { kind: "candidate", pid, generation };
     return { answering, startupComplete, fleet, listenerIsFleet };
   }
@@ -323,10 +356,13 @@ export class LocalRuntime implements DaemonRuntime {
     // fleet start got the id after the fleet died (AgEnD's own rule for "proven stopped", src/update-check.ts):
     // the file is a leftover then, and Start must not be held up by it.
     let filePid: number | null = null;
+    /** The living process the pid file names, whatever it is. */
+    let fileAlive: number | null = null;
     if (pidText !== null) {
       const text = pidText.trim();
       const pid = /^[1-9][0-9]{0,9}$/.test(text) ? Number(text) : null;
       if (pid !== null && pid > 1 && this.#deps.isAlive(pid)) {
+        fileAlive = pid;
         const line = this.#deps.commandLine(pid);
         if (line === "" || isFleetStartCommandLine(line)) filePid = pid;
       }
@@ -364,8 +400,11 @@ export class LocalRuntime implements DaemonRuntime {
       // The id was given to another program after the fleet died (AgEnD's own rule for "proven stopped").
       return filePid !== null && filePid !== pid ? { kind: "unknown", reason: "fleet.pid and the fleet's lock name different programs" } : { kind: "absent" };
     }
-    if (filePid !== null && filePid !== pid) return { kind: "unknown", reason: "fleet.pid and the fleet's lock name different programs" };
-    return { kind: "holder", pid, generation: nonce, pidFile: filePid === pid };
+    // A fleet holds the lock. Its pid file may be missing still (it is written a moment after the lock), or left by
+    // an earlier fleet and naming nobody. But a pid file that names ANOTHER living program, of any kind, contradicts
+    // the lock: `fleet stop` would signal that program, and nothing here can say which of the two files is right.
+    if (fileAlive !== null && fileAlive !== pid) return { kind: "unknown", reason: "fleet.pid and the fleet's lock name different programs" };
+    return { kind: "holder", pid, generation: nonce, pidFile: fileAlive === pid };
   }
 
   async start(): Promise<StartHandle> {
@@ -383,6 +422,8 @@ export class LocalRuntime implements DaemonRuntime {
     this.#startedPid = started;
     void child.exited.then(() => {
       if (this.#startedPid === started) this.#startedPid = null;
+      // What was known about that process ended with it, whatever its files still say.
+      if (this.#tied !== null && this.#tied.pid === started) this.#tied = null;
     });
     return { exited: child.exited };
   }

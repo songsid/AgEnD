@@ -27,11 +27,15 @@ the look:
 
 - `fleet.lock` is a fleet's record (not an update's or the setup page's) and names a living process of this person;
 - that process's command line is a fleet start, as AgEnD checks its own lock (`src/fleet-lock.ts`);
-- `fleet.pid`, when it exists, names the same process;
+- `fleet.pid`, when it exists, names the same process. A pid file that names another living program, of any kind,
+  contradicts the lock: that is "Cannot confirm";
 - and the process is tied to this fleet: it holds the listening socket on the fleet's address, or this shell started
-  it itself and it is still running. Once tied, the same lock record and process stay tied.
+  it itself and it is still running. Once tied, the same lock record and the same process stay tied through a look
+  that gets no answer. "The same process" is told by its identity (on Linux its start tick), never by its id alone,
+  and when the shell's own child ends, everything known about it ends too.
 
-No clock is compared: a laptop's clock jumps when it wakes up, and a proof must not fail for that.
+No clock is compared: a laptop's clock jumps when it wakes up, and a proof must not fail for that. The start tick is
+only ever compared with an earlier reading of itself.
 
 The web token and the session cookie go only to an address whose listening socket that process holds, proven by a
 look taken immediately before. Stop is sent only for a fleet proven this way, and the proof is taken once more right
@@ -96,7 +100,7 @@ shell never falls back to the default fleet when its configuration is wrong.
   The code goes to the sign-in page in a URL fragment, by an in-process call. Neither is ever an argument of a
   command, in a log, or in an error text. The dashboard view stays hidden until its address is seen to be a dashboard
   page without a code. The requests that carry the token or the session cookie go straight to 127.0.0.1 and never
-  through a proxy, whatever the environment says.
+  through a proxy, whatever the environment says. Every request to the fleet has a time limit for the whole answer.
 
 ### What these limits do not do
 
@@ -149,7 +153,8 @@ under Docker's default filter Electron runs only with `--no-sandbox`, which the 
 AgEnD's scratch-run gate (`src/e2e-isolation.ts`), and the test shows: a look-alike program on the fleet's address,
 with a leftover pid file whose number is a living unrelated process, is not taken for the fleet and is sent nothing;
 Start, state and the signed-in dashboard; closing the window leaves the fleet running; a Stop that AgEnD refuses
-leaves it running, with the reason readable above the dashboard; a new shell finds it and needs no new code; Stop
+leaves it running, with the reason readable above the dashboard, also in the smallest window with a long folder
+name; a new shell finds it and needs no new code; Stop
 stops that fleet and not the other; the window's limits; the refused switches; and that no token or code is in any
 command line, log, output or file of the shell.
 

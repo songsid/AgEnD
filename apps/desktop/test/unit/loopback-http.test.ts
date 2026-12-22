@@ -53,6 +53,36 @@ test("a refused address sends nothing, and a failure is named by kind only", asy
   });
 });
 
+test("the time limit is for the whole answer: one that keeps trickling in is cut off", async () => {
+  // A server that sends a byte every 25 ms, for as long as it is allowed to.
+  let writes = 0;
+  const server = createServer((_req, res) => {
+    res.writeHead(200, { "Content-Type": "application/json" });
+    const timer = setInterval(() => { writes += 1; res.write(" "); }, 25);
+    res.on("close", () => clearInterval(timer));
+  });
+  const port = await new Promise<number>(resolve => server.listen(0, "127.0.0.1", () => resolve((server.address() as AddressInfo).port)));
+  try {
+    const started = performance.now();
+    await assert.rejects(loopbackRequest(`http://127.0.0.1:${port}/health`, { timeoutMs: 100 }), (err: unknown) => err instanceof Error && err.name === "TimeoutError");
+    const took = performance.now() - started;
+    assert.ok(took >= 90 && took < 1000, `took ${Math.round(took)} ms`);
+    // The connection is dropped, not left to run on.
+    const atCutOff = writes;
+    await new Promise(resolve => setTimeout(resolve, 150));
+    assert.ok(writes - atCutOff <= 1, `the server kept writing: ${writes - atCutOff} more`);
+    // An answer that arrives in time is not affected by the limit.
+    const quick = await listen(() => ({ status: 200, body: "{}" }));
+    try {
+      assert.equal((await loopbackRequest(`http://127.0.0.1:${quick.port}/health`, { timeoutMs: 2000 })).status, 200);
+    } finally {
+      await close(quick.server);
+    }
+  } finally {
+    await close(server);
+  }
+});
+
 test("a proxy named by the environment never sees a credentialed request", async t => {
   // A stand-in proxy that counts whatever reaches it, as a plain request or as a CONNECT tunnel, and the fleet's stand-in.
   const proxy = await listen(() => ({ status: 502, body: "" }));

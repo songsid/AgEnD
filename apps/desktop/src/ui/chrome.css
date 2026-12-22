@@ -53,7 +53,9 @@ body {
 #state[data-state="running"] { color: var(--ok); }
 #state[data-state="starting"], #state[data-state="stopping"] { color: var(--busy); }
 #state[data-state="failed"], #state[data-state="foreign"], #state[data-state="unclear"] { color: var(--bad); }
-#label { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 0 1 auto; }
+#label { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 0 1 auto; max-width: 40%; }
+/* While a reason is shown, the folder gives way to it: the reason is what the person must be able to read. */
+#bar:has(#detail:not([hidden])) #label { max-width: 15%; }
 /* The reason for a problem lives in the bar, because the dashboard covers everything below it. Two lines at most;
    the whole text is in its tooltip. */
 #detail {
@@ -61,7 +63,7 @@ body {
   font-size: 12px;
   line-height: 1.35;
   flex: 1 1 0;
-  min-width: 0;
+  min-width: 9em;
   max-height: 2.7em;
   overflow: hidden;
   display: -webkit-box;

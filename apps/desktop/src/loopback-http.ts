@@ -6,6 +6,10 @@
  * would travel with the request. So this uses `node:http` with an agent of its own that has no proxy setting, and it
  * refuses any address that is not plain `http://127.0.0.1:<port>`: a mistake in a caller cannot send a credential
  * anywhere else. Redirects are not followed; the status and body of the first answer are returned as they are.
+ *
+ * `timeoutMs` is a deadline for the whole exchange, headers and body: an answer that keeps trickling in is cut off
+ * like one that never starts. The shell looks at the fleet through this, and a look that never ends would hold up
+ * every later look and both buttons.
  */
 import { Agent, request } from "node:http";
 
@@ -50,7 +54,17 @@ export const loopbackRequest: LoopbackRequest = (url, init) => new Promise((reso
     return;
   }
   // Errors are named by class only: an error text from the network stack is never passed on.
-  const fail = (name: string): void => reject(Object.assign(new Error(name), { name }));
+  let settled = false;
+  const fail = (name: string): void => {
+    if (settled) return;
+    settled = true;
+    clearTimeout(deadline);
+    reject(Object.assign(new Error(name), { name }));
+  };
+  const deadline = setTimeout(() => {
+    req.destroy();
+    fail("TimeoutError");
+  }, init.timeoutMs);
   const req = request({
     agent: direct,
     host: "127.0.0.1",
@@ -66,7 +80,12 @@ export const loopbackRequest: LoopbackRequest = (url, init) => new Promise((reso
       size += chunk.length;
       if (size <= MAX_BODY) chunks.push(chunk);
     });
-    res.on("end", () => resolve({ status: res.statusCode ?? 0, text: Buffer.concat(chunks).toString("utf-8") }));
+    res.on("end", () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(deadline);
+      resolve({ status: res.statusCode ?? 0, text: Buffer.concat(chunks).toString("utf-8") });
+    });
     res.on("error", () => fail("ResponseError"));
   });
   req.on("timeout", () => {

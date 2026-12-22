@@ -12,6 +12,8 @@
  *   first     stopped → Start → running, dashboard signed in, window limits, then the window is closed;
  *   refused   the fleet is found running; Stop is confirmed but AgEnD refuses it: the fleet keeps running, and the
  *             reason is readable in the bar above the open dashboard;
+ *   narrow    the window at its smallest, a long folder name, and a dashboard that could not be opened: the reason
+ *             and "Try again" must still be readable in the bar;
  *   second    the fleet is found running without Start, the dashboard opens without a new code, Stop (declined, then
  *             confirmed) → stopped, and the other fleet in the container is untouched.
  *
@@ -26,7 +28,7 @@ import { promisify } from "node:util";
 import { app, BrowserWindow, session, webContents } from "electron";
 import { BAR_HEIGHT, SHELL_PAGE, dashboardPartition, registerShellScheme, startShell, type RunningShell } from "../../src/app.js";
 import { loadShellConfig } from "../../src/config.js";
-import type { DaemonRuntime } from "../../src/daemon-runtime.js";
+import { RuntimeError, type DaemonRuntime } from "../../src/daemon-runtime.js";
 
 const run = promisify(execFile);
 /** AgEnD's default port: a real fleet's. The harness refuses to drive anything on it. */
@@ -109,12 +111,16 @@ async function main(): Promise<void> {
   const counts = { starts: 0, stops: 0, confirms: 0 };
   const external: string[] = [];
   let confirmAnswer = false;
+  // The narrow phase stands in a long folder name, and a fleet that refuses the sign-in, so that the bar has to show
+  // a reason and "Try again" next to the longest label it will meet.
+  const LONG_LABEL = `/home/someone-with-a-long-name/Documents/projects/${"a-rather-long-folder-name/".repeat(4)}fleet`;
   const wrapRuntime = (inner: DaemonRuntime): DaemonRuntime => ({
-    kind: inner.kind, label: inner.label, origin: inner.origin, startLogPath: inner.startLogPath,
+    kind: inner.kind, label: PHASE === "narrow" ? LONG_LABEL : inner.label, origin: inner.origin, startLogPath: inner.startLogPath,
     probe: () => inner.probe(),
     start: () => { counts.starts += 1; return inner.start(); },
     stop: generation => { counts.stops += 1; return inner.stop(generation); },
     issueSigninCode: async () => {
+      if (PHASE === "narrow") throw new RuntimeError("The fleet refused the sign-in request (HTTP 401)");
       const code = await inner.issueSigninCode();
       codes.push(code.reveal());
       writeFileSync(join(PRIVATE, `codes-${PHASE}.json`), JSON.stringify(codes), { mode: 0o600 });
@@ -314,6 +320,25 @@ async function main(): Promise<void> {
     check("the reason is shown in the bar, above the dashboard, in AgEnD's own words", shown.detailShown && shown.detail.length > 10 && shown.detail === shell.status().detail && shown.detailBottom <= BAR_HEIGHT, { detail: shown.detail, detailBottom: shown.detailBottom });
     check("Stop is still offered, and nothing asks to try the dashboard again", shown.stop && !shown.start && !shown.retry, shown);
     await screenshot("02b-stop-refused");
+  } else if (PHASE === "narrow") {
+    await waitFor("the running fleet to be found", () => shell.status().state, state => state === "running", 30_000);
+    await waitFor("the dashboard to fail", () => shell.status().dashboard, state => state === "failed" || state === "open" || state === "signin-page", 60_000);
+    check("the dashboard could not be opened, and says why", shell.status().dashboard === "failed" && shell.status().dashboardDetail.includes("HTTP 401") && !shell.dashboardView.getVisible(), shell.status());
+    shell.window.setSize(640, 420);           // the window's smallest size
+    await sleep(800);
+    const box = await inShell<{ width: number; label: number; labelText: number; detail: { left: number; right: number; bottom: number; text: number; shown: boolean };
+      retry: { left: number; right: number; shown: boolean }; start: { left: number; right: number }; stop: { left: number; right: number } }>(`(() => {
+        const rect = id => document.getElementById(id).getBoundingClientRect();
+        const detail = document.getElementById("detail"), retry = document.getElementById("retry");
+        return { width: window.innerWidth, label: rect("label").width, labelText: document.getElementById("label").textContent.length,
+          detail: { left: rect("detail").left, right: rect("detail").right, bottom: rect("detail").bottom, text: detail.textContent.length, shown: !detail.hidden },
+          retry: { left: rect("retry").left, right: rect("retry").right, shown: !retry.hidden },
+          start: { left: rect("start").left, right: rect("start").right }, stop: { left: rect("stop").left, right: rect("stop").right } };
+      })()`);
+    check("at the smallest window, with a long folder name, the reason keeps room to be read", box.width <= 640 && box.labelText > 100 && box.detail.shown && box.detail.text > 20 && box.detail.right - box.detail.left >= 120 && box.detail.bottom <= BAR_HEIGHT, box);
+    check("the folder name gives way to the reason", box.label <= box.width * 0.15 + 1 && box.label < box.detail.right - box.detail.left, { label: box.label, width: box.width });
+    check("Try again, Start and Stop are all inside the window, and nothing lies over anything", box.retry.shown && box.detail.right <= box.retry.left + 1 && box.retry.right <= box.start.left + 1 && box.start.right <= box.stop.left + 1 && box.stop.right <= box.width, box);
+    await screenshot("02c-narrow-reason");
   } else if (PHASE === "second") {
     await waitFor("the running fleet to be found", () => shell.status().state, state => state === "running", 30_000);
     check("a fleet that was left running is found running, with no Start", counts.starts === 0, { counts, seen });
