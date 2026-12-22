@@ -731,7 +731,11 @@ fleet
       if (own) watchHostStop(DATA_DIR, own.nonce, () => {
         // Keeps the process alive until the shutdown handler exits it: a fleet stopped before its web port opened has
         // nothing else open here, and Node would end it halfway through its clean-up.
-        setInterval(() => {}, 1_000);
+        const alive = setInterval(() => {}, 1_000);
+        setTimeout(() => {
+          console.error("The shutdown has not finished after 2 minutes.");   // `agend fleet stop` gave up after 60 s and said so
+          clearInterval(alive);
+        }, 120_000).unref();
         process.emit("SIGTERM");
       });
     }
