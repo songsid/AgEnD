@@ -76,8 +76,12 @@ describe("#5737: a ready prompt is no recovery while the sign-in hold holds", ()
 });
 
 /** General ("general") and one other Claude Code agent; the CLI's token-free login check is stubbed. */
-function fleet(opts: { loggedIn: () => boolean }) {
-  setAuthCheckRunnerForTests(async () => ({ code: 0, output: JSON.stringify({ loggedIn: opts.loggedIn() }) }));
+function fleet(opts: { loggedIn: () => boolean | "timeout" | Promise<boolean> }) {
+  setAuthCheckRunnerForTests(async () => {
+    const v = await opts.loggedIn();
+    if (v === "timeout") throw new Error("auth check timed out");
+    return { code: 0, output: JSON.stringify({ loggedIn: v }) };
+  });
   const notifyInstanceTopic = vi.fn();
   const warn = vi.fn();
   const restartSingleInstance = vi.fn(async () => {});
@@ -90,12 +94,15 @@ function fleet(opts: { loggedIn: () => boolean }) {
   } as unknown as LifecycleContext;
   const lc = new InstanceLifecycle(ctx);
   const pause = vi.spyOn(lc, "pause").mockImplementation(async () => {});
+  let episode = 0;
   const daemonFor = (name: string) => {
-    let held = false;
+    let held: number | null = null;
     const d = Object.assign(new EventEmitter(), {
       requestPauseWhenIdle: vi.fn(), clearSuspectedAuthFailure: vi.fn(() => true), confirmAuthFailure: vi.fn(() => true),
-      holdForEndedSignIn: vi.fn(() => { held = true; return true; }),
-      claudeSignInLostIssue: vi.fn(() => held ? { since: 1 } : null),
+      holdForEndedSignIn: vi.fn(() => { held ??= ++episode; return true; }),
+      claudeSignInLostIssue: vi.fn(() => held === null ? null : { since: held }),
+      /** An answer from the model in this CLI ends the hold (M-4293). */
+      endHold: () => { held = null; },
     });
     lc.attachIncidentHandlers(name, d as any); lc.daemons.set(name, d as any);
     return d;
@@ -103,7 +110,8 @@ function fleet(opts: { loggedIn: () => boolean }) {
   const authText = (d: EventEmitter, name: string) =>
     d.emit("pty_error", { name, type: "auth_error", action: "pause", message: "Claude login expired — needs re-login (/login)" });
   const notices = (name: string) => notifyInstanceTopic.mock.calls.filter(c => c[0] === name).map(c => String(c[1]));
-  return { lc, pause, daemonFor, authText, notices, warn, restartSingleInstance };
+  const watches = () => (lc as any).generalSignInWatch.size as number;
+  return { lc, pause, daemonFor, authText, notices, warn, restartSingleInstance, watches };
 }
 const settle = () => new Promise(res => setTimeout(res, 30));
 
@@ -147,5 +155,85 @@ describe("#5737: General with an expired sign-in holds instead of trying to paus
     await new Promise(res => setTimeout(res, 150));
     expect(f.restartSingleInstance).toHaveBeenCalledTimes(1);
     expect(f.notices("general").filter(n => n.startsWith("✅"))).toHaveLength(1);
+  });
+});
+
+describe("#5737 (Prism r1): the watch belongs to one daemon and one hold episode", () => {
+  const fast = () => vi.spyOn(InstanceLifecycle as any, "GENERAL_SIGNIN_RECHECK_MS", "get").mockReturnValue(40);
+
+  it("a replacement daemon's auth error arms its own hold; the old daemon's watch retires and cannot unhold it", async () => {
+    let loggedIn = false;
+    const f = fleet({ loggedIn: () => loggedIn }); fast();
+    const a = f.daemonFor("general");
+    f.authText(a, "general");
+    await vi.waitFor(() => expect(a.holdForEndedSignIn).toHaveBeenCalled());
+    const b = f.daemonFor("general");   // replaced before A's first tick
+    f.authText(b, "general");
+    await vi.waitFor(() => expect(b.holdForEndedSignIn).toHaveBeenCalled());
+    await new Promise(res => setTimeout(res, 150));
+    expect(f.watches(), "one watch, B's").toBe(1);
+    expect((f.lc as any).generalSignInWatch.get("general").daemon).toBe(b);
+    loggedIn = true;
+    await vi.waitFor(() => expect(f.restartSingleInstance).toHaveBeenCalledTimes(1));
+    await new Promise(res => setTimeout(res, 150));
+    expect(f.restartSingleInstance).toHaveBeenCalledTimes(1);
+    expect(f.notices("general").filter(n => n.startsWith("✅"))).toHaveLength(1);
+  });
+
+  it("a hold that ends during the check (an answer from the model): a late valid restarts nothing and announces nothing", async () => {
+    let release!: (v: boolean) => void;
+    let calls = 0;
+    const f = fleet({ loggedIn: () => ++calls === 1 ? false : new Promise<boolean>(res => { release = res; }) }); fast();
+    const g = f.daemonFor("general");
+    f.authText(g, "general");
+    await vi.waitFor(() => expect(release).toBeTypeOf("function"));   // the first recheck is in flight
+    g.endHold();
+    release(true);
+    await new Promise(res => setTimeout(res, 150));
+    expect(f.restartSingleInstance).not.toHaveBeenCalled();
+    expect(f.notices("general").some(n => n.startsWith("✅"))).toBe(false);
+    expect(f.watches(), "the ended episode's watch is retired").toBe(0);
+  });
+
+  it("a restart that fails is retried on the next check while the same hold holds; one ✅ in the end", async () => {
+    let loggedIn = false;
+    const f = fleet({ loggedIn: () => loggedIn }); fast();
+    f.restartSingleInstance.mockRejectedValueOnce(new Error("restart failed"));
+    const g = f.daemonFor("general");
+    f.authText(g, "general");
+    await vi.waitFor(() => expect(g.holdForEndedSignIn).toHaveBeenCalled());
+    loggedIn = true;
+    await vi.waitFor(() => expect(f.restartSingleInstance).toHaveBeenCalledTimes(2));
+    await new Promise(res => setTimeout(res, 150));
+    expect(f.restartSingleInstance).toHaveBeenCalledTimes(2);
+    expect(f.notices("general").filter(n => n.startsWith("✅"))).toHaveLength(1);
+  });
+
+  it("a timed-out check, then the error still on the pane (the deferred pause reconfirms it): General holds instead of pausing; valid ends it", async () => {
+    let state: boolean | "timeout" = "timeout";
+    const f = fleet({ loggedIn: () => state }); fast();
+    const g = f.daemonFor("general");
+    f.authText(g, "general");
+    await vi.waitFor(() => expect(g.requestPauseWhenIdle).toHaveBeenCalledWith({ reconfirmAuth: true }));
+    expect(g.holdForEndedSignIn, "the quoted-text safeguard still waits for the pane").not.toHaveBeenCalled();
+    state = false;
+    g.emit("auto_pause_requested", { name: "general", reason: "auth" });   // the pane still showed it at the turn's end
+    await vi.waitFor(() => expect(g.holdForEndedSignIn).toHaveBeenCalledTimes(1));
+    expect(f.pause).not.toHaveBeenCalled();
+    state = true;
+    await vi.waitFor(() => expect(f.restartSingleInstance).toHaveBeenCalledWith("general"));
+    await new Promise(res => setTimeout(res, 150));
+    expect(f.notices("general").filter(n => n.startsWith("✅"))).toHaveLength(1);
+  });
+
+  it("control: a timed-out check whose text then vanished (the daemon drops the deferred pause): no hold, no restart", async () => {
+    const f = fleet({ loggedIn: () => "timeout" }); fast();
+    const g = f.daemonFor("general");
+    f.authText(g, "general");
+    await vi.waitFor(() => expect(g.requestPauseWhenIdle).toHaveBeenCalledWith({ reconfirmAuth: true }));
+    await new Promise(res => setTimeout(res, 150));   // no auto_pause_requested: the text was conversation text
+    expect(g.holdForEndedSignIn).not.toHaveBeenCalled();
+    expect(f.watches()).toBe(0);
+    expect(f.restartSingleInstance).not.toHaveBeenCalled();
   });
 });

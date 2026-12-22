@@ -513,6 +513,8 @@ const AUTH_ALERT_COOLDOWN_MS = 5 * 60_000;
  * token-free check answers for all of them.
  */
 const AUTH_VERIFY_CACHE_MS = 60_000;
+/** #5737: a held General's sign-in recheck: one daemon, one hold episode (its `since`). */
+interface GeneralSignInWatch { daemon: unknown; since: number; startedAt: number; checking: boolean; timer: ReturnType<typeof setInterval> }
 
 /**
  * #2872: a one-line notice ("⚠️ Grok weekly limit used up — paused") where it is posted. In the instance's own topic
@@ -907,41 +909,83 @@ export class InstanceLifecycle {
    * (re-login once). The per-instance daemon cooldown can't dedupe across
    * instances, so the fleet-level map does it here.
    */
-  /** #5737: Generals held for an expired sign-in (they cannot pause), each with its token-free recheck. */
-  private generalSignInWatch = new Map<string, { timer: ReturnType<typeof setInterval>; since: number; checking: boolean }>();
+  /**
+   * #5737: Generals held for an expired sign-in (they cannot pause), each with its token-free recheck. A watch belongs to
+   * one daemon and one hold episode (the hold's `since`): a replaced daemon, or a hold that ended and began again, is a
+   * new episode with a watch of its own.
+   */
+  private generalSignInWatch = new Map<string, GeneralSignInWatch>();
   /** How often a held General's sign-in is checked (token-free: the CLI's own status, no model call). */
   private static get GENERAL_SIGNIN_RECHECK_MS(): number { return 60_000; }
 
+  /** The episode `daemon` holds now, or null when it holds none. */
+  private static signInHoldSince(daemon: unknown): number | null {
+    return (daemon as { claudeSignInLostIssue?(): { since: number } | null }).claudeSignInLostIssue?.()?.since ?? null;
+  }
+
+  /** Whether `watch` is still this General's: the same daemon, still live, still in the same hold episode. */
+  private generalWatchCurrent(name: string, watch: GeneralSignInWatch | undefined): watch is GeneralSignInWatch {
+    return !!watch && this.daemons.get(name) === watch.daemon && InstanceLifecycle.signInHoldSince(watch.daemon) === watch.since;
+  }
+
+  /** Retire `name`'s watch when it is no longer current (or `watch` exactly, when given). */
+  private retireGeneralWatch(name: string, watch?: GeneralSignInWatch): void {
+    const current = this.generalSignInWatch.get(name);
+    if (!current || (watch && current !== watch)) return;
+    clearInterval(current.timer);
+    this.generalSignInWatch.delete(name);
+  }
+
+  /** #5737: whether `daemon` (General) already holds for its sign-in under a current watch: it was told once this episode. */
+  private generalHeldNow(name: string, daemon: unknown): boolean {
+    const watch = this.generalSignInWatch.get(name);
+    if (watch && !this.generalWatchCurrent(name, watch)) this.retireGeneralWatch(name, watch);
+    const live = this.generalSignInWatch.get(name);
+    return !!live && live.daemon === daemon;
+  }
+
   /**
-   * #5737: recheck a held General's sign-in until a token-free check passes, then restart it (its CLI holds the old login
-   * in memory) and say so once. Stops on its own when the daemon is replaced or the hold ended another way (the restart
-   * after a chat sign-in, or an answer from the model).
+   * #5737: hold General (`daemon`) for its sign-in and recheck it until a token-free check passes, then restart it (its
+   * CLI holds the old login in memory) and say so once. False when it cannot hold (not a local Claude Code pane, or no
+   * longer this name's daemon): the caller keeps its old path.
    */
-  private watchGeneralSignIn(name: string, daemon: unknown): void {
-    if (this.generalSignInWatch.has(name)) return;
+  private holdGeneralForSignIn(name: string, daemon: unknown): boolean {
+    if (this.daemons.get(name) !== daemon) return false;
+    if (this.generalHeldNow(name, daemon)) return true;
+    if (InstanceLifecycle.signInHoldSince(daemon) === null && !(daemon as { holdForEndedSignIn?(): boolean }).holdForEndedSignIn?.()) return false;
+    const since = InstanceLifecycle.signInHoldSince(daemon);
+    if (since === null) return false;
+    this.retireGeneralWatch(name);
     this.ctx.logger.warn({ name }, "General's sign-in expired and General cannot pause: its deliveries wait until it signs in again");
-    const stop = () => { const w = this.generalSignInWatch.get(name); if (w) clearInterval(w.timer); this.generalSignInWatch.delete(name); };
-    const timer = setInterval(() => {
-      const watch = this.generalSignInWatch.get(name);
-      if (!watch || watch.checking) return;
-      const held = this.daemons.get(name) === daemon && !!(daemon as { claudeSignInLostIssue?(): unknown }).claudeSignInLostIssue?.();
-      if (!held) { stop(); return; }
-      watch.checking = true;
-      // A fresh answer each time: the cached "invalid" from the error itself would otherwise outlive the sign-in.
-      const backend = this.backendOf(name);
-      this.authVerifyCache.delete(InstanceLifecycle.loginKey(backend, this.profileOf(name, backend)));
-      void this.verifyAuthError(name).then(async verdict => {
-        if (verdict !== "valid" || this.generalSignInWatch.get(name) !== watch || this.daemons.get(name) !== daemon) return;
-        stop();
-        const secs = Math.round((Date.now() - watch.since) / 1000), mins = Math.floor(secs / 60);
-        this.ctx.logger.info({ name, downtime_s: secs }, "General's sign-in works again — restarting it to pick the sign-in up");
-        await this.ctx.restartSingleInstance(name);
-        this.ctx.notifyInstanceTopic(name, t("inst.recovered", name, mins > 0 ? `${mins}m ${secs % 60}s` : `${secs}s`));
-      }).catch(err => this.ctx.logger.warn({ err, name }, "General sign-in recheck failed"))
-        .finally(() => { watch.checking = false; });
-    }, InstanceLifecycle.GENERAL_SIGNIN_RECHECK_MS);
-    timer.unref?.();
-    this.generalSignInWatch.set(name, { timer, since: Date.now(), checking: false });
+    const watch: GeneralSignInWatch = { daemon, since, startedAt: Date.now(), checking: false, timer: setInterval(() => this.recheckGeneralSignIn(name, watch), InstanceLifecycle.GENERAL_SIGNIN_RECHECK_MS) };
+    watch.timer.unref?.();
+    this.generalSignInWatch.set(name, watch);
+    return true;
+  }
+
+  /**
+   * One recheck, single-flight per watch. Each step re-proves the watch is current (same daemon, same hold episode), so
+   * a hold that ended meanwhile (an answer from the model, a new CLI) is never restarted or announced. The watch stays
+   * through the restart; a restart that fails leaves it to retry on the next tick while the same hold is current.
+   */
+  private recheckGeneralSignIn(name: string, watch: GeneralSignInWatch): void {
+    if (watch.checking) return;
+    if (!this.generalWatchCurrent(name, watch)) { this.retireGeneralWatch(name, watch); return; }
+    watch.checking = true;
+    // A fresh answer each time: the cached "invalid" from the error itself would otherwise outlive the sign-in.
+    const backend = this.backendOf(name);
+    this.authVerifyCache.delete(InstanceLifecycle.loginKey(backend, this.profileOf(name, backend)));
+    void this.verifyAuthError(name).then(async verdict => {
+      if (verdict !== "valid") return;
+      if (!this.generalWatchCurrent(name, watch)) { this.retireGeneralWatch(name, watch); return; }
+      const secs = Math.round((Date.now() - watch.startedAt) / 1000), mins = Math.floor(secs / 60);
+      this.ctx.logger.info({ name, downtime_s: secs }, "General's sign-in works again — restarting it to pick the sign-in up");
+      try { await this.ctx.restartSingleInstance(name); }
+      catch (err) { this.ctx.logger.warn({ err, name }, "General's restart after its sign-in failed; retrying on the next check"); return; }
+      this.retireGeneralWatch(name, watch);
+      this.ctx.notifyInstanceTopic(name, t("inst.recovered", name, mins > 0 ? `${mins}m ${secs % 60}s` : `${secs}s`));
+    }).catch(err => this.ctx.logger.warn({ err, name }, "General sign-in recheck failed"))
+      .finally(() => { watch.checking = false; });
   }
 
   private notifyAuthErrorOnce(name: string, message: string, notificationTarget = name): void {
@@ -1211,6 +1255,12 @@ export class InstanceLifecycle {
    * `launch` is what the start captured before its first await; without it (a caller that attaches at creation) the live configuration is read now, which is the same moment.
    */
   attachIncidentHandlers(name: string, daemon: IncidentEventSource, launch?: { backend: string; profile: string | null }): void {
+    // #5737 (Prism r1): a deferred auth pause the pane reconfirmed (the token-free check had timed out) cannot land on
+    // General either: it holds for its sign-in instead. The start path's auto-pause handler leaves exactly this case here.
+    daemon.on("auto_pause_requested", safeHandler((data?: { reason?: PauseReason }) => {
+      if (data?.reason !== "auth" || !isGeneralInstance(this.ctx.fleetConfig, name)) return;
+      if (!this.holdGeneralForSignIn(name, daemon)) this.ctx.logger.warn({ name }, "General's reconfirmed auth failure could not be held (not a local Claude Code pane)");
+    }, this.ctx.logger, `autoPauseAuthGeneral[${name}]`));
     // AGEND-250 (#3771 review P2-6): the credential this daemon was LAUNCHED with, fixed at launch. An agent that keeps running after its account was changed in the configuration still runs as,
     // and hits the quota of, the account it started with. AGEND-251: and a change saved while the START was still awaiting is "after the launch" too, backend included.
     // A missing binding or a Windows runtime is not evidence of a shared host login.
@@ -1775,6 +1825,11 @@ export class InstanceLifecycle {
           this.daemons.get(name)?.clearSuspectedAuthFailure();
           return;
         }
+        // #5737: General's answer belongs to the daemon that raised the error; a replacement started meanwhile has its own.
+        if (isGeneralInstance(this.ctx.fleetConfig, name) && this.daemons.get(name) !== daemon) {
+          this.ctx.logger.info({ name }, "auth check answered for a General daemon that has since been replaced — dropped");
+          return;
+        }
         // #2795: not vouched for — only now is a pattern match an auth failure on the daemon.
         this.daemons.get(name)?.confirmAuthFailure?.();
       }
@@ -1813,7 +1868,7 @@ export class InstanceLifecycle {
         this.noteBackendOutage(name, data.message, notificationTarget);
       } else if (data.type === "auth_error") {
         // #5737: a held General was told once for this episode; the hold, not a new 🔑, covers what follows.
-        if (this.generalSignInWatch.has(name)) this.ctx.logger.info({ name }, "auth error on a General that already waits for its sign-in");
+        if (this.generalHeldNow(name, daemon)) this.ctx.logger.info({ name }, "auth error on a General that already waits for its sign-in");
         else if (notificationTarget) this.notifyAuthErrorOnce(name, data.message, notificationTarget);
       } else if (notificationTarget && !data.quotaAdvisory && data.action !== "backoff_restart" && data.action !== "nudge_continue") {
         // backoff_restart / nudge_continue notifications are handled in the action branch below
@@ -1940,12 +1995,10 @@ export class InstanceLifecycle {
           // /quit before anything looked, and the check would never run. The
           // daemon evaluates at once, so an idle pane is decided now.
           daemon.requestPauseWhenIdle({ reconfirmAuth: true });
-        } else if (data.type === "auth_error" && isGeneralInstance(this.ctx.fleetConfig, name)
-          && (this.generalSignInWatch.has(name) || (daemon as { holdForEndedSignIn?(): boolean }).holdForEndedSignIn?.())) {
+        } else if (data.type === "auth_error" && isGeneralInstance(this.ctx.fleetConfig, name) && this.holdGeneralForSignIn(name, daemon)) {
           // #5737: pause() refuses General, so the auth pause never landed and a ready prompt "recovered" it on every
           // message. It holds instead (M-4293): deliveries wait, their senders are told once, and a token-free check
           // that passes ends it with a restart (the CLI keeps the old login in memory).
-          this.watchGeneralSignIn(name, daemon);
         } else {
           // The marker must say auth (2b never auto-wakes a login failure); any
           // other pause-action error is an error pause, not an operator one.
@@ -2375,6 +2428,8 @@ export class InstanceLifecycle {
 
 
     daemon.on("auto_pause_requested", safeHandler(async (data?: { reason?: PauseReason }) => {
+      // #5737: a deferred auth pause on General is the incident handlers' (attachIncidentHandlers): it holds instead.
+      if (data?.reason === "auth" && isGeneralInstance(this.ctx.fleetConfig, name)) return;
       await this.pause(name, data?.reason ?? "idle");
     }, this.ctx.logger, `autoPause[${name}]`));
 
