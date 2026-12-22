@@ -83,3 +83,51 @@
     border-color: var(--text-3);
   }
 }
+/* #5694: iPhone subscription usage sheet — sit below safe area + header, follow visible viewport, and scroll only inside .dlg-body. */
+@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
+  html.u-sheet-open,
+  html.u-sheet-open body {
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+  .dlg.u-dlg,
+  .p-settings .dlg.u-dlg {
+    --u-sheet-top-gap: max(calc(env(safe-area-inset-top, 0px) + var(--header-h, 52px) + var(--s-2, 8px)), var(--u-sheet-top, 0px));
+    --u-sheet-max-h: calc(var(--u-sheet-vh, 100dvh) - var(--u-sheet-top-gap));
+    margin: auto 0 0;
+    height: auto;
+    border-radius: var(--r-lg) var(--r-lg) 0 0;
+    max-height: calc(100vh - env(safe-area-inset-top, 0px) - var(--header-h, 52px) - var(--s-2, 8px));
+    max-height: var(--u-sheet-max-h);
+    overflow: hidden;
+    overscroll-behavior: contain;
+  }
+  .dlg.u-dlg::backdrop {
+    overscroll-behavior: contain;
+    touch-action: pinch-zoom;
+  }
+  .dlg.u-dlg .dlg-box,
+  .p-settings .dlg.u-dlg .dlg-box {
+    height: auto;
+    max-height: calc(100vh - env(safe-area-inset-top, 0px) - var(--header-h, 52px) - var(--s-2, 8px));
+    max-height: var(--u-sheet-max-h);
+    min-height: 0;
+    overflow: hidden;
+  }
+  .dlg.u-dlg .dlg-head {
+    flex: 0 0 auto;
+    touch-action: pinch-zoom;
+  }
+  .dlg.u-dlg .dlg-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+    touch-action: pan-y pinch-zoom;
+    padding-top: var(--s-1, 4px);
+  }
+  .dlg.u-dlg .dlg-body > * {
+    flex-shrink: 0;
+  }
+}
