@@ -58,7 +58,7 @@ register("hubMemberAddress", {
     check: "檢查", checking: "檢查中…", cancel: "取消", back: "返回",
     confirmTitle: "要變更 Fleet 連接位址嗎？", from: "原位址", to: "新位址",
     moving: "會移動的 Fleet（{0}）：", noneMoving: "目前沒有已連接的 Fleet。",
-    effect: "目前在線上的 Fleet 會自動跟著移動。離線的 Fleet 會失去連接，需要在它自己的「設定 → Hub」重新連接，請通知它們的擁有者。Hub 位址與登入狀態不變。",
+    effect: "目前在線上的 Fleet 會自動跟著移動。離線的 Fleet 會失去連接，需要在各自的「設定 → Hub」重新連接，請通知它們的擁有者。Hub 位址與登入狀態不變。",
     confirm: "確認變更", saving: "變更中…",
     allFollowed: "完成。全部 {0} 台 Fleet 都已跟著移動到新位址。", oneFollowed: "完成。這個 Fleet 已跟著移動到新位址。", noFleets: "完成。目前沒有已連接的 Fleet。",
     sameKept: "完成。Fleet 使用的位址沒有變更，全部 {0} 台 Fleet 都保留連接。", sameKeptOne: "完成。Fleet 使用的位址沒有變更，這個 Fleet 保留連接。",
