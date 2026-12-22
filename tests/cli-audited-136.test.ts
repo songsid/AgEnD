@@ -22,6 +22,8 @@ import { join } from "node:path";
  */
 const SHIPPED_LAG: Readonly<Record<string, string>> = {
   // (none: M-3176 moved codex 0.169.0 with its Windows Runtime pin and pane gate. A CLI pinned for the Windows Runtime moves its runtime-cli-install.ts pin with it.)
+  // M-5154: the 1.6.2 hold evidence lands here. The shipped audited release stays 1.6.1 until the sync card marks 1.6.2 audited after this merges. Adding it now would move the update target and the install pin.
+  "antigravity 1.6.2": "M-5154 hold evidence. Shipped audited release stays 1.6.1 until the post-merge sync card.",
 };
 function auditEvidence(): Array<{ cli: string; version: string; file: string }> {
   const found: Array<{ cli: string; version: string; file: string }> = [];
