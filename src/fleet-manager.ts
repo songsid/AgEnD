@@ -14342,7 +14342,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // Start can wait for Git and child creation. Recheck the owning adapter and exact parent at commit.
     const current = () => {
       if (!parent || !data.guildText || this.shuttingDown || adapter.type !== "discord" || adapter.id !== adapterId
-        || this.adapters.get(adapterId) !== adapter || !this.isFleetAdmin(data.userId, adapterId)
+        || this.adapters.get(adapterId) !== adapter
+        || (classic ? this.classicFleetAdminGate(data.userId, this.contactAdminAdapterIds(adapter))
+          : this.fleetAdminGate(data.userId, adapterId)) !== "ok"
         || registered() !== classic) return false;
       if (classic) {
         const room = this.classicSubTopicParent(parent);

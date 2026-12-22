@@ -771,3 +771,35 @@ it("M-5028: /ctx typed in a sub-topic thread acts on its child, and a closed thr
   await fm.dispatchSlash({ ...base, command: "ctx", channelId: "3", respond: closed }, "discord", h.adapter);
   expect(closed).toHaveBeenCalledWith(t("classic.no_agent"));
 });
+
+// M-5028 (#5711): the ClassicBot room's bot is a sibling Discord connection, and only that connection lists the admin.
+async function siblingRoomRig() {
+  const rig = await roomRig();
+  rig.config.channels = [
+    { id: "discord", type: "discord", mode: "topic", group_id: "1", access: { mode: "open", allowed_users: ["user"] } },
+    { id: "classic-discord", type: "discord", mode: "topic", group_id: "1", access: { mode: "open", allowed_users: ["sib"] } },
+  ];
+  rig.fm.routing.rebuild(rig.config);
+  return rig;
+}
+
+it("M-5028: a sibling-listed admin starts /subtopic in a ClassicBot room, and a non-admin is refused", async () => {
+  const { issue, create, h } = await siblingRoomRig();
+  expect(await issue({ user: { id: "sib", username: "Sib", bot: false } })).toBe(t("subtopic.created"));
+  expect(create).toHaveBeenCalledOnce();
+  expect(h.starter.startThread).toHaveBeenCalledOnce();
+  expect(await issue({ user: { id: "other", username: "Other", bot: false } })).toBe(t("admin.required"));
+  expect(create).toHaveBeenCalledOnce();
+});
+
+it("M-5028: an admin removed from the sibling list while the sub-topic is created is refused at commit", async () => {
+  const { issue, create, config, h } = await siblingRoomRig();
+  const original = create.getMockImplementation()!;
+  create.mockImplementationOnce(async (args: any, sub: any) => {
+    config.channels[1].access.allowed_users = [];
+    return original(args, sub);
+  });
+  // The commit-time recheck stops the start: no Discord thread, and the person is told it was not confirmed.
+  expect(await issue({ user: { id: "sib", username: "Sib", bot: false } })).toBe(t("subtopic.unconfirmed"));
+  expect(h.starter.startThread).not.toHaveBeenCalled();
+});
