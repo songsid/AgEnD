@@ -231,7 +231,7 @@ AgEnD 執行中時，設定頁會拒絕啟動。設定頁開著時，fleet 也�
 
 在 General 傳 `/web`，再按 **💻 AgEnD 電腦登入（取碼）**（其他裝置可選臨時公開）。私送內容包含頁面與登入碼；主機上的 `agend web --code` 也可取碼。只有最新的碼有效，五分鐘內限用一次。
 
-- 直接連線的 dashboard session 預設 48 小時，可用 `web.session.local.*` 設定。公開連結 session 最多四小時、閒置 30 分鐘，或連結關閉時結束。
+- 直接連線的 dashboard session 預設 48 小時，可用 `web.session.local.*` 設定。公開連結 session 最多八小時、閒置 30 分鐘，或連結關閉時結束。有固定主機名稱時，可用 `web.session.public_link.*` 調到最長 168 小時、閒置 1440 分鐘。
 - `/web revoke` 登出所有瀏覽器並撤回未使用的碼；`agend web-token rotate` 另更換 header token。
 - 登入碼或 session 授予 web 管理權限，請勿轉傳；session cookie 不是經驗證的平台身分。
 - 瀏覽器寫入需 session 的 CSRF 值及符合 Host 的 Origin。腳本用 `X-Agend-Token`；有提供 Origin 時仍須符合 Host。
