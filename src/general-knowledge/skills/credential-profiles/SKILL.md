@@ -348,9 +348,10 @@ once. A setup-token connection avoids that. Mention it once per occasion, never 
 
 Only when exactly one Claude Code account is connected (the Default connection or one named account) and it uses the
 subscription login. Say nothing when there are several Claude accounts, or the account already uses a setup-token or an
-API key. On its Accounts card a setup-token shows the tag **Subscription token** (「訂閱權杖」) and an API key
-**API key · pay as you go** (「API key · 按量付費」); no tag is the subscription login. If you can't tell, ask, or say it
-as a condition ("if it uses the subscription login…").
+API key. On its Accounts card a saved setup-token shows the tag **Subscription token** (「訂閱權杖」), one set in the
+environment the badge **Agents: setup-token** (「Agent：setup-token」), and an API key **API key · pay as you go**
+(「API key · 按量付費」): any of these means it is not the subscription login. Their absence alone does not prove it is: ask,
+or say it as a condition ("if it uses the subscription login…").
 
 What to say, short, in the person's language:
 - A subscription login can reach its time limit (Claude Code says "Login reached its time limit"); every agent on it then
@@ -358,8 +359,8 @@ What to say, short, in the person's language:
 - A setup-token is a long-lived token for agents that run unattended; the dashboard says it usually lasts one year from
   creation.
 - Where: Settings → **AI accounts & keys** (「AI 帳號與金鑰」) → that Claude account → **Connect** or **Reconnect**
-  (「連接」 or 「重新連接」) → in **Connect Claude Code** (「連接 Claude Code」) choose **Setup token** (「setup-token」) →
-  **Get a token for me** (「幫我取得權杖」). It works on the local dashboard, and on the fixed link for an administrator
+  (「連接」 or 「重新連接」) → in **Connect Claude Code** (「連接 Claude Code」) choose **Token from setup-token**
+  (「貼上 setup-token」) → **Get a token for me** (「幫我取得權杖」). It works on the local dashboard, and on the fixed link for an administrator
   whose Discord or Telegram account owns that browser session; not on the temporary link.
 - Usage stays visible: the account's **Usage sign-in** (「用量登入」) reads its usage while the agents keep using the
   setup-token.
