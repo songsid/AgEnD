@@ -69,9 +69,12 @@ export function watchHostStop(dataDir: string, nonce: string, stop: () => void, 
   return () => clearInterval(timer);
 }
 
-/** PowerShell's arguments that print one process's command line; the id is a number, so nothing can be injected. */
+/**
+ * PowerShell's arguments that print one process's command line; the id is a number, so nothing can be injected. `[wmi]` is
+ * built in: Get-CimInstance makes PowerShell look through every installed module first, which can take longer than the limit.
+ */
 export function windowsCommandLineArgs(pid: number): string[] {
   if (!Number.isSafeInteger(pid) || pid <= 0) throw new Error("Not a process id");
-  return ["-NoProfile", "-NonInteractive", "-Command",
-    `[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false);(Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}').CommandLine`];
+  const script = `$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); [Console]::Write(([wmi]"Win32_Process.Handle='${pid}'").CommandLine)`;
+  return ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")];
 }

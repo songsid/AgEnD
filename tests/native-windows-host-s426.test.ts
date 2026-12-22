@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { clearHostStop, fleetOwner, HOST_STOP_FILES, hostHasTmux, hostStopFile, requestHostStop, watchHostStop, windowsCommandLineArgs } from "../src/native-windows-host.js";
-import { isFleetStartCommandLine } from "../src/fleet-lock.js";
+import { isFleetStartCommandLine, readProcessCommandLine } from "../src/fleet-lock.js";
 
 describe("native Windows host (S-426)", () => {
   it("has no tmux on Windows only", () => {
@@ -86,9 +86,12 @@ describe("native Windows host (S-426)", () => {
   });
 
   it("asks PowerShell about a process id and nothing else", () => {
-    expect(windowsCommandLineArgs(4321).at(-1)).toContain("'ProcessId=4321'");
+    expect(Buffer.from(windowsCommandLineArgs(4321).at(-1)!, "base64").toString("utf16le")).toContain(`[wmi]"Win32_Process.Handle='4321'"`);
     for (const bad of [0, -1, 1.5, Number.NaN, "1'; calc" as unknown as number]) expect(() => windowsCommandLineArgs(bad)).toThrow();
   });
+  it.runIf(process.platform === "win32")("reads this process's own command line on a real Windows", () => {
+    expect(readProcessCommandLine(process.pid)).toMatch(/node/i);
+  }, 20_000);
   it("recognises a fleet by its Windows command line", () => {
     expect(isFleetStartCommandLine(String.raw`"C:\Program Files\nodejs\node.exe" D:\a\AgEnD\dist\cli.js fleet start`)).toBe(true);
     expect(isFleetStartCommandLine(String.raw`C:\Windows\System32\svchost.exe -k netsvcs`)).toBe(false);

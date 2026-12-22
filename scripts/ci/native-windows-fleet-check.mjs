@@ -2,7 +2,7 @@
 // Runs the built dist/ on a scratch AgEnD home and port. Output stays in memory until the end: what is printed or saved
 // has gone through scrub(), so the web token, the sign-in code and the session cookie never reach a log.
 // Usage: OUT=<folder for logs> node scripts/ci/native-windows-fleet-check.mjs
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -57,7 +57,7 @@ const stoppedFirst = text => {
 const within = (promise, ms) => Promise.race([promise, sleep(ms).then(() => null)]);
 // Stop as a person would. The shutdown handler exits 0 even after an error, so the log and the files are checked too.
 async function stopCleanly(name) {
-  const asked = await within(run(name, ["fleet", "stop", "--yes"]).ended, 30_000), end = await within(fleet.ended, 20_000);
+  const asked = await within(run(name, ["fleet", "stop", "--yes"]).ended, 100_000), end = await within(fleet.ended, 20_000);
   must(asked?.code === 0 && end?.code === 0, JSON.stringify({ asked, end }));
   must(fleet.text().includes("Stopping fleet"), "the shutdown handler did not run");
   must(!/Shutdown error|Uncaught exception|Unhandled rejection/.test(fleet.text()), "the shutdown logged an error");
@@ -95,6 +95,18 @@ const must = (ok, message) => { if (!ok) throw new Error(message); };
 
 let fleet;
 try {
+  // Which way of asking Windows about a process is fast here, in the fleet's own environment. Measures; proves nothing else.
+  if (process.platform === "win32") await step("process lookups, timed", async () => {
+    const powershell = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+    const { windowsCommandLineArgs } = await import(pathToFileURL(resolve("dist/native-windows-host.js")).href);
+    const time = (label, args) => {
+      const at = Date.now(), r = spawnSync(powershell, args, { env, encoding: "utf8", timeout: 45_000, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+      return `${label}: ${Date.now() - at} ms, ${r.error ? r.error.code : `exit ${r.status}`}, ${/node/i.test(r.stdout ?? "") ? "answered" : "no answer"}`;
+    };
+    const cim = ["-NoProfile", "-NonInteractive", "-Command", `(Get-CimInstance Win32_Process -Filter 'ProcessId=${process.pid}').CommandLine`];
+    return [time("start only", ["-NoProfile", "-NonInteractive", "-Command", "'node'"]), time("wmi, as the fleet asks", windowsCommandLineArgs(process.pid)),
+      time("Get-CimInstance", cim), time("wmi again", windowsCommandLineArgs(process.pid))].join("; ");
+  });
   await step("an empty fleet starts", async () => { fleet = run("start-1", ["fleet", "start"]); return ready(fleet); });
   await step("the dashboard loads after signing in", async () => {
     const before = await ask("/ui", { headers: { Accept: "text/html" } });
