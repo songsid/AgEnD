@@ -58,6 +58,18 @@ const canConnect = port => new Promise(resolve => {
   socket.once("connect", () => { socket.destroy(); resolve(true); });
   socket.once("error", () => resolve(false));
 });
+/** TCP ports in LISTEN state in this container (it has only loopback). */
+function listeningPorts() {
+  const ports = new Set();
+  for (const file of ["/proc/net/tcp", "/proc/net/tcp6"]) {
+    if (!fs.existsSync(file)) continue;
+    for (const line of fs.readFileSync(file, "utf-8").split("\n").slice(1)) {
+      const fields = line.trim().split(/\s+/);
+      if (fields[3] === "0A" && fields[1]) ports.add(parseInt(fields[1].split(":").pop(), 16));
+    }
+  }
+  return [...ports].sort((x, y) => x - y);
+}
 /** A port with its neighbour free too (a fleet also listens on port + 1), and never a real fleet's. */
 async function freePort() {
   for (let attempt = 0; attempt < 50; attempt++) {
@@ -209,7 +221,7 @@ try {
   const privateDir = path.join(a.scratchDir, "private");
   fs.mkdirSync(privateDir, { mode: 0o700 });
   const shellEnv = { ...a.plan.childEnv, DISPLAY: display, AGEND_DESKTOP_CONFIG: configPath };
-  const harnessEnv = phase => ({ ...shellEnv, E2E_PHASE: phase, E2E_OUT: OUT, E2E_PRIVATE: privateDir, E2E_EXPECT_NODE: selected.node, E2E_OTHER_PORT: String(b.port), E2E_OTHER_PID: String(bPid) });
+  const harnessEnv = (phase, extra = {}) => ({ ...shellEnv, E2E_PHASE: phase, E2E_OUT: OUT, E2E_PRIVATE: privateDir, E2E_EXPECT_NODE: selected.node, E2E_OTHER_PORT: String(b.port), E2E_OTHER_PID: String(bPid), ...extra });
   const harness = path.join(desktop, "dist-test", "test", "e2e", "harness.js");
   const readResult = phase => {
     try { return JSON.parse(fs.readFileSync(path.join(OUT, `result-${phase}.json`), "utf-8")); } catch { return { ok: false, checks: [], error: "no result file" }; }
@@ -231,7 +243,9 @@ try {
     firstExit !== null && aPid !== null && isAlive(aPid) && afterClose.answering && afterClose.startupComplete, { aPid: aPid !== null, afterClose });
 
   // ── 3. A new shell finds it, opens the dashboard, and stops only A ──
-  const second = runElectron([harness], harnessEnv("second"), "shell-second.log");
+  // No shell is running now: what listens at this moment is the two fleets'. The second shell must add nothing.
+  const baseline = listeningPorts();
+  const second = runElectron([harness], harnessEnv("second", { E2E_BASELINE_PORTS: JSON.stringify(baseline) }), "shell-second.log");
   const secondExit = await within(second.exited, 300_000);
   const secondResult = readResult("second");
   for (const entry of secondResult.checks) checks.push({ ...entry, name: `[shell 2] ${entry.name}` });

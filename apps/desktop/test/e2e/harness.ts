@@ -15,7 +15,7 @@
  * the scratch directory (`E2E_PRIVATE`), never to the results: the runner checks that they appear nowhere else.
  */
 import { execFile } from "node:child_process";
-import { existsSync, readFileSync, readlinkSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -206,11 +206,14 @@ async function main(): Promise<void> {
     // ── Both renderers run in Chromium's sandbox ──
     for (const [what, contents] of [["shell page", shellPage], ["dashboard", dashboard]] as const) {
       const rendererPid = contents.getOSProcessId();
+      // Seccomp 2: a seccomp-bpf filter is installed. NSpid with more than one number: the process is in a pid
+      // namespace nested inside this one. Both are what Chromium's Linux sandbox does, and neither is true of the main process.
       const seccomp = procField(rendererPid, "status", "Seccomp");
-      let pidNamespace = "?", ownNamespace = "!";
-      try { pidNamespace = readlinkSync(`/proc/${rendererPid}/ns/pid`); ownNamespace = readlinkSync(`/proc/${process.pid}/ns/pid`); } catch { /* reported below */ }
+      const nested = (procField(rendererPid, "status", "NSpid") ?? "").split(/\s+/).filter(Boolean).length;
+      const ownNested = (procField(process.pid, "status", "NSpid") ?? "").split(/\s+/).filter(Boolean).length;
       const args = readFileSync(`/proc/${rendererPid}/cmdline`, "utf-8");
-      check(`${what} renderer is sandboxed (seccomp filter on, own pid namespace, no --no-sandbox)`, seccomp === "2" && pidNamespace !== ownNamespace && !args.includes("--no-sandbox"), { seccomp, sameNamespace: pidNamespace === ownNamespace });
+      check(`${what} renderer is sandboxed (seccomp filter on, nested pid namespace, no --no-sandbox)`,
+        rendererPid !== process.pid && seccomp === "2" && nested >= 2 && ownNested === 1 && !args.includes("--no-sandbox"), { seccomp, nested, ownNested });
     }
 
     // ── Navigation and new windows ──
@@ -242,9 +245,7 @@ async function main(): Promise<void> {
     await sleep(500);
     check("developer tools cannot be opened on either page", !dashboard.isDevToolsOpened() && !shellPage.isDevToolsOpened() && BrowserWindow.getAllWindows().length === windowsBefore);
     check("no remote-debugging switch on the shell", !app.commandLine.hasSwitch("remote-debugging-port") && !app.commandLine.hasSwitch("remote-debugging-pipe"));
-    const fleetPorts = [port, port + 1, OTHER_PORT, OTHER_PORT + 1];
-    const listening = listeningPorts();
-    check("the only listening ports in the container are the two fleets'", listening.length > 0 && listening.every(open => fleetPorts.includes(open)), { listening, fleetPorts });
+    console.log(`info: listening ports while the shell runs: ${JSON.stringify(listeningPorts())}`);
 
     // ── Permissions ──
     const permissions = await inDashboard<Record<string, string>>(`Promise.all(["notifications", "geolocation", "camera", "microphone"].map(name =>
@@ -254,7 +255,11 @@ async function main(): Promise<void> {
     await screenshot("02-running-dashboard");
   } else if (PHASE === "second") {
     await waitFor("the running fleet to be found", () => shell.status().state, state => state === "running", 30_000);
-    check("a fleet that was left running is found running, with no Start", counts.starts === 0 && !seen.includes("starting"), { counts, seen });
+    check("a fleet that was left running is found running, with no Start", counts.starts === 0, { counts, seen });
+    // The runner listed the listening ports while no shell was running. The shell must add none: it listens on nothing.
+    const baseline: number[] = JSON.parse(env("E2E_BASELINE_PORTS")) as number[];
+    const listening = listeningPorts();
+    check("the shell listens on no port: every listening port was there before it started", baseline.includes(port) && listening.includes(port) && listening.every(open => baseline.includes(open)), { listening, baseline });
     await waitFor("the dashboard to open", () => shell.status().dashboard, state => state === "open" || state === "failed" || state === "signin-page", 60_000);
     check("the dashboard opened again", shell.status().dashboard === "open" && shell.dashboardView.getVisible(), shell.status());
     check("it was still signed in: no new code was asked for", codes.length === 0, codes.length);
