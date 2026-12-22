@@ -42,11 +42,12 @@ below). `--extension` means the person's own Chrome: apply those rules. A `--use
 profile someone signs in with. If you cannot tell, ask the person which browser it is, and until then treat it as their
 own Chrome.
 
-**"Only AgEnD connectors":** when the person turns this on for you, AgEnD starts you with its own tools only. Your own
-servers, a browser among them, are left out on purpose. Claude and Codex apply it at every start; an older or resumed
-shared Kiro launch can still load them, so the rule is yours to keep either way: do not use, add or start a browser
-server to get around it. Ask the person instead. If you added a server and its tools are still missing after a restart,
-this is the likely reason.
+**"Only AgEnD connectors":** when the person turns this on for you, AgEnD tries to start you with its own tools only, so
+your own servers, a browser among them, are left out on purpose. It cannot always: an organization's managed settings,
+a Codex setup it cannot fully switch off, or an older or resumed shared Kiro launch can leave some loaded (the agent's
+Settings shows whether it applied). The rule is yours to keep either way: with the switch on, do not use, add or start a
+browser server, even one that still loads. Ask the person instead. If you added a server and its tools are still missing
+after a restart, this is the likely reason.
 
 You need Node.js 20 or later (`npx`) where the server runs (not for Docker). Add the server under the name
 `playwright`, then ask to be restarted (`restart_instance` with your own name, or ask General): new MCP servers load when
@@ -64,8 +65,8 @@ The commands below are for Claude. The server part (after `--`) is the same for 
   account; other agents on the same account and folder get it too.
 - **Codex:** AgEnD rebuilds each Codex agent's `config.toml` at every start from the Fleet's shared Codex config
   (`$CODEX_HOME/config.toml`, by default `~/.codex/config.toml`), so a plain `codex mcp add` is lost at the next start.
-  Add it to the shared config, which gives it to the Codex agents of the Fleet (not to one with "Only AgEnD connectors"
-  on). Ask the user first:
+  Add it to the shared config, which gives it to the Codex agents of the Fleet (one with "Only AgEnD connectors" on must
+  not use it, even if it loads). Ask the user first:
   `CODEX_HOME="$HOME/.codex" codex mcp add playwright -- <server>` (use the Fleet's own `CODEX_HOME` if it runs with one).
 - **Kiro, agy and grok:** add an entry under `mcpServers` in the CLI's own file. AgEnD keeps your entries when it writes
   its own: Kiro `~/.kiro/settings/mcp.json` (or `.kiro/settings/mcp.json` in your folder), agy `~/.gemini/config/mcp_config.json`, grok `.mcp.json` in your folder. For example:
