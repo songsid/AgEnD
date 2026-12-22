@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type Database from "better-sqlite3";
-import { hasInterruptedExecution, type WorkingStateSnapshot, type WorkingStateReference } from "./working-state-journal.js";
+import { authoritativeIdleStop, hasInterruptedExecution, type WorkingStateSnapshot, type WorkingStateReference } from "./working-state-journal.js";
 import type { MemoryPressureSnapshot } from "./memory-pressure.js";
 
 export const WORKING_RECOVERY_KIND = "working_recovery";
@@ -23,6 +23,7 @@ export interface RecoveryLive {
   legacyPending: boolean;
   legacyCovered: boolean;
   nativeWork: boolean;
+  unverifiedContinue?: boolean;
   freshChoice?: boolean;
   crashLoopFresh?: boolean;
   cancelled: boolean;
@@ -33,10 +34,10 @@ export type RecoveryVerdict = { outcome: "deferred" | "excluded"; reason: string
 const taskMetadataOnly = (snapshot: WorkingStateSnapshot) => !hasInterruptedExecution(snapshot) && !snapshot.observation.turn;
 const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
-export function buildWorkingRecoveryPrompt(tasks: WorkingStateReference[], cause: RecoveryCause, advisory: boolean): string {
+export function buildWorkingRecoveryPrompt(tasks: WorkingStateReference[], cause: RecoveryCause, advisory: boolean, unverified = false): string {
   const ids = tasks.filter(r => r.kind === "task").slice(0, 16).map(r => r.id);
   return `[system:working-recovery] Interrupted work; observed cause: unknown interruption${cause === "unknown_interruption" ? "" : `; prior requested action: ${cause}`}. `
-    + (advisory ? "Advisory: background state is unknown. " : "")
+    + (unverified ? "Advisory: AgEnD could not confirm this is the same conversation. " : advisory ? "Advisory: background state is unknown. " : "")
     + `Task references: ${JSON.stringify(ids)}. Inspect existing jobs, processes, worktrees, receipts and each current card first. `
     + "Continue only unfinished work still assigned to you, then report normally. Never restart a command or re-send a delegation blindly; do not replay the original request. "
     + "This is one informational continuation for this work episode.";
@@ -60,9 +61,13 @@ export function decideWorkingRecovery(episode: RecoveryEpisode, live: RecoveryLi
   if (live.stopped) return { outcome: "excluded", reason: "session_oom_stopped" };
   if (live.cancelled) return { outcome: "excluded", reason: "cancelled" };
   if (previous.configuration !== live.configuration) return { outcome: "excluded", reason: "configuration_changed" };
-  if (!previous.sessionId || !live.sessionId) return { outcome: "deferred", reason: "session_unknown" };
+  // Only a successful Antigravity --continue launch permits an id-less
+  // advisory. Never extend that exception to a missing pin on another CLI.
+  const advisoryOnly = previous.backend === "antigravity" && live.unverifiedContinue === true
+    && !previous.sessionId && !live.sessionId;
+  if (!advisoryOnly && (!previous.sessionId || !live.sessionId)) return { outcome: "deferred", reason: "session_unknown" };
   if (live.freshChoice) return { outcome: "excluded", reason: "fresh_session_choice" };
-  if (previous.sessionId !== live.sessionId && !live.crashLoopFresh) return { outcome: "excluded", reason: "session_changed" };
+  if (previous.sessionId !== live.sessionId && !(previous.backend === "claude-code" && live.crashLoopFresh)) return { outcome: "excluded", reason: "session_changed" };
   if (live.legacyPending) return { outcome: "deferred", reason: "legacy_pending" };
   if (previous.turn || live.legacyCovered || snapshot.references.some(r => r.kind === "owed")) {
     return { outcome: "excluded", reason: "legacy_owned" };
@@ -77,11 +82,17 @@ export function decideWorkingRecovery(episode: RecoveryEpisode, live: RecoveryLi
     if (current.version !== ref.version) return { outcome: "excluded", reason: "task_changed" };
     tasks.push(ref);
   }
-  if (!tasks.length) return { outcome: "excluded", reason: "no_unfinished_task" };
+  if (!tasks.length) return { outcome: "excluded", reason: advisoryOnly ? "session_unverifiable" : "no_unfinished_task" };
   if (live.nativeWork) return { outcome: "excluded", reason: "native_reengaged" };
   if (live.paused || !live.idle) return { outcome: "deferred", reason: "not_idle" };
   if (live.background === true) return { outcome: "deferred", reason: "background_running" };
-  return { outcome: "ready", tasks, advisory: live.background === null };
+  return { outcome: "ready", tasks, advisory: advisoryOnly || live.background === null };
+}
+
+function admissionReason(row: RecoveryEpisode, advisory: boolean): string {
+  if (!advisory) return "outbox_owned";
+  return row.snapshot.observation.backend === "antigravity" && !row.snapshot.observation.sessionId
+    ? "advisory_session_unverified" : "advisory_background_unknown";
 }
 
 /** Authoritative recovery state on the SAME SQLite connection as the outbox. */
@@ -122,7 +133,7 @@ export class WorkingRecoveryStore {
   }
   discover(instance: string, snapshot: WorkingStateSnapshot, group = snapshot.managerBootId): void {
     if (!hasInterruptedExecution(snapshot)) {
-      if (snapshot.reason === "before_stop" && snapshot.observation.executionState === "idle" && !snapshot.observation.turn) {
+      if (authoritativeIdleStop(snapshot)) {
         this.db.transaction(() => {
           const current = this.get(instance);
           if (!current || current.outcome === "admitted") return;
@@ -200,9 +211,9 @@ export class WorkingRecoveryStore {
       if (this.db.prepare("SELECT 1 FROM working_recovery_receipts WHERE episode_key=?").get(episode.key)) return false;
       const deliveryId = insert();
       this.db.prepare("UPDATE working_recovery_episodes SET outcome='admitted',reason=?,delivery_id=? WHERE instance_name=? AND episode_key=?")
-        .run(advisory ? "advisory_background_unknown" : "outbox_owned", deliveryId, episode.instance, episode.key);
+        .run(admissionReason(episode, advisory), deliveryId, episode.instance, episode.key);
       this.db.prepare("INSERT INTO working_recovery_receipts VALUES(?,'admitted',?)")
-        .run(episode.key, advisory ? "advisory_background_unknown" : "outbox_owned");
+        .run(episode.key, admissionReason(episode, advisory));
       this.clearPrior(episode);
       return true;
     })();
@@ -220,7 +231,9 @@ export interface WorkingRecoveryDependencies {
   card: (id: string) => RecoveryCard | undefined | null;
   laneFree: (instance: string) => boolean;
   admit: (episode: RecoveryEpisode, tasks: WorkingStateReference[], advisory: boolean) => boolean;
-  log: (episode: RecoveryEpisode, outcome: string, reason: string) => void;
+  log: (episode: RecoveryEpisode, outcome: string, reason: string, sessions: {
+    previousSessionPresent: boolean; liveSessionPresent: boolean; sameSession: boolean | null;
+  }) => void;
 }
 
 /** No spawn or native probes. Missing prerequisites leave the durable candidate deferred. */
@@ -241,22 +254,29 @@ export class WorkingRecoveryCoordinator {
     this.normalAt ??= now;
     return this.readyAt !== null && now - this.readyAt >= RECOVERY_STABLE_MS && now - this.normalAt >= RECOVERY_NORMAL_MS;
   }
-  verdict(episode: RecoveryEpisode): RecoveryVerdict {
+  verdict(episode: RecoveryEpisode, live = this.deps.live(episode.instance)): RecoveryVerdict {
     if (this.deps.store.cancelled(episode.instance, episode.snapshot)) return { outcome: "excluded", reason: "cancelled" };
-    return decideWorkingRecovery(episode, this.deps.live(episode.instance), this.deps.enabled(episode.instance), this.deps.card);
+    return decideWorkingRecovery(episode, live, this.deps.enabled(episode.instance), this.deps.card);
   }
   tick(): void {
     if (!this.stable()) return;
     for (const row of this.deps.store.list()) {
       if (row.outcome !== "deferred") continue;
-      const verdict = this.verdict(row);
+      const live = this.deps.live(row.instance);
+      const verdict = this.verdict(row, live);
+      const before = row.snapshot.observation.sessionId, after = live?.sessionId;
+      const sessions = { previousSessionPresent: !!before, liveSessionPresent: !!after,
+        sameSession: before && after ? before === after : null };
       if (verdict.outcome !== "ready") {
         this.deps.store.decision(row, verdict.outcome, verdict.reason);
-        if (row.reason !== verdict.reason || row.outcome !== verdict.outcome) this.deps.log(row, verdict.outcome, verdict.reason);
+        if (row.reason !== verdict.reason || row.outcome !== verdict.outcome) this.deps.log(row, verdict.outcome, verdict.reason, sessions);
         continue;
       }
       if (!this.deps.laneFree(row.instance) || this.deps.now() - this.lastAdmittedAt < RECOVERY_PACE_MS) continue;
-      if (this.deps.admit(row, verdict.tasks, verdict.advisory)) { this.lastAdmittedAt = this.deps.now(); this.deps.log(row, "admitted", verdict.advisory ? "advisory_background_unknown" : "outbox_owned"); }
+      if (this.deps.admit(row, verdict.tasks, verdict.advisory)) {
+        this.lastAdmittedAt = this.deps.now();
+        this.deps.log(row, "admitted", admissionReason(row, verdict.advisory), sessions);
+      }
     }
   }
   /** Called again by the local pane writer, including after every awaited prerequisite. */

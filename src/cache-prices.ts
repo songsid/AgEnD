@@ -4,8 +4,8 @@
  * regional uplift: AgEnD's CLIs run on subscriptions, so these are list-price equivalents, not a bill).
  *
  * Claude (platform.claude.com/docs/en/about-claude/pricing): a 5-minute cache write is 1.25x base input, a 1-hour
- * write 2x; a cache hit is 0.1x, except 0.05x on Opus/Sonnet 5.5 and 0.025x on Fable/Mythos 5.1 and 5.2. Haiku 5.5 is
- * priced by prompt length (over 100,000 tokens: the higher row), counting cache reads and writes.
+ * write 2x; a cache hit is 0.1x, except 0.05x on Opus/Sonnet 5.5 and 5.6 and 0.025x on Fable/Mythos 5.1 and 5.2.
+ * Haiku 5.5 is priced by prompt length (over 100,000 tokens: the higher row), counting cache reads and writes.
  * OpenAI (developers.openai.com/api/docs/pricing, …/guides/prompt-caching): on GPT-5.6 and later a cache write is
  * 1.25x uncached input (this table stores that 30-minute rate; the published 12-hour write is 2.5x and is not stored)
  * and the cache lives 30 minutes after its last write or reuse; prompts over 272K input tokens pay the long-context row.
@@ -49,6 +49,8 @@ const TABLE: Record<string, Row> = {
   "claude-mythos-5-1": { rates: [claude(10, 0.25, 50)] },
   "claude-fable-5": { rates: [claude(10, 1, 50)] },
   "claude-mythos-5": { rates: [claude(10, 1, 50)] },
+  // Claude Opus 5.6 / Sonnet 5.6 checked 2026-12-22: https://platform.claude.com/docs/en/about-claude/pricing
+  "claude-opus-5-6": { rates: [claude(4, 0.20, 20)] },
   "claude-opus-5-5": { rates: [claude(4, 0.20, 20)] },
   "claude-opus-5": { rates: [claude(5, 0.50, 25)] },
   "claude-opus-4-8": { rates: [claude(5, 0.50, 25)] },
@@ -57,6 +59,7 @@ const TABLE: Record<string, Row> = {
   "claude-opus-4-5": { rates: [claude(5, 0.50, 25)] },
   "claude-opus-4-1": { rates: [claude(15, 1.50, 75)] },
   "claude-opus-4": { rates: [claude(15, 1.50, 75)] },
+  "claude-sonnet-5-6": { rates: [claude(2, 0.10, 10)] },
   "claude-sonnet-5-5": { rates: [claude(2, 0.10, 10)] },
   "claude-sonnet-5": { rates: [claude(2, 0.20, 10)] },
   "claude-sonnet-4-6": { rates: [claude(3, 0.30, 15)] },
@@ -86,6 +89,8 @@ const TABLE: Record<string, Row> = {
 export function priceKey(model: string | null | undefined): string | null {
   if (typeof model !== "string") return null;
   let id = model.trim().toLowerCase().replace(/\[[^\]]*\]$/, "").replace(/-\d{8}$/, "");
+  // Antigravity can append an effort level. The remaining ID must still match a full table key.
+  id = id.replace(/-(?:low|medium|high|xhigh)$/, "");
   if (id.startsWith("claude-")) id = id.replace(/(\d)\.(\d)/g, "$1-$2");
   return Object.prototype.hasOwnProperty.call(TABLE, id) ? id : null;
 }

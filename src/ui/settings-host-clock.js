@@ -68,7 +68,7 @@ function HostClockCard() {
   const copyCommand = async () => { try { await navigator.clipboard.writeText(view.command); toast(copy('copied')); } catch { toast(view.command); } };
   const auto = view.autoSync ? copy(view.autoSync.on ? 'autoOn' : 'autoOff') : copy('autoUnknown');
   const now = offsetsText(view), failed = result && result.ok === false;
-  return html`<section class="card s-group" id="host-clock" data-host-clock><div class="s-group-head"><h3>${copy('title')}</h3></div>
+  return html`<section class="card s-group" id="host-clock" data-host-clock><div><h3>${copy('title')}</h3></div>
     <div class="s-setting-row"><div class="s-setting-copy"><p data-clock-auto>${auto}</p>${now ? html`<p class="note" data-clock-offsets>${now}</p>` : null}</div>
       ${view.canSet ? html`<button type="button" class="btn btn-sm" data-clock-sync disabled=${busy || view.syncing} onClick=${sync}>${busy ? copy('syncing') : copy('sync')}</button>` : null}</div>
     ${result && !failed ? html`<div role="status" data-clock-result><p>${clockStepText(result.stepMs)}</p>

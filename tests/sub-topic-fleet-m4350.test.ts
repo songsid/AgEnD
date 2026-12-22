@@ -647,3 +647,49 @@ describe("Discord sub-topic proposal buttons", () => {
     expect(h.ctl.proposal(h.id).state).toBe("pending");
   });
 });
+
+it("creates a room child through handleCreate, retains requester identity both ways and shares both caps", async () => {
+  const { fm, dataDir, topic } = fleet();
+  const channel = { type: "discord", id: "primary", group_id: "1", access: { allowed_users: ["admin"] } };
+  fm.fleetConfig.channels = [channel];
+  fm.fleetConfig.channel = channel;
+  const room = { instanceName: "room", channelId: "2", adapterId: "primary", createdAt: "first", restrictedMode: true };
+  fm.classicChannels = {
+    getAll: () => [room], getBackendByInstance: () => "codex", getModel: () => "room-model", isAdmin: () => false,
+    getInstanceByChannel: () => "room", getChannelIdByInstance: (n: string) => n === "room" ? "2" : undefined,
+    getAdapterIdByInstance: () => "primary", getDefaults: () => ({}),
+  };
+  mkdirSync(join(dataDir, "workspaces", "room"), { recursive: true });
+  const ctl = fm.subTopics();
+  Object.assign(ctl.host, { verifyRoom: async () => true, history: () => [], tell: async () => true,
+    paused: () => true, wake: async () => {}, chatLine: vi.fn(), event: vi.fn() });
+  const service = fm.contactService();
+  const person = (userId: string) => ({ platform: "discord", adapterId: "primary", userId, label: userId });
+  service.host.store.inheritOrigin("room", { kind: "human", people: [person("visitor")], receiptIds: [], chain: ["room"] });
+  const start = () => ctl.start({ parent: "room", startedBy: "admin", title: "Plan", discord: false });
+  expect(await start()).toEqual({ child: "room-sub1" });
+  const all = fm.fleetConfig.instances, child = all["room-sub1"];
+  expect(all.room).toBeUndefined();
+  expect(child).toMatchObject({ parent: "room", channel_id: "primary", backend: "codex", model: "room-model",
+    sub_topic: { room: fm.classicSubTopicParent("room").agent_nonce, discord: false } });
+  expect(topic).not.toHaveBeenCalled();
+  expect(service.origin("room-sub1").people).toEqual([person("visitor")]);
+  expect(service.needsApplication("room-sub1")).toBe(true);
+  room.restrictedMode = false;
+  expect(service.needsApplication("room-sub1")).toBe(false);
+  room.restrictedMode = true;
+  service.host.store.inheritOrigin("room-sub1", { kind: "human", people: [person("reader")], receiptIds: [], chain: ["room-sub1"] });
+  child.sub_topic.state = "closing";
+  await ctl.finishClose("room-sub1", "Done");
+  expect(service.origin("room").people).toContainEqual(person("reader"));
+  expect(child.sub_topic.state).toBe("archived");
+  expect(await ctl.reopen("room-sub1")).toEqual({ ok: true });
+  for (let i = 2; i <= 3; i++) all["room-sub" + i] = structuredClone(child);
+  expect(await start()).toMatchObject({ code: "sub_topic_cap_agent", limit: 3 });
+  delete all["room-sub3"];
+  for (let i = 0; i < 8; i++) all["dev-sub" + i] = { parent: "dev", sub_topic: { ...record } };
+  expect(await start()).toMatchObject({ code: "sub_topic_cap_fleet", limit: 10 });
+  child.sub_topic.state = "archived";
+  room.createdAt = "replacement";
+  expect(await ctl.reopen("room-sub1")).toHaveProperty("error");
+});

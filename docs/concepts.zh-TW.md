@@ -20,6 +20,12 @@ AgEnD 只偵測並顯示切換；絕不會因此去改模型或政策。在重�
 - 程式碼：`src/claude-model-observation.ts`、`src/transcript-monitor.ts`、`src/needs-you.ts`。
 - 讀法：`describe_instance(name)` 給精簡的 active-switch 摘要；`detail:true` 再加上有界的 configured／launch／session／last-served metadata。
 
+**Claude 模型切換觀察**（網頁上）：
+
+實例卡片與「詳細資訊 → Runtime」會顯示一行本地化的「原始 → 備援」模型，附上 turn／session 範圍。「詳細資訊」把設定的模型、目前 session 的選擇與最後實際回應的模型分開顯示。紀錄（Log）有一個型別化的切換步驟，assistant 步驟可以顯示它實際回應的模型。這些都是 metadata 的觀察，不是最終答案或政策的保證。
+
+「等你處理」每出現一次新確認的主執行緒切換，就新增一項。重複的 block 與恢復的歷史不會再次通知。新的回應回到設定的原始模型時，這一項就會移除。AgEnD 不會自動切換模型、重新啟動 Agent 或變更 safeguards。刻意的 `/model` 與下一次啟動的 failover 另外處理。沒有解開的 default／plan 別名不會被猜測。觀察紀錄中不會複製任何提示、答案或拒絕的解釋。
+
 ## instance / agent
 
 一個 agent 就是一個 instance：一個 daemon 駕駛一個 CLI、跑在各自的 tmux 窗格裡，有各自的對話紀錄、topic 或房間、工具組。`instance` 是設定與執行時期的用詞（`fleet.yaml` 的 `instances`）；`agent` 是日常用詞。
@@ -36,7 +42,7 @@ AgEnD 只偵測並顯示切換；絕不會因此去改模型或政策。在重�
 使用者的定義（fleet decision 9e3bea6c，「General is the AgEnD administrator」，使用者 2026-11-04）：從 beta.8 起，`general` 工具組拿到完整的 ORCHESTRATION——instance 的新增、刪除、取代、啟動、停止、暫停、喚醒、重啟；template；team；`update_fleet_defaults`；`update_instance_config`；kiro 遷移與對帳工具；`update_decision`；網頁設定——不另加確認。原有的敏感設定（token、存取權與管理員名單）仍由 fleet admin 確認。依使用者 2026-11-09 的決議 36525f1b，General 另有 `get_instance_logs`、`get_fleet_config`、`validate_config`、`list_deployments`，並可經 `update_instance_config` 或 `create_instance` 直接設定其他 agent 的 `tool_set`，不需確認。其他建立者只能在 `create_instance` 與 `deploy_template` 設定 `tool_set`，上限是自己目前的 profile。既有 agent 的 `tool_set` 經 `update_instance_config` 仍只有 General 能改。順序只定義一次（`toolSetRank`）：`full`、`general`、`coordinator`、`worker`、`standard`、`minimal`，權限由高到低。不是 General 的建立者不能給 `full` 或 `general`；自己已經是這兩者的，上限是 `coordinator`。超過上限會被拒絕，並寫明上限。省略 `tool_set` 仍是 `worker`，除非 fleet 預設會把更高的 profile 複製到新 instance 上：上限看的是那個實際 profile。這兩個工具對所有人都拒絕 `skipPermissions`。它取代 2026-09-21 的「dispatcher」說法，隨 beta.8 落地（agy 的 PR）。General 是艦隊的管理 instance——新艦隊的第一個 agent——擁有 General topic。`general_topic: true` 或名字就叫 `general` 的 instance，跑的是 `general` 工具組。
 
 - 能做什麼：使用 coordinator 除了儲存庫租約以外的工具（含唯讀除錯工具），並直接將其他 agent 的 `tool_set` 設為可寫入的工具組：`full`、`standard`、`worker`、`coordinator` 或 `minimal`。
-- 不能做什麼：預設 General 工具組不含 `checkout_repo`、`release_repo`；不能指定由角色決定的 `general` 工具組，也不能經這兩個設定工具傳入 `skipPermissions`。General 不得透過工具修改自己的 `tool_set`（建立操作最後指向自己時也一樣）；人員仍可在設定頁或 fleet.yaml 修改。若管理員明確縮限 General 的工具組，縮限仍生效。這項直接設定的例外僅適用於 portable／本機 agent。原生 Windows 的建立，以及顯示名稱、說明或模型修改，仍需原有的管理員核准；其 `tool_set` 請由人員在主機上的設定頁修改。
+- 不能做什麼：預設 General 工具組不含 `checkout_repo`、`release_repo`。不能指定由角色決定的 `general` 工具組，也不能經這兩個設定工具傳入 `skipPermissions`。General 不得透過工具修改自己的 `tool_set`（建立操作最後指向自己時也一樣）。人員仍可在設定頁或 fleet.yaml 修改。若管理員明確縮限 General 的工具組，縮限仍生效。原生 Windows agent 也包含在內：General 的 create_instance 與 update_instance_config（顯示名稱、說明、模型、`tool_set`）會一次套用，不需 fleet 管理員確認。其他 agent 提出的 Windows 請求，仍須等 fleet 管理員確認（在 General 的卡片上，或管理員的網頁登入已驗證時在「等你處理」裡），而且不能設定 `tool_set`。
 - 程式碼：`src/tool-permissions.ts`、`src/general-instance.ts`、`src/outbound-handlers.ts`。
 - 相關決議：9e3bea6c、36525f1b。
 
@@ -82,7 +88,10 @@ ClassicBot 跑單一 agent 的私聊或群組，由 `classicBot.yaml` 管理—�
 
 - 能做什麼：在房間裡 `/start` 一個 agent 並跟它聊天。
 - 不能做什麼：不能用 fleet topic 的指令；看不到艦隊；未註冊的聊天除非允許 `/start`，否則保持靜默。
+Restricted 房間有獨立的 CLI 防護狀態。**Ready** 表示這次啟動已載入防護，且目前的房間政策已驗證。**restart-required**、**not-covered** 與 **failed** 都不保證原生工具受到保護。目前的初始涵蓋範圍是本機 Linux x64 上的 Claude Code 2.1.295 與 2.1.327（MCP 模式）。公開搜尋與抓取預設仍可用，原生 shell、檔案與子 agent 工具則被拒絕。額外的 MCP 工具需要房間管理員精確選取。屬於擁有者帳號的工具可能耗用該帳號的額度，或以其身分行事。CLI 模式、其他後端，以及未經證實的版本或平台，都會回報為 not covered。這些啟動仍保留一般的原生權限。這條路徑上的受限模式只承諾聯絡核准，不提供 CLI 防護。防護與 AgEnD 的工具上限是政策控制，不是作業系統的行程隔離。WebFetch 會拒絕明顯的非公開 URL 形式。DNS 與轉址不固定，選取的 MCP 工具保留各自的存取權，舊的對話記憶也不會被清除。
 代房間裡的人委派工作時，會保留請求人、承接 Agent 與 correlation 的對應；收到匹配的結果後，在綁定頻道摘要回報並提及原請求人。不相關的同儕報告、閒聊與 FYI 維持靜默。
+
+`/start` 會要求選擇後端與模式：Restricted（受限模式）或 Free（自由模式）。兩者都選了，房間才會建立。對 fleet 管理員來說，Free（建議）／自由模式（建議）排在最前。Restricted／受限模式仍是按鈕，點擊仍必須進行。只有 fleet 管理員能選 Free。其他人只會看到 Restricted，並會被告知為什麼不提供 Free。之後可在房間的設定 → 權限（Permissions）裡修改，或從 General 的聯絡變更卡片修改。已存在的房間維持原狀，直到管理員切換。Restricted 房間中，非管理員的同儕轉交會被扣住，等目標的 Fleet 管理員核准。聯絡核准只授權派送，不授權 worker 之後的行動。原生工具的涵蓋範圍另外回報。General 可以用 `contact_state` 讀取目前狀態，並用 `propose_contact_change` 提議房間模式（`legacy` 即自由模式，不受限）、聯絡票證（可用短 ID），或既有規則的變更。Daemon 會在目標連線的 General 張貼綁定的確認。只有目前有授權的 Discord／Telegram 使用者可以確認。General 永遠不會確認或套用自己的提案。只限主機的目標，請用網頁。
 
 - 程式碼：`src/classic-channel-manager.ts`。
 - 相關決議與議題：`docs/permissions.md`。
@@ -93,7 +102,7 @@ ClassicBot 跑單一 agent 的私聊或群組，由 `classicBot.yaml` 管理—�
 
 - 能做什麼：聊天艦隊能做的事都能做，只是入口是 `/ui` 而不是聊天。
 - 不能做什麼：沒有聊天輸入；沒有 `/web revoke`（根本沒有 `/web`）——它的 Notice 會寫主機上的做法：把每個瀏覽器都登出。
-- 程式碼：`src/web-only-fleet.ts:10-22`；`src/fleet-manager.ts:7807-7808`。
+- 程式碼：`src/web-only-fleet.ts:10-22`、`src/fleet-manager.ts:1132-1141`（WEB_ONLY_REPLY_SINK：沒有聊天平台的艦隊，回覆會顯示在網頁聊天中）。
 - 相關決議與議題：28c2d3a3。
 
 ## host owner / operator（主機擁有者／操作者）
@@ -101,10 +110,11 @@ ClassicBot 跑單一 agent 的私聊或群組，由 `classicBot.yaml` 管理—�
 AgEnD 電腦上的那個人。在純網頁艦隊裡，就是在這台電腦上跑 `agend web --code` 的那個 session（`HOST_OPERATOR`）：它確認自己的授權、回答自己的提問。從外面用驗證器 App 的 TOTP 碼登入的瀏覽器（見「connections from outside」）同樣是已驗證的擁有者，授權相同，每次請求都會重新檢查。
 
 - 能做什麼：確認網頁授權、登入、批准指名要主機操作者的事。在純網頁艦隊裡，已驗證的擁有者——在這台電腦上，或從外面用驗證器登入——還可以核准新裝置（裝置代碼登入）、登出其他裝置。
-- 不能做什麼：不能從別台電腦冒充操作者，但從外面用驗證器登入的擁有者除外；session 被撤銷或過期後也不行。設定、重新綁定或移除驗證器只能在這台電腦上進行。
-- 程式碼：`src/authority/web-authority.ts`（`HOST_OPERATOR`）；`src/fleet-manager.ts:2056-2060`；`src/locale.ts:1505-1506`。
+- 不能做什麼：不能從別台電腦冒充操作者，但從外面用驗證器登入的擁有者除外。session 被撤銷或過期後也不行。設定、重新綁定或移除驗證器，各由已登入的管理員自己負責（絕不能替別人做），且要透過直連進行（絕不能經由連結）。在自己的開關開著時，離開這台電腦就需要目前的驗證碼。在純網頁艦隊上，外部連線及其開關仍屬於這台電腦。
 - 威脅模型（64a289a0）：和 fleet 同一個作業系統使用者執行的程式，視為擁有者本人。它讀得到 `web.token`、能自己產生這個 session，本來也能修改 `fleet.yaml`。AgEnD 防範的是遠端的人、其他作業系統使用者、公開連結、訪客與 CSRF，詳見 `docs/SECURITY.zh-TW.md#威脅模型`。
-- 相關決議與議題：28c2d3a3、64a289a0、#3165、#3327。
+- 確認被扣住的設定變更（AGEND-122，upstream #3486 R1）：這是角色，不是每個瀏覽器的證明。已登入網頁 cookie session 的人類 fleet 管理員，從儀表板能到達的任何地方（這台電腦、直接的區網或 tailnet 連線，或開啟了選項的連結）都可以按「立即套用」，套用各類變更，不論是聊天 fleet 還是純網頁 fleet。Agent、訪客、header token 與已配對的 Windows PC 都不會確認。每位管理員可以為自己的確認要求更多：自己的驗證器，以及自己的「要求我的驗證碼」開關（每位管理員各自設定，保存在 App 裡，不在 fleet.yaml）。若不在這台電腦上，他的每項變更都要用他自己 App 的新驗證碼，綁定到那一項變更、只能用一次，並沿用從外面登入的錯誤次數限制，稽核紀錄為「Authenticator code」。涉及開啟連結的變更，絕不經由連結確認。任何人都不能設定、變更或關閉另一位管理員的 App。每次設定與開關都會在 fleet 張貼 Notice。「只有這台電腦能授權」仍指 AgEnD 電腦自己的瀏覽器，範圍是整個 fleet。遠端確認會開啟連結或變更機密的設定時，會張貼一則 Notice。參見 `docs/SECURITY.zh-TW.md`。
+- 程式碼：`src/authority/web-authority.ts`（`HOST_OPERATOR`、`hostSessionHere`）、`src/fleet-manager.ts:2056-2060`、`src/locale.ts:1505-1506`、`src/fleet-manager.ts`（`settingsSelfConfirmation`、`settingsCodeSession`、`settingsTotpConfirm`，角色規則是 `src/authority/settings-role.ts`）。
+- 相關決議與議題：28c2d3a3、64a289a0、#3165、#3327、#3352。
 
 ## fleet admin（`admin_users`）
 
@@ -112,16 +122,29 @@ AgEnD 電腦上的那個人。在純網頁艦隊裡，就是在這台電腦上�
 
 - 能做什麼：管理員限定的指令、確認敏感變更、管理存取權。
 - 不能做什麼：沒列名就什麼都不行——空名單等於誰都不給；開放存取或持久化聊天授權本身不授予這個角色（`docs/SECURITY.md:13`）。
-- 程式碼：`src/config-validator.ts:368-376`、`:677`。
+- 程式碼：`src/config-validator.ts:385-393`（空的 `allowed_users` 不授予任何人）。
 - 相關決議與議題：—
+
+## Hub 管理員與 Manage joining（管理加入方式）
+
+Hub 管理員在**管理**頁面裡管理該 Hub 的角色與設定。這項權限只限於該 Hub。**管理加入方式**（`join.manage`）讓角色持有者管理 Fleet 邀請與加入碼。編輯**允許清單**需要 Hub 管理員權限。
+
+- 程式碼：`src/hub/roles/authority.ts`、`src/ui/hub-roles-strings.js`。
+
+## Hub room asker identity（Hub 房間提問者身分）
+
+Hub 問題可以附帶一個已驗證的提問者身分，範圍限於該房間與該問題，前提是兩端都支援。它用來辨識是誰提問，不授予 Fleet 管理員或本機 go-ahead 的權限。
+
+- 程式碼：`src/hub/room-asker-identity.ts`、`src/hub/member/room-asker-store.ts`。
 
 ## guest（網頁訪客）
 
 不是艦隊管理員、拿訪客碼登入儀表板的人（`web.guests`，#1920）。訪客只能看到被授權的 agent，且限於它在聊天裡本來就能用的。
 
 - 能做什麼：跟被授權的 agent 聊天；用 `/web revoke` 只登出自己的 session。
+  「信任」等級的訪客（#2855）另外可以唯讀檢視（View）那些 agent：對 Claude Code 而言，包含它先前的對話與工具結果，與任何可以開啟 View 的人相同（#3069）。
 - 不能做什麼：管理員路由、Notice、用量報告，以及艦隊對訪客關閉的一切。
-- 程式碼：`src/config-validator.ts:738-740`。
+- 程式碼：`src/config-validator.ts:859-862`（`validateWebGuests`）。
 - 相關決議與議題：#1920。
 
 ## tool set / tool profile（`full`、`coordinator`、`general`、`worker`、`standard`、`minimal`）
@@ -138,14 +161,14 @@ AgEnD 電腦上的那個人。在純網頁艦隊裡，就是在這台電腦上�
 - 程式碼：`src/tool-permissions.ts:30-155`。
 - 相關決議與議題：#804。
 
-## Needs you（需要你）
+## Needs you（等你處理）
 
-儀表板的 `/ui/needs` 佇列加上 `needs_you` 設定：停下來等人的事項——權限提問、用量上限暫停、agent 不能代答的對話框、未確認的送達。
+儀表板的 `/ui/needs` 佇列加上 `needs_you` 設定：停下來等人的事項——權限提問、用量上限暫停（每個 AI 帳號在「AI 帳號」下合併成一行，可展開列出暫停中的 Agent，按「知道了」可隱藏，直到狀態改變或過了 24 小時）、agent 不能代答的對話框、未確認的送達。
 
-- 能做什麼：逐項確認。
+- 能做什麼：逐項確認（或對因額度暫停的 Agent，按「知道了」依帳號隱藏）。
 - 不能做什麼：agent 不能代人回答。
-- 程式碼：`src/config.ts:284-293`；`src/web-api.ts`（`/ui/needs/ack`）；`src/daemon.ts:1564`、`:2071`、`:9888`。
-- 相關決議與議題：—
+- 程式碼：`src/config.ts:309-317`（`needsYouConfig`）、`src/web-api.ts`（`/ui/needs/ack`）、`src/needs-you.ts`、`src/needs-you-hub.ts`、`src/daemon.ts:1564`、`:2071`、`:9888`。
+- 相關決議與議題：#5607
 
 ## 危險指令防護
 
@@ -173,22 +196,28 @@ AgEnD 也會在 Claude Code、Codex 或 OpenCode 2 的 Agent 交給 shell 工具
 - 程式碼：`src/fleet-manager.ts`（`requestContextBlockers`、`requestContextUncertainGroups`）；`src/delivery-outbox.ts`（`REQUEST_CONTEXT_UNCERTAIN_NO_CONTACT_SQL`、`acknowledgeRequestContextLegacyDeliveries`）；`src/ui/request-context-control.js`。
 - 相關決議與議題：M-3963（#4638）、M-3965、M-3896、S-274。
 
+## General 聯絡變更提案
+
+被扣住的 Agent 訊息，或從 ClassicBot 房間發給 Agent 的訊息，也會在目標的 Discord 或 Telegram General 裡出現它自己的卡片，附有 **核准這一次**（Approve once）與 **拒絕**（Decline）。只有有權決定的人才能按（其他人會被告知，卡片保留）。在別處決定它（網頁或另一張卡片），會關閉這張卡片。下面的提案是另一條路徑：General 會張貼一張卡片，由管理員按 **確認**（Confirm）。
+
+General 可以呼叫 `contact_state`（唯讀）查看被扣住的訊息、規則、房間模式與限制的來源，也可以用結構化的 `change` 呼叫 `propose_contact_change`：房間 `mode`（`restricted` 或 `legacy`，後者即不受限）、`ticket-decision`（票證 ID 或人看到的 9 碼短 ID，核准這一次或拒絕，可選擇精確的原始人員鍵與到期時間或次數）、`grant-adjust`（只調整到期時間或次數），或 `grant-revoke`。被拒絕時會說明原因與下一步。Daemon 會凍結目前的 revision 與身分，並在目標連線的 Discord／Telegram General 張貼自己的確認。已授權的人必須按下確認。工具呼叫、引用的核准，或 General 自己的按鈕都不會套用它。卡片五分鐘後過期。revision、route 或 incarnation 改變，就需要新的提案。未知來源只能核准這一次。只限主機的目標，以及沒有平台路由的情況，請用網頁的權限／授權。聯絡核准不會限制接收 Agent 之後的行為。
+
 ## Notices（通知）
 
 純網頁艦隊的 Notices 動態（`/ui/notices`）——General 本來會在聊天裡說的話，留存、推送、列出。只有管理員看得到，訪客不行。
 
 - 能做什麼：列出、標為已讀。
 - 不能做什麼：訪客不能讀；有聊天的艦隊這裡是空的，因為 General 會直接說。
-- 程式碼：`src/web-api.ts:2346-2349`；`src/fleet-manager.ts:7807-7808`。
+- 程式碼：`src/web-api.ts:3391-3399`（`GET /ui/notices/list`、`POST /ui/notices/seen`，#2910 D2）、`src/web-notices.ts:2-7`。
 - 相關決議與議題：#2910 D2。
 
 ## delivery：✅ 👀 ❌、「uncertain」、queued hand-off（#3030）
 
-頻道訊息的狀態表情，由送達的 daemon 驅動：⏳ 排隊中（CLI 在忙，先等）、👀 已送達（貼上並送出 Enter，agent 收到了）、✅ 已確認（觀察到處理中，或原生佇列交接成功）、❌ 失敗（視窗沒了、重試用完）。跨 instance 的列多了兩種狀態：`uncertain`——證據不足以判斷，所以絕不重送，也絕不拿它當同意轉交；queued hand-off（#3030）——交給後端原生佇列的訊息，會盯著 transcript 看，等某個 turn 把它吃掉就 ✅，一直沒被吃就 ❌。
+頻道訊息的狀態表情，由送達的 daemon 驅動：⏳ 排隊中（CLI 在忙，先等）、👀 已送達（貼上並送出 Enter，agent 收到了）、✅ 已確認（觀察到處理中，或原生佇列交接成功）、❌ 失敗（視窗沒了、重試用完）。跨 instance 的列多了兩種狀態：`uncertain`——證據不足以判斷：它可能已經送達，所以要先查證，再確認（只有顯示 `failed` 才重送），也絕不拿它當同意轉交。queued hand-off（#3030）——交給後端原生佇列的訊息，會盯著 transcript 看，等某個 turn 把它吃掉就 ✅，一直沒被吃就 ❌。
 
 - 能做什麼：一眼看出訊息走到哪一步。
 - 不能做什麼：不能證明授權。收據只證明 CLI 收到了那些位元組，不證明人批准了那件事——不可逆的操作前，先驗證人的收據。
-- 程式碼：`src/daemon.ts:7907-7913`、`:2450-2545`；`docs/delivery-verification.md`。
+- 程式碼：`src/queued-handoffs.ts`、`src/web-notices.ts`、`docs/delivery-verification.md`。
 - 相關決議與議題：#3030、7244b130、954e5e96。
 
 ## schedule（排程）
@@ -209,12 +238,20 @@ AgEnD 也會在 Claude Code、Codex 或 OpenCode 2 的 Agent 交給 shell 工具
 - 討論串：卡片上每則留言都有 ⋯ 選單——回覆（回覆掛在它底下）、反應、編輯（只有作者）、解決討論串、複製、複製連結、刪除——留言框也會說這則留言要給誰（預設是負責人；`@<名稱>` 照樣可用）。回覆會通知被回覆那則的作者；編輯只會喚醒新文字比舊文字多 `@` 的 instance；反應、解決、刪除都不叫醒任何人。agent 用 `reply_to` 回覆，用 `edit_comment` 修改自己的留言。
 - 關注卡片：派出這張卡的 instance、關注它的 instance（`task watch`）以及它所屬專案的專案負責人（沒有就用 `defaults.task_board.leader`），在卡片完成、進入待確認、被退回、卡住或換負責人時會收到一則 `[Task board]` 通知——做出改變的人自己不會收到，留言也不算。只有需要你時才介入。`defaults.task_board.progress_wakes: false` 可關閉；agent 在同一張卡上來回改 6 次之後就不再通知關注者，直到使用者動了這張卡。
 - 不能做什麼：不能代替人的共識——blocked 的卡還是要等人（或 dispatcher）回答。
-- 程式碼：`task` 工具（`src/channel/mcp-tools.ts:79-80`）。
+- 角色與專案（#3195。使用者的決議 9af8d799，2026-11-06）：Agent 可以建立專案（`create_project`：名稱、說明），並用專案的 id 把主任務移入、移到另一個專案或移出專案（`update` 帶 `project`，或用 `move_project` 一次移多張，每張卡各自處理），前提是它有權編輯那張卡：未指派、指派給它、由它建立，或由它派出。已封存的專案會被拒絕。子任務跟著主任務走，不會單獨移動。專案的負責人、改名與封存仍屬於人，人可以做以上所有事。在此之前，建立專案與把主任務移進或移出專案，只有人能做。
+- CLI 模式（`agent_mode: cli`，沒有 MCP server）時，同樣的動作與欄位是 `agend-agent task …` 指令：create、list、get、claim、done、update、move、comment、mine、projects、create-project、move-project、watch、unwatch。工具的每個欄位都是一個旗標（`--project`、`--parent`、`--acceptance`、`--check`、`--version` 等）。艦隊用與工具呼叫相同的規則判斷它們（誰能編輯卡片、過時的 `version`、一次一張卡、工具組），所以 CLI agent 能做的事，與 MCP agent 完全相同。
+- 程式碼：`task` 工具（`src/channel/mcp-tools.ts:90`）。命令列（`src/agent-cli.ts` 的 `taskArgs`）。
 - 相關決議與議題：—
 
 ## decision（決議）
 
-記錄下來的共識（`post_decision`、`list_decisions`），範圍是某個專案目錄或整個艦隊。決議是艦隊記住「為什麼」的地方，用 `list_decisions` 讀。
+記錄下來的共識（`post_decision`、`list_decisions`）。決議是艦隊記住「為什麼」的地方，用 `list_decisions` 讀。每則決議都有一個範圍：
+
+- **team**：一個 team（fleet.yaml 的 `teams`）裡的每位成員，不論在哪裡工作。列出與每次啟動時都會讀取成員名單，所以加入或離開 team 不需要重新張貼。這是 team 成員張貼時的預設範圍。同時屬於多個 team 的張貼者要指定一個。
+- **project**：只限這個工作目錄。這是不屬於任何 team 的張貼者的預設範圍。
+- **fleet**：艦隊的每個 instance。只用於每個 team 都要遵守的規則。
+
+Instance 的 Active Decisions 是艦隊範圍的決議、它所屬 team 的決議，以及它自己目錄的決議。
 
 - 能做什麼：把 agent 與人之後會參考的共識記下來。
 - 不能做什麼：不能自己執行——從來不讀它的程式碼，不受它約束（見「不一致之處」）。
@@ -223,7 +260,7 @@ AgEnD 也會在 Claude Code、Codex 或 OpenCode 2 的 Agent 交給 shell 工具
 
 ## 用量工具
 
-`get_usage`（或 `agend-agent usage`）預設是精簡的帳號列：方案、用量百分比與相對重置時間、廠商回報的綁定區間、快取／過期提示，以及 Codex 的重置票券／點數。沒有綁定證據就不猜。用 `detail: true`（CLI `--detail`）拿包含容量與在地化資訊 的完整 JSON，平常不要拿。共用容量的註腳只寫一次。`get_usage_report` 的每列和總計預設只含 `key`、`total`、`cacheRead`、`output`、`requests` 和 `amount`。金額是 API 等值。用 `detail: true` 查看實例、模型、帳號和後端清單、速度及標記。說明估算或計價範圍前請先確認標記。兩種模式的讀取權限相同。網頁用量與 `/usage` 不變。
+`get_usage`（或 `agend-agent usage`）預設是精簡的帳號列：方案、用量百分比與相對重置時間、廠商回報的綁定區間、快取／過期提示，以及 Codex 的重置票券／點數。沒有綁定證據就不猜。用 `detail: true`（CLI `--detail`）拿包含容量與在地化資訊 的完整 JSON，平常不要拿。共用容量的註腳只寫一次。`get_usage_report` 的每列和總計預設只含 `key`、`total`、`cacheRead`、`output`、`requests` 和 `amount`。金額是 API 等值。用 `detail: true` 查看實例、模型、帳號和後端清單、速度及標記。說明估算或計價範圍前請先確認標記。兩種模式都保留呼叫者的範圍。網頁用量與 `/usage` 不變。
 
 管理員的 `/status` 表列出 instance、backend、帳號設定檔、模型、上下文、effort 與執行狀態，沒有費用欄。用量報告保留它的金額。
 
@@ -231,7 +268,7 @@ AgEnD 也會在 Claude Code、Codex 或 OpenCode 2 的 Agent 交給 shell 工具
 
 ## credential profile（憑證設定檔）
 
-某個 backend 的具名憑證組（`CREDENTIAL_HOMES`），讓一個艦隊能用多個帳號做事。`/login <backend> <profile>` 登入某個設定檔；能從聊天裡登入的 backend 只有一部分。
+某個 backend 的具名憑證組（`CREDENTIAL_HOMES`），讓一個艦隊能用多個帳號做事。`/login <backend> <profile>` 從聊天為某個設定檔登入，但只限 Claude Code、Codex 與 Kiro。Antigravity（agy）也有具名帳號，但只能從儀表板連接（設定 →「AI 帳號與金鑰」→「帳號」），聊天中的 `/login agy` 不支援。
 
 - 能做什麼：按 instance 或 backend 分開帳號。
 - 不能做什麼：不能跨 backend 共用——設定檔屬於它 backend 的家。
@@ -239,6 +276,14 @@ AgEnD 也會在 Claude Code、Codex 或 OpenCode 2 的 Agent 交給 shell 工具
 - MCP：`list_instances` 與 `describe_instance` 回傳 `credential_profile`，值相同；沒有設定檔的 backend 為 null。`list_instances({ credential_profile })` 依完全相同的值篩選（`"default"` 即共用登入），摘要層以 `by_profile` 計數。
 - 程式碼：`src/backend/credential-profile.ts:5-13`、`:266-295`。
 - 相關決議與議題：—
+
+## managed Claude credentials（設定 →「AI 帳號與金鑰」）
+
+**受管的 Claude 憑證（M-3419）**：「帳號」→「連接帳號」（也可從「等你處理」→「連接帳號」）提供既有的訂閱登入、用 setup-token 取得的權杖，或 Anthropic API 金鑰。貼上與移除已儲存的憑證，需要本機儀表板，以及目前已驗證的管理員，即使一般的訂閱登入可以透過公開連結進行。絕不要把金鑰或權杖放進聊天、Agent 的工具呼叫或提案裡。數值會加密保存。按「儲存」不會發出模型請求，會回報 saved-unverified（已儲存、未驗證）。來源類別的檢查不等於供應商驗證。一次新的、正常成功、綁定到目前啟動、設定檔與憑證 revision 的請求，會把它標為 Verified（已驗證）並附上時間。401 或 403 會顯示 Needs replacement（需要替換憑證）。網路或未確認的錯誤保持 Unknown（未知），不代表憑證無效。不會另外發送模型請求。替換、移除或變更來源，會清除這個標記。已儲存的憑證會隱藏先前的訂閱身分與用量表。在 Linux 與 Windows 上，setup-token 連接（包括 Default）可以另外有一組用於訂閱額度的「用量登入」。Agent 一律使用 setup-token。替換或移除 Default 的權杖，會斷開它的用量綁定。若用量登入過期，請到 AI 帳號重新登入。自動檢查不發送模型請求。變更已使用的設定檔時，會列出受影響的使用者。提交前需要閒置的本機窗格，且舊窗格要確定已退役。忙碌、暫停或未知的使用者會被拒絕，失敗的重新啟動會列出。移除已儲存的值後，設定檔保持未連接。明確選擇「訂閱」會切回它原生的登入。設定檔與對話的指派保留不變。刪除設定檔前，必須先移除受管的機密。移除 AgEnD 保存的副本，不會在 Anthropic 撤銷它。啟動器會清除環境中的憑證，並使用私有的 API 金鑰輔助程式，或只限子行程的 setup-token 環境。不支援組織管理的 Claude 設定。同一 OS 使用者的 Agent 與 runtime 機密不隔離。
+
+使用權杖方式時，**幫我取得權杖**（Get a token for me）會在本機開啟一個私人的瀏覽器登入。在這台電腦上，以 `agend web` 登入的管理員也能使用**幫我取得權杖**。它有 10 分鐘的「連接帳號」期限，並會自行清除。只有安全的登入控制項會送到頁面，印出的權杖在清除後直接進入加密儲存。取消或逾時不會改變所選的來源。若無法確定是否已儲存，重試前請先讀取帳號狀態。此流程不發出模型請求。
+
+在固定連結上，透過 Discord 或 Telegram 授權過瀏覽器的管理員，也能使用**幫我取得權杖**。替換開始時，以及新權杖儲存時，AgEnD 會私訊你。貼上憑證仍需要本機儀表板。
 
 ## native Windows agent / paired PC / runtime
 
@@ -257,7 +302,7 @@ AgEnD 今天跑在 Linux 與 macOS 上（Windows 上是跑在 WSL 裡，桌面�
 
 - 能做什麼：不用聊天帳號也能看儀表板（搜尋、用量報告、辦公室分享，有開才有）。
 - 不能做什麼：需要直連儀表板的管理介面不行（訪客、網頁授權、儀表板自己的網頁設定）。
-- 程式碼：`src/config-validator.ts:424-429`；`src/office-share-service.ts:6`（quick 通道 429）；`src/public-preview.ts:4-5`。
+- 程式碼：`src/config-validator.ts:457-460`、`src/office-share-service.ts:6`（quick 通道 429）、`src/public-preview.ts:4-5`。
 - 相關決議與議題：`docs/named-tunnel.md`。
 
 ## connections from outside（開放外部連線，僅 alpha）
@@ -265,7 +310,7 @@ AgEnD 今天跑在 Linux 與 macOS 上（Windows 上是跑在 WSL 裡，桌面�
 `origin/release/2.3.5-alpha`：純網頁艦隊可以對網際網路打開自己——「Allow connections from outside」——外面瀏覽器用驗證器 App 的 TOTP 碼登入（#3008；fleet decision 0471da59）。只要這個開關開著、而且「Only this computer can authorize」關著，這樣登入的瀏覽器就是已驗證的擁有者，與主機操作者相同。
 
 - 能做什麼（alpha）：不用操作者自己架通道，也能從外面打開儀表板；用驗證器 App 的碼登入，並以已驗證擁有者的身分核准新裝置、登出其他裝置（維護者裁定，#3165）。
-- 不能做什麼：main 上今天不能用——僅 alpha；設定、重新綁定或移除驗證器（只能在這台電腦上進行）。
+- 不能做什麼：main 上今天不能用——僅 alpha。設定、重新綁定或移除驗證器（各由已登入的管理員自己負責，透過直連進行，不經由連結，外部連線及其開關仍屬於這台電腦）。
 - 另（#3486）：還沒登入的瀏覽器可以用某位管理員自己的 App 登入成那位管理員（`/auth/totp`，只帶 6 位數驗證碼——由伺服器判斷是誰的；`TOTP_SIGNIN_OVER_PUBLIC_LINK`）；詳見 SECURITY.zh-TW.md。
 - 程式碼（alpha 分支）：`src/auth-api.ts`（`/auth/totp`）；`src/authority/web-authority.ts`；`src/fleet-manager.ts`（`deviceApprovalOwner`）。
 - 相關決議與議題：#3008、#3165、fleet decision 0471da59。
@@ -275,6 +320,8 @@ AgEnD 今天跑在 Linux 與 macOS 上（Windows 上是跑在 WSL 裡，桌面�
 web session 是登入的瀏覽器（直連儀表板、區網、tailnet，或 opt-in 的連結）。session 要帶上帳號的授權——訊息顯示為 `@web:v`——必須該帳號先在 Discord 或 Telegram 上確認過（#1939）；訪客 session 永遠沒資格。Agent 檢查 `web-verified` 收據，跟 Discord、Telegram 訊息一樣。go-ahead 動作（破壞性、不可逆、花錢、授權類）要有 Discord／Telegram 收據或 `web (verified)` 收據——瀏覽器開著本身什麼都證明不了。
 
 裝置代碼登入（alpha 實驗功能）：在開啟網頁授權的純網頁艦隊上，新裝置會顯示 8 碼代碼，由已驗證的擁有者在已登入的裝置上核准。核准後得到的是一般工作階段——普通的 `@web`，永遠不會帶有核准者的擁有者授權。在純網頁艦隊上，只有已驗證的擁有者可以結束別的工作階段。
+
+已登入的網頁帳號即使在瀏覽器還沒驗證前，也能被辨識為聯絡權限的對象。在有聊天連線的艦隊上，主機登入碼不指名聊天帳號。沒有綁定帳號的已核准裝置，也不會繼承核准它的瀏覽器的身分。請使用帳號登入，或受支援的主機登入路徑，不要把儀表板的存取當成帳號辨識。**撤銷網頁授權**會讓該瀏覽器不能再給出 go-ahead，但仍保持登入：它的訊息仍會辨識出帳號，用於聯絡權限。遺失的裝置，請用該裝置的**登出**或**全部登出**，同時結束帳號辨識。它的訊息與回覆按鈕的選擇，在驗證前仍沒有 go-ahead 授權。已知的帳號不等於已核准。來源不明的情況保持不明。舊有的保留來源無法從今天的 session 推論：在目前的流程中，已驗證、負責管理的管理員可以使用發送 Agent 的「權限」→「清除保留的來源」，接受目前的對話為自己的工作。這是明確、有稽核紀錄的重設，不是自動修復。既有的聯絡申請不會被重播。Needs you 的聯絡卡片與被拒絕的聯絡回應，都會指出這條復原路徑。一旦同卡流程開啟，每筆申請改在自己的卡片上決定：**清除保留的來源**不再存在，那個區段改顯示 **保留的來源（歷史）**，先前的清除紀錄保留在「歷史」中。
 
 - 能做什麼：驗證過後，跟聊天訊息一樣為同樣的行為背書；登出自己。已驗證的擁有者還可以核准新裝置、結束別的工作階段。
 - 不能做什麼：沒驗證就什麼都授權不了；普通的 `@web` 與訪客永遠不帶授權。裝置核准建立的工作階段（或任何其他非擁有者的工作階段）不能核准裝置，也不能結束別人的工作階段，只能登出自己。有連接聊天平台的艦隊，或網頁授權關閉時，不提供裝置代碼登入。
@@ -289,7 +336,8 @@ agent 也可以有一份「擁有者與日常操作」（設定 → 該 agent �
 
 - 能做：告訴 agent，比方說，擁有者或管理員要求時重啟服務或讀取紀錄，就是它的正常工作。
 - 不能做：批准上面五種中的任何一種——寫在那裡也不行；不能拿它來授權或跳過任何檢查。範本匯出預設不含它（它會點名人物與系統，得由人勾選才含）。
-- 另見：詳細資訊 → 「每個 session 都會載入」列出 agent 的 CLI 每個 session 讀哪些檔與大小；單檔超過 50 KB 會警告（Codex：超過其 32 KiB project-doc 上限的部分，Codex 永遠看不到）。
+- 另見：詳細資訊 → 「每個 session 都會載入」列出 agent 的 CLI 每個 session 讀哪些檔與大小。單檔超過 50 KB 會警告（Codex：超過其 32 KiB project-doc 上限的部分，Codex 永遠看不到，Antigravity：超過其每檔 24,000 位元組的規則上限，CLI 會看不到其餘部分）。
+- 程式碼：`src/instructions.ts`（`GO_AHEAD_SCOPE_RULE`、`OPERATIONS_PREFACE`）、`src/instruction-file-sizes.ts`。
 
 ## 不一致之處
 

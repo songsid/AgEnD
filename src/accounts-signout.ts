@@ -15,8 +15,10 @@
  * Refused (nothing run): a CLI with no logout; no confirmation; an invalid name; a named profile's folder that is not
  * AgEnD's own (ownProfileFolder: Remove's checks); a sign-in for it running. No output of the CLI is kept or sent.
  */
-import { lstatSync, readdirSync, realpathSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { lstatSync, readdirSync, readlinkSync, realpathSync, rmSync } from "node:fs";
+import { dirname, join, relative, resolve } from "node:path";
+import { AGY_TOKEN_NAME } from "./antigravity-store.js";
+import { AGY_HOME_DIR_NAME } from "./backend/antigravity-home.js";
 import { credentialHomeSpec, credentialProfileEnv, credentialProfileHome } from "./backend/credential-profile.js";
 import { claudeConfigDirFor, claudeKeychainService } from "./backend/claude-code.js";
 import { validCredentialProfileName } from "./runtime-credential-profiles.js";
@@ -68,6 +70,12 @@ export interface SignOutDeps {
    * out, as asked. "valid": still signed in (kept elsewhere). "unknown": it could not say. Absent: not asked (a test's stand-in), and then the answer is "unknown".
    */
   verify?(backend: string, profile: string | null): Promise<"valid" | "invalid" | "unknown">;
+  /**
+   * #5669: for Antigravity, `<instanceDir>/agy-home` folders of agents configured on the account being signed out.
+   * Because agy 1.6.1 replaces the token symlink with a real file on OAuth refresh, sign-out also removes the
+   * replaced `antigravity-oauth-token` and any `.replaced-*` copies inside those agent folders.
+   */
+  agentTokenHomes?: readonly string[];
   platform: NodeJS.Platform;
   env: NodeJS.ProcessEnv;
   fs: ProfileFs;
@@ -135,6 +143,80 @@ function removeSignInFiles(folder: string, names: readonly string[]): boolean {
   return true;
 }
 
+/**
+ * #5669: clear Antigravity per-agent token files (`antigravity-oauth-token` and `.replaced-*`)
+ * for an account being signed out.
+ *
+ * Security invariants:
+ * - Only operates under real `<dataDir>/instances/<name>/agy-home` directories (refuses symlinks
+ *   on `instances`, `<name>`, or `agy-home`).
+ * - For agent homes explicitly bound to this account (`agentTokenHomes`), deletes both symlinks
+ *   and replaced real files plus `.replaced-*` copies (regular files/symlinks only, never dirs).
+ * - For all other `<dataDir>/instances/<name>/agy-home` dirs, unlinks `antigravity-oauth-token` ONLY when
+ *   it is a symlink pointing to `<accountFolder>/antigravity-oauth-token` (never touches another
+ *   account's real file).
+ */
+export function clearAntigravityAgentTokenCopies(
+  dataDir: string,
+  accountFolder: string,
+  agentTokenHomes: readonly string[] = [],
+): void {
+  const instancesRoot = resolve(dataDir, "instances");
+  let instRootSt;
+  try { instRootSt = lstatSync(instancesRoot); } catch { return; }
+  if (!instRootSt.isDirectory() || instRootSt.isSymbolicLink()) return;
+
+  const isOwnedAgyHome = (dir: string): boolean => {
+    const resolvedDir = resolve(dir);
+    const rel = relative(instancesRoot, resolvedDir);
+    const parts = rel.split(/[/\\]/);
+    if (parts.length !== 2 || parts[0] === "" || parts[0] === ".." || parts[1] !== AGY_HOME_DIR_NAME) return false;
+    try {
+      const parentSt = lstatSync(join(instancesRoot, parts[0]!));
+      if (!parentSt.isDirectory() || parentSt.isSymbolicLink()) return false;
+      const homeSt = lstatSync(resolvedDir);
+      return homeSt.isDirectory() && !homeSt.isSymbolicLink();
+    } catch { return false; }
+  };
+
+  const removeEntry = (p: string) => {
+    try {
+      const st = lstatSync(p);
+      if (!st.isFile() && !st.isSymbolicLink()) return;
+      rmSync(p);
+    } catch { /* absent or raced */ }
+  };
+
+  const cleared = new Set<string>();
+  const backupPrefix = `${AGY_TOKEN_NAME}.replaced-`;
+  for (const home of agentTokenHomes) {
+    if (!isOwnedAgyHome(home)) continue;
+    const resolvedHome = resolve(home);
+    cleared.add(resolvedHome);
+    removeEntry(join(resolvedHome, AGY_TOKEN_NAME));
+    try {
+      for (const name of readdirSync(resolvedHome)) {
+        if (name.startsWith(backupPrefix)) removeEntry(join(resolvedHome, name));
+      }
+    } catch { /* best effort */ }
+  }
+
+  // Also unlink any remaining symlinks in other instances pointing directly at this account's token file.
+  const accountToken = resolve(accountFolder, AGY_TOKEN_NAME);
+  let names: string[];
+  try { names = readdirSync(instancesRoot); } catch { return; }
+  for (const instName of names) {
+    const agyHome = resolve(instancesRoot, instName, AGY_HOME_DIR_NAME);
+    if (cleared.has(agyHome) || !isOwnedAgyHome(agyHome)) continue;
+    const tokPath = join(agyHome, AGY_TOKEN_NAME);
+    try {
+      const st = lstatSync(tokPath);
+      if (!st.isSymbolicLink()) continue;
+      if (resolve(dirname(tokPath), readlinkSync(tokPath)) === accountToken) rmSync(tokPath);
+    } catch { /* absent or unreadable */ }
+  }
+}
+
 export async function signOutAccount(dataDir: string, req: SignOutRequest, deps: Partial<SignOutDeps> & Pick<SignOutDeps, "run" | "keychainHas">): Promise<SignOutResult> {
   const d: SignOutDeps = { platform: process.platform, env: process.env, fs: realFs(), ...deps };
   const files = Object.hasOwn(SIGN_OUT_REMOVES, req.backend) ? SIGN_OUT_REMOVES[req.backend]! : null;
@@ -162,6 +244,9 @@ export async function signOutAccount(dataDir: string, req: SignOutRequest, deps:
     }
     if (d.stillOwner && !d.stillOwner()) return { ok: false, error: "failed" };
     if (!removeSignInFiles(folder, files)) return { ok: false, error: "failed" };
+    if (req.backend === "antigravity") {
+      clearAntigravityAgentTokenCopies(dataDir, folder, d.agentTokenHomes);
+    }
     let state: "valid" | "invalid" | "unknown" = "unknown";
     try { state = await d.verify?.(req.backend, profile) ?? "unknown"; } catch { state = "unknown"; }
     return state === "valid" ? { ok: false, error: "still_signed_in" } : state === "invalid" ? { ok: true } : { ok: true, unverified: true };

@@ -25,6 +25,7 @@ export type KnownAccount = "exists" | "configured" | "unknown";
  */
 export interface ProfileSignInTarget { backend: string; profile: string; usage?: true }
 export interface ProfileSignInSnapshot {
+  usageRenewalNeeded?: true;
   selected: [StructuredBackend];
   pending: StructuredBackend[];
   skipped: [];
@@ -37,6 +38,7 @@ export interface ProfileSignInSnapshot {
   started?: string;
 }
 export interface ProfileSignInDeps {
+  defaultUsageView?(profile: string): { connected: boolean; renewalPending?: true; ended?: true };
   /** The signed-in local admin session is still the one that asked. */
   allowed?(backend:string,profile:string,usage:boolean):boolean;
   /** M-4464 (review): something else holds this login right now (the usage sign-in's Disconnect, until its folder is gone): a start is refused as busy. */
@@ -135,11 +137,16 @@ export class ProfileSignIns {
     const login = run?.session.view(owner) ?? null;
     // After a finished sign-in the account is signed in, whatever an older probe said.
     const known = this.states.get(keyOf(target)) ?? "unknown";
-    const state = login?.phase === "done" ? "valid" : known;
+    // A CLI probe (even a cached successful login) cannot vouch for a
+    // usable Default usage grant. Recheck its dates on each dialog poll.
+    const usage = target.usage && isDefaultUsageTarget(target.profile) && this.terminal(run) && known !== "not_installed"
+      ? this.deps.defaultUsageView?.(target.profile) : undefined;
+    const state = usage && !usage.connected ? "invalid" : login?.phase === "done" ? "valid" : known;
     // `ready` is what the cards turn into "You can continue": here, only once the account is signed in and no attempt is in flight (as the default account's, whose
     // `ready` is "nothing is pending"), not merely because nothing is running.
     return { selected: [target.backend], pending: state === "valid" ? [] : [target.backend], skipped: [], states: { [target.backend]: state },
-      login, ready: this.terminal(run) && state === "valid", target: shape(target) };
+      ...(usage && (usage.renewalPending || usage.ended) ? { usageRenewalNeeded: true as const } : {}),
+      login: usage && !usage.connected && login?.phase === "done" ? null : login, ready: this.terminal(run) && state === "valid", target: shape(target) };
   }
   /** What the page polls (GET): the snapshot, reading the account's state first when it has not been read since the last change. */
   async refresh(owner: object, target: ProfileSignInTarget, force = false): Promise<ProfileSignInSnapshot> {

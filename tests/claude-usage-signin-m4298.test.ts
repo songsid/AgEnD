@@ -5,7 +5,7 @@
  * mismatch falls back to the agents' own numbers. Keep sign-in alive is on by default. Scratch AGEND_HOME; no CLI runs.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -20,7 +20,8 @@ import {
   USAGE_SIGNIN_ARGS, claudeUsageSigninDir, claudeUsageSigninRoot, disconnectUsageSignin, ensureClaudeUsageSigninDir, judgeSeat, lastSeat, keepUsageSigninsAlive,
   readUsageSigninLogin, usagePanelAction, refreshUsageSignin, rememberSeat, setUsageSigninKeepAlive, usageSigninKeepAlive, usageSigninView,
 } from "../src/usage/claude-usage-signin.js";
-import { fetchAllUsage, fetchClaudeUsage, redactManagedClaudeUsage, setUsageSigninStatusRunnerForTests, type ProviderUsage } from "../src/usage/providers.js";
+import { loginCurrent } from "../src/usage/codex-generation.js";
+import { sameUsageStore, fetchAllUsage, fetchClaudeUsage, redactManagedClaudeUsage, setUsageSigninStatusRunnerForTests, type ProviderUsage } from "../src/usage/providers.js";
 
 const dirs: string[] = [], vaults: ClaudeCredentialVault[] = [];
 afterEach(() => {
@@ -149,6 +150,14 @@ describe("renewal: auth status in its own dir only", () => {
     const { FleetManager } = await import("../src/fleet-manager.js");
     vi.useFakeTimers({ now: NOW, toFake: ["Date", "setTimeout", "clearTimeout"] });
     const home = scratch(), dir = claudeUsageSigninDir(home, "work")!;
+    mkdirSync(join(home, "credential-profiles", "claude-code", "work"), { recursive: true });
+    const vault = new ClaudeCredentialVault(home); vaults.push(vault);
+    vault.write("work", 0, { kind: "setup-token", value: "synthetic-" + "x".repeat(48) }, { adapterId: "host", userId: "operator" });
+    // Each half of eligibility matters. One grant lost its account folder,
+    // the other has a folder but no longer has a managed setup-token.
+    vault.write("orphan", 0, { kind: "setup-token", value: "synthetic-" + "y".repeat(48) }, { adapterId: "host", userId: "operator" });
+    mkdirSync(join(home, "credential-profiles", "claude-code", "other"), { recursive: true });
+    for (const profile of ["orphan", "other"]) login(claudeUsageSigninDir(home, profile)!, { expiresAt: NOW - 1000 });
     const expires = () => readUsageSigninLogin(dir).expiresAt!;
     login(dir, { expiresAt: NOW + 8 * H });
     const run = vi.fn(async (d: string) => {
@@ -254,6 +263,34 @@ describe("Usage: a setup-token profile read through its usage sign-in", () => {
   };
   const meters = (p: { metrics: Array<{ label: string; used?: number }> }) => p.metrics.map(m => `${m.label} ${m.used}`);
 
+  it.skipIf(process.platform === "darwin")("M-4932 rejects a usage sign-in after switching to subscription despite a current file", async () => {
+    const r = rig();
+    login(r.usageDir);
+    stubApi(api(45));
+    // Isolate source selection from the independent file-identity check.
+    const row: ProviderUsage = { id: "claude:work", name: "Claude", profile: "work",
+      ...await fetchClaudeUsage(undefined, { profile: "work" }), [loginCurrent]: () => true };
+    expect(row.via).toBe("usage-signin");
+    expect(sameUsageStore(row, NOW)).toBe(true);
+    r.vault.write("work", r.record.revision, "subscription", actor);
+    expect(sameUsageStore(row, NOW)).toBe(false);
+  });
+
+  it.skipIf(process.platform === "darwin")("M-4932 requires the current grant version even on a fresh named sign-in row", async () => {
+    const r = rig();
+    login(r.usageDir);
+    stubApi(api(45));
+    const row: ProviderUsage = { id: "claude:work", name: "Claude", profile: "work",
+      ...await fetchClaudeUsage(undefined, { profile: "work" }) };
+    expect(row.via).toBe("usage-signin");
+    expect(row.stale).toBeFalsy();
+    expect(sameUsageStore(row, NOW)).toBe(true);
+    const replacement = scratch();
+    login(replacement, { access: "replacement" });
+    renameSync(join(replacement, ".credentials.json"), join(r.usageDir, ".credentials.json"));
+    expect(sameUsageStore(row, NOW)).toBe(false);
+  });
+
   describe.skipIf(process.platform === "darwin")("Default usage grant (#5642)", () => {
     function setup() {
       const r = rig(44, null);
@@ -262,6 +299,46 @@ describe("Usage: a setup-token profile read through its usage sign-in", () => {
       login(dir);
       return { ...r, target, dir };
     }
+
+    it("retries a pre-expiry no-op on the first expired Default read and restores subscription meters (#5675)", async () => {
+      vi.useFakeTimers({ now: NOW, toFake: ["Date"] });
+      const { home, target, dir } = setup();
+      login(dir, { expiresAt: NOW + 30_000 });
+      const run = vi.fn(async (folder: string) => {
+        if (Date.now() > NOW) login(folder, { expiresAt: Date.now() + 8 * H });
+        return { code: 0, loggedIn: true };
+      });
+      await keepUsageSigninsAlive(home, run);
+      expect(usageSigninView(home, target).lastOutcome).toBe("transient");
+      vi.setSystemTime(NOW + 30_001);
+      setUsageSigninStatusRunnerForTests(run);
+      const get = stubApi(api(44));
+      const row = await fetchClaudeUsage();
+      expect(run.mock.calls).toEqual([[dir], [dir]]);
+      expect(get).toHaveBeenCalledOnce();
+      expect(row.via).toBe("usage-signin");
+      expect(meters(row)).toContain("Fable (weekly) 7");
+      expect(usageSigninView(home, target)).toMatchObject({ connected: true, lastOutcome: "refreshed" });
+    });
+
+    it("starts expired Default retries at two minutes and never renews an ended grant (#5675)", async () => {
+      vi.useFakeTimers({ now: NOW, toFake: ["Date"] });
+      const { home, dir } = setup();
+      login(dir, { expiresAt: NOW + 180_000 });
+      const run = vi.fn(async () => ({ code: 0, loggedIn: true }));
+      for (const seconds of [0, 120, 180, 181, 299]) {
+        vi.setSystemTime(NOW + seconds * 1000);
+        await keepUsageSigninsAlive(home, run);
+      }
+      expect(run).toHaveBeenCalledTimes(3);
+      vi.setSystemTime(NOW + 300_000);
+      await keepUsageSigninsAlive(home, run);
+      expect(run).toHaveBeenCalledTimes(4);
+      login(dir, { expiresAt: NOW, endsAt: NOW });
+      vi.setSystemTime(NOW + 2 * H);
+      await keepUsageSigninsAlive(home, run);
+      expect(run).toHaveBeenCalledTimes(4);
+    });
 
     it("rejects a linked grant before reading usage", async () => {
       const { home, target, dir } = setup();

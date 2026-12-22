@@ -59,7 +59,7 @@ register("accounts", {
     moveHere: "Move agents here", moveTitle: "Move to {0}", moveLead: "Choose the {0} agents and ClassicBot rooms that should use {1}. Each restarts on it when you Save:",
     moveRooms: "ClassicBot rooms",
     updateHint: "{0} needs a newer version before it can be connected from here. Update it on the host:",
-    carry_claude: "Claude Code carries its conversation over.", carry_codex: "Codex keeps its conversation.", carry_kiro: "Kiro starts a new conversation, with a handover.",
+    carry_claude: "Claude Code carries its conversation over.", carry_codex: "{0} keeps its conversation.", carry_kiro: "Kiro starts a new conversation, with a handover.",
     moveNone: "Every {0} agent and ClassicBot room already uses this account.", moveStage: "Stage", cancel: "Cancel", current: "now: {0}",
     fleetDefault: "Fleet default for {0} agents", fleetDefaultHint: "Agents that don't choose an account use this one.",
     machine: "On {0}", machineReadOnly: "Read-only here", machineOnline: "online", machineOffline: "offline", machineDefaultTag: "this computer's default",
@@ -100,7 +100,7 @@ register("accounts", {
     moveHere: "移入 Agent", moveTitle: "移到 {0}", moveLead: "選擇要改用 {1} 的 {0} Agent 與 ClassicBot 房間。按「儲存」後，各自會以它重新啟動：",
     moveRooms: "ClassicBot 房間",
     updateHint: "{0} 需要更新到較新的版本，才能從這裡連接。請在主機上更新：",
-    carry_claude: "Claude Code 會帶著對話過去。", carry_codex: "Codex 保留原本的對話。", carry_kiro: "Kiro 會開新對話並附上交接。",
+    carry_claude: "Claude Code 會帶著對話過去。", carry_codex: "{0} 保留原本的對話。", carry_kiro: "Kiro 會開新對話並附上交接。",
     moveNone: "所有 {0} Agent 與 ClassicBot 房間都已經使用這個帳號。", moveStage: "加入待儲存", cancel: "取消", current: "目前：{0}",
     fleetDefault: "{0} Agent 的 Fleet 預設帳號", fleetDefaultHint: "沒有指定帳號的 Agent 會使用這個。",
     machine: "在 {0}", machineReadOnly: "這裡只能檢視", machineOnline: "在線", machineOffline: "離線", machineDefaultTag: "這台電腦的預設",
@@ -611,7 +611,7 @@ function MoveDialog({ cli, row, instances, stageAgent, rooms, stageClassic, onCl
   return html`<${Dialog} title=${tx("moveTitle", label)} onClose=${onClose} actions=${html`<button type="button" class="btn" onClick=${onClose}>${tx("cancel")}</button>
     <button type="button" class="btn btn-primary" disabled=${!chosen.size && !chosenRooms.size} onClick=${stage}>${tx("moveStage")}</button>`}>
     ${!others.length && !roomList.length ? html`<p class="note">${tx("moveNone", cliLabel(cli.backend))}</p>` : html`<p>${tx("moveLead", cliLabel(cli.backend), label)}</p>
-      <p class="note">${tx(CARRY_WORDS[capsOf(cli.backend)?.carry] || "carry_claude")}</p>
+      <p class="note">${tx(CARRY_WORDS[capsOf(cli.backend)?.carry] || "carry_claude", cliLabel(cli.backend))}</p>
       ${others.length ? html`<ul class="s-account-move">${others.map((a) => html`<li><label class="check"><input type="checkbox" checked=${chosen.has(a.name)}
         onChange=${(e) => toggle(setChosen)(a.name, e.target.checked)} />
         <span>${a.name}</span><small class="note">${tx("current", a.profile || tx("def"))}</small></label></li>`)}</ul>` : null}

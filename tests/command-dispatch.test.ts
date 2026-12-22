@@ -82,7 +82,7 @@ const EXPECTED: Record<string, Row> = {
   start: { fleet: refuse("classic.topic_bound"), general: refuse("classic.topic_bound"), classic: refuse("classic.already_active"), none: ALL },
   stop: classicOnly(CLASSIC_ADMIN, NO_AGENT),                                             // was: anyone (Discord; "the guild allowlist is the boundary"). Telegram always needed a ClassicBot admin — and ONLY that, not a fleet admin
   chat: classicOnly(ALL, NO_AGENT_START),
-  subtopic: { general: refuse("subtopic.channel"), fleet: FLEET_ADMIN, classic: refuse("subtopic.channel"), none: refuse("subtopic.channel") },
+  subtopic: { general: refuse("subtopic.channel"), fleet: FLEET_ADMIN, classic: FLEET_ADMIN, none: refuse("subtopic.channel") },
   q: { general: ALL, fleet: ALL, classic: NO_AGENT, none: NO_AGENT },
   load: classicOnly(CLASSIC_ADMIN, NO_AGENT_START),                                       // unchanged: ClassicBot admins only
   pause: agentChannels(FLEET_ADMIN, CHANNEL_ADMIN_IN_CLASSIC, NO_AGENT),                  // Discord, in a ClassicBot channel: was classic admin only (a fleet admin was refused). Telegram still is.
@@ -372,9 +372,12 @@ describe("the pure rule", () => {
     expect(refused.asked).toEqual([]);                     // a command that does not apply never asks who is calling
   });
 
-  it("a fleet-admin command says 'disabled' only when the adapter lists no admin at all, and only if it has such a reply", () => {
+  it("a fleet-admin command says 'disabled' only when the adapter lists no admin at all: its own wording if it has one, else the shared no-admins reply", () => {
     expect(decideCommand(commandSpec("update")!, "none", checks({ fleetAdmin: "disabled" }).c)).toEqual({ allow: false, reply: ["update.disabled"] });
-    expect(decideCommand(commandSpec("doctor")!, "none", checks({ fleetAdmin: "disabled" }).c)).toEqual({ allow: false, reply: ["not_authorized"] });
+    expect(decideCommand(commandSpec("doctor")!, "none", checks({ fleetAdmin: "disabled" }).c)).toEqual({ allow: false, reply: ["admin.no_fleet_admins", "doctor"] });
+    // M-5028: /subtopic in a fleet agent's channel, on an adapter whose allowlist is empty, names the key to set.
+    expect(decideCommand(commandSpec("subtopic")!, "fleet", checks({ fleetAdmin: "disabled" }).c)).toEqual({ allow: false, reply: ["admin.no_fleet_admins", "subtopic"] });
+    expect(decideCommand(commandSpec("subtopic")!, "fleet", checks({ fleetAdmin: "denied" }).c)).toEqual({ allow: false, reply: ["admin.required"] });
     expect(decideCommand(commandSpec("update")!, "none", checks({ fleetAdmin: "denied" }).c)).toEqual({ allow: false, reply: ["not_authorized"] });
     expect(decideCommand(commandSpec("update")!, "none", checks({ fleetAdmin: "ok" }).c)).toEqual({ allow: true });
   });
@@ -418,6 +421,8 @@ describe("the lock emoji is generated from the table", () => {
       for (const locale of ["en", "zh-TW"] as const) {
         setLocale(locale);
         for (const [key, ...args] of replies) expect(t(key, ...args), `${locale} ${spec.name} ${key}`).not.toBe(key);
+        // M-5028: the reply a fleet-admin command gives when its adapter lists no admins, for every command without its own.
+        expect(t("admin.no_fleet_admins", spec.name), `${locale} no-admins ${spec.name}`).not.toBe("admin.no_fleet_admins");
       }
     }
     setLocale("en");

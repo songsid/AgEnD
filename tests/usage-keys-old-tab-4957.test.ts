@@ -14,8 +14,7 @@ import { join } from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
   getUsageSnapshot, handleUsageRequest, setUsageFetcherForTests, setUsageLastGoodFileForTests, usageKeysGeneration,
-  usagePayloadForKeys, USAGE_KEYS_GENERATION, type UsageApiContext, type UsagePayload,
-} from "../src/usage/usage-api.js";
+  usagePayloadForKeys, USAGE_KEYS_GENERATION, type UsageApiContext, type UsagePayload, QUIET_FAILURE_MS, setUsageMonoClockForTests } from "../src/usage/usage-api.js";
 import { setUsageProvidersForTests, type ProviderUsage } from "../src/usage/providers.js";
 import { USAGE_I18N_KEYS } from "../src/usage/i18n-keys.js";
 import { accountUsage, accountsViewForKeys, type AccountsView } from "../src/accounts-view.js";
@@ -59,7 +58,7 @@ async function oldPage(): Promise<(fallback: unknown, ref: unknown) => string> {
 const shown = (text: (f: unknown, r: unknown) => string, p: ProviderUsage) =>
   p.status === "error" ? text(p.error || "Usage unavailable", p.errorI18n) : text(p.hint, p.hintI18n);
 
-afterEach(async () => { vi.useRealTimers(); setUsageFetcherForTests(null); await setUsageLastGoodFileForTests(null); });
+afterEach(async () => { vi.useRealTimers(); setUsageMonoClockForTests(null); setUsageFetcherForTests(null); await setUsageLastGoodFileForTests(null); });
 
 describe("#4957: a tab from before the new usage keys still reads the row", () => {
   it("the generation map names only registered keys, and the page sends the server's generation", () => {
@@ -160,6 +159,9 @@ describe("#4957: a tab from before the new usage keys still reads the row", () =
 
   it("Settings → Accounts: a stale row's hint reference is dropped for an old page, kept for the current one", async () => {
     vi.useFakeTimers({ now: Date.UTC(2030, 0, 1, 6, 0) });
+    // #5714: the marked row, as shown once the failure is past its quiet window.
+    let mono = 0;
+    setUsageMonoClockForTests(() => (mono += QUIET_FAILURE_MS));
     const s = { next: good() };
     setUsageFetcherForTests(async () => ({ fetchedAt: iso(Date.now()), providers: [s.next] }));
     await getUsageSnapshot();

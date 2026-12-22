@@ -417,6 +417,7 @@ export interface LifecycleContext {
   configureClassicRestriction?(name: string, daemon: Daemon): void;
   /** L supplies C/D while preparing a replacement, before native binding or any startup. */
   configureRequestContextBeforeStart?(name: string, daemon: Daemon, config: InstanceConfig, preparation?: RequestContextStartPreparation): void;
+  classicSubTopicParent?(name: string): InstanceConfig | undefined;
   inheritContactOrigin?(source: string, target: string): void;
   /** Test/integration seam for the non-LLM Codex quota second opinion. */
   verifyCodexQuota?(profile: string | null): Promise<CodexQuotaVerdict>;
@@ -1698,6 +1699,7 @@ export class InstanceLifecycle {
       message: string;
       fleetWide?: boolean;
       verifyQuota?: boolean;
+      accountCap?: boolean;
       quotaAdvisory?: true;
       openCodeLimit?: import("./opencode2-quota.js").OpenCodeLimit;
       skipUsageVerify?: boolean;
@@ -1730,7 +1732,10 @@ export class InstanceLifecycle {
       // API keeps reporting its buckets as barely used while the CLI is blocked
       // (verified live — 0% used and "Individual quota reached" in the same
       // minute). Remember it so /usage can overlay the truth on that row.
-      if (data.type === "quota" && agySlot && sameAgyLogin?.()) {
+      // M-4946: per-pool/plan limits (accountCap === false, e.g. Claude & others
+      // on Google AI Ultra while Gemini is still usable) already show 100% in
+      // their own bucket and must not overwrite the whole account's Usage row.
+      if (data.type === "quota" && data.accountCap !== false && agySlot && sameAgyLogin?.()) {
         reportProviderRateLimit(agySlot, data.message);
       }
 
@@ -3300,8 +3305,16 @@ export class InstanceLifecycle {
     // M-4759 (the leader's ruling, 12-18): a sub-topic is started only by a person (Start, or accepting a proposal: the
     // web's admin routes), and it is its parent's copy — the parent's own tool_set, never above it. So the agent grant
     // cap (#804/#814, for an agent's own create_instance) doesn't apply to it; nothing else may name its tool_set.
+    const resolveParent = () => {
+      if (!subTopic) return;
+      if (subTopic.record.room !== undefined) {
+        const room = this.ctx.classicSubTopicParent?.(subTopic.parent);
+        return room && room.agent_nonce === subTopic.record.room ? room : undefined;
+      }
+      return this.ctx.fleetConfig?.instances && Object.hasOwn(this.ctx.fleetConfig.instances, subTopic.parent) ? this.ctx.fleetConfig.instances[subTopic.parent] : undefined;
+    };
     if (subTopic) {
-      const parentNow = this.ctx.fleetConfig?.instances && Object.hasOwn(this.ctx.fleetConfig.instances, subTopic.parent) ? this.ctx.fleetConfig.instances[subTopic.parent] : undefined;
+      const parentNow = resolveParent();
       if (args.tool_set !== undefined || !parentNow || parentNow.tool_set !== subTopic.inherited.tool_set) { respond(null, SUB_TOPIC_TOOL_SET_REFUSAL); return; }
     }
     if (grantCaller && this.ctx.fleetConfig && !subTopic) {
@@ -3375,7 +3388,7 @@ export class InstanceLifecycle {
     const validManaged = (destination?: string): boolean => {
       try {
         if (subTopic && branch && !detach && branch === subTopic.record.branch && args.start_point
-          && directory === this.ctx.fleetConfig?.instances[subTopic.parent]?.working_directory
+          && directory === resolveParent()?.working_directory
           && destination === join(getAgendHome(), "sub-topics", subTopic.name)) {
           checkWorkspace(getAgendHome(), subTopic.parent, subTopic.name, true);
           return true;

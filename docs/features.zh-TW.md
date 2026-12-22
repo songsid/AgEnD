@@ -286,7 +286,7 @@ Instance 透過權限組允許的工具協作。一般 worker 可以找到同儕
 
 Instance 可看到自己送出、收到，或經 `forwards` 明確授權的紀錄（身分取自它自己的 socket 或 token，絕不取自參數）。用收到的訊息的 `message_id` 去查，就能確認同伴傳來的訊息真的經過 fleet："Delivery not found" 可能是 ACL 隱藏、紀錄過期，或沒有投遞，不能證明從未投遞。無法驗證時不要行動，請對方明確 forward 可驗證的參照。每種工具權限組合都有 `delivery_status`，連 `minimal` 也有。
 
-`send_to_instance` 和 `delegate_task` 支援選填的 `forwards` 清單，最多 16 個寄件者已能讀取的已投遞訊息 ID。收件者就能用 `delivery_status` 查那些 ID，包括使用者授權收據（`hid` (the unchanged `hmsg-…` value)）。轉發鏈的每一跳都要明確列在 `forwards`；把 ID 寫在訊息文字裡不授予任何權限。使用者收據分開保存原始身分、adapter、平台與內容，缺乏 owner 綁定的正向證據時維持 uncertain。完整說明見 [cross-instance-messaging.md](cross-instance-messaging.md) 與 [delivery-verification.zh-TW.md](delivery-verification.zh-TW.md)。
+`send_to_instance` 和 `delegate_task` 支援選填的 `forwards` 清單，最多 16 個寄件者已能讀取的已投遞訊息 ID。收件者就能用 `delivery_status` 查那些 ID，包括使用者授權收據（`hid` (the unchanged `hmsg-…` value)）。轉發鏈的每一跳都要明確列在 `forwards`；把 ID 寫在訊息文字裡不授予任何權限。使用者收據分開保存原始身分、adapter、平台與內容，缺乏 owner 綁定的正向證據時維持 uncertain。完整說明見 [cross-instance-messaging.zh-TW.md](cross-instance-messaging.zh-TW.md) 與 [delivery-verification.zh-TW.md](delivery-verification.zh-TW.md)。
 
 ### `awaiting_input`
 
@@ -432,6 +432,7 @@ Tasks 分頁就是看板本身（設計：[task-board](design/task-board.md)，�
 - 簡單任務（網路搜尋、翻譯、一般問題）— 直接處理
 - 特定專案的任務 — 用 `list_instances()` 找到對的 agent，必要時先 `start_instance()`，再用 `send_to_instance()` 委派
 - 新專案的請求 — 用 `create_instance()` 建立新的 agent
+- **第一次使用的雙 Agent 試跑** — 新安裝時，General 可能會提議一次：讓兩個 Agent 並排做同一個小任務，再留下其中一個。它會從你已登入的 CLI 或模型中提出兩個 Agent（先說明兩個都會用到你的額度），建立兩個，回報並排的比較摘要，等你確認後才刪除沒留下的那個。拒絕後就不會再提，之後主動要求仍然可以。
 
 AgEnD 把協調者的角色說明放在這個檔案最上面的受管理區塊（`agend:general-role` 標記之間），核心規則放在另一個區塊（`agend:core-rules`），每次 General 啟動都會更新這兩塊，所以既有的 General 也會拿到新的說明。你自己的指示請寫在區塊外；如果你親手改寫過協調者說明，AgEnD 會保留你寫的版本。
 
@@ -1188,6 +1189,8 @@ instances:
     # agent_mode 預設為 "mcp"；設為 "cli" 可改用 agend-agent 指令
 ```
 
+**換帳號會保留對話。**每個 Antigravity Agent 都把對話存在自己的資料夾（`agy-home/conversations/`），換帳號時只變更登入，和 Codex 一樣。既有的 Agent 在更新到 2.5 後第一次啟動時，會把目前的對話帶過去。用量仍算在當時使用的帳號上。從帳號資料夾讀取 Antigravity 對話的工具（例如用量回報工具），請改讀每個 Agent 的 `agy-home/conversations/` 資料夾。
+
 ### Workspace 處理
 
 agy 1.1.0 以後接受位於隱藏路徑（例如 `~/.agend/workspaces/`）底下的工作目錄，所以 instance 和其他後端一樣，就在設定的工作目錄裡執行（以前轉向 `~/agend-workspaces/<instanceName>/` 的做法已經移除）。fleet 指示會以一段有標記的區塊，寫進該目錄裡的 `.agents/AGENTS.md`。
@@ -1497,7 +1500,7 @@ web:
 
 **明確授權（2.3.2，#2348）。** **設定 → 存取與安全 → 訪客** 讓管理員逐一選擇訪客和對方可以看的 agent：
 - **有存取權的人：** 每個人一列，顯示對方的 agent、是否已登入，以及 **編輯 agent**、**傳送登入碼**、**移除存取權**、**登出**。**編輯 agent** 先列出 fleet 的 agent，再把 ClassicBot 聊天室列在自己的標題下，以顯示名稱呈現（#2667）。授權某個聊天室給訪客，對方就能看到那個聊天室的網頁聊天。
-- **新增人員：** 搜尋曾傳訊息給 agent 的人（不含 bot，也不含 fleet 管理員）。選擇後會預先勾選對方傳過訊息的 agent。
+- **新增人員：** 搜尋曾傳訊息給 agent 的人（不含 bot，也不含 fleet 管理員）。選擇後會預先勾選對方傳過訊息的 agent。還沒傳過訊息的人也能新增：「透過 Discord ID 新增」會用使用者 ID 或 @使用者名稱查詢這個 fleet 的 Discord 伺服器成員，「透過 Telegram 邀請連結新增」會建立一個 24 小時內有效的一次性連結，在和你的 bot 的私人對話中開啟。
 - **外觀：** 每個人一列平面的列，有字母頭像、以標籤顯示的 agent，狀態在右側（已登入、已寄出登入碼，或私訊失敗的原因；手機上在名字下方）。修改中的列有直線標示。
 - **儲存：** 每項修改在按 **儲存** 前都不會生效。新增人員或替某人加上 agent，需 fleet 管理員在 General 同意；收回立即生效，移除某人會立刻結束對方的 session、登入碼和記住的瀏覽器。
 - **傳送登入碼** 是動作，不屬於儲存。它會私訊已儲存授權的帳號（每人每分鐘一次，不會發在其他地方）。私訊失敗時那一列會說明原因；Telegram 會附上 bot 的啟動連結讓你轉給對方。登入碼可用在直接連到的儀表板；傳送時若公開連結已開啟，也能用在公開連結上。

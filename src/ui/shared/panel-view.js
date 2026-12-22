@@ -185,8 +185,8 @@ export function ViewPanel({ route, navKey }) {
   const { viewOnly, instances, ready } = useStore(appStore);
   const phone = usePhone();   // M-3166 PR 5: a signed-in phone's header is "← name ● ⋯" (the ⋯ sheet holds the rest)
   const guest = guestPage(), trusted = guest && guestTrusted();
-  // #2855: a guest's roster is its own agents, as its status frame lists them.
-  const v = guest ? { loaded: ready !== false, error: null, roster: (instances || []).map((i) => ({ instance_name: i.name, display_name: i.display_name, status: i.status })) } : viewed;
+  // #2855 / M-4936 (D7): a guest's roster is its own agents, as its status frame lists them (including backend for Claude history).
+  const v = guest ? { loaded: ready !== false, error: null, roster: (instances || []).map((i) => ({ instance_name: i.name, display_name: i.display_name, status: i.status, backend: i.backend })) } : viewed;
   // { kind: "edit" | "usage" | "help", key }: a dialog belongs to the navigation that opened it. The profile editor's
   // draft names one agent; on another navigation it is gone, never retargeted (#1448 review).
   const [dialog, setDialogState] = useState(null);

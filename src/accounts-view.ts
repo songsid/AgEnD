@@ -382,7 +382,7 @@ const resetElapsed = (m: Record<string, unknown>, now: number): boolean => typeo
  *  - `kind` is `usageWindowKind`: what cli-capability.ts calls the kinds of window, which `host.usage.windows` lists for the CLI. tests/cli-registry-usage-shape.test.ts holds real payloads to it.
  * The percent is rounded and kept within 0–100. Undefined when the payload has no such window.
  */
-export function accountUsage(backend: string, provider: { metrics?: ReadonlyArray<Record<string, unknown>>; stale?: boolean; staleCause?: unknown; cachedAt?: unknown; hint?: unknown; hintI18n?: unknown } | undefined, now: number = Date.now(), includeModels = false): AccountUsage | undefined {
+export function accountUsage(backend: string, provider: { metrics?: ReadonlyArray<Record<string, unknown>>; stale?: boolean; quietFailure?: unknown; staleCause?: unknown; cachedAt?: unknown; hint?: unknown; hintI18n?: unknown } | undefined, now: number = Date.now(), includeModels = false): AccountUsage | undefined {
   if (!provider || !Array.isArray(provider.metrics)) return undefined;
   const several = hostFacts(backend, "usage")?.pools === "several";
   const groups = new Map<string, AccountUsageGroup>();
@@ -400,8 +400,10 @@ export function accountUsage(backend: string, provider: { metrics?: ReadonlyArra
       ...(resetsAt ? { resetsAt } : {}), ...(m.resetPassed === true || resetElapsed(m, now) ? { resetPassed: true as const } : {}),
     });
   }
-  const staleInfo = provider.stale ? staleInfoOf(provider) : undefined;
-  return groups.size ? { groups: [...groups.values()], ...(provider.stale ? { stale: true as const } : {}), ...(staleInfo ? { staleInfo } : {}) } : undefined;
+  // #5714: a quiet failure (an account's first 15 minutes of failures) shows its numbers unmarked.
+  const marked = provider.stale && !provider.quietFailure;
+  const staleInfo = marked ? staleInfoOf(provider) : undefined;
+  return groups.size ? { groups: [...groups.values()], ...(marked ? { stale: true as const } : {}), ...(staleInfo ? { staleInfo } : {}) } : undefined;
 }
 
 /** #4957: the view as a page of key `generation` reads it (see usage/key-generation.ts): a stale row's reference that page has no

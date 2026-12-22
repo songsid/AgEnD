@@ -1,0 +1,50 @@
+ │ echo step-3
+ │ echo step-4
+ │ echo step-5
+ │ echo step-6
+ │ echo step-7
+ │ echo step-8
+ │ echo step-9
+ │ echo step-10
+ │ echo step-11
+ │ echo step-12
+ │ echo step-13
+ │ echo step-14
+ │ echo step-15
+ │ echo step-16
+ │ echo step-17
+ │ echo step-18
+ │ echo step-19
+ │ echo step-20
+ │ echo step-21
+ │ echo step-22
+ │ echo step-23
+ │ echo step-24
+ │ echo step-25
+ │ echo step-26
+ │ echo step-27
+ │ echo step-28
+ │ echo step-29
+ │ echo step-30
+ │ echo step-31
+ │ echo step-32
+ │ echo step-33
+ │ echo step-34
+ │ echo step-35
+ │ echo step-36
+ │ echo step-37
+ │ echo step-38
+ │ echo step-39
+ │ echo step-40
+ │ rm -rf "$(echo "$(echo "$(echo "$(echo "$(echo /tmp/agend-safe-probe/x)")")")")"
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ │ Dangerous rm operation on statically-unresolvable target: command substitution output
+ ⚠ Claude Code will automatically block this request in 1:59, to avoid holding up an unattended session
+
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. No
+ ↑ 7 more lines
+ tab to amend · esc to cancel

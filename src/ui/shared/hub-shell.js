@@ -180,7 +180,8 @@ function useKeyboardFit(root) {
       if (!frame || !coarse()) return;
       followUntil = now() + FOLLOW_MS;
       if (raf) return;
-      const step = () => { raf = 0; check(); if (now() < followUntil) raf = frame(step); };
+      // M-4937: keep one trailing cleanup frame if check() straddles followUntil.
+      const step = () => { raf = 0; const active = now() < followUntil; check(); if (active || now() < followUntil) raf = frame(step); };
       raf = frame(step);
     };
     const check = () => {

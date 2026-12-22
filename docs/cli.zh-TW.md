@@ -2,7 +2,7 @@
 
 ## 聊天指令（Telegram fleet 選單／Discord slash）
 
-Telegram fleet 選單列出 23 個指令，ClassicBot 選單列出 11 個；Discord 註冊 29 個 slash 名稱。主要指令是 `/web`；`/dashboard` 仍列在選單／slash 上，說明為「已棄用 — 請用 /web」，執行時先印一行提示再跑 `/web`。Telegram 也處理未列入選單的 `/cancel`、`/save`。🔒 代表該範圍的管理員；所屬 fleet／ClassicBot 身分及平台差異請見[指令參考](commands.md)。選單與鎖頭由 `src/command-table.ts` 產生。
+Telegram fleet 選單列出 23 個指令，ClassicBot 選單列出 11 個；Discord 註冊 31 個 slash 名稱。主要指令是 `/web`。`/dashboard` 仍列在選單／slash 上，說明為「已棄用 — 請用 /web」，執行時先印一行提示再跑 `/web`。Telegram 也處理未列入選單的 `/cancel`、`/save`。🔒 代表該範圍的管理員；所屬 fleet／ClassicBot 身分及平台差異請見[指令參考](commands.md)。選單與鎖頭由 `src/command-table.ts` 產生。
 
 
 | 指令 | 描述 | 選項 / 參數 | 權限 |
@@ -28,6 +28,8 @@ Telegram fleet 選單列出 23 個指令，ClassicBot 選單列出 11 個；Disc
 | `/doctor` | 執行 fleet 健康診斷 | — | 🔒 管理員 |
 | `/login` | 遠端 CLI 登入，缺 CLI 時先幫你裝好 | `[backend] [cancel]`；隨時可用 `/login cancel` | 🔒 管理員 |
 | `/usage` | 顯示 AI 訂閱用量 | — | 所有人 |
+| `/subtopic` | 為這個 Agent 開子主題（Discord：在 Agent 的文字頻道，或 bot 所屬伺服器上的 ClassicBot 房間） | 標題、選填的說明 | 🔒 fleet 管理員 |
+| `/q` | 傳送這個 Agent 的常用訊息（Discord。Telegram 上是輸入框下方的按鈕） | 從清單選 | 所有人 |
 | `/tips` | 在你執行處抽一則使用小提示 | `[mode]`——`on\|off` 開關每日自動推送，`advanced on` 解鎖進階層（皆需管理員） | 抽提示所有人 |
 
 所有其他操作（建立/刪除/啟動實例、委派任務）均由 General 實例透過自然語言處理。
@@ -45,7 +47,10 @@ agend update --beta             # 從 beta 頻道安裝
 agend update --stable           # 從穩定頻道安裝，即使目前是 beta（可能回到較舊的版本）
 agend update --version 2.1.9    # 安裝指定版本
 agend update --force            # 即使已是最新也強制重裝並重啟
-agend reload                    # 熱讀取配置（重新讀取 fleet.yaml，啟動新實例）
+agend update --forced-check <table.json>  # 從本機檔案預覽相容性更新，不安裝任何東西
+agend update --resolve          # 顯示中斷或卡住的更新，以及接下來該怎麼做
+agend update --recover          # 復原更新程式已不在的中斷更新
+agend reload                    # 熱讀取配置（向 fleet 程序送出 SIGHUP）
 ```
 
 更新後若新版本的服務起不來（重啟或啟動失敗，或在 macOS 上 launchd 下的 fleet 沒有真正跑起來），更新會回滾：之前的套件、它的 systemd unit 或 launchd plist 與之前的服務都會回來，更新會說明並以 1 結束（#2420）。
@@ -57,6 +62,12 @@ agend reload                    # 熱讀取配置（重新讀取 fleet.yaml，�
 ```
 
 清出空間後再執行一次即可。更新結束時會移除這份副本；被中斷的更新留下的副本，會由下一次更新移除。無法完成的回滾會刻意保留副本，在訊息中指出位置並在其中放一個 `kept.txt`；不再需要時請自行刪除該目錄。
+
+### 試運行更新與退回（選用）
+
+設定 `AGEND_UPDATE_TX=1` 後，`agend update` 和 **立即更新** 會先在不執行任何 Agent 的試運行中啟動新版，確認正常才保留。若不正常，AgEnD 會放回前一版和它的資料，並重新啟動。更新期間收到的訊息會先等待，更新完成後再送達。這次更新之後的 7 天內，**設定 → 進階 → 版本與更新** 會提供 **退回**，切回更新前的版本，資料也恢復成更新前的樣子。手動啟動的 Fleet、macOS 服務安裝，以及已開啟「依請求核准聯絡」的 Fleet，仍沿用原本的更新方式，設定頁會說明原因。沒有設定 `AGEND_UPDATE_TX=1` 時，更新照上面的方式運作，預設的更新方式不提供退回。更新中斷時，`agend update --resolve` 會說明發生了什麼事，以及接下來該怎麼做。
+
+`agend update --forced-check <table.json>` 會從本機檔案讀取相容性表，列出這個 AgEnD 與已安裝的 Claude Code、Codex 各條規則會更新還是略過，以及原因。它不安裝任何東西，也不會儲存任何內容。管理員在 **設定 → 進階 → 版本與更新** 開啟自動相容性更新。
 
 `agend reload` 會重讀 `fleet.yaml` 並同步 Agent：在頻道模式下會像啟動時一樣為新增的 Agent 建立缺少的頻道（主連線本身變更等待重啟時除外），接著啟動新增的 Agent、停止移除的 Agent 並套用變更的設定，不需要重啟整個 Fleet 程序。
 
@@ -73,7 +84,7 @@ agend fleet start               # 啟動所有實例（手動模式）；已安�
 agend fleet start <name>        # 啟動指定實例
 agend fleet stop                # 停止所有實例；已安裝服務時改執行 `agend stop`
 agend fleet stop <name>         # 停止指定實例
-agend fleet restart [<name>]    # 已淘汰，之後的 2.4 版本移除：改執行 `agend restart [<name>]`（--reload 會被忽略）
+agend fleet restart [<name>]    # 已淘汰：改執行 `agend restart [<name>]`（--reload 會被忽略）
 ```
 
 在已安裝 AgEnD 服務的主機上（systemd 使用者或系統 unit，或 launchd job），手動執行 `agend fleet start`、`agend fleet stop` 會改交給 `agend start` / `agend stop` 並提示一行，讓服務管理器繼續管理 fleet：不會在服務旁邊多出一個沒人管的 fleet，也不會出現被 systemd 復原的停止（#2356）。服務管理器自己的 `fleet start`（unit 的 `ExecStart`、launchd job）以及沒有安裝服務的主機（Docker、手動設定）照舊直接啟動。指定實例名稱（`fleet start <name>`、`fleet stop <name>`）的用法不變。`agend stop` 也會停止系統 unit（`agend.service`）。若已安裝的服務在這台主機上無法執行（檔案寫好了但從未啟用，或 launchd 沒有可用的 session），`agend start` 會拒絕在它旁邊啟動 fleet 並說明原因；從你自己的 shell（不是 agent session）執行 `agend fleet start --direct`，就會不經服務直接啟動 fleet。fleet 自己的鎖仍會拒絕同一個 AgEnD home 上的第二個 fleet。**有自己 `AGEND_HOME` 的第二個 fleet（#2741）** 不會交給執行另一個 home 的服務：已安裝的 unit 或 plist 的 `AGEND_HOME`（沒寫則為預設 home）必須就是這個程序的 home；其他 home 的 fleet 會直接啟動或停止。任何名稱的 unit，只要 `ExecStart` 是 `agend fleet start` 且 `Type=notify`（systemd 設定了 `NOTIFY_SOCKET`，程序也在該服務的 cgroup 裡），都算服務管理器自己的啟動，會執行它自己的 fleet，而不是交給 `com.agend.fleet`。如果在設定了 `NOTIFY_SOCKET` 時仍然交出，會再多一行說明，並建議在 unit 的 `ExecStart` 使用 `agend fleet start --direct`。
@@ -102,9 +113,9 @@ agend ls --team <name>          # 依 team 篩選
 agend ls --backend <name>       # 依 backend 篩選
 agend ls --display              # 在最後一欄顯示 display name（預設隱藏）
 agend attach [name]             # 接入實例的 tmux 視窗（接受真名、display name、列號或子字串）
-agend tmux <tmux 參數…>         # 對這個 fleet 自己的 tmux server 與 socket 執行 tmux 指令（例如 agend tmux ls）
-agend rollback <版本>           # 退回舊版 AgEnD（2.3.x）：先關閉 AgEnD 自己的 tmux server，再安裝並啟動舊版
-agend tmux-migrate --release <名稱>  # 升級後：放行被舊 tmux 視窗擋住的代理（那個視窗由你自己關閉）
+agend tmux <tmux args…>         # 對這個 fleet 自己的 tmux server 與 socket 執行 tmux 指令（例如 agend tmux ls）
+agend rollback <version>        # 退回舊版 AgEnD（2.3.x）：先關閉 AgEnD 自己的 tmux server，再安裝並啟動舊版
+agend tmux-migrate --release <name>  # 升級後：放行被舊 tmux 視窗擋住的代理（那個視窗由你自己關閉）
 agend logs                      # 顯示 fleet 日誌（daemon.log；還沒有時改讀 fleet.log）
 agend logs -n 100               # 顯示最後 100 行（預設 50）
 agend logs -f                   # 追蹤模式（tail -f）
@@ -114,6 +125,8 @@ agend export-chat --from <date> --to <date> -o <path>
 agend profile [seconds]         # 錄製執行中 fleet 的 CPU profile（僅本機操作者；預設 60 秒，上限 1800）
 agend delivery show             # 讀取一筆耐久 delivery 狀態（操作者；查詢會寫入本機稽核）
 ```
+
+`agend rollback <version>` 是回到 2.3.x 版本的方式。從 2.5 回到 2.4 要還原升級前做的備份，見[回到 2.4](whats-new-2.5.zh-TW.md#回到-24)。在 2.5 之內，試運行更新會提供[退回](#試運行更新與退回選用)。
 
 `agend status` 是 `agend ls` 的隱藏別名（已送出的更新訊息與 Windows 捷徑仍寫 `agend status`）。
 
@@ -177,7 +190,14 @@ agend setup --reset             # 允許 setup 在完成後再跑一次
 agend setup --tunnel            # ……並公開出去，讓手機也能開
 ```
 
-`agend setup` 在健康 port 上開一個小表單，並印出**兩樣**東西：設定頁網址與設定碼。網址只代表頁面在哪，不是使用許可——隨機路徑只是讓人用猜的猜不到。真正的憑證是打進頁面的設定碼；憑證不進網址，轉發的訊息、shell 歷史、聊天軟體的連結預覽才帶不走完整權限。打錯五次就關頁，錯的碼與重播的 session cookie 共用額度；打錯路徑不算——否則找到主機的人不用找到頁面就能把它關掉。
+`agend setup` 在健康 port 上開一個小表單，並印出**兩樣**東西：
+
+```
+  Setup page: http://127.0.0.1:19280/s/8f3c…/
+  Setup code: K7QM-3XRD
+```
+
+設定頁網址只代表頁面在哪，不是使用許可——隨機路徑只是讓人用猜的猜不到。真正的憑證是打進頁面的設定碼。憑證不進網址，轉發的訊息、shell 歷史、聊天軟體的連結預覽才帶不走完整權限。打錯五次就關頁，錯的碼與重播的 session cookie 共用額度。打錯路徑不算——否則找到主機的人不用找到頁面就能把它關掉。連結預覽抓取這個網址時，只會拿到一個可以輸入的方框，拿不到機器上的任何資訊。
 
 頁面在完成、15 分鐘到、或閒置 10 分鐘後自己關掉——沒人看著的設定表單就是暴露面。
 
@@ -185,9 +205,27 @@ agend setup --tunnel            # ……並公開出去，讓手機也能開
 
 **工作目錄**可以不填（#2726）。留空的話，agent 會有自己的資料夾 `~/.agend/workspaces/<agent 名稱>`（有設 `AGEND_HOME` 時在它底下）。這就是 `create_instance` 在建立沒有指定目錄的 agent 時用的資料夾，頁面會在欄位下方顯示這個路徑。你確認之後，資料夾會以私有權限（mode 700）建立，並有自己的 git repository；fleet.yaml 會寫入完整路徑。要自己填的話，必須是絕對路徑。連接既有的 agent 時，不會更動它的目錄。
 
-設定頁和輸入代碼的頁面都有英文和繁體中文（#2726）。預設跟隨瀏覽器的語言，也可以用頁面上方的按鈕切換。選擇會以儀表板自己的語言設定存在這個瀏覽器裡，所以之後在同一個網址打開儀表板也會沿用。主機回覆的錯誤訊息也會以選擇的語言顯示。
+設定頁和登入碼頁面都有英文和繁體中文（#2726）。預設跟隨瀏覽器的語言，也可以用頁面上方的按鈕切換。選擇會以儀表板自己的語言設定存在這個瀏覽器裡，所以之後在同一個網址打開儀表板也會沿用。主機回覆的錯誤訊息也會以選擇的語言顯示。
+
+### 用手機設定
 
 `--tunnel` 每次都要你親口確認，沒有旗標或設定可以預先答應；沒有終端的執行直接拒絕，不當作你同意了。手機設定走 Cloudflare 通道，你打進去的 bot token 會經過 Cloudflare 的邊緣——不能接受就回機器上設。
+
+同意之後，它會把頁面放到 Cloudflare 快速通道（quick tunnel）後面，印出 `https://…trycloudflare.com/s/…/` 連結，取代本機的 loopback 連結。設定碼仍然從終端機取得，仍是授權你的憑證。通道只負責傳輸，沒有其他作用。
+
+`--tunnel` 不能和 `--port` 併用。在通道模式下，設定頁**永遠不綁定健康 port**，包括 `fleet.yaml` 裡設定的那個：健康 port 是設定完成後 AgEnD 自己要綁的，若通道比設定活得更久，它就會指向儀表板。
+
+完成時，設定頁會撤銷自己的憑證、關閉監聽，然後才停止通道並啟動 AgEnD。如果無法確認通道已停止，AgEnD 仍會啟動（殘留的通道會指向之後不會再被綁定的 port），但訊息會說明這點、點名要終止的程序，並且在問題解決前不會再開新的通道。它絕不會在不確定時宣稱通道已安全關閉。
+
+機器上沒有 `cloudflared` 時，設定頁會留在 loopback 並說明原因，而不是給你一個手機打不開的連結。
+
+AgEnD 執行中時，設定頁會拒絕啟動。設定頁開著時，fleet 也會拒絕啟動。兩者都持有 `fleet.lock`，這個鎖現在會記錄是哪一種程序持有它。設定完成時，設定頁會在 AgEnD 啟動**之前**釋放 port，兩者不會搶同一個 port。瀏覽器會有幾秒看到連線被拒，之後 fleet 就會回應。
+
+設定是否完成，記錄在獨立的檔案裡，不是從 fleet.yaml 是否存在來推斷，所以刪掉設定檔不會重新開啟設定頁。有 agent 的 fleet 啟動時也會寫入這個標記，所以比標記更早的安裝不會被當成未設定。`--reset` 是回到設定頁的唯一方式，而且它是本機指令。
+
+設定頁只適用於還沒有任何 agent 的安裝。已有 agent 設定時，它會拒絕，並指向儀表板的設定精靈。精靈會就地編輯 fleet.yaml。這個頁面則是把載入的設定整個寫出，對它自己建立的檔案是對的，但對已存在的檔案，會抹掉註解並凍結預設值。
+
+整個儀表板的使用說明（面板、聊天、檔案、Stop、session、從其他地方連上）見[網頁指南](web-dashboard.zh-TW.md)。
 
 ### 儀表板登入與 session
 
@@ -213,7 +251,7 @@ Job 存在磁碟，fleet 自己重啟後由新行程接手，將重啟時仍在�
 
 只有新 fleet 行程才能採用的設定會標成 `restart-required`，而非 `done`：設定有效且已儲存，但尚未生效；後續 Apply 仍會顯示，直到真正重啟。這些包括 channel 綁定、`health_port`、`defaults.locale`，以及建立 subsystem 時只讀一次的 `cost_guard`、`webhooks`、`daily_summary` 和 scheduler 設定。`defaults.backend` 不在其中，agent 自己重啟即可採用。
 
-面板可透過 `POST /api/settings/restart-fleet` 重啟，另有確認、idempotency key，以及持久化的每十分鐘一次、每小時三次上限。啟動前先記錄限制並在聊天公告；公告無法送出就拒絕重啟。
+面板可透過 `POST /api/settings/restart-fleet` 重啟，另有確認、idempotency key，以及持久化的每十分鐘一次、每小時三次上限。啟動前先記錄限制並在聊天公告。公告無法送出就拒絕重啟。上限寫在磁碟上，而非記憶體中，因為記憶體中的計數器會在它要限制的那次重啟時歸零。
 
 `/ui/events` 的 `apply_progress` SSE 只用來加速更新，沒有 event ID；重連不能要求補發，所以收到後仍應重新查 job。
 
@@ -246,7 +284,7 @@ agend schedule history <id>     # 顯示排程執行紀錄（--limit <n>）
 - `teardown_deployment`——停掉並刪除一次部署的所有實例
 - `list_deployments`——列出使用中的部署與狀態
 
-樣板定義語法見 [configuration.md](configuration.md#templates)。
+樣板定義語法見 [configuration.zh-TW.md](configuration.zh-TW.md#templates-與-profiles)。
 
 ## 主題綁定 (Topic Bindings)
 
@@ -298,7 +336,7 @@ agend shortcuts                 # WSL：Windows 桌面捷徑；Linux 桌面：�
 
 Detached restart 使用非同步 polling 與 monotonic deadline。期限到了會重新核對 PID 的啟動 identity 與指令列，再送 SIGKILL，並最多等五秒確認真正退出。Ownership 讀不到或舊 owner 仍活著就拒絕啟動 replacement，避免重複 fleet。若已記錄的啟動 identity 不變，只有指令列變空，可以在 grace 內等待新的退出證據；空指令列不能授權 SIGKILL 或 replacement。launchd 原有的停機／activation 政策不變。
 
-同一次遷移也會替舊的 unit 補上 #1113 的設定：`CoredumpFilter=0` 讓 crash dump 只有幾 KB（WSL 會把所有 crash 交給 WSL 的 crash collector，它不理會 `LimitCORE`；kiro-cli 和 fleet 本身都曾留下約 1GB 和 450MB 的 dump）；`LimitCORE=0` 適用於直接寫 core 檔的系統；`TimeoutStartSec=15min` 取代原本不設上限的啟動逾時；`StartLimitIntervalSec=30min` 搭配 `StartLimitBurst=4`，讓 fleet 在 30 分鐘內失敗 4 次後，systemd 就不再自動重啟。`agend restart` 會先執行 `systemctl reset-failed`，所以不受這個限制影響；直接用 `systemctl --user restart` 則會受限。部分 systemd 版本（包括 249）會忽略 unit 檔裡的 `CoredumpFilter=`，所以在 Linux 上 AgEnD 會自己把 `coredump_filter` 設為 0：fleet 行程在啟動時設，每個它啟動的 CLI 也會設（啟動指令會先在 pane 自己的 shell 裡設好，所以即使 tmux server 不是這個 fleet 起的也有效）。`AGEND_KEEP_COREDUMP_FILTER=1` 會關掉這兩處：行程改用繼承來的 mask（來自 systemd、tmux 或你的 shell），不一定是完整 dump。不論哪種情況 unit 檔都不會被修改；除非你選擇關閉，實際生效的 mask 都是 AgEnD 設的那個。你自己設定的值不會被更動。
+同一次遷移也會替舊的 unit 補上 #1113 的設定：`CoredumpFilter=0` 讓 crash dump 只有幾 KB（WSL 會把所有 crash 交給 WSL 的 crash collector，它不理會 `LimitCORE`，kiro-cli 和 fleet 本身都曾留下約 1GB 和 450MB 的 dump）。`LimitCORE=0` 適用於直接寫 core 檔的系統。`TimeoutStartSec=15min` 取代原本不設上限的啟動逾時。`StartLimitIntervalSec=30min` 搭配 `StartLimitBurst=4`，讓 fleet 在 30 分鐘內失敗 4 次後，systemd 就不再自動重啟。`agend restart` 會先執行 `systemctl reset-failed`，所以不受這個限制影響。直接用 `systemctl --user restart` 則會受限。部分 systemd 版本（包括 249）會忽略 unit 檔裡的 `CoredumpFilter=`，所以在 Linux 上 AgEnD 會自己把 `coredump_filter` 設為 0：fleet 行程在啟動時設，每個它啟動的 CLI 也會設（啟動指令會先在 pane 自己的 shell 裡設好，所以即使 tmux server 不是這個 fleet 起的也有效）。`AGEND_KEEP_COREDUMP_FILTER=1` 會關掉這兩處：行程改用繼承來的 mask（來自 systemd、tmux 或你的 shell），不一定是完整 dump。不論哪種情況 unit 檔都不會被修改。除非你選擇關閉，實際生效的 mask 都是 AgEnD 設的那個。
 
 **單一行程因記憶體不足被 kill，不再讓整個 fleet 停掉（#2015）。** instance 執行的一切（它的 CLI、tmux、agent 啟動的每個指令）都在這個服務的 cgroup 裡。systemd 預設是 `OOMPolicy=stop`：kernel 因記憶體不足 kill 掉其中任何一個行程，就會停掉整個 unit，所有 instance 都跟著停。現在 unit 設定 `OOMPolicy=continue`，只有被 kill 的那個行程會結束：
 - **被 kill 的工具指令**（agent 執行的腳本）只是它的 CLI 看到的一個錯誤。
@@ -336,7 +374,7 @@ OOM 判定採保守原則：Linux 必須取得啟動期間的核心紀錄，且�
 
 **更新怎麼安裝（#2264）。** `agend update` 和安裝的一行指令都執行目標版本自己的安裝程式：
 `npm exec --yes --package @songsid/agend@<版本> -- agend-install`。任何中斷的更新，再執行一次一行指令就能修好。安裝程式會：
-- 在動任何東西之前先取得安裝鎖。另一個安裝程式正在執行時，它會停下、不做任何改動（也不碰那次更新的聊天訊息）；一行指令會說明無法取得安裝鎖（安裝程式會印出原因：讓正在進行的安裝完成，或該如何處理留下的東西），並以代碼 75 結束，而不是回報安裝失敗（#2284）。已結束的安裝程式留下的鎖會被移到一旁；讀不懂的鎖在沒有任何程序開著它時也會被移到一旁（較舊的更新程式還在寫它時則保留）。較舊版本的 AgEnD 更新程式看得到安裝程式的鎖，會等它完成。它會一直持有這個鎖直到完成；
+- 在動任何東西之前先取得安裝鎖。另一個安裝程式正在執行時，它會停下、不做任何改動（也不碰那次更新的聊天訊息）。一行指令會說明無法取得安裝鎖（安裝程式會印出原因：讓正在進行的安裝完成，或該如何處理留下的東西），並以結束碼 75 結束，而不是回報安裝失敗（#2284）。已結束的安裝程式留下的鎖會被移到一旁。讀不懂的鎖在沒有任何程序開著它時也會被移到一旁（較舊的更新程式還在寫它時則保留）。較舊版本的 AgEnD 更新程式看得到安裝程式的鎖，會等它完成。它會一直持有這個鎖直到完成。
 - 把 npm 移到旁邊的那份 AgEnD（`@songsid/.agend-…`）在它是唯一完整的一份時放回去，讓 `agend` 恢復可用。只有在主機上沒有 npm 正在安裝、移除或更新套件時才會這麼做；否則不碰 npm 留下的東西，並說明原因。不會刪除任何東西：移到一旁的都放在 `<npm prefix>/.agend-quarantine/`；
 - 安裝該版本，並確認 `agend --version` 回報的是它。npm 失敗但前一版仍能執行時，不再做其他事，並如實說明。沒有任何能執行的 `agend` 時，才重新裝回前一版；
 - 用新版本的 `agend install --no-activate` 更新服務設定，沿用原本的服務管理方式（系統層的 `/etc/systemd/system/agend.service` 仍是系統層）。接著艦隊正在執行就重新啟動；服務已安裝但停著，就啟動它。手動啟動的艦隊不會被建立服務，只有更新時才會重新啟動它。在 Linux 上，`agend install`、`start`、`restart` 會為使用者開啟 systemd linger，並從任何 shell（包括 WSL 上的 root）找到使用者的 systemd。`status` 和 `stop` 只補上 `XDG_RUNTIME_DIR` 與 bus 位址，不改動主機設定。
@@ -373,6 +411,7 @@ fleet 與 macOS 維持原有啟動路徑。Scope 隔離的是 fleet 停止，無
 | `GROQ_API_KEY` | 語音轉文字的 Groq API key（選填） |
 | `AGEND_TMUX_SESSION` | 覆寫 tmux session 名（預設 `agend`） |
 | `AGEND_HOME` | 覆寫資料目錄（預設 `~/.agend`） |
+| `AGEND_UPDATE_TX` | `1` 開啟試運行更新與退回（見[試運行更新與退回](#試運行更新與退回選用)） |
 
 ## `agend settings`
 
@@ -398,7 +437,7 @@ agend bug-report --draft report.json --approve <SHA256>
 
 預設收集最近 30 分鐘；`--since` 可用正整數 `m`、`h`、`d`，上限 7 天。`daemon.log` 與 `fleet.log` 各只讀取尾端最多 256 KiB、1,500 行，另嘗試最多 5 秒的 systemd 使用者服務日誌查詢。只選擇時間範圍內的記錄；沒有時間戳記的錯誤會標示時間未知，不宣稱發生於該區間。不讀取輪替舊檔，缺漏或無法讀取的來源會註明。環境包含已安裝的 AgEnD、Node／執行環境、作業系統與 WSL／發行版。後端 CLI 版本只讀取既有 `cli-env` 快取的版本、日期及結構化日誌，不啟動 CLI；資料未知、可能過期皆會標示。不匯出對話逐字稿、憑證設定、環境變數全集或模型目錄。
 
-共用遮蔽模組會移除憑證格式、敏感欄位、授權標頭、Cookie 與個人識別資訊。聊天內容、主題／使用者識別碼及任意日誌文字不會匯出；保留已知錯誤代碼、崩潰訊息與遮蔽後的堆疊位置，因此會損失部分細節。只有明確選用 `--keep-identifiers` 才保留郵件、IP／主機名稱、路徑中的使用者名稱；憑證與聊天識別碼仍會遮蔽。請親自檢查：自行填寫的描述若含未知格式的秘密，規則比對無法保證辨識。
+共用遮蔽模組會移除憑證格式、敏感欄位、授權標頭、Cookie 與個人識別資訊。聊天內容、主題／使用者識別碼及任意日誌文字不會匯出。保留已知錯誤碼、崩潰訊息與遮蔽後的堆疊位置，因此會損失部分細節。只有明確選用 `--keep-identifiers` 才保留郵件、IP／主機名稱、路徑中的使用者名稱。憑證與聊天識別碼仍會遮蔽。請親自檢查：自行填寫的描述若含未知格式的秘密，規則比對無法保證辨識。
 
 兩個新檔的權限皆為 0600，不覆寫既有檔案或符號連結。JSON 審閱快照綁定確切標題、內文、完整 Markdown 與提交方式；修改後須重新核准。預填網址上限為編碼後 7,500 字元；超出時完整回報仍保存在本機，核准的預填內文會請你手動附檔，不會暗中刪除證據。請核對實際附上的檔案。
 
@@ -411,7 +450,7 @@ agend bug-report --draft report.json --approve <SHA256>
 需要還原 classic 資料時，先停止該 instance，再執行：
 
 ```bash
-agend kiro restore-classic --instance <名稱> --archive '/備份通知中的路徑.json'
+agend kiro restore-classic --instance <name> --archive '/path/from/the/archive-notice.json'
 ```
 
 指令會驗證私人備份與目前設定的 instance／store；若 Kiro 仍在執行，或已有不同內容的紀錄，就拒絕還原。缺少的紀錄會按原始位元組還原。從 fleet agent 呼叫時須加上 `--yes`。這不會切換引擎，也不會移除單向的 TUI floor。還原 classic 副本可能再次造成 Kiro 的重複 UUID 問題，修復前請維持 instance 停止；不要切回已凍結的 classic 歷史。

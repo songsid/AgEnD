@@ -143,6 +143,9 @@ function keepWait(previous, next) {
 function ReadDetails({ row, wait, reveal, notice }) {
   const r = row.read;
   if (!r || (renewable(row) && r.result === "empty" && !row.metrics?.length && !wait)) return null;
+  // #5714: a failure the server keeps quiet changes nothing until asked: a press reveals its receipt, never a passive
+  // read (nor a passive 429's countdown).
+  if (quiet(row) && !reveal) return null;
   // A passive read never opens a healthy row. Manual results share the
   // account notice's six-second lifetime, including a refresh of all rows.
   const problem = row.status !== "ok" || row.stale || row.transient || row.usageSigninMismatch ||
@@ -156,7 +159,7 @@ function ReadDetails({ row, wait, reveal, notice }) {
   const summary = [source, t("usagePanel." + result)].filter(Boolean);
   if (wait && r.result !== "waiting") summary.push(t("usagePanel." + r.reason));
   if (wait) summary.push(t(wait === 1 ? "usagePanel.waitOne" : "usagePanel.wait", wait));
-  const detail = row.stale ? staleNote(row).detail || staleNote(row).mark
+  const detail = marked(row) ? staleNote(row).detail || staleNote(row).mark
     : row.status === "error" ? usageText(row.error || "", row.errorI18n)
     : !row.metrics?.length ? usageText(row.hint || "", row.hintI18n) : "";
   return html`<details class="u-read-details note" open=${reveal}>
@@ -185,6 +188,8 @@ function readNotice(answer, row, previous) {
   if (answer.inProgress) return { message: "usagePanel.inProgress" };
   if (answer.retryAfterSec > 0 && row.read?.retryAt) return { message: null };
   if (answer.retryAfterSec > 0) return { message: answer.retryAfterSec === 1 ? "usagePanel.waitOne" : "usagePanel.wait", value: answer.retryAfterSec };
+  // #5714: this press's read failed; the numbers on screen stay, with this brief note (never the error card).
+  if (answer.failed && row.metrics?.length) return refreshFailure(row);
   const r = row.read;
   if (r && !row.stale && row.metrics?.length) {
     if (recordOnly(row) && ["record", "unchanged"].includes(r.result)) {
@@ -218,8 +223,15 @@ const USAGE_ORDER_KEY = "agend_view_usage_order";
  * or another failure, what to do on a second line (its full text is the mark's tooltip too). A row from an older
  * server (no `cachedAt`) says its hint, as before.
  */
+/**
+ * #5714: the server keeps a failed read quiet for an account's first 15 minutes of failures (`quietFailure` on a stale
+ * row): its numbers show as before, unmarked. After that, or for an old reading, the row is marked stale.
+ */
+const quiet = p => !!p.stale && p.quietFailure === true;
+const marked = p => !!p.stale && !quiet(p);
+
 export function staleNote(p) {
-  if (!p.stale) return null;
+  if (!marked(p)) return null;
   if (!p.cachedAt || !p.staleCause) return { mark: usageText(p.hint || "", p.hintI18n), detail: "" };
   const detail = p.staleCause !== "transient" && (p.hint || p.hintI18n) ? usageText(p.hint || "", p.hintI18n) : "";
   return { mark: usageText("", { key: `usage.stale.${p.staleCause}`, args: [usageClock(p.cachedAt)] }), detail };
@@ -421,7 +433,7 @@ export function CompactRow({ p, onExpand, one = false, reportFor, refresh, manag
   const binding = one && !failed ? bindingMetric(p) : null;
   const pools = failed || one ? null : compactPools(p);
   const metrics = failed ? [] : one ? (binding ? [binding] : []) : pools ? pools.flatMap((x) => x.metrics) : compactMetrics(p);
-  const note = rowNote(p), stale = p.stale ? staleNote(p) : null;
+  const note = rowNote(p), stale = staleNote(p);
   const say = stale ? stale.mark : note || tn("usage.no_data");
   const detail = usageHint(stale ? [stale.mark, stale.detail].filter(Boolean).join(" — ") : say, true);
   const name = title.profile || title.base;
@@ -429,7 +441,7 @@ export function CompactRow({ p, onExpand, one = false, reportFor, refresh, manag
   // M-4002: the row is a box whose click opens the full card (the name's button is that action for a keyboard and a screen
   // reader; its click reaches the box); the agents' ⓘ after the name and the plan's badge is a control of its own.
   const open = (e) => { if (!(e && e.target && typeof e.target.closest === "function" && e.target.closest(".info-tip"))) onExpand(); };
-  return html`<div class=${`u-crow${p.stale ? " is-stale" : ""}${pools ? " is-pooled" : ""}${models ? " has-models" : ""}${one ? " is-one" : ""}`} title=${`${p.name} — ${tn("usageExpand")}`} onClick=${open}>
+  return html`<div class=${`u-crow${marked(p) ? " is-stale" : ""}${pools ? " is-pooled" : ""}${models ? " has-models" : ""}${one ? " is-one" : ""}`} title=${`${p.name} — ${tn("usageExpand")}`} onClick=${open}>
     <span class="u-crow-head"><button type="button" class="u-crow-open" aria-expanded="false"><span class="u-crow-name">${name}</span></button>
       ${p.plan ? html`<span class="pill u-plan" title=${p.plan}><span aria-hidden="true">${planBadge(p.plan)}</span><span class="sr-only">${p.plan}</span></span>` : null}
       <${AgentsTip} reportFor=${reportFor} p=${p} name=${name} manage=${manage} />${refresh}
@@ -459,10 +471,42 @@ export function setGroupMode(base, mode) {
 if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
   window.addEventListener("storage", (e) => { if (!e || e.key === GROUP_MODE_KEY || e.key === null) usageGroupStore.set({ modes: readGroupModes() }); });
 }
-/** The window that binds a login: its most used percent window (any pool, any model), or null. */
+function isAntigravity(p) {
+  if (!p) return false;
+  if (p.backend === "antigravity") return true;
+  const id = typeof p.id === "string" ? p.id : "";
+  return id === "antigravity" || id.startsWith("antigravity:") || providerTitle(p).base === "Antigravity";
+}
+function isAgyClaudeOthers(m) {
+  if (m.pool?.label === "Claude & others" || m.pool?.labelI18n?.key === "usage.metric.agy_claude_others") return true;
+  const key = m.labelI18n?.key;
+  if (key === "usage.metric.agy_claude_others" || key === "usage.metric.agy_claude_others_session" || key === "usage.metric.agy_claude_others_weekly") return true;
+  return /^Claude & others\b/i.test(String(m.label || ""));
+}
+function isAgyGemini(m) {
+  if (m.pool && typeof m.pool.label === "string") return m.pool.label === "Gemini";
+  const args = m.labelI18n?.args;
+  if (Array.isArray(args) && args[0] === "Gemini") return true;
+  return /^Gemini\s*(?:\((?:session|weekly)\)|$)/i.test(String(m.label || ""));
+}
+/**
+ * The window that binds a login: its most used percent window (any pool, any model), or null.
+ * #5676: for Antigravity, the collapsed row and collapsed group header follow the Gemini limit (weekly, or session when
+ * that is the binding Gemini window) and never surface Claude & others.
+ */
 export function bindingMetric(p) {
-  const pct = ((p && p.metrics) || []).filter((m) => m && m.type === "percent" && !m.resetPassed);
-  return pct.length ? pct.reduce((a, b) => ((b.used ?? 0) > (a.used ?? 0) ? b : a)) : null;
+  const agy = isAntigravity(p);
+  let pct = ((p && p.metrics) || []).filter((m) => m && m.type === "percent" && !m.resetPassed);
+  if (agy) {
+    const gemini = pct.filter(isAgyGemini);
+    pct = gemini.length ? gemini : pct.filter((m) => !isAgyClaudeOthers(m));
+  }
+  if (!pct.length) return null;
+  return pct.reduce((a, b) => {
+    const au = a.used ?? 0, bu = b.used ?? 0;
+    if (bu !== au) return bu > au ? b : a;
+    return agy && (Number(b.windowMs) || 0) > (Number(a.windowMs) || 0) ? b : a;
+  });
 }
 /**
  * A group's most used window, and whose: the collapsed header's number. A failed login has none. A stale login's cached
@@ -473,7 +517,7 @@ function groupTop(group) {
   for (const { p } of group.items) {
     const m = p.status === "error" || p.status === "no-credentials" ? null : bindingMetric(p);
     if (!m) continue;
-    if (p.stale) { if (!cached || (m.used ?? 0) > (cached.m.used ?? 0)) cached = { m, p }; }
+    if (marked(p)) { if (!cached || (m.used ?? 0) > (cached.m.used ?? 0)) cached = { m, p }; }
     else if (!top || (m.used ?? 0) > (top.m.used ?? 0)) top = { m, p };
   }
   return top || cached;
@@ -492,7 +536,7 @@ export function CompactGroup({ group, line, mode = "expanded", onCycle }) {
   return html`<section class=${`u-cgroup${many ? ` is-${shown}` : ""}`} data-group=${group.base}>
     <div class="u-cg-head"><span class="u-cg-name" title=${group.base}>${group.base}</span>${group.items.length > 1 ? html`<span class="u-cg-count">×${group.items.length}</span>` : null}
       ${many ? html`<span class="u-cg-tools">
-        ${top ? html`<span class=${`u-cg-top u-cm-pct ${level(pct)}${top.p.stale ? " is-stale" : ""}`} title=${tn("usageGroupTop", { pct: pct.toFixed(0), who }) + (top.p.stale && top.p.cachedAt ? ` · ${tn("usageCachedAt", { at: usageClock(top.p.cachedAt) })}` : "")}>${pct.toFixed(0)}%<span class="sr-only"> (${who})</span></span>` : null}
+        ${top ? html`<span class=${`u-cg-top u-cm-pct ${level(pct)}${marked(top.p) ? " is-stale" : ""}`} title=${tn("usageGroupTop", { pct: pct.toFixed(0), who }) + (marked(top.p) && top.p.cachedAt ? ` · ${tn("usageCachedAt", { at: usageClock(top.p.cachedAt) })}` : "")}>${pct.toFixed(0)}%<span class="sr-only"> (${who})</span></span>` : null}
         <button type="button" class="icon-btn u-cg-toggle" aria-expanded=${shown === "collapsed" ? "false" : "true"} aria-label=${`${group.base}: ${tn(next)}`} title=${tn(next)}
           onClick=${() => onCycle(GROUP_MODES[(GROUP_MODES.indexOf(shown) + 1) % GROUP_MODES.length])}><${Icon} name=${shown === "collapsed" ? "plus" : "minus"} size=${14} /></button></span>` : null}</div>
     ${shown === "collapsed" ? null : group.items.map(line)}
@@ -618,7 +662,15 @@ export function UsageBody({ owner, focus = "" }) {
       const d = await r.json();
       if (!d || !Array.isArray(d.providers)) throw new Error("no providers");
       if (reads.live(token)) {
-        setData(previous => force ? d : keepWait(previous, d)); setFailed(false);
+        setData(previous => {
+          const next = force ? d : keepWait(previous, d);
+          // Retain positions only. Missing accounts disappear and new ones
+          // follow survivors. Explicit moves still win at render time.
+          return previous?.providers
+            ? { ...next, providers: ordered(next.providers, previous.providers.map(key)) }
+            : next;
+        });
+        setFailed(false);
         setFeedback(old => new Map([...old].filter(([id, notice]) => {
           const row = d.providers.find(item => item.id === id);
           return row && (!notice.reading || (!force && notice.reading === readingKey(row))) && !notice.failed &&
@@ -631,6 +683,9 @@ export function UsageBody({ owner, focus = "" }) {
           } else if (["record", "unchanged", "read"].includes(row.read?.result)) {
             updateRow(row.id, refreshNotice({ updated: row.read.result === "read" }, row,
               data?.providers.find(p => p.id === row.id)));
+          } else if (row.read?.result === "saved" && quiet(row) && row.metrics?.length) {
+            // #5714: Refresh all read this account and failed; its numbers stay unmarked, so say it briefly.
+            updateRow(row.id, { ...refreshFailure(row), reading: readingKey(row) });
           }
         }
       }
@@ -724,8 +779,8 @@ export function UsageBody({ owner, focus = "" }) {
       ${renewal ? t(renewal) + " " : ""}${status.message && t(status.message, status.value)}
     </div>`;
   };
-  const ordered = (providers) => {
-    const rank = new Map(order.map((id, i) => [id, i]));
+  const ordered = (providers, ids = order) => {
+    const rank = new Map(ids.map((id, i) => [id, i]));
     return providers.map((p, i) => ({ p, i })).sort((a, b) => {
       const ar = rank.has(key(a.p)) ? rank.get(key(a.p)) : Infinity, br = rank.has(key(b.p)) ? rank.get(key(b.p)) : Infinity;
       return ar === br ? a.i - b.i : ar - br;
@@ -743,7 +798,7 @@ export function UsageBody({ owner, focus = "" }) {
   else if (!data || !Array.isArray(data.providers)) content = html`<${ErrorState} message=${tn("usageFail")} onRetry=${() => load(true)} />`;
   else {
     const providers = ordered(data.providers);
-    const card = (p, i) => html`<section key=${key(p)} class=${p.stale ? "u-provider is-stale" : "u-provider"} data-usage-focus=${focused(p) ? "" : undefined} tabIndex=${focused(p) ? -1 : undefined}>
+    const card = (p, i) => html`<section key=${key(p)} class=${marked(p) ? "u-provider is-stale" : "u-provider"} data-usage-focus=${focused(p) ? "" : undefined} tabIndex=${focused(p) ? -1 : undefined}>
         <div class="u-head"><strong title=${p.name}>${providerTitle(p).base}</strong>${p.plan ? html`<span class="pill u-plan" title=${p.plan}><span aria-hidden="true">${planBadge(p.plan)}</span><span class="sr-only">${p.plan}</span></span>` : null}${!providerTitle(p).profile ? html`<${AgentsTip} reportFor=${reportFor} p=${p} name=${providerTitle(p).base} manage=${manageFor(p)} />${refresh(p)}` : null}
           <span class="u-order">${compact ? html`<button type="button" class="icon-btn u-collapse" aria-expanded="true" aria-label=${tn("usageCollapse")} title=${tn("usageCollapse")}
               onClick=${() => toggleOne(key(p))}><${Icon} name="minus" size=${14} /></button>` : null}
@@ -751,7 +806,7 @@ export function UsageBody({ owner, focus = "" }) {
             <button type="button" class="icon-btn" disabled=${i === providers.length - 1} aria-label=${tn("usageMoveDown")} title=${tn("usageMoveDown")} onClick=${() => move(key(p), 1, data.providers)}><${Icon} name="down" size=${14} /></button>
           </span></div>
         ${providerTitle(p).profile ? html`<div class="u-profile has-na" title=${p.name}><span class="u-profile-name">${providerTitle(p).profile}</span><${AgentsTip} reportFor=${reportFor} p=${p} name=${providerTitle(p).profile} manage=${manageFor(p)} />${refresh(p)}</div>` : null}
-        ${p.stale ? html`<p class="note u-stale" title=${usageHint(staleNote(p).detail, true) || null}>${usageHint(staleNote(p).mark)}</p>${staleNote(p).detail ? html`<p class="note u-stale-detail">${usageHint(staleNote(p).detail)}</p>` : null}` : null}
+        ${marked(p) ? html`<p class="note u-stale" title=${usageHint(staleNote(p).detail, true) || null}>${usageHint(staleNote(p).mark)}</p>${staleNote(p).detail ? html`<p class="note u-stale-detail">${usageHint(staleNote(p).detail)}</p>` : null}` : null}
         ${p.status === "error" && !p.transient ? html`<p class="u-err">${usageHint(usageText(p.error || tn("usage.error_fallback"), p.errorI18n))}</p>`
           : p.status === "error" && p.transient ? html`<p class="note">${usageHint(usageText(p.error || tn("usage.error_fallback"), p.errorI18n))}</p>`
           : p.status === "no-credentials" ? html`<p class="note">${tn("usage.not_logged_in")}</p>${p.hint ? html`<p class="note">${usageHint(usageText(p.hint, p.hintI18n))}</p>` : null}`
@@ -765,7 +820,7 @@ export function UsageBody({ owner, focus = "" }) {
         : providers.map((p, i) => card(p, i))}
       <div class="u-foot"><span class="note" title=${dateTimeText(data.fetchedAt)}>${failed ? html`${updatedAgo(data.fetchedAt)} · <span class="u-refresh-failed" role="status">${tn("usageRefreshFailed")}</span>` : data.refreshing ? html`<span class="u-refreshing">${tn("usageRefreshing")}</span>` : updatedAgo(data.fetchedAt)}</span>
         ${byAgent() ? html`<a class="btn btn-ghost btn-sm u-by-agent" href="/ui/fleet/usage" title=${tn("usageByAgentTitle")}>${tn("usageByAgent")}</a>` : null}
-        <button type="button" class="btn btn-sm" disabled=${busy.size > 0} onClick=${() => load(true)}>${tn("usageRefresh")}</button></div>`;
+        ${guestPage() ? null : html`<button type="button" class="btn btn-sm" disabled=${busy.size > 0} onClick=${() => load(true)}>${tn("usageRefresh")}</button>`}</div>`;
   }
   return content;
 }
@@ -776,8 +831,120 @@ export function UsageBody({ owner, focus = "" }) {
  */
 const byAgent = () => !guestPage() && typeof location !== "undefined" && location.pathname.startsWith("/ui");
 
+const PHONE_SHEET_MEDIA = "(max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px)";
+
+/**
+ * #5694: On iPhone / phone viewports, keep the usage sheet below the safe area and header, track the visible viewport
+ * (including when the iOS toolbar collapses), and contain touch/wheel scroll inside .dlg-body so the page behind never moves.
+ */
+export function bindUsageSheetPhone(dlg, win = typeof window !== "undefined" ? window : null) {
+  const doc = dlg?.ownerDocument || (typeof document !== "undefined" ? document : null);
+  if (!dlg || !doc) return () => {};
+  const mq = typeof win?.matchMedia === "function" ? win.matchMedia(PHONE_SHEET_MEDIA) : null;
+  const isPhone = () => !!mq?.matches;
+  const rootEl = doc.documentElement;
+  const vv = win?.visualViewport || null;
+
+  const sync = () => {
+    if (!isPhone()) {
+      rootEl?.classList?.remove("u-sheet-open");
+      dlg.style?.removeProperty("--u-sheet-vh");
+      dlg.style?.removeProperty("--u-sheet-top");
+      return;
+    }
+    rootEl?.classList?.add("u-sheet-open");
+    if (vv && vv.height > 0 && Math.abs((Number(vv.scale) || 1) - 1) < 0.01) {
+      dlg.style?.setProperty("--u-sheet-vh", `${Math.round(vv.height)}px`);
+    } else {
+      dlg.style?.removeProperty("--u-sheet-vh");
+    }
+    const head = typeof doc.querySelector === "function" ? doc.querySelector(".panel-head") : null;
+    const headRect = typeof head?.getBoundingClientRect === "function" ? head.getBoundingClientRect() : null;
+    if (headRect && headRect.height > 0 && headRect.bottom > 0) {
+      dlg.style?.setProperty("--u-sheet-top", `${Math.ceil(headRect.bottom) + 8}px`);
+    } else {
+      dlg.style?.removeProperty("--u-sheet-top");
+    }
+  };
+
+  const findScroller = (target) => {
+    const body = typeof dlg.querySelector === "function" ? dlg.querySelector(".dlg-body") : null;
+    if (!body || !target || (typeof body.contains === "function" && !body.contains(target))) return null;
+    const nested = typeof target.closest === "function" ? target.closest(".u-tip-panel, .info-tip-body") : null;
+    if (nested && body.contains(nested) && nested.scrollHeight - nested.clientHeight > 1) return nested;
+    return body;
+  };
+
+  const SLOP = 6;
+  let x0 = 0, y0 = 0, y = null, axis = "", scroller = null;
+  const onTouchStart = (e) => {
+    if (!isPhone() || !e.touches || e.touches.length !== 1) { y = null; scroller = null; axis = ""; return; }
+    x0 = e.touches[0].clientX ?? 0;
+    y0 = y = e.touches[0].clientY;
+    axis = "";
+    scroller = findScroller(e.target);
+  };
+  const onTouchMove = (e) => {
+    if (!isPhone() || y == null || !e.cancelable || !e.touches || e.touches.length !== 1) return;
+    if (!scroller) { e.preventDefault(); return; }
+    const tx = e.touches[0].clientX ?? x0, ty = e.touches[0].clientY;
+    if (!axis) {
+      const ax = Math.abs(tx - x0), ay = Math.abs(ty - y0);
+      if (Math.max(ax, ay) < SLOP) return;
+      axis = ay > ax ? "y" : "x";
+    }
+    if (axis !== "y") return;
+    const dy = ty - y;
+    y = ty;
+    if (!dy) return;
+    const room = scroller.scrollHeight - scroller.clientHeight;
+    if (room <= 1 || (dy > 0 && scroller.scrollTop <= 0) || (dy < 0 && scroller.scrollTop >= room - 1)) e.preventDefault();
+  };
+  const onTouchEnd = () => { y = null; scroller = null; axis = ""; };
+  const onWheel = (e) => {
+    if (!isPhone() || !e.cancelable || e.ctrlKey) return;
+    const targetScroller = findScroller(e.target);
+    if (!targetScroller) { e.preventDefault(); return; }
+    const room = targetScroller.scrollHeight - targetScroller.clientHeight;
+    if (room <= 1 || (e.deltaY < 0 && targetScroller.scrollTop <= 0) || (e.deltaY > 0 && targetScroller.scrollTop >= room - 1)) {
+      e.preventDefault();
+    }
+  };
+
+  sync();
+  mq?.addEventListener?.("change", sync);
+  win?.addEventListener?.("resize", sync);
+  vv?.addEventListener?.("resize", sync);
+  vv?.addEventListener?.("scroll", sync);
+  dlg.addEventListener?.("touchstart", onTouchStart, { passive: true });
+  dlg.addEventListener?.("touchmove", onTouchMove, { passive: false });
+  dlg.addEventListener?.("touchend", onTouchEnd, { passive: true });
+  dlg.addEventListener?.("touchcancel", onTouchEnd, { passive: true });
+  dlg.addEventListener?.("wheel", onWheel, { passive: false });
+
+  return () => {
+    mq?.removeEventListener?.("change", sync);
+    win?.removeEventListener?.("resize", sync);
+    vv?.removeEventListener?.("resize", sync);
+    vv?.removeEventListener?.("scroll", sync);
+    dlg.removeEventListener?.("touchstart", onTouchStart, { passive: true });
+    dlg.removeEventListener?.("touchmove", onTouchMove, { passive: false });
+    dlg.removeEventListener?.("touchend", onTouchEnd, { passive: true });
+    dlg.removeEventListener?.("touchcancel", onTouchEnd, { passive: true });
+    dlg.removeEventListener?.("wheel", onWheel, { passive: false });
+    rootEl?.classList?.remove("u-sheet-open");
+    dlg.style?.removeProperty("--u-sheet-vh");
+    dlg.style?.removeProperty("--u-sheet-top");
+  };
+}
+
 /** `owner`: the navigation that opened it — its reads and the minute's timer live and end with it. */
 export function UsageDialog({ onClose, owner = "", focus = "" }) {
+  useEffect(() => {
+    if (typeof document === "undefined" || typeof document.querySelector !== "function") return undefined;
+    const dlg = document.querySelector("dialog.u-dlg[open]") || document.querySelector("dialog.u-dlg");
+    return dlg ? bindUsageSheetPhone(dlg) : undefined;
+  }, []);
   // M-4801 `focus`: Settings' View usage — that account's card, scrolled to and focused (full cards: no compact toggle).
   return html`<${Dialog} cls="u-dlg" title=${tn("usage.title")} tools=${focus ? null : html`<${UsageCompactToggle} />`} onClose=${onClose} wide=${true}><${UsageBody} owner=${`usage-dialog:${owner}`} focus=${focus} /></${Dialog}>`;
 }

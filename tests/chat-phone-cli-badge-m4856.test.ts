@@ -224,14 +224,17 @@ describe("M-4856: phone chat top-bar compact CLI logo", () => {
     expect(pg.root.querySelector(".p-chat .cli-badge-pop")?.textContent.trim()).toBe("Claude Code");
   });
 
-  it("omits model on guest view (no model leak)", async () => {
-    const { pg } = await openChat(390, [base], "web-dev", { lang: "zh-TW", guest: true });
+  it("shows read-only CLI, model, effort and context on guest phone badge with no picker", async () => {
+    const { pg } = await openChat(390, [{ ...base, effort: "high", context_pct: 42 }], "web-dev", { lang: "zh-TW", guest: true });
     const gBtn = pg.root.querySelector(".p-chat .cli-badge-btn");
-    expect(gBtn?.getAttribute("aria-label")).toBe("CLI：Claude Code");
-    expect(gBtn?.getAttribute("title")).toBe("Claude Code");
+    expect(gBtn?.getAttribute("aria-label")).toBe("CLI 與模型：Claude Code · claude-opus-5-5 · high · 42%");
+    expect(gBtn?.getAttribute("title")).toBe("Claude Code · claude-opus-5-5 · high · 42%");
     fire(gBtn, "click");
     await settle(4);
-    expect(pg.root.querySelector(".p-chat .cli-badge-pop")?.textContent.trim()).toBe("Claude Code");
+    const pop = pg.root.querySelector(".p-chat .cli-badge-pop");
+    expect(pop?.textContent.replace(/\s+/g, " ").trim()).toBe("Claude Code · claude-opus-5-5 · high · 42%");
+    expect(pop?.querySelectorAll("button").length).toBe(0);
+    expect(pg.root.querySelector(".p-chat .panel-head button.hd-chip")).toBeNull();
   });
 
   it("scopes compact CLI badge styles out of split and pop-out headers", () => {

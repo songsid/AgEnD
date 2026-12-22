@@ -48,8 +48,8 @@ afterEach(async () => {
   usage?.usageViewStore.set({ compact: false });
   i18n?.setLang("en");
 });
-async function mount(lang: "en" | "zh-TW" = "en", providers: unknown[] = PROVIDERS) {
-  pg = page({ storage: { agend_tour_done: "1" } });
+async function mount(lang: "en" | "zh-TW" = "en", providers: unknown[] = PROVIDERS, order: string[] = []) {
+  pg = page({ storage: { agend_tour_done: "1", agend_view_usage_order: JSON.stringify(order) } });
   i18n.setLang(lang);
   posts = []; hostValues = {};
   (globalThis as any).fetch = async (url: string, o: any = {}) => {
@@ -59,7 +59,7 @@ async function mount(lang: "en" | "zh-TW" = "en", providers: unknown[] = PROVIDE
       for (const [k, v] of Object.entries(body.set)) { if (v === null) delete hostValues[k]; else hostValues[k] = v; }   // as the host keeps them
       return { ok: true, status: 200, json: async () => ({ rev: 1 + posts.length, values: { ...hostValues } }) };
     }
-    return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({ fetchedAt: new Date().toISOString(), providers }) };
+    return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({ fetchedAt: new Date().toISOString(), providers: providers.slice() }) };
   };
   await pg.mount(htm.html`<div><${usage.UsageCompactToggle} /><${usage.UsageBody} owner="usage-compact-test" /></div>`);
   await settle(3);
@@ -192,4 +192,28 @@ describe("the switch, the groups and a line opened", () => {
     expect(groups()[0].querySelectorAll(".u-crow")[0].querySelectorAll(".u-cm")[1].getAttribute("title")).toMatch(/^每週: 75% \(偏高\) · ↻ (?:\d{1,2}\/\d{1,2} )?\d\d:\d\d$/);
     expect(groups()[0].querySelectorAll(".u-crow")[0].querySelectorAll(".u-cm-reset").map((x: any) => text(x.firstChild))).toEqual([expect.stringMatching(/^↻ [23]小時$/), "↻ 3天"]);
   });
+});
+
+it.each([
+  { order: [], expected: ["A", "B", "C"] },
+  { order: ["C"], expected: ["C", "A", "B"] },
+])("keeps unranked cards stable through failure, recovery and removal with saved order $order", async ({ order, expected }) => {
+  const ok = (id: string) => ({ id, name: id, status: "ok", metrics: [] });
+  const list = [ok("A"), ok("B"), ok("C")];
+  await mount("en", list, order);
+  const names = () => cards().map(c => text(c.querySelector("strong")));
+  const refresh = async (...next: typeof list) => {
+    list.splice(0, list.length, ...next);
+    (root().querySelector(".u-foot button") as any).click();
+    await settle(3);
+  };
+  expect(names()).toEqual(expected);
+  await refresh(ok("C"), { ...ok("B"), status: "error" }, ok("A"));
+  expect(names()).toEqual(expected);
+  expect(cards()[expected.indexOf("B")].querySelector(".u-err")).toBeTruthy();
+  await refresh(ok("B"), ok("C"), ok("A"));
+  expect(names()).toEqual(expected);
+  expect(cards()[expected.indexOf("B")].querySelector(".u-err")).toBeFalsy();
+  await refresh(ok("C"), ok("A"));
+  expect(names()).toEqual(expected.filter(name => name !== "B"));
 });

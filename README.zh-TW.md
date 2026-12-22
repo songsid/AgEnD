@@ -18,7 +18,7 @@ AgEnD（**Agent Engineering Daemon**）把你的 Telegram、Discord 或瀏覽器
   <code>你 → Telegram/Discord/網頁 → AgEnD → AI Agent 團隊 → 結果回到你手上</code>
 </p>
 
-[English](README.md) · [功能文件](docs/features.zh-TW.md) · [CLI 參考](docs/cli.zh-TW.md) · [2.3 新功能](docs/whats-new-2.3.zh-TW.md) · [升級到 2.3](docs/upgrade-2.3.zh-TW.md) · [2.4 更新重點](docs/whats-new-2.4.zh-TW.md)
+[English](README.md) · [功能文件](docs/features.zh-TW.md) · [CLI 參考](docs/cli.zh-TW.md) · [2.3 新功能](docs/whats-new-2.3.zh-TW.md) · [升級到 2.3](docs/upgrade-2.3.zh-TW.md) · [2.4 更新重點](docs/whats-new-2.4.zh-TW.md) · [2.5 更新重點](docs/whats-new-2.5.zh-TW.md)
 
 ---
 
@@ -46,7 +46,7 @@ AgEnD（**Agent Engineering Daemon**）把你的 Telegram、Discord 或瀏覽器
 
 ## 功能亮點
 
-✨ **2.3 新功能：** 任務看板（Fleet › Tasks），可以在聊天中提醒你；全域搜尋（Ctrl+K）；fleet 的組織圖新增 Office 檢視；公開連結可以使用自己的網域；以及一行指令完成的 Windows 安裝。詳見 [2.3 新功能](docs/whats-new-2.3.zh-TW.md)，以及[從 2.2 升級到 2.3](docs/upgrade-2.3.zh-TW.md)。
+✨ **2.5 新功能：** 網頁聊天室的子主題與一鍵常用訊息、加密的 Agent 機密（「機密」與「極機密」）、「等你處理」的已讀狀態、更快且能接外部 Agent 的 Hub（實驗性），以及更精簡的 Agent 指示。詳見[2.5 更新重點](docs/whats-new-2.5.zh-TW.md)。
 
 <p align="center"><img src="docs/assets/whats-new-2.3/task-board.webp" width="760" height="536" alt="任務看板（示範資料）：Leaderboard 專案，待辦、進行中、卡住各一張卡；卡住的那張顯示它的問題「Which scores count: ranked games only?」。"><br><small>英文畫面</small>
 </p>
@@ -186,18 +186,18 @@ graph LR
 
 **也可以在聊天室用 `/login <backend>` 安裝**（僅限 fleet 管理員），不必 SSH 進主機：CLI 還沒安裝時，`/login` 會在 fleet 視窗執行上表的指令，到安裝程式實際放置的位置找到 CLI，把那個目錄加進 fleet 的 PATH，並在支援時提供登入。OpenCode（1.x）、OpenCode 2 與 Muse 只能安裝（OpenCode 2 會另外安裝到 `~/.opencode/agend-v2`，不更動 PATH 或 OpenCode 1.x），Antigravity 可安裝，但沒有獨立的遠端登入流程。單獨輸入 `/login` 會列出可用的登入及缺少 CLI 的安裝操作。
 
-**AgEnD 2.4.4 已檢查的 CLI 版本**
+**AgEnD 2.5 已檢查的 CLI 版本**
 
 | CLI | 版本 |
 | --- | --- |
-| Claude Code | 2.1.346 |
-| Codex | 0.177.3 |
-| Kiro CLI | 3.10.2 |
-| Antigravity (agy) | 1.5.32 |
-| Grok CLI | 1.0.106 |
-| Muse | 1.4.28-R10562.1 |
+| Claude Code | 2.1.354 |
+| Codex | 0.179.0 |
+| Kiro CLI | 3.13.0 |
+| Antigravity (agy) | 1.6.1 |
+| Grok CLI | 1.0.116 |
+| Muse | 1.5.1-R11278.1 |
 | OpenCode（1.x） | 1.19.6 |
-| OpenCode 2 | 2.5.1 |
+| OpenCode 2 | 2.6.6 |
 
 ## 系統需求
 

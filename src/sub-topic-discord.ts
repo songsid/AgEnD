@@ -160,6 +160,19 @@ export class SubTopicDiscord {
     });
   }
 
+  /** M-5028: the open child whose sub-topic thread this is, for a slash command typed in it. A closed or closing thread has none. */
+  childOfThread(threadId: string, adapterId?: string): string | undefined {
+    for (const [name, b] of this.bindings) {
+      if (b.starter === threadId && (adapterId === undefined || b.adapter === adapterId) && !b.closed && !b.closing) return name;
+    }
+    return undefined;
+  }
+
+  ownsThread(name: string, route: ChildRoute, id: string): boolean {
+    const b = this.bindings.get(name);
+    return !!b && b.starter === id && !!b.first && !b.closed && !b.closing && matches(b, route) && route.current();
+  }
+
   /** Even a stale binding consumes the route. It must never fall through to General or Classic. */
   receive(msg: InboundMessage, resolve: (name: string) => ChildRoute | undefined,
     deliver: (name: string, current: () => boolean, recheck: () => Promise<boolean>) => Promise<void>): Promise<void> | undefined {

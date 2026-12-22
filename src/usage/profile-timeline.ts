@@ -12,6 +12,7 @@ import { readFile, rename, writeFile } from "node:fs/promises";
 
 export interface ProfileSpan { t: number; profile: string }
 export const PROFILE_TIMELINE_FILE = "codex-profile-timeline.json";
+export const ANTIGRAVITY_PROFILE_TIMELINE_FILE = "antigravity-profile-timeline.json";
 export const PROFILE_TIMELINE_MAX = 200;
 export const PROFILE_UNRECORDED = "unrecorded";
 
@@ -39,6 +40,22 @@ export function recordProfileLaunch(path: string, profile: string, t = Date.now(
     await writeFile(tmp, JSON.stringify({ v: 1, spans: kept }), { mode: 0o600 });
     await rename(tmp, path);
   }).catch(() => { /* this launch is not recorded */ });
+  writes.set(path, next);
+  return next;
+}
+
+/**
+ * Seed the initial profile span (default `t = 0`) only when the timeline file
+ * has no entries yet. Never overwrites an existing timeline.
+ */
+export function seedProfileTimeline(path: string, profile: string, t = 0): Promise<void> {
+  const next = (writes.get(path) ?? Promise.resolve()).then(async () => {
+    const spans = await readProfileTimeline(path);
+    if (spans.length > 0) return;
+    const tmp = `${path}.${process.pid}.tmp`;
+    await writeFile(tmp, JSON.stringify({ v: 1, spans: [{ t, profile }] }), { mode: 0o600 });
+    await rename(tmp, path);
+  }).catch(() => { /* best effort */ });
   writes.set(path, next);
   return next;
 }

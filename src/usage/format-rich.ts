@@ -25,7 +25,7 @@ export function usageBar(percent: number): string {
 
 function statusDot(p: ProviderUsage): string {
   // Stale data: show neutral/yellow — the numbers are from cache, not live.
-  if (p.stale) return "🟡";
+  if (p.stale && !p.quietFailure) return "🟡";
   // Transient rate-limit with no stale data: neutral rather than alarming 🔴.
   if (p.transient) return "🟡";
   if (p.status === "error") return "🔴";
@@ -104,7 +104,7 @@ function toBlocks(payload: UsagePayload): ProviderBlock[] {
     note: p.status === "no-credentials" ? t("usage.not_logged_in")
       : p.status === "error" ? `⚠️ ${usageText(p.error ?? t("usage.error_fallback"), p.errorI18n)}`
         : null,
-    okHint: usageStaleText(p) ?? ((p.status === "ok" || p.stale) && p.hint ? usageText(p.hint, p.hintI18n) : null),
+    okHint: usageStaleText(p) ?? ((p.status === "ok" || p.stale) && p.hint && !p.quietFailure ? usageText(p.hint, p.hintI18n) : null),
     lines: p.status === "ok"
       ? p.metrics.filter((m) => isVisibleUsageMetric(m, p)).map(metricLine).filter((l): l is MetricLine => l !== null)
       : [],

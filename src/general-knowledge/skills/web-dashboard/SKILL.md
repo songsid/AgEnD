@@ -697,7 +697,15 @@ every 5 s.
 
 ## Finding an instance
 
-Right-click an Agent row in the left sidebar to open that Agent's chat actions without first changing chats. On touch, hold the row; with the row focused, press Shift+F10 or the context-menu key. The same shared menu/sheet and applicable actions are used as the chat header's **⋯**, with a Favorite toggle using the sidebar's existing saved favorites and limit. Split chat opens the selected Agent beside the current chat wherever the workspace is available. Existing row favorite/split controls remain available. Its Card tile opens that selected Agent's card in a dialog without changing the current chat's card preference. Escape or an outside press closes it. Moving or scrolling cancels a touch hold. Guests and read-only viewers do not gain these chat controls; the row's existing favorites/workspace **⋯** remains separate.
+Right-click a sidebar Agent row, hold it on touch, or focus it and press Shift+F10 or the context-menu key.
+This opens the chat header's **⋯** actions without switching chats. Favorite uses the sidebar's saved favorites
+and limit. Split chat opens that Agent beside the current chat where available. Card opens its card in a dialog
+without changing the current chat's card preference. Escape or an outside press closes the menu. Moving or
+scrolling cancels a hold. Guests and read-only viewers gain no chat controls. Row favorite/split controls and
+the separate favorites/workspace **⋯** remain available.
+
+Open sub-topics appear under their parent with status and unread dots. Use its **⋯** menu to **Collapse sub-topics**
+(收合子主題) or **Expand sub-topics** (展開子主題). See the `sub-topics` skill.
 
 **The sidebar list.** Grouped by team (an instance in `teams.<name>.members` under its first team, whatever its tags), else by
 its first tag ("#" before the heading), ClassicBot rooms under Classic, the rest under Other; Settings → Agents the same (#2172).
@@ -914,6 +922,8 @@ also update alone. A pin pauses both rules. Check **Needs you** for the trigger 
 automatic updates.
 
 The default updater doesn't offer Go back.
+After a trial update, **Go back** offers the previous version for up to seven days. Settings explains
+the exceptions (manual starts, macOS services and request-based contact approvals).
 The card stays on the install's line: an alpha install updates to the newest alpha, a stable one to stable. Going from
 alpha back to stable is `agend rollback <version>` on the host, never offered here.
 Once the admin has answered the update card (waiting for idle, or a picked time), a phone or a narrow window shows it as

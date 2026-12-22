@@ -135,6 +135,8 @@ const VALIDATORS = new Map<string, (v: unknown) => unknown>([
   // HTML previews allowed. Who may write it at all is the route's business (a signed-in session, never the public link).
   ["preview.optIn", (v) => (typeof v === "boolean" ? v : bad("preview.optIn: true or false"))],
   // #1629 r2 (d): whether this person's screens show agents' themes and effects (default true; synced like the rest).
+  ["nav.avatarCli", (v) => typeof v === "boolean" ? v : bad("nav.avatarCli: true or false")],
+  ["nav.compactCli", (v) => typeof v === "boolean" ? v : bad("nav.compactCli: true or false")],
   ["fx.show", (v) => (typeof v === "boolean" ? v : bad("fx.show: true or false"))],
   // #1629 r4.1 Q3 (a): how large this person's screens draw identity cards — the default for every card, and the cards
   // set apart from it (at most 200; the page drops the oldest). A display size only: no agent reads or sets it.

@@ -274,13 +274,14 @@ function Sidebar({ route, onNewInstance, viewOnly }) {
     return html`<aside id="sidebar" class=${`sidebar fleet-side${narrowDrawer ? " drawer-narrow" : ""}`} aria-label=${t("app.menu")}>
       <div class="side-head" data-trust="navigation">
         <a class="brand" href="/ui" onClick=${closeDrawer}>${t("app.brand")}</a>
-        <button type="button" class="icon-btn side-collapse" onClick=${toggleSidebar} aria-label=${narrow() ? t("app.closeMenu") : t("app.collapse")} title=${narrow() ? t("app.closeMenu") : t("app.collapse")} aria-controls="sidebar"><${Icon} name="sidebar" /></button>
+        <button type="button" class="icon-btn side-collapse" onClick=${toggleSidebar} aria-label=${narrow() ? t("app.closeMenu") : t("app.collapse")} title=${narrow() ? t("app.closeMenu") : t("app.collapse")} aria-controls="sidebar"><${Icon} name="sidebar" cls="ic-sidebar" /><${Icon} name="close" cls="ic-close" /></button>
       </div>
       ${searchOffered(false) ? html`<nav data-trust="navigation" class="side-nav" aria-label=${t("app.menu")}>${searchRow()}</nav>` : null}
       <${InstanceNav} route=${route} items=${app.instances} loaded=${app.ready !== false} exec=${app.exec} awaiting=${app.awaiting} onPick=${closeDrawer} />
       <div class="side-foot" data-trust="navigation">
         <${GuestChip} />
         <${SessionMenu} />
+        <${PrefsPopover} fields=${["theme", "language"]} />
       </div>
       <${SidebarResize} />
     </aside>`;
@@ -383,11 +384,11 @@ export function DevicePrefs({ labels = false, fields = ["theme", "language", "na
   </div>`;
 }
 
-/** #1604: the anonymous View reader has no Settings: theme and language from one compact control beside Sign in. */
-function PrefsPopover() {
+/** #1604: the anonymous View reader (and a guest, who has no Settings) gets theme and language from one compact control. */
+function PrefsPopover({ fields = ["theme", "language", "names"] } = {}) {
   return html`<details class="prefs-pop">
     <summary class="icon-btn" aria-label=${t("app.devicePrefs")} title=${t("app.devicePrefs")}><${Icon} name="sun" /></summary>
-    <div data-trust="popover" class="pop" role="group" aria-label=${t("app.devicePrefs")}><${DevicePrefs} labels=${true} /></div>
+    <div data-trust="popover" class="pop" role="group" aria-label=${t("app.devicePrefs")}><${DevicePrefs} labels=${true} fields=${fields} /></div>
   </details>`;
 }
 
@@ -1517,7 +1518,9 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       if (!frame || !coarse()) return;
       followUntil = now() + FOLLOW_MS;
       if (raf) return;
-      const step = () => { raf = 0; check(); if (now() < followUntil) raf = frame(step); };
+      // M-4937: sample whether the window was still open BEFORE check() so a frame that straddles followUntil
+      // (fit() sees now() < followUntil, then step() sees now() >= followUntil) still schedules one cleanup frame.
+      const step = () => { raf = 0; const active = now() < followUntil; check(); if (active || now() < followUntil) raf = frame(step); };
       raf = frame(step);
     };
     const check = () => {
@@ -1632,7 +1635,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
   // M-4398: a Hub room's own window (hub-popout.js) is drawn as the Fleet chat's is — no list beside its one conversation.
   const popout = hub ? shell.hubPopout === true : shell.popout === true && !!openInstanceOf(nav.route);
   // M-3115: an agent's own pages (its chat, View, Log, Details) — a phone shows them without the bottom tabs.
-  const inAgent = !!openInstanceOf(nav.route) && !guest;
+  const inAgent = !!openInstanceOf(nav.route);
   const cls = ["shell", popout ? "chat-popout" : "", shell.collapsed ? "sb-collapsed" : "", shell.drawer ? "sb-open" : "", shell.keyboard ? "kb-open" : "", guest ? "guest" : "", inAgent ? "in-agent" : ""].filter(Boolean).join(" ");
   return html`<div ref=${root} class=${cls}>
     <a data-trust="navigation" class="skip" href="#main">${t("app.skip")}</a>

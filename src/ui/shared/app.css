@@ -1936,24 +1936,14 @@ img.amb-p { object-fit: contain; }
 .v-li[data-reporting-depth="3"] { margin-inline-start: var(--s-4); }
 .v-li[data-reporting-depth="4"] { margin-inline-start: var(--s-5); }
 .inst-manager { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); font-size: var(--fs-2xs); }
-/* M-4350 PR 2: a sub-topic's row, nested under its parent: the branch mark before its name. */
-/* #5495: put the disclosure beside the row menu. Children use the existing depth and branch mark. */
-.topic-toggle {
-  display: inline-flex; flex-direction: column; align-items: center; justify-content: center;
-  flex: none; min-width: 28px; min-height: 28px; padding: 0; gap: 2px;
-  border: 0; background: transparent; cursor: pointer; line-height: 1;
-  border-radius: var(--r-sm); color: var(--text-2); font-size: var(--fs-sm);
-}
-.topic-toggle:disabled { cursor: default; }
-.topic-toggle:enabled:hover { background: var(--surface-2); color: var(--text); }
-.topic-marks { display: flex; gap: 2px; }
-.topic-marks > span { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
-.topic-marks > .working { background: var(--ok); }
-.topic-marks > .needs { background: var(--warn); }
-@media (pointer: coarse) {
-  .topic-toggle { min-width: var(--tap); min-height: var(--tap); }
-}
+/* M-4350 PR 2 / M-4927 (Art variant C): open sub-topics stay listed under their parent with ↳ and in-row indentation
+   (no outer margin gap, so the whole row stays clickable), and no inline expand toggle or right-side reserve. */
+.v-li.is-subtopic[data-reporting-depth] { margin-inline-start: 0; }
+.inst-nav .v-li.is-subtopic > .v-inst { padding-inline-start: calc(var(--s-3) + var(--s-2)); }
 .inst-branch { flex: none; margin-right: 4px; color: var(--text-3); }
+.inst-name.has-unread { display: inline-flex; align-items: center; gap: 5px; }
+.inst-name-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.inst-unread { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); display: inline-block; }
 /* M-4350 PR 2: the header's sub-topic chip — the .hd-chip look, its own class (.hd-chip is the model and effort chips). */
 .sub-topic-hd { margin-left: var(--s-2); padding: 0 var(--s-2); border: 1px solid var(--border); border-radius: var(--r-full); background: transparent; color: var(--text-2);
   font-size: var(--fs-xs); line-height: 20px; cursor: pointer; max-width: 16em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; }
@@ -1996,12 +1986,12 @@ img.amb-p { object-fit: contain; }
   .fleet-side > .side-nav + .inst-nav > .side-section { padding-top: var(--s-1); }
   .fleet-side .inst-nav .inst-head > .side-label { padding-block: var(--s-1); }
   .inst-nav:not(.compact) .v-li { gap: var(--s-2); }
-  /* Give nested names room beside the CLI without moving the shared CLI/meta column (M-4895: keep .inst-text gap at --s-2). */
-  .inst-nav.compact .v-inst:has(.inst-branch) { padding-inline-start: var(--s-1); gap: var(--s-1); }
+  /* Give nested names room beside the CLI without moving the shared CLI/meta column (M-4927: in-row indent keeps full row clickable). */
+  .inst-nav.compact .v-li.is-subtopic > .v-inst { padding-inline-start: var(--s-4); gap: var(--s-1); }
   .inst-nav.compact .inst-line:has(> .inst-branch) { gap: 2px; }
   .inst-nav.compact .inst-branch { margin-right: 0; }
 }
-.inst-nav.compact .inst-name:has(.inst-id-start) { display: flex; min-width: 0; }
+.inst-nav.compact .inst-name:has(.inst-id-start), .inst-nav.compact .inst-name-text:has(.inst-id-start) { display: flex; min-width: 0; }
 .inst-id-start { overflow: hidden; text-overflow: ellipsis; }
 .inst-id-end { flex: none; }
 .inst-line { display: flex; align-items: baseline; gap: var(--s-2); min-width: 0; }
@@ -2051,13 +2041,6 @@ img.amb-p { object-fit: contain; }
 /* The time and % never give way: the name takes what is left and ellipsizes. */
 .inst-nav.compact .inst-line { min-width: 0; }
 .inst-nav.compact .inst-row-menu > .icon-btn { height: 28px; min-height: 28px; }
-/* M-4895: when any compact row has a sub-topic toggle, reserve one fixed toggle column so normal rows,
-   parent rows (▾/▸), and indented sub-topic rows share the exact same backend-icon and meta x-position. */
-.inst-nav.compact { --topic-w: 28px; }
-@media (pointer: coarse) { .inst-nav.compact { --topic-w: var(--tap); } }
-.inst-nav.compact .topic-toggle { box-sizing: border-box; width: var(--topic-w); min-width: var(--topic-w); }
-.inst-nav.compact .v-li:has(> .topic-toggle) > .v-inst { padding-inline-end: var(--s-2); }
-.inst-nav.compact:has(.topic-toggle) .v-li:not(:has(> .topic-toggle)) > .v-inst { padding-inline-end: calc(var(--s-2) + 2px + var(--topic-w)); }
 .inst-status.off { background: var(--text-2); }
 .inst-status.hollow { box-sizing: border-box; background: var(--bg-sidebar); border: 2px solid var(--text-2); }
 @media (max-width: 899px), (pointer: coarse) {
@@ -5216,7 +5199,8 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .p-settings .s-look-identity-controls .idc-places > label:has(input:checked) { background: var(--accent-dim); border-color: var(--accent-dim); }
 .p-settings .s-look-main > .s-look-motion { gap: 12px; }
 .p-settings .s-look-toggle-line { display: grid; grid-template-columns: minmax(170px, .9fr) 38px minmax(160px, 1.1fr); gap: 14px; align-items: center; padding: 4px 0; min-width: 0; }
-.p-settings .s-look-toggle-line > label { display: flex; flex-wrap: wrap; gap: 5px 8px; color: var(--text); font-size: var(--fs-sm); font-weight: var(--fw-medium); }
+.p-settings label.s-look-toggle-line { min-height: var(--tap); cursor: pointer; }
+.p-settings .s-look-toggle-line > label, .p-settings label.s-look-toggle-line > span { display: flex; flex-wrap: wrap; gap: 5px 8px; color: var(--text); font-size: var(--fs-sm); font-weight: var(--fw-medium); }
 .p-settings .s-look-toggle-line > .sub { font-size: var(--fs-xs); line-height: 1.6; }
 .p-settings .s-look-toggle-line .s-scope { font-size: var(--fs-3xs); padding: 2px 5px; }
 .p-settings .s-look-advanced { gap: 0; border: 1px solid var(--border); border-radius: 10px; overflow: clip; background: var(--surface); }
@@ -5687,6 +5671,7 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .s-hub-connection { display: flex; flex-direction: column; gap: var(--s-4); min-width: 0; }
 .s-hub-connection > .s-group-head { padding: 0; flex-wrap: wrap; cursor: default; text-transform: none; letter-spacing: normal; }
 .s-hub-connection > .s-group-head h3 { margin: 0; font-size: var(--fs-lg); }
+.s-hub-connection > .s-group-head > .tag { display: inline-flex; align-items: center; gap: var(--s-1); }
 .s-hub-connection .hub-connection-summary .field { min-width: 0; overflow-wrap: anywhere; }
 .s-hub-connection .s-ui-disclosure > summary { cursor: pointer; }
 @media (max-width: 899px), (pointer: coarse) {
@@ -5903,6 +5888,7 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
   .sidebar.fleet-side:not(.drawer-narrow) .inst-nav:not(.compact) .v-inst :is(.inst-alt, .inst-when, .inst-machine, .v-meta) { font-size: var(--fs-sm); line-height: var(--lh-sm); }
   .sidebar.fleet-side:not(.drawer-narrow) .v-inst .inst-line2 { margin-top: 2px; }
   .sidebar.fleet-side:not(.drawer-narrow) .inst-nav.compact .v-li, .sidebar.fleet-side:not(.drawer-narrow) .inst-nav.compact .v-inst { height: 52px; min-height: 52px; padding-block: 0; }
+  .sidebar.fleet-side:not(.drawer-narrow) .v-li.is-subtopic > .v-inst { padding-inline-start: calc(var(--s-3) + var(--s-2)); }
   .sidebar.fleet-side:not(.drawer-narrow) .inst-nav.compact .inst-status { width: 10px; height: 10px; }
   .sidebar.fleet-side:not(.drawer-narrow) .inst-nav.compact .inst-line2 { margin-top: 0; }
   /* M-3222 (the user, iPhone, beta.6): the reminders were big boxes — a fresh reply tinted its row (and pulsed), and a

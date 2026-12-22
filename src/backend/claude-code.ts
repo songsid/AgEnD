@@ -1586,6 +1586,8 @@ const claudeRetryRow = (statuses: string): RegExp =>
 export const CLAUDE_DANGEROUS_COMMAND_PROMPT = /^[ \t]*Do you want to proceed\?[ \t]*$/im;
 const DANGER_OPTION_ROW = /^[ \t]*([❯›])?[ \t]*([12])\.[ \t]*(Yes|No)\b[^\n]*$/i;
 const DANGER_FOOTER = /Esc(?:ape)?[ \t]+to[ \t]+cancel/i;
+/** M-4945: the scroll row a card shows when its command box is cut ("↑ 7 more lines"), alone on its row. */
+const DANGER_SCROLL_ROW = /^[ \t]*[↑↓][ \t]*\d+ more lines?[ \t]*$/;
 
 export type ClaudeDangerousCommandCursor = "yes" | "no" | "unknown";
 export interface ClaudeDangerousCommandPromptState {
@@ -1620,7 +1622,11 @@ export function claudeDangerousCommandPromptState(pane: string): ClaudeDangerous
   const second = DANGER_OPTION_ROW.exec(rows[optionStart + 1]);
   if (!first || !second) return { active: false, cursor: "unknown" };
 
+  // M-4945: a command taller than the card's box adds one scroll row between "2. No" and the footer ("↑ 7 more lines",
+  // Claude 2.1.353, captured): it is the card's own row, not other output.
   const trailing = rows.slice(optionStart + 2).filter(row => row.trim().length > 0);
+  const scroll = trailing.findIndex(row => DANGER_SCROLL_ROW.test(row));
+  if (scroll >= 0 && scroll < trailing.length - 1) trailing.splice(scroll, 1);
   const active = trailing.length > 0 && trailing.length <= 2 && trailing.every(row => DANGER_FOOTER.test(row));
   if (!active) return { active: false, cursor: "unknown" };
 
@@ -2155,7 +2161,12 @@ export function claudeDangerWarning(pane: string): ClaudeDangerWarning | null {
   while (i < after.length && after[i]!.trim() === "") i++;
   const block: string[] = [];
   while (i < after.length && /^[ \t]*│/.test(after[i]!)) block.push(after[i++]!.replace(/^[ \t]*│[ \t]?/, "").trim());
-  if (!block.length || after.slice(i).some(row => row.trim() !== "" && !AUTO_DENY_ROW_LIKE.test(row))) return null;
+  // M-4945: a narrow pane wraps the countdown's fixed tail onto the next row (" up an unattended session", 2.1.353 at 80
+  // columns, captured); that row belongs to the countdown only when the two rows together are exactly Claude's row.
+  const rest = after.slice(i).filter(row => row.trim() !== "");
+  const tailOk = (k: number) => k > 0 && AUTO_DENY_ROW_LIKE.test(rest[k - 1]!)
+    && CLAUDE_AUTO_DENY_COUNTDOWN.test(`${rest[k - 1]!.trimEnd()} ${rest[k]!.trim()}`);
+  if (!block.length || rest.some((row, k) => !AUTO_DENY_ROW_LIKE.test(row) && !tailOk(k))) return null;
   const text = block.join(" ");
   const named = /^Dangerous ([a-z]+) operation\b/.exec(text);
   if (named) return { op: named[1]! };

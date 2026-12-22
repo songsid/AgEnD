@@ -275,9 +275,14 @@ export function refreshUsageSignin(dataDir: string, profile: string, run: UsageS
   // Reads and the keeper share the same retry clock. A new expiry never inherits a long delay.
   const previous = readSettings(dataDir).get(profile);
   let unchangedExpiry: number | undefined;
+  // A successful status probe inside the five-minute window may not rotate.
+  // Give the first check after expiry its own retry clock, even after restart.
+  const at = now();
+  const crossedExpiry = previous?.lastAt !== undefined && previous.retryExpiry !== undefined
+    && previous.lastAt < previous.retryExpiry && previous.retryExpiry <= at;
   const priorDelay = previous?.retryMs ?? 0;
-  if (!manual && previous?.lastOutcome === "transient" && previous.lastAt !== undefined) {
-    const elapsed = now() - previous.lastAt;
+  if (!manual && !crossedExpiry && previous?.lastOutcome === "transient" && previous.lastAt !== undefined) {
+    const elapsed = at - previous.lastAt;
     if (elapsed >= 0 && elapsed < (priorDelay || USAGE_SIGNIN_CHECK_MS)
         && (!priorDelay || (usageFileIdentity(dir) && readUsageSigninLogin(dir).expiresAt === previous.retryExpiry))) {
       return Promise.resolve("transient");
@@ -311,7 +316,7 @@ export function refreshUsageSignin(dataDir: string, profile: string, run: UsageS
     return after.state === "ok" && (after.expiresAt ?? 0) > now() + USAGE_SIGNIN_REFRESH_WINDOW_MS ? "not_needed" : "transient";
   })().then(outcome => {
     const retryMs = unchangedExpiry === undefined ? undefined
-      : previous?.retryExpiry === unchangedExpiry ? Math.min(HOUR, priorDelay * 2) : USAGE_SIGNIN_CHECK_MS;
+      : !crossedExpiry && previous?.retryExpiry === unchangedExpiry ? Math.min(HOUR, priorDelay * 2) : USAGE_SIGNIN_CHECK_MS;
     try {
       updateSettings(dataDir, profile, s => ({ ...s, lastAt: now(), lastOutcome: outcome, retryMs, retryExpiry: unchangedExpiry }));
     } catch { /* the outcome stands */ }
@@ -330,15 +335,18 @@ export function usageSigninDue(login: UsageSigninLogin, now: number): boolean {
  * The access token can expire several times a day. Its own expiry decides when to renew.
  * Space attempts out if the CLI or the service is unavailable.
  */
-export async function keepUsageSigninsAlive(dataDir: string, run: UsageSigninStatusRunner, now: () => number = Date.now): Promise<void> {
+export async function keepUsageSigninsAlive(dataDir: string, run: UsageSigninStatusRunner, now: () => number = Date.now,
+  eligible: (profile: string) => boolean = () => true): Promise<void> {
   const settings = readSettings(dataDir);
   for (const profile of claudeUsageSigninProfiles(dataDir)) {
     const s = settings.get(profile);
-    if (s?.keepAlive === false) continue;
+    if (s?.keepAlive === false || !eligible(profile)) continue;
 
     const dir = claudeUsageSigninDir(dataDir, profile);
     if (!dir) continue;
-    if (!usageSigninDue(readUsageSigninLogin(dir), now())) continue;
+    const login = readUsageSigninLogin(dir);
+    if (isDefaultUsageTarget(profile) && login.endsAt !== undefined && login.endsAt <= now()) continue;
+    if (!usageSigninDue(login, now())) continue;
     await refreshUsageSignin(dataDir, profile, run, now);
   }
 }

@@ -8,6 +8,7 @@ import { appStore, useStore } from "/assets/app-store.js";
 // #2978 merge: from their own module, never from the long-lived shell (a stale tab's shell lacks them).
 import { DEFAULT_SETTINGS_CONTENT_WIDTH, SETTINGS_CONTENT_WIDTHS, settingsContentWidthStore, setSettingsContentWidth } from "/assets/settings-width.js";
 import { ModsCard } from "./settings-mods.js";
+import * as nav from "/assets/instance-nav.js";
 import { Icon } from "/assets/ui-icons.js";
 import { ThemePicker, paletteName } from "/assets/theme-picker.js";
 import { toast } from "/assets/ui-toast.js";
@@ -92,6 +93,7 @@ export function AppearanceSection(props = {}) {
       <${ThemeModeCard} />
       <section class="card s-appearance s-look-identity"><h3>${tn("lookIdentityGroup")}</h3>
         <div class="s-look-identity-controls"><${CardSizeCard} /><${IdentityColorCard} /></div>
+        ${nav.listIconsStore ? html`<${ListIconSwitches} />` : null}
       </section>
       <section class="card s-appearance s-look-motion"><${CardTitle} title=${tn("lookMotionGroup")} topic="themes" />
         <${ThemesCard} compact=${true} ...${props} /><${MotionCard} compact=${true} ...${props} />
@@ -448,6 +450,15 @@ function CardLimitsCard() {
     <div class="save-row"><button type="button" class="btn btn-primary" disabled=${busy} onClick=${save}>${tn("cardLimitsSave")}</button>
       ${msg ? html`<span class="note" role="status">${msg}</span>` : null}</div>
   </section>`;
+}
+
+function ListIconSwitches() {
+  const icons = useStore(nav.listIconsStore);
+  return ["avatar", "compact"].map(place => html`<label class="s-look-toggle-line" key=${place}>
+    <span>${tn(place === "avatar" ? "lookAvatarCli" : "lookCompactCli")}</span>
+    <input id=${"look-cli-" + place} class="s-ui-toggle" type="checkbox" checked=${icons[place]}
+      onChange=${e => nav.setListIcon(place, e.target.checked)} />
+  </label>`);
 }
 
 /** #1629 r2 (d): whether this person's screens show agents' themes (and, as they come, effects) — synced. */

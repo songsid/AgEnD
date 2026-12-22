@@ -22,10 +22,14 @@ concurrency:
 
 jobs:
   publish:
+    if: github.event_name == 'push'
+    environment: npm-release
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &setup-node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '22'
           registry-url: 'https://registry.npmjs.org'
@@ -48,13 +52,18 @@ jobs:
           NPM_TAG="$(node scripts/npm-dist-tag.mjs "$VERSION" "$LATEST")"
           echo "NPM_TAG=$NPM_TAG" >> "$GITHUB_ENV"
 
-      - name: Use OIDC-capable npm
+      - &setup-npm
+        name: Use OIDC-capable npm
         run: npm install --global npm@11
 
-      - run: npm --version
-      - run: npm ci
-      - run: npx tsc --noEmit
-      - run: npm run build
+      - &npm-version
+        run: npm --version
+      - &install
+        run: npm ci
+      - &typecheck
+        run: npx tsc --noEmit
+      - &build
+        run: npm run build
 
       - name: Set package version
         if: github.event_name == 'push'
@@ -69,9 +78,6 @@ jobs:
           node scripts/release/check-runtime-pins.mjs "$RUNNER_TEMP/$TARBALL"
       # The latest check again, right before publishing: the build took minutes, and the check is only as good
       # as the latest it read. The concurrency group keeps other release runs out of this window.
-      - name: Validation only (no publish)
-        if: github.event_name == 'workflow_dispatch'
-        run: echo "workflow_dispatch is validation-only; npm publish is not run"
       - name: Publish
         if: github.event_name == 'push'
         run: |
@@ -79,6 +85,29 @@ jobs:
           test "$(node scripts/npm-dist-tag.mjs "$VERSION" "$LATEST")" = "$NPM_TAG"
           npm publish --access public --tag "$NPM_TAG"
 
+  validate:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - *checkout
+      - *setup-node
+      - *setup-npm
+      - *npm-version
+      - *install
+      - *typecheck
+      - *build
+      - name: Validation only (no publish)
+        if: github.event_name == 'workflow_dispatch'
+        run: echo "workflow_dispatch is validation-only; npm publish is not run"
+
+  notify:
+    needs: [publish, validate]
+    if: always()
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
       # Tell Discord how this run ended, whichever way it ended.
       #
       # `always()` so a failure is reported at all, and `continue-on-error` so a
@@ -97,7 +126,7 @@ jobs:
         continue-on-error: true
         env:
           DISCORD_WEBHOOK: ${{ secrets.DISCORDWEBHOOK }}
-          STATUS: ${{ job.status }}
+          STATUS: ${{ contains(needs.*.result, 'failure') && 'failure' || contains(needs.*.result, 'cancelled') && 'cancelled' || 'success' }}
           WORKFLOW: ${{ github.workflow }}
           REPO: ${{ github.repository }}
           REF_NAME: ${{ github.ref_name }}
