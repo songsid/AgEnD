@@ -155,7 +155,9 @@ test("Off: the config file is gone, the door is closed, the browser was asked to
     assert.deepEqual(fake.last().signals, []);
     assert.equal(existsSync(session.profileDir), true);
     assert.equal(ended, 1);
-    assert.deepEqual(readdirSync(join(dataDir, "scout")).sort(), ["profile"]);
+    // The door's log of refused commands stays, for looking at afterwards: it holds names and no secret.
+    assert.deepEqual(readdirSync(join(dataDir, "scout")).sort(), ["door.log", "profile"]);
+    assert.equal(readFileSync(join(dataDir, "scout", "door.log"), "utf-8"), "");
   });
 });
 

@@ -225,3 +225,24 @@ test("nothing in the app asks for the door that passes everything on", () => {
   // field for it, so the shell cannot ask for it even by mistake.
   assert.deepEqual(users, ["agent-browser/proxy.js", "agent-browser/session.js"]);
 });
+
+test("the door tells of each command it refuses by name and its own sentence, and knows the deepest command it passed on", async () => {
+  const refused: Array<[string, string]> = [];
+  const { proxy, sentToBrowser } = await rig({ onRefused: (method, reason) => refused.push([method, reason]) });
+  try {
+    const { socket } = await dial(proxy.endpoint, auth(proxy)) as { socket: WebSocket };
+    socket.send('{"id":1,"method":"Browser.getVersion"}');
+    socket.send('{"id":2,"method":"Runtime.callFunctionOn","params":{"arguments":[{"value":{"o":[{"k":"a","v":{"o":[{"k":"b","v":1}]}}]}}]}}');
+    const answer = next(socket);
+    socket.send('{"id":3,"method":"Network.loadNetworkResource","params":{"url":"file:///etc/passwd","secret":"never-logged"}}');
+    await answer;
+    await wait();
+    assert.deepEqual(refused, [["Network.loadNetworkResource", "file:// addresses are not opened in the agent browser"]]);
+    assert.ok(!JSON.stringify(refused).includes("never-logged") && !JSON.stringify(refused).includes("passwd"));
+    assert.equal(sentToBrowser().length, 2);
+    assert.deepEqual(proxy.deepest, { depth: 9, method: "Runtime.callFunctionOn" });
+    socket.terminate();
+  } finally {
+    await proxy.close();
+  }
+});

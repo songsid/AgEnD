@@ -40,25 +40,51 @@ export function isFileUrl(url: string): boolean {
 
 const NO_FILES = "file:// addresses are not opened in the agent browser";
 
-/** How deep a command's parameters are looked into. No command of the protocol nests anywhere near this. */
-const MAX_DEPTH = 16;
+/** How many values of one command are looked at. A command larger than this is refused: it cannot be checked. */
+const MAX_VALUES = 200_000;
 
 /**
  * Whether any parameter of a command that holds an address is a local file's, at any depth. "Holds an address" is
  * told by the parameter's name: one with "url" in it, in any case (`url`, `urls`, `documentURL`, `baseURL`). So a
  * command added to the protocol later is covered without being named here. Text under any other name is not an
  * address and is not looked at: a script (`expression`, `source`) may mention `file:` freely, and what a page's own
- * script may reach is the browser's to refuse. Parameters nested deeper than any real command is refused too.
+ * script may reach is the browser's to refuse.
+ *
+ * Depth is no reason to refuse: Playwright's own tools send arguments nested many levels deep (container run 6
+ * refused them at 16 levels, and every page snapshot hung). The walk keeps its own list instead of calling itself,
+ * so no depth can exhaust it, and what bounds the work is the number of values.
  */
 export function namesLocalFile(params: unknown): boolean {
-  const look = (value: unknown, isAddress: boolean, depth: number): boolean => {
-    if (typeof value === "string") return isAddress && isFileUrl(value);
-    if (typeof value !== "object" || value === null) return false;
-    if (depth >= MAX_DEPTH) return true;
-    if (Array.isArray(value)) return value.some(item => look(item, isAddress, depth + 1));
-    return Object.entries(value).some(([name, inner]) => look(inner, /url/i.test(name), depth + 1));
-  };
-  return look(params, false, 0);
+  const waiting: Array<[unknown, boolean]> = [[params, false]];
+  let seen = 0;
+  while (waiting.length > 0) {
+    const [value, isAddress] = waiting.pop()!;
+    seen += 1;
+    if (seen > MAX_VALUES) return true;
+    if (typeof value === "string") {
+      if (isAddress && isFileUrl(value)) return true;
+    } else if (Array.isArray(value)) {
+      for (const item of value) waiting.push([item, isAddress]);
+    } else if (typeof value === "object" && value !== null) {
+      for (const [name, inner] of Object.entries(value)) waiting.push([inner, /url/i.test(name)]);
+    }
+  }
+  return false;
+}
+
+/** How many levels a command's parameters are nested. For the door's log only: it decides nothing. */
+export function nestingOf(params: unknown): number {
+  let deepest = 0;
+  const waiting: Array<[unknown, number]> = [[params, 0]];
+  let seen = 0;
+  while (waiting.length > 0 && seen < MAX_VALUES) {
+    const [value, depth] = waiting.pop()!;
+    seen += 1;
+    if (typeof value !== "object" || value === null) continue;
+    if (depth + 1 > deepest) deepest = depth + 1;
+    for (const inner of Array.isArray(value) ? value : Object.values(value)) waiting.push([inner, depth + 1]);
+  }
+  return deepest;
 }
 
 const ALLOW: CommandVerdict = { allowed: true };

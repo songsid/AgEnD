@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { isFileUrl, judgeCommand as judge, judgeUrl, namesLocalFile } from "../../src/agent-browser/cdp-filter.js";
+import { isFileUrl, judgeCommand as judge, judgeUrl, namesLocalFile, nestingOf } from "../../src/agent-browser/cdp-filter.js";
 import { privateAddressReason } from "../../src/agent-browser/net-guard.js";
 
 test("addresses of this computer, the local network and the reserved ranges are private", () => {
@@ -115,9 +115,22 @@ test("no command may carry a local file's address, in any parameter that holds a
     ["Browser.getVersion", undefined], ["Page.reload", {}], ["Page.navigate", null], ["Page.navigate", { url: 5 }],
   ];
   for (const [method, params] of passed) assert.equal(judge(method, params).allowed, true, method);
-  // Nested deeper than any real command: refused, not waved through.
-  let deep: unknown = { url: "https://example.org/" };
-  for (let i = 0; i < 40; i += 1) deep = { next: deep };
-  assert.equal(namesLocalFile(deep), true);
-  assert.equal(judge("Some.futureCommand", deep).allowed, false);
+  // Depth is no reason to refuse: Playwright's own tools nest their arguments deeply (container run 6).
+  let deep: unknown = { o: [{ k: "mode", v: "ai" }] };
+  for (let i = 0; i < 60; i += 1) deep = { o: [{ k: "next", v: deep }] };
+  const snapshotLike = { functionDeclaration: "function(){}", objectId: "1", arguments: [{ value: deep }], returnByValue: true };
+  assert.equal(namesLocalFile(snapshotLike), false);
+  assert.equal(judge("Runtime.callFunctionOn", snapshotLike).allowed, true);
+  assert.ok(nestingOf(snapshotLike) > 100);
+  assert.deepEqual([nestingOf(undefined), nestingOf("text"), nestingOf({}), nestingOf({ a: 1 }), nestingOf({ a: [{ b: 1 }] })], [0, 0, 1, 1, 3]);
+  // An address is still found however deep it lies, and a nesting no program could call itself through is walked.
+  let hidden: unknown = { url: FILE };
+  for (let i = 0; i < 50_000; i += 1) hidden = { next: hidden };
+  assert.equal(namesLocalFile(hidden), true);
+  let harmless: unknown = { url: "https://example.org/" };
+  for (let i = 0; i < 50_000; i += 1) harmless = { next: harmless };
+  assert.equal(namesLocalFile(harmless), false);
+  // A command with more values than can be checked is refused: it cannot be shown to be harmless.
+  assert.equal(namesLocalFile({ list: Array.from({ length: 200_001 }, () => 0) }), true);
+  assert.equal(namesLocalFile({ list: Array.from({ length: 1000 }, () => 0) }), false);
 });

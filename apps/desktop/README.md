@@ -204,6 +204,9 @@ which this prototype does not do.
   onto a page, and by the one that names the folder downloads are written to. The second is a way to **write**: a
   file of the agent's choice in a folder of its choice, such as one whose files are run at sign-in. The container
   test records what both do.
+- **What the door refuses is written down:** the command's name and the door's own sentence, never its parameters,
+  in `door.log` next to the agent's config file, new at every On. A tool that hangs because the door refused
+  something can be explained from it.
 - **What the door passes on is what it read.** Each command is taken apart, judged, and written out again before it
   goes to the browser; anything that is not a command is dropped. The browser never gets the client's own bytes, so
   it cannot read a message differently from how it was judged.

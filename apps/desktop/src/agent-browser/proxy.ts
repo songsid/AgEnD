@@ -24,7 +24,7 @@ import type { AddressInfo } from "node:net";
 import type { Duplex } from "node:stream";
 import { WebSocketServer, type WebSocket } from "ws";
 import { Secret } from "../secret.js";
-import { judgeCommand, type FilterOptions } from "./cdp-filter.js";
+import { judgeCommand, nestingOf, type FilterOptions } from "./cdp-filter.js";
 import { CdpPipe, MAX_MESSAGE_BYTES } from "./pipe.js";
 
 export interface ProxyOptions {
@@ -36,6 +36,11 @@ export interface ProxyOptions {
   filter?: FilterOptions;
   /** Only for the container test's control: every command is passed on, a `file://` one included. Nothing in the app sets it. */
   unfilteredForTest?: boolean;
+  /**
+   * Told of every command the door refuses: its name and the door's own sentence, never its parameters. An agent's
+   * tool that hangs because the door refused something must be explainable from a log.
+   */
+  onRefused?: (method: string, reason: string) => void;
   /** Called when a client was let in or left, and when a request was refused. Never given a secret. */
   onEvent?: (event: "connected" | "disconnected" | "refused") => void;
 }
@@ -116,6 +121,12 @@ export class CdpProxy {
     this.#sockets.handleUpgrade(req, socket, head, client => this.#serve(client));
   }
 
+  #deepest = { depth: 0, method: "" };
+  /** The most deeply nested command passed on so far: its name and how deep. For the door's log. */
+  get deepest(): { depth: number; method: string } {
+    return this.#deepest;
+  }
+
   #serve(client: WebSocket): void {
     this.#client = client;
     this.#options.onEvent?.("connected");
@@ -154,6 +165,7 @@ export class CdpProxy {
     if (this.#options.unfilteredForTest !== true) {
       const verdict = judgeCommand(message.method, message.params, this.#options.filter);
       if (!verdict.allowed) {
+        this.#options.onRefused?.(message.method, verdict.reason ?? "not allowed");
         return { refusal: JSON.stringify({
           id: message.id,
           error: { code: -32000, message: `Refused by AgEnD: ${verdict.reason ?? "not allowed"}` },
@@ -161,6 +173,8 @@ export class CdpProxy {
         }) };
       }
     }
+    const depth = nestingOf(message.params);
+    if (depth > this.#deepest.depth) this.#deepest = { depth, method: message.method };
     const forward = JSON.stringify(message);
     return forward.includes("\0") ? null : { forward };
   }

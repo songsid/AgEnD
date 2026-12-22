@@ -13,7 +13,7 @@
  * nothing and never holds a way into any browser.
  */
 import { spawn as nodeSpawn, type ChildProcess } from "node:child_process";
-import { chmodSync, closeSync, mkdirSync, openSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, closeSync, mkdirSync, openSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { agentProfileDir, type BrowserChoice, type HostFacts } from "./browser-path.js";
@@ -81,6 +81,10 @@ export function spawnBrowser(file: string, args: readonly string[], logPath: str
     kill: signal => { try { child.kill(signal); } catch { /* gone */ } },
   };
 }
+
+/** The door's log of refused commands, next to the agent's config file. */
+export const DOOR_LOG = "door.log";
+const MAX_DOOR_LOG_LINES = 200;
 
 /** The browser's command line. No secret is in it, and no debugging port. */
 export function browserArgs(profileDir: string, forwardProxyPort: number | null): string[] {
@@ -159,10 +163,32 @@ export class AgentBrowserSession {
       throw err;
     }
     const pipe = new CdpPipe(browser.toBrowser, browser.fromBrowser);
-    const proxy = await CdpProxy.listen({ pipe, ...(options.guardPrivate === undefined ? {} : { filter: options.guardPrivate }), ...(options.unfilteredForTest === true ? { unfilteredForTest: true } : {}) });
+    // What the door refuses is written down, by the command's name and the door's own sentence, never its parameters:
+    // a tool that hangs because the door refused something must be explainable. New at every On, its owner's alone.
+    const doorLog = join(agentDir, DOOR_LOG);
+    writeFileSync(doorLog, "", { mode: 0o600 });
+    let refusals = 0;
+    const onRefused = (method: string, reason: string): void => {
+      refusals += 1;
+      if (refusals > MAX_DOOR_LOG_LINES) return;
+      try {
+        appendFileSync(doorLog, `refused ${method.replace(/[^A-Za-z0-9._]/g, "?").slice(0, 80)}: ${reason}\n`);
+      } catch { /* a log that cannot be written must not stop the door */ }
+    };
+    const proxy = await CdpProxy.listen({ pipe, onRefused, ...(options.guardPrivate === undefined ? {} : { filter: options.guardPrivate }), ...(options.unfilteredForTest === true ? { unfilteredForTest: true } : {}) });
     // Written last, complete, and for its owner only: until it exists the agent has nothing to connect with.
     writeFileSync(configPath, `${JSON.stringify({ browser: { cdpEndpoint: proxy.endpoint, cdpHeaders: { Authorization: proxy.authorization.reveal() } } }, null, 2)}\n`, { mode: 0o600, flag: "wx" });
     return new AgentBrowserSession(options.agent, configPath, profileDir, browser, pipe, proxy, forward, options.quitGraceMs ?? 5000);
+  }
+
+  /** Where the door writes down what it refuses. */
+  get doorLogPath(): string {
+    return join(dirname(this.configPath), DOOR_LOG);
+  }
+
+  /** The most deeply nested command the door has passed on: its name and depth. */
+  get deepestCommand(): { depth: number; method: string } {
+    return this.#proxy.deepest;
   }
 
   /** Off. Safe to call more than once; resolves when the browser is gone and the secret is deleted. */
