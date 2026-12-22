@@ -18,7 +18,8 @@
 // GATE=ci (default): desk-light-en and phone-dark-zh-TW, plus a 1024 px desktop. GATE=full: the 8-case matrix, plus 900,
 // 1024, 1180 and 1280 px, and a listed place that has fewer small controls now fails too (lower it with TAP_UPDATE=1, which
 // refuses to raise anything; TAP_UPDATE=reset adopts the current pages as a new baseline — a branch's first list only).
-// ONLY=owner-refused runs the self-test and the refused-revoke cases alone (not with GATE=full, whose stale list needs every page).
+// ONLY=owner-refused runs the self-test and the refused-revoke cases alone. It measures no page's tap targets, so it is refused
+// with TAP_UPDATE (which would write an empty list) and with GATE=full (whose stale check needs every page).
 //   PW_DIR=<dir with playwright-core> REPO=<checkout> OUT=<dir> FONTCONFIG_FILE=/etc/fonts/fonts.conf npx tsx scripts/manual/smoke/smoke-hub-ui-gate.mts
 import { createRequire } from "node:module";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -29,6 +30,8 @@ import { listenLoopback } from "../smoke-fixture/listen-loopback.mts";
 
 const REPO = process.env.REPO ?? process.cwd(), PW = process.env.PW_DIR ?? REPO;
 const GATE = process.env.GATE === "full" ? "full" : "ci";
+const ONLY_REFUSED = process.env.ONLY === "owner-refused";
+if (ONLY_REFUSED && (process.env.TAP_UPDATE || GATE === "full")) throw new Error("ONLY=owner-refused measures no tap targets: run it without TAP_UPDATE and GATE=full");
 const OUT = join(process.env.OUT ?? "/tmp/smoke-out", "smoke-hub-ui-gate");
 mkdirSync(OUT, { recursive: true });
 type Case = { device: "desk" | "phone"; theme: "light" | "dark"; lang: "en" | "zh-TW" };
@@ -255,7 +258,7 @@ try {
     try { await page.goto(origin + "/ui/hub"); await page.waitForSelector("#hubLogin", { timeout: 15000 }); await overflowSelfTest(page); }
     finally { await ctx.close(); }
   }
-  for (const [i, { c, width }] of (process.env.ONLY === "owner-refused" ? [] : runs).entries()) {
+  for (const [i, { c, width }] of (ONLY_REFUSED ? [] : runs).entries()) {
     const cn = width ? `desk-${width}` : caseName(c);
     const viewport = width ? { width, height: 900 } : c.device === "desk" ? { width: 1366, height: 900 } : { width: 390, height: 844 };
     for (const p of PAGES) {
