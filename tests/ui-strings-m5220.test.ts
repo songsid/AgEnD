@@ -42,6 +42,11 @@ describe("M-5220: the dashboard's zh-TW strings", () => {
     expect(OUTSIDE.flatMap((p) => lowerCase(readFileSync(p, "utf8").split("\n")).map((i) => at(p, i)))).toEqual([]);
   });
 
+  it("M-5228: a Fleet is Fleet, never 機群 (docs/terminology.md), in any message", () => {
+    const files = walk(join(ROOT, "src"), /\.(ts|js|html|md)$/);
+    expect(files.flatMap((p) => readFileSync(p, "utf8").split("\n").flatMap((l, i) => (l.includes("機群") ? [at(p, i)] : [])))).toEqual([]);
+  });
+
   it("M-5228 control: commands and other products' agents stay lowercase", () => {
     expect(lowerCase(['a: "請執行 `agend fleet restart`",', 'b: "這個 Agent 的 kiro agent",', 'c: "完整的 agent CLI",', 'd: "OpenCode 可用 agent 與權限",',
       'e: "重啟 fleet",', 'f: "第一個 agent 名稱",'])).toEqual([4, 5]);
