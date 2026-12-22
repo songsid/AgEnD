@@ -150,15 +150,18 @@ async function main(): Promise<void> {
   const inDashboard = <T>(js: string): Promise<T> => within("the dashboard page", dashboard.executeJavaScript(js, true) as Promise<T>);
   /**
    * What the shell's page shows. `detailBottom`: where the reason's row ends, in pixels from the top of the window.
-   * `detailWidth`: how wide the reason's text box is. `detailCut`: whether part of the reason does not fit its box.
+   * `reasonRoom`: how wide the row is inside its padding, which is the room the reason's text has. `detailWidth`: how
+   * wide the text itself is (as wide as its words, up to that room). `detailCut`: whether part of it does not fit.
    */
-  const buttons = (): Promise<{ state: string; text: string; start: boolean; stop: boolean; hint: string; detail: string; detailShown: boolean; detailBottom: number; detailWidth: number; detailCut: boolean; retry: boolean }> => inShell(`(() => {
+  const buttons = (): Promise<{ state: string; text: string; start: boolean; stop: boolean; hint: string; detail: string; detailShown: boolean; detailBottom: number; reasonRoom: number; detailWidth: number; detailCut: boolean; retry: boolean }> => inShell(`(() => {
     const detail = document.getElementById("detail"), reason = document.getElementById("reason");
+    const style = getComputedStyle(reason);
     return {
       state: document.getElementById("state").dataset.state, text: document.getElementById("state").textContent,
       start: !document.getElementById("start").disabled, stop: !document.getElementById("stop").disabled,
       hint: document.getElementById("hint").textContent, detail: detail.textContent,
       detailShown: !reason.hidden && detail.getBoundingClientRect().width > 0, detailBottom: reason.hidden ? 0 : reason.getBoundingClientRect().bottom,
+      reasonRoom: reason.hidden ? 0 : reason.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
       detailWidth: detail.getBoundingClientRect().width, detailCut: detail.scrollHeight > detail.clientHeight + 1,
       retry: !document.getElementById("retry").hidden };
   })()`);
@@ -339,8 +342,10 @@ async function main(): Promise<void> {
           retry: { left: rect("retry").left, right: rect("retry").right, shown: !document.getElementById("retry").hidden },
           start: { left: rect("start").left, right: rect("start").right }, stop: { left: rect("stop").left, right: rect("stop").right } };
       })()`);
-    check("at the smallest window, with a long folder name, the reason has the window's width and is not cut", box.width <= 640 && box.labelText > 100 && narrow.detailShown && narrow.detail.length > 60
-      && narrow.detailWidth >= box.width - 40 && !narrow.detailCut && narrow.detailBottom === BAR_HEIGHT + REASON_HEIGHT, { width: box.width, detailWidth: narrow.detailWidth, cut: narrow.detailCut, text: narrow.detail.length });
+    // The row is the window's width less its padding; the text in it is as wide as its words and fits whole.
+    check("at the smallest window, with a long folder name, the reason has a row as wide as the window and is not cut", box.width <= 640 && box.labelText > 100 && narrow.detailShown && narrow.detail.length > 60
+      && narrow.reasonRoom >= box.width - 40 && narrow.detailWidth > 100 && narrow.detailWidth <= narrow.reasonRoom + 1 && !narrow.detailCut && narrow.detailBottom === BAR_HEIGHT + REASON_HEIGHT,
+      { width: box.width, labelText: box.labelText, shown: narrow.detailShown, text: narrow.detail.length, reasonRoom: narrow.reasonRoom, detailWidth: narrow.detailWidth, cut: narrow.detailCut, detailBottom: narrow.detailBottom });
     check("the long folder name is what gets cut short: Try again, Start and Stop are whole, inside the window, and nothing lies over anything",
       box.retry.shown && box.label.right <= box.retry.left + 1 && box.retry.right <= box.start.left + 1 && box.start.right <= box.stop.left + 1 && box.stop.right <= box.width
       && box.retry.right - box.retry.left >= 60 && box.stop.right - box.stop.left >= 60, box);
