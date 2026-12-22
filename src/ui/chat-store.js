@@ -279,7 +279,7 @@ export function createChatStore(deps) {
   });
   /** One history answer into the store; `stale`: the keys it replaces (after a gap), or null. */
   function applyHistory(name, r, stale) {
-    s.historyLoaded.add(name); s.historyFailed.delete(name);
+    recovered(name);                                   // M-5223: loaded, and an earlier failure is cleared on screen too
     if (typeof r.resendOwner === "string") s.resendOwner = r.resendOwner;
     // Kept even when the person has moved on: the store is page-lived, and the answer belongs to `name`.
     // #2848: a guest's chat whose every message is hidden from it (between agents): its empty chat says so.
