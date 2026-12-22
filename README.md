@@ -189,7 +189,7 @@ graph LR
 
 | CLI | Version |
 | --- | --- |
-| Claude Code | 2.1.353 |
+| Claude Code | 2.1.354 |
 | Codex | 0.179.0 |
 | Kiro CLI | 3.13.0 |
 | Antigravity (agy) | 1.6.1 |
