@@ -42,6 +42,11 @@ export function dashboardPartition(fleetLabel: string, origin: string): string {
 }
 /** Height of the shell's bar; the dashboard view starts below it. Matches `--bar-height` in chrome.css. */
 export const BAR_HEIGHT = 56;
+/**
+ * Height of the row under the bar that holds the reason for a problem (`--reason-height` in chrome.css). While a
+ * reason is shown the dashboard starts that much lower, so the reason is never covered and has the window's width.
+ */
+export const REASON_HEIGHT = 40;
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -160,9 +165,13 @@ export async function startShell(app: App, options: ShellOptions): Promise<Runni
   dashboardView.setVisible(false);
   window.contentView.addChildView(dashboardView);
 
+  /** Whether the reason's row is showing: the dashboard starts below it. */
+  let reasonShown = false;
   const layout = (): void => {
+    if (window.isDestroyed()) return;
     const [width = 0, height = 0] = window.getContentSize();
-    dashboardView.setBounds({ x: 0, y: BAR_HEIGHT, width, height: Math.max(0, height - BAR_HEIGHT) });
+    const top = BAR_HEIGHT + (reasonShown ? REASON_HEIGHT : 0);
+    dashboardView.setBounds({ x: 0, y: top, width, height: Math.max(0, height - top) });
   };
   layout();
   window.on("resize", layout);
@@ -171,8 +180,18 @@ export async function startShell(app: App, options: ShellOptions): Promise<Runni
   let dashboardDetail = "";
   let dashboardGeneration = 0;
   const status = (): Status => ({ ...controller.snapshot, dashboard, dashboardDetail });
-  /** What the shell's page is told: words, states and two switches for its buttons. Nothing else. */
-  const view = () => barView(status(), strings);
+  /**
+   * What the shell's page is told: words, states and two switches for its buttons. Nothing else. Working it out also
+   * places the dashboard: below the reason's row when there is a reason, directly below the bar when there is none.
+   */
+  const view = () => {
+    const current = barView(status(), strings);
+    if (reasonShown !== (current.detail !== "")) {
+      reasonShown = current.detail !== "";
+      layout();
+    }
+    return current;
+  };
   const tellPage = (): void => {
     if (!window.isDestroyed()) window.webContents.send("shell:status", view());
   };

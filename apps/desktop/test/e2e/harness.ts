@@ -26,7 +26,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { app, BrowserWindow, session, webContents } from "electron";
-import { BAR_HEIGHT, SHELL_PAGE, dashboardPartition, registerShellScheme, startShell, type RunningShell } from "../../src/app.js";
+import { BAR_HEIGHT, REASON_HEIGHT, SHELL_PAGE, dashboardPartition, registerShellScheme, startShell, type RunningShell } from "../../src/app.js";
 import { loadShellConfig } from "../../src/config.js";
 import { RuntimeError, type DaemonRuntime } from "../../src/daemon-runtime.js";
 
@@ -148,14 +148,18 @@ async function main(): Promise<void> {
   const dashboard = shell.dashboardView.webContents;
   const inShell = <T>(js: string): Promise<T> => within("the shell page", shellPage.executeJavaScript(js, true) as Promise<T>);
   const inDashboard = <T>(js: string): Promise<T> => within("the dashboard page", dashboard.executeJavaScript(js, true) as Promise<T>);
-  /** What the shell's page shows. `detailBottom`: where the reason's box ends, in pixels from the top of the window. */
-  const buttons = (): Promise<{ state: string; text: string; start: boolean; stop: boolean; hint: string; detail: string; detailShown: boolean; detailBottom: number; retry: boolean }> => inShell(`(() => {
-    const detail = document.getElementById("detail");
+  /**
+   * What the shell's page shows. `detailBottom`: where the reason's row ends, in pixels from the top of the window.
+   * `detailWidth`: how wide the reason's text box is. `detailCut`: whether part of the reason does not fit its box.
+   */
+  const buttons = (): Promise<{ state: string; text: string; start: boolean; stop: boolean; hint: string; detail: string; detailShown: boolean; detailBottom: number; detailWidth: number; detailCut: boolean; retry: boolean }> => inShell(`(() => {
+    const detail = document.getElementById("detail"), reason = document.getElementById("reason");
     return {
       state: document.getElementById("state").dataset.state, text: document.getElementById("state").textContent,
       start: !document.getElementById("start").disabled, stop: !document.getElementById("stop").disabled,
       hint: document.getElementById("hint").textContent, detail: detail.textContent,
-      detailShown: !detail.hidden && detail.getBoundingClientRect().width > 0, detailBottom: detail.getBoundingClientRect().bottom,
+      detailShown: !reason.hidden && detail.getBoundingClientRect().width > 0, detailBottom: reason.hidden ? 0 : reason.getBoundingClientRect().bottom,
+      detailWidth: detail.getBoundingClientRect().width, detailCut: detail.scrollHeight > detail.clientHeight + 1,
       retry: !document.getElementById("retry").hidden };
   })()`);
   const press = (id: string): Promise<void> => inShell(`document.getElementById(${JSON.stringify(id)}).click()`);
@@ -232,7 +236,8 @@ async function main(): Promise<void> {
     // ── The dashboard opens signed in ──
     await waitFor("the dashboard to open", () => shell.status().dashboard, state => state === "open" || state === "failed" || state === "signin-page", 60_000);
     check("the dashboard opened", shell.status().dashboard === "open", shell.status());
-    check("the dashboard view is visible and on /ui", shell.dashboardView.getVisible() && new URL(dashboard.getURL()).origin === origin && new URL(dashboard.getURL()).pathname.startsWith("/ui"), new URL(dashboard.getURL()).pathname);
+    check("the dashboard view is visible, on /ui, and starts directly below the bar", shell.dashboardView.getVisible() && new URL(dashboard.getURL()).origin === origin && new URL(dashboard.getURL()).pathname.startsWith("/ui")
+      && shell.dashboardView.getBounds().y === BAR_HEIGHT, { path: new URL(dashboard.getURL()).pathname, y: shell.dashboardView.getBounds().y });
     check("exactly one sign-in code was asked for", codes.length === 1, codes.length);
     const who = await inDashboard<{ status: number; tier: string | null }>(`fetch("/auth/session").then(async r => ({ status: r.status, tier: (await r.json().catch(() => ({}))).tier ?? null }))`);
     check("the dashboard's own session check says signed in", who.status === 200, who);
@@ -316,8 +321,9 @@ async function main(): Promise<void> {
     await sleep(800);
     const shown = await buttons();
     check("a refused Stop leaves the fleet running: same process, still answering", isAlive(pid) && (await healthOf(port)).startupComplete && shell.status().state === "running", { state: shell.status().state });
-    check("the dashboard stays open over the whole area below the bar", shell.status().dashboard === "open" && shell.dashboardView.getVisible() && shell.dashboardView.getBounds().y === BAR_HEIGHT);
-    check("the reason is shown in the bar, above the dashboard, in AgEnD's own words", shown.detailShown && shown.detail.length > 10 && shown.detail === shell.status().detail && shown.detailBottom <= BAR_HEIGHT, { detail: shown.detail, detailBottom: shown.detailBottom });
+    check("the dashboard stays open, and starts below the reason's row", shell.status().dashboard === "open" && shell.dashboardView.getVisible() && shell.dashboardView.getBounds().y === BAR_HEIGHT + REASON_HEIGHT, { y: shell.dashboardView.getBounds().y });
+    check("the reason is shown above the dashboard, whole, in AgEnD's own words", shown.detailShown && shown.detail.length > 10 && shown.detail === shell.status().detail && shown.detailBottom === BAR_HEIGHT + REASON_HEIGHT && !shown.detailCut,
+      { detail: shown.detail, detailBottom: shown.detailBottom, cut: shown.detailCut });
     check("Stop is still offered, and nothing asks to try the dashboard again", shown.stop && !shown.start && !shown.retry, shown);
     await screenshot("02b-stop-refused");
   } else if (PHASE === "narrow") {
@@ -326,18 +332,18 @@ async function main(): Promise<void> {
     check("the dashboard could not be opened, and says why", shell.status().dashboard === "failed" && shell.status().dashboardDetail.includes("HTTP 401") && !shell.dashboardView.getVisible(), shell.status());
     shell.window.setSize(640, 420);           // the window's smallest size
     await sleep(800);
-    const box = await inShell<{ width: number; label: number; labelText: number; detail: { left: number; right: number; bottom: number; text: number; shown: boolean };
-      retry: { left: number; right: number; shown: boolean }; start: { left: number; right: number }; stop: { left: number; right: number } }>(`(() => {
+    const narrow = await buttons();
+    const box = await inShell<{ width: number; labelText: number; label: { right: number }; retry: { left: number; right: number; shown: boolean }; start: { left: number; right: number }; stop: { left: number; right: number } }>(`(() => {
         const rect = id => document.getElementById(id).getBoundingClientRect();
-        const detail = document.getElementById("detail"), retry = document.getElementById("retry");
-        return { width: window.innerWidth, label: rect("label").width, labelText: document.getElementById("label").textContent.length,
-          detail: { left: rect("detail").left, right: rect("detail").right, bottom: rect("detail").bottom, text: detail.textContent.length, shown: !detail.hidden },
-          retry: { left: rect("retry").left, right: rect("retry").right, shown: !retry.hidden },
+        return { width: window.innerWidth, labelText: document.getElementById("label").textContent.length, label: { right: rect("label").right },
+          retry: { left: rect("retry").left, right: rect("retry").right, shown: !document.getElementById("retry").hidden },
           start: { left: rect("start").left, right: rect("start").right }, stop: { left: rect("stop").left, right: rect("stop").right } };
       })()`);
-    check("at the smallest window, with a long folder name, the reason keeps room to be read", box.width <= 640 && box.labelText > 100 && box.detail.shown && box.detail.text > 20 && box.detail.right - box.detail.left >= 120 && box.detail.bottom <= BAR_HEIGHT, box);
-    check("the folder name gives way to the reason", box.label <= box.width * 0.15 + 1 && box.label < box.detail.right - box.detail.left, { label: box.label, width: box.width });
-    check("Try again, Start and Stop are all inside the window, and nothing lies over anything", box.retry.shown && box.detail.right <= box.retry.left + 1 && box.retry.right <= box.start.left + 1 && box.start.right <= box.stop.left + 1 && box.stop.right <= box.width, box);
+    check("at the smallest window, with a long folder name, the reason has the window's width and is not cut", box.width <= 640 && box.labelText > 100 && narrow.detailShown && narrow.detail.length > 60
+      && narrow.detailWidth >= box.width - 40 && !narrow.detailCut && narrow.detailBottom === BAR_HEIGHT + REASON_HEIGHT, { width: box.width, detailWidth: narrow.detailWidth, cut: narrow.detailCut, text: narrow.detail.length });
+    check("the long folder name is what gets cut short: Try again, Start and Stop are whole, inside the window, and nothing lies over anything",
+      box.retry.shown && box.label.right <= box.retry.left + 1 && box.retry.right <= box.start.left + 1 && box.start.right <= box.stop.left + 1 && box.stop.right <= box.width
+      && box.retry.right - box.retry.left >= 60 && box.stop.right - box.stop.left >= 60, box);
     await screenshot("02c-narrow-reason");
   } else if (PHASE === "second") {
     await waitFor("the running fleet to be found", () => shell.status().state, state => state === "running", 30_000);

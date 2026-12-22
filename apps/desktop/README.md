@@ -153,8 +153,8 @@ under Docker's default filter Electron runs only with `--no-sandbox`, which the 
 AgEnD's scratch-run gate (`src/e2e-isolation.ts`), and the test shows: a look-alike program on the fleet's address,
 with a leftover pid file whose number is a living unrelated process, is not taken for the fleet and is sent nothing;
 Start, state and the signed-in dashboard; closing the window leaves the fleet running; a Stop that AgEnD refuses
-leaves it running, with the reason readable above the dashboard, also in the smallest window with a long folder
-name; a new shell finds it and needs no new code; Stop
+leaves it running, with the reason readable in a row of its own above the dashboard, also in the smallest window
+with a long folder name; a new shell finds it and needs no new code; Stop
 stops that fleet and not the other; the window's limits; the refused switches; and that no token or code is in any
 command line, log, output or file of the shell.
 

@@ -24,8 +24,8 @@ export interface BarView {
   /** The sentence in the middle of the window, seen whenever the dashboard is not showing. */
   hint: string;
   /**
-   * What went wrong, if anything. It is shown in the bar, which the dashboard never covers: a refused Stop leaves the
-   * fleet running and the dashboard open, and the reason must still be readable.
+   * What went wrong, if anything. It is shown in a row of its own under the bar, which the dashboard never covers:
+   * a refused Stop leaves the fleet running and the dashboard open, and the reason must still be readable.
    */
   detail: string;
   /** Offer "Try again" for the dashboard. In the bar too, for the same reason. */

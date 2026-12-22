@@ -15,10 +15,11 @@
     $("start").disabled = !view.startEnabled;
     $("stop").disabled = !view.stopEnabled;
     $("hint").textContent = view.hint;
-    // The reason for a problem and "Try again" are in the bar: the dashboard covers everything below it.
+    // The reason for a problem has a row of its own under the bar, as wide as the window, and "Try again" is in the
+    // bar. The dashboard starts below both: it never covers them (the main process moves it down while a reason shows).
     $("detail").textContent = view.detail;
     $("detail").title = view.detail;
-    $("detail").hidden = !view.detail;
+    $("reason").hidden = !view.detail;
     $("retry").hidden = !view.retryVisible;
   }
 

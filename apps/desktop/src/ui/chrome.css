@@ -1,5 +1,6 @@
 :root {
   --bar-height: 56px;
+  --reason-height: 40px;
   --bg: #f6f6f4;
   --bar-bg: #ffffff;
   --fg: #1c1c1a;
@@ -31,6 +32,8 @@
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
 body {
+  display: flex;
+  flex-direction: column;
   background: var(--bg);
   color: var(--fg);
   /* No `system-ui`: on a Linux desktop without font settings it resolves to a monospace face. */
@@ -38,6 +41,7 @@ body {
   user-select: none;
 }
 #bar {
+  flex: none;
   height: var(--bar-height);
   display: flex;
   align-items: center;
@@ -53,17 +57,23 @@ body {
 #state[data-state="running"] { color: var(--ok); }
 #state[data-state="starting"], #state[data-state="stopping"] { color: var(--busy); }
 #state[data-state="failed"], #state[data-state="foreign"], #state[data-state="unclear"] { color: var(--bad); }
-#label { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 0 1 auto; max-width: 40%; }
-/* While a reason is shown, the folder gives way to it: the reason is what the person must be able to read. */
-#bar:has(#detail:not([hidden])) #label { max-width: 15%; }
-/* The reason for a problem lives in the bar, because the dashboard covers everything below it. Two lines at most;
-   the whole text is in its tooltip. */
+#label { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 0 1 auto; }
+#spacer { flex: 1 1 0; }
+/* The reason for a problem: a row of its own, as wide as the window, so that neither a long folder name nor a narrow
+   window can squeeze it. Two lines at most; the whole text is in its tooltip. Its height matches REASON_HEIGHT in
+   src/app.ts, which is how far the dashboard is moved down while it shows. */
+#reason {
+  height: var(--reason-height);
+  display: flex;
+  align-items: center;
+  padding: 0 16px;
+  background: var(--bar-bg);
+  border-bottom: 1px solid var(--line);
+}
 #detail {
   color: var(--bad);
   font-size: 12px;
   line-height: 1.35;
-  flex: 1 1 0;
-  min-width: 9em;
   max-height: 2.7em;
   overflow: hidden;
   display: -webkit-box;
@@ -72,8 +82,6 @@ body {
   overflow-wrap: anywhere;
   user-select: text;
 }
-#spacer { flex: 1 1 0; }
-#detail:not([hidden]) + #spacer { display: none; }
 button {
   font: inherit;
   font-weight: 600;
@@ -90,7 +98,8 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 button:disabled { opacity: 0.45; cursor: default; }
 #start:not(:disabled), #retry { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
 #main {
-  height: calc(100% - var(--bar-height));
+  flex: 1 1 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
