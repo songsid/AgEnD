@@ -3193,9 +3193,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           // Claude Code's profiles are the report's `profiles`; another CLI's (Antigravity) are its `byCli`.
           const reported=cli==="claude-code"?machine.inventory?.credentialProfiles?.profiles:machine.inventory?.credentialProfiles?.byCli?.[cli];
           const row=reported?.find(profile=>profile.name===credentialProfile);
-          const hint=cli==="claude-code"?`On that computer run: agend-runtime login claude-code ${credentialProfile}, then choose Detect again in that computer's CLI diagnostics (Settings → Runtime).`:"Add it in Settings → Agent → Accounts, under that computer's name.";
+          const hint=cli==="claude-code"?`On that computer run: agend-runtime login claude-code ${credentialProfile}, then choose Detect again in that computer's CLI diagnostics (Settings → Runtime).`:"Add it in Settings → AI accounts & keys, under that computer's name.";
           if(!row)throw new Error(`This computer has not reported a credential profile named "${credentialProfile}". ${hint}`);
-          if(row.loggedIn===false)throw new Error(`Credential profile "${credentialProfile}" is not signed in on that computer. ${cli==="claude-code"?`Sign in there: agend-runtime login claude-code ${credentialProfile}`:"Sign it in from Settings → Agent → Accounts."}`);
+          if(row.loggedIn===false)throw new Error(`Credential profile "${credentialProfile}" is not signed in on that computer. ${cli==="claude-code"?`Sign in there: agend-runtime login claude-code ${credentialProfile}`:"Sign it in from Settings → AI accounts & keys."}`);
         }
       },
       emit:(event,data)=>{

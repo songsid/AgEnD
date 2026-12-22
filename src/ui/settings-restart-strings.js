@@ -12,6 +12,6 @@ register("settings", {
   },
   "zh-TW": {
     applyRestartHintWebOnly: "此變更需要重新啟動 AgEnD 本身。可以在這裡重新啟動。",
-    restartFleetConfirmWebOnly: "現在重新啟動 AgEnD？\n\n所有 agent 都會停止再啟動，進行中的工作會被中斷，面板會有最多約一分鐘無法連線。這次重新啟動會記錄在這個儀表板的通知中。",
+    restartFleetConfirmWebOnly: "現在重新啟動 AgEnD？\n\n所有 Agent 都會停止再啟動，進行中的工作會被中斷，面板會有最多約一分鐘無法連線。這次重新啟動會記錄在這個儀表板的通知中。",
   },
 });

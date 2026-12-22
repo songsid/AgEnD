@@ -16,7 +16,7 @@ register("hub", {
     "provider_image-unconfigured": "尚未選取提供者映像檔。請在成員提供者設定的 imageId 填入已審查本機映像檔的不可變 SHA-256 識別碼，再重新載入設定。",
     "provider_image-mismatch": "選取的映像檔不存在或與此提供者不符。請選取相符且已審查的本機映像檔，再重新載入成員設定。系統不會自動下載映像檔。",
     "provider_credential-unconfigured": "尚未設定可用的模型 API 金鑰。請將 credentialRef 設為此成員的私密模型 API 金鑰檔案，再重新載入成員設定。",
-    "provider_unavailable": "隔離提供者目前無法使用。請檢查本機成員提供者設定與 fleet 記錄，再重新載入設定。",
+    "provider_unavailable": "隔離提供者目前無法使用。請檢查本機成員提供者設定與 Fleet 記錄，再重新載入設定。",
   },
 });
 const keys = new Map([

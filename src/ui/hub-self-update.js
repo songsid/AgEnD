@@ -34,7 +34,7 @@ register("hubSelfUpdate", {
     updated: "Updated to v{0}.", rolledBack: "The update didn't finish. The Hub is still on v{0} (rolled back).", failed: "The update didn't finish. The Hub is still on v{0}.",
     readOnly: "Only the Hub's first administrator can update it.",
     goBack: "To go back to an earlier version, run {0} on the Hub's computer.", goBackCmd: "agend rollback <version>",
-    pauseTitle: "Don't update during", pauseNone: "None", pauseWhere: "Change these times on the Hub's computer, in its own AgEnD Settings → Update.",
+    pauseTitle: "Don't update during", pauseNone: "None", pauseWhere: "Change these times on the Hub's computer, in its own AgEnD Settings → Advanced.",
     days: "Sun,Mon,Tue,Wed,Thu,Fri,Sat", dayJoin: ", ", dayRange: "{0}–{1}", everyDay: "Every day", endOfDay: "End of day", toEndOfDay: "{0}–{1}",
     err_preflight: "AgEnD can't update here right now: {0}", err_pinned: "Updates are pinned to one version on this Hub's computer.",
     err_running: "An update is already running.", err_changed: "The offer changed. Here is the current one.", err_denied: "Only the Hub's first administrator can update it. Sign in again and retry.",
@@ -59,7 +59,7 @@ register("hubSelfUpdate", {
     updated: "已更新到 v{0}。", rolledBack: "更新沒有完成，Hub 仍是 v{0}（已還原）。", failed: "更新沒有完成，Hub 仍是 v{0}。",
     readOnly: "只有 Hub 的第一位管理員可以更新。",
     goBack: "要回到較早的版本，請在 Hub 的電腦上執行 {0}。", goBackCmd: "agend rollback <版本>",
-    pauseTitle: "這些時段不更新", pauseNone: "沒有", pauseWhere: "要修改這些時段，請到 Hub 這台電腦自己的 AgEnD「設定 → 更新」。",
+    pauseTitle: "這些時段不更新", pauseNone: "沒有", pauseWhere: "要修改這些時段，請到 Hub 這台電腦自己的 AgEnD「設定 → 進階」。",
     days: "週日,週一,週二,週三,週四,週五,週六", dayJoin: "、", dayRange: "{0}至{1}", everyDay: "每天", endOfDay: "一天結束", toEndOfDay: "{0} 到{1}",
     err_preflight: "AgEnD 目前無法在這裡更新：{0}", err_pinned: "這個 Hub 的電腦已把更新固定在某個版本。",
     err_running: "已有更新正在進行。", err_changed: "可用的更新有變動，以下是目前的內容。", err_denied: "只有 Hub 的第一位管理員可以更新。請重新登入後再試一次。",
@@ -96,9 +96,9 @@ function withSlot(text, node) {
   const [before, after = ""] = String(text).split("\u0001");
   return html`${before}${node}${after}`;
 }
-/** The where-to-set line, its quoted menu path kept on one line (「設定 → 更新」, Settings → Update). */
+/** The where-to-set line, its quoted menu path kept on one line (「設定 → 進階」, Settings → Advanced). */
 function keepPath(text) {
-  const m = /「[^」]+」|Settings → Update/.exec(text);
+  const m = /「[^」]+」|Settings → Advanced/.exec(text);
   return m ? html`${text.slice(0, m.index)}<span class="hub-self-update-path">${m[0]}</span>${text.slice(m.index + m[0].length)}` : text;
 }
 const key = () => `hu-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
