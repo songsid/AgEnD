@@ -219,7 +219,7 @@ until curl -fsS http://127.0.0.1:19280/health >/dev/null; do sleep 3; done; dock
 檢查 fleet 與 instance：
 
 ```sh
-docker compose exec agend tmux list-windows -t agend
+docker compose exec agend agend tmux list-windows -t agend
 docker compose logs --tail 50 agend
 ```
 

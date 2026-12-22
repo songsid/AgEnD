@@ -216,3 +216,128 @@ describe("#2911 Settings → Shared pages", () => {
     expect((current.document as any).querySelector(".ps-card")).toBe(null);
   });
 });
+
+describe("M-5208: Stop sharing says it ended only when the host does; a failed read never reads as not shared", () => {
+  type Answer = { status: number; body?: unknown } | "offline";
+  const FROM = { boot: "b", id: 1, fence: 0 };
+  const share = (id: string) => ({ id, instance: "w", title: "Counter", from: FROM, createdAt: Date.now(), expiresAt: Date.now() + 3_600_000 });
+  /** A host whose DELETE and GET answers are set per step; `shares` is what it really keeps open. */
+  function flaky(ids: string[]) {
+    const st = { shares: ids.map(share), del: null as Answer | null, list: null as Answer | null, onDelete: () => {} };
+    const give = (a: Answer) => { if (a === "offline") throw new TypeError("Failed to fetch"); return { ok: a.status >= 200 && a.status < 300, status: a.status, json: async () => { if (a.body === undefined) throw new SyntaxError("not JSON"); return a.body; } }; };
+    const get = async (path: string, o: { method?: string } = {}) => {
+      if (o.method === "DELETE") {
+        st.onDelete();
+        if (st.del) return give(st.del);
+        const id = path.split("/").at(-1), n = st.shares.length;
+        st.shares = id === "all" ? [] : st.shares.filter((x) => x.id !== id);
+        return give(n > st.shares.length ? { status: 200, body: { revoked: n - st.shares.length } } : { status: 404, body: { error: "not_found" } });
+      }
+      return give(st.list ?? { status: 200, body: { enabled: true, shares: st.shares } });
+    };
+    return { st, get };
+  }
+  const Icon = () => null;
+  const BLOCK = { instance: "w", from: FROM, title: "Counter", sender: "w", ts: "2026-01-01T00:00:01Z" };
+  let T: any;
+  /** The preview's button on an already shared page, its dialog open, and the toasts. */
+  async function shared(host: ReturnType<typeof flaky>) {
+    current = page({});
+    (globalThis as any).fetch = host.get;
+    (globalThis as any).AgendAuth = { canWrite: async () => true };
+    await PS.refreshPageShares();
+    T = await import("/assets/ui-toast.js");
+    await current.mount(h("div", {}, h(PS.PageShareButton, { block: BLOCK, Icon }), h(T.Toasts, {})));
+    await settle(2);
+    const doc = current.document as any;
+    for (const x of doc.querySelectorAll(".toast")) await click(x);          // one from the test before lives 4 s
+    await click(doc.querySelector(".pv-fb-shared")); await settle(2);
+    return doc;
+  }
+  const toasts = (doc: any) => doc.querySelectorAll(".toast").map((x: any) => x.textContent);
+  const failed = (doc: any) => doc.querySelector(".ps-not-stopped")?.textContent ?? null;
+  const SAID = "The link couldn't be stopped. Try again.";
+
+  it.each([["the network is down", "offline"], ["a server error", { status: 500, body: { error: "x" } }], ["not an admin any more", { status: 403, body: { error: "page_share_needs_an_admin_session" } }],
+    ["a 200 that is not the host's answer (a sign-in page)", { status: 200 }], ["an older route's 404", { status: 404, body: { error: "not found" } }]] as Array<[string, Answer]>)("Stop sharing fails — %s: said in the dialog, still shown as shared, and Stop sharing works again", async (_n, del) => {
+    const hst = flaky(["a1b2c3d4"]); hst.st.del = del;
+    const doc = await shared(hst);
+    await click(doc.querySelector(".ps-stop")); await settle(5);
+    expect([failed(doc), toasts(doc)]).toEqual([SAID, []]);
+    expect(doc.querySelector(".ps-now").textContent).toContain("Shared until");
+    expect(doc.querySelector(".pv-fb-shared"), "the bar still says shared").toBeTruthy();
+    hst.st.del = null;
+    await click(doc.querySelector(".ps-stop")); await settle(5);
+    expect([failed(doc), toasts(doc), !!doc.querySelector(".ps"), !!doc.querySelector(".pv-fb-share")]).toEqual([null, ["The page is no longer shared."], false, true]);
+  });
+
+  it("everything fails, the list too (offline): still shared, never \"Share page\"", async () => {
+    const hst = flaky(["a1b2c3d4"]);
+    const doc = await shared(hst);
+    hst.st.del = hst.st.list = "offline";
+    await click(doc.querySelector(".ps-stop")); await settle(5);
+    expect([failed(doc), toasts(doc), !!doc.querySelector(".pv-fb-shared"), !!doc.querySelector(".pv-fb-share")]).toEqual([SAID, [], true, false]);
+  });
+
+  it("the sign-in ended meanwhile: still shown as shared", async () => {
+    const hst = flaky(["a1b2c3d4"]);
+    const doc = await shared(hst);
+    hst.st.del = { status: 401, body: {} };
+    (globalThis as any).AgendAuth = { canWrite: async () => false, sessionEnded: () => true };
+    await click(doc.querySelector(".ps-stop")); await settle(5);
+    expect([failed(doc), toasts(doc), !!doc.querySelector(".pv-fb-shared")]).toEqual([SAID, [], true]);
+  });
+
+  it("the host said it ended, and only the list read fails: no longer shared", async () => {
+    const hst = flaky(["a1b2c3d4"]);
+    const doc = await shared(hst);
+    hst.st.onDelete = () => { hst.st.list = "offline"; };
+    await click(doc.querySelector(".ps-stop")); await settle(5);
+    expect([toasts(doc), !!doc.querySelector(".pv-fb-share")]).toEqual([["The page is no longer shared."], true]);
+  });
+
+  it("the answer was lost, or it had ended already: the list, or the host's not_found, confirms it", async () => {
+    for (const lost of [true, false]) {
+      const hst = flaky(["a1b2c3d4"]);
+      const doc = await shared(hst);
+      if (lost) hst.st.del = "offline";
+      hst.st.onDelete = () => { hst.st.shares = []; };
+      await click(doc.querySelector(".ps-stop")); await settle(5);
+      expect([lost, failed(doc), toasts(doc).at(-1)]).toEqual([lost, null, "The page is no longer shared."]);
+      await current?.unmount(); current?.restore(); current = null;
+    }
+  });
+
+  it("a read already under way when Stop sharing is pressed does not decide: one is made after it", async () => {
+    const hst = flaky(["a1b2c3d4"]);
+    const doc = await shared(hst);
+    const before = { ok: true, status: 200, json: async () => ({ enabled: true, shares: [share("a1b2c3d4")] }) };
+    let release: (v: unknown) => void = () => {};
+    void PS.refreshPageShares(() => new Promise((r) => { release = r; }));
+    await settle(2);
+    await click(doc.querySelector(".ps-stop")); await settle(2);
+    release(before); await settle(5);
+    expect([toasts(doc).at(-1), !!doc.querySelector(".pv-fb-share")]).toEqual(["The page is no longer shared.", true]);
+  });
+
+  it("Settings: a failed Stop, Stop all and list read are said; \"No pages are shared.\" only from the host's list", async () => {
+    const hst = flaky(["a1b2c3d4", "e5f6a7b8"]);
+    (globalThis as any).AgendAuth = { canWrite: async () => true };
+    await PS.refreshPageShares(hst.get);
+    current = page({});
+    await current.mount(h(PS.PageSharesCard, { get: hst.get })); await settle(3);
+    const doc = current.document as any;
+    const rows = () => doc.querySelectorAll(".os-rows .os-row").length;
+    hst.st.del = "offline";
+    await click(doc.querySelector(".os-rows .os-row button")); await settle(5);
+    expect([rows(), failed(doc)]).toEqual([2, SAID]);
+    await click(doc.querySelector(".os-all")); await settle(5);
+    expect([rows(), failed(doc)]).toEqual([2, "The links couldn't be stopped. Try again."]);
+    hst.st.del = null; hst.st.onDelete = () => { hst.st.list = { status: 502 }; };
+    await click(doc.querySelector(".os-all")); await settle(5);
+    expect([rows(), failed(doc), doc.querySelector(".os-none"), doc.querySelector(".os-unread span").textContent]).toEqual([0, null, null, "The share links couldn't be loaded."]);
+    hst.st.list = null;
+    await click(doc.querySelector(".os-unread button")); await settle(4);
+    expect([doc.querySelector(".os-unread"), doc.querySelector(".os-none").textContent]).toEqual([null, "No pages are shared."]);
+  });
+});
