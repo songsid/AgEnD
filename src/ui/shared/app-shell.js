@@ -1394,6 +1394,8 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       || (typeof matchMedia === "function" && matchMedia("(display-mode: standalone)").matches);
     const affected = () => ios() && standalone();
     const unzoomed = () => Math.abs((Number(vv.scale) || 1) - 1) < 0.01;
+    // M-5152: a hidden page (the app switcher, another app) has no keyboard, whatever the focus says.
+    const visible = () => typeof document === "undefined" || document.visibilityState !== "hidden";
     const orientation = () => (vv.width > tallest ? "landscape" : "portrait");
     // The keyboards this device reported, per orientation: read from storage once, kept in memory; the latest settled reading
     // of an episode is written once, when its field is left (never on the typing path, never the largest ever seen).
@@ -1426,7 +1428,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     // focusout came, its focusin not yet) — the keyboard stays up then (Prism #4689).
     const typingOn = (typing) => typing || (focusedAt > 0 && !leaving);
     const unreported = (typing) => turned && typingOn(typing) && !held && tallest > 2 * KEYBOARD_MIN_PX && focusedAt > 0 && now() - focusedAt >= STALE_MS
-      && coarse() && unzoomed() && affected() && tallest - vv.height <= KEYBOARD_MIN_PX;
+      && coarse() && unzoomed() && affected() && tallest - vv.height <= KEYBOARD_MIN_PX && visible();
     /** The view's height, or — the keyboard up but unreported (M-4054) — the tallest view less the keyboard. */
     const viewHeight = (typing) => {
       if (!unreported(typing)) return vv.height;
@@ -1464,6 +1466,28 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     let leaving = false, closingUntil = 0;
     const closing = (el, on) => { if (el?.setAttribute) { if (on) el.setAttribute("data-kb-closing", ""); else el.removeAttribute("data-kb-closing"); } };
     const unfit = (el) => { if (el?.style) { el.style.removeProperty("height"); el.style.removeProperty("transform"); el.style.removeProperty("--view-h"); } closing(el, false); closingUntil = 0; };
+    // M-5152 (the user, iPhone home-screen app: a keyboard-height blank under the composer with no keyboard, seen in the
+    // app switcher; not reproducible): what the fit saw when it set a gap with no text field focused, or found one on the
+    // way back — numbers and states only, never text. console.debug, and the last KB_DIAG_MAX in localStorage
+    // (agend_kb_diag) for Safari's Web Inspector. At most one line per KB_DIAG_MS for the same reason.
+    const KB_DIAG = "agend_kb_diag", KB_DIAG_MAX = 20, KB_DIAG_MS = 2000;
+    let diagAt = -Infinity, diagWhy = "";
+    const kbDiag = (why) => {
+      const t = now();
+      if (why === diagWhy && t - diagAt < KB_DIAG_MS) return;
+      diagAt = t; diagWhy = why;
+      const el = root.current, line = { at: new Date().toISOString(), why, shellH: el?.style?.height || "", fitH, tallest,
+        viewH: Math.round(vv.height), viewW: Math.round(vv.width), innerH: typeof window !== "undefined" ? window.innerHeight : 0,
+        keyboard: !!shellStore.get().keyboard, field: isTextEntry(document.activeElement), turned, held, leaving,
+        focusedMs: focusedAt > 0 ? Math.round(t - focusedAt) : -1, follow: t < followUntil, visible: visible(), scale: Number(vv.scale) || 1 };
+      try { console.debug("[agend kb]", line); } catch { /* no console */ }
+      try {
+        const kept = JSON.parse(localStorage.getItem(KB_DIAG) || "[]");
+        const list = Array.isArray(kept) ? kept : [];
+        list.push(line);
+        localStorage.setItem(KB_DIAG, JSON.stringify(list.slice(-KB_DIAG_MAX)));
+      } catch { /* storage refused: the console line is enough */ }
+    };
     const fit = () => {
       const el = root.current;
       if (!el?.style || tapHeld()) return;
@@ -1509,6 +1533,8 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       fitH = gone ? tallest : left ? h : pending ? fitH : h;
       fitTop = top; fitW = w;
       closing(el, now() < closingUntil);
+      // M-5152: a keyboard's gap with no text field focused should never be: noted (numbers only) for a later diagnosis.
+      if (!typingNow && !composingNow && tallest - fitH > KEYBOARD_MIN_PX) kbDiag("gap-without-field");
       el.style.setProperty("height", `${fitH}px`);
       el.style.setProperty("--view-h", `${fitH}px`);   // M-4055: the composer's box keeps to this view (app.css)
       el.style.removeProperty("transform");
@@ -1601,11 +1627,34 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       } else if (leaving) { focusedAt = 0; turned = false; keepKb(); }   // the episode after the turn is over
       check(); follow();
     };
+    // M-5152: coming back (the app switcher, another app, a restored page) iOS shows no keyboard, even with a text field
+    // still focused, and the view may report nothing new. Every keyboard state from before is dropped and the view measured
+    // afresh: a stand-in (M-4054) ends, a held or pending "down" ends, a composition still open ends (its compositionend
+    // may never come), and this width's tallest is read again — so a
+    // keyboard's gap left from before cannot stay. A window resize is measured like the view's own.
+    const resync = (e) => {
+      if (!visible()) return;
+      const el = root.current, shellH = parseFloat(el?.style?.height || "");
+      if (shellH > 0 && tallest - shellH > KEYBOARD_MIN_PX && !isTextEntry(document.activeElement)) kbDiag(`back-with-gap:${e?.type || "?"}`);
+      turned = false; focusedAt = 0; held = false; downSince = 0; upLowest = 0; leaving = false; retireKb();
+      // An IME composition iOS ended while away (no compositionend reached the page) holds nothing either (Prism #5749).
+      composing = null; composedAt = -Infinity; moveSince = 0;
+      if (staleTimer && typeof clearTimeout === "function") clearTimeout(staleTimer);
+      staleTimer = 0; width = -1; facing = "";
+      check();
+    };
+    const sized = () => check();
+    // The window's focus can come with a text field focused and its keyboard really up: then measured, never reset.
+    const refocused = (e) => (isTextEntry(document.activeElement) ? check() : resync(e));
     const start = (e) => { composing = (e && e.target) || document.activeElement || null; };
     const end = () => { composing = null; composedAt = now(); check(); };
     check();
     vv.addEventListener("resize", check);
     vv.addEventListener("scroll", fit);
+    document.addEventListener("visibilitychange", resync);
+    window.addEventListener("pageshow", resync);
+    window.addEventListener("focus", refocused);
+    window.addEventListener("resize", sized);
     document.addEventListener("focusin", focusChanged);
     document.addEventListener("focusout", focusChanged);
     document.addEventListener("pointerdown", tapped, true);
@@ -1617,6 +1666,8 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     document.addEventListener("compositionend", end, true);
     return () => {
       vv.removeEventListener("resize", check); vv.removeEventListener("scroll", fit); document.removeEventListener("focusin", focusChanged); document.removeEventListener("focusout", focusChanged);
+      document.removeEventListener("visibilitychange", resync); window.removeEventListener("pageshow", resync);
+      window.removeEventListener("focus", refocused); window.removeEventListener("resize", sized);
       document.removeEventListener("pointerdown", tapped, true); document.removeEventListener("pointerup", tapped, true); document.removeEventListener("click", clicked, true);
       document.removeEventListener("pointercancel", untapped, true); document.removeEventListener("keydown", untapped, true);
       if (tapTimer && typeof clearTimeout === "function") clearTimeout(tapTimer);
