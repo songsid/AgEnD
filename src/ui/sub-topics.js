@@ -439,9 +439,19 @@ export async function subTopicThreadAction(arg, el, parent) {
     if (idle[1] === "archive") { await closeSubTopic(idle[2], { reminder: idle[3] }); return; }
     for (const b of box ? box.querySelectorAll("button") : []) b.disabled = true;
     const r = await post("/ui/sub-topics/reminder", { child: idle[2], action: "keep", stretch: idle[3] });
-    if (r.ok) { if (box) box.innerHTML = `<p class="sub-topic-answer">${esc(ts("reminderKept"))}</p>`; return; }
+    if (r.ok) {
+      if (box) {
+        // DOM nodes, never an HTML write (web-csp-1268): the answer replaces the buttons.
+        const answer = box.ownerDocument.createElement("p");
+        answer.className = "sub-topic-answer";
+        answer.textContent = ts("reminderKept");
+        box.textContent = "";
+        box.appendChild(answer);
+      }
+      return;
+    }
     toast(refusalText(r), false);
-    if (r.code === "sub_topic_reminder_stale") { if (box) box.innerHTML = ""; return; }
+    if (r.code === "sub_topic_reminder_stale") { if (box) box.textContent = ""; return; }
     for (const b of box ? box.querySelectorAll("button") : []) b.disabled = false;
     return;
   }

@@ -118,6 +118,9 @@ describe("sub-topic web routes", () => {
     for (const who of [guest, read]) {
       expect((await r.as(who.sessionId)("/ui/sub-topics/start", { parent: "dev", title: "x" })).status, who.record.tier).toBeGreaterThanOrEqual(403);
       expect((await r.as(who.sessionId)("/ui/sub-topics?parent=dev")).status, who.record.tier).toBeGreaterThanOrEqual(403);
+      // #5733: Keep open and the reminder's answers are admin-only too.
+      expect((await r.as(who.sessionId)("/ui/sub-topics/keep", { child: "dev-sub1", keep: true })).status, who.record.tier).toBeGreaterThanOrEqual(403);
+      expect((await r.as(who.sessionId)("/ui/sub-topics/reminder", { child: "dev-sub1", action: "keep", stretch: "2026-12-11T00:00:00.000Z" })).status, who.record.tier).toBeGreaterThanOrEqual(403);
     }
     expect(r.calls).toEqual([]);
   });
@@ -135,7 +138,7 @@ describe("sub-topic web routes", () => {
 
   it("the public link lets them through as it lets creating an agent (the handlers' own checks apply)", () => {
     expect(isPublicWebRoute("GET", "/ui/sub-topics")).toBe(true);
-    for (const a of ["start", "close", "reopen", "proposal", "pending"]) expect(isPublicWebRoute("POST", `/ui/sub-topics/${a}`), a).toBe(isPublicWebRoute("POST", "/ui/instances"));
+    for (const a of ["start", "close", "reopen", "proposal", "pending", "keep", "reminder"]) expect(isPublicWebRoute("POST", `/ui/sub-topics/${a}`), a).toBe(isPublicWebRoute("POST", "/ui/instances"));
     expect(isPublicWebRoute("POST", "/ui/sub-topics/other")).toBe(false);
   });
 });
