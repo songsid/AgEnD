@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ALLOWED_PERMISSIONS, REFUSED_SWITCHES, classifyUrl, findRefusedSwitches, isSigninUrl, permissionAllowed } from "../../src/policy.js";
+import { ALLOWED_PERMISSIONS, REFUSED_SWITCHES, classifyUrl, findRefusedSwitches, isSigninUrl, permissionAllowed } from "../../src/policy.cjs";
 
 const ORIGIN = "http://127.0.0.1:29411";
 

@@ -19,7 +19,7 @@
  * opened directly, and no code is asked for.
  */
 import { RuntimeError, type DaemonRuntime } from "./daemon-runtime.js";
-import { classifyUrl, isSigninUrl } from "./policy.js";
+import { classifyUrl, isSigninUrl } from "./policy.cjs";
 import type { Secret } from "./secret.js";
 
 /** The part of Electron's `WebContents` this module uses. */

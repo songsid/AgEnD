@@ -1,6 +1,6 @@
 /**
- * Applies `policy.ts` to Electron: what the shell refuses to start with, where each page may go, and what a page
- * may ask for.
+ * Applies `policy.cts` to Electron: where each page may go, and what a page may ask for. (What the shell refuses to
+ * start with is applied in `main.cts`, the entry point.)
  *
  * Two kinds of page exist in the shell and they are guarded differently:
  *   - the shell's own page (the bar with the state and the two buttons): it goes nowhere and opens nothing;
@@ -8,28 +8,7 @@
  *     it opens no window of its own.
  */
 import type { App, Session, WebContents } from "electron";
-import { classifyUrl, findRefusedSwitches, permissionAllowed } from "./policy.js";
-
-/** Exit code of a refused launch (sysexits' EX_USAGE: the command was used incorrectly). */
-export const REFUSED_LAUNCH_EXIT_CODE = 64;
-
-/**
- * Called first thing in the main process, before the app is ready and before any window or session exists.
- * Returns the names of the refused switches found; the caller exits when the list is not empty. The switches are
- * also taken off Chromium's command line, so nothing they ask for can begin in the moment before the exit.
- */
-export function refusedLaunchSwitches(app: App, argv: readonly string[], nodeOptions: string | undefined, inspectorUrl: string | undefined): string[] {
-  const found = new Set(findRefusedSwitches(argv, nodeOptions));
-  if (inspectorUrl !== undefined) found.add("inspect");
-  for (const name of [...found]) {
-    try {
-      app.commandLine.removeSwitch(name);
-    } catch {
-      // Not a Chromium switch (a Node one): nothing to remove.
-    }
-  }
-  return [...found].sort();
-}
+import { classifyUrl, permissionAllowed } from "./policy.cjs";
 
 /** What every page of the shell gets, whatever it is: no embedded `<webview>`, and no window unless a guard below allows one (none does). */
 export function guardEveryContents(app: App): void {

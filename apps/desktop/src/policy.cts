@@ -1,7 +1,17 @@
 /**
  * The decisions that keep the window safe, as pure functions: where the dashboard may go, what may be handed to the
  * system browser, and which command-line switches the shell refuses to run with. `hardening.ts` applies them.
+ *
+ * This file is CommonJS (`.cts`) because the entry point, `main.cts`, must read it synchronously, before Chromium
+ * has started anything. The rest of the shell imports it as any other module.
  */
+
+/** The private scheme the shell's own page is served from, and the privileges it is registered with. */
+export const SHELL_SCHEME = "agend-shell";
+export const SHELL_SCHEME_PRIVILEGES = { standard: true, secure: true } as const;
+
+/** Exit code of a refused launch (sysexits' EX_USAGE: the command was used incorrectly). */
+export const REFUSED_LAUNCH_EXIT_CODE = 64;
 
 export type UrlVerdict =
   /** The dashboard's own origin: the view may load it. */

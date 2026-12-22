@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Runs the end-to-end test in a container. Nothing of the test runs on this computer: no fleet, no Electron, no X.
+#
+#   --network none          the container has loopback only: it cannot reach this computer's fleet, or anything else
+#   repository, read-only   mounted at the SAME path as here: AgEnD's bundled Node and tmux are verified by path
+#   no home, no ~/.agend    the container's user has an empty home of its own
+#   --cap-drop ALL, no-new-privileges, 3 GB, 2 CPUs
+#   seccomp=unconfined      Docker's default profile refuses the namespace calls Chromium's own sandbox is built on.
+#                           The other way to run Electron here is --no-sandbox, which would test a shell we do not ship.
+#
+# Build first: `npm ci && npm run build` at the repository root, then `npm ci && npm run build` in apps/desktop.
+set -euo pipefail
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+desktop=$(cd "$here/../.." && pwd -P)
+repo=$(cd "$desktop/../.." && pwd -P)
+out="$desktop/out/e2e"
+node="$repo/node_modules/@songsid/agend-node-linux-x64/bin/node"
+image="agend3-desktop-e2e:$(sha256sum "$here/Dockerfile" | cut -c1-12)"
+
+for needed in "$repo/dist/cli.js" "$repo/dist/e2e-isolation.js" "$repo/.agend-tmux.json" "$node" \
+              "$desktop/dist/main.cjs" "$desktop/dist-test/test/e2e/harness.js" "$desktop/node_modules/electron/dist/electron"; do
+  [ -e "$needed" ] || { echo "missing $needed: build first (see the header of this file)" >&2; exit 2; }
+done
+
+if ! docker image inspect "$image" >/dev/null 2>&1; then
+  docker build --build-arg UID="$(id -u)" --build-arg GID="$(id -g)" -t "$image" -f "$here/Dockerfile" "$here"
+fi
+
+rm -rf "$out"
+mkdir -p "$out"
+
+exec docker run --rm --init --name "agend3-desktop-e2e-$$" \
+  --network none --memory 3g --memory-swap 3g --cpus 2 --pids-limit 2048 \
+  --cap-drop ALL --security-opt no-new-privileges --security-opt seccomp=unconfined \
+  --shm-size 1g --tmpfs /tmp:exec,mode=1777,size=1500m \
+  -v "$repo:$repo:ro" -v "$out:/out" \
+  -e AGEND_DESKTOP_E2E_CONTAINER=1 -e LANG=C.UTF-8 -e TERM=dumb \
+  -w /home/rig "$image" "$node" "$desktop/test/e2e/run.mjs"

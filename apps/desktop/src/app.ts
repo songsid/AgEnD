@@ -22,10 +22,10 @@ import { closeDashboard, openDashboard } from "./dashboard.js";
 import type { DaemonRuntime } from "./daemon-runtime.js";
 import { guardDashboard, guardEveryContents, guardShellPage, lockDashboardSession } from "./hardening.js";
 import { LocalRuntime } from "./local-runtime.js";
+import { SHELL_SCHEME, SHELL_SCHEME_PRIVILEGES } from "./policy.cjs";
 import { Secret } from "./secret.js";
 import { stringsFor, type Strings } from "./strings.js";
 
-export const SHELL_SCHEME = "agend-shell";
 export const SHELL_PAGE = `${SHELL_SCHEME}://app/chrome.html`;
 /** The dashboard's cookies live here, apart from the shell's own page. `persist:` keeps the sign-in between runs. */
 export const DASHBOARD_PARTITION = "persist:agend-dashboard";
@@ -43,9 +43,12 @@ const SHELL_FILES: Readonly<Record<string, string>> = {
 
 const SHELL_CSP = "default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
-/** Must be called before the app is ready: a scheme's privileges cannot be given later. */
+/**
+ * Must be called before the app is ready: a scheme's privileges cannot be given later. The production entry
+ * (`main.cts`) does this itself, synchronously; this is for an entry that is an ES module, such as the test harness.
+ */
 export function registerShellScheme(): void {
-  protocol.registerSchemesAsPrivileged([{ scheme: SHELL_SCHEME, privileges: { standard: true, secure: true } }]);
+  protocol.registerSchemesAsPrivileged([{ scheme: SHELL_SCHEME, privileges: { ...SHELL_SCHEME_PRIVILEGES } }]);
 }
 
 export type DashboardState = "closed" | "opening" | "open" | "signin-page" | "failed";
