@@ -215,7 +215,7 @@ On a computer whose window is at least 1200 px wide, the chat can show two agent
   - Links open in a new tab, and only `http(s)` / `mailto` links are links.
   - Nothing in a message, yours or the agent's, can add HTML of its own.
 - Reloading the page keeps the conversation: the fleet keeps each instance's recent messages.
-- **Back from the background (M-5148).** When you return to the page after your phone paused it, it reconnects and asks for new messages at once.
+- **Back from the background.** When you return to the page after your phone paused it, it reconnects and asks for new messages at once.
 - **Text you haven't sent** is saved on this device when the page goes to the background, and comes back if the phone closed the page meanwhile. Attached files don't. The saved text is removed when you return to the page, and when the browser notices you're signed out. It comes back only in the same sign-in, for up to 7 days. Closing a tab still drops its text; the installed app keeps it.
 
 ### Files and images
