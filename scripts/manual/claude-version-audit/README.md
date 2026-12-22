@@ -16,6 +16,8 @@ Both were run on 2026-10-08. `OLD` and `NEW` pick the pair; they default to 292 
 ## 2.1.352 → 2.1.353 (M-4821)
 
 `m4781-screens.sh` again (OLD=352 NEW=353). 2.1.353 rewrote the workspace trust dialog, and the old detector saw none of it. "Accessing workspace:" and "Quick safety check: …" are gone. The title is now a row of its own:
+
+`m5007-screens.sh` (OLD=353 NEW=354, M-5007) runs, on both versions, the screens behind the 2.1.354 precheck's findings: the "Background work is running" prompt after `/exit` with a background shell (then Escape), an idle screen after one ordinary turn, and a slow turn mid-stream. All 2.1.354 screens matched 2.1.353's, and the production predicates read them the same way. The precheck's missing `3. Stay` was never the exit prompt: in 2.1.353 those bytes occurred only inside the updater's "… 2.1.353. Staying on 2.1.353.", and the option number is drawn at run time. A release whose patch number ends in 3 will match it again by chance. The three new dialog-shaped strings (`Run git init …`, `To see it again, run the same line again.) …`, `… Allow it? (y/N)`) are `claude remote-control`'s own terminal setup questions, which AgEnD never runs.
 - "Trust this folder?" (a plain folder, a repository root), with "No, exit" / "Yes, I trust this folder".
 - "Trust this repository?" (a repository subfolder; the path shown is the root's), with "Yes, I trust this repository".
 - The binary also has "Trust this repository and your home folder?" and "Trust every worktree listed in this folder, now or later?", plus new non-exiting declines; the rig doesn't reach those offline.
