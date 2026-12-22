@@ -3334,7 +3334,7 @@ const zhTWMessages: { [K in keyof typeof enMessages]: string } = {
     "kiro.upgrade_claimed_conversation": "kiro：升級前最新的對話已被其他 Agent 認領，或已被放棄，因此本次開新對話。AgEnD 沒有修改該對話。",
     "kiro.upgrade_unknown_peers": "kiro：AgEnD 無法確認其他已設定的 kiro Agent，因此本次開新對話。升級前的對話保持原樣。",
     "kiro.switch_unrecorded": "kiro：已切換成這個 Agent 專屬的 kiro agent，但 AgEnD 無法記錄這件事；下次啟動會再檢查，在記錄成功前保留共用設定。",
-    "agy.migration_mismatch": "{0} 更新後可能接回了較舊的 Antigravity 對話：Antigravity 為它的資料夾記下的是另一段對話（{1}）。要切回去：先停止 {0}；在它的 Agent 資料夾（`~/.agend/instances/{2}`）裡，把 agy-home、agy-statusline.json 和 session-id 移到別處；在那裡新建 session-id 檔，內容寫 {1}；再啟動 {0}。啟動時 AgEnD 會把那段對話搬過來。",
+    "agy.migration_mismatch": "{0} 更新後可能接回了較舊的 Antigravity 對話：Antigravity 為它的資料夾記下的是另一段對話（{1}）。要切回去：先停止 {0}。在它的 Agent 資料夾（`~/.agend/instances/{2}`）裡，把 agy-home、agy-statusline.json 和 session-id 移到別處。在那裡新建 session-id 檔，內容寫 {1}。再啟動 {0}。啟動時 AgEnD 會把那段對話搬過來。",
     "agy.instructions_link_dangling": "agy：{0} 是指向不存在檔案的符號連結。AgEnD 保留原狀，沒有寫入這個 Agent 的 Fleet 指示，所以 agy 這次啟動時沒有這些指示。請讓連結指向存在的檔案或移除它，下次啟動就會寫入。",
     "agy.instructions_truncated": "agy：{0} 有 {1} 位元組，超過 Antigravity 單檔 {2} 位元組上限，每輪結尾都會被截掉。請縮短內容或把細節移到 skill。",
     "agy.instructions_truncated_shared": "agy：{0} 有 {1} 位元組（超過 Antigravity 單檔 {2} 位元組上限），且同時包含 {3} 的指示區塊，每輪結尾都會被截掉。請讓每個 Antigravity Agent 使用各自的工作目錄，或縮短檔案。",
