@@ -19,6 +19,7 @@ register("oshare", {
     look: "Look", lookAuto: "The viewer's device (light or dark)", lookLight: "Light", lookDark: "Dark", text: "Include agents' own status lines", create: "Create link", creating: "Starting the link…",
     made: "Anyone with this link can watch until {0}.", copy: "Copy link", copied: "Link copied", open: "Open links", none: "No share links are open.",
     ends: "until {0}", withText: "with status lines", by: "by {0}", revoke: "Revoke", revokeAll: "Revoke all", close: "Close", failed: "The link could not be made.",
+    revokeFailed: "The link couldn't be revoked. Try again.", revokeAllFailed: "The links couldn't be revoked. Try again.", loadFailed: "The share links couldn't be loaded.",
     m15: "15 minutes", m30: "30 minutes", h1: "1 hour", h2: "2 hours", h4: "4 hours", h8: "8 hours", h24: "24 hours",
     e_disabled: "Office share links are off on this fleet (web.office_share.enabled: false).", e_office: "That office no longer exists.",
     e_duration: "That is longer than this fleet allows (web.office_share.max_hours).", e_too_many: "At most 10 share links can be open at once: revoke one first.",
@@ -31,6 +32,7 @@ register("oshare", {
     look: "外觀", lookAuto: "依觀看者的裝置（淺色或深色）", lookLight: "淺色", lookDark: "深色", text: "包含 Agent 自己的狀態文字", create: "建立連結", creating: "正在啟動連結…",
     made: "拿到這個連結的人可以觀看到 {0}。", copy: "複製連結", copied: "已複製連結", open: "開啟中的連結", none: "目前沒有開啟中的分享連結。",
     ends: "到 {0} 為止", withText: "含狀態文字", by: "由 {0} 建立", revoke: "撤銷", revokeAll: "全部撤銷", close: "關閉", failed: "無法建立連結。",
+    revokeFailed: "無法撤銷這個分享連結，請再試一次。", revokeAllFailed: "無法撤銷這些分享連結，請再試一次。", loadFailed: "無法載入分享連結。",
     m15: "15 分鐘", m30: "30 分鐘", h1: "1 小時", h2: "2 小時", h4: "4 小時", h8: "8 小時", h24: "24 小時",
     e_disabled: "這個 Fleet 已關閉辦公室分享連結（web.office_share.enabled: false）。", e_office: "這間辦公室已不存在。",
     e_duration: "超過這個 Fleet 允許的時間（web.office_share.max_hours）。", e_too_many: "同時最多 10 個分享連結：先撤銷一個。",
@@ -60,34 +62,65 @@ export function defaultLook(theme = globalThis.AgendTheme && typeof globalThis.A
   try { return media ? (media("(prefers-color-scheme: dark)").matches ? "dark" : "light") : "auto"; } catch { return "auto"; }
 }
 
-/** The open shares, read (and re-read after a change): { enabled, shares } or null while unread / unavailable. */
+/**
+ * The open shares, read (and re-read after a change): { d, failed, notOffered }. `d` is { enabled, shares }, null until the
+ * host answers. M-5208: a read that fails proves nothing ended: the last known list stays, `failed` says so. `notOffered`:
+ * never answered, and refused (403, 404) — not this session's to see, or not kept on this fleet.
+ */
 export function useShares(get = globalThis.fetch, rev = 0) {
-  const [d, setD] = useState(null);
+  const [st, setSt] = useState({ d: null, failed: false, notOffered: false });
   useEffect(() => {
     let live = true;
-    get("/ui/office-share", { method: "GET", headers: JSON_HEADERS }).then((r) => (r.ok ? r.json() : null)).then((v) => { if (live) setD(v); }, () => { if (live) setD(null); });
+    (async () => {
+      let v = null, refused = false;
+      try { const r = await get("/ui/office-share", { method: "GET", headers: JSON_HEADERS }); refused = r.status === 403 || r.status === 404; v = r.ok ? await r.json() : null; } catch { v = null; }
+      if (!live) return;
+      setSt((was) => (v && Array.isArray(v.shares) ? { d: v, failed: false, notOffered: false } : { d: was.d, failed: true, notOffered: !was.d && refused }));
+    })();
     return () => { live = false; };
   }, [rev]);
-  return d;
+  return st;
 }
 
-/** The open shares with Revoke (and Revoke all); `names`: office id → name. */
-export function ShareList({ shares, names = {}, get = globalThis.fetch, onChange }) {
+/** End a share (or "all"): true only when the host says it ended, or that it is not open any more (M-5208). */
+async function endShare(id, get) {
+  try {
+    const r = await get(`/ui/office-share/${id}`, { method: "DELETE", headers: JSON_HEADERS });
+    const d = await r.json();
+    return r.ok ? d.revoked > 0 : r.status === 404 && d.error === "not_found";
+  } catch { return false; }
+}
+
+/**
+ * The open shares with Revoke (and Revoke all); `names`: office id → name. `shares` null: not read yet. `failed`: the last
+ * read failed (`shares` is the last known list). `onChange` reads the list again. A Revoke that failed says so while its
+ * share is still listed: when its answer was lost but it ended, the next list no longer has it.
+ */
+export function ShareList({ shares, failed = false, names = {}, get = globalThis.fetch, onChange }) {
   const [busy, setBusy] = useState(false);
+  const [failedId, setFailedId] = useState("");
+  const [ended, setEnded] = useState([]);                      // the host said so: gone even when the next read fails
+  const open = (shares || []).filter((s) => !ended.includes(s.id));
   const revoke = async (id) => {
-    setBusy(true);
-    try { await get(`/ui/office-share/${id}`, { method: "DELETE", headers: JSON_HEADERS }); } catch { /* the list is read again */ }
+    setBusy(true); setFailedId("");
+    if (await endShare(id, get)) setEnded((was) => [...was, ...(id === "all" ? open.map((s) => s.id) : [id])]); else setFailedId(id);
     setBusy(false);
     onChange && onChange();
   };
-  if (!shares || !shares.length) return html`<p class="muted os-none">${to("none")}</p>`;
+  const notRevoked = failedId === "all" ? open.length > 0 : open.some((s) => s.id === failedId);
+  const wrong = notRevoked || failed ? html`<div class="os-fail">
+    ${notRevoked ? html`<p class="err os-not-revoked" role="alert">${to(failedId === "all" ? "revokeAllFailed" : "revokeFailed")}</p>` : null}
+    ${failed ? html`<div class="os-row os-unread" role="alert"><span class="os-what err">${to("loadFailed")}</span>
+      <button type="button" class="btn btn-sm" disabled=${busy} onClick=${() => onChange && onChange()}>${t("app.retry")}</button></div>` : null}</div>` : null;
+  if (!open.length) return wrong || (shares ? html`<p class="muted os-none">${to("none")}</p>` : null);
   return html`<div class="os-list">
-    <ul class="os-rows">${shares.map((s) => html`<li key=${s.id} class="os-row">
+    ${wrong}
+    <ul class="os-rows">${open.map((s) => html`<li key=${s.id} class="os-row">
       <span class="os-what"><strong>${s.office === "all" ? to("allOffices") : s.office === "auto" ? to("wholeFleet") : names[s.office] || s.office_name || s.office}</strong>
         <span class="muted"> · ${to("ends", when(s.expiresAt))}${s.text ? ` · ${to("withText")}` : ""}</span></span>
       <button type="button" class="btn btn-sm" disabled=${busy} onClick=${() => revoke(s.id)}>${to("revoke")}</button>
     </li>`)}</ul>
-    ${shares.length > 1 ? html`<button type="button" class="btn btn-sm danger os-all" disabled=${busy} onClick=${() => revoke("all")}>${to("revokeAll")}</button>` : null}
+    ${open.length > 1 ? html`<button type="button" class="btn btn-sm danger os-all" disabled=${busy} onClick=${() => revoke("all")}>${to("revokeAll")}</button>` : null}
   </div>`;
 }
 
@@ -146,7 +179,7 @@ export function ShareDialog({ offices = [], current = null, get = globalThis.fet
         ${error ? html`<p class="err os-err" role="alert">${error}</p>` : null}
       </div>`}
       <h3 class="os-head">${to("open")}</h3>
-      <${ShareList} shares=${list && list.shares} names=${names} get=${get} onChange=${() => setRev((n) => n + 1)} />
+      <${ShareList} shares=${list.d && list.d.shares} failed=${list.failed} names=${names} get=${get} onChange=${() => setRev((n) => n + 1)} />
     </div>
   <//>`;
 }
@@ -154,11 +187,11 @@ export function ShareDialog({ offices = [], current = null, get = globalThis.fet
 /** Settings → Access & security: the open share links, with Revoke (made from the Office's Share…). */
 export function OfficeSharesCard({ get = globalThis.fetch }) {
   const [rev, setRev] = useState(0);
-  const d = useShares(get, rev);
-  if (!d) return null;                                         // not kept on this fleet, or not this session's to see
+  const { d, failed, notOffered } = useShares(get, rev);
+  if (notOffered || !d && !failed) return null;                // not kept on this fleet, or not this session's to see; or not read yet
   return html`<section class="card os-card"><h3>${to("cardTitle")}</h3>
-    <p class="note">${d.enabled === false ? to("e_disabled") : to("cardHint")}</p>
-    <${ShareList} shares=${d.shares} get=${get} onChange=${() => setRev((n) => n + 1)} />
+    <p class="note">${d && d.enabled === false ? to("e_disabled") : to("cardHint")}</p>
+    <${ShareList} shares=${d && d.shares} failed=${failed} get=${get} onChange=${() => setRev((n) => n + 1)} />
   </section>`;
 }
 

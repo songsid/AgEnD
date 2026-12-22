@@ -40,7 +40,8 @@ Header: version, **Setup wizard**, **Help**.
 **Save**: a field edit (Shared agent settings, Chat & connections, Web dashboard, Access & security) is unsaved at once (a straight bar on its left); a dialog's **Done**
 adds its changes. The bar **N unsaved change(s)** shows the cost — **Immediately**, **Restart this Agent** or **Restart
 AgEnD** — then **Save** or **Discard**; an invalid field keeps Save waiting (**Fix 1 field(s) to save**). Over a public
-link an admin can change the fleet's settings too (not the dashboard's own web settings, Guests or Web authority).
+link an admin can change these too, the dashboard's own web settings, Guests and Web authority included (M-3278); what
+stays refused there: web-dashboard skill, **Local vs public link**.
 Confirmations (e.g. opening access) are asked at Apply. A change that loosens access is confirmed by a signed-in fleet
 admin's own Apply, from any device (AGEND-122): no DM step and no browser authorization ("Confirmed by your account —
 applying."; every check runs again at execution). It waits ("Waiting for confirmation", **Withdraw**) only where that
@@ -224,7 +225,7 @@ Later unrelated Settings applies/reloads do not restart an agent just for that d
 normal rules, and an agent's explicit restart adopts the saved defaults. This shared-settings path does not send a CLI `/model`
 command; an individual model switch keeps its existing backend-specific behavior.
 
-**Access & security** (sessions, browser terminal, public link and fixed address, guests, web authority; web echo is in Chat & connections, the Log tab and usage over the link in **Web dashboard**) — all apply at once; loosening waits for an admin; disabled over a public link.
+**Access & security** (sessions, browser terminal, public link and fixed address, guests, web authority; web echo is in Chat & connections, the Log tab and usage over the link in **Web dashboard**) — all apply at once; loosening waits for an admin; an admin has it over a public link too (M-3278), except **Personal assistant**.
 | Label | Key |
 |---|---|
 | Session length, hours (1–720) | `web.session.local.absolute_hours` |

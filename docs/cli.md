@@ -309,7 +309,7 @@ A user guide to the whole dashboard (panels, chat, files, Stop, sessions, reachi
 
 Send `/web` in General and press **💻 AgEnD computer: get a code** (or choose the temporary public option for another device). The private packet includes the page and code; `agend web --code` does the same on the host. The newest code works once for five minutes.
 
-- Direct dashboard sessions default to 48 hours, configurable with `web.session.local.*`. A public-link session ends after at most four hours, 30 minutes idle, or when the link closes.
+- Direct dashboard sessions default to 48 hours, configurable with `web.session.local.*`. A public-link session ends after at most eight hours, 30 minutes idle, or when the link closes; with a fixed hostname, `web.session.public_link.*` can raise these to 168 hours and 1440 minutes, never longer than the account's own limit (`web.session.local` for an admin, `web.guests.session` for a guest).
 - `/web revoke` signs every browser out and withdraws unused codes; `agend web-token rotate` also replaces the header token.
 - A code or session grants web administration. Keep it private; the session cookie is not a verified platform identity.
 - Browser writes require the session’s CSRF value and a matching Origin. Scripts use `X-Agend-Token`; an Origin they supply must still match Host.

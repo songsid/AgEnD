@@ -72,16 +72,19 @@ hostname (named tunnel, `web.public_link.hostname`) the minutes go up to 10080, 
 `web.public_link.auto_open` reopens the link after AgEnD starts for the admin who last opened it (nothing posted; sign-in
 still needs a code).
 Close it with **Close public link** → **Close link (signs public browsers out)**, `/web revoke`, or let it expire.
-Over a public link (temporary or fixed) a fleet admin has the dashboard as reached directly (M-3278, the user's decision):
+Over a public link (temporary or fixed) a fleet admin has the dashboard as reached directly (M-3278):
 schedules, teams, the task board, the Office editor, preferences and pins, Settings → Access & security (Guests, Web
 authority, sessions, the link itself), **Retry now** and **Close public link** — including confirming a change that opens
-a link, as the settings role allows — and also secrets and tokens, Settings → Hub (setting up a Hub, its directory and
-addresses stay on the AgEnD computer itself), Runtime and Windows CLIs (downloading the Windows Runtime package and
-copying its install command stay on the AgEnD computer: a Runtime connects to it, never through the link), connecting AI accounts, installing and updating CLIs,
-updating AgEnD, an agent's Files & changes, custom CSS, the app icon, mods, `/raw` and `/save`. An admin there also has
-**Open beside** (split chat; its layout is kept as on the dashboard reached directly), the **Subagents** row and the chat's
+a link, as the settings role allows — and also secrets and tokens, Settings → Hub, Runtime and Windows CLIs, connecting
+AI accounts, installing and updating CLIs, updating AgEnD, an agent's Files & changes, custom CSS, the app icon, mods, `/raw` and `/save`. An admin there also has
+**Open beside** (split chat; its layout is kept), the **Subagents** row and the chat's
 activity steps (and **Show thinking** when it is on). Two technical limits stay: no live stream on a temporary link (the
-page polls; the fixed address streams for an admin session, at most 8 at once) and 95 MB a file. Guests and read-only sessions are unchanged. HTML previews work over it through a second tunnel
+page polls; the fixed address streams for an admin session, at most 8 at once) and 95 MB a file. Guests and read-only sessions are unchanged.
+Refused over any public link, for an admin too: **Personal assistant** tokens, pasting or removing a saved Claude
+credential, **This computer's clock**, **Test Room**, and downloading the Windows Runtime package or copying its
+install command. Fixed link only, for a verified admin: **Get a token for me** (it can
+replace a saved credential), AgEnD connectors, and setting up a Hub, its directory and addresses.
+HTML previews work over a public link through a second tunnel
 of their own (`web.preview_on_public_link`, default on). With a fixed hostname, **Preview address**
 (`web.public_link.preview_hostname`, M-3814) puts them on a second route of the same tunnel instead: Cloudflare → the
 tunnel's Routes → Add route → Published application, that name → `http://127.0.0.1:<preview port>` (web port + 1). It
@@ -995,8 +998,7 @@ names are kept apart: the **dashboard's** external name goes in `web.allowed_hos
 a **different** host name, mapped to the preview port, that is neither the dashboard's `hostname` nor in
 `web.allowed_hosts` (the validator refuses a preview origin the dashboard answers to). "Something else answered on
 the preview port": another program holds it — change `web.preview_port` (restart). If fleet.log says "Preview
-listener unavailable", the port could not be bound (older versions' cards then wrongly said previews were turned
-off).
+listener unavailable", the port could not be bound.
 
 **Public link fails at once.** Read the step list the bot posts and daemon.log's "Public web link … startup failed":
 - "another tunnel is still running" — a `/login` link or an unconfirmed old tunnel; wait for it to end, or close it;
@@ -1008,20 +1010,21 @@ off).
 - "Cloudflare gave no public address in time" — only after a real 60 s wait;
 - no steps at all: `web.public_link.allow_public: false`, or the sender is not a fleet admin.
 
-**"Your session has ended."** It lasted its 48 h (or the idle limit), a public link closed or ran out (at most 8 h) or sat 30 min idle,
+**"Your session has ended."** It lasted its 48 h or sat idle, a public link closed or ran out (8 h by default),
 or someone ran `/web revoke`, **Sign out everywhere** or `agend web-token rotate`. Get a new code: `/web`, **Send me
 a new code**, or `agend web` on the host. "No session — open the dashboard link again" means the browser keeps no
 cookies for the site.
 
 **No live updates ("it only refreshes every few seconds").** The page normally keeps one live stream; if nothing
 arrives within 15 s, it stays silent 30 s, or a proxy buffers it, the page polls every 5 s instead and retries the
-stream in the background. Nothing is lost except immediacy (the Log tab may lag up to 30 s). A public link always
-polls. "Can't reach AgEnD — it may be restarting" means even polling failed.
+stream in the background. Nothing is lost except immediacy (the Log tab may lag up to 30 s). The temporary link
+always polls. "Can't reach AgEnD — it may be restarting" means even polling failed.
 
 **Usage meters missing.** `web.usage_panel: false`, the window is narrower than 1200 px (use the Usage button), or
 no instance uses that provider.
 
-**Settings won't change something.** Over a public link, Web settings and appearance are read only; a loosening
+**Settings won't change something.** Over a public link a fleet admin changes settings and appearance as on the
+dashboard reached directly. Guests and read-only sessions cannot. A loosening
 change waits for an admin's confirmation in General chat; a value in the "Set in fleet.yaml" list must be edited in
 fleet.yaml (Advanced, or the file) and `agend reload`.
 
