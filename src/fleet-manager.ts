@@ -15872,7 +15872,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   private restartProgressTarget(): RestartProgressTarget | null {
-    const generalName = this.findGeneralInstance();
+    const generalName = this.progressGeneralInstance();
     if (!generalName) return null;
     const adapter = this.getAdapterForInstance(generalName);
     const adapterId = this.getInstanceAdapterId(generalName);
@@ -15885,6 +15885,22 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       chatId,
       threadId: topicId != null ? String(topicId) : undefined,
     };
+  }
+
+  /**
+   * M-5188: where restart and update progress go — the primary channel's General, from the config, whether its agent is
+   * running yet or not: the message is the adapter's, not the agent's. findGeneralInstance() knows only running Generals,
+   * so a primary General still starting (or waiting on its start retry) sent the whole progress, and its fresh completion,
+   * to another world's General (beta.6: Telegram instead of Discord). With no configured General on the primary channel,
+   * as before.
+   */
+  private progressGeneralInstance(): string | undefined {
+    const primary = this.getPrimaryAdapterId();
+    const instances = this.fleetConfig?.instances ?? {};
+    const onPrimary = primary
+      ? Object.keys(instances).find(name => instances[name]?.general_topic === true && this.getInstanceAdapterId(name) === primary)
+      : undefined;
+    return onPrimary ?? this.findGeneralInstance();
   }
 
   /** Resolve only an adapter generation that can accept progress delivery.
