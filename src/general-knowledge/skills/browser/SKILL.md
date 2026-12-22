@@ -36,7 +36,17 @@ Chrome, also ask before each click or form.
 
 ## Turn it on
 
-Check first: if tools named `browser_*` are already in your tool list, it is on. Skip to "Use it".
+Check first: if tools named `browser_*` are already in your tool list, a browser server is on. **Find out which browser it
+drives before you use it**: read its entry (`claude mcp get playwright`, `codex mcp get playwright`, or the CLI's file
+below). `--extension` means the person's own Chrome: apply those rules. A `--user-data-dir` you did not choose may be a
+profile someone signs in with. If you cannot tell, ask the person which browser it is, and until then treat it as their
+own Chrome.
+
+**"Only AgEnD connectors":** when the person turns this on for you, AgEnD starts you with its own tools only. Your own
+servers, a browser among them, are left out on purpose. Claude and Codex apply it at every start; an older or resumed
+shared Kiro launch can still load them, so the rule is yours to keep either way: do not use, add or start a browser
+server to get around it. Ask the person instead. If you added a server and its tools are still missing after a restart,
+this is the likely reason.
 
 You need Node.js 20 or later (`npx`) where the server runs (not for Docker). Add the server under the name
 `playwright`, then ask to be restarted (`restart_instance` with your own name, or ask General): new MCP servers load when
@@ -54,11 +64,11 @@ The commands below are for Claude. The server part (after `--`) is the same for 
   account; other agents on the same account and folder get it too.
 - **Codex:** AgEnD rebuilds each Codex agent's `config.toml` at every start from the Fleet's shared Codex config
   (`$CODEX_HOME/config.toml`, by default `~/.codex/config.toml`), so a plain `codex mcp add` is lost at the next start.
-  Add it to the shared config, which gives it to every Codex agent. Ask the user first:
+  Add it to the shared config, which gives it to the Codex agents of the Fleet (not to one with "Only AgEnD connectors"
+  on). Ask the user first:
   `CODEX_HOME="$HOME/.codex" codex mcp add playwright -- <server>` (use the Fleet's own `CODEX_HOME` if it runs with one).
 - **Kiro, agy and grok:** add an entry under `mcpServers` in the CLI's own file. AgEnD keeps your entries when it writes
-  its own: Kiro `~/.kiro/settings/mcp.json` (or `.kiro/settings/mcp.json` in your folder; left out when your agent has
-  "Only AgEnD connectors" on), agy `~/.gemini/config/mcp_config.json`, grok `.mcp.json` in your folder. For example:
+  its own: Kiro `~/.kiro/settings/mcp.json` (or `.kiro/settings/mcp.json` in your folder), agy `~/.gemini/config/mcp_config.json`, grok `.mcp.json` in your folder. For example:
   `"playwright": { "command": "npx", "args": ["-y", "@playwright/mcp@0.0.86", "--headless", "--isolated", "--browser", "chromium"] }`.
   These locations come from AgEnD's own setup; not verified with each CLI.
 
@@ -161,7 +171,8 @@ approved bridge, use Docker or the headless Linux server above.
 
 ## Use it
 
-1. Open the page with `browser_navigate`, then read `browser_snapshot`. Act on the refs the latest snapshot gives you,
+1. Know which browser you are in (see "Turn it on"), and which level you are at. Then open the page with
+   `browser_navigate` and read `browser_snapshot`. Act on the refs the latest snapshot gives you,
    not guessed coordinates or refs from an older page.
 2. Wait for a specific text, element or URL after an action, rather than a fixed sleep.
 3. Take a screenshot when the layout itself matters. Snapshots and screenshots are saved under `.playwright-mcp/` in
