@@ -324,6 +324,32 @@ def is_changelog_line(before):
     return CHANGELOG_LINE_RE.match(before[prev.end():cur.start()]) is not None
 
 
+NUMBERED_OPTION = re.compile(r"^\d+\. ")
+
+
+def numbered_option(text):
+    """Whether a literal starts with an option number ("3. Stay"). The CLI draws that number at run time; it is never
+    stored next to its label, so the literal is only ever "found" inside other text."""
+    return bool(NUMBERED_OPTION.match(text))
+
+
+def hits(data, f, numbered):
+    """Offsets of the byte form `f` in `data`. For a numbered option literal, a hit right after a digit or a dot is the
+    tail of something else (M-5007: 2.1.353's "… than 2.1.353. Staying on 2.1.353." holds "3. Stay"), never the row."""
+    unit = 2 if len(f) >= 2 and f[1:2] == b"\x00" else 1
+    at = data.find(f)
+    while at >= 0:
+        prev = data[at - unit:at] if at >= unit else b""
+        if not (numbered and prev and prev.decode("utf-16-le" if unit == 2 else "latin-1", "replace") in "0123456789."):
+            yield at
+        at = data.find(f, at + 1)
+
+
+def present(data, fs, numbered):
+    """Whether any of a literal's byte forms occurs in `data` (as `hits` counts it)."""
+    return any(next(hits(data, f, numbered), None) is not None for f in fs)
+
+
 def prompt_matches(data):
     """(start, end, raw bytes) of every prompt-like string, in UTF-8 and in UTF-16LE text; start and end are byte
     offsets in `data` (for UTF-16, of the code units themselves). A sentence on a bundled CHANGELOG bullet is no prompt
@@ -373,7 +399,7 @@ def fragment_counts(path, texts, limit):
     counts = dict.fromkeys(texts, 0)
     for _, data in blobs(path, limit, [], []):
         for t, fs in want.items():
-            counts[t] += sum(data.count(f) for f in fs)
+            counts[t] += sum(sum(1 for _ in hits(data, f, numbered_option(t))) for f in fs)
     return counts
 
 
@@ -386,19 +412,17 @@ def scan(path, literals, want_offsets, limit, joins=None):
     size = 0
     issues, notes = [], []
     lit_forms = [forms(l["text"]) for l in literals]
+    lit_numbered = [numbered_option(l["text"]) for l in literals]
     for name, data in blobs(path, limit, issues, notes):
         files += 1
         size += len(data)
         offsets = []                 # (offset, literal index): every occurrence, for placing prompts
         for i, fs in enumerate(lit_forms):
             for f in fs:
-                c = data.count(f)
-                counts[i] += c
-                if c and want_offsets:
-                    at = data.find(f)
-                    while at >= 0:
-                        offsets.append((at, i))
-                        at = data.find(f, at + 1)
+                found = list(hits(data, f, lit_numbered[i]))
+                counts[i] += len(found)
+                if want_offsets:
+                    offsets.extend((at, i) for at in found)
         offsets.sort()
         keys = [o for o, _ in offsets]
         for start, end, raw in prompt_matches(data):
@@ -640,7 +664,7 @@ def literal_variants(new, old, literals, limit):
     seen = set()
     for _, data in blobs(old, limit, [], []):
         for t, fs in want.items():
-            if t not in seen and any(f in data for f in fs):
+            if t not in seen and present(data, fs, numbered_option(t)):
                 seen.add(t)
     return {t: i for t, i in sorted(found.items()) if t not in seen}
 
@@ -651,7 +675,7 @@ def rests_present(path, rests, limit):
     found = set()
     for _, data in blobs(path, limit, [], []):
         for r, fs in want.items():
-            if r not in found and any(f in data for f in fs):
+            if r not in found and present(data, fs, numbered_option(r)):
                 found.add(r)
         if len(found) == len(want):
             break

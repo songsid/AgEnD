@@ -205,6 +205,24 @@ describe("precheck.py's verdict", () => {
     expect(r.out.trim().split("\n").at(-2)).toBe("BASIS: hard=0; hinted=0");
     expect(r.verdict).toBe("PRECHECK: NONE");
   });
+  it("a numbered option literal (\"3. Stay\") counts only as its own row, never inside a version number (M-5007)", () => {
+    const d = scratch(), m = join(d, "manifest.json");
+    const stay = { text: "3. Stay", kind: "regex", surface: "exit", file: "src/x.ts", line: 5, symbol: "exitPrompt" };
+    writeFileSync(m, JSON.stringify({ format: 1, source: "test", backends: { fake: { literals: [...LITS, stay] } } }));
+    // 2.1.353's updater line held the bytes "3. Stay"; 2.1.354's says "4. Stay". Not the exit prompt's row either time.
+    const updater = (v: string) => `may check updates less strictly than ${v}. Staying on ${v}.`;
+    writeFileSync(join(d, "old.bin"), `${OLD}${pad(10)}${updater("2.1.353")}`);
+    writeFileSync(join(d, "new.bin"), `${OLD}${pad(10)}${updater("2.1.354")}`);
+    const versionOnly = run(join(d, "old.bin"), join(d, "new.bin"), m);
+    expect(versionOnly.out).toContain("MISSING (in old, not in new): 0");
+    expect(versionOnly.verdict).toBe("PRECHECK: NONE");
+    // A real "3. Stay" row (after a space, a newline or the pool's own separator) still counts, and its loss is MAJOR.
+    writeFileSync(join(d, "old.bin"), `${OLD}${pad(10)}  3. Stay${pad(10)}`);
+    writeFileSync(join(d, "new.bin"), `${OLD}${pad(10)}  9. Leave${pad(10)}`);
+    const lost = run(join(d, "old.bin"), join(d, "new.bin"), m);
+    expect(lost.out).toMatch(/REASON: 1 detector literal\(s\) missing: \[exit\] "3\. Stay"/);
+    expect(lost.verdict).toBe("PRECHECK: MAJOR");
+  });
   it("the manifest carries sources.json's retired marks: kiro's V2→V3 ease-in after 3.0.0, its deleted Classic harness after 3.5.0", () => {
     const kiro = (JSON.parse(readFileSync(join(process.cwd(), "scripts/manual/cli-upstream-precheck/manifest.json"), "utf8")) as { backends: Record<string, { literals: { text: string; symbol: string; retiredAfter?: string; embeddedIn?: string }[] }> }).backends["kiro-cli"]!.literals;
     const at = (v: string) => kiro.filter(l => l.retiredAfter === v);
