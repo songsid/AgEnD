@@ -2,7 +2,7 @@
 
 ## Chat commands (Telegram fleet menu / Discord slash)
 
-The Telegram fleet menu lists 23 commands; the ClassicBot menu lists 11. Discord registers 29 slash names. `/web` is the primary command; `/dashboard` stays listed as deprecated (menu/slash description “Deprecated — use /web”) and still runs `/web` after a one-line notice. `/cancel` and `/save` are also handled when typed on Telegram, outside its menus. 🔒 requires an admin for that scope; see [commands.md](commands.md) for the owning fleet/ClassicBot roles and platform details. The menus and locks come from `src/command-table.ts`.
+The Telegram fleet menu lists 23 commands; the ClassicBot menu lists 11. Discord registers 31 slash names. `/web` is the primary command; `/dashboard` stays listed as deprecated (menu/slash description “Deprecated — use /web”) and still runs `/web` after a one-line notice. `/cancel` and `/save` are also handled when typed on Telegram, outside its menus. 🔒 requires an admin for that scope; see [commands.md](commands.md) for the owning fleet/ClassicBot roles and platform details. The menus and locks come from `src/command-table.ts`.
 
 | Command | Description | Options / args | Permission |
 |---------|-------------|----------------|------------|
@@ -27,6 +27,8 @@ The Telegram fleet menu lists 23 commands; the ClassicBot menu lists 11. Discord
 | `/doctor` | Run fleet health diagnostics | — | 🔒 admin |
 | `/login` | Remote CLI sign-in, installing the CLI first when missing | `[backend] [cancel]`; `/login cancel` anytime | 🔒 admin |
 | `/usage` | Show AI subscription usage | — | All |
+| `/subtopic` | Start a sub-topic for this agent (Discord: in an agent's text channel, or a ClassicBot room on the bot's own server) | Title, optional instructions | 🔒 fleet admin |
+| `/q` | Send one of this agent's quick replies (Discord; in Telegram they are buttons under the message box) | Pick from the list | All |
 | `/tips` | Draw a random usage tip where you ran it | `[mode]` — `on\|off` toggles the daily auto-send, `advanced on` unlocks the advanced tier (both admin) | All for a draw |
 
 All other operations (create/delete/start instances, delegate tasks) are handled by the General instance through natural language.

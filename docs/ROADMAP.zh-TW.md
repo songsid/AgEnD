@@ -49,10 +49,7 @@ quickstart、Mirror Topic、完整繁體中文文件。細節見 CHANGELOG 各�
 
 ## 更遠的事（規劃方向，可能變動）
 
-- Diff 檢視與審閱留言。
-- 時間線與匯出。
-- PR 流程：從任務直達 pull request。
-- Slack 頻道與 plugin 系統。
+- 在「檔案與變更」的差異上留審閱留言。
 
 不排日期。
 

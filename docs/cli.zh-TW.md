@@ -2,7 +2,7 @@
 
 ## 聊天指令（Telegram fleet 選單／Discord slash）
 
-Telegram fleet 選單列出 23 個指令，ClassicBot 選單列出 11 個；Discord 註冊 29 個 slash 名稱。主要指令是 `/web`；`/dashboard` 仍列在選單／slash 上，說明為「已棄用 — 請用 /web」，執行時先印一行提示再跑 `/web`。Telegram 也處理未列入選單的 `/cancel`、`/save`。🔒 代表該範圍的管理員；所屬 fleet／ClassicBot 身分及平台差異請見[指令參考](commands.md)。選單與鎖頭由 `src/command-table.ts` 產生。
+Telegram fleet 選單列出 23 個指令，ClassicBot 選單列出 11 個；Discord 註冊 31 個 slash 名稱。主要指令是 `/web`；`/dashboard` 仍列在選單／slash 上，說明為「已棄用 — 請用 /web」，執行時先印一行提示再跑 `/web`。Telegram 也處理未列入選單的 `/cancel`、`/save`。🔒 代表該範圍的管理員；所屬 fleet／ClassicBot 身分及平台差異請見[指令參考](commands.md)。選單與鎖頭由 `src/command-table.ts` 產生。
 
 
 | 指令 | 描述 | 選項 / 參數 | 權限 |
@@ -28,6 +28,8 @@ Telegram fleet 選單列出 23 個指令，ClassicBot 選單列出 11 個；Disc
 | `/doctor` | 執行 fleet 健康診斷 | — | 🔒 管理員 |
 | `/login` | 遠端 CLI 登入，缺 CLI 時先幫你裝好 | `[backend] [cancel]`；隨時可用 `/login cancel` | 🔒 管理員 |
 | `/usage` | 顯示 AI 訂閱用量 | — | 所有人 |
+| `/subtopic` | 為這個 Agent 開子主題（Discord：在 Agent 的文字頻道，或 bot 所屬伺服器上的 ClassicBot 房間） | 標題、選填的說明 | 🔒 fleet 管理員 |
+| `/q` | 傳送這個 Agent 的常用訊息（Discord。Telegram 上是輸入框下方的按鈕） | 從清單選 | 所有人 |
 | `/tips` | 在你執行處抽一則使用小提示 | `[mode]`——`on\|off` 開關每日自動推送，`advanced on` 解鎖進階層（皆需管理員） | 抽提示所有人 |
 
 所有其他操作（建立/刪除/啟動實例、委派任務）均由 General 實例透過自然語言處理。

@@ -54,10 +54,7 @@ documentation. Details are in the CHANGELOG release sections.
 
 ## Later (planned direction, subject to change)
 
-- Diff view and review comments.
-- Timeline and export.
-- PR flow: from task to pull request.
-- Slack channel and a plugin system.
+- Review comments on the diff in Files & changes.
 
 No dates.
 
