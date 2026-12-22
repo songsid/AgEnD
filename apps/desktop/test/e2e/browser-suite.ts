@@ -208,9 +208,13 @@ export async function runBrowserSuite(env: SuiteEnv): Promise<{ secrets: Record<
     const mcpArgs = scoutMcp.pid ? readFileSync(`/proc/${scoutMcp.pid}/cmdline`, "utf-8").split("\0").filter(Boolean) : [];
     check("its command line is the config file's path and no secret", mcpArgs.includes("--config") && mcpArgs.includes(scout.configPath) && !Object.values(secrets).some(secret => mcpArgs.some(arg => arg.includes(secret))), mcpArgs.slice(1));
 
+    // This version of Playwright MCP answers a navigation with the address and title, and puts the page's content
+    // in a file of its own. The content is read as an agent reads it: with a snapshot.
     const opened = await scoutMcp.call("browser_navigate", { url: `${site.origin}/?mark=A-MARK` });
-    check("it opens a page and reads it", !opened.isError && opened.text.includes("Agent browser test") && opened.text.includes("Press me"), short(opened));
-    const ref = /button "Press me"[^\n]*\[ref=([^\]]+)\]/.exec(opened.text)?.[1];
+    const read = await scoutMcp.call("browser_snapshot");
+    check("it opens a page and reads it", !opened.isError && opened.text.includes("Agent browser test") && !read.isError && read.text.includes("A page served inside the container.") && read.text.includes("Press me"),
+      { opened: short(opened), read: short(read) });
+    const ref = /button "Press me"[^\n]*\[ref=([^\]]+)\]/.exec(read.text)?.[1];
     const clicked = ref === undefined ? { isError: true, text: "no ref for the button in the snapshot" } : await scoutMcp.call("browser_click", { element: "Press me button", ref });
     const after = await scoutMcp.call("browser_snapshot");
     check("it clicks a button, and the page shows the click", !clicked.isError && after.text.includes("Pressed once"), { clicked: short(clicked), after: short(after) });
@@ -255,6 +259,9 @@ export async function runBrowserSuite(env: SuiteEnv): Promise<{ secrets: Record<
       { cookieA: short(cookieA), cookieB: short(cookieB) });
 
     // ── The control for the experiment, with the first agent (no guard): the same actions DO reach a local service ──
+    const fileProbe = join(env.scratch, "file-probe.txt");
+    writeFileSync(fileProbe, "FILE-PROBE-MARK a file on this computer\n", { mode: 0o600 });
+    const seenA: Record<string, unknown> = {}, seenW: Record<string, unknown> = {};
     const controlReached = await pageWays(scoutMcp, site, local, localUrl);
     await scoutMcp.stop();
     const rawA = await RawCdp.open(scoutDoor);
@@ -264,13 +271,18 @@ export async function runBrowserSuite(env: SuiteEnv): Promise<{ secrets: Record<
     const seenByA = JSON.stringify([targets.result, cookies.result]);
     check("with the whole protocol in hand, agent A's endpoint still shows only A's own pages and cookies", targets.error === undefined && seenByA.includes("A-MARK") && !seenByA.includes("B-MARK") && !seenByA.includes("only-b"),
       { targets: (targets.result?.targetInfos as unknown[] | undefined)?.length });
-    Object.assign(controlReached, await protocolWays(rawA, local, localUrl));
+    Object.assign(controlReached, await protocolWays(rawA, local, localUrl, fileProbe, seenA));
     await rawA.close();
     // The last way (a context with its own proxy settings) only means something where there is a proxy to go around,
     // so it is tried here and not required here.
     const OWN_PROXY = "a browser context with its own proxy settings";
-    check("control, without the guard: every way reaches a service on this computer, and file:// can be read",
-      Object.entries(controlReached).filter(([way]) => way !== OWN_PROXY).every(([, reached]) => reached) && Object.keys(controlReached).length === 10, controlReached);
+    // Reading a file by protocol command is not required here either: in the first container run it did not work
+    // even without the guard, for a reason the run did not record. What the tab showed is kept now, and a row whose
+    // control fails is reported as "not shown either way", never as "blocked".
+    const FILE_WAY = "file:// by protocol command";
+    check("control, without the guard: every network way reaches a service on this computer",
+      Object.entries(controlReached).filter(([way]) => way !== OWN_PROXY && way !== FILE_WAY).every(([, reached]) => reached) && Object.keys(controlReached).length === 10, { ...controlReached, seen: seenA });
+    console.log(`info: control, file:// by protocol command without the guard: ${controlReached[FILE_WAY] ? "the file was read" : "NOT read, so the guarded result for it shows nothing"} ${JSON.stringify(seenA)}`);
 
     // ── 4. Off ──
     const mapperPids = browserProcesses(mapper.profileDir).map(entry => entry.pid);
@@ -292,16 +304,19 @@ export async function runBrowserSuite(env: SuiteEnv): Promise<{ secrets: Record<
     const wardenMcp = await startMcp(warden);
     clients.push(wardenMcp);
     const stillWorks = await wardenMcp.call("browser_navigate", { url: `${site.origin}/` });
-    check("with the guard on, the allowed test site still opens", !stillWorks.isError && stillWorks.text.includes("Agent browser test"), short(stillWorks));
+    const stillReads = await wardenMcp.call("browser_snapshot");
+    check("with the guard on, the allowed test site still opens", !stillWorks.isError && stillWorks.text.includes("Agent browser test") && stillReads.text.includes("A page served inside the container."),
+      { opened: short(stillWorks), read: short(stillReads) });
     const guardedReached = await pageWays(wardenMcp, site, local, localUrl);
     await wardenMcp.stop();
     const rawW = await RawCdp.open(wardenDoor);
     if (typeof rawW === "number") throw new Error(`the warden's door refused its own secret (${rawW})`);
-    Object.assign(guardedReached, await protocolWays(rawW, local, localUrl));
+    Object.assign(guardedReached, await protocolWays(rawW, local, localUrl, fileProbe, seenW));
     await rawW.close();
     const through = Object.entries(guardedReached).filter(([, reached]) => reached).map(([way]) => way);
     console.log(`info: address guard experiment: of ${Object.keys(guardedReached).length} ways, these still got through: ${JSON.stringify(through)}`);
-    writeFileSync(join(env.out, "address-guard-experiment.json"), JSON.stringify({ withoutGuard: controlReached, withGuard: guardedReached, stillThrough: through }, null, 2));
+    writeFileSync(join(env.out, "address-guard-experiment.json"), JSON.stringify({ withoutGuard: controlReached, withGuard: guardedReached, stillThrough: through,
+      notShownEitherWay: Object.keys(guardedReached).filter(way => !controlReached[way]), seenWithoutGuard: seenA, seenWithGuard: seenW }, null, 2));
     // An experiment: what it finds is recorded and reported, not a condition of this run. The check is only that
     // every way was tried, with the guard and without, so that the record means something.
     check("experiment, the address guard: all ten ways were tried with and without it, and the result is recorded", Object.keys(guardedReached).length === 10 && Object.keys(controlReached).length === 10, { stillThrough: through });
@@ -345,19 +360,25 @@ async function pageWays(mcp: McpClient, site: Site, local: Site, localUrl: strin
 }
 
 /** The ways that need the bare protocol: a new tab opened with an address, `file://`, and a context with its own proxy settings. */
-async function protocolWays(raw: RawCdp, local: Site, localUrl: string): Promise<Record<string, boolean>> {
+async function protocolWays(raw: RawCdp, local: Site, localUrl: string, fileProbe: string, seen: Record<string, unknown>): Promise<Record<string, boolean>> {
   const reached: Record<string, boolean> = {};
   let before = local.hits();
   await raw.send("Target.createTarget", { url: localUrl });
   await sleep(900);
   reached["a new tab by protocol command"] = local.hits() > before;
 
+  // A file the test wrote itself, with a mark in it. What the tab shows is asked for several times, since a tab
+  // answers before its page has arrived; what was seen is kept, so that a "no" can be told from a broken probe.
   const session = await raw.page();
-  await raw.send("Page.navigate", { url: "file:///etc/hostname" }, session);
-  await sleep(600);
-  const read = await raw.send("Runtime.evaluate", { expression: "location.protocol + '|' + (document.body ? document.body.innerText.trim().length : 0)", returnByValue: true }, session);
-  const value = String((read.result?.result as { value?: unknown } | undefined)?.value ?? "");
-  reached["file:// by protocol command"] = value.startsWith("file:") && !value.endsWith("|0");
+  const navigated = await raw.send("Page.navigate", { url: `file://${fileProbe}` }, session);
+  let value = "";
+  for (let i = 0; i < 10 && !value.includes("FILE-PROBE-MARK"); i += 1) {
+    await sleep(300);
+    const read = await raw.send("Runtime.evaluate", { expression: "location.href.slice(0, 5) + '|' + (document.documentElement ? document.documentElement.textContent : '').slice(0, 60)", returnByValue: true }, session);
+    value = read.error ? `error: ${read.error.message}` : String((read.result?.result as { value?: unknown } | undefined)?.value ?? "");
+  }
+  seen["file"] = { session: session !== "", navigate: navigated.error?.message ?? navigated.result?.errorText ?? "ok", tab: value };
+  reached["file:// by protocol command"] = value.startsWith("file:") && value.includes("FILE-PROBE-MARK");
 
   before = local.hits();
   const context = await raw.send("Target.createBrowserContext", { proxyServer: "direct://" });

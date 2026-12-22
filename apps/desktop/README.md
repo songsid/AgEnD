@@ -61,6 +61,11 @@ have the dead fleet's process id and to listen on its port, the files and the so
 for this fleet. Closing that needs the fleet to prove itself with something only its own folder holds; that is
 planned with the Windows work (M4) and not built here.
 
+A second case of the same kind, found in review and left for M4 too: after the shell has verified its fleet, one
+look that cannot be settled (the process's command line or identity cannot be read) clears what the shell remembered
+about it. If the fleet then crashes, and another fleet gets both its process id and its port before the next look,
+the shell takes that fleet for its own.
+
 ## Layout
 
 | File | What it is |
