@@ -241,6 +241,8 @@ test("the door tells of each command it refuses by name and its own sentence, an
     assert.ok(!JSON.stringify(refused).includes("never-logged") && !JSON.stringify(refused).includes("passwd"));
     assert.equal(sentToBrowser().length, 2);
     assert.deepEqual(proxy.deepest, { depth: 9, method: "Runtime.callFunctionOn" });
+    // Counted by hand: 3 objects and 3 lists on the way down, 4 more objects, and the values "a", "b" and 1... twelve.
+    assert.deepEqual(proxy.largest, { values: 12, method: "Runtime.callFunctionOn" });
     socket.terminate();
   } finally {
     await proxy.close();

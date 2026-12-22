@@ -326,8 +326,8 @@ export async function runBrowserSuite(env: SuiteEnv): Promise<{ secrets: Record<
     // must have refused none of that. (In container run 6 it refused commands nested deeper than 16 levels, and every
     // page snapshot hung; how deep the tool's commands really go is written down here.)
     const refusedSoFar = readFileSync(scout.doorLogPath, "utf-8").split("\n").filter(Boolean);
-    console.log(`info: the most deeply nested command Playwright's tool sent through the door: ${JSON.stringify(scout.deepestCommand)}`);
-    check("the door refused nothing that Playwright's own tool sent in normal use", refusedSoFar.length === 0, { refused: refusedSoFar.slice(0, 5), deepest: scout.deepestCommand });
+    console.log(`info: the most deeply nested command Playwright's tool sent through the door: ${JSON.stringify(scout.deepestCommand)}; the one with the most values: ${JSON.stringify(scout.largestCommand)} (the door refuses above 200000)`);
+    check("the door refused nothing that Playwright's own tool sent in normal use", refusedSoFar.length === 0, { refused: refusedSoFar.slice(0, 5), deepest: scout.deepestCommand, largest: scout.largestCommand });
     const rawA = await RawCdp.open(scoutDoor);
     if (typeof rawA === "number") throw new Error(`the scout's door refused its own secret after MCP left (${rawA})`);
     const targets = await rawA.send("Target.getTargets");

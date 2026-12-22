@@ -72,20 +72,26 @@ export function namesLocalFile(params: unknown): boolean {
   return false;
 }
 
-/** How many levels a command's parameters are nested. For the door's log only: it decides nothing. */
-export function nestingOf(params: unknown): number {
-  let deepest = 0;
+/**
+ * The shape of a command's parameters: how many levels they are nested, and how many values they hold in all (every
+ * text, number, list and object counts as one). For the door's records only: it decides nothing. The second number
+ * is what `MAX_VALUES` is measured against.
+ */
+export function shapeOf(params: unknown): { depth: number; values: number } {
+  let depth = 0, values = 0;
   const waiting: Array<[unknown, number]> = [[params, 0]];
-  let seen = 0;
-  while (waiting.length > 0 && seen < MAX_VALUES) {
-    const [value, depth] = waiting.pop()!;
-    seen += 1;
+  while (waiting.length > 0 && values < MAX_VALUES) {
+    const [value, level] = waiting.pop()!;
+    values += 1;
     if (typeof value !== "object" || value === null) continue;
-    if (depth + 1 > deepest) deepest = depth + 1;
-    for (const inner of Array.isArray(value) ? value : Object.values(value)) waiting.push([inner, depth + 1]);
+    if (level + 1 > depth) depth = level + 1;
+    for (const inner of Array.isArray(value) ? value : Object.values(value)) waiting.push([inner, level + 1]);
   }
-  return deepest;
+  return { depth, values };
 }
+
+/** How many values of one command the door looks at before it refuses the command as too large to check. */
+export const MAX_COMMAND_VALUES = MAX_VALUES;
 
 const ALLOW: CommandVerdict = { allowed: true };
 const refuse = (reason: string): CommandVerdict => ({ allowed: false, reason });

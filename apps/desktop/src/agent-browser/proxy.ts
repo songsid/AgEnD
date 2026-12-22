@@ -24,7 +24,7 @@ import type { AddressInfo } from "node:net";
 import type { Duplex } from "node:stream";
 import { WebSocketServer, type WebSocket } from "ws";
 import { Secret } from "../secret.js";
-import { judgeCommand, nestingOf, type FilterOptions } from "./cdp-filter.js";
+import { judgeCommand, shapeOf, type FilterOptions } from "./cdp-filter.js";
 import { CdpPipe, MAX_MESSAGE_BYTES } from "./pipe.js";
 
 export interface ProxyOptions {
@@ -127,6 +127,12 @@ export class CdpProxy {
     return this.#deepest;
   }
 
+  #largest = { values: 0, method: "" };
+  /** The command with the most values passed on so far: its name and the count. For the door's records. */
+  get largest(): { values: number; method: string } {
+    return this.#largest;
+  }
+
   #serve(client: WebSocket): void {
     this.#client = client;
     this.#options.onEvent?.("connected");
@@ -173,8 +179,9 @@ export class CdpProxy {
         }) };
       }
     }
-    const depth = nestingOf(message.params);
-    if (depth > this.#deepest.depth) this.#deepest = { depth, method: message.method };
+    const shape = shapeOf(message.params);
+    if (shape.depth > this.#deepest.depth) this.#deepest = { depth: shape.depth, method: message.method };
+    if (shape.values > this.#largest.values) this.#largest = { values: shape.values, method: message.method };
     const forward = JSON.stringify(message);
     return forward.includes("\0") ? null : { forward };
   }

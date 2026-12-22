@@ -191,6 +191,11 @@ export class AgentBrowserSession {
     return this.#proxy.deepest;
   }
 
+  /** The command with the most values the door has passed on: its name and the count. */
+  get largestCommand(): { values: number; method: string } {
+    return this.#proxy.largest;
+  }
+
   /** Off. Safe to call more than once; resolves when the browser is gone and the secret is deleted. */
   stop(): Promise<void> {
     this.#stopped ??= this.#end();

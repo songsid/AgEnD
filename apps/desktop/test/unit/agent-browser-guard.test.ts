@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { isFileUrl, judgeCommand as judge, judgeUrl, namesLocalFile, nestingOf } from "../../src/agent-browser/cdp-filter.js";
+import { isFileUrl, judgeCommand as judge, judgeUrl, MAX_COMMAND_VALUES, namesLocalFile, shapeOf } from "../../src/agent-browser/cdp-filter.js";
 import { privateAddressReason } from "../../src/agent-browser/net-guard.js";
 
 test("addresses of this computer, the local network and the reserved ranges are private", () => {
@@ -121,8 +121,10 @@ test("no command may carry a local file's address, in any parameter that holds a
   const snapshotLike = { functionDeclaration: "function(){}", objectId: "1", arguments: [{ value: deep }], returnByValue: true };
   assert.equal(namesLocalFile(snapshotLike), false);
   assert.equal(judge("Runtime.callFunctionOn", snapshotLike).allowed, true);
-  assert.ok(nestingOf(snapshotLike) > 100);
-  assert.deepEqual([nestingOf(undefined), nestingOf("text"), nestingOf({}), nestingOf({ a: 1 }), nestingOf({ a: [{ b: 1 }] })], [0, 0, 1, 1, 3]);
+  assert.ok(shapeOf(snapshotLike).depth > 100);
+  assert.deepEqual([shapeOf(undefined), shapeOf("text"), shapeOf({}), shapeOf({ a: 1 }), shapeOf({ a: [{ b: 1 }, "x"] })],
+    [{ depth: 0, values: 1 }, { depth: 0, values: 1 }, { depth: 1, values: 1 }, { depth: 1, values: 2 }, { depth: 3, values: 5 }]);
+  assert.equal(MAX_COMMAND_VALUES, 200_000);
   // An address is still found however deep it lies, and a nesting no program could call itself through is walked.
   let hidden: unknown = { url: FILE };
   for (let i = 0; i < 50_000; i += 1) hidden = { next: hidden };
