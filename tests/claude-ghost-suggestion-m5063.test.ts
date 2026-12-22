@@ -118,6 +118,24 @@ describe("M-5063: Claude's faint prompt suggestion is not input", () => {
     expect(withoutFaintComposer(plain, styledMoved, composer)).toBe(plain);
   });
 
+  // rig-5063 B (real Claude Code 2.1.354, suggestions on): Claude's own cursor is a reverse-video cell on the
+  // suggestion's first character, and the rest is faint in a combined `0;2`. Read before this fix: "m".
+  it("the painted row from the real CLI: the cursor cell on a suggestion is part of it, and the box reads empty", () => {
+    const painted = "\x1b[39m❯\u00a0\x1b[7mm\x1b[0;2mock reply 4\x1b[0m";
+    const pl = withRow(IDLE, `${BOX}mock reply 4`), st = withRow(IDLE, painted);
+    expect(readClaudeInputBox(pl)?.text).toBe("mock reply 4");
+    expect(readClaudeInputBox(withoutFaintComposer(pl, st, composer))?.text).toBe("");
+    // The cursor cell alone (C: an empty box), after typed text, or on typed text, is not a suggestion: kept.
+    expect(plainRowWithoutFaint(`\x1b[39m${BOX}\x1b[7m \x1b[0m`)).toBe(`${BOX} `);
+    expect(plainRowWithoutFaint(`${BOX}run\x1b[7m \x1b[0m`)).toBe(`${BOX}run `);
+    expect(plainRowWithoutFaint(`${BOX}\x1b[7mr\x1b[0mun`)).toBe(`${BOX}run`);
+    // A colour index 7 is not reverse video.
+    expect(plainRowWithoutFaint(`${BOX}\x1b[38;5;7mx\x1b[0;2mfaint\x1b[0m`)).toBe(`${BOX}x`);
+    // The queued placeholder with the cursor on its first letter stays whole.
+    const ph = "Press up to edit queued messages";
+    expect(plainRowWithoutFaint(`${BOX}\x1b[7mP\x1b[0;2m${ph.slice(1)}\x1b[0m`, composer.keep)).toBe(BOX + ph);
+  });
+
   it("the styled read is capture-pane -e", () => {
     expect(tmuxReadArgs({ kind: "capture", session: "s", window: "@1", styled: true })).toEqual(["capture-pane", "-t", "s:@1", "-p", "-e"]);
     expect(tmuxReadArgs({ kind: "capture", session: "s", window: "@1" })).not.toContain("-e");
@@ -188,7 +206,7 @@ describe("M-5063: a delivery waiting for the pane to read idle says why", () => 
     expect(warn.mock.calls.filter(c => c[1] === "Delivery waiting for the pane to read idle")).toHaveLength(2);
   });
 
-  it("a pane already idle answers at once, with nothing logged", async () => {
+  it("the order of the readings is unchanged: a trusted idle pane answers at once; an untrusted one still asks tmux", async () => {
     vi.useFakeTimers();
     const { Daemon } = await import("../src/daemon.js");
     const root = mkdtempSync(join(tmpdir(), "agend-m5063-idle-")); dirs.push(root);
@@ -198,8 +216,16 @@ describe("M-5063: a delivery waiting for the pane to read idle says why", () => 
     const d: any = new Daemon("rep", { working_directory: root, backend: "claude-code", log_level: "silent",
       restart_policy: { max_retries: 0, backoff: "linear", reset_after: 0 }, context_guardian: { grace_period_ms: 600_000, max_age_hours: 0 } } as any,
       root, false, new ClaudeCodeBackend(root) as any, control as any, logger);
+    vi.spyOn(d, "canTrustRedrawIdleState").mockReturnValue(true);
+    vi.spyOn(d, "isPaneIdleForDelivery").mockReturnValue(true);
     await expect(d.waitForPaneIdleForDelivery("@1", 1_000)).resolves.toBe(true);
     expect(control.waitUntilIdle).not.toHaveBeenCalled();
+    // Untrusted: tmux's own wait, as before M-5063 — even when the pane already reads idle (daemon.test "recovers a
+    // swallowed first Enter for Codex" counts that call).
+    d.canTrustRedrawIdleState.mockReturnValue(false);
+    control.waitUntilIdle.mockResolvedValue(true);
+    await expect(d.waitForPaneIdleForDelivery("@1", 1_000)).resolves.toBe(true);
+    expect(control.waitUntilIdle).toHaveBeenCalledTimes(1);
     expect(warn).not.toHaveBeenCalled();
   });
 });

@@ -12852,11 +12852,12 @@ export class Daemon extends EventEmitter {
   private waitForPaneIdleForDelivery(windowId: string, timeoutMs: number | undefined, stop: () => Promise<boolean>): Promise<boolean | "stopped">;
   private waitForPaneIdleForDelivery(windowId: string, timeoutMs = 30 * 60_000, stop?: () => Promise<boolean>): Promise<boolean | "stopped"> {
     if (!this.controlClient) return Promise.resolve(true);
-    if (this.isPaneIdleForDelivery(windowId)) return Promise.resolve(true);
     // M-5063: a delivery that waits here says why, once a minute, rather than holding every message behind it silently
-    // (gflow, 12-22: 12 minutes, nothing logged).
-    return this.withHeldDeliveryLog(windowId, stop ? this.waitForPaneIdleOrStop(windowId, timeoutMs, stop)
-      : !this.canTrustRedrawIdleState() ? this.controlClient.waitUntilIdle(windowId, timeoutMs) : this.pollPaneIdleForDelivery(windowId, timeoutMs));
+    // (gflow, 12-22: 12 minutes, nothing logged). The order of the readings is unchanged.
+    if (stop) return this.withHeldDeliveryLog(windowId, this.waitForPaneIdleOrStop(windowId, timeoutMs, stop));
+    if (!this.canTrustRedrawIdleState()) return this.withHeldDeliveryLog(windowId, this.controlClient.waitUntilIdle(windowId, timeoutMs));
+    if (this.isPaneIdleForDelivery(windowId)) return Promise.resolve(true);
+    return this.withHeldDeliveryLog(windowId, this.pollPaneIdleForDelivery(windowId, timeoutMs));
   }
 
   /**

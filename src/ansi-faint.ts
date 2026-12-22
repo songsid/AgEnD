@@ -85,24 +85,62 @@ export function plainRow(styled: string): string {
   return styled.replace(OSC, "").replace(SGR, "");
 }
 
+/** The reverse-video state after one SGR parameter list (7 on; 27 or a full reset off), extended colours skipped. */
+function applyReverse(params: string, reverse: boolean): boolean {
+  const parts = params.split(";");
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i]!;
+    const c = part === "" ? 0 : Number(part.split(":")[0]);
+    if (c === 0 || c === 27) reverse = false;
+    else if (c === 7) reverse = true;
+    else if ((c === 38 || c === 48 || c === 58) && !part.includes(":")) {
+      if (parts[i + 1] === "5") i += 2;
+      else if (parts[i + 1] === "2") i += 4;
+    }
+  }
+  return reverse;
+}
+
 /**
  * M-5063: one styled row (`capture-pane -e`) as plain text with its faint runs left out — a CLI's prompt suggestion,
- * painted faint in its input box, is not input. `keep` names faint text that IS a reading of the box (Claude's queued
- * placeholder): that run stays.
+ * painted faint in its input box, is not input. Claude draws its own cursor as one reverse-video cell; over a suggestion
+ * that cell holds the suggestion's first character (`ESC[7m m ESC[0;2m ock…`, rig-5063 B), so a reverse run directly
+ * followed by a faint run belongs to that run. `keep` names faint text that IS a reading of the box (Claude's queued
+ * placeholder): that run, its cursor cell included, stays.
  */
 export function plainRowWithoutFaint(styled: string, keep: (faintText: string) => boolean = () => false): string {
   const row = styled.replace(OSC, "");
-  let out = "", run = "", faint = false, last = 0;
-  const flush = () => { if (run) { if (keep(run)) out += run; run = ""; } };
+  const segs: { text: string; faint: boolean; reverse: boolean }[] = [];
+  let faint = false, reverse = false, last = 0;
+  const push = (text: string) => { if (text) segs.push({ text, faint, reverse }); };
   for (const m of row.matchAll(SGR)) {
-    const text = row.slice(last, m.index);
-    if (faint) run += text; else { flush(); out += text; }
+    push(row.slice(last, m.index));
     faint = applySgr(m[1]!, faint).faint;
+    reverse = applyReverse(m[1]!, reverse);
     last = m.index! + m[0].length;
   }
-  const tail = row.slice(last);
-  if (faint) run += tail; else { flush(); out += tail; }
-  flush();
+  push(row.slice(last));
+  let out = "";
+  for (let i = 0; i < segs.length; i++) {
+    const seg = segs[i]!;
+    if (!seg.faint) {
+      const next = segs[i + 1];
+      // The cursor cell on a faint run: decided with that run.
+      if (seg.reverse && next?.faint) {
+        let run = seg.text + next.text, j = i + 2;
+        while (segs[j]?.faint) run += segs[j++]!.text;
+        if (keep(run)) out += run;
+        i = j - 1;
+        continue;
+      }
+      out += seg.text;
+      continue;
+    }
+    let run = seg.text, j = i + 1;
+    while (segs[j]?.faint) run += segs[j++]!.text;
+    if (keep(run)) out += run;
+    i = j - 1;
+  }
   return out;
 }
 
