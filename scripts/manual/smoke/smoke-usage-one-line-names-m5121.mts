@@ -2,8 +2,8 @@ import { publicRoster } from "../smoke-fixture/public-roster.mts";
 // M-5121 (the user, 12-22): in the AI usage panel's one line per login (M-3241), the head was a fixed 32–34% of the row.
 // In a ~334px panel the ⓘ, the ↻ (#5239) and the cached clock left the name one letter ("c…", "vict…"). Every login's
 // name must now show whole or at least 6 characters, with its ↻, ⓘ and clock in view, the percent whole and nothing
-// overlapping; the meters of a group still start at the same x. A row too narrow for a bar drops it (the leader's ruling
-// A): its percent, window tag and reset stay; a bar that shows is at least 24px. Desk side rail at its own 320px and widened to the
+// overlapping; the reset columns line up. A row too narrow for a 24px bar drops it (the leader's ruling A), at its own
+// width: its percent, its tag (whole) and its reset stay; a bar that shows is at least 24px. Desk side rail at its own 320px and widened to the
 // reported 334px, and the phone's usage window at 390px. Synthetic logins of the reported lengths (4–11 characters).
 // The real app on the shared fixture (in-process FleetManager, scratch home, loopback only, fake agents); /api/ai-usage
 // answered by a route. Headless. Run it on the base too (SMOKE_NAME=…-before): it FAILs there.
@@ -54,25 +54,29 @@ const MEASURE = `(() => {
     // The reset sits at the row's end and the percent just before it (no empty column between: Prism r2).
     if (pctEl && reset) { var gapPx = reset.getBoundingClientRect().left - pctEl.getBoundingClientRect().right; if (gapPx > 6) bad.push("percent and reset " + Math.round(gapPx) + "px apart"); }
     // The leader's ruling A: a row too narrow for a bar drops it (the percent, tag and reset stay); a bar that shows is >= 24px.
-    // The bar is hidden exactly where the row's content is at most 25em (EN) or 26.5em (zh-TW) of the row's own text size — the container query's
+    // The bar is hidden exactly where the row's content is at most its own threshold in em of its text size (EN 22.4, model-bound 23.8; zh-TW 24.1 / 25.1) — the container query's
     // own measure — and a bar that shows is at least 24px (Prism r2).
     var rs = getComputedStyle(row), content = R.width - parseFloat(rs.paddingLeft) - parseFloat(rs.paddingRight);
-    var zh = /^zh/.test(document.documentElement.lang || ""), em = parseFloat(rs.fontSize), narrow = content <= em * (zh ? 26.5 : 25) + 0.5;
+    var zh = /^zh/.test(document.documentElement.lang || ""), em = parseFloat(rs.fontSize), models = row.classList.contains("has-models");
+    var narrow = content <= em * (zh ? (models ? 25.1 : 24.1) : (models ? 23.8 : 22.4)) + 0.5;
     var bar = row.querySelector(".u-cm-bar"), barShown = !!bar && getComputedStyle(bar).display !== "none";
     if (narrow && barShown) bad.push("bar shown in a " + Math.round(content) + "px row");
     if (!narrow && !barShown) bad.push("bar hidden in a " + Math.round(content) + "px row");
     if (barShown && bar.getBoundingClientRect().width < 24) bad.push("bar under 24px (" + Math.round(bar.getBoundingClientRect().width) + ")");
     // The window's tag whole; a model's name may end in "…" when longer, whole in the meter's tooltip.
-    var tag = row.querySelector(".u-cm-tag"), models = row.classList.contains("has-models");
+    // The tag whole where the bar has gone (its room is the tag's to use; the leader's look pass); with a bar, a model's
+    // name may end in "…", whole in the meter's tooltip.
+    var tag = row.querySelector(".u-cm-tag");
     if (!tag || !shown(tag) || !(tag.textContent || "").trim()) bad.push("tag missing");
-    else if (tag.scrollWidth > tag.clientWidth + 0.5 && !(models && (row.querySelector(".u-cm").getAttribute("title") || "").indexOf(tag.textContent) >= 0)) bad.push("tag cut (" + tag.textContent + ")");
+    else if (tag.scrollWidth > tag.clientWidth + 0.5 && (narrow || !(models && (row.querySelector(".u-cm").getAttribute("title") || "").indexOf(tag.textContent) >= 0))) bad.push("tag cut (" + tag.textContent + ")");
     if (text === "hollis" && !models) bad.push("the model-bound row is not .has-models");
     var parts = [].slice.call(row.querySelectorAll(".u-crow-name, .u-agents-tip, .u-account-refresh, .u-crow-stale, .u-cm-tag, .u-cm-bar, .u-cm-pct, .u-cm-reset")).filter(shown);
     for (var i = 0; i < parts.length; i++) for (var j = i + 1; j < parts.length; j++) {
       var a = parts[i].getBoundingClientRect(), b = parts[j].getBoundingClientRect(), ox = Math.min(a.right, b.right) - Math.max(a.left, b.left), oy = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
       if (ox > 0.5 && oy > 0.5 && !parts[i].contains(parts[j]) && !parts[j].contains(parts[i])) bad.push(parts[i].className.split(" ")[0] + " overlaps " + parts[j].className.split(" ")[0]);
     }
-    var cm = row.querySelector(".u-cm"); if (cm) starts.push(Math.round(cm.getBoundingClientRect().left));
+    // Rows switch at their own widths and size their tags: what lines up is the reset column at the row's end.
+    if (reset) starts.push(Math.round(reset.getBoundingClientRect().left));
     out.push({ name: text, chars: chars, room: room, row: Math.round(R.width), content: Math.round(content), narrow: narrow, bar: barShown ? Math.round(bar.getBoundingClientRect().width) : 0, bad: bad });
   });
   var aligned = starts.every(function (x) { return Math.abs(x - starts[0]) <= 1; });
@@ -97,7 +101,7 @@ try {
       const m = await page.evaluate(MEASURE) as any;
       need(m.rows.length === NAMES.length, `${where}: one line per login (${m.rows.length} of ${NAMES.length})`);
       for (const r of m.rows) need(!r.bad.length, `${where} — ${r.name}: ${r.bad.join(", ")}`);
-      need(m.aligned, `${where}: the meters start at the same x (${m.starts.join(",")})`);
+      need(m.aligned, `${where}: the reset columns line up (${m.starts.join(",")})`);
       need(!m.wide, `${where}: the page does not scroll sideways`);
       log.push({ where, rows: m.rows.map((r: any) => ({ name: r.name, chars: r.chars, room: r.room, bar: r.bar })) });
       await page.screenshot({ path: shotPath(SMOKE, caseName(c), shot) });

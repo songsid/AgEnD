@@ -19,22 +19,19 @@ it("the one-line head is never narrower than the name's floor beside its control
   expect(rule(".u-crow.is-one > .u-crow-head:has(.u-account-refresh)")).toMatch(/flex-basis: max\(34%, calc\(8ch \+ 66px\)\)/);
 });
 
-it("a row too narrow for a bar drops it (ruling A): one-line rows only, the percent, tag and reset stay", () => {
-  // The thresholds are in em of the row's own text size (Prism r4: a phone's 14px made px thresholds too small).
+it("a row too narrow for a bar drops it (ruling A), at its own width: one-line rows only, the tag sized to its text", () => {
   expect(CSS).toMatch(/\.u-crow\.is-one \{ container: u-one \/ inline-size; font-size: var\(--fs-sm\); \}/);
-  const en = CSS.slice(CSS.indexOf("@container u-one (max-width: 25em)"), CSS.indexOf("@container u-one (max-width: 26.5em)"));
-  const zh = CSS.slice(CSS.indexOf("@container u-one (max-width: 26.5em)"));
-  for (const block of [en, zh]) {
-    expect(block).toMatch(/\.u-crow\.is-one \.u-cm-bar \{ display: none; \}/);
-    expect(block).toMatch(/grid-template-columns: var\(--u-cm-tag\) 2\.9em var\(--u-cm-reset\)/);
+  const block = (w: string) => { const at = CSS.indexOf(`@container u-one (max-width: ${w})`); expect(at, w).toBeGreaterThan(-1); return CSS.slice(at, CSS.indexOf("\n}", at)); };
+  // EN plain / model-bound, zh-TW plain / model-bound (the leader's look pass: the 390px phone keeps bars of 24px+).
+  for (const [w, row] of [["22.4em", ".u-crow.is-one:not(.has-models)"], ["23.8em", ".u-crow.is-one.has-models"],
+    ["24.1em", ":lang(zh) .u-crow.is-one:not(.has-models)"], ["25.1em", ":lang(zh) .u-crow.is-one.has-models"]]) {
+    const b = block(w);
+    expect(b).toContain(`${row} .u-cm-bar { display: none; }`);
+    expect(b).toContain(`${row} > .u-cm { flex: none; grid-template-columns: auto 2.9em var(--u-cm-reset); gap: 3px; }`);
+    expect(b).toContain(`${row} > .u-crow-head, ${row} > .u-crow-head:has(.u-account-refresh) { flex: 1 1 0; min-width: 0; }`);
   }
-  expect(zh.slice(0, zh.indexOf("\n}"))).toMatch(/:lang\(zh\) \.u-crow\.is-one \.u-cm-bar/);
-  // Prism r2: a model-bound row (.has-models, whose four-track rule comes later at equal specificity) takes the narrow
-  // three tracks too.
-  for (const block of [en, zh]) expect(block).toMatch(/\.u-crow\.is-one\.has-models > \.u-cm \{ flex: none; grid-template-columns: var\(--u-cm-tag\) 2\.9em var\(--u-cm-reset\)/);
-  expect(CSS.indexOf(".u-crow.has-models .u-cm {"), "the four-track rule").toBeGreaterThan(CSS.indexOf("@container u-one (max-width: 26.5em)"));
   // Nowhere else is the bar hidden: full and every-window rows keep it.
-  expect(CSS.match(/\.u-cm-bar \{ display: none; \}/g)?.length).toBe(2);
+  expect(CSS.match(/\.u-cm-bar \{ display: none; \}/g)?.length).toBe(4);
 });
 
 it("the controls the floor counts are still those sizes (a change to them must revisit the floor)", () => {
