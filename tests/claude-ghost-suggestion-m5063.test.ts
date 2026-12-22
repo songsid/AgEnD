@@ -129,6 +129,13 @@ describe("M-5063: Claude's faint prompt suggestion is not input", () => {
     expect(plainRowWithoutFaint(`\x1b[39m${BOX}\x1b[7m \x1b[0m`)).toBe(`${BOX} `);
     expect(plainRowWithoutFaint(`${BOX}run\x1b[7m \x1b[0m`)).toBe(`${BOX}run `);
     expect(plainRowWithoutFaint(`${BOX}\x1b[7mr\x1b[0mun`)).toBe(`${BOX}run`);
+    // Prism r4: only one displayed character is a cursor cell. A longer reverse span is real text and stays; the faint
+    // tail after it is still left out.
+    const mixedPl = withRow(IDLE, `${BOX}run tests next`), mixedSt = withRow(IDLE, `${BOX}\x1b[7mrun tests\x1b[0;2m next\x1b[0m`);
+    expect(readClaudeInputBox(withoutFaintComposer(mixedPl, mixedSt, composer))?.text).toBe("run tests");
+    // One grapheme of several code units is still one cell.
+    expect(plainRowWithoutFaint(`${BOX}\x1b[7mé\x1b[0;2mtude\x1b[0m`)).toBe(BOX);
+    expect(plainRowWithoutFaint(`${BOX}\x1b[7m👍🏽\x1b[0;2m ok\x1b[0m`)).toBe(BOX);
     // A colour index 7 is not reverse video.
     expect(plainRowWithoutFaint(`${BOX}\x1b[38;5;7mx\x1b[0;2mfaint\x1b[0m`)).toBe(`${BOX}x`);
     // The queued placeholder with the cursor on its first letter stays whole.

@@ -85,6 +85,14 @@ export function plainRow(styled: string): string {
   return styled.replace(OSC, "").replace(SGR, "");
 }
 
+const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+/** Whether `text` is one displayed character (a grapheme: a letter with its combining marks, one emoji, …). */
+function oneGrapheme(text: string): boolean {
+  let n = 0;
+  for (const _ of GRAPHEMES.segment(text)) if (++n > 1) return false;
+  return n === 1;
+}
+
 /** The reverse-video state after one SGR parameter list (7 on; 27 or a full reset off), extended colours skipped. */
 function applyReverse(params: string, reverse: boolean): boolean {
   const parts = params.split(";");
@@ -125,8 +133,9 @@ export function plainRowWithoutFaint(styled: string, keep: (faintText: string) =
     const seg = segs[i]!;
     if (!seg.faint) {
       const next = segs[i + 1];
-      // The cursor cell on a faint run: decided with that run.
-      if (seg.reverse && next?.faint) {
+      // The cursor cell on a faint run: decided with that run. One displayed grapheme only — a longer reverse span is
+      // not a cursor and stays (Prism r4: a reverse "run tests" before a faint tail).
+      if (seg.reverse && next?.faint && oneGrapheme(seg.text)) {
         let run = seg.text + next.text, j = i + 2;
         while (segs[j]?.faint) run += segs[j++]!.text;
         if (keep(run)) out += run;
