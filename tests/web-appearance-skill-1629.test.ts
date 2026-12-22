@@ -65,7 +65,7 @@ describe("the web-appearance skill", () => {
   });
   it("its widget rules are the code's: slots, types, binds, sizes, the data budget (r4-4)", () => {
     expect(SKILL).toContain(`\`chat_header\` (a strip under your chat header: at most **${W.SLOT_RULES.chat_header.maxItems}** items, of ${W.SLOT_RULES.chat_header.types.map(t => `\`${t}\``).join(", ")})`);
-    expect(SKILL).toContain(`\`details\` (a card on your Details page: at most **${W.SLOT_RULES.details.maxItems}** items, any type)`);
+    expect(SKILL).toContain(`\`details\` (a card on your Settings page: at most **${W.SLOT_RULES.details.maxItems}** items, any type)`);
     for (const t of W.WIDGET_ITEM_TYPES) expect(SKILL, t).toContain(`| \`${t}\` |`);
     for (const tone of W.WIDGET_TONES) expect(SKILL, tone).toContain(`\`${tone}\``);
     for (const b of W.INSTANCE_BINDS) expect(SKILL, b).toContain(`\`${b}\``);

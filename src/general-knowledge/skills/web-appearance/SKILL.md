@@ -28,7 +28,7 @@ The names this skill uses are those actions:
 
 ## What it is
 
-People see you on the web dashboard: in the sidebar, at the top of your chat, on your Details page and in View. You
+People see you on the web dashboard: in the sidebar, at the top of your chat, on your Settings page and in View. You
 can shape how you look there — **only your own look, and only on the surfaces that are yours**:
 
 | Surface | What you set | Tools |
@@ -40,7 +40,7 @@ can shape how you look there — **only your own look, and only on the surfaces 
 | Your face and ring | theme picture and accent | `set_web_theme`, `set_web_theme_asset` |
 | Your identity card | portrait, banner, tagline, bio | `set_web_theme` (`card.*`), `set_web_theme_asset` |
 | Your identity colour | the colour people find you by in the sidebar, and where it shows (name, bar, ring) | `set_web_theme` (`identity`) |
-| Your chat header strip and Details page | widgets: small panels of facts the dashboard draws | `set_web_widget`, `remove_web_widget` |
+| Your chat header strip and Settings page | widgets: small panels of facts the dashboard draws | `set_web_widget`, `remove_web_widget` |
 | An ambient effect in your chat | falling petals, snow, rising lanterns, twinkles, stars where a person clicks — data only, drawn by the dashboard | `set_web_ambient`, `clear_web_ambient` |
 | Your character in Fleet → Org chart → Office | walk to a seat, a spot or a person, say a short line, hold a pose — for a few seconds (off until a person switches it on) | `office_view`, `office_set` |
 
@@ -136,13 +136,13 @@ Typed values only; anything else is refused with `{ errors: [{ path, problem }] 
     `get_web_appearance` says which is in force.
 - `page` (#2196): `{ on?: true | false, sidebar?: { light?, dark? } }` — `on: true` puts your colours (bg, surface, text,
   text2, accent; the sidebar's own colour per mode in `sidebar`, else your `bg`) on **the whole page while your chat,
-  View, Log or Details is open**: the sidebar, the header, the usage rail; on a phone the drawer, the header and the
+  View, Log or Settings tab is open**: the sidebar, the header, the usage rail; on a phone the drawer, the header and the
   tabs. Colours only: never fonts, pictures or layout, and **AgEnD's status colours** (the Needs you count, the state
   dots, errors, the focus ring — `get_web_theme`'s `status_colors`) are never yours to change. With `on: true` the
   contrast check adds: `text` and `text2` 4.5:1 and `accent` 3:1 on the sidebar, and every status colour 3:1 on the
   sidebar and on `bg`. A person's choice for you (⋯ → **Page colours**: your choice, the whole page, only your chat)
   wins; viewers with agents' themes off or `?safe=1` see the page's own look.
-- For a person's **custom CSS** (#2199): while an agent's Chat, View, Log or Details is open, `<body>` has
+- For a person's **custom CSS** (#2199): while an agent's Chat, View, Log or Settings tab is open, `<body>` has
   `data-agent="<instance name>"` (none elsewhere), set in the same render as the page — so a person's stylesheet can
   follow the open agent: `body[data-agent="atlas"] { --bg-sidebar: … }`. It is the person's, not yours to set.
 - `bubble`: `{ radius: 0..24, border: "none" | "thin" | "accent" }`.
@@ -225,7 +225,7 @@ in it can be clicked or focused.
 `set_web_widget { slot, spec?, data? }`:
 
 - `slot`: `chat_header` (a strip under your chat header: at most **4** items, of `stat`, `progress`, `text`, `badge`)
-  or `details` (a card on your Details page: at most **8** items, any type). `sidebar` is a person's: `owner_slot`.
+  or `details` (a card on your Settings page: at most **8** items, any type). `sidebar` is a person's: `owner_slot`.
 - `spec` places or replaces the widget (a change):
   `{ v: 1, title: 1..24 characters, items: [item, …] }`, where each item is `{ type, label?, key | bind, … }`:
 

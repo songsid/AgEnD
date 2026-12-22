@@ -19,7 +19,7 @@ Registered via `setMyCommands` with `scope: chat` and `scope: chat_administrator
 | 🔒 `/raw <text>` | Paste text into the CLI exactly as typed, without the `[user:]` envelope (handled, not in menu) | Fleet admin of the topic's bot |
 | `/steer <message>` | Interject into the agent's *current* turn instead of queueing for idle. Not admin-gated — anyone who can talk to the agent can steer it. `claude-code`, `codex`, `grok` and `muse` accept a busy-pane interjection, and so does `kiro-cli` running its TUI on a verified version (see [backend support](#steer-btw-and-clear-backend-support)). Other backends reply "not supported". | All |
 | `/btw <message>` | Ask a side question without interrupting the agent's current task — delivered as a labelled `[BTW — side question]` inbound message via the same paste path as `/steer`, but framed as a question rather than new direction. Not admin-gated. `claude-code` only; every other backend replies "not supported". | All |
-| `/tips` | Draw a random usage tip, posted directly in the topic/channel where you ran it (no longer routed through General). 300 tips exist (100 beginner + 100 intermediate + 100 advanced), but only the **beginner** tier is currently drawn from — intermediate/advanced are staged but not yet enabled fleet-wide. | All |
+| `/tips` | Draw a random usage tip, posted directly in the topic/channel where you ran it (no longer routed through General). 310 tips exist (110 beginner + 100 intermediate + 100 advanced), but only the **beginner** tier is currently drawn from — intermediate/advanced are staged but not yet enabled fleet-wide. | All |
 | 🔒 `/status` | Fleet table: Instance, Backend, Model, Ctx, Effort, State (State merges paused/stopped/crashed with the execution state) | Admin |
 | 🔒 `/pause` | Pause an idle instance | Admin |
 | 🔒 `/wake` | Wake a paused instance | Admin |
@@ -217,7 +217,7 @@ A `/steer` or `/btw` on an unsupported backend gets an honest error instead of s
 | `agend doctor` | Host/setup diagnostics (backends, tmux, service, D-Bus, fleet, IPC, network) |
 | `agend doctor mcp` | Fleet-wide MCP health check (IPC, config paths, duplicates, binary PATH) |
 | `agend health` | Live health of a running fleet (HTTP, tmux, IPC); not a substitute for doctor |
-| `agend web` | Launch Web UI dashboard (`--code` prints a one-time sign-in code instead) |
+| `agend web` | Print a one-time sign-in code and open the sign-in page (`--code`: print only, don't open a browser) |
 | `agend web-token rotate` | Sign every browser out and rotate the CLI token |
 | `agend export` | Export the fleet's config: `fleet.yaml`, `classicBot.yaml`, `.env` and `scheduler.db` (those that exist). The file contains secrets such as bot tokens and API keys and is not encrypted: keep it private |
 | `agend logs` | View fleet logs (`daemon.log`, or `fleet.log` if the daemon log is not there yet) |

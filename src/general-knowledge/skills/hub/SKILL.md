@@ -974,7 +974,7 @@ a Fleet whose owner allows it (**Updating a Fleet from the Hub**, below).
 
 ## Config keys
 
-The Hub and membership keys default off; Hub-page sharing defaults on. Prefer the pages above to editing `fleet.yaml`.
+The Hub and membership keys both default off. Prefer the pages above to editing `fleet.yaml`.
 
 | Key | Meaning |
 |---|---|
@@ -1035,7 +1035,7 @@ The old Personal agents page points to that section.
   trusted by the computer running the Fleet; check with the Hub administrator.
 - **"*host* is not an AgEnD Hub."** Wrong address; ask the Hub administrator.
 - **""*Hub*" does not accept organization-account connections yet."** The administrator has not turned on step 1 of **Let
-  members join**.
+  members connect Fleets**.
 - **"The Hub and this Fleet need different host names."** Open the Fleet's dashboard under a different host name than
   the Hub's; a different port is not enough.
 - **Connected, but the share switch says Not shared.** The Hub has not allowed you to share agents; with group

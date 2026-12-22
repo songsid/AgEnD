@@ -171,8 +171,8 @@ A fleet admin can also add a named account (**+ Add account**: creates its
 folder, then signs it in) and remove one (**Remove…**: deletes its folder, its
 sign-in and, for Claude Code, its own conversation copies) from that page.
 Remove is refused while any agent, ClassicBot room or the fleet default uses it,
-or while it is signing in; it never touches the CLI's default sign-in. **Sign
-out…** runs the CLI's own logout for an account (Claude Code, Codex, Kiro), and
+or while it is signing in; it never touches the CLI's default sign-in. **Disconnect**
+runs the CLI's own logout for an account (Claude Code, Codex, Kiro), and
 **Switch account…** signs the default sign-in out and opens Sign in. There is no
 agent tool for any of these: tell the person where they are rather than deleting
 a profile folder or logging a CLI out yourself.
@@ -317,8 +317,8 @@ account's quota. An unused, signed-out profile directory is not a login row.
 Claude Code also has a row per profile: `Claude (work)`, `Claude (personal)`,
 next to the default Claude login when it is present on the host. A profile reads
 quota from its own login; a profile that is configured
-but has never been signed in shows **Not logged in — sign in with
-`/login claude-code <profile>`** (in chat, it adds the host command too).
+but has never been signed in shows **Not connected — connect it in Settings → AI accounts & keys →
+Accounts, or with `/login claude-code <profile>`**.
 
 On the web dashboard's usage card (#2014) the title line says just the
 provider — "Claude", "Codex", "Kiro" — with the plan badge, and the profile

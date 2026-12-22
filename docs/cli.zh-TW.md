@@ -84,7 +84,7 @@ agend fleet start               # 啟動所有實例（手動模式）；已安�
 agend fleet start <name>        # 啟動指定實例
 agend fleet stop                # 停止所有實例；已安裝服務時改執行 `agend stop`
 agend fleet stop <name>         # 停止指定實例
-agend fleet restart [<name>]    # 已淘汰：改執行 `agend restart [<name>]`（--reload 會被忽略）
+agend fleet restart [<name>]    # 已淘汰：改執行 `agend restart [<name>]`（沒有指定名稱時忽略 --reload，有指定時會拒絕）
 ```
 
 在已安裝 AgEnD 服務的主機上（systemd 使用者或系統 unit，或 launchd job），手動執行 `agend fleet start`、`agend fleet stop` 會改交給 `agend start` / `agend stop` 並提示一行，讓服務管理器繼續管理 fleet：不會在服務旁邊多出一個沒人管的 fleet，也不會出現被 systemd 復原的停止（#2356）。服務管理器自己的 `fleet start`（unit 的 `ExecStart`、launchd job）以及沒有安裝服務的主機（Docker、手動設定）照舊直接啟動。指定實例名稱（`fleet start <name>`、`fleet stop <name>`）的用法不變。`agend stop` 也會停止系統 unit（`agend.service`）。若已安裝的服務在這台主機上無法執行（檔案寫好了但從未啟用，或 launchd 沒有可用的 session），`agend start` 會拒絕在它旁邊啟動 fleet 並說明原因；從你自己的 shell（不是 agent session）執行 `agend fleet start --direct`，就會不經服務直接啟動 fleet。fleet 自己的鎖仍會拒絕同一個 AgEnD home 上的第二個 fleet。**有自己 `AGEND_HOME` 的第二個 fleet（#2741）** 不會交給執行另一個 home 的服務：已安裝的 unit 或 plist 的 `AGEND_HOME`（沒寫則為預設 home）必須就是這個程序的 home；其他 home 的 fleet 會直接啟動或停止。任何名稱的 unit，只要 `ExecStart` 是 `agend fleet start` 且 `Type=notify`（systemd 設定了 `NOTIFY_SOCKET`，程序也在該服務的 cgroup 裡），都算服務管理器自己的啟動，會執行它自己的 fleet，而不是交給 `com.agend.fleet`。如果在設定了 `NOTIFY_SOCKET` 時仍然交出，會再多一行說明，並建議在 unit 的 `ExecStart` 使用 `agend fleet start --direct`。
@@ -230,7 +230,7 @@ AgEnD 執行中時，設定頁會拒絕啟動。設定頁開著時，fleet 也�
 
 ### 儀表板登入與 session
 
-在 General 傳 `/web`，再按 **💻 AgEnD 電腦登入（取碼）**（其他裝置可選臨時公開）。私送內容包含頁面與登入碼；主機上的 `agend web --code` 也可取碼。只有最新的碼有效，五分鐘內限用一次。
+在 General 傳 `/web`，再按 **💻 AgEnD 電腦登入（取碼）**（其他裝置可選臨時公開）。私送內容包含頁面與登入碼；主機上的 `agend web --code` 也可取碼。只有最新的碼有效，五分鐘內限用一次。全新安裝後的第一組碼，若在主機的終端機執行 `agend web` 取得，可用 60 分鐘，WSL 除外。
 
 - 直接連線的 dashboard 工作階段預設 48 小時，可用 `web.session.local.*` 設定。公開連結工作階段最多八小時、閒置 30 分鐘，或連結關閉時結束。有固定主機名稱時，可用 `web.session.public_link.*` 調到最長 168 小時、閒置 1440 分鐘，但不會超過帳號自己的期限（管理員看 `web.session.local`，訪客看 `web.guests.session`）。
 - `/web revoke` 登出所有瀏覽器並撤回未使用的碼；`agend web-token rotate` 另更換 header token。

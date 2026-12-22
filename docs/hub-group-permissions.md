@@ -22,7 +22,7 @@ Group permissions need the Hub's directory to be **Active Directory over LDAPS (
 
 Hub administrators can open and change it. Either:
 
-- **On the Hub:** choose **Administration** in the sidebar, then the **Permissions** tab. Where roles are offered, that tab shows the roles; open the allowed list with **Edit the allowed list** on the **Let members connect Fleets** card (**People and Fleets** tab). Without roles, the **Permissions** tab is the **Allowed list** itself.
+- **On the Hub:** choose **Administration** in the sidebar, then the **Permissions** tab. Where roles are offered, that tab shows the roles; open the allowed list with **Edit the allowed list** on the **Let members connect Fleets** card (**People and Fleets** tab), or choose the **Allowed list** sub-tab here. Without roles, the **Permissions** tab is the **Allowed list** itself.
 - **From your fleet's dashboard** (the fleet that hosts the Hub): **Settings → Fleet → Hub**, then, on the **Group permissions** card, choose **Open on the Hub**. It opens Administration's **Permissions** tab on the Hub in a new tab.
 
 Someone with a management role (for example managing join codes, or assigning roles) can open **Administration** too, but only sees the tabs for that role, and can't see or change the allowed list. Someone with neither sees *"Only Hub administrators can see this"* on the Administration page instead. If the Hub is too old to have the editor, the link says *"Group permissions aren't available on this Hub yet. Update the Hub, then try again."*
@@ -109,7 +109,7 @@ The administrator can still explicitly approve ordinary manual pairing when a me
 
 ## See also
 
-- [Connect a Fleet to a Hub](hub-join.md): the one-box connection and the administrator's **Let members join** card.
+- [Connect a Fleet to a Hub](hub-join.md): the one-box connection and the administrator's **Let members connect Fleets** card.
 - [Web dashboard](web-dashboard.md): signing in to your own fleet's dashboard.
 - [Concepts](concepts.md): host owner, fleet admin and other roles.
 
