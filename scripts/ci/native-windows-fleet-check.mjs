@@ -1,8 +1,9 @@
 // S-426: does a fleet with no WSL start, serve its dashboard, stop cleanly and start again after being killed?
-// Runs the built dist/ on a scratch AgEnD home and port. It never prints or saves the web token or a sign-in code.
+// Runs the built dist/ on a scratch AgEnD home and port. Output stays in memory until the end: what is printed or saved
+// has gone through scrub(), so the web token, the sign-in code and the session cookie never reach a log.
 // Usage: OUT=<folder for logs> node scripts/ci/native-windows-fleet-check.mjs
 import { spawn } from "node:child_process";
-import { createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -20,26 +21,47 @@ const env = { AGEND_HOME: home };
 for (const [key, value] of Object.entries(process.env)) if (keep.some(k => k.toLowerCase() === key.toLowerCase())) env[key] = value;
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const token = () => { try { return readFileSync(join(home, "web.token"), "utf8").trim(); } catch { return ""; } };
+const token = () => { try { return hide(readFileSync(join(home, "web.token"), "utf8").trim()); } catch { return ""; } };
+const owner = () => { try { return JSON.parse(readFileSync(join(home, "fleet.lock"), "utf8")); } catch { return null; } };
 const ask = (path, init = {}) => fetch(base + path, { redirect: "manual", signal: AbortSignal.timeout(5000), ...init });
-const live = new Set();
+const appScript = html => /src="(\/assets\/(?:v-[^"\/]+\/)?app\.js)"/.exec(html)?.[1];   // in the dashboard's page (with its version), not in the sign-in page
+const live = new Set(), logs = new Map(), secrets = new Set();
+const hide = secret => { if (secret?.length >= 8) secrets.add(secret); return secret; };
+const scrub = text => { token(); return [...secrets].reduce((clean, secret) => clean.replaceAll(secret, "[removed]"), text); };
 function run(name, args) {
   const child = spawn(process.execPath, [cli, ...args], { env, cwd: scratch, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
-  const file = createWriteStream(join(out, `${name}.log`));
   let text = "";
-  for (const stream of [child.stdout, child.stderr]) stream.on("data", d => { text += d; file.write(d); });
+  logs.set(name, () => text);
+  for (const stream of [child.stdout, child.stderr]) stream.on("data", d => { text += d; });
   live.add(child);
-  const ended = new Promise(done => child.once("close", (code, signal) => { live.delete(child); file.end(); done({ code, signal }); }));
+  const ended = new Promise(done => child.once("close", (code, signal) => { live.delete(child); done({ code, signal }); }));
   return { child, ended, text: () => text };
 }
 const within = (promise, ms) => Promise.race([promise, sleep(ms).then(() => null)]);
+// Stop as a person would. The shutdown handler exits 0 even after an error, so the log and the files are checked too.
+async function stopCleanly(name) {
+  const asked = await within(run(name, ["fleet", "stop", "--yes"]).ended, 30_000), end = await within(fleet.ended, 20_000);
+  must(asked?.code === 0 && end?.code === 0, JSON.stringify({ asked, end }));
+  must(fleet.text().includes("Stopping fleet"), "the shutdown handler did not run");
+  must(!/Shutdown error|Uncaught exception|Unhandled rejection/.test(fleet.text()), "the shutdown logged an error");
+  for (const file of ["fleet.lock", "fleet.pid", "host-stop.json"]) must(!existsSync(join(home, file)), `${file} was left behind`);
+}
 async function ready(fleet) {
   const until = Date.now() + 60_000;
   while (Date.now() < until) {
     if (fleet.child.exitCode !== null) throw new Error(`the fleet exited with ${fleet.child.exitCode}`);
     // A failed start can leave the process running (its handler keeps a fleet alive after an unhandled rejection).
-    const failed = /Unhandled rejection[^\n]*/.exec(fleet.text()); if (failed) throw new Error(failed[0].slice(0, 300));
-    if (fleet.text().includes("Fleet started")) { try { return (await ask("/health")).status; } catch { /* not listening yet */ } }
+    const failed = /Unhandled rejection[^\n]*/.exec(fleet.text()); if (failed) throw new Error(scrub(failed[0]).slice(0, 300));
+    if (fleet.text().includes("Fleet started")) {
+      let answer; try { answer = await ask("/health"); } catch { /* not listening yet */ }
+      if (answer) {
+        const health = await answer.json();
+        must(answer.status === 200 && health.status === "ok" && health.startupComplete === true && health.instances?.configured === 0,
+          `not healthy: ${answer.status} ${health.status} ${JSON.stringify(health.problems)}`);
+        must(owner()?.pid === fleet.child.pid, "fleet.lock belongs to another process");
+        return "healthy, empty, holds its lock";
+      }
+    }
     await sleep(250);
   }
   throw new Error("the fleet was not ready within 60 s");
@@ -47,58 +69,62 @@ async function ready(fleet) {
 const results = [];
 async function step(name, work) {
   const at = Date.now();
-  try { results.push({ name, ok: true, detail: (await work()) ?? "", ms: Date.now() - at }); }
-  catch (error) { results.push({ name, ok: false, detail: error.message, ms: Date.now() - at }); throw error; }
+  try { results.push({ name, ok: true, detail: scrub((await work()) ?? ""), ms: Date.now() - at }); }
+  catch (error) { results.push({ name, ok: false, detail: scrub(String(error.message)), ms: Date.now() - at }); throw error; }
   finally { const r = results.at(-1); console.log(`${r.ok ? "PASS" : "FAIL"} ${name} (${r.ms} ms) ${r.detail}`); }
 }
 const must = (ok, message) => { if (!ok) throw new Error(message); };
 
 let fleet;
 try {
-  await step("an empty fleet starts", async () => { fleet = run("start-1", ["fleet", "start"]); return `health ${await ready(fleet)}`; });
-  await step("the dashboard answers", async () => {
-    const page = await ask("/", { headers: { Accept: "text/html" } });
-    must(page.status < 400, `status ${page.status}`);
-    const code = await ask("/auth/issue-code", { method: "POST", headers: { "X-Agend-Token": token() } });
-    must(code.ok && typeof (await code.json()).code === "string", `sign-in code refused: ${code.status}`);
-    return `page ${page.status}, sign-in code issued`;
+  await step("an empty fleet starts", async () => { fleet = run("start-1", ["fleet", "start"]); return ready(fleet); });
+  await step("the dashboard loads after signing in", async () => {
+    const before = await ask("/ui", { headers: { Accept: "text/html" } });
+    must(!appScript(await before.text()), "the dashboard is served without a sign-in");
+    const issued = await ask("/auth/issue-code", { method: "POST", headers: { "X-Agend-Token": token() } });
+    must(issued.ok, `sign-in code refused: ${issued.status}`);
+    const login = await ask("/auth/login", { method: "POST", headers: { "Content-Type": "application/json", Origin: base }, body: JSON.stringify({ code: hide((await issued.json()).code) }) });
+    must(login.ok, `sign-in refused: ${login.status}`);
+    const cookies = login.headers.getSetCookie().map(c => c.split(";")[0]), cookie = cookies.join("; ");
+    for (const c of cookies) { const value = hide(c.slice(c.indexOf("=") + 1)); hide(decodeURIComponent(value)); }
+    const page = await ask("/ui", { headers: { Accept: "text/html", Cookie: cookie } }), html = await page.text();
+    must(page.status === 200 && !!appScript(html), `no dashboard: ${page.status}, ${html.length} bytes`);
+    const script = await ask(appScript(html), { headers: { Cookie: cookie } });
+    must(script.status === 200 && /javascript/.test(script.headers.get("content-type") ?? ""), `its script did not load: ${script.status}`);
+    const api = await ask("/api/fleet", { headers: { Cookie: cookie } });
+    must(api.status === 200 && Array.isArray((await api.json()).instances), `its data did not load: ${api.status}`);
+    return "page, script and fleet data";
   });
   await step("a second start is refused", async () => {
     const second = run("start-second", ["fleet", "start"]), end = await within(second.ended, 40_000);
     must(end, "the second start did not end"); must(end.code !== 0, "the second start exited with 0");
     must(/already running/i.test(second.text()), "refused for another reason; see start-second.log");
   });
-  await step("a stop request without the token is refused", async () => {
-    const answer = await ask("/host/stop", { method: "POST" });
-    must(answer.status >= 400, `status ${answer.status}`); must(fleet.child.exitCode === null, "the fleet stopped");
-    return `status ${answer.status}`;
-  });
-  await step("fleet stop closes it cleanly", async () => {
-    const stop = run("stop-1", ["fleet", "stop", "--yes"]), asked = await within(stop.ended, 20_000);
-    must(asked?.code === 0, `fleet stop: ${JSON.stringify(asked)}`);
-    const end = await within(fleet.ended, 20_000);
-    must(end?.code === 0, `fleet ended with ${JSON.stringify(end)}`);
-    must(fleet.text().includes("Stopping fleet"), "the shutdown handler did not run");
-    must(!existsSync(join(home, "fleet.lock")), "fleet.lock was left behind");
-  });
+  await step("fleet stop closes it cleanly", () => stopCleanly("stop-1"));
   await step("it starts again after being killed", async () => {
     fleet = run("start-2", ["fleet", "start"]); await ready(fleet);
-    fleet.child.kill("SIGKILL"); must(await within(fleet.ended, 10_000), "the killed fleet did not end");
-    must(existsSync(join(home, "fleet.lock")), "no lock was left, so this proves nothing");
-    fleet = run("start-3", ["fleet", "start"]); return `health ${await ready(fleet)}`;
+    const killed = owner(); must(fleet.child.kill("SIGKILL"), "the kill was not sent"); must(await within(fleet.ended, 10_000), "the killed fleet did not end");
+    must(owner()?.nonce === killed.nonce, "its lock was not left behind, so this proves nothing");
+    fleet = run("start-3", ["fleet", "start"]); return ready(fleet);
   });
-  await step("and stops cleanly again", async () => {
-    const asked = await within(run("stop-2", ["fleet", "stop", "--yes"]).ended, 20_000), end = await within(fleet.ended, 20_000);
-    must(asked?.code === 0 && end?.code === 0, JSON.stringify({ asked, end }));
+  await step("and stops cleanly again", () => stopCleanly("stop-2"));
+  await step("a stop during the start works", async () => {
+    fleet = run("start-4", ["fleet", "start"]);
+    const until = Date.now() + 30_000;
+    while (!existsSync(join(home, "fleet.pid"))) { must(Date.now() < until && fleet.child.exitCode === null, "the fleet did not begin to start"); await sleep(20); }
+    const early = !fleet.text().includes("Fleet started");
+    await stopCleanly("stop-3");
+    return early ? "asked before the start finished" : "the start had already finished";
   });
 } catch { process.exitCode = 1; } finally {
   for (const child of live) child.kill("SIGKILL");
-  writeFileSync(join(out, "result.json"), JSON.stringify({ platform: process.platform, node: process.version, results }, null, 2));
-  // The fleet's own log helps to explain a failure; the home itself (token, databases) is never uploaded.
-  const secret = token();
+  await sleep(500);   // the last output of a killed child
+  const save = (file, text) => writeFileSync(join(out, file), scrub(text));
+  for (const [name, text] of logs) save(`${name}.log`, text());
+  save("result.json", JSON.stringify({ platform: process.platform, node: process.version, results }, null, 2));
+  // The fleet's own logs help to explain a failure; the home itself (token, databases) is never uploaded.
   for (const log of ["daemon.log", "fleet.log", "fleet-fatal.log"]) {
-    try { const text = readFileSync(join(home, log), "utf8"); writeFileSync(join(out, log), secret ? text.replaceAll(secret, "[token]") : text); } catch { /* not written */ }
+    try { save(log, readFileSync(join(home, log), "utf8")); } catch { /* not written */ }
   }
-  await sleep(500);
   try { rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { console.log("The scratch home could not be removed."); }
 }

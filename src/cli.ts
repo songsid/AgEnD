@@ -725,6 +725,11 @@ fleet
       describeSignal: () => describeSignalSource(DATA_DIR, "SIGTERM"),
     });
 
+    if (process.platform === "win32") {
+      const [{ watchHostStop }, { processFleetLockRecord }] = await Promise.all([import("./native-windows-host.js"), import("./fleet-lock.js")]);
+      const own = processFleetLockRecord();
+      if (own) watchHostStop(DATA_DIR, own.nonce, () => { process.emit("SIGTERM"); });
+    }
     await fm.startCpuProfileControl().catch(err => console.warn(`Local profile control unavailable: ${String(err)}`));
     await fm.startSettingsConfirmationControl().catch(err => console.warn(`Local Settings confirmation unavailable: ${String(err)}`));
     await fm.startOwnerAppControl().catch(err => console.warn(`Local app connector unavailable: ${String(err)}`));
@@ -791,6 +796,23 @@ fleet
       }
       return;
     }
+    if (process.platform === "win32") {   // S-426: asked through the home, not by a signal (native-windows-host.ts)
+      const { fleetOwner, requestHostStop } = await import("./native-windows-host.js");
+      const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch { return false; } };
+      const owner = fleetOwner(DATA_DIR);
+      const { isFleetStartCommandLine, readProcessCommandLine } = await import("./fleet-lock.js");
+      const command = owner && alive(owner.pid) ? readProcessCommandLine(owner.pid) : null;
+      // After a crash the lock can name a process id Windows gave to another program. An unreadable one may be the fleet.
+      if (!owner || command === null || (command && !isFleetStartCommandLine(command))) { console.error("Fleet is not running."); process.exit(1); }
+      requestHostStop(DATA_DIR, owner);
+      const deadline = Date.now() + 60_000;
+      while (alive(owner.pid)) {
+        if (Date.now() >= deadline) { console.error(`The fleet (PID ${owner.pid}) is still running after 60 seconds.`); process.exit(1); }
+        await new Promise(r => setTimeout(r, 200));
+      }
+      console.log("Fleet stopped");
+      return;
+    }
     {
       const pidPath = join(DATA_DIR, "fleet.pid");
       if (!existsSync(pidPath)) {
@@ -799,22 +821,7 @@ fleet
       }
       const pid = parseInt(readFileSync(pidPath, "utf-8").trim(), 10);
       try {
-        if (process.platform === "win32") {
-          // S-426: SIGTERM on Windows ends the process without its shutdown handler, so the running fleet is asked instead.
-          process.kill(pid, 0);
-          const { loadFleetConfig } = await import("./config.js");
-          const { HOST_STOP_PATH } = await import("./native-windows-host.js");
-          const port = loadFleetConfig(FLEET_CONFIG_PATH).health_port ?? 19280;
-          let token = "";
-          try { token = readFileSync(join(DATA_DIR, "web.token"), "utf-8").trim(); } catch { /* refused below */ }
-          const asked = await fetch(`http://127.0.0.1:${port}${HOST_STOP_PATH}`, {
-            method: "POST", headers: { "X-Agend-Token": token }, signal: AbortSignal.timeout(5000),
-          }).catch(() => null);
-          if (asked?.status !== 202) {
-            console.error(asked ? `The fleet refused to stop (${asked.status}).` : t("cli.fleet_unreachable", port));
-            process.exit(1);
-          }
-        } else process.kill(pid, "SIGTERM");
+        process.kill(pid, "SIGTERM");
       } catch {
         console.error("Failed to send SIGTERM (process may have already exited)");
         try { unlinkSync(pidPath); } catch {}

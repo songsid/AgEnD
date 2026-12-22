@@ -1,5 +1,8 @@
-import { describe, expect, it } from "vitest";
-import { hostHasTmux, hostStopVerdict, windowsCommandLineArgs } from "../src/native-windows-host.js";
+import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
+import { fleetOwner, HOST_STOP_FILE, hostHasTmux, requestHostStop, watchHostStop, windowsCommandLineArgs } from "../src/native-windows-host.js";
 import { isFleetStartCommandLine } from "../src/fleet-lock.js";
 
 describe("native Windows host (S-426)", () => {
@@ -9,15 +12,43 @@ describe("native Windows host (S-426)", () => {
     expect(hostHasTmux("darwin")).toBe(true);
   });
 
-  const local = { via: "header-token", gateway: false, peer: "loopback" } as const;
-  it("stops only for the host's token, straight from this computer", () => {
-    expect(hostStopVerdict(local, "win32")).toEqual({ ok: true });
-    for (const change of [{ via: "session" }, { via: null }, { gateway: true }, { peer: "lan" }] as const)
-      expect(hostStopVerdict({ ...local, ...change }, "win32")).toEqual({ ok: false, status: 403 });
+  const owner = { pid: 4321, nonce: "a".repeat(32) };
+  const home = () => mkdtempSync(join(tmpdir(), "s426-"));
+  const lock = (dir: string, record: object) => writeFileSync(join(dir, "fleet.lock"), JSON.stringify(record) + "\n");
+
+  it("finds the fleet that holds the lock, and no one else", () => {
+    const dir = home();
+    expect(fleetOwner(dir)).toBeNull();
+    lock(dir, { ...owner, role: "fleet", createdAt: "x" }); expect(fleetOwner(dir)).toEqual(owner);
+    lock(dir, owner); expect(fleetOwner(dir)).toEqual(owner);
+    for (const other of [{ ...owner, role: "update" }, { ...owner, role: "setup-host" }, { ...owner, pid: 1 }, { ...owner, nonce: "" }]) {
+      lock(dir, other); expect(fleetOwner(dir)).toBeNull();
+    }
+    writeFileSync(join(dir, "fleet.lock"), "{"); expect(fleetOwner(dir)).toBeNull();
   });
-  it("adds no stop request where signals work", () => {
-    expect(hostStopVerdict(local, "linux")).toBeNull();
-    expect(hostStopVerdict(local, "darwin")).toBeNull();
+
+  it("stops the fleet the request names, once, and removes the request", () => {
+    vi.useFakeTimers();
+    try {
+      const dir = home(); let stops = 0;
+      watchHostStop(dir, owner.nonce, () => { stops++; });
+      vi.advanceTimersByTime(2000); expect(stops).toBe(0);
+      requestHostStop(dir, owner); vi.advanceTimersByTime(500);
+      expect(stops).toBe(1); expect(existsSync(join(dir, HOST_STOP_FILE))).toBe(false);
+      requestHostStop(dir, owner); vi.advanceTimersByTime(5000); expect(stops).toBe(1);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("ignores a request for an earlier fleet and a damaged one, and still hears the right one", () => {
+    vi.useFakeTimers();
+    try {
+      const dir = home(); let stops = 0;
+      requestHostStop(dir, { pid: 99, nonce: "b".repeat(32) });
+      watchHostStop(dir, owner.nonce, () => { stops++; });
+      vi.advanceTimersByTime(2000); expect(stops).toBe(0);
+      writeFileSync(join(dir, HOST_STOP_FILE), "{"); vi.advanceTimersByTime(2000); expect(stops).toBe(0);
+      requestHostStop(dir, owner); vi.advanceTimersByTime(500); expect(stops).toBe(1);
+    } finally { vi.useRealTimers(); }
   });
 
   it("asks PowerShell about a process id and nothing else", () => {

@@ -631,7 +631,7 @@ import { DeviceLoginRequests } from "./web-device-login.js";
 import { findSigninKnownEntry, addSigninKnownDevice } from "./web-signin-device.js";
 import { adminKey, HOST_ADMIN_KEY, isOutsideLinkOwner, OUTSIDE_LINK_OWNER, OUTSIDE_LINK_RETRY_MS, OUTSIDE_OWN_CLOSES, outsideDuration, outsideTimer, TOTP_SIGNIN_OVER_PUBLIC_LINK, TOTP_STEP_SECONDS, WEB_REMOTE_ACCESS_FILE, WebRemoteAccess, type SignInVerdict } from "./web-remote-access.js";
 import { evaluateSettingsRole, type SettingsRole } from "./authority/settings-role.js";
-import { HOST_STOP_PATH, hostHasTmux, hostStopVerdict, NO_TMUX_ON_WINDOWS } from "./native-windows-host.js";
+import { hostHasTmux, NO_TMUX_ON_WINDOWS } from "./native-windows-host.js";
 import { authorityNow, classifyWebPeer, evaluateGuestIdentity, evaluateWebAuthority, HOST_OPERATOR, hostSessionHere, VERIFIED_SESSION_HOURS, webAuthorityPolicy, type HumanAuthority, type WebAuthorityRefusal, type WebAuthorityResult, type WebPeer } from "./authority/web-authority.js";
 import { AuthorityStateStore, namedLinkLastTurnedOff, type AuthorityState } from "./authority/authority-state.js";
 import { SessionAuthorizations, type SessionAuthorization } from "./authority/session-authorizations.js";
@@ -40045,18 +40045,6 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
         res.end(JSON.stringify(this.updateIdleAnswer()));
         return;
-      }
-
-      // S-426: a native Windows fleet is stopped by this request, through the same handler a signal reaches elsewhere.
-      if (requestPath === HOST_STOP_PATH) {
-        const verdict = hostStopVerdict({ via: gateVia, gateway: !!gatewayRequestContext(req), peer: classifyWebPeer(req) });
-        if (verdict) {
-          const status = req.method !== "POST" ? 405 : verdict.ok ? 202 : verdict.status;
-          res.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store", Connection: "close" });
-          res.end(JSON.stringify(status === 202 ? { stopping: true } : { error: status === 405 ? "method not allowed" : "not allowed" }));
-          if (status === 202) setImmediate(() => { process.emit("SIGTERM"); });
-          return;
-        }
       }
 
       if (req.method === "GET" && req.url === "/health") {
