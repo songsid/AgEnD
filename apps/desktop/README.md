@@ -93,7 +93,21 @@ npm run test:e2e  # test/e2e/docker-run.sh; results and screenshots in out/e2e/
 On the shared development host a container run waits for the coordinator's GO and runs under `agend-lock rig --`.
 
 The container has no network but loopback and none of this computer's home. It sees only the built parts the run
-reads, read-only, and can write only to `out/e2e/`. In it, two scratch fleets go through
+reads, read-only, and can write only to `out/e2e/`. It has no capabilities and is removed when the run ends.
+
+Its syscall filter is `test/e2e/seccomp-chromium.json`: Docker's default profile with one rule added, which allows
+`clone`, `unshare` and `chroot` without container capabilities. Chromium's own sandbox is built on those three calls;
+under Docker's default filter Electron runs only with `--no-sandbox`, which the shell refuses by design.
+
+- Base: `vendor/github.com/moby/profiles/seccomp/default.json` in moby/moby at commit
+  `70efc0e31da3a115fc87574d1b786fa2b867c346` (tag `docker-v29.9.3`),
+  SHA-256 `785b2429264afba4d594320337cb17f144f3c7d51585f9805eef72e28f4f9334`.
+- The added rule follows the one Playwright's Chromium profile adds ("Allow create user namespaces":
+  `clone`, `setns`, `unshare`; `utils/docker/seccomp_profile.json` in microsoft/playwright at commit
+  `ae935a43d9e376e4759548f6b3c6905c7b282333`). `setns` is left out: Chromium does not call it. `chroot` is added because
+  this container drops every capability, and Docker's default allows `chroot` only with `CAP_SYS_CHROOT`. Playwright's
+  file itself is not used: it is a 2020 copy of Docker's default and also allows `io_uring` and every socket family.
+- To check: `diff` the base file against ours shows the one rule and nothing else. In it, two scratch fleets go through
 AgEnD's scratch-run gate (`src/e2e-isolation.ts`), and the test shows: Start, state and the signed-in dashboard;
 closing the window leaves the fleet running; a new shell finds it and needs no new code; Stop stops that fleet and
 not the other; the window's limits; the refused switches; and that no token or code is in any command line, log,
