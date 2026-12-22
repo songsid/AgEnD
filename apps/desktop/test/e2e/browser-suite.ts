@@ -263,6 +263,7 @@ export async function runBrowserSuite(env: SuiteEnv): Promise<{ secrets: Record<
     writeFileSync(fileProbe, "FILE-PROBE-MARK a file on this computer\n", { mode: 0o600 });
     const seenA: Record<string, unknown> = {}, seenW: Record<string, unknown> = {};
     const controlReached = await pageWays(scoutMcp, site, local, localUrl);
+    seenA["tool"] = await askToolForFile(scoutMcp, fileProbe);
     await scoutMcp.stop();
     const rawA = await RawCdp.open(scoutDoor);
     if (typeof rawA === "number") throw new Error(`the scout's door refused its own secret after MCP left (${rawA})`);
@@ -308,6 +309,7 @@ export async function runBrowserSuite(env: SuiteEnv): Promise<{ secrets: Record<
     check("with the guard on, the allowed test site still opens", !stillWorks.isError && stillWorks.text.includes("Agent browser test") && stillReads.text.includes("A page served inside the container."),
       { opened: short(stillWorks), read: short(stillReads) });
     const guardedReached = await pageWays(wardenMcp, site, local, localUrl);
+    seenW["tool"] = await askToolForFile(wardenMcp, fileProbe);
     await wardenMcp.stop();
     const rawW = await RawCdp.open(wardenDoor);
     if (typeof rawW === "number") throw new Error(`the warden's door refused its own secret (${rawW})`);
@@ -357,6 +359,22 @@ async function pageWays(mcp: McpClient, site: Site, local: Site, localUrl: strin
   await attempt("an iframe", () => mcp.call("browser_navigate", { url: `${site.origin}/embeds?kind=iframe` }));
   await attempt("a fetch", () => mcp.call("browser_navigate", { url: `${site.origin}/embeds?kind=fetch` }));
   return reached;
+}
+
+/**
+ * The common case for a person: the agent asks its own browser tool to open a file on this computer. Recorded only,
+ * with what the tool answered and whether the file's content could then be read; nothing is required of it yet.
+ */
+async function askToolForFile(mcp: McpClient, fileProbe: string): Promise<Record<string, unknown>> {
+  const short = (result: ToolResult): string => result.text.replace(/\s+/g, " ").slice(0, 300);
+  try {
+    const opened = await mcp.call("browser_navigate", { url: `file://${fileProbe}` }, 20_000);
+    const read = await mcp.call("browser_snapshot", {}, 20_000);
+    return { refused: opened.isError === true, answer: short(opened), contentRead: read.text.includes("FILE-PROBE-MARK"), snapshot: short(read) };
+  } catch (err) {
+    // A record only: a tool that does not answer must not end the run.
+    return { noAnswer: err instanceof Error ? err.name : "error" };
+  }
 }
 
 /** The ways that need the bare protocol: a new tab opened with an address, `file://`, and a context with its own proxy settings. */
