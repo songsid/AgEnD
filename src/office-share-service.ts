@@ -14,6 +14,7 @@ import { fleetWide, OfficeShareLimiter, OfficeShares, createOfficeShareGateway, 
 import { OFFICE_SHARE_PAGE_CSP, officeSharePage, officeShareStatic } from "./office-share-page.js";
 import { failureOf, type PublicLinkFailure } from "./public-link-progress.js";
 import { PAGE_SHARE_LIMITS, PageShares, pageShareMaxMinutes, type PageShare } from "./page-share.js";
+import { CloudflaredInstallError } from "./tunnel/cloudflared-install.js";
 import { newTunnelSid, type ManagedTunnel } from "./tunnel/manager.js";
 import type { TunnelProvider } from "./tunnel/types.js";
 
@@ -226,7 +227,8 @@ export class OfficeShareService {
       this.deps.log?.("tunnel ready");
       return { ok: true, origin: published.origin };
     } catch (err) {
-      return fail(abort.signal.aborted ? "closed" : "unknown", (err as Error)?.message);
+      // M-5223: an install that failed says why (no build for this computer, no download…), never just "unknown".
+      return fail(abort.signal.aborted ? "closed" : err instanceof CloudflaredInstallError ? failureOf(err.kind) : "unknown", (err as Error)?.message);
     }
   }
 

@@ -60,7 +60,7 @@ const COMPACT_PAGE_LIMIT_MS = 11 * 60_000;
 export function createChatStore(deps) {
   const s = {
     resendOwner: null, resendBusy: new Set(), msgs: {}, drafts: {}, replies: {}, pendingFiles: {}, sending: {}, outgoing: {}, instanceStatus: {}, waking: {},
-    prompts: {}, workingSince: {}, stopping: {}, cancelling: {}, scrollMemo: {}, historyRead: new Set(), gapped: new Set(), allHidden: new Set(), rbBusy: new Set(),
+    prompts: {}, workingSince: {}, stopping: {}, cancelling: {}, scrollMemo: {}, historyRead: new Set(), historyLoaded: new Set(), historyFailed: new Set(), gapped: new Set(), allHidden: new Set(), rbBusy: new Set(),
     pollMine: readPollMine(),
     // #1823 (#1828 review): the server's clock minus this device's. A poll's deadline is the server's; a page whose clock
     // is a few seconds off would count a 10 s poll wrong. Only the server's explicit `clock` sets it (#1830 review): a
@@ -245,6 +245,11 @@ export function createChatStore(deps) {
     s.historyRead.add(name);
     const request = {}; historyRequests.set(name, request);
     const current = () => historyRequests.get(name) === request;
+    // M-5223: a chat never read yet whose read fails says so (historyState), never as a new, empty chat. A chat already
+    // read keeps what it holds, and the next visit reads again.
+    const failed = () => { s.historyRead.delete(name); if (!s.historyLoaded.has(name)) s.historyFailed.add(name); };
+    const before = s.historyFailed.has(name);
+    if (before) changed(name, "history");                                   // a retry: "loading" while it is out
     // M-2260: after a gap, what this chat held when the read began may sit across a hole: the answer replaces it, and
     // only what arrived while the read was out (the live stream) is kept beside it — exactly what a reload would show.
     const stale = s.gapped.has(name) ? new Set((s.msgs[name] || []).map(msgKeyOf)) : null;
@@ -252,7 +257,8 @@ export function createChatStore(deps) {
       const r = await api("GET", `/ui/history?instance=${encodeURIComponent(name)}&limit=${LIVE_HELD}`, undefined, signal);
       if (!current()) return false;
       if (signal?.aborted) { s.historyRead.delete(name); return false; }
-      if (!r || !Array.isArray(r.messages)) { s.historyRead.delete(name); return true; }
+      if (!r || !Array.isArray(r.messages)) { failed(); return true; }
+      s.historyLoaded.add(name); s.historyFailed.delete(name);
       if (typeof r.resendOwner === "string") s.resendOwner = r.resendOwner;
       // Kept even when the person has moved on: the store is page-lived, and the answer belongs to `name`.
       // #2848: a guest's chat whose every message is hidden from it (between agents): its empty chat says so.
@@ -264,8 +270,10 @@ export function createChatStore(deps) {
       } else s.msgs[name] = R().mergeMessages(s.msgs[name], r.messages, 500);
       settleOutgoing(name);
       changed(name, "msgs");
-    } catch { if (current()) s.historyRead.delete(name); /* the live stream still works; the next visit tries again */ }
-    finally { if (current()) historyRequests.delete(name); }
+    } catch { if (current()) { if (signal?.aborted) s.historyRead.delete(name); else failed(); } /* the live stream still works; Retry or the next visit tries again */ }
+    finally {
+      if (current()) { historyRequests.delete(name); if (before || s.historyFailed.has(name)) changed(name, "history"); }
+    }
     void lease;
     return true;
   }
@@ -827,6 +835,8 @@ export function createChatStore(deps) {
     changed(name, "msgs");
     return true;
   }
+  /** M-5223: "failed" — this chat's history could not be read; "loading" — it is being read again; "" otherwise. */
+  function historyState(name) { return !s.historyFailed.has(name) ? "" : historyRequests.has(name) ? "loading" : "failed"; }
   /** Jump to latest while scrolled back past an unloaded newest end: the live chat again, as a first visit reads it. */
   async function backToLatest(name) {
     const p = s.paging[name];
@@ -834,7 +844,7 @@ export function createChatStore(deps) {
     const held = p.held || [];
     bumpGen(name);
     delete s.paging[name];
-    s.historyRead.delete(name);
+    s.historyRead.delete(name); s.historyLoaded.delete(name);   // M-5223: only the held ones are left, so a failed read says so
     s.msgs[name] = R().mergeMessages([], held, 500);
     changed(name, "msgs");
     await openHistory(name);
@@ -993,6 +1003,6 @@ export function createChatStore(deps) {
     uploadFile, send, sendReview, forgetReview, retryOutgoing, resendMessage, canResend, deleteOutgoing, putBackOutgoing, threadRows, addFiles, removeFile, attachPastedText, fileBackAsText, isPasted, setDraft,
     startReply, clearReply, findQuoted, loadOlder, loadNewer, loadAround, backToLatest, pagingState, addToDraft, captureDraft, draftCurrent, clearCapturedDraft, acceptDraft,
     cancelReply, isUser, runCommand, dismissCommand, commandFree, reloadModelMenu,
-    allHidden: (name) => s.allHidden.has(name),
+    allHidden: (name) => s.allHidden.has(name), historyState,
   };
 }
