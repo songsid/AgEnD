@@ -52,3 +52,45 @@ test("no leftover of the dashboard is shown once the fleet is not running, and n
   assert.deepEqual([fine.detail, fine.retryVisible, fine.stateText], ["", false, "Running"]);
   assert.equal(fine.labelTitle, "/scratch/ag · http://127.0.0.1:29411");
 });
+
+test("the page under the bar never says \"opening\" once the dashboard has opened or has failed", () => {
+  const running = (dashboard: Status["dashboard"]): ReturnType<typeof barView> => barView(status({ state: "running", canStop: true, dashboard, dashboardDetail: dashboard === "failed" || dashboard === "signin-page" ? en.signinFailed : "" }), en);
+  // What the leader saw in the narrow-window screenshot of run 6: a failed dashboard under "Opening the dashboard…".
+  assert.equal(running("failed").hint, "The dashboard is not open.");
+  assert.equal(running("failed").detail, en.signinFailed);
+  // Still on its way: the only time "opening" is true.
+  assert.equal(running("closed").hint, en.hint.running);
+  assert.equal(running("opening").hint, en.hint.running);
+  // Showing, as the dashboard or as its sign-in page: the page under it has nothing to add.
+  assert.equal(running("open").hint, "");
+  assert.equal(running("signin-page").hint, "");
+});
+
+test("in every state, the page and the reason's row tell one story", () => {
+  const states = ["stopped", "starting", "running", "stopping", "failed", "foreign", "unclear"] as const;
+  const dashboards = ["closed", "opening", "open", "signin-page", "failed"] as const;
+  let checked = 0;
+  for (const language of ["en", "zh-TW"]) {
+    const strings = stringsFor(language);
+    for (const state of states) {
+      for (const dashboard of dashboards) {
+        for (const detail of ["", "The fleet is still running after it was asked to stop"]) {
+          const view = barView(status({ state, dashboard, detail, dashboardDetail: dashboard === "failed" || dashboard === "signin-page" ? strings.signinFailed : "" }), strings);
+          const what = `${language} ${state} ${dashboard} ${detail ? "with a reason" : ""}`;
+          // "Opening the dashboard" is said only while the fleet runs and the dashboard is still on its way.
+          if (view.hint === strings.hint.running) assert.ok(state === "running" && (dashboard === "closed" || dashboard === "opening"), what);
+          // A failed dashboard is never described as opening, and is always named in the row.
+          if (state === "running" && dashboard === "failed") {
+            assert.equal(view.hint, strings.dashboardNotOpen, what);
+            assert.ok(view.detail.length > 0 && view.retryVisible, what);
+          }
+          // Outside "running" the dashboard is not this page's subject at all.
+          if (state !== "running") assert.ok(view.hint === strings.hint[state] && !view.retryVisible, what);
+          assert.equal(view.stateText, strings.state[state], what);
+          checked += 1;
+        }
+      }
+    }
+  }
+  assert.equal(checked, 2 * 7 * 5 * 2);
+});

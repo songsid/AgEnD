@@ -17,6 +17,8 @@ export interface Strings {
   confirmStopDetail: string;
   cancel: string;
   signinFailed: string;
+  /** What the page says, in place of "opening", once the dashboard has failed to open. */
+  dashboardNotOpen: string;
   retry: string;
 }
 
@@ -42,6 +44,7 @@ const en: Strings = {
   confirmStopDetail: "Every agent in this fleet stops working until you start it again.",
   cancel: "Cancel",
   signinFailed: "The dashboard could not be opened signed in.",
+  dashboardNotOpen: "The dashboard is not open.",
   retry: "Try again",
 };
 
@@ -67,6 +70,7 @@ const zhTW: Strings = {
   confirmStopDetail: "這個 Fleet 裡的所有 agent 都會停止工作，直到你再次啟動。",
   cancel: "取消",
   signinFailed: "無法以已登入的狀態開啟儀表板。",
+  dashboardNotOpen: "儀表板未開啟。",
   retry: "再試一次",
 };
 

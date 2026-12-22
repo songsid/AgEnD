@@ -29,6 +29,7 @@ import { app, BrowserWindow, session, webContents } from "electron";
 import { BAR_HEIGHT, REASON_HEIGHT, SHELL_PAGE, dashboardPartition, registerShellScheme, startShell, type RunningShell } from "../../src/app.js";
 import { loadShellConfig } from "../../src/config.js";
 import { RuntimeError, type DaemonRuntime } from "../../src/daemon-runtime.js";
+import { reasonRowProblems } from "./layout-checks.js";
 
 const run = promisify(execFile);
 /** AgEnD's default port: a real fleet's. The harness refuses to drive anything on it. */
@@ -343,9 +344,12 @@ async function main(): Promise<void> {
           start: { left: rect("start").left, right: rect("start").right }, stop: { left: rect("stop").left, right: rect("stop").right } };
       })()`);
     // The row is the window's width less its padding; the text in it is as wide as its words and fits whole.
-    check("at the smallest window, with a long folder name, the reason has a row as wide as the window and is not cut", box.width <= 640 && box.labelText > 100 && narrow.detailShown && narrow.detail.length > 60
-      && narrow.reasonRoom >= box.width - 40 && narrow.detailWidth > 100 && narrow.detailWidth <= narrow.reasonRoom + 1 && !narrow.detailCut && narrow.detailBottom === BAR_HEIGHT + REASON_HEIGHT,
-      { width: box.width, labelText: box.labelText, shown: narrow.detailShown, text: narrow.detail.length, reasonRoom: narrow.reasonRoom, detailWidth: narrow.detailWidth, cut: narrow.detailCut, detailBottom: narrow.detailBottom });
+    // The judgement is in layout-checks.ts, where the unit tests try it on recorded measurements.
+    const measured = { windowWidth: box.width, labelLength: box.labelText, shown: narrow.detailShown, textLength: narrow.detail.length, rowRoom: narrow.reasonRoom,
+      textWidth: narrow.detailWidth, textCut: narrow.detailCut, rowBottom: narrow.detailBottom, expectedBottom: BAR_HEIGHT + REASON_HEIGHT };
+    const problems = reasonRowProblems(measured);
+    check("at the smallest window, with a long folder name, the reason has a row as wide as the window and is not cut", problems.length === 0, { problems, ...measured });
+    check("the page under the bar says the same as the bar: the dashboard is not open", narrow.hint === "The dashboard is not open." && narrow.detail.includes("could not be opened"), { hint: narrow.hint });
     check("the long folder name is what gets cut short: Try again, Start and Stop are whole, inside the window, and nothing lies over anything",
       box.retry.shown && box.label.right <= box.retry.left + 1 && box.retry.right <= box.start.left + 1 && box.start.right <= box.stop.left + 1 && box.stop.right <= box.width
       && box.retry.right - box.retry.left >= 60 && box.stop.right - box.stop.left >= 60, box);

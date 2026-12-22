@@ -32,6 +32,18 @@ export interface BarView {
   retryVisible: boolean;
 }
 
+/**
+ * The sentence in the middle of the window. It must never contradict the reason's row above it: while the fleet runs,
+ * "opening the dashboard" is said only while that is what is happening. Once the dashboard is showing (its own page
+ * or its sign-in page) the page under it says nothing, and once it has failed the page says so.
+ */
+function hintFor(status: Status, strings: Strings): string {
+  if (status.state !== "running") return strings.hint[status.state];
+  if (status.dashboard === "failed") return strings.dashboardNotOpen;
+  if (status.dashboard === "open" || status.dashboard === "signin-page") return "";
+  return strings.hint.running;
+}
+
 export function barView(status: Status, strings: Strings): BarView {
   const dashboardTrouble = status.state === "running" && (status.dashboard === "failed" || status.dashboard === "signin-page");
   return {
@@ -43,7 +55,7 @@ export function barView(status: Status, strings: Strings): BarView {
     // moment after Start when no fleet process exists yet, and neither is offered while anything is in doubt.
     startEnabled: status.canStart,
     stopEnabled: status.canStop,
-    hint: strings.hint[status.state],
+    hint: hintFor(status, strings),
     detail: status.detail !== "" ? status.detail : dashboardTrouble ? status.dashboardDetail : "",
     retryVisible: dashboardTrouble,
   };
