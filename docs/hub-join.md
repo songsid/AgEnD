@@ -60,9 +60,10 @@ The page says what happened and what to do. The most common messages:
 | "*Hub*" does not accept organization-account connections yet. | Ask the Hub administrator to turn them on. |
 | The Hub and this Fleet need different host names. | The Hub and your AgEnD must have different host names; a different port is not enough. |
 | "*Hub*" presents a different identity than before. | Nothing was connected. Check with your Hub administrator before you choose **Replace saved Hub identity**. |
-| Your organization account may not connect a Fleet. | Ask your Hub administrator to add you (or one of your groups). |
+| Your organization account may not connect a Fleet. | Ask your Hub administrator to add you (or one of your groups). If you used an individual invitation, it works for 10 minutes: ask for a new one. |
 | You have reached the limit of connected Fleets. | Revoke one of your Fleets on the Hub first. |
-| The Hub is handling other connections and will retry shortly. | Nothing to do; it tries again by itself. |
+| The Hub can't take another connection right now. | The attempt is still waiting. If it stays for a few minutes, ask your Hub administrator. |
+| The Hub couldn't take this connection, and this attempt has stopped. | Waiting won't help: use **Recover this connection** or **Cancel connection**. |
 | This attempt timed out and nothing was created. | Press **Sign in with organization account** again. |
 | Another connection with a pairing code is still in progress for you. | Finish or stop it on the Hub first. |
 | The result could not be confirmed. | Choose **Check again**. Do not start again. |

@@ -2098,8 +2098,7 @@ export function handleSettingsRequest(
   }
 
   if (method === "PUT" && path === "/api/settings/fleet/web") {
-    // #1620: never over the temporary public link — refused before the body is read (the confirmation gate refuses it
-    // first; this is the second wall, for any path that reaches the handler without it).
+    // M-3278: an admin session's over the public link too (before, #1620 refused it there).
     if (!cfg) { json(res, 503, { error: "fleet not loaded" }); return true; }
     // #1920 phase 3: room for guest lists (open_instances, narrow — up to 200 names each); the gate reads up to 512 KiB.
     readBody(req, 256 * 1024).then(buf => {
