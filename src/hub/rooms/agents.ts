@@ -46,6 +46,9 @@ interface Delivery {
 }
 interface Member { id: string; subject: string; joined_sequence: number; owner_at_join: string | null }
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
+/** M-5127: a delivery the live link already took is sent again only when due: after as long as it had waited when last
+ * sent, at least 30 s and at most 10 min (30 s, 30 s, 60 s, 2 min, 4 min … 10 min), not every 30 s until its expiry. */
+const RESEND_MIN_MS = 30_000, RESEND_MAX_MS = 10 * 60_000;
 const pending = (d: Delivery) => d.state === "queued" || d.state === "sent";
 const reactionAnswered = (d: Delivery) => d.state === "answered" && d.reason_code === "acknowledged-by-reaction" && !d.answer_id;
 /**
@@ -329,8 +332,12 @@ export class HubRoomAgents {
       return { id: row.id, offset: input.offset, total: chunk.total, sha256: row.sha256, data: chunk.data.toString("base64") };
     }, permit);
   }
-  private async permission(d: Delivery, link: HubLinkContext) {
-    const ctx = { requestId: d.id, current: () => this.live() && link.current() && this.links.get(link.fleetId) === link };
+  private async permission(d: Delivery, link: HubLinkContext, resend = false) {
+    // M-5127: a re-send of a delivery this link already took re-checks every permission, but an unchanged "allowed" is not
+    // recorded again (each re-send wrote one audit and one group-event row per check: 81% of them). A denial, a held
+    // decision or a changed resource is still recorded, and the first dispatch on a link records as before.
+    const ctx = { requestId: d.id, current: () => this.live() && link.current() && this.links.get(link.fleetId) === link,
+      ...(resend ? { listingRead: true as const } : {}) };
     const target = await this.core.groupExposure(d.exposure_id, d.source_exposure_id && !d.on_behalf ? null : personFromString(d.asker), ctx);
     const source = d.source_exposure_id ? await this.core.groupExposure(d.source_exposure_id, null, ctx) : undefined;
     return { assertCurrent: () => { target.assertCurrent(); source?.assertCurrent(); } };
@@ -415,15 +422,16 @@ export class HubRoomAgents {
     const link = this.links.get(fleetId), transport = this.core.deps.transport();
     if (!link || !this.supports(link) || !transport) return false;
     const rows = this.core.atomic(db => link.features.has(HUB_ROOM_CONTEXT_CAPABILITY)
-      ? db.prepare(`SELECT d.* FROM hub_room_deliveries d WHERE fleet_id=? AND state IN ('queued','sent') AND payload_redacted=0 AND COALESCE(reason_code,'')<>'finished-without-answer' AND (sent_epoch<>? OR last_sent_at<=?)
+      ? db.prepare(`SELECT d.* FROM hub_room_deliveries d WHERE fleet_id=? AND state IN ('queued','sent') AND payload_redacted=0 AND COALESCE(reason_code,'')<>'finished-without-answer' AND (sent_epoch<>? OR last_sent_at<=?-MIN(?,MAX(?,last_sent_at-created_at)))
           AND (context_generation IS NULL OR EXISTS(SELECT 1 FROM hub_room_context_generations g WHERE g.exposure_id=d.exposure_id AND g.generation=d.context_generation AND g.link_epoch=?))
-          ORDER BY created_at,d.rowid LIMIT 64`).all(fleetId,link.linkEpoch,this.core.now()-30_000,link.linkEpoch) as Delivery[]
-      : db.prepare("SELECT * FROM hub_room_deliveries WHERE fleet_id=? AND state IN ('queued','sent') AND payload_redacted=0 AND COALESCE(reason_code,'')<>'finished-without-answer' AND (sent_epoch<>? OR last_sent_at<=?) ORDER BY created_at,rowid LIMIT 64").all(fleetId,link.linkEpoch,this.core.now()-30_000) as Delivery[]);
+          ORDER BY created_at,d.rowid LIMIT 64`).all(fleetId,link.linkEpoch,this.core.now(),RESEND_MAX_MS,RESEND_MIN_MS,link.linkEpoch) as Delivery[]
+      : db.prepare("SELECT * FROM hub_room_deliveries WHERE fleet_id=? AND state IN ('queued','sent') AND payload_redacted=0 AND COALESCE(reason_code,'')<>'finished-without-answer' AND (sent_epoch<>? OR last_sent_at<=?-MIN(?,MAX(?,last_sent_at-created_at))) ORDER BY created_at,rowid LIMIT 64").all(fleetId,link.linkEpoch,this.core.now(),RESEND_MAX_MS,RESEND_MIN_MS) as Delivery[]);
     for (const d of rows) {
       if (!this.live() || !this.supports(link) || this.links.get(fleetId) !== link) return false;
       try {
         if (!await this.core.eligible(personFromString(d.asker)) || !await this.core.eligible(personFromString(d.owner))) continue;
-        const permit = await this.permission(d, link);
+        const resend = d.state === "sent" && d.sent_epoch === link.linkEpoch;
+        const permit = await this.permission(d, link, resend);
         const payload = this.core.atomic(db => {
           const current = db.prepare("SELECT * FROM hub_room_deliveries WHERE id=?").get(d.id) as Delivery;
           const e = readExposure(db, d.exposure_id);
@@ -467,7 +475,7 @@ export class HubRoomAgents {
           });
         }
         if (!this.live()) return false;
-        this.update(d);
+        if (!resend) this.update(d);   // M-5127: a re-send changes nothing a tab shows
       } catch { /* A failed/unknown operational read holds this exact target until its deadline or a fresh retry. */ }
     }
     return true;
