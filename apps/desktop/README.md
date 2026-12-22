@@ -91,8 +91,6 @@ anywhere else. It needs the repository built (`npm ci && npm run build` at the r
 npm run test:e2e  # test/e2e/docker-run.sh; results and screenshots in out/e2e/
 ```
 
-On the shared development host a container run waits for the coordinator's GO and runs under `agend-lock rig --`.
-
 The container has no network but loopback and none of this computer's home. It sees only the built parts the run
 reads, read-only, and can write only to `out/e2e/`. It has no capabilities and is removed when the run ends.
 
