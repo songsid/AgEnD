@@ -2818,8 +2818,11 @@ export class Daemon extends EventEmitter {
     const next: QueuedHandoff = { ...entry, holder, redeliveries: entry.redeliveries + 1 };
     try { this.handoffStore().put(next); }
     catch (err) { this.logger.warn({ err, handoff: entry.id }, "Could not update a queued hand-off record; not redelivered now"); return "skipped"; }
-    // Never a fresh receipt: the person's receipt was settled by the first write.
-    const { human_receipt_id: _r, human_owner_key: _o, human_daemon_owner: _d, human_wire_sha256: _w, ...meta } = entry.meta;
+    // Never a fresh receipt: the person's receipt was settled by the first write. #5738: nor the old CLI's one-time prepare
+    // token (a message held before its first write still carries it): this daemon has no such preparation, and the write
+    // would throw "Human delivery preparation is unavailable" and drop the message (MSG-3 in the #5738 rig).
+    const { human_receipt_id: _r, human_owner_key: _o, human_daemon_owner: _d, human_wire_sha256: _w, human_prepare_token: _t, ...meta } = entry.meta;
+    if (_t !== undefined) this.logger.info({ handoff: entry.id }, "Kept message sent again without the previous CLI's one-time prepare token (held before its first write)");
     this.pushChannelMessage(entry.content, { ...meta, handoff_redelivery: entry.id,
       handoff_redeliveries: String(next.redeliveries), handoff_holder: next.holder, signin_held_at: String(firstAt) }, undefined, epoch);
     return "redelivered";
@@ -3955,8 +3958,10 @@ export class Daemon extends EventEmitter {
       try { this.handoffStore().put(next); }
       catch (err) { this.logger.warn({ err, handoff: entry.id }, "Could not update a queued hand-off record; not redelivered now"); continue; }
       redelivered++;
-      // The person's receipt was settled by the first write: the redelivery carries its marker, not its receipt binding.
-      const { human_receipt_id: _r, human_owner_key: _o, human_daemon_owner: _d, human_wire_sha256: _w, ...meta } = entry.meta;
+      // The person's receipt was settled by the first write: the redelivery carries its marker, not its receipt binding,
+      // nor the gone CLI's one-time prepare token (#5738).
+      const { human_receipt_id: _r, human_owner_key: _o, human_daemon_owner: _d, human_wire_sha256: _w, human_prepare_token: _t, ...meta } = entry.meta;
+      if (_t !== undefined) this.logger.info({ handoff: entry.id }, "Queued hand-off sent again without the previous CLI's one-time prepare token");
       this.pushChannelMessage(entry.content, { ...meta, handoff_redelivery: entry.id,
         handoff_redeliveries: String(next.redeliveries), handoff_holder: next.holder }, undefined, epoch);
     }
