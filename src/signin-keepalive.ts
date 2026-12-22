@@ -22,7 +22,8 @@
  * - Antigravity (AGEND-119): `agy models` renews the access token (an hour) by itself when it is within about five minutes of expiry or past it (measured with a planted copy of a token file: 8 minutes left
  *   → untouched, 3 minutes left → renewed to 60, expired → renewed to 60), and prints "Please sign in" with exit 1 when the login can no longer be used. Whether it renewed is read back from the token
  *   file (`expiry` moved); a refresh Google refused is read from agy's own answer. Its refresh token is not single-use (Google does not rotate it), so a run beside a running agent cannot take that agent's
- *   login — but the same rule applies as for the others: a sign-in in use is left alone (its use keeps it renewed). The access token lasts an hour and the usage row needs one that has not lapsed, so
+ *   login. #5741: so a sign-in that only running agents use is renewed beside them (each agent's agy renews its own copy once its renewal has replaced the link to the shared file, so their use
+ *   does not keep the shared file renewed); a start or a sign-in under way still leaves it alone. The access token lasts an hour and the usage row needs one that has not lapsed, so
  *   a switched-on Antigravity sign-in is looked at every five minutes and `agy models` runs only when its token is within six minutes of lapsing (about once an hour), not once a day.
  *
  * Never: a token value read out of a file (only dates, booleans and a plan name leave the readers), any CLI output
@@ -415,7 +416,7 @@ export interface KeepAliveDeps {
   homeOf(backend: KeepAliveBackend, profile: string | null): string | null;
   /**
    * A run's admission, decided at once: "in_use" when an agent or ClassicBot room is starting or running on this sign-in
-   * (or who does cannot be read) or a sign-in for it runs; "busy" when the shared login window is held; else a hold that
+   * (or who does cannot be read) or a sign-in for it runs — for Antigravity (#5741), running agents alone do not count; "busy" when the shared login window is held; else a hold that
    * keeps the window, keeps agents from starting on this sign-in, and counts as an account writer until `release()`.
    */
   acquire(backend: KeepAliveBackend, profile: string | null): KeepAliveHold | "in_use" | "busy";
@@ -614,7 +615,9 @@ export class SignInKeepAlive {
       // Antigravity is looked at every five minutes: a token that is not due is a read and nothing else — no hold, no record, no log, no page update (the first look, or one asked for, records once).
       if (e.backend === "antigravity" && !opts.force && !opts.only && e.record) {
         const m = readAntigravityStoreMeta(home);
-        if (m.state === "ok" && m.hasRefresh && m.expiresAt !== undefined && m.expiresAt > now + AGY_DUE_AHEAD_MS) continue;
+        // #5741: one last found in use is admitted again even when not due, so its "in use" line (a start, a sign-in, or a
+        // record from before running agents stopped counting) does not stay up for the rest of the token's hour.
+        if (m.state === "ok" && m.hasRefresh && m.expiresAt !== undefined && m.expiresAt > now + AGY_DUE_AHEAD_MS && e.record.outcome !== "in_use") continue;
         // A run that failed (or that agy answered "Please sign in") is not repeated for AGY_BACKOFF_MS (nothing is started, held or recorded meanwhile).
         if ((e.record.outcome === "transient" || e.record.outcome === "needs_sign_in") && e.record.lastAt !== undefined && now - e.record.lastAt < AGY_BACKOFF_MS && e.record.lastAt <= now) continue;
       }

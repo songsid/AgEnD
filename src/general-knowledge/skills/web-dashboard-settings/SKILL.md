@@ -131,7 +131,7 @@ card offers, and what it means:
   ones until the check is done. A named account's folder must be on the same drive as the CLI's home. A computer's row
   shows no usage.
 - **Keep connection alive** (per account, **off** until a person turns it on): runs `agy models` about once an hour when
-  the token is about to lapse, never while an agent uses it; the setting says so, and it is the user's consent to that
+  the token is about to lapse, also while agents use it (each agent renews only its own copy, #5741); the setting says so, and it is the user's consent to that
   background activity — never turn it on for someone.
 - **Limits today.** `/login agy` in chat is still **not** supported (it is declined; only the dashboard connects agy), and
   chat `/login <backend> <profile>` does not cover agy accounts. The first-install page is unchanged. The first start of
