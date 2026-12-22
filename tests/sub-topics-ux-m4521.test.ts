@@ -219,7 +219,10 @@ describe("items 3 and 11: the chat ⋯ menu", () => {
     const c = child("open", 1, "計畫");
     const { sub } = await load([parent, c], "zh-TW");
     const items = sub.subTopicMenuItems("fleet-lead-sub1", c, [parent, c], {});
-    expect(items.map((i: any) => [i.key, i.label])).toEqual([["subTopicUp", "回到 Lead"], ["subTopicArchive", "封存子主題"]]);
+    expect(items.map((i: any) => [i.key, i.label])).toEqual([["subTopicUp", "回到 Lead"], ["subTopicArchive", "封存子主題"], ["subTopicKeepOpen", "保持開啟"]]);
+    // #5733: Keep open is a checkbox item showing the child's state.
+    expect(items[2]).toMatchObject({ checkbox: true, checked: false });
+    expect(sub.isSubTopicMenuItem(items[2])).toBe(true);
     items[0].onSelect();
     expect((mounted.at(-1) as any).window.location.pathname).toBe("/ui/chat/fleet-lead");
     expect(sub.subTopicMenuItems("fleet-lead-sub1", child("archived"), [parent], {}).map((i: any) => i.key)).toEqual(["subTopicUp"]);

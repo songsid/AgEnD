@@ -3915,7 +3915,7 @@ export function handleWebRequest(
     });
     return true;
   }
-  const subTopicAction = /^\/ui\/sub-topics\/(start|close|reopen|proposal|pending)$/.exec(path);
+  const subTopicAction = /^\/ui\/sub-topics\/(start|close|reopen|proposal|pending|keep|reminder)$/.exec(path);
   if (method === "POST" && subTopicAction) {
     const admission = adminAdmissionOf(req, url, ctx);
     if (!admission || guestRequestOf(req)) { req.resume(); json(res, 403, { error: "admin_only" }); return true; }
@@ -3954,6 +3954,15 @@ export function handleWebRequest(
           }
           case "close": { const child = name("child"); if (!child) { json(res, 400, { error: "child required" }); return; } done(ctl.close(child)); return; }
           case "reopen": { const child = name("child"); if (!child) { json(res, 400, { error: "child required" }); return; } done(await ctl.reopen(child)); return; }
+          // #5733: Keep open on or off (an open child, Fleet admins only, as for archive).
+          case "keep": { const child = name("child"); if (!child || typeof b.keep !== "boolean") { json(res, 400, { error: "child and keep (true or false) required" }); return; } done(ctl.setKeepOpen(child, b.keep)); return; }
+          // #5733 (Prism on #5735): the idle reminder card's own buttons, with the stretch the card was for.
+          case "reminder": {
+            const child = name("child"), action = b.action, stretch = typeof b.stretch === "string" && b.stretch.length <= 40 ? b.stretch : "";
+            if (!child || !stretch || (action !== "keep" && action !== "archive")) { json(res, 400, { error: "child, stretch and action (keep or archive) required" }); return; }
+            done(ctl.answerIdleReminder(child, stretch, action));
+            return;
+          }
           case "proposal": {
             const parent = name("parent"), id = typeof b.id === "string" ? b.id : "", action = b.action;
             if (!parent || !id || (action !== "start" && action !== "decline")) { json(res, 400, { error: "parent, id and action (start or decline) required" }); return; }

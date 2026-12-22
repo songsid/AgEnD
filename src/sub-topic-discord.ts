@@ -168,6 +168,12 @@ export class SubTopicDiscord {
     return undefined;
   }
 
+  /** #5733: the child's live thread (its starter), when this binding still owns it on this route. */
+  threadOf(name: string, route: ChildRoute): string | undefined {
+    const b = this.bindings.get(name);
+    return b?.starter && this.ownsThread(name, route, b.starter) ? b.starter : undefined;
+  }
+
   ownsThread(name: string, route: ChildRoute, id: string): boolean {
     const b = this.bindings.get(name);
     return !!b && b.starter === id && !!b.first && !b.closed && !b.closing && matches(b, route) && route.current();

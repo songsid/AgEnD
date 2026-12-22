@@ -49,6 +49,9 @@ For a Fleet agent or ClassicBot room with a linked Discord text channel, Share t
   without a conclusion. After 30 days since the last activity, AgEnD removes it if its folder is clean,
   or asks you first about uncommitted changes. Older archives keep their original 30 days from archive. A cap refusal
   in the web form names the sub-topic idle longest, with an Open link.
+- Keep open (#5733): a Fleet admin can turn on Keep open in a sub-topic's ⋯ menu. It is then never archived or
+  removed for being idle (it still pauses after 2 hours and counts toward the limits). Otherwise, at 6 days idle,
+  its chat (and its Discord thread when shared) gets one reminder with Keep open / Archive now.
 
 ## The branch: folder, brief, compare, close
 

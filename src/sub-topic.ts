@@ -16,6 +16,8 @@ export const SUB_TOPIC_OPEN_PER_FLEET = 10;
 export const SUB_TOPIC_ARCHIVED_PER_AGENT = 20;
 export const SUB_TOPIC_IDLE_PAUSE_MS = 2 * 3600_000;
 export const SUB_TOPIC_IDLE_ARCHIVE_MS = 7 * 24 * 3600_000;
+/** #5733: one reminder a day before the idle archive, with Keep open / Archive now. */
+export const SUB_TOPIC_IDLE_REMIND_MS = 6 * 24 * 3600_000;
 /** Minimum time to reopen after a late sweep, independent of the idle archive threshold. */
 export const SUB_TOPIC_MIN_ARCHIVE_MS = 7 * 24 * 3600_000;
 export const SUB_TOPIC_RETENTION_MS = 30 * 24 * 3600_000;
@@ -61,13 +63,22 @@ export interface SubTopicRecord {
   archived_by?: "close" | "idle" | "orphan";
   /** A person chose Keep on the uncommitted-work card: retention leaves it (§8). */
   keep?: true;
+  /** #5733: a Fleet admin's Keep open (an open child only): the idle archive skips it, so retention never reaches it.
+   *  The 2-hour pause still applies and it still counts toward the open caps. Cleared when it is archived. */
+  keep_open?: true;
+  /** #5733: ISO time Keep open was turned off: idle is counted from it at the earliest (the clock restarts). */
+  idle_from?: string;
+  /** #5733: the last activity (ISO) the idle reminder was posted for: once per idle stretch. */
+  reminded_for?: string;
+  /** #5733: the reminder's Discord message in the child's thread, so only that message's buttons answer it. */
+  reminder_message?: { adapterId: string; chatId: string; threadId: string; messageId: string };
   /** Phase 2 (§4.1), reserved: the sub task card this child is bound to. Phase 1 never sets it. */
   card?: string;
 }
 
 /** When a child was last active, as idle and the caps count it: its activity, else when it was started or reopened. */
 export function activeSince(record: SubTopicRecord, lastActivity: number): number {
-  return Math.max(lastActivity, Date.parse(record.reopened_at ?? record.started_at) || 0);
+  return Math.max(lastActivity, Date.parse(record.reopened_at ?? record.started_at) || 0, Date.parse(record.idle_from ?? "") || 0);
 }
 
 /** What a child is refused, whatever its tool set (§12): creating agents (E4) and sub-topics of its own (E3). */

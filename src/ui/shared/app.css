@@ -1031,6 +1031,8 @@ html:has(.shell), html:has(.shell) body { overflow: hidden; }
 .sub-topic-notice { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 8px 16px; color: var(--text-2); }
 .sub-topic-notice p { margin: 0; }
 .sub-topic-of { display: inline-flex; gap: 6px; align-items: center; }
+/* #5733: Keep open is on: the header says so, quietly. */
+.sub-topic-of .sub-topic-kept { color: var(--text-2); font-size: var(--fs-xs); }
 /* M-4521: a refusal's words with Open on the idle sub-topic (the form, the archived notice); the form's folder note, folded. */
 .sub-topic-refusal { margin: 0; }
 .sub-topic-notice .sub-topic-refusal { flex-basis: 100%; }
