@@ -175,6 +175,12 @@ and from the person's own browser, and it is **off until a person turns it on**.
 
 ### What this does and does not keep apart
 
+**Who should get a browser:** only an agent that may already use this computer with the person's own rights. The
+browser runs as the person, and the protocol that drives it controls everything about it. For an agent whose file
+access is limited, turning on a browser removes that limit: see "Local files" below. A real limit would mean running
+the agent's browser with less access than the person has (another user, a container, the system's own sandboxing),
+which this prototype does not do.
+
 - **Kept out:** web pages (they cannot send the header, and carry an `Origin`), other users of the computer (the
   file's mode), and the dashboard.
 - **Not kept apart: programs of the same person.** Anything that runs as the person, another agent included, can read
@@ -194,8 +200,10 @@ and from the person's own browser, and it is **off until a person turns it on**.
 - **What that does not stop, measured:** the command behind every upload (`DOM.setFileInputFiles`) takes a file's
   path, not an address. Through every door, the guard included, it put a file of this computer into a page's file
   field, and the page's script read it. Playwright's own upload uses that command, so it is not refused. Treat local
-  files as **readable** by an agent that goes around its tool. Paths are also taken by the commands for downloads
-  (where a file is written) and for dragging files onto a page; those were not tried.
+  files as **readable** by an agent that goes around its tool. Paths are also taken by the command that drags files
+  onto a page, and by the one that names the folder downloads are written to. The second is a way to **write**: a
+  file of the agent's choice in a folder of its choice, such as one whose files are run at sign-in. The container
+  test records what both do.
 - **What the door passes on is what it read.** Each command is taken apart, judged, and written out again before it
   goes to the browser; anything that is not a command is dropped. The browser never gets the client's own bytes, so
   it cannot read a message differently from how it was judged.

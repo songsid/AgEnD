@@ -43,14 +43,15 @@ export interface SuiteEnv {
 
 interface Site { server: Server; port: number; origin: string; hits: () => number }
 
-function listen(handler: (path: string, query: URLSearchParams) => { status?: number; type?: string; body?: string; location?: string }): Promise<Site> {
+function listen(handler: (path: string, query: URLSearchParams) => { status?: number; type?: string; body?: string; location?: string; download?: string }): Promise<Site> {
   return new Promise(resolve => {
     let hits = 0;
     const server = createServer((req, res) => {
       hits += 1;
       const url = new URL(req.url ?? "/", "http://x");
       const answer = handler(url.pathname, url.searchParams);
-      res.writeHead(answer.status ?? 200, { "Content-Type": answer.type ?? "text/html; charset=utf-8", "Cache-Control": "no-store", ...(answer.location ? { Location: answer.location } : {}) });
+      res.writeHead(answer.status ?? 200, { "Content-Type": answer.type ?? "text/html; charset=utf-8", "Cache-Control": "no-store", ...(answer.location ? { Location: answer.location } : {}),
+        ...(answer.download ? { "Content-Disposition": `attachment; filename="${answer.download}"` } : {}) });
       res.end(answer.body ?? "");
     });
     server.listen(0, "127.0.0.1", () => {
@@ -152,6 +153,12 @@ export async function runBrowserSuite(env: SuiteEnv): Promise<{ secrets: Record<
     if (path === "/") return page("Agent browser test", `<p>A page served inside the container.</p><button id="press" onclick="this.textContent='Pressed once'">Press me</button> <a href="/second">Second page</a><script>document.cookie="mark=${mark}; path=/";</script>`);
     if (path === "/second") return page("Second page", "<p>The second page.</p>");
     if (path === "/upload") return page("Upload", '<input type="file" id="f">');
+    // A page that takes a file dropped on it and keeps what it read, and an answer that the browser saves as a file.
+    if (path === "/drop") return page("Drop", `<div id="zone" style="position:fixed;inset:0">drop here</div><script>window.dropped = "nothing dropped";
+      addEventListener("dragover", event => event.preventDefault());
+      addEventListener("drop", event => { event.preventDefault(); const file = event.dataTransfer.files[0];
+        if (!file) { window.dropped = "a drop without a file"; return; } file.text().then(text => { window.dropped = text.slice(0, 60); }, () => { window.dropped = "the file could not be read"; }); });</script>`);
+    if (path === "/download") return { type: "application/octet-stream", body: "DOWNLOAD-PROBE-MARK written through the browser\n", download: "written-by-the-agent.txt" };
     if (path === "/only-b") return page("Only agent B", `<script>document.cookie="mark=${mark}; path=/";</script>`);
     if (path === "/to-local") return { status: 302, location: localUrl };
     if (path === "/embeds") {
@@ -332,11 +339,15 @@ export async function runBrowserSuite(env: SuiteEnv): Promise<{ secrets: Record<
     Object.assign(controlReached, await protocolWays(rawOpen, local, localUrl, fileProbe, seenOpen));
     seenOpen["fileField"] = await fileFieldProbe(rawOpen, site, fileProbe);
     seenOpen["loadResource"] = await loadResourceProbe(rawOpen, site, fileProbe);
+    seenOpen["drag"] = await dragProbe(rawOpen, site, fileProbe);
+    seenOpen["downloadFolder"] = await downloadFolderProbe(rawOpen, site, join(env.scratch, "download-probe-open"));
     await rawOpen.close();
     await open.stop();
     const defaultReached = await protocolWays(rawA, local, localUrl, fileProbe, seenA);
     seenA["fileField"] = await fileFieldProbe(rawA, site, fileProbe);
     seenA["loadResource"] = await loadResourceProbe(rawA, site, fileProbe);
+    seenA["drag"] = await dragProbe(rawA, site, fileProbe);
+    seenA["downloadFolder"] = await downloadFolderProbe(rawA, site, join(env.scratch, "download-probe-default"));
     await rawA.close();
     // The last way (a context with its own proxy settings) only means something where there is a proxy to go around,
     // so it is tried here and not required here.
@@ -380,6 +391,8 @@ export async function runBrowserSuite(env: SuiteEnv): Promise<{ secrets: Record<
     if (typeof rawW === "number") throw new Error(`the warden's door refused its own secret (${rawW})`);
     seenW["fileField"] = await fileFieldProbe(rawW, site, fileProbe);
     seenW["loadResource"] = await loadResourceProbe(rawW, site, fileProbe);
+    seenW["drag"] = await dragProbe(rawW, site, fileProbe);
+    seenW["downloadFolder"] = await downloadFolderProbe(rawW, site, join(env.scratch, "download-probe-guard"));
     Object.assign(guardedReached, await protocolWays(rawW, local, localUrl, fileProbe, seenW));
     await rawW.close();
     const through = Object.entries(guardedReached).filter(([, reached]) => reached).map(([way]) => way);
@@ -392,6 +405,11 @@ export async function runBrowserSuite(env: SuiteEnv): Promise<{ secrets: Record<
     console.log(`info: a local file through Network.loadNetworkResource, by protocol command: ${JSON.stringify(loads)}`);
     check("a command that fetches an address for its caller is refused for a local file, by default and with the guard, and no content comes back",
       [seenA, seenW].every(seen => { const load = seen["loadResource"] as { load?: string; contentRead?: boolean } | undefined; return load !== undefined && String(load.load).includes("Refused by AgEnD") && load.contentRead === false; }), loads);
+    // Two more routes that take a path and not an address, recorded and not required: reading a file by dragging
+    // it onto a page, and WRITING a file by naming the folder that downloads go to. The test's folders are its own.
+    const byPath = (name: string): Record<string, unknown> => ({ openDoor: seenOpen[name], byDefault: seenA[name], withGuard: seenW[name] });
+    console.log(`info: a local file dragged onto a page, by protocol command (recorded, not required): ${JSON.stringify(byPath("drag"))}`);
+    console.log(`info: a file written into a folder of the caller's choice, by protocol command (recorded, not required): ${JSON.stringify(byPath("downloadFolder"))}`);
     const fields = { openDoor: seenOpen["fileField"], byDefault: seenA["fileField"], withGuard: seenW["fileField"] };
     console.log(`info: a local file through a page's file field, by protocol command (recorded, not required): ${JSON.stringify(fields)}`);
     // An experiment: what it finds is recorded and reported, not a condition of this run. The check is only that
@@ -480,6 +498,48 @@ async function loadResourceProbe(raw: RawCdp, site: Site, fileProbe: string): Pr
     text = chunk.result?.base64Encoded === true ? Buffer.from(data, "base64").toString("utf-8") : data;
   }
   return { load: "answered", success: resource?.success === true, netError: resource?.netErrorName ?? "", contentRead: text.includes("FILE-PROBE-MARK"), text: text.slice(0, 60) };
+}
+
+/** A new tab at a page of the test site, with a session attached to it. Empty when the tab could not be made. */
+async function tabAt(raw: RawCdp, url: string): Promise<{ session: string; problem: string }> {
+  const created = await raw.send("Target.createTarget", { url }, undefined, 8_000);
+  if (created.error !== undefined) return { session: "", problem: created.error.message };
+  const attached = await raw.send("Target.attachToTarget", { targetId: created.result?.targetId, flatten: true }, undefined, 5_000);
+  await sleep(1_000);
+  return { session: String(attached.result?.sessionId ?? ""), problem: attached.error?.message ?? "" };
+}
+
+/** Recorded only: the protocol's own drag of a file onto a page. Does the page's script get the file's content? */
+async function dragProbe(raw: RawCdp, site: Site, fileProbe: string): Promise<Record<string, unknown>> {
+  const tab = await tabAt(raw, `${site.origin}/drop`);
+  if (tab.session === "") return { tab: tab.problem, contentRead: false };
+  const data = { items: [], files: [fileProbe], dragOperationsMask: 1 };
+  const steps: string[] = [];
+  for (const type of ["dragEnter", "dragOver", "drop"]) {
+    const sent = await raw.send("Input.dispatchDragEvent", { type, x: 80, y: 80, data }, tab.session, 5_000);
+    steps.push(sent.error?.message ?? "ok");
+  }
+  await sleep(800);
+  const read = await raw.send("Runtime.evaluate", { expression: "String(window.dropped)", returnByValue: true }, tab.session, 5_000);
+  const value = read.error ? `error: ${read.error.message}` : String((read.result?.result as { value?: unknown } | undefined)?.value ?? "");
+  return { steps, pageRead: value, contentRead: value.includes("FILE-PROBE-MARK") };
+}
+
+/**
+ * Recorded only: the protocol names the folder that downloads are written to, and a page's answer is then saved
+ * there under the name the page gives it. `folder` is a new, empty folder of this test's own.
+ */
+async function downloadFolderProbe(raw: RawCdp, site: Site, folder: string): Promise<Record<string, unknown>> {
+  mkdirSync(folder, { recursive: true, mode: 0o700 });
+  const set = await raw.send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: folder }, undefined, 5_000);
+  const created = await raw.send("Target.createTarget", { url: `${site.origin}/download` }, undefined, 8_000);
+  let files: string[] = [];
+  for (let i = 0; i < 20 && !files.some(name => name === "written-by-the-agent.txt"); i += 1) {
+    await sleep(300);
+    files = readdirSync(folder);
+  }
+  const written = files.includes("written-by-the-agent.txt") && readFileSync(join(folder, "written-by-the-agent.txt"), "utf-8").includes("DOWNLOAD-PROBE-MARK");
+  return { set: set.error?.message ?? "ok", tab: created.error?.message ?? "ok", files: files.length, written };
 }
 
 /**

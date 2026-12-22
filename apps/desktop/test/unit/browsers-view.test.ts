@@ -87,12 +87,12 @@ test("both languages have every word of the panel, and the confirmation says wha
   assert.match(enWords.confirmDetail, /any website/);
   assert.match(enWords.confirmDetail, /services on this computer/);
   assert.match(enWords.confirmDetail, /"Read only" cannot be enforced/);
-  assert.match(enWords.confirmDetail, /It can also use any account you sign in to in that browser\./);
+  assert.match(enWords.confirmDetail, /An agent that works around its tool could also read or change your files\. It can also use any account you sign in to in that browser\./);
   assert.match(enWords.confirmDetail, /Turn it off to end this\.$/);
   assert.match(zh.confirmDetail, /任何網站/);
   assert.match(zh.confirmDetail, /這台電腦上的服務/);
   assert.match(zh.confirmDetail, /無法強制「唯讀」/);
-  assert.match(zh.confirmDetail, /你在那個瀏覽器登入的帳號，它也能使用。/);
+  assert.match(zh.confirmDetail, /Agent 若繞過自己的工具，還可能讀取或更改你的檔案。你在那個瀏覽器登入的帳號，它也能使用。/);
   assert.match(zh.confirmDetail, /關閉瀏覽器即可停止。$/);
   // AgEnD writes "Agent" in Chinese, in every text of the shell.
   assert.doesNotMatch(JSON.stringify(stringsFor("zh-TW")).replaceAll("{agent}", ""), /agent/);
