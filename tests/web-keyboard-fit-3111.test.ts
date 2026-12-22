@@ -650,7 +650,8 @@ describe("M-5152: a keyboard's gap never outlives the keyboard (back from the ap
   it("the field lost while away with no focusout, the view unchanged: pageshow gives the screen back, noted without text", async () => {
     const t = await phone({ standalone: true });
     const box = t.pg.root.querySelector("#box") as any; box.value = "a private draft";
-    await t.focus(); t.vv.height = 490; t.vv.emit("resize"); await wait(400); await settle();
+    // Past the focus's follow window (800 ms), so only the way back can refit (Prism #5749: not the follow frames).
+    await t.focus(); t.vv.height = 490; t.vv.emit("resize"); await wait(1100); await settle();
     const up = [t.kb(), t.vars()[0]];
     box.blur(); t.vv.height = 844;                           // gone while hidden: no focusout, no resize reached the page
     await fireWin(t.pg, "pageshow");
@@ -659,6 +660,28 @@ describe("M-5152: a keyboard's gap never outlives the keyboard (back from the ap
     expect([up, t.kb()]).toEqual([[true, "490px"], false]);
     expect(notes.at(-1)).toMatchObject({ why: "back-with-gap:pageshow", field: false, viewH: 844 });
     expect(JSON.stringify(notes)).not.toContain("private");
+  });
+
+  // Prism #5749: an IME composition open when the app was left (注音: compositionstart, never its end) — on the way back,
+  // with the box still focused and the view grown back silently, the composition holds nothing: the whole screen.
+  it("a composition open when the app was left, never ended: back with the box focused, the whole screen", async () => {
+    const t = await phone({ standalone: true });
+    const box = t.pg.root.querySelector("#box") as any;
+    await t.focus(); t.vv.height = 490; t.vv.emit("resize"); await wait(400); await settle();
+    fire(box, "compositionstart"); await wait(1000); await settle();
+    const up = [t.kb(), t.vars()[0]];
+    await setVisible(t.pg, false); t.vv.height = 844; await setVisible(t.pg, true);
+    await wait(1100); await settle();
+    expect([up, t.kb(), t.vars()[0]]).toEqual([[true, "490px"], false, "844px"]);
+  });
+
+  it("composing while visible is unchanged: the view growing back by a bar mid-composition keeps the shell (M-3244)", async () => {
+    const t = await phone({ standalone: true });
+    const box = t.pg.root.querySelector("#box") as any;
+    await t.focus(); t.vv.height = 490; t.vv.emit("resize"); await wait(400); await settle();
+    fire(box, "compositionstart"); t.vv.height = 446; t.vv.emit("resize"); await wait(400); await settle();   // the candidate bar
+    t.vv.height = 490; t.vv.emit("resize"); await wait(400); await settle();                                 // still composing
+    expect([t.kb(), t.vars()[0]]).toEqual([true, "446px"]);
   });
 
   it("the window's focus with a field focused and its keyboard really up: measured, never reset (the box stays above it)", async () => {

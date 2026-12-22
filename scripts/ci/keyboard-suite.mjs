@@ -145,6 +145,7 @@ export const CASES = [
     tests: { [T3111]: [
       "home-screen app, turned, field focused (the stand-in's gap), then away and back with the field still focused: the whole screen",
       "the field lost while away with no focusout, the view unchanged: pageshow gives the screen back, noted without text",
+      "a composition open when the app was left, never ended: back with the box focused, the whole screen",
     ] },
     smokes: [{ file: "smoke-phone-kb-gap-back-m5152.mts" }],
     revert: { file: SHELL, from: "turned = false; focusedAt = 0; held = false; downSince = 0; upLowest = 0; leaving = false; retireKb();", to: "return;" } },

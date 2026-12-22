@@ -1629,13 +1629,16 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     };
     // M-5152: coming back (the app switcher, another app, a restored page) iOS shows no keyboard, even with a text field
     // still focused, and the view may report nothing new. Every keyboard state from before is dropped and the view measured
-    // afresh: a stand-in (M-4054) ends, a held or pending "down" ends, and this width's tallest is read again — so a
+    // afresh: a stand-in (M-4054) ends, a held or pending "down" ends, a composition still open ends (its compositionend
+    // may never come), and this width's tallest is read again — so a
     // keyboard's gap left from before cannot stay. A window resize is measured like the view's own.
     const resync = (e) => {
       if (!visible()) return;
       const el = root.current, shellH = parseFloat(el?.style?.height || "");
       if (shellH > 0 && tallest - shellH > KEYBOARD_MIN_PX && !isTextEntry(document.activeElement)) kbDiag(`back-with-gap:${e?.type || "?"}`);
       turned = false; focusedAt = 0; held = false; downSince = 0; upLowest = 0; leaving = false; retireKb();
+      // An IME composition iOS ended while away (no compositionend reached the page) holds nothing either (Prism #5749).
+      composing = null; composedAt = -Infinity; moveSince = 0;
       if (staleTimer && typeof clearTimeout === "function") clearTimeout(staleTimer);
       staleTimer = 0; width = -1; facing = "";
       check();
