@@ -64,7 +64,7 @@ function setup(adapter: ChannelAdapter, general = false) {
   // its real channelStatus from the real General/topic delivery metadata.
   const paneWriter = vi.spyOn(daemon as any, "deliverMessage").mockImplementation(async (_text, status) => {
     daemon.emit("message_confirmed", status);
-    return false;
+    return true;                                   // M-5132: confirmed is written (a false here is now a reported ❌)
   });
   for (const method of ["start", "wake", "stop", "trySpawn"])
     vi.spyOn(daemon as any, method).mockImplementation(() => { throw new Error(`forbidden lifecycle: ${method}`); });
@@ -112,7 +112,7 @@ function classicAttachment(kind: "document" | "photo", collab: boolean) {
   vi.spyOn(tg.adapter, "downloadAttachment").mockRejectedValue(new Error("unexpected real download"));
   // Drive the real Classic handler → real delivery metadata → real daemon
   // status binding, with storage, platform API and the pane writer stubbed.
-  paneWriter.mockResolvedValue(false);
+  paneWriter.mockResolvedValue(true);                      // written (M-5132: an unwritten person's message is now a reported ❌)
   const classicMsg: InboundMessage = { ...msg, chatId: "-200", threadId: "-200",
     text: collab ? "<@4242> read this" : "/chat read this",
     attachments: [{ kind, fileId: "fixture", filename: kind === "photo" ? "image.png" : "report.pdf" }] };
