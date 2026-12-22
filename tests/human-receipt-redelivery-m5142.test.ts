@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { Daemon } from "../src/daemon.js";
 import { ClaudeCodeBackend } from "../src/backend/claude-code.js";
 import { consumedWatches, type ConsumedWatchTarget } from "../src/delivery-consumed-watch.js";
-import { QueuedHandoffStore } from "../src/queued-handoffs.js";
+import { QueuedHandoffStore, type QueuedHandoff } from "../src/queued-handoffs.js";
 import { DeliveryOutbox } from "../src/delivery-outbox.js";
 import { FleetManager } from "../src/fleet-manager.js";
 import { InstanceLifecycle, type LifecycleContext } from "../src/instance-lifecycle.js";
@@ -188,7 +188,7 @@ describe("a kept, never-written message's receipt, across a stop and start", () 
     const id = "0b5f2a6e-1c2d-4e3f-8a9b-0c1d2e3f4a5b";
     const entry = { id: "kept-1", unwritten: true, marker: "", backend: "claude-code", content: "hi", holder: "gone", createdAt: Date.now(), redeliveries: 0,
       meta: webMeta({ human_receipt_id: id, verification_id: `hmsg-${id}`, human_owner_key: "owner-A", human_daemon_owner: "o", human_wire_sha256: "a".repeat(64),
-        human_prepare_token: "old", human_wire_dialect: "compact" }) };
+        human_prepare_token: "old", human_wire_dialect: "compact" }) } as QueuedHandoff;
     store.put(entry);
     expect(b.daemon.redeliverUnwritten(entry, b.daemon.handoffHolder(), b.daemon.deliveryEpoch)).toBe("redelivered");
     expect(asked).toEqual([{ receiptId: id, content: "hi", meta: expect.objectContaining({ human_receipt_id: id, verification_id: `hmsg-${id}`, handoff_redelivery: "kept-1" }) }]);
