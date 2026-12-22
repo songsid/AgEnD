@@ -141,6 +141,13 @@ export const CASES = [
     ] },
     smokes: [],
     revert: { file: SHELL, from: "if (!unreported(typing)) return vv.height;", to: "return vv.height;" } },
+  { id: "gap-outlives-keyboard", refs: ["M-5152"], what: "Home-screen app: a keyboard's height of blank under the composer with no keyboard open (seen in the app switcher) — a stand-in or a keyboard state from before the app was left stayed, as iOS showed no keyboard on the way back and the view reported nothing new.",
+    tests: { [T3111]: [
+      "home-screen app, turned, field focused (the stand-in's gap), then away and back with the field still focused: the whole screen",
+      "the field lost while away with no focusout, the view unchanged: pageshow gives the screen back, noted without text",
+    ] },
+    smokes: [{ file: "smoke-phone-kb-gap-back-m5152.mts" }],
+    revert: { file: SHELL, from: "turned = false; focusedAt = 0; held = false; downSince = 0; upLowest = 0; leaving = false; retireKb();", to: "return;" } },
   { id: "composer-drag-pans-page", refs: ["M-4055"], what: "A long draft could not be scrolled: a swipe in the box moved the whole page (iOS's pan with the keyboard up), so earlier lines stayed out of reach.",
     tests: { [T4055]: ["at the draft's start a drag toward it, at its end a drag toward it, and a box that does not overflow: cancelled (the page never pans)"] },
     smokes: [],
@@ -159,6 +166,7 @@ export const SMOKES = [
   { file: "smoke-phone-ime-keyboard-m3244.mts", hp: 19671 },
   { file: "smoke-phone-typing-steady-m3265.mts", hp: 19681 },
   { file: "smoke-phone-keyboard-motion-m3327.mts", hp: 49127 },
+  { file: "smoke-phone-kb-gap-back-m5152.mts", hp: 19715 },
 ];
 
 /** Problems with the manifest against the tree at `root` (empty: fine). */

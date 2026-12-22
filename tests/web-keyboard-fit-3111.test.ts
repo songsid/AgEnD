@@ -618,3 +618,59 @@ describe("M-4055: the composer's box keeps to the view the shell is", () => {
     }
   });
 });
+
+// M-5152 (the user, iPhone home-screen app, beta.4: in the app switcher, a keyboard's height of blank under the composer
+// with no keyboard open; not reproducible): coming back iOS shows no keyboard — even with a field still focused — and the
+// view may report nothing new. Every keyboard state from before is dropped and the view measured afresh on the way back
+// (visibilitychange, pageshow, the window's focus); a window resize is measured like the view's own. A gap set with no
+// text field focused, or found on the way back, is noted with numbers only (agend_kb_diag), never the text.
+describe("M-5152: a keyboard's gap never outlives the keyboard (back from the app switcher or another app)", () => {
+  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const turn = async (vv: any, pg: any, w: number, h: number) => { vv.width = w; vv.height = h; pg.window.innerHeight = h; vv.emit("resize"); await settle(); };
+  const setVisible = async (pg: any, on: boolean) => {
+    Object.defineProperty(pg.document, "visibilityState", { configurable: true, get: () => (on ? "visible" : "hidden") });
+    fire(pg.document as any, "visibilitychange"); await settle();
+  };
+  const fireWin = async (pg: any, type: string) => { pg.window.dispatchEvent(new (pg.window.Event ?? Event)(type)); await settle(); };
+  const diag = () => JSON.parse((globalThis as any).localStorage.getItem("agend_kb_diag") || "[]");
+
+  it("home-screen app, turned, field focused (the stand-in's gap), then away and back with the field still focused: the whole screen", async () => {
+    const t = await phone({ standalone: true });
+    await t.focus(); t.vv.height = 490; t.vv.emit("resize"); await wait(400); await settle();   // a keyboard seen and learned
+    await t.blur(); t.vv.height = 844; t.vv.emit("resize"); await wait(400); await settle();
+    await turn(t.vv, t.pg, 844, 390); await turn(t.vv, t.pg, 390, 844);
+    await t.focus(); await wait(800); await settle();
+    const stood = t.vars()[0];                               // M-4054's stand-in: the keyboard iOS did not report
+    await setVisible(t.pg, false);                           // the app switcher / another app: iOS takes the keyboard away
+    await setVisible(t.pg, true);                            // back: no keyboard, the field still focused, the view unchanged
+    await wait(400); await settle();
+    expect([stood, t.kb(), t.vars()[0]]).toEqual(["490px", false, "844px"]);
+  });
+
+  it("the field lost while away with no focusout, the view unchanged: pageshow gives the screen back, noted without text", async () => {
+    const t = await phone({ standalone: true });
+    const box = t.pg.root.querySelector("#box") as any; box.value = "a private draft";
+    await t.focus(); t.vv.height = 490; t.vv.emit("resize"); await wait(400); await settle();
+    const up = [t.kb(), t.vars()[0]];
+    box.blur(); t.vv.height = 844;                           // gone while hidden: no focusout, no resize reached the page
+    await fireWin(t.pg, "pageshow");
+    await vi.waitFor(() => expect(t.vars()[0]).toBeNull(), { timeout: 3000, interval: 20 });
+    const notes = diag();
+    expect([up, t.kb()]).toEqual([[true, "490px"], false]);
+    expect(notes.at(-1)).toMatchObject({ why: "back-with-gap:pageshow", field: false, viewH: 844 });
+    expect(JSON.stringify(notes)).not.toContain("private");
+  });
+
+  it("the window's focus with a field focused and its keyboard really up: measured, never reset (the box stays above it)", async () => {
+    const t = await phone({ standalone: true });
+    await t.focus(); t.vv.height = 490; t.vv.emit("resize"); await wait(400); await settle();
+    await fireWin(t.pg, "focus"); await wait(400); await settle();
+    expect([t.kb(), t.vars()[0]]).toEqual([true, "490px"]);
+  });
+
+  it("a window resize is measured like the view's own", async () => {
+    const t = await phone({ standalone: true });
+    await t.focus(); t.vv.height = 490; await fireWin(t.pg, "resize"); await wait(50); await settle();
+    expect([t.kb(), t.vars()[0]]).toEqual([true, "490px"]);
+  });
+});
