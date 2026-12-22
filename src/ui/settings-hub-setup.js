@@ -12,15 +12,21 @@ register("hubSetupReady", {
     hint: "The settings are saved. This page checks startup automatically; once the Hub is ready, sign in with the designated directory account.",
     checking: "Checking whether the Hub is ready…", ready: "The Hub is ready. You can open sign-in.",
     waiting: "The Hub isn't ready yet. Check the Hub's status on this computer, then check again here.",
+    notRunning: "The Hub isn't running yet. Turn on Run this Hub below; this page keeps checking.",
+    agendDown: "AgEnD isn't running. Start AgEnD first; this page keeps checking.",
     check: "Check again",
   },
   "zh-TW": {
     hint: "設定已儲存。這個頁面會自動檢查啟動狀態；Hub 就緒後，請以指定的目錄帳號登入。",
     checking: "正在確認 Hub 是否就緒…", ready: "Hub 已就緒，可以開啟登入。",
     waiting: "Hub 尚未就緒。請檢查這台電腦上的 Hub 狀態，再回到這裡檢查。", check: "再次檢查",
+    notRunning: "Hub 還沒有執行。請開啟下方的「執行這個 Hub」，這個頁面會持續檢查。",
+    agendDown: "AgEnD 尚未啟動，請先啟動 AgEnD。這個頁面會持續檢查。",
   },
 });
 const readyText = key => t(`hubSetupReady.${key}`);
+/** M-5073: how often the created Hub is checked again while it is not ready (a read-only GET). */
+const RECHECK_MS = 5000;
 const PREFIX = "/api/settings/hub/setup";
 const REF = /^[A-Za-z0-9_-]{32}$/;
 export function hubSetupMarked(doc = typeof document !== "undefined" ? document : null) {
@@ -111,7 +117,7 @@ export function HubSetupSettings() {
   useEffect(() => {
     if (!created) return;
     const n = life.current, abort = new AbortController();
-    let live = true, timer, attempts = 0;
+    let live = true, timer;
     requests.current.add(abort); setReadiness("checking");
     const checkReady = async () => {
       if (!live || !current(n)) return;
@@ -120,10 +126,17 @@ export function HubSetupSettings() {
         if (!live || !current(n)) return;
         const same = v?.v === 1 && v.initialized === true && v.runtime?.hubId === created.hubId && v.runtime?.webOrigin === created.webOrigin;
         if (same && v.runtime.state === "ready") { setReadiness("ready"); return; }
-        // A finite read-only check. Missing fields on an older server never mean ready.
-        if (same && v.runtime.state === "starting" && ++attempts < 30) timer = setTimeout(checkReady, 2000);
-        else setReadiness("waiting");
-      } catch { if (live && current(n)) setReadiness("waiting"); }
+        // Missing fields on an older server never mean ready. M-5073 (A6): a Hub that is off names where to turn it on, and
+        // this page keeps checking (read-only) until it is ready, whatever the state.
+        const state = same ? v.runtime.state : null;
+        setReadiness(state === "starting" ? "checking" : state === "off" || state === "stopped" ? "notRunning" : "waiting");
+        timer = setTimeout(checkReady, state === "starting" ? 2000 : RECHECK_MS);
+      } catch (e) {
+        if (!live || !current(n)) return;
+        // No answer at all (no code): AgEnD itself, which serves this page, is not running.
+        setReadiness(e?.code ? "waiting" : "agendDown");
+        timer = setTimeout(checkReady, RECHECK_MS);
+      }
     };
     void checkReady();
     return () => { live = false; clearTimeout(timer); abort.abort(); requests.current.delete(abort); };
@@ -183,7 +196,7 @@ export function HubSetupSettings() {
   });
   const cancel = () => { clearDraft(); clearProbe(); setForm({ ...defaults(), coexistence: view?.existingFleet ? "" : "dedicated" }); setStep(0); setFailureCode(""); };
   const blocked = view?.initialized ? "initialized" : view?.incomplete ? "incomplete" : "";
-  const message = error === "unsupported" || error === "caInvalid" || error === "uncertain" ? hs(error) : setupError(error);
+  const message = error === "unsupported" || error === "caInvalid" || error === "uncertain" ? hs(error) : setupError(error, form.administratorLogin);
   const titles = ["title", "hub", "directory", "administrator", "review"];
   return html`<section class="card s-group hub-setup" id="hub-setup"><h3>${hs(created ? "created" : "title")}</h3>
     <p class="note">${created ? readyText("hint") : hs("hint")}</p>

@@ -28,6 +28,7 @@ register("hubSetup", {
     created: "Hub created", createdHint: "The settings are sealed. Reload Settings to check startup status, then open the Hub and sign in with the designated directory account.", open: "Open Hub sign-in", reload: "Reload Settings", expires: "This review expires at",
     invalid: "Check the addresses, ports and required fields. Use LDAPS for the directory and valid PEM certificates.",
     directoryError: "The directory connection or administrator could not be verified. Check the service account, CA and sign-in name, then try again.",
+    administratorNotFound: "The directory has no account named “{0}”. Check the sign-in name.",
     network: "A listener address is unavailable or a port is in use. Choose addresses on this computer and free, distinct ports.", trust: "Check and confirm every CA fingerprint before continuing.",
     expired: "This review expired. Go back and test again.", stale: "Settings changed during setup. Reload and start again.", denied: "Only this computer's own sign-in can set up a Hub. On the computer running AgEnD, run agend web in a terminal and set it up on the page it opens.",
     busy: "Another setup check is still running. Wait a moment and try again.", unavailable: "Setup could not finish. Check Settings before trying again.",
@@ -60,6 +61,7 @@ register("hubSetup", {
     created: "Hub 已建立", createdHint: "設定已密封。請重新整理設定頁確認啟動狀態，再開啟 Hub，以指定的目錄帳號登入。", open: "開啟 Hub 登入", reload: "重新整理設定頁", expires: "這次檢查的到期時間",
     invalid: "請檢查位址、連接埠與必填欄位。目錄必須使用 LDAPS，憑證必須是有效的 PEM。",
     directoryError: "無法驗證目錄連線或管理員。請檢查服務帳號、CA 與登入名稱後再試。",
+    administratorNotFound: "組織目錄裡找不到「{0}」這個帳號。請確認登入名稱。",
     network: "監聽位址無法使用，或連接埠已被佔用。請使用這台電腦上的位址及可用、不同的連接埠。", trust: "請核對並確認每一張 CA 憑證的指紋後繼續。",
     expired: "這次檢查已到期。請返回並重新測試。", stale: "設定過程中其他設定已變更。請重新整理後再開始。", denied: "只有這台電腦自己的登入能設定 Hub。請到執行 AgEnD 的那台電腦，在終端機執行 agend web，再用它開啟的頁面設定。",
     busy: "另一項設定檢查仍在執行。請稍候再試。", unavailable: "設定未能完成。再次嘗試前，請先檢查設定頁。",
@@ -67,4 +69,5 @@ register("hubSetup", {
   },
 });
 export const hs = key => t(`hubSetup.${key}`);
-export const setupError = code => hs(code === "directory" ? "directoryError" : ["invalid", "network", "trust", "expired", "stale", "busy", "initialized", "incomplete"].includes(code) ? code : ["denied", "host_session_required"].includes(code) ? "denied" : "unavailable");
+/** `name`: the administrator sign-in name the person typed (M-5073: "administrator" names it). */
+export const setupError = (code, name = "") => code === "administrator" ? t("hubSetup.administratorNotFound", name) : hs(code === "directory" ? "directoryError" : ["invalid", "network", "trust", "expired", "stale", "busy", "initialized", "incomplete"].includes(code) ? code : ["denied", "host_session_required"].includes(code) ? "denied" : "unavailable");
