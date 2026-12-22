@@ -5,7 +5,7 @@
  * Hub-only host); a refused pre-flight shows the failing check; nothing is drawn on an older Hub or client. en and zh-TW.
  */
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { page, h, settle, type AppPage } from "./helpers/app-harness.js";
+import { page, h, settle, settleWhile, type AppPage } from "./helpers/app-harness.js";
 import { fire } from "./helpers/mini-dom.js";
 let ui: any, words: any, C: any;
 const pages: AppPage[] = [];
@@ -211,7 +211,7 @@ describe("the mount on Administration → Overview (Fable #4867 F3)", () => {
   }
   it("a Hub that offers hub-self-update-v1 and a client that can ask: the card is drawn at the top of Overview", async () => {
     const { p, c } = await overview(["admin-dashboard-v1", "hub-self-update-v1"]);
-    for (let i = 0; i < 60 && !p.root.querySelector(".hub-self-update h3"); i++) await settle(5);
+    await settleWhile(() => !p.root.querySelector(".hub-self-update h3"), 5);
     expect(p.root.querySelector(".hub-self-update h3")?.textContent).toBe("AgEnD on this Hub");
     expect(c.hubUpdate).toHaveBeenCalled();
   });

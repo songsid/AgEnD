@@ -1,7 +1,7 @@
 /** Mounted production Settings form. Public protocol replies; no OS service, real directory or user account. */
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { webcrypto, X509Certificate } from "node:crypto";
-import { page, h, settle, type AppPage } from "./helpers/app-harness.js";
+import { page, h, settle, settleWhile, type AppPage } from "./helpers/app-harness.js";
 import { fire } from "./helpers/mini-dom.js";
 import { directoryCertificates } from "./support/hub-directory-ca-fixture.js";
 let mod:any, section:any, i18n:any;
@@ -152,6 +152,7 @@ describe("host-only browser Hub setup",()=>{
     await toAdmin(p); await submit(p); await click(p, "Create Hub");
     expect(p.root.textContent).toContain("Turn on Run this Hub below");
     setHost(true); await settle(25);                                   // the fleet now has its Hub: Run this Hub is drawn
+    await settleWhile(() => !p.root.querySelector("#hubRunOn"));       // M-5107: by time (up to 2 s), not 25 turns
     const run = p.root.querySelector("#hubRunOn") as any;
     expect(run).toBeTruthy();
     expect(p.root.textContent).toContain("Turn on Run this Hub below");   // the same card, still checking
@@ -186,6 +187,7 @@ describe("host-only browser Hub setup",()=>{
     answer.resolve({ok:true,hubId,webOrigin:prepared.webOrigin}); await settle(25);   // … then the commit's answer
     expect(p.root.textContent).toContain("Turn on Run this Hub below");
     expect(later).toHaveLength(1);                                     // still checking
+    await settleWhile(() => !p.root.querySelector("#hubRunOn"));       // M-5107: by time (up to 2 s)
     const run = p.root.querySelector("#hubRunOn") as any;
     expect(run).toBeTruthy();
     run.checked = true; fire(run, "change"); await settle(25);

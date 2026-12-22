@@ -2,7 +2,7 @@
  * #1408: render the web app's components into tests/helpers/mini-dom.ts with the vendored Preact. Effects run on the
  * next macrotask (options.requestAnimationFrame), so `await settle()` after an action lets every effect run.
  */
-import { installDom, settle, type MiniPage } from "./mini-dom.js";
+import { installDom, settle, settleWhile, type MiniPage } from "./mini-dom.js";
 import { options, render, h } from "/assets/preact.module.js";
 import { confirmStore, answerConfirm } from "/assets/ui-confirm.js";
 
@@ -30,7 +30,7 @@ confirmStore.subscribe((s: { queue: Array<{ id: number; message: string }> }) =>
   });
 });
 
-export { settle };
+export { settle, settleWhile };
 export interface AppPage extends MiniPage { root: any; mount(vnode: unknown): Promise<void>; unmount(): Promise<void> }
 
 export function page(opts: Parameters<typeof installDom>[0] = {}): AppPage {
