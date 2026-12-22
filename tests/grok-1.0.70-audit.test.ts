@@ -67,9 +67,9 @@ describe("grok 1.0.70 vs 1.0.67: every detector, every captured step", () => {
     },
   );
 
-  it.each(VERSIONS)("%s: an MCP call, the quit screens, a resumed session and the approval card raise nothing", version => {
+  it.each(VERSIONS)("%s: an MCP call, the quit screens, a resumed session raise nothing; the approval card is held (M-5231)", version => {
     for (const step of ["32-mcp-call", "50-quit-single", "52-resume"]) expect(verdict(pane(`${version}-120`, step)), step).toEqual(idle);
-    for (const step of ["20-approval", "21-approval-esc"]) expect(verdict(pane(`${version}-approval`, step)), step).toEqual(idle);
+    for (const step of ["20-approval", "21-approval-esc"]) expect(verdict(pane(`${version}-approval`, step)), step).toEqual({ ...idle, runtime: ["Grok is asking for permission[]"] });
   });
 });
 

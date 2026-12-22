@@ -11,6 +11,8 @@ import { MuseBackend, museHostTrustActive, museHostTrustIdentity } from "../src/
 
 const root = join(process.cwd(), "tests/fixtures/muse-1.5.1");
 const backend = new MuseBackend("/tmp/agend-muse-151-audit");
+// A launch that skips prompts: the older "Allow this tool" net answers only there (M-5231).
+backend.buildCommand({ instanceName: "w", instanceDir: "/tmp/agend-muse-151-audit", workingDirectory: "/tmp", mcpServers: {} } as never);
 const pane = (name: string) => readFileSync(join(root, `${name}.pane.txt`), "utf8");
 const dialogs = (text: string) => backend.getRuntimeDialogs().filter(p => p.pattern.test(text) && (!p.isActive || p.isActive(text)));
 const TRUST = "Muse \"Trust this host?\" (remote host) — waiting for a human choice, never answered here";
@@ -52,7 +54,7 @@ describe("Muse 1.5.1: Trust this host?", () => {
     const approval = withHistory(readFileSync(join(process.cwd(), "tests/fixtures/muse-1.4.28/approval-escalated.pane.txt"), "utf8"), "Earlier: Allow this tool?");
     expect(first(approval)).toMatchObject({ description: "Muse approval prompt — waiting for a human choice, never auto-approving", keys: [] });
     const net = backend.getRuntimeDialogs().findIndex(d => d.description === "Muse tool approval — allow");
-    expect(net).toBe(backend.getRuntimeDialogs().length - 1);
+    expect(net).toBe(backend.getRuntimeDialogs().length - 2);   // then only the same prompt's hold (M-5231)
     expect(first("Allow this tool?\n  1  Allow\n  2  Deny")).toMatchObject({ description: "Muse tool approval — allow", keys: ["1", "Enter"] });
   });
 

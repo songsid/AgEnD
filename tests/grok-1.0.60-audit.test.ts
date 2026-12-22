@@ -89,9 +89,8 @@ describe("grok 1.0.60: what the precheck flagged", () => {
     expect(after).toContain("1 (○) Yes, and don't ask again for anything (always-approve mode)");
     expect(after).toContain("2 (●) Yes, proceed");
     // AgEnD's default launch passes --always-approve, so the card does not come up; with skipPermissions: false it can.
-    // The runtime net ("Yes, always") matches neither version's card — unchanged (#1792 follow-up), so the new default
-    // (option 2) adds no regression.
-    for (const screen of [before, after]) expect(verdict(screen).runtime).toEqual([]);
+    // It is held for a person then (M-5231; this backend was never launched, so nothing says its prompts may be answered).
+    for (const screen of [before, after]) expect(verdict(screen).runtime).toEqual(["Grok is asking for permission[]"]);
   });
 
   it.each(["1.0.52", "1.0.60"])("%s: a 429 still paints 'rate_limit' and reads as a rate limit", version => {

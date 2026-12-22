@@ -1081,6 +1081,11 @@ export function readMuseCachedCatalog(stateDir?: string): ModelOption[] | null {
   }
 }
 
+/** An older or policy-pinned tool approval: a numbered menu whose first option allows. */
+const MUSE_APPROVAL_NET = /Allow this (tool|command)|Approve this (tool|command)|1\s+(Allow(?! once\b)|Approve)/i;
+/** Its first option grants more than this one request. */
+const MUSE_APPROVAL_LASTING = /1[.)]?\s+(?:Allow|Approve|Yes)\b[^\n]*\b(?:always|session|all|every|don't ask)\b/i;
+
 /**
  * Meta Muse Code — the `muse` CLI (v1.3.0 verified).
  *
@@ -1121,7 +1126,11 @@ export class MuseBackend implements CliBackend {
   private launchedSessionId: string | null = null;
   workingSessionId(): string | null { return this.launchedSessionId; }
 
+  /** M-5231: this launch skips permission prompts. False until a launch says so: an unknown launch never auto-approves. */
+  private skipsPermissions = false;
+
   buildCommand(config: CliBackendConfig): string {
+    this.skipsPermissions = config.skipPermissions !== false;
     this.launchedSessionId = null;
     this.workingDirectory = config.workingDirectory;
 
@@ -1567,9 +1576,23 @@ export class MuseBackend implements CliBackend {
       {
         // M-4822: "Allow once" is excluded: it is the remote-host trust prompt's first option ("1  Allow once" would
         // otherwise match), which is held for a person, never answered here.
-        pattern: /Allow this (tool|command)|Approve this (tool|command)|1\s+(Allow(?! once\b)|Approve)/i,
+        // M-5231 (decision e836a515): never an "always" or "session" first option, and only on a launch that skips prompts.
+        pattern: MUSE_APPROVAL_NET,
+        isActive: pane => this.skipsPermissions && MUSE_APPROVAL_NET.test(pane) && !MUSE_APPROVAL_LASTING.test(pane),
         keys: ["1", "Enter"],
         description: "Muse tool approval — allow",
+      },
+      {
+        // Manual mode (or an unknown launch), or a first option that lasts: a person answers. Only while no input box is
+        // up, so a transcript that quotes the words never holds the agent's messages.
+        pattern: MUSE_APPROVAL_NET,
+        isActive: pane => MUSE_APPROVAL_NET.test(pane) && this.inputDraft(pane) === null,
+        interactionKind: "permission",
+        keys: [],
+        holdOnly: true,
+        blocksDelivery: true,
+        inputBlocked: true,
+        description: "Muse is asking to allow a tool — waiting for a person",
       },
     ];
   }

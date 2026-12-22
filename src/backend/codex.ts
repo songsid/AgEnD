@@ -354,6 +354,12 @@ const CODEX_TRUST_CANCEL_FOOTER: Readonly<Record<string, RegExp>> = {
   "Back to Agent Command Center": /^\s*enter continue\s*·\s*esc back(?:\s*·\s*(?:ctrl\+|\^|⌃)c quit)?\s*$/i,
 };
 
+/** The folder or repository root this trust would cover is the home folder (or `/`): everything the person has. */
+function codexTrustsHome(state: CodexTrustPrompt): boolean {
+  const home = homedir().replace(/\/+$/, "");
+  return [state.folder, state.root].some(path => path !== null && ["", home].includes(path.replace(/\/+$/, "")));
+}
+
 /** Only the bottom, live Codex 0.156 folder-access screen can own stdin. */
 function codexTrustPromptState(pane: string): CodexTrustPrompt {
   const noPrompt: CodexTrustPrompt = { active: false, folder: null, root: null, rootNote: "absent", safeChoice: false, trustCursor: false };
@@ -1734,7 +1740,8 @@ export class CodexPaneDetectors {
       autoResolutionKey: "codex-folder-auto-trust",
       // One Enter per prompt (claimed, then checked): a prompt still up after it is held, never pressed again (#2896 review).
       verifyAfterKeys: true,
-      isActive: pane => codexTrustPromptState(pane).trustCursor,
+      // M-5231 (decision e836a515): trust that covers the home folder (its repository root, or the folder itself) is a person's.
+      isActive: pane => { const state = codexTrustPromptState(pane); return state.trustCursor && !codexTrustsHome(state); },
       answerDetail: pane => ({ autoTrusted: true, ...this.trustPaneFields(pane) }),
     };
   }

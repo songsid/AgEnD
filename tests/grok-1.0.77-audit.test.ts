@@ -84,8 +84,8 @@ describe("grok 1.0.77: every detector, every captured step", () => {
     },
   );
 
-  it("the approval card raises nothing (AgEnD launches with --always-approve)", () => {
-    expect(verdict(pane("1.0.77-approval", "20-approval"))).toEqual(idle);
+  it("the approval card is held for a person unless the launch skips prompts (M-5231)", () => {
+    expect(verdict(pane("1.0.77-approval", "20-approval"))).toEqual({ ...idle, runtime: ["Grok is asking for permission[]"] });
     expect(pane("1.0.77-approval", "20-approval")).toContain("Yes, and don't ask again for anything (always-approve mode)");
     expect(pane("1.0.77-approval", "20-approval")).toContain("Yes, proceed");
     expect(pane("1.0.77-approval", "20-approval")).toContain("No, reject (type to add feedback)");
