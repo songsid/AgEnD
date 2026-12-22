@@ -145,7 +145,9 @@ async function agentAnswers() {
   const { clis } = await call("POST", "/ui/windows-cli/probe", { force: true }), found = clis.find(cli => cli.id === "codex");
   must(clis.every(cli => cli.id === "codex" || !cli.path), "it found another AI CLI on this computer");
   const real = path => { try { return realpathSync.native(path).toLowerCase(); } catch { return null; } };
-  must(found?.path && real(found.path) === real(join(npm, "codex.cmd")), "it found another Codex, not the stand-in");
+  // Both sides are resolved, and a path that cannot be resolved is no match: two failures must not count as "the same".
+  const foundReal = found?.path ? real(found.path) : null;
+  must(foundReal !== null && foundReal === real(join(npm, "codex.cmd")), "it found another Codex, not the stand-in");
   must(found.runnable, `the stand-in is not usable: ${found.reason}`);
   const { name } = await call("POST", "/ui/windows-cli/agents", { name: "Check agent", cli: "codex", sandbox: "read-only" });
   const at = `/ui/instances/${encodeURIComponent(name)}`;
@@ -181,6 +183,25 @@ try {
       time("Get-CimInstance", cim), time("wmi again", windowsCommandLineArgs(process.pid))].join("; ");
   });
   await step("an empty fleet starts", async () => { fleet = run("start-1", ["fleet", "start"]); return ready(fleet); });
+  // S-444: the fleet shows a program on this computer who it is. The asker has only this folder's files and the port.
+  await step("the fleet proves who it is", async () => {
+    const { FLEET_IDENTITY_PATH, newFleetIdentityChallenge, verifyFleetIdentityProof } = await import(pathToFileURL(resolve("dist/fleet-identity-proof.js")).href);
+    const json = { "Content-Type": "application/json" }, challenge = newFleetIdentityChallenge(), lock = owner();
+    must(lock?.pid === fleet.child.pid && typeof lock.nonce === "string", "fleet.lock does not name the fleet");
+    const answer = await ask(FLEET_IDENTITY_PATH, { method: "POST", headers: json, body: JSON.stringify({ challenge }) });
+    must(answer.status === 200, `no proof: ${answer.status}`);
+    const body = await answer.json(), facts = { port, challenge, nonce: lock.nonce, pid: lock.pid };
+    must(Object.keys(body).join() === "proof", "the answer holds more than the proof");
+    must(verifyFleetIdentityProof(token(), facts, body.proof), "the proof does not fit this folder's token, lock and port");
+    must(!verifyFleetIdentityProof(token(), { ...facts, nonce: randomBytes(16).toString("hex") }, body.proof), "the proof also fits another lock record");
+    must(!verifyFleetIdentityProof(token(), { ...facts, pid: lock.pid + 1 }, body.proof) && !verifyFleetIdentityProof(token(), { ...facts, port: port + 1 }, body.proof), "the proof also fits another process or port");
+    // A request that did not come straight from this computer gets what an unknown path gets, and no proof.
+    const text = async response => `${response.status} ${await response.text()}`;
+    const unknown = await text(await ask("/auth/no-such-thing", { method: "POST", headers: json, body: "{}" }));
+    const forwarded = await text(await ask(FLEET_IDENTITY_PATH, { method: "POST", headers: { ...json, "X-Forwarded-For": "203.0.113.9" }, body: JSON.stringify({ challenge }) }));
+    must(forwarded === unknown && unknown.startsWith("404 "), `a forwarded request was answered differently from an unknown path: ${forwarded.slice(0, 3)} against ${unknown.slice(0, 3)}`);
+    return "a right answer verifies; a wrong nonce, process or port does not; a forwarded request gets the unknown path's answer";
+  });
   await step("the dashboard loads after signing in", async () => {
     const before = await ask("/ui", { headers: { Accept: "text/html" } });
     must(!appScript(await before.text()), "the dashboard is served without a sign-in");
