@@ -17169,6 +17169,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         const adapter = this.adapters.get(target.adapterId);
         if (!adapter) return; // retry on a later tick
         await adapter.editMessage(target.chatId, target.messageId, text, target.threadId);
+        // M-5238: a newer start took over meanwhile: the watch, its timer and the marker are that start's now.
+        if (this.updateCleanupWatch !== watch) return;
       }
       this.lastUpdateProgressText = text;
     }

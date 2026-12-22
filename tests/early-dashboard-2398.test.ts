@@ -670,13 +670,13 @@ describe("a stop that begins during startup (M-5238)", () => {
 
   /** A chat that refuses until it recovers, or holds its calls, or isn't connected; every write that got through. */
   const chat = () => {
-    const c = { up: false, connected: true, held: null as null | { fail: (err: Error) => void }, hold: false, written: [] as string[], adapter: null as any };
+    const c = { up: false, connected: true, asked: () => {}, held: null as null | { fail: (err: Error) => void }, hold: false, written: [] as string[], adapter: null as any };
     const write = async (text: string) => {
       if (c.hold) { c.hold = false; await new Promise((_done, fail) => { c.held = { fail }; }); }
       if (!c.up) throw Error("fetch failed");
       c.written.push(text); return { messageId: "9" };
     };
-    c.adapter = { type: "telegram", getHealthSnapshot: () => ({ isReady: c.connected }), sendText: async (_c: string, text: string) => write(text),
+    c.adapter = { type: "telegram", getHealthSnapshot: () => { c.asked(); return { isReady: c.connected }; }, sendText: async (_c: string, text: string) => write(text),
       editMessage: async (_c: string, _m: string, text: string) => { await write(text); } };
     return c;
   };
@@ -705,10 +705,53 @@ describe("a stop that begins during startup (M-5238)", () => {
         await vi.advanceTimersByTimeAsync(before.ms);
         if (end) progress.abandon();
         c.up = true; c.connected = true; after(c);
+        await vi.advanceTimersByTimeAsync(45_000);
+        if (end) expect([progress.terminalDeferred, vi.getTimerCount()], "nothing is left to retry").toEqual([false, 0]);
         await vi.advanceTimersByTimeAsync(31 * 60_000);
         expect(await finishing).toBe(true);
         expect([progress.terminalDeferred, c.written.length], end ? "ended" : "the control: it does come").toEqual([false, end ? 0 : 1]);
-        if (end) expect(vi.getTimerCount(), "nothing left to fire").toBe(0);
+      } finally { vi.useRealTimers(); }
+    }
+  });
+
+  it("a final line stops waiting for the chat within a second of its start's end", async () => {
+    const { RestartProgress } = await import("../src/restart-progress.js");
+    vi.useFakeTimers();
+    try {
+      const c = chat(); c.connected = false;
+      const progress = new RestartProgress(0, Date.now(), quiet), done = vi.fn();
+      void progress.postCompletion({ adapter: c.adapter, chatId: "c" }, "READY").then(done);
+      await vi.advanceTimersByTimeAsync(5_000);
+      progress.abandon();
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(done).toHaveBeenCalledWith(true);
+    } finally { vi.useRealTimers(); }
+  });
+
+  // The last moment: the chat was found ready, and the call is made one step later (Prism's replays).
+  for (const what of ["edit", "post", "retry's edit", "retry's post"] as const) it(`the final ${what} is not sent when its start ends right before the call`, async () => {
+    const { RestartProgress } = await import("../src/restart-progress.js");
+    for (const end of [true, false]) {
+      vi.useFakeTimers();
+      try {
+        const c = chat(), retry = what.startsWith("retry"); c.up = true;
+        const progress: any = new RestartProgress(10, Date.now(), quiet), target = { adapter: c.adapter, chatId: "c" };
+        if (what.endsWith("edit")) await progress.start(target);
+        c.written.length = 0; c.up = !retry;
+        const finishing = what.endsWith("edit") ? progress.finish(SUMMARY) : progress.postCompletion(target, "READY");
+        if (retry) {
+          await vi.advanceTimersByTimeAsync(1_000);
+          expect(progress.terminalDeferred).toBe(true);
+          c.up = true;
+          if (end) c.asked = () => progress.abandon();                 // the retry has just asked whether the chat is ready
+          await vi.advanceTimersByTimeAsync(20_000);
+        } else {
+          if (what === "post") await Promise.resolve();                // past the first readiness check, to the one before the post
+          if (end) progress.abandon();
+        }
+        await vi.advanceTimersByTimeAsync(31 * 60_000);
+        expect(await finishing).toBe(true);
+        expect([c.written.length, progress.landedText !== null, progress.terminalDeferred], end ? "ended" : "the control").toEqual([end ? 0 : 1, !end, false]);
       } finally { vi.useRealTimers(); }
     }
   });

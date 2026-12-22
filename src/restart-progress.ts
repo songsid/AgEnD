@@ -478,7 +478,7 @@ export class RestartProgress {
       const remaining = deadline - Date.now();
       if (remaining <= 0) break;
       const editAdapter = adapter;
-      const editing = Promise.resolve().then(() => editAdapter.editMessage(target.chatId, this.messageId!, text, target.threadId));
+      const editing = this.dispatchTerminal(() => editAdapter.editMessage(target.chatId, this.messageId!, text, target.threadId));
       const edit = await this.beforeDeadline(() => editing, deadline);
       if (edit.status === "fulfilled") { this.landedText = text; return true; }
       if (edit.status === "timeout") {
@@ -514,7 +514,7 @@ export class RestartProgress {
     adapter = await this.waitForReadyAdapter(deadline);
     if (!adapter) return this.adapterNotReady(text);
     const sendAdapter = adapter;
-    const posting = Promise.resolve().then(() => sendAdapter.sendText(target.chatId, text, { threadId: target.threadId }));
+    const posting = this.dispatchTerminal(() => sendAdapter.sendText(target.chatId, text, { threadId: target.threadId }));
     const sent = await this.beforeDeadline(() => posting, deadline);
     if (sent.status === "fulfilled") {
       this.landedText = text;
@@ -598,10 +598,21 @@ export class RestartProgress {
     state.timer.unref?.();
   }
 
+  /**
+   * M-5238: every write of a final line goes through here. Whether its start was ended is asked as the call is made: the
+   * readiness check before it is at least one microtask old. A skipped write rejects, so it never counts as landed.
+   */
+  private dispatchTerminal<T>(call: () => Promise<T>): Promise<T> {
+    return Promise.resolve().then(() => {
+      if (this.abandoned) throw new Error("not sent: the start it reports was ended");
+      return call();
+    });
+  }
+
   /** One provider call for the deferred terminal; resolves "unknown" when its deadline passes unsettled. */
   private async deferredCall<T>(call: () => Promise<T>, onLate: (ok: boolean, value?: T, reason?: unknown) => void)
     : Promise<{ status: "fulfilled"; value: T } | { status: "rejected"; reason: unknown } | { status: "unknown" }> {
-    const op = Promise.resolve().then(call);
+    const op = this.dispatchTerminal(call);
     let late = false;
     op.then(v => { if (late) onLate(true, v); }, reason => { if (late) onLate(false, undefined, reason); });
     const result = await this.beforeDeadline(() => op, Date.now() + RESTART_PROGRESS_TERMINAL_TIMEOUT_MS);
