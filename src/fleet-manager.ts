@@ -284,7 +284,7 @@ import {
   type DeliveryStatus, type GuildEmoji, type GuildEmojiGroup, type ResolvedStatusEmojis, type StatusEmojiKey,
 } from "./status-emojis.js";
 import { isProbeableRouteTarget, type RouteTarget } from "./fleet-context.js";
-import { getEffectiveInstanceDefaults, loadFleetConfig, loadRawFleetConfig, loadFleetConfigSource, loadRawFleetConfigSource, DEFAULT_COST_GUARD, DEFAULT_DAILY_SUMMARY, DEFAULT_INSTANCE_CONFIG, autoGeneralInstanceConfig } from "./config.js";
+import { getEffectiveInstanceDefaults, primaryChannel, loadFleetConfig, loadRawFleetConfig, loadFleetConfigSource, loadRawFleetConfigSource, DEFAULT_COST_GUARD, DEFAULT_DAILY_SUMMARY, DEFAULT_INSTANCE_CONFIG, autoGeneralInstanceConfig } from "./config.js";
 import { EventLog } from "./event-log.js";
 import { binaryProbe, PROBE_DEADLINE_MS } from "./binary-probe.js";
 import { deletePlannedTopic, planInstanceTopicDelete, topicDestination, topicMustStay, type InstanceTopicPlan, type TopicDeleteOutcome, type TopicOwnership } from "./instance-topic-delete.js";
@@ -12416,7 +12416,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   /** Configured primary adapter id. Never infer this from Map insertion order. */
   private getPrimaryAdapterId(): string | undefined {
-    const primary = this.fleetConfig?.channels?.[0] ?? this.fleetConfig?.channel;
+    const primary = primaryChannel(this.fleetConfig);
     if (primary) return primary.id ?? primary.type;
     // Defensive compatibility for callers/tests that provide a live world but
     // no channel config. Real multi-adapter fleets always have channels[].
@@ -15946,7 +15946,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * thread belongs to its group. No General on it: no thread. Null: no group.
    */
   private primaryGeneralPlace(): { chatId: string; threadId?: string } | null {
-    const primary = this.fleetConfig?.channels?.[0] ?? this.fleetConfig?.channel;
+    const primary = primaryChannel(this.fleetConfig);
     if (!primary?.group_id) return null;
     const general = this.primaryGeneralInstance();
     const thread = general ? this.fleetConfig?.instances[general]?.topic_id : undefined;
@@ -32762,7 +32762,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   queueMirrorMessage(text: string): void {
-    const mirrorTopicId = this.fleetConfig?.channel?.mirror_topic_id;
+    const primary = primaryChannel(this.fleetConfig), mirrorTopicId = primary?.mirror_topic_id;
     if (mirrorTopicId == null || !this.adapter) return;
     const ts = new Date().toLocaleTimeString("en-US", { hour12: false, hour: "2-digit", minute: "2-digit" });
     this.mirrorBuffer.push(`[${ts}] ${text}`);
@@ -32771,7 +32771,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         const batch = this.mirrorBuffer.join("\n");
         this.mirrorBuffer = [];
         this.mirrorTimer = null;
-        const groupId = this.fleetConfig?.channel?.group_id;
+        const groupId = primary?.group_id;
         if (groupId && this.adapter) {
           this.adapter.sendText(String(groupId), batch, {
             threadId: String(mirrorTopicId),
@@ -36514,7 +36514,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       throw new Error(`Classic instance '${instanceName}' has an invalid credential_profile (${profile.reason}) — `
         + "fix it in classicBot.yaml; it will not start on another login");
     }
-    const topicMode = this.fleetConfig?.channel?.mode === "topic";
+    const topicMode = primaryChannel(this.fleetConfig)?.mode === "topic";
     if (execution) await this.startInstance(instanceName, config, topicMode, "classic", false, transition, execution);
     else await this.startInstance(instanceName, config, topicMode, "classic", false, transition);
   }

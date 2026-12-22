@@ -103,7 +103,7 @@ describe("M-5200: a message to the primary channel's group uses its own General'
     expect(sent).toEqual([{ on: "telegram", chat: "-100200", thread: "1" }]);
   });
 
-  // Both keys set: `channel` is ignored (the validator warns), but config.ts still loads it. Here it is Telegram's.
+  // Both keys set: `channel`, here Telegram's, is ignored (the validator warns).
   const MIXED = `
 channel: { id: telegram, type: telegram, mode: topic, bot_token_env: T, group_id: "-100200" }
 channels:
@@ -117,7 +117,8 @@ instances:
 `;
   function mixed() {
     const f = sending(); f.fm.fleetConfig = loadFleetConfigSource(MIXED);
-    expect(f.fm.fleetConfig.channel.id).toBe("telegram");
+    expect(f.fm.fleetConfig.channel.id).toBe("discord");           // M-5266: the loader follows `channels`…
+    f.fm.fleetConfig.channel = f.fm.fleetConfig.channels[1];       // …and these paths don't depend on it
     running(f.fm, "general-telegram", "worker");
     return f;
   }
