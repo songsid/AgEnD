@@ -2169,10 +2169,13 @@ body.side-resizing, body.side-resizing * { cursor: col-resize !important; user-s
 .u-cg-toggle:hover { color: var(--text); }
 .u-cgroup.is-collapsed > .u-cg-head { padding-bottom: 7px; }
 .u-crow.is-one { flex-direction: row; align-items: center; gap: var(--s-3); }
-.u-crow.is-one > .u-crow-head { flex: 0 0 32%; min-width: 0; }
+/* M-5121: never so narrow that the controls leave the name one letter (a ~334px panel read "c…", "vict…"): room for about
+   8 characters of name beside the head's controls — the ⓘ (18px), the clock (13px) and their gaps; with ↻ (26px) below.
+   Every row of a group gets the same basis, so their meters still line up. */
+.u-crow.is-one > .u-crow-head { flex: 0 0 max(32%, calc(8ch + 43px)); min-width: 0; }
 /* Keep the percent and reset columns aligned with expanded rows across all groups; keep the head compact so the bar has room. */
 .u-crow.is-one:has(.u-account-refresh) { gap: 6px; }
-.u-crow.is-one > .u-crow-head:has(.u-account-refresh) { flex-basis: 34%; gap: 3px; }
+.u-crow.is-one > .u-crow-head:has(.u-account-refresh) { flex-basis: max(34%, calc(8ch + 66px)); gap: 3px; }
 .u-crow.is-one > .u-crow-head .u-crow-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .u-crow.is-one .u-plan { display: none; }   /* one line: the name gets the room; the plan is in the full rows */
 /* M-3288: one line — the cached mark is a clock (its words the tooltip and read aloud), so the name and the ⓘ keep room
