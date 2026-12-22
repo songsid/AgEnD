@@ -65,5 +65,6 @@ for v in $OLD $NEW; do
   else capt $s "$v-bg-1-noprompt"; echo "$s NO-PROMPT"; fi
   kill1 $s
 done
-check "$RUN"; echo "check=$?"
+check "$RUN"; status=$?; echo "check=$status"
 echo "captures: $RUN"
+exit $status
