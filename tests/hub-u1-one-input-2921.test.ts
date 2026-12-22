@@ -41,7 +41,9 @@ describe("M-2921: what the one input holds", () => {
     expect(one.waitingMessage("offer-pending")).toContain("Another connection with a pairing code");
     expect(one.waitingMessage("limit-reached")).toContain("limit of connected Fleets");
     expect(one.waitingMessage("denied")).toContain("may not connect a Fleet");
-    expect(one.waitingMessage("backpressure")).toContain("will retry shortly");
+    // M-5222: no promise to retry (a full Hub, or a held attempt, never does), and what to do if it stays.
+    expect(one.waitingMessage("backpressure")).toBe("The Hub can't take another connection right now. If this doesn't clear in a few minutes, ask your Hub administrator.");
+    expect(one.reasonMessage({ reason: "backpressure" })).toBe(one.waitingMessage("backpressure"));
     expect(one.waitingMessage(null)).toBeNull(); expect(one.waitingMessage("other")).toBeNull();
   });
   it("E12 only when nothing was issued; an issued expiry keeps the existing wording", () => {

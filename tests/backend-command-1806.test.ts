@@ -620,14 +620,15 @@ describe("the web chat", () => {
     expect(f.any.restartSingleInstance).toHaveBeenCalledTimes(1);
   });
 
-  it("#2233: a not-signed-in choice offers Sign in on the dashboard itself; over the public link (refused there) it keeps \"(use /login)\" and offers nothing", async () => {
+  it("#2233: a not-signed-in choice offers Sign in on the dashboard itself; where it offers none, the reason still never says /login, which the web chat does not have (M-5222)", async () => {
     const f = fleet();
     f.any.backendAvailabilityRows = vi.fn(() => [{ backend: "claude-code", state: "usable" }, { backend: "codex", state: "not_signed_in" }, { backend: "antigravity", state: "not_signed_in" }]);
     const codex = async (publicLink: boolean) => (await f.fm.webCommand({ instance: "worker", command: "backend", args: "" }, { publicLink })).body.choices!.options.find((o: { id: string }) => o.id === "codex");
     expect(await codex(false)).toEqual({ id: "codex", label: `codex — ${t("backend.reason_not_signed_in_web")}`, disabled: t("backend.reason_not_signed_in_web"), signIn: "codex" });
-    expect(await codex(true)).toEqual({ id: "codex", label: `codex — ${t("backend.reason_not_signed_in")}`, disabled: t("backend.reason_not_signed_in") });
+    expect(await codex(true)).toEqual({ id: "codex", label: `codex — ${t("backend.reason_not_signed_in_web")}`, disabled: t("backend.reason_not_signed_in_web") });
     const agy = (await f.fm.webCommand({ instance: "worker", command: "backend", args: "" }, { publicLink: false })).body.choices!.options.find((o: { id: string }) => o.id === "antigravity");
-    expect(agy, "no dashboard sign-in for agy: the chat wording stays").toEqual({ id: "antigravity", label: `antigravity — ${t("backend.reason_not_signed_in")}`, disabled: t("backend.reason_not_signed_in") });
+    expect(agy, "no Sign in button in this menu for agy").toEqual({ id: "antigravity", label: `antigravity — ${t("backend.reason_not_signed_in_web")}`, disabled: t("backend.reason_not_signed_in_web") });
+    expect(t("backend.reason_not_signed_in_web")).not.toContain("/login");
   });
 
   it("refusals are errors; the backend it runs is a word, not an error", async () => {

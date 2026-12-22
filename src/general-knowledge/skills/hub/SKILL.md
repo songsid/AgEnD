@@ -117,7 +117,7 @@ Rarely needed. On the Hub's computer: **Settings → Hub**, the folded card **Fl
 - **Change connection address** (變更連接位址) → **New connection address** → **Check** (檢查) → "Change the Fleet
   connection address?" lists **Fleets that move (*n*)** → **Confirm change** (確認變更). **Advanced** sets where it listens.
 - Fleets **online** at that moment follow on their own (the Hub sends them the new address, signed with its key). Fleets
-  offline lose their connection; their owners get a notice and press **Reconnect** (重新連接) on their own Settings → Hub,
+  offline lose their connection; tell their owners, who press **Reconnect** (重新連接) on their own Settings → Hub,
   which signs in again with the organization account. The card then says, for example, "Done. 3 of 4 Fleets followed. These must
   reconnect from their own Settings → Hub: *name*."
 - On a Fleet whose connection the Hub ended, Settings → Hub shows **Reconnect** with "The Hub ended this Fleet's
@@ -410,7 +410,7 @@ One attempt lasts at most 10 minutes. The page says what happened; do what it na
 | The page says | What to do |
 |---|---|
 | Many people are connecting at once. Waiting in the queue… / Waiting in the queue… Retry *n* of 8. | Nothing. The Hub tab retries the same request by itself, up to 8 times a few seconds apart. It never creates a second Fleet. |
-| The Hub is handling other connections and will retry shortly. | Nothing; same queue, seen from the Fleet page. |
+| The Hub can't take another connection right now. … | Wait: the attempt goes on for up to 10 minutes. If it stays, ask the Hub administrator. |
 | The Hub is busy. Check this same connection again shortly. | Press the retry on that message; it is still the same request. |
 | **Connection needs attention** | The attempt is held. **Recover this connection** (恢復這次連接) continues the same saved attempt; **Cancel connection** ends it. When the result is unknown, **Check again** (再次檢查) also appears: it asks the Hub how the attempt ended. |
 | Another connection attempt is still open (shown above). | Use **Recover this connection** or **Cancel connection** on it, then start again. A refused or held attempt no longer blocks the next one for 10 minutes once it is cancelled. |
@@ -882,7 +882,7 @@ are separate UI work; do not claim those screens or a remote-update switch from 
   A revoked Fleet's old publications stay hidden even if it reconnects as a new Fleet. Reconnecting does not restore those shares; other active agents and their chats remain available.
 - **Individual invitations** (個別邀請): **Organization sign-in name** → **Create invitation** → **Copy invitation**. It lets
   one named, eligible person connect a Fleet without being in an allowed group. Issuing it is the administrator's
-  approval; it is bound to that person and this Hub, allows one Fleet connection, and gives no chat or share rights.
+  approval; it is bound to that person and this Hub, works for 10 minutes, allows one Fleet connection, and gives no chat or share rights.
 - **Advanced: connect with a pairing code** is the older three-step pairing (make a code, the owner checks the
   fingerprint, the administrator approves). A refusal there names the owner: "*name* can't connect a Fleet right now:
   they aren't in the allowed groups, or they've been blocked from connecting."
