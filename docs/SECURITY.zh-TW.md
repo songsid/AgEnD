@@ -96,7 +96,7 @@ Daemon 透過 `~/.agend/instances/<name>/channel.sock` 與 AgEnD MCP bridge 通�
 
 ## 臨時公開 gateway 與本機讀取
 
-所屬 adapter 的 General 管理員明確點選後，才開受管理的公開連結，預設兩小時（可設 1–480 分鐘，從同意起固定期限；固定 named tunnel 網域時最多 10080 分鐘或不到期，並可選擇 `auto_open`，在重啟後替上次開啟的管理員重開，但不送出任何登入碼）。只用固定版本／checksum 驗證的 cloudflared，與 `/login` 共用單一 tunnel 名額。獨立 listener 使用程式指定的來源脈絡，不信任 proxy header。只接受當前完整 HTTPS Host 與核准面板路由，不在本機 Host 清單加 wildcard。即使本機讀取開放，公開 `/view` 與用量仍要登入；不暴露 health、agent、發碼、preview 或舊 restart API。即時串流（`/ui/events`）只在固定的 named tunnel 網址上提供，而且只給 admin session。
+所屬 adapter 的 General 管理員明確點選後，才開受管理的公開連結，預設兩小時（可設 1–480 分鐘，從同意起固定期限；固定 named tunnel 網域時最多 10080 分鐘或不到期，並可選擇 `auto_open`，在重啟後替上次開啟的管理員重開，但不送出任何登入碼）。只用固定版本／checksum 驗證的 cloudflared，與 `/login` 共用單一 tunnel 名額。獨立 listener 使用程式指定的來源脈絡，不信任 proxy header。只接受當前完整 HTTPS Host 與核准面板路由，不在本機 Host 清單加 wildcard。即使本機讀取開放，公開 `/view` 與用量仍要登入；不暴露 health、agent、發碼、preview 或舊 restart API。即時串流（`/ui/events`）只在固定的 named tunnel 網址上提供，而且只給管理員工作階段。
 
 每種連線方式（直接連線、臨時公開連結、固定的 named tunnel 網址）各自允許什麼，請逐項看[三種連線方式比較](web-dashboard.zh-TW.md#三種連線方式比較)。
 
