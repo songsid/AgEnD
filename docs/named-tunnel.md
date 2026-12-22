@@ -184,12 +184,11 @@ anyone with the address sees the sign-in page. Signing in still needs a
 single-use code that only reaches an admin privately, and every sign-in through
 the link is announced in General, as before.
 
-**Authorizing a browser over the link (#2453), opt-in.**
-`web.verified_authority.named_link: true` lets a browser signed in over your
-hostname use **Authorize this browser** (see web-dashboard: Who the agent
-sees).
-- **It is off by default.** Turning it on is confirmed in a General or on this
-  computer.
+**Authorizing a browser over the link (#2453).**
+A browser signed in over your hostname can use **Authorize this browser** (see
+web-dashboard: Who the agent sees).
+- **It is on by default.** `web.verified_authority.named_link: false` turns it
+  off. Turning it back on waits for a fleet admin's confirmation.
 - **Only this exact hostname counts.** A quick tunnel has its own option,
   `quick_link` (see web-dashboard).
 - **The authority ends with the link:** Close, `/web revoke`, expiry, a

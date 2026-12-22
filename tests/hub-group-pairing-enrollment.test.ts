@@ -161,7 +161,7 @@ describe("explicit manual grants share the real credential transaction", () => {
     const store = new HubTransportStore(db, { floor: { read: () => 0, raise: () => {} }, appendAudit: () => {} }); store.initialize();
     const before = db.prepare("SELECT state FROM hub_transport_state").get(); applyHubMigrations(db, [HUB_TRANSPORT_MIGRATION]);
     expect(db.prepare("SELECT state FROM hub_transport_state").get()).toEqual(before);
-    expect(db.prepare("SELECT version FROM hub_schema WHERE component='s1-transport'").get()).toEqual({ version: 2 });
+    expect(db.prepare("SELECT version FROM hub_schema WHERE component='s1-transport'").get()).toEqual({ version: 3 });
     expect(() => applyHubMigrations(db, [old])).toThrow(); applyHubMigrations(db, [HUB_TRANSPORT_MIGRATION]); expect(store.read().fleets).toEqual([]);
   });
 

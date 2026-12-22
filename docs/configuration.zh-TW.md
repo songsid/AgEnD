@@ -342,7 +342,7 @@ templates:
 | `reread_soul_after_compact` | boolean | `false` | 這個 Agent 的對話被壓縮後，AgEnD 會請它先讀 soul.md 再繼續（只在它有 soul.md 時）。AgEnD 看不到某些 CLI 自己壓縮對話，這時只有從 AgEnD 送出 `/compact` 後才會提醒。只能設在個別 instance，放在 `defaults` 會報錯。網頁儀表板上是 Agent「工具與模式」裡的「壓縮對話後讀 soul.md」。 |
 | `dashboard` | object | 允許（`appearance` 除外） | 在 `tool_set` 之外，這個 instance 能在 dashboard 上用哪些功能：`appearance`（自己的外觀：主題、圖片、小工具、背景效果、特效、mod 提案；設成 `true` 才開啟，開啟後 Agent 有一個 `web_appearance` 工具）、`task_board`（`task` 工具）、`web_settings`（替人改設定 → 外觀）；Office 改用獨立的 `office_access` 設定。設成 `false` 就關掉：每次呼叫都會被拒絕並說明原因（不用重啟），agent 的工具清單也會立刻拿掉（它的 MCP server 會跟著 fleet.yaml）；沒有任務看板的 agent，啟動說明也不再叫它用看板；重新打開時會通知那個 agent。關閉任務看板的 agent 不能被派卡：不論從 dashboard 還是由其他 agent 指派，看板都不接受它成為卡片（或 `task` 工具任務）的新負責人，dashboard 的負責人選單也會把它反灰；它也收不到任務看板通知。它原本就有的卡片仍保留在它名下。**新的 fleet**（`agend init`、`agend quickstart`、設定頁）不會寫任務看板的設定，所以看板是開的（舊版會寫入 `defaults.dashboard.task_board: false`）。既有的 fleet.yaml 不會被改寫，裡面明寫的 `false` 照舊。某個 instance 的看板關閉時：Tasks 頁會點名並說明去哪裡打開，卡片的留言框會說這則留言叫不醒它，用 `#` 引用卡片送給它時，聊天會說明沒有把卡片交給它。`defaults.dashboard` 套用到所有 instance；instance 自己的設定會逐項合併（例如 `dashboard: { task_board: false }`）。設定頁：agent 對話框 → 進階 → Dashboard 權限，以及 Agent 共用設定。關閉立即生效；打開要先確認。 |
 | `office_access` | boolean | `false` | 允許這個 agent 使用 `office_view`、`office_set`。繼承 `defaults.office_access`，只有 `true` 才開啟。設定頁仍放在 Dashboard 權限；開啟須確認，關閉立即拒絕呼叫並移除工具。修改預設值會立即更新繼承該設定的 agent；個別設定仍優先。獨立存放，讓 2.3.1、2.2.6 能驗證此設定檔並忽略 Office。既有 `dashboard.office` 會在啟動或接受重新載入時保留 `.bak` 備份後轉換；設定頁只寫入新欄位。 |
-| `office_pack_access` | boolean | `false` | 允許這個 agent 修改辦公室畫面的外觀包（全 fleet 都看得到）：`office_pack_check`、`office_pack_upload`、`office_pack_delete`、`office_pack_restore`、`office_pack_list`、`office_set_style`（#2692；見[讓 agent 管理外觀包](office.zh-TW.md#讓-agent-管理外觀包)）。和 `office_access` 分開的獨立開關；繼承 `defaults.office_pack_access`；沒設成 true 就是關閉。在設定的 Dashboard 權限中顯示（**辦公室外觀包**）。打開需要確認；關閉會立即拒絕呼叫並移除工具。和 `office_access` 一樣存在 `dashboard` 之外，讓 2.3.1 與 2.2.6 接受這份 YAML 並忽略它；過渡用的 `dashboard.office_packs` 會被搬到這裡。agent 外觀包變更的核准模式（直接套用，或先要 fleet 管理員核准——預設）在辦公室頁面選擇，存在外觀包旁邊（`web-office-skins/.agent-changes.json`），不在 fleet.yaml；上限：每個 agent 每小時 20 批、200 MiB，外觀包連同上一版在磁碟上共 640 MiB。 |
+| `office_pack_access` | boolean | `false` | 允許這個 agent 修改辦公室畫面的外觀包（全 fleet 都看得到）：`office_pack_check`、`office_pack_upload`、`office_pack_delete`、`office_pack_restore`、`office_pack_list`、`office_set_style`（#2692；見[讓 agent 管理外觀包](office.zh-TW.md#讓-agent-管理外觀包)）。和 `office_access` 分開的獨立開關；繼承 `defaults.office_pack_access`；沒設成 true 就是關閉。在設定的 Dashboard 權限中顯示（**辦公室外觀包**）。打開需要確認；關閉會立即拒絕呼叫並移除工具。和 `office_access` 一樣存在 `dashboard` 之外，讓 2.3.1 與 2.2.6 接受這份 YAML 並忽略它；過渡用的 `dashboard.office_packs` 會被搬到這裡。agent 外觀包變更的核准模式（直接套用，或先要 fleet 管理員核准——預設）在辦公室頁面選擇，存在外觀包旁邊（`web-office-skins/.agent-changes.json`），不在 fleet.yaml；上限：每個 agent 每小時 20 批、200 MiB，外觀包連同上一版在磁碟上共 1344 MiB。 |
 | `board_cards_at_once` | number | `1` | 別人交辦給這個 instance 的看板卡，最多能同時有幾張在進行中；到上限時再認領會被擋下。必須是至少 1 的整數。instance 開給自己的卡不算。需要同時做好幾張交辦卡的角色（例如 reviewer）可以調高。每次認領時讀取，立即生效。見 [features](features.zh-TW.md#在網頁上fleet--tasks)。 |
 | `lightweight` | boolean | `false` | 跳過 transcript monitor、context guardian 等非必要子系統 |
 | `pre_task_command` | string | — | 每次使用者訊息之前貼入的原始命令 |
@@ -581,7 +581,7 @@ instances:
 
 可從「設定 → AI 帳號與金鑰 → 帳號」選擇具名帳號並連接。若該帳號提供終端機流程，也可使用以下指令。
 
-Kiro CLI、Codex 與 Claude Code 支援 `backend_options.<backend>.credential_profile`，選擇與預設
+Kiro CLI、Codex、Claude Code 與 Antigravity 支援 `backend_options.<backend>.credential_profile`，選擇與預設
 共用登入分開的帳號。其他 backend 尚未實作，設定後會警告此選項被忽略。
 名稱必須符合 `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`；可放在 instance 或 defaults：
 
@@ -668,8 +668,8 @@ CLAUDE_CONFIG_DIR=~/.agend/credential-profiles/claude-code/work claude auth logi
 ```
 
 登入成功後，AgEnD 只喚醒或重啟使用該登入的 instance：profile 登入不會動到使用預設登入的
-instance，反之亦然。Kiro 與 Codex 的 profile 仍要在主機上登入：`/login kiro-cli work`
-會回覆要在主機執行的完整指令。
+instance，反之亦然。Kiro 與 Codex 的 profile 也用同樣的方式登入：`/login kiro-cli work` 或 `/login codex work`。
+`/login` 不能登入 Antigravity：請到「設定 → AI 帳號與金鑰」，在該帳號按「連接」（需要 Antigravity 1.5.0 以上）。
 
 Claude Code profile 是一個獨立的 `CLAUDE_CONFIG_DIR`。登入、帳號、各專案的信任設定、
 `settings.json` 與所有對話（`projects/`、`sessions/`、`history.jsonl`）都屬於該 profile。
@@ -790,13 +790,13 @@ Canvas Worker 特效（上傳後在隔離 Worker 中執行的特效，#2275）�
 
 本機的 `agend setup` 頁面會在 fleet 啟動前提供 Kiro、Claude Code、Codex 的登入控制。Kiro 的登入方式、組織 Start URL 與區域，以及 Claude 回傳的驗證碼，都在瀏覽器輸入；Codex 會顯示供應商連結與裝置碼。不會開放瀏覽器終端機或任意指令輸入。**Web only（不使用 bot）** 與 bot 設定共用此流程。Antigravity 等其他後端仍走明確的主控台備援路徑。
 
-安裝程式可用 `agend setup --backend-signins kiro-cli,claude-code,codex` 指定清單，網頁不能移除這些已選的後端。選擇 **Sign in later** 只會在私有的 `backend-signin-pending.json` 留下標準後端 ID，即使沒有 agent 使用該後端，也會顯示在 **Needs you**。**設定 → Agent → 登入** 提供相同的瀏覽器控制；檔案不含驗證碼、供應商網址或憑證，也不能當成登入成功的證明。每個已選後端都必須驗證登入或明確略過，且登入程序確認關閉，才可啟動 fleet。
+安裝程式可用 `agend setup --backend-signins kiro-cli,claude-code,codex` 指定清單，網頁不能移除這些已選的後端。選擇 **Sign in later** 只會在私有的 `backend-signin-pending.json` 留下標準後端 ID，即使沒有 agent 使用該後端，也會顯示在 **Needs you**。**設定 → AI 帳號與金鑰** 提供相同的瀏覽器控制；檔案不含驗證碼、供應商網址或憑證，也不能當成登入成功的證明。每個已選後端都必須驗證登入或明確略過，且登入程序確認關閉，才可啟動 fleet。
 
 登入控制必須使用這台電腦上仍有效的 setup cookie，透過 `--tunnel` 一律拒絕。重新整理會接回同一次嘗試；畫面重繪不會讓已回答的提示再次接受輸入，若 CLI 重問，請取消再重試。若無法確認程序已關閉，setup 會拒絕交接；請在主機關閉該 setup 的登入程序，再重新執行 setup。寫入設定仍需要原有的主機確認。
 
 `agend setup --backend-signin-capabilities` 只輸出安裝程式用的能力 JSON，不開啟 setup，也不清除完成標記。Windows 安裝程式只有在版本 1 的 setup、dashboard、installer 能力旗標都成立時才使用新流程：先安裝 AgEnD，再於 setup 頁面登入後端。舊版套件保留主控台備援。已有設定的安裝會用 `agend web --code --backend-signins kiro-cli,claude-code,codex` 開啟儀表板清單，單純導覽不會啟動登入。安裝進度 ID 維持相容；最後狀態會重新檢查登入，略過的後端不會被說成已登入。Antigravity 仍為明確的主控台備援，尚未啟用被動裝置驗證橋接。
 
-只有目前有效的管理員工作階段可操作登入，直接連線或透過公開連結都可以（M-3278）。agent 的 header token、唯讀工作階段與訪客，都不能讀取提示或送出答案。Kiro、Claude、Codex 的預設帳號使用具名控制，這台主機上的 Claude Code 具名帳號（憑證設定檔）也是：在 設定 → 帳號 按 **登入** 會開啟同一個對話框，標題帶帳號名稱，登入寫進該設定檔自己的資料夾（`CLAUDE_CONFIG_DIR`），不會動到預設帳號。對話框自己開始的登入，在對話框關閉時結束（不會結束其他 session 或分頁開始的登入）；而且只會登入「拼法完全一致、已存在」的帳號，或設定檔指名（agent、聊天室或 fleet 預設）但資料夾還不存在的帳號——伺服器會用「新增」同一套檢查（`exists`、`case_clash`、`unsafe_root`）建立資料夾，並在同一步開始登入。其他名稱會被拒絕（`signin_profile_unknown`），也不會建立任何資料夾。其他後端的憑證設定檔保留原有流程；控制項下方的小字連結 **改用主控台備援** 會為同一個帳號開啟原有流程。遇到不支援的畫面，可明確選擇 **改用主控台備援**。頂端狀態列可重新開啟進行中的嘗試。成功登入後會沿用原有的預設帳號 agent 恢復流程（具名帳號則只恢復該帳號上的 agent）；若只是確認原有憑證仍有效，不會重新啟動正在執行的 agent。登入、安裝、舊版與 profile 流程共用同一個寫入保留名額。
+只有目前有效的管理員工作階段可操作登入，直接連線或透過公開連結都可以（M-3278）。agent 的 header token、唯讀工作階段與訪客，都不能讀取提示或送出答案。Kiro、Claude、Codex 的預設帳號使用具名控制，這台主機上的 Claude Code 具名帳號（憑證設定檔）也是：在 設定 → AI 帳號與金鑰 按 **登入** 會開啟同一個對話框，標題帶帳號名稱，登入寫進該設定檔自己的資料夾（`CLAUDE_CONFIG_DIR`），不會動到預設帳號。對話框自己開始的登入，在對話框關閉時結束（不會結束其他 session 或分頁開始的登入）；而且只會登入「拼法完全一致、已存在」的帳號，或設定檔指名（agent、聊天室或 fleet 預設）但資料夾還不存在的帳號——伺服器會用「新增」同一套檢查（`exists`、`case_clash`、`unsafe_root`）建立資料夾，並在同一步開始登入。其他名稱會被拒絕（`signin_profile_unknown`），也不會建立任何資料夾。其他後端的憑證設定檔保留原有流程；控制項下方的小字連結 **改用主控台備援** 會為同一個帳號開啟原有流程。遇到不支援的畫面，可明確選擇 **改用主控台備援**。頂端狀態列可重新開啟進行中的嘗試。成功登入後會沿用原有的預設帳號 agent 恢復流程（具名帳號則只恢復該帳號上的 agent）；若只是確認原有憑證仍有效，不會重新啟動正在執行的 agent。登入、安裝、舊版與 profile 流程共用同一個寫入保留名額。
 
 ### 用量提醒
 

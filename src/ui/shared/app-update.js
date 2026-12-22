@@ -56,7 +56,7 @@ register("update", {
     afterInstall: "新版可能已經安裝，但 AgEnD 沒能完成重新啟動。", retry: "再試一次", fullLog: "看完整紀錄",
     logTitle: "更新紀錄", logEmpty: "還沒有更新紀錄。", logCause: "更新程式回報的原因", cardTitle: "AgEnD 更新",
     current: "AgEnD 已是最新版（v{0}）。", updated: "AgEnD 已更新到 v{0}", reloadSub: "重新載入這個分頁即可使用新版。", reload: "重新載入",
-    dismiss: "關閉", adminOnly: "只有 fleet 管理員可以更新 AgEnD。", running: "已經有一個更新在進行中。",
+    dismiss: "關閉", adminOnly: "只有 Fleet 管理員可以更新 AgEnD。", running: "已經有一個更新在進行中。",
     upToDate: "AgEnD v{0} 已是最新版。", stableOnly: "v{0}（穩定版）已推出。網頁更新會留在這個安裝的版本線。",
     failedToStart: "無法開始更新：{0}", startedToast: "已開始更新。",
     hubAvailable: "{0} 建議更新到 AgEnD v{1}（目前 v{2}）", hubSub: "部分 Hub 功能需要這個版本。只有管理員看得到。",

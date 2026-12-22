@@ -5364,7 +5364,6 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .p-settings .s-effective-view .s-web-readonly .s-web-ro { margin: 0; }
 .p-settings .s-ro-group { margin: 0; padding: 12px 20px; color: var(--text); background: color-mix(in srgb, var(--text) 3%, var(--surface)); font-size: 14px; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
 .p-settings .s-effective-footnotes .note { margin: 0 0 6px; font-size: var(--fs-xs); }
-.p-settings .s-effective-actions { display: flex; justify-content: flex-end; }
 .p-settings .s-dev { padding: 0; gap: 0; overflow: hidden; }
 .p-settings .s-dev-bar { padding: 16px 20px; border-bottom: 1px solid var(--border); gap: 16px; }
 .p-settings .s-dev-bar .seg-inline { gap: 0; padding: 3px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface-2); }
@@ -5440,8 +5439,6 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
   .p-settings .s-dev-bar .seg-inline .btn { min-width: 50px; }
   .p-settings .s-dev .s-yaml { padding: 16px; font-size: var(--fs-xs); }
   .p-settings .s-dev-state { padding: 10px 12px; }
-  .p-settings .s-effective-actions { justify-content: stretch; }
-  .p-settings .s-effective-actions > button { width: 100%; justify-content: center; }
 }
 
 /* Branding keeps the current icon and its existing action together, as in the proposal. */

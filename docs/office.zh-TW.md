@@ -448,7 +448,7 @@ agent 可以自己檢查、上傳、取代、刪除與還原外觀包，例如�
 
 同一個面板也列出哪些 agent 可以改外觀包、等你核准的變更，以及最近的變更。
 
-**紀錄與上限。** 每次上傳、取代、刪除與還原都會記錄在 `~/.agend/web-office-skins/.agent-changes.log`（誰、何時、哪個外觀包、檔案數、位元組，以及 manifest 與每張圖的 sha256，方便把還原對應到某個版本），並在 General 用一則短訊息通知 fleet 管理員。每個 agent 每小時最多 20 批、200 MiB。一次呼叫是一批，最多 16 個外觀包、100 MiB 的圖片；被拒絕的與檢查不算。檢查另有自己的額度：每個 agent 每小時 60 批、1 GiB（以送出的大小計）。每次檢查都算，不論是否通過。磁碟上所有外觀包最多佔 640 MiB：16 個滿檔的外觀包，加上各自的上一版。
+**紀錄與上限。** 每次上傳、取代、刪除與還原都會記錄在 `~/.agend/web-office-skins/.agent-changes.log`（誰、何時、哪個外觀包、檔案數、位元組，以及 manifest 與每張圖的 sha256，方便把還原對應到某個版本），並在 General 用一則短訊息通知 fleet 管理員。每個 agent 每小時最多 20 批、200 MiB。一次呼叫是一批，最多 16 個外觀包、100 MiB 的圖片；被拒絕的與檢查不算。檢查另有自己的額度：每個 agent 每小時 60 批、1 GiB（以送出的大小計）。每次檢查都算，不論是否通過。磁碟上所有外觀包最多佔 1344 MiB：16 個滿檔的外觀包，加上各自的上一版。
 
 命令列也可以：`agend-agent office packs`、`pack-check <dir>`、`pack-upload <dir>… [--drop-invalid-overrides]`、`pack-delete <id> [--keep-previous]`、`pack-restore <id>`、`style <office> <pack>`。
 

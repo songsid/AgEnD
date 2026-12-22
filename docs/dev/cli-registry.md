@@ -59,7 +59,7 @@ A `no` says why: `cli_has_none` (the tool has no such thing), `not_applicable` (
 
 ## Updating a CLI from the dashboard (AGEND-136, upstream #3521)
 
-An installed CLI shows its version on its row (Settings → Agents → AI accounts, and Settings → Runtime for a paired computer) against the newest version **AgEnD has audited**
+An installed CLI shows its version on its row (Settings → AI accounts & keys, and Settings → Runtime for a paired computer) against the newest version **AgEnD has audited**
 (`src/cli-audited.ts`: the shipped mirror of the daily upstream watch's ledger, decision ffb8104e — the same list the Windows pane gate reads). The button never goes to "latest".
 
 | Installed version | The page shows | Button |

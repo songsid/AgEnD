@@ -14,8 +14,10 @@ const pairing = z.strictObject({ id: uuid, owner: person, codeHash: hash.nullabl
   automatic: z.strictObject({ label: plain(120), initiatingSessionId: identifier }).optional() });
 const fleet = z.strictObject({ id: uuid, owner: person, credentialHash: hash.nullable(), generation: epoch,
   status: z.enum(["active", "revoked"]), label: plain(120).optional() });
+/** Active Fleets a Hub takes. The state holds at most this many rows in all, revoked ones included (addHubFleet). */
+export const HUB_MAX_FLEETS = 256;
 const stateSchema = z.strictObject({ v: z.literal(1), revision: epoch, revocationVersion: epoch, nextLinkEpoch: epoch,
-  pairings: z.array(pairing).max(64), fleets: z.array(fleet).max(256),
+  pairings: z.array(pairing).max(64), fleets: z.array(fleet).max(HUB_MAX_FLEETS),
   buckets: z.array(z.strictObject({ key: hash, since: epoch, attempts: epoch })).max(1024) });
 export type HubTransportState = z.infer<typeof stateSchema>;
 export interface HubVersionFloor {
@@ -31,9 +33,31 @@ export interface HubTransportStoreOptions {
 }
 export function migrateHubTransportStore(db: Database.Database): void {
   db.exec("CREATE TABLE IF NOT EXISTS hub_transport_state (singleton INTEGER PRIMARY KEY CHECK(singleton=1), state TEXT NOT NULL)");
+  // M-5210: ids of revoked Fleets that left the state to make room. The id alone, for the Hub's lifetime: a joining Fleet
+  // names its own id and starts at generation 1, while that id's shares and receipts stay in this database.
+  db.exec("CREATE TABLE IF NOT EXISTS hub_retired_fleets (fleet_id TEXT PRIMARY KEY) WITHOUT ROWID");
 }
 // Version 2 persists the approver identity; older binaries must refuse rather than reinterpret that proof.
-export const HUB_TRANSPORT_MIGRATION = Object.freeze({ component: "s1-transport", version: 2, up: migrateHubTransportStore });
+// Version 3 adds the retired ids; an older binary would take one of them for an unknown, unused Fleet.
+export const HUB_TRANSPORT_MIGRATION = Object.freeze({ component: "s1-transport", version: 3, up: migrateHubTransportStore });
+export function freeHubFleetPlaces(state: HubTransportState): number {
+  return Math.max(0, HUB_MAX_FLEETS - state.fleets.filter(f => f.status === "active").length);
+}
+const retiredFleet = (db: Database.Database, fleetId: string): boolean =>
+  readHubSqlRow(db, "SELECT 1 FROM hub_retired_fleets WHERE fleet_id=?", fleetId) !== undefined;
+/**
+ * The only way a Fleet enters the state, inside the caller's own mutate(). Active Fleets count against the limit; a revoked
+ * row gives up its place when the state is full (the one that joined first), and its id stays refused.
+ */
+export function addHubFleet(state: HubTransportState, db: Database.Database, row: HubTransportState["fleets"][number]): void {
+  if (!db.inTransaction) throw new HubProtocolError("unavailable");
+  if (freeHubFleetPlaces(state) < 1 || state.fleets.some(f => f.id === row.id) || retiredFleet(db, row.id)) throw new HubProtocolError("backpressure");
+  while (state.fleets.length >= HUB_MAX_FLEETS) {
+    const [old] = state.fleets.splice(state.fleets.findIndex(f => f.status === "revoked"), 1);
+    db.prepare("INSERT INTO hub_retired_fleets(fleet_id) VALUES(?)").run(old!.id);
+  }
+  state.fleets.push(row);
+}
 /** No file opening or migration on import/construction; initialization is explicit and belongs to S5. */
 export class HubTransportStore {
   private failed = false;
@@ -106,6 +130,11 @@ export class HubTransportStore {
   fleetHead(fleetId: string): { status: HubTransportState["fleets"][number]["status"]; generation: number; revocationVersion: number } | null {
     const state = this.checkedImage(), fleet = state.fleets.find(f => f.id === fleetId);
     return fleet ? { status: fleet.status, generation: fleet.generation, revocationVersion: state.revocationVersion } : null;
+  }
+  /** Fleets this Hub revoked: those still in the state, and those whose row has since given up its place. */
+  revokedFleets(): { has(fleetId: string): boolean } {
+    const rows = new Map(this.checkedImage().fleets.map(f => [f.id, f.status === "revoked"]));
+    return { has: fleetId => rows.get(fleetId) ?? retiredFleet(this.db, fleetId) };
   }
   /** owningDb is callback-scoped, for a same-transaction participant; never stash or use it after change returns. */
   mutate<T>(event: Omit<HubAuditRecord, "id" | "sequence" | "policyVersion">, change: (state: HubTransportState, owningDb: Database.Database) => T,

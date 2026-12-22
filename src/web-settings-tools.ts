@@ -140,7 +140,7 @@ export class WebSettingsTools {
     const limit = replyLimitOf(view.values[QUICK_REPLIES_LIMIT]);   // M-4755: the admin's limit per list
     if (action === "list") return { ok: true, replies, limit };
     if (action === "add" && text !== undefined && replies.length >= limit) {
-      return failed("quick_replies_limit", `This list holds at most ${limit} quick replies (Settings → Quick replies). Remove or edit one instead.`);
+      return failed("quick_replies_limit", `This list holds at most ${limit} quick replies (the limit is set under Quick replies in an agent's settings). Remove or edit one instead.`);
     }
     if (action === "add" && text !== undefined) replies.push(text);
     else if (!position || position > replies.length) return failed("position");

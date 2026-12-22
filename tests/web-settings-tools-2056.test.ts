@@ -214,7 +214,7 @@ describe("the tool handlers (the dispatch every sink uses)", () => {
     try {
       for (const text of ["1", "2", "3"]) await run({ action: "add", text });
       expect(await run({ action: "add", text: "4" }), "default 3").toEqual({ ok: false, error: "quick_replies_limit",
-        detail: "This list holds at most 3 quick replies (Settings → Quick replies). Remove or edit one instead." });
+        detail: "This list holds at most 3 quick replies (the limit is set under Quick replies in an agent's settings). Remove or edit one instead." });
       limit(6);
       for (const text of ["4", "5", "6"]) expect(await run({ action: "add", text })).toMatchObject({ ok: true, limit: 6 });
       expect(await run({ action: "add", text: "7" })).toMatchObject({ ok: false, error: "quick_replies_limit" });

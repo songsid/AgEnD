@@ -10,7 +10,7 @@ Telegram fleet 選單列出 23 個指令，ClassicBot 選單列出 11 個；Disc
 | `/status` | Fleet 表格：Backend、Model、Context、推理強度、執行狀態 | — | 🔒 管理員 |
 | `/sysinfo` | 詳細系統診斷（版本、負載、IPC 狀態、各 backend CLI 版本）；Telegram 另可用 `/sys-info`、`/sys_info` | — | 所有人 |
 | `/web` (`/dashboard` 別名) | 開啟登入選單，按登入按鈕才會私送一次性登入碼。Discord 私訊失敗可改用僅自己可見的回覆；Telegram 私送被拒時會說明如何先私訊啟動 bot。`/web revoke` 登出所有瀏覽器。`/dashboard` 列為已棄用，會先印提示再做同一件事 | `[revoke]` | 🔒 管理員 |
-| `/backend` | 切換 fleet instance 的 backend；ClassicBot 用設定頁或 `classicBot.yaml` | 名稱或選單 | 🔒 管理員 |
+| `/backend` | 切換 fleet instance 或 ClassicBot 房間 agent 的 backend | 名稱或選單 | 🔒 管理員 |
 | `/visibility` | 跨 instance 訊息顯示方式 | `full\|summary\|hidden`；Telegram 限 General | 🔒 管理員 |
 | `/profile` | 在 General 錄製執行中 fleet 的 CPU profile（預設 60 秒，上限 1,800 秒） | `[seconds]` | 🔒 管理員 |
 | `/ctx` | 顯示 Agent 的 Context 使用量 | — | 所有人 |
@@ -201,7 +201,7 @@ agend setup --tunnel            # ……並公開出去，讓手機也能開
 
 頁面在完成、15 分鐘到、或閒置 10 分鐘後自己關掉——沒人看著的設定表單就是暴露面。
 
-**Web only (no bot)**（#2233）是 Telegram、Discord 之外的第三個選項：不用 bot token、不用管理員 ID、也沒有要驗證的東西。它只寫入第一個 agent、不建立聊天連線，所以 AgEnD 從網頁儀表板使用（在機器上用 `agend web --code` 取得登入碼），後端 CLI 也在那裡登入（設定 → Agent → 登入）。之後可以在設定加上 Discord 或 Telegram。主機確認（`agend settings confirm <id>`）一樣要做。
+**Web only (no bot)**（#2233）是 Telegram、Discord 之外的第三個選項：不用 bot token、不用管理員 ID、也沒有要驗證的東西。它只寫入第一個 agent、不建立聊天連線，所以 AgEnD 從網頁儀表板使用（在機器上用 `agend web --code` 取得登入碼），後端 CLI 也在那裡登入（設定 → AI 帳號與金鑰）。之後可以在設定加上 Discord 或 Telegram。主機確認（`agend settings confirm <id>`）一樣要做。
 
 **工作目錄**可以不填（#2726）。留空的話，agent 會有自己的資料夾 `~/.agend/workspaces/<agent 名稱>`（有設 `AGEND_HOME` 時在它底下）。這就是 `create_instance` 在建立沒有指定目錄的 agent 時用的資料夾，頁面會在欄位下方顯示這個路徑。你確認之後，資料夾會以私有權限（mode 700）建立，並有自己的 git repository；fleet.yaml 會寫入完整路徑。要自己填的話，必須是絕對路徑。連接既有的 agent 時，不會更動它的目錄。
 

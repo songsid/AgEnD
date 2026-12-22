@@ -28,9 +28,9 @@ async function exclude(r: Awaited<ReturnType<typeof companyJoinRig>>, admin: Joi
   const saved = await r.call(admin, "PUT", path, { policy, previewDigest: preview.body.previewDigest }); expect(saved.status, saved.text).toBe(200);
   return preview.body;
 }
-async function begin(r: Awaited<ReturnType<typeof companyJoinRig>>, code: string | null, invitation: string | null = null) {
+async function begin(r: Awaited<ReturnType<typeof companyJoinRig>>, code: string | null, invitation: string | null = null, fleetId: string = randomUUID()) {
   const meta = (await r.call(null, "GET", "/hub/v1/join/metadata")).body, keys = generateKeyPairSync("ed25519"), state = randomBytes(32).toString("hex"), verifier = randomBytes(32).toString("base64url");
-  const binding = { hub: meta.hub, fleetOrigin: "http://127.0.0.1:4444", requestId: randomUUID(), operationId: randomUUID(), fleetId: randomUUID(),
+  const binding = { hub: meta.hub, fleetOrigin: "http://127.0.0.1:4444", requestId: randomUUID(), operationId: randomUUID(), fleetId,
     publicKey: keys.publicKey.export({ type: "spki", format: "pem" }).toString(), verifierS256: pkceChallenge(verifier) };
   const command = async (purpose: JoinPurpose, payload = {}) => {
     const c = await r.call(null, "POST", "/hub/v1/join/challenge", { binding, purpose }, { Origin: undefined }); expect(c.status).toBe(200);
@@ -67,6 +67,26 @@ describe("B1 enrolment-code protected routes and actual join", () => {
     const codeText = code.code.replace("-", "");
     for (const table of ["hub_company_join_requests", "hub_group_resources", "hub_group_resource_events", "hub_pairing_notices", "hub_audit"]) expect(JSON.stringify(r.db.prepare(`SELECT * FROM ${table}`).all())).not.toContain(codeText);
     expect(readFileSync(join(r.home, "hub/secrets/enrolment-code.key"), "utf8")).not.toContain(codeText);
+  });
+  it("M-5210: revoked Fleets take no place; one that made room cannot come back under its id, and the code stays unused", async () => {
+    const { r, admin } = await world(), carol = { realm: "corp", objectId: r.people.find(p => p.login === "carol")!.id };
+    const rows = (n: number, status: "active" | "revoked") => Array.from({ length: n }, () => ({ id: randomUUID(), owner: carol, status,
+      credentialHash: status === "active" ? randomBytes(32).toString("hex") : null, generation: status === "active" ? 1 : 2 }));
+    const seed = [...rows(200, "revoked"), ...rows(56, "active")];
+    r.deps.store.mutate({ at: Date.now(), requestId: randomUUID(), actor: { kind: "local-host" }, action: "fixture.fleets", result: "completed" }, s => { s.fleets.push(...seed); });
+    const code = await make(r, admin, { perPersonFleets: 2 }); expect(code.freeFleetRows).toBe(200);
+    const uses = () => (r.db.prepare("SELECT uses FROM hub_enrolment_codes WHERE id=?").get(code.id) as { uses: number }).uses;
+    const a = await begin(r, code.code); expect((await a.approve("dan")).status).toBe(200);
+    const issued = await a.redeem(); expect(issued.status, issued.text).toBe(200); expect(uses()).toBe(1);
+    const state = r.deps.store.read(); expect(state.fleets).toHaveLength(256);
+    expect(state.fleets.find(f => f.id === a.binding.fleetId)).toMatchObject({ status: "active", generation: 1 });
+    expect(r.db.prepare("SELECT fleet_id FROM hub_retired_fleets").all()).toEqual([{ fleet_id: seed[0]!.id }]);
+    for (const [login, used] of [["dan", seed[0]!.id], ["alice", seed[1]!.id]] as const) {
+      const again = await begin(r, code.code, null, used); expect((await again.approve(login)).status).toBe(200);
+      const refused = await again.redeem(); expect(refused.status, refused.text).toBe(429); expect(refused.body.credential).toBeUndefined();
+    }
+    expect(uses()).toBe(1); expect(r.deps.store.read().fleets.map(f => f.id)).toEqual(state.fleets.map(f => f.id));
+    expect(r.deps.audit.verifyChain()).toMatchObject({ ok: true });
   });
   it("non-admin/unauthenticated calls and code-plus-invitation refuse without creating an offer", async () => {
     const { r, admin } = await world(), carol = await r.signIn("carol"), path = "/hub/v1/admin/enrolment-codes";

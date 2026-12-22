@@ -56,13 +56,12 @@ confirm. After a failure, unapplied changes are staged again
 | Control | What it does | Stored |
 |---|---|---|
 | Your name (**Save**, **Use web-user** / **Use <account>**) | the name agents see on your web messages | your profile |
-| Theme: System / Light / Dark | page theme | host prefs `theme` |
 | Language: English / 中文 | page language (not the bots' replies — that is Shared agent settings → Language). In 中文 every time on the dashboard is a 24-hour clock (00:19, 19:45; never 上午/下午) and durations say 小時/分鐘/秒; English keeps its own time format. Times keep their zone either way: chat lines in the fleet's zone, other times in the browser's | host prefs `lang` |
 | Names: Nickname first / Real name first | sidebar names | host prefs `names.primary` |
 | Allow HTML previews | the preview opt-in | host prefs `preview.optIn` |
 | Chat tour (this device) | replays the chat tour | browser |
 
-**Look** — see [Look](#look) for the cards and what they mean.
+**Look** — Theme (System / Light / Dark; host prefs `theme`) is its first card; for the others see the `web-dashboard` skill, "Look".
 
 **Connecting an AI account (#2233; S-117 wording: 連接 AI 帳號 / 已連接 / 撤銷連接, never "sign in with a device
 code")** — admin sessions only (never a guest; over the public link too since M-3278): Settings → **AI accounts & keys** → **Accounts** (one card per CLI: its default
@@ -160,7 +159,6 @@ chosen) and **Reasoning effort** under the model (「推理強度」; **Model de
 | Agent mode, Tool set | `agent_mode`, `tool_set` | agent |
 | Tool progress; Bot-to-bot messages in topics (full / summary / hidden); Log level | `tool_progress`, `cross_instance_visibility`, `log_level` | now |
 | Require a delivered reply | `reply_completion_guard` | now |
-| Daily tips (an on / off switch; always posted in General, never by DM) | `tips` | now |
 | Lightweight mode, Fallback model | `lightweight`, `model_failover` | agent |
 | Read soul.md after a compaction (off by default, per agent only, never a fleet default: after the agent's conversation is compacted, AgEnD tells it to read its soul.md; only when it keeps a soul.md and has no soul.declined; Claude Code and Codex after any compaction, other AI tools only after a /compact sent from AgEnD) | `reread_soul_after_compact` | now |
 | Agent instructions (was System prompt) | `systemPrompt` | agent |
@@ -170,7 +168,7 @@ chosen) and **Reasoning effort** under the model (「推理強度」; **Model de
 
 If a Codex model or effort change needs a restart, AgEnD waits until the agent is idle.
 
-**Runtime** (alpha; Windows computers, #2936/#2953) — **Use this PC's Windows CLIs** (`runtimes.windows_cli`) is first on
+**Runtime** (Windows computers, #2936/#2953) — **Use this PC's Windows CLIs** (`runtimes.windows_cli`) is first on
 the page (all this computer's own Windows needs; then **This PC → Detect again**); **Runtime policies** hold **Allow
 other Windows PCs to pair** (`runtimes.remote_runtime`) and **Agents at once on each Windows PC** (1–16, default 4);
 **Connect a computer** (for another Windows PC; over a public or named link it says to use this computer's dashboard) shows a one-time PowerShell install command (15 minutes, one use; treat it like a password) and,
@@ -207,7 +205,8 @@ ClassicBot (in **Chat & connections**, `/settings/chat#classicbot`) — per room
 Advanced **Context lines** (these restart the room's agent); Tool progress and Require a delivered reply (now).
 
 **Shared agent settings** (two cards: *Shared agent settings*, which an individual agent can override, each with "N/M in use" and the agents that set their own; and *System & channels*, one value for the whole fleet; a note about what saving costs appears under a field only once it is edited) — **Project folders** (`project_roots`: where New agent may put an agent; empty = anywhere;
-changing it waits for a fleet admin's OK) and the fleet defaults (`defaults.*`): **Language (bot replies)** (`locale`: Auto / en / zh-TW), default
+changing it waits for a fleet admin's OK) and the fleet defaults (`defaults.*`): **Language (bot replies)** (`locale`: Auto / en / zh-TW), **Daily tips**
+(`tips`: on / off, always posted in General, never by DM; the whole fleet's, not per agent), default
 backend and model, auto-pause, tool progress, bot-to-bot visibility, reply guard, **Native replies trigger ClassicBot**
 (`reply_triggers`: a native reply triggers a ClassicBot bot; off by default, #2576); Advanced: tool set, agent mode, log
 level, **Hang detector** (on/off and its minutes) (`hang_detector.*`), **Startup concurrency** (1–20) and

@@ -3193,9 +3193,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           // Claude Code's profiles are the report's `profiles`; another CLI's (Antigravity) are its `byCli`.
           const reported=cli==="claude-code"?machine.inventory?.credentialProfiles?.profiles:machine.inventory?.credentialProfiles?.byCli?.[cli];
           const row=reported?.find(profile=>profile.name===credentialProfile);
-          const hint=cli==="claude-code"?`On that computer run: agend-runtime login claude-code ${credentialProfile}, then choose Detect again in that computer's CLI diagnostics (Settings → Runtime).`:"Add it in Settings → Agent → Accounts, under that computer's name.";
+          const hint=cli==="claude-code"?`On that computer run: agend-runtime login claude-code ${credentialProfile}, then choose Detect again in that computer's CLI diagnostics (Settings → Runtime).`:"Add it in Settings → AI accounts & keys, under that computer's name.";
           if(!row)throw new Error(`This computer has not reported a credential profile named "${credentialProfile}". ${hint}`);
-          if(row.loggedIn===false)throw new Error(`Credential profile "${credentialProfile}" is not signed in on that computer. ${cli==="claude-code"?`Sign in there: agend-runtime login claude-code ${credentialProfile}`:"Sign it in from Settings → Agent → Accounts."}`);
+          if(row.loggedIn===false)throw new Error(`Credential profile "${credentialProfile}" is not signed in on that computer. ${cli==="claude-code"?`Sign in there: agend-runtime login claude-code ${credentialProfile}`:"Sign it in from Settings → AI accounts & keys."}`);
         }
       },
       emit:(event,data)=>{
@@ -28553,11 +28553,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           const id = (token: string) => joinBackendArgs([...step.args, token]);
           return { choices: { step: step.step, args: joinBackendArgs(step.args), ...(step.step === "model" ? { actions: ["refresh" as const] } : {}), prompt: step.text, current: step.current === null ? null : id(step.current), options: step.choices.map(c => {
             // #2233: the web offers Sign in beside it, so its reason is no longer "use /login".
-            // Not over the public link: Sign in is refused there, so the choice keeps its "(use /login)" (#2262 review).
             // M-3278 (decision 7933bf90): `publicLink` is set for a non-admin only, so the link's admin session gets Sign in.
             const signIn = c.signIn && !stepOpts?.publicLink && dashboardSignInSupported(c.signIn) ? c.signIn : null;
-            const disabled = signIn ? t("backend.reason_not_signed_in_web") : c.disabled;
-            return { id: id(c.token), label: signIn ? `${c.token} — ${disabled}` : c.label, ...(disabled ? { disabled } : {}), ...(signIn ? { signIn } : {}) };
+            // M-5222: nor without that button: the web chat has no /login, so the reason never sends a person to it.
+            const disabled = c.disabled === t("backend.reason_not_signed_in") ? t("backend.reason_not_signed_in_web") : c.disabled;
+            return { id: id(c.token), label: disabled !== c.disabled ? `${c.token} — ${disabled}` : c.label, ...(disabled ? { disabled } : {}), ...(signIn ? { signIn } : {}) };
           }) } };
         }
         const now = performance.now();

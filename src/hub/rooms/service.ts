@@ -1061,7 +1061,7 @@ export class HubGroupRooms {
       const transportState = this.core.deps.store.read();
       // M-4250: the owner's hint as of this projection: still theirs, published (not paused, frozen or withdrawn), its
       // Fleet not removed now, and the asker permit still current.
-      const removedFleets = new Set(transportState.fleets.filter(f => f.status === "revoked").map(f => f.id));
+      const removedFleets = this.core.deps.store.revokedFleets();
       // The shared asker permit is asserted once for this reply (Prism #4968: a configured Hub's assertion rereads its
       // operational policy), the first time an owned agent needs it; each agent's row and Fleet are checked on their own.
       let ownerCurrent: boolean | undefined;

@@ -25,8 +25,8 @@ register("archiveFiles", {
   },
   "zh-TW": {
     title: "封存的聊天檔案",
-    field: "所有 agent 合計的大小上限（GB）",
-    hint: "超出 agent 最近 500 則的訊息，其檔案與圖片會一起保留，所有 agent 合計不超過這個上限。超過時從最舊的開始移除，降到上限的 90% 以便容納之後的檔案，對應的訊息會顯示檔案已不再保留。設為 0 則不保留檔案。",
+    field: "所有 Agent 合計的大小上限（GB）",
+    hint: "超出 Agent 最近 500 則的訊息，其檔案與圖片會一起保留，所有 Agent 合計不超過這個上限。超過時從最舊的開始移除，降到上限的 90% 以便容納之後的檔案，對應的訊息會顯示檔案已不再保留。設為 0 則不保留檔案。",
     used: "目前保留：{0}，共 {1} 個檔案。",
     range: "必須是 0 到 100000 之間的 GB 數",
     save: "儲存上限", saving: "儲存中…", saved: "已儲存。", savedRemoved: "已儲存。已移除 {0} 個最舊的檔案。",
@@ -40,7 +40,7 @@ register("archiveFiles", {
 register("settings", {
   en: { chatArchiveInEffect: "messages kept {0}; their files up to {1} GB for all agents together, the oldest removed first (the limit: Web dashboard → Archived chat files)",
     chatArchiveForever: "with no age limit", chatArchiveDays: "{0} days" },
-  "zh-TW": { chatArchiveInEffect: "訊息保存{0}；檔案所有 agent 合計最多 {1} GB，超過時先移除最舊的（上限：網頁儀表板 → 封存的聊天檔案）",
+  "zh-TW": { chatArchiveInEffect: "訊息保存{0}；檔案所有 Agent 合計最多 {1} GB，超過時先移除最舊的（上限：網頁儀表板 → 封存的聊天檔案）",
     chatArchiveForever: "不限天數", chatArchiveDays: "{0} 天" },
 });
 const copy = (key, ...v) => t(`archiveFiles.${key}`, ...v);

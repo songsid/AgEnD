@@ -9,7 +9,7 @@ The Telegram fleet menu lists 23 commands; the ClassicBot menu lists 11. Discord
 | `/status` | Fleet table with Backend, Model, Ctx, Effort and State columns | — | 🔒 admin |
 | `/sysinfo` | Show detailed system diagnostics (version, load, IPC status, each backend CLI's version); also `/sys-info`, `/sys_info` on Telegram | — | All |
 | `/web` (`/dashboard` alias) | Open the web sign-in menu, then press a login button to get a private one-time code. Discord uses DM with an ephemeral fallback; Telegram DM refusal explains how to start the bot privately. `/web revoke` (on Discord, the `action: revoke` option) signs every browser out. `/dashboard` is listed as deprecated and prints a notice, then does the same | `[revoke]` | 🔒 admin |
-| `/backend` | Switch a fleet instance’s backend; ClassicBot uses Settings or `classicBot.yaml` | Backend name or menu | 🔒 admin |
+| `/backend` | Switch the backend of a fleet instance or a ClassicBot room’s agent | Backend name or menu | 🔒 admin |
 | `/visibility` | Set cross-instance message visibility | `full\|summary\|hidden`; Telegram General only | 🔒 admin |
 | `/profile` | Record the running fleet’s CPU profile in General (default 60 s, max 1,800 s) | `[seconds]` | 🔒 admin |
 | `/ctx` | Show agent context usage | — | All |
@@ -239,7 +239,7 @@ idle — a setup form left open is a surface nobody is watching.
 bot token, no admin ID, nothing to verify. It writes the first agent and no chat
 connection, so AgEnD is used from its web dashboard (sign in with
 `agend web --code` on the machine), and backend CLIs are signed in there too
-(Settings → Agents → Sign-ins). Discord or Telegram can be added later from
+(Settings → AI accounts & keys). Discord or Telegram can be added later from
 Settings. The host confirmation (`agend settings confirm <id>`) is the same.
 
 **Working directory** is optional (#2726). If you leave it empty, the agent gets its own folder,

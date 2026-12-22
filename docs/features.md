@@ -475,18 +475,18 @@ fleet rather than by what the model was shown. Three profiles matter:
 
 | profile | how you get it | what it is |
 |---|---|---|
-| `worker` | **the default** | Talk to people and to peers, read the fleet, do the work. `reply`, `send_to_instance`, `broadcast`, `report_result`, `request_information`, `delegate_task`, `delivery_status`, `task`, `post_decision`, `checkout_repo` / `release_repo`, and every read-only query — including `list_schedules` and `list_deployments`, so it can see what exists without being able to change it. Since 2.1.6 it may also create and change schedules that target itself (#896), and it can list, preview and set its own persona emoji and list and preview stickers. 39 tools. |
+| `worker` | **the default** | Talk to people and to peers, read the fleet, do the work. `reply`, `send_to_instance`, `broadcast`, `report_result`, `request_information`, `delegate_task`, `delivery_status`, `task`, `post_decision`, `checkout_repo` / `release_repo`, and every read-only query — including `list_schedules` and `list_deployments`, so it can see what exists without being able to change it. Since 2.1.6 it may also create and change schedules that target itself (#896), and it can list, preview and set its own persona emoji and list and preview stickers. |
 | `coordinator` | `tool_set: coordinator` | Everything a worker has, plus the verbs that run the fleet: create/delete/replace/start/stop/restart/wake instances, deploy and tear down templates, team CRUD, creating and changing schedules, `update_instance_config`, `update_fleet_defaults`, `update_decision`. |
 | `full` | `tool_set: full` | Every tool AgEnD has. |
 
-**`coordinator` and `full` are the same 55 tools today** — the difference is what
-they mean, not what they contain. `coordinator` says "this agent runs the fleet",
+**`full` adds only two tools to `coordinator` today**, `propose_contact_change` and
+`contact_state` — the real difference is what they mean. `coordinator` says "this agent runs the fleet",
 and will be narrowed if a verb turns out not to belong there; `full` says "give
 this one everything regardless", and is the name the old default had. If you want
 an agent to coordinate, write `coordinator` — reaching for `full` to get *more*
-gets you nothing extra and opts you out of every future refinement.
+gets you almost nothing extra and opts you out of every future refinement.
 
-`standard` (59 tools) and `minimal` (10) still exist. Both gained `report_result` in 2.4.2, so a shared agent on either can answer Hub questions. `minimal` gained `list_emojis` and `preview_emojis` in 2.1.9, and `list_stickers` and `preview_stickers` in 2.1.12.
+`standard` and `minimal` still exist; each has fewer tools than `worker`. Both gained `report_result` in 2.4.2, so a shared agent on either can answer Hub questions. `minimal` gained `list_emojis` and `preview_emojis` in 2.1.9, and `list_stickers` and `preview_stickers` in 2.1.12.
 **`general` is an identity, not a profile you can pick**: it is assigned to
 instances with `general_topic: true`, and writing it by hand fails validation —
 two ways of being a General would eventually disagree. Because General is
@@ -495,10 +495,10 @@ AgEnD's administrator, the `general` profile includes every orchestration tool
 waking and restarting instances; deploying and tearing down templates; team
 CRUD; `update_instance_config` and `update_fleet_defaults`;
 `migrate_kiro_instance` and `reconcile_kiro_instance`; `update_decision`; and
-`get_web_settings` / `set_web_settings`), while leaving repository leases and
-raw host-config/log inspection (`checkout_repo`, `release_repo`,
-`get_fleet_config`, `get_instance_logs`, `list_deployments`, `validate_config`)
-out of its default tool list.
+`get_web_settings` / `set_web_settings`), and the read-only
+host-config and log tools (`get_fleet_config`, `get_instance_logs`,
+`list_deployments`, `validate_config`), while leaving repository leases
+(`checkout_repo`, `release_repo`) out of its default tool list.
 
 `delegate_task` is deliberately a worker tool. It creates nothing, destroys
 nothing, and needs a target that already exists, so an ordinary agent can hand
@@ -537,9 +537,13 @@ stays exactly as you wrote it.
 
 ## Permission system
 
-Uses Claude Code's native permission relay — permission requests are forwarded to Telegram as inline buttons (Allow/Deny). When Claude requests a sensitive tool use, the daemon surfaces it to you in Telegram and waits for your response before proceeding.
+By default AgEnD starts each CLI with its permission prompts bypassed, so an agent uses its tools without asking you first. See [Permission bypass](SECURITY.md#permission-bypass-skippermissions).
 
-Permission prompts show a countdown timer that updates every 30 seconds. An "Always Allow" button lets you approve all future uses of a specific tool for the current session. Decisions are shown inline after you respond ("✅ Approved" / "❌ Denied").
+With `skipPermissions: false`, AgEnD leaves out the launch flags that bypass the prompts, so the CLI can ask in its own dialog. When AgEnD holds a dialog for a person, it posts it in the agent's chat and on the dashboard, with the CLI's own choices as buttons, and only a fleet admin can answer.
+
+This setting does not make every CLI wait for you. For example, AgEnD still answers OpenCode 1's permission prompt itself, with **Allow once**.
+
+A ClassicBot room's dialog appears only on the dashboard.
 
 ## Voice transcription
 
@@ -589,7 +593,7 @@ Besides `/status`, these work from chat (on Discord as slash commands; on Telegr
 - **`/doctor`** (fleet admin) — health diagnostics in six sections: Prerequisites, Service, Fleet, Channel gateways, MCP IPC and Resources, each check `ok`, `warn` or `error`.
 - **`/sysinfo`** (anyone) — fleet uptime and memory, instance counts, system memory, and each backend CLI's version.
 - **`/model`** (channel admin) — switch the instance's model from a menu (on Telegram also `/model <name>`). From 2.2.5 the menu is the catalog of the account the instance runs on (a Claude Code [credential profile](#credential-profiles-and-a-second-subscription) has its own), and the model it runs is always a choice: one its CLI does not list comes first, marked "current — not in this CLI's list". See [Backend availability and model lists](#backend-availability-and-model-lists-225).
-- **`/backend`** (channel admin, as `/model`) — move the instance to another CLI backend: pick the backend, then its model (`/model`'s list, or the default), then its effort (`/effort`'s levels, skipped for a backend without one), then confirm. The instance restarts **once**, at the end, in a **fresh session**: a conversation does not carry across backends. `/backend <backend> [model] [effort]` goes straight to the confirmation. From 2.2.5 every backend is listed with what this host says about it ([backend availability](#backend-availability-and-model-lists-225)): one that is not installed, not signed in or too old is shown disabled with the reason, and is refused with it when typed; one not checked yet stays selectable; the current backend is never disabled. A Discord select menu cannot disable an option, so there the reason is in the label and choosing it says why. Fleet instances only; a ClassicBot agent's backend is set in `classicBot.yaml` or Settings.
+- **`/backend`** (channel admin, as `/model`) — move the instance to another CLI backend: pick the backend, then its model (`/model`'s list, or the default), then its effort (`/effort`'s levels, skipped for a backend without one), then confirm. The instance restarts **once**, at the end, in a **fresh session**: a conversation does not carry across backends. `/backend <backend> [model] [effort]` goes straight to the confirmation. From 2.2.5 every backend is listed with what this host says about it ([backend availability](#backend-availability-and-model-lists-225)): one that is not installed, not signed in or too old is shown disabled with the reason, and is refused with it when typed; one not checked yet stays selectable; the current backend is never disabled. A Discord select menu cannot disable an option, so there the reason is in the label and choosing it says why. It works in a ClassicBot room too, for an admin of that room.
 - **`/effort`** (channel admin) — set the reasoning effort (`low` / `medium` / `high` / `xhigh` / `max`, clamped to what the backend accepts). Claude Code, Grok, Antigravity and Muse change it at runtime; Kiro CLI and Codex restart the instance to apply it; OpenCode has no effort setting. Agents read it with `get_effort`.
 
 ## Daily summary
@@ -643,7 +647,7 @@ The daemon notifies you in Telegram when a failover occurs and switches back to 
 
 ## Graceful restart
 
-`/restart` in the chat (without `full`) restarts the instances inside the running fleet process: it waits for all instances to go idle (no transcript activity for 10s), then restarts them one by one. A 5-minute timeout prevents hanging on stuck instances. The CLI's whole-fleet restart is `agend restart`, which goes through the service manager (#2356); `agend fleet restart` only runs `agend restart` now and goes away in a later 2.4 release.
+`/restart` in the chat (without `full`) restarts the instances inside the running fleet process: it waits for all instances to go idle (no transcript activity for 10s), then restarts them one by one. A 5-minute timeout prevents hanging on stuck instances. The CLI's whole-fleet restart is `agend restart`, which goes through the service manager (#2356); `agend fleet restart` is deprecated and only runs `agend restart`.
 
 ## Topic icon + idle archive
 
@@ -706,8 +710,8 @@ Connect your fleet to Discord instead of (or alongside) Telegram.
 - **Topic mode**: one text channel per instance under an "AgEnD Agents" category (rename with `options.category_name`), plus a General channel.
 - **ClassicBot**: `/start` in any text channel turns it into an agent channel; `/stop` removes it. Collab mode (on by default after `/start`) triggers the agent only when the bot is @-mentioned.
 - **Several bots in one server**: each bot is its own `channels[]` entry; a bot answers only messages that mention it and never answers for another bot.
-- **Slash commands**: 28, including `/chat`, `/steer`, `/btw`, `/cancel`, `/ctx`, `/compact`, `/model`, `/backend`, `/effort`, `/web`, `/usage`, `/login`; the ones that need an admin are marked 🔒 (the mark is generated from the same table that enforces it).
-- **Buttons and menus**: permission approval (Allow / Always / Deny), backend picker, cancel, and hang / model / backend / effort pickers.
+- **Slash commands**: 31 names (30 commands and the `/web` alias), including `/chat`, `/steer`, `/btw`, `/cancel`, `/ctx`, `/compact`, `/model`, `/backend`, `/effort`, `/web`, `/usage`, `/login`; the ones that need an admin are marked 🔒 (the mark is generated from the same table that enforces it).
+- **Buttons and menus**: a CLI's own permission dialog (for a fleet admin; see [Permission system](#permission-system)), backend picker, cancel, and hang / model / backend / effort pickers.
 - **Reactions**: reactions on the bot's messages (including other bots') reach the agent; delivery-status stamps are configurable per instance or channel; persona emoji can use server emoji.
 - **Attachments**: images, files and audio are downloaded; forwarded messages keep their images; replying to an image includes it. An image link posted in a room is downloaded only from a public address — never from inside your network — with a time limit and a size cap; pictures uploaded to Discord itself are unchanged.
 - **Long messages** are split at 2000 characters without breaking code fences; long slash-command replies use embeds.
@@ -898,7 +902,7 @@ Sign in with a one-time code: send `/web` (fleet admin) or run `agend web` on th
 
 **Public link.** For a phone that cannot reach the machine, a `claude-code` or `kiro-cli` login offers a temporary public https link through a Cloudflare Quick Tunnel: the confirmation has **I understand (temporary public link)**, **I understand (local network)** and **Cancel**, and the first button is the consent, once per login. A `cloudflared` on `PATH` is used if there is one; otherwise AgEnD downloads Cloudflare's build into `~/.agend/bin/` once, pinned and checked against a SHA256 it ships with. The link and the access token are sent to you as two private messages, never in the channel, and the tunnel is stopped when the login ends in any way. Cloudflare terminates TLS, so it can see that terminal. `web_terminal.tunnel.allow_public: false` turns the option off for the host. Details: [configuration](configuration.md#finishing-a-login-away-from-the-machine-public-link).
 
-**From the web dashboard (2.3, #2233).** A fleet admin signed in to the dashboard, reached directly or over the public link (M-3278; never as a guest), can do the same without any chat connection: **Settings → Agents → Sign-ins** lists each backend's login and each credential profile an agent uses, with **Sign in**; the web `/backend` picker offers **Sign in to <backend>** for one that is not signed in; and **Needs you** offers **Sign in** on an agent paused for sign-in. The dialog runs the same flow: a device code is shown in the dialog; a browser-terminal login shows **Open the sign-in terminal** and its one-time access code, to that browser session only (no DM is involved, so a web-only fleet needs no bot). The same checks, limits and 10-minute window apply, a public link is still opt-in per sign-in, and while it runs every admin page says so, with **Open** (the browser that started it sees the link and code, the others only who and where, and may cancel it). A sign-in whose browser session ends is cancelled. A CLI that is not installed is not installed from here: the dialog gives its install command. Default Kiro, Claude Code and Codex accounts sign in with named browser controls instead (#2599; [details](configuration.md#browser-backend-sign-in-during-first-setup)), and so does a named Claude Code account in **Settings → Accounts** (#3212), and a backend skipped at first setup shows in **Needs you** even before an agent uses it.
+**From the web dashboard (2.3, #2233).** A fleet admin signed in to the dashboard, reached directly or over the public link (M-3278; never as a guest), can do the same without any chat connection: **Settings → AI accounts & keys** lists each backend's login and each credential profile an agent uses, with **Sign in**; the web `/backend` picker offers **Sign in to <backend>** for one that is not signed in; and **Needs you** offers **Sign in** on an agent paused for sign-in. The dialog runs the same flow: a device code is shown in the dialog; a browser-terminal login shows **Open the sign-in terminal** and its one-time access code, to that browser session only (no DM is involved, so a web-only fleet needs no bot). The same checks, limits and 10-minute window apply, a public link is still opt-in per sign-in, and while it runs every admin page says so, with **Open** (the browser that started it sees the link and code, the others only who and where, and may cancel it). A sign-in whose browser session ends is cancelled. A CLI that is not installed is not installed from here: the dialog gives its install command. Default Kiro, Claude Code and Codex accounts sign in with named browser controls instead (#2599; [details](configuration.md#browser-backend-sign-in-during-first-setup)), and so does a named Claude Code account in **Settings → Accounts** (#3212), and a backend skipped at first setup shows in **Needs you** even before an agent uses it.
 
 **A web-only fleet runs whole (#2910).** A fleet with no Discord or Telegram connection, such as one made with `agend quickstart` → Web only or the setup page's Web only, has the rest of AgEnD too. Schedules, the task board and fleet decisions run. Agents message each other with `send_to_instance`, `delegate_task`, `report_result` and `broadcast`, and the receiving agent sees `[from:<name>]` as in a chat fleet. **New agent** in the dashboard creates an agent with no chat topic. It is named as you typed it, or `<name>-2`, `-3` … when that name is taken, and it is reached from the dashboard's chat. The chat-only tools `edit_message` and `download_attachment` answer "not available on a web-only fleet" instead of asking the agent to retry, and `reply` answers in the web chat.
 
@@ -912,7 +916,7 @@ After a successful login, the backend's running instances are restarted to pick 
 
 ## Credential profiles and a second subscription
 
-A CLI keeps its login in one place, so by default every instance of a backend shares one account. `credential_profile` gives an instance a named, separate login for **`kiro-cli`**, **`codex`** and **`claude-code`**:
+A CLI keeps its login in one place, so by default every instance of a backend shares one account. `credential_profile` gives an instance a named, separate login for **`kiro-cli`**, **`codex`**, **`claude-code`** and **`antigravity`**:
 
 ```yaml
 instances:
@@ -950,7 +954,7 @@ AgEnD keeps a snapshot of what this host can run (#2072). Each backend is **usab
 Where it shows:
 
 - **`/backend`** in chat (see [above](#diagnostics-and-per-agent-chat-commands)): an unusable backend is disabled with the reason and refused when typed.
-- **The web Create agent dialog and every Settings backend field** (an agent, the fleet default, the ClassicBot default and a room): "not installed", "not signed in (use /login)" and "needs X or newer" are disabled with that reason; "not checked yet" stays selectable; the current value is always selectable, and a backend AgEnD no longer has shows first, marked removed.
+- **The web Create agent dialog and every Settings backend field** (an agent, the fleet default, the ClassicBot default and a room): "not installed", "not signed in (connect it in AI accounts & keys)" and "needs X or newer" are disabled with that reason; "not checked yet" stays selectable; the current value is always selectable, and a backend AgEnD no longer has shows first, marked removed.
 - **ClassicBot's `/start`** backend list and the setup wizard read the same snapshot. The `create_instance` tool does not check it.
 
 Model lists:
@@ -1647,19 +1651,19 @@ Four things change how the dashboard looks, each with its own owner:
 
 What a viewer sees is theirs to choose: **Settings → Look → Show agents' themes, effects and widgets** turns agents' themes and widgets off on all their devices, and `?safe=1` loads any page without themes or custom CSS. Agents can check how they appear with `get_web_appearance` and draw it with `preview_web_appearance`; the `web-appearance` skill walks them through it.
 
-A **mod** is one file that carries such a look: a theme with its pictures, card text, widgets, effects (Canvas Worker effects are experimental and off by default) and custom CSS. **Settings → Look → Mods** imports one in two steps, showing everything in it first and applying only the parts you tick, all at once. Custom CSS from a file is never ticked for you. The same card exports a look as a file.
+A **mod** is one file that carries such a look: a theme with its pictures, card text, widgets and custom CSS. A mod that contains Canvas Worker effects can't be installed. **Settings → Look → Mods** imports one in two steps, showing everything in it first and applying only the parts you tick, all at once. Custom CSS from a file is never ticked for you. The same card exports a look as a file.
 
 `web.themes.agent_edit: false` refuses every agent's appearance change; `web.appearance` sets the card's upload limits. An agent's changes are at least 30 s apart and at most 10 an hour.
 
-**Uploads are not counted (2.2.5, #2083).** An agent's uploads (pictures, effects, proposed mods; effects are Canvas Worker, experimental and off by default) are not counted. Each picture slot's size limits, the agent's picture quota and each file's own caps still apply.
+**Uploads are not counted (2.2.5, #2083).** An agent's uploads (pictures) are not counted. Each picture slot's size limits, the agent's picture quota and each file's own caps still apply.
 
-**The Look page (2.2.5, #2071; regrouped in 2.3.2, #2347)** groups its cards under four headings, each card with a **?** that opens its section of the guide, and ends with Restore defaults. Over a public link the whole page is there too, and an admin session's changes apply as on the dashboard reached directly (M-3278).
-- **Look:** agents' themes on or off; identity colours, with a sample row; card size.
-- **Your layout:** your sidebar widget.
-- **Styles you write:** custom CSS.
-- **Add-ons:** mods, effects and your effect choices (Canvas Worker effects are experimental and off by default).
+**The Look page (2.2.5, #2071; regrouped in 2.3.2, #2347)** has these cards. Over a public link the whole page is there too, and an admin session's changes apply as on the dashboard reached directly (M-3278).
+- **Theme:** System, Light or Dark, and the colour palette.
+- **Agent identity:** card size and identity colours.
+- **Themes and motion:** agents' themes on or off, and, for this device only, effects following the system's reduced-motion setting.
+- **Folded below:** your sidebar widget, custom CSS (with its off switch for this device), mods and Restore defaults.
 
-This device's own switches (effects following reduced motion, custom CSS off here) are in **Settings → Preferences**, and the host-wide cards (the app icon, card upload limits, Canvas Worker effects) in **Settings → Web dashboard**.
+The host-wide cards (the app icon and card upload limits) are in **Settings → Web dashboard**.
 
 ### App icon (#2308)
 
@@ -1700,7 +1704,7 @@ An agent can decorate its own chat with an **ambient effect**: falling petals, s
 
 **Reduced motion.**
 - It plays even when your system asks for reduced motion.
-- **Settings → Preferences → Effects: follow the system's reduced-motion setting** keeps effects still on that device. It is per device and off by default.
+- **Settings → Look → Effects: follow the system's reduced-motion setting** keeps effects still on that device. It is per device and off by default.
 - When the system asks for reduced motion and an ambient plays anyway, the chat says so once on that device, with **Turn off here**.
 
 **When it doesn't show,** the chat's **⋯** menu says why, and choosing the line fixes it right there. The reasons:
@@ -1734,7 +1738,7 @@ a later 2.3.x follow-up (#1940).
 
 ### Chat effects and static posters (2.3)
 
-Canvas Worker layout refusals retain a local diagnostic code in Chat and the Effects dialog, and failed Try offers retain their stop code. The browser console also names them. Long conversations no longer exhaust the 128 paint-hole limit merely by containing off-screen controls; every marker is still inventoried and paint checks remain bounded. Agent summaries keep their closed reasons.
+*(Removed with Canvas Worker effects, #2793.)* Canvas Worker layout refusals retained a local diagnostic code in Chat and the Effects dialog, and failed Try offers retained their stop code. The browser console also named them. Long conversations did not exhaust the 128 paint-hole limit merely by containing off-screen controls; every marker was still inventoried and paint checks stayed bounded. Agent summaries kept their closed reasons.
 
 Signed-in Chat uses an opaque isolated bootstrap on the dashboard listener, without HTML-preview consent, a separate
 preview port or a localhost requirement. Signed-in public/guest viewers can play current placements in chats they may
@@ -1774,9 +1778,7 @@ General, coordinators and full-profile instances can read and change Settings �
 - **An agent's identity colour** (a preset or `#rrggbb`) and where it shows.
 - **A banner's focus.**
 - **A person's custom CSS** (`person`; the host operator by default): save (it goes on trial), keep, revert, switch to an earlier saved version, or off. The 64 KiB, no-remote-URL and `asset:` rules still apply (#2081).
-- **A mod an agent proposed:** review, install the parts ticked (custom CSS is never ticked by itself), cancel, dismiss or uninstall. A mod the person imported from a file is theirs, and is refused.
-- **Effects** (Canvas Worker effects, experimental and off by default): apply or remove one on a chat, and a person's effect slots (sidebar, header, page, box, cursor).
 - **An agent's ambient effect** (`what: "ambient"`): set one (it becomes the person's) or clear it.
 - **Restore defaults:** the host settings and that person's custom CSS. This device's custom-CSS switch is left to the person.
 
-What stays on the page: choosing a file from the person's computer (a mod, an effect folder, a CSS asset, a card picture), this browser's own switches (custom CSS off on this device, pausing playback), downloading an export, and the card upload limits. `get_web_settings` lists these as `page_only`. The `web-appearance` skill walks General through it.
+What stays on the page: choosing a file from the person's computer (a CSS asset, a card picture), this browser's custom-CSS switch, downloading an export, and the card upload limits. `get_web_settings` lists these as `page_only`. Mods are also changed only on the page. The `web-appearance` skill walks General through it.
