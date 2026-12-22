@@ -310,6 +310,30 @@ async function shellSuite(display) {
   check("narrow-window run: every check passed and the shell quit by itself",
     narrowResult.ok === true && narrowExit !== null && narrowExit.code === 0, { exit: narrowExit, error: narrowResult.error, failed: narrowResult.checks.filter(entry => !entry.ok).map(entry => entry.name) });
 
+  // ── The agents' browsers, in the shell's own window ──
+  // Needs the pinned Chromium, which is mounted only when the browser suite runs too. Without it this part is
+  // skipped, and says so: a shell-only run then proves nothing about the panel.
+  const chromium = findChromium();
+  if (chromium === null) console.log("info: the browser panel was NOT tested in this run: no Chromium is mounted (run the shell and browser suites together)");
+  else {
+    const panelConfig = path.join(a.scratchDir, "desktop-browsers.json");
+    fs.writeFileSync(panelConfig, JSON.stringify({ runtime: { kind: "local", agendHome: a.home, agendCommand: launcher, env: a.plan.childEnv }, agentBrowser: { chromium } }), { mode: 0o600 });
+    const panelRun = runElectron([harness], harnessEnv("browsers", { AGEND_DESKTOP_CONFIG: panelConfig }), "shell-browsers.log");
+    const panelExit = await endOf(panelRun, 480_000);
+    const panelResult = readResult("browsers");
+    for (const entry of panelResult.checks) checks.push({ ...entry, name: `[browser panel] ${entry.name}` });
+    check("browser-panel run: every check passed and the shell quit by itself",
+      panelResult.ok === true && panelExit !== null && panelExit.code === 0, { exit: panelExit, error: panelResult.error, failed: panelResult.checks.filter(entry => !entry.ok).map(entry => entry.name) });
+    // One browser was left on when the window was closed. Its processes are looked for by the folder they were given.
+    const leftovers = () => fs.readdirSync("/proc").filter(entry => /^[0-9]+$/.test(entry)).filter(entry => {
+      try { return fs.readFileSync(`/proc/${entry}/cmdline`, "latin1").includes("/agent-browsers/"); } catch { return false; }
+    });
+    await waitFor("the agents' browsers to be gone after the shell quit", () => leftovers().length, count => count === 0, 20_000).catch(() => undefined);
+    const configsLeft = filesUnder(a.plan.layout.userHome).filter(file => file.includes("/agent-browsers/") && file.endsWith(".json") && !file.includes("/profile/"));
+    check("after the shell quit with a browser still on, no browser process and no config file of an agent is left", leftovers().length === 0 && configsLeft.length === 0, { processes: leftovers().length, configs: configsLeft.length });
+    check("after the browser panel, fleet A is still the same process and still answers", aPid !== null && isAlive(aPid) && pidOf(a) === aPid && (await health(a.port)).startupComplete);
+  }
+
   // ── 4. A new shell finds it, opens the dashboard, and stops only A ──
   // No shell is running now: what listens at this moment is the two fleets'. The second shell must add nothing.
   const baseline = listeningPorts();
@@ -429,6 +453,11 @@ try {
     // Only a value that exists is looked for: an empty one "occurs" in every file and would mean nothing.
     for (const [label, value] of [["token A", tokenA], ["token B", tokenB], ["the token left for the look-alike", fakeToken]]) if (value.length >= 16) secrets[label] = value;
     codes.forEach((code, index) => { if (code.length >= 8) { secrets[`code ${index + 1}`] = code; secrets[`code ${index + 1} without dash`] = code.replace("-", ""); } });
+    // The secrets of the browsers the panel turned on, when that part ran.
+    let panelSecrets = [];
+    try { panelSecrets = JSON.parse(fs.readFileSync(path.join(privateDir, "browser-secrets-browsers.json"), "utf-8")); } catch { /* the panel was not tested in this run */ }
+    panelSecrets.forEach((secret, index) => { if (secret.length >= 16) secrets[`panel browser secret ${index + 1}`] = secret; });
+    if (findChromium() !== null) check("the panel's browser secrets to look for are real: one per On, 43 characters each", panelSecrets.length >= 5 && new Set(panelSecrets).size === panelSecrets.length && panelSecrets.every(value => /^[A-Za-z0-9_-]{43}$/.test(value)), { count: panelSecrets.length });
     const secretsReal = /^[0-9a-f]{48}$/.test(tokenA) && /^[0-9a-f]{48}$/.test(tokenB) && tokenA !== tokenB && tokenA !== fakeToken && codes.length >= 1 && codes.every(code => /^[A-Za-z0-9]{4}-?[A-Za-z0-9]{4}$/.test(code));
     check("the secrets to look for are real: two 48-character tokens and at least one code", secretsReal, { codes: codes.length });
     if (!secretsReal) throw new Error("without the real token and a real code, a clean scan would prove nothing");

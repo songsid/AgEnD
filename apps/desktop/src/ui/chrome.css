@@ -111,3 +111,23 @@ button:disabled { opacity: 0.45; cursor: default; }
 #hint { margin: 0; font-size: 16px; max-width: 46em; }
 #note { margin: 12px 0 0; color: var(--muted); font-size: 12px; }
 [hidden] { display: none !important; }
+
+/* ── The agents' browsers: a panel in place of the dashboard ── */
+#main[hidden], #browsers[hidden] { display: none; }
+#browsers { flex: 1 1 auto; overflow: auto; padding: 20px 24px; }
+#browsers-intro { margin: 0 0 16px; max-width: 46em; }
+#browsers-empty { margin: 0; color: var(--muted); }
+#browser-list { list-style: none; margin: 0; padding: 0; max-width: 60em; }
+.browser-row { border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; margin: 0 0 10px; }
+.browser-head { display: flex; align-items: center; gap: 12px; }
+.browser-agent { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.browser-state { color: var(--muted); flex: 1 1 auto; white-space: nowrap; }
+.browser-row[data-state="on"] .browser-state { color: var(--ok); }
+.browser-row[data-state="failed"] .browser-state { color: var(--bad); }
+.browser-turn { flex: none; }
+.browser-detail { margin: 8px 0 0; color: var(--bad); }
+.browser-file { display: flex; align-items: center; gap: 8px; margin: 10px 0 0; min-width: 0; }
+.browser-file-label { flex: none; color: var(--muted); font-size: 12px; }
+.browser-path { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; font-size: 12px; user-select: all; }
+.browser-copy { flex: none; }
+.browser-how { margin: 6px 0 0; color: var(--muted); font-size: 12px; }

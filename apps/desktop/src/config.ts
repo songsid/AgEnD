@@ -23,8 +23,17 @@ export interface LocalRuntimeConfig {
   env?: Record<string, string>;
 }
 
+export interface AgentBrowserConfig {
+  /**
+   * A Chromium to use for agents' browsers when this computer has no Chrome installed. Absolute path to the binary.
+   * An installed Chrome always comes first; the person's own profile is never used either way.
+   */
+  chromium?: string;
+}
+
 export interface ShellConfig {
   runtime: LocalRuntimeConfig;
+  agentBrowser?: AgentBrowserConfig;
 }
 
 export class ConfigError extends Error {
@@ -38,6 +47,8 @@ export interface ConfigSources {
   env: Readonly<Record<string, string | undefined>>;
   homedir: string;
   readFile: (path: string) => string;
+  /** Whether a path names an existing regular file. */
+  isFile: (path: string) => boolean;
 }
 
 export const CONFIG_ENV = "AGEND_DESKTOP_CONFIG";
@@ -66,7 +77,7 @@ function launcher(value: unknown, where: string): string {
   return value;
 }
 
-export function parseShellConfig(text: string, where: string): ShellConfig {
+export function parseShellConfig(text: string, where: string, isFile: (path: string) => boolean): ShellConfig {
   let raw: unknown;
   try {
     raw = JSON.parse(text);
@@ -74,7 +85,19 @@ export function parseShellConfig(text: string, where: string): ShellConfig {
     throw new ConfigError(`${where} is not valid JSON`);
   }
   if (!isRecord(raw)) throw new ConfigError(`${where} must be a JSON object`);
-  onlyKeys(raw, ["runtime"], where);
+  onlyKeys(raw, ["runtime", "agentBrowser"], where);
+  let agentBrowser: AgentBrowserConfig | undefined;
+  if (raw.agentBrowser !== undefined) {
+    if (!isRecord(raw.agentBrowser)) throw new ConfigError(`${where}: "agentBrowser" must be an object`);
+    onlyKeys(raw.agentBrowser, ["chromium"], `${where}: agentBrowser`);
+    if (raw.agentBrowser.chromium === undefined) agentBrowser = {};
+    else {
+      const chromium = absolutePath(raw.agentBrowser.chromium, `${where}: agentBrowser.chromium`);
+      // Refused here, with the reason: a wrong path must not quietly leave agents without a browser, or with another.
+      if (!isFile(chromium)) throw new ConfigError(`${where}: agentBrowser.chromium names ${chromium}, which is not a file`);
+      agentBrowser = { chromium };
+    }
+  }
   const runtime = raw.runtime;
   if (!isRecord(runtime)) throw new ConfigError(`${where}: "runtime" must be an object`);
   onlyKeys(runtime, ["kind", "agendHome", "agendCommand", "env"], `${where}: runtime`);
@@ -96,7 +119,7 @@ export function parseShellConfig(text: string, where: string): ShellConfig {
     }
     config.env = env;
   }
-  return { runtime: config };
+  return agentBrowser === undefined ? { runtime: config } : { runtime: config, agentBrowser };
 }
 
 export function loadShellConfig(sources: ConfigSources): ShellConfig {
@@ -109,7 +132,7 @@ export function loadShellConfig(sources: ConfigSources): ShellConfig {
     } catch {
       throw new ConfigError(`${CONFIG_ENV} names ${path}, which cannot be read`);
     }
-    return parseShellConfig(text, path);
+    return parseShellConfig(text, path, sources.isFile);
   }
   const fromEnv = sources.env.AGEND_HOME;
   const agendHome = fromEnv !== undefined && fromEnv !== "" ? absolutePath(fromEnv, "AGEND_HOME") : join(sources.homedir, ".agend");

@@ -128,6 +128,11 @@ export class DaemonController {
     return this.#snapshot;
   }
 
+  /** How many looks at the fleet have been started so far. For counting how long a state has lasted, in looks. */
+  get looks(): number {
+    return this.#looks;
+  }
+
   subscribe(listener: Listener): () => void {
     this.#listeners.add(listener);
     return () => this.#listeners.delete(listener);
@@ -154,7 +159,10 @@ export class DaemonController {
     return this.#refreshing;
   }
 
+  #looks = 0;
+
   async #look(): Promise<Snapshot> {
+    this.#looks += 1;
     const generation = this.#generation;
     let probe: DaemonProbe;
     try {

@@ -1,0 +1,89 @@
+/**
+ * What the shell's page shows about the agents' browsers, and when a browser must be turned off: words, switches and
+ * rules, worked out here so that they can be tested without a window. The page shows this and decides nothing.
+ */
+import type { AgentBrowserStatus, BrowserState } from "./agent-browser/manager.js";
+import type { FleetState } from "./controller.js";
+import type { Strings } from "./strings.js";
+
+export interface BrowserRow {
+  agent: string;
+  state: BrowserState;
+  stateText: string;
+  /** What the row's one button would do, or null when there is nothing to press. */
+  action: "on" | "off" | null;
+  actionText: string;
+  /** While the browser is on: the file to point this agent's Playwright MCP at. Empty otherwise. */
+  configPath: string;
+  /** Why it failed; empty otherwise. */
+  detail: string;
+}
+
+export interface BrowsersView {
+  /** The bar's button, and what it says while the panel is open. */
+  openText: string;
+  closeText: string;
+  intro: string;
+  /** A line under the intro: why nothing is listed, or why nothing can be turned on. Empty when all is as usual. */
+  empty: string;
+  configLabel: string;
+  howTo: string;
+  restartNote: string;
+  copyText: string;
+  rows: BrowserRow[];
+}
+
+/** How many looks "Cannot confirm" must last before the agents' browsers are turned off. */
+export const UNCLEAR_LOOKS_BEFORE_OFF = 3;
+
+/**
+ * The agents a browser may be turned ON for right now: the fleet's own list, and only while the fleet is running,
+ * which the controller says only of a fleet whose process it has proven. Before that the list is not read at all.
+ */
+export function listedAgents(state: FleetState, agents: () => string[]): string[] {
+  return state === "running" ? agents() : [];
+}
+
+/**
+ * The browsers to show. While the fleet runs: one row per agent of the fleet. While the fleet cannot be confirmed:
+ * only the browsers that are still on, so that a person can turn them off; nothing can be turned on. Otherwise none.
+ */
+export function shownBrowsers(state: FleetState, listed: readonly AgentBrowserStatus[], known: readonly AgentBrowserStatus[]): AgentBrowserStatus[] {
+  if (state === "running") return [...listed];
+  if (state === "unclear") return known.filter(status => status.state === "on" || status.state === "starting" || status.state === "stopping");
+  return [];
+}
+
+export function browsersView(state: FleetState, shown: readonly AgentBrowserStatus[], strings: Strings): BrowsersView {
+  const words = strings.browsers;
+  const mayTurnOn = state === "running";
+  const rows = shown.map((status): BrowserRow => {
+    const action = status.state === "on" ? "off" : mayTurnOn && (status.state === "off" || status.state === "failed") ? "on" : null;
+    return {
+      agent: status.agent,
+      state: status.state,
+      stateText: words.state[status.state],
+      action,
+      actionText: action === "off" ? words.turnOff : words.turnOn,
+      // A path is shown only for a browser that is on: the file does not exist otherwise.
+      configPath: status.state === "on" ? status.configPath : "",
+      detail: status.state === "failed" ? status.detail : "",
+    };
+  });
+  const empty = state === "unclear" ? words.unconfirmed : state !== "running" ? words.notRunning : rows.length === 0 ? words.none : "";
+  return { openText: words.open, closeText: words.close, intro: words.intro, empty, configLabel: words.configLabel, howTo: words.howTo, restartNote: words.restartNote, copyText: words.copy, rows };
+}
+
+/**
+ * The agents whose browser must be turned off now.
+ * - The fleet runs: those whose agent is no longer in the fleet.
+ * - The fleet cannot be confirmed: none at first. One unreadable look must not take a browser away from an agent in
+ *   the middle of its work; once it has lasted `UNCLEAR_LOOKS_BEFORE_OFF` looks, all of them.
+ * - Anything else (stopped, stopping, starting, a problem, another program on the address): all of them, at once.
+ */
+export function browsersToTurnOff(state: FleetState, listed: readonly string[], known: readonly AgentBrowserStatus[], unclearLooks: number): string[] {
+  const live = known.filter(status => status.state === "on" || status.state === "starting");
+  if (state === "running") return live.filter(status => !listed.includes(status.agent)).map(status => status.agent);
+  if (state === "unclear" && unclearLooks < UNCLEAR_LOOKS_BEFORE_OFF) return [];
+  return live.map(status => status.agent);
+}

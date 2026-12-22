@@ -71,6 +71,11 @@ export class AgentBrowsers {
     return () => this.#listeners.delete(listener);
   }
 
+  /** Every browser this shell has turned on at some point, whatever its state now. */
+  known(): AgentBrowserStatus[] {
+    return [...this.#entries.values()].map(entry => entry.status);
+  }
+
   /** The state of each named agent's browser. An agent that was never turned on is off. */
   list(agents: readonly string[]): AgentBrowserStatus[] {
     return agents.filter(isAgentName).map(agent => this.#entries.get(agent)?.status ?? { agent, state: "off", configPath: "", detail: "" });

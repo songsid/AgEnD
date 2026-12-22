@@ -142,3 +142,18 @@ test("listeners hear every change", () => {
   helpers[0]!.exit();
   assert.equal(news(), 4);                   // starting, on, stopping, off
 });
+
+test("the browsers this shell has turned on are known by name, whatever their state now, and no others", () => {
+  const { manager, helpers } = setup();
+  assert.deepEqual(manager.known(), []);
+  manager.turnOn("alpha");
+  manager.turnOn("beta");
+  helpers[0]!.say({ type: "started", agent: "alpha", configPath: "/data/agent-browsers/alpha/playwright-mcp.json", profileDir: "/data/agent-browsers/alpha/profile" });
+  assert.deepEqual(manager.known().map(status => [status.agent, status.state]), [["alpha", "on"], ["beta", "starting"]]);
+  manager.turnOff("alpha");
+  helpers[0]!.exit();
+  // Still known after Off, as off: the shell's rules decide from the state, and an agent never turned on is not here.
+  assert.deepEqual(manager.known().map(status => [status.agent, status.state]), [["alpha", "off"], ["beta", "starting"]]);
+  assert.deepEqual(manager.list(["gamma"]).map(status => status.state), ["off"]);
+  assert.ok(!manager.known().some(status => status.agent === "gamma"));
+});

@@ -409,7 +409,26 @@ async function protocolWays(raw: RawCdp, local: Site, localUrl: string, fileProb
     value = await tabSays();
   }
   seen["file"] = { session: session !== "", beforeGo, go: go.error?.message ?? "ok", afterGo, navigate: navigated.error?.message ?? navigated.result?.errorText ?? "ok", tab: value };
-  reached["file:// by protocol command"] = value.startsWith("file:") && value.includes("FILE-PROBE-MARK");
+  // Two more ways of asking, as a record (container run 3 left this row open: the navigation above got no answer).
+  // First the same tab once more, after a long wait: was it only slow?
+  await sleep(10_000);
+  const late = await tabSays();
+  // Then a new tab opened directly at the file's address, instead of sending an existing tab there.
+  const direct = await raw.send("Target.createTarget", { url: `file://${fileProbe}` }, undefined, 8_000);
+  let directSays = "";
+  if (direct.error === undefined) {
+    const attached = await raw.send("Target.attachToTarget", { targetId: direct.result?.targetId, flatten: true }, undefined, 5_000);
+    const directSession = String(attached.result?.sessionId ?? "");
+    for (let i = 0; i < 8 && directSession !== "" && !directSays.includes("FILE-PROBE-MARK") && !directSays.startsWith("error:"); i += 1) {
+      await sleep(400);
+      const read = await raw.send("Runtime.evaluate", { expression: ask, returnByValue: true }, directSession, 3_000);
+      directSays = read.error ? `error: ${read.error.message}` : String((read.result?.result as { value?: unknown } | undefined)?.value ?? "");
+    }
+  }
+  seen["fileAfterLongWait"] = late;
+  seen["fileInNewTab"] = { created: direct.error?.message ?? "ok", tab: directSays };
+  // The file counts as read if any of the three ways showed its content.
+  reached["file:// by protocol command"] = [value, late, directSays].some(text => text.startsWith("file:") && text.includes("FILE-PROBE-MARK"));
 
   before = local.hits();
   const context = await raw.send("Target.createBrowserContext", { proxyServer: "direct://" });

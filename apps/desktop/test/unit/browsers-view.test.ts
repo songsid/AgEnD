@@ -1,0 +1,117 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { AgentBrowserStatus } from "../../src/agent-browser/manager.js";
+import { helperEnv } from "../../src/agent-browser/helper-env.js";
+import { UNCLEAR_LOOKS_BEFORE_OFF, browsersToTurnOff, browsersView, listedAgents, shownBrowsers } from "../../src/browsers-view.js";
+import type { FleetState } from "../../src/controller.js";
+import { stringsFor } from "../../src/strings.js";
+
+const en = stringsFor("en");
+const off = (agent: string): AgentBrowserStatus => ({ agent, state: "off", configPath: "", detail: "" });
+const on = (agent: string): AgentBrowserStatus => ({ agent, state: "on", configPath: `/data/agent-browsers/${agent}/playwright-mcp.json`, detail: "" });
+const NOT_RUNNING: FleetState[] = ["stopped", "starting", "stopping", "failed", "foreign", "unclear"];
+
+test("the fleet's agents are read only while the proven fleet is running", () => {
+  let asked = 0;
+  const agents = (): string[] => { asked += 1; return ["alpha", "beta"]; };
+  for (const state of NOT_RUNNING) assert.deepEqual(listedAgents(state, agents), [], state);
+  assert.equal(asked, 0, "the list was read for a fleet that is not proven and running");
+  assert.deepEqual(listedAgents("running", agents), ["alpha", "beta"]);
+  assert.equal(asked, 1);
+});
+
+test("every agent starts off, with one button that turns its browser on", () => {
+  const view = browsersView("running", [off("alpha"), off("beta")], en);
+  assert.equal(view.empty, "");
+  assert.deepEqual(view.rows.map(row => [row.agent, row.state, row.stateText, row.action, row.actionText, row.configPath]), [
+    ["alpha", "off", "Off", "on", "Turn on", ""],
+    ["beta", "off", "Off", "on", "Turn on", ""],
+  ]);
+});
+
+test("a browser that is on shows its config file and can be turned off; one that is changing has no button to press", () => {
+  const starting: AgentBrowserStatus = { agent: "beta", state: "starting", configPath: "", detail: "" };
+  const stopping: AgentBrowserStatus = { agent: "gamma", state: "stopping", configPath: "/left/over.json", detail: "" };
+  const failed: AgentBrowserStatus = { agent: "delta", state: "failed", configPath: "/left/over.json", detail: "The browser could not be started" };
+  const rows = browsersView("running", [on("alpha"), starting, stopping, failed], en).rows;
+  assert.deepEqual(rows.map(row => [row.agent, row.action, row.actionText]), [["alpha", "off", "Turn off"], ["beta", null, "Turn on"], ["gamma", null, "Turn on"], ["delta", "on", "Turn on"]]);
+  // A path is shown for a browser that is on and for no other: the file exists only then.
+  assert.deepEqual(rows.map(row => row.configPath), ["/data/agent-browsers/alpha/playwright-mcp.json", "", "", ""]);
+  assert.deepEqual(rows.map(row => row.detail), ["", "", "", "The browser could not be started"]);
+});
+
+test("what is shown: the fleet's agents while it runs, only the browsers still on while it cannot be confirmed, nothing otherwise", () => {
+  const listed = [on("alpha"), off("beta")];
+  const known = [on("alpha"), off("gone"), { ...on("epsilon"), state: "stopping" as const }, { agent: "zeta", state: "failed" as const, configPath: "", detail: "x" }];
+  assert.deepEqual(shownBrowsers("running", listed, known).map(status => status.agent), ["alpha", "beta"]);
+  assert.deepEqual(shownBrowsers("unclear", [], known).map(status => status.agent), ["alpha", "epsilon"]);
+  for (const state of NOT_RUNNING.filter(candidate => candidate !== "unclear")) assert.deepEqual(shownBrowsers(state, listed, known), [], state);
+});
+
+test("while the fleet cannot be confirmed a browser can be turned off and none can be turned on, and the page says so", () => {
+  const view = browsersView("unclear", [on("alpha"), off("beta"), { agent: "delta", state: "failed", configPath: "", detail: "x" }], en);
+  assert.equal(view.empty, "This fleet cannot be confirmed right now, so no browser can be turned on.");
+  assert.deepEqual(view.rows.map(row => [row.agent, row.action]), [["alpha", "off"], ["beta", null], ["delta", null]]);
+  for (const state of NOT_RUNNING.filter(candidate => candidate !== "unclear")) assert.equal(browsersView(state, [], en).empty, en.browsers.notRunning, state);
+  assert.equal(browsersView("running", [], en).empty, en.browsers.none);
+});
+
+test("a browser is turned off at once when its fleet has stopped, another program answers, or its agent has left", () => {
+  const known = [on("alpha"), on("beta"), off("gamma"), { ...on("delta"), state: "starting" as const }, { ...on("eta"), state: "stopping" as const }];
+  assert.deepEqual(browsersToTurnOff("running", ["alpha", "beta", "gamma", "delta"], known, 0), []);
+  assert.deepEqual(browsersToTurnOff("running", ["alpha", "gamma"], known, 0), ["beta", "delta"], "an agent that left");
+  for (const state of NOT_RUNNING.filter(candidate => candidate !== "unclear")) assert.deepEqual(browsersToTurnOff(state, [], known, 0), ["alpha", "beta", "delta"], state);
+});
+
+test("one unclear look takes no browser away: only when it has lasted three looks are they turned off", () => {
+  const known = [on("alpha"), { ...on("delta"), state: "starting" as const }];
+  assert.equal(UNCLEAR_LOOKS_BEFORE_OFF, 3);
+  assert.deepEqual(browsersToTurnOff("unclear", [], known, 1), []);
+  assert.deepEqual(browsersToTurnOff("unclear", [], known, 2), []);
+  assert.deepEqual(browsersToTurnOff("unclear", [], known, 3), ["alpha", "delta"]);
+  assert.deepEqual(browsersToTurnOff("unclear", [], known, 9), ["alpha", "delta"]);
+  // And no new On meanwhile: the list a browser may be turned on for is empty from the first unclear look.
+  assert.deepEqual(listedAgents("unclear", () => ["alpha"]), []);
+});
+
+test("both languages have every word of the panel, and the confirmation says what turning on means", () => {
+  for (const language of ["en", "zh-TW"]) {
+    const words = stringsFor(language).browsers;
+    for (const [name, text] of Object.entries({ ...words, ...words.state })) {
+      if (typeof text === "string") assert.ok(text.length > 0 && !text.includes("；"), `${language} ${name}`);
+    }
+    assert.ok(words.confirmTitle.includes("{agent}"), language);
+    assert.notEqual(words.turnOn, words.turnOff);
+  }
+  const enWords = stringsFor("en").browsers, zh = stringsFor("zh-TW").browsers;
+  assert.match(enWords.confirmDetail, /any website/);
+  assert.match(enWords.confirmDetail, /services on this computer/);
+  assert.match(enWords.confirmDetail, /"Read only" cannot be enforced/);
+  assert.match(enWords.confirmDetail, /It can also use any account you sign in to in that browser\./);
+  assert.match(enWords.confirmDetail, /Turn it off to end this\.$/);
+  assert.match(zh.confirmDetail, /任何網站/);
+  assert.match(zh.confirmDetail, /這台電腦上的服務/);
+  assert.match(zh.confirmDetail, /無法強制「唯讀」/);
+  assert.match(zh.confirmDetail, /你在那個瀏覽器登入的帳號，它也能使用。/);
+  assert.match(zh.confirmDetail, /關閉瀏覽器即可停止。$/);
+  // AgEnD writes "Agent" in Chinese, in every text of the shell.
+  assert.doesNotMatch(JSON.stringify(stringsFor("zh-TW")).replaceAll("{agent}", ""), /agent/);
+  assert.match(enWords.restartNote, /restart the agent's Playwright MCP/);
+  assert.match(zh.restartNote, /重新啟動這個 Agent 的 Playwright MCP/);
+});
+
+test("the browser's helper inherits what a browser needs and none of the shell's secrets", () => {
+  const shellEnv = {
+    PATH: "/usr/bin", HOME: "/home/someone", DISPLAY: ":99", LANG: "zh_TW.UTF-8", LC_ALL: "C", XDG_RUNTIME_DIR: "/run/user/1000", TMPDIR: "/tmp",
+    AGEND_DISCORD_TOKEN: "secret-1", AGEND_BOT_TOKEN: "secret-2", ANTHROPIC_API_KEY: "secret-3", AWS_SECRET_ACCESS_KEY: "secret-4", GITHUB_TOKEN: "secret-5",
+    MADE_UP_SERVICE_TOKEN: "secret-6", HTTPS_PROXY: "http://user:password@proxy:8080", AGEND_HOME: "/home/someone/.agend", AGEND_DESKTOP_CONFIG: "/x.json", ELECTRON_RUN_AS_NODE: "1", NODE_OPTIONS: "--inspect", LD_PRELOAD: "/evil.so",
+    UNSET: undefined,
+  };
+  const kept = helperEnv(shellEnv, "linux");
+  assert.deepEqual(Object.keys(kept).sort(), ["DISPLAY", "HOME", "LANG", "LC_ALL", "PATH", "TMPDIR", "XDG_RUNTIME_DIR"]);
+  assert.ok(!JSON.stringify(kept).includes("secret") && !JSON.stringify(kept).includes("password"));
+  // Windows names are matched whatever their case, and keep the case they came with.
+  assert.deepEqual(helperEnv({ Path: "C:\\Windows", SystemRoot: "C:\\Windows", LocalAppData: "C:\\Users\\x\\AppData\\Local", Agend_Bot_Token: "secret" }, "win32"),
+    { Path: "C:\\Windows", SystemRoot: "C:\\Windows", LocalAppData: "C:\\Users\\x\\AppData\\Local" });
+  assert.deepEqual(helperEnv({ path: "/usr/bin" }, "linux"), {}, "elsewhere `path` is not PATH");
+});

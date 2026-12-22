@@ -2,13 +2,16 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { CONFIG_ENV, ConfigError, inheritedDaemonEnv, loadShellConfig, parseShellConfig } from "../../src/config.js";
 
+/** The files that exist, for the configuration's one path that must name a file. */
+const isFile = (path: string): boolean => path === "/opt/chromium/chrome";
+
 const noFile = (): string => { throw new Error("no file should be read"); };
 
 test("with no configuration the shell is pointed at the person's own fleet", () => {
-  assert.deepEqual(loadShellConfig({ env: {}, homedir: "/home/ann", readFile: noFile }),
+  assert.deepEqual(loadShellConfig({ env: {}, homedir: "/home/ann", readFile: noFile, isFile }),
     { runtime: { kind: "local", agendHome: "/home/ann/.agend", agendCommand: "agend" } });
-  assert.deepEqual(loadShellConfig({ env: { AGEND_HOME: "/srv/fleet" }, homedir: "/home/ann", readFile: noFile }).runtime.agendHome, "/srv/fleet");
-  assert.throws(() => loadShellConfig({ env: { AGEND_HOME: "relative/home" }, homedir: "/home/ann", readFile: noFile }), ConfigError);
+  assert.deepEqual(loadShellConfig({ env: { AGEND_HOME: "/srv/fleet" }, homedir: "/home/ann", readFile: noFile, isFile }).runtime.agendHome, "/srv/fleet");
+  assert.throws(() => loadShellConfig({ env: { AGEND_HOME: "relative/home" }, homedir: "/home/ann", readFile: noFile, isFile }), ConfigError);
 });
 
 test("a configuration file replaces the default, and is read from the named path only", () => {
@@ -17,6 +20,7 @@ test("a configuration file replaces the default, and is read from the named path
     env: { [CONFIG_ENV]: "/tmp/x/desktop.json", AGEND_HOME: "/ignored" },
     homedir: "/home/ann",
     readFile: path => { read.push(path); return JSON.stringify({ runtime: { kind: "local", agendHome: "/tmp/x/ag", agendCommand: "/repo/launcher/agend", env: { PATH: "/usr/bin", HOME: "/tmp/x/hm" } } }); },
+    isFile,
   });
   assert.deepEqual(read, ["/tmp/x/desktop.json"]);
   assert.deepEqual(config, { runtime: { kind: "local", agendHome: "/tmp/x/ag", agendCommand: "/repo/launcher/agend", env: { PATH: "/usr/bin", HOME: "/tmp/x/hm" } } });
@@ -26,6 +30,7 @@ test("a broken configuration is refused, never replaced by the default fleet", (
   const sources = (text: string | Error) => ({
     env: { [CONFIG_ENV]: "/tmp/x/desktop.json" }, homedir: "/home/ann",
     readFile: (): string => { if (text instanceof Error) throw text; return text; },
+    isFile,
   });
   const bad: Array<[string, string | Error]> = [
     ["unreadable", new Error("ENOENT")],
@@ -44,12 +49,12 @@ test("a broken configuration is refused, never replaced by the default fleet", (
     ["env bad name", JSON.stringify({ runtime: { kind: "local", agendHome: "/a", env: { "A B": "x" } } })],
   ];
   for (const [what, text] of bad) assert.throws(() => loadShellConfig(sources(text)), ConfigError, what);
-  assert.throws(() => loadShellConfig({ env: { [CONFIG_ENV]: "relative.json" }, homedir: "/home/ann", readFile: noFile }), ConfigError);
+  assert.throws(() => loadShellConfig({ env: { [CONFIG_ENV]: "relative.json" }, homedir: "/home/ann", readFile: noFile, isFile }), ConfigError);
 });
 
 test("an error about the configuration names the file, not its contents", () => {
   try {
-    parseShellConfig('{"runtime": {"kind": "local", "agendHome": "/a", "env": {"TOKEN": 5}}}', "/tmp/x/desktop.json");
+    parseShellConfig('{"runtime": {"kind": "local", "agendHome": "/a", "env": {"TOKEN": 5}}}', "/tmp/x/desktop.json", isFile);
     assert.fail("should have thrown");
   } catch (err) {
     assert.ok(err instanceof ConfigError);
@@ -65,4 +70,18 @@ test("a daemon that inherits the shell's environment gets none of Electron's or 
     ORIGINAL_XDG_CURRENT_DESKTOP: "GNOME", UNSET: undefined, AGEND_HOME: "/elsewhere",
   });
   assert.deepEqual(out, { PATH: "/usr/bin", HOME: "/home/ann", LANG: "zh_TW.UTF-8", NODE_OPTIONS: "--max-old-space-size=4096", AGEND_HOME: "/elsewhere" });
+});
+
+test("a Chromium for agents' browsers may be named, by absolute path, and nothing else about them is configurable", () => {
+  const base = '"runtime": {"kind": "local", "agendHome": "/a"}';
+  assert.equal(parseShellConfig(`{${base}}`, "/x.json", isFile).agentBrowser, undefined);
+  assert.deepEqual(parseShellConfig(`{${base}, "agentBrowser": {}}`, "/x.json", isFile).agentBrowser, {});
+  assert.deepEqual(parseShellConfig(`{${base}, "agentBrowser": {"chromium": "/opt/chromium/chrome"}}`, "/x.json", isFile).agentBrowser, { chromium: "/opt/chromium/chrome" });
+  for (const bad of ['{"chromium": "chrome"}', '{"chromium": "./chrome"}', '{"chromium": 5}', '{"chromium": "/opt/../chrome"}', '{"userDataDir": "/home/x/.config/google-chrome"}', '{"on": ["alpha"]}', '[]', '"yes"']) {
+    assert.throws(() => parseShellConfig(`{${base}, "agentBrowser": ${bad}}`, "/x.json", isFile), ConfigError, bad);
+  }
+  // A path that names no file is refused with the reason, and never replaced by something else in silence.
+  assert.throws(() => parseShellConfig(`{${base}, "agentBrowser": {"chromium": "/opt/chromium/missing"}}`, "/x.json", isFile),
+    (err: unknown) => err instanceof ConfigError && err.message === "/x.json: agentBrowser.chromium names /opt/chromium/missing, which is not a file");
+  assert.throws(() => parseShellConfig(`{${base}, "agentBrowser": {"chromium": "/opt/chromium"}}`, "/x.json", isFile), ConfigError, "a folder is not a file");
 });

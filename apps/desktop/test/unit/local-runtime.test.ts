@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { LocalRuntimeConfig } from "../../src/config.js";
 import { RuntimeError, type FleetPresence } from "../../src/daemon-runtime.js";
-import { DEFAULT_HEALTH_PORT, LocalRuntime, healthPortFrom, isFleetStartCommandLine, type ExecResult, type LocalRuntimeDeps } from "../../src/local-runtime.js";
+import { DEFAULT_HEALTH_PORT, LocalRuntime, agentNamesFrom, healthPortFrom, isFleetStartCommandLine, type ExecResult, type LocalRuntimeDeps } from "../../src/local-runtime.js";
 import type { LoopbackResponse } from "../../src/loopback-http.js";
 
 const HOME = "/scratch/ag";
@@ -518,4 +518,22 @@ test("a failed sign-in request is reported without the token or anything the fle
       return true;
     });
   }
+});
+
+test("the fleet's agents are the names under instances in its fleet.yaml, and only names a folder can be made from", () => {
+  assert.deepEqual(agentNamesFrom(null), []);
+  assert.deepEqual(agentNamesFrom("health_port: 29411\ninstances: {}\n"), []);
+  assert.deepEqual(agentNamesFrom("instances:\n  alpha:\n    backend: mock\n  beta-2: {}\n"), ["alpha", "beta-2"]);
+  // Names that could leave the folder, or that are not plain names, get no browser.
+  assert.deepEqual(agentNamesFrom('instances:\n  "../up": {}\n  "a/b": {}\n  ".hidden": {}\n  "ok.name": {}\n  "": {}\n'), ["ok.name"]);
+  for (const odd of ["instances: [a, b]\n", "instances: 5\n", "a: [unclosed\n", "just text\n"]) assert.deepEqual(agentNamesFrom(odd), [], odd);
+
+  const world = harness({ files: { "fleet.yaml": "health_port: 29411\ninstances:\n  alpha: {}\n  beta: {}\n" } });
+  const runtime = runtimeWith(world);
+  assert.deepEqual(runtime.agents(), ["alpha", "beta"]);
+  // Read afresh each time: an agent that was removed is gone from the next answer.
+  world.files["fleet.yaml"] = "health_port: 29411\ninstances:\n  beta: {}\n";
+  assert.deepEqual(runtime.agents(), ["beta"]);
+  world.files["fleet.yaml"] = Object.assign(new Error("EACCES"), { code: "EACCES" });
+  assert.deepEqual(runtime.agents(), []);
 });

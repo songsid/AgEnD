@@ -13,10 +13,16 @@
  * (`local-runtime.ts`); only the Stop button, after a confirmation, stops it.
  */
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { BrowserWindow, Menu, WebContentsView, dialog, ipcMain, protocol, session, shell, type App, type IpcMainInvokeEvent } from "electron";
+import { BrowserWindow, Menu, WebContentsView, clipboard, dialog, ipcMain, protocol, session, shell, utilityProcess, type App, type IpcMainInvokeEvent } from "electron";
+import { chooseBrowser } from "./agent-browser/browser-path.js";
+import type { FromHelper } from "./agent-browser/helper.js";
+import { helperEnv } from "./agent-browser/helper-env.js";
+import { AgentBrowsers, type HelperHandle } from "./agent-browser/manager.js";
+import { browsersToTurnOff, browsersView, listedAgents, shownBrowsers, type BrowsersView } from "./browsers-view.js";
 import type { ShellConfig } from "./config.js";
 import { DaemonController, type ControllerOptions } from "./controller.js";
 import { closeDashboard, openDashboard, savedSessionStatus } from "./dashboard.js";
@@ -79,6 +85,10 @@ export interface ShellOptions {
   /** Replaced by the tests: wraps the runtime, e.g. to count the sign-in codes that were asked for. */
   wrapRuntime?: (runtime: DaemonRuntime) => DaemonRuntime;
   controller?: ControllerOptions;
+  /** A folder of the shell's own, under which each agent's browser keeps its profile. */
+  dataDir: string;
+  /** Replaced by the tests: asks the person before the first On for an agent. */
+  confirmBrowserOn?: (window: BrowserWindow, strings: Strings, agent: string) => Promise<boolean>;
 }
 
 export interface RunningShell {
@@ -86,7 +96,37 @@ export interface RunningShell {
   dashboardView: WebContentsView;
   controller: DaemonController;
   runtime: DaemonRuntime;
+  browsers: AgentBrowsers;
   status(): Status;
+}
+
+/** Asked before the first On for an agent in this run of the shell. "Cancel" is the default. */
+async function askToTurnOn(window: BrowserWindow, strings: Strings, agent: string): Promise<boolean> {
+  const { response } = await dialog.showMessageBox(window, {
+    type: "warning",
+    message: strings.browsers.confirmTitle.replace("{agent}", agent),
+    detail: strings.browsers.confirmDetail,
+    buttons: [strings.browsers.turnOn, strings.cancel],
+    defaultId: 1,
+    cancelId: 1,
+    noLink: true,
+  });
+  return response === 0;
+}
+
+/** Electron's utility process as the manager's helper: a process of its own, with an environment picked by name. */
+function startBrowserHelper(): HelperHandle {
+  const child = utilityProcess.fork(join(here, "agent-browser", "helper.js"), ["--agend-agent-browser-helper"], {
+    serviceName: "AgEnD agent browser",
+    stdio: "ignore",
+    env: helperEnv(process.env),
+  });
+  return {
+    send: message => child.postMessage(message),
+    onMessage: listener => { child.on("message", (message: unknown) => listener(message as FromHelper)); },
+    onExit: listener => { child.once("exit", () => listener()); },
+    kill: () => { child.kill(); },
+  };
 }
 
 async function askToStop(window: BrowserWindow, strings: Strings): Promise<boolean> {
@@ -176,6 +216,47 @@ export async function startShell(app: App, options: ShellOptions): Promise<Runni
   layout();
   window.on("resize", layout);
 
+  // ── The agents' browsers. All off when the shell starts; each On is a person's click in the shell's own page. ──
+  const browsers = new AgentBrowsers({
+    dataDir: join(options.dataDir, "agent-browsers"),
+    browser: chooseBrowser({ platform: process.platform, env: process.env, homedir: homedir(), exists: existsSync }, options.config.agentBrowser?.chromium),
+    startHelper: startBrowserHelper,
+  });
+  const confirmBrowserOn = options.confirmBrowserOn ?? askToTurnOn;
+  /** The agents the person has already said yes for, in this run of the shell. */
+  const confirmedAgents = new Set<string>();
+  /** The agents of this fleet, read only while the controller says the proven fleet is running. */
+  const agentsNow = (): string[] => listedAgents(controller.snapshot.state, () => runtime.agents());
+  const browsersNow = (): BrowsersView => {
+    const state = controller.snapshot.state;
+    return browsersView(state, shownBrowsers(state, browsers.list(agentsNow()), browsers.known()), strings);
+  };
+  const tellBrowsers = (): void => {
+    if (!window.isDestroyed()) window.webContents.send("shell:browsers", browsersNow());
+  };
+  /** The look at which "Cannot confirm" began, while it lasts. */
+  let unclearSince: number | null = null;
+  /**
+   * A browser goes off at once when its fleet has stopped, when another program answers, and when its agent is no
+   * longer in the fleet; and when "Cannot confirm" has lasted three looks (see `browsersToTurnOff`).
+   */
+  const enforceBrowsers = (): void => {
+    const state = controller.snapshot.state;
+    if (state !== "unclear") unclearSince = null;
+    else unclearSince ??= controller.looks;
+    const unclearLooks = unclearSince === null ? 0 : controller.looks - unclearSince + 1;
+    for (const agent of browsersToTurnOff(state, agentsNow(), browsers.known(), unclearLooks)) browsers.turnOff(agent);
+  };
+  browsers.subscribe(tellBrowsers);
+  // The controller speaks only when the fleet's state changes. An agent can leave a running fleet without that, and
+  // "Cannot confirm" is counted in looks.
+  const browserWatch = setInterval(enforceBrowsers, 2000);
+  browserWatch.unref();
+
+  /** While the panel is open the dashboard is hidden behind it, whatever its own state. */
+  let panelOpen = false;
+  let dashboardShown = false;
+
   let dashboard: DashboardState = "closed";
   let dashboardDetail = "";
   let dashboardGeneration = 0;
@@ -200,12 +281,17 @@ export async function startShell(app: App, options: ShellOptions): Promise<Runni
     dashboardDetail = detail;
     tellPage();
   };
-  const setVisible = (visible: boolean): void => {
+  const showOrHide = (): void => {
     if (window.isDestroyed()) return;
+    const visible = dashboardShown && !panelOpen;
     dashboardView.setVisible(visible);
     // The keyboard goes where the person is looking: to the dashboard while it shows, back to the bar when it does not.
     if (visible) dashboardPage.focus();
     else window.webContents.focus();
+  };
+  const setVisible = (visible: boolean): void => {
+    dashboardShown = visible;
+    showOrHide();
   };
 
   /** Is the dashboard still signed in from an earlier run? See `savedSessionStatus`: the cookie goes to the proven fleet only. */
@@ -243,6 +329,8 @@ export async function startShell(app: App, options: ShellOptions): Promise<Runni
     // look of its own, taken immediately before it is sent.
     wantDashboard(snapshot.state === "running");
     tellPage();
+    enforceBrowsers();
+    tellBrowsers();
   });
 
   const fromShellPage = (event: IpcMainInvokeEvent): void => {
@@ -276,13 +364,61 @@ export async function startShell(app: App, options: ShellOptions): Promise<Runni
     return view();
   });
 
+  // The page names an agent and nothing else. Whether that agent exists, whether its fleet is proven and where its
+  // file is are all decided here. The dashboard's page has no bridge at all and cannot reach these.
+  ipcMain.handle("shell:browsers", event => {
+    fromShellPage(event);
+    return browsersNow();
+  });
+  ipcMain.handle("shell:browser-turn", async (event, agent: unknown, on: unknown) => {
+    fromShellPage(event);
+    if (typeof agent !== "string" || typeof on !== "boolean") throw new Error("refused");
+    if (!on) {
+      browsers.turnOff(agent);
+      return browsersNow();
+    }
+    if (!agentsNow().includes(agent)) return browsersNow();
+    if (!confirmedAgents.has(agent)) {
+      if (!await confirmBrowserOn(window, strings, agent)) return browsersNow();
+      confirmedAgents.add(agent);
+    }
+    // Looked at again: the dialog may have been open for a while.
+    if (!window.isDestroyed() && agentsNow().includes(agent)) browsers.turnOn(agent);
+    return browsersNow();
+  });
+  ipcMain.handle("shell:browser-copy", (event, agent: unknown) => {
+    fromShellPage(event);
+    const row = typeof agent === "string" ? browsersNow().rows.find(candidate => candidate.agent === agent) : undefined;
+    if (row === undefined || row.configPath === "") return false;
+    clipboard.writeText(row.configPath);
+    return true;
+  });
+  ipcMain.handle("shell:panel", (event, open: unknown) => {
+    fromShellPage(event);
+    panelOpen = open === true;
+    showOrHide();
+    return browsersNow();
+  });
+
   window.on("closed", () => {
     controller.end();
     dashboardGeneration += 1;
-    for (const channel of ["shell:get", "shell:start", "shell:stop", "shell:retry-dashboard"]) ipcMain.removeHandler(channel);
+    clearInterval(browserWatch);
+    for (const channel of ["shell:get", "shell:start", "shell:stop", "shell:retry-dashboard", "shell:browsers", "shell:browser-turn", "shell:browser-copy", "shell:panel"]) ipcMain.removeHandler(channel);
   });
-  // The fleet is not this window's: closing it ends the shell and nothing else.
-  app.on("window-all-closed", () => app.quit());
+  // The fleet is not this window's: closing it ends the shell and nothing else. The agents' browsers are the
+  // shell's: they are closed first, and the shell waits a moment for that.
+  app.on("window-all-closed", () => {
+    browsers.turnAllOff();
+    const allOff = (): boolean => browsers.known().every(status => status.state === "off" || status.state === "failed");
+    if (allOff()) { app.quit(); return; }
+    const giveUp = setTimeout(() => app.quit(), 8000);
+    browsers.subscribe(() => {
+      if (!allOff()) return;
+      clearTimeout(giveUp);
+      app.quit();
+    });
+  });
 
   await window.loadURL(SHELL_PAGE);
   window.show();
@@ -290,5 +426,5 @@ export async function startShell(app: App, options: ShellOptions): Promise<Runni
   wantDashboard(first.state === "running");
   tellPage();
 
-  return { window, dashboardView, controller, runtime, status };
+  return { window, dashboardView, controller, runtime, browsers, status };
 }

@@ -137,6 +137,60 @@ shell never falls back to the default fleet when its configuration is wrong.
 - A dashboard link to an HTML preview opens in the system browser, where the person is not signed in to the
   dashboard. Previews inside a chat work as they do in a browser.
 
+## Agent browsers
+
+Each agent of the fleet can have a browser of its own, which a Playwright MCP drives. It is separate from the shell
+and from the person's own browser, and it is **off until a person turns it on**.
+
+- **Where.** "Agent browsers" in the bar opens a panel in place of the dashboard: the fleet's agents, each Off or On.
+  Nothing is saved: after the shell is closed and opened again, every browser is off.
+- **The first On for an agent asks first**, and says what it means: the agent can then open any website and services
+  on this computer, can use any account signed in to in that browser, and "Read only" cannot be enforced there.
+- **While it is on**, the panel shows the path of a config file, with "Copy path". Start that agent's Playwright MCP
+  with `--config <that file>`. The file's content is new at every On, so the agent's tool must be restarted after
+  Off and On. Writing this into an agent's CLI configuration is not done by the shell.
+- **It goes off by itself** when the fleet has stopped or another program answers on its address, when the agent is
+  no longer in the fleet, when "Cannot confirm" has lasted three looks (one unreadable look takes no browser away,
+  but nothing can be turned on meanwhile), and when the shell quits.
+- **Which browser.** The installed Chrome, with a profile folder of the agent's own under the shell's data folder.
+  Without Chrome, the Chromium named by `agentBrowser.chromium` in the shell's configuration: an absolute path to an
+  existing file, or the shell refuses to start and says why. Edge is not used. The person's own browser profile is
+  never used: a profile path at or inside one is refused.
+
+### How it is built
+
+- One **helper process** per browser (an Electron utility process) starts the browser and holds its "door". Its
+  environment is picked by name (PATH, HOME, the display, the language): no token or key that happens to be in the
+  shell's environment reaches a browser. The shell's main process listens on nothing and never holds a browser's
+  secret.
+- The browser is started with `--remote-debugging-pipe`: it has **no debugging port** at all.
+- The **door** is a WebSocket on 127.0.0.1, on a port the system picks, that passes the protocol on to the pipe. It
+  wants a secret in a header, refuses anything that comes with a web page's `Origin`, serves one client at a time,
+  and has no page listing. The secret is new at every On and exists in one place: the agent's config file, readable
+  by its owner only, deleted at Off. It is never in a command line, a log or a message between processes.
+- The panel is the shell's own page. The dashboard's page has no bridge to the shell, so it cannot turn a browser on
+  and never sees a path. The shell's page can send an agent's name and "on" or "off"; whether that agent exists,
+  whether its fleet is proven, and where its file is are decided in the main process. The agents' names are read
+  from the fleet's `fleet.yaml` only while the shell says "Running".
+
+### What this does and does not keep apart
+
+- **Kept out:** web pages (they cannot send the header, and carry an `Origin`), other users of the computer (the
+  file's mode), and the dashboard.
+- **Not kept apart: programs of the same person.** Anything that runs as the person, another agent included, can read
+  an agent's config file and use its browser. Each agent has its own browser, profile and cookies, but that is order,
+  not a wall.
+- **No "Read only".** An agent with this browser can click, type and send. The tool's read-only switches are the
+  agent's own to set.
+- **Websites and this computer's services are reachable.** As an experiment, a guard was built that refuses private
+  addresses (in the protocol relay, and with a filtering proxy for the browser's own requests). In the container test,
+  nine ways of reaching a local service worked without it and none with it. It is **not switched on** in the shell:
+  agents are often meant to test a service on this computer. Whether to offer it is an open decision.
+- **Local files.** The agent's own tool refuses `file://` addresses by default, and the shell's config file never
+  lifts that. With the guard, the bare protocol command is refused too. Without the guard, the bare protocol command
+  got no answer in the test container and no file content was read; that is not proof that it cannot be done, so
+  treat local files as possibly readable by an agent that goes around its tool.
+
 ## Build and test
 
 ```sh
@@ -162,8 +216,14 @@ echo "370601106c1b5619aae5f06f7a3fdc60836486135934779461e2a208d777f596  chrome-l
 mkdir -p .browsers/chromium-1255 && unzip -q chrome-linux64.zip -d .browsers/chromium-1255
 ```
 
-`npm run test:e2e -- shell` runs the window suite alone and needs no Chromium; `-- browser` runs the agent-browser
-suite alone.
+`npm run test:e2e -- shell` runs the window suite alone and needs no Chromium, but then skips the browser panel and
+says so; `-- browser` runs the agent-browser suite alone; without a word, both run.
+
+The agent-browser suite shows, with a real Chromium and a real Playwright MCP: a browser per agent with no debugging
+port and its sandbox on; the door's refusals; separate cookies and tabs per agent; Off; and the address experiment.
+The window suite's panel part shows: the question before the first On, On and Off in the panel, Off for one agent
+leaving the other's browser running, a leaving agent, "Cannot confirm" short and lasting, and that quitting the shell
+leaves no browser and no config file behind.
 
 The container has no network but loopback and none of this computer's home. It sees only the built parts the run
 reads, read-only, and can write only to `out/e2e/`. It has no capabilities and is removed when the run ends.
@@ -182,7 +242,7 @@ under Docker's default filter Electron runs only with `--no-sandbox`, which the 
   file itself is not used: it is a 2020 copy of Docker's default and also allows `io_uring` and every socket family.
 - To check: `diff` the base file against ours shows the one rule and nothing else. In it, two scratch fleets go through
 AgEnD's scratch-run gate (`src/e2e-isolation.ts`), and the test shows: a look-alike program on the fleet's address,
-with a leftover pid file whose number is a living unrelated process, is not taken for the fleet and is sent nothing;
+with a leftover pid file whose number is a living unrelated process, is not taken for the fleet and is sent no sign-in data;
 Start, state and the signed-in dashboard; closing the window leaves the fleet running; a Stop that AgEnD refuses
 leaves it running, with the reason readable in a row of its own above the dashboard, also in the smallest window
 with a long folder name; a new shell finds it and needs no new code; Stop
@@ -191,6 +251,6 @@ command line, log, output or file of the shell.
 
 ## Not in M1
 
-The install choice between WSL and native Windows (M4), the agent browser (M2), packaging, signing, automatic
+The install choice between WSL and native Windows (M4), writing the browser's config into an agent's CLI, packaging, signing, automatic
 updates, a tray icon, and starting the fleet when the shell opens. macOS is untested: the shell has no menu, and
 on macOS copy and paste shortcuts need one.

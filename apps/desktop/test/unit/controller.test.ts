@@ -48,6 +48,7 @@ class FakeRuntime implements DaemonRuntime {
   }
   async stop(generation: string): Promise<CommandOutcome> { this.stops.push(generation); return this.stopOutcome; }
   async issueSigninCode(): Promise<Secret> { return new Secret("AAAA-BBBB"); }
+  agents(): string[] { return []; }
 }
 
 function setup(): { runtime: FakeRuntime; controller: DaemonController; clock: { t: number }; states: string[] } {
@@ -377,4 +378,17 @@ test("a fleet that someone else is starting shows as starting, without Start or 
   runtime.now = UP;
   const up = await controller.refresh();
   assert.deepEqual([up.state, ...buttons(up)], ["running", false, true]);
+});
+
+test("looks are counted, one per look that was started, so that how long a state has lasted can be told in looks", async () => {
+  const { controller } = setup();
+  assert.equal(controller.looks, 0);
+  await controller.refresh();
+  assert.equal(controller.looks, 1);
+  // Two requests while one look is under way are one look.
+  const both = [controller.refresh(), controller.refresh()];
+  await Promise.all(both);
+  assert.equal(controller.looks, 2);
+  await controller.refresh();
+  assert.equal(controller.looks, 3);
 });

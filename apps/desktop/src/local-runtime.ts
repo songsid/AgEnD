@@ -23,6 +23,7 @@ import { execFile as nodeExecFile, execFileSync, spawn as nodeSpawn } from "node
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, readlinkSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import { parse as parseYaml } from "yaml";
+import { isAgentName } from "./agent-browser/browser-path.js";
 import { inheritedDaemonEnv, type LocalRuntimeConfig } from "./config.js";
 import { RuntimeError, isProvenFleetListener, type CommandOutcome, type DaemonProbe, type DaemonRuntime, type FleetPresence, type StartHandle } from "./daemon-runtime.js";
 import { loopbackRequest, type LoopbackRequest } from "./loopback-http.js";
@@ -205,6 +206,23 @@ export function healthPortFrom(fleetYaml: string | null): number {
   return port;
 }
 
+/**
+ * The agents a fleet.yaml lists under `instances`, in the file's order. Only names a folder can safely be made from
+ * are returned (see `isAgentName`): the others get no browser. Nothing else of the file is read here.
+ */
+export function agentNamesFrom(fleetYaml: string | null): string[] {
+  if (fleetYaml === null) return [];
+  let doc: unknown;
+  try {
+    doc = parseYaml(fleetYaml);
+  } catch {
+    return [];
+  }
+  const instances = typeof doc === "object" && doc !== null ? (doc as Record<string, unknown>).instances : undefined;
+  if (typeof instances !== "object" || instances === null || Array.isArray(instances)) return [];
+  return Object.keys(instances).filter(isAgentName);
+}
+
 function parseJson(text: string): unknown {
   try {
     return JSON.parse(text);
@@ -310,6 +328,11 @@ export class LocalRuntime implements DaemonRuntime {
     // fleet a second copy of the desktop app.
     if (nodeReal === ownReal) throw new RuntimeError("AgEnD's launcher named this app as its Node, so the daemon was not started");
     return { node, entry };
+  }
+
+  agents(): string[] {
+    const yaml = this.#read("fleet.yaml");
+    return yaml === null || yaml === "unreadable" ? [] : agentNamesFrom(yaml);
   }
 
   async probe(): Promise<DaemonProbe> {

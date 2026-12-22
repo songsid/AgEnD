@@ -104,6 +104,8 @@ export interface DaemonRuntime {
   stop(generation: string): Promise<CommandOutcome>;
   /** A one-time sign-in code for the dashboard, from the running fleet. Throws a message without secrets on failure. */
   issueSigninCode(): Promise<Secret>;
+  /** The names of this fleet's agents, as its configuration lists them now. Empty when it cannot be read. */
+  agents(): string[];
 }
 
 /** An error whose message is safe to show and log: it is written here, never copied from a response or a URL. */
