@@ -816,8 +816,120 @@ export function UsageBody({ owner, focus = "" }) {
  */
 const byAgent = () => !guestPage() && typeof location !== "undefined" && location.pathname.startsWith("/ui");
 
+const PHONE_SHEET_MEDIA = "(max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px)";
+
+/**
+ * #5694: On iPhone / phone viewports, keep the usage sheet below the safe area and header, track the visible viewport
+ * (including when the iOS toolbar collapses), and contain touch/wheel scroll inside .dlg-body so the page behind never moves.
+ */
+export function bindUsageSheetPhone(dlg, win = typeof window !== "undefined" ? window : null) {
+  const doc = dlg?.ownerDocument || (typeof document !== "undefined" ? document : null);
+  if (!dlg || !doc) return () => {};
+  const mq = typeof win?.matchMedia === "function" ? win.matchMedia(PHONE_SHEET_MEDIA) : null;
+  const isPhone = () => !!mq?.matches;
+  const rootEl = doc.documentElement;
+  const vv = win?.visualViewport || null;
+
+  const sync = () => {
+    if (!isPhone()) {
+      rootEl?.classList?.remove("u-sheet-open");
+      dlg.style?.removeProperty("--u-sheet-vh");
+      dlg.style?.removeProperty("--u-sheet-top");
+      return;
+    }
+    rootEl?.classList?.add("u-sheet-open");
+    if (vv && vv.height > 0 && Math.abs((Number(vv.scale) || 1) - 1) < 0.01) {
+      dlg.style?.setProperty("--u-sheet-vh", `${Math.round(vv.height)}px`);
+    } else {
+      dlg.style?.removeProperty("--u-sheet-vh");
+    }
+    const head = typeof doc.querySelector === "function" ? doc.querySelector(".panel-head") : null;
+    const headRect = typeof head?.getBoundingClientRect === "function" ? head.getBoundingClientRect() : null;
+    if (headRect && headRect.height > 0 && headRect.bottom > 0) {
+      dlg.style?.setProperty("--u-sheet-top", `${Math.ceil(headRect.bottom) + 8}px`);
+    } else {
+      dlg.style?.removeProperty("--u-sheet-top");
+    }
+  };
+
+  const findScroller = (target) => {
+    const body = typeof dlg.querySelector === "function" ? dlg.querySelector(".dlg-body") : null;
+    if (!body || !target || (typeof body.contains === "function" && !body.contains(target))) return null;
+    const nested = typeof target.closest === "function" ? target.closest(".u-tip-panel, .info-tip-body") : null;
+    if (nested && body.contains(nested) && nested.scrollHeight - nested.clientHeight > 1) return nested;
+    return body;
+  };
+
+  const SLOP = 6;
+  let x0 = 0, y0 = 0, y = null, axis = "", scroller = null;
+  const onTouchStart = (e) => {
+    if (!isPhone() || !e.touches || e.touches.length !== 1) { y = null; scroller = null; axis = ""; return; }
+    x0 = e.touches[0].clientX ?? 0;
+    y0 = y = e.touches[0].clientY;
+    axis = "";
+    scroller = findScroller(e.target);
+  };
+  const onTouchMove = (e) => {
+    if (!isPhone() || y == null || !e.cancelable || !e.touches || e.touches.length !== 1) return;
+    if (!scroller) { e.preventDefault(); return; }
+    const tx = e.touches[0].clientX ?? x0, ty = e.touches[0].clientY;
+    if (!axis) {
+      const ax = Math.abs(tx - x0), ay = Math.abs(ty - y0);
+      if (Math.max(ax, ay) < SLOP) return;
+      axis = ay > ax ? "y" : "x";
+    }
+    if (axis !== "y") return;
+    const dy = ty - y;
+    y = ty;
+    if (!dy) return;
+    const room = scroller.scrollHeight - scroller.clientHeight;
+    if (room <= 1 || (dy > 0 && scroller.scrollTop <= 0) || (dy < 0 && scroller.scrollTop >= room - 1)) e.preventDefault();
+  };
+  const onTouchEnd = () => { y = null; scroller = null; axis = ""; };
+  const onWheel = (e) => {
+    if (!isPhone() || !e.cancelable) return;
+    const targetScroller = findScroller(e.target);
+    if (!targetScroller) { e.preventDefault(); return; }
+    const room = targetScroller.scrollHeight - targetScroller.clientHeight;
+    if (room <= 1 || (e.deltaY < 0 && targetScroller.scrollTop <= 0) || (e.deltaY > 0 && targetScroller.scrollTop >= room - 1)) {
+      e.preventDefault();
+    }
+  };
+
+  sync();
+  mq?.addEventListener?.("change", sync);
+  win?.addEventListener?.("resize", sync);
+  vv?.addEventListener?.("resize", sync);
+  vv?.addEventListener?.("scroll", sync);
+  dlg.addEventListener?.("touchstart", onTouchStart, { passive: true });
+  dlg.addEventListener?.("touchmove", onTouchMove, { passive: false });
+  dlg.addEventListener?.("touchend", onTouchEnd, { passive: true });
+  dlg.addEventListener?.("touchcancel", onTouchEnd, { passive: true });
+  dlg.addEventListener?.("wheel", onWheel, { passive: false });
+
+  return () => {
+    mq?.removeEventListener?.("change", sync);
+    win?.removeEventListener?.("resize", sync);
+    vv?.removeEventListener?.("resize", sync);
+    vv?.removeEventListener?.("scroll", sync);
+    dlg.removeEventListener?.("touchstart", onTouchStart, { passive: true });
+    dlg.removeEventListener?.("touchmove", onTouchMove, { passive: false });
+    dlg.removeEventListener?.("touchend", onTouchEnd, { passive: true });
+    dlg.removeEventListener?.("touchcancel", onTouchEnd, { passive: true });
+    dlg.removeEventListener?.("wheel", onWheel, { passive: false });
+    rootEl?.classList?.remove("u-sheet-open");
+    dlg.style?.removeProperty("--u-sheet-vh");
+    dlg.style?.removeProperty("--u-sheet-top");
+  };
+}
+
 /** `owner`: the navigation that opened it — its reads and the minute's timer live and end with it. */
 export function UsageDialog({ onClose, owner = "", focus = "" }) {
+  useEffect(() => {
+    if (typeof document === "undefined" || typeof document.querySelector !== "function") return undefined;
+    const dlg = document.querySelector("dialog.u-dlg[open]") || document.querySelector("dialog.u-dlg");
+    return dlg ? bindUsageSheetPhone(dlg) : undefined;
+  }, []);
   // M-4801 `focus`: Settings' View usage — that account's card, scrolled to and focused (full cards: no compact toggle).
   return html`<${Dialog} cls="u-dlg" title=${tn("usage.title")} tools=${focus ? null : html`<${UsageCompactToggle} />`} onClose=${onClose} wide=${true}><${UsageBody} owner=${`usage-dialog:${owner}`} focus=${focus} /></${Dialog}>`;
 }
