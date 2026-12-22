@@ -6,6 +6,7 @@
  * - `/session-id` answers on ONE row (`• Session ID: <id> Resume with: kiro-cli --resume-id <id>`, cut with "…"), so the
  *   reader saw nothing and every V3 launch warned "did not print an id". It now reads the one-row form too.
  */
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -81,5 +82,17 @@ describe("kiro-cli 3.13.0 (captured offline): the V3 launch, turn and session fr
     expect(readKiroSessionIdAlert(p.replace("--resume-id sess_2332a55b", "--resume-id sess_9999a55b"))).toBeNull();
     expect(readKiroSessionIdAlert(p.replace(/Resume with: .*$/m, "Resume with: something else"))).toBeNull();
     expect(readKiroSessionIdAlert(p.replace(/Resume with: .*$/m, "Resume with: kiro-cli --resume-id sess_2332a55b-12a7-46d3-b58a-097da348c4c5"))).toBe("sess_2332a55b-12a7-46d3-b58a-097da348c4c5");
+  });
+
+  it("the rig takes the id exactly as kiro prints it, sess_ kept, on both frames (Prism on #5716)", () => {
+    const script = join(import.meta.dirname, "..", "scripts", "manual", "kiro3-session-audit");
+    const out = execFileSync("python3", ["-I", "-c", [
+      "import sys", `sys.path.insert(0, ${JSON.stringify(script)})`, "from session_id import session_id_from",
+      ...W.map(w => `print(session_id_from(open(${JSON.stringify(join(DIR, `session-id-${w}.pane.txt`))}).read()))`),
+      "print(session_id_from('  › hello\\n2332a55b-12a7-46d3-b58a-097da348c4c5'))",
+    ].join("\n")], { encoding: "utf8" }).trim().split("\n");
+    expect(out).toEqual(["sess_2332a55b-12a7-46d3-b58a-097da348c4c5", "sess_20c53ed4-288b-431b-b3d1-0c7c1ec8e954", "None"]);
+    // Both equal what AgEnD's own reader takes from the same frames.
+    expect(out.slice(0, 2)).toEqual(W.map(w => readKiroSessionIdAlert(pane(`session-id-${w}`))));
   });
 });

@@ -12,7 +12,12 @@ Real Linux x86_64 release, from the daily upstream watch's download:
 
 Paths are written as `/home/user/project` (the work folder) and `/home/user` (the scratch home).
 
-Keys pressed: Enter on "Trust, continue"; Down, then Enter on 3.13.0's new trust-all-tools warning (onto "Yes, I accept", as AgEnD's handler answers it — never "Yes, and don't ask again"); "hello" + Enter; `/session-id` + Enter; `/quit` + Enter; then a relaunch with `--resume-id <that id>`.
+Keys pressed: Enter on "Trust, continue"; Down, then Enter on 3.13.0's new trust-all-tools warning (onto "Yes, I accept", as AgEnD's handler answers it — never "Yes, and don't ask again"); "hello" + Enter; `/session-id` + Enter; `/quit` + Enter; then a relaunch with `--resume-id`.
+
+**Which id the resume used (Prism on #5716):** run 2's script took the last bare UUID on the pane, so it relaunched with
+`--resume-id 2332a55b-…` / `20c53ed4-…`, **without** kiro's `sess_` prefix (kiro accepted it: the conversation came
+back). These frames were not re-captured with the full id. The script now takes the id exactly as kiro prints it
+(`session_id.py`, `sess_` kept), which is what AgEnD pins and resumes with.
 
 | file | shows |
 |---|---|
@@ -24,7 +29,7 @@ Keys pressed: Enter on "Trust, continue"; Down, then Enter on 3.13.0's new trust
 | `busy-{120,80}` | the turn running (`esc to cancel`) |
 | `after-turn-{120,80}` | "Kiro could not load the available models." and the ready composer |
 | `session-id-{120,80}` | **changed in 3.13.0**: `/session-id`'s answer on ONE row, `• Session ID: sess_<uuid> Resume with: kiro-cli --resume-id sess_…`, cut with "…" (2.34.0 painted two rows) |
-| `resume-{120,80}-settled` | `--resume-id <id>`: the earlier "hello" back above the ready composer |
+| `resume-{120,80}-settled` | `--resume-id <bare uuid>` (see above): the earlier "hello" back above the ready composer |
 | `chat-help.txt` | `kiro-cli chat --help` (every launch flag AgEnD uses) |
 
 The session store is unchanged in layout: `~/.kiro/sessions/<bucket>/sess_<uuid>/{session.json,messages.jsonl}`, which `kiro-kas-store.ts` reads. A `--resume-id` of an unknown id offline shows Kiro's "Something went wrong with the cloud session service" and initializes fresh; not captured as a fixture (the cloud service is unreachable here).

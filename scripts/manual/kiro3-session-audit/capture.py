@@ -13,6 +13,8 @@ folder; Down then Enter on 3.13.0's trust-all-tools warning (onto "Yes, I accept
 """
 import os, sys, subprocess, json, sqlite3, shutil, time, shlex, re
 from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from session_id import session_id_from   # Prism on #5716: the displayed id, `sess_` kept
 assert os.geteuid() != 0, "run as the ordinary user (unshare -cn)"
 assert all(r.split()[0] == "lo" for r in Path("/proc/net/route").read_text().splitlines()[1:] if r.split()), "needs a network-none namespace (unshare -cn)"
 A = Path(os.environ["AUDIT_DIR"]); assert not str(A).startswith("/tmp"), "AUDIT_DIR must be outside /tmp"
@@ -21,7 +23,6 @@ RUN = A / time.strftime("run-%H%M%S"); RUN.mkdir(parents=True)
 WORK = RUN / "work"; WORK.mkdir(); TMP = RUN / "tmp"; TMP.mkdir()
 SOCK = f"m5025-kiro-{os.getpid()}"
 os.environ["TMUX_TMPDIR"] = str(TMP); os.environ.pop("TMUX", None)   # the private server's socket lives in the scratch folder, never /tmp/tmux-<uid>
-UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 log = open(RUN / "steps.log", "w")
 def note(s): print(s); log.write(s + "\n"); log.flush()
 def t(*a, **k): return subprocess.run(["tmux", "-L", SOCK, *a], check=False, capture_output=True, text=True, **k)
@@ -80,8 +81,8 @@ try:
         grab(s, f"busy-{w}", r"esc to cancel|is working", 10, 0.02)
         grab(s, f"after-turn-{w}", r"(could not|couldn't|error|Error).*(\n.*){0,40}\n.*(ask a question|describe a task)", 60)
         typed(s, "/session-id")
-        p = grab(s, f"session-id-{w}", UUID.pattern, 15)
-        sid = UUID.findall(p)[-1] if p else None
+        p = grab(s, f"session-id-{w}", r"^• Session ID: ", 15)
+        sid = session_id_from(p) if p else None
         note(f"session id {w}: {sid}")
         typed(s, "/quit")
         grab(s, f"exit-{w}", r"KIRO-EXITED", 20)
