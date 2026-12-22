@@ -191,9 +191,9 @@ describe("a web handler that throws answers 500 — it never reaches the fleet's
 });
 
 describe("/ and the shared assets", () => {
-  it("redirects / to the dashboard, with nothing about who may enter", async () => {
+  it("redirects / to the dashboard, with nothing about who may enter (a signed-in member gets the app itself: web-launch-m5149)", async () => {
     const h = await startFleet();
-    for (const headers of [{}, { cookie: h.cookie }]) {
+    for (const headers of [{}, { cookie: "agend_session=nonsense" }]) {
       const res = await raw(h.port, "GET", "/", headers as Record<string, string>);
       expect(res.status).toBe(302);
       expect(res.headers.location).toBe("/ui");
@@ -366,7 +366,7 @@ describe("the app's stream falls back to polling when it is silent, and stops wh
     const f = fakeEnv();
     const stream = createStream({ mode: "full", env: f.env });
     stream.start();
-    expect(f.sources.map(s => s.url)).toEqual(["/ui/events"]);
+    expect(f.sources.map(s => s.url)).toEqual(["/ui/events?status=changes"]);
     f.advance(14_999);
     expect(f.fetched, "not yet").toEqual([]);
     f.advance(1);

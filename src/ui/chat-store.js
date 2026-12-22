@@ -258,6 +258,41 @@ export function createChatStore(deps) {
   }
 
   /**
+   * M-5149: the read this page began before its code was here (early-reads.js), for that chat's first visit, once. Taken as
+   * it comes when nobody has asked for that chat yet: the chat is then drawn with its messages, not drawn empty first and
+   * again a moment later. (It stays complete: the stream goes on from where this read ended.)
+   */
+  let firstRead = deps.firstRead ?? null;
+  function firstReadOf(name) {
+    if (!firstRead || firstRead.instance !== name) return null;
+    const { done } = firstRead;
+    firstRead = null;
+    return done;
+  }
+  const mine = firstRead;
+  if (mine) void mine.done.then((r) => {
+    if (firstRead !== mine) return;                    // a visit took it (it is waiting for this very answer)
+    firstRead = null;
+    if (!r || s.gapped.has(mine.instance) || s.historyRead.has(mine.instance)) return;
+    s.historyRead.add(mine.instance);
+    applyHistory(mine.instance, r, null);
+  });
+  /** One history answer into the store; `stale`: the keys it replaces (after a gap), or null. */
+  function applyHistory(name, r, stale) {
+    if (typeof r.resendOwner === "string") s.resendOwner = r.resendOwner;
+    // Kept even when the person has moved on: the store is page-lived, and the answer belongs to `name`.
+    // #2848: a guest's chat whose every message is hidden from it (between agents): its empty chat says so.
+    if (r.allHidden === true) s.allHidden.add(name); else s.allHidden.delete(name);
+    for (const m of r.messages) liveReplies.message(m);
+    if (stale && s.gapped.has(name)) {
+      s.gapped.delete(name);
+      s.msgs[name] = R().mergeMessages((s.msgs[name] || []).filter((m) => !stale.has(msgKeyOf(m))), r.messages, 500);
+    } else s.msgs[name] = R().mergeMessages(s.msgs[name], r.messages, 500);
+    settleOutgoing(name);
+    changed(name, "msgs");
+  }
+
+  /**
    * Read an instance's history once per page (the first time a person opens its chat). #2188: `signal` — the chat was
    * left before the answer came (clicking down the sidebar): the read is aborted, nothing is merged, and the next visit
    * reads again.
@@ -271,21 +306,12 @@ export function createChatStore(deps) {
     // only what arrived while the read was out (the live stream) is kept beside it — exactly what a reload would show.
     const stale = s.gapped.has(name) ? new Set((s.msgs[name] || []).map(msgKeyOf)) : null;
     try {
-      const r = await api("GET", `/ui/history?instance=${encodeURIComponent(name)}&limit=${LIVE_HELD}`, undefined, signal);
+      const early = stale ? null : firstReadOf(name);
+      const r = (early && await early) || (signal?.aborted ? null : await api("GET", `/ui/history?instance=${encodeURIComponent(name)}&limit=${LIVE_HELD}`, undefined, signal));
       if (!current()) return false;
       if (signal?.aborted) { s.historyRead.delete(name); return false; }
       if (!r || !Array.isArray(r.messages)) { s.historyRead.delete(name); return true; }
-      if (typeof r.resendOwner === "string") s.resendOwner = r.resendOwner;
-      // Kept even when the person has moved on: the store is page-lived, and the answer belongs to `name`.
-      // #2848: a guest's chat whose every message is hidden from it (between agents): its empty chat says so.
-      if (r.allHidden === true) s.allHidden.add(name); else s.allHidden.delete(name);
-      for (const m of r.messages) liveReplies.message(m);
-      if (stale && s.gapped.has(name)) {
-        s.gapped.delete(name);
-        s.msgs[name] = R().mergeMessages((s.msgs[name] || []).filter((m) => !stale.has(msgKeyOf(m))), r.messages, 500);
-      } else s.msgs[name] = R().mergeMessages(s.msgs[name], r.messages, 500);
-      settleOutgoing(name);
-      changed(name, "msgs");
+      applyHistory(name, r, stale);
     } catch { if (current()) s.historyRead.delete(name); /* the live stream still works; the next visit tries again */ }
     finally { if (current()) historyRequests.delete(name); }
     void lease;

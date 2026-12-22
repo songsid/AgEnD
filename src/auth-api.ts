@@ -45,6 +45,7 @@ import {
   buildSessionCookie,
   hasValidHeaderToken,
   isSameOriginRequest,
+  evaluateWebRequest,
   isSecureRequest,
   readSessionCookies,
   sessionCookieUpgrade,
@@ -196,7 +197,7 @@ const ASSETS: Readonly<Record<string, { file: string; type: string }>> = {
   // need a session stay behind the gate under /ui/js/ and are reached only by a dynamic import.
   ...Object.fromEntries([
     "app.js", "hub-app.js", "shell-core.js", "hub-shell.js", "text-size.js", "grapheme.js",
-    "app-html.js", "app-i18n.js", "clock-text.js", "prompt-words.js", "app-route.js", "app-nav.js", "app-ctx.js", "app-stream.js", "app-store.js",
+    "app-html.js", "app-i18n.js", "clock-text.js", "prompt-words.js", "app-route.js", "app-nav.js", "app-ctx.js", "app-stream.js", "status-changes.js", "app-store.js",
     "model-observation.js", "app-shell.js", "app-session.js", "web-authorize.js", "device-roles.js", "app-needs.js", "needs-read.js", "app-install.js", "app-swipe.js", "text-undo.js", "composer-focus.js", "ui-confirm.js", "ui-dialog.js", "ui-menu.js", "ui-states.js", "ui-icons.js", "ui-toast.js",
     // #3822: the in-place "this tab is older than AgEnD — reload" prompt the Outlet and lazy panels show (static, no data).
     "stale-tab.js",
@@ -503,6 +504,17 @@ export function handleAuthRequest(
   // ── `/` is a door, not a page: everything about who may enter is decided at /ui ──
   if (path === "/") {
     if (method !== "GET" && method !== "HEAD") { json(res, 405, { error: "method not allowed" }); return true; }
+    // M-5149: the installed app starts here, and the redirect was a round trip of every start. A member's request that /ui
+    // would let in is /ui's from here on — its gate still decides, as for the address itself. Anyone else (a guest too:
+    // their page keeps its own address) is sent there as before.
+    if (method === "GET" && ctx.webSessions) {
+      const app = new URL(url); app.pathname = "/ui";
+      const may = evaluateWebRequest(gateReq, app, ctx.webToken ?? null, ctx.webSessions, { touch: false });
+      if (may.kind === "allow" && may.via === "session" && may.session.tier !== "guest") {
+        url.pathname = "/ui"; req.url = `/ui${url.search}`;
+        return false;
+      }
+    }
     res.writeHead(302, { Location: "/ui", "Cache-Control": "no-store" });
     res.end();
     return true;

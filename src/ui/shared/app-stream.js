@@ -38,6 +38,8 @@
 // a silence longer than a healthy connection ever keeps (RETURN) it also lets go of what it had and reconnects; after a
 // shorter one it cannot know yet, so it keeps its stream and lets go when the next heartbeat is overdue.
 
+import { createStatusChanges } from "./status-changes.js";
+
 // #1218: steps_tick — an instance's transcript moved while a Log watches it (SSE only: a poll page asks the Log itself).
 // #1918: traffic — a message between instances moved; delegation — a task opened, or its report closed it (SSE only: the
 // org canvas reads /ui/traffic when it has no stream).
@@ -56,7 +58,8 @@
 // contact-auth — an agent's contact permissions or one of its contact requests changed ({ instance, ticketId?, revision },
 // M-3339; SSE only: an open Permissions tab or Authorizations page reads its own scoped route again).
 // gap — M-4381: a reconnect's replay (Last-Event-ID) left older messages out, as a truncated poll does (M-2260).
-const EVENTS = ["status", "message", "agent_reply_live", "delivery", "deliveries", "prompt", "prompts", "prompt_resolved", "activity", "needs", "reply_buttons", "secret_request", "reactions", "steps_tick", "clock", "traffic", "delegation", "backend_login", "models", "tasks", "task_wakes", "offices", "office_skins", "office_acts", "office_pack_changes", "agent_proposals", "pins", "contact-auth", "request-context-control", "gap", "notice"];
+// status_changes — M-5149: what moved in the status since this stream's last one; told to the page as a whole `status`.
+const EVENTS = ["status", "status_changes", "message", "agent_reply_live", "delivery", "deliveries", "prompt", "prompts", "prompt_resolved", "activity", "needs", "reply_buttons", "secret_request", "reactions", "steps_tick", "clock", "traffic", "delegation", "backend_login", "models", "tasks", "task_wakes", "offices", "office_skins", "office_acts", "office_pack_changes", "agent_proposals", "pins", "contact-auth", "request-context-control", "gap", "notice"];
 const MAX_HELD = 1000;                    // live events held during one catch-up read; more → read again afterwards
 const RETRY_DELAYS = [1000, 2000, 4000];  // after the first failed catch-up read; then it waits for Retry
 const POLL_LIMIT_MS = 10000;              // a poll that has not answered by then counts as failed
@@ -97,6 +100,7 @@ export function createStream(opts) {
   // owed (this names the listening it is owed for; 0: none): until one succeeds a live message never moves the cursor —
   // the next read would start past the hole — and no catch-up is done.
   let owed = 0, listenings = 0;
+  const changes = createStatusChanges();          // M-5149: the status as this page's streams told it
   let polling = null, pollAgain = false, pollSeq = 0;   // the poll in flight, whether another was asked for meanwhile
   let held = null;                                // live events held while a catch-up read is in flight
   let catching = null, retryTimer = null, retryWake = null;
@@ -268,10 +272,13 @@ export function createStream(opts) {
     env.clearTimeout(silentTimer); silentTimer = null;
   }
   /** Open the one EventSource. `again`: a reconnect — once it speaks, catch up on what was said while it was away. */
-  function openStream(again) {
+  function openStream(again, from = "") {
     closeStream();
     heard();                                             // counted from here: a stream just asked for is not silent yet
-    const es = sse = new env.EventSource("/ui/events");
+    // M-5149: the status as changes, from the one this page has when the server still knows it. `from`: where the page's
+    // first read ended (start()), so what came since is replayed on this stream.
+    const rev = changes.rev();
+    const es = sse = new env.EventSource(`/ui/events?status=changes${rev ? `&rev=${encodeURIComponent(rev)}` : ""}${from}`);
     let spoke = false; streamSpoke = false;
     silentTimer = env.setTimeout(startPolling, 15000);   // the server sends a status frame the moment a stream opens
     es.addEventListener("shutdown", (e) => {
@@ -299,7 +306,14 @@ export function createStream(opts) {
         else alive();
         // #1823: a clock reading is about now, not about order: it is never held behind a catch-up (it would be stale).
         if (name === "clock") { emit(name, data); return; }
-        if (name === "status") { liveStatus(data); return; }
+        if (name === "status") { liveStatus(changes.whole(data, data?.status_rev)); return; }
+        // Put together as it arrives, before anything may drop or hold it: the next changes start from this one.
+        if (name === "status_changes") {
+          const status = changes.apply(data);
+          if (status) { liveStatus(status); return; }
+          closeStream(); setConnection("reconnecting"); scheduleStep();   // not from the status held here: ask for it whole
+          return;
+        }
         flushStatus();                                   // a status waiting goes first: the order never changes
         live(name, data, name === "message" ? e.lastEventId : null, ingress);
       });
@@ -448,13 +462,34 @@ export function createStream(opts) {
     void readMissed();
   }
 
+  /** A page that polls: the first read's status until its first poll answers (that one is newer, and brings the rest). */
+  async function drawFirst(first) {
+    const ep = readEpoch, d = first ? await first : null;
+    if (d && !state.cursor && !closed && ep === readEpoch) emit("status", d.status);
+  }
+  async function openAfter(first) {
+    const ep = readEpoch, d = await first;
+    if (polling) await polling;                          // the chat loaded by a Retry: its catch-up is never beside a stream it does not hold
+    if (closed || ep !== readEpoch || sse) return;       // left meanwhile: coming back opens the stream and reads
+    if (d && !state.cursor) {
+      state.cursor = d.cursor;
+      if (typeof d.tickCursor === "string") state.ticks = d.tickCursor;
+      live("status", changes.whole(d.status, d.statusRev), null);
+    }
+    // From where the last read ended (that one, or a catch-up's); neither: the stream opens as it does without a first read.
+    openStream(false, state.cursor ? `&after=${encodeURIComponent(state.cursor)}${state.ticks ? `&ticks=${encodeURIComponent(state.ticks)}` : ""}` : "");
+  }
+
   /** Open the transport. Called once every listener that must see the first frames is attached (the chat's store):
-   *  a status, prompts or deliveries frame sent on connect is never missed. */
-  function start() {
+   *  a status, prompts or deliveries frame sent on connect is never missed.
+   *  M-5149: `first` — the page's first read (early-reads.js: a promise of it, or of null). Its status is drawn at once, and
+   *  the stream opens from where that read ended; without one, or once the page let go meanwhile, as ever. */
+  function start(first) {
     if (started || closed) return;
     started = true;
     if (opts.mode === "full" && doc && typeof doc.addEventListener === "function") doc.addEventListener("visibilitychange", onVisible);
-    if (opts.mode === "full" && opts.transport === "poll") startPolling();
+    if (opts.mode === "full" && opts.transport === "poll") { startPolling(); void drawFirst(first); }
+    else if (opts.mode === "full" && first) { heard(); void openAfter(first); }
     else if (opts.mode === "full") openStream(false);
     else setConnection("none");
   }
