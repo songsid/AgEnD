@@ -768,7 +768,7 @@ Show the live Office to people outside the fleet for a while: a link they open i
 | | A. Direct | B. Temporary public link | C. Fixed address |
 |---|---|---|---|
 | Signing in | ✅ a one-time 8-character code, valid 5 minutes: `/web` in General, or `agend web` on the host | ✅ `/web` → other device: the link and the code come to you privately | ✅ as B; when `auto_open` reopens the link after a restart no code is sent, so ask `/web` for one |
-| Session length | ✅ 48 h, and 48 h unused, by default (`web.session.local.*`, 1–720 h) | ✅ as long as the link, at most 8 h (never longer than the account's own limit); 30 minutes unused | ✅ as B by default; `web.session.public_link.*` can raise it to 168 h, and 1440 minutes unused |
+| Session length | ✅ 48 h, and 48 h unused, by default (`web.session.local.*`, 1–720 h) | ✅ as long as the link, at most 8 h (never longer than the account's own limit); 30 minutes unused | ✅ as B by default; `web.session.public_link.*` can raise it to 168 h, and 1440 minutes unused (never longer than the account's own limit) |
 | Link lifetime | — | ✅ 1–480 minutes (default 120); it never reopens by itself | ✅ 1–10080 minutes, or 0 for no expiry; `web.public_link.auto_open: true` reopens it after a restart (off by default) |
 | Chat | ✅ live updates | ✅ updates by polling; `/raw` and `/save` for an admin session (M-3278), refused to a guest | ✅ as B, and live updates for an admin session (M-3278; a guest or read-only session polls) |
 | Uploads | ✅ 50 MB a file, 100 MB a message by default (`web.upload_max_file_mb`, `web.upload_max_total_mb`, 1–500) | ✅ at most 95 MB a file, whatever the config says | ✅ as B: at most 95 MB a file |
