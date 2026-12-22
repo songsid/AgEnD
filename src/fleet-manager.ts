@@ -2248,15 +2248,14 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   /** The ready line a normal start posts (`fleet.ready`), now that the updated fleet's agents are up. */
   private async announceUpdateCommitted(fleet: FleetConfig, topicMode: boolean): Promise<void> {
-    if (!topicMode || !fleet.channel?.group_id) return;
+    const place = this.primaryGeneralPlace();
+    if (!topicMode || !place) return;
     const names = this.configuredStartupInstanceNames(fleet, topicMode);
     const started = names.filter(name => this.daemons.has(name)).length;
     const failed = names.filter(name => !this.daemons.has(name) && !this.lifecycle.isPaused(name));
     const version = (createRequireForUpdate(import.meta.url)("../package.json") as { version?: string }).version ?? "unknown";
     const text = failed.length ? t("fleet.ready_with_failed", started, names.length, version, failed.join(", ")) : t("fleet.ready", started, names.length, version);
-    const general = this.findGeneralInstance();
-    const thread = general ? fleet.instances[general]?.topic_id : undefined;
-    try { await this.sendFleetStartCompletionFallback(String(fleet.channel.group_id), text, thread != null ? String(thread) : undefined); }
+    try { await this.sendFleetStartCompletionFallback(place.chatId, text, place.threadId); }
     catch (err) { this.logger.warn({ err }, "Update commit: the ready line wasn't posted"); }
   }
 
@@ -15338,7 +15337,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   private restartProgressTarget(): RestartProgressTarget | null {
-    const generalName = this.findGeneralInstance();
+    const generalName = this.progressGeneralInstance();
     if (!generalName) return null;
     const adapter = this.getAdapterForInstance(generalName);
     const adapterId = this.getInstanceAdapterId(generalName);
@@ -15351,6 +15350,37 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       chatId,
       threadId: topicId != null ? String(topicId) : undefined,
     };
+  }
+
+  /**
+   * M-5188: where restart and update progress go — the primary channel's General, from the config, whether its agent is
+   * running yet or not: the message is the adapter's, not the agent's. findGeneralInstance() knows only running Generals,
+   * so a primary General still starting (or waiting on its start retry) sent the whole progress, and its fresh completion,
+   * to another world's General (beta.6: Telegram instead of Discord). With no configured General on the primary channel,
+   * as before.
+   */
+  private progressGeneralInstance(): string | undefined { return this.primaryGeneralInstance() ?? this.findGeneralInstance(); }
+
+  /** The General configured on the primary channel, running or not. */
+  private primaryGeneralInstance(): string | undefined {
+    const primary = this.getPrimaryAdapterId();
+    const instances = this.fleetConfig?.instances ?? {};
+    return primary
+      ? Object.keys(instances).find(name => instances[name]?.general_topic === true && this.getInstanceAdapterId(name) === primary)
+      : undefined;
+  }
+
+  /**
+   * M-5200 (Prism on #5779): where a message to the PRIMARY channel goes: its group and its own General's thread, both from the entry
+   * getPrimaryAdapterId names. Never `channel` beside `channels` (ignored, but still loaded), and never another channel's General: a
+   * thread belongs to its group. No General on it: no thread. Null: no group.
+   */
+  private primaryGeneralPlace(): { chatId: string; threadId?: string } | null {
+    const primary = this.fleetConfig?.channels?.[0] ?? this.fleetConfig?.channel;
+    if (!primary?.group_id) return null;
+    const general = this.primaryGeneralInstance();
+    const thread = general ? this.fleetConfig?.instances[general]?.topic_id : undefined;
+    return { chatId: String(primary.group_id), ...(thread != null ? { threadId: String(thread) } : {}) };
   }
 
   /** Resolve only an adapter generation that can accept progress delivery.
@@ -17851,8 +17881,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       const allNotRunning = configuredNames.filter(name => !this.daemons.has(name));
       const pausedNames = allNotRunning.filter(n => this.lifecycle.isPaused(n));
       const failedNames = allNotRunning.filter(n => !this.lifecycle.isPaused(n));
-      const generalName = this.findGeneralInstance();
-      const generalThreadId = generalName ? fleet.instances[generalName]?.topic_id : undefined;
+      const generalPlace = this.primaryGeneralPlace();
       const { createRequire } = await import("node:module");
       const _require = createRequire(import.meta.url);
       const agendVersion = _require("../package.json").version ?? "unknown";
@@ -17886,7 +17915,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       const progressCompleted = await startupProgress.finish(completionSummary);
       // Armed only after the completion posted: an append racing ahead of it would be overwritten by it.
       if (cleanupOutcome && "watch" in cleanupOutcome) this.armCleanupWatch(cleanupOutcome.watch, completionSummary);
-      if (!progressCompleted && fleet.channel?.group_id && !this.updateTrial) {
+      if (!progressCompleted && generalPlace && !this.updateTrial) {
         let text: string;
         if (pendingProgressOperation === "full-restart") {
           text = formatRestartProgressCompletion("reload", {
@@ -17918,9 +17947,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
             + (cleanupOutcome.render.cleanupCommand ? `\n\`$ ${cleanupOutcome.render.cleanupCommand}\`` : "");
         }
         await this.sendFleetStartCompletionFallback(
-          String(fleet.channel.group_id),
+          generalPlace.chatId,
           text,
-          generalThreadId != null ? String(generalThreadId) : undefined,
+          generalPlace.threadId,
         );
       }
       // Preserve the late opportunity if the owner only became valid during
@@ -35872,14 +35901,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private async postSelfRestartNotice(): Promise<{
     adapter: ChannelAdapter; chatId: string; threadId: string | undefined; messageId: string;
   } | null> {
-    const groupId = this.fleetConfig?.channel?.group_id;
+    const place = this.primaryGeneralPlace();
     const adapter = this.adapter;
-    if (!groupId || !adapter) return null;
-    const generalName = this.findGeneralInstance();
-    const rawThreadId = generalName ? this.fleetConfig?.instances[generalName]?.topic_id : undefined;
-    const threadId = rawThreadId != null ? String(rawThreadId) : undefined;
+    if (!place || !adapter) return null;
     try {
-      const sent = await adapter.sendText(String(groupId), t("restart.settings_triggered"), { threadId });
+      const sent = await adapter.sendText(place.chatId, t("restart.settings_triggered"), { threadId: place.threadId });
       if (!sent?.messageId) return null;
       return { adapter, chatId: sent.chatId, threadId: sent.threadId, messageId: sent.messageId };
     } catch (err) {
@@ -36986,12 +37012,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     this.workingRecovery?.reset();
     this.logger.info(`Graceful restart: waiting for ${instanceNames.length} instances to idle...`);
 
-    const groupId = this.fleetConfig?.channel?.group_id;
-    const generalName = this.findGeneralInstance();
-    const generalThreadId = generalName ? this.fleetConfig?.instances[generalName]?.topic_id : undefined;
-    const notifyOpts = { threadId: generalThreadId != null ? String(generalThreadId) : undefined };
-    if (groupId && this.adapter) {
-      await this.adapter.sendText(String(groupId), t("restart.graceful_initiated"), notifyOpts)
+    const place = this.primaryGeneralPlace();
+    if (place && this.adapter) {
+      await this.adapter.sendText(place.chatId, t("restart.graceful_initiated"), { threadId: place.threadId })
         .catch(e => this.logger.warn({ err: e }, "Failed to post restart notification"));
     }
 
@@ -37110,7 +37133,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       pausedNames: pausedNames2,
       failedNames,
     }));
-    if (groupId && this.adapter) {
+    if (place && this.adapter) {
       let restartText: string;
       if (failedNames.length === 0 && pausedNames2.length === 0) {
         restartText = t("fleet.ready", started, total, agendVersion2);
@@ -37121,44 +37144,52 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           + (pausedNames2.length > 0 ? `\n⏸ Paused: ${pausedNames2.join(", ")}` : "");
       }
       if (!progressCompleted) {
-        await this.adapter.sendText(String(groupId), restartText, notifyOpts)
+        await this.adapter.sendText(place.chatId, restartText, { threadId: place.threadId })
           .catch(e => this.logger.warn({ err: e }, "Failed to post restart completion notification"));
       }
+    }
+    // On its own: a primary channel that is down doesn't silence the agents on another one. A fleet without chat has no topics to tell.
+    if (this.fleetConfig?.channels?.length || this.fleetConfig?.channel) await this.notifyInstancesRestarted(place?.chatId ?? "");
+  }
 
-      // Notify each instance's channel — staggered to avoid rate limit storm
-      const instances = Object.entries(this.fleetConfig?.instances ?? {});
-      this.logger.info({ count: instances.length }, "Sending restart notification to instances (staggered)");
-      const BATCH_SIZE = 3;
-      const BATCH_DELAY_MS = 2500;
-      for (let i = 0; i < instances.length; i += BATCH_SIZE) {
-        if (i > 0) await new Promise(r => setTimeout(r, BATCH_DELAY_MS));
-        const batch = instances.slice(i, i + BATCH_SIZE);
-        for (const [name, config] of batch) {
-          const threadId = config.topic_id != null ? String(config.topic_id) : undefined;
-          const daemon = this.daemons.get(name);
-          const isNewSession = daemon?.isNewSession ?? false;
-          const msg = isNewSession
-            ? "Fleet restart complete. Configuration changed — starting fresh session."
-            : "Fleet restart complete. Continue from where you left off.";
+  /** Tell each agent's own topic, on its own connection and group (M-5200: a topic id means nothing in another channel's group). The agents' reminder goes either way. */
+  private async notifyInstancesRestarted(primaryChatId: string): Promise<void> {
+    // Notify each instance's channel — staggered to avoid rate limit storm
+    const instances = Object.entries(this.fleetConfig?.instances ?? {});
+    this.logger.info({ count: instances.length }, "Sending restart notification to instances (staggered)");
+    const BATCH_SIZE = 3;
+    const BATCH_DELAY_MS = 2500;
+    for (let i = 0; i < instances.length; i += BATCH_SIZE) {
+      if (i > 0) await new Promise(r => setTimeout(r, BATCH_DELAY_MS));
+      const batch = instances.slice(i, i + BATCH_SIZE);
+      for (const [name, config] of batch) {
+        const threadId = config.topic_id != null ? String(config.topic_id) : undefined;
+        const daemon = this.daemons.get(name);
+        const isNewSession = daemon?.isNewSession ?? false;
+        const msg = isNewSession
+          ? "Fleet restart complete. Configuration changed — starting fresh session."
+          : "Fleet restart complete. Continue from where you left off.";
 
-          if (threadId) {
-            this.adapter.sendText(String(groupId), msg, { threadId })
-              .catch(e => this.logger.warn({ err: e, name, threadId }, "Failed to post per-instance restart notification"));
-          }
+        // Its own connection, once ready: getAdapterForInstance falls back to the primary one, and a world is registered before its login.
+        const own = this.getInstanceAdapterId(name), chatId = this.getGroupIdForInstance(name);
+        const adapter = own ? this.readyProgressAdapter(own) : undefined;
+        if (threadId && adapter && chatId) {
+          adapter.sendText(chatId, msg, { threadId })
+            .catch(e => this.logger.warn({ err: e, name, threadId }, "Failed to post per-instance restart notification"));
+        }
 
-          const ipc = this.instanceIpcClients.get(name);
-          if (ipc?.connected) {
-            daemon?.noteLegacyRestartReminder?.();
-            ipc.send({
-              type: "fleet_inbound",
-              content: msg,
-              meta: {
-                chat_id: String(groupId),
-                thread_id: threadId ?? "",
-                ts: new Date().toISOString(),
-              },
-            });
-          }
+        const ipc = this.instanceIpcClients.get(name);
+        if (ipc?.connected) {
+          daemon?.noteLegacyRestartReminder?.();
+          ipc.send({
+            type: "fleet_inbound",
+            content: msg,
+            meta: {
+              chat_id: chatId || primaryChatId,
+              thread_id: threadId ?? "",
+              ts: new Date().toISOString(),
+            },
+          });
         }
       }
     }
