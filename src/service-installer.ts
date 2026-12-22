@@ -11,6 +11,7 @@ import { homedir, platform } from "node:os";
 import { canonicalCliEntry } from "./cli-entry.js";
 import { t } from "./locale.js";
 import { FLEET_STOP_TIMEOUT_MS } from "./fleet-stop-budget.js";
+import { stopFleetBeforeService } from "./fleet-pid-signal.js";
 import { launchdServiceDomain, launchdSessionType } from "./launchd-service-domain.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -1170,18 +1171,7 @@ export function activateService(plistPath: string, pidPath: string, options: { p
   // Kill manually-running fleet if present
   // Hub callers have verified it idle and preserve the old record for the replacement's read-only drain check.
   if (!options.preservePidFile && !options.fleetStopped && existsSync(pidPath)) {
-    const pid = parseInt(readFileSync(pidPath, "utf-8").trim(), 10);
-    try {
-      process.kill(pid, "SIGTERM");
-      // Wait briefly for process to exit
-      for (let i = 0; i < 20; i++) {
-        try { process.kill(pid, 0); } catch { break; }
-        execSync("sleep 0.1");
-      }
-    } catch {
-      // Process already gone
-    }
-    try { unlinkSync(pidPath); } catch {}
+    stopFleetBeforeService(pidPath);   // M-5237: only a proven fleet is signalled; throws when it can't be proven
   }
 
   if (plat === "macos") {
