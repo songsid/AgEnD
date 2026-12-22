@@ -539,7 +539,11 @@ stays exactly as you wrote it.
 
 By default AgEnD starts each CLI with its permission prompts bypassed, so an agent uses its tools without asking you first. See [Permission bypass](SECURITY.md#permission-bypass-skippermissions).
 
-With `skipPermissions: false`, the CLI asks in its own dialog. When AgEnD recognises the dialog, it posts it in the agent's chat and on the dashboard, with the CLI's own choices as buttons, and only a fleet admin can answer. A ClassicBot room's dialog appears only on the dashboard.
+With `skipPermissions: false`, AgEnD leaves out the launch flags that bypass the prompts, so the CLI can ask in its own dialog. When AgEnD holds a dialog for a person, it posts it in the agent's chat and on the dashboard, with the CLI's own choices as buttons, and only a fleet admin can answer.
+
+This setting does not make every CLI wait for you. AgEnD still answers some prompts itself: for example, it picks **Yes, always** on Grok's tool approval and **Allow once** on OpenCode 1's.
+
+A ClassicBot room's dialog appears only on the dashboard.
 
 ## Voice transcription
 

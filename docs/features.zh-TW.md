@@ -507,7 +507,11 @@ instances:
 
 AgEnD 啟動各 CLI 時預設會略過它的權限提示，所以 agent 使用工具前不會先問你。詳見[繞過權限](SECURITY.zh-TW.md#繞過權限-skippermissions)。
 
-設定 `skipPermissions: false` 後，CLI 會用自己的對話框詢問。AgEnD 認得的對話框會貼到 agent 的聊天和儀表板，按鈕就是 CLI 自己的選項，只有 fleet 管理員能回答。ClassicBot 房間的對話框只會出現在儀表板。
+設定 `skipPermissions: false` 後，AgEnD 啟動 CLI 時不會加上略過提示的參數，CLI 就能用自己的對話框詢問。AgEnD 留給人決定的對話框會貼到 agent 的聊天和儀表板，按鈕就是 CLI 自己的選項，只有 fleet 管理員能回答。
+
+這個設定不代表每個 CLI 都會等你決定。有些提示 AgEnD 仍會自己回答，例如 Grok 的工具核准會選 **Yes, always**，OpenCode 1 的會選 **Allow once**。
+
+ClassicBot 房間的對話框只會出現在儀表板。
 
 ## 語音轉文字 (Voice transcription)
 
