@@ -4252,6 +4252,9 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .os-what { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: var(--fs-sm); }
 .os-all { margin-top: var(--s-2); }
 .os-none { margin: 0; }
+.os-fail { display: flex; flex-direction: column; gap: var(--s-2); }   /* M-5208: what failed, above the links still open */
+.os-list > .os-fail { margin-bottom: var(--s-2); }
+.os-fail p { margin: 0; }
 .os-form .os-err { grid-column: 1 / -1; margin: 0; padding: var(--s-2) var(--s-3); border: 1px solid var(--danger); border-radius: var(--r-sm); }
 @media (max-width: 480px) { .os-form { grid-template-columns: 1fr; } }
 /* Windows CLI preview: local providers, a task composer and a compact execution history. */
