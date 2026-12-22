@@ -106,25 +106,39 @@ export function plainRowWithoutFaint(styled: string, keep: (faintText: string) =
   return out;
 }
 
-/** M-5063: what a backend asks of its pane captures: the input-box row, and faint text in it that is still a reading. */
+/** M-5063: what a backend asks of its pane captures: its live input box, and faint text in it that is still a reading. */
 export interface ComposerFaint {
-  /** The live input box's first row with something after its prompt (only the last such row on screen is read again). */
-  row: RegExp;
+  /** The live input box's upper and lower rule, as row indices of the plain capture split on "\n"; null: no box. */
+  frame: (plain: string) => { top: number; bottom: number } | null;
   keep?: (faintText: string) => boolean;
 }
 
+/** Whether the plain capture's live input box shows anything inside its frame (only then is a styled read worth it). */
+export function composerShowsText(plain: string, composer: ComposerFaint): boolean {
+  const frame = composer.frame(plain);
+  if (!frame) return false;
+  const rows = plain.split("\n").slice(frame.top + 1, frame.bottom);
+  rows[0] = rows[0]!.replace(/^❯/, "");
+  return rows.some(row => /[^\s\u00a0]/.test(row));
+}
+
 /**
- * M-5063: the plain capture with the input-box row's faint text left out, read from a styled capture of the same pane.
- * Only the last row matching `composer.row` changes, and only when the styled row reads the same as the plain one (the
- * pane did not move between the two captures); anything else leaves the plain capture as it was.
+ * M-5063: the plain capture with the faint text inside the live input box left out (a CLI's prompt suggestion, which can
+ * wrap onto continuation rows), read from a styled capture of the same pane. Only the rows between the box's two rules
+ * change, and only when every styled row of the box, rules included, reads the same as the plain one (the pane did
+ * not move between the two captures). History, menus and every row outside the box are left as they are.
  */
 export function withoutFaintComposer(plain: string, styled: string, composer: ComposerFaint): string {
+  const frame = composer.frame(plain);
+  if (!frame) return plain;
   const rows = plain.split("\n"), styledRows = styled.split("\n");
-  let i = rows.length - 1;
-  while (i >= 0 && !composer.row.test(rows[i]!)) i--;
-  if (i < 0 || styledRows.length !== rows.length) return plain;
-  const styledRow = styledRows[i]!;
-  if (plainRow(styledRow).trimEnd() !== rows[i]!.trimEnd()) return plain;
-  rows[i] = plainRowWithoutFaint(styledRow, composer.keep).trimEnd();
+  if (styledRows.length !== rows.length) return plain;
+  for (let i = frame.top; i <= frame.bottom; i++) {
+    if (plainRow(styledRows[i]!).replace(/\r/g, "").trimEnd() !== rows[i]!.replace(/\r/g, "").trimEnd()) return plain;
+  }
+  for (let i = frame.top + 1; i < frame.bottom; i++) {
+    const kept = plainRowWithoutFaint(styledRows[i]!, composer.keep);
+    if (kept !== plainRow(styledRows[i]!)) rows[i] = kept.trimEnd();   // a row with no faint text left out stays byte for byte
+  }
   return rows.join("\n");
 }

@@ -68,6 +68,40 @@ describe("M-5063: Claude's faint prompt suggestion is not input", () => {
     expect(plainRowWithoutFaint(`${BOX}\x1b]8;;https://example.test\x07link\x1b]8;;\x07`)).toBe(`${BOX}link`);
   });
 
+  // Prism r1 P2 #1: a suggestion that wraps onto a continuation row of the box was read as "\nmore".
+  const wrap = (first: string, cont: string) => IDLE.replace(/^❯\u00a0.*$/m, `${first}\n${cont}`);
+  it("a faint suggestion wrapped onto a continuation row reads as an empty box", () => {
+    const plainWrapped = wrap(`${BOX}suggest text`, "  more");
+    const styledWrapped = wrap(`\x1b[39m${BOX}\x1b[2msuggest text\x1b[0m`, "  \x1b[2mmore\x1b[0m");
+    expect(readClaudeInputBox(plainWrapped)?.text).toBe("suggest text\nmore");
+    expect(readClaudeInputBox(withoutFaintComposer(plainWrapped, styledWrapped, composer))?.text).toBe("");
+    // Real wrapped text stays, with a faint tail on its continuation row left out.
+    const typed = wrap(`${BOX}run`, "  the tests");
+    expect(readClaudeInputBox(withoutFaintComposer(typed, wrap(`${BOX}run`, "  the tests"), composer))?.text).toBe("run\nthe tests");
+    expect(readClaudeInputBox(withoutFaintComposer(typed, wrap(`${BOX}run`, "  the\x1b[2m tests\x1b[0m"), composer))?.text).toBe("run\nthe");
+  });
+
+  // Prism r1 P2 #2: with the live box empty, a faint `❯` row in the history above was rewritten.
+  it("a faint ❯ row in the history above an empty live box is left as it is, and no styled read is made", async () => {
+    const rows = IDLE.split("\n");
+    const box = rows.findIndex(r => r.startsWith(BOX));
+    const withHistory = (row: string) => [...rows.slice(0, box - 4), row, ...rows.slice(box - 4)].join("\n");
+    const plainH = withHistory(`${BOX}older echo`), styledH = withHistory(`${BOX}\x1b[2molder echo\x1b[0m`);
+    expect(readClaudeInputBox(plainH)?.text).toBe("");
+    expect(withoutFaintComposer(plainH, styledH, composer)).toBe(plainH);
+    const t = new TmuxManager("s", "@1");
+    const reads: boolean[] = [];
+    vi.spyOn(t as any, "read").mockImplementation(async (q: any) => { reads.push(!!q.styled); return q.styled ? styledH : plainH; });
+    t.setComposerFaint(composer);
+    expect(await t.capturePane()).toBe(plainH);
+    expect(reads).toEqual([false]);
+  });
+
+  it("a box rule that moved between the two captures keeps the plain capture", () => {
+    const styledMoved = styled.replace(/^─{10,}$/m, "x".repeat(20));
+    expect(withoutFaintComposer(plain, styledMoved, composer)).toBe(plain);
+  });
+
   it("the styled read is capture-pane -e", () => {
     expect(tmuxReadArgs({ kind: "capture", session: "s", window: "@1", styled: true })).toEqual(["capture-pane", "-t", "s:@1", "-p", "-e"]);
     expect(tmuxReadArgs({ kind: "capture", session: "s", window: "@1" })).not.toContain("-e");

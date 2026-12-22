@@ -1,4 +1,4 @@
-import { withoutFaintComposer, type ComposerFaint } from "./ansi-faint.js";
+import { composerShowsText, withoutFaintComposer, type ComposerFaint } from "./ansi-faint.js";
 import type { Pane } from "./pane-port.js";
 import { execFile } from "./child-process.js";
 import { promisify } from "node:util";
@@ -733,7 +733,7 @@ export class TmuxManager implements Pane {
     const composer = this.composerFaint;
     // M-5063: only when the box shows something after its prompt does a styled read follow, to leave a faint suggestion
     // out (gflow, 12-22: Claude's suggestion read as a draft). A failed styled read keeps the plain capture.
-    if (!composer || !composer.row.test(plain)) return plain;
+    if (!composer || !composerShowsText(plain, composer)) return plain;
     let styled: string;
     try { styled = await this.read({ kind: "capture", session: this.sessionName, window: this.windowId, styled: true }, timeoutMs); }
     catch { return plain; }
