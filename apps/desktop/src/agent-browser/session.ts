@@ -83,6 +83,12 @@ export function browserArgs(profileDir: string, forwardProxyPort: number | null)
     `--auth-server-allowlist=${NO_AUTH_SERVER}`,
     // No system keyring: the profile is the agent's, and must not ask for the person's wallet or keychain.
     "--password-store=basic",
+    // An agent's browser is usually behind the person's own windows, or minimised. Chromium slows down or stops
+    // drawing a page nobody can see, and a click through the protocol waits for drawn frames. These three are what
+    // Playwright itself passes to a browser it starts; they change scheduling and nothing about what a page may do.
+    "--disable-background-timer-throttling",
+    "--disable-backgrounding-occluded-windows",
+    "--disable-renderer-backgrounding",
     ...(forwardProxyPort === null ? [] : [`--proxy-server=http://127.0.0.1:${forwardProxyPort}`, "--proxy-bypass-list=<-loopback>"]),
     "about:blank",
   ];

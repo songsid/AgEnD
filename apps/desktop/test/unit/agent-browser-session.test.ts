@@ -53,7 +53,8 @@ test("an agent's profile is its own folder under the shell's data, never one of 
 
 test("the browser's command line: the pipe, its own profile, no automatic Windows sign-in, and no secret or port", () => {
   const args = browserArgs("/data/scout/profile", null);
-  assert.deepEqual(args, ["--remote-debugging-pipe", "--user-data-dir=/data/scout/profile", "--no-first-run", "--no-default-browser-check", `--auth-server-allowlist=${NO_AUTH_SERVER}`, "--password-store=basic", "about:blank"]);
+  assert.deepEqual(args, ["--remote-debugging-pipe", "--user-data-dir=/data/scout/profile", "--no-first-run", "--no-default-browser-check", `--auth-server-allowlist=${NO_AUTH_SERVER}`, "--password-store=basic",
+    "--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding", "about:blank"]);
   assert.ok(!args.some(arg => /remote-debugging-port|no-sandbox|disable-web-security|headless/.test(arg)));
   assert.match(NO_AUTH_SERVER, /\.invalid$/);
   // With the address guard, every request goes through the guard's proxy, loopback ones included.
