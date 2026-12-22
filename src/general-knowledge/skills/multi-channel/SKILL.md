@@ -42,10 +42,12 @@ instances:
 
 ## Auto-Detection
 
-On startup, AgEnD checks each adapter has a bound general. If missing, it auto-creates one with a warning log:
+On startup, AgEnD makes sure the primary connection (the first in `channels:`) has a General. If it is missing, AgEnD creates one with a warning log:
 ```
 WARN: No general instance for adapter — auto-creating
 ```
+
+It never creates one for another connection. Add that General yourself, with `channel_id`.
 
 The `channel_id` field explicitly binds a general to an adapter. Without it, matching falls back to instance name containing the adapter id (e.g. `general-telegram` matches `telegram`).
 

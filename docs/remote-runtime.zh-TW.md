@@ -265,7 +265,7 @@ Runtime 連上之後（第一次，或已儲存的配對資料重新連線），
 
 runtime 使用 `/runtime/v1/connect`，與配對和儀表板位於同一個可從外部連到的 AgEnD 服務上。遠端 origin 需要 HTTPS／WSS 與有效憑證。HTTP 只接受完全相符的 loopback 主機名稱，例如透過私人 SSH 轉發的 `http://localhost:19280`。用戶端會拒絕帶有憑證的網址與轉址。
 
-既有的 coordinator 監聽器仍綁定在 loopback。開放新的連接埠、變更防火牆，或設定 TLS／proxy 存取，是另外的主機操作。配對本身不會讓監聽器自動可連。proxy 必須轉送 `/runtime/v1/connect` 的 WebSocket 升級，以及 `/runtime/v1/pair`、`/runtime/v1/claim`、`/runtime/v1/rotate` 的 POST 請求。一行安裝還需要 `/runtime/install.ps1` 與 `/runtime/v1/bundle/windows.zip` 的 GET。配對碼十分鐘後過期，且只能使用一次。runtime 的機器憑證與瀏覽器 session 無關。瀏覽器 cookie 與 origin 無法驗證 runtime 連線通道。
+既有的 coordinator 監聽器仍綁定在 loopback。開放新的連接埠、變更防火牆，或設定 TLS／proxy 存取，是另外的主機操作。配對本身不會讓監聽器自動可連。proxy 必須轉送 `/runtime/v1/connect` 的 WebSocket 升級，以及 `/runtime/v1/pair`、`/runtime/v1/claim`、`/runtime/v1/rotate` 的 POST 請求。一行安裝還需要 `/runtime/v1/enroll-hello` 與 `/runtime/v1/enroll` 的 POST，以及 `/runtime/install.ps1` 與 `/runtime/v1/bundle/windows.zip` 的 GET。配對碼十分鐘後過期，且只能使用一次。runtime 的機器憑證與瀏覽器 session 無關。瀏覽器 cookie 與 origin 無法驗證 runtime 連線通道。
 
 這個預覽不會為其他電腦開啟 runtime 監聽器。它的逐回合 MCP 中繼綁定在**僅限 127.0.0.1**的臨時連接埠，並要求每次啟用執行各有一組獨立的隨機能力。它透過已驗證的對外 runtime 連線，轉送受範圍限制的 AgEnD 工具呼叫。CLI 絕不會拿到永久的機器憑證。既有的本機 `/agent` 限制維持不變。
 
@@ -294,7 +294,7 @@ runtime 使用 `/runtime/v1/connect`，與配對和儀表板位於同一個可�
 
 **這個設定絕對不要使用 `tailscale funnel`。** Funnel 會把服務發布到網際網路。Serve 只用於 tailnet 內的存取。tailnet 成員資格與其存取規則，會成為可連到的配對／claim 端點的信任邊界的一部分。只允許預期的裝置與使用者，並保留 AgEnD 的一次性碼、本機管理員核准與機器憑證檢查。Tailscale 的身分標頭不能取代 AgEnD 的驗證。
 
-請把 origin 掛在 `/`，不要改寫路徑。proxy 必須保留兩個 JSON POST（`/runtime/v1/pair`、`/runtime/v1/claim` 與 `/runtime/v1/rotate`），以及 HTTP/1.1 WebSocket 升級（`/runtime/v1/connect`），包括 runtime 的 Authorization 標頭。請透過所選的 proxy，驗證一次完整的配對／核准／claim，以及一條線上的 Runtime 連線。單獨載入儀表板並不能證明 WebSocket 路徑可用。驗證實際的 tailnet 部署時，請記錄 Tailscale 版本，並確認連線（包括重新連線）後仍保持在線。自動化的 proxy 測試本身，不能證明某個特定的 Tailscale 安裝或其存取政策。
+請把 origin 掛在 `/`，不要改寫路徑。proxy 必須保留這些 JSON POST（`/runtime/v1/pair`、`/runtime/v1/claim`、`/runtime/v1/rotate`、`/runtime/v1/enroll-hello` 與 `/runtime/v1/enroll`），以及 HTTP/1.1 WebSocket 升級（`/runtime/v1/connect`），包括 runtime 的 Authorization 標頭。請透過所選的 proxy，驗證一次完整的配對／核准／claim，以及一條線上的 Runtime 連線。單獨載入儀表板並不能證明 WebSocket 路徑可用。驗證實際的 tailnet 部署時，請記錄 Tailscale 版本，並確認連線（包括重新連線）後仍保持在線。自動化的 proxy 測試本身，不能證明某個特定的 Tailscale 安裝或其存取政策。
 
 ### SSH 本機轉發
 

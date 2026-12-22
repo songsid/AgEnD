@@ -22,11 +22,7 @@ instances:
 - `kiro_ui: v3`：目前會被設定驗證拒絕，不要設定。
 - `kiro_ui: legacy`：舊 UI，互動行為不同，本 skill 不適用。
 
-若修改 `kiro_ui`，先 reload 再 restart：
-```bash
-agend reload
-# 然後用 AgEnD 的 restart_instance 工具重啟 instance
-```
+不要手動修改 `kiro_ui`，這樣 instance 會從空白對話開始。要把 `legacy` instance 移到 TUI，請用 `migrate_kiro_instance`（見 `kiro-engine-migration` skill）。
 
 ## 設定 effort（推薦方式）
 

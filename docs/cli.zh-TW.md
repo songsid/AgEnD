@@ -123,7 +123,8 @@ agend logs --instance <name>    # 只看指定實例
 agend export-chat               # 把 fleet 活動匯出成 HTML 聊天記錄
 agend export-chat --from <date> --to <date> -o <path>
 agend profile [seconds]         # 錄製執行中 fleet 的 CPU profile（僅本機操作者；預設 60 秒，上限 1800）
-agend delivery show             # 讀取一筆耐久 delivery 狀態（操作者；查詢會寫入本機稽核）
+agend delivery show --delivery-id <id>  # 讀取一筆耐久 delivery 狀態（操作者；查詢會寫入本機稽核）。
+                                # --delivery-id、--operation-id、--correlation-id、--message-id 只能擇一
 ```
 
 `agend rollback <version>` 是回到 2.3.x 版本的方式。從 2.5 回到 2.4 要還原升級前做的備份，見[回到 2.4](whats-new-2.5.zh-TW.md#回到-24)。在 2.5 之內，試運行更新會提供[退回](#試運行更新與退回選用)。

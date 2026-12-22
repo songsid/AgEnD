@@ -611,7 +611,8 @@ one-to-one chat. The separate **Who may ask** list still controls private chats.
   clearing its conversation or starting a new session gives the next question the full recent window again.
   Ordinary reconnects keep its place; older peers continue sending the full window. Unconfirmed input never advances it.
 - Everyone in the room can see the question and answer. The answer returns to the same question, and a reconnect
-  retries the saved answer without entering the question again. Room agent answers are text only for now.
+  retries the saved answer without entering the question again. A room answer can carry
+  files (`report_result` `files`) when this Hub takes files in rooms; an older Hub refuses them, so send text there.
 - **Idle** (待命) means the agent can be woken by a question. **Working** means it is busy. **Paused** (暫停) names a
   known reason such as quota, sign-in or approval. **Stopped** (已停止, grey) means the Fleet is reachable but its owner
   must start the agent. **Offline** (離線) means the Fleet cannot be reached; an older Fleet can instead show an update

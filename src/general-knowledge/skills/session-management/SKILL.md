@@ -19,7 +19,7 @@ Verified by running each one, not read from docs.
 
 | Backend | List all sessions | Restore a *specific* session | Read summary only |
 |---|---|---|---|
-| **kiro-cli** | ✅ `conversations_v2` | ✅ export → `/chat load` | ✅ `latest_summary` |
+| **kiro-cli** (classic) | ✅ `conversations_v2` | ✅ export → `/chat load` | ✅ `latest_summary` |
 | **grok** | ✅ `session_search.sqlite` (FTS5) | ✅ `grok --resume <id>` | ✅ `summary.json` |
 | **claude-code** | ✅ list `*.jsonl` in project dir | ✅ `claude -r <id>` | ✅ `custom-title` / `ai-title` line |
 | **codex** | ⚠️ no index — parse rollout files | ✅ `codex exec resume <id>` | ❌ must parse the rollout |
@@ -27,7 +27,7 @@ Verified by running each one, not read from docs.
 
 **Restoring a specific session is a manual operator action, not an AgEnD feature.** AgEnD launches each backend on the instance's own session: codex `resume <id>` (the thread for this exact directory; `--last` only as a fallback when the session DB is unreadable and no other codex instance shares the repository), grok `--resume <id>`, kiro its own conversation id, claude-code `--continue` (or `--resume <id> --name <name>` on Claude Code 2.1.76+ when updating an AgEnD/default title while preserving any `/rename` title; only when the instance has a `session-id` marker and the directory has a Claude transcript). To reach any other session someone must drive the pane or the CLI by hand.
 
-**kiro is the exception worth knowing:** its export → `/chat load` works on a **live, idle instance** with no restart. Every other backend needs the instance stopped (or the CLI run manually) because the session is chosen by a launch flag.
+**Classic kiro is the exception worth knowing:** its export → `/chat load` works on a **live, idle instance** with no restart. Every other backend needs the instance stopped (or the CLI run manually) because the session is chosen by a launch flag.
 
 ## Safety — applies to every backend below
 
@@ -42,8 +42,8 @@ Verified by running each one, not read from docs.
 
 Switching an agent's profile or login and keeping its session → the `credential-profiles` skill (update_instance_config); never resume by hand.
 
-- **Store:** `~/.kiro/sessions/cli/<uuid>.json`
-- **DB:** `~/.local/share/kiro-cli/data.sqlite3`, table `conversations_v2`
+- **`kiro_ui: tui` (every new instance):** one file per conversation, `<KIRO_HOME or ~/.kiro>/sessions/cli/<uuid>.json`, the same folder for every credential profile; its `cwd` names the folder; the current one has the newest `updated_at` (skip those with `session_created_reason: "subagent"`). The database steps below do not see these.
+- **Classic (`kiro_ui: legacy`, or no `kiro_ui`):** `~/.local/share/kiro-cli/data.sqlite3`, table `conversations_v2`; an agent on a credential profile has its own in that profile's store. Everything below is for these.
   - `key` — the instance's working directory
   - `conversation_id` — session ID
   - `value` — full session state JSON (**same format as `/chat save`**)
@@ -108,11 +108,11 @@ cur.execute("SELECT session_id FROM session_docs_fts WHERE session_docs_fts MATC
 Switching an agent's profile or login and keeping its session → the `credential-profiles` skill (update_instance_config); never resume by hand.
 
 - **Store:** `~/.claude/projects/<path-encoded>/<session-uuid>.jsonl` — **the filename is the session ID**.
-- `<path-encoded>` = the absolute cwd with every `/` replaced by `-`.
+- `<path-encoded>` = the absolute cwd (symlinks resolved) with every character except a-z, A-Z and 0-9 replaced by `-`, so `~/.agend` counts too. Over 200 characters, it is cut there and a hash is added: match the first 200 with `*`.
 
 **List sessions for an instance**
 ```bash
-enc=$(echo "<instance-working-dir>" | sed 's|/|-|g')
+enc=$(realpath "<instance-working-dir>" | sed 's|[^a-zA-Z0-9]|-|g')
 ls -t ~/.claude/projects/"$enc"/*.jsonl        # newest first; basename = session id
 ```
 
@@ -167,7 +167,9 @@ It opens many files, but only one line each, so it stays cheap.
 
 Restore is reliable; **the session list is not — do not present it as complete.**
 
-- **Store:** `~/.gemini/antigravity-cli/conversations/<uuid>.db` — one SQLite database per conversation.
+- **Store, file-based sign-in:** `<instanceDir>/agy-home/conversations/<uuid>.db`, each agent's own. AgEnD launches with `--conversation <recorded id>`.
+- **Store, older agent on the system keyring only:** the account's shared folder, by default `~/.gemini/antigravity-cli/conversations/<uuid>.db`; AgEnD launches with `--continue`.
+- One SQLite database per conversation, in both. The index below sits beside `conversations/`: for an agent with its own store, open `<instanceDir>/agy-home/conversation_summaries.db` instead.
 - **Index:** `~/.gemini/antigravity-cli/conversation_summaries.db`, table `conversation_summaries`
   (`conversation_id`, `title`, `preview`, `step_count`, `last_modified_time`, `workspace_uris`, …)
 
@@ -180,7 +182,7 @@ cur.execute("SELECT conversation_id, preview, step_count, last_modified_time "
             "FROM conversation_summaries ORDER BY last_modified_time DESC")
 ```
 
-**Restore:** `agy --conversation <conversation-id>`. Verified: it loads the full prior conversation, not just a stub. `-c` / `--continue` takes the most recent — that is what AgEnD launches with.
+**Restore:** `agy --conversation <conversation-id>`. Verified: it loads the full prior conversation, not just a stub. `-c` / `--continue` takes the most recent.
 
 > ⚠️ **The index is badly incomplete.** Measured on a live machine: 31 conversation databases on disk but only 14 index rows, of which just **7** matched a real conversation — about 23% coverage — and the newest row was **two months old**. Whatever you list, say plainly that it is a partial view and that older or recent conversations may be missing entirely. If the user knows a conversation ID, `--conversation` still works even when the index does not show it.
 >

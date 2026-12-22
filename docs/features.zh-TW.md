@@ -449,7 +449,7 @@ AgEnD 把協調者的角色說明放在這個檔案最上面的受管理區塊�
       "command": "node",
       "args": ["path/to/dist/channel/mcp-server.js"],
       "env": {
-        "AGEND_SOCKET_PATH": "~/.agend/instances/<name>/channel.sock"
+        "AGEND_SOCKET_PATH": "/home/you/.agend/instances/<name>/channel.sock"
       }
     }
   }
@@ -656,10 +656,12 @@ health_port: 19280  # 頂層設定，預設 19280，綁定 127.0.0.1
 defaults:
   webhooks:
     - url: https://hooks.slack.com/...
-      events: ["restart", "hang", "cost_warn"]
+      events: ["hang", "cost_warning", "cost_limit"]
     - url: https://custom.endpoint/ccd
       events: ["*"]
 ```
+
+名稱必須完全相同。可用的事件有 `hang`、`mcp_died`、`pty_error`、`pty_recovered`、`context_lost`、`cost_warning`、`cost_limit`、`model_failover`、`model_recovered`、`schedule_deferred`。`"*"` 會送出全部事件。
 
 ## Discord adapter
 
@@ -683,7 +685,7 @@ Discord 支援已內建在核心套件中，不需要額外安裝。
 
 1. **建立 Discord bot**，前往 [Discord Developer Portal](https://discord.com/developers/applications)：
    - 建立新的 Application → Bot
-   - 啟用 **Privileged Gateway Intents**：Presence Intent、Server Members Intent、Message Content Intent
+   - 在 **Privileged Gateway Intents** 啟用 **Message Content Intent**
    - 產生邀請網址，scope 選 `bot`，權限選 `Send Messages`、`Read Message History`、`Manage Channels`
    - 把 bot 邀請到你的伺服器
 
