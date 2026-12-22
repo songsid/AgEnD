@@ -100,10 +100,13 @@ export function interruptAssistantCalls(db: DB) {
 }
 
 export const OPEN_DELIVERIES = `parent_id=? AND ${pending} AND COALESCE(reason_code,'')<>'finished-without-answer'`;
-export function retireQuestion(db: DB, parent: string, reason: "deleted" | "withdrawn") {
+/** Retires a question's open answers; returns the answer rows it ended (their posts changed: callers emit them). */
+export function retireQuestion(db: DB, parent: string, reason: "deleted" | "withdrawn", byOther = false): string[] {
   const withdrawing = reason === "withdrawn";
+  // M-5127: withdrawn by someone other than its asker (an agent's owner, a room manager): its own code, so the page can say so.
+  const withdrawnCode = byOther ? "withdrawn-by-other" : "asker-withdrawn";
   const rows = withdrawing
-    ? db.prepare(`UPDATE hub_room_deliveries SET state='retired',reason_code='asker-withdrawn' WHERE ${OPEN_DELIVERIES} RETURNING reply_id`).all(parent)
+    ? db.prepare(`UPDATE hub_room_deliveries SET state='retired',reason_code=? WHERE ${OPEN_DELIVERIES} RETURNING reply_id`).all(withdrawnCode, parent)
     // M-5127: a deleted question retires every open delivery, sent ones too (the agent is told after commit, as for a
     // withdraw), so none stays `sent` until its expiry and a late answer is discarded. Its reason stays unset, as before.
     : db.prepare(`UPDATE hub_room_deliveries SET state='retired' WHERE ${OPEN_DELIVERIES} RETURNING reply_id`).all(parent);
@@ -111,8 +114,9 @@ export function retireQuestion(db: DB, parent: string, reason: "deleted" | "with
   db.prepare(`UPDATE hub_room_deliveries SET state='retired' WHERE parent_id=? AND ${pending}
     AND reason_code='finished-without-answer'`).run(parent);
   const calls = db.prepare(`UPDATE hub_room_assistant_calls SET state='failed',reason=? WHERE parent_id=?
-    AND ${withdrawing ? "state IN ('queued','working')" : "state='queued'"} RETURNING reply_id`).all(reason, parent);
+    AND ${withdrawing ? "state IN ('queued','working')" : "state='queued'"} RETURNING reply_id`).all(withdrawing && byOther ? "withdrawn-by-other" : reason, parent);
   for (const row of [...rows, ...calls] as Reply[]) finish(db, row);
+  return ([...rows, ...calls] as Reply[]).map(r => r.reply_id);
 }
 
 /** The gateway publishes a completed answer without a Fleet delivery placeholder.

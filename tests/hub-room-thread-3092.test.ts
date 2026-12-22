@@ -508,6 +508,18 @@ describe("a room's committed order (Ridge's `sequence`)", () => {
     expect(st.workers()).toHaveLength(3);
     st.stop();
   });
+  it("M-5127 (Prism P2): an open thread drops the agent from its working line when its question is deleted", async () => {
+    const reply = msg("a1", 2, { author: { kind: "agent", id: "e-atlas", name: "Atlas" }, text: "", answerTo: "q1", stage: "working" });
+    const { client, h } = fake([msg("q1", 1), reply]);
+    const st = thread.createRoomStore("g1", { client });
+    await until(() => st.loaded());
+    expect(st.workers().map((w: any) => w.name)).toEqual(["Atlas"]);
+    // What the Hub emits for a delete now: the deleted question, then the answer it ended.
+    h["message.updated"]({ roomId: "g1", message: msg("q1", 1, { removed: true, text: "" }) });
+    h["message.updated"]({ roomId: "g1", message: { ...reply, stage: "not-answered" } });
+    expect(st.workers()).toEqual([]);
+    st.stop();
+  });
   it("M-5127: Withdraw is offered on a question relayed for me or asked by my agent; a manager sees it on every open one", async () => {
     const working = (id: string, seq: number, q: string) => msg(id, seq, { author: { kind: "agent", id: "e-atlas", name: "Atlas" }, text: "", answerTo: q, stage: "working" });
     const history = [

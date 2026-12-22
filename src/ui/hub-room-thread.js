@@ -523,7 +523,8 @@ export function toThreadMessages(messages, { meId, ids, roomId, direct = false, 
     const answersWithdrawn = kind === "person" && (parentInfo?.withdrawnCount || 0) > 0;
     const withdrawnLine = (state?.reason === "withdrawn" || (answersWithdrawn && !state?.line))
       && !(kind === "person" && m.stage === "not-answered" && m.reasonCode === "asker-withdrawn")
-      ? t(mine ? "hubWithdraw.lineMine" : "hubWithdraw.line") : "";
+      // M-5127: withdrawn by someone other than its asker (an agent's owner, a room manager): neutral, for the asker too.
+      ? (m.ask?.withdrawnBy === "other" ? hroom("withdrawnNeutral") : t(mine ? "hubWithdraw.lineMine" : "hubWithdraw.line")) : "";
     const line = policyLine || deliveredLine || state?.line, why = !line && withdrawnLine ? withdrawnLine
       : !line && mine && !(neutralNoReply && parentInfo?.hasFinishedWithoutAnswer) ? askReason(state?.reason, true) : "";
     // Its status, not an event: under it, without a time of its own.
@@ -1754,6 +1755,10 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
   const withdrawQuestion = async (which) => {
     const id = which || store.myOpenQuestion?.();
     if (!id || withdrawInFlight.current) return;
+    // M-5127 (Lumen): withdrawing a question someone else asked asks first, as Delete does; my own stays one press.
+    if ((store.othersWithdrawable?.() || []).includes(id)
+      && !await confirmDialog({ title: hroom("withdrawConfirmTitle"), message: hroom("withdrawConfirmBody"),
+        confirmLabel: hroom("withdrawConfirmButton"), cancelLabel: hroom("cancel"), danger: true })) return;
     withdrawInFlight.current = true; setWithdrawing(true);
     const r = await store.withdraw(id).catch(() => null);
     withdrawInFlight.current = false;

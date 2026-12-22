@@ -55,6 +55,7 @@ it("withdraws my queued question in a group room: the question stays, its answer
   expect(answer).toMatchObject({ stage: "not-answered", reasonCode: "asker-withdrawn", text: "" });
   expect(r!.db.prepare("SELECT state,reason_code FROM hub_room_deliveries").get()).toEqual({ state: "retired", reason_code: "asker-withdrawn" });
   expect(r!.db.prepare("SELECT reason_code FROM hub_audit WHERE action='room.question-withdrawn'").all()).toEqual([{ reason_code: "author" }]);
+  expect(question.ask.withdrawnBy).toBeUndefined();                // M-5127: the asker's own withdraw keeps its wording
   // Nothing is open any more: a second withdraw is refused, and the delivery is never sent once the transport is back.
   const again = await w.withdraw(w.a, post);
   expect(again.status).toBe(409); expect(again.json.code).toBe("not-open");
@@ -92,8 +93,12 @@ it("M-5127: a room manager withdraws a member's question; audited as the manager
   const post = await w.ask("Stuck");
   const out = await w.withdraw(w.admin, post);
   expect(out.status).toBe(200); expect(out.json).toEqual({ ok: true, withdrawn: 1 });
-  expect(r!.db.prepare("SELECT state,reason_code FROM hub_room_deliveries").get()).toEqual({ state: "retired", reason_code: "asker-withdrawn" });
+  // Recorded as withdrawn by someone other than the asker: the question says so (withdrawnBy), its answer ends as usual.
+  expect(r!.db.prepare("SELECT state,reason_code FROM hub_room_deliveries").get()).toEqual({ state: "retired", reason_code: "withdrawn-by-other" });
   expect(r!.db.prepare("SELECT reason_code FROM hub_audit WHERE action='room.question-withdrawn'").all()).toEqual([{ reason_code: "manager" }]);
+  const list = await w.read(post);
+  expect(list.find(m => m.id === post).ask).toMatchObject({ withdrawn: 1, reason: "withdrawn", withdrawnBy: "other" });
+  expect(list.find(m => m.answerTo === post)).toMatchObject({ stage: "not-answered", reasonCode: "asker-withdrawn" });
 });
 
 it("M-5127: a question an agent asked can be withdrawn by that agent's owner, never by another plain member", async () => {
@@ -128,6 +133,32 @@ it("M-5127: deleting a question the agent already has retires its delivery, tell
   // Never sent again.
   const sentAsks = asks().length; await new Promise(res => setTimeout(res, 50));
   expect(asks()).toHaveLength(sentAsks);
+});
+
+it("M-5127 (Prism P2): a delete also emits the answers it ended, so an open thread drops them from its working line", async () => {
+  const emitted: any[] = [];
+  const spy = vi.spyOn(HubGroupRooms.prototype as any, "emit").mockImplementation(function (this: any, event: any) { emitted.push(event); });
+  try {
+    const w = await group(), post = await w.ask("Delete me");
+    await vi.waitFor(() => expect(asks()).toHaveLength(1));
+    const reply = (r!.db.prepare("SELECT id FROM hub_room_posts WHERE answer_to=?").get(post) as { id: string }).id;
+    emitted.length = 0;
+    expect((await r!.call(w.a, "DELETE", `${w.messages}/${post}`)).status).toBe(200);
+    const updated = emitted.filter(e => e.type === "message.updated").map(e => e.data.message);
+    expect(updated.find(m => m.id === post)?.removed).toBeTruthy();
+    expect(updated.find(m => m.id === reply)).toMatchObject({ answerTo: post, stage: "not-answered" });
+  } finally { spy.mockRestore(); }
+});
+
+it("M-5127 (Prism P3): withdraw stays a room member's act: the agent's owner who is not in the room is not found", async () => {
+  const w = await group(); r!.setTransport(false);
+  const post = await w.ask("Asked by an agent");
+  // An agent whose owner (Cara) is not a member of this room asked it; delete's owner-only route could remove it, but a
+  // withdraw acts inside the room.
+  r!.db.prepare("UPDATE hub_room_posts SET author_kind='agent', author_id=?, author_subject=? WHERE id=?").run(randomUUID(), personKeyString(r!.addPerson("cara2", "Cara2")), post);
+  const cara = await r!.signIn("cara2");
+  expect((await w.withdraw(cara, post)).status).toBe(404);
+  expect(r!.db.prepare("SELECT state FROM hub_room_deliveries").get()).toEqual({ state: "queued" });
 });
 
 it("refuses a question with nothing open: answered, or one that asked no agent", async () => {
