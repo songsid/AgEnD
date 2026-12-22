@@ -29,15 +29,17 @@ test("the container is offline, without capabilities, capped, removed afterwards
 
 test("every mount is read-only except the one results folder, and none is a home folder", () => {
   const literal = [...commands.matchAll(/-v\s+"([^"]+)"/g)].map(match => match[1]!);
-  assert.deepEqual(literal.sort(), ["$desktop/$part:$desktop/$part:ro", "$out:/out", "$repo/$part:$repo/$part:ro"]);
+  assert.deepEqual(literal.sort(), ["$desktop/$part:$desktop/$part:ro", "$desktop/$part:$desktop/$part:ro", "$out:/out", "$repo/$part:$repo/$part:ro"]);
   assert.match(commands, /out="\$desktop\/out\/e2e"/);
   const parts = [...commands.matchAll(/for part in ([^;]+);/g)].flatMap(match => match[1]!.trim().split(/\s+/));
-  assert.deepEqual(parts.sort(), [".agend-runtime.json", ".agend-runtime.key", ".agend-tmux.json", "dist", "dist", "dist-test", "launcher", "node_modules", "node_modules", "package.json", "package.json", "templates", "test/e2e/run.mjs"].sort());
+  // The last one is the pinned Chromium, mounted for the agent-browser suite only.
+  assert.deepEqual(parts.sort(), [".agend-runtime.json", ".agend-runtime.key", ".agend-tmux.json", ".browsers", "dist", "dist", "dist-test", "launcher", "node_modules", "node_modules", "package.json", "package.json", "templates", "test/e2e/run.mjs"].sort());
+  assert.match(commands, /if \[ "\$want_browser" -eq 1 \]; then\n  for part in \.browsers; do/);
   for (const banned of ["$HOME", "~", "/home/", ".agend\"", ".agend/", ".config", ".ssh", ".claude", "/var/run", "/tmp:"]) {
     for (const mount of [...literal, ...parts]) assert.ok(!mount.includes(banned) || mount === ".agend-runtime.json" || mount === ".agend-runtime.key" || mount === ".agend-tmux.json", `${mount} must not mount ${banned}`);
   }
-  // Nothing may be mounted outside the two loops and the results folder.
-  assert.equal((commands.match(/-v\s/g) ?? []).length, 3);
+  // Nothing may be mounted outside the three loops and the results folder.
+  assert.equal((commands.match(/-v\s/g) ?? []).length, 4);
   assert.ok(!commands.includes("--mount") && !commands.includes("--volume") && !commands.includes("--volumes-from"));
 });
 

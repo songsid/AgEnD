@@ -17,7 +17,25 @@
 # home folder (~/.agend, ~/.config, ~/.ssh, ~/.claude). test/unit/e2e-bounds.test.ts fails if one of them appears.
 #
 # Build first: `npm ci && npm run build` at the repository root, then `npm ci && npm run build` in apps/desktop.
+#
+# Usage: docker-run.sh [shell] [browser]     no argument: both suites.
+#   shell     the window, the fleet and the dashboard (M1)
+#   browser   the agent browser (M2). It needs the pinned Chromium in apps/desktop/.browsers (see README.md), which
+#             is then mounted too, read-only. Without this suite the container sees exactly what it saw for M1.
 set -euo pipefail
+
+suites=("$@")
+want_browser=1
+if [ "${#suites[@]}" -gt 0 ]; then
+  want_browser=0
+  for suite in "${suites[@]}"; do
+    case "$suite" in
+      shell) ;;
+      browser) want_browser=1 ;;
+      *) echo "unknown suite: $suite (shell, browser)" >&2; exit 2 ;;
+    esac
+  done
+fi
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 desktop=$(cd "$here/../.." && pwd -P)
@@ -43,6 +61,13 @@ for part in dist dist-test node_modules package.json test/e2e/run.mjs; do
   [ -e "$desktop/$part" ] || { echo "missing $desktop/$part: run npm ci and npm run build in apps/desktop" >&2; exit 2; }
   mounts+=(-v "$desktop/$part:$desktop/$part:ro")
 done
+# The agent-browser suite adds one thing: the pinned Chromium it drives.
+if [ "$want_browser" -eq 1 ]; then
+  for part in .browsers; do
+    [ -d "$desktop/$part" ] || { echo "missing $desktop/$part: download the pinned Chromium first (see README.md, \"Build and test\")" >&2; exit 2; }
+    mounts+=(-v "$desktop/$part:$desktop/$part:ro")
+  done
+fi
 
 if ! docker image inspect "$image" >/dev/null 2>&1; then
   # The one step that uses the network: a public base image and public packages. It runs with an empty Docker
@@ -64,6 +89,8 @@ fi
 
 rm -rf "$out"
 mkdir -p "$out"
+# Which suites to run is told through the results folder, so the container's command line never changes.
+if [ "${#suites[@]}" -gt 0 ]; then printf '%s\n' "${suites[*]}" > "$out/suites"; fi
 
 exec docker run --rm --init --name "agend3-desktop-e2e-$$" \
   --network none --memory 3g --memory-swap 3g --cpus 2 --pids-limit 2048 \

@@ -212,10 +212,10 @@ function copyFleetLogs() {
   }
 }
 
-let failure = null;
-try {
-  fs.mkdirSync(path.join(OUT, "logs"), { recursive: true });
-
+/**
+ * The shell suite: everything about the window, the fleet and the dashboard. Returns what the secret scan needs.
+ */
+async function shellSuite(display) {
   // ── Which Node and CLI does this AgEnD run on? Asked from its launcher, as the shell does. ──
   const launcher = path.join(repo, "launcher", "agend");
   const selected = JSON.parse(execFileSync(launcher, ["--agend-select-json"], { env: { PATH: process.env.PATH ?? "/usr/bin:/bin" }, encoding: "utf-8" }));
@@ -225,11 +225,6 @@ try {
   const b = prepareFleet("B", await freePort(), selected);
   check("two scratch fleets passed AgEnD's scratch-run gate, on ports that are not a real fleet's",
     a.port !== b.port && ![a.port, a.port + 1, b.port, b.port + 1].includes(LIVE_PORT) && a.plan.socketName !== b.plan.socketName, { a: a.port, b: b.port });
-
-  // ── A display ──
-  const display = ":99";
-  xvfb = spawn("Xvfb", [display, "-screen", "0", "1280x860x24", "-nolisten", "tcp"], { stdio: "ignore", env: { PATH: process.env.PATH ?? "/usr/bin:/bin" } });
-  await waitFor("Xvfb", () => fs.existsSync("/tmp/.X11-unix/X99"), Boolean, 15_000);
 
   // ── Fleet B is started by the test itself; the shell never hears of it ──
   const bLog = fs.openSync(path.join(b.scratchDir, "start.log"), "a", 0o600);
@@ -355,46 +350,131 @@ try {
   plain.child.kill("SIGTERM");
   const plainExit = await within(plain.exited, 15_000);
   check("the production entry quits on SIGTERM", plainExit !== null, plainExit);
+  return { a, b, privateDir, fakeToken };
+}
 
-  // ── 6. Secrets ──
+// The pinned Chromium mounted into the container: .browsers/chromium-<revision>/chrome-linux<…>/chrome
+function findChromium() {
+  const root = path.join(desktop, ".browsers");
+  try {
+    for (const build of fs.readdirSync(root).filter(name => /^chromium-\d+$/.test(name)).sort()) {
+      for (const folder of fs.readdirSync(path.join(root, build)).filter(name => name.startsWith("chrome-linux"))) {
+        const binary = path.join(root, build, folder, "chrome");
+        if (fs.existsSync(binary)) return binary;
+      }
+    }
+  } catch { /* not mounted */ }
+  return null;
+}
+
+/**
+ * The agent-browser suite (test/e2e/browser-suite.ts): real Chromium, real Playwright MCP, no Electron and no fleet.
+ */
+async function browserSuite(display) {
+  const chromium = findChromium();
+  // A missing browser is a failure with a name, never a silent skip.
+  check("the pinned Chromium for the agent browser is mounted", chromium !== null);
+  if (chromium === null) throw new Error("no Chromium under apps/desktop/.browsers");
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "agd-br-"));
+  scratchDirs.push(scratch);
+  fs.mkdirSync(path.join(scratch, "hm"), { mode: 0o700 });
+  const { runBrowserSuite } = await import(pathToFileURL(path.join(desktop, "dist-test", "test", "e2e", "browser-suite.js")).href);
+  const result = await runBrowserSuite({
+    out: OUT, scratch, chromium, display,
+    node: process.execPath,
+    mcpCli: path.join(desktop, "node_modules", "@playwright", "mcp", "cli.js"),
+    check: (name, ok, info) => check(`[agent browser] ${name}`, ok, info),
+  });
+  return { secrets: result.secrets, scratch };
+}
+
+/** Which suites this run does: the words in /out/suites, which the wrapper writes; both when it wrote none. */
+function chosenSuites() {
+  try {
+    const words = fs.readFileSync(path.join(OUT, "suites"), "utf-8").split(/\s+/).filter(Boolean);
+    if (words.length > 0 && words.every(word => word === "shell" || word === "browser")) return words;
+    if (words.length > 0) throw new Error(`unknown suite in ${JSON.stringify(words)}`);
+  } catch (err) {
+    if (err?.code !== "ENOENT") throw err;
+  }
+  return ["shell", "browser"];
+}
+
+let failure = null;
+try {
+  fs.mkdirSync(path.join(OUT, "logs"), { recursive: true });
+  const suites = chosenSuites();
+  console.log(`suites: ${suites.join(", ")}`);
+
+  // ── A display ──
+  const display = ":99";
+  xvfb = spawn("Xvfb", [display, "-screen", "0", "1280x860x24", "-nolisten", "tcp"], { stdio: "ignore", env: { PATH: process.env.PATH ?? "/usr/bin:/bin" } });
+  await waitFor("Xvfb", () => fs.existsSync("/tmp/.X11-unix/X99"), Boolean, 15_000);
+
+  const shell = suites.includes("shell") ? await shellSuite(display) : null;
+  const browser = suites.includes("browser") ? await browserSuite(display) : null;
+
+  // ── Secrets ──
   clearInterval(sampler);
   const read = file => { try { return fs.readFileSync(file, "utf-8").trim(); } catch { return ""; } };
-  const tokenA = read(path.join(a.home, "web.token")), tokenB = read(path.join(b.home, "web.token"));
-  const codes = ["squatter", "first", "refused", "narrow", "second"].flatMap(phase => { try { return JSON.parse(fs.readFileSync(path.join(privateDir, `codes-${phase}.json`), "utf-8")); } catch { return []; } });
   const secrets = {};
-  // Only a value that exists is looked for: an empty one "occurs" in every file and would mean nothing.
-  for (const [label, value] of [["token A", tokenA], ["token B", tokenB], ["the token left for the look-alike", fakeToken]]) if (value.length >= 16) secrets[label] = value;
-  codes.forEach((code, index) => { if (code.length >= 8) { secrets[`code ${index + 1}`] = code; secrets[`code ${index + 1} without dash`] = code.replace("-", ""); } });
-  const secretsReal = /^[0-9a-f]{48}$/.test(tokenA) && /^[0-9a-f]{48}$/.test(tokenB) && tokenA !== tokenB && tokenA !== fakeToken && codes.length >= 1 && codes.every(code => /^[A-Za-z0-9]{4}-?[A-Za-z0-9]{4}$/.test(code));
-  check("the secrets to look for are real: two 48-character tokens and at least one code", secretsReal, { codes: codes.length });
-  if (!secretsReal) throw new Error("without the real token and a real code, a clean scan would prove nothing");
-
-  // The scanner must be able to find them where they are known to be, or a clean result means nothing.
-  const control = scanFiles([a.home, privateDir], secrets);
-  check("control: the scan finds token A in web.token and the code in the test's private file",
-    control.hits.some(hit => hit.file === path.join(a.home, "web.token") && hit.labels.includes("token A")) && control.hits.some(hit => hit.file.startsWith(privateDir) && hit.labels.includes("code 1")));
-
+  /** Folders whose every file must be free of every secret. */
+  const cleanRoots = [OUT];
   const lines = [...cmdlines];
+
+  if (shell !== null) {
+    const { a, b, privateDir, fakeToken } = shell;
+    const tokenA = read(path.join(a.home, "web.token")), tokenB = read(path.join(b.home, "web.token"));
+    const codes = ["squatter", "first", "refused", "narrow", "second"].flatMap(phase => { try { return JSON.parse(fs.readFileSync(path.join(privateDir, `codes-${phase}.json`), "utf-8")); } catch { return []; } });
+    // Only a value that exists is looked for: an empty one "occurs" in every file and would mean nothing.
+    for (const [label, value] of [["token A", tokenA], ["token B", tokenB], ["the token left for the look-alike", fakeToken]]) if (value.length >= 16) secrets[label] = value;
+    codes.forEach((code, index) => { if (code.length >= 8) { secrets[`code ${index + 1}`] = code; secrets[`code ${index + 1} without dash`] = code.replace("-", ""); } });
+    const secretsReal = /^[0-9a-f]{48}$/.test(tokenA) && /^[0-9a-f]{48}$/.test(tokenB) && tokenA !== tokenB && tokenA !== fakeToken && codes.length >= 1 && codes.every(code => /^[A-Za-z0-9]{4}-?[A-Za-z0-9]{4}$/.test(code));
+    check("the secrets to look for are real: two 48-character tokens and at least one code", secretsReal, { codes: codes.length });
+    if (!secretsReal) throw new Error("without the real token and a real code, a clean scan would prove nothing");
+
+    // The scanner must be able to find them where they are known to be, or a clean result means nothing.
+    const control = scanFiles([a.home, privateDir], secrets);
+    check("control: the scan finds token A in web.token and the code in the test's private file",
+      control.hits.some(hit => hit.file === path.join(a.home, "web.token") && hit.labels.includes("token A")) && control.hits.some(hit => hit.file.startsWith(privateDir) && hit.labels.includes("code 1")));
+    check("the fleet's own command line was among those sampled", lines.some(line => line.includes("fleet\0start")));
+
+    // What leaves the container is copied to the results BEFORE the scan, so the scan covers every file that is kept.
+    const startLog = filesUnder(a.plan.layout.userHome).find(file => file.endsWith(path.join("logs", "fleet-start.log")));
+    check("the shell kept the start command's output in a file of its own, readable by its owner only", startLog !== undefined && fs.statSync(startLog).size > 0 && (fs.statSync(startLog).mode & 0o077) === 0);
+    if (startLog) fs.copyFileSync(startLog, path.join(OUT, "logs", "fleet-start.log"));
+    copyFleetLogs();
+    // Everything the shell wrote: its profile (cookies, storage, caches), its log of the start command, its output.
+    cleanRoots.push(a.plan.layout.userHome);
+  }
+
+  if (browser !== null) {
+    Object.assign(secrets, browser.secrets);
+    const real = Object.values(browser.secrets);
+    check("the agent browsers' secrets to look for are real: one per session, 43 characters each", real.length >= 3 && new Set(real).size === real.length && real.every(value => /^[A-Za-z0-9_-]{43}$/.test(value)), { count: real.length });
+    if (real.length === 0) throw new Error("without the real secrets, a clean scan would prove nothing");
+    // Everything the agent browsers wrote: their profiles and logs. The config files were deleted at Off, and must be gone.
+    cleanRoots.push(browser.scratch);
+    check("no agent's config file is left behind after Off", !filesUnder(browser.scratch).some(file => file.endsWith("playwright-mcp.json")));
+  }
+
   const inCmdlines = lines.flatMap(line => found(Buffer.from(line, "latin1"), secrets));
-  check("no token and no code was in any command line while the test ran", lines.length > 20 && lines.some(line => line.includes("fleet\0start")) && inCmdlines.length === 0, { sampled: lines.length, inCmdlines });
+  check("no token, code or agent-browser secret was in any command line while the test ran", lines.length > 20 && Object.keys(secrets).length > 0 && inCmdlines.length === 0, { sampled: lines.length, inCmdlines });
 
-  // What leaves the container is copied to the results BEFORE the scan, so the scan covers every file that is kept.
-  const startLog = filesUnder(a.plan.layout.userHome).find(file => file.endsWith(path.join("logs", "fleet-start.log")));
-  check("the shell kept the start command's output in a file of its own, readable by its owner only", startLog !== undefined && fs.statSync(startLog).size > 0 && (fs.statSync(startLog).mode & 0o077) === 0);
-  if (startLog) fs.copyFileSync(startLog, path.join(OUT, "logs", "fleet-start.log"));
-  copyFleetLogs();
-
-  // Everything the shell wrote: its profile (cookies, storage, caches), its log of the start command, its output, and
-  // everything in the results folder: check results, logs, the fleets' log ends and the screenshots.
-  const shellFiles = scanFiles([a.plan.layout.userHome, OUT], secrets);
+  // Every file the shell and the agent browsers wrote, and everything in the results folder: check results, logs,
+  // the fleets' log ends and the screenshots.
+  const written = scanFiles(cleanRoots, secrets);
   const kept = filesUnder(OUT).map(file => path.relative(OUT, file));
-  check("no token and no code is in any file the shell wrote, or in any result, log or screenshot that is kept",
-    shellFiles.scanned > 10 && shellFiles.hits.length === 0 && kept.includes(path.join("logs", "fleet-A-daemon.log")) && kept.includes("02-running-dashboard.png"), { scanned: shellFiles.scanned, hits: shellFiles.hits, kept: kept.length });
+  check("no token, code or agent-browser secret is in any file that was written, or in any result, log or screenshot that is kept",
+    written.scanned > 10 && written.hits.length === 0 && (shell === null || (kept.includes(path.join("logs", "fleet-A-daemon.log")) && kept.includes("02-running-dashboard.png"))),
+    { scanned: written.scanned, hits: written.hits, kept: kept.length });
 
-  // What AgEnD itself keeps in the fleet's folder is AgEnD's business; reported, not judged here.
-  const agendFiles = scanFiles([a.home], secrets, [path.join(a.home, "web.token")]);
-  console.log(`info: in fleet A's own folder, outside web.token: ${agendFiles.hits.length} file(s) hold a token or code ${JSON.stringify(agendFiles.hits)}`);
-  fs.writeFileSync(path.join(OUT, "agend-home-scan.json"), JSON.stringify(agendFiles, null, 2));
+  if (shell !== null) {
+    // What AgEnD itself keeps in the fleet's folder is AgEnD's business; reported, not judged here.
+    const agendFiles = scanFiles([shell.a.home], secrets, [path.join(shell.a.home, "web.token")]);
+    console.log(`info: in fleet A's own folder, outside web.token: ${agendFiles.hits.length} file(s) hold a token or code ${JSON.stringify(agendFiles.hits)}`);
+    fs.writeFileSync(path.join(OUT, "agend-home-scan.json"), JSON.stringify(agendFiles, null, 2));
+  }
 } catch (err) {
   failure = err;
   check("the test ran to its end", false, String(err?.message ?? err));
