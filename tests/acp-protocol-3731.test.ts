@@ -418,13 +418,91 @@ describe("the client against the fake agent", () => {
     const exits: unknown[] = [];
     h.client.on("exit", e => exits.push(e));
     const started = Date.now();
-    const err = await Promise.race([prompt(h.client, sessionId, "#exithold").then(() => null, (e: unknown) => e as Error), sleep(3000).then(() => "still waiting after 3 s")]);
-    expect(err).toBeInstanceOf(AcpTransportError);
-    expect((err as Error).message).toMatch(/exited \(code 0\)/);
+    try {
+      const err = await Promise.race([prompt(h.client, sessionId, "#exithold").then(() => null, (e: unknown) => e as Error), sleep(3000).then(() => "still waiting after 3 s")]);
+      expect(err).toBeInstanceOf(AcpTransportError);
+      expect((err as Error).message).toMatch(/exited \(code 0\)/);
+      expect(exits).toEqual([{ code: 0, signal: null }]);
+      expect(Date.now() - started).toBeLessThan(4000);
+    } finally {
+      let tool: number | undefined;
+      try { tool = h.calls().find(c => c.toolPid)?.toolPid; } catch { /* log may not exist yet */ }
+      if (tool && alive(tool)) { try { process.kill(tool, "SIGKILL"); } catch { /* already gone */ } }
+    }
+  });
+
+  it("a permission request arriving during the exit-to-close drain window is ignored and leaves no pending permission keys", async () => {
+    const out = new PassThrough(), err = new PassThrough(), stdin = new PassThrough();
+    const fakeChild = Object.assign(new EventEmitter(), { pid: 999991, stdin, stdout: out, stderr: err, kill: () => true });
+    const h = fake({}, {
+      processGroup: false,
+      drainMs: 2000,
+      spawn: (() => { queueMicrotask(() => fakeChild.emit("spawn")); return fakeChild; }) as never,
+    });
+    const exits: unknown[] = [];
+    h.client.on("exit", e => exits.push(e));
+    await h.client.start();
+    fakeChild.emit("exit", 0, null);
+    out.write(JSON.stringify({
+      jsonrpc: "2.0",
+      id: 42,
+      method: "session/request_permission",
+      params: {
+        sessionId: "s-drain",
+        toolCall: { toolCallId: "t1", title: "run" },
+        options: [{ optionId: "allow-once", name: "Allow", kind: "allow_once" }],
+      },
+    }) + "\n");
+    await sleep(30);
+    expect(h.permissions).toEqual([]);
+    expect(h.client.pendingPermissionKeys).toEqual([]);
+    out.end(); err.end();
+    fakeChild.emit("close", 0, null);
     expect(exits).toEqual([{ code: 0, signal: null }]);
-    expect(Date.now() - started).toBeLessThan(4000);
-    const tool = h.calls().find(c => c.toolPid)?.toolPid;
-    if (tool && alive(tool)) process.kill(tool, "SIGKILL");
+    expect(h.permissions).toEqual([]);
+    expect(h.client.pendingPermissionKeys).toEqual([]);
+  });
+
+  it("stdout and stderr data arriving after finish() (drainMs expired) trigger no callbacks and do not mutate lastActivityAt or stderr", async () => {
+    const out = new PassThrough(), err = new PassThrough(), stdin = new PassThrough();
+    const fakeChild = Object.assign(new EventEmitter(), { pid: 999992, stdin, stdout: out, stderr: err, kill: () => true });
+    const h = fake({}, {
+      processGroup: false,
+      drainMs: 40,
+      spawn: (() => { queueMicrotask(() => fakeChild.emit("spawn")); return fakeChild; }) as never,
+    });
+    const exits: unknown[] = [];
+    h.client.on("exit", e => exits.push(e));
+    await h.client.start();
+    err.write("BEFORE-FINISH\n");
+    out.write(JSON.stringify({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "s1", update: { sessionUpdate: "agent_thought_chunk" } } }) + "\n");
+    await sleep(10);
+    fakeChild.emit("exit", 0, null);
+    expect(await settle(() => exits.length === 1, 1000)).toBe(true);
+    const notifCount = h.notifications.length;
+    const warnCount = h.warnings.length;
+    const lastBefore = h.client.lastActivityAt;
+    const stderrBefore = h.client.stderr;
+    await sleep(20);
+    // Detached grandchild still holding pipes writes after finish()
+    out.write(JSON.stringify({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "s1", update: { sessionUpdate: "agent_message_chunk" } } }) + "\n");
+    out.write("not-json-at-all\n");
+    out.write(JSON.stringify({
+      jsonrpc: "2.0",
+      id: 99,
+      method: "session/request_permission",
+      params: { sessionId: "s1", toolCall: { toolCallId: "t2" }, options: [{ optionId: "a", name: "Allow", kind: "allow_once" }] },
+    }) + "\n");
+    err.write("AFTER-FINISH-GRANDCHILD\n");
+    await sleep(30);
+    expect(h.notifications.length).toBe(notifCount);
+    expect(h.warnings.length).toBe(warnCount);
+    expect(h.permissions).toEqual([]);
+    expect(h.client.pendingPermissionKeys).toEqual([]);
+    expect(h.client.lastActivityAt).toBe(lastBefore);
+    expect(h.client.stderr).toBe(stderrBefore);
+    expect(h.client.stderr).not.toContain("AFTER-FINISH-GRANDCHILD");
+    out.end(); err.end();
   });
 
   it("a child that exits in the middle of a turn fails what is pending with a transport error, once, and says how it ended", async () => {

@@ -90,6 +90,7 @@ export class AcpClient extends EventEmitter {
   private stderrTail = "";
   private exited = false;
   private finished = false;
+  private drainTimer: NodeJS.Timeout | null = null;
   private exitStatus: { code: number | null; signal: NodeJS.Signals | null } | null = null;
   private lastFrameAt = 0;
 
@@ -137,8 +138,12 @@ export class AcpClient extends EventEmitter {
         this.finish(null, null);
       });
       child.once("spawn", () => { if (!settled) { settled = true; resolve(); } });
-      child.stdout.on("data", (chunk: Buffer) => { for (const line of this.framer.push(chunk)) this.handleLine(line); });
+      child.stdout.on("data", (chunk: Buffer) => {
+        if (this.finished) return;
+        for (const line of this.framer.push(chunk)) this.handleLine(line);
+      });
       child.stderr.on("data", (chunk: Buffer) => {
+        if (this.finished) return;
         this.stderrTail = (this.stderrTail + chunk.toString("utf8")).slice(-STDERR_KEEP);
       });
       // A write to a dead child raises EPIPE on stdin; the exit handler owns reporting it.
@@ -233,6 +238,7 @@ export class AcpClient extends EventEmitter {
   }
 
   private handleAgentRequest(id: JsonRpcId, method: string, params: unknown): void {
+    if (this.exited) return;
     if (method !== "session/request_permission") {
       this.write({ jsonrpc: "2.0", id, error: { code: -32601, message: `Method not found: ${method}` } });
       return;
@@ -271,8 +277,8 @@ export class AcpClient extends EventEmitter {
       if (ports.groupAlive(pgid)) { ports.killGroup(pgid, "SIGTERM"); const t = setTimeout(() => { if (ports.groupAlive(pgid)) ports.killGroup(pgid, "SIGKILL"); }, 2000); t.unref?.(); }
     }
     // Something it left running (outside its group) may hold stdout open: do not wait for `close` forever.
-    const t = setTimeout(() => this.finish(code, signal), this.opts.drainMs ?? DEFAULT_DRAIN_MS);
-    t.unref?.();
+    this.drainTimer = setTimeout(() => this.finish(code, signal), this.opts.drainMs ?? DEFAULT_DRAIN_MS);
+    this.drainTimer.unref?.();
   }
 
   /** stdout and stderr have ended (or will not): what is still pending was never answered. */
@@ -280,6 +286,8 @@ export class AcpClient extends EventEmitter {
     if (this.finished) return;
     this.handleExit(code, signal);
     this.finished = true;
+    if (this.drainTimer) { clearTimeout(this.drainTimer); this.drainTimer = null; }
+    this.permissions.clear();
     ({ code, signal } = this.exitStatus!);
     const why = signal ? `signal ${signal}` : `code ${code}`;
     const err = new AcpTransportError(`the agent process exited (${why})${this.stderrTail ? `: ${this.stderrTail.trim().slice(-300)}` : ""}`);
