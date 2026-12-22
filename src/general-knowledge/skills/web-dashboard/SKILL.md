@@ -72,19 +72,18 @@ hostname (named tunnel, `web.public_link.hostname`) the minutes go up to 10080, 
 `web.public_link.auto_open` reopens the link after AgEnD starts for the admin who last opened it (nothing posted; sign-in
 still needs a code).
 Close it with **Close public link** → **Close link (signs public browsers out)**, `/web revoke`, or let it expire.
-Over a public link (temporary or fixed) a fleet admin has the dashboard as reached directly (M-3278, the user's decision):
+Over a public link (temporary or fixed) a fleet admin has the dashboard as reached directly (M-3278):
 schedules, teams, the task board, the Office editor, preferences and pins, Settings → Access & security (Guests, Web
 authority, sessions, the link itself), **Retry now** and **Close public link** — including confirming a change that opens
-a link, as the settings role allows — and also secrets and tokens, Settings → Hub (setting up a Hub, its directory and
-addresses: a verified admin on the fixed link, never on the temporary one), Runtime and Windows CLIs (downloading the Windows Runtime package and
-copying its install command stay on the AgEnD computer: a Runtime connects to it, never through the link), connecting AI accounts, installing and updating CLIs,
-updating AgEnD, an agent's Files & changes, custom CSS, the app icon, mods, `/raw` and `/save`. An admin there also has
-**Open beside** (split chat; its layout is kept as on the dashboard reached directly), the **Subagents** row and the chat's
+a link, as the settings role allows — and also secrets and tokens, Settings → Hub, Runtime and Windows CLIs, connecting
+AI accounts, installing and updating CLIs, updating AgEnD, an agent's Files & changes, custom CSS, the app icon, mods, `/raw` and `/save`. An admin there also has
+**Open beside** (split chat; its layout is kept), the **Subagents** row and the chat's
 activity steps (and **Show thinking** when it is on). Two technical limits stay: no live stream on a temporary link (the
-page polls; the fixed address streams for an admin session, at most 8 at once) and 95 MB a file. Guests and read-only sessions are unchanged. Refused
-over any public link, for an admin too: **Personal assistant** tokens, pasting, replacing or removing a saved Claude
-credential, **This computer's clock** and **Test Room**. **Get a token for me** and AgEnD connectors work over the fixed
-link, not the temporary one.
+page polls; the fixed address streams for an admin session, at most 8 at once) and 95 MB a file. Guests and read-only sessions are unchanged.
+Refused over any public link, for an admin too: **Personal assistant** tokens, pasting, replacing or removing a saved
+Claude credential, **This computer's clock**, **Test Room**, and downloading the Windows Runtime package or copying its
+install command. Fixed link only, for a verified admin: **Get a token for me**, AgEnD
+connectors, and setting up a Hub, its directory and addresses.
 HTML previews work over a public link through a second tunnel
 of their own (`web.preview_on_public_link`, default on). With a fixed hostname, **Preview address**
 (`web.public_link.preview_hostname`, M-3814) puts them on a second route of the same tunnel instead: Cloudflare → the
