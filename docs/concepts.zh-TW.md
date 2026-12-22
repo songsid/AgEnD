@@ -42,7 +42,7 @@ AgEnD 只偵測並顯示切換；絕不會因此去改模型或政策。在重�
 使用者的定義（fleet decision 9e3bea6c，「General is the AgEnD administrator」，使用者 2026-11-04）：從 beta.8 起，`general` 工具組拿到完整的 ORCHESTRATION——instance 的新增、刪除、取代、啟動、停止、暫停、喚醒、重啟；template；team；`update_fleet_defaults`；`update_instance_config`；kiro 遷移與對帳工具；`update_decision`；網頁設定——不另加確認。原有的敏感設定（token、存取權與管理員名單）仍由 fleet admin 確認。依使用者 2026-11-09 的決議 36525f1b，General 另有 `get_instance_logs`、`get_fleet_config`、`validate_config`、`list_deployments`，並可經 `update_instance_config` 或 `create_instance` 直接設定其他 agent 的 `tool_set`，不需確認。其他建立者只能在 `create_instance` 與 `deploy_template` 設定 `tool_set`，上限是自己目前的 profile。既有 agent 的 `tool_set` 經 `update_instance_config` 仍只有 General 能改。順序只定義一次（`toolSetRank`）：`full`、`general`、`coordinator`、`worker`、`standard`、`minimal`，權限由高到低。不是 General 的建立者不能給 `full` 或 `general`；自己已經是這兩者的，上限是 `coordinator`。超過上限會被拒絕，並寫明上限。省略 `tool_set` 仍是 `worker`，除非 fleet 預設會把更高的 profile 複製到新 instance 上：上限看的是那個實際 profile。這兩個工具對所有人都拒絕 `skipPermissions`。它取代 2026-09-21 的「dispatcher」說法，隨 beta.8 落地（agy 的 PR）。General 是艦隊的管理 instance——新艦隊的第一個 agent——擁有 General topic。`general_topic: true` 或名字就叫 `general` 的 instance，跑的是 `general` 工具組。
 
 - 能做什麼：使用 coordinator 除了儲存庫租約以外的工具（含唯讀除錯工具），並直接將其他 agent 的 `tool_set` 設為可寫入的工具組：`full`、`standard`、`worker`、`coordinator` 或 `minimal`。
-- 不能做什麼：預設 General 工具組不含 `checkout_repo`、`release_repo`。不能指定由角色決定的 `general` 工具組，也不能經這兩個設定工具傳入 `skipPermissions`。General 不得透過工具修改自己的 `tool_set`（建立操作最後指向自己時也一樣）。人員仍可在設定頁或 fleet.yaml 修改。若管理員明確縮限 General 的工具組，縮限仍生效。原生 Windows agent 也包含在內：General 的 create_instance 與 update_instance_config（顯示名稱、說明、模型、`tool_set`）會一次套用，不需 fleet 管理員確認。其他 agent 提出的 Windows 請求，仍須等 fleet 管理員確認（在 General 的卡片上，或管理員的網頁登入已驗證時在「需要你」裡），而且不能設定 `tool_set`。
+- 不能做什麼：預設 General 工具組不含 `checkout_repo`、`release_repo`。不能指定由角色決定的 `general` 工具組，也不能經這兩個設定工具傳入 `skipPermissions`。General 不得透過工具修改自己的 `tool_set`（建立操作最後指向自己時也一樣）。人員仍可在設定頁或 fleet.yaml 修改。若管理員明確縮限 General 的工具組，縮限仍生效。原生 Windows agent 也包含在內：General 的 create_instance 與 update_instance_config（顯示名稱、說明、模型、`tool_set`）會一次套用，不需 fleet 管理員確認。其他 agent 提出的 Windows 請求，仍須等 fleet 管理員確認（在 General 的卡片上，或管理員的網頁登入已驗證時在「等你處理」裡），而且不能設定 `tool_set`。
 - 程式碼：`src/tool-permissions.ts`、`src/general-instance.ts`、`src/outbound-handlers.ts`。
 - 相關決議：9e3bea6c、36525f1b。
 
@@ -161,7 +161,7 @@ Hub 問題可以附帶一個已驗證的提問者身分，範圍限於該房間�
 - 程式碼：`src/tool-permissions.ts:30-155`。
 - 相關決議與議題：#804。
 
-## Needs you（需要你）
+## Needs you（等你處理）
 
 儀表板的 `/ui/needs` 佇列加上 `needs_you` 設定：停下來等人的事項——權限提問、用量上限暫停（每個 AI 帳號在「AI 帳號」下合併成一行，可展開列出暫停中的 Agent，按「知道了」可隱藏，直到狀態改變或過了 24 小時）、agent 不能代答的對話框、未確認的送達。
 

@@ -40,7 +40,7 @@ AgEnD 需要說得出自己支援的協定（目前是協定 1）、並提供 `e
 
 ## 連接電腦
 
-1. 在 **設定 → Runtime** 開啟 **允許其他 Windows 電腦配對**（`fleet.yaml` 的 `runtimes.remote_runtime: true`，預設關閉）。開啟時需要 Fleet 管理員確認，不必重新啟動。這台電腦仍是你的 Fleet。另一台電腦只執行一個小 runner。
+1. 在 **設定 → Runtime** 開啟 **允許其他 Windows 電腦配對**（`fleet.yaml` 的 `runtimes.remote_runtime: true`，預設關閉）。開啟時需要 Fleet 管理員確認，不必重新啟動。這台電腦仍是你的 Fleet。另一台電腦只執行一個小 runner，不會執行 Fleet。即使這台電腦是沒有 Windows 互通功能的 Linux 電腦，遠端 Windows Agent 也能運作。**使用這台電腦 Windows 上的 CLI**（`runtimes.windows_cli`）是另一個開關，管的是這台電腦自己的 Windows CLI。
 2. 按 **連接電腦**，在步驟 1 確認 **AgEnD 位址**：必須是另一台電腦連得到的位址。遠端位址必須是 HTTPS。只有 `localhost` 這類本機位址可用 HTTP（例如 SSH 轉發）。頁面一開始會帶入瀏覽器的來源。除非另一台電腦有回送通道，否則請把 localhost 換成你既有、可連到的 HTTPS 來源。這不會設定 proxy，也不會改變網路存取。
 3. 在位址下方的分頁選擇安裝方式：
    - **Windows（PowerShell）**：複製**一次性安裝指令**（內含頁面上顯示的腳本 SHA-256，先檢查、相符才執行，並帶著一個短效、只能用一次的 token），在**任何一台** Windows 電腦的 PowerShell 貼上，或交給在那台電腦上執行的 AI agent。它會安裝 Runtime 並直接連線：不用配對碼，也不用另外核准。token 是什麼、允許什麼，請見[一次性安裝指令](#一次性安裝指令不用配對碼不限電腦ai-agent-也能用)。配對碼放在**手動選項**裡。
@@ -209,11 +209,11 @@ agend-runtime connect --server "https://your-agend-host"
 
 一次新的一行安裝會記錄它配對的 origin，並登記使用該安裝的每個執行中 Runtime。它只檢查那個配對的 AgEnD，在連線時與定期檢查。它會驗證套件的 SHA-256、絕不降級 SemVer，並把同一版本號但不同 build 的版本對齊。切換會等待正面的閒置證據：不會為了取得閒置而停止任何執行中的窗格、任務、傳遞或尚未完成的傳輸操作。
 
-設定 → Runtime 會顯示**更新待執行**、目標版本／套件雜湊，以及執行中的版本／build。在啟用前失敗的候選版本會回到先前已驗證的程式碼，並在那裡與擁有者的**需要你**中顯示**更新失敗**。在配對的 AgEnD 提供另一個雜湊之前，不會重試那個失敗的雜湊。啟用結果不確定時，會保留候選版本與該次嘗試的細節。它絕不會猜測回復是安全的。更新只替換 Runtime 程式碼，保留配對／profile、使用者的 CLI 與執行原則。
+設定 → Runtime 會顯示**更新待執行**、目標版本／套件雜湊，以及執行中的版本／build。在啟用前失敗的候選版本會回到先前已驗證的程式碼，並在那裡與擁有者的**等你處理**中顯示**更新失敗**。在配對的 AgEnD 提供另一個雜湊之前，不會重試那個失敗的雜湊。啟用結果不確定時，會保留候選版本與該次嘗試的細節。它絕不會猜測回復是安全的。更新只替換 Runtime 程式碼，保留配對／profile、使用者的 CLI 與執行原則。
 
 ZIP／npm 安裝、沒有可證明來源 origin 的舊版受管理根目錄，以及共用的安裝根目錄，不會自動切換。**顯示重新安裝指令**會在新的獨立資料夾中提供既有的、以雜湊固定的一行安裝程式。請用相同的 `--profile` 或 `AGEND_RUNTIME_HOME` 執行 `agend-runtime status`，記下 profile 資料夾，然後關閉舊的 Runtime。修復安裝程式不會改變 PATH，會重新啟動任何已在背景執行的 Runtime（讓它使用新的 build），並印出一個指令，讓它的新完整路徑 shim 以背景方式 `start` Runtime。詢問時請輸入同一個既有 profile 資料夾。它不會印出新的配對步驟。不同的已配對 AgEnD origin 需要分開安裝。同一根目錄若有另一個正在執行或來源不明的擁有者，也會延後更新。
 
-更新回報是綁定到已驗證 Runtime 連線的有上限診斷資訊，不是更新權限，也不是健康證據。未協商回報的舊版對端會顯示**無法取得更新狀態**，絕不會虛構成功。先前的或離線的回報會標示為如此。重新連線會清除快取的正向比對，直到檢查確認該連線為止。失敗 build 的「需要你」通知不會出現在公開連結中。硬當機的復原日誌仍需手動處理並採失敗即關閉的原則。被封鎖的 Runtime 無法保證提供新的線上回報。
+更新回報是綁定到已驗證 Runtime 連線的有上限診斷資訊，不是更新權限，也不是健康證據。未協商回報的舊版對端會顯示**無法取得更新狀態**，絕不會虛構成功。先前的或離線的回報會標示為如此。重新連線會清除快取的正向比對，直到檢查確認該連線為止。失敗 build 的「等你處理」通知不會出現在公開連結中。硬當機的復原日誌仍需手動處理並採失敗即關閉的原則。被封鎖的 Runtime 無法保證提供新的線上回報。
 
 ### 移除
 
@@ -276,7 +276,7 @@ runtime 使用 `/runtime/v1/connect`，與配對和儀表板位於同一個可�
 在 coordinator 主機與 Windows runtime 電腦上安裝並登入 Tailscale，使用已核准的 tailnet。runtime 電腦也需要上面所述的 Windows Node.js 安裝與 CLI 登入。Tailscale 提示時，為 tailnet 啟用 HTTPS 憑證。Serve 會為主機的 `https://<host>.<tailnet>.ts.net` 位址提供有效憑證。tailnet 的存取規則仍決定哪些裝置可以連到它。請見 [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve)。
 
 1. 在 coordinator 主機上，確認 `http://127.0.0.1:19280/ui` 能在本機連到 AgEnD。若 AgEnD 在 WSL 中執行，請在 **Windows 主機**上執行這項檢查與 Tailscale Serve。Windows 通常可以透過 localhost 連到 WSL 中的應用程式，但設定 Serve 前請在實際機器上確認。WSL 網路模式、localhost 轉發與主機設定都可能影響連線。解決本機連線問題時，請讓 AgEnD 維持綁定在 loopback。請見 [Microsoft 的 WSL 網路指南](https://learn.microsoft.com/en-us/windows/wsl/networking)。
-2. 在新增 proxy 之前，先用 `tailscale serve status` 檢查既有對應。不要覆寫已服務其他應用程式的 HTTPS 連接埠或根路徑對應。下面的範例假設 port 443 未被使用。否則請選一個未使用的 HTTPS 連接埠，替換 `--https` 的值，並把該連接埠納入 runtime 的伺服器 origin（例如 443 未被佔用時，可用 `https://coordinator.example-tailnet.ts.net:8443`）。接著從 coordinator 終端機轉送 AgEnD origin：
+2. 在新增 proxy 之前，先用 `tailscale serve status` 檢查既有對應。不要覆寫已服務其他應用程式的 HTTPS 連接埠或根路徑對應。下面的範例假設 port 443 未被使用。否則請選一個未使用的 HTTPS 連接埠，替換 `--https` 的值，並把該連接埠納入 runtime 的伺服器 origin（例如 8443 未被佔用時，可用 `https://coordinator.example-tailnet.ts.net:8443`）。接著從 coordinator 終端機轉送 AgEnD origin：
 
    ```powershell
    tailscale serve --https=443 http://127.0.0.1:19280
@@ -310,7 +310,7 @@ ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:19280:127.0.0.1:19280 user@coord
 .\agend-runtime.cmd connect --server http://localhost:19280
 ```
 
-輸入配對碼，並如上所述核准這台機器。這個 HTTP origin 符合 runtime 的 loopback 規則。SSH 會加密電腦之間的流量。若 runtime 電腦上的 19280 已被使用，請在 `-L` 中選另一個**本機**連接埠，並在 `--server` 中使用該連接埠。完成後請用 **Ctrl+C** 停止 Runtime 與 SSH 指令。
+輸入配對碼，並如上所述核准這台機器。這個 HTTP origin 符合 runtime 的 loopback 規則。SSH 會加密電腦之間的流量。若 runtime 電腦上的 19280 已被使用，請在 `-L` 中選另一個**本機**連接埠，並在 `--server` 中使用該連接埠。完成後，用 `agend-runtime stop` 停止 Runtime（它在背景執行，若用了 `--foreground` 則在它的視窗按 **Ctrl+C**），再用 **Ctrl+C** 停止 SSH 指令。
 
 **刻意拒絕對 LAN 或 tailnet IP 位址使用純 HTTP**，包括 `http://192.168.1.20:19280`。在一般區網上，HTTP 會以明文傳送配對碼與永久機器憑證，讓 coordinator 可能被攔截或被冒充。即使私人網路提供獨立的傳輸加密，用戶端仍保留 HTTPS origin 的要求。請使用有效的 HTTPS origin，或走 loopback 的 SSH 轉發路徑。這個預覽不接受自簽憑證，也未實作憑證指紋釘選。那是可能的後續工作，但不是這兩條路徑的前提。
 
@@ -361,7 +361,7 @@ Runtime 的私人清單檔是本機的執行閘門。若該檔案被移除或損
 - **變更預設值**（`profile default NAME` 或 `--clear`）在 Runtime 執行中也能進行，並從下一次執行或新的終端機開始使用。已開啟的終端機會保留它啟動時所用的 profile，重新連線也不會影響它。
 - **同意。** profile 存在配對自己的資料夾中，只有該電腦的本機管理員能建立並登入。核准配對後，該 fleet 可使用在那裡登入的每個 profile，但與同一台電腦配對的其他 fleet 不行。fleet 管理員可以從電腦回報的 profile 中選擇 Agent 使用哪一個。他們不能建立 profile、設定配對的預設值、讀取憑證或指定路徑。配對的預設 profile 只能在電腦上設定（`connect --credential-profile` 或 `profile default`）。
 - **名稱**遵循 Linux 規則（字母、數字、`.`、`-`、`_`。以字母或數字開頭。最多 64 個字元），並排除 Windows 裝置名稱（`con`、`nul`、`com1`…，即使帶副檔名如 `nul.txt` 也一樣），以及結尾的點，因為 Windows 會把它們別名到另一個資料夾。建立、列出與解析時，名稱不分大小寫且必須唯一：若已有 `Work`，就拒絕 `work`。僅大小寫不同的兩個資料夾，既不會被列出，也不能使用。
-- **登入資訊不會離開電腦。** 只有名稱與是否已登入的是／否會回報給 AgEnD。不會回報路徑、電子郵件或 token。
+- **登入資訊不會離開電腦。** profile 清單只會把名稱與是否已登入的是／否回報給 AgEnD，不會回報路徑、電子郵件或 token。每個 profile 是哪個帳號，是下面另外的回報。
 - **失敗時封閉。** 未知、未登入或未確認的 profile、格式錯誤的名稱，或太舊而無法回報 `credential-profiles` 能力的 Runtime，都會讓執行或終端機停止，並顯示說明該怎麼做的訊息。絕不會改用電腦自己的帳號取代。基於同樣的理由，AgEnD 也拒絕把 profile 送到舊版 Runtime。
 - **限制。** 只適用於 Claude Code。不建立 API key 的 Console 登入，會儲存在設定資料夾之外，無法依 profile 分開。`ANTHROPIC_API_KEY` 與 `CLAUDE_CODE_OAUTH_TOKEN` 仍不會傳給 Windows Runtime 的 Claude Code。AgEnD 不顯示位於 Windows 電腦上帳號的用量或配額。變更配對的預設帳號後，在舊帳號下開始的對話，就無法在新帳號下恢復。
 
@@ -476,5 +476,3 @@ Runtime 在讀取 profile 狀態前會檢查 Windows ACL，`--profile`／`AGEND_
 候選憑證會在送出請求之前，先私下寫入 `connection.json`。若回應遺失，或最後的本機儲存失敗，請保持 profile 完整，並重新執行 `rotate`，或用 `run` 完成已儲存的輪換，然後再連線。`status` 會以 `rotationPending` 回報，且不含憑證。輪換待處理時，不要降級或刪除已儲存的候選憑證。輪換本身不是遭竊後的復原：持有目前憑證的人都能要求輪換，因此遭入侵的電腦請直接撤銷。
 
 有效的配對碼、claim 與輪換，即使 proxy 或 SSH 轉發讓所有連線看起來都來自回送位址，各自也有獨立的速率限制 bucket。無效流量有獨立且有上限的 bucket。轉送標頭不會授予身分，也不能繞過限制。比對用的指紋不是密碼，也不能取代 HTTPS 與管理員核准。
-
-
