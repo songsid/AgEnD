@@ -17,8 +17,10 @@ const { HubJoinCard } = joinSteps, stepsGateRoles = joinSteps.joinAdmissionV1 ==
 // company-join dictionary must not leave a key showing).
 register("hubJoinOne", {
   en: { closing: "Connected. You can close this tab.", redeemUntil: "Keep AgEnD running. Your Fleet has until {0} to finish connecting.",
-    offerPending: "Another connection with a pairing code is still in progress for you. Finish or stop it on the Hub first." },
-  "zh-TW": { closing: "已連接。可以關閉這個分頁。", redeemUntil: "請讓 AgEnD 保持執行。Fleet 必須在 {0} 前完成連接。", offerPending: "你有另一個用配對碼的連接還沒完成。請先在 Hub 完成或停止它。" },
+    offerPending: "Another connection with a pairing code is still in progress for you. Finish or stop it on the Hub first.",
+    inviteeDenied: "Your organization account may not connect this Fleet. If you used an invitation, it may have expired (it works for 10 minutes). Ask your Hub administrator." },
+  "zh-TW": { closing: "已連接。可以關閉這個分頁。", redeemUntil: "請讓 AgEnD 保持執行。Fleet 必須在 {0} 前完成連接。", offerPending: "你有另一個用配對碼的連接還沒完成。請先在 Hub 完成或停止它。",
+    inviteeDenied: "你的組織帳號沒有連接這個 Fleet 的權限。如果你用的是邀請，邀請可能已過期（10 分鐘內有效）。請找 Hub 管理員。" },
 });
 const hj1 = (key, ...args) => t(`hubJoinOne.${key}`, ...args);
 // S-294: the 「讓成員加入」 card's refusal, in its own namespace with its consumer (a tab can keep an older company-join
@@ -28,11 +30,12 @@ register("hubJoinManage", {
   "zh-TW": { denied: "變更成員連接 Fleet 的方式需要 Hub 管理員，或有「管理加入方式」權限的角色。", reload: "重新整理這個頁面後才能建立加入碼。" },
 });
 const manageDenied = () => t("hubJoinManage.denied");
-const approveError = result => {
+export const approveError = result => {
   const code = typeof result === "string" ? result : result?.code;
   if (code === "denied" && result?.reason === "code-scope") return he("scopeDenied");
   if (code === "denied" && result?.reason === "code-ended") return he("codeEnded");
-  return code === "offer-pending" ? hj1("offerPending") : joinError(code);
+  // M-5222: the Hub answers an expired invitation as any other refusal; the person who used one is told it may be that.
+  return code === "offer-pending" ? hj1("offerPending") : code === "denied" ? hj1("inviteeDenied") : joinError(code);
 };
 export function joinRequest() {
   try { const id = new URLSearchParams(location.search).get("join"); return /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(id || "") ? id : null; }

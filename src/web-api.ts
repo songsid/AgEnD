@@ -1810,8 +1810,8 @@ function handleOfficeSkins(req: IncomingMessage, res: ServerResponse, url: URL, 
 }
 
 /**
- * #2692: the agents' skin-pack changes, for the Office page (Edit offices → Skin packs) — an admin session only, never
- * the CLI token, a guest or the public link (as uploading a pack by hand). GET { approval, agents, pending, log };
+ * #2692: the agents' skin-pack changes, for the Office page (Edit offices → Skin packs) — an admin session only, over
+ * the public link too (M-3278), never the CLI token or a guest (as uploading a pack by hand). GET { approval, agents, pending, log };
  * POST { approval: "apply" | "approve" } sets the fleet's approval mode; POST /<id> { decision: "approve" | "reject" }
  * decides a pending change (judged again on a yes). Every change is `office_pack_changes` on the stream.
  */

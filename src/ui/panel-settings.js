@@ -1691,7 +1691,6 @@ function WebSection({ ctx, staged, part = "all" }) {
         ${["web", "web_terminal"].map(group => html`<h4 class="s-ro-group">${group === "web" ? tn("sec_web-dashboard") : tn("webTerminalTitle")}</h4>
           <dl class="s-web-ro">${WEB_READ_ONLY.filter(k => k.startsWith(`${group}.`)).map((k) => html`<div key=${k}><dt><code>${k}</code></dt><dd class="s-ro-value">${shown(k)}</dd><dd class="s-ro-source" aria-label=${layoutText("effectiveSource")}><span class="tag">${layoutText(configured(k) ? "effectiveSourceConfig" : "effectiveSourceDefault")}</span></dd></div>`)}</dl>`)}
       </section><div class="s-effective-footnotes"><p class="note">${tn("webReadOnlyLead")}</p><p class="note">${tn("webSearchHint")}</p></div>
-      <div class="s-effective-actions"><button type="button" class="btn" onClick=${() => revealSettingsTarget(document.getElementById("advanced-panel-editor"))}><${Icon} name="edit" size=${16} />${layoutText("revGoEditor")}</button></div>
     </div>` : null}
   </div>`;
 }
@@ -1726,7 +1725,8 @@ function Developer({ ctx }) {
   const download = () => {
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([toYaml(fleetModel(ctx.fleet))], { type: "text/plain" }));
-    a.download = "fleet.yaml"; a.click(); URL.revokeObjectURL(a.href);
+    a.download = "agend-settings.yaml";   // M-5222: channels, defaults and agents only, not the whole fleet.yaml
+    a.click(); URL.revokeObjectURL(a.href);
   };
   const save = () => {
     let parsed;
