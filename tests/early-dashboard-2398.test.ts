@@ -204,7 +204,7 @@ function restartStopStage(fm: any, instanceNames: string[]): Promise<void> {
   const body = statements.slice(begin + 1, end).map(st => st.getText(ast)).join("\n");
   const script = ts.transpileModule(`(async function(){ ${body} }).call(fm)`,
     { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } }).outputText;
-  return runInNewContext(script, { fm, instanceNames });
+  return runInNewContext(script, { fm, instanceNames, ended: () => false });
 }
 
 describe("dashboard before agents (#2398)", () => {
