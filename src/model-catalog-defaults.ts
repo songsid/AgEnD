@@ -3,7 +3,7 @@
  * These are CLI choices, not a promise that an account/provider can access them.
  * https://code.claude.com/docs/en/model-config
  * https://support.claude.com/en/articles/11940350-claude-code-model-configuration
- * Checked 2026-11-02. Explicit 5.5 models need the corresponding CLI releases.
+ * Checked 2026-12-22. Explicit 5.5 and 5.6 models need the corresponding CLI releases.
  * Built-ins only: also imported by the native Windows worker.
  */
 export interface CatalogModelOption { id: string; label: string; description?: string }
@@ -18,6 +18,8 @@ function atLeast(version: string | null | undefined, minimum: number): boolean {
 export function claudeDocumentedModels(version?: string | null): CatalogModelOption[] {
   const models: CatalogModelOption[] = [];
   for (const model of [
+    { id: "claude-opus-5-6", label: "Claude Opus 5.6", minimum: 354 },
+    { id: "claude-sonnet-5-6", label: "Claude Sonnet 5.6", minimum: 354 },
     { id: "claude-opus-5-5", label: "Claude Opus 5.5", minimum: 280 },
     { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5", minimum: 284 },
     { id: "claude-haiku-5-5", label: "Claude Haiku 5.5", minimum: 293 },
