@@ -446,7 +446,7 @@ export function SearchBox({ onOpen, archiveDays = 0 }) {
     if (!text) { seq.current++; setResults(null); setFailed(false); return undefined; }
     const mine = ++seq.current;
     const timer = setTimeout(async () => {
-      try { const r = await boardApi.search(text); if (mine === seq.current) { setFailed(false); setResults(r.results || []); setActive(0); } } catch { if (mine === seq.current) { setResults(null); setFailed(true); } }
+      try { const r = await boardApi.search(text); if (!Array.isArray(r?.results)) throw new Error("unreadable answer"); if (mine === seq.current) { setFailed(false); setResults(r.results); setActive(0); } } catch { if (mine === seq.current) { setResults(null); setFailed(true); } }
     }, 200);
     return () => clearTimeout(timer);
   }, [q, again]);

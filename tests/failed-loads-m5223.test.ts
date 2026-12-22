@@ -112,6 +112,73 @@ describe("H1: a chat whose history can't be read", () => {
     await store.backToLatest("w");
     expect(store.historyState("w")).toBe("failed");
   });
+
+  /** A store whose first read failed, and the answers of the reads after it (each may be held). */
+  const failedStore = async () => {
+    const { createChatStore } = await import("/ui/js/chat-store.js") as any;
+    let reply: (path: string) => unknown = () => { throw new TypeError("down"); };
+    const store = createChatStore({ fetch: async (path: string) => { const body = await reply(path); return { ok: true, status: 200, json: async () => body }; },
+      toast() {}, announce() {}, t: (k: string) => k, setTimeout });
+    await store.openHistory("w");
+    expect(store.historyState("w")).toBe("failed");
+    return { store, answer: (fn: typeof reply) => { reply = fn; }, ids: () => (store.state.msgs.w || []).map((m: any) => m.id) };
+  };
+  const held = () => { let give!: (v: unknown) => void; const promise = new Promise((done) => { give = done; }); return { promise, give }; };
+  const around = { messages: [row("w", 10, "ten"), row("w", 11, "eleven")], olderMore: true, newerMore: true };
+
+  it("a pin or quote jump that reads the latest messages ends the error on screen", async () => {
+    history({ throws: true }); await open("jump");
+    expect(!!q(".error-state")).toBe(true);
+    history({ body: { messages: [row("jump", 5, "the pinned one")] } });
+    expect(await chat.store.findQuoted("jump", "b0-5")).toBe(true); await settle(10);
+    expect([!!q(".error-state"), text().includes("the pinned one"), chat.store.historyState("jump")]).toEqual([false, true, ""]);
+  });
+  it("a jump whose read fails too, or can't be read, leaves the error", async () => {
+    const { store, answer: say } = await failedStore();
+    await store.findQuoted("w", "b0-5"); expect(store.historyState("w")).toBe("failed");
+    say(() => ({})); await store.findQuoted("w", "b0-5"); expect(store.historyState("w")).toBe("failed");
+  });
+  it("a jump to an archive page ends the error, and a Retry still out puts nothing beside that page", async () => {
+    const { store, answer: say, ids } = await failedStore();
+    const retry = held(); say(() => retry.promise);
+    const reading = store.openHistory("w");
+    say((path) => (path.includes("/around") ? around : {}));                 // the newest can't be read, the archive can
+    const told: string[] = []; store.subscribe((n: string, kind: string) => { if (kind === "history") told.push(`${n}:${store.historyState(n)}`); });
+    expect(await store.findQuoted("w", "b0-10")).toBe(true);
+    expect(told, "who shows the error is told").toEqual(["w:"]);
+    expect([store.historyState("w"), ids()]).toEqual(["", [10, 11]]);
+    retry.give({ messages: [row("w", 900, "newest")] }); await reading;
+    expect([store.historyState("w"), ids(), store.pagingState("w").detached]).toEqual(["", [10, 11], true]);
+    say(() => ({ messages: [row("w", 900, "newest")] })); await store.backToLatest("w");
+    expect([store.historyState("w"), ids()], "Jump to latest reads the newest").toEqual(["", [900]]);
+  });
+  it("a jump's late answer neither joins nor replaces the page of a later jump", async () => {
+    const { store, answer: say, ids } = await failedStore();
+    const slow = held(); say(() => slow.promise);
+    const first = store.findQuoted("w", "b0-3");
+    const pages: string[] = [];
+    say((path) => { if (!path.includes("/around")) return { messages: [] }; pages.push(new URL(path, "http://x").searchParams.get("key")!); return around; });
+    await store.findQuoted("w", "b0-10");
+    slow.give({ messages: [row("w", 900, "newest")] });
+    expect([await first, ids(), pages]).toEqual([false, [10, 11], ["b0-10"]]);
+  });
+  it("a jump's late answer does not join the list Jump to latest read", async () => {
+    const { store, answer: say, ids } = await failedStore();
+    const slow = held(); say(() => slow.promise);
+    const jump = store.findQuoted("w", "b0-3");
+    store.state.paging.w = { detached: true, held: [] };
+    say(() => ({ messages: [row("w", 900, "newest")] })); await store.backToLatest("w");
+    slow.give({ messages: [row("w", 3, "old")] });
+    expect([await jump, ids()]).toEqual([false, [900]]);
+  });
+  it("a jump's late answer after a gap does not end the error, or fill the list", async () => {
+    const { store, answer: say, ids } = await failedStore();
+    const slow = held(); say(() => slow.promise);
+    const jump = store.findQuoted("w", "b0-3");
+    say(() => { throw new TypeError("down"); }); store.onGap();
+    slow.give({ messages: [row("w", 3, "old")] });
+    expect([await jump, ids(), store.historyState("w")]).toEqual([false, [], "failed"]);
+  });
 });
 
 describe("M22: a task-board search that fails", () => {
@@ -129,6 +196,13 @@ describe("M22: a task-board search that fails", () => {
       expect([!!q(".tb-search-failed"), q(".tb-search-none")?.textContent]).toEqual([false, none]);
       expect(calls.filter((c) => c.includes("/ui/tasks/search"))).toHaveLength(2);
     });
+  it("an answer that can't be read is a failure too, never no cards", async () => {
+    answer = (path) => (path.startsWith("/ui/tasks/search") ? { status: 200, body: {} } : { body: { projects: [], cards: [] } });   // boardCall's {} for unreadable JSON
+    await p.mount(h(fleet.SearchBox, { onOpen() {} }));
+    const box = q("input[type=search]"); box.value = "shop"; fire(box, "input");
+    await new Promise((done) => setTimeout(done, 260)); await settle(10);
+    expect([q(".tb-search-failed span")?.textContent, !!q(".tb-search-none")]).toEqual(["Search did not work.", false]);
+  });
 });
 
 describe("M21: a share link whose tunnel did not start", () => {
