@@ -53,7 +53,7 @@ OpenCode 2 預設會直接執行 Shell 指令和存取專案外的檔案。把 `
 
 對 Claude Code，**預設會繞過權限提示**：除非明確設定 `skipPermissions: false`，AgEnD 都會傳入 `--dangerously-skip-permissions`。這個旗標會繞過 Claude 的工具權限提示，因此獲准進入的聊天請求可能直接觸發主機動作，不再逐項詢問。
 
-設定 `skipPermissions: false` 可移除這個旗標，改用 Claude Code 自己的權限設定。AgEnD **不會**生成 shell 允許名單或危險指令拒絕名單。請在 CLI 支援的使用者／專案設定中配置限制；若需要主機層級的邊界，請使用作業系統隔離。
+設定 `skipPermissions: false` 可移除這個旗標，改用 Claude Code 自己的權限設定。AgEnD **不會**生成 shell 允許名單。兩種模式下，它都會替 Claude Code 的 shell 指令加上自己的小型防護，拒絕這幾種指令：帶 `-delete` 或 `-exec rm` 的 `find`、對可能是空值的變數執行 `cd`，以及在同一個指令裡先 `cd` 再刪除。這不是完整的拒絕名單，它讀不懂的指令會放行。請在 CLI 支援的使用者／專案設定中配置限制；若需要主機層級的邊界，請使用作業系統隔離。
 
 這類 Agent 會以 Claude Code 的手動核准模式啟動（`--permission-mode default`）；否則 Claude Code 2.1.335 會以 Auto 模式啟動，由它的分類器代替人核准動作。如果你自己的 Claude 設定在 `permissions.defaultMode` 選了其他手動類模式（`acceptEdits` 或 `plan`；`manual` 視同 `default`），Agent 就改用那個模式啟動。AgEnD 依序讀取工作目錄的 `.claude/settings.local.json`、`.claude/settings.json`，再讀 Agent 的 Claude 設定目錄中的 `settings.json`，第一個設定了 `defaultMode` 的檔案決定結果。沒有 `defaultMode`、`auto` 或其他模式（`dontAsk`、`bypassPermissions`）都以 `default` 啟動。這裡不讀取受管政策設定。
 
@@ -96,7 +96,7 @@ Daemon 透過 `~/.agend/instances/<name>/channel.sock` 與 AgEnD MCP bridge 通�
 
 ## 臨時公開 gateway 與本機讀取
 
-所屬 adapter 的 General 管理員明確點選後，才開受管理的公開連結，預設兩小時（可設 1–480 分鐘，從同意起固定期限；固定 named tunnel 網域時最多 10080 分鐘或不到期，並可選擇 `auto_open`，在重啟後替上次開啟的管理員重開，但不送出任何登入碼）。只用固定版本／checksum 驗證的 cloudflared，與 `/login` 共用單一 tunnel 名額。獨立 listener 使用程式指定的來源脈絡，不信任 proxy header。只接受當前完整 HTTPS Host 與核准面板路由，不在本機 Host 清單加 wildcard。即使本機讀取開放，公開 `/view` 與用量仍要登入；不暴露 health、agent、發碼、SSE、preview 或舊 restart API。
+所屬 adapter 的 General 管理員明確點選後，才開受管理的公開連結，預設兩小時（可設 1–480 分鐘，從同意起固定期限；固定 named tunnel 網域時最多 10080 分鐘或不到期，並可選擇 `auto_open`，在重啟後替上次開啟的管理員重開，但不送出任何登入碼）。只用固定版本／checksum 驗證的 cloudflared，與 `/login` 共用單一 tunnel 名額。獨立 listener 使用程式指定的來源脈絡，不信任 proxy header。只接受當前完整 HTTPS Host 與核准面板路由，不在本機 Host 清單加 wildcard。即使本機讀取開放，公開 `/view` 與用量仍要登入；不暴露 health、agent、發碼、preview 或舊 restart API。即時串流（`/ui/events`）只在固定的 named tunnel 網址上提供，而且只給 admin session。
 
 每種連線方式（直接連線、臨時公開連結、固定的 named tunnel 網址）各自允許什麼，請逐項看[三種連線方式比較](web-dashboard.zh-TW.md#三種連線方式比較)。
 

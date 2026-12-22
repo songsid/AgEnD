@@ -430,9 +430,10 @@ Runtime 會在那台電腦上讀取 `claude auth status`，對每個 credential 
 
 開啟 **install** 開關（`agend-runtime remote-setup install on --for 2h`）之後，fleet 管理員就能在設定 → Runtime 中，按已配對電腦卡片上的**安裝**。它預設關閉，只有該電腦的本機管理員能開啟。儀表板可以讀取開關，但永遠不能變更它。只有在 Runtime 具有安裝程式時，它才會回報 `cli-install`（原生 Windows、x64。本版本不支援 Windows ARM）。較舊的 Runtime 會被提示更新。
 
-- **只限 Claude Code 與 Codex。** 伺服器只送出 CLI id。套件、**確切版本**、登錄來源（`https://registry.npmjs.org/`）、argv 與資料夾，都由 Runtime 自己寫在 `runtime-cli-install.ts` 中。版本與其套件的登錄雜湊，是同一張表中的一筆資料，所以只會一起改變。版本是為了完整性而固定的釘選，與常駐終端機的版本清單無關。Grok、Antigravity 與 Kiro 不會從儀表板安裝：它們以供應商的 PowerShell 腳本（或需要系統管理員權限的 MSI）發布，其內容無法被釘選，所以儀表板只會顯示各官方指令，請電腦擁有者自行執行。
+- **Claude Code、Codex、OpenCode 與 Antigravity。** 伺服器只送出 CLI id。套件或下載位址、**確切版本**、登錄來源（`https://registry.npmjs.org/`）、argv 與資料夾，都由 Runtime 自己寫在 `runtime-cli-install.ts` 中。Antigravity 沒有 npm 套件，是從供應商自己的位址下載單一檔案。版本與其套件或檔案的雜湊，是同一張表中的一筆資料，所以只會一起改變。版本是為了完整性而固定的釘選，與常駐終端機的版本清單無關。Grok、Kiro 與 Muse 不會從儀表板安裝：Grok 的程式沒有簽章，Kiro 是裝進 Program Files 的 MSI，Muse 會自行安裝，所以儀表板只會顯示各官方指令，請電腦擁有者自行執行。
+- **確切版本的唯一例外：更新 Antigravity。** **更新到最新版（未經盤點）** 會取得供應商清單上最新的版本。Runtime 只接受供應商的固定位址，並在切換前用該清單核對檔案的 sha512，以及確認簽章者是 `Google LLC`。
 - **每位使用者，不需系統管理員，不改 PATH。** 以 `node.exe npm-cli.js install <package>@<version> --ignore-scripts` 安裝，不經過 shell，安裝到 `<配對資料夾>\cli\<id>\<version>`。不使用全域 npm，也不使用供應商腳本。npm 不讀取使用者或全域設定：它會拿到兩個受控的 `.npmrc` 檔（`--userconfig`、`--globalconfig`）、`--global=false`、`--prefix <暫存資料夾>` 與官方登錄來源，並同時寫在命令列與環境中，因此使用者自己的 `.npmrc` 裡的 `global=true`、`prefix=`、限定範圍的登錄或 token，都無法把安裝移出配對資料夾，或導到別處。子程序的環境採允許清單（Windows 基本設定、proxy 與憑證設定）。任何 fleet 祕密都不會進入。
-- **四項檢查，全部通過後才會移動 `current.json`**（原子操作）：npm 自己的完整性檢查。Runtime 寫入的每個套件登錄 sha512。`npm audit signatures`。以及原生執行檔的 Authenticode 簽章，其憑證主體必須有 CN 與 O，且各自與預期名稱完全相同（`Anthropic, PBC`／`OpenAI OpCo, LLC`。僅以該名稱開頭、或 O 正確而 CN 錯誤的，都會被拒絕）。任何失敗都不會切換任何東西。已安裝的版本會被保留不動。對它的請求會在任何東西被記為開始之前就被拒絕（`rate_limited`，連同重複請求一起摺疊在 `audit.jsonl` 中），所以一直提出請求的協調器不能把真正的操作擠出日誌。同一個 CLI 也至多每 5 秒嘗試一次。取代既有安裝時，會先把舊資料夾移到一旁，名為 `<version>.old`，再放入新的，然後刪除 `.old`（刪除失敗會被忽略，並在下次安裝時清除）。若交換失敗，舊資料夾會移回，`current.json` 不會被動到。切換之後，該 CLI 的其他版本與 npm 快取會以盡力而為的方式移除。Runtime 即將寫入的位置若是連結，會被拒絕。目前尚無解除安裝功能。
+- **npm 套件的四項檢查，全部通過後才會移動 `current.json`**（原子操作；Antigravity 的檔案則改為檢查大小、sha512 與簽章者）：npm 自己的完整性檢查。Runtime 寫入的每個套件登錄 sha512。`npm audit signatures`。以及原生執行檔的 Authenticode 簽章，其憑證主體必須有 CN 與 O，且各自與預期名稱完全相同（`Anthropic, PBC`／`OpenAI OpCo, LLC`。僅以該名稱開頭、或 O 正確而 CN 錯誤的，都會被拒絕）。任何失敗都不會切換任何東西。已安裝的版本會被保留不動。對它的請求會在任何東西被記為開始之前就被拒絕（`rate_limited`，連同重複請求一起摺疊在 `audit.jsonl` 中），所以一直提出請求的協調器不能把真正的操作擠出日誌。同一個 CLI 也至多每 5 秒嘗試一次。取代既有安裝時，會先把舊資料夾移到一旁，名為 `<version>.old`，再放入新的，然後刪除 `.old`（刪除失敗會被忽略，並在下次安裝時清除）。若交換失敗，舊資料夾會移回，`current.json` 不會被動到。切換之後，該 CLI 的其他版本與 npm 快取會以盡力而為的方式移除。Runtime 即將寫入的位置若是連結，會被拒絕。目前尚無解除安裝功能。
 - **Runtime 會先找到它。** `findCli` 會在 PATH 之前先查看 `<配對資料夾>\cli`（資料夾透過 `AGEND_MANAGED_CLI_ROOT` 傳給輔助程式，這是允許清單中的 Windows 路徑變數）。指向與此 Runtime 所釘選版本不同的指標，不會被使用。
 - **一次一個，所有步驟共用一個 10 分鐘的總期限**（npm 安裝、簽章稽核與發布者檢查），並隨 Runtime 停止。期限到了，安裝會以 `timed-out` 結束。Runtime 停止則以 `cancelled` 結束。npm 輸出超過大小限制則為 `install-failed`。AgEnD 自己的等待時間是 11 分鐘，比 Runtime 的更長。第二個安裝會被拒絕（即使兩個請求同時到達，或第一個請求仍在等待 Runtime 的第一個回覆時也一樣）。失敗會有明確類型（`npm-missing`、`install-failed`、`timed-out`、`integrity-mismatch`、`signature-check-failed`、`publisher-mismatch`、`cancelled`），附上不含路徑、URL 或 npm 輸出的句子。儀表板會顯示工作為安裝中、已完成或失敗。不會顯示個別步驟。
 - **開關與連線在每個效果之前都會重新檢查。** 安裝開關（仍開著、未到期）與請求所經的連線（仍是目前有效的連線），會在 npm 安裝之前、`npm audit signatures` 之前、發布者檢查之前，以及在資料夾交換與指標寫入的同一個同步步驟中再次檢查。執行期間若有變化，會停止下一個步驟（該步驟自己的程序不會被放棄：它會被等待，且其鎖會如上釋放），不會啟用任何東西。記錄下來的是 Runtime 自己的句子與原因（`switch_off`，或連線改變時的 `failed`）。
@@ -442,7 +443,7 @@ Runtime 會在那台電腦上讀取 `claude auth status`，對每個 credential 
 - **會立即失敗的拒絕是錯誤，不是工作。** 送出請求後，AgEnD 會等待最多 1.5 秒看電腦的回覆。若電腦在那段時間內拒絕（安裝開關關閉、CLI 不在它的表格中、它離線），請求會以 400 回覆，附上電腦自己的句子，且不留下工作（先前的工作會再次顯示）。若那時仍無回應，請求會回覆 202，頁面會接著追蹤工作。
 - **AgEnD 不儲存。** 請求以 `account.request` 透過 `RuntimeCoordinator.callAccount` 傳送，只存在記憶體中：不寫入日誌、不寫入檔案，也不記錄負載或回覆。頁面追蹤的安裝工作同樣只在記憶體中。
 - **誰可以請求。** 只限本機管理員 session（與能看到帳號的人相同）：不接受 header token、guest、公開連結、外部管理員或 agent。電腦的 `audit.jsonl` 中記錄的名稱是不透明的 session 代號（`admin:<16 hex>`）。
-- **本版本不包含：** 解除安裝（手動刪除 `<配對資料夾>\cli\<id>`）、更新（新的 AgEnD 版本會移動釘選）、Codex 登入。
+- **本版本不包含：** 解除安裝（手動刪除 `<配對資料夾>\cli\<id>`）、Codex 登入。
 
 ## 私有狀態與移除
 
