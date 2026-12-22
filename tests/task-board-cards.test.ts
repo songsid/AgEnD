@@ -1260,7 +1260,7 @@ describe("round 7: a comment is formatted as the instance chat's window formats 
     expect(text(tag)).toBe("Progress");
     i18n.setLang("zh-TW", { store: false });
     await mount(); await open();
-    const zh = "agent 或成員記下的一行工作紀錄，不是留言";
+    const zh = "Agent 或成員記下的一行工作紀錄，不是留言";
     expect(qa(".tl-filter button").find((b) => text(b).startsWith("進度"))!.getAttribute("title")).toBe(zh);
     expect(q(".tl-log .tl-kind").getAttribute("title")).toBe(zh);
     expect(text(q(".tl-log .tl-kind")), "the label is as it was").toBe("進度");

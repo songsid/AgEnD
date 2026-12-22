@@ -118,7 +118,7 @@ describe("#2726 one table for the setup pages and the dashboard (src/ui/shared/s
     expect(hostText("invalid_quickstart", "en")).toBe("This setup is not valid. Review it and try again.");
     expect(hostText("invalid_quickstart", "zh-TW")).toBe("這份設定無效。請檢查後再試一次。");
     expect(hostText("guild id must be numeric", "zh-TW")).toBe("伺服器 id 必須是數字");
-    expect(hostText("codex was not found on this host; the agent will fail to start until it is installed.", "zh-TW")).toBe("這台主機上找不到 codex；安裝之前，agent 會無法啟動。");
+    expect(hostText("codex was not found on this host; the agent will fail to start until it is installed.", "zh-TW")).toBe("這台主機上找不到 codex；安裝之前，Agent 會無法啟動。");
     expect(hostText("codex was not found on this host; the agent will fail to start until it is installed.", "en")).toBe("codex was not found on this host; the agent will fail to start until it is installed.");
     expect([hostText("Unauthorized", "zh-TW"), hostText(undefined, "zh-TW"), hostText("constructor", "zh-TW"), hostText("toString", "en")]).toEqual(["Unauthorized", undefined, "constructor", "toString"]);
   });

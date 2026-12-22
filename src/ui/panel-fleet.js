@@ -86,7 +86,7 @@ register("fleet", {
     newInstance: "新增 Agent", directory: "目錄", directoryHint: "可留空——留空會自動建立工作區", topic: "名稱", topicHint: "預設取自目錄名稱",
     topicRequired: "目錄留空時必須填寫名稱", description: "說明", descriptionHint: "這個 Agent 做什麼", model: "模型", modelHint: "例如 sonnet、opus、gpt-5",
     branch: "分支（git worktree）", branchHint: "例如 feature-x", tags: "標籤", tagsHint: "以逗號分隔，例如 dev, review", systemPrompt: "Agent 指示", systemPromptHint: "這個 Agent 的自訂指示（以前叫「System prompt」）",
-    fleetDefault: "使用 fleet 預設", notInstalled: "（未安裝）", notSignedIn: "（未登入，請到「設定 → AI 帳號與金鑰」連接）", nativeNotSignedIn: "（未登入，請在那台電腦上登入）", tooOld: "（需要 {0} 以上版本）", unchecked: "（尚未檢查）", deprecated: "（已淘汰）", instanceCreated: "Agent 已建立",
+    fleetDefault: "使用 Fleet 預設", notInstalled: "（未安裝）", notSignedIn: "（未登入，請到「設定 → AI 帳號與金鑰」連接）", nativeNotSignedIn: "（未登入，請在那台電腦上登入）", tooOld: "（需要 {0} 以上版本）", unchecked: "（尚未檢查）", deprecated: "（已淘汰）", instanceCreated: "Agent 已建立",
   },
 });
 

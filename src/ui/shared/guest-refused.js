@@ -15,10 +15,10 @@
     },
     "zh-TW": {
       members_title: "訪客無法開啟這個頁面",
-      members_lead: "這個頁面只給 fleet 的成員使用。身為訪客，你可以使用分享給你的聊天。",
+      members_lead: "這個頁面只給 Fleet 的成員使用。身為訪客，你可以使用分享給你的聊天。",
       members_go: "打開你的聊天",
       ended_title: "目前沒有分享給你的聊天",
-      ended_lead: "你在這個 fleet 的訪客權限目前沒有任何聊天——你可能已經離開當初的頻道。請聯絡邀請你的人，再分享聊天給你。",
+      ended_lead: "你在這個 Fleet 的訪客權限目前沒有任何聊天——你可能已經離開當初的頻道。請聯絡邀請你的人，再分享聊天給你。",
     },
   };
   const lang = /^zh/i.test(navigator.language || "") ? "zh-TW" : "en";

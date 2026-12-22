@@ -25,7 +25,7 @@ register("card", {
     sizeS: "小", sizeM: "中", sizeL: "大",
     sizeSName: "小", sizeMName: "中", sizeLName: "大",
     byHuman: "由人設定",
-    byAgent: "由 agent 設定",
+    byAgent: "由 Agent 設定",
     menu: "身分卡",
     show: "顯示卡片",
     hide: "隱藏卡片",

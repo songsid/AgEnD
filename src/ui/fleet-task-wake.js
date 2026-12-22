@@ -36,7 +36,7 @@ register("taskwake", {
     "skip.board_off": "沒有叫醒 {0}：它的任務板是關閉的", "skip.contact_held": "沒有叫醒 {0}：這段對話不能直接聯絡其他 Agent",
     "skip.loop_guard": "沒有叫醒 {0}：Agent 之間已連續互相回覆多次（防迴圈），有人留言後才會再叫醒",
     "skip.unknown": "沒有叫 {0} 的 Agent，所以沒有叫醒任何人", "skip.cap": "沒有叫醒 {0}：一則 Agent 留言最多只叫醒幾個 Agent",
-    "skip.wakes_off": "沒有叫醒 {0}：這個 fleet 關閉了留言喚醒", "skip.not_waiting": "沒有叫醒 {0}：這張卡已經不需要它處理",
+    "skip.wakes_off": "沒有叫醒 {0}：這個 Fleet 關閉了留言喚醒", "skip.not_waiting": "沒有叫醒 {0}：這張卡已經不需要它處理",
     "skip.not_taken": "沒有叫醒 {0}：通知沒能排入傳送", "skip.lost": "給 {0} 的通知遺失了（送出前 AgEnD 重新啟動）",
     newMark: "新", newTip: "自上次開啟這張卡之後的新留言",
   },

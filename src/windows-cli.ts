@@ -314,7 +314,7 @@ export class WindowsCliBridge {
     if (this.submitted.has(input.requestId)) throw new Error("This requestId was already used; its task history has expired");
     // M-2239 P1-2: a task starts no probe; the administrator's last detection says whether this CLI can run here.
     const detected = this.cachedProbe?.clis.find(row => row.id === input.cli);
-    if (!detected) throw new Error("Detect the Windows CLIs first (Settings → Windows CLI → Detect again)");
+    if (!detected) throw new Error("Detect the Windows CLIs first (Settings → Runtime → Detect again)");
     if (!detected.runnable) throw new Error(detected.reason || "This Windows CLI could not run at the last detection; detect again after fixing it");
     if (options.mcp && !detected.supports?.mcp) throw new Error("Update this Windows CLI and detect it again to use scoped AgEnD MCP tools");
     if(options.answerOnly && (!["sandbox-unavailable","profile-unavailable"].includes(detected.personalStatus??"") || detected.answerOnlyStatus!=="ready"))throw Error("Answer only has not passed on this computer");

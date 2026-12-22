@@ -202,7 +202,7 @@ describe("#2716 the dashboard's style picker", () => {
     I.setLang("zh-TW", { store: false });
     try {
       expect([I.t("orgo.styleForAll"), I.t("orgo.styleHere"), I.t("orgo.styleFailed", "x"), I.t("orgo.styleBusy")])
-        .toEqual(["整個 fleet 的風格，所有人共用：每台裝置與分享連結都一樣", "這個瀏覽器裡整個 fleet 的風格", "風格沒有替所有人儲存（x）。", "變更太頻繁，請一分鐘後再試。"]);
+        .toEqual(["整個 Fleet 的風格，所有人共用：每台裝置與分享連結都一樣", "這個瀏覽器裡整個 Fleet 的風格", "風格沒有替所有人儲存（x）。", "變更太頻繁，請一分鐘後再試。"]);
     } finally { I.setLang("en", { store: false }); }
   });
 });
@@ -248,7 +248,7 @@ describe("#2715/#2716 Share…", () => {
   it("its words in both languages", () => {
     I.setLang("zh-TW", { store: false });
     try {
-      expect(["wholeFleet", "look", "lookAuto", "lookLight", "lookDark"].map((k) => I.t(`oshare.${k}`))).toEqual(["整個 fleet", "外觀", "依觀看者的裝置（淺色或深色）", "淺色", "深色"]);
+      expect(["wholeFleet", "look", "lookAuto", "lookLight", "lookDark"].map((k) => I.t(`oshare.${k}`))).toEqual(["整個 Fleet", "外觀", "依觀看者的裝置（淺色或深色）", "淺色", "深色"]);
     } finally { I.setLang("en", { store: false }); }
   });
 });
