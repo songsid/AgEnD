@@ -13,6 +13,7 @@ import { CodexBackend } from "../src/backend/codex.js";
 import { GrokBackend } from "../src/backend/grok.js";
 import { MuseBackend, museApprovalRequestIdentity, museAskIdentity } from "../src/backend/muse.js";
 import { grokTrust } from "../src/backend/grok-permission.js";
+import { createNativePaneBackend } from "../src/backend/native-pane.js";
 import { trustCoversHome } from "../src/backend/trust-scope.js";
 import type { RuntimeDialog } from "../src/backend/types.js";
 
@@ -46,6 +47,18 @@ describe("which trust covers the home folder", () => {
 describe("the trust prompts", () => {
   const codexPane = (folder: string | null, note: string[] = []) => ["  Folder access", ...(folder === null ? [] : [`  ${folder}`]), "", ...note,
     "  Trust this folder?", "› 1. Trust and continue", "  2. Quit", "", "  enter continue · esc quit"].join("\n");
+  // Its home folder is not known here, and its paths mean nothing on this computer's disk: the path alone decides.
+  it.each([
+    ["C:\\Users\\Ann\\.agend\\workspaces\\a1", null, true], ["D:\\work", null, true], ["C:\\Users\\Ann\\repo\\sub", "C:\\Users\\Ann\\repo", true],
+    ["C:\\Users\\Ann", null, false], ["c:/users/ann/", null, false], ["C:\\Users", null, false], ["D:\\", null, false],
+    ["C:\\Users\\Ann\\repo", "C:\\Users\\Ann", false], [null, null, false], ["/srv/repo", null, false],
+  ])("Codex on a Windows computer: folder %s, repository root %s -> trusted by AgEnD: %s", (folder, root, trusted) => {
+    const b = createNativePaneBackend("codex", () => ({ sessionId: null, contextPercentage: null, statusLineItems: null, resumes: false }));
+    const pane = codexPane(folder, root === null ? [] : [NOTE, `  ${root}`, ""]);
+    for (const dialogs of [b.getStartupDialogs!(), b.getRuntimeDialogs!()]) {
+      expect(live(dialogs, pane)).toMatchObject(trusted ? { keys: ["Enter"] } : { keys: [], holdOnly: true });
+    }
+  });
   const NOTE = "  Note: You’re in a subdirectory of a Git project. Trusting will apply to the repository root:";
   it("Codex: one folder or one repository is automatic", () => {
     const dialogs = new CodexBackend(temp()).getStartupDialogs();

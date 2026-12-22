@@ -41,7 +41,7 @@ import { EFFORT_CAPABILITIES } from "./effort-metadata.js";
 import { codexEffort } from "./launch-effort.js";
 import { codexSpeed } from "./codex-speed.js";
 import { appendWithMarker, removeMarker } from "./marker-utils.js";
-import { trustCoversHome } from "./trust-scope.js";
+import { trustCoversHome, trustCoversWindowsProfile } from "./trust-scope.js";
 import { CODEX_PROJECT_DOC_MAX_BYTES } from "../instruction-file-sizes.js";
 import { type CodexResumePlan, type ExactCwdSession, checkResumeId, codexSiblingState, codexStateDbAbsent, codexThreadRowExists, cwdRolloutsProvenAbsent, findExactCwdCodexSession, planCodexResume, newestResumableRollout } from "./codex-session-lookup.js";
 import { t } from "../locale.js";
@@ -356,8 +356,8 @@ const CODEX_TRUST_CANCEL_FOOTER: Readonly<Record<string, RegExp>> = {
 };
 
 /** This trust would cover the home folder, or the screen does not say what it covers (no folder, or an unreadable root). */
-function codexTrustsHome(state: CodexTrustPrompt): boolean {
-  return trustCoversHome(state.folder) || (state.rootNote !== "absent" && trustCoversHome(state.root));
+function codexTrustsHome(state: CodexTrustPrompt, covers: (path: string | null) => boolean = trustCoversHome): boolean {
+  return covers(state.folder) || (state.rootNote !== "absent" && covers(state.root));
 }
 
 /** Only the bottom, live Codex 0.156 folder-access screen can own stdin. */
@@ -1741,7 +1741,7 @@ export class CodexPaneDetectors {
       // One Enter per prompt (claimed, then checked): a prompt still up after it is held, never pressed again (#2896 review).
       verifyAfterKeys: true,
       // M-5231, M-5301 (decision e836a515): trust that covers the home folder, or an unreadable one, is a person's.
-      isActive: pane => { const state = codexTrustPromptState(pane); return state.trustCursor && !codexTrustsHome(state); },
+      isActive: pane => { const state = codexTrustPromptState(pane); return state.trustCursor && !codexTrustsHome(state, this.paneDetectorContext?.windowsConpty ? trustCoversWindowsProfile : undefined); },
       answerDetail: pane => ({ autoTrusted: true, ...this.trustPaneFields(pane) }),
     };
   }

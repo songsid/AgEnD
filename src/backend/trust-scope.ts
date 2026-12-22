@@ -22,3 +22,14 @@ export function trustCoversHome(path: string | null, home: string = homedir()): 
     return down === "" || (down !== ".." && !down.startsWith(`..${api.sep}`) && !api.isAbsolute(down));
   }));
 }
+
+/**
+ * The same question for a pane on a Windows computer AgEnD only reaches over the network. Its home folder is not known here
+ * and its disk cannot be read, so the path alone decides: a drive's root, `C:\Users`, and a profile folder right under it.
+ * A profile kept anywhere else is not recognised.
+ */
+export function trustCoversWindowsProfile(path: string | null): boolean {
+  if (path === null || !WINDOWS.test(path)) return true;
+  const [top, ...below] = win32.normalize(path).slice(3).split("\\").filter(Boolean);
+  return top === undefined || (top.toLowerCase() === "users" && below.length <= 1);
+}
