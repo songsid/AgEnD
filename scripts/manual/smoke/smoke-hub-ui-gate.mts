@@ -18,6 +18,7 @@
 // GATE=ci (default): desk-light-en and phone-dark-zh-TW, plus a 1024 px desktop. GATE=full: the 8-case matrix, plus 900,
 // 1024, 1180 and 1280 px, and a listed place that has fewer small controls now fails too (lower it with TAP_UPDATE=1, which
 // refuses to raise anything; TAP_UPDATE=reset adopts the current pages as a new baseline — a branch's first list only).
+// ONLY=owner-refused runs the self-test and the refused-revoke cases alone (not with GATE=full, whose stale list needs every page).
 //   PW_DIR=<dir with playwright-core> REPO=<checkout> OUT=<dir> FONTCONFIG_FILE=/etc/fonts/fonts.conf npx tsx scripts/manual/smoke/smoke-hub-ui-gate.mts
 import { createRequire } from "node:module";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -220,7 +221,9 @@ async function refusedRevoke({ c, width }: { c: Case; width: number }): Promise<
   try {
     const patch = (path: string, change: (body: any) => void) => page.route(`**${path}`, async (route: any) => {
       const response = await route.fetch(), json = await response.json(); change(json); await route.fulfill({ response, json }); });
-    await patch("/hub/v1/session", (b) => { if (!b.features.includes("quick-pairing-v1")) b.features.push("quick-pairing-v1"); });
+    // The page starts from the bootstrap answer, which carries its own copy of the session.
+    const offer = (session: any) => { if (session?.features && !session.features.includes("quick-pairing-v1")) session.features.push("quick-pairing-v1"); };
+    await patch("/hub/v1/bootstrap*", (b) => offer(b.session)); await patch("/hub/v1/session", offer);
     await patch("/hub/v1/me/fleets", (b) => { b.fleets = [{ id: fleetId, label: "Laptop in the release engineering lab 示範長名稱筆電", generation: 1, version: null, versionState: "unknown", connected: true, ownerManage: true }]; });
     let asked = 0;
     await page.route("**/hub/v1/fleets/*/revoke", (route: any) => { asked++; return route.fulfill({ status: 409, contentType: "application/json", body: '{"error":"conflict"}' }); });
@@ -252,7 +255,7 @@ try {
     try { await page.goto(origin + "/ui/hub"); await page.waitForSelector("#hubLogin", { timeout: 15000 }); await overflowSelfTest(page); }
     finally { await ctx.close(); }
   }
-  for (const [i, { c, width }] of runs.entries()) {
+  for (const [i, { c, width }] of (process.env.ONLY === "owner-refused" ? [] : runs).entries()) {
     const cn = width ? `desk-${width}` : caseName(c);
     const viewport = width ? { width, height: 900 } : c.device === "desk" ? { width: 1366, height: 900 } : { width: 390, height: 844 };
     for (const p of PAGES) {
