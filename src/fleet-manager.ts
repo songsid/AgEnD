@@ -30839,9 +30839,19 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   /** Disconnect and manual renewal exclude each other and a new code-paste sign-in. */
   private readonly usageSigninBusy = new Set<string>();
   private usageRefreshAction(row: import("./usage/providers.js").ProviderUsage) {
-    if (!row.profile || row.id !== `claude:${row.profile}` || process.platform === "darwin") return "read";
-    try { return usagePanelAction(this.dataDir, row.profile, this.claudeCredentialMetadata(row.profile)); }
-    catch { return "read"; }
+    const target = this.usageSigninTargetOf(row);
+    if (!target || process.platform === "darwin") return "read";
+    try {
+      const action = usagePanelAction(this.dataDir, target, this.claudeCredentialMetadata(row.profile ?? null));
+      // M-5059: Default's usage sign-in is optional (#5643): without one its row stays as it is.
+      return isDefaultUsageTarget(target) && action === "missing" ? "read" : action;
+    } catch { return "read"; }
+  }
+
+  /** The usage sign-in a Claude usage row renews with: a named profile's own, or (M-5059) the Default row's current `@default-…` target. */
+  private usageSigninTargetOf(row: import("./usage/providers.js").ProviderUsage): string | null {
+    if (row.profile) return row.id === `claude:${row.profile}` ? row.profile : null;
+    return row.id === "claude" ? defaultUsageTarget(this.dataDir) : null;
   }
 
   private usagePanelRow(row: import("./usage/providers.js").ProviderUsage): import("./usage/providers.js").ProviderUsage & {
@@ -30851,7 +30861,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       const target = defaultUsageTarget(this.dataDir);
       if (target) {
         const line = usageSigninView(this.dataDir, target);
-        if (line.ended || line.renewalPending) return { ...row, needsUsageSignin: true };
+        // M-5059: a lapsed (pending) Default sign-in can be renewed, as a named one: only an ended one asks to sign in.
+        if (line.ended) return { ...row, needsUsageSignin: true };
         if (line.seat === "different") return { ...row, usageSigninMismatch: true };
       }
     }
@@ -30892,7 +30903,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const allowed = () => current() && this.fleetConfig?.web?.usage_panel !== false;
     let result: "renewed" | "pending" | "ended" | null = null;
     const refresh = await refreshUsageAccount(id, () => this.getActiveUsageProviderIds(), allowed, async (target, live) => {
-      const profile = target.profile;
+      // M-5059: the Default row renews with its `@default-…` target.
+      const profile = this.usageSigninTargetOf(target);
       if (!profile || !live()) return false;
       const action = this.usageRefreshAction(target);
       if (action === "status" || (action === "renew" && !explicitRenewal)) {
@@ -30904,7 +30916,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       } else {
         if (action === "ended" && explicitRenewal) result = "ended";
         // Suppress the provider's automatic status run for an ineligible profile.
-        if (action !== "renew" || !explicitRenewal) return target.id === `claude:${profile}` ? "skip-status" : false;
+        if (action !== "renew" || !explicitRenewal) return "skip-status";
         result = await this.renewUsageSignin(profile, () => live() && this.usageRefreshAction(target) === "renew", false);
       }
       return result === "renewed" ? "renewed" : true;
@@ -30924,7 +30936,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   async renewUsageSignin(profile: string, current: () => boolean, refreshPanel = true): Promise<"renewed" | "pending" | "ended" | null> {
-    if (isDefaultUsageTarget(profile)) return null;
+    // M-5059: the Default target too (the user, 12-22): usageSigninOffered and the dir check refuse an obsolete revision.
     return this.withUsageSigninReservation(profile, async () => {
       const outcome = await renewUsageSigninNow(this.dataDir, profile, this.usageSigninStatus, {
         current: () => current() && this.usageSigninOffered(profile),
