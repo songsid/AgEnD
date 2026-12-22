@@ -2,7 +2,7 @@
 
 ## 聊天指令（Telegram fleet 選單／Discord slash）
 
-Telegram fleet 選單列出 23 個指令，ClassicBot 選單列出 11 個；Discord 註冊 31 個 slash 名稱。主要指令是 `/web`；`/dashboard` 仍列在選單／slash 上，說明為「已棄用 — 請用 /web」，執行時先印一行提示再跑 `/web`。Telegram 也處理未列入選單的 `/cancel`、`/save`。🔒 代表該範圍的管理員；所屬 fleet／ClassicBot 身分及平台差異請見[指令參考](commands.md)。選單與鎖頭由 `src/command-table.ts` 產生。
+Telegram fleet 選單列出 23 個指令，ClassicBot 選單列出 11 個；Discord 註冊 31 個 slash 名稱。主要指令是 `/web`。`/dashboard` 仍列在選單／slash 上，說明為「已棄用 — 請用 /web」，執行時先印一行提示再跑 `/web`。Telegram 也處理未列入選單的 `/cancel`、`/save`。🔒 代表該範圍的管理員；所屬 fleet／ClassicBot 身分及平台差異請見[指令參考](commands.md)。選單與鎖頭由 `src/command-table.ts` 產生。
 
 
 | 指令 | 描述 | 選項 / 參數 | 權限 |
