@@ -410,7 +410,8 @@ One attempt lasts at most 10 minutes. The page says what happened; do what it na
 | The page says | What to do |
 |---|---|
 | Many people are connecting at once. Waiting in the queue… / Waiting in the queue… Retry *n* of 8. | Nothing. The Hub tab retries the same request by itself, up to 8 times a few seconds apart. It never creates a second Fleet. |
-| The Hub can't take another connection right now. … | Wait: the attempt goes on for up to 10 minutes. If it stays, ask the Hub administrator. |
+| The Hub can't take another connection right now. … | The attempt is still waiting, for up to 10 minutes. If it stays, ask the Hub administrator. |
+| The Hub couldn't take this connection, and this attempt has stopped. … | Waiting won't help: **Recover this connection** or **Cancel connection**, below. |
 | The Hub is busy. Check this same connection again shortly. | Press the retry on that message; it is still the same request. |
 | **Connection needs attention** | The attempt is held. **Recover this connection** (恢復這次連接) continues the same saved attempt; **Cancel connection** ends it. When the result is unknown, **Check again** (再次檢查) also appears: it asks the Hub how the attempt ended. |
 | Another connection attempt is still open (shown above). | Use **Recover this connection** or **Cancel connection** on it, then start again. A refused or held attempt no longer blocks the next one for 10 minutes once it is cancelled. |

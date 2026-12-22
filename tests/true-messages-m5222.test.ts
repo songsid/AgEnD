@@ -39,6 +39,17 @@ describe("M-5222: true messages", () => {
       expect(line).not.toContain("/login"); expect(line).toMatch(/AI accounts & keys|AI 帳號與金鑰/);
     }
   });
+  it("M18: a paired computer's CLI is never sent to AI accounts & keys, where it may have no row (Codex on Windows)", () => {
+    const fleet = src("panel-fleet.js");
+    expect(fleet).toContain('cli.authenticated === false ? t("fleet.nativeNotSignedIn")');
+    expect([...fleet.matchAll(/nativeNotSignedIn: "([^"]*)"/g)].map(m => m[1])).toEqual(["(not signed in — sign in on that computer)", "（未登入，請在那台電腦上登入）"]);
+  });
+  it("M9: the held message names the buttons as the page labels them, in both languages", () => {
+    const words = src("hub-company-join-strings.js"), held = [...src("hub-join-one-strings.js").matchAll(/E11Held: "([^"]*)"/g)].map(m => m[1]!);
+    const labels = ["resume", "stop"].map(k => [...words.matchAll(new RegExp(`\\b${k}: "([^"]*)"`, "g"))].map(m => m[1]!));
+    expect(held).toHaveLength(2);
+    held.forEach((text, i) => { for (const label of labels) expect(text).toContain(label[i]); });
+  });
   it("M10: Effective settings points to fleet.yaml, not to an editor that writes none of these; the partial download is not named fleet.yaml", () => {
     const panel = src("panel-settings.js"), layout = src("settings-layout.js");
     expect(layout).toContain("edit fleet.yaml on the AgEnD computer"); expect(layout).not.toContain("revGoEditor");

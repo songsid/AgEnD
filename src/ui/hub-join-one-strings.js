@@ -22,6 +22,7 @@ register("joinOne", {
     E9: "Your organization account may not connect a Fleet. If you used an invitation, it may have expired (it works for 10 minutes). Ask your Hub administrator.",
     E10: "You have reached the limit of connected Fleets. Revoke one on the Hub first.",
     E11: "The Hub can't take another connection right now. If this doesn't clear in a few minutes, ask your Hub administrator.",
+    E11Held: "The Hub couldn't take this connection, and this attempt has stopped. Choose Recover this connection to try again, or Cancel connection. If it keeps happening, ask your Hub administrator.",
     E12: "This attempt timed out and nothing was created. Press again.",
     E13: "Another connection with a pairing code is still in progress for you. Finish or stop it on the Hub first.",
     E14: "The result could not be confirmed. Choose Check again; do not start again.",
@@ -49,6 +50,7 @@ register("joinOne", {
     E9: "你的組織帳號沒有連接 Fleet 的權限。如果你用的是邀請，邀請可能已過期（10 分鐘內有效）。請找 Hub 管理員。",
     E10: "你連接的 Fleet 已達上限。請先在 Hub 撤銷一台。",
     E11: "Hub 目前無法再接受連接。如果幾分鐘後仍然這樣，請找 Hub 管理員。",
+    E11Held: "Hub 無法接受這次連接，這次嘗試已停止。請按「恢復這次連接」再試，或按「取消連接」。如果一直這樣，請找 Hub 管理員。",
     E12: "這次連接逾時了，沒有建立任何東西。請再按一次。",
     E13: "你有另一個用配對碼的連接還沒完成。請先在 Hub 完成或停止它。",
     E14: "無法確認結果。請按「再次檢查」，不要重新開始。",
@@ -119,12 +121,12 @@ export function probeMessage(p, host) {
 export function waitingMessage(waiting) {
   return waiting === "offer-pending" ? j1("E13") : waiting === "limit-reached" ? j1("E10") : waiting === "denied" ? j1("E9") : waiting === "backpressure" ? j1("E11") : null;
 }
-/** A held or ended operation's reason, in the spec's words where it has them (else null: the existing wording). */
+/** M-5222: a held attempt no longer goes on by itself, so it is never told to wait. A held or ended operation's reason, in the spec's words where it has them (else null: the existing wording). */
 export function reasonMessage(view) {
   const r = view?.reason;
   // "nothing was created" only when that is known (#4977: a lost reply past the deadline gets the expired words instead).
   if (r === "expired" && !view.issued && view.outcomeKnown !== false) return j1("E12");
-  return r === "denied" ? j1("E9") : r === "limit-reached" ? j1("E10") : r === "backpressure" ? j1("E11") : r === "offer-pending" ? j1("E13")
+  return r === "denied" ? j1("E9") : r === "limit-reached" ? j1("E10") : r === "backpressure" ? j1(view.state === "held" ? "E11Held" : "E11") : r === "offer-pending" ? j1("E13")
     : r === "unknown" || r === "uncertain" ? j1("E14") : r === "separate-hostnames" ? j1("E7") : null;
 }
 /** mm:ss left until `deadline` (epoch ms). */
