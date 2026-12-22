@@ -252,9 +252,9 @@ describe("S-299 one allowed-list editor", () => {
 describe("S-299 the Permissions tab", () => {
   const ALL = ["admin-dashboard-v1", "teams-v1", "group-policy-v1", "role-settings-v1", "mcp-apps-v1", "directory-editor-v1", "company-join-v1"];
   const no = async () => ({ ok: false, status: 503, code: "unavailable" });
-  async function admin(o: { view?: string; lang?: string; admin?: boolean; management?: string[]; roles?: boolean; state?: string } = {}) {
+  async function admin(o: { view?: string; lang?: string; admin?: boolean; management?: string[]; roles?: boolean; state?: string; features?: string[] } = {}) {
     const lang = o.lang ?? "en", p = page({ url: `https://hub.example.test/ui/hub/admin${o.view ? `?view=${o.view}` : ""}`, storage: { agend_lang: lang } }); pages.push(p); words.setLang(lang);
-    const session = { ok: true, signedIn: true, displayName: "Ada", login: "ada", admin: o.admin !== false, csrf: "c", features: ALL, ...(o.management ? { management: o.management } : {}) };
+    const session = { ok: true, signedIn: true, displayName: "Ada", login: "ada", admin: o.admin !== false, csrf: "c", features: o.features ?? ALL, ...(o.management ? { management: o.management } : {}) };
     const c: any = { stub: false, web: true, onSignedOut: () => () => {}, session: vi.fn(async () => session), rooms: async () => ({ ok: true, rooms: [] }), catalog: async () => ({ ok: true, askable: [] }),
       adminOverview: vi.fn(async () => ({ ok: true, fleets: [], pairings: [], permissions: [] })), adminDashboard: vi.fn(no), teamsLive: () => true, teams: vi.fn(async () => ({ ok: true, teams: [] })),
       roomsLive: () => true, roomCreators: vi.fn(async () => ({ ok: true, everyone: false, people: [], teams: [] })), adminRooms: vi.fn(no),
@@ -281,6 +281,22 @@ describe("S-299 the Permissions tab", () => {
     // The table comes before the sub-tabs, and both before the page under them.
     const order = [...p.root.querySelectorAll("[data-perm-summary], [data-perm-subtabs]")].map((n: any) => n.hasAttribute("data-perm-summary") ? "table" : "tabs");
     expect(order).toEqual(["table", "tabs"]);
+  });
+  // M-5074: a Hub that serves no roles (no role-settings-v1: its binding awaits repair) answers /hub/v1/roles 404. The table
+  // must not ask, and must not say "Couldn't read this" for the roles it does not have.
+  it("a Hub without roles: the table shows the allowed list's sources, never asks for roles, and reads nothing as failed (M-5074)", async () => {
+    const { p, c } = await admin({ view: "permissions", features: ALL.filter(f => f !== "role-settings-v1") });
+    await until(() => p.root.querySelector('[data-perm-summary] tr[data-ability="chat"] a'));
+    const table = p.root.querySelector("[data-perm-summary]");
+    expect(c.roles).not.toHaveBeenCalled();
+    expect(table.querySelector(".err")).toBeNull();
+    expect(table.textContent).not.toContain("Couldn’t read this");
+    expect([...table.querySelectorAll('tr[data-ability="chat"] a')].map((a: any) => a.textContent)).toEqual(["Allowed list: 3 entries", "Excluded: 1 person"]);
+  });
+  it("a Hub with roles still reads them (M-5074)", async () => {
+    const { c } = await admin({ view: "permissions" });
+    await until(() => c.roles.mock.calls.length);
+    expect(c.roles).toHaveBeenCalled();
   });
   it.each([["allowed-list"], ["groups"]])("?view=%s opens the Allowed list sub-tab (the one editor), headed Allowed list, no crumb", async (view) => {
     const { p } = await admin({ view });

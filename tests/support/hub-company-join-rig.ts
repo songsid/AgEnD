@@ -92,7 +92,9 @@ export async function companyJoinRig(directoryListening: (port: number) => void,
         memberAddressDecision = decision;
         return () => { memberAddressDecision = undefined; };
       },
-      components: { http: async () => ({ migrations: httpEntry.migrations, createHubHttp(value) {
+      // M-5074: as the product's S3B_HTTP_ENTRY (src/hub/runtime.ts), so roles mount and walks copied from this rig see the real
+      // Permissions page; without it /hub/v1/roles answers 404.
+      components: { http: async () => ({ roleSettingsV1: true as const, migrations: httpEntry.migrations, createHubHttp(value) {
         deps = value; return httpEntry.createHubHttp(value, hubTxDatabase);
       } }) },
       createDirectory: (cfg, secrets) => directory = createHubDirectory({ ...cfg, caPem: dcCerts.ca }, secrets, { now }),
