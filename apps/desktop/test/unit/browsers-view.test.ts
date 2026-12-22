@@ -84,16 +84,13 @@ test("both languages have every word of the panel, and the confirmation says wha
     assert.notEqual(words.turnOn, words.turnOff);
   }
   const enWords = stringsFor("en").browsers, zh = stringsFor("zh-TW").browsers;
-  assert.match(enWords.confirmDetail, /any website/);
-  assert.match(enWords.confirmDetail, /services on this computer/);
-  assert.match(enWords.confirmDetail, /"Read only" cannot be enforced/);
-  assert.match(enWords.confirmDetail, /An agent that works around its tool could also read or change your files\. It can also use any account you sign in to in that browser\./);
-  assert.match(enWords.confirmDetail, /Turn it off to end this\.$/);
-  assert.match(zh.confirmDetail, /任何網站/);
-  assert.match(zh.confirmDetail, /這台電腦上的服務/);
-  assert.match(zh.confirmDetail, /無法強制「唯讀」/);
-  assert.match(zh.confirmDetail, /Agent 若繞過自己的工具，還可能讀取或更改你的檔案。你在那個瀏覽器登入的帳號，它也能使用。/);
-  assert.match(zh.confirmDetail, /關閉瀏覽器即可停止。$/);
+  // The whole text, word for word as it was decided, in the order it was decided.
+  assert.equal(enWords.confirmDetail, 'This agent can then open any website, and services on this computer. "Read only" cannot be enforced in this browser. '
+    + "An agent that works around its tool can also read and change your files, and could gain all your rights on this computer that way. "
+    + "It can also use any account you sign in to in that browser. Turn it off to end this.");
+  assert.equal(zh.confirmDetail, "開啟後，這個 Agent 可以打開任何網站，以及這台電腦上的服務。這個瀏覽器無法強制「唯讀」。"
+    + "Agent 若繞過自己的工具，也能讀取和更改你的檔案，並可能因此取得你在這台電腦上的所有權限。"
+    + "你在那個瀏覽器登入的帳號，它也能使用。關閉瀏覽器即可停止。");
   // AgEnD writes "Agent" in Chinese, in every text of the shell.
   assert.doesNotMatch(JSON.stringify(stringsFor("zh-TW")).replaceAll("{agent}", ""), /agent/);
   assert.match(enWords.restartNote, /restart the agent's Playwright MCP/);

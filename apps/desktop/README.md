@@ -175,11 +175,13 @@ and from the person's own browser, and it is **off until a person turns it on**.
 
 ### What this does and does not keep apart
 
-**Who should get a browser:** only an agent that may already use this computer with the person's own rights. The
-browser runs as the person, and the protocol that drives it controls everything about it. For an agent whose file
-access is limited, turning on a browser removes that limit: see "Local files" below. A real limit would mean running
-the agent's browser with less access than the person has (another user, a container, the system's own sandboxing),
-which this prototype does not do.
+**An agent that works around its tool can read and write the person's files, even with `file://` blocked.** The
+browser runs as the person, and the protocol that drives it controls everything about it. The first On says so.
+
+- **Who should get a browser:** only an agent that may already use this computer with the person's own rights. For
+  an agent whose file access is limited, turning on a browser removes that limit.
+- **A condition for shipping, which this prototype does not meet:** agents with limited file access get a browser
+  only when it runs with fewer rights than the person (another user, a container, the system's own sandboxing).
 
 - **Kept out:** web pages (they cannot send the header, and carry an `Origin`), other users of the computer (the
   file's mode), and the dashboard.
@@ -197,16 +199,21 @@ which this prototype does not do.
   door **always** refuses a command that carries a `file:` address in any parameter that holds an address, guard or
   no guard (a new tab opened at a file's address does show its content, through a door that refuses nothing); and
   the browser itself refuses a page that tries to go to a file.
-- **What that does not stop, measured:** the command behind every upload (`DOM.setFileInputFiles`) takes a file's
-  path, not an address. Through every door, the guard included, it put a file of this computer into a page's file
-  field, and the page's script read it. Playwright's own upload uses that command, so it is not refused. Treat local
-  files as **readable** by an agent that goes around its tool. Paths are also taken by the command that drags files
-  onto a page, and by the one that names the folder downloads are written to. The second is a way to **write**: a
-  file of the agent's choice in a folder of its choice, such as one whose files are run at sign-in. The container
-  test records what both do.
+- **What that does not stop, measured in the container test** through every door, the guard included. All three
+  take a file's path, not an address, so no rule about addresses sees them:
+  - **Read, the file field:** `DOM.setFileInputFiles` put a file of the computer into a page's file field, and the
+    page's script read its content. Playwright's own upload uses this command, so it is not refused.
+  - **Read, a drag:** `Input.dispatchDragEvent` with a file's path, dropped on a page, and the page's script read it.
+  - **Write, the download folder:** `Browser.setDownloadBehavior` named a folder, and a page's download was written
+    there under the name the page gave it. That is how writing leads to full rights: a file placed in a folder that
+    is run at sign-in runs as the person. Playwright sets this folder itself when it connects.
+  One more command that takes an address, `Network.loadNetworkResource`, is refused for a `file:` address by the
+  browser itself, and by the door before that.
 - **What the door refuses is written down:** the command's name and the door's own sentence, never its parameters,
   in `door.log` next to the agent's config file, new at every On. A tool that hangs because the door refused
-  something can be explained from it.
+  something can be explained from it. Playwright's own tool is refused nothing in normal use; its most deeply nested
+  command in the test went 32 levels deep and held 156 values (the door refuses a command above 200,000 values, and
+  none for its depth).
 - **What the door passes on is what it read.** Each command is taken apart, judged, and written out again before it
   goes to the browser; anything that is not a command is dropped. The browser never gets the client's own bytes, so
   it cannot read a message differently from how it was judged.
