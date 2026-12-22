@@ -619,6 +619,35 @@ function writeMigrationMarker(agyHome: string, data: Record<string, unknown>): v
   renameSync(tmp, marker);
 }
 
+/**
+ * M-5051 (#5720 follow-up, the leader's option A): an agent migrated before the #5722 fix may have been given the wrong
+ * conversation by the old scan. True when its marker says `source: "workspace"`, agy's own record for its working
+ * directory in the SOURCE account names a different conversation that exists there and is not a subagent's, the
+ * workspace is not shared, and this notice has not been shown yet. Read-only; nothing is switched — the person decides.
+ * Returns that recorded conversation id, or null.
+ */
+export function agyMigrationMismatch(opts: { agyHome: string; sourceAccountFolder: string; workingDirectory: string; peerWorkingDirectories?: () => string[] }): string | null {
+  let marker: Record<string, unknown>;
+  try { marker = JSON.parse(readFileSync(join(opts.agyHome, AGY_MIGRATION_MARKER), "utf8")) as Record<string, unknown>; } catch { return null; }
+  if (marker.migrated !== true || marker.source !== "workspace" || marker.mismatchNoticeShown === true) return null;
+  if (typeof marker.conversationId !== "string") return null;
+  if (isSharedWorkspace(opts.workingDirectory, opts.peerWorkingDirectories)) return null;
+  const recorded = agyLastConversationFor(opts.sourceAccountFolder, opts.workingDirectory);
+  if (!recorded || recorded === marker.conversationId) return null;
+  if (!legacyConversationDbTimes(join(opts.sourceAccountFolder, "conversations", `${recorded}.db`))) return null;
+  if (isAgySubagentConversation(opts.sourceAccountFolder, recorded)) return null;
+  return recorded;
+}
+
+/** M-5051: record that the mismatch notice was handed out, so it is shown once (the marker keeps its other fields). */
+export function markAgyMigrationMismatchNoticeShown(agyHome: string): void {
+  try {
+    const marker = JSON.parse(readFileSync(join(agyHome, AGY_MIGRATION_MARKER), "utf8")) as Record<string, unknown>;
+    const { at: _at, v: _v, ...rest } = marker;
+    writeMigrationMarker(agyHome, { ...rest, mismatchNoticeShown: true });
+  } catch { /* best effort: at worst the notice comes once more */ }
+}
+
 function writeMigrationHandover(instanceDir: string, reason: string, sourceProfile: string | null): void {
   const profileLabel = sourceProfile ?? "the default login";
   const text = [
