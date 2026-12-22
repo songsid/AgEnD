@@ -46,9 +46,11 @@ const MEASURE = `(() => {
     var tip = row.querySelector(".u-agents-tip .info-tip-btn"); if (!tip || !shown(tip)) bad.push("ⓘ not in view");
     if (row.classList.contains("is-stale")) { var st = row.querySelector(".u-crow-stale"); if (!st || !shown(st)) bad.push("clock not in view"); }
     var pctEl = row.querySelector(".u-cm-pct");
-    if (!pctEl || !shown(pctEl) || pctEl.scrollWidth > pctEl.clientWidth + 0.5) bad.push("percent missing or clipped (" + (pctEl ? pctEl.textContent : "none") + ")");
+    // Text checked as text (not by width: an empty grid cell still has one); no regex here, as a template literal would
+    // eat its backslashes (Prism r3).
+    if (!pctEl || !shown(pctEl) || !/^[0-9]+%$/.test((pctEl.textContent || "").trim()) || pctEl.scrollWidth > pctEl.clientWidth + 0.5) bad.push("percent missing or clipped (" + (pctEl ? pctEl.textContent : "none") + ")");
     var reset = row.querySelector(".u-cm-reset");
-    if (!reset || !shown(reset) || !/\S/.test(reset.textContent || "") || reset.scrollWidth > reset.clientWidth + 0.5) bad.push("reset missing or cut");
+    if (!reset || !shown(reset) || !(reset.textContent || "").trim() || reset.scrollWidth > reset.clientWidth + 0.5) bad.push("reset missing or cut");
     // The reset sits at the row's end and the percent just before it (no empty column between: Prism r2).
     if (pctEl && reset) { var gapPx = reset.getBoundingClientRect().left - pctEl.getBoundingClientRect().right; if (gapPx > 6) bad.push("percent and reset " + Math.round(gapPx) + "px apart"); }
     // The leader's ruling A: a row too narrow for a bar drops it (the percent, tag and reset stay); a bar that shows is >= 24px.
@@ -62,7 +64,7 @@ const MEASURE = `(() => {
     if (barShown && bar.getBoundingClientRect().width < 24) bad.push("bar under 24px (" + Math.round(bar.getBoundingClientRect().width) + ")");
     // The window's tag whole; a model's name may end in "…" when longer, whole in the meter's tooltip.
     var tag = row.querySelector(".u-cm-tag"), models = row.classList.contains("has-models");
-    if (!tag || !shown(tag) || !/\S/.test(tag.textContent || "")) bad.push("tag missing");
+    if (!tag || !shown(tag) || !(tag.textContent || "").trim()) bad.push("tag missing");
     else if (tag.scrollWidth > tag.clientWidth + 0.5 && !(models && (row.querySelector(".u-cm").getAttribute("title") || "").indexOf(tag.textContent) >= 0)) bad.push("tag cut (" + tag.textContent + ")");
     if (text === "hollis" && !models) bad.push("the model-bound row is not .has-models");
     var parts = [].slice.call(row.querySelectorAll(".u-crow-name, .u-agents-tip, .u-account-refresh, .u-crow-stale, .u-cm-tag, .u-cm-bar, .u-cm-pct, .u-cm-reset")).filter(shown);
