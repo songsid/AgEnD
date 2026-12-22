@@ -133,6 +133,11 @@ describe("M-5063: Claude's faint prompt suggestion is not input", () => {
     // tail after it is still left out.
     const mixedPl = withRow(IDLE, `${BOX}run tests next`), mixedSt = withRow(IDLE, `${BOX}\x1b[7mrun tests\x1b[0;2m next\x1b[0m`);
     expect(readClaudeInputBox(withoutFaintComposer(mixedPl, mixedSt, composer))?.text).toBe("run tests");
+    // Prism r5: a colour change inside the reverse span does not split it.
+    expect(plainRowWithoutFaint(`${BOX}\x1b[7mrun test\x1b[31ms\x1b[0;2m next\x1b[0m`)).toBe(`${BOX}run tests`);
+    expect(plainRowWithoutFaint(`${BOX}\x1b[7mrun test\x1b[38;5;7ms\x1b[0;2m next\x1b[0m`)).toBe(`${BOX}run tests`);
+    // …while a colour change around a single cursor cell leaves it one cell.
+    expect(plainRowWithoutFaint(`${BOX}\x1b[7;31mm\x1b[0;2mock\x1b[0m`)).toBe(BOX);
     // One grapheme of several code units is still one cell.
     expect(plainRowWithoutFaint(`${BOX}\x1b[7mé\x1b[0;2mtude\x1b[0m`)).toBe(BOX);
     expect(plainRowWithoutFaint(`${BOX}\x1b[7m👍🏽\x1b[0;2m ok\x1b[0m`)).toBe(BOX);

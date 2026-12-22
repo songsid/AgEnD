@@ -120,7 +120,14 @@ export function plainRowWithoutFaint(styled: string, keep: (faintText: string) =
   const row = styled.replace(OSC, "");
   const segs: { text: string; faint: boolean; reverse: boolean }[] = [];
   let faint = false, reverse = false, last = 0;
-  const push = (text: string) => { if (text) segs.push({ text, faint, reverse }); };
+  // Adjacent text with the same faint and reverse state is one segment: a colour change inside a reverse span (SGR 31,
+  // 38;5;7) must not split it, or its last piece alone would pass for the cursor cell (Prism r5).
+  const push = (text: string) => {
+    if (!text) return;
+    const prev = segs.at(-1);
+    if (prev && prev.faint === faint && prev.reverse === reverse) prev.text += text;
+    else segs.push({ text, faint, reverse });
+  };
   for (const m of row.matchAll(SGR)) {
     push(row.slice(last, m.index));
     faint = applySgr(m[1]!, faint).faint;
