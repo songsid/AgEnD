@@ -3,7 +3,7 @@
 // has gone through scrub(), so the web token, the sign-in code and the session cookie never reach a log.
 // Usage: OUT=<folder for logs> node scripts/ci/native-windows-fleet-check.mjs
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -61,7 +61,8 @@ async function stopCleanly(name) {
   must(asked?.code === 0 && end?.code === 0, JSON.stringify({ asked, end }));
   must(fleet.text().includes("Stopping fleet"), "the shutdown handler did not run");
   must(!/Shutdown error|Uncaught exception|Unhandled rejection/.test(fleet.text()), "the shutdown logged an error");
-  for (const file of ["fleet.lock", "fleet.pid", "host-stop.json"]) must(!existsSync(join(home, file)), `${file} was left behind`);
+  const left = readdirSync(home).filter(file => file === "fleet.lock" || file === "fleet.pid" || file.startsWith("host-stop"));
+  must(!left.length, `left behind: ${left.join(", ")}`);
 }
 async function ready(fleet) {
   const until = Date.now() + 60_000;
@@ -100,7 +101,8 @@ try {
     must(!appScript(await before.text()), "the dashboard is served without a sign-in");
     const issued = await ask("/auth/issue-code", { method: "POST", headers: { "X-Agend-Token": token() } });
     must(issued.ok, `sign-in code refused: ${issued.status}`);
-    const login = await ask("/auth/login", { method: "POST", headers: { "Content-Type": "application/json", Origin: base }, body: JSON.stringify({ code: hide((await issued.json()).code) }) });
+    const code = hide((await issued.json()).code); hide(code.replaceAll("-", ""));
+    const login = await ask("/auth/login", { method: "POST", headers: { "Content-Type": "application/json", Origin: base }, body: JSON.stringify({ code }) });
     must(login.ok, `sign-in refused: ${login.status}`);
     const cookies = login.headers.getSetCookie().map(c => c.split(";")[0]), cookie = cookies.join("; ");
     for (const c of cookies) { const value = hide(c.slice(c.indexOf("=") + 1)); hide(decodeURIComponent(value)); }

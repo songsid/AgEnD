@@ -4,7 +4,8 @@
  * tmux has no Windows build, so a fleet there runs only agents that need none (`runtime: windows`, the per-turn exec
  * adapter). Every question "is this that kind of host?" is asked here, so the POSIX paths stay as they are.
  */
-import { readFileSync, unlinkSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { readdirSync, readFileSync, rmSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { atomicWriteFileSync } from "./atomic-write.js";
 
@@ -17,11 +18,14 @@ export const NO_TMUX_ON_WINDOWS =
   "This AgEnD runs directly on Windows, where agents that need tmux cannot start. Create the agent with the Native Windows runtime, or run AgEnD in WSL.";
 
 /**
- * The stop request on native Windows, where SIGTERM ends a process without its handler: `agend fleet stop` leaves this
+ * The stop request on native Windows, where SIGTERM ends a process without its handler: `agend fleet stop` leaves a
  * file in the AgEnD home, and the fleet it names shuts down as for a signal. It needs no port, no config and no web
  * server, so it also works while the fleet starts. Whoever can write to the home could end the process anyway.
+ * Each fleet has a file of its own, named after its lock nonce: a late request for an earlier fleet never replaces one.
  */
-export const HOST_STOP_FILE = "host-stop.json";
+export const hostStopFile = (nonce: string): string => `host-stop-${createHash("sha256").update(nonce).digest("hex").slice(0, 32)}.json`;
+/** Exactly those files, and the temporary ones atomicWriteFileSync makes for them. */
+export const HOST_STOP_FILES = /^host-stop-[0-9a-f]{32}\.json(?:\.\d+\.[0-9a-f]{8}\.tmp)?$/;
 
 export interface FleetOwner { pid: number; nonce: string }
 
@@ -34,20 +38,25 @@ export function fleetOwner(dataDir: string): FleetOwner | null {
   } catch { return null; }
 }
 
-/** Ask exactly this fleet to stop. A later fleet has another nonce, so a request left behind never stops it. */
+/** Ask exactly this fleet to stop. A later fleet has another nonce and another file. */
 export function requestHostStop(dataDir: string, owner: FleetOwner): void {
-  atomicWriteFileSync(join(dataDir, HOST_STOP_FILE), JSON.stringify({ nonce: owner.nonce }) + "\n", { mode: 0o600 });
+  atomicWriteFileSync(join(dataDir, hostStopFile(owner.nonce)), JSON.stringify({ nonce: owner.nonce }) + "\n", { mode: 0o600 });
 }
 
 /** After that fleet has ended: remove a request it never read (a second stop while it was shutting down). */
 export function clearHostStop(dataDir: string, owner: FleetOwner): void {
-  const file = join(dataDir, HOST_STOP_FILE);
-  try { if ((JSON.parse(readFileSync(file, "utf8")) as { nonce?: unknown }).nonce === owner.nonce) unlinkSync(file); } catch { /* none, or not ours */ }
+  try { unlinkSync(join(dataDir, hostStopFile(owner.nonce))); } catch { /* none */ }
 }
 
-/** The fleet's side: `stop` runs once, when a request names this fleet. Returns the way to end the watch. */
+/**
+ * The fleet's side: `stop` runs once, when a request names this fleet. Returns the way to end the watch. The caller holds
+ * the home's lock, so no other fleet runs here: requests left for earlier ones are removed first.
+ */
 export function watchHostStop(dataDir: string, nonce: string, stop: () => void, everyMs = 500): () => void {
-  const file = join(dataDir, HOST_STOP_FILE);
+  const own = hostStopFile(nonce), file = join(dataDir, own);
+  try {
+    for (const name of readdirSync(dataDir)) if (HOST_STOP_FILES.test(name) && !name.startsWith(own)) rmSync(join(dataDir, name), { force: true });
+  } catch { /* they stop nothing: harmless when left */ }
   const timer = setInterval(() => {
     let asked: unknown;
     try { asked = (JSON.parse(readFileSync(file, "utf8")) as { nonce?: unknown }).nonce; } catch { return; }   // none, or not readable yet

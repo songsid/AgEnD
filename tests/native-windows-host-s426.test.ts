@@ -1,8 +1,8 @@
-import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { clearHostStop, fleetOwner, HOST_STOP_FILE, hostHasTmux, requestHostStop, watchHostStop, windowsCommandLineArgs } from "../src/native-windows-host.js";
+import { clearHostStop, fleetOwner, HOST_STOP_FILES, hostHasTmux, hostStopFile, requestHostStop, watchHostStop, windowsCommandLineArgs } from "../src/native-windows-host.js";
 import { isFleetStartCommandLine } from "../src/fleet-lock.js";
 
 describe("native Windows host (S-426)", () => {
@@ -34,7 +34,7 @@ describe("native Windows host (S-426)", () => {
       watchHostStop(dir, owner.nonce, () => { stops++; });
       vi.advanceTimersByTime(2000); expect(stops).toBe(0);
       requestHostStop(dir, owner); vi.advanceTimersByTime(500);
-      expect(stops).toBe(1); expect(existsSync(join(dir, HOST_STOP_FILE))).toBe(false);
+      expect(stops).toBe(1); expect(existsSync(join(dir, hostStopFile(owner.nonce)))).toBe(false);
       requestHostStop(dir, owner); vi.advanceTimersByTime(5000); expect(stops).toBe(1);
     } finally { vi.useRealTimers(); }
   });
@@ -46,16 +46,43 @@ describe("native Windows host (S-426)", () => {
       requestHostStop(dir, { pid: 99, nonce: "b".repeat(32) });
       watchHostStop(dir, owner.nonce, () => { stops++; });
       vi.advanceTimersByTime(2000); expect(stops).toBe(0);
-      writeFileSync(join(dir, HOST_STOP_FILE), "{"); vi.advanceTimersByTime(2000); expect(stops).toBe(0);
+      writeFileSync(join(dir, hostStopFile(owner.nonce)), "{"); vi.advanceTimersByTime(2000); expect(stops).toBe(0);
       requestHostStop(dir, owner); vi.advanceTimersByTime(500); expect(stops).toBe(1);
     } finally { vi.useRealTimers(); }
   });
 
-  it("removes a request the ended fleet never read, but not one for a later fleet", () => {
-    const dir = home(), later = { pid: 99, nonce: "b".repeat(32) };
-    clearHostStop(dir, owner);
-    requestHostStop(dir, owner); clearHostStop(dir, owner); expect(existsSync(join(dir, HOST_STOP_FILE))).toBe(false);
-    requestHostStop(dir, later); clearHostStop(dir, owner); expect(existsSync(join(dir, HOST_STOP_FILE))).toBe(true);
+  it("a late request for an earlier fleet, and its clean-up, leave a newer fleet's request alone", () => {
+    vi.useFakeTimers();
+    try {
+      const dir = home(), earlier = { pid: 99, nonce: "b".repeat(32) }; let stops = 0;
+      watchHostStop(dir, owner.nonce, () => { stops++; });
+      requestHostStop(dir, owner);
+      requestHostStop(dir, earlier); clearHostStop(dir, earlier);
+      expect(readdirSync(dir)).toEqual([hostStopFile(owner.nonce)]);
+      vi.advanceTimersByTime(5000); expect(stops).toBe(1); expect(readdirSync(dir)).toEqual([]);
+      requestHostStop(dir, owner); clearHostStop(dir, owner); expect(readdirSync(dir)).toEqual([]);   // never read: cleaned up
+      clearHostStop(dir, owner);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("a starting fleet removes requests left for earlier fleets, and nothing else", () => {
+    vi.useFakeTimers();
+    try {
+      const dir = home(), earlier = { pid: 99, nonce: "b".repeat(32) }; let stops = 0;
+      requestHostStop(dir, earlier); writeFileSync(join(dir, `${hostStopFile(earlier.nonce)}.12.0a1b2c3d.tmp`), "");
+      const kept = [`${hostStopFile(earlier.nonce)}.bak`, "fleet.yaml", hostStopFile(owner.nonce)];
+      writeFileSync(join(dir, kept[0]!), ""); writeFileSync(join(dir, kept[1]!), ""); requestHostStop(dir, owner);
+      watchHostStop(dir, owner.nonce, () => { stops++; });
+      expect(readdirSync(dir).sort()).toEqual([...kept].sort());
+      vi.advanceTimersByTime(500); expect(stops).toBe(1);   // its own early request was kept and heard
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("names the file after the nonce without showing it", () => {
+    expect(hostStopFile(owner.nonce)).toMatch(HOST_STOP_FILES);
+    expect(hostStopFile(owner.nonce)).not.toContain(owner.nonce);
+    expect(hostStopFile(owner.nonce)).not.toBe(hostStopFile("b".repeat(32)));
+    expect(hostStopFile("../../x")).toMatch(HOST_STOP_FILES);
   });
 
   it("asks PowerShell about a process id and nothing else", () => {
