@@ -160,6 +160,39 @@ describe("host-only browser Hub setup",()=>{
     expect(p.root.querySelector(`a[href="${prepared.webOrigin}/ui/hub"]`)).toBeTruthy();
     expect(calls.filter(c => c.path.endsWith("/commit"))).toHaveLength(1);
   });
+  // Prism #5734 r2: the fleet can learn of its new Hub (hubHost) while /commit is still waiting for the Hub's reload: the card is held
+  // from the moment Create commits, so the commit's answer still lands, and the checks, the switch and the link all follow.
+  it("the fleet learns of the Hub before the commit answers: the card stays, checks, and reaches the link with one commit (M-5073)", async () => {
+    const later: Array<() => void> = [], original = globalThis.setTimeout;
+    vi.spyOn(globalThis, "setTimeout").mockImplementation(((cb:any, ms?:number, ...args:any[]) => {
+      if (ms === 2000 || ms === 5000) { later.push(cb); return 0; }
+      return original(cb, ms, ...args);
+    }) as typeof setTimeout);
+    const answer = deferred(); let committed = false, running = false;
+    fetcher((path, init) => {
+      if (path.endsWith("/commit")) { committed = true; return answer.promise; }
+      if (path === "/api/settings/hub/setup" && committed) return {v:1,initialized:true,runtime:{hubId,webOrigin:prepared.webOrigin,state:running?"ready":"off"}};
+      if (path === "/api/settings/hub/run") { if (init?.method === "PUT") { running = true; return {ok:true,enabled:true}; } return {initialized:true,enabled:running}; }
+      return defaults(path);
+    });
+    const { useState } = await import("/assets/app-html.js") as any;
+    let setHost!: (v: boolean) => void;
+    function Wrap() { const [host, set] = useState(false); setHost = set; return h(section.HubSection, { hubHost: host, hubOrigin: prepared.webOrigin }); }
+    const p = await mount({ component: Wrap });
+    await toAdmin(p); await submit(p); await click(p, "Create Hub");
+    expect(calls.filter(c => c.path.endsWith("/commit"))).toHaveLength(1);
+    setHost(true); await settle(25);                                   // the fleet state first …
+    expect(p.root.querySelector("#hub-setup")).toBeTruthy();
+    answer.resolve({ok:true,hubId,webOrigin:prepared.webOrigin}); await settle(25);   // … then the commit's answer
+    expect(p.root.textContent).toContain("Turn on Run this Hub below");
+    expect(later).toHaveLength(1);                                     // still checking
+    const run = p.root.querySelector("#hubRunOn") as any;
+    expect(run).toBeTruthy();
+    run.checked = true; fire(run, "change"); await settle(25);
+    while (later.length && !p.root.querySelector(`a[href="${prepared.webOrigin}/ui/hub"]`)) { later.shift()!(); await settle(10); }
+    expect(p.root.querySelector(`a[href="${prepared.webOrigin}/ui/hub"]`)).toBeTruthy();
+    expect(calls.filter(c => c.path.endsWith("/commit"))).toHaveLength(1);
+  });
   it("a stopped Hub (also what shutting down reports) does not get the switch-on advice (Prism #5734)", async () => {
     const original = globalThis.setTimeout;
     vi.spyOn(globalThis, "setTimeout").mockImplementation(((cb:any, ms?:number, ...args:any[]) => ms === 2000 || ms === 5000 ? 0 : original(cb, ms, ...args)) as typeof setTimeout);

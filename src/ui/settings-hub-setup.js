@@ -72,8 +72,12 @@ function Field({ name, form, update, type = "text", hint, required = true, max =
     onInput: e => update(name, e.target.value), ...(type === "number" ? { min, max: maxNumber, step: 1, inputmode: "numeric" } : {}) };
   return html`<label class="field" for=${id}>${hs(name)}${multiline ? html`<textarea ...${props} rows="4" />` : html`<input ...${props} type=${type} />`}${hint ? html`<small class="note">${hs(hint)}</small>` : null}</label>`;
 }
-/** `onCreated`: told once the Hub is created, so the section keeps this card (its checking and its sign-in link) beside Run this Hub. */
-export function HubSetupSettings({ onCreated } = {}) {
+/**
+ * `onHold(on)`: true from the moment Create commits (Prism #5734 r2: the fleet can learn of its new Hub before the commit answers), so
+ * the section keeps this card, its checks and its sign-in link, beside Run this Hub; false when the commit is refused or the session ends.
+ */
+export function HubSetupSettings({ onHold } = {}) {
+  const hold = on => { try { onHold?.(on); } catch { /* the section keeps its own view */ } };
   const [view, setView] = useState(null), [step, setStep] = useState(0), [form, setForm] = useState(defaults), [busy, setBusy] = useState(false), [error, setFailureCode] = useState(""),
     [probe, setProbe] = useState(null), [fingerprints, setFingerprints] = useState([]), [caChecked, setCaChecked] = useState(false), [caError, setCaError] = useState(false),
     [review, setReview] = useState(null), [created, setCreated] = useState(null), [uncertain, setUncertain] = useState(false), [readiness, setReadiness] = useState("checking"), [readAttempt, setReadAttempt] = useState(0);
@@ -105,6 +109,7 @@ export function HubSetupSettings({ onCreated } = {}) {
     }, e => { if (current(n)) setFailureCode(e.code || "unavailable"); }).finally(() => requests.current.delete(abort));
     const off = typeof window !== "undefined" ? window.AgendAuth?.onSessionEnd?.(() => {
       life.current++; for (const r of requests.current) r.abort(); setForm(defaults()); setReview(null); setProbe(null); setCreated(null); setFailureCode("denied");
+      hold(false);
     }) : null;
     return () => { life.current++; off?.(); for (const r of requests.current) r.abort(); cancelRef(draft.current); cancelRef(probeRef.current); draft.current = null; probeRef.current = null; };
   }, []);
@@ -189,13 +194,18 @@ export function HubSetupSettings({ onCreated } = {}) {
   const commit = () => void run(async (n, signal) => {
     if (!review || draft.current !== review.ref || uncertain) return;
     const ref = draft.current; draft.current = null; // Never replay an ambiguous/consumed commit.
+    hold(true);
     try {
       const r = await send("/commit", { ref }, signal);
       if (!current(n)) return;
       if (r?.ok !== true || typeof r.hubId !== "string" || !r.hubId || r.webOrigin !== review.webOrigin) throw { code: "uncertain" };
       setCreated({ hubId: r.hubId, webOrigin: review.webOrigin }); setReview(null); setForm(defaults());
-      try { onCreated?.(); } catch { /* the section keeps its own view */ }
-    } catch { if (current(n)) { setUncertain(true); setReview(null); setForm(defaults()); setFailureCode("uncertain"); } }
+    } catch (e) {
+      // A refusal the server answered created nothing: let the card go. No answer (or an unexpected one) may have created the Hub: the
+      // card stays, saying so.
+      if (e?.code && e.code !== "uncertain") hold(false);
+      if (current(n)) { setUncertain(true); setReview(null); setForm(defaults()); setFailureCode("uncertain"); }
+    }
   });
   const cancel = () => { clearDraft(); clearProbe(); setForm({ ...defaults(), coexistence: view?.existingFleet ? "" : "dedicated" }); setStep(0); setFailureCode(""); };
   const blocked = view?.initialized ? "initialized" : view?.incomplete ? "incomplete" : "";
