@@ -24,7 +24,14 @@ for needed in "$repo/dist/cli.js" "$repo/dist/e2e-isolation.js" "$repo/.agend-tm
 done
 
 if ! docker image inspect "$image" >/dev/null 2>&1; then
-  docker build --build-arg UID="$(id -u)" --build-arg GID="$(id -g)" -t "$image" -f "$here/Dockerfile" "$here"
+  # The one step that uses the network: a public base image and public packages. It runs with an empty Docker
+  # configuration, so no registry login stored on this computer can be sent with the pull. The build context is an
+  # empty folder: the Dockerfile copies nothing in.
+  anonymous=$(mktemp -d)
+  context=$(mktemp -d)
+  DOCKER_CONFIG="$anonymous" docker build --build-arg UID="$(id -u)" --build-arg GID="$(id -g)" -t "$image" -f "$here/Dockerfile" "$context"
+  rmdir "$context"
+  [ -n "$anonymous" ] && [ -d "$anonymous" ] && rm -rf -- "$anonymous"
 fi
 
 rm -rf "$out"
