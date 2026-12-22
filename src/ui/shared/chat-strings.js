@@ -177,7 +177,7 @@ register("chat", {
     themeResetConfirm: "Reset {0}'s theme to the default? Its colours, picture and working label go; a lock stays.",
     themeResetDone: "{0}'s theme was reset.", themeLocked: "{0}'s theme is locked: the agent can't change it.", themeUnlocked: "{0}'s theme is unlocked.",
     themeFailed: "The theme was not changed ({0}).",
-    widgetRemoveHeader: "Remove the chat header widget", widgetRemoveDetails: "Remove the Details widget", widgetRemoved: "{0}'s widget was removed.",
+    widgetRemoveHeader: "Remove the chat header widget", widgetRemoveDetails: "Remove the Settings page widget", widgetRemoved: "{0}'s widget was removed.",
     // #2117: an agent's ambient effect — why it is not showing here, and a person's Clear.
     ambientBlocked_hidden: "Ambient effect hidden: agents' themes are off — turn them on",
     ambientBlocked_safe: "Ambient effect hidden: safe mode (?safe=1) — leave safe mode",
@@ -354,7 +354,7 @@ register("chat", {
     themeResetConfirm: "要把 {0} 的外觀重設為預設嗎？顏色、圖片和處理中文字都會移除，鎖定會保留。",
     themeResetDone: "已重設 {0} 的外觀。", themeLocked: "已鎖定 {0} 的外觀，Agent 無法變更。", themeUnlocked: "已解除 {0} 的外觀鎖定。",
     themeFailed: "外觀沒有變更（{0}）。",
-    widgetRemoveHeader: "移除聊天標頭的小工具", widgetRemoveDetails: "移除詳細資料頁的小工具", widgetRemoved: "已移除 {0} 的小工具。",
+    widgetRemoveHeader: "移除聊天標頭的小工具", widgetRemoveDetails: "移除設定頁的小工具", widgetRemoved: "已移除 {0} 的小工具。",
     ambientBlocked_hidden: "環境效果未顯示：已關閉 Agent 的主題——開啟",
     ambientBlocked_safe: "環境效果未顯示：安全模式（?safe=1）——離開安全模式",
     ambientBlocked_reducedMotion: "環境效果未顯示：這台裝置跟隨「減少動態效果」——仍然播放",

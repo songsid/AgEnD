@@ -12,11 +12,14 @@
 //               guide rule 7;
 //   :buttons    one height per button class combination on the page;
 //   :no-errors  no page error, no CSP report;
+//   owner-refused  a member's own Fleet row after a refused revoke, on a desktop and at 390 and 360 px (see refusedRevoke);
 //   :tap        at phone width, controls smaller than --tap (44px) — a ratchet: the places listed in
 //               ui-gate-hub-tap-allowlist.json may keep their count, a new one or a higher count fails.
 // GATE=ci (default): desk-light-en and phone-dark-zh-TW, plus a 1024 px desktop. GATE=full: the 8-case matrix, plus 900,
 // 1024, 1180 and 1280 px, and a listed place that has fewer small controls now fails too (lower it with TAP_UPDATE=1, which
 // refuses to raise anything; TAP_UPDATE=reset adopts the current pages as a new baseline — a branch's first list only).
+// ONLY=owner-refused runs the self-test and the refused-revoke cases alone. It measures no page's tap targets, so it is refused
+// with TAP_UPDATE (which would write an empty list) and with GATE=full (whose stale check needs every page).
 //   PW_DIR=<dir with playwright-core> REPO=<checkout> OUT=<dir> FONTCONFIG_FILE=/etc/fonts/fonts.conf npx tsx scripts/manual/smoke/smoke-hub-ui-gate.mts
 import { createRequire } from "node:module";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -27,6 +30,8 @@ import { listenLoopback } from "../smoke-fixture/listen-loopback.mts";
 
 const REPO = process.env.REPO ?? process.cwd(), PW = process.env.PW_DIR ?? REPO;
 const GATE = process.env.GATE === "full" ? "full" : "ci";
+const ONLY_REFUSED = process.env.ONLY === "owner-refused";
+if (ONLY_REFUSED && (process.env.TAP_UPDATE || GATE === "full")) throw new Error("ONLY=owner-refused measures no tap targets: run it without TAP_UPDATE and GATE=full");
 const OUT = join(process.env.OUT ?? "/tmp/smoke-out", "smoke-hub-ui-gate");
 mkdirSync(OUT, { recursive: true });
 type Case = { device: "desk" | "phone"; theme: "light" | "dark"; lang: "en" | "zh-TW" };
@@ -206,13 +211,54 @@ async function overflowSelfTest(page: any): Promise<void> {
   check("gate:overflow-self-test", JSON.stringify(flagged) === JSON.stringify(["hidden", "nested", "scroll"]), { flagged, over: m.over });
 }
 
+/**
+ * M-5221: a member's own Fleet row after a refused revoke. The refusal is one more sentence on a row that already holds the
+ * name, the status and the menu; at phone width it once squeezed the name to nothing and pushed the menu off the screen.
+ * This rig stores no Fleet and mounts no pairing notices, so the browser is given one Fleet row and told the Hub offers them
+ * (which draws the menu), and the revoke is answered 409 there: nothing is revoked.
+ */
+const REFUSED_RUNS: Array<{ c: Case; width: number }> = [{ c: ALL[0]!, width: 1366 }, { c: ALL[4]!, width: 390 }, { c: ALL[7]!, width: 390 }, { c: ALL[5]!, width: 360 }];
+async function refusedRevoke({ c, width }: { c: Case; width: number }): Promise<void> {
+  const tag = `${caseName(c)}-${width}:owner-refused`, { ctx, page, errs } = await open(c, owner, { width, height: 844 });
+  page.setDefaultTimeout(8000);
+  try {
+    const patch = (path: string, change: (body: any) => void) => page.route(`**${path}`, async (route: any) => {
+      const response = await route.fetch(), json = await response.json(); change(json); await route.fulfill({ response, json }); });
+    // The page starts from the bootstrap answer, which carries its own copy of the session.
+    const offer = (session: any) => { if (session?.features && !session.features.includes("quick-pairing-v1")) session.features.push("quick-pairing-v1"); };
+    await patch("/hub/v1/bootstrap*", (b) => offer(b.session)); await patch("/hub/v1/session", offer);
+    await patch("/hub/v1/me/fleets", (b) => { b.fleets = [{ id: fleetId, label: "Laptop in the release engineering lab 示範長名稱筆電", generation: 1, version: null, versionState: "unknown", connected: true, ownerManage: true }]; });
+    let asked = 0;
+    await page.route("**/hub/v1/fleets/*/revoke", (route: any) => { asked++; return route.fulfill({ status: 409, contentType: "application/json", body: '{"error":"conflict"}' }); });
+    await page.goto(origin + "/ui/hub/exposures");
+    const row = page.locator(".hub-owner-fleet-list .hub-row").first(), menu = row.locator(".icon-btn");
+    await menu.click(); await page.getByRole("menuitem").first().click();
+    await page.locator("[data-confirm=\"yes\"]").click();
+    await row.locator(".err").waitFor(); await page.waitForTimeout(300);
+    await page.screenshot({ path: join(OUT, `${tag.replace(":", "-")}.png`), fullPage: true });
+    const m = await page.evaluate(MEASURE) as any;
+    check(`${tag}:overflow`, asked === 1 && m.pageX <= 0 && m.overCount === 0, { asked, pageX: m.pageX, over: m.over });
+    const name = await row.locator("strong").boundingBox(), button = await menu.boundingBox(), err = await row.locator(".err").boundingBox(), box = await row.boundingBox();
+    // The name keeps a readable width, the menu is inside the row, and the sentence has a line of its own inside the row.
+    check(`${tag}:row`, !!name && !!button && !!err && !!box && name.width >= 80 && button.x + button.width <= box.x + box.width + 1
+      && err.x + err.width <= box.x + box.width + 1 && err.y >= button.y + button.height - 1, { name, button, err, box });
+    await menu.click({ timeout: 3000 }).catch(() => {});
+    check(`${tag}:retry`, await page.getByRole("menuitem").count() > 0);
+    check(`${tag}:no-errors`, errs.length === 0, errs);
+  } catch (e) {
+    await page.screenshot({ path: join(OUT, `${tag.replace(":", "-")}-stuck.png`), fullPage: true }).catch(() => {});
+    check(`${tag}:reached`, false, String((e as Error).message).slice(0, 400));
+  }
+  finally { await ctx.close(); }
+}
+
 try {
   {
     const { ctx, page } = await open(ALL[0]!, null, { width: 1366, height: 900 });
     try { await page.goto(origin + "/ui/hub"); await page.waitForSelector("#hubLogin", { timeout: 15000 }); await overflowSelfTest(page); }
     finally { await ctx.close(); }
   }
-  for (const [i, { c, width }] of runs.entries()) {
+  for (const [i, { c, width }] of (ONLY_REFUSED ? [] : runs).entries()) {
     const cn = width ? `desk-${width}` : caseName(c);
     const viewport = width ? { width, height: 900 } : c.device === "desk" ? { width: 1366, height: 900 } : { width: 390, height: 844 };
     for (const p of PAGES) {
@@ -246,6 +292,7 @@ try {
       } finally { await ctx.close(); }
     }
   }
+  for (const run of REFUSED_RUNS) await refusedRevoke(run);
   const sorted = Object.fromEntries(Object.entries(tapSeen).sort(([a], [b]) => a.localeCompare(b)));
   const rises = Object.entries(tapSeen).filter(([k, n]) => n > (tapAllowed[k] ?? 0));
   if (process.env.TAP_UPDATE === "reset" || (process.env.TAP_UPDATE === "1" && rises.length === 0)) writeFileSync(TAP_LIST, JSON.stringify(sorted, null, 2) + "\n");

@@ -11,7 +11,9 @@
 .hub-crumb { display: inline-flex; align-items: center; gap: var(--s-1); color: var(--text-2); font-size: var(--fs-sm); text-decoration: none; width: fit-content; }
 .hub-rows { display: flex; flex-direction: column; gap: var(--s-2); margin-top: var(--s-2); }
 .hub-rows .s-row.hub-row { display: flex; align-items: center; gap: var(--s-3); flex-wrap: nowrap; background: var(--surface-2); }
-.hub-owner-fleet-list .s-row.hub-row { background: transparent; }
+.hub-owner-fleet-list .s-row.hub-row { background: transparent; flex-wrap: wrap; row-gap: var(--s-1); }
+/* A refused revoke is the row's second line: the name, status and menu keep the first at any width (M-5221). */
+.hub-owner-fleet-list .s-row.hub-row > .err { order: 1; flex: 1 1 100%; }
 [data-hub-owner-pointer].s-section-layout { gap: var(--s-3); }
 .hub-agent-section { display: flex; flex-direction: column; gap: var(--s-3); min-width: 0; }
 .hub-agent-section > h2 { margin: 0; font-size: var(--fs-lg); }
