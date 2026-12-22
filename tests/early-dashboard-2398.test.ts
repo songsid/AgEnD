@@ -668,6 +668,79 @@ describe("a stop that begins during startup (M-5238)", () => {
     next.resolve(); await other;
   });
 
+  /** A chat that refuses until it recovers, or holds its calls, or isn't connected; every write that got through. */
+  const chat = () => {
+    const c = { up: false, connected: true, held: null as null | { fail: (err: Error) => void }, hold: false, written: [] as string[], adapter: null as any };
+    const write = async (text: string) => {
+      if (c.hold) { c.hold = false; await new Promise((_done, fail) => { c.held = { fail }; }); }
+      if (!c.up) throw Error("fetch failed");
+      c.written.push(text); return { messageId: "9" };
+    };
+    c.adapter = { type: "telegram", getHealthSnapshot: () => ({ isReady: c.connected }), sendText: async (_c: string, text: string) => write(text),
+      editMessage: async (_c: string, _m: string, text: string) => { await write(text); } };
+    return c;
+  };
+  const SUMMARY = { running: 10, total: 10, version: "9.9", pausedNames: [] };
+  const quiet: any = { info() {}, warn() {}, debug() {}, error() {} };
+  const throttled = () => Object.assign(Error("Too Many Requests"), { error_code: 429, parameters: { retry_after: 60 } });
+
+  // The final line, at each point where it isn't written yet: `before` leads there, `after` is what the chat does next.
+  for (const [when, before, after] of [
+    ["owed to the background retry (Fable's replay)", { ms: 60_000 }, () => {}],
+    ["waiting for the chat to connect", { connected: false, ms: 5_000 }, () => {}],
+    ["with the provider, which then throttles it", { hold: true, ms: 1_000 }, (c: ReturnType<typeof chat>) => c.held!.fail(throttled())],
+    ["with the provider, which refuses it only after the deadline", { hold: true, ms: 1_000 }, (c: ReturnType<typeof chat>) => { setTimeout(() => c.held!.fail(Error("refused late")), 40_000); }],
+  ] as const) it(`a final line ${when} is dropped with its start: the chat recovers, and no ready line comes`, async () => {
+    const { RestartProgress } = await import("../src/restart-progress.js");
+    for (const end of [true, false]) {
+      vi.useFakeTimers();
+      try {
+        const c = chat(); c.up = true;
+        const progress = new RestartProgress(10, Date.now(), quiet);
+        await progress.start({ adapter: c.adapter, chatId: "c" });
+        c.written.length = 0; c.up = false;
+        if ("connected" in before) c.connected = before.connected;
+        if ("hold" in before) c.hold = before.hold;
+        const finishing = progress.finish(SUMMARY as any);
+        await vi.advanceTimersByTimeAsync(before.ms);
+        if (end) progress.abandon();
+        c.up = true; c.connected = true; after(c);
+        await vi.advanceTimersByTimeAsync(31 * 60_000);
+        expect(await finishing).toBe(true);
+        expect([progress.terminalDeferred, c.written.length], end ? "ended" : "the control: it does come").toEqual([false, end ? 0 : 1]);
+        if (end) expect(vi.getTimerCount(), "nothing left to fire").toBe(0);
+      } finally { vi.useRealTimers(); }
+    }
+  });
+
+  for (const how of ["a stop", "a newer start"] as const) it(`${how} drops what the last start still owes: its message, its own ready post, and the cleanup watch`, async () => {
+    const { fm, boot, release } = await heldBoot(); release(); await boot;
+    vi.mocked(fm.sendFleetStartCompletionFallback).mockRestore();
+    const c = chat(), next = deferred();
+    vi.spyOn(fm, "getPrimaryAdapterId").mockReturnValue("telegram"); vi.spyOn(fm, "readyProgressAdapter").mockImplementation(() => c.adapter);
+    expect(await fm.sendFleetStartCompletionFallback("c", "Fleet ready")).toBe(true);
+    const { RestartProgress } = await import("../src/restart-progress.js");
+    const message = fm.startupProgress = new RestartProgress(10, Date.now(), quiet), post = fm.startupReadyPost;
+    expect(await message.postCompletion({ adapter: c.adapter, chatId: "c" }, "Update complete")).toBe(true);
+    expect([message.terminalDeferred, post.terminalDeferred]).toEqual([true, true]);
+    fm.updateCleanupWatch = { receipt: {}, summary: SUMMARY }; fm.updateProgressTimer = setInterval(() => {}, 60_000);
+    if (how === "a newer start") vi.spyOn(fm, "startAllWithinDeadline").mockImplementation(async () => { await next.promise; });
+    const other = how === "a stop" ? fm.stopAll() : fm.startAll(fm.configPath);
+    expect([message.terminalDeferred, post.terminalDeferred, fm.updateProgressTimer]).toEqual([false, false, null]);
+    if (how === "a newer start") expect(fm.updateCleanupWatch).toBeNull();
+    next.resolve(); await other;
+  });
+
+  it("an update's ready line is not posted during a stop", async () => {
+    const { fm, boot, release } = await heldBoot(); release(); await boot;
+    vi.mocked(fm.sendFleetStartCompletionFallback).mockClear();
+    const fleet = fm.fleetConfig;
+    await fm.announceUpdateCommitted(fleet, true);
+    expect(fm.sendFleetStartCompletionFallback).toHaveBeenCalledOnce();
+    const stop = fm.stopAll(); await fm.announceUpdateCommitted(fleet, true); await stop;
+    expect(fm.sendFleetStartCompletionFallback).toHaveBeenCalledOnce();
+  });
+
   it("a web-started restart's done notice is not recorded for an ended start", async () => {
     const { fm, boot, release } = await heldBoot(); release(); await boot;
     const notice = vi.spyOn(fm, "recordWebNotice").mockReturnValue(true);

@@ -2248,7 +2248,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   /** The ready line a normal start posts (`fleet.ready`), now that the updated fleet's agents are up. */
   private async announceUpdateCommitted(fleet: FleetConfig, topicMode: boolean): Promise<void> {
-    if (!topicMode || !fleet.channel?.group_id) return;
+    if (!topicMode || !fleet.channel?.group_id || this.shuttingDown) return;
     const names = this.configuredStartupInstanceNames(fleet, topicMode);
     const started = names.filter(name => this.daemons.has(name)).length;
     const failed = names.filter(name => !this.daemons.has(name) && !this.lifecycle.isPaused(name));
@@ -5954,6 +5954,13 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   // Adapter isolation: track state per adapter for retry + visibility
   /** #2175: this boot's progress message, whose completion may still be owed by its background retry. */
   private startupProgress: RestartProgress | null = null;
+  /** M-5238: the ready line posted as its own message (sendFleetStartCompletionFallback); it may still be owed for a while. */
+  private startupReadyPost: RestartProgress | null = null;
+  /** M-5238: a stop, or a newer start: whatever the last start still had to say is not said. */
+  private endStartupMessages(): void {
+    this.startupProgress?.abandon();
+    this.startupReadyPost?.abandon();
+  }
   private startupDashboard: FleetStartup | null = null;
   private adapterState = new Map<string, { status: "connected" | "retrying" | "failed"; retryCount: number; lastError?: string; retryTimer?: ReturnType<typeof setTimeout> }>();
   private adapterRetryInFlight = new Map<string, Promise<void>>();
@@ -15379,7 +15386,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       this.logger.error({ adapterId }, "Fleet start completion fallback skipped because there is no primary adapter");
       return false;
     }
-    const poster = new RestartProgress(0, Date.now(), this.logger);
+    const poster = this.startupReadyPost = new RestartProgress(0, Date.now(), this.logger);
     return poster.postCompletion({ resolveAdapter: () => this.readyProgressAdapter(adapterId), chatId, threadId }, text);
   }
 
@@ -17259,7 +17266,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   async startAll(configPath: string): Promise<void> {
     this.cancelHostMonitoringStart();
     this.startupMemoryDeadline?.stop();
-    this.startupProgress?.abandon();                                   // M-5238: a start this one replaces reports no more
+    this.endStartupMessages();                                         // a start this one replaces reports no more
+    if (this.updateCleanupWatch) {                                     // its message and marker are this start's to adopt
+      this.updateCleanupWatch = null;
+      if (this.updateProgressTimer) clearInterval(this.updateProgressTimer);
+      this.updateProgressTimer = null;
+    }
     const deadline: StartupMemoryDeadline = new StartupMemoryDeadline({
       current: () => this.startupMemoryDeadline === deadline && !this.shuttingDown,
       waiting: () => this.spawnGate.isStartupMemoryDeferred(),
@@ -34878,7 +34890,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     for (const name of this.daemons.keys()) this.observeWorkingState(name, "before_stop");
     this.startupMemoryDeadline?.stop();
     this.startupMemoryDeadline = null;
-    this.startupProgress?.abandon();                                   // M-5238: at once, not when that start's wait ends
+    this.endStartupMessages();                                         // at once, not when that start's wait ends
     this.startupComplete = false;
     this.workingRecovery?.reset();
     this.startupDashboard = null;
