@@ -325,8 +325,8 @@ shows **Context N% used · Compact · Clear…** with **✕** to hide it for thi
 bottom right with a count badge. A desk is unchanged.
 
 **History.** The server keeps the last 500 messages (about 1M characters) per instance in its workspace
-`web-chat.json`; the page opens with the last 200, and scrolling to the top
-loads older ones (see **Scrolling back**; not for guests). After a restart, buttons and ticks are not
+`web-chat.json`; the page opens with the last 200; scroll up for older ones
+(**Scrolling back**; not for guests). After a restart, buttons and ticks are not
 restored; files that can't be served again show as unavailable.
 
 **Copies in Discord/Telegram (web echo).** For a fleet topic instance, each web message is also posted to its topic as
@@ -937,7 +937,7 @@ decides nothing: only Update now, Pick a time or Cancel change the update. Hover
 ## Look
 
 For an agent changing its *own* look, the `web-appearance` skill has the tools and limits. What a person sees in
-Settings → **Look**, card by card (the app icon and card upload limits are in **Web dashboard**):
+Settings → **Look**, card by card:
 - **Colours** — **Other…** (「其他…」) in the theme menu, or **Choose…** (「選擇…」) in Look, opens a centred chooser: Default, Clear Sky / 晴空,
   Meadow / 青草, Night Violet / 夜紫 and Mint / 薄荷. Every palette works with System, Light and Dark; changing the
   appearance keeps the palette. Choices preview at once; **Apply** keeps them, **Cancel** or Escape puts them back.
@@ -964,7 +964,7 @@ Settings → **Look**, card by card (the app icon and card upload limits are in 
 - **Restore defaults** — resets this host's appearance settings (it lists what it resets first).
 
 Two switches in Look are for this device only: **Effects: follow the system's reduced-motion setting** (off by
-default): on, ambient effects stay still while the system asks for reduced motion. Otherwise they play, with one shared one-time chat note and a local action to follow the system. And **Turn off custom CSS on this device**.
+default): on, ambient effects stay still while the system asks for reduced motion. And **Turn off custom CSS on this device**.
 Not in Look (#2347), in **Web dashboard**: the **App icon**;
 **Identity card upload limits** — portrait and banner size limits and per-agent picture quota (`web.appearance.*`);
 lowering applies at once, raising waits for an admin.
