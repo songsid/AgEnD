@@ -12,6 +12,7 @@
 //               guide rule 7;
 //   :buttons    one height per button class combination on the page;
 //   :no-errors  no page error, no CSP report;
+//   owner-refused  a member's own Fleet row after a refused revoke, on a desktop and at 390 and 360 px (see refusedRevoke);
 //   :tap        at phone width, controls smaller than --tap (44px) — a ratchet: the places listed in
 //               ui-gate-hub-tap-allowlist.json may keep their count, a new one or a higher count fails.
 // GATE=ci (default): desk-light-en and phone-dark-zh-TW, plus a 1024 px desktop. GATE=full: the 8-case matrix, plus 900,
@@ -206,6 +207,42 @@ async function overflowSelfTest(page: any): Promise<void> {
   check("gate:overflow-self-test", JSON.stringify(flagged) === JSON.stringify(["hidden", "nested", "scroll"]), { flagged, over: m.over });
 }
 
+/**
+ * M-5221: a member's own Fleet row after a refused revoke. The refusal is one more sentence on a row that already holds the
+ * name, the status and the menu; at phone width it once squeezed the name to nothing and pushed the menu off the screen.
+ * This rig mounts no pairing notices, so the page is told the Hub offers them (which draws the menu), and the revoke is
+ * answered 409 in the browser: nothing is revoked.
+ */
+const REFUSED_RUNS: Array<{ c: Case; width: number }> = [{ c: ALL[0]!, width: 1366 }, { c: ALL[4]!, width: 390 }, { c: ALL[7]!, width: 390 }, { c: ALL[5]!, width: 360 }];
+async function refusedRevoke({ c, width }: { c: Case; width: number }): Promise<void> {
+  const tag = `${caseName(c)}-${width}:owner-refused`, { ctx, page, errs } = await open(c, owner, { width, height: 844 });
+  page.setDefaultTimeout(8000);
+  try {
+    const patch = (path: string, change: (body: any) => void) => page.route(`**${path}`, async (route: any) => {
+      const response = await route.fetch(), json = await response.json(); change(json); await route.fulfill({ response, json }); });
+    await patch("/hub/v1/session", (b) => { if (!b.features.includes("quick-pairing-v1")) b.features.push("quick-pairing-v1"); });
+    await patch("/hub/v1/me/fleets", (b) => { for (const f of b.fleets) f.label = "Laptop in the release engineering lab 示範長名稱筆電"; });
+    let asked = 0;
+    await page.route("**/hub/v1/fleets/*/revoke", (route: any) => { asked++; return route.fulfill({ status: 409, contentType: "application/json", body: '{"error":"conflict"}' }); });
+    await page.goto(origin + "/ui/hub/exposures");
+    const row = page.locator(".hub-owner-fleet-list .hub-row").first(), menu = row.locator(".icon-btn");
+    await menu.click(); await page.getByRole("menuitem").first().click();
+    await page.locator("[data-confirm=\"yes\"]").click();
+    await row.locator(".err").waitFor(); await page.waitForTimeout(300);
+    await page.screenshot({ path: join(OUT, `${tag.replace(":", "-")}.png`), fullPage: true });
+    const m = await page.evaluate(MEASURE) as any;
+    check(`${tag}:overflow`, asked === 1 && m.pageX <= 0 && m.overCount === 0, { asked, pageX: m.pageX, over: m.over });
+    const name = await row.locator("strong").boundingBox(), button = await menu.boundingBox(), err = await row.locator(".err").boundingBox(), box = await row.boundingBox();
+    // The name keeps a readable width, the menu is inside the row, and the sentence has a line of its own inside the row.
+    check(`${tag}:row`, !!name && !!button && !!err && !!box && name.width >= 80 && button.x + button.width <= box.x + box.width + 1
+      && err.x + err.width <= box.x + box.width + 1 && err.y >= button.y + button.height - 1, { name, button, err, box });
+    await menu.click({ timeout: 3000 }).catch(() => {});
+    check(`${tag}:retry`, await page.getByRole("menuitem").count() > 0);
+    check(`${tag}:no-errors`, errs.length === 0, errs);
+  } catch (e) { check(`${tag}:reached`, false, String((e as Error).message).slice(0, 400)); }
+  finally { await ctx.close(); }
+}
+
 try {
   {
     const { ctx, page } = await open(ALL[0]!, null, { width: 1366, height: 900 });
@@ -246,6 +283,7 @@ try {
       } finally { await ctx.close(); }
     }
   }
+  for (const run of REFUSED_RUNS) await refusedRevoke(run);
   const sorted = Object.fromEntries(Object.entries(tapSeen).sort(([a], [b]) => a.localeCompare(b)));
   const rises = Object.entries(tapSeen).filter(([k, n]) => n > (tapAllowed[k] ?? 0));
   if (process.env.TAP_UPDATE === "reset" || (process.env.TAP_UPDATE === "1" && rises.length === 0)) writeFileSync(TAP_LIST, JSON.stringify(sorted, null, 2) + "\n");
