@@ -11,7 +11,7 @@
 // menu key) opens its menu; its page steps to the previous / next card (fleet-task-menu.js). The open card is in the
 // address (`?card=`): opening one adds a history entry, so Back returns to the board or the list.
 import { html, useEffect, useMemo, useRef, useState } from "/assets/app-html.js";
-import { t } from "/assets/app-i18n.js";
+import { register, t } from "/assets/app-i18n.js";
 import { recordEdit } from "/assets/text-undo.js";
 import { appStore } from "/assets/app-store.js";
 import { Dialog } from "/assets/ui-dialog.js";
@@ -430,23 +430,29 @@ function Waiting({ cards, writable, onOpen, reload }) {
   </section>`;
 }
 
-function SearchBox({ onOpen, archiveDays = 0 }) {
+// M-5223: here, not in the shared strings: a tab open across an update keeps the old ones.
+register("taskSearchFail", { en: { failed: "Search did not work." }, "zh-TW": { failed: "搜尋沒有成功。" } });
+
+export function SearchBox({ onOpen, archiveDays = 0 }) {
   const [q, setQ] = useState("");
   const [results, setResults] = useState(null);
+  const [failed, setFailed] = useState(false);                               // M-5223: a failed search is not "No cards match"
+  const [again, setAgain] = useState(0);
   const [active, setActive] = useState(0);
   const seq = useRef(0);
   useEffect(() => {
     const text = q.trim();
     // S-344 F12: clearing the box retires a search still on its way too, so its answer can't reopen the list over an empty box.
-    if (!text) { seq.current++; setResults(null); return undefined; }
+    if (!text) { seq.current++; setResults(null); setFailed(false); return undefined; }
     const mine = ++seq.current;
     const timer = setTimeout(async () => {
-      try { const r = await boardApi.search(text); if (mine === seq.current) { setResults(r.results || []); setActive(0); } } catch { if (mine === seq.current) setResults([]); }
+      try { const r = await boardApi.search(text); if (!Array.isArray(r?.results)) throw new Error("unreadable answer"); if (mine === seq.current) { setFailed(false); setResults(r.results); setActive(0); } } catch { if (mine === seq.current) { setResults(null); setFailed(true); } }
     }, 200);
     return () => clearTimeout(timer);
-  }, [q]);
+  }, [q, again]);
   const pick = (id) => { setQ(""); setResults(null); onOpen(id); };
   function onKey(e) {
+    if (failed && e.key === "Enter") { e.preventDefault(); setAgain((n) => n + 1); return; }
     if (!results || !results.length) return;
     if (e.key === "ArrowDown") { e.preventDefault(); setActive((i) => (i + 1) % results.length); }
     else if (e.key === "ArrowUp") { e.preventDefault(); setActive((i) => (i - 1 + results.length) % results.length); }
@@ -463,7 +469,8 @@ function SearchBox({ onOpen, archiveDays = 0 }) {
           <span class="tb-code">${r.card.id}</span><span class="tb-search-title">${r.card.title}</span><${StatusPill} status=${r.card.status} card=${r.card} />${r.archived ? html`<${ArchivedTag} days=${archiveDays} />` : null}
           <span class="tb-search-where muted">${[r.project, r.parentTitle].filter(Boolean).join(" › ")}${r.match ? ` · ${t("tasks.inField", t(`tasks.field${r.match.field}`))}: ${r.match.text}` : ""}</span>
         </button></li>`) : html`<li class="muted tb-search-none">${t("tasks.searchEmpty")}</li>`}
-    </ul>` : null}
+    </ul>` : failed ? html`<div class="tb-search-results tb-search-failed" role="alert">
+      <span>${t("taskSearchFail.failed")}</span><button type="button" class="btn btn-sm" onClick=${() => setAgain((n) => n + 1)}>${t("app.retry")}</button></div>` : null}
   </div>`;
 }
 
