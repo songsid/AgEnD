@@ -222,6 +222,9 @@ export interface CredentialHold {
 
 export interface LifecycleContext {
   assertGeneralBindingStart?(name: string, config: InstanceConfig): void;
+  /** M-5142: a fresh receipt preparation for a kept, never-written message the next CLI sends (FleetManager). */
+  prepareHumanReceiptRedelivery?(name: string, daemon: import("./daemon.js").Daemon,
+    request: { receiptId: string; previousOwnerKey: string | null; content: string; meta: Record<string, string> }): string | null;
   /**
    * #3292 (review P1): the credential this start will launch on, held against Keep sign-in alive from before the CLI reads
    * it — waits while a renewal of that same sign-in runs (a Codex refresh token is single-use). `published()` once the
@@ -1130,6 +1133,17 @@ export class InstanceLifecycle {
    * Daemon delivery events → the status reaction on the inbound message. The
    * emoji for each status comes from config (#1005); this only names it.
    */
+  /**
+   * M-5142: a person's message a stop kept before it was written gets a fresh receipt preparation when the next CLI
+   * sends it, so that write settles the person's receipt. No preparation: sent as before, its receipt left as it was.
+   */
+  attachHumanReceiptRedelivery(name: string, daemon: Pick<import("./daemon.js").Daemon, "humanReceiptRedelivery">): void {
+    daemon.humanReceiptRedelivery = (request) => {
+      try { return this.ctx.prepareHumanReceiptRedelivery?.(name, daemon as import("./daemon.js").Daemon, request) ?? null; }
+      catch (err) { this.ctx.logger.warn({ err, name }, "Could not prepare a kept message's receipt for the next CLI"); return null; }
+    };
+  }
+
   attachDeliveryStatusHandlers(name: string, daemon: IncidentEventSource): void {
     daemon.on("message_queued", (data: { chatId: string; messageId: string; threadId?: string }) => {
       this.ctx.reactMessageStatus(name, data.chatId, data.messageId, "queued", data.threadId);
@@ -2480,6 +2494,7 @@ export class InstanceLifecycle {
     }, this.ctx.logger, `daemon.pty_recovered[${name}]`));
 
     this.attachDeliveryStatusHandlers(name, daemon);
+    this.attachHumanReceiptRedelivery(name, daemon);
 
     this.ctx.setTopicIcon(name, "green");
     this.ctx.touchActivity(name);

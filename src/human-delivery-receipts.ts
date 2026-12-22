@@ -212,6 +212,33 @@ export function bindHumanReceipt(db: Database.Database, id: string, target: stri
   })();
 }
 
+/**
+ * M-5142: a person's message that was never written (a stop kept it for the next CLI, M-4446) is sent by that next CLI.
+ * Its receipt moves to that CLI's own write, so the write that really happens can settle it. Only a receipt this
+ * manager admitted that is not delivered, and only from no binding or from the earlier writer the kept record names,
+ * which never pasted it. Anything else is refused, and the receipt stays as it was.
+ */
+export function rebindUnwrittenHumanReceipt(db: Database.Database, id: string, target: string, previousOwnerKey: string | null,
+  ownerKey: string, wire: string, managerBootId: string): HumanReceiptRow {
+  if (!ownerKey || Buffer.byteLength(wire, "utf8") > 256 * 1024) throw new Error("Human verification wire evidence is unavailable");
+  return db.transaction(() => {
+    const row = getHumanReceipt(db, id);
+    if (!row || row.target_instance !== target || row.manager_boot_id !== managerBootId) throw new Error("Human verification owner is unavailable");
+    const hash = humanBodyHash(wire);
+    if (row.owner_key === ownerKey) {
+      if (row.wire_sha256 !== hash) throw new Error("Human verification binding changed");
+      return row;
+    }
+    if (row.state === "delivered" || row.owner_key?.startsWith('["native-exec-v1",')
+      || (row.owner_key !== null && row.owner_key !== previousOwnerKey)) throw new Error("Human verification binding changed");
+    const moved = db.prepare("UPDATE human_delivery_receipts SET owner_key=?,wire_body=?,wire_sha256=?,updated_at=? "
+      + "WHERE receipt_id=? AND state!='delivered' AND owner_key IS ?")
+      .run(ownerKey, wire, hash, new Date().toISOString(), id, row.owner_key);
+    if (moved.changes !== 1) throw new Error("Human verification binding changed");
+    return getHumanReceipt(db, id)!;
+  })();
+}
+
 /** An owned unknown result may close pending evidence; it never grants or overwrites a positive proof. */
 export function settleHumanReceipt(db: Database.Database, id: string, target: string, ownerKey: string,
   proof: unknown, currentOwnerKey: string | null): boolean {
