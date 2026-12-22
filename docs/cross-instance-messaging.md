@@ -1,12 +1,12 @@
 # Cross-Instance Messaging & Peer-to-Peer Collaboration
 
-Instance 之間、以及外部 CLI session 與 daemon instance 之間的通訊機制。每個 instance 都是對等 peer，可以發現其他 instance 並傳訊給它——但不是每個 peer 都能喚醒或建立 instance：能不能 wake/create/start 要看它的工具組（tool profile），見下文。
+How instances talk to each other, and how an outside CLI session talks to the fleet's instances. Every instance is a peer: it can find the others and send them messages. Not every peer can wake or create an instance, though. Whether it can wake, create or start one depends on its tool profile; see below. ([中文版](cross-instance-messaging.zh-TW.md))
 
-## MCP Tools
+## MCP tools
 
 ### `list_instances`
 
-列出 fleet 所有的 instance（含狀態和工作目錄），以及連上來的外部 session（`external_sessions`）。輸出有三層（超過預算自動降級）：完整版 → 精簡版（無描述，需 `describe_instance` 看詳情）→ 計數版。篩選用 `{tags, backend, status, name}`。
+Lists the fleet's instances (with status and working directory) and the outside sessions connected to it (`external_sessions`). The output has three tiers and drops to the next when it is over budget: full → compact (no descriptions, working directories or topic IDs; use `describe_instance` for details) → counts only. Filter with `{tags, backend, status, name, credential_profile}`.
 
 ```
 → list_instances()
@@ -18,99 +18,105 @@ Instance 之間、以及外部 CLI session 與 daemon instance 之間的通訊�
 
 ### `send_to_instance` — fire-and-queue
 
-訊息交給 fleet 就立即回覆，不等送達。回傳是**受理收據**，不是送達證明：
+It returns as soon as the fleet has the message, without waiting for delivery. The answer is a **receipt of acceptance**, not proof of delivery:
 
 ```
-→ send_to_instance({ instance_name: "blog", message: "幫我 review 這個 diff" })
-← { sent: true, queued: true, target: "blog", target_state: "running",
-    operation_id: "…", delivery_id: "…", delivery_state: "queued",
-    correlation_id: "…" }
+→ send_to_instance({ instance_name: "blog", message: "please review this diff" })
+← { sent: true, queued: true, delivery_id: "…", correlation_id: "…" }
 ```
 
-- `sent: true, queued: true` 只代表 fleet 收下了；送達與否查 `delivery_status`（用 `operation_id` 或 `delivery_id`）。
-- `queued ≠ delivered`：投遞是背景進行的（見下文 durable outbox）。狀態 `uncertain` 表示 fleet 無法確認到底送達沒——**不要盲目重送**，先查 `delivery_status`。
-- 目標已停止會回錯誤並提示用 `start_instance()`（如果你有這個工具——worker 工具組沒有）。
+- `correlation_id` comes back only when you gave one. A `warning` is added when there is something to know.
+- With `detail: true` the receipt also carries `operation_id`, `target`, `target_state`, `delivery_state`, `delivery_mode`, `durable`, `duplicate`, `forwards` and `waking`.
+- `sent: true, queued: true` only means the fleet has the message. Check delivery with `delivery_status` (by `delivery_id` or `operation_id`).
+- `queued ≠ delivered`: delivery happens in the background (see the durable outbox below). `uncertain` means the fleet can't confirm whether it arrived. **Don't resend blindly**: check `delivery_status` first.
+- A stopped target returns an error that suggests `start_instance()` (if you have that tool; the worker profile doesn't). A crashed target's error says to restart it first.
 
 ### `delivery_status`
 
-查一則跨 instance 訊息的投遞狀態（queued / delivering / delivered / failed / uncertain）。`uncertain` 時以這裡的答案為準，不要重送。另有 `delivery_mode`（`steer` / `idle_queue`）、`submission_mode`，以及 `consumed_at` / `consumed_via`：CLI 的 transcript 顯示它真的取用了這則訊息的時間與方式（`turn` / `mid_turn`，#1201）——「已收進輸入」不等於「已讀」。還在排隊時，`waiting_reason` 會說明目標為什麼沒接收（例如「CLI 看起來卡住了。」，#1641）；是 null 就表示只是排在後面。
+The delivery state of a cross-instance message: `queued`, `delivering`, `submission_started`, `reconciliation_pending`, `retry_wait`, `delivered`, `failed`, `uncertain` or `cancelled`. When a delivery is `uncertain`, this answer is the one to go by: don't resend.
 
-Grok 的一般閒置投遞（`idle_submit`）也會在背景核對這次啟動指定的會話：只有投遞前檢查點之後、帶有該則訊息開頭標記的結構化使用者輸入，才會把 `uncertain` 升為 `delivered`。模型答覆、未送出的草稿、另一個會話或原樣貼上都不是證據。監看有期限，停止或重新啟動即失效，不會重送；沒有證據就維持 `uncertain`。
+- While a message is waiting (`queued` or `retry_wait`), `waiting_reason` says why the target hasn't taken it (for example "The CLI looks stuck.", #1641). When it is absent, the message is only behind others.
+- With `detail: true` you also get `delivery_mode` (`steer` / `idle_queue`), `submission_mode`, and `consumed_at` / `consumed_via`: when and how the CLI's transcript shows it really took the message (`turn` / `mid_turn`, #1201). Taken into the input box is not the same as read.
+
+A Grok idle delivery (`idle_submit`) is also checked in the background against the session started for it. Only structured user input in that exact session, after a checkpoint taken before delivery and starting with the message's leading marker, upgrades `uncertain` to `delivered`. A model reply, an unsent draft, another session or a plain paste isn't evidence. The check lasts at most 30 minutes and ends when the instance stops, pauses or respawns. It never resends: without evidence the delivery stays `uncertain`.
 
 ### `start_instance` / `create_instance` / `restart_instance` / `wake_instance`
 
-喚醒、建立、重啟 instance。只有較大的工具組才有這些動作：`worker` 工具組完全沒有（只能 `reply`、`send_to_instance`、`report_result` 等協作工具）；`general` 有其中一部分（create/start/restart/wake）；`coordinator` 與 `full` 才有全部。權限不足時工具會直接拒絕並說明它是 coordinator 的工具。所以「每個 peer 都能喚醒或建立別人」是錯的——先確認自己的工具組。
+Wake, create and restart instances. Only the larger tool profiles have these:
 
-## 訊息流程（fire-and-queue）
+- `worker` has none of them (only `reply`, `send_to_instance`, `report_result` and the other collaboration tools).
+- `general`, `coordinator` and `full` have all of them, along with the other orchestration tools.
+
+A profile without the tool gets a refusal that says the tool belongs to a coordinator. So "every peer can wake or create the others" is wrong: check your own profile first.
+
+## Message flow (fire-and-queue)
 
 ```
-發送方 CLI                        Fleet                        接收方 CLI
+Sender CLI                        Fleet                        Receiver CLI
      │                              │                                │
      │  send_to_instance            │                                │
      │  (MCP tool call)             │                                │
-     │ ───────────────────────────►│  受理 → 寫入 durable outbox     │
+     │ ───────────────────────────►│  accept → write durable outbox │
      │                              │                                │
-     │  { sent: true, queued: true, │  背景按 target lane 投遞        │
-     │    operation_id, … }         │  (FIFO；重啟後對帳續投)         │
+     │  { sent: true, queued: true, │  deliver per target lane        │
+     │    delivery_id, … }          │  (FIFO; reconciled on restart)  │
      │◄───────────────────────────│                                │
-     │                              │  daemon pane 注入訊息           │
+     │                              │  inject into the daemon pane    │
      │                              │ ──────────────────────────────►│
 ```
 
-回覆義務：`request_kind: "task"` 或 `"query"` 且 `requires_reply` 的訊息，對方應該用 `report_result`（或實質回覆）結案；`report`/`update` 只是告知，不需回覆。
+**Replies owed.** A message with `requires_reply` and a `correlation_id` opens a reply obligation for its receiver, whatever its `request_kind`. Any message the receiver sends back on the same `correlation_id` closes it, usually a `report_result`. A message without that `correlation_id` may be progress or other work, so it doesn't close the old request. The receiver gets one reminder per open request, once it is idle, after a 60-second grace. An obligation expires 24 hours after the last ask. Expiry doesn't cancel the work or resend the message: it is only logged. For a longer window, set `defaults.reply_obligation_ttl_hours` (see [Configuration](configuration.md)).
 
-結案的回覆必須帶原請求的 `correlation_id`；不帶的普通訊息可能只是進度或另一項工作，不會自動關閉舊請求。重啟提醒會合併成一則，最多列十筆未回答的請求。回覆義務預設在上次詢問的 24 小時後到期；到期不取消工作、不重送原訊息，寄件者最多收到一次逾期通知。需要更長期限時可設定 `defaults.reply_obligation_ttl_hours`（見 [設定說明](configuration.zh-TW.md)）。
+Messages with the same sender, receiver and `correlation_id` are one thread (for example one PR or one task). Every message in a thread is delivered, in the order sent: a newer message waits behind an older one that hasn't gone out yet, and never replaces it. If a new message should replace an old one, say so in its text. Keep the same `correlation_id` for updates on one thread. The only exception is a schedule's silent reminder: a newer run of the same schedule replaces an older run that hasn't started.
 
-同一個寄件者、同一個收件者、同一個 `correlation_id` 的訊息算同一串（例如一個 PR、一項工作）。同一串的訊息都會送到，照送出的順序：較新的一則會排在還沒送出的舊訊息後面，不會取代它。新訊息若要取代舊的，請在內容裡寫明。同一串更新請沿用同一個 `correlation_id`。只有排程的靜默提醒例外：同一個排程較新的一次，會取代還沒開始送的舊的那次。
+## Original messages and authorization
 
-## 原始訊息與授權驗證
+Use `forwards` to grant the next receiver read access to an original delivered message (up to 16 IDs). Every hop must grant it again. For a person's authorization, the header carries `[hid:hmsg-…]`: pass that unchanged `hmsg-…` value as `message_id` to `delivery_status` (`verification_id` is the older name for the same value). Keep the platform `message_id` for replies and reactions. See [Delivery verification](delivery-verification.md).
 
-使用 `forwards` 明確授權下一個收件者查原始列；每一跳都要授權。使用者授權查 `verification_id`，平台 `message_id` 留給回覆／反應。詳見 [使用者授權驗證](delivery-verification.zh-TW.md) 與 [English guide](delivery-verification.md)。
+Full verification evidence must be fetched with `delivery_status {message_id: ID, detail: true}` (CLI: `agend-agent delivery-status --detail --message-id ID`). Compact excerpts and `content_includes` matches don't establish the complete original intent and can't replace full merge-gate evidence. The existing ACL, proof, actor and current-authority checks remain mandatory. Never log secret-bearing originals.
 
 ## Durable outbox
 
-跨 instance 訊息先寫進本機 outbox 再投遞，所以 daemon 重啟不會弄丟已受理的訊息：
+Cross-instance messages are written to a local outbox before delivery, so a daemon restart doesn't lose an accepted message:
 
-- 同一目標保證 FIFO；重啟後未完成的列恢復為 `queued` 續投，投遞中、證據不足的列先對帳（reconciliation），**絕不盲目重播**。
-- 每則訊息有 `operation_id`（呼叫端冪等鍵）與 `delivery_id`（fleet 配發）；重送相同 `operation_id` 會被認出是重複（`duplicate: true`），不會投遞兩次。
-- `delivery_status` 是唯一的狀態權威；`uncertain` 是誠實的「不知道」，不是失敗。
+- Each target gets messages in order (FIFO). After a restart, rows that were `delivering` or in `retry_wait` go back to `queued`. Rows whose submission had started become `reconciliation_pending` and are checked, **never blindly replayed**.
+- Each message has an `operation_id` (the caller's idempotency key) and a `delivery_id` (assigned by the fleet). A retry with the same `operation_id` is recognized as a duplicate (`duplicate: true` with `detail: true`) and isn't delivered twice.
+- `delivery_status` is the only authority on state. `uncertain` is an honest "don't know", not a failure.
 
-## Telegram 可見性
+## Topic notices
 
-跨 instance 訊息的 Telegram topic 通知規則（`src/outbound-handlers.ts`）：
+Each instance's `cross_instance_visibility` (`full`, `summary` or `hidden`; default `full`) decides what its topic shows about cross-instance messages. With `full` (built in `src/cross-instance-notice.ts`):
 
-- **Target topic**：`task`/`query` 貼全文；`report`/`update` **靜默**（不貼）；其他只貼 100 字預覽（或 `task_summary`）。General topic 的 instance 永遠跳過（保持 General 乾淨）。
-- **Sender topic**：永遠貼完整的送出訊息（讓使用者看到 agent 發了什麼）。
-- 通知標籤為 `sender → target`；訊息本體仍經由 daemon pane 投遞，通知只是可見性。
+- **Target topic:** `task` and `query` messages are posted in full; `report` and `update` are **silent**; anything else gets a 100-character preview (or the `task_summary`). The General instance's topic is always skipped, to keep General clean, and so is an outside-session target.
+- **Sender topic:** the full sent message is posted, so the person sees what the agent sent. It is skipped when the sender's visibility is `hidden` or the sender is General.
+- Notices are labelled `sender → target`. The message itself is still delivered through the daemon pane: the notice is only for visibility.
 
-訊息本體的 meta（給 pane 內的 agent 看的 envelope）：`chat_id` 為空字串，`message_id` 形如 `xmsg-…`，`user`/`user_id` 為 `instance:<sender>`，`from_instance` 為發送方機器名（回覆目標以此為準）。
+The envelope the receiving agent sees in its pane: `chat_id` is an empty string, `message_id` looks like `xmsg-…`, `user`/`user_id` is `instance:<sender>`, and `from_instance` is the sender's name (reply to that). `from_display` is added when the sender has a display name.
 
-## Session Identity（Env Var Layering）
+## Session identity (env var layering)
 
-MCP server 連線時自報 session 名，daemon 據此路由。`AGEND_SOCKET_PATH` 必填，沒設則 MCP server 直接結束。
+The MCP server reports its session name when it connects, and the daemon routes by it. `AGEND_SOCKET_PATH` is required: without it the MCP server exits.
 
-身份優先順序：
+Identity, in order of priority:
 
 ```
 AGEND_INSTANCE_NAME → AGEND_SESSION_NAME → external-<basename(cwd)>-<pid>
 ```
 
-| 優先級 | Env Var | 誰設定 |
+| Priority | Env var | Set by |
 |---|---|---|
-| 1 | `AGEND_INSTANCE_NAME` | Daemon 經 tmux 環境注入（內部 session） |
-| 2 | `AGEND_SESSION_NAME` | `.mcp.json` 的 env（外部 session 自取，可選） |
-| 3 | (fallback) | 工作目錄 + PID 自動產生（同目錄多 session 不會撞名） |
+| 1 | `AGEND_INSTANCE_NAME` | The daemon, through the tmux environment (internal sessions) |
+| 2 | `AGEND_SESSION_NAME` | The `env` in `.mcp.json` (optional, for an outside session) |
+| 3 | (fallback) | Generated from the working directory + PID (several sessions in one folder don't collide) |
 
-Fleet manager 維護 `sessionRegistry: Map<sessionName, instanceName>`；`mcp_ready` 帶來的 session 名不等於 instance 名時，記為外部 session，會出現在 `list_instances` 的 `external_sessions`。MCP server 本身只提供工具（tool-only）； inbound 投遞走 daemon pane，不是 MCP notification。
+The fleet manager keeps a `sessionRegistry: Map<sessionName, instanceName>`. When the session name in `mcp_ready` isn't an instance name, it is recorded as an outside session and shows up in `list_instances` under `external_sessions`. The MCP server only provides tools: inbound delivery goes through the daemon pane, not MCP notifications.
 
-## Wake coordinator 與 per-target workers
+## Wake coordinator and delivery workers
 
-投遞給暫停中 instance 的訊息不會直接喚醒它：`delivery_worker` 預設是 `wake_only`——訊息先排隊，由 wake coordinator 在名額允許時喚醒目標，醒了才投遞。per-target worker 保證同一目標一次只有一個投遞者在推進。`wake_only` 以外的模式（`off`/`on`）是 fleet 配置，不是單則訊息能指定的。
+A message to a paused instance doesn't wake it directly. With `delivery_worker: wake_only`, the default, the message waits in the queue, the wake coordinator wakes the target when there is room, and the shared delivery pump delivers once it is awake. With `delivery_worker: on`, a per-target worker makes sure only one deliverer works on a target at a time. `delivery_worker` (`off`, `wake_only` or `on`) is set for the fleet in `defaults` or per instance; a single message can't choose it.
 
-## 重啟
+## Restarting
 
-二進制是 `agend`（不是 `ccd`）。開發 daemon 功能改完 code：`npm run build`，再 `agend restart` 載入新代碼（透過 systemd／launchd 重啟服務；`agend fleet restart --reload` 已淘汰，會改執行 `agend restart`，#2356）。
+The binary is `agend` (not `ccd`). After changing daemon code: `npm run build`, then `agend restart` to load it. That restarts the service through systemd or launchd. `agend fleet restart --reload` is deprecated and runs `agend restart` instead (#2356).
 
-聊天的 `/restart`（全 fleet、不加 `full`）會等每個 instance idle（各等最多 10 秒），整體最多等 **5 分鐘**，超時就強制重啟、不再無限等。Telegram/Discord 會收到開始與完成通知。
-
-Full verification evidence must be fetched with `delivery_status {message_id: ID, detail: true}` (CLI `agend-agent delivery-status --detail --message-id ID`). Compact excerpts and `content_includes` matches do not establish the complete original intent and cannot replace full merge-gate evidence. Existing ACL/proof/actor/current-authority checks remain mandatory; never log secret-bearing originals.
+In chat, `/restart` (whole fleet, without `full`) restarts the instances inside the running fleet process. It waits until each instance has been quiet for 10 seconds, at most **5 minutes** overall, then restarts anyway instead of waiting forever. The start and done notices go to the General topic.

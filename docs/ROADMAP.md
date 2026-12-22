@@ -1,6 +1,6 @@
 # AgEnD Roadmap
 
-> Last updated: 2026-10-16 (2.2 pre-stable)
+> Last updated: 2026-12-22 (2.5 beta)
 > Short and user-facing: what shipped, what is next.
 
 ## Shipped (v1.x)
@@ -33,40 +33,33 @@ documentation. Details are in the CHANGELOG release sections.
   channel, reaction ownership fixes, docs overhaul. Short unique instance
   names ship in 2.1.12-beta.4.
 
-## 2.2.0 — implemented in the current prerelease
+## Shipped (2.2–2.5)
 
-See the [current 2.2 highlights](release-notes/2.2.0.md) and [upgrade guide](upgrade-2.2.md). The dashboard includes:
+- 2.2: the web dashboard as the main place to work. Sign-in with one-time
+  codes and sessions you can revoke, a chat-first page (Markdown, uploads,
+  delivery ticks, Stop), health prompts mirrored between Telegram and the
+  web, web messages echoed to the agent's channel topic, optional inline HTML
+  previews and saved chat history. See the [2.2 notes](release-notes/2.2.0.md).
+- 2.3: task board, global search, the Office view, replies and reactions in
+  chat, your own domain for public links, and updates that roll back when the
+  new version does not start. See [What's new in 2.3](whats-new-2.3.md).
+- 2.4: the AgEnD Hub (experimental) for sharing agents in rooms, admin
+  approval for contact between agents, a task board that wakes agents, a
+  phone layout, updates as one card, Windows Runtime and AgEnD connectors.
+  See [What's new in 2.4](whats-new-2.4.md).
+- 2.5: sub-topics, quick replies, encrypted agent secrets, a Needs you that
+  remembers what you've seen, each agent's CLI on screen, a faster Hub,
+  external agents (Orca, herdr) in Hub rooms, and optional trial updates with
+  Go back. See [What's new in 2.5](whats-new-2.5.md).
 
-- Sign-in with one-time codes, sessions with revoke.
-- Chat-first UI: message input front and center, Markdown, uploads,
-  delivery ticks, Stop.
-- Health prompts mirrored between Telegram and web, single answer.
-- Echo sync: web-typed messages appear in the instance's channel topic
-  (fleet topics on, ClassicBot per-channel opt-in — see
-  [design](design/1320-classicbot-web-echo.md)).
-
-- Optional inline HTML previews and persisted per-instance chat history.
-- Optional Log steps for the current Claude Code or Codex conversation; other backends show fleet events only.
-
-## Later chat depth (planned direction, subject to change)
-
-- Searchable chat history. This is a plan, not a 2.2 feature promise.
-
-## 2.2.2 — review flow (planned direction, subject to change)
+## Later (planned direction, subject to change)
 
 - Diff view and review comments.
-- Kanban board for tasks.
 - Timeline and export.
-
-## 2.2.3 — code flow (planned direction, subject to change)
-
-- Per-task worktrees.
 - PR flow: from task to pull request.
+- Slack channel and a plugin system.
 
-## Later
-
-Slack channel, plugin system, multi-machine fleets — in that order of
-likelihood. No dates; the web line ships first.
+No dates.
 
 ---
 

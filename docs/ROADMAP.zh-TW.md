@@ -1,6 +1,6 @@
 # AgEnD 發展藍圖
 
-> 最後更新：2026-10-16（2.2 正式版前）
+> 最後更新：2026-12-22（2.5 beta）
 > 短小、面向使用者：已上線什麼、接下來是什麼。
 
 ## 已上線 (v1.x)
@@ -30,39 +30,31 @@ quickstart、Mirror Topic、完整繁體中文文件。細節見 CHANGELOG 各�
   移除 gemini-cli、macOS 記憶體警報關閉、alpha 發布頻道、反應擁有權修正、
   文件大整理。短的唯一 instance 名稱在 2.1.12-beta.4 上線。
 
-## 2.2.0 — 目前預發版已實作
+## 已上線 (2.2–2.5)
 
-詳見[目前 2.2 重點](release-notes/2.2.0.zh-TW.md)及[升級指南](upgrade-2.2.zh-TW.md)。儀表板包含：
+- 2.2：web 儀表板成為主要的工作地方。一次性 code 登入、可撤銷的 session、
+  聊天優先的頁面（Markdown、上傳檔案、投遞 tick、Stop）、健康 prompt 在
+  Telegram 與 web 雙向鏡像、web 打的字同步到 Agent 的頻道 topic、選用的
+  行內 HTML 預覽與留存的聊天紀錄。見 [2.2 說明](release-notes/2.2.0.zh-TW.md)。
+- 2.3：任務看板、全域搜尋、辦公室檢視、聊天中的回覆與反應、公開連結使用
+  自己的網域，以及新版本啟動失敗時會自動退回的更新。見
+  [2.3 新功能](whats-new-2.3.zh-TW.md)。
+- 2.4：AgEnD Hub（實驗性），在房間裡分享 Agent；Agent 之間聯絡需管理員
+  核准；會喚醒 Agent 的任務看板；手機版面；更新整合成一張卡片；Windows
+  Runtime 與 AgEnD 連接器。見 [2.4 更新重點](whats-new-2.4.zh-TW.md)。
+- 2.5：子主題、常用訊息、加密的 Agent 機密、記得你看過什麼的「等你處理」、
+  畫面上看得到每個 Agent 的 CLI、更快的 Hub、Hub 房間裡的外部 Agent
+  （Orca、herdr），以及選用的試運行更新與退回。見
+  [2.5 更新重點](whats-new-2.5.zh-TW.md)。
 
-- 一次性 code 登入，session 可撤銷。
-- 聊天優先 UI：輸入框置中、Markdown、上傳檔案、投遞 tick、Stop。
-- 健康 prompt 在 Telegram 與 web 雙向鏡像、只回答一次。
-- Echo 同步：web 打的字出現在 instance 的頻道 topic（fleet topic 預設開，
-  ClassicBot 逐頻道 opt-in——見
-  [設計](design/1320-classicbot-web-echo.md)）。
-
-- 選用的行內 HTML 預覽與可留存的每 instance 聊天紀錄。
-- 選用的 Log：Claude Code／Codex 目前對話步驟；其他 backend 只顯示 fleet 事件。
-
-## 後續聊天深度（規劃方向，可能變動）
-
-- 可搜尋的聊天紀錄。這是規劃，不是 2.2 已提供的功能承諾。
-
-## 2.2.2 — 審閱流程（規劃方向，可能變動）
+## 更遠的事（規劃方向，可能變動）
 
 - Diff 檢視與審閱留言。
-- 任務看板。
 - 時間線與匯出。
-
-## 2.2.3 — 程式碼流程（規劃方向，可能變動）
-
-- 每任務 worktree。
 - PR 流程：從任務直達 pull request。
+- Slack 頻道與 plugin 系統。
 
-## 更遠的事
-
-Slack 頻道、plugin 系統、多機器 fleet——可能性依此排序。不排日期，
-先把 web 主線送出來。
+不排日期。
 
 ---
 
