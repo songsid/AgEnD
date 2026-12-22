@@ -282,13 +282,11 @@ export async function runBrowserSuite(env: SuiteEnv): Promise<{ secrets: Record<
     // The last way (a context with its own proxy settings) only means something where there is a proxy to go around,
     // so it is tried here and not required here.
     const OWN_PROXY = "a browser context with its own proxy settings";
-    // Reading a file by protocol command is not required here either: in the first container run it did not work
-    // even without the guard, for a reason the run did not record. What the tab showed is kept now, and a row whose
-    // control fails is reported as "not shown either way", never as "blocked".
+    // Without the guard everything is reachable, a local file included: a new tab opened directly at the file's
+    // address shows its content (container run 4). That is what the guarded result below is measured against.
     const FILE_WAY = "file:// by protocol command";
-    check("control, without the guard: every network way reaches a service on this computer",
-      Object.entries(controlReached).filter(([way]) => way !== OWN_PROXY && way !== FILE_WAY).every(([, reached]) => reached) && Object.keys(controlReached).length === 10, { ...controlReached, seen: seenA });
-    console.log(`info: control, file:// by protocol command without the guard: ${controlReached[FILE_WAY] ? "the file was read" : "NOT read, so the guarded result for it shows nothing"} ${JSON.stringify(seenA)}`);
+    check("control, without the guard: every network way reaches a service on this computer, and a local file can be read by protocol command",
+      Object.entries(controlReached).filter(([way]) => way !== OWN_PROXY).every(([, reached]) => reached) && Object.keys(controlReached).length === 10, { ...controlReached, seen: seenA });
 
     // ── 4. Off ──
     const mapperPids = browserProcesses(mapper.profileDir).map(entry => entry.pid);
@@ -327,6 +325,10 @@ export async function runBrowserSuite(env: SuiteEnv): Promise<{ secrets: Record<
     // An experiment: what it finds is recorded and reported, not a condition of this run. The check is only that
     // every way was tried, with the guard and without, so that the record means something.
     check("experiment, the address guard: all ten ways were tried with and without it, and the result is recorded", Object.keys(guardedReached).length === 10 && Object.keys(controlReached).length === 10, { stillThrough: through });
+    check("the agent's own tool refuses a file:// address by itself, with the guard and without it",
+      [seenA, seenW].every(seen => (seen["tool"] as { refused?: boolean; contentRead?: boolean } | undefined)?.refused === true && (seen["tool"] as { contentRead?: boolean }).contentRead === false), { withoutGuard: seenA["tool"], withGuard: seenW["tool"] });
+    check("with the guard, a local file cannot be read by protocol command: both ways of asking are refused by AgEnD, in words",
+      guardedReached[FILE_WAY] === false && JSON.stringify(seenW["file"]).includes("Refused by AgEnD") && JSON.stringify(seenW["fileInNewTab"]).includes("Refused by AgEnD"), { file: seenW["file"], newTab: seenW["fileInNewTab"] });
     await warden.stop();
     check("after everything was turned off, nothing of the browsers listens or runs", JSON.stringify(listeningPorts()) === JSON.stringify([...baselinePorts, site.port, local.port].sort((a, b) => a - b))
       && ["scout", "mapper", "warden"].every(name => browserProcesses(join(dataDir, name, "profile")).length === 0), { listening: listeningPorts() });
