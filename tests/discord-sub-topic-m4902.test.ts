@@ -753,3 +753,21 @@ it("rejects a different native thread or channel in the same guild at admission 
     }
   } finally { box.close(); }
 });
+
+it("M-5028: /ctx typed in a sub-topic thread acts on its child, and a closed thread is no agent", async () => {
+  const { h, fm, issue, config, dispatch } = await slashRig();
+  expect(await issue()).toBe(t("subtopic.created"));
+  const child = Object.keys(config.instances).find(name => name !== "dev")!;
+  await vi.waitFor(() => expect(fm.discordChildren?.childOfThread("3", "discord")).toBe(child));
+  const ctx = vi.spyOn(fm.topicCommands, "getCtxText").mockResolvedValue("CTX");
+  const respond = vi.fn(async (_text: string) => undefined);
+  const base = dispatch.mock.calls[0]![0];
+  await fm.dispatchSlash({ ...base, command: "ctx", channelId: "3", respond }, "discord", h.adapter);
+  expect(ctx).toHaveBeenCalledWith(child);
+  expect(respond).toHaveBeenCalledWith("CTX");
+  // The same thread once closed: no live child, so the command says there is no active agent.
+  (fm.discordChildren as any).bindings.get(child).closed = true;
+  const closed = vi.fn(async (_text: string) => undefined);
+  await fm.dispatchSlash({ ...base, command: "ctx", channelId: "3", respond: closed }, "discord", h.adapter);
+  expect(closed).toHaveBeenCalledWith(t("classic.no_agent"));
+});
