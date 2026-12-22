@@ -419,6 +419,20 @@ fleet.yaml 頂層**。預設 `"builtin"`，也可用內嵌內容、`file:path` �
 `workflow` 與 `systemPrompt` 的相對檔案路徑以 instance 的 `working_directory`
 解析（#1314；只在舊的 fleet 目錄位置找得到的檔案目前仍會使用，並發出棄用警告）。
 
+### Antigravity：每個 Agent 自己的資料夾
+
+從 2.5 起，每個以權杖檔登入的 Antigravity Agent 都會在自己的資料夾執行（位於各 Agent 資料夾內的 `agy-home`，路徑為 `~/.agend/instances/<name>/agy-home/`），因此切換帳號時會保留原本的對話，不再開新對話（#5669）。只有登入檔（`antigravity-oauth-token`）仍透過符號連結與目前使用的帳號共用。帳號沒有 `antigravity-oauth-token` 檔（登入只存在系統鑰匙圈）、也還沒有自己資料夾的 Agent，會沿用原本的共用方式啟動，所以不會在未登入的狀態下啟動。
+
+更新後第一次啟動時，AgEnD 會把每個既有 Antigravity Agent 的對話複製到它自己的 `agy-home` 資料夾一次，並寫入 `.agend-migrated-v1` 標記。挑選對話時會優先採用 Agent 自己記錄的對話 ID（`agy-statusline.json`，沒有時用 `session-id`）。接著採用 Antigravity 自己為該工作資料夾記下的對話（`cache/last_conversations.json`，#5722），再不行就找該資料夾最新的對話：依開啟任何資料庫之前讀到的檔案時間排序（空的 `-wal` 檔不算），並略過子 Agent 對話。後面這兩步只在沒有其他 Antigravity Agent 共用這個工作資料夾時才會進行。共用的資料夾中，Agent 會從新對話開始，不會拿走另一個 Agent 的對話，原本有無法帶過來的對話時會附上一次交接說明。來源帳號資料夾嚴格唯讀：AgEnD 絕不會寫入、執行 WAL 檢查點、重新命名或刪除其中任何東西。
+
+在 #5722 之前、於 `2.5.0-beta.4` 搬移的 Agent，可能被先前的資料夾搜尋分到較舊的對話。當 Antigravity 為它的資料夾記下的是另一段對話時，AgEnD 會在 Agent 啟動時於它的主題裡發送一次提醒（#5723），不會自動幫你切換：
+
+> {0} 更新後可能接回了較舊的 Antigravity 對話：Antigravity 為它的資料夾記下的是另一段對話（{1}）。要切回去：先停止 {0}。在它的 Agent 資料夾（`~/.agend/instances/{2}`）裡，把 agy-home、agy-statusline.json 和 session-id 移到別處。在那裡新建 session-id 檔，內容寫 {1}。再啟動 {0}。啟動時 AgEnD 會把那段對話搬過來。
+
+這與 #5720 的手動處理方式相同：先停止 Agent，把 `~/.agend/instances/<name>` 裡的 `agy-home`、`agy-statusline.json` 和 `session-id` 移到別處，把來源帳號 `cache/last_conversations.json` 中對應的對話 ID 寫進新的 `session-id` 檔，再啟動 Agent，搬移就會以 `"source": "recorded"` 重新進行。
+
+會讀取 Antigravity 對話的外部工具（例如用量統計工具）請改讀各 Agent 的 `agy-home/conversations/` 資料夾（`~/.agend/instances/<name>/agy-home/conversations/`），而不是帳號資料夾。
+
 ### Active Decisions
 
 Fleet 啟動時預載最多 20 筆 active decisions，每筆內容截到 200 字元；daemon 再篩選

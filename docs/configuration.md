@@ -432,6 +432,20 @@ inline or loaded from a file; it is not delivered solely through MCP. Relative
 `workflow` and `systemPrompt` file paths resolve under the instance's
 `working_directory` (#1314; a file found only at the old fleet-directory location is still used, with a deprecation warning).
 
+### Antigravity: each agent's own folder
+
+In 2.5, each Antigravity agent signed in with a token file runs with its own data folder (`agy-home` inside its agent folder, `~/.agend/instances/<name>/agy-home/`), so switching its account keeps its conversation instead of starting a new one (#5669). Only the sign-in file (`antigravity-oauth-token`) stays shared with the active account, through a symlink. An agent whose account has no `antigravity-oauth-token` file (a sign-in kept only in the system keyring) and no folder of its own yet keeps the previous shared launch, so it never starts signed out.
+
+On the first start after updating, AgEnD copies each existing Antigravity agent's conversation into its own `agy-home` folder once and writes `.agend-migrated-v1`. It prefers the agent's recorded conversation ID (`agy-statusline.json`, else `session-id`). Next it takes the conversation Antigravity itself recorded for that working folder (`cache/last_conversations.json`, #5722), and otherwise the newest conversation for that folder, ranked on file times read before any database is opened (an empty `-wal` file doesn't count) and skipping subagent conversations. Those last two run only when no other Antigravity agent shares the working folder: in a shared folder the agent starts fresh rather than take another agent's conversation, with a one-time handover note when it had a conversation that couldn't be carried. The source account folder is strictly read-only: AgEnD never writes to, checkpoints, renames or deletes anything in it.
+
+An agent migrated on `2.5.0-beta.4`, before #5722, may have been given an older conversation by the earlier folder scan. When Antigravity's own record for its folder names a different conversation, AgEnD posts a one-time notice in the agent's topic when it starts (#5723), and changes nothing itself:
+
+> {0} may have resumed an older Antigravity conversation after the update: Antigravity's own record for its folder names another one ({1}). To go back to it: stop {0}; in its agent folder (`~/.agend/instances/{2}`), move agy-home, agy-statusline.json and session-id aside; create a new session-id file there containing {1}; then start {0}. AgEnD moves that conversation over when it starts.
+
+This matches the manual workaround in #5720: stop the agent, move `agy-home`, `agy-statusline.json` and `session-id` out of `~/.agend/instances/<name>`, write the conversation ID from the source account's `cache/last_conversations.json` into a new `session-id` file, and start the agent, so the migration runs again with `"source": "recorded"`.
+
+External tools that read Antigravity conversations (such as usage reporters) should read each agent's `agy-home/conversations/` folder (`~/.agend/instances/<name>/agy-home/conversations/`) rather than the account folder.
+
 ### Active Decisions
 
 Fleet startup snapshots up to 20 active decisions, with each content capped at
