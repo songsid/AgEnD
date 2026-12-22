@@ -670,7 +670,10 @@ function museApprovalBlock(screen: string[], top: number, bottom: number): { hea
     if (!options.every(row => MUSE_APPROVAL_OPT.test(row))) continue;
     const first = (options[0] ?? "").replace(/^[ \t]*[❯›⟩]?[ \t]*/, "");
     const second = options[1] ?? "";
-    if (options.length === 2) {
+    if (options.length === 2 && /^1\. Allow this stage once \(y\)[ \t]*$/.test(first)) {
+      // M-5301: a stage with nothing to remember (1.5.1, `echo x >> .git/config`).
+      if (!/^[ \t]*[❯›⟩]?[ \t]*2\. Abort the entire command \(esc\)[ \t]*$/.test(second)) continue;
+    } else if (options.length === 2) {
       if (!/^1\. Yes, proceed \(y\)[ \t]*$/.test(first)) continue;
       if (!/^[ \t]*[❯›⟩]?[ \t]*2\. No, and tell Muse Code what to do differently \(esc\)[ \t]*$/.test(second)) continue;
     } else if (/^1\. Yes, proceed \(y\)[ \t]*$/.test(first)) {
@@ -1086,7 +1089,8 @@ export function readMuseCachedCatalog(stateDir?: string): ModelOption[] | null {
  * M-5301: every other approval muse can draw. The 1.5.1 binary has five headers ("Would you like to run the following
  * command?", "… allow this network access?", "… file access?", "… tool action?", "… memory write?"); museApprovalBlock
  * knows the first, in the layouts captured so far. The older "Allow this tool?" is in no capture and not in that binary.
- * All of them are held and none is answered: their options differ, and the first may last ("always", "session").
+ * All of them are held and none is answered: their options differ, and the network one preselects "Yes, don't ask again
+ * this session" (tests/fixtures/muse-1.5.1/prompts-m5301).
  */
 const MUSE_ASK = /Would you like to |Approval request · |(?:Allow|Approve) this (?:tool|command)\b|1[.)]?[ \t]+(?:Allow|Approve)\b/i;
 const MUSE_ASK_HEADER = /^[ \t]*(?:Would you like to |Approval request · |(?:Allow|Approve) this (?:tool|command)\b)/i;
