@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadFleetConfigSource } from "../src/config.js";
 import { FleetManager } from "../src/fleet-manager.js";
+import { TmuxManager } from "../src/tmux-manager.js";
 
 const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
@@ -130,10 +131,38 @@ instances:
       const { fm, sent } = mixed(), done = fm.notifyInstancesRestarted("guild-1"); await vi.runAllTimersAsync(); await done;
       expect(sent).toEqual([{ on: "discord", chat: "guild-1", thread: "topic-general" }, { on: "telegram", chat: "-100200", thread: "1" },
         { on: "discord", chat: "guild-1", thread: "topic-worker" }, { on: "telegram", chat: "-100200", thread: "77" }]);
-      // Telegram isn't connected: its topics are not sent to Discord instead.
-      sent.length = 0; fm.worlds.delete("telegram");
-      const again = fm.notifyInstancesRestarted("guild-1"); await vi.runAllTimersAsync(); await again;
-      expect(sent.map(m => [m.on, m.thread])).toEqual([["discord", "topic-general"], ["discord", "topic-worker"]]);
     } finally { vi.useRealTimers(); }
+  });
+  /** The whole graceful restart, with agents, tmux and the CLI probes inert. */
+  async function restart(fm: any) {
+    vi.useFakeTimers(); const windows = vi.spyOn(TmuxManager, "listWindows").mockResolvedValue([]);
+    try {
+      Object.assign(fm, { configPath: "/unused", loadConfig: () => loadFleetConfigSource(MIXED), probeCliEnvs() {}, recordWorkingRestartIntent() {}, clearStatuslineWatchers() {},
+        startStatuslineWatcher() {}, reregisterClassicChannels() {}, stopInstancesInBatches: async () => {}, startInstanceUnattended: async () => true, startInstancesWithConcurrency: async () => {} });
+      for (const name of [...fm.daemons.keys()]) fm.daemons.set(name, { waitForIdle: async () => {} });
+      const done = fm.restartInstances(); await vi.runAllTimersAsync(); await done;
+    } finally { windows.mockRestore(); vi.useRealTimers(); }
+  }
+  const telegramTopics = [{ on: "telegram", chat: "-100200", thread: "1" }, { on: "telegram", chat: "-100200", thread: "77" }];
+  it("a graceful restart with the primary channel down: Telegram's agents are still told, and every agent gets its reminder", async () => {
+    const { fm, sent, adapters } = mixed();
+    fm.adapter = null; fm.adapters.delete("discord"); fm.worlds.delete("discord");
+    vi.mocked(fm.readyProgressAdapter).mockImplementation((id: any) => id === "telegram" ? adapters.telegram : undefined);
+    const reminded: unknown[] = [];
+    for (const name of ["worker", "worker-telegram"]) fm.instanceIpcClients.set(name, { connected: true, close: async () => {}, send: (m: any) => reminded.push([name, m.meta.chat_id, m.meta.thread_id]) });
+    const clear = fm.instanceIpcClients.clear; fm.instanceIpcClients.clear = () => {};       // the restarted agents' own links
+    try { await restart(fm); } finally { fm.instanceIpcClients.clear = clear; }
+    expect(sent).toEqual(telegramTopics);
+    expect(reminded).toEqual([["worker", "guild-1", "topic-worker"], ["worker-telegram", "-100200", "77"]]);
+  });
+  it("a graceful restart with Telegram registered but not ready: nothing is sent on it, or to Discord in its place", async () => {
+    const { fm, sent, adapters } = mixed();
+    vi.mocked(fm.readyProgressAdapter).mockRestore();                                       // the real readiness check
+    (adapters.discord as any).getHealthSnapshot = () => ({ isReady: true }); (adapters.telegram as any).getHealthSnapshot = () => ({ isReady: false });
+    expect(fm.worlds.has("telegram")).toBe(true);
+    await restart(fm);
+    expect(sent.filter(m => m.on === "telegram")).toEqual([]);
+    expect(sent.every(m => m.chat === "guild-1" && /^topic-/.test(m.thread ?? ""))).toBe(true);
+    expect(sent.map(m => m.thread)).toContain("topic-worker");
   });
 });

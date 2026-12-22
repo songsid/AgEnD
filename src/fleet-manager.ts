@@ -37147,12 +37147,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         await this.adapter.sendText(place.chatId, restartText, { threadId: place.threadId })
           .catch(e => this.logger.warn({ err: e }, "Failed to post restart completion notification"));
       }
-
-      await this.notifyInstancesRestarted(place.chatId);
     }
+    // On its own: a primary channel that is down doesn't silence the agents on another one. A fleet without chat has no topics to tell.
+    if (this.fleetConfig?.channels?.length || this.fleetConfig?.channel) await this.notifyInstancesRestarted(place?.chatId ?? "");
   }
 
-  /** Tell each agent's own topic, on its own connection and group (M-5200: a topic id means nothing in another channel's group). */
+  /** Tell each agent's own topic, on its own connection and group (M-5200: a topic id means nothing in another channel's group). The agents' reminder goes either way. */
   private async notifyInstancesRestarted(primaryChatId: string): Promise<void> {
     // Notify each instance's channel — staggered to avoid rate limit storm
     const instances = Object.entries(this.fleetConfig?.instances ?? {});
@@ -37170,9 +37170,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           ? "Fleet restart complete. Configuration changed — starting fresh session."
           : "Fleet restart complete. Continue from where you left off.";
 
-        // Its own connection only: getAdapterForInstance falls back to the primary one when the agent's is not up.
+        // Its own connection, once ready: getAdapterForInstance falls back to the primary one, and a world is registered before its login.
         const own = this.getInstanceAdapterId(name), chatId = this.getGroupIdForInstance(name);
-        const adapter = this.getWorldForInstance(name)?.adapter ?? (own && own === this.getPrimaryAdapterId() ? this.adapter : null);
+        const adapter = own ? this.readyProgressAdapter(own) : undefined;
         if (threadId && adapter && chatId) {
           adapter.sendText(chatId, msg, { threadId })
             .catch(e => this.logger.warn({ err: e, name, threadId }, "Failed to post per-instance restart notification"));
