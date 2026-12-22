@@ -10,6 +10,7 @@ import { Dialog } from "/assets/ui-dialog.js";
 import { toast } from "/assets/ui-toast.js";
 import { clockFormat } from "/assets/clock-text.js";
 
+import { tunnelText } from "./share-tunnel.js";
 import { DURATIONS, tp } from "/assets/page-share-strings.js";
 export { DURATIONS } from "/assets/page-share-strings.js";
 // M-5208: a Stop or a list read that failed. Here, not in the shared page-share-strings.js: a tab open across an update keeps that one.
@@ -26,7 +27,7 @@ const whenLong = (ms) => { try { return clockFormat({ month: "short", day: "nume
 /** What a refusal says (the host's `error` and `reason`). */
 export function refusalText(d) {
   const e = d && d.error;
-  if (e === "tunnel") return d.reason === "rate-limited" ? tp("e_rate") : tp("e_tunnel", d.reason || "unknown");
+  if (e === "tunnel") return d.reason === "rate-limited" ? tp("e_rate") : tunnelText(d.reason);
   return ["disabled", "duration", "too_many", "too_large", "page_gone", "message_gone", "not_an_agent_page"].includes(e) ? tp(`e_${e}`) : tp("failed");
 }
 

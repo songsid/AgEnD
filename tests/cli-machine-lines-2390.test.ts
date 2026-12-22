@@ -58,7 +58,7 @@ describe("#2390 follow-up: lines another program reads stay English", () => {
     { printed: "Updating AgEnD v${pkgVersion} → v${targetVersion} (its own installer)...", where: "src/cli.ts", reader: "src/update-launch.ts", pattern: "/Updating AgEnD v\\S+ → v(\\S+?)\\.\\.\\./" },
     { printed: "Updating AgEnD to ${tag}...", where: "src/cli.ts", reader: "src/update-launch.ts", pattern: "/Updating AgEnD to (\\S+?)\\.\\.\\./" },
     { printed: "systemd does not know ${name}", where: "src/service-activation.ts", reader: "src/update-launch.ts", pattern: "/systemd does not know /" },
-    { printed: 'console.log("Fleet not running.")', where: "src/cli.ts", reader: "templates/windows-shortcuts.ps1", pattern: "-match 'Fleet not running'" },
+    { printed: '? "Fleet not running."', where: "src/fleet-pid-signal.ts", reader: "templates/windows-shortcuts.ps1", pattern: "-match 'Fleet not running'" },
     { printed: 'console.log("Fleet not running. Start with: agend start")', where: "src/cli.ts", reader: "website/public/install-agend.ps1", pattern: "-match 'Fleet not running'" },
     { printed: "Setup page: ${pageUrl}", where: "src/cli.ts", reader: "website/public/install-agend.ps1", pattern: "'Setup page:\\s*(https?://\\S+)'" },
     { printed: "Setup code: ${formatSetupCode(started.code)}", where: "src/cli.ts", reader: "website/public/install-agend.ps1", pattern: "'Setup code:\\s*([A-Z2-7]{4}-[A-Z2-7]{4})'" },

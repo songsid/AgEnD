@@ -21,6 +21,7 @@ import { setupGuideUrl } from "./setup-guide.js";
 import { canonicalCliEntry, delayedSelfCommand } from "./cli-entry.js";
 import { dashboardLines, dashboardPort, webOnlyConfigFile } from "./next-steps.js";
 import { platformGeneralPlan } from "./platform-general.js";
+import { quickstartReload } from "./fleet-pid-signal.js";
 
 /** `agend restart` in 2 s, on this Node and this CLI (C5: never `sh -c agend …` through PATH): the service-aware
  *  restart — systemd unit, launchd job or detached hand-off (#2356; never the in-process `fleet restart --reload`). */
@@ -782,10 +783,7 @@ export async function runQuickstart(): Promise<void> {
         console.log(`  ${green("✓")} Updated ${FLEET_CONFIG_PATH}`);
 
         // Hot-reload if fleet is running
-        const pidPathUsers = join(DATA_DIR, "fleet.pid");
-        if (existsSync(pidPathUsers)) {
-          try { process.kill(parseInt(readFileSync(pidPathUsers, "utf-8").trim(), 10), "SIGHUP"); console.log(`  ${green("✓")} Fleet hot-reloaded.`); } catch { /* not running */ }
-        }
+        quickstartReload(join(DATA_DIR, "fleet.pid"), `  ${green("✓")} Fleet hot-reloaded.`);
 
         await maybeUpdateClassicBot(rl);
         printDone();
@@ -816,10 +814,7 @@ export async function runQuickstart(): Promise<void> {
             writeFileSync(FLEET_CONFIG_PATH, yaml.dump(config, { quotingType: '"', forceQuotes: false }));
             console.log(`  ${green("✓")} Updated ${FLEET_CONFIG_PATH}`);
             // A running fleet applies it now (its reconciliation starts the new General), as Add allowed users does.
-            const pidPathGeneral = join(DATA_DIR, "fleet.pid");
-            if (existsSync(pidPathGeneral)) {
-              try { process.kill(parseInt(readFileSync(pidPathGeneral, "utf-8").trim(), 10), "SIGHUP"); console.log(`  ${green("✓")} Fleet hot-reloaded.`); } catch { /* not running */ }
-            }
+            quickstartReload(join(DATA_DIR, "fleet.pid"), `  ${green("✓")} Fleet hot-reloaded.`);
           }
           await maybeUpdateClassicBot(rl);
           printDone();
