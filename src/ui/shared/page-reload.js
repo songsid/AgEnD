@@ -38,7 +38,8 @@ const NOTICES = { version: "pageReload.updated", gap: "pageReload.caughtUp" };
  * A composer that keeps unsent work: `id` (one per kind), `save()` → what to keep (JSON; null for nothing),
  * `restore(saved)`, `unsent()` → { text, files } — whether it holds text, and files (attached or uploading) — and
  * `who()` → who it is kept for (a string, or a promise of one; null: unknown), and optionally `whoNow()` — the same,
- * read as it saves, for a composer whose person can change while the page stays (the Hub's sign-in). #5160 leader: kept text comes back only
+ * read as it saves, for a composer whose person can change while the page stays (the Hub's sign-in), and `aside: true`: its
+ * text is also set aside while the page is in the background (M-5148, below). #5160 leader: kept text comes back only
  * to the same signed-in person — stored with that `who`, and handed back only when `who()` on the next page is the same;
  * otherwise (another person, a new sign-in, nobody known) it is dropped.
  */
@@ -72,6 +73,7 @@ export function registerDraftSource(source) {
   entry.whoReady = whoNow;
   const saved = carried?.drafts?.[source.id];
   if (saved !== undefined) handOver(entry, saved, carried.from);
+  if (source.aside === true) { holdAside(); void takeAside(entry); }
   return () => { if (sources.get(source.id) === entry) sources.delete(source.id); };
 }
 
@@ -277,9 +279,14 @@ const pageWindow = globalThis.window || globalThis;
 // #5163 review: a page the browser keeps alive (pagehide persisted: the back/forward cache) is not going — it keeps its
 // own text in memory and stores nothing, so the next page never takes a draft that page still holds. Shown again, it
 // takes back only the copy it stored itself (a reload of its own that was then undone), never a later page's.
-pageWindow.addEventListener?.("pagehide", (e) => { if (!(e && e.persisted)) keepForNextPage(); });
+pageWindow.addEventListener?.("pagehide", (e) => {
+  const going = !(e && e.persisted);
+  if (going) keepForNextPage();
+  leaveAside(going);
+});
 pageWindow.addEventListener?.("pageshow", (e) => {
   if (!(e && e.persisted)) return;
+  if ([...sources.values()].some(({ source }) => source.aside === true)) holdAside();
   goingFor = null;
   // A copy this page wrote (a reload of its own, undone) goes. One a later page wrote is that page's unsent text (it is
   // gone now): taken in as a reload's would be — its own composers get it through the owner checks, the rest is carried
@@ -301,4 +308,89 @@ pageWindow.addEventListener?.("pageshow", (e) => {
     const entry = sources.get(id);
     if (entry) handOver(entry, saved, from);
   }
+});
+
+// ── M-5148: text set aside while the page is in the background ──
+// A phone takes a background page's memory back without a word: no pagehide, so nothing above ran, and an app opened from
+// the Home Screen is a new tab with an empty sessionStorage. So when the page is hidden, the unsent text of a composer that
+// asks for it (`aside`) also goes to localStorage, and it is taken away again as the page is shown.
+// - Every page has its own copy, and holds a lock of the same name for as long as it lives (Web Locks: the browser lets go
+//   of it when the page is gone, however it went). A page that starts takes only the copies nobody holds, so a draft another
+//   open tab still has is never taken. A browser without locks sets nothing aside.
+// - The rules above hold: only to the same signed-in person's session, once, and nothing after the sign-in has ended — a
+//   page that hears that end removes every copy, and so does the sign-in page (signin.js: the same prefix).
+// - A tab the person closes or reloads says so (pagehide): its copy goes, and sessionStorage decides as before. The
+//   installed app keeps its copy: closing it is not closing a tab, and its next start has no sessionStorage.
+export const ASIDE_PREFIX = "agend.aside.v1.";
+export const ASIDE_MAX_AGE_MS = 7 * 86_400_000;      // the longest a public link's sign-in can last
+const asideKey = ASIDE_PREFIX + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+let asideHeld = false, asideFree = null, asideAsked = 0, asideEnds = false;
+
+const asideStorage = () => { try { return globalThis.localStorage || null; } catch { return null; } };
+const asideLocks = () => { const l = globalThis.navigator?.locks; return l && typeof l.request === "function" ? l : null; };
+const asideKeys = (st) => { const out = []; for (let i = 0; i < st.length; i++) { const k = st.key(i); if (k && k.startsWith(ASIDE_PREFIX)) out.push(k); } return out; };
+const installed = () => { try { return globalThis.matchMedia?.("(display-mode: standalone)")?.matches === true || globalThis.navigator?.standalone === true; } catch { return false; } };
+const dropAside = (key = asideKey) => { try { asideStorage()?.removeItem(key); } catch { /* storage blocked: nothing was kept */ } };
+/** A copy as stored, or null when it cannot be read. */
+function readAside(st, key) {
+  try { const v = JSON.parse(st.getItem(key)); return v && typeof v === "object" && typeof v.at === "number" && v.drafts && typeof v.drafts === "object" ? v : null; } catch { return null; }
+}
+/** Any page that loads, whoever it is for: a copy nobody came back for does not stay longer than this. */
+function sweepAside() {
+  const st = asideStorage();
+  if (!st) return;
+  try { for (const k of asideKeys(st)) { const v = readAside(st, k); if (!v || Date.now() - v.at > ASIDE_MAX_AGE_MS) st.removeItem(k); } } catch { /* storage blocked */ }
+}
+sweepAside();
+function dropAllAside() { const st = asideStorage(); if (!st) return; try { for (const k of asideKeys(st)) st.removeItem(k); } catch { /* storage blocked */ } }
+
+/** This page's lock, asked for once and held until the page leaves; nothing is set aside before it is granted. */
+function holdAside() {
+  const locks = asideLocks();
+  if (!locks || asideFree) return;
+  const turn = ++asideAsked, until = new Promise((free) => { asideFree = free; });
+  void Promise.resolve(locks.request(asideKey, () => { if (turn === asideAsked && asideFree) asideHeld = true; return until; }))
+    .catch(() => { if (turn === asideAsked) { asideHeld = false; asideFree = null; } });
+  if (!asideEnds && globalThis.AgendAuth?.onSessionEnd) { asideEnds = true; globalThis.AgendAuth.onSessionEnd(dropAllAside); }
+}
+/** The page is hidden: what its composers hold now, or nothing. */
+function setAside() {
+  const st = asideStorage();
+  if (!st || !asideHeld || sessionGone()) { dropAside(); return; }
+  const drafts = {};
+  for (const { source, who } of sources.values()) {
+    if (source.aside !== true || !who) continue;                      // nobody to keep it for: never kept
+    try { const v = source.save(); if (v !== null && v !== undefined) drafts[source.id] = { who, v }; } catch { /* this one is not kept */ }
+  }
+  if (!Object.keys(drafts).length) { dropAside(); return; }
+  try { st.setItem(asideKey, JSON.stringify({ at: Date.now(), drafts })); } catch { dropAside(); }   // full: no half-old copy
+}
+/** The page leaves. A page the browser may show again keeps its own text; its lock would keep it out of that cache. */
+function leaveAside(going) {
+  if (going && installed()) setAside(); else dropAside();
+  asideHeld = false;
+  if (asideFree) { asideFree(); asideFree = null; }
+}
+/** A composer has joined: the copies of pages that are gone, oldest first, each looked at by one page at a time. */
+async function takeAside(entry) {
+  const st = asideStorage(), locks = asideLocks();
+  if (!st || !locks) return;
+  const who = await entry.whoReady;
+  if (!who) return;                                                    // not known now: they wait for a page that knows
+  try {
+    for (const key of asideKeys(st).filter((k) => k !== asideKey).sort((a, b) => (readAside(st, a)?.at ?? 0) - (readAside(st, b)?.at ?? 0))) {
+      await locks.request(key, { ifAvailable: true }, (lock) => {
+        const { source } = entry;
+        if (!lock || sources.get(source.id) !== entry || st.getItem(key) === null) return;
+        const v = readAside(st, key), saved = v?.drafts[source.id], age = v ? Date.now() - v.at : 0;
+        st.removeItem(key);
+        if (!saved || saved.who !== who || age > ASIDE_MAX_AGE_MS || sessionGone()) return;
+        try { source.restore(saved.v, saved.who, key); } catch { /* a composer that changed shape: its text is lost, never the page */ }
+      });
+    }
+  } catch { /* storage or locks blocked meanwhile */ }
+}
+globalThis.document?.addEventListener?.("visibilitychange", () => {
+  if (!asideHeld) return;                                              // no composer that asks for it, or the page has left
+  if (globalThis.document.hidden) setAside(); else dropAside();
 });

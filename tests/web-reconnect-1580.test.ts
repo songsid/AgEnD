@@ -306,9 +306,11 @@ describe("the page leaving and coming back (pagehide / pageshow)", () => {
     expect([w.sources.length, w.fetched.length], "nothing left running").toEqual([1, 0]);
     s.resume();
     expect(w.sources.length).toBe(2);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(w.fetched.map(f => f.url), "M-5148: what was missed is asked for at once").toEqual(["/ui/poll?after="]);
     w.sources[1].frame("status", status);
     await vi.advanceTimersByTimeAsync(0);
-    expect(w.fetched.map(f => f.url)).toEqual(["/ui/poll?after="]);
+    expect(w.fetched.map(f => f.url), "and once more when the new stream listens").toEqual(["/ui/poll?after=", "/ui/poll?after=bb-0"]);
     s.close();
   });
   it("the app wires them: pagehide suspends, a pageshow from the back-forward cache resumes", () => {
