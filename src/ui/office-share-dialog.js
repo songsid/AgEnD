@@ -11,6 +11,7 @@ import { t, register } from "/assets/app-i18n.js";
 import { Dialog } from "/assets/ui-dialog.js";
 import { toast } from "/assets/ui-toast.js";
 import { clockFormat } from "/assets/clock-text.js";
+import { tunnelText } from "./share-tunnel.js";
 
 register("oshare", {
   en: {
@@ -23,7 +24,7 @@ register("oshare", {
     m15: "15 minutes", m30: "30 minutes", h1: "1 hour", h2: "2 hours", h4: "4 hours", h8: "8 hours", h24: "24 hours",
     e_disabled: "Office share links are off on this fleet (web.office_share.enabled: false).", e_office: "That office no longer exists.",
     e_duration: "That is longer than this fleet allows (web.office_share.max_hours).", e_too_many: "At most 10 share links can be open at once: revoke one first.",
-    e_rate: "Cloudflare is limiting new quick tunnels right now. Try again in a few minutes.", e_tunnel: "The share link's tunnel did not start ({0}). Try again later.",
+    e_rate: "Cloudflare is limiting new quick tunnels right now. Try again in a few minutes.",
     cardTitle: "Office share links", cardHint: "Read-only links to the live Office view, made from Fleet → Org chart → Office → Share…. Each ends at its time; revoke one to end it now.",
   },
   "zh-TW": {
@@ -36,7 +37,7 @@ register("oshare", {
     m15: "15 分鐘", m30: "30 分鐘", h1: "1 小時", h2: "2 小時", h4: "4 小時", h8: "8 小時", h24: "24 小時",
     e_disabled: "這個 Fleet 已關閉辦公室分享連結（web.office_share.enabled: false）。", e_office: "這間辦公室已不存在。",
     e_duration: "超過這個 Fleet 允許的時間（web.office_share.max_hours）。", e_too_many: "同時最多 10 個分享連結：先撤銷一個。",
-    e_rate: "Cloudflare 目前限制新的臨時通道，請過幾分鐘再試。", e_tunnel: "分享連結的通道沒有啟動（{0}），請稍後再試。",
+    e_rate: "Cloudflare 目前限制新的臨時通道，請過幾分鐘再試。",
     cardTitle: "辦公室分享連結", cardHint: "即時辦公室畫面的唯讀連結，可在 Fleet → 組織圖 → 辦公室 → 分享… 建立。每個連結到時間就結束；撤銷可立即結束。",
   },
 });
@@ -48,7 +49,7 @@ const when = (ms) => { try { return clockFormat({ month: "short", day: "numeric"
 /** What a refusal says (the host's `error` and `reason`). */
 export function refusalText(d) {
   const e = d && d.error;
-  if (e === "tunnel") return d.reason === "rate-limited" ? to("e_rate") : to("e_tunnel", d.reason || "unknown");
+  if (e === "tunnel") return d.reason === "rate-limited" ? to("e_rate") : tunnelText(d.reason);
   return ["disabled", "office", "duration", "too_many"].includes(e) ? to(`e_${e}`) : to("failed");
 }
 

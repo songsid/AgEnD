@@ -77,6 +77,7 @@ import { clearOwnUpdateMarker, clearUpdateMarker, markUpdateInProgress, setRecor
 import { describeSignalSource, forceAllowed, gateFleetControl, recordInstanceControl, withOrigin } from "./fleet-control-audit.js";
 import { takeUpdateLaunch } from "./update-selection-preflight.js";
 import { dropUpdateNpmBounds, npmAllowScripts, npmGlobalPrefix, withoutUpdateNpmBounds } from "./update-npm-env.js";
+import { notifyFleetReload, reloadFleetByPid, stopFleetByPid, stopServiceFleetByPid } from "./fleet-pid-signal.js";
 import { FLEET_STOP_TIMEOUT_MS, stopDetachedOwner, systemdStopTimeoutMs, detachedProcessStart, detachedProcessExited, type DetachedOwnerState } from "./fleet-stop-budget.js";
 import { fleetServiceOwner } from "./fleet-service-owner.js";
 import { retargetInstallLock } from "./install-lock.js";
@@ -573,14 +574,7 @@ registerBuildInfoCommand(program);
 registerAgentSecretCommand(program, DATA_DIR);
 
 function signalFleetReload(): void {
-  const pidPath = join(DATA_DIR, "fleet.pid");
-  try {
-    const pid = parseInt(readFileSync(pidPath, "utf-8").trim(), 10);
-    process.kill(pid, "SIGHUP");
-    console.log("Fleet manager notified to reload config.");
-  } catch {
-    console.log("Fleet manager not running. Config will be loaded on next start.");
-  }
+  notifyFleetReload(join(DATA_DIR, "fleet.pid"));   // M-5237: only a proven fleet is signalled
 }
 
 // === Fleet commands ===
@@ -791,34 +785,8 @@ fleet
       }
       return;
     }
-    {
-      const pidPath = join(DATA_DIR, "fleet.pid");
-      if (!existsSync(pidPath)) {
-        console.error("Fleet is not running (no PID file found)");
-        process.exit(1);
-      }
-      const pid = parseInt(readFileSync(pidPath, "utf-8").trim(), 10);
-      try {
-        process.kill(pid, "SIGTERM");
-      } catch {
-        console.error("Failed to send SIGTERM (process may have already exited)");
-        try { unlinkSync(pidPath); } catch {}
-        process.exit(1);
-      }
-      // Wait for process exit (up to 10 seconds)
-      const deadline = Date.now() + 10_000;
-      while (Date.now() < deadline) {
-        try {
-          process.kill(pid, 0);
-          await new Promise(r => setTimeout(r, 200));
-        } catch {
-          // Process exited
-          console.log("Fleet stopped");
-          return;
-        }
-      }
-      console.warn("Warning: fleet process still running after 10s");
-    }
+    const code = await stopFleetByPid(join(DATA_DIR, "fleet.pid"));   // M-5237: only a proven fleet is signalled
+    if (code) process.exit(code);
   });
 
 fleet
@@ -2437,19 +2405,8 @@ program
   .command("reload")
   .description("Hot-reload fleet.yaml and reconcile instance configuration")
   .action(async () => {
-    const pidPath = join(DATA_DIR, "fleet.pid");
-    if (!existsSync(pidPath)) {
-      console.error("Fleet is not running. Start with: agend start");
-      process.exit(1);
-    }
-    const pid = parseInt(readFileSync(pidPath, "utf-8").trim(), 10);
-    try {
-      process.kill(pid, "SIGHUP");
-      console.log("✓ Sent SIGHUP to fleet (PID " + pid + ") — config will be reloaded");
-    } catch {
-      console.error("Fleet process not found (PID " + pid + "). It may have crashed.");
-      process.exit(1);
-    }
+    const code = reloadFleetByPid(join(DATA_DIR, "fleet.pid"));   // M-5237: only a proven fleet is signalled
+    if (code) process.exit(code);
   });
 
 // === Install/Uninstall ===
@@ -2698,14 +2655,9 @@ program
       return;
     }
     if (!getServicePath()) {
-      // No service — try killing by PID
-      const pidPath = join(DATA_DIR, "fleet.pid");
-      if (existsSync(pidPath)) {
-        const pid = parseInt(readFileSync(pidPath, "utf-8").trim(), 10);
-        try { process.kill(pid, "SIGTERM"); console.log(`Stopped fleet (PID ${pid})`); } catch { console.log("Fleet not running."); }
-      } else {
-        console.log("No service installed and no running fleet found.");
-      }
+      // No service: the fleet fleet.pid names, once it is proven to be one (M-5237)
+      const code = stopServiceFleetByPid(join(DATA_DIR, "fleet.pid"), false);
+      if (code) process.exitCode = code;
       return;
     }
     const report = serviceStopReport(stopService());   // #2505: "unloading" is not stopped
@@ -2713,14 +2665,9 @@ program
       console.log(report.line);
       if (report.exitCode) process.exitCode = report.exitCode;
     } else {
-      // systemd/launchd failed (e.g. no D-Bus user session) — fallback to PID kill
-      const pidPath = join(DATA_DIR, "fleet.pid");
-      if (existsSync(pidPath)) {
-        const pid = parseInt(readFileSync(pidPath, "utf-8").trim(), 10);
-        try { process.kill(pid, "SIGTERM"); console.log(`Stopped fleet via PID (${pid}). Service manager unavailable.`); } catch { console.log("Fleet not running."); }
-      } else {
-        console.log("Service is not running or already stopped.");
-      }
+      // systemd/launchd failed (e.g. no D-Bus user session): the fleet fleet.pid names, once it is proven to be one (M-5237)
+      const code = stopServiceFleetByPid(join(DATA_DIR, "fleet.pid"), true);
+      if (code) process.exitCode = code;
     }
   });
 

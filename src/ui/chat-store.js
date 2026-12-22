@@ -60,7 +60,7 @@ const COMPACT_PAGE_LIMIT_MS = 11 * 60_000;
 export function createChatStore(deps) {
   const s = {
     resendOwner: null, resendBusy: new Set(), msgs: {}, drafts: {}, replies: {}, pendingFiles: {}, sending: {}, outgoing: {}, instanceStatus: {}, waking: {},
-    prompts: {}, workingSince: {}, stopping: {}, cancelling: {}, scrollMemo: {}, historyRead: new Set(), gapped: new Set(), allHidden: new Set(), rbBusy: new Set(),
+    prompts: {}, workingSince: {}, stopping: {}, cancelling: {}, scrollMemo: {}, historyRead: new Set(), historyLoaded: new Set(), historyFailed: new Set(), gapped: new Set(), allHidden: new Set(), rbBusy: new Set(),
     pollMine: readPollMine(),
     // #1823 (#1828 review): the server's clock minus this device's. A poll's deadline is the server's; a page whose clock
     // is a few seconds off would count a 10 s poll wrong. Only the server's explicit `clock` sets it (#1830 review): a
@@ -279,11 +279,15 @@ export function createChatStore(deps) {
   });
   /** One history answer into the store; `stale`: the keys it replaces (after a gap), or null. */
   function applyHistory(name, r, stale) {
+    recovered(name);                                   // M-5223: loaded, and an earlier failure is cleared on screen too
     if (typeof r.resendOwner === "string") s.resendOwner = r.resendOwner;
     // Kept even when the person has moved on: the store is page-lived, and the answer belongs to `name`.
     // #2848: a guest's chat whose every message is hidden from it (between agents): its empty chat says so.
     if (r.allHidden === true) s.allHidden.add(name); else s.allHidden.delete(name);
     for (const m of r.messages) liveReplies.message(m);
+    // M-5223: a page from the archive is on screen (a jump): the newest 200 beside it would leave a silent hole. They are
+    // read again as the reader comes back to the live end (loadNewer, backToLatest).
+    if (s.paging[name]?.detached) return;
     if (stale && s.gapped.has(name)) {
       s.gapped.delete(name);
       s.msgs[name] = R().mergeMessages((s.msgs[name] || []).filter((m) => !stale.has(msgKeyOf(m))), r.messages, 500);
@@ -302,6 +306,11 @@ export function createChatStore(deps) {
     s.historyRead.add(name);
     const request = {}; historyRequests.set(name, request);
     const current = () => historyRequests.get(name) === request;
+    // M-5223: a chat never read yet whose read fails says so (historyState), never as a new, empty chat. A chat already
+    // read keeps what it holds, and the next visit reads again.
+    const failed = () => { s.historyRead.delete(name); if (!s.historyLoaded.has(name)) s.historyFailed.add(name); };
+    const before = s.historyFailed.has(name);
+    if (before) changed(name, "history");                                   // a retry: "loading" while it is out
     // M-2260: after a gap, what this chat held when the read began may sit across a hole: the answer replaces it, and
     // only what arrived while the read was out (the live stream) is kept beside it — exactly what a reload would show.
     const stale = s.gapped.has(name) ? new Set((s.msgs[name] || []).map(msgKeyOf)) : null;
@@ -310,10 +319,12 @@ export function createChatStore(deps) {
       const r = (early && await early) || (signal?.aborted ? null : await api("GET", `/ui/history?instance=${encodeURIComponent(name)}&limit=${LIVE_HELD}`, undefined, signal));
       if (!current()) return false;
       if (signal?.aborted) { s.historyRead.delete(name); return false; }
-      if (!r || !Array.isArray(r.messages)) { s.historyRead.delete(name); return true; }
+      if (!r || !Array.isArray(r.messages)) { failed(); return true; }
       applyHistory(name, r, stale);
-    } catch { if (current()) s.historyRead.delete(name); /* the live stream still works; the next visit tries again */ }
-    finally { if (current()) historyRequests.delete(name); }
+    } catch { if (current()) { if (signal?.aborted) s.historyRead.delete(name); else failed(); } /* the live stream still works; Retry or the next visit tries again */ }
+    finally {
+      if (current()) { historyRequests.delete(name); if (before || s.historyFailed.has(name)) changed(name, "history"); }
+    }
     void lease;
     return true;
   }
@@ -853,13 +864,21 @@ export function createChatStore(deps) {
     // reveal); without one, the hold ends with the lookup. Its own merge keeps the full window regardless.
     const token = own || {};
     holdQuote(name, token);
+    let moved = false;                                 // M-5223: the list was replaced while this read was out
     try {
       if (!s.paging[name]?.detached) {
+        const list = listOf(name);
         const r = await api("GET", `/ui/history?instance=${encodeURIComponent(name)}&limit=500`);
-        if (r && Array.isArray(r.messages)) { s.msgs[name] = R().mergeMessages(s.msgs[name], r.messages, Math.max(capOf(name), 500)); settleOutgoing(name); changed(name, "msgs"); }
+        // Another jump's page, Jump to latest or a gap put a new list there: this answer is not for
+        // it, and this older lookup does not replace it either. A lookup that found nothing changed no list.
+        moved = listOf(name) !== list;
+        if (!moved && !s.paging[name]?.detached && r && Array.isArray(r.messages)) {
+          s.msgs[name] = R().mergeMessages(s.msgs[name], r.messages, Math.max(capOf(name), 500)); settleOutgoing(name); changed(name, "msgs");
+          if (!s.gapped.has(name)) recovered(name);
+        }
       }
       // M-3272: past the newest 500 — the archive's page around it (a search or pin jump to an older message).
-      if (!has()) await loadAround(name, key);
+      if (!moved && !has()) await loadAround(name, key);
     } catch { /* the jump says it is not there */ }
     const found = has();
     if (!found || !own) quoteSettled(name, token, false);
@@ -881,6 +900,13 @@ export function createChatStore(deps) {
   const pageGen = new Map();
   const genOf = (name) => pageGen.get(name) ?? 0;
   const bumpGen = (name) => { pageGen.set(name, genOf(name) + 1); return genOf(name); };
+  /**
+   * M-5223: which list a chat holds: another one after a jump's page, Jump to latest or a gap. Not the generation above:
+   * that moves with a jump that found nothing too, which leaves the list as it is.
+   */
+  const listGen = new Map(); let gaps = 0;
+  const newList = (name) => listGen.set(name, (listGen.get(name) ?? 0) + 1);
+  const listOf = (name) => `${gaps}-${listGen.get(name) ?? 0}`;
   const stale = (name, gen, p) => genOf(name) !== gen || s.paging[name] !== p;
   /**
    * How many messages a chat holds: SCREEN_MAX once the reader has paged back; while they read up the live chat, 500;
@@ -957,17 +983,23 @@ export function createChatStore(deps) {
     const p = pagingOf(name);
     s.msgs[name] = R().mergeMessages([], r.messages, Infinity);
     p.olderMore = r.olderMore === true; p.detached = r.newerMore === true; p.held = [];
+    newList(name);
     changed(name, "msgs");
+    recovered(name);
     return true;
   }
+  /** M-5223: a jump read this chat's messages after its first read had failed: nothing is missing any more. */
+  function recovered(name) { s.historyLoaded.add(name); if (s.historyFailed.delete(name)) changed(name, "history"); }
+  /** M-5223: "failed" — this chat's history could not be read; "loading" — it is being read again; "" otherwise. */
+  function historyState(name) { return !s.historyFailed.has(name) ? "" : historyRequests.has(name) ? "loading" : "failed"; }
   /** Jump to latest while scrolled back past an unloaded newest end: the live chat again, as a first visit reads it. */
   async function backToLatest(name) {
     const p = s.paging[name];
     if (!p?.detached) return false;
     const held = p.held || [];
-    bumpGen(name);
+    bumpGen(name); newList(name);
     delete s.paging[name];
-    s.historyRead.delete(name);
+    s.historyRead.delete(name); s.historyLoaded.delete(name);   // M-5223: only the held ones are left, so a failed read says so
     s.msgs[name] = R().mergeMessages([], held, 500);
     changed(name, "msgs");
     await openHistory(name);
@@ -1089,6 +1121,7 @@ export function createChatStore(deps) {
    */
   function onGap() {
     for (const name of new Set([...Object.keys(s.msgs), ...s.historyRead])) { s.historyRead.delete(name); s.gapped.add(name); }
+    gaps++;
     s.paging = {};                         // M-3272: read again as a first visit — scroll-back starts over from the newest
     for (const name of pageGen.keys()) bumpGen(name);   // #4103 review F1: a page in flight belongs to the list a gap replaces
     for (const name of shown()) void openHistory(name);
@@ -1128,6 +1161,6 @@ export function createChatStore(deps) {
     uploadFile, send, sendQuickReply, sendReview, forgetReview, retryOutgoing, resendMessage, canResend, deleteOutgoing, cancelOutgoing, putBackOutgoing, threadRows, addFiles, removeFile, attachPastedText, fileBackAsText, isPasted, setDraft,
     startReply, clearReply, findQuoted, loadOlder, loadNewer, loadAround, backToLatest, pagingState, addToDraft, captureDraft, draftCurrent, clearCapturedDraft, acceptDraft,
     cancelReply, isUser, runCommand, dismissCommand, commandFree, reloadModelMenu,
-    allHidden: (name) => s.allHidden.has(name),
+    allHidden: (name) => s.allHidden.has(name), historyState,
   };
 }
