@@ -451,8 +451,12 @@ export async function settle(turns = 4) {
 
 /** Settle while `pending()` holds, for up to `ms` of real time (monotonic clock), `turns` macrotask turns at a time. A fixed
  *  count of settles (e.g. 40 × settle(4)) is only tens of ms and runs out on a loaded host before the page catches up (M-5107);
- *  a time budget doesn't. The caller still asserts the end state, so a page that never gets there still fails. */
+ *  a time budget doesn't. Still pending at the deadline throws (Prism, #5739): a page that never gets there fails here, never
+ *  silently into assertions that might pass on what was already on screen. */
 export async function settleWhile(pending: () => unknown, turns = 4, ms = 2000) {
   const end = performance.now() + ms;
-  while (pending() && performance.now() < end) await settle(turns);
+  while (pending()) {
+    if (performance.now() >= end) throw new Error(`settleWhile: still pending after ${ms} ms (${String(pending).slice(0, 160)})`);
+    await settle(turns);
+  }
 }
