@@ -2257,10 +2257,13 @@ body.side-resizing, body.side-resizing * { cursor: col-resize !important; user-s
 .u-cg-toggle:hover { color: var(--text); }
 .u-cgroup.is-collapsed > .u-cg-head { padding-bottom: 7px; }
 .u-crow.is-one { flex-direction: row; align-items: center; gap: var(--s-3); }
-.u-crow.is-one > .u-crow-head { flex: 0 0 32%; min-width: 0; }
+/* M-5121: never so narrow that the controls leave the name one letter (a ~334px panel read "c…", "vict…"): room for about
+   8 characters of name beside the head's controls — the ⓘ (18px), the clock (13px) and their gaps; with ↻ (26px) below.
+   Every row of a group gets the same basis, so their meters still line up. */
+.u-crow.is-one > .u-crow-head { flex: 0 0 max(32%, calc(8ch + 43px)); min-width: 0; }
 /* Keep the percent and reset columns aligned with expanded rows across all groups; keep the head compact so the bar has room. */
 .u-crow.is-one:has(.u-account-refresh) { gap: 6px; }
-.u-crow.is-one > .u-crow-head:has(.u-account-refresh) { flex-basis: 34%; gap: 3px; }
+.u-crow.is-one > .u-crow-head:has(.u-account-refresh) { flex-basis: max(34%, calc(8ch + 66px)); gap: 3px; }
 .u-crow.is-one > .u-crow-head .u-crow-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .u-crow.is-one .u-plan { display: none; }   /* one line: the name gets the room; the plan is in the full rows */
 /* M-3288: one line — the cached mark is a clock (its words the tooltip and read aloud), so the name and the ⓘ keep room
@@ -2271,6 +2274,35 @@ body.side-resizing, body.side-resizing * { cursor: col-resize !important; user-s
 .u-crow.is-one .u-crow-stale-text { display: none; }
 .u-crow.is-one .u-cm { grid-template-columns: var(--u-cm-tag) minmax(0, 1fr) 2.9em var(--u-cm-reset); }   /* 「5小時」 whole */
 .u-crow.is-one > .u-cm, .u-crow.is-one > .u-crow-note { flex: 1 1 0; min-width: 0; }
+/* M-5121 (the leader's ruling A): where a one-line row is too narrow for the name's floor, its window's tag, percent and
+   reset AND a bar of 24px, the bar goes — in that row only. The percent keeps its warn/crit colour and is read out as
+   before (the bar has no text). The tag then takes the room its text needs (a model's name whole, "Sonnet") and the
+   name the rest; the reset keeps its column at the row's end, so percents and resets still line up. Each row switches
+   at its own width, in em of its own text size (13px on a desk, 14px on a phone, times the text-size setting; the px
+   of the controls folded in at 13px): EN 22.4em, or 23.8em for a login bound by a model's window (its 3.6em column);
+   zh-TW (wider tag and reset) 24.1em / 25.1em. So the 390px phone keeps its bars, except where one would be under 24px. */
+.u-crow.is-one { container: u-one / inline-size; font-size: var(--fs-sm); }   /* the queries' em: the row's own text size */
+@container u-one (max-width: 22.4em) {
+  .u-crow.is-one:not(.has-models) > .u-crow-head, .u-crow.is-one:not(.has-models) > .u-crow-head:has(.u-account-refresh) { flex: 1 1 0; min-width: 0; }
+  .u-crow.is-one:not(.has-models) > .u-cm { flex: none; grid-template-columns: auto 2.9em var(--u-cm-reset); gap: 3px; }
+  .u-crow.is-one:not(.has-models) .u-cm-bar { display: none; }
+}
+@container u-one (max-width: 23.8em) {
+  .u-crow.is-one.has-models > .u-crow-head, .u-crow.is-one.has-models > .u-crow-head:has(.u-account-refresh) { flex: 1 1 0; min-width: 0; }
+  .u-crow.is-one.has-models > .u-cm { flex: none; grid-template-columns: auto 2.9em var(--u-cm-reset); gap: 3px; }
+  .u-crow.is-one.has-models .u-cm-bar { display: none; }
+}
+@container u-one (max-width: 24.1em) {
+  :lang(zh) .u-crow.is-one:not(.has-models) > .u-crow-head, :lang(zh) .u-crow.is-one:not(.has-models) > .u-crow-head:has(.u-account-refresh) { flex: 1 1 0; min-width: 0; }
+  :lang(zh) .u-crow.is-one:not(.has-models) > .u-cm { flex: none; grid-template-columns: auto 2.9em var(--u-cm-reset); gap: 3px; }
+  :lang(zh) .u-crow.is-one:not(.has-models) .u-cm-bar { display: none; }
+}
+@container u-one (max-width: 25.1em) {
+  :lang(zh) .u-crow.is-one.has-models > .u-crow-head, :lang(zh) .u-crow.is-one.has-models > .u-crow-head:has(.u-account-refresh) { flex: 1 1 0; min-width: 0; }
+  :lang(zh) .u-crow.is-one.has-models > .u-cm { flex: none; grid-template-columns: auto 2.9em var(--u-cm-reset); gap: 3px; }
+  :lang(zh) .u-crow.is-one.has-models .u-cm-bar { display: none; }
+}
+
 @media (pointer: coarse) { .u-cg-toggle { width: var(--tap); height: var(--tap); margin-block: calc((24px - var(--tap)) / 2); } }
 .u-crow { display: flex; flex-direction: column; gap: 3px; width: 100%; min-width: 0; padding: 6px var(--s-3); border: 0; border-top: 1px solid var(--border);
   background: transparent; color: inherit; font: inherit; line-height: 1.3; text-align: left; cursor: pointer; }
