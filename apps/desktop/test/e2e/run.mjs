@@ -385,7 +385,7 @@ async function browserSuite(display) {
     mcpCli: path.join(desktop, "node_modules", "@playwright", "mcp", "cli.js"),
     check: (name, ok, info) => check(`[agent browser] ${name}`, ok, info),
   });
-  return { secrets: result.secrets, scratch };
+  return { secrets: result.secrets, scratch, extraRoots: result.extraRoots };
 }
 
 /** Which suites this run does: the words in /out/suites, which the wrapper writes; both when it wrote none. */
@@ -454,7 +454,7 @@ try {
     check("the agent browsers' secrets to look for are real: one per session, 43 characters each", real.length >= 3 && new Set(real).size === real.length && real.every(value => /^[A-Za-z0-9_-]{43}$/.test(value)), { count: real.length });
     if (real.length === 0) throw new Error("without the real secrets, a clean scan would prove nothing");
     // Everything the agent browsers wrote: their profiles and logs. The config files were deleted at Off, and must be gone.
-    cleanRoots.push(browser.scratch);
+    cleanRoots.push(browser.scratch, ...browser.extraRoots);
     check("no agent's config file is left behind after Off", !filesUnder(browser.scratch).some(file => file.endsWith("playwright-mcp.json")));
   }
 

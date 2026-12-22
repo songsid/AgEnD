@@ -32,9 +32,12 @@ export class McpClient {
     });
   }
 
-  /** `node <playwright-mcp cli> --config <configPath>`, with an environment that holds no secret. */
-  static async start(node: string, cli: string, configPath: string, env: Record<string, string>): Promise<McpClient> {
-    const child = spawn(node, [cli, "--config", configPath], { env, stdio: ["pipe", "pipe", "pipe"] });
+  /**
+   * `node <playwright-mcp cli> --config <configPath>`, with an environment that holds no secret. `cwd` is where the
+   * server keeps whatever it writes by itself; the test gives it a folder that the secret scan covers.
+   */
+  static async start(node: string, cli: string, configPath: string, env: Record<string, string>, cwd: string): Promise<McpClient> {
+    const child = spawn(node, [cli, "--config", configPath], { env, cwd, stdio: ["pipe", "pipe", "pipe"] });
     const client = new McpClient(child);
     await client.#request("initialize", { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "agend-desktop-e2e", version: "0" } }, 30_000);
     client.#notify("notifications/initialized", {});
