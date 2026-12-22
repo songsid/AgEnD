@@ -144,6 +144,19 @@ anywhere else. It needs the repository built (`npm ci && npm run build` at the r
 npm run test:e2e  # test/e2e/docker-run.sh; results and screenshots in out/e2e/
 ```
 
+The agent-browser suite drives a real Chromium, which is not in the repository. It is the build that the pinned
+Playwright MCP is made for (Chrome for Testing 159.0.8154.6, Playwright's Chromium 1255). Download it once, check
+it, and unpack it into the ignored folder `.browsers/`:
+
+```sh
+curl -fL -o chrome-linux64.zip https://cdn.playwright.dev/builds/cft/159.0.8154.6/linux64/chrome-linux64.zip
+echo "370601106c1b5619aae5f06f7a3fdc60836486135934779461e2a208d777f596  chrome-linux64.zip" | sha256sum -c
+mkdir -p .browsers/chromium-1255 && unzip -q chrome-linux64.zip -d .browsers/chromium-1255
+```
+
+`npm run test:e2e -- shell` runs the window suite alone and needs no Chromium; `-- browser` runs the agent-browser
+suite alone.
+
 The container has no network but loopback and none of this computer's home. It sees only the built parts the run
 reads, read-only, and can write only to `out/e2e/`. It has no capabilities and is removed when the run ends.
 
