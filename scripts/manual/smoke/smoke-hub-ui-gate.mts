@@ -210,8 +210,8 @@ async function overflowSelfTest(page: any): Promise<void> {
 /**
  * M-5221: a member's own Fleet row after a refused revoke. The refusal is one more sentence on a row that already holds the
  * name, the status and the menu; at phone width it once squeezed the name to nothing and pushed the menu off the screen.
- * This rig mounts no pairing notices, so the page is told the Hub offers them (which draws the menu), and the revoke is
- * answered 409 in the browser: nothing is revoked.
+ * This rig stores no Fleet and mounts no pairing notices, so the browser is given one Fleet row and told the Hub offers them
+ * (which draws the menu), and the revoke is answered 409 there: nothing is revoked.
  */
 const REFUSED_RUNS: Array<{ c: Case; width: number }> = [{ c: ALL[0]!, width: 1366 }, { c: ALL[4]!, width: 390 }, { c: ALL[7]!, width: 390 }, { c: ALL[5]!, width: 360 }];
 async function refusedRevoke({ c, width }: { c: Case; width: number }): Promise<void> {
@@ -221,7 +221,7 @@ async function refusedRevoke({ c, width }: { c: Case; width: number }): Promise<
     const patch = (path: string, change: (body: any) => void) => page.route(`**${path}`, async (route: any) => {
       const response = await route.fetch(), json = await response.json(); change(json); await route.fulfill({ response, json }); });
     await patch("/hub/v1/session", (b) => { if (!b.features.includes("quick-pairing-v1")) b.features.push("quick-pairing-v1"); });
-    await patch("/hub/v1/me/fleets", (b) => { for (const f of b.fleets) f.label = "Laptop in the release engineering lab 示範長名稱筆電"; });
+    await patch("/hub/v1/me/fleets", (b) => { b.fleets = [{ id: fleetId, label: "Laptop in the release engineering lab 示範長名稱筆電", generation: 1, version: null, versionState: "unknown", connected: true, ownerManage: true }]; });
     let asked = 0;
     await page.route("**/hub/v1/fleets/*/revoke", (route: any) => { asked++; return route.fulfill({ status: 409, contentType: "application/json", body: '{"error":"conflict"}' }); });
     await page.goto(origin + "/ui/hub/exposures");
@@ -239,7 +239,10 @@ async function refusedRevoke({ c, width }: { c: Case; width: number }): Promise<
     await menu.click({ timeout: 3000 }).catch(() => {});
     check(`${tag}:retry`, await page.getByRole("menuitem").count() > 0);
     check(`${tag}:no-errors`, errs.length === 0, errs);
-  } catch (e) { check(`${tag}:reached`, false, String((e as Error).message).slice(0, 400)); }
+  } catch (e) {
+    await page.screenshot({ path: join(OUT, `${tag.replace(":", "-")}-stuck.png`), fullPage: true }).catch(() => {});
+    check(`${tag}:reached`, false, String((e as Error).message).slice(0, 400));
+  }
   finally { await ctx.close(); }
 }
 
