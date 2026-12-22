@@ -21,8 +21,13 @@ const claude = (id: string, s: number, w: number, extra: Record<string, unknown>
   profile: id, status: "ok", plan: "Max (20x)", metrics: [pct("Session", "usage.metric.session", s, 5 * H, 2), pct("Weekly", "usage.metric.weekly", w, 168 * H, 96)], ...extra });
 // The reported shape: six Claude logins, 4–11 characters; the longest also stale (its clock shows).
 const STALE = { stale: true, staleCause: "expired", cachedAt: ago(40), hint: "Sign in again" };
-const NAMES = ["vincentwong", "marisol", "quinlan", "cassidy", "rowan", "ada4"];
-const PROVIDERS = NAMES.map((n, i) => claude(n, 10 + i * 9, 20 + i * 11, n === "vincentwong" ? STALE : {}));
+// "hollis" is bound by a model's window (its most used one is model-scoped: the row is .has-models; Prism r2).
+const NAMES = ["vincentwong", "marisol", "quinlan", "cassidy", "rowan", "ada4", "hollis"];
+const MODEL = { type: "percent", label: "Sonnet (weekly)", labelI18n: { key: "usage.metric.named_weekly", args: ["Sonnet"] }, scope: "model", used: 88, windowMs: 168 * H, resetsAt: soon(50) };
+const PROVIDERS = NAMES.map((n, i) => {
+  const p = claude(n, 10 + i * 9, 20 + i * 9, n === "vincentwong" ? STALE : {});
+  return n === "hollis" ? { ...p, metrics: [...p.metrics, MODEL] } : p;
+});
 const results: Array<{ name: string; ok: boolean; failed: string[]; rows?: unknown }> = [];
 
 const MEASURE = `(() => {
@@ -40,19 +45,33 @@ const MEASURE = `(() => {
     if (!row.querySelector(".u-account-refresh") || !shown(row.querySelector(".u-account-refresh"))) bad.push("↻ not in view");
     var tip = row.querySelector(".u-agents-tip .info-tip-btn"); if (!tip || !shown(tip)) bad.push("ⓘ not in view");
     if (row.classList.contains("is-stale")) { var st = row.querySelector(".u-crow-stale"); if (!st || !shown(st)) bad.push("clock not in view"); }
-    [].forEach.call(row.querySelectorAll(".u-cm-pct"), function (e) { if (e.scrollWidth > e.clientWidth + 0.5 || !shown(e)) bad.push("percent clipped (" + e.textContent + ")"); });
-    var reset = row.querySelector(".u-cm-reset"); if (reset && !shown(reset)) bad.push("reset not in view");
+    var pctEl = row.querySelector(".u-cm-pct");
+    if (!pctEl || !shown(pctEl) || pctEl.scrollWidth > pctEl.clientWidth + 0.5) bad.push("percent missing or clipped (" + (pctEl ? pctEl.textContent : "none") + ")");
+    var reset = row.querySelector(".u-cm-reset");
+    if (!reset || !shown(reset) || !/\S/.test(reset.textContent || "") || reset.scrollWidth > reset.clientWidth + 0.5) bad.push("reset missing or cut");
+    // The reset sits at the row's end and the percent just before it (no empty column between: Prism r2).
+    if (pctEl && reset) { var gapPx = reset.getBoundingClientRect().left - pctEl.getBoundingClientRect().right; if (gapPx > 6) bad.push("percent and reset " + Math.round(gapPx) + "px apart"); }
     // The leader's ruling A: a row too narrow for a bar drops it (the percent, tag and reset stay); a bar that shows is >= 24px.
+    // The bar is hidden exactly where the row's content is at most 299px (EN) or 321px (zh-TW) — the container query's
+    // own measure — and a bar that shows is at least 24px (Prism r2).
+    var rs = getComputedStyle(row), content = R.width - parseFloat(rs.paddingLeft) - parseFloat(rs.paddingRight);
+    var zh = /^zh/.test(document.documentElement.lang || ""), narrow = content <= (zh ? 321 : 299) + 0.5;
     var bar = row.querySelector(".u-cm-bar"), barShown = !!bar && getComputedStyle(bar).display !== "none";
+    if (narrow && barShown) bad.push("bar shown in a " + Math.round(content) + "px row");
+    if (!narrow && !barShown) bad.push("bar hidden in a " + Math.round(content) + "px row");
     if (barShown && bar.getBoundingClientRect().width < 24) bad.push("bar under 24px (" + Math.round(bar.getBoundingClientRect().width) + ")");
-    var tag = row.querySelector(".u-cm-tag"); if (!tag || !shown(tag) || tag.scrollWidth > tag.clientWidth + 0.5) bad.push("window tag not whole");
+    // The window's tag whole; a model's name may end in "…" when longer, whole in the meter's tooltip.
+    var tag = row.querySelector(".u-cm-tag"), models = row.classList.contains("has-models");
+    if (!tag || !shown(tag) || !/\S/.test(tag.textContent || "")) bad.push("tag missing");
+    else if (tag.scrollWidth > tag.clientWidth + 0.5 && !(models && (row.querySelector(".u-cm").getAttribute("title") || "").indexOf(tag.textContent) >= 0)) bad.push("tag cut (" + tag.textContent + ")");
+    if (text === "hollis" && !models) bad.push("the model-bound row is not .has-models");
     var parts = [].slice.call(row.querySelectorAll(".u-crow-name, .u-agents-tip, .u-account-refresh, .u-crow-stale, .u-cm-tag, .u-cm-bar, .u-cm-pct, .u-cm-reset")).filter(shown);
     for (var i = 0; i < parts.length; i++) for (var j = i + 1; j < parts.length; j++) {
       var a = parts[i].getBoundingClientRect(), b = parts[j].getBoundingClientRect(), ox = Math.min(a.right, b.right) - Math.max(a.left, b.left), oy = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
       if (ox > 0.5 && oy > 0.5 && !parts[i].contains(parts[j]) && !parts[j].contains(parts[i])) bad.push(parts[i].className.split(" ")[0] + " overlaps " + parts[j].className.split(" ")[0]);
     }
     var cm = row.querySelector(".u-cm"); if (cm) starts.push(Math.round(cm.getBoundingClientRect().left));
-    out.push({ name: text, chars: chars, room: room, row: Math.round(R.width), bar: barShown ? Math.round(bar.getBoundingClientRect().width) : 0, bad: bad });
+    out.push({ name: text, chars: chars, room: room, row: Math.round(R.width), content: Math.round(content), narrow: narrow, bar: barShown ? Math.round(bar.getBoundingClientRect().width) : 0, bad: bad });
   });
   var aligned = starts.every(function (x) { return Math.abs(x - starts[0]) <= 1; });
   return { rows: out, aligned: aligned, starts: starts, wide: document.documentElement.scrollWidth > document.documentElement.clientWidth };

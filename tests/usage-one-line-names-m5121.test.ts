@@ -28,6 +28,10 @@ it("a row too narrow for a bar drops it (ruling A): one-line rows only, the perc
     expect(block).toMatch(/grid-template-columns: var\(--u-cm-tag\) 2\.9em var\(--u-cm-reset\)/);
   }
   expect(zh.slice(0, zh.indexOf("\n}"))).toMatch(/:lang\(zh\) \.u-crow\.is-one \.u-cm-bar/);
+  // Prism r2: a model-bound row (.has-models, whose four-track rule comes later at equal specificity) takes the narrow
+  // three tracks too.
+  for (const block of [en, zh]) expect(block).toMatch(/\.u-crow\.is-one\.has-models > \.u-cm \{ flex: none; grid-template-columns: var\(--u-cm-tag\) 2\.9em var\(--u-cm-reset\)/);
+  expect(CSS.indexOf(".u-crow.has-models .u-cm {"), "the four-track rule").toBeGreaterThan(CSS.indexOf("@container u-one (max-width: 321px)"));
   // Nowhere else is the bar hidden: full and every-window rows keep it.
   expect(CSS.match(/\.u-cm-bar \{ display: none; \}/g)?.length).toBe(2);
 });
