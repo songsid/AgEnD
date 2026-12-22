@@ -437,7 +437,7 @@ Claude Code、Antigravity 或 Grok instance 的聊天可以在它每則回覆上
 - **外觀**：Agent 工作時是一行收合的即時摘要——目前步驟 · N 個工具 · 已經過的時間——點開是步驟列表（最新一步加粗）；回覆送出後縮成一行「工具歷程 · 用了 N 個工具」和這段工作花的時間，放在回覆上方。展開後兩者列出同樣交錯的步驟：思考、中途說的話和工具呼叫。重新載入後每則回覆仍只有一個區塊。沒有可顯示步驟的回合沒有區塊，只有標點的文字——例如 Claude Code 呼叫 `reply` 之後留下的單獨一個 `.`——不算步驟。
 - **即時**：靠串流的步驟通知；頁面的串流退回輪詢時，每 4 秒輪詢一次；有新訊息也會立刻讀一次。沒有聊天開著就不讀。
 - **步驟屬於哪一則回覆**，是依對話紀錄裡既有的 id 判斷（開啟這一輪的訊息 id，以及每次 `reply` 呼叫回傳的 id），不靠時間推測。需要靠回覆文字、時間，或只能靠回合對應的區塊，會在區塊裡標明；完全對不上的回合會獨立顯示，不會亂猜。只保留最新 800 個步驟，較早的回覆可能沒有區塊。歷程是從對話紀錄讀出來的，所以不受頻道進度訊息只保留最近 8 行的限制（該訊息和它的 `tool_progress` 設定維持原樣）。
-- **思考**有自己的開關 `web.log_thinking`，**預設關閉**（**設定 → 網頁儀表板**；開啟需 fleet admin 確認）。關閉時完全不讀，AgEnD 也不會動 Claude 的設定。開啟後，已登入的 admin 會在區塊裡看到，透過公開連結也可以（在伺服器端過濾，唯讀 session 和訪客一律不會收到），AgEnD 會在該 instance 產生的 Claude 設定加入 `showThinkingSummaries`，該 instance 下次啟動時生效，並可能改變每一輪的花費。紀錄分頁本身仍然不顯示思考。
+- **思考**有自己的開關 `web.log_thinking`，**預設關閉**（**設定 → 網頁儀表板**；開啟需 Fleet 管理員確認）。關閉時完全不讀，AgEnD 也不會動 Claude 的設定。開啟後，已登入的管理員會在區塊裡看到，透過公開連結也可以（在伺服器端過濾，唯讀工作階段和訪客一律不會收到），AgEnD 會在該 instance 產生的 Claude 設定加入 `showThinkingSummaries`，該 instance 下次啟動時生效，並可能改變每一輪的花費。紀錄分頁本身仍然不顯示思考。
 - Agent 工作目錄內的路徑以相對路徑顯示，家目錄顯示為 `~`（只改顯示：把游標移到列的路徑上可看完整路徑；紀錄分頁仍顯示完整路徑）。機密值的遮蔽和紀錄分頁相同。
 - 聊天的 **⋯** 選單有 **顯示活動** 與 **顯示思考**，只影響這個瀏覽器。Codex 還沒有這個區塊：要等有真實、已遮罩的 Codex 對話紀錄證明後才會開（擁有者在 #3648 的決定——未證明的 backend 維持現狀），在那之前聊天不會有東西，紀錄分頁對 Codex 的顯示和以前一樣。**Antigravity** 讀的是它自己的對話紀錄（`~/.gemini/antigravity-cli/brain/<對話>/.system_generated/logs/transcript.jsonl`，也就是工作目錄最近用的那段對話），**Grok** 讀的是工作目錄裡最新的 session（`~/.grok/sessions/…/updates.jsonl`）；兩者都已在真實的互動式 instance 上驗證過。Antigravity 的思考是 planner 自己的思考文字；Grok 的是它寫的摘要，有時是空的。兩者都是依工作目錄（而不是依 instance）找到紀錄：共用同一個工作目錄的 instance（或 instance 與手動啟動的 agent）讀的是同一份紀錄，會互相看到對方的步驟；在同一個工作目錄另外開了同一種 CLI 時，「最近的對話」會被它接走，時間軸也會跟著過去。請讓每個 instance 使用自己的工作目錄。
 
@@ -729,7 +729,7 @@ General（以及 coordinator 或 full profile 的 instance）可以替你修改 
 
 獨立 gateway 只接受當前 tunnel Host 與核准面板路由；`/view` 一律要登入，不暴露 SSE、`/health`、`/agent` 或發碼 API；預覽框架也絕不從它提供（預覽有自己的通道，見 [HTML 預覽](#html-預覽)）。聊天立即輪詢。關閉會撤回該入口的碼與 session，本機 session 另行隔離。Host 只暫時允許，不寫入 `allowed_hosts`。
 
-透過連結能做什麼取決於登入的身分：用連結的代碼登入的 Fleet 管理員可使用儀表板的管理功能，含終端、檔案、設定與主機操作，但少數操作須在 AgEnD 電腦上或從儀表板本身的網址進行（例如下載 Windows Runtime 套件，以及在臨時連結上架設 Hub 與設定目錄，見下表）；訪客（須開啟訪客登入）只有訪客權限允許的範圍。Cloudflare 終止 TLS，能看到流量。不要轉傳連結或碼。公開 session 啟用前，所屬 General 必須在五秒內確認收到 🔐 公開登入通知，即使 `notify_login: false` 也一樣；平台故障可能使登入不可用。公開猜碼也可能耗盡共用登入 breaker。自行設定的 proxy 仍需自己的保護。
+透過連結能做什麼取決於登入的身分：用連結的代碼登入的 Fleet 管理員可使用儀表板的管理功能，含終端、檔案、設定與主機操作，但少數操作須在 AgEnD 電腦上或從儀表板本身的網址進行（例如下載 Windows Runtime 套件，以及在臨時連結上架設 Hub 與設定目錄，見下表）；訪客（須開啟訪客登入）只有訪客權限允許的範圍。Cloudflare 終止 TLS，能看到流量。不要轉傳連結或碼。公開工作階段啟用前，所屬 General 必須在五秒內確認收到 🔐 公開登入通知，即使 `notify_login: false` 也一樣；平台故障可能使登入不可用。公開猜碼也可能耗盡共用登入 breaker。自行設定的 proxy 仍需自己的保護。
 
 ### 自行管理連線
 
@@ -766,7 +766,7 @@ server 只回應 `127.0.0.1`。要從別的裝置使用 dashboard，你需要開
 | | A. 直接連線 | B. 臨時公開連結 | C. 固定網址 |
 |---|---|---|---|
 | 登入 | ✅ 一次性 8 碼，5 分鐘內有效：在 General 傳 `/web`，或在主機執行 `agend web` | ✅ `/web` → 其他裝置：連結和登入碼私下傳給你 | ✅ 同 B；`auto_open` 在重新啟動後重開連結時不會寄登入碼，請傳 `/web` 要一組 |
-| Session 時效 | ✅ 預設 48 小時、閒置 48 小時（`web.session.local.*`，1–720 小時） | ✅ 與連結一樣久、最多 8 小時（不超過帳號自己的期限）；閒置 30 分鐘 | ✅ 預設同 B，可用 `web.session.public_link.*` 調到最長 168 小時、閒置 1440 分鐘 |
+| 工作階段時效 | ✅ 預設 48 小時、閒置 48 小時（`web.session.local.*`，1–720 小時） | ✅ 與連結一樣久、最多 8 小時（不超過帳號自己的期限）；閒置 30 分鐘 | ✅ 預設同 B，可用 `web.session.public_link.*` 調到最長 168 小時、閒置 1440 分鐘 |
 | 連結時效 | — | ✅ 1–480 分鐘（預設 120）；不會自己重開 | ✅ 1–10080 分鐘，或 0 表示不過期；`web.public_link.auto_open: true` 會在重新啟動後重開（預設關閉） |
 | 聊天 | ✅ 即時更新 | ✅ 以輪詢更新；admin 登入可以用 `/raw` 和 `/save`（M-3278），訪客會被拒絕 | ✅ 同 B，且 admin 登入有即時更新（M-3278；訪客和唯讀 session 仍輪詢） |
 | 上傳 | ✅ 預設每個檔案 50 MB、每則訊息 100 MB（`web.upload_max_file_mb`、`web.upload_max_total_mb`，1–500） | ✅ 每個檔案最多 95 MB，不論設定為何 | ✅ 同 B：每個檔案最多 95 MB |
@@ -782,7 +782,7 @@ server 只回應 `127.0.0.1`。要從別的裝置使用 dashboard，你需要開
 | 設定：agent、預設值、連線、ClassicBot 聊天室、套用與重新啟動 | ✅ 敏感的變更要等 fleet 管理員確認；已驗證的瀏覽器在帳號有權確認這項變更時，可以按套用來確認 | ✅ 這個瀏覽器在連結上有網頁授權時同 A（`web.verified_authority.quick_link`，預設開啟；固定網址看 `named_link`），也可以用管理員的驗證器代碼確認（M-3278）；否則要等 fleet 管理員確認 | ✅ 同 B |
 | 設定：網頁、外觀、訪客、網頁授權 | ✅ | ✅ 管理員可以（M-3278）。會開啟或放寬連結的變更，也能在連結上確認：按**立即套用**或用驗證器代碼，依設定角色而定（連結選項、「只有這台電腦」、嚴格開關）；被偷走的連結 session 靠登入時的保護來防：私訊代碼、登入通知的「不是我」、`/web revoke` | ✅ 同 B |
 | 設定：密鑰與 token（供應商 API 金鑰、連線 token、固定網址的 Cloudflare token） | ✅ | ✅ admin 登入（M-3278） | ✅ 同 B |
-| 設定 → Hub：連線、分享 Agent、成員資格，以及 Hub 主機的執行、預覽、保留期限與瀏覽器憑證 | ✅ | ✅ admin 登入（M-3278），但不能架設 Hub、設定它的目錄與網址。組織登入需要這個 Fleet 自己的網址 | ✅ 同 B，已驗證的 admin 也可以架設 Hub、設定它的目錄與網址（M-4292） |
+| 設定 → Hub：連線、分享 Agent、成員資格，以及 Hub 主機的執行、預覽、保留期限與瀏覽器憑證 | ✅ | ✅ 管理員登入（M-3278），但不能架設 Hub、設定它的目錄與網址。組織登入需要這個 Fleet 自己的網址 | ✅ 同 B，已驗證的管理員也可以架設 Hub、設定它的目錄與網址（M-4292） |
 | 登入、AI 帳號、安裝與更新 CLI、更新 AgEnD、Runtime、Windows CLI、Agent 的檔案與變更 | ✅ admin 登入 | ✅ admin 登入（M-3278），但下載 Windows Runtime 套件和複製安裝指令除外（Runtime 連到 AgEnD 電腦，不經過連結）；安裝依你在 AgEnD 電腦以外的確認偏好 | ✅ 同 B |
 | Office 編輯 | ✅ | ✅ 管理員可以（M-3278） | ✅ 同 B |
 | 辦公室分享連結（分享…、設定裡的撤銷） | ✅ | ✅ fleet 管理員；分享走它自己的通道，不是這個連結的 | ✅ 同 B |
@@ -816,7 +816,7 @@ server 只回應 `127.0.0.1`。要從別的裝置使用 dashboard，你需要開
 | `web.public_link.protocol` | `http2` | cloudflared 的 `http2`、`quic` 或 `auto` |
 | `web.echo_to_channel` | `true` | 將 web chat 訊息複製到 instance 自己的 Telegram 或 Discord 主題 |
 | `web.log_tab` | `false` | 在 **紀錄** 分頁顯示每個 agent 的步驟 |
-| `web.log_thinking` | `false` | 也在聊天的活動區塊顯示 agent 的思考，只給已登入的 admin（透過公開連結也可以，唯讀 session 與訪客一律不會）；會請 Claude Code 寫出思考摘要 |
+| `web.log_thinking` | `false` | 也在聊天的活動區塊顯示 agent 的思考，只給已登入的管理員（透過公開連結也可以，唯讀工作階段與訪客一律不會）；會請 Claude Code 寫出思考摘要 |
 | `web.upload_max_file_mb` | `50` | web chat 訊息中單一檔案的上限，整數 MB，1–500 |
 | `web.upload_max_total_mb` | `100` | 一則訊息所有檔案合計的上限，整數 MB，1–500 |
 | `web.session.local.absolute_hours` | `48` | 從 dashboard 本身網址登入後可維持多久，1–720 小時 |
