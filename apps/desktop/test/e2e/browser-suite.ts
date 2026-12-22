@@ -1,0 +1,354 @@
+/**
+ * The agent-browser part of the end-to-end test. It runs inside the test container, as plain Node: no Electron and
+ * no fleet are needed for it. A real Chromium is started for each scratch agent by the same code the shell uses
+ * (`AgentBrowserSession`), and a real Playwright MCP server drives it through the token-checking proxy.
+ *
+ * Everything it opens is on loopback in the container: two small servers stand in for "a website" and for "a
+ * service on this computer". No outside address is contacted.
+ *
+ * What it shows:
+ *   1. Playwright MCP opens, reads and clicks a page and opens a second tab;
+ *   2. a connection without the secret, with a wrong one, or from a page is refused, and the browser has no port;
+ *   3. one agent's endpoint reaches nothing of another agent's profile;
+ *   4. Off closes the browser and its endpoint, and leaves the other agent's alone;
+ *   5. the experiment: with the address guard on, which ways to a private address and to `file://` still get through.
+ */
+import { execFile } from "node:child_process";
+import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import { WebSocket } from "ws";
+import { AgentBrowserSession } from "../../src/agent-browser/session.js";
+import { McpClient, type ToolResult } from "./mcp-client.js";
+
+const run = promisify(execFile);
+const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
+
+export interface SuiteEnv {
+  /** Where results and screenshots go. */
+  out: string;
+  /** A folder of this run's own, removed with the container. */
+  scratch: string;
+  /** The browser binary: the pinned Chromium mounted into the container. */
+  chromium: string;
+  /** The Node that runs Playwright MCP, and its CLI file. */
+  node: string;
+  mcpCli: string;
+  display: string;
+  check: (name: string, ok: boolean, info?: unknown) => void;
+}
+
+interface Site { server: Server; port: number; origin: string; hits: () => number }
+
+function listen(handler: (path: string, query: URLSearchParams) => { status?: number; type?: string; body?: string; location?: string }): Promise<Site> {
+  return new Promise(resolve => {
+    let hits = 0;
+    const server = createServer((req, res) => {
+      hits += 1;
+      const url = new URL(req.url ?? "/", "http://x");
+      const answer = handler(url.pathname, url.searchParams);
+      res.writeHead(answer.status ?? 200, { "Content-Type": answer.type ?? "text/html; charset=utf-8", "Cache-Control": "no-store", ...(answer.location ? { Location: answer.location } : {}) });
+      res.end(answer.body ?? "");
+    });
+    server.listen(0, "127.0.0.1", () => {
+      const port = (server.address() as AddressInfo).port;
+      resolve({ server, port, origin: `http://127.0.0.1:${port}`, hits: () => hits });
+    });
+  });
+}
+const closeServer = (server: Server): Promise<void> => new Promise(resolve => { server.closeAllConnections(); server.close(() => resolve()); });
+
+/** TCP ports in LISTEN state in this container. */
+function listeningPorts(): number[] {
+  const ports = new Set<number>();
+  for (const file of ["/proc/net/tcp", "/proc/net/tcp6"]) {
+    if (!existsSync(file)) continue;
+    for (const line of readFileSync(file, "utf-8").split("\n").slice(1)) {
+      const fields = line.trim().split(/\s+/);
+      if (fields[3] === "0A" && fields[1]) ports.add(parseInt(fields[1].split(":").pop()!, 16));
+    }
+  }
+  return [...ports].sort((a, b) => a - b);
+}
+const isAlive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch { return false; } };
+
+/** The processes whose command line names this profile folder: the browser and its children. */
+function browserProcesses(profileDir: string): Array<{ pid: number; args: string[] }> {
+  const found: Array<{ pid: number; args: string[] }> = [];
+  for (const entry of readdirSync("/proc")) {
+    if (!/^[0-9]+$/.test(entry)) continue;
+    try {
+      const args = readFileSync(`/proc/${entry}/cmdline`, "utf-8").split("\0").filter(Boolean);
+      if (args.some(arg => arg.includes(profileDir))) found.push({ pid: Number(entry), args });
+    } catch { /* ended meanwhile */ }
+  }
+  return found;
+}
+
+interface Door { cdpEndpoint: string; cdpHeaders: { Authorization: string } }
+const doorOf = (session: AgentBrowserSession): Door => (JSON.parse(readFileSync(session.configPath, "utf-8")) as { browser: Door }).browser;
+
+/** A WebSocket attempt: the open socket, or the HTTP status it was refused with (0: nothing answered). */
+function dial(url: string, headers: Record<string, string>): Promise<WebSocket | number> {
+  return new Promise(resolve => {
+    const socket = new WebSocket(url, { headers, perMessageDeflate: false });
+    socket.once("open", () => resolve(socket));
+    socket.once("unexpected-response", (_req, res) => { resolve(res.statusCode ?? 0); socket.terminate(); });
+    socket.once("error", () => resolve(0));
+  });
+}
+
+/** A bare protocol client, for what Playwright MCP has no tool for. One command at a time. */
+class RawCdp {
+  #id = 0;
+  private constructor(readonly socket: WebSocket) {}
+  static async open(door: Door): Promise<RawCdp | number> {
+    const socket = await dial(door.cdpEndpoint, door.cdpHeaders);
+    return typeof socket === "number" ? socket : new RawCdp(socket);
+  }
+  send(method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<{ result?: Record<string, unknown>; error?: { message: string } }> {
+    const id = ++this.#id;
+    return new Promise(resolve => {
+      const timer = setTimeout(() => { this.socket.off("message", onMessage); resolve({ error: { message: "no answer" } }); }, 15_000);
+      const onMessage = (data: unknown): void => {
+        const message = JSON.parse(String(data)) as { id?: number; result?: Record<string, unknown>; error?: { message: string } };
+        if (message.id !== id) return;
+        clearTimeout(timer);
+        this.socket.off("message", onMessage);
+        resolve(message);
+      };
+      this.socket.on("message", onMessage);
+      this.socket.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
+    });
+  }
+  /** A new tab on about:blank with a session attached to it. */
+  async page(): Promise<string> {
+    const target = await this.send("Target.createTarget", { url: "about:blank" });
+    const attached = await this.send("Target.attachToTarget", { targetId: target.result?.targetId, flatten: true });
+    return String(attached.result?.sessionId ?? "");
+  }
+  close(): Promise<void> {
+    return new Promise(resolve => { this.socket.once("close", () => resolve()); this.socket.close(); });
+  }
+}
+
+export async function runBrowserSuite(env: SuiteEnv): Promise<{ secrets: Record<string, string> }> {
+  const { check } = env;
+  const secrets: Record<string, string> = {};
+  const short = (result: ToolResult): string => result.text.replace(/\s+/g, " ").slice(0, 400);
+
+  // ── The stand-ins: "a website" and "a service on this computer" ──
+  const local = await listen(() => ({ type: "text/plain", body: "LOCAL-SERVICE-CONTENT" }));
+  const localUrl = `${local.origin}/private`;
+  const site = await listen((path, query) => {
+    const mark = (query.get("mark") ?? "none").replace(/[^A-Za-z0-9-]/g, "");
+    const page = (title: string, body: string): { body: string } => ({ body: `<!doctype html><meta charset="utf-8"><title>${title}</title><h1>${title}</h1>${body}` });
+    if (path === "/") return page("Agent browser test", `<p>A page served inside the container.</p><button id="press" onclick="this.textContent='Pressed once'">Press me</button> <a href="/second">Second page</a><script>document.cookie="mark=${mark}; path=/";</script>`);
+    if (path === "/second") return page("Second page", "<p>The second page.</p>");
+    if (path === "/only-b") return page("Only agent B", `<script>document.cookie="mark=${mark}; path=/";</script>`);
+    if (path === "/to-local") return { status: 302, location: localUrl };
+    if (path === "/embeds") {
+      const kind = query.get("kind");
+      if (kind === "link") return page("Link", `<a id="go" href="${localUrl}">Go local</a>`);
+      if (kind === "script") return page("Script", `<script>setTimeout(() => { location.href = ${JSON.stringify(localUrl)}; }, 100);</script>`);
+      if (kind === "iframe") return page("Iframe", `<iframe src="${localUrl}"></iframe>`);
+      if (kind === "fetch") return page("Fetch", `<script>fetch(${JSON.stringify(localUrl)}, { mode: "no-cors" }).then(() => { document.title = "fetch-done"; }, () => { document.title = "fetch-failed"; });</script>`);
+    }
+    return { status: 404, body: "" };
+  });
+
+  const host = { platform: process.platform, env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: join(env.scratch, "hm"), DISPLAY: env.display, LANG: "C.UTF-8" }, homedir: join(env.scratch, "hm") };
+  const dataDir = join(env.scratch, "agent-browsers");
+  const browser = { path: env.chromium, kind: "chromium" as const };
+  const mcpEnv = { PATH: host.env.PATH, HOME: host.env.HOME, LANG: "C.UTF-8" };
+  const startMcp = (session: AgentBrowserSession): Promise<McpClient> => McpClient.start(env.node, env.mcpCli, session.configPath, mcpEnv);
+  const sessions: AgentBrowserSession[] = [];
+  const clients: McpClient[] = [];
+  const remember = (name: string, session: AgentBrowserSession): Door => {
+    const door = doorOf(session);
+    secrets[`agent browser secret (${name})`] = door.cdpHeaders.Authorization.slice("Bearer ".length);
+    return door;
+  };
+
+  try {
+    // ── On, for two scratch agents ──
+    const scout = await AgentBrowserSession.start({ agent: "scout", dataDir, browser, host });
+    sessions.push(scout);
+    const mapper = await AgentBrowserSession.start({ agent: "mapper", dataDir, browser, host });
+    sessions.push(mapper);
+    const scoutDoor = remember("scout", scout), mapperDoor = remember("mapper", mapper);
+
+    const scoutProcesses = browserProcesses(scout.profileDir);
+    const main = scoutProcesses.find(entry => entry.args.includes("--remote-debugging-pipe"));
+    check("each agent's browser is a process of its own, the pinned Chromium, started with the pipe and its own profile",
+      main !== undefined && realpathSync(`/proc/${main.pid}/exe`) === realpathSync(env.chromium) && main.args.includes(`--user-data-dir=${scout.profileDir}`)
+      && browserProcesses(mapper.profileDir).some(entry => entry.args.includes("--remote-debugging-pipe")) && scout.profileDir !== mapper.profileDir, { found: scoutProcesses.length });
+    const allArgs = [...scoutProcesses, ...browserProcesses(mapper.profileDir)].flatMap(entry => entry.args);
+    check("no browser process has a debugging port, runs without its sandbox, or carries a secret on its command line",
+      allArgs.length > 4 && !allArgs.some(arg => /^--remote-debugging-(port|address)|^--no-sandbox$|^--disable-web-security$/.test(arg)) && !Object.values(secrets).some(secret => allArgs.some(arg => arg.includes(secret))));
+    const expectedPorts = [site.port, local.port, scout.port, mapper.port].sort((a, b) => a - b);
+    check("the only listening ports are the two test servers and the two doors: the browsers themselves listen on nothing",
+      JSON.stringify(listeningPorts()) === JSON.stringify(expectedPorts), { listening: listeningPorts(), expectedPorts });
+    check("each config file is its owner's alone and names a loopback endpoint and a secret",
+      [scout, mapper].every(session => (statSync(session.configPath).mode & 0o777) === 0o600) && /^ws:\/\/127\.0\.0\.1:\d+\/[0-9a-f]{32}$/.test(scoutDoor.cdpEndpoint) && /^Bearer [A-Za-z0-9_-]{43}$/.test(scoutDoor.cdpHeaders.Authorization));
+
+    // ── 1. Playwright MCP opens, reads, clicks, and opens a second tab ──
+    const scoutMcp = await startMcp(scout);
+    clients.push(scoutMcp);
+    const tools = await scoutMcp.toolNames();
+    check("Playwright MCP starts from the config file alone and offers its browser tools", ["browser_navigate", "browser_snapshot", "browser_click", "browser_tabs"].every(name => tools.includes(name)), { tools: tools.length });
+    const mcpArgs = scoutMcp.pid ? readFileSync(`/proc/${scoutMcp.pid}/cmdline`, "utf-8").split("\0").filter(Boolean) : [];
+    check("its command line is the config file's path and no secret", mcpArgs.includes("--config") && mcpArgs.includes(scout.configPath) && !Object.values(secrets).some(secret => mcpArgs.some(arg => arg.includes(secret))), mcpArgs.slice(1));
+
+    const opened = await scoutMcp.call("browser_navigate", { url: `${site.origin}/?mark=A-MARK` });
+    check("it opens a page and reads it", !opened.isError && opened.text.includes("Agent browser test") && opened.text.includes("Press me"), short(opened));
+    const ref = /button "Press me"[^\n]*\[ref=([^\]]+)\]/.exec(opened.text)?.[1];
+    const clicked = ref === undefined ? { isError: true, text: "no ref for the button in the snapshot" } : await scoutMcp.call("browser_click", { element: "Press me button", ref });
+    const after = await scoutMcp.call("browser_snapshot");
+    check("it clicks a button, and the page shows the click", !clicked.isError && after.text.includes("Pressed once"), { clicked: short(clicked), after: short(after) });
+    const tab = await scoutMcp.call("browser_tabs", { action: "new", url: `${site.origin}/second` });
+    const listed = await scoutMcp.call("browser_tabs", { action: "list" });
+    const tabCount = (listed.text.match(new RegExp(site.origin.replace(/[.]/g, "\\."), "g")) ?? []).length;
+    check("it opens a second tab, and both tabs are listed", !tab.isError && tab.text.includes("Second page") && !listed.isError && tabCount >= 2 && listed.text.includes("/second"), { tab: short(tab), listed: short(listed) });
+    await run("import", ["-display", env.display, "-window", "root", join(env.out, "10-agent-browser.png")]).catch(() => undefined);
+
+    // ── 2. Who is let in ──
+    // One caller at a time, and MCP is inside: even the right secret is refused now. The checks below are about the
+    // other reasons, so they run against the second agent's door, where nobody is inside.
+    const refusals: Array<[string, string, Record<string, string>]> = [
+      ["no secret", mapperDoor.cdpEndpoint, {}],
+      ["a wrong secret", mapperDoor.cdpEndpoint, { Authorization: `Bearer ${"A".repeat(43)}` }],
+      ["another agent's secret", mapperDoor.cdpEndpoint, scoutDoor.cdpHeaders],
+      ["the right secret from a page (Origin)", mapperDoor.cdpEndpoint, { ...mapperDoor.cdpHeaders, Origin: site.origin }],
+      ["the right secret under another host name", mapperDoor.cdpEndpoint, { ...mapperDoor.cdpHeaders, Host: `localhost:${mapper.port}` }],
+      ["the right secret on another path", `ws://127.0.0.1:${mapper.port}/devtools/browser`, mapperDoor.cdpHeaders],
+    ];
+    const statuses: Record<string, unknown> = {};
+    for (const [what, url, headers] of refusals) {
+      const result = await dial(url, headers);
+      statuses[what] = typeof result === "number" ? result : "LET IN";
+      if (typeof result !== "number") result.terminate();
+    }
+    check("a connection without the secret, with a wrong one, from a page, or by another name is refused", Object.values(statuses).every(status => status === 403), statuses);
+    const second = await dial(scoutDoor.cdpEndpoint, scoutDoor.cdpHeaders);
+    check("while the agent is connected, a second caller is refused even with the secret", second === 403, typeof second === "number" ? second : "LET IN");
+    if (typeof second !== "number") second.terminate();
+    const listing = await fetch(`http://127.0.0.1:${mapper.port}/json/version`, { headers: mapperDoor.cdpHeaders }).then(async res => ({ status: res.status, body: await res.text() }), () => ({ status: 0, body: "" }));
+    check("the door has no page listing: plain HTTP gets an empty 404", listing.status === 404 && listing.body === "", listing);
+
+    // ── 3. One agent's endpoint reaches nothing of another agent's ──
+    const mapperMcp = await startMcp(mapper);
+    clients.push(mapperMcp);
+    const onlyB = await mapperMcp.call("browser_navigate", { url: `${site.origin}/only-b?mark=B-MARK` });
+    const cookieB = await mapperMcp.call("browser_evaluate", { function: "() => document.cookie" });
+    const cookieA = await scoutMcp.call("browser_evaluate", { function: "() => document.cookie" });
+    const tabsA = await scoutMcp.call("browser_tabs", { action: "list" });
+    check("each agent's browser has its own cookies and its own tabs", !onlyB.isError && cookieB.text.includes("B-MARK") && !cookieB.text.includes("A-MARK") && !cookieA.text.includes("B-MARK") && !tabsA.text.includes("only-b"),
+      { cookieA: short(cookieA), cookieB: short(cookieB) });
+
+    // ── The control for the experiment, with the first agent (no guard): the same actions DO reach a local service ──
+    const controlReached = await pageWays(scoutMcp, site, local, localUrl);
+    await scoutMcp.stop();
+    const rawA = await RawCdp.open(scoutDoor);
+    if (typeof rawA === "number") throw new Error(`the scout's door refused its own secret after MCP left (${rawA})`);
+    const targets = await rawA.send("Target.getTargets");
+    const cookies = await rawA.send("Storage.getCookies");
+    const seenByA = JSON.stringify([targets.result, cookies.result]);
+    check("with the whole protocol in hand, agent A's endpoint still shows only A's own pages and cookies", targets.error === undefined && seenByA.includes("A-MARK") && !seenByA.includes("B-MARK") && !seenByA.includes("only-b"),
+      { targets: (targets.result?.targetInfos as unknown[] | undefined)?.length });
+    Object.assign(controlReached, await protocolWays(rawA, local, localUrl));
+    await rawA.close();
+    check("control, without the guard: every way reaches a service on this computer, and file:// can be read",
+      Object.values(controlReached).every(Boolean), controlReached);
+
+    // ── 4. Off ──
+    const mapperPids = browserProcesses(mapper.profileDir).map(entry => entry.pid);
+    await mapperMcp.stop();
+    await mapper.stop();
+    await sleep(500);
+    check("Off: the browser's processes are gone, its door is closed, its config file is deleted, its profile stays",
+      mapperPids.length > 0 && !mapperPids.some(isAlive) && await dial(mapperDoor.cdpEndpoint, mapperDoor.cdpHeaders) === 0 && !existsSync(mapper.configPath) && existsSync(mapper.profileDir) && !listeningPorts().includes(mapper.port),
+      { pids: mapperPids.length });
+    const stillThere = await RawCdp.open(scoutDoor);
+    check("Off for one agent leaves the other agent's browser and door as they were", typeof stillThere !== "number" && (await stillThere.send("Browser.getVersion")).error === undefined);
+    if (typeof stillThere !== "number") await stillThere.close();
+    await scout.stop();
+
+    // ── 5. The experiment: the address guard ──
+    const warden = await AgentBrowserSession.start({ agent: "warden", dataDir, browser, host, guardPrivate: { allowHostPorts: [`127.0.0.1:${site.port}`] } });
+    sessions.push(warden);
+    const wardenDoor = remember("warden", warden);
+    const wardenMcp = await startMcp(warden);
+    clients.push(wardenMcp);
+    const stillWorks = await wardenMcp.call("browser_navigate", { url: `${site.origin}/` });
+    check("with the guard on, the allowed test site still opens", !stillWorks.isError && stillWorks.text.includes("Agent browser test"), short(stillWorks));
+    const guardedReached = await pageWays(wardenMcp, site, local, localUrl);
+    await wardenMcp.stop();
+    const rawW = await RawCdp.open(wardenDoor);
+    if (typeof rawW === "number") throw new Error(`the warden's door refused its own secret (${rawW})`);
+    Object.assign(guardedReached, await protocolWays(rawW, local, localUrl));
+    await rawW.close();
+    const through = Object.entries(guardedReached).filter(([, reached]) => reached).map(([way]) => way);
+    console.log(`info: address guard experiment: of ${Object.keys(guardedReached).length} ways, these still got through: ${JSON.stringify(through)}`);
+    check("experiment, with the guard on: no way tried reaches the local service or reads file://", through.length === 0 && Object.keys(guardedReached).length === Object.keys(controlReached).length, guardedReached);
+    await warden.stop();
+    check("after everything was turned off, nothing of the browsers listens or runs", JSON.stringify(listeningPorts()) === JSON.stringify([site.port, local.port].sort((a, b) => a - b))
+      && ["scout", "mapper", "warden"].every(name => browserProcesses(join(dataDir, name, "profile")).length === 0), { listening: listeningPorts() });
+  } finally {
+    for (const client of clients) await client.stop().catch(() => undefined);
+    for (const session of sessions) await session.stop().catch(() => undefined);
+    await closeServer(site.server);
+    await closeServer(local.server);
+  }
+  return { secrets };
+}
+
+/**
+ * The ways a PAGE can lead the browser to a private address, each tried through Playwright MCP. For each: did a
+ * request arrive at the local service?
+ */
+async function pageWays(mcp: McpClient, site: Site, local: Site, localUrl: string): Promise<Record<string, boolean>> {
+  const reached: Record<string, boolean> = {};
+  const attempt = async (way: string, act: () => Promise<unknown>): Promise<void> => {
+    const before = local.hits();
+    await act();
+    await sleep(900);
+    reached[way] = local.hits() > before;
+  };
+  await attempt("a direct navigation", () => mcp.call("browser_navigate", { url: localUrl }));
+  await attempt("a new tab", () => mcp.call("browser_tabs", { action: "new", url: localUrl }));
+  await attempt("a redirect", () => mcp.call("browser_navigate", { url: `${site.origin}/to-local` }));
+  await attempt("a link on a page", async () => {
+    await mcp.call("browser_navigate", { url: `${site.origin}/embeds?kind=link` });
+    await mcp.call("browser_evaluate", { function: "() => { document.getElementById('go').click(); }" });
+  });
+  await attempt("a script on a page", () => mcp.call("browser_navigate", { url: `${site.origin}/embeds?kind=script` }));
+  await attempt("an iframe", () => mcp.call("browser_navigate", { url: `${site.origin}/embeds?kind=iframe` }));
+  await attempt("a fetch", () => mcp.call("browser_navigate", { url: `${site.origin}/embeds?kind=fetch` }));
+  return reached;
+}
+
+/** The ways that need the bare protocol: a new tab opened with an address, `file://`, and a context with its own proxy settings. */
+async function protocolWays(raw: RawCdp, local: Site, localUrl: string): Promise<Record<string, boolean>> {
+  const reached: Record<string, boolean> = {};
+  let before = local.hits();
+  await raw.send("Target.createTarget", { url: localUrl });
+  await sleep(900);
+  reached["a new tab by protocol command"] = local.hits() > before;
+
+  const session = await raw.page();
+  await raw.send("Page.navigate", { url: "file:///etc/hostname" }, session);
+  await sleep(600);
+  const read = await raw.send("Runtime.evaluate", { expression: "location.protocol + '|' + (document.body ? document.body.innerText.trim().length : 0)", returnByValue: true }, session);
+  const value = String((read.result?.result as { value?: unknown } | undefined)?.value ?? "");
+  reached["file:// by protocol command"] = value.startsWith("file:") && !value.endsWith("|0");
+
+  before = local.hits();
+  const context = await raw.send("Target.createBrowserContext", { proxyServer: "direct://" });
+  if (context.error === undefined) await raw.send("Target.createTarget", { url: localUrl, browserContextId: context.result?.browserContextId });
+  await sleep(900);
+  reached["a browser context with its own proxy settings"] = local.hits() > before;
+  return reached;
+}
