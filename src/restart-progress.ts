@@ -237,6 +237,7 @@ export class RestartProgress {
         { threadId: target.threadId },
       );
       this.messageId = sent.messageId;
+      if (this.finished) return true;                             // ended while this was being posted (abandon)
       if (this.ready >= 5) this.maybeQueueProgressEdit();
       this.updateTimer = setInterval(() => this.queueProgressEdit(), 30_000);
       this.updateTimer.unref?.();
@@ -303,6 +304,16 @@ export class RestartProgress {
     this.target = target;
     this.messageId = null;
     return this.deliverTerminal(text, null);
+  }
+
+  /** M-5238: the start this reported was ended by a stop: no more edits, and no final line (the next start says its own). */
+  abandon(): void {
+    if (this.finished) return;                                    // its final line is out, or its retry's to deliver
+    this.finished = true;
+    this.pendingProgressText = null;
+    this.wakeBackoff?.();
+    if (this.updateTimer) { clearInterval(this.updateTimer); this.updateTimer = null; }
+    if (this.throttleTimer) { clearTimeout(this.throttleTimer); this.throttleTimer = null; }
   }
 
   get readyCount(): number { return this.ready; }

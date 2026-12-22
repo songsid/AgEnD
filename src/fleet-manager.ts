@@ -17669,6 +17669,13 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       { mode: pendingProgressOperation === "full-restart" ? "reload" : pendingUpdateProgress ? "update" : "restart" },
     );
     this.startupProgress = startupProgress;
+    // M-5238: a stop that began while this start waited (or a newer start) ends it: asked after every wait from here on,
+    // so nothing past it is opened, armed or announced, and READY is never reported once a stop began.
+    const ended = (): boolean => {
+      if (!this.shuttingDown && this.startupMemoryDeadline === deadline) return false;
+      startupProgress.abandon();
+      return true;
+    };
 
     // Auth, restored chat, Classic roster and the task DB are ready. Listening is not service readiness:
     // the dashboard observes startup, while /health and READY retain their existing completion boundary.
@@ -17708,8 +17715,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       for (const [name, cfg] of generals) {
         try {
           await this.startInstance(name, cfg, topicMode);
+          if (ended()) return;
           if (this.daemons.has(name)) startupProgress.markReady();
         } catch (err) {
+          if (ended()) return;                                         // the stop ended this start: no failure to announce
           this.logger.error({ err, name }, "Failed to start general instance");
           // General is the most important instance to bring back: it also gets
           // the delayed automatic retry (the topic notice below still goes out).
@@ -17789,6 +17798,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const classicAtBoot = topicMode && (fleet.channel || fleet.channels?.length) ? this.classicChannels?.getAll() ?? [] : [];
     if (others.length > 0 || classicAtBoot.length > 0) {
       await this.startInstancesWithConcurrency(others, topicMode, () => startupProgress.markReady(), classicAtBoot);
+      if (ended()) return;
     }
 
     // #3066 §1d (Fable r1): on every fleet — a web-only one (#2910) has no chat connection at all, and is the clearest
@@ -17797,6 +17807,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
     if (topicMode && (fleet.channel || fleet.channels?.length)) {
       await adapterStartup;
+      if (ended()) return;
       this.startDiscordUsagePresence();
 
       // Bind every fleet instance deterministically. Explicit channel_id wins;
@@ -17826,12 +17837,14 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
       // Auto-create topics AFTER adapter is ready (needs adapter.createTopic)
       await this.topicCommands.autoCreateTopics();
+      if (ended()) return;
       const routeSummary = this.routing.rebuild(this.fleetConfig!);
       this.reregisterClassicChannels();
       this.logger.info(`Routes: ${routeSummary}`);
 
       // Resolve topic icon emoji IDs and start idle archive poller
       await this.resolveTopicIcons();
+      if (ended()) return;
       this.topicArchiver.startPoller();
 
       // IPC is already wired by startInstancesWithConcurrency → startInstance →
@@ -17843,6 +17856,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       for (const name of Object.keys(fleet.instances)) {
         this.startStatuslineWatcher(name);
       }
+
+      await progressStart;
+      if (ended()) return;
 
       // Notify General topic that fleet is up
       const configuredNames = this.configuredStartupInstanceNames(fleet, topicMode);
@@ -17856,7 +17872,6 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       const { createRequire } = await import("node:module");
       const _require = createRequire(import.meta.url);
       const agendVersion = _require("../package.json").version ?? "unknown";
-      await progressStart;
       // #1660/#1735: the nvm route's retire outcome, read NOW (not from the boot snapshot). Either order happens:
       // a detached fleet's `agend restart` returns before this fleet boots, so the outcome may already be here —
       // render it in the completion itself; a service restart waits for READY (after this), so it may still be owed
@@ -17885,8 +17900,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       });
       const progressCompleted = await startupProgress.finish(completionSummary);
       // Armed only after the completion posted: an append racing ahead of it would be overwritten by it.
-      if (cleanupOutcome && "watch" in cleanupOutcome) this.armCleanupWatch(cleanupOutcome.watch, completionSummary);
-      if (!progressCompleted && fleet.channel?.group_id && !this.updateTrial) {
+      if (cleanupOutcome && "watch" in cleanupOutcome && !this.shuttingDown) this.armCleanupWatch(cleanupOutcome.watch, completionSummary);
+      if (!progressCompleted && fleet.channel?.group_id && !this.updateTrial && !this.shuttingDown) {
         let text: string;
         if (pendingProgressOperation === "full-restart") {
           text = formatRestartProgressCompletion("reload", {
@@ -17925,10 +17940,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       }
       // Preserve the late opportunity if the owner only became valid during
       // topic setup or adapter recovery. Never replace an early runner or retry.
-      if (!this.updateTrial && !this.publicLinkAutoOpen) this.startPublicLinkAutoOpen();
+      if (!this.updateTrial && !this.publicLinkAutoOpen && !this.shuttingDown) this.startPublicLinkAutoOpen();
     } else {
       await this.announceWebRestartDone(pendingUpdateProgress);
     }
+    if (ended()) return;
     // #3008: connections from outside were on when the fleet stopped: the link opens again (its address is new for a
     // quick link — Settings shows it on this computer).
     if (this.outsideOn()) this.openOutsideLink([0, ...OUTSIDE_LINK_RETRY_MS]);
@@ -17936,6 +17952,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // #1266: buttons that ended while AgEnD was down (expired, or chosen before a restart) are shown as ended now.
     // #1823: and polls: a deadline that passed meanwhile closes now (results once); an open one's countdown is redrawn.
     await this.restoreDurablePrompts();
+    if (ended()) return;
     void this.replyButtons()?.sweep().catch(err => this.logger.warn({ err }, "Reply-button sweep failed"));
 
     // M-2457 §5: the first start on AgEnD's own tmux says so, once per home: `tmux attach` no longer shows the agents.
@@ -17960,10 +17977,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // A SIGHUP may arrive after the PID/general is available but before the
     // rest of startup finishes. Replay one coalesced reload only after all
     // startup-owned lifecycle work and signal handlers are in place.
-    if (this.shuttingDown || this.startupMemoryDeadline !== deadline) return;
     if(this.requestContextModes?.current()&&this.requestContextBoot?.publication.heldUnpublished()){
-      try{await this.prepareRequestContextFutureOwners();const peers=this.captureRequestContextRuntimeSet();await peers.prepare();const proof=peers.prove();this.requestContextModes.publish(()=>proof.current()&&this.requestContextOwnersReady());this.requestContextCutoverErrors=[];this.scheduleRequestContextDrain();}
-      catch(error){this.requestContextCutoverErrors=[{id:"boot-readiness",kind:"owners",labels:[],ownerCause:"update",action:"inspect"}];this.logger.warn({err:(error as Error).message},"Request-context input remains fenced");}
+      try{await this.prepareRequestContextFutureOwners();const peers=this.captureRequestContextRuntimeSet();await peers.prepare();if(ended())return;const proof=peers.prove();this.requestContextModes.publish(()=>proof.current()&&this.requestContextOwnersReady());this.requestContextCutoverErrors=[];this.scheduleRequestContextDrain();}
+      catch(error){if(ended())return;this.requestContextCutoverErrors=[{id:"boot-readiness",kind:"owners",labels:[],ownerCause:"update",action:"inspect"}];this.logger.warn({err:(error as Error).message},"Request-context input remains fenced");}
     }
     (this.requestContextControl as RequestContextController|undefined)?.changed();
     this.finishStartup(bootUpdateMarker);
