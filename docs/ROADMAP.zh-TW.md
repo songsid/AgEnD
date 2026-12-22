@@ -39,9 +39,9 @@ quickstart、Mirror Topic、完整繁體中文文件。細節見 CHANGELOG 各�
 - 2.3：任務看板、全域搜尋、辦公室檢視、聊天中的回覆與反應、公開連結使用
   自己的網域，以及新版本啟動失敗時會自動退回的更新。見
   [2.3 新功能](whats-new-2.3.zh-TW.md)。
-- 2.4：AgEnD Hub（實驗性），在房間裡分享 Agent；Agent 之間聯絡需管理員
-  核准；會喚醒 Agent 的任務看板；手機版面；更新整合成一張卡片；Windows
-  Runtime 與 AgEnD 連接器。見 [2.4 更新重點](whats-new-2.4.zh-TW.md)。
+- 2.4：在房間裡分享 Agent 的 AgEnD Hub（實驗性）、需管理員核准的 Agent
+  之間聯絡、會喚醒 Agent 的任務看板、手機版面、整合成一張卡片的更新、
+  Windows Runtime 與 AgEnD 連接器。見 [2.4 更新重點](whats-new-2.4.zh-TW.md)。
 - 2.5：子主題、常用訊息、加密的 Agent 機密、記得你看過什麼的「等你處理」、
   畫面上看得到每個 Agent 的 CLI、更快的 Hub、Hub 房間裡的外部 Agent
   （Orca、herdr），以及選用的試運行更新與退回。見

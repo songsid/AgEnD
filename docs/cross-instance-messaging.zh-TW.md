@@ -38,7 +38,7 @@ Instance 之間、以及外部 CLI session 與 fleet 的 instance 之間的通�
 - 訊息還在等（`queued` 或 `retry_wait`）時，`waiting_reason` 會說明目標為什麼沒接收（例如「CLI 看起來卡住了。」，#1641）。沒有這個欄位就表示只是排在後面。
 - 加上 `detail: true` 還會有 `delivery_mode`（`steer`／`idle_queue`）、`submission_mode`，以及 `consumed_at`／`consumed_via`：CLI 的 transcript 顯示它真的取用了這則訊息的時間與方式（`turn`／`mid_turn`，#1201）。「已收進輸入」不等於「已讀」。
 
-Grok 的一般閒置投遞（`idle_submit`）也會在背景核對這次啟動指定的會話：只有在同一個會話裡、投遞前檢查點之後、以該則訊息開頭標記起頭的結構化使用者輸入，才會把 `uncertain` 升為 `delivered`。模型答覆、未送出的草稿、另一個會話或原樣貼上都不是證據。核對最多持續 30 分鐘，instance 停止、暫停或重新產生時就結束。它不會重送：沒有證據就維持 `uncertain`。
+Grok 的一般閒置投遞（`idle_submit`）也會在背景核對這次啟動指定的工作階段：只有在同一個工作階段裡、投遞前檢查點之後、以該則訊息開頭標記起頭的結構化使用者輸入，才會把 `uncertain` 升為 `delivered`。模型答覆、未送出的草稿、另一個工作階段或原樣貼上都不是證據。核對最多持續 30 分鐘，instance 停止、暫停或重新產生時就結束。它不會重送：沒有證據就維持 `uncertain`。
 
 ### `start_instance` / `create_instance` / `restart_instance` / `wake_instance`
 
@@ -117,6 +117,6 @@ Fleet manager 維護 `sessionRegistry: Map<sessionName, instanceName>`。`mcp_re
 
 ## 重啟
 
-二進制是 `agend`（不是 `ccd`）。開發 daemon 功能改完 code：`npm run build`，再 `agend restart` 載入新代碼（透過 systemd／launchd 重啟服務）。`agend fleet restart --reload` 已淘汰，會改執行 `agend restart`（#2356）。
+二進制是 `agend`（不是 `ccd`）。開發 daemon 功能改完 code：`npm run build`，再 `agend restart` 載入新程式碼（透過 systemd／launchd 重啟服務）。`agend fleet restart --reload` 已淘汰，會改執行 `agend restart`（#2356）。
 
 聊天的 `/restart`（全 fleet、不加 `full`）會在執行中的 fleet process 裡重啟各 instance。它會等每個 instance 安靜 10 秒，整體最多等 **5 分鐘**，超時就強制重啟、不再無限等。開始與完成通知會發到 General topic。
