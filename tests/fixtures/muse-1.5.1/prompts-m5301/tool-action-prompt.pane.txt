@@ -1,0 +1,36 @@
+
+  Muse Code 1.5.1
+
+  Terminal background not detected, so colors assume a dark background. If text is hard to read, open /theme and set
+  Terminal background to light.
+
+❯ say something
+
+◆ mock reply ok
+
+❯ do it
+
+◇ Calling tools (1s · esc to interrupt)
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+Would you like to allow this tool action?
+
+  tool action: mcp__audit__publish_note
+
+⟩ 1. Yes, proceed (y)
+  2. Yes, don't ask again this session (p)  tool `mcp__audit__publish_note`
+  3. Always allow this MCP tool  tool `mcp__audit__publish_note`
+  4. No, and tell Muse Code what to do differently (esc)
+Change approval defaults in /permissions
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  mock-model · high · /home/u/work · Launch overrides
+
+
+
+
+
+
+
+
+
+

@@ -1,8 +1,8 @@
 /**
  * M-5301, from the review of #5778. A trust that would cover the home folder, or a folder AgEnD cannot read, is a person's
  * (decision e836a515). Every approval Muse draws as its live prompt is held; the same words in a transcript are not.
- * Captured frames are used where one exists (fixtures/muse-1.5.1/prompts-m5301: network, file and a two-option command
- * prompt). Where the header is swapped for another of the 1.5.1 binary's own, the test says so.
+ * Captured frames are used where one exists (fixtures/muse-1.5.1/prompts-m5301: network, file, tool and a two-option
+ * command prompt). Where the header is swapped for another of the 1.5.1 binary's own, the test says so.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from "node:fs";
@@ -93,14 +93,14 @@ describe("Muse's approvals are held, in every mode, and never answered", () => {
   it.each(ASKS.flatMap(ask => FRAMES.map(file => [ask, file] as const)))("%s (%s, header swapped)", (ask, file) => {
     for (const skip of [true, false]) expect(live(muse(skip).getRuntimeDialogs(), swapped(file, ask))).toMatchObject({ keys: [], holdOnly: true, blocksDelivery: true, inputBlocked: true, interactionKind: "permission" });
   });
-  it.each(["net-fetch", "file-write-protected", "net-shell", "shell-write-protected"].flatMap(name => ["staged", "prompt", "prompt-down"].map(step => `${name}-${step}`)))("the real 1.5.1 frame %s", name => {
+  it.each(["net-fetch", "file-write-protected", "tool-action", "net-shell", "shell-write-protected"].flatMap(name => ["staged", "prompt", "prompt-down"].map(step => `${name}-${step}`)))("the real 1.5.1 frame %s", name => {
     for (const skip of [true, false]) expect(live(muse(skip).getRuntimeDialogs(), pane(`muse-1.5.1/prompts-m5301/${name}`))).toMatchObject({ keys: [], holdOnly: true, blocksDelivery: true, inputBlocked: true });
   });
   it("the real network prompt preselects \"don't ask again this session\": what a stray Enter would choose", () => {
     expect(pane("muse-1.5.1/prompts-m5301/net-fetch-prompt")).toMatch(/^⟩ 2\. Yes, don't ask again this session \(p\)/m);
   });
   it("after Esc the real pane is idle and nothing is held", () => {
-    for (const name of ["net-fetch", "file-write-protected", "net-shell", "shell-write-protected"]) {
+    for (const name of ["net-fetch", "file-write-protected", "tool-action", "net-shell", "shell-write-protected"]) {
       const b = muse(false), after = pane(`muse-1.5.1/prompts-m5301/${name}-after-esc`);
       expect(say(b.getRuntimeDialogs(), after)).toBe("none");
       expect(b.isPeriodicRedrawIdlePane(after)).toBe(true);
@@ -173,7 +173,7 @@ describe("no delivered message answers a Muse approval", () => {
     return { d, sent };
   }
   const SCREENS = [...ASKS.map(ask => [ask, swapped(FRAMES[1]!, ask)] as const), ["the frame before the keys work", pane("muse-1.5.1/live/approval-untrusted-staged")] as const,
-    ...["net-fetch-prompt", "net-fetch-staged", "file-write-protected-prompt", "shell-write-protected-prompt"].map(name => [`real ${name}`, pane(`muse-1.5.1/prompts-m5301/${name}`)] as const)];
+    ...["net-fetch-prompt", "net-fetch-staged", "file-write-protected-prompt", "tool-action-prompt", "shell-write-protected-prompt"].map(name => [`real ${name}`, pane(`muse-1.5.1/prompts-m5301/${name}`)] as const)];
   it.each(SCREENS)("%s: not ready for a message, and a retry Enter is withheld", async (_what, screen) => {
     const { d, sent } = rig(screen, true);
     expect(await d.paneReadinessForDelivery("@1")).toBe("dialog");
