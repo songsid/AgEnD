@@ -48,6 +48,9 @@ export interface CompanyJoinOptions {
   refreshAuthorization?(): void;
   management?: Pick<HubManagementAuthority, "require">;
 }
+/** The audit rows that say when a Fleet joined. The partial index below holds only these: SQLite uses it only while the
+ * query repeats this exact text, and an existing Hub keeps the index it has, so a changed list needs a new index name. */
+const FLEET_JOINED = "action IN('pairing.claimed','company-join.group-approved','company-join.admin-approved','company-join.code-approved') AND result='allowed'";
 export class HubCompanyJoin {
   readonly records: CompanyJoinRecords;
   readonly codes: HubEnrolmentCodes;
@@ -55,6 +58,9 @@ export class HubCompanyJoin {
   private sealer?: ReturnType<typeof createJoinSealer>;
   constructor(private readonly options: CompanyJoinOptions) {
     this.directoryEpoch = readHubSessionEpoch(options.db);
+    // An optional query accelerator only (as hub_direct_pending): built once at mount, without raising the schema floor.
+    // Without it, a Fleet whose join was never recorded, or is past retention, costs a read of all its audit rows.
+    options.db.exec(`CREATE INDEX IF NOT EXISTS hub_audit_fleet_joined ON hub_audit(fleet_id) WHERE ${FLEET_JOINED}`);
     this.records = new CompanyJoinRecords(options.db, () => this.now(), record => this.session(record));
     this.codes = new HubEnrolmentCodes({ db: options.db, home: options.home, hubId: options.identity.hubId, now: () => this.now(),
       audit: (action, codeId, use, actor) => this.audit(action, use?.requestId ?? codeId, use?.owner ?? actor ?? this.options.administrator, use?.fleetId, codeId) });
@@ -101,7 +107,7 @@ export class HubCompanyJoin {
     validated(uuid, id);
     const row = this.options.db.prepare("SELECT source FROM hub_group_resources WHERE resource_key=?").get(JSON.stringify(["fleet", id, 1])) as
       { source: "group" | "manual" | "code" } | undefined;
-    const issued = this.options.db.prepare("SELECT at FROM hub_audit WHERE fleet_id=? AND action IN('pairing.claimed','company-join.group-approved','company-join.admin-approved','company-join.code-approved') AND result='allowed' ORDER BY sequence LIMIT 1")
+    const issued = this.options.db.prepare(`SELECT at FROM hub_audit WHERE fleet_id=? AND ${FLEET_JOINED} ORDER BY sequence LIMIT 1`)
       .get(id) as { at: number } | undefined;
     return { source: row?.source ?? null, createdAt: issued?.at ?? null };
   }
