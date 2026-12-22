@@ -26,7 +26,7 @@ it to Settings.
 AGEND_WINDOWS_CLI=1
 ```
 
-Sign in to the local dashboard as an administrator. Open **Settings → Windows CLI**
+Sign in to the local dashboard as an administrator. Open **Settings → Runtime**
 at `/settings/windows-cli`. The old `/ui/windows-cli` address also opens this
 Settings section. Detection shows native executable paths, versions
 and sign-in status. Codex, Claude Code, Antigravity, Grok, OpenCode and Muse have
@@ -193,7 +193,7 @@ catalog and uses this Claude fallback only when that catalog is empty.
 
 The page shares model answers for 30 seconds. Native model lists come from the
 last detection; reading them starts nothing, and Refresh models does not detect
-again (use Detect again in Settings → Windows CLI). The WSL model endpoint remains a read of
+again (use Detect again in Settings → Runtime). The WSL model endpoint remains a read of
 the coordinator's cached account catalog. Listing models does not send a model
 inference request or modify an agent's settings.
 

@@ -67,7 +67,7 @@ register("agentExport", {
     f_lightweight: "輕量模式", f_hang_detector: "卡住偵測（分鐘）", f_tool_progress: "工具進度", f_reply_completion_guard: "回覆提醒", f_log_level: "記錄等級",
     f_auto_pause_after: "閒置自動暫停（分鐘）", f_agent_mode: "Agent 模式", f_cross_instance_visibility: "跨 Agent 訊息可見度", f_board_cards_at_once: "同時進行的看板卡片",
     f_resume_interrupted_work: "中斷後繼續未完成的工作",
-    r_machine: "屬於某一台電腦", r_binding: "綁定這個 fleet 的頻道", r_account: "帳號或登入名稱，分享會洩漏", r_permission: "權限類，從檔案載入不會放寬",
+    r_machine: "屬於某一台電腦", r_binding: "綁定這個 Fleet 的頻道", r_account: "帳號或登入名稱，分享會洩漏", r_permission: "權限類，從檔案載入不會放寬",
     r_command: "指令，檔案不能夾帶", r_emoji: "綁定某個聊天伺服器", r_notice: "帳號層級的提醒規則", r_fleetOnly: "不是這一頁的設定（只有 fleet.yaml 有）",
     r_name: "每個人替自己的 Agent 命名", r_runtimeSwitch: "要換 CLI 請用「切換 Runtime／CLI」", r_fileRef: "file: 引用指向某台電腦上的檔案，請改成直接寫文字",
     r_unknown: "這個版本不認得的欄位", r_badValue: "值不合法", r_tooLong: "太長",

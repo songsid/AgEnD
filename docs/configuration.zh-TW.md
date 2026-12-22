@@ -790,13 +790,13 @@ Canvas Worker 特效（上傳後在隔離 Worker 中執行的特效，#2275）�
 
 本機的 `agend setup` 頁面會在 fleet 啟動前提供 Kiro、Claude Code、Codex 的登入控制。Kiro 的登入方式、組織 Start URL 與區域，以及 Claude 回傳的驗證碼，都在瀏覽器輸入；Codex 會顯示供應商連結與裝置碼。不會開放瀏覽器終端機或任意指令輸入。**Web only（不使用 bot）** 與 bot 設定共用此流程。Antigravity 等其他後端仍走明確的主控台備援路徑。
 
-安裝程式可用 `agend setup --backend-signins kiro-cli,claude-code,codex` 指定清單，網頁不能移除這些已選的後端。選擇 **Sign in later** 只會在私有的 `backend-signin-pending.json` 留下標準後端 ID，即使沒有 agent 使用該後端，也會顯示在 **Needs you**。**設定 → Agent → 登入** 提供相同的瀏覽器控制；檔案不含驗證碼、供應商網址或憑證，也不能當成登入成功的證明。每個已選後端都必須驗證登入或明確略過，且登入程序確認關閉，才可啟動 fleet。
+安裝程式可用 `agend setup --backend-signins kiro-cli,claude-code,codex` 指定清單，網頁不能移除這些已選的後端。選擇 **Sign in later** 只會在私有的 `backend-signin-pending.json` 留下標準後端 ID，即使沒有 agent 使用該後端，也會顯示在 **Needs you**。**設定 → AI 帳號與金鑰** 提供相同的瀏覽器控制；檔案不含驗證碼、供應商網址或憑證，也不能當成登入成功的證明。每個已選後端都必須驗證登入或明確略過，且登入程序確認關閉，才可啟動 fleet。
 
 登入控制必須使用這台電腦上仍有效的 setup cookie，透過 `--tunnel` 一律拒絕。重新整理會接回同一次嘗試；畫面重繪不會讓已回答的提示再次接受輸入，若 CLI 重問，請取消再重試。若無法確認程序已關閉，setup 會拒絕交接；請在主機關閉該 setup 的登入程序，再重新執行 setup。寫入設定仍需要原有的主機確認。
 
 `agend setup --backend-signin-capabilities` 只輸出安裝程式用的能力 JSON，不開啟 setup，也不清除完成標記。Windows 安裝程式只有在版本 1 的 setup、dashboard、installer 能力旗標都成立時才使用新流程：先安裝 AgEnD，再於 setup 頁面登入後端。舊版套件保留主控台備援。已有設定的安裝會用 `agend web --code --backend-signins kiro-cli,claude-code,codex` 開啟儀表板清單，單純導覽不會啟動登入。安裝進度 ID 維持相容；最後狀態會重新檢查登入，略過的後端不會被說成已登入。Antigravity 仍為明確的主控台備援，尚未啟用被動裝置驗證橋接。
 
-只有目前有效的管理員工作階段可操作登入，直接連線或透過公開連結都可以（M-3278）。agent 的 header token、唯讀工作階段與訪客，都不能讀取提示或送出答案。Kiro、Claude、Codex 的預設帳號使用具名控制，這台主機上的 Claude Code 具名帳號（憑證設定檔）也是：在 設定 → 帳號 按 **登入** 會開啟同一個對話框，標題帶帳號名稱，登入寫進該設定檔自己的資料夾（`CLAUDE_CONFIG_DIR`），不會動到預設帳號。對話框自己開始的登入，在對話框關閉時結束（不會結束其他 session 或分頁開始的登入）；而且只會登入「拼法完全一致、已存在」的帳號，或設定檔指名（agent、聊天室或 fleet 預設）但資料夾還不存在的帳號——伺服器會用「新增」同一套檢查（`exists`、`case_clash`、`unsafe_root`）建立資料夾，並在同一步開始登入。其他名稱會被拒絕（`signin_profile_unknown`），也不會建立任何資料夾。其他後端的憑證設定檔保留原有流程；控制項下方的小字連結 **改用主控台備援** 會為同一個帳號開啟原有流程。遇到不支援的畫面，可明確選擇 **改用主控台備援**。頂端狀態列可重新開啟進行中的嘗試。成功登入後會沿用原有的預設帳號 agent 恢復流程（具名帳號則只恢復該帳號上的 agent）；若只是確認原有憑證仍有效，不會重新啟動正在執行的 agent。登入、安裝、舊版與 profile 流程共用同一個寫入保留名額。
+只有目前有效的管理員工作階段可操作登入，直接連線或透過公開連結都可以（M-3278）。agent 的 header token、唯讀工作階段與訪客，都不能讀取提示或送出答案。Kiro、Claude、Codex 的預設帳號使用具名控制，這台主機上的 Claude Code 具名帳號（憑證設定檔）也是：在 設定 → AI 帳號與金鑰 按 **登入** 會開啟同一個對話框，標題帶帳號名稱，登入寫進該設定檔自己的資料夾（`CLAUDE_CONFIG_DIR`），不會動到預設帳號。對話框自己開始的登入，在對話框關閉時結束（不會結束其他 session 或分頁開始的登入）；而且只會登入「拼法完全一致、已存在」的帳號，或設定檔指名（agent、聊天室或 fleet 預設）但資料夾還不存在的帳號——伺服器會用「新增」同一套檢查（`exists`、`case_clash`、`unsafe_root`）建立資料夾，並在同一步開始登入。其他名稱會被拒絕（`signin_profile_unknown`），也不會建立任何資料夾。其他後端的憑證設定檔保留原有流程；控制項下方的小字連結 **改用主控台備援** 會為同一個帳號開啟原有流程。遇到不支援的畫面，可明確選擇 **改用主控台備援**。頂端狀態列可重新開啟進行中的嘗試。成功登入後會沿用原有的預設帳號 agent 恢復流程（具名帳號則只恢復該帳號上的 agent）；若只是確認原有憑證仍有效，不會重新啟動正在執行的 agent。登入、安裝、舊版與 profile 流程共用同一個寫入保留名額。
 
 ### 用量提醒
 

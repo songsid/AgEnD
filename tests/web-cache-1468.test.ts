@@ -231,8 +231,8 @@ describe("what it shows", () => {
   it("the instances it cannot analyse, and why", async () => {
     await mount(); await settle(4);
     expect(p.root.querySelectorAll(".ch-rest .row-item").map((e: any) => [e.querySelector(".strong").textContent, e.querySelector(".muted").textContent]))
-      .toEqual([["kiro", "kiro-cli · Not available (credit-billed; no cache data)"], ["idle", "claude-code · no requests read yet"],
-        ["twin-a", "codex · Not available (shares its working directory with twin-b; their transcripts cannot be told apart)"]]);
+      .toEqual([["kiro", "Kiro · Not available (credit-billed; no cache data)"], ["idle", "Claude Code · no requests read yet"],
+        ["twin-a", "Codex · Not available (shares its working directory with twin-b; their transcripts cannot be told apart)"]]);
   });
 
   it("the gap histogram: a bar per bucket, the TTL line after its edge, the buckets past it marked; no inline style anywhere", async () => {

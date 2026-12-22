@@ -131,7 +131,8 @@ describe("#3066 §3: a clean table — marks only where a number reads different
   it("Codex hours without a recorded profile read \"profile not recorded\", never the raw \"unrecorded\"", async () => {
     answer = { status: 200, body: report({ group: "backend" }) };
     await mount();
-    const codex = rows().find((r: any) => name(r) === "codex");
+    const codex = rows().find((r: any) => name(r) === "Codex");   // M-5220: the product's name, not its id
+    expect(rows().map(name)).toContain("Claude Code");
     expect(codex.querySelector(".us-meta").textContent).toContain("profile not recorded");
     expect(codex.querySelector(".us-meta").textContent).not.toContain("unrecorded");
     answer = { status: 200, body: report({ group: "profile" }) };
@@ -171,7 +172,7 @@ describe("what it shows", () => {
   it("not measured and shared agents: below, with their reason — never a $0 row", async () => {
     await mount();
     const rest = p.root.querySelectorAll(".us-rest .row-item").map((li: any) => li.textContent);
-    expect(rest).toEqual(["kiro-helperkiro-cli · Kiro is credit-billed and records no tokens", "twinclaude-code · shares its working directory with twin-b; their transcripts can't be told apart"]);
+    expect(rest).toEqual(["kiro-helperKiro · Kiro is credit-billed and records no tokens", "twinClaude Code · shares its working directory with twin-b; their transcripts can't be told apart"]);
     expect(rows().map(name)).not.toContain("kiro-helper");
   });
   it("grouped by team: the label says teams are as configured now; no team has its own name", async () => {

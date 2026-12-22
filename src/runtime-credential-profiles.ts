@@ -73,7 +73,7 @@ export function PROFILE_CLI_NAMES(): string {
 /** Why a profile cannot be used for a run, with the next step on that computer. Never says which account or what is stored. */
 export function credentialLoginRequired(cli: string, name: string, loggedIn: boolean | null): Error {
   // A CLI whose account is signed in from AgEnD's Accounts page only (Antigravity: its login command needs the dashboard's code box) has no local login command to name.
-  const where = cli === "claude-code" ? `Sign in there: agend-runtime login ${cli} ${name}` : "Sign it in from AgEnD's Settings → Agent → Accounts";
+  const where = cli === "claude-code" ? `Sign in there: agend-runtime login ${cli} ${name}` : "Sign it in from AgEnD's Settings → AI accounts & keys";
   return new Error(loggedIn === false
     ? `Credential profile "${name}" is not signed in on this computer. ${where}`
     : `This computer could not confirm that credential profile "${name}" is signed in, so nothing was started. Check it there: agend-runtime profile list`);

@@ -15,6 +15,7 @@ import { AGENT_WHATS_NEW } from "../src/agent-whats-new.js";
 import { GRANT_MAX_MS } from "../src/hub/catalog.js";
 import { enrolmentCreate } from "../src/hub/enrolment-code.js";
 import { HUB_EXPOSURE_MAX } from "../src/hub/member/exposures.js";
+import { HUB_MAX_FLEETS } from "../src/hub/store.js";
 import { hubPilotTrustSettings } from "../src/hub-pilot-trust-settings.js";
 
 const PATH = join(process.cwd(), "src/general-knowledge/skills/hub/SKILL.md");
@@ -82,8 +83,8 @@ describe("the hub skill", () => {
     const join_ = source("src/hub/join/service.ts");
     expect(join_).toMatch(/outerDeadline = now \+ 600_000/);     // one attempt: 10 minutes
     expect(join_).toMatch(/expiresAt: now \+ 600_000/);          // an individual invitation: 10 minutes
-    expect(join_).toMatch(/256 - this\.options\.store\.read\(\)\.fleets\.length/);
-    expect(FLAT).toContain("| Fleets connected to one Hub | 256 |");
+    expect(HUB_MAX_FLEETS).toBe(256);
+    expect(FLAT).toContain(`| Fleets connected to one Hub | ${HUB_MAX_FLEETS} |`);
     expect(FLAT).toContain("| One connection attempt | 10 minutes |");
     expect(FLAT).toContain("| An individual invitation | valid 10 minutes |");
     expect(source("src/ui/hub-join-queue.js")).toMatch(/mine\.attempts >= 9/);   // the first try plus 8 retries

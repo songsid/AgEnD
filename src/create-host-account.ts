@@ -40,10 +40,10 @@ export function resolveCreateAccount(dataDir: string, body: Record<string, unkno
   }
   if (!isCredentialProfileName(profile)) return fail(400, "credential_profile_invalid", `Account name ${JSON.stringify(profile)} is not a valid account name`, { backend, profile });
   const known = profilesOnDisk(dataDir, backend).find(name => name === profile);
-  if (!known) return fail(400, "credential_profile_not_found", `There is no ${backend} account named ${JSON.stringify(profile)} on this host — add it in Settings → Agents → Accounts first`, { backend, profile });
+  if (!known) return fail(400, "credential_profile_not_found", `There is no ${backend} account named ${JSON.stringify(profile)} on this host — add it in Settings → AI accounts & keys first`, { backend, profile });
   const login = signedOutCredentialProfile(dataDir, backend, known);
   if (login) {
-    return fail(409, "credential_profile_signed_out", `The ${backend} account ${JSON.stringify(known)} is not connected — connect it in Settings → Agents → Accounts first`,
+    return fail(409, "credential_profile_signed_out", `The ${backend} account ${JSON.stringify(known)} is not connected — connect it in Settings → AI accounts & keys first`,
       { backend, profile: known, loginCommand: login.loginCommand });
   }
   return { ok: true, backendOptions: { ...(options || {}), [backend]: { ...(options?.[backend] || {}), credential_profile: known } } };

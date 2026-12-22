@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { afterEach, expect, it, vi } from "vitest";
 import { s3bRig } from "./helpers/hub-s3b-rig.js";
 import { personKeyString } from "../src/hub/identity.js";
+import { addHubFleet, HUB_MAX_FLEETS } from "../src/hub/store.js";
 import type { HubCore } from "../src/hub/http/core.js";
 import type { PersonKey } from "../src/hub/types.js";
 import { createHubRoomAgentRequests, HUB_ROOM_AGENT_REQUESTS_MIGRATION, ROOM_AGENT_REQUEST_TTL } from "../src/hub/room-agent-requests.js";
@@ -40,6 +41,19 @@ async function world() {
   return { r, owner, other, manager, browser, outsider, id, roomId, path, shared, unshared, foreign, accept, row, members,
     get core() { return core; }, now: () => now, setNow: (value: number) => { now = value; } };
 }
+
+it.each(["revoked", "gone"] as const)("M-5210: offers and adds no agent of a Fleet whose row is %s", async how => {
+  const w = await world(), fleetId = w.shared.fleetId;
+  const event = () => ({ at: w.now(), requestId: randomUUID(), actor: { kind: "local-host" as const }, action: "fixture.fleets", result: "completed" as const });
+  const revoked = (id: string = randomUUID()) => ({ id, owner: w.owner, credentialHash: null, generation: 2, status: "revoked" as const });
+  const ids = async () => (await w.r.call(w.browser, "GET", w.path)).json.choices.map((x: any) => x.exposureId);
+  expect(await ids()).toContain(w.shared.id);
+  w.r.store.mutate(event(), s => { s.fleets.push(revoked(fleetId)); if (how === "gone") while (s.fleets.length < HUB_MAX_FLEETS) s.fleets.push(revoked()); });
+  if (how === "gone") w.r.store.mutate(event(), (s, db) => addHubFleet(s, db, { ...revoked(), credentialHash: "a".repeat(64), generation: 1, status: "active" }));
+  expect(w.r.store.read().fleets.some(f => f.id === fleetId)).toBe(how === "revoked");
+  expect(await ids()).toEqual([w.unshared.id]);
+  expect((await w.accept()).status).toBe(403); expect(w.members()).toEqual([]);
+});
 
 it("shows only the recipient's choices and adds one shared agent without a direct grant or owner membership", async () => {
   const w = await world();

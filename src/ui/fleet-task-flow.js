@@ -48,7 +48,7 @@ register("taskflow", {
     sending: "已交給 {0}", queued: "等 {0} 接手", offline: "{0} 離線，上線後就會收到", paused: "{0} 已暫停，恢復後就會收到",
     delivered: "已送達 {0}，等它開始", read: "{0} 已讀，等它開始",
     unclaimed: "尚未認領", unclaimedLate: "還是沒有認領", unclaimedTip: "{0} 正在執行，而這是交給它的卡，但它還沒有把卡片移到進行中（沒有認領）：它現在做的很可能就是這張。",
-    unclaimedLateTip: "{0} 已經做了一陣子，卻還沒認領這張卡。請它認領（task claim），或你自己把卡片移到進行中——系統不會替 agent 改狀態。",
+    unclaimedLateTip: "{0} 已經做了一陣子，卻還沒認領這張卡。請它認領（task claim），或你自己把卡片移到進行中——系統不會替 Agent 改狀態。",
     failed: "沒有送達 {0}", uncertain: "無法確認 {0} 是否收到", withdrawn: "給 {0} 的通知已撤回：卡片又有變動，{0} 會從新的通知得知最新狀態",
     "skip.board_off": "{0} 的任務板是關閉的，沒有通知它", "skip.not_taken": "給 {0} 的通知沒能排入傳送", "skip.lost": "給 {0} 的通知遺失了（送出前 AgEnD 重新啟動）",
     "skip.other": "沒有通知 {0}",

@@ -275,7 +275,7 @@ export async function runtimeMain(argv = process.argv.slice(2), options: Runtime
     const [cli, name] = positional;
     if (positional.length !== 2 || Object.keys(flags).some(key => key !== "--profile")) throw new Error("Usage: agend-runtime login claude-code NAME [--profile DIRECTORY]");
     const kind = assertCredentialProfileCli(cli);
-    if (kind !== "claude-code") throw new Error(`${runtimeFacts(kind, "provider")?.name ?? kind} accounts are signed in from AgEnD's Settings → Agent → Accounts (its sign-in needs the dashboard's code box), not with this command.`);
+    if (kind !== "claude-code") throw new Error(`${runtimeFacts(kind, "provider")?.name ?? kind} accounts are signed in from AgEnD's Settings → AI accounts & keys (its sign-in needs the dashboard's code box), not with this command.`);
     const { directory } = createRuntimeProfile(credentialRoot, kind, assertCredentialProfileName(name));
     const executable = options.runLogin ? { path: "claude", command: "claude", args: [] } : await findCli(kind);
     if (!executable) throw new Error("Claude Code is not installed on this Windows computer. Install it, then run this again.");

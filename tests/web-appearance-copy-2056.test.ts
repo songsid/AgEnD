@@ -154,8 +154,8 @@ describe("Settings → Web appearance in plain words", () => {
       root.querySelector(".s-restore button").click();
       await settle(3); await new Promise((r) => setTimeout(r, 450)); await settle();
       expect(asked).toHaveLength(1);
-      for (const item of ["是否顯示 agent 的主題與效果", "卡片大小與各張卡片自己的大小", "你的側欄小工具", "顏色顯示的位置", "是否關閉顏色", "關閉你的自訂 CSS", "這台裝置上的 CSS 開關",
-        "不變：有人替 agent 挑的顏色、已安裝的 mod、上傳的效果與卡片上限。"]) expect(asked[0], item).toContain(item);
+      for (const item of ["是否顯示 Agent 的主題與效果", "卡片大小與各張卡片自己的大小", "你的側欄小工具", "顏色顯示的位置", "是否關閉顏色", "關閉你的自訂 CSS", "這台裝置上的 CSS 開關",
+        "不變：有人替 Agent 挑的顏色、已安裝的 mod、上傳的效果與卡片上限。"]) expect(asked[0], item).toContain(item);
       expect(posts, "no: nothing written").toEqual([]);
     } finally { delete g.confirm; }
   });

@@ -413,7 +413,7 @@ Runtime 會在那台電腦上讀取 `claude auth status`，對每個 credential 
 
 ## 從「設定 → AI 帳號與金鑰 → 帳號」管理電腦的帳號（遠端設定，3c）
 
-開啟 **accounts** 開關（`agend-runtime remote-setup accounts on --for 2h`）之後，fleet 管理員就能在**設定 → Agents → Accounts** 中管理那台電腦的 Claude Code 帳號，位於 **On <電腦名稱>** 之下：**+ Add account**、**Sign in**、**Sign out…** 與 **Remove…**。這與主機的檢視、對話框與登入實作相同（[網頁儀表板](web-dashboard.zh-TW.md#設定)）：電腦是 `machine` 範圍下的更多列，而不是第二個畫面。登入則是以電腦的 Runtime 作為傳輸的 `StructuredSignIn`。每個操作在 Runtime 端做什麼，見上面的 Runtime 端說明。
+開啟 **accounts** 開關（`agend-runtime remote-setup accounts on --for 2h`）之後，fleet 管理員就能在**設定 → AI 帳號與金鑰** 中管理那台電腦的 Claude Code 帳號，位於 **On <電腦名稱>** 之下：**+ Add account**、**Sign in**、**Sign out…** 與 **Remove…**。這與主機的檢視、對話框與登入實作相同（[網頁儀表板](web-dashboard.zh-TW.md#設定)）：電腦是 `machine` 範圍下的更多列，而不是第二個畫面。登入則是以電腦的 Runtime 作為傳輸的 `StructuredSignIn`。每個操作在 Runtime 端做什麼，見上面的 Runtime 端說明。
 
 - **伺服器只請求這些。** CLI id、profile **名稱**、方式（只支援 `subscription`），以及請求者的稽核名稱（`admin:<session handle>`，絕不是標籤或地址），以 `account.request`／`account.response` 訊框傳送：即 coordinator 的 `callAccount`，它把呼叫保存在記憶體中，絕不寫入日誌或其回應。伺服器只會把 `account.request` 送給回報 `remote-signin` 的 Runtime。它絕不送出 argv、指令、路徑或環境。登入以 `signin.start`、`signin.capture`、`signin.status`、`signin.write`（一組驗證碼）與 `signin.close` 送達 Runtime。
 - **誰可以請求。** 只有 Fleet 管理員的工作階段，直接連到儀表板或透過公開連結都可以（M-3278），在讀取請求主體之前與之後各檢查一次，並需要 CSRF：訪客、唯讀工作階段、CLI 的 header token 都不行。主機的同類路由以 `machine`（配對電腦的 id）傳遞：`POST /ui/accounts/<cli>` `{ name, machine }`、`DELETE /ui/accounts/<cli>/<name>` `{ confirm, machine }`、`POST /ui/accounts/<cli>/signout` `{ profile, confirm, machine }`，以及登入控制項位於 `/ui/browser-backend-signins?machine=<id>&profile=<name>`。較舊的設定分頁不會送出這些，但仍然可以運作。

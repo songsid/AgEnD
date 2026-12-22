@@ -240,7 +240,7 @@ idle — a setup form left open is a surface nobody is watching.
 bot token, no admin ID, nothing to verify. It writes the first agent and no chat
 connection, so AgEnD is used from its web dashboard (sign in with
 `agend web --code` on the machine), and backend CLIs are signed in there too
-(Settings → Agents → Sign-ins). Discord or Telegram can be added later from
+(Settings → AI accounts & keys). Discord or Telegram can be added later from
 Settings. The host confirmation (`agend settings confirm <id>`) is the same.
 
 **Working directory** is optional (#2726). If you leave it empty, the agent gets its own folder,
