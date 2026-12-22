@@ -7,6 +7,7 @@
  *     (SIGHUP, as Add allowed users does); declining changes nothing and signals nothing. The whole runQuickstart flow.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { spawn, type ChildProcess } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -61,15 +62,20 @@ describe("an inherited General (defaults.general_topic: true) answers for its co
 describe("the both-platforms repair path applies an added General to a running fleet (runQuickstart)", () => {
   let dir: string;
   let kill: ReturnType<typeof vi.spyOn>;
-  beforeEach(() => {
+  let fleet: ChildProcess;
+  beforeEach(async () => {
     dir = home();
+    // M-5237: only a process with a fleet's command line is signalled, so the file names one.
+    fleet = spawn(process.execPath, ["-e", "setInterval(()=>{},1000);console.log('up')", "cli.js", "fleet", "start"], { stdio: ["ignore", "pipe", "ignore"] });
+    await new Promise<void>(resolve => fleet.stdout!.once("data", () => resolve()));
     vi.stubEnv("AGEND_HOME", dir);
     writeFileSync(join(dir, "fleet.yaml"), yaml.dump({ channels: [TG, DC], instances: { general: { working_directory: join(dir, "general"), general_topic: true } } }));
-    writeFileSync(join(dir, "fleet.pid"), "424242\n");
+    writeFileSync(join(dir, "fleet.pid"), `${fleet.pid}\n`);
     kill = vi.spyOn(process, "kill").mockImplementation((() => true) as typeof process.kill);
     vi.spyOn(console, "log").mockImplementation(() => {});
     Object.defineProperty(process.stdin, "isTTY", { value: true, configurable: true });
   });
+  afterEach(() => { fleet.kill("SIGKILL"); });
   async function run() {
     vi.resetModules();
     const { runQuickstart } = await import("../src/quickstart.js");
@@ -82,7 +88,7 @@ describe("the both-platforms repair path applies an added General to a running f
     answers.push("2", "");
     await run();
     expect(generals()).toEqual(["general", "general-discord"]);
-    expect(kill).toHaveBeenCalledWith(424242, "SIGHUP");
+    expect(kill).toHaveBeenCalledWith(fleet.pid, "SIGHUP");
   });
 
   it("declining saves nothing and signals nothing; a second run with it in place asks nothing and signals nothing", async () => {
@@ -90,14 +96,14 @@ describe("the both-platforms repair path applies an added General to a running f
     answers.push("2", "n");
     await run();
     expect(readFileSync(join(dir, "fleet.yaml"), "utf8")).toBe(before);
-    expect(kill).not.toHaveBeenCalledWith(424242, "SIGHUP");
+    expect(kill).not.toHaveBeenCalledWith(fleet.pid, "SIGHUP");
     answers.push("2", "");
     await run();
     kill.mockClear();
     answers.push("2");   // nothing else to answer: no General is offered again
     await run();
     expect(generals()).toEqual(["general", "general-discord"]);
-    expect(kill).not.toHaveBeenCalledWith(424242, "SIGHUP");
+    expect(kill).not.toHaveBeenCalledWith(fleet.pid, "SIGHUP");
   });
 });
 

@@ -66,7 +66,7 @@ describe("Share… (#2636)", () => {
     expect(p.root.querySelector("[role=alert]").textContent).toBe("Cloudflare is limiting new quick tunnels right now. Try again in a few minutes.");
     expect(p.root.querySelector(".os-url")).toBeNull();
     expect(D.refusalText({ error: "too_many" })).toContain("At most 10");
-    expect(D.refusalText({ error: "tunnel", reason: "unreachable" })).toContain("(unreachable)");
+    expect(D.refusalText({ error: "tunnel", reason: "unreachable" })).toBe("The share link's tunnel did not start. Try again later.");   // M-5223: never the code
     await p.unmount();
   });
 

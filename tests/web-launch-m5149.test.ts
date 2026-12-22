@@ -250,6 +250,18 @@ describe("the chat's first visit", () => {
     await failed.openHistory("a"); expect(asked).toHaveLength(2);
     expect(failed.state.msgs.a.map((m: any) => m.text)).toEqual(["asked"]);
   });
+  // The 2.4.x sync of M-5223 (#5773): a chat this read filled counts as loaded; one that no read filled says so.
+  it("a chat it loaded keeps its messages when a later read fails; one that nothing loaded says the read failed", async () => {
+    const { createChatStore } = await import("/ui/js/chat-store.js") as any;
+    const down = async () => { throw new TypeError("down"); };
+    const st = createChatStore(deps(down, { instance: "a", done: Promise.resolve({ messages: [message("early")] }) }));
+    await Promise.resolve(); await Promise.resolve();
+    st.onGap(); await st.openHistory("a");
+    expect([st.historyState("a"), st.state.msgs.a.map((m: any) => m.text)]).toEqual(["", ["early"]]);
+    const none = createChatStore(deps(down, { instance: "a", done: Promise.resolve(null) }));
+    await none.openHistory("a");
+    expect(none.historyState("a")).toBe("failed");
+  });
 });
 
 describe("early-reads.js", () => {
