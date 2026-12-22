@@ -679,7 +679,7 @@ describe("#1716: the stop reply and topic notice name the ended background work"
       const progress = new RestartProgress(2, pending.startedAt, fm.logger, { mode: "update" });
       const context = createContext({
         fm, fleet: fm.fleetConfig, topicMode: true, pendingUpdateProgress: pending, pendingProgressOperation: "update",
-        startupProgress: progress, progressStart: Promise.resolve(true),
+        startupProgress: progress, progressStart: Promise.resolve(true), ended: () => false,
         updateMarkerIdentity: marker.updateMarkerIdentity, updateReceiptOf: marker.updateReceiptOf,
         formatRestartProgressCompletion, t: () => "fleet ready", Date,
         load: async (name: string) => {

@@ -34,8 +34,9 @@ describe("#2910 web-only fleet: what it is, and the mode its agents run in", () 
   });
   it("every start path asks the same helper (no copy that ignores a web-only fleet or a channels list)", () => {
     const fm = readFileSync(join(process.cwd(), "src", "fleet-manager.ts"), "utf8"), web = readFileSync(join(process.cwd(), "src", "web-api.ts"), "utf8");
-    // Only the Classic start keeps its own (a Classic room needs a channel; a web-only fleet has none).
-    expect(fm.match(/channel\?\.mode === "topic"/g)?.length ?? 0).toBe(1);
+    // Only the Classic start keeps its own (a Classic room needs a channel; a web-only fleet has none), and it asks for the primary connection (M-5266).
+    expect(fm.match(/channel\?\.mode === "topic"/g)?.length ?? 0).toBe(0);
+    expect(fm.match(/primaryChannel\(this\.fleetConfig\)\?\.mode === "topic"/g)?.length ?? 0).toBe(1);
     expect(web.match(/channel\?\.mode === "topic"/g)?.length ?? 0).toBe(0);
     expect((fm.match(/daemonTopicMode\(/g)?.length ?? 0) >= 7 && web.includes("daemonTopicMode(ctx.fleetConfig)")).toBe(true);
     // Web-only fleets get the scheduler. Both early and ordinary adapter starts
