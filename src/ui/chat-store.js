@@ -741,7 +741,7 @@ export function createChatStore(deps) {
    * never after another sign-in; no handle, nothing kept.
    */
   function draftSource(auth = () => globalThis.AgendAuth) {
-    return { id: "chat", save: () => keptDrafts(), restore: (kept, owner, from) => restoreDrafts(kept, owner, from), unsent: () => unsentWork(),
+    return { id: "chat", aside: true, save: () => keptDrafts(), restore: (kept, owner, from) => restoreDrafts(kept, owner, from), unsent: () => unsentWork(),
       who: async () => { const h = await auth()?.sessionHandle?.(); return typeof h === "string" && h ? `fleet-session:${h}` : null; } };
   }
   /**

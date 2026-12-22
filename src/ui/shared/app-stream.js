@@ -32,6 +32,11 @@
 //   (`truncated`): "gap" tells the chats to read their newest history again — it converges like a reload, never by
 //   asking a slow link for hours of replies in one answer.
 // - suspend()/resume(): the page is leaving (pagehide) / came back from the back-forward cache.
+//
+// Coming back (M-5148): a phone freezes a page in the background and its connection dies without a word: the page then
+// waited for its silence limit (30 s) or its next poll before it asked. Shown again, it reads what it missed at once. After
+// a silence longer than a healthy connection ever keeps (RETURN) it also lets go of what it had and reconnects; after a
+// shorter one it cannot know yet, so it keeps its stream and lets go when the next heartbeat is overdue.
 
 // #1218: steps_tick — an instance's transcript moved while a Log watches it (SSE only: a poll page asks the Log itself).
 // #1918: traffic — a message between instances moved; delegation — a task opened, or its report closed it (SSE only: the
@@ -64,6 +69,13 @@ export function reconnectDelay(step, random = Math.random) {
   return Math.round(full * (0.5 + random() * 0.5));
 }
 
+/**
+ * M-5148: how long nothing was heard before a page shown again takes its connection for dead (the stream's heartbeat is
+ * 10 s, the poll 5 s); how long it was away before it asks at all; how long it waits before asking (a request made in the
+ * very turn a phone wakes a page can hang); and how long that first read may take before it is asked again.
+ */
+export const RETURN = { streamMs: 15000, pollMs: 6500, awayMs: 2000, settleMs: 100, readMs: 4000 };
+
 export function createStream(opts) {
   const env = opts.env || globalThis;
   const listeners = new Map();          // event name → Set of handlers
@@ -77,6 +89,14 @@ export function createStream(opts) {
   const doc = env.document || null;
   const hidden = () => !!(doc && doc.hidden);
   const now = () => (env.performance && typeof env.performance.now === "function" ? env.performance.now() : Date.now());
+  // M-5148: the wall clock, not `now()`: a monotonic clock may stand still while the device sleeps.
+  const wall = () => (typeof env.wallNow === "function" ? env.wallNow() : Date.now());
+  let heardAt = 0, hiddenAt = null, returnTimer = null, streamSpoke = false;
+  const heard = () => { heardAt = wall(); };
+  // Prism on #5750: a reconnected stream says nothing of what came before it listened. A read that began after it did is
+  // owed (this names the listening it is owed for; 0: none): until one succeeds a live message never moves the cursor —
+  // the next read would start past the hole — and no catch-up is done.
+  let owed = 0, listenings = 0;
   let polling = null, pollAgain = false, pollSeq = 0;   // the poll in flight, whether another was asked for meanwhile
   let held = null;                                // live events held while a catch-up read is in flight
   let catching = null, retryTimer = null, retryWake = null;
@@ -118,16 +138,17 @@ export function createStream(opts) {
       if (held.length < MAX_HELD) held.push([name, data, cursor, extra]); else held.overflow = true;
       return;
     }
-    if (cursor) state.cursor = cursor;
+    if (cursor && !owed) state.cursor = cursor;
     emit(name, data, extra);
     // A full set of open prompts arrives on every (re)connect: whatever a failed catch-up missed is current again.
-    if (name === "prompts" && (state.hydration === "failed" || state.hydration === "retrying") && !catching) setHydration("ok");
+    // Not while a read is still owed: the prompts are current then, the messages are not.
+    if (name === "prompts" && !owed && (state.hydration === "failed" || state.hydration === "retrying") && !catching) setHydration("ok");
   }
   function release() {
     const list = held;
     held = null;
     if (!list) return false;
-    for (const [name, data, cursor, extra] of list) { if (cursor) state.cursor = cursor; emit(name, data, extra); }
+    for (const [name, data, cursor, extra] of list) { if (cursor && !owed) state.cursor = cursor; emit(name, data, extra); }
     return !!list.overflow;
   }
 
@@ -144,7 +165,7 @@ export function createStream(opts) {
    */
   function pollOnce(opts = {}) {
     if (polling) { if (!opts.join) pollAgain = true; return polling; }
-    const mine = ++pollSeq, ep = readEpoch;
+    const mine = ++pollSeq, ep = readEpoch, pays = owed;
     let status = 0;                                  // this read's HTTP status — its own, never another read's
     flushStatus();                                   // a status that came before this read is older than its snapshot
     if (sse && !held) held = [];
@@ -175,11 +196,12 @@ export function createStream(opts) {
         if (Array.isArray(d.needs)) emit("needs", { items: d.needs });
         if (Object.hasOwn(d, "requestContextCutover")) emit("request-context-control", d.requestContextCutover);
         if (typeof d.tickCursor === "string") state.ticks = d.tickCursor;
+        if (!sse) heard();                              // an answered poll says nothing about the stream beside it
         emit("poll-applied", {});
         return true;
       } catch { return false; /* the next tick, or the catch-up's retry, tries again */ }
     })();
-    const timedOut = new Promise((resolve) => { limit = env.setTimeout(() => { if (mine === pollSeq) pollSeq++; resolve(false); }, POLL_LIMIT_MS); });
+    const timedOut = new Promise((resolve) => { limit = env.setTimeout(() => { if (mine === pollSeq) pollSeq++; resolve(false); }, opts.limitMs || POLL_LIMIT_MS); });
     const p = polling = Promise.race([read, timedOut]).then((ok) => {
       env.clearTimeout(limit);
       // Let go of (suspend, end, close) while it was out: it decides nothing — and touches nothing that is newer.
@@ -189,7 +211,10 @@ export function createStream(opts) {
       if (closed) { held = null; return { ok: false, overflow: false, status }; }
       // #1580: the session ended, whichever read heard it — everything stops here, queued work included.
       if (status === 401) { held = null; end(); return { ok: false, overflow: false, status }; }
-      const overflow = release();
+      if (ok && pays === owed) owed = 0;
+      // Read, but begun before the stream listened: the catch-up reads once more now, and what came live waits for that
+      // read too (so nothing newer is shown before what it brings). After a failed read it is delivered, as ever.
+      const overflow = ok && owed && catching ? false : release();
       // Live events were dropped: what they changed is recovered by catching up — inside its lifecycle, so a failed
       // recovery read is retried and shown, never taken for done (#1425 review). A catch-up awaiting this read loops.
       if (overflow && !catching) catchUp();
@@ -202,6 +227,7 @@ export function createStream(opts) {
   function cancelWork() {
     pendingStatus = null;                            // a page let go of (suspend, end, close) draws no waiting status
     readEpoch++; epoch++;
+    owed = 0;                                        // the cursor stands where the last read left it; a new stream owes anew
     pollSeq++; polling = null; pollAgain = false; held = null;
     env.clearTimeout(retryTimer); retryTimer = null;
     const wake = retryWake; retryWake = null;
@@ -211,6 +237,7 @@ export function createStream(opts) {
   /** The 5 s poll: the public link's transport, and a reachable fleet whose stream does not get through. */
   function startPolling(pollNow = true) {
     if (pollTimer || closed || suspended || ended) return;
+    heard();
     setConnection("polling");
     if (pollNow) pollTick();
     pollTimer = env.setInterval(pollTick, 5000);
@@ -243,8 +270,9 @@ export function createStream(opts) {
   /** Open the one EventSource. `again`: a reconnect — once it speaks, catch up on what was said while it was away. */
   function openStream(again) {
     closeStream();
+    heard();                                             // counted from here: a stream just asked for is not silent yet
     const es = sse = new env.EventSource("/ui/events");
-    let spoke = false;
+    let spoke = false; streamSpoke = false;
     silentTimer = env.setTimeout(startPolling, 15000);   // the server sends a status frame the moment a stream opens
     es.addEventListener("shutdown", (e) => {
       if (es !== sse || closed || suspended || ended) return;
@@ -265,7 +293,9 @@ export function createStream(opts) {
         const ingress = name === "message" || name === "agent_reply_live" ? sseIngress() : undefined;
         let data;
         try { data = JSON.parse(e.data); } catch { return; }
-        if (!spoke) { spoke = true; alive(); if (again) catchUp(); }
+        heard();
+        // A read already out (M-5148: the return's own) began before this stream listened: it does not pay what is owed.
+        if (!spoke) { spoke = streamSpoke = true; alive(); if (again) { owed = ++listenings; catchUp(); } }
         else alive();
         // #1823: a clock reading is about now, not about order: it is never held behind a catch-up (it would be stale).
         if (name === "clock") { emit(name, data); return; }
@@ -315,7 +345,37 @@ export function createStream(opts) {
     else scheduleStep();
   }
   function onVisible() {
-    if (!hidden() && waitingVisible) { waitingVisible = false; step(); }
+    if (hidden()) { hiddenAt ??= wall(); return; }
+    const away = hiddenAt === null ? 0 : wall() - hiddenAt;
+    hiddenAt = null;
+    if (waitingVisible) { waitingVisible = false; step(); return; }
+    if (closed || suspended || ended || !started) return;
+    if (silentTooLong()) { reconnect(); return; }
+    if (away < RETURN.awayMs || !sse) return;
+    env.clearTimeout(returnTimer);
+    returnTimer = env.setTimeout(() => {
+      void pollOnce({ join: true, limitMs: RETURN.readMs });
+      returnTimer = env.setTimeout(() => { returnTimer = null; if (!closed && !suspended && !ended && silentTooLong()) reconnect(); },
+        Math.max(0, RETURN.streamMs - (wall() - heardAt)) + 1);
+    }, RETURN.settleMs);
+  }
+  const silentTooLong = () => wall() - heardAt > (opts.transport === "poll" ? RETURN.pollMs : RETURN.streamMs);
+  /** Let go first: frames of the dead connection still queued would only redraw old states, one after another (M-2260). */
+  function reconnect() {
+    suspend();
+    returnTimer = env.setTimeout(() => { returnTimer = null; resume(); }, RETURN.settleMs);
+  }
+  /**
+   * M-5148: what was missed, asked for now — the stream catches up only once it speaks, a round trip later, and that
+   * catch-up is still the one that counts (its retries, its Retry). This one is quiet: no answer in time, once more unless
+   * the stream spoke meanwhile, and then it leaves it to the stream.
+   */
+  async function readMissed() {
+    const ep = readEpoch;
+    for (let i = 0; i < 2; i++) {
+      const r = await pollOnce({ join: true, limitMs: RETURN.readMs });
+      if (r.ok || r.stale || streamSpoke || closed || ended || ep !== readEpoch) return;
+    }
   }
   function end() {
     if (ended) return;
@@ -346,6 +406,7 @@ export function createStream(opts) {
         // A poll already on its way will do (its answer reaches the listener that just attached); nothing is queued.
         const { ok, overflow } = await pollOnce({ join: true });
         if (closed || ep !== readEpoch) return done(false);   // let go of (suspend, end — a 401 — or close): no retry
+        if (ok && owed) continue;                        // it began before the stream listened: the next one counts
         if (ok && !overflow) return done(true, "ok");
         if (ok) {
           // Read, but live events were dropped meanwhile: not done until a read without that succeeds. At once (nothing
@@ -362,6 +423,29 @@ export function createStream(opts) {
     })();
     catching = me;
     return me;
+  }
+
+  /** #1580: the page is leaving (pagehide): the stream and every timer go — nothing is left half-open. */
+  function suspend() {
+    env.clearTimeout(returnTimer); returnTimer = null;   // a return under way (M-5148) that leaves again: resume() picks it up
+    if (closed || !started || suspended) return;
+    suspended = true;
+    cancelWork();
+    closeStream(); stopPolling();
+    env.clearTimeout(reconnectTimer); reconnectTimer = null; waitingVisible = false;
+  }
+  /** #1580: back from the back-forward cache (pageshow, persisted): reconnect at once and catch up. */
+  function resume() {
+    if (closed || !suspended || ended) return;
+    suspended = false;
+    epoch++;
+    if (shutdownUntil > now()) {
+      setConnection("reconnecting"); scheduleStep(shutdownUntil - now()); return;
+    }
+    attempts = 0;
+    if (opts.transport === "poll") { startPolling(); return; }
+    openStream(true);
+    void readMissed();
   }
 
   /** Open the transport. Called once every listener that must see the first frames is attached (the chat's store):
@@ -391,33 +475,14 @@ export function createStream(opts) {
     usesEventSource: () => sse !== null,
     /** #1580: ms until the next reconnect step (0 when none is waiting). */
     retryIn: () => (reconnectTimer ? Math.max(0, retryAt - now()) : 0),
-    /** #1580: the page is leaving (pagehide): the stream and every timer go — nothing is left half-open. */
-    suspend() {
-      if (closed || !started || suspended) return;
-      suspended = true;
-      cancelWork();
-      closeStream(); stopPolling();
-      env.clearTimeout(reconnectTimer); reconnectTimer = null; waitingVisible = false;
-    },
-    /** #1580: back from the back-forward cache (pageshow, persisted): reconnect at once and catch up. */
-    resume() {
-      if (closed || !suspended || ended) return;
-      suspended = false;
-      epoch++;
-      if (shutdownUntil > now()) {
-        setConnection("reconnecting"); scheduleStep(shutdownUntil - now()); return;
-      }
-      attempts = 0;
-      if (opts.transport === "poll") { startPolling(); return; }
-      openStream(true);
-    },
+    suspend, resume,
     /** For tests and page unload: nothing is emitted after this. */
     close() {
       closed = true;
       cancelWork();
       stopPolling();
       closeStream();
-      env.clearTimeout(reconnectTimer); env.clearTimeout(retryTimer);
+      env.clearTimeout(reconnectTimer); env.clearTimeout(retryTimer); env.clearTimeout(returnTimer);
       if (doc && typeof doc.removeEventListener === "function") doc.removeEventListener("visibilitychange", onVisible);
     },
     _pollOnce: pollOnce,
