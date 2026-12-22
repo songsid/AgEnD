@@ -190,6 +190,8 @@ const CROSS_INSTANCE_TOOLS = new Set(["hub_owner_note", "hub_policy", "hub_offer
 const SCHEDULE_TOOLS = new Set(["create_schedule", "list_schedules", "update_schedule", "delete_schedule"]);
 const DECISION_TOOLS = new Set(["post_decision", "list_decisions", "update_decision"]);
 const TASK_TOOL = "task";
+/** M-5063: how often a delivery still waiting for the pane to read idle says so (and why). */
+const DELIVERY_HELD_LOG_MS = 60_000;
 // Tools whose success proves the agent performed an outbound action this turn.
 // While any of these succeeded, a dead-MCP proxy reply would duplicate output.
 const TURN_OUTBOUND_TOOLS = new Set([
@@ -4384,7 +4386,7 @@ export class Daemon extends EventEmitter {
         const acquired = await this.nativePaneLifecycle.acquire(() => {
           this.startupAdmission?.(); if (this.startupAborted) throw Error("Native launch was superseded");
         });
-        this.tmux = acquired.pane; this.nativeTranscriptSource = acquired.source; nativeDisposition = acquired.disposition;
+        this.tmux = acquired.pane; this.nativeTranscriptSource = acquired.source; nativeDisposition = acquired.disposition; this.applyComposerFaint();
         this.lastSpawnAt = Date.now(); this.setProcessStatus("running");
         this.bindInstanceStateOutputListener(this.tmux.getWindowId()); this.saveSessionId();
         // New/resumed native processes can still be painting their first frame. Keep deliveries behind the same
@@ -4423,6 +4425,7 @@ export class Daemon extends EventEmitter {
       resolveTmuxLogicalSize(this.config.terminal),
       this.controlClient,
     );
+    this.applyComposerFaint();
 
     // M-2457 §6 rule 3: a window-id 2.3 wrote names a window of the SYSTEM tmux's default server.
     // That window is proven ours, checkpointed and closed (or this instance is held) — and the id is dropped, as it
@@ -13073,12 +13076,51 @@ export class Daemon extends EventEmitter {
   private waitForPaneIdleForDelivery(windowId: string, timeoutMs: number | undefined, stop: () => Promise<boolean>): Promise<boolean | "stopped">;
   private waitForPaneIdleForDelivery(windowId: string, timeoutMs = 30 * 60_000, stop?: () => Promise<boolean>): Promise<boolean | "stopped"> {
     if (!this.controlClient) return Promise.resolve(true);
-    if (stop) return this.waitForPaneIdleOrStop(windowId, timeoutMs, stop);
-    if (!this.canTrustRedrawIdleState()) {
-      return this.controlClient.waitUntilIdle(windowId, timeoutMs);
-    }
+    // M-5063: a delivery that waits here says why, once a minute, rather than holding every message behind it silently
+    // (gflow, 12-22: 12 minutes, nothing logged). The order of the readings is unchanged.
+    if (stop) return this.withHeldDeliveryLog(windowId, this.waitForPaneIdleOrStop(windowId, timeoutMs, stop));
+    if (!this.canTrustRedrawIdleState()) return this.withHeldDeliveryLog(windowId, this.controlClient.waitUntilIdle(windowId, timeoutMs));
     if (this.isPaneIdleForDelivery(windowId)) return Promise.resolve(true);
+    return this.withHeldDeliveryLog(windowId, this.pollPaneIdleForDelivery(windowId, timeoutMs));
+  }
 
+  /**
+   * M-5063: what the readiness wait sees, for the held-delivery log: the tmux silence reading, whether the state
+   * machine's idle is trusted (and what it says), and how old the pane's last output and that idle observation are.
+   */
+  private deliveryIdleReading(windowId: string): Record<string, unknown> {
+    const control = this.controlClient, now = Date.now();
+    const lastOutputAt = control?.getLastOutputAt(windowId);
+    const observedAt = this.instanceStateMachine?.snapshot().observedAt;
+    const resetAt = control?.getObservationResetAt();
+    return {
+      silent: control ? control.isIdle(windowId) : null,
+      trusted: this.canTrustRedrawIdleState(),
+      state: this.instanceState,
+      lastOutputAgoMs: lastOutputAt === undefined ? null : now - lastOutputAt,
+      idleObservedAgoMs: observedAt === undefined ? null : now - observedAt,
+      observationResetAgoMs: resetAt === undefined ? null : now - resetAt,
+      queued: this.pasteQueueDepth,
+    };
+  }
+
+  /** M-5063: the pane leaves this backend's faint input-box text (a prompt suggestion) out of its plain captures. */
+  private applyComposerFaint(): void {
+    this.tmux?.setComposerFaint?.(this.backend?.composerFaint?.() ?? null);
+  }
+
+  /** M-5063: log the held readiness wait every DELIVERY_HELD_LOG_MS until `wait` settles; the result passes through. */
+  private withHeldDeliveryLog<T>(windowId: string, wait: Promise<T>): Promise<T> {
+    const started = Date.now();
+    const log = setInterval(() => {
+      this.logger.warn({ waitedMs: Date.now() - started, ...this.deliveryIdleReading(windowId) },
+        "Delivery waiting for the pane to read idle");
+    }, DELIVERY_HELD_LOG_MS);
+    log.unref?.();
+    return wait.finally(() => clearInterval(log));
+  }
+
+  private pollPaneIdleForDelivery(windowId: string, timeoutMs: number): Promise<boolean> {
     return new Promise(resolve => {
       const check = setInterval(() => {
         if (!this.isPaneIdleForDelivery(windowId)) return;
@@ -14878,6 +14920,7 @@ export class Daemon extends EventEmitter {
         resolveTmuxLogicalSize(this.config.terminal),
         this.controlClient,
       );
+      this.applyComposerFaint();
       const recoveredTmux = this.tmux;
       this.writeWindowId(match.id);
       // The window we were talking to is gone; leaving it registered means the
