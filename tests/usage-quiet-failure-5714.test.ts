@@ -4,12 +4,11 @@ import { tmpdir } from "node:os";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type ProviderUsage, setUsageProvidersForTests } from "../src/usage/providers.js";
 import {
-  QUIET_FAILURE_MS, getUsageSnapshot, refreshUsageAccount, setUsageFetcherForTests, setUsageLastGoodFileForTests,
+  QUIET_FAILURE_MS, formatUsageSummary, getUsageSnapshot, refreshUsageAccount, setUsageFetcherForTests, setUsageLastGoodFileForTests,
   setUsageMonoClockForTests,
 } from "../src/usage/usage-api.js";
 import { usageStaleText } from "../src/usage/i18n.js";
 import { renderUsageMarkdown } from "../src/usage/format-rich.js";
-import { staleNote } from "../src/ui/shared/usage-dialog.js";
 
 // #5714: a failed usage read changes nothing on screen until the account has failed for 15 minutes in a row.
 let mono = 0;
@@ -62,11 +61,11 @@ describe("#5714: a failed read keeps the screen as it was for 15 minutes", () =>
     a.set(jitter);
     for (const after of [5 * MIN, 5 * MIN, 4 * MIN]) {
       const row = await a.read(after);
-      // Still a stale row to every check (grants, notices, receipts); only the displays leave it unmarked.
+      // Still a stale row to every check (grants, notices, receipts); only the displays leave it unmarked (the panel:
+      // tests/usage-dialog-quiet-5714.test.ts).
       expect(row).toMatchObject({ status: "ok", plan: "Pro", stale: true, quietFailure: true, metrics: [{ used: 12 }] });
       expect(row.error).toBeUndefined();
       expect(usageStaleText(row)).toBeNull();
-      expect(staleNote(row)).toBeNull();
       expect(renderUsageMarkdown({ fetchedAt: new Date().toISOString(), providers: [row] } as never)).not.toMatch(/cached|🟡/);
     }
     expect(a.fetch).toHaveBeenCalledTimes(4);
@@ -91,9 +90,33 @@ describe("#5714: a failed read keeps the screen as it was for 15 minutes", () =>
     expect(row).toMatchObject({ status: "ok", stale: true, staleCause: "transient", metrics: [{ used: 12 }] });
     expect(row.quietFailure).toBeUndefined();
     expect(usageStaleText(row)).toMatch(/cached at/);
-    expect(staleNote(row)).not.toBeNull();
     a.set(expired);
     expect(await a.read(MIN)).toMatchObject({ stale: true, staleCause: "expired", hint: "Invalid API key (401)" });
+  });
+
+  it("a quiet row served again from the same snapshot is marked once its window has passed (no new read)", async () => {
+    const a = account();
+    await getUsageSnapshot();
+    a.set(jitter);
+    expect((await a.read(5 * MIN)).quietFailure).toBe(true);
+    mono += QUIET_FAILURE_MS;                                   // no new read: the snapshot is still fresh
+    const served = (await getUsageSnapshot()).providers[0]!;
+    expect(a.fetch).toHaveBeenCalledTimes(2);
+    expect(served).toMatchObject({ stale: true, staleCause: "transient", metrics: [{ used: 12 }] });
+    expect(served.quietFailure).toBeUndefined();
+    expect(usageStaleText(served)).toMatch(/cached at/);
+  });
+
+  it("the plain summary shows a quiet row's numbers without the failure's hint; marked, it says why", async () => {
+    const a = account();
+    await getUsageSnapshot();
+    a.set(jitter);
+    const quiet = await a.read(5 * MIN);
+    const summary = formatUsageSummary({ fetchedAt: new Date().toISOString(), providers: [quiet] });
+    expect(summary).toMatch(/12/);
+    expect(summary).not.toMatch(/cached|rate limited|will retry|live query/);
+    const marked = await a.read(QUIET_FAILURE_MS);
+    expect(formatUsageSummary({ fetchedAt: new Date().toISOString(), providers: [marked] })).toMatch(/cached at/);
   });
 
   it("a good read restarts the clock", async () => {

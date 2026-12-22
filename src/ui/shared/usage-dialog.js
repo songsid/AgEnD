@@ -143,8 +143,9 @@ function keepWait(previous, next) {
 function ReadDetails({ row, wait, reveal, notice }) {
   const r = row.read;
   if (!r || (renewable(row) && r.result === "empty" && !row.metrics?.length && !wait)) return null;
-  // #5714: a failure the server keeps quiet changes nothing until asked (a press reveals its receipt).
-  if (quiet(row) && !reveal && !wait) return null;
+  // #5714: a failure the server keeps quiet changes nothing until asked: a press reveals its receipt, never a passive
+  // read (nor a passive 429's countdown).
+  if (quiet(row) && !reveal) return null;
   // A passive read never opens a healthy row. Manual results share the
   // account notice's six-second lifetime, including a refresh of all rows.
   const problem = row.status !== "ok" || row.stale || row.transient || row.usageSigninMismatch ||
@@ -682,6 +683,9 @@ export function UsageBody({ owner, focus = "" }) {
           } else if (["record", "unchanged", "read"].includes(row.read?.result)) {
             updateRow(row.id, refreshNotice({ updated: row.read.result === "read" }, row,
               data?.providers.find(p => p.id === row.id)));
+          } else if (row.read?.result === "saved" && quiet(row) && row.metrics?.length) {
+            // #5714: Refresh all read this account and failed; its numbers stay unmarked, so say it briefly.
+            updateRow(row.id, { ...refreshFailure(row), reading: readingKey(row) });
           }
         }
       }

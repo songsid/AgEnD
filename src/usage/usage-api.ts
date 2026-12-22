@@ -224,13 +224,18 @@ const readRuns = new Map<string, { okAt: number; failingSince?: number }>();
 let monoNow = (): number => performance.now();
 /** Tests: the monotonic clock `QUIET_FAILURE_MS` is measured on. */
 export function setUsageMonoClockForTests(fn: (() => number) | null): void { monoNow = fn ?? (() => performance.now()); }
-/** A failed read of `id`: whether it is still inside the quiet window (and the window starts now, if this is the first). */
+/** Whether `id`'s run of failures is still inside its quiet window, now (read-only: also for rows served from a snapshot). */
+function quietNow(id: string): boolean {
+  const run = readRuns.get(id);
+  return !!run && run.failingSince !== undefined && monoNow() - run.failingSince < QUIET_FAILURE_MS
+    && run.failingSince - run.okAt < QUIET_FAILURE_MS;
+}
+/** A failed read of `id`: the window starts at the first one after a good read; whether it is still quiet. */
 function quietFailure(id: string): boolean {
   const run = readRuns.get(id);
   if (!run) return false;
-  const now = monoNow();
-  run.failingSince ??= now;
-  return now - run.failingSince < QUIET_FAILURE_MS && run.failingSince - run.okAt < QUIET_FAILURE_MS;
+  run.failingSince ??= monoNow();
+  return quietNow(id);
 }
 /** Where lastGood persists (null: memory only, as in tests); read once, on first use. */
 let lastGoodFile: (() => string) | null = () => join(getAgendHome(), "usage-last-good.json");
@@ -1239,7 +1244,13 @@ function withCapacity(payload: UsagePayload): UsagePayload {
  */
 function reageStale(payload: UsagePayload, now: number): UsagePayload {
   if (!payload.providers.some(p => p.stale && p.cachedAt)) return payload;
-  return { ...payload, providers: payload.providers.map(p => (p.stale && p.cachedAt ? { ...p, metrics: p.metrics.map(m => ageMetric(m, now)) } : p)) };
+  return { ...payload, providers: payload.providers.map(p => {
+    if (!p.stale || !p.cachedAt) return p;
+    const row = { ...p, metrics: p.metrics.map(m => ageMetric(m, now)) };
+    // #5714: a row kept quiet when it was read is marked once its window has passed, even served from the same snapshot.
+    if (row.quietFailure && !quietNow(row.id)) delete row.quietFailure;
+    return row;
+  }) };
 }
 
 /**
@@ -1271,7 +1282,8 @@ export function formatUsageSummary(payload: UsagePayload): string {
     }
     const parts = provider.metrics.filter(m => isVisibleUsageMetric(m, provider)).map(formatMetric).filter(Boolean);
     const marked = usageStaleText(provider);
-    const staleness = marked ? ` (${marked})` : provider.hint ? ` (${usageText(provider.hint, provider.hintI18n)})` : "";
+    // #5714: a quiet failure's hint is the failure's; it is not shown either.
+    const staleness = marked ? ` (${marked})` : provider.hint && !provider.quietFailure ? ` (${usageText(provider.hint, provider.hintI18n)})` : "";
     lines.push(`· ${name}: ${parts.length ? parts.join(" | ") : t("usage.no_data")}${staleness}`);
   }
   return lines.join("\n");
