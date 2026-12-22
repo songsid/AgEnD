@@ -308,6 +308,8 @@ export function refreshUsageSignin(dataDir: string, profile: string, run: UsageS
     try { ({ code, loggedIn } = await run(dir)); } catch { code = null; }
     if (!usageFileIdentity(dir)) return "needs_sign_in";
     let after = readUsageSigninLogin(dir);
+    // M-5059 (Prism r1): a Default grant can end while the status check runs. Never fall back (a paid request) on it.
+    if (defaultGrantEnded(profile, after, now())) return "needs_sign_in";
     if (!manual && code === 0 && loggedIn === true && before.expiresAt === after.expiresAt && usageSigninDue(after, now())) {
       unchangedExpiry = after.expiresAt;
     }
@@ -320,7 +322,7 @@ export function refreshUsageSignin(dataDir: string, profile: string, run: UsageS
       after = readUsageSigninLogin(dir);
     }
     // Judged from the file, as keep-alive does: the CLI answers loggedIn even after it blanked a refused login.
-    if (after.state === "ended") return "needs_sign_in";
+    if (after.state === "ended" || defaultGrantEnded(profile, after, now())) return "needs_sign_in";
     if (after.state === "ok" && (after.expiresAt ?? 0) > Math.max(before.expiresAt ?? 0, now())) return "refreshed";
     if (code === null) return "transient";
     return after.state === "ok" && (after.expiresAt ?? 0) > now() + USAGE_SIGNIN_REFRESH_WINDOW_MS ? "not_needed" : "transient";

@@ -425,6 +425,36 @@ describe("Usage: a setup-token profile read through its usage sign-in", () => {
       expect(managedClaudeBinding(home, null)).toEqual(binding);
     });
 
+    // M-5059 (Prism r1): the grant's stored end passes while the awaited status check runs.
+    it("a Default grant that ends during the status check refuses: needs_sign_in and no fallback (M-5059)", async () => {
+      vi.useFakeTimers({ now: NOW, toFake: ["Date"] });
+      const { home, target, dir } = setup();
+      login(dir, { expiresAt: NOW - H, endsAt: NOW + 60_000 });
+      expect(usageSigninView(home, target).canRenew).toBe(true);
+      const { renewUsageSigninNow } = await import("../src/usage/claude-usage-signin.js");
+      const run = vi.fn(async () => { vi.setSystemTime(NOW + 60_001); return { code: 0, loggedIn: true }; });   // expiry unchanged
+      const fallback = vi.fn(async (folder: string) => { login(folder, { expiresAt: Date.now() + 8 * H, endsAt: NOW + 60_000 }); return { code: 0 }; });
+      expect(await renewUsageSigninNow(home, target, run, { current: () => true, fallback })).toBe("needs_sign_in");
+      expect(run).toHaveBeenCalledOnce();
+      expect(fallback).not.toHaveBeenCalled();
+      expect(usageSigninView(home, target)).toMatchObject({ ended: true, lastOutcome: "needs_sign_in" });
+    });
+
+    it("a Default grant that ends during the fallback is not reported renewed (M-5059)", async () => {
+      vi.useFakeTimers({ now: NOW, toFake: ["Date"] });
+      const { home, target, dir } = setup();
+      login(dir, { expiresAt: NOW - H, endsAt: NOW + 60_000 });
+      const { renewUsageSigninNow } = await import("../src/usage/claude-usage-signin.js");
+      const run = vi.fn(async () => ({ code: 0, loggedIn: true }));
+      const fallback = vi.fn(async (folder: string) => {
+        login(folder, { expiresAt: Date.now() + 8 * H, endsAt: NOW + 60_000 });
+        vi.setSystemTime(NOW + 60_001);
+        return { code: 0 };
+      });
+      expect(await renewUsageSigninNow(home, target, run, { current: () => true, fallback })).toBe("needs_sign_in");
+      expect(fallback).toHaveBeenCalledOnce();
+    });
+
     it("an ended Default grant or an obsolete revision still refuses a press: no status run, no fallback (M-5059)", async () => {
       const { home, target, dir, vault } = setup();
       const { renewUsageSigninNow } = await import("../src/usage/claude-usage-signin.js");
