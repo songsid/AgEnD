@@ -216,6 +216,14 @@ export function loadFleetConfig(configPath: string): FleetConfig {
 }
 
 /** Parse an already selected source without rewriting the on-disk file. */
+/**
+ * M-5266: the primary connection: channels[0], else a legacy `channel`. Take a group, thread or token for it from here, not from
+ * `channel`: a connections write in Settings drops that key from memory until the config is next loaded.
+ */
+export function primaryChannel(cfg: Pick<FleetConfig, "channel" | "channels"> | null | undefined): FleetConfig["channel"] {
+  return cfg?.channels?.[0] ?? cfg?.channel;
+}
+
 export function loadFleetConfigSource(raw: string): FleetConfig {
   // Discord snowflakes and Telegram group IDs are 64-bit and exceed JS MAX_SAFE_INTEGER: a bare 16+ digit integer is read
   // as its text, in any list form (M-4386).
@@ -302,11 +310,10 @@ export function loadFleetConfigSource(raw: string): FleetConfig {
     ? parsed.channels.map(ch => channelWithDefaults(ch))
     : channelSingle ? [channelSingle] : undefined;
 
-  // Always set channel to first entry (fallback for code using fleetConfig.channel)
-  const primaryChannel = channelSingle ?? (channels?.[0] ?? undefined);
-
   return {
-    channel: primaryChannel,
+    // The first connection, for code that reads fleetConfig.channel. M-5266: `channels` decides when it is there, even empty, as the
+    // validator says; a `channel` left beside it is ignored, never the primary connection.
+    channel: parsed.channels ? channels?.[0] : channelSingle,
     channels,
     project_roots: parsed.project_roots,
     defaults: fleetDefaults,

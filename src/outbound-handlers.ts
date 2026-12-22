@@ -22,7 +22,7 @@ import { deliveryContentDigest, deliveryStatusSelector, type DeliveryStatusPage,
 import type { z } from "zod";
 import { GENERAL_PAUSE_ERROR, isGeneralInstance } from "./general-instance.js";
 import { resolveToolSet, toolSetGrantRefusal } from "./tool-permissions.js";
-import { DEFAULT_MAX_CROSS_INSTANCE_MESSAGE_BYTES, DEFAULT_LIST_INSTANCES_OUTPUT_BUDGET, MAX_INSTANCE_LOG_LINES, getEffectiveInstanceDefaults } from "./config.js";
+import { DEFAULT_MAX_CROSS_INSTANCE_MESSAGE_BYTES, DEFAULT_LIST_INSTANCES_OUTPUT_BUDGET, MAX_INSTANCE_LOG_LINES, getEffectiveInstanceDefaults, primaryChannel } from "./config.js";
 import { t } from "./locale.js";
 import type { InteractionSnapshot } from "./backend/types.js";
 import { presentationState, interactionSummary } from "./interaction-observation.js";
@@ -707,7 +707,7 @@ const sendToInstance: Handler = async (ctx, rawArgs, respond, meta) => {
   // #1302: each topic follows its own instance's cross_instance_visibility (full / summary / hidden); the texts and
   // which kinds post where are in cross-instance-notice.ts. Delivery and the Mirror Topic below never read it.
   const requestKind = ipcMeta.request_kind;
-  const groupId = ctx.fleetConfig?.channel?.group_id;
+  const groupId = primaryChannel(ctx.fleetConfig)?.group_id;
   // User-facing labels (#1301, unique across the fleet per #1305 P2-1):
   // display_name first, else a long -t<digits> suffix shortened — lengthened
   // while the label stays unique. Used by topic posts and the Mirror Topic
