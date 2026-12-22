@@ -10,7 +10,7 @@ AgEnD runs your AI coding agents as a system service and puts them in your Teleg
 ## Requirements
 
 - Node.js and npm. On macOS (11 or newer) and on Linux with glibc 2.28 or newer (x64 or arm64), AgEnD installs its own Node 22 and runs on it, whatever Node runs npm. Elsewhere it needs Node 22.14+, 23.6+ or 24+.
-- tmux
+- tmux: bundled with AgEnD, nothing to install
 - To chat from Telegram or Discord: a Telegram bot token from [@BotFather](https://t.me/BotFather), or a Discord bot token. Without a bot, the fleet runs from the web dashboard alone: see the [Web Guide](/AgEnD/docs/web-guide/).
 - At least one AI coding CLI, installed and logged in — see [Backends](#install-a-backend)
 

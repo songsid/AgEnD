@@ -39,7 +39,7 @@ AgEnD 可以用一個容器執行整個 fleet，由 Docker 監管。檔案不用
 |---|:-:|:-:|
 | 網頁儀表板與網頁聊天 | ✅ | ✅ |
 | Telegram / Discord | ✅ | ✅ |
-| 全部七種 backend | ✅ | ✅ |
+| 全部八種 backend | ✅ | ✅ |
 | claude-code、codex、kiro-cli、grok 的 `/login` | ✅ | ✅ |
 | `agend update` / `/update` | ✅ | ❌ |
 | `agend restart` / `stop` / `install` | ✅ | ❌ |

@@ -39,7 +39,7 @@ It needs `docker compose` v2.24 or newer. Tokens and API keys go only in `.env`,
 |---|:-:|:-:|
 | Web dashboard and web chat | ✅ | ✅ |
 | Telegram / Discord | ✅ | ✅ |
-| All seven backends | ✅ | ✅ |
+| All eight backends | ✅ | ✅ |
 | `/login` for claude-code, codex, kiro-cli, grok | ✅ | ✅ |
 | `agend update` / `/update` | ✅ | ❌ |
 | `agend restart` / `stop` / `install` | ✅ | ❌ |

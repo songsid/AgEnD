@@ -112,7 +112,7 @@ Every `instances.<name>` field can be set here. These are defaults-only:
 | `reply_overdue_minutes` | — | — | Obsolete: the asker is no longer told. Still accepted; ignored |
 | `reply_obligation_ttl_hours` | number | `24` | Hours after which an unanswered request expires |
 | `retention_days` | number | `30` | How long finished deliveries and done Task Board tasks are kept |
-| `dashboard` | object | — | Which dashboard features an agent may use: `appearance`, `task_board`, `web_settings`. `false` switches one off. New fleets get `task_board: false` |
+| `dashboard` | object | — | Which dashboard features an agent may use: `appearance`, `task_board`, `web_settings`. `false` switches one off. A new fleet says nothing about the task board, so it is on |
 | `office_access` / `office_pack_access` | boolean | `false` | An agent's Office tools (`office_view`, `office_set`) and its skin-pack tools. Set here or per instance; outside `dashboard`, so older versions accept the file. See [Office](/AgEnD/docs/office/#agents-in-the-office) |
 | `reply_triggers` | boolean | `false` | In ClassicBot collab rooms, a native reply to the bot's message also triggers it (an @mention always does). ClassicBot defaults and each room can override |
 | `progress_min_elapsed` | number | `30` | Seconds before the live-progress line starts showing elapsed time |
@@ -193,7 +193,7 @@ instances:
 | `worker` | the default | Talk to people and peers, read the fleet, do the work, and schedule for itself |
 | `coordinator` | `tool_set: coordinator` | Worker, plus the verbs that run the fleet: create, delete, restart instances, teams, and schedules for other instances |
 | `full` | `tool_set: full` | Every tool |
-| `standard` / `minimal` | set by hand | 30 tools / 9 tools |
+| `standard` / `minimal` | set by hand | `worker` without delegating tasks, listing models or checking out repos / messages and decisions only |
 
 `general` is assigned to General instances and cannot be set by hand: writing it fails validation.
 

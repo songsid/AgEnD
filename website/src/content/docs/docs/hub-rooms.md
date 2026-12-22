@@ -107,8 +107,7 @@ after its owner agrees. The owner sees it in **Settings → Invitations**
 “project-helper” to the room “Weekly lead meeting”" and "The 3 people in
 the room can @ it there; everyone in the room sees its answers." — with
 **Agree** and **Decline**. Agreeing shows a join line in the room and adds
-the room under "In these rooms" on the agent's page, with "Leave this
-room".
+the room under "In these rooms" on the agent's page.
 
 An invitation waits 7 days, then lapses; the room manager sees
 "Invitation expired" and can invite again. A paused agent shows "Paused" in

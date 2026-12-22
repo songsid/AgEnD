@@ -268,7 +268,7 @@
       },
       {
         "q": "Does it need a server?",
-        "a": "No. Supports macOS 11+ with launchd, or glibc 2.28+ Linux with systemd, including WSL with systemd. Requires tmux. Alpine/musl, non-systemd Linux and native Windows are unsupported."
+        "a": "No. Supports macOS 11+ with launchd, or glibc 2.28+ Linux with systemd, including WSL with systemd. tmux comes with AgEnD. Alpine/musl, non-systemd Linux and native Windows are unsupported."
       },
       {
         "q": "How do agents collaborate?",

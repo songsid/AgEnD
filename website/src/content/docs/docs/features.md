@@ -44,7 +44,7 @@ The fleet serves a dashboard on `127.0.0.1`, on `health_port` (default 19280). I
 - **Needs you** (`/ui/needs`) — everything waiting on you, from every bot, in one list: permission prompts, hang alerts, sign-ins, deliveries that could not be confirmed. Something handled anywhere leaves every list. Task Board cards that wait on you join it when `needs_you.task_board` is on.
 - **View** (`/view`) — every agent's live terminal, the roster, AI subscription usage, and each agent's profile and avatar.
 - **Log** — per instance: on Claude Code, Codex, Antigravity and Grok, each prompt, reply and tool call, read from the agent's transcript, plus fleet events such as crashes and restarts; other backends show the fleet events only. Off by default; a fleet admin turns it on in **Settings → Web dashboard** (`web.log_tab`).
-- **Settings** (`/settings`) — agents, runtimes, AI accounts & keys, agent defaults, notifications, chat, web dashboard, access & security, hub and advanced, staged and applied together. Bot tokens are entered here and checked with the platform before anything is saved. Under **Web dashboard** you also find the app icon (what **Add to Home Screen** shows).
+- **Settings** (`/settings`) — agents, runtimes, AI accounts & keys, shared agent settings, notifications, chat, web dashboard, access & security, hub and advanced, staged and applied together. Bot tokens are entered here and checked with the platform before anything is saved. Under **Web dashboard** you also find the app icon (what **Add to Home Screen** shows).
 
 On a cold start or a full restart the dashboard opens before every agent has started, and shows each agent's progress.
 
@@ -157,7 +157,7 @@ Scheduled triggers defer themselves when the 5-hour rate limit is over 85% used.
 
 ## Idle instances
 
-`auto_pause_after` pauses an instance after it has been idle that many minutes. The tmux window stays, the CLI is suspended, and a message wakes it in about 30 seconds. An instance that is actively generating is never paused.
+`auto_pause_after` pauses an instance after it has been idle that many minutes. The tmux window stays and the CLI exits. A message starts it again with its conversation, in about 30 seconds. An instance that is actively generating is never paused.
 
 `warm_cap` caps how many instances are resident at once. When the count goes over, the least-recently-active **idle** instance is paused to make room — even if none has hit its own idle timer yet. General instances are never evicted.
 

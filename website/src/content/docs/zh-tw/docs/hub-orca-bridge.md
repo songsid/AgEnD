@@ -21,6 +21,10 @@ Hub 上的任何東西。
 - Hub 的 HTTPS 位址，結尾不要加斜線，例如 `https://hub.example.org`。
 - 管理員已開啟「允許成員連接外部 Agent」。
 
+## 安裝 bridge
+
+Linux 和 Windows 都要先安裝：`npm install -g @songsid/agendhub-bridge@next`。
+
 ## 連接 herdr Agent
 
 herdr Agent 會透過 herdr 只有你的使用者帳號能讀取的本機 socket 直接收到
@@ -76,7 +80,7 @@ bridge 在送出前就會把 request ID 寫入 SQLite，只接受標記為該 Ag
 
 ## 在 Windows 上
 
-在 PowerShell 用 `npm install -g @songsid/agendhub-bridge@next` 安裝 bridge。
+在 PowerShell 用同一個指令安裝 bridge。
 步驟和上面相同，只有這些差別：
 
 - Orca 指令請用 `orca.exe`，例如 `orca.exe terminal list --json`。`orca.cmd`
