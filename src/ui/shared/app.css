@@ -5199,7 +5199,8 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .p-settings .s-look-identity-controls .idc-places > label:has(input:checked) { background: var(--accent-dim); border-color: var(--accent-dim); }
 .p-settings .s-look-main > .s-look-motion { gap: 12px; }
 .p-settings .s-look-toggle-line { display: grid; grid-template-columns: minmax(170px, .9fr) 38px minmax(160px, 1.1fr); gap: 14px; align-items: center; padding: 4px 0; min-width: 0; }
-.p-settings .s-look-toggle-line > label { display: flex; flex-wrap: wrap; gap: 5px 8px; color: var(--text); font-size: var(--fs-sm); font-weight: var(--fw-medium); }
+.p-settings label.s-look-toggle-line { min-height: var(--tap); cursor: pointer; }
+.p-settings .s-look-toggle-line > label, .p-settings label.s-look-toggle-line > span { display: flex; flex-wrap: wrap; gap: 5px 8px; color: var(--text); font-size: var(--fs-sm); font-weight: var(--fw-medium); }
 .p-settings .s-look-toggle-line > .sub { font-size: var(--fs-xs); line-height: 1.6; }
 .p-settings .s-look-toggle-line .s-scope { font-size: var(--fs-3xs); padding: 2px 5px; }
 .p-settings .s-look-advanced { gap: 0; border: 1px solid var(--border); border-radius: 10px; overflow: clip; background: var(--surface); }
