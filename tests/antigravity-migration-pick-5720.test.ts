@@ -90,7 +90,8 @@ describe("#5720: the migration's scan is not fooled by the -wal files opening le
     const w = world();
     const live = new Database(join(w.conv, `${OLD_1}.db`));
     live.pragma("wal_autocheckpoint = 0");
-    live.prepare("INSERT INTO steps VALUES (1, 15, ?, ?)").run(pb([[1, ts(NOW - 60_000)]]), Buffer.from("live"));
+    // Prism on #5722: the new step is older than CURRENT, so only the -wal's own time can make OLD_1 win.
+    live.prepare("INSERT INTO steps VALUES (1, 15, ?, ?)").run(pb([[1, ts(NOW - 2 * DAY)]]), Buffer.from("live"));
     // Leave the -wal with data in it, as a running agy does (no checkpoint on this connection's close).
     const walSize = statSync(join(w.conv, `${OLD_1}.db-wal`)).size;
     expect(walSize).toBeGreaterThan(0);
@@ -147,6 +148,20 @@ describe("#5720: a subagent's conversation is never picked", () => {
       sender: CURRENT, recipient: SUB, renderDetails: { messageTitle: "Message from Parent Agent" },
       sourceMetadata: { tool: { conversationId: CURRENT, toolCall: { name: "invoke_subagent" } } },
     }));
+    expect(w.migrate()).toEqual({ status: "migrated", conversationId: CURRENT, source: "workspace" });
+  });
+
+  it("agy's record naming a subagent's conversation is not taken: the scan picks its parent (Prism on #5722)", () => {
+    const w = world();
+    const SUB = "66666666-6666-4666-8666-666666666666";
+    convDb(w.conv, SUB, w.work, NOW - 60_000);
+    const msgs = join(w.acct, "brain", SUB, ".system_generated", "messages");
+    mkdirSync(msgs, { recursive: true });
+    writeFileSync(join(msgs, "m1.json"), JSON.stringify({
+      sender: CURRENT, recipient: SUB, sourceMetadata: { tool: { conversationId: CURRENT, toolCall: { name: "invoke_subagent" } } },
+    }));
+    mkdirSync(join(w.acct, "cache"), { recursive: true });
+    writeFileSync(join(w.acct, "cache", "last_conversations.json"), JSON.stringify({ [w.work]: SUB }));
     expect(w.migrate()).toEqual({ status: "migrated", conversationId: CURRENT, source: "workspace" });
   });
 

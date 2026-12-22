@@ -721,7 +721,8 @@ export function migrateLegacyAntigravityConversation(opts: AgyMigrationOptions):
     }
 
     const lastRecorded = shared ? null : agyLastConversationFor(sourceAccountFolder, workingDirectory);
-    if (lastRecorded && times.has(lastRecorded)) {
+    // Prism on #5722: agy's record can name a subagent's conversation too; that one falls through to the scan.
+    if (lastRecorded && times.has(lastRecorded) && !isAgySubagentConversation(sourceAccountFolder, lastRecorded)) {
       const info = inspectLegacyConversationDb(join(srcConvDir, `${lastRecorded}.db`), times.get(lastRecorded)!);
       if (info?.workspace && normalizePath(info.workspace) === mine) {
         hadLegacyConversation = true;
