@@ -20,6 +20,8 @@ const tn = (k, ...v) => t(`settings.${k}`, ...v);
 const STEPS = 4;
 // #2726: the host's words (English) or code, in the page's language.
 const said = (text) => hostText(text, lang());
+/** M-5220: the plan's "<id> was not found on this host" names the product; the plan and its YAML keep the id. */
+const warningText = (text, id) => said(id && typeof text === "string" && text.startsWith(`${id} was not found on this host;`) ? cliLabel(id) + text.slice(id.length) : text);
 const post = (path, body) => api(path, { method: "POST", body: JSON.stringify(body) }).catch(() => ({ ok: false, status: 0, body: { error: tn("failed") } }));
 
 export function SetupWizard({ ctx, onClose }) {
@@ -186,7 +188,7 @@ export function SetupWizard({ ctx, onClose }) {
       ${w.plan.instance && w.plan.instance.topic ? html`<p class="feedback warning">${w.plan.instance.topic.to == null
         ? tn("wizardTopicNotCarried", w.plan.instance.topic.from) : tn("wizardTopicGeneral")}</p>` : null}
       <${Drawer} title=${tn("advancedSection")}><${TokenEnvNote} name=${w.plan.token_env} /></${Drawer}>
-      ${(w.plan.warnings || []).map((x, i) => html`<p key=${i} class="feedback warning">${said(x)}</p>`)}`;
+      ${(w.plan.warnings || []).map((x, i) => html`<p key=${i} class="feedback warning">${warningText(x, w.plan.instance?.backend)}</p>`)}`;
   }
   return html`<${Dialog} title=${tn("wizardTitle")} onClose=${onClose} wide=${true} busy=${busy === tn("wizardCommitting")}
     actions=${html`<button type="button" class="btn" disabled=${w.step === 1 || !!busy} onClick=${() => setW({ ...w, step: w.step - 1 })}>${tn("wizardBack")}</button>
