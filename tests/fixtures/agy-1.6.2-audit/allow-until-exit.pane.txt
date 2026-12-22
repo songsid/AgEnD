@@ -1,0 +1,4 @@
+Allow this action?
+> Yes, allow until Exit
+  No, deny
+  ↑/↓ Navigate · enter Confirm
