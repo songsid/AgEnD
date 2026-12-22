@@ -97,6 +97,22 @@ describe("M-5063: Claude's faint prompt suggestion is not input", () => {
     expect(reads).toEqual([false]);
   });
 
+  // Prism r2: a rule, `❯ [faint old prompt]`, an unindented `[faint ● answer]`, a rule. Not the box: it reads null, and
+  // the filter must not erase the answer row to make it an empty one.
+  it("rows between two rules with an unindented row are not the box: no styled read, the pane unchanged, still null", async () => {
+    const plainR = wrap(`${BOX}old prompt`, "● answer"), styledR = wrap(`${BOX}\x1b[2mold prompt\x1b[0m`, "\x1b[2m● answer\x1b[0m");
+    expect(readClaudeInputBox(plainR)).toBeNull();
+    expect(withoutFaintComposer(plainR, styledR, composer)).toBe(plainR);
+    const t = new TmuxManager("s", "@1");
+    const reads: boolean[] = [];
+    vi.spyOn(t as any, "read").mockImplementation(async (q: any) => { reads.push(!!q.styled); return q.styled ? styledR : plainR; });
+    t.setComposerFaint(composer);
+    const got = await t.capturePane();
+    expect(got).toBe(plainR);
+    expect(reads).toEqual([false]);
+    expect(readClaudeInputBox(got)).toBeNull();
+  });
+
   it("a box rule that moved between the two captures keeps the plain capture", () => {
     const styledMoved = styled.replace(/^─{10,}$/m, "x".repeat(20));
     expect(withoutFaintComposer(plain, styledMoved, composer)).toBe(plain);

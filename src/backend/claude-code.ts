@@ -838,6 +838,9 @@ export function claudeInputBoxFrame(pane: string): { top: number; bottom: number
   }
   if (top < 0 || bottom - top < 2) return null;
   if (!/^❯(?:[\u00a0 ]|$)/.test(rows[top + 1]!)) return null;
+  // Every row after the prompt row is blank or a two-space continuation, as readClaudeInputBox requires: anything else
+  // (an answer's `●` row between two rules) is not the box, and no filter may make it one (Prism r2).
+  for (let i = top + 2; i < bottom; i++) if (rows[i] !== "" && !rows[i]!.startsWith("  ")) return null;
   return { top, bottom };
 }
 
