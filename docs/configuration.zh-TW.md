@@ -423,9 +423,9 @@ fleet.yaml 頂層**。預設 `"builtin"`，也可用內嵌內容、`file:path` �
 
 從 2.5 起，每個以權杖檔登入的 Antigravity Agent 都會在自己的資料夾執行（位於各 Agent 資料夾內的 `agy-home`，路徑為 `~/.agend/instances/<name>/agy-home/`），因此切換帳號時會保留原本的對話，不再開新對話（#5669）。只有登入檔（`antigravity-oauth-token`）仍透過符號連結與目前使用的帳號共用。帳號沒有 `antigravity-oauth-token` 檔（登入只存在系統鑰匙圈）、也還沒有自己資料夾的 Agent，會沿用原本的共用方式啟動，所以不會在未登入的狀態下啟動。
 
-更新後第一次啟動時，對於每個改用自己資料夾的既有 Antigravity Agent，AgEnD 會把它的對話複製到它的 `agy-home` 一次，並寫入 `.agend-migrated-v1` 標記。挑選對話時會優先採用 Agent 自己記錄的對話 ID（`agy-statusline.json`，沒有時用 `session-id`）。接著採用 Antigravity 自己為該工作資料夾記下的對話（`cache/last_conversations.json`，#5722），再不行就找該資料夾最新的對話：依開啟任何資料庫之前讀到的檔案時間排序（空的 `-wal` 檔不算），並略過子 Agent 對話。後面這兩步只在沒有其他 Antigravity Agent 共用這個工作資料夾時才會進行。共用的資料夾中，沒有可用記錄 ID 的 Agent 會從新對話開始，不會拿走另一個 Agent 的對話，原本有無法帶過來的對話時會附上一次交接說明。AgEnD 把來源帳號資料夾當成唯讀：絕不會寫入、執行 WAL 檢查點、重新命名或刪除其中的檔案，不過為了讀取而開啟其中的資料庫時，SQLite 仍可能在旁邊留下 `-wal` 和 `-shm` 檔。
+更新後第一次啟動時，對於每個改用自己資料夾的既有 Antigravity Agent，AgEnD 會把它的對話複製到它的 `agy-home` 一次，並寫入 `.agend-migrated-v1` 標記。挑選對話時會優先採用 Agent 自己記錄的對話 ID（`agy-statusline.json`，沒有時用 `session-id`）。接著採用 Antigravity 自己為該工作資料夾記下的對話（`cache/last_conversations.json`，#5722），再不行就找該資料夾最新的對話，並略過子 Agent 對話。「最新」取以下時間中最晚的一個：對話建立時間、最後一個步驟的時間戳記、資料庫的修改時間，以及它的 `-wal` 檔的修改時間。這兩個檔案時間會在開啟任何資料庫之前讀取，空的 `-wal` 檔不算。後面這兩步只在沒有其他 Antigravity Agent 共用這個工作資料夾時才會進行。共用的資料夾中，沒有可用記錄 ID 的 Agent 會從新對話開始，不會拿走另一個 Agent 的對話，原本有無法帶過來的對話時會附上一次交接說明。AgEnD 把來源帳號資料夾當成唯讀：絕不會寫入、執行 WAL 檢查點、重新命名或刪除其中的檔案，不過為了讀取而開啟其中的資料庫時，SQLite 仍可能在旁邊留下 `-wal` 和 `-shm` 檔。
 
-在 #5722 之前、於 `2.5.0-beta.4` 搬移的 Agent，可能被先前的資料夾搜尋分到較舊的對話。只有以下條件都成立時，AgEnD 才會在 Agent 啟動時於它的主題裡發送一次提醒（#5723），不會自動幫你切換：它的對話來自那次資料夾搜尋、它仍使用當初搬移時的帳號、它的工作資料夾沒有和其他 Antigravity Agent 共用，而且 Antigravity 為該資料夾記下的是另一段對話，這段對話存在於那個帳號中，也不是子 Agent 的對話。如果這次啟動已經帶有其他警告，提醒會等到之後的啟動：
+在 #5722 之前、於 `2.5.0-beta.4` 搬移的 Agent，可能被先前的資料夾搜尋分到較舊的對話。只有以下條件都成立時，AgEnD 才會在 Agent 啟動時於它的主題裡發送一次提醒（#5723），不會自動幫你切換：它的對話來自那次資料夾搜尋、它仍使用當初搬移時的帳號、它的工作資料夾沒有和其他 Antigravity Agent 共用，而且 Antigravity 為該資料夾記下的是另一段對話，這段對話存在於那個帳號中、可以讀取、屬於同一個工作資料夾，也不是子 Agent 的對話。如果這次啟動已經帶有其他警告，提醒會等到之後的啟動：
 
 > {0} 更新後可能接回了較舊的 Antigravity 對話：Antigravity 為它的資料夾記下的是另一段對話（{1}）。要切回去：先停止 {0}。在它的 Agent 資料夾（`~/.agend/instances/{2}`）裡，把 agy-home、agy-statusline.json 和 session-id 移到別處。在那裡新建 session-id 檔，內容寫 {1}。再啟動 {0}。啟動時 AgEnD 會把那段對話搬過來。
 
