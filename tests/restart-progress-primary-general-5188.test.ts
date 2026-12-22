@@ -4,7 +4,7 @@
  * when the edit failed — went to that Telegram General. The progress belongs to the primary channel's General, from the
  * config, whether its agent is running yet or not: the message is the adapter's. Real FleetManager; no adapter connects.
  */
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -57,5 +57,47 @@ describe("M-5188: restart and update progress go to the primary channel's Genera
     fm.fleetConfig.instances.general.general_topic = false;
     running(fm, "general-telegram");
     expect(fm.restartProgressTarget()).toMatchObject({ adapter: adapters.telegram, chatId: "-100200" });
+  });
+});
+
+/** M-5200 (Prism on #5779): what is sent to the primary channel's group carries that channel's thread, never another General's. */
+describe("M-5200: a message to the primary channel's group uses its own General's thread", () => {
+  function sending(order?: Array<"discord" | "telegram">) {
+    const f = fleet(order), sent: Array<{ on: string; chat: string; thread?: string }> = [];
+    f.fm.fleetConfig.channel = f.fm.fleetConfig.channels[0];                       // as config.ts loads it
+    for (const [on, adapter] of Object.entries(f.adapters) as Array<[string, any]>) {
+      adapter.sendText = async (chat: string, _text: string, opts?: { threadId?: string }) => { sent.push({ on, chat, thread: opts?.threadId }); return { messageId: "m", chatId: chat, threadId: opts?.threadId }; };
+      f.fm.adapters.set(on, adapter);
+    }
+    f.fm.adapter = f.adapters[order?.[0] ?? "discord"];
+    vi.spyOn(f.fm, "readyProgressAdapter").mockImplementation((id: any) => (f.adapters as any)[id]);
+    f.fm.configuredStartupInstanceNames = () => ["general", "general-telegram", "worker"];
+    return { ...f, sent };
+  }
+  const PATHS: Array<[string, (fm: any) => Promise<unknown>]> = [
+    ["the ready line after an update commits", fm => fm.announceUpdateCommitted(fm.fleetConfig, true)],
+    ["the notice for a restart from Settings", fm => fm.postSelfRestartNotice()],
+    // Stopped right after its first message, before any agent (or tmux) is touched.
+    ["the graceful restart's notice", async fm => {
+      fm.configPath = "/unused"; fm.probeCliEnvs = () => {}; fm.recordWorkingRestartIntent = () => {};
+      for (const name of fm.daemons.keys()) fm.daemons.set(name, { waitForIdle: async () => {} });
+      fm.restartProgressTarget = () => { throw new Error("stop here"); };
+      await expect(fm.restartInstances()).rejects.toThrow("stop here");
+    }],
+  ];
+  it.each(PATHS)("%s: only the Telegram General running, it still goes to the Discord General's thread", async (_what, send) => {
+    const { fm, sent } = sending(); running(fm, "general-telegram", "worker");
+    await send(fm);
+    expect(sent).toEqual([{ on: "discord", chat: "guild-1", thread: "topic-general" }]);
+  });
+  it.each(PATHS)("%s: no General on the primary channel, no thread is borrowed", async (_what, send) => {
+    const { fm, sent } = sending(); fm.fleetConfig.instances.general.general_topic = false; running(fm, "general-telegram");
+    await send(fm);
+    expect(sent).toEqual([{ on: "discord", chat: "guild-1", thread: undefined }]);
+  });
+  it.each(PATHS)("%s: Telegram first, its own General's thread", async (_what, send) => {
+    const { fm, sent } = sending(["telegram", "discord"]); running(fm, "general");
+    await send(fm);
+    expect(sent).toEqual([{ on: "telegram", chat: "-100200", thread: "1" }]);
   });
 });

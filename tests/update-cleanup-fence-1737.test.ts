@@ -94,6 +94,16 @@ describe("#1737: the real completion and startup clear — renders a landed outc
   await completion(fm,adapter,readUpdateProgress(dir),false);
   const text=String(adapter.sendText.mock.calls[0][1]);expect(text).toContain(WARNING);expect(text).toContain(COMMAND);
  });
+ it("M-5200: the startup completion fallback carries the primary channel's General's thread, though only Telegram's runs",async()=>{
+  const dir=scratch();seed(dir);
+  const {fm}=inertManager(dir,vi.fn().mockResolvedValue(undefined)),sent:unknown[][]=[];
+  const channels=[{id:"discord",type:"discord",group_id:"guild-1"},{id:"telegram",type:"telegram",group_id:"-100200"}];
+  fm.fleetConfig={channels,channel:channels[0],instances:{one:{},two:{},general:{general_topic:true,channel_id:"discord",topic_id:"topic-general"},
+   "general-telegram":{general_topic:true,channel_id:"telegram",topic_id:1}}};
+  Object.assign(fm,{findGeneralInstance:()=>"general-telegram",sendFleetStartCompletionFallback:async(chat:string,_text:string,thread?:string)=>{sent.push([chat,thread]);return true;}});
+  await completion(fm,fm.adapters.get("a"),readUpdateProgress(dir),false);
+  expect(sent).toEqual([["guild-1","topic-general"]]);
+ });
  it.each([false,true])("pending warning lands during terminal edit=%s: no completion overwrites it",async duringEdit=>{
   const dir=scratch(),receipt=seed(dir),pending=readUpdateProgress(dir)!;
   const edit=vi.fn(async(_c:string,_m:string,text:string)=>{if(duringEdit&&text.includes("✅ Update complete")&&!text.includes(WARNING))writeCleanupOutcome(dir,receipt,{warning:WARNING,cleanupCommand:COMMAND});});

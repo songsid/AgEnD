@@ -2254,9 +2254,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const failed = names.filter(name => !this.daemons.has(name) && !this.lifecycle.isPaused(name));
     const version = (createRequireForUpdate(import.meta.url)("../package.json") as { version?: string }).version ?? "unknown";
     const text = failed.length ? t("fleet.ready_with_failed", started, names.length, version, failed.join(", ")) : t("fleet.ready", started, names.length, version);
-    const general = this.findGeneralInstance();
-    const thread = general ? fleet.instances[general]?.topic_id : undefined;
-    try { await this.sendFleetStartCompletionFallback(String(fleet.channel.group_id), text, thread != null ? String(thread) : undefined); }
+    try { await this.sendFleetStartCompletionFallback(String(fleet.channel.group_id), text, this.primaryGeneralThread()); }
     catch (err) { this.logger.warn({ err }, "Update commit: the ready line wasn't posted"); }
   }
 
@@ -15360,13 +15358,25 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * to another world's General (beta.6: Telegram instead of Discord). With no configured General on the primary channel,
    * as before.
    */
-  private progressGeneralInstance(): string | undefined {
+  private progressGeneralInstance(): string | undefined { return this.primaryGeneralInstance() ?? this.findGeneralInstance(); }
+
+  /** The General configured on the primary channel, running or not. */
+  private primaryGeneralInstance(): string | undefined {
     const primary = this.getPrimaryAdapterId();
     const instances = this.fleetConfig?.instances ?? {};
-    const onPrimary = primary
+    return primary
       ? Object.keys(instances).find(name => instances[name]?.general_topic === true && this.getInstanceAdapterId(name) === primary)
       : undefined;
-    return onPrimary ?? this.findGeneralInstance();
+  }
+
+  /**
+   * M-5200 (Prism on #5779): the thread of a message sent to the PRIMARY channel's group. A thread belongs to its group: another
+   * channel's General lent its own (Telegram's "1" in a Discord guild). No General on the primary channel: no thread.
+   */
+  private primaryGeneralThread(): string | undefined {
+    const general = this.primaryGeneralInstance();
+    const thread = general ? this.fleetConfig?.instances[general]?.topic_id : undefined;
+    return thread != null ? String(thread) : undefined;
   }
 
   /** Resolve only an adapter generation that can accept progress delivery.
@@ -17867,8 +17877,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       const allNotRunning = configuredNames.filter(name => !this.daemons.has(name));
       const pausedNames = allNotRunning.filter(n => this.lifecycle.isPaused(n));
       const failedNames = allNotRunning.filter(n => !this.lifecycle.isPaused(n));
-      const generalName = this.findGeneralInstance();
-      const generalThreadId = generalName ? fleet.instances[generalName]?.topic_id : undefined;
+      const generalThreadId = this.primaryGeneralThread();
       const { createRequire } = await import("node:module");
       const _require = createRequire(import.meta.url);
       const agendVersion = _require("../package.json").version ?? "unknown";
@@ -17936,7 +17945,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         await this.sendFleetStartCompletionFallback(
           String(fleet.channel.group_id),
           text,
-          generalThreadId != null ? String(generalThreadId) : undefined,
+          generalThreadId,
         );
       }
       // Preserve the late opportunity if the owner only became valid during
@@ -35891,9 +35900,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const groupId = this.fleetConfig?.channel?.group_id;
     const adapter = this.adapter;
     if (!groupId || !adapter) return null;
-    const generalName = this.findGeneralInstance();
-    const rawThreadId = generalName ? this.fleetConfig?.instances[generalName]?.topic_id : undefined;
-    const threadId = rawThreadId != null ? String(rawThreadId) : undefined;
+    const threadId = this.primaryGeneralThread();
     try {
       const sent = await adapter.sendText(String(groupId), t("restart.settings_triggered"), { threadId });
       if (!sent?.messageId) return null;
@@ -37003,9 +37010,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     this.logger.info(`Graceful restart: waiting for ${instanceNames.length} instances to idle...`);
 
     const groupId = this.fleetConfig?.channel?.group_id;
-    const generalName = this.findGeneralInstance();
-    const generalThreadId = generalName ? this.fleetConfig?.instances[generalName]?.topic_id : undefined;
-    const notifyOpts = { threadId: generalThreadId != null ? String(generalThreadId) : undefined };
+    const notifyOpts = { threadId: this.primaryGeneralThread() };
     if (groupId && this.adapter) {
       await this.adapter.sendText(String(groupId), t("restart.graceful_initiated"), notifyOpts)
         .catch(e => this.logger.warn({ err: e }, "Failed to post restart notification"));
