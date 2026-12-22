@@ -367,6 +367,25 @@ describe("M-5127: re-sends back off and record no repeated allowed checks", () =
     expect(at).toEqual([30, 60, 120, 240, 480]);
   });
 
+  it("an unchanged re-send pushes no tab update; a rejected one puts the reply back to queued and pushes it (Prism #5753)", async () => {
+    const { HubRoomAgents } = await import("../src/hub/rooms/agents.js");
+    const update = vi.spyOn(HubRoomAgents.prototype as any, "update");
+    try {
+      const w = await world(); await send(w); await vi.waitFor(() => expect(asks()).toHaveLength(1));
+      const reply = () => (r!.db.prepare("SELECT stage FROM hub_room_posts WHERE answer_to IS NOT NULL").get() as { stage: string }).stage;
+      expect(reply()).toBe("working");
+      update.mockClear();
+      w.advance(30_000); await wakeOf(w)(); await vi.waitFor(() => expect(asks()).toHaveLength(2));   // unchanged re-send
+      await new Promise(res => setTimeout(res, 20));
+      expect(update).not.toHaveBeenCalled();
+      r!.setSendFails(true);
+      w.advance(30_000); await wakeOf(w)();                                                          // rejected re-send
+      await vi.waitFor(() => expect(r!.db.prepare("SELECT state FROM hub_room_deliveries").get()).toEqual({ state: "queued" }));
+      expect(reply()).toBe("queued");
+      await vi.waitFor(() => expect(update).toHaveBeenCalled());
+    } finally { r?.setSendFails(false); update.mockRestore(); }
+  });
+
   it("the first send is checked as before; a re-send is checked as a repeat read (listingRead: no routine allowed rows)", async () => {
     // What listingRead leaves out, and keeps (denials, holds, a changed resource), is proved in hub-group-message-boundaries.
     const { HubCore } = await import("../src/hub/http/core.js");

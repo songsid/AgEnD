@@ -466,16 +466,16 @@ export class HubRoomAgents {
           if (!this.valid(db, d) || !this.sourcePublished(db, d) || this.core.now() >= d.expires_at) throw new HubProtocolError("stale");
           if (!settleDelivery(db, d.id, { kind: "dispatch", epoch: link.linkEpoch, at: this.core.now() })) throw new HubProtocolError("stale");
         }, permit);
+        let retried = false;
         try {
           permit.assertCurrent();
           await transport.send(fleetId, { v: 1, type: "room.ask", requestId: d.id, linkEpoch: link.linkEpoch, payload });
         } catch {
-          if (this.live()) this.core.atomic(db => {
-            settleDelivery(db, d.id, { kind: "retry", epoch: link.linkEpoch });
-          });
+          if (this.live()) retried = this.core.atomic(db => settleDelivery(db, d.id, { kind: "retry", epoch: link.linkEpoch }));
         }
         if (!this.live()) return false;
-        if (!resend) this.update(d);   // M-5127: a re-send changes nothing a tab shows
+        // M-5127: an unchanged re-send changes nothing a tab shows; a failed one put the row back to queued (Prism #5753).
+        if (!resend || retried) this.update(d);
       } catch { /* A failed/unknown operational read holds this exact target until its deadline or a fresh retry. */ }
     }
     return true;
