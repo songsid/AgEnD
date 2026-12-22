@@ -12,28 +12,33 @@
  * Closing the window quits the shell and leaves the fleet as it is. The fleet is a process of its own
  * (`local-runtime.ts`); only the Stop button, after a confirmation, stops it.
  */
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BrowserWindow, Menu, WebContentsView, dialog, ipcMain, protocol, session, shell, type App, type IpcMainInvokeEvent } from "electron";
 import type { ShellConfig } from "./config.js";
-import { DaemonController, type ControllerOptions, type Snapshot } from "./controller.js";
-import { closeDashboard, openDashboard } from "./dashboard.js";
+import { DaemonController, type ControllerOptions } from "./controller.js";
+import { closeDashboard, openDashboard, savedSessionStatus } from "./dashboard.js";
 import type { DaemonRuntime } from "./daemon-runtime.js";
 import { guardDashboard, guardEveryContents, guardShellPage, lockDashboardSession } from "./hardening.js";
 import { LocalRuntime } from "./local-runtime.js";
+import { loopbackRequest } from "./loopback-http.js";
 import { SHELL_SCHEME, SHELL_SCHEME_PRIVILEGES } from "./policy.cjs";
-import { Secret } from "./secret.js";
 import { stringsFor, type Strings } from "./strings.js";
+import { barView, type DashboardState, type Status } from "./view.js";
+
+export type { DashboardState, Status } from "./view.js";
 
 export const SHELL_PAGE = `${SHELL_SCHEME}://app/chrome.html`;
 /**
- * Where the dashboard's cookies live: apart from the shell's own page, and one jar per fleet address. Browsers keep
- * cookies per host name and ignore the port, so with one jar a second fleet on this computer would be sent the first
- * one's session cookie. `persist:` keeps the sign-in between runs.
+ * Where the dashboard's cookies live: apart from the shell's own page, and one jar per fleet, named by the fleet's
+ * folder and its address together. Browsers keep cookies per host name and ignore the port, so with one jar a second
+ * fleet on this computer would be sent the first one's session cookie; and with a jar per port only, so would a
+ * different fleet that later runs on the same port. `persist:` keeps the sign-in between runs.
  */
-export function dashboardPartition(origin: string): string {
-  return `persist:agend-dashboard-${new URL(origin).port || "default"}`;
+export function dashboardPartition(fleetLabel: string, origin: string): string {
+  return `persist:agend-dashboard-${createHash("sha256").update(`${fleetLabel}\n${origin}`).digest("hex").slice(0, 24)}`;
 }
 /** Height of the shell's bar; the dashboard view starts below it. Matches `--bar-height` in chrome.css. */
 export const BAR_HEIGHT = 56;
@@ -55,14 +60,6 @@ const SHELL_CSP = "default-src 'none'; script-src 'self'; style-src 'self'; base
  */
 export function registerShellScheme(): void {
   protocol.registerSchemesAsPrivileged([{ scheme: SHELL_SCHEME, privileges: { ...SHELL_SCHEME_PRIVILEGES } }]);
-}
-
-export type DashboardState = "closed" | "opening" | "open" | "signin-page" | "failed";
-
-/** Everything the shell's page is told. No address with a code, no token: only words and states. */
-export interface Status extends Snapshot {
-  dashboard: DashboardState;
-  dashboardDetail: string;
 }
 
 export interface ShellOptions {
@@ -143,7 +140,7 @@ export async function startShell(app: App, options: ShellOptions): Promise<Runni
   });
   guardShellPage(window.webContents);
 
-  const dashboardSession = session.fromPartition(dashboardPartition(origin));
+  const dashboardSession = session.fromPartition(dashboardPartition(runtime.label, origin));
   await lockDashboardSession(dashboardSession, origin);
   const dashboardView = new WebContentsView({
     webPreferences: {
@@ -174,8 +171,10 @@ export async function startShell(app: App, options: ShellOptions): Promise<Runni
   let dashboardDetail = "";
   let dashboardGeneration = 0;
   const status = (): Status => ({ ...controller.snapshot, dashboard, dashboardDetail });
+  /** What the shell's page is told: words, states and two switches for its buttons. Nothing else. */
+  const view = () => barView(status(), strings);
   const tellPage = (): void => {
-    if (!window.isDestroyed()) window.webContents.send("shell:status", status());
+    if (!window.isDestroyed()) window.webContents.send("shell:status", view());
   };
   const setDashboard = (state: DashboardState, detail = ""): void => {
     dashboard = state;
@@ -190,26 +189,8 @@ export async function startShell(app: App, options: ShellOptions): Promise<Runni
     else window.webContents.focus();
   };
 
-  /**
-   * Is the dashboard still signed in from an earlier run? Asked with the session's own cookie, read from the
-   * dashboard's cookie jar. The cookie value stays in this function.
-   */
-  const sessionStatus = async (): Promise<number | null> => {
-    try {
-      const cookies = await dashboardSession.cookies.get({ url: origin });
-      const cookie = cookies.find(candidate => /^agend_session_[0-9a-f]+$/.test(candidate.name));
-      if (cookie === undefined) return 401;
-      const value = new Secret(cookie.value);
-      const response = await fetch(`${origin}/auth/session`, {
-        headers: { Cookie: `${cookie.name}=${value.reveal()}` },
-        signal: AbortSignal.timeout(5000),
-        redirect: "error",
-      });
-      return response.status;
-    } catch {
-      return null;
-    }
-  };
+  /** Is the dashboard still signed in from an earlier run? See `savedSessionStatus`: the cookie goes to the proven fleet only. */
+  const sessionStatus = (): Promise<number | null> => savedSessionStatus({ runtime, cookies: () => dashboardSession.cookies.get({ url: origin }), request: loopbackRequest });
 
   const wantDashboard = (want: boolean): void => {
     if (want && dashboard === "closed") {
@@ -238,8 +219,9 @@ export async function startShell(app: App, options: ShellOptions): Promise<Runni
   };
 
   controller.subscribe(snapshot => {
-    // The dashboard is opened for this fleet when it is running, and for nothing else: never while another
-    // program answers on its address.
+    // The dashboard is opened for this fleet when it is running, and "running" is only ever said of a fleet whose
+    // own process was proven and proven to be the listener (controller.ts). Each credential is still guarded by a
+    // look of its own, taken immediately before it is sent.
     wantDashboard(snapshot.state === "running");
     tellPage();
   });
@@ -252,18 +234,18 @@ export async function startShell(app: App, options: ShellOptions): Promise<Runni
   };
   ipcMain.handle("shell:get", event => {
     fromShellPage(event);
-    return { strings, status: status() };
+    return { strings: { lang: strings.lang, title: strings.title, start: strings.start, stop: strings.stop, retry: strings.retry, closeNote: strings.closeNote }, view: view() };
   });
   ipcMain.handle("shell:start", async event => {
     fromShellPage(event);
     await controller.start();
-    return status();
+    return view();
   });
   ipcMain.handle("shell:stop", async event => {
     fromShellPage(event);
-    const state = controller.snapshot.state;
-    if ((state === "running" || state === "starting") && await confirmStop(window, strings)) await controller.stop();
-    return status();
+    // The person is asked only when Stop would do something; the controller then decides again on a fresh look.
+    if (controller.snapshot.canStop && await confirmStop(window, strings)) await controller.stop();
+    return view();
   });
   ipcMain.handle("shell:retry-dashboard", event => {
     fromShellPage(event);
@@ -272,7 +254,7 @@ export async function startShell(app: App, options: ShellOptions): Promise<Runni
       dashboard = "closed";
       wantDashboard(controller.snapshot.state === "running");
     }
-    return status();
+    return view();
   });
 
   window.on("closed", () => {

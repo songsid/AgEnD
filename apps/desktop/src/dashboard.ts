@@ -16,11 +16,13 @@
  *     show one even if a later sign-in page were to display it.
  *
  * A dashboard that is still signed in from last time (the session cookie is kept in the shell's own profile) is
- * opened directly, and no code is asked for.
+ * opened directly, and no code is asked for. Either way the view is shown only after its address has been seen to be
+ * a dashboard page.
  */
-import { RuntimeError, type DaemonRuntime } from "./daemon-runtime.js";
+import { RuntimeError, isProvenFleetListener, type DaemonRuntime } from "./daemon-runtime.js";
+import type { LoopbackRequest } from "./loopback-http.js";
 import { classifyUrl, isSigninUrl } from "./policy.cjs";
-import type { Secret } from "./secret.js";
+import { Secret } from "./secret.js";
 
 /** The part of Electron's `WebContents` this module uses. */
 export interface PageLike {
@@ -74,6 +76,34 @@ export async function loadQuietly(page: PageLike, url: string): Promise<void> {
   }
 }
 
+export interface SavedSessionDeps {
+  runtime: Pick<DaemonRuntime, "origin" | "probe">;
+  /** The cookies in the dashboard's own jar for the fleet's address. */
+  cookies(): Promise<ReadonlyArray<{ name: string; value: string }>>;
+  /** HTTP straight to 127.0.0.1, never through a proxy (loopback-http.ts). */
+  request: LoopbackRequest;
+}
+
+/**
+ * Is the dashboard still signed in from an earlier run? The HTTP status of `GET /auth/session` asked with the
+ * session's own cookie; 401 when the jar holds none; null when nothing could be asked.
+ *
+ * The cookie is a credential, so it is sent only after a look, taken here, proved that the program answering on the
+ * fleet's address is the fleet itself (`isProvenFleetListener`). Its value never leaves this function.
+ */
+export async function savedSessionStatus(deps: SavedSessionDeps): Promise<number | null> {
+  try {
+    const cookie = (await deps.cookies()).find(candidate => /^agend_session_[0-9a-f]+$/.test(candidate.name));
+    if (cookie === undefined) return 401;
+    if (!isProvenFleetListener(await deps.runtime.probe())) return null;
+    const value = new Secret(cookie.value);
+    const response = await deps.request(`${deps.runtime.origin}/auth/session`, { headers: { Cookie: `${cookie.name}=${value.reveal()}` }, timeoutMs: 5000 });
+    return response.status;
+  } catch {
+    return null;
+  }
+}
+
 const realSleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
 
 export async function openDashboard(deps: OpenDeps): Promise<OpenOutcome> {
@@ -85,38 +115,41 @@ export async function openDashboard(deps: OpenDeps): Promise<OpenOutcome> {
 
   deps.setVisible(false);
   try {
+    let by: "session" | "code";
     if (await deps.sessionStatus() === 200) {
       if (deps.cancelled()) return { kind: "cancelled" };
+      by = "session";
       await loadQuietly(page, `${origin}/ui`);
+    } else {
       if (deps.cancelled()) return { kind: "cancelled" };
-      deps.setVisible(true);
-      return { kind: "open", by: "session" };
+      const code: Secret = await runtime.issueSigninCode();
+      if (deps.cancelled()) return { kind: "cancelled" };
+      by = "code";
+      await loadQuietly(page, `${origin}/signin#code=${encodeURIComponent(code.reveal())}`);
     }
-    if (deps.cancelled()) return { kind: "cancelled" };
 
-    const code: Secret = await runtime.issueSigninCode();
-    if (deps.cancelled()) return { kind: "cancelled" };
-    await loadQuietly(page, `${origin}/signin#code=${encodeURIComponent(code.reveal())}`);
-
+    // One rule for both ways in. The view is shown only once its address is seen to be a dashboard page that is not
+    // the sign-in page: a load that "succeeded" proves nothing by itself, because a load that was cut short also
+    // returns without an error, and may have left the view empty or on an address that carries a code.
     const deadline = now() + timeoutMs;
     for (;;) {
       if (deps.cancelled()) return { kind: "cancelled" };
       const url = page.getURL();
       if (classifyUrl(url, origin) === "dashboard" && !isSigninUrl(url, origin)) {
         deps.setVisible(true);
-        return { kind: "open", by: "code" };
+        return { kind: "open", by };
       }
       if (now() >= deadline) break;
       await sleep(100);
     }
-    // Still on the sign-in page. It may be shown only once its address carries no code any more.
+    // Still not on a dashboard page. The sign-in page may be shown, once its address carries no code any more.
     const url = page.getURL();
-    if (classifyUrl(url, origin) === "dashboard" && !url.includes("code=")) {
+    if (classifyUrl(url, origin) === "dashboard" && isSigninUrl(url, origin) && !url.includes("code=")) {
       deps.setVisible(true);
       return { kind: "signin-page" };
     }
     await loadQuietly(page, "about:blank").catch(() => { /* nothing is showing either way */ });
-    return { kind: "failed", message: "The dashboard's sign-in page did not load" };
+    return { kind: "failed", message: "The dashboard did not load" };
   } catch (err) {
     return { kind: "failed", message: err instanceof RuntimeError ? err.message : "The dashboard could not be opened" };
   }

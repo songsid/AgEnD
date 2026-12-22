@@ -5,10 +5,18 @@
  * because the fleet outlives the shell: it may have been started in a terminal, by a service or by an earlier run of
  * this app, and stopped the same way. What the shell did only decides how an in-between reading is worded: nothing
  * answering just after Start is "starting", not "stopped".
+ *
+ * Start and Stop are not decided on the worded state but on what the last look proved (`canStart`, `canStop`): Start
+ * needs proof that nothing of the fleet is there, Stop needs the fleet's own process proven. Doubt allows neither.
  */
 import { RuntimeError, type DaemonProbe, type DaemonRuntime } from "./daemon-runtime.js";
 
-export type FleetState = "stopped" | "starting" | "running" | "stopping" | "foreign" | "failed";
+export type FleetState =
+  | "stopped" | "starting" | "running" | "stopping" | "failed"
+  /** Something answers on the fleet's address and it is not this fleet's process. */
+  | "foreign"
+  /** Something holds the fleet's folder or address and it cannot be proven to be this fleet, or not to be. */
+  | "unclear";
 
 /** What the shell last asked for and is still waiting on. */
 export type Intent = "none" | "starting" | "stopping";
@@ -20,21 +28,36 @@ export interface Snapshot {
   /** Which fleet this is: the runtime's label and address. */
   label: string;
   origin: string;
+  /** Whether pressing Start, or Stop, would do something right now. The buttons follow these, not the state. */
+  canStart: boolean;
+  canStop: boolean;
 }
 
+const NO_WAY_TO_TELL = "This system gives no way to confirm which program answers on the fleet's address";
+
 /**
- * The state one probe means, given what the shell is waiting for. Pure.
+ * The state one look means, given what the shell is waiting for. Pure.
  *
- * `foreign`: something answers on the fleet's address but this fleet's own `fleet.pid` names no living process. It is
- * another program, or another fleet on the same port. The shell then offers neither Start nor Stop: Start would fail
- * on the taken port, and Stop must never be aimed at something that is not this fleet.
+ * `foreign` and `unclear` are the two kinds of doubt. Neither offers Start (the address or the folder is taken) nor
+ * Stop (it must never be aimed at something that is not proven to be this fleet), and the dashboard is not opened,
+ * so the web token is never sent there.
  */
 export function deriveState(probe: DaemonProbe, intent: Intent): Exclude<FleetState, "failed"> {
-  if (intent === "stopping") return probe.answering || probe.pid !== null ? "stopping" : "stopped";
-  if (probe.answering && probe.pid === null) return "foreign";
-  if (probe.answering) return probe.startupComplete ? "running" : "starting";
-  if (probe.pid !== null) return "starting";     // the process is there and not listening yet
+  const { fleet } = probe;
+  if (intent === "stopping") return probe.answering || fleet.kind !== "absent" ? "stopping" : "stopped";
+  if (fleet.kind === "unknown") return "unclear";
+  if (probe.answering) {
+    if (fleet.kind === "absent" || probe.listenerIsFleet === false) return "foreign";
+    if (probe.listenerIsFleet === null) return "unclear";
+    return probe.startupComplete ? "running" : "starting";
+  }
+  if (fleet.kind === "verified") return "starting";     // the process is there and not listening yet
   return intent === "starting" ? "starting" : "stopped";
+}
+
+/** Why a look is `unclear`, in one sentence. */
+function doubt(probe: DaemonProbe): string {
+  return probe.fleet.kind === "unknown" ? probe.fleet.reason : NO_WAY_TO_TELL;
 }
 
 export interface ControllerOptions {
@@ -69,11 +92,15 @@ export class DaemonController {
   #failure: { action: "start" | "stop"; message: string } | null = null;
   /** The start command ended with an error. */
   #startExitedBadly = false;
-  /** When the fleet last showed any sign of life (an answer, or its process), or when the current wait began. */
+  /** When the fleet last showed any sign of life (an answer, or its proven process), or when the current wait began. */
   #lastSignOfLife = 0;
-  /** `foreign` is shown only when two looks in a row say so: a fleet that is stopping removes its pid file a moment before it stops answering. */
-  #foreignStreak = 0;
-  /** Looks in a row in which a running fleet's process was alive but did not answer. */
+  /**
+   * Doubt (`foreign`, `unclear`) is shown only when two looks in a row say the same: a fleet that is stopping removes
+   * its files a moment before it stops answering, and a lock is not written in one instant.
+   */
+  #doubtStreak = 0;
+  #doubtKind: "foreign" | "unclear" | null = null;
+  /** Looks in a row in which a running fleet's process was there but did not answer. */
   #silentStreak = 0;
   #snapshot: Snapshot;
   /** The last look that counted. Start and Stop are decided on it, not on the worded state. */
@@ -92,7 +119,7 @@ export class DaemonController {
     this.#now = options.now ?? (() => performance.now());
     this.#setTimer = options.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
     this.#clearTimer = options.clearTimer ?? (timer => clearTimeout(timer as NodeJS.Timeout));
-    this.#snapshot = { state: "stopped", detail: "", label: runtime.label, origin: runtime.origin };
+    this.#snapshot = { state: "stopped", detail: "", label: runtime.label, origin: runtime.origin, canStart: false, canStop: false };
   }
 
   get snapshot(): Snapshot {
@@ -131,7 +158,8 @@ export class DaemonController {
     try {
       probe = await this.#runtime.probe();
     } catch {
-      probe = { answering: false, startupComplete: false, pid: null };
+      // A look that could not be taken proves nothing, in either direction.
+      probe = { answering: false, startupComplete: false, fleet: { kind: "unknown", reason: "The fleet could not be looked at" }, listenerIsFleet: null };
     }
     // An action taken while the probe was in flight changed what this reading means: drop it, the action looks again.
     if (generation === this.#generation) this.#apply(probe);
@@ -142,14 +170,15 @@ export class DaemonController {
   #apply(probe: DaemonProbe): void {
     this.#lastProbe = probe;
     const now = this.#now();
-    if (probe.answering || probe.pid !== null) this.#lastSignOfLife = now;
+    const verified = probe.fleet.kind === "verified";
+    if (probe.answering || verified) this.#lastSignOfLife = now;
     const waited = now - this.#intentSince;
 
     // First, is what the shell was waiting for over?
     if (this.#intent === "starting") {
       if (deriveState(probe, "starting") === "running") {
         this.#intent = "none";
-      } else if (this.#startExitedBadly && probe.pid === null) {
+      } else if (this.#startExitedBadly && !verified) {
         this.#settle("start", `The fleet did not start. Its output is in ${this.#runtime.startLogPath}`);
       } else if (now - this.#lastSignOfLife > this.#startTimeoutMs) {
         // Nothing of the fleet for the whole allowance: not at all, or not any more. A fleet that is slow to finish
@@ -166,16 +195,20 @@ export class DaemonController {
 
     // Then, what this look means.
     let state: FleetState = deriveState(probe, this.#intent);
-    if (state === "foreign") {
-      this.#foreignStreak += 1;
-      if (this.#foreignStreak < 2) state = this.#snapshot.state;
+    let detail = "";
+    if (state === "foreign" || state === "unclear") {
+      this.#doubtStreak = this.#doubtKind === state ? this.#doubtStreak + 1 : 1;
+      this.#doubtKind = state;
+      if (this.#doubtStreak < 2) state = this.#snapshot.state;
+      else if (state === "unclear") detail = doubt(probe);
     } else {
-      this.#foreignStreak = 0;
+      this.#doubtStreak = 0;
+      this.#doubtKind = null;
     }
 
-    // A running fleet whose process is alive but which did not answer one look is busy, not starting again: the
+    // A running fleet whose process is there but which did not answer one look is busy, not starting again: the
     // dashboard is not taken away for that. Three silent looks in a row are believed.
-    if (this.#intent === "none" && state === "starting" && this.#snapshot.state === "running" && probe.pid !== null && !probe.answering) {
+    if (this.#intent === "none" && state === "starting" && this.#snapshot.state === "running" && verified && !probe.answering) {
       this.#silentStreak += 1;
       if (this.#silentStreak < 3) state = "running";
     } else {
@@ -188,9 +221,9 @@ export class DaemonController {
       const outdated = this.#failure.action === "start" ? state === "running" || state === "starting" : state === "stopped";
       if (outdated) this.#failure = null;
     }
-    const detail = this.#failure?.message ?? "";
+    if (this.#failure !== null && detail === "") detail = this.#failure.message;
     if (this.#failure !== null && state === "stopped") state = "failed";
-    this.#publish({ state, detail, label: this.#runtime.label, origin: this.#runtime.origin });
+    this.#publish(state, detail);
   }
 
   #settle(action: "start" | "stop", message: string): void {
@@ -198,10 +231,29 @@ export class DaemonController {
     this.#failure = { action, message };
   }
 
-  #publish(next: Snapshot): void {
+  /** Start needs proof that nothing is there: no answer on the address, and nothing of the fleet in its folder. */
+  #startAllowed(): boolean {
+    const probe = this.#lastProbe;
+    return this.#intent === "none" && probe !== null && !probe.answering && probe.fleet.kind === "absent";
+  }
+
+  /**
+   * Stop needs this fleet's own process proven, and its pid file written: that file is what `fleet stop` acts on.
+   * Something answering on the fleet's address is not enough, and neither is a process id.
+   */
+  #stopGeneration(): string | null {
+    const fleet = this.#lastProbe?.fleet;
+    return this.#intent !== "stopping" && fleet !== undefined && fleet.kind === "verified" && fleet.pidFile ? fleet.generation : null;
+  }
+
+  #publish(state: FleetState, detail: string): void {
     const previous = this.#snapshot;
+    const next: Snapshot = {
+      state, detail, label: this.#runtime.label, origin: this.#runtime.origin,
+      canStart: this.#startAllowed(), canStop: this.#stopGeneration() !== null,
+    };
     this.#snapshot = next;
-    if (previous.state === next.state && previous.detail === next.detail) return;
+    if (previous.state === next.state && previous.detail === next.detail && previous.canStart === next.canStart && previous.canStop === next.canStop) return;
     for (const listener of this.#listeners) {
       try {
         listener(next);
@@ -235,16 +287,12 @@ export class DaemonController {
     this.#settle(action, message);
   }
 
-  /**
-   * Start the fleet. Refused, with nothing done, unless a look right now finds nothing: no answer on the fleet's
-   * address and no living process in its `fleet.pid`.
-   */
+  /** Start the fleet. Refused, with nothing done, unless a look right now proves that nothing is there. */
   async start(): Promise<Snapshot> {
     const before = await this.refresh();
-    const probe = this.#lastProbe;
-    if (this.#intent !== "none" || probe === null || probe.answering || probe.pid !== null) return before;
+    if (!this.#startAllowed()) return before;
     this.#setIntent("starting");
-    this.#publish({ ...this.#snapshot, state: "starting", detail: "" });
+    this.#publish("starting", "");
     try {
       const handle = await this.#runtime.start();
       const generation = this.#generation;
@@ -260,17 +308,17 @@ export class DaemonController {
   }
 
   /**
-   * Stop the fleet this shell is pointed at. Refused, with nothing done, unless a look right now finds that fleet's
-   * own process alive. Something answering on its address is not enough: that may be another program.
+   * Stop the fleet this shell is pointed at. Refused, with nothing done, unless a look right now proves that fleet's
+   * own process. The runtime proves it once more, for the same process, immediately before it sends the command.
    */
   async stop(): Promise<Snapshot> {
     const before = await this.refresh();
-    const probe = this.#lastProbe;
-    if (this.#intent === "stopping" || probe === null || probe.pid === null) return before;
+    const generation = this.#stopGeneration();
+    if (generation === null) return before;
     this.#setIntent("stopping");
-    this.#publish({ ...this.#snapshot, state: "stopping", detail: "" });
+    this.#publish("stopping", "");
     try {
-      const outcome = await this.#runtime.stop();
+      const outcome = await this.#runtime.stop(generation);
       if (!outcome.ok) this.#fail("stop", outcome.message);
     } catch (err) {
       this.#fail("stop", err instanceof RuntimeError ? err.message : "The fleet could not be stopped");

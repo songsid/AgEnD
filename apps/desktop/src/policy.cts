@@ -60,6 +60,8 @@ export function isSigninUrl(url: string, dashboardOrigin: string): boolean {
  *    process with its own profile for exactly this reason.
  *  - inspect*: the same for the main process, which holds the session and can read the web token.
  *  - no-sandbox, disable-web-security: the renderer sandbox and the same-origin policy.
+ *  - host-rules, host-resolver-rules: point the dashboard's address somewhere else, for the very view that holds
+ *    the session cookie.
  *  - log-net-log: writes every request, cookies and URLs included, to a file.
  *  - load-extension: code that runs inside the dashboard's pages.
  */
@@ -67,6 +69,7 @@ export const REFUSED_SWITCHES: readonly string[] = [
   "remote-debugging-port", "remote-debugging-pipe", "remote-debugging-address", "remote-debugging-targets", "remote-allow-origins",
   "inspect", "inspect-brk", "inspect-port", "inspect-wait", "inspect-brk-node", "inspect-publish-uid",
   "no-sandbox", "disable-web-security",
+  "host-rules", "host-resolver-rules",
   "log-net-log",
   "load-extension",
 ];

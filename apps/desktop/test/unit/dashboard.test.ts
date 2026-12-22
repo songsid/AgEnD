@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { RuntimeError } from "../../src/daemon-runtime.js";
-import { closeDashboard, loadQuietly, openDashboard, type OpenDeps, type PageLike } from "../../src/dashboard.js";
+import { RuntimeError, type DaemonProbe } from "../../src/daemon-runtime.js";
+import { closeDashboard, loadQuietly, openDashboard, savedSessionStatus, type OpenDeps, type PageLike } from "../../src/dashboard.js";
 import { Secret } from "../../src/secret.js";
 
 const ORIGIN = "http://127.0.0.1:29411";
@@ -48,6 +48,39 @@ test("a dashboard that is still signed in opens directly, and no code is asked f
   assert.deepEqual(w.loads, [`${ORIGIN}/ui`]);
   assert.equal(w.codesIssued, 0);
   assert.deepEqual(w.shownAt, [`${ORIGIN}/ui`]);
+});
+
+test("a signed-in dashboard is shown only once its address is seen to be a dashboard page: a load that was cut short proves nothing", async () => {
+  const aborted = (): Error => Object.assign(new Error("ERR_ABORTED (-3) loading …"), { code: "ERR_ABORTED" });
+
+  // The load is cut short and leaves the view empty.
+  const empty = world({ session: 200, onLoad: (url, w) => { if (url.endsWith("/ui")) { w.page.url = "about:blank"; throw aborted(); } } });
+  const emptyOutcome = await openDashboard(empty.deps);
+  assert.equal(emptyOutcome.kind, "failed");
+  assert.deepEqual(empty.shownAt, []);
+  assert.equal(empty.visible, false);
+
+  // The view is still on an address that carries a code (left there by an earlier attempt).
+  const stale = world({ session: 200, onLoad: (url, w) => { if (url.endsWith("/ui")) { w.page.url = `${ORIGIN}/signin#code=${CODE}`; throw aborted(); } } });
+  const staleOutcome = await openDashboard(stale.deps);
+  assert.equal(staleOutcome.kind, "failed");
+  assert.deepEqual(stale.shownAt, []);
+  assert.equal(stale.loads.at(-1), "about:blank");
+  assert.ok(!JSON.stringify(staleOutcome).includes(CODE));
+
+  // The session ended between the check and the load: the sign-in page, without a code, may be shown as what it is.
+  const expired = world({ session: 200, onLoad: (_url, w) => { w.page.url = `${ORIGIN}/signin`; } });
+  assert.deepEqual(await openDashboard(expired.deps), { kind: "signin-page" });
+  assert.deepEqual(expired.shownAt, [`${ORIGIN}/signin`]);
+
+  // Cut short, but the page did get there a moment later: shown then, and not before.
+  let looks = 0;
+  const late = world({ session: 200, onLoad: (url, w) => { if (url.endsWith("/ui")) { w.page.url = "about:blank"; throw aborted(); } } });
+  const get = late.deps.page.getURL;
+  late.deps.page.getURL = () => { looks += 1; if (looks === 4) late.page.url = `${ORIGIN}/ui`; return get(); };
+  assert.deepEqual(await openDashboard(late.deps), { kind: "open", by: "session" });
+  assert.deepEqual(late.shownAt, [`${ORIGIN}/ui`]);
+  assert.equal(late.codesIssued, 0);
 });
 
 test("otherwise one code is asked for, the sign-in page gets it in the fragment, and the view shows only after it moved on", async () => {
@@ -136,4 +169,61 @@ test("closing hides the view first and then empties it", async () => {
   await closeDashboard({ loadURL: async url => { order.push(`load ${url}`); }, getURL: () => "" }, visible => order.push(`visible ${visible}`));
   assert.deepEqual(order, ["visible false", "load about:blank"]);
   await closeDashboard({ loadURL: async () => { throw new Error("gone"); }, getURL: () => "" }, () => { /* nothing */ });
+});
+
+// ── The saved session's cookie ──
+
+const COOKIE = { name: "agend_session_0123456789abcdef", value: "the-session-cookie-value" };
+const PROVEN: DaemonProbe = { answering: true, startupComplete: true, fleet: { kind: "verified", pid: 77, generation: "g", pidFile: true }, listenerIsFleet: true };
+
+function jar(probe: DaemonProbe | Error, cookies: Array<{ name: string; value: string }> = [COOKIE], status = 200) {
+  const sent: Array<{ url: string; headers: Record<string, string> }> = [];
+  let looks = 0;
+  const deps = {
+    runtime: { origin: ORIGIN, probe: async (): Promise<DaemonProbe> => { looks += 1; if (probe instanceof Error) throw probe; return probe; } },
+    cookies: async () => cookies,
+    request: async (url: string, init: { headers?: Record<string, string> }) => { sent.push({ url, headers: { ...init.headers } }); return { status, text: "{}" }; },
+  };
+  return { deps, sent, looks: () => looks };
+}
+
+test("the saved session is asked about with its cookie, at the fleet's own address, after a look that proved the fleet", async () => {
+  const signedIn = jar(PROVEN);
+  assert.equal(await savedSessionStatus(signedIn.deps), 200);
+  assert.deepEqual(signedIn.sent, [{ url: `${ORIGIN}/auth/session`, headers: { Cookie: `${COOKIE.name}=${COOKIE.value}` } }]);
+  assert.equal(signedIn.looks(), 1);
+  assert.equal(await savedSessionStatus(jar(PROVEN, [COOKIE], 401).deps), 401);
+  // Other cookies of the same host are not a session and are not sent.
+  const others = jar(PROVEN, [{ name: "theme", value: "dark" }, { name: "agend_session", value: "legacy" }, { name: "agend_session_XYZ", value: "odd" }]);
+  assert.equal(await savedSessionStatus(others.deps), 401);
+  assert.deepEqual(others.sent, []);
+});
+
+test("the cookie is never sent to an address that is not proven to be this fleet's own listener", async () => {
+  const verified = { kind: "verified", pid: 77, generation: "g", pidFile: true } as const;
+  const cases: Array<[string, DaemonProbe | Error]> = [
+    // Both reviews' case: a stale pid file whose number is another living program, and something answering.
+    ["a look-alike answers, nothing of the fleet is there", { answering: true, startupComplete: true, fleet: { kind: "absent" }, listenerIsFleet: null }],
+    ["the fleet's process cannot be proven", { answering: true, startupComplete: true, fleet: { kind: "unknown", reason: "x" }, listenerIsFleet: null }],
+    ["the fleet is proven, another program holds its address", { answering: true, startupComplete: true, fleet: verified, listenerIsFleet: false }],
+    ["the fleet is proven, this system cannot tell who listens", { answering: true, startupComplete: true, fleet: verified, listenerIsFleet: null }],
+    ["nothing answers", { answering: false, startupComplete: false, fleet: verified, listenerIsFleet: null }],
+    ["the look itself fails", new Error("EIO")],
+  ];
+  for (const [what, probe] of cases) {
+    const world = jar(probe);
+    assert.equal(await savedSessionStatus(world.deps), null, what);
+    assert.deepEqual(world.sent, [], `${what}: the cookie was sent`);
+    assert.equal(world.looks(), 1, what);
+  }
+  // With no saved session there is nothing to protect, and nothing to look for.
+  const none = jar(PROVEN, []);
+  assert.equal(await savedSessionStatus(none.deps), 401);
+  assert.equal(none.looks(), 0);
+});
+
+test("a saved-session check that cannot be made is \"not known\", and says nothing about the cookie", async () => {
+  const world = jar(PROVEN);
+  world.deps.request = async () => { throw Object.assign(new Error(`ConnectionError ${COOKIE.value}`), { name: "ConnectionError" }); };
+  assert.equal(await savedSessionStatus(world.deps), null);
 });

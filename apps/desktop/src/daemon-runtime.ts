@@ -13,17 +13,49 @@
  */
 import type { Secret } from "./secret.js";
 
+/**
+ * Whether this fleet's own process is there, as far as it can be proven.
+ *
+ * A process id alone proves nothing: after a crash the id in a stale file can belong to any program. So "verified"
+ * means every one of these held at the moment of the look: the fleet's lock names a fleet, the process it names is
+ * alive, that process's command line is a fleet start, and the process is not younger than the lock (a program that
+ * got the id later would be).
+ */
+export type FleetPresence =
+  /** Nothing of this fleet runs: no lock and no pid file, or the process they name is gone or is some other program. */
+  | { kind: "absent" }
+  | {
+      kind: "verified";
+      pid: number;
+      /** The lock's own random value: it changes whenever a new fleet process takes the folder. */
+      generation: string;
+      /** The fleet has also written its `fleet.pid`, which is what `fleet stop` acts on. */
+      pidFile: boolean;
+    }
+  /** Something holds the folder and it cannot be proven to be this fleet. `reason` is one sentence for the person. */
+  | { kind: "unknown"; reason: string };
+
 /** What one look at the daemon found. */
 export interface DaemonProbe {
   /** Something answered HTTP on the fleet's address. Any status counts: a degraded fleet answers 503. */
   answering: boolean;
   /** `/health` said the fleet finished starting. False until then, and whenever nothing answers. */
   startupComplete: boolean;
+  fleet: FleetPresence;
   /**
-   * The process id written in this fleet's own `fleet.pid`, if that process is alive. Null when the file is missing or
-   * the process is gone. It is what tells this fleet from another program that happens to answer on the same port.
+   * Whether the program listening on the fleet's address is the verified fleet process itself: true, false, or null
+   * when this system gives no way to tell. Null also when nothing answers or the fleet is not verified. The web
+   * token is only ever sent to an address for which this is true.
    */
-  pid: number | null;
+  listenerIsFleet: boolean | null;
+}
+
+/**
+ * Whether a look proved that the program answering on the fleet's address is the fleet itself. The web token and the
+ * dashboard's session cookie are sent only after a look for which this holds, taken immediately before.
+ */
+export function isProvenFleetListener(probe: DaemonProbe): boolean {
+  return probe.answering && probe.fleet.kind === "verified" && probe.listenerIsFleet === true;
 }
 
 /** A start that was asked for. The daemon is its own process: this only reports how the command that started it ended. */
@@ -54,8 +86,12 @@ export interface DaemonRuntime {
   probe(): Promise<DaemonProbe>;
   /** Start this fleet as a process of its own. It must outlive the shell. Throws if the command cannot be run at all. */
   start(): Promise<StartHandle>;
-  /** Ask this fleet, and no other, to stop. Resolves when the stop command has finished. */
-  stop(): Promise<CommandOutcome>;
+  /**
+   * Ask this fleet, and no other, to stop. `generation` is the one a look just verified: the fleet is looked at again
+   * immediately before the command is sent, and nothing is sent unless it is still that same verified process.
+   * Resolves when the stop command has finished.
+   */
+  stop(generation: string): Promise<CommandOutcome>;
   /** A one-time sign-in code for the dashboard, from the running fleet. Throws a message without secrets on failure. */
   issueSigninCode(): Promise<Secret>;
 }

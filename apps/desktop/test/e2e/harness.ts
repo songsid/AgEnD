@@ -6,10 +6,14 @@
  * test must replace (the system browser, the "stop the fleet?" dialog, and counting the sign-in codes) are options
  * of `startShell`.
  *
- * Two phases, each one run of this file (`E2E_PHASE`):
- *   first   stopped → Start → running, dashboard signed in, window limits, then the window is closed;
- *   second  the fleet is found running without Start, the dashboard opens without a new code, Stop (declined, then
- *           confirmed) → stopped, and the other fleet in the container is untouched.
+ * Four phases, each one run of this file (`E2E_PHASE`):
+ *   squatter  another program answers on the fleet's address, and the fleet's folder holds a stale pid file whose
+ *             number is a living, unrelated process: not "running", no Start, no Stop, nothing sent to that program;
+ *   first     stopped → Start → running, dashboard signed in, window limits, then the window is closed;
+ *   refused   the fleet is found running; Stop is confirmed but AgEnD refuses it: the fleet keeps running, and the
+ *             reason is readable in the bar above the open dashboard;
+ *   second    the fleet is found running without Start, the dashboard opens without a new code, Stop (declined, then
+ *             confirmed) → stopped, and the other fleet in the container is untouched.
  *
  * Results go to `<E2E_OUT>/result-<phase>.json`; the runner reads them. The codes that were issued go to a file in
  * the scratch directory (`E2E_PRIVATE`), never to the results: the runner checks that they appear nowhere else.
@@ -20,7 +24,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { app, BrowserWindow, session, webContents } from "electron";
-import { SHELL_PAGE, dashboardPartition, registerShellScheme, startShell, type RunningShell } from "../../src/app.js";
+import { BAR_HEIGHT, SHELL_PAGE, dashboardPartition, registerShellScheme, startShell, type RunningShell } from "../../src/app.js";
 import { loadShellConfig } from "../../src/config.js";
 import type { DaemonRuntime } from "../../src/daemon-runtime.js";
 
@@ -109,7 +113,7 @@ async function main(): Promise<void> {
     kind: inner.kind, label: inner.label, origin: inner.origin, startLogPath: inner.startLogPath,
     probe: () => inner.probe(),
     start: () => { counts.starts += 1; return inner.start(); },
-    stop: () => { counts.stops += 1; return inner.stop(); },
+    stop: generation => { counts.stops += 1; return inner.stop(generation); },
     issueSigninCode: async () => {
       const code = await inner.issueSigninCode();
       codes.push(code.reveal());
@@ -138,10 +142,16 @@ async function main(): Promise<void> {
   const dashboard = shell.dashboardView.webContents;
   const inShell = <T>(js: string): Promise<T> => within("the shell page", shellPage.executeJavaScript(js, true) as Promise<T>);
   const inDashboard = <T>(js: string): Promise<T> => within("the dashboard page", dashboard.executeJavaScript(js, true) as Promise<T>);
-  const buttons = (): Promise<{ state: string; text: string; start: boolean; stop: boolean; hint: string; detail: string }> => inShell(`({
-    state: document.getElementById("state").dataset.state, text: document.getElementById("state").textContent,
-    start: !document.getElementById("start").disabled, stop: !document.getElementById("stop").disabled,
-    hint: document.getElementById("hint").textContent, detail: document.getElementById("detail").textContent })`);
+  /** What the shell's page shows. `detailBottom`: where the reason's box ends, in pixels from the top of the window. */
+  const buttons = (): Promise<{ state: string; text: string; start: boolean; stop: boolean; hint: string; detail: string; detailShown: boolean; detailBottom: number; retry: boolean }> => inShell(`(() => {
+    const detail = document.getElementById("detail");
+    return {
+      state: document.getElementById("state").dataset.state, text: document.getElementById("state").textContent,
+      start: !document.getElementById("start").disabled, stop: !document.getElementById("stop").disabled,
+      hint: document.getElementById("hint").textContent, detail: detail.textContent,
+      detailShown: !detail.hidden && detail.getBoundingClientRect().width > 0, detailBottom: detail.getBoundingClientRect().bottom,
+      retry: !document.getElementById("retry").hidden };
+  })()`);
   const press = (id: string): Promise<void> => inShell(`document.getElementById(${JSON.stringify(id)}).click()`);
 
   /** Nothing a screenshot could show carries a code or the token: every page's address, text and form fields. */
@@ -170,7 +180,24 @@ async function main(): Promise<void> {
   check("shell page has no Node and only the five bridge calls", JSON.stringify(await inShell(`[typeof require, typeof process, typeof module, Object.keys(window.agendShell).sort().join(",")]`))
     === JSON.stringify(["undefined", "undefined", "undefined", "get,onStatus,retryDashboard,start,stop"]));
 
-  if (PHASE === "first") {
+  if (PHASE === "squatter") {
+    // Another program answers on the fleet's address and says it finished starting; `fleet.pid` holds the number of
+    // a living process that is no fleet; a web token is on disk. A shell that trusted a live pid would call this
+    // "running", open the dashboard, and send that program the token.
+    await waitFor("the shell to see that this is not its fleet", () => shell.status().state, state => state === "foreign" || state === "running", 30_000);
+    await sleep(4000);            // long enough for a wrong shell to open the dashboard and ask for a code
+    const shown = await buttons();
+    check("another program on the fleet's address, with a stale pid file: shown as not this fleet, never as running",
+      shell.status().state === "foreign" && shown.state === "foreign" && !seen.includes("running") && !seen.includes("starting"), { seen, shown });
+    check("neither Start nor Stop is offered", !shown.start && !shown.stop && !shell.status().canStart && !shell.status().canStop, shown);
+    await press("start");
+    await press("stop");
+    await sleep(1500);
+    check("pressing them anyway does nothing: no start, no stop, no question", counts.starts === 0 && counts.stops === 0 && counts.confirms === 0, counts);
+    check("the dashboard is not opened and no sign-in code is asked for", shell.status().dashboard === "closed" && !shell.dashboardView.getVisible() && codes.length === 0 && dashboard.getURL() === "",
+      { dashboard: shell.status().dashboard, codes: codes.length });
+    await screenshot("00-not-this-fleet");
+  } else if (PHASE === "first") {
     const before = await buttons();
     check("first look: stopped, Start offered, Stop not", before.state === "stopped" && before.text === "Stopped" && before.start && !before.stop, before);
     check("nothing answers on the fleet's port before Start", !(await healthOf(port)).answering);
@@ -178,6 +205,9 @@ async function main(): Promise<void> {
     await screenshot("01-stopped");
 
     await press("start");
+    // The moment after the press: "starting", and nothing of the fleet exists yet that Stop could act on.
+    const justPressed = await waitFor("the page to show starting", buttons, shown => shown.state !== "stopped", 15_000);
+    check("right after Start, Stop is not offered yet", justPressed.state === "starting" && !justPressed.stop && !justPressed.start, justPressed);
     await waitFor("the fleet to be running", () => shell.status().state, state => state === "running", 150_000);
     check("Start went through starting to running", seen.includes("starting") && seen.at(-1) === "running", seen);
     check("the shell asked for exactly one start", counts.starts === 1, counts);
@@ -200,13 +230,18 @@ async function main(): Promise<void> {
     check("exactly one sign-in code was asked for", codes.length === 1, codes.length);
     const who = await inDashboard<{ status: number; tier: string | null }>(`fetch("/auth/session").then(async r => ({ status: r.status, tier: (await r.json().catch(() => ({}))).tier ?? null }))`);
     check("the dashboard's own session check says signed in", who.status === 200, who);
-    const cookies = await session.fromPartition(dashboardPartition(origin)).cookies.get({ url: origin });
+    const cookies = await session.fromPartition(dashboardPartition(shell.runtime.label, origin)).cookies.get({ url: origin });
     const sessionCookie = cookies.find(cookie => cookie.name.startsWith("agend_session_"));
     check("the session cookie is HttpOnly and SameSite=Strict, in the dashboard's own partition", sessionCookie !== undefined && sessionCookie.httpOnly === true && sessionCookie.sameSite === "strict",
       sessionCookie ? { httpOnly: sessionCookie.httpOnly, sameSite: sessionCookie.sameSite } : "no cookie");
     check("the shell's own session holds no dashboard cookie", (await session.defaultSession.cookies.get({})).length === 0);
-    check("a jar for another fleet's address holds no cookie of this one", dashboardPartition(`http://127.0.0.1:${OTHER_PORT}`) !== dashboardPartition(origin)
-      && (await session.fromPartition(dashboardPartition(`http://127.0.0.1:${OTHER_PORT}`)).cookies.get({})).length === 0);
+    // A jar is named by the fleet's folder and its address together: another fleet on this port later, or this
+    // folder on another port, is a different jar and holds nothing of this one.
+    const otherJars = [dashboardPartition(shell.runtime.label, `http://127.0.0.1:${OTHER_PORT}`), dashboardPartition("/some/other/fleet", origin)];
+    let strayCookies = 0;
+    for (const jar of otherJars) strayCookies += (await session.fromPartition(jar).cookies.get({})).length;
+    check("the cookie jar is this fleet's alone: another folder on this port, or this folder on another port, holds none of it",
+      new Set([...otherJars, dashboardPartition(shell.runtime.label, origin)]).size === 3 && strayCookies === 0, { strayCookies });
     check("the dashboard's address carries no code", !dashboard.getURL().includes("code=") && !dashboard.getURL().includes("#"));
 
     // ── The dashboard page cannot reach the shell or Node ──
@@ -263,6 +298,22 @@ async function main(): Promise<void> {
     check("the dashboard is granted no notifications, location, camera or microphone", Object.values(permissions).every(state => state === "denied"), permissions);
 
     await screenshot("02-running-dashboard");
+  } else if (PHASE === "refused") {
+    await waitFor("the running fleet to be found", () => shell.status().state, state => state === "running", 30_000);
+    await waitFor("the dashboard to open", () => shell.status().dashboard, state => state === "open" || state === "failed" || state === "signin-page", 60_000);
+    check("the dashboard is open before Stop is pressed", shell.status().dashboard === "open" && shell.dashboardView.getVisible());
+    const pid = Number(readFileSync(join(home, "fleet.pid"), "utf-8").trim());
+    // The person confirms, and AgEnD's own `fleet stop` refuses (this shell's commands run as a fleet agent's would).
+    confirmAnswer = true;
+    await press("stop");
+    await waitFor("the refused stop to come back", () => shell.status(), status => counts.stops === 1 && status.state === "running" && status.detail !== "", 60_000);
+    await sleep(800);
+    const shown = await buttons();
+    check("a refused Stop leaves the fleet running: same process, still answering", isAlive(pid) && (await healthOf(port)).startupComplete && shell.status().state === "running", { state: shell.status().state });
+    check("the dashboard stays open over the whole area below the bar", shell.status().dashboard === "open" && shell.dashboardView.getVisible() && shell.dashboardView.getBounds().y === BAR_HEIGHT);
+    check("the reason is shown in the bar, above the dashboard, in AgEnD's own words", shown.detailShown && shown.detail.length > 10 && shown.detail === shell.status().detail && shown.detailBottom <= BAR_HEIGHT, { detail: shown.detail, detailBottom: shown.detailBottom });
+    check("Stop is still offered, and nothing asks to try the dashboard again", shown.stop && !shown.start && !shown.retry, shown);
+    await screenshot("02b-stop-refused");
   } else if (PHASE === "second") {
     await waitFor("the running fleet to be found", () => shell.status().state, state => state === "running", 30_000);
     check("a fleet that was left running is found running, with no Start", counts.starts === 0, { counts, seen });

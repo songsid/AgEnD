@@ -1,40 +1,36 @@
-// The shell's own page: shows what the main process says and sends three kinds of click back. It holds no state of
-// its own beyond the last status, and it never sees a token, a code or an address that carries one.
+// The shell's own page: shows what the main process says and sends three kinds of click back. It decides nothing:
+// which words, which buttons and whether "Try again" shows are worked out in the main process (src/view.ts). It never
+// sees a token, a code or an address that carries one.
 (() => {
   "use strict";
   const api = window.agendShell;
   const $ = id => document.getElementById(id);
-  let strings = null;
 
-  function render(status) {
-    if (!strings || !status) return;
-    const state = status.state;
-    $("state").dataset.state = state;
-    $("state").textContent = strings.state[state] || state;
-    $("label").textContent = status.label;
-    $("label").title = status.label + " · " + status.origin;
-    $("start").disabled = !(state === "stopped" || state === "failed");
-    $("stop").disabled = !(state === "running" || state === "starting");
-
-    const dashboardFailed = state === "running" && status.dashboard === "failed";
-    const detail = status.detail || (state === "running" && (status.dashboard === "failed" || status.dashboard === "signin-page") ? status.dashboardDetail : "");
-    $("hint").textContent = strings.hint[state] || "";
-    $("hint").hidden = dashboardFailed;
-    $("detail").textContent = detail;
-    $("detail").hidden = !detail;
-    $("retry").hidden = !dashboardFailed;
+  function render(view) {
+    if (!view) return;
+    $("state").dataset.state = view.state;
+    $("state").textContent = view.stateText;
+    $("label").textContent = view.label;
+    $("label").title = view.labelTitle;
+    $("start").disabled = !view.startEnabled;
+    $("stop").disabled = !view.stopEnabled;
+    $("hint").textContent = view.hint;
+    // The reason for a problem and "Try again" are in the bar: the dashboard covers everything below it.
+    $("detail").textContent = view.detail;
+    $("detail").title = view.detail;
+    $("detail").hidden = !view.detail;
+    $("retry").hidden = !view.retryVisible;
   }
 
-  api.get().then(({ strings: table, status }) => {
-    strings = table;
-    document.title = table.title;
-    document.documentElement.lang = table.lang;
-    $("title").textContent = table.title;
-    $("start").textContent = table.start;
-    $("stop").textContent = table.stop;
-    $("retry").textContent = table.retry;
-    $("note").textContent = table.closeNote;
-    render(status);
+  api.get().then(({ strings, view }) => {
+    document.title = strings.title;
+    document.documentElement.lang = strings.lang;
+    $("title").textContent = strings.title;
+    $("start").textContent = strings.start;
+    $("stop").textContent = strings.stop;
+    $("retry").textContent = strings.retry;
+    $("note").textContent = strings.closeNote;
+    render(view);
   });
   api.onStatus(render);
 

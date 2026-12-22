@@ -46,14 +46,32 @@ body {
   background: var(--bar-bg);
   border-bottom: 1px solid var(--line);
 }
+#title, #state, #bar > button { flex: none; }
 #title { font-weight: 650; font-size: 15px; }
 #state { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; white-space: nowrap; color: var(--idle); }
 #state::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: currentColor; }
 #state[data-state="running"] { color: var(--ok); }
 #state[data-state="starting"], #state[data-state="stopping"] { color: var(--busy); }
-#state[data-state="failed"], #state[data-state="foreign"] { color: var(--bad); }
-#label { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-#spacer { flex: 1; }
+#state[data-state="failed"], #state[data-state="foreign"], #state[data-state="unclear"] { color: var(--bad); }
+#label { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 0 1 auto; }
+/* The reason for a problem lives in the bar, because the dashboard covers everything below it. Two lines at most;
+   the whole text is in its tooltip. */
+#detail {
+  color: var(--bad);
+  font-size: 12px;
+  line-height: 1.35;
+  flex: 1 1 0;
+  min-width: 0;
+  max-height: 2.7em;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+#spacer { flex: 1 1 0; }
+#detail:not([hidden]) + #spacer { display: none; }
 button {
   font: inherit;
   font-weight: 600;
@@ -80,6 +98,5 @@ button:disabled { opacity: 0.45; cursor: default; }
   text-align: center;
 }
 #hint { margin: 0; font-size: 16px; max-width: 46em; }
-#detail { margin: 0; color: var(--bad); max-width: 46em; user-select: text; overflow-wrap: anywhere; }
 #note { margin: 12px 0 0; color: var(--muted); font-size: 12px; }
 [hidden] { display: none !important; }

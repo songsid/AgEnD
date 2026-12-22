@@ -1,0 +1,78 @@
+/**
+ * The one way the shell's main process talks HTTP to the fleet: straight to 127.0.0.1, never through a proxy.
+ *
+ * Two of these requests carry a credential (the web token in a header, the session cookie). Node's `fetch` and its
+ * global agents can be told by the environment to use a proxy (`NODE_USE_ENV_PROXY`, `HTTP_PROXY`), and the header
+ * would travel with the request. So this uses `node:http` with an agent of its own that has no proxy setting, and it
+ * refuses any address that is not plain `http://127.0.0.1:<port>`: a mistake in a caller cannot send a credential
+ * anywhere else. Redirects are not followed; the status and body of the first answer are returned as they are.
+ */
+import { Agent, request } from "node:http";
+
+export interface LoopbackResponse {
+  status: number;
+  /** The body as text, at most `MAX_BODY` bytes of it. */
+  text: string;
+}
+
+export interface LoopbackInit {
+  method?: "GET" | "POST";
+  headers?: Record<string, string>;
+  timeoutMs: number;
+}
+
+export type LoopbackRequest = (url: string, init: LoopbackInit) => Promise<LoopbackResponse>;
+
+const MAX_BODY = 256 * 1024;
+/** No proxy, no connection kept: each request is its own short connection. */
+const direct = new Agent({ keepAlive: false });
+
+/** `http://127.0.0.1[:port]/path` and nothing else: no other host, no other scheme, no credentials in the address. */
+export function loopbackTarget(url: string): URL {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new Error("not a URL");
+  }
+  if (parsed.protocol !== "http:" || parsed.hostname !== "127.0.0.1" || parsed.username !== "" || parsed.password !== "") {
+    throw new Error("not a loopback address");
+  }
+  return parsed;
+}
+
+export const loopbackRequest: LoopbackRequest = (url, init) => new Promise((resolve, reject) => {
+  let target: URL;
+  try {
+    target = loopbackTarget(url);
+  } catch (err) {
+    reject(err as Error);
+    return;
+  }
+  // Errors are named by class only: an error text from the network stack is never passed on.
+  const fail = (name: string): void => reject(Object.assign(new Error(name), { name }));
+  const req = request({
+    agent: direct,
+    host: "127.0.0.1",
+    port: target.port === "" ? 80 : Number(target.port),
+    path: `${target.pathname}${target.search}`,
+    method: init.method ?? "GET",
+    headers: { ...init.headers },
+    timeout: init.timeoutMs,
+  }, res => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    res.on("data", (chunk: Buffer) => {
+      size += chunk.length;
+      if (size <= MAX_BODY) chunks.push(chunk);
+    });
+    res.on("end", () => resolve({ status: res.statusCode ?? 0, text: Buffer.concat(chunks).toString("utf-8") }));
+    res.on("error", () => fail("ResponseError"));
+  });
+  req.on("timeout", () => {
+    req.destroy();
+    fail("TimeoutError");
+  });
+  req.on("error", () => fail("ConnectionError"));
+  req.end();
+});

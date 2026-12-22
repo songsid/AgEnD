@@ -5,13 +5,18 @@
 // home of this computer, and each fleet still goes through AgEnD's own scratch-run gate (dist/e2e-isolation.js).
 //
 // What it shows, in order:
+//   0. a look-alike on fleet A's address, with a stale pid file whose number is a living unrelated process, is not
+//      taken for the fleet: no dashboard, no Start, no Stop, and no token or cookie is sent to it;
 //   1. the shell, pointed at scratch fleet A, starts it, reports its state and opens the dashboard signed in;
 //   2. closing the window leaves A running;
-//   3. a new shell finds A running, opens the dashboard without a new code, and Stop stops A and not fleet B;
-//   4. the production entry refuses to start with a debugging port or with the sandbox off, and by itself starts nothing;
-//   5. the web tokens and the sign-in codes appear in no command line, no log, no output and no file of the shell.
+//   3. a Stop that AgEnD refuses leaves A running, and the reason is readable above the open dashboard;
+//   4. a new shell finds A running, opens the dashboard without a new code, and Stop stops A and not fleet B;
+//   5. the production entry refuses to start with a debugging port or with the sandbox off, and by itself starts nothing;
+//   6. the web tokens and the sign-in codes appear in no command line, no log, no output and no file of the shell.
 import { execFileSync, spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import fs from "node:fs";
+import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -247,7 +252,34 @@ try {
     try { return JSON.parse(fs.readFileSync(path.join(OUT, `result-${phase}.json`), "utf-8")); } catch { return { ok: false, checks: [], error: "no result file" }; }
   };
 
+  // ── 0. A look-alike on the fleet's address, and a stale pid file whose number is alive ──
+  // The stand-in answers every request as a fleet that finished starting, and writes down what it was sent. The pid
+  // file names Xvfb: alive, of this user, and no fleet. The token file is what a wrong shell would send.
+  const pidFile = path.join(a.home, "fleet.pid"), tokenFile = path.join(a.home, "web.token");
+  const fakeToken = randomBytes(24).toString("hex");
+  const received = [];
+  const squatter = http.createServer((req, res) => {
+    received.push({ method: req.method, url: req.url, credential: ["x-agend-token", "cookie", "authorization"].filter(name => req.headers[name] !== undefined) });
+    res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ status: "ok", startupComplete: true, code: "ABCD-EFGH" }));
+  });
+  await new Promise((resolve, reject) => { squatter.once("error", reject); squatter.listen(a.port, "127.0.0.1", resolve); });
+  fs.writeFileSync(pidFile, `${xvfb.pid}\n`, { mode: 0o600 });
+  fs.writeFileSync(tokenFile, `${fakeToken}\n`, { mode: 0o600 });
+  const squat = runElectron([harness], harnessEnv("squatter"), "shell-squatter.log");
+  const squatExit = await endOf(squat, 300_000);
+  const squatResult = readResult("squatter");
+  for (const entry of squatResult.checks) checks.push({ ...entry, name: `[look-alike] ${entry.name}` });
+  check("look-alike run: every check passed and the shell quit by itself",
+    squatResult.ok === true && squatExit !== null && squatExit.code === 0, { exit: squatExit, error: squatResult.error, failed: squatResult.checks.filter(entry => !entry.ok).map(entry => entry.name) });
+  check("the look-alike was asked only for /health, and was sent no token, cookie or other credential",
+    received.length >= 2 && received.every(entry => entry.method === "GET" && entry.url === "/health" && entry.credential.length === 0),
+    { requests: received.length, other: received.filter(entry => entry.url !== "/health" || entry.credential.length > 0).slice(0, 5) });
+  check("the unrelated process named by the stale pid file was not signalled", isAlive(xvfb.pid) && xvfb.exitCode === null);
+  await new Promise(resolve => { squatter.closeAllConnections(); squatter.close(resolve); });
+  fs.rmSync(tokenFile);             // the real fleet makes its own; the stale pid file stays, for the next step
+
   // ── 1. Start, state, dashboard, window limits ──
+  check("before Start: the stale pid file is still there, naming the unrelated living process", fs.readFileSync(pidFile, "utf-8").trim() === String(xvfb.pid) && !(await health(a.port)).answering);
   const first = runElectron([harness], harnessEnv("first"), "shell-first.log");
   const firstExit = await endOf(first, 300_000);
   const firstResult = readResult("first");
@@ -262,7 +294,20 @@ try {
   check("after the window was closed and the shell quit, fleet A is still running: same process, still answering",
     firstExit !== null && aPid !== null && isAlive(aPid) && afterClose.answering && afterClose.startupComplete, { aPid: aPid !== null, afterClose });
 
-  // ── 3. A new shell finds it, opens the dashboard, and stops only A ──
+  // ── 3. Stop, confirmed by the person and refused by AgEnD ──
+  // `fleet stop` refuses, without --yes, when it is started from a fleet agent's session, which it tells by this
+  // variable. The shell never passes --yes, so with the variable in its commands' environment every Stop is refused.
+  const refusedConfig = path.join(a.scratchDir, "desktop-refused.json");
+  fs.writeFileSync(refusedConfig, JSON.stringify({ runtime: { kind: "local", agendHome: a.home, agendCommand: launcher, env: { ...a.plan.childEnv, AGEND_INSTANCE_NAME: "e2e-shell" } } }), { mode: 0o600 });
+  const refusedRun = runElectron([harness], harnessEnv("refused", { AGEND_DESKTOP_CONFIG: refusedConfig }), "shell-refused-stop.log");
+  const refusedExit = await endOf(refusedRun, 300_000);
+  const refusedResult = readResult("refused");
+  for (const entry of refusedResult.checks) checks.push({ ...entry, name: `[refused stop] ${entry.name}` });
+  check("refused-stop run: every check passed and the shell quit by itself",
+    refusedResult.ok === true && refusedExit !== null && refusedExit.code === 0, { exit: refusedExit, error: refusedResult.error, failed: refusedResult.checks.filter(entry => !entry.ok).map(entry => entry.name) });
+  check("after the refused Stop, fleet A is still the same process and still answers", aPid !== null && isAlive(aPid) && pidOf(a) === aPid && (await health(a.port)).startupComplete);
+
+  // ── 4. A new shell finds it, opens the dashboard, and stops only A ──
   // No shell is running now: what listens at this moment is the two fleets'. The second shell must add nothing.
   const baseline = listeningPorts();
   const second = runElectron([harness], harnessEnv("second", { E2E_BASELINE_PORTS: JSON.stringify(baseline) }), "shell-second.log");
@@ -274,7 +319,7 @@ try {
   check("seen from outside the shell: fleet A is down, fleet B is the same process and still answers",
     aPid !== null && !isAlive(aPid) && !(await health(a.port)).answering && isAlive(bPid) && pidOf(b) === bPid && (await health(b.port)).startupComplete);
 
-  // ── 4. The production entry, laid out as a packaged app ──
+  // ── 5. The production entry, laid out as a packaged app ──
   const packaged = packagedShell();
   // `watchPort`: whether the test also requires that the port never accepts a connection. Not for --inspect: Node
   // opens its inspector before any app code runs, so the shell can only refuse and exit (see src/main.cts).
@@ -303,16 +348,16 @@ try {
   const plainExit = await within(plain.exited, 15_000);
   check("the production entry quits on SIGTERM", plainExit !== null, plainExit);
 
-  // ── 5. Secrets ──
+  // ── 6. Secrets ──
   clearInterval(sampler);
   const read = file => { try { return fs.readFileSync(file, "utf-8").trim(); } catch { return ""; } };
   const tokenA = read(path.join(a.home, "web.token")), tokenB = read(path.join(b.home, "web.token"));
-  const codes = ["first", "second"].flatMap(phase => { try { return JSON.parse(fs.readFileSync(path.join(privateDir, `codes-${phase}.json`), "utf-8")); } catch { return []; } });
+  const codes = ["squatter", "first", "refused", "second"].flatMap(phase => { try { return JSON.parse(fs.readFileSync(path.join(privateDir, `codes-${phase}.json`), "utf-8")); } catch { return []; } });
   const secrets = {};
   // Only a value that exists is looked for: an empty one "occurs" in every file and would mean nothing.
-  for (const [label, value] of [["token A", tokenA], ["token B", tokenB]]) if (value.length >= 16) secrets[label] = value;
+  for (const [label, value] of [["token A", tokenA], ["token B", tokenB], ["the token left for the look-alike", fakeToken]]) if (value.length >= 16) secrets[label] = value;
   codes.forEach((code, index) => { if (code.length >= 8) { secrets[`code ${index + 1}`] = code; secrets[`code ${index + 1} without dash`] = code.replace("-", ""); } });
-  const secretsReal = /^[0-9a-f]{48}$/.test(tokenA) && /^[0-9a-f]{48}$/.test(tokenB) && tokenA !== tokenB && codes.length >= 1 && codes.every(code => /^[A-Za-z0-9]{4}-?[A-Za-z0-9]{4}$/.test(code));
+  const secretsReal = /^[0-9a-f]{48}$/.test(tokenA) && /^[0-9a-f]{48}$/.test(tokenB) && tokenA !== tokenB && tokenA !== fakeToken && codes.length >= 1 && codes.every(code => /^[A-Za-z0-9]{4}-?[A-Za-z0-9]{4}$/.test(code));
   check("the secrets to look for are real: two 48-character tokens and at least one code", secretsReal, { codes: codes.length });
   if (!secretsReal) throw new Error("without the real token and a real code, a clean scan would prove nothing");
 
