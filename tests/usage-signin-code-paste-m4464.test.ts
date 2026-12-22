@@ -269,7 +269,10 @@ describe("FleetManager: what a usage sign-in may touch", () => {
       expect(await h.service.refresh(h.owner, target)).toMatchObject({
         states: { "claude-code": "invalid" }, ready: false, usageRenewalNeeded: true,
       });
-      expect(h.fm.usagePanelRow({ id: "claude" })).toMatchObject({ needsUsageSignin: true });
+      // M-5059: the panel now offers Renew for a pending Default sign-in, as for a named one (no new sign-in asked).
+      const row = h.fm.usagePanelRow({ id: "claude" });
+      expect(row).toMatchObject({ canRenewUsageSignin: true });
+      expect(row.needsUsageSignin).toBeUndefined();
     } finally { vault.close(); }
   });
 

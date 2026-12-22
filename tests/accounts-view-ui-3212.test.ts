@@ -258,7 +258,35 @@ it.each(["en", "zh-TW"])("Default usage card agrees with the dialog after a fail
   }] }] };
   await mount();
   const line = card("claude-code").querySelector("[data-usage-signin]");
-  expect(text(line.querySelector(".s-auth-state"))).toBe(lang === "en" ? "Sign in again" : "需要重新登入");
+  // M-5059: a pending Default sign-in reads as a named one's ("Renewal pending"), no longer "Sign in again".
+  expect(text(line.querySelector(".s-auth-state"))).toBe(lang === "en" ? "Renewal pending" : "等待更新");
   expect(text(line.querySelector(".btn-primary"))).toBe(lang === "en" ? "Sign in again" : "重新登入");
+  expect(line.querySelector("[data-usage-renew]")).toBeNull();
+});
+
+it.each(["en", "zh-TW"])("a due Default usage sign-in offers Renew now, as a named one (M-5059, %s)", async lang => {
+  i18n.setLang(lang, { store: false });
+  view = { clis: [{ ...VIEW.clis[0], rows: [{ ...VIEW.clis[0]!.rows[0],
+    credential: { source: "managed", kind: "setup-token", state: "verified" },
+    usageSignin: { connected: false, defaultTarget: "@default-12345678-1234-1234-1234-123456789abc-3",
+      renewalPending: true, canRenew: true, keepAlive: true, meterSource: "agent" },
+  }] }] };
+  await mount();
+  const line = card("claude-code").querySelector("[data-usage-signin]");
+  expect(text(line.querySelector(".s-auth-state"))).toBe(lang === "en" ? "Renewal pending" : "等待更新");
+  expect(text(line.querySelector("[data-usage-renew]"))).toBe(lang === "en" ? "Renew now" : "立即更新");
+  expect(line.querySelector("[data-usage-renew]").classList.contains("btn-primary")).toBe(true);
+  expect(line.querySelector("[data-usage-renew-hint]")).not.toBeNull();
+});
+
+it.each(["en", "zh-TW"])("an ended Default usage sign-in still asks to sign in again (M-5059, %s)", async lang => {
+  i18n.setLang(lang, { store: false });
+  view = { clis: [{ ...VIEW.clis[0], rows: [{ ...VIEW.clis[0]!.rows[0],
+    credential: { source: "managed", kind: "setup-token", state: "verified" },
+    usageSignin: { connected: false, ended: true, defaultTarget: "@default-12345678-1234-1234-1234-123456789abc-3", keepAlive: true },
+  }] }] };
+  await mount();
+  const line = card("claude-code").querySelector("[data-usage-signin]");
+  expect(text(line.querySelector(".s-auth-state"))).toBe(lang === "en" ? "Sign in again" : "需要重新登入");
   expect(line.querySelector("[data-usage-renew]")).toBeNull();
 });
