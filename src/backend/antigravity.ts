@@ -742,7 +742,7 @@ export class AntigravityBackend implements CliBackend {
     // M-5051: an agent the pre-#5722 scan may have moved into an older conversation gets one notice with the way back.
     // Marked shown only once it takes the slot, so a launch that already carries another warning does not lose it.
     if (!this.pendingLaunchWarning) {
-      const recorded = agyMigrationMismatch({ agyHome: ctx.agyHome, sourceAccountFolder: ctx.accountFolder, workingDirectory: config.workingDirectory, peerWorkingDirectories: config.peerWorkingDirectories });
+      const recorded = agyMigrationMismatch({ agyHome: ctx.agyHome, sourceAccountFolder: ctx.accountFolder, sourceProfile: ctx.profile, workingDirectory: config.workingDirectory, peerWorkingDirectories: config.peerWorkingDirectories });
       if (recorded) {
         this.pendingLaunchWarning = t("agy.migration_mismatch", config.displayName || config.instanceName, recorded, config.instanceName);
         markAgyMigrationMismatchNoticeShown(ctx.agyHome);

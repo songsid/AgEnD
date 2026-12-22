@@ -8,6 +8,7 @@ import Database from "better-sqlite3";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { AGY_MIGRATION_MARKER, agyMigrationMismatch, markAgyMigrationMismatchNoticeShown } from "../src/backend/antigravity-home.js";
 import { AntigravityBackend } from "../src/backend/antigravity.js";
@@ -19,13 +20,28 @@ afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, f
 const MIGRATED = "11111111-1111-4111-8111-111111111111";
 const RECORDED = "22222222-2222-4222-8222-222222222222";
 
-function world(marker: Record<string, unknown> = { v: 1, migrated: true, conversationId: MIGRATED, source: "workspace", sourceProfile: null }) {
+type PB = Array<[number, number | string | PB]>;
+const varint = (n: number): number[] => { const out: number[] = []; do { let b = n % 128; n = Math.floor(n / 128); if (n) b |= 0x80; out.push(b); } while (n); return out; };
+const pb = (fields: PB): Buffer => Buffer.from(fields.flatMap(([n, v]) => {
+  if (typeof v === "number") return [...varint(n * 8), ...varint(v)];
+  const body = typeof v === "string" ? Buffer.from(v) : pb(v);
+  return [...varint(n * 8 + 2), ...varint(body.length), ...body];
+}));
+/** A real agy conversation database recording `workspace` (trajectory_metadata_blob field 1.1, as agy writes it). */
+function convDb(dir: string, id: string, workspace: string) {
+  const db = new Database(join(dir, `${id}.db`));
+  db.exec("CREATE TABLE trajectory_metadata_blob (id TEXT PRIMARY KEY, data BLOB); CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, metadata BLOB, step_payload BLOB);");
+  db.prepare("INSERT INTO trajectory_metadata_blob VALUES ('main', ?)").run(pb([[1, [[1, pathToFileURL(workspace).href]]]]));
+  db.close();
+}
+
+function world(marker: unknown = { v: 1, migrated: true, conversationId: MIGRATED, source: "workspace", sourceProfile: null, at: 1797000000000 }) {
   const root = scratch(), acct = join(root, "account"), work = join(root, "work"), instanceDir = join(root, "instances", "dev-agy"), agyHome = join(instanceDir, "agy-home");
   mkdirSync(work, { recursive: true }); mkdirSync(agyHome, { recursive: true }); mkdirSync(join(acct, "conversations"), { recursive: true }); mkdirSync(join(acct, "cache"), { recursive: true });
-  for (const id of [MIGRATED, RECORDED]) new Database(join(acct, "conversations", `${id}.db`)).close();
+  for (const id of [MIGRATED, RECORDED]) convDb(join(acct, "conversations"), id, work);
   writeFileSync(join(acct, "cache", "last_conversations.json"), JSON.stringify({ [work]: RECORDED }));
   writeFileSync(join(agyHome, AGY_MIGRATION_MARKER), JSON.stringify(marker));
-  const opts = { agyHome, sourceAccountFolder: acct, workingDirectory: work, peerWorkingDirectories: () => [join(root, "elsewhere")] };
+  const opts = { agyHome, sourceAccountFolder: acct, sourceProfile: null as string | null, workingDirectory: work, peerWorkingDirectories: () => [join(root, "elsewhere")] };
   return { root, acct, work, instanceDir, agyHome, opts };
 }
 
@@ -35,8 +51,8 @@ describe("M-5051: which migrated agents get the notice", () => {
     expect(agyMigrationMismatch(w.opts)).toBe(RECORDED);
     markAgyMigrationMismatchNoticeShown(w.agyHome);
     expect(agyMigrationMismatch(w.opts)).toBeNull();
-    // The marker keeps what it said, plus the shown flag.
-    expect(JSON.parse(readFileSync(join(w.agyHome, AGY_MIGRATION_MARKER), "utf8"))).toMatchObject({ migrated: true, conversationId: MIGRATED, source: "workspace", mismatchNoticeShown: true });
+    // The marker keeps what it said — its version and migration time too (Prism on #5723) — plus the shown flag.
+    expect(JSON.parse(readFileSync(join(w.agyHome, AGY_MIGRATION_MARKER), "utf8"))).toEqual({ v: 1, migrated: true, conversationId: MIGRATED, source: "workspace", sourceProfile: null, at: 1797000000000, mismatchNoticeShown: true });
   });
 
   it("no notice when the record agrees, names nothing usable, or the migration did not come from the scan", () => {
@@ -56,6 +72,34 @@ describe("M-5051: which migrated agents get the notice", () => {
     mkdirSync(msgs, { recursive: true });
     writeFileSync(join(msgs, "m.json"), JSON.stringify({ recipient: RECORDED, sourceMetadata: { tool: { conversationId: MIGRATED, toolCall: { name: "invoke_subagent" } } } }));
     expect(agyMigrationMismatch(sub.opts)).toBeNull();
+  });
+});
+
+describe("M-5051: Prism on #5723", () => {
+  it("only against the account the migration came from: after a switch it is deferred, not marked", () => {
+    const w = world({ v: 1, migrated: true, conversationId: MIGRATED, source: "workspace", sourceProfile: "A", at: 1 });
+    expect(agyMigrationMismatch({ ...w.opts, sourceProfile: "B" })).toBeNull();
+    expect(agyMigrationMismatch({ ...w.opts, sourceProfile: null })).toBeNull();
+    expect(JSON.parse(readFileSync(join(w.agyHome, AGY_MIGRATION_MARKER), "utf8")).mismatchNoticeShown).toBeUndefined();
+    expect(agyMigrationMismatch({ ...w.opts, sourceProfile: "A" })).toBe(RECORDED);
+  });
+
+  it("a record naming a conversation of another workspace (the one #5722 refuses) is no reason to advise it", () => {
+    const w = world();
+    const other = join(w.root, "other"); mkdirSync(other);
+    rmSync(join(w.acct, "conversations", `${RECORDED}.db`));
+    convDb(join(w.acct, "conversations"), RECORDED, other);
+    expect(agyMigrationMismatch(w.opts)).toBeNull();
+    writeFileSync(join(w.acct, "conversations", `${RECORDED}.db`), "not a database");
+    expect(agyMigrationMismatch(w.opts)).toBeNull();
+  });
+
+  it("a marker that is JSON but not an object (null, an array) is read as no marker, at launch too", () => {
+    for (const bad of [null, [1], "text"]) {
+      const w = world(bad);
+      expect(agyMigrationMismatch(w.opts), JSON.stringify(bad)).toBeNull();
+      expect(() => markAgyMigrationMismatchNoticeShown(w.agyHome)).not.toThrow();
+    }
   });
 });
 

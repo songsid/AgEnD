@@ -626,25 +626,46 @@ function writeMigrationMarker(agyHome: string, data: Record<string, unknown>): v
  * workspace is not shared, and this notice has not been shown yet. Read-only; nothing is switched — the person decides.
  * Returns that recorded conversation id, or null.
  */
-export function agyMigrationMismatch(opts: { agyHome: string; sourceAccountFolder: string; workingDirectory: string; peerWorkingDirectories?: () => string[] }): string | null {
-  let marker: Record<string, unknown>;
-  try { marker = JSON.parse(readFileSync(join(opts.agyHome, AGY_MIGRATION_MARKER), "utf8")) as Record<string, unknown>; } catch { return null; }
-  if (marker.migrated !== true || marker.source !== "workspace" || marker.mismatchNoticeShown === true) return null;
+export function agyMigrationMismatch(opts: { agyHome: string; sourceAccountFolder: string; sourceProfile: string | null; workingDirectory: string; peerWorkingDirectories?: () => string[] }): string | null {
+  const marker = readMigrationMarker(opts.agyHome);
+  if (!marker || marker.migrated !== true || marker.source !== "workspace" || marker.mismatchNoticeShown === true) return null;
   if (typeof marker.conversationId !== "string") return null;
+  // Prism on #5723: only against the account the migration came FROM — after a switch the current account's record is
+  // about other conversations. Deferred, never marked, until the agent runs on that account again.
+  if ((marker.sourceProfile ?? null) !== opts.sourceProfile) return null;
   if (isSharedWorkspace(opts.workingDirectory, opts.peerWorkingDirectories)) return null;
   const recorded = agyLastConversationFor(opts.sourceAccountFolder, opts.workingDirectory);
   if (!recorded || recorded === marker.conversationId) return null;
-  if (!legacyConversationDbTimes(join(opts.sourceAccountFolder, "conversations", `${recorded}.db`))) return null;
+  // Prism on #5723: the same checks #5722's pick makes — a readable conversation for THIS workspace, not a subagent's.
+  const dbPath = join(opts.sourceAccountFolder, "conversations", `${recorded}.db`);
+  const times = legacyConversationDbTimes(dbPath);
+  if (!times) return null;
+  const info = inspectLegacyConversationDb(dbPath, times);
+  if (!info?.workspace || normalizePath(info.workspace) !== normalizePath(opts.workingDirectory)) return null;
   if (isAgySubagentConversation(opts.sourceAccountFolder, recorded)) return null;
   return recorded;
 }
 
-/** M-5051: record that the mismatch notice was handed out, so it is shown once (the marker keeps its other fields). */
-export function markAgyMigrationMismatchNoticeShown(agyHome: string): void {
+/** The migration marker as an object, or null (missing, unreadable, or JSON that is not an object). */
+function readMigrationMarker(agyHome: string): Record<string, unknown> | null {
   try {
-    const marker = JSON.parse(readFileSync(join(agyHome, AGY_MIGRATION_MARKER), "utf8")) as Record<string, unknown>;
-    const { at: _at, v: _v, ...rest } = marker;
-    writeMigrationMarker(agyHome, { ...rest, mismatchNoticeShown: true });
+    const v: unknown = JSON.parse(readFileSync(join(agyHome, AGY_MIGRATION_MARKER), "utf8"));
+    return v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : null;
+  } catch { return null; }
+}
+
+/**
+ * M-5051: record that the mismatch notice was handed out, so it is shown once. The marker keeps every field it had,
+ * its migration time and version included (Prism on #5723).
+ */
+export function markAgyMigrationMismatchNoticeShown(agyHome: string): void {
+  const marker = readMigrationMarker(agyHome);
+  if (!marker) return;
+  try {
+    const path = join(agyHome, AGY_MIGRATION_MARKER), tmp = `${path}.${process.pid}.tmp`;
+    writeFileSync(tmp, JSON.stringify({ ...marker, mismatchNoticeShown: true }, null, 2) + "\n", { mode: 0o600 });
+    chmodSync(tmp, 0o600);
+    renameSync(tmp, path);
   } catch { /* best effort: at worst the notice comes once more */ }
 }
 
