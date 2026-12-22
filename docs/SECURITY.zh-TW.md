@@ -104,7 +104,7 @@ Daemon 透過 `~/.agend/instances/<name>/channel.sock` 與 AgEnD MCP bridge 通�
 
 **透過管理員固定網域的網頁授權（#2453），自決策 7933bf90 起預設開啟（之前預設關閉）。** 除非設定 `web.verified_authority.named_link: false`，管理員自己 named tunnel 網域上的 session 也能取得授權（#1939 §0.2、§0.4）。預設值本身不會授予任何權限：每個 session 仍須由帳號證明，可用私下傳送的 /web 登入碼或確認卡。
 - **哪些請求算數。** 只有 gateway 鎖定的主機正好是設定的網域時，請求才會標為 named。任何 header 都無法設定或改變這一點。Quick tunnel 的請求由下方的臨時公開連結選項決定。
-- **開啟**和其他被擋下的設定變更一樣，且不能透過公開連結提出。自 AGEND-122 起，已登入的管理員可以從任何能連到 dashboard 的地方按「直接套用」確認（見[敏感 Settings 需要第二次確認](#敏感-settings-需要第二次確認)）；確認者自己開啟了「要我的驗證碼」開關時改用驗證碼，但要求驗證碼時不能透過連結確認。從另一台裝置確認時一定會發 Notice，因為開啟連結就是讓網際網路進來的那項變更。「在 AgEnD 電腦上」指 loopback 請求、loopback Host、沒有轉送 header。本機的 port-forward（`ssh -L`、IDE 的連接埠轉送）到達時一模一樣，所以也算這台電腦；能建立它的人本來就有主機，這與威脅模型一致。quick-link 選項規則相同。
+- **開啟**和其他被擋下的設定變更一樣，管理員工作階段也能透過公開連結提出（M-3278）。自 AGEND-122 起，已登入的管理員可以從任何能連到 dashboard 的地方按「直接套用」確認（見[敏感 Settings 需要第二次確認](#敏感-settings-需要第二次確認)）；確認者自己開啟了「要我的驗證碼」開關時改用驗證碼，但要求驗證碼時不能透過連結確認。從另一台裝置確認時一定會發 Notice，因為開啟連結就是讓網際網路進來的那項變更。「在 AgEnD 電腦上」指 loopback 請求、loopback Host、沒有轉送 header。本機的 port-forward（`ssh -L`、IDE 的連接埠轉送）到達時一模一樣，所以也算這台電腦；能建立它的人本來就有主機，這與威脅模型一致。quick-link 選項規則相同。
 - **關閉**立即生效，所有 named-link session 的回執都會視為無（`downgraded: named_link_off`）。再開啟會推進撤銷 epoch，那些回執不會回來。
 - **`loopback_only`** 仍然優先。
 - **開啟即接受的風險。** Cloudflare 終止 TLS，看得到流量，包括 session cookie。named-link 管理員 session 的 cookie 若被盜，在以下任一情況結束這個 session 之前，都能從任何地方重播：
@@ -114,11 +114,11 @@ Daemon 透過 `~/.agend/instances/<name>/channel.sock` 與 AgEnD MCP bridge 通�
   - 輪替網頁 token（`agend web-token rotate`）。
 
   關閉選項會立即結束這個 session 的授權和它的「直接套用」。`max_session_hours` 只結束它的授權（它的訊息帶給 Agent 的權限）：在上述任一情況發生前，session 仍保持登入，管理員頁面和下方的「直接套用」都還能用。
-- **確認待處理的設定變更（AGEND-122）。** 這個選項開啟且 `loopback_only` 關閉時，named-link 管理員 session 可以按「直接套用」確認待處理的變更；確認者被要求輸入驗證碼時除外（見[敏感 Settings 需要第二次確認](#敏感-settings-需要第二次確認)）。這是設定角色，每次請求都會重新檢查。它不看這個 session 的授權，帳號一旦不再是該連線的管理員就會結束。從來不能透過公開連結提出的設定，現在仍然不能。
+- **確認待處理的設定變更（AGEND-122）。** 這個選項開啟且 `loopback_only` 關閉時，named-link 管理員 session 可以按「直接套用」確認待處理的變更；確認者被要求輸入驗證碼時除外（見[敏感 Settings 需要第二次確認](#敏感-settings-需要第二次確認)）。這是設定角色，每次請求都會重新檢查。它不看這個 session 的授權，帳號一旦不再是該連線的管理員就會結束。透過公開連結的管理員工作階段，可以和直接連到儀表板時一樣提出設定變更（M-3278）。
 
 **透過臨時公開連結的網頁授權（#1939 §0.3），自 #2819 起預設開啟。** `/web` 開出的臨時公開連結（quick tunnel，`*.trycloudflare.com`）上的 session 也能透過帳號的確認卡授權，除非設定 `web.verified_authority.quick_link: false`。預設值本身不會授予任何權限：每個 session 仍須由帳號在私訊中確認。
 - **哪些請求算數。** 所有不是 named 的 gateway 請求，只依監聽端判定；任何 header 都無法設定或改變。session 必須屬於目前這次開放，而每個 quick 網址都是新的一次。
-- **重新開啟**（從 `false` 改成 `true` 或移除這個鍵）和其他被擋下的設定變更一樣，且不能透過公開連結修改：已登入的管理員可從任何裝置按「直接套用」確認，確認者自己開啟了「要我的驗證碼」開關時，則用他自己的驗證碼，從另一台裝置確認會發 Notice（見[敏感 Settings 需要第二次確認](#敏感-settings-需要第二次確認)）。依目前生效的值判斷（沒設定代表預設的開；`true`／`false` 以外的值視為關）。經臨時連結進來的 session 只有在這個選項開啟時才能確認；固定連結與 `named_link` 也一樣。每次開啟（包括第一次）都會在同一次寫入中移動撤銷世代：到目前為止給出的所有授權都會結束，瀏覽器需要重新確認。從未設定這個鍵的 fleet，更新到 #2819 後第一次啟動時也是如此。
+- **重新開啟**（從 `false` 改成 `true` 或移除這個鍵）和其他被擋下的設定變更一樣，管理員工作階段也能透過公開連結提出（M-3278）：已登入的管理員可從任何裝置按「直接套用」確認，確認者自己開啟了「要我的驗證碼」開關時，則用他自己的驗證碼，從另一台裝置確認會發 Notice（見[敏感 Settings 需要第二次確認](#敏感-settings-需要第二次確認)）。依目前生效的值判斷（沒設定代表預設的開；`true`／`false` 以外的值視為關）。經臨時連結進來的 session 只有在這個選項開啟時才能確認；固定連結與 `named_link` 也一樣。每次開啟（包括第一次）都會在同一次寫入中移動撤銷世代：到目前為止給出的所有授權都會結束，瀏覽器需要重新確認。從未設定這個鍵的 fleet，更新到 #2819 後第一次啟動時也是如此。
 - **關閉**立即生效，所有 quick-link session 的回執都會視為無（`downgraded: quick_link_off`），那些 session 的授權也會被刪除。再開啟會推進撤銷 epoch，那些回執不會回來。
 - **`loopback_only`** 仍然優先。
 - **開啟期間接受的風險。** quick 網址是網際網路上的公開位址：任何拿到它的人都能到登入頁。屏障和固定網域相同：私下傳給允許帳號的登入碼，以及該帳號對這個 session 的確認。Cloudflare 的 quick tunnel 服務終止 TLS，看得到流量，包括 session cookie；AgEnD 啟動 quick tunnel 時前面沒有任何驗證。quick-link 管理員 session 的 cookie 若被盜，在以下任一情況結束這個 session 之前，都能從任何地方重播：
@@ -170,7 +170,7 @@ Daemon 透過 `~/.agend/instances/<name>/channel.sock` 與 AgEnD MCP bridge 通�
 
 **你接受的風險，白話說明。** 在管理員開啟自己的「要我的驗證碼」開關（只保護那位管理員）或擁有者開啟**只有這台電腦可以授權**之前，任何持有已登入管理員 session 的人（沒登出的瀏覽器、或它的 session cookie）都能從任何連得到 dashboard 的裝置做任何變更，包括開啟公開連結和更改 secret，不需要第二步。Notice 是讓擁有者知道的方式，不是關卡。裝置登入碼、session 時限和 `/web revoke` 限制這種 session 能活多久。程式與這些說明裡的「LAN」指「直接連線、而且不在 AgEnD 電腦上」：擁有者自己架的 tailnet、反向代理或 funnel 也會這樣到達，即使來自網際網路。它不是「私有區域網路」的意思。
 
-**改了什麼（AGEND-122）。** 以前：等待確認的變更要有帳號對該瀏覽器的一次 DM 確認（#2170）加上發得出去的 General 卡片，或 AgEnD 電腦上主機自己的 session；對外 Hub 變更與開啟連結只有主機自己的 session 能確認；驗證碼（#3355）只用於 web-only fleet 的區域網路或 loopback 管理員 session，而且絕不用於開啟連結的變更。現在：所有種類、所有地點用同一條角色規則，所有種類都可以選擇改用驗證碼，並加上 Notice。臨時連結與固定連結的選項、網頁授權總開關、**只有這台電腦可以授權**都沒變，仍會縮小符合資格的人。本來就不能透過公開連結提出的設定（網頁設定、Hub、runtime 開關）仍在提出之前就被拒絕。
+**改了什麼（AGEND-122）。** 以前：等待確認的變更要有帳號對該瀏覽器的一次 DM 確認（#2170）加上發得出去的 General 卡片，或 AgEnD 電腦上主機自己的 session；對外 Hub 變更與開啟連結只有主機自己的 session 能確認；驗證碼（#3355）只用於 web-only fleet 的區域網路或 loopback 管理員 session，而且絕不用於開啟連結的變更。現在：所有種類、所有地點用同一條角色規則，所有種類都可以選擇改用驗證碼，並加上 Notice。臨時連結與固定連結的選項、網頁授權總開關、**只有這台電腦可以授權**都沒變，仍會縮小符合資格的人。透過公開連結的管理員工作階段，也可以提出網頁設定、Hub 與 runtime 開關的變更（M-3278）。那裡的唯讀工作階段或訪客，則在提出之前就會被拒絕。
 
 
 受影響的 connection 無法安全收到提示時，AgEnD 先找另一個 world 的 General，否則要求本機執行 `agend settings confirm <id>`。該命令走獨立、同使用者的 Unix socket（父目錄 0700、socket 0600），拒絕 agent 環境。它先列出權威的來源、請求人及 diff，再接受互動確認或明確的 `--yes`。HTTP／MCP 沒有確認入口。Fleet 尚未存在的 Setup 也需要同樣的 host 確認；pending 回應絕不啟動 fleet。

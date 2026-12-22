@@ -998,8 +998,7 @@ names are kept apart: the **dashboard's** external name goes in `web.allowed_hos
 a **different** host name, mapped to the preview port, that is neither the dashboard's `hostname` nor in
 `web.allowed_hosts` (the validator refuses a preview origin the dashboard answers to). "Something else answered on
 the preview port": another program holds it — change `web.preview_port` (restart). If fleet.log says "Preview
-listener unavailable", the port could not be bound (older versions' cards then wrongly said previews were turned
-off).
+listener unavailable", the port could not be bound.
 
 **Public link fails at once.** Read the step list the bot posts and daemon.log's "Public web link … startup failed":
 - "another tunnel is still running" — a `/login` link or an unconfirmed old tunnel; wait for it to end, or close it;
@@ -1011,20 +1010,21 @@ off).
 - "Cloudflare gave no public address in time" — only after a real 60 s wait;
 - no steps at all: `web.public_link.allow_public: false`, or the sender is not a fleet admin.
 
-**"Your session has ended."** It lasted its 48 h (or the idle limit), a public link closed or ran out (at most 8 h) or sat 30 min idle,
+**"Your session has ended."** It lasted its 48 h or sat idle, a public link closed or ran out (8 h by default),
 or someone ran `/web revoke`, **Sign out everywhere** or `agend web-token rotate`. Get a new code: `/web`, **Send me
 a new code**, or `agend web` on the host. "No session — open the dashboard link again" means the browser keeps no
 cookies for the site.
 
 **No live updates ("it only refreshes every few seconds").** The page normally keeps one live stream; if nothing
 arrives within 15 s, it stays silent 30 s, or a proxy buffers it, the page polls every 5 s instead and retries the
-stream in the background. Nothing is lost except immediacy (the Log tab may lag up to 30 s). A public link always
-polls. "Can't reach AgEnD — it may be restarting" means even polling failed.
+stream in the background. Nothing is lost except immediacy (the Log tab may lag up to 30 s). The temporary link
+always polls. "Can't reach AgEnD — it may be restarting" means even polling failed.
 
 **Usage meters missing.** `web.usage_panel: false`, the window is narrower than 1200 px (use the Usage button), or
 no instance uses that provider.
 
-**Settings won't change something.** Over a public link, Web settings and appearance are read only; a loosening
+**Settings won't change something.** Over a public link a fleet admin changes settings and appearance as on the
+dashboard reached directly. Guests and read-only sessions cannot. A loosening
 change waits for an admin's confirmation in General chat; a value in the "Set in fleet.yaml" list must be edited in
 fleet.yaml (Advanced, or the file) and `agend reload`.
 
