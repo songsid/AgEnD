@@ -1,6 +1,6 @@
 # Cross-Instance Messaging & Peer-to-Peer Collaboration
 
-Instance 之間、以及外部 CLI session 與 fleet 的 instance 之間的通訊機制。每個 instance 都是對等 peer，可以發現其他 instance 並傳訊給它。但不是每個 peer 都能喚醒或建立 instance：能不能 wake／create／start 要看它的工具組（tool profile），見下文。（[English](cross-instance-messaging.md)）
+Instance 之間、以及外部 CLI session 與 fleet 的 instance 之間的通訊機制。每個 instance 都是對等 peer，可以依名稱傳訊給其他 instance。其他能做什麼要看它的工具組（tool profile）：`minimal` 工具組不能用 `list_instances` 列出其他 instance，也只有較大的工具組才能喚醒、建立或啟動 instance，見下文。（[English](cross-instance-messaging.md)）
 
 ## MCP Tools
 
@@ -22,11 +22,11 @@ Instance 之間、以及外部 CLI session 與 fleet 的 instance 之間的通�
 
 ```
 → send_to_instance({ instance_name: "blog", message: "幫我 review 這個 diff" })
-← { sent: true, queued: true, delivery_id: "…", correlation_id: "…" }
+← { sent: true, queued: true, delivery_id: "…", operation_id: "…" }
 ```
 
-- 只有你有帶 `correlation_id` 時才會回傳它。有需要知道的事時會多一個 `warning`。
-- 加上 `detail: true`，收據還會有 `operation_id`、`target`、`target_state`、`delivery_state`、`delivery_mode`、`durable`、`duplicate`、`forwards` 和 `waking`。
+- `operation_id` 由 MCP server 為每次呼叫產生，不能自己指定。只有你有帶 `correlation_id` 時才會回傳它。有需要知道的事時會多一個 `warning`。
+- 加上 `detail: true`，收據還會有 `target`、`target_state`、`delivery_state`、`durable`、`duplicate`、correlation ID（沒帶時是替你產生的那個），以及適用時才有的 `waking`、`forwards` 和 `delivery_mode`。
 - `sent: true, queued: true` 只代表 fleet 收下了。送達與否查 `delivery_status`（用 `delivery_id` 或 `operation_id`）。
 - `queued ≠ delivered`：投遞是背景進行的（見下文 durable outbox）。狀態 `uncertain` 表示 fleet 無法確認到底送達沒。**不要盲目重送**，先查 `delivery_status`。
 - 目標已停止會回錯誤並提示用 `start_instance()`（如果你有這個工具，worker 工具組沒有）。目標當掉時，錯誤會說要先重啟它。
@@ -80,7 +80,7 @@ Grok 的一般閒置投遞（`idle_submit`）也會在背景核對這次啟動�
 跨 instance 訊息先寫進本機 outbox 再投遞，所以 daemon 重啟不會弄丟已受理的訊息：
 
 - 同一目標保證 FIFO。重啟後，`delivering` 和 `retry_wait` 的列恢復為 `queued` 續投。已經開始送出的列會變成 `reconciliation_pending` 先對帳，**絕不盲目重播**。
-- 每則訊息有 `operation_id`（呼叫端冪等鍵）與 `delivery_id`（fleet 配發）。用相同 `operation_id` 重送會被認出是重複（加上 `detail: true` 才看得到 `duplicate: true`），不會投遞兩次。
+- 每則訊息有 `operation_id`（MCP server 為這次呼叫產生）與 `delivery_id`（fleet 配發）。同一次呼叫在 AgEnD 內部送到 fleet 兩次時（例如重新連線後重試），fleet 會依 `operation_id` 認出是重複（加上 `detail: true` 才看得到 `duplicate: true`），不會投遞兩次。新的 `send_to_instance` 呼叫就是新訊息，再呼叫一次就會再送一次。不確定訊息有沒有送出時，請改查 `delivery_status`。
 - `delivery_status` 是唯一的狀態權威。`uncertain` 是誠實的「不知道」，不是失敗。
 
 ## Topic 通知

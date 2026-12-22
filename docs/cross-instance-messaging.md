@@ -1,6 +1,6 @@
 # Cross-Instance Messaging & Peer-to-Peer Collaboration
 
-How instances talk to each other, and how an outside CLI session talks to the fleet's instances. Every instance is a peer: it can find the others and send them messages. Not every peer can wake or create an instance, though. Whether it can wake, create or start one depends on its tool profile; see below. ([中文版](cross-instance-messaging.zh-TW.md))
+How instances talk to each other, and how an outside CLI session talks to the fleet's instances. Every instance is a peer: it can send messages to the others by name. What else it can do depends on its tool profile: the `minimal` profile can't list the others with `list_instances`, and only the larger profiles can wake, create or start an instance; see below. ([中文版](cross-instance-messaging.zh-TW.md))
 
 ## MCP tools
 
@@ -22,11 +22,11 @@ It returns as soon as the fleet has the message, without waiting for delivery. T
 
 ```
 → send_to_instance({ instance_name: "blog", message: "please review this diff" })
-← { sent: true, queued: true, delivery_id: "…", correlation_id: "…" }
+← { sent: true, queued: true, delivery_id: "…", operation_id: "…" }
 ```
 
-- `correlation_id` comes back only when you gave one. A `warning` is added when there is something to know.
-- With `detail: true` the receipt also carries `operation_id`, `target`, `target_state`, `delivery_state`, `delivery_mode`, `durable`, `duplicate`, `forwards` and `waking`.
+- `operation_id` is created by the MCP server for each call; you can't pass your own. `correlation_id` comes back only when you gave one. A `warning` is added when there is something to know.
+- With `detail: true` the receipt also carries `target`, `target_state`, `delivery_state`, `durable` and `duplicate`, the correlation ID (the one generated for you when you gave none), and, when they apply, `waking`, `forwards` and `delivery_mode`.
 - `sent: true, queued: true` only means the fleet has the message. Check delivery with `delivery_status` (by `delivery_id` or `operation_id`).
 - `queued ≠ delivered`: delivery happens in the background (see the durable outbox below). `uncertain` means the fleet can't confirm whether it arrived. **Don't resend blindly**: check `delivery_status` first.
 - A stopped target returns an error that suggests `start_instance()` (if you have that tool; the worker profile doesn't). A crashed target's error says to restart it first.
@@ -80,7 +80,7 @@ Full verification evidence must be fetched with `delivery_status {message_id: ID
 Cross-instance messages are written to a local outbox before delivery, so a daemon restart doesn't lose an accepted message:
 
 - Each target gets messages in order (FIFO). After a restart, rows that were `delivering` or in `retry_wait` go back to `queued`. Rows whose submission had started become `reconciliation_pending` and are checked, **never blindly replayed**.
-- Each message has an `operation_id` (the caller's idempotency key) and a `delivery_id` (assigned by the fleet). A retry with the same `operation_id` is recognized as a duplicate (`duplicate: true` with `detail: true`) and isn't delivered twice.
+- Each message has an `operation_id`, created by the MCP server for that call, and a `delivery_id`, assigned by the fleet. If the same call reaches the fleet twice inside AgEnD (for example a retry after a reconnect), the fleet recognizes it by its `operation_id` (`duplicate: true` with `detail: true`) and doesn't deliver it twice. A new `send_to_instance` call is a new message, so calling again sends again. When you aren't sure a message went out, check `delivery_status` instead.
 - `delivery_status` is the only authority on state. `uncertain` is an honest "don't know", not a failure.
 
 ## Topic notices
