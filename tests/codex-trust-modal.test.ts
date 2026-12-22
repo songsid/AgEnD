@@ -140,7 +140,7 @@ describe("Codex 0.156 trust prompt", () => {
     expect(active(auto, pane)).toBe(true);                                             // no preTrust at all
     backend.preTrust(cwd);
     expect(active(auto, pane)).toBe(true);
-    // What the trust would cover is unknown, and it could be the home folder: a person answers.
+    // Decision e836a515 (home-folder trust is a person's): what this trust would cover is unknown, and it could be home.
     for (const unread of [pane.replace("repository root:", "repository root"), capturedTrustPane("wide", cwd, cwd).replace(`  ${cwd}\n\n`, "\n")]) {
       expect(active(auto, unread)).toBe(false);
       expect(active(hold, unread)).toBe(true);
