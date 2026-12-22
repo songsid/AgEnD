@@ -97,10 +97,11 @@ describe("#5694: iPhone subscription usage sheet scroll isolation and header cle
     const block = LOADING_CSS.slice(idx);
     expect(block).toContain(PHONE_MEDIA);
     expect(block).toContain("html.u-sheet-open");
-    expect(block).toMatch(/\.dlg\.u-dlg\s*\{[\s\S]*env\(safe-area-inset-top,\s*0px\)[\s\S]*var\(--header-h,\s*52px\)[\s\S]*100dvh[\s\S]*overflow:\s*hidden;[\s\S]*overscroll-behavior:\s*contain;/);
-    expect(block).toMatch(/\.dlg\.u-dlg \.dlg-box\s*\{[\s\S]*min-height:\s*0;[\s\S]*overflow:\s*hidden;/);
-    expect(block).toMatch(/\.dlg\.u-dlg \.dlg-head\s*\{[\s\S]*flex:\s*0 0 auto;[\s\S]*touch-action:\s*none;/);
-    expect(block).toMatch(/\.dlg\.u-dlg \.dlg-body\s*\{[\s\S]*flex:\s*1 1 auto;[\s\S]*min-height:\s*0;[\s\S]*overflow-y:\s*auto;[\s\S]*overscroll-behavior:\s*contain;[\s\S]*-webkit-overflow-scrolling:\s*touch;[\s\S]*touch-action:\s*pan-y;/);
+    expect(block).toMatch(/\.dlg\.u-dlg,\s*\.p-settings \.dlg\.u-dlg\s*\{[\s\S]*env\(safe-area-inset-top,\s*0px\)[\s\S]*var\(--header-h,\s*52px\)[\s\S]*100dvh[\s\S]*margin:\s*auto 0 0;[\s\S]*height:\s*auto;[\s\S]*border-radius:\s*var\(--r-lg\) var\(--r-lg\) 0 0;[\s\S]*overflow:\s*hidden;[\s\S]*overscroll-behavior:\s*contain;/);
+    expect(block).toMatch(/\.dlg\.u-dlg::backdrop\s*\{[\s\S]*overscroll-behavior:\s*contain;[\s\S]*touch-action:\s*pinch-zoom;/);
+    expect(block).toMatch(/\.dlg\.u-dlg \.dlg-box,\s*\.p-settings \.dlg\.u-dlg \.dlg-box\s*\{[\s\S]*height:\s*auto;[\s\S]*min-height:\s*0;[\s\S]*overflow:\s*hidden;/);
+    expect(block).toMatch(/\.dlg\.u-dlg \.dlg-head\s*\{[\s\S]*flex:\s*0 0 auto;[\s\S]*touch-action:\s*pinch-zoom;/);
+    expect(block).toMatch(/\.dlg\.u-dlg \.dlg-body\s*\{[\s\S]*flex:\s*1 1 auto;[\s\S]*min-height:\s*0;[\s\S]*overflow-y:\s*auto;[\s\S]*overscroll-behavior:\s*contain;[\s\S]*-webkit-overflow-scrolling:\s*touch;[\s\S]*touch-action:\s*pan-y pinch-zoom;/);
   });
 
   it("locks document scroll, tracks visualViewport changes, and cleans up on phone viewports", () => {
@@ -139,12 +140,13 @@ describe("#5694: iPhone subscription usage sheet scroll isolation and header cle
       return prevented;
     };
 
-    const wheel = (target: any, deltaY: number) => {
+    const wheel = (target: any, deltaY: number, ctrlKey = false) => {
       let prevented = false;
       f.dlgBus.dispatch("wheel", {
         target,
         cancelable: true,
         deltaY,
+        ctrlKey,
         preventDefault: () => { prevented = true; },
       });
       return prevented;
@@ -175,6 +177,11 @@ describe("#5694: iPhone subscription usage sheet scroll isolation and header cle
     expect(wheel(f.cardEl, 40)).toBe(true);
     expect(touch(f.cardEl, 300, 340)).toBe(false);
     expect(wheel(f.cardEl, -40)).toBe(false);
+
+    // Ctrl+wheel zoom is never blocked (header, backdrop, or .dlg-body boundaries).
+    expect(wheel(f.headEl, 40, true)).toBe(false);
+    expect(wheel(f.dlg, -40, true)).toBe(false);
+    expect(wheel(f.cardEl, 40, true)).toBe(false);
 
     stop();
   });
