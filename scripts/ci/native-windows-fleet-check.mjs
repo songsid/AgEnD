@@ -3,7 +3,8 @@
 // has gone through scrub(), so the web token, the sign-in code and the session cookie never reach a log.
 // Usage: OUT=<folder for logs> node scripts/ci/native-windows-fleet-check.mjs
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { randomBytes, randomUUID } from "node:crypto";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -41,8 +42,8 @@ const appScript = html => /src="(\/assets\/(?:v-[^"\/]+\/)?app\.js)"/.exec(html)
 const live = new Set(), logs = new Map(), secrets = new Set();
 const hide = secret => { if (secret?.length >= 8) secrets.add(secret); return secret; };
 const scrub = text => { token(); return [...secrets].reduce((clean, secret) => clean.replaceAll(secret, "[removed]"), text); };
-function run(name, args, nodeArgs = []) {
-  const child = spawn(process.execPath, [...nodeArgs, cli, ...args], { env, cwd: scratch, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+function run(name, args, nodeArgs = [], childEnv = env) {
+  const child = spawn(process.execPath, [...nodeArgs, cli, ...args], { env: childEnv, cwd: scratch, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
   let text = "";
   logs.set(name, () => text);
   for (const stream of [child.stdout, child.stderr]) stream.on("data", d => { text += d; });
@@ -60,8 +61,8 @@ const within = (promise, ms) => {
   return Promise.race([promise, new Promise(done => { timer = setTimeout(done, ms, null); })]).finally(() => clearTimeout(timer));
 };
 // Stop as a person would. The shutdown handler exits 0 even after an error, so the log and the files are checked too.
-async function stopCleanly(name) {
-  const asked = await within(run(name, ["fleet", "stop", "--yes"]).ended, 100_000), end = await within(fleet.ended, 20_000);
+async function stopCleanly(name, childEnv = env) {
+  const asked = await within(run(name, ["fleet", "stop", "--yes"], [], childEnv).ended, 100_000), end = await within(fleet.ended, 20_000);
   must(asked?.code === 0 && end?.code === 0, JSON.stringify({ asked, end }));
   must(fleet.text().includes("Stopping fleet"), "the shutdown handler did not run");
   must(!fleet.text().includes(RAN_DRY), "the fleet ended by itself before its shutdown was done");
@@ -98,6 +99,64 @@ async function step(name, work) {
 }
 const must = (ok, message) => { if (!ok) throw new Error(message); };
 
+// A session as a browser gets one: a one-time code, exchanged for a cookie.
+async function signIn() {
+  const issued = await ask("/auth/issue-code", { method: "POST", headers: { "X-Agend-Token": token() } });
+  must(issued.ok, `sign-in code refused: ${issued.status}`);
+  const code = hide((await issued.json()).code); hide(code.replaceAll("-", ""));
+  const login = await ask("/auth/login", { method: "POST", headers: { "Content-Type": "application/json", Origin: base }, body: JSON.stringify({ code }) });
+  must(login.ok, `sign-in refused: ${login.status}`);
+  const cookies = login.headers.getSetCookie().map(c => c.split(";")[0]);
+  for (const c of cookies) { const value = hide(c.slice(c.indexOf("=") + 1)); hide(decodeURIComponent(value)); }
+  return cookies.join("; ");
+}
+
+// A stand-in for Codex, installed where npm puts the real one, in a user folder of its own: no real CLI, account or model
+// is used. It speaks the few commands and the JSON lines AgEnD uses, and answers with the marker it finds in the message.
+function standInCodex() {
+  const user = join(scratch, "user"), npm = join(user, "AppData", "Roaming", "npm"), bin = join(npm, "node_modules", "@openai", "codex", "bin");
+  mkdirSync(bin, { recursive: true }); mkdirSync(join(user, "AppData", "Local"), { recursive: true });
+  writeFileSync(join(npm, "codex.cmd"), '@ECHO off\r\nnode "%dp0%\\node_modules\\@openai\\codex\\bin\\codex.js" %*\r\n');
+  copyFileSync(resolve("scripts/ci/stand-in-codex.cjs"), join(bin, "codex.js"));
+  const own = { ...env, USERPROFILE: user, APPDATA: join(user, "AppData", "Roaming"), LOCALAPPDATA: join(user, "AppData", "Local") };
+  const path = Object.keys(own).find(key => key.toLowerCase() === "path");
+  own[path] = `${npm};${own[path]}`;
+  return { own, npm };
+}
+async function agentAnswers() {
+  const { own, npm } = standInCodex();
+  writeFileSync(join(home, "fleet.yaml"), `health_port: ${port}\ndefaults: {}\nruntimes:\n  windows_cli: true\ninstances: {}\n`, { mode: 0o600 });
+  fleet = run("start-5", ["fleet", "start"], [], own); await ready(fleet);
+  const cookie = await signIn();
+  const call = async (method, path, body) => {
+    const answer = await ask(path, { method, headers: { Cookie: cookie, Origin: base, ...(body ? { "Content-Type": "application/json" } : {}) },
+      ...(body ? { body: JSON.stringify(body) } : {}), signal: AbortSignal.timeout(90_000) });
+    const value = await answer.json().catch(() => ({}));
+    must(answer.ok, `${method} ${path.replace(/[0-9a-f-]{36}/g, "<id>")}: ${answer.status} ${String(value.error ?? "").slice(0, 200)}`);
+    return value;
+  };
+  const found = (await call("POST", "/ui/windows-cli/probe", { force: true })).clis.find(cli => cli.id === "codex");
+  must(found?.path?.toLowerCase().startsWith(realpathSync.native(npm).toLowerCase()) || found?.path?.toLowerCase().startsWith(npm.toLowerCase()), "it found another Codex, not the stand-in: stopped before using it");
+  must(found.runnable, `the stand-in is not usable: ${found.reason}`);
+  const { name } = await call("POST", "/ui/windows-cli/agents", { name: "Check agent", cli: "codex", sandbox: "read-only" });
+  const at = `/ui/instances/${encodeURIComponent(name)}`;
+  const say = async expected => {
+    const requestId = randomUUID(), marker = `marker-${randomBytes(4).toString("hex")}`;
+    await call("POST", `${at}/messages`, { requestId, prompt: `Please answer with ${marker}.` });
+    const until = Date.now() + 60_000;
+    for (;;) {
+      const { agent } = await call("GET", at), turn = agent.turns.find(t => t.id === requestId);
+      if (turn?.finishedAt) { must(turn.status === "completed" && turn.output.includes(`${expected} ${marker}`), `turn ${turn.status}: ${String(turn.error ?? turn.output).slice(0, 300)}`); return agent.threadId; }
+      must(Date.now() < until, `no answer within 60 s (turn ${turn?.status ?? "not started"})`);
+      await sleep(250);
+    }
+  };
+  const first = await say("new conversation"), second = await say("same conversation");
+  must(first && first === second, "the second message did not continue the first conversation");
+  await stopCleanly("stop-4", own);
+  return "found, created, answered twice in one conversation";
+}
+
 let fleet;
 try {
   // Which way of asking Windows about a process is fast here, in the fleet's own environment. Measures; proves nothing else.
@@ -116,13 +175,7 @@ try {
   await step("the dashboard loads after signing in", async () => {
     const before = await ask("/ui", { headers: { Accept: "text/html" } });
     must(!appScript(await before.text()), "the dashboard is served without a sign-in");
-    const issued = await ask("/auth/issue-code", { method: "POST", headers: { "X-Agend-Token": token() } });
-    must(issued.ok, `sign-in code refused: ${issued.status}`);
-    const code = hide((await issued.json()).code); hide(code.replaceAll("-", ""));
-    const login = await ask("/auth/login", { method: "POST", headers: { "Content-Type": "application/json", Origin: base }, body: JSON.stringify({ code }) });
-    must(login.ok, `sign-in refused: ${login.status}`);
-    const cookies = login.headers.getSetCookie().map(c => c.split(";")[0]), cookie = cookies.join("; ");
-    for (const c of cookies) { const value = hide(c.slice(c.indexOf("=") + 1)); hide(decodeURIComponent(value)); }
+    const cookie = await signIn();
     const page = await ask("/ui", { headers: { Accept: "text/html", Cookie: cookie } }), html = await page.text();
     must(page.status === 200 && !!appScript(html), `no dashboard: ${page.status}, ${html.length} bytes`);
     const script = await ask(appScript(html), { headers: { Cookie: cookie } });
@@ -152,6 +205,7 @@ try {
     must(stoppedFirst(fleet.text()), "the start finished before the stop, so this proves nothing");
     return "stopped while held before its web port opened";
   });
+  if (process.platform === "win32") await step("an agent answers through the exec adapter, with a stand-in Codex", agentAnswers);
 } catch { process.exitCode = 1; } finally {
   for (const child of live) child.kill("SIGKILL");
   await sleep(500);   // the last output of a killed child
