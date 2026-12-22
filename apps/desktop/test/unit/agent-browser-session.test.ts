@@ -115,6 +115,11 @@ test("On: a browser with its own profile, a config file for its owner only, and 
       assert.deepEqual(Object.keys(config), ["browser"]);
       assert.match(config.browser.cdpEndpoint, new RegExp(`^ws://127\\.0\\.0\\.1:${session.port}/[0-9a-f]{32}$`));
       assert.match(config.browser.cdpHeaders.Authorization, /^Bearer [A-Za-z0-9_-]{43}$/);
+      // The file says where the browser is and nothing else. In particular it never switches off the tool's own
+      // refusal of file:// addresses (`allowUnrestrictedFileAccess`), which container run 2 showed at work.
+      assert.deepEqual(Object.keys(config), ["browser"]);
+      assert.deepEqual(Object.keys(config.browser).sort(), ["cdpEndpoint", "cdpHeaders"]);
+      assert.ok(!readFileSync(session.configPath, "utf-8").includes("allowUnrestrictedFileAccess"));
       // The secret is in the file and nowhere on the command line or in the environment.
       const secret = config.browser.cdpHeaders.Authorization.slice("Bearer ".length);
       assert.ok(![...browser.args, browser.file, ...Object.values(browser.env)].some(text => text.includes(secret)));

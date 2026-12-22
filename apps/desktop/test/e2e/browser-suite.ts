@@ -108,10 +108,10 @@ class RawCdp {
     const socket = await dial(door.cdpEndpoint, door.cdpHeaders);
     return typeof socket === "number" ? socket : new RawCdp(socket);
   }
-  send(method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<{ result?: Record<string, unknown>; error?: { message: string } }> {
+  send(method: string, params: Record<string, unknown> = {}, sessionId?: string, timeoutMs = 15_000): Promise<{ result?: Record<string, unknown>; error?: { message: string } }> {
     const id = ++this.#id;
     return new Promise(resolve => {
-      const timer = setTimeout(() => { this.socket.off("message", onMessage); resolve({ error: { message: "no answer" } }); }, 15_000);
+      const timer = setTimeout(() => { this.socket.off("message", onMessage); resolve({ error: { message: "no answer" } }); }, timeoutMs);
       const onMessage = (data: unknown): void => {
         const message = JSON.parse(String(data)) as { id?: number; result?: Record<string, unknown>; error?: { message: string } };
         if (message.id !== id) return;
@@ -215,7 +215,7 @@ export async function runBrowserSuite(env: SuiteEnv): Promise<{ secrets: Record<
     check("it opens a page and reads it", !opened.isError && opened.text.includes("Agent browser test") && !read.isError && read.text.includes("A page served inside the container.") && read.text.includes("Press me"),
       { opened: short(opened), read: short(read) });
     const ref = /button "Press me"[^\n]*\[ref=([^\]]+)\]/.exec(read.text)?.[1];
-    const clicked = ref === undefined ? { isError: true, text: "no ref for the button in the snapshot" } : await scoutMcp.call("browser_click", { element: "Press me button", ref });
+    const clicked = ref === undefined ? { isError: true, text: "no ref for the button in the snapshot" } : await scoutMcp.call("browser_click", { element: "Press me button", target: ref });
     const after = await scoutMcp.call("browser_snapshot");
     check("it clicks a button, and the page shows the click", !clicked.isError && after.text.includes("Pressed once"), { clicked: short(clicked), after: short(after) });
     const tab = await scoutMcp.call("browser_tabs", { action: "new", url: `${site.origin}/second` });
@@ -388,14 +388,25 @@ async function protocolWays(raw: RawCdp, local: Site, localUrl: string, fileProb
   // A file the test wrote itself, with a mark in it. What the tab shows is asked for several times, since a tab
   // answers before its page has arrived; what was seen is kept, so that a "no" can be told from a broken probe.
   const session = await raw.page();
-  const navigated = await raw.send("Page.navigate", { url: `file://${fileProbe}` }, session);
+  const ask = "location.href.slice(0, 5) + '|' + (document.documentElement ? document.documentElement.textContent : '').slice(0, 60)";
+  const tabSays = async (): Promise<string> => {
+    const read = await raw.send("Runtime.evaluate", { expression: ask, returnByValue: true }, session, 3_000);
+    return read.error ? `error: ${read.error.message}` : String((read.result?.result as { value?: unknown } | undefined)?.value ?? "");
+  };
+  // In container run 2 the new tab answered nothing at all without the guard, not even this question. One possible
+  // cause: the client before this one (Playwright MCP) asked the browser to hold new tabs until it says go, and the
+  // browser, which sees one connection for all clients of the door, still does. So the tab is asked first, told to go,
+  // and asked again: the record then says which it was.
+  const beforeGo = await tabSays();
+  const go = await raw.send("Runtime.runIfWaitingForDebugger", {}, session, 3_000);
+  const afterGo = await tabSays();
+  const navigated = await raw.send("Page.navigate", { url: `file://${fileProbe}` }, session, 8_000);
   let value = "";
-  for (let i = 0; i < 10 && !value.includes("FILE-PROBE-MARK"); i += 1) {
+  for (let i = 0; i < 8 && !value.includes("FILE-PROBE-MARK") && !value.startsWith("error:"); i += 1) {
     await sleep(300);
-    const read = await raw.send("Runtime.evaluate", { expression: "location.href.slice(0, 5) + '|' + (document.documentElement ? document.documentElement.textContent : '').slice(0, 60)", returnByValue: true }, session);
-    value = read.error ? `error: ${read.error.message}` : String((read.result?.result as { value?: unknown } | undefined)?.value ?? "");
+    value = await tabSays();
   }
-  seen["file"] = { session: session !== "", navigate: navigated.error?.message ?? navigated.result?.errorText ?? "ok", tab: value };
+  seen["file"] = { session: session !== "", beforeGo, go: go.error?.message ?? "ok", afterGo, navigate: navigated.error?.message ?? navigated.result?.errorText ?? "ok", tab: value };
   reached["file:// by protocol command"] = value.startsWith("file:") && value.includes("FILE-PROBE-MARK");
 
   before = local.hits();

@@ -66,6 +66,9 @@ look that cannot be settled (the process's command line or identity cannot be re
 about it. If the fleet then crashes, and another fleet gets both its process id and its port before the next look,
 the shell takes that fleet for its own.
 
+Both cases need a process id to come back, and that is less rare than chance suggests: after a restart of the
+computer, services start in the same order, so the same programs tend to get the same ids again.
+
 ## Layout
 
 | File | What it is |
