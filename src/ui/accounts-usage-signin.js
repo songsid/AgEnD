@@ -102,7 +102,8 @@ export function UsageSigninLine({ row, onSaved, blocked = false }) {
     } finally { if (live.current) setBusy(false); }
   };
   const state = u.ended ? "ended" : u.renewalPending ? "pending" : u.connected ? "connected" : "none";
-  const required = u.defaultTarget && (state === "pending" || state === "ended");
+  // M-5059: a pending Default sign-in can be renewed, as a named one; only an ended one requires signing in again.
+  const required = u.defaultTarget && state === "ended";
   const needsSignIn = state !== "connected" || u.endsSoon === true || (retry && u.canRenew);
   return html`<div class="s-account-usage-signin s-account-title-bar" data-usage-signin=${state}>
     <span class="s-usage-signin-head s-account-title-left">

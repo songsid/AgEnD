@@ -399,23 +399,48 @@ describe("Usage: a setup-token profile read through its usage sign-in", () => {
       expect(f).toHaveBeenCalledTimes(1);
     });
 
-    it("never uses the paid fallback or changes the verified launch binding on disconnect", async () => {
+    // M-5059 (the user, 12-22): a press renews the Default grant exactly as a named profile's, through the one fixed fallback.
+    it("a press renews an expired Default grant through the fallback; disconnect keeps the verified launch binding", async () => {
       const { home, target, dir, vault, record } = setup();
       vault.observeRequest(null, record.id, record.revision, "setup-token", { at: Date.now(), outcome: "success" });
       const before = vault.metadata(null);
       const binding = managedClaudeBinding(home, null);
       expect(binding?.kind).toBe("setup-token");
       login(dir, { expiresAt: NOW - H });
+      expect(usageSigninView(home, target)).toMatchObject({ canRenew: true, renewalPending: true });
+      expect(usagePanelAction(home, target, vault.metadata(null))).toBe("renew");
       const { renewUsageSigninNow } = await import("../src/usage/claude-usage-signin.js");
-      const fallback = vi.fn();
-      await renewUsageSigninNow(home, target, vi.fn(), { current: () => true, fallback });
-      expect(fallback).not.toHaveBeenCalled();
+      const run = vi.fn(async () => ({ code: 0, loggedIn: true }));   // auth status answers but does not renew
+      const fallback = vi.fn(async (folder: string) => { login(folder, { expiresAt: Date.now() + 8 * H }); return { code: 0 }; });
+      expect(await renewUsageSigninNow(home, target, run, { current: () => true, fallback })).toBe("refreshed");
+      expect(run.mock.calls).toEqual([[dir]]);
+      expect(fallback.mock.calls).toEqual([[dir]]);
+      expect(usageSigninView(home, target)).toMatchObject({ connected: true, lastOutcome: "refreshed" });
       expect(usageSigninView(home, target).canRenew).toBeUndefined();
+      expect(vault.metadata(null)).toEqual(before);
       const logout = vi.fn(async () => {});
       expect(await disconnectUsageSignin(home, target, logout)).toBe(true);
       expect(logout).toHaveBeenCalledWith(dir);
       expect(vault.metadata(null)).toEqual(before);
       expect(managedClaudeBinding(home, null)).toEqual(binding);
+    });
+
+    it("an ended Default grant or an obsolete revision still refuses a press: no status run, no fallback (M-5059)", async () => {
+      const { home, target, dir, vault } = setup();
+      const { renewUsageSigninNow } = await import("../src/usage/claude-usage-signin.js");
+      const run = vi.fn(async () => ({ code: 0, loggedIn: true })), fallback = vi.fn(async () => ({ code: 0 }));
+      login(dir, { expiresAt: NOW - H, endsAt: NOW - 1 });
+      expect(usageSigninView(home, target)).toMatchObject({ ended: true });
+      expect(usageSigninView(home, target).canRenew).toBeUndefined();
+      expect(usagePanelAction(home, target, vault.metadata(null))).toBe("ended");
+      expect(await renewUsageSigninNow(home, target, run, { current: () => true, fallback })).toBe("needs_sign_in");
+      login(dir, { expiresAt: NOW - H });
+      vault.write(null, 1, { kind: "setup-token", value: value + "next" }, actor);   // a new Default revision
+      expect(defaultUsageTarget(home)).not.toBe(target);
+      expect(usagePanelAction(home, target, vault.metadata(null))).toBe("read");
+      expect(await renewUsageSigninNow(home, target, run, { current: () => true, fallback })).toBe("needs_sign_in");
+      expect(run).not.toHaveBeenCalled();
+      expect(fallback).not.toHaveBeenCalled();
     });
   });
 

@@ -1,4 +1,4 @@
-import { defaultUsageTarget, isDefaultUsageTarget } from "./default-usage-target.js";
+import { defaultUsageTarget, isDefaultUsageTarget, storedDefaultUsageTarget } from "./default-usage-target.js";
 /**
  * M-4298: a usage-only Claude sign-in beside a setup-token profile.
  *
@@ -237,7 +237,7 @@ function usageFileIdentity(dir: string): string | null {
 /** The panel may offer a quota-using press only for this profile's dual login.
  * An unknown seat (no recent agent reading) is not evidence of a mismatch. */
 export function usagePanelAction(dataDir: string, profile: string, credential: import("../claude-credential-vault.js").ClaudeCredentialMetadata | null) {
-  if (!credential || credential.profile !== profile || credential.source !== "managed" || credential.kind !== "setup-token"
+  if (!credential || !credentialOwnsTarget(credential, profile) || credential.source !== "managed" || credential.kind !== "setup-token"
       || credential.state === "not-connected" || credential.state === "needs-replacement") return "read";
   const dir = claudeUsageSigninDir(dataDir, profile);
   if (!dir || !usageFileIdentity(dir)) return "missing";
@@ -249,27 +249,37 @@ export function usagePanelAction(dataDir: string, profile: string, credential: i
   return usageSigninDue(login, Date.now()) ? "renew" : "read";
 }
 
+/** A named profile's own credential, or (M-5059) the Default credential whose current revision is this `@default-…` target. */
+function credentialOwnsTarget(credential: import("../claude-credential-vault.js").ClaudeCredentialMetadata, profile: string): boolean {
+  if (!isDefaultUsageTarget(profile)) return credential.profile === profile;
+  try { return storedDefaultUsageTarget(credential) === profile; } catch { return false; }
+}
+
+/** M-5059: a Default grant past its stored end is never renewed (a person signs in again), as the keeper skips it. */
+const defaultGrantEnded = (profile: string, login: UsageSigninLogin, now: number) =>
+  isDefaultUsageTarget(profile) && login.endsAt !== undefined && login.endsAt <= now;
+
 type ManualRenewal = { current: () => boolean; fallback: UsageSigninStatusRunner };
 
 /** A person's press joins any status check already running before deciding whether to retry. */
 export async function renewUsageSigninNow(dataDir: string, profile: string, run: UsageSigninStatusRunner, manual: ManualRenewal): Promise<UsageSigninOutcome> {
-  if (isDefaultUsageTarget(profile)) return "needs_sign_in";
+  // M-5059: the Default target renews as a named profile does. claudeUsageSigninDir refuses an obsolete revision.
   const dir = claudeUsageSigninDir(dataDir, profile);
   if (!dir || !usageFileIdentity(dir)) return "needs_sign_in";
   const pending = running.get(dir);
   if (pending) await pending;
   if (!manual.current()) return "transient";
   const login = readUsageSigninLogin(dir);
-  if (login.state !== "ok") return "needs_sign_in";
+  if (login.state !== "ok" || defaultGrantEnded(profile, login, Date.now())) return "needs_sign_in";
   if (!usageSigninDue(login, Date.now())) return "not_needed";
   return refreshUsageSignin(dataDir, profile, run, Date.now, manual);
 }
 
 /** Renew the usage sign-in once (joined when one already runs for the profile), and record the outcome. */
 export function refreshUsageSignin(dataDir: string, profile: string, run: UsageSigninStatusRunner, now: () => number = Date.now, manual?: ManualRenewal): Promise<UsageSigninOutcome> {
-  if (manual && isDefaultUsageTarget(profile)) return Promise.resolve("needs_sign_in");
   const dir = claudeUsageSigninDir(dataDir, profile);
   if (!dir) return Promise.resolve("needs_sign_in");
+  if (manual && defaultGrantEnded(profile, readUsageSigninLogin(dir), now())) return Promise.resolve("needs_sign_in");
   const live = running.get(dir);
   if (live) return live;
   // Reads and the keeper share the same retry clock. A new expiry never inherits a long delay.
@@ -404,7 +414,7 @@ export function usageSigninView(dataDir: string, profile: string, now: number = 
   const renewalPending = !ended && login.expiresAt !== undefined && login.expiresAt <= now;
   return {
     connected: !ended && !renewalPending, ...(ended ? { ended: true as const } : {}), keepAlive,
-    ...(!isDefaultUsageTarget(profile) && usageSigninDue(login, now) ? { canRenew: true as const } : {}),
+    ...(!ended && usageSigninDue(login, now) ? { canRenew: true as const } : {}),
     ...(renewalPending ? { renewalPending: true as const } : {}),
     ...(login.plan ? { plan: login.plan } : {}),
     ...(login.endsAt !== undefined ? { endsAt: new Date(login.endsAt).toISOString() } : {}),
