@@ -11,9 +11,10 @@
  *
  * Which process is this fleet: never decided by a process id alone. `fleet stop` signals whatever id `fleet.pid`
  * holds, and after a crash that id can belong to any program. So before Stop is offered, and again immediately
- * before the command is sent, the fleet's identity is proven the way AgEnD proves it (src/fleet-lock.ts,
- * src/update-check.ts): the lock names a fleet, its process is alive, that process's command line is a fleet start,
- * and the process is not younger than the lock. Anything that cannot be proven is "unknown", and nothing is sent.
+ * before the command is sent, the fleet's identity is proven: the lock is a fleet's and names a living process
+ * whose command line is a fleet start, as AgEnD checks its own lock (src/fleet-lock.ts, src/update-check.ts); and
+ * that process is tied to this fleet, by holding the fleet's listening socket or by being the process this shell
+ * started. See `FleetPresence`. Anything short of that is not proven, and nothing is sent.
  *
  * Secrets: the web token is read from the fleet's `web.token` and sent in a request header. It is never an argument
  * of a command, never part of a URL and never in an error this module throws.
@@ -30,8 +31,6 @@ import { Secret, redact } from "./secret.js";
 /** AgEnD's default port, used when `fleet.yaml` names none (src/cli.ts: `fleet.health_port ?? 19280`). */
 export const DEFAULT_HEALTH_PORT = 19280;
 const PROBE_TIMEOUT_MS = 2500;
-/** How much later than its lock a fleet process may appear to have started: clock rounding, nothing more. */
-const START_AFTER_LOCK_TOLERANCE_MS = 2000;
 const SELECT_TIMEOUT_MS = 10_000;
 /** `fleet stop` waits up to 10 s for the process itself; a service-managed stop can take longer. */
 const STOP_TIMEOUT_MS = 120_000;
@@ -59,8 +58,6 @@ export interface LocalRuntimeDeps {
   isAlive(pid: number): boolean;
   /** The command line of a live process, words separated by spaces; "" when it cannot be read. */
   commandLine(pid: number): string;
-  /** When a live process started, in milliseconds since the epoch; null when it cannot be read. */
-  startTimeMs(pid: number): number | null;
   /** Whether `pid` holds the socket listening on 127.0.0.1:`port`: true, false, or null when this system cannot tell. */
   listenerOwnedBy(pid: number, port: number): boolean | null;
   /** HTTP to the fleet on 127.0.0.1, never through a proxy (see loopback-http.ts). */
@@ -121,30 +118,6 @@ function realCommandLine(pid: number): string {
 }
 
 /**
- * On Linux: the boot time from /proc/stat plus the process's start, which /proc/<pid>/stat gives in clock ticks since
- * boot (100 per second on every Linux AgEnD runs on). Elsewhere `ps -o lstart=`, as src/update-check.ts does.
- */
-function realStartTimeMs(pid: number): number | null {
-  try {
-    const stat = readFileSync(`/proc/${pid}/stat`, "utf-8");
-    // The command name is in parentheses and may itself hold spaces or parentheses: count fields after the last ")".
-    const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
-    const ticks = Number(fields[19]);          // field 22 of the line, the 20th after the name
-    const boot = /^btime (\d+)$/m.exec(readFileSync("/proc/stat", "utf-8"));
-    if (!Number.isFinite(ticks) || boot === null) return null;
-    return Number(boot[1]) * 1000 + ticks * 10;
-  } catch {
-    try {
-      const text = execFileSync("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf-8", env: { ...process.env, LC_ALL: "C" }, stdio: ["ignore", "pipe", "ignore"], timeout: 2000 }).trim();
-      const ms = Date.parse(text);
-      return text !== "" && Number.isFinite(ms) ? ms : null;
-    } catch {
-      return null;
-    }
-  }
-}
-
-/**
  * Linux only: the listening socket's inode from /proc/net/tcp, looked for among the process's own open files.
  * Null wherever that cannot be read (another system, or a process of another user): "cannot tell", never "yes".
  */
@@ -183,7 +156,6 @@ export const realDeps: LocalRuntimeDeps = {
   realpath: path => realpathSync(path),
   isAlive: realIsAlive,
   commandLine: realCommandLine,
-  startTimeMs: realStartTimeMs,
   listenerOwnedBy: realListenerOwnedBy,
   request: loopbackRequest,
   ownExecutable: process.execPath,
@@ -234,6 +206,10 @@ export class LocalRuntime implements DaemonRuntime {
   readonly #deps: LocalRuntimeDeps;
   readonly #env: Record<string, string>;
   readonly #port: number;
+  /** The daemon this shell started and that is still its child: proof, by itself, that the process is this fleet's. */
+  #startedPid: number | null = null;
+  /** The lock record and process last tied to this fleet. The same record and process stay tied on a later look. */
+  #tied: { pid: number; generation: string } | null = null;
   #selected: Promise<SelectedRuntime> | null = null;
 
   /**
@@ -311,8 +287,16 @@ export class LocalRuntime implements DaemonRuntime {
     } catch {
       // Nothing listening, or it did not answer in time: not answering.
     }
-    const fleet = this.#presence();
-    const listenerIsFleet = answering && fleet.kind === "verified" ? this.#deps.listenerOwnedBy(fleet.pid, this.#port) : null;
+    const holder = this.#lockHolder();
+    if (holder.kind !== "holder") {
+      this.#tied = null;
+      return { answering, startupComplete, fleet: holder, listenerIsFleet: null };
+    }
+    const { pid, generation, pidFile } = holder;
+    const listenerIsFleet = answering ? this.#deps.listenerOwnedBy(pid, this.#port) : null;
+    const tied = listenerIsFleet === true || this.#startedPid === pid || (this.#tied !== null && this.#tied.pid === pid && this.#tied.generation === generation);
+    this.#tied = tied ? { pid, generation } : null;
+    const fleet: FleetPresence = tied ? { kind: "verified", pid, generation, pidFile } : { kind: "candidate", pid, generation };
     return { answering, startupComplete, fleet, listenerIsFleet };
   }
 
@@ -325,8 +309,11 @@ export class LocalRuntime implements DaemonRuntime {
     }
   }
 
-  /** See `FleetPresence`. Every branch that cannot prove the process is this fleet ends in "unknown" or "absent", never "verified". */
-  #presence(): FleetPresence {
+  /**
+   * The fleet-start process that holds this folder's lock, if there is exactly that. It is not yet proven to be THIS
+   * fleet: `probe` ties it to the fleet's address or to this shell's own start.
+   */
+  #lockHolder(): { kind: "absent" } | { kind: "unknown"; reason: string } | { kind: "holder"; pid: number; generation: string; pidFile: boolean } {
     const lockText = this.#read("fleet.lock");
     const pidText = this.#read("fleet.pid");
     if (lockText === "unreadable" || pidText === "unreadable") return { kind: "unknown", reason: "The fleet's lock or pid file cannot be read" };
@@ -350,7 +337,7 @@ export class LocalRuntime implements DaemonRuntime {
       return filePid === null ? { kind: "absent" } : { kind: "unknown", reason: "fleet.pid names a running program that may be a fleet, but the fleet's lock is missing" };
     }
 
-    let lock: { pid?: unknown; nonce?: unknown; createdAt?: unknown; role?: unknown };
+    let lock: { pid?: unknown; nonce?: unknown; role?: unknown };
     try {
       const parsed: unknown = JSON.parse(lockText);
       if (typeof parsed !== "object" || parsed === null) throw new Error("not an object");
@@ -358,8 +345,8 @@ export class LocalRuntime implements DaemonRuntime {
     } catch {
       return { kind: "unknown", reason: "The fleet's lock file is not a lock this app understands" };
     }
-    const { pid, nonce, createdAt } = lock;
-    if (typeof pid !== "number" || !Number.isSafeInteger(pid) || pid <= 1 || typeof nonce !== "string" || nonce === "" || typeof createdAt !== "string") {
+    const { pid, nonce } = lock;
+    if (typeof pid !== "number" || !Number.isSafeInteger(pid) || pid <= 1 || typeof nonce !== "string" || nonce === "") {
       return { kind: "unknown", reason: "The fleet's lock file is not a lock this app understands" };
     }
     if (!this.#deps.isAlive(pid)) {
@@ -377,14 +364,8 @@ export class LocalRuntime implements DaemonRuntime {
       // The id was given to another program after the fleet died (AgEnD's own rule for "proven stopped").
       return filePid !== null && filePid !== pid ? { kind: "unknown", reason: "fleet.pid and the fleet's lock name different programs" } : { kind: "absent" };
     }
-    const started = this.#deps.startTimeMs(pid);
-    const locked = Date.parse(createdAt);
-    if (started === null || !Number.isFinite(locked)) return { kind: "unknown", reason: "When the fleet's process started cannot be read" };
-    if (started > locked + START_AFTER_LOCK_TOLERANCE_MS) {
-      return { kind: "unknown", reason: "The program that holds the fleet's lock started after the lock was written, so it is not the fleet that wrote it" };
-    }
     if (filePid !== null && filePid !== pid) return { kind: "unknown", reason: "fleet.pid and the fleet's lock name different programs" };
-    return { kind: "verified", pid, generation: nonce, pidFile: filePid === pid };
+    return { kind: "holder", pid, generation: nonce, pidFile: filePid === pid };
   }
 
   async start(): Promise<StartHandle> {
@@ -396,6 +377,13 @@ export class LocalRuntime implements DaemonRuntime {
     } catch {
       throw new RuntimeError("The start command could not be run");
     }
+    // While it is this shell's own child, its id cannot have gone to another program: the system keeps the id until
+    // the exit is collected, and the exit is what clears this.
+    const started = child.pid ?? null;
+    this.#startedPid = started;
+    void child.exited.then(() => {
+      if (this.#startedPid === started) this.#startedPid = null;
+    });
     return { exited: child.exited };
   }
 
@@ -403,7 +391,7 @@ export class LocalRuntime implements DaemonRuntime {
     const { node, entry } = await this.#select();
     // Looked at again here, after the launcher was asked and as late as possible: `fleet stop` signals whatever
     // `fleet.pid` holds at the moment it runs.
-    const now = this.#presence();
+    const now = (await this.probe()).fleet;
     if (now.kind !== "verified" || now.generation !== generation || !now.pidFile) {
       return { ok: false, message: "The fleet changed while it was being stopped, so nothing was sent" };
     }

@@ -9,6 +9,12 @@ const verified = (pidFile = true, generation = GEN): DaemonProbe["fleet"] => ({ 
 const DOWN: DaemonProbe = { answering: false, startupComplete: false, fleet: { kind: "absent" }, listenerIsFleet: null };
 /** The process has its lock but has not written its pid file yet. */
 const LOCKED: DaemonProbe = { answering: false, startupComplete: false, fleet: verified(false), listenerIsFleet: null };
+/** A fleet process holds the lock, started by someone else and not listening yet: nothing ties it to this fleet so far. */
+const CANDIDATE: DaemonProbe = { answering: false, startupComplete: false, fleet: { kind: "candidate", pid: 77, generation: GEN }, listenerIsFleet: null };
+/** The same, while another program answers on the fleet's address. */
+const CANDIDATE_TAKEN: DaemonProbe = { answering: true, startupComplete: true, fleet: { kind: "candidate", pid: 77, generation: GEN }, listenerIsFleet: false };
+/** The same, where this system cannot say who listens. */
+const CANDIDATE_NO_WAY: DaemonProbe = { ...CANDIDATE_TAKEN, listenerIsFleet: null };
 const SPAWNED: DaemonProbe = { answering: false, startupComplete: false, fleet: verified(), listenerIsFleet: null };
 const BOOTING: DaemonProbe = { answering: true, startupComplete: false, fleet: verified(), listenerIsFleet: true };
 const UP: DaemonProbe = { answering: true, startupComplete: true, fleet: verified(), listenerIsFleet: true };
@@ -70,6 +76,9 @@ test("deriveState: what one look means", () => {
     // Running is only ever said when the fleet's own process is proven to be the listener.
     [TAKEN, "none", "foreign"], [TAKEN, "starting", "foreign"],
     [NO_WAY, "none", "unclear"], [NO_WAY, "starting", "unclear"],
+    // A fleet process that merely holds the lock is "starting" while nothing answers, and never "running".
+    [CANDIDATE, "none", "starting"], [CANDIDATE, "starting", "starting"], [CANDIDATE, "stopping", "stopping"],
+    [CANDIDATE_TAKEN, "none", "foreign"], [CANDIDATE_NO_WAY, "none", "unclear"],
     [UNKNOWN, "none", "unclear"], [UNKNOWN, "starting", "unclear"], [UNKNOWN_ANSWERING, "none", "unclear"],
     [UNKNOWN, "stopping", "stopping"],
   ];
@@ -133,7 +142,7 @@ test("Stop is never sent unless this fleet's own process is proven and its pid f
   const { runtime, controller } = setup();
   await controller.begin();
   // A stale pid file whose number is another living program shows up here as FOREIGN (something answers) or DOWN.
-  for (const probe of [DOWN, FOREIGN, FOREIGN, UNKNOWN, UNKNOWN, UNKNOWN_ANSWERING, UNKNOWN_ANSWERING, LOCKED]) {
+  for (const probe of [DOWN, FOREIGN, FOREIGN, UNKNOWN, UNKNOWN, UNKNOWN_ANSWERING, UNKNOWN_ANSWERING, LOCKED, CANDIDATE, CANDIDATE_TAKEN, CANDIDATE_TAKEN, CANDIDATE_NO_WAY, CANDIDATE_NO_WAY]) {
     runtime.now = probe;
     const snapshot = await controller.stop();
     assert.equal(snapshot.canStop, false, JSON.stringify(probe));
@@ -144,7 +153,7 @@ test("Stop is never sent unless this fleet's own process is proven and its pid f
 test("Start is never sent unless a look proves that nothing is there", async () => {
   const { runtime, controller } = setup();
   await controller.begin();
-  for (const probe of [FOREIGN, FOREIGN, LOCKED, SPAWNED, BOOTING, UP, TAKEN, NO_WAY, UNKNOWN, UNKNOWN, UNKNOWN_ANSWERING]) {
+  for (const probe of [FOREIGN, FOREIGN, LOCKED, SPAWNED, BOOTING, UP, TAKEN, NO_WAY, UNKNOWN, UNKNOWN, UNKNOWN_ANSWERING, CANDIDATE, CANDIDATE_TAKEN, CANDIDATE_NO_WAY]) {
     runtime.now = probe;
     const snapshot = await controller.start();
     assert.equal(snapshot.canStart, false, JSON.stringify(probe));
@@ -203,6 +212,7 @@ test("a running fleet that misses one or two looks is still running; three in a 
   await controller.begin();
   runtime.now = SPAWNED;            // process there, no answer in time
   assert.equal((await controller.refresh()).state, "running");
+  runtime.now = CANDIDATE;          // the same seen by a shell that cannot tie it without an answer
   assert.equal((await controller.refresh()).state, "running");
   runtime.now = UP;
   assert.equal((await controller.refresh()).state, "running");
@@ -345,4 +355,26 @@ test("listeners hear each change once, and one that throws does not silence the 
   runtime.now = DOWN;
   await controller.refresh();
   assert.equal(heard.length, 2);
+});
+
+test("a fleet that someone else is starting shows as starting, without Start or Stop, until it is proven", async () => {
+  const { runtime, controller, clock } = setup();
+  runtime.now = CANDIDATE;
+  const first = await controller.begin();
+  assert.deepEqual([first.state, first.detail, ...buttons(first)], ["starting", "", false, false]);
+  await controller.start();
+  await controller.stop();
+  assert.equal(runtime.starts + runtime.stops.length, 0);
+  // It is a sign of life for a start of this shell's own too (a service that took the start over).
+  runtime.now = DOWN;
+  await controller.refresh();
+  await controller.start();
+  runtime.exit({ code: 0, signal: null });
+  await settle();
+  runtime.now = CANDIDATE;
+  clock.t = 5000;
+  assert.deepEqual(brief(await controller.refresh()), ["starting", ""]);
+  runtime.now = UP;
+  const up = await controller.refresh();
+  assert.deepEqual([up.state, ...buttons(up)], ["running", false, true]);
 });

@@ -47,11 +47,13 @@ export function deriveState(probe: DaemonProbe, intent: Intent): Exclude<FleetSt
   if (intent === "stopping") return probe.answering || fleet.kind !== "absent" ? "stopping" : "stopped";
   if (fleet.kind === "unknown") return "unclear";
   if (probe.answering) {
+    // Whatever answers must be the process that holds the fleet's lock, or it is not this fleet answering.
     if (fleet.kind === "absent" || probe.listenerIsFleet === false) return "foreign";
     if (probe.listenerIsFleet === null) return "unclear";
     return probe.startupComplete ? "running" : "starting";
   }
-  if (fleet.kind === "verified") return "starting";     // the process is there and not listening yet
+  // A fleet process is there and not listening yet. Whether proven or only a candidate, it is what it looks like.
+  if (fleet.kind === "verified" || fleet.kind === "candidate") return "starting";
   return intent === "starting" ? "starting" : "stopped";
 }
 
@@ -92,7 +94,7 @@ export class DaemonController {
   #failure: { action: "start" | "stop"; message: string } | null = null;
   /** The start command ended with an error. */
   #startExitedBadly = false;
-  /** When the fleet last showed any sign of life (an answer, or its proven process), or when the current wait began. */
+  /** When the fleet last showed any sign of life (an answer, or a fleet process holding its lock), or when the current wait began. */
   #lastSignOfLife = 0;
   /**
    * Doubt (`foreign`, `unclear`) is shown only when two looks in a row say the same: a fleet that is stopping removes
@@ -170,15 +172,16 @@ export class DaemonController {
   #apply(probe: DaemonProbe): void {
     this.#lastProbe = probe;
     const now = this.#now();
-    const verified = probe.fleet.kind === "verified";
-    if (probe.answering || verified) this.#lastSignOfLife = now;
+    /** A fleet process holds the folder's lock, proven to be this fleet or not yet. */
+    const present = probe.fleet.kind === "verified" || probe.fleet.kind === "candidate";
+    if (probe.answering || present) this.#lastSignOfLife = now;
     const waited = now - this.#intentSince;
 
     // First, is what the shell was waiting for over?
     if (this.#intent === "starting") {
       if (deriveState(probe, "starting") === "running") {
         this.#intent = "none";
-      } else if (this.#startExitedBadly && !verified) {
+      } else if (this.#startExitedBadly && !present) {
         this.#settle("start", `The fleet did not start. Its output is in ${this.#runtime.startLogPath}`);
       } else if (now - this.#lastSignOfLife > this.#startTimeoutMs) {
         // Nothing of the fleet for the whole allowance: not at all, or not any more. A fleet that is slow to finish
@@ -208,7 +211,7 @@ export class DaemonController {
 
     // A running fleet whose process is there but which did not answer one look is busy, not starting again: the
     // dashboard is not taken away for that. Three silent looks in a row are believed.
-    if (this.#intent === "none" && state === "starting" && this.#snapshot.state === "running" && verified && !probe.answering) {
+    if (this.#intent === "none" && state === "starting" && this.#snapshot.state === "running" && present && !probe.answering) {
       this.#silentStreak += 1;
       if (this.#silentStreak < 3) state = "running";
     } else {
@@ -239,7 +242,8 @@ export class DaemonController {
 
   /**
    * Stop needs this fleet's own process proven, and its pid file written: that file is what `fleet stop` acts on.
-   * Something answering on the fleet's address is not enough, and neither is a process id.
+   * Something answering on the fleet's address is not enough, neither is a process id, and neither is a fleet
+   * process that merely holds the lock (a candidate).
    */
   #stopGeneration(): string | null {
     const fleet = this.#lastProbe?.fleet;

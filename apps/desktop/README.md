@@ -22,21 +22,30 @@ Plan and reasons for Electron: task board card M-5204. This folder is M1 (S-423)
 ## Which process is the fleet
 
 A process id proves nothing: after a crash, the number in a leftover `fleet.pid` can belong to any program, and
-`fleet stop` signals whatever number is there. So the shell proves the fleet the way AgEnD does for its own lock
-(`src/fleet-lock.ts`, `src/update-check.ts`). All of these must hold at the moment of the look:
+`fleet stop` signals whatever number is there. So the shell proves the fleet. All of these must hold at the moment of
+the look:
 
-- `fleet.lock` is a fleet's record (not an update's or the setup page's), and names a living process of this person;
-- that process's command line is a fleet start;
-- the process is not younger than the lock, so it is the one that wrote it and not a later program with the same id;
-- `fleet.pid`, when it exists, names the same process.
+- `fleet.lock` is a fleet's record (not an update's or the setup page's) and names a living process of this person;
+- that process's command line is a fleet start, as AgEnD checks its own lock (`src/fleet-lock.ts`);
+- `fleet.pid`, when it exists, names the same process;
+- and the process is tied to this fleet: it holds the listening socket on the fleet's address, or this shell started
+  it itself and it is still running. Once tied, the same lock record and process stay tied.
 
-Then one more thing before anything is sent to the fleet's address: that this very process holds the listening
-socket on it. The web token and the session cookie go only to an address for which that is proven, by a look taken
-immediately before.
+No clock is compared: a laptop's clock jumps when it wakes up, and a proof must not fail for that.
 
-When something is there and this cannot be proven, the shell says "Cannot confirm" with the reason, offers neither
-Start nor Stop, and opens no dashboard. When the leftover files clearly belong to a fleet that is gone (the id is now
-some other program), they are ignored and Start works.
+The web token and the session cookie go only to an address whose listening socket that process holds, proven by a
+look taken immediately before. Stop is sent only for a fleet proven this way, and the proof is taken once more right
+before the command.
+
+What the shell shows when this does not hold:
+
+- **Starting**, without Start or Stop: a fleet process holds the lock and nothing listens yet (someone else is
+  starting it).
+- **Not this fleet**: something answers on the fleet's address and it is not the process that holds the lock.
+- **Cannot confirm**, with the reason: something holds the folder that cannot be shown to be a fleet, or this system
+  cannot tell who listens. Neither Start nor Stop, and no dashboard.
+- When the leftover files clearly belong to a fleet that is gone (the id is now some other program), they are
+  ignored and Start works.
 
 ## Layout
 

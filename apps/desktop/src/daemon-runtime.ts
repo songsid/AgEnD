@@ -16,14 +16,24 @@ import type { Secret } from "./secret.js";
 /**
  * Whether this fleet's own process is there, as far as it can be proven.
  *
- * A process id alone proves nothing: after a crash the id in a stale file can belong to any program. So "verified"
- * means every one of these held at the moment of the look: the fleet's lock names a fleet, the process it names is
- * alive, that process's command line is a fleet start, and the process is not younger than the lock (a program that
- * got the id later would be).
+ * A process id alone proves nothing: after a crash the id in a leftover file can belong to any program. "verified"
+ * means all of this held at the moment of the look:
+ *   - the fleet's lock is a fleet's record and names a living process of this person;
+ *   - that process's command line is a fleet start;
+ *   - the pid file, when there is one, names the same process;
+ *   - and the process is tied to THIS fleet: it holds the listening socket on the fleet's address, or this shell
+ *     started it for this folder itself, or it is the same lock record and process that was tied that way before.
+ * No clock is compared anywhere: wall clocks jump (a laptop waking up), and a proof must not fail for that.
  */
 export type FleetPresence =
   /** Nothing of this fleet runs: no lock and no pid file, or the process they name is gone or is some other program. */
   | { kind: "absent" }
+  /**
+   * A fleet-start process holds this folder's lock, but nothing ties it to this fleet yet: nothing listens on the
+   * fleet's address so far (a fleet that someone else just started), or this system cannot tell who listens.
+   * It is not proven, so it is neither stopped nor sent anything.
+   */
+  | { kind: "candidate"; pid: number; generation: string }
   | {
       kind: "verified";
       pid: number;
@@ -32,7 +42,7 @@ export type FleetPresence =
       /** The fleet has also written its `fleet.pid`, which is what `fleet stop` acts on. */
       pidFile: boolean;
     }
-  /** Something holds the folder and it cannot be proven to be this fleet. `reason` is one sentence for the person. */
+  /** Something holds the folder and it cannot be proven to be a fleet at all. `reason` is one sentence for the person. */
   | { kind: "unknown"; reason: string };
 
 /** What one look at the daemon found. */
@@ -43,9 +53,9 @@ export interface DaemonProbe {
   startupComplete: boolean;
   fleet: FleetPresence;
   /**
-   * Whether the program listening on the fleet's address is the verified fleet process itself: true, false, or null
-   * when this system gives no way to tell. Null also when nothing answers or the fleet is not verified. The web
-   * token is only ever sent to an address for which this is true.
+   * Whether the program listening on the fleet's address is the process that holds the fleet's lock: true, false, or
+   * null when this system gives no way to tell. Null also when nothing answers or nothing holds the lock. The web
+   * token and the session cookie are only ever sent to an address for which this is true.
    */
   listenerIsFleet: boolean | null;
 }

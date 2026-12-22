@@ -13,8 +13,8 @@ const CONFIG: LocalRuntimeConfig = { kind: "local", agendHome: HOME, agendComman
 
 const FLEET_PID = 4242;
 const FLEET_CMD = `${NODE} ${ENTRY} fleet start`;
-const LOCKED_AT = Date.parse("2026-12-01T10:00:05.000Z");
-const lock = (over: Record<string, unknown> = {}): string => JSON.stringify({ pid: FLEET_PID, nonce: "a1".repeat(16), createdAt: new Date(LOCKED_AT).toISOString(), role: "fleet", ...over }) + "\n";
+const GEN = "a1".repeat(16);
+const lock = (over: Record<string, unknown> = {}): string => JSON.stringify({ pid: FLEET_PID, nonce: GEN, createdAt: "2026-12-01T10:00:05.000Z", role: "fleet", ...over }) + "\n";
 
 interface Recorded {
   runs: Array<{ file: string; args: string[]; env: Record<string, string> }>;
@@ -25,8 +25,8 @@ interface Recorded {
 interface Options {
   /** Files of the fleet's folder by name; `undefined` removes a default, an Error makes the read fail with it. */
   files?: Record<string, string | Error | undefined>;
-  /** Living processes: pid → command line and start time. */
-  processes?: Record<number, { cmd: string; started: number | null }>;
+  /** Living processes: pid → command line ("" for one that cannot be inspected). */
+  processes?: Record<number, string>;
   select?: ExecResult;
   stop?: ExecResult;
   respond?: (url: string) => LoopbackResponse;
@@ -36,12 +36,19 @@ interface Options {
   /** Runs when the launcher is asked: lets a test change the world between the look and the command. */
   onSelect?: (world: World) => void;
 }
-interface World { deps: LocalRuntimeDeps; seen: Recorded; files: Record<string, string | Error | undefined>; processes: Record<number, { cmd: string; started: number | null }>; listener: { owned: boolean | null } }
+interface World {
+  deps: LocalRuntimeDeps; seen: Recorded; files: Record<string, string | Error | undefined>; processes: Record<number, string>;
+  listener: { owned: boolean | null };
+  /** Whether anything answers HTTP on the fleet's address; a test can switch it off between looks. */
+  net: { up: boolean };
+  /** Ends the process the shell started, as its exit would. */
+  childExit: () => void;
+}
 
-/** A fleet that is up: lock, pid file, a living fleet-start process that started before the lock, and the listener is its own. */
+/** A fleet that is up: lock, pid file, a living fleet-start process, and the listening socket is that process's own. */
 const RUNNING: Options = {
   files: { "fleet.lock": lock(), "fleet.pid": `${FLEET_PID}\n` },
-  processes: { [FLEET_PID]: { cmd: FLEET_CMD, started: LOCKED_AT - 3000 } },
+  processes: { [FLEET_PID]: FLEET_CMD },
   respond: () => json(200, { status: "ok", startupComplete: true }),
   listener: true,
 };
@@ -51,7 +58,7 @@ function harness(options: Options = {}): World {
   const processes = { ...options.processes };
   const seen: Recorded = { runs: [], spawns: [], requests: [] };
   const listener = { owned: options.listener === undefined ? null : options.listener };
-  const world = { seen, files, processes, listener } as World;
+  const world = { seen, files, processes, listener, net: { up: true }, childExit: () => { /* set by start */ } } as World;
   world.deps = {
     run: async (file, args, { env }) => {
       seen.runs.push({ file, args: [...args], env });
@@ -63,7 +70,7 @@ function harness(options: Options = {}): World {
     },
     spawnDetached: (file, args, { env, cwd, logPath }) => {
       seen.spawns.push({ file, args: [...args], env, cwd, logPath });
-      return { pid: FLEET_PID, exited: new Promise(() => { /* still running */ }) };
+      return { pid: FLEET_PID, exited: new Promise(resolve => { world.childExit = () => resolve({ code: 0, signal: null }); }) };
     },
     readFile: path => {
       assert.ok(path.startsWith(`${HOME}/`), `read outside the fleet's folder: ${path}`);
@@ -75,12 +82,11 @@ function harness(options: Options = {}): World {
     exists: path => path === HOME || files[path.slice(HOME.length + 1)] !== undefined,
     realpath: options.realpath ?? (path => path),
     isAlive: pid => pid in processes,
-    commandLine: pid => processes[pid]?.cmd ?? "",
-    startTimeMs: pid => processes[pid]?.started ?? null,
+    commandLine: pid => processes[pid] ?? "",
     listenerOwnedBy: () => listener.owned,
     request: async (url, init) => {
       seen.requests.push({ url, method: init.method ?? "GET", headers: { ...init.headers } });
-      if (!options.respond) throw Object.assign(new Error("ConnectionError"), { name: "ConnectionError" });
+      if (!options.respond || !world.net.up) throw Object.assign(new Error("ConnectionError"), { name: "ConnectionError" });
       return options.respond(url);
     },
     ownExecutable: options.ownExecutable ?? "/opt/AgEnD Desktop/electron",
@@ -167,14 +173,59 @@ test("a fleet command line is told by AgEnD's own rule", () => {
   for (const no of ["", "Xvfb :99 -screen 0 1280x860x24", "node server.js", `${NODE} ${ENTRY} fleet stop`, "vim fleet start notes.txt", `${NODE} ${ENTRY} web`]) assert.ok(!isFleetStartCommandLine(no), no);
 });
 
-test("the fleet's process is verified only when lock, process, command line and age all agree", async () => {
-  assert.deepEqual(await presence(RUNNING), { kind: "verified", pid: FLEET_PID, generation: "a1".repeat(16), pidFile: true });
-  // Just started: the lock is taken before the pid file is written.
-  assert.deepEqual(await presence({ ...RUNNING, files: { "fleet.lock": lock() } }), { kind: "verified", pid: FLEET_PID, generation: "a1".repeat(16), pidFile: false });
+test("a lock holder is this fleet only when something ties it to the fleet: its listening socket, or this shell's own start", async () => {
+  // It holds the listening socket on the fleet's address.
+  assert.deepEqual(await presence(RUNNING), { kind: "verified", pid: FLEET_PID, generation: GEN, pidFile: true });
+  assert.deepEqual(await presence({ ...RUNNING, files: { "fleet.lock": lock() } }), { kind: "verified", pid: FLEET_PID, generation: GEN, pidFile: false });
   // A record without a role is a fleet's.
   assert.equal((await presence({ ...RUNNING, files: { "fleet.lock": lock({ role: undefined }), "fleet.pid": `${FLEET_PID}` } })).kind, "verified");
-  // Clock rounding: a process may seem to have started a moment after its own lock.
-  assert.equal((await presence({ ...RUNNING, processes: { [FLEET_PID]: { cmd: FLEET_CMD, started: LOCKED_AT + 1500 } } })).kind, "verified");
+
+  // A fleet-start process holds the lock and nothing ties it to this fleet: a candidate, not proven.
+  const candidate = { kind: "candidate", pid: FLEET_PID, generation: GEN };
+  assert.deepEqual(await presence({ ...RUNNING, respond: undefined }), candidate, "nothing listens yet");
+  assert.deepEqual(await presence({ ...RUNNING, listener: false }), candidate, "another program holds the address");
+  assert.deepEqual(await presence({ ...RUNNING, listener: null }), candidate, "this system cannot tell who listens");
+});
+
+test("the process this shell started is its fleet from the first moment, until that process ends", async () => {
+  const world = harness({ ...RUNNING, respond: undefined, files: { "fleet.lock": lock() } });
+  const runtime = runtimeWith(world);
+  assert.equal((await runtime.probe()).fleet.kind, "candidate");
+  await runtime.start();            // the fake start "spawns" the process the lock names
+  assert.deepEqual((await runtime.probe()).fleet, { kind: "verified", pid: FLEET_PID, generation: GEN, pidFile: false });
+  // Another process holding the lock is not the one this shell started.
+  world.files["fleet.lock"] = lock({ pid: 5555 });
+  world.processes[5555] = FLEET_CMD;
+  assert.equal((await runtime.probe()).fleet.kind, "candidate");
+  world.files["fleet.lock"] = lock();
+  assert.equal((await runtime.probe()).fleet.kind, "verified");
+  // The child ended (a hand-over to a service, or a fleet that stopped): its id may now be anyone's.
+  world.childExit();
+  await new Promise(resolve => setImmediate(resolve));
+  world.files["fleet.lock"] = lock({ nonce: "d4".repeat(16) });
+  assert.equal((await runtime.probe()).fleet.kind, "candidate");
+});
+
+test("once tied, the same lock record and process stay this fleet through a look that gets no answer", async () => {
+  const world = harness(RUNNING);
+  const runtime = runtimeWith(world);
+  assert.equal((await runtime.probe()).fleet.kind, "verified");
+  world.net.up = false;             // a busy fleet: one look times out
+  assert.deepEqual(await runtime.probe().then(look => [look.answering, look.fleet.kind]), [false, "verified"]);
+  // A different lock record is a different fleet process: nothing carries over to it.
+  world.files["fleet.lock"] = lock({ nonce: "b2".repeat(16) });
+  assert.equal((await runtime.probe()).fleet.kind, "candidate");
+  // And once the tie is lost it is not remembered: the old record coming back does not restore it.
+  world.files["fleet.lock"] = lock();
+  assert.equal((await runtime.probe()).fleet.kind, "candidate");
+  world.net.up = true;
+  assert.equal((await runtime.probe()).fleet.kind, "verified");
+  // Gone, then the same id as another program: absent, and the tie is dropped.
+  world.processes[FLEET_PID] = "sleep 600";
+  assert.equal((await runtime.probe()).fleet.kind, "absent");
+  world.processes[FLEET_PID] = FLEET_CMD;
+  world.net.up = false;
+  assert.equal((await runtime.probe()).fleet.kind, "candidate");
 });
 
 test("nothing of the fleet: no files, leftovers of a fleet that is gone, or an id that another program got", async () => {
@@ -184,28 +235,26 @@ test("nothing of the fleet: no files, leftovers of a fleet that is gone, or an i
     ["pid file of a dead process", { files: { "fleet.pid": "4242" } }],
     ["garbage in the pid file", { files: { "fleet.pid": "abc" } }],
     // The stale-file case of both reviews: the number is alive again, as some unrelated program.
-    ["stale pid file, the id is now another program", { files: { "fleet.pid": "4242" }, processes: { 4242: { cmd: "Xvfb :99 -screen 0 1280x860x24", started: LOCKED_AT + 60_000 } } }],
-    ["stale lock and pid file, the id is now another program", { files: RUNNING.files, processes: { 4242: { cmd: "/usr/bin/python3 server.py", started: LOCKED_AT + 60_000 } } }],
-    ["stale lock, pid file names a second unrelated program", { files: { "fleet.lock": lock(), "fleet.pid": "5555" }, processes: { 5555: { cmd: "sleep 600", started: 1 } } }],
+    ["stale pid file, the id is now another program", { files: { "fleet.pid": "4242" }, processes: { 4242: "Xvfb :99 -screen 0 1280x860x24" } }],
+    ["stale lock and pid file, the id is now another program", { files: RUNNING.files, processes: { 4242: "/usr/bin/python3 server.py" } }],
+    ["the same, with that program answering on the fleet's address", { files: RUNNING.files, processes: { 4242: "/usr/bin/python3 server.py" }, respond: RUNNING.respond, listener: true }],
+    ["stale lock, pid file names a second unrelated program", { files: { "fleet.lock": lock(), "fleet.pid": "5555" }, processes: { 5555: "sleep 600" } }],
   ];
   for (const [what, options] of absent) assert.deepEqual(await presence(options), { kind: "absent" }, what);
 });
 
-test("anything that cannot be proven to be this fleet is unknown, with a reason, and never verified", async () => {
-  const younger = { [FLEET_PID]: { cmd: FLEET_CMD, started: LOCKED_AT + 2001 } };
+test("what cannot be shown to be a fleet at all is unknown, with a reason, and never verified", async () => {
   const unknown: Array<[string, Options, RegExp]> = [
-    ["a fleet-start process younger than the lock (another fleet got the id)", { ...RUNNING, processes: younger }, /started after the lock/],
-    ["the lock's process cannot be inspected", { ...RUNNING, processes: { [FLEET_PID]: { cmd: "", started: LOCKED_AT - 1 } } }, /cannot be inspected/],
-    ["its start time cannot be read", { ...RUNNING, processes: { [FLEET_PID]: { cmd: FLEET_CMD, started: null } } }, /started cannot be read/],
-    ["the lock has no readable date", { ...RUNNING, files: { "fleet.lock": lock({ createdAt: "soon" }), "fleet.pid": "4242" } }, /started cannot be read/],
+    ["the lock's process cannot be inspected", { ...RUNNING, processes: { [FLEET_PID]: "" } }, /cannot be inspected/],
     ["the lock is not JSON", { ...RUNNING, files: { "fleet.lock": "{", "fleet.pid": "4242" } }, /not a lock/],
+    ["the lock is not an object", { ...RUNNING, files: { "fleet.lock": "[1]", "fleet.pid": "4242" } }, /not a lock/],
     ["the lock has no nonce", { ...RUNNING, files: { "fleet.lock": lock({ nonce: undefined }) } }, /not a lock/],
     ["the lock's pid is not a process id", { ...RUNNING, files: { "fleet.lock": lock({ pid: 1 }) } }, /not a lock/],
     ["an update holds the folder", { ...RUNNING, files: { "fleet.lock": lock({ role: "update" }) } }, /update holds/],
     ["the setup page holds the folder", { ...RUNNING, files: { "fleet.lock": lock({ role: "setup-host" }) } }, /setup holds/],
-    ["lock and pid file name two fleet-like programs", { ...RUNNING, files: { "fleet.lock": lock(), "fleet.pid": "5555" }, processes: { ...RUNNING.processes, 5555: { cmd: FLEET_CMD, started: 1 } } }, /different programs/],
+    ["lock and pid file name two fleet-like programs", { ...RUNNING, files: { "fleet.lock": lock(), "fleet.pid": "5555" }, processes: { ...RUNNING.processes, 5555: FLEET_CMD } }, /different programs/],
     ["a pid file naming a fleet-like program, with no lock", { files: { "fleet.pid": "4242" }, processes: RUNNING.processes }, /lock is missing/],
-    ["a pid file naming a program that cannot be inspected, with no lock", { files: { "fleet.pid": "4242" }, processes: { 4242: { cmd: "", started: 1 } } }, /lock is missing/],
+    ["a pid file naming a program that cannot be inspected, with no lock", { files: { "fleet.pid": "4242" }, processes: { 4242: "" } }, /lock is missing/],
     ["the lock cannot be read", { ...RUNNING, files: { "fleet.lock": Object.assign(new Error("EACCES"), { code: "EACCES" }), "fleet.pid": "4242" } }, /cannot be read/],
     ["the pid file cannot be read", { ...RUNNING, files: { "fleet.lock": lock(), "fleet.pid": Object.assign(new Error("EIO"), { code: "EIO" }) } }, /cannot be read/],
   ];
@@ -227,30 +276,30 @@ test("a probe tells answering from ready, and says whether the listener is the v
   for (const respond of [() => json(200, { startupComplete: "true" }), () => json(200, { status: "ok" }), (): LoopbackResponse => ({ status: 200, text: "<html>" })]) {
     assert.equal((await runtimeWith(harness({ ...RUNNING, respond })).probe()).startupComplete, false);
   }
-  // Whose listener it is: asked only about a verified fleet that answers; "no" and "cannot tell" are passed on as they are.
+  // Whose listener it is: asked only about the lock's holder, and only when something answers; "no" and "cannot tell" are passed on as they are.
   assert.equal((await runtimeWith(harness({ ...RUNNING, listener: false })).probe()).listenerIsFleet, false);
   assert.equal((await runtimeWith(harness({ ...RUNNING, listener: null })).probe()).listenerIsFleet, null);
   assert.equal((await runtimeWith(harness({ ...RUNNING, respond: undefined })).probe()).listenerIsFleet, null);
-  const squatter = await runtimeWith(harness({ respond: RUNNING.respond, listener: true, files: { "fleet.pid": "4242" }, processes: { 4242: { cmd: "python3 -m http.server", started: 1 } } })).probe();
+  const squatter = await runtimeWith(harness({ respond: RUNNING.respond, listener: true, files: { "fleet.pid": "4242" }, processes: { 4242: "python3 -m http.server" } })).probe();
   assert.deepEqual([squatter.answering, squatter.fleet.kind, squatter.listenerIsFleet], [true, "absent", null]);
 });
 
 test("stop asks this fleet to stop through its own CLI, and reports a refusal in one line", async () => {
   const ok = harness(RUNNING);
-  assert.deepEqual(await runtimeWith(ok).stop("a1".repeat(16)), { ok: true, message: "" });
+  assert.deepEqual(await runtimeWith(ok).stop(GEN), { ok: true, message: "" });
   const stop = ok.seen.runs.at(-1)!;
   assert.deepEqual([stop.file, ...stop.args], [NODE, ENTRY, "fleet", "stop"]);
   assert.equal(stop.env.AGEND_HOME, HOME);
 
   const refused = harness({ ...RUNNING, stop: { code: 1, stdout: "", stderr: "\nRefusing: this is a fleet agent session\nmore\n" } });
-  assert.deepEqual(await runtimeWith(refused).stop("a1".repeat(16)), { ok: false, message: "Refusing: this is a fleet agent session" });
+  assert.deepEqual(await runtimeWith(refused).stop(GEN), { ok: false, message: "Refusing: this is a fleet agent session" });
   const silent = harness({ ...RUNNING, stop: { code: null, stdout: "", stderr: "" } });
-  assert.deepEqual(await runtimeWith(silent).stop("a1".repeat(16)), { ok: false, message: "The stop command failed" });
+  assert.deepEqual(await runtimeWith(silent).stop(GEN), { ok: false, message: "The stop command failed" });
 });
 
 test("stop sends nothing unless the same verified fleet is still there at the last moment", async () => {
   const sentStop = (world: World): number => world.seen.runs.filter(run => run.args.includes("stop")).length;
-  const nothingSent = async (what: string, options: Options, generation = "a1".repeat(16)): Promise<void> => {
+  const nothingSent = async (what: string, options: Options, generation = GEN): Promise<void> => {
     const world = harness(options);
     const outcome = await runtimeWith(world).stop(generation);
     assert.equal(outcome.ok, false, what);
@@ -258,16 +307,20 @@ test("stop sends nothing unless the same verified fleet is still there at the la
     assert.equal(sentStop(world), 0, what);
   };
   // The case both reviews reproduced: a stale pid file whose number is some unrelated living program.
-  await nothingSent("stale pid file, unrelated live process, no lock", { files: { "fleet.pid": "4242" }, processes: { 4242: { cmd: "Xvfb :99", started: 1 } } });
-  await nothingSent("stale lock and pid file, unrelated live process", { files: RUNNING.files, processes: { 4242: { cmd: "Xvfb :99", started: 1 } } });
+  await nothingSent("stale pid file, unrelated live process, no lock", { files: { "fleet.pid": "4242" }, processes: { 4242: "Xvfb :99" } });
+  await nothingSent("stale lock and pid file, unrelated live process", { files: RUNNING.files, processes: { 4242: "Xvfb :99" } });
+  await nothingSent("the same, with something answering on the fleet's address", { files: RUNNING.files, processes: { 4242: "python3 -m http.server" }, respond: RUNNING.respond, listener: true });
   await nothingSent("nothing there at all", {});
-  await nothingSent("unknown ownership", { ...RUNNING, processes: { [FLEET_PID]: { cmd: "", started: 1 } } });
+  await nothingSent("a process that cannot be inspected", { ...RUNNING, processes: { [FLEET_PID]: "" } });
+  await nothingSent("a fleet-like lock holder that nothing ties to this fleet", { ...RUNNING, respond: undefined });
+  await nothingSent("a fleet-like lock holder while another program holds the address", { ...RUNNING, listener: false });
   await nothingSent("verified, but the pid file is not written yet", { ...RUNNING, files: { "fleet.lock": lock() } });
   await nothingSent("verified, but another generation than the one the person was shown", RUNNING, "b2".repeat(16));
   // Replaced while the launcher was being asked: the fleet restarted, so the lock carries a new generation.
   await nothingSent("replaced during launcher selection", { ...RUNNING, onSelect: world => { world.files["fleet.lock"] = lock({ nonce: "c3".repeat(16) }); } });
   await nothingSent("gone during launcher selection", { ...RUNNING, onSelect: world => { delete world.processes[FLEET_PID]; } });
-  await nothingSent("its id taken by another program during launcher selection", { ...RUNNING, onSelect: world => { world.processes[FLEET_PID] = { cmd: "sleep 600", started: LOCKED_AT + 90_000 }; } });
+  await nothingSent("its id taken by another program during launcher selection", { ...RUNNING, onSelect: world => { world.processes[FLEET_PID] = "sleep 600"; } });
+  await nothingSent("its pid file gone during launcher selection", { ...RUNNING, onSelect: world => { world.files["fleet.pid"] = undefined; } });
 });
 
 test("a sign-in code is asked for with the token in a header, only from the proven fleet, and comes back wrapped", async () => {
@@ -287,12 +340,12 @@ test("the token is never sent to an address that is not proven to be this fleet'
   const answering = (): LoopbackResponse => json(200, { status: "ok", startupComplete: true, code: "AB12-cd34" });
   const cases: Array<[string, Options]> = [
     // Both reviews' case: a stale pid file, its number alive as another program, and something answering on the port.
-    ["stale pid file, live unrelated process, a program answering", { respond: answering, listener: true, files: { "fleet.pid": "4242" }, processes: { 4242: { cmd: "python3 -m http.server 29411", started: 1 } } }],
-    ["stale lock and pid file, live unrelated process", { respond: answering, listener: true, files: RUNNING.files, processes: { 4242: { cmd: "python3 -m http.server 29411", started: 1 } } }],
+    ["stale pid file, live unrelated process, a program answering", { respond: answering, listener: true, files: { "fleet.pid": "4242" }, processes: { 4242: "python3 -m http.server 29411" } }],
+    ["stale lock and pid file, live unrelated process", { respond: answering, listener: true, files: RUNNING.files, processes: { 4242: "python3 -m http.server 29411" } }],
     ["nothing of the fleet, a program answering", { respond: answering, listener: true }],
-    ["the fleet's process cannot be inspected", { ...RUNNING, respond: answering, processes: { [FLEET_PID]: { cmd: "", started: 1 } } }],
-    ["the fleet is verified but another program holds the port", { ...RUNNING, respond: answering, listener: false }],
-    ["the fleet is verified but this system cannot tell who listens", { ...RUNNING, respond: answering, listener: null }],
+    ["the lock's process cannot be inspected", { ...RUNNING, respond: answering, processes: { [FLEET_PID]: "" } }],
+    ["a fleet process holds the lock but another program holds the port", { ...RUNNING, respond: answering, listener: false }],
+    ["a fleet process holds the lock but this system cannot tell who listens", { ...RUNNING, respond: answering, listener: null }],
     ["nothing answers", { ...RUNNING, respond: undefined }],
   ];
   for (const [what, options] of cases) {
