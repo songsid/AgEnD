@@ -498,7 +498,10 @@ describe("work in flight is owned: suspend, resume and a stream back live let go
     expect(seen).toEqual([]);
     w.releaseAt(1, snapOf({ messages: [{ id: "B-NEW" }] }));
     await vi.advanceTimersByTimeAsync(0);
-    expect(seen).toEqual(["B-NEW", "LIVE"]);
+    expect(seen, "M-5148: B was asked before the stream listened; LIVE waits for the read after it").toEqual(["B-NEW"]);
+    w.releaseAt(2, snapOf({ messages: [{ id: "B-NEWER" }] }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(seen).toEqual(["B-NEW", "B-NEWER", "LIVE"]);
     s.close();
   });
 

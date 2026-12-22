@@ -93,6 +93,10 @@ export function createStream(opts) {
   const wall = () => (typeof env.wallNow === "function" ? env.wallNow() : Date.now());
   let heardAt = 0, hiddenAt = null, returnTimer = null, streamSpoke = false;
   const heard = () => { heardAt = wall(); };
+  // Prism on #5750: a reconnected stream says nothing of what came before it listened. A read that began after it did is
+  // owed (this names the listening it is owed for; 0: none): until one succeeds a live message never moves the cursor —
+  // the next read would start past the hole — and no catch-up is done.
+  let owed = 0, listenings = 0;
   let polling = null, pollAgain = false, pollSeq = 0;   // the poll in flight, whether another was asked for meanwhile
   let held = null;                                // live events held while a catch-up read is in flight
   let catching = null, retryTimer = null, retryWake = null;
@@ -134,16 +138,17 @@ export function createStream(opts) {
       if (held.length < MAX_HELD) held.push([name, data, cursor, extra]); else held.overflow = true;
       return;
     }
-    if (cursor) state.cursor = cursor;
+    if (cursor && !owed) state.cursor = cursor;
     emit(name, data, extra);
     // A full set of open prompts arrives on every (re)connect: whatever a failed catch-up missed is current again.
-    if (name === "prompts" && (state.hydration === "failed" || state.hydration === "retrying") && !catching) setHydration("ok");
+    // Not while a read is still owed: the prompts are current then, the messages are not.
+    if (name === "prompts" && !owed && (state.hydration === "failed" || state.hydration === "retrying") && !catching) setHydration("ok");
   }
   function release() {
     const list = held;
     held = null;
     if (!list) return false;
-    for (const [name, data, cursor, extra] of list) { if (cursor) state.cursor = cursor; emit(name, data, extra); }
+    for (const [name, data, cursor, extra] of list) { if (cursor && !owed) state.cursor = cursor; emit(name, data, extra); }
     return !!list.overflow;
   }
 
@@ -160,7 +165,7 @@ export function createStream(opts) {
    */
   function pollOnce(opts = {}) {
     if (polling) { if (!opts.join) pollAgain = true; return polling; }
-    const mine = ++pollSeq, ep = readEpoch;
+    const mine = ++pollSeq, ep = readEpoch, pays = owed;
     let status = 0;                                  // this read's HTTP status — its own, never another read's
     flushStatus();                                   // a status that came before this read is older than its snapshot
     if (sse && !held) held = [];
@@ -206,7 +211,10 @@ export function createStream(opts) {
       if (closed) { held = null; return { ok: false, overflow: false, status }; }
       // #1580: the session ended, whichever read heard it — everything stops here, queued work included.
       if (status === 401) { held = null; end(); return { ok: false, overflow: false, status }; }
-      const overflow = release();
+      if (ok && pays === owed) owed = 0;
+      // Read, but begun before the stream listened: the catch-up reads once more now, and what came live waits for that
+      // read too (so nothing newer is shown before what it brings). After a failed read it is delivered, as ever.
+      const overflow = ok && owed && catching ? false : release();
       // Live events were dropped: what they changed is recovered by catching up — inside its lifecycle, so a failed
       // recovery read is retried and shown, never taken for done (#1425 review). A catch-up awaiting this read loops.
       if (overflow && !catching) catchUp();
@@ -219,6 +227,7 @@ export function createStream(opts) {
   function cancelWork() {
     pendingStatus = null;                            // a page let go of (suspend, end, close) draws no waiting status
     readEpoch++; epoch++;
+    owed = 0;                                        // the cursor stands where the last read left it; a new stream owes anew
     pollSeq++; polling = null; pollAgain = false; held = null;
     env.clearTimeout(retryTimer); retryTimer = null;
     const wake = retryWake; retryWake = null;
@@ -285,9 +294,8 @@ export function createStream(opts) {
         let data;
         try { data = JSON.parse(e.data); } catch { return; }
         heard();
-        // A read already out (M-5148: the return's own) began before this stream listened: one more follows it, so nothing
-        // said between the two is missed.
-        if (!spoke) { spoke = streamSpoke = true; alive(); if (again) { if (polling) pollOnce(); catchUp(); } }
+        // A read already out (M-5148: the return's own) began before this stream listened: it does not pay what is owed.
+        if (!spoke) { spoke = streamSpoke = true; alive(); if (again) { owed = ++listenings; catchUp(); } }
         else alive();
         // #1823: a clock reading is about now, not about order: it is never held behind a catch-up (it would be stale).
         if (name === "clock") { emit(name, data); return; }
@@ -398,6 +406,7 @@ export function createStream(opts) {
         // A poll already on its way will do (its answer reaches the listener that just attached); nothing is queued.
         const { ok, overflow } = await pollOnce({ join: true });
         if (closed || ep !== readEpoch) return done(false);   // let go of (suspend, end — a 401 — or close): no retry
+        if (ok && owed) continue;                        // it began before the stream listened: the next one counts
         if (ok && !overflow) return done(true, "ok");
         if (ok) {
           // Read, but live events were dropped meanwhile: not done until a read without that succeeds. At once (nothing
