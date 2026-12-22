@@ -168,14 +168,37 @@ test("a start command that ends cleanly is a hand-over, not a failure; silence a
   assert.deepEqual(await controller.refresh().then(s => [s.state, s.detail]), ["running", ""]);
 });
 
-test("a fleet that answered once is not timed out while it finishes starting", async () => {
+test("a fleet that is slow to finish starting is never timed out; one that went silent again is, counted from its last sign of life", async () => {
   const { runtime, controller, clock } = setup();
   await controller.begin();
   await controller.start();
   runtime.now = BOOTING;
+  clock.t = 500;
   await controller.refresh();
   clock.t = 60_000;
   assert.deepEqual(await controller.refresh().then(s => [s.state, s.detail]), ["starting", ""]);
+  // It stops answering without ever finishing (a service that gave up, say).
+  runtime.now = DOWN;
+  clock.t = 60_900;
+  assert.equal((await controller.refresh()).state, "starting");
+  clock.t = 61_100;
+  const gone = await controller.refresh();
+  assert.equal(gone.state, "failed");
+  assert.match(gone.detail, /did not answer/);
+});
+
+test("the allowance for a start is counted from the last sign of life, not from the press", async () => {
+  const { runtime, controller, clock } = setup();
+  await controller.begin();
+  await controller.start();
+  runtime.now = SPAWNED;            // the process is there, not listening yet
+  clock.t = 900;
+  await controller.refresh();
+  runtime.now = DOWN;
+  clock.t = 1400;                   // 1400 ms after the press, 500 ms after the process was last seen
+  assert.equal((await controller.refresh()).state, "starting");
+  clock.t = 1950;
+  assert.equal((await controller.refresh()).state, "failed");
 });
 
 test("a start that cannot be run at all is reported with the runtime's own words", async () => {

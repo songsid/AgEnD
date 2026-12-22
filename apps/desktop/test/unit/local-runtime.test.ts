@@ -182,7 +182,7 @@ test("a failed sign-in request is reported without the token or anything the fle
     ["no code", { respond: () => json(200, { note: TOKEN }) }, /HTTP 200/],
     ["odd code", { respond: () => json(200, { code: `${TOKEN}` }) }, /HTTP 200/],
     ["not json", { respond: () => new Response(TOKEN, { status: 500 }) }, /HTTP 500/],
-    ["network", { respond: () => { throw new TypeError(`connect ECONNREFUSED with header ${TOKEN}`); } }, /did not answer/],
+    ["network", { respond: () => { throw new TypeError(`connect ECONNREFUSED 127.0.0.1:29411 with header ${TOKEN}`); } }, /^The fleet did not answer the sign-in request \(TypeError\)$/],
     ["no token file", { files: { [`${HOME}/web.token`]: undefined as unknown as string } }, /web token cannot be read/],
     ["empty token file", { files: { [`${HOME}/web.token`]: "\n" } }, /web token is empty/],
   ];

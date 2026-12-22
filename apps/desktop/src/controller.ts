@@ -41,7 +41,7 @@ export interface ControllerOptions {
   /** How often the daemon is looked at while nothing is expected to change, and while something is. */
   idleIntervalMs?: number;
   busyIntervalMs?: number;
-  /** How long nothing may answer after Start before the start is called failed. */
+  /** How long a fleet that was started may show no sign of life (no answer, no process) before the start is called failed. */
   startTimeoutMs?: number;
   /** How long the fleet may keep answering after a stop command that reported success. */
   stopTimeoutMs?: number;
@@ -67,9 +67,10 @@ export class DaemonController {
   #intentSince = 0;
   /** Set when a start or stop ended badly; shown until the next action, or until the fleet's state makes it outdated. */
   #failure: { action: "start" | "stop"; message: string } | null = null;
-  /** The start command ended with an error before the fleet ever answered. */
+  /** The start command ended with an error. */
   #startExitedBadly = false;
-  #sawAnswerSinceStart = false;
+  /** When the fleet last showed any sign of life (an answer, or its process), or when the current wait began. */
+  #lastSignOfLife = 0;
   /** `foreign` is shown only when two looks in a row say so: a fleet that is stopping removes its pid file a moment before it stops answering. */
   #foreignStreak = 0;
   #snapshot: Snapshot;
@@ -138,8 +139,9 @@ export class DaemonController {
 
   #apply(probe: DaemonProbe): void {
     this.#lastProbe = probe;
-    if (probe.answering) this.#sawAnswerSinceStart = true;
-    const waited = this.#now() - this.#intentSince;
+    const now = this.#now();
+    if (probe.answering || probe.pid !== null) this.#lastSignOfLife = now;
+    const waited = now - this.#intentSince;
 
     // First, is what the shell was waiting for over?
     if (this.#intent === "starting") {
@@ -147,7 +149,9 @@ export class DaemonController {
         this.#intent = "none";
       } else if (this.#startExitedBadly && probe.pid === null) {
         this.#settle("start", `The fleet did not start. Its output is in ${this.#runtime.startLogPath}`);
-      } else if (!this.#sawAnswerSinceStart && waited > this.#startTimeoutMs) {
+      } else if (now - this.#lastSignOfLife > this.#startTimeoutMs) {
+        // Nothing of the fleet for the whole allowance: not at all, or not any more. A fleet that is slow to finish
+        // starting keeps answering, so it is never timed out here.
         this.#settle("start", `The fleet did not answer after it was started. Its output is in ${this.#runtime.startLogPath}`);
       }
     } else if (this.#intent === "stopping") {
@@ -212,7 +216,7 @@ export class DaemonController {
     this.#intentSince = this.#now();
     this.#failure = null;
     this.#startExitedBadly = false;
-    this.#sawAnswerSinceStart = false;
+    this.#lastSignOfLife = this.#intentSince;
   }
 
   #fail(action: "start" | "stop", message: string): void {
