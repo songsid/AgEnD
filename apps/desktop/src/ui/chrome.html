@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AgEnD</title>
+<link rel="stylesheet" href="chrome.css">
+</head>
+<body>
+<header id="bar">
+  <span id="title">AgEnD</span>
+  <span id="state" data-state="stopped" role="status" aria-live="polite"></span>
+  <span id="label"></span>
+  <span id="spacer"></span>
+  <button id="start" type="button" disabled></button>
+  <button id="stop" type="button" disabled></button>
+</header>
+<main id="main">
+  <p id="hint"></p>
+  <p id="detail" hidden></p>
+  <button id="retry" type="button" hidden></button>
+  <p id="note"></p>
+</main>
+<script src="chrome.js"></script>
+</body>
+</html>

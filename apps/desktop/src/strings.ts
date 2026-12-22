@@ -1,0 +1,74 @@
+/**
+ * The words of the shell's own window, in English and Traditional Chinese. The dashboard has its own.
+ * The main process picks the table from the system language and hands it to the window's page.
+ */
+import type { FleetState } from "./controller.js";
+
+export interface Strings {
+  /** BCP 47 tag of this table, for the page's `lang`. */
+  lang: string;
+  title: string;
+  state: Record<FleetState, string>;
+  hint: Record<FleetState, string>;
+  start: string;
+  stop: string;
+  closeNote: string;
+  confirmStopTitle: string;
+  confirmStopDetail: string;
+  cancel: string;
+  signinFailed: string;
+  retry: string;
+}
+
+const en: Strings = {
+  lang: "en",
+  title: "AgEnD",
+  state: {
+    stopped: "Stopped", starting: "Starting…", running: "Running", stopping: "Stopping…", foreign: "Not this fleet", failed: "Problem",
+  },
+  hint: {
+    stopped: "The fleet is not running. Start it to open the dashboard.",
+    starting: "The fleet is starting. The dashboard opens when it is ready.",
+    running: "Opening the dashboard…",
+    stopping: "The fleet is stopping.",
+    foreign: "Another program answers on this fleet's address, so Start and Stop are off.",
+    failed: "The fleet is not running.",
+  },
+  start: "Start",
+  stop: "Stop",
+  closeNote: "Closing this window does not stop the fleet.",
+  confirmStopTitle: "Stop the fleet?",
+  confirmStopDetail: "Every agent in this fleet stops working until you start it again.",
+  cancel: "Cancel",
+  signinFailed: "The dashboard could not be opened signed in.",
+  retry: "Try again",
+};
+
+const zhTW: Strings = {
+  lang: "zh-TW",
+  title: "AgEnD",
+  state: {
+    stopped: "已停止", starting: "啟動中…", running: "執行中", stopping: "停止中…", foreign: "不是這個 Fleet", failed: "發生問題",
+  },
+  hint: {
+    stopped: "Fleet 尚未啟動。啟動後會開啟儀表板。",
+    starting: "Fleet 啟動中，準備好後會開啟儀表板。",
+    running: "正在開啟儀表板…",
+    stopping: "Fleet 停止中。",
+    foreign: "這個 Fleet 的位址由其他程式回應，因此無法啟動或停止。",
+    failed: "Fleet 尚未啟動。",
+  },
+  start: "啟動",
+  stop: "停止",
+  closeNote: "關閉視窗不會停止 Fleet。",
+  confirmStopTitle: "要停止 Fleet 嗎？",
+  confirmStopDetail: "這個 Fleet 裡的所有 agent 都會停止工作，直到你再次啟動。",
+  cancel: "取消",
+  signinFailed: "無法以已登入的狀態開啟儀表板。",
+  retry: "再試一次",
+};
+
+/** `locale` as the system reports it, e.g. `zh-TW`, `zh-Hant-TW`, `en-US`. Traditional Chinese regions get zh-TW; everything else English. */
+export function stringsFor(locale: string): Strings {
+  return /^zh(?:[-_]|$)(?!.*(Hans|CN|SG))/i.test(locale) ? zhTW : en;
+}

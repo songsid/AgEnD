@@ -1,0 +1,129 @@
+/**
+ * Opens the fleet's dashboard already signed in.
+ *
+ * It is `agend web` without the browser and without the launch file (src/web-signin-link.ts): the running fleet is
+ * asked for a one-time code, and the dashboard's own sign-in page is loaded at `/signin#code=…`. That page takes the
+ * code out of the address before it does anything else, exchanges it, and goes on to `/ui`; it never displays the
+ * code, even when the exchange fails (src/ui/shared/signin.js).
+ *
+ * Where the code can and cannot be:
+ *   - it is in this process's memory, inside a `Secret`, and in the one URL handed to `loadURL`, an in-process call;
+ *   - a URL fragment is not sent to the server, so it is in no request and no server log;
+ *   - it is in no command line: nothing is started to open the page;
+ *   - Electron puts the whole URL in the error text of a failed `loadURL`, so that text is never used: a failure is
+ *     reported by Chromium's error name only;
+ *   - the view is kept hidden until its address no longer carries a code, so a screenshot of the window cannot
+ *     show one even if a later sign-in page were to display it.
+ *
+ * A dashboard that is still signed in from last time (the session cookie is kept in the shell's own profile) is
+ * opened directly, and no code is asked for.
+ */
+import { RuntimeError, type DaemonRuntime } from "./daemon-runtime.js";
+import { classifyUrl, isSigninUrl } from "./policy.js";
+import type { Secret } from "./secret.js";
+
+/** The part of Electron's `WebContents` this module uses. */
+export interface PageLike {
+  loadURL(url: string): Promise<void>;
+  getURL(): string;
+}
+
+export interface OpenDeps {
+  page: PageLike;
+  runtime: Pick<DaemonRuntime, "origin" | "issueSigninCode">;
+  /** HTTP status of `GET /auth/session` sent with the dashboard session's cookies; null when nothing answered. */
+  sessionStatus(): Promise<number | null>;
+  /** Shows or hides the dashboard view. */
+  setVisible(visible: boolean): void;
+  /** True once this open has been overtaken (the fleet stopped, the window closed): stop, and show nothing. */
+  cancelled(): boolean;
+  sleep?: (ms: number) => Promise<void>;
+  now?: () => number;
+  /** How long the sign-in page gets to exchange the code and move on. */
+  signinTimeoutMs?: number;
+}
+
+export type OpenOutcome =
+  /** The dashboard is showing, signed in: by the session it already had, or by a new code. */
+  | { kind: "open"; by: "session" | "code" }
+  /** The sign-in page is showing: the automatic sign-in did not complete, and the person can type a code there. */
+  | { kind: "signin-page" }
+  /** Nothing is showing. `message` is safe to display. */
+  | { kind: "failed"; message: string }
+  | { kind: "cancelled" };
+
+const CHROMIUM_ERROR = /^ERR_[A-Z0-9_]+$/;
+
+/** Chromium's name for a failed load (`ERR_CONNECTION_REFUSED`), or null. Never the error's text: it quotes the URL. */
+function loadErrorName(err: unknown): string | null {
+  const code = (err as { code?: unknown } | null)?.code;
+  return typeof code === "string" && CHROMIUM_ERROR.test(code) ? code : null;
+}
+
+/**
+ * `loadURL` whose failure says nothing about the URL. `ERR_ABORTED` is not a failure here: it is what a page that
+ * moves on before it finished loading looks like, and the sign-in page does exactly that.
+ */
+export async function loadQuietly(page: PageLike, url: string): Promise<void> {
+  try {
+    await page.loadURL(url);
+  } catch (err) {
+    const name = loadErrorName(err);
+    if (name === "ERR_ABORTED") return;
+    throw new RuntimeError(`The dashboard could not be loaded (${name ?? "load failed"})`);
+  }
+}
+
+const realSleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
+
+export async function openDashboard(deps: OpenDeps): Promise<OpenOutcome> {
+  const { page, runtime } = deps;
+  const origin = runtime.origin;
+  const sleep = deps.sleep ?? realSleep;
+  const now = deps.now ?? (() => performance.now());
+  const timeoutMs = deps.signinTimeoutMs ?? 20_000;
+
+  deps.setVisible(false);
+  try {
+    if (await deps.sessionStatus() === 200) {
+      if (deps.cancelled()) return { kind: "cancelled" };
+      await loadQuietly(page, `${origin}/ui`);
+      if (deps.cancelled()) return { kind: "cancelled" };
+      deps.setVisible(true);
+      return { kind: "open", by: "session" };
+    }
+    if (deps.cancelled()) return { kind: "cancelled" };
+
+    const code: Secret = await runtime.issueSigninCode();
+    if (deps.cancelled()) return { kind: "cancelled" };
+    await loadQuietly(page, `${origin}/signin#code=${encodeURIComponent(code.reveal())}`);
+
+    const deadline = now() + timeoutMs;
+    for (;;) {
+      if (deps.cancelled()) return { kind: "cancelled" };
+      const url = page.getURL();
+      if (classifyUrl(url, origin) === "dashboard" && !isSigninUrl(url, origin)) {
+        deps.setVisible(true);
+        return { kind: "open", by: "code" };
+      }
+      if (now() >= deadline) break;
+      await sleep(100);
+    }
+    // Still on the sign-in page. It may be shown only once its address carries no code any more.
+    const url = page.getURL();
+    if (classifyUrl(url, origin) === "dashboard" && !url.includes("code=")) {
+      deps.setVisible(true);
+      return { kind: "signin-page" };
+    }
+    await loadQuietly(page, "about:blank").catch(() => { /* nothing is showing either way */ });
+    return { kind: "failed", message: "The dashboard's sign-in page did not load" };
+  } catch (err) {
+    return { kind: "failed", message: err instanceof RuntimeError ? err.message : "The dashboard could not be opened" };
+  }
+}
+
+/** Takes the dashboard off the screen and out of the view, so a page of a stopped fleet is not left running in the background. */
+export async function closeDashboard(page: PageLike, setVisible: (visible: boolean) => void): Promise<void> {
+  setVisible(false);
+  await loadQuietly(page, "about:blank").catch(() => { /* already gone */ });
+}

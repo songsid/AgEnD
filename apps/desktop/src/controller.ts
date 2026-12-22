@@ -65,14 +65,16 @@ export class DaemonController {
 
   #intent: Intent = "none";
   #intentSince = 0;
-  /** Set when a start or stop ended badly; shown until the next action or until the fleet is seen running. */
-  #failure: string | null = null;
+  /** Set when a start or stop ended badly; shown until the next action, or until the fleet's state makes it outdated. */
+  #failure: { action: "start" | "stop"; message: string } | null = null;
   /** The start command ended with an error before the fleet ever answered. */
   #startExitedBadly = false;
   #sawAnswerSinceStart = false;
   /** `foreign` is shown only when two looks in a row say so: a fleet that is stopping removes its pid file a moment before it stops answering. */
   #foreignStreak = 0;
   #snapshot: Snapshot;
+  /** The last look that counted. Start and Stop are decided on it, not on the worded state. */
+  #lastProbe: DaemonProbe | null = null;
   #timer: unknown = null;
   #running = false;
   #refreshing: Promise<Snapshot> | null = null;
@@ -135,48 +137,50 @@ export class DaemonController {
   }
 
   #apply(probe: DaemonProbe): void {
+    this.#lastProbe = probe;
     if (probe.answering) this.#sawAnswerSinceStart = true;
-    let state: FleetState = deriveState(probe, this.#intent);
-    let detail = "";
+    const waited = this.#now() - this.#intentSince;
 
+    // First, is what the shell was waiting for over?
+    if (this.#intent === "starting") {
+      if (deriveState(probe, "starting") === "running") {
+        this.#intent = "none";
+      } else if (this.#startExitedBadly && probe.pid === null) {
+        this.#settle("start", `The fleet did not start. Its output is in ${this.#runtime.startLogPath}`);
+      } else if (!this.#sawAnswerSinceStart && waited > this.#startTimeoutMs) {
+        this.#settle("start", `The fleet did not answer after it was started. Its output is in ${this.#runtime.startLogPath}`);
+      }
+    } else if (this.#intent === "stopping") {
+      if (deriveState(probe, "stopping") === "stopped") {
+        this.#intent = "none";
+      } else if (waited > this.#stopTimeoutMs) {
+        this.#settle("stop", "The fleet is still running after it was asked to stop");
+      }
+    }
+
+    // Then, what this look means.
+    let state: FleetState = deriveState(probe, this.#intent);
     if (state === "foreign") {
       this.#foreignStreak += 1;
-      if (this.#foreignStreak < 2) state = this.#snapshot.state === "foreign" ? "foreign" : this.#snapshot.state;
+      if (this.#foreignStreak < 2) state = this.#snapshot.state;
     } else {
       this.#foreignStreak = 0;
     }
 
-    const waited = this.#now() - this.#intentSince;
-    if (this.#intent === "starting") {
-      if (state === "running") {
-        this.#intent = "none";
-        this.#failure = null;
-      } else if (!probe.answering && probe.pid === null && this.#startExitedBadly) {
-        this.#intent = "none";
-        this.#failure = `The fleet did not start. Its output is in ${this.#runtime.startLogPath}`;
-      } else if (!this.#sawAnswerSinceStart && waited > this.#startTimeoutMs) {
-        this.#intent = "none";
-        this.#failure = `The fleet did not answer after it was started. Its output is in ${this.#runtime.startLogPath}`;
-      }
-    } else if (this.#intent === "stopping") {
-      if (state === "stopped") {
-        this.#intent = "none";
-        this.#failure = null;
-      } else if (waited > this.#stopTimeoutMs) {
-        this.#intent = "none";
-        this.#failure = "The fleet is still running after it was asked to stop";
-      }
+    // A reason is shown for as long as it explains what is on screen: a failed start until the fleet is up after
+    // all, a failed stop until the fleet is down after all.
+    if (this.#failure !== null) {
+      const outdated = this.#failure.action === "start" ? state === "running" || state === "starting" : state === "stopped";
+      if (outdated) this.#failure = null;
     }
-    if (this.#intent === "none") {
-      state = this.#foreignStreak >= 2 ? "foreign" : deriveState(probe, "none") === "foreign" ? this.#snapshot.state : deriveState(probe, "none");
-      if (state === "running") this.#failure = null;
-    }
-    if (this.#failure !== null && (state === "stopped" || state === "running" || state === "starting")) {
-      // A failed start leaves "stopped"; a failed stop leaves the fleet as it is. Either way the reason is shown.
-      detail = this.#failure;
-      if (state === "stopped") state = "failed";
-    }
+    const detail = this.#failure?.message ?? "";
+    if (this.#failure !== null && state === "stopped") state = "failed";
     this.#publish({ state, detail, label: this.#runtime.label, origin: this.#runtime.origin });
+  }
+
+  #settle(action: "start" | "stop", message: string): void {
+    this.#intent = "none";
+    this.#failure = { action, message };
   }
 
   #publish(next: Snapshot): void {
@@ -211,16 +215,19 @@ export class DaemonController {
     this.#sawAnswerSinceStart = false;
   }
 
-  #fail(message: string): void {
+  #fail(action: "start" | "stop", message: string): void {
     this.#generation += 1;
-    this.#intent = "none";
-    this.#failure = message;
+    this.#settle(action, message);
   }
 
-  /** Start the fleet. Refused, with nothing done, unless the fleet is seen stopped right now. */
+  /**
+   * Start the fleet. Refused, with nothing done, unless a look right now finds nothing: no answer on the fleet's
+   * address and no living process in its `fleet.pid`.
+   */
   async start(): Promise<Snapshot> {
     const before = await this.refresh();
-    if (before.state !== "stopped" && before.state !== "failed") return before;
+    const probe = this.#lastProbe;
+    if (this.#intent !== "none" || probe === null || probe.answering || probe.pid !== null) return before;
     this.#setIntent("starting");
     this.#publish({ ...this.#snapshot, state: "starting", detail: "" });
     try {
@@ -232,25 +239,26 @@ export class DaemonController {
         void this.refresh();
       });
     } catch (err) {
-      this.#fail(err instanceof RuntimeError ? err.message : "The fleet could not be started");
+      this.#fail("start", err instanceof RuntimeError ? err.message : "The fleet could not be started");
     }
     return this.refresh();
   }
 
   /**
-   * Stop the fleet this shell is pointed at. Refused, with nothing done, unless that fleet is seen running or
-   * starting right now: never when something else answers on its address.
+   * Stop the fleet this shell is pointed at. Refused, with nothing done, unless a look right now finds that fleet's
+   * own process alive. Something answering on its address is not enough: that may be another program.
    */
   async stop(): Promise<Snapshot> {
     const before = await this.refresh();
-    if (before.state !== "running" && before.state !== "starting") return before;
+    const probe = this.#lastProbe;
+    if (this.#intent === "stopping" || probe === null || probe.pid === null) return before;
     this.#setIntent("stopping");
     this.#publish({ ...this.#snapshot, state: "stopping", detail: "" });
     try {
       const outcome = await this.#runtime.stop();
-      if (!outcome.ok) this.#fail(outcome.message);
+      if (!outcome.ok) this.#fail("stop", outcome.message);
     } catch (err) {
-      this.#fail(err instanceof RuntimeError ? err.message : "The fleet could not be stopped");
+      this.#fail("stop", err instanceof RuntimeError ? err.message : "The fleet could not be stopped");
     }
     return this.refresh();
   }

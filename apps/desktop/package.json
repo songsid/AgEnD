@@ -13,8 +13,8 @@
     "build": "node scripts/build.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "start": "npm run build && electron .",
-    "test": "npm run build && node --test dist-test/test/unit/",
-    "test:e2e": "npm run build && node test/e2e/run.mjs"
+    "test": "npm run build && node --test \"dist-test/test/unit/*.test.js\"",
+    "test:e2e": "bash test/e2e/docker-run.sh"
   },
   "dependencies": {
     "yaml": "2.9.1"
