@@ -426,3 +426,400 @@ it("requests the fixed link once while General and the remaining 89-instance boo
   expect(h.open).toHaveBeenCalledTimes(1);
   expect(calls.notify).toContain("READY=1");
 });
+
+/** M-5238: a stop that begins while the fleet still starts ends that start: nothing after it says the fleet is ready. */
+describe("a stop that begins during startup (M-5238)", () => {
+  /** What a start that went on after the stop would have done. */
+  const watch = (fm: any) => {
+    return { finish: vi.spyOn(fm, "finishStartup") };
+  };
+  const ended = (fm: any, w: ReturnType<typeof watch>) => ({
+    ready: calls.notify.includes("READY=1"), finished: w.finish.mock.calls.length, complete: fm.startupComplete, stopping: fm.shuttingDown,
+    said: vi.mocked(fm.sendFleetStartCompletionFallback).mock.calls.length, updateCheck: fm.updateCheckTimer ?? null,
+  });
+  const NOTHING = { ready: false, finished: 0, complete: false, stopping: true, said: 0, updateCheck: null };
+
+  it("while the last owners (local Windows panes) are prepared: the preparation fails for the stop, and the start ends there", async () => {
+    const { fm, boot, release } = await heldBoot();
+    const w = watch(fm), preparing = deferred(), stopped = deferred(), publish = vi.fn();
+    vi.spyOn(fm, "restoreDurablePrompts").mockImplementation(async () => {
+      fm.requestContextModes = { current: () => true, publish }; fm.requestContextBoot = { publication: { heldUnpublished: () => true } };
+    });
+    // As captureRequestContextRuntimeSet and the owner factory do: an owner gone with the stop throws.
+    vi.spyOn(fm, "prepareRequestContextFutureOwners").mockImplementation(async () => {
+      preparing.resolve(); await stopped.promise;
+      if (fm.shuttingDown) throw Error("Request owner factory unavailable");
+    });
+    release(); await preparing.promise;
+    fm.requestContextBoot = undefined; fm.requestContextModes = undefined;   // the stop's own work needs none of the fakes
+    const stop = fm.stopAll(); stopped.resolve();
+    await Promise.all([boot, stop]);
+    const after = ended(fm, w);
+    expect({ ready: after.ready, finished: after.finished, complete: after.complete, stopping: after.stopping })
+      .toEqual({ ready: false, finished: 0, complete: false, stopping: true });
+    expect(publish).not.toHaveBeenCalled();
+    expect(fm.requestContextCutoverErrors ?? [], "a stop is no failed boot").toEqual([]);
+  });
+
+  it("while the agents start: no ready line in the chat, no topics, no later timers, no READY", async () => {
+    const { fm, boot, releaseGeneral, workerEntered, releaseWorker } = await heldBoot();
+    const w = watch(fm), quota = vi.spyOn(fm, "startQuotaBackgroundReads");
+    releaseGeneral(); await workerEntered;
+    const stop = fm.stopAll(); releaseWorker();
+    await Promise.all([boot, stop]);
+    expect(ended(fm, w)).toEqual(NOTHING);
+    expect(quota, "no timer the stop has already cleared").not.toHaveBeenCalled();
+    expect(fm.topicCommands.autoCreateTopics).not.toHaveBeenCalled();
+    expect(fm.topicArchiver.startPoller).not.toHaveBeenCalled();
+  });
+
+  it("while General starts: no chat connection is opened after the stop, no other agent starts, no failure is announced", async () => {
+    for (const fails of [false, true]) {
+      const { fm, boot, releaseGeneral } = await heldBoot();
+      const w = watch(fm), retry = vi.spyOn(fm, "scheduleStartupRetry"), start = vi.mocked(fm.lifecycle.start);
+      if (fails) vi.spyOn(fm.daemons, "has").mockImplementationOnce(() => { throw Error("start ended by the stop"); });
+      const stop = fm.stopAll(); releaseGeneral();
+      await Promise.all([boot, stop]);
+      expect(ended(fm, w)).toEqual(NOTHING);
+      expect(fm.startSharedAdapter).not.toHaveBeenCalled();
+      expect(start.mock.calls.map((c: unknown[]) => c[0])).toEqual(["general"]);
+      expect(retry).not.toHaveBeenCalled();
+    }
+  });
+
+  it("while the final message is delivered: no second one, no public link opened, no READY", async () => {
+    const { fm, boot, release } = await heldBoot();
+    const w = watch(fm), finishing = deferred(), told = deferred(), link = vi.spyOn(fm, "startPublicLinkAutoOpen"), outside = vi.spyOn(fm, "openOutsideLink");
+    const { RestartProgress } = await import("../src/restart-progress.js");
+    vi.spyOn(RestartProgress.prototype, "finish").mockImplementation(async () => { finishing.resolve(); await told.promise; return false; });
+    vi.spyOn(fm, "outsideOn").mockReturnValue(true);
+    release(); await finishing.promise; link.mockClear();
+    const stop = fm.stopAll(); told.resolve();
+    await Promise.all([boot, stop]);
+    expect(ended(fm, w)).toEqual(NOTHING);
+    expect(link).not.toHaveBeenCalled(); expect(outside).not.toHaveBeenCalled();
+  });
+
+  it("the progress message of an ended start is edited no more, even one still being posted", async () => {
+    const { RestartProgress } = await import("../src/restart-progress.js");
+    const log: any = { info() {}, warn() {}, debug() {}, error() {} };
+    const posting = deferred(), edits: string[] = [];
+    const adapter: any = { sendText: async () => { await posting.promise; return { messageId: "1" }; }, editMessage: async (_c: string, _m: string, text: string) => { edits.push(text); } };
+    vi.useFakeTimers();
+    try {
+      const progress = new RestartProgress(10, Date.now(), log);
+      const posted = progress.start({ adapter, chatId: "c" });
+      for (let i = 0; i < 6; i++) progress.markReady();
+      progress.abandon(); posting.resolve();
+      expect(await posted).toBe(true);
+      expect(vi.getTimerCount(), "no edit timer is left").toBe(0);
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(edits).toEqual([]);
+    } finally { vi.useRealTimers(); }
+  });
+
+  // Each wait ends the start itself: what comes right after it is not reached.
+  for (const [what, hold, next] of [
+    ["the chat connections open", (fm: any, wait: () => Promise<void>) => vi.mocked(fm.startSharedAdapter).mockImplementation(wait), (fm: any) => fm.startDiscordUsagePresence],
+    ["topics are made", (fm: any, wait: () => Promise<void>) => vi.mocked(fm.topicCommands.autoCreateTopics).mockImplementation(wait), (fm: any) => fm.resolveTopicIcons],
+    ["topic icons are read", (fm: any, wait: () => Promise<void>) => vi.mocked(fm.resolveTopicIcons).mockImplementation(wait), (fm: any) => fm.topicArchiver.startPoller],
+  ] as const) it(`while ${what}: the same`, async () => {
+    const { fm, boot, release } = await heldBoot();
+    const w = watch(fm), waiting = deferred(), done = deferred();
+    hold(fm, async () => { waiting.resolve(); await done.promise; });
+    release(); await waiting.promise;
+    // The agents are up too before the stop, so that this wait is the only one left.
+    await vi.waitFor(() => expect(fm.daemons.has("worker")).toBe(true));
+    const stop = fm.stopAll(); done.resolve();
+    await Promise.all([boot, stop]);
+    expect(ended(fm, w)).toEqual(NOTHING);
+    expect(next(fm)).not.toHaveBeenCalled();
+  });
+
+  it("while the progress message is posted: the ready line is not written", async () => {
+    const { fm, boot, release } = await heldBoot();
+    const { RestartProgress } = await import("../src/restart-progress.js");
+    const w = watch(fm), posting = deferred(), posted = deferred(), finish = vi.spyOn(RestartProgress.prototype, "finish");
+    vi.spyOn(RestartProgress.prototype, "start").mockImplementation(async () => { posting.resolve(); await posted.promise; return true; });
+    release(); await posting.promise;
+    await vi.waitFor(() => expect(fm.topicArchiver.startPoller).toHaveBeenCalled());
+    const stop = fm.stopAll(); posted.resolve();
+    await Promise.all([boot, stop]);
+    expect(ended(fm, w)).toEqual(NOTHING);
+    expect(finish).not.toHaveBeenCalled();
+  });
+
+  it("while the chat connections open, with a progress message to post: none is posted, and no ClassicBot report", async () => {
+    const { fm, boot, release } = await heldBoot();
+    const { RestartProgress } = await import("../src/restart-progress.js");
+    const w = watch(fm), opening = deferred(), opened = deferred(), report = vi.spyOn(fm, "reportClassicUnrecoverableIds");
+    const start = vi.spyOn(RestartProgress.prototype, "start"), resume = vi.spyOn(RestartProgress.prototype, "resume");
+    vi.mocked(fm.startSharedAdapter).mockImplementation(async () => { opening.resolve(); await opened.promise; });
+    release(); await opening.promise;
+    await vi.waitFor(() => expect(fm.daemons.has("worker")).toBe(true));
+    const stop = fm.stopAll(); opened.resolve();
+    await Promise.all([boot, stop]);
+    expect(ended(fm, w)).toEqual(NOTHING);
+    expect(start).not.toHaveBeenCalled(); expect(resume).not.toHaveBeenCalled(); expect(report).not.toHaveBeenCalled();
+  });
+
+  it("a chat start-up that failed meanwhile is no unhandled rejection: the ended start awaits it no more", async () => {
+    const { fm, boot, releaseGeneral, workerEntered, releaseWorker } = await heldBoot();
+    const w = watch(fm), unhandled: unknown[] = [], onUnhandled = (err: unknown) => { unhandled.push(err); };
+    const others = process.listeners("unhandledRejection");
+    process.removeAllListeners("unhandledRejection"); process.on("unhandledRejection", onUnhandled);
+    try {
+      vi.spyOn(fm, "reregisterClassicChannels").mockImplementation(() => { throw Error("rooms unreadable"); });
+      releaseGeneral(); await workerEntered;
+      const stop = fm.stopAll(); releaseWorker();
+      await Promise.all([boot, stop]);
+      await new Promise(done => setTimeout(done, 20));
+    } finally {
+      process.removeListener("unhandledRejection", onUnhandled);
+      for (const listener of others) process.on("unhandledRejection", listener as (...args: any[]) => void);
+    }
+    expect(fm.reregisterClassicChannels).toHaveBeenCalled();
+    expect(unhandled).toEqual([]);
+    expect(ended(fm, w)).toEqual(NOTHING);
+  });
+
+  it("right as the ready line is being made: it is not written", async () => {
+    const { fm, boot, release } = await heldBoot();
+    const { RestartProgress } = await import("../src/restart-progress.js");
+    const w = watch(fm), finish = vi.spyOn(RestartProgress.prototype, "finish"), abandon = vi.spyOn(RestartProgress.prototype, "abandon");
+    const names = fm.configuredStartupInstanceNames.bind(fm);
+    let stop: Promise<void> | undefined;
+    vi.spyOn(fm, "configuredStartupInstanceNames").mockImplementation((...args: unknown[]) => {
+      // The stop lands in the one yield between the names and the line (Prism's replay).
+      if (vi.mocked(fm.topicArchiver.startPoller).mock.calls.length) queueMicrotask(() => { stop ??= fm.stopAll(); });
+      return names(...args);
+    });
+    release(); await boot;
+    expect(stop, "the stop did land there").toBeDefined(); await stop;
+    expect(ended(fm, w)).toEqual(NOTHING);
+    expect(finish).not.toHaveBeenCalled(); expect(abandon).toHaveBeenCalled();
+  });
+
+  // The last steps, for both ways a start ends: a stop, and a newer start that took over (it says ready itself, later).
+  for (const how of ["a stop", "a newer start"] as const) for (const at of ["the ready line is made", "the final message is delivered", "the fallback line is delivered"] as const)
+    it(`${how} as ${at}: nothing later is said, armed or opened for the old start`, async () => {
+      const { fm, boot, release } = await heldBoot();
+      const { RestartProgress } = await import("../src/restart-progress.js");
+      const w = watch(fm), next = deferred(), link = vi.spyOn(fm, "startPublicLinkAutoOpen"), cleanup = vi.spyOn(fm, "armCleanupWatch").mockImplementation(() => {});
+      vi.spyOn(fm, "updateCleanupAtCompletion").mockReturnValue({ watch: {} });
+      let other: Promise<void> | undefined;
+      const now = () => {
+        if (other) return;
+        link.mockClear();
+        if (how === "a stop") { other = fm.stopAll(); return; }
+        vi.spyOn(fm, "startAllWithinDeadline").mockImplementation(async () => { await next.promise; fm.startupComplete = true; });
+        other = fm.startAll(fm.configPath);
+      };
+      const finish = vi.spyOn(RestartProgress.prototype, "finish").mockImplementation(async () => { if (at === "the final message is delivered") now(); return false; });
+      vi.mocked(fm.sendFleetStartCompletionFallback).mockImplementation(async () => { if (at === "the fallback line is delivered") now(); return true; });
+      const names = fm.configuredStartupInstanceNames.bind(fm);
+      vi.spyOn(fm, "configuredStartupInstanceNames").mockImplementation((...args: unknown[]) => {
+        if (at === "the ready line is made" && vi.mocked(fm.topicArchiver.startPoller).mock.calls.length) queueMicrotask(now);
+        return names(...args);
+      });
+      release(); await boot;
+      const reached = ["the ready line is made", "the final message is delivered", "the fallback line is delivered"].indexOf(at);
+      expect(other, "it did land there").toBeDefined();
+      expect([finish.mock.calls.length, cleanup.mock.calls.length, vi.mocked(fm.sendFleetStartCompletionFallback).mock.calls.length, link.mock.calls.length])
+        .toEqual([reached >= 1 ? 1 : 0, reached === 2 ? 1 : 0, reached === 2 ? 1 : 0, 0]);
+      expect([calls.notify.includes("READY=1"), w.finish.mock.calls.length, fm.startupComplete]).toEqual([false, 0, false]);
+      next.resolve(); await other;
+    });
+
+  for (const how of ["a stop", "a newer start"] as const) it(`${how} ends the old start's progress message at once, while that start still waits`, async () => {
+    const { fm, boot, releaseGeneral, workerEntered, releaseWorker } = await heldBoot();
+    releaseGeneral(); await workerEntered;
+    const { RestartProgress } = await import("../src/restart-progress.js");
+    const edits: string[] = [], log: any = { info() {}, warn() {}, debug() {}, error() {} };
+    const progress: any = new RestartProgress(10, Date.now(), log);
+    await progress.start({ adapter: { sendText: async () => ({ messageId: "1" }), editMessage: async (_c: string, _m: string, text: string) => { edits.push(text); } }, chatId: "c" });
+    expect(progress.updateTimer, "it would edit every 30 seconds").not.toBeNull();
+    fm.startupProgress = progress;
+    const next = deferred();
+    if (how === "a newer start") vi.spyOn(fm, "startAllWithinDeadline").mockImplementation(async () => { await next.promise; });
+    const other = how === "a stop" ? fm.stopAll() : fm.startAll(fm.configPath);
+    expect(progress.updateTimer).toBeNull();
+    for (let i = 0; i < 6; i++) progress.markReady();                  // agents that come up after it
+    await new Promise(done => setTimeout(done, 20));
+    expect(edits).toEqual([]);
+    releaseWorker(); await boot; next.resolve(); await other;
+  });
+
+  for (const how of ["a stop", "a newer start"] as const) it(`${how} at the end of a web-only fleet's start: its link from outside is not opened`, async () => {
+    const { fm, boot, release } = await heldBoot();
+    const w = watch(fm), next = deferred(), outside = vi.spyOn(fm, "openOutsideLink").mockImplementation(() => {});
+    vi.spyOn(fm, "outsideOn").mockReturnValue(true);
+    delete fm.fleetConfig.channel; delete fm.fleetConfig.channels;    // no chat connection: the other way to the end
+    let other: Promise<void> | undefined;
+    const done = vi.spyOn(fm, "announceWebRestartDone").mockImplementation(async () => {
+      if (how === "a newer start") vi.spyOn(fm, "startAllWithinDeadline").mockImplementation(async () => { await next.promise; });
+      other = how === "a stop" ? fm.stopAll() : fm.startAll(fm.configPath);
+      return false;
+    });
+    release(); await boot;
+    expect(done).toHaveBeenCalledOnce();
+    expect(outside).not.toHaveBeenCalled();
+    expect([calls.notify.includes("READY=1"), w.finish.mock.calls.length, fm.startupComplete]).toEqual([false, 0, false]);
+    next.resolve(); await other;
+  });
+
+  /** A chat that refuses until it recovers, or holds its calls, or isn't connected; every write that got through. */
+  const chat = () => {
+    const c = { up: false, connected: true, asked: () => {}, held: null as null | { fail: (err: Error) => void }, hold: false, written: [] as string[], adapter: null as any };
+    const write = async (text: string) => {
+      if (c.hold) { c.hold = false; await new Promise((_done, fail) => { c.held = { fail }; }); }
+      if (!c.up) throw Error("fetch failed");
+      c.written.push(text); return { messageId: "9" };
+    };
+    c.adapter = { type: "telegram", getHealthSnapshot: () => { c.asked(); return { isReady: c.connected }; }, sendText: async (_c: string, text: string) => write(text),
+      editMessage: async (_c: string, _m: string, text: string) => { await write(text); } };
+    return c;
+  };
+  const SUMMARY = { running: 10, total: 10, version: "9.9", pausedNames: [] };
+  const quiet: any = { info() {}, warn() {}, debug() {}, error() {} };
+  const throttled = () => Object.assign(Error("Too Many Requests"), { error_code: 429, parameters: { retry_after: 60 } });
+
+  // The final line, at each point where it isn't written yet: `before` leads there, `after` is what the chat does next.
+  for (const [when, before, after] of [
+    ["owed to the background retry (Fable's replay)", { ms: 60_000 }, () => {}],
+    ["waiting for the chat to connect", { connected: false, ms: 5_000 }, () => {}],
+    ["with the provider, which then throttles it", { hold: true, ms: 1_000 }, (c: ReturnType<typeof chat>) => c.held!.fail(throttled())],
+    ["with the provider, which refuses it only after the deadline", { hold: true, ms: 1_000 }, (c: ReturnType<typeof chat>) => { setTimeout(() => c.held!.fail(Error("refused late")), 40_000); }],
+  ] as const) it(`a final line ${when} is dropped with its start: the chat recovers, and no ready line comes`, async () => {
+    const { RestartProgress } = await import("../src/restart-progress.js");
+    for (const end of [true, false]) {
+      vi.useFakeTimers();
+      try {
+        const c = chat(); c.up = true;
+        const progress = new RestartProgress(10, Date.now(), quiet);
+        await progress.start({ adapter: c.adapter, chatId: "c" });
+        c.written.length = 0; c.up = false;
+        if ("connected" in before) c.connected = before.connected;
+        if ("hold" in before) c.hold = before.hold;
+        const finishing = progress.finish(SUMMARY as any);
+        await vi.advanceTimersByTimeAsync(before.ms);
+        if (end) progress.abandon();
+        c.up = true; c.connected = true; after(c);
+        await vi.advanceTimersByTimeAsync(45_000);
+        if (end) expect([progress.terminalDeferred, vi.getTimerCount()], "nothing is left to retry").toEqual([false, 0]);
+        await vi.advanceTimersByTimeAsync(31 * 60_000);
+        expect(await finishing).toBe(true);
+        expect([progress.terminalDeferred, c.written.length], end ? "ended" : "the control: it does come").toEqual([false, end ? 0 : 1]);
+      } finally { vi.useRealTimers(); }
+    }
+  });
+
+  it("a final line stops waiting for the chat within a second of its start's end", async () => {
+    const { RestartProgress } = await import("../src/restart-progress.js");
+    vi.useFakeTimers();
+    try {
+      const c = chat(); c.connected = false;
+      const progress = new RestartProgress(0, Date.now(), quiet), done = vi.fn();
+      void progress.postCompletion({ adapter: c.adapter, chatId: "c" }, "READY").then(done);
+      await vi.advanceTimersByTimeAsync(5_000);
+      progress.abandon();
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(done).toHaveBeenCalledWith(true);
+    } finally { vi.useRealTimers(); }
+  });
+
+  // The last moment: the chat was found ready, and the call is made one step later (Prism's replays).
+  for (const what of ["edit", "post", "retry's edit", "retry's post"] as const) it(`the final ${what} is not sent when its start ends right before the call`, async () => {
+    const { RestartProgress } = await import("../src/restart-progress.js");
+    for (const end of [true, false]) {
+      vi.useFakeTimers();
+      try {
+        const c = chat(), retry = what.startsWith("retry"); c.up = true;
+        const progress: any = new RestartProgress(10, Date.now(), quiet), target = { adapter: c.adapter, chatId: "c" };
+        if (what.endsWith("edit")) await progress.start(target);
+        c.written.length = 0; c.up = !retry;
+        const finishing = what.endsWith("edit") ? progress.finish(SUMMARY) : progress.postCompletion(target, "READY");
+        if (retry) {
+          await vi.advanceTimersByTimeAsync(1_000);
+          expect(progress.terminalDeferred).toBe(true);
+          c.up = true;
+          if (end) c.asked = () => progress.abandon();                 // the retry has just asked whether the chat is ready
+          await vi.advanceTimersByTimeAsync(20_000);
+        } else {
+          if (what === "post") await Promise.resolve();                // past the first readiness check, to the one before the post
+          if (end) progress.abandon();
+        }
+        await vi.advanceTimersByTimeAsync(31 * 60_000);
+        expect(await finishing).toBe(true);
+        expect([c.written.length, progress.landedText !== null, progress.terminalDeferred], end ? "ended" : "the control").toEqual([end ? 0 : 1, !end, false]);
+      } finally { vi.useRealTimers(); }
+    }
+  });
+
+  for (const how of ["a stop", "a newer start"] as const) it(`${how} drops what the last start still owes: its message, its own ready post, and the cleanup watch`, async () => {
+    const { fm, boot, release } = await heldBoot(); release(); await boot;
+    vi.mocked(fm.sendFleetStartCompletionFallback).mockRestore();
+    const c = chat(), next = deferred();
+    vi.spyOn(fm, "getPrimaryAdapterId").mockReturnValue("telegram"); vi.spyOn(fm, "readyProgressAdapter").mockImplementation(() => c.adapter);
+    expect(await fm.sendFleetStartCompletionFallback("c", "Fleet ready")).toBe(true);
+    const { RestartProgress } = await import("../src/restart-progress.js");
+    const message = fm.startupProgress = new RestartProgress(10, Date.now(), quiet), post = fm.startupReadyPost;
+    expect(await message.postCompletion({ adapter: c.adapter, chatId: "c" }, "Update complete")).toBe(true);
+    expect([message.terminalDeferred, post.terminalDeferred]).toEqual([true, true]);
+    fm.updateCleanupWatch = { receipt: {}, summary: SUMMARY }; fm.updateProgressTimer = setInterval(() => {}, 60_000);
+    if (how === "a newer start") vi.spyOn(fm, "startAllWithinDeadline").mockImplementation(async () => { await next.promise; });
+    const other = how === "a stop" ? fm.stopAll() : fm.startAll(fm.configPath);
+    expect([message.terminalDeferred, post.terminalDeferred, fm.updateProgressTimer]).toEqual([false, false, null]);
+    if (how === "a newer start") expect(fm.updateCleanupWatch).toBeNull();
+    next.resolve(); await other;
+  });
+
+  it("an update's ready line is not posted during a stop", async () => {
+    const { fm, boot, release } = await heldBoot(); release(); await boot;
+    vi.mocked(fm.sendFleetStartCompletionFallback).mockClear();
+    const fleet = fm.fleetConfig;
+    await fm.announceUpdateCommitted(fleet, true);
+    expect(fm.sendFleetStartCompletionFallback).toHaveBeenCalledOnce();
+    const stop = fm.stopAll(); await fm.announceUpdateCommitted(fleet, true); await stop;
+    expect(fm.sendFleetStartCompletionFallback).toHaveBeenCalledOnce();
+  });
+
+  it("a web-started restart's done notice is not recorded for an ended start", async () => {
+    const { fm, boot, release } = await heldBoot(); release(); await boot;
+    const notice = vi.spyOn(fm, "recordWebNotice").mockReturnValue(true);
+    const pending = { progress: { operation: "full-restart", target: { surface: "web" } } };
+    expect(await fm.announceWebRestartDone(pending, () => true)).toBe(false);
+    expect(notice).not.toHaveBeenCalled();
+    expect(await fm.announceWebRestartDone(pending, () => false)).toBe(true);
+  });
+
+  it("while the panes answer that they are ready: nothing is published, and no READY", async () => {
+    const { fm, boot, release } = await heldBoot();
+    const w = watch(fm), preparing = deferred(), prepared = deferred(), publish = vi.fn();
+    vi.spyOn(fm, "restoreDurablePrompts").mockImplementation(async () => {
+      fm.requestContextModes = { current: () => true, publish }; fm.requestContextBoot = { publication: { heldUnpublished: () => true } };
+    });
+    vi.spyOn(fm, "prepareRequestContextFutureOwners").mockResolvedValue(undefined);
+    const prove = vi.fn(() => ({ current: () => true }));
+    vi.spyOn(fm, "captureRequestContextRuntimeSet").mockReturnValue({ prepare: async () => { preparing.resolve(); await prepared.promise; }, prove });
+    release(); await preparing.promise;
+    fm.requestContextBoot = undefined;
+    const stop = fm.stopAll(); fm.requestContextModes = { current: () => true, publish }; prepared.resolve();
+    await boot; fm.requestContextModes = undefined; await stop;
+    const after = ended(fm, w);
+    expect([after.ready, after.finished, after.complete]).toEqual([false, 0, false]);
+    expect(prove).not.toHaveBeenCalled(); expect(publish).not.toHaveBeenCalled();
+  });
+
+  it("while the ended buttons are restored: no update check is armed and no restart signal is taken", async () => {
+    const { fm, boot, release } = await heldBoot();
+    const w = watch(fm), restoring = deferred(), restored = deferred();
+    vi.spyOn(fm, "restoreDurablePrompts").mockImplementation(async () => { restoring.resolve(); await restored.promise; });
+    release(); await restoring.promise;
+    const signals = () => ["SIGUSR1", "SIGUSR2"].map(s => process.listenerCount(s as NodeJS.Signals)), before = signals();
+    const stop = fm.stopAll(); restored.resolve();
+    await Promise.all([boot, stop]);
+    expect(ended(fm, w)).toEqual({ ...NOTHING, said: 1 });   // the ready line was said before the stop
+    expect(signals()).toEqual(before);
+  });
+});

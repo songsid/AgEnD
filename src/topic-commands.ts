@@ -17,7 +17,7 @@ const execAsync = promisify(exec);
 import type { FleetContext } from "./fleet-context.js";
 import type { ChannelAdapter, InboundMessage, SendOpts } from "./channel/types.js";
 import { ReplyTargetGoneError, StrictReplyRefusedError } from "./channel/message-edit-errors.js";
-import { DEFAULT_INSTANCE_CONFIG, newInstanceKiroUi, NEW_INSTANCE_CONNECTORS_ONLY } from "./config.js";
+import { DEFAULT_INSTANCE_CONFIG, newInstanceKiroUi, NEW_INSTANCE_CONNECTORS_ONLY, primaryChannel } from "./config.js";
 import { discordGeneralChannelId } from "./discord-general.js";
 import { formatCents } from "./cost-guard.js";
 import { truncateDisplay, MODEL_DISPLAY_WIDTH_MAX } from "./ls-rows.js";
@@ -1946,8 +1946,9 @@ export class TopicCommands {
   /** Resolve missing bindings without mutating live config. Reload checks the batch after the last platform call. */
   async createMissingTopics(only?: ReadonlySet<string>): Promise<Map<string, number | string>> {
     const pending = new Map<string, number | string>();
-    if (!this.ctx.fleetConfig?.channel?.group_id) return pending;
-    const botToken = process.env[this.ctx.fleetConfig.channel.bot_token_env];
+    const primary = primaryChannel(this.ctx.fleetConfig);
+    if (!this.ctx.fleetConfig || !primary?.group_id) return pending;
+    const botToken = process.env[primary.bot_token_env];
     if (!botToken) return pending;
 
     const channels = this.ctx.fleetConfig?.channels ?? (this.ctx.fleetConfig?.channel ? [this.ctx.fleetConfig.channel] : []);

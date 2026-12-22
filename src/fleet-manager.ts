@@ -284,7 +284,7 @@ import {
   type DeliveryStatus, type GuildEmoji, type GuildEmojiGroup, type ResolvedStatusEmojis, type StatusEmojiKey,
 } from "./status-emojis.js";
 import { isProbeableRouteTarget, type RouteTarget } from "./fleet-context.js";
-import { getEffectiveInstanceDefaults, loadFleetConfig, loadRawFleetConfig, loadFleetConfigSource, loadRawFleetConfigSource, DEFAULT_COST_GUARD, DEFAULT_DAILY_SUMMARY, DEFAULT_INSTANCE_CONFIG, autoGeneralInstanceConfig } from "./config.js";
+import { getEffectiveInstanceDefaults, primaryChannel, loadFleetConfig, loadRawFleetConfig, loadFleetConfigSource, loadRawFleetConfigSource, DEFAULT_COST_GUARD, DEFAULT_DAILY_SUMMARY, DEFAULT_INSTANCE_CONFIG, autoGeneralInstanceConfig } from "./config.js";
 import { EventLog } from "./event-log.js";
 import { binaryProbe, PROBE_DEADLINE_MS } from "./binary-probe.js";
 import { deletePlannedTopic, planInstanceTopicDelete, topicDestination, topicMustStay, type InstanceTopicPlan, type TopicDeleteOutcome, type TopicOwnership } from "./instance-topic-delete.js";
@@ -2328,7 +2328,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   /** The ready line a normal start posts (`fleet.ready`), now that the updated fleet's agents are up. */
   private async announceUpdateCommitted(fleet: FleetConfig, topicMode: boolean): Promise<void> {
     const place = this.primaryGeneralPlace();
-    if (!topicMode || !place) return;
+    if (!topicMode || !place || this.shuttingDown) return;
     const names = this.configuredStartupInstanceNames(fleet, topicMode);
     const started = names.filter(name => this.daemons.has(name)).length;
     const failed = names.filter(name => !this.daemons.has(name) && !this.lifecycle.isPaused(name));
@@ -6161,6 +6161,13 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   // Adapter isolation: track state per adapter for retry + visibility
   /** #2175: this boot's progress message, whose completion may still be owed by its background retry. */
   private startupProgress: RestartProgress | null = null;
+  /** M-5238: the ready line posted as its own message (sendFleetStartCompletionFallback); it may still be owed for a while. */
+  private startupReadyPost: RestartProgress | null = null;
+  /** M-5238: a stop, or a newer start: whatever the last start still had to say is not said. */
+  private endStartupMessages(): void {
+    this.startupProgress?.abandon();
+    this.startupReadyPost?.abandon();
+  }
   private startupDashboard: FleetStartup | null = null;
   private adapterState = new Map<string, { status: "connected" | "retrying" | "failed"; retryCount: number; lastError?: string; retryTimer?: ReturnType<typeof setTimeout> }>();
   private adapterRetryInFlight = new Map<string, Promise<void>>();
@@ -12409,7 +12416,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   /** Configured primary adapter id. Never infer this from Map insertion order. */
   private getPrimaryAdapterId(): string | undefined {
-    const primary = this.fleetConfig?.channels?.[0] ?? this.fleetConfig?.channel;
+    const primary = primaryChannel(this.fleetConfig);
     if (primary) return primary.id ?? primary.type;
     // Defensive compatibility for callers/tests that provide a live world but
     // no channel config. Real multi-adapter fleets always have channels[].
@@ -15939,7 +15946,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * thread belongs to its group. No General on it: no thread. Null: no group.
    */
   private primaryGeneralPlace(): { chatId: string; threadId?: string } | null {
-    const primary = this.fleetConfig?.channels?.[0] ?? this.fleetConfig?.channel;
+    const primary = primaryChannel(this.fleetConfig);
     if (!primary?.group_id) return null;
     const general = this.primaryGeneralInstance();
     const thread = general ? this.fleetConfig?.instances[general]?.topic_id : undefined;
@@ -15972,7 +15979,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       this.logger.error({ adapterId }, "Fleet start completion fallback skipped because there is no primary adapter");
       return false;
     }
-    const poster = new RestartProgress(0, Date.now(), this.logger);
+    const poster = this.startupReadyPost = new RestartProgress(0, Date.now(), this.logger);
     return poster.postCompletion({ resolveAdapter: () => this.readyProgressAdapter(adapterId), chatId, threadId }, text);
   }
 
@@ -17849,9 +17856,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * S-92: a fleet (with no chat connection) that comes up from a web-only Settings restart says it is back as a fleet
    * Notice — the restart was announced as one. Anything else (a chat restart, an update, a plain boot): nothing here.
    */
-  private async announceWebRestartDone(pending: { progress: UpdateProgressState } | null): Promise<boolean> {
+  private async announceWebRestartDone(pending: { progress: UpdateProgressState } | null, ended = (): boolean => false): Promise<boolean> {
     if (!pending || updateProgressOperation(pending.progress) !== "full-restart" || pending.progress.target.surface !== "web") return false;
     const { createRequire } = await import("node:module");
+    if (ended()) return false;                                         // M-5238: a stop, or a newer start, came meanwhile
     const version = createRequire(import.meta.url)("../package.json").version ?? "unknown";
     return this.recordWebNotice("fleet", t("restart.settings_done", version));
   }
@@ -18079,6 +18087,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         const adapter = this.adapters.get(target.adapterId);
         if (!adapter) return; // retry on a later tick
         await adapter.editMessage(target.chatId, target.messageId, text, target.threadId);
+        // M-5238: a newer start took over meanwhile: the watch, its timer and the marker are that start's now.
+        if (this.updateCleanupWatch !== watch) return;
       }
       this.lastUpdateProgressText = text;
     }
@@ -18176,6 +18186,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   async startAll(configPath: string): Promise<void> {
     this.cancelHostMonitoringStart();
     this.startupMemoryDeadline?.stop();
+    this.endStartupMessages();                                         // a start this one replaces reports no more
+    if (this.updateCleanupWatch) {                                     // its message and marker are this start's to adopt
+      this.updateCleanupWatch = null;
+      if (this.updateProgressTimer) clearInterval(this.updateProgressTimer);
+      this.updateProgressTimer = null;
+    }
     const deadline: StartupMemoryDeadline = new StartupMemoryDeadline({
       current: () => this.startupMemoryDeadline === deadline && !this.shuttingDown,
       waiting: () => this.spawnGate.isStartupMemoryDeferred(),
@@ -18592,6 +18608,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       { mode: pendingProgressOperation === "full-restart" ? "reload" : pendingUpdateProgress ? "update" : "restart" },
     );
     this.startupProgress = startupProgress;
+    // M-5238: a stop that began while this start waited (or a newer start) ends it: asked after every wait from here on,
+    // so nothing past it is opened, armed or announced, and READY is never reported once a stop began.
+    const ended = (): boolean => this.shuttingDown || this.startupMemoryDeadline !== deadline;
 
     // Auth, restored chat, Classic roster and the task DB are ready. Listening is not service readiness:
     // the dashboard observes startup, while /health and READY retain their existing completion boundary.
@@ -18616,6 +18635,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       } catch (err) {
         this.logger.error({ err }, "startSharedAdapter failed — fleet continues without some adapters");
       }
+      if (ended()) return;
       // Now that there is somewhere to deliver: a classicBot.yaml that already
       // holds an unmatchable id at boot is the COMMON case, and reporting it
       // before the adapter existed meant the operator heard nothing at all.
@@ -18625,14 +18645,17 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     let adapterStartup: Promise<void> | null = null;
     if (useAdapters && !this.updateTrial && publicLinkAutoOpen(fleet.web) && readPublicLinkOwner(this.dataDir)) {
       adapterStartup = startAdapters();
+      void adapterStartup.catch(() => {});                             // see below
     }
 
     if (generals.length > 0) {
       for (const [name, cfg] of generals) {
         try {
           await this.startInstance(name, cfg, topicMode);
+          if (ended()) return;
           if (this.daemons.has(name)) startupProgress.markReady();
         } catch (err) {
+          if (ended()) return;                                         // the stop ended this start: no failure to announce
           this.logger.error({ err, name }, "Failed to start general instance");
           // General is the most important instance to bring back: it also gets
           // the delayed automatic retry (the topic notice below still goes out).
@@ -18654,6 +18677,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       adapterStartup ??= startAdapters();
       // M-3770 part 4: a trial posts no restart progress or ready line; its commit posts the ready line (startAgents).
       if (!this.updateTrial) progressStart = adapterStartup.then(() => {
+        if (ended()) return false;                                     // runs before the wait below gets its own check
         // M-2738: a web-started update's target is a web surface too (src/web-update.ts): no chat message to adopt.
         if (pendingUpdateProgress && pendingUpdateProgress.progress.target.surface !== "web") {
           const saved = pendingUpdateProgress.progress.target;
@@ -18672,6 +18696,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         }
         return startupProgress.start(this.restartProgressTarget());
       });
+      // A start that ends early awaits neither, so a rejection is not left unhandled. The awaits below still surface it.
+      void adapterStartup.catch(() => {});
+      void progressStart.catch(() => {});
     }
 
     // EventLog.prune() existed but was never called, so `events` and `activity`
@@ -18712,6 +18739,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const classicAtBoot = topicMode && (fleet.channel || fleet.channels?.length) ? this.classicChannels?.getAll() ?? [] : [];
     if (others.length > 0 || classicAtBoot.length > 0) {
       await this.startInstancesWithConcurrency(others, topicMode, () => startupProgress.markReady(), classicAtBoot);
+      if (ended()) return;
     }
 
     // #3066 §1d (Fable r1): on every fleet — a web-only one (#2910) has no chat connection at all, and is the clearest
@@ -18722,6 +18750,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
     if (topicMode && (fleet.channel || fleet.channels?.length)) {
       await adapterStartup;
+      if (ended()) return;
       this.startDiscordUsagePresence();
 
       // Bind every fleet instance deterministically. Explicit channel_id wins;
@@ -18751,6 +18780,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
       // Auto-create topics AFTER adapter is ready (needs adapter.createTopic)
       await this.topicCommands.autoCreateTopics();
+      if (ended()) return;
       const routeSummary = this.routing.rebuild(this.fleetConfig!);
       this.reregisterClassicChannels();
       this.logger.info(`Routes: ${routeSummary}`);
@@ -18758,6 +18788,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
       // Resolve topic icon emoji IDs and start idle archive poller
       await this.resolveTopicIcons();
+      if (ended()) return;
       this.topicArchiver.startPoller();
 
       // IPC is already wired by startInstancesWithConcurrency → startInstance →
@@ -18770,6 +18801,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         this.startStatuslineWatcher(name);
       }
 
+      await progressStart;
+      if (ended()) return;
+
       // Notify General topic that fleet is up
       const configuredNames = this.configuredStartupInstanceNames(fleet, topicMode);
       const total = configuredNames.length;
@@ -18779,9 +18813,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       const failedNames = allNotRunning.filter(n => !this.lifecycle.isPaused(n));
       const generalPlace = this.primaryGeneralPlace();
       const { createRequire } = await import("node:module");
+      if (ended()) return;                                             // the import yields too
       const _require = createRequire(import.meta.url);
       const agendVersion = _require("../package.json").version ?? "unknown";
-      await progressStart;
       // #1660/#1735: the nvm route's retire outcome, read NOW (not from the boot snapshot). Either order happens:
       // a detached fleet's `agend restart` returns before this fleet boots, so the outcome may already be here —
       // render it in the completion itself; a service restart waits for READY (after this), so it may still be owed
@@ -18809,6 +18843,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           : notLanded ? { warningText: notLanded } : {}),
       });
       const progressCompleted = await startupProgress.finish(completionSummary);
+      if (ended()) return;
       // Armed only after the completion posted: an append racing ahead of it would be overwritten by it.
       if (cleanupOutcome && "watch" in cleanupOutcome) this.armCleanupWatch(cleanupOutcome.watch, completionSummary);
       if (!progressCompleted && generalPlace && !this.updateTrial) {
@@ -18847,13 +18882,15 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           text,
           generalPlace.threadId,
         );
+        if (ended()) return;
       }
       // Preserve the late opportunity if the owner only became valid during
       // topic setup or adapter recovery. Never replace an early runner or retry.
       if (!this.updateTrial && !this.publicLinkAutoOpen) this.startPublicLinkAutoOpen();
     } else {
-      await this.announceWebRestartDone(pendingUpdateProgress);
+      await this.announceWebRestartDone(pendingUpdateProgress, ended);
     }
+    if (ended()) return;
     // #3008: connections from outside were on when the fleet stopped: the link opens again (its address is new for a
     // quick link — Settings shows it on this computer).
     if (this.outsideOn()) this.openOutsideLink([0, ...OUTSIDE_LINK_RETRY_MS]);
@@ -18861,6 +18898,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // #1266: buttons that ended while AgEnD was down (expired, or chosen before a restart) are shown as ended now.
     // #1823: and polls: a deadline that passed meanwhile closes now (results once); an open one's countdown is redrawn.
     await this.restoreDurablePrompts();
+    if (ended()) return;
     void this.replyButtons()?.sweep().catch(err => this.logger.warn({ err }, "Reply-button sweep failed"));
 
     // M-2457 §5: the first start on AgEnD's own tmux says so, once per home: `tmux attach` no longer shows the agents.
@@ -18885,10 +18923,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // A SIGHUP may arrive after the PID/general is available but before the
     // rest of startup finishes. Replay one coalesced reload only after all
     // startup-owned lifecycle work and signal handlers are in place.
-    if (this.shuttingDown || this.startupMemoryDeadline !== deadline) return;
     if(this.requestContextModes?.current()&&this.requestContextBoot?.publication.heldUnpublished()){
-      try{await this.prepareRequestContextFutureOwners();const peers=this.captureRequestContextRuntimeSet();await peers.prepare();const proof=peers.prove();this.requestContextModes.publish(()=>proof.current()&&this.requestContextOwnersReady());this.requestContextCutoverErrors=[];this.scheduleRequestContextDrain();}
-      catch(error){this.requestContextCutoverErrors=[{id:"boot-readiness",kind:"owners",labels:[],ownerCause:"update",action:"inspect"}];this.logger.warn({err:(error as Error).message},"Request-context input remains fenced");}
+      try{await this.prepareRequestContextFutureOwners();const peers=this.captureRequestContextRuntimeSet();await peers.prepare();if(ended())return;const proof=peers.prove();this.requestContextModes.publish(()=>proof.current()&&this.requestContextOwnersReady());this.requestContextCutoverErrors=[];this.scheduleRequestContextDrain();}
+      catch(error){if(ended())return;this.requestContextCutoverErrors=[{id:"boot-readiness",kind:"owners",labels:[],ownerCause:"update",action:"inspect"}];this.logger.warn({err:(error as Error).message},"Request-context input remains fenced");}
     }
     (this.requestContextControl as RequestContextController|undefined)?.changed();
     this.finishStartup(bootUpdateMarker);
@@ -32725,7 +32762,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   queueMirrorMessage(text: string): void {
-    const mirrorTopicId = this.fleetConfig?.channel?.mirror_topic_id;
+    const primary = primaryChannel(this.fleetConfig), mirrorTopicId = primary?.mirror_topic_id;
     if (mirrorTopicId == null || !this.adapter) return;
     const ts = new Date().toLocaleTimeString("en-US", { hour12: false, hour: "2-digit", minute: "2-digit" });
     this.mirrorBuffer.push(`[${ts}] ${text}`);
@@ -32734,7 +32771,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         const batch = this.mirrorBuffer.join("\n");
         this.mirrorBuffer = [];
         this.mirrorTimer = null;
-        const groupId = this.fleetConfig?.channel?.group_id;
+        const groupId = primary?.group_id;
         if (groupId && this.adapter) {
           this.adapter.sendText(String(groupId), batch, {
             threadId: String(mirrorTopicId),
@@ -36477,7 +36514,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       throw new Error(`Classic instance '${instanceName}' has an invalid credential_profile (${profile.reason}) — `
         + "fix it in classicBot.yaml; it will not start on another login");
     }
-    const topicMode = this.fleetConfig?.channel?.mode === "topic";
+    const topicMode = primaryChannel(this.fleetConfig)?.mode === "topic";
     if (execution) await this.startInstance(instanceName, config, topicMode, "classic", false, transition, execution);
     else await this.startInstance(instanceName, config, topicMode, "classic", false, transition);
   }
@@ -36629,6 +36666,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     for (const name of this.daemons.keys()) this.observeWorkingState(name, "before_stop");
     this.startupMemoryDeadline?.stop();
     this.startupMemoryDeadline = null;
+    this.endStartupMessages();                                         // at once, not when that start's wait ends
     this.startupComplete = false;
     this.workingRecovery?.reset();
     this.startupDashboard = null;
