@@ -1213,7 +1213,7 @@ async function agyAccessToken(storeHome: string | undefined, current: () => bool
     return {
       error: client
         ? "Access token expired and no refresh token is stored. Run `agy` once."
-        : "Access token expired. Turn on Keep connection alive for this account (Settings → Accounts) to renew it every hour, or run `agy` once.",
+        : "Access token expired. Turn on Keep connection alive for this account (Settings → AI accounts & keys) to renew it every hour, or run `agy` once.",
       errorI18n: client
         ? i18n("usage.error.agy_no_refresh")
         : i18n("usage.error.agy_token_expired"),
@@ -1542,7 +1542,7 @@ async function readCodexMeters(auth: CodexAuth, profile: boolean, startedAt: num
   const exp = jwtExpiryMs(accessToken);
   if (exp && exp < Date.now()) {
     return profile
-      ? { status: "error", error: "Access token expired. If an agent uses this account, send it a message to refresh the login. If that doesn't help, or no agent uses it, press Reconnect in Settings → Accounts.", errorI18n: i18n("usage.error.codex_profile_token_expired"), metrics: [] }
+      ? { status: "error", error: "Access token expired. If an agent uses this account, send it a message to refresh the login. If that doesn't help, or no agent uses it, press Reconnect in Settings → AI accounts & keys.", errorI18n: i18n("usage.error.codex_profile_token_expired"), metrics: [] }
       : { status: "error", error: "Access token expired. Run `codex` once to refresh it.", errorI18n: i18n("usage.error.codex_token_expired"), metrics: [] };
   }
 
@@ -1563,7 +1563,7 @@ async function readCodexMeters(auth: CodexAuth, profile: boolean, startedAt: num
   if (res.status === 401 || res.status === 403) {
     return {
       status: "error", metrics: [],
-      error: profile ? "Couldn’t read Codex usage. If an agent uses this account, send it a message to refresh the login. If that doesn’t help, or no agent uses it, press Reconnect in Settings → Accounts." : "Couldn't read Codex usage. Run `codex` once to refresh the login.",
+      error: profile ? "Couldn’t read Codex usage. If an agent uses this account, send it a message to refresh the login. If that doesn’t help, or no agent uses it, press Reconnect in Settings → AI accounts & keys." : "Couldn't read Codex usage. Run `codex` once to refresh the login.",
       errorI18n: i18n(profile ? "usage.error.codex_profile_usage_refused" : "usage.error.codex_usage_refused"),
     };
   }
@@ -2138,7 +2138,7 @@ function claudeHostRows(config: UsageFleetConfig, provider: UsageProvider, backe
 
 /**
  * AGEND-119: one row per login on the host for a CLI whose spec says `host.usage.hostRows` (Antigravity): the default sign-in, and every named account in its folder, used by an agent or not, so
- * Settings → Accounts has the numbers of an account nothing runs on yet. Each reads its own token file; a folder with none says "log in" and shows no numbers. The usage filter also retains these named login rows; absent credentials are still hidden by fetchAllUsage.
+ * Settings → AI accounts & keys has the numbers of an account nothing runs on yet. Each reads its own token file; a folder with none says "log in" and shows no numbers. The usage filter also retains these named login rows; absent credentials are still hidden by fetchAllUsage.
  */
 function hostLoginRows(config: UsageFleetConfig, provider: UsageProvider, backendName: string): UsageProvider[] {
   const profiles = [...new Set([...effectiveCredentialProfiles(config, backendName), ...profilesOnHost(backendName)])].sort();

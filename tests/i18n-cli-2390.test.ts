@@ -64,7 +64,7 @@ describe("#2390 service lines (restart, install, doctor)", () => {
   it("the NotifyAccess repair and refusal, and a leftover's detail, in zh-TW", () => {
     setLocale("zh-TW");
     expect(notifyRepairLines({ kind: "repaired", path: "/u/zz.conf", from: "main", dropIns: ["/u/a.conf"] }, "agend.service", "systemctl daemon-reload"))
-      .toEqual(["  ✓ /u/zz.conf：NotifyAccess=all —— systemd 先前載入的是 NotifyAccess=main（來自 /u/a.conf），它會拒絕 fleet 的就緒訊號，每 15 分鐘重新啟動一次（#2331）"]);
+      .toEqual(["  ✓ /u/zz.conf：NotifyAccess=all —— systemd 先前載入的是 NotifyAccess=main（來自 /u/a.conf），它會拒絕 Fleet 的就緒訊號，每 15 分鐘重新啟動一次（#2331）"]);
     const [refused] = notifyRepairLines({ kind: "refused", notifyAccess: "main", dropIns: [], detail: t("service.notify_still_set") }, "agend.service", "systemctl daemon-reload");
     expect(refused).toContain("AgEnD 自己的 drop-in 之後它仍然被設定");
     expect(refused).toContain("請刪除設定 NotifyAccess 的那一行，執行 `systemctl daemon-reload`，再執行 `agend restart`（#2331）。");

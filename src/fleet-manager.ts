@@ -30091,7 +30091,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       changed: (event, owner) => {
         // Safe fields only: the computer, the CLI, the profile name (none for Antigravity's default login), a phase and a fixed reason. Never a URL, a code, output or an e-mail address.
         this.logger.info({ machine: event.machine, backend: event.backend, ...(event.profile ? { profile: event.profile } : {}), phase: event.phase, ...(event.reason ? { reason: event.reason } : {}), by: (owner as SessionRecord).label },
-          "Computer account sign-in from Settings → Accounts");
+          "Computer account sign-in from Settings → AI accounts & keys");
         // The page reads the computer's last detection (agy is never run for a read): a login made just now is remembered until the next one.
         // Only the computer's OWN login (no profile) is remembered here: a named account's sign-in is reported by its Runtime's inventory, which it sends before the sign-in ends.
         if (event.phase === "done" && event.profile === undefined) this.machineAccounts.noteDefaultLogin(event.machine, event.backend, true);
@@ -30131,7 +30131,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   private machineAccountsInstance: MachineAccounts | null = null;
-  /** #3190 Part 3c: a paired computer's accounts in Settings → Accounts (machine-accounts.ts). */
+  /** #3190 Part 3c: a paired computer's accounts in Settings → AI accounts & keys (machine-accounts.ts). */
   get machineAccounts(): MachineAccounts {
     return this.machineAccountsInstance ??= new MachineAccounts({
       call: (id, operation, payload, timeoutMs) => this.runtimeCoordinator().callAccount(id, operation, payload, timeoutMs),
@@ -30141,7 +30141,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       signingIn: (id, profile, backend) => this.machineSignInsInstance?.signingIn(id, profile, backend) ?? false,
       signingInDefault: (id, backend) => this.machineSignInsInstance?.signingInDefault(id, backend) ?? false,
       cliAgents: (id, backend) => machineAgents(this.fleetConfig?.instances, id, () => null, this.fleetConfig?.defaults?.backend ?? "claude-code", backend).map(agent => agent.name),
-      log: entry => this.logger.info(entry, entry.outcome === "ok" ? "Computer account changed from Settings → Accounts" : "Computer account change refused"),
+      log: entry => this.logger.info(entry, entry.outcome === "ok" ? "Computer account changed from Settings → AI accounts & keys" : "Computer account change refused"),
     });
   }
 
@@ -30200,7 +30200,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       checkAuth: backend => backend === "claude-code" ? this.checkClaudeChecklistAuth() : checkAuthStatus(LOGIN_FLOWS[backend]!.authCheck!),
       checkConsoleAuth: backend => checkAuthStatus(LOGIN_FLOWS[backend]!.authCheck!),
       checklistChanged: () => this.needsYou?.poke(),
-      accountsPage: true,   // Settings → Accounts starts what the registry says can be driven (Antigravity: `agy acp --login`); the first-run page's own instance does not
+      accountsPage: true,   // Settings → AI accounts & keys starts what the registry says can be driven (Antigravity: `agy acp --login`); the first-run page's own instance does not
       transport: () => createStructuredSignInTransport({ claudeNativeSwitchOffered: () => this.claudeNativeSwitchOffered() }),
       changed: (event, owner, launched) => {
         try { this.eventLog?.insert("login", "browser_backend_signin", event); } catch { /* safe metadata only */ }
@@ -30227,7 +30227,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   private profileSignInsInstance: ProfileSignIns | null = null;
   /**
-   * #3212: a NAMED account's sign-in on this host from Settings → Accounts — #2599's StructuredSignIn (press Sign in, open the page, paste the code), pointed at
+   * #3212: a NAMED account's sign-in on this host from Settings → AI accounts & keys — #2599's StructuredSignIn (press Sign in, open the page, paste the code), pointed at
    * that profile's own folder (`CLAUDE_CONFIG_DIR`), under the host's login window like every other credential writer. Not the default account's checklist.
    */
   get profileSignIns(): ProfileSignIns {
@@ -30855,7 +30855,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     }));
   }
 
-  /** #3292: Settings → Accounts → Keep sign-in alive (POST /ui/accounts/keep-alive). `by`: the session's label, for the fleet log. */
+  /** #3292: Settings → AI accounts & keys → Keep sign-in alive (POST /ui/accounts/keep-alive). `by`: the session's label, for the fleet log. */
   /**
    * M-4298: Keep sign-in alive for the usage-only Claude sign-ins (on unless turned off): a due one gets `claude auth status` in its own dir — never a runner's dir, never a model request.
    */
@@ -30876,15 +30876,15 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     tick(USAGE_SIGNIN_CHECK_MS);
   }
 
-  /** M-4298: Settings → Accounts, a usage sign-in's Keep sign-in alive switch. */
+  /** M-4298: Settings → AI accounts & keys, a usage sign-in's Keep sign-in alive switch. */
   setUsageSigninKeepAlive(profile: string, enabled: boolean, by: string): boolean {
     if (!this.usageSigninOffered(profile)) return false;
     setUsageSigninKeepAlive(this.dataDir, profile, enabled);
-    this.logger.info({ profile, enabled, by }, "Usage sign-in keep-alive changed from Settings → Accounts");
+    this.logger.info({ profile, enabled, by }, "Usage sign-in keep-alive changed from Settings → AI accounts & keys");
     return true;
   }
 
-  /** M-4298: Settings → Accounts, a usage sign-in's Disconnect: `claude auth logout` in its dir, then the dir goes. Agents are untouched. */
+  /** M-4298: Settings → AI accounts & keys, a usage sign-in's Disconnect: `claude auth logout` in its dir, then the dir goes. Agents are untouched. */
   /** Disconnect and manual renewal exclude each other and a new code-paste sign-in. */
   private readonly usageSigninBusy = new Set<string>();
   private usageRefreshAction(row: import("./usage/providers.js").ProviderUsage) {
@@ -31010,7 +31010,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     finally { this.usageSigninBusy.delete(key); }
     if (done) {
       rememberSeat(profile, "unknown");
-      this.logger.info({ profile, by }, "Usage sign-in disconnected from Settings → Accounts"); this.forgetSignInIdentities();
+      this.logger.info({ profile, by }, "Usage sign-in disconnected from Settings → AI accounts & keys"); this.forgetSignInIdentities();
       // M-4464 (Prism P2): the dialog's answer for this usage sign-in (its last read and a finished run) goes too, or Connect would still say signed in.
       try { this.profileSignInsInstance?.forget({ backend: "claude-code", profile, usage: true }); } catch { /* not a name the sign-in takes: nothing kept for it */ }
     }
@@ -31019,7 +31019,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   setAccountKeepAlive(backend: unknown, profile: unknown, enabled: unknown, fallback: unknown, by: string): KeepAliveSetResult {
     const r = this.keepAliveService().set(backend, profile, enabled, fallback);
-    if (r.ok) this.logger.info({ backend, profile: profile ?? "(default)", enabled, by }, "Keep sign-in alive changed from Settings → Accounts");
+    if (r.ok) this.logger.info({ backend, profile: profile ?? "(default)", enabled, by }, "Keep sign-in alive changed from Settings → AI accounts & keys");
     return r;
   }
 
@@ -31199,12 +31199,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     }
   }
 
-  /** #3212 PR 2: Settings → Accounts → + Add account (accounts-profiles.ts). `by`: the session's label, for the fleet log. */
+  /** #3212 PR 2: Settings → AI accounts & keys → + Add account (accounts-profiles.ts). `by`: the session's label, for the fleet log. */
   addAccountProfile(backend: string, name: unknown, by: string, machine?: MachineActor): AddResult | Promise<MachineAccountResult> {
     // #3190 Part 3c: on a paired computer the profile's folder is made by its Runtime when the first sign-in starts; this only checks what can be checked first.
     if (machine) return this.machineAccounts.add(backend, name, machine.id, by);
     const result = addAccountProfile(this.dataDir, backend, name, this.configuredProfileNames(backend));
-    if (result.ok) this.logger.info({ backend, profile: name, by }, "Credential profile added from Settings → Accounts");
+    if (result.ok) this.logger.info({ backend, profile: name, by }, "Credential profile added from Settings → AI accounts & keys");
     return result;
   }
 
@@ -31218,7 +31218,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   /**
-   * #3212 PR 2: Settings → Accounts → Remove. Refused while anything uses it or a sign-in for it runs (the login controller,
+   * #3212 PR 2: Settings → AI accounts & keys → Remove. Refused while anything uses it or a sign-in for it runs (the login controller,
    * or the login window held for this backend by a sign-in whose profile is not known yet); see accounts-profiles.ts.
    * The fleet log records who removed which backend's profile — never what was in it.
    */
@@ -31270,7 +31270,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       removed = step;
     } else removed = removeAccountProfile(this.dataDir, this.removalRequest(backend, name, confirm, null));
     if (!removed.ok) return refused(removed);
-    this.logger.info({ backend, profile, by, ...(keychainLeft ? { keychainLeft } : {}) }, "Credential profile removed from Settings → Accounts");
+    this.logger.info({ backend, profile, by, ...(keychainLeft ? { keychainLeft } : {}) }, "Credential profile removed from Settings → AI accounts & keys");
     return keychainLeft ? { ok: true, keychainLeft: true } : { ok: true };
   }
 
@@ -31319,7 +31319,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   /**
-   * #3212 PR 3: Settings → Accounts → Sign out (accounts-signout.ts): the CLI's own logout for the default sign-in
+   * #3212 PR 3: Settings → AI accounts & keys → Sign out (accounts-signout.ts): the CLI's own logout for the default sign-in
    * (`profile` null) or a named account. Refused while a sign-in for it runs (case-insensitive, as Remove). The fleet
    * log records who signed out which backend's account; then every page reads the sign-ins again.
    */
@@ -31426,7 +31426,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           }
         }
       }
-      this.logger.info({ backend, profile: shown, by, ...(result.keychainLeft ? { keychainLeft: true } : {}), ...(result.unverified ? { unverified: true } : {}) }, "Account signed out from Settings → Accounts");
+      this.logger.info({ backend, profile: shown, by, ...(result.keychainLeft ? { keychainLeft: true } : {}), ...(result.unverified ? { unverified: true } : {}) }, "Account signed out from Settings → AI accounts & keys");
       this.forgetSignInIdentities();
       void this.backendAvailability.refresh([backend], { force: true }).catch(() => {});
       broadcastSseEvent(this.sseClients, "backend_login", {}, err => this.logger.debug({ err }, "backend_login event failed"));
@@ -31522,7 +31522,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       // whether it is over, and then it is not signed in (never the other way: the file can't vouch for a login).
       const ended = row.state === "usable" && this.claudeSignInEnded(row.backend, null);
       // A CLI the dashboard drives with the structured sign-in (registry: `host.structuredSignIn`) although chat's /login and the browser terminal decline it (Antigravity: `agy acp --login`, agy
-      // >= its `minVersion`, or — AGEND-274, only while the version is unknown — its file holds the command's `marker`) is signed in from Settings → Accounts. A CLI that is older, or whose version is not
+      // >= its `minVersion`, or — AGEND-274, only while the version is unknown — its file holds the command's `marker`) is signed in from Settings → AI accounts & keys. A CLI that is older, or whose version is not
       // known and whose file was not seen to hold the marker, keeps "Sign in on the host" (told to update only when the version is known to be older).
       const structured = hostFacts(row.backend, "structuredSignIn");
       const viaStructured = !!structured && flow?.remoteLogin === "unsupported" && row.state !== "not_installed";
@@ -34638,7 +34638,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   /**
    * A sign-in just ended, so the CLI can now answer `models` as this account — whatever started the sign-in
-   * (Settings → Accounts, a named account, chat `/login`, the dashboard's terminal). The account's list is read again now,
+   * (Settings → AI accounts & keys, a named account, chat `/login`, the dashboard's terminal). The account's list is read again now,
    * not at the next startup or by hand. The default account: the backend's shared cache. A named account: its own store
    * (claude's profile catalog), or each agent's scoped one (the other CLIs, agy included: its probe runs with the account's folder).
    * A provider-bound agent does not depend on the sign-in. Background; each page is told when the list changed.

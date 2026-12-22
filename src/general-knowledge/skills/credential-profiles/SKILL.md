@@ -103,7 +103,7 @@ path string, so a login under a differently spelled path (a relative
 `AGEND_HOME`, a trailing slash, a `~` that was never expanded) lands in another
 item, and the agent still finds no login.
 For `kiro-cli`, `codex` and `claude-code` the refusal also names `/login <backend> <profile>`: offer that first, since it works from chat.
-**Antigravity is the exception: never tell the user to type `/login` for it.** An Antigravity account is connected only from the dashboard (Settings → Accounts → **+ Add account** → Connect), so for it send the user there; a chat `/login agy …` is refused.
+**Antigravity is the exception: never tell the user to type `/login` for it.** An Antigravity account is connected only from the dashboard (Settings → AI accounts & keys → **+ Add account** → Connect), so for it send the user there; a chat `/login agy …` is refused.
 
 ## Create a worker on another subscription
 

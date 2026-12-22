@@ -54,7 +54,7 @@ describe("#2910 quickstart, web only: the first agent", () => {
     setLocale("zh-TW");
     const r = rl(["", ""]);
     await askFirstAgent(r, "2/3");
-    expect(r.question.mock.calls[0]![0]).toBe("  agent 名稱 [agent-1]： ");
+    expect(r.question.mock.calls[0]![0]).toBe("  Agent 名稱 [agent-1]： ");
     expect(r.question.mock.calls[1]![0]).toMatch(/^  專案資料夾（直接按 Enter 使用它自己的工作區 .+）： $/);
   });
 });

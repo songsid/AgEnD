@@ -552,7 +552,7 @@ the next `/status`; if the columns change, it starts clean.
 A named credential set for one backend (`CREDENTIAL_HOMES`), so one fleet can
 act under several accounts. `/login <backend> <profile>` signs a profile in from
 chat for Claude Code, Codex and Kiro only. Antigravity (agy) has named accounts
-too, but they are connected only from the dashboard (Settings → Accounts);
+too, but they are connected only from the dashboard (Settings → AI accounts & keys);
 `/login agy` in chat is not supported.
 
 - Can: separate accounts per instance or backend.

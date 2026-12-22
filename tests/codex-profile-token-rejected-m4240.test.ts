@@ -111,13 +111,13 @@ describe("Codex usage failures and login expiry", () => {
     for (const key of ["usage.error.codex_profile_token_rejected", "usage.error.codex_profile_token_expired"]) {
       expect(USAGE_I18N_KEYS as readonly string[]).toContain(key);
       expect(t(key)).not.toBe(key);
-      expect(t(key)).toContain("Settings → Accounts");
+      expect(t(key)).toContain("Settings → AI accounts & keys");
       expect(view.split(`"${key}"`).length - 1, key).toBe(2);           // en + zh-TW
       expect(api.slice(api.indexOf("const EXPIRED_ERROR_KEYS"), api.indexOf("function isExpiredFailure"))).toContain(`"${key}"`);
     }
     // #4957 review: a message is one thing to try (a refused refresh token needs a new sign-in) — Reconnect stays offered either way.
     expect(t("usage.error.codex_profile_token_rejected")).toContain("If that doesn't help, or no agent uses it, press Reconnect");
-    expect(view).toContain("如果這樣沒有用，或沒有 Agent 使用它，請到「設定 → 帳號」按「重新連接」。");
+    expect(view).toContain("如果這樣沒有用，或沒有 Agent 使用它，請到「設定 → AI 帳號與金鑰」按「重新連接」。");
   });
 });
 

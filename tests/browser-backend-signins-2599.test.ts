@@ -54,7 +54,7 @@ it("refresh probes once per explicit refresh and keeps agy console-only", async 
   expect(current.pending).toEqual(["antigravity"]); expect(current.ready).toBe(false);
   await h.c.skip(h.owner, "antigravity"); expect(h.c.ready).toBe(true);
 });
-it("AGEND-113: where the host says so (Settings → Accounts), Antigravity can be started with `agy acp --login`; the checklist still reads it as console-only, and nothing else becomes startable", async () => {
+it("AGEND-113: where the host says so (Settings → AI accounts & keys), Antigravity can be started with `agy acp --login`; the checklist still reads it as console-only, and nothing else becomes startable", async () => {
   const dir = temp(), owner = {};
   const AGY = "Open this link in a browser to log in with Google:\n\n  https://accounts.google.com/o/oauth2/auth?client_id=x\n\nThen paste the authorization code, or the full URL of the page you land on, and press Enter:\n";
   const transport = { start: vi.fn(async () => {}), capture: vi.fn(async () => AGY), status: vi.fn(async () => ({ alive: true })), write: vi.fn(async () => {}), close: vi.fn(async () => {}) };

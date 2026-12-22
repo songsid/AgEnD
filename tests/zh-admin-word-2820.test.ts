@@ -38,7 +38,7 @@ describe("M-2820: one zh-TW word for admin", () => {
   it("the strings that said 管理者 now say 管理員 (keys unchanged: an older page still finds them)", async () => {
     const { setLocale, t } = await import("../src/locale.js");
     setLocale("zh-TW");
-    expect(t("web_auth.refusal_not_admin")).toBe("這個帳號已不再是 fleet 管理員。");
+    expect(t("web_auth.refusal_not_admin")).toBe("這個帳號已不再是 Fleet 管理員。");
     expect(t("settings_confirm.host_operator_label")).toContain("管理員");
     setLocale("en");
   });

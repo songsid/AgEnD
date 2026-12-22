@@ -1,6 +1,6 @@
 /**
  * M-4274: an installer-selected CLI the person won't use can leave Needs you for good — out of the saved checklist (selected and pending),
- * still gone after a restart — while Settings → Accounts can still sign it in later (that dialog selects it again).
+ * still gone after a restart — while Settings → AI accounts & keys can still sign it in later (that dialog selects it again).
  * Controller, route, FleetManager (unstarted; every native/auth/recovery effect stubbed) and the Needs you button.
  */
 import { afterEach, expect, it, vi } from "vitest";
@@ -70,7 +70,7 @@ it("dismissing the CLI whose sign-in is running ends that sign-in first", async 
   expect(readPendingBackendSignIns(dir)).toEqual({ version: 1, selected: [], pending: [] });
 });
 
-it("Settings → Accounts can still sign it in later: its dialog selects it again, and a good sign-in clears it", async () => {
+it("Settings → AI accounts & keys can still sign it in later: its dialog selects it again, and a good sign-in clears it", async () => {
   const dir = temp(); writePendingBackendSignIns(dir, { version: 1, selected: ["codex"], pending: ["codex"] });
   const h = rig(dir); await h.c.dismiss(h.owner, "codex");
   const again = await h.c.select(h.owner, ["codex"]);   // what BrowserSignInDialog's addBackend posts
