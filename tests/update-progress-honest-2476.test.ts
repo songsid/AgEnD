@@ -43,7 +43,7 @@ describe("#2476 /update progress is honest about restart", () => {
 
     setLocale("zh-TW");
     const zh = formatUpdateProgress(installed, 60_000);
-    expect(zh).toBe("已安裝 v2.3.0-beta.26 — 正在重啟 fleet（60s）");
+    expect(zh).toBe("已安裝 v2.3.0-beta.26 — 正在重啟 Fleet（60s）");
     expect(zh).not.toContain("✅");
     expect(zh).not.toContain("完成");
   });
@@ -93,7 +93,7 @@ describe("#2476 /update progress is honest about restart", () => {
       vi.setSystemTime(61_000);
       await vi.advanceTimersByTimeAsync(200);
       expect(editMessage).toHaveBeenLastCalledWith(
-        "guild", "progress-1", "已安裝 v2.3.0-beta.26 — 正在重啟 fleet（60s）", "topic",
+        "guild", "progress-1", "已安裝 v2.3.0-beta.26 — 正在重啟 Fleet（60s）", "topic",
       );
       const afterInstalled = editMessage.mock.calls.length;
 

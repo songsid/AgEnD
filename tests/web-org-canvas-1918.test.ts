@@ -92,7 +92,7 @@ describe("layout: fixed slots", () => {
     const states = ["needs", "crashed", "stuck", "working", "idle", "paused", "stopped", "missing"];
     const counts = states.map((st, i) => [st, i + 1]);
     const en = { needs: "Needs you", crashed: "Crashed", stuck: "Looks stuck", working: "Working", idle: "Idle", paused: "Paused", stopped: "Stopped", missing: "Not in the fleet" } as Record<string, string>;
-    const zh = { needs: "等你回應", crashed: "已當掉", stuck: "似乎卡住", working: "工作中", idle: "閒置", paused: "已暫停", stopped: "已停止", missing: "不在 fleet 中" } as Record<string, string>;
+    const zh = { needs: "等你回應", crashed: "已當掉", stuck: "似乎卡住", working: "工作中", idle: "閒置", paused: "已暫停", stopped: "已停止", missing: "不在 Fleet 中" } as Record<string, string>;
     for (const [w, labels] of [[434, en], [636, en], [434, zh], [232, en]] as const) {
       const rows = C.summaryRows(counts, w, (st: string, n: number) => `${n} ${labels[st]}`);
       expect(rows.flat().map((it: any) => it.s), `${w}`).toEqual(states);

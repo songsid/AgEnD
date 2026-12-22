@@ -157,7 +157,7 @@ describe("#2726 the setup form in a language", () => {
     expect(p.$("finish").textContent).toBe("建立並啟動 AgEnD");
     expect(p.$("platformHint").textContent).toBe(SETUP_FORM_STRINGS["zh-TW"].hintTelegram);
     expect(p.$("backendHint").textContent).toBe("在這台主機上找到：kiro-cli");
-    expect(p.$("dirHint").textContent).toBe("留空的話，agent 會有自己的資料夾 /root/.agend/workspaces/general，由 AgEnD 建立。若要填寫，必須是絕對路徑。");
+    expect(p.$("dirHint").textContent).toBe("留空的話，Agent 會有自己的資料夾 /root/.agend/workspaces/general，由 AgEnD 建立。若要填寫，必須是絕對路徑。");
   });
   it("English otherwise; the default follows the agent's name", async () => {
     const p = form(); await p.flush();

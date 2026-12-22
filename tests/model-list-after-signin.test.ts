@@ -61,7 +61,7 @@ const found = (id: string) => (input: any) => ({ models: [{ id: `${input.backend
 const signedOut = () => ({ models: [] });
 
 describe("a sign-in re-reads the CLI's models", () => {
-  it("Settings → Accounts: agy answered nothing at startup (signed out); once signed in the list is there, unprompted, and the page is told", async () => {
+  it("Settings → AI accounts & keys: agy answered nothing at startup (signed out); once signed in the list is there, unprompted, and the page is told", async () => {
     fleet("antigravity");
     FakeProbeWorker.answer = signedOut;
     await fm.probeBackendBounded("antigravity");
