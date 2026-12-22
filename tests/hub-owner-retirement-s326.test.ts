@@ -93,6 +93,14 @@ it("reports whether each owned Fleet supports shared-agent management and retain
   expect((await w.r.call(reader, "GET", "/hub/v1/me/fleets")).json.fleets).toEqual([]);
 });
 
+it("M-5221: each owned Fleet carries the generation that revoking it needs", async () => {
+  const w = await world(), browser = await w.r.signIn("owner");
+  const listed = (await w.r.call(browser, "GET", "/hub/v1/me/fleets")).json.fleets;
+  expect(listed.length).toBeGreaterThan(0);
+  const stored = w.r.store.read().fleets;
+  for (const row of listed) expect(row.generation).toBe(stored.find(f => f.id === row.id)!.generation);
+});
+
 it("shows only the owner's unexpired pairings and names the ones that have a Fleet label", async () => {
   const w = await world();
   const owner = await w.r.signIn("owner"), reader = await w.r.signIn("reader"), admin = await w.r.signIn("admin");

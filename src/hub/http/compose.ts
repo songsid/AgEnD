@@ -693,7 +693,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
         signedIn();
         const recommendedVersion = recommendations.settings().recommendedVersion;
         const fleets = deps.store.read().fleets.filter(f => f.status === "active" && personKeyString(f.owner) === personKeyString(owner))
-          .map(f => { const { version, versionState, connected, ownerManage } = fleetVersions.view(f.id, recommendedVersion, db); return { id: f.id, label: f.label ?? null, version, versionState, connected, ownerManage }; });
+          .map(f => { const { version, versionState, connected, ownerManage } = fleetVersions.view(f.id, recommendedVersion, db); return { id: f.id, label: f.label ?? null, generation: f.generation, version, versionState, connected, ownerManage }; });
         send(res, 200, { fleets });
       });
     }

@@ -17,9 +17,9 @@ const { HubJoinCard } = joinSteps, stepsGateRoles = joinSteps.joinAdmissionV1 ==
 // company-join dictionary must not leave a key showing).
 register("hubJoinOne", {
   en: { closing: "Connected. You can close this tab.", redeemUntil: "Keep AgEnD running. Your Fleet has until {0} to finish connecting.",
-    offerPending: "Another connection with a pairing code is still in progress for you. Finish or stop it on the Hub first.",
+    offerPending: "Another connection is still in progress for you, such as a pairing code from your administrator. Finish it, or wait for it to end by itself within 10 minutes, then try again.",
     inviteeDenied: "Your organization account may not connect this Fleet. If you used an invitation, it may have expired (it works for 10 minutes). Ask your Hub administrator." },
-  "zh-TW": { closing: "已連接。可以關閉這個分頁。", redeemUntil: "請讓 AgEnD 保持執行。Fleet 必須在 {0} 前完成連接。", offerPending: "你有另一個用配對碼的連接還沒完成。請先在 Hub 完成或停止它。",
+  "zh-TW": { closing: "已連接。可以關閉這個分頁。", redeemUntil: "請讓 AgEnD 保持執行。Fleet 必須在 {0} 前完成連接。", offerPending: "你有另一個連接還沒完成，例如管理員給你的配對碼。請先完成它，或等它在 10 分鐘內自動結束，然後再試一次。",
     inviteeDenied: "你的組織帳號沒有連接這個 Fleet 的權限。如果你用的是邀請，邀請可能已過期（10 分鐘內有效）。請找 Hub 管理員。" },
 });
 const hj1 = (key, ...args) => t(`hubJoinOne.${key}`, ...args);

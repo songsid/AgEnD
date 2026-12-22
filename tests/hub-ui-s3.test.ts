@@ -8,7 +8,7 @@
  *   Administration and no fleet list;
  * - Settings → Connect to a Hub through each state; the Hub's placeholder pages; en and zh-TW.
  */
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { page, h, settle, type AppPage } from "./helpers/app-harness.js";
 import { fire } from "./helpers/mini-dom.js";
 
@@ -445,6 +445,50 @@ describe("the Hub workspace's pages (S3b: the real client over /hub/v1/*)", () =
     expect(rows[1]!.querySelector("small")).not.toBeNull();
     expect(pointer.querySelector("a")).toBeNull();
     expect(calls.some(call => call.path === "/hub/v1/me/agents")).toBe(false);
+  });
+
+  describe("M-5221: a member revokes their own Fleet from My agents", () => {
+    const FEATURES = { ...SIGNED, features: ["quick-pairing-v1"] };
+    afterEach(() => { vi.unstubAllGlobals(); });
+    async function mounted(revoke: () => [number, unknown], session: unknown = FEATURES) {
+      i18n.setLang("en", { store: false });
+      let rows = [{ id: "a", label: "Desk Fleet", generation: 3, connected: true, ownerManage: true }, { id: "b", label: "Lab Fleet", generation: 1, connected: false, ownerManage: true }];
+      const { calls } = hubApi({
+        "GET /hub/v1/session": () => [200, session],
+        "GET /hub/v1/me/fleets": () => [200, { fleets: rows }],
+        "POST /hub/v1/fleets/a/revoke": () => { const out = revoke(); if (out[0] === 200) rows = rows.filter(row => row.id !== "a"); return out; },
+      });
+      const pg = await mountTab("exposures");
+      const list = () => Array.from(pg.root.querySelectorAll(".hub-owner-fleet-list .hub-row")) as any[];
+      await until(() => list().length === 2);
+      const revokes = () => calls.filter(call => call.path === "/hub/v1/fleets/a/revoke");
+      const choose = async (confirm: boolean) => {
+        // The harness answers confirmDialog through the page's confirm (tests/helpers/app-harness.ts).
+        const asked: string[] = []; vi.stubGlobal("confirm", (m: string) => { asked.push(m); return confirm; });
+        list()[0].querySelector(".icon-btn").click();
+        await until(() => pg.document.querySelector('[role="menuitem"]'));
+        const item = pg.document.querySelector('[role="menuitem"]') as any; expect(item.textContent).toContain("Revoke this fleet"); item.click();
+        await settle(20);
+        expect(asked).toHaveLength(1); expect(asked[0]).toContain("Revoke Desk Fleet?");
+      };
+      return { list, revokes, choose };
+    }
+    it("asks first, sends the listed generation, and the Fleet leaves the list", async () => {
+      const w = await mounted(() => [200, { ok: true }]);
+      await w.choose(false); expect(w.revokes()).toHaveLength(0); expect(w.list()).toHaveLength(2);
+      await w.choose(true); await until(() => w.list().length === 1);
+      expect(w.revokes().map(call => call.body)).toEqual([{ generation: 3 }]);
+      expect(w.list()[0].querySelector("strong").textContent).toBe("Lab Fleet");
+    });
+    it("a refusal is said on the row, and the Fleet stays", async () => {
+      const w = await mounted(() => [404, { code: "not-found" }]);
+      await w.choose(true); await until(() => w.list()[0].querySelector('[role="alert"]'));
+      expect(w.list()[0].querySelector('[role="alert"]').textContent).toContain("could not be revoked"); expect(w.list()).toHaveLength(2);
+    });
+    it("is not offered by a Hub without the member's revoke route", async () => {
+      const w = await mounted(() => [200, { ok: true }], SIGNED);
+      expect(w.list().every(row => !row.querySelector("button"))).toBe(true);
+    });
   });
 
   it("the pointer tells someone without a Fleet where to connect one, and Administration remains admin-only", async () => {
