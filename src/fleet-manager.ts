@@ -17700,6 +17700,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       } catch (err) {
         this.logger.error({ err }, "startSharedAdapter failed — fleet continues without some adapters");
       }
+      if (ended()) return;
       // Now that there is somewhere to deliver: a classicBot.yaml that already
       // holds an unmatchable id at boot is the COMMON case, and reporting it
       // before the adapter existed meant the operator heard nothing at all.
@@ -17709,6 +17710,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     let adapterStartup: Promise<void> | null = null;
     if (useAdapters && !this.updateTrial && publicLinkAutoOpen(fleet.web) && readPublicLinkOwner(this.dataDir)) {
       adapterStartup = startAdapters();
+      void adapterStartup.catch(() => {});                             // see below
     }
 
     if (generals.length > 0) {
@@ -17740,6 +17742,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       adapterStartup ??= startAdapters();
       // M-3770 part 4: a trial posts no restart progress or ready line; its commit posts the ready line (startAgents).
       if (!this.updateTrial) progressStart = adapterStartup.then(() => {
+        if (ended()) return false;                                     // runs before the wait below gets its own check
         // M-2738: a web-started update's target is a web surface too (src/web-update.ts): no chat message to adopt.
         if (pendingUpdateProgress && pendingUpdateProgress.progress.target.surface !== "web") {
           const saved = pendingUpdateProgress.progress.target;
@@ -17758,6 +17761,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         }
         return startupProgress.start(this.restartProgressTarget());
       });
+      // A start that ends early awaits neither, so a rejection is not left unhandled. The awaits below still surface it.
+      void adapterStartup.catch(() => {});
+      void progressStart.catch(() => {});
     }
 
     // EventLog.prune() existed but was never called, so `events` and `activity`
@@ -17870,6 +17876,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       const generalName = this.findGeneralInstance();
       const generalThreadId = generalName ? fleet.instances[generalName]?.topic_id : undefined;
       const { createRequire } = await import("node:module");
+      // The import yields too. (`ended` is not used here: two suites run this block, from its names on, by itself.)
+      if (this.shuttingDown) { startupProgress.abandon(); return; }
       const _require = createRequire(import.meta.url);
       const agendVersion = _require("../package.json").version ?? "unknown";
       // #1660/#1735: the nvm route's retire outcome, read NOW (not from the boot snapshot). Either order happens:

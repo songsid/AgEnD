@@ -549,6 +549,57 @@ describe("a stop that begins during startup (M-5238)", () => {
     expect(finish).not.toHaveBeenCalled();
   });
 
+  it("while the chat connections open, with a progress message to post: none is posted, and no ClassicBot report", async () => {
+    const { fm, boot, release } = await heldBoot();
+    const { RestartProgress } = await import("../src/restart-progress.js");
+    const w = watch(fm), opening = deferred(), opened = deferred(), report = vi.spyOn(fm, "reportClassicUnrecoverableIds");
+    const start = vi.spyOn(RestartProgress.prototype, "start"), resume = vi.spyOn(RestartProgress.prototype, "resume");
+    vi.mocked(fm.startSharedAdapter).mockImplementation(async () => { opening.resolve(); await opened.promise; });
+    release(); await opening.promise;
+    await vi.waitFor(() => expect(fm.daemons.has("worker")).toBe(true));
+    const stop = fm.stopAll(); opened.resolve();
+    await Promise.all([boot, stop]);
+    expect(ended(fm, w)).toEqual(NOTHING);
+    expect(start).not.toHaveBeenCalled(); expect(resume).not.toHaveBeenCalled(); expect(report).not.toHaveBeenCalled();
+  });
+
+  it("a chat start-up that failed meanwhile is no unhandled rejection: the ended start awaits it no more", async () => {
+    const { fm, boot, releaseGeneral, workerEntered, releaseWorker } = await heldBoot();
+    const w = watch(fm), unhandled: unknown[] = [], onUnhandled = (err: unknown) => { unhandled.push(err); };
+    const others = process.listeners("unhandledRejection");
+    process.removeAllListeners("unhandledRejection"); process.on("unhandledRejection", onUnhandled);
+    try {
+      vi.spyOn(fm, "reregisterClassicChannels").mockImplementation(() => { throw Error("rooms unreadable"); });
+      releaseGeneral(); await workerEntered;
+      const stop = fm.stopAll(); releaseWorker();
+      await Promise.all([boot, stop]);
+      await new Promise(done => setTimeout(done, 20));
+    } finally {
+      process.removeListener("unhandledRejection", onUnhandled);
+      for (const listener of others) process.on("unhandledRejection", listener as (...args: any[]) => void);
+    }
+    expect(fm.reregisterClassicChannels).toHaveBeenCalled();
+    expect(unhandled).toEqual([]);
+    expect(ended(fm, w)).toEqual(NOTHING);
+  });
+
+  it("right as the ready line is being made: it is not written", async () => {
+    const { fm, boot, release } = await heldBoot();
+    const { RestartProgress } = await import("../src/restart-progress.js");
+    const w = watch(fm), finish = vi.spyOn(RestartProgress.prototype, "finish"), abandon = vi.spyOn(RestartProgress.prototype, "abandon");
+    const names = fm.configuredStartupInstanceNames.bind(fm);
+    let stop: Promise<void> | undefined;
+    vi.spyOn(fm, "configuredStartupInstanceNames").mockImplementation((...args: unknown[]) => {
+      // The stop lands in the one yield between the names and the line (Prism's replay).
+      if (vi.mocked(fm.topicArchiver.startPoller).mock.calls.length) queueMicrotask(() => { stop ??= fm.stopAll(); });
+      return names(...args);
+    });
+    release(); await boot;
+    expect(stop, "the stop did land there").toBeDefined(); await stop;
+    expect(ended(fm, w)).toEqual(NOTHING);
+    expect(finish).not.toHaveBeenCalled(); expect(abandon).toHaveBeenCalled();
+  });
+
   it("while the panes answer that they are ready: nothing is published, and no READY", async () => {
     const { fm, boot, release } = await heldBoot();
     const w = watch(fm), preparing = deferred(), prepared = deferred(), publish = vi.fn();
