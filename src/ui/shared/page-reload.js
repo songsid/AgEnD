@@ -324,7 +324,7 @@ pageWindow.addEventListener?.("pageshow", (e) => {
 export const ASIDE_PREFIX = "agend.aside.v1.";
 export const ASIDE_MAX_AGE_MS = 7 * 86_400_000;      // the longest a public link's sign-in can last
 const asideKey = ASIDE_PREFIX + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
-let asideHeld = false, asideFree = null, asideAsked = 0, asideEnds = false;
+let asideHeld = false, asideFree = null, asideAsked = 0, asideEnds = false, asideWatched = false;
 
 const asideStorage = () => { try { return globalThis.localStorage || null; } catch { return null; } };
 const asideLocks = () => { const l = globalThis.navigator?.locks; return l && typeof l.request === "function" ? l : null; };
@@ -344,10 +344,15 @@ function sweepAside() {
 sweepAside();
 function dropAllAside() { const st = asideStorage(); if (!st) return; try { for (const k of asideKeys(st)) st.removeItem(k); } catch { /* storage blocked */ } }
 
+function onAsideVisibility() {
+  if (!asideHeld) return;                                              // not granted yet, or the page has left
+  if (globalThis.document.hidden) setAside(); else dropAside();
+}
 /** This page's lock, asked for once and held until the page leaves; nothing is set aside before it is granted. */
 function holdAside() {
   const locks = asideLocks();
   if (!locks || asideFree) return;
+  if (!asideWatched) { asideWatched = true; globalThis.document?.addEventListener?.("visibilitychange", onAsideVisibility); }
   const turn = ++asideAsked, until = new Promise((free) => { asideFree = free; });
   void Promise.resolve(locks.request(asideKey, () => { if (turn === asideAsked && asideFree) asideHeld = true; return until; }))
     .catch(() => { if (turn === asideAsked) { asideHeld = false; asideFree = null; } });
@@ -390,7 +395,3 @@ async function takeAside(entry) {
     }
   } catch { /* storage or locks blocked meanwhile */ }
 }
-globalThis.document?.addEventListener?.("visibilitychange", () => {
-  if (!asideHeld) return;                                              // no composer that asks for it, or the page has left
-  if (globalThis.document.hidden) setAside(); else dropAside();
-});

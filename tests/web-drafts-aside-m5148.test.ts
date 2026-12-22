@@ -121,6 +121,12 @@ describe("text set aside while the page is in the background", () => {
     const a = await open({ text: "hub", aside: false }); show(true); expect(copies()).toEqual([]); await a.kill();
     nav(undefined); const b = await open({ text: "old browser" }); show(true); expect(copies()).toEqual([]); await b.kill();
   });
+  it("a page with no composer that asks for it listens to nothing more; one that has it listens once", async () => {
+    const count = () => (document as any).listenerCount("visibilitychange"), before = count();
+    const a = await open({ text: "hub", aside: false }); expect(count()).toBe(before); await a.kill();
+    const b = await open({ text: "chat" }); expect(count()).toBe(before + 1);
+    leave("pagehide", true); leave("pageshow", true); await tick(); expect(count()).toBe(before + 1); await b.kill();
+  });
   it("the chat asks for it, and the sign-in page removes copies only once it shows its form", () => {
     const src = (f: string) => readFileSync(join(process.cwd(), "src/ui", f), "utf8");
     expect(src("chat-store.js")).toMatch(/return \{ id: "chat", aside: true,/);
