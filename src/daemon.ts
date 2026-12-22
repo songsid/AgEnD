@@ -7514,6 +7514,7 @@ export class Daemon extends EventEmitter {
       }).catch(err => {
         this.deferDurableDelivery(meta, `target wake failed before pane submission: ${(err as Error).message}`);
         this.logger.error({ err: (err as Error).message }, "Wake failed for inbound delivery");
+        this.failUnwrittenHuman(meta, "wake-failed");
       });
     } else if (msg.type === "raw_paste") {
       this.handleRawPasteIpcMessage(msg);
@@ -10187,6 +10188,21 @@ export class Daemon extends EventEmitter {
   }
 
   /** M-4446: people's messages a stop could not carry to the next CLI: marked ❌, and their person told at once. */
+  /**
+   * M-5132: a person's channel or web message this daemon ended without writing it, with no ❌ sent for it, is told
+   * failed (❌ on the platform; the web's ! with Retry), never left at ⏳ / ◷. Agents' messages and durable rows keep
+   * their own retry (#826), and a redelivery its record still owns. Logged with the exit (never the text), so the next
+   * report shows which way it ended.
+   */
+  private failUnwrittenHuman(meta: Record<string, string>, exit: string): void {
+    if (meta.from_instance || meta.delivery_id || meta.handoff_redelivery) return;
+    const status = channelStatus(meta);
+    if (!status) return;
+    this.logger.warn({ instance: this.name, kind: meta.source === "web" ? "web" : "channel", exit, messageId: status.messageId },
+      "A person's message ended without reaching the CLI — reported failed");
+    this.emit("message_failed", { ...status, phase: "not-written", proof: exit });
+  }
+
   private tellUnsentHumans(metas: Array<Record<string, string>>): void {
     const messages = metas.map(m => channelStatus(m)).filter((s): s is DeliveryStatus => !!s)
       .map(s => ({ chatId: s.chatId, messageId: s.messageId, ...(s.threadId ? { threadId: s.threadId } : {}) }));
@@ -10200,7 +10216,8 @@ export class Daemon extends EventEmitter {
    * message with no chat to mark has nowhere to say it.
    */
   private noteCancelledHuman(meta: Record<string, string>): void {
-    if (meta.from_instance || meta.delivery_id || !meta.chat_id || !meta.message_id) return;
+    // M-5132: a web message has no platform chat on a web-only fleet; it is marked by its message id (channelStatus).
+    if (meta.from_instance || meta.delivery_id || (!meta.chat_id && meta.source !== "web") || !meta.message_id) return;
     // M-4446 (Fable #5184 P2): a redelivery a stop dropped is no cancel while its record is still on file: the next CLI
     // sends it. Its record gone (a paste was attempted, or the store cannot be read), the person is told as before.
     if (meta.handoff_redelivery && this.deliveryWritesStopping && this.redeliveryOnFile(meta.handoff_redelivery)) return;
@@ -10506,6 +10523,7 @@ export class Daemon extends EventEmitter {
     if (!this.tmux) {
       this.logger.warn("Cannot push channel message: tmux not running");
       this.deferDurableDelivery(meta, "target tmux is unavailable");
+      this.failUnwrittenHuman(meta, "tmux-unavailable");
       return;
     }
     // Remember (and persist) the reply target. Only real channel messages have a
@@ -10668,6 +10686,12 @@ export class Daemon extends EventEmitter {
           this.finishDurableDelivery(durable, "uncertain", `${verdict.phase ?? "post-submit"}:${verdict.proof ?? "unproven"}`, verdict);
         } else {
           this.abortDurableDelivery(durable, "delivery did not reach pane submission");
+          // M-5132: a person's message that ended here was never written and no ❌ was sent for it (a fenced write, a
+          // storm stop, a pane that never took it): told failed, never left at ⏳ / ◷. A cancel (the epoch moved) is
+          // told below; one kept across a stop is sent by the next CLI (M-4446).
+          if (!durable && !unwritten?.kept && !verdict.keptAcrossStop && this.isDeliveryEpochCurrent(deliveryEpoch)) {
+            this.failUnwrittenHuman(meta, `${verdict.phase ?? "delivery"}:${verdict.proof ?? "not-written"}`);
+          }
         }
       } catch (err) {
         // The verdict goes along: a write that started and then threw is still a hand-off the CLI may consume (#1201).
