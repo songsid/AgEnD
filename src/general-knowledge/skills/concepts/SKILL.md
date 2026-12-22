@@ -584,10 +584,9 @@ On the fixed link, administrators who authorized their browser through Discord o
 
 ## native Windows agent / paired PC / runtime
 
-Today AgEnD runs on Linux and macOS (on Windows: under WSL, with desktop
-shortcuts from `agend shortcuts`). The rest is alpha only
-(`origin/release/2.3.5-alpha`, adapting the external #2934 — decision
-72353fdf).
+AgEnD runs on Linux and macOS (on Windows: under WSL, with desktop
+shortcuts from `agend shortcuts`). Windows agents and paired PCs are in the
+stable release since 2.4.0 (adapting the external #2934 — decision 72353fdf).
 
 - A native Windows agent uses this PC's Windows-side CLI: AgEnD in WSL
   discovers native Windows CLIs and runs Windows agents in the same fleet
@@ -603,7 +602,7 @@ shortcuts from `agend shortcuts`). The rest is alpha only
   administrator authority — stay on the host (#3007).
 - People are allowed through **Settings → Chat & connections → Chat connections → the bot → Allowed users (primary bot)**, not runtime pairing. Legacy people-access codes are removed;
   existing saved grants remain. This does not grant fleet-admin authority.
-- Code (alpha branch): `docs/remote-runtime.md`, `docs/windows-cli-preview.md`,
+- Code: `docs/remote-runtime.md`, `docs/windows-cli-preview.md`,
   `docs/windows-general.md`; `src/runtime-bundle.ts`.
 - Refs: 72353fdf, #2936, #3007.
 
@@ -623,21 +622,21 @@ with authority.
   `src/public-preview.ts:4-5`.
 - Refs: `docs/named-tunnel.md`.
 
-## connections from outside (alpha only)
+## connections from outside
 
-`origin/release/2.3.5-alpha`: a web-only fleet may open itself to the
+In the stable release since 2.4.0: a web-only fleet may open itself to the
 internet — "Allow connections from outside" — and sign the outside browser in
 with an authenticator-app TOTP code (#3008; fleet decision 0471da59). While
 that switch is on and "Only this computer can authorize" is off, the browser
 signed in this way is the verified owner, the same as the host operator.
 
-- Can (alpha): reach the dashboard from outside without a tunnel the operator
+- Can: reach the dashboard from outside without a tunnel the operator
   builds; sign in with the authenticator app's code and, as the verified owner,
   approve a new device and sign other devices out (maintainer ruling, #3165).
-- Can't: use it on main today — alpha only; set up, re-bind or remove the
-  authenticator (each signed-in admin's own, over a direct connection; connections from outside stay this computer's).
+- Can't: set up, re-bind or remove the
+  authenticator over the link (each signed-in admin's own, over a direct connection; connections from outside stay this computer's).
 - Also (#3486): a browser that is not signed in yet can sign in as one admin with that admin's own app (`/auth/totp` with the 6-digit code alone — the server works out whose it is; `TOTP_SIGNIN_OVER_PUBLIC_LINK`); see SECURITY.md.
-- Code (alpha branch): `src/auth-api.ts` (`/auth/totp`);
+- Code: `src/auth-api.ts` (`/auth/totp`);
   `src/authority/web-authority.ts`; `src/fleet-manager.ts` (`deviceApprovalOwner`).
 - Refs: #3008, #3165, fleet decision 0471da59.
 
@@ -651,7 +650,7 @@ on Discord or Telegram (#1939); a guest session never qualifies. Agents check a
 (see "go-ahead" below) needs a Discord/Telegram receipt or a `web (verified)`
 one — an open browser alone proves nothing.
 
-Device-code sign-in (alpha experiment): on a web-only fleet with web
+Device-code sign-in: on a web-only fleet with web
 authorization on, a new device shows an 8-character code and the verified owner
 approves it from a signed-in device. The session it gets is an ordinary one —
 plain `@web`, never the approver's owner authority. On a web-only fleet only

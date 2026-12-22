@@ -242,7 +242,7 @@ docker compose exec agend agend web --code
 | kiro-cli | ✅ | ❌ | ✅ |
 | grok | ✅ | ✅ | ✅ |
 | opencode | ❌ | ✅ | ✅ |
-| antigravity | ❌ | ❌ | ✅ |
+| antigravity | 只限儀表板 | ❌ | ✅ |
 | muse | ❌ | ❌ | ✅ |
 
 API key：

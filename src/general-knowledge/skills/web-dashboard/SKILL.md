@@ -265,7 +265,8 @@ strike, links, and tables (header row plus separator, alignment, up to 20 column
 a Discord server emoji (`<:name:id>`) of the fleet's servers shows as its picture, and any other (or one whose picture
 can't load) as `:name:`. Unicode emoji are drawn by the system's colour emoji font under every theme font (boxes on
 Linux mean no colour emoji font is installed). A bare URL is a link, also right after CJK text or
-full-width punctuation (it ends at the first one, #3716). There is no @-autocomplete in the composer.
+full-width punctuation (it ends at the first one, #3716). Typing `@` in the composer opens a menu of agents and, for an admin, people
+seen in this fleet's chats; picking one inserts `@<name>`.
 
 **Subagents (#3516).** When Claude Code runs child agents, a read-only **Subagents** (「子 Agent」) row in the chat lists
 them: "N running", "N finished", "Main Agent task: …" (up to 16 recent). A fleet admin sees it over the public link too
@@ -301,7 +302,8 @@ Access & security → **Shared pages** lists the live ones.
 
 **Slash commands** (the **Commands** palette): `/ctx`, `/compact [instructions]`, `/clear` (asks first), `/model
 [name]`, `/backend [backend] [model] [effort]` (asks first), `/effort [level]`, `/cancel`, `/btw`, `/steer`, `/pause`,
-`/wake`, `/save <file>` (not for a guest on a public link; an admin session there may, M-3278). Anything else: "Not a command here — Enter sends it as a message."
+`/wake`, `/save <file>` (not for a guest on a public link; an admin session there may, M-3278), and the read-only
+reports `/sysinfo` and `/status`. Anything else: "Not a command here — Enter sends it as a message."
 `/backend` also works in a ClassicBot room, on web, Discord and Telegram, for an admin of that room. Choose the backend,
 then its model and effort, and confirm. Nothing changes before confirmation. Each backend's saved account settings
 are kept; a stopped room stays stopped. For a restricted room, the confirmation explains guard coverage: an uncovered
@@ -323,7 +325,8 @@ shows **Context N% used · Compact · Clear…** with **✕** to hide it for thi
 bottom right with a count badge. A desk is unchanged.
 
 **History.** The server keeps the last 500 messages (about 1M characters) per instance in its workspace
-`web-chat.json`; the page loads the last 200. There is no "load older". After a restart, buttons and ticks are not
+`web-chat.json`; the page opens with the last 200, and scrolling to the top
+loads older ones (see **Scrolling back**; not for guests). After a restart, buttons and ticks are not
 restored; files that can't be served again show as unavailable.
 
 **Copies in Discord/Telegram (web echo).** For a fleet topic instance, each web message is also posted to its topic as
@@ -934,7 +937,7 @@ decides nothing: only Update now, Pick a time or Cancel change the update. Hover
 ## Look
 
 For an agent changing its *own* look, the `web-appearance` skill has the tools and limits. What a person sees in
-Settings → **Look**, card by card (the app icon and card upload limits are in **Web dashboard**; following reduced motion and custom CSS off here are in **Preferences**):
+Settings → **Look**, card by card (the app icon and card upload limits are in **Web dashboard**):
 - **Colours** — **Other…** (「其他…」) in the theme menu, or **Choose…** (「選擇…」) in Look, opens a centred chooser: Default, Clear Sky / 晴空,
   Meadow / 青草, Night Violet / 夜紫 and Mint / 薄荷. Every palette works with System, Light and Dark; changing the
   appearance keeps the palette. Choices preview at once; **Apply** keeps them, **Cancel** or Escape puts them back.
@@ -957,11 +960,12 @@ Settings → **Look**, card by card (the app icon and card upload limits are in 
   can't load from the internet (put pictures and fonts under Assets: PNG, WebP, JPEG, GIF, WOFF2, 1 MiB in total).
   **Save and try**, then **Keep** within 15 s or it reverts; **Turn off (all devices)**; earlier versions **Use
   this**. If something is hidden or broken, open the page with `?safe=1`, or tick **Turn off custom CSS on this
-  device** (in Preferences).
+  device** (in the same card).
 - **Restore defaults** — resets this host's appearance settings (it lists what it resets first).
 
-Moved out of Look in 2.3.2 (#2347). **Preferences** (this device only): **Effects: follow the system's reduced-motion
-setting** (off by default): on, ambient effects stay still while the system asks for reduced motion. Otherwise they play, with one shared one-time chat note and a local action to follow the system. And **Turn off custom CSS on this device**. **Web dashboard**: the **App icon**;
+Two switches in Look are for this device only: **Effects: follow the system's reduced-motion setting** (off by
+default): on, ambient effects stay still while the system asks for reduced motion. Otherwise they play, with one shared one-time chat note and a local action to follow the system. And **Turn off custom CSS on this device**.
+Not in Look (#2347), in **Web dashboard**: the **App icon**;
 **Identity card upload limits** — portrait and banner size limits and per-agent picture quota (`web.appearance.*`);
 lowering applies at once, raising waits for an admin.
 

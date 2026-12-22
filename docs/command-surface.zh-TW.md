@@ -2,7 +2,7 @@
 
 [English](command-surface.md) · [指令參考](commands.md) · [准入與憑證](permissions.md)
 
-數量對照 main `e1445e51d7f4f0b83b568a4082e21ccccc86fd69`：28 條命令規則、Telegram fleet／Classic 選單 23／11 項、Discord 29 個 slash 名稱（`/web` 為主；`/dashboard` 列為已棄用）。下方固定連結保留原始授權稽核；目前數量取代當時的 27 與 21／10。
+數量對照 `release/2.5-alpha` `3ee09f765`：30 條命令規則、Telegram fleet／Classic 選單 23／11 項、Discord 31 個 slash 名稱（`/web` 為主；`/dashboard` 列為已棄用）。下方固定連結保留原始授權稽核；目前數量取代當時的 27 與 21／10。
 
 ## 儲存格怎麼讀
 

@@ -2,7 +2,7 @@
 
 [繁體中文](command-surface.zh-TW.md) · [Command reference](commands.md) · [Admission and credentials](permissions.md)
 
-Counts checked against main `e1445e51d7f4f0b83b568a4082e21ccccc86fd69`: 28 command rules, 23/11 Telegram fleet/Classic menu entries, and 29 Discord slash names (`/web` primary; `/dashboard` listed as deprecated). The pinned links below preserve the original authorization audit; current registration counts supersede its old 27 and 21/10 counts.
+Counts checked against `release/2.5-alpha` `3ee09f765`: 30 command rules, 23/11 Telegram fleet/Classic menu entries, and 31 Discord slash names (`/web` primary; `/dashboard` listed as deprecated). The pinned links below preserve the original authorization audit; current registration counts supersede its old 27 and 21/10 counts.
 
 ## Reading a cell
 
@@ -18,7 +18,7 @@ Counts checked against main `e1445e51d7f4f0b83b568a4082e21ccccc86fd69`: 28 comma
 - `R(C)` / `R(F)`: the real unregistered-chat handler checks C / F first, then finds no agent. C alone does not pass the F-or-C helper without a registration.
 - `*`: `/tips` without a mode is informational; settings-changing modes require F.
 
-✓ is the configured menu entry, not a runtime grant. Backend support, arguments, lifecycle state and source checks still apply to every H cell. Telegram G/T menus are registered on the whole forum chat, so General and instance topics share their suggestions. Discord registers 29 slash names globally for each bot (`/web` and deprecated `/dashboard`); platform registration failure may leave an older menu.
+✓ is the configured menu entry, not a runtime grant. Backend support, arguments, lifecycle state and source checks still apply to every H cell. Telegram G/T menus are registered on the whole forum chat, so General and instance topics share their suggestions. Discord registers 31 slash names globally for each bot (`/web` and deprecated `/dashboard`); platform registration failure may leave an older menu.
 
 ## Discord native slash
 
