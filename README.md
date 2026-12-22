@@ -189,14 +189,14 @@ graph LR
 
 | CLI | Version |
 | --- | --- |
-| Claude Code | 2.1.354 |
+| Claude Code | 2.1.355 |
 | Codex | 0.179.0 |
 | Kiro CLI | 3.13.0 |
-| Antigravity (agy) | 1.6.1 |
+| Antigravity (agy) | 1.6.2 |
 | Grok CLI | 1.0.116 |
 | Muse | 1.5.1-R11278.1 |
 | OpenCode (1.x) | 1.19.6 |
-| OpenCode 2 | 2.6.6 |
+| OpenCode 2 | 2.6.7 |
 
 ## Requirements
 

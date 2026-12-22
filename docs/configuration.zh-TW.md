@@ -58,7 +58,7 @@ health_port: 19280
 
 | 欄位 | 型別 | 預設 | 說明 |
 |------|------|------|------|
-| `project_roots` | string[] | `[]` | 顯示在 topic 自動綁定瀏覽器中的目錄。同時限制 `create_instance` — 工作目錄必須在設定的 root 下 |
+| `project_roots` | string[] | `[]` | `create_instance` 可以使用的目錄：每個 root 本身和它底下的目錄。沒有設定或留空時不限制 |
 | `channel` | object | — | 單一通訊平台設定；多 bot 請改用 `channels[]` |
 | `channels` | ChannelConfig[] | — | 多連線設定陣列。舊的單一 `channel` 會自動轉成一筆連線 |
 | `defaults` | object | `{}` | 所有 instance 的預設設定 |
@@ -303,7 +303,7 @@ templates:
 
 `tool_set` 對已辨識的 instance 身分執行政策防護，不會隔離同 uid、具有 shell 能力的 agent。另一個 agent 能讀它的 `agent.token` 或使用其 IPC socket；見[共用帳號威脅模型](SECURITY.zh-TW.md#工具組與共用主機帳號)。
 
-任何已辨識的建立者都可以透過 `create_instance` 或 `deploy_template` 設定新 agent 的 `tool_set`，不需確認卡片。既有 agent 的 `tool_set` 經 `update_instance_config` 仍只有 General 能改，包括 `update_instance_config({ name, config: { tool_set: "worker" } })`。順序由高到低是 `full`、`general`、`coordinator`、`worker`、`standard`、`minimal`。建立者只能設到自己目前的 profile 或更低。不是 General 的建立者不能給 `full` 或 `general`；自己已經是這兩者的，上限是 `coordinator`。General 仍可設定任何可寫入的工具組；`general` 由角色指派，不能手設。超過上限會被拒絕，並寫明上限。省略 `tool_set` 仍是 `worker`，除非 fleet 預設會把更高的 profile 複製到新 instance 上。這些工具對所有人都拒絕 `skipPermissions`，General 也一樣。General 的預設工具組包含 `get_instance_logs`、`get_fleet_config`、`validate_config`、`list_deployments`，不包含 `checkout_repo`、`release_repo`。敏感設定原有的確認流程不變。任何 agent 都不得透過工具修改自己的 `tool_set`，建立操作最後指向自己時也一樣；人員仍可在設定頁或 fleet.yaml 修改。原生 Windows agent 也一樣：General 用 `create_instance` 建立，或用 `update_instance_config` 修改顯示名稱、說明、模型、`tool_set`，都會立即套用，不需管理員確認。其他 agent 的 Windows 請求仍須等 fleet 管理員核准（General 的卡片，或網頁登入已驗證的管理員在「等你處理」核准），而且不能設定 `tool_set`。
+任何已辨識的建立者都可以透過 `create_instance` 或 `deploy_template` 設定新 agent 的 `tool_set`，不需確認卡片。既有 agent 的 `tool_set` 經 `update_instance_config` 仍只有 General 能改，包括 `update_instance_config({ name, config: { tool_set: "worker" } })`。順序由高到低是 `full`、`general`、`coordinator`、`worker`、`standard`、`minimal`。建立者只能設到自己目前的 profile 或更低。不是 General 的建立者不能給 `full` 或 `general`；自己已經是這兩者的，上限是 `coordinator`。General 仍可設定任何可寫入的工具組；`general` 由角色指派，不能手設。超過上限會被拒絕，並寫明上限。省略 `tool_set` 仍是 `worker`，除非 fleet 預設會把更高的 profile 複製到新 instance 上。這些工具對所有人都拒絕 `skipPermissions`，General 也一樣。General 的預設工具組包含 `get_instance_logs`、`get_fleet_config`、`validate_config`、`list_deployments`，不包含 `checkout_repo`、`release_repo`。敏感設定原有的確認流程不變。任何 agent 都不得透過工具修改自己的 `tool_set`，建立操作最後指向自己時也一樣；人員仍可在設定頁或 fleet.yaml 修改。原生 Windows Agent 也一樣：General 用 `create_instance` 建立，或用 `update_instance_config` 修改顯示名稱、說明、模型、`tool_set`，都會立即套用，不需管理員確認。其他 Agent 的 Windows 請求仍須等 Fleet 管理員核准（General 的卡片，或網頁登入已驗證的管理員在「等你處理」核准），而且不能設定 `tool_set`。
 
 | 欄位 | 型別 | 預設 | 說明 |
 |------|------|------|------|
@@ -324,7 +324,7 @@ templates:
 | `model_failover` | string[] | — | 被限速時的備用模型（例：`["opus", "sonnet"]`）。5 分鐘冷卻期，防止同一時間窗口內重複 failover |
 | `resume_interrupted_work` | boolean | 繼承 | 覆寫此 instance 的自動任務接續。`false` 會保留中斷工作、繼續等待，觀察日誌不受影響；修改後不需重啟 instance。 |
 | `agent_mode` | `"mcp"` \| `"cli"` | `"mcp"` | 所有 backend（含 Antigravity）的預設通訊模式為 MCP；`"cli"` 改用 `agend-agent` HTTP 指令，不啟動 MCP server |
-| `tool_set` | string | `"worker"` | 工具組：`worker`（預設 —— 對話、查詢、做事，沒有管理 fleet 的動詞）、`coordinator`（worker 再加上建立／刪除／重啟 instance、deploy、team、schedule 等）、`full`（全部）、`standard`（30 個）、`minimal`（9 個）。`general`（管理／調度專用工具組，包含完整 fleet 編排工具）不可手設：它由 `general_topic` 指派，手寫會驗證失敗。 |
+| `tool_set` | string | `"worker"` | 工具組：`worker`（預設 —— 對話、查詢、做事，沒有管理 fleet 的動詞）、`coordinator`（worker 再加上建立／刪除／重啟 instance、deploy、team、schedule 等）、`full`（全部）、`standard`（`worker` 去掉下載附件、委派任務、索取資訊、列出團隊、模型與部署，以及取出與歸還 repo）、`minimal`（訊息、下載附件、讀取決策（不能發布），以及查看 emoji 與貼圖）。`general`（管理／調度專用工具組，包含完整 fleet 編排工具）不可手設：它由 `general_topic` 指派，手寫會驗證失敗。 |
 | `tool_progress` | `"off"` \| `"standard"` \| `"verbose"` | `"off"` | 頻道進度泡泡中的工具活動：`standard` 只列語意標籤、不含 shell 參數；`verbose` 加上截短的命令預覽。預設關閉，啟用後會向頻道顯示活動。也決定網頁聊天每則回覆上方的活動區塊（#3648；只給登入的 admin）：`off` 不顯示，`standard` 每一步的摘要（工具、路徑、程式名稱——不含指令參數與輸出），`verbose` 再加上指令、參數與輸出 |
 | `effort` | string | — | 預設推理強度（`low`／`medium`／`high`／`xhigh`／`max`，依 backend 限制）。每次啟動（包括接續對話的啟動）都會在 CLI 接受時傳入：`--effort`（claude-code、kiro-cli、antigravity）、`--reasoning-effort`（grok、muse）、`-c model_reasoning_effort`（codex）。在 Google AI Plan 上使用 OpenCode 2 的 Gemini 4 Neon 或 Hydrogen 時，可選 `low`、`medium`、`high` 或 `xhigh`，於重啟後生效（即使請求已採用 AgEnD 設定的推理強度，OpenCode 2 底部可能仍顯示它自己儲存的偏好）。claude-code、grok 和 antigravity 需由已安裝版本的 `--help` 列出這個參數，kiro-cli 依版本判斷，codex 則要求模型目錄列出的等級。各 backend 只接受支援的等級，否則 instance 用 CLI 自己的設定啟動，並在紀錄分頁說明原因。antigravity 的模型清單是每個等級各一個模型，所以推理強度會選那個等級的模型（`gemini-3.8-flash-medium` 加 `high` 會以 `gemini-3.8-flash-high` 啟動），`--effort` 不會和 `--model` 一起傳，模型沒有的等級就用設定的模型啟動、不帶推理強度。執行中可用 `/effort` 覆寫 |
 | `backend_options` | object | — | 以 backend 名稱為鍵的選項，如 `{ codex: { provider: "glm" } }`；`credential_profile` 見下方帳號隔離章節，`claude-code.prompt_cache_ttl` 見「Claude 提示快取 TTL」 |
@@ -466,7 +466,7 @@ ClassicBot 模式使用獨立設定檔 `~/.agend/classicBot.yaml`。首次在 Di
 
 ```yaml
 # ClassicBot 設定
-# 可用 backends: claude-code, codex, opencode, kiro-cli, antigravity, grok, muse
+# 可用 backends: claude-code, codex, opencode, kiro-cli, antigravity, grok, muse, opencode2
 defaults:
   backend: claude-code          # 所有 classic channel 的預設 backend
 

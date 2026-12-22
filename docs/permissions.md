@@ -30,7 +30,7 @@ See the [access configuration](configuration.md#channelaccess) ([繁體中文](c
 
 ## Command matrix
 
-The full [command surface matrix](command-surface.md) ([繁體中文](command-surface.zh-TW.md)) records all 27 native command names, menu visibility, handling, refusals, forwarding and silence, including unregistered chats and callback qualifiers. The table below is a summary.
+The full [command surface matrix](command-surface.md) ([繁體中文](command-surface.zh-TW.md)) records all 30 native command names, menu visibility, handling, refusals, forwarding and silence, including unregistered chats and callback qualifiers. The table below is a summary.
 
 **A** means a caller already admitted by the applicable ingress rules, including the explicit Discord fleet-admin admission above. It is not unrestricted access from any server, DM or bot.
 

@@ -370,7 +370,7 @@ The guard also blocks `find` actions `-exec`, `-execdir`, `-ok` and `-okdir` tha
 ## request-based contact approvals (Settings → Access & security)
 
 The card **Request-based contact approvals** (依請求核准聯絡): one approval covers a request's onward contacts. In a
-version that can't turn it on (2.4.0), a never-activated card says only that, plus "Until this is on, nothing changes:
+version that can't turn it on (2.4 and 2.5), a never-activated card says only that, plus "Until this is on, nothing changes:
 contacts between agents keep following your current contact settings." No list, no buttons: nothing to do.
 
 When a version can turn it on, the card lists what an On would wait for:
@@ -388,7 +388,7 @@ When a version can turn it on, the card lists what an On would wait for:
   for, like a deliberately stopped one. Nothing restarts automatically, and the busy test itself is unchanged.
 
 - Can: acknowledge earlier results (owner, verified Settings confirm); Check again.
-- Can't: be turned on in 2.4.0; acknowledge without the owner; resend.
+- Can't: be turned on in 2.4 or 2.5; acknowledge without the owner; resend.
 - Code: `src/fleet-manager.ts` (`requestContextBlockers`, `requestContextUncertainGroups`); `src/delivery-outbox.ts`
   (`REQUEST_CONTEXT_UNCERTAIN_NO_CONTACT_SQL`, `acknowledgeRequestContextLegacyDeliveries`); `src/ui/request-context-control.js`.
 - Refs: M-3963 (#4638), M-3965, M-3896, S-274.
@@ -408,8 +408,8 @@ On a web-only fleet, the Notices feed (`/ui/notices`) — what General would
 have said in chat, kept, pushed and listed. Admins only, never a guest.
 
 - Can: be listed and marked seen.
-- Can't: be read by guests; on a chat fleet the feed is null because General
-  says them.
+- Can't: be read by guests. On a chat fleet General says most of them; the feed
+  is there once something is kept in it.
 - Code: `src/web-api.ts:3391-3399` (`GET /ui/notices/list`, `POST /ui/notices/seen`; #2910 D2); `src/web-notices.ts:2-7`.
 - Refs: #2910 D2.
 
@@ -418,7 +418,8 @@ have said in chat, kept, pushed and listed. Admins only, never a guest.
 A channel message's status reactions, driven by the delivering daemon:
 ⏳ queued (CLI busy, waiting), 👀 delivered (pasted + Enter, the agent has it),
 ✅ confirmed (processing observed, or a native queue hand-off succeeded),
-❌ failed (window gone, retries exhausted). Cross-instance rows add two
+❌ failed (window gone, retries exhausted). These are Discord's; Telegram shows
+👀 while queued or delivered and 👎 on failure. Cross-instance rows add two
 states: `uncertain` — the evidence was inconclusive: it may already have arrived, so
 check it, then confirm (resend only if it shows `failed`), and never forward it as consent; and the queued hand-off (#3030) — a message handed to a
 backend-native queue, watched in the transcript and settled ✅ when a turn

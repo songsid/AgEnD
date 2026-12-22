@@ -43,6 +43,10 @@ Runner 自建唯一 scratch AGEND_HOME，依序執行三階段；每階段關閉
 
 回到新版也無法重建舊版儲存時丟掉的配置。若配置很重要，降版前請先備份 `web-offices.json`。
 
+## 新 Fleet 的任務看板
+
+新建立的 `fleet.yaml`（`agend init`、`agend quickstart`、設定頁）以前會寫入 `defaults.dashboard.task_board: false`，現在完全不寫任務看板的設定，所以看板是開啟的。降版時不需要另外處理：有 `dashboard` 的每個版本讀到沒有這個欄位的檔案，都會當成允許。更早的版本沒有這個設定，看板一律開啟。既有的檔案不會被改寫，所以自己選的 `false` 會保留。這項變更只是讓檔案變小，沒有新增欄位。
+
 ## 設定頁的預設目錄（2.3.1 與 2.2.6）
 
 從 #2726 起，設定頁可以不填 agent 的工作目錄。這時 agent 會使用自己的工作區，而 fleet.yaml 會寫入完整路徑：`working_directory: <AGEND_HOME>/workspaces/<名稱>`。每個版本建立沒有指定目錄的 agent 時，寫入的都是同樣的形式。`scripts/check-setup-workdir-downgrade.mjs`（在 `data-downgrade.yml` 中）會照設定頁的方式寫出這份設定，「只用網頁」和接 bot 兩種都寫。當時接著檢查已發佈的 **2.3.1** 和 **2.2.6** 的驗證器接受這個檔案，而且它們的載入器讀到的是同一個資料夾。

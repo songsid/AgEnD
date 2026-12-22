@@ -83,7 +83,7 @@ agend fleet start               # Start all instances (manual mode); with a serv
 agend fleet start <name>        # Start a specific instance
 agend fleet stop                # Stop all instances; with a service installed, runs `agend stop`
 agend fleet stop <name>         # Stop a specific instance
-agend fleet restart [<name>]    # Deprecated: runs `agend restart [<name>]` (--reload is ignored)
+agend fleet restart [<name>]    # Deprecated: runs `agend restart [<name>]` (--reload is ignored without a name, refused with one)
 ```
 
 On a host with an AgEnD service installed (a systemd user or system unit, or the launchd job), `agend fleet start` and `agend fleet stop` run by hand hand over to `agend start` / `agend stop` and say so, so the service manager keeps owning the fleet: no second, unmanaged fleet beside the service, and no stop that systemd undoes (#2356). The service manager's own `fleet start` (the unit's `ExecStart`, the launchd job) and hosts without a service (Docker, manual setups) start the fleet directly as before. With an instance name (`fleet start <name>`, `fleet stop <name>`) nothing changes. `agend stop` also stops a system unit (`agend.service`). When the installed service cannot run on this host (it was written but never activated, or launchd has no session for it), `agend start` refuses to start a fleet beside it and says so; `agend fleet start --direct`, from your own shell (never an agent session), starts the fleet without the service. The fleet's own lock still refuses a second fleet on the same AgEnD home. **A second fleet with its own `AGEND_HOME` (#2741)** is never handed to a service that runs another home: the installed unit's or plist's `AGEND_HOME` (the default home when it names none) must be this process's. A fleet of another home starts or stops directly. A unit of any name whose `ExecStart` is `agend fleet start` with `Type=notify` (systemd sets `NOTIFY_SOCKET`, and the process is in that service's cgroup) counts as the service manager's own start, so it runs its fleet instead of handing it to `com.agend.fleet`. If a hand-over still happens with `NOTIFY_SOCKET` set, a second line says so and names `agend fleet start --direct` for the unit's `ExecStart`.
@@ -308,7 +308,7 @@ A user guide to the whole dashboard (panels, chat, files, Stop, sessions, reachi
 
 ### Dashboard sign-in and sessions
 
-Send `/web` in General and press **💻 AgEnD computer: get a code** (or choose the temporary public option for another device). The private packet includes the page and code; `agend web --code` does the same on the host. The newest code works once for five minutes.
+Send `/web` in General and press **💻 AgEnD computer: get a code** (or choose the temporary public option for another device). The private packet includes the page and code; `agend web --code` does the same on the host. The newest code works once for five minutes. The first code on a new install lasts 60 minutes when you run `agend web` in a terminal on the host, except on WSL.
 
 - Direct dashboard sessions default to 48 hours, configurable with `web.session.local.*`. A public-link session ends after at most eight hours, 30 minutes idle, or when the link closes; with a fixed hostname, `web.session.public_link.*` can raise these to 168 hours and 1440 minutes, never longer than the account's own limit (`web.session.local` for an admin, `web.guests.session` for a guest).
 - `/web revoke` signs every browser out and withdraws unused codes; `agend web-token rotate` also replaces the header token.

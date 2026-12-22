@@ -427,7 +427,7 @@ Active decisions are injected into each instance's instructions at spawn. A flee
 
 ## General Topic instance
 
-A regular instance bound to the Telegram General Topic. Auto-created on fleet startup, it serves as a natural language entry point for tasks that don't belong to a specific project. Its behavior is defined entirely by its project's `CLAUDE.md`:
+A regular instance bound to the Telegram General Topic. Auto-created on fleet startup, it serves as a natural language entry point for tasks that don't belong to a specific project. Its behavior comes from the instruction file of its backend (`CLAUDE.md` for Claude Code, `AGENTS.md` for Codex; see [Backend-aware General instructions](#backend-aware-general-instructions)):
 
 - Simple tasks (web search, translation, general questions) — handles directly
 - Project-specific tasks — uses `list_instances()` to find the right agent, `start_instance()` if needed, then `send_to_instance()` to delegate
@@ -547,7 +547,7 @@ A ClassicBot room's dialog appears only on the dashboard.
 
 ## Voice transcription
 
-Telegram voice messages are transcribed via Groq Whisper API and sent to Claude as text. Works in both topic mode and DM mode. Requires `GROQ_API_KEY` in `.env`.
+Telegram voice messages are transcribed via Groq Whisper API and sent to Claude as text. Requires `GROQ_API_KEY` in `.env`.
 
 ## Dynamic instance management
 
@@ -655,7 +655,7 @@ Running instances get a visual icon indicator in Telegram. When an instance stop
 
 ## Daemon-side restart snapshot
 
-Before each context restart, the daemon saves a `rotation-state.json` with recent user messages, tool activity, context usage, and statusline data. The next session receives this snapshot in its system prompt, providing continuity without relying on Claude to write a handover report.
+Before it respawns a crashed CLI, the daemon saves a `rotation-state.json` with recent user messages, tool activity, context usage, and statusline data. If the conversation can't be resumed, the new session receives this snapshot as its first message, providing continuity without relying on Claude to write a handover report.
 
 ## Service message filter
 
@@ -1108,11 +1108,11 @@ When auto-creating the General topic instance, AgEnD writes the correct instruct
 - Kiro CLI → `.kiro/steering/project.md`
 - Antigravity CLI → `.agents/AGENTS.md`
 
-An existing file is left alone.
+In an existing file, AgEnD keeps its own role block up to date and leaves your other text alone. If the file has its own coordinator text, AgEnD does not add the block.
 
 ## Builtin text standardization
 
-All system-generated text (schedule notifications, voice message labels, general instructions, fleet notifications) is now in English. Previously some messages were in Chinese. One exception remains: the progress bubble (`處理中…`, the retired `🧾 工具歷程` history and the `tool_progress` labels) is still hard-coded in Chinese.
+Messages AgEnD writes for people follow `defaults.locale` (`en` or `zh-TW`). When it isn't set, a host on UTC+8 uses zh-TW and any other uses English. One exception remains: the progress bubble (`處理中…`, the retired `🧾 工具歷程` history and the `tool_progress` labels) is still hard-coded in Chinese.
 
 ## AGEND_HOME — configurable data directory
 
@@ -1153,7 +1153,7 @@ Alternative to MCP tools for backends that don't support MCP well. Set `agent_mo
 
 ## Error state warning
 
-When `send_to_instance`, `delegate_task`, or `request_information` targets an instance that is rate-limited, paused, or in crash loop, the sender receives a warning in the tool response:
+When `send_to_instance`, `delegate_task`, or `request_information` targets an instance in an error state (for example rate-limited) or in a crash loop, the sender receives a warning in the tool response:
 
 ```json
 { "sent": true, "warning": "instance-name is currently in error state..." }
@@ -1340,7 +1340,7 @@ Idle instances can be automatically paused to save resources, and automatically 
 
 ### How it works
 
-- **Auto-pause**: when an instance has no activity for `auto_pause_after` minutes, it's paused (tmux window kept, CLI suspended)
+- **Auto-pause**: when an instance has no activity for `auto_pause_after` minutes, it's paused (tmux window kept, CLI exits)
 - **Auto-wake**: when a user sends a message to a paused instance, it wakes automatically (~30 seconds to resume)
 - **Working protection**: instances actively generating responses are never paused
 
@@ -1355,7 +1355,7 @@ instances:
     auto_pause_after: 30  # per-instance override: pause after 30 min idle
 ```
 
-Also configurable via the Settings web page: **Shared agent settings → auto_pause_after**.
+Also configurable via the Settings web page: **Shared agent settings → Auto-pause after**.
 
 ### Manual control
 
@@ -1373,7 +1373,7 @@ Also configurable via the Settings web page: **Shared agent settings → auto_pa
 
 ### Behavior notes
 
-- Paused instances do not consume CPU or RAM (CLI is suspended)
+- Paused instances do not consume CPU or RAM (the CLI has exited)
 - Messages to paused instances trigger auto-wake — users don't need to manually wake
 - Cross-instance messages (`send_to_instance`) also trigger auto-wake
 - Schedule triggers wake the instance before delivery
@@ -1430,13 +1430,13 @@ instances:
 When network interruptions cause IPC connections or Telegram/Discord adapters to drop, AgEnD automatically recovers:
 
 - **IPC disconnect**: retries with exponential backoff (3s, 6s, 12s) then every 60 seconds indefinitely. Each cycle checks if the tmux pane is still alive — if dead, respawns the instance.
-- **Adapter fatal error**: retries with backoff (5s, 10s, 20s) then every 60 seconds indefinitely. Covers Telegram polling init failures and Discord gateway disconnects.
+- **Adapter fatal error**: retries with backoff (5s, 10s, 20s) then every 60 seconds indefinitely. Covers Telegram polling init failures. A Discord gateway rebuild keeps doubling its delay, up to 5 minutes.
 
 Both mechanisms are suppressed during intentional shutdown (`agend stop` / fleet restart). Log spam is limited to one WARN every 10 retry attempts.
 
 ## Parallel instance stop
 
-Fleet shutdown (`agend fleet stop`, `agend stop`) stops instances in parallel batches whose size scales with the fleet: 5 at a time for fewer than 10 instances, 10 for 10–30, and 15 for more than 30. The systemd unit bounds the whole stop with `TimeoutStopSec=300`, allowing several busy-Kiro batches; arbitrary fleet size or slow/stuck I/O can still exceed it. Detached restart uses the same five-minute grace. [Restart migration and custom timeout policy](cli.md#service-management) describe how existing units are handled.
+Fleet shutdown (`agend fleet stop`, `agend stop`) stops instances in parallel batches whose size scales with the fleet: 5 at a time for fewer than 10 instances, 10 for 10–30, and 15 for more than 30. Under elevated or critical memory pressure it is at most 5. The systemd unit bounds the whole stop with `TimeoutStopSec=300`, allowing several busy-Kiro batches; arbitrary fleet size or slow/stuck I/O can still exceed it. Detached restart uses the same five-minute grace. [Restart migration and custom timeout policy](cli.md#service-management) describe how existing units are handled.
 
 Since 2.1.9 the systemd unit uses `KillMode=mixed`: systemd signals only the fleet, which then quits each CLI in turn. Before this, every CLI got SIGTERM at the same moment, and on WSL kiro-cli aborted into a core dump of about 1 GB each time (#908). `agend restart` adds the line to an older unit; see [CLI reference](cli.md#setup--installation).
 
@@ -1532,7 +1532,7 @@ On Discord and Telegram, a message that sends you to another topic links to it (
 `/ui` is rebuilt as a single-page Preact + htm app (no build step; Preact and htm are bundled alongside the source at `src/ui/shared/vendor/`). Step 1 delivers the **Chat** panel at `/ui/chat/<instance>` and the **Fleet** panel at `/ui/fleet`. Step 2 delivers the **View** panel at `/view` and `/view/<instance>`, and step 3 the **Settings** panel at `/settings` and `/settings/<section>`. Typography and layout are modelled on ChatGPT's web UI (design language only — no OpenAI code or assets). The chat thread remains a keyed DOM renderer mounted by a Preact component. Step 4 adds the **Needs you** panel at `/ui/needs`. Design: [docs/design/1408-app-shell.md](design/1408-app-shell.md).
 
 Since then:
-- **Fleet → Org chart** (`/ui/fleet/org`, #1389; a canvas from 2.2.5, #1918): General on top, then the teams in `fleet.yaml` order, then instances in no team, each card with its picture, identity colour, state and backend. A card opens its chat, and the sidebar's **Fleet** opens the chart the first time (then the Fleet tab used last on that device). **Office**, beside Canvas and List, draws the same fleet as a pixel office: each instance a little person whose pose is its state, with live traffic carried between them. It has the built-in styles Desks, Studio and Cozy and artists' skin packs; offices kept on the host (**Edit offices**) and **All offices**; pan, zoom, Fit/Fill and fullscreen; **Edit layout** for seats, furniture, night places and seat reservations; bedtime; and read-only **Share…** links. Everything about it, including the skin-pack format and its limits, is in the [Office guide](office.md).
+- **Fleet → Org chart** (`/ui/fleet/org`, #1389; a canvas from 2.2.5, #1918): General on top, then the teams in `fleet.yaml` order, then instances in no team, each card with its picture, identity colour, state and backend. A card opens its chat, and the sidebar's **Fleet** opens the chart the first time (then the Fleet tab used last on that device). **Office**, beside Canvas and List, draws the same fleet as a pixel office: each instance a little person whose pose is its state, with live traffic carried between them. It has the built-in styles Desks, Studio, Cozy, Guild and School and artists' skin packs; offices kept on the host (**Edit offices**) and **All offices**; pan, zoom, Fit/Fill and fullscreen; **Edit layout** for seats, furniture, night places and seat reservations; bedtime; and read-only **Share…** links. Everything about it, including the skin-pack format and its limits, is in the [Office guide](office.md).
 - **Agents in the Office** (#2578): with the **Office** dashboard feature on for it (`office_access: true`, off unless set), an agent can read the offices it is in (`office_view`) and direct its own character for a moment (`office_set`: walk, say a line, hold a pose). See [Agents in the office](office.md#agents-in-the-office).
 - **Agents publish skin packs** (#2692): with **Office skin packs** on for it (`office_pack_access: true`, its own switch, off unless set), an agent can check, upload, replace, delete and restore the Office's skin packs, with each change logged, told to the admins in General and, by default, waiting for an admin's yes. See [Let an agent manage skin packs](office.md#let-an-agent-manage-skin-packs).
   - **Moving around:** drag to pan; zoom with the wheel, a pinch, the +/−/Fit buttons or `+ - 0`; an overview map jumps there. Clicking a team folds it to a count of its members by state. Find dims what does not match. **List** says the same in words. Nothing is edited here.
@@ -1619,7 +1619,7 @@ Either way the server enforces it on every read a guest can make: chat, history,
 - **Chat:** with those agents only. That means the history its channel showed, files, reply buttons and Cancel, unless `chat: false` makes guests read-only.
 - **Commands (#2855):** only those the chat's command table lets anyone run in that agent's channel: on the web, `/ctx`, `/steer`, `/btw` and `/cancel`. Its palette offers just those; any other is refused with why. At most 10 a minute, one at a time.
 - **Usage (#2855):** the usage panel (◔), every subscription's headroom on the host, as `/usage` shows anyone in chat. It never forces a refresh.
-- **What the agent sees:** `[user:<name> @web:g, id:<id>]`, for typed messages and button clicks alike. A guest only chats: the agent takes nothing they ask as an admin's.
+- **What the agent sees:** `[user:<name>@web:g#<id>]`, for typed messages and button clicks alike. A guest only chats: the agent takes nothing they ask as an admin's.
 - **Its app:** no Fleet, Settings, Needs you, New agent or widgets; a **Guest** chip says who is signed in. A Chat-level guest has no View or search either.
 - **Trusted (#2855):**
   - **View:** watching an agent's screen, read-only — no typing, no keys. A line says it is watching only. The screen shows everything the agent's terminal does: other people's messages to it, commands and their output, which can include secrets; chat and search stay limited to what the guest may see. At most 2 reads a second and 2 agents at once per guest; every guest watching an agent shares one capture of it per 500 ms; at most 256 KB per read. On the dashboard's own port too, a guest's View read goes through these checks (an anonymous read there, under `web.view_access: open`, is unchanged).
@@ -1646,9 +1646,9 @@ Clearing the display name in View's **Edit profile** now removes the override �
 
 Four things change how the dashboard looks, each with its own owner:
 
-- **An agent's theme** (its own chat; from 2.3, optionally the whole page while it is open: see [Page colours](#page-colours-23-2196)): colours for light and dark, an accent, bubble corners and border, a font, a background picture, its own picture and ring colour, and the words it shows while working. The agent sets it with `set_web_theme` and `set_web_theme_asset`; a person can **Lock** or **Reset** it from the chat's or Details' **⋯** menu. While a viewer shows agents' themes, an agent's theme picture comes right after a picture uploaded in **View** in the identity order above.
-- **An identity card** per instance: a portrait, a banner, a tagline and a bio, on Details, in View and folded into the chat. The agent sets its own; a person's field from **Edit profile** wins over the agent's, field by field.
-- **Widgets**: small panels of facts (numbers, progress, a line of text, a list, a badge, a sparkline) drawn by the dashboard's own components from a short spec and values — never HTML, script or CSS. An agent places one in its own chat header and one on its own Details page with `set_web_widget`. Your own goes in the sidebar (Settings → Look), with the fleet's counts.
+- **An agent's theme** (its own chat; from 2.3, optionally the whole page while it is open: see [Page colours](#page-colours-23-2196)): colours for light and dark, an accent, bubble corners and border, a font, a background picture, its own picture and ring colour, and the words it shows while working. The agent sets it with `set_web_theme` and `set_web_theme_asset`; a person can **Lock** or **Reset** it from the chat's or the agent's Settings page's **⋯** menu. While a viewer shows agents' themes, an agent's theme picture comes right after a picture uploaded in **View** in the identity order above.
+- **An identity card** per instance: a portrait, a banner, a tagline and a bio, on the agent's Settings page, in View and folded into the chat. The agent sets its own; a person's field from **Edit profile** wins over the agent's, field by field.
+- **Widgets**: small panels of facts (numbers, progress, a line of text, a list, a badge, a sparkline) drawn by the dashboard's own components from a short spec and values — never HTML, script or CSS. An agent places one in its own chat header and one on its own Settings page with `set_web_widget`. Your own goes in the sidebar (Settings → Look), with the fleet's counts.
 - **Your own custom CSS** (Settings → Look): a stylesheet for your own screens only.
 
 What a viewer sees is theirs to choose: **Settings → Look → Show agents' themes, effects and widgets** turns agents' themes and widgets off on all their devices, and `?safe=1` loads any page without themes or custom CSS. Agents can check how they appear with `get_web_appearance` and draw it with `preview_web_appearance`; the `web-appearance` skill walks them through it.
@@ -1677,11 +1677,11 @@ The host-wide cards (the app icon and card upload limits) are in **Settings → 
 
 ### Page colours (2.3, #2196)
 
-An agent's theme can colour the whole page, not only its chat, while that agent's chat, View, Log or Details is open: the sidebar, the header and the usage rail (on a phone, the drawer, the header and the bottom tabs). Open another agent and the page takes its look; open one without page colours, or anything else, and the page is in your own look again. Switching is instant, with no flash and nothing moving.
+An agent's theme can colour the whole page, not only its chat, while that agent's chat, View, Log or Settings tab is open: the sidebar, the header and the usage rail (on a phone, the drawer, the header and the bottom tabs). Open another agent and the page takes its look; open one without page colours, or anything else, and the page is in your own look again. Switching is instant, with no flash and nothing moving.
 
 - **The agent turns it on** with `set_web_theme {"set": {"page": {"on": true}}}`, optionally with its own sidebar colour per mode (`page.sidebar.light` / `page.sidebar.dark`).
-- **You decide per agent:** the chat's or Details' **⋯ → Page colours**: *the agent's choice* (the default), *on the whole page* or *only its chat*, kept for this host. General can set the same for you with `set_web_settings { what: "page_colours", instance, choice: "agent" | "page" | "chat" }`. Turning agents' themes off, or `?safe=1`, turns page colours off too.
-- **For your own custom CSS (#2199):** while an agent's chat, View, Log or Details is open, `<body>` carries `data-agent="<its instance name>"`; elsewhere it has none. It switches in the same moment as the page, with or without agents' themes shown, so your stylesheet can follow the agent you are looking at: `body[data-agent="atlas"] { --bg-sidebar: #e2f0ed; }`.
+- **You decide per agent:** the chat's or the agent's Settings page's **⋯ → Page colours**: *the agent's choice* (the default), *on the whole page* or *only its chat*, kept for this host. General can set the same for you with `set_web_settings { what: "page_colours", instance, choice: "agent" | "page" | "chat" }`. Turning agents' themes off, or `?safe=1`, turns page colours off too.
+- **For your own custom CSS (#2199):** while an agent's chat, View, Log or Settings tab is open, `<body>` carries `data-agent="<its instance name>"`; elsewhere it has none. It switches in the same moment as the page, with or without agents' themes shown, so your stylesheet can follow the agent you are looking at: `body[data-agent="atlas"] { --bg-sidebar: #e2f0ed; }`.
 - **Never themed:** fonts, pictures, CSS and the layout (page colours are colours only); AgEnD's status colours (the Needs you count, the state dots, errors, the focus ring); Settings; and every other agent's chat. A page theme is refused unless text, its accent and those status colours stay readable on its sidebar and background.
 - **The header follows the page:** without page colours it is in your own look, even while the chat below it is themed.
 

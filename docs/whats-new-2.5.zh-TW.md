@@ -100,7 +100,7 @@ AgEnD 2.5 重點在於一個聊天裡能做更多事，同時讓你的工作更�
 
 - **更精簡的指示。** AgEnD 為 Claude Code、Codex 和 Antigravity Agent 加上的文字少了約三分之一，同樣的規則只說一次。Antigravity Agent 的指示超過 Antigravity 會讀的 24,000 位元組，或多個 Agent 共用同一個工作目錄時，Agent 的「設定」分頁和啟動時也會提醒。
 - **信任問題。** Claude Agent 在 git 儲存庫裡的資料夾啟動時，Claude Code 的「Trust this repository?」會自動回答。會信任你的家目錄或所有 worktree 的問題，仍會等你決定。Claude Code 2.1.353 的資料夾信任問題又能辨識了。Muse Code 1.5.1 的「Trust this host?」現在會等你在 Agent 的終端畫面裡回答。
-- **「安裝／更新 CLI」**可以裝到 Kiro CLI 3.13.0、Grok 1.0.116、Antigravity 1.6.1（Windows 也是）和 OpenCode 2.6.6。
+- **「安裝／更新 CLI」**可以裝到 Kiro CLI 3.13.0、Grok 1.0.116、Antigravity 1.6.2（Windows 也是）和 OpenCode 2.6.7。
 - **OpenCode 2** 會告訴 Agent 為什麼 AgEnD 拒絕了危險指令，「等你處理」會顯示「危險指令已暫停：請檢查」。
 - **Claude 的檔案權限詢問與超長危險指令。** 設成動作前先詢問的 Claude Agent 要讀寫資料夾以外的檔案時，詢問會出現在「等你處理」和 Agent 的聊天裡。Claude Code 卡片放不下的危險指令，現在會像其他危險指令一樣回答「No」，認不出卡片時則留給你決定。
 - **重啟後，更多 Agent 能接續中斷的工作。** 確認接續的是同一個工作階段後，AgEnD 可以提醒 Codex、Muse、OpenCode、Grok 和 Kiro 處理未完成的任務。Antigravity 只有在手上還有未完成的任務卡時才會收到提醒。
