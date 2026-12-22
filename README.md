@@ -18,7 +18,7 @@ AgEnD (**Agent Engineering Daemon**) turns your Telegram, Discord or browser int
   <code>You → Telegram/Discord/Web → AgEnD → Fleet of AI Agents → Results back to you</code>
 </p>
 
-[繁體中文](README.zh-TW.md) · [Documentation](docs/features.md) · [CLI Reference](docs/cli.md) · [2.3 what’s new](docs/whats-new-2.3.md) · [Upgrading to 2.3](docs/upgrade-2.3.md) · [2.4 what’s new](docs/whats-new-2.4.md)
+[繁體中文](README.zh-TW.md) · [Documentation](docs/features.md) · [CLI Reference](docs/cli.md) · [2.3 what’s new](docs/whats-new-2.3.md) · [Upgrading to 2.3](docs/upgrade-2.3.md) · [2.4 what’s new](docs/whats-new-2.4.md) · [2.5 what’s new](docs/whats-new-2.5.md)
 
 ---
 
@@ -46,7 +46,7 @@ AgEnD (**Agent Engineering Daemon**) turns your Telegram, Discord or browser int
 
 ## Feature Highlights
 
-✨ **New in 2.3:** a task board (Fleet › Tasks) that can remind you in chat, global search with Ctrl+K, an Office view of the fleet, your own domain for the public link, and a one-line Windows installer. See [What's new in 2.3](docs/whats-new-2.3.md), and [Upgrading from 2.2 to 2.3](docs/upgrade-2.3.md).
+✨ **New in 2.5:** sub-topics in the web chat, one-tap quick replies, encrypted agent secrets (**Secret** and **Top secret**), **Needs you** read state, a much faster Hub (experimental) with external agents in rooms, and shorter agent instructions. See [What's new in 2.5](docs/whats-new-2.5.md).
 
 <p align="center"><img src="docs/assets/whats-new-2.3/task-board.webp" width="760" height="536" alt="The task board, with made-up demo data: the Leaderboard project with one card each in To do, In progress and Blocked; the blocked card shows its question, “Which scores count: ranked games only?”."></p>
 
@@ -185,18 +185,18 @@ graph LR
 
 **Or install from chat with `/login <backend>`** (fleet admins only), without SSH-ing into the host: when the CLI is not installed yet, `/login` runs the command above in a fleet window, finds the CLI where its installer put it, adds that directory to the fleet's PATH, and offers sign-in where supported. OpenCode (1.x), OpenCode 2 and Muse are install-only (OpenCode 2 installs into `~/.opencode/agend-v2` without changing PATH or OpenCode 1.x); Antigravity can be installed but has no isolated remote sign-in. A bare `/login` offers the available sign-in and missing-CLI installation actions.
 
-**Audited CLI versions for AgEnD 2.4.4**
+**Audited CLI versions for AgEnD 2.5**
 
 | CLI | Version |
 | --- | --- |
-| Claude Code | 2.1.346 |
-| Codex | 0.177.3 |
-| Kiro CLI | 3.10.2 |
-| Antigravity (agy) | 1.5.32 |
-| Grok CLI | 1.0.106 |
-| Muse | 1.4.28-R10562.1 |
+| Claude Code | 2.1.353 |
+| Codex | 0.179.0 |
+| Kiro CLI | 3.13.0 |
+| Antigravity (agy) | 1.6.1 |
+| Grok CLI | 1.0.116 |
+| Muse | 1.5.1-R11278.1 |
 | OpenCode (1.x) | 1.19.6 |
-| OpenCode 2 | 2.5.1 |
+| OpenCode 2 | 2.6.6 |
 
 ## Requirements
 
