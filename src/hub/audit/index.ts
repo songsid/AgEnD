@@ -570,7 +570,10 @@ export function createHubAudit(options: HubAuditOptions): HubAuditStore {
     async purgeChunked(retention, retained, roots, options) {
       const contentBatchRows = options?.contentBatchRows ?? 128;
       const contentBatchBytes = options?.contentBatchBytes ?? 262_144;
-      const eventBatchRows = options?.eventBatchRows ?? 250;
+      // M-5135: 100 rows (was 250). On a 900 MB copy with the Hub's pragmas, 390k expired events: p99 pause 9–42 ms (250: 62 ms) for
+      // about the same total. The rare 100–200 ms pause left is a synchronous=FULL commit waiting on a busy disk; a smaller
+      // chunk or a checkpoint between chunks did not remove it (a passive checkpoint is itself a pause of up to ~500 ms).
+      const eventBatchRows = options?.eventBatchRows ?? 100;
       const chunkBudgetMs = options?.chunkBudgetMs ?? 8;
       if (!Number.isSafeInteger(contentBatchRows) || contentBatchRows < 1) throw new Error("Hub retention contentBatchRows must be a positive integer");
       if (!Number.isSafeInteger(contentBatchBytes) || contentBatchBytes < 1) throw new Error("Hub retention contentBatchBytes must be a positive integer");

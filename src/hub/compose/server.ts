@@ -59,6 +59,7 @@ import {
   HubStateError,
   inspectStateSet,
   openHubDatabase,
+  reclaimFreePages,
   type HubHoldCode,
   type HubMigration,
 } from "../db.js";
@@ -233,6 +234,8 @@ export interface HubServerFactoryOptions {
   now?: () => number;
   /** Retention job interval; daily by default. */
   retentionEveryMs?: number;
+  /** M-5135: the first retention run after the Hub starts serving; 5 minutes by default (a restart no longer skips it). */
+  retentionFirstMs?: number;
   /** Host Settings only; the disposer removes this exact generation's control. */
   retentionReady?(control: HubRetentionControl): () => void;
   /** #3298 S-89: this Hub offers group permissions (its HTTP has "group-policy-v1"); the returned function withdraws it. */
@@ -403,7 +406,7 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
 
       // 1. The private state set: new (create all), complete (open), anything else refused.
       const state = inspectStateSet(options.home, SERVER_SET);
-      const db: Database.Database = openHubDatabase(options.home, SERVER_SET.database, { create: state === "new" });
+      const db: Database.Database = openHubDatabase(options.home, SERVER_SET.database, { create: state === "new", incrementalVacuum: true });
       teardown.add("the Hub database", () => { clearHubReadStatements(db); db.close(); });
       const floor = new HubFileVersionFloor(options.home, SERVER_SET.floors[0]!);
       if (state === "new") {
@@ -943,6 +946,9 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
                   if (res.stopped || !live()) return;
                   // Files follow the content policy; expired uploads and unfinished transfers go too.
                   await attachments.purgeChunked(db, () => now() - retention.read().contentDays * 86_400_000, live);
+                  // M-5135: what the purge freed goes back to the disk, a few pages at a time (a database created before
+                  // M-5135 reuses its free pages instead).
+                  if (live()) await reclaimFreePages(db, live);
                 } catch (err) {
                   if (live()) options.log("warn", "Hub retention could not run", { err: (err as Error).message });
                 } finally {
@@ -950,10 +956,15 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
                 }
               })();
             };
+            // M-5135: also shortly after start. A Hub restarted more often than daily (the pilot Hub: 58 starts in 31 days)
+            // otherwise never reached its first daily run, and events and audit outlived their retention.
+            const firstRetention = setTimeout(runRetention, options.retentionFirstMs ?? 300_000);
+            firstRetention.unref();
             retentionTimer = setInterval(runRetention, options.retentionEveryMs ?? 86_400_000);
             retentionTimer.unref();
             const timer = retentionTimer;
             teardown.add("the retention timer", async () => {
+              clearTimeout(firstRetention);
               clearInterval(timer);
               await retentionRun;
             });
