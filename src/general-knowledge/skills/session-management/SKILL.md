@@ -45,14 +45,15 @@ Verified by running each one, not read from docs.
 Switching an agent's profile or login and keeping its session → the `credential-profiles` skill (update_instance_config); never resume by hand.
 
 - **Which engine:** `kiro_engine_status` shows it. An entry without `kiro_ui` takes the fleet default, or else classic (`legacy`). A new instance is written with `tui`, unless the fleet default names an engine.
-- **An agent's own conversation is the one AgEnD recorded for it,** on either engine. Agents that share a folder each have their own, so the newest one is only a hint. Read the record:
+- **An agent's own conversation is the one AgEnD recorded for it,** on either engine. Agents that share a folder each have their own, so the newest one is only a hint. Its record keeps one row per engine, folder and credential profile, and AgEnD resumes the row that matches all three. Match them before you take an id: the engine from `kiro_engine_status` (`legacy` = v1, `tui` = v2), the working directory (symlinks resolved), and the profile from `describe_instance`:
 ```python
 import glob, json, os
 for f in glob.glob(os.path.expanduser('~/.agend/kiro-identity/instances/*.json')):
     s = json.load(open(f))
     if s.get('instance') == '<instance-name>' and 'keys' in s:
         for k in s['keys'].values():
-            print(k['engine'], k['workingDirectory'], k['id'])   # v1 = classic, v2 = TUI; None = a fresh start, id not known yet
+            print(k['engine'], k['workingDirectory'], k['credentialProfile'], k['id'])
+# credentialProfile: None = the default login (`default` in describe_instance). id: None = a fresh start, not known yet.
 ```
 - **TUI store:** one file per conversation, `<KIRO_HOME or ~/.kiro>/sessions/cli/<uuid>.json`, the same folder for every credential profile. Its `cwd` names the folder. Skip those with `session_created_reason: "subagent"`. The database steps below do not see these.
 - **Classic store:** `~/.local/share/kiro-cli/data.sqlite3`, table `conversations_v2`; an agent on a credential profile has its own in that profile's store. Everything below is for these.
