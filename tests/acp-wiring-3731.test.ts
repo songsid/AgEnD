@@ -158,7 +158,7 @@ describe("asking for permission is gated by release (skipPermissions: false)", (
 });
 
 describe("agy 1.5.27 and later call AgEnD's reply through call_mcp_tool (\"MCP Tool reply\")", () => {
-  it.each(["1.5.29", "1.5.30", "1.5.31", "1.5.32", "1.6.1"])("agy %s: the recorded call is AgEnD's reply step, with its text as the anchor", version => {
+  it.each(["1.5.29", "1.5.30", "1.5.31", "1.5.32", "1.6.1", "1.6.2"])("agy %s: the recorded call is AgEnD's reply step, with its text as the anchor", version => {
     const rows = readFileSync(join(import.meta.dirname, "fixtures", "acp", `agy-${version}-agend-tool-no-permission.jsonl`), "utf8").split("\n").filter(Boolean).map(l => JSON.parse(l)).filter((r: any) => !r._about);
     const store = new AcpStepStore(tmp()), translate = new UpdateTranslator();
     store.beginTurn("t1", "reply OK");

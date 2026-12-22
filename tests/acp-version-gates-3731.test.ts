@@ -143,8 +143,8 @@ describe("the releases on hand when this was recorded (grok 1.0.92, agy 1.5.29),
   });
   it("a release newer than every fixture is unverified for each behaviour it has, and starts on the safe path; none is refused", () => {
     expect(unverifiedBehaviours(GROK_PROFILE, "1.0.93")).toEqual(["ownTool", "interject", "asksPermission"]);
-    expect(unverifiedBehaviours(AGY_PROFILE, "1.6.2")).toEqual(["ownTool", "interject", "cancelAfterLoad", "asksPermission"]);
-    for (const [profile, init] of [[GROK_PROFILE, { _meta: { agentVersion: "1.0.93" } }], [AGY_PROFILE, { agentInfo: { version: "1.6.2" } }]] as const) {
+    expect(unverifiedBehaviours(AGY_PROFILE, "1.6.3")).toEqual(["ownTool", "interject", "cancelAfterLoad", "asksPermission"]);
+    for (const [profile, init] of [[GROK_PROFILE, { _meta: { agentVersion: "1.0.93" } }], [AGY_PROFILE, { agentInfo: { version: "1.6.3" } }]] as const) {
       expect(checkVersion(profile, init)).toMatchObject({ ok: true, verified: false, warning: expect.stringMatching(/own tools ask, interjections wait in the queue/) });
     }
   });
