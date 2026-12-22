@@ -1,0 +1,221 @@
+import assert from "node:assert/strict";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { PassThrough } from "node:stream";
+import { test } from "node:test";
+import { WebSocket } from "ws";
+import { agentProfileDir, chooseBrowser, chromeCandidates, isAgentName, personalProfileRoots, type HostFacts } from "../../src/agent-browser/browser-path.js";
+import { AgentBrowserSession, NO_AUTH_SERVER, browserArgs, type SpawnedBrowser } from "../../src/agent-browser/session.js";
+
+const linux = (exists: (path: string) => boolean = () => false): HostFacts => ({ platform: "linux", env: {}, homedir: "/home/ann", exists });
+
+test("the browser is the installed Chrome; a pinned Chromium only where there is none; never anything else", () => {
+  assert.deepEqual(chooseBrowser(linux(path => path === "/usr/bin/google-chrome"), "/opt/chromium/chrome"), { path: "/usr/bin/google-chrome", kind: "chrome" });
+  assert.deepEqual(chooseBrowser(linux(path => path === "/opt/chromium/chrome"), "/opt/chromium/chrome"), { path: "/opt/chromium/chrome", kind: "chromium" });
+  assert.equal(chooseBrowser(linux(() => false), "/opt/chromium/chrome"), null);
+  assert.equal(chooseBrowser(linux()), null);
+  assert.equal(chooseBrowser(linux(path => path === "relative/chrome"), "relative/chrome"), null);
+  // Edge is on every Windows PC and is never a candidate.
+  const windows = { platform: "win32" as const, env: { PROGRAMFILES: "C:\\Program Files", "PROGRAMFILES(X86)": "C:\\Program Files (x86)", LOCALAPPDATA: "C:\\Users\\ann\\AppData\\Local" }, homedir: "C:\\Users\\ann" };
+  const candidates = [...chromeCandidates(windows), ...chromeCandidates(linux()), ...chromeCandidates({ platform: "darwin", env: {}, homedir: "/Users/ann" })];
+  assert.equal(candidates.length, 8);
+  assert.ok(candidates.every(path => /chrome/i.test(path) && !/edge|msedge/i.test(path)));
+  assert.equal(chooseBrowser({ ...windows, exists: path => /msedge\.exe$/i.test(path) || /Edge/.test(path) }), null);
+});
+
+test("an agent's name is a plain name, and nothing that could leave its folder", () => {
+  for (const name of ["scout", "agent-1", "a.b_c-9", "A"]) assert.ok(isAgentName(name), name);
+  for (const name of ["", ".", "..", "a/b", "a\\b", "../x", "a..b", "-rf", ".hidden", "a b", "é", "x".repeat(65), 5, null, undefined]) assert.ok(!isAgentName(name), String(name));
+});
+
+test("an agent's profile is its own folder under the shell's data, never one of the person's browser profiles", () => {
+  assert.equal(agentProfileDir("/home/ann/.config/AgEnD/agent-browsers", "scout", linux()), "/home/ann/.config/AgEnD/agent-browsers/scout/profile");
+  assert.throws(() => agentProfileDir("/data", "../x", linux()), /agent name/);
+  assert.throws(() => agentProfileDir("relative", "scout", linux()), /absolute/);
+  const roots = personalProfileRoots(linux());
+  assert.ok(roots.includes("/home/ann/.config/google-chrome") && roots.includes("/home/ann/.config/chromium") && roots.includes("/home/ann/.config/microsoft-edge"));
+  // The data folder pointed into, at, or above the person's own profile.
+  for (const dataDir of ["/home/ann/.config/google-chrome", "/home/ann/.config/google-chrome/Default", "/home/ann/.config/chromium/x/y", "/home/ann/snap/chromium/common/chromium/agents"]) {
+    assert.throws(() => agentProfileDir(dataDir, "scout", linux()), /person's own browser profiles/, dataDir);
+  }
+  assert.throws(() => agentProfileDir("/home/ann/.config", "google-chrome", linux()), /person's own browser profiles/);
+  // Where the person's profiles are follows XDG_CONFIG_HOME, and so does the refusal.
+  const moved = { platform: "linux" as const, env: { XDG_CONFIG_HOME: "/home/ann/custom" }, homedir: "/home/ann" };
+  assert.throws(() => agentProfileDir("/home/ann/custom/chromium", "scout", moved), /person's own browser profiles/);
+  assert.equal(agentProfileDir("/home/ann/.config/chromium-of-agents", "scout", moved), "/home/ann/.config/chromium-of-agents/scout/profile");
+  // A folder whose name merely begins like a profile folder is not inside it.
+  assert.equal(agentProfileDir("/home/ann/.config/google-chrome-agents", "scout", linux()), "/home/ann/.config/google-chrome-agents/scout/profile");
+  // Windows and macOS file names ignore case.
+  const windows = { platform: "win32" as const, env: { LOCALAPPDATA: "C:\\Users\\ann\\AppData\\Local" }, homedir: "C:\\Users\\ann" };
+  assert.ok(personalProfileRoots(windows).includes("C:\\Users\\ann\\AppData\\Local\\Microsoft\\Edge\\User Data"));
+});
+
+test("the browser's command line: the pipe, its own profile, no automatic Windows sign-in, and no secret or port", () => {
+  const args = browserArgs("/data/scout/profile", null);
+  assert.deepEqual(args, ["--remote-debugging-pipe", "--user-data-dir=/data/scout/profile", "--no-first-run", "--no-default-browser-check", `--auth-server-allowlist=${NO_AUTH_SERVER}`, "--password-store=basic", "about:blank"]);
+  assert.ok(!args.some(arg => /remote-debugging-port|no-sandbox|disable-web-security|headless/.test(arg)));
+  assert.match(NO_AUTH_SERVER, /\.invalid$/);
+  // With the address guard, every request goes through the guard's proxy, loopback ones included.
+  const guarded = browserArgs("/data/scout/profile", 41234);
+  assert.ok(guarded.includes("--proxy-server=http://127.0.0.1:41234") && guarded.includes("--proxy-bypass-list=<-loopback>"));
+});
+
+interface FakeBrowser { spawned: SpawnedBrowser; args: string[]; file: string; env: Record<string, string>; received: () => string[]; exit: () => void; signals: string[] }
+
+/** A stand-in browser: it "quits" when it is sent Browser.close, unless `stubborn`. */
+function fakeBrowser(stubborn = false): { spawn: (file: string, args: readonly string[], logPath: string, env: Record<string, string>) => SpawnedBrowser; last: () => FakeBrowser } {
+  let last: FakeBrowser | null = null;
+  return {
+    last: () => last!,
+    spawn: (file, args, _logPath, env) => {
+      const toBrowser = new PassThrough(), fromBrowser = new PassThrough();
+      let written = "";
+      let exit!: () => void;
+      const exited = new Promise<void>(resolve => { exit = () => { fromBrowser.destroy(); resolve(); }; });
+      const signals: string[] = [];
+      toBrowser.on("data", (chunk: Buffer) => {
+        written += chunk.toString("utf-8");
+        if (!stubborn && written.includes('"Browser.close"')) exit();
+      });
+      const spawned: SpawnedBrowser = { pid: 31337, toBrowser, fromBrowser, exited, kill: signal => { signals.push(signal); if (signal === "SIGKILL" || !stubborn) exit(); } };
+      last = { spawned, args: [...args], file, env, received: () => written.split("\0").filter(Boolean), exit, signals };
+      return spawned;
+    },
+  };
+}
+
+async function withSession(run: (dataDir: string) => Promise<void>): Promise<void> {
+  const dataDir = mkdtempSync(join(tmpdir(), "agd-unit-"));
+  try { await run(join(dataDir, "agent-browsers")); } finally { rmSync(dataDir, { recursive: true, force: true }); }
+}
+const host = { platform: "linux" as const, env: { PATH: "/usr/bin", HOME: "/home/ann", ELECTRON_RUN_AS_NODE: "1", AGEND_DESKTOP_CONFIG: "/x.json", AGEND_HOME: "/fleet", NODE_OPTIONS: "--inspect" }, homedir: "/home/ann" };
+const chrome = { path: "/usr/bin/google-chrome", kind: "chrome" as const };
+const dial = (url: string, headers: Record<string, string>): Promise<WebSocket | number> => new Promise(resolve => {
+  const socket = new WebSocket(url, { headers, perMessageDeflate: false });
+  socket.once("open", () => resolve(socket));
+  socket.once("unexpected-response", (_req, res) => { resolve(res.statusCode ?? 0); socket.terminate(); });
+  socket.once("error", () => resolve(0));
+});
+
+test("On: a browser with its own profile, a config file for its owner only, and a door that the file's secret opens", async () => {
+  await withSession(async dataDir => {
+    const fake = fakeBrowser();
+    const session = await AgentBrowserSession.start({ agent: "scout", dataDir, browser: chrome, host, spawn: fake.spawn, quitGraceMs: 200 });
+    try {
+      const browser = fake.last();
+      assert.equal(browser.file, "/usr/bin/google-chrome");
+      assert.ok(browser.args.includes(`--user-data-dir=${join(dataDir, "scout", "profile")}`) && browser.args.includes("--remote-debugging-pipe"));
+      // The browser gets the person's environment without Electron's, this app's or the fleet's variables.
+      assert.deepEqual(browser.env, { PATH: "/usr/bin", HOME: "/home/ann" });
+      assert.equal(session.configPath, join(dataDir, "scout", "playwright-mcp.json"));
+      assert.equal(statSync(session.configPath).mode & 0o777, 0o600);
+      for (const dir of [dataDir, join(dataDir, "scout"), session.profileDir]) assert.equal(statSync(dir).mode & 0o777, 0o700, dir);
+      const config = JSON.parse(readFileSync(session.configPath, "utf-8")) as { browser: { cdpEndpoint: string; cdpHeaders: { Authorization: string } } };
+      assert.deepEqual(Object.keys(config), ["browser"]);
+      assert.match(config.browser.cdpEndpoint, new RegExp(`^ws://127\\.0\\.0\\.1:${session.port}/[0-9a-f]{32}$`));
+      assert.match(config.browser.cdpHeaders.Authorization, /^Bearer [A-Za-z0-9_-]{43}$/);
+      // The secret is in the file and nowhere on the command line or in the environment.
+      const secret = config.browser.cdpHeaders.Authorization.slice("Bearer ".length);
+      assert.ok(![...browser.args, browser.file, ...Object.values(browser.env)].some(text => text.includes(secret)));
+      // What the file says works, and nothing less does.
+      assert.equal(await dial(config.browser.cdpEndpoint, {}), 403);
+      const inside = await dial(config.browser.cdpEndpoint, config.browser.cdpHeaders);
+      assert.ok(inside instanceof WebSocket);
+      inside.send('{"id":1,"method":"Browser.getVersion"}');
+      await new Promise(resolve => setTimeout(resolve, 30));
+      assert.deepEqual(browser.received(), ['{"id":1,"method":"Browser.getVersion"}']);
+      inside.terminate();
+    } finally {
+      await session.stop();
+    }
+  });
+});
+
+test("Off: the config file is gone, the door is closed, the browser was asked to quit, and the profile stays", async () => {
+  await withSession(async dataDir => {
+    const fake = fakeBrowser();
+    const session = await AgentBrowserSession.start({ agent: "scout", dataDir, browser: chrome, host, spawn: fake.spawn, quitGraceMs: 200 });
+    const config = JSON.parse(readFileSync(session.configPath, "utf-8")) as { browser: { cdpEndpoint: string; cdpHeaders: Record<string, string> } };
+    let ended = 0;
+    session.onEnd = () => { ended += 1; };
+    await Promise.all([session.stop(), session.stop()]);
+    assert.equal(existsSync(session.configPath), false);
+    assert.equal(await dial(config.browser.cdpEndpoint, config.browser.cdpHeaders), 0);     // nothing listens there
+    assert.ok(fake.last().received().some(message => message.includes('"Browser.close"')));
+    assert.deepEqual(fake.last().signals, []);
+    assert.equal(existsSync(session.profileDir), true);
+    assert.equal(ended, 1);
+    assert.deepEqual(readdirSync(join(dataDir, "scout")).sort(), ["profile"]);
+  });
+});
+
+test("a browser that does not quit is told to, and then made to; one that goes away by itself ends the session", async () => {
+  await withSession(async dataDir => {
+    const stubborn = fakeBrowser(true);
+    const session = await AgentBrowserSession.start({ agent: "scout", dataDir, browser: chrome, host, spawn: stubborn.spawn, quitGraceMs: 60 });
+    await session.stop();
+    assert.deepEqual(stubborn.last().signals, ["SIGTERM", "SIGKILL"]);
+
+    const fake = fakeBrowser();
+    const closedByPerson = await AgentBrowserSession.start({ agent: "mapper", dataDir, browser: chrome, host, spawn: fake.spawn, quitGraceMs: 60 });
+    const ended = new Promise<void>(resolve => { closedByPerson.onEnd = resolve; });
+    fake.last().exit();              // the person closed the browser window
+    await ended;
+    assert.equal(existsSync(closedByPerson.configPath), false);
+  });
+});
+
+test("every On has a new secret and a new address; a leftover config file of an earlier run is replaced", async () => {
+  await withSession(async dataDir => {
+    const read = (path: string): { cdpEndpoint: string; cdpHeaders: { Authorization: string } } => (JSON.parse(readFileSync(path, "utf-8")) as { browser: { cdpEndpoint: string; cdpHeaders: { Authorization: string } } }).browser;
+    const first = await AgentBrowserSession.start({ agent: "scout", dataDir, browser: chrome, host, spawn: fakeBrowser().spawn, quitGraceMs: 100 });
+    const before = read(first.configPath);
+    await first.stop();
+    writeFileSync(first.configPath, '{"browser":{"cdpEndpoint":"ws://127.0.0.1:1/old","cdpHeaders":{"Authorization":"Bearer stale"}}}', { mode: 0o644 });
+    const second = await AgentBrowserSession.start({ agent: "scout", dataDir, browser: chrome, host, spawn: fakeBrowser().spawn, quitGraceMs: 100 });
+    try {
+      const after = read(second.configPath);
+      assert.notEqual(after.cdpHeaders.Authorization, before.cdpHeaders.Authorization);
+      assert.notEqual(after.cdpEndpoint, before.cdpEndpoint);
+      assert.ok(!after.cdpHeaders.Authorization.includes("stale"));
+      assert.equal(statSync(second.configPath).mode & 0o777, 0o600);
+      // The earlier session's secret does not open the new door.
+      assert.equal(await dial(after.cdpEndpoint, before.cdpHeaders), 403);
+    } finally {
+      await second.stop();
+    }
+  });
+});
+
+test("two agents: two profiles, two doors, and one agent's secret does not open the other's", async () => {
+  await withSession(async dataDir => {
+    const a = await AgentBrowserSession.start({ agent: "scout", dataDir, browser: chrome, host, spawn: fakeBrowser().spawn, quitGraceMs: 100 });
+    const b = await AgentBrowserSession.start({ agent: "mapper", dataDir, browser: chrome, host, spawn: fakeBrowser().spawn, quitGraceMs: 100 });
+    try {
+      const read = (path: string): { cdpEndpoint: string; cdpHeaders: Record<string, string> } => (JSON.parse(readFileSync(path, "utf-8")) as { browser: { cdpEndpoint: string; cdpHeaders: Record<string, string> } }).browser;
+      const [ca, cb] = [read(a.configPath), read(b.configPath)];
+      assert.notEqual(a.profileDir, b.profileDir);
+      assert.notEqual(a.port, b.port);
+      assert.equal(await dial(cb.cdpEndpoint, ca.cdpHeaders), 403);
+      assert.equal(await dial(ca.cdpEndpoint, cb.cdpHeaders), 403);
+      // Turning one off leaves the other on.
+      await a.stop();
+      const stillIn = await dial(cb.cdpEndpoint, cb.cdpHeaders);
+      assert.ok(stillIn instanceof WebSocket);
+      stillIn.terminate();
+    } finally {
+      await a.stop();
+      await b.stop();
+    }
+  });
+});
+
+test("a session is not started for a name that is not a plain name, or into the person's own profile", async () => {
+  await withSession(async dataDir => {
+    const fake = fakeBrowser();
+    await assert.rejects(AgentBrowserSession.start({ agent: "../escape", dataDir, browser: chrome, host, spawn: fake.spawn }), /agent name/);
+    await assert.rejects(AgentBrowserSession.start({ agent: "scout", dataDir: "/home/ann/.config/google-chrome", browser: chrome, host, spawn: fake.spawn }), /person's own browser profiles/);
+    assert.throws(() => fake.last().file);        // no browser was ever started
+  });
+});
