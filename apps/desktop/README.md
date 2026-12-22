@@ -33,6 +33,10 @@ the look:
   it itself and it is still running. Once tied, the same lock record and the same process stay tied through a look
   that gets no answer. "The same process" is told by its identity (on Linux its start tick), never by its id alone,
   and when the shell's own child ends, everything known about it ends too.
+- and the lock record is not one the shell knows to be a leftover. A record whose process was seen gone, ended as
+  the shell's own child, or turned out to be another process under the same id is never proven again, not even by a
+  process that holds the fleet's address: another fleet that was given the old id and the old port would pass that
+  test. Only a new lock record, which every fleet start writes, can be tied afresh. Until then: "Cannot confirm".
 
 No clock is compared: a laptop's clock jumps when it wakes up, and a proof must not fail for that. The start tick is
 only ever compared with an earlier reading of itself.
@@ -50,6 +54,12 @@ What the shell shows when this does not hold:
   cannot tell who listens. Neither Start nor Stop, and no dashboard.
 - When the leftover files clearly belong to a fleet that is gone (the id is now some other program), they are
   ignored and Start works.
+
+What this proof cannot tell: a shell knows a lock record to be a leftover only if it was running when that fleet
+ended. A shell opened afterwards has only the files. If, at that moment, another fleet of this person happens to
+have the dead fleet's process id and to listen on its port, the files and the socket both fit, and the shell takes it
+for this fleet. Closing that needs the fleet to prove itself with something only its own folder holds; that is
+planned with the Windows work (M4) and not built here.
 
 ## Layout
 

@@ -53,6 +53,35 @@ test("a refused address sends nothing, and a failure is named by kind only", asy
   });
 });
 
+test("input that cannot be sent at all is refused at once, sends nothing, and leaves no timer behind", async () => {
+  const { server, port, seen } = await listen(() => ({ status: 200, body: "{}" }));
+  // An error that nothing catches would end this process; it is noted here instead, so the test can say so.
+  const uncaught: unknown[] = [];
+  const note = (err: unknown): void => { uncaught.push(err); };
+  process.on("uncaughtException", note);
+  try {
+    // A line break in a header value: what a web token file with a stray newline in the middle would give.
+    const unsendable: Array<Record<string, string>> = [{ "X-Agend-Token": "abc\ndef" }, { Cookie: "agend_session_0123456789abcdef=a\r\nX-Injected: 1" }, { "Bad Name": "x" }];
+    for (const headers of unsendable) {
+      await assert.rejects(loopbackRequest(`http://127.0.0.1:${port}/auth/issue-code`, { method: "POST", headers, timeoutMs: 60 }), (err: unknown) => {
+        assert.ok(err instanceof Error);
+        assert.equal(err.name, "RequestError");
+        assert.ok(!err.message.includes("abc") && !err.message.includes("Injected"));
+        return true;
+      });
+    }
+    // Well past the time limit: a timer left armed would fire now, on a request that never existed.
+    await new Promise(resolve => setTimeout(resolve, 200));
+    assert.deepEqual(uncaught, []);
+    assert.equal(seen.length, 0, "something was sent");
+    // The helper still works afterwards.
+    assert.equal((await loopbackRequest(`http://127.0.0.1:${port}/health`, { timeoutMs: 2000 })).status, 200);
+  } finally {
+    process.off("uncaughtException", note);
+    await close(server);
+  }
+});
+
 test("the time limit is for the whole answer: one that keeps trickling in is cut off", async () => {
   // A server that sends a byte every 25 ms, for as long as it is allowed to.
   let writes = 0;

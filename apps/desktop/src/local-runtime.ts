@@ -240,6 +240,12 @@ export class LocalRuntime implements DaemonRuntime {
    * record AND the same process, told by its identity and not by its id: an id is reused, an identity is not.
    */
   #tied: { pid: number; generation: string; identity: string } | null = null;
+  /**
+   * Lock records known to be leftovers: their process was seen gone, ended as this shell's child, or was seen to be
+   * another process under the same id. Such a record is never verified again, whatever holds the fleet's address or
+   * has that id now: a living fleet writes a lock of its own, with a new nonce, and only that can be tied afresh.
+   */
+  readonly #over = new Set<string>();
   #selected: Promise<SelectedRuntime> | null = null;
 
   /**
@@ -325,6 +331,16 @@ export class LocalRuntime implements DaemonRuntime {
     const { pid, generation, pidFile } = holder;
     const listenerIsFleet = answering ? this.#deps.listenerOwnedBy(pid, this.#port) : null;
     const identity = this.#deps.processIdentity(pid);
+    // The same record with another process behind it: the record outlived its fleet.
+    if (this.#tied !== null && this.#tied.generation === generation && (this.#tied.pid !== pid || (identity !== null && this.#tied.identity !== identity))) {
+      this.#over.add(generation);
+    }
+    if (this.#over.has(generation)) {
+      // Not even holding the fleet's listening socket makes this process the fleet of that record: another fleet,
+      // given the old id and the old port, would pass that test.
+      this.#tied = null;
+      return { answering, startupComplete, fleet: { kind: "unknown", reason: "The fleet's lock was left by a fleet that has ended, and another program now has its process id" }, listenerIsFleet };
+    }
     const remembered = this.#tied !== null && identity !== null && this.#tied.pid === pid && this.#tied.generation === generation && this.#tied.identity === identity;
     const tied = listenerIsFleet === true || this.#startedPid === pid || remembered;
     // Without a readable identity nothing is remembered: the next look must prove the tie afresh.
@@ -386,6 +402,7 @@ export class LocalRuntime implements DaemonRuntime {
       return { kind: "unknown", reason: "The fleet's lock file is not a lock this app understands" };
     }
     if (!this.#deps.isAlive(pid)) {
+      this.#over.add(nonce);
       // The lock is a leftover of a fleet that is gone. A pid file that names some OTHER living program is not.
       return filePid === null ? { kind: "absent" } : { kind: "unknown", reason: "fleet.pid and the fleet's lock name different programs" };
     }
@@ -397,6 +414,7 @@ export class LocalRuntime implements DaemonRuntime {
     const commandLine = this.#deps.commandLine(pid);
     if (commandLine === "") return { kind: "unknown", reason: "The program that holds the fleet's lock cannot be inspected" };
     if (!isFleetStartCommandLine(commandLine)) {
+      this.#over.add(nonce);
       // The id was given to another program after the fleet died (AgEnD's own rule for "proven stopped").
       return filePid !== null && filePid !== pid ? { kind: "unknown", reason: "fleet.pid and the fleet's lock name different programs" } : { kind: "absent" };
     }
@@ -423,7 +441,17 @@ export class LocalRuntime implements DaemonRuntime {
     void child.exited.then(() => {
       if (this.#startedPid === started) this.#startedPid = null;
       // What was known about that process ended with it, whatever its files still say.
-      if (this.#tied !== null && this.#tied.pid === started) this.#tied = null;
+      if (this.#tied !== null && this.#tied.pid === started) {
+        this.#over.add(this.#tied.generation);
+        this.#tied = null;
+      }
+      // And a lock that names it now is its own record, left behind.
+      try {
+        const left = this.#lockHolder();
+        if (left.kind === "holder" && left.pid === started) this.#over.add(left.generation);
+      } catch {
+        // Nothing to add: the next look reads the files itself.
+      }
     });
     return { exited: child.exited };
   }

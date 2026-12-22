@@ -11,7 +11,7 @@
  * like one that never starts. The shell looks at the fleet through this, and a look that never ends would hold up
  * every later look and both buttons.
  */
-import { Agent, request } from "node:http";
+import { Agent, request, type ClientRequest } from "node:http";
 
 export interface LoopbackResponse {
   status: number;
@@ -55,43 +55,59 @@ export const loopbackRequest: LoopbackRequest = (url, init) => new Promise((reso
   }
   // Errors are named by class only: an error text from the network stack is never passed on.
   let settled = false;
+  let deadline: NodeJS.Timeout | undefined;
   const fail = (name: string): void => {
     if (settled) return;
     settled = true;
     clearTimeout(deadline);
     reject(Object.assign(new Error(name), { name }));
   };
-  const deadline = setTimeout(() => {
-    req.destroy();
+  let req: ClientRequest;
+  try {
+    req = request({
+      agent: direct,
+      host: "127.0.0.1",
+      port: target.port === "" ? 80 : Number(target.port),
+      path: `${target.pathname}${target.search}`,
+      method: init.method ?? "GET",
+      headers: { ...init.headers },
+      timeout: init.timeoutMs,
+    }, res => {
+      const chunks: Buffer[] = [];
+      let size = 0;
+      res.on("data", (chunk: Buffer) => {
+        size += chunk.length;
+        if (size <= MAX_BODY) chunks.push(chunk);
+      });
+      res.on("end", () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(deadline);
+        resolve({ status: res.statusCode ?? 0, text: Buffer.concat(chunks).toString("utf-8") });
+      });
+      res.on("error", () => fail("ResponseError"));
+    });
+  } catch {
+    // `request()` itself refuses some input at once, a header value with a line break for one. Nothing was sent, and
+    // no timer is running yet: the deadline below is armed only once there is a request for it to end.
+    fail("RequestError");
+    return;
+  }
+  const started = req;
+  deadline = setTimeout(() => {
+    started.destroy();
     fail("TimeoutError");
   }, init.timeoutMs);
-  const req = request({
-    agent: direct,
-    host: "127.0.0.1",
-    port: target.port === "" ? 80 : Number(target.port),
-    path: `${target.pathname}${target.search}`,
-    method: init.method ?? "GET",
-    headers: { ...init.headers },
-    timeout: init.timeoutMs,
-  }, res => {
-    const chunks: Buffer[] = [];
-    let size = 0;
-    res.on("data", (chunk: Buffer) => {
-      size += chunk.length;
-      if (size <= MAX_BODY) chunks.push(chunk);
+  try {
+    req.on("timeout", () => {
+      started.destroy();
+      fail("TimeoutError");
     });
-    res.on("end", () => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(deadline);
-      resolve({ status: res.statusCode ?? 0, text: Buffer.concat(chunks).toString("utf-8") });
-    });
-    res.on("error", () => fail("ResponseError"));
-  });
-  req.on("timeout", () => {
-    req.destroy();
-    fail("TimeoutError");
-  });
-  req.on("error", () => fail("ConnectionError"));
-  req.end();
+    req.on("error", () => fail("ConnectionError"));
+    req.end();
+  } catch {
+    // Sending failed on the spot: end the request, and with `fail` the deadline too.
+    started.destroy();
+    fail("RequestError");
+  }
 });

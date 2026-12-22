@@ -20,3 +20,19 @@ test("both tables have every word, and the zh-TW one follows the product's wordi
     assert.ok(!/管理者|代碼|艦隊/.test(text), `${key}: glossary`);
   }
 });
+
+test("the pages for another program and for doubt say what is kept back, and do not claim that nothing is sent", () => {
+  // The shell does ask such a program for /health, so "nothing is sent" would be untrue. What it never gets is the
+  // dashboard's sign-in: the web token, a sign-in code or the session cookie.
+  const en = stringsFor("en"), zh = stringsFor("zh-TW");
+  assert.equal(en.hint.foreign, "Another program answers on this fleet's address. The dashboard is not opened, and no sign-in data is sent to that program.");
+  assert.equal(zh.hint.foreign, "這個 Fleet 的位址由其他程式回應。不會開啟儀表板，也不會把登入資料傳給那個程式。");
+  for (const text of [en.hint.foreign, en.hint.unclear]) {
+    assert.match(text, /The dashboard is not opened, and no sign-in data is sent/);
+    assert.doesNotMatch(text, /nothing is sent/i);
+  }
+  for (const text of [zh.hint.foreign, zh.hint.unclear]) {
+    assert.match(text, /不會開啟儀表板，也不會把登入資料傳/);
+    assert.doesNotMatch(text, /任何資料|；/);
+  }
+});
