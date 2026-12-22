@@ -13360,14 +13360,16 @@ export class Daemon extends EventEmitter {
       // paste and this Enter would take the key as its answer. Read the pane once more: such a dialog withholds the
       // Enter (the caller keeps the delivery uncertain → Needs-you; the dialog scanner parks it for a person). Nothing
       // else is judged — an unknown or unreadable screen sends: #2958's composer proof (decision f57474aa) is NOT back.
-      // Only a caller that can hold asks (onInputHeld); a native pane read its own screen above, every round.
-      if (!native && (onInputHeld || acceptsDraft) && !linuxDialogRead) {
+      // A native pane read its own screen above, every round.
+      // M-5231: every Enter asks, a recovery or defensive one too: the turn this delivery started can put up an approval
+      // before that Enter, which would approve it. A caller that cannot hold is stopped only by a dialog that blocks delivery.
+      if (!native && !linuxDialogRead) {
         linuxDialogRead = true;
         let finalPane: string | null = null;
         try { finalPane = await tmux!.capturePane(); } catch { finalPane = null; }
         if (!current()) return false;
         let dialog: string | undefined;
-        try { dialog = finalPane === null ? undefined : (this.backend?.getRuntimeDialogs?.() ?? []).find(d => Daemon.dialogMatches(d, finalPane!))?.description; } catch { dialog = undefined; }
+        try { dialog = finalPane === null ? undefined : (this.backend?.getRuntimeDialogs?.() ?? []).find(d => (onInputHeld || acceptsDraft || d.blocksDelivery || d.holdOnly) && Daemon.dialogMatches(d, finalPane!))?.description; } catch { dialog = undefined; }
         if (dialog !== undefined) {
           onInputHeld?.("dialog");
           this.logger.warn({ phase, dialog }, "A dialog is on the pane; the delivery's Enter is withheld (it would answer it)");

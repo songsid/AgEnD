@@ -509,7 +509,7 @@ AgEnD 啟動各 CLI 時預設會略過它的權限提示，所以 agent 使用�
 
 設定 `skipPermissions: false` 後，AgEnD 啟動 CLI 時不會加上略過提示的參數，CLI 就能用自己的對話框詢問。AgEnD 留給人決定的對話框會貼到 agent 的聊天和儀表板，按鈕就是 CLI 自己的選項，只有 fleet 管理員能回答。
 
-這個設定不代表每個 CLI 都會等你決定。例如 OpenCode 1 的權限提示，AgEnD 仍會自己選 **Allow once**。
+OpenCode 1 的權限提示沒有按鈕，請到 Agent 的 **View** 回答。
 
 ClassicBot 房間的對話框只會出現在儀表板。
 

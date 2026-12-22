@@ -214,7 +214,10 @@ describe("OpenCodeBackend: the launch command", () => {
 });
 
 describe("the runtime dialogs: structural, Allow once", () => {
-  const [permission, always] = new OpenCodeBackend(mkdtempSync(join(tmpdir(), "agend-oc-d-"))).getRuntimeDialogs();
+  // The answers of a launch that skips prompts; manual mode holds both pages (manual-mode-approvals-m5231.test.ts).
+  const skipping = new OpenCodeBackend(mkdtempSync(join(tmpdir(), "agend-oc-d-")));
+  skipping.buildCommand({ workingDirectory: tmpdir(), instanceDir: tmpdir(), instanceName: "oc", mcpServers: {} } as never);
+  const [permission, always] = skipping.getRuntimeDialogs();
 
   it.each(Object.entries(PROMPTS))("%s is a live permission prompt", (_name, file) => {
     const pane = fixture(file);

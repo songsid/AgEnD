@@ -18,6 +18,8 @@ import { promisify } from "node:util";
  *   2. if a prompt still appears: the runtime dialogs below answer it with **Allow once** (a single
  *      Enter — nothing is remembered) and hold delivery while it is on screen.
  *
+ * With `skipPermissions: false` neither layer applies: the prompt is held for a person (M-5231).
+ *
  * Panes verified against real OpenCode 1.16.2 / 1.17.20 / 1.18.34 (tests/fixtures/opencode-*).
  */
 

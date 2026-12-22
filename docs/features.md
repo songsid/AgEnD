@@ -541,7 +541,7 @@ By default AgEnD starts each CLI with its permission prompts bypassed, so an age
 
 With `skipPermissions: false`, AgEnD leaves out the launch flags that bypass the prompts, so the CLI can ask in its own dialog. When AgEnD holds a dialog for a person, it posts it in the agent's chat and on the dashboard, with the CLI's own choices as buttons, and only a fleet admin can answer.
 
-This setting does not make every CLI wait for you. For example, AgEnD still answers OpenCode 1's permission prompt itself, with **Allow once**.
+OpenCode 1's permission prompt has no buttons: open the agent's **View** to answer it.
 
 A ClassicBot room's dialog appears only on the dashboard.
 

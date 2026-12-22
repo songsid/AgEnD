@@ -11,6 +11,7 @@ import { homedir } from "node:os";
 import { cleanupGrokMcp, grokMcpLaunchEnv, writeGrokMcp } from "./grok-mcp.js";
 import { type CliBackend, type CliBackendConfig, type ErrorPattern, type InputBox, type RuntimeDialog, type StartupDialog, resolveBinary, shellQuote, validateModel, warnIfModelMismatch } from "./types.js";
 import { appendWithMarker, removeMarker } from "./marker-utils.js";
+import { grokPermission, grokPermissionActive, grokPermissionCard, grokPermissionIdentity, grokTrust } from "./grok-permission.js";
 import { selectionCard } from "../selection-card.js";
 import { displayWidth } from "../ls-rows.js";
 import { quotaLine, quotaPausedLine } from "../quota-notice.js";
@@ -531,6 +532,12 @@ function frameAt(
   return { left, right };
 }
 
+/** The prefilter only; grokPermission / grokPermissionActive decide. */
+const GROK_APPROVAL = /\((?:●|○)\)/;
+const trustsOneFolder = (pane: string): boolean => { const trust = grokTrust(pane); return !!trust && !trustsHome(trust.directory); };
+/** Trusting this folder would trust the person's whole home (or everything): never automatic. */
+const trustsHome = (directory: string): boolean => { const at = directory.replace(/\/+$/, "") || "/"; return at === "/" || at === homedir().replace(/\/+$/, ""); };
+
 /**
  * Grok Build (xAI) — https://docs.x.ai/build/cli
  *
@@ -625,15 +632,19 @@ export class GrokBackend implements CliBackend {
   private launchResumes = false;
   resumesPreservedQuotaHistory(): boolean { return this.launchResumes; }
 
+  /** M-5231: this launch skips permission prompts. False until a launch says so: an unknown launch never auto-approves. */
+  private skipsPermissions = false;
+
   buildCommand(config: CliBackendConfig): string {
     this.launchResumes = false;
+    this.skipsPermissions = config.skipPermissions !== false;
     this.deliverySessionId = null;
     this.workingDirectory = config.workingDirectory;
     // Flags: -m/--model, --always-approve, -r/--resume <ID>, -p/--single, --no-auto-update.
     // --no-auto-update: an auto-update prompt on launch would corrupt ready detection.
     let cmd = `${grokMcpLaunchEnv(config, this.instanceDir)} ${this.binaryPath} --no-auto-update --no-leader`;
     // --always-approve auto-approves tool executions (documented flag). If a grok
-    // build ignores it, getRuntimeDialogs() auto-approves the prompt as a net.
+    // build ignores it, getRuntimeDialogs() answers the card "Yes, proceed" (this request only).
     if (config.skipPermissions !== false) cmd += " --always-approve";
     // Resume by explicit session id (verified: grok prints
     // "Resume this session with: grok --resume <uuid>" on exit — there is no
@@ -871,7 +882,11 @@ export class GrokBackend implements CliBackend {
       },
       // Workspace trust confirmation ("Do you trust the contents of this directory?")
       // appears BEFORE the login screen — auto-approve with the 'y' hotkey.
-      { pattern: /Do you trust the contents|trust.*directory/i, keys: ["y"], description: "Grok workspace trust — auto-approve" },
+      // M-5231: only the whole known screen for one folder; the home folder, or any other layout, is a person's.
+      { pattern: /Do you trust the contents/i, isActive: trustsOneFolder,
+        keys: ["y"], description: "Grok workspace trust — auto-approve" },
+      { pattern: /Do you trust the contents/i, isActive: pane => /Do you trust the contents/i.test(pane) && !/│\s*❯/.test(pane) && !trustsOneFolder(pane), keys: [], holdOnly: true,
+        blocksDelivery: true, inputBlocked: true, description: "Grok workspace trust (the home folder, or an unknown screen) — waiting for a person" },
       // Device-flow login is BLOCKING and cannot be auto-dismissed — the user must
       // approve externally. Empty keys => the daemon sends nothing but treats the
       // screen as "not ready yet" and keeps polling, so the login screen is never
@@ -959,12 +974,17 @@ export class GrokBackend implements CliBackend {
       { pattern: /Subagents are still running\. Stop them\?/, isActive: pane => grokStopSubagentsShowing(pane) && !this.ownStopFor(pane),
         keys: [], holdOnly: true, inputBlocked: true, blocksDelivery: true,
         description: "Grok 'Subagents are still running. Stop them?' — waiting for a person" },
-      // Mid-task tool-approval prompt ("1. Yes, always  2. Yes  3. No"). Select
-      // option 1 so the fleet runs unattended. Primary mechanism is
-      // --always-approve at launch; this is the net if that flag is absent/ignored.
-      // ⚠️ key needs live confirmation — assumes a numeric hotkey (types "1"+Enter);
-      // if grok uses an arrow-select cursor instead, switch to ["Enter"] or nav keys.
-      { pattern: /1\.\s*Yes,?\s*always|Yes,?\s*always[\s\S]{0,40}\bNo\b/i, keys: ["1"], description: "Grok tool-approval prompt — select 'Yes, always'" },
+      // M-5231 (decision e836a515): the tool-approval card. Skip mode passes --always-approve; a card that comes up anyway
+      // gets "Yes, proceed" (this request only), on a verified ●, one step a poll — never "don't ask again". In manual
+      // mode, or when the launch is unknown, a person answers it, and no delivery's Enter can.
+      ...(this.skipsPermissions ? ([["Down", -1], ["Up", 1], ["Enter", 0]] as const).map(([key, side]): RuntimeDialog => ({
+        pattern: GROK_APPROVAL, requestIdentity: grokPermissionIdentity, keys: [key], blocksDelivery: true, inputBlocked: true, answeredByAgend: true,
+        isActive: pane => { const card = grokPermission(pane); return !!card?.focused && Math.sign(card.cursor - card.once) === side; },
+        description: key === "Enter" ? "Grok tool approval — 'Yes, proceed', this request only" : "Grok tool approval — move to 'Yes, proceed'",
+      })) : []),
+      { pattern: GROK_APPROVAL, isActive: grokPermissionActive, requestIdentity: grokPermissionIdentity, interactionKind: "permission", keys: [],
+        holdOnly: true, blocksDelivery: true, inputBlocked: true, remoteCard: grokPermissionCard,
+        description: "Grok is asking for permission — waiting for a person" },
     ];
   }
 
