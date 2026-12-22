@@ -52,7 +52,8 @@ shell never falls back to the default fleet when its configuration is wrong.
 - Both pages run with `sandbox`, `contextIsolation` and without Node. Developer tools are off, and there is no menu.
 - **The shell's own page** is served from the app's files over a private scheme with a strict Content-Security-Policy.
   It has five calls to the main process and takes no input from anywhere else. It never leaves its address.
-- **The dashboard** is a separate view with a session of its own and no preload: it cannot call the shell. Its top
+- **The dashboard** is a separate view with no preload: it cannot call the shell. Its cookies are in a jar of their
+  own, one per fleet address, so a second fleet on the same computer is never sent the first one's session. Its top
   frame stays on `http://127.0.0.1:<port>`. A link elsewhere opens in the system browser. It opens no windows. It is
   given one permission, writing to the clipboard.
 - **No debugging port.** The shell refuses to start with `--remote-debugging-port` (and `-pipe`, `-address`),
@@ -116,4 +117,5 @@ output or file of the shell.
 ## Not in M1
 
 The install choice between WSL and native Windows (M4), the agent browser (M2), packaging, signing, automatic
-updates, a tray icon, and starting the fleet when the shell opens.
+updates, a tray icon, and starting the fleet when the shell opens. macOS is untested: the shell has no menu, and
+on macOS copy and paste shortcuts need one.

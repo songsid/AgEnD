@@ -20,7 +20,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { app, BrowserWindow, session, webContents } from "electron";
-import { DASHBOARD_PARTITION, SHELL_PAGE, registerShellScheme, startShell, type RunningShell } from "../../src/app.js";
+import { SHELL_PAGE, dashboardPartition, registerShellScheme, startShell, type RunningShell } from "../../src/app.js";
 import { loadShellConfig } from "../../src/config.js";
 import type { DaemonRuntime } from "../../src/daemon-runtime.js";
 
@@ -200,11 +200,13 @@ async function main(): Promise<void> {
     check("exactly one sign-in code was asked for", codes.length === 1, codes.length);
     const who = await inDashboard<{ status: number; tier: string | null }>(`fetch("/auth/session").then(async r => ({ status: r.status, tier: (await r.json().catch(() => ({}))).tier ?? null }))`);
     check("the dashboard's own session check says signed in", who.status === 200, who);
-    const cookies = await session.fromPartition(DASHBOARD_PARTITION).cookies.get({ url: origin });
+    const cookies = await session.fromPartition(dashboardPartition(origin)).cookies.get({ url: origin });
     const sessionCookie = cookies.find(cookie => cookie.name.startsWith("agend_session_"));
     check("the session cookie is HttpOnly and SameSite=Strict, in the dashboard's own partition", sessionCookie !== undefined && sessionCookie.httpOnly === true && sessionCookie.sameSite === "strict",
       sessionCookie ? { httpOnly: sessionCookie.httpOnly, sameSite: sessionCookie.sameSite } : "no cookie");
     check("the shell's own session holds no dashboard cookie", (await session.defaultSession.cookies.get({})).length === 0);
+    check("a jar for another fleet's address holds no cookie of this one", dashboardPartition(`http://127.0.0.1:${OTHER_PORT}`) !== dashboardPartition(origin)
+      && (await session.fromPartition(dashboardPartition(`http://127.0.0.1:${OTHER_PORT}`)).cookies.get({})).length === 0);
     check("the dashboard's address carries no code", !dashboard.getURL().includes("code=") && !dashboard.getURL().includes("#"));
 
     // ── The dashboard page cannot reach the shell or Node ──

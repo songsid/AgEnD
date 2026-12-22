@@ -195,6 +195,18 @@ function scanFiles(roots, secrets, skip = []) {
   return { scanned, hits };
 }
 
+/** For reading afterwards: the end of each fleet's own log, and the shell's log of the start command. */
+function copyFleetLogs() {
+  for (const fleet of fleets) {
+    for (const name of ["fleet.log", "daemon.log"]) {
+      try {
+        const lines = fs.readFileSync(path.join(fleet.home, name), "utf-8").split("\n");
+        fs.writeFileSync(path.join(OUT, "logs", `fleet-${fleet.name}-${name}`), lines.slice(-200).join("\n"));
+      } catch { /* this fleet wrote no such log */ }
+    }
+  }
+}
+
 let failure = null;
 try {
   fs.mkdirSync(path.join(OUT, "logs"), { recursive: true });
@@ -313,12 +325,18 @@ try {
   const inCmdlines = lines.flatMap(line => found(Buffer.from(line, "latin1"), secrets));
   check("no token and no code was in any command line while the test ran", lines.length > 20 && lines.some(line => line.includes("fleet\0start")) && inCmdlines.length === 0, { sampled: lines.length, inCmdlines });
 
-  // Everything the shell wrote: its profile (cookies, storage, caches), its log of the start command, its output, the results and screenshots.
-  const shellFiles = scanFiles([a.plan.layout.userHome, OUT], secrets);
-  check("no token and no code is in any file the shell wrote, its output, the results or the screenshots", shellFiles.scanned > 10 && shellFiles.hits.length === 0, shellFiles);
+  // What leaves the container is copied to the results BEFORE the scan, so the scan covers every file that is kept.
   const startLog = filesUnder(a.plan.layout.userHome).find(file => file.endsWith(path.join("logs", "fleet-start.log")));
-  check("the shell kept the start command's output in a file of its own", startLog !== undefined && fs.statSync(startLog).size > 0 && (fs.statSync(startLog).mode & 0o077) === 0);
+  check("the shell kept the start command's output in a file of its own, readable by its owner only", startLog !== undefined && fs.statSync(startLog).size > 0 && (fs.statSync(startLog).mode & 0o077) === 0);
   if (startLog) fs.copyFileSync(startLog, path.join(OUT, "logs", "fleet-start.log"));
+  copyFleetLogs();
+
+  // Everything the shell wrote: its profile (cookies, storage, caches), its log of the start command, its output, and
+  // everything in the results folder: check results, logs, the fleets' log ends and the screenshots.
+  const shellFiles = scanFiles([a.plan.layout.userHome, OUT], secrets);
+  const kept = filesUnder(OUT).map(file => path.relative(OUT, file));
+  check("no token and no code is in any file the shell wrote, or in any result, log or screenshot that is kept",
+    shellFiles.scanned > 10 && shellFiles.hits.length === 0 && kept.includes(path.join("logs", "fleet-A-daemon.log")) && kept.includes("02-running-dashboard.png"), { scanned: shellFiles.scanned, hits: shellFiles.hits, kept: kept.length });
 
   // What AgEnD itself keeps in the fleet's folder is AgEnD's business; reported, not judged here.
   const agendFiles = scanFiles([a.home], secrets, [path.join(a.home, "web.token")]);
@@ -329,15 +347,7 @@ try {
   check("the test ran to its end", false, String(err?.message ?? err));
 } finally {
   clearInterval(sampler);
-  // For reading afterwards, when something failed: the end of each fleet's own log. Copied after the scan above.
-  for (const fleet of fleets) {
-    for (const name of ["fleet.log", "daemon.log"]) {
-      try {
-        const lines = fs.readFileSync(path.join(fleet.home, name), "utf-8").split("\n");
-        fs.writeFileSync(path.join(OUT, "logs", `fleet-${fleet.name}-${name}`), lines.slice(-200).join("\n"));
-      } catch { /* this fleet wrote no such log */ }
-    }
-  }
+  copyFleetLogs();   // again here, for a run that failed before it reached the scan
   for (const child of children) { try { if (child.exitCode === null) child.kill("SIGKILL"); } catch { /* gone */ } }
   // Every fleet is stopped through its own CLI, then its tmux server is killed by the one command the gate allows.
   const tmux = (() => { try { return JSON.parse(fs.readFileSync(path.join(repo, ".agend-tmux.json"), "utf-8")).tmuxPath; } catch { return null; } })();

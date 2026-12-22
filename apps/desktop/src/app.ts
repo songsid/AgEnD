@@ -27,8 +27,14 @@ import { Secret } from "./secret.js";
 import { stringsFor, type Strings } from "./strings.js";
 
 export const SHELL_PAGE = `${SHELL_SCHEME}://app/chrome.html`;
-/** The dashboard's cookies live here, apart from the shell's own page. `persist:` keeps the sign-in between runs. */
-export const DASHBOARD_PARTITION = "persist:agend-dashboard";
+/**
+ * Where the dashboard's cookies live: apart from the shell's own page, and one jar per fleet address. Browsers keep
+ * cookies per host name and ignore the port, so with one jar a second fleet on this computer would be sent the first
+ * one's session cookie. `persist:` keeps the sign-in between runs.
+ */
+export function dashboardPartition(origin: string): string {
+  return `persist:agend-dashboard-${new URL(origin).port || "default"}`;
+}
 /** Height of the shell's bar; the dashboard view starts below it. Matches `--bar-height` in chrome.css. */
 export const BAR_HEIGHT = 56;
 
@@ -137,7 +143,7 @@ export async function startShell(app: App, options: ShellOptions): Promise<Runni
   });
   guardShellPage(window.webContents);
 
-  const dashboardSession = session.fromPartition(DASHBOARD_PARTITION);
+  const dashboardSession = session.fromPartition(dashboardPartition(origin));
   await lockDashboardSession(dashboardSession, origin);
   const dashboardView = new WebContentsView({
     webPreferences: {
