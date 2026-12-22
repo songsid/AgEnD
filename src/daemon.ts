@@ -6085,6 +6085,11 @@ export class Daemon extends EventEmitter {
         // M-4293: a ready prompt is no repair for a CLI whose sign-in ended (Claude's own record): it still holds.
         if (!this.claudeSignInLostIssue()) this.authFailureUnresolved = false;
         this.clearErrorRecoveryGate();
+        // #5737: nor is it a recovery to announce. The hold ends with a new CLI (after the sign-in) or an answer.
+        if (this.claudeSignInLostIssue()) {
+          this.logger.info({ downtime_s: downtime }, "PTY prompt is back, but the sign-in hold still holds — no recovery announced");
+          return;
+        }
         this.logger.info({ downtime_s: downtime }, "PTY error recovered — agent is ready again");
         this.emit("pty_recovered", { name: this.name, downtime_s: downtime });
         return;
