@@ -524,7 +524,7 @@ export function toThreadMessages(messages, { meId, ids, roomId, direct = false, 
     const withdrawnLine = (state?.reason === "withdrawn" || (answersWithdrawn && !state?.line))
       && !(kind === "person" && m.stage === "not-answered" && m.reasonCode === "asker-withdrawn")
       // M-5127: withdrawn by someone other than its asker (an agent's owner, a room manager): neutral, for the asker too.
-      ? (m.ask?.withdrawnBy === "other" ? hroom("withdrawnNeutral") : t(mine ? "hubWithdraw.lineMine" : "hubWithdraw.line")) : "";
+      ? (m.ask?.withdrawnBy === "other" || m.withdrawnByOther === true ? hroom("withdrawnNeutral") : t(mine ? "hubWithdraw.lineMine" : "hubWithdraw.line")) : "";
     const line = policyLine || deliveredLine || state?.line, why = !line && withdrawnLine ? withdrawnLine
       : !line && mine && !(neutralNoReply && parentInfo?.hasFinishedWithoutAnswer) ? askReason(state?.reason, true) : "";
     // Its status, not an event: under it, without a time of its own.
@@ -1324,6 +1324,8 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
     myOpenQuestion() { return cachedOpenQuestions[0] ?? null; },
     /** M-5127: open questions someone else typed that I may still withdraw (relayed for me, my agent's, or as a manager). */
     othersWithdrawable() { return cachedOthersWithdrawable; },
+    /** M-5127: the Hub's own message (not its drawn rows), by id. */
+    rawMessage(id) { return st.messages.find((m) => m.id === id) ?? null; },
     /** M-4399: withdraw my open question; its open answers end as withdrawn here at once (the stream brings the same). */
     async withdraw(messageId) {
       if (typeof client.withdrawRoomQuestion !== "function") return { ok: false, code: "closed" };
@@ -1333,8 +1335,14 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
         // in live()). A group room, and the Hub assistant's 1:1: its open answer rows end as withdrawn.
         const question = st.messages.find((m) => m.id === messageId);
         if (agentDirect()) { if (question) live({ ...question, stage: "not-answered", reasonCode: "asker-withdrawn", receiptStage: "cancelled" }); }
-        else for (const m of [...st.messages])
-          if (m.answerTo === messageId && !m.text && (m.stage === "working" || m.stage === "queued")) live({ ...m, stage: "not-answered", reasonCode: "asker-withdrawn" });
+        else {
+          for (const m of [...st.messages])
+            if (m.answerTo === messageId && !m.text && (m.stage === "working" || m.stage === "queued")) live({ ...m, stage: "not-answered", reasonCode: "asker-withdrawn" });
+          // M-5127 (Prism): withdrawn by someone other than its asker (my agent's question, or as a manager), the line is
+          // neutral before the Hub's own update brings ask.withdrawnBy. A question I asked, relayed for me included, keeps mine.
+          const me = st.detail?.me?.id || meId;
+          if (question && !(question.author?.kind === "person" && question.author.id === me)) live({ ...question, withdrawnByOther: true });
+        }
         changed();
       }
       return result;
@@ -1756,7 +1764,9 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
     const id = which || store.myOpenQuestion?.();
     if (!id || withdrawInFlight.current) return;
     // M-5127 (Lumen): withdrawing a question someone else asked asks first, as Delete does; my own stays one press.
-    if ((store.othersWithdrawable?.() || []).includes(id)
+    // A question relayed for me is mine (the Hub counts me its author): no confirm, as for any question I asked.
+    const q = store.rawMessage?.(id), relayedForMe = q?.author?.kind === "person" && !!q.author.via && q.author.id === (store.detail()?.me?.id || meId);
+    if ((store.othersWithdrawable?.() || []).includes(id) && !relayedForMe
       && !await confirmDialog({ title: hroom("withdrawConfirmTitle"), message: hroom("withdrawConfirmBody"),
         confirmLabel: hroom("withdrawConfirmButton"), cancelLabel: hroom("cancel"), danger: true })) return;
     withdrawInFlight.current = true; setWithdrawing(true);

@@ -508,6 +508,23 @@ describe("a room's committed order (Ridge's `sequence`)", () => {
     expect(st.workers()).toHaveLength(3);
     st.stop();
   });
+  it("M-5127 (Prism r2): HTTP success first, the parent's update delayed — a manager's withdraw reads neutral; my relayed one stays mine", async () => {
+    const working = (id: string, seq: number, q: string) => msg(id, seq, { author: { kind: "agent", id: "e-atlas", name: "Atlas" }, text: "", answerTo: q, stage: "working" });
+    const history = [msg("sam", 1), working("w1", 2, "sam"),
+      msg("relayed", 3, { author: { kind: "person", id: "me", name: "Me", via: { id: "e-x", name: "Helper", kind: "agent" } } }), working("w2", 4, "relayed")];
+    const { client } = fake(history);
+    client.room = async () => ({ ok: true, room, me: { id: "me", role: "manager" }, members: [], settings: {} });
+    (client as any).withdrawRoomQuestion = async () => ({ ok: true, withdrawn: 1 });   // the stream's own update never comes here
+    const st = thread.createRoomStore("g1", { client });
+    await until(() => st.loaded());
+    const lineOf = (q: string) => st.messages().find((x: any) => x.progressOf === q)?.text;
+    expect((await st.withdraw("sam")).ok).toBe(true);
+    expect(lineOf("sam")).toBe("This question was withdrawn.");
+    expect((await st.withdraw("relayed")).ok).toBe(true);
+    // The asker's attribution, as before this change (a relayed question's line names the person who asked), never neutral.
+    expect(lineOf("relayed")).toBe("Withdrawn by the person who asked");
+    st.stop();
+  });
   it("M-5127 (Prism P2): an open thread drops the agent from its working line when its question is deleted", async () => {
     const reply = msg("a1", 2, { author: { kind: "agent", id: "e-atlas", name: "Atlas" }, text: "", answerTo: "q1", stage: "working" });
     const { client, h } = fake([msg("q1", 1), reply]);
