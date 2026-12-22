@@ -52,7 +52,7 @@ describe("the ledger", () => {
   it("the newest audited release is the one an update goes to, compared by number (not as text)", () => {
     expect(Object.fromEntries(CLI_IDS.map(id => [id, auditedVersion(id)]))).toEqual({
       // Current audited targets; Muse 1.4.24-R9131.1 was added with M-3396, 1.4.25-R9361.1 with M-3550, 1.4.28-R10562.1 with M-4287, 1.5.0-R11039.1 with M-4657, 1.5.1-R11278.1 with M-4822.
-      "claude-code": "2.1.355", "codex": "0.179.0", "kiro-cli": "3.13.0", "antigravity": "1.6.1", "grok": "1.0.116", "muse": "1.5.1-R11278.1", "opencode": "1.19.6", "opencode2": "2.6.7",
+      "claude-code": "2.1.355", "codex": "0.179.0", "kiro-cli": "3.13.0", "antigravity": "1.6.2", "grok": "1.0.116", "muse": "1.5.1-R11278.1", "opencode": "1.19.6", "opencode2": "2.6.7",
     });
     expect(AUDITED_CLI_VERSIONS.antigravity).toEqual(expect.arrayContaining(["1.5.15", "1.5.17", "1.5.18", "1.5.19", "1.5.20", "1.5.21", "1.5.22", "1.5.23", "1.5.24", "1.5.25", "1.5.26", "1.5.27", "1.5.28", "1.5.29", "1.5.30", "1.5.31", "1.5.32"]));
     expect(compareVersions("2.1.99", "2.1.316")).toBe(-1);
@@ -143,14 +143,15 @@ describe("where an installed CLI stands", () => {
   });
   // AGEND-153: the named exception goes to the vendor's newest release, so the audited release does not decide whether it is offered — at, below and above it — but a version nobody could read still is not.
   it("the named exception (latest-unaudited) is offered behind, at and above the audited release, and flagged as such", () => {
-    expect(cliUpdateView("antigravity", "1.3.5", true, true)).toEqual({ state: "behind", audited: "1.6.1", installed: "1.3.5", button: true, latest: true });
-    expect(cliUpdateView("antigravity", "1.5.28", true, true)).toEqual({ state: "behind", audited: "1.6.1", installed: "1.5.28", button: true, latest: true });
-    expect(cliUpdateView("antigravity", "1.6.1", true, true)).toEqual({ state: "current", audited: "1.6.1", installed: "1.6.1", button: true, latest: true });
-    expect(cliUpdateView("antigravity", "1.6.2", true, true)).toEqual({ state: "newer", audited: "1.6.1", installed: "1.6.2", button: true, latest: true });
-    expect(cliUpdateView("antigravity", "who knows", true, true)).toEqual({ state: "unknown", audited: "1.6.1", installed: null, button: false, latest: true });
+    expect(cliUpdateView("antigravity", "1.3.5", true, true)).toEqual({ state: "behind", audited: "1.6.2", installed: "1.3.5", button: true, latest: true });
+    expect(cliUpdateView("antigravity", "1.5.28", true, true)).toEqual({ state: "behind", audited: "1.6.2", installed: "1.5.28", button: true, latest: true });
+    expect(cliUpdateView("antigravity", "1.6.1", true, true)).toEqual({ state: "behind", audited: "1.6.2", installed: "1.6.1", button: true, latest: true });
+    expect(cliUpdateView("antigravity", "1.6.2", true, true)).toEqual({ state: "current", audited: "1.6.2", installed: "1.6.2", button: true, latest: true });
+    expect(cliUpdateView("antigravity", "1.6.3", true, true)).toEqual({ state: "newer", audited: "1.6.2", installed: "1.6.3", button: true, latest: true });
+    expect(cliUpdateView("antigravity", "who knows", true, true)).toEqual({ state: "unknown", audited: "1.6.2", installed: null, button: false, latest: true });
   });
   it("`latest` without an update in the registry is nothing: no button, not flagged", () => {
-    expect(cliUpdateView("antigravity", "1.3.5", false, true)).toEqual({ state: "behind", audited: "1.6.1", installed: "1.3.5", button: false, latest: false });
+    expect(cliUpdateView("antigravity", "1.3.5", false, true)).toEqual({ state: "behind", audited: "1.6.2", installed: "1.3.5", button: false, latest: false });
   });
   it("an id with no audited release has no reading", () => { expect(cliUpdateView("nonesuch", "1.0.0", true)).toBeNull(); });
 });

@@ -231,14 +231,17 @@ export function agyModelResolveCard(pane: string): RemoteQuestionCard | null {
 // rate-limited), so a row matches when it starts with one of those families. An unselected option is indented two
 // columns, the same as reply text, so a copy is recognised by what follows it: a composer or more transcript. A
 // copy inside a code fence is ignored. AgEnD sends no key.
-const AGY_PERMISSION_ALLOW_ROW = /^ {0,2}(?:[>❯›] )?(?:Yes, allow |Yes, and always allow |Yes, grant permission|Yes, approve)/;
+// M-5154: agy 1.6.2 adds "Yes, allow until Exit", a session-long allow. It is its own row so a once-allow
+// match cannot treat it as "Yes, allow …". The screen is still held. That row is never a key.
+const AGY_PERMISSION_SESSION_ALLOW_ROW = /^ {0,2}(?:[>❯›] )?Yes, allow until\b/;
+const AGY_PERMISSION_ALLOW_ROW = /^ {0,2}(?:[>❯›] )?(?:Yes, allow (?!until\b)|Yes, and always allow |Yes, grant permission|Yes, approve)/;
 const AGY_PERMISSION_DENY_ROW = /^ {0,2}(?:[>❯›] )?(?:No, and always deny |No, deny|No, decline)/;
 const AGY_PERMISSION_TAIL_ROWS = 12;
 function agyPermissionPromptActive(pane: string): boolean {
   const rows = pane.replace(/\r/g, "").split("\n");
   const nonBlank: number[] = [];
   for (let i = rows.length - 1; i >= 0 && nonBlank.length < AGY_PERMISSION_TAIL_ROWS; i--) if (rows[i]!.trim()) nonBlank.push(i);
-  const allow = nonBlank.find(i => AGY_PERMISSION_ALLOW_ROW.test(rows[i]!));
+  const allow = nonBlank.find(i => AGY_PERMISSION_ALLOW_ROW.test(rows[i]!) || AGY_PERMISSION_SESSION_ALLOW_ROW.test(rows[i]!));
   const deny = nonBlank.find(i => AGY_PERMISSION_DENY_ROW.test(rows[i]!));
   if (allow === undefined || deny === undefined || allow > deny || deny - allow > 8) return false;
   // A composer or more transcript under the options means this is a quote, not the live approval.
@@ -1271,7 +1274,7 @@ exec ${shellQuote(process.execPath)} -e ${shellQuote(js)}
   private permissionHoldDialog(): RuntimeDialog {
     return {
       // The same families as the row matchers. This is only the prefilter; agyPermissionPromptActive is the gate.
-      pattern: /Yes, allow |Yes, and always allow |Yes, grant permission|Yes, approve|No, and always deny |No, deny|No, decline/,
+      pattern: /Yes, allow |Yes, allow until |Yes, and always allow |Yes, grant permission|Yes, approve|No, and always deny |No, deny|No, decline/,
       isActive: agyPermissionPromptActive,
       keys: [],
       holdOnly: true,
