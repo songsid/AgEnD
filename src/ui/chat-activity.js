@@ -42,7 +42,7 @@ register("act", {
     menuActivity: "顯示活動", menuThinking: "顯示思考",
     quiet: "{0} 沒有新紀錄",
     ph_waiting: "等待模型回應…", ph_reasoning: "推理中…", ph_tool: "執行工具中…", ph_permission: "等待權限確認…", ph_text: "撰寫回覆中…",
-    statusOnly: "這個 agent 的步驟不會顯示在對話裡；這一行只表示它正在處理。",
+    statusOnly: "這個 Agent 的步驟不會顯示在對話裡；這一行只表示它正在處理。",
     waiting: "目前還沒有紀錄。Agent 會在每個思考或工具呼叫完成時才寫入，完成後會一個一個出現在這裡。",
   },
 });

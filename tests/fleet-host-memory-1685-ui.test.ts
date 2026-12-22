@@ -54,7 +54,7 @@ describe("#1685: the Fleet page shows host memory pressure", () => {
   });
   it("zh-TW", async () => {
     const pg = await fleetPage("elevated", "zh-TW");
-    expect(indicator(pg)?.querySelector(".notice-detail")?.textContent).toBe("主機記憶體壓力偏高：新的 agent 一次啟動一個，至少間隔 5 秒");
+    expect(indicator(pg)?.querySelector(".notice-detail")?.textContent).toBe("主機記憶體壓力偏高：新的 Agent 一次啟動一個，至少間隔 5 秒");
     (await import("/assets/app-i18n.js")).setLang("en");
   });
 });

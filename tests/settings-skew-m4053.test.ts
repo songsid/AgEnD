@@ -87,6 +87,6 @@ describe("#4688 skew: the words, whichever dictionary a tab kept", () => {
   it("the new dictionary keeps every key the base one had (the old panel reads searchAll), in both languages", () => {
     const base = registered(BASE_STRINGS), now = registered(join(UI, "settings-strings.js"), join(UI, "settings-filter-strings.js"));
     for (const lang of ["en", "zh-TW"]) expect(Object.keys(base[lang]!).filter((k) => !(k in now[lang]!)), lang).toEqual([]);
-    expect([now.en["settings.searchAll"], now["zh-TW"]["settings.searchAll"]]).toEqual(["Search agents, bots, channels…", "搜尋 agent、機器人、頻道…"]);
+    expect([now.en["settings.searchAll"], now["zh-TW"]["settings.searchAll"]]).toEqual(["Search agents, bots, channels…", "搜尋 Agent、機器人、頻道…"]);
   });
 });

@@ -45,9 +45,9 @@ register("search", {
   "zh-TW": {
     settingsGroup: "設定", settingsWhere: "設定 › {0}",
     label: "搜尋", placeholder: "搜尋聊天、訊息與任務…", close: "關閉", filters: "篩選", filtersOn: "篩選（{0}）",
-    hint: "找回某件事當初交給誰：輸入聊天、agent 之間訊息或任務裡的一兩個詞。1–2 個字的短詞也可以。",
+    hint: "找回某件事當初交給誰：輸入聊天、Agent 之間訊息或任務裡的一兩個詞。1–2 個字的短詞也可以。",
     recent: "最近的搜尋", clearRecent: "清除",
-    agent: "Agent", anyAgent: "所有 agent", team: "團隊", anyTeam: "所有團隊", time: "時間", anyTime: "不限時間",
+    agent: "Agent", anyAgent: "所有 Agent", team: "團隊", anyTeam: "所有團隊", time: "時間", anyTime: "不限時間",
     day: "24 小時", week: "7 天", month: "30 天", sources: "範圍", mine: "只看我的",
     src_chat: "聊天", src_xmsg: "Agent 訊息", src_task: "任務",
     badge_chat: "聊天", badge_xmsg: "訊息", badge_task: "任務",

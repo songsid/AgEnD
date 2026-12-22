@@ -27,12 +27,12 @@ register("taskfollow", {
   "zh-TW": {
     watchers: "關注者", watchersHint: "會收到這張卡進度通知的 Agent：完成、等確認、被退回、卡住或換手時",
     noWatchers: "沒有", add: "新增", addTitle: "新增關注者", full: "一張卡最多 {0} 個關注者：先移除一個才能再新增",
-    noneToAdd: "fleet 裡的 Agent 都已經在關注這張卡", remove: "讓 {0} 不再關注這張卡", gone: "{0} 已不在 fleet 中",
+    noneToAdd: "Fleet 裡的 Agent 都已經在關注這張卡", remove: "讓 {0} 不再關注這張卡", gone: "{0} 已不在 Fleet 中",
     fromMain: "另外從 {0} 來：{1}", leader: "看板負責人", leaderNone: "沒有",
     leaderHint: "會收到這張卡進度通知的專案負責人（卡所屬專案沒有專案負責人時，則是任務板預設的看板負責人）",
     viaProject: "專案負責人", viaBoard: "任務板預設",
-    leaderAssignee: "它就是這張卡的負責人，本來就會收到這張卡自己的訊息", leaderGone: "已不在 fleet 中：不會通知任何人", leaderBoardOff: "它的任務板已關閉：不會通知任何人",
-    leaderNoNotices: "fleet 已關閉進度通知：不會通知任何人", count: "（{0}/{1}）",
+    leaderAssignee: "它就是這張卡的負責人，本來就會收到這張卡自己的訊息", leaderGone: "已不在 Fleet 中：不會通知任何人", leaderBoardOff: "它的任務板已關閉：不會通知任何人",
+    leaderNoNotices: "Fleet 已關閉進度通知：不會通知任何人", count: "（{0}/{1}）",
     leaderNoneHint: "這張卡沒有看板負責人",
   },
 });

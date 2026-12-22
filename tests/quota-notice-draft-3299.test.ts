@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
+// @ts-expect-error browser module (served as is)
+import { cliLabel } from "../src/ui/cli-picker.js";
 
 // Run the actual component and useDraft with controllable hook lifetimes. Remount
 // models leaving Settings, ctx.reload(), then returning with the retained edits.
@@ -12,7 +14,7 @@ function mount(ctx: any, locale = "en") {
   const useState = (init: any) => { const i = hook(() => typeof init === "function" ? init() : init); return [slots[i], (v: any) => { slots[i] = typeof v === "function" ? v(slots[i]) : v; }]; };
   const useEffect = (fn: () => void, deps: any[]) => { const i = cursor++, prev = slots[i]; if (!prev || deps.some((v, n) => v !== prev[n])) effects.push(fn); slots[i] = deps; };
   const source = (file: string) => readFileSync(new URL(`../src/ui/${file}`, import.meta.url), "utf8").replace(/^import .*;\n/gm, "").replace(/export /g, "");
-  const vm = { ctx, html, useMemo, useState, useEffect, lang: () => locale, sameValue: (a: any, b: any) => JSON.stringify(a) === JSON.stringify(b), result: null as any };
+  const vm = { ctx, html, useMemo, useState, useEffect, lang: () => locale, cliLabel, sameValue: (a: any, b: any) => JSON.stringify(a) === JSON.stringify(b), result: null as any };
   const renderCode = source("settings-draft.js") + "\n" + source("settings-quota-notice.js") + "\nresult = QuotaNoticeSettings({ctx});";
   // Each render has the same hooks but new lexical bindings, as a component call.
   const render = () => { cursor = 0; effects = []; runInNewContext("{\n" + renderCode + "\n}", vm); effects.forEach(fn => fn()); };
@@ -142,6 +144,7 @@ describe("quota notice: In effect is what is saved, a draft is After saving", ()
     expect(staged.get("quota:defaults").request.body.quota_notice.target).toBe("a2");
     expect(view.after()).toBe("After saving: On · 10% · weekly · Support (a2)");
     expect(view.options("qn-target")).toEqual(["General", "Support (a1)", "Support (a2)", "Solo"]);
+    expect(view.options("qn-scope").filter((o) => o.startsWith("Backend · "))).toEqual(["Claude Code", "Codex", "Kiro", "Grok", "Antigravity", "Muse"].map((n) => `Backend · ${n}`));   // M-5220
     view.edit("qn-target", "a1");
     expect(view.after()).toBeUndefined();
     view.edit("qn-target", "a2"); ctx.drafts.clear();

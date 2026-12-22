@@ -111,7 +111,7 @@ register("agentPage", {
     tip_failover: "主要模型額度用完或不可用時，自動換用這個。留空表示不備援。",
     note_effort: "推理強度不在這裡設定：在對話輸入框上方的模型／強度選單即時切換（不用重啟）。",
     tip_workingDir: "Agent 的 CLI 在這個資料夾裡執行，檔案只讀寫這裡。AgEnD 也會把給 AI 的指令檔放在這裡（如 AGENTS.md）。",
-    note_workdir: "新 Agent 只能在「Shared agent settings → 專案資料夾」允許的位置建立。",
+    note_workdir: "新 Agent 只能在「Agent 共用設定 → 專案資料夾」允許的位置建立。",
     tip_autoPause: "暫停一個閒置 Agent 約可釋放 250 MB。下則訊息會在約 5 秒內喚醒 Agent，接續原本的對話。設為 0 可關閉閒置計時。若設有 warm_cap，仍可能暫停最久未活動的閒置 Agent 以騰出名額。General 會保持運作。",
     tip_hang: "超過這段時間沒有進展，就判定 Agent 卡住並通知你。",
     tip_toolSet: "決定這個 Agent 能用哪些 AgEnD 工具（worker 最少、coordinator 可派工、full 全部）。",

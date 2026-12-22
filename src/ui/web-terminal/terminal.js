@@ -36,7 +36,7 @@
     codeHint: ["The terminal does not show what you paste. Paste the authorization code once, then press Enter or Send. Ctrl+C is off on this page — use Stop to cancel.",
       "終端機不會顯示你貼上的內容。貼上授權碼一次，再按 Enter 或「送出」。這個頁面停用了 Ctrl+C，要取消請按「停止」。"],
     invalid: ["Invalid token. {0} attempt(s) left before this session is destroyed.", "權杖不正確。再錯 {0} 次這個工作階段就會被銷毀。"],
-    used: ["This token was already used. If that was not you, tell the fleet admin: the link may have leaked.", "這個權杖已經用過了。如果不是你，請告訴 fleet 管理員：連結可能已外流。"],
+    used: ["This token was already used. If that was not you, tell the fleet admin: the link may have leaked.", "這個權杖已經用過了。如果不是你，請告訴 Fleet 管理員：連結可能已外流。"],
     ended: ["This session has ended.", "這個工作階段已結束。"],
     couldNotOpen: ["Could not open: {0}", "無法開啟：{0}"],
     network: ["Network error.", "網路錯誤。"],
