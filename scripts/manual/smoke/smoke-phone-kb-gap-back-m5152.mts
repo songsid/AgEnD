@@ -21,7 +21,8 @@ const SMOKE = process.env.SMOKE_NAME ?? "smoke-phone-kb-gap-back-m5152";
 const WEBKIT = process.env.PW_ENGINE === "webkit";
 const IPHONE_UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148";
 // The stand-in visual viewport (as smoke-phone-kb-steady): window.__vv(height) sets a reading and fires resize;
-// window.__vvQuiet(height) sets one with no event (a change while the page was hidden); window.__vvResize() fires resize
+// window.__vvQuiet(height) sets one with no event (a change while the page was hidden; null: the window's own size again);
+// window.__vvResize() fires resize
 // alone (the width read live after a viewport change). window.__away(true|false): document.visibilityState and its event.
 // An iPhone home-screen app: its user agent and navigator.standalone.
 const INIT = `(() => {
@@ -68,8 +69,10 @@ try {
       await page.locator("#msgIn").tap(); await page.waitForTimeout(200);
       await call("__vv", 480); await page.waitForTimeout(1000);
       await page.evaluate(() => (document.activeElement as HTMLElement)?.blur()); await call("__vv", 844); await page.waitForTimeout(1000);
-      await page.setViewportSize({ width: 844, height: 390 }); await call("__vvResize"); await page.waitForTimeout(300);
-      await page.setViewportSize({ width: 390, height: 844 }); await call("__vvResize"); await page.waitForTimeout(300);
+      // A real view follows the window: the stand-in's reading is let go first, so the window's own resize (measured too,
+      // M-5152) reads the turned view, as the view's resize after it does.
+      await call("__vvQuiet", null); await page.setViewportSize({ width: 844, height: 390 }); await call("__vvResize"); await page.waitForTimeout(300);
+      await call("__vvQuiet", null); await page.setViewportSize({ width: 390, height: 844 }); await call("__vvResize"); await page.waitForTimeout(300);
       await page.locator("#msgIn").tap(); await page.waitForTimeout(1200);
       const stood = await read();
       need(stood.kb && stood.shellH === "480px", `1-turned: the stand-in's gap before leaving (as M-4054) (${JSON.stringify(stood)})`);
