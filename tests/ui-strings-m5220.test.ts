@@ -19,11 +19,14 @@ const CJK = /[㐀-鿿]/;
 const LITERAL = /"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\\n]|\\.)*`/g;
 /** The word in prose: not part of a key, a path, a command or an interpolation. */
 const LOWER = /(?<![A-Za-z0-9_\-./{$@#])(agents?|fleet)(?![A-Za-z0-9_\-/.:({=])/g;
-/** Not AgEnD's Agent (docs/terminology.md): Kiro's, Claude Code's and OpenCode's own agents, any AI agent, "agent CLI", and the
- *  "Hub agent" folder's name. "fleet" stays only in a command (`agend fleet restart`). */
-const OTHER = /(Kiro|kiro|AI|Hub|primary|主) $/;
+/** Not AgEnD's Agent (docs/terminology.md): Kiro's own agent, any AI agent, and the "Hub agent" folder's name. */
+const OTHER = /(Kiro|kiro|AI|Hub) $/;
+/** M-5228: the exact phrases about Claude Code's and OpenCode's own agents (tips), and a CLI that is an agent (/login). Naming
+ *  such a product elsewhere in the sentence exempts nothing (Prism, #5784). */
+const PHRASES = ["可在主 agent 整合結果時", "主要工作的 primary agent 與", "可能改變可用 agent 與權限", "OpenCode 支援的模型或 agent 設定", "是完整的 agent CLI"];
+/** "fleet" stays only in a command (`agend fleet restart`). */
 const allowed = (s: string, m: RegExpExecArray) => m[1] === "fleet" ? /agend $/.test(s.slice(0, m.index))
-  : OTHER.test(s.slice(0, m.index)) || s.slice(m.index + m[0].length).startsWith(" CLI") || s.includes("OpenCode");
+  : OTHER.test(s.slice(0, m.index)) || PHRASES.some((p) => { const at = m.index - p.indexOf("agent"); return at >= 0 && s.startsWith(p, at); });
 
 function lowerCase(lines: string[]): number[] {
   return lines.flatMap((line, i) => {
@@ -48,8 +51,13 @@ describe("M-5220: the dashboard's zh-TW strings", () => {
   });
 
   it("M-5228 control: commands and other products' agents stay lowercase", () => {
-    expect(lowerCase(['a: "請執行 `agend fleet restart`",', 'b: "這個 Agent 的 kiro agent",', 'c: "完整的 agent CLI",', 'd: "OpenCode 可用 agent 與權限",',
+    expect(lowerCase(['a: "請執行 `agend fleet restart`",', 'b: "這個 Agent 的 kiro agent",', 'c: "它是完整的 agent CLI、沒有登入指令",', 'd: "OpenCode 的設定可能改變可用 agent 與權限",',
       'e: "重啟 fleet",', 'f: "第一個 agent 名稱",'])).toEqual([4, 5]);
+  });
+
+  it("M-5228 control: naming another product exempts only its own agent, not the rest of the string", () => {
+    expect(lowerCase(['a: "新增 agent，選擇 OpenCode",', 'b: "請讓這個 agent 使用 OpenCode",', 'c: "這個 agent 可能改變可用 agent 與權限",', 'd: "選擇這個 agent CLI",',
+      'e: "主 agent 會回覆",', 'f: "Kiro agent 與這個 agent",', 'g: "請對這個 agent 執行 agend fleet restart",'])).toEqual([0, 1, 2, 3, 4, 5, 6]);
   });
 
   it("write Agent and Fleet with a capital", () => {
