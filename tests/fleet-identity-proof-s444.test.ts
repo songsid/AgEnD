@@ -8,7 +8,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { createHmac } from "node:crypto";
 import { createServer, request, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
+import { connect, type AddressInfo } from "node:net";
 import { bypassesWebGate, handleAuthRequest, isAuthPath } from "../src/auth-api.js";
 import { FLEET_IDENTITY_PATH, FLEET_IDENTITY_PURPOSE, fleetIdentityProof, isFleetIdentityChallenge, newFleetIdentityChallenge, verifyFleetIdentityProof, type FleetIdentityFacts } from "../src/fleet-identity-proof.js";
 import { setProcessFleetLock, type FleetLockHandle } from "../src/fleet-lock.js";
@@ -221,6 +221,46 @@ describe("the route", () => {
     expect([inPieces.status, inPieces.text]).toEqual([unknown.status, unknown.text]);
     // And the route still answers a right request afterwards.
     expect((await f.ask(challenge)).status).toBe(200);
+  });
+
+  it("after a body that was too long, what was left of it is never taken for the next request on the same connection", async () => {
+    setProcessFleetLock(lockOf());
+    let requests = 0;
+    const paths: string[] = [];
+    const ctx = { webToken: TOKEN, webSessions: null, webLoginCodes: null, logger: { info() {}, warn() {}, debug() {}, error() {} } } as never;
+    const server = createServer((req, res) => {
+      requests += 1;
+      paths.push(`${req.method} ${req.url}`);
+      if (!handleAuthRequest(req, res, new URL(req.url ?? "/", `http://${req.headers.host}`), ctx)) { res.writeHead(404); res.end(); }
+    });
+    servers.push(server);
+    await new Promise<void>(r => server.listen(0, "127.0.0.1", r));
+    const port = (server.address() as AddressInfo).port;
+    const challenge = newFleetIdentityChallenge();
+    // One connection, two requests one after the other. The first one's body is far above the bound, and inside it
+    // stands something that reads like a third request, to a path that would be counted if it were ever taken for one.
+    const smuggled = `POST /auth/smuggled HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nContent-Length: 0\r\n\r\n`;
+    const longBody = `{"challenge":"${challenge}","pad":"${"x".repeat(3000)}${smuggled}${"x".repeat(3000)}"}`;
+    const head = (length: number): string => `POST ${FLEET_IDENTITY_PATH} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nContent-Type: application/json\r\nContent-Length: ${length}\r\n\r\n`;
+    const rightBody = JSON.stringify({ challenge });
+    const received = await new Promise<string>((resolve, reject) => {
+      const socket = connect(port, "127.0.0.1");
+      let text = "";
+      socket.on("data", chunk => { text += chunk.toString("latin1"); });
+      socket.on("error", reject);
+      socket.on("connect", () => {
+        socket.write(head(Buffer.byteLength(longBody)) + longBody + head(Buffer.byteLength(rightBody)) + rightBody);
+        setTimeout(() => { socket.destroy(); resolve(text); }, 600);
+      });
+    });
+    // Two answers, in order: the unknown path's for the long one, the proof for the right one. And the server saw two
+    // requests, both to this route: nothing inside the long body was read as a request.
+    const statuses = [...received.matchAll(/HTTP\/1\.1 (\d{3})/g)].map(match => match[1]);
+    expect(statuses).toEqual(["404", "200"]);
+    expect(requests).toBe(2);
+    expect(paths).toEqual([`POST ${FLEET_IDENTITY_PATH}`, `POST ${FLEET_IDENTITY_PATH}`]);
+    const proof = /\{"proof":"([0-9a-f]{64})"\}/.exec(received)?.[1];
+    expect(verifyFleetIdentityProof(TOKEN, { port, challenge, nonce: NONCE, pid: process.pid }, proof)).toBe(true);
   });
 
   it("gives the same to a request that came through a link", async () => {
