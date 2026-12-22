@@ -28,6 +28,7 @@ import { readFile, writeFile, access, constants } from "node:fs/promises";
 import { usageFetch } from "./vendor-attempts.js";
 import { bindLogin, loginCurrent } from "./codex-generation.js";
 import { lstatSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { dirname, join, resolve, sep } from "node:path";
 import { execFile } from "../child-process.js";
 import { getAgendHome } from "../paths.js";
@@ -121,6 +122,7 @@ export interface ProviderUsage {
   recordOnly?: true;
   [loginCurrent]?: () => boolean;
   [agyStoreStamp]?: string;
+  [agyLoginKey]?: string;
   [usageGrant]?: string;
   [storeUnchanged]?: () => boolean;
   read?: UsageRead;
@@ -157,6 +159,11 @@ export interface ProviderUsage {
    * (`hint` is that error).
    */
   staleCause?: UsageStaleCause;
+  /**
+   * #5714: on a `stale` row, the account has failed for less than 15 minutes in a row (a monotonic clock), so displays
+   * show its numbers as if nothing failed: no stale mark, no error. It stays a `stale` row to every check and reader.
+   */
+  quietFailure?: true;
   /** True when a rate-limit error has no stale data — a transient, non-alarming failure. */
   transient?: boolean;
   /** M-4298: a setup-token profile's numbers read through its usage-only sign-in (claude-usage-signin.ts). */
@@ -1105,6 +1112,25 @@ function agyExpiryMs(t: AgyStoredToken): number {
 }
 
 export const agyStoreStamp = Symbol("agyStoreStamp");
+/**
+ * #5714: which agy login a reading belongs to, across agy's own token refreshes. A refresh rewrites the token file (a new
+ * stamp) but keeps its refresh token; a different sign-in never has the same one. Only a digest, kept in memory (never
+ * persisted, logged or sent), and computed once per file stamp.
+ */
+export const agyLoginKey = Symbol("agyLoginKey");
+const agyLoginKeys = new Map<string, { stamp: string; key: string | undefined }>();
+function agyLoginKeyOf(file: string, stamp: string | undefined): string | undefined {
+  if (!stamp) return undefined;
+  const known = agyLoginKeys.get(file);
+  if (known?.stamp === stamp) return known.key;
+  let key: string | undefined;
+  try {
+    const refresh = readAgyToken(JSON.parse(readFileSync(file, "utf8"))).refresh_token;
+    if (typeof refresh === "string" && refresh.length >= 16) key = createHash("sha256").update("agend-agy-login\0").update(refresh).digest("hex");
+  } catch { /* unreadable: no key, so only the exact stamp vouches */ }
+  agyLoginKeys.set(file, { stamp, key });
+  return key;
+}
 
 /** 2.5's credential-home resolver and single token filename (the 2.4.x helper split a two-part path). */
 function agyTokenFile(storeHome?: string): string {
@@ -1158,8 +1184,11 @@ export function agyReadingBinding(id: string) {
   if (profile !== null && !isCredentialProfileName(profile)) return {};
   const file = agyTokenFile(profile ? credentialProfileStoreHome(getAgendHome(), "antigravity", profile) : undefined);
   const stamp = usageFileStamp(file);
+  const key = agyLoginKeyOf(file, stamp);
   const current = bindAntigravityLogin(id);
-  return { [agyStoreStamp]: stamp, [loginCurrent]: () => current() && stamp === usageFileStamp(file) };
+  // The same file, or (#5714) the same login after agy refreshed its token in place.
+  const same = () => { const now = usageFileStamp(file); return stamp === now || (!!key && key === agyLoginKeyOf(file, now)); };
+  return { [agyStoreStamp]: stamp, [agyLoginKey]: key, [loginCurrent]: () => current() && same() };
 }
 
 /** `storeHome` (AGEND-119): a named account's own folder, which holds its `antigravity-oauth-token`; none: the default sign-in's (`~/.gemini/antigravity-cli`). */

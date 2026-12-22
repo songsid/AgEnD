@@ -18,7 +18,7 @@ import { antigravityCapKey, bindAntigravityLogin, getProviderRateLimit, retireAn
 import { currentReading, loginCurrent } from "./codex-generation.js";
 import { deferred, measured } from "./read-receipt.js";
 import { withUsageCause } from "./vendor-attempts.js";
-import { sameUsageStore, unavailableUsageCards, agyReadingBinding, agyStoreStamp, defaultUsageProviderIds, redactManagedClaudeUsage, fetchAllUsage, isHostLoginUsageProvider, isIdleUsageAccount, type ProviderUsage, type UsageMetric, type UsageStaleCause } from "./providers.js";
+import { sameUsageStore, unavailableUsageCards, agyLoginKey, agyReadingBinding, agyStoreStamp, defaultUsageProviderIds, redactManagedClaudeUsage, fetchAllUsage, isHostLoginUsageProvider, isIdleUsageAccount, type ProviderUsage, type UsageMetric, type UsageStaleCause } from "./providers.js";
 import { museUsageRevision } from "../muse-usage-relay.js";
 import { credentialProfileLogin } from "../backend/credential-profile.js";
 import { hostFacts } from "../cli-registry.js";
@@ -211,8 +211,32 @@ let lastForcedFetchStartedAt: number | null = null;
  * Last successful per-provider rows: a failed read shows these, marked (withStaleFallback). Kept on disk too
  * (usage-last-good.json in AGEND_HOME), so a restart with an expired token still shows the numbers it had.
  */
-type LastGood = { agyStore?: string; at: number; provider: ProviderUsage };
+type LastGood = { agyStore?: string; agyLogin?: string; at: number; provider: ProviderUsage };
 const lastGood = new Map<string, LastGood>();
+/**
+ * #5714: failed reads change nothing on screen until an account has failed continuously for this long. Measured on a
+ * monotonic clock in this process (`readRuns`), so a wall-clock jump never shortens or stretches it. Quiet only for a
+ * reading this process made, which was less than this old when the failures began; after a restart, or for an older
+ * reading, a failure shows the saved numbers marked as before.
+ */
+export const QUIET_FAILURE_MS = 15 * 60_000;
+const readRuns = new Map<string, { okAt: number; failingSince?: number }>();
+let monoNow = (): number => performance.now();
+/** Tests: the monotonic clock `QUIET_FAILURE_MS` is measured on. */
+export function setUsageMonoClockForTests(fn: (() => number) | null): void { monoNow = fn ?? (() => performance.now()); }
+/** Whether `id`'s run of failures is still inside its quiet window, now (read-only: also for rows served from a snapshot). */
+function quietNow(id: string): boolean {
+  const run = readRuns.get(id);
+  return !!run && run.failingSince !== undefined && monoNow() - run.failingSince < QUIET_FAILURE_MS
+    && run.failingSince - run.okAt < QUIET_FAILURE_MS;
+}
+/** A failed read of `id`: the window starts at the first one after a good read; whether it is still quiet. */
+function quietFailure(id: string): boolean {
+  const run = readRuns.get(id);
+  if (!run) return false;
+  run.failingSince ??= monoNow();
+  return quietNow(id);
+}
 /** Where lastGood persists (null: memory only, as in tests); read once, on first use. */
 let lastGoodFile: (() => string) | null = () => join(getAgendHome(), "usage-last-good.json");
 let lastGoodLoaded = false;
@@ -234,6 +258,7 @@ export function setUsageFetcherForTests(fn: (() => Promise<UsagePayload>) | null
   accountRead = null;
   lastForcedFetchStartedAt = null;
   lastGood.clear();
+  readRuns.clear();
   lastGoodFile = null;
   lastGoodLoaded = true;
   quotaHistoryOffForTests();
@@ -308,7 +333,9 @@ function saveLastGood(): void {
   if (!lastGoodFile) return;
   const path = lastGoodFile();
   const rows = Object.fromEntries([...lastGood].filter(([id, g]) =>
-    id.split(":")[0] === antigravityCapKey(null) ? !!g.agyStore && currentReading(g.provider) : !g.provider[loginCurrent]));
+    id.split(":")[0] === antigravityCapKey(null) ? !!g.agyStore && currentReading(g.provider) : !g.provider[loginCurrent])
+    // #5714: the login key is a credential digest; it stays in memory.
+    .map(([id, { agyLogin: _agyLogin, ...g }]) => [id, g]));
   const body = JSON.stringify({ v: 1, rows });
   lastGoodWrite = lastGoodWrite.then(async () => {
     const tmp = `${path}.${process.pid}.tmp`;
@@ -347,6 +374,11 @@ const EXPIRED_ERROR_KEYS = new Set<string>([
   "usage.error.codex_profile_token_expired", "usage.error.codex_profile_token_rejected", "usage.error.grok_expired", "usage.error.agy_no_refresh", "usage.error.agy_token_expired",
   "usage.error.agy_login_expired", "usage.error.grok_auth_readonly", "usage.error.grok_no_refresh",
 ]);
+/**
+ * #5714: the vendor refused a token that had not expired (Claude M-4296, Codex M-4240): the login itself is gone, which
+ * other paths act on. Such a row is marked at once, never kept quiet.
+ */
+const REFUSED_TOKEN_KEYS = new Set<string>(["usage.error.token_rejected", "usage.error.codex_profile_token_rejected"]);
 function isExpiredFailure(p: ProviderUsage): boolean {
   if (p.errorI18n?.key === "usage.error.agy_access_denied") return false; // Reason codes and HTTP 403 describe permissions.
   return EXPIRED_ERROR_KEYS.has(p.errorI18n?.key ?? "")
@@ -397,14 +429,18 @@ function ageMetric(m: UsageMetric, now: number): UsageMetric {
  * (`staleCause`); `hint` says what to do (an expiry or another error) or how old the numbers are (a transient failure).
  * Never made up: with no good read in the last week, the failed row stands as it is.
  */
-function lastKnown(p: ProviderUsage, now: number, cause: UsageStaleCause, hint: Pick<ProviderUsage, "hint" | "hintI18n">): ProviderUsage | null {
+function lastKnown(p: ProviderUsage, now: number, cause: UsageStaleCause, hint: Pick<ProviderUsage, "hint" | "hintI18n">, quiet = false): ProviderUsage | null {
   const good = lastGood.get(p.id);
   if (!good || !currentReading(good.provider) || now - good.at >= LAST_KNOWN_MAX_MS) return null;
   try {
     // An unbound error (including a pane cap) can stand alone. Two missing
     // file identities never authorize attaching another reading to it.
-    if (p.id.split(":")[0] === antigravityCapKey(null) && (!good.agyStore || good.agyStore !== p[agyStoreStamp])) return null;
-    const row = lastKnownRow(p, good, now, cause, hint);
+    // #5714: or the same agy login, after agy refreshed its token file in place (its refresh-token digest is unchanged).
+    if (p.id.split(":")[0] === antigravityCapKey(null) && (!good.agyStore || good.agyStore !== p[agyStoreStamp])
+      && (!good.agyLogin || good.agyLogin !== p[agyLoginKey])) return null;
+    const marked = lastKnownRow(p, good, now, cause, hint);
+    // #5714: still a stale row to every check and reader here; only the displays show it unmarked (quietFailure).
+    const row = quiet ? { ...marked, quietFailure: true as const } : marked;
     // Check the grant before caching or notifying observers, as well as at display time.
     if (p.via === "usage-signin" && (row.via !== p.via || redactManagedClaudeUsage(row, now) !== row)) return null;
     return row;
@@ -477,7 +513,8 @@ function withStaleFallback(payload: UsagePayload, waits?: Map<string, number>): 
       return p;
     }
     if (p.status === "ok" && p.metrics.length > 0) {
-      lastGood.set(p.id, { at: now, provider: p, agyStore: p[agyStoreStamp] });
+      lastGood.set(p.id, { at: now, provider: p, agyStore: p[agyStoreStamp], ...(p[agyLoginKey] ? { agyLogin: p[agyLoginKey] } : {}) });
+      readRuns.set(p.id, { okAt: monoNow() });
       recordQuotaReadings(p, now);                         // #3066 §1d: the weekly percent over time (only when it moved)
       changed = true;
       return p;
@@ -498,9 +535,11 @@ function withStaleFallback(payload: UsagePayload, waits?: Map<string, number>): 
     if (p.errorI18n?.key === "usage.error.agy_cap") {
       return lastKnown(p, now, "error", { hint: p.error, hintI18n: p.errorI18n }) ?? p;
     }
-    if (isTransientEmpty(p)) return lastKnown(p, now, "transient", transientHint(p.hint ?? "")) ?? p;
+    // Only an actual failed read starts or continues the quiet window.
+    const quiet = () => quietFailure(p.id);
+    if (isTransientEmpty(p)) return lastKnown(p, now, "transient", transientHint(p.hint ?? ""), quiet()) ?? p;
     if (p.status === "error" && p.errorI18n?.key !== "usage.error.agy_access_denied" && /rate.?limit/i.test(p.error ?? "")) {
-      const known = lastKnown(p, now, "transient", transientHint("live query is rate limited"));
+      const known = lastKnown(p, now, "transient", transientHint("live query is rate limited"), quiet());
       if (known) return known;
       // No stale data: use a gentler message and mark as transient so format-rich
       // shows a neutral icon instead of alarming 🔴.
@@ -512,11 +551,11 @@ function withStaleFallback(payload: UsagePayload, waits?: Map<string, number>): 
         errorI18n: { key: "usage.error.rate_limited_transient" as import("./i18n-keys.js").UsageI18nKey, args: [p.name] },
       };
     }
-    if (isTransientFailure(p)) return lastKnown(p, now, "transient", transientHint("live query failed, will retry")) ?? p;
+    if (isTransientFailure(p)) return lastKnown(p, now, "transient", transientHint("live query failed, will retry"), quiet()) ?? p;
     if (p.status === "error") {
       // An expired login or any other failure: the numbers stay, and the error is what to do about it.
       const detail = { hint: p.error ?? "", ...(p.errorI18n ? { hintI18n: p.errorI18n } : {}) };
-      return lastKnown(p, now, isExpiredFailure(p) ? "expired" : "error", detail) ?? p;
+      return lastKnown(p, now, isExpiredFailure(p) ? "expired" : "error", detail, !REFUSED_TOKEN_KEYS.has(p.errorI18n?.key ?? "") && quiet()) ?? p;
     }
     return p;
   });
@@ -1013,7 +1052,7 @@ export async function refreshUsageAccount(
   id: string, active: () => Iterable<string>, current: () => boolean,
   beforeRead?: (row: ProviderUsage, current: () => boolean) => Promise<boolean | "renewed" | "skip-status">,
   adminPanel = false,
-): Promise<{ row: ProviderUsage; retryAfterSec?: number; inProgress?: true; updated?: true } | null> {
+): Promise<{ row: ProviderUsage; retryAfterSec?: number; inProgress?: true; updated?: true; failed?: true } | null> {
   const pressedAt = Date.now();
   while (accountRead || inflight) await (accountRead ?? inflight!.promise);
   if (!cache) return null;
@@ -1082,6 +1121,8 @@ export async function refreshUsageAccount(
     }
     accountForcedAt.set(id, Date.now());
   }
+  // #5714: this press's read failed and the row kept its last numbers (quietly or marked): say so briefly, no error card.
+  let failedRead = false;
   const read = Promise.resolve().then(async () => {
     if (!owns() || !visible()) return;
     const result = await withUsageCause("row", () => fetchAllUsage(undefined, id, checked, undefined, { includeIdleDefaults: adminPanel && id === "kiro" }));
@@ -1094,6 +1135,7 @@ export async function refreshUsageAccount(
     }
     const [fresh] = withStaleFallback(result).providers;
     if (result.providers.length && (!fresh || !currentReading(fresh))) return;
+    failedRead = !!fresh && fresh.stale === true && fresh.metrics.length > 0;
     snapshot.pending.delete(id);
     snapshot.payload = { ...snapshot.payload, providers: snapshot.payload.providers.flatMap(p =>
       p.id !== id ? [p] : fresh ? [fresh] : []) };
@@ -1109,7 +1151,7 @@ export async function refreshUsageAccount(
   const observed = final.observedAt === undefined ? completedAt : Date.parse(final.observedAt);
   const updated = final.status === "ok" && final.metrics.length > 0 && !final.stale && !final.transient
     && observed > pressedAt && observed <= completedAt;
-  return updated ? { row: final, updated: true } : { row: final };
+  return updated ? { row: final, updated: true } : failedRead ? { row: final, failed: true } : { row: final };
 }
 
 // ── #3066 §1: the measured capacity of each weekly quota, attached when served (never cached or persisted) ──
@@ -1202,7 +1244,13 @@ function withCapacity(payload: UsagePayload): UsagePayload {
  */
 function reageStale(payload: UsagePayload, now: number): UsagePayload {
   if (!payload.providers.some(p => p.stale && p.cachedAt)) return payload;
-  return { ...payload, providers: payload.providers.map(p => (p.stale && p.cachedAt ? { ...p, metrics: p.metrics.map(m => ageMetric(m, now)) } : p)) };
+  return { ...payload, providers: payload.providers.map(p => {
+    if (!p.stale || !p.cachedAt) return p;
+    const row = { ...p, metrics: p.metrics.map(m => ageMetric(m, now)) };
+    // #5714: a row kept quiet when it was read is marked once its window has passed, even served from the same snapshot.
+    if (row.quietFailure && !quietNow(row.id)) delete row.quietFailure;
+    return row;
+  }) };
 }
 
 /**
@@ -1234,7 +1282,8 @@ export function formatUsageSummary(payload: UsagePayload): string {
     }
     const parts = provider.metrics.filter(m => isVisibleUsageMetric(m, provider)).map(formatMetric).filter(Boolean);
     const marked = usageStaleText(provider);
-    const staleness = marked ? ` (${marked})` : provider.hint ? ` (${usageText(provider.hint, provider.hintI18n)})` : "";
+    // #5714: a quiet failure's hint is the failure's; it is not shown either.
+    const staleness = marked ? ` (${marked})` : provider.hint && !provider.quietFailure ? ` (${usageText(provider.hint, provider.hintI18n)})` : "";
     lines.push(`· ${name}: ${parts.length ? parts.join(" | ") : t("usage.no_data")}${staleness}`);
   }
   return lines.join("\n");
@@ -1294,7 +1343,8 @@ export function formatDiscordUsageActivity(payload: UsagePayload): string {
       .filter(metric => metric.type === "percent" && typeof metric.used === "number")
       .sort((a, b) => Number(/weekly/i.test(b.label)) - Number(/weekly/i.test(a.label)))[0];
     if (!percent) return [];
-    const stale = provider.stale === true || /^cached\s+/i.test(provider.hint ?? "");
+    // #5714: a quiet failure shows its numbers as before.
+    const stale = !provider.quietFailure && (provider.stale === true || /^cached\s+/i.test(provider.hint ?? ""));
     if (stale) return [{ text: `${name}: stale`, stale: true, index }];
     // A glance, not a report: `<Backend> <pct>%` plus a compact `(<XdYh>)`
     // countdown for a single backend, entries joined by ` | ` for several. No
