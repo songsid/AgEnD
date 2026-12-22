@@ -3408,7 +3408,7 @@ export function handleWebRequest(
     }
     res.writeHead(200, {
       "Content-Type": "text/event-stream",
-      "Cache-Control": "no-cache",
+      "Cache-Control": "no-store",   // it carries chat messages: never kept, by a browser or a proxy (M-5190)
       Connection: "keep-alive",
     });
     // #1823 (#1830 review): with the status, the server's clock — now and with every heartbeat — that the page counts a
