@@ -237,3 +237,42 @@ describe("#5737 (Prism r1): the watch belongs to one daemon and one hold episode
     expect(f.restartSingleInstance).not.toHaveBeenCalled();
   });
 });
+
+describe("#5737 (Prism r2): late answers and restarts never act on a successor", () => {
+  const fast = () => vi.spyOn(InstanceLifecycle as any, "GENERAL_SIGNIN_RECHECK_MS", "get").mockReturnValue(40);
+
+  it("a late valid first check for a replaced daemon leaves the replacement untouched", async () => {
+    let release!: (v: boolean) => void;
+    const f = fleet({ loggedIn: () => new Promise<boolean>(res => { release = res; }) });
+    const a = f.daemonFor("general");
+    f.authText(a, "general");
+    await vi.waitFor(() => expect(release).toBeTypeOf("function"));   // A's first check is in flight
+    const b = f.daemonFor("general");                                 // A is replaced by B meanwhile
+    release(true);
+    await settle();
+    expect(b.clearSuspectedAuthFailure, "B's pending match and login state are B's own").not.toHaveBeenCalled();
+    expect(a.clearSuspectedAuthFailure).not.toHaveBeenCalled();
+    expect(b.confirmAuthFailure).not.toHaveBeenCalled();
+  });
+
+  it("a newer hold that took over during the restart: no 'recovered' for it; its own watch stays", async () => {
+    let loggedIn = false;
+    const f = fleet({ loggedIn: () => loggedIn }); fast();
+    let finishRestart!: () => void;
+    f.restartSingleInstance.mockImplementationOnce(() => new Promise<void>(res => { finishRestart = res; }));
+    const a = f.daemonFor("general");
+    f.authText(a, "general");
+    await vi.waitFor(() => expect(a.holdForEndedSignIn).toHaveBeenCalled());
+    loggedIn = true;
+    await vi.waitFor(() => expect(finishRestart).toBeTypeOf("function"));   // A's restart is under way
+    loggedIn = false; (f.lc as any).authVerifyCache.clear();         // B's own check, not A's cached "valid"
+    const b = f.daemonFor("general");                                 // the restarted General is held again
+    f.authText(b, "general");
+    await vi.waitFor(() => expect(b.holdForEndedSignIn).toHaveBeenCalled());
+    finishRestart();
+    await settle();
+    expect(f.notices("general").some(n => n.startsWith("✅")), "B is still signed out").toBe(false);
+    expect(f.watches()).toBe(1);
+    expect((f.lc as any).generalSignInWatch.get("general").daemon).toBe(b);
+  });
+});

@@ -982,7 +982,17 @@ export class InstanceLifecycle {
       this.ctx.logger.info({ name, downtime_s: secs }, "General's sign-in works again — restarting it to pick the sign-in up");
       try { await this.ctx.restartSingleInstance(name); }
       catch (err) { this.ctx.logger.warn({ err, name }, "General's restart after its sign-in failed; retrying on the next check"); return; }
+      // Prism r2: announce only while this is still the watch on record and the agent that now runs is not held again
+      // (a newer hold took over during the restart: its own watch says when that one ends).
+      const owned = this.generalSignInWatch.get(name) === watch;
       this.retireGeneralWatch(name, watch);
+      const successor = this.daemons.get(name);
+      const successorHold = successor ? InstanceLifecycle.signInHoldSince(successor) : null;
+      const newerHold = successorHold !== null && !(successor === watch.daemon && successorHold === watch.since);
+      if (!owned || newerHold) {
+        this.ctx.logger.info({ name }, "General restarted after its sign-in, but a newer hold took over — no recovery announced");
+        return;
+      }
       this.ctx.notifyInstanceTopic(name, t("inst.recovered", name, mins > 0 ? `${mins}m ${secs % 60}s` : `${secs}s`));
     }).catch(err => this.ctx.logger.warn({ err, name }, "General sign-in recheck failed"))
       .finally(() => { watch.checking = false; });
@@ -1817,17 +1827,18 @@ export class InstanceLifecycle {
       let authVerdict: "valid" | "invalid" | "unknown" | undefined;
       if (data.type === "auth_error") {
         const verdict = authVerdict = await this.verifyAuthError(name);
+        // #5737 (Prism r2): General's answer belongs to the daemon that raised the error. Fenced before anything acts on it:
+        // a late "valid" for a replaced daemon must not clear its successor's pending match or login state.
+        if (isGeneralInstance(this.ctx.fleetConfig, name) && this.daemons.get(name) !== daemon) {
+          this.ctx.logger.info({ name }, "auth check answered for a General daemon that has since been replaced — dropped");
+          return;
+        }
         if (verdict === "valid") {
           this.ctx.logger.debug({ name, backend: this.backendOf(name) },
             "auth-error pattern ignored — token-free auth check passed (likely conversation text)");
           // #2795: a pattern match armed nothing, so this only drops it. A login-screen report did arm the auth
           // suspicion, and leaving that set would suppress hang notifications and MCP auto-restart.
           this.daemons.get(name)?.clearSuspectedAuthFailure();
-          return;
-        }
-        // #5737: General's answer belongs to the daemon that raised the error; a replacement started meanwhile has its own.
-        if (isGeneralInstance(this.ctx.fleetConfig, name) && this.daemons.get(name) !== daemon) {
-          this.ctx.logger.info({ name }, "auth check answered for a General daemon that has since been replaced — dropped");
           return;
         }
         // #2795: not vouched for — only now is a pattern match an auth failure on the daemon.
