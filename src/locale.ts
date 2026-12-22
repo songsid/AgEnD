@@ -3275,7 +3275,7 @@ const zhTWMessages: { [K in keyof typeof enMessages]: string } = {
     "kiro_migrate.stop_unconfirmed": "無法確認 Agent 已停止，請管理員檢查。",
     "kiro_migrate.in_progress": "此 Agent 已有搬移或啟停作業正在執行。",
     "kiro_migrate.superseded": "搬移期間 Agent 已被停止、取代或變更設定。",
-    "kiro_migrate.version_required": "完整搬移驗證需要支援 TUI v2 與獨立 Agent 的 kiro-cli 2.34 以上版本。",
+    "kiro_migrate.version_required": "完整搬移驗證需要支援 TUI v2 與獨立 agent 的 kiro-cli 2.34 以上版本。",
     "kiro_migrate.idle_required": "請等 Agent 閒置且沒有互動提示後再重試。",
     "kiro_migrate.model_unknown": "無法確認目前的模型；搬移尚未開始。",
     "kiro_migrate.verification_failed": "60 秒內無法驗證同一個閒置 V2 對話、模型與逐字紀錄來源。",

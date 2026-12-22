@@ -21,9 +21,9 @@ const LITERAL = /"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\\n]|\\.)*`/g;
 const LOWER = /(?<![A-Za-z0-9_\-./{$@#])(agents?|fleet)(?![A-Za-z0-9_\-/.:({=])/g;
 /** Not AgEnD's Agent (docs/terminology.md): Kiro's own agent, any AI agent, and the "Hub agent" folder's name. */
 const OTHER = /(Kiro|kiro|AI|Hub) $/;
-/** M-5228: the exact phrases about Claude Code's and OpenCode's own agents (tips), and a CLI that is an agent (/login). Naming
+/** M-5228: the exact phrases about Claude Code's, OpenCode's and kiro-cli's own agents, and a CLI that is an agent (/login). Naming
  *  such a product elsewhere in the sentence exempts nothing (Prism, #5784). */
-const PHRASES = ["可在主 agent 整合結果時", "主要工作的 primary agent 與", "可能改變可用 agent 與權限", "OpenCode 支援的模型或 agent 設定", "是完整的 agent CLI"];
+const PHRASES = ["可在主 agent 整合結果時", "主要工作的 primary agent 與", "可能改變可用 agent 與權限", "OpenCode 支援的模型或 agent 設定", "是完整的 agent CLI", "與獨立 agent 的 kiro-cli"];
 /** "fleet" stays only in a command (`agend fleet restart`). */
 const allowed = (s: string, m: RegExpExecArray) => m[1] === "fleet" ? /agend $/.test(s.slice(0, m.index))
   : OTHER.test(s.slice(0, m.index)) || PHRASES.some((p) => { const at = m.index - p.indexOf("agent"); return at >= 0 && s.startsWith(p, at); });
