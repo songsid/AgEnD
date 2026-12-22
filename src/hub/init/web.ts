@@ -221,6 +221,9 @@ export function createHubWebInitializer(deps: HubWebInitDeps) {
     try {
       const found = await directory.lookupForInitialization?.(input.administratorLogin);
       check(j);
+      // M-5073 (A4): the directory answered and has no such account: say so, not the catch-all connection failure.
+      if (found && !found.ok && found.reason === "not-found")
+        fail("administrator");
       if (!found?.ok)
         fail("directory");
       const key = validated(person, found.person.key);
