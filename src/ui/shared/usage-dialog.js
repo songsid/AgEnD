@@ -887,7 +887,7 @@ export function bindUsageSheetPhone(dlg, win = typeof window !== "undefined" ? w
   };
   const onTouchEnd = () => { y = null; scroller = null; axis = ""; };
   const onWheel = (e) => {
-    if (!isPhone() || !e.cancelable) return;
+    if (!isPhone() || !e.cancelable || e.ctrlKey) return;
     const targetScroller = findScroller(e.target);
     if (!targetScroller) { e.preventDefault(); return; }
     const room = targetScroller.scrollHeight - targetScroller.clientHeight;
