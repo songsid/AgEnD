@@ -360,7 +360,7 @@ describe("cleanup watch wiring on the fleet (Prism a/b)", () => {
 
   it("append delivers to the adapter and releases our receipt", async () => {
     const { fm, dir, receipt, edits } = fleetWithMarker();
-    await fm.appendCleanupWarning(target, { receipt, summary }, "Old system install was not removed (sudo refused); remove it by hand.", "sudo x");
+    await fm.appendCleanupWarning(target, fm.updateCleanupWatch, "Old system install was not removed (sudo refused); remove it by hand.", "sudo x");
     expect(edits.length).toBe(1);
     expect(edits[0]).toContain("✅ Update complete");
     expect(edits[0]).toContain("⚠️ Old system install was not removed");
@@ -377,12 +377,37 @@ describe("cleanup watch wiring on the fleet (Prism a/b)", () => {
       clearUpdateMarker(dir);
       beginFullRestartProgress(dir, { adapterId: "a", chatId: "c", messageId: "m-B" });
     };
-    await fm.appendCleanupWarning(target, { receipt, summary }, "w", "sudo x");
+    await fm.appendCleanupWarning(target, fm.updateCleanupWatch, "w", "sudo x");
     expect(edits.length).toBe(1);
     const current = readUpdateProgress(dir);
     expect(current?.progress.operation).toBe("full-restart");
     expect(current?.progress.target.messageId).toBe("m-B");
     expect(fm.updateCleanupWatch).toBeNull();
+  });
+
+  for (const adopted of [true, false]) it(`a newer start during the edit keeps ${adopted ? "its own watch, timer and marker" : "the marker it hasn't adopted yet"} (M-5238, Prism's replay)`, async () => {
+    const { fm, dir, edits } = fleetWithMarker();
+    let land!: () => void;
+    fm.adapters.get("a").editMessage = (_c: string, _m: string, text: string) => { edits.push(text); return new Promise<void>(done => { land = done; }); };
+    fm.startUpdateProgressMonitor();                                    // A's tick: its warning edit is on its way
+    expect(edits.length).toBe(1);
+    let own: unknown = null;
+    fm.startAllWithinDeadline = async () => {
+      if (!adopted) return;
+      clearUpdateMarker(dir);
+      beginUpdateProgress(dir, { ...target, messageId: "m-B" });
+      fm.armCleanupWatch(markCleanupPending(dir), summary);
+      own = fm.updateCleanupWatch;
+    };
+    await fm.startAll(join(dir, "fleet.yaml"));
+    const timer = fm.updateProgressTimer;
+    land(); await new Promise(done => setTimeout(done, 20));
+    expect(fm.updateProgressEditRunning, "A's tick is over").toBe(false);
+    expect(fm.updateCleanupWatch).toBe(own);
+    expect(fm.updateProgressTimer).toBe(timer);
+    expect(timer !== null).toBe(adopted);
+    expect(readUpdateProgress(dir)?.progress.target.messageId).toBe(adopted ? "m-B" : "m-1");
+    clearInterval(timer); fm.updateProgressTimer = null;
   });
 });
 
