@@ -219,7 +219,7 @@ A `/steer` or `/btw` on an unsupported backend gets an honest error instead of s
 | `agend health` | Live health of a running fleet (HTTP, tmux, IPC); not a substitute for doctor |
 | `agend web` | Launch Web UI dashboard (`--code` prints a one-time sign-in code instead) |
 | `agend web-token rotate` | Sign every browser out and rotate the CLI token |
-| `agend export` | Export fleet config (fleet.yaml + classicBot.yaml) |
+| `agend export` | Export the fleet's config: `fleet.yaml`, `classicBot.yaml`, `.env` and `scheduler.db` (those that exist). The file contains secrets such as bot tokens and API keys and is not encrypted: keep it private |
 | `agend logs` | View fleet logs (`daemon.log`, or `fleet.log` if the daemon log is not there yet) |
 | `agend settings reject <id>` | Reject a pending Settings change on this host |
 

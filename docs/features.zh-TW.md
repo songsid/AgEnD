@@ -505,9 +505,9 @@ instances:
 
 ## 權限系統 (Permission system)
 
-使用 Claude Code 原生的權限轉送 (permission relay)：權限請求會以 inline 按鈕（Allow/Deny）轉到 Telegram。Claude 要使用敏感工具時，daemon 會在 Telegram 上問你，等你回應後才繼續。
+AgEnD 啟動各 CLI 時預設會略過它的權限提示，所以 agent 使用工具前不會先問你。詳見[繞過權限](SECURITY.zh-TW.md#繞過權限-skippermissions)。
 
-權限提示會顯示每 30 秒更新一次的倒數計時。「Always Allow」按鈕可以讓你在目前的 session 裡核准某個工具之後的所有使用。你回應後，決定會直接顯示在訊息裡（「✅ Approved」/「❌ Denied」）。
+設定 `skipPermissions: false` 後，CLI 會用自己的對話框詢問。AgEnD 認得的對話框會貼到 agent 的聊天和儀表板，按鈕就是 CLI 自己的選項，只有 fleet 管理員能回答。ClassicBot 房間的對話框只會出現在儀表板。
 
 ## 語音轉文字 (Voice transcription)
 
@@ -671,7 +671,7 @@ defaults:
 - **ClassicBot**：在任何文字頻道打 `/start`，它就變成 agent 頻道；`/stop` 則移除。`/start` 之後預設開啟 collab 模式，只有 @ 這個 bot 才會觸發 agent。
 - **同一個伺服器放多個 bot**：每個 bot 是 `channels[]` 裡獨立的一項；bot 只回應提到自己的訊息，絕不替別的 bot 回答。
 - **斜線指令**：共 31 個名稱（30 個命令加上 `/web` 別名），包括 `/chat`、`/steer`、`/btw`、`/cancel`、`/ctx`、`/compact`、`/model`、`/backend`、`/effort`、`/web`、`/usage`、`/login`；需要管理員權限的會標上 🔒（這個標記和實際執行權限檢查的是同一張表產生的）。
-- **按鈕與選單**：權限核准（Allow / Always / Deny）、後端選單、取消，以及 hang / model / effort 選擇器。
+- **按鈕與選單**：CLI 自己的權限對話框（限 fleet 管理員；見[權限系統](#權限系統-permission-system)）、後端選單、取消，以及 hang / model / effort 選擇器。
 - **Reaction**：對 bot 訊息按的 reaction（包括其他 bot 按的）會轉給 agent；投遞狀態戳記可依 instance 或頻道設定；persona emoji 可以用伺服器 emoji。
 - **附件**：圖片、檔案和音訊都會下載；轉傳的訊息會保留圖片；回覆一張圖片時會把那張圖一起帶上。在房間裡貼的圖片連結，只會從公開位址下載，不會從你自己網路內的位址下載，而且有時間和大小上限。直接上傳到 Discord 的圖片不受影響。
 - **長訊息**會以 2000 字元切分，不會切斷 code fence；斜線指令的長回覆改用 embed。

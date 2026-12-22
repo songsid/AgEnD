@@ -537,9 +537,9 @@ stays exactly as you wrote it.
 
 ## Permission system
 
-Uses Claude Code's native permission relay — permission requests are forwarded to Telegram as inline buttons (Allow/Deny). When Claude requests a sensitive tool use, the daemon surfaces it to you in Telegram and waits for your response before proceeding.
+By default AgEnD starts each CLI with its permission prompts bypassed, so an agent uses its tools without asking you first. See [Permission bypass](SECURITY.md#permission-bypass-skippermissions).
 
-Permission prompts show a countdown timer that updates every 30 seconds. An "Always Allow" button lets you approve all future uses of a specific tool for the current session. Decisions are shown inline after you respond ("✅ Approved" / "❌ Denied").
+With `skipPermissions: false`, the CLI asks in its own dialog. When AgEnD recognises the dialog, it posts it in the agent's chat and on the dashboard, with the CLI's own choices as buttons, and only a fleet admin can answer. A ClassicBot room's dialog appears only on the dashboard.
 
 ## Voice transcription
 
@@ -707,7 +707,7 @@ Connect your fleet to Discord instead of (or alongside) Telegram.
 - **ClassicBot**: `/start` in any text channel turns it into an agent channel; `/stop` removes it. Collab mode (on by default after `/start`) triggers the agent only when the bot is @-mentioned.
 - **Several bots in one server**: each bot is its own `channels[]` entry; a bot answers only messages that mention it and never answers for another bot.
 - **Slash commands**: 31 names (30 commands and the `/web` alias), including `/chat`, `/steer`, `/btw`, `/cancel`, `/ctx`, `/compact`, `/model`, `/backend`, `/effort`, `/web`, `/usage`, `/login`; the ones that need an admin are marked 🔒 (the mark is generated from the same table that enforces it).
-- **Buttons and menus**: permission approval (Allow / Always / Deny), backend picker, cancel, and hang / model / backend / effort pickers.
+- **Buttons and menus**: a CLI's own permission dialog (for a fleet admin; see [Permission system](#permission-system)), backend picker, cancel, and hang / model / backend / effort pickers.
 - **Reactions**: reactions on the bot's messages (including other bots') reach the agent; delivery-status stamps are configurable per instance or channel; persona emoji can use server emoji.
 - **Attachments**: images, files and audio are downloaded; forwarded messages keep their images; replying to an image includes it. An image link posted in a room is downloaded only from a public address — never from inside your network — with a time limit and a size cap; pictures uploaded to Discord itself are unchanged.
 - **Long messages** are split at 2000 characters without breaking code fences; long slash-command replies use embeds.
