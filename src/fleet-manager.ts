@@ -631,6 +631,7 @@ import { DeviceLoginRequests } from "./web-device-login.js";
 import { findSigninKnownEntry, addSigninKnownDevice } from "./web-signin-device.js";
 import { adminKey, HOST_ADMIN_KEY, isOutsideLinkOwner, OUTSIDE_LINK_OWNER, OUTSIDE_LINK_RETRY_MS, OUTSIDE_OWN_CLOSES, outsideDuration, outsideTimer, TOTP_SIGNIN_OVER_PUBLIC_LINK, TOTP_STEP_SECONDS, WEB_REMOTE_ACCESS_FILE, WebRemoteAccess, type SignInVerdict } from "./web-remote-access.js";
 import { evaluateSettingsRole, type SettingsRole } from "./authority/settings-role.js";
+import { hostHasTmux, NO_TMUX_ON_WINDOWS } from "./native-windows-host.js";
 import { authorityNow, classifyWebPeer, evaluateGuestIdentity, evaluateWebAuthority, HOST_OPERATOR, hostSessionHere, VERIFIED_SESSION_HOURS, webAuthorityPolicy, type HumanAuthority, type WebAuthorityRefusal, type WebAuthorityResult, type WebPeer } from "./authority/web-authority.js";
 import { AuthorityStateStore, namedLinkLastTurnedOff, type AuthorityState } from "./authority/authority-state.js";
 import { SessionAuthorizations, type SessionAuthorization } from "./authority/session-authorizations.js";
@@ -1925,6 +1926,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * and leaves tmux alone until the commit leaves the trial (`leaveUpdateTrial`).
    */
   private async setUpFleetTmuxServer(fleet: FleetConfig): Promise<void> {
+    if (!hostHasTmux()) {   // S-426: native Windows. Not a start hold: agents that need no tmux still run.
+      this.tmuxHold = null;
+      TmuxManager.setHold(NO_TMUX_ON_WINDOWS);
+      return;
+    }
     const { tmuxSocket, resolveTmux } = await import("./tmux-binary.js");
     // M-2457 §6 rule 3: 2.3's window ids (untagged window-id files) move into the migration journal before anything —
     // a stop, a pane check, a restart — can read one as a window on AgEnD's own server.
@@ -1980,7 +1986,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   private startTmuxControlClient(): void {
-    if (!this.controlClient && !this.startHold()) {
+    if (hostHasTmux() && !this.controlClient && !this.startHold()) {
       this.controlClient = new TmuxControlClient(getTmuxSession(), 2000, this.logger);
       this.controlClient.start();
     }
@@ -1992,7 +1998,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // windows from deleted instances that are no longer in fleet.yaml.
     const agendNames = new Set(Object.keys(fleet.instances));
     agendNames.add("general");
-    if (!this.startHold()) try {
+    if (hostHasTmux() && !this.startHold()) try {
       const existingWindows = await TmuxManager.listWindows(getTmuxSession());
       for (const w of existingWindows) {
         // Kill known instance windows (will be recreated)
@@ -15073,6 +15079,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       if (resumePaused) this.nativeInstanceRuntime().setPaused(name,false);
       return;
     }
+    if (!hostHasTmux() && !isNativePaneInstance(config)) throw new Error(NO_TMUX_ON_WINDOWS);
     // #3731: a `cli_adapter` this build cannot run refuses this instance only, before anything is started for it. It stays stopped
     // with the reason (the field and the value); an unattended start is not retried (`stopOnUnsupportedCli`).
     const adapterRefused = isNativePaneInstance(config) ? null : adapterRefusal(name, config.backend ?? this.fleetConfig?.defaults?.backend ?? "claude-code", config);
