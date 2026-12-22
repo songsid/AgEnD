@@ -54,10 +54,10 @@ const MEASURE = `(() => {
     // The reset sits at the row's end and the percent just before it (no empty column between: Prism r2).
     if (pctEl && reset) { var gapPx = reset.getBoundingClientRect().left - pctEl.getBoundingClientRect().right; if (gapPx > 6) bad.push("percent and reset " + Math.round(gapPx) + "px apart"); }
     // The leader's ruling A: a row too narrow for a bar drops it (the percent, tag and reset stay); a bar that shows is >= 24px.
-    // The bar is hidden exactly where the row's content is at most 299px (EN) or 321px (zh-TW) — the container query's
+    // The bar is hidden exactly where the row's content is at most 317px (EN) or 334px (zh-TW) — the container query's
     // own measure — and a bar that shows is at least 24px (Prism r2).
     var rs = getComputedStyle(row), content = R.width - parseFloat(rs.paddingLeft) - parseFloat(rs.paddingRight);
-    var zh = /^zh/.test(document.documentElement.lang || ""), narrow = content <= (zh ? 321 : 299) + 0.5;
+    var zh = /^zh/.test(document.documentElement.lang || ""), narrow = content <= (zh ? 334 : 317) + 0.5;
     var bar = row.querySelector(".u-cm-bar"), barShown = !!bar && getComputedStyle(bar).display !== "none";
     if (narrow && barShown) bad.push("bar shown in a " + Math.round(content) + "px row");
     if (!narrow && !barShown) bad.push("bar hidden in a " + Math.round(content) + "px row");
