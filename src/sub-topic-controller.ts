@@ -41,6 +41,8 @@ export interface SubTopicLineMeta {
   uncommitted?: string;
   /** "proposal": its id. */
   proposal?: string;
+  /** "idle_reminder": the idle stretch it was for (its buttons answer only while that stretch is current). */
+  stretch?: string;
 }
 
 export interface SubTopicHost {
@@ -462,14 +464,22 @@ export class SubTopicController {
   /** #5733: an open child's title and its idle reminder's Discord message (null: not open, or no reminder bound). */
   idleReminderOf(child: string): { title: string; message: NonNullable<SubTopicRecord["reminder_message"]> } | null {
     const r = this.record(child);
-    return r && r.state === "open" && r.reminder_message ? { title: r.title, message: r.reminder_message } : null;
+    if (!r || r.state !== "open" || r.keep_open || !r.reminder_message || r.reminded_for !== this.stretchOf(child, r)) return null;
+    return { title: r.title, message: r.reminder_message };
+  }
+
+  /** #5733: the current idle stretch (its last activity), as the reminder records it. */
+  private stretchOf(child: string, r: SubTopicRecord): string {
+    return new Date(activeSince(r, this.host.lastActive(child))).toISOString();
   }
 
   /** #5733: remember the reminder's Discord message, so only its buttons answer it. Only while that reminder still stands. */
-  bindIdleReminder(child: string, stretch: string, message: NonNullable<SubTopicRecord["reminder_message"]>): void {
+  bindIdleReminder(child: string, stretch: string, message: NonNullable<SubTopicRecord["reminder_message"]>): boolean {
     const r = this.record(child);
-    if (!r || r.state !== "open" || r.keep_open || r.reminded_for !== stretch) return;
+    // Only while that reminder still stands: not kept open, not archived, no activity since (Prism on #5735).
+    if (!r || r.state !== "open" || r.keep_open || r.reminded_for !== stretch || this.stretchOf(child, r) !== stretch) return false;
     this.setRecord(child, rec => { rec.reminder_message = message; });
+    return true;
   }
 
   /** #5733: a Fleet admin's Keep open on an open child. Off restarts the idle clock from now. */
@@ -477,13 +487,15 @@ export class SubTopicController {
     const r = this.record(child);
     if (!r) return { error: `not a sub-topic: ${child}` };
     if (r.state !== "open") return { error: `${child} is ${r.state}`, code: "sub_topic_not_open" };
+    // A repeated request changes nothing (Prism on #5735): a second off must not restart the clock again.
+    if (!!r.keep_open === on) return { ok: true };
     this.setRecord(child, rec => {
       if (on) { rec.keep_open = true; delete rec.idle_from; }
       else { delete rec.keep_open; rec.idle_from = this.iso(); }
       delete rec.reminded_for;
     });
-    if (on && this.record(child)?.reminder_message) {
-      this.host.settleIdleReminder?.(child, "kept");
+    if (this.record(child)?.reminder_message) {
+      this.host.settleIdleReminder?.(child, on ? "kept" : "archived");
       this.setRecord(child, rec => { delete rec.reminder_message; });
     }
     return { ok: true };
@@ -693,7 +705,12 @@ export class SubTopicController {
       if (!orphan && idle < SUB_TOPIC_IDLE_ARCHIVE_MS) {
         // #5733: once per idle stretch, a day before the archive. Already 7 days idle (a late sweep): archived as before.
         const stretch = new Date(last).toISOString();
-        if (idle >= SUB_TOPIC_IDLE_REMIND_MS && live.reminded_for !== stretch) {
+        // New activity since the reminder: it no longer applies. Its buttons go, on both surfaces (Prism on #5735).
+        if (live.reminded_for && live.reminded_for !== stretch) {
+          if (live.reminder_message) this.host.settleIdleReminder?.(name, "archived");
+          this.setRecord(name, rec => { delete rec.reminded_for; delete rec.reminder_message; });
+        }
+        if (idle >= SUB_TOPIC_IDLE_REMIND_MS && this.record(name)?.reminded_for !== stretch) {
           this.setRecord(name, rec => { rec.reminded_for = stretch; });
           this.host.idleReminder?.(name, live.title, stretch);
         }

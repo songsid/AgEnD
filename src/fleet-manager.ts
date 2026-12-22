@@ -20481,7 +20481,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   /** A reply may be newer than the saved inbound. Use the same clock at boot and at archive. */
   lastSubTopicActivity(name: string): number {
-    const last = this.webChatHistory.list(name).at(-1);
+    // #5733 (Prism on #5735): the idle reminder's own row is not activity, or it would postpone the archive it warns of.
+    const rows = this.webChatHistory.list(name);
+    let i = rows.length - 1;
+    while (i >= 0 && rows[i]!.role === "status" && rows[i]!.subTopic?.kind === "idle_reminder") i--;
+    const last = i >= 0 ? rows[i] : undefined;
     return Math.max(this.lastActivityMs(name), last ? Date.parse(last.ts) || 0 : 0,
       readLastInboundAt(this.getInstanceDir(name)) ?? 0);
   }
@@ -20493,10 +20497,15 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return {
       // #5733: the idle reminder: a card in the child's own chat, and its Discord thread with the buttons when shared.
       idleReminder(child, title, stretch) {
-        this.chatLine(child, `Sub-topic idle for 6 days: ${title}`, null, { kind: "idle_reminder", child, title });
+        this.chatLine(child, `Sub-topic idle for 6 days: ${title}`, null, { kind: "idle_reminder", child, title, stretch });
         const route = fm.idleReminderRoute(child);
         if (route) void sendIdleReminder(child, title, route)
-          .then(message => { if (message) fm.subTopics().bindIdleReminder(child, stretch, message); })
+          // A late send (Keep open, an archive or new activity won meanwhile) is bound to nothing: its buttons go at once.
+          .then(message => {
+            if (!message || fm.subTopics().bindIdleReminder(child, stretch, message)) return;
+            void settleIdleReminder(title, message, subTopicOf(fm.fleetConfig?.instances[child])?.keep_open ? "kept" : "archived", fm.reminderMessageRoute(message))
+              .catch(() => fm.logger.warn("Could not update a sub-topic idle reminder on Discord"));
+          })
           .catch(() => fm.logger.warn("Could not post a sub-topic idle reminder on Discord"));
       },
       settleIdleReminder(child, outcome) {
@@ -20656,6 +20665,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
             kind: meta.kind, title: meta.title, ...(meta.child ? { child: meta.child } : {}), ...(meta.proposal ? { proposal: meta.proposal } : {}),
             ...(meta.kind === "closed" ? { concluded: meta.conclusion !== null && meta.conclusion !== undefined } : {}),
             ...(meta.uncommitted ? { path: meta.uncommitted } : {}),
+            ...(meta.stretch ? { stretch: meta.stretch } : {}),
           },
         });
       },
@@ -40575,6 +40585,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           title: subTopic.title, state: subTopic.state, folder: subTopic.folder, started_by: subTopic.started_by, started_at: subTopic.started_at,
           ...(subTopic.branch ? { branch: subTopic.branch } : {}), ...(subTopic.archived_at ? { archived_at: subTopic.archived_at } : {}),
           ...(subTopic.keep_open ? { keep_open: true } : {}),
+          ...(subTopic.reminded_for ? { reminded_for: subTopic.reminded_for } : {}),
         } } : {}),
       };
       const nativeConfig=this.fleetConfig?.instances[name];

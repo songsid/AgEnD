@@ -1226,6 +1226,49 @@ describe("#5733 Keep open and the idle reminder", () => {
     expect(rec(h).keep_open).toBeUndefined();
   });
 
+  it("activity after the reminder makes it stale: no late bind, old clicks find nothing, the next sweep retires it (Prism on #5735)", async () => {
+    const h = two();
+    h.state.active.topic = T0;
+    h.state.now = T0 + 6 * DAY;
+    await h.ctl.sweep();
+    const stretch = new Date(T0).toISOString(), card = { adapterId: "primary", chatId: "g", threadId: "th", messageId: "m" };
+    // Bound in time, then a message arrives: the old buttons no longer answer.
+    expect(h.ctl.bindIdleReminder("topic", stretch, card)).toBe(true);
+    h.state.active.topic = T0 + 6 * DAY + HOUR;
+    expect(h.ctl.idleReminderOf("topic")).toBeNull();
+    // A send that comes back after that activity binds to nothing.
+    expect(h.ctl.bindIdleReminder("topic", stretch, { ...card, messageId: "late" })).toBe(false);
+    // The next sweep takes the old buttons off and forgets the reminder; a later one reminds again for the new stretch.
+    h.state.now = T0 + 6 * DAY + 2 * HOUR;
+    await h.ctl.sweep();
+    expect(h.calls.settled).toEqual([["topic", "archived"]]);
+    expect(rec(h).reminded_for).toBeUndefined();
+    expect(rec(h).reminder_message).toBeUndefined();
+    h.state.now = T0 + 12 * DAY + HOUR;
+    await h.ctl.sweep();
+    expect(h.calls.reminders.map(r => r[2])).toEqual([stretch, new Date(T0 + 6 * DAY + HOUR).toISOString()]);
+  });
+
+  it("a repeated Keep open off changes nothing (no new clock, the reminder stands); reopen forgets a reminder", async () => {
+    const h = two();
+    h.state.active.topic = T0;
+    h.state.now = T0 + 6 * DAY;
+    await h.ctl.sweep();
+    const stretch = new Date(T0).toISOString();
+    h.ctl.bindIdleReminder("topic", stretch, { adapterId: "primary", chatId: "g", threadId: "th", messageId: "m" });
+    expect(h.ctl.setKeepOpen("topic", false)).toEqual({ ok: true });
+    expect(rec(h).idle_from).toBeUndefined();
+    expect(rec(h).reminded_for).toBe(stretch);
+    expect(h.ctl.idleReminderOf("topic")).not.toBeNull();
+    expect(h.calls.settled).toEqual([]);
+    h.state.now = T0 + 7 * DAY;
+    await h.ctl.sweep();
+    expect(rec(h)).toMatchObject({ state: "archived", archived_by: "idle" });
+    expect(await h.ctl.reopen("topic")).toEqual({ ok: true });
+    expect(rec(h).reminded_for).toBeUndefined();
+    expect(h.ctl.idleReminderOf("topic")).toBeNull();
+  });
+
   it("existing sub-topics keep today's behaviour (no keep_open): archived after 7 days idle", async () => {
     const h = two();
     h.state.active.topic = T0;

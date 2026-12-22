@@ -417,7 +417,9 @@ export function subTopicCardHtml(x, parent) {
       const head = line(ts("idleReminder", s.title));
       if (!sub || sub.state !== "open") return `${head}<p class="sub-topic-answer">${esc(ts("reminderArchived"))}</p></div>`;
       if (sub.keep_open) return `${head}<p class="sub-topic-answer">${esc(ts("reminderKept"))}</p></div>`;
-      if (guestPage() || !SAFE_NAME.test(s.child || "")) return `${head}</div>`;
+      // Only the reminder for the child's current idle stretch has buttons: an older one (activity, Keep open off, a
+      // reopen since) is just its text (Prism on #5735).
+      if (guestPage() || !SAFE_NAME.test(s.child || "") || !s.stretch || sub.reminded_for !== s.stretch) return `${head}</div>`;
       return `${head}<div class="sub-topic-actions" data-trust="thread-control">`
         + `<button type="button" class="btn btn-sm btn-primary" data-act="subTopic" data-arg="keep:${esc(s.child)}">${esc(ts("keepOpen"))}</button>`
         + `<button type="button" class="btn btn-sm" data-act="subTopic" data-arg="archive:${esc(s.child)}">${esc(ts("archiveNow"))}</button></div></div>`;
@@ -433,7 +435,7 @@ export async function subTopicThreadAction(arg, el, parent) {
     const box = el && el.closest ? el.closest(".sub-topic-actions") : null;
     if (idle[1] === "archive") { await closeSubTopic(idle[2]); return; }
     for (const b of box ? box.querySelectorAll("button") : []) b.disabled = true;
-    if (await setKeepOpen(idle[2], true)) { if (box) box.outerHTML = `<p class="sub-topic-answer">${esc(ts("reminderKept"))}</p>`; }
+    if (await setKeepOpen(idle[2], true)) { if (box) box.innerHTML = `<p class="sub-topic-answer">${esc(ts("reminderKept"))}</p>`; }
     else for (const b of box ? box.querySelectorAll("button") : []) b.disabled = false;
     return;
   }

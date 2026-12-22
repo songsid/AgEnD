@@ -226,8 +226,12 @@ describe("the header and the child's notice", () => {
     expect(css).toMatch(/\.sub-topic-chip > \.menu-list\.menu-anchored \{ position: fixed; inset: auto; margin: 0; border: 0; left: var\(--menu-x, 8px\); top: var\(--menu-y, 8px\);/);
   });
   it("#5733: the idle reminder asks while open, then says Kept open or Archived; Keep open posts; the header notes it", async () => {
-    const { pg, sub } = await load([parent, child("open")]);
-    const card = () => sub.subTopicCardHtml(status({ kind: "idle_reminder", title: "T1", child: "atlas-sub1" }, "Sub-topic idle for 6 days: T1", { instance: "atlas-sub1" }), "atlas-sub1");
+    const stretch = "2026-12-11T09:00:00.000Z";
+    const reminded = { ...child("open"), sub_topic: { ...child("open").sub_topic, reminded_for: stretch } };
+    const { pg, sub } = await load([parent, reminded]);
+    const card = (at = stretch) => sub.subTopicCardHtml(status({ kind: "idle_reminder", title: "T1", child: "atlas-sub1", stretch: at }, "Sub-topic idle for 6 days: T1", { instance: "atlas-sub1" }), "atlas-sub1");
+    // An older reminder (another stretch) is only its text: no buttons (Prism on #5735).
+    expect(card("2026-12-01T09:00:00.000Z")).not.toContain("data-arg");
     expect(card()).toContain("T1 has been idle for 6 days and will be archived in about a day.");
     expect(card()).toContain('data-arg="keep:atlas-sub1"');
     expect(card()).toContain('data-arg="archive:atlas-sub1"');
@@ -243,6 +247,32 @@ describe("the header and the child's notice", () => {
     expect(pg.root.querySelector(".sub-topic-kept")?.textContent).toBe("Kept open: it won't be archived for being idle.");
     store.appStore.set({ instances: [parent, child("archived")] });
     expect(card()).toContain("Archived.");
+  });
+  it("#5733: both reminder buttons act from the card: Keep open posts and the card says so; Archive now archives (asked first)", async () => {
+    const stretch = "2026-12-11T09:00:00.000Z";
+    const reminded = { ...child("open"), sub_topic: { ...child("open").sub_topic, reminded_for: stretch } };
+    const { pg, sub } = await load([parent, reminded]);
+    const calls = fetchStub({ "/ui/sub-topics/keep": { ok: true }, "/ui/sub-topics/close": { ok: true } });
+    const draw = () => {
+      const box = pg.document.createElement("div");
+      box.innerHTML = sub.subTopicCardHtml(status({ kind: "idle_reminder", title: "T1", child: "atlas-sub1", stretch }, "", { instance: "atlas-sub1" }), "atlas-sub1");
+      pg.root.appendChild(box);
+      return box;
+    };
+    const keepBox = draw();
+    const keep = keepBox.querySelector('button[data-arg="keep:atlas-sub1"]');
+    await sub.subTopicThreadAction(keep.getAttribute("data-arg"), keep, "atlas-sub1");
+    await settle();
+    expect(keepBox.textContent).toContain("Kept open.");
+    expect(keepBox.querySelector("button")).toBeNull();
+    const archiveBox = draw();
+    const archive = archiveBox.querySelector('button[data-arg="archive:atlas-sub1"]');
+    await sub.subTopicThreadAction(archive.getAttribute("data-arg"), archive, "atlas-sub1");
+    await settle();
+    expect(calls).toEqual([
+      { url: "/ui/sub-topics/keep", body: { child: "atlas-sub1", keep: true } },
+      { url: "/ui/sub-topics/close", body: { child: "atlas-sub1" } },
+    ]);
   });
   it("an archived child: the notice and Reopen (posted); closing: Writing the conclusion…; open: none, composer shown", async () => {
     const { pg, sub } = await load([parent, child("archived")]);
