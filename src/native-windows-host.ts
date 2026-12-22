@@ -70,8 +70,8 @@ export function watchHostStop(dataDir: string, nonce: string, stop: () => void, 
 }
 
 /**
- * PowerShell's arguments that print one process's command line; the id is a number, so nothing can be injected. `[wmi]` is
- * built in: Get-CimInstance makes PowerShell look through every installed module first, which can take longer than the limit.
+ * PowerShell's arguments that print one process's command line; the id is a number, so nothing can be injected. `[wmi]`,
+ * not Get-CimInstance: on a hosted Windows runner it answered in 0.2 s, where Get-CimInstance took 28 s.
  */
 export function windowsCommandLineArgs(pid: number): string[] {
   if (!Number.isSafeInteger(pid) || pid <= 0) throw new Error("Not a process id");

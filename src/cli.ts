@@ -728,7 +728,12 @@ fleet
     if (process.platform === "win32") {
       const [{ watchHostStop }, { processFleetLockRecord }] = await Promise.all([import("./native-windows-host.js"), import("./fleet-lock.js")]);
       const own = processFleetLockRecord();
-      if (own) watchHostStop(DATA_DIR, own.nonce, () => { process.emit("SIGTERM"); });
+      if (own) watchHostStop(DATA_DIR, own.nonce, () => {
+        // Keeps the process alive until the shutdown handler exits it: a fleet stopped before its web port opened has
+        // nothing else open here, and Node would end it halfway through its clean-up.
+        setInterval(() => {}, 1_000);
+        process.emit("SIGTERM");
+      });
     }
     await fm.startCpuProfileControl().catch(err => console.warn(`Local profile control unavailable: ${String(err)}`));
     await fm.startSettingsConfirmationControl().catch(err => console.warn(`Local Settings confirmation unavailable: ${String(err)}`));

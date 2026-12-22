@@ -16,7 +16,7 @@ mkdirSync(home, { mode: 0o700 });
 writeFileSync(join(home, "fleet.yaml"), `health_port: ${port}\ndefaults: {}\ninstances: {}\n`, { mode: 0o600 });
 
 // Loaded into one fleet to hold its start: the web port is never opened, so the start cannot finish before the stop.
-const HELD = "[check] start held before the web port", holdListen = join(scratch, "hold-listen.mjs");
+const HELD = "[check] start held before the web port", RAN_DRY = "[check] ended with nothing left to do", holdListen = join(scratch, "hold-listen.mjs");
 writeFileSync(holdListen, `import net from "node:net";
 const listen = net.Server.prototype.listen;
 net.Server.prototype.listen = function (...args) {
@@ -24,6 +24,7 @@ net.Server.prototype.listen = function (...args) {
   console.log(${JSON.stringify(HELD)});
   return this;
 };
+process.on("beforeExit", () => console.log(${JSON.stringify(RAN_DRY)}));
 `);
 
 // An allowlist: nothing else of the runner's environment reaches the fleet.
@@ -54,12 +55,16 @@ const stoppedFirst = text => {
   const held = text.indexOf(HELD), stopping = text.indexOf("Stopping fleet"), started = text.indexOf("Fleet started");
   return held >= 0 && stopping > held && (started < 0 || started > stopping);
 };
-const within = (promise, ms) => Promise.race([promise, sleep(ms).then(() => null)]);
+const within = (promise, ms) => {
+  let timer;
+  return Promise.race([promise, new Promise(done => { timer = setTimeout(done, ms, null); })]).finally(() => clearTimeout(timer));
+};
 // Stop as a person would. The shutdown handler exits 0 even after an error, so the log and the files are checked too.
 async function stopCleanly(name) {
   const asked = await within(run(name, ["fleet", "stop", "--yes"]).ended, 100_000), end = await within(fleet.ended, 20_000);
   must(asked?.code === 0 && end?.code === 0, JSON.stringify({ asked, end }));
   must(fleet.text().includes("Stopping fleet"), "the shutdown handler did not run");
+  must(!fleet.text().includes(RAN_DRY), "the fleet ended by itself before its shutdown was done");
   must(!/Shutdown error|Uncaught exception|Unhandled rejection/.test(fleet.text()), "the shutdown logged an error");
   const left = readdirSync(home).filter(file => file === "fleet.lock" || file === "fleet.pid" || file.startsWith("host-stop"));
   must(!left.length, `left behind: ${left.join(", ")}`);
