@@ -35,7 +35,7 @@ export function HubPilotTrustSettings({ onChanged }) {
     finally { if (live.current) setBusy(false); }
   };
   if (enabled === null) return null;
-  return html`<div class="form hub-pilot-trust-setting"><label class="check"><input type="checkbox" role="switch" checked=${enabled} disabled=${busy} onChange=${e => change(e.target.checked)} /><span>${pt("setting")}</span></label>
+  return html`<div class="form hub-pilot-trust-setting"><label class="check"><input class="s-ui-toggle" type="checkbox" role="switch" checked=${enabled} disabled=${busy} onChange=${e => change(e.target.checked)} /><span>${pt("setting")}</span></label>
     <p class="note">${pt("hint")}</p>${pending ? html`<p class="note" role="status">${pt("pending")}</p>` : null}
     ${error ? html`<p class="note" role="alert">${pt("failed")}</p>` : null}</div>`;
 }

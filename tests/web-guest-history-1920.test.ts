@@ -156,8 +156,8 @@ describe("the stream and the poll follow the same rule", () => {
   it("the poll: what it may see of the replay, its ticks, the poll cursor; never prompts or Needs you", () => {
     const { h, say } = hist(), g = guestOf(h);
     say("a", "seen", { channel: true }); say("a", "not seen");
-    const body = guestPollBody({ instances: [{ name: "a", model: "secret" }] }, SCOPE, 5, g, null, () => h.after(0));
-    expect(body).toMatchObject({ status: { instances: [{ name: "a" }] }, deliveries: [], reply_buttons: [], prompts: [], needs: [], cursor: h.pollCursor(), now: 5 });
+    const body = guestPollBody({ instances: [{ name: "a", model: "opus", description: "secret", tags: ["secret"] }] }, SCOPE, 5, g, null, () => h.after(0));
+    expect(body).toMatchObject({ status: { instances: [{ name: "a", model: "opus" }] }, deliveries: [], reply_buttons: [], prompts: [], needs: [], cursor: h.pollCursor(), now: 5 });
     expect((body.messages as Array<{ text: string }>).map((m) => m.text)).toEqual(["seen"]);
     expect(JSON.stringify(body)).not.toContain("secret");
   });

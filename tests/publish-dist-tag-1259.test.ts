@@ -15,8 +15,9 @@ import { afterAll, describe, expect, it } from "vitest";
 
 const ROOT = process.cwd();
 type Step = { name?: string; run?: string; uses?: string; if?: string };
-const steps = (yaml.load(readFileSync(join(ROOT, ".github", "workflows", "publish.yml"), "utf8")) as { jobs: { publish: { steps: Step[] } } })
-  .jobs.publish.steps;
+type Job = { steps: Step[]; if?: string; environment?: string; permissions?: Record<string, string> };
+const { jobs } = yaml.load(readFileSync(join(ROOT, ".github", "workflows", "publish.yml"), "utf8")) as { jobs: Record<string, Job> };
+const steps = jobs.publish.steps;
 
 const dirs: string[] = [];
 afterAll(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
@@ -205,8 +206,18 @@ describe("publish.yml: tag → npm dist-tag, by running the workflow's steps (#1
     const named = Object.fromEntries(steps.filter(s => s.name).map(s => [s.name!, s]));
     expect(named["Publish"].if).toBe("github.event_name == 'push'");
     expect(named["Publish"].run).toContain("npm publish --access public");
-    expect(named["Validation only (no publish)"].if).toBe("github.event_name == 'workflow_dispatch'");
-    expect(named["Validation only (no publish)"].run).toMatch(/^echo /);
+    expect(jobs.publish.if).toBe("github.event_name == 'push'");
+    expect(jobs.publish.environment).toBe("npm-release");
+    expect(jobs.validate.if).toBe("github.event_name == 'workflow_dispatch'");
+    expect(jobs.validate.environment).toBeUndefined();
+    expect(jobs.validate.permissions).toEqual({ contents: "read" });
+    const validation = jobs.validate.steps;
+    expect(validation.slice(0, -1)).toEqual(steps.filter(s => !s.if));
+    expect(validation.at(-1)).toMatchObject({
+      name: "Validation only (no publish)",
+      if: "github.event_name == 'workflow_dispatch'",
+      run: expect.stringMatching(/^echo /),
+    });
     for (const name of [
       "Set version from tag",
       "Determine npm tag",

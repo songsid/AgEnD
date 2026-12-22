@@ -23,7 +23,7 @@ vi.mock("../src/structured-signin-transport.js", async (importOriginal) => {
 import { ProfileSignIns, type ProfileSignInDeps } from "../src/profile-signins.js";
 import { LoginWindowLock } from "../src/login-window-lock.js";
 import { createStructuredSignInTransport, structuredSignInUsageEnvironment } from "../src/structured-signin-transport.js";
-import { claudeUsageSigninDir, keepUsageSigninsAlive, refreshUsageSignin, rememberSeat } from "../src/usage/claude-usage-signin.js";
+import { usageSigninView, claudeUsageSigninDir, keepUsageSigninsAlive, refreshUsageSignin, rememberSeat } from "../src/usage/claude-usage-signin.js";
 import { handleWebRequest, type WebApiContext } from "../src/web-api.js";
 import { WebSessionStore, csrfTokenFor, tokenEpoch } from "../src/web-session.js";
 import type { TerminalBackend } from "../src/web-terminal.js";
@@ -245,6 +245,31 @@ describe("FleetManager: what a usage sign-in may touch", () => {
       vault.write(null, 1, { kind: "setup-token", value: value + "next" }, actor);
       expect(h.deps.known("claude-code", profile, true)).toBe("unknown");
       expect(h.deps.allowed!("claude-code", profile, true)).toBe(false);
+    } finally { vault.close(); }
+  });
+
+  it.skipIf(process.platform === "darwin")("a no-op renewal overrides a cached valid dialog probe, matching Default card and sidebar (#5675)", async () => {
+    const h = fleet(false);
+    h.fm.usageSigninOffered.mockRestore();
+    const vault = new ClaudeCredentialVault(h.dir);
+    try {
+      vault.write(null, 0, { kind: "setup-token", value: "synthetic-" + "x".repeat(48) }, { adapterId: "host", userId: "operator" });
+      const profile = defaultUsageTarget(h.dir)!;
+      const target = { backend: "claude-code", usage: true as const, profile };
+      const folder = claudeUsageSigninDir(h.dir, profile)!;
+      mkdirSync(folder, { recursive: true, mode: 0o700 });
+      const grant = { accessToken: "synthetic", refreshToken: "synthetic", expiresAt: Date.now() + 1000, refreshTokenExpiresAt: Date.now() + 86400000 };
+      writeFileSync(join(folder, ".credentials.json"), JSON.stringify({ claudeAiOauth: grant }));
+      vi.spyOn(h.fm, "checkClaudeSubscription").mockResolvedValue("valid");
+      expect((await h.service.refresh(h.owner, target)).ready).toBe(true);
+      vi.setSystemTime(grant.expiresAt + 1);
+      const status = vi.fn(async () => ({ code: 0, loggedIn: true }));
+      expect(await refreshUsageSignin(h.dir, profile, status)).toBe("transient");
+      expect(usageSigninView(h.dir, profile)).toMatchObject({ connected: false, renewalPending: true });
+      expect(await h.service.refresh(h.owner, target)).toMatchObject({
+        states: { "claude-code": "invalid" }, ready: false, usageRenewalNeeded: true,
+      });
+      expect(h.fm.usagePanelRow({ id: "claude" })).toMatchObject({ needsUsageSignin: true });
     } finally { vault.close(); }
   });
 

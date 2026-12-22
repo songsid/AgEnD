@@ -6700,7 +6700,7 @@ export interface AppShellContext {
   previewForUi?(hostHeader: string | undefined, secure: boolean): (PreviewAvailability & { boot: string | null }) | null;
   publicPreviewForUi?(exposureId: string, dashboardOrigin: string): PublicPreviewForUi;
   /** #1523 N3: `web.usage_panel` — the header's ◔ is offered unless it is false (the page needs no probe read for it). */
-  readonly fleetConfig?: { web?: { usage_panel?: boolean; log_tab?: boolean; log_thinking?: boolean; upload_max_file_mb?: number; upload_max_total_mb?: number; search?: { public_link?: boolean } } } | null;
+  readonly fleetConfig?: { web?: { usage_panel?: boolean; log_tab?: boolean; log_thinking?: boolean; upload_max_file_mb?: number; upload_max_total_mb?: number; search?: { public_link?: boolean }; guests?: { chat?: boolean } } } | null;
   /** #1665: the host's theme and language go into the page itself, so a device paints them before any script reads. */
   readonly webPrefs?: WebPrefsStore;
   /** #1629 r4 §3: which owner CSS this load's person has in force (data-owner-css), for a signed-in human session only. */
@@ -6944,7 +6944,8 @@ export function hubBodyAttrs(req: IncomingMessage, ctx: AppShellContext): string
 function guestBodyAttrs(ctx: AppShellContext, owner: WebAccount, attr: (v: string | null | undefined) => string): string {
   const badge = ctx.guestBadge?.(owner);
   const trusted = ctx.guestTrusted?.(owner) ? ' data-guest-level="trusted"' : "";
-  return ` data-tier="guest"${trusted}${badge ? ` data-guest-name="${attr(badge.name)}" data-guest-platform="${attr(badge.platform)}"` : ""}`;
+  const readOnly = ctx.fleetConfig?.web?.guests?.chat === false ? ' data-guest-chat="0"' : "";
+  return ` data-tier="guest"${trusted}${readOnly}${badge ? ` data-guest-name="${attr(badge.name)}" data-guest-platform="${attr(badge.platform)}"` : ""}`;
 }
 function shellBodyTag(req: IncomingMessage, ctx: AppShellContext, mode: AppShellMode, viewer: PrefsViewer | null): string {
   const p = shellPreview(req, ctx, mode);

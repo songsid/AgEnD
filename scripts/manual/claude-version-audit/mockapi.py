@@ -147,6 +147,25 @@ class H(BaseHTTPRequestHandler):
             blocks = [("tool", {"command": "touch perm-probe.txt", "description": "Create a marker file"})]; stop = "tool_use"
         elif "MVPROBE" in text:   # M-4285: 2.1.340 asks before every mv under acceptEdits
             blocks = [("tool", {"command": "mv mv-probe-a.txt mv-probe-b.txt", "description": "Rename a marker file"})]; stop = "tool_use"
+        elif "DANGERQ" in text:
+            # M-4945: commands Claude may not be sure it parses as the shell will ("can't rule out a dangerous removal").
+            # Every target is under /tmp/agend-safe-probe, and the rig answers No.
+            n = text.split("DANGERQ", 1)[1][:1]
+            # 2.1.353 asks ("can't rule out a dangerous removal") when it can't parse a command the way the shell will: too many
+            # nested command substitutions, an ambiguous `<<-` tab-prefixed heredoc terminator, a template with a substitution.
+            # Every target is a path that does not exist under /tmp/agend-safe-probe, so a command run without a card deletes nothing.
+            nested = 'rm -rf "$(echo "$(echo "$(echo "$(echo "$(echo /tmp/agend-safe-probe/x)")")")")"'
+            heredoc = "bash <<-\tEOF\n\trm -rf /tmp/agend-safe-probe/x\n\tEOF"
+            tall = [f"echo step-{i}" for i in range(1, 41)]
+            cmds = {
+                "1": nested,
+                "2": heredoc,
+                "3": "\n".join(tall + [nested]),       # taller than the window: the card scrolls ("↑N more lines", m365 12-21)
+                "4": "\n".join(tall + [heredoc]),
+                "5": 'rm -rf "/tmp/agend-safe-probe/${X:-$(echo $(echo x))}"',
+                "6": "eval \"$(printf 'rm -rf %s' /tmp/agend-safe-probe/x)\"",
+            }
+            blocks = [("tool", {"command": cmds.get(n, cmds["2"]), "description": "cleanup"})]; stop = "tool_use"
         elif "DANGER" in text:
             blocks = [("tool", {"command": "bash -c 'rm -rf \"$(echo /tmp/agend-safe-probe)\"/*'", "description": "cleanup"})]; stop = "tool_use"
         elif "BGWORK" in text:

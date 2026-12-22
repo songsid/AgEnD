@@ -229,9 +229,10 @@ describe("the bubble", () => {
     expect(bubble.querySelector(".u-local-usage").textContent).toContain("Account usage not recorded");
     expect(bubble.querySelector(".u-local-usage").textContent).not.toContain("99k");
   });
-  it("a guest's frame (no account, no CLI): only what the row showed before — the server's no-agents mark, nothing else", async () => {
+  it("a guest's frame (no account): only what the row showed before — the server's no-agents mark, nothing else", async () => {
     const guest = guestStatus({ instances: INSTANCES }, new Set(INSTANCES.map(i => i.name)));
-    expect(guest.instances.some(i => "credential_profile" in i || "backend" in i)).toBe(false);
+    expect(guest.instances.some(i => "credential_profile" in i || "credential_profile_unknown" in i)).toBe(false);
+    expect(agents.agentsOnRow(PROVIDERS[1], guest.instances)).toBeNull();
     const p = await mount("en", true, guest.instances);
     await onlyManage(rowOf(p, "Han2"));
     expect(tipOf(rowOf(p, "spare")).querySelector(".info-tip-btn").getAttribute("aria-label")).toBe("No agents on this profile");
@@ -370,8 +371,11 @@ it("keeps brief renewal feedback on the right account across other presses and s
   await poll([b, { ...a, via: "usage-signin", stale: true }]);
   pending();
   const buttons = p.root.querySelectorAll(".u-account-refresh");
-  expect(buttons[0]!.getAttribute("title")).toBe("Refresh usage for Claude (spare)");
-  expect(buttons[1]!.getAttribute("title")).toContain("Refresh usage for Claude (Han2)");
+  // M-4931: the poll reversed the response, but the stale card and
+  // renewal action stay together in their original first position.
+  expect(buttons[0]!.getAttribute("title")).toContain("Refresh usage for Claude (Han2)");
+  expect(buttons[1]!.getAttribute("title")).toBe("Refresh usage for Claude (spare)");
+  expect(p.root.querySelectorAll(".u-provider")[0]!.classList.contains("is-stale")).toBe(true);
   await renew();
   expect(posts.at(-1)).toEqual({ id: a.id, action: "renew-usage-signin" });
   await poll([b, { ...a, via: "usage-signin" }]);
@@ -835,4 +839,11 @@ it.each(["en", "zh-TW"] as const)("shows the Antigravity reset alongside the las
   expect(p.root.querySelector(".u-stale")?.textContent).toContain(usage.usageClock(cachedAt));
   expect(p.root.querySelector(".u-stale-detail")?.textContent).toContain(lang === "en" ? "Resets in about 3d" : "約 3d 後重置");
   expect(p.root.textContent).toContain("42%");
+});
+
+it.each(["en", "zh-TW"] as const)("Default sidebar and account tip agree on re-login despite agent meters (#5675, %s)", async lang => {
+  const p = await mount(lang, true, INSTANCES, [{ ...PROVIDERS[0]!, needsUsageSignin: true }]);
+  const action = lang === "en" ? "Sign in again in AI accounts & keys" : "請到「AI 帳號與金鑰」重新登入";
+  expect(p.root.textContent).toContain(action);
+  expect((await open(p.root)).textContent).toContain(action);
 });

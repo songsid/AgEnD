@@ -19,8 +19,9 @@ export function usageClock(iso: string | null | undefined, now = Date.now()): st
  * to do ("Access token expired — …"). A transient failure says only the first part. null: not such a row (or one
  * from before #2236's follow-up, whose own hint says it).
  */
-export function usageStaleText(p: Pick<ProviderUsage, "stale" | "cachedAt" | "staleCause" | "hint" | "hintI18n">): string | null {
-  if (!p.stale || !p.cachedAt || !p.staleCause) return null;
+export function usageStaleText(p: Pick<ProviderUsage, "stale" | "quietFailure" | "cachedAt" | "staleCause" | "hint" | "hintI18n">): string | null {
+  // #5714: a quiet failure (an account's first 15 minutes of failures) is not marked.
+  if (!p.stale || p.quietFailure || !p.cachedAt || !p.staleCause) return null;
   const mark = t(`usage.stale.${p.staleCause}`, usageClock(p.cachedAt));
   const detail = p.staleCause !== "transient" && (p.hint || p.hintI18n) ? usageText(p.hint ?? "", p.hintI18n) : "";
   return detail ? `${mark} — ${detail}` : mark;

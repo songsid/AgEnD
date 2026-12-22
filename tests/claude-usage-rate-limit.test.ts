@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, afterEach, beforeEach } from "vitest";
-import { getUsageSnapshot, setUsageFetcherForTests, formatUsageSummary, type UsagePayload } from "../src/usage/usage-api.js";
+import { QUIET_FAILURE_MS, getUsageSnapshot, setUsageFetcherForTests, setUsageMonoClockForTests, formatUsageSummary, type UsagePayload } from "../src/usage/usage-api.js";
 import { renderUsageMarkdown } from "../src/usage/format-rich.js";
 
 /**
@@ -34,8 +34,12 @@ const AUTH_FAILED: UsagePayload = {
   }],
 };
 
-beforeEach(() => vi.useFakeTimers());
+// #5714: these cases are about the marks a failure shows once it is no longer quiet: each monotonic reading is 15 minutes
+// after the last, so every failed read is past the quiet window (tests/usage-quiet-failure-5714.test.ts).
+let mono = 0;
+beforeEach(() => { vi.useFakeTimers(); setUsageMonoClockForTests(() => (mono += QUIET_FAILURE_MS)); });
 afterEach(() => {
+  setUsageMonoClockForTests(null);
   setUsageFetcherForTests(null);
   vi.useRealTimers();
 });

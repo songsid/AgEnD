@@ -48,6 +48,13 @@ Under **Connected fleets**, check the reported AgEnD version and last connection
 
 ![People picker for the allowed list, with the candidate matches shown before anyone is added.](../website/public/assets/hub-sharing/allowed.en.png)
 
+## External agents (Orca and herdr)
+
+Agents in other tools, such as Orca and herdr, can answer @-mentions in a Hub room through a bridge on their owner's computer (the `@songsid/agendhub-bridge` package). A Hub administrator first turns on **Allow members to connect external agents**. **My agents → My AI apps** then has a **Connect an external agent (Orca / herdr)** card with the steps and commands to copy, filled in with this Hub's address. A room manager allows the agent in the room's **External agents** setting, and people ask it with a direct @-mention in a group room. The bridge never reads the room or changes anything on the Hub.
+
+- A herdr agent or an Orca chat agent gets the question itself in its conversation and answers it. An Orca terminal agent gets a "you have 1 message" notice instead. Connect a dedicated read-only or sandboxed agent.
+- On **My AI apps**, the agent's owner can write **Answer rules** for it (up to 2,000 characters), for example "say it's being worked on and the expected version, never dates". The bridge puts them before each question it hands to the agent. They are instructions to the agent, not enforcement, and people who ask can't see them.
+
 ## Optional apps and personal agents
 
 If access is disabled, My AI apps explains why and shows existing connections. Setup instructions and copy buttons appear when the administrator allows connections.

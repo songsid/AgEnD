@@ -14,10 +14,11 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { FleetConfig } from "../types.js";
 import type { Logger } from "pino";
-import { antigravityCapKey, bindAntigravityLogin, retireAntigravityLogin } from "./provider-alerts.js";
+import { antigravityCapKey, bindAntigravityLogin, getProviderRateLimit, retireAntigravityLogin } from "./provider-alerts.js";
 import { currentReading, loginCurrent } from "./codex-generation.js";
 import { deferred, measured } from "./read-receipt.js";
-import { agyReadingBinding, agyStoreStamp, defaultUsageProviderIds, redactManagedClaudeUsage, fetchAllUsage, isHostLoginUsageProvider, isIdleUsageAccount, type ProviderUsage, type UsageMetric, type UsageStaleCause } from "./providers.js";
+import { withUsageCause } from "./vendor-attempts.js";
+import { sameUsageStore, unavailableUsageCards, agyLoginKey, agyReadingBinding, agyStoreStamp, defaultUsageProviderIds, redactManagedClaudeUsage, fetchAllUsage, isHostLoginUsageProvider, isIdleUsageAccount, type ProviderUsage, type UsageMetric, type UsageStaleCause } from "./providers.js";
 import { museUsageRevision } from "../muse-usage-relay.js";
 import { credentialProfileLogin } from "../backend/credential-profile.js";
 import { hostFacts } from "../cli-registry.js";
@@ -104,6 +105,31 @@ export function onUsageSnapshot(observer: (payload: UsagePayload) => void): () =
 }
 
 const CACHE_MS = 5 * 60 * 1000;
+const IDLE_CACHE_MS = 30 * 60_000;
+let runningProviders: (() => ReadonlySet<string>) | null = null;
+export function setRunningUsageProviders(get: typeof runningProviders): void {
+  runningProviders = get;
+}
+
+/** A local inventory change does not reset the clock of a vendor read.
+ * Without live activity information use the shorter active interval. */
+function readUntil(row: ProviderUsage, running: ReadonlySet<string> | undefined): number {
+  const read = row.read;
+  if (!read || (read.source !== "service" && read.source !== "signin") ||
+      read.result === "waiting" || read.result === "busy" || row.transient) return 0;
+  if (row.errorI18n?.key === "usage.error.agy_cap" || row.hintI18n?.key === "usage.error.agy_cap") {
+    return getProviderRateLimit(row.id.toLowerCase())?.resetsAtMs ?? 0;
+  }
+  const at = Date.parse(read.completedAt);
+  let until = at + (running && !running.has(row.id) ? IDLE_CACHE_MS : CACHE_MS);
+  for (const metric of row.metrics) {
+    if (metric.resetKind === "expiry") continue;
+    const reset = Date.parse(metric.resetsAt ?? "");
+    if (reset > at) until = Math.min(until, reset);
+  }
+  return until;
+}
+
 /** Token rollover is routine and normally heals within seconds. */
 const TRANSIENT_CACHE_MS = 30 * 1000;
 /**
@@ -185,8 +211,32 @@ let lastForcedFetchStartedAt: number | null = null;
  * Last successful per-provider rows: a failed read shows these, marked (withStaleFallback). Kept on disk too
  * (usage-last-good.json in AGEND_HOME), so a restart with an expired token still shows the numbers it had.
  */
-type LastGood = { agyStore?: string; at: number; provider: ProviderUsage };
+type LastGood = { agyStore?: string; agyLogin?: string; at: number; provider: ProviderUsage };
 const lastGood = new Map<string, LastGood>();
+/**
+ * #5714: failed reads change nothing on screen until an account has failed continuously for this long. Measured on a
+ * monotonic clock in this process (`readRuns`), so a wall-clock jump never shortens or stretches it. Quiet only for a
+ * reading this process made, which was less than this old when the failures began; after a restart, or for an older
+ * reading, a failure shows the saved numbers marked as before.
+ */
+export const QUIET_FAILURE_MS = 15 * 60_000;
+const readRuns = new Map<string, { okAt: number; failingSince?: number }>();
+let monoNow = (): number => performance.now();
+/** Tests: the monotonic clock `QUIET_FAILURE_MS` is measured on. */
+export function setUsageMonoClockForTests(fn: (() => number) | null): void { monoNow = fn ?? (() => performance.now()); }
+/** Whether `id`'s run of failures is still inside its quiet window, now (read-only: also for rows served from a snapshot). */
+function quietNow(id: string): boolean {
+  const run = readRuns.get(id);
+  return !!run && run.failingSince !== undefined && monoNow() - run.failingSince < QUIET_FAILURE_MS
+    && run.failingSince - run.okAt < QUIET_FAILURE_MS;
+}
+/** A failed read of `id`: the window starts at the first one after a good read; whether it is still quiet. */
+function quietFailure(id: string): boolean {
+  const run = readRuns.get(id);
+  if (!run) return false;
+  run.failingSince ??= monoNow();
+  return quietNow(id);
+}
 /** Where lastGood persists (null: memory only, as in tests); read once, on first use. */
 let lastGoodFile: (() => string) | null = () => join(getAgendHome(), "usage-last-good.json");
 let lastGoodLoaded = false;
@@ -208,6 +258,7 @@ export function setUsageFetcherForTests(fn: (() => Promise<UsagePayload>) | null
   accountRead = null;
   lastForcedFetchStartedAt = null;
   lastGood.clear();
+  readRuns.clear();
   lastGoodFile = null;
   lastGoodLoaded = true;
   quotaHistoryOffForTests();
@@ -282,7 +333,9 @@ function saveLastGood(): void {
   if (!lastGoodFile) return;
   const path = lastGoodFile();
   const rows = Object.fromEntries([...lastGood].filter(([id, g]) =>
-    id.split(":")[0] === antigravityCapKey(null) ? !!g.agyStore && currentReading(g.provider) : !g.provider[loginCurrent]));
+    id.split(":")[0] === antigravityCapKey(null) ? !!g.agyStore && currentReading(g.provider) : !g.provider[loginCurrent])
+    // #5714: the login key is a credential digest; it stays in memory.
+    .map(([id, { agyLogin: _agyLogin, ...g }]) => [id, g]));
   const body = JSON.stringify({ v: 1, rows });
   lastGoodWrite = lastGoodWrite.then(async () => {
     const tmp = `${path}.${process.pid}.tmp`;
@@ -321,6 +374,11 @@ const EXPIRED_ERROR_KEYS = new Set<string>([
   "usage.error.codex_profile_token_expired", "usage.error.codex_profile_token_rejected", "usage.error.grok_expired", "usage.error.agy_no_refresh", "usage.error.agy_token_expired",
   "usage.error.agy_login_expired", "usage.error.grok_auth_readonly", "usage.error.grok_no_refresh",
 ]);
+/**
+ * #5714: the vendor refused a token that had not expired (Claude M-4296, Codex M-4240): the login itself is gone, which
+ * other paths act on. Such a row is marked at once, never kept quiet.
+ */
+const REFUSED_TOKEN_KEYS = new Set<string>(["usage.error.token_rejected", "usage.error.codex_profile_token_rejected"]);
 function isExpiredFailure(p: ProviderUsage): boolean {
   if (p.errorI18n?.key === "usage.error.agy_access_denied") return false; // Reason codes and HTTP 403 describe permissions.
   return EXPIRED_ERROR_KEYS.has(p.errorI18n?.key ?? "")
@@ -371,14 +429,18 @@ function ageMetric(m: UsageMetric, now: number): UsageMetric {
  * (`staleCause`); `hint` says what to do (an expiry or another error) or how old the numbers are (a transient failure).
  * Never made up: with no good read in the last week, the failed row stands as it is.
  */
-function lastKnown(p: ProviderUsage, now: number, cause: UsageStaleCause, hint: Pick<ProviderUsage, "hint" | "hintI18n">): ProviderUsage | null {
+function lastKnown(p: ProviderUsage, now: number, cause: UsageStaleCause, hint: Pick<ProviderUsage, "hint" | "hintI18n">, quiet = false): ProviderUsage | null {
   const good = lastGood.get(p.id);
   if (!good || !currentReading(good.provider) || now - good.at >= LAST_KNOWN_MAX_MS) return null;
   try {
     // An unbound error (including a pane cap) can stand alone. Two missing
     // file identities never authorize attaching another reading to it.
-    if (p.id.split(":")[0] === antigravityCapKey(null) && (!good.agyStore || good.agyStore !== p[agyStoreStamp])) return null;
-    const row = lastKnownRow(p, good, now, cause, hint);
+    // #5714: or the same agy login, after agy refreshed its token file in place (its refresh-token digest is unchanged).
+    if (p.id.split(":")[0] === antigravityCapKey(null) && (!good.agyStore || good.agyStore !== p[agyStoreStamp])
+      && (!good.agyLogin || good.agyLogin !== p[agyLoginKey])) return null;
+    const marked = lastKnownRow(p, good, now, cause, hint);
+    // #5714: still a stale row to every check and reader here; only the displays show it unmarked (quietFailure).
+    const row = quiet ? { ...marked, quietFailure: true as const } : marked;
     // Check the grant before caching or notifying observers, as well as at display time.
     if (p.via === "usage-signin" && (row.via !== p.via || redactManagedClaudeUsage(row, now) !== row)) return null;
     return row;
@@ -451,7 +513,8 @@ function withStaleFallback(payload: UsagePayload, waits?: Map<string, number>): 
       return p;
     }
     if (p.status === "ok" && p.metrics.length > 0) {
-      lastGood.set(p.id, { at: now, provider: p, agyStore: p[agyStoreStamp] });
+      lastGood.set(p.id, { at: now, provider: p, agyStore: p[agyStoreStamp], ...(p[agyLoginKey] ? { agyLogin: p[agyLoginKey] } : {}) });
+      readRuns.set(p.id, { okAt: monoNow() });
       recordQuotaReadings(p, now);                         // #3066 §1d: the weekly percent over time (only when it moved)
       changed = true;
       return p;
@@ -472,9 +535,11 @@ function withStaleFallback(payload: UsagePayload, waits?: Map<string, number>): 
     if (p.errorI18n?.key === "usage.error.agy_cap") {
       return lastKnown(p, now, "error", { hint: p.error, hintI18n: p.errorI18n }) ?? p;
     }
-    if (isTransientEmpty(p)) return lastKnown(p, now, "transient", transientHint(p.hint ?? "")) ?? p;
+    // Only an actual failed read starts or continues the quiet window.
+    const quiet = () => quietFailure(p.id);
+    if (isTransientEmpty(p)) return lastKnown(p, now, "transient", transientHint(p.hint ?? ""), quiet()) ?? p;
     if (p.status === "error" && p.errorI18n?.key !== "usage.error.agy_access_denied" && /rate.?limit/i.test(p.error ?? "")) {
-      const known = lastKnown(p, now, "transient", transientHint("live query is rate limited"));
+      const known = lastKnown(p, now, "transient", transientHint("live query is rate limited"), quiet());
       if (known) return known;
       // No stale data: use a gentler message and mark as transient so format-rich
       // shows a neutral icon instead of alarming 🔴.
@@ -486,11 +551,11 @@ function withStaleFallback(payload: UsagePayload, waits?: Map<string, number>): 
         errorI18n: { key: "usage.error.rate_limited_transient" as import("./i18n-keys.js").UsageI18nKey, args: [p.name] },
       };
     }
-    if (isTransientFailure(p)) return lastKnown(p, now, "transient", transientHint("live query failed, will retry")) ?? p;
+    if (isTransientFailure(p)) return lastKnown(p, now, "transient", transientHint("live query failed, will retry"), quiet()) ?? p;
     if (p.status === "error") {
       // An expired login or any other failure: the numbers stay, and the error is what to do about it.
       const detail = { hint: p.error ?? "", ...(p.errorI18n ? { hintI18n: p.errorI18n } : {}) };
-      return lastKnown(p, now, isExpiredFailure(p) ? "expired" : "error", detail) ?? p;
+      return lastKnown(p, now, isExpiredFailure(p) ? "expired" : "error", detail, !REFUSED_TOKEN_KEYS.has(p.errorI18n?.key ?? "") && quiet()) ?? p;
     }
     return p;
   });
@@ -524,8 +589,20 @@ function json(res: ServerResponse, code: number, body: unknown): void {
 
 // Keep the batch clock independent of account waits. Retiring a login
 // removes its extension immediately without shifting any other deadline.
-function batchFresh(snapshot: { baseUntil: number }, now: number) {
-  return now < snapshot.baseUntil || [...retryAfterUntil.values()].some(until => now < until);
+function batchFresh(snapshot: UsageCache, now: number) {
+  if ([...retryAfterUntil.values()].some(until => now < until)) return true;
+  if (now >= snapshot.baseUntil) return false;
+  // An idle login may have gained a running agent since the last batch.
+  // Only consult the fleet when a carried row has reached its active age.
+  if (runningProviders) {
+    let running: ReadonlySet<string> | undefined;
+    for (const row of snapshot.payload.providers) {
+      if (!row.read || snapshot.pending.has(row.id) || now - Date.parse(row.read.completedAt) < CACHE_MS) continue;
+      running ??= runningProviders();
+      if (running.has(row.id) && readUntil(row, running) > 0) return false;
+    }
+  }
+  return true;
 }
 
 async function usage(force: boolean, allowStale = false): Promise<UsagePayload> {
@@ -631,10 +708,22 @@ function currentSnapshot(snapshot: UsageCache): boolean {
   return cache === snapshot && sameOwner(snapshot.owner, { configKey: usageConfigKey(), museRevision: museUsageRevision() });
 }
 
+/** A login can change while its request is in flight. Preserve only its
+ * position in the internal batch. Like a subsequently invalidated cache
+ * hit, this is never a reading for observers, tools or last-good storage. */
+function batchRows(raw: UsagePayload, waits?: Map<string, number>): UsagePayload {
+  const valid = withStaleFallback(raw, waits);
+  if (valid.providers.length === raw.providers.length) return valid;
+  const rows = new Map(valid.providers.map(p => [p.id, p]));
+  return { ...valid, providers: raw.providers.map(({ id, profile }) => rows.get(id) ?? {
+    id, profile, name: "", status: "error", metrics: [], [loginCurrent]: () => false,
+  }) };
+}
+
 /** A passive cache hit can finish a previously skipped row. Leave the batch
  * clock, expiry, other receipts and manual budgets alone. */
 async function refreshDue(snapshot: UsageCache, due: Set<string>): Promise<UsageCache | void> {
-  const fresh = await fetchAllUsage(undefined, undefined, false, id => due.has(id), { includeIdleDefaults: true });
+  const fresh = await withUsageCause("deferred", () => fetchAllUsage(undefined, undefined, false, id => due.has(id), { includeIdleDefaults: true }));
   configKeyMemo = null;
   if (!currentSnapshot(snapshot)) {
     snapshot.invalidationLogged = true;
@@ -644,7 +733,7 @@ async function refreshDue(snapshot: UsageCache, due: Set<string>): Promise<Usage
     recordServiceWaits(fresh, Date.now(), { discarded: true });
     return;
   }
-  const observed = withStaleFallback(fresh);
+  const observed = batchRows(fresh);
   const updated = new Map(observed.providers.map(row => [row.id, row]));
   for (const id of due) snapshot.pending.delete(id);
   snapshot.payload = { ...snapshot.payload, providers: snapshot.payload.providers.flatMap(row =>
@@ -657,7 +746,7 @@ async function refreshDue(snapshot: UsageCache, due: Set<string>): Promise<Usage
 async function readBatch(owner: UsageOwner, force: boolean): Promise<{ snapshot: UsagePayload; answer: UsagePayload; observed?: UsagePayload; pending?: Set<string>; attempted: boolean; transient: boolean }> {
   if (fetcher !== fetchAllUsage) {
     const payload = await fetcher();
-    const snapshot = withStaleFallback(payload);
+    const snapshot = batchRows(payload);
     return { snapshot, answer: snapshot, attempted: true, transient: hasTransientEmpty(payload) };
   }
   const now = Date.now();
@@ -667,6 +756,8 @@ async function readBatch(owner: UsageOwner, force: boolean): Promise<{ snapshot:
   // Never reuse a whole snapshot across owners or trust an unknown config.
   const previous = owner.configKey !== null && cache?.owner.configKey != null ? cache.payload : undefined;
   const saved = new Map(previous?.providers.map(p => [p.id, p]));
+  const running = runningProviders?.();
+  const reused = new Map<string, ProviderUsage>();
   const held = new Map<string, ProviderUsage>();
   const order: string[] = [];
   const waits = new Map<string, number>();
@@ -712,18 +803,26 @@ async function readBatch(owner: UsageOwner, force: boolean): Promise<{ snapshot:
       }
       return false;
     }
+    const prior = saved.get(id);
+    if (!force && prior && prior.profile === tags.profile && prior.defaultLogin === tags.defaultLogin
+      && readUntil(prior, running) > now && sameUsageStore(prior, now)) {
+      // Only newly enumerated tags can describe the current bindings.
+      const { noAgents, backend, ...reading } = prior;
+      reused.set(id, { ...reading, ...tags });
+      return false;
+    }
     if (force) batchForcedAt.set(id, now);
     return true;
   }, { includeIdleDefaults: true });
   const transient = hasTransientEmpty(fresh); // Inspect before a last-good row masks a token rollover.
-  const snapshot = withStaleFallback(fresh, waits);
-  if (!waits.size) return { snapshot, answer: snapshot, attempted: true, transient };
+  const snapshot = batchRows(fresh, waits);
+  if (!waits.size && !reused.size) return { snapshot, answer: snapshot, attempted: true, transient };
   const attempted = order.length > waits.size;
   // Observers use fetchedAt when a service has no observation timestamp.
   // Only the panel and cache may include deferred rows under this batch clock.
   const observed = { ...snapshot };
   const updated = new Map(snapshot.providers.map(p => [p.id, p]));
-  snapshot.providers = order.flatMap(id => (waits.has(id) ? held : updated).get(id) ?? []);
+  snapshot.providers = order.flatMap(id => reused.get(id) ?? (waits.has(id) ? held : updated).get(id) ?? []);
   if (!attempted && previous) snapshot.fetchedAt = previous.fetchedAt;
   const answer = { ...snapshot, providers: snapshot.providers.map(p => {
     const until = waits.get(p.id);
@@ -746,7 +845,9 @@ function fetchFor(owner: UsageOwner, effectiveForce: boolean, again: () => Promi
 
 function startBatch(owner: UsageOwner, effectiveForce = false): Promise<UsagePayload> {
   const startedAt = Date.now();
-  const promise = readBatch(owner, effectiveForce)
+  const cause = effectiveForce ? "manual" : !cache ? "cold" : cache.owner.configKey !== owner.configKey ? "config"
+    : cache.owner.museRevision !== owner.museRevision ? "muse" : "scheduled";
+  const promise = withUsageCause(cause, () => readBatch(owner, effectiveForce))
     .then(({ snapshot: resolved, answer, observed = resolved, attempted, transient, pending = new Set<string>() }) => {
       if (!attempted) {
         if (cache && sameOwner(cache.owner, owner)) cache.pending = pending;
@@ -754,9 +855,16 @@ function startBatch(owner: UsageOwner, effectiveForce = false): Promise<UsagePay
       }
       if (effectiveForce) lastForcedFetchStartedAt = startedAt;
       const at = Date.now();
+      // A partial batch must not extend another account's original deadline.
+      const running = runningProviders?.();
+      let baseUntil = at + (transient ? TRANSIENT_CACHE_MS : CACHE_MS);
+      for (const row of resolved.providers) {
+        if (pending.has(row.id)) continue; // cooldowns use their own refreshDue clock
+        const until = readUntil(row, running);
+        if (until > 0) baseUntil = Math.min(baseUntil, until);
+      }
       cache = {
-        at,
-        baseUntil: at + (transient ? TRANSIENT_CACHE_MS : CACHE_MS),
+        at, baseUntil,
         payload: resolved, pending,
         owner,
       };
@@ -820,7 +928,7 @@ async function readNewAntigravityLogin(slot: string, profile: string | null, onF
       const rows = snapshot.payload.providers;
       const index = rows.findIndex(p => p.id.toLowerCase() === slot);
       const id = rows[index]?.id ?? (profile ? `antigravity:${profile}` : slot);
-      const result = await fetcher(undefined, id);
+      const result = await withUsageCause("sign-in", () => fetcher(undefined, id));
       if (!owns()) return;
       const [fresh] = withStaleFallback({ ...result, providers: result.providers.filter(p => p.id === id) }).providers;
       const providers = rows.slice();
@@ -921,13 +1029,20 @@ export function cachedAccountResetAt(providerId: string): number | null {
   return exhaustedMax ?? bestReset;
 }
 
-function currentRows(snapshot: UsagePayload): UsagePayload {
+function currentRows(snapshot: UsagePayload, panel = false): UsagePayload {
   const providers = snapshot.providers.filter(currentReading);
-  return providers.length === snapshot.providers.length ? snapshot : { ...snapshot, providers };
+  if (providers.length === snapshot.providers.length) return snapshot;
+  if (!panel) return { ...snapshot, providers };
+
+  // Only the panel needs positions. Recheck inventory on a gap and run
+  // reconstructed empty cards through the usual visibility filters.
+  const valid = new Set(providers);
+  const cards = unavailableUsageCards(new Set(snapshot.providers.filter(p => !valid.has(p)).map(p => p.id)));
+  return { ...snapshot, providers: snapshot.providers.flatMap(p => valid.has(p) ? p : cards.get(p.id) ?? []) };
 }
 
-function projectUsage(snapshot: UsagePayload, providerIds?: Iterable<string>, adminPanel = false): UsagePayload {
-  const payload = withCapacity(filterUsageProviders(reageStale(currentRows(snapshot), Date.now()), providerIds, { hostLogins: true, adminPanel }));
+function projectUsage(snapshot: UsagePayload, providerIds?: Iterable<string>, { adminPanel = false, panel = false } = {}): UsagePayload {
+  const payload = withCapacity(filterUsageProviders(reageStale(currentRows(snapshot, panel), Date.now()), providerIds, { hostLogins: true, adminPanel }));
   return {...payload,providers:payload.providers.map(p => redactManagedClaudeUsage(p))};
 }
 
@@ -937,7 +1052,7 @@ export async function refreshUsageAccount(
   id: string, active: () => Iterable<string>, current: () => boolean,
   beforeRead?: (row: ProviderUsage, current: () => boolean) => Promise<boolean | "renewed" | "skip-status">,
   adminPanel = false,
-): Promise<{ row: ProviderUsage; retryAfterSec?: number; inProgress?: true; updated?: true } | null> {
+): Promise<{ row: ProviderUsage; retryAfterSec?: number; inProgress?: true; updated?: true; failed?: true } | null> {
   const pressedAt = Date.now();
   while (accountRead || inflight) await (accountRead ?? inflight!.promise);
   if (!cache) return null;
@@ -949,7 +1064,7 @@ export async function refreshUsageAccount(
       { configKey: usageConfigKey(), museRevision: reply ? snapshot.owner.museRevision : museUsageRevision() });
   };
   if (!owns()) return null;
-  const visible = (candidate = snapshot) => projectUsage(candidate.payload, active(), adminPanel).providers.find(p => p.id === id);
+  const visible = (candidate = snapshot) => projectUsage(candidate.payload, active(), { adminPanel }).providers.find(p => p.id === id);
   const row = visible();
   if (!row) return null;
   // Projection has already checked the live binding and scanned the status lines.
@@ -1006,9 +1121,11 @@ export async function refreshUsageAccount(
     }
     accountForcedAt.set(id, Date.now());
   }
+  // #5714: this press's read failed and the row kept its last numbers (quietly or marked): say so briefly, no error card.
+  let failedRead = false;
   const read = Promise.resolve().then(async () => {
     if (!owns() || !visible()) return;
-    const result = await fetchAllUsage(undefined, id, checked, undefined, { includeIdleDefaults: adminPanel && id === "kiro" });
+    const result = await withUsageCause("row", () => fetchAllUsage(undefined, id, checked, undefined, { includeIdleDefaults: adminPanel && id === "kiro" }));
     if (!owns()) return;
     if (!result.providers.every(currentReading)) return;
     const receipt = result.providers[0]?.read;
@@ -1018,6 +1135,7 @@ export async function refreshUsageAccount(
     }
     const [fresh] = withStaleFallback(result).providers;
     if (result.providers.length && (!fresh || !currentReading(fresh))) return;
+    failedRead = !!fresh && fresh.stale === true && fresh.metrics.length > 0;
     snapshot.pending.delete(id);
     snapshot.payload = { ...snapshot.payload, providers: snapshot.payload.providers.flatMap(p =>
       p.id !== id ? [p] : fresh ? [fresh] : []) };
@@ -1033,7 +1151,7 @@ export async function refreshUsageAccount(
   const observed = final.observedAt === undefined ? completedAt : Date.parse(final.observedAt);
   const updated = final.status === "ok" && final.metrics.length > 0 && !final.stale && !final.transient
     && observed > pressedAt && observed <= completedAt;
-  return updated ? { row: final, updated: true } : { row: final };
+  return updated ? { row: final, updated: true } : failedRead ? { row: final, failed: true } : { row: final };
 }
 
 // ── #3066 §1: the measured capacity of each weekly quota, attached when served (never cached or persisted) ──
@@ -1126,7 +1244,13 @@ function withCapacity(payload: UsagePayload): UsagePayload {
  */
 function reageStale(payload: UsagePayload, now: number): UsagePayload {
   if (!payload.providers.some(p => p.stale && p.cachedAt)) return payload;
-  return { ...payload, providers: payload.providers.map(p => (p.stale && p.cachedAt ? { ...p, metrics: p.metrics.map(m => ageMetric(m, now)) } : p)) };
+  return { ...payload, providers: payload.providers.map(p => {
+    if (!p.stale || !p.cachedAt) return p;
+    const row = { ...p, metrics: p.metrics.map(m => ageMetric(m, now)) };
+    // #5714: a row kept quiet when it was read is marked once its window has passed, even served from the same snapshot.
+    if (row.quietFailure && !quietNow(row.id)) delete row.quietFailure;
+    return row;
+  }) };
 }
 
 /**
@@ -1158,7 +1282,8 @@ export function formatUsageSummary(payload: UsagePayload): string {
     }
     const parts = provider.metrics.filter(m => isVisibleUsageMetric(m, provider)).map(formatMetric).filter(Boolean);
     const marked = usageStaleText(provider);
-    const staleness = marked ? ` (${marked})` : provider.hint ? ` (${usageText(provider.hint, provider.hintI18n)})` : "";
+    // #5714: a quiet failure's hint is the failure's; it is not shown either.
+    const staleness = marked ? ` (${marked})` : provider.hint && !provider.quietFailure ? ` (${usageText(provider.hint, provider.hintI18n)})` : "";
     lines.push(`· ${name}: ${parts.length ? parts.join(" | ") : t("usage.no_data")}${staleness}`);
   }
   return lines.join("\n");
@@ -1218,7 +1343,8 @@ export function formatDiscordUsageActivity(payload: UsagePayload): string {
       .filter(metric => metric.type === "percent" && typeof metric.used === "number")
       .sort((a, b) => Number(/weekly/i.test(b.label)) - Number(/weekly/i.test(a.label)))[0];
     if (!percent) return [];
-    const stale = provider.stale === true || /^cached\s+/i.test(provider.hint ?? "");
+    // #5714: a quiet failure shows its numbers as before.
+    const stale = !provider.quietFailure && (provider.stale === true || /^cached\s+/i.test(provider.hint ?? ""));
     if (stale) return [{ text: `${name}: stale`, stale: true, index }];
     // A glance, not a report: `<Backend> <pct>%` plus a compact `(<XdYh>)`
     // countdown for a single backend, entries joined by ` | ` for several. No
@@ -1330,13 +1456,13 @@ export function handleUsageRequest(
   usage(usageForce(req, url), true)
     .then(snapshot => {
       const active = ctx.getActiveUsageProviderIds?.();
-      const payload = projectUsage(snapshot, active);
+      const payload = projectUsage(snapshot, active, { panel: true });
       // Managed redaction rebuilds empty and statusline rows. Apply the
       // session-only renewal warning last, outside the shared snapshot.
       const safe = payload.providers.filter(currentReading);
       // Check session authority after the await. Guest links always retain the ordinary projection.
       const providers = guestRequestOf(req) ? safe : ctx.accountUsageForPanel?.(req, url, safe,
-        () => projectUsage(snapshot, active, true).providers) ?? safe;
+        () => projectUsage(snapshot, active, { panel: true, adminPanel: true }).providers) ?? safe;
       json(res, 200, usagePayloadForKeys({ ...payload, providers }, usageKeysGeneration(url)));
     })
     .catch(err => {

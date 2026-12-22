@@ -249,7 +249,10 @@ Shown read-only ("Set in fleet.yaml"): `web.allowed_hosts`, `view_access`, `prev
 
 **Advanced** — on top, **Version and update** (「版本與更新」): **Current version**, **Update line**, **Latest**,
 **Last checked**, **Check for updates**, the update card with its buttons, **Updates on this machine**, **Don't update
-during** and its own **Advanced** (pin, longest wait for idle) (see [Updating AgEnD](#updating-agend)). The default updater doesn't offer Go back. Below: fleet.yaml as **YAML / JSON**, **Edit / View**, **Copy**, **Download fleet.yaml**; **Apply**
+during** and its own **Advanced** (pin, longest wait for idle) (see [Updating AgEnD](#updating-agend)). The default updater doesn't offer Go back.
+For up to seven days after a trial update, **Settings → Advanced → Version and update** offers
+**Go back** to the previous version. Settings explains why this option is unavailable on Fleets
+started by hand, macOS service installs and Fleets with request-based contact approvals enabled. Below: fleet.yaml as **YAML / JSON**, **Edit / View**, **Copy**, **Download fleet.yaml**; **Apply**
 (edit mode) adds the edit to the bar, and Save writes it. While it waits, Agents, Shared agent settings and the
 connections are off (and the setup wizard); while those have unsaved changes, the editor only reads.
 

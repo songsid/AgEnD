@@ -209,6 +209,14 @@ export function readKiroSessionIdAlert(pane: string): string | null {
   if (d < 0 || !/^─{20,}$/.test(rows[d]!)) return null;
   if (d >= 2 && /^ \S/.test(rows[d - 1]!) && /^─{20,}$/.test(rows[d - 2]!)) d -= 2;   // ` Trust All Tools active …`
   if (rows[d - 1] === "• Session ID: none") return "none";
+  // M-5025: 3.13.0 paints the alert on ONE row, cut with "…" when it does not fit (captured offline at 120 and 80 columns):
+  //   `• Session ID: sess_<uuid> Resume with: kiro-cli --resume-id sess_<uuid>` (or `… Resume with: kiro-cli -…`)
+  // The id is read from its complete first half; the tail must be kiro's own resume hint for that same id, whole or cut.
+  const one = /^• Session ID: ([A-Za-z0-9][A-Za-z0-9_.-]{0,199}) Resume with: (\S.*)$/.exec(rows[d - 1] ?? "");
+  if (one && one[1] !== "none") {
+    const hint = `kiro-cli --resume-id ${one[1]}`, tail = one[2]!;
+    return tail === hint || (tail.endsWith("…") && tail.length > 1 && hint.startsWith(tail.slice(0, -1))) ? one[1]! : null;
+  }
   const id = /^ {2}Resume with: kiro-cli --resume-id ([A-Za-z0-9][A-Za-z0-9_.-]{0,199})$/.exec(rows[d - 1] ?? "")?.[1];
   return id !== undefined && id !== "none" && rows[d - 2] === `• Session ID: ${id}` ? id : null;
 }
@@ -2499,6 +2507,16 @@ export class KiroBackend implements CliBackend {
       readComposer: readKiroCommandComposer,
       readSessionIdAlert: readKiroSessionIdAlert,
     };
+  }
+
+  workingSessionId(): string | null {
+    // TUI/V3 use the live /session-id proof instead. Legacy --resume alone has no pin.
+    return this.activeUi === "legacy" ? this.transcriptLaunch()?.sessionId ?? null : null;
+  }
+
+  emptyRecoveryInput(pane: string): boolean {
+    return this.activeUi === "legacy" ? kiroLegacyPromptAtBottom(pane.split("\n")) === ""
+      : readKiroCommandComposer(pane) === "";
   }
 
   getSessionId(): string | null {

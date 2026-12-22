@@ -87,25 +87,34 @@ describe("the sidebar", () => {
   const rowOf = (pg: AppPage, name: string) => ([...pg.root.querySelectorAll("#instanceList a.inst")] as any[]).find((a) => a.querySelector(".inst-name").textContent === name);
   const groups = (pg: AppPage) => [...pg.root.querySelectorAll("#instanceList .v-group")].map((g: any) =>
     [g.querySelector(".v-group-head .grow").textContent, [...g.querySelectorAll(".inst-name")].map((n: any) => n.textContent)]);
-  describe("#5495 sub-topic families", () => {
+  describe("#5495 / M-4927 sub-topic families", () => {
     const topic = (name: string, mins: number | null, extra = {}) => I(name, mins, {
       parent: "atlas", sub_topic: { title: name + " project", state: "open" }, ...extra,
     });
     const rows = (pg: AppPage) => [...pg.root.querySelectorAll("[data-agent-row]")].map((el: any) => el.getAttribute("data-agent-row"));
-    const toggle = (pg: AppPage) => pg.root.querySelector(".topic-toggle") as any;
-    it.each([false, true])("repeats the CLI on both children and keeps one mark when folded (phone=%s)", async narrow => {
+    const toggleTopicsViaMenu = async (pg: AppPage, parent = "atlas") => {
+      const btn = pg.root.querySelector(`[data-agent-row="${parent}"] .inst-row-menu > button`) as any;
+      fire(btn, "click"); await settle(4);
+      const item = [...pg.root.querySelectorAll('.menu-list[role="menu"] [role="menuitem"]')].find((b: any) =>
+        /^(Collapse|Expand) sub-topics$/.test(b.textContent.trim())) as any;
+      expect(item, "parent ⋯ menu has sub-topics collapse/expand item").toBeTruthy();
+      fire(item, "click"); await settle(4);
+      return item;
+    };
+    it.each([false, true])("repeats the CLI on both children and keeps one mark when folded via the parent menu (phone=%s)", async narrow => {
       const { pg, nav } = await sidebar([I("atlas", 10), topic("first", 1), topic("second", 2)], { narrow });
       const { appStore } = await import("/assets/app-store.js");
       const { CliProductMark } = await import("/ui/js/cli-picker.js");
       appStore.set({ cliProductMark: CliProductMark });
       nav.sidebarDensityStore.set({ value: narrow ? "detailed" : "compact", layout: narrow ? "phone" : "desk" });
       await settle();
+      expect(pg.root.querySelector(".topic-toggle")).toBeNull();
       const marked = () => rows(pg).filter(name =>
         pg.root.querySelector(`[data-agent-row="${name}"] .cli-product-mark`)?.getAttribute("data-cli") === "claude-code");
       expect(marked()).toEqual(["atlas", "first", "second"]);
-      fire(toggle(pg), "click"); await settle();
+      await toggleTopicsViaMenu(pg);
       expect(marked()).toEqual(["atlas"]);
-      fire(toggle(pg), "click"); await settle();
+      await toggleTopicsViaMenu(pg);
       expect(marked()).toEqual(["atlas", "first", "second"]);
     });
     it("sorts parents independently and keeps a starred child under its parent, excluding archived stars", async () => {
@@ -116,14 +125,14 @@ describe("the sidebar", () => {
       expect(pg.root.querySelector('[data-agent-row="old"] .inst-favorite')).toBeTruthy();
       expect(pg.root.querySelector('[data-agent-row="old"]')?.getAttribute("data-reporting-depth")).toBe("1");
     });
-    it.each([false, true])("remembers collapse, rolls up all states and opens matching children (phone=%s)", async narrow => {
+    it.each([false, true])("remembers collapse, keeps unread mark and opens matching children when filtering (phone=%s)", async narrow => {
       const { pg, nav } = await sidebar([I("atlas", 30), topic("first", 1, { state: "working" }),
         topic("second", 4, { state: "awaiting_input" })], { narrow });
-      fire(toggle(pg), "click"); await settle();
+      expect(pg.root.querySelector('[data-agent-row="first"] .inst-unread')).toBeTruthy();
+      await toggleTopicsViaMenu(pg);
       expect(rows(pg)).toEqual(["atlas"]);
-      expect(toggle(pg).getAttribute("aria-label")).toContain("Sub-topics · 2");
       expect(JSON.parse(localStorage.getItem("agend_closed_topics")!)).toEqual(["atlas"]);
-      for (const mark of ["needs", "unread", "working"]) expect(toggle(pg).querySelector("." + mark)).toBeTruthy();
+      expect(pg.root.querySelector('[data-agent-row="atlas"] .inst-unread')).toBeTruthy();
       nav.setNavFilter({ q: "second project" }); await settle();
       expect(rows(pg)).toEqual(["atlas", "second"]);
       nav.setNavFilter({ q: "", status: ["working"] }); await settle();
@@ -131,46 +140,29 @@ describe("the sidebar", () => {
       nav.setNavFilter({ status: [] }); await settle();
       expect(rows(pg)).toEqual(["atlas"]);
     });
-    it("ignores stale working and stuck states until the topic is running and started", async () => {
-      const parent = I("atlas", 30);
-      const { pg, applyStatus } = await sidebar([parent, topic("one", null, { execution_state: "working" })]);
-      fire(toggle(pg), "click"); await settle();
-      expect(toggle(pg).querySelector(".working")).toBeTruthy();
-      for (const state of [{ status: "stopped" }, { status: "paused" }, { status: "crashed" }, { startup_phase: "queued" }, { startup_phase: "starting" }]) {
-        applyStatus({ instances: [parent, topic("one", null, { ...state, execution_state: "working" }), topic("two", null, { ...state, execution_state: "stuck" })] });
-        await settle();
-        expect(toggle(pg).querySelector(".working")).toBeFalsy();
-      }
-      applyStatus({ instances: [parent, topic("one", null, { execution_state: "stuck" })] }); await settle();
-      expect(toggle(pg).querySelector(".working")).toBeTruthy();
-    });
-    it("keeps a non-prompt Needs you item visible and skips child slots when moving starred parents", async () => {
+    it("skips child slots when moving starred parents", async () => {
       const { pg, nav } = await sidebar([I("atlas", 30), topic("one", null), I("other", 4)], { favorites: ["atlas", "one", "other"] });
-      const { appStore } = await import("/assets/app-store.js");
-      fire(toggle(pg), "click"); await settle();
-      expect(toggle(pg).querySelector(".needs")).toBeFalsy();
-      appStore.set({ needs: [{ type: "config", instance: "one" }] }); await settle();
-      expect(toggle(pg).querySelector(".needs")).toBeTruthy();
+      await toggleTopicsViaMenu(pg);
       nav.moveFavorite("atlas", 1, new Set(["atlas", "one", "other"]), ["atlas", "other"]); await settle();
       expect(rows(pg)).toEqual(["other", "atlas"]);
       expect(nav.navStore.get().favorites).toEqual(["other", "one", "atlas"]);
-      appStore.set({ needs: [] });
     });
     it("opens the selected child, pins its family only once and clears unread until the next reply", async () => {
       const { pg, nav, applyStatus } = await sidebar([I("atlas", 30), topic("one", 1), topic("two", null)], { favorites: ["atlas"] });
       const { navigate } = await import("/assets/app-nav.js");
       const { chatPath } = await import("/assets/app-route.js");
-      fire(toggle(pg), "click"); await settle();
+      await toggleTopicsViaMenu(pg);
       navigate(chatPath("one")); await settle();
       expect(rows(pg)).toEqual(["atlas", "one", "two"]);
       expect(pg.root.querySelector('[data-agent-row="one"] a.active')).toBeTruthy();
+      expect(pg.root.querySelector('[data-agent-row="one"] .inst-unread')).toBeFalsy();
       nav.setNavFilter({ q: "two" }); await settle();
       expect(rows(pg)).toEqual(["atlas", "one", "two"]);
       nav.setNavFilter({ q: "" }); navigate(chatPath("atlas")); await settle();
       expect(rows(pg)).toEqual(["atlas"]);
-      expect(toggle(pg).querySelector(".unread")).toBeFalsy();
+      expect(pg.root.querySelector('[data-agent-row="atlas"] .inst-unread')).toBeFalsy();
       applyStatus({ instances: [I("atlas", 30), topic("one", 0)] }); await settle();
-      expect(toggle(pg).querySelector(".unread")).toBeTruthy();
+      expect(pg.root.querySelector('[data-agent-row="atlas"] .inst-unread')).toBeTruthy();
     });
   });
 

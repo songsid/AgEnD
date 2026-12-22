@@ -35,3 +35,99 @@
 .sk-signin .sk-line:nth-child(4) { width: 100%; height: 42px; border-radius: 99px; }
 @media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) { .sk-boot-side { display: none; } }
 @media (prefers-reduced-motion: reduce) { .skeleton { animation: none; opacity: 1; } }
+/* #5674 (B): align Settings → Preferences "Language and content" card with the page. */
+.p-settings .s-pref-content > .prefs { margin-left: 0; }
+/* #5674 (D): phone tap targets in Settings (>= --tap / 44 px) without changing desktop layout. */
+@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
+  .p-settings select,
+  .p-settings .s-pref-stack .prefs.labelled select,
+  .p-settings .s-settings-content-width > select,
+  .p-settings .s-agent-filter-controls select,
+  .p-settings input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="range"]):not([type="color"]):not(.sr-only),
+  .p-settings .s-search input {
+    height: auto;
+    min-height: var(--tap);
+  }
+  .p-settings summary {
+    min-height: var(--tap);
+    padding-block: 10px;
+  }
+  .p-settings .seg-item,
+  .p-settings .s-look-identity-controls .card-size .seg-item {
+    min-height: var(--tap);
+  }
+  .p-settings .s-tipbtn {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--tap);
+  }
+  .p-settings a.s-learn {
+    position: relative;
+    width: var(--tap);
+    height: var(--tap);
+    min-width: var(--tap);
+    min-height: var(--tap);
+    margin: calc((20px - var(--tap)) / 2);
+    border-color: transparent;
+  }
+  .p-settings a.s-learn::before {
+    content: "";
+    position: absolute;
+    inset: calc((var(--tap) - 20px) / 2);
+    border: 1px solid var(--border);
+    border-radius: var(--r-full);
+    pointer-events: none;
+  }
+  .p-settings a.s-learn:hover::before,
+  .p-settings a.s-learn:focus-visible::before {
+    border-color: var(--text-3);
+  }
+}
+/* #5694: iPhone subscription usage sheet — sit below safe area + header, follow visible viewport, and scroll only inside .dlg-body. */
+@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
+  html.u-sheet-open,
+  html.u-sheet-open body {
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+  .dlg.u-dlg,
+  .p-settings .dlg.u-dlg {
+    --u-sheet-top-gap: max(calc(env(safe-area-inset-top, 0px) + var(--header-h, 52px) + var(--s-2, 8px)), var(--u-sheet-top, 0px));
+    --u-sheet-max-h: calc(var(--u-sheet-vh, 100dvh) - var(--u-sheet-top-gap));
+    margin: auto 0 0;
+    height: auto;
+    border-radius: var(--r-lg) var(--r-lg) 0 0;
+    max-height: calc(100vh - env(safe-area-inset-top, 0px) - var(--header-h, 52px) - var(--s-2, 8px));
+    max-height: var(--u-sheet-max-h);
+    overflow: hidden;
+    overscroll-behavior: contain;
+  }
+  .dlg.u-dlg::backdrop {
+    overscroll-behavior: contain;
+    touch-action: pinch-zoom;
+  }
+  .dlg.u-dlg .dlg-box,
+  .p-settings .dlg.u-dlg .dlg-box {
+    height: auto;
+    max-height: calc(100vh - env(safe-area-inset-top, 0px) - var(--header-h, 52px) - var(--s-2, 8px));
+    max-height: var(--u-sheet-max-h);
+    min-height: 0;
+    overflow: hidden;
+  }
+  .dlg.u-dlg .dlg-head {
+    flex: 0 0 auto;
+    touch-action: pinch-zoom;
+  }
+  .dlg.u-dlg .dlg-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+    touch-action: pan-y pinch-zoom;
+    padding-top: var(--s-1, 4px);
+  }
+  .dlg.u-dlg .dlg-body > * {
+    flex-shrink: 0;
+  }
+}

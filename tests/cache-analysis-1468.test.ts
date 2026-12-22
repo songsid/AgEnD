@@ -48,10 +48,21 @@ describe("prices", () => {
     expect(priceKey("muse-wonder-1.0")).toBeNull();
     expect(priceKey("gpt-reserve")).toBeNull();
     // A model the table does not know never borrows a shorter key's prices.
-    expect(priceKey("claude-opus-5-6")).toBeNull();
+    expect(priceKey("claude-opus-9-9")).toBeNull();
     expect(priceKey("gpt-6-sol-mini")).toBeNull();
     expect(priceKey("constructor")).toBeNull();
     expect(ratesFor(undefined)).toBeNull();
+  });
+  it("uses the exact listed base model for one trailing effort suffix", () => {
+    for (const effort of ["low", "medium", "high", "xhigh"]) {
+      expect(priceKey(`claude-opus-5-5-${effort}`)).toBe("claude-opus-5-5");
+    }
+    expect(priceKey("claude-sonnet-4.6-high")).toBe("claude-sonnet-4-6");
+    expect(ratesFor("gpt-6.2-sol-xhigh", 272_001)).toEqual(ratesFor("gpt-6.2-sol", 272_001));
+    for (const unknown of ["unknown-high", "claude-opus-9-9-high", "claude-opus-5-5-high-low",
+      "claude-opus-5-5-high-preview", "muse-spark-1.3-contributor-low", "constructor-medium"]) {
+      expect(priceKey(unknown)).toBeNull();
+    }
   });
   it("the long-prompt rows: Haiku 5.5 over 100K tokens, OpenAI over 272K", () => {
     expect(ratesFor("claude-haiku-5-5", 100_000)!.input).toBe(0.1);

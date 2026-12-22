@@ -92,6 +92,12 @@ export function hasInterruptedExecution(s: WorkingStateSnapshot): boolean {
     && !turn?.cancelled && !turn?.completionDelivered;
 }
 
+/** A final daemon stop can follow task-store shutdown. It cannot retire a proven interruption. */
+export function authoritativeIdleStop(s: WorkingStateSnapshot): boolean {
+  return s.reason === "before_stop" && s.observation.executionState === "idle" && !s.observation.turn
+    && !s.unavailable.includes("tasks");
+}
+
 function notable(s: WorkingStateSnapshot): boolean {
   const turn = s.observation.turn;
   return s.totalReferences > 0 || s.observation.backgroundWork === true || (!!turn && !turn.cancelled && !turn.completionDelivered)
@@ -146,7 +152,7 @@ export class WorkingStateJournal {
       // A later graceful stop is authoritative: work that reached idle before
       // it stopped was not interrupted by this stop. Marker inheritance above
       // remains available as metadata, and durable delivery receipts are separate.
-      if (snapshot.reason === "before_stop" && snapshot.observation.executionState === "idle" && !snapshot.observation.turn) prior = snapshot;
+      if (authoritativeIdleStop(snapshot)) prior = snapshot;
       const revision = (previous?.revision ?? 0) + 1;
       this.db.prepare(`INSERT INTO working_state_journal(instance_name,revision,current_json,prior_json) VALUES(?,?,?,?)
         ON CONFLICT(instance_name) DO UPDATE SET revision=excluded.revision,current_json=excluded.current_json,prior_json=excluded.prior_json`)

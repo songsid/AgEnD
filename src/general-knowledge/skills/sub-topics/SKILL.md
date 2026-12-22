@@ -27,13 +27,14 @@ When not to: a quick question the parent can answer in one turn; anything
 that must live on Telegram, or anything needing a third level (refused: a
 sub-topic cannot start one).
 
-For a Fleet agent with a linked Discord text channel, Share to Discord starts checked. Anyone who can see the channel can read the thread. Clear it to keep this sub-topic on the web. Existing open sub-topics also get threads. Only new text and replies sync, never the earlier conversation. The web chat keeps working if Discord is unavailable.
+For a Fleet agent or ClassicBot room with a linked Discord text channel, Share to Discord starts checked. Anyone who can see the channel can read the thread. Clear it to keep this sub-topic on the web. Existing open sub-topics also get threads. Only new text and replies sync, never the earlier conversation. The web chat keeps working if Discord is unavailable.
 
 ## How one starts
 
 - The person starts one in the web chat's "New sub-topic" form
   （新增子主題）.
-- A Fleet admin can use `/subtopic title:<title> [brief:<instructions>]` in the agent’s linked Discord text channel. Anyone who can see the channel can read the thread. The command isn’t available in General, ClassicBot rooms, threads or Telegram.
+- A Fleet admin can use `/subtopic title:<title> [brief:<instructions>]` in the agent’s linked Discord text channel or a ClassicBot text room on the bot’s own server. Anyone who can see the channel can read the thread. The command isn’t available in General, threads or Telegram.
+- Only Fleet admins can start, close or reopen a room’s sub-topics. A room admin alone cannot. Each child follows the room’s current contact rules and keeps the requester’s identity.
 - The agent proposes one with `propose_sub_topic`: `title` and `summary`
   required, `brief` optional. The summary is what the child starts from —
   include the needed context in it, or the child misses it.
@@ -43,7 +44,7 @@ For a Fleet agent with a linked Discord text channel, Share to Discord starts ch
   go-ahead. A Fleet admin can also
   answer an agent’s proposal in that agent’s Discord channel. The first
   answer counts in both places.
-- Limits: at most 3 open sub-topics per agent and 10 per Fleet.
+- Limits: at most 3 open sub-topics per agent or room and 10 across the Fleet.
   After 2 hours idle a sub-topic pauses but stays open. A message wakes it. After 7 days idle it archives
   without a conclusion. After 30 days since the last activity, AgEnD removes it if its folder is clean,
   or asks you first about uncommitted changes. Older archives keep their original 30 days from archive. A cap refusal

@@ -71,6 +71,7 @@ describe("the registry: each key validated on its own, unknown keys refused", ()
     "nav.collapsed": ["Ops"], "nav.filter": { q: "rev", status: ["working"], cli: ["claude-code"] }, "nav.sort": { mode: "recent", favs: "fixed" },
     "nav.favorites": ["alpha"], "preview.optIn": true, "names.primary": "instance", "nav.density": "compact", "nav.densityPhone": "detailed", "nav.compactName": "nickname", "fx.show": false,
     "card.size": "l", "card.sizeByInstance": { alpha: "s", __proto__x: "m" }, "theme.pageByInstance": { alpha: "page", beta: "chat" },
+    "nav.avatarCli": false, "nav.compactCli": true,
     "color.show": ["name", "ring"], "color.off": true, "usage.compact": true,
     "widget.sidebar": { spec: { v: 1, title: "Fleet", items: [{ type: "stat", label: "Idle", bind: "fleet.idle" }] }, data: {} },
   };
@@ -93,6 +94,7 @@ describe("the registry: each key validated on its own, unknown keys refused", ()
     "nav.densityPhone": ["small", "", true, ["compact"]],
     "nav.compactName": ["both", "", true, ["instance"]],
     "names.primary": ["display", "", true, ["instance"]],
+    "nav.avatarCli": ["false", 0], "nav.compactCli": ["off", 1],
     "fx.show": ["off", 0, "false"],
     "card.size": ["xl", "M", 1],
     "color.show": ["ring", ["ring", "ring"], ["glow"], [1], ["name", "bar", "ring", "name"]],

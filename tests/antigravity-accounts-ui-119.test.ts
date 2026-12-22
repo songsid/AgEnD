@@ -134,6 +134,22 @@ describe("Sign out: agy has no logout command", () => {
   });
 });
 
+describe("Move", () => {
+  it("says Antigravity keeps its conversation (not Codex or handover), in both languages", async () => {
+    await mount();
+    rowOf("default").querySelector(".s-account-move-btn")?.click();
+    const moveBtn = [...rowOf("default").querySelectorAll("button")].find((b: any) => text(b) === "Move agents here");
+    moveBtn?.click(); await settle(6);
+    expect(text(dialog())).toContain("Antigravity keeps its conversation.");
+    expect(text(dialog())).not.toContain("Codex");
+    await p.unmount(); i18n.setLang("zh-TW", { store: false }); A.accountsStore.set({ loaded: false, failed: false, view: null }); await mount();
+    const moveBtnZh = [...rowOf("default").querySelectorAll("button")].find((b: any) => text(b) === "移入 Agent");
+    moveBtnZh?.click(); await settle(6);
+    expect(text(dialog())).toContain("Antigravity 保留原本的對話。");
+    expect(text(dialog())).not.toContain("Codex");
+  });
+});
+
 describe("Remove", () => {
   it("says the account's conversations go with its sign-in (its whole folder), in both languages", async () => {
     await mount();

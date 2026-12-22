@@ -66,6 +66,7 @@ import { claudeStatuslineBinding, TranscriptMonitor } from "./transcript-monitor
 import { FollowLog } from "./workspace-follow.js";
 import { createTranscriptSource, type TranscriptSource } from "./transcript-sources.js";
 import { TranscriptTurnLedger, type TranscriptTurnEvent } from "./transcript-turns.js";
+import { consumeAgyMigrationHandover } from "./backend/antigravity-home.js";
 import { credentialProfileStoreHome, resolveCredentialProfile } from "./backend/credential-profile.js";
 import { resolveToolSet, toolsFor } from "./tool-permissions.js";
 import { TOOLS } from "./channel/mcp-tools.js";
@@ -5886,7 +5887,7 @@ export class Daemon extends EventEmitter {
               } else {
                 resolved = true;
               }
-              if (dialog.dismissIncident) this.emitDismissIncident(dialog);
+              if (dialog.dismissIncident) this.emitDismissIncident(dialog, currentPane, afterKeysPane, patterns);
             } else if (dialog.keys.length > 0) {
               // Did the keys take? Read the pane again. The same request still there is an answer that did nothing. A request
               // the backend names as DIFFERENT (the next queued one), or no dialog at all, means it took. Without a
@@ -6260,11 +6261,22 @@ export class Daemon extends EventEmitter {
    * the usage check (the modal was the proof) and arms no pane gate: nothing on screen is its evidence, so nothing
    * stale can raise it again.
    */
-  private emitDismissIncident(dialog: RuntimeDialog): void {
+  private emitDismissIncident(dialog: RuntimeDialog, beforePane = "", afterPane = "", patterns: ErrorPattern[] = []): void {
     const inc = dialog.dismissIncident!;
     this.logger.warn({ errorType: inc.type, action: inc.action, dialog: dialog.description }, `Dialog incident: ${inc.message}`);
+    // Rebase matching quota error counts on the post-dismiss pane so an error line directly above the closed modal
+    // does not fire a second duplicate incident on a subsequent scan.
+    if (inc.type === "quota" && afterPane) {
+      for (const ep of patterns) {
+        if (ep.type !== "quota") continue;
+        const count = Daemon.countOccurrences(ep.pattern, afterPane);
+        if (count > 0) this.lastErrorCount.set(Daemon.errorPatternKey(ep), count);
+      }
+    }
+    const notice = typeof inc.notice === "function" ? inc.notice(beforePane) : inc.notice;
     this.emit("pty_error", { name: this.name, type: inc.type, action: inc.action, message: inc.message, skipUsageVerify: true,
-      ...(inc.notice ? { notice: inc.notice } : {}) });
+      ...(inc.accountCap === false ? { accountCap: false } : {}),
+      ...(notice ? { notice } : {}) });
   }
 
   /** M-4093: record one low-usage reminder. No gate, no Hub answer failure: the turn it appeared in goes on. */
@@ -7359,6 +7371,7 @@ export class Daemon extends EventEmitter {
   }
 
   private ownedWorkingSession: string | null = null;
+  private unverifiedContinue = false;
   private recoveryBootSettled = false;
   private recoveryBootWorkPending = false;
   private recoveryLegacyCovered = false;
@@ -7415,6 +7428,7 @@ export class Daemon extends EventEmitter {
       sessionId: this.ownedWorkingSession, idle: (ownsInput || this.instanceState === "idle") && this.pasteQueueDepth === 0,
       paused: this.isPaused, stopped: this.isSessionOomStopped(), legacyPending: !this.recoveryBootSettled,
       legacyCovered: this.recoveryLegacyCovered, nativeWork: !ownsInput && this.recoveryNativeWork,
+      unverifiedContinue: this.unverifiedContinue,
       freshChoice: this.recoveryFreshChoice || this.isNewSession && !this.bootSkippedResume, crashLoopFresh: this.recoveryCrashLoopFresh,
       cancelled: this.recoveryCancelled, background: this.workingBackgroundObservation };
   }
@@ -7452,7 +7466,10 @@ export class Daemon extends EventEmitter {
         if (!tmux || !current()) return;
         const pane = await tmux.capturePane();
         const input = this.backend?.readInputRow?.(pane);
-        if (!current() || !input || input.text !== "" || input.collapsedPastes !== 0 || input.queued
+        const empty = this.backend?.readInputRow
+          ? input && input.text === "" && input.collapsedPastes === 0 && !input.queued
+          : this.backend?.emptyRecoveryInput?.(pane, this.ownedWorkingSession);
+        if (!current() || !empty
           || !this.paneAuthoritativelyIdle(pane) || this.inputTransientInPane(pane)
           || this.backend?.backgroundWorkRunning?.(pane) === true) return;
         if (this.nativePaneLifecycle ? !this.nativePaneLifecycle.current() || this.nativePaneLifecycle.mcpProof() !== "alive"
@@ -9455,6 +9472,7 @@ export class Daemon extends EventEmitter {
     const confirmed = backend.readRawPasteSession(await tmux.capturePane());
     if (confirmed?.sessionId === session.sessionId && confirmed.sessionsDir === session.sessionsDir && current()
         && !this.ownSwitch && monitor === (this.roomModelMonitor ?? this.transcriptMonitor)) {
+      this.recordWorkingSession(session.sessionId);
       monitor.observeCodexPaneThread(session.sessionId);
     }
   }
@@ -12692,11 +12710,11 @@ export class Daemon extends EventEmitter {
     const tmux = this.tmux;
     const keys = backend?.getClearInputKeys?.();
     if (!backend?.inputDraft || !keys?.length || handingOffToNativeQueue || !tmux) return "clear";
-    // undefined: the capture itself failed. null: read, but not a layout the backend knows.
-    const read = async (): Promise<InputDraft | null | undefined> => {
+    // undefined: the capture itself failed. draft===null: read, but not a layout the backend knows.
+    const read = async (): Promise<{ pane: string; draft: InputDraft | null } | undefined> => {
       let pane: string;
       try { pane = await tmux.capturePane(); } catch { return undefined; }
-      return backend.inputDraft!(pane);
+      return { pane, draft: backend.inputDraft!(pane) };
     };
     const first = await read();
     if (!current()) return "stale";
@@ -12704,14 +12722,35 @@ export class Daemon extends EventEmitter {
       this.logger.warn("Could not read the input box before this delivery — not writing it");
       return "unreadable";
     }
-    // A screen the backend does not recognise keeps today's behaviour; the
-    // readiness checks before this one decide whether it is writable at all.
-    if (first === null || first.rows.length === 0) return "clear";
-    if (!this.ownsInputDraft(first)) {
-      this.logger.warn({ rows: first.rows.length }, "The input box holds text AgEnD did not put there — not clearing it, and not writing this delivery onto it");
+    const composerReady = !backend.idleComposerReady || backend.idleComposerReady(first.pane);
+    // A screen the backend does not recognise keeps today's behaviour when the
+    // backend has no idleComposerReady reader; a backend that requires its own
+    // live composer box (e.g. agy) fails closed under the write lock too, so a
+    // newly painted overlay or menu never waves a paste through.
+    if (first.draft === null) {
+      if (!composerReady) {
+        this.logger.warn("The input box is not readable under the write lock — not writing this delivery");
+        return "unreadable";
+      }
+      return "clear";
+    }
+    if (first.draft.rows.length === 0) {
+      if (!composerReady) {
+        this.logger.warn("The idle composer is covered by an overlay under the write lock — not writing this delivery");
+        return "unreadable";
+      }
+      return "clear";
+    }
+    if (!this.ownsInputDraft(first.draft)) {
+      this.logger.warn({ rows: first.draft.rows.length }, "The input box holds text AgEnD did not put there — not clearing it, and not writing this delivery onto it");
       return "foreign-draft";
     }
-    const original = first.rows;
+    // Never send clear keys into an active overlay/dropdown (e.g. agy's slash autocomplete).
+    if (!composerReady) {
+      this.logger.warn("An overlay is active over the composer — not clearing or writing this delivery");
+      return "unreadable";
+    }
+    const original = first.draft.rows;
     // A round removes whole lines from one end: what is left is the original's
     // first or last rows, unchanged.
     const remainderOk = (rows: readonly string[]): boolean => rows.length <= original.length
@@ -12728,19 +12767,19 @@ export class Daemon extends EventEmitter {
       if (!current()) return "stale";
       if (!sent) return "not-cleared";
       const deadline = Date.now() + INPUT_RESIDUE_ROUND_WAIT_MS;
-      let next: InputDraft | null | undefined;
+      let next: { pane: string; draft: InputDraft | null } | undefined;
       do {
         await new Promise(r => setTimeout(r, INPUT_RESIDUE_POLL_MS));
         next = await read();
         if (!current()) return "stale";
-      } while (next && next.rows.length > 0 && same(next.rows, before) && Date.now() < deadline);
-      if (!next) return "not-cleared";
-      if (next.rows.length === 0) return "clear";
-      if (!remainderOk(next.rows)) {
-        this.logger.warn({ rows: next.rows.length }, "The input box changed to text AgEnD did not put there — stopped clearing, not writing this delivery");
+      } while (next?.draft && next.draft.rows.length > 0 && same(next.draft.rows, before) && Date.now() < deadline);
+      if (!next?.draft) return "not-cleared";
+      if (next.draft.rows.length === 0) return "clear";
+      if (!remainderOk(next.draft.rows)) {
+        this.logger.warn({ rows: next.draft.rows.length }, "The input box changed to text AgEnD did not put there — stopped clearing, not writing this delivery");
         return "foreign-draft";
       }
-      rows = next.rows;
+      rows = next.draft.rows;
     }
     this.logger.error({ rows: rows.length }, "The input box did not empty — not writing this delivery onto it");
     return "not-cleared";
@@ -14405,6 +14444,7 @@ export class Daemon extends EventEmitter {
       return true;
     };
     if (!await validate()) return null;
+    this.recordWorkingSession(file.sessionId);
     return { backend: "codex", path: file.path, offset: file.offset, sessionId: file.sessionId,
       ownedCodex: { identity: file.identity, current, validate, retire: () => { retired = true; } } };
   }
@@ -15685,6 +15725,7 @@ export class Daemon extends EventEmitter {
     this.recoveryContinuationId = null;
     this.workingBackgroundObservation = null;
     this.ownedWorkingSession = null;
+    this.unverifiedContinue = false;
     this.recoveryBootSettled = false;
     this.recoveryNativeWork = false;
     this.recoveryCancelled = false;
@@ -16308,6 +16349,7 @@ export class Daemon extends EventEmitter {
           this.logger.warn("kiro /session-id did not answer on the pane; not guessing from files");
           this.emit("backend_launch_warning", { name: this.name, message });
         } else if (verdict.kind === "match" || verdict.kind === "fresh") {
+          if (live()) this.recordWorkingSession(verdict.id);
           this.logger.info({ id: verdict.id, kind: verdict.kind }, "kiro /session-id on the pane");
         }
       }
@@ -16516,7 +16558,13 @@ export class Daemon extends EventEmitter {
     this.startupAdmission?.();
     if (ready) await this.ensureBackendAgent();
     this.startupAdmission?.();
-    if (ready) await this.ensureKiroSessionProof();
+    if (ready && !this.nativePaneLifecycle) {
+      // Record the exact successful launch, never the requested command of a
+      // failed attempt. getSessionId() may instead be a stale or cwd-wide hint.
+      this.unverifiedContinue = this.config.backend === "antigravity" && !this.skipResume;
+      if (this.backend?.workingSessionId) this.recordWorkingSession(this.backend.workingSessionId());
+      await this.ensureKiroSessionProof();
+    }
     this.startupAdmission?.();
     return ready;
   }
@@ -17482,7 +17530,7 @@ export class Daemon extends EventEmitter {
   private roomConversationState: RoomConversationGeneration | null = null;
   roomConversationGeneration(): string | null {
     try {
-      // Local non-Claude backends checkpoint their own session below; do not replace it with a Claude-only field.
+      // Local non-Claude backends checkpoint their own session below; keep room generation separate from recovery launch pins.
       if (this.nativePaneLifecycle || (this.config.backend ?? "claude-code") === "claude-code")
         this.roomConversationState?.observeSession(this.ownedWorkingSession);
     }
@@ -17501,6 +17549,14 @@ export class Daemon extends EventEmitter {
     this.broadcastFleetMessage({type:"hub_room_input",correlationId:meta.correlation_id,generation});
   }
 
+  private recordWorkingSession(id: string | null): void {
+    const owned = id && Buffer.byteLength(id) <= 256 && !/[\u0000-\u001f\u007f]/.test(id) ? id : null;
+    if (this.ownedWorkingSession === owned) return;
+    this.ownedWorkingSession = owned;
+    // An idle instance may have no later state edge before an OOM.
+    this.publishWorkingState("process");
+  }
+
   private saveSessionId(): void {
     if (this.nativePaneLifecycle) {
       try { this.nativePaneLifecycle.checkpointSession(); this.ownedWorkingSession = this.backend?.getSessionId() ?? null;
@@ -17515,13 +17571,7 @@ export class Daemon extends EventEmitter {
       const sid = this.backend?.getSessionId();
       if (!sid) return;
       this.roomConversationState?.observeSession(sid);
-      if ((this.config.backend ?? "claude-code") === "claude-code" && Buffer.byteLength(sid) <= 256
-        && !/[\u0000-\u001f\u007f]/.test(sid) && this.ownedWorkingSession !== sid) {
-        this.ownedWorkingSession = sid;
-        // Reuse this existing owned checkpoint. An idle instance may have no
-        // later state edge before an OOM; its journal must not stay unknown.
-        this.publishWorkingState("process");
-      }
+      if ((this.config.backend ?? "claude-code") === "claude-code") this.recordWorkingSession(sid);
       const path = join(this.instanceDir, "session-id");
       // Idle observations happen after turns. Avoid needless writes (and mtime
       // churn) while still updating the marker when /new changes the session.
@@ -17840,8 +17890,9 @@ export class Daemon extends EventEmitter {
 
   private buildSnapshotPrompt(): string | null {
     const snapshotPath = join(this.instanceDir, "rotation-state.json");
+    const agyHandover = consumeAgyMigrationHandover(this.instanceDir);
     try {
-      if (!existsSync(snapshotPath)) return null;
+      if (!existsSync(snapshotPath)) return agyHandover;
       const snapshot: RotationSnapshot = JSON.parse(readFileSync(snapshotPath, "utf-8"));
 
       // Mark consumed in-memory to prevent re-injection on crash respawn.
@@ -17850,6 +17901,10 @@ export class Daemon extends EventEmitter {
       try { unlinkSync(snapshotPath); } catch { /* best effort */ }
 
       const lines: string[] = ["## Previous Session Snapshot", ""];
+      if (agyHandover) {
+        lines.push(agyHandover);
+        lines.push("");
+      }
       lines.push(`Restart reason: ${snapshot.reason}`);
       if (snapshot.context_pct != null) lines.push(`Previous context usage: ${snapshot.context_pct}%`);
       if (snapshot.session_id) lines.push(`Previous session id: ${snapshot.session_id}`);

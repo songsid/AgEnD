@@ -300,10 +300,13 @@ export function claudeStoreEnded(storeHome: string, _now: number = Date.now()): 
 }
 
 /**
- * Antigravity (AGEND-119): the sign-in is one file, `antigravity-oauth-token`, in agy's app-data folder — `~/.gemini/antigravity-cli` for the default sign-in, and for a named account its own folder
- * under AgEnD's `credential-profiles`, which agy is handed as `--app_data_dir <path relative to ~/.gemini>` (a `..` path is accepted; an absolute one is refused by agy). Nothing is linked back: the
- * conversations, the brain and the cache that sit beside the token are the account's own, and `~/.gemini/config` (the MCP launcher AgEnD writes) stays shared because it is not in the folder.
- * Which store holds the login is agy's choice at start (the keyring, or the file), and the keyring is not per folder: the registry's `pin` is what keeps a named account in its file.
+ * Antigravity (AGEND-119, #5669): the sign-in is one file, `antigravity-oauth-token`, in each account's folder —
+ * `~/.gemini/antigravity-cli` for the default sign-in, and for a named account its own folder under AgEnD's
+ * `credential-profiles`. Account probes and sign-ins pass `--app_data_dir <path relative to ~/.gemini>` plus the
+ * registry's `pin` (so agy uses file-based token storage rather than the shared OS keyring). Each agent with a
+ * file-based sign-in runs in its own `<instanceDir>/agy-home` folder and symlinks only `antigravity-oauth-token` to
+ * the active account's file (like Codex's `auth.json`), so an account switch re-points that link and keeps the
+ * conversation (`switchStartsFreshSession: false`).
  */
 const ANTIGRAVITY_HOME: CredentialHomeSpec = {
   kind: "launch-argument",
@@ -317,7 +320,7 @@ const ANTIGRAVITY_HOME: CredentialHomeSpec = {
   hasLogin: antigravityStoreHasLogin,
   loginSubcommand: "acp --login",
   binary: "agy",
-  switchStartsFreshSession: true,
+  switchStartsFreshSession: false,
 };
 
 /** Backends that can hold more than one login. */
