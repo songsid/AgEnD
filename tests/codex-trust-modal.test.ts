@@ -132,16 +132,19 @@ describe("Codex 0.156 trust prompt", () => {
     }
   });
 
-  it("trusts whatever folder or root the prompt names, read or not — preTrust or not (hmsg-53600a2c)", () => {
+  it("trusts whatever folder or root the prompt names, preTrust or not (hmsg-53600a2c); one it cannot read is held (M-5301)", () => {
     const { dir, instance, cwd, backend } = fixture();
     backend.writeConfig({ workingDirectory: cwd, instanceDir: instance, instanceName: "test", mcpServers: {} });
-    const [auto] = trustDialogs(backend);
+    const [auto, hold] = trustDialogs(backend);
     const pane = capturedTrustPane("wide", cwd, join(dir, "not-authorized"));
     expect(active(auto, pane)).toBe(true);                                             // no preTrust at all
     backend.preTrust(cwd);
     expect(active(auto, pane)).toBe(true);
-    expect(active(auto, pane.replace("repository root:", "repository root"))).toBe(true);   // an unreadable root note
-    expect(active(auto, capturedTrustPane("wide", cwd, cwd).replace(`  ${cwd}\n\n`, "\n"))).toBe(true);   // no folder row
+    // What the trust would cover is unknown, and it could be the home folder: a person answers.
+    for (const unread of [pane.replace("repository root:", "repository root"), capturedTrustPane("wide", cwd, cwd).replace(`  ${cwd}\n\n`, "\n")]) {
+      expect(active(auto, unread)).toBe(false);
+      expect(active(hold, unread)).toBe(true);
+    }
   });
 
   it("updates equivalent TOML table and quoted trust key without making config invalid", () => {

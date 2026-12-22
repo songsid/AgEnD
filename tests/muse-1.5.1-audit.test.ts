@@ -11,7 +11,7 @@ import { MuseBackend, museHostTrustActive, museHostTrustIdentity } from "../src/
 
 const root = join(process.cwd(), "tests/fixtures/muse-1.5.1");
 const backend = new MuseBackend("/tmp/agend-muse-151-audit");
-// A launch that skips prompts: the older "Allow this tool" net answers only there (M-5231).
+// A launch that skips prompts: an approval that still appears is held there too (M-5301).
 backend.buildCommand({ instanceName: "w", instanceDir: "/tmp/agend-muse-151-audit", workingDirectory: "/tmp", mcpServers: {} } as never);
 const pane = (name: string) => readFileSync(join(root, `${name}.pane.txt`), "utf8");
 const dialogs = (text: string) => backend.getRuntimeDialogs().filter(p => p.pattern.test(text) && (!p.isActive || p.isActive(text)));
@@ -28,12 +28,9 @@ describe("Muse 1.5.1: Trust this host?", () => {
     expect(backend.isPeriodicRedrawIdlePane(text)).toBe(false);
   });
 
-  it("the auto-allow net would have answered the two-space rendering without excluding \"Allow once\"", () => {
-    const text = pane("host-trust-two-space-synthetic");
-    expect(/Allow this (tool|command)|Approve this (tool|command)|1\s+(Allow|Approve)/i.test(text)).toBe(true);
-    const net = backend.getRuntimeDialogs().find(d => d.description === "Muse tool approval — allow")!;
-    expect(net.pattern.test(text)).toBe(false);
-    expect(net.pattern.test("  1  Allow")).toBe(true);   // the net itself still answers a plain "1 Allow"
+  it("no runtime dialog presses a key on an approval (M-5301: the \"1 Allow\" auto-allow is gone)", () => {
+    expect(backend.getRuntimeDialogs().filter(d => d.interactionKind === "permission").every(d => d.holdOnly === true && d.keys.length === 0)).toBe(true);
+    expect(backend.getRuntimeDialogs().some(d => d.keys.includes("1"))).toBe(false);
   });
 
   // (The prompt's words within 10 rows above the box hold, as any dialog chrome there already reads as not idle:
@@ -50,12 +47,11 @@ describe("Muse 1.5.1: Trust this host?", () => {
       expect(first(text)).toMatchObject({ description: TRUST, keys: [] });
     }
   });
-  it("the live tool-approval prompt with the same history line: its hold comes first too; the net alone still answers", () => {
+  it("the live tool-approval prompt with the same history line: its hold comes first too; the last hold takes the older prompt", () => {
     const approval = withHistory(readFileSync(join(process.cwd(), "tests/fixtures/muse-1.4.28/approval-escalated.pane.txt"), "utf8"), "Earlier: Allow this tool?");
     expect(first(approval)).toMatchObject({ description: "Muse approval prompt — waiting for a human choice, never auto-approving", keys: [] });
-    const net = backend.getRuntimeDialogs().findIndex(d => d.description === "Muse tool approval — allow");
-    expect(net).toBe(backend.getRuntimeDialogs().length - 2);   // then only the same prompt's hold (M-5231)
-    expect(first("Allow this tool?\n  1  Allow\n  2  Deny")).toMatchObject({ description: "Muse tool approval — allow", keys: ["1", "Enter"] });
+    expect(backend.getRuntimeDialogs().at(-1)).toMatchObject({ description: "Muse is asking for permission — waiting for a person", keys: [], holdOnly: true });
+    expect(first("Allow this tool?\n  1  Allow\n  2  Deny")?.description).toBe("Muse is asking for permission — waiting for a person");
   });
 
   it("the same prompt sentence quoted in the transcript above a free composer is history: no hold, still idle", () => {

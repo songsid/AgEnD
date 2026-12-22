@@ -625,7 +625,8 @@ const MUSE_LOGIN_MENU: RuntimeDialog = {
  * `2. Always allow outside the sandbox in this workspace: <cmd> (p)` — before
  * No, which moves to `3.`; that shape is recognised too.
  */
-export const MUSE_APPROVAL_PROMPT = /^[ \t]*Would you like to run the following command\?[ \t]*$/m;
+// 1.4.24 to 1.5.1 first draw it for a moment under "Approval request · keys active in a moment": the same request (M-5301).
+export const MUSE_APPROVAL_PROMPT = /^[ \t]*(?:Would you like to run the following command\?|Approval request · keys active in a moment)[ \t]*$/m;
 const MUSE_APPROVAL_STAGE = /^[ \t]*Stage \d+\/\d+[ \t]*$/;
 const MUSE_APPROVAL_ARGV = /^[ \t]*Current argv: \[.*\][ \t]*$/;
 const MUSE_APPROVAL_OPT = /^[ \t]*[❯›⟩]?[ \t]*\d\.[ \t]+/;
@@ -1081,10 +1082,53 @@ export function readMuseCachedCatalog(stateDir?: string): ModelOption[] | null {
   }
 }
 
-/** An older or policy-pinned tool approval: a numbered menu whose first option allows. */
-const MUSE_APPROVAL_NET = /Allow this (tool|command)|Approve this (tool|command)|1\s+(Allow(?! once\b)|Approve)/i;
-/** Its first option grants more than this one request. */
-const MUSE_APPROVAL_LASTING = /1[.)]?\s+(?:Allow|Approve|Yes)\b[^\n]*\b(?:always|session|all|every|don't ask)\b/i;
+/**
+ * M-5301: every other approval muse can draw. The 1.5.1 binary has five headers ("Would you like to run the following
+ * command?", "… allow this network access?", "… file access?", "… tool action?", "… memory write?"); museApprovalBlock
+ * knows the first, in the layouts captured so far. The older "Allow this tool?" is in no capture and not in that binary.
+ * All of them are held and none is answered: their options differ, and the first may last ("always", "session").
+ */
+const MUSE_ASK = /Would you like to |Approval request · |(?:Allow|Approve) this (?:tool|command)\b|1[.)]?[ \t]+(?:Allow|Approve)\b/i;
+const MUSE_ASK_HEADER = /^[ \t]*(?:Would you like to |Approval request · |(?:Allow|Approve) this (?:tool|command)\b)/i;
+const MUSE_ASK_OPTION = /^([ \t]*)([❯›⟩>]?)[ \t]*(\d)[.)]?[ \t]+(\S.*)$/;
+/** How far above the bottom a live prompt can start when no separator bounds it. */
+const MUSE_ASK_MAX_ROWS = 24;
+/**
+ * The live approval's rows, header to last option, or null. Live means it owns the input: either it replaces the input
+ * box (every captured approval does), or it sits directly on top of the box, as muse's question dialog does. In the
+ * second place a reply can quote one, so there it must look drawn, not quoted: header and cursor in the first column
+ * (muse indents a reply's rows, transcript-quote / transcript-fence) and nothing but its footer before the box.
+ */
+function museAskBlock(pane: string): string[] | null {
+  const screen = stripSgr(pane).replace(/\r/g, "").split("\n");
+  while (screen.length && !screen[screen.length - 1]!.trim()) screen.pop();
+  const box = museLiveBox(pane, MUSE_BUSY);
+  if (box === null && museFreeComposerLayout(screen, MUSE_BUSY)) return null;
+  let end = box ? box.top : museBottomSeparator(screen);
+  if (end < 0) end = screen.length;
+  const rows = box ? box.rows : screen;
+  let start = Math.max(0, end - MUSE_ASK_MAX_ROWS);
+  for (let i = end - 1; i >= start; i--) if (MUSE_SEPARATOR.test(rows[i]!)) { start = i + 1; break; }
+  const block = rows.slice(start, end).filter(row => row.trim());
+  const options = block.map(row => MUSE_ASK_OPTION.exec(row));
+  const first = options.map(option => option?.[3]).lastIndexOf("1");
+  const last = options.map(option => option !== null).lastIndexOf(true);
+  // Below the menu there is only its footer (and, without a box to end it, a wrapped last option).
+  if (first < 0 || last <= first || block.length - 1 - last > (box ? 2 : 4)) return null;
+  const head = block.slice(0, first).map(row => MUSE_ASK_HEADER.test(row)).lastIndexOf(true);
+  if (box) {
+    const menu = options.slice(first, last + 1), cursors = menu.filter(option => option?.[2]);
+    if (head < 0 || /^[ \t]/.test(block[head]!) || menu.includes(null)) return null;
+    if (cursors.length !== 1 || cursors[0]![1] !== "") return null;
+  } else if (head < 0 && !/^(?:Allow(?! once\b)|Approve)\b/i.test(options[first]![4]!)) return null;   // "Allow once": MUSE_HOST_TRUST_PROMPT
+  return block.slice(head < 0 ? first : head, last + 1);
+}
+export function museAskActive(pane: string): boolean { return museAskBlock(pane) !== null; }
+/** Which request: its words and options, never the cursor or the footer ("keys active in a moment"). */
+export function museAskIdentity(pane: string): string | null {
+  const rows = museAskBlock(pane);
+  return rows && `muse-ask:${createHash("sha256").update(JSON.stringify(rows.map(row => row.replace(/^[ \t]*[❯›⟩>]?[ \t]*/, "").trimEnd()))).digest("hex")}`;
+}
 
 /**
  * Meta Muse Code — the `muse` CLI (v1.3.0 verified).
@@ -1126,11 +1170,7 @@ export class MuseBackend implements CliBackend {
   private launchedSessionId: string | null = null;
   workingSessionId(): string | null { return this.launchedSessionId; }
 
-  /** M-5231: this launch skips permission prompts. False until a launch says so: an unknown launch never auto-approves. */
-  private skipsPermissions = false;
-
   buildCommand(config: CliBackendConfig): string {
-    this.skipsPermissions = config.skipPermissions !== false;
     this.launchedSessionId = null;
     this.workingDirectory = config.workingDirectory;
 
@@ -1568,31 +1608,18 @@ export class MuseBackend implements CliBackend {
         inputBlocked: true,
         description: "Muse \"Local work is still active\" quit menu — holding, never answering with Enter",
       },
-      // M-4822 (Fable, #5537): last. The first matching dialog wins and this net's pattern reads the whole pane, so before
-      // the holds a history line saying "Allow this tool" could answer a live trust, approval or question prompt.
-      // Net for a tool-approval prompt arriving despite --disable-approval (an
-      // enterprise policy can pin approval on). Muse's menus are numbered with
-      // the first option preselected, same shape as the trust dialog.
       {
-        // M-4822: "Allow once" is excluded: it is the remote-host trust prompt's first option ("1  Allow once" would
-        // otherwise match), which is held for a person, never answered here.
-        // M-5231 (decision e836a515): never an "always" or "session" first option, and only on a launch that skips prompts.
-        pattern: MUSE_APPROVAL_NET,
-        isActive: pane => this.skipsPermissions && MUSE_APPROVAL_NET.test(pane) && !MUSE_APPROVAL_LASTING.test(pane),
-        keys: ["1", "Enter"],
-        description: "Muse tool approval — allow",
-      },
-      {
-        // Manual mode (or an unknown launch), or a first option that lasts: a person answers. Only while no input box is
-        // up, so a transcript that quotes the words never holds the agent's messages.
-        pattern: MUSE_APPROVAL_NET,
-        isActive: pane => MUSE_APPROVAL_NET.test(pane) && this.inputDraft(pane) === null,
+        // Last: the prompts above have their own holds. Never answered, whatever the launch: AgEnD starts muse with
+        // --disable-approval, so an approval that still appears was asked for by a policy or by the person's settings.
+        pattern: MUSE_ASK,
+        isActive: pane => museAskActive(pane) && !museApprovalPromptActive(pane),
+        requestIdentity: museAskIdentity,
         interactionKind: "permission",
         keys: [],
         holdOnly: true,
         blocksDelivery: true,
         inputBlocked: true,
-        description: "Muse is asking to allow a tool — waiting for a person",
+        description: "Muse is asking for permission — waiting for a person",
       },
     ];
   }

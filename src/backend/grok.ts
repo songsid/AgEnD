@@ -11,6 +11,7 @@ import { homedir } from "node:os";
 import { cleanupGrokMcp, grokMcpLaunchEnv, writeGrokMcp } from "./grok-mcp.js";
 import { type CliBackend, type CliBackendConfig, type ErrorPattern, type InputBox, type RuntimeDialog, type StartupDialog, resolveBinary, shellQuote, validateModel, warnIfModelMismatch } from "./types.js";
 import { appendWithMarker, removeMarker } from "./marker-utils.js";
+import { trustCoversHome } from "./trust-scope.js";
 import { grokPermission, grokPermissionActive, grokPermissionCard, grokPermissionIdentity, grokTrust } from "./grok-permission.js";
 import { selectionCard } from "../selection-card.js";
 import { displayWidth } from "../ls-rows.js";
@@ -534,9 +535,7 @@ function frameAt(
 
 /** The prefilter only; grokPermission / grokPermissionActive decide. */
 const GROK_APPROVAL = /\((?:●|○)\)/;
-const trustsOneFolder = (pane: string): boolean => { const trust = grokTrust(pane); return !!trust && !trustsHome(trust.directory); };
-/** Trusting this folder would trust the person's whole home (or everything): never automatic. */
-const trustsHome = (directory: string): boolean => { const at = directory.replace(/\/+$/, "") || "/"; return at === "/" || at === homedir().replace(/\/+$/, ""); };
+const trustsOneFolder = (pane: string): boolean => { const trust = grokTrust(pane); return !!trust && !trustCoversHome(trust.directory); };
 
 /**
  * Grok Build (xAI) — https://docs.x.ai/build/cli
