@@ -60,9 +60,10 @@ The page says what happened and what to do. The most common messages:
 | "*Hub*" does not accept organization-account connections yet. | Ask the Hub administrator to turn them on. |
 | The Hub and this Fleet need different host names. | The Hub and your AgEnD must have different host names; a different port is not enough. |
 | "*Hub*" presents a different identity than before. | Nothing was connected. Check with your Hub administrator before you choose **Replace saved Hub identity**. |
-| Your organization account may not connect a Fleet. | Ask your Hub administrator to add you (or one of your groups). |
+| Your organization account may not connect a Fleet. | Ask your Hub administrator to add you (or one of your groups). If you used an individual invitation, it works for 10 minutes: ask for a new one. |
 | You have reached the limit of connected Fleets. | Revoke one of your Fleets on the Hub first. |
-| The Hub is handling other connections and will retry shortly. | Nothing to do; it tries again by itself. |
+| The Hub can't take another connection right now. | The attempt is still waiting. If it stays for a few minutes, ask your Hub administrator. |
+| The Hub couldn't take this connection, and this attempt has stopped. | Waiting won't help: use **Recover this connection** or **Cancel connection**. |
 | This attempt timed out and nothing was created. | Press **Sign in with organization account** again. |
 | Another connection with a pairing code is still in progress for you. | Finish or stop it on the Hub first. |
 | The result could not be confirmed. | Choose **Check again**. Do not start again. |
@@ -89,7 +90,7 @@ Under **Other ways** there is the older **pairing code** method, for a Hub that 
 
 ## For the Hub administrator: let members join
 
-On the Hub, **Administration** opens with the **Let members join** card. While no Fleet is connected yet, the same card is also on your welcome page. It has three steps. Steps 1 and 2 are marked **Done** from what the Hub has saved.
+On the Hub, open **Administration → People and Fleets** and find the **Let members connect Fleets** card. While no Fleet is connected yet, a banner on your welcome page also takes you to that page. The card has three steps. Steps 1 and 2 are marked **Done** from what the Hub has saved.
 
 1. **Let members connect Fleets with their organization account.** Turn on **Allow organization-account Fleet connections**.
 2. **Who can connect a Fleet.** The allowed list and roles decide this; the step counts the allowed-list entries that let people connect a Fleet (for example "1 of 3 allowed-list entries lets people connect a Fleet.") and shows **Edit the allowed list**, which opens **Permissions → Allowed list**, the one place the list is edited. A live join code also completes this step. More about the list: [Hub group permissions](hub-group-permissions.md).

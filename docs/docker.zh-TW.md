@@ -244,7 +244,7 @@ docker compose exec agend agend web --code
 | grok | ✅ | ✅ | ✅ |
 | opencode | ❌ | ✅ | ✅ |
 | opencode2 | ❌ | ✅ | ✅ |
-| antigravity | ❌ | ❌ | ✅ |
+| antigravity | 只限儀表板 | ❌ | ✅ |
 | muse | ❌ | ❌ | ✅ |
 
 API key：

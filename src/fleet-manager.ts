@@ -28553,11 +28553,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           const id = (token: string) => joinBackendArgs([...step.args, token]);
           return { choices: { step: step.step, args: joinBackendArgs(step.args), ...(step.step === "model" ? { actions: ["refresh" as const] } : {}), prompt: step.text, current: step.current === null ? null : id(step.current), options: step.choices.map(c => {
             // #2233: the web offers Sign in beside it, so its reason is no longer "use /login".
-            // Not over the public link: Sign in is refused there, so the choice keeps its "(use /login)" (#2262 review).
             // M-3278 (decision 7933bf90): `publicLink` is set for a non-admin only, so the link's admin session gets Sign in.
             const signIn = c.signIn && !stepOpts?.publicLink && dashboardSignInSupported(c.signIn) ? c.signIn : null;
-            const disabled = signIn ? t("backend.reason_not_signed_in_web") : c.disabled;
-            return { id: id(c.token), label: signIn ? `${c.token} — ${disabled}` : c.label, ...(disabled ? { disabled } : {}), ...(signIn ? { signIn } : {}) };
+            // M-5222: nor without that button: the web chat has no /login, so the reason never sends a person to it.
+            const disabled = c.disabled === t("backend.reason_not_signed_in") ? t("backend.reason_not_signed_in_web") : c.disabled;
+            return { id: id(c.token), label: disabled !== c.disabled ? `${c.token} — ${disabled}` : c.label, ...(disabled ? { disabled } : {}), ...(signIn ? { signIn } : {}) };
           }) } };
         }
         const now = performance.now();

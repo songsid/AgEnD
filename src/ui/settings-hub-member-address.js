@@ -2,7 +2,7 @@
 // mark; the server's D3 proof decides). Where connected Fleets reach this Hub — not the Hub address people use, which stays.
 // Folded under its own disclosure: few ever change it. One field (+ where it listens, under Advanced), Check (prepare:
 // the Fleets that will move are listed), one Confirm: Fleets online then follow on their own (an issuer-signed relocation);
-// the rest must reconnect, and their owners get a notice. The certificate keeps its key (the server reissues its name).
+// the rest must reconnect (no page tells their owners: the text asks the administrator to). The certificate keeps its key (the server reissues its name).
 // Own lazy module with its own words. Shared components: card, field, btn, note, err, s-web-ro, s-ui-disclosure, Skeleton.
 import { html, useEffect, useState } from "/assets/app-html.js";
 import { Skeleton, ErrorState } from "/assets/ui-states.js";
@@ -22,7 +22,7 @@ register("hubMemberAddress", {
     check: "Check", checking: "Checking…", cancel: "Cancel", back: "Back",
     confirmTitle: "Change the Fleet connection address?", from: "From", to: "To",
     moving: "Fleets that move ({0}):", noneMoving: "No Fleet is connected now.",
-    effect: "Fleets online now follow on their own. Any that are offline lose their connection and must reconnect from their own Settings → Hub; their owners get a notice. The Hub address and sign-ins stay the same.",
+    effect: "Fleets online now follow on their own. Any that are offline lose their connection and must reconnect from their own Settings → Hub, so let their owners know. The Hub address and sign-ins stay the same.",
     confirm: "Confirm change", saving: "Changing…",
     allFollowed: "Done. All {0} Fleets followed to the new address.", oneFollowed: "Done. The Fleet followed to the new address.", noFleets: "Done. No Fleet was connected.",
     sameKept: "Done. The address Fleets use didn't change; all {0} keep their connection.", sameKeptOne: "Done. The address Fleets use didn't change; the Fleet keeps its connection.",
@@ -58,7 +58,7 @@ register("hubMemberAddress", {
     check: "檢查", checking: "檢查中…", cancel: "取消", back: "返回",
     confirmTitle: "要變更 Fleet 連接位址嗎？", from: "原位址", to: "新位址",
     moving: "會移動的 Fleet（{0}）：", noneMoving: "目前沒有已連接的 Fleet。",
-    effect: "目前在線上的 Fleet 會自動跟著移動。離線的 Fleet 會失去連接，需要在它自己的「設定 → Hub」重新連接，擁有者會收到通知。Hub 位址與登入狀態不變。",
+    effect: "目前在線上的 Fleet 會自動跟著移動。離線的 Fleet 會失去連接，需要在各自的「設定 → Hub」重新連接，請通知它們的擁有者。Hub 位址與登入狀態不變。",
     confirm: "確認變更", saving: "變更中…",
     allFollowed: "完成。全部 {0} 台 Fleet 都已跟著移動到新位址。", oneFollowed: "完成。這個 Fleet 已跟著移動到新位址。", noFleets: "完成。目前沒有已連接的 Fleet。",
     sameKept: "完成。Fleet 使用的位址沒有變更，全部 {0} 台 Fleet 都保留連接。", sameKeptOne: "完成。Fleet 使用的位址沒有變更，這個 Fleet 保留連接。",

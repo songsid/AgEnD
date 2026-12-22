@@ -287,13 +287,13 @@ Instance 的 Active Decisions 是艦隊範圍的決議、它所屬 team 的決�
 
 ## native Windows agent / paired PC / runtime
 
-AgEnD 今天跑在 Linux 與 macOS 上（Windows 上是跑在 WSL 裡，桌面捷徑用 `agend shortcuts` 建）。以下皆為 alpha（`origin/release/2.3.5-alpha`，改寫外部 #2934 而來——決議 72353fdf）。
+AgEnD 今天跑在 Linux 與 macOS 上（Windows 上是跑在 WSL 裡，桌面捷徑用 `agend shortcuts` 建）。Windows agent 與已配對的 PC 從 2.4.0 起就在正式版裡（改寫外部 #2934 而來——決議 72353fdf）。
 
 - 原生 Windows agent 用的是這台 PC 的 Windows 側 CLI：跑在 WSL 的 AgEnD 會找到原生 Windows CLI，在同一個艦隊名冊裡跑 Windows agent，跟 Linux agent 並列（`runtimes.windows_cli`，預設關）。
 - 已配對 PC 是另一台用 HTTPS 連上來的 Windows 電腦：它跑小小的 `agend-runtime` runner（從設定頁用一行 PowerShell 指令安裝、指令會先檢查腳本的 SHA-256，或改用 ZIP；永遠不是艦隊本體），用一次性配對碼對外連線，在設定頁比對配對指紋並批准後才加入（#2936）。釘在它身上的 agent，工作目錄就在那台 PC 上。
 - General 可以跑在 Windows 窗格：「Run General on」把 General 搬到一台已批准、上線的配對 PC，coordinator——以及聊天與管理員權限——留在主機（#3007）。
 - 人的存取權由「設定 → 聊天與連線 → 聊天連線 → 該 bot → 允許使用者（主 bot）」管理，跟 Runtime 配對不同。舊的使用者存取碼已移除，既有持久化授權仍保留；它不會授予 fleet 管理員權限。
-- 程式碼（alpha 分支）：`docs/remote-runtime.md`、`docs/windows-cli-preview.md`、`docs/windows-general.md`；`src/runtime-bundle.ts`。
+- 程式碼：`docs/remote-runtime.md`、`docs/windows-cli-preview.md`、`docs/windows-general.md`；`src/runtime-bundle.ts`。
 - 相關決議與議題：72353fdf、#2936、#3007。
 
 ## public link（quick 與 named，公開連結）
@@ -305,21 +305,21 @@ AgEnD 今天跑在 Linux 與 macOS 上（Windows 上是跑在 WSL 裡，桌面�
 - 程式碼：`src/config-validator.ts:457-460`、`src/office-share-service.ts:6`（quick 通道 429）、`src/public-preview.ts:4-5`。
 - 相關決議與議題：`docs/named-tunnel.md`。
 
-## connections from outside（開放外部連線，僅 alpha）
+## connections from outside（開放外部連線）
 
-`origin/release/2.3.5-alpha`：純網頁艦隊可以對網際網路打開自己——「Allow connections from outside」——外面瀏覽器用驗證器 App 的 TOTP 碼登入（#3008；fleet decision 0471da59）。只要這個開關開著、而且「Only this computer can authorize」關著，這樣登入的瀏覽器就是已驗證的擁有者，與主機操作者相同。
+從 2.4.0 起就在正式版裡：純網頁 Fleet 可以對網際網路打開自己——「Allow connections from outside」——外面瀏覽器用驗證器 App 的 TOTP 碼登入（#3008；fleet decision 0471da59）。只要這個開關開著、而且「Only this computer can authorize」關著，這樣登入的瀏覽器就是已驗證的擁有者，與主機操作者相同。
 
-- 能做什麼（alpha）：不用操作者自己架通道，也能從外面打開儀表板；用驗證器 App 的碼登入，並以已驗證擁有者的身分核准新裝置、登出其他裝置（維護者裁定，#3165）。
-- 不能做什麼：main 上今天不能用——僅 alpha。設定、重新綁定或移除驗證器（各由已登入的管理員自己負責，透過直連進行，不經由連結，外部連線及其開關仍屬於這台電腦）。
+- 能做什麼：不用操作者自己架通道，也能從外面打開儀表板；用驗證器 App 的碼登入，並以已驗證擁有者的身分核准新裝置、登出其他裝置（維護者裁定，#3165）。
+- 不能做什麼：設定、重新綁定或移除驗證器（各由已登入的管理員自己負責，透過直連進行，不經由連結，外部連線及其開關仍屬於這台電腦）。
 - 另（#3486）：還沒登入的瀏覽器可以用某位管理員自己的 App 登入成那位管理員（`/auth/totp`，只帶 6 位數驗證碼——由伺服器判斷是誰的；`TOTP_SIGNIN_OVER_PUBLIC_LINK`）；詳見 SECURITY.zh-TW.md。
-- 程式碼（alpha 分支）：`src/auth-api.ts`（`/auth/totp`）；`src/authority/web-authority.ts`；`src/fleet-manager.ts`（`deviceApprovalOwner`）。
+- 程式碼：`src/auth-api.ts`（`/auth/totp`）；`src/authority/web-authority.ts`；`src/fleet-manager.ts`（`deviceApprovalOwner`）。
 - 相關決議與議題：#3008、#3165、fleet decision 0471da59。
 
 ## web session 與 verified web go-ahead（已驗證的網頁授權）
 
 web session 是登入的瀏覽器（直連儀表板、區網、tailnet，或 opt-in 的連結）。session 要帶上帳號的授權——訊息顯示為 `@web:v`——必須該帳號先在 Discord 或 Telegram 上確認過（#1939）；訪客 session 永遠沒資格。Agent 檢查 `web-verified` 收據，跟 Discord、Telegram 訊息一樣。go-ahead 動作（破壞性、不可逆、花錢、授權類）要有 Discord／Telegram 收據或 `web (verified)` 收據——瀏覽器開著本身什麼都證明不了。
 
-裝置代碼登入（alpha 實驗功能）：在開啟網頁授權的純網頁艦隊上，新裝置會顯示 8 碼代碼，由已驗證的擁有者在已登入的裝置上核准。核准後得到的是一般工作階段——普通的 `@web`，永遠不會帶有核准者的擁有者授權。在純網頁艦隊上，只有已驗證的擁有者可以結束別的工作階段。
+裝置代碼登入：在開啟網頁授權的純網頁 Fleet 上，新裝置會顯示 8 碼代碼，由已驗證的擁有者在已登入的裝置上核准。核准後得到的是一般工作階段——普通的 `@web`，永遠不會帶有核准者的擁有者授權。在純網頁 Fleet 上，只有已驗證的擁有者可以結束別的工作階段。
 
 已登入的網頁帳號即使在瀏覽器還沒驗證前，也能被辨識為聯絡權限的對象。在有聊天連線的艦隊上，主機登入碼不指名聊天帳號。沒有綁定帳號的已核准裝置，也不會繼承核准它的瀏覽器的身分。請使用帳號登入，或受支援的主機登入路徑，不要把儀表板的存取當成帳號辨識。**撤銷網頁授權**會讓該瀏覽器不能再給出 go-ahead，但仍保持登入：它的訊息仍會辨識出帳號，用於聯絡權限。遺失的裝置，請用該裝置的**登出**或**全部登出**，同時結束帳號辨識。它的訊息與回覆按鈕的選擇，在驗證前仍沒有 go-ahead 授權。已知的帳號不等於已核准。來源不明的情況保持不明。舊有的保留來源無法從今天的 session 推論：在目前的流程中，已驗證、負責管理的管理員可以使用發送 Agent 的「權限」→「清除保留的來源」，接受目前的對話為自己的工作。這是明確、有稽核紀錄的重設，不是自動修復。既有的聯絡申請不會被重播。Needs you 的聯絡卡片與被拒絕的聯絡回應，都會指出這條復原路徑。一旦同卡流程開啟，每筆申請改在自己的卡片上決定：**清除保留的來源**不再存在，那個區段改顯示 **保留的來源（歷史）**，先前的清除紀錄保留在「歷史」中。
 

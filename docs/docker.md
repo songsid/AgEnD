@@ -257,7 +257,7 @@ Use any one of these per backend:
 | grok | ✅ | ✅ | ✅ |
 | opencode | ❌ | ✅ | ✅ |
 | opencode2 | ❌ | ✅ | ✅ |
-| antigravity | ❌ | ❌ | ✅ |
+| antigravity | dashboard only | ❌ | ✅ |
 | muse | ❌ | ❌ | ✅ |
 
 The API keys:
