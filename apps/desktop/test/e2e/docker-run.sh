@@ -2,7 +2,10 @@
 # Runs the end-to-end test in a container. Nothing of the test runs on this computer: no fleet, no Electron, no X.
 #
 #   --network none          the container has loopback only: it cannot reach this computer's fleet, or anything else
-#   repository, read-only   mounted at the SAME path as here: AgEnD's bundled Node and tmux are verified by path
+#   built parts, read-only  only what the run reads (the lists below), each at the SAME path as here, because
+#                           AgEnD's bundled Node and tmux are verified by path. Sources, tests, docs, .git and
+#                           .claude are not in the container.
+#   out/e2e, read-write     results, logs and screenshots: the one place on this computer the container can write
 #   no home, no ~/.agend    the container's user has an empty home of its own
 #   --cap-drop ALL, no-new-privileges, 3 GB, 2 CPUs
 #   seccomp=unconfined      Docker's default profile refuses the namespace calls Chromium's own sandbox is built on.
@@ -18,9 +21,22 @@ out="$desktop/out/e2e"
 node="$repo/node_modules/@songsid/agend-node-linux-x64/bin/node"
 image="agend3-desktop-e2e:$(sha256sum "$here/Dockerfile" | cut -c1-12)"
 
-for needed in "$repo/dist/cli.js" "$repo/dist/e2e-isolation.js" "$repo/.agend-tmux.json" "$node" \
+for needed in "$repo/dist/cli.js" "$repo/dist/e2e-isolation.js" "$node" \
               "$desktop/dist/main.cjs" "$desktop/dist-test/test/e2e/harness.js" "$desktop/node_modules/electron/dist/electron"; do
   [ -e "$needed" ] || { echo "missing $needed: build first (see the header of this file)" >&2; exit 2; }
+done
+
+# What the container sees of this computer, all read-only. From the repository: what the published AgEnD package
+# holds (the built CLI, its templates, its launcher, its dependencies) and the receipts its install step wrote.
+# From this folder: the built shell, the built tests, Electron, and the runner.
+mounts=()
+for part in dist templates launcher node_modules package.json .agend-runtime.json .agend-runtime.key .agend-tmux.json; do
+  [ -e "$repo/$part" ] || { echo "missing $repo/$part: run npm ci and npm run build at the repository root" >&2; exit 2; }
+  mounts+=(-v "$repo/$part:$repo/$part:ro")
+done
+for part in dist dist-test node_modules package.json test/e2e/run.mjs; do
+  [ -e "$desktop/$part" ] || { echo "missing $desktop/$part: run npm ci and npm run build in apps/desktop" >&2; exit 2; }
+  mounts+=(-v "$desktop/$part:$desktop/$part:ro")
 done
 
 if ! docker image inspect "$image" >/dev/null 2>&1; then
@@ -41,6 +57,6 @@ exec docker run --rm --init --name "agend3-desktop-e2e-$$" \
   --network none --memory 3g --memory-swap 3g --cpus 2 --pids-limit 2048 \
   --cap-drop ALL --security-opt no-new-privileges --security-opt seccomp=unconfined \
   --shm-size 1g --tmpfs /tmp:exec,mode=1777,size=1500m \
-  -v "$repo:$repo:ro" -v "$out:/out" \
+  "${mounts[@]}" -v "$out:/out" \
   -e AGEND_DESKTOP_E2E_CONTAINER=1 -e LANG=C.UTF-8 -e TERM=dumb \
   -w /home/rig "$image" "$node" "$desktop/test/e2e/run.mjs"

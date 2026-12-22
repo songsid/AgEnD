@@ -92,7 +92,8 @@ npm run test:e2e  # test/e2e/docker-run.sh; results and screenshots in out/e2e/
 
 On the shared development host a container run waits for the coordinator's GO and runs under `agend-lock rig --`.
 
-The container has no network but loopback and none of this computer's home. In it, two scratch fleets go through
+The container has no network but loopback and none of this computer's home. It sees only the built parts the run
+reads, read-only, and can write only to `out/e2e/`. In it, two scratch fleets go through
 AgEnD's scratch-run gate (`src/e2e-isolation.ts`), and the test shows: Start, state and the signed-in dashboard;
 closing the window leaves the fleet running; a new shell finds it and needs no new code; Stop stops that fleet and
 not the other; the window's limits; the refused switches; and that no token or code is in any command line, log,
