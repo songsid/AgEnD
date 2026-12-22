@@ -30,13 +30,18 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '22'
+      # better-sqlite3 ships its Windows binary; with install scripts on, npm ci compiles it instead (no toolchain here).
       - name: Install
-        run: npm ci
+        run: npm ci --ignore-scripts
+      - name: The database opens with the shipped binary
+        run: node -e "const D=require('better-sqlite3');console.log(new D(':memory:').prepare('select sqlite_version() v').get().v)"
       - name: Build
+        id: build
         run: npm run build --script-shell bash
       - name: Unit tests of the Windows host code
         run: npx --no-install vitest run tests/native-windows-host-s426.test.ts --maxWorkers=1
       - name: Start, use, stop and restart a scratch fleet
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:
           OUT: ${{ runner.temp }}/native-windows-check
         run: node scripts/ci/native-windows-fleet-check.mjs
