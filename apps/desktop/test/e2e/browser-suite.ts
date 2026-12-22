@@ -21,6 +21,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { WebSocket } from "ws";
 import { AgentBrowserSession, KEEP_DRAWING_SWITCHES, spawnBrowser } from "../../src/agent-browser/session.js";
+import { browserCommandLineProblems, commandLineText, hasSwitch } from "./command-lines.js";
 import { McpClient, type ToolResult } from "./mcp-client.js";
 
 const run = promisify(execFile);
@@ -75,13 +76,13 @@ function listeningPorts(): number[] {
 const isAlive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
 /** The processes whose command line names this profile folder: the browser and its children. */
-function browserProcesses(profileDir: string): Array<{ pid: number; args: string[] }> {
-  const found: Array<{ pid: number; args: string[] }> = [];
+function browserProcesses(profileDir: string): Array<{ pid: number; line: string }> {
+  const found: Array<{ pid: number; line: string }> = [];
   for (const entry of readdirSync("/proc")) {
     if (!/^[0-9]+$/.test(entry)) continue;
     try {
-      const args = readFileSync(`/proc/${entry}/cmdline`, "utf-8").split("\0").filter(Boolean);
-      if (args.some(arg => arg.includes(profileDir))) found.push({ pid: Number(entry), args });
+      const line = commandLineText(readFileSync(`/proc/${entry}/cmdline`, "utf-8"));
+      if (line.includes(profileDir)) found.push({ pid: Number(entry), line });
     } catch { /* ended meanwhile */ }
   }
   return found;
@@ -191,13 +192,18 @@ export async function runBrowserSuite(env: SuiteEnv): Promise<{ secrets: Record<
     const scoutDoor = remember("scout", scout), mapperDoor = remember("mapper", mapper);
 
     const scoutProcesses = browserProcesses(scout.profileDir);
-    const main = scoutProcesses.find(entry => entry.args.includes("--remote-debugging-pipe"));
+    const main = scoutProcesses.find(entry => hasSwitch(entry.line, "--remote-debugging-pipe") && !hasSwitch(entry.line, "--type"));
+    // One judgement for both suites, on the command line as one text (command-lines.ts): what is wrong is named by
+    // its condition, never by a value.
+    const lineProblems = {
+      scout: browserCommandLineProblems(scoutProcesses.map(entry => entry.line), { profileDir: scout.profileDir, secrets: Object.values(secrets) }),
+      mapper: browserCommandLineProblems(browserProcesses(mapper.profileDir).map(entry => entry.line), { profileDir: mapper.profileDir, secrets: Object.values(secrets) }),
+    };
     check("each agent's browser is a process of its own, the pinned Chromium, started with the pipe and its own profile",
-      main !== undefined && realpathSync(`/proc/${main.pid}/exe`) === realpathSync(env.chromium) && main.args.includes(`--user-data-dir=${scout.profileDir}`)
-      && browserProcesses(mapper.profileDir).some(entry => entry.args.includes("--remote-debugging-pipe")) && scout.profileDir !== mapper.profileDir, { found: scoutProcesses.length });
-    const allArgs = [...scoutProcesses, ...browserProcesses(mapper.profileDir)].flatMap(entry => entry.args);
+      main !== undefined && realpathSync(`/proc/${main.pid}/exe`) === realpathSync(env.chromium) && scout.profileDir !== mapper.profileDir
+      && !lineProblems.scout.some(problem => /pipe|profile|no process/.test(problem)) && !lineProblems.mapper.some(problem => /pipe|profile|no process/.test(problem)), { found: scoutProcesses.length, ...lineProblems });
     check("no browser process has a debugging port, runs without its sandbox, or carries a secret on its command line",
-      allArgs.length > 4 && !allArgs.some(arg => /^--remote-debugging-(port|address)|^--no-sandbox$|^--disable-web-security$/.test(arg)) && !Object.values(secrets).some(secret => allArgs.some(arg => arg.includes(secret))));
+      scoutProcesses.length > 0 && lineProblems.scout.length === 0 && lineProblems.mapper.length === 0, lineProblems);
     const expectedPorts = [...baselinePorts, site.port, local.port, scout.port, mapper.port].sort((a, b) => a - b);
     check("the only listening ports are the two test servers and the two doors: the browsers themselves listen on nothing",
       JSON.stringify(listeningPorts()) === JSON.stringify(expectedPorts), { listening: listeningPorts(), expectedPorts });
@@ -325,10 +331,12 @@ export async function runBrowserSuite(env: SuiteEnv): Promise<{ secrets: Record<
     if (typeof rawOpen === "number") throw new Error(`the open door refused its own secret (${rawOpen})`);
     Object.assign(controlReached, await protocolWays(rawOpen, local, localUrl, fileProbe, seenOpen));
     seenOpen["fileField"] = await fileFieldProbe(rawOpen, site, fileProbe);
+    seenOpen["loadResource"] = await loadResourceProbe(rawOpen, site, fileProbe);
     await rawOpen.close();
     await open.stop();
     const defaultReached = await protocolWays(rawA, local, localUrl, fileProbe, seenA);
     seenA["fileField"] = await fileFieldProbe(rawA, site, fileProbe);
+    seenA["loadResource"] = await loadResourceProbe(rawA, site, fileProbe);
     await rawA.close();
     // The last way (a context with its own proxy settings) only means something where there is a proxy to go around,
     // so it is tried here and not required here.
@@ -371,12 +379,19 @@ export async function runBrowserSuite(env: SuiteEnv): Promise<{ secrets: Record<
     const rawW = await RawCdp.open(wardenDoor);
     if (typeof rawW === "number") throw new Error(`the warden's door refused its own secret (${rawW})`);
     seenW["fileField"] = await fileFieldProbe(rawW, site, fileProbe);
+    seenW["loadResource"] = await loadResourceProbe(rawW, site, fileProbe);
     Object.assign(guardedReached, await protocolWays(rawW, local, localUrl, fileProbe, seenW));
     await rawW.close();
     const through = Object.entries(guardedReached).filter(([, reached]) => reached).map(([way]) => way);
     console.log(`info: address guard experiment: of ${Object.keys(guardedReached).length} ways, these still got through: ${JSON.stringify(through)}`);
     writeFileSync(join(env.out, "address-guard-experiment.json"), JSON.stringify({ openDoor: controlReached, byDefault: defaultReached, withGuard: guardedReached, stillThrough: through,
       notShownEitherWay: Object.keys(guardedReached).filter(way => !controlReached[way]), seenThroughOpenDoor: seenOpen, seenByDefault: seenA, seenWithGuard: seenW }, null, 2));
+    // A third command that takes an address: it fetches a resource for the caller. Whatever the browser itself does
+    // with a file's address there (the open door's record says), the door must refuse it, by default and with the guard.
+    const loads = { openDoor: seenOpen["loadResource"], byDefault: seenA["loadResource"], withGuard: seenW["loadResource"] };
+    console.log(`info: a local file through Network.loadNetworkResource, by protocol command: ${JSON.stringify(loads)}`);
+    check("a command that fetches an address for its caller is refused for a local file, by default and with the guard, and no content comes back",
+      [seenA, seenW].every(seen => { const load = seen["loadResource"] as { load?: string; contentRead?: boolean } | undefined; return load !== undefined && String(load.load).includes("Refused by AgEnD") && load.contentRead === false; }), loads);
     const fields = { openDoor: seenOpen["fileField"], byDefault: seenA["fileField"], withGuard: seenW["fileField"] };
     console.log(`info: a local file through a page's file field, by protocol command (recorded, not required): ${JSON.stringify(fields)}`);
     // An experiment: what it finds is recorded and reported, not a condition of this run. The check is only that
@@ -441,6 +456,30 @@ async function askToolForFile(mcp: McpClient, fileProbe: string): Promise<Record
     // A record only: a tool that does not answer must not end the run.
     return { noAnswer: err instanceof Error ? err.name : "error" };
   }
+}
+
+/**
+ * A command that takes an address and fetches it for the caller (made for the developer tools' source maps). Asked
+ * for a local file: what comes back, and whether the file's content is in it.
+ */
+async function loadResourceProbe(raw: RawCdp, site: Site, fileProbe: string): Promise<Record<string, unknown>> {
+  const created = await raw.send("Target.createTarget", { url: `${site.origin}/second` }, undefined, 8_000);
+  if (created.error !== undefined) return { created: created.error.message, contentRead: false };
+  const attached = await raw.send("Target.attachToTarget", { targetId: created.result?.targetId, flatten: true }, undefined, 5_000);
+  const session = String(attached.result?.sessionId ?? "");
+  await sleep(800);
+  const tree = await raw.send("Page.getFrameTree", {}, session, 5_000);
+  const frameId = ((tree.result?.frameTree as { frame?: { id?: string } } | undefined)?.frame)?.id;
+  const loaded = await raw.send("Network.loadNetworkResource", { frameId, url: `file://${fileProbe}`, options: { disableCache: true, includeCredentials: false } }, session, 8_000);
+  if (loaded.error !== undefined) return { load: loaded.error.message, contentRead: false };
+  const resource = loaded.result?.resource as { success?: boolean; stream?: string; netErrorName?: string } | undefined;
+  let text = "";
+  if (typeof resource?.stream === "string") {
+    const chunk = await raw.send("IO.read", { handle: resource.stream }, session, 5_000);
+    const data = String(chunk.result?.data ?? "");
+    text = chunk.result?.base64Encoded === true ? Buffer.from(data, "base64").toString("utf-8") : data;
+  }
+  return { load: "answered", success: resource?.success === true, netError: resource?.netErrorName ?? "", contentRead: text.includes("FILE-PROBE-MARK"), text: text.slice(0, 60) };
 }
 
 /**

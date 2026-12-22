@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { isFileUrl, judgeCommand as judge, judgeUrl } from "../../src/agent-browser/cdp-filter.js";
+import { isFileUrl, judgeCommand as judge, judgeUrl, namesLocalFile } from "../../src/agent-browser/cdp-filter.js";
 import { privateAddressReason } from "../../src/agent-browser/net-guard.js";
 
 test("addresses of this computer, the local network and the reserved ranges are private", () => {
@@ -84,4 +84,40 @@ test("always, guard or no guard: a command that names a local file is refused, a
   assert.equal(judge("Target.createBrowserContext", { proxyServer: "direct://" }).allowed, true);
   assert.equal(judge("Page.navigate", { url: 5 }).allowed, true, "not a text: the browser refuses it itself");
   assert.equal(judge("Runtime.evaluate", { expression: 'location = "file:///etc/passwd"' }).allowed, true, "a page's own navigation names no address in a command: the browser refuses that one itself");
+});
+
+test("no command may carry a local file's address, in any parameter that holds an address, at any depth", () => {
+  const FILE = "file:///etc/passwd";
+  const refused: Array<[string, unknown]> = [
+    ["Network.loadNetworkResource", { frameId: "F", url: FILE, options: { disableCache: true, includeCredentials: false } }],
+    ["Fetch.continueRequest", { requestId: "R", url: FILE }],
+    ["Network.setCookie", { name: "a", value: "b", url: "FILE:///etc/passwd" }],
+    ["Network.setBlockedURLs", { urls: ["https://example.org/*", FILE] }],
+    ["Page.addCompilationCache", { url: `view-source:${FILE}`, data: "AA==" }],
+    ["Some.futureCommand", { target: { documentURL: FILE } }],
+    ["Some.futureCommand", { list: [{ inner: [{ baseUrl: FILE }] }] }],
+    ["Some.futureCommand", { URL: FILE }],
+  ];
+  for (const [method, params] of refused) {
+    assert.equal(namesLocalFile(params), true, method);
+    assert.deepEqual(judge(method, params), { allowed: false, reason: "file:// addresses are not opened in the agent browser" }, method);
+    assert.equal(judge(method, params, {}).allowed, false, `${method} with the guard`);
+  }
+  // Text that is not an address is not looked at: a script may mention a file, and so may a header or a selector.
+  const passed: Array<[string, unknown]> = [
+    ["Runtime.evaluate", { expression: `fetch("${FILE}")` }],
+    ["Page.addScriptToEvaluateOnNewDocument", { source: `location = "${FILE}"` }],
+    ["Runtime.callFunctionOn", { functionDeclaration: "function(){}", arguments: [{ value: FILE }] }],
+    ["Input.insertText", { text: FILE }],
+    ["Network.loadNetworkResource", { frameId: "F", url: "https://example.org/a.map", options: { disableCache: true, includeCredentials: false } }],
+    ["Network.setBlockedURLs", { urls: ["*://ads.example/*"] }],
+    ["DOM.setFileInputFiles", { files: ["/etc/passwd"], nodeId: 7 }],
+    ["Browser.getVersion", undefined], ["Page.reload", {}], ["Page.navigate", null], ["Page.navigate", { url: 5 }],
+  ];
+  for (const [method, params] of passed) assert.equal(judge(method, params).allowed, true, method);
+  // Nested deeper than any real command: refused, not waved through.
+  let deep: unknown = { url: "https://example.org/" };
+  for (let i = 0; i < 40; i += 1) deep = { next: deep };
+  assert.equal(namesLocalFile(deep), true);
+  assert.equal(judge("Some.futureCommand", deep).allowed, false);
 });

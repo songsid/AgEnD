@@ -29,6 +29,7 @@ import { app, BrowserWindow, clipboard, session, webContents } from "electron";
 import { BAR_HEIGHT, REASON_HEIGHT, SHELL_PAGE, dashboardPartition, registerShellScheme, startShell, type RunningShell } from "../../src/app.js";
 import { loadShellConfig } from "../../src/config.js";
 import { RuntimeError, type DaemonRuntime } from "../../src/daemon-runtime.js";
+import { browserCommandLineProblems, commandLineText, hasSwitchValue } from "./command-lines.js";
 import { reasonRowProblems } from "./layout-checks.js";
 
 const run = promisify(execFile);
@@ -384,13 +385,14 @@ async function main(): Promise<void> {
     const turn = (agent: string): Promise<void> => inShell(`document.querySelector('.browser-row[data-agent="${agent}"] .browser-turn').click()`);
     const stateOf = (agent: string, wanted: string, ms: number): Promise<Row | undefined> => waitFor(`${agent}'s browser to be ${wanted}`, () => rowOf(agent), row => row?.state === wanted, ms);
     /** The processes whose command line names this agent's folder: its browser and that browser's children. */
-    const processesOf = (agent: string): string[][] => {
-      const found: string[][] = [];
+    /** Each as one text: see command-lines.ts for why whole arguments cannot be compared. */
+    const processesOf = (agent: string): string[] => {
+      const found: string[] = [];
       for (const entry of readdirSync("/proc")) {
         if (!/^[0-9]+$/.test(entry)) continue;
         try {
-          const args = readFileSync(`/proc/${entry}/cmdline`, "utf-8").split("\0").filter(Boolean);
-          if (args.some(arg => arg.includes(`${join(dataDir, agent)}/`))) found.push(args);
+          const line = commandLineText(readFileSync(`/proc/${entry}/cmdline`, "utf-8"));
+          if (line.includes(`${join(dataDir, agent)}/`)) found.push(line);
         } catch { /* it ended */ }
       }
       return found;
@@ -441,20 +443,15 @@ async function main(): Promise<void> {
     const on = await stateOf("scratch-one", "on", 60_000);
     const file = on?.path ?? "";
     const first = readConfig(file);
-    const found = processesOf("scratch-one");
-    const everyArg = found.flat();
-    // What each process looks like, without its long arguments: kept with the result, for a failure to explain itself.
-    const shapes = found.map(args => args.slice(0, 4).map(arg => arg.replace(/=.*/, "=…").slice(0, 60)));
-    check("after a yes the agent's browser is on, with its own profile and its sandbox, and no secret or debugging port in any command line",
-      counts.browserConfirms === 2 && found.length > 0 && everyArg.some(arg => arg === `--user-data-dir=${join(dataDir, "scratch-one", "profile")}`)
-      && !everyArg.some(arg => arg.startsWith("--remote-debugging-port") || arg === "--no-sandbox" || arg.includes(first.secret)), { confirms: counts.browserConfirms, processes: found.length, shapes });
+    // What is wrong is named by its condition, never by a value (command-lines.ts, tried in the unit tests on both
+    // forms a command line can have).
+    const lineProblems = browserCommandLineProblems(processesOf("scratch-one"), { profileDir: join(dataDir, "scratch-one", "profile"), secrets: browserSecrets });
+    check("after a yes the agent's browser is on: one process on the pipe with its own profile and its sandbox, and no secret or debugging port in any command line",
+      counts.browserConfirms === 2 && lineProblems.length === 0, { confirms: counts.browserConfirms, problems: lineProblems });
     // The browser itself listens on nothing: the one new port is the door's, the one the config file names.
     const newPorts = listeningPorts().filter(port => !portsBefore.includes(port));
     check("turning a browser on opens exactly one port on this computer: the door named in the config file",
       newPorts.length === 1 && first.endpoint.startsWith(`ws://127.0.0.1:${newPorts[0]}/`), { newPorts, door: first.endpoint.replace(/^(ws:\/\/127\.0\.0\.1:[0-9]+)\/.*/, "$1") });
-    // In container run 4 no process showed the pipe switch as an argument of its own, for a reason that run did not
-    // record. What is seen is written down here; the port check above is what shows there is no debugging port.
-    console.log(`info: browser panel: processes of the agent's browser with --remote-debugging-pipe as an argument: ${found.filter(args => args.includes("--remote-debugging-pipe")).length} of ${found.length} ${JSON.stringify(shapes)}`);
     check("its config file is in this agent's folder, its owner's alone, and names a door on this computer with a secret",
       file.startsWith(`${join(dataDir, "scratch-one")}/`) && first.mode === 0o600 && /^ws:\/\/127\.0\.0\.1:[0-9]+\//.test(first.endpoint) && /^[A-Za-z0-9_-]{43}$/.test(first.secret), { file, mode: first.mode.toString(8) });
     check("the row shows the file, how to use it, and that the agent's tool must be restarted after Off and On",
@@ -493,7 +490,7 @@ async function main(): Promise<void> {
     const other = await stateOf("scratch-two", "on", 60_000);
     const otherConfig = readConfig(other?.path ?? "");
     check("the second agent is asked about by itself, and gets a browser, a door and a secret of its own",
-      counts.browserConfirms === 3 && otherConfig.secret !== second.secret && otherConfig.endpoint !== second.endpoint && processesOf("scratch-two").some(args => args.includes(`--user-data-dir=${join(dataDir, "scratch-two", "profile")}`)));
+      counts.browserConfirms === 3 && otherConfig.secret !== second.secret && otherConfig.endpoint !== second.endpoint && browserCommandLineProblems(processesOf("scratch-two"), { profileDir: join(dataDir, "scratch-two", "profile"), secrets: browserSecrets }).length === 0);
     await turn("scratch-one");
     await stateOf("scratch-one", "off", 30_000);
     await gone("scratch-one", 20_000);

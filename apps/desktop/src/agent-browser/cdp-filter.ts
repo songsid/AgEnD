@@ -40,6 +40,27 @@ export function isFileUrl(url: string): boolean {
 
 const NO_FILES = "file:// addresses are not opened in the agent browser";
 
+/** How deep a command's parameters are looked into. No command of the protocol nests anywhere near this. */
+const MAX_DEPTH = 16;
+
+/**
+ * Whether any parameter of a command that holds an address is a local file's, at any depth. "Holds an address" is
+ * told by the parameter's name: one with "url" in it, in any case (`url`, `urls`, `documentURL`, `baseURL`). So a
+ * command added to the protocol later is covered without being named here. Text under any other name is not an
+ * address and is not looked at: a script (`expression`, `source`) may mention `file:` freely, and what a page's own
+ * script may reach is the browser's to refuse. Parameters nested deeper than any real command is refused too.
+ */
+export function namesLocalFile(params: unknown): boolean {
+  const look = (value: unknown, isAddress: boolean, depth: number): boolean => {
+    if (typeof value === "string") return isAddress && isFileUrl(value);
+    if (typeof value !== "object" || value === null) return false;
+    if (depth >= MAX_DEPTH) return true;
+    if (Array.isArray(value)) return value.some(item => look(item, isAddress, depth + 1));
+    return Object.entries(value).some(([name, inner]) => look(inner, /url/i.test(name), depth + 1));
+  };
+  return look(params, false, 0);
+}
+
 const ALLOW: CommandVerdict = { allowed: true };
 const refuse = (reason: string): CommandVerdict => ({ allowed: false, reason });
 
@@ -76,17 +97,16 @@ export function judgeUrl(url: string, options: FilterOptions = {}): CommandVerdi
 
 /**
  * Whether a protocol command from the agent's client is passed on to the browser.
- * Without `options` only local files are refused, which is how the app runs. With `options` the whole experiment
- * applies: private addresses too, and a context with its own proxy settings.
+ * Without `options` only local files are refused, which is how the app runs: no command may carry a `file:` address,
+ * in any parameter that holds one. With `options` the whole experiment applies as well: private addresses in the
+ * commands that say where the browser goes, and a context with its own proxy settings.
  */
 export function judgeCommand(method: string, params: unknown, options?: FilterOptions): CommandVerdict {
   const fields = typeof params === "object" && params !== null ? params as Record<string, unknown> : {};
-  if (NAVIGATING.has(method)) {
-    if (typeof fields.url !== "string") return ALLOW;
-    if (isFileUrl(fields.url)) return refuse(options === undefined ? NO_FILES : `${NO_FILES} (only http and https)`);
-    return options === undefined ? ALLOW : judgeUrl(fields.url, options);
-  }
+  // Always, for every command, whatever it is called: no address in it may be a local file's.
+  if (namesLocalFile(params)) return refuse(options === undefined ? NO_FILES : `${NO_FILES} (only http and https)`);
   if (options === undefined) return ALLOW;
+  if (NAVIGATING.has(method)) return typeof fields.url === "string" ? judgeUrl(fields.url, options) : ALLOW;
   if (method === "Target.createBrowserContext") {
     // A new context may bring its own proxy settings, which would take it around the forward proxy.
     if (fields.proxyServer !== undefined || fields.proxyBypassList !== undefined) return refuse("a browser context with its own proxy settings is not allowed in the agent browser");
