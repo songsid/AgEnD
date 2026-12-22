@@ -140,7 +140,7 @@ AgEnD 2.5 is about doing more in one chat while keeping your work safe. You can 
 There's no **Go back** from 2.4.x to 2.5, so going back means restoring the backup you took before upgrading.
 
 1. Stop the Fleet (and the Hub, if you run one).
-2. Reinstall the 2.4 version you came from, for example `npm install -g @songsid/agend@2.4.6`.
+2. Reinstall the 2.4 version you came from, for example `npm install -g --allow-scripts=@songsid/agend @songsid/agend@2.4.6`.
 3. Put your `~/.agend` backup back. A Hub host must restore its backup too: 2.4.x refuses the 2.5 Hub database.
 4. Start the Fleet, and enter again any secrets you added or changed since the upgrade.
 

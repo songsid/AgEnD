@@ -255,7 +255,7 @@ Use any one of these per backend:
 | kiro-cli | ✅ | ❌ | ✅ |
 | grok | ✅ | ✅ | ✅ |
 | opencode | ❌ | ✅ | ✅ |
-| antigravity | ❌ | ❌ | ✅ |
+| antigravity | dashboard only | ❌ | ✅ |
 | muse | ❌ | ❌ | ✅ |
 
 The API keys:

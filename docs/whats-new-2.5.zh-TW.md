@@ -140,7 +140,7 @@ AgEnD 2.5 重點在於一個聊天裡能做更多事，同時讓你的工作更�
 從 2.4.x 升到 2.5 沒有「退回」，要回去只能還原升級前的備份。
 
 1. 停止 Fleet（有執行 Hub 的話也要停止）。
-2. 重新安裝你原本的 2.4 版本，例如 `npm install -g @songsid/agend@2.4.6`。
+2. 重新安裝你原本的 2.4 版本，例如 `npm install -g --allow-scripts=@songsid/agend @songsid/agend@2.4.6`。
 3. 放回 `~/.agend` 的備份。Hub 主機也必須還原它的備份：2.4.x 會拒絕開啟 2.5 的 Hub 資料庫。
 4. 啟動 Fleet，並重新輸入升級後新增或變更的機密。
 

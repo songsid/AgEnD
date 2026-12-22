@@ -342,7 +342,7 @@ templates:
 | `reread_soul_after_compact` | boolean | `false` | 這個 Agent 的對話被壓縮後，AgEnD 會請它先讀 soul.md 再繼續（只在它有 soul.md 時）。AgEnD 看不到某些 CLI 自己壓縮對話，這時只有從 AgEnD 送出 `/compact` 後才會提醒。只能設在個別 instance，放在 `defaults` 會報錯。網頁儀表板上是 Agent「工具與模式」裡的「壓縮對話後讀 soul.md」。 |
 | `dashboard` | object | 允許（`appearance` 除外） | 在 `tool_set` 之外，這個 instance 能在 dashboard 上用哪些功能：`appearance`（自己的外觀：主題、圖片、小工具、背景效果、特效、mod 提案；設成 `true` 才開啟，開啟後 Agent 有一個 `web_appearance` 工具）、`task_board`（`task` 工具）、`web_settings`（替人改設定 → 外觀）；Office 改用獨立的 `office_access` 設定。設成 `false` 就關掉：每次呼叫都會被拒絕並說明原因（不用重啟），agent 的工具清單也會立刻拿掉（它的 MCP server 會跟著 fleet.yaml）；沒有任務看板的 agent，啟動說明也不再叫它用看板；重新打開時會通知那個 agent。關閉任務看板的 agent 不能被派卡：不論從 dashboard 還是由其他 agent 指派，看板都不接受它成為卡片（或 `task` 工具任務）的新負責人，dashboard 的負責人選單也會把它反灰；它也收不到任務看板通知。它原本就有的卡片仍保留在它名下。**新的 fleet**（`agend init`、`agend quickstart`、設定頁）不會寫任務看板的設定，所以看板是開的（舊版會寫入 `defaults.dashboard.task_board: false`）。既有的 fleet.yaml 不會被改寫，裡面明寫的 `false` 照舊。某個 instance 的看板關閉時：Tasks 頁會點名並說明去哪裡打開，卡片的留言框會說這則留言叫不醒它，用 `#` 引用卡片送給它時，聊天會說明沒有把卡片交給它。`defaults.dashboard` 套用到所有 instance；instance 自己的設定會逐項合併（例如 `dashboard: { task_board: false }`）。設定頁：agent 對話框 → 進階 → Dashboard 權限，以及 Agent 共用設定。關閉立即生效；打開要先確認。 |
 | `office_access` | boolean | `false` | 允許這個 agent 使用 `office_view`、`office_set`。繼承 `defaults.office_access`，只有 `true` 才開啟。設定頁仍放在 Dashboard 權限；開啟須確認，關閉立即拒絕呼叫並移除工具。修改預設值會立即更新繼承該設定的 agent；個別設定仍優先。獨立存放，讓 2.3.1、2.2.6 能驗證此設定檔並忽略 Office。既有 `dashboard.office` 會在啟動或接受重新載入時保留 `.bak` 備份後轉換；設定頁只寫入新欄位。 |
-| `office_pack_access` | boolean | `false` | 允許這個 agent 修改辦公室畫面的外觀包（全 fleet 都看得到）：`office_pack_check`、`office_pack_upload`、`office_pack_delete`、`office_pack_restore`、`office_pack_list`、`office_set_style`（#2692；見[讓 agent 管理外觀包](office.zh-TW.md#讓-agent-管理外觀包)）。和 `office_access` 分開的獨立開關；繼承 `defaults.office_pack_access`；沒設成 true 就是關閉。在設定的 Dashboard 權限中顯示（**辦公室外觀包**）。打開需要確認；關閉會立即拒絕呼叫並移除工具。和 `office_access` 一樣存在 `dashboard` 之外，讓 2.3.1 與 2.2.6 接受這份 YAML 並忽略它；過渡用的 `dashboard.office_packs` 會被搬到這裡。agent 外觀包變更的核准模式（直接套用，或先要 fleet 管理員核准——預設）在辦公室頁面選擇，存在外觀包旁邊（`web-office-skins/.agent-changes.json`），不在 fleet.yaml；上限：每個 agent 每小時 20 批、200 MiB，外觀包連同上一版在磁碟上共 640 MiB。 |
+| `office_pack_access` | boolean | `false` | 允許這個 agent 修改辦公室畫面的外觀包（全 fleet 都看得到）：`office_pack_check`、`office_pack_upload`、`office_pack_delete`、`office_pack_restore`、`office_pack_list`、`office_set_style`（#2692；見[讓 agent 管理外觀包](office.zh-TW.md#讓-agent-管理外觀包)）。和 `office_access` 分開的獨立開關；繼承 `defaults.office_pack_access`；沒設成 true 就是關閉。在設定的 Dashboard 權限中顯示（**辦公室外觀包**）。打開需要確認；關閉會立即拒絕呼叫並移除工具。和 `office_access` 一樣存在 `dashboard` 之外，讓 2.3.1 與 2.2.6 接受這份 YAML 並忽略它；過渡用的 `dashboard.office_packs` 會被搬到這裡。agent 外觀包變更的核准模式（直接套用，或先要 fleet 管理員核准——預設）在辦公室頁面選擇，存在外觀包旁邊（`web-office-skins/.agent-changes.json`），不在 fleet.yaml；上限：每個 agent 每小時 20 批、200 MiB，外觀包連同上一版在磁碟上共 1344 MiB。 |
 | `board_cards_at_once` | number | `1` | 別人交辦給這個 instance 的看板卡，最多能同時有幾張在進行中；到上限時再認領會被擋下。必須是至少 1 的整數。instance 開給自己的卡不算。需要同時做好幾張交辦卡的角色（例如 reviewer）可以調高。每次認領時讀取，立即生效。見 [features](features.zh-TW.md#在網頁上fleet--tasks)。 |
 | `lightweight` | boolean | `false` | 跳過 transcript monitor、context guardian 等非必要子系統 |
 | `pre_task_command` | string | — | 每次使用者訊息之前貼入的原始命令 |
@@ -581,7 +581,7 @@ instances:
 
 可從「設定 → AI 帳號與金鑰 → 帳號」選擇具名帳號並連接。若該帳號提供終端機流程，也可使用以下指令。
 
-Kiro CLI、Codex 與 Claude Code 支援 `backend_options.<backend>.credential_profile`，選擇與預設
+Kiro CLI、Codex、Claude Code 與 Antigravity 支援 `backend_options.<backend>.credential_profile`，選擇與預設
 共用登入分開的帳號。其他 backend 尚未實作，設定後會警告此選項被忽略。
 名稱必須符合 `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`；可放在 instance 或 defaults：
 
@@ -668,8 +668,8 @@ CLAUDE_CONFIG_DIR=~/.agend/credential-profiles/claude-code/work claude auth logi
 ```
 
 登入成功後，AgEnD 只喚醒或重啟使用該登入的 instance：profile 登入不會動到使用預設登入的
-instance，反之亦然。Kiro 與 Codex 的 profile 仍要在主機上登入：`/login kiro-cli work`
-會回覆要在主機執行的完整指令。
+instance，反之亦然。Kiro 與 Codex 的 profile 也用同樣的方式登入：`/login kiro-cli work` 或 `/login codex work`。
+`/login` 不能登入 Antigravity：請到「設定 → AI 帳號與金鑰」，在該帳號按「連接」（需要 Antigravity 1.5.0 以上）。
 
 Claude Code profile 是一個獨立的 `CLAUDE_CONFIG_DIR`。登入、帳號、各專案的信任設定、
 `settings.json` 與所有對話（`projects/`、`sessions/`、`history.jsonl`）都屬於該 profile。

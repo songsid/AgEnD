@@ -49,14 +49,9 @@ documentation. Details are in the CHANGELOG release sections.
   See [What's new in 2.4](whats-new-2.4.md).
 - 2.5: sub-topics, quick replies, encrypted agent secrets, a Needs you that
   remembers what you've seen, each agent's CLI on screen, a faster Hub,
-  external agents (Orca, herdr) in Hub rooms, and optional trial updates with
-  Go back. See [What's new in 2.5](whats-new-2.5.md).
-
-## Later (planned direction, subject to change)
-
-- Review comments on the diff in Files & changes.
-
-No dates.
+  external agents (Orca, herdr) in Hub rooms, review comments on the diff in
+  Files & changes, and optional trial updates with Go back. See
+  [What's new in 2.5](whats-new-2.5.md).
 
 ---
 

@@ -44,14 +44,8 @@ quickstart、Mirror Topic、完整繁體中文文件。細節見 CHANGELOG 各�
   Windows Runtime 與 AgEnD 連接器。見 [2.4 更新重點](whats-new-2.4.zh-TW.md)。
 - 2.5：子主題、常用訊息、加密的 Agent 機密、記得你看過什麼的「等你處理」、
   畫面上看得到每個 Agent 的 CLI、更快的 Hub、Hub 房間裡的外部 Agent
-  （Orca、herdr），以及選用的試運行更新與退回。見
-  [2.5 更新重點](whats-new-2.5.zh-TW.md)。
-
-## 更遠的事（規劃方向，可能變動）
-
-- 在「檔案與變更」的差異上留審閱留言。
-
-不排日期。
+  （Orca、herdr）、在「檔案與變更」的差異上留審閱留言，以及選用的試運行
+  更新與退回。見 [2.5 更新重點](whats-new-2.5.zh-TW.md)。
 
 ---
 

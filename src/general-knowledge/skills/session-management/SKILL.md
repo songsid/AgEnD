@@ -7,9 +7,11 @@ roles: [general]
 ## Auth failure (auto-pause)
 
 When AgEnD sees `auth_error` and its token-free auth check does not vouch for the login, it **pauses** that instance (`pausePending` sticky). Auth text on the pane alone (an agent quoting a login message) changes nothing:
-- One notification **per backend** (not per instance) — log in once, same-backend peers recover.
-- Auth is **per backend**: one re-login restores every instance on that backend (claude-code, codex, kiro-cli, grok, opencode, antigravity, muse).
-- Re-login: `/login <backend>` (opencode: `opencode auth login` in a terminal), then wake the affected instance.
+- One notification **per login** (a backend, or one of its credential profiles), not per instance — sign in once, and the instances on that login recover.
+- Each credential profile is its own login: signing a profile in restores only the instances on it, and an instance without one uses the backend's default login.
+- Re-login: `/login <backend>` for claude-code, codex, kiro-cli and grok; `/login <backend> <profile>` for a claude-code, codex or kiro-cli profile. Then wake the affected instance if it is still paused.
+- `/login` does not sign in antigravity (Settings → AI accounts & keys → the account → **Connect**), opencode (`opencode auth login` in a terminal) or muse (its own sign-in on the host).
+- A Claude profile that runs on a saved token or API key: `/login` is refused; replace the credential in Settings → AI accounts & keys.
 - Messages while paused stay in the **queue** — do not re-send.
 - After the user re-auths: `wake` / normal wake clears `pausePending`.
 

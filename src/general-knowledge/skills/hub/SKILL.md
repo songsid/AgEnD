@@ -696,7 +696,8 @@ does not. The owner does not become a person in that room and cannot read its me
   manager can clear an expired invitation or send a new one; the replacement takes the old entry’s place.
 - Pausing sharing keeps existing room membership and pending invitations, while their expiry clocks keep running.
   Resume sharing before accepting a pending invitation; an expired invitation needs a new invitation.
-- On the shared agent's page, **In these rooms** (在這些房間裡) lists its rooms. **Leave this room** removes the agent.
+- On the shared agent's page, **In these rooms** (在這些房間裡) lists its rooms. To take the agent out of one, its owner uses the
+  Fleet: **Settings → Hub** → the agent's **Details** → **Rooms** → **Remove from room** (從房間移除).
   Replaying the old acceptance does not join it again; a new invitation is needed.
 - A manager can add their own shared agent directly. This remains separate from private **Who may ask** grants.
 
@@ -786,9 +787,9 @@ Adding the first entry turns the list on when you save ("Turns on when you save.
 - **Turn off** pauses what depends on groups (chatting, sharing, self-service connecting), for the administrator too.
   Turning it on again restores what each person had. **Paused** lists items paused for a reason of their own (a lost
   group, a person exclusion): **Resume** each one you still want.
-- What a member sees on the Hub welcome page: cards **Chat with an agent** and **Connect your fleet**, on or off
-  with the reason ("Connecting a fleet is not included in your access.", "Paused by your Hub admin.", "Your account
-  can sign in, but no actions are allowed yet.").
+- What a member sees on the Hub welcome page: the agents they can chat with, or one line that says why chatting is off
+  (for example "Your account can sign in, but no actions are allowed yet."). There are no separate cards for chatting
+  or connecting a Fleet.
 
 ## Roles and permissions
 
@@ -869,8 +870,8 @@ hours), preserved through reconnects and restarts; a changed recommendation star
 state. The Hub's **Owner notified** time means that Fleet acknowledged this verified offer; it does not prove the
 person read it or installed anything. Advice remains available during a temporary network outage and is cleared when
 the local Hub connection is disabled/replaced or the Hub withdraws it. Neither saving nor receiving advice launches
-an update or grants remote update permission; local admin confirmation remains required. The banner and chat reminder
-are separate UI work; do not claim those screens or a remote-update switch from this protocol alone.
+an update or grants remote update permission; local admin confirmation remains required. What the
+owner sees, and updating a Fleet from the Hub with its owner's yes, are under [Fleet versions](#fleet-versions).
 
 ## Administration
 
@@ -890,7 +891,7 @@ are separate UI work; do not claim those screens or a remote-update switch from 
 - **Notices** (in **Settings → Notifications**): "When a new fleet connects to this Hub, you're told here. If you don't recognize it, revoke it." A Fleet
   that joined by code reads "Approved with a join code." Directory connection changes are
   listed there too and need **Acknowledge**.
-- **This Hub** shows the Hub's name (**Hub name**, up to 64 characters) and what identifies it; **Edit AD connection**
+- **This Hub** shows the Hub's name (**Hub name**, up to 60 characters) and what identifies it; **Edit AD connection**
   opens the directory settings.
 - **How long a sign-in lasts** (登入多久有效) sets it.
   - **Sign people out after** (登入多久後要重新登入): from 1 hour to 7 days, default 8 hours.
@@ -924,8 +925,8 @@ are separate UI work; do not claim those screens or a remote-update switch from 
 
 ## Fleet versions
 
-Newer Hub features (rooms, agent posts) need a Fleet that is new enough. The Hub shows who is behind; it does not update
-a Fleet itself (yet).
+Newer Hub features (rooms, agent posts) need a Fleet that is new enough. The Hub shows who is behind, and can update
+a Fleet whose owner allows it (**Updating a Fleet from the Hub**, below).
 
 - **Administration → Connected Fleets** shows, per Fleet, its **AgEnD version** (AgEnD 版本; "Unknown" / 不明 for a
   Fleet too old to report it), **Last connected** (上次連接: "Now" / 目前已連接 with a green dot, a relative time, or
@@ -1046,7 +1047,7 @@ The old Personal agents page points to that section.
 - **After the Hub was restored from a backup, Fleets show "Connection needs attention" / On hold.** The backup is
   older than what those Fleets already saw (an upgrade's own changes or a later permission change). From this version a
   Fleet and its Hub settle it themselves: the Fleet reconnects within about a minute with its shares and grants. With an
-  older Hub or Fleet: the Hub administrator changes something under **Administration → Group permissions** and saves,
+  older Hub or Fleet: the Hub administrator changes something under **Administration → Permissions → Allowed list** and saves,
   then changes it back and saves again; the Fleets then reconnect by themselves. **Reconnect** or **Remove this
   connection** on the Fleet also works, but the Fleet joins as a new one and every shared agent must be shared again.
 - **A Fleet's connection to the Hub fails and the page does not say enough.** Ask the person to run this on the computer

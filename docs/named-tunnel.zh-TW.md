@@ -147,10 +147,11 @@ web:
 頁。登入仍需只會私下送給管理員的單次登入碼，而且每次經由連結登入都會像
 以前一樣在 General 公告。
 
-**透過連結授權瀏覽器（#2453），需自行開啟。**
-`web.verified_authority.named_link: true` 讓透過你的網域登入的瀏覽器也能使用
-**授權此瀏覽器**（見 web-dashboard：agent 看到的是誰）。
-- **預設關閉。** 開啟時需在 General 或這台電腦上確認。
+**透過連結授權瀏覽器（#2453）。**
+透過你的網域登入的瀏覽器也能使用**授權此瀏覽器**（見 web-dashboard：agent
+看到的是誰）。
+- **預設開啟。** 設定 `web.verified_authority.named_link: false` 可關閉。之後要再開啟，
+  需要 fleet 管理員確認。
 - **只認這個確切的網域。** Quick tunnel 另有自己的選項 `quick_link`
   （見 web-dashboard）。
 - **授權隨連結結束：** 按「關閉」、`/web revoke`、到期、重新啟動
