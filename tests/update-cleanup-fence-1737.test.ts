@@ -63,7 +63,7 @@ async function completion(fm:any, adapter:any, pending:any, resume=true){
  const progress=new RestartProgress(2,pending.startedAt,fm.logger,{mode:"update"});
  if(resume)await progress.resume({adapter,chatId:"c"},pending.progress.target.messageId);
  const context=createContext({fm,fleet:fm.fleetConfig,topicMode:true,pendingUpdateProgress:pending,pendingProgressOperation:"update",
- startupProgress:progress,progressStart:Promise.resolve(true),updateMarkerIdentity,updateReceiptOf,formatRestartProgressCompletion,t:()=>"fleet ready",Date,
+ startupProgress:progress,progressStart:Promise.resolve(true),ended:()=>false,updateMarkerIdentity,updateReceiptOf,formatRestartProgressCompletion,t:()=>"fleet ready",Date,
  load:async(name:string)=>{if(name!=="node:module")throw Error("unexpected inert import");return {createRequire:()=>()=>({version:"2.2.1"})};}});
  const js=ts.transpileModule(`(async function(){ ${script} }).call(fm)`,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText
  .replaceAll("import.meta.url","'file:///inert/compiled.js'").replaceAll("import(","load(").replaceAll("export {};","");

@@ -600,6 +600,83 @@ describe("a stop that begins during startup (M-5238)", () => {
     expect(finish).not.toHaveBeenCalled(); expect(abandon).toHaveBeenCalled();
   });
 
+  // The last steps, for both ways a start ends: a stop, and a newer start that took over (it says ready itself, later).
+  for (const how of ["a stop", "a newer start"] as const) for (const at of ["the ready line is made", "the final message is delivered", "the fallback line is delivered"] as const)
+    it(`${how} as ${at}: nothing later is said, armed or opened for the old start`, async () => {
+      const { fm, boot, release } = await heldBoot();
+      const { RestartProgress } = await import("../src/restart-progress.js");
+      const w = watch(fm), next = deferred(), link = vi.spyOn(fm, "startPublicLinkAutoOpen"), cleanup = vi.spyOn(fm, "armCleanupWatch").mockImplementation(() => {});
+      vi.spyOn(fm, "updateCleanupAtCompletion").mockReturnValue({ watch: {} });
+      let other: Promise<void> | undefined;
+      const now = () => {
+        if (other) return;
+        link.mockClear();
+        if (how === "a stop") { other = fm.stopAll(); return; }
+        vi.spyOn(fm, "startAllWithinDeadline").mockImplementation(async () => { await next.promise; fm.startupComplete = true; });
+        other = fm.startAll(fm.configPath);
+      };
+      const finish = vi.spyOn(RestartProgress.prototype, "finish").mockImplementation(async () => { if (at === "the final message is delivered") now(); return false; });
+      vi.mocked(fm.sendFleetStartCompletionFallback).mockImplementation(async () => { if (at === "the fallback line is delivered") now(); return true; });
+      const names = fm.configuredStartupInstanceNames.bind(fm);
+      vi.spyOn(fm, "configuredStartupInstanceNames").mockImplementation((...args: unknown[]) => {
+        if (at === "the ready line is made" && vi.mocked(fm.topicArchiver.startPoller).mock.calls.length) queueMicrotask(now);
+        return names(...args);
+      });
+      release(); await boot;
+      const reached = ["the ready line is made", "the final message is delivered", "the fallback line is delivered"].indexOf(at);
+      expect(other, "it did land there").toBeDefined();
+      expect([finish.mock.calls.length, cleanup.mock.calls.length, vi.mocked(fm.sendFleetStartCompletionFallback).mock.calls.length, link.mock.calls.length])
+        .toEqual([reached >= 1 ? 1 : 0, reached === 2 ? 1 : 0, reached === 2 ? 1 : 0, 0]);
+      expect([calls.notify.includes("READY=1"), w.finish.mock.calls.length, fm.startupComplete]).toEqual([false, 0, false]);
+      next.resolve(); await other;
+    });
+
+  for (const how of ["a stop", "a newer start"] as const) it(`${how} ends the old start's progress message at once, while that start still waits`, async () => {
+    const { fm, boot, releaseGeneral, workerEntered, releaseWorker } = await heldBoot();
+    releaseGeneral(); await workerEntered;
+    const { RestartProgress } = await import("../src/restart-progress.js");
+    const edits: string[] = [], log: any = { info() {}, warn() {}, debug() {}, error() {} };
+    const progress: any = new RestartProgress(10, Date.now(), log);
+    await progress.start({ adapter: { sendText: async () => ({ messageId: "1" }), editMessage: async (_c: string, _m: string, text: string) => { edits.push(text); } }, chatId: "c" });
+    expect(progress.updateTimer, "it would edit every 30 seconds").not.toBeNull();
+    fm.startupProgress = progress;
+    const next = deferred();
+    if (how === "a newer start") vi.spyOn(fm, "startAllWithinDeadline").mockImplementation(async () => { await next.promise; });
+    const other = how === "a stop" ? fm.stopAll() : fm.startAll(fm.configPath);
+    expect(progress.updateTimer).toBeNull();
+    for (let i = 0; i < 6; i++) progress.markReady();                  // agents that come up after it
+    await new Promise(done => setTimeout(done, 20));
+    expect(edits).toEqual([]);
+    releaseWorker(); await boot; next.resolve(); await other;
+  });
+
+  for (const how of ["a stop", "a newer start"] as const) it(`${how} at the end of a web-only fleet's start: its link from outside is not opened`, async () => {
+    const { fm, boot, release } = await heldBoot();
+    const w = watch(fm), next = deferred(), outside = vi.spyOn(fm, "openOutsideLink").mockImplementation(() => {});
+    vi.spyOn(fm, "outsideOn").mockReturnValue(true);
+    delete fm.fleetConfig.channel; delete fm.fleetConfig.channels;    // no chat connection: the other way to the end
+    let other: Promise<void> | undefined;
+    const done = vi.spyOn(fm, "announceWebRestartDone").mockImplementation(async () => {
+      if (how === "a newer start") vi.spyOn(fm, "startAllWithinDeadline").mockImplementation(async () => { await next.promise; });
+      other = how === "a stop" ? fm.stopAll() : fm.startAll(fm.configPath);
+      return false;
+    });
+    release(); await boot;
+    expect(done).toHaveBeenCalledOnce();
+    expect(outside).not.toHaveBeenCalled();
+    expect([calls.notify.includes("READY=1"), w.finish.mock.calls.length, fm.startupComplete]).toEqual([false, 0, false]);
+    next.resolve(); await other;
+  });
+
+  it("a web-started restart's done notice is not recorded for an ended start", async () => {
+    const { fm, boot, release } = await heldBoot(); release(); await boot;
+    const notice = vi.spyOn(fm, "recordWebNotice").mockReturnValue(true);
+    const pending = { progress: { operation: "full-restart", target: { surface: "web" } } };
+    expect(await fm.announceWebRestartDone(pending, () => true)).toBe(false);
+    expect(notice).not.toHaveBeenCalled();
+    expect(await fm.announceWebRestartDone(pending, () => false)).toBe(true);
+  });
+
   it("while the panes answer that they are ready: nothing is published, and no READY", async () => {
     const { fm, boot, release } = await heldBoot();
     const w = watch(fm), preparing = deferred(), prepared = deferred(), publish = vi.fn();

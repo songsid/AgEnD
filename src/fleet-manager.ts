@@ -16931,9 +16931,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * S-92: a fleet (with no chat connection) that comes up from a web-only Settings restart says it is back as a fleet
    * Notice — the restart was announced as one. Anything else (a chat restart, an update, a plain boot): nothing here.
    */
-  private async announceWebRestartDone(pending: { progress: UpdateProgressState } | null): Promise<boolean> {
+  private async announceWebRestartDone(pending: { progress: UpdateProgressState } | null, ended = (): boolean => false): Promise<boolean> {
     if (!pending || updateProgressOperation(pending.progress) !== "full-restart" || pending.progress.target.surface !== "web") return false;
     const { createRequire } = await import("node:module");
+    if (ended()) return false;                                         // M-5238: a stop, or a newer start, came meanwhile
     const version = createRequire(import.meta.url)("../package.json").version ?? "unknown";
     return this.recordWebNotice("fleet", t("restart.settings_done", version));
   }
@@ -17258,6 +17259,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   async startAll(configPath: string): Promise<void> {
     this.cancelHostMonitoringStart();
     this.startupMemoryDeadline?.stop();
+    this.startupProgress?.abandon();                                   // M-5238: a start this one replaces reports no more
     const deadline: StartupMemoryDeadline = new StartupMemoryDeadline({
       current: () => this.startupMemoryDeadline === deadline && !this.shuttingDown,
       waiting: () => this.spawnGate.isStartupMemoryDeferred(),
@@ -17671,11 +17673,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     this.startupProgress = startupProgress;
     // M-5238: a stop that began while this start waited (or a newer start) ends it: asked after every wait from here on,
     // so nothing past it is opened, armed or announced, and READY is never reported once a stop began.
-    const ended = (): boolean => {
-      if (!this.shuttingDown && this.startupMemoryDeadline === deadline) return false;
-      startupProgress.abandon();
-      return true;
-    };
+    const ended = (): boolean => this.shuttingDown || this.startupMemoryDeadline !== deadline;
 
     // Auth, restored chat, Classic roster and the task DB are ready. Listening is not service readiness:
     // the dashboard observes startup, while /health and READY retain their existing completion boundary.
@@ -17876,8 +17874,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       const generalName = this.findGeneralInstance();
       const generalThreadId = generalName ? fleet.instances[generalName]?.topic_id : undefined;
       const { createRequire } = await import("node:module");
-      // The import yields too. (`ended` is not used here: two suites run this block, from its names on, by itself.)
-      if (this.shuttingDown) { startupProgress.abandon(); return; }
+      if (ended()) return;                                             // the import yields too
       const _require = createRequire(import.meta.url);
       const agendVersion = _require("../package.json").version ?? "unknown";
       // #1660/#1735: the nvm route's retire outcome, read NOW (not from the boot snapshot). Either order happens:
@@ -17907,9 +17904,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           : notLanded ? { warningText: notLanded } : {}),
       });
       const progressCompleted = await startupProgress.finish(completionSummary);
+      if (ended()) return;
       // Armed only after the completion posted: an append racing ahead of it would be overwritten by it.
-      if (cleanupOutcome && "watch" in cleanupOutcome && !this.shuttingDown) this.armCleanupWatch(cleanupOutcome.watch, completionSummary);
-      if (!progressCompleted && fleet.channel?.group_id && !this.updateTrial && !this.shuttingDown) {
+      if (cleanupOutcome && "watch" in cleanupOutcome) this.armCleanupWatch(cleanupOutcome.watch, completionSummary);
+      if (!progressCompleted && fleet.channel?.group_id && !this.updateTrial) {
         let text: string;
         if (pendingProgressOperation === "full-restart") {
           text = formatRestartProgressCompletion("reload", {
@@ -17945,12 +17943,13 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           text,
           generalThreadId != null ? String(generalThreadId) : undefined,
         );
+        if (ended()) return;
       }
       // Preserve the late opportunity if the owner only became valid during
       // topic setup or adapter recovery. Never replace an early runner or retry.
-      if (!this.updateTrial && !this.publicLinkAutoOpen && !this.shuttingDown) this.startPublicLinkAutoOpen();
+      if (!this.updateTrial && !this.publicLinkAutoOpen) this.startPublicLinkAutoOpen();
     } else {
-      await this.announceWebRestartDone(pendingUpdateProgress);
+      await this.announceWebRestartDone(pendingUpdateProgress, ended);
     }
     if (ended()) return;
     // #3008: connections from outside were on when the fleet stopped: the link opens again (its address is new for a
@@ -34879,6 +34878,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     for (const name of this.daemons.keys()) this.observeWorkingState(name, "before_stop");
     this.startupMemoryDeadline?.stop();
     this.startupMemoryDeadline = null;
+    this.startupProgress?.abandon();                                   // M-5238: at once, not when that start's wait ends
     this.startupComplete = false;
     this.workingRecovery?.reset();
     this.startupDashboard = null;
