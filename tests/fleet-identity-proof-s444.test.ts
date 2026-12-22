@@ -125,8 +125,9 @@ describe("the route", () => {
     const body = JSON.parse(answer.text) as Record<string, unknown>;
     // Only the proof: no nonce, no id, no version, no name. Nothing of what it is made from stands in the answer.
     expect(Object.keys(body)).toEqual(["proof"]);
+    // (That the id is not in it is shown by the key list and by the proof verifying whole: 64 hex digits may hold a
+    // short id's digits by chance, so its text is not searched for them.)
     expect(answer.text).not.toContain(NONCE);
-    expect(answer.text).not.toContain(String(process.pid));
     expect(answer.text).not.toContain(TOKEN);
     // The asker calculates the same from the folder's files and the port it connected to.
     expect(verifyFleetIdentityProof(TOKEN, { port: f.port, challenge, nonce: NONCE, pid: process.pid }, body.proof)).toBe(true);
@@ -158,6 +159,15 @@ describe("the route", () => {
       ["a Host that is not this computer", f.ask(challenge, { host: "agend.lan.test" })],
       ["a forwarding header", f.ask(challenge, { "x-forwarded-for": "203.0.113.9" })],
       ["a tunnel's forwarding header", f.ask(challenge, { "cf-connecting-ip": "203.0.113.9" })],
+      // A proxy that says only how the caller reached it is still a proxy: not among the six names the shared
+      // classifier knows, so this route looks for them itself.
+      ["X-Forwarded-Proto alone", f.ask(challenge, { "x-forwarded-proto": "https" })],
+      ["X-Forwarded-Port alone", f.ask(challenge, { "x-forwarded-port": "443" })],
+      ["any other X-Forwarded-*", f.ask(challenge, { "x-forwarded-server": "edge-1" })],
+      ["another tunnel's header", f.ask(challenge, { "cf-ray": "8a1b2c3d4e5f-TPE" })],
+      ["True-Client-IP", f.ask(challenge, { "true-client-ip": "203.0.113.9" })],
+      ["Via", f.ask(challenge, { via: "1.1 proxy" })],
+      ["Forwarded", f.ask(challenge, { forwarded: "for=203.0.113.9" })],
       ["a web page (Origin)", f.ask(challenge, { origin: `http://127.0.0.1:${f.port}` })],
       ["a web page (Sec-Fetch-Site)", f.ask(challenge, { "sec-fetch-site": "same-origin" })],
       ["a form, not JSON", f.send(FLEET_IDENTITY_PATH, JSON.stringify({ challenge }), { "content-type": "text/plain" })],
@@ -174,6 +184,43 @@ describe("the route", () => {
       const answer = await pending;
       expect([what, answer.status, answer.type, answer.text, answer.cors]).toEqual([what, unknown.status, unknown.type, unknown.text, []]);
     }
+  });
+
+  it("gives the unknown path's answer whatever the size of the body, and never closes the connection for it", async () => {
+    setProcessFleetLock(lockOf());
+    const f = await fleet();
+    const unknown = await f.unknown();
+    const challenge = newFleetIdentityChallenge();
+    // The bound is 1024 bytes. At it, one byte above it and far above it, well formed around a real challenge or not:
+    // the same 404, and an answer every time (a destroyed socket would be an error here, not an answer).
+    const padded = (bytes: number): string => { const body = JSON.stringify({ challenge, pad: "" }); return JSON.stringify({ challenge, pad: "x".repeat(bytes - body.length) }); };
+    for (const bytes of [1024, 1025, 4096, 200_000]) {
+      const body = padded(bytes);
+      expect(Buffer.byteLength(body)).toBe(bytes);
+      const [here, there] = await Promise.all([f.send(FLEET_IDENTITY_PATH, body), f.send("/auth/no-such-thing", body)]);
+      expect([bytes, here.status, here.type, here.text]).toEqual([bytes, unknown.status, unknown.type, unknown.text]);
+      expect([there.status, there.text]).toEqual([unknown.status, unknown.text]);
+    }
+    // The bound itself: a right challenge with nothing else, followed by blanks. Within the bound it is answered;
+    // one byte above, it is not read, although it would be right.
+    const blanks = (bytes: number): string => JSON.stringify({ challenge }).padEnd(bytes, " ");
+    expect((await f.send(FLEET_IDENTITY_PATH, blanks(1024))).status).toBe(200);
+    const above = await f.send(FLEET_IDENTITY_PATH, blanks(1025));
+    expect([above.status, above.type, above.text]).toEqual([unknown.status, unknown.type, unknown.text]);
+    // The same when the size is not announced: a body sent in pieces, with no Content-Length.
+    const inPieces = await new Promise<{ status: number; text: string }>((resolve, reject) => {
+      const req = request({ host: "127.0.0.1", port: f.port, path: FLEET_IDENTITY_PATH, method: "POST", headers: { host: `127.0.0.1:${f.port}`, "content-type": "application/json", "transfer-encoding": "chunked" } }, res => {
+        let text = ""; res.on("data", c => { text += c; }); res.on("end", () => resolve({ status: res.statusCode ?? 0, text }));
+      });
+      req.on("error", reject);
+      // Right in itself, and too long only by its blanks: what refuses it is the bound, counted while it arrives.
+      req.write(JSON.stringify({ challenge }));
+      for (let i = 0; i < 8; i += 1) req.write(" ".repeat(512));
+      req.end();
+    });
+    expect([inPieces.status, inPieces.text]).toEqual([unknown.status, unknown.text]);
+    // And the route still answers a right request afterwards.
+    expect((await f.ask(challenge)).status).toBe(200);
   });
 
   it("gives the same to a request that came through a link", async () => {
