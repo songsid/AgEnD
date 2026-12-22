@@ -312,15 +312,27 @@ function isSharedWorkspace(workingDirectory: string, peerWorkingDirectories?: ()
   }
 }
 
-/** Read-only probe of one `<id>.db`: workspace path and best modification timestamp (ms). */
-function inspectLegacyConversationDb(dbPath: string): { workspace: string | null; updatedAt: number } | null {
+/**
+ * File times of one `<id>.db` and its `-wal`, taken BEFORE any database is opened (#5720): opening a WAL-mode database
+ * leaves a fresh 0-byte `<id>.db-wal` beside it, so a time read after any open — this scan's or an earlier agent's —
+ * says nothing about use. A 0-byte `-wal` carries no writes and never counts. null: not a regular `.db`, or its `-wal`
+ * is a symlink or other non-file (skipped, as before).
+ */
+interface LegacyDbTimes { mtime: number; walMtime: number }
+function legacyConversationDbTimes(dbPath: string): LegacyDbTimes | null {
   const st = lstatOrNull(dbPath);
   if (!st || !st.isFile() || st.isSymbolicLink()) return null;
-  let walMtime = 0;
   const walSt = lstatOrNull(`${dbPath}-wal`);
   if (walSt && (!walSt.isFile() || walSt.isSymbolicLink())) return null; // skip symlinked wal
-  if (walSt) walMtime = walSt.mtimeMs;
+  return { mtime: st.mtimeMs, walMtime: walSt && walSt.size > 0 ? walSt.mtimeMs : 0 };
+}
 
+/**
+ * Read-only probe of one `<id>.db`: workspace path and best modification timestamp (ms), ranked only on times taken
+ * before any open (#5720). The open is read-only (`query_only`); SQLite may still leave `-wal`/`-shm` files beside a
+ * WAL-mode database (this build has no URI `immutable=1`), and those are exactly what the times above ignore.
+ */
+function inspectLegacyConversationDb(dbPath: string, times: LegacyDbTimes): { workspace: string | null; updatedAt: number } | null {
   let db: Database.Database | null = null;
   try {
     try {
@@ -334,7 +346,7 @@ function inspectLegacyConversationDb(dbPath: string): { workspace: string | null
     db.pragma("query_only = ON");
     const meta = db.prepare("SELECT data FROM trajectory_metadata_blob LIMIT 1").get() as { data?: Buffer } | undefined;
     const conv = antigravityConversation(meta?.data ?? null);
-    let updatedAt = Math.max(conv.created ?? 0, st.mtimeMs, walMtime);
+    let updatedAt = Math.max(conv.created ?? 0, times.mtime, times.walMtime);
     // Prefer internal step timestamps when available (steps.metadata field 1 is protobuf Timestamp)
     try {
       const last = db.prepare("SELECT metadata FROM steps WHERE metadata IS NOT NULL ORDER BY idx DESC LIMIT 1").get() as { metadata?: Buffer } | undefined;
@@ -349,6 +361,51 @@ function inspectLegacyConversationDb(dbPath: string): { workspace: string | null
   } finally {
     db?.close();
   }
+}
+
+/**
+ * #5720: agy's own record of a working directory's last conversation, `<account>/cache/last_conversations.json`
+ * (`{ "<cwd>": "<conversation id>" }`), for the directory as given or its real path. null: no record, or not an id.
+ */
+const MAX_LAST_CONVERSATIONS_BYTES = 1024 * 1024;
+function agyLastConversationFor(sourceAccountFolder: string, workingDirectory: string): string | null {
+  const file = join(sourceAccountFolder, "cache", "last_conversations.json");
+  const st = lstatOrNull(file);
+  if (!st || !st.isFile() || st.isSymbolicLink() || st.size > MAX_LAST_CONVERSATIONS_BYTES) return null;
+  let table: unknown;
+  try { table = JSON.parse(readFileSync(file, "utf8")); } catch { return null; }
+  if (!table || typeof table !== "object" || Array.isArray(table)) return null;
+  const keys = [workingDirectory, resolve(workingDirectory), normalizePath(workingDirectory)];
+  for (const key of keys) {
+    const id = Object.prototype.hasOwnProperty.call(table, key) ? (table as Record<string, unknown>)[key] : undefined;
+    if (typeof id === "string" && AGY_UUID_RE.test(id)) return id;
+  }
+  return null;
+}
+
+/**
+ * #5720: a subagent's conversation shares its parent's working directory, so a scan must not pick it. agy writes the
+ * parent's invocation into the subagent's `brain/<id>/.system_generated/messages/*.json`: recipient this conversation,
+ * `sourceMetadata.tool.toolCall.name` `invoke_subagent`, from another conversation. Plain files, read-only, bounded.
+ */
+const MAX_SUBAGENT_PROBE_FILES = 400;
+const MAX_SUBAGENT_PROBE_BYTES = 256 * 1024;
+function isAgySubagentConversation(sourceAccountFolder: string, id: string): boolean {
+  const dir = join(sourceAccountFolder, "brain", id, ".system_generated", "messages");
+  const dst = lstatOrNull(dir);
+  if (!dst || !dst.isDirectory() || dst.isSymbolicLink()) return false;
+  let names: string[];
+  try { names = readdirSync(dir).filter(n => n.endsWith(".json")).slice(0, MAX_SUBAGENT_PROBE_FILES); } catch { return false; }
+  for (const name of names) {
+    const f = join(dir, name), fst = lstatOrNull(f);
+    if (!fst || !fst.isFile() || fst.isSymbolicLink() || fst.size > MAX_SUBAGENT_PROBE_BYTES) continue;
+    try {
+      const m = JSON.parse(readFileSync(f, "utf8")) as { recipient?: unknown; sourceMetadata?: { tool?: { conversationId?: unknown; toolCall?: { name?: unknown } } } };
+      const tool = m?.sourceMetadata?.tool;
+      if (m?.recipient === id && tool?.toolCall?.name === "invoke_subagent" && typeof tool.conversationId === "string" && tool.conversationId !== id) return true;
+    } catch { /* not a message file */ }
+  }
+  return false;
 }
 
 /** Parse protobuf field #1 Timestamp { #1 seconds, #2 nanos } if present at the top of `buf`. */
@@ -542,7 +599,7 @@ function snapshotAndCheckpointDb(srcConvDir: string, dstConvDir: string, id: str
 
 export type AgyMigrationResult =
   | { status: "already_done" }
-  | { status: "migrated"; conversationId: string; source: "recorded" | "workspace" }
+  | { status: "migrated"; conversationId: string; source: "recorded" | "agy-record" | "workspace" }
   | { status: "fresh"; reason: string; hadLegacyConversation: boolean };
 
 export interface AgyMigrationOptions {
@@ -595,8 +652,11 @@ export function consumeAgyMigrationHandover(instanceDir: string): string | null 
  * - Strictly read-only on `sourceAccountFolder`.
  * - Prefers this instance's recorded conversation ID (`agy-statusline.json` or
  *   `session-id`) when present in `sourceAccountFolder/conversations/`.
- * - Falls back to newest matching `workingDirectory` only when workspace is
- *   not shared with another Antigravity agent.
+ * - Then agy's own record of the directory's last conversation
+ *   (`cache/last_conversations.json`, #5720), then the newest matching
+ *   `workingDirectory` — ranked on file times taken before any database is
+ *   opened, a 0-byte `-wal` ignored, subagent conversations skipped — and both
+ *   only when the workspace is not shared with another Antigravity agent.
  * - Never throws / never blocks launch: falls back to fresh start + handover
  *   note (only when a legacy conversation existed that could not be carried).
  */
@@ -628,7 +688,7 @@ export function migrateLegacyAntigravityConversation(opts: AgyMigrationOptions):
   }
 
   let chosenId: string | null = null;
-  let chosenSource: "recorded" | "workspace" | null = null;
+  let chosenSource: "recorded" | "agy-record" | "workspace" | null = null;
   let hadLegacyConversation = false;
 
   // 1. Prefer recorded conversation ID when present in sourceAccountFolder/conversations/
@@ -644,22 +704,41 @@ export function migrateLegacyAntigravityConversation(opts: AgyMigrationOptions):
     }
   }
 
-  // 2. Fallback: newest DB matching workingDirectory, guarded against shared workspaces
+  // 2. Fallback: agy's own last conversation for this working directory, then the newest DB matching it — both
+  //    guarded against shared workspaces (agy's record names whichever agent used the directory last).
   if (!chosenId) {
     const shared = isSharedWorkspace(workingDirectory, peerWorkingDirectories);
     const mine = normalizePath(workingDirectory);
     let names: string[] = [];
     try { names = readdirSync(srcConvDir).filter(n => n.endsWith(".db")); } catch { /* unreadable */ }
-
-    let best: { id: string; updatedAt: number } | null = null;
+    // #5720: every file time first, before any database is opened (an open leaves a fresh 0-byte -wal behind).
+    const times = new Map<string, LegacyDbTimes>();
     for (const name of names) {
       const id = name.slice(0, -3);
       if (!AGY_UUID_RE.test(id)) continue;
-      const info = inspectLegacyConversationDb(join(srcConvDir, name));
+      const t = legacyConversationDbTimes(join(srcConvDir, name));
+      if (t) times.set(id, t);
+    }
+
+    const lastRecorded = shared ? null : agyLastConversationFor(sourceAccountFolder, workingDirectory);
+    // Prism on #5722: agy's record can name a subagent's conversation too; that one falls through to the scan.
+    if (lastRecorded && times.has(lastRecorded) && !isAgySubagentConversation(sourceAccountFolder, lastRecorded)) {
+      const info = inspectLegacyConversationDb(join(srcConvDir, `${lastRecorded}.db`), times.get(lastRecorded)!);
+      if (info?.workspace && normalizePath(info.workspace) === mine) {
+        hadLegacyConversation = true;
+        chosenId = lastRecorded;
+        chosenSource = "agy-record";
+      }
+    }
+
+    let best: { id: string; updatedAt: number } | null = null;
+    for (const [id, t] of chosenId ? [] : times) {
+      const info = inspectLegacyConversationDb(join(srcConvDir, `${id}.db`), t);
       if (!info?.workspace) continue;
       if (normalizePath(info.workspace) !== mine) continue;
       hadLegacyConversation = true;
       if (shared) break; // ambiguous owner — do not steal another agent's DB
+      if (isAgySubagentConversation(sourceAccountFolder, id)) continue; // #5720: a subagent's, under its parent's cwd
       if (!best || info.updatedAt > best.updatedAt) best = { id, updatedAt: info.updatedAt };
     }
 
@@ -668,7 +747,7 @@ export function migrateLegacyAntigravityConversation(opts: AgyMigrationOptions):
       if (hadLegacyConversation) writeMigrationHandover(instanceDir, "workspace is shared with another Antigravity agent", sourceProfile);
       return { status: "fresh", reason: "shared_workspace", hadLegacyConversation };
     }
-    if (best) {
+    if (best && !chosenId) {
       chosenId = best.id;
       chosenSource = "workspace";
     }
