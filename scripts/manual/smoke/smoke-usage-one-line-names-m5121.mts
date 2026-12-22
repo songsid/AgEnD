@@ -2,7 +2,8 @@ import { publicRoster } from "../smoke-fixture/public-roster.mts";
 // M-5121 (the user, 12-22): in the AI usage panel's one line per login (M-3241), the head was a fixed 32–34% of the row.
 // In a ~334px panel the ⓘ, the ↻ (#5239) and the cached clock left the name one letter ("c…", "vict…"). Every login's
 // name must now show whole or at least 6 characters, with its ↻, ⓘ and clock in view, the percent whole and nothing
-// overlapping; the meters of a group still start at the same x. Desk side rail at its own 320px and widened to the
+// overlapping; the meters of a group still start at the same x. A row too narrow for a bar drops it (the leader's ruling
+// A): its percent, window tag and reset stay; a bar that shows is at least 24px. Desk side rail at its own 320px and widened to the
 // reported 334px, and the phone's usage window at 390px. Synthetic logins of the reported lengths (4–11 characters).
 // The real app on the shared fixture (in-process FleetManager, scratch home, loopback only, fake agents); /api/ai-usage
 // answered by a route. Headless. Run it on the base too (SMOKE_NAME=…-before): it FAILs there.
@@ -41,14 +42,17 @@ const MEASURE = `(() => {
     if (row.classList.contains("is-stale")) { var st = row.querySelector(".u-crow-stale"); if (!st || !shown(st)) bad.push("clock not in view"); }
     [].forEach.call(row.querySelectorAll(".u-cm-pct"), function (e) { if (e.scrollWidth > e.clientWidth + 0.5 || !shown(e)) bad.push("percent clipped (" + e.textContent + ")"); });
     var reset = row.querySelector(".u-cm-reset"); if (reset && !shown(reset)) bad.push("reset not in view");
-    var bar = row.querySelector(".u-cm-bar"); if (!bar || bar.getBoundingClientRect().width < 24) bad.push("bar under 24px (" + (bar ? Math.round(bar.getBoundingClientRect().width) : 0) + ")");
+    // The leader's ruling A: a row too narrow for a bar drops it (the percent, tag and reset stay); a bar that shows is >= 24px.
+    var bar = row.querySelector(".u-cm-bar"), barShown = !!bar && getComputedStyle(bar).display !== "none";
+    if (barShown && bar.getBoundingClientRect().width < 24) bad.push("bar under 24px (" + Math.round(bar.getBoundingClientRect().width) + ")");
+    var tag = row.querySelector(".u-cm-tag"); if (!tag || !shown(tag) || tag.scrollWidth > tag.clientWidth + 0.5) bad.push("window tag not whole");
     var parts = [].slice.call(row.querySelectorAll(".u-crow-name, .u-agents-tip, .u-account-refresh, .u-crow-stale, .u-cm-tag, .u-cm-bar, .u-cm-pct, .u-cm-reset")).filter(shown);
     for (var i = 0; i < parts.length; i++) for (var j = i + 1; j < parts.length; j++) {
       var a = parts[i].getBoundingClientRect(), b = parts[j].getBoundingClientRect(), ox = Math.min(a.right, b.right) - Math.max(a.left, b.left), oy = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
       if (ox > 0.5 && oy > 0.5 && !parts[i].contains(parts[j]) && !parts[j].contains(parts[i])) bad.push(parts[i].className.split(" ")[0] + " overlaps " + parts[j].className.split(" ")[0]);
     }
     var cm = row.querySelector(".u-cm"); if (cm) starts.push(Math.round(cm.getBoundingClientRect().left));
-    out.push({ name: text, chars: chars, room: room, row: Math.round(R.width), bad: bad });
+    out.push({ name: text, chars: chars, room: room, row: Math.round(R.width), bar: barShown ? Math.round(bar.getBoundingClientRect().width) : 0, bad: bad });
   });
   var aligned = starts.every(function (x) { return Math.abs(x - starts[0]) <= 1; });
   return { rows: out, aligned: aligned, starts: starts, wide: document.documentElement.scrollWidth > document.documentElement.clientWidth };
@@ -74,7 +78,7 @@ try {
       for (const r of m.rows) need(!r.bad.length, `${where} — ${r.name}: ${r.bad.join(", ")}`);
       need(m.aligned, `${where}: the meters start at the same x (${m.starts.join(",")})`);
       need(!m.wide, `${where}: the page does not scroll sideways`);
-      log.push({ where, rows: m.rows.map((r: any) => ({ name: r.name, chars: r.chars, room: r.room })) });
+      log.push({ where, rows: m.rows.map((r: any) => ({ name: r.name, chars: r.chars, room: r.room, bar: r.bar })) });
       await page.screenshot({ path: shotPath(SMOKE, caseName(c), shot) });
     };
     try {

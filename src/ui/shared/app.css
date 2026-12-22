@@ -2186,6 +2186,22 @@ body.side-resizing, body.side-resizing * { cursor: col-resize !important; user-s
 .u-crow.is-one .u-crow-stale-text { display: none; }
 .u-crow.is-one .u-cm { grid-template-columns: var(--u-cm-tag) minmax(0, 1fr) 2.9em var(--u-cm-reset); }   /* 「5小時」 whole */
 .u-crow.is-one > .u-cm, .u-crow.is-one > .u-crow-note { flex: 1 1 0; min-width: 0; }
+/* M-5121 (the leader's ruling A): where the row is too narrow for the name's floor, the window's tag, percent and reset
+   AND a bar (a 320–334px rail: zh-TW left the bar 0px), the bar goes — in one-line rows only. The percent keeps its
+   warn/crit colour and is read out as before (the bar has no text); the tag and the reset stay. The meter takes just its
+   tracks and the head the rest, the same for every row, so the columns still line up. EN below a 299px row, zh-TW (its
+   wider reset and tag columns) below 321px: there a bar would be under ~32px. */
+.u-crow.is-one { container: u-one / inline-size; }
+@container u-one (max-width: 299px) {
+  .u-crow.is-one > .u-crow-head, .u-crow.is-one > .u-crow-head:has(.u-account-refresh) { flex: 1 1 0; min-width: 0; }
+  .u-crow.is-one > .u-cm { flex: none; grid-template-columns: var(--u-cm-tag) 2.9em var(--u-cm-reset); gap: 3px; }
+  .u-crow.is-one .u-cm-bar { display: none; }
+}
+@container u-one (max-width: 321px) {
+  :lang(zh) .u-crow.is-one > .u-crow-head, :lang(zh) .u-crow.is-one > .u-crow-head:has(.u-account-refresh) { flex: 1 1 0; min-width: 0; }
+  :lang(zh) .u-crow.is-one > .u-cm { flex: none; grid-template-columns: var(--u-cm-tag) 2.9em var(--u-cm-reset); gap: 3px; }
+  :lang(zh) .u-crow.is-one .u-cm-bar { display: none; }
+}
 @media (pointer: coarse) { .u-cg-toggle { width: var(--tap); height: var(--tap); margin-block: calc((24px - var(--tap)) / 2); } }
 .u-crow { display: flex; flex-direction: column; gap: 3px; width: 100%; min-width: 0; padding: 6px var(--s-3); border: 0; border-top: 1px solid var(--border);
   background: transparent; color: inherit; font: inherit; line-height: 1.3; text-align: left; cursor: pointer; }

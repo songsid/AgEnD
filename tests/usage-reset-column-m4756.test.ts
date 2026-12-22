@@ -12,8 +12,11 @@ const css = readFileSync(new URL("../src/ui/shared/app.css", import.meta.url), "
 const rules = css.split("\n").filter(line => /\.u-cm \{[^}]*grid-template-columns/.test(line));
 
 describe("M-4756: the usage meter's reset column", () => {
-  it("every layout of the meter (plain, one line, pooled, with models) ends in the shared reset width", () => {
-    expect(rules.map(r => r.slice(0, r.indexOf("{")).trim())).toEqual([".u-crow.is-one .u-cm", ".u-cm", ".u-crow.is-pooled .u-cm", ".u-crow.has-models .u-cm"]);
+  it("every layout of the meter (plain, one line, one line without a bar, pooled, with models) ends in the shared reset width", () => {
+    expect(rules.map(r => r.slice(0, r.indexOf("{")).trim())).toEqual([".u-crow.is-one .u-cm",
+      // M-5121: a one-line row too narrow for a bar (EN, zh-TW) — tag, percent and reset, no bar; still the shared reset.
+      ".u-crow.is-one > .u-cm", ":lang(zh) .u-crow.is-one > .u-cm",
+      ".u-cm", ".u-crow.is-pooled .u-cm", ".u-crow.has-models .u-cm"]);
     for (const r of rules) expect(r, r).toMatch(/grid-template-columns:[^;]*2\.9em var\(--u-cm-reset\);/);
   });
   it("3.7em as before; zh wider, room for 「↻ 47小時」", () => {

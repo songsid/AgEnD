@@ -19,6 +19,19 @@ it("the one-line head is never narrower than the name's floor beside its control
   expect(rule(".u-crow.is-one > .u-crow-head:has(.u-account-refresh)")).toMatch(/flex-basis: max\(34%, calc\(8ch \+ 66px\)\)/);
 });
 
+it("a row too narrow for a bar drops it (ruling A): one-line rows only, the percent, tag and reset stay", () => {
+  expect(CSS).toContain(".u-crow.is-one { container: u-one / inline-size; }");
+  const en = CSS.slice(CSS.indexOf("@container u-one (max-width: 299px)"), CSS.indexOf("@container u-one (max-width: 321px)"));
+  const zh = CSS.slice(CSS.indexOf("@container u-one (max-width: 321px)"));
+  for (const block of [en, zh]) {
+    expect(block).toMatch(/\.u-crow\.is-one \.u-cm-bar \{ display: none; \}/);
+    expect(block).toMatch(/grid-template-columns: var\(--u-cm-tag\) 2\.9em var\(--u-cm-reset\)/);
+  }
+  expect(zh.slice(0, zh.indexOf("\n}"))).toMatch(/:lang\(zh\) \.u-crow\.is-one \.u-cm-bar/);
+  // Nowhere else is the bar hidden: full and every-window rows keep it.
+  expect(CSS.match(/\.u-cm-bar \{ display: none; \}/g)?.length).toBe(2);
+});
+
 it("the controls the floor counts are still those sizes (a change to them must revisit the floor)", () => {
   expect(rule(".info-tip-btn")).toMatch(/width: 18px/);
   expect(rule(".icon-btn.u-account-refresh")).toMatch(/width: 26px/);
