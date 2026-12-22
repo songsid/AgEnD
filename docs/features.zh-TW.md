@@ -619,7 +619,7 @@ instances:
 
 ## Daemon 端重啟快照 (Daemon-side restart snapshot)
 
-重新啟動當機的 CLI 之前，daemon 會儲存一份 `rotation-state.json`，內容包括最近的使用者訊息、工具活動、context 用量和狀態列資料。如果無法接續原本的對話，新的 session 會在第一則訊息收到這份快照，不必靠 Claude 自己寫交接報告也能接續下去。
+重新啟動當機的 CLI 之前，daemon 會儲存一份 `rotation-state.json`，內容包括最近的使用者訊息、工具活動、context 用量和狀態列資料。如果無法接續原本的對話，新的工作階段會在第一則訊息收到這份快照，不必靠 Claude 自己寫交接報告也能接續下去。
 
 ## 服務訊息過濾 (Service message filter)
 
@@ -1448,7 +1448,7 @@ fleet 在單一事件迴圈上運作，迴圈上任何慢的事都會拖住其�
 
 ## 「等你處理」收件匣（#1386 / #1398）
 
-每個世界的 General topic 都有一則持續更新的**「等你處理」**訊息，彙整該世界的 instance 所有等待操作者處理的事項——投遞確認、掛起警告、權限請求，以及（設定 `needs_you.task_board: true` 時）等你確認或卡住的看板卡片（#2246 第 3 步）。每個 General 只顯示自己世界的 instance（owner-scoped）；`/ui` 的網頁動態消息則是全艦隊可見。訊息中的每個項目都能一鍵前往對應的地方操作：instance 的獨立 topic 或訊息本身的現有按鈕。唯一新增的互動是對目前沒有按鈕的投遞項目加上**確認（Acknowledge）**功能。任何介面上解決的項目都會在所有介面上消失。在 `/ui` 中，**等你處理**（`/ui/needs`）是一個附側欄標記與可選桌面通知的面板（#1408 第 4 步）。設計文件：[docs/design/1386-needs-you-inbox.md](design/1386-needs-you-inbox.md)。
+每個世界的 General topic 都有一則持續更新的**「等你處理」**訊息，彙整該世界的 instance 所有等待操作者處理的事項——投遞確認、掛起警告、權限請求，以及（設定 `needs_you.task_board: true` 時）等你確認或卡住的看板卡片（#2246 第 3 步）。每個 General 只顯示自己世界的 instance（owner-scoped）；`/ui` 的網頁動態消息則是全 Fleet 可見。訊息中的每個項目都能一鍵前往對應的地方操作：instance 的獨立 topic 或訊息本身的現有按鈕。唯一新增的互動是對目前沒有按鈕的投遞項目加上**確認（Acknowledge）**功能。任何介面上解決的項目都會在所有介面上消失。在 `/ui` 中，**等你處理**（`/ui/needs`）是一個附側欄標記與可選桌面通知的面板（#1408 第 4 步）。設計文件：[docs/design/1386-needs-you-inbox.md](design/1386-needs-you-inbox.md)。
 
 ## 全域搜尋（#2293）
 

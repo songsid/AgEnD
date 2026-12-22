@@ -207,7 +207,7 @@ General 可以呼叫 `contact_state`（唯讀）查看被扣住的訊息、規�
 純網頁艦隊的 Notices 動態（`/ui/notices`）——General 本來會在聊天裡說的話，留存、推送、列出。只有管理員看得到，訪客不行。
 
 - 能做什麼：列出、標為已讀。
-- 不能做什麼：訪客不能讀；有聊天的艦隊多半由 General 直接說，這裡有保留內容時才會出現。
+- 不能做什麼：訪客不能讀；有聊天的 Fleet 多半由 General 直接說，這裡有保留內容時才會出現。
 - 程式碼：`src/web-api.ts:3391-3399`（`GET /ui/notices/list`、`POST /ui/notices/seen`，#2910 D2）、`src/web-notices.ts:2-7`。
 - 相關決議與議題：#2910 D2。
 
