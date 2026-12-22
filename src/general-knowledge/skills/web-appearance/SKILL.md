@@ -57,7 +57,7 @@ of this skill).
 Use `quick_replies` with scope `agent` for this chat or scope `team` with the team name. List the replies first.
 Suggest messages only from the requester’s own messages in this chat. Show the proposed list and save it only after
 they agree in chat. Use 1-based positions for edit, remove and reorder. Each list holds at most the limit an admin
-set (under Quick replies in an agent's settings, 1–10; default 3): `list` returns it as `limit`. A list already longer (the limit was
+set (**Quick replies per list**, 1–10, default 3; in the Quick replies block of an agent's Settings, or of Fleet → Teams → Edit): `list` returns it as `limit`. A list already longer (the limit was
 lowered) keeps its replies; edit or remove one, but adding is refused (`quick_replies_limit`) until it is under.
 
 1. **Read first:** `get_web_settings` returns a `summary` in plain words (tell the user from it), the values, and

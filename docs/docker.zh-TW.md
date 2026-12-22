@@ -21,8 +21,8 @@
 
 | 問題 | 為什麼重要 |
 |---|---|
-| 要用哪些 AI 後端？（`claude-code`、`codex`、`kiro-cli`、`grok`、`opencode`、`antigravity`、`muse`） | 步驟 4 只安裝這些 |
-| 是否固定某個 CLI 版本？ | `claude-code` 與 `kiro-cli` 的安裝程式能指定版本；其他會安裝最新版 |
+| 要用哪些 AI 後端？（`claude-code`、`codex`、`kiro-cli`、`grok`、`opencode`、`opencode2`、`antigravity`、`muse`） | 步驟 4 只安裝這些 |
+| 是否固定某個 CLI 版本？ | `claude-code`、`kiro-cli` 與 `opencode2` 能指定版本；其他會安裝最新版 |
 | 只用網頁，還是也接 Telegram 或 Discord？ | 步驟 5 的 `fleet.yaml`；頻道需要 bot token、群組或伺服器 id、使用者 id |
 | 主機作業系統：Linux，或 macOS / Windows（WSL）上的 Docker Desktop？ | WSL 有 bind mount 陷阱（見[疑難排解](#疑難排解)） |
 | CPU 架構（`uname -m`：`x86_64` 或 `aarch64`）？ | kiro-cli 的固定版本壓縮檔依架構區分 |
@@ -143,6 +143,7 @@ docker compose run --rm agend sh -c 'id; agend --version; tmux -V'
 | codex | `curl -fsSL https://chatgpt.com/codex/install.sh \| CODEX_NON_INTERACTIVE=1 sh` | ❌ |
 | grok | `curl -fsSL https://x.ai/cli/install.sh \| bash` | ❌ |
 | opencode | `curl -fsSL https://opencode.ai/install \| bash` | ❌ |
+| opencode2 | `OPENCODE_DISABLE_AUTOUPDATE=1 npm install --global=false --prefix "$HOME/.opencode/agend-v2" --no-save --no-audit --no-fund @opencode/cli@latest` | 同一行，結尾改成 `@opencode/cli@<version>` |
 | antigravity | `curl -fsSL https://antigravity.google/cli/install.sh \| bash` | ❌ |
 | muse | `mkdir -p ~/.local/bin && curl -fsSL https://api.meta.ai/muse-launcher.sh -o ~/.local/bin/muse && chmod +x ~/.local/bin/muse && MUSE_LAUNCHER_INSTALL=1 ~/.local/bin/muse` | ❌ |
 
@@ -242,6 +243,7 @@ docker compose exec agend agend web --code
 | kiro-cli | ✅ | ❌ | ✅ |
 | grok | ✅ | ✅ | ✅ |
 | opencode | ❌ | ✅ | ✅ |
+| opencode2 | ❌ | ✅ | ✅ |
 | antigravity | 只限儀表板 | ❌ | ✅ |
 | muse | ❌ | ❌ | ✅ |
 
@@ -249,11 +251,11 @@ API key：
 - claude-code：`ANTHROPIC_API_KEY` 或 `CLAUDE_CODE_OAUTH_TOKEN`；
 - codex：`OPENAI_API_KEY`；
 - grok：`XAI_API_KEY`；
-- opencode：各 provider 自己的 key。
+- opencode 與 opencode2：各 provider 自己的 key。
 
 - **`/login`：** 在 General，或在儀表板替後端登入。瀏覽器與 device code 流程都和一般安裝一樣。
 - **API key：** 加到 `.env`，然後執行 `docker compose up -d`（會重新讀取 `.env`）。
-- **shell：** `docker compose exec -it agend claude`（或 `codex`、`kiro-cli`、`grok` 等），使用者依該 CLI 自己的流程登入。
+- **shell：** `docker compose exec -it agend claude`（或 `codex`、`kiro-cli`、`grok` 等），使用者依該 CLI 自己的流程登入。OpenCode 2 不在 `PATH` 裡，請執行 `docker compose exec -it agend /home/agend/.opencode/agend-v2/node_modules/.bin/opencode2`。
 
 登入資料保存在 home volume。
 
@@ -335,7 +337,7 @@ docker compose up -d
 |---|:-:|:-:|
 | 網頁儀表板與網頁聊天 | ✅ | ✅ |
 | Telegram / Discord | ✅ | ✅ |
-| 七個後端都能安裝並執行 | ✅ | ✅ |
+| 八個後端都能安裝並執行 | ✅ | ✅ |
 | claude-code、codex、kiro-cli、grok 用 `/login` | ✅ | ✅ |
 | `agend update` / `/update` | ✅ | ❌ |
 | `agend restart` / `stop` / `install` | ✅ | ❌ |

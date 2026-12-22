@@ -202,7 +202,7 @@ graph LR
 
 - macOS, or Linux with glibc and systemd. musl Linux such as Alpine, and Linux hosts without systemd, are not supported ([details](docs/upgrade-2.2.md#1-before-you-upgrade)).
 - Node.js ^22.14.0 || ^23.6.0 || >=24
-- tmux
+- tmux: bundled with AgEnD, nothing to install ([details](docs/bundled-tmux.md))
 - One of the supported AI coding CLIs (installed and authenticated)
 - Optional: a Telegram bot token ([@BotFather](https://t.me/BotFather)) or Discord bot token, to use AgEnD from a chat app as well as the web dashboard
 - Groq API key (optional, for voice)

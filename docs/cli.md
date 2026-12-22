@@ -122,7 +122,8 @@ agend logs --instance <name>    # Filter by instance name
 agend export-chat               # Export fleet activity as HTML chat log
 agend export-chat --from <date> --to <date> -o <path>
 agend profile [seconds]         # Record the running fleet's CPU profile (local operator; default 60, max 1800)
-agend delivery show             # Read a durable delivery status (operator; the query is audited locally)
+agend delivery show --delivery-id <id>  # Read a durable delivery status (operator; the query is audited locally).
+                                # Exactly one of --delivery-id, --operation-id, --correlation-id, --message-id
 ```
 
 `agend rollback <version>` is the way back to a 2.3.x version. Going back from 2.5 to 2.4 means restoring the backup you took before upgrading: see [Going back to 2.4](whats-new-2.5.md#going-back-to-24). Within 2.5, trial updates offer [Go back](#trial-updates-and-go-back-optional).

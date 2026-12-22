@@ -449,7 +449,7 @@ You can connect a local Claude Code session to the daemon's channel tools (reply
       "command": "node",
       "args": ["path/to/dist/channel/mcp-server.js"],
       "env": {
-        "AGEND_SOCKET_PATH": "~/.agend/instances/<name>/channel.sock"
+        "AGEND_SOCKET_PATH": "/home/you/.agend/instances/<name>/channel.sock"
       }
     }
   }
@@ -696,10 +696,12 @@ Push fleet events to external endpoints (Slack, custom dashboards, etc.):
 defaults:
   webhooks:
     - url: https://hooks.slack.com/...
-      events: ["restart", "hang", "cost_warn"]
+      events: ["hang", "cost_warning", "cost_limit"]
     - url: https://custom.endpoint/ccd
       events: ["*"]
 ```
+
+The names must match exactly. The events are `hang`, `mcp_died`, `pty_error`, `pty_recovered`, `context_lost`, `cost_warning`, `cost_limit`, `model_failover`, `model_recovered`, `schedule_deferred`. `"*"` sends them all.
 
 ## Discord adapter
 
@@ -723,7 +725,7 @@ Discord support is built into the core package — no extra install needed.
 
 1. **Create a Discord bot** at [Discord Developer Portal](https://discord.com/developers/applications):
    - Create a new Application → Bot
-   - Enable **Privileged Gateway Intents**: Presence Intent, Server Members Intent, Message Content Intent
+   - Under **Privileged Gateway Intents**, enable **Message Content Intent**
    - Generate an invite URL with `bot` scope and `Send Messages`, `Read Message History`, `Manage Channels` permissions
    - Invite the bot to your server
 

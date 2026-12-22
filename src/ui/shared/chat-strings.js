@@ -249,7 +249,7 @@ register("chat", {
     cmd_wake: "喚醒已暫停的 Agent", cmd_save: "把對話存成檔案", cmd_update: "更新 AgEnD（顯示更新卡片）",
     tourTitle: "歡迎使用網頁聊天", tourStep: "{0} / {1}", tourBack: "上一步", tourNext: "下一步", tourDone: "知道了", tourSkip: "略過",
     tour1: "在清單裡選一個 Agent，就能跟它對話。手機上請按 ☰ 打開清單。",
-    tour2: "這是這個 Agent 的對話。如果它也有 Telegram 或 Discord 聊天，在這裡送出的訊息是否也出現在那裡，由「設定 → 聊天與連線」的網頁轉發決定。",
+    tour2: "這是這個 Agent 的對話。如果它也有 Telegram 或 Discord 聊天，在這裡送出的訊息是否也出現在那裡，由「設定 → 聊天與連線」的「Web 同步」決定。",
     tour3: "按 📎 附上檔案和圖片，也可以直接貼上或拖到聊天裡。",
     tour4: "Agent 工作時，輸入框上方「處理中…」旁會出現「停止回覆」：中斷目前的回覆，Agent 本身會繼續運行。",
     tour5: "看到「等你回應」標記，表示 Agent 在終端機上等你，例如權限詢問。到它的聊天裡按按鈕回應即可。",
