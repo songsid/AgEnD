@@ -214,11 +214,17 @@ export function bindHumanReceipt(db: Database.Database, id: string, target: stri
 
 /**
  * M-5142: a person's message that was never written (a stop kept it for the next CLI, M-4446) is sent by that next CLI.
- * Its receipt moves to that CLI's own write, so the write that really happens can settle it. Only a receipt this
- * manager admitted that is not delivered, and only from no binding or from the earlier writer the kept record names,
- * which never pasted it. Anything else is refused, and the receipt stays as it was.
+ * Its receipt may move to that CLI's own write, so the write that really happens can settle it. The caller holds the
+ * kept record on file, and the record proves that no writer pasted the message: it goes in the paste's own tick. Any
+ * binding the receipt has is therefore an earlier writer's that never pasted it. Only a receipt for this target that
+ * this manager admitted, that is not delivered and is not a native exec owner's. Anything else is refused, and the
+ * receipt stays as it was.
  */
-export function rebindUnwrittenHumanReceipt(db: Database.Database, id: string, target: string, previousOwnerKey: string | null,
+export function humanReceiptMayMove(row: HumanReceiptRow | undefined, target: string, managerBootId: string): row is HumanReceiptRow {
+  return !!row && row.target_instance === target && row.manager_boot_id === managerBootId && row.state !== "delivered"
+    && row.input_kind === "fleet_inbound" && !row.owner_key?.startsWith('["native-exec-v1",');
+}
+export function rebindUnwrittenHumanReceipt(db: Database.Database, id: string, target: string,
   ownerKey: string, wire: string, managerBootId: string): HumanReceiptRow {
   if (!ownerKey || Buffer.byteLength(wire, "utf8") > 256 * 1024) throw new Error("Human verification wire evidence is unavailable");
   return db.transaction(() => {
@@ -229,8 +235,8 @@ export function rebindUnwrittenHumanReceipt(db: Database.Database, id: string, t
       if (row.wire_sha256 !== hash) throw new Error("Human verification binding changed");
       return row;
     }
-    if (row.state === "delivered" || row.owner_key?.startsWith('["native-exec-v1",')
-      || (row.owner_key !== null && row.owner_key !== previousOwnerKey)) throw new Error("Human verification binding changed");
+    if (!humanReceiptMayMove(row, target, managerBootId)) throw new Error("Human verification binding changed");
+    // Compare-and-set on the binding read here: another move in between is refused, never overwritten.
     const moved = db.prepare("UPDATE human_delivery_receipts SET owner_key=?,wire_body=?,wire_sha256=?,updated_at=? "
       + "WHERE receipt_id=? AND state!='delivered' AND owner_key IS ?")
       .run(ownerKey, wire, hash, new Date().toISOString(), id, row.owner_key);

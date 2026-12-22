@@ -1815,9 +1815,8 @@ export class DeliveryOutbox extends EventEmitter {
     return bindHumanReceipt(this.db, id, target, ownerKey, wire, managerBootId);
   }
   /** M-5142: a kept, never-written message's receipt moves to the next CLI's write (human-delivery-receipts.ts). */
-  rebindUnwrittenHumanReceipt(id: string, target: string, previousOwnerKey: string | null, ownerKey: string, wire: string,
-    managerBootId: string): HumanReceiptRow {
-    return rebindUnwrittenHumanReceipt(this.db, id, target, previousOwnerKey, ownerKey, wire, managerBootId);
+  rebindUnwrittenHumanReceipt(id: string, target: string, ownerKey: string, wire: string, managerBootId: string): HumanReceiptRow {
+    return rebindUnwrittenHumanReceipt(this.db, id, target, ownerKey, wire, managerBootId);
   }
   /** Composed exec owner only. The pane IPC settlement can never settle this run owner. */
   prepareRequestContextNativeHumanInput(input:Parameters<typeof prepareRequestNativeHumanInput>[2]){

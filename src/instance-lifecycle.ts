@@ -224,7 +224,7 @@ export interface LifecycleContext {
   assertGeneralBindingStart?(name: string, config: InstanceConfig): void;
   /** M-5142: a fresh receipt preparation for a kept, never-written message the next CLI sends (FleetManager). */
   prepareHumanReceiptRedelivery?(name: string, daemon: import("./daemon.js").Daemon,
-    request: { receiptId: string; previousOwnerKey: string | null; content: string; meta: Record<string, string> }): string | null;
+    request: { receiptId: string; content: string; meta: Record<string, string> }): string | null;
   /**
    * #3292 (review P1): the credential this start will launch on, held against Keep sign-in alive from before the CLI reads
    * it — waits while a renewal of that same sign-in runs (a Codex refresh token is single-use). `published()` once the
