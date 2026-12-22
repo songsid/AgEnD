@@ -2189,18 +2189,20 @@ body.side-resizing, body.side-resizing * { cursor: col-resize !important; user-s
 /* M-5121 (the leader's ruling A): where the row is too narrow for the name's floor, the window's tag, percent and reset
    AND a bar (a 320–334px rail: zh-TW left the bar 0px), the bar goes — in one-line rows only. The percent keeps its
    warn/crit colour and is read out as before (the bar has no text); the tag and the reset stay. The meter takes just its
-   tracks and the head the rest, the same for every row, so the columns still line up. EN up to a 317px row, zh-TW (its
-   wider reset and tag columns) up to 334px: there the bar of a login bound by a model's window (its 3.6em model
-   column) would be under ~32px, and every row of the group switches together. A login bound by a model's window
+   tracks and the head the rest, the same for every row, so the columns still line up. In em of the row's own text size
+   (13px on a desk, 14px on a phone, times the text-size setting), as its tracks are: EN up to 25em, zh-TW (its wider
+   reset and tag columns) up to 26.5em — 325 / 344.5px at 13px, 350 / 371px at 14px. Below that the bar of a login bound
+   by a model's window (its 3.6em model column) would be under ~32px (Prism r4: the 390px phone's 342px row in zh-TW
+   left it 23px); every row of the group switches together. A login bound by a model's window
    (.has-models, whose later rule has four tracks) takes the same three — its model name, when longer, ends in "…" and
    is whole in the meter's tooltip (Prism r2). */
-.u-crow.is-one { container: u-one / inline-size; }
-@container u-one (max-width: 317px) {
+.u-crow.is-one { container: u-one / inline-size; font-size: var(--fs-sm); }   /* the queries' em: the row's own text size */
+@container u-one (max-width: 25em) {
   .u-crow.is-one > .u-crow-head, .u-crow.is-one > .u-crow-head:has(.u-account-refresh) { flex: 1 1 0; min-width: 0; }
   .u-crow.is-one > .u-cm, .u-crow.is-one.has-models > .u-cm { flex: none; grid-template-columns: var(--u-cm-tag) 2.9em var(--u-cm-reset); gap: 3px; }
   .u-crow.is-one .u-cm-bar { display: none; }
 }
-@container u-one (max-width: 334px) {
+@container u-one (max-width: 26.5em) {
   :lang(zh) .u-crow.is-one > .u-crow-head, :lang(zh) .u-crow.is-one > .u-crow-head:has(.u-account-refresh) { flex: 1 1 0; min-width: 0; }
   :lang(zh) .u-crow.is-one > .u-cm, :lang(zh) .u-crow.is-one.has-models > .u-cm { flex: none; grid-template-columns: var(--u-cm-tag) 2.9em var(--u-cm-reset); gap: 3px; }
   :lang(zh) .u-crow.is-one .u-cm-bar { display: none; }

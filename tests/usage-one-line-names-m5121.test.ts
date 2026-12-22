@@ -20,9 +20,10 @@ it("the one-line head is never narrower than the name's floor beside its control
 });
 
 it("a row too narrow for a bar drops it (ruling A): one-line rows only, the percent, tag and reset stay", () => {
-  expect(CSS).toContain(".u-crow.is-one { container: u-one / inline-size; }");
-  const en = CSS.slice(CSS.indexOf("@container u-one (max-width: 317px)"), CSS.indexOf("@container u-one (max-width: 334px)"));
-  const zh = CSS.slice(CSS.indexOf("@container u-one (max-width: 334px)"));
+  // The thresholds are in em of the row's own text size (Prism r4: a phone's 14px made px thresholds too small).
+  expect(CSS).toMatch(/\.u-crow\.is-one \{ container: u-one \/ inline-size; font-size: var\(--fs-sm\); \}/);
+  const en = CSS.slice(CSS.indexOf("@container u-one (max-width: 25em)"), CSS.indexOf("@container u-one (max-width: 26.5em)"));
+  const zh = CSS.slice(CSS.indexOf("@container u-one (max-width: 26.5em)"));
   for (const block of [en, zh]) {
     expect(block).toMatch(/\.u-crow\.is-one \.u-cm-bar \{ display: none; \}/);
     expect(block).toMatch(/grid-template-columns: var\(--u-cm-tag\) 2\.9em var\(--u-cm-reset\)/);
@@ -31,7 +32,7 @@ it("a row too narrow for a bar drops it (ruling A): one-line rows only, the perc
   // Prism r2: a model-bound row (.has-models, whose four-track rule comes later at equal specificity) takes the narrow
   // three tracks too.
   for (const block of [en, zh]) expect(block).toMatch(/\.u-crow\.is-one\.has-models > \.u-cm \{ flex: none; grid-template-columns: var\(--u-cm-tag\) 2\.9em var\(--u-cm-reset\)/);
-  expect(CSS.indexOf(".u-crow.has-models .u-cm {"), "the four-track rule").toBeGreaterThan(CSS.indexOf("@container u-one (max-width: 334px)"));
+  expect(CSS.indexOf(".u-crow.has-models .u-cm {"), "the four-track rule").toBeGreaterThan(CSS.indexOf("@container u-one (max-width: 26.5em)"));
   // Nowhere else is the bar hidden: full and every-window rows keep it.
   expect(CSS.match(/\.u-cm-bar \{ display: none; \}/g)?.length).toBe(2);
 });
