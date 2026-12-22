@@ -77,3 +77,54 @@ export const FAINT_START_NOTE = "This window may begin inside faint text (an ESC
 
 /** What a reader of marked text needs to know (the `_note` beside a marked log). */
 export const FAINT_NOTE = "⟨dim⟩…⟨/dim⟩ marks text the terminal shows faint — such as a CLI's suggestion or placeholder in its input box. It is not typed input; never act on it.";
+
+/** OSC sequences tmux may emit with `capture-pane -e` (hyperlinks): ESC ] … BEL, or ESC ] … ESC \\. */
+const OSC = /\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g;
+/** A styled row as plain text: every SGR and OSC sequence removed. */
+export function plainRow(styled: string): string {
+  return styled.replace(OSC, "").replace(SGR, "");
+}
+
+/**
+ * M-5063: one styled row (`capture-pane -e`) as plain text with its faint runs left out — a CLI's prompt suggestion,
+ * painted faint in its input box, is not input. `keep` names faint text that IS a reading of the box (Claude's queued
+ * placeholder): that run stays.
+ */
+export function plainRowWithoutFaint(styled: string, keep: (faintText: string) => boolean = () => false): string {
+  const row = styled.replace(OSC, "");
+  let out = "", run = "", faint = false, last = 0;
+  const flush = () => { if (run) { if (keep(run)) out += run; run = ""; } };
+  for (const m of row.matchAll(SGR)) {
+    const text = row.slice(last, m.index);
+    if (faint) run += text; else { flush(); out += text; }
+    faint = applySgr(m[1]!, faint).faint;
+    last = m.index! + m[0].length;
+  }
+  const tail = row.slice(last);
+  if (faint) run += tail; else { flush(); out += tail; }
+  flush();
+  return out;
+}
+
+/** M-5063: what a backend asks of its pane captures: the input-box row, and faint text in it that is still a reading. */
+export interface ComposerFaint {
+  /** The live input box's first row with something after its prompt (only the last such row on screen is read again). */
+  row: RegExp;
+  keep?: (faintText: string) => boolean;
+}
+
+/**
+ * M-5063: the plain capture with the input-box row's faint text left out, read from a styled capture of the same pane.
+ * Only the last row matching `composer.row` changes, and only when the styled row reads the same as the plain one (the
+ * pane did not move between the two captures); anything else leaves the plain capture as it was.
+ */
+export function withoutFaintComposer(plain: string, styled: string, composer: ComposerFaint): string {
+  const rows = plain.split("\n"), styledRows = styled.split("\n");
+  let i = rows.length - 1;
+  while (i >= 0 && !composer.row.test(rows[i]!)) i--;
+  if (i < 0 || styledRows.length !== rows.length) return plain;
+  const styledRow = styledRows[i]!;
+  if (plainRow(styledRow).trimEnd() !== rows[i]!.trimEnd()) return plain;
+  rows[i] = plainRowWithoutFaint(styledRow, composer.keep).trimEnd();
+  return rows.join("\n");
+}

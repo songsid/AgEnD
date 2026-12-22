@@ -1,3 +1,4 @@
+import { withoutFaintComposer, type ComposerFaint } from "./ansi-faint.js";
 import type { Pane } from "./pane-port.js";
 import { execFile } from "./child-process.js";
 import { promisify } from "node:util";
@@ -723,8 +724,20 @@ export class TmuxManager implements Pane {
     ]));
   }
 
+  /** M-5063: the backend's input-box row whose faint text (a prompt suggestion) is left out of captures; null: none. */
+  private composerFaint: ComposerFaint | null = null;
+  setComposerFaint(composer: ComposerFaint | null): void { this.composerFaint = composer; }
+
   async capturePane(timeoutMs = LOGIN_TMUX_OP_TIMEOUT_MS): Promise<string> {
-    return this.read({ kind: "capture", session: this.sessionName, window: this.windowId }, timeoutMs);
+    const plain = await this.read({ kind: "capture", session: this.sessionName, window: this.windowId }, timeoutMs);
+    const composer = this.composerFaint;
+    // M-5063: only when the box shows something after its prompt does a styled read follow, to leave a faint suggestion
+    // out (gflow, 12-22: Claude's suggestion read as a draft). A failed styled read keeps the plain capture.
+    if (!composer || !composer.row.test(plain)) return plain;
+    let styled: string;
+    try { styled = await this.read({ kind: "capture", session: this.sessionName, window: this.windowId, styled: true }, timeoutMs); }
+    catch { return plain; }
+    return withoutFaintComposer(plain, styled, composer);
   }
 
   /** Capture pane content including scrollback history (last N lines). */

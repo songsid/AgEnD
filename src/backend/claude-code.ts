@@ -1,3 +1,4 @@
+import type { ComposerFaint } from "../ansi-faint.js";
 import { displayWidth } from "../ls-rows.js";
 import { prepareManagedClaudeLaunch, type ManagedClaudeLaunch, type ManagedClaudeBinding, type ManagedClaudeRuntime } from "../claude-credential-launch.js";
 import { writeClaudeDangerGuard } from "./claude-danger-guard.js";
@@ -2401,6 +2402,15 @@ export class ClaudePaneDetectors {
     return rows.join("\n");
   }
 
+  /**
+   * M-5063 (gflow, 12-22): Claude paints a prompt suggestion in the empty box, faint, after a turn ends
+   * (`❯\u00a0ESC[2m…ESC[0m`); a plain capture shows it as typed text. The pane leaves the box row's faint text out —
+   * except the queued placeholder, which is the box's own reading of a queue it holds (#1169).
+   */
+  composerFaint(): ComposerFaint {
+    return { row: /^❯[\u00a0 ][ \t\u00a0]*\S/m, keep: (text: string) => text.trim() === CLAUDE_QUEUED_PLACEHOLDER };
+  }
+
   /** #1200: the live input box, read structurally (readClaudeInputBox). */
   readInputRow(pane: string): InputBox | null {
     return readClaudeInputBox(pane);
@@ -3148,6 +3158,11 @@ export class ClaudeCodeBackend extends ClaudePaneDetectors implements CliBackend
     // (--settings): claude 2.1.286 then never paints the dialog (verified live).
     // Only when the flag is actually passed — see buildCommand.
     if (config.skipPermissions !== false) settings.skipDangerousModePermissionPrompt = true;
+    // M-5063 (gflow, 12-22): no prompt suggestions. Claude paints one faint in the empty box when a turn ends; nobody
+    // types into an agent's pane, and to a reader of the box it looked like a draft. The capture also leaves faint box
+    // text out (composerFaint); this keeps the box empty at the source. Flag-level only: the person's own settings
+    // are untouched (claude 2.1.355: promptSuggestionEnabled).
+    settings.promptSuggestionEnabled = false;
     // AGEND-181: without this the interactive TUI writes empty thinking blocks to its transcript (the API returns no
     // summary unless asked); with it they carry text the chat timeline can show. Applies at the next launch.
     if (config.thinkingSummaries === true) settings.showThinkingSummaries = true;

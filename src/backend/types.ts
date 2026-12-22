@@ -800,6 +800,8 @@ export interface CliBackend {
    * it (stranded), where a backend without one can only say "unverifiable".
    */
   readInputRow?(pane: string): InputBox | null;
+  /** M-5063: the input-box row whose faint text (a prompt suggestion) the pane leaves out of plain captures. */
+  composerFaint?(): import("../ansi-faint.js").ComposerFaint;
 
   /** Exclude UI labels that can repeat a message ID before counting submission echoes. */
   submissionEvidencePane?(pane: string): string;

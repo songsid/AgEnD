@@ -10,7 +10,7 @@ export const TMUX_FALLBACK_CHILDREN = 2;
 
 /** Internal read operations only. No arbitrary command/format capability. */
 export type TmuxReadQuery = { session: string } & (
-  | { kind: "capture"; window: string; history?: number; joined?: boolean }
+  | { kind: "capture"; window: string; history?: number; joined?: boolean; styled?: boolean }
   | { kind: "windows" }
   | { kind: "pane"; window: string; field: "id" | "status" | "pid" }
   | { kind: "tty"; window: string }
@@ -56,6 +56,7 @@ export function tmuxReadArgs(query: TmuxReadQuery): string[] {
     case "tty": return ["display-message", "-p", "-t", target, "#{pane_tty}"];
     case "capture": {
       const args = ["capture-pane", "-t", target, "-p"];
+      if (query.styled) args.push("-e");   // M-5063: with its attributes (SGR), to tell faint text from typed text
       if (query.joined) args.push("-J");
       if (query.history !== undefined) {
         if (!Number.isSafeInteger(query.history)) throw new TmuxReadError("command", "Invalid tmux history size");
