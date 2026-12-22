@@ -239,7 +239,7 @@ class RoomAgentRequests implements HubRoomAgentRequests {
     return this.core.atomic(db => {
       const row = this.owned(db, id, actor.id); this.pendingRow(row);
       if (!equal(row, before)) throw new HubProtocolError("conflict");
-      const fleets = this.core.deps.store.read().fleets, retired = new Set(fleets.filter(f => f.status === "revoked").map(f => f.id));
+      const fleets = this.core.deps.store.read().fleets, retired = this.core.deps.store.revokedFleets();
       const own = (db.prepare("SELECT * FROM hub_exposures WHERE owner=? ORDER BY display_name,id").all(actor.id) as ExposureRow[])
         .filter(e => e.source_kind !== "personal" && e.fleet_id !== null && !retired.has(e.fleet_id));
       const choices: OwnerAgentChoice[] = own.map(e => {
