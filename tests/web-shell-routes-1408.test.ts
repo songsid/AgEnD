@@ -232,7 +232,10 @@ describe("served: one page for every route", () => {
         const r = await raw(h.port, "GET", p, { cookie: h.cookie, accept: "text/html" });
         expect(r.status, p).toBe(200);
         // M-3314: the modules preloaded follow the route's panel (the page is otherwise the same shell).
-        const noPreload = (b: string) => maskNonce(b).replace(/<link rel="modulepreload" href="[^"]+">\n/g, "");
+        // M-5149: and a chat page carries its first read; no other does.
+        const FIRST_READ = /<script nonce="[^"]*">\(function [\s\S]*?AgendFirstRead[\s\S]*?<\/script>\n/;
+        expect(FIRST_READ.test(r.body), p).toBe(/^\/ui(\/chat\/|$)/.test(p));
+        const noPreload = (b: string) => maskNonce(b.replace(FIRST_READ, "")).replace(/<link rel="modulepreload" href="[^"]+">\n/g, "");
         expect(noPreload(r.body), p).toBe(noPreload(known.body));
       }
       // The CSP is the panels' policy: nothing inline beyond this response's nonce, no 'unsafe-*'.

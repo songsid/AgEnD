@@ -571,11 +571,11 @@ export async function setPreviewOptIn(on, commit = (apply) => apply()) {
 }
 
 /** Once per page, in "full" mode: the store on the app's stream, previews (#1306), the sidebar's chat controls. */
-export function boot({ stream, boot: bootData, deps = {} }) {
+export function boot({ stream, boot: bootData, firstRead = null, deps = {} }) {
   if (store) return store;
   appStore.set({ cliProductMark: CliProductMark });
   store = createChatStore({
-    fetch: (...a) => fetch(...a), toast, announce, t, setTimeout: (fn, ms) => setTimeout(fn, ms), confirm: confirmDialog,
+    fetch: (...a) => fetch(...a), toast, announce, t, setTimeout: (fn, ms) => setTimeout(fn, ms), confirm: confirmDialog, firstRead,
     XMLHttpRequest: typeof XMLHttpRequest === "function" ? XMLHttpRequest : undefined,   // an upload's progress (chat-store.js)
     ...deps,
   });

@@ -28,7 +28,11 @@ import { installOwnerCss } from "./owner-css.js";
 import { startThemes } from "./app-themes.js";
 import { warmModules } from "./module-warm.js";
 
+// M-5149: a signed-in member's page is served at `/` too (the installed app's start address): it is /ui from here on.
+if (location.pathname === "/") history.replaceState(history.state, "", `/ui${location.search}${location.hash}`);
 const boot = document.body.dataset;
+// The chat's first read, already on its way (early-reads.js); an older shell has none.
+const firstRead = globalThis.AgendFirstRead ?? null;
 const workspaceLanding = location.pathname === "/ui";
 const previewRequested = new URLSearchParams(location.search).get("presentation") === "preview";
 const popoutRequested = new URLSearchParams(location.search).get("presentation") === "popout";
@@ -117,7 +121,7 @@ if (hubPage) {
   const loadChat = retryable((a) => import(retryUrl("/ui/js/panel-chat.js", a)).then((m) => {
     // The chat store this page booted — whichever import succeeded (a Retry loads ?retry=<n>) — is the page's one owner
     // of its prompts; Needs you finds it here and never imports the chat itself (#1463 review).
-    appStore.set({ chatOwner: m.boot({ stream, boot }) });
+    appStore.set({ chatOwner: m.boot({ stream, boot, firstRead }) });
     appStore.set({ sidebarChatMenu: !guestPage() && m.SidebarChatMenu?.contextVersion === 1 ? m.SidebarChatMenu : null });
     // Loaded only after the stream opened (a Retry): the frames sent on connect never reached it — catch up once.
     if (stream.started()) stream.catchUp();
@@ -131,7 +135,7 @@ if (hubPage) {
   // The stream opens once the chat listens, so the frames sent on connect (status, open prompts, ticks) reach it too.
   // If the chat cannot load (a session that just ended), the stream still opens for the sidebar.
   const chatBoot = loadChat();
-  chatBoot.catch(() => {}).finally(() => stream.start());
+  chatBoot.catch(() => {}).finally(() => stream.start(firstRead?.done));
   // The Outlet's first load of the chat is that same boot attempt, failed or not; only Retry starts another. (Otherwise
   // a boot import that failed before the Outlet first asked would be retried at once, depending on timing.)
   let chatLoads = 0;

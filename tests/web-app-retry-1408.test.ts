@@ -58,7 +58,7 @@ async function scenario(poll: PollAnswer[], badge?: number[]) {
     dom.restore(); delete g.EventSource; delete g.fetch;
   };
   await import("/assets/app.js");
-  await vi.waitFor(() => expect(sources.map(s => s.url)).toEqual(["/ui/events"]));
+  await vi.waitFor(() => expect(sources.map(s => s.url)).toEqual(["/ui/events?status=changes"]));
   await vi.waitFor(() => expect(app.querySelector(".error-state")).not.toBeNull());
   // The page's stream: the newest EventSource (#1580: a reconnect opens a new one and lets the old one go).
   const send = (name: string, data: unknown, lastEventId?: string) => sources.at(-1).listeners[name]?.({ data: JSON.stringify(data), lastEventId });
