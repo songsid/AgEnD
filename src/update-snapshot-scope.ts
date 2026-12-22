@@ -64,6 +64,7 @@ export const EXCLUDED: readonly Rule[] = [
   { rule: "tmux/, operator/", kind: "runtime", match: rel => under("tmux")(rel) || under("operator")(rel) },
   { rule: "*.sock", kind: "runtime", match: rel => base(rel).endsWith(".sock") },
   { rule: "fleet.pid, fleet.lock (+ its reclaim/handoff/tmp files)", kind: "runtime", match: rel => rel === "fleet.pid" || rel === "fleet.lock" || rel.startsWith("fleet.lock.") },
+  { rule: "host-stop.json (+ its tmp files)", kind: "runtime", match: rel => rel === "host-stop.json" || rel.startsWith("host-stop.json.") },
   { rule: ".update.lock, .service.lock (+ reclaim markers)", kind: "runtime", match: rel => /^\.(update|service)\.lock(\.reclaim)?$/.test(rel) },
   { rule: "tunnel.lease, web.token, view.token", kind: "runtime", match: exactly("tunnel.lease", "web.token", "view.token") },
   // Keep Linux revocations and connection generations across Go back.
@@ -117,6 +118,7 @@ export const WRITER_INVENTORY: readonly Writer[] = [
   home("fleet.yaml", "pre-commit", "config load and migrations (fleet-yaml-patch, cli)"),
   home("fleet.pid", "pre-commit", "fleet start"),
   home("fleet.lock", "pre-commit", "fleet start (fleet-lock)"),
+  home("host-stop.json", "pre-commit", "agend fleet stop on native Windows (native-windows-host.ts): a request for one fleet, by its lock nonce"),
   home("fleet.lock.reclaim", "pre-commit", "fleet-lock's reclaim marker (the update's owned re-take of a dead holder)"),
   home("fleet.log", "pre-commit", "fleet logger"),
   home("fleet-fatal.log", "pre-commit", "fleet fatal handler"),

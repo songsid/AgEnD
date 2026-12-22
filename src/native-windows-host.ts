@@ -39,6 +39,12 @@ export function requestHostStop(dataDir: string, owner: FleetOwner): void {
   atomicWriteFileSync(join(dataDir, HOST_STOP_FILE), JSON.stringify({ nonce: owner.nonce }) + "\n", { mode: 0o600 });
 }
 
+/** After that fleet has ended: remove a request it never read (a second stop while it was shutting down). */
+export function clearHostStop(dataDir: string, owner: FleetOwner): void {
+  const file = join(dataDir, HOST_STOP_FILE);
+  try { if ((JSON.parse(readFileSync(file, "utf8")) as { nonce?: unknown }).nonce === owner.nonce) unlinkSync(file); } catch { /* none, or not ours */ }
+}
+
 /** The fleet's side: `stop` runs once, when a request names this fleet. Returns the way to end the watch. */
 export function watchHostStop(dataDir: string, nonce: string, stop: () => void, everyMs = 500): () => void {
   const file = join(dataDir, HOST_STOP_FILE);

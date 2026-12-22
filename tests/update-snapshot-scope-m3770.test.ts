@@ -30,7 +30,7 @@ describe("M-3770 §5.1: the scope", () => {
       ["cache/a", "cache"], ["cache-codex-rollouts.json", "cache"], ["usage-last-good.json", "cache"], ["search.db", "cache"], ["search.db-wal", "cache"],
       ["fleet.log", "log"], ["instances/a/output.log", "log"], ["daemon.log", "log"], ["profiles/cpu.cpuprofile", "log"],
       ["tmux", "runtime"], ["tmux/default", "runtime"], ["operator/x", "runtime"], ["instances/a/channel.sock", "runtime"], ["fleet.pid", "runtime"], ["fleet.lock", "runtime"],
-      ["fleet.lock.reclaim", "runtime"], [".update.lock", "runtime"], [".service.lock", "runtime"], [".update.lock.reclaim", "runtime"], ["tunnel.lease", "runtime"], ["web.token", "runtime"], ["view.token", "runtime"],
+      ["fleet.lock.reclaim", "runtime"], ["host-stop.json", "runtime"], ["host-stop.json.12.ab.tmp", "runtime"], [".update.lock", "runtime"], [".service.lock", "runtime"], [".update.lock.reclaim", "runtime"], ["tunnel.lease", "runtime"], ["web.token", "runtime"], ["view.token", "runtime"],
       [".state-lease.sqlite", "lease"], [".state-lease.sqlite-journal", "lease"],
       ["instances/a/muse-xdg", "user-state"], ["instances/a/muse-xdg/opencode", "user-state"], ["instances/a/muse-xdg/auth.json", "user-state"],
     ];

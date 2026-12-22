@@ -797,7 +797,7 @@ fleet
       return;
     }
     if (process.platform === "win32") {   // S-426: asked through the home, not by a signal (native-windows-host.ts)
-      const { fleetOwner, requestHostStop } = await import("./native-windows-host.js");
+      const { clearHostStop, fleetOwner, requestHostStop } = await import("./native-windows-host.js");
       const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch { return false; } };
       const owner = fleetOwner(DATA_DIR);
       const { isFleetStartCommandLine, readProcessCommandLine } = await import("./fleet-lock.js");
@@ -810,6 +810,7 @@ fleet
         if (Date.now() >= deadline) { console.error(`The fleet (PID ${owner.pid}) is still running after 60 seconds.`); process.exit(1); }
         await new Promise(r => setTimeout(r, 200));
       }
+      clearHostStop(DATA_DIR, owner);
       console.log("Fleet stopped");
       return;
     }

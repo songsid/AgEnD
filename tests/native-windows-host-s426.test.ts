@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { fleetOwner, HOST_STOP_FILE, hostHasTmux, requestHostStop, watchHostStop, windowsCommandLineArgs } from "../src/native-windows-host.js";
+import { clearHostStop, fleetOwner, HOST_STOP_FILE, hostHasTmux, requestHostStop, watchHostStop, windowsCommandLineArgs } from "../src/native-windows-host.js";
 import { isFleetStartCommandLine } from "../src/fleet-lock.js";
 
 describe("native Windows host (S-426)", () => {
@@ -49,6 +49,13 @@ describe("native Windows host (S-426)", () => {
       writeFileSync(join(dir, HOST_STOP_FILE), "{"); vi.advanceTimersByTime(2000); expect(stops).toBe(0);
       requestHostStop(dir, owner); vi.advanceTimersByTime(500); expect(stops).toBe(1);
     } finally { vi.useRealTimers(); }
+  });
+
+  it("removes a request the ended fleet never read, but not one for a later fleet", () => {
+    const dir = home(), later = { pid: 99, nonce: "b".repeat(32) };
+    clearHostStop(dir, owner);
+    requestHostStop(dir, owner); clearHostStop(dir, owner); expect(existsSync(join(dir, HOST_STOP_FILE))).toBe(false);
+    requestHostStop(dir, later); clearHostStop(dir, owner); expect(existsSync(join(dir, HOST_STOP_FILE))).toBe(true);
   });
 
   it("asks PowerShell about a process id and nothing else", () => {

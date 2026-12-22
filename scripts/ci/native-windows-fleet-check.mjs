@@ -6,6 +6,7 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 
 const cli = resolve("dist/cli.js"), port = 19381, base = `http://127.0.0.1:${port}`;
 const out = resolve(process.env.OUT ?? "native-windows-check");
@@ -13,6 +14,17 @@ mkdirSync(out, { recursive: true });
 const scratch = mkdtempSync(join(tmpdir(), "agend-native-")), home = join(scratch, "home");
 mkdirSync(home, { mode: 0o700 });
 writeFileSync(join(home, "fleet.yaml"), `health_port: ${port}\ndefaults: {}\ninstances: {}\n`, { mode: 0o600 });
+
+// Loaded into one fleet to hold its start: the web port is never opened, so the start cannot finish before the stop.
+const HELD = "[check] start held before the web port", holdListen = join(scratch, "hold-listen.mjs");
+writeFileSync(holdListen, `import net from "node:net";
+const listen = net.Server.prototype.listen;
+net.Server.prototype.listen = function (...args) {
+  if (args[0] !== ${port} && args[0]?.port !== ${port}) return listen.apply(this, args);
+  console.log(${JSON.stringify(HELD)});
+  return this;
+};
+`);
 
 // An allowlist: nothing else of the runner's environment reaches the fleet.
 const keep = ["PATH", "SystemRoot", "SystemDrive", "windir", "ComSpec", "PATHEXT", "TEMP", "TMP", "USERPROFILE", "HOMEDRIVE", "HOMEPATH",
@@ -28,8 +40,8 @@ const appScript = html => /src="(\/assets\/(?:v-[^"\/]+\/)?app\.js)"/.exec(html)
 const live = new Set(), logs = new Map(), secrets = new Set();
 const hide = secret => { if (secret?.length >= 8) secrets.add(secret); return secret; };
 const scrub = text => { token(); return [...secrets].reduce((clean, secret) => clean.replaceAll(secret, "[removed]"), text); };
-function run(name, args) {
-  const child = spawn(process.execPath, [cli, ...args], { env, cwd: scratch, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+function run(name, args, nodeArgs = []) {
+  const child = spawn(process.execPath, [...nodeArgs, cli, ...args], { env, cwd: scratch, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
   let text = "";
   logs.set(name, () => text);
   for (const stream of [child.stdout, child.stderr]) stream.on("data", d => { text += d; });
@@ -37,6 +49,11 @@ function run(name, args) {
   const ended = new Promise(done => child.once("close", (code, signal) => { live.delete(child); done({ code, signal }); }));
   return { child, ended, text: () => text };
 }
+// The fleet's own order: it was held, then took the stop, before it said it had started (which it still prints while closing).
+const stoppedFirst = text => {
+  const held = text.indexOf(HELD), stopping = text.indexOf("Stopping fleet"), started = text.indexOf("Fleet started");
+  return held >= 0 && stopping > held && (started < 0 || started > stopping);
+};
 const within = (promise, ms) => Promise.race([promise, sleep(ms).then(() => null)]);
 // Stop as a person would. The shutdown handler exits 0 even after an error, so the log and the files are checked too.
 async function stopCleanly(name) {
@@ -109,12 +126,12 @@ try {
   });
   await step("and stops cleanly again", () => stopCleanly("stop-2"));
   await step("a stop during the start works", async () => {
-    fleet = run("start-4", ["fleet", "start"]);
+    fleet = run("start-4", ["fleet", "start"], ["--import", pathToFileURL(holdListen).href]);
     const until = Date.now() + 30_000;
-    while (!existsSync(join(home, "fleet.pid"))) { must(Date.now() < until && fleet.child.exitCode === null, "the fleet did not begin to start"); await sleep(20); }
-    const early = !fleet.text().includes("Fleet started");
+    while (!fleet.text().includes(HELD)) { must(Date.now() < until && fleet.child.exitCode === null, "the fleet did not reach its web port"); await sleep(50); }
     await stopCleanly("stop-3");
-    return early ? "asked before the start finished" : "the start had already finished";
+    must(stoppedFirst(fleet.text()), "the start finished before the stop, so this proves nothing");
+    return "stopped while held before its web port opened";
   });
 } catch { process.exitCode = 1; } finally {
   for (const child of live) child.kill("SIGKILL");
