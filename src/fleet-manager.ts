@@ -141,7 +141,7 @@ import { loginNoticeMode, normalizeNoticeDelivery, setNoticeMode } from "./notic
 import { DEFAULT_REPLY_TRIGGERS } from "./reply-triggers.js";
 import { WorkingRecoveryCoordinator, WORKING_RECOVERY_KIND, buildWorkingRecoveryPrompt, type RecoveryCause } from "./working-recovery.js";
 import { PUBLIC_TUNNEL_TOKEN_ENV, PUBLIC_TUNNEL_TOKEN_HINT, normalizePublicTunnelToken } from "./public-tunnel-config.js";
-import { humanOwnerObjectId, admittedHumanWebIngress, admittedNativeHumanIngress, webHumanOrigin, isWebSessionIdentity, type WebSessionIdentity, type HumanOrigin } from "./human-delivery-receipts.js";
+import { humanOwnerObjectId, humanReceiptMayMove, admittedHumanWebIngress, admittedNativeHumanIngress, webHumanOrigin, isWebSessionIdentity, type WebSessionIdentity, type HumanOrigin } from "./human-delivery-receipts.js";
 import { SettingsBaselines } from "./settings-baseline.js";
 import { hubPilotTrustSettings } from "./hub-pilot-trust-settings.js";
 import { hubMembershipSettings } from "./hub-membership-settings.js";
@@ -13218,6 +13218,35 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         daemon.noteHumanReceiptSettlement?.(result.receipt_id, accepted === true && result.proof !== null);
       } catch (err) { this.logger.error({ err, instanceName }, "Could not persist human delivery evidence"); }
     });
+  }
+
+  /**
+   * M-5142: the next CLI sends a person's message a stop kept before it was ever written (M-4446). Its receipt gets a
+   * fresh owned preparation on this daemon, bound at the final write as every first send is, so that write settles it
+   * once. Returns the preparation token, or null when there is none: no owner now, or a receipt that may not move
+   * (another manager boot's, delivered, a native exec owner's — humanReceiptMayMove). Decided here, before any token, so
+   * a refusal never fails the write: the message is then sent without a preparation, as before, its receipt untouched.
+   */
+  prepareHumanReceiptRedelivery(instanceName: string, daemon: Daemon,
+    request: { receiptId: string; content: string; meta: Record<string, string> }): string | null {
+    const outbox = this.deliveryOutbox;
+    if (!outbox || !daemon.registerHumanReceiptPreparation || this.daemons.get(instanceName) !== daemon) return null;
+    const row = outbox.getHumanReceipt(request.receiptId);
+    if (!humanReceiptMayMove(row, instanceName, this.managerBootId) || request.meta.verification_id !== row.message_id
+      || request.content.startsWith("/raw ")) return null;
+    const owner = this.humanReceiptOwner(instanceName, daemon), daemonOwner = daemon.captureHumanReceiptOwner();
+    if (!owner || !daemonOwner) return null;
+    this.listenForHumanReceipt(instanceName, daemon);
+    const originalMeta = { ...request.meta };
+    return daemon.registerHumanReceiptPreparation(request.receiptId, presentation => {
+      if (this.humanReceiptOwner(instanceName, daemon) !== owner) throw new Error("Human delivery ownership changed");
+      const dialectMeta = { ...originalMeta, human_wire_dialect: presentation.dialect ?? "legacy" };
+      const wire = daemon.humanReceiptWire(request.content, dialectMeta, "fleet_inbound", presentation);
+      const bound = outbox.rebindUnwrittenHumanReceipt(request.receiptId, instanceName, owner, wire, this.managerBootId);
+      if (this.humanReceiptOwner(instanceName, daemon) !== owner) throw new Error("Human delivery ownership changed");
+      return { wire, meta: { human_owner_key: owner, human_daemon_owner: daemonOwner,
+        human_wire_sha256: bound.wire_sha256!, human_wire_dialect: dialectMeta.human_wire_dialect } };
+    }, () => { outbox.markHumanReceiptUncertain(request.receiptId, instanceName); });
   }
 
   /** One controlled candidate, shared by instruction rendering and the lifecycle's actual pre-start hook. */

@@ -2190,6 +2190,8 @@ export class Daemon extends EventEmitter {
   private queuedHandoffStore: QueuedHandoffStore | null = null;
   /** M-4446: people's messages in the paste queue not yet written; a stop keeps the unwritten ones for the next CLI. */
   private readonly unwrittenHumans = new Set<{ content: string; meta: Record<string, string>; verdict?: DeliveryVerdict; kept: boolean }>();
+  /** M-5142: set by the lifecycle — a fresh receipt preparation for a kept, never-written message this CLI sends. */
+  humanReceiptRedelivery?: (request: { receiptId: string; content: string; meta: Record<string, string> }) => string | null;
   private cancelledHumans: Array<{ chatId: string; messageId: string; threadId?: string }> = [];
   private cancelledHumansTimer: ReturnType<typeof setTimeout> | null = null;
   private firstDeliveryDelay = new FirstDeliveryDelay();
@@ -10153,8 +10155,10 @@ export class Daemon extends EventEmitter {
   }
 
   /**
-   * M-4446: an unwritten record, sent once by this CLI through the ordinary queue. Never a fresh receipt (the first
-   * process settled it). Past the redelivery limit it is not sent again: its person is told.
+   * M-4446: an unwritten record, sent once by this CLI through the ordinary queue. Never a fresh receipt, and never the
+   * gone CLI's binding or one-time prepare token. M-5142: the same receipt gets a fresh preparation on this daemon
+   * (humanReceiptRedelivery), so the write that really happens settles it once; without one it goes as before. Past the
+   * redelivery limit it is not sent again: its person is told.
    */
   private redeliverUnwritten(entry: QueuedHandoff, holder: string, epoch: number): "redelivered" | "unsent" | "skipped" {
     let current: QueuedHandoff | undefined;
@@ -10169,9 +10173,18 @@ export class Daemon extends EventEmitter {
     const next: QueuedHandoff = { ...entry, holder, redeliveries: entry.redeliveries + 1 };
     try { this.handoffStore().put(next); }
     catch (err) { this.logger.warn({ err, handoff: entry.id }, "Could not update a kept message record; not sent now"); return "skipped"; }
-    const { human_receipt_id: _r, human_owner_key: _o, human_daemon_owner: _d, human_wire_sha256: _w, human_prepare_token: _t, ...meta } = entry.meta;
-    this.pushChannelMessage(entry.content, { ...meta, handoff_redelivery: entry.id,
-      handoff_redeliveries: String(next.redeliveries), handoff_holder: holder }, undefined, epoch);
+    const { human_receipt_id: receiptId, human_owner_key: _o, human_daemon_owner: _d, human_wire_sha256: _w,
+      human_prepare_token: _t, human_wire_dialect: _x, ...meta } = entry.meta;
+    const redelivery = { ...meta, handoff_redelivery: entry.id, handoff_redeliveries: String(next.redeliveries), handoff_holder: holder };
+    // The record on file is this message's proof that no writer pasted it (it goes in the paste's own tick): its receipt
+    // may move to this CLI's write, whichever earlier writer it was bound to (rebindUnwrittenHumanReceipt).
+    let token: string | null = null;
+    if (receiptId) {
+      try { token = this.humanReceiptRedelivery?.({ receiptId, content: entry.content, meta: { ...redelivery, human_receipt_id: receiptId } }) ?? null; }
+      catch (err) { this.logger.warn({ err, handoff: entry.id }, "Could not prepare a kept message's receipt; sent without it"); }
+    }
+    this.pushChannelMessage(entry.content, token ? { ...redelivery, human_receipt_id: receiptId!, human_prepare_token: token } : redelivery,
+      undefined, epoch);
     return "redelivered";
   }
 
