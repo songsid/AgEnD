@@ -50,9 +50,16 @@ if ! docker image inspect "$image" >/dev/null 2>&1; then
   # empty folder: the Dockerfile copies nothing in.
   anonymous=$(mktemp -d)
   context=$(mktemp -d)
+  # Both folders go away however the build ends.
+  cleanup() {
+    [ -n "${context:-}" ] && [ -d "$context" ] && rmdir -- "$context"
+    [ -n "${anonymous:-}" ] && [ -d "$anonymous" ] && rm -rf -- "$anonymous"
+    return 0
+  }
+  trap cleanup EXIT
   DOCKER_CONFIG="$anonymous" docker build --build-arg UID="$(id -u)" --build-arg GID="$(id -g)" -t "$image" -f "$here/Dockerfile" "$context"
-  rmdir "$context"
-  [ -n "$anonymous" ] && [ -d "$anonymous" ] && rm -rf -- "$anonymous"
+  cleanup
+  trap - EXIT
 fi
 
 rm -rf "$out"

@@ -21,7 +21,7 @@ if (inspector.url() !== undefined) refused.add("inspect");
 
 if (refused.size > 0) {
   for (const name of refused) app.commandLine.removeSwitch(name);
-  console.error(`AgEnD does not start with ${[...refused].sort().map(name => `--${name}`).join(", ")}: it would open the signed-in dashboard to other programs.`);
+  console.error(`AgEnD does not start with ${[...refused].sort().map(name => `--${name}`).join(", ")}: that would open the signed-in dashboard to other programs, or switch off what protects it.`);
   app.exit(REFUSED_LAUNCH_EXIT_CODE);
 } else if (!app.requestSingleInstanceLock()) {
   // Another shell is running for this person: it comes to the front (boot.ts), and this one leaves.

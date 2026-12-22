@@ -55,9 +55,13 @@ async function waitFor<T>(what: string, read: () => T | Promise<T>, good: (value
   for (;;) {
     last = await read();
     if (good(last)) return last;
-    if (performance.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+    if (performance.now() > deadline) throw new Error(`timed out waiting for ${what}; last seen: ${JSON.stringify(last)}`);
     await sleep(150);
   }
+}
+/** A step that must not hang the whole run: a page that never answers is a failure with a name, not a silent stop. */
+function within<T>(what: string, promise: Promise<T>, timeoutMs = 15_000): Promise<T> {
+  return Promise.race([promise, sleep(timeoutMs).then(() => { throw new Error(`no answer from ${what}`); })]);
 }
 
 const isAlive = (pid: number): boolean => {
@@ -132,8 +136,8 @@ async function main(): Promise<void> {
 
   const shellPage = shell.window.webContents;
   const dashboard = shell.dashboardView.webContents;
-  const inShell = <T>(js: string): Promise<T> => shellPage.executeJavaScript(js, true) as Promise<T>;
-  const inDashboard = <T>(js: string): Promise<T> => dashboard.executeJavaScript(js, true) as Promise<T>;
+  const inShell = <T>(js: string): Promise<T> => within("the shell page", shellPage.executeJavaScript(js, true) as Promise<T>);
+  const inDashboard = <T>(js: string): Promise<T> => within("the dashboard page", dashboard.executeJavaScript(js, true) as Promise<T>);
   const buttons = (): Promise<{ state: string; text: string; start: boolean; stop: boolean; hint: string; detail: string }> => inShell(`({
     state: document.getElementById("state").dataset.state, text: document.getElementById("state").textContent,
     start: !document.getElementById("start").disabled, stop: !document.getElementById("stop").disabled,
@@ -144,12 +148,16 @@ async function main(): Promise<void> {
   const nothingSecretOnScreen = async (): Promise<boolean> => {
     const token = existsSync(join(home, "web.token")) ? readFileSync(join(home, "web.token"), "utf-8").trim() : "";
     const secrets = [...codes, ...codes.map(code => code.replace("-", "")), ...(token ? [token] : [])];
+    let looked = 0;
     for (const contents of webContents.getAllWebContents()) {
-      const shown = await contents.executeJavaScript(`JSON.stringify([location.href, document.title, document.documentElement ? document.documentElement.innerText : "",
-        ...Array.from(document.querySelectorAll("input,textarea")).map(el => el.value)])`, true) as string;
+      // A view that has loaded nothing yet shows nothing, and would never answer a script.
+      if (contents.getURL() === "") continue;
+      const shown = await within("a page", contents.executeJavaScript(`JSON.stringify([location.href, document.title, document.documentElement ? document.documentElement.innerText : "",
+        ...Array.from(document.querySelectorAll("input,textarea")).map(el => el.value)])`, true) as Promise<string>);
+      looked += 1;
       if (secrets.some(secret => shown.includes(secret) || contents.getURL().includes(secret))) return false;
     }
-    return true;
+    return looked >= 1;
   };
   const screenshot = async (name: string): Promise<void> => {
     check(`${name}: no code or token is on screen when the screenshot is taken`, await nothingSecretOnScreen());
@@ -295,11 +303,14 @@ async function main(): Promise<void> {
   shell.window.close();
 }
 
+const giveUp = (reason: string): void => {
+  // Only texts written in this file: the harness never puts a code or a token in one.
+  writeFileSync(join(OUT, `result-${PHASE}.json`), JSON.stringify({ phase: PHASE, ok: false, checks, error: reason }, null, 2));
+  console.error(`harness failed: ${reason}`);
+  app.exit(1);
+};
 app.disableHardwareAcceleration();          // Xvfb has no GPU
 registerShellScheme();
-void app.whenReady().then(main).catch(err => {
-  // Only the error's own text: the harness never puts a code or a token in one.
-  writeFileSync(join(OUT, `result-${PHASE}.json`), JSON.stringify({ phase: PHASE, ok: false, checks, error: String((err as Error).message) }, null, 2));
-  console.error(`harness failed: ${(err as Error).message}`);
-  app.exit(1);
-});
+// A phase that has not finished in four minutes never will: say how far it got, and leave.
+setTimeout(() => giveUp("the phase did not finish in 240 s"), 240_000).unref();
+void app.whenReady().then(main).catch(err => giveUp(String((err as Error).message)));

@@ -153,6 +153,14 @@ function runElectron(args, env, logName, binary = path.join(electronDist, "elect
   return { child, exited };
 }
 const within = (promise, ms) => Promise.race([promise, sleep(ms).then(() => null)]);
+/** How a shell run ended, or null if it had to be killed: a shell left running would disturb everything after it. */
+async function endOf(run, ms) {
+  const exit = await within(run.exited, ms);
+  if (exit !== null) return exit;
+  run.child.kill("SIGKILL");
+  await within(run.exited, 10_000);
+  return null;
+}
 
 function filesUnder(root) {
   const out = [];
@@ -229,7 +237,7 @@ try {
 
   // ── 1. Start, state, dashboard, window limits ──
   const first = runElectron([harness], harnessEnv("first"), "shell-first.log");
-  const firstExit = await within(first.exited, 300_000);
+  const firstExit = await endOf(first, 300_000);
   const firstResult = readResult("first");
   for (const entry of firstResult.checks) checks.push({ ...entry, name: `[shell 1] ${entry.name}` });
   check("first shell run: every check passed and the shell quit by itself when its window was closed",
@@ -246,7 +254,7 @@ try {
   // No shell is running now: what listens at this moment is the two fleets'. The second shell must add nothing.
   const baseline = listeningPorts();
   const second = runElectron([harness], harnessEnv("second", { E2E_BASELINE_PORTS: JSON.stringify(baseline) }), "shell-second.log");
-  const secondExit = await within(second.exited, 300_000);
+  const secondExit = await endOf(second, 300_000);
   const secondResult = readResult("second");
   for (const entry of secondResult.checks) checks.push({ ...entry, name: `[shell 2] ${entry.name}` });
   check("second shell run: every check passed and the shell quit by itself",
@@ -288,9 +296,13 @@ try {
   const read = file => { try { return fs.readFileSync(file, "utf-8").trim(); } catch { return ""; } };
   const tokenA = read(path.join(a.home, "web.token")), tokenB = read(path.join(b.home, "web.token"));
   const codes = ["first", "second"].flatMap(phase => { try { return JSON.parse(fs.readFileSync(path.join(privateDir, `codes-${phase}.json`), "utf-8")); } catch { return []; } });
-  const secrets = { "token A": tokenA, "token B": tokenB };
-  codes.forEach((code, index) => { secrets[`code ${index + 1}`] = code; secrets[`code ${index + 1} without dash`] = code.replace("-", ""); });
-  check("the secrets to look for are real: two 48-character tokens and at least one code", /^[0-9a-f]{48}$/.test(tokenA) && /^[0-9a-f]{48}$/.test(tokenB) && tokenA !== tokenB && codes.length >= 1 && codes.every(code => /^[A-Za-z0-9]{4}-?[A-Za-z0-9]{4}$/.test(code)), { codes: codes.length });
+  const secrets = {};
+  // Only a value that exists is looked for: an empty one "occurs" in every file and would mean nothing.
+  for (const [label, value] of [["token A", tokenA], ["token B", tokenB]]) if (value.length >= 16) secrets[label] = value;
+  codes.forEach((code, index) => { if (code.length >= 8) { secrets[`code ${index + 1}`] = code; secrets[`code ${index + 1} without dash`] = code.replace("-", ""); } });
+  const secretsReal = /^[0-9a-f]{48}$/.test(tokenA) && /^[0-9a-f]{48}$/.test(tokenB) && tokenA !== tokenB && codes.length >= 1 && codes.every(code => /^[A-Za-z0-9]{4}-?[A-Za-z0-9]{4}$/.test(code));
+  check("the secrets to look for are real: two 48-character tokens and at least one code", secretsReal, { codes: codes.length });
+  if (!secretsReal) throw new Error("without the real token and a real code, a clean scan would prove nothing");
 
   // The scanner must be able to find them where they are known to be, or a clean result means nothing.
   const control = scanFiles([a.home, privateDir], secrets);
@@ -317,6 +329,15 @@ try {
   check("the test ran to its end", false, String(err?.message ?? err));
 } finally {
   clearInterval(sampler);
+  // For reading afterwards, when something failed: the end of each fleet's own log. Copied after the scan above.
+  for (const fleet of fleets) {
+    for (const name of ["fleet.log", "daemon.log"]) {
+      try {
+        const lines = fs.readFileSync(path.join(fleet.home, name), "utf-8").split("\n");
+        fs.writeFileSync(path.join(OUT, "logs", `fleet-${fleet.name}-${name}`), lines.slice(-200).join("\n"));
+      } catch { /* this fleet wrote no such log */ }
+    }
+  }
   for (const child of children) { try { if (child.exitCode === null) child.kill("SIGKILL"); } catch { /* gone */ } }
   // Every fleet is stopped through its own CLI, then its tmux server is killed by the one command the gate allows.
   const tmux = (() => { try { return JSON.parse(fs.readFileSync(path.join(repo, ".agend-tmux.json"), "utf-8")).tmuxPath; } catch { return null; } })();
