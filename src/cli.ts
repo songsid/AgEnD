@@ -799,7 +799,22 @@ fleet
       }
       const pid = parseInt(readFileSync(pidPath, "utf-8").trim(), 10);
       try {
-        process.kill(pid, "SIGTERM");
+        if (process.platform === "win32") {
+          // S-426: SIGTERM on Windows ends the process without its shutdown handler, so the running fleet is asked instead.
+          process.kill(pid, 0);
+          const { loadFleetConfig } = await import("./config.js");
+          const { HOST_STOP_PATH } = await import("./native-windows-host.js");
+          const port = loadFleetConfig(FLEET_CONFIG_PATH).health_port ?? 19280;
+          let token = "";
+          try { token = readFileSync(join(DATA_DIR, "web.token"), "utf-8").trim(); } catch { /* refused below */ }
+          const asked = await fetch(`http://127.0.0.1:${port}${HOST_STOP_PATH}`, {
+            method: "POST", headers: { "X-Agend-Token": token }, signal: AbortSignal.timeout(5000),
+          }).catch(() => null);
+          if (asked?.status !== 202) {
+            console.error(asked ? `The fleet refused to stop (${asked.status}).` : t("cli.fleet_unreachable", port));
+            process.exit(1);
+          }
+        } else process.kill(pid, "SIGTERM");
       } catch {
         console.error("Failed to send SIGTERM (process may have already exited)");
         try { unlinkSync(pidPath); } catch {}

@@ -1,0 +1,48 @@
+# AgEnD 3.0 prototype (M-5204, S-426): a fleet with no WSL, on a real Windows. Only for pushes to exp/agend3-windows, and
+# on demand. (GitHub offers the manual run only for workflows on the default branch; this one is not there.)
+name: Native Windows fleet
+
+on:
+  push:
+    branches: [exp/agend3-windows]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-windows-fleet-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fleet:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Keep line endings as committed
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+      - name: Install
+        run: npm ci
+      - name: Build
+        run: npm run build --script-shell bash
+      - name: Unit tests of the Windows host code
+        run: npx --no-install vitest run tests/native-windows-host-s426.test.ts --maxWorkers=1
+      - name: Start, use, stop and restart a scratch fleet
+        env:
+          OUT: ${{ runner.temp }}/native-windows-check
+        run: node scripts/ci/native-windows-fleet-check.mjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: native-windows-fleet-logs
+          path: ${{ runner.temp }}/native-windows-check
+          retention-days: 7
