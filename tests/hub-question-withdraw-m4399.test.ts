@@ -256,7 +256,7 @@ describe("FleetManager asks the agent's daemon, and tells the owner only once th
     const cancel = vi.spyOn(fm, "cancelInstance");
     expect(await stop(fm, "worker", "hub-q1")).toBe("stopped");
     expect(asked).toEqual([["worker", "hub-q1"]]);
-    expect(lines).toEqual([["worker", "The person who asked withdrew this Hub question, so the answer was stopped."]]);
+    expect(lines).toEqual([["worker", "This Hub question was withdrawn or deleted, so the answer was stopped."]]);
     expect(cancel).not.toHaveBeenCalled();                               // no queued message dropped, nothing else settled
   }));
   // Leader 12-12 (rule-3 run 4): the line takes notifyInstanceTopic's route, like every other topic notice.
@@ -266,7 +266,7 @@ describe("FleetManager asks the agent's daemon, and tells the owner only once th
     const sent: [string, string][] = [];
     vi.spyOn(fm as any, "sendToInstanceTopic").mockImplementation((name: unknown, text: unknown) => { sent.push([name as string, text as string]); return { sent: Promise.resolve(), failure: "x" }; });
     expect(await stop(fm, "worker", "hub-q1")).toBe("stopped");
-    expect(sent).toEqual([["worker", "The person who asked withdrew this Hub question, so the answer was stopped."]]);
+    expect(sent).toEqual([["worker", "This Hub question was withdrawn or deleted, so the answer was stopped."]]);
     expect(lines).toEqual([]);
   }));
   it("a web-only Fleet: the line is the agent's Notice, as every topic notice is there (#2910 D2)", withFm(async (fm) => {
@@ -276,7 +276,7 @@ describe("FleetManager asks the agent's daemon, and tells the owner only once th
     vi.spyOn(fm as any, "recordWebNotice").mockImplementation((...a: unknown[]) => { notices.push(a); return true; });
     const topic = vi.spyOn(fm as any, "sendToInstanceTopic");
     expect(await stop(fm, "worker", "hub-q1")).toBe("stopped");
-    expect(notices).toEqual([["instance", "The person who asked withdrew this Hub question, so the answer was stopped.", "worker"]]);
+    expect(notices).toEqual([["instance", "This Hub question was withdrawn or deleted, so the answer was stopped.", "worker"]]);
     expect(topic).not.toHaveBeenCalled();
   }));
   it("the agent is replaced while its daemon stops the turn: no line in the replacement's chat (Prism #5158 round 2)", withFm(async (fm, _asked, lines) => {

@@ -9,6 +9,11 @@ register("hubRoom", {
   en: {
     deleteMessage: "Delete message", deleteQuestion: "Delete question and answer",
     deleteConfirm: "Its text and files will be removed from the Hub. This can’t be undone. Copies that agents or notifications already received stay with them.",
+    // M-5127: a question someone other than its asker withdrew (an agent's owner, a room manager): one line for everyone.
+    withdrawnNeutral: "This question was withdrawn.",
+    // M-5127: withdrawing a question someone else asked asks first, as Delete does.
+    withdrawConfirmTitle: "Withdraw this question?", withdrawConfirmBody: "Everyone in the room will see that it was withdrawn.",
+    withdrawConfirmButton: "Withdraw",
     removeMessage: "Remove message", deleteAnswer: "Delete answer", managerRemoved: "A room manager removed this message.",
     ownerDeletedAnswer: "The owner of {0} deleted this answer.", ownerDeletedPost: "The owner of {0} deleted this message.",
     agentMessages: "Messages from your agents", agentMessagesLead: "Manage answers and messages your agents sent in the Hub.",
@@ -195,6 +200,9 @@ register("hubRoom", {
   "zh-TW": {
     deleteMessage: "刪除訊息", deleteQuestion: "刪除提問和回答",
     deleteConfirm: "文字和檔案會從 Hub 移除，無法復原。Agent 或通知先前收到的副本仍會保留。",
+    withdrawnNeutral: "這個問題已撤回。",
+    withdrawConfirmTitle: "要撤回這個問題嗎？", withdrawConfirmBody: "房間裡的人都會看到這個問題已撤回。",
+    withdrawConfirmButton: "撤回",
     removeMessage: "移除訊息", deleteAnswer: "刪除回答", managerRemoved: "房間管理員已移除這則訊息。",
     ownerDeletedAnswer: "{0} 的回答已由擁有者刪除。", ownerDeletedPost: "{0} 的訊息已由擁有者刪除。",
     agentMessages: "你的 Agent 傳出的訊息", agentMessagesLead: "管理你的 Agent 在 Hub 傳出的回答及訊息。",

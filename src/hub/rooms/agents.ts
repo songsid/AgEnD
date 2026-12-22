@@ -192,13 +192,15 @@ export class HubRoomAgents {
     if (!rows.length) return undefined;
     const n = (state: Delivery["state"]) => rows.find(r => r.state === state)?.n ?? 0;
     // M-4399: retired because the asker withdrew the question: its own count, not "blocked".
-    const withdrawn = (db.prepare("SELECT COUNT(*) n FROM hub_room_deliveries WHERE parent_id=? AND state='retired' AND reason_code='asker-withdrawn'").get(parentId) as { n: number }).n;
+    const withdrawn = (db.prepare("SELECT COUNT(*) n FROM hub_room_deliveries WHERE parent_id=? AND state='retired' AND reason_code IN ('asker-withdrawn','withdrawn-by-other')").get(parentId) as { n: number }).n;
+    // M-5127: someone other than its asker withdrew it (an agent's owner, a room manager): the page says it neutrally.
+    const byOther = withdrawn > 0 && !!db.prepare("SELECT 1 FROM hub_room_deliveries WHERE parent_id=? AND state='retired' AND reason_code='withdrawn-by-other'").get(parentId);
     const total = rows.reduce((v, r) => v + r.n, 0), failed = n("expired"), blocked = n("retired") - withdrawn;
     const missing=total===1&&failed===1&&db.prepare("SELECT 1 FROM hub_room_deliveries WHERE parent_id=? AND reason_code='finished-without-answer'").get(parentId);
     const stopped = total === 1 && blocked === 1 && db.prepare("SELECT 1 FROM hub_room_deliveries WHERE parent_id=? AND reason_code='owner-stopped-sharing'").get(parentId);
     const lapsed = total === 1 && blocked === 1 && db.prepare("SELECT 1 FROM hub_room_deliveries WHERE parent_id=? AND reason_code='share-needs-reshare'").get(parentId);
     return { total, answered: n("answered"), working: n("sent"), later: n("queued"),
-      ...(failed ? { failed } : {}), ...(blocked ? { blocked } : {}), ...(withdrawn ? { withdrawn } : {}),
+      ...(failed ? { failed } : {}), ...(blocked ? { blocked } : {}), ...(withdrawn ? { withdrawn } : {}), ...(byOther ? { withdrawnBy: "other" as const } : {}),
       ...(total === 1 && failed === 1 ? { reason: missing?"finished-without-answer" as const:"expired" as const } : total === 1 && blocked === 1 ? { reason: lapsed ? "share-needs-reshare" as const : stopped ? "owner-stopped-sharing" as const : "retired" as const }
         : total === 1 && withdrawn === 1 ? { reason: "withdrawn" as const } : {}) };
   }

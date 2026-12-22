@@ -21,7 +21,7 @@ export interface RoomMessage {
   files?: { id: string; name: string; size: number; mime: string; url: string }[];
   warning?: "assistant-unavailable";
   /** M-4399: `withdrawn` answers ended because the asker withdrew the question (counted in neither failed nor blocked). */
-  ask?: { total: number; answered: number; working: number; later: number; failed?: number; blocked?: number; withdrawn?: number; reason?: "share-needs-reshare" | "finished-without-answer" | "owner-stopped-sharing" | "expired" | "retired" | "unavailable" | "interrupted" | "unknown" | "withdrawn" };
+  ask?: { total: number; answered: number; working: number; later: number; failed?: number; blocked?: number; withdrawn?: number; /** M-5127 */ withdrawnBy?: "other"; reason?: "share-needs-reshare" | "finished-without-answer" | "owner-stopped-sharing" | "expired" | "retired" | "unavailable" | "interrupted" | "unknown" | "withdrawn" };
   answerTo?: string;
   /** A completed reaction has no text bubble and is never a pending worker. */
   acknowledgedByReaction?: true;

@@ -445,6 +445,7 @@ export class HubGroupRooms {
         const withdrawn = (a?.withdrawn ?? 0)+(b?.withdrawn ?? 0);   // M-4399
         const ask = a || b ? { total, answered: (a?.answered ?? 0)+(b?.answered ?? 0), working: (a?.working ?? 0)+(b?.working ?? 0), later: (a?.later ?? 0)+(b?.later ?? 0),
           ...(failed ? { failed } : {}), ...(blocked ? { blocked } : {}), ...(withdrawn ? { withdrawn } : {}),
+          ...(a?.withdrawnBy === "other" || b?.withdrawnBy === "other" ? { withdrawnBy: "other" as const } : {}),   // M-5127
           ...(total === 1 && (failed === 1 || blocked === 1 || withdrawn === 1) && (a?.reason || b?.reason) ? { reason: (a?.reason || b?.reason)! } : {}) } : undefined;
         // The retained parent records who asked when the answer was queued. Do not infer from this viewer or the
         // delivery's owner: an agent can ask too, and an absent owner's via post uses its agent member as a fallback id.
@@ -459,8 +460,8 @@ export class HubGroupRooms {
         const missing = row.stage === "not-answered" && reason === "finished-without-answer";
         const lapsed = row.stage === "not-answered" && reason === "share-needs-reshare";
         // M-4399: an answer that ended because its asker withdrew the question (an agent's delivery, or the room assistant's call).
-        const withdrawnRow = row.stage === "not-answered" && (reason === "asker-withdrawn" || row.author_kind === "assistant"
-          && !!db.prepare("SELECT 1 FROM hub_room_assistant_calls WHERE reply_id=? AND reason='withdrawn'").get(row.id));
+        const withdrawnRow = row.stage === "not-answered" && (reason === "asker-withdrawn" || reason === "withdrawn-by-other" || row.author_kind === "assistant"
+          && !!db.prepare("SELECT 1 FROM hub_room_assistant_calls WHERE reply_id=? AND reason IN ('withdrawn','withdrawn-by-other')").get(row.id));
         const reactions = this.reactions(db, row.id), buttons = row.author_kind === "agent" ? this.buttons.view(db, row.id, id => this.memberName(db, id)) : undefined;
         return { ...(policyStatus ? {reasonCode: policyStatus} : {}), ...(reactionAck ? {acknowledgedByReaction:true as const} : {}), ...(lapsed ? {reasonCode:"share-needs-reshare" as const} : {}), ...(withdrawnRow ? { reasonCode: "asker-withdrawn" as const } : {}), ...(missing?{reasonCode:"finished-without-answer" as const}:{}),...(stopped ? { reasonCode: "owner-stopped-sharing" as const } : {}), ...(ask ? { ask } : {}), ...(asker ? { askedBy: asker.id } : {}), ...(this.assistant.warning(db, row.id) ? { warning: "assistant-unavailable" as const } : {}), ...(reactions.length ? { reactions } : {}), ...(buttons ? { buttons } : {}) }; }) };
   }
@@ -1385,10 +1386,16 @@ export class HubGroupRooms {
     const pins = db.prepare("SELECT person FROM hub_room_pins WHERE post_id=?").all(post.id) as { person: string }[];
     db.prepare("DELETE FROM hub_room_pins WHERE post_id=?").run(post.id);
     redactSavedRoomContext(this.core, db, tx, post);
-    retireQuestion(db, post.id, "deleted");
+    // M-5127: the Fleets already sent this question, told after commit (as a withdraw tells them) so the agent stops.
+    const sent = (db.prepare(`SELECT id,fleet_id FROM hub_room_deliveries WHERE ${OPEN_DELIVERIES} AND state='sent' AND fleet_id IS NOT NULL`)
+      .all(post.id) as { id: string; fleet_id: string }[]).map(d => ({ id: d.id, fleetId: d.fleet_id, roomId: post.room_id }));
+    const retired = retireQuestion(db, post.id, "deleted");
     content.removeMessage(tx, post.id, [post.content_ref, ...extraRefs]);
     this.core.deps.attachments?.removeMessage(db, post.room_id, post.id);
-    return { message: this.projection({ ...post, deleted_at: now, deleted_by: by }, db), pins };
+    // Prism #5751 P2: the answers it ended changed too (not answered): an open thread must see them, or its working line
+    // keeps the agent. Emitted after commit with the deleted post, as a withdraw emits its replies.
+    const replies = retired.map(id => this.projection(db.prepare("SELECT * FROM hub_room_posts WHERE id=?").get(id) as PostRow, db));
+    return { message: this.projection({ ...post, deleted_at: now, deleted_by: by }, db), pins, sent, replies };
   }
 
   roomOfPost(messageId: string): string | undefined {
@@ -1434,8 +1441,11 @@ export class HubGroupRooms {
         action: "room.message-deleted", result: "completed", reasonCode: by === "manager" ? "room-manager" : by, roomId, messageId: post.id });
       return { by, erased };
     }, this.fence(ctx));
-    for (const { message, pins } of removed.erased) {
+    const sent = removed.erased.flatMap(e => e.sent);
+    if (sent.length) void this.agents.withdrawn(sent);   // after commit, never awaited (as withdrawQuestion)
+    for (const { message, pins, replies } of removed.erased) {
       this.emit({ type: "message.updated", roomId, data: { roomId, message }, sequence: message.sequence });
+      for (const reply of replies) this.emit({ type: "message.updated", roomId, data: { roomId, message: reply }, sequence: reply.sequence });
       for (const pin of pins) this.emit({ type: "pins.changed", roomId, data: { roomId }, audiencePerson: pin.person });
     }
     if (removed.erased.length) this.emit({ type: "room.changed", roomId, data: { roomId } });
@@ -1443,8 +1453,12 @@ export class HubGroupRooms {
   }
 
   /**
-   * M-4399: the asker withdraws their own question while an answer to it is still open (queued or being worked on). Only
-   * the person who asked: an agent's owner, a room manager and an app are refused, unlike delete. The question stays, with
+   * M-4399: withdraw a question while an answer to it is still open (queued or being worked on). M-5127 (Fable's scope):
+   * its author; the owner of the agent that asked it (ownsAgentPost: the agent's subject or its exposure's owner); or a
+   * manager of a group room, never in an assistant's room. Room membership comes first, and visiblePost holds for every
+   * role (delete's owner-only route needs neither; a withdraw acts inside the room). Audited with reasonCode author, owner
+   * or manager; withdrawn by owner or manager, its deliveries record `withdrawn-by-other` (the page says it neutrally). An
+   * app is refused. The question stays, with
    * its text; every open answer to it ends as not answered with the reason `asker-withdrawn`, whether or not an agent
    * already started (its delivery is retired, so an answer that arrives later is discarded; a room-assistant call is
    * failed, so its answer is refused at commit). Nothing open: 409 not-open. Audited room.question-withdrawn.
@@ -1453,13 +1467,18 @@ export class HubGroupRooms {
     if (ctx.application) throw new HubProtocolError("denied");
     const person = await this.who(ctx);
     const done = this.core.atomic((db, tx) => {
-      this.room(db, roomId);
+      const room = this.room(db, roomId);
       const post = db.prepare("SELECT * FROM hub_room_posts WHERE id=? AND room_id=?").get(messageId, roomId) as PostRow | undefined;
       if (!post) throw new HubRoomRefusal(404, "not-found");
       const member = db.prepare("SELECT * FROM hub_room_members WHERE room_id=? AND kind='person' AND subject=?")
         .get(roomId, person) as MemberRow | undefined;
       if (!member) throw new HubProtocolError("not-found");
-      if (post.author_kind !== "person" || post.author_subject !== person) throw new HubProtocolError("denied");
+      // M-5127: the same people who may delete it may withdraw it: its author (a question relayed for me is mine), the
+      // owner of the agent that asked it, or a manager of a group room (not an assistant's room).
+      const by: "author" | "owner" | "manager" = post.author_kind === "person" && post.author_subject === person ? "author"
+        : this.ownsAgentPost(db, post, person) ? "owner"
+        : member.role === "manager" && !room.assistant_for ? "manager"
+        : (() => { throw new HubProtocolError("denied"); })();
       this.visiblePost(db, roomId, member, messageId);
       if (post.deleted_at != null) throw new HubRoomRefusal(409, "not-open");
       // Open as the asker sees it: a delivery whose agent finished without replying stays `sent` (a late answer can still
@@ -1474,9 +1493,9 @@ export class HubGroupRooms {
       // M-4399 PR2: the Fleets already sent the question (their agent may be answering it now), told after commit.
       const sent = (db.prepare(`SELECT id,fleet_id FROM hub_room_deliveries WHERE ${OPEN_DELIVERIES} AND state='sent' AND fleet_id IS NOT NULL`).all(post.id) as { id: string; fleet_id: string }[])
         .map(d => ({ id: d.id, fleetId: d.fleet_id, roomId }));
-      retireQuestion(db, post.id, "withdrawn");
+      retireQuestion(db, post.id, "withdrawn", by !== "author");
       this.core.audit(tx, { requestId: ctx.requestId, actor: { kind: "person", person: personFromString(person) },
-        action: "room.question-withdrawn", result: "completed", reasonCode: "author", roomId, messageId: post.id });
+        action: "room.question-withdrawn", result: "completed", reasonCode: by, roomId, messageId: post.id });
       const rows = [post.id, ...replies].map(id => db.prepare("SELECT * FROM hub_room_posts WHERE id=?").get(id) as PostRow);
       return { count: replies.length+withdrawn, rows, sent };
     }, this.fence(ctx));
