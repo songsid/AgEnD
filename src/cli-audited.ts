@@ -38,10 +38,12 @@ export const AUDITED_CLI_VERSIONS: Readonly<Record<CliId, readonly string[]>> = 
   // 2.1.353: M-4821, #5536: the rewritten trust dialog is read; repository, home-folder and every-worktree trust are held for a person (tests/claude-2.1.353-screens.test.ts). Windows x64 installs pin it.
   // 2.1.354: M-5007: isolated audit (scripts/manual/claude-version-audit/m5007-screens.sh); no detector change. The precheck's missing "3. Stay" was 2.1.353's updater line
   // "… 2.1.353. Staying on 2.1.353." (the version number, never the exit prompt), and its three new y/n questions are `claude remote-control`'s own terminal setup. Windows x64 installs pin it.
+  // 2.1.355: M-5153: isolated audit; no detector change. Against 2.1.354 the precheck is LOOK with no literal change; the
+  // 2.1.353-based MAJOR was claude remote-control's consent text, identical to 2.1.354's.
   // M-5063 (CLI-audit note, every release from 2.1.353): AgEnD's flag-level settings set promptSuggestionEnabled: false,
   // and the pane leaves the box row's faint text out of captures (TmuxManager.composerFaint). An audit checks that the
   // key still exists (strings) and that the box reads empty after a turn on the mock model.
-  "claude-code": Object.freeze(["2.1.316", "2.1.318", "2.1.319", "2.1.325", "2.1.326", "2.1.327", "2.1.328", "2.1.329", "2.1.330", "2.1.331", "2.1.332", "2.1.333", "2.1.334", "2.1.335", "2.1.336", "2.1.337", "2.1.339", "2.1.340", "2.1.341", "2.1.346", "2.1.347", "2.1.348", "2.1.351", "2.1.352", "2.1.353", "2.1.354"]),
+  "claude-code": Object.freeze(["2.1.316", "2.1.318", "2.1.319", "2.1.325", "2.1.326", "2.1.327", "2.1.328", "2.1.329", "2.1.330", "2.1.331", "2.1.332", "2.1.333", "2.1.334", "2.1.335", "2.1.336", "2.1.337", "2.1.339", "2.1.340", "2.1.341", "2.1.346", "2.1.347", "2.1.348", "2.1.351", "2.1.352", "2.1.353", "2.1.354", "2.1.355"]),
   // 0.165.0: native persistent-pane acceptance (#2954 / #3001 / #3219). 0.166.0: upstream watch audit. 0.167.0: tests/codex-0167-audit.test.ts. 0.169.0: tests/codex-0169-audit.test.ts (#3830).
   // 0.170.0: isolated mock-backed audit (M-3337, tests/codex-0170-audit.test.ts); no detector change.
   // 0.171.0: isolated mock-backed audit (M-3476, #4287, tests/codex-0171-audit.test.ts); no detector change.
@@ -118,7 +120,8 @@ export const AUDITED_CLI_VERSIONS: Readonly<Record<CliId, readonly string[]>> = 
   // 2.6.1: M-4725: audited in the 12-17 CLI watch.
   // 2.6.4: M-4783: audited in the 12-18 CLI watch (precheck flag a false alarm).
   // 2.6.6: audited in the 12-20 CLI watch (no hard hits or hints).
-  opencode2: Object.freeze(["2.5.1", "2.6.1", "2.6.4", "2.6.6"]),
+  // 2.6.7: M-5155: marked audited in the 12-22 CLI watch.
+  opencode2: Object.freeze(["2.5.1", "2.6.1", "2.6.4", "2.6.6", "2.6.7"]),
   opencode: Object.freeze(["1.18.34", "1.19.5", "1.19.6"]),
 });
 

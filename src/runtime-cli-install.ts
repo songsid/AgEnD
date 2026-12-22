@@ -73,13 +73,13 @@ export type InstallableCli = NpmInstallableCli | DownloadInstallableCli;
 export interface ExpectedSigner { cn: string; o: string }
 export const INSTALLABLE_CLIS = Object.freeze({
   "claude-code": {
-    id: "claude-code", kind: "npm", spec: "@anthropic-ai/claude-code", version: "2.1.354",
-    // M-5007: 2.1.354, the registry's dist.integrity of @anthropic-ai/claude-code@2.1.354 and of @anthropic-ai/claude-code-win32-x64@2.1.354
-    // (its optional dependency), read 2026-12-22; each equals its downloaded tarball's sha512 (33,179 B and 168,594,829 B), and the win32
-    // package still holds claude.exe, its signature block naming Anthropic, PBC. (2.1.353 was M-4821.)
+    id: "claude-code", kind: "npm", spec: "@anthropic-ai/claude-code", version: "2.1.355",
+    // M-5155: 2.1.355, the registry's dist.integrity of @anthropic-ai/claude-code@2.1.355 and of @anthropic-ai/claude-code-win32-x64@2.1.355
+    // (its optional dependency), read 2026-12-22; each equals its downloaded tarball's sha512 (33,179 B and 168,588,641 B), and the win32
+    // package still holds claude.exe, its Authenticode signature block naming Anthropic, PBC. (2.1.354 was M-5007.)
     integrity: {
-      "node_modules/@anthropic-ai/claude-code": "sha512-dAmxxACA5GCdVTKSOaCAVYEQE6Ni7rDi9eDGBHdIIP0psf/d4u3IobnpmMTINtMmbu6Svkn4My8G01H5PjhOGA==",
-      "node_modules/@anthropic-ai/claude-code-win32-x64": "sha512-X+y1l/wcy1xKjwT8hQmXp2zsD4BbX2wOSrJkopQ8Iodc7mvrf+RNM7Iqhtw5qT8PjMfYfnnmjtfTgyoP35owbw==",
+      "node_modules/@anthropic-ai/claude-code": "sha512-pVYyxY3/t1TRy3PUW27VN7BQQTxDF6xJpaApE7m8TeQk7RIkiV5nhphw34wNvCNYVG++xEDzLnfuy0E6x47pIA==",
+      "node_modules/@anthropic-ai/claude-code-win32-x64": "sha512-at4E9QCpyNIKHVGQaMSfF/vRqMBvYmGGJvbS3QCBhNERi7WD8ACch9WwEgA2im2AQBnBM/UJ+8gC/aQT1yETkA==",
     },
     native: { path: "node_modules/@anthropic-ai/claude-code-win32-x64/claude.exe", signer: { cn: "Anthropic, PBC", o: "Anthropic, PBC" } },
   },
