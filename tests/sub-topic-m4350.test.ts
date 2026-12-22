@@ -1269,6 +1269,41 @@ describe("#5733 Keep open and the idle reminder", () => {
     expect(h.ctl.idleReminderOf("topic")).toBeNull();
   });
 
+  it("the web card's own answers act only on the current reminder: web-only (no Discord) works; stale POSTs before the sweep and a confirmation held across activity are refused (Prism on #5735)", async () => {
+    const h = two();
+    h.state.active.topic = T0;
+    h.state.now = T0 + 6 * DAY;
+    await h.ctl.sweep();
+    const stretch = new Date(T0).toISOString();
+    expect(h.ctl.idleReminderOf("topic")).toBeNull();                 // no Discord binding: web only
+    // A wrong or old stretch is refused, whatever the action.
+    expect(h.ctl.answerIdleReminder("topic", "2026-01-01T00:00:00.000Z", "keep")).toMatchObject({ code: "sub_topic_reminder_stale" });
+    // A real message before the next sweep: reminded_for still matches, but the live stretch doesn't. Both refused.
+    h.state.active.topic = T0 + 6 * DAY + HOUR;
+    expect(h.ctl.answerIdleReminder("topic", stretch, "keep")).toMatchObject({ code: "sub_topic_reminder_stale" });
+    expect(h.ctl.answerIdleReminder("topic", stretch, "archive")).toMatchObject({ code: "sub_topic_reminder_stale" });
+    expect(rec(h)).toMatchObject({ state: "open", reminded_for: stretch });
+    expect(rec(h).keep_open).toBeUndefined();
+    // The current reminder (web only) answers: Keep open, then a second answer is stale (kept open now).
+    const g = two();
+    g.state.active.topic = T0;
+    g.state.now = T0 + 6 * DAY;
+    await g.ctl.sweep();
+    expect(g.ctl.answerIdleReminder("topic", stretch, "keep")).toEqual({ ok: true });
+    expect(rec(g)).toMatchObject({ state: "open", keep_open: true });
+    expect(g.ctl.answerIdleReminder("topic", stretch, "archive")).toMatchObject({ code: "sub_topic_reminder_stale" });
+    // Archive now on the current reminder archives it.
+    const a = two();
+    a.state.active.topic = T0;
+    a.state.now = T0 + 6 * DAY;
+    await a.ctl.sweep();
+    expect(a.ctl.answerIdleReminder("topic", stretch, "archive")).toEqual({ ok: true });
+    await vi.waitFor(() => expect(rec(a).state).toBe("archived"));
+    // After a reopen, the old card's stretch is stale.
+    expect(await a.ctl.reopen("topic")).toEqual({ ok: true });
+    expect(a.ctl.answerIdleReminder("topic", stretch, "keep")).toMatchObject({ code: "sub_topic_reminder_stale" });
+  });
+
   it("existing sub-topics keep today's behaviour (no keep_open): archived after 7 days idle", async () => {
     const h = two();
     h.state.active.topic = T0;

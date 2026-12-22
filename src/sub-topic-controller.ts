@@ -482,6 +482,16 @@ export class SubTopicController {
     return true;
   }
 
+  /** #5733 (Prism on #5735): a reminder's own Keep open / Archive now, from the web card. Acts only while that reminder
+   *  still stands — open, not kept open, and its stretch the recorded and the live one — checked right before acting
+   *  (after any confirmation). The ⋯ menu's Keep open and Archive don't come through here. */
+  answerIdleReminder(child: string, stretch: string, action: "keep" | "archive"): { ok: true } | SubTopicRefusal {
+    const r = this.record(child);
+    if (!r || r.state !== "open" || r.keep_open || r.reminded_for !== stretch || this.stretchOf(child, r) !== stretch)
+      return { error: "This reminder no longer applies.", code: "sub_topic_reminder_stale" };
+    return action === "keep" ? this.setKeepOpen(child, true) : this.close(child);
+  }
+
   /** #5733: a Fleet admin's Keep open on an open child. Off restarts the idle clock from now. */
   setKeepOpen(child: string, on: boolean): { ok: true } | SubTopicRefusal {
     const r = this.record(child);

@@ -34,7 +34,7 @@ register("subTopic", {
     // #5733: Keep open and the idle reminder.
     keepOpen: "Keep open", archiveNow: "Archive now", keptOpenNote: "Kept open: it won't be archived for being idle.",
     idleReminder: "{0} has been idle for 6 days and will be archived in about a day. Keep it open, or archive it now. A new message also restarts the 7 days.",
-    reminderKept: "Kept open.", reminderArchived: "Archived.",
+    reminderKept: "Kept open.", reminderArchived: "Archived.", reminderStale: "This reminder no longer applies.",
     closeAsk: "Archive this sub-topic? {0} first writes a conclusion for {1}. Its folder and branch stay, and you can reopen it.",
     closeGo: "Archive", writing: "Writing the conclusion…", archived: "This sub-topic is archived. Reopen it to continue.", reopen: "Reopen",
     needTitle: "Give the sub-topic a title.",
@@ -65,7 +65,7 @@ register("subTopic", {
     of: "{0} 的子主題", close: "封存子主題", up: "回到 {0}",
     keepOpen: "保持開啟", archiveNow: "立即封存", keptOpenNote: "保持開啟：不會因為閒置而封存。",
     idleReminder: "{0} 已閒置 6 天，大約一天後會封存。你可以保持開啟，或現在就封存。傳新訊息也會重新計算 7 天。",
-    reminderKept: "已保持開啟。", reminderArchived: "已封存。",
+    reminderKept: "已保持開啟。", reminderArchived: "已封存。", reminderStale: "這則提醒已經不適用了。",
     closeAsk: "要封存這個子主題嗎？{0} 會先為 {1} 寫一份結論。它的資料夾和分支都會保留，之後可以重新開啟。",
     closeGo: "封存", writing: "正在寫結論…", archived: "這個子主題已封存。重新開啟後就能繼續。", reopen: "重新開啟",
     needTitle: "請替子主題取個標題。",
@@ -128,6 +128,7 @@ export function refusalText(r) {
   if (r && r.code === "sub_topic_message_gone") return ts("messageGone");
   if (r && r.code === "sub_topic_workspace") return ts("workspace");
   if (r && r.code === "sub_topic_not_created") return ts("notCreated");
+  if (r && r.code === "sub_topic_reminder_stale") return ts("reminderStale");
   return String((r && r.error) || t("app.failed"));
 }
 /** A refusal in a dialog or a notice: its words, and Open on the sub-topic idle longest (a cap names one). */
@@ -276,13 +277,15 @@ export async function setKeepOpen(name, on) {
 /** Children whose Archive is being asked or posted: a second click (the header, Settings or the ⋯ menu) does nothing. */
 const archiving = createStore({});
 /** Archive sub-topic (M-4521 item 8: archive / reopen): asked first (D3, D4), then the server's close (the conclusion turn runs there). */
-export async function closeSubTopic(name) {
+export async function closeSubTopic(name, { reminder = "" } = {}) {
   const inst = instOf(name);
   if (archiving.get()[name] || !subTopicOf(inst)) return;
   archiving.set((s) => ({ ...s, [name]: true }));
   try {
     if (!await confirmDialog({ title: ts("close"), message: ts("closeAsk", shownAs(name, inst), shownAs(inst.parent)), confirmLabel: ts("closeGo") })) return;
-    const r = await post("/ui/sub-topics/close", { child: name });
+    // #5733: from a reminder card, its stretch goes with it, checked by the server after the confirmation.
+    const r = reminder ? await post("/ui/sub-topics/reminder", { child: name, action: "archive", stretch: reminder })
+      : await post("/ui/sub-topics/close", { child: name });
     if (!r.ok) toast(refusalText(r), false);
   } finally { archiving.set((s) => { const next = { ...s }; delete next[name]; return next; }); }
 }
@@ -421,8 +424,8 @@ export function subTopicCardHtml(x, parent) {
       // reopen since) is just its text (Prism on #5735).
       if (guestPage() || !SAFE_NAME.test(s.child || "") || !s.stretch || sub.reminded_for !== s.stretch) return `${head}</div>`;
       return `${head}<div class="sub-topic-actions" data-trust="thread-control">`
-        + `<button type="button" class="btn btn-sm btn-primary" data-act="subTopic" data-arg="keep:${esc(s.child)}">${esc(ts("keepOpen"))}</button>`
-        + `<button type="button" class="btn btn-sm" data-act="subTopic" data-arg="archive:${esc(s.child)}">${esc(ts("archiveNow"))}</button></div></div>`;
+        + `<button type="button" class="btn btn-sm btn-primary" data-act="subTopic" data-arg="keep:${esc(s.child)}@${esc(s.stretch)}">${esc(ts("keepOpen"))}</button>`
+        + `<button type="button" class="btn btn-sm" data-act="subTopic" data-arg="archive:${esc(s.child)}@${esc(s.stretch)}">${esc(ts("archiveNow"))}</button></div></div>`;
     }
     default: return "";
   }
@@ -430,13 +433,16 @@ export function subTopicCardHtml(x, parent) {
 /** A card's button (data-act="subTopic"): Start or Not now on a proposal in `parent`'s chat; Keep open or Archive now on
  *  an idle reminder in the child's own chat (#5733). */
 export async function subTopicThreadAction(arg, el, parent) {
-  const idle = /^(keep|archive):([A-Za-z0-9._-]{1,128})$/.exec(String(arg || ""));
+  const idle = /^(keep|archive):([A-Za-z0-9._-]{1,128})@(\d{4}-\d\d-\d\dT[\d:.]{8,15}Z)$/.exec(String(arg || ""));
   if (idle) {
     const box = el && el.closest ? el.closest(".sub-topic-actions") : null;
-    if (idle[1] === "archive") { await closeSubTopic(idle[2]); return; }
+    if (idle[1] === "archive") { await closeSubTopic(idle[2], { reminder: idle[3] }); return; }
     for (const b of box ? box.querySelectorAll("button") : []) b.disabled = true;
-    if (await setKeepOpen(idle[2], true)) { if (box) box.innerHTML = `<p class="sub-topic-answer">${esc(ts("reminderKept"))}</p>`; }
-    else for (const b of box ? box.querySelectorAll("button") : []) b.disabled = false;
+    const r = await post("/ui/sub-topics/reminder", { child: idle[2], action: "keep", stretch: idle[3] });
+    if (r.ok) { if (box) box.innerHTML = `<p class="sub-topic-answer">${esc(ts("reminderKept"))}</p>`; return; }
+    toast(refusalText(r), false);
+    if (r.code === "sub_topic_reminder_stale") { if (box) box.innerHTML = ""; return; }
+    for (const b of box ? box.querySelectorAll("button") : []) b.disabled = false;
     return;
   }
   const m = /^(start|decline):([A-Za-z0-9._-]{1,128})$/.exec(String(arg || ""));

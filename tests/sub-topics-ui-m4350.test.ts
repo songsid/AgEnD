@@ -233,8 +233,8 @@ describe("the header and the child's notice", () => {
     // An older reminder (another stretch) is only its text: no buttons (Prism on #5735).
     expect(card("2026-12-01T09:00:00.000Z")).not.toContain("data-arg");
     expect(card()).toContain("T1 has been idle for 6 days and will be archived in about a day.");
-    expect(card()).toContain('data-arg="keep:atlas-sub1"');
-    expect(card()).toContain('data-arg="archive:atlas-sub1"');
+    expect(card()).toContain(`data-arg="keep:atlas-sub1@${stretch}"`);
+    expect(card()).toContain(`data-arg="archive:atlas-sub1@${stretch}"`);
     const calls = fetchStub({ "/ui/sub-topics/keep": { ok: true } });
     expect(await sub.setKeepOpen("atlas-sub1", true)).toBe(true);
     expect(calls[0]).toMatchObject({ url: "/ui/sub-topics/keep", body: { child: "atlas-sub1", keep: true } });
@@ -248,11 +248,11 @@ describe("the header and the child's notice", () => {
     store.appStore.set({ instances: [parent, child("archived")] });
     expect(card()).toContain("Archived.");
   });
-  it("#5733: both reminder buttons act from the card: Keep open posts and the card says so; Archive now archives (asked first)", async () => {
+  it("#5733: both reminder buttons act from the card with its stretch (through the confirmation); a stale answer leaves nothing to click", async () => {
     const stretch = "2026-12-11T09:00:00.000Z";
     const reminded = { ...child("open"), sub_topic: { ...child("open").sub_topic, reminded_for: stretch } };
     const { pg, sub } = await load([parent, reminded]);
-    const calls = fetchStub({ "/ui/sub-topics/keep": { ok: true }, "/ui/sub-topics/close": { ok: true } });
+    const calls = fetchStub({ "/ui/sub-topics/reminder": { ok: true } });
     const draw = () => {
       const box = pg.document.createElement("div");
       box.innerHTML = sub.subTopicCardHtml(status({ kind: "idle_reminder", title: "T1", child: "atlas-sub1", stretch }, "", { instance: "atlas-sub1" }), "atlas-sub1");
@@ -260,19 +260,52 @@ describe("the header and the child's notice", () => {
       return box;
     };
     const keepBox = draw();
-    const keep = keepBox.querySelector('button[data-arg="keep:atlas-sub1"]');
+    const keep = keepBox.querySelector(`button[data-arg="keep:atlas-sub1@${stretch}"]`);
     await sub.subTopicThreadAction(keep.getAttribute("data-arg"), keep, "atlas-sub1");
     await settle();
     expect(keepBox.textContent).toContain("Kept open.");
     expect(keepBox.querySelector("button")).toBeNull();
     const archiveBox = draw();
-    const archive = archiveBox.querySelector('button[data-arg="archive:atlas-sub1"]');
+    const archive = archiveBox.querySelector(`button[data-arg="archive:atlas-sub1@${stretch}"]`);
     await sub.subTopicThreadAction(archive.getAttribute("data-arg"), archive, "atlas-sub1");
     await settle();
     expect(calls).toEqual([
-      { url: "/ui/sub-topics/keep", body: { child: "atlas-sub1", keep: true } },
-      { url: "/ui/sub-topics/close", body: { child: "atlas-sub1" } },
+      { url: "/ui/sub-topics/reminder", body: { child: "atlas-sub1", action: "keep", stretch } },
+      { url: "/ui/sub-topics/reminder", body: { child: "atlas-sub1", action: "archive", stretch } },
     ]);
+    // The server finds it stale (activity since): nothing on the card is left to click.
+    fetchStub({ "/ui/sub-topics/reminder": { status: 409, body: { error: "x", code: "sub_topic_reminder_stale" } } });
+    const staleBox = draw();
+    const again = staleBox.querySelector(`button[data-arg="keep:atlas-sub1@${stretch}"]`);
+    await sub.subTopicThreadAction(again.getAttribute("data-arg"), again, "atlas-sub1");
+    await settle();
+    expect(staleBox.querySelector("button")).toBeNull();
+    expect(sub.refusalText({ code: "sub_topic_reminder_stale" })).toBe("This reminder no longer applies.");
+  });
+  it("#5733: a held Archive now confirmation answered after the child became active again: its stretch still goes, and the server's stale answer archives nothing", async () => {
+    const stretch = "2026-12-11T09:00:00.000Z";
+    const reminded = { ...child("open"), sub_topic: { ...child("open").sub_topic, reminded_for: stretch } };
+    const { pg, sub } = await load([parent, reminded]);
+    const box = pg.document.createElement("div");
+    box.innerHTML = sub.subTopicCardHtml(status({ kind: "idle_reminder", title: "T1", child: "atlas-sub1", stretch }, "", { instance: "atlas-sub1" }), "atlas-sub1");
+    pg.root.appendChild(box);
+    const archive = box.querySelector(`button[data-arg="archive:atlas-sub1@${stretch}"]`);
+    // The harness answers questions through globalThis.confirm: this test holds the question itself.
+    const g = globalThis as { confirm?: unknown };
+    const priorConfirm = g.confirm; g.confirm = undefined;
+    try {
+      const pending = sub.subTopicThreadAction(archive.getAttribute("data-arg"), archive, "atlas-sub1");
+      await settle();
+      const { confirmStore, answerConfirm } = await import("/assets/ui-confirm.js") as any;
+      const q = confirmStore.get().queue[0];
+      expect(q.title).toBe("Archive sub-topic");
+      // Meanwhile the child got a real message: the server now finds the reminder stale.
+      const calls = fetchStub({ "/ui/sub-topics/reminder": { status: 409, body: { error: "x", code: "sub_topic_reminder_stale" } },
+        "/ui/sub-topics/close": { ok: true } });
+      answerConfirm(q.id, true);
+      await pending; await settle();
+      expect(calls).toEqual([{ url: "/ui/sub-topics/reminder", body: { child: "atlas-sub1", action: "archive", stretch } }]);
+    } finally { g.confirm = priorConfirm; }
   });
   it("an archived child: the notice and Reopen (posted); closing: Writing the conclusion…; open: none, composer shown", async () => {
     const { pg, sub } = await load([parent, child("archived")]);
