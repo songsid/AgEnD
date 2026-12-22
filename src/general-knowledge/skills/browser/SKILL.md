@@ -22,6 +22,8 @@ tools such as `browser_navigate`, `browser_snapshot`, `browser_click`, `browser_
 3. **The person's own Chrome**, through the Playwright Extension. Only when the task needs sites they are already signed
    in to, and they ask for it. The extension gives you only the tabs they pick or you open, but it can read the cookies
    of every site in that Chrome. Read only, unless the person confirms each action.
+4. **The agent browser of the AgEnD desktop app** (prototype, only where the person runs that app). A Chrome window of
+   your own that the person turns on for you in the app. You do not start it and cannot turn it on yourself.
 
 ## Levels: Off, Read only, Act
 
@@ -112,6 +114,27 @@ use; with nothing picked, you get a new blank tab. Do not set `PLAYWRIGHT_MCP_EX
 for anything that has the token. For an agent in WSL with Chrome on Windows, the server runs on Windows, as in "A visible
 window on Windows". Not verified.
 
+### 4. The agent browser of the AgEnD desktop app (prototype)
+
+It is off until the person turns it on for you in the desktop app. The app then starts a Chrome with a profile of your
+own, apart from the person's Chrome and from other agents' browsers, and shows the path of a config file made for you.
+Add the server with that path and nothing else:
+
+```
+npx -y @playwright/mcp@0.0.86 --config <the path the app shows>
+```
+
+- **The file holds the secret for your browser.** Give the server its path. Never copy what is in it into a command,
+  a message, a note or a log, and never open another agent's file or profile folder.
+- **After Off and On you must be restarted.** Each On makes a new address and a new secret, and the server reads the
+  file only when it starts. Until you are restarted, every `browser_*` tool fails with a connection error. Ask to be
+  restarted (`restart_instance` with your own name, or ask General); do not look for the new values yourself.
+- **The app cannot hold you to "Read only".** This connection is the browser's full remote control: whoever has it can
+  click, type, download, and open any address, including files and services on the person's computer. Off is the only
+  level the app enforces. Keep to the level you were given, as with every other browser.
+- When the person turns it off, or closes that window, your browser and its connection are gone. That is not an
+  error to work around: say so and ask.
+
 ### Headless Chromium on Linux (no window)
 
 For quick headless work on Linux or WSL without Docker:
@@ -187,7 +210,8 @@ approved bridge, use Docker or the headless Linux server above.
 - **Ask first:** before you sign in, buy, post, send or submit anything, and before you type a password. Use only an
   account the person names for this task.
 - **Profiles:** for a separate window or Docker, never use the person's everyday Chrome profile. With their own Chrome,
-  stay in the tabs they gave you.
+  stay in the tabs they gave you. With the desktop app's agent browser, use only your own: other agents' config files
+  and profiles are readable to you and are not yours.
 - **Secrets:** never write passwords, tokens or cookies into files, notes, memory or chat. A sign-in belongs in the
   browser profile, typed there by the person.
 - **Where you go:** stay on the sites the task needs. Local addresses (`localhost`, the AgEnD dashboard, a router or
