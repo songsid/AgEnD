@@ -580,7 +580,7 @@ describe("alpha.2 the page: Needs you lists an agent's request for the owner", (
       .toEqual(["Create a Windows agent", "Machine: 6f1c", "Access: read-only"]);
     expect(N.proposalLines(["win-a model: gpt-5 → gpt-5.5", "something else"])).toEqual(["Change win-a · Model: gpt-5 → gpt-5.5", "something else"]);
     I.setLang("zh-TW", { store: false });
-    try { expect(N.proposalLines(server).slice(0, 3)).toEqual(["建立 Windows agent", "執行於: windows", "電腦: 這台電腦（Windows）"]); }
+    try { expect(N.proposalLines(server).slice(0, 3)).toEqual(["建立 Windows Agent", "執行於: windows", "電腦: 這台電腦（Windows）"]); }
     finally { I.setLang("en", { store: false }); }
   });
   it("#2997 review: a status frame whose revision moved reads the list again (a polling page, a reconnect, an old tab's stream)", async () => {

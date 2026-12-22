@@ -102,11 +102,12 @@ describe("PR #3553 review: one home for each word, and every reader imports it",
     const ph = (s: string) => (s.match(/\{\d+\}/g) ?? []).sort().join(",");
     for (const k of KEYS) expect(ph(t["zh-TW"][k]!), k).toBe(ph(t.en[k]!));
   });
-  it("a key is in this file only: not in settings-strings.js, settings-layout.js or settings-access-strings.js (only the approved S-118 character-wording and M-3666 glossary changes in the base copy)", () => {
+  it("a key is in this file only: not in settings-strings.js, settings-layout.js or settings-access-strings.js (only the approved S-118 character-wording, M-3666 glossary and M-5220 Fleet changes in the base copy)", () => {
     for (const other of ["settings-strings.js", "settings-access-strings.js"]) for (const lang of LANGS) expect(registerBlock(other)[lang].filter((k) => KEYS.includes(k)), `${other} ${lang}`).toEqual([]);
-    // S-118's approved glossary correction and M-3666's 主機擁有者 change one phrase each; preserve byte equality for every other base word.
+    // S-118's approved glossary correction and M-3666's 主機擁有者 change one phrase each, M-5220's Fleet two; preserve byte equality for every other base word.
     const base = readFileSync(join(__dirname, "fixtures", "skew", "settings-access-strings.base-d5e2a3c87.js"), "utf8");
-    expect(readFileSync(join(UI, "settings-access-strings.js"), "utf8")).toBe(base.replace("8 碼裝置登入碼", "8 字元裝置登入碼").replace("主機 owner 可直接驗證", "主機擁有者可直接驗證"));
+    expect(readFileSync(join(UI, "settings-access-strings.js"), "utf8")).toBe(base.replace("8 碼裝置登入碼", "8 字元裝置登入碼").replace("主機 owner 可直接驗證", "主機擁有者可直接驗證")
+      .replace("有連接聊天平台的 fleet 不受影響", "有連接聊天平台的 Fleet 不受影響").replace("這個 fleet 未連接聊天平台", "這個 Fleet 未連接聊天平台"));
   });
   const modules = (d = UI): string[] => readdirSync(d).flatMap((n) => {
     const q = join(d, n);
