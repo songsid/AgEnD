@@ -48,12 +48,16 @@ export function HubSection({ hubHost, hubOrigin }) {
   const groupsHref = hubHost && hubGroupsMarked() ? hubGroupsHref(hubOrigin) : null;
   // M-2921 (spec 1.1): 「設定 Hub」 sits below the connection card, and folds to one line once this Fleet has a connection.
   const [joined, setJoined] = useState(false);
+  // M-5073 (Prism #5734): a Hub created here keeps its setup card (its readiness checks and sign-in link) once the fleet has a Hub, above
+  // the Run this Hub card it names; held from the moment Create commits, since the fleet can learn of the Hub before the commit answers.
+  // It stays in the same place in the tree, so it is the same card, not a new one.
+  const [held, setHeld] = useState(false);
   return html`<div class="s-hub-section">
     <${Lazy} load=${() => import("./settings-hub-connection.js").catch(() => import("./settings-hub-membership.js"))} pick=${m => m.HubConnectionSettings || m.HubMembershipSettings}
       props=${{ onMode: mode => { if (mode !== "unknown") setJoined(mode === "connected" || mode === "connecting" || mode === "paused"); } }} />
-    ${!hubHost && typeof document !== "undefined" && document.body?.dataset.hubSetup === "1"
-      ? joined ? html`<details class="s-ui-disclosure hub-setup-folded"><summary>${hubSectionText("setupLink")}</summary><${Lazy} load=${() => import("./settings-hub-setup.js")} pick=${(m) => m.HubSetupSettings} /></details>`
-        : html`<${Lazy} load=${() => import("./settings-hub-setup.js")} pick=${(m) => m.HubSetupSettings} />` : null}
+    ${(!hubHost || held) && typeof document !== "undefined" && document.body?.dataset.hubSetup === "1"
+      ? joined ? html`<details class="s-ui-disclosure hub-setup-folded"><summary>${hubSectionText("setupLink")}</summary><${Lazy} load=${() => import("./settings-hub-setup.js")} pick=${(m) => m.HubSetupSettings} props=${{ onHold: setHeld }} /></details>`
+        : html`<${Lazy} load=${() => import("./settings-hub-setup.js")} pick=${(m) => m.HubSetupSettings} props=${{ onHold: setHeld }} />` : null}
     ${hubHost && typeof document !== "undefined" && document.body?.dataset.hubDirectorySettings === "1"
       ? html`<${Lazy} load=${() => import("./settings-hub-directory.js")} pick=${m => m.HubDirectorySettings} />` : null}
     ${hubHost ? html`<${Lazy} load=${() => import("./settings-hub-run.js")} pick=${(m) => m.HubRunSettings} />

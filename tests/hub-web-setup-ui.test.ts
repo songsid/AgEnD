@@ -96,23 +96,118 @@ describe("host-only browser Hub setup",()=>{
     expect(p.root.querySelector(`a[href="${prepared.webOrigin}/ui/hub"]`)).toBeTruthy();
     expect(calls.filter(c => c.path.endsWith("/commit"))).toHaveLength(1);
   });
-  it("automatically checks a starting Hub, bounds the reads and keeps Create one-shot", async () => {
-    const later: Array<() => void> = [], original = globalThis.setTimeout;
+  // M-5073 (A6): a Hub that is not ready yet is checked until it is (read-only GETs): starting every 2 s, otherwise every 5 s. A
+  // Hub that is off names Run this Hub; no answer at all means AgEnD itself is not running. Create stays one-shot.
+  it("keeps checking until the Hub is ready, names Run this Hub when it is off, and keeps Create one-shot", async () => {
+    const later: Array<{ cb: () => void; ms: number }> = [], original = globalThis.setTimeout;
     vi.spyOn(globalThis, "setTimeout").mockImplementation(((cb:any, ms?:number, ...args:any[]) => {
-      if (ms === 2000) { later.push(cb); return 0; }
+      if (ms === 2000 || ms === 5000) { later.push({ cb, ms }); return 0; }
       return original(cb, ms, ...args);
     }) as typeof setTimeout);
-    let committed = false, state = "starting";
+    let committed = false, state = "starting", down = false;
     fetcher(path => path.endsWith("/commit") ? (committed = true, {ok:true,hubId,webOrigin:prepared.webOrigin})
-      : path === "/api/settings/hub/setup" && committed ? {v:1,initialized:true,runtime:{hubId,webOrigin:prepared.webOrigin,state}} : defaults(path));
+      : path === "/api/settings/hub/setup" && committed ? (down ? Promise.reject(TypeError("Failed to fetch")) : {v:1,initialized:true,runtime:{hubId,webOrigin:prepared.webOrigin,state}}) : defaults(path));
     const p = await mount(); await toAdmin(p); await submit(p); await click(p, "Create Hub");
-    for (let i = 0; i < 29; i++) { expect(later).toHaveLength(1); later.shift()!(); await settle(5); }
-    expect(later).toHaveLength(0); expect(textButton(p, "Check again")).toBeTruthy();
-    expect(calls.filter(c => c.path === "/api/settings/hub/setup")).toHaveLength(31);
-    await click(p, "Check again"); expect(later).toHaveLength(1);
-    state = "ready"; later.shift()!(); await settle(12);
+    const tick = async () => { expect(later).toHaveLength(1); later.shift()!.cb(); await settle(8); };
+    for (let i = 0; i < 40; i++) { expect(later[0]?.ms).toBe(2000); await tick(); }   // no longer gives up after 30 reads
+    expect(p.root.textContent).toContain("Checking whether the Hub is ready");
+    state = "off"; await tick();
+    expect(p.root.textContent).toContain("The Hub isn't running yet. Turn on Run this Hub below; this page keeps checking.");
+    expect(later[0]?.ms).toBe(5000);
+    down = true; await tick();
+    expect(p.root.textContent).toContain("AgEnD isn't running. Start AgEnD first; this page keeps checking.");
+    expect(later[0]?.ms).toBe(5000);
+    down = false; state = "unavailable"; await tick();
+    expect(textButton(p, "Check again")).toBeTruthy();
+    state = "ready"; await tick();
     expect(p.root.querySelector(`a[href="${prepared.webOrigin}/ui/hub"]`)).toBeTruthy();
     expect(later).toHaveLength(0); expect(calls.filter(c => c.path.endsWith("/commit"))).toHaveLength(1);
+  });
+  it("zh-TW: the not-running, AgEnD-down and unknown-name words (M-5073)", () => {
+    i18n.setLang("zh-TW", { store: false });
+    expect(i18n.t("hubSetupReady.notRunning")).toBe("Hub 還沒有執行。請開啟下方的「執行這個 Hub」，這個頁面會持續檢查。");
+    expect(i18n.t("hubSetupReady.agendDown")).toBe("AgEnD 尚未啟動，請先啟動 AgEnD。這個頁面會持續檢查。");
+    expect(i18n.t("hubSetup.administratorNotFound", "avery")).toBe("組織目錄裡找不到「avery」這個帳號。請確認登入名稱。");
+    i18n.setLang("en", { store: false });
+  });
+  // Prism (#5734): the setup card and Run this Hub are in one section. Once the fleet has the new Hub (hubHost), the created card stays
+  // (its checks and its sign-in link) with the Run this Hub switch below it; turning that on reaches the link with no second commit.
+  it("Settings → Hub after Create: the card stays beside Run this Hub, and turning it on reaches the sign-in link (M-5073)", async () => {
+    const later: Array<() => void> = [], original = globalThis.setTimeout;
+    vi.spyOn(globalThis, "setTimeout").mockImplementation(((cb:any, ms?:number, ...args:any[]) => {
+      if (ms === 2000 || ms === 5000) { later.push(cb); return 0; }
+      return original(cb, ms, ...args);
+    }) as typeof setTimeout);
+    let committed = false, running = false;
+    fetcher((path, init) => {
+      if (path.endsWith("/commit")) return (committed = true, {ok:true,hubId,webOrigin:prepared.webOrigin});
+      if (path === "/api/settings/hub/setup" && committed) return {v:1,initialized:true,runtime:{hubId,webOrigin:prepared.webOrigin,state:running?"ready":"off"}};
+      if (path === "/api/settings/hub/run") { if (init?.method === "PUT") { running = true; return {ok:true,enabled:true}; } return {initialized:true,enabled:running}; }
+      return defaults(path);
+    });
+    const { useState } = await import("/assets/app-html.js") as any;
+    let setHost!: (v: boolean) => void;
+    function Wrap() { const [host, set] = useState(false); setHost = set; return h(section.HubSection, { hubHost: host, hubOrigin: prepared.webOrigin }); }
+    const p = await mount({ component: Wrap });
+    await toAdmin(p); await submit(p); await click(p, "Create Hub");
+    expect(p.root.textContent).toContain("Turn on Run this Hub below");
+    setHost(true); await settle(25);                                   // the fleet now has its Hub: Run this Hub is drawn
+    const run = p.root.querySelector("#hubRunOn") as any;
+    expect(run).toBeTruthy();
+    expect(p.root.textContent).toContain("Turn on Run this Hub below");   // the same card, still checking
+    run.checked = true; fire(run, "change"); await settle(25);
+    while (later.length && !p.root.querySelector(`a[href="${prepared.webOrigin}/ui/hub"]`)) { later.shift()!(); await settle(10); }
+    expect(p.root.querySelector(`a[href="${prepared.webOrigin}/ui/hub"]`)).toBeTruthy();
+    expect(calls.filter(c => c.path.endsWith("/commit"))).toHaveLength(1);
+  });
+  // Prism #5734 r2: the fleet can learn of its new Hub (hubHost) while /commit is still waiting for the Hub's reload: the card is held
+  // from the moment Create commits, so the commit's answer still lands, and the checks, the switch and the link all follow.
+  it("the fleet learns of the Hub before the commit answers: the card stays, checks, and reaches the link with one commit (M-5073)", async () => {
+    const later: Array<() => void> = [], original = globalThis.setTimeout;
+    vi.spyOn(globalThis, "setTimeout").mockImplementation(((cb:any, ms?:number, ...args:any[]) => {
+      if (ms === 2000 || ms === 5000) { later.push(cb); return 0; }
+      return original(cb, ms, ...args);
+    }) as typeof setTimeout);
+    const answer = deferred(); let committed = false, running = false;
+    fetcher((path, init) => {
+      if (path.endsWith("/commit")) { committed = true; return answer.promise; }
+      if (path === "/api/settings/hub/setup" && committed) return {v:1,initialized:true,runtime:{hubId,webOrigin:prepared.webOrigin,state:running?"ready":"off"}};
+      if (path === "/api/settings/hub/run") { if (init?.method === "PUT") { running = true; return {ok:true,enabled:true}; } return {initialized:true,enabled:running}; }
+      return defaults(path);
+    });
+    const { useState } = await import("/assets/app-html.js") as any;
+    let setHost!: (v: boolean) => void;
+    function Wrap() { const [host, set] = useState(false); setHost = set; return h(section.HubSection, { hubHost: host, hubOrigin: prepared.webOrigin }); }
+    const p = await mount({ component: Wrap });
+    await toAdmin(p); await submit(p); await click(p, "Create Hub");
+    expect(calls.filter(c => c.path.endsWith("/commit"))).toHaveLength(1);
+    setHost(true); await settle(25);                                   // the fleet state first …
+    expect(p.root.querySelector("#hub-setup")).toBeTruthy();
+    answer.resolve({ok:true,hubId,webOrigin:prepared.webOrigin}); await settle(25);   // … then the commit's answer
+    expect(p.root.textContent).toContain("Turn on Run this Hub below");
+    expect(later).toHaveLength(1);                                     // still checking
+    const run = p.root.querySelector("#hubRunOn") as any;
+    expect(run).toBeTruthy();
+    run.checked = true; fire(run, "change"); await settle(25);
+    while (later.length && !p.root.querySelector(`a[href="${prepared.webOrigin}/ui/hub"]`)) { later.shift()!(); await settle(10); }
+    expect(p.root.querySelector(`a[href="${prepared.webOrigin}/ui/hub"]`)).toBeTruthy();
+    expect(calls.filter(c => c.path.endsWith("/commit"))).toHaveLength(1);
+  });
+  it("a stopped Hub (also what shutting down reports) does not get the switch-on advice (Prism #5734)", async () => {
+    const original = globalThis.setTimeout;
+    vi.spyOn(globalThis, "setTimeout").mockImplementation(((cb:any, ms?:number, ...args:any[]) => ms === 2000 || ms === 5000 ? 0 : original(cb, ms, ...args)) as typeof setTimeout);
+    let committed = false;
+    fetcher(path => path.endsWith("/commit") ? (committed = true, {ok:true,hubId,webOrigin:prepared.webOrigin})
+      : path === "/api/settings/hub/setup" && committed ? {v:1,initialized:true,runtime:{hubId,webOrigin:prepared.webOrigin,state:"stopped"}} : defaults(path));
+    const p = await mount(); await toAdmin(p); await submit(p); await click(p, "Create Hub");
+    expect(p.root.textContent).not.toContain("Turn on Run this Hub");
+    expect(p.root.textContent).toContain("The Hub isn't ready yet");
+  });
+  // M-5073 (A4): the directory answered and has no such account: the page names it, not the catch-all connection sentence.
+  it("a sign-in name the directory does not have is named, not the connection failure (M-5073)", async () => {
+    fetcher(path => path.endsWith("/prepare") ? {error:"administrator"} : defaults(path)); const p = await mount(); await toAdmin(p); await submit(p);
+    expect(p.root.textContent).toContain("The directory has no account named “avery”. Check the sign-in name.");
+    expect(p.root.textContent).not.toContain("could not be verified");
   });
   it("retires a held readiness read when the page unmounts", async () => {
     const held = deferred(); let committed = false;
