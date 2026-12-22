@@ -73,6 +73,8 @@ export class DaemonController {
   #lastSignOfLife = 0;
   /** `foreign` is shown only when two looks in a row say so: a fleet that is stopping removes its pid file a moment before it stops answering. */
   #foreignStreak = 0;
+  /** Looks in a row in which a running fleet's process was alive but did not answer. */
+  #silentStreak = 0;
   #snapshot: Snapshot;
   /** The last look that counted. Start and Stop are decided on it, not on the worded state. */
   #lastProbe: DaemonProbe | null = null;
@@ -169,6 +171,15 @@ export class DaemonController {
       if (this.#foreignStreak < 2) state = this.#snapshot.state;
     } else {
       this.#foreignStreak = 0;
+    }
+
+    // A running fleet whose process is alive but which did not answer one look is busy, not starting again: the
+    // dashboard is not taken away for that. Three silent looks in a row are believed.
+    if (this.#intent === "none" && state === "starting" && this.#snapshot.state === "running" && probe.pid !== null && !probe.answering) {
+      this.#silentStreak += 1;
+      if (this.#silentStreak < 3) state = "running";
+    } else {
+      this.#silentStreak = 0;
     }
 
     // A reason is shown for as long as it explains what is on screen: a failed start until the fleet is up after

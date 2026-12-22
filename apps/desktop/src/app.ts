@@ -177,7 +177,11 @@ export async function startShell(app: App, options: ShellOptions): Promise<Runni
     tellPage();
   };
   const setVisible = (visible: boolean): void => {
-    if (!window.isDestroyed()) dashboardView.setVisible(visible);
+    if (window.isDestroyed()) return;
+    dashboardView.setVisible(visible);
+    // The keyboard goes where the person is looking: to the dashboard while it shows, back to the bar when it does not.
+    if (visible) dashboardPage.focus();
+    else window.webContents.focus();
   };
 
   /**

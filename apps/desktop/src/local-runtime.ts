@@ -22,7 +22,7 @@ import { Secret, redact } from "./secret.js";
 
 /** AgEnD's default port, used when `fleet.yaml` names none (src/cli.ts: `fleet.health_port ?? 19280`). */
 export const DEFAULT_HEALTH_PORT = 19280;
-const PROBE_TIMEOUT_MS = 1500;
+const PROBE_TIMEOUT_MS = 2500;
 const SELECT_TIMEOUT_MS = 10_000;
 /** `fleet stop` waits up to 10 s for the process itself; a service-managed stop can take longer. */
 const STOP_TIMEOUT_MS = 120_000;

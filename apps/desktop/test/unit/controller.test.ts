@@ -135,6 +135,32 @@ test("another program on the fleet's address shows as 'not this fleet' only when
   assert.equal((await controller.refresh()).state, "running");      // the count starts again
 });
 
+test("a running fleet that misses one or two looks is still running; three in a row, or a process that is gone, is believed", async () => {
+  const { runtime, controller, states } = setup();
+  runtime.now = UP;
+  await controller.begin();
+  runtime.now = SPAWNED;            // process alive, no answer in time
+  assert.equal((await controller.refresh()).state, "running");
+  assert.equal((await controller.refresh()).state, "running");
+  runtime.now = UP;
+  assert.equal((await controller.refresh()).state, "running");
+  runtime.now = SPAWNED;            // the count starts again
+  assert.equal((await controller.refresh()).state, "running");
+  assert.equal((await controller.refresh()).state, "running");
+  assert.equal((await controller.refresh()).state, "starting");
+  assert.equal((await controller.refresh()).state, "starting");
+  runtime.now = UP;
+  await controller.refresh();
+  runtime.now = DOWN;               // the process is gone: no waiting
+  assert.equal((await controller.refresh()).state, "stopped");
+  assert.deepEqual(states, ["running", "starting", "running", "stopped"]);
+  // A fleet that answers and says it is not ready has been restarted: that is believed at once too.
+  runtime.now = UP;
+  await controller.refresh();
+  runtime.now = BOOTING;
+  assert.equal((await controller.refresh()).state, "starting");
+});
+
 test("a start command that ends with an error before the fleet answers is a failed start, with the log named", async () => {
   const { runtime, controller } = setup();
   await controller.begin();
