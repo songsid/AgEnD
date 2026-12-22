@@ -66,7 +66,7 @@ async function classicPeerNames(state: string, fleet: unknown): Promise<Set<stri
       if (typeof channelId !== "string" || typeof label !== "string" || row.adapterId != null && typeof row.adapterId !== "string") throw new Error("unknown Classic identity");
       const cfg = fleet as { channels?: unknown; channel?: unknown } | undefined;
       if (cfg?.channels != null && !Array.isArray(cfg.channels)) throw new Error("unknown adapters");
-      const first = Array.isArray(cfg?.channels) && cfg.channels.length ? cfg.channels[0] : cfg?.channel;
+      const first = (await import("./web-only-fleet.js")).chatConnections<unknown>(cfg as { channel?: unknown; channels?: unknown[] })[0];
       if (first != null && (typeof first !== "object" || Array.isArray(first))) throw new Error("unknown primary adapter");
       const primary = first as { id?: unknown; type?: unknown } | undefined;
       const primaryId = primary?.id ?? primary?.type;
