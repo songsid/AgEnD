@@ -3,7 +3,7 @@ import { revokeHubFleet } from "./fleet-revocation.js";
 import { z } from "zod";
 import { HubProtocolError, hash, person, token, uuid, plain, identifier, validated } from "./validation.js";
 import { personKeyString, sha256 } from "./identity.js";
-import type { HubTransportState, HubTransportStore } from "./store.js";
+import { addHubFleet, type HubTransportState, type HubTransportStore } from "./store.js";
 import type { HubActor, HubDirectory, HubRequestContext, PersonKey } from "./types.js";
 import type Database from "better-sqlite3";
 import { HubGroupAuthorizationError, type HubGroupAuthorization, type HubGroupEnrollmentPermit } from "./group-policy/authorization.js";
@@ -288,7 +288,7 @@ export class HubPairingService {
     }
     this.check();
     const event = { ...this.audit({ kind: "member" as const, fleetId: body.fleetId }, "pairing.claimed", randomUUID()), result: "denied" as "allowed" | "denied" };
-    const write = () => this.options.store.mutate(event, state => {
+    const write = () => this.options.store.mutate(event, (state, database) => {
       // Recheck after directory I/O: concurrent polling or claim consumption cannot bypass the durable budget.
       const p = state.pairings.find(matches), liveKey = p ? `claim:${p.id}` : "claim:invalid", limit = p ? 60 : 10;
       if (this.throttled(state, liveKey, limit)) throw new HubProtocolError("denied");
@@ -307,9 +307,8 @@ export class HubPairingService {
       if (prepared?.source === "group" && state.fleets.filter(f => f.status === "active" && f.credentialHash
         && personKeyString(f.owner) === personKeyString(owner)).length >= prepared.maxFleets) return null;
       if (p.automatic && prepared && this.slots(state, owner, p.id) >= prepared.maxFleets) return null;
-      if (state.fleets.length >= 256) throw new HubProtocolError("backpressure");
       p.state = "claimed"; p.claimHash = null;
-      state.fleets.push({ id: body.fleetId, owner: p.owner, credentialHash: sha256(credential), generation: 1, status: "active",
+      addHubFleet(state, database, { id: body.fleetId, owner: p.owner, credentialHash: sha256(credential), generation: 1, status: "active",
         ...(p.automatic ? { label: p.automatic.label } : {}) });
       if (p.automatic) event.action = "pairing.automatically-approved";
       event.result = "allowed";

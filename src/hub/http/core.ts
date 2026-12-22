@@ -366,7 +366,7 @@ export class HubCore {
     const fleet = this.deps.store.read().fleets.find(f => f.id === exposure.fleetId);
     // Revocation advances generation without enrolling the retired Fleet again.
     // Refuse its retained publication before looking up that nonexistent generation.
-    if (fleet?.status === "revoked") throw new HubProtocolError("revoked");
+    if (exposure.fleetId !== null && this.deps.store.revokedFleets().has(exposure.fleetId)) throw new HubProtocolError("revoked");
     return { fleet, assertExposure, bytes, serializedExposure };
   }
   /** Audit inside the caller's transaction: a failed append aborts the whole unit (hub.md §4). */
