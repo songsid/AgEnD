@@ -112,7 +112,7 @@ Telegram 吃：
 | `reply_overdue_minutes` | — | — | 已停用：不再通知發問者。仍可寫，但不起作用 |
 | `reply_obligation_ttl_hours` | number | `24` | 沒回覆的請求幾小時後到期 |
 | `retention_days` | number | `30` | 已完成的投遞和 Task Board 已完成任務保留幾天 |
-| `dashboard` | object | — | agent 可以使用的儀表板功能：`appearance`、`task_board`、`web_settings`。設為 `false` 會關掉該項。新建立的 fleet 不會寫入任務看板的設定，所以看板是開啟的 |
+| `dashboard` | object | — | agent 可以使用的儀表板功能：`appearance`、`task_board`、`web_settings`。設為 `false` 會關掉該項。新建立的 Fleet 不會寫入任務看板的設定，所以看板是開啟的 |
 | `office_access` / `office_pack_access` | boolean | `false` | agent 的辦公室工具（`office_view`、`office_set`）與外觀包工具。可設在這裡或個別 instance；放在 `dashboard` 之外，所以舊版也接受這個檔案。請見[辦公室](/AgEnD/zh-tw/docs/office/#辦公室裡的-agent) |
 | `reply_triggers` | boolean | `false` | 在 ClassicBot collab 聊天室，原生回覆 bot 的訊息也會觸發它（@ 提及一律會觸發）。ClassicBot 預設值與個別聊天室可以覆寫 |
 | `progress_min_elapsed` | number | `30` | 即時進度列開始顯示經過時間前的秒數 |
@@ -193,7 +193,7 @@ instances:
 | `worker` | 預設 | 跟人和同儕說話、讀 fleet、把工作做完、替自己排程 |
 | `coordinator` | `tool_set: coordinator` | worker 再加上經營 fleet 的動詞：建立、刪除、重啟 instance、team、替其他 instance 排程 |
 | `full` | `tool_set: full` | 所有工具 |
-| `standard` / `minimal` | 手動設定 | `worker` 去掉委派任務、列出模型與取出 repo / 只有訊息與決策 |
+| `standard` / `minimal` | 手動設定 | `worker` 去掉下載附件、委派任務、索取資訊、列出團隊、模型與部署，以及取出 repo / 訊息、下載附件、讀取決策（不能發布），以及查看 emoji 與貼圖 |
 
 `general` 是指派給 General instance 的，不能手動設定：手寫會驗證失敗。
 
