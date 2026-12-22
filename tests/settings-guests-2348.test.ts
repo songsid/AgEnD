@@ -8,7 +8,7 @@
  *   failed). Sign out asks, then signs that account out at once. Over the public link the card is not offered.
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { page, settle, h, type AppPage } from "./helpers/app-harness.js";
+import { page, settle, settleWhile, h, type AppPage } from "./helpers/app-harness.js";
 import { fire } from "./helpers/mini-dom.js";
 import { buildSettingsImpactSchema } from "../src/instance-config-impact.js";
 import { readFileSync } from "node:fs";
@@ -256,7 +256,7 @@ describe("Settings → Guests, as rendered (#2348)", () => {
     fleet = { ...fleet, web: { guests: { ...fleet.web.guests, chat: false } } };            // what that Save wrote
     release();
     const { appStore } = await import("/assets/app-store.js");
-    for (let i = 0; i < 50 && (appStore.get() as any).settingsOp?.phase !== "done"; i++) await settle(4);
+    await settleWhile(() => (appStore.get() as any).settingsOp?.phase !== "done", 4);
     await settle(12);
     const after = [w.row("dc:111").classList.contains("s-dirty"), !!p.root.querySelector(".s-pending")];
     await w.apply(); await settle(12);
@@ -273,7 +273,7 @@ describe("Settings → Guests, as rendered (#2348)", () => {
     await w.check(w.$("#guestsEnabled"), false);                    // the newer word, while the Save is held
     release();
     const { appStore } = await import("/assets/app-store.js");
-    for (let i = 0; i < 50 && (appStore.get() as any).settingsOp?.phase !== "failed"; i++) await settle(4);
+    await settleWhile(() => (appStore.get() as any).settingsOp?.phase !== "failed", 4);
     await settle(12);
     const after = [w.$("#guestsEnabled").checked, w.$("#guestsChat").checked, !!p.root.querySelector(".s-pending")];
     const { resetOperation } = await import("/ui/js/settings-apply.js");
@@ -293,7 +293,7 @@ describe("Settings → Guests, as rendered (#2348)", () => {
       if (outcome === "lands") fleet = { ...fleet, web: { guests: { ...fleet.web.guests, chat: false } } };
       release();
       const { appStore } = await import("/assets/app-store.js");
-      for (let i = 0; i < 50 && !["done", "failed"].includes((appStore.get() as any).settingsOp?.phase); i++) await settle(4);
+      await settleWhile(() => !["done", "failed"].includes((appStore.get() as any).settingsOp?.phase), 4);
       await settle(12);
       const after = [w.$("#guestsChat").checked, !!p.root.querySelector(".s-pending")];
       const { resetOperation } = await import("/ui/js/settings-apply.js");
@@ -311,7 +311,7 @@ describe("Settings → Guests, as rendered (#2348)", () => {
   };
   const settled = async () => {
     const { appStore } = await import("/assets/app-store.js");
-    for (let i = 0; i < 50 && !["done", "failed"].includes((appStore.get() as any).settingsOp?.phase); i++) await settle(4);
+    await settleWhile(() => !["done", "failed"].includes((appStore.get() as any).settingsOp?.phase), 4);
     await settle(12);
   };
   it("#2367 r3: with the section no longer shown, the shell itself keeps the end that came true (a failed Save: nothing left)", async () => {

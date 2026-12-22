@@ -448,3 +448,11 @@ export function fire(el: MiniNode, type: string, init: Record<string, any> = {})
 export async function settle(turns = 4) {
   for (let i = 0; i < turns; i++) await new Promise(r => setTimeout(r, 0));
 }
+
+/** Settle while `pending()` holds, for up to `ms` of real time (monotonic clock), `turns` macrotask turns at a time. A fixed
+ *  count of settles (e.g. 40 × settle(4)) is only tens of ms and runs out on a loaded host before the page catches up (M-5107);
+ *  a time budget doesn't. The caller still asserts the end state, so a page that never gets there still fails. */
+export async function settleWhile(pending: () => unknown, turns = 4, ms = 2000) {
+  const end = performance.now() + ms;
+  while (pending() && performance.now() < end) await settle(turns);
+}

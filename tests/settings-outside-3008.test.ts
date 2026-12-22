@@ -24,7 +24,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { page, settle, h, type AppPage } from "./helpers/app-harness.js";
+import { page, settle, settleWhile, h, type AppPage } from "./helpers/app-harness.js";
 import { fire } from "./helpers/mini-dom.js";
 import { buildSettingsImpactSchema } from "../src/instance-config-impact.js";
 
@@ -134,7 +134,7 @@ describe("#3008 ② Settings → Access & security → Owner verification (Conne
   it("the QR code is drawn (one SVG path, no inline style)", async () => {
     const w = await open();
     await w.click(w.$("#outSetUp"));
-    for (let n = 0; n < 40 && !w.$("#outQr"); n++) await settle(4);
+    await settleWhile(() => !w.$("#outQr"), 4);
     const svg = w.$("#outQr");
     expect(svg).not.toBeNull();
     expect(svg.querySelector("path").getAttribute("d")).toMatch(/^(M\d+ \d+h1v1h-1z)+$/);
@@ -160,10 +160,10 @@ describe("#3008 ② Settings → Access & security → Owner verification (Conne
       await w.check(w.$("#outSwitch"), true);
       expect([w.$("#outSwitch").checked, w.$("#outStarting") !== null, w.$("#outOpenAt")]).toEqual([true, true, null]);
       status = { ...status, link: { state: "open", url: "https://late.trycloudflare.com/signin", quick: true } };
-      for (let n = 0; n < 40 && !w.$("#outOpenAt"); n++) await settle(4);
+      await settleWhile(() => !w.$("#outOpenAt"), 4);
       expect(w.$("#outOpenAt")?.textContent).toBe("Open at https://late.trycloudflare.com/signin. A quick link gets a new address each time it opens.");
       status = { ...base, enrolled: true, enrolledAt: Date.UTC(2026, 10, 4), outside: false, link: null, pausedForMs: 15 * 60_000 };   // its time ran out; a wait began
-      for (let n = 0; n < 60 && (w.$("#outSwitch").checked || !w.$("#outPaused")); n++) await settle(4);
+      await settleWhile(() => (w.$("#outSwitch").checked || !w.$("#outPaused")), 4);
       expect([w.$("#outSwitch").checked, w.$("#outOpenAt"), w.$("#outPaused")?.textContent]).toEqual([false, null, "Too many wrong codes. Try again in 15 minutes."]);
     } finally { Object.assign(outsidePoll, saved); }
   });
@@ -176,11 +176,11 @@ describe("#3008 ② Settings → Access & security → Owner verification (Conne
       expect(w.$("#outOpenAt")).not.toBeNull();
       answers["GET /ui/outside"] = { status: 503, body: { error: "down" } };
       const before = sent.filter(r => r.path === "/ui/outside").length;
-      for (let n = 0; n < 40 && sent.filter(r => r.path === "/ui/outside").length < before + 2; n++) await settle(4);
+      await settleWhile(() => sent.filter(r => r.path === "/ui/outside").length < before + 2, 4);
       expect([w.$("#outsideCard") !== null, w.$("#outOpenAt") !== null]).toEqual([true, true]);       // still shown as it was
       delete answers["GET /ui/outside"];
       status = { ...base, enrolled: true, enrolledAt: 1, outside: false, link: null };
-      for (let n = 0; n < 60 && w.$("#outSwitch").checked; n++) await settle(4);
+      await settleWhile(() => w.$("#outSwitch").checked, 4);
       expect([w.$("#outSwitch").checked, w.$("#outOpenAt")]).toEqual([false, null]);                  // and follows again
       // A first read that fails: no card yet, then it comes.
       await p.unmount();
@@ -191,7 +191,7 @@ describe("#3008 ② Settings → Access & security → Owner verification (Conne
       expect(p.root.querySelector("#outsideCard")).toBeNull();
       delete answers["GET /ui/outside"];
       status = { ...base };
-      for (let n = 0; n < 60 && !p.root.querySelector("#outsideCard"); n++) await settle(4);
+      await settleWhile(() => !p.root.querySelector("#outsideCard"), 4);
       expect(p.root.querySelector("#outsideCard")).not.toBeNull();
     } finally { Object.assign(outsidePoll, saved); }
   });
