@@ -40,6 +40,9 @@ it("Look stages each list icon independently, discards, saves and follows host c
     };
     const count = (selector: string) => p.root.querySelectorAll(".inst-nav " + selector).length;
     expect([toggle("avatar").checked, toggle("compact").checked]).toEqual([true, true]);
+    for (const place of ["avatar", "compact"]) {
+      expect(toggle(place).closest("label.s-look-toggle-line")).toBeTruthy();
+    }
     expect(count(".av-cli")).toBe(2);
     await change("avatar", false);
     expect(count(".av-cli")).toBe(0);

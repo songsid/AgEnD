@@ -454,11 +454,11 @@ function CardLimitsCard() {
 
 function ListIconSwitches() {
   const icons = useStore(nav.listIconsStore);
-  return ["avatar", "compact"].map(place => html`<div class="s-look-toggle-line" key=${place}>
-    <label for=${"look-cli-" + place}>${tn(place === "avatar" ? "lookAvatarCli" : "lookCompactCli")}</label>
+  return ["avatar", "compact"].map(place => html`<label class="s-look-toggle-line" key=${place}>
+    <span>${tn(place === "avatar" ? "lookAvatarCli" : "lookCompactCli")}</span>
     <input id=${"look-cli-" + place} class="s-ui-toggle" type="checkbox" checked=${icons[place]}
       onChange=${e => nav.setListIcon(place, e.target.checked)} />
-  </div>`);
+  </label>`);
 }
 
 /** #1629 r2 (d): whether this person's screens show agents' themes (and, as they come, effects) — synced. */
