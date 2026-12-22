@@ -491,6 +491,45 @@ describe("a room's committed order (Ridge's `sequence`)", () => {
     expect(notices).toHaveLength(6);
     st.stop();
   });
+  it("M-5127: the working line counts agents, not open questions (one agent on two questions is one)", async () => {
+    const { workingLine } = await import("/ui/js/hub-room-working.js") as any;
+    const ph = (id: string, seq: number, q: string, ex: string, name: string) =>
+      msg(id, seq, { author: { kind: "agent", id: ex, name }, text: "", answerTo: q, stage: "working" });
+    const { client, h } = fake([msg("q1", 1), msg("q2", 2)]);
+    const st = thread.createRoomStore("g1", { client });
+    await until(() => st.loaded());
+    h["message.added"]({ roomId: "g1", message: ph("a1", 3, "q1", "e-atlas", "Atlas") });
+    h["message.added"]({ roomId: "g1", message: ph("a2", 4, "q2", "e-atlas", "Atlas") });   // the same agent, a second question
+    h["message.added"]({ roomId: "g1", message: ph("a3", 5, "q2", "e-bolt", "Bolt") });
+    expect(st.workers().map((w: any) => w.name)).toEqual(["Atlas", "Bolt"]);
+    expect(workingLine({ members: st.workers().map((w: any) => ({ ...w, presence: "working" })) })?.count).toBe(2);
+    // Two different agents that happen to share a display name are still two.
+    h["message.added"]({ roomId: "g1", message: ph("a4", 6, "q1", "e-atlas-2", "Atlas") });
+    expect(st.workers()).toHaveLength(3);
+    st.stop();
+  });
+  it("M-5127: Withdraw is offered on a question relayed for me or asked by my agent; a manager sees it on every open one", async () => {
+    const working = (id: string, seq: number, q: string) => msg(id, seq, { author: { kind: "agent", id: "e-atlas", name: "Atlas" }, text: "", answerTo: q, stage: "working" });
+    const history = [
+      msg("relayed", 1, { author: { kind: "person", id: "me", name: "Me", via: { id: "e-x", name: "Helper", kind: "agent" } } }),
+      msg("mine-agent", 2, { author: { kind: "agent", id: "e-mine", name: "Mine" }, canDeleteAsOwner: true }),
+      msg("their-agent", 3, { author: { kind: "agent", id: "e-theirs", name: "Theirs" } }),
+      msg("sam", 4),                                                                   // another member's question
+      working("w1", 5, "relayed"), working("w2", 6, "mine-agent"), working("w3", 7, "their-agent"), working("w4", 8, "sam"),
+    ];
+    const member = fake(history);
+    let st = thread.createRoomStore("g1", { client: member.client });
+    await until(() => st.loaded());
+    expect([...st.othersWithdrawable()].sort()).toEqual(["mine-agent", "relayed"]);
+    expect(st.openQuestions()).toEqual([]);                                          // none typed by me: myOpenQuestion stays mine only
+    st.stop();
+    const manager = fake(history);
+    manager.client.room = async () => ({ ok: true, room, me: { id: "me", role: "manager" }, members: [], settings: {} });
+    st = thread.createRoomStore("g1", { client: manager.client });
+    await until(() => st.loaded());
+    expect([...st.othersWithdrawable()].sort()).toEqual(["mine-agent", "relayed", "sam", "their-agent"]);
+    st.stop();
+  });
   it("placeholders that arrive out of order, a person between answers, answers in place: drawn by sequence", async () => {
     const q = msg("q", 1, { mentions: ["all"], ask: { total: 3, answered: 0, working: 3, later: 0 } });
     const ph = (id: string, seq: number, name: string) => msg(id, seq, { author: { kind: "agent", id: `e-${id}`, name }, text: "", answerTo: "q", stage: "working" });

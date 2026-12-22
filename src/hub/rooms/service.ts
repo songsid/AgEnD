@@ -1385,10 +1385,13 @@ export class HubGroupRooms {
     const pins = db.prepare("SELECT person FROM hub_room_pins WHERE post_id=?").all(post.id) as { person: string }[];
     db.prepare("DELETE FROM hub_room_pins WHERE post_id=?").run(post.id);
     redactSavedRoomContext(this.core, db, tx, post);
+    // M-5127: the Fleets already sent this question, told after commit (as a withdraw tells them) so the agent stops.
+    const sent = (db.prepare(`SELECT id,fleet_id FROM hub_room_deliveries WHERE ${OPEN_DELIVERIES} AND state='sent' AND fleet_id IS NOT NULL`)
+      .all(post.id) as { id: string; fleet_id: string }[]).map(d => ({ id: d.id, fleetId: d.fleet_id, roomId: post.room_id }));
     retireQuestion(db, post.id, "deleted");
     content.removeMessage(tx, post.id, [post.content_ref, ...extraRefs]);
     this.core.deps.attachments?.removeMessage(db, post.room_id, post.id);
-    return { message: this.projection({ ...post, deleted_at: now, deleted_by: by }, db), pins };
+    return { message: this.projection({ ...post, deleted_at: now, deleted_by: by }, db), pins, sent };
   }
 
   roomOfPost(messageId: string): string | undefined {
@@ -1434,6 +1437,8 @@ export class HubGroupRooms {
         action: "room.message-deleted", result: "completed", reasonCode: by === "manager" ? "room-manager" : by, roomId, messageId: post.id });
       return { by, erased };
     }, this.fence(ctx));
+    const sent = removed.erased.flatMap(e => e.sent);
+    if (sent.length) void this.agents.withdrawn(sent);   // after commit, never awaited (as withdrawQuestion)
     for (const { message, pins } of removed.erased) {
       this.emit({ type: "message.updated", roomId, data: { roomId, message }, sequence: message.sequence });
       for (const pin of pins) this.emit({ type: "pins.changed", roomId, data: { roomId }, audiencePerson: pin.person });
@@ -1453,13 +1458,18 @@ export class HubGroupRooms {
     if (ctx.application) throw new HubProtocolError("denied");
     const person = await this.who(ctx);
     const done = this.core.atomic((db, tx) => {
-      this.room(db, roomId);
+      const room = this.room(db, roomId);
       const post = db.prepare("SELECT * FROM hub_room_posts WHERE id=? AND room_id=?").get(messageId, roomId) as PostRow | undefined;
       if (!post) throw new HubRoomRefusal(404, "not-found");
       const member = db.prepare("SELECT * FROM hub_room_members WHERE room_id=? AND kind='person' AND subject=?")
         .get(roomId, person) as MemberRow | undefined;
       if (!member) throw new HubProtocolError("not-found");
-      if (post.author_kind !== "person" || post.author_subject !== person) throw new HubProtocolError("denied");
+      // M-5127: the same people who may delete it may withdraw it: its author (a question relayed for me is mine), the
+      // owner of the agent that asked it, or a manager of a group room (not an assistant's room).
+      const by: "author" | "owner" | "manager" = post.author_kind === "person" && post.author_subject === person ? "author"
+        : this.ownsAgentPost(db, post, person) ? "owner"
+        : member.role === "manager" && !room.assistant_for ? "manager"
+        : (() => { throw new HubProtocolError("denied"); })();
       this.visiblePost(db, roomId, member, messageId);
       if (post.deleted_at != null) throw new HubRoomRefusal(409, "not-open");
       // Open as the asker sees it: a delivery whose agent finished without replying stays `sent` (a late answer can still
@@ -1476,7 +1486,7 @@ export class HubGroupRooms {
         .map(d => ({ id: d.id, fleetId: d.fleet_id, roomId }));
       retireQuestion(db, post.id, "withdrawn");
       this.core.audit(tx, { requestId: ctx.requestId, actor: { kind: "person", person: personFromString(person) },
-        action: "room.question-withdrawn", result: "completed", reasonCode: "author", roomId, messageId: post.id });
+        action: "room.question-withdrawn", result: "completed", reasonCode: by, roomId, messageId: post.id });
       const rows = [post.id, ...replies].map(id => db.prepare("SELECT * FROM hub_room_posts WHERE id=?").get(id) as PostRow);
       return { count: replies.length+withdrawn, rows, sent };
     }, this.fence(ctx));

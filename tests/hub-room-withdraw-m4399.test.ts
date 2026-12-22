@@ -19,7 +19,7 @@ let r: Awaited<ReturnType<typeof s3bRig>> | undefined;
 afterEach(async () => { await r?.close(); r = undefined; });
 const caps = ["welcome-caps-v1", "room-ask-v1"];
 
-async function group(opts: { assistant?: (input: { messageId: string }) => Promise<{ text: string }> } = {}) {
+async function group(opts: { assistant?: (input: { messageId: string }) => Promise<{ text: string }>; caps?: string[] } = {}) {
   r = await s3bRig({ realAudit: true });
   if (opts.assistant) {
     r.httpDeps.roomAssistant = { available: () => ({ enabled: true, backend: "inert", running: 0, cap: 3, state: "idle" }), ask: opts.assistant, forget() {} };
@@ -27,7 +27,7 @@ async function group(opts: { assistant?: (input: { messageId: string }) => Promi
   }
   const alex = r.addPerson("alex", "Alex"), bob = r.addPerson("bob", "Bob"); r.addPerson("cara", "Cara");
   const [admin, a, b, c] = await Promise.all([r.signIn("admin"), r.signIn("alex"), r.signIn("bob"), r.signIn("cara")]);
-  const fleetId = randomUUID(), link = r.link(fleetId, r.admin, 1, caps);
+  const fleetId = randomUUID(), link = r.link(fleetId, r.admin, 1, opts.caps ?? caps);
   const e: HubExposure = { id: randomUUID(), fleetId, owner: r.admin, displayName: "Notes", revision: 1, state: "published",
     dataViewId: "agent", allowedTools: [], policyDigest: "b".repeat(64) };
   await r.http.receive(r.frame("exposure.snapshot", { revision: 1, exposures: [e] }, link) as never, link);
@@ -75,16 +75,59 @@ it("withdraws a question the agent already has; its late answer is discarded", a
   expect(list.find(m => m.id === post).ask).toMatchObject({ withdrawn: 1, reason: "withdrawn" });
 });
 
-it("refuses anyone but the asker: another member, the agent's owner (a manager), a stranger", async () => {
+it("refuses another plain member and a stranger (M-5127: a manager may, below)", async () => {
   const w = await group(); r!.setTransport(false);
   const post = await w.ask();
-  const bob = await w.withdraw(w.b, post), owner = await w.withdraw(w.admin, post), cara = await w.withdraw(w.c, post);
-  expect(bob.status).toBe(403); expect(owner.status).toBe(403); expect(cara.status).toBe(404);
+  const bob = await w.withdraw(w.b, post), cara = await w.withdraw(w.c, post);
+  expect(bob.status).toBe(403); expect(cara.status).toBe(404);
   expect(r!.db.prepare("SELECT state FROM hub_room_deliveries").get()).toEqual({ state: "queued" });
   expect(r!.db.prepare("SELECT 1 FROM hub_audit WHERE action='room.question-withdrawn'").get()).toBeUndefined();
   // Wrong verb, and an unknown message.
   expect((await r!.call(w.a, "GET", `${w.messages}/${post}/withdraw`)).status).toBe(405);
   expect((await w.withdraw(w.a, randomUUID())).status).toBe(404);
+});
+
+it("M-5127: a room manager withdraws a member's question; audited as the manager", async () => {
+  const w = await group(); r!.setTransport(false);
+  const post = await w.ask("Stuck");
+  const out = await w.withdraw(w.admin, post);
+  expect(out.status).toBe(200); expect(out.json).toEqual({ ok: true, withdrawn: 1 });
+  expect(r!.db.prepare("SELECT state,reason_code FROM hub_room_deliveries").get()).toEqual({ state: "retired", reason_code: "asker-withdrawn" });
+  expect(r!.db.prepare("SELECT reason_code FROM hub_audit WHERE action='room.question-withdrawn'").all()).toEqual([{ reason_code: "manager" }]);
+});
+
+it("M-5127: a question an agent asked can be withdrawn by that agent's owner, never by another plain member", async () => {
+  const w = await group(); r!.setTransport(false);
+  const post = await w.ask("Asked by the agent");
+  // The same row as an agent's own question (src/hub/rooms/agents.ts posts it so): its author is the agent's exposure.
+  r!.db.prepare("UPDATE hub_room_posts SET author_kind='agent', author_id=?, author_subject=? WHERE id=?").run(w.e.id, personKeyString(r!.admin), post);
+  expect((await w.withdraw(w.a, post)).status).toBe(403);           // the person who typed nothing here is no author of it
+  expect((await w.withdraw(w.b, post)).status).toBe(403);
+  const out = await w.withdraw(w.admin, post);
+  expect(out.status).toBe(200);
+  expect(r!.db.prepare("SELECT state FROM hub_room_deliveries").get()).toEqual({ state: "retired" });
+  expect(r!.db.prepare("SELECT reason_code FROM hub_audit WHERE action='room.question-withdrawn'").all()).toEqual([{ reason_code: "owner" }]);
+});
+
+it("M-5127: deleting a question the agent already has retires its delivery, tells the Fleet, and discards a late answer", async () => {
+  const w = await group({ caps: [...caps, "question-withdraw-v1"] }), post = await w.ask("Delete me");
+  await vi.waitFor(() => expect(asks()).toHaveLength(1));
+  expect(r!.db.prepare("SELECT state FROM hub_room_deliveries").get()).toEqual({ state: "sent" });
+  const before = r!.sent.length;
+  expect((await r!.call(w.a, "DELETE", `${w.messages}/${post}`)).status).toBe(200);
+  expect(r!.db.prepare("SELECT state FROM hub_room_deliveries").get()).toEqual({ state: "retired" });
+  // Told after commit, as a withdraw is (question.withdraw, on a link that took the capability).
+  const delivery = (r!.db.prepare("SELECT id FROM hub_room_deliveries").get() as { id: string }).id;
+  await vi.waitFor(() => expect(r!.sent.slice(before).filter(s => s.frame.type === "question.withdraw")).toHaveLength(1));
+  expect(r!.sent.slice(before).filter(s => s.frame.type === "question.withdraw").map(s => (s.frame.payload as any).messageId)).toEqual([delivery]);
+  // No longer "working": its answer row reads not answered.
+  expect((r!.db.prepare("SELECT stage FROM hub_room_posts WHERE answer_to=?").get(post) as { stage: string }).stage).toBe("not-answered");
+  const input = asks()[0]!.frame.payload as HubRoomAsk;
+  await r!.http.receive(r!.frame("room.answer", { messageId: input.messageId, roomId: w.id, exposureId: w.e.id, answerId: randomUUID(), text: "Too late" }, w.link) as never, w.link);
+  expect(JSON.stringify(await w.read(post))).not.toContain("Too late");
+  // Never sent again.
+  const sentAsks = asks().length; await new Promise(res => setTimeout(res, 50));
+  expect(asks()).toHaveLength(sentAsks);
 });
 
 it("refuses a question with nothing open: answered, or one that asked no agent", async () => {

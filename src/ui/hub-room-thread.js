@@ -622,7 +622,7 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
   const st = { live: true, parked: false, revalidating: false, verified: false, coldFallback: false, readingUp: false, detail: null, messages: [], loaded: false, error: null, pageError: null, removed: false, more: false, view: [], pins: null };
   let loadingOlder = false, findingQuoted = false, dirtyWhileParked = false, pinsDirty = false, viewDirty = true, everParked = false, revalidateSeq = 0;
   let cachedNamesMembers = null, cachedNamesLang = null, cachedNames = new Map();
-  let cachedWorkers = [], cachedPendingAnswers = [], cachedOpenQuestions = [];
+  let cachedWorkers = [], cachedPendingAnswers = [], cachedOpenQuestions = [], cachedOthersWithdrawable = [];
   const detailRenderKey = (d) => {
     if (!d) return "";
     const r = d.room || {};
@@ -672,7 +672,7 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
     }
   };
   const recomputeLive = () => {
-    const workers = [], pending = [], pendingParents = new Set(), liveAnswerIds = new Set(), anyAnswerIds = new Set();
+    const workers = [], workerKeys = new Set(), pending = [], pendingParents = new Set(), liveAnswerIds = new Set(), anyAnswerIds = new Set();
     for (let i = 0; i < st.messages.length; i++) {
       const m = st.messages[i];
       if (!m) continue;
@@ -683,13 +683,17 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
       if (m.answerTo && !m.text && (m.stage === "working" || m.stage === "queued")) {
         pending.push(m);
         pendingParents.add(m.answerTo);
-        if (m.stage === "working" && !m.reasonCode && m.author?.name)
-          workers.push({ kind: m.author.kind === "assistant" ? "assistant" : "agent", name: String(m.author.name) });
+        // M-5127: one entry per agent, not per answer row — an agent working on two questions is one agent working.
+        if (m.stage === "working" && !m.reasonCode && m.author?.name) {
+          const kind = m.author.kind === "assistant" ? "assistant" : "agent";
+          const key = `${kind}:${m.author.id ?? m.author.name}`;
+          if (!workerKeys.has(key)) { workerKeys.add(key); workers.push({ kind, name: String(m.author.name) }); }
+        }
       }
     }
     cachedWorkers = workers;
     cachedPendingAnswers = pending;
-    if (closedNow()) { cachedOpenQuestions = []; return; }
+    if (closedNow()) { cachedOpenQuestions = []; cachedOthersWithdrawable = []; return; }
     const me = st.detail?.me?.id || meId, direct = agentDirect(), out = [];
     for (let i = st.messages.length - 1; i >= 0; i--) {
       const q = st.messages[i];
@@ -699,6 +703,17 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
         || (direct && q.stage === "working" && !anyAnswerIds.has(`${q.id}:answer`))) out.push(q.id);
     }
     cachedOpenQuestions = out;
+    // M-5127: open questions I may withdraw though I did not type them, by the Hub's own rule (rooms/service.ts
+    // withdrawQuestion): one relayed for me, one my agent asked (canDeleteAsOwner), or any in a group room I manage.
+    const manager = st.detail?.room?.kind === "group" && st.detail?.me?.role === "manager", others = [];
+    for (let i = st.messages.length - 1; i >= 0; i--) {
+      const q = st.messages[i];
+      if (!q || q.answerTo || q.removed || q.id.startsWith("local:") || !pendingParents.has(q.id) || out.includes(q.id)) continue;
+      const kind = q.author?.kind;
+      if ((kind === "person" && q.author.via && q.author.id === me) || (kind === "agent" && q.canDeleteAsOwner === true)
+        || (manager && (kind === "person" || kind === "agent"))) others.push(q.id);
+    }
+    cachedOthersWithdrawable = others;
   };
   const trimLive = () => {
     if ((!st.parked && (st.readingUp || findingQuoted)) || st.messages.length <= HUB_LIVE_HELD) return;
@@ -722,7 +737,7 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
   const wipe = () => {
     st.detail = null; st.messages = []; st.view = []; st.pins = null;
     st.loaded = false; st.more = false; st.verified = false; st.coldFallback = false; st.revalidating = false; viewDirty = true;
-    cachedWorkers = []; cachedPendingAnswers = []; cachedOpenQuestions = [];
+    cachedWorkers = []; cachedPendingAnswers = []; cachedOpenQuestions = []; cachedOthersWithdrawable = [];
     rowAt.clear(); askAt.clear(); liveAsk.clear(); entered.clear(); expanded.clear();
   };
   // The optional second subscriber argument identifies just the rows to animate
@@ -1306,6 +1321,8 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
     /** M-4522: every question of mine that can still be withdrawn, newest first (myOpenQuestion is the first). */
     openQuestions() { return cachedOpenQuestions; },
     myOpenQuestion() { return cachedOpenQuestions[0] ?? null; },
+    /** M-5127: open questions someone else typed that I may still withdraw (relayed for me, my agent's, or as a manager). */
+    othersWithdrawable() { return cachedOthersWithdrawable; },
     /** M-4399: withdraw my open question; its open answers end as withdrawn here at once (the stream brings the same). */
     async withdraw(messageId) {
       if (typeof client.withdrawRoomQuestion !== "function") return { ok: false, code: "closed" };
@@ -2019,7 +2036,8 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
     findQuoted: (key) => store.findQuoted(key),
     // M-4522: 「撤回這個問題」 in a waiting question's own menu — that question, not the newest (read when the menu opens).
     withdraw: (x) => { void withdrawRef.current?.(x.roomMessage); },
-    canWithdraw: (x) => !!x?.mine && !!x.roomMessage && !x.pending && (store.openQuestions?.() || []).includes(x.roomMessage),
+    canWithdraw: (x) => !!x?.roomMessage && !x.pending && ((!!x.mine && (store.openQuestions?.() || []).includes(x.roomMessage))
+      || (store.othersWithdrawable?.() || []).includes(x.roomMessage)),
     withdrawLabel: () => t("hubWithdraw.menu"),   // in the language of the moment the menu opens
     // M-3127: people's reactions — a group room's messages (not a room line), while the room is open to me. Read when the
     // thread draws: these options are kept from the first render, before the room's kind is known.
@@ -2175,7 +2193,7 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
          so a draft and the mentions picked into it are still there when Chat comes back. */ ""}
       ${html`<div class="dock hub-dock" data-trust="composer" hidden=${inOffice}><div class="dock-col">
         ${room.kind === "direct" ? (status ? html`<${DirectStatusBar} statusOf=${statusOf}
-            withdraw=${(q) => (store.openQuestions?.() || []).includes(q) ? { busy: withdrawing, onClick: () => { void withdrawQuestion(q); } } : null} />` : null)
+            withdraw=${(q) => (store.openQuestions?.() || []).includes(q) || (store.othersWithdrawable?.() || []).includes(q) ? { busy: withdrawing, onClick: () => { void withdrawQuestion(q); } } : null} />` : null)
           : working ? html`<${WorkBarView} kind="working" label=${working.text} elapsed="" elapsedTitle="" />` : null}
         ${room.kind==="direct"&&room.directMessagesMuted?html`<p class="note" role="status">${t("hubDirectPosts.mutedNotice",title)}</p>`:null}
         ${/* The room's read failed while the thread is in (the thread says it itself when it is not): the shared retry. */ ""}
