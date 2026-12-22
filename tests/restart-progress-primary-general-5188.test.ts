@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { loadFleetConfigSource } from "../src/config.js";
 import { FleetManager } from "../src/fleet-manager.js";
 
 const dirs: string[] = [];
@@ -99,5 +100,40 @@ describe("M-5200: a message to the primary channel's group uses its own General'
     const { fm, sent } = sending(["telegram", "discord"]); running(fm, "general");
     await send(fm);
     expect(sent).toEqual([{ on: "telegram", chat: "-100200", thread: "1" }]);
+  });
+
+  // Both keys set: `channel` is ignored (the validator warns), but config.ts still loads it. Here it is Telegram's.
+  const MIXED = `
+channel: { id: telegram, type: telegram, mode: topic, bot_token_env: T, group_id: "-100200" }
+channels:
+  - { id: discord, type: discord, mode: topic, bot_token_env: D, group_id: "guild-1" }
+  - { id: telegram, type: telegram, mode: topic, bot_token_env: T, group_id: "-100200" }
+instances:
+  general: { working_directory: /w/general, general_topic: true, channel_id: discord, topic_id: topic-general }
+  general-telegram: { working_directory: /w/tg, general_topic: true, channel_id: telegram, topic_id: 1 }
+  worker: { working_directory: /w/worker, channel_id: discord, topic_id: topic-worker }
+  worker-telegram: { working_directory: /w/wtg, channel_id: telegram, topic_id: 77 }
+`;
+  function mixed() {
+    const f = sending(); f.fm.fleetConfig = loadFleetConfigSource(MIXED);
+    expect(f.fm.fleetConfig.channel.id).toBe("telegram");
+    running(f.fm, "general-telegram", "worker");
+    return f;
+  }
+  it.each(PATHS)("%s: a leftover `channel` for Telegram beside `channels`: group and thread are both Discord's", async (_what, send) => {
+    const { fm, sent } = mixed(); await send(fm);
+    expect(sent).toEqual([{ on: "discord", chat: "guild-1", thread: "topic-general" }]);
+  });
+  it("after a graceful restart, each agent's topic is told on its own connection and group", async () => {
+    vi.useFakeTimers();
+    try {
+      const { fm, sent } = mixed(), done = fm.notifyInstancesRestarted("guild-1"); await vi.runAllTimersAsync(); await done;
+      expect(sent).toEqual([{ on: "discord", chat: "guild-1", thread: "topic-general" }, { on: "telegram", chat: "-100200", thread: "1" },
+        { on: "discord", chat: "guild-1", thread: "topic-worker" }, { on: "telegram", chat: "-100200", thread: "77" }]);
+      // Telegram isn't connected: its topics are not sent to Discord instead.
+      sent.length = 0; fm.worlds.delete("telegram");
+      const again = fm.notifyInstancesRestarted("guild-1"); await vi.runAllTimersAsync(); await again;
+      expect(sent.map(m => [m.on, m.thread])).toEqual([["discord", "topic-general"], ["discord", "topic-worker"]]);
+    } finally { vi.useRealTimers(); }
   });
 });
