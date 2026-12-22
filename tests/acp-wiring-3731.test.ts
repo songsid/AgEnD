@@ -107,6 +107,25 @@ describe("POST /ui/permission", () => {
     const s = await serve(() => "the agent process that asked has ended; the request is no longer waiting");
     expect(await s.call(s.as("admin"), { instance: "w", step_id: "perm-0-t-1", decision: "deny" })).toEqual({ status: 409, body: { error: "the agent process that asked has ended; the request is no longer waiting" } });
   });
+
+  it("[P3] a long (>=50 char) plain request id produces a step id within the 64-char endpoint limit and is accepted by POST /ui/permission", async () => {
+    const store = new AcpStepStore(tmp());
+    store.beginTurn("12345678-42", "run");
+    const longReqId = "s" + "a".repeat(55);
+    store.apply({
+      kind: "permission",
+      requestId: longReqId,
+      tool: { toolCallId: "c1", title: "Execute `ls`", kind: "execute" },
+      options: [{ id: "allow", name: "Allow", kind: "allow_once" }, { id: "deny", name: "Deny", kind: "reject_once" }],
+    }, 1);
+    const stepId = store.pendingPermissions()[0]!.stepId;
+    expect(stepId.length).toBeLessThanOrEqual(64);
+    expect(stepId).toMatch(/^perm-[A-Za-z0-9_.:-]+$/);
+    const answer = vi.fn((_i: string, _s: string, _d: "allow" | "deny" | "cancel"): string | null => null);
+    const s = await serve(answer);
+    expect(await s.call(s.as("admin"), { instance: "w", step_id: stepId, decision: "allow" })).toEqual({ status: 200, body: { ok: true } });
+    expect(answer.mock.calls).toEqual([["w", stepId, "allow"]]);
+  });
 });
 
 describe("asking for permission is gated by release (skipPermissions: false)", () => {

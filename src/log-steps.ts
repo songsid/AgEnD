@@ -132,7 +132,7 @@ const POSITIONAL_SECRET = new RegExp(`(^|[^A-Za-z0-9_.-])(${NAME})([ \\t]+)([A-Z
  * after one of those commands, only lowercase `-p` followed by a value (`-P3306` is the port; a bare `-p` asks for the password), so
  * `mkdir -p`, `ssh -p 8080` and `-pthread` are left alone.
  */
-const MYSQL_PASSWORD = /(\b(?:mysql|mysqldump|mysqladmin|mysqlimport|mysqlshow|mysqlcheck|mariadb|mariadb-dump|mariadb-admin)\b[^\n|;&]*?\s)-p(?=[^\s-])\S+/g;
+const MYSQL_PASSWORD = /(\b(?:mysql|mysqldump|mysqladmin|mysqlimport|mysqlshow|mysqlcheck|mariadb|mariadb-dump|mariadb-admin)\b[^\n|;&]*?\s)-p(?:'[^'\r\n]*'|"[^"\r\n]*"|\S+)/g;
 /** A value that is not a secret whatever its name says: a number (max_tokens: 100), a boolean, null. */
 const PLAIN = /^(?:-?\d+(?:\.\d+)?|true|false|null|none|\[REDACTED\])$/i;
 /**

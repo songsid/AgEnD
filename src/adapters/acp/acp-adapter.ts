@@ -125,6 +125,9 @@ export class AcpAdapter implements CliAdapter {
   private readonly translator = new UpdateTranslator();
   private readonly listeners = new Set<Listener>();
   private readonly exitListeners = new Set<(info: { code: number | null; signal: NodeJS.Signals | null; expected: boolean }) => void>();
+  private readonly cancelListeners = new Set<() => void>();
+  private startAttempt = 0;
+  private activeStart: Promise<void> | null = null;
   private session: string | null = null;
   private replaying = false;
   private turn: Promise<TurnResult> | null = null;
@@ -165,79 +168,90 @@ export class AcpAdapter implements CliAdapter {
   onExit(listener: (info: { code: number | null; signal: NodeJS.Signals | null; expected: boolean }) => void): () => void {
     this.exitListeners.add(listener); return () => this.exitListeners.delete(listener);
   }
+  onCancel(listener: () => void): () => void { this.cancelListeners.add(listener); return () => this.cancelListeners.delete(listener); }
 
   async start(ctx: AdapterStartContext = {}): Promise<void> {
-    if (this.client) throw new Error("the ACP adapter is already started");
+    if (this.client || this.activeStart) throw new Error("the ACP adapter is already started");
+    const attempt = ++this.startAttempt;
     this.stopping = false;
-    ctx.admission?.();
-    const { profile } = this.opts;
-    // #3731 review, must-fix 5: what the previous agent process of this instance left (a daemon that was killed could not stop it) is stopped
-    // before a new one opens or resumes the session; a process that is alive and cannot be verified refuses the start.
-    const leftover = await retireLeftover(this.opts.instanceDir, this.opts.processes);
-    if (leftover !== "none") this.opts.logger.warn({ leftover, instanceDir: this.opts.instanceDir }, leftover === "stopped" ? "acp: stopped this instance's previous agent process (and its tool processes) left by a daemon that did not stop it" : "acp: the recorded previous agent process is gone; its pid now belongs to another process, left alone");
-    ctx.admission?.();
-    const client = new AcpClient({
-      command: this.opts.command,
-      args: [...profile.args({ model: this.opts.model, effort: this.opts.effort, skipPermissions: this.opts.skipPermissions })],
-      env: buildChildEnv(profile, this.opts.env ?? process.env, { ...this.opts.childEnv }),
-      cwd: this.opts.cwd,
-      spawn: this.opts.spawn,
-      onNotification: (method, params) => this.onNotification(method, params),
-      onPermissionRequest: request => this.onPermission(request),
-      trace: this.opts.trace,
-      onWarning: (message, detail) => this.opts.logger.warn({ ...detail }, `acp: ${message}`),
-      ...(this.opts.processes ? { processes: this.opts.processes } : {}),
-    });
-    this.client = client;
-    let recorded: number | undefined;
-    client.on("exit", ({ code, signal }: { code: number | null; signal: NodeJS.Signals | null }) => {
-      if (recorded !== undefined) clearChildRecord(this.opts.instanceDir, recorded);
-      if (this.client !== client) return;
-      const expected = this.stopping;
-      this.client = null;
-      this.turn = null;
-      for (const l of this.exitListeners) l({ code, signal, expected });
-    });
-    try {
-      await client.start();
-      if (client.pid) {
-        try { writeChildRecord(this.opts.instanceDir, client.pid, this.opts.command, this.opts.processes); recorded = client.pid; }
-        catch (err) { this.opts.logger.warn({ error: (err as Error).message }, "acp: could not record the agent process (a daemon crash could leave it running)"); }
-      }
+    const assertActive = () => {
+      if (this.stopping || this.startAttempt !== attempt) throw new Error("the ACP start was aborted");
       ctx.admission?.();
-      const init = await client.request<Record<string, unknown>>("initialize", { protocolVersion: 1, clientCapabilities: {} }, { timeoutMs: INIT_TIMEOUT_MS });
-      ctx.admission?.();
-      const verdict = checkVersion(profile, init);
-      if (!verdict.ok) throw new AcpVersionRefusedError(verdict.message);
-      this._agentVersion = verdict.version;
-      this._versionVerified = verdict.verified;
-      if (verdict.warning) this.opts.logger.warn({ version: verdict.version, unverified: unverifiedBehaviours(profile, verdict.version), minVersion: profile.minVersion }, verdict.warning);
-      // Asking a person needs a CLI that asks: on a release not verified to (agy 1.5.24 and later ask for nothing), `skipPermissions: false` cannot
-      // hold, so the instance is not started rather than run every tool unasked (must-fix 4's safe path for this behaviour).
-      if (this.opts.skipPermissions === false && behaviourGate(profile, "asksPermission", verdict.version) !== "verified") {
-        const range = profile.verified.asksPermission;
-        const asks = range ? (range.from === range.through ? range.from : `${range.from}–${range.through}`) : "no release";
-        throw new AcpPermissionsUnverifiedError(`${profile.label} ${verdict.version === null ? "(no version reported)" : cliText(verdict.version, 40)} is not verified to ask for permission over ACP (verified: ${asks}), so skipPermissions: false cannot hold: the instance is not started. Remove skipPermissions: false (tools then run without asking, as in a terminal), or set cli_adapter to tmux for this instance.`);
+    };
+    const run = (async () => {
+      assertActive();
+      const { profile } = this.opts;
+      // #3731 review, must-fix 5: what the previous agent process of this instance left (a daemon that was killed could not stop it) is stopped
+      // before a new one opens or resumes the session; a process that is alive and cannot be verified refuses the start.
+      const leftover = await retireLeftover(this.opts.instanceDir, this.opts.processes);
+      if (leftover !== "none") this.opts.logger.warn({ leftover, instanceDir: this.opts.instanceDir }, leftover === "stopped" ? "acp: stopped this instance's previous agent process (and its tool processes) left by a daemon that did not stop it" : "acp: the recorded previous agent process is gone; its pid now belongs to another process, left alone");
+      assertActive();
+      const client = new AcpClient({
+        command: this.opts.command,
+        args: [...profile.args({ model: this.opts.model, effort: this.opts.effort, skipPermissions: this.opts.skipPermissions })],
+        env: buildChildEnv(profile, this.opts.env ?? process.env, { ...this.opts.childEnv }),
+        cwd: this.opts.cwd,
+        spawn: this.opts.spawn,
+        onNotification: (method, params) => this.onNotification(method, params),
+        onPermissionRequest: request => this.onPermission(request),
+        trace: this.opts.trace,
+        onWarning: (message, detail) => this.opts.logger.warn({ ...detail }, `acp: ${message}`),
+        ...(this.opts.processes ? { processes: this.opts.processes } : {}),
+      });
+      this.client = client;
+      let recorded: number | undefined;
+      client.on("exit", ({ code, signal }: { code: number | null; signal: NodeJS.Signals | null }) => {
+        if (recorded !== undefined) clearChildRecord(this.opts.instanceDir, recorded);
+        if (this.client !== client) return;
+        const expected = this.stopping;
+        this.client = null;
+        this.turn = null;
+        for (const l of this.exitListeners) l({ code, signal, expected });
+      });
+      try {
+        await client.start();
+        if (client.pid) {
+          try { writeChildRecord(this.opts.instanceDir, client.pid, this.opts.command, this.opts.processes); recorded = client.pid; }
+          catch (err) { this.opts.logger.warn({ error: (err as Error).message }, "acp: could not record the agent process (a daemon crash could leave it running)"); }
+        }
+        assertActive();
+        const init = await client.request<Record<string, unknown>>("initialize", { protocolVersion: 1, clientCapabilities: {} }, { timeoutMs: INIT_TIMEOUT_MS });
+        assertActive();
+        const verdict = checkVersion(profile, init);
+        if (!verdict.ok) throw new AcpVersionRefusedError(verdict.message);
+        this._agentVersion = verdict.version;
+        this._versionVerified = verdict.verified;
+        if (verdict.warning) this.opts.logger.warn({ version: verdict.version, unverified: unverifiedBehaviours(profile, verdict.version), minVersion: profile.minVersion }, verdict.warning);
+        // Asking a person needs a CLI that asks: on a release not verified to (agy 1.5.24 and later ask for nothing), `skipPermissions: false` cannot
+        // hold, so the instance is not started rather than run every tool unasked (must-fix 4's safe path for this behaviour).
+        if (this.opts.skipPermissions === false && behaviourGate(profile, "asksPermission", verdict.version) !== "verified") {
+          const range = profile.verified.asksPermission;
+          const asks = range ? (range.from === range.through ? range.from : `${range.from}–${range.through}`) : "no release";
+          throw new AcpPermissionsUnverifiedError(`${profile.label} ${verdict.version === null ? "(no version reported)" : cliText(verdict.version, 40)} is not verified to ask for permission over ACP (verified: ${asks}), so skipPermissions: false cannot hold: the instance is not started. Remove skipPermissions: false (tools then run without asking, as in a terminal), or set cli_adapter to tmux for this instance.`);
+        }
+        await this.openSession(client, init, assertActive);
+        assertActive();
+      } catch (err) {
+        const wasStopping = this.stopping;
+        this.stopping = true; // the failed start's exit is not a crash
+        if (this.client === client) this.client = null;
+        await client.close(1500).catch(() => undefined);
+        this.stopping = wasStopping;
+        if (err instanceof AcpRpcError && err.authRequired) {
+          this.emit({ kind: "auth_required" });
+          throw new AcpAuthRequiredError(`${profile.label} is not signed in (${cliText(err.message, 200)}). ${this.opts.signInHint?.(profile.label) ?? `Sign in to ${profile.label}, then restart the instance.`}`);
+        }
+        // A failure's text can carry the CLI's own words (an error it answered, the end of its stderr): one line, masked, bounded before it
+        // becomes a launch warning, a notice or a log line. The refusals above build theirs from labels already.
+        if (err instanceof Error && !(err instanceof AcpVersionRefusedError)) err.message = cliText(err.message, 400);
+        throw err;
       }
-      await this.openSession(client, init);
-      ctx.admission?.();
-    } catch (err) {
-      this.stopping = true; // the failed start's exit is not a crash
-      this.client = null;
-      await client.close(1500).catch(() => undefined);
-      this.stopping = false;
-      if (err instanceof AcpRpcError && err.authRequired) {
-        this.emit({ kind: "auth_required" });
-        throw new AcpAuthRequiredError(`${profile.label} is not signed in (${cliText(err.message, 200)}). ${this.opts.signInHint?.(profile.label) ?? `Sign in to ${profile.label}, then restart the instance.`}`);
-      }
-      // A failure's text can carry the CLI's own words (an error it answered, the end of its stderr): one line, masked, bounded before it
-      // becomes a launch warning, a notice or a log line. The refusals above build theirs from labels already.
-      if (err instanceof Error && !(err instanceof AcpVersionRefusedError)) err.message = cliText(err.message, 400);
-      throw err;
-    }
+    })();
+    this.activeStart = run;
+    try { await run; } finally { if (this.activeStart === run) this.activeStart = null; }
   }
 
-  private async openSession(client: AcpClient, init: Record<string, unknown>): Promise<void> {
+  private async openSession(client: AcpClient, init: Record<string, unknown>, assertActive: () => void): Promise<void> {
     const caps = (init.agentCapabilities ?? {}) as Record<string, unknown>;
     const launch = this.opts.resolveLaunch?.() ?? { mcpServers: this.opts.mcpServers, preamble: this.opts.preamble };
     this.preamble = launch.preamble;
@@ -247,6 +261,7 @@ export class AcpAdapter implements CliAdapter {
       this.replaying = true;
       try {
         const loaded = await client.request<Record<string, unknown> | null>("session/load", { sessionId: this.session, ...params }, { timeoutMs: SESSION_TIMEOUT_MS });
+        assertActive();
         this.configOptions = parseConfigOptions(loaded?.configOptions);
         this.readContextWindow(loaded?.models);
         this._newSession = false;
@@ -254,8 +269,8 @@ export class AcpAdapter implements CliAdapter {
         this.opts.logger.info({ sessionId: this.session }, "acp: resumed the stored session");
         return;
       } catch (err) {
-        if (err instanceof AcpTransportError) throw err;
-        if (err instanceof AcpRpcError && err.authRequired) throw err;
+        if (this.stopping || err instanceof AcpTransportError || (err instanceof AcpRpcError && err.authRequired)) throw err;
+        assertActive();
         // The stored session is gone (or the CLI refuses it): say so and start a new conversation.
         this.opts.logger.warn({ sessionId: this.session, error: (err as Error).message }, "acp: the stored session could not be loaded; starting a new one");
         this.session = null;
@@ -264,6 +279,7 @@ export class AcpAdapter implements CliAdapter {
       }
     }
     const created = await client.request<Record<string, unknown>>("session/new", params, { timeoutMs: SESSION_TIMEOUT_MS });
+    assertActive();
     if (typeof created?.sessionId !== "string" || !created.sessionId) throw new Error("session/new did not return a session id");
     this.session = created.sessionId;
     this.configOptions = parseConfigOptions(created.configOptions);
@@ -274,14 +290,23 @@ export class AcpAdapter implements CliAdapter {
   }
 
   async stop(): Promise<void> {
-    const client = this.client;
-    if (!client) return;
+    this.startAttempt++;
     this.stopping = true;
-    client.cancelAllPermissions();
-    if (this.session && this.turn) client.notify("session/cancel", { sessionId: this.session });
-    await client.close();
-    this.client = null;
-    this.turn = null;
+    const client = this.client;
+    if (client) {
+      client.cancelAllPermissions();
+      if (this.session && this.turn) client.notify("session/cancel", { sessionId: this.session });
+      await client.close();
+      if (this.client === client) this.client = null;
+      this.turn = null;
+    }
+    if (this.activeStart) await this.activeStart.catch(() => undefined);
+    const late = this.client;
+    if (late) {
+      await late.close().catch(() => undefined);
+      if (this.client === late) this.client = null;
+      this.turn = null;
+    }
   }
 
   health(): AdapterHealth {
@@ -325,6 +350,7 @@ export class AcpAdapter implements CliAdapter {
     const client = this.client;
     if (!client?.isRunning || !this.session) return;
     client.cancelAllPermissions();
+    for (const l of this.cancelListeners) l();
     if (this.turn) client.notify("session/cancel", { sessionId: this.session });
   }
 
