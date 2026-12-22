@@ -335,8 +335,9 @@ describe("/update /doctor /dashboard /collab: the invoking adapter's fleet admin
   it("an empty allowed_users list refuses — it used to let everyone through", async () => {
     const r = await rig({ primary: { mode: "open", allowed_users: [] } });
     expect(await slash(r, "discord", { command: "update", userId: "member" })).toEqual([t("update.disabled", "channels[id: discord].access.allowed_users")]);
-    expect(await slash(r, "discord", { command: "doctor", userId: "member" })).toEqual([t("not_authorized")]);
-    expect(await slash(r, "discord", { command: "visibility", userId: "member", options: { mode: "hidden" } })).toEqual([t("not_authorized")]);
+    // M-5028 (#5711): a fleet-admin command with no wording of its own says the bot has no fleet admins, and names the key.
+    expect(await slash(r, "discord", { command: "doctor", userId: "member" })).toEqual([t("admin.no_fleet_admins", "doctor")]);
+    expect(await slash(r, "discord", { command: "visibility", userId: "member", options: { mode: "hidden" } })).toEqual([t("admin.no_fleet_admins", "visibility")]);
     expect(r.fm.fleetConfig!.defaults).not.toHaveProperty("cross_instance_visibility");
     expect(await slash(r, "discord", { command: "dashboard", userId: "member" })).toEqual([t("dashboard.disabled", "channels[id: discord].access.allowed_users")]);
     expect(await slash(r, "discord", { command: "collab", userId: "member" })).toEqual([t("not_authorized")]);
@@ -443,11 +444,11 @@ describe("the typed versions of /update /doctor /dashboard follow the same rule"
     return adapter.sent.slice(before).map(s => s.text);
   }
 
-  it("an empty list refuses (update/dashboard say disabled; doctor says not authorised)", async () => {
+  it("an empty list refuses (update/dashboard say disabled; doctor says the bot has no fleet admins)", async () => {
     const r = await rig({ primary: { mode: "open", allowed_users: [] } });
     expect(await typed(r, "discord", "/update", "member")).toEqual([t("update.disabled", "channels[id: discord].access.allowed_users")]);
     expect(await typed(r, "discord", "/dashboard", "member")).toEqual([t("dashboard.disabled", "channels[id: discord].access.allowed_users")]);
-    expect(await typed(r, "discord", "/doctor", "member")).toEqual([t("not_authorized")]);
+    expect(await typed(r, "discord", "/doctor", "member")).toEqual([t("admin.no_fleet_admins", "doctor")]);
     expect(spawned).toHaveLength(0);
   });
 

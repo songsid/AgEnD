@@ -304,7 +304,9 @@ export function decideCommand(spec: CommandSpec, scope: CommandScope, checks: Co
     case "fleet-admin": {
       const state = checks.fleetAdmin();
       if (state === "ok") return { allow: true };
-      return { allow: false, reply: state === "disabled" && spec.disabled ? spec.disabled : spec.denied };
+      // An adapter with no fleet admins at all: say so, and where to add one. A command with its own wording keeps it.
+      if (state === "disabled") return { allow: false, reply: spec.disabled ?? ["admin.no_fleet_admins", spec.name] };
+      return { allow: false, reply: spec.denied };
     }
   }
 }

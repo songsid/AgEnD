@@ -11832,7 +11832,18 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    */
   private resolveSlashTarget(channelId: string, adapterId?: string): string | undefined {
     return this.classicChannels?.getInstanceByChannel(channelId, adapterId)
-      ?? this.routing.resolve(channelId)?.name;
+      ?? this.slashRouteOf(channelId, adapterId)?.name;
+  }
+
+  /**
+   * M-5028: the fleet route a slash command's channel is. A sub-topic's thread is its child agent's channel (as a typed
+   * message in it is), so `/ctx`, `/model` and the other agent-channel commands act on the child there.
+   */
+  private slashRouteOf(channelId: string, adapterId?: string): RouteTarget | undefined {
+    const route = this.routing.resolve(channelId);
+    if (route) return route;
+    const child = this.discordChildren?.childOfThread(channelId, adapterId);
+    return child ? { kind: "instance", name: child } : undefined;
   }
 
   /**
@@ -11862,7 +11873,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       await data.respond(t("permission.denied"));
       return;
     }
-    const route = this.routing.resolve(data.channelId);
+    const route = this.slashRouteOf(data.channelId, adapterId);
     if (!route) {
       await data.respond(t("classic.no_agent"));
       return;
@@ -14230,6 +14241,18 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return this.adminGate(userId, adapterId);
   }
 
+  /**
+   * M-5028: the fleet-admin gate of a ClassicBot room. A user is a fleet admin if any of the given connections (the
+   * arriving one and its same-platform siblings) lists them. Connections with no config are ignored. "disabled" only
+   * when every listed connection is empty; a connection that lists others but not this user is "denied".
+   */
+  classicFleetAdminGate(userId: string, adapterIds: string[]): "ok" | "disabled" | "denied" {
+    const lists = adapterIds.map(id => this.adminListOf(id)).filter((list): list is string[] => list !== null);
+    if (lists.length === 0) return "denied";
+    if (lists.some(list => list.includes(String(userId)))) return "ok";
+    return lists.every(list => list.length === 0) ? "disabled" : "denied";
+  }
+
   private runtimeCpuProfiler: RuntimeCpuProfiler | null = null;
   private cpuProfileControl: ProfileControlServer | null = null;
 
@@ -14319,7 +14342,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // Start can wait for Git and child creation. Recheck the owning adapter and exact parent at commit.
     const current = () => {
       if (!parent || !data.guildText || this.shuttingDown || adapter.type !== "discord" || adapter.id !== adapterId
-        || this.adapters.get(adapterId) !== adapter || !this.isFleetAdmin(data.userId, adapterId)
+        || this.adapters.get(adapterId) !== adapter
+        || (classic ? this.classicFleetAdminGate(data.userId, this.contactAdminAdapterIds(adapter))
+          : this.fleetAdminGate(data.userId, adapterId)) !== "ok"
         || registered() !== classic) return false;
       if (classic) {
         const room = this.classicSubTopicParent(parent);
@@ -14409,7 +14434,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       return;
     }
     const decision = decideCommand(spec, scope, {
-      fleetAdmin: () => this.fleetAdminGate(data.userId, adapterId),
+      // #5711: a ClassicBot room's fleet admin is listed on any same-platform connection, not only the arriving one.
+      fleetAdmin: () => scope === "classic"
+        ? this.classicFleetAdminGate(data.userId, this.contactAdminAdapterIds(adapter))
+        : this.fleetAdminGate(data.userId, adapterId),
       channelAdmin: () => this.isModelAdmin(data.userId, data.channelId, adapterId),
       classicAdmin: () => !!this.classicChannels?.isAdmin(data.userId),
     });
@@ -14500,7 +14528,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       // ClassicBot registry and the routing table (two configurations that each validate); the door and
       // `isModelAdmin` read the registry first, so a ClassicBot admin was judged for the ClassicBot channel
       // here and must not be handed the fleet instance's collab switch by a second, routing-first lookup.
-      const collabTarget2 = scope === "classic" ? undefined : this.routing.resolve(data.channelId);
+      const collabTarget2 = scope === "classic" ? undefined : this.slashRouteOf(data.channelId, adapterId);
       if (collabTarget2) {
         const isCollab = this.toggleFleetCollab(collabTarget2.name);
         await data.respond(isCollab ? t("collab.on") : t("collab.off"));
@@ -14601,7 +14629,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private slashDoor(data: Pick<ClassicStartSlashData, "command" | "channelId" | "guildId" | "userId" | "options">, adapterId: string): { scope: CommandScope } | { refusal: string } {
     const channelId = data.channelId;
     const classic = !!this.classicChannels?.isClassicChannel(channelId, adapterId);
-    const fleetTarget = classic ? undefined : this.routing.resolve(channelId);
+    const fleetTarget = classic ? undefined : this.slashRouteOf(channelId, adapterId);
     const scope: SlashScope = classic ? "classic" : fleetTarget ? "fleet" : "none";
     // The table tells the General dispatcher from an instance's own channel; the door does not need to.
     const commandScope: CommandScope = classic ? "classic" : fleetTarget ? (fleetTarget.kind === "general" ? "general" : "fleet") : "none";
