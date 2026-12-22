@@ -4006,6 +4006,9 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .tb-search-title { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .tb-search-where { flex-basis: 100%; font-size: var(--fs-xs); overflow-wrap: anywhere; }
 .tb-search-none { padding: var(--s-2); font-size: var(--fs-sm); }
+/* M-5223: a search that failed, with its Try again (not a row of results). */
+.tb-search-failed { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-2); padding: var(--s-2) var(--s-3); font-size: var(--fs-sm); }
+.tb-search-failed .btn { flex: none; width: auto; border: 1px solid var(--border); text-align: center; }
 
 /* A project: its header, then one column per status. */
 /* The page head is Settings' (.s-page-head: a 24px title with its badge, a muted lead under it, the actions at the right),
