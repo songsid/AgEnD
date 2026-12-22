@@ -456,6 +456,11 @@ Runtime 在讀取 profile 狀態前會檢查 Windows ACL，`--profile`／`AGEND_
 
 每次最多檢查 20,000 個項目、25 秒（PowerShell 程序最多 30 秒），因此很大或很慢的 profile 也可能被拒絕。請選擇新的專用目錄，或由目錄擁有者檢查並限制既有權限。不要把整個家目錄或共用工作目錄當成 profile。舊的共用 profile 會被拒絕，不會自動改權限或搬移內容。這不能隔離同一個 Windows 使用者、SYSTEM 或本機管理員。機器憑證也尚未加密，請勿共用或同步 profile。CLI 既有登入檔、profile 擁有權與移除標記維持原樣。
 
+```powershell
+.\agend-runtime.cmd status
+.\agend-runtime.cmd disconnect
+```
+
 `status` 會列出這台電腦上每個 profile 的狀態、程序、AgEnD 位址與 autostart，不含憑證或提示（`status --json` 會加入機器身分與工作狀態）。`disconnect` 會先停止該 profile 的背景 Runtime（在視窗中執行的，必須由你自己關閉），忘記本機連線，並移除該 profile 的登入工作。要在中央讓憑證失效，請在 AgEnD 設定中**撤銷該電腦**。撤銷會拒絕新的 runtime 連線，並關閉既有連線。本機程序的關閉仍受上述明確完成／取消規則約束。
 
 **在 AgEnD 端**，機器日誌（AgEnD 資料資料夾中的 `runtime-machines.json`）只保留配對碼、claim 秘密、機器憑證與安裝指令 token 的 SHA-256 雜湊，以及有上限的 token 稽核紀錄。伺服器的註冊金鑰存放在它旁邊的 `runtime-server-identity.json`（私有，權限 0600）。第一次製作一次性安裝指令時建立。請和 AgEnD 資料一起保存：若它遺失或被替換，已經發出的指令會失效（會被拒絕，理由是「給不同的 AgEnD」），必須重新產生指令。它不是登入憑證，也絕不會傳送到任何地方。指紋則是它的公開雜湊。
