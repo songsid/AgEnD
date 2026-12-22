@@ -139,6 +139,9 @@ export async function runBrowserSuite(env: SuiteEnv): Promise<{ secrets: Record<
   const secrets: Record<string, string> = {};
   const short = (result: ToolResult): string => result.text.replace(/\s+/g, " ").slice(0, 400);
 
+  // What listens before this suite starts anything: when the window suite ran first, its second fleet is still up.
+  const baselinePorts = listeningPorts();
+
   // ── The stand-ins: "a website" and "a service on this computer" ──
   const local = await listen(() => ({ type: "text/plain", body: "LOCAL-SERVICE-CONTENT" }));
   const localUrl = `${local.origin}/private`;
@@ -194,7 +197,7 @@ export async function runBrowserSuite(env: SuiteEnv): Promise<{ secrets: Record<
     const allArgs = [...scoutProcesses, ...browserProcesses(mapper.profileDir)].flatMap(entry => entry.args);
     check("no browser process has a debugging port, runs without its sandbox, or carries a secret on its command line",
       allArgs.length > 4 && !allArgs.some(arg => /^--remote-debugging-(port|address)|^--no-sandbox$|^--disable-web-security$/.test(arg)) && !Object.values(secrets).some(secret => allArgs.some(arg => arg.includes(secret))));
-    const expectedPorts = [site.port, local.port, scout.port, mapper.port].sort((a, b) => a - b);
+    const expectedPorts = [...baselinePorts, site.port, local.port, scout.port, mapper.port].sort((a, b) => a - b);
     check("the only listening ports are the two test servers and the two doors: the browsers themselves listen on nothing",
       JSON.stringify(listeningPorts()) === JSON.stringify(expectedPorts), { listening: listeningPorts(), expectedPorts });
     check("each config file is its owner's alone and names a loopback endpoint and a secret",
@@ -217,7 +220,9 @@ export async function runBrowserSuite(env: SuiteEnv): Promise<{ secrets: Record<
     const ref = /button "Press me"[^\n]*\[ref=([^\]]+)\]/.exec(read.text)?.[1];
     const clicked = ref === undefined ? { isError: true, text: "no ref for the button in the snapshot" } : await scoutMcp.call("browser_click", { element: "Press me button", target: ref });
     const after = await scoutMcp.call("browser_snapshot");
-    check("it clicks a button, and the page shows the click", !clicked.isError && after.text.includes("Pressed once"), { clicked: short(clicked), after: short(after) });
+    // Whether the page thinks it can be seen: a page that is "hidden" draws no frames, and a click waits for frames.
+    const visibility = await scoutMcp.call("browser_evaluate", { function: "() => document.visibilityState + '|focus:' + document.hasFocus()" });
+    check("it clicks a button, and the page shows the click", !clicked.isError && after.text.includes("Pressed once"), { clicked: short(clicked), after: short(after), visibility: short(visibility) });
     const tab = await scoutMcp.call("browser_tabs", { action: "new", url: `${site.origin}/second` });
     const listed = await scoutMcp.call("browser_tabs", { action: "list" });
     const tabCount = (listed.text.match(new RegExp(site.origin.replace(/[.]/g, "\\."), "g")) ?? []).length;
@@ -323,7 +328,7 @@ export async function runBrowserSuite(env: SuiteEnv): Promise<{ secrets: Record<
     // every way was tried, with the guard and without, so that the record means something.
     check("experiment, the address guard: all ten ways were tried with and without it, and the result is recorded", Object.keys(guardedReached).length === 10 && Object.keys(controlReached).length === 10, { stillThrough: through });
     await warden.stop();
-    check("after everything was turned off, nothing of the browsers listens or runs", JSON.stringify(listeningPorts()) === JSON.stringify([site.port, local.port].sort((a, b) => a - b))
+    check("after everything was turned off, nothing of the browsers listens or runs", JSON.stringify(listeningPorts()) === JSON.stringify([...baselinePorts, site.port, local.port].sort((a, b) => a - b))
       && ["scout", "mapper", "warden"].every(name => browserProcesses(join(dataDir, name, "profile")).length === 0), { listening: listeningPorts() });
   } finally {
     const misfits = clients.flatMap(client => client.argumentProblems);

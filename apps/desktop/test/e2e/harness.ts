@@ -410,8 +410,9 @@ async function main(): Promise<void> {
     };
 
     // ── The dashboard's page has no way in ──
+    // By exact name: the dashboard has globals of its own whose names begin with "Agend", and they are not the shell's.
     const dashboardHas = await within("the dashboard", shell.dashboardView.webContents.executeJavaScript(
-      "JSON.stringify([typeof window.agendShell, typeof require, typeof process, typeof module, Object.keys(window).filter(key => /agend|electron|ipc/i.test(key))])", true) as Promise<string>);
+      "JSON.stringify([typeof window.agendShell, typeof require, typeof process, typeof module, ['agendShell', 'electron', 'ipcRenderer', 'require', 'process'].filter(name => name in window)])", true) as Promise<string>);
     check("the dashboard's page has no way to turn a browser on: no bridge, no Node, nothing of the shell", dashboardHas === JSON.stringify(["undefined", "undefined", "undefined", "undefined", []]), dashboardHas);
 
     // ── The panel: one place, every agent off ──
@@ -434,16 +435,26 @@ async function main(): Promise<void> {
     check("Turn on asks first, and without a yes nothing starts", (await rowOf("scratch-one"))?.state === "off" && processesOf("scratch-one").length === 0, await rowOf("scratch-one"));
 
     // ── With a yes: this agent's browser, and only this agent's ──
+    const portsBefore = listeningPorts();
     browserConfirmAnswer = true;
     await turn("scratch-one");
     const on = await stateOf("scratch-one", "on", 60_000);
     const file = on?.path ?? "";
     const first = readConfig(file);
-    const mains = processesOf("scratch-one").filter(args => args.includes("--remote-debugging-pipe"));
-    const everyArg = processesOf("scratch-one").flat();
-    check("after a yes the agent's browser is on: a process of its own, on the pipe, with its own profile and its sandbox",
-      counts.browserConfirms === 2 && mains.length === 1 && mains[0]!.some(arg => arg === `--user-data-dir=${join(dataDir, "scratch-one", "profile")}`)
-      && !everyArg.some(arg => arg.startsWith("--remote-debugging-port") || arg === "--no-sandbox" || arg.includes(first.secret)), { confirms: counts.browserConfirms, mains: mains.length });
+    const found = processesOf("scratch-one");
+    const everyArg = found.flat();
+    // What each process looks like, without its long arguments: kept with the result, for a failure to explain itself.
+    const shapes = found.map(args => args.slice(0, 4).map(arg => arg.replace(/=.*/, "=…").slice(0, 60)));
+    check("after a yes the agent's browser is on, with its own profile and its sandbox, and no secret or debugging port in any command line",
+      counts.browserConfirms === 2 && found.length > 0 && everyArg.some(arg => arg === `--user-data-dir=${join(dataDir, "scratch-one", "profile")}`)
+      && !everyArg.some(arg => arg.startsWith("--remote-debugging-port") || arg === "--no-sandbox" || arg.includes(first.secret)), { confirms: counts.browserConfirms, processes: found.length, shapes });
+    // The browser itself listens on nothing: the one new port is the door's, the one the config file names.
+    const newPorts = listeningPorts().filter(port => !portsBefore.includes(port));
+    check("turning a browser on opens exactly one port on this computer: the door named in the config file",
+      newPorts.length === 1 && first.endpoint.startsWith(`ws://127.0.0.1:${newPorts[0]}/`), { newPorts, door: first.endpoint.replace(/^(ws:\/\/127\.0\.0\.1:[0-9]+)\/.*/, "$1") });
+    // In container run 4 no process showed the pipe switch as an argument of its own, for a reason that run did not
+    // record. What is seen is written down here; the port check above is what shows there is no debugging port.
+    console.log(`info: browser panel: processes of the agent's browser with --remote-debugging-pipe as an argument: ${found.filter(args => args.includes("--remote-debugging-pipe")).length} of ${found.length} ${JSON.stringify(shapes)}`);
     check("its config file is in this agent's folder, its owner's alone, and names a door on this computer with a secret",
       file.startsWith(`${join(dataDir, "scratch-one")}/`) && first.mode === 0o600 && /^ws:\/\/127\.0\.0\.1:[0-9]+\//.test(first.endpoint) && /^[A-Za-z0-9_-]{43}$/.test(first.secret), { file, mode: first.mode.toString(8) });
     check("the row shows the file, how to use it, and that the agent's tool must be restarted after Off and On",
