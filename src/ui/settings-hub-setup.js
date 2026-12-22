@@ -72,7 +72,8 @@ function Field({ name, form, update, type = "text", hint, required = true, max =
     onInput: e => update(name, e.target.value), ...(type === "number" ? { min, max: maxNumber, step: 1, inputmode: "numeric" } : {}) };
   return html`<label class="field" for=${id}>${hs(name)}${multiline ? html`<textarea ...${props} rows="4" />` : html`<input ...${props} type=${type} />`}${hint ? html`<small class="note">${hs(hint)}</small>` : null}</label>`;
 }
-export function HubSetupSettings() {
+/** `onCreated`: told once the Hub is created, so the section keeps this card (its checking and its sign-in link) beside Run this Hub. */
+export function HubSetupSettings({ onCreated } = {}) {
   const [view, setView] = useState(null), [step, setStep] = useState(0), [form, setForm] = useState(defaults), [busy, setBusy] = useState(false), [error, setFailureCode] = useState(""),
     [probe, setProbe] = useState(null), [fingerprints, setFingerprints] = useState([]), [caChecked, setCaChecked] = useState(false), [caError, setCaError] = useState(false),
     [review, setReview] = useState(null), [created, setCreated] = useState(null), [uncertain, setUncertain] = useState(false), [readiness, setReadiness] = useState("checking"), [readAttempt, setReadAttempt] = useState(0);
@@ -129,7 +130,8 @@ export function HubSetupSettings() {
         // Missing fields on an older server never mean ready. M-5073 (A6): a Hub that is off names where to turn it on, and
         // this page keeps checking (read-only) until it is ready, whatever the state.
         const state = same ? v.runtime.state : null;
-        setReadiness(state === "starting" ? "checking" : state === "off" || state === "stopped" ? "notRunning" : "waiting");
+        // Prism (#5734): only "off" is the switch; "stopped" is also what a Hub that is shutting down reports.
+        setReadiness(state === "starting" ? "checking" : state === "off" ? "notRunning" : "waiting");
         timer = setTimeout(checkReady, state === "starting" ? 2000 : RECHECK_MS);
       } catch (e) {
         if (!live || !current(n)) return;
@@ -192,6 +194,7 @@ export function HubSetupSettings() {
       if (!current(n)) return;
       if (r?.ok !== true || typeof r.hubId !== "string" || !r.hubId || r.webOrigin !== review.webOrigin) throw { code: "uncertain" };
       setCreated({ hubId: r.hubId, webOrigin: review.webOrigin }); setReview(null); setForm(defaults());
+      try { onCreated?.(); } catch { /* the section keeps its own view */ }
     } catch { if (current(n)) { setUncertain(true); setReview(null); setForm(defaults()); setFailureCode("uncertain"); } }
   });
   const cancel = () => { clearDraft(); clearProbe(); setForm({ ...defaults(), coexistence: view?.existingFleet ? "" : "dedicated" }); setStep(0); setFailureCode(""); };

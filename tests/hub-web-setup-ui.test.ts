@@ -130,6 +130,46 @@ describe("host-only browser Hub setup",()=>{
     expect(i18n.t("hubSetup.administratorNotFound", "avery")).toBe("組織目錄裡找不到「avery」這個帳號。請確認登入名稱。");
     i18n.setLang("en", { store: false });
   });
+  // Prism (#5734): the setup card and Run this Hub are in one section. Once the fleet has the new Hub (hubHost), the created card stays
+  // (its checks and its sign-in link) with the Run this Hub switch below it; turning that on reaches the link with no second commit.
+  it("Settings → Hub after Create: the card stays beside Run this Hub, and turning it on reaches the sign-in link (M-5073)", async () => {
+    const later: Array<() => void> = [], original = globalThis.setTimeout;
+    vi.spyOn(globalThis, "setTimeout").mockImplementation(((cb:any, ms?:number, ...args:any[]) => {
+      if (ms === 2000 || ms === 5000) { later.push(cb); return 0; }
+      return original(cb, ms, ...args);
+    }) as typeof setTimeout);
+    let committed = false, running = false;
+    fetcher((path, init) => {
+      if (path.endsWith("/commit")) return (committed = true, {ok:true,hubId,webOrigin:prepared.webOrigin});
+      if (path === "/api/settings/hub/setup" && committed) return {v:1,initialized:true,runtime:{hubId,webOrigin:prepared.webOrigin,state:running?"ready":"off"}};
+      if (path === "/api/settings/hub/run") { if (init?.method === "PUT") { running = true; return {ok:true,enabled:true}; } return {initialized:true,enabled:running}; }
+      return defaults(path);
+    });
+    const { useState } = await import("/assets/app-html.js") as any;
+    let setHost!: (v: boolean) => void;
+    function Wrap() { const [host, set] = useState(false); setHost = set; return h(section.HubSection, { hubHost: host, hubOrigin: prepared.webOrigin }); }
+    const p = await mount({ component: Wrap });
+    await toAdmin(p); await submit(p); await click(p, "Create Hub");
+    expect(p.root.textContent).toContain("Turn on Run this Hub below");
+    setHost(true); await settle(25);                                   // the fleet now has its Hub: Run this Hub is drawn
+    const run = p.root.querySelector("#hubRunOn") as any;
+    expect(run).toBeTruthy();
+    expect(p.root.textContent).toContain("Turn on Run this Hub below");   // the same card, still checking
+    run.checked = true; fire(run, "change"); await settle(25);
+    while (later.length && !p.root.querySelector(`a[href="${prepared.webOrigin}/ui/hub"]`)) { later.shift()!(); await settle(10); }
+    expect(p.root.querySelector(`a[href="${prepared.webOrigin}/ui/hub"]`)).toBeTruthy();
+    expect(calls.filter(c => c.path.endsWith("/commit"))).toHaveLength(1);
+  });
+  it("a stopped Hub (also what shutting down reports) does not get the switch-on advice (Prism #5734)", async () => {
+    const original = globalThis.setTimeout;
+    vi.spyOn(globalThis, "setTimeout").mockImplementation(((cb:any, ms?:number, ...args:any[]) => ms === 2000 || ms === 5000 ? 0 : original(cb, ms, ...args)) as typeof setTimeout);
+    let committed = false;
+    fetcher(path => path.endsWith("/commit") ? (committed = true, {ok:true,hubId,webOrigin:prepared.webOrigin})
+      : path === "/api/settings/hub/setup" && committed ? {v:1,initialized:true,runtime:{hubId,webOrigin:prepared.webOrigin,state:"stopped"}} : defaults(path));
+    const p = await mount(); await toAdmin(p); await submit(p); await click(p, "Create Hub");
+    expect(p.root.textContent).not.toContain("Turn on Run this Hub");
+    expect(p.root.textContent).toContain("The Hub isn't ready yet");
+  });
   // M-5073 (A4): the directory answered and has no such account: the page names it, not the catch-all connection sentence.
   it("a sign-in name the directory does not have is named, not the connection failure (M-5073)", async () => {
     fetcher(path => path.endsWith("/prepare") ? {error:"administrator"} : defaults(path)); const p = await mount(); await toAdmin(p); await submit(p);
