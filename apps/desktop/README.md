@@ -184,7 +184,9 @@ browser runs as the person, and the protocol that drives it controls everything 
   only when it runs with fewer rights than the person (another user, a container, the system's own sandboxing).
 
 - **Kept out:** web pages (they cannot send the header, and carry an `Origin`), other users of the computer (the
-  file's mode), and the dashboard.
+  file's mode), and the dashboard. The file's mode keeps other users out on Linux and macOS only. On Windows a mode
+  protects nothing: there it would rest on the permissions of the folder the file is in, and the agent browser has
+  not been tried on Windows at all.
 - **Not kept apart: programs of the same person.** Anything that runs as the person, another agent included, can read
   an agent's config file and use its browser. Each agent has its own browser, profile and cookies, but that is order,
   not a wall.
