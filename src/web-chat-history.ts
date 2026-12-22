@@ -247,7 +247,7 @@ export interface WebChatMessage {
 
 /** M-4350 PR 2: what a sub-topic status line carries for the page. Only the server's own lines; validated on the way in. */
 export interface WebChatSubTopic {
-  kind: "started" | "closed" | "archived_idle" | "reopened" | "proposal";
+  kind: "started" | "closed" | "archived_idle" | "reopened" | "proposal" | "idle_reminder";
   title: string;
   child?: string;
   /** "closed": the conclusion was written (false: the turn didn't finish). */
@@ -257,7 +257,7 @@ export interface WebChatSubTopic {
   /** "closed": its worktree, when it holds uncommitted changes. */
   path?: string;
 }
-const SUB_TOPIC_KINDS: ReadonlySet<string> = new Set(["started", "closed", "archived_idle", "reopened", "proposal"]);
+const SUB_TOPIC_KINDS: ReadonlySet<string> = new Set(["started", "closed", "archived_idle", "reopened", "proposal", "idle_reminder"]);
 export function webChatSubTopic(v: unknown): WebChatSubTopic | undefined {
   if (!v || typeof v !== "object" || Array.isArray(v)) return undefined;
   const r = v as Record<string, unknown>;

@@ -225,6 +225,25 @@ describe("the header and the child's notice", () => {
     // Anchored, it is placed where Menu measured (fixed at --menu-x / --menu-y), as the agent menu is.
     expect(css).toMatch(/\.sub-topic-chip > \.menu-list\.menu-anchored \{ position: fixed; inset: auto; margin: 0; border: 0; left: var\(--menu-x, 8px\); top: var\(--menu-y, 8px\);/);
   });
+  it("#5733: the idle reminder asks while open, then says Kept open or Archived; Keep open posts; the header notes it", async () => {
+    const { pg, sub } = await load([parent, child("open")]);
+    const card = () => sub.subTopicCardHtml(status({ kind: "idle_reminder", title: "T1", child: "atlas-sub1" }, "Sub-topic idle for 6 days: T1", { instance: "atlas-sub1" }), "atlas-sub1");
+    expect(card()).toContain("T1 has been idle for 6 days and will be archived in about a day.");
+    expect(card()).toContain('data-arg="keep:atlas-sub1"');
+    expect(card()).toContain('data-arg="archive:atlas-sub1"');
+    const calls = fetchStub({ "/ui/sub-topics/keep": { ok: true } });
+    expect(await sub.setKeepOpen("atlas-sub1", true)).toBe(true);
+    expect(calls[0]).toMatchObject({ url: "/ui/sub-topics/keep", body: { child: "atlas-sub1", keep: true } });
+    const store = await import("/assets/app-store.js") as any;
+    const kept = { ...child("open"), sub_topic: { ...child("open").sub_topic, keep_open: true } };
+    store.appStore.set({ instances: [parent, kept] });
+    expect(card()).toContain("Kept open.");
+    expect(card()).not.toContain("data-arg");
+    await pg.mount(h(sub.SubTopicChildLine, { name: "atlas-sub1", inst: kept }));
+    expect(pg.root.querySelector(".sub-topic-kept")?.textContent).toBe("Kept open: it won't be archived for being idle.");
+    store.appStore.set({ instances: [parent, child("archived")] });
+    expect(card()).toContain("Archived.");
+  });
   it("an archived child: the notice and Reopen (posted); closing: Writing the conclusion…; open: none, composer shown", async () => {
     const { pg, sub } = await load([parent, child("archived")]);
     const calls = fetchStub({ "/ui/sub-topics/reopen": { ok: true } });

@@ -41,6 +41,7 @@ import {
 import { SOUL_AFTER_COMPACT_NOTICE, compactionVisible, soulMemoryKept } from "./soul-after-compact.js";
 import { subTopicOf, SUB_TOPIC_CREATE_REFUSAL, SUB_TOPIC_DEPTH_REFUSAL, SUB_TOPIC_NOTES_CARRY, SUB_TOPIC_REFUSED_TOOLS } from "./sub-topic.js";
 import { answerProposal, sendProposal, settleProposal, PROPOSAL_PREFIX, type ProposalRoute } from "./sub-topic-proposal-discord.js";
+import { answerIdleReminder, sendIdleReminder, settleIdleReminder, IDLE_REMINDER_PREFIX, type ReminderRoute } from "./sub-topic-idle-discord.js";
 import { SubTopicController, type SubTopicHost } from "./sub-topic-controller.js";
 import { SceneAssetLibrary, SceneAssetSuites } from "./web-scene-asset-library.js";
 import { handoffPolicyRecourse, policyHandoffStatus } from "./codex-policy-handoff.js";
@@ -20420,6 +20421,24 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private subTopicSweepTimer: ReturnType<typeof setInterval> | null = null;
 
   private subTopicProposalsRev = 0;
+  /** #5733: where a child's idle reminder goes on Discord: its own live thread, on the adapter its parent shares on. */
+  private idleReminderRoute(child: string): ReminderRoute | null {
+    const parent = this.fleetConfig?.instances[child]?.parent;
+    const route = this.childRoute(child);
+    const world = parent ? this.discordParent(parent) : undefined;
+    const threadId = route && this.discordChildren?.threadOf(child, route);
+    if (this.shuttingDown || !route || !world || !threadId || world.adapter.type !== "discord" || world.id !== route.adapter
+      || this.adapters.get(world.id) !== world.adapter) return null;
+    return { adapter: world.adapter, chatId: route.guild, threadId };
+  }
+
+  /** #5733: the adapter that posted a bound reminder, to take its buttons off (the child may be archived by then). */
+  private reminderMessageRoute(card: { adapterId: string; chatId: string; threadId: string }): ReminderRoute | null {
+    const adapter = this.adapters.get(card.adapterId);
+    if (this.shuttingDown || !adapter || adapter.type !== "discord") return null;
+    return { adapter, chatId: card.chatId, threadId: card.threadId };
+  }
+
   private proposalRoute(parent: string): ProposalRoute | null {
     const config = this.fleetConfig?.instances[parent];
     const id = config && this.getInstanceAdapterId(parent);
@@ -20431,6 +20450,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   protected override async dispatchAdapterCallback(data: AdapterCallbackData, adapterId: string, adapter: ChannelAdapter | undefined): Promise<boolean> {
+    if (data.callbackData.startsWith(IDLE_REMINDER_PREFIX)) {
+      await answerIdleReminder(this.subTopics(), data, adapterId, adapter, child => this.idleReminderRoute(child),
+        user => this.isFleetAdmin(user, adapterId));
+      return true;
+    }
     if (!data.callbackData.startsWith(PROPOSAL_PREFIX)) return super.dispatchAdapterCallback(data, adapterId, adapter);
     await answerProposal(this.subTopics(), data, adapterId, adapter, parent => this.proposalRoute(parent),
       user => this.isFleetAdmin(user, adapterId));
@@ -20465,7 +20489,22 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   /** The Fleet's side of the sub-topic lifecycle. */
   private subTopicHost(): SubTopicHost {
     const history = (instance: string): WebChatMessage[] => this.webChatHistory.list(instance);
+    const fm = this;
     return {
+      // #5733: the idle reminder: a card in the child's own chat, and its Discord thread with the buttons when shared.
+      idleReminder(child, title, stretch) {
+        this.chatLine(child, `Sub-topic idle for 6 days: ${title}`, null, { kind: "idle_reminder", child, title });
+        const route = fm.idleReminderRoute(child);
+        if (route) void sendIdleReminder(child, title, route)
+          .then(message => { if (message) fm.subTopics().bindIdleReminder(child, stretch, message); })
+          .catch(() => fm.logger.warn("Could not post a sub-topic idle reminder on Discord"));
+      },
+      settleIdleReminder(child, outcome) {
+        const r = subTopicOf(fm.fleetConfig?.instances[child]);
+        if (!r?.reminder_message) return;
+        void settleIdleReminder(r.title, r.reminder_message, outcome, fm.reminderMessageRoute(r.reminder_message))
+          .catch(() => fm.logger.warn("Could not update a sub-topic idle reminder on Discord"));
+      },
       instances: () => this.fleetConfig?.instances ?? {},
       classicParent: name => this.classicSubTopicParent(name),
       verifyRoom: async name => {
@@ -40535,6 +40574,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           ...(this.discordChildren?.isPaused(name) ? { discord_paused: true } : {}),
           title: subTopic.title, state: subTopic.state, folder: subTopic.folder, started_by: subTopic.started_by, started_at: subTopic.started_at,
           ...(subTopic.branch ? { branch: subTopic.branch } : {}), ...(subTopic.archived_at ? { archived_at: subTopic.archived_at } : {}),
+          ...(subTopic.keep_open ? { keep_open: true } : {}),
         } } : {}),
       };
       const nativeConfig=this.fleetConfig?.instances[name];

@@ -24,6 +24,7 @@ async function rig(revokeAfterDispatch = false) {
   const ctl = {
     start: async (input: any) => { calls.push(["start", input]); return input.title === "full" ? { error: "dev already has 3 open sub-topics." } : input.title === "capped" ? capped : { child: "dev-sub1" }; },
     close: (child: string) => { calls.push(["close", child]); return { ok: true }; },
+    setKeepOpen: (child: string, keep: boolean) => { calls.push(["keep", child, keep]); return child === "dev-sub9" ? { error: "dev-sub9 is archived", code: "sub_topic_not_open" } : { ok: true }; },
     reopen: async (child: string) => { calls.push(["reopen", child]); return child === "dev-sub9" ? capped : { ok: true }; },
     answer: async (id: string, parent: string, action: string, person: string) => { calls.push(["answer", id, parent, action, person]); return {}; },
     resolvePendingDelete: async (child: string, action: string) => { calls.push(["pending", child, action]); return { ok: true }; },
@@ -54,6 +55,16 @@ async function rig(revokeAfterDispatch = false) {
 }
 
 describe("sub-topic web routes", () => {
+  it("#5733: Keep open on and off; a closed child is a coded 409; a bad body is 400", async () => {
+    const r = await rig();
+    expect((await r.call("/ui/sub-topics/keep", { child: "dev-sub1", keep: true })).status).toBe(200);
+    expect((await r.call("/ui/sub-topics/keep", { child: "dev-sub1", keep: false })).status).toBe(200);
+    const refused = await r.call("/ui/sub-topics/keep", { child: "dev-sub9", keep: true });
+    expect([refused.status, await refused.json()]).toEqual([409, { error: "dev-sub9 is archived", code: "sub_topic_not_open" }]);
+    expect((await r.call("/ui/sub-topics/keep", { child: "dev-sub1" })).status).toBe(400);
+    expect((await r.call("/ui/sub-topics/keep", { child: "dev-sub1", keep: "yes" })).status).toBe(400);
+    expect(r.calls).toEqual([["keep", "dev-sub1", true], ["keep", "dev-sub1", false], ["keep", "dev-sub9", true]]);
+  });
   it("an admin starts, closes, reopens and answers; the person's name is who started it", async () => {
     const r = await rig();
     const started = await r.call("/ui/sub-topics/start", { parent: "dev", discord: false, title: "Fix", brief: "b", branch_message: "boot1-7" });

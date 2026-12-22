@@ -31,6 +31,10 @@ register("subTopic", {
     uncommitted: "Its worktree has uncommitted changes in {0}. They stay there.",
     archivedIdle: "Sub-topic archived after 7 days idle: {0}", reopened: "Sub-topic reopened: {0}",
     of: "Sub-topic of {0}", close: "Archive sub-topic", up: "Back to {0}",
+    // #5733: Keep open and the idle reminder.
+    keepOpen: "Keep open", archiveNow: "Archive now", keptOpenNote: "Kept open: it won't be archived for being idle.",
+    idleReminder: "{0} has been idle for 6 days and will be archived in about a day. Keep it open, or archive it now. A new message also restarts the 7 days.",
+    reminderKept: "Kept open.", reminderArchived: "Archived.",
     closeAsk: "Archive this sub-topic? {0} first writes a conclusion for {1}. Its folder and branch stay, and you can reopen it.",
     closeGo: "Archive", writing: "Writing the conclusion…", archived: "This sub-topic is archived. Reopen it to continue.", reopen: "Reopen",
     needTitle: "Give the sub-topic a title.",
@@ -59,6 +63,9 @@ register("subTopic", {
     uncommitted: "它的 worktree 在 {0} 有尚未提交的變更，都會留在那裡。",
     archivedIdle: "子主題閒置 7 天，已封存：{0}", reopened: "子主題已重新開啟：{0}",
     of: "{0} 的子主題", close: "封存子主題", up: "回到 {0}",
+    keepOpen: "保持開啟", archiveNow: "立即封存", keptOpenNote: "保持開啟：不會因為閒置而封存。",
+    idleReminder: "{0} 已閒置 6 天，大約一天後會封存。你可以保持開啟，或現在就封存。傳新訊息也會重新計算 7 天。",
+    reminderKept: "已保持開啟。", reminderArchived: "已封存。",
     closeAsk: "要封存這個子主題嗎？{0} 會先為 {1} 寫一份結論。它的資料夾和分支都會保留，之後可以重新開啟。",
     closeGo: "封存", writing: "正在寫結論…", archived: "這個子主題已封存。重新開啟後就能繼續。", reopen: "重新開啟",
     needTitle: "請替子主題取個標題。",
@@ -234,6 +241,8 @@ export function subTopicMenuItems(name, inst, instances, { narrow = false, onArc
     return [
       { key: "subTopicUp", label: ts("up", shownAs(inst.parent)), icon: "up", onSelect: () => navigate(chatPath(inst.parent)) },
       sub.state === "open" ? { key: "subTopicArchive", label: ts("close"), icon: "clock", onSelect: () => { void closeSubTopic(name); } } : null,
+      // #5733: Keep open (a checkbox item: the menu stays open and shows its state).
+      sub.state === "open" ? { key: "subTopicKeepOpen", label: ts("keepOpen"), checkbox: true, checked: !!sub.keep_open, onSelect: () => { void setKeepOpen(name, !sub.keep_open); } } : null,
     ].filter(Boolean);
   }
   if (!mayStartSubTopic(inst)) return [];
@@ -258,6 +267,12 @@ export function ArchivedSubTopicsDialog({ name, onClose }) {
 }
 
 // ── the child's header line (D1, D2–D5) and archived notice (D6, D7) ───────────
+/** #5733: Keep open on or off (Fleet admins: the server refuses anyone else). */
+export async function setKeepOpen(name, on) {
+  const r = await post("/ui/sub-topics/keep", { child: name, keep: !!on });
+  if (!r.ok) toast(refusalText(r), false);
+  return !!r.ok;
+}
 /** Children whose Archive is being asked or posted: a second click (the header, Settings or the ⋯ menu) does nothing. */
 const archiving = createStore({});
 /** Archive sub-topic (M-4521 item 8: archive / reopen): asked first (D3, D4), then the server's close (the conclusion turn runs there). */
@@ -280,6 +295,7 @@ export function SubTopicChildLine({ name, inst }) {
   if (!sub) return null;
   return html`<span class="sub-topic-of"><a class="sub-topic-hd" href=${chatPath(inst.parent)}>${ts("of", shownAs(inst.parent))}</a>
     ${!guestPage() && sub.state === "open" && sub.discord_paused ? html`<span role="status">${ts("discordPaused")}</span>` : null}
+    ${!guestPage() && sub.state === "open" && sub.keep_open ? html`<span class="sub-topic-kept">${ts("keptOpenNote")}</span>` : null}
     ${guestPage() ? null : sub.state === "open" ? html`<button type="button" class="sub-topic-hd" disabled=${busy} onClick=${() => closeSubTopic(name)}>${ts("close")}</button>`
       : sub.state === "closing" ? html`<span class="sub-topic-hd" role="status">${ts("writing")}</span>` : null}</span>`;
 }
@@ -395,11 +411,32 @@ export function subTopicCardHtml(x, parent) {
         + `<button type="button" class="btn btn-sm btn-primary" data-act="subTopic" data-arg="start:${esc(s.proposal)}">${esc(ts("start"))}</button>`
         + `<button type="button" class="btn btn-sm" data-act="subTopic" data-arg="decline:${esc(s.proposal)}">${esc(ts("notNow"))}</button></div></div>`;
     }
+    case "idle_reminder": {
+      // #5733: in the child's own chat. Its answer is the child's state now: kept open, archived, or still asking.
+      const sub = subTopicOf(instOf(s.child));
+      const head = line(ts("idleReminder", s.title));
+      if (!sub || sub.state !== "open") return `${head}<p class="sub-topic-answer">${esc(ts("reminderArchived"))}</p></div>`;
+      if (sub.keep_open) return `${head}<p class="sub-topic-answer">${esc(ts("reminderKept"))}</p></div>`;
+      if (guestPage() || !SAFE_NAME.test(s.child || "")) return `${head}</div>`;
+      return `${head}<div class="sub-topic-actions" data-trust="thread-control">`
+        + `<button type="button" class="btn btn-sm btn-primary" data-act="subTopic" data-arg="keep:${esc(s.child)}">${esc(ts("keepOpen"))}</button>`
+        + `<button type="button" class="btn btn-sm" data-act="subTopic" data-arg="archive:${esc(s.child)}">${esc(ts("archiveNow"))}</button></div></div>`;
+    }
     default: return "";
   }
 }
-/** A card's button (data-act="subTopic"): Start or Not now on a proposal in `parent`'s chat. */
+/** A card's button (data-act="subTopic"): Start or Not now on a proposal in `parent`'s chat; Keep open or Archive now on
+ *  an idle reminder in the child's own chat (#5733). */
 export async function subTopicThreadAction(arg, el, parent) {
+  const idle = /^(keep|archive):([A-Za-z0-9._-]{1,128})$/.exec(String(arg || ""));
+  if (idle) {
+    const box = el && el.closest ? el.closest(".sub-topic-actions") : null;
+    if (idle[1] === "archive") { await closeSubTopic(idle[2]); return; }
+    for (const b of box ? box.querySelectorAll("button") : []) b.disabled = true;
+    if (await setKeepOpen(idle[2], true)) { if (box) box.outerHTML = `<p class="sub-topic-answer">${esc(ts("reminderKept"))}</p>`; }
+    else for (const b of box ? box.querySelectorAll("button") : []) b.disabled = false;
+    return;
+  }
   const m = /^(start|decline):([A-Za-z0-9._-]{1,128})$/.exec(String(arg || ""));
   if (!m) return;
   const box = el && el.closest ? el.closest(".sub-topic-actions") : null;

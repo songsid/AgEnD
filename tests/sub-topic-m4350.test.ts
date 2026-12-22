@@ -134,12 +134,13 @@ describe("sub-topic record and text", () => {
 });
 
 type Calls = { told: Array<[string, string]>; lines: Array<{ i: string; t: string; route?: string; kind: string; meta: Record<string, unknown> }>;
-  paused: string[]; woken: string[]; removed: Array<[string, boolean]>; events: Array<[string, string]>; git: string[][]; created: Array<{ args: Record<string, unknown>; sub: Record<string, unknown> }> };
+  paused: string[]; woken: string[]; removed: Array<[string, boolean]>; events: Array<[string, string]>; git: string[][]; created: Array<{ args: Record<string, unknown>; sub: Record<string, unknown> }>;
+  reminders: Array<[string, string, string]>; settled: Array<[string, string]> };
 
 function harness(opts: { git?: boolean; instances?: Record<string, InstanceConfig> } = {}) {
   const home = tmp();
   const instances: Record<string, InstanceConfig> = opts.instances ?? { dev: { working_directory: "/repo/dev", backend: "claude-code", model: "opus", tool_set: "worker", topic_id: 7 } as InstanceConfig };
-  const calls: Calls = { told: [], lines: [], paused: [], woken: [], removed: [], events: [], git: [], created: [] };
+  const calls: Calls = { told: [], lines: [], paused: [], woken: [], removed: [], events: [], git: [], created: [], reminders: [], settled: [] };
   const state = { now: T0, reply: null as string | null, tell: true, active: {} as Record<string, number>, history: {} as Record<string, Array<{ from: string; text: string }>>,
     removeError: null as (Error & { code?: string; path?: string; changes?: number | null }) | null, gitFail: new Set<string>(),
     paused: new Set<string>(), busyPauses: {} as Record<string, number>,
@@ -188,6 +189,8 @@ function harness(opts: { git?: boolean; instances?: Record<string, InstanceConfi
     },
     event: (i, k) => { calls.events.push([i, k]); },
     needsYouChanged: () => {},
+    idleReminder: (child, title, stretch) => { calls.reminders.push([child, title, stretch]); },
+    settleIdleReminder: (child, outcome) => { calls.settled.push([child, outcome]); },
     sleep: async ms => { state.now += ms; },
     logger: { info: () => {}, warn: () => {} },
   };
@@ -1121,3 +1124,113 @@ describe("M-4759 (Fable on #5472): the parent's tool_set is asked again at the c
   });
 });
 
+
+// #5733 (M-5095): Keep open, and the reminder a day before the 7-day idle archive.
+describe("#5733 Keep open and the idle reminder", () => {
+  const two = () => harness({ instances: { dev: { working_directory: "/w" } as InstanceConfig, topic: child("dev") } });
+  const rec = (h: ReturnType<typeof harness>) => h.instances.topic!.sub_topic!;
+
+  it("Keep open: the 7-day archive skips it (so retention never reaches it), with no reminder; the pause clock is unchanged", async () => {
+    const h = two();
+    h.state.active.topic = T0;
+    expect(h.ctl.setKeepOpen("topic", true)).toEqual({ ok: true });
+    expect(rec(h)).toMatchObject({ state: "open", keep_open: true });
+    for (const day of [6, 7, 31, 60]) { h.state.now = T0 + day * DAY; await h.ctl.sweep(); }
+    expect(rec(h)).toMatchObject({ state: "open", keep_open: true });
+    expect(h.calls.reminders).toEqual([]);
+    expect(h.calls.removed).toEqual([]);
+    expect(h.calls.lines.filter(l => l.kind === "archived_idle")).toEqual([]);
+    // The 2-hour pause counts from the same activity whether or not it is kept open (the daemon reads activeSince).
+    expect(activeSince(record({ keep_open: true }), T0 + HOUR)).toBe(activeSince(record(), T0 + HOUR));
+  });
+
+  it("turning Keep open off restarts the idle clock from that moment", async () => {
+    const h = two();
+    h.state.active.topic = T0;
+    h.ctl.setKeepOpen("topic", true);
+    const off = T0 + 20 * DAY;
+    h.state.now = off;
+    expect(h.ctl.setKeepOpen("topic", false)).toEqual({ ok: true });
+    expect(rec(h)).toMatchObject({ state: "open", idle_from: new Date(off).toISOString() });
+    expect(rec(h).keep_open).toBeUndefined();
+    h.state.now = off + 7 * DAY - 1;
+    await h.ctl.sweep();
+    expect(rec(h).state).toBe("open");
+    h.state.now = off + 7 * DAY;
+    await h.ctl.sweep();
+    expect(rec(h)).toMatchObject({ state: "archived", archived_by: "idle" });
+  });
+
+  it("posts the reminder once at 6 days idle, again only after new activity, and archives on schedule", async () => {
+    const h = two();
+    h.state.active.topic = T0;
+    h.state.now = T0 + 6 * DAY - 1;
+    await h.ctl.sweep();
+    expect(h.calls.reminders).toEqual([]);
+    h.state.now = T0 + 6 * DAY;
+    await h.ctl.sweep();
+    h.state.now = T0 + 6 * DAY + 12 * HOUR;
+    await h.ctl.sweep();
+    const stretch = new Date(T0).toISOString();
+    expect(h.calls.reminders).toEqual([["topic", "t", stretch]]);
+    expect(rec(h)).toMatchObject({ state: "open", reminded_for: stretch });
+    // A new message starts a new stretch: one more reminder, six days after it.
+    const later = T0 + 6 * DAY + 13 * HOUR;
+    h.state.active.topic = later;
+    h.state.now = later + 6 * DAY;
+    await h.ctl.sweep();
+    expect(h.calls.reminders).toEqual([["topic", "t", stretch], ["topic", "t", new Date(later).toISOString()]]);
+    // Doing nothing archives it on schedule; its Discord buttons are settled once it has a bound message.
+    h.ctl.bindIdleReminder("topic", new Date(later).toISOString(), { adapterId: "primary", chatId: "g", threadId: "th", messageId: "m" });
+    h.state.now = later + 7 * DAY;
+    await h.ctl.sweep();
+    expect(rec(h)).toMatchObject({ state: "archived", archived_by: "idle" });
+    expect(rec(h).reminded_for).toBeUndefined();
+    expect(rec(h).reminder_message).toBeUndefined();
+    expect(h.calls.settled).toEqual([["topic", "archived"]]);
+  });
+
+  it("a sweep already 7 days late archives as before, without a last-second reminder", async () => {
+    const h = two();
+    h.state.active.topic = T0;
+    h.state.now = T0 + 9 * DAY;
+    await h.ctl.sweep();
+    expect(h.calls.reminders).toEqual([]);
+    expect(rec(h)).toMatchObject({ state: "archived", archived_by: "idle" });
+  });
+
+  it("Keep open from the reminder settles its buttons; a bind after Keep open is ignored", async () => {
+    const h = two();
+    h.state.active.topic = T0;
+    h.state.now = T0 + 6 * DAY;
+    await h.ctl.sweep();
+    const stretch = new Date(T0).toISOString();
+    h.ctl.bindIdleReminder("topic", stretch, { adapterId: "primary", chatId: "g", threadId: "th", messageId: "m" });
+    expect(h.ctl.idleReminderOf("topic")).toEqual({ title: "t", message: { adapterId: "primary", chatId: "g", threadId: "th", messageId: "m" } });
+    h.ctl.setKeepOpen("topic", true);
+    expect(h.calls.settled).toEqual([["topic", "kept"]]);
+    expect(h.ctl.idleReminderOf("topic")).toBeNull();
+    h.ctl.bindIdleReminder("topic", stretch, { adapterId: "primary", chatId: "g", threadId: "th", messageId: "late" });
+    expect(rec(h).reminder_message).toBeUndefined();
+  });
+
+  it("refuses Keep open on a child that isn't open; archive and reopen clear it", async () => {
+    const h = two();
+    h.ctl.setKeepOpen("topic", true);
+    expect(h.ctl.close("topic")).toEqual({ ok: true });
+    await vi.waitFor(() => expect(rec(h).state).toBe("archived"));
+    expect(rec(h).keep_open).toBeUndefined();
+    expect(h.ctl.setKeepOpen("topic", true)).toMatchObject({ code: "sub_topic_not_open" });
+    expect(await h.ctl.reopen("topic")).toEqual({ ok: true });
+    expect(rec(h)).toMatchObject({ state: "open" });
+    expect(rec(h).keep_open).toBeUndefined();
+  });
+
+  it("existing sub-topics keep today's behaviour (no keep_open): archived after 7 days idle", async () => {
+    const h = two();
+    h.state.active.topic = T0;
+    h.state.now = T0 + 7 * DAY;
+    await h.ctl.sweep();
+    expect(rec(h)).toMatchObject({ state: "archived", archived_by: "idle" });
+  });
+});

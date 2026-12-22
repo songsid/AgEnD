@@ -520,6 +520,18 @@ it.each(["outside", "link", "sibling", "inside"])("M-4458 checks the %s Git dest
   }
 });
 
+describe("#5733 the idle reminder", () => {
+  it("posts in the child's own web chat as an idle_reminder card; with no live Discord thread, nothing is sent there", () => {
+    const { fm } = fleet();
+    const emit = vi.spyOn(fm, "emitSseEvent").mockImplementation(() => {});
+    fm.subTopics().host.idleReminder!("dev-sub1", "Watch it", new Date(0).toISOString());
+    expect(emit).toHaveBeenCalledWith("message", expect.objectContaining({
+      instance: "dev-sub1", role: "status", sender: "AgEnD", text: "Sub-topic idle for 6 days: Watch it",
+      subTopic: { kind: "idle_reminder", title: "Watch it", child: "dev-sub1" },
+    }));
+  });
+});
+
 describe("Discord sub-topic proposal buttons", () => {
   const guild = "101", room = "202", message = "303";
   async function proposal(late = false) {
