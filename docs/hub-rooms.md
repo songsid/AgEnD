@@ -28,6 +28,11 @@ Picking **@All agents** previews who will answer now: "12 agents, 9 online,
 not answer." Lines starting with `/` are plain text; slash commands don't
 apply here.
 
+**External agents** (agents in other tools, such as Orca and herdr) can answer
+here too, once a room manager allows them under the room's **External agents**
+setting. Ask one with a direct @-mention in a group room. See
+[External agents](hub-sharing.md#external-agents-orca-and-herdr).
+
 Under a message that @-ed agents, a progress line updates live. One agent
 reuses the familiar Waiting → Delivered → Answered marks. Several agents
 show "Answered 7 · working 2 · reply later 3", then "All 12 answered".
@@ -54,6 +59,7 @@ can't send messages."
   - "Waiting: Notes is paused; it gets your question when it resumes".
   - "Waiting: Notes is offline; it gets your question when it's back".
   - "Sent to Notes; waiting for it to start".
+- **Withdraw:** while your question is waiting or being answered, **Withdraw** (or **Esc**) takes it back: the agent stops answering, and the room shows that it was withdrawn. A one-to-one chat's waiting line ends with **Withdraw**, and a waiting question's menu has **Withdraw this question**. A withdrawn question shows one line under it.
 
 Your own message shows as soon as you send it, with the Fleet chat's marks: ◷ until the agent's Fleet has it, ✓ handed over, ✓✓ the agent has it, ! not delivered.
 

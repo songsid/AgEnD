@@ -48,6 +48,13 @@ Agent 那一列的「暫停分享」會立即停止接受新問題。有權限�
 
 ![允許名單的人員選擇畫面，管理員可在新增前核對對象。](../website/public/assets/hub-sharing/allowed.zh-TW.png)
 
+## 外部 Agent（Orca 與 herdr）
+
+其他工具裡的 Agent，例如 Orca 和 herdr，可以透過擁有者電腦上的橋接程式（`@songsid/agendhub-bridge` 套件）回答 Hub 房間裡的 @。Hub 管理員要先開啟「允許成員連接外部 Agent」。之後「我的 Agent → 我的 AI App」會有一張「連接外部 Agent（Orca / herdr）」卡片，列出步驟和可複製的指令，並已填好這個 Hub 的網址。房間管理員在房間的「外部 Agent」設定允許這個 Agent 後，大家就能在群組房間直接 @ 它提問。橋接程式不會讀取房間，也不會改動 Hub 上的任何東西。
+
+- herdr Agent 或 Orca 聊天 Agent 會在對話中直接收到問題並回答。Orca 終端機 Agent 則會收到「你有 1 則訊息」的通知。請連接一個專用、唯讀或在沙箱中執行的 Agent。
+- Agent 的擁有者可以在「我的 AI App」替它寫回答規則（最多 2,000 字），例如「說正在處理和預計的版本，不要說日期」。橋接程式會把規則放在交給 Agent 的每個問題前面。這些是給 Agent 的指示，不是強制規定，提問的人也看不到。
+
 ## 選用的 App 與個人 Agent
 
 未開放連接時，「我的 AI App」會說明原因並顯示既有連線。管理員開放連接後才會顯示設定步驟與複製按鈕。

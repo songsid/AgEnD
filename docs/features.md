@@ -432,6 +432,7 @@ A regular instance bound to the Telegram General Topic. Auto-created on fleet st
 - Simple tasks (web search, translation, general questions) — handles directly
 - Project-specific tasks — uses `list_instances()` to find the right agent, `start_instance()` if needed, then `send_to_instance()` to delegate
 - New project requests — uses `create_instance()` to set up a new agent
+- **First-run two-agent trial** — on a new install, General may once offer to run the same small task on two agents side by side, then keep one. It proposes two agents from your signed-in CLIs or models (saying first that both use your quota), creates both, reports a side-by-side summary, and deletes the one you don't keep only after you confirm. Saying no drops the offer for good; asking for it later still works.
 
 AgEnD keeps the coordinator role text in a managed block at the top of that file (between the `agend:general-role` markers) and the core rules in another (`agend:core-rules`), and refreshes both every time General starts, so wording updates reach an existing General. Add your own instructions outside the blocks; a file where you rewrote the coordinator text yourself is left as you wrote it.
 
@@ -1230,6 +1231,8 @@ instances:
     # agent_mode defaults to "mcp"; set "cli" to use agend-agent commands
 ```
 
+**Moving to another account keeps the conversation.** Each Antigravity agent keeps its conversations in its own folder (`agy-home/conversations/`), and only the sign-in changes, as with Codex. Existing agents bring their current conversation along the first time they start after updating to 2.5. Usage still counts toward the account that was in use at the time. Tools that read Antigravity conversations from the account folders, such as usage reporters, should read each agent's `agy-home/conversations/` folder instead.
+
 ### Workspace handling
 
 agy 1.1.0 and later accept working directories under hidden paths such as `~/.agend/workspaces/`, so an instance runs in its configured working directory like any other backend (the old redirect to `~/agend-workspaces/<instanceName>/` is gone). Fleet instructions are written as a marked block in `.agents/AGENTS.md` inside that directory.
@@ -1587,7 +1590,7 @@ web:
 
 **Explicit grants (2.3.2, #2348).** **Settings → Access & security → Guests** lets an admin choose each guest and their agents:
 - **People with access:** one row per person, with their agents, whether they are signed in, and **Edit agents**, **Send sign-in code**, **Remove access** and **Sign out**. **Edit agents** lists the fleet's agents, then its ClassicBot rooms under their own heading, by display name (#2667). A guest granted a room sees that room's web chat.
-- **Add a person:** search the people AgEnD has seen writing to an agent (never a bot, never a fleet admin). Choosing one pre-ticks the agents they wrote to.
+- **Add a person:** search the people AgEnD has seen writing to an agent (never a bot, never a fleet admin). Choosing one pre-ticks the agents they wrote to. Someone who hasn't written yet can be added too: **Add by Discord ID** looks up a member of this fleet's Discord server by user ID or @username, and **Add by Telegram invite link** creates a one-time link, valid for 24 hours, to open in a private chat with your bot.
 - **How it looks:** one flat row per person with a letter avatar, the agents as chips and the state on the right (signed in, code sent, or why a DM failed; under the name on a phone). An edited row has the straight bar.
 - **Saving:** every edit is unsaved until **Save**. Adding a person, or an agent to someone, waits for a fleet admin's OK in General; taking away applies at once, and removing someone ends their sessions, code and remembered browsers right away.
 - **Send sign-in code** is an action, not part of Save. It DMs a saved grant's account its code (once a minute per person; never posted anywhere else). If the DM fails, the row says why — on Telegram, with the bot's start link to pass on. The code works on the dashboard reached directly and, if it is open when the code is sent, on the public link.
