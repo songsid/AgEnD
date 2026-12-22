@@ -72,6 +72,6 @@ describe("M-2921: the sign-in wait on the Fleet card", () => {
   });
   it("a Hub refusal of the pending request shows on the Fleet card (E13), not only in the Hub tab", async () => {
     const p = await waitingCard("offer-pending");
-    expect(p.root.querySelector('[role="alert"]').textContent).toBe("Another connection with a pairing code is still in progress for you. Finish or stop it on the Hub first.");
+    expect(p.root.querySelector('[role="alert"]').textContent).toBe("Another connection is still in progress for you, such as a pairing code from your administrator. Finish it, or wait for it to end by itself within 10 minutes, then try again.");
   });
 });

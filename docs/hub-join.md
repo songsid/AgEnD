@@ -61,11 +61,11 @@ The page says what happened and what to do. The most common messages:
 | The Hub and this Fleet need different host names. | The Hub and your AgEnD must have different host names; a different port is not enough. |
 | "*Hub*" presents a different identity than before. | Nothing was connected. Check with your Hub administrator before you choose **Replace saved Hub identity**. |
 | Your organization account may not connect a Fleet. | Ask your Hub administrator to add you (or one of your groups). If you used an individual invitation, it works for 10 minutes: ask for a new one. |
-| You have reached the limit of connected Fleets. | Revoke one of your Fleets on the Hub first. |
+| You have reached the limit of connected Fleets. | Revoke one of your Fleets on the Hub first: **My agents → Shared agents**, the menu on its row. |
 | The Hub can't take another connection right now. | The attempt is still waiting. If it stays for a few minutes, ask your Hub administrator. |
 | The Hub couldn't take this connection, and this attempt has stopped. | Waiting won't help: use **Recover this connection** or **Cancel connection**. |
 | This attempt timed out and nothing was created. | Press **Sign in with organization account** again. |
-| Another connection with a pairing code is still in progress for you. | Finish or stop it on the Hub first. |
+| Another connection is still in progress for you, such as a pairing code from your administrator. | Finish it, or wait for it to end by itself within 10 minutes, then try again. |
 | The result could not be confirmed. | Choose **Check again**. Do not start again. |
 | The Hub did not accept this join code… | It may have ended or been mistyped, or your account may not connect a Fleet. Ask your Hub administrator for a current code, then start again. |
 | This join code is no longer valid or has been used up. | Ask your Hub administrator for a new code. |
