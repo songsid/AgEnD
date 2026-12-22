@@ -78,7 +78,7 @@ Restart a specific instance immediately (no idle wait — may interrupt a busy t
 agend restart <name>
 ```
 
-`agend fleet restart` still works until 2.4, by running `agend restart`.
+`agend fleet restart` is deprecated. It still works, by running `agend restart`.
 
 See what is running (`agend status` is the same command):
 

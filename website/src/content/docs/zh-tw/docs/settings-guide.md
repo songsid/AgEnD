@@ -104,7 +104,7 @@ Fleet 管理員在此設定個別 Agent 可繼承的值，以及全 Fleet 共用
 
 Fleet 管理員在此設定主機警示與帳號用量提醒。在支援的電腦上按「查看主機狀態」可開啟監測資料。
 
-- **監測這台電腦**與**包含 Agent 資源用量**預設關閉。關閉監測會先詢問是否刪除歷史紀錄。WSL 預設自動偵測系統碟所在磁碟，無法偵測時可手動指定。
+- **監測這台電腦**預設開啟，但較早的版本可能已把它存成關閉。**包含 Agent 資源用量**預設關閉。關閉監測會先詢問是否刪除歷史紀錄。WSL 預設自動偵測系統碟所在磁碟，無法偵測時可手動指定。
 - **主機警示設定**預設顯示在「等你處理」，傳送摘要至 General 則預設關閉。選擇資源可編輯「注意／緊急／恢復」門檻。說明文字列出各門檻須持續多久才會觸發，這段時間由系統固定。CPU 預設為使用 90／98／80%；檔案系統與 inode 為使用 85／95／80%；WSL 所在磁碟為剩餘 60／30／65 GiB。記憶體依壓力狀態判斷。新 macOS 記憶體規則預設開啟「只在嚴重時警示」，Linux／WSL 預設關閉。
 - **用量提醒**預設開啟：每週額度剩餘 10% 時通知 General。選擇要調整的 Fleet、後端、Agent 或 ClassicBot 規則，設定繼承、開啟或關閉，選擇剩餘百分比與週期，再儲存。同一帳號的 Agent 共用提醒。
 
@@ -160,7 +160,7 @@ Fleet 管理員在此管理聊天連線、Web 同步與 ClassicBot 房間。只�
 Hub 是實驗性功能，預設關閉。可將 Fleet 連接至現有 Hub，也可在 AgEnD 電腦上架設 Hub。Fleet 管理員與 Hub 管理員是不同角色。
 
 - **允許這個 Fleet 使用 Hub**原本關閉。輸入 Hub 位址並以組織帳號登入，或開啟手動配對選項；成功連接後會啟用成員功能。信任自簽憑證是獨立的測試選項，在穩定版預設關閉。已連接的 Fleet 可依狀態開啟 Hub、暫停、恢復、重新連接或中斷連線。
-- **允許我從 Hub 頁面分享 Agent**在加入後預設開啟。成員仍須選擇分享哪些 Agent、誰可以提問。允許 Hub 要求更新 Fleet 預設關閉。[分享 Agent](https://github.com/songsid/AgEnD/blob/354f05d8630ddd137c7fa9b4975a69843cb80da5/docs/hub-sharing.zh-TW.md)
+- 加入後，用每個 Agent 自己的「分享」開關分享，再選擇誰可以提問。允許 Hub 要求更新 Fleet 預設關閉。[分享 Agent](https://github.com/songsid/AgEnD/blob/354f05d8630ddd137c7fa9b4975a69843cb80da5/docs/hub-sharing.zh-TW.md)
 - **設定 Hub**從主機設定網頁位址、Fleet 連接位址、目錄登入與第一位管理員。已架設 Hub 時，頁面會依情況提供目錄設定、啟停、位址、瀏覽器憑證、HTML 預覽與紀錄保留。變更目錄與位址須在主機上操作。HTML 預覽需要獨立連接埠。設定精靈預填保留問答內容 30 天、事件 90 天；既有安裝未儲存政策時，內建回退值為 7 天與 30 天。「群組權限」會開啟獨立的 Hub 管理頁面。精靈預設產生憑證。兩個監聽位址起初都是本機迴路，連接埠分別為 19443 與 19444。目錄初始選項為 AD，使用主機的信任存放區，連線逾時為 5000 毫秒。 [加入 Hub](https://github.com/songsid/AgEnD/blob/4cdf2e19cff016465f759ea17d35b9a1c637d4ed/docs/hub-join.zh-TW.md) · [Hub 房間](https://github.com/songsid/AgEnD/blob/8919e6382668d855fa52468e90ea3cc485689e5e/docs/hub-rooms.zh-TW.md)
 
 <img src="/AgEnD/assets/settings-guide/hub.zh-TW.png" width="1320" height="940" alt="Hub 分頁" loading="lazy">

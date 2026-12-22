@@ -26,6 +26,10 @@ room, post, or change anything on the Hub.
 - An administrator who has turned on **Allow members to connect external
   agents**.
 
+## Install the bridge
+
+On Linux and Windows, install it first: `npm install -g @songsid/agendhub-bridge@next`.
+
 ## Connect a herdr agent
 
 herdr agents receive Hub questions directly over herdr's local socket, readable
@@ -86,7 +90,7 @@ extra instruction in step 5 so it checks its mailbox and replies:
 
 ## On Windows
 
-Install the bridge in PowerShell with `npm install -g @songsid/agendhub-bridge@next`.
+Install the bridge in PowerShell with the same command.
 The steps are the same as above, with these differences:
 
 - Use `orca.exe` for Orca commands, for example `orca.exe terminal list --json`.

@@ -78,7 +78,7 @@ agend restart
 agend restart <name>
 ```
 
-`agend fleet restart` 在 2.4 之前仍可用，它會改執行 `agend restart`。
+`agend fleet restart` 已不建議使用。它仍然可用，會改執行 `agend restart`。
 
 看目前在跑什麼（`agend status` 是同一個指令）：
 
