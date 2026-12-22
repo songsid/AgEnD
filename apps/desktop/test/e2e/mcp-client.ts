@@ -13,7 +13,34 @@ export interface ToolResult {
   text: string;
 }
 
+/** A tool's own description of its parameters, as `tools/list` returns it. */
+export interface ToolSchema {
+  properties?: Record<string, unknown>;
+  required?: string[];
+}
+
+/**
+ * What is wrong with a call's arguments by the tool's own parameter list: a name the tool does not have, or a required
+ * one left out. Empty when the call fits. Types are not checked: the names are what changes between versions (the
+ * click's `ref` became `target`), and a wrong name is refused by the tool with a message about something else.
+ */
+export function argumentProblems(tool: string, schema: ToolSchema | undefined, args: Record<string, unknown>): string[] {
+  if (schema === undefined) return [`${tool}: this server has no such tool`];
+  const known = Object.keys(schema.properties ?? {});
+  const problems: string[] = [];
+  for (const name of Object.keys(args)) {
+    if (!known.includes(name)) problems.push(`${tool}: no parameter "${name}" (it has: ${known.join(", ") || "none"})`);
+  }
+  for (const name of schema.required ?? []) {
+    if (args[name] === undefined) problems.push(`${tool}: the required parameter "${name}" is missing`);
+  }
+  return problems;
+}
+
 export class McpClient {
+  /** Every call so far that did not fit its tool's parameter list. The suite requires this to stay empty. */
+  readonly argumentProblems: string[] = [];
+  #schemas: Map<string, ToolSchema> | null = null;
   readonly #child: ChildProcess;
   readonly #pending = new Map<number, { resolve: (value: unknown) => void; reject: (err: Error) => void }>();
   #nextId = 1;
@@ -86,14 +113,28 @@ export class McpClient {
     });
   }
 
+  async #tools(): Promise<Map<string, ToolSchema>> {
+    if (this.#schemas === null) {
+      const result = await this.#request("tools/list", {}, 30_000) as { tools?: Array<{ name: string; inputSchema?: ToolSchema }> };
+      this.#schemas = new Map((result.tools ?? []).map(tool => [tool.name, tool.inputSchema ?? {}]));
+    }
+    return this.#schemas;
+  }
+
   async toolNames(): Promise<string[]> {
-    const result = await this.#request("tools/list", {}, 30_000) as { tools?: Array<{ name: string }> };
-    return (result.tools ?? []).map(tool => tool.name).sort();
+    return [...(await this.#tools()).keys()].sort();
   }
 
   /** Calls a tool. A tool that reports an error is an answer (`isError`), not an exception. */
   async call(name: string, args: Record<string, unknown> = {}, timeoutMs = 60_000): Promise<ToolResult> {
     try {
+      // Checked against the tool's own parameter list before anything is sent: a call that does not fit is this
+      // test's mistake, and is said so by name instead of being left to the tool's refusal.
+      const problems = argumentProblems(name, (await this.#tools()).get(name), args);
+      if (problems.length > 0) {
+        this.argumentProblems.push(...problems);
+        return { isError: true, text: `TEST ERROR, the call does not fit the tool: ${problems.join("; ")}` };
+      }
       const result = await this.#request("tools/call", { name, arguments: args }, timeoutMs) as { isError?: boolean; content?: Array<{ type: string; text?: string }> };
       return { isError: result.isError === true, text: (result.content ?? []).map(part => part.text ?? "").join("\n") };
     } catch (err) {

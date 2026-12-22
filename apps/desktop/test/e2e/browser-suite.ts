@@ -326,6 +326,8 @@ export async function runBrowserSuite(env: SuiteEnv): Promise<{ secrets: Record<
     check("after everything was turned off, nothing of the browsers listens or runs", JSON.stringify(listeningPorts()) === JSON.stringify([site.port, local.port].sort((a, b) => a - b))
       && ["scout", "mapper", "warden"].every(name => browserProcesses(join(dataDir, name, "profile")).length === 0), { listening: listeningPorts() });
   } finally {
+    const misfits = clients.flatMap(client => client.argumentProblems);
+    check("every tool call the test made fits that tool's own parameter list", misfits.length === 0, misfits);
     for (const client of clients) await client.stop().catch(() => undefined);
     for (const session of sessions) await session.stop().catch(() => undefined);
     await closeServer(site.server);
