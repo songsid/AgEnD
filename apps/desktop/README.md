@@ -184,12 +184,18 @@ and from the person's own browser, and it is **off until a person turns it on**.
   agent's own to set.
 - **Websites and this computer's services are reachable.** As an experiment, a guard was built that refuses private
   addresses (in the protocol relay, and with a filtering proxy for the browser's own requests). In the container test,
-  nine ways of reaching a local service worked without it and none with it. It is **not switched on** in the shell:
+  nine ways of reaching a local service worked without it and none with it. That part is **not switched on** in the shell:
   agents are often meant to test a service on this computer. Whether to offer it is an open decision.
-- **Local files.** The agent's own tool refuses `file://` addresses by default, and the shell's config file never
-  lifts that. With the guard, the bare protocol command is refused too. Without the guard, the bare protocol command
-  got no answer in the test container and no file content was read; that is not proof that it cannot be done, so
-  treat local files as possibly readable by an agent that goes around its tool.
+- **Local files.** Three things stand between an agent and a file on this computer, none of them a wall:
+  the agent's own tool refuses `file://` addresses by default, and the shell's config file never lifts that; the
+  door **always** refuses the two protocol commands that open a `file://` address (a navigation and a new tab),
+  guard or no guard, because a new tab opened that way does show a file's content; and the browser itself refuses
+  a page that tries to go to a file. But the protocol has more ways to a file than a list of refused commands will
+  ever name. One is known: the command behind every upload puts a file of this computer into a page's file field,
+  where the page's script can read it. So treat local files as readable by an agent that goes around its tool.
+- **What the door passes on is what it read.** Each command is taken apart, judged, and written out again before it
+  goes to the browser; anything that is not a command is dropped. The browser never gets the client's own bytes, so
+  it cannot read a message differently from how it was judged.
 
 ## Build and test
 

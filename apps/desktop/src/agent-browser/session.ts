@@ -36,6 +36,8 @@ export interface SessionOptions {
    * and by sending every request through a filtering proxy. `allowHostPorts` stay reachable (a test server).
    */
   guardPrivate?: FilterOptions;
+  /** Only for the container test's control: the door passes `file://` commands on. Nothing in the app sets it. */
+  unfilteredForTest?: boolean;
   /** Replaced in unit tests. */
   spawn?: (file: string, args: readonly string[], logPath: string, env: Record<string, string>) => SpawnedBrowser;
   /** How long the browser gets to quit by itself, and then to end after being told to. */
@@ -50,7 +52,15 @@ export interface SpawnedBrowser {
   kill(signal: "SIGTERM" | "SIGKILL"): void;
 }
 
-function realSpawn(file: string, args: readonly string[], logPath: string, env: Record<string, string>): SpawnedBrowser {
+/**
+ * An agent's browser is usually behind the person's own windows, or minimised. Chromium slows down or stops drawing a
+ * page nobody can see, and a click through the protocol waits for drawn frames. These three are what Playwright itself
+ * passes to a browser it starts; they change scheduling and nothing about what a page may do.
+ */
+export const KEEP_DRAWING_SWITCHES: readonly string[] = ["--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding"];
+
+/** Starts the browser with the protocol on a pipe. Exported for the container test, which starts one without the switches above. */
+export function spawnBrowser(file: string, args: readonly string[], logPath: string, env: Record<string, string>): SpawnedBrowser {
   const log = openSync(logPath, "a", 0o600);
   let child: ChildProcess;
   try {
@@ -83,12 +93,7 @@ export function browserArgs(profileDir: string, forwardProxyPort: number | null)
     `--auth-server-allowlist=${NO_AUTH_SERVER}`,
     // No system keyring: the profile is the agent's, and must not ask for the person's wallet or keychain.
     "--password-store=basic",
-    // An agent's browser is usually behind the person's own windows, or minimised. Chromium slows down or stops
-    // drawing a page nobody can see, and a click through the protocol waits for drawn frames. These three are what
-    // Playwright itself passes to a browser it starts; they change scheduling and nothing about what a page may do.
-    "--disable-background-timer-throttling",
-    "--disable-backgrounding-occluded-windows",
-    "--disable-renderer-backgrounding",
+    ...KEEP_DRAWING_SWITCHES,
     ...(forwardProxyPort === null ? [] : [`--proxy-server=http://127.0.0.1:${forwardProxyPort}`, "--proxy-bypass-list=<-loopback>"]),
     "about:blank",
   ];
@@ -148,13 +153,13 @@ export class AgentBrowserSession {
     const forward = options.guardPrivate === undefined ? null : await ForwardProxy.listen({ allowHostPorts: options.guardPrivate.allowHostPorts });
     let browser: SpawnedBrowser;
     try {
-      browser = (options.spawn ?? realSpawn)(options.browser.path, browserArgs(profileDir, forward?.port ?? null), join(agentDir, "browser.log"), browserEnv(options.host.env));
+      browser = (options.spawn ?? spawnBrowser)(options.browser.path, browserArgs(profileDir, forward?.port ?? null), join(agentDir, "browser.log"), browserEnv(options.host.env));
     } catch (err) {
       await forward?.close();
       throw err;
     }
     const pipe = new CdpPipe(browser.toBrowser, browser.fromBrowser);
-    const proxy = await CdpProxy.listen({ pipe, ...(options.guardPrivate === undefined ? {} : { filter: options.guardPrivate }) });
+    const proxy = await CdpProxy.listen({ pipe, ...(options.guardPrivate === undefined ? {} : { filter: options.guardPrivate }), ...(options.unfilteredForTest === true ? { unfilteredForTest: true } : {}) });
     // Written last, complete, and for its owner only: until it exists the agent has nothing to connect with.
     writeFileSync(configPath, `${JSON.stringify({ browser: { cdpEndpoint: proxy.endpoint, cdpHeaders: { Authorization: proxy.authorization.reveal() } } }, null, 2)}\n`, { mode: 0o600, flag: "wx" });
     return new AgentBrowserSession(options.agent, configPath, profileDir, browser, pipe, proxy, forward, options.quitGraceMs ?? 5000);

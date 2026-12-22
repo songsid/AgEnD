@@ -6,7 +6,7 @@ import { PassThrough } from "node:stream";
 import { test } from "node:test";
 import { WebSocket } from "ws";
 import { agentProfileDir, chooseBrowser, chromeCandidates, isAgentName, personalProfileRoots, type HostFacts } from "../../src/agent-browser/browser-path.js";
-import { AgentBrowserSession, NO_AUTH_SERVER, browserArgs, type SpawnedBrowser } from "../../src/agent-browser/session.js";
+import { AgentBrowserSession, KEEP_DRAWING_SWITCHES, NO_AUTH_SERVER, browserArgs, type SpawnedBrowser } from "../../src/agent-browser/session.js";
 
 const linux = (exists: (path: string) => boolean = () => false): HostFacts => ({ platform: "linux", env: {}, homedir: "/home/ann", exists });
 
@@ -56,6 +56,9 @@ test("the browser's command line: the pipe, its own profile, no automatic Window
   assert.deepEqual(args, ["--remote-debugging-pipe", "--user-data-dir=/data/scout/profile", "--no-first-run", "--no-default-browser-check", `--auth-server-allowlist=${NO_AUTH_SERVER}`, "--password-store=basic",
     "--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding", "about:blank"]);
   assert.ok(!args.some(arg => /remote-debugging-port|no-sandbox|disable-web-security|headless/.test(arg)));
+  // A browser behind other windows must keep drawing, or clicks through the protocol wait for frames that never come.
+  assert.deepEqual([...KEEP_DRAWING_SWITCHES], ["--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding"]);
+  assert.ok(KEEP_DRAWING_SWITCHES.every(name => args.includes(name) && browserArgs("/data/scout/profile", 41234).includes(name)));
   assert.match(NO_AUTH_SERVER, /\.invalid$/);
   // With the address guard, every request goes through the guard's proxy, loopback ones included.
   const guarded = browserArgs("/data/scout/profile", 41234);

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { judgeCommand, judgeUrl } from "../../src/agent-browser/cdp-filter.js";
+import { isFileUrl, judgeCommand as judge, judgeUrl } from "../../src/agent-browser/cdp-filter.js";
 import { privateAddressReason } from "../../src/agent-browser/net-guard.js";
 
 test("addresses of this computer, the local network and the reserved ranges are private", () => {
@@ -48,7 +48,8 @@ test("the test server's own host and port can be let through, and nothing next t
   assert.equal(judgeUrl("https://127.0.0.1.example.org:41000/", options).allowed, true);
 });
 
-test("commands that name where the browser goes are judged; commands that do not are passed on", () => {
+test("with the whole guard: commands that name where the browser goes are judged; commands that do not are passed on", () => {
+  const judgeCommand = (method: string, params: unknown): ReturnType<typeof judge> => judge(method, params, {});
   assert.equal(judgeCommand("Page.navigate", { url: "file:///etc/passwd" }).allowed, false);
   assert.equal(judgeCommand("Page.navigate", { url: "http://127.0.0.1:19280/ui" }).allowed, false);
   assert.equal(judgeCommand("Target.createTarget", { url: "http://192.168.1.1/" }).allowed, false);
@@ -64,4 +65,23 @@ test("commands that name where the browser goes are judged; commands that do not
     ["Input.dispatchMouseEvent", { type: "mousePressed", x: 1, y: 1 }], ["Page.reload", {}], ["Browser.getVersion", undefined], ["Page.navigate", null]] as const) {
     assert.equal(judgeCommand(method, params).allowed, true, method);
   }
+});
+
+test("always, guard or no guard: a command that names a local file is refused, and nothing else is", () => {
+  for (const url of ["file:///etc/passwd", "FILE:///etc/passwd", "file:/etc/passwd", "file://server/share/x", " file:///etc/passwd", "view-source:file:///etc/passwd", "View-Source:view-source:FILE:///x", "file:C:/Users/x/secret.txt"]) {
+    assert.equal(isFileUrl(url), true, url);
+    for (const method of ["Page.navigate", "Target.createTarget"]) {
+      const verdict = judge(method, { url });
+      assert.equal(verdict.allowed, false, `${method} ${url}`);
+      assert.equal(verdict.reason, "file:// addresses are not opened in the agent browser");
+    }
+  }
+  // Without the guard everything else goes through: services on this computer are what agents are often asked to test.
+  for (const url of ["http://127.0.0.1:19280/ui", "http://localhost:3000/", "http://192.168.1.1/", "https://example.org/file:///x", "https://example.org/?next=file:///etc/passwd", "about:blank", "data:text/html,hi", "view-source:https://example.org/", "", "not an address"]) {
+    assert.equal(isFileUrl(url), false, url);
+    assert.equal(judge("Page.navigate", { url }).allowed, true, url);
+  }
+  assert.equal(judge("Target.createBrowserContext", { proxyServer: "direct://" }).allowed, true);
+  assert.equal(judge("Page.navigate", { url: 5 }).allowed, true, "not a text: the browser refuses it itself");
+  assert.equal(judge("Runtime.evaluate", { expression: 'location = "file:///etc/passwd"' }).allowed, true, "a page's own navigation names no address in a command: the browser refuses that one itself");
 });

@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
 import { request } from "node:http";
+import { dirname, join } from "node:path";
 import { PassThrough } from "node:stream";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { WebSocket } from "ws";
 import { CdpPipe } from "../../src/agent-browser/pipe.js";
 import { CdpProxy, type ProxyOptions } from "../../src/agent-browser/proxy.js";
@@ -30,7 +33,7 @@ const next = (socket: WebSocket): Promise<string> => new Promise(resolve => sock
 const wait = (ms = 30): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
 const auth = (proxy: CdpProxy): Record<string, string> => ({ Authorization: proxy.authorization.reveal() });
 
-test("the holder of the secret gets in, and messages are relayed both ways unchanged", async () => {
+test("the holder of the secret gets in, and commands are relayed both ways; a local file is refused even with no guard", async () => {
   const { proxy, fromBrowser, events, sentToBrowser } = await rig();
   try {
     assert.match(proxy.endpoint, new RegExp(`^ws://127\\.0\\.0\\.1:${proxy.port}/[0-9a-f]{32}$`));
@@ -40,10 +43,27 @@ test("the holder of the secret gets in, and messages are relayed both ways uncha
     assert.equal(result.status, "open");
     const { socket } = result as { socket: WebSocket };
     socket.send('{"id":1,"method":"Browser.getVersion"}');
-    socket.send('{"id":2,"method":"Page.navigate","params":{"url":"file:///etc/passwd"},"sessionId":"S"}');
+    socket.send('{"id":2,"method":"Page.navigate","params":{"url":"http://127.0.0.1:19280/ui"},"sessionId":"S"}');
+    const refused = next(socket);
+    socket.send('{"id":3,"method":"Page.navigate","params":{"url":"file:///etc/passwd"},"sessionId":"S"}');
+    assert.deepEqual(JSON.parse(await refused), { id: 3, sessionId: "S", error: { code: -32000, message: "Refused by AgEnD: file:// addresses are not opened in the agent browser" } });
+    // What the browser must never read differently from how it was judged: the same key twice. The last one counts
+    // here, and only what was read here is passed on.
+    const twice = next(socket);
+    socket.send('{"id":4,"method":"Page.navigate","params":{"url":"https://example.org/","url":"file:///etc/passwd"}}');
+    assert.match(await twice, /Refused by AgEnD/);
+    const renamed = next(socket);
+    socket.send('{"id":5,"method":"Browser.getVersion","method":"Target.createTarget","params":{"url":"FILE:///etc/passwd"}}');
+    assert.match(await renamed, /Refused by AgEnD/);
+    socket.send('{"id":6,"method":"Page.navigate","params":{"url":"file:///etc/passwd","url":"https://example.org/"}}');
+    socket.send("not json at all");
+    socket.send('["Page.navigate",{"url":"file:///etc/passwd"}]');
+    socket.send('{"id":7,"params":{"url":"file:///etc/passwd"}}');
     await wait();
-    // No filter was asked for: everything goes to the browser as it came.
-    assert.deepEqual(sentToBrowser(), ['{"id":1,"method":"Browser.getVersion"}', '{"id":2,"method":"Page.navigate","params":{"url":"file:///etc/passwd"},"sessionId":"S"}']);
+    // No guard was asked for: a service on this computer is reachable. Each command is written out again from what
+    // was read; what is not a command is not passed on at all.
+    assert.deepEqual(sentToBrowser(), ['{"id":1,"method":"Browser.getVersion"}', '{"id":2,"method":"Page.navigate","params":{"url":"http://127.0.0.1:19280/ui"},"sessionId":"S"}',
+      '{"id":6,"method":"Page.navigate","params":{"url":"https://example.org/"}}']);
     const answer = next(socket);
     fromBrowser.write('{"id":1,"result":{"product":"Chrome/159"}}\0');
     assert.equal(await answer, '{"id":1,"result":{"product":"Chrome/159"}}');
@@ -176,11 +196,32 @@ test("with the filter on, a refused command is answered with an error and never 
     assert.deepEqual(Object.keys(JSON.parse(await second) as object).sort(), ["error", "id"]);
     socket.send('{"id":9,"method":"Page.navigate","params":{"url":"http://127.0.0.1:41000/page"}}');
     socket.send('{"id":10,"method":"Runtime.evaluate","params":{"expression":"1"}}');
-    socket.send("not json at all");
     await wait();
-    assert.deepEqual(sentToBrowser(), ['{"id":9,"method":"Page.navigate","params":{"url":"http://127.0.0.1:41000/page"}}', '{"id":10,"method":"Runtime.evaluate","params":{"expression":"1"}}', "not json at all"]);
+    assert.deepEqual(sentToBrowser(), ['{"id":9,"method":"Page.navigate","params":{"url":"http://127.0.0.1:41000/page"}}', '{"id":10,"method":"Runtime.evaluate","params":{"expression":"1"}}',]);
     socket.terminate();
   } finally {
     await proxy.close();
   }
+});
+
+test("only the container test's control passes a local-file command on, by an option nothing in the app sets", async () => {
+  const { proxy, sentToBrowser } = await rig({ unfilteredForTest: true });
+  try {
+    const { socket } = await dial(proxy.endpoint, auth(proxy)) as { socket: WebSocket };
+    socket.send('{"id":1,"method":"Page.navigate","params":{"url":"file:///etc/passwd"}}');
+    await wait();
+    assert.deepEqual(sentToBrowser(), ['{"id":1,"method":"Page.navigate","params":{"url":"file:///etc/passwd"}}']);
+    socket.terminate();
+  } finally {
+    await proxy.close();
+  }
+});
+
+test("nothing in the app asks for the door that passes everything on", () => {
+  const src = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "src");
+  const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap(entry => entry.isDirectory() ? files(join(dir, entry.name)) : [join(dir, entry.name)]);
+  const users = files(src).filter(file => readFileSync(file, "utf-8").includes("unfilteredForTest")).map(file => file.slice(src.length + 1)).sort();
+  // The option is declared and passed along in these two files, and set nowhere: the helper's start message has no
+  // field for it, so the shell cannot ask for it even by mistake.
+  assert.deepEqual(users, ["agent-browser/proxy.js", "agent-browser/session.js"]);
 });

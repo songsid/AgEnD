@@ -20,7 +20,7 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { WebSocket } from "ws";
-import { AgentBrowserSession } from "../../src/agent-browser/session.js";
+import { AgentBrowserSession, KEEP_DRAWING_SWITCHES, spawnBrowser } from "../../src/agent-browser/session.js";
 import { McpClient, type ToolResult } from "./mcp-client.js";
 
 const run = promisify(execFile);
@@ -150,6 +150,7 @@ export async function runBrowserSuite(env: SuiteEnv): Promise<{ secrets: Record<
     const page = (title: string, body: string): { body: string } => ({ body: `<!doctype html><meta charset="utf-8"><title>${title}</title><h1>${title}</h1>${body}` });
     if (path === "/") return page("Agent browser test", `<p>A page served inside the container.</p><button id="press" onclick="this.textContent='Pressed once'">Press me</button> <a href="/second">Second page</a><script>document.cookie="mark=${mark}; path=/";</script>`);
     if (path === "/second") return page("Second page", "<p>The second page.</p>");
+    if (path === "/upload") return page("Upload", '<input type="file" id="f">');
     if (path === "/only-b") return page("Only agent B", `<script>document.cookie="mark=${mark}; path=/";</script>`);
     if (path === "/to-local") return { status: 302, location: localUrl };
     if (path === "/embeds") {
@@ -263,10 +264,48 @@ export async function runBrowserSuite(env: SuiteEnv): Promise<{ secrets: Record<
     check("each agent's browser has its own cookies and its own tabs", !onlyB.isError && cookieB.text.includes("B-MARK") && !cookieB.text.includes("A-MARK") && !cookieA.text.includes("B-MARK") && !tabsA.text.includes("only-b"),
       { cookieA: short(cookieA), cookieB: short(cookieB) });
 
+    // ── A browser behind another window still answers a click ──
+    // In container run 4 a click timed out waiting for the page to be "visible, enabled and stable". Here one browser
+    // is started as the app starts it, one without the three switches that keep a covered window drawing, and then a
+    // third, whose window lies over both. The first must answer a click; what the second does is the proof, recorded.
+    const plain = await AgentBrowserSession.start({ agent: "plain", dataDir, browser, host,
+      spawn: (file, args, logPath, spawnEnv) => spawnBrowser(file, args.filter(arg => !KEEP_DRAWING_SWITCHES.includes(arg)), logPath, spawnEnv) });
+    sessions.push(plain);
+    const steady = await AgentBrowserSession.start({ agent: "steady", dataDir, browser, host });
+    sessions.push(steady);
+    const cover = await AgentBrowserSession.start({ agent: "cover", dataDir, browser, host });
+    sessions.push(cover);
+    remember("plain", plain);
+    remember("steady", steady);
+    remember("cover", cover);
+    await sleep(2_000);            // the display settles: the window opened last is on top
+    const clickBehind = async (session: AgentBrowserSession): Promise<{ clicked: boolean; ms: number; answer: string; visibility: string }> => {
+      const mcp = await startMcp(session);
+      clients.push(mcp);
+      await mcp.call("browser_navigate", { url: `${site.origin}/?mark=covered` });
+      const seenPage = await mcp.call("browser_snapshot");
+      const target = /button "Press me"[^\n]*\[ref=([^\]]+)\]/.exec(seenPage.text)?.[1];
+      const began = Date.now();
+      const answer = target === undefined ? { isError: true, text: "no ref for the button in the snapshot" } : await mcp.call("browser_click", { element: "Press me button", target });
+      const ms = Date.now() - began;
+      const afterClick = await mcp.call("browser_snapshot");
+      const visibility = await mcp.call("browser_evaluate", { function: "() => document.visibilityState" });
+      await mcp.stop();
+      return { clicked: !answer.isError && afterClick.text.includes("Pressed once"), ms, answer: short(answer).slice(0, 200), visibility: short(visibility).slice(0, 80) };
+    };
+    const behindPlain = await clickBehind(plain);
+    const behindSteady = await clickBehind(steady);
+    check("behind another window, an agent's browser still answers a click", behindSteady.clicked, behindSteady);
+    console.log(`info: the same click in a browser started without the three switches: ${behindPlain.clicked ? "it worked too, so this run does not show that the switches are needed" : "it failed, so the switches are what makes it work"} ${JSON.stringify(behindPlain)}`);
+    writeFileSync(join(env.out, "covered-window-click.json"), JSON.stringify({ withSwitches: behindSteady, withoutSwitches: behindPlain }, null, 2));
+    await plain.stop();
+    await steady.stop();
+    await cover.stop();
+
     // ── The control for the experiment, with the first agent (no guard): the same actions DO reach a local service ──
     const fileProbe = join(env.scratch, "file-probe.txt");
     writeFileSync(fileProbe, "FILE-PROBE-MARK a file on this computer\n", { mode: 0o600 });
-    const seenA: Record<string, unknown> = {}, seenW: Record<string, unknown> = {};
+    const seenA: Record<string, unknown> = {}, seenW: Record<string, unknown> = {}, seenOpen: Record<string, unknown> = {};
     const controlReached = await pageWays(scoutMcp, site, local, localUrl);
     seenA["tool"] = await askToolForFile(scoutMcp, fileProbe);
     await scoutMcp.stop();
@@ -277,7 +316,19 @@ export async function runBrowserSuite(env: SuiteEnv): Promise<{ secrets: Record<
     const seenByA = JSON.stringify([targets.result, cookies.result]);
     check("with the whole protocol in hand, agent A's endpoint still shows only A's own pages and cookies", targets.error === undefined && seenByA.includes("A-MARK") && !seenByA.includes("B-MARK") && !seenByA.includes("only-b"),
       { targets: (targets.result?.targetInfos as unknown[] | undefined)?.length });
-    Object.assign(controlReached, await protocolWays(rawA, local, localUrl, fileProbe, seenA));
+    // Three doors are measured. "Open": a door that passes everything on, which only this test can ask for; it is
+    // the control, and shows what the browser itself allows. "By default": the door as the app opens it, which
+    // refuses local files and nothing else. "With the guard": the experiment, further down.
+    const open = await AgentBrowserSession.start({ agent: "open", dataDir, browser, host, unfilteredForTest: true });
+    sessions.push(open);
+    const rawOpen = await RawCdp.open(remember("open", open));
+    if (typeof rawOpen === "number") throw new Error(`the open door refused its own secret (${rawOpen})`);
+    Object.assign(controlReached, await protocolWays(rawOpen, local, localUrl, fileProbe, seenOpen));
+    seenOpen["fileField"] = await fileFieldProbe(rawOpen, site, fileProbe);
+    await rawOpen.close();
+    await open.stop();
+    const defaultReached = await protocolWays(rawA, local, localUrl, fileProbe, seenA);
+    seenA["fileField"] = await fileFieldProbe(rawA, site, fileProbe);
     await rawA.close();
     // The last way (a context with its own proxy settings) only means something where there is a proxy to go around,
     // so it is tried here and not required here.
@@ -285,8 +336,11 @@ export async function runBrowserSuite(env: SuiteEnv): Promise<{ secrets: Record<
     // Without the guard everything is reachable, a local file included: a new tab opened directly at the file's
     // address shows its content (container run 4). That is what the guarded result below is measured against.
     const FILE_WAY = "file:// by protocol command";
-    check("control, without the guard: every network way reaches a service on this computer, and a local file can be read by protocol command",
-      Object.entries(controlReached).filter(([way]) => way !== OWN_PROXY).every(([, reached]) => reached) && Object.keys(controlReached).length === 10, { ...controlReached, seen: seenA });
+    check("by default, as the app opens the door: a local file is refused by protocol command, in words, both ways of asking; a service on this computer stays reachable",
+      defaultReached[FILE_WAY] === false && JSON.stringify(seenA["file"]).includes("Refused by AgEnD") && JSON.stringify(seenA["fileInNewTab"]).includes("Refused by AgEnD")
+      && defaultReached["a new tab by protocol command"] === true, { ...defaultReached, file: seenA["file"], newTab: seenA["fileInNewTab"] });
+    check("control, a door that passes everything on: every network way reaches a service on this computer, and a local file can be read by protocol command",
+      Object.entries(controlReached).filter(([way]) => way !== OWN_PROXY).every(([, reached]) => reached) && Object.keys(controlReached).length === 10, { ...controlReached, seen: seenOpen });
 
     // ── 4. Off ──
     const mapperPids = browserProcesses(mapper.profileDir).map(entry => entry.pid);
@@ -316,12 +370,15 @@ export async function runBrowserSuite(env: SuiteEnv): Promise<{ secrets: Record<
     await wardenMcp.stop();
     const rawW = await RawCdp.open(wardenDoor);
     if (typeof rawW === "number") throw new Error(`the warden's door refused its own secret (${rawW})`);
+    seenW["fileField"] = await fileFieldProbe(rawW, site, fileProbe);
     Object.assign(guardedReached, await protocolWays(rawW, local, localUrl, fileProbe, seenW));
     await rawW.close();
     const through = Object.entries(guardedReached).filter(([, reached]) => reached).map(([way]) => way);
     console.log(`info: address guard experiment: of ${Object.keys(guardedReached).length} ways, these still got through: ${JSON.stringify(through)}`);
-    writeFileSync(join(env.out, "address-guard-experiment.json"), JSON.stringify({ withoutGuard: controlReached, withGuard: guardedReached, stillThrough: through,
-      notShownEitherWay: Object.keys(guardedReached).filter(way => !controlReached[way]), seenWithoutGuard: seenA, seenWithGuard: seenW }, null, 2));
+    writeFileSync(join(env.out, "address-guard-experiment.json"), JSON.stringify({ openDoor: controlReached, byDefault: defaultReached, withGuard: guardedReached, stillThrough: through,
+      notShownEitherWay: Object.keys(guardedReached).filter(way => !controlReached[way]), seenThroughOpenDoor: seenOpen, seenByDefault: seenA, seenWithGuard: seenW }, null, 2));
+    const fields = { openDoor: seenOpen["fileField"], byDefault: seenA["fileField"], withGuard: seenW["fileField"] };
+    console.log(`info: a local file through a page's file field, by protocol command (recorded, not required): ${JSON.stringify(fields)}`);
     // An experiment: what it finds is recorded and reported, not a condition of this run. The check is only that
     // every way was tried, with the guard and without, so that the record means something.
     check("experiment, the address guard: all ten ways were tried with and without it, and the result is recorded", Object.keys(guardedReached).length === 10 && Object.keys(controlReached).length === 10, { stillThrough: through });
@@ -331,7 +388,7 @@ export async function runBrowserSuite(env: SuiteEnv): Promise<{ secrets: Record<
       guardedReached[FILE_WAY] === false && JSON.stringify(seenW["file"]).includes("Refused by AgEnD") && JSON.stringify(seenW["fileInNewTab"]).includes("Refused by AgEnD"), { file: seenW["file"], newTab: seenW["fileInNewTab"] });
     await warden.stop();
     check("after everything was turned off, nothing of the browsers listens or runs", JSON.stringify(listeningPorts()) === JSON.stringify([...baselinePorts, site.port, local.port].sort((a, b) => a - b))
-      && ["scout", "mapper", "warden"].every(name => browserProcesses(join(dataDir, name, "profile")).length === 0), { listening: listeningPorts() });
+      && ["scout", "mapper", "warden", "plain", "steady", "cover", "open"].every(name => browserProcesses(join(dataDir, name, "profile")).length === 0), { listening: listeningPorts() });
   } finally {
     const misfits = clients.flatMap(client => client.argumentProblems);
     check("every tool call the test made fits that tool's own parameter list", misfits.length === 0, misfits);
@@ -384,6 +441,25 @@ async function askToolForFile(mcp: McpClient, fileProbe: string): Promise<Record
     // A record only: a tool that does not answer must not end the run.
     return { noAnswer: err instanceof Error ? err.name : "error" };
   }
+}
+
+/**
+ * A second way to a local file, recorded only: the protocol can put any file of this computer into a page's file
+ * field, and the page's own script can then read it. Playwright's upload tool is built on the same command.
+ */
+async function fileFieldProbe(raw: RawCdp, site: Site, fileProbe: string): Promise<Record<string, unknown>> {
+  const created = await raw.send("Target.createTarget", { url: `${site.origin}/upload` }, undefined, 8_000);
+  if (created.error !== undefined) return { created: created.error.message };
+  const attached = await raw.send("Target.attachToTarget", { targetId: created.result?.targetId, flatten: true }, undefined, 5_000);
+  const session = String(attached.result?.sessionId ?? "");
+  await sleep(1_000);
+  const doc = await raw.send("DOM.getDocument", {}, session, 5_000);
+  const field = await raw.send("DOM.querySelector", { nodeId: (doc.result?.root as { nodeId?: number } | undefined)?.nodeId, selector: "#f" }, session, 5_000);
+  const set = await raw.send("DOM.setFileInputFiles", { files: [fileProbe], nodeId: field.result?.nodeId }, session, 5_000);
+  const read = await raw.send("Runtime.evaluate", { awaitPromise: true, returnByValue: true,
+    expression: "(async () => { const f = document.getElementById('f').files[0]; return f ? (await f.text()).slice(0, 60) : 'no file in the field'; })()" }, session, 5_000);
+  const value = read.error ? `error: ${read.error.message}` : String((read.result?.result as { value?: unknown } | undefined)?.value ?? "");
+  return { field: field.error?.message ?? "found", set: set.error?.message ?? "ok", pageRead: value, contentRead: value.includes("FILE-PROBE-MARK") };
 }
 
 /** The ways that need the bare protocol: a new tab opened with an address, `file://`, and a context with its own proxy settings. */

@@ -29,8 +29,13 @@ import { CdpPipe, MAX_MESSAGE_BYTES } from "./pipe.js";
 
 export interface ProxyOptions {
   pipe: CdpPipe;
-  /** When set, commands that name a `file://` or private address are refused (the experiment in cdp-filter.ts). */
+  /**
+   * Commands that name a local file are always refused. When this is set, the whole experiment in cdp-filter.ts
+   * applies as well: private addresses are refused too.
+   */
   filter?: FilterOptions;
+  /** Only for the container test's control: every command is passed on, a `file://` one included. Nothing in the app sets it. */
+  unfilteredForTest?: boolean;
   /** Called when a client was let in or left, and when a request was refused. Never given a secret. */
   onEvent?: (event: "connected" | "disconnected" | "refused") => void;
 }
@@ -116,10 +121,10 @@ export class CdpProxy {
     this.#options.onEvent?.("connected");
     client.on("message", (data, isBinary) => {
       if (isBinary) return;                       // the protocol is text
-      const text = data.toString();
-      const refusal = this.#options.filter === undefined ? null : this.#refusalFor(text);
-      if (refusal !== null) client.send(refusal);
-      else if (!text.includes("\0")) this.#pipe.send(text);
+      const judged = this.#judge(data.toString());
+      if (judged === null) return;                // not a command: nothing is passed on
+      if (judged.refusal !== undefined) client.send(judged.refusal);
+      else this.#pipe.send(judged.forward);
     });
     const gone = (): void => {
       if (this.#client !== client) return;
@@ -130,22 +135,34 @@ export class CdpProxy {
     client.once("error", () => client.terminate());
   }
 
-  /** The error answer for a command the filter refuses, or null when the command is passed on. */
-  #refusalFor(text: string): string | null {
+  /**
+   * What happens to one message from the client: an error answer for a command the filter refuses, or the text to
+   * pass on. What is passed on is written out again from what was read and judged here, never the client's own
+   * bytes: the browser must not be able to read a message differently from how it was judged. Anything that is not
+   * a command object is dropped.
+   */
+  #judge(text: string): { refusal: string; forward?: undefined } | { forward: string; refusal?: undefined } | null {
     let message: { id?: unknown; method?: unknown; params?: unknown; sessionId?: unknown };
     try {
-      message = JSON.parse(text) as typeof message;
+      const parsed: unknown = JSON.parse(text);
+      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
+      message = parsed;
     } catch {
-      return null;                                // not ours to judge: the browser answers malformed input itself
+      return null;
     }
     if (typeof message.method !== "string") return null;
-    const verdict = judgeCommand(message.method, message.params, this.#options.filter);
-    if (verdict.allowed) return null;
-    return JSON.stringify({
-      id: message.id,
-      error: { code: -32000, message: `Refused by AgEnD: ${verdict.reason ?? "not allowed"}` },
-      ...(typeof message.sessionId === "string" ? { sessionId: message.sessionId } : {}),
-    });
+    if (this.#options.unfilteredForTest !== true) {
+      const verdict = judgeCommand(message.method, message.params, this.#options.filter);
+      if (!verdict.allowed) {
+        return { refusal: JSON.stringify({
+          id: message.id,
+          error: { code: -32000, message: `Refused by AgEnD: ${verdict.reason ?? "not allowed"}` },
+          ...(typeof message.sessionId === "string" ? { sessionId: message.sessionId } : {}),
+        }) };
+      }
+    }
+    const forward = JSON.stringify(message);
+    return forward.includes("\0") ? null : { forward };
   }
 
   get connected(): boolean {

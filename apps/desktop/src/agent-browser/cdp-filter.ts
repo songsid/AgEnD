@@ -22,6 +22,24 @@ export interface FilterOptions {
   allowHostPorts?: readonly string[];
 }
 
+/**
+ * Whether an address names a local file. This part is always on, guard or no guard: an agent whose file access is
+ * limited must not get around that through its browser, and nobody needs `file://` to test a website. Told from the
+ * text alone, as the browser reads it: any case, and behind any number of `view-source:` prefixes.
+ */
+export function isFileUrl(url: string): boolean {
+  let rest = url.trim();
+  while (/^view-source:/i.test(rest)) rest = rest.slice("view-source:".length).trim();
+  if (/^file:/i.test(rest)) return true;
+  try {
+    return new URL(rest).protocol === "file:";
+  } catch {
+    return false;
+  }
+}
+
+const NO_FILES = "file:// addresses are not opened in the agent browser";
+
 const ALLOW: CommandVerdict = { allowed: true };
 const refuse = (reason: string): CommandVerdict => ({ allowed: false, reason });
 
@@ -56,12 +74,19 @@ export function judgeUrl(url: string, options: FilterOptions = {}): CommandVerdi
   return ALLOW;
 }
 
-/** Whether a protocol command from the agent's client is passed on to the browser. */
-export function judgeCommand(method: string, params: unknown, options: FilterOptions = {}): CommandVerdict {
+/**
+ * Whether a protocol command from the agent's client is passed on to the browser.
+ * Without `options` only local files are refused, which is how the app runs. With `options` the whole experiment
+ * applies: private addresses too, and a context with its own proxy settings.
+ */
+export function judgeCommand(method: string, params: unknown, options?: FilterOptions): CommandVerdict {
   const fields = typeof params === "object" && params !== null ? params as Record<string, unknown> : {};
   if (NAVIGATING.has(method)) {
-    return typeof fields.url === "string" ? judgeUrl(fields.url, options) : ALLOW;
+    if (typeof fields.url !== "string") return ALLOW;
+    if (isFileUrl(fields.url)) return refuse(options === undefined ? NO_FILES : `${NO_FILES} (only http and https)`);
+    return options === undefined ? ALLOW : judgeUrl(fields.url, options);
   }
+  if (options === undefined) return ALLOW;
   if (method === "Target.createBrowserContext") {
     // A new context may bring its own proxy settings, which would take it around the forward proxy.
     if (fields.proxyServer !== undefined || fields.proxyBypassList !== undefined) return refuse("a browser context with its own proxy settings is not allowed in the agent browser");
