@@ -30717,7 +30717,13 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    */
   private acquireKeepAliveRun(backend: string, profile: string | null): import("./signin-keepalive.js").KeepAliveHold | "in_use" | "busy" {
     if (backend==="claude-code"&&claudeSubscriptionSuppressed(this.dataDir,profile))return "in_use";
-    if (this.keepAliveInUse(backend, profile)) return "in_use";
+    // #5741: an Antigravity sign-in whose only users are running agents is renewed beside them. Since #5670 each agent's
+    // agy home links to the shared token, but agy's own renewal renames a new file over that link, so a running agent
+    // renews its own copy and the shared token (the one the usage panel reads, and the next start links to) lapsed. Its
+    // refresh token is not single-use (AGEND-119), so a run beside them takes nothing from them. A start or a sign-in
+    // under way, or a ClassicBot room ("other"), still leaves it alone; Codex and Claude are unchanged.
+    const users = this.keepAliveUsers(backend, profile);
+    if (users !== null && !(backend === "antigravity" && Array.isArray(users))) return "in_use";
     const claim = this.loginWindow.tryClaim("keepalive", backend);
     if (!claim) return "busy";
     const key = this.renewalKey(backend, profile);
