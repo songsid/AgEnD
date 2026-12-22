@@ -260,13 +260,13 @@ describe("the header and the child's notice", () => {
       return box;
     };
     const keepBox = draw();
-    const keep = keepBox.querySelector(`button[data-arg="keep:atlas-sub1@${stretch}"]`);
+    const keep = keepBox.querySelector(`button[data-arg="keep:atlas-sub1@${stretch}"]`)!;
     await sub.subTopicThreadAction(keep.getAttribute("data-arg"), keep, "atlas-sub1");
     await settle();
     expect(keepBox.textContent).toContain("Kept open.");
     expect(keepBox.querySelector("button")).toBeNull();
     const archiveBox = draw();
-    const archive = archiveBox.querySelector(`button[data-arg="archive:atlas-sub1@${stretch}"]`);
+    const archive = archiveBox.querySelector(`button[data-arg="archive:atlas-sub1@${stretch}"]`)!;
     await sub.subTopicThreadAction(archive.getAttribute("data-arg"), archive, "atlas-sub1");
     await settle();
     expect(calls).toEqual([
@@ -276,7 +276,7 @@ describe("the header and the child's notice", () => {
     // The server finds it stale (activity since): nothing on the card is left to click.
     fetchStub({ "/ui/sub-topics/reminder": { status: 409, body: { error: "x", code: "sub_topic_reminder_stale" } } });
     const staleBox = draw();
-    const again = staleBox.querySelector(`button[data-arg="keep:atlas-sub1@${stretch}"]`);
+    const again = staleBox.querySelector(`button[data-arg="keep:atlas-sub1@${stretch}"]`)!;
     await sub.subTopicThreadAction(again.getAttribute("data-arg"), again, "atlas-sub1");
     await settle();
     expect(staleBox.querySelector("button")).toBeNull();
@@ -289,7 +289,7 @@ describe("the header and the child's notice", () => {
     const box = pg.document.createElement("div");
     box.innerHTML = sub.subTopicCardHtml(status({ kind: "idle_reminder", title: "T1", child: "atlas-sub1", stretch }, "", { instance: "atlas-sub1" }), "atlas-sub1");
     pg.root.appendChild(box);
-    const archive = box.querySelector(`button[data-arg="archive:atlas-sub1@${stretch}"]`);
+    const archive = box.querySelector(`button[data-arg="archive:atlas-sub1@${stretch}"]`)!;
     // The harness answers questions through globalThis.confirm: this test holds the question itself.
     const g = globalThis as { confirm?: unknown };
     const priorConfirm = g.confirm; g.confirm = undefined;
