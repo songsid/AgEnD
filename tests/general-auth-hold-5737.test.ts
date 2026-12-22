@@ -33,7 +33,12 @@ const dirs: string[] = [];
 const tmp = () => { const d = mkdtempSync(join(tmpdir(), "agend-5737-")); dirs.push(d); return d; };
 const savedHome = process.env.AGEND_HOME, savedConfigDir = process.env.CLAUDE_CONFIG_DIR;
 beforeEach(() => { process.env.AGEND_HOME = tmp(); delete process.env.CLAUDE_CONFIG_DIR; });
+/** Every lifecycle a test made: its General sign-in watches are stopped after the test (CI #5738: a 60 s recheck that
+ *  outlived its test ran the REAL auth check once the stub was reset, and the process guard caught a real `claude`). */
+const lifecycles: InstanceLifecycle[] = [];
 afterEach(() => {
+  for (const lc of lifecycles.splice(0)) for (const w of (lc as any).generalSignInWatch.values()) clearInterval(w.timer);
+  vi.restoreAllMocks();
   setAuthCheckRunnerForTests(null); setLocale("en"); vi.useRealTimers();
   if (savedHome === undefined) delete process.env.AGEND_HOME; else process.env.AGEND_HOME = savedHome;
   if (savedConfigDir === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = savedConfigDir;
@@ -93,6 +98,7 @@ function fleet(opts: { loggedIn: () => boolean | "timeout" | Promise<boolean> })
     credentialProfileOf: (FleetManager.prototype as any).credentialProfileOf,
   } as unknown as LifecycleContext;
   const lc = new InstanceLifecycle(ctx);
+  lifecycles.push(lc);
   const pause = vi.spyOn(lc, "pause").mockImplementation(async () => {});
   let episode = 0;
   const daemonFor = (name: string) => {
