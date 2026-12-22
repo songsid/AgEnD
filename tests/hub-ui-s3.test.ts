@@ -8,7 +8,7 @@
  *   Administration and no fleet list;
  * - Settings → Connect to a Hub through each state; the Hub's placeholder pages; en and zh-TW.
  */
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { page, h, settle, type AppPage } from "./helpers/app-harness.js";
 import { fire } from "./helpers/mini-dom.js";
 
@@ -449,6 +449,7 @@ describe("the Hub workspace's pages (S3b: the real client over /hub/v1/*)", () =
 
   describe("M-5221: a member revokes their own Fleet from My agents", () => {
     const FEATURES = { ...SIGNED, features: ["quick-pairing-v1"] };
+    afterEach(() => { vi.unstubAllGlobals(); });
     async function mounted(revoke: () => [number, unknown], session: unknown = FEATURES) {
       i18n.setLang("en", { store: false });
       let rows = [{ id: "a", label: "Desk Fleet", generation: 3, connected: true, ownerManage: true }, { id: "b", label: "Lab Fleet", generation: 1, connected: false, ownerManage: true }];
@@ -462,17 +463,15 @@ describe("the Hub workspace's pages (S3b: the real client over /hub/v1/*)", () =
       await until(() => list().length === 2);
       const revokes = () => calls.filter(call => call.path === "/hub/v1/fleets/a/revoke");
       const choose = async (confirm: boolean) => {
+        // The harness answers confirmDialog through the page's confirm (tests/helpers/app-harness.ts).
+        const asked: string[] = []; vi.stubGlobal("confirm", (m: string) => { asked.push(m); return confirm; });
         list()[0].querySelector(".icon-btn").click();
         await until(() => pg.document.querySelector('[role="menuitem"]'));
         const item = pg.document.querySelector('[role="menuitem"]') as any; expect(item.textContent).toContain("Revoke this fleet"); item.click();
-        await until(() => pg.document.querySelector('[role="alertdialog"], [role="dialog"], dialog'));
-        const dialog = pg.document.querySelector('[role="alertdialog"], [role="dialog"], dialog') as any;
-        expect(dialog.textContent).toContain("Revoke Desk Fleet?");
-        const buttons = Array.from(dialog.querySelectorAll("button")) as any[];
-        (confirm ? buttons.find(b => b.classList.contains("btn-danger")) : buttons.find(b => !b.classList.contains("btn-danger"))).click();
         await settle(20);
+        expect(asked).toHaveLength(1); expect(asked[0]).toContain("Revoke Desk Fleet?");
       };
-      return { pg, list, revokes, choose };
+      return { list, revokes, choose };
     }
     it("asks first, sends the listed generation, and the Fleet leaves the list", async () => {
       const w = await mounted(() => [200, { ok: true }]);

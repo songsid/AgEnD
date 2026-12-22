@@ -38,7 +38,7 @@ describe("M-2921: what the one input holds", () => {
     ["-bad.example.com", { kind: "error", error: "E1" }],
   ])("%j → %j", (typed, kind) => { expect(one.classifyHubInput(typed)).toEqual(kind); });
   it("S1 refusals of a pending request map to E13 / E10 / E9 / E11; anything else to nothing", () => {
-    expect(one.waitingMessage("offer-pending")).toContain("Another connection with a pairing code");
+    expect(one.waitingMessage("offer-pending")).toContain("Another connection is still in progress for you");
     expect(one.waitingMessage("limit-reached")).toContain("limit of connected Fleets");
     expect(one.waitingMessage("denied")).toContain("may not connect a Fleet");
     // M-5222: no promise to retry (a full Hub, or a held attempt, never does), and what to do if it stays.
