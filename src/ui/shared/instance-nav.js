@@ -420,6 +420,23 @@ export function setCompactName(value) {
   savePref("nav.compactName", name);
 }
 onPrefsChanged((keys) => { if (keys.has("nav.compactName")) compactNameStore.set({ value: readCompactName() }); });
+
+// #5704: only the agent list. Other surfaces choose their own CLI marks.
+function readListIcons() {
+  const shown = (key, local) => {
+    const pref = prefInForce(key);
+    return pref ? pref.value !== false : stored(local) !== "off";
+  };
+  return { avatar: shown("nav.avatarCli", "agend_nav_avatar_cli"), compact: shown("nav.compactCli", "agend_nav_compact_cli") };
+}
+export const listIconsStore = createStore(readListIcons());
+export function setListIcon(place, shown) {
+  listIconsStore.set({ [place]: shown });
+  savePref(place === "avatar" ? "nav.avatarCli" : "nav.compactCli", shown ? null : false);
+}
+onPrefsChanged((keys) => {
+  if (keys.has("nav.avatarCli") || keys.has("nav.compactCli")) listIconsStore.set(readListIcons());
+});
 /**
  * An instance's two names as the web shows them: the one leading (`primary`) and the other (`secondary`), or "" when
  * there is no other — no nickname, or a nickname that is the instance name itself (one line).
@@ -811,6 +828,7 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
   const names = useStore(namesStore);   // #1722: which name leads
   const density = useStore(sidebarDensityStore);
   const compact = density.value === "compact";
+  const icons = useStore(listIconsStore);
   const compactName = useStore(compactNameStore).value;
   useIdentityColors();                  // #1958: repaint when the host's colour settings or the themes switch change
   const filterRef = useRef(null);
@@ -1027,9 +1045,9 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
         aria-label=${compact ? [...new Set([label, subOf ? "" : name, labelOf(it), hasUnread ? t("subTopicNav.unread") : "", it.backend && backendLabel(it.backend), reporting].filter(Boolean))].join(" · ") : undefined} aria-describedby=${descId}
         aria-current=${on ? "page" : undefined} onClick=${onPick} ...${dragProps({ type: "instance", name, group: g }, !fav && !subOf)}>
       ${compact ? html`<${InstanceStatusDot} state=${dotState(it, own(exec, name) ? exec[name] : null, waiting)} />`
-        : html`<${InstanceAvatar} it=${it} state=${dotState(it, own(exec, name) ? exec[name] : null, waiting)} cli=${true} />`}
+        : html`<${InstanceAvatar} it=${it} state=${dotState(it, own(exec, name) ? exec[name] : null, waiting)} cli=${icons.avatar} />`}
       <span class="inst-text"><span class="inst-line">${subOf ? html`<span class="inst-branch" aria-hidden="true">↳</span>` : null}<span class=${`inst-name${hasUnread ? " has-unread" : ""}`} title=${label}>${hasUnread ? html`<span class="inst-name-text">${nameContent}</span><span class="inst-unread" aria-hidden="true"></span>` : nameContent}</span>
-          ${compact && it.backend ? html`<span class="inst-cli" title=${backendLabel(it.backend)} aria-hidden="true"><${CliMark} backend=${it.backend} /></span>` : null}
+          ${compact && icons.compact && it.backend ? html`<span class="inst-cli" title=${backendLabel(it.backend)} aria-hidden="true"><${CliMark} backend=${it.backend} /></span>` : null}
           ${!compact ? html`<span class=${`v-meta${it.runtime !== "windows" && nearAutocompact(it) ? " near" : ""}`}>${it.runtime === "windows" ? "Windows" : it.context_pct != null ? `${Math.round(it.context_pct)}%` : ""}</span>` : null}</span>
         ${compact ? html`<span class="inst-line inst-line2"><span class="inst-meta">
           ${act || share ? html`${when}${act ? html`<span class=${`inst-when inst-when-short${fade > 0 && act.person ? " fresh" : ""}`} title=${act.title}>${shortWhen(act.text)}</span>` : null}${share ? html`<span class=${`inst-ctx${nearAutocompact(it) ? " near" : ""}`}>${share}</span>` : null}`

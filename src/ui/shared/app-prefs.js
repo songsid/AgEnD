@@ -36,6 +36,8 @@ export const SYNCED = {
   // none (none: the layout's default — the desktop 精簡, the phone 詳細).
   "nav.density": { ls: "agend_nav_density", toLocal: (v) => (v === "compact" || v === "detailed" ? v : null), fromLocal: (s) => (s === "compact" || s === "detailed" ? s : undefined) },
   "nav.densityPhone": { ls: "agend_nav_density_phone", toLocal: (v) => (v === "compact" || v === "detailed" ? v : null), fromLocal: (s) => (s === "compact" || s === "detailed" ? s : undefined) },
+  "nav.avatarCli": { ls: "agend_nav_avatar_cli", toLocal: (v) => v === false ? "off" : null, fromLocal: (s) => s === "off" ? false : undefined },
+  "nav.compactCli": { ls: "agend_nav_compact_cli", toLocal: (v) => v === false ? "off" : null, fromLocal: (s) => s === "off" ? false : undefined },
   "nav.compactName": { ls: "agend_nav_compact_name", toLocal: (v) => (v === "nickname" || v === "instance" ? v : null), fromLocal: (s) => (s === "nickname" || s === "instance" ? s : undefined) },
   "nav.sort": { ls: "agend_nav_sort", ...json },          // #2179
   "preview.optIn": { ls: "agend_html_preview", toLocal: (v) => (v ? "on" : null), fromLocal: (s) => (s === "on" ? true : undefined) },
@@ -120,7 +122,7 @@ const listeners = new Set();
 // this page's own in prefInForce) but not sent: `held` keeps it until savePrefsHeld sends them all, or discardHeldPrefs
 // puts back what the host has (the same path as another device's change: apply and onPrefsChanged).
 // Only keys Settings itself changes (a card's own size, card.sizeByInstance, is set from the card, outside Settings).
-export const HELD_KEYS = Object.freeze(new Set(["theme", "lang", "names.primary", "nav.density", "nav.densityPhone", "nav.compactName", "preview.optIn", "fx.show", "color.show", "color.off", "card.size"]));
+export const HELD_KEYS = Object.freeze(new Set(["theme", "lang", "names.primary", "nav.density", "nav.densityPhone", "nav.compactName", "nav.avatarCli", "nav.compactCli", "preview.optIn", "fx.show", "color.show", "color.off", "card.size"]));
 let holding = 0;
 const held = new Map();        // key → value chosen in Settings, shown here, not saved yet
 const heldFrom = new Map();    // key → its cached form before it was held (a choice back to it is no change)
