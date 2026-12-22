@@ -115,7 +115,7 @@ function requireSynchronous<T>(result: T, what: string): T {
  * before SQLite touches it; its directory is a private, owned, non-symlink chain (S1's privatePath). WAL/SHM files are
  * checked to be private after the journal mode is set.
  */
-export function openHubDatabase(home: string, rel: string, options: { create: boolean }): Database.Database {
+export function openHubDatabase(home: string, rel: string, options: { create: boolean; incrementalVacuum?: boolean }): Database.Database {
   let db: Database.Database | undefined;
   try {
     ensurePrivateDirectory(home, dirname(rel).replaceAll("\\", "/"));
@@ -127,6 +127,9 @@ export function openHubDatabase(home: string, rel: string, options: { create: bo
     }
     privatePath(home, rel);
     db = new Database(path, { fileMustExist: true });
+    // M-5135: a new database whose purged rows can be given back to the disk (reclaimFreePages). Only settable before the
+    // first table; an existing one keeps its mode (turning it on later is a full VACUUM).
+    if (options.create && options.incrementalVacuum) db.pragma("auto_vacuum = INCREMENTAL");
     db.pragma("journal_mode = WAL");
     db.pragma("foreign_keys = ON");
     db.pragma("busy_timeout = 5000");
@@ -143,6 +146,28 @@ export function openHubDatabase(home: string, rel: string, options: { create: bo
     db?.close();
     if (err instanceof HubStateError) throw err;
     throw new HubStateError("hub-storage", `the Hub database could not be opened privately: ${(err as Error).message}`);
+  }
+}
+
+/**
+ * M-5135: give a database's free pages (left by the retention purge) back to the disk, a few at a time. Only a database
+ * created with auto_vacuum INCREMENTAL can; any other answers 0 at once. Each step is a short write (8 pages: ≤25 ms on a
+ * 900 MB copy with the Hub's pragmas), then the event loop gets a turn; it stops as soon as `current()` is false.
+ */
+export async function reclaimFreePages(db: Database.Database, current: () => boolean,
+  options: { pagesPerStep?: number; yieldTurn?: () => Promise<void> } = {}): Promise<number> {
+  const step = options.pagesPerStep ?? 8;
+  if (!Number.isSafeInteger(step) || step < 1) throw new Error("pagesPerStep must be a positive integer");
+  const yieldTurn = options.yieldTurn ?? (() => new Promise<void>((resolve) => setImmediate(resolve)));
+  if (!current() || db.pragma("auto_vacuum", { simple: true }) !== 2) return 0;
+  let reclaimed = 0;
+  for (;;) {
+    if (!current() || db.inTransaction) return reclaimed;
+    const free = Number(db.pragma("freelist_count", { simple: true }));
+    if (free <= 0) return reclaimed;
+    db.pragma(`incremental_vacuum(${step})`);
+    reclaimed += free - Number(db.pragma("freelist_count", { simple: true }));
+    await yieldTurn();
   }
 }
 

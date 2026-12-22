@@ -184,7 +184,7 @@ describe.skipIf(process.platform !== "linux")("owned TCP refusal probe", () => {
   });
 });
 
-function factory(home: string, http?: HubHttpEntry, extra: Partial<Pick<import("../src/hub/compose/server.js").HubServerFactoryOptions, "retentionReady" | "retentionEveryMs" | "browserCertificateReady" | "createDirectory" | "directoryReady" | "now" | "log">> = {}) {
+function factory(home: string, http?: HubHttpEntry, extra: Partial<Pick<import("../src/hub/compose/server.js").HubServerFactoryOptions, "retentionReady" | "retentionEveryMs" | "retentionFirstMs" | "browserCertificateReady" | "createDirectory" | "directoryReady" | "now" | "log">> = {}) {
   const reports: { code: string; detail: string }[] = [];
   const directories: { bindPassword: string }[] = [];
   const create = createHubServerFactory({
@@ -871,6 +871,37 @@ describe.skipIf(process.platform === "win32")("Hub retention composition", () =>
     const again = await f.create(hub.config.hub, () => true);
     try { await again.start(); expect(registered.control!.read()).toEqual({ contentDays: 7, eventDays: 30, revision: 2 }); }
     finally { await again.close(); }
+  });
+  it("M-5135: the first purge runs shortly after start, also after a restart before 24 h (the daily timer alone never got there)", async () => {
+    const hub = await initializedHub(), http = fakeHttp();
+    const registered: { control?: import("../src/hub/retention.js").HubRetentionControl } = {};
+    // Daily as in production; only the first run is brought forward.
+    const f = factory(hub.home, http.entry, { retentionFirstMs: 20, retentionReady(control) { registered.control = control; return () => { delete registered.control; }; } });
+    const oldContent = async () => {
+      const ref = await http.state.deps!.uow.atomic(tx => http.state.deps!.content.put(tx, { question: "old fixture content" }));
+      const raw = new Database(join(hub.home, "hub/hub.sqlite"));
+      try { raw.prepare("UPDATE hub_audit_content SET created_at=? WHERE ref=?").run(Date.now() - 40 * 86_400_000, ref); } finally { raw.close(); }
+      return ref;
+    };
+    const count = (ref: string) => { const raw = new Database(join(hub.home, "hub/hub.sqlite"));
+      try { return (raw.prepare("SELECT count(*) n FROM hub_audit_content WHERE ref=?").get(ref) as { n: number }).n; } finally { raw.close(); } };
+    for (const round of [1, 2]) {
+      const service = await f.create(hub.config.hub, () => true);
+      try {
+        await service.start();
+        const ref = await oldContent();                                  // 40 days old; the default policy keeps 30
+        expect(registered.control!.read().contentDays).toBe(30);
+        await vi.waitFor(() => expect(count(ref), `round ${round}`).toBe(0));
+      } finally { await service.close(); }
+    }
+  });
+  it("M-5135: a new Hub database gives purged space back to the disk (auto_vacuum INCREMENTAL)", async () => {
+    const hub = await initializedHub(), http = fakeHttp();
+    expect(existsSync(join(hub.home, "hub/hub.sqlite"))).toBe(false);      // the server creates it at its first start
+    const service = await factory(hub.home, http.entry).create(hub.config.hub, () => true);
+    try { await service.start(); } finally { await service.close(); }
+    const raw = new Database(join(hub.home, "hub/hub.sqlite"), { fileMustExist: true });
+    try { expect(raw.pragma("auto_vacuum", { simple: true })).toBe(2); } finally { raw.close(); }
   });
   it("exposes the composed policy only through the running host runtime and removes it on close", async () => {
     const hub = await initializedHub(), http = fakeHttp();
