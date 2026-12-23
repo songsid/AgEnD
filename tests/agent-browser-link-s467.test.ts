@@ -257,7 +257,9 @@ describe("S-467: which agents, and what a message gets", () => {
     const notThere = (path: string): Error => Object.assign(new Error(`ENOENT ${path}`), { code: "ENOENT" });
     const kept = join(sep, "home", "ann", ".agend", "agent-browsers", "new", "x"), moved = join(sep, "moved", ".agend");
     expect(realThroughAncestors(kept, path => { if (path === join(sep, "home", "ann", ".agend")) return moved; throw notThere(path); })).toBe(join(moved, "agent-browsers", "new", "x"));
-    expect(realThroughAncestors(kept, path => { if (path === join(sep, "home", "ann")) throw Object.assign(new Error("EACCES"), { code: "EACCES" }); throw notThere(path); })).toBeNull();
+    // A folder on the way that may not be looked at, while the folder above it is there: the place is not known.
+    // (Taking the rest as written from the folder above would give an answer here, and a wrong one.)
+    expect(realThroughAncestors(kept, path => { if (path === join(sep, "home", "ann")) throw Object.assign(new Error("EACCES"), { code: "EACCES" }); if (path === join(sep, "home")) return path; throw notThere(path); })).toBeNull();
     expect(realThroughAncestors(join(sep, "nothing", "here"), path => { throw notThere(path); })).toBeNull();
     expect(realThroughAncestors(kept, () => { throw new Error("no code at all"); })).toBeNull();
   });
