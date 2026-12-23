@@ -86,11 +86,13 @@ function trialGeneration(home: string, attemptId: string, io: JournalIo): { nonc
  * `runUpdate`'s `barrier` (§2.3, part 2): ask the old fleet — the generation that held fleet.lock when the attempt
  * opened — to fence and check again, while the attempt is still `opened`. Only `held` from that fleet (its nonce and
  * pid) is ok; busy, refused, stale or no answer abandons (a timeout is never success). No old fleet: nothing to fence.
+ * `manual` (M-5314): a person started it, so the fleet holds over working agents and a pause window.
  */
-export function barrierHand(home: string, oldFleet: { nonce: string; pid: number } | null, x: MailboxHandEnv & { timeoutMs?: number }): (attempt: AttemptRecord) => Check {
+export function barrierHand(home: string, oldFleet: { nonce: string; pid: number } | null, x: MailboxHandEnv & { timeoutMs?: number; manual?: boolean }): (attempt: AttemptRecord) => Check {
   return attempt => {
     if (!oldFleet) return { ok: true };
-    const asked = askFleet(home, { seq: nextControlSeq(home, attempt.id), op: "barrier.arm", attemptId: attempt.id, stage: attempt.stage, to: { nonce: oldFleet.nonce }, from: x.from },
+    const asked = askFleet(home, { seq: nextControlSeq(home, attempt.id), op: "barrier.arm", attemptId: attempt.id, stage: attempt.stage, to: { nonce: oldFleet.nonce }, from: x.from,
+      ...(x.manual ? { args: { manual: true } } : {}) },
       { timeoutMs: x.timeoutMs ?? 30_000, pollMs: x.pollMs, sleep: x.sleep, now: x.now });
     if (!asked.ok) return { ok: false, reason: `the running fleet ${asked.reason.replace(/^the fleet /, "")}` };
     const { response } = asked;

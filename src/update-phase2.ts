@@ -41,6 +41,8 @@ export interface Phase2Input {
   service: OwnedService | null;
   /** The running (old) install's CLI entry, `<package>/dist/cli.js`: the kit's runner is bundled beside it. */
   cliEntry: string;
+  /** M-5314: a person started it (typed, Update now, /update now): it doesn't wait for working agents. False: an idle or automatic one. */
+  manual: boolean;
 }
 
 export interface Phase2Env {
@@ -157,7 +159,7 @@ export function runTransactionUpdate(i: Phase2Input, x: Phase2Env): Phase2Result
       // A detached fleet starts as the transaction proved it: the live tuple's Node and entry (Fable part 5 F1).
       manager: updaterManager(i.home, i.service, () => { const t = live().tuple; return t.state === "complete" ? [t.tuple.interpreter, t.tuple.entry] : null; }, x.host),
       waitTakeover: waitTakeover(i.home, x.host),
-      barrier: a => { const b = barrierHand(i.home, oldFleet, mailbox)(a); if (b.ok) x.progress?.("stopping"); return b; },
+      barrier: a => { const b = barrierHand(i.home, oldFleet, { ...mailbox, manual: i.manual })(a); if (b.ok) x.progress?.("stopping"); return b; },
       drain: drainHand(i.home, l => { lease = l; }, x.takeLease),
       kit: kitSources(i.cliEntry, x.host),
       beforeInstall: () => {
@@ -311,7 +313,7 @@ export function runGoBackUpdate(i: GoBackInput, x: Phase2Env & {
       plistArgs: plistProgramArguments,
       manager: updaterManager(i.home, i.service, () => { const t = live().tuple; return t.state === "complete" ? [t.tuple.interpreter, t.tuple.entry] : null; }, x.host),
       waitTakeover: waitTakeover(i.home, x.host),
-      barrier: a => { const b = barrierHand(i.home, oldFleet, mailbox)(a); if (b.ok) x.progress?.("stopping"); return b; },
+      barrier: a => { const b = barrierHand(i.home, oldFleet, { ...mailbox, manual: true })(a); if (b.ok) x.progress?.("stopping"); return b; },
       drain: drainHand(i.home, l => { lease = l; }, x.takeLease),
       kit: kitSources(i.cliEntry, x.host),
       live,
