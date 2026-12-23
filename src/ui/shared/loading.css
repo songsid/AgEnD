@@ -3,7 +3,7 @@
 .skeleton > [aria-hidden] { display: flex; flex-direction: column; gap: 14px; width: 100%; }
 .skeleton .sk-line { height: 14px; flex-shrink: 0; background: var(--surface-2, #e8e8eb); border-radius: 5px; }
 /* M-5374: the wait in words, above the bars, in the page's secondary text colour. */
-.sk-say { order: -1; margin: 0; color: var(--text-2, #5d5d5d); font-size: var(--fs-sm, 14px); }
+.sk-say { order: -1; margin: 0; color: var(--text-2); font-size: var(--fs-sm); }
 .sk-row { display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 8px 0; }
 .sk-row .sk-thumb { width: 36px; height: 36px; border-radius: 9px; }
 .sk-row .sk-copy { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 9px; }
