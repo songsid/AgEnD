@@ -40,6 +40,19 @@ export const AGENT_BROWSER_TOOLS: readonly string[] = Object.freeze([
   "browser_handle_dialog", "browser_console_messages", "browser_network_requests", "browser_close",
 ]);
 
+/**
+ * The other tools Playwright MCP 0.0.86 offers whatever its config says: 25 in all, the sixteen above and these nine.
+ * They are passed to Claude Code as denied by name (`--disallowedTools`), which takes them out of what the model is
+ * shown at all. So the worst of them (code that runs with the person's rights, a file by its path) do not rest only
+ * on what an unnamed tool gets in a run that cannot ask.
+ * Both lists together must be exactly what the pinned server offers: the Windows run checks that, so a new version of
+ * Playwright MCP with a new tool fails that run until the tool is put on one list or the other.
+ */
+export const AGENT_BROWSER_DENIED_TOOLS: readonly string[] = Object.freeze([
+  "browser_run_code_unsafe", "browser_evaluate", "browser_file_upload", "browser_drop", "browser_drag",
+  "browser_network_request", "browser_find", "browser_resize", "browser_emulate_media",
+]);
+
 /** Where a browser's door is, and what opens it. */
 export interface AgentBrowserLink { endpoint: string; authorization: string }
 /** What AgEnD hands its Windows worker for one message: the checked link, and the program to run. */
@@ -218,16 +231,22 @@ export const AGENT_BROWSER_CONTEXT_NOT_STARTED_BY_APP = "The person turned your 
  *   - "name": its name cannot safely be a folder's name
  *   - "work-folder": an agent that can write where these files are kept could write its own "on" file. So its work
  *     folder must not be that folder, contain it (AgEnD's own home as a work folder, for one), or lie inside it;
- *     compared as written and as resolved, and a place that cannot be resolved counts as touching
+ *     compared as written and as resolved
+ *   - "place-unknown": where the work folder or that folder really is cannot be found out (no right to look, a
+ *     drive that gives another answer than "not there"). It may touch, so the answer is no; but it is not known to
  *   - "same-name": on Windows two names that differ only in capital letters are one folder, so one agent's "on" would
  *     be the other's too. Neither gets a browser while both exist. `others`: the names of all the fleet's agents
  */
-export type AgentBrowserRefusal = "kind" | "name" | "work-folder" | "same-name";
+export type AgentBrowserRefusal = "kind" | "name" | "work-folder" | "place-unknown" | "same-name";
 export const namesDifferOnlyInCase = (name: string, others: readonly string[]): boolean => others.some(other => other !== name && other.toLowerCase() === name.toLowerCase());
 export function agentBrowserRefusal(input: { home: string; name: string; agent: { cli: string; sandbox: string; machineId?: string | undefined; cwd: unknown }; others?: readonly string[] }, real?: (path: string) => string): AgentBrowserRefusal | null {
   if (!agentMayHaveBrowser(input.agent)) return "kind";
   if (!validAgentBrowserName(input.name)) return "name";
-  if (typeof input.agent.cwd !== "string" || input.agent.cwd === "" || foldersTouch(input.agent.cwd, join(input.home, AGENT_BROWSER_DIR), real)) return "work-folder";
+  const kept = join(input.home, AGENT_BROWSER_DIR);
+  if (typeof input.agent.cwd !== "string" || input.agent.cwd === "") return "work-folder";
+  if (insideFolder(input.agent.cwd, kept) || insideFolder(kept, input.agent.cwd)) return "work-folder";
+  if (realThroughAncestors(input.agent.cwd, real) === null || realThroughAncestors(kept, real) === null) return "place-unknown";
+  if (foldersTouch(input.agent.cwd, kept, real)) return "work-folder";
   if (namesDifferOnlyInCase(input.name, input.others ?? [])) return "same-name";
   return null;
 }
@@ -236,6 +255,11 @@ export function agentBrowserRefusal(input: { home: string; name: string; agent: 
  * Which of the two sentences a message got: "fixed", "not-told", or none. It is kept with the message's saved claim,
  * because the sentence is part of the text AgEnD proves it delivered: a message sent again must get the sentence it
  * got the first time, whatever changed since (a browser turned on, a program installed, another agent's name).
+ *
+ * A word stands for its wording for good. Messages are saved with the word, not the text, so a sentence must never
+ * be reworded under its word: a message saved before would then be sent again as another text, and be refused. A
+ * new wording gets a new word (and the old word keeps its old sentence for as long as such messages can exist). A
+ * test holds each word to its exact text.
  */
 export type AgentBrowserSentence = "fixed" | "not-told";
 export const isAgentBrowserSentence = (value: unknown): value is AgentBrowserSentence => value === "fixed" || value === "not-told";

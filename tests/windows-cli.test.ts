@@ -299,6 +299,30 @@ describe("one Windows task at a time", () => {
     child.send({ type: "finished", code: 1, cancelled: true }); child.close();
     expect(service.get(input.requestId)?.status).toBe("cancelled");
   });
+  it("S-467: a Claude Code whose help did not name --disallowedTools gets no browser for the message, and the message still goes", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "agend-s467-bridge-")), cli = join(dir, "cli.js");
+    writeFileSync(cli, "");
+    const browser = { endpoint: `ws://127.0.0.1:41234/${"ab".repeat(16)}`, authorization: `Bearer ${"A".repeat(43)}`, cli };
+    const task = { ...input, cli: "claude-code" as const, sandbox: "workspace-write" as const };
+    /** The kept detection, with what it says about that flag: yes, no, or nothing (a detection from before it was looked at). */
+    const detectedWith = (denyTools: boolean | undefined): string => {
+      const kept = JSON.parse(readFileSync(DETECTED, "utf8")) as { clis: Array<{ id: string; supports: Record<string, unknown> }> };
+      for (const row of kept.clis) if (row.id === "claude-code" && denyTools !== undefined) row.supports = { ...row.supports, denyTools };
+      const file = join(dir, `detected-${String(denyTools)}.json`);
+      writeFileSync(file, JSON.stringify(kept));
+      return file;
+    };
+    for (const [denyTools, attached] of [[true, true], [undefined, true], [false, false]] as const) {
+      vi.clearAllMocks(); child = new FakeChild(); vi.mocked(spawn).mockReturnValue(child as never);
+      const service = new WindowsCliBridge(launcher, detectedWith(denyTools));
+      service.start(task, () => true, { browser });
+      await launched();
+      const sent = JSON.parse(child.stdin.read().toString()) as { op: string; browser?: unknown };
+      expect(sent.op, String(denyTools)).toBe("run");
+      expect(sent.browser, String(denyTools)).toEqual(attached ? browser : undefined);
+      child.send({ type: "finished", code: 1 }); child.close();
+    }
+  });
   it("S-467: a cancel the worker meets before it launched anything ends as cancelled only when the worker says finished; a terminal error leaves the turn marked cancelling", async () => {
     // What the worker now answers when the cancel arrives during its look at the agent browser's door.
     const service = new WindowsCliBridge(launcher, DETECTED); service.start(input); await launched();

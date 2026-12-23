@@ -326,6 +326,10 @@ export class WindowsCliBridge {
     if (!detected) throw new Error("Detect the Windows CLIs first (Settings → Windows CLI → Detect again)");
     if (!detected.runnable) throw new Error(detected.reason || "This Windows CLI could not run at the last detection; detect again after fixing it");
     if (options.mcp && !detected.supports?.mcp) throw new Error("Update this Windows CLI and detect it again to use scoped AgEnD MCP tools");
+    // S-467: the browser's other tools are denied by name, which needs a flag of the CLI. A Claude Code whose help
+    // did not name it at the last detection gets no browser for this message; the message itself runs as always.
+    // (A detection kept from before this was looked at says nothing either way, and is taken as before.)
+    if (options.browser && detected.supports?.denyTools === false) { const { browser: _noBrowser, ...rest } = options; options = rest; }
     if(options.answerOnly && (!["sandbox-unavailable","profile-unavailable"].includes(detected.personalStatus??"") || detected.answerOnlyStatus!=="ready"))throw Error("Answer only has not passed on this computer");
     if (input.sandbox === "read-only" && !detected.readOnlySupport) throw new Error("The installed Windows CLI cannot enforce the selected read-only policy");
     if (this.submitted.size >= 4096) throw new Error("Preview request limit reached; restart AgEnD before submitting new tasks");

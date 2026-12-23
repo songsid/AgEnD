@@ -1,10 +1,11 @@
+import { createHash } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { describe, expect, it } from "vitest";
-import {
+import { AGENT_BROWSER_DENIED_TOOLS, agentBrowserRefusal,
   AGENT_BROWSER_CONTEXT, AGENT_BROWSER_CONTEXT_NOT_STARTED_BY_APP, AGENT_BROWSER_MCP_CLI_ENV, AGENT_BROWSER_TOOLS,
   agentBrowserCli, agentBrowserDoorAnswers, agentBrowserFile, agentBrowserForMessage, agentMayHaveBrowser, checkedPlaywrightConfig,
   agentBrowserDoorOrCancelled, agentBrowserSentenceText, foldersTouch, insideFolder, isAgentBrowserSentence, parseAgentBrowserFile, readAgentBrowserFile, realThroughAncestors, removeAgentBrowserOutput,
@@ -126,6 +127,13 @@ describe("S-467: what Playwright MCP is given", () => {
     } finally { rmSync(temp, { recursive: true, force: true }); }
   });
 
+  it("names the other nine tools the pinned server offers as denied: the two lists share nothing and make 25", () => {
+    expect(AGENT_BROWSER_DENIED_TOOLS).toHaveLength(9);
+    expect(new Set([...AGENT_BROWSER_TOOLS, ...AGENT_BROWSER_DENIED_TOOLS]).size).toBe(25);
+    for (const worst of ["browser_run_code_unsafe", "browser_evaluate", "browser_file_upload", "browser_drop"]) expect(AGENT_BROWSER_DENIED_TOOLS, worst).toContain(worst);
+    expect(Object.isFrozen(AGENT_BROWSER_DENIED_TOOLS)).toBe(true);
+  });
+
   it("allows sixteen tools by name, and none that runs code, sends a file by its path, or reaches cookies and storage", () => {
     expect(AGENT_BROWSER_TOOLS).toHaveLength(16);
     expect(new Set(AGENT_BROWSER_TOOLS).size).toBe(16);
@@ -144,7 +152,7 @@ describe("S-467: what Playwright MCP is given", () => {
 describe("S-467: Claude Code's arguments with a browser", () => {
   const configPath = "C:\\Temp\\agend-windows-cli-x\\mcp.json";
   const mcp: NativeMcpLaunch = { nodePath: "C:\\AgEnD\\node.exe", helperPath: "C:\\AgEnD\\dist\\windows-native-mcp.js", connectionPath: "C:\\Temp\\agend-windows-cli-x\\connection.json", configPath, tools: ["reply", "query_task"], serverName: "agend_native_0123456789ab" };
-  const browser: NativeBrowserLaunch = { nodePath: "C:\\AgEnD\\node.exe", cliPath: CLI, playwrightConfigPath: "C:\\Temp\\agend-windows-cli-x\\playwright.json", configPath, serverName: "agend_browser_ba9876543210", tools: AGENT_BROWSER_TOOLS };
+  const browser: NativeBrowserLaunch = { nodePath: "C:\\AgEnD\\node.exe", cliPath: CLI, playwrightConfigPath: "C:\\Temp\\agend-windows-cli-x\\playwright.json", configPath, serverName: "agend_browser_ba9876543210", tools: AGENT_BROWSER_TOOLS, denied: AGENT_BROWSER_DENIED_TOOLS };
   const task = { cli: "claude-code", cwd: WORK, prompt: "open the page", sandbox: "workspace-write" } as const;
   const valueOf = (args: string[], flag: string): string => args[args.indexOf(flag) + 1]!;
 
@@ -170,22 +178,31 @@ describe("S-467: Claude Code's arguments with a browser", () => {
     for (const refused of ["browser_run_code_unsafe", "browser_evaluate", "browser_file_upload"]) expect(allowed.some(name => name.endsWith(`__${refused}`)), refused).toBe(false);
     expect(allowed.some(name => name.includes("*") || name === "mcp__agend_browser_ba9876543210")).toBe(false);
     expect(args.join(" ")).not.toMatch(/ws:\/\/|Bearer|127\.0\.0\.1/);
+    // The server's other nine tools are denied by name, which takes them out of what the model is shown.
+    const denied = valueOf(args, "--disallowedTools").split(",");
+    expect(denied).toEqual(AGENT_BROWSER_DENIED_TOOLS.map(tool => `mcp__agend_browser_ba9876543210__${tool}`));
+    for (const worst of ["browser_run_code_unsafe", "browser_evaluate", "browser_file_upload"]) expect(denied, worst).toContain(`mcp__agend_browser_ba9876543210__${worst}`);
+    expect(denied.some(name => allowed.includes(name) || name.includes("*") || name.includes("agend_native"))).toBe(false);
     // Without AgEnD's own tools the browser still gets the file and the names.
     const alone = buildNativeInvocation(task, { browser }).args;
     expect(valueOf(alone, "--mcp-config")).toBe(configPath);
     expect(valueOf(alone, "--allowedTools").split(",")).toHaveLength(16);
   });
 
-  it("without a browser the arguments are what they were: not strict, and only AgEnD's tools", () => {
+  it("without a browser the arguments are what they were: not strict, only AgEnD's tools, and nothing denied", () => {
     const { args } = buildNativeInvocation(task, { mcp });
     expect(args).not.toContain("--strict-mcp-config");
+    expect(args).not.toContain("--disallowedTools");
+    // A launch that names no denied tools (one made before this existed) gets none either, and still its sixteen.
+    const { denied: _none, ...plain } = browser;
+    expect(buildNativeInvocation(task, { mcp, browser: plain }).args).not.toContain("--disallowedTools");
     expect(valueOf(args, "--allowedTools")).toBe("mcp__agend_native_0123456789ab__reply,mcp__agend_native_0123456789ab__query_task");
   });
 
   it("is refused for a read-only agent, for a launch that names another program or server, and for tools of another shape", () => {
     expect(() => buildNativeInvocation({ ...task, sandbox: "read-only" }, { mcp, browser })).toThrow("workspace-write");
     for (const bad of [{ ...browser, cliPath: "C:\\x\\evil.js" }, { ...browser, nodePath: "C:\\x\\calc.exe" }, { ...browser, serverName: "agend_native_0123456789ab" }, { ...browser, serverName: "playwright" },
-      { ...browser, tools: ["reply"] }, { ...browser, tools: [] }, { ...browser, playwrightConfigPath: "relative.json" }, { ...browser, cliPath: `${CLI}" --evil` }])
+      { ...browser, tools: ["reply"] }, { ...browser, tools: [] }, { ...browser, denied: ["reply"] }, { ...browser, denied: ["browser_click"] }, { ...browser, denied: ["browser_x,mcp__agend_native_0123456789ab__reply"] }, { ...browser, playwrightConfigPath: "relative.json" }, { ...browser, cliPath: `${CLI}" --evil` }])
       expect(() => buildNativeInvocation(task, { mcp, browser: bad })).toThrow("Invalid agent browser launch");
     expect(() => buildNativeInvocation(task, { mcp, browser: { ...browser, configPath: "C:\\Temp\\other\\mcp.json" } })).toThrow("Invalid agent browser launch");
   });
@@ -239,6 +256,9 @@ describe("S-467: which agents, and what a message gets", () => {
     const denied = (path: string): string => { if (path.toLowerCase().startsWith(WORK.toLowerCase())) throw Object.assign(new Error("EACCES"), { code: "EACCES" }); return path; };
     expect(forMessage({}, { real: denied })).toEqual({});
     expect(foldersTouch(WORK, `${home}\\agent-browsers`, denied)).toBe(true);
+    // Why, in the rule's own words: "not known" is told apart from "overlaps", so that a person is told what is true.
+    const why = (cwd: string, real: (path: string) => string) => agentBrowserRefusal({ home, name: "scout", agent: { ...agent, cwd }, others: ["scout"] }, real);
+    expect([why(WORK, denied), why(WORK, linked), why(home, denied), why(`${home}\\agent-browsers\\scout`, real), why(WORK, real)]).toEqual(["place-unknown", "work-folder", "work-folder", "work-folder", null]);
     expect(foldersTouch(WORK, `${home}\\agent-browsers`, real)).toBe(false);
   });
 
@@ -302,6 +322,10 @@ describe("S-467: which agents, and what a message gets", () => {
     expect(AGENT_BROWSER_CONTEXT).toMatch(/Each message starts on an empty page.*open it again\.$/);
     expect([agentBrowserSentenceText("fixed"), agentBrowserSentenceText("not-told"), agentBrowserSentenceText(null), agentBrowserSentenceText(undefined)]).toEqual([AGENT_BROWSER_CONTEXT, AGENT_BROWSER_CONTEXT_NOT_STARTED_BY_APP, undefined, undefined]);
     expect([isAgentBrowserSentence("fixed"), isAgentBrowserSentence("not-told"), isAgentBrowserSentence("none"), isAgentBrowserSentence(undefined)]).toEqual([true, true, false, false]);
+    // A word stands for its exact wording for good: messages are saved with the word, and are sent again as the text
+    // it stands for. If this fails, do not change the number: give the new wording a new word and keep the old one.
+    const sha = (text: string): string => createHash("sha256").update(text).digest("hex");
+    expect({ fixed: sha(agentBrowserSentenceText("fixed")!), "not-told": sha(agentBrowserSentenceText("not-told")!) }).toEqual({ fixed: "0da1e2e18bda664566fab0dca2750b51f0cc9348c9114bb76b24fc7146cfa1bd", "not-told": "f681c20946be7277bf49e4e8c013b103f18531ab951feb152e7518be92216be7" });
   });
 
   it("a message that was sent before gets the sentence it got then, whatever would be chosen now", () => {

@@ -13,7 +13,7 @@ import { promisify } from "node:util";
 import { prepareNativeExecInputWrite, NativeExecInputWitness, nativeExecInputRequestDigest, validateNativeExecInputClaim } from "./native-exec-input.js";
 import { randomBytes } from "node:crypto";
 import { runtimeFacts, type RuntimeDefaultLoginCli } from "./cli-registry.js";
-import { AGENT_BROWSER_TOOLS, agentBrowserDoorOrCancelled, removeAgentBrowserOutput, validateNativeBrowserRequest, writeAgentBrowserCopy } from "./agent-browser-link.js";
+import { AGENT_BROWSER_DENIED_TOOLS, AGENT_BROWSER_TOOLS, agentBrowserDoorOrCancelled, removeAgentBrowserOutput, validateNativeBrowserRequest, writeAgentBrowserCopy } from "./agent-browser-link.js";
 import { nativeUpdateGuard, boundNativeModelOptions, buildNativeInvocation, isNativeProviderId, nativeMcpServerConfig, nativeProvider, NATIVE_PROVIDER_IDS, parseNativeAuthResult, parseNativeModels, validateNativeMcpConnection, validateNativeModel, type NativeBrowserLaunch, type NativeMcpLaunch, type NativeModelOption, type NativeProviderDescriptor, type NativeProviderId } from "./windows-cli-providers.js";
 import { claudeDocumentedModels } from "./model-catalog-defaults.js";
 import { identityOf, parseClaudeAuthStatus, type AccountIdentity } from "./claude-auth-status.js";
@@ -580,7 +580,8 @@ async function probeNativeCli(id: NativeCliId, options: NativeProbeOptions, incl
   const row: NativeCliRow = {
     ...base, path: executable.path, version: versionText,
     authenticated, readOnlySupport, supports: { ...base.supports, execution: base.supports.execution && compatible && versionAvailable,
-      mcp:provider.supports.mcp === true && compatible && versionAvailable && (id === "codex" ? help.text.includes("--config") : ["--mcp-config","--strict-mcp-config","--allowedTools"].every(flag => help.text.includes(flag))) },
+      mcp:provider.supports.mcp === true && compatible && versionAvailable && (id === "codex" ? help.text.includes("--config") : ["--mcp-config","--strict-mcp-config","--allowedTools"].every(flag => help.text.includes(flag))),
+      ...(id === "claude-code" ? { denyTools: help.text.includes("--disallowedTools") } : {}) },
     models, modelsSource: models.length ? id === "codex" ? "cli-cache" : id === "claude-code" ? "official-catalog" : "cli-list" : "unavailable",
     ...(identity ? { identity } : {}),
     runnable: versionAvailable && compatible && provider.supports.execution && authenticated !== false,
@@ -720,7 +721,7 @@ async function workerMain(): Promise<void> {
           // Named for the clean-up before they are made, so that a failure half-way leaves nothing behind.
           createdFiles.push(join(tempDirectory!,"playwright.json"));
           const copy = writeAgentBrowserCopy(browser,tempDirectory!);
-          browserLaunch = {nodePath:process.execPath,cliPath:browser.cli,playwrightConfigPath:copy.playwrightConfigPath,configPath:mcpConfigFile!,serverName:`agend_browser_${randomBytes(6).toString("hex")}`,tools:AGENT_BROWSER_TOOLS};
+          browserLaunch = {nodePath:process.execPath,cliPath:browser.cli,playwrightConfigPath:copy.playwrightConfigPath,configPath:mcpConfigFile!,serverName:`agend_browser_${randomBytes(6).toString("hex")}`,tools:AGENT_BROWSER_TOOLS,denied:AGENT_BROWSER_DENIED_TOOLS};
         }
         if (mcp) {
           connectionFile = join(tempDirectory!,"connection.json");

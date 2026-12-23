@@ -36,7 +36,8 @@ export interface NativeProviderDescriptor {
   company: string;
   /** Executable basenames only. IDE launchers such as kiro.cmd are deliberately excluded. */
   binaryNames: readonly string[];
-  supports: { execution: boolean; resume: boolean; model: boolean; mcp?: boolean };
+  supports: { execution: boolean; resume: boolean; model: boolean; mcp?: boolean;
+    /** S-467, Claude Code only, from its help text at detection: it knows `--disallowedTools`. `false`: no agent browser for it. Absent: not looked at (a detection kept from before). */ denyTools?: boolean };
   readOnlySupport: boolean;
   permission: "os-sandbox" | "read-tools" | "native-policy";
   permissionNote: string;
@@ -125,11 +126,13 @@ export interface NativeInvocationOptions {
  * (agent-browser-link.ts); the door's secret is in that file and never in an argument here.
  */
 /** Which tools: the worker passes its fixed list (AGENT_BROWSER_TOOLS in agent-browser-link.ts); this file stays free of that import, because it also travels in the Linux runtime bundle. */
-export interface NativeBrowserLaunch { nodePath: string; cliPath: string; playwrightConfigPath: string; configPath: string; serverName: string; tools: readonly string[] }
+export interface NativeBrowserLaunch { nodePath: string; cliPath: string; playwrightConfigPath: string; configPath: string; serverName: string; tools: readonly string[];
+  /** The server's other tools, denied by name (AGENT_BROWSER_DENIED_TOOLS). Passed by the worker like `tools`. */ denied?: readonly string[] }
 function checkBrowserLaunch(value: NativeBrowserLaunch): void {
   const path = (v: unknown): v is string => typeof v === "string" && /^(?:[a-z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+)/i.test(v) && !/[\x00-\x1f\x7f"]/.test(v);
   if (![value.nodePath,value.cliPath,value.playwrightConfigPath,value.configPath].every(path) || !/[\\/]node\.exe$/i.test(value.nodePath) || !/[\\/]cli\.js$/.test(value.cliPath)
-    || !/^agend_browser_[a-f0-9]{12}$/.test(value.serverName) || !value.tools.length || value.tools.length > 32 || value.tools.some(tool => !/^browser_[a-z][a-z_]{0,47}$/.test(tool))) throw new Error("Invalid agent browser launch");
+    || !/^agend_browser_[a-f0-9]{12}$/.test(value.serverName) || !value.tools.length || value.tools.length > 32 || value.tools.some(tool => !/^browser_[a-z][a-z_]{0,47}$/.test(tool))
+    || (value.denied ?? []).length > 64 || (value.denied ?? []).some(tool => !/^browser_[a-z][a-z_]{0,47}$/.test(tool) || value.tools.includes(tool))) throw new Error("Invalid agent browser launch");
 }
 export interface NativeMcpLaunch { nodePath: string; helperPath: string; connectionPath: string; configPath: string; tools: string[]; serverName?: string }
 function checkMcpLaunch(value: NativeMcpLaunch): void {
@@ -212,6 +215,8 @@ export function buildNativeInvocation(task: NativeProviderTask, options: NativeI
       const allowed = [...(options.mcp ? options.mcp.tools.map(tool=>`mcp__${options.mcp!.serverName ?? NATIVE_MCP_SERVER}__${tool}`) : []),
         ...(browser ? browser.tools.map(tool=>`mcp__${browser.serverName}__${tool}`) : [])];
       if (options.mcp || browser) args.push("--mcp-config",(options.mcp ?? browser!).configPath,"--allowedTools",allowed.join(","));
+      // Denied by name: these leave what the model is shown. A tool on neither list is still refused, as before.
+      if (browser?.denied?.length) args.push("--disallowedTools",browser.denied.map(tool=>`mcp__${browser.serverName}__${tool}`).join(","));
       if (resume) args.push("--resume", resume);
       return { args: withModel(args), stdin: task.prompt };
     }
