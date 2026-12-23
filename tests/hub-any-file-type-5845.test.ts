@@ -53,6 +53,14 @@ it("a person's files of any type reach the agent's inbox; its answer can carry t
   await expect(w.upload(w.alex, "fake.png", Buffer.from("MZ"))).rejects.toThrow("415");
 }, 60_000);
 
+it("a name can't hide its real type: characters that reverse the text are taken out, both ways", async () => {
+  const w = await world(), trick = "invoice\u202Egpj.exe", id = await w.upload(w.alex, trick, Buffer.from("MZ"));
+  await w.post(w.alex, "look", { files: [id] });
+  expect(await w.posts.post({ agent: "notes", current: () => true }, { room: w.roomId, text: "and this", files: [w.file(`2${trick}`, "MZ"), w.file("\u2067報告.zip", "PK")], operationId: randomUUID() })).toMatchObject({ ok: true });
+  expect((await w.messages()).flatMap(m => m.files ?? []).map(f => f.name)).toEqual(["invoicegpj.exe", "2invoicegpj.exe", "報告.zip"]);
+  await expect(w.upload(w.alex, "\u202E.exe", Buffer.from("MZ"))).rejects.toThrow("400");   // nothing but a hidden name is left
+}, 60_000);
+
 it("an older Hub: the agent's answer with another type is refused with the reason, before anything is sent", async () => {
   const w = await world({ hub: CAP });
   await w.post(w.alex, "@Notes the logs please", { ask: true });

@@ -24,6 +24,10 @@ const ALLOWED: Readonly<Record<string, string>> = Object.freeze({
 });
 const IMAGE = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
 export type AttachmentTypeRefusal = "type-not-allowed" | "image-mismatch" | "empty";
+/** Characters that reverse the text after them: "invoice[U+202E]gpj.exe" reads as "invoiceexe.jpg". */
+const DIRECTION = /[\u202a-\u202e\u2066-\u2069]/g;
+/** #5845: a file's name without them, as the AgEnD chat stores its uploads (web-upload.ts), so a program can't pass for a picture. */
+export const plainFileName = (name: string): string => name.replace(DIRECTION, "").trim();
 /** #5845: what any other type is stored and served as. */
 export const DOWNLOAD_ONLY = "application/octet-stream";
 /** The type a file is stored and served as, decided by its name; an image must also carry its format's magic bytes.

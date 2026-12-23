@@ -13,7 +13,7 @@ import { constants } from "node:fs";
 import { HUB_ATTACHMENT_CHUNK, attachmentName } from "../protocol.js";
 import { HubProtocolError } from "../validation.js";
 import type { HubAttachmentChunk, HubAttachmentRef } from "../types.js";
-import { attachmentLimits, classifyAttachment, isInlineImage } from "../attachments/limits.js";
+import { attachmentLimits, classifyAttachment, plainFileName, isInlineImage } from "../attachments/limits.js";
 import { snapshotReplyFile } from "../../web-reply-files.js";
 
 const sha = (b: Buffer): string => createHash("sha256").update(b).digest("hex");
@@ -73,7 +73,7 @@ export class HubMemberFiles {
       if (!copy.ok) throw new HubFileRefusal(`${basename(path)}: ${copy.reason}`);
       let bytes: Buffer;
       try { bytes = await readFile(copy.path); } finally { await rm(copy.path, { force: true }); }
-      const name = basename(path);
+      const name = plainFileName(basename(path));
       if (!attachmentName.safeParse(name).success) throw new HubFileRefusal(`${name}: not a plain file name`);
       const kind = classifyAttachment(name, bytes.subarray(0, 64), anyType);
       if ("refused" in kind) throw new HubFileRefusal(`${name}: ${kind.refused === "type-not-allowed" ? "this Hub takes only some types until it is updated (PNG, JPEG, GIF, WebP, PDF, txt, md, csv, json, docx, xlsx, pptx, html)" : kind.refused === "image-mismatch" ? "not the image its name says" : "empty"}`);

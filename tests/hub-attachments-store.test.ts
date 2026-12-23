@@ -111,6 +111,15 @@ describe("Prism R1 on #3247: pending budgets, discarded transfers, expiry at bin
     expect(r.db.prepare("SELECT COUNT(*) AS n FROM hub_attachments").get()).toEqual({ n: 0 });
   });
 
+  it("#5845: a download-only file under a name that reverses its text is not bound, even when a Fleet sends one", () => {
+    const r = rig(), fleet = randomUUID(), room = randomUUID(), data = Buffer.from("MZ"), id = randomUUID(), digest = sha(data);
+    r.tx(() => r.store.stage(r.db, fleet, { id, offset: 0, total: data.length, sha256: digest, data }));
+    const ref = { id, name: "invoicegpj.exe", size: data.length, mime: "application/octet-stream", sha256: digest };
+    expect(() => r.tx(() => r.store.bindAnswer(r.db, [{ ...ref, name: "invoice\u202Egpj.exe" }], randomUUID(), room, fleet))).toThrow("invalid");
+    expect(() => r.tx(() => r.store.bindAnswer(r.db, [{ ...ref, mime: "text/plain" }], randomUUID(), room, fleet))).toThrow("invalid");
+    r.tx(() => r.store.bindAnswer(r.db, [ref], randomUUID(), room, fleet));
+  });
+
   it("a staged answer file binds only before its expiry (exact boundary); an identical bound retry still answers", () => {
     const r = rig(1_000_000), id = randomUUID(), fleet = randomUUID(), data = Buffer.from("a,b\n"), digest = sha(data);
     r.tx(() => r.store.stage(r.db, fleet, { id, offset: 0, total: data.length, sha256: digest, data }));
