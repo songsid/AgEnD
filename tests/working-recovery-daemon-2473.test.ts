@@ -99,7 +99,7 @@ describe("working continuation reuses the durable pane fence without a user turn
   });
   it("unproven submission is uncertain after exactly one paste/Enter", async () => {
     const f = fixture(); f.proof.mockResolvedValue("stranded");
-    const sending = f.deliver(); await vi.advanceTimersByTimeAsync(1000); await sending;
+    const sending = f.deliver(); await vi.advanceTimersByTimeAsync(5000); await sending;
     expect(f.paste).toHaveBeenCalledOnce(); expect(f.enter).toHaveBeenCalledOnce(); expect(f.outbox.get(f.row.deliveryId)?.state).toBe("uncertain");
     expect(f.daemon.getWorkingStateObservation().recoveryDeliveryId).toBeUndefined();
   });

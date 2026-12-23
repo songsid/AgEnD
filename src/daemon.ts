@@ -7443,7 +7443,14 @@ export class Daemon extends EventEmitter {
         if (!current() || !await tmux.pasteBuffer(content, { guard: current }) || !current()) return;
         await new Promise(resolve => setTimeout(resolve, NORMAL_ENTER_SETTLE_MS));
         if (!current() || !await this.sendDeliveryEnterAfterAvailability("working-recovery", current, attempt)) return;
-        const proof = await this.confirmSubmitted(signature, baseline);
+        // M-5325: the CLI draws a submit a moment after the Enter, so one look right after it proves nothing: ask for
+        // the usual window. Only the look repeats, never the key. An unproven prompt holds back the agent's next one.
+        const deadline = performance.now() + POST_ENTER_PROOF_WINDOW_MS;
+        let proof = await this.confirmSubmitted(signature, baseline, current);
+        while (proof !== "submitted" && current() && performance.now() < deadline) {
+          await new Promise(resolve => setTimeout(resolve, POST_ENTER_PROOF_POLL_MS));
+          proof = await this.confirmSubmitted(signature, baseline, current);
+        }
         const committed = this.deliveryOutbox.complete(delivery.deliveryId, this.bootId, delivery.attemptNo,
           proof === "submitted" ? "delivered" : "uncertain", "local continuation Enter attempted once; no replay");
         if (committed && proof === "submitted" && current()) {

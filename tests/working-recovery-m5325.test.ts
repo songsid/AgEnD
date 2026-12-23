@@ -264,6 +264,20 @@ describe("an earlier stop never hides a later interruption", () => {
     run(path, "run-2", [["published", { executionState: "idle" }], ["before_stop", idle]]);
     expect(run(path, "run-3", [["published", { executionState: "idle" }]]).workingRecovery.get("worker")).toBeNull();
   });
+  it.each(["admitted", "excluded"])("work cut off again after its prompt was %s is spent, and does not hide the next request", outcome => {
+    const first = { lastInputId: "first" }, one = run(undefined, "run-1", [["before_stop", first]]), path = one.path;
+    const two = run(path, "run-2", [["published", { executionState: "idle" }]]), episode = two.workingRecovery.get("worker")!;
+    if (outcome === "excluded") expect(two.settleInterruptedWork("worker", "run-2", "turn_continued")).toBe("settled");
+    else {
+      expect(two.admitWorkingRecovery(episode, "continue")).toBe(true); const row = two.claimNext("run-2", () => "d", new Set())!;
+      two.begin(row.deliveryId, "d", row.attemptNo); two.complete(row.deliveryId, "d", row.attemptNo, "uncertain"); expect(two.workingRecovery.releaseUncertain("worker")).toBe(true);
+    }
+    run(path, "run-2", [["execution", first], ["before_stop", first]]);
+    const three = run(path, "run-3", [["published", { executionState: "idle" }]]);
+    expect(three.workingRecovery.get("worker")?.outcome).toBe(outcome); expect(three.getWorkingState("worker")?.prior).toBeNull();
+    run(path, "run-3", [["execution", work], ["before_stop", work]]);
+    expect(run(path, "run-4", [["published", { executionState: "idle" }]]).workingRecovery.get("worker")).toMatchObject({ outcome: "deferred", snapshot: { observation: { lastInputId: "second" } } });
+  });
   it("an interruption nobody has dealt with yet is kept over a later one, and its continuation marker goes on", () => {
     const path = run(undefined, "run-1", [["before_stop", { ...work, lastInputId: "first" }]]).path;
     expect(run(path, "run-2", [["execution", work], ["before_stop", work]]).getWorkingState("worker")?.prior?.observation.lastInputId).toBe("first");
@@ -345,6 +359,44 @@ describe("typing it", () => {
     const next = store("run-2", f.outbox.path); next.recoverForBoot("run-2");
     expect(next.claimNext("run-2", () => "d2", new Set())).toBeUndefined(); expect(next.expireStale()).toBe(0);
     expect(next.admitWorkingRecovery(next.workingRecovery.get("worker")!, "again")).toBe(false);
+  });
+  // The real judge on real-shaped screens: the CLI draws the submit only a moment after the Enter.
+  const late = async (backendName: string, backend: Record<string, unknown>, frames: (looks: number) => string) => {
+    const f = writer(backendName, backend, "READY"); delete f.d.confirmSubmitted; let entered = false, looks = 0;
+    f.d.tmux.sendSpecialKey = vi.fn(async () => { entered = true; return true; });
+    f.d.tmux.capturePane = vi.fn(async () => entered ? frames(looks++) : "\u203a \nREADY");
+    const p = f.d.deliverWorkingRecovery("continue", f.row, () => true); await vi.advanceTimersByTimeAsync(6_000); await p;
+    return f;
+  };
+  it.each([
+    ["codex", { isDeliveryInputReadyPane: () => true, getBottomReadyPattern: () => /\u203a /m }],
+    ["grok", { readInputRow: () => ({ text: "", collapsedPastes: 0 }) }],
+  ])("%s: a submit drawn late is still proof, from looking again and not from another Enter", async (name, backend) => {
+    const f = await late(name, backend, n => n < 4 ? "\u203a \nREADY" : "\u203a continue\nworking on it\n\u203a \nREADY");
+    expect(f.outbox.get(f.row.deliveryId)?.state).toBe("delivered"); expect(f.d.tmux.sendSpecialKey).toHaveBeenCalledOnce();
+    expect(f.d.tmux.pasteBuffer).toHaveBeenCalledOnce();
+    expect(f.d.getWorkingStateObservation().recoveryDeliveryId).toBe(f.row.deliveryId);
+  });
+  it("a submit that never shows stays uncertain after the window, with one Enter", async () => {
+    const f = await late("grok", { readInputRow: () => ({ text: "", collapsedPastes: 0 }) }, () => "\u203a \nREADY");
+    expect(f.outbox.get(f.row.deliveryId)?.state).toBe("uncertain"); expect(f.d.tmux.sendSpecialKey).toHaveBeenCalledOnce();
+    expect(f.d.getWorkingStateObservation().recoveryDeliveryId).toBeUndefined();
+  });
+  it("stops looking, and proves nothing, once the agent is another launch", async () => {
+    let f: any; f = writer("grok", { readInputRow: () => ({ text: "", collapsedPastes: 0 }) }, "READY"); let looks = 0;
+    f.d.confirmSubmitted = vi.fn(async () => { looks++; f.d.deliveryEpoch++; return "unproven"; });
+    const p = f.d.deliverWorkingRecovery("continue", f.row, () => true); await vi.advanceTimersByTimeAsync(6_000); await p;
+    expect(looks).toBe(1); expect(f.outbox.get(f.row.deliveryId)?.state).toBe("uncertain");
+  });
+  it.each([["the same task", "r1"], ["a new request", "r2"]])("a proven prompt never holds back the next one: cut off again on %s, it is told again", async (_, input) => {
+    const f = writer("codex", { isDeliveryInputReadyPane: () => true }, "READY"); await f.send();
+    const marker = f.d.getWorkingStateObservation().recoveryDeliveryId; expect(marker).toBe(f.row.deliveryId);
+    const { managerBootId: _boot, ...s } = snap({ lastInputId: input, recoveryDeliveryId: marker }, { reason: "execution" }); void _boot;
+    f.outbox.observeWorkingState("worker", s);
+    const next = store("run-2", f.outbox.path); next.recoverForBoot("run-2");
+    next.workingRecovery.discover("worker", next.observeWorkingState("worker", { ...s, reason: "published", observation: { ...s.observation, executionState: "idle" } })!.prior!);
+    expect(next.workingRecovery.get("worker")).toMatchObject({ outcome: "deferred", deliveryId: null });
+    expect(next.admitWorkingRecovery(next.workingRecovery.get("worker")!, "again")).toBe(true);
   });
   it("never wakes a paused agent", async () => {
     const f = writer("opencode", {}, "READY"); f.d.pauseWakeState = "paused"; await f.send();

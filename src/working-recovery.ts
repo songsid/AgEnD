@@ -204,7 +204,9 @@ export class WorkingRecoveryStore {
           this.db.prepare("UPDATE working_recovery_episodes SET episode_group=? WHERE instance_name=? AND episode_key=?")
             .run(group, instance, key);
         }
-        if (current.outcome === "excluded") this.clearPrior(current);
+        // Decided already, and cut off again on the same work: this record is spent too, and must not keep the next
+        // interruption from being recorded. It is another run's copy, so it is matched on itself, not on the episode's.
+        if (current.outcome !== "deferred") this.clearPrior({ instance, snapshot });
         return;
       }
       // An admitted/uncertain delivery is owned by the outbox, never replaced by a new candidate.
@@ -216,7 +218,7 @@ export class WorkingRecoveryStore {
       this.db.prepare(`INSERT OR REPLACE INTO working_recovery_episodes VALUES(?,?,?,?,?,?,NULL)`)
         .run(instance, key, group, JSON.stringify(snapshot), receipt?.outcome ?? "deferred", receipt?.reason ?? "awaiting_stability");
       // Already decided under this key: the snapshot is spent, and must not keep the next interruption from being recorded.
-      if (receipt) this.clearPrior(this.get(instance)!);
+      if (receipt) this.clearPrior({ instance, snapshot });
     })();
   }
   /**
@@ -289,7 +291,7 @@ export class WorkingRecoveryStore {
   list(): RecoveryEpisode[] {
     return (this.db.prepare("SELECT instance_name FROM working_recovery_episodes ORDER BY instance_name").all() as Array<{ instance_name: string }>).map(r => this.get(r.instance_name)!);
   }
-  private clearPrior(episode: RecoveryEpisode): void {
+  private clearPrior(episode: Pick<RecoveryEpisode, "instance" | "snapshot">): void {
     this.db.prepare("UPDATE working_state_journal SET prior_json=NULL WHERE instance_name=? AND prior_json=?")
       .run(episode.instance, JSON.stringify(episode.snapshot));
   }
