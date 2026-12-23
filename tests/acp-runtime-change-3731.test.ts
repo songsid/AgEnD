@@ -94,10 +94,10 @@ describe("a switch whose result would not load is refused before anything is sto
   await expect(h.service.change("agent-1",h.input(),()=>true)).rejects.toThrow(/nothing was changed/);
   expect(h.save).not.toHaveBeenCalled();expect(h.stopped).not.toHaveBeenCalled();expect(h.discard).toHaveBeenCalled();
  });
- it("a named account with acp is no longer refused (AGEND-279)",async()=>{
+ it("a named account with acp is refused in v1",async()=>{
   const h=host({backend:"grok",cli_adapter:"acp",backend_options:{grok:{credential_profile:"work"}}});
-  await h.service.change("agent-1",h.input(),()=>true);
-  expect(h.save).toHaveBeenCalledOnce();
+  await expect(h.service.change("agent-1",h.input(),()=>true)).rejects.toThrow(/credential_profile|named account/i);
+  expect(h.save).not.toHaveBeenCalled();expect(h.discard).toHaveBeenCalled();
  });
  it("a result that loads is saved",async()=>{
   const h=host({backend:"antigravity"});

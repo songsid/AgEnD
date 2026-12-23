@@ -150,18 +150,18 @@ describe("the mode badge", () => {
 });
 
 describe("the confirmation before a switch", () => {
-  it("says the terminal screen is lost going to ACP, and what goes away coming back", async () => {
+  it("says switching starts a new conversation and does not carry over across modes", async () => {
     const { confirmStore } = await import("/assets/ui-confirm.js");
     const toAcp = A.confirmModeSwitch("web-dev", "acp");
     const first = confirmStore.get().queue[0];
-    expect(first.message).toMatch(/web-dev will restart in ACP mode.*terminal screen will be lost.*depends on the CLI/);
+    expect(first.message).toMatch(/web-dev will restart in ACP mode and start a new conversation.*not carried over across modes.*terminal screen will be lost/);
     expect(first.confirmLabel).toBe("Switch and restart");
     const { answerConfirm } = await import("/assets/ui-confirm.js");
     answerConfirm(first.id, true);
     expect(await toAcp).toBe(true);
     const toTmux = A.confirmModeSwitch("web-dev", "tmux");
     const second = confirmStore.get().queue[0];
-    expect(second.message).toMatch(/restart in a terminal.*[Ll]ive thinking and permission buttons go away and a terminal appears.*depends on the CLI/);
+    expect(second.message).toMatch(/restart in terminal mode \(tmux\) and start a new conversation.*not carried over across modes.*Live thinking and permission buttons will go away/);
     answerConfirm(second.id, false);
     expect(await toTmux).toBe(false);
   });
@@ -413,6 +413,16 @@ describe("the sidebar", () => {
     expect(by("plain").querySelector(".mode-badge")).toBeNull();
     expect(by("plain").getAttribute("title")).not.toContain("Mode:");
   });
+  it("an ACP agent with unverified behaviours shows the unverified badge in the sidebar and ModeBadge, with safe-path details in its tooltip", async () => {
+    stepAnswers = [ON()];
+    const pg = await logApp([live("agy", { acp_cli_version: "1.9.0", acp_unverified: ["ownTool", "cancelAfterLoad"] })]);
+    const rows = pg.root.querySelectorAll("#instanceList a.inst");
+    const agy = rows.find((a: any) => a.getAttribute("href").endsWith("/agy")) as any;
+    const badge = agy.querySelector(".mode-badge.unverified");
+    expect(text(badge)).toBe("ACP · unverified");
+    expect(badge.getAttribute("title")).toContain("1.9.0");
+    expect(badge.getAttribute("title")).toContain("ownTool");
+  });
 });
 
 describe("View of an agent with no terminal", () => {
@@ -437,16 +447,25 @@ describe("View of an agent with no terminal", () => {
     await settle(10);
     return pg;
   }
-  it("pane_view false: no pane is ever read; the page says why and points to the Log", async () => {
+  it("pane_view false: no pane is ever read; the page says why and guides to Chat and the Log", async () => {
     const pg = await viewOf({});
     expect(calls.filter(c => c.url.startsWith("/api/pane/"))).toEqual([]);
     expect(pg.root.querySelector(".v-term")).toBeNull();
-    expect(text(pg.root.querySelector(".v-nopane .note"))).toMatch(/runs over ACP, so it has no terminal to show.*Log/);
-    expect(pg.root.querySelector(".v-nopane a")?.getAttribute("href")).toBe("/settings/web-dashboard");
+    expect(text(pg.root.querySelector(".v-nopane .note"))).toMatch(/runs over ACP, so it has no terminal to show.*Chat and the Log/);
+    expect(pg.root.querySelectorAll(".v-nopane a").map((a: any) => a.getAttribute("href"))).toEqual(["/ui/chat/agy", "/settings/web-dashboard"]);
   });
-  it("with the Log tab on, the link goes to the agent's Log", async () => {
+  it("with the Log tab on, the links go to the agent's Chat and Log", async () => {
     const pg = await viewOf({}, { logTab: "1" });
-    expect(pg.root.querySelector(".v-nopane a")?.getAttribute("href")).toBe("/ui/log/agy");
+    expect(pg.root.querySelectorAll(".v-nopane a").map((a: any) => a.getAttribute("href"))).toEqual(["/ui/chat/agy", "/ui/log/agy"]);
+  });
+  it("Needs you awaiting label and chat tour do not assume a terminal", async () => {
+    const { readFileSync } = await import("node:fs");
+    const needsJs = readFileSync("src/ui/panel-needs.js", "utf8");
+    expect(needsJs).not.toContain("At its terminal");
+    expect(needsJs).not.toContain("在終端機上");
+    const chatStr = readFileSync("src/ui/shared/chat-strings.js", "utf8");
+    expect(chatStr).not.toContain("waiting on its terminal");
+    expect(chatStr).not.toContain("在終端機上等你");
   });
   it("a terminal agent's View still reads its pane", async () => {
     const pg = await viewOf({ cli_adapter: "tmux", pane_view: true });

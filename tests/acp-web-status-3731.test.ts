@@ -53,6 +53,23 @@ describe("adapterUiView", () => {
     // An unbound runner is a tmux daemon: the configuration decides.
     expect(adapterUiView(new EventEmitter() as never, {}).pane_view).toBe(true);
   });
+  it("a running ACP adapter reports acp_cli_version and acp_unverified (empty when verified, listed when unverified)", () => {
+    const makeAcp = (version: string | null, unverified: string[], process = "running") => {
+      const runner = new EventEmitter() as any;
+      bindAdapter({
+        id: "acp", runner, capabilities: { ...tmuxCapabilities("grok"), paneView: false },
+        agentVersion: version, unverifiedBehaviours: () => unverified, health: () => ({ process }),
+      } as never);
+      return runner;
+    };
+    expect(adapterUiView(makeAcp("1.9.0", ["ownTool", "cancelAfterLoad"]), { cli_adapter: "acp" }))
+      .toEqual({ cli_adapter: "acp", pane_view: false, skip_permissions: true, acp_cli_version: "1.9.0", acp_unverified: ["ownTool", "cancelAfterLoad"] });
+    expect(adapterUiView(makeAcp("1.0.92", []), { cli_adapter: "acp" }))
+      .toEqual({ cli_adapter: "acp", pane_view: false, skip_permissions: true, acp_cli_version: "1.0.92", acp_unverified: [] });
+    // Stopped ACP adapter does not report stale version info.
+    expect(adapterUiView(makeAcp("1.9.0", ["ownTool"], "stopped"), { cli_adapter: "acp" }))
+      .toEqual({ cli_adapter: "acp", pane_view: false, skip_permissions: true });
+  });
 });
 
 describe("getUiStatus", () => {
@@ -82,6 +99,23 @@ describe("getUiStatus", () => {
     vi.spyOn(fm, "getInstanceStatus").mockReturnValue("running");
     const [room] = (fm.getUiStatus() as { instances: Array<Record<string, unknown>> }).instances;
     expect(room).toMatchObject({ name: "room-1", cli_adapter: "tmux", pane_view: true });
+  });
+  it("a sub-topic ACP child carries cli_adapter, pane_view: false and reported context_pct in getUiStatus", () => {
+    const dir = mkdtempSync(join(tmpdir(), "agend-3731-subtopic-")); dirs.push(dir);
+    const fm = new FleetManager(dir) as any;
+    fm.fleetConfig = { defaults: {}, instances: {
+      parent: { working_directory: dir, backend: "grok", cli_adapter: "acp" },
+      "parent-sub1": { working_directory: dir, backend: "grok", cli_adapter: "acp", sub_topic: { parent: "parent", title: "Investigate", state: "active", created_at: "2026-12-23T00:00:00Z" } },
+    } };
+    fm.classicChannels = { getAll: () => [], getChannelIdByInstance: () => undefined, getBackendByInstance: () => "claude-code", getModel: () => undefined };
+    const childRunner = Object.assign(new EventEmitter(), { contextReport: () => ({ context: 42, tokenRatio: { usedLabel: "107K", totalLabel: "256K", percentage: 42 } }) });
+    bindAdapter({ id: "acp", runner: childRunner, capabilities: { ...tmuxCapabilities("grok"), paneView: false, contextUsage: true }, agentVersion: "1.9.0", unverifiedBehaviours: () => ["ownTool"], health: () => ({ process: "running" }) } as never);
+    fm.lifecycle.daemons.set("parent-sub1", childRunner);
+    vi.spyOn(fm, "getInstanceStatus").mockReturnValue("running");
+    const rows = new Map((fm.getUiStatus() as { instances: Array<Record<string, unknown>> }).instances.map(i => [i.name as string, i]));
+    expect(rows.get("parent-sub1")).toMatchObject({
+      cli_adapter: "acp", pane_view: false, context_pct: 42, acp_cli_version: "1.9.0", acp_unverified: ["ownTool"],
+    });
   });
 });
 

@@ -1,0 +1,219 @@
+/**
+ * #3731 (PR D): ACP live Log / chat activity feed, admin-only thinking and permission options, sub-topic child live feed,
+ * no-terminal Log wording, and "unverified version" never entering Needs you (only below-floor refusals do).
+ */
+import { EventEmitter } from "node:events";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { h, page, settle, type AppPage } from "./helpers/app-harness.js";
+import { installDom } from "./helpers/mini-dom.js";
+import { AcpStepStore } from "../src/adapters/acp/steps.js";
+import { bindAdapter } from "../src/adapters/registry.js";
+import { handleWebRequest } from "../src/web-api.js";
+import { bindGuestRequest } from "../src/web-guest-access.js";
+import { bindGatewayRequest } from "../src/web-request-context.js";
+import { deriveNeedsYou } from "../src/needs-you.js";
+import { tmuxCapabilities } from "../src/adapters/tmux-adapter.js";
+
+const dirs: string[] = [];
+const tmpDir = (prefix: string) => { const d = mkdtempSync(join(tmpdir(), prefix)); dirs.push(d); return d; };
+
+let logp: any, appStore: any;
+let stepAnswer: unknown = {};
+const mounted: AppPage[] = [];
+
+async function fakeFetch(url: string) {
+  const body = url.startsWith("/ui/steps") ? stepAnswer : {};
+  return { ok: true, status: 200, json: async () => structuredClone(body), text: async () => JSON.stringify(body) };
+}
+beforeAll(async () => {
+  // @ts-expect-error — a JS module of the app, with no types
+  await import("../src/ui/chat-render.js");
+  const base = installDom({ storage: { agend_tour_done: "1" } });
+  (globalThis as any).fetch = fakeFetch;
+  logp = await import("/ui/js/panel-log.js");
+  ({ appStore } = await import("/assets/app-store.js"));
+  base.restore();
+});
+afterEach(async () => { for (const p of mounted.splice(0)) { await p.unmount(); p.restore(); } for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); vi.unstubAllEnvs(); });
+
+const text = (el: any) => (el ? el.textContent.replace(/\s+/g, " ").trim() : null);
+const row = (o: Record<string, unknown> = {}) => ({ name: "agy", status: "stopped", backend: "opencode", model: "m", context_pct: 0, tags: [], execution_state: "idle", ...o });
+async function logApp(instances: unknown[]) {
+  const pg = page({ url: "http://127.0.0.1:19280/ui/log/agy", storage: { agend_tour_done: "1" } });
+  mounted.push(pg);
+  (globalThis as any).fetch = fakeFetch;
+  const { startRouter } = await import("/assets/app-nav.js");
+  const { applyStatus } = await import("/assets/app-store.js");
+  const { Shell } = await import("/assets/app-shell.js");
+  startRouter(pg.window);
+  applyStatus({ instances });
+  appStore.set({ streamOn: () => () => {} });
+  const stub = (n: string) => [n, { Component: () => h("div", {}, n) }] as const;
+  await pg.mount(h(Shell, { panels: new Map<string, unknown>([["log", { load: async () => logp.LogPanel }], stub("chat"), stub("view"), stub("details"), stub("fleet"), stub("settings"), stub("needs")]), onNewInstance() {} }));
+  await settle(8);
+  return pg;
+}
+
+describe("the page", () => {
+  const UNSUPPORTED = { enabled: true, instance: "agy", backend: "opencode", supported: false, reason: "unsupported", steps: [], events: [], before: null, after: null, ev: 0 };
+  it("an agent with a pane keeps the sentence that points at the View", async () => {
+    stepAnswer = UNSUPPORTED;
+    const pg = await logApp([row({ cli_adapter: "tmux", pane_view: true })]);
+    expect(text(pg.root.querySelector(".p-log .log-why"))).toContain("opencode has no transcript AgEnD can read, so this Log shows fleet events only. View shows its screen.");
+  });
+  it("an agent without a pane (ACP) is not sent to the View", async () => {
+    stepAnswer = UNSUPPORTED;
+    const pg = await logApp([row({ cli_adapter: "acp", pane_view: false })]);
+    const why = text(pg.root.querySelector(".p-log .log-why"));
+    expect(why).toContain("opencode has no transcript AgEnD can read, so this Log shows fleet events only.");
+    expect(why).not.toMatch(/View/);
+  });
+});
+
+describe("the server, for an ACP agent that is not running", () => {
+  async function fleet(instances: Record<string, unknown>, defaults: Record<string, unknown> = {}, web: Record<string, unknown> = { log_tab: true }) {
+    const dir = tmpDir("agend-3731-log-");
+    vi.stubEnv("AGEND_HOME", dir);
+    const { FleetManager } = await import("../src/fleet-manager.js");
+    const fm = new FleetManager(dir) as any;
+    clearInterval(fm.sessionPruneTimer);
+    fm.fleetConfig = { defaults, instances, web };
+    return fm;
+  }
+  it("says it is not running, never 'unsupported' and never a stale transcript", async () => {
+    const fm = await fleet({ g: { working_directory: "/w/g", backend: "grok", cli_adapter: "acp" }, a: { working_directory: "/w/a", backend: "antigravity", cli_adapter: "acp" } });
+    expect(fm.logSource("g")).toEqual({ backend: "grok", path: null, format: null, reason: "not_running" });
+    expect(fm.logSource("a")).toEqual({ backend: "antigravity", path: null, format: null, reason: "not_running" });
+    expect(await fm.logSteps("g", {})).toMatchObject({ enabled: true, supported: false, reason: "not_running", steps: [] });
+  }, 30_000);
+  it("also when the mode comes from the defaults", async () => {
+    const fm = await fleet({ g: { working_directory: "/w/g", backend: "grok" } }, { cli_adapter: "acp" });
+    expect(fm.logSource("g").reason).toBe("not_running");
+  });
+  it("a terminal grok instance is read as before", async () => {
+    const fm = await fleet({ g: { working_directory: "/w/g", backend: "grok" } });
+    expect(fm.logSource("g")).toMatchObject({ backend: "grok", format: "grok", reason: "no_transcript" });
+  });
+
+  function callSteps(fm: any, query: string, opts: { admin?: boolean; guest?: boolean; gateway?: boolean } = {}) {
+    const token = "t".repeat(48);
+    const headers: Record<string, string> = { host: "127.0.0.1:19280" };
+    if (opts.gateway) headers["cookie"] = "__Host-agend_session=gw-sess-1";
+    else headers["x-agend-token"] = token;
+    const req = Object.assign(new EventEmitter(), { method: "GET", url: `/ui/steps?${query}`, headers, socket: { remoteAddress: "127.0.0.1", destroy() {} } }) as any;
+    if (opts.guest) bindGuestRequest(req, { sessionId: "g1", accountId: "u1", adapterId: "tg", name: "Guest", instances: new Set(["g", "g-sub1"]), chat: true } as any);
+    if (opts.gateway) bindGatewayRequest(req, { exposureId: "exp-1", surface: "public_link", isCurrent: () => true } as any);
+    let status = 0, body = "";
+    const done = new Promise<void>(resolve => {
+      const res = Object.assign(new EventEmitter(), {
+        headersSent: false, destroyed: false, setHeader() {}, getHeader() { return undefined; },
+        writeHead(c: number) { status = c; this.headersSent = true; },
+        end(t = "") { body = String(t); resolve(); }, write() { return true; },
+      });
+      const ctx = {
+        webToken: token,
+        webSessions: { authenticate: (c: string) => c === "gw-sess-1" ? { id: "s1", surface: "public_link", exposureId: "exp-1", role: "admin" } : null },
+        fleetConfig: fm.fleetConfig,
+        logger: { info() {}, debug() {}, error() {}, warn() {} },
+        logSteps: (n: string, q: any) => fm.logSteps(n, q),
+        logStepsAsAdmin: (n: string, q: any) => fm.logStepsAsAdmin(n, q),
+      };
+      handleWebRequest(req, res as never, new URL(`/ui/steps?${query}`, "http://127.0.0.1:19280"), ctx as never);
+    });
+    return done.then(() => ({ status, json: JSON.parse(body || "null") }));
+  }
+
+  it("live ACP feed serves thinking and permission options to a local admin only; guests and non-admins never see thinking or options; sub-topic children share the same feed", async () => {
+    const fm = await fleet(
+      {
+        g: { working_directory: "/w/g", backend: "grok", cli_adapter: "acp", tool_progress: "standard" },
+        "g-sub1": { working_directory: "/w/g", backend: "grok", cli_adapter: "acp", tool_progress: "standard", sub_topic: { parent: "g", title: "Sub", state: "active", created_at: "2026-12-23T00:00:00Z" } },
+      },
+      {},
+      { log_tab: true, log_thinking: true },
+    );
+    const wireRunner = (name: string) => {
+      const store = new AcpStepStore(tmpDir(`agend-3731-steps-${name}-`));
+      store.beginTurn("1", "check status");
+      store.apply({ kind: "thought", text: "Private chain of thought" });
+      store.apply({ kind: "tool", id: "c1", title: "ls", toolKind: "execute", status: "completed", rawInput: { command: "ls" }, rawOutput: "ok" });
+      store.apply({ kind: "permission", requestId: "r1", tool: { title: "bash", rawInput: { command: "rm -rf build" } }, options: [{ id: "allow", name: "Allow", kind: "allow_once" }, { id: "deny", name: "Deny", kind: "reject_once" }] });
+      const runner = Object.assign(new EventEmitter(), {
+        liveSteps: { key: "12345-67890", snapshot: (a: any, o: any) => store.snapshot(a, o), subscribe: (l: any) => store.onChange(l) },
+      });
+      bindAdapter({ id: "acp", runner, capabilities: { ...tmuxCapabilities("grok"), paneView: false, liveThought: true } } as never);
+      fm.lifecycle.daemons.set(name, runner);
+    };
+    wireRunner("g");
+    wireRunner("g-sub1");
+
+    // 1. Local admin gets thinking + tool + permission options (with live key accepted)
+    const adminRes = await callSteps(fm, "instance=g&thinking=1&key=12345-67890", { admin: true });
+    expect(adminRes.status).toBe(200);
+    expect(adminRes.json.supported).toBe(true);
+    expect(adminRes.json.steps.some((s: any) => s.kind === "thinking" && s.body === "Private chain of thought")).toBe(true);
+    const adminPerm = adminRes.json.steps.find((s: any) => s.kind === "permission");
+    expect(adminPerm?.options?.length).toBeGreaterThan(0);
+
+    // 2. Non-admin (guest): chat=1 refused 403; Log tab never leaks thinking or permission options
+    const guestChat = await callSteps(fm, "instance=g&chat=1&thinking=1", { guest: true });
+    expect(guestChat.status).toBe(403);
+    const nonAdminLog = await callSteps(fm, "instance=g&thinking=1", { guest: true });
+    expect(nonAdminLog.status).toBe(200);
+    expect(nonAdminLog.json.steps.some((s: any) => s.kind === "thinking")).toBe(false);
+    const nonAdminPerm = nonAdminLog.json.steps.find((s: any) => s.kind === "permission");
+    expect(nonAdminPerm).toBeDefined();
+    expect(nonAdminPerm.options).toBeUndefined();
+
+    // 3. Public-link (gateway) admin: permission options are stripped (POST /ui/permission refuses gateway requests)
+    const gwRes = await callSteps(fm, "instance=g&thinking=1", { admin: true, gateway: true });
+    expect(gwRes.status).toBe(200);
+    expect(gwRes.json.steps.find((s: any) => s.kind === "permission")?.options).toBeUndefined();
+
+    // 4. Sub-topic ACP child uses the exact same live feed in its own sub-chat
+    const subRes = await callSteps(fm, "instance=g-sub1&chat=1&thinking=1", { admin: true });
+    expect(subRes.status).toBe(200);
+    expect(subRes.json.steps.some((s: any) => s.kind === "thinking" && s.body === "Private chain of thought")).toBe(true);
+    expect(subRes.json.steps.some((s: any) => s.kind === "tool")).toBe(true);
+  }, 30_000);
+});
+
+describe("unverified ACP CLI version vs Needs you (§3.2, must-fix 4)", () => {
+  it("a running ACP agent on an unverified CLI version produces zero Needs you items; only a start refusal enters Needs you", async () => {
+    const dir = tmpDir("agend-3731-ny-");
+    vi.stubEnv("AGEND_HOME", dir);
+    const { FleetManager } = await import("../src/fleet-manager.js");
+    const fm = new FleetManager(dir) as any;
+    clearInterval(fm.sessionPruneTimer);
+    fm.fleetConfig = { defaults: {}, instances: { "grok-acp": { working_directory: dir, backend: "grok", cli_adapter: "acp" } } };
+    fm.classicChannels = { getAll: () => [], getChannelIdByInstance: () => undefined, getBackendByInstance: () => "claude-code", getModel: () => undefined };
+    const runner = Object.assign(new EventEmitter(), {
+      getProcessStatus: () => "running",
+      getInteractionSnapshot: () => ({ state: "idle", kind: null, owner: null, episode: null }),
+    });
+    bindAdapter({
+      id: "acp", runner, capabilities: { ...tmuxCapabilities("grok"), paneView: false },
+      agentVersion: "1.9.0", unverifiedBehaviours: () => ["ownTool", "cancelAfterLoad"], health: () => ({ process: "running" }),
+    } as never);
+    fm.lifecycle.daemons.set("grok-acp", runner);
+    vi.spyOn(fm, "getInstanceStatus").mockReturnValue("running");
+    // Status frame carries the unverified badge info...
+    const statusRow = (fm.getUiStatus() as { instances: Array<Record<string, unknown>> }).instances.find(i => i.name === "grok-acp");
+    expect(statusRow).toMatchObject({ acp_cli_version: "1.9.0", acp_unverified: ["ownTool", "cancelAfterLoad"] });
+    // ...while Needs you has ZERO items for this running unverified agent
+    const runningNeeds = deriveNeedsYou({ prompts: [], instances: [{ name: "grok-acp", state: "running" }], deliveries: [], ownerOf: () => undefined });
+    expect(runningNeeds).toEqual([]);
+    // Conversely, a refused start / missing CLI enters Needs you
+    const refusedNeeds = deriveNeedsYou({
+      prompts: [],
+      instances: [{ name: "grok-acp", backendMissing: { backend: "grok", binary: "grok", since: 1_000, fix: "upgrade grok to 1.0.77+" } }],
+      deliveries: [],
+      ownerOf: () => undefined,
+    });
+    expect(refusedNeeds).toHaveLength(1);
+    expect(refusedNeeds[0]).toMatchObject({ instance: "grok-acp", reason: "backend_missing" });
+  }, 30_000);
+});

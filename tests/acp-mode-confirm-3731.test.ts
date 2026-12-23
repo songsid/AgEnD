@@ -149,7 +149,7 @@ describe.each([
     const { save } = await pick("tmux");
     await save();
     const message = await answer(false);
-    expect(message).toMatch(/restart in a terminal/);
+    expect(message).toMatch(/restart in terminal mode \(tmux\) and start a new conversation/);
     expect(patches()).toHaveLength(0);
     await save();
     await answer(true);
