@@ -13,7 +13,7 @@ const RETRY_MS = 5_000;
 type Internals = {
   registeredWindows: Set<string>; registrationTokens: Map<string, number>; lostWindows: Map<string, unknown>; paneToWindow: Map<string, string>;
   resolveRetries: Map<string, unknown>; mono: () => number; attachment: { retired: boolean } | null;
-  resolvePanes(windowIds: readonly string[]): Promise<void>; resetPaneObservations(): void;
+  resolvePanes(windowIds: readonly string[]): Promise<void>; resetPaneObservations(): void; parseLine(line: string): void;
 };
 const clients: TmuxControlClient[] = [];
 const range = (n: number, from = 1) => Array.from({ length: n }, (_, i) => i + from);
@@ -78,7 +78,8 @@ describe("one question for all windows", () => {
     await t.reconnect();
     expect(t.known()).toEqual([1, 2, 4]);
     await vi.advanceTimersByTimeAsync(RETRY_MS * 4);
-    expect(t.queries.slice(1)).toEqual(Array(2).fill({ kind: "pane", session: "audit-session", window: "@3", field: "id" }));
+    // Left out of the list, it is asked for by itself at once, and twice more: three times tmux says it isn't there.
+    expect(t.queries.slice(1)).toEqual(Array(3).fill({ kind: "pane", session: "audit-session", window: "@3", field: "id" }));
     expect([...t.internals.lostWindows.keys()]).toEqual(["@3"]);
     expect([t.internals.registeredWindows.has("@3"), vi.getTimerCount()]).toEqual([false, 0]);
   });
@@ -88,6 +89,49 @@ describe("one question for all windows", () => {
     t.register([1, 2]);
     await t.reconnect();
     expect([...t.internals.paneToWindow]).toEqual([["%7", "@1"], ["%9", "@2"]]);
+  });
+
+  it("a window the list left out, and which has two panes, is known by its first one, so its output counts", async () => {
+    const t = client(q => q.kind === "panes" ? list([1, 3]) : "%7\n%8\n");
+    t.register([1, 2, 3]);
+    await t.reconnect();
+    expect(t.internals.paneToWindow.get("%7")).toBe("@2");
+    expect([...t.internals.paneToWindow.keys()].every(id => /^%\d+$/.test(id)), "never a whole list as one pane").toBe(true);
+    await vi.advanceTimersByTimeAsync(10_000);                        // long past the grace after the reconnect
+    expect(t.c.isIdle("@2")).toBe(true);
+    t.internals.parseLine("%output %7 working");
+    expect(t.c.isIdle("@2"), "it is printing").toBe(false);
+  });
+
+  it("a lost window that comes back with two panes is known by its first one too", async () => {
+    const t = client((_q, call) => call <= 3 ? failed("command") : "%7\n%8\n");
+    t.register([2]);
+    await t.reconnect(); await vi.advanceTimersByTimeAsync(RETRY_MS * 2);
+    expect([...t.internals.lostWindows.keys()]).toEqual(["@2"]);
+    await vi.advanceTimersByTimeAsync(RETRY_MS + 1);
+    t.c.isIdle("@2"); await vi.advanceTimersByTimeAsync(0);           // the question that tries a lost window again
+    expect([...t.internals.paneToWindow]).toEqual([["%7", "@2"]]);
+    await vi.advanceTimersByTimeAsync(5_000); t.internals.parseLine("%output %7 working");
+    expect(t.c.isIdle("@2")).toBe(false);
+  });
+
+  it.each([["empty", "\n"], ["malformed", "no windows here\n%7\n"], ["a session-level command error", failed("command")], ["a full queue", failed("limit")]] as const)
+  ("answers that prove nothing (%s) never drop a window, however many: the next good one names them all, with nobody asking", async (_name, answer) => {
+    const t = client((_q, call) => call <= 5 ? answer : list([1, 2, 3]));
+    t.register([1, 2, 3]);
+    await t.reconnect(); await vi.advanceTimersByTimeAsync(RETRY_MS * 4);
+    expect([t.known(), t.internals.lostWindows.size, t.internals.registeredWindows.size]).toEqual([[], 0, 3]);
+    await vi.advanceTimersByTimeAsync(RETRY_MS);
+    expect(t.known()).toEqual([1, 2, 3]);
+    expect(t.queries).toEqual(Array(6).fill({ kind: "panes", session: "audit-session" }));
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("a live window left out of three lists is not dropped: its own lookup finds it", async () => {
+    const t = client(q => q.kind === "panes" ? list([1, 3]) : "%502\n");
+    t.register([1, 2, 3]);
+    for (let i = 0; i < 3; i++) await t.reconnect();
+    expect([t.known(), t.internals.lostWindows.size]).toEqual([[1, 2, 3], 0]);
   });
 
   it("an answer that comes late counts only for windows still registered as asked, and for the same connection", async () => {

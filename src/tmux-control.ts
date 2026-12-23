@@ -76,6 +76,12 @@ const RECONNECT_MS = 2_000;
  */
 const CONTROL_DRAIN_MS = 10_000;
 
+/** A window's own list of panes, one id per line: its first. A split window's whole list must never pass for one id. */
+function firstPane(output: string): string | null {
+  for (const line of output.split("\n")) if (/^%\d+$/.test(line.trim())) return line.trim();
+  return null;
+}
+
 /**
  * Persistent tmux control mode client that monitors %output events
  * to detect per-pane idle state. One instance per tmux session.
@@ -260,35 +266,53 @@ export class TmuxControlClient extends EventEmitter implements TmuxReadPort, Pan
    * asked for again after LOST_WINDOW_RETRY_MS while it is registered on this same attachment.
    */
   private async resolvePanes(windowIds: readonly string[]): Promise<void> {
-    const owner = this.attachment;
-    const asked = windowIds.filter(id => this.registeredWindows.has(id)).map(id => ({ id, token: this.registrationTokens.get(id) }));
-    if (!asked.length) return;
-    const one = asked.length === 1 ? asked[0]!.id : null;
-    /** Still registered as asked, and this attachment may still commit what it learned. */
-    const current = () => this.stopped || !this.admissible(owner) ? []
-      : asked.filter(w => this.registeredWindows.has(w.id) && this.registrationTokens.get(w.id) === w.token).map(w => w.id);
-    try {
-      const output = await this.read(one ? { kind: "pane", session: this.sessionName, window: one, field: "id" } : { kind: "panes", session: this.sessionName });
-      const panes = new Map<string, string>();
-      if (one) panes.set(one, output.trim());
-      else for (const line of output.split("\n")) {
-        const m = /^(@\d+) (%\d+)$/.exec(line.trim());
-        if (m && !panes.has(m[1]!)) panes.set(m[1]!, m[2]!);   // its first pane, as a window's own list names it first
-      }
-      const empty: string[] = [], missing: string[] = [];
-      for (const id of current()) {
-        const paneId = panes.get(id);
-        if (paneId) this.learnPane(id, paneId);
-        else if (one) { this.resolveFailures.delete(id); empty.push(id); }
-        else missing.push(id);                                  // tmux listed the session without it: no such window
-      }
-      this.scheduleResolveRetries(empty, "empty");
-      this.noteUnresolvable(missing);
-    } catch (error) {
-      // Only "no such window" is a step towards dropping one; anything else just asks again.
-      if (error instanceof TmuxReadError && error.kind === "command") this.noteUnresolvable(current());
-      else this.scheduleResolveRetries(current(), error instanceof TmuxReadError ? error.kind : "error");
+    const asked = windowIds.filter(id => this.registeredWindows.has(id));
+    if (asked.length <= 1) { if (asked.length) await this.resolveOne(asked[0]!); return; }
+    const current = this.stillAsked(asked);
+    let output: string;
+    try { output = await this.read({ kind: "panes", session: this.sessionName }); }
+    catch (error) {
+      // Whatever it says, it is about the session or the connection, never that one window is gone: just ask again.
+      this.scheduleResolveRetries(current(), error instanceof TmuxReadError ? error.kind : "error");
+      return;
     }
+    const panes = new Map<string, string>();
+    for (const line of output.split("\n")) {
+      const m = /^(@\d+) (%\d+)$/.exec(line.trim());
+      if (m && !panes.has(m[1]!)) panes.set(m[1]!, m[2]!);     // its first pane, as firstPane() takes a window's own list
+    }
+    // An answer that names no window at all proves nothing about any of them.
+    if (!panes.size) { this.scheduleResolveRetries(current(), "empty"); return; }
+    const missing: string[] = [];
+    for (const id of current()) {
+      const paneId = panes.get(id);
+      if (paneId) this.learnPane(id, paneId); else missing.push(id);
+    }
+    // Left out of a list is not proof either (Prism on #5835): only its own lookup can say that a window is gone.
+    await Promise.all(missing.map(id => this.resolveOne(id)));
+  }
+
+  /** One window's own lookup: the only answer that counts towards dropping it is tmux's "no such window". */
+  private async resolveOne(windowId: string): Promise<void> {
+    const current = this.stillAsked([windowId]);
+    try {
+      const paneId = firstPane(await this.read({ kind: "pane", session: this.sessionName, window: windowId, field: "id" }));
+      if (!current().length) return;
+      if (paneId) { this.learnPane(windowId, paneId); return; }
+      this.resolveFailures.delete(windowId);
+      this.scheduleResolveRetries([windowId], "empty");
+    } catch (error) {
+      if (!current().length) return;
+      if (error instanceof TmuxReadError && error.kind === "command") this.noteUnresolvable(windowId);
+      else this.scheduleResolveRetries([windowId], error instanceof TmuxReadError ? error.kind : "error");
+    }
+  }
+
+  /** Which of these are, when asked later, still registered as now, on this same attachment: only they may learn an answer. */
+  private stillAsked(windowIds: readonly string[]): () => string[] {
+    const owner = this.attachment, asked = windowIds.map(id => ({ id, token: this.registrationTokens.get(id) }));
+    return () => this.stopped || !this.admissible(owner) ? []
+      : asked.filter(w => this.registeredWindows.has(w.id) && this.registrationTokens.get(w.id) === w.token).map(w => w.id);
   }
 
   private learnPane(windowId: string, paneId: string): void {
@@ -301,24 +325,20 @@ export class TmuxControlClient extends EventEmitter implements TmuxReadPort, Pan
     this.logger?.debug({ windowId, paneId }, "Registered window→pane mapping");
   }
 
-  /** tmux says these windows don't exist: asked again, and out of the reconnect set after several times in a row. */
-  private noteUnresolvable(windowIds: readonly string[]): void {
-    const again: string[] = [];
-    for (const windowId of windowIds) {
-      const failures = (this.resolveFailures.get(windowId) ?? 0) + 1;
-      this.resolveFailures.set(windowId, failures);
-      if (failures >= RESOLVE_FAILURES_BEFORE_DROP) {
-        // Out of the reconnect set, but remembered as lost: a window we cannot see is not idle (#1490). Dropping it
-        // outright made isIdle answer "idle" forever, and a delivery pasted into a generating CLI.
-        this.logger?.warn({ windowId, failures }, "Window has not resolved for several attempts — treating it as busy until it resolves again");
-        this.unregisterWindow(windowId);
-        this.lostWindows.set(windowId, { lastTryAt: this.mono(), token: 0, inFlight: false });
-        continue;
-      }
+  /** tmux says this window doesn't exist: asked again, and out of the reconnect set after several times in a row. */
+  private noteUnresolvable(windowId: string): void {
+    const failures = (this.resolveFailures.get(windowId) ?? 0) + 1;
+    this.resolveFailures.set(windowId, failures);
+    if (failures < RESOLVE_FAILURES_BEFORE_DROP) {
       this.logger?.debug({ windowId, failures }, "Failed to resolve pane ID for window");
-      again.push(windowId);
+      this.scheduleResolveRetries([windowId], "command");
+      return;
     }
-    this.scheduleResolveRetries(again, "command");
+    // Out of the reconnect set, but remembered as lost: a window we cannot see is not idle (#1490). Dropping it
+    // outright made isIdle answer "idle" forever, and a delivery pasted into a generating CLI.
+    this.logger?.warn({ windowId, failures }, "Window has not resolved for several attempts — treating it as busy until it resolves again");
+    this.unregisterWindow(windowId);
+    this.lostWindows.set(windowId, { lastTryAt: this.mono(), token: 0, inFlight: false });
   }
 
   /** Ask again for windows that gave no pane, all of them together. A window's second failure in a row is logged once. */
@@ -488,7 +508,7 @@ export class TmuxControlClient extends EventEmitter implements TmuxReadPort, Pan
     this.read({ kind: "pane", session: this.sessionName, window: windowId, field: "id" }).finally(() => {
       lost.inFlight = false;
     }).then((output) => {
-      const paneId = output.trim();
+      const paneId = firstPane(output);
       if (!current() || !paneId) return;
       this.lostWindows.delete(windowId);
       this.registeredWindows.add(windowId);
