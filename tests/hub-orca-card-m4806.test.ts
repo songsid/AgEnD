@@ -106,6 +106,8 @@ describe("M-4806 the external-agent (Orca) card on My AI apps", () => {
     const texts = () => [...card(pg).querySelectorAll(".hub-bridge-steps > li")].map((li: any) => (li.firstElementChild ?? li).textContent);
     expect([...card(pg).querySelectorAll("option")].map((o: any) => [o.value, o.textContent])).toEqual([["chat", "Orca chat"], ["terminal", "Orca terminal"], ["herdr", "herdr"]]);
     expect(shownLines(pg), "Orca chat first").toEqual([install, "orca-ide agent list --json", `agendhub-bridge login ${at} --agent "Helper=orca_session_id:<id>"`, `agendhub-bridge run ${at}`]);
+    expect(card(pg).querySelector(".hub-bridge-windows").textContent).toBe("On Windows, use orca.exe instead of orca-ide.");
+    expect([...card(pg).querySelectorAll(".hub-bridge-windows .hub-bridge-name")].map((n: any) => n.textContent), "kept whole on a phone").toEqual(["orca.exe", "orca-ide"]);
     expect(card(pg).querySelectorAll(".hub-bridge-windows")).toHaveLength(1); expect(card(pg).textContent).not.toContain("orchestration");
     await pick(pg, "terminal");
     expect(shownLines(pg)).toHaveLength(5); expect(card(pg).querySelectorAll(".hub-bridge-windows")).toHaveLength(1);

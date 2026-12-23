@@ -145,6 +145,8 @@ export function ExternalAgentOffCard({admin}){
  return html`<section class="card hub-bridge-card hub-bridge-off"><h3>${t("hubOrcaCard.title")}</h3><p class="note">${t("hubOrcaCard.lead")}</p><p>${t("hubOrcaCard.off")}</p>
   ${admin?html`<div class="hub-app-actions"><a class="btn hub-app-button" href="/ui/hub/admin?view=ai-apps">${t("hubOrcaCard.openSettings")}</a></div>`:null}</section>`;
 }
+/** #5877: a sentence that names Orca's command: the name never breaks at its hyphen (a phone cut "orca-ide" in two). */
+const named=text=>text.split(/(orca-ide|orca\.exe)/).map((part,i)=>i%2?html`<span class="hub-bridge-name">${part}</span>`:part);
 function ExternalAgentCard({address}){
  const hub=bridgeHub(address),[kind,setKind]=useState("chat"),[note,setNote]=useState({at:-1,text:""}),[live,setLive]=useState(""),timer=useRef(0);
  useEffect(()=>()=>clearTimeout(timer.current),[]);
@@ -162,7 +164,7 @@ function ExternalAgentCard({address}){
   <p class="note hub-bridge-safety">${t("hubOrcaCard.safety")}</p>
   <label class="field"><span>${t("hubOrcaCard.kind")}</span><select value=${kind} onChange=${e=>{setKind(e.target.value);setNote({at:-1,text:""});}}>${BRIDGE_KINDS.map(k=>html`<option value=${k}>${t("hubOrcaCard."+k)}</option>`)}</select></label>
   <ol class="hub-bridge-steps">${steps.map(([key,command],i)=>html`<li key=${key}><span>${t("hubOrcaCard."+key)}</span>${line(command,t("hubOrcaCard.copyStep",i+1),i)}${
-    command.startsWith("orca-ide ")?html`<small class="note hub-bridge-windows">${t("hubOrcaCard.windows")}</small>`:null}</li>`)}
+    command.startsWith("orca-ide ")?html`<small class="note hub-bridge-windows">${named(t("hubOrcaCard.windows"))}</small>`:null}</li>`)}
    <li class="hub-bridge-room">${t("hubOrcaCard.room")}</li></ol>
   ${kind==="terminal"?html`<p>${t("hubOrcaCard.instruct")}</p>${line(BRIDGE_INSTRUCTION,t("hubOrcaCard.copy"),steps.length)}`:null}
   <p class="note">${t("hubOrcaCard.needs")}</p>
