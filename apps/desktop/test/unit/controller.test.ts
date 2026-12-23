@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { DaemonController, deriveState, type Snapshot } from "../../src/controller.js";
+import { DaemonController, SILENT_LOCK, deriveState, type Snapshot } from "../../src/controller.js";
 import { RuntimeError, type CommandOutcome, type DaemonProbe, type DaemonRuntime, type StartHandle } from "../../src/daemon-runtime.js";
 import { Secret } from "../../src/secret.js";
 
@@ -32,6 +32,8 @@ class FakeRuntime implements DaemonRuntime {
   readonly label = "/scratch/ag";
   readonly origin = "http://127.0.0.1:29411";
   readonly startLogPath = "/shell/logs/fleet-start.log";
+  /** Linux by default: a leftover lock is told by the runtime itself. */
+  tellsLeftovers = true;
   now: DaemonProbe = DOWN;
   starts = 0;
   stops: string[] = [];
@@ -391,4 +393,41 @@ test("looks are counted, one per look that was started, so that how long a state
   assert.equal(controller.looks, 2);
   await controller.refresh();
   assert.equal(controller.looks, 3);
+});
+
+test("a lock holder that stays silent: starting for the start's allowance; then, where a leftover cannot be told, Start is offered", async () => {
+  const silentHolder: DaemonProbe = { answering: false, startupComplete: false, fleet: { kind: "candidate", pid: 4242, generation: "a1" }, listenerIsFleet: null };
+  // Windows: command lines are not read, so the lock's process may be anything.
+  const { runtime, controller, clock } = setup();
+  runtime.tellsLeftovers = false;
+  runtime.now = silentHolder;
+  assert.deepEqual([brief(await controller.refresh()), buttons(controller.snapshot)], [["starting", ""], [false, false]]);
+  clock.t = 999;
+  assert.deepEqual([brief(await controller.refresh()), buttons(controller.snapshot)], [["starting", ""], [false, false]]);
+  clock.t = 1000;                      // the start's allowance in this setup
+  const offered = await controller.refresh();
+  assert.deepEqual([offered.state, offered.detail, buttons(offered)], ["stopped", SILENT_LOCK, [true, false]]);
+  // Start runs AgEnD's own start, which is what decides whether a fleet holds that lock.
+  await controller.start();
+  assert.equal(runtime.starts, 1);
+
+  // It answers after all, proven: running, and the allowance starts anew the next time.
+  const again = setup();
+  again.runtime.tellsLeftovers = false;
+  again.runtime.now = silentHolder;
+  await again.controller.refresh();
+  again.clock.t = 600;
+  again.runtime.now = { answering: true, startupComplete: true, fleet: { kind: "verified", pid: 4242, generation: "a1", pidFile: true }, listenerIsFleet: true };
+  assert.equal((await again.controller.refresh()).state, "running");
+  again.runtime.now = silentHolder;
+  for (let i = 0; i < 3; i += 1) await again.controller.refresh();     // three silent looks are believed
+  again.clock.t = 1500;
+  assert.deepEqual([again.controller.snapshot.state, again.controller.snapshot.canStart], ["starting", false], "900 ms silent is not yet the allowance");
+
+  // Linux: the runtime tells a leftover itself, so a silent holder is a fleet process, however long it takes.
+  const linux = setup();
+  linux.runtime.now = silentHolder;
+  await linux.controller.refresh();
+  linux.clock.t = 60_000;
+  assert.deepEqual([brief(await linux.controller.refresh()), buttons(linux.controller.snapshot)], [["starting", ""], [false, false]]);
 });

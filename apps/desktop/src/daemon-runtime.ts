@@ -92,6 +92,12 @@ export interface DaemonRuntime {
   readonly origin: string;
   /** Where the output of the start command goes, for the person to read after a failed start. */
   readonly startLogPath: string;
+  /**
+   * Whether a lock left by a fleet that is gone can be told from a fleet that is starting. Where it cannot (no cheap
+   * way to read another process's command line), a silent lock holder is shown as starting for a while and then
+   * Start is offered: AgEnD's own start decides what the lock is worth.
+   */
+  readonly tellsLeftovers: boolean;
 
   probe(): Promise<DaemonProbe>;
   /** Start this fleet as a process of its own. It must outlive the shell. Throws if the command cannot be run at all. */

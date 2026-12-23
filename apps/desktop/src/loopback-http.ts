@@ -22,6 +22,8 @@ export interface LoopbackResponse {
 export interface LoopbackInit {
   method?: "GET" | "POST";
   headers?: Record<string, string>;
+  /** A small body, sent as it is, with its length. */
+  body?: string;
   timeoutMs: number;
 }
 
@@ -70,7 +72,7 @@ export const loopbackRequest: LoopbackRequest = (url, init) => new Promise((reso
       port: target.port === "" ? 80 : Number(target.port),
       path: `${target.pathname}${target.search}`,
       method: init.method ?? "GET",
-      headers: { ...init.headers },
+      headers: { ...init.headers, ...(init.body === undefined ? {} : { "Content-Length": String(Buffer.byteLength(init.body)) }) },
       timeout: init.timeoutMs,
     }, res => {
       const chunks: Buffer[] = [];
@@ -104,7 +106,7 @@ export const loopbackRequest: LoopbackRequest = (url, init) => new Promise((reso
       fail("TimeoutError");
     });
     req.on("error", () => fail("ConnectionError"));
-    req.end();
+    req.end(init.body);
   } catch {
     // Sending failed on the spot: end the request, and with `fail` the deadline too.
     started.destroy();

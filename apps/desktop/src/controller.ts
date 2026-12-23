@@ -34,6 +34,8 @@ export interface Snapshot {
 }
 
 const NO_WAY_TO_TELL = "This system gives no way to confirm which program answers on the fleet's address";
+/** Shown when a lock names a living process that never answered, on a system where a leftover lock cannot be told. */
+export const SILENT_LOCK = "A process holds AgEnD's lock and nothing answers. Start lets AgEnD itself decide whether a fleet is there";
 
 /**
  * The state one look means, given what the shell is waiting for. Pure.
@@ -160,6 +162,9 @@ export class DaemonController {
   }
 
   #looks = 0;
+  /** Since when a lock holder has been silent with nothing asked of it; and whether that has lasted the start's allowance. */
+  #silentHolderSince: number | null = null;
+  #silentTooLong = false;
 
   async #look(): Promise<Snapshot> {
     this.#looks += 1;
@@ -204,9 +209,21 @@ export class DaemonController {
       }
     }
 
+    // A lock holder that stays silent, where a leftover lock cannot be told from a fleet that is starting: it is shown
+    // as starting for the start's allowance, and after that Start is offered. AgEnD's own start refuses when a
+    // live fleet holds the lock, so offering it decides nothing here.
+    const silentHolder = this.#intent === "none" && !probe.answering && probe.fleet.kind === "candidate";
+    if (!silentHolder) this.#silentHolderSince = null;
+    else this.#silentHolderSince ??= now;
+    this.#silentTooLong = !this.#runtime.tellsLeftovers && this.#silentHolderSince !== null && now - this.#silentHolderSince >= this.#startTimeoutMs;
+
     // Then, what this look means.
     let state: FleetState = deriveState(probe, this.#intent);
     let detail = "";
+    if (this.#silentTooLong && state === "starting") {
+      state = "stopped";
+      detail = SILENT_LOCK;
+    }
     if (state === "foreign" || state === "unclear") {
       this.#doubtStreak = this.#doubtKind === state ? this.#doubtStreak + 1 : 1;
       this.#doubtKind = state;
@@ -245,7 +262,7 @@ export class DaemonController {
   /** Start needs proof that nothing is there: no answer on the address, and nothing of the fleet in its folder. */
   #startAllowed(): boolean {
     const probe = this.#lastProbe;
-    return this.#intent === "none" && probe !== null && !probe.answering && probe.fleet.kind === "absent";
+    return this.#intent === "none" && probe !== null && !probe.answering && (probe.fleet.kind === "absent" || (probe.fleet.kind === "candidate" && this.#silentTooLong));
   }
 
   /**

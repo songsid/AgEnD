@@ -123,7 +123,7 @@ async function main(): Promise<void> {
   // a reason and "Try again" next to the longest label it will meet.
   const LONG_LABEL = `/home/someone-with-a-long-name/Documents/projects/${"a-rather-long-folder-name/".repeat(4)}fleet`;
   const wrapRuntime = (inner: DaemonRuntime): DaemonRuntime => ({
-    kind: inner.kind, label: PHASE === "narrow" ? LONG_LABEL : inner.label, origin: inner.origin, startLogPath: inner.startLogPath,
+    kind: inner.kind, tellsLeftovers: inner.tellsLeftovers, label: PHASE === "narrow" ? LONG_LABEL : inner.label, origin: inner.origin, startLogPath: inner.startLogPath,
     probe: async () => {
       const real = await inner.probe();
       return pretendUnproven ? { ...real, fleet: { kind: "unknown", reason: "E2E: the fleet cannot be confirmed for a moment" } } : real;
