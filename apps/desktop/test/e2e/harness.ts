@@ -199,7 +199,10 @@ async function main(): Promise<void> {
     return looked >= 1;
   };
   const screenshot = async (name: string): Promise<void> => {
-    check(`${name}: no code or token is on screen when the screenshot is taken`, await nothingSecretOnScreen());
+    const clean = await nothingSecretOnScreen();
+    check(`${name}: no code or token is on screen when the screenshot is taken`, clean);
+    // A screen that shows a secret is not pictured at all: the failed check is all that is kept of it.
+    if (!clean) return;
     await sleep(400);
     await run("import", ["-display", DISPLAY, "-window", "root", join(OUT, `${name}.png`)]);
   };
@@ -407,7 +410,9 @@ async function main(): Promise<void> {
       return { endpoint: config.browser.cdpEndpoint, secret, mode: statSync(file).mode & 0o777 };
     };
     const capture = async (name: string): Promise<void> => {
-      check(`${name}: no code, token or browser secret is on screen when the picture is taken`, await nothingSecretOnScreen());
+      const clean = await nothingSecretOnScreen();
+      check(`${name}: no code, token or browser secret is on screen when the picture is taken`, clean);
+      if (!clean) return;
       writeFileSync(join(OUT, `${name}.png`), (await shellPage.capturePage()).toPNG());
     };
 

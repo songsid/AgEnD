@@ -102,7 +102,10 @@ async function main(): Promise<void> {
     return true;
   };
   const capture = async (name: string): Promise<void> => {
-    check(`${name}: no token or sign-in code is on any page when the picture is taken`, await nothingSecretOnScreen());
+    const clean = await nothingSecretOnScreen();
+    check(`${name}: no token or sign-in code is on any page, so the picture is taken`, clean);
+    // A page that shows a secret is not pictured at all: the check above has failed, and that is all that is kept.
+    if (!clean) return;
     writeFileSync(join(OUT, `${name}-app.png`), (await shellPage.capturePage()).toPNG());
     if (shell.dashboardView.getVisible()) writeFileSync(join(OUT, `${name}-dashboard.png`), (await dashboard.capturePage()).toPNG());
   };
@@ -113,7 +116,12 @@ async function main(): Promise<void> {
   failureNotes = async () => {
     const notes: Record<string, unknown> = { phase: PHASE, platform: process.platform, statesSeen: seen.slice(-30), status: shell.status(), counts, codesIssued: codes.length };
     try { notes["bar"] = await bar(); } catch (err) { notes["bar"] = `not readable: ${(err as Error).message}`; }
-    try { const look = await shell.runtime.probe(); notes["lastLook"] = look; } catch (err) { notes["lastLook"] = `failed: ${(err as Error).message}`; }
+    // The look, without the lock's own random value: nobody needs that in a kept file.
+    try {
+      const look = await shell.runtime.probe();
+      notes["lastLook"] = { answering: look.answering, startupComplete: look.startupComplete, listenerIsFleet: look.listenerIsFleet, fleet: look.fleet.kind,
+        ...(look.fleet.kind === "unknown" ? { reason: look.fleet.reason } : {}), ...(look.fleet.kind === "verified" ? { pidFile: look.fleet.pidFile } : {}) };
+    } catch (err) { notes["lastLook"] = `failed: ${(err as Error).message}`; }
     try { const at = new URL(dashboard.getURL() || "about:blank"); notes["dashboardAt"] = `${at.origin}${at.pathname}`; notes["dashboardVisible"] = shell.dashboardView.getVisible(); } catch { /* no address */ }
     notes["filesInAgendHome"] = existsSync(home) ? readdirSync(home).slice(0, 60) : "the folder does not exist";
     writeFileSync(join(OUT, `failure-${PHASE}.json`), JSON.stringify(notes, null, 2));

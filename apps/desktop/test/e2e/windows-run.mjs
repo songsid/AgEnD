@@ -69,8 +69,6 @@ try {
   writeFileSync(join(out, "logs", "app-start.log"), first.log);
   const started = take("start", "start");
   check("first run of the app: every check passed and the app quit by itself", started.ok === true && first.code === 0, { exit: first.code, error: started.error, failed: started.checks.filter(entry => !entry.ok).map(entry => entry.name) });
-  const token = read(join(home, "web.token"));
-  if (token.length >= 16) secrets["the web token"] = token;
   await sleep(3000);
   const owner = lock(), after = await health();
   check("AgEnD keeps running after the app was closed: the same process holds its lock and it still answers", owner !== null && alive(owner.pid) && after.answering && after.startupComplete === true, { lock: owner !== null, answering: after.answering });
@@ -84,26 +82,41 @@ try {
   await sleep(2000);
   check("after Stop: nothing answers on the fleet's address, its process is gone, and its lock is released", !(await health()).answering && fleetPid > 1 && !alive(fleetPid) && lock() === null, { answering: (await health()).answering, lock: lock() !== null });
 
-  // ── 3. Nothing kept holds the token or a code ──
-  const codes = ["start", "reopen"].flatMap(phase => { try { return JSON.parse(readFileSync(join(priv, `codes-${phase}.json`), "utf8")); } catch { return []; } });
-  codes.forEach((code, index) => { if (code.length >= 8) { secrets[`sign-in code ${index + 1}`] = code; secrets[`sign-in code ${index + 1} without its dash`] = code.replace("-", ""); } });
-  check("the secrets to look for are real: the web token and at least one sign-in code", /^[0-9a-f]{48}$/.test(token) && codes.length >= 1, { token: token.length, codes: codes.length });
-  keepLogs();
-  const hits = [];
-  // Everything that is kept, and everything the app itself wrote. The fleet's own folder is not searched: its
-  // web.token file is the token, and its database may rightly hold what belongs to it.
-  for (const file of [...filesUnder(out), ...filesUnder(join(scratch, "appdata")), ...filesUnder(join(scratch, "localappdata")), ...filesUnder(join(scratch, "temp"))]) {
-    let bytes;
-    try { if (statSync(file).size > 64 * 1024 * 1024) continue; bytes = readFileSync(file); } catch { continue; }
-    for (const [label, secret] of Object.entries(secrets)) if (bytes.includes(Buffer.from(secret, "utf8")) || bytes.includes(Buffer.from(secret, "utf16le"))) hits.push({ file: file.replace(scratch, "<scratch>"), label });
-  }
-  check("no token and no sign-in code is in any log, result or picture that is kept, or in anything the app wrote", hits.length === 0, hits.slice(0, 5));
   check("the pictures were taken", ["w0-first-page-app.png", "w0-wsl-chosen-app.png", "w1-stopped-app.png", "w2-running-app.png", "w2-running-dashboard.png", "w3-reopened-dashboard.png", "w4-stopped-app.png"].every(name => existsSync(join(out, name))), readdirSync(out).filter(name => name.endsWith(".png")));
   exit = checks.every(entry => entry.ok) ? 0 : 1;
 } catch (err) {
   check("the run reached its end", false, String(err?.message ?? err).slice(0, 300));
-  try { keepLogs(); } catch { /* nothing to keep */ }
 } finally {
+  // ── Nothing kept holds the token or a code. Here, so that it is done whatever happened above, and after the logs
+  // were copied: what has a hit is deleted before anything can be uploaded. ──
+  try {
+    try { keepLogs(); } catch { /* nothing to keep */ }
+    const token = read(join(home, "web.token"));
+    if (token.length >= 16) secrets["the web token"] = token;
+    const codes = ["start", "reopen"].flatMap(phase => { try { return JSON.parse(readFileSync(join(priv, `codes-${phase}.json`), "utf8")); } catch { return []; } });
+    codes.forEach((code, index) => { if (typeof code === "string" && code.length >= 8) { secrets[`sign-in code ${index + 1}`] = code; secrets[`sign-in code ${index + 1} without its dash`] = code.replace("-", ""); } });
+    check("the secrets to look for are real: the web token and at least one sign-in code", /^[0-9a-f]{48}$/.test(token) && codes.length >= 1, { token: token.length, codes: codes.length });
+    const hits = [];
+    // Everything that is kept, and everything the app itself wrote. The fleet's own folder is not searched: its
+    // web.token file is the token, and its database may rightly hold what belongs to it.
+    for (const file of [...filesUnder(out), ...filesUnder(join(scratch, "appdata")), ...filesUnder(join(scratch, "localappdata")), ...filesUnder(join(scratch, "temp"))]) {
+      let bytes;
+      try { bytes = readFileSync(file); } catch { continue; }
+      const labels = Object.entries(secrets).filter(([, secret]) => bytes.includes(Buffer.from(secret, "utf8")) || bytes.includes(Buffer.from(secret, "utf16le"))).map(([label]) => label);
+      if (labels.length === 0) continue;
+      hits.push({ file: file.replace(scratch, "<scratch>").replace(out, "<kept>"), labels });
+      // A kept file with a secret in it is not kept.
+      if (file.startsWith(out)) { try { rmSync(file, { force: true }); } catch { /* reported below either way */ } }
+    }
+    const stillKept = hits.filter(hit => hit.file.startsWith("<kept>")).filter(hit => existsSync(hit.file.replace("<kept>", out)));
+    check("no token and no sign-in code is in any log, result or picture that is kept, or in anything the app wrote", hits.length === 0, hits.slice(0, 5));
+    check("a kept file that held a secret was deleted before the upload", stillKept.length === 0, stillKept.slice(0, 5));
+    if (hits.length > 0) exit = 1;
+  } catch (err) {
+    check("the search for secrets in what is kept could be done", false, String(err?.message ?? err).slice(0, 200));
+    exit = 1;
+  }
+  if (!checks.every(entry => entry.ok)) exit = 1;
   // Whatever happened: no scratch fleet is left behind.
   if ((await health()).answering || lock() !== null) spawnSync(process.execPath, [cli, "fleet", "stop", "--yes"], { env: folderEnv, timeout: 60_000, stdio: "ignore" });
   await sleep(1500);

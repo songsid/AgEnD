@@ -73,10 +73,15 @@ jobs:
         run: npm ci --ignore-scripts
       - name: Build AgEnD
         run: npm run build --script-shell bash
-      # Electron's own install script fetches its binary; the app has no other install script.
       - name: Install the app
         working-directory: apps/desktop
-        run: npm ci
+        run: npm ci --ignore-scripts
+      # electron@45 has no install script of its own any more: its program is fetched by this step. The download is
+      # checked against the checksums that come inside the npm package (node_modules/electron/checksums.json), which
+      # the lockfile's integrity covers. No setting here asks for checksums from the network instead.
+      - name: Fetch Electron's program
+        working-directory: apps/desktop
+        run: node node_modules/electron/install.js
       - name: Build the app
         id: app
         working-directory: apps/desktop
