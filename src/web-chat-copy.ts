@@ -9,6 +9,7 @@
  * - **The choice**: the copy is on until the person turns it off. That is a cookie of this browser, where the copy itself would be: one tag for each account
  *   that turned it off here. So the next person does not inherit it, nobody else's sign-in ends it, and there is no list on the server that could be
  *   unreadable, full, restored from before, or tied to a sign-in's records. It goes only when the person turns the copy on, or the browser's cookies go.
+ *   It is per browser and address, as the copy is. Cookies don't know ports: two Fleets on one host name share it, so on in one is on in the other.
  *
  * `web-chat-copy.json` {version: 1, secret, tokenEpoch}, mode 0600. No secret, a damaged one or a file that can't be read is always safe: another key, so
  * older copies are unreadable and the page starts a new one. While a new secret can't be saved there is no key at all.

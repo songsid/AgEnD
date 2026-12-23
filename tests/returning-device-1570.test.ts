@@ -374,7 +374,7 @@ describe("M-5444: a chat copy turned off stays off in that browser, whoever sign
   async function choice(h: ReturnType<typeof rig>, b: Browser, on?: boolean) {
     const session = /agend_session_[0-9a-f]{16}=([^;]+)/.exec(header(b))![1]!, method = on === undefined ? "GET" : "POST", out: Record<string, any> = {}; let body = "";
     const req = Object.assign(new EventEmitter(), { method, url: "/ui/chat-copy", socket: { remoteAddress: "127.0.0.1" }, destroy: vi.fn(), headers: { host: LOCAL_HOST, cookie: header(b), "user-agent": UA, ...(on === undefined ? {} : { origin: LOCAL_ORIGIN, "content-type": "application/json", "x-agend-csrf": csrfTokenFor(session) }) } });
-    const res = { destroyed: false, headersSent: false, setHeader: (k: string, v: unknown) => { out[k] = v; }, writeHead: () => {}, end: (text = "") => { body = String(text); }, destroy: vi.fn(), on: () => {}, once: () => {} };
+    const res = { destroyed: false, headersSent: false, getHeader: (k: string) => out[k], setHeader: (k: string, v: unknown) => { out[k] = v; }, writeHead: () => {}, end: (text = "") => { body = String(text); }, destroy: vi.fn(), on: () => {}, once: () => {} };
     expect(handleWebRequest(req as never, res as never, new URL("/ui/chat-copy", LOCAL_ORIGIN), h.fm as unknown as WebApiContext)).toBe(true); if (on !== undefined) { req.emit("data", Buffer.from(JSON.stringify({ on }))); req.emit("end"); }
     await flush(); await vi.advanceTimersByTimeAsync(0); await flush(); keep(b, out["Set-Cookie"]); return JSON.parse(body) as { offered: boolean; on: boolean };
   }
