@@ -31561,7 +31561,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   /** Whether the dashboard can sign this account in — a named one (profileSignInSupported), or a CLI's default sign-in as the Accounts list says it (`backendSignInTargets`). */
-  private signInFromDashboard(backend: string, profile: string | null): boolean {
+  signInFromDashboard(backend: string, profile: string | null): boolean {
     if (profile) return this.profileSignInSupported(backend, profile);
     return this.backendSignInTargets().find(t => t.backend === backend && !t.profile)?.signIn ?? dashboardSignInSupported(backend, null);
   }
