@@ -4,7 +4,8 @@ import {nativeHumanOrigin,formatHumanInboundMessage as formatNativeHuman} from "
 import {NativeExecInputWitness,nativeExecInputBytes,type NativeExecInputProof} from "../src/native-exec-input.js";
 import { RequestContextPublication } from "../src/request-context-installation.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
+import { AGENT_BROWSER_CONTEXT, AGENT_BROWSER_MCP_CLI_ENV, agentBrowserForMessage } from "../src/agent-browser-link.js";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { FleetWindowsRuntime, type FleetWindowsRuntimeHost,type NativeExecutionResult } from "../src/fleet-windows-runtime.js";
@@ -45,7 +46,7 @@ function fixture(openMcp?:FleetWindowsRuntimeHost["openMcp"]) {
   const runtime=new FleetWindowsRuntime({owner:{dataDir:home},fleet:()=>fleet,save,warn,removed,openMcp,stopping:()=>stopping,history,emit:(event,data)=>{
     events.push({event,data});if(event==="message")history.record(data as any);
   }},{store,bridge});
-  const create=()=>runtime.create({name:"Windows helper",cli:"codex",sandbox:"read-only",instructions:"Use native tools",tags:["tools"]},()=>true);
+  const create=(over:Record<string,unknown>={})=>runtime.create({name:"Windows helper",cli:"codex",sandbox:"read-only",instructions:"Use native tools",tags:["tools"],...over},()=>true);
   const settle=(key=id,change:Partial<WindowsCliTask>={})=>{active=false;const task={...tasks.get(key)!,status:"completed" as const,output:"native reply",threadId:thread,outcomeConfirmed:true,finishedAt:Date.now(),...change};tasks.set(key,task);callbacks.get(key)?.onSettled?.(task);return task;};
   return {home,fleet,store,runtime,bridge,start,save,warn,removed,history,events,create,settle,tasks,callbacks,stop:()=>{stopping=true;}};
 }
@@ -482,9 +483,9 @@ describe("S-230 shared admission fence", () => {
 
 
 describe("S-230 actual exec claim and accepted human input",()=>{
- async function prepared(){
+ async function prepared(over:Record<string,unknown>={}){
   const close=vi.fn(),open=vi.fn<FleetWindowsRuntimeHost["openMcp"] & Function>(()=>({connection:{endpoint:"http://127.0.0.1:19280/agent",token:"a".repeat(64),tools:["task"]},close,reportedCorrelations:()=>[]}));
-  const f=fixture(open),{name,agent}=await f.create(),box=new DeliveryOutbox(join(f.home,"outbox.db"),"manager",{requestContextDispatchVersion:1});outboxes.push(box);box.activateRequestContextBarrier();
+  const f=fixture(open),{name,agent}=await f.create(over),box=new DeliveryOutbox(join(f.home,"outbox.db"),"manager",{requestContextDispatchVersion:1});outboxes.push(box);box.activateRequestContextBarrier();
   const registration={assertRegistration:()=>{}},workGeneration=randomUUID();
   const owner=createRequestContextExecOwner(box,{instance:name,managerBootId:"manager",registration,
    work:{current:()=>true,identity:()=>({incarnation:"native-v1",workGeneration}),fresh:()=>{throw Error("Not a fresh launch");}},
@@ -496,6 +497,43 @@ describe("S-230 actual exec claim and accepted human input",()=>{
   const options={requestContextInputId:`human:${receipt.message_id}`};
   return {...f,name,agent,box,receipt,content,options,owner,open,close};
  }
+ // S-467: the browser sentence is part of the text whose delivery is proven. A message sent again must get the
+ // sentence it got the first time, whatever changed since; otherwise the repeat is refused as "another input claim".
+ const browserFile=(home:string,name:string)=>join(home,"agent-browsers",name,"playwright-mcp.json");
+ const turnOn=(home:string,name:string)=>{mkdirSync(join(home,"agent-browsers",name),{recursive:true});writeFileSync(browserFile(home,name),JSON.stringify({browser:{cdpEndpoint:`ws://127.0.0.1:41234/${"ab".repeat(16)}`,cdpHeaders:{Authorization:`Bearer ${"A".repeat(43)}`}}}));};
+ const toldWhereTheToolsAre=(home:string)=>{const dir=join(home,"playwright-mcp");mkdirSync(dir,{recursive:true});writeFileSync(join(dir,"cli.js"),"");vi.stubEnv(AGENT_BROWSER_MCP_CLI_ENV,join(dir,"cli.js"));};
+ it("S-467: a message sent again after its browser was turned on gets the text it got the first time, and is launched once",async()=>{
+  // AgEnD was not told where the browser's tools are, and no browser is on: the message gets no sentence.
+  const f=await prepared({cli:"claude-code",sandbox:"workspace-write"}),pending=f.runtime.execute(f.name,{requestId:id,content:f.content},f.options);
+  const first=f.start.mock.calls[0][2];expect(first.execInput).toBeTruthy();expect(first.context).not.toContain("agent browser");expect(first.browser).toBeUndefined();
+  // The person turns the browser on in the app; now a new message would get the "not told" sentence.
+  turnOn(f.home,f.name);
+  expect(agentBrowserForMessage({home:f.home,name:f.name,agent:{cli:"claude-code",sandbox:"workspace-write",cwd:f.store.get(f.agent.id).cwd},env:process.env}).sentence).toBe("not-told");
+  // The same message again: the saved claim is found, the same text is composed, nothing is refused, nothing is launched again.
+  await f.runtime.deliver(f.name,{requestId:id,content:f.content},f.options);
+  expect(f.start).toHaveBeenCalledOnce();
+  // A message saved before this existed has no sentence saved with it either: this is that case too.
+  expect(JSON.parse(readFileSync(join(f.home,"windows-agents.json"),"utf8")).requests[id].browserSentence).toBeUndefined();
+  f.settle();await pending;
+ });
+ it("S-467: a message sent again after its browser was turned off, and AgEnD started another way, still gets its first text, and is launched once",async()=>{
+  const f=await prepared({cli:"claude-code",sandbox:"workspace-write"});
+  toldWhereTheToolsAre(f.home);turnOn(f.home,f.name);
+  const pending=f.runtime.execute(f.name,{requestId:id,content:f.content},f.options),first=f.start.mock.calls[0][2];
+  expect(first.context).toContain(AGENT_BROWSER_CONTEXT);expect(first.browser).toMatchObject({endpoint:`ws://127.0.0.1:41234/${"ab".repeat(16)}`});
+  expect(JSON.parse(readFileSync(join(f.home,"windows-agents.json"),"utf8")).requests[id].browserSentence).toBe("fixed");
+  // The door's secret is not saved with the message.
+  expect(readFileSync(join(f.home,"windows-agents.json"),"utf8")).not.toContain("Bearer");
+  // Off, and the variable is gone: a new message would now get nothing at all.
+  rmSync(browserFile(f.home,f.name));vi.stubEnv(AGENT_BROWSER_MCP_CLI_ENV,"");
+  expect(agentBrowserForMessage({home:f.home,name:f.name,agent:{cli:"claude-code",sandbox:"workspace-write",cwd:f.store.get(f.agent.id).cwd},env:process.env})).toEqual({});
+  await f.runtime.deliver(f.name,{requestId:id,content:f.content},f.options);
+  expect(f.start).toHaveBeenCalledOnce();
+  // And across a restart of AgEnD: the saved sentence is read back from the store.
+  expect(new WindowsAgents(f.home,f.bridge).requestBrowserSentence(f.agent.id,id)).toBe("fixed");
+  expect(f.store.requestBrowserSentence(f.agent.id,randomUUID())).toBeUndefined();
+  f.settle();await pending;
+ });
  it("claims the actual composed bytes, keeps its original grant waiting, and consumes once only after the main input write",async()=>{
   const f=await prepared(),pending=f.runtime.execute(f.name,{requestId:id,content:f.content},f.options);
   const [task,,options]=f.start.mock.calls[0];expect(options.execInput).toBeTruthy();expect(task.prompt).toContain("Agent instructions:");

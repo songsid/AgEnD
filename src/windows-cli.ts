@@ -36,6 +36,8 @@ export interface WindowsCliTask {
   status: "starting" | "running" | "cancelling" | "completed" | "failed" | "cancelled";
   startedAt: number; finishedAt?: number; output: string; error?: string;
   threadId?: string; outcomeConfirmed?: boolean;
+  /** S-467: how many agent browser output folders the worker could not remove after this task (a file was still held). */
+  browserOutputLeft?: number;
   /** Owned worker input evidence, never inferred from a starting or terminal status. */
   execInputProof?: Readonly<NativeExecInputProof>;
   /** Only the dedicated personal profile supplies this field, after terminal process completion. */
@@ -427,6 +429,7 @@ export class WindowsCliBridge {
                   }
                 }
                 if (provider.trim()) { providerEvent(provider); provider = ""; }
+                if (!options.personal && e.browserOutputLeft === 1) task.browserOutputLeft = 1;
                 finished = true;
                 if (task.status === "cancelling" || e.cancelled) task.status = "cancelled";
                 else if (task.status !== "failed") task.status = e.code === 0 && turnCompleted ? "completed" : "failed";

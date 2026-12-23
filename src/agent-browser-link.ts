@@ -19,7 +19,7 @@
  *
  * This module holds the rules. It starts nothing and imports nothing of the fleet.
  */
-import { mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { basename, dirname, isAbsolute, join, relative, win32 } from "node:path";
 
@@ -86,30 +86,40 @@ export function readAgentBrowserFile(home: string, agent: string, read: (path: s
   return parseAgentBrowserFile(text) ?? "unusable";
 }
 
-/** Whether `path` is `folder` itself or lies inside it. Windows paths ignore case; both kinds of separator count. */
+/**
+ * Whether `path` is `folder` itself or lies inside it. Windows paths ignore case; both kinds of separator count.
+ * "Outside" is a first step that is exactly `..`: a child that is only named like it (`..reports`) is inside.
+ */
 export function insideFolder(folder: string, path: string): boolean {
   const windows = /^[A-Za-z]:[\\/]/.test(folder) || folder.startsWith("\\\\");
   const rel = windows ? win32.relative(folder.toLowerCase(), path.toLowerCase()) : relative(folder, path);
-  return rel === "" || (!rel.startsWith("..") && !(windows ? win32.isAbsolute(rel) : isAbsolute(rel)));
+  if (rel === "") return true;
+  const first = rel.split(windows ? /[\\/]/ : "/")[0];
+  return first !== ".." && !(windows ? win32.isAbsolute(rel) : isAbsolute(rel));
 }
 
 /**
  * Playwright MCP's program, as the variable names it: an absolute path to an existing file called `cli.js`, and not
  * inside the agent's work folder, where that agent could rewrite it. Null when it is not set or not usable.
  */
-export function agentBrowserCli(env: Readonly<Record<string, string | undefined>>, workFolder: string, isFile: (path: string) => boolean = path => { try { return statSync(path).isFile(); } catch { return false; } }): string | null {
+export function agentBrowserCli(env: Readonly<Record<string, string | undefined>>, workFolder: string, isFile: (path: string) => boolean = path => { try { return statSync(path).isFile(); } catch { return false; } },
+  real?: (path: string) => string): string | null {
   const path = env[AGENT_BROWSER_MCP_CLI_ENV];
   if (typeof path !== "string" || path === "" || path.length > 1024 || /[\x00-\x1f\x7f"]/.test(path)) return null;
   if (!(isAbsolute(path) || win32.isAbsolute(path)) || !/[\\/]cli\.js$/.test(path)) return null;
   if (insideFolder(workFolder, path) || !isFile(path)) return null;
+  // The same again for where the two really are: a work folder reached under another name (a junction, a short
+  // name) is the same folder. A place that cannot be resolved is not trusted.
+  const realWork = realThroughAncestors(workFolder, real), realPath = realThroughAncestors(path, real);
+  if (realWork === null || realPath === null || insideFolder(realWork, realPath)) return null;
   return path;
 }
 
 /** The request as the worker takes it: checked again there, like everything it is sent. */
-export function validateNativeBrowserRequest(value: unknown, workFolder: string, isFile?: (path: string) => boolean): NativeBrowserRequest {
+export function validateNativeBrowserRequest(value: unknown, workFolder: string, isFile?: (path: string) => boolean, real?: (path: string) => string): NativeBrowserRequest {
   if (!onlyKeys(value, ["endpoint", "authorization", "cli"]) || typeof value.cli !== "string") throw new Error("Invalid agent browser request");
   const link = { endpoint: value.endpoint, authorization: value.authorization };
-  if (!validAgentBrowserLink(link) || agentBrowserCli({ [AGENT_BROWSER_MCP_CLI_ENV]: value.cli }, workFolder, isFile) !== value.cli) throw new Error("Invalid agent browser request");
+  if (!validAgentBrowserLink(link) || agentBrowserCli({ [AGENT_BROWSER_MCP_CLI_ENV]: value.cli }, workFolder, isFile, real) !== value.cli) throw new Error("Invalid agent browser request");
   return { ...link, cli: value.cli };
 }
 
@@ -165,15 +175,26 @@ export function agentBrowserDoorAnswers(endpoint: string, timeoutMs = 300): Prom
 
 /**
  * Where a path really is: links followed as far as the path exists, the rest appended as written. A work folder that
- * is a link into a place it must not be is then seen for what it is. A path that cannot be resolved stays as written.
+ * is a link into a place it must not be is then seen for what it is.
+ * Only "not there" (ENOENT) lets the rest be appended as written. Any other failure (no right to look, a loop of
+ * links) means the place is not known, and null says so: whoever asks must then take the careful answer.
  */
-export function realThroughAncestors(path: string, real: (path: string) => string = realpathSync.native): string {
+export function realThroughAncestors(path: string, real: (path: string) => string = realpathSync.native): string | null {
   const rest: string[] = [];
   for (let at = path; ; at = dirname(at)) {
-    try { return join(real(at), ...rest.reverse()); } catch { /* not there: try its parent */ }
-    if (dirname(at) === at) return path;
+    try { return join(real(at), ...rest.reverse()); }
+    catch (error) { if ((error as NodeJS.ErrnoException | null)?.code !== "ENOENT") return null; }
+    if (dirname(at) === at) return null;          // nothing of the path exists, its root included
     rest.push(basename(at));
   }
+}
+
+/** Whether two folders touch: one is the other, or lies inside it. As written, and as resolved; a place that cannot be resolved touches. */
+export function foldersTouch(one: string, other: string, real?: (path: string) => string): boolean {
+  const touch = (a: string, b: string): boolean => insideFolder(a, b) || insideFolder(b, a);
+  if (touch(one, other)) return true;
+  const realOne = realThroughAncestors(one, real), realOther = realThroughAncestors(other, real);
+  return realOne === null || realOther === null || touch(realOne, realOther);
 }
 
 /** Which agents may have a browser at all. The same question is asked by the app (to offer On) and by AgEnD (at each message). */
@@ -181,35 +202,97 @@ export function agentMayHaveBrowser(agent: { cli: string; sandbox: string; machi
   return agent.cli === "claude-code" && agent.sandbox === "workspace-write" && !agent.machineId;
 }
 
-/** What the agent is told, in its task context. Fixed sentences: they never hold a path, an address or a secret. */
-export const AGENT_BROWSER_CONTEXT = "If the person turned your agent browser on in the AgEnD desktop app, tools whose names start with browser_ are offered in this turn. If none is offered, the browser is off or could not be reached; the person turns it on in the app.";
+/**
+ * What the agent is told, in its task context. Fixed sentences: they never hold a path, an address or a secret.
+ * The last sentence is what Windows run 51381777969 showed: the page of the message before is gone in the next one
+ * (the only tab is an empty one again). An agent that is not told would promise to "go on where we were".
+ */
+export const AGENT_BROWSER_CONTEXT = "If the person turned your agent browser on in the AgEnD desktop app, tools whose names start with browser_ are offered in this turn. If none is offered, the browser is off or could not be reached; the person turns it on in the app. Each message starts on an empty page: a page you opened in an earlier message is closed, so open it again.";
 /** For an AgEnD that was never told where Playwright MCP is: it was not started by the app, or the app carries none. True of both. */
 export const AGENT_BROWSER_CONTEXT_NOT_STARTED_BY_APP = "The person turned your agent browser on in the AgEnD desktop app, but this AgEnD was not told where the browser's tools are, so they are not available in this turn. Tell the person that starting AgEnD from the desktop app is what makes them available.";
 
 /**
- * For one message, decided without waiting: the sentence for the agent's context (if any), and the browser to attach
- * (if any). The sentence does not follow whether the browser is on, so that a message sent again is the same text.
- *   - AgEnD was started by the app (the variable names a usable program): the fixed sentence, always; and the browser
- *     when the app's file is there and is what the app writes
+ * Why an agent gets no browser, or null when it may have one. One rule for AgEnD and for the desktop app (which keeps
+ * a copy of this file, byte for byte), so that the app never offers On where AgEnD gives nothing.
+ *   - "kind": not an agent of this computer with Claude Code and file access workspace-write
+ *   - "name": its name cannot safely be a folder's name
+ *   - "work-folder": an agent that can write where these files are kept could write its own "on" file. So its work
+ *     folder must not be that folder, contain it (AgEnD's own home as a work folder, for one), or lie inside it;
+ *     compared as written and as resolved, and a place that cannot be resolved counts as touching
+ *   - "same-name": on Windows two names that differ only in capital letters are one folder, so one agent's "on" would
+ *     be the other's too. Neither gets a browser while both exist. `others`: the names of all the fleet's agents
+ */
+export type AgentBrowserRefusal = "kind" | "name" | "work-folder" | "same-name";
+export const namesDifferOnlyInCase = (name: string, others: readonly string[]): boolean => others.some(other => other !== name && other.toLowerCase() === name.toLowerCase());
+export function agentBrowserRefusal(input: { home: string; name: string; agent: { cli: string; sandbox: string; machineId?: string | undefined; cwd: unknown }; others?: readonly string[] }, real?: (path: string) => string): AgentBrowserRefusal | null {
+  if (!agentMayHaveBrowser(input.agent)) return "kind";
+  if (!validAgentBrowserName(input.name)) return "name";
+  if (typeof input.agent.cwd !== "string" || input.agent.cwd === "" || foldersTouch(input.agent.cwd, join(input.home, AGENT_BROWSER_DIR), real)) return "work-folder";
+  if (namesDifferOnlyInCase(input.name, input.others ?? [])) return "same-name";
+  return null;
+}
+
+/**
+ * Which of the two sentences a message got: "fixed", "not-told", or none. It is kept with the message's saved claim,
+ * because the sentence is part of the text AgEnD proves it delivered: a message sent again must get the sentence it
+ * got the first time, whatever changed since (a browser turned on, a program installed, another agent's name).
+ */
+export type AgentBrowserSentence = "fixed" | "not-told";
+export const isAgentBrowserSentence = (value: unknown): value is AgentBrowserSentence => value === "fixed" || value === "not-told";
+export const agentBrowserSentenceText = (kind: AgentBrowserSentence | null | undefined): string | undefined =>
+  kind === "fixed" ? AGENT_BROWSER_CONTEXT : kind === "not-told" ? AGENT_BROWSER_CONTEXT_NOT_STARTED_BY_APP : undefined;
+
+/**
+ * For one message, decided without waiting: which sentence goes into the agent's context (if any), and the browser to
+ * attach (if any).
+ *   - AgEnD was told where Playwright MCP is (the variable names a usable program): the fixed sentence, always; and
+ *     the browser when the app's file is there and is what the app writes
  *   - it was not, and a file is there: the other sentence, and no browser
- *   - the agent's work folder is, contains or lies inside the folder these files are kept in, or another agent's
- *     name differs from this one's only in capital letters: nothing at all
+ *   - the agent gets no browser (`agentBrowserRefusal`): nothing at all
+ * `replayed`: the message is one that was sent before. `undefined` for a new one; otherwise the sentence saved with it
+ * (null for none, which is also what a claim saved before this existed means). The saved sentence is then used
+ * whatever would be chosen now; the browser is still decided afresh, for the case that the message is launched now.
  */
 export function agentBrowserForMessage(input: { home: string | undefined; name: string; agent: { cli: string; sandbox: string; machineId?: string | undefined; cwd: string }; env: Readonly<Record<string, string | undefined>>;
-  /** The names of all the fleet's agents, this one among them. */ others?: readonly string[] },
-  deps: { read?: (path: string) => string; isFile?: (path: string) => boolean; real?: (path: string) => string } = {}): { context?: string; browser?: NativeBrowserRequest } {
-  if (!input.home || !agentMayHaveBrowser(input.agent) || !validAgentBrowserName(input.name)) return {};
-  // An agent that can write where these files are kept could write its own "on" file. So its work folder must not
-  // be that folder, contain it (AgEnD's own home as a work folder, for one), or lie inside it. Such an agent gets no browser.
-  // Compared as written and as resolved: a work folder that is a link to such a place is one too.
-  const kept = join(input.home, AGENT_BROWSER_DIR), real = (path: string): string => realThroughAncestors(path, deps.real);
-  const touches = (work: string, folder: string): boolean => insideFolder(work, folder) || insideFolder(folder, work);
-  if (touches(input.agent.cwd, kept) || touches(real(input.agent.cwd), real(kept))) return {};
-  // On Windows two names that differ only in capital letters are one folder: one agent's "on" would be the other's
-  // too. Neither gets a browser while both exist.
-  if ((input.others ?? []).some(other => other !== input.name && other.toLowerCase() === input.name.toLowerCase())) return {};
-  const cli = agentBrowserCli(input.env, input.agent.cwd, deps.isFile);
-  const file = readAgentBrowserFile(input.home, input.name, deps.read);
-  if (cli === null) return file === "off" ? {} : { context: AGENT_BROWSER_CONTEXT_NOT_STARTED_BY_APP };
-  return { context: AGENT_BROWSER_CONTEXT, ...(typeof file === "object" ? { browser: { ...file, cli } } : {}) };
+  /** The names of all the fleet's agents, this one among them. */ others?: readonly string[]; replayed?: AgentBrowserSentence | null },
+  deps: { read?: (path: string) => string; isFile?: (path: string) => boolean; real?: (path: string) => string } = {}): { sentence?: AgentBrowserSentence; context?: string; browser?: NativeBrowserRequest } {
+  const now = ((): { sentence?: AgentBrowserSentence; browser?: NativeBrowserRequest } => {
+    if (!input.home || agentBrowserRefusal({ home: input.home, name: input.name, agent: input.agent, ...(input.others ? { others: input.others } : {}) }, deps.real) !== null) return {};
+    const cli = agentBrowserCli(input.env, input.agent.cwd, deps.isFile, deps.real);
+    const file = readAgentBrowserFile(input.home, input.name, deps.read);
+    if (cli === null) return file === "off" ? {} : { sentence: "not-told" };
+    return { sentence: "fixed", ...(typeof file === "object" ? { browser: { ...file, cli } } : {}) };
+  })();
+  const sentence = input.replayed === undefined ? now.sentence : input.replayed ?? undefined, context = agentBrowserSentenceText(sentence);
+  // A browser is attached only with the sentence that announces it: a replayed message that had none gets none.
+  return { ...(sentence ? { sentence } : {}), ...(context ? { context } : {}), ...(now.browser && sentence === "fixed" ? { browser: now.browser } : {}) };
+}
+
+/**
+ * The worker's wait for the door, with the task's own way out: "attach" when the door answers, "none" when it does
+ * not, "cancelled" when the task was cancelled before or during the wait. A cancelled task must end as cancelled,
+ * never as an error, and must start nothing.
+ */
+export async function agentBrowserDoorOrCancelled(endpoint: string, cancelled: () => boolean, answers: (endpoint: string) => Promise<boolean> = agentBrowserDoorAnswers): Promise<"attach" | "none" | "cancelled"> {
+  if (cancelled()) return "cancelled";
+  const there = await answers(endpoint);
+  return cancelled() ? "cancelled" : there ? "attach" : "none";
+}
+
+/**
+ * Removes the message's browser output folder (a screenshot, a download). A file that is still held for a moment, by
+ * a server that is just ending, is tried again a few times; after that the folder stays and false is returned, so
+ * that the worker can say so. Never throws.
+ */
+export function removeAgentBrowserOutput(dir: string, remove: (path: string) => void = path => rmSync(path, { recursive: true, force: true }), pause: (ms: number) => void = ms => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); }): boolean {
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    try { remove(dir); return true; }
+    catch (error) {
+      const code = (error as NodeJS.ErrnoException | null)?.code;
+      // Only what passes by itself is tried again: a file in use, a folder not yet empty.
+      if (code !== "EBUSY" && code !== "EPERM" && code !== "ENOTEMPTY" && code !== "EACCES") return false;
+      if (attempt < 4) pause(150 * (attempt + 1));
+    }
+  }
+  return false;
 }

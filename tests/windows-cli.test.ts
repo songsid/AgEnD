@@ -299,6 +299,27 @@ describe("one Windows task at a time", () => {
     child.send({ type: "finished", code: 1, cancelled: true }); child.close();
     expect(service.get(input.requestId)?.status).toBe("cancelled");
   });
+  it("S-467: a cancel the worker meets before it launched anything ends as cancelled only when the worker says finished; a terminal error leaves the turn marked cancelling", async () => {
+    // What the worker now answers when the cancel arrives during its look at the agent browser's door.
+    const service = new WindowsCliBridge(launcher, DETECTED); service.start(input); await launched();
+    service.cancel(input.requestId);
+    child.send({ type: "finished", code: null, cancelled: true }); child.close();
+    expect(service.get(input.requestId)).toMatchObject({ status: "cancelled", outcomeConfirmed: true });
+    expect(service.get(input.requestId)?.error).toBeUndefined();
+    // The slot is free: the next turn starts.
+    child = new FakeChild(); vi.mocked(spawn).mockReturnValue(child as never);
+    service.start({ ...input, requestId: "another-task-123456" });
+    await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(2));
+    // What it answered before the fix: an error. The bridge keeps "cancelling" for it, for good.
+    service.cancel("another-task-123456");
+    child.send({ type: "error", terminal: true, message: "Task cancelled before launch" }); child.close();
+    expect(service.get("another-task-123456")).toMatchObject({ status: "cancelling", error: "Task cancelled before launch" });
+    // So the worker must not answer a cancel in that wait with an error: its source has one way out of the wait.
+    const worker = readFileSync(new URL("../src/windows-cli-worker.ts", import.meta.url), "utf8");
+    expect(worker).not.toContain(`Error("Task cancelled before launch")`);
+    expect(worker).toContain(`if (door === "cancelled") { completed = true; finish({ type: "finished", code: null, cancelled: true }, 1); return; }`);
+    expect(worker.indexOf(`if (door === "cancelled")`)).toBeLessThan(worker.indexOf(`mkdtempSync(join(tmpdir(), "agend-windows-cli-"))`));
+  });
   it("#2945 CI: between the worker's finished line and its close, a snapshot is still running and a cancel cannot overwrite the outcome", async () => {
     const service = new WindowsCliBridge(launcher, DETECTED); service.start(input); await launched();
     child.stdin.read();

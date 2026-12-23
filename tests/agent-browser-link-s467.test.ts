@@ -7,7 +7,8 @@ import { describe, expect, it } from "vitest";
 import {
   AGENT_BROWSER_CONTEXT, AGENT_BROWSER_CONTEXT_NOT_STARTED_BY_APP, AGENT_BROWSER_MCP_CLI_ENV, AGENT_BROWSER_TOOLS,
   agentBrowserCli, agentBrowserDoorAnswers, agentBrowserFile, agentBrowserForMessage, agentMayHaveBrowser, checkedPlaywrightConfig,
-  insideFolder, parseAgentBrowserFile, readAgentBrowserFile, realThroughAncestors, validAgentBrowserName, validateNativeBrowserRequest, writeAgentBrowserCopy,
+  agentBrowserDoorOrCancelled, agentBrowserSentenceText, foldersTouch, insideFolder, isAgentBrowserSentence, parseAgentBrowserFile, readAgentBrowserFile, realThroughAncestors, removeAgentBrowserOutput,
+  validAgentBrowserName, validateNativeBrowserRequest, writeAgentBrowserCopy,
 } from "../src/agent-browser-link.js";
 import { buildNativeInvocation, nativeMcpServerConfig, type NativeBrowserLaunch, type NativeMcpLaunch } from "../src/windows-cli-providers.js";
 import { nativeCliEnvironment } from "../src/windows-cli-worker.js";
@@ -195,6 +196,11 @@ describe("S-467: which agents, and what a message gets", () => {
   const home = "C:\\Users\\ann\\.agend";
   const withFile = (text: string | null) => (path: string): string => { if (text !== null && path === agentBrowserFile(home, "scout")) return text; throw Object.assign(new Error("ENOENT"), { code: "ENOENT" }); };
   const started = { [AGENT_BROWSER_MCP_CLI_ENV]: CLI };
+  /** Every place is where it says it is, unless a test says otherwise. */
+  const real = (path: string): string => path;
+  const ON = { sentence: "fixed", context: AGENT_BROWSER_CONTEXT, browser: { endpoint: ENDPOINT, authorization: AUTHORIZATION, cli: CLI } };
+  const forMessage = (over: Partial<Parameters<typeof agentBrowserForMessage>[0]> = {}, deps: Parameters<typeof agentBrowserForMessage>[1] = {}) =>
+    agentBrowserForMessage({ home, name: "scout", agent, env: started, ...over }, { read: withFile(GOOD), isFile, real, ...deps });
 
   it("only an agent of this computer with Claude Code and file access workspace-write may have one", () => {
     expect(agentMayHaveBrowser(agent)).toBe(true);
@@ -202,52 +208,77 @@ describe("S-467: which agents, and what a message gets", () => {
   });
 
   it("with the browser on: the link, the program from the variable, and the fixed sentence", () => {
-    expect(agentBrowserForMessage({ home, name: "scout", agent, env: started }, { read: withFile(GOOD), isFile })).toEqual({ context: AGENT_BROWSER_CONTEXT, browser: { endpoint: ENDPOINT, authorization: AUTHORIZATION, cli: CLI } });
+    expect(forMessage()).toEqual(ON);
   });
 
-  it("with it off, or with a file that is not what the app writes: the same sentence and no browser, so a message sent again is the same text", () => {
-    expect(agentBrowserForMessage({ home, name: "scout", agent, env: started }, { read: withFile(null), isFile })).toEqual({ context: AGENT_BROWSER_CONTEXT });
-    expect(agentBrowserForMessage({ home, name: "scout", agent, env: started }, { read: withFile(file({ cdpEndpoint: ENDPOINT, cdpHeaders: { Authorization: AUTHORIZATION }, launchOptions: { executablePath: "calc.exe" } })), isFile })).toEqual({ context: AGENT_BROWSER_CONTEXT });
+  it("with it off, or with a file that is not what the app writes: the same sentence and no browser", () => {
+    expect(forMessage({}, { read: withFile(null) })).toEqual({ sentence: "fixed", context: AGENT_BROWSER_CONTEXT });
+    expect(forMessage({}, { read: withFile(file({ cdpEndpoint: ENDPOINT, cdpHeaders: { Authorization: AUTHORIZATION }, launchOptions: { executablePath: "calc.exe" } })) })).toEqual({ sentence: "fixed", context: AGENT_BROWSER_CONTEXT });
   });
 
   it("an agent that may not have one gets nothing, whatever file is there: the file alone gives no browser", () => {
-    for (const other of [{ ...agent, sandbox: "read-only" }, { ...agent, cli: "codex" }, { ...agent, machineId: "11111111-2222-3333-4444-555555555555" }])
-      expect(agentBrowserForMessage({ home, name: "scout", agent: other, env: started }, { read: withFile(GOOD), isFile })).toEqual({});
-    expect(agentBrowserForMessage({ home: undefined, name: "scout", agent, env: started }, { read: withFile(GOOD), isFile })).toEqual({});
-    expect(agentBrowserForMessage({ home, name: "../scout", agent, env: started }, { read: withFile(GOOD), isFile })).toEqual({});
+    for (const other of [{ ...agent, sandbox: "read-only" }, { ...agent, cli: "codex" }, { ...agent, machineId: "11111111-2222-3333-4444-555555555555" }]) expect(forMessage({ agent: other })).toEqual({});
+    expect(forMessage({ home: undefined })).toEqual({});
+    expect(forMessage({ name: "../scout" })).toEqual({});
   });
 
-  it("an agent whose work folder is, or contains, the folder these files are kept in gets no browser: it could write its own file", () => {
-    for (const cwd of [home, "C:\\Users\\ann", "C:\\", `${home}\\agent-browsers`, "c:\\users\\ANN\\.agend"])
-      expect(agentBrowserForMessage({ home, name: "scout", agent: { ...agent, cwd }, env: started }, { read: withFile(GOOD), isFile }), cwd).toEqual({});
-    // The other way round too: a work folder that lies inside that folder, the agent's own subfolder included.
-    for (const cwd of [`${home}\\agent-browsers\\scout`, `${home}\\agent-browsers\\scout\\deeper`, `${home}\\agent-browsers\\mapper`])
-      expect(agentBrowserForMessage({ home, name: "scout", agent: { ...agent, cwd }, env: started }, { read: withFile(GOOD), isFile }), cwd).toEqual({});
+  it("an agent whose work folder touches the folder these files are kept in gets no browser: it could write its own file", () => {
+    // The folder itself, a folder that contains it (AgEnD's home, the profile, the drive), and a folder inside it.
+    for (const cwd of [home, "C:\\Users\\ann", "C:\\", `${home}\\agent-browsers`, "c:\\users\\ANN\\.agend", `${home}\\agent-browsers\\scout`, `${home}\\agent-browsers\\scout\\deeper`, `${home}\\agent-browsers\\mapper`])
+      expect(forMessage({ agent: { ...agent, cwd } }), cwd).toEqual({});
     // A work folder inside AgEnD's home but beside that folder is fine: the default work folder is one.
-    expect(agentBrowserForMessage({ home, name: "scout", agent: { ...agent, cwd: `${home}\\workspaces\\scout` }, env: started }, { read: withFile(GOOD), isFile }).browser).toBeDefined();
-    expect(agentBrowserForMessage({ home, name: "scout", agent: { ...agent, cwd: `${home}\\agent-browsers-notes` }, env: started }, { read: withFile(GOOD), isFile }).browser).toBeDefined();
+    expect(forMessage({ agent: { ...agent, cwd: `${home}\\workspaces\\scout` } })).toEqual(ON);
+    expect(forMessage({ agent: { ...agent, cwd: `${home}\\agent-browsers-notes` } })).toEqual(ON);
   });
 
-  it("a work folder that is a link into that folder is seen for what it is", () => {
-    // "C:\\Users\\ann\\work\\game" is a link (a junction) to the agent's own subfolder of the kept files.
-    const real = (path: string): string => { if (path.toLowerCase() === WORK.toLowerCase()) return `${home}\\agent-browsers\\scout`; if (path === home || path === `${home}\\agent-browsers` || path === "C:\\") return path; throw Object.assign(new Error("ENOENT"), { code: "ENOENT" }); };
-    expect(agentBrowserForMessage({ home, name: "scout", agent, env: started }, { read: withFile(GOOD), isFile, real })).toEqual({});
-    // Not a link: resolved, it is where it says, and the browser is given.
-    const plain = (path: string): string => { if ([WORK, home, "C:\\"].includes(path)) return path; throw Object.assign(new Error("ENOENT"), { code: "ENOENT" }); };
-    expect(agentBrowserForMessage({ home, name: "scout", agent, env: started }, { read: withFile(GOOD), isFile, real: plain }).browser).toBeDefined();
-    // A part of the path that is not there yet is appended as written to what is there. (Paths of the system the
-    // test runs on: the function splits a path as that system does.)
+  it("a work folder that is a link into that folder is seen for what it is; a place that cannot be looked at is not trusted", () => {
+    // WORK is a link (a junction) to the agent's own subfolder of the kept files.
+    const linked = (path: string): string => path.toLowerCase() === WORK.toLowerCase() ? `${home}\\agent-browsers\\scout` : path;
+    expect(forMessage({}, { real: linked })).toEqual({});
+    // The work folder cannot be looked at (no right, a loop of links): nobody knows where it is, so no browser.
+    const denied = (path: string): string => { if (path.toLowerCase().startsWith(WORK.toLowerCase())) throw Object.assign(new Error("EACCES"), { code: "EACCES" }); return path; };
+    expect(forMessage({}, { real: denied })).toEqual({});
+    expect(foldersTouch(WORK, `${home}\\agent-browsers`, denied)).toBe(true);
+    expect(foldersTouch(WORK, `${home}\\agent-browsers`, real)).toBe(false);
+  });
+
+  it("the program's place is compared as resolved too: a work folder reached under another name is the same folder", () => {
+    // The variable names cli.js under a short or linked name of the agent's own work folder.
+    const alias = "C:\\Tools\\pw\\cli.js", linked = (path: string): string => path === alias ? `${WORK}\\tools\\cli.js` : path;
+    expect(agentBrowserCli({ [AGENT_BROWSER_MCP_CLI_ENV]: alias }, WORK, () => true, real)).toBe(alias);
+    expect(agentBrowserCli({ [AGENT_BROWSER_MCP_CLI_ENV]: alias }, WORK, () => true, linked)).toBeNull();
+    const unknown = (): string => { throw Object.assign(new Error("ELOOP"), { code: "ELOOP" }); };
+    expect(agentBrowserCli({ [AGENT_BROWSER_MCP_CLI_ENV]: alias }, WORK, () => true, unknown)).toBeNull();
+    expect(() => validateNativeBrowserRequest({ endpoint: ENDPOINT, authorization: AUTHORIZATION, cli: alias }, WORK, () => true, linked)).toThrow("Invalid agent browser request");
+  });
+
+  it("where a path really is: the part that is not there yet is appended as written; any other failure means 'not known'", () => {
+    // Paths of the system the test runs on: the function splits a path as that system does.
+    const notThere = (path: string): Error => Object.assign(new Error(`ENOENT ${path}`), { code: "ENOENT" });
     const kept = join(sep, "home", "ann", ".agend", "agent-browsers", "new", "x"), moved = join(sep, "moved", ".agend");
-    expect(realThroughAncestors(kept, path => { if (path === join(sep, "home", "ann", ".agend")) return moved; throw new Error("ENOENT"); })).toBe(join(moved, "agent-browsers", "new", "x"));
-    expect(realThroughAncestors(join(sep, "nothing", "here"), () => { throw new Error("ENOENT"); })).toBe(join(sep, "nothing", "here"));
+    expect(realThroughAncestors(kept, path => { if (path === join(sep, "home", "ann", ".agend")) return moved; throw notThere(path); })).toBe(join(moved, "agent-browsers", "new", "x"));
+    expect(realThroughAncestors(kept, path => { if (path === join(sep, "home", "ann")) throw Object.assign(new Error("EACCES"), { code: "EACCES" }); throw notThere(path); })).toBeNull();
+    expect(realThroughAncestors(join(sep, "nothing", "here"), path => { throw notThere(path); })).toBeNull();
+    expect(realThroughAncestors(kept, () => { throw new Error("no code at all"); })).toBeNull();
+  });
+
+  it("inside a folder is decided by whole steps: a child that is only named like 'up' is inside", () => {
+    expect(insideFolder("C:\\work", "C:\\work\\..reports\\cli.js")).toBe(true);
+    expect(insideFolder("C:\\work", "C:\\work\\..\\reports\\cli.js")).toBe(false);
+    expect(insideFolder("C:\\work", "C:\\work\\...\\x")).toBe(true);
+    expect(insideFolder("C:\\work", "D:\\work\\x")).toBe(false);
+    expect(insideFolder("/home/ann/work", "/home/ann/work/..reports/x")).toBe(true);
+    expect(insideFolder("/home/ann/work", "/home/ann/x")).toBe(false);
+    expect(insideFolder("/home/ann/work", "/home/ann/work")).toBe(true);
+    // So a program under such a child of the work folder is refused like any other inside it.
+    expect(agentBrowserCli({ [AGENT_BROWSER_MCP_CLI_ENV]: `${WORK}\\..tools\\cli.js` }, WORK, () => true, real)).toBeNull();
   });
 
   it("two agents whose names differ only in capital letters share one folder on Windows: neither gets a browser", () => {
-    const one = (name: string, others: string[]) => agentBrowserForMessage({ home, name, agent, env: started, others }, { read: () => GOOD, isFile });
-    expect(one("scout", ["scout", "Scout", "mapper"])).toEqual({});
-    expect(one("Scout", ["scout", "Scout", "mapper"])).toEqual({});
-    expect(one("scout", ["scout", "mapper", "scout2"]).browser).toBeDefined();
-    expect(one("scout", []).browser).toBeDefined();
+    expect(forMessage({ others: ["scout", "Scout", "mapper"] })).toEqual({});
+    expect(forMessage({ name: "Scout", others: ["scout", "Scout", "mapper"] }, { read: () => GOOD })).toEqual({});
+    expect(forMessage({ others: ["scout", "mapper", "scout2"] })).toEqual(ON);
+    expect(forMessage({ others: [] })).toEqual(ON);
   });
 
   it("a Windows agent's name is made from its id, never from what the person called it: a Chinese name gets a browser like any other", () => {
@@ -255,16 +286,78 @@ describe("S-467: which agents, and what a message gets", () => {
     const name = nativeInstanceName("0A1B2C3D-1111-2222-3333-444455556666");
     expect(name).toBe("windows-0a1b2c3d-1111-2222-3333-444455556666");
     expect(validAgentBrowserName(name)).toBe(true);
-    expect(agentBrowserForMessage({ home, name, agent, env: started, others: [name, "windows-ffffffff-1111-2222-3333-444455556666"] }, { read: () => GOOD, isFile }).browser).toBeDefined();
+    expect(forMessage({ name, others: [name, "windows-ffffffff-1111-2222-3333-444455556666"] }, { read: () => GOOD }).browser).toBeDefined();
     // Names AgEnD makes are lower case, so no two of them differ only in capital letters.
     expect(name).toBe(name.toLowerCase());
   });
 
-  it("an AgEnD that the app did not start: no browser; with a file there the agent is told why, without one nothing changes", () => {
-    expect(agentBrowserForMessage({ home, name: "scout", agent, env: {} }, { read: withFile(GOOD), isFile })).toEqual({ context: AGENT_BROWSER_CONTEXT_NOT_STARTED_BY_APP });
-    expect(agentBrowserForMessage({ home, name: "scout", agent, env: {} }, { read: withFile(null), isFile })).toEqual({});
+  it("an AgEnD that was not told where the browser's tools are: no browser; with a file there the agent is told why, without one nothing changes", () => {
+    expect(forMessage({ env: {} })).toEqual({ sentence: "not-told", context: AGENT_BROWSER_CONTEXT_NOT_STARTED_BY_APP });
+    expect(forMessage({ env: {} }, { read: withFile(null) })).toEqual({});
     // The sentences are fixed: no path, address or secret.
-    for (const sentence of [AGENT_BROWSER_CONTEXT, AGENT_BROWSER_CONTEXT_NOT_STARTED_BY_APP]) { expect(sentence).not.toMatch(/ws:|Bearer|[A-Z]:\\|127\.0/); expect(sentence.length).toBeLessThan(320); }
+    for (const sentence of [AGENT_BROWSER_CONTEXT, AGENT_BROWSER_CONTEXT_NOT_STARTED_BY_APP]) { expect(sentence).not.toMatch(/ws:|Bearer|[A-Z]:\\|127\.0/); expect(sentence.length).toBeLessThan(400); }
+    // What a run on Windows showed: the page of the message before is gone. The agent is told, so that it does not promise to go on where it was.
+    expect(AGENT_BROWSER_CONTEXT).toMatch(/Each message starts on an empty page.*open it again\.$/);
+    expect([agentBrowserSentenceText("fixed"), agentBrowserSentenceText("not-told"), agentBrowserSentenceText(null), agentBrowserSentenceText(undefined)]).toEqual([AGENT_BROWSER_CONTEXT, AGENT_BROWSER_CONTEXT_NOT_STARTED_BY_APP, undefined, undefined]);
+    expect([isAgentBrowserSentence("fixed"), isAgentBrowserSentence("not-told"), isAgentBrowserSentence("none"), isAgentBrowserSentence(undefined)]).toEqual([true, true, false, false]);
+  });
+
+  it("a message that was sent before gets the sentence it got then, whatever would be chosen now", () => {
+    // Then: nothing (also what a message saved before this existed means). Now: the browser is on. Still nothing, and no browser without its sentence.
+    expect(forMessage({ replayed: null })).toEqual({});
+    expect(forMessage({ replayed: null, env: {} })).toEqual({});
+    // Then: the fixed sentence. Now: the program is gone, the agent's work folder moved, another agent got a like name. Still that sentence.
+    expect(forMessage({ replayed: "fixed", env: {} })).toEqual({ sentence: "fixed", context: AGENT_BROWSER_CONTEXT });
+    expect(forMessage({ replayed: "fixed", agent: { ...agent, cwd: home } })).toEqual({ sentence: "fixed", context: AGENT_BROWSER_CONTEXT });
+    expect(forMessage({ replayed: "fixed", others: ["scout", "Scout"] })).toEqual({ sentence: "fixed", context: AGENT_BROWSER_CONTEXT });
+    expect(forMessage({ replayed: "fixed" })).toEqual(ON);
+    // Then: "not told". Now: AgEnD was told and the browser is on. Still "not told", and no browser.
+    expect(forMessage({ replayed: "not-told" })).toEqual({ sentence: "not-told", context: AGENT_BROWSER_CONTEXT_NOT_STARTED_BY_APP });
+    // A new message (nothing saved) is decided as of now.
+    expect(forMessage({ replayed: undefined })).toEqual(ON);
+  });
+});
+
+describe("S-467: the worker's wait for the door, and its clean-up", () => {
+  it("a task cancelled before or during the wait ends as cancelled, whatever the door says", async () => {
+    let cancelled = false, asked = 0;
+    const held: Array<(there: boolean) => void> = [];
+    const answers = (): Promise<boolean> => { asked += 1; return new Promise(resolve => { held.push(resolve); }); };
+    // The door's answer is held; the task is cancelled meanwhile; then the door answers "yes".
+    const waiting = agentBrowserDoorOrCancelled(ENDPOINT, () => cancelled, answers);
+    cancelled = true;
+    held[0]!(true);
+    expect(await waiting).toBe("cancelled");
+    // Cancelled before the wait: the door is not even asked.
+    expect(await agentBrowserDoorOrCancelled(ENDPOINT, () => true, answers)).toBe("cancelled");
+    expect(asked).toBe(1);
+    // Not cancelled: the door decides.
+    expect(await agentBrowserDoorOrCancelled(ENDPOINT, () => false, async () => true)).toBe("attach");
+    expect(await agentBrowserDoorOrCancelled(ENDPOINT, () => false, async () => false)).toBe("none");
+  });
+
+  it("the output folder is removed; a file held for a moment is tried again, a lasting hold is reported and never thrown", () => {
+    const busy = (): Error => Object.assign(new Error("EBUSY"), { code: "EBUSY" });
+    const pauses: number[] = [];
+    let calls = 0;
+    // Released after one failure.
+    expect(removeAgentBrowserOutput("C:\\Temp\\x\\browser-output", () => { calls += 1; if (calls === 1) throw busy(); }, ms => { pauses.push(ms); })).toBe(true);
+    expect([calls, pauses]).toEqual([2, [150]]);
+    // Held for good: five tries, four pauses, and "no".
+    calls = 0; pauses.length = 0;
+    expect(removeAgentBrowserOutput("C:\\Temp\\x\\browser-output", () => { calls += 1; throw busy(); }, ms => { pauses.push(ms); })).toBe(false);
+    expect([calls, pauses]).toEqual([5, [150, 300, 450, 600]]);
+    // A failure that does not pass by itself is not tried again.
+    calls = 0;
+    expect(removeAgentBrowserOutput("C:\\Temp\\x\\browser-output", () => { calls += 1; throw Object.assign(new Error("EINVAL"), { code: "EINVAL" }); }, () => { /* no pause */ })).toBe(false);
+    expect(calls).toBe(1);
+    // The real removal, on a real folder with a file in it.
+    const temp = mkdtempSync(join(tmpdir(), "agend-s467-test-"));
+    try {
+      const made = writeAgentBrowserCopy(validateNativeBrowserRequest({ endpoint: ENDPOINT, authorization: AUTHORIZATION, cli: CLI }, WORK, isFile), temp);
+      expect(removeAgentBrowserOutput(made.outputDir)).toBe(true);
+      expect(readdirSync(temp)).toEqual(["playwright.json"]);
+    } finally { rmSync(temp, { recursive: true, force: true }); }
   });
 });
 

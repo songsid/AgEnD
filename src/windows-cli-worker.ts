@@ -13,7 +13,7 @@ import { promisify } from "node:util";
 import { prepareNativeExecInputWrite, NativeExecInputWitness, nativeExecInputRequestDigest, validateNativeExecInputClaim } from "./native-exec-input.js";
 import { randomBytes } from "node:crypto";
 import { runtimeFacts, type RuntimeDefaultLoginCli } from "./cli-registry.js";
-import { AGENT_BROWSER_TOOLS, agentBrowserDoorAnswers, validateNativeBrowserRequest, writeAgentBrowserCopy } from "./agent-browser-link.js";
+import { AGENT_BROWSER_TOOLS, agentBrowserDoorOrCancelled, removeAgentBrowserOutput, validateNativeBrowserRequest, writeAgentBrowserCopy } from "./agent-browser-link.js";
 import { nativeUpdateGuard, boundNativeModelOptions, buildNativeInvocation, isNativeProviderId, nativeMcpServerConfig, nativeProvider, NATIVE_PROVIDER_IDS, parseNativeAuthResult, parseNativeModels, validateNativeMcpConnection, validateNativeModel, type NativeBrowserLaunch, type NativeMcpLaunch, type NativeModelOption, type NativeProviderDescriptor, type NativeProviderId } from "./windows-cli-providers.js";
 import { claudeDocumentedModels } from "./model-catalog-defaults.js";
 import { identityOf, parseClaudeAuthStatus, type AccountIdentity } from "./claude-auth-status.js";
@@ -693,16 +693,19 @@ async function workerMain(): Promise<void> {
       const executable = await findCli(input.cli);
       if (!executable) throw new Error(`${nativeProvider(input.cli).name} CLI is not installed on Windows`);
       if (disconnected || stopping) { completed = true; finish({ type: "finished", code: null, cancelled: true }, 1); return; }
+      // The door is asked once, without its secret and with a short limit: a file left by an app that ended hard
+      // must not cost the agent its answer. No door, no browser for this message; the message runs all the same.
+      // Before anything is made for the launch, so that a cancel in this wait ends as every cancel before a launch
+      // does: finished and cancelled, with nothing started and nothing to clean up.
+      const door = browserRequest ? await agentBrowserDoorOrCancelled(browserRequest.endpoint, () => disconnected || stopping) : "none";
+      if (door === "cancelled") { completed = true; finish({ type: "finished", code: null, cancelled: true }, 1); return; }
+      const browser = door === "attach" ? browserRequest : undefined;
       let tempDirectory: string | undefined, promptFile: string | undefined, connectionFile: string | undefined, mcpConfigFile: string | undefined, personalStage: PersonalStage | undefined, browserOutput: string | undefined;
       const personalReader = personal && isPersonalAgentCli(input.cli) ? new PersonalAgentAnswerReader(input.cli, {answerOnly}) : undefined;
       const createdFiles:string[]=[];
-      let code: number | null = null;
+      let code: number | null = null, browserOutputLeft = 0;
       const prompt = request.context ? `${input.prompt}\n\nAgEnD task context:\n${request.context}` : input.prompt;
       try {
-        // The door is asked once, without its secret and with a short limit: a file left by an app that ended hard
-        // must not cost the agent its answer. No door, no browser for this message; the message runs all the same.
-        const browser = browserRequest && await agentBrowserDoorAnswers(browserRequest.endpoint) ? browserRequest : undefined;
-        if (disconnected || stopping) throw Error("Task cancelled before launch");
         if (nativeProvider(input.cli).promptTransport === "file" || mcp || browser) tempDirectory = mkdtempSync(join(tmpdir(), "agend-windows-cli-"));
         if (nativeProvider(input.cli).promptTransport === "file") {
           promptFile = join(tempDirectory!, "prompt.txt");
@@ -764,13 +767,16 @@ async function workerMain(): Promise<void> {
         // Only our exact prompt and empty directory; never recursively remove CLI-created files.
         for(const path of createdFiles) { try { unlinkSync(path); } catch { /* already removed or locked */ } }
         // What the browser's tools wrote without a name of their own (a screenshot, a download) goes with the message.
-        if (browserOutput) { try { rmSync(browserOutput,{recursive:true,force:true}); } catch { /* a file still held: the folder stays, and says so by staying */ } }
+        // A file still held for a moment is tried again a few times. If the folder cannot be removed after that it
+        // stays, with the temp folder around it, and the count goes to AgEnD with the task's end (never on the error
+        // output, which AgEnD shows as the CLI's own error).
+        if (browserOutput && !removeAgentBrowserOutput(browserOutput)) browserOutputLeft = 1;
         if (tempDirectory) { try { rmdirSync(tempDirectory); } catch { /* leave unexpected files intact */ } }
         personalStage?.cleanup();
       }
       const personalResult: PersonalAnswer | { ok: false; reason: "timeout" } | undefined = personalReader
         ? timedOut ? { ok: false, reason: "timeout" } : outputLimit ? { ok: false, reason: "output-limit" } : personalReader.finish(code, stopping) : undefined;
-      finish({ type: "finished", code, cancelled: personal ? stopping && !timedOut && !outputLimit : stopping, ...(personalResult ? { personal: personalResult } : {}) }, code === 0 && !stopping && personalResult?.ok !== false ? 0 : 1);
+      finish({ type: "finished", code, cancelled: personal ? stopping && !timedOut && !outputLimit : stopping, ...(personalResult ? { personal: personalResult } : {}), ...(browserOutputLeft ? { browserOutputLeft } : {}) }, code === 0 && !stopping && personalResult?.ok !== false ? 0 : 1);
     })().catch(error => {
       const message = personal ? "Personal agent profile or execution is unavailable" : error instanceof Error ? error.message : "Worker failed";
       const reason = personal ? error instanceof PersonalAgentStageError ? error.reason : "failed" : undefined;
