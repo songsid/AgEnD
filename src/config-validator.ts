@@ -499,9 +499,6 @@ export function validateFleetConfig(config: unknown, opts: { rooms?: Iterable<st
     if (config.web.log_tab !== undefined && typeof config.web.log_tab !== "boolean") {
       err("web.log_tab", "must be a boolean");
     }
-    if (config.web.log_thinking !== undefined && typeof config.web.log_thinking !== "boolean") {
-      err("web.log_thinking", "must be a boolean");
-    }
     // #2293: the global search's index.
     if (config.web.search !== undefined) {
       if (!isObj(config.web.search)) err("web.search", "must be a mapping");

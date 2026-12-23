@@ -13,6 +13,7 @@ import { handleSettingsRequest, type SettingsApiContext } from "../src/settings-
 import { normalizeSettingsInstancePatch, removesInstanceOverride } from "../src/settings-instance-patch.js";
 import { batchImpact, buildSettingsImpactSchema, classifyInstanceChange, instanceFieldImpact } from "../src/instance-config-impact.js";
 import { settingsChangeDiff } from "../src/settings-change.js";
+import { validateFleetConfig } from "../src/config-validator.js";
 import { noteSettingsWrite } from "../src/settings-transaction.js";
 
 describe("the instance patch", () => {
@@ -73,6 +74,12 @@ describe("what a change costs", () => {
     expect(displayJson).not.toContain("settings_confirm.summary.default");
     // Non-boolean sensitive values keep the existing unsupported_sensitive_effect rejection.
     expect(() => diff(acp, { ...acp, skipPermissions: "yes" })).toThrow(/unsupported_sensitive_effect/);
+  });
+  it("invalid web.log_thinking is reported exactly once by validateFleetConfig", () => {
+    const res = validateFleetConfig({ defaults: {}, instances: {}, web: { log_thinking: "yes" } });
+    expect(res.valid).toBe(false);
+    const matches = res.errors.filter((e: { path: string }) => e.path === "web.log_thinking");
+    expect(matches).toHaveLength(1);
   });
 });
 

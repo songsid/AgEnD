@@ -569,7 +569,7 @@ register("view", {
   "earlierFailed": "無法載入較早的輸出。",
   "noEarlier": "這個 CLI 會重繪整個畫面，終端沒有保留可以往上捲動的較早輸出。",
   "nothingEarlier": "還沒有內容捲出畫面。",
-  "rev": "2",
+  "rev": "3",
   "earlierInLog": "較早的輸出在「紀錄」分頁",
   "logTabOff": "較早的輸出：「紀錄」分頁目前關閉，請到設定開啟",
   "readingEarlier": "正在看較早的輸出。新的輸出仍會繼續；捲到最下面即可再次跟著最新內容。",

@@ -190,11 +190,35 @@ describe("POST /ui/instances", () => {
     expect(r.json.error).toMatch(/cli_adapter/);
     expect(handleCreate).not.toHaveBeenCalled();
   });
-  it("prepareSettingsEffect also refuses acp on a non-ACP backend before confirmation", async () => {
+  it("prepareSettingsEffect also refuses acp on a non-ACP backend before confirmation, and shows new_instance.cli_adapter in the confirmation summary", async () => {
     const { prepareSettingsEffect } = await import("../src/settings-effect.js");
     expect(() => prepareSettingsEffect("POST", "/ui/instances", { topic_name: "c", backend: "claude-code", cli_adapter: "acp" }, { config: { defaults: {}, instances: {} } as never, classic: {} }))
       .toThrow(/cli_adapter/);
-    expect(() => prepareSettingsEffect("POST", "/ui/instances", { topic_name: "g", backend: "grok", cli_adapter: "acp" }, { config: { defaults: {}, instances: {} } as never, classic: {} }))
-      .not.toThrow();
+    const ok = prepareSettingsEffect("POST", "/ui/instances", { topic_name: "g", backend: "grok", cli_adapter: "acp" }, { config: { defaults: {}, instances: {} } as never, classic: {} });
+    expect(ok.diff?.summary).toContain("new\\_instance.cli\\_adapter: absent → acp");
+  });
+  it("refuses acp with a named account (both credentialProfile and backend_options shapes) before confirmation and before writing", async () => {
+    const { prepareSettingsEffect } = await import("../src/settings-effect.js");
+    // 1. Direct helper checks both input shapes
+    const byProfile = createInstanceAdapterFields({ backend: "antigravity", cli_adapter: "acp", credentialProfile: "work" }, undefined);
+    expect(byProfile.ok).toBe(false);
+    expect((byProfile as { error: string }).error).toMatch(/cli_adapter.*credential_profile/);
+    const byOptions = createInstanceAdapterFields({ backend: "antigravity", cli_adapter: "acp", backend_options: { antigravity: { credential_profile: "work" } } }, undefined);
+    expect(byOptions.ok).toBe(false);
+    expect((byOptions as { error: string }).error).toMatch(/cli_adapter.*credential_profile/);
+    // 2. prepareSettingsEffect refuses before confirmation (credentialProfile shape)
+    expect(() => prepareSettingsEffect("POST", "/ui/instances", { topic_name: "a", backend: "antigravity", cli_adapter: "acp", credentialProfile: "work" }, { config: { defaults: {}, instances: {} } as never, classic: {} }))
+      .toThrow(/credential_profile/);
+    // 3. POST /ui/instances (with a profile that passes resolveCreateAccount) refuses with 400 and never calls lifecycle
+    const dir = mkdtempSync(join(tmpdir(), "agend-3731-acct-")); dirs.push(dir);
+    const handleCreate = vi.fn();
+    const r = await call("POST", "/ui/instances", { ...ctx(handleCreate), dataDir: dir }, { topic_name: "a", backend: "antigravity", cli_adapter: "acp", credentialProfile: "default" });
+    expect(r.status).toBe(400);
+    expect(r.json.error).toMatch(/credential_profile/);
+    expect(handleCreate).not.toHaveBeenCalled();
+    const r2 = await call("POST", "/ui/instances", { ...ctx(handleCreate), dataDir: dir }, { topic_name: "a", backend: "antigravity", cli_adapter: "acp", backend_options: { antigravity: { credential_profile: "default" } } });
+    expect(r2.status).toBe(400);
+    expect(r2.json.error).toMatch(/credential_profile/);
+    expect(handleCreate).not.toHaveBeenCalled();
   });
 });
