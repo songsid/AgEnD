@@ -112,7 +112,7 @@ register("signin", {
     open: "開啟",
     expired: "等太久了——請重新開始。",
     notHere: "公開連結上不能連接 AI 帳號。請在執行 AgEnD 的機器上開啟儀表板，或在聊天裡用 /login。",
-    notAdmin: "只有在這台機器或它的網路上登入的 fleet 管理員，才能連接 AI 帳號。",
+    notAdmin: "只有在這台機器或它的網路上登入的 Fleet 管理員，才能連接 AI 帳號。",
     notOffered: "這次授權不提供公開連結。",
     failed: "沒有成功。",
     listTitle: "AI 帳號",

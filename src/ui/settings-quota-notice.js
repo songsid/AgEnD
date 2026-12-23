@@ -1,6 +1,7 @@
 import { html, useEffect, useMemo, useState } from "/assets/app-html.js";
 import { lang } from "/assets/app-i18n.js";
 import { useDraft, syncStage } from "./settings-draft.js";
+import { cliLabel } from "./cli-picker.js";
 
 const COPY = {
   en: { title: "Notifications", heading: "Quota notices", hint: "One reminder per account, shared by its enabled agents. Exhaustion, pause and auto-continue messages are always kept.",
@@ -101,7 +102,7 @@ export function QuotaNoticeSettings({ ctx }) {
         ${form.target !== "general" && !Object.hasOwn(instances, form.target) ? html`<option value=${form.target}>${form.target}</option>` : null}
       </select></div>
       <div class="field"><label for="qn-scope">${text.scope}</label><select id="qn-scope" value=${scope} onChange=${e => setScope(e.target.value)}>
-        <option value="fleet">${text.fleet}</option>${BACKENDS.map(b => html`<option value=${`backend:${b}`}>${text.backend} · ${b}</option>`)}
+        <option value="fleet">${text.fleet}</option>${BACKENDS.map(b => html`<option value=${`backend:${b}`}>${text.backend} · ${cliLabel(b)}</option>`)}
         ${Object.entries(instances).map(([n, c]) => html`<option value=${`agent:${n}`}>${text.agent} · ${c.display_name || n}</option>`)}
         ${Object.entries(classic).map(([n, c]) => html`<option value=${`classic:${n}`}>${text.classic} · ${c.name || c.instanceName || n}</option>`)}
       </select></div>

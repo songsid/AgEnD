@@ -4,7 +4,7 @@
  * not send it one: a read without `?keys=N` (a page from before #4957) gets the newer references dropped and shows the
  * row's own text. Both payload shapes: the error row (no numbers kept) and the last known numbers with the error as the hint.
  * The current page reads with `?keys=<USAGE_KEYS>` and keeps them; its renderer also falls back on a key it lacks.
- * The second reader of the same snapshot, Settings → Accounts (/ui/accounts: a stale row's `usageStaleInfo`, drawn by
+ * The second reader of the same snapshot, Settings → AI accounts & keys (/ui/accounts: a stale row's `usageStaleInfo`, drawn by
  * usage-pool.js staleParts through the same usageText), gets the same treatment (#4957 review 6234158513).
  */
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -157,7 +157,7 @@ describe("#4957: a tab from before the new usage keys still reads the row", () =
     } finally { dom.restore(); }
   });
 
-  it("Settings → Accounts: a stale row's hint reference is dropped for an old page, kept for the current one", async () => {
+  it("Settings → AI accounts & keys: a stale row's hint reference is dropped for an old page, kept for the current one", async () => {
     vi.useFakeTimers({ now: Date.UTC(2030, 0, 1, 6, 0) });
     // #5714: the marked row, as shown once the failure is past its quiet window.
     let mono = 0;

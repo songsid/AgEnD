@@ -28,7 +28,7 @@ Claude：→ create_schedule(cron: "0 9 * * *", message: "檢查需要審查的 
 - 每一列以文字顯示排程的執行方式（「每週一到五 18:00」、「每 15 分鐘」、「一次 · 2026-10-13 14:00 (UTC+8)」），以及依 fleet 時區顯示的下次執行時間；原始 cron 改放在提示文字中。已停用的排程會有明顯標示。
 - **編輯**按鈕會開啟已填好內容的排程表單，可切換**重複 / 一次**，儲存時與 `update_schedule` 工具使用相同的驗證。
 - **新增排程**也能建立一次性排程。
-- 臨時公開連結可以檢視排程，但無法新增、編輯或刪除。
+- 透過公開連結時，管理員工作階段可以新增、編輯和刪除排程，和直接連到儀表板時一樣（M-3278）。唯讀工作階段只能檢視。
 
 ## 當機復原 (Crash recovery)
 
@@ -405,7 +405,7 @@ Tasks 分頁就是看板本身（設計：[task-board](design/task-board.md)，�
 - **聊天室也能處理（需開啟）。** 設定 `needs_you.task_board: true`（自 2.3.0 起預設關閉）後，等你確認的卡片，以及你派出去而卡住的卡片（卡片在問你），會出現在**等你處理**：每個 bot 在 General 的那則訊息會列出自己 agent 的卡，等你確認的卡有**確認**和**退回**按鈕，卡住的卡有**回覆**按鈕（一次最多三張卡，fleet 管理員才按得動）。退回和回覆需要寫內容：回覆 bot 發的那則提示訊息，你的回覆就是退回理由或答案。只有你派出去的卡會等你（#2434）：agent 派出去的卡由那個 agent 確認或回覆，不會出現在任何「等你處理」。
 - **不用拖曳也能操作。** 卡片標題本身是按鈕：Enter 打開，Alt+← / Alt+→ 移到前一欄或後一欄，Alt+↑ / Alt+↓ 在同一欄裡上下移。每張卡和每一行清單都有 **⋯** 按鈕，會打開卡片的選單，裡面有**移到**——給沒有右鍵、也不能拖曳的手機和觸控螢幕用。手機上看板**一次只顯示一個狀態**：五個狀態的切換列，每個都有數量。卡片頁上的**狀態**標籤和**位置**（上移、下移）也一樣能移。
 - **卡片選單和下一張。** 在卡片上按右鍵（看板的卡、清單的一行、等你處理的一列），或在卡片上按選單鍵（Shift+F10），或按它的 **⋯** 按鈕，會出現它的選單：**打開**；等你處理時的**確認**、**退回**或**回覆**；**移到**別的狀態（規則跟拖曳一樣）；改**負責人**和**優先度**；**複製連結**、**複製卡號**；**取消這張卡…**。每一項要填的東西都跟卡片頁一樣（卡住的原因、退回要改什麼）。按住 Shift 再按右鍵，或在選取的文字上按右鍵，仍然是瀏覽器自己的選單。卡片打開時，卡號旁的箭頭（或 **K** / **J**）可以跳到上一張／下一張，順序跟頁面顯示的一樣：看板的各欄，或首頁等你處理的卡；從主任務打開的子任務，會在同一張主任務的子任務之間切換。在文字框以外按 Esc 會回上一頁。
-- **公開連結**上的看板只能看，也不會顯示設成 `cross_instance_visibility: hidden` 的 instance 的卡片。卡片的卡號也一樣：被隱藏的卡，其卡號不會出現在其他卡的相依、修改紀錄或連帶取消裡（一張卡在等隱藏的卡時，只會說「一張不公開的卡」，不會說卡號）。要修改請在儀表板本身操作。
+- **透過公開連結**時，管理員工作階段看得到整個看板，也能以自己的身分修改（M-3278）。那裡的唯讀工作階段只能看，也不會顯示設成 `cross_instance_visibility: hidden` 的 instance 的卡片。卡片的卡號也一樣：被隱藏的卡，其卡號不會出現在其他卡的相依、修改紀錄或連帶取消裡（一張卡在等隱藏的卡時，只會說「一張不公開的卡」，不會說卡號）。
 - **確認前看清單勾了幾項。** 主任務的最後一張子任務（常常是審核員的）完成時，主任務會自動送你確認，這時負責人可能還在勾完成定義。清單有項目沒勾時，卡片磚、「待你處理」和卡片都會顯示勾選數（**清單已勾 1/3 項**），也會提醒負責人；你按**確認**時會先問一次：可以退回，也可以留一句意見照樣確認。
 - **現在誰在做。** 主任務卡會顯示進行中的子任務和誰在做（沒有就顯示卡住的，再來是可以開始的下一步）——審核階段是審核員在做，不是主任務負責人；負責人在滑鼠提示裡（卡片頁不再重複這一列，它的子任務清單就有）。卡片的**派工**這一列顯示是誰交辦的，可以在那裡改。
 - **Agent 正在做什麼。** 進行中的卡，只要負責 instance 正在工作，就會標**執行中**——看板的卡片、清單的列都有，主任務則看它自己的某張子任務（**等你回應**和**似乎卡住**有各自的字樣；負責人閒置時，看板上不標任何東西）。卡片頁有一塊 **Agent 活動**，在規格之後，卡片的目前狀態和產出也在裡面：沒有內容、agent 也沒在工作時只有一行（「待啟動：dev-b 接手後會在這裡更新」）；有目前狀態或產出、或 agent 正在工作時才展開，顯示誰負責、牠的狀態，以及**開啟對話**，直接到那個 instance 的聊天頁。管理員在該 agent 的 `tool_progress` 開啟時，這一塊還會顯示牠現在在做什麼：就是聊天頁的即時活動區塊，內容是這張卡進行中以來的步驟。對應是推論——卡在進行中，而負責人正在工作——負責人手上只有這一張進行中的卡時是準確的（預設 `board_cards_at_once: 1`）；有好幾張時，每張都標**忙碌中 · N 張卡**，不標執行中，因為沒有任何資料說明牠正在做哪一張。時間軸會用 **Agent** 標籤標出 agent 做的事——認領、移動、紀錄、留言。這些都不另外儲存；看不到的 instance、沒人負責的卡、關閉的步驟來源，只是顯示得少，不會出錯。
@@ -427,7 +427,7 @@ Tasks 分頁就是看板本身（設計：[task-board](design/task-board.md)，�
 
 ## General Topic instance
 
-綁定到 Telegram General Topic 的一般 instance。它在 fleet 啟動時自動建立，作為不屬於特定專案的任務的自然語言入口。它的行為完全由它專案裡的 `CLAUDE.md` 決定：
+綁定到 Telegram General Topic 的一般 instance。它在 fleet 啟動時自動建立，作為不屬於特定專案的任務的自然語言入口。它的行為由所用後端的指示檔決定（Claude Code 是 `CLAUDE.md`，Codex 是 `AGENTS.md`，見[依後端產生 General 指示](#依後端產生-general-指示-backend-aware-general-instructions)）：
 
 - 簡單任務（網路搜尋、翻譯、一般問題）— 直接處理
 - 特定專案的任務 — 用 `list_instances()` 找到對的 agent，必要時先 `start_instance()`，再用 `send_to_instance()` 委派
@@ -449,7 +449,7 @@ AgEnD 把協調者的角色說明放在這個檔案最上面的受管理區塊�
       "command": "node",
       "args": ["path/to/dist/channel/mcp-server.js"],
       "env": {
-        "AGEND_SOCKET_PATH": "~/.agend/instances/<name>/channel.sock"
+        "AGEND_SOCKET_PATH": "/home/you/.agend/instances/<name>/channel.sock"
       }
     }
   }
@@ -474,13 +474,13 @@ agent 能做什麼，由每個 instance 的 `tool_set` 決定，而且是由 fle
 
 | 權限組合 | 怎麼取得 | 內容 |
 |---|---|---|
-| `worker` | **預設** | 和人與同伴對話、讀取 fleet 狀態、完成工作。包括 `reply`、`send_to_instance`、`broadcast`、`report_result`、`request_information`、`delegate_task`、`delivery_status`、`task`、`post_decision`、`checkout_repo` / `release_repo`，以及所有唯讀查詢，其中也有 `list_schedules` 和 `list_deployments`，所以看得到有哪些東西，但不能更改。從 2.1.6 起，它也能建立和修改以自己為目標的排程（#896），還能列出、預覽並設定自己的 persona emoji，以及列出和預覽貼圖。共 39 個工具。 |
+| `worker` | **預設** | 和人與同伴對話、讀取 fleet 狀態、完成工作。包括 `reply`、`send_to_instance`、`broadcast`、`report_result`、`request_information`、`delegate_task`、`delivery_status`、`task`、`post_decision`、`checkout_repo` / `release_repo`，以及所有唯讀查詢，其中也有 `list_schedules` 和 `list_deployments`，所以看得到有哪些東西，但不能更改。從 2.1.6 起，它也能建立和修改以自己為目標的排程（#896），還能列出、預覽並設定自己的 persona emoji，以及列出和預覽貼圖。 |
 | `coordinator` | `tool_set: coordinator` | worker 有的全部，再加上管理 fleet 的動詞：建立／刪除／替換／啟動／停止／重啟／喚醒 instance、部署和拆除模板、team 的增刪改查、建立和修改排程、`update_instance_config`、`update_fleet_defaults`、`update_decision`。 |
 | `full` | `tool_set: full` | AgEnD 的所有工具。 |
 
-**`coordinator` 和 `full` 目前是同樣的 55 個工具**，差別在於意義，而不是內容。`coordinator` 表示「這個 agent 負責管理 fleet」，日後若發現某個動詞不屬於這裡，就會把它收窄；`full` 表示「不管怎樣都給它全部」，也是舊版預設值的名字。想讓 agent 擔任協調者，就寫 `coordinator`；為了拿到*更多*而選 `full`，什麼也不會多，反而會錯過之後所有的調整。
+**`full` 目前只比 `coordinator` 多兩個工具**：`propose_contact_change` 和 `contact_state`，真正的差別在於意義。`coordinator` 表示「這個 agent 負責管理 fleet」，日後若發現某個動詞不屬於這裡，就會把它收窄；`full` 表示「不管怎樣都給它全部」，也是舊版預設值的名字。想讓 agent 擔任協調者，就寫 `coordinator`；為了拿到*更多*而選 `full`，幾乎不會多出什麼，反而會錯過之後所有的調整。
 
-`standard`（59 個工具）和 `minimal`（10 個）仍然存在。兩者在 2.4.2 都加入了 `report_result`，分享出去後也能回答 Hub 提問。`minimal` 在 2.1.9 加入了 `list_emojis` 和 `preview_emojis`，在 2.1.12 加入了 `list_stickers` 和 `preview_stickers`。**`general` 是一種身分，不是可以自己挑的權限組合**：它會指派給設定了 `general_topic: true` 的 instance，手動寫上會通不過驗證，因為兩種成為 General 的途徑遲早會互相矛盾。General 是 AgEnD 的管理入口，因此 `general` 權限組合包含所有編排工具（`ORCHESTRATION`：建立、刪除、替換、啟動、停止、暫停、喚醒與重啟 instance；部署與拆除模板；team 增刪改；`update_instance_config` 與 `update_fleet_defaults`；`migrate_kiro_instance` 與 `reconcile_kiro_instance`；`update_decision`；以及 `get_web_settings`／`set_web_settings`），同時預設不納入工作倉租用與主機原始設定／紀錄檢視工具（`checkout_repo`、`release_repo`、`get_fleet_config`、`get_instance_logs`、`list_deployments`、`validate_config`）。
+`standard` 和 `minimal` 仍然存在，工具都比 `worker` 少。兩者在 2.4.2 都加入了 `report_result`，分享出去後也能回答 Hub 提問。`minimal` 在 2.1.9 加入了 `list_emojis` 和 `preview_emojis`，在 2.1.12 加入了 `list_stickers` 和 `preview_stickers`。**`general` 是一種身分，不是可以自己挑的權限組合**：它會指派給設定了 `general_topic: true` 的 instance，手動寫上會通不過驗證，因為兩種成為 General 的途徑遲早會互相矛盾。General 是 AgEnD 的管理入口，因此 `general` 權限組合包含所有編排工具（`ORCHESTRATION`：建立、刪除、替換、啟動、停止、暫停、喚醒與重啟 instance；部署與拆除模板；team 增刪改；`update_instance_config` 與 `update_fleet_defaults`；`migrate_kiro_instance` 與 `reconcile_kiro_instance`；`update_decision`；以及 `get_web_settings`／`set_web_settings`）和唯讀的主機設定與紀錄檢視工具（`get_fleet_config`、`get_instance_logs`、`list_deployments`、`validate_config`），但預設不納入工作倉租用（`checkout_repo`、`release_repo`）。
 
 `delegate_task` 刻意設計成 worker 工具。它不建立任何東西、不刪除任何東西，而且目標必須已經存在，所以一般 agent 可以把工作交給同伴，卻不能自己生出一個同伴。
 
@@ -505,13 +505,17 @@ instances:
 
 ## 權限系統 (Permission system)
 
-使用 Claude Code 原生的權限轉送 (permission relay)：權限請求會以 inline 按鈕（Allow/Deny）轉到 Telegram。Claude 要使用敏感工具時，daemon 會在 Telegram 上問你，等你回應後才繼續。
+AgEnD 啟動各 CLI 時預設會略過它的權限提示，所以 agent 使用工具前不會先問你。詳見[繞過權限](SECURITY.zh-TW.md#繞過權限-skippermissions)。
 
-權限提示會顯示每 30 秒更新一次的倒數計時。「Always Allow」按鈕可以讓你在目前的 session 裡核准某個工具之後的所有使用。你回應後，決定會直接顯示在訊息裡（「✅ Approved」/「❌ Denied」）。
+設定 `skipPermissions: false` 後，AgEnD 啟動 CLI 時不會加上略過提示的參數，CLI 就能用自己的對話框詢問。AgEnD 留給人決定的對話框會貼到 agent 的聊天和儀表板，按鈕就是 CLI 自己的選項，只有 fleet 管理員能回答。
+
+OpenCode 1 的權限提示沒有按鈕，請到 Agent 的 **View** 回答。
+
+ClassicBot 房間的對話框只會出現在儀表板。
 
 ## 語音轉文字 (Voice transcription)
 
-Telegram 語音訊息會透過 Groq Whisper API 轉成文字再送給 Claude。topic 模式和私訊 (DM) 模式都適用。需要在 `.env` 設定 `GROQ_API_KEY`。
+Telegram 語音訊息會透過 Groq Whisper API 轉成文字再送給 Claude。需要在 `.env` 設定 `GROQ_API_KEY`。
 
 ## 動態 instance 管理 (Dynamic instance management)
 
@@ -555,7 +559,7 @@ Agent 用 `list_instances` 和 `describe_instance` 也看得到，每一列都�
 - **`/doctor`**（fleet 管理員）— 健康診斷，分成六個區塊：Prerequisites、Service、Fleet、Channel gateways、MCP IPC 和 Resources，每項檢查的結果是 `ok`、`warn` 或 `error`。
 - **`/sysinfo`**（所有人）— fleet 的運行時間和記憶體、instance 數量、系統記憶體，以及每個後端 CLI 的版本。
 - **`/model`**（頻道管理員）— 從選單切換 instance 的模型（Telegram 上也可以用 `/model <name>`）。2.2.5 起，選單列的是 instance 所用帳號的模型清單（Claude Code 的[憑證 profile](#憑證-profile-與第二份訂閱-credential-profiles-and-a-second-subscription) 各有自己的一份），而 instance 正在用的模型一定在選項裡：CLI 清單裡沒有的會排在最前面，標示「目前使用中 — 不在這個 CLI 的清單裡」。詳見[後端可用性與模型清單](#後端可用性與模型清單-backend-availability-and-model-lists-225)。
-- **`/backend`**（頻道管理員，和 `/model` 相同）— 把 instance 換到另一個 CLI backend：先選 backend，再選模型（`/model` 的清單，或預設），再選推理強度（`/effort` 的等級；backend 沒有推理強度就跳過），最後確認。instance 只在最後**重新啟動一次**，並開**全新的 session**：對話不會跨 backend 延續。`/backend <backend> [模型] [推理強度]` 會直接跳到確認。2.2.5 起，每個 backend 都會列出，並附上這台主機對它的判斷（[後端可用性](#後端可用性與模型清單-backend-availability-and-model-lists-225)）：未安裝、未登入或版本太舊的會停用並寫出原因，直接打出來也會被拒絕並說明原因；尚未檢查的仍可選；目前使用中的 backend 永遠不會停用。Discord 的選單無法停用單一選項，所以原因寫在選項文字裡，選了就會告訴你為什麼。只適用 fleet instance；ClassicBot agent 的 backend 在 `classicBot.yaml` 或設定頁裡設定。
+- **`/backend`**（頻道管理員，和 `/model` 相同）— 把 instance 換到另一個 CLI backend：先選 backend，再選模型（`/model` 的清單，或預設），再選推理強度（`/effort` 的等級；backend 沒有推理強度就跳過），最後確認。instance 只在最後**重新啟動一次**，並開**全新的 session**：對話不會跨 backend 延續。`/backend <backend> [模型] [推理強度]` 會直接跳到確認。2.2.5 起，每個 backend 都會列出，並附上這台主機對它的判斷（[後端可用性](#後端可用性與模型清單-backend-availability-and-model-lists-225)）：未安裝、未登入或版本太舊的會停用並寫出原因，直接打出來也會被拒絕並說明原因；尚未檢查的仍可選；目前使用中的 backend 永遠不會停用。Discord 的選單無法停用單一選項，所以原因寫在選項文字裡，選了就會告訴你為什麼。ClassicBot 房間也能用，限該房間的管理員。
 - **`/effort`**（頻道管理員）— 設定推理強度（`low` / `medium` / `high` / `xhigh` / `max`，會限制在後端接受的範圍內）。Claude Code、Grok、Antigravity 和 Muse 可以在執行中直接更改；Kiro CLI 和 Codex 要重啟 instance 才會生效；OpenCode 沒有推理強度設定。agent 可以用 `get_effort` 讀取。
 
 ## 每日摘要 (Daily summary)
@@ -607,7 +611,7 @@ instances:
 
 ## 平順重啟 (Graceful restart)
 
-聊天裡的 `/restart`（不加 `full`）會在執行中的 fleet 進程內重啟各 instance：它會等所有 instance 都進入閒置（對話紀錄 10 秒沒有活動），再逐一重啟。另有 5 分鐘的逾時，避免被卡住的 instance 拖住。CLI 的整個 fleet 重啟是 `agend restart`，會透過服務管理器執行（#2356）；`agend fleet restart` 現在只是改執行 `agend restart`，之後的 2.4 版本會移除。
+聊天裡的 `/restart`（不加 `full`）會在執行中的 fleet 進程內重啟各 instance：它會等所有 instance 都進入閒置（對話紀錄 10 秒沒有活動），再逐一重啟。另有 5 分鐘的逾時，避免被卡住的 instance 拖住。CLI 的整個 fleet 重啟是 `agend restart`，會透過服務管理器執行（#2356）；`agend fleet restart` 已淘汰，只會改執行 `agend restart`。
 
 ## Topic 圖示與閒置封存 (Topic icon + idle archive)
 
@@ -615,7 +619,7 @@ instances:
 
 ## Daemon 端重啟快照 (Daemon-side restart snapshot)
 
-每次 context 重啟前，daemon 會儲存一份 `rotation-state.json`，內容包括最近的使用者訊息、工具活動、context 用量和狀態列資料。下一個 session 會在系統提示裡收到這份快照，不必靠 Claude 自己寫交接報告也能接續下去。
+重新啟動當機的 CLI 之前，daemon 會儲存一份 `rotation-state.json`，內容包括最近的使用者訊息、工具活動、context 用量和狀態列資料。如果無法接續原本的對話，新的工作階段會在第一則訊息收到這份快照，不必靠 Claude 自己寫交接報告也能接續下去。
 
 ## 服務訊息過濾 (Service message filter)
 
@@ -656,10 +660,12 @@ health_port: 19280  # 頂層設定，預設 19280，綁定 127.0.0.1
 defaults:
   webhooks:
     - url: https://hooks.slack.com/...
-      events: ["restart", "hang", "cost_warn"]
+      events: ["hang", "cost_warning", "cost_limit"]
     - url: https://custom.endpoint/ccd
       events: ["*"]
 ```
+
+名稱必須完全相同。可用的事件有 `hang`、`mcp_died`、`pty_error`、`pty_recovered`、`context_lost`、`cost_warning`、`cost_limit`、`model_failover`、`model_recovered`、`schedule_deferred`。`"*"` 會送出全部事件。
 
 ## Discord adapter
 
@@ -670,8 +676,8 @@ defaults:
 - **Topic 模式**：每個 instance 對應「AgEnD Agents」分類（可用 `options.category_name` 改名）底下的一個文字頻道，另有一個 General 頻道。
 - **ClassicBot**：在任何文字頻道打 `/start`，它就變成 agent 頻道；`/stop` 則移除。`/start` 之後預設開啟 collab 模式，只有 @ 這個 bot 才會觸發 agent。
 - **同一個伺服器放多個 bot**：每個 bot 是 `channels[]` 裡獨立的一項；bot 只回應提到自己的訊息，絕不替別的 bot 回答。
-- **斜線指令**：共 29 個名稱（28 個命令加上 `/web` 別名），包括 `/chat`、`/steer`、`/btw`、`/cancel`、`/ctx`、`/compact`、`/model`、`/backend`、`/effort`、`/web`、`/usage`、`/login`；需要管理員權限的會標上 🔒（這個標記和實際執行權限檢查的是同一張表產生的）。
-- **按鈕與選單**：權限核准（Allow / Always / Deny）、後端選單、取消，以及 hang / model / effort 選擇器。
+- **斜線指令**：共 31 個名稱（30 個命令加上 `/web` 別名），包括 `/chat`、`/steer`、`/btw`、`/cancel`、`/ctx`、`/compact`、`/model`、`/backend`、`/effort`、`/web`、`/usage`、`/login`；需要管理員權限的會標上 🔒（這個標記和實際執行權限檢查的是同一張表產生的）。
+- **按鈕與選單**：CLI 自己的權限對話框（限 fleet 管理員；見[權限系統](#權限系統-permission-system)）、後端選單、取消，以及 hang / model / effort 選擇器。
 - **Reaction**：對 bot 訊息按的 reaction（包括其他 bot 按的）會轉給 agent；投遞狀態戳記可依 instance 或頻道設定；persona emoji 可以用伺服器 emoji。
 - **附件**：圖片、檔案和音訊都會下載；轉傳的訊息會保留圖片；回覆一張圖片時會把那張圖一起帶上。在房間裡貼的圖片連結，只會從公開位址下載，不會從你自己網路內的位址下載，而且有時間和大小上限。直接上傳到 Discord 的圖片不受影響。
 - **長訊息**會以 2000 字元切分，不會切斷 code fence；斜線指令的長回覆改用 embed。
@@ -683,7 +689,7 @@ Discord 支援已內建在核心套件中，不需要額外安裝。
 
 1. **建立 Discord bot**，前往 [Discord Developer Portal](https://discord.com/developers/applications)：
    - 建立新的 Application → Bot
-   - 啟用 **Privileged Gateway Intents**：Presence Intent、Server Members Intent、Message Content Intent
+   - 在 **Privileged Gateway Intents** 啟用 **Message Content Intent**
    - 產生邀請網址，scope 選 `bot`，權限選 `Send Messages`、`Read Message History`、`Manage Channels`
    - 把 bot 邀請到你的伺服器
 
@@ -862,7 +868,7 @@ Fleet 會在 `127.0.0.1`（`health_port`，預設 19280）提供網頁儀表板�
 
 **公開連結。** 如果手機連不到這台機器，`claude-code` 或 `kiro-cli` 的登入可以透過 Cloudflare Quick Tunnel 提供一個暫時的公開 https 連結：確認訊息上有 **I understand (temporary public link)**、**I understand (local network)** 和 **Cancel** 三個按鈕，按下第一個就代表同意，每次登入問一次。`PATH` 上有 `cloudflared` 就用它；沒有的話，AgEnD 會把 Cloudflare 的版本下載到 `~/.agend/bin/`，只下載一次，版本固定，並以隨附的 SHA256 驗證。連結和存取權杖會分成兩則私訊傳給你，絕不貼在頻道裡；登入不論以何種方式結束，tunnel 都會關閉。TLS 在 Cloudflare 端解開，所以 Cloudflare 看得到那個終端機。設定 `web_terminal.tunnel.allow_public: false` 可以在這台主機上關閉這個選項。詳見 [configuration](configuration.zh-TW.md#人不在機器旁完成-login公開連結)。
 
-**從網頁 dashboard 登入（2.3，#2233）。** 在這台機器或它的網路上登入 dashboard 的 fleet 管理員（不是透過公開連結，也不是訪客）不需要任何聊天連線也能做同樣的事：**設定 → Agent → 登入** 列出每個 backend 的登入，以及代理使用的每個憑證設定檔，附 **登入** 按鈕；網頁的 `/backend` 選單在未登入的 backend 旁提供 **登入 <backend>**；**需要你** 在因登入而暫停的代理上提供 **登入**。對話框跑的是同一個流程：裝置碼直接顯示在對話框；瀏覽器終端機登入會顯示 **開啟登入終端機** 和一次性存取碼，只給這個瀏覽器工作階段（不經過私訊，所以只用網頁的 fleet 不需要 bot）。檢查、次數限制和 10 分鐘的時限都相同，公開連結仍是每次登入自行選擇；進行中時每個管理員頁面都會顯示，附 **開啟**（啟動它的瀏覽器看得到連結和代碼，其他人只看得到是誰、在哪裡，並可取消）。啟動它的瀏覽器工作階段結束時，登入會被取消。這裡不會安裝尚未安裝的 CLI：對話框會給出安裝指令。預設的 Kiro、Claude Code 與 Codex 帳號則改用具名的瀏覽器登入控制項（#2599；[詳細說明](configuration.zh-TW.md#首次設定時從瀏覽器登入後端)），**設定 → 帳號** 裡的 Claude Code 具名帳號也是（#3212）。首次設定時略過的後端，即使還沒有 agent 使用，也會列在 **Needs you**。
+**從網頁 dashboard 登入（2.3，#2233）。** 登入 dashboard 的 fleet 管理員（直接連線或透過公開連結都可以，M-3278，訪客不行）不需要任何聊天連線也能做同樣的事：**設定 → AI 帳號與金鑰** 列出每個 backend 的登入，以及代理使用的每個憑證設定檔，附 **登入** 按鈕；網頁的 `/backend` 選單在未登入的 backend 旁提供 **登入 <backend>**；**需要你** 在因登入而暫停的代理上提供 **登入**。對話框跑的是同一個流程：裝置碼直接顯示在對話框；瀏覽器終端機登入會顯示 **開啟登入終端機** 和一次性存取碼，只給這個瀏覽器工作階段（不經過私訊，所以只用網頁的 fleet 不需要 bot）。檢查、次數限制和 10 分鐘的時限都相同，公開連結仍是每次登入自行選擇；進行中時每個管理員頁面都會顯示，附 **開啟**（啟動它的瀏覽器看得到連結和代碼，其他人只看得到是誰、在哪裡，並可取消）。啟動它的瀏覽器工作階段結束時，登入會被取消。這裡不會安裝尚未安裝的 CLI：對話框會給出安裝指令。預設的 Kiro、Claude Code 與 Codex 帳號則改用具名的瀏覽器登入控制項（#2599；[詳細說明](configuration.zh-TW.md#首次設定時從瀏覽器登入後端)），**設定 → AI 帳號與金鑰** 裡的 Claude Code 具名帳號也是（#3212）。首次設定時略過的後端，即使還沒有 agent 使用，也會列在 **Needs you**。
 
 **只用網頁的 fleet 也能完整運作（#2910）。**沒有 Discord 或 Telegram 連線的 fleet（例如用 `agend quickstart` → 只用網頁，或設定頁的「只用網頁」建立的）也擁有 AgEnD 其他的功能：排程、任務板和 fleet 決策都會運作；agent 之間可以用 `send_to_instance`、`delegate_task`、`report_result`、`broadcast` 互傳訊息，接收的 agent 會看到 `[from:<名稱>]`，和聊天 fleet 一樣。在儀表板按 **新增 agent** 會建立一個沒有聊天 topic 的 agent：名稱就是你輸入的（已被使用時依序加上 `-2`、`-3`…），透過儀表板的聊天和它對話。只有聊天平台才有的 `edit_message` 和 `download_attachment` 會回覆「純網頁的 fleet 無法使用」，而不是叫 agent 重試；`reply` 則回到網頁聊天。
 
@@ -876,7 +882,7 @@ Fleet 會在 `127.0.0.1`（`health_port`，預設 19280）提供網頁儀表板�
 
 ## 憑證 profile 與第二份訂閱 (Credential profiles and a second subscription)
 
-CLI 只會把登入資訊存在一個地方，所以預設情況下，同一個後端的所有 instance 共用一個帳號。`credential_profile` 可以替 instance 指定一份有名字、獨立的登入，支援 **`kiro-cli`**、**`codex`** 和 **`claude-code`**：
+CLI 只會把登入資訊存在一個地方，所以預設情況下，同一個後端的所有 instance 共用一個帳號。`credential_profile` 可以替 instance 指定一份有名字、獨立的登入，支援 **`kiro-cli`**、**`codex`**、**`claude-code`** 和 **`antigravity`**：
 
 ```yaml
 instances:
@@ -909,7 +915,7 @@ AgEnD 會保存一份「這台主機能跑什麼」的快照（#2072），每個
 
 會用到它的地方：
 - 聊天裡的 **`/backend`**（見[上方](#診斷與各-agent-的聊天指令-diagnostics-and-per-agent-chat-commands)）：不能用的 backend 會停用並寫出原因，直接打出來也會被拒絕。
-- **網頁的新增 agent 對話框，以及設定頁的每個 backend 欄位**（agent、fleet 預設、ClassicBot 預設與聊天室）：「未安裝」、「未登入（請用 /login）」與「需要 X 以上版本」會停用並寫出原因；「尚未檢查」仍可選；目前的值永遠可選，已經移除的 backend 會排在最前面並標示已移除。
+- **網頁的新增 agent 對話框，以及設定頁的每個 backend 欄位**（agent、fleet 預設、ClassicBot 預設與聊天室）：「未安裝」、「未登入（請到「AI 帳號與金鑰」連接）」與「需要 X 以上版本」會停用並寫出原因；「尚未檢查」仍可選；目前的值永遠可選，已經移除的 backend 會排在最前面並標示已移除。
 - ClassicBot 的 `/start` backend 清單與設定精靈也讀同一份快照。`create_instance` 工具本身不檢查它。
 
 模型清單：
@@ -1060,11 +1066,11 @@ Codex 碰到 429（請求太頻繁）、用完這一輪重試後放棄時，AgEn
 - Kiro CLI → `.kiro/steering/project.md`
 - Antigravity CLI → `.agents/AGENTS.md`
 
-已經存在的檔案不會被動到。
+檔案已經存在時，AgEnD 只更新自己的角色說明區塊，不會動到其他內容。如果檔案裡已有自己寫的協調者說明，AgEnD 就不會加入這個區塊。
 
-## 內建文字統一為英文 (Builtin text standardization)
+## 內建文字的語言 (Builtin text standardization)
 
-所有系統產生的文字（排程通知、語音訊息標籤、General 指示、fleet 通知）現在都統一為英文，先前有些訊息是中文。只剩一個例外：進度泡泡（`處理中…`、失效後留下的 `🧾 工具歷程`，以及 `tool_progress` 的標籤）仍然寫死為中文。
+AgEnD 寫給人看的訊息依 `defaults.locale`（`en` 或 `zh-TW`）決定語言。沒有設定時，UTC+8 的主機使用繁體中文，其他主機使用英文。只有一個例外：進度泡泡（`處理中…`、失效後留下的 `🧾 工具歷程`，以及 `tool_progress` 的標籤）仍然寫死為中文。
 
 ## AGEND_HOME：可設定的資料目錄 (AGEND_HOME — configurable data directory)
 
@@ -1105,7 +1111,7 @@ fleet 指示以附加的方式注入，不會覆蓋 CLI 內建的系統提示。
 
 ## 錯誤狀態警告 (Error state warning)
 
-`send_to_instance`、`delegate_task` 或 `request_information` 的目標 instance 正處於頻率限制、暫停或當機迴圈時，傳送者會在工具回應裡收到警告：
+`send_to_instance`、`delegate_task` 或 `request_information` 的目標 instance 正處於錯誤狀態（例如頻率限制）或當機迴圈時，傳送者會在工具回應裡收到警告：
 
 ```json
 { "sent": true, "warning": "instance-name is currently in error state..." }
@@ -1211,7 +1217,7 @@ instances:
 
 用 `/login muse` 安裝，或在 shell 執行：`mkdir -p "$HOME/.local/bin" && curl -fsSL https://api.meta.ai/muse-launcher.sh -o "$HOME/.local/bin/muse" && chmod +x "$HOME/.local/bin/muse" && MUSE_LAUNCHER_INSTALL=1 "$HOME/.local/bin/muse"`。launcher 會把執行檔放在自己旁邊，所以要先存成 `~/.local/bin/muse`；如果直接 pipe 給 `bash`，它會下載到目前的目錄。安裝後用 `muse login` 登入，`/login` 目前還不支援 muse 的登入。Muse 採取「併入」而不是排隊：turn 進行中傳來的訊息會被納入這一輪，所以 `/steer` 可以使用（已在 muse 1.3.0 驗證）。`/clear` 會開始新的對話。訂閱用量會從 muse 的回應串流轉送到 `/usage`。
 
-`skipPermissions: false` 時，「Would you like to run the following command?」批准提示會被認出來是等人處理的 permission 互動（#1715）：顯示期間暫停投遞、出現在「需要你處理」、AgEnD 絕不代答。背景任務執行中下 `/quit` 時，「Local work is still active」確認選單會被認出來並明確處理（#1716）：顯示期間暫停投遞，stop 以 Escape 取消選單而不代選任何選項，被結束的背景工作也會回報到 instance 的 topic，不會靜默消失。`/model` 從 muse 本機的 provider catalog 讀取模型清單，因此新模型重啟後即可顯示，不需要更新程式（#1796）。
+Muse 的批准提示（「Would you like to run the following command?」，以及網路存取、檔案存取、工具動作和寫入記憶的提示）都會等人處理（#1715）：顯示期間暫停投遞、出現在「等你處理」，不論 `skipPermissions` 怎麼設，AgEnD 都不會代答。背景任務執行中下 `/quit` 時，「Local work is still active」確認選單會被認出來並明確處理（#1716）：顯示期間暫停投遞，stop 以 Escape 取消選單而不代選任何選項，被結束的背景工作也會回報到 instance 的 topic，不會靜默消失。`/model` 從 muse 本機的 provider catalog 讀取模型清單，因此新模型重啟後即可顯示，不需要更新程式（#1796）。
 
 ## Grok Build 後端 (Grok Build backend)
 
@@ -1292,7 +1298,7 @@ OpenCode 2（`backend: opencode2`）是獨立於 OpenCode 1.x 的 Fleet 主機�
 
 ### 運作方式
 
-- **自動暫停**：instance 連續 `auto_pause_after` 分鐘沒有活動就會暫停（保留 tmux 視窗，CLI 暫停執行）
+- **自動暫停**：instance 連續 `auto_pause_after` 分鐘沒有活動就會暫停（保留 tmux 視窗，CLI 會結束）
 - **自動喚醒**：使用者傳訊息給暫停中的 instance 時，它會自動醒來（大約 30 秒恢復）
 - **工作中保護**：正在產生回應的 instance 絕不會被暫停
 
@@ -1307,7 +1313,7 @@ instances:
     auto_pause_after: 30  # 個別 instance 覆寫：閒置 30 分鐘後暫停
 ```
 
-也可以在 Settings 網頁設定：**Agent 共用設定 → auto_pause_after**。
+也可以在 Settings 網頁設定：**Agent 共用設定 → 閒置後自動暫停**。
 
 ### 手動控制
 
@@ -1325,7 +1331,7 @@ instances:
 
 ### 行為說明
 
-- 暫停的 instance 不消耗 CPU 或 RAM（CLI 已暫停執行）
+- 暫停的 instance 不消耗 CPU 或 RAM（CLI 已結束）
 - 傳給暫停中 instance 的訊息會觸發自動喚醒，使用者不必手動喚醒
 - 跨 instance 訊息（`send_to_instance`）也會觸發自動喚醒
 - 排程觸發時，會先喚醒 instance 再投遞
@@ -1382,13 +1388,13 @@ instances:
 網路中斷導致 IPC 連線或 Telegram/Discord adapter 斷線時，AgEnD 會自動恢復：
 
 - **IPC 斷線**：以指數退避重試（3 秒、6 秒、12 秒），之後每 60 秒重試一次，永不放棄。每一輪都會檢查 tmux pane 是否還活著，如果已經死了就重啟 instance。
-- **Adapter 致命錯誤**：以退避重試（5 秒、10 秒、20 秒），之後每 60 秒重試一次，永不放棄。涵蓋 Telegram polling 初始化失敗和 Discord gateway 斷線。
+- **Adapter 致命錯誤**：以退避重試（5 秒、10 秒、20 秒），之後每 60 秒重試一次，永不放棄。涵蓋 Telegram polling 初始化失敗。Discord gateway 重建連線時，間隔會一直加倍，最多 5 分鐘。
 
 刻意關閉時（`agend stop` / fleet 重啟），這兩種機制都會停止。為了避免洗版，每重試 10 次只記錄一則 WARN。
 
 ## 平行停止 instance (Parallel instance stop)
 
-關閉 fleet 時（`agend fleet stop`、`agend stop`），instance 會分批平行停止，每批的大小隨 fleet 規模調整：少於 10 個 instance 時一次 5 個，10 到 30 個時一次 10 個，超過 30 個時一次 15 個。systemd unit 以 `TimeoutStopSec=300` 限制整個停止流程，允許數批 busy Kiro 停機；任意 fleet 大小或緩慢／卡住的 I/O 仍可能超過期限。Detached restart 也使用相同的五分鐘期限。既有 unit 如何處理，見 [Restart 遷移與自訂期限政策](cli.zh-TW.md#服務管理-service-management)。
+關閉 fleet 時（`agend fleet stop`、`agend stop`），instance 會分批平行停止，每批的大小隨 fleet 規模調整：少於 10 個 instance 時一次 5 個，10 到 30 個時一次 10 個，超過 30 個時一次 15 個。記憶體壓力升高或達到嚴重時，一次最多 5 個。systemd unit 以 `TimeoutStopSec=300` 限制整個停止流程，允許數批 busy Kiro 停機；任意 fleet 大小或緩慢／卡住的 I/O 仍可能超過期限。Detached restart 也使用相同的五分鐘期限。既有 unit 如何處理，見 [Restart 遷移與自訂期限政策](cli.zh-TW.md#服務管理-service-management)。
 
 從 2.1.9 起，systemd unit 使用 `KillMode=mixed`：systemd 只對 fleet 送訊號，再由 fleet 依序結束每個 CLI。在此之前，所有 CLI 會在同一瞬間收到 SIGTERM，WSL 上的 kiro-cli 每次都會 abort，寫出約 1 GB 的 core dump（#908）。`agend restart` 會替舊的 unit 補上這一行，見 [CLI 參考](cli.zh-TW.md#設定與安裝-setup--installation)。
 
@@ -1440,9 +1446,9 @@ fleet 在單一事件迴圈上運作，迴圈上任何慢的事都會拖住其�
 - **儀表板的狀態：** codex 的模型快取每個檔案版本只讀一次，不再每次更新為每個 codex agent 各讀一次；每個 agent 的 statusline.json 每次建構只讀一次；狀態在每 10 秒的心跳只建構一次給所有開著的分頁，不再每個分頁各建一次。
 - **tmux 與 stty 指令**（訊息送達、`/view`、視窗與 session 的變更）改由一個小的輔助行程啟動，fleet 不再為每個指令 fork 自己那個很大的行程：在 550 MB 時，每個指令佔用迴圈的時間從約 26 ms 降到約 0.4 ms。指令絕不會執行兩次：輔助行程卡住或不見時，它還沒開始的指令改為直接執行，已經開始的則像逾時的指令一向那樣失敗。
 
-## 「需要你處理」收件匣（#1386 / #1398）
+## 「等你處理」收件匣（#1386 / #1398）
 
-每個世界的 General topic 都有一則持續更新的**「需要你處理」**訊息，彙整該世界的 instance 所有等待操作者處理的事項——投遞確認、掛起警告、權限請求，以及（設定 `needs_you.task_board: true` 時）等你確認或卡住的看板卡片（#2246 第 3 步）。每個 General 只顯示自己世界的 instance（owner-scoped）；`/ui` 的網頁動態消息則是全艦隊可見。訊息中的每個項目都能一鍵前往對應的地方操作：instance 的獨立 topic 或訊息本身的現有按鈕。唯一新增的互動是對目前沒有按鈕的投遞項目加上**確認（Acknowledge）**功能。任何介面上解決的項目都會在所有介面上消失。在 `/ui` 中，**等你處理**（`/ui/needs`）是一個附側欄標記與可選桌面通知的面板（#1408 第 4 步）。設計文件：[docs/design/1386-needs-you-inbox.md](design/1386-needs-you-inbox.md)。
+每個世界的 General topic 都有一則持續更新的**「等你處理」**訊息，彙整該世界的 instance 所有等待操作者處理的事項——投遞確認、掛起警告、權限請求，以及（設定 `needs_you.task_board: true` 時）等你確認或卡住的看板卡片（#2246 第 3 步）。每個 General 只顯示自己世界的 instance（owner-scoped）；`/ui` 的網頁動態消息則是全 Fleet 可見。訊息中的每個項目都能一鍵前往對應的地方操作：instance 的獨立 topic 或訊息本身的現有按鈕。唯一新增的互動是對目前沒有按鈕的投遞項目加上**確認（Acknowledge）**功能。任何介面上解決的項目都會在所有介面上消失。在 `/ui` 中，**等你處理**（`/ui/needs`）是一個附側欄標記與可選桌面通知的面板（#1408 第 4 步）。設計文件：[docs/design/1386-needs-you-inbox.md](design/1386-needs-you-inbox.md)。
 
 ## 全域搜尋（#2293）
 
@@ -1457,7 +1463,7 @@ fleet 在單一事件迴圈上運作，迴圈上任何慢的事都會拖住其�
 `/ui` 以單頁式 Preact + htm 應用程式重建（無需建置步驟；Preact 和 htm 以源碼形式隨附於 `src/ui/shared/vendor/`）。第一步提供 **Chat** 面板（`/ui/chat/<instance>`）和 **Fleet** 面板（`/ui/fleet`）。第二步提供 **View** 面板（`/view` 及 `/view/<instance>`），第三步提供 **Settings** 面板（`/settings` 及 `/settings/<section>`）。排版和版面設計以 ChatGPT 網頁介面為參考（僅參考設計語言——不使用 OpenAI 的程式碼或素材）。聊天執行緒保持為由 Preact 元件掛載的鍵值 DOM 渲染器。第四步加入 **等你處理** 面板（`/ui/needs`）。設計文件：[docs/design/1408-app-shell.md](design/1408-app-shell.md)。
 
 之後陸續加入：
-- **Fleet → 組織圖**（`/ui/fleet/org`，#1389；2.2.5 起是畫布，#1918）：General 在最上面，接著是依 `fleet.yaml` 順序排列的 team，最後是不屬於任何 team 的 instance；每張卡片顯示頭像、身分色、狀態與 backend，點一下會打開它的聊天。拖曳平移；用滾輪、雙指縮放、+／−／Fit 按鈕或 `+ - 0` 鍵縮放；總覽小地圖可以直接跳過去；點 team 會把它收合成依狀態統計的成員數；搜尋會淡化不符合的項目。**清單**模式用文字說同樣的內容。這裡不能編輯任何東西。**即時流量**會在 instance 之間為每則訊息畫一條線（`delegate_task`、`send_to_instance`、`report_result`、`request_information`、`broadcast`）：排隊中是虛線，傳送中是移動的虛線，送達或被讀取後 12 秒淡出；`delegate_task` 會以**進行中**的工作線保留，直到它的 `report_result`（相同 correlation id）回來、一條線回傳為止，4 小時沒有回報則以**尚未回報**淡出；廣播給超過 8 個對象（或縮小檢視時的任何廣播）會變成每個 team 一條線並標示 ×N。只帶兩端的名稱，絕不帶訊息內容，也不包含 `cross_instance_visibility: hidden` 的 instance。公開連結也看得到，每 5 秒更新一次。自 #2182（2.3）起，每條線由 libavoid（`libavoid-js` 0.4.5，LGPL-2.1-or-later）從卡片連到卡片，繞過卡片、從 team 外框的缺口進出；它在一個只有它能執行 WebAssembly、而且連不到任何地方的 worker 裡執行；共用一段路的線會分開畫。側欄的 **Fleet 概覽**第一次會打開它（之後打開那台裝置上次用的 Fleet 分頁）。**辦公室**（在畫布和清單旁）把同一個 fleet 畫成像素辦公室：每個 instance 是一個小人，姿勢就是它的狀態，即時流量在他們之間傳遞。它有內建的辦公桌、工作室與溫馨風格，以及畫師的外觀包；存在主機上的辦公室（**編輯辦公室**）與**所有辦公室**；平移、縮放、Fit／填滿與全螢幕；用來安排座位、家具、夜間位置與保留座位的**編輯配置**；就寢；以及唯讀的**分享…**連結。所有細節，包括外觀包格式與上限，請見[辦公室指南](office.zh-TW.md)。
+- **Fleet → 組織圖**（`/ui/fleet/org`，#1389；2.2.5 起是畫布，#1918）：General 在最上面，接著是依 `fleet.yaml` 順序排列的 team，最後是不屬於任何 team 的 instance；每張卡片顯示頭像、身分色、狀態與 backend，點一下會打開它的聊天。拖曳平移；用滾輪、雙指縮放、+／−／Fit 按鈕或 `+ - 0` 鍵縮放；總覽小地圖可以直接跳過去；點 team 會把它收合成依狀態統計的成員數；搜尋會淡化不符合的項目。**清單**模式用文字說同樣的內容。這裡不能編輯任何東西。**即時流量**會在 instance 之間為每則訊息畫一條線（`delegate_task`、`send_to_instance`、`report_result`、`request_information`、`broadcast`）：排隊中是虛線，傳送中是移動的虛線，送達或被讀取後 12 秒淡出；`delegate_task` 會以**進行中**的工作線保留，直到它的 `report_result`（相同 correlation id）回來、一條線回傳為止，4 小時沒有回報則以**尚未回報**淡出；廣播給超過 8 個對象（或縮小檢視時的任何廣播）會變成每個 team 一條線並標示 ×N。只帶兩端的名稱，絕不帶訊息內容，也不包含 `cross_instance_visibility: hidden` 的 instance。公開連結也看得到，每 5 秒更新一次。自 #2182（2.3）起，每條線由 libavoid（`libavoid-js` 0.4.5，LGPL-2.1-or-later）從卡片連到卡片，繞過卡片、從 team 外框的缺口進出；它在一個只有它能執行 WebAssembly、而且連不到任何地方的 worker 裡執行；共用一段路的線會分開畫。側欄的 **Fleet 概覽**第一次會打開它（之後打開那台裝置上次用的 Fleet 分頁）。**辦公室**（在畫布和清單旁）把同一個 fleet 畫成像素辦公室：每個 instance 是一個小人，姿勢就是它的狀態，即時流量在他們之間傳遞。它有內建的辦公桌、工作室、溫馨、冒險者公會與學校風格，以及畫師的外觀包；存在主機上的辦公室（**編輯辦公室**）與**所有辦公室**；平移、縮放、Fit／填滿與全螢幕；用來安排座位、家具、夜間位置與保留座位的**編輯配置**；就寢；以及唯讀的**分享…**連結。所有細節，包括外觀包格式與上限，請見[辦公室指南](office.zh-TW.md)。
 - **辦公室裡的 agent**（#2578）：替某個 agent 打開 **辦公室** dashboard 功能後（`office_access: true`，沒設定就是關閉），它可以讀取自己所在的辦公室（`office_view`），並短暫指揮自己的角色（`office_set`：走動、說一句話、擺姿勢）。見[辦公室裡的 agent](office.zh-TW.md#辦公室裡的-agent)。
 - **Agent 發布外觀包**（#2692）：替某個 agent 打開 **辦公室外觀包** 後（`office_pack_access: true`，獨立的開關，沒設定就是關閉），它可以檢查、上傳、取代、刪除與還原辦公室的外觀包；每次變更都會記錄、在 General 通知管理員，而且預設要等管理員核准。見[讓 agent 管理外觀包](office.zh-TW.md#讓-agent-管理外觀包)。
 - **Fleet → 快取**（`/ui/fleet/cache`，#1468）：每個 instance 的提示快取過期分析與保溫建議。資料來自本機 transcript，以牌價計算，並顯示查證日期。2.2.5 起（#2010）會顯示 5 分鐘與 1 小時快取寫入的比例，並實際量測 5 分鐘快取能撐多久：計算每個 instance 過去 7 天內 5 到 60 分鐘的間隔，至少有 10 個時，若最多 10% 重寫了快取，就當作 1 小時來模擬；若至少一半重寫了，卡片會建議改用 `backend_options.claude-code.prompt_cache_ttl: "1h"` 而不是保溫（這個自選設定會在 instance 下次啟動時帶入 `CLAUDE_CODE_PROMPT_CACHE_TTL`；不設定時由 CLI 自己決定）。agent 可以用 `get_cache_report` 讀取同一份報告：General、coordinator 與 full 權限組合看得到所有 instance，其他 instance 只看得到自己那一列。
@@ -1491,7 +1497,7 @@ web:
       <連線 id>: [helper]
     narrow:                # "<連線 id>:<使用者 id>"：只會縮小
       "<連線 id>:123456789": [helper]
-    session: { absolute_hours: 12, idle_minutes: 120 }   # 1–24 小時，15–720 分鐘
+    session: { absolute_hours: 12, idle_minutes: 120 }   # 1–720 小時，15–43200 分鐘
     grants:                # #2348：一旦存在就是全部範圍（open_instances 和 narrow 不再給任何東西）
       "<連線 id>:123456789": { name: Ada, instances: [helper], level: trusted }   # level：chat（預設）| trusted（#2855）
 ```
@@ -1499,12 +1505,12 @@ web:
 **取得登入碼。** 訪客傳 `/web`：可以在 General 或任何 fleet topic 打字、用斜線指令，或在 ClassicBot 聊天室裡（Telegram 群組要用 `/web@你的Bot`）。登入碼一律私下送出，透過私訊或斜線指令的私人回覆，絕不會貼在他們發問的地方。在 Telegram 上，如果 bot 還不能私訊對方，回覆會附上 bot 的連結，在那裡按 **Start** 就會收到登入碼。每個帳號一次只有一組碼，有效 5 分鐘，每分鐘最多要一次。管理員開著[公開連結](web-dashboard.zh-TW.md#從別的裝置連線)時，私訊會附上它，登入碼在那裡也能用；開連結的管理員會先在自己的 General 收到通知，登入才會完成，通知送不出去時登入會被拒絕。每次訪客登入都會在 General 貼出通知。訪客自己傳 `/web revoke` 只會結束自己的 session、登入碼與記住的裝置。
 
 **明確授權（2.3.2，#2348）。** **設定 → 存取與安全 → 訪客** 讓管理員逐一選擇訪客和對方可以看的 agent：
-- **有存取權的人：** 每個人一列，顯示對方的 agent、是否已登入，以及 **編輯 agent**、**傳送登入碼**、**移除存取權**、**登出**。**編輯 agent** 先列出 fleet 的 agent，再把 ClassicBot 聊天室列在自己的標題下，以顯示名稱呈現（#2667）。授權某個聊天室給訪客，對方就能看到那個聊天室的網頁聊天。
+- **有存取權的人：** 每個人一列，顯示對方的 agent、是否已登入，以及 **編輯 agent**、**傳送裝置登入碼**、**移除存取權**、**登出**。**編輯 agent** 先列出 fleet 的 agent，再把 ClassicBot 聊天室列在自己的標題下，以顯示名稱呈現（#2667）。授權某個聊天室給訪客，對方就能看到那個聊天室的網頁聊天。
 - **新增人員：** 搜尋曾傳訊息給 agent 的人（不含 bot，也不含 fleet 管理員）。選擇後會預先勾選對方傳過訊息的 agent。還沒傳過訊息的人也能新增：「透過 Discord ID 新增」會用使用者 ID 或 @使用者名稱查詢這個 fleet 的 Discord 伺服器成員，「透過 Telegram 邀請連結新增」會建立一個 24 小時內有效的一次性連結，在和你的 bot 的私人對話中開啟。
 - **外觀：** 每個人一列平面的列，有字母頭像、以標籤顯示的 agent，狀態在右側（已登入、已寄出登入碼，或私訊失敗的原因；手機上在名字下方）。修改中的列有直線標示。
 - **儲存：** 每項修改在按 **儲存** 前都不會生效。新增人員或替某人加上 agent，需 fleet 管理員在 General 同意；收回立即生效，移除某人會立刻結束對方的 session、登入碼和記住的瀏覽器。
-- **傳送登入碼** 是動作，不屬於儲存。它會私訊已儲存授權的帳號（每人每分鐘一次，不會發在其他地方）。私訊失敗時那一列會說明原因；Telegram 會附上 bot 的啟動連結讓你轉給對方。登入碼可用在直接連到的儀表板；傳送時若公開連結已開啟，也能用在公開連結上。
-- **稽核：** 事件紀錄會記下管理員每次傳送的登入碼（`guest_code_sent`：誰、給誰、結果），以及每次儲存的存取權變更（`guest_grant_changed`：誰儲存的、立即生效還是在 General 確認後生效、增加和移除的 agent、權限等級有變時改成哪一級，以及移除時結束的 session 數）。這一區的**最近的變更**清單會列出最新的幾筆，只給管理員看（訪客和公開連結都看不到）。每次訪客登入也都會在 General 貼出通知。
+- **傳送裝置登入碼** 是動作，不屬於儲存。它會私訊已儲存授權的帳號（每人每分鐘一次，不會發在其他地方）。私訊失敗時那一列會說明原因；Telegram 會附上 bot 的啟動連結讓你轉給對方。登入碼可用在直接連到的儀表板；傳送時若公開連結已開啟，也能用在公開連結上。
+- **稽核：** 事件紀錄會記下管理員每次傳送的登入碼（`guest_code_sent`：誰、給誰、結果），以及每次儲存的存取權變更（`guest_grant_changed`：誰儲存的、立即生效還是在 General 確認後生效、增加和移除的 agent、權限等級有變時改成哪一級，以及移除時結束的 session 數）。這一區的**最近的變更**清單會列出最新的幾筆，只給管理員看，透過公開連結也可以（訪客看不到）。每次訪客登入也都會在 General 貼出通知。
 - **聊天或信任（#2855）：** 每個人的權限等級。**聊天**（預設）就是下面那些；**信任**多了這些 agent 的唯讀「檢視」，以及搜尋訪客本來就看得到的內容。把人改成「信任」和加 agent 一樣，要等 fleet 管理員在 General 確認；改回「聊天」立即生效。
 - **在 `fleet.yaml`：** `web.guests.grants: { "<connection id>:<user id>": { name?, instances: [agent, …], level? } }`。一旦有 `grants`，它就是全部範圍（預設拒絕）：連線權限、房間、`open_instances` 和 `narrow` 都不再給任何東西。**以目前的訪客為起點** 會把每位現有訪客目前的範圍暫存成授權。
 
@@ -1518,11 +1524,11 @@ web:
 
 **訪客能做什麼。** 和這些 agent 聊天，包括它的頻道顯示過的歷史、檔案、回覆按鈕與「取消」；`chat: false` 時訪客只能讀。指令（#2855）：只有聊天的指令表允許任何人在該 agent 頻道執行的那些；在網頁上是 `/ctx`、`/steer`、`/btw` 和 `/cancel`，指令選單只列出這些，其他的會被拒絕並說明原因；每分鐘最多 10 次、一次一個。它也看得到用量面板（◔），也就是主機上每個訂閱的剩餘額度，和聊天裡任何人用 `/usage` 看到的一樣，但不能強制重新整理。agent 看到的是 `[user:<名稱>@web:g#<id>]`，打字的訊息和按鈕點擊都一樣。訪客只能聊天：agent 不會把訪客的要求當成管理員的。它的介面只有這些：沒有 Fleet、設定、等你處理、新增 agent 或小工具，並有一個**訪客**標籤標出登入的是誰；「聊天」等級的訪客也沒有「檢視」和搜尋。「信任」（#2855）的訪客多了：**檢視**，唯讀地看 agent 的畫面，不能打字、不能按鍵，畫面上會註明只能觀看；畫面會顯示 agent 終端上的一切：別人傳給它的訊息、指令和它們的輸出，其中可能有機密，聊天和搜尋仍只限訪客看得到的內容；每位訪客每秒最多讀 2 次、同時最多 2 個 agent；所有觀看同一個 agent 的訪客每 500 毫秒共用一份畫面；每次最多 256 KB；在儀表板自己的連接埠上，訪客的檢視讀取也要經過這些檢查（`web.view_access: open` 時匿名的讀取不變）。**搜尋**，只搜它的 agent 裡、它的頻道顯示過或它自己寫的聊天訊息（和它的聊天同一個規則），最多 20 筆；不搜 agent 之間的訊息、任務、團隊或設定；每分鐘 6 次、一次一個；全部訪客同時最多 3 個搜尋，讓管理員的搜尋一定有空位。偏好（#2855）：它自己的主題、語言、最愛、排序和篩選存在主機上、歸在它的帳號下（每個裝置都一樣，管理員移除它時一併刪除）；其餘照主機的外觀，也讀不到提到範圍外 agent 的偏好。它也可以設定自己的網頁名稱。
 
-**Session。** 預設絕對時限 12 小時、閒置 2 小時（`web.guests.session`），絕不超過所在介面本身的時限（公開連結是 4 小時／30 分鐘）；每個帳號最多 4 個、全部最多 64 個，和管理員分開計算，所以訪客永遠不會把管理員擠掉。範圍變成空的訪客會被登出；關閉訪客登入會結束所有訪客 session，並忘記所有訪客記住的裝置，再次開啟也不會讓任何一個恢復。
+**工作階段。** 預設絕對時限 12 小時、閒置 2 小時（`web.guests.session`），絕不超過所在介面本身的時限（公開連結預設是 8 小時／30 分鐘）；每個帳號最多 4 個、全部最多 64 個，和管理員分開計算，所以訪客永遠不會把管理員擠掉。範圍變成空的訪客會被登出；關閉訪客登入會結束所有訪客工作階段，並忘記所有訪客記住的裝置，再次開啟也不會讓任何一個恢復。
 
 ## 網頁儀表板的 instance 身份識別（#1630）
 
-側欄、聊天標題和「需要你處理」清單都會顯示每個 instance 是誰。代表每個 instance 的圖示依序為：在 **View** 上傳的圖片 → 它自己的 bot 頭像（擁有專屬 bot 時；主要 bot 只服務這一個 instance 時也算，例如 General）→ 它說話用的 bot 頭像（通常是 General bot；沒有自己連線的 instance 用主要 bot）→ persona emoji → 顯示名稱的第一個字。沒設頭像的 bot 會略過。**編輯個人資料**裡的**移除圖片**會刪除上傳的圖片，讓下一步再次顯示。instance 自己的 bot 在 Discord 伺服器裡有顏色時，會以該顏色作為圖片外框。狀態圓點在圖片上，除了顏色，也會把狀態（閒置、工作中、似乎卡住、已暫停、已停止、已當掉、等你處理）讀給螢幕閱讀器。聊天標題和「需要你處理」清單同樣使用顯示名稱。在側欄，兩個 instance 顯示名稱相同時，instance 名稱會顯示在名稱下方。
+側欄、聊天標題和「等你處理」清單都會顯示每個 instance 是誰。代表每個 instance 的圖示依序為：在 **View** 上傳的圖片 → 它自己的 bot 頭像（擁有專屬 bot 時；主要 bot 只服務這一個 instance 時也算，例如 General）→ 它說話用的 bot 頭像（通常是 General bot；沒有自己連線的 instance 用主要 bot）→ persona emoji → 顯示名稱的第一個字。沒設頭像的 bot 會略過。**編輯個人資料**裡的**移除圖片**會刪除上傳的圖片，讓下一步再次顯示。instance 自己的 bot 在 Discord 伺服器裡有顏色時，會以該顏色作為圖片外框。狀態圓點在圖片上，除了顏色，也會把狀態（閒置、工作中、似乎卡住、已暫停、已停止、已當掉、等你處理）讀給螢幕閱讀器。聊天標題和「等你處理」清單同樣使用顯示名稱。在側欄，兩個 instance 顯示名稱相同時，instance 名稱會顯示在名稱下方。
 
 bot 頭像與 fleet 所在 Discord 伺服器的自訂表情，會在主機上用 bot 自己的 token 取得，存在 `~/.agend/cache/`（每天最多更新一次；更新失敗時保留上一份），只提供給已登入的 session（包括臨時公開連結，僅限讀取）。頁面不會從 Discord 或 Telegram 載入圖片。網頁聊天中的 Discord 伺服器表情也透過同一條路徑以圖片呈現。Settings 的狀態表情編輯器同樣使用這條快取路徑；面板的內容安全政策不再允許任何遠端圖片來源。在 Settings 的編輯器中，不在 fleet bot 所在伺服器的表情會以 `:名稱:` 顯示。
 
@@ -1533,18 +1539,18 @@ bot 頭像與 fleet 所在 Discord 伺服器的自訂表情，會在主機上用
 
 有四樣東西會改變儀表板的樣子，各有各的主人：
 
-- **Agent 的主題**（影響它自己的聊天；2.3 起，也可以在它開著時影響整個頁面，見下方「頁面配色」）：淺色與深色的顏色、強調色、對話泡泡的圓角與外框、字型、背景圖片、它自己的圖片與外框顏色，以及工作中顯示的文字。Agent 用 `set_web_theme` 與 `set_web_theme_asset` 設定；人可以在聊天或「詳細資料」的 **⋯** 選單 **鎖定** 或 **重設**。檢視者顯示 agent 主題時，在上面的身份識別順序中，agent 的主題圖片緊接在 **View** 上傳的圖片之後。
-- **身分卡**（每個 instance 一張）：肖像、橫幅、標語與簡介，顯示在詳細資料、View，並摺疊在聊天中。Agent 設定自己的；人在 **編輯個人資料** 設定的欄位逐欄優先於 agent 的。
-- **小工具**：一小塊資訊面板（數字、進度、一行文字、清單、標籤、走勢線），由儀表板自己的元件依簡短的規格與數值繪製——絕不是 HTML、腳本或 CSS。Agent 用 `set_web_widget` 在自己的聊天標頭與自己的詳細資料頁各放一個；你自己的放在側邊欄（設定 → 外觀），可以顯示 fleet 的計數。
+- **Agent 的主題**（影響它自己的聊天；2.3 起，也可以在它開著時影響整個頁面，見下方「頁面配色」）：淺色與深色的顏色、強調色、對話泡泡的圓角與外框、字型、背景圖片、它自己的圖片與外框顏色，以及工作中顯示的文字。Agent 用 `set_web_theme` 與 `set_web_theme_asset` 設定；人可以在聊天或 Agent 設定頁的 **⋯** 選單 **鎖定** 或 **重設**。檢視者顯示 agent 主題時，在上面的身份識別順序中，agent 的主題圖片緊接在 **View** 上傳的圖片之後。
+- **身分卡**（每個 instance 一張）：肖像、橫幅、標語與簡介，顯示在 Agent 設定頁和檢視，並摺疊在聊天中。Agent 設定自己的；人在 **編輯個人資料** 設定的欄位逐欄優先於 agent 的。
+- **小工具**：一小塊資訊面板（數字、進度、一行文字、清單、標籤、走勢線），由儀表板自己的元件依簡短的規格與數值繪製——絕不是 HTML、腳本或 CSS。Agent 用 `set_web_widget` 在自己的聊天標頭與自己的設定頁各放一個；你自己的放在側邊欄（設定 → 外觀），可以顯示 fleet 的計數。
 - **你自己的自訂 CSS**（設定 → 外觀）：只套用在你自己畫面上的樣式表。
 
 看到什麼由檢視者決定：**設定 → 外觀 → 顯示 agent 的主題、效果與小工具** 可在所有裝置上關閉 agent 的主題與小工具，網址加上 `?safe=1` 則載入時不套用主題與自訂 CSS。Agent 可以用 `get_web_appearance` 查看自己的樣子，用 `preview_web_appearance` 畫出來；`web-appearance` 技能會一步步帶它完成。
 
-**Mod** 是帶著這樣一套外觀的單一檔案：主題與圖片、身分卡文字、小工具、效果（Canvas Worker 效果是實驗功能，預設關閉）與自訂 CSS。在 **設定 → 外觀 → Mod** 分兩步匯入：先列出全部內容，再一次套用你勾選的部分。檔案裡的自訂 CSS 永遠不會預先勾選。同一張卡片也能把外觀匯出成檔案。
+**Mod** 是帶著這樣一套外觀的單一檔案：主題與圖片、身分卡文字、小工具與自訂 CSS。含有 Canvas Worker 效果的 mod 無法安裝。在 **設定 → 外觀 → Mod** 分兩步匯入：先列出全部內容，再一次套用你勾選的部分。檔案裡的自訂 CSS 永遠不會預先勾選。同一張卡片也能把外觀匯出成檔案。
 
-`web.themes.agent_edit: false` 會拒絕所有 agent 的外觀變更；`web.appearance` 設定身分卡的上傳限制。agent 的變更至少相隔 30 秒，每小時最多 10 次；2.2.5 起，它的上傳（圖片、效果、提案的 mod；效果指 Canvas Worker 效果，是實驗功能，預設關閉）不再計算次數（#2083），但每個圖片欄位的大小限制、agent 的圖片配額與每個檔案本身的上限仍然適用。
+`web.themes.agent_edit: false` 會拒絕所有 agent 的外觀變更；`web.appearance` 設定身分卡的上傳限制。agent 的變更至少相隔 30 秒，每小時最多 10 次；2.2.5 起，它的上傳（圖片）不再計算次數（#2083），但每個圖片欄位的大小限制、agent 的圖片配額與每個檔案本身的上限仍然適用。
 
-**外觀頁面**（2.2.5，#2071；2.3.2 重新分組，#2347）把卡片分在四個標題底下：**外觀**（agent 主題開關、附範例列的身分色、卡片大小）、**你的版面**（你的側欄小工具）、**自己寫的樣式**（自訂 CSS）和**擴充**（mod、效果與你的效果選擇；Canvas Worker 效果是實驗功能，預設關閉），最後是還原預設值；每張卡片標題旁的 **?** 會打開指南裡對應的段落。公開連結上這一頁只顯示一則說明。只在這台裝置的開關（特效跟隨減少動態效果、在這裡關閉自訂 CSS）在**設定 → 偏好**，整台主機共用的卡片（App 圖示、身分卡上傳限制、Canvas Worker 特效）在**設定 → 網頁儀表板**。
+**外觀頁面**（2.2.5，#2071；2.3.2 重新分組，#2347）有這些卡片：**主題**（跟隨系統、淺色或深色，以及配色）、**Agent 識別**（卡片大小與身分色）、**主題與動態效果**（agent 主題開關，以及只套用於這台裝置的「跟隨系統的減少動態效果設定」），下方收合的則是側邊欄小工具、自訂 CSS（含只在這台裝置關閉的開關）、mod 與還原預設值。透過公開連結也看得到完整的這一頁，管理員工作階段的變更和直接連到儀表板時一樣生效（M-3278）。整台主機共用的卡片（App 圖示與身分卡上傳限制）在**設定 → 網頁儀表板**。
 
 ### App 圖示（#2308）
 
@@ -1554,11 +1560,11 @@ bot 頭像與 fleet 所在 Discord 伺服器的自訂表情，會在主機上用
 
 ### 頁面配色（2.3，#2196）
 
-agent 的聊天、View、紀錄或詳細資訊開著時，它的主題可以為整個頁面上色，而不只是它的聊天：側欄、頁首和用量欄（手機上是抽屜、頁首和下方分頁）。打開另一個 agent，頁面就換成它的樣子；打開沒有頁面配色的 agent 或其他頁面，頁面就回到你自己的樣子。切換是瞬間的，不會閃爍，也不會有東西移動。
+agent 的聊天、檢視、紀錄或設定分頁開著時，它的主題可以為整個頁面上色，而不只是它的聊天：側欄、頁首和用量欄（手機上是抽屜、頁首和下方分頁）。打開另一個 agent，頁面就換成它的樣子；打開沒有頁面配色的 agent 或其他頁面，頁面就回到你自己的樣子。切換是瞬間的，不會閃爍，也不會有東西移動。
 
 - **由 agent 開啟：** `set_web_theme {"set": {"page": {"on": true}}}`，也可以為淺色與深色各指定自己的側欄顏色（`page.sidebar.light` / `page.sidebar.dark`）。
-- **由你逐個 agent 決定：** 聊天或詳細資訊的 **⋯ → 頁面配色**：*依 agent 的設定*（預設）、*整個頁面*或*只在它的聊天*，存在這台主機上。General 也能用 `set_web_settings { what: "page_colours", instance, choice: "agent" | "page" | "chat" }` 替你設定。關閉 agent 的主題，或用 `?safe=1`，頁面配色也會一起關掉。
-- **給你自己的自訂 CSS（#2199）：** agent 的聊天、View、紀錄或詳細資訊開著時，`<body>` 會帶有 `data-agent="<它的 instance 名稱>"`，其他頁面則沒有。它跟頁面同一刻切換，不論是否顯示 agent 的主題，所以你的樣式表可以跟著你正在看的 agent 變化：`body[data-agent="atlas"] { --bg-sidebar: #e2f0ed; }`。
+- **由你逐個 agent 決定：** 聊天或 Agent 設定頁的 **⋯ → 頁面配色**：*依 agent 的設定*（預設）、*整個頁面*或*只在它的聊天*，存在這台主機上。General 也能用 `set_web_settings { what: "page_colours", instance, choice: "agent" | "page" | "chat" }` 替你設定。關閉 agent 的主題，或用 `?safe=1`，頁面配色也會一起關掉。
+- **給你自己的自訂 CSS（#2199）：** agent 的聊天、檢視、紀錄或設定分頁開著時，`<body>` 會帶有 `data-agent="<它的 instance 名稱>"`，其他頁面則沒有。它跟頁面同一刻切換，不論是否顯示 agent 的主題，所以你的樣式表可以跟著你正在看的 agent 變化：`body[data-agent="atlas"] { --bg-sidebar: #e2f0ed; }`。
 - **永遠不會被改：** 字型、圖片、CSS 和版面（頁面配色只有顏色）；AgEnD 的狀態顏色（等你處理的數字、狀態圓點、錯誤、焦點框）；設定頁；以及其他 agent 的聊天。文字、強調色和這些狀態顏色在它的側欄與背景上讀不清楚的頁面配色會被拒絕。
 - **頁首跟著頁面走：** 沒有頁面配色時，即使下面的聊天有主題，頁首也是你自己的樣子。
 
@@ -1583,7 +1589,7 @@ Agent 可以用**環境效果**裝飾自己的聊天：飄落的花瓣、雪花�
 
 **減少動態效果。**
 - 即使系統要求減少動態效果，它仍會播放。
-- **設定 → 偏好 → 效果：跟隨系統的「減少動態效果」設定**會讓那台裝置上的效果保持靜止；只套用於那台裝置，預設關閉。
+- **設定 → 外觀 → 效果：跟隨系統的「減少動態效果」設定**會讓那台裝置上的效果保持靜止；只套用於那台裝置，預設關閉。
 - 系統要求減少動態效果、但環境效果仍在播放時，聊天會在那台裝置上提示一次，並附**在這裡關閉**。
 
 **沒有顯示時，**聊天的 **⋯** 選單會說明原因，選擇該行即在原地修正。原因包括：
@@ -1627,7 +1633,7 @@ agent 前景效果維持暫停（人類放入的效果保留原有例外）。
 安全模式、關閉顯示與未知 stock 層級會隱藏封面；手動暫停、等待空位與即時讀取失敗不會改用 fallback。
 個人的頁面／頁首／側邊欄／區塊效果沿用同一個 pool；個人游標使用受限的主機靜態圖片。
 
-Canvas Worker 的版面拒絕原因會在聊天與效果對話框保留本機診斷代碼；失敗的試播邀請也會保留停止代碼，瀏覽器主控台同樣會列出。長對話不會只因含有畫面外控制項就耗盡 128 個繪製洞位；所有標記仍會核對，繪製檢查仍有上限。代理摘要仍只含封閉的回報原因。
+*（已隨 Canvas Worker 特效移除，#2793。）* Canvas Worker 的版面拒絕原因當時會在聊天與效果對話框保留本機診斷代碼；失敗的試播邀請也會保留停止代碼，瀏覽器主控台同樣會列出。長對話不會只因含有畫面外控制項就耗盡 128 個繪製洞位；所有標記仍會核對，繪製檢查仍有上限。代理摘要仍只含封閉的回報原因。
 
 `preview_web_effect({id})` 依 Agent 目前自有或共享的讀取權限，在自己的網頁聊天提供暫存卡片，不會寫入外觀。Try 是在主機面板或 sheet 內、經實體裁切的管理員試用區。只有在非公開 dashboard 已登入的管理員明確點擊才可開始（不限 localhost），
 並由主機顯示 Trial 標籤及停止控制；公開連結、代理與 header token 都不能啟動。關閉面板、換頁、視窗失焦或開啟其他
@@ -1647,9 +1653,7 @@ General、coordinator 與 full 權限組合的 instance，可以用 `get_web_set
 - 某個 agent 的身分色（預設色或 `#rrggbb`）與顯示的位置。
 - 橫幅焦點。
 - 某個人的自訂 CSS（`person`；預設是主機操作者）：儲存（會先進入試用）、保留、還原、切換到先前存過的版本，或關閉；64 KiB、不准遠端網址與 `asset:` 的規則照舊（#2081）。
-- agent 提案的 mod：檢查、安裝勾選的部分（自訂 CSS 絕不會自動勾選）、取消、略過或解除安裝；人自己從檔案匯入的 mod 屬於那個人，會被拒絕。
-- 在某個聊天套用或移除效果，以及某個人的效果欄位（側欄、標頭、頁面、方塊、游標）。這些是 Canvas Worker 效果（實驗功能，預設關閉）。
 - **某個 agent 的環境效果**（`what: "ambient"`）：設定（記為人的設定）或清除。
 - 還原預設值：主機設定與那個人的自訂 CSS（這台裝置上的自訂 CSS 開關留給本人決定）。
 
-只能在頁面上做的事：從那個人的電腦選檔案（mod、效果資料夾、CSS 素材、身分卡圖片）、這個瀏覽器自己的開關（只在這台裝置關閉自訂 CSS、暫停播放）、下載匯出檔，以及身分卡上傳限制。`get_web_settings` 會把這些列在 `page_only`。`web-appearance` skill 會帶 General 一步步完成。
+只能在頁面上做的事：從那個人的電腦選檔案（CSS 素材、身分卡圖片）、這個瀏覽器的自訂 CSS 開關、下載匯出檔，以及身分卡上傳限制。`get_web_settings` 會把這些列在 `page_only`。mod 也只能在頁面上變更。`web-appearance` skill 會帶 General 一步步完成。

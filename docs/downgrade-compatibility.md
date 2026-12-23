@@ -2,6 +2,8 @@
 
 This is the Part C report for #1441. **The tested data stores can be opened and written by 2.1.12, then reopened by current code. That does not establish a safe live downgrade.** Old code does not enforce several new security policies or preserve every new feature.
 
+> **These are the results of earlier runs.** CI now runs these checks against the published **2.3.3** only, and the scripts refuse any other baseline. The 2.1.12, 2.2.6 and 2.3.1 results below can't be rerun with the current scripts. For today's check, install `@songsid/agend@2.3.3` in the prefix and pass a Node 22 executable and `2.3.3`.
+
 ## Evidence and reproduction
 
 Source snapshots: current `34828033a007f8ef3cb22f07a96d12eb6d314069`; baseline `v2.1.12` commit `7a8160a12ac4024bffc5165b5b6e03af851cacf2`. The baseline probe uses the published `@songsid/agend@2.1.12` package, rather than rebuilding it against current dependencies.
@@ -11,6 +13,7 @@ On Linux x64, the three successful phases were Node 22.22.2 / better-sqlite3 13.
 The local run passed 23 labelled groups, plus build and test typecheck. Five existing focused suites passed 71/71. Six compiled-JS counterfactuals (schema version, acknowledgement metadata, old recovery, schedule deletion, normalized config loss, Kiro ownership) passed syntax checks then failed directly with AssertionError. These are scratch build/installed-package probes, not six TypeScript mutations or a full-suite rerun; all mutated artifacts were restored and the round trip passed again.
 
 ```sh
+# How the 2.1.12 run was made (the current script accepts only 2.3.3).
 # Build current code with a supported Node version.
 npm ci
 npm run build
@@ -19,11 +22,11 @@ npm run build
 node scripts/check-data-downgrade.mjs /scratch/prefix/lib/node_modules/@songsid/agend /scratch/node20/bin/node 2.1.12
 ```
 
-The runner creates its own unique scratch AGEND_HOME, runs the three phases sequentially, closes every store between phases, reports runtime/dependency versions and assertions, then removes only its own directory. Child environments use an allowlist without bot tokens, NODE_OPTIONS or live IPC paths. Each phase blocks child_process before importing production leaf modules. Kiro file tests call only file-writing prototype methods, never the constructor. No fleet, tmux, adapter, inspector, service or backend process starts. CI repeats the check in `data-downgrade.yml` and uploads the JSON result.
+The runner creates its own unique scratch AGEND_HOME, runs the three phases sequentially, closes every store between phases, reports runtime/dependency versions and assertions, then removes only its own directory. Child environments use an allowlist without bot tokens, NODE_OPTIONS or live IPC paths. Each phase blocks child_process before importing production leaf modules. Kiro file tests call only file-writing prototype methods, never the constructor. No fleet, tmux, adapter, inspector, service or backend process starts. CI runs the check against 2.3.3 in `data-downgrade.yml` and uploads the JSON result.
 
 ## 2.2.6 (since 2.3.1)
 
-The same three phases also run with the published **2.2.6** as the old side, on the Node 22 it ships with (`node_modules/@songsid/agend-node-<platform>`). That is the version #2483's Mac recovery advice (`npm i -g @songsid/agend@2.2.6`, then `agend restart`) and #2481's Mac auto-restore go back to. The runner reads the baseline from the package and checks what each one runs on.
+The same three phases also ran with the published **2.2.6** as the old side, on the Node 22 it ships with (`node_modules/@songsid/agend-node-<platform>`). That is the version #2483's Mac recovery advice (`npm i -g @songsid/agend@2.2.6`, then `agend restart`) and #2481's Mac auto-restore go back to. The runner reads the baseline from the package and checks what each one runs on.
 
 2.2.6 passes the same old-side checks as 2.1.12, with these differences, all expected:
 - it already knows `needs_you`, and keeps it on a normalized rewrite;
@@ -34,7 +37,7 @@ As with 2.1.12, its task prune knows no projects (below), and a normalized confi
 
 ## The Office (2.3.1 and 2.2.6)
 
-`scripts/check-office-config-downgrade.mjs` (in `data-downgrade.yml`) runs against the published **2.3.1** and **2.2.6** packages. It checks the following:
+`scripts/check-office-config-downgrade.mjs` ran against the published **2.3.1** and **2.2.6** packages. It checked the following:
 - **fleet.yaml:** `office_access` and `office_pack_access` are stored outside `dashboard`. Both versions' validators accept the file, an old load and rewrite keeps the keys, and the current permission checks see them again on return.
 - **Stored offices (`web-offices.json`):** 2.2.6 has no Office and never reads the file. 2.3.1 accepts only `id`, `name`, `skin`, `members` and `layout` in an office's entry, drops any entry with another key when it reads the file, and rewrites the whole file from what it read on its next save. Everything newer is therefore kept beside the office list, by office id: Edit layout's `overrides` (#2706), night places (`furnitureNight`, #2665), seat reservations (`seatFor`, #2691) the mail drop (`mailDrop`, #2736) and Idle people stay in their own area (`stayInArea`, #4104; an older version ignores it and its save drops it, so the office's idle people wander as before). The check writes an office with every part of a layout, then reads and saves it with the 2.3.1 store. Every office survives; only its layout is left out, because 2.3.1's save doesn't keep the maps beside the office list. The whole-fleet office's style (`autoSkin`, #2716) is kept beside the list too: an older version ignores it and its save drops it, so Whole fleet goes back to the default style, or to each browser's own pick. The fleet's own level titles (`levels`, #3679) are kept the same way: an older version ignores them and its save drops them, so every office goes back to the dashboard's titles (a skin pack's own still show).
 - **Within 2.3.2:** a beta before #2706 reads overrides only inside the entry, so after a rollback to it an office shows without its layout, and a save there drops the layout. A beta before #2736 (2.3.2-beta.14 and earlier) keeps an office's layout but not its mail drop, which is stored beside it; a save there drops the mail drop.
@@ -48,7 +51,7 @@ A new `fleet.yaml` (`agend init`, `agend quickstart`, the setup page) used to ca
 
 ## The setup page's default directory (2.3.1 and 2.2.6)
 
-From #2726 the setup page may leave an agent's working directory empty. The agent then gets its own workspace, and fleet.yaml is written with that path spelled out: `working_directory: <AGEND_HOME>/workspaces/<name>`. Every release writes that same shape for an agent created without a directory. `scripts/check-setup-workdir-downgrade.mjs` (in `data-downgrade.yml`) writes it the way the setup page does, for Web only and with a bot. It then checks that the published **2.3.1** and **2.2.6** validators accept the file and that their loaders read the same folder.
+From #2726 the setup page may leave an agent's working directory empty. The agent then gets its own workspace, and fleet.yaml is written with that path spelled out: `working_directory: <AGEND_HOME>/workspaces/<name>`. Every release writes that same shape for an agent created without a directory. `scripts/check-setup-workdir-downgrade.mjs` (in `data-downgrade.yml`) writes it the way the setup page does, for Web only and with a bot. It then checked that the published **2.3.1** and **2.2.6** validators accept the file and that their loaders read the same folder.
 
 ## Findings
 

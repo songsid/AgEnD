@@ -55,7 +55,7 @@ register("needs", {
     otherEmpty: "No other items are waiting for you.", title: "Needs you", empty: "Nothing needs you right now", emptyHint: "When an agent waits for you, it shows here — and in your chat app's General.", emptyHintWeb: "When an agent waits for you, it shows here.",
     open: "Open chat", kiroOpen: "Open agent", kiroMigration: "Migration instructions", openCard: "Open the card", noAssignee: "Task board (nobody assigned)", hubGroup: "Hub", fleetSignIns: "AI accounts", signIn: "Connect account",
     signInDismiss: "Not using it", signInDismissing: "Saving…", signInDismissTitle: "Stop asking about {0}?", signInDismissConfirm: "Stop asking",
-    signInDismissMessage: "{0} leaves Needs you and stays gone after a restart. You can still connect it later in Settings → Accounts.",
+    signInDismissMessage: "{0} leaves Needs you and stays gone after a restart. You can still connect it later in Settings → AI accounts & keys.",
     deliveryGroup: "Could not confirm delivery of {0} messages", acknowledgeGroup: "Acknowledge all {0}",
     quotaAccountUnknownOne: "{0}: 1 agent out of quota · reset time unknown",
     quotaAccountUnknown: "{0}: {1} agents out of quota · reset time unknown",
@@ -104,7 +104,7 @@ register("needs", {
     otherEmpty: "沒有其他待處理事項。", title: "等你處理", empty: "目前沒有需要你處理的事", emptyHint: "Agent 在等你時，會出現在這裡——也會出現在聊天 app 的 General。", emptyHintWeb: "Agent 在等你時，會出現在這裡。",
     open: "開啟聊天", kiroOpen: "開啟 Agent", kiroMigration: "遷移說明", openCard: "打開卡片", noAssignee: "任務看板（沒有負責人）", hubGroup: "Hub", fleetSignIns: "AI 帳號", signIn: "連接帳號",
     signInDismiss: "不使用", signInDismissing: "儲存中…", signInDismissTitle: "不再提醒 {0}？", signInDismissConfirm: "不再提醒",
-    signInDismissMessage: "{0} 會從「等你處理」移除，重新啟動後也不會再出現。之後仍可在「設定 → 帳號」連接。",
+    signInDismissMessage: "{0} 會從「等你處理」移除，重新啟動後也不會再出現。之後仍可在「設定 → AI 帳號與金鑰」連接。",
     deliveryGroup: "有 {0} 則訊息無法確認是否送達", acknowledgeGroup: "全部確認（{0} 則）",
     quotaAccountUnknownOne: "{0}：1 個 Agent 用量已達上限 · 恢復時間未知",
     quotaAccountUnknown: "{0}：{1} 個 Agent 用量已達上限 · 恢復時間未知",
@@ -138,13 +138,13 @@ register("needs", {
     typePrompt: "Fleet 提示", typeAwaiting: "在終端機上", typeInstance: "Agent", typeDelivery: "傳送", typeMissed: "離線時錯過",
     proposals: "Agent 的請求", proposalFrom: "{0} 的請求", proposalHint: "核准後才會執行：AgEnD 會再次檢查這個請求、目標電腦和你的登入，然後只執行一次。",
     approve: "核准", reject: "拒絕", deciding: "處理中…", expiresIn: "{0} 分鐘後過期", expiresSoon: "不到一分鐘後過期",
-    applying: "正在套用…", openAgent: "開啟新 agent 的聊天", decided: "已在這裡決定", failedReason: "原因：{0}",
+    applying: "正在套用…", openAgent: "開啟新 Agent 的聊天", decided: "已在這裡決定", failedReason: "原因：{0}",
     f_runtime: "執行於", f_machine: "電腦", f_thisPc: "這台電腦（Windows）", f_topic_name: "名稱", f_backend: "CLI", f_model: "模型", f_directory: "資料夾",
     f_sandbox: "存取權限", f_description: "說明", f_display_name: "顯示名稱", f_tags: "標籤", sb_read_only: "唯讀", sb_workspace_write: "可寫入它的資料夾",
-    createWindows: "建立 Windows agent", changeAgent: "修改 {0}",
-    r_applied: "已核准：變更已套用。", r_rejected: "已拒絕：沒有任何變更。", r_withdrawn: "agent 已撤回：沒有任何變更。",
-    r_expired: "這個請求在決定前就過期了：沒有任何變更。", r_fleet_stopped: "套用前 fleet 已停止：沒有任何變更。",
-    r_request_no_longer_current: "這個請求已不再有效（fleet 或 Windows 開關已改變）：沒有任何變更。",
+    createWindows: "建立 Windows Agent", changeAgent: "修改 {0}",
+    r_applied: "已核准：變更已套用。", r_rejected: "已拒絕：沒有任何變更。", r_withdrawn: "Agent 已撤回：沒有任何變更。",
+    r_expired: "這個請求在決定前就過期了：沒有任何變更。", r_fleet_stopped: "套用前 Fleet 已停止：沒有任何變更。",
+    r_request_no_longer_current: "這個請求已不再有效（Fleet 或 Windows 開關已改變）：沒有任何變更。",
     r_settings_changed: "提出請求後設定已變更：沒有任何變更。", r_apply_failed: "無法套用。",
     e_owner_required: "只有網頁登入已驗證的 Fleet 管理員，或在 AgEnD 這台電腦上的 Fleet 擁有者，才能決定 Agent 的請求。",
     e_confirmation_not_pending: "這個請求已經被決定或已過期。", e_not_found: "這個請求已不在這裡。",
@@ -463,7 +463,7 @@ function NeedsItem({ item, nowMs, owner, agentName, nameFor }) {
     setClaim("acks", item.id, res && res.ok ? "done" : null);
     toast((body && (body.message || body.error)) || t("app.failed"), !!(res && res.ok));
   };
-  // M-4274: a CLI chosen at install that the person won't use leaves the saved checklist (Settings → Accounts can still connect it).
+  // M-4274: a CLI chosen at install that the person won't use leaves the saved checklist (Settings → AI accounts & keys can still connect it).
   const dismissKey = dismissKeyOf(item), dismissAck = c.acks[dismissKey];
   const dismissSignIn = async () => {
     const backend = item.signInChecklist && item.signInChecklist.backend;

@@ -19,7 +19,7 @@
  * (WebRemoteAccess), and a request can be held on its way to it, so the order the requests REACH it in is the test's to choose.
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { page, settle, h, type AppPage } from "./helpers/app-harness.js";
+import { page, settle, settleWhile, h, type AppPage } from "./helpers/app-harness.js";
 import { fire } from "./helpers/mini-dom.js";
 import { buildSettingsImpactSchema } from "../src/instance-config-impact.js";
 import { WebRemoteAccess, base32Decode, hotp, totpStep } from "../src/web-remote-access.js";
@@ -98,7 +98,7 @@ describe("Refs #3061: the authenticator set-up is a dialog", () => {
     const w = await open();
     expect(w.dialog()).toBeNull();
     await w.click(w.$("#outSetUp"));
-    for (let n = 0; n < 40 && !w.$("#outQr"); n++) await settle(4);
+    await settleWhile(() => !w.$("#outQr"), 4);
     const d = w.dialog();
     expect(d).not.toBeNull();
     expect([d.open, text(d.querySelector(".dlg-title"))]).toEqual([true, "Set up authenticator app"]);
@@ -313,7 +313,7 @@ describe("Refs #3061 review (P2 2): closing and opening the dialog again while a
     const server = realStore();
     const w = await open();
     await w.click(w.$("#outSetUp"));
-    for (let n = 0; n < 40 && !w.$("#outKey"); n++) await settle(4);
+    await settleWhile(() => !w.$("#outKey"), 4);
     expect(shownKey(w)).toBe(pendingSecret(server));
     const first = shownKey(w);
     await w.type(w.$("#outCode"), codeFor(first));
@@ -322,7 +322,7 @@ describe("Refs #3061 review (P2 2): closing and opening the dialog again while a
     expect([w.dialog(), server.enrolled]).toEqual([null, true]);
     // Set up again: a new key, which replaces the first only once its own code is given.
     await w.click(w.$("#outAgain"));
-    for (let n = 0; n < 40 && !w.$("#outKey"); n++) await settle(4);
+    await settleWhile(() => !w.$("#outKey"), 4);
     expect(shownKey(w)).not.toBe(first);
     expect(shownKey(w)).toBe(pendingSecret(server));
     await w.type(w.$("#outCode"), codeFor(shownKey(w)));
@@ -343,7 +343,7 @@ describe("Refs #3061 review (P2 2): closing and opening the dialog again while a
     // B is not a second request: the dialog waits for the one that is out (a second one reaching the server first would be replaced by A).
     expect(enrolls()).toBe(1);
     releaseA(); await settle(14);
-    for (let n = 0; n < 40 && !w.$("#outKey"); n++) await settle(4);
+    await settleWhile(() => !w.$("#outKey"), 4);
     expect(w.$("#outKey")).not.toBeNull();
     expect(shownKey(w)).toBe(pendingSecret(server));                                         // what the screen shows is what the server holds
     await w.type(w.$("#outCode"), codeFor(shownKey(w)));
@@ -363,7 +363,7 @@ describe("Refs #3061 review (P2 2): closing and opening the dialog again while a
     await w.click(w.$("#outSetUp"));
     expect(enrolls()).toBe(1);
     releaseA(); await settle(14);
-    for (let n = 0; n < 40 && !w.$("#outKey"); n++) await settle(4);
+    await settleWhile(() => !w.$("#outKey"), 4);
     expect(shownKey(w)).toBe(pendingSecret(server));
     await w.type(w.$("#outCode"), codeFor(shownKey(w)));
     status = ENROLLED;
@@ -375,11 +375,11 @@ describe("Refs #3061 review (P2 2): closing and opening the dialog again while a
     const server = realStore();
     const w = await open();
     await w.click(w.$("#outSetUp"));
-    for (let n = 0; n < 40 && !w.$("#outKey"); n++) await settle(4);
+    await settleWhile(() => !w.$("#outKey"), 4);
     const first = shownKey(w);
     await w.esc();
     await w.click(w.$("#outSetUp"));
-    for (let n = 0; n < 40 && !w.$("#outKey"); n++) await settle(4);
+    await settleWhile(() => !w.$("#outKey"), 4);
     expect(enrolls()).toBe(2);
     expect(shownKey(w)).not.toBe(first);
     expect(shownKey(w)).toBe(pendingSecret(server));
@@ -391,7 +391,7 @@ describe("Refs #3061 review (P2 2): closing and opening the dialog again while a
     const server = realStore();
     const w = await open();
     await w.click(w.$("#outSetUp"));
-    for (let n = 0; n < 40 && !w.$("#outKey"); n++) await settle(4);
+    await settleWhile(() => !w.$("#outKey"), 4);
     const mine = shownKey(w);
     const theirs = server.beginEnrollment("another-session-handle", "pc", "telegram\u0000other-admin");
     expect(theirs.secret).not.toBe(mine);
@@ -414,7 +414,7 @@ describe("Refs #3061 review (P2 2): closing and opening the dialog again while a
     expect(w.dialog()).toBeNull();
     delete answers["POST /ui/outside/enroll"];
     await w.click(w.$("#outSetUp"));
-    for (let n = 0; n < 40 && !w.$("#outKey"); n++) await settle(4);
+    await settleWhile(() => !w.$("#outKey"), 4);
     expect([enrolls(), w.$("#outKey") !== null]).toEqual([2, true]);
   });
 });

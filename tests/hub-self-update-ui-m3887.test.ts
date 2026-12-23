@@ -5,7 +5,7 @@
  * Hub-only host); a refused pre-flight shows the failing check; nothing is drawn on an older Hub or client. en and zh-TW.
  */
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { page, h, settle, type AppPage } from "./helpers/app-harness.js";
+import { page, h, settle, settleWhile, type AppPage } from "./helpers/app-harness.js";
 import { fire } from "./helpers/mini-dom.js";
 let ui: any, words: any, C: any;
 const pages: AppPage[] = [];
@@ -32,8 +32,8 @@ const press = async (p: AppPage, label: string) => {
 };
 
 it.each([
-  ["en", "AgEnD on this Hub", "v2.4.3 (beta line)", "Don't update during", "Mon, Wed 09:00–18:00", "Sat 22:00–06:00", "Change these times on the Hub's computer, in its own AgEnD Settings → Update.", ["Update now", "Update when idle", "Pick a time", "Not now"]],
-  ["zh-TW", "這個 Hub 上的 AgEnD", "v2.4.3（beta 版本線）", "這些時段不更新", "週一、週三 09:00–18:00", "週六 22:00–06:00", "要修改這些時段，請到 Hub 這台電腦自己的 AgEnD「設定 → 更新」。", ["立即更新", "閒置時更新", "選擇時間", "稍後再說"]],
+  ["en", "AgEnD on this Hub", "v2.4.3 (beta line)", "Don't update during", "Mon, Wed 09:00–18:00", "Sat 22:00–06:00", "Change these times on the Hub's computer, in its own AgEnD Settings → Advanced.", ["Update now", "Update when idle", "Pick a time", "Not now"]],
+  ["zh-TW", "這個 Hub 上的 AgEnD", "v2.4.3（beta 版本線）", "這些時段不更新", "週一、週三 09:00–18:00", "週六 22:00–06:00", "要修改這些時段，請到 Hub 這台電腦自己的 AgEnD「設定 → 進階」。", ["立即更新", "閒置時更新", "選擇時間", "稍後再說"]],
 ])("%s: the versions, the pause windows read-only with where they are set, the outage, and the buttons", async (language, title, available, pauseTitle, first, second, where, labels) => {
   const pause = [{ days: [3, 1], from: "09:00", to: "18:00" }, { days: [6], from: "22:00", to: "06:00" }];
   const { p } = await mount(language, { hubUpdate: vi.fn(async () => view({ pause })) });
@@ -148,7 +148,7 @@ it("the module is served by the Hub, and imports nothing from the fleet dashboar
   for (const m of src.matchAll(/from\s+"([^"]+)"/g)) expect(m[1].startsWith("/assets/") || m[1].startsWith("./hub-")).toBe(true);
 });
 
-it.each([["en", "v2.4.2 · Up to date", "agend rollback <version>", "Settings → Update"], ["zh-TW", "v2.4.2 · 已是最新版本", "agend rollback <版本>", "「設定 → 更新」"]])(
+it.each([["en", "v2.4.2 · Up to date", "agend rollback <version>", "Settings → Advanced"], ["zh-TW", "v2.4.2 · 已是最新版本", "agend rollback <版本>", "「設定 → 進階」"]])(
   "%s: nothing pending is one line with an expander; the rest is inside, the command as code, the menu path kept on one line", async (language, summary, cmd, path) => {
     const { p } = await mount(language, { hubUpdate: vi.fn(async () => view({ offer: null, card: null, pause: [{ days: [0], from: "01:00", to: "02:00" }] })) });
     expect(p.root.querySelector(".hub-self-update").getAttribute("data-pending")).toBe("no");
@@ -211,7 +211,7 @@ describe("the mount on Administration → Overview (Fable #4867 F3)", () => {
   }
   it("a Hub that offers hub-self-update-v1 and a client that can ask: the card is drawn at the top of Overview", async () => {
     const { p, c } = await overview(["admin-dashboard-v1", "hub-self-update-v1"]);
-    for (let i = 0; i < 60 && !p.root.querySelector(".hub-self-update h3"); i++) await settle(5);
+    await settleWhile(() => !p.root.querySelector(".hub-self-update h3"), 5);
     expect(p.root.querySelector(".hub-self-update h3")?.textContent).toBe("AgEnD on this Hub");
     expect(c.hubUpdate).toHaveBeenCalled();
   });

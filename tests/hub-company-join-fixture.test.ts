@@ -20,6 +20,19 @@ afterEach(async () => { await rig?.close(); rig = undefined; dc.port = 0; dc.red
 async function world() { return rig = await companyJoinRig(port => { dc.port = port; }); }
 
 describe("company-join isolated real-Hub/fake-LDAPS fixture", () => {
+  // M-5074: roles mount only when asked, as the product's S3B_HTTP_ENTRY always asks; a walk built on this rig passes roles.
+  it("mounts role administration only with roles: true (otherwise /hub/v1/roles is 404)", async () => {
+    const plain = await world(), first = await plain.signIn("alice");
+    expect((await plain.call(first, "GET", "/hub/v1/roles")).status).toBe(404);
+    expect((await plain.call(first, "GET", "/hub/v1/session")).body.features).not.toContain("role-settings-v1");
+    await plain.close(); rig = undefined;
+    const r = rig = await companyJoinRig(port => { dc.port = port; }, { roles: true }), admin = await r.signIn("alice");
+    expect((await r.call(admin, "GET", "/hub/v1/session")).body.features).toContain("role-settings-v1");
+    const roles = await r.call(admin, "GET", "/hub/v1/roles");
+    expect(roles.status).toBe(200);
+    expect(roles.body.view).toBeTruthy();
+  });
+
   it("uses verified TLS and actual AD binds; permits no empty-password or ineligible sign-in", async () => {
     const r = await world(), carol = await r.signIn("carol");
     expect(carol.cookie).toMatch(/^__Host-agend_hub_/);

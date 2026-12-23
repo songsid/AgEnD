@@ -38,3 +38,20 @@ This is `tests/fixtures/muse-1.4.28/rig`, phase `full`, with one change: a fresh
 **The control:** the committed 1.4.28 fixtures. No 1.5.0 fixtures are committed (#5388: M-4648 was a no-PR audit).
 
 **An r1 detail:** r1's first frame of a turn was a bare `◇ Thinking` with no timer, and r1's 1.5.0 run drew it too. r2's `echo-busy` shows the timed `Thinking (0s · esc to interrupt)`, so the bare row is a transient frame.
+
+## `prompts-m5301/`: the other approval prompts (M-5301)
+
+Real 1.5.1-R11278.1 (the SHA256 above), offline: `bwrap --unshare-all`, a fresh scratch HOME per case, the loopback Responses mock and a dummy key. Launched with `--trust-workspace --approval-mode untrusted --approval-judge off`; the mock asked for one tool call. Nothing was approved: each prompt was captured, then Down, then Esc.
+
+| Case | Tool call | Prompt |
+|---|---|---|
+| net-fetch | `web_fetch` of http://example.com/ | "Would you like to allow this network access?" |
+| file-write-protected | `write_file` to `.git/config` | "Would you like to allow this file access?" |
+| net-shell | `curl` of http://example.com/ | "Would you like to run the following command?" |
+| shell-write-protected | `echo x >> .git/config` | the same, with two options only |
+| tool-action | an MCP tool, `mcp__audit__publish_note` | "Would you like to allow this tool action?" |
+
+Frames: `-staged` (the first one, headed "Approval request · keys active in a moment"), `-prompt`, `-prompt-down` and `-after-esc`.
+
+- **The network prompt preselects `2. Yes, don't ask again this session`**, so a delivery's Enter would allow that address for the session.
+- **Not captured:** "Would you like to allow this memory write?". A personal memory note was saved without a prompt, with this launch and with `--permission-profile :ask-me`. Tests use a real frame with that header swapped in.

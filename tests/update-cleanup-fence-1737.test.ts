@@ -63,7 +63,7 @@ async function completion(fm:any, adapter:any, pending:any, resume=true){
  const progress=new RestartProgress(2,pending.startedAt,fm.logger,{mode:"update"});
  if(resume)await progress.resume({adapter,chatId:"c"},pending.progress.target.messageId);
  const context=createContext({fm,fleet:fm.fleetConfig,topicMode:true,pendingUpdateProgress:pending,pendingProgressOperation:"update",
- startupProgress:progress,progressStart:Promise.resolve(true),updateMarkerIdentity,updateReceiptOf,formatRestartProgressCompletion,t:()=>"fleet ready",Date,
+ startupProgress:progress,progressStart:Promise.resolve(true),ended:()=>false,updateMarkerIdentity,updateReceiptOf,formatRestartProgressCompletion,t:()=>"fleet ready",Date,
  load:async(name:string)=>{if(name!=="node:module")throw Error("unexpected inert import");return {createRequire:()=>()=>({version:"2.2.1"})};}});
  const js=ts.transpileModule(`(async function(){ ${script} }).call(fm)`,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText
  .replaceAll("import.meta.url","'file:///inert/compiled.js'").replaceAll("import(","load(").replaceAll("export {};","");
@@ -93,6 +93,16 @@ describe("#1737: the real completion and startup clear — renders a landed outc
   const {fm,adapter}=inertManager(dir,vi.fn().mockResolvedValue(undefined));
   await completion(fm,adapter,readUpdateProgress(dir),false);
   const text=String(adapter.sendText.mock.calls[0][1]);expect(text).toContain(WARNING);expect(text).toContain(COMMAND);
+ });
+ it.each([["channels alone",0],["a leftover `channel` for Telegram beside it",1]] as const)("M-5200: the startup completion fallback goes to the primary channel's group and its General's thread, though only Telegram's runs (%s)",async(_name,singular)=>{
+  const dir=scratch();seed(dir);
+  const {fm}=inertManager(dir,vi.fn().mockResolvedValue(undefined)),sent:unknown[][]=[];
+  const channels=[{id:"discord",type:"discord",group_id:"guild-1"},{id:"telegram",type:"telegram",group_id:"-100200"}];
+  fm.fleetConfig={channels,channel:channels[singular],instances:{one:{},two:{},general:{general_topic:true,channel_id:"discord",topic_id:"topic-general"},
+   "general-telegram":{general_topic:true,channel_id:"telegram",topic_id:1}}};
+  Object.assign(fm,{findGeneralInstance:()=>"general-telegram",sendFleetStartCompletionFallback:async(chat:string,_text:string,thread?:string)=>{sent.push([chat,thread]);return true;}});
+  await completion(fm,fm.adapters.get("a"),readUpdateProgress(dir),false);
+  expect(sent).toEqual([["guild-1","topic-general"]]);
  });
  it.each([false,true])("pending warning lands during terminal edit=%s: no completion overwrites it",async duringEdit=>{
   const dir=scratch(),receipt=seed(dir),pending=readUpdateProgress(dir)!;

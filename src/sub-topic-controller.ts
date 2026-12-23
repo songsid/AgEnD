@@ -23,7 +23,7 @@ import type { InstanceConfig } from "./types.js";
 import type { LifecycleCreateArgs } from "./instance-lifecycle.js";
 import {
   activeSince, capRefusalOf, childName, childrenOf, cleanTitle, conclusionPrompt, handoffText, handoffWindow, notesBlock, subTopicBranch, subTopicOf,
-  SUB_TOPIC_ARCHIVED_PER_AGENT, SUB_TOPIC_BRIEF_MAX, SUB_TOPIC_CONCLUSION_TIMEOUT_MS, SUB_TOPIC_DEPTH_REFUSAL, SUB_TOPIC_IDLE_ARCHIVE_MS,
+  SUB_TOPIC_ARCHIVED_PER_AGENT, SUB_TOPIC_BRIEF_MAX, SUB_TOPIC_CONCLUSION_TIMEOUT_MS, SUB_TOPIC_DEPTH_REFUSAL, SUB_TOPIC_IDLE_ARCHIVE_MS, SUB_TOPIC_IDLE_REMIND_MS,
   SUB_TOPIC_INHERITED_KEYS, SUB_TOPIC_MIN_ARCHIVE_MS, SUB_TOPIC_NOTES_HELD, SUB_TOPIC_RETENTION_MS, SUB_TOPIC_SUMMARY_MAX, SUB_TOPIC_TITLE_REFUSAL,
   type HandoffMessage, type SubTopicCapRefusal, type SubTopicNote, type SubTopicRefusal, type SubTopicRecord,
 } from "./sub-topic.js";
@@ -32,7 +32,7 @@ import { WEB_CHAT_FILE } from "./web-chat-store.js";
 
 /** What a status line in a web chat may carry for the page (sub-topic cards). */
 export interface SubTopicLineMeta {
-  kind: "started" | "closed" | "archived_idle" | "reopened" | "proposal";
+  kind: "started" | "closed" | "archived_idle" | "reopened" | "proposal" | "idle_reminder";
   child?: string;
   title: string;
   /** "closed": the conclusion, or null when the turn didn't finish. */
@@ -41,6 +41,8 @@ export interface SubTopicLineMeta {
   uncommitted?: string;
   /** "proposal": its id. */
   proposal?: string;
+  /** "idle_reminder": the idle stretch it was for (its buttons answer only while that stretch is current). */
+  stretch?: string;
 }
 
 export interface SubTopicHost {
@@ -60,6 +62,10 @@ export interface SubTopicHost {
   /** A Fleet message to an agent (the handoff, the conclusion prompt), as a record; true once accepted. */
   tell(name: string, text: string, opts?: SubTopicTell): Promise<boolean>;
   proposalChanged?(proposal: SubTopicProposal): void;
+  /** #5733: post the idle reminder in the child's own chat (and its Discord thread, with buttons, when shared). */
+  idleReminder?(child: string, title: string, stretch: string): void;
+  /** #5733: the reminder was answered (kept open) or the child archived: its Discord buttons go. */
+  settleIdleReminder?(child: string, outcome: "kept" | "archived"): void;
   /** A status line in an agent's web chat. */
   chatLine(instance: string, text: string, link: { label: string; route: string } | null, meta: SubTopicLineMeta): void;
   /** The agent's web chat up to and including `upTo` (`<boot>-<id>`), or all of it; oldest first. */
@@ -446,7 +452,63 @@ export class SubTopicController {
       rec.archived_by = reason;
       rec.retention_from = last > 0 && last <= this.host.now() ? new Date(last).toISOString() : rec.archived_at;
       delete rec.closing_at;
+      // #5733: Keep open is for an open child; once archived it follows normal retention.
+      delete rec.keep_open; delete rec.idle_from; delete rec.reminded_for;
     });
+    if (this.record(child)?.reminder_message) {
+      this.host.settleIdleReminder?.(child, "archived");
+      this.setRecord(child, rec => { delete rec.reminder_message; });
+    }
+  }
+
+  /** #5733: an open child's title and its idle reminder's Discord message (null: not open, or no reminder bound). */
+  idleReminderOf(child: string): { title: string; message: NonNullable<SubTopicRecord["reminder_message"]> } | null {
+    const r = this.record(child);
+    if (!r || r.state !== "open" || r.keep_open || !r.reminder_message || r.reminded_for !== this.stretchOf(child, r)) return null;
+    return { title: r.title, message: r.reminder_message };
+  }
+
+  /** #5733: the current idle stretch (its last activity), as the reminder records it. */
+  private stretchOf(child: string, r: SubTopicRecord): string {
+    return new Date(activeSince(r, this.host.lastActive(child))).toISOString();
+  }
+
+  /** #5733: remember the reminder's Discord message, so only its buttons answer it. Only while that reminder still stands. */
+  bindIdleReminder(child: string, stretch: string, message: NonNullable<SubTopicRecord["reminder_message"]>): boolean {
+    const r = this.record(child);
+    // Only while that reminder still stands: not kept open, not archived, no activity since (Prism on #5735).
+    if (!r || r.state !== "open" || r.keep_open || r.reminded_for !== stretch || this.stretchOf(child, r) !== stretch) return false;
+    this.setRecord(child, rec => { rec.reminder_message = message; });
+    return true;
+  }
+
+  /** #5733 (Prism on #5735): a reminder's own Keep open / Archive now, from the web card. Acts only while that reminder
+   *  still stands — open, not kept open, and its stretch the recorded and the live one — checked right before acting
+   *  (after any confirmation). The ⋯ menu's Keep open and Archive don't come through here. */
+  answerIdleReminder(child: string, stretch: string, action: "keep" | "archive"): { ok: true } | SubTopicRefusal {
+    const r = this.record(child);
+    if (!r || r.state !== "open" || r.keep_open || r.reminded_for !== stretch || this.stretchOf(child, r) !== stretch)
+      return { error: "This reminder no longer applies.", code: "sub_topic_reminder_stale" };
+    return action === "keep" ? this.setKeepOpen(child, true) : this.close(child);
+  }
+
+  /** #5733: a Fleet admin's Keep open on an open child. Off restarts the idle clock from now. */
+  setKeepOpen(child: string, on: boolean): { ok: true } | SubTopicRefusal {
+    const r = this.record(child);
+    if (!r) return { error: `not a sub-topic: ${child}` };
+    if (r.state !== "open") return { error: `${child} is ${r.state}`, code: "sub_topic_not_open" };
+    // A repeated request changes nothing (Prism on #5735): a second off must not restart the clock again.
+    if (!!r.keep_open === on) return { ok: true };
+    this.setRecord(child, rec => {
+      if (on) { rec.keep_open = true; delete rec.idle_from; }
+      else { delete rec.keep_open; rec.idle_from = this.iso(); }
+      delete rec.reminded_for;
+    });
+    if (this.record(child)?.reminder_message) {
+      this.host.settleIdleReminder?.(child, on ? "kept" : "archived");
+      this.setRecord(child, rec => { delete rec.reminder_message; });
+    }
+    return { ok: true };
   }
 
   /** A person's Close: returns at once; the conclusion turn runs in the background. */
@@ -574,7 +636,7 @@ export class SubTopicController {
     if (!this.parentCurrent(config)) return { error: `${config.parent} is gone` };
     const capped = capRefusalOf(this.host.instances(), config.parent!, this.active, child);
     if (capped) return capped;
-    this.setRecord(child, rec => { rec.state = "open"; rec.reopened_at = this.iso(); delete rec.archived_at; delete rec.retention_from; delete rec.archived_by; delete rec.keep; });
+    this.setRecord(child, rec => { rec.state = "open"; rec.reopened_at = this.iso(); delete rec.archived_at; delete rec.retention_from; delete rec.archived_by; delete rec.keep; delete rec.keep_open; delete rec.idle_from; delete rec.reminded_for; delete rec.reminder_message; });
     this.pendingDeletes.delete(child);
     await this.host.wake(child);
     if (!this.parentCurrent(config)) return { ok: true };
@@ -646,8 +708,24 @@ export class SubTopicController {
     }
     if (r.state === "open") {
       if (live.started_at !== r.started_at || live.reopened_at !== r.reopened_at) return;
+      // #5733: Keep open skips the idle archive (and with it the reminder); an orphan is still archived.
+      if (!orphan && live.keep_open) return;
       const last = orphan ? 0 : activeSince(live, this.host.lastActive(name));
-      if (!orphan && this.host.now() - last < SUB_TOPIC_IDLE_ARCHIVE_MS) return;
+      const idle = this.host.now() - last;
+      if (!orphan && idle < SUB_TOPIC_IDLE_ARCHIVE_MS) {
+        // #5733: once per idle stretch, a day before the archive. Already 7 days idle (a late sweep): archived as before.
+        const stretch = new Date(last).toISOString();
+        // New activity since the reminder: it no longer applies. Its buttons go, on both surfaces (Prism on #5735).
+        if (live.reminded_for && live.reminded_for !== stretch) {
+          if (live.reminder_message) this.host.settleIdleReminder?.(name, "archived");
+          this.setRecord(name, rec => { delete rec.reminded_for; delete rec.reminder_message; });
+        }
+        if (idle >= SUB_TOPIC_IDLE_REMIND_MS && this.record(name)?.reminded_for !== stretch) {
+          this.setRecord(name, rec => { rec.reminded_for = stretch; });
+          this.host.idleReminder?.(name, live.title, stretch);
+        }
+        return;
+      }
       this.archive(name, orphan ? "orphan" : "idle", last);
       this.startPause(name);
       if (!orphan) {

@@ -185,14 +185,14 @@ AgEnD 也會在 Claude Code、Codex 或 OpenCode 2 的 Agent 交給 shell 工具
 
 ## 依請求核准聯絡（設定 →「存取與安全」）
 
-「依請求核准聯絡」卡片：一次核准只涵蓋這個請求接下來的聯絡。在還不能開啟的版本（2.4.0），從未開啟過的卡片只顯示這件事，以及「開啟之前不會有任何變更：Agent 之間的聯絡仍照你現在的聯絡設定。」沒有清單、沒有按鈕，不需要做任何事。
+「依請求核准聯絡」卡片：一次核准只涵蓋這個請求接下來的聯絡。在還不能開啟的版本（2.4 與 2.5），從未開啟過的卡片只顯示這件事，以及「開啟之前不會有任何變更：Agent 之間的聯絡仍照你現在的聯絡設定。」沒有清單、沒有按鈕，不需要做任何事。
 
 等到可以開啟的版本，卡片會列出開啟前要等的項目：
 - **AgEnD 無法確認是否送達的先前訊息**（結果為「不明」的送達：文字已到 Agent 的視窗，但無法證明 Agent 已接收；不會重送）。每組 `A → B` 一列，顯示則數和最近時間，最新的在前；有「全部確認已看過（N 則）」和每組的「確認已看過」；超過 32 組時另有「另外 N 組」一列。確認已看過只是記錄你看過了，不會把訊息標成已送達，也不會重送。同一組的訊息一起確認；期間有任何變動就一則都不確認。Agent 傳給自己的訊息（例如自己的排程）和 AgEnD 自己的運作通知（送達結果、工作復原、Kiro／MCP 問題）不算在內；任務板通知和 Agent 之間的訊息仍算。
 - **忙碌的 Agent**，並說明各自在做什麼（正在回覆、無法確認上一段對話已結束、等待工具結果、還有排隊中的訊息、啟動中／停止中）。擁有者會看到可以處理的按鈕，用的是既有的啟動／停止動作與權限（M-3965）：已暫停的 Agent 可「喚醒」或「停止」；意外停止的可「啟動」或「停止」；閒置但上一段對話超過兩分鐘仍無法確認已結束的，可「重新啟動」（會先確認：可能仍在進行的對話會被結束，不會重送任何訊息）。停止後，開啟時就不再等它，跟刻意停止的 Agent 一樣。不會自動重新啟動，忙碌的判斷方式也沒有改變。
 
 - 能做什麼：確認已看過先前的結果（擁有者，經設定確認）；重新檢查。
-- 不能做什麼：在 2.4.0 開啟；由擁有者以外的人確認；重送。
+- 不能做什麼：在 2.4 或 2.5 開啟；由擁有者以外的人確認；重送。
 - 程式碼：`src/fleet-manager.ts`（`requestContextBlockers`、`requestContextUncertainGroups`）；`src/delivery-outbox.ts`（`REQUEST_CONTEXT_UNCERTAIN_NO_CONTACT_SQL`、`acknowledgeRequestContextLegacyDeliveries`）；`src/ui/request-context-control.js`。
 - 相關決議與議題：M-3963（#4638）、M-3965、M-3896、S-274。
 
@@ -207,13 +207,13 @@ General 可以呼叫 `contact_state`（唯讀）查看被扣住的訊息、規�
 純網頁艦隊的 Notices 動態（`/ui/notices`）——General 本來會在聊天裡說的話，留存、推送、列出。只有管理員看得到，訪客不行。
 
 - 能做什麼：列出、標為已讀。
-- 不能做什麼：訪客不能讀；有聊天的艦隊這裡是空的，因為 General 會直接說。
+- 不能做什麼：訪客不能讀；有聊天的 Fleet 多半由 General 直接說，這裡有保留內容時才會出現。
 - 程式碼：`src/web-api.ts:3391-3399`（`GET /ui/notices/list`、`POST /ui/notices/seen`，#2910 D2）、`src/web-notices.ts:2-7`。
 - 相關決議與議題：#2910 D2。
 
 ## delivery：✅ 👀 ❌、「uncertain」、queued hand-off（#3030）
 
-頻道訊息的狀態表情，由送達的 daemon 驅動：⏳ 排隊中（CLI 在忙，先等）、👀 已送達（貼上並送出 Enter，agent 收到了）、✅ 已確認（觀察到處理中，或原生佇列交接成功）、❌ 失敗（視窗沒了、重試用完）。跨 instance 的列多了兩種狀態：`uncertain`——證據不足以判斷：它可能已經送達，所以要先查證，再確認（只有顯示 `failed` 才重送），也絕不拿它當同意轉交。queued hand-off（#3030）——交給後端原生佇列的訊息，會盯著 transcript 看，等某個 turn 把它吃掉就 ✅，一直沒被吃就 ❌。
+頻道訊息的狀態表情，由送達的 daemon 驅動：⏳ 排隊中（CLI 在忙，先等）、👀 已送達（貼上並送出 Enter，agent 收到了）、✅ 已確認（觀察到處理中，或原生佇列交接成功）、❌ 失敗（視窗沒了、重試用完）。這些是 Discord 的預設。Telegram 排隊或已送達時顯示 👀，失敗時顯示 👎。跨 instance 的列多了兩種狀態：`uncertain`——證據不足以判斷：它可能已經送達，所以要先查證，再確認（只有顯示 `failed` 才重送），也絕不拿它當同意轉交。queued hand-off（#3030）——交給後端原生佇列的訊息，會盯著 transcript 看，等某個 turn 把它吃掉就 ✅，一直沒被吃就 ❌。
 
 - 能做什麼：一眼看出訊息走到哪一步。
 - 不能做什麼：不能證明授權。收據只證明 CLI 收到了那些位元組，不證明人批准了那件事——不可逆的操作前，先驗證人的收據。
@@ -287,13 +287,13 @@ Instance 的 Active Decisions 是艦隊範圍的決議、它所屬 team 的決�
 
 ## native Windows agent / paired PC / runtime
 
-AgEnD 今天跑在 Linux 與 macOS 上（Windows 上是跑在 WSL 裡，桌面捷徑用 `agend shortcuts` 建）。以下皆為 alpha（`origin/release/2.3.5-alpha`，改寫外部 #2934 而來——決議 72353fdf）。
+AgEnD 今天跑在 Linux 與 macOS 上（Windows 上是跑在 WSL 裡，桌面捷徑用 `agend shortcuts` 建）。Windows agent 與已配對的 PC 從 2.4.0 起就在正式版裡（改寫外部 #2934 而來——決議 72353fdf）。
 
 - 原生 Windows agent 用的是這台 PC 的 Windows 側 CLI：跑在 WSL 的 AgEnD 會找到原生 Windows CLI，在同一個艦隊名冊裡跑 Windows agent，跟 Linux agent 並列（`runtimes.windows_cli`，預設關）。
 - 已配對 PC 是另一台用 HTTPS 連上來的 Windows 電腦：它跑小小的 `agend-runtime` runner（從設定頁用一行 PowerShell 指令安裝、指令會先檢查腳本的 SHA-256，或改用 ZIP；永遠不是艦隊本體），用一次性配對碼對外連線，在設定頁比對配對指紋並批准後才加入（#2936）。釘在它身上的 agent，工作目錄就在那台 PC 上。
 - General 可以跑在 Windows 窗格：「Run General on」把 General 搬到一台已批准、上線的配對 PC，coordinator——以及聊天與管理員權限——留在主機（#3007）。
 - 人的存取權由「設定 → 聊天與連線 → 聊天連線 → 該 bot → 允許使用者（主 bot）」管理，跟 Runtime 配對不同。舊的使用者存取碼已移除，既有持久化授權仍保留；它不會授予 fleet 管理員權限。
-- 程式碼（alpha 分支）：`docs/remote-runtime.md`、`docs/windows-cli-preview.md`、`docs/windows-general.md`；`src/runtime-bundle.ts`。
+- 程式碼：`docs/remote-runtime.md`、`docs/windows-cli-preview.md`、`docs/windows-general.md`；`src/runtime-bundle.ts`。
 - 相關決議與議題：72353fdf、#2936、#3007。
 
 ## public link（quick 與 named，公開連結）
@@ -305,21 +305,21 @@ AgEnD 今天跑在 Linux 與 macOS 上（Windows 上是跑在 WSL 裡，桌面�
 - 程式碼：`src/config-validator.ts:457-460`、`src/office-share-service.ts:6`（quick 通道 429）、`src/public-preview.ts:4-5`。
 - 相關決議與議題：`docs/named-tunnel.md`。
 
-## connections from outside（開放外部連線，僅 alpha）
+## connections from outside（開放外部連線）
 
-`origin/release/2.3.5-alpha`：純網頁艦隊可以對網際網路打開自己——「Allow connections from outside」——外面瀏覽器用驗證器 App 的 TOTP 碼登入（#3008；fleet decision 0471da59）。只要這個開關開著、而且「Only this computer can authorize」關著，這樣登入的瀏覽器就是已驗證的擁有者，與主機操作者相同。
+從 2.4.0 起就在正式版裡：純網頁 Fleet 可以對網際網路打開自己——「Allow connections from outside」——外面瀏覽器用驗證器 App 的 TOTP 碼登入（#3008；fleet decision 0471da59）。只要這個開關開著、而且「Only this computer can authorize」關著，這樣登入的瀏覽器就是已驗證的擁有者，與主機操作者相同。
 
-- 能做什麼（alpha）：不用操作者自己架通道，也能從外面打開儀表板；用驗證器 App 的碼登入，並以已驗證擁有者的身分核准新裝置、登出其他裝置（維護者裁定，#3165）。
-- 不能做什麼：main 上今天不能用——僅 alpha。設定、重新綁定或移除驗證器（各由已登入的管理員自己負責，透過直連進行，不經由連結，外部連線及其開關仍屬於這台電腦）。
+- 能做什麼：不用操作者自己架通道，也能從外面打開儀表板；用驗證器 App 的碼登入，並以已驗證擁有者的身分核准新裝置、登出其他裝置（維護者裁定，#3165）。
+- 不能做什麼：設定、重新綁定或移除驗證器（各由已登入的管理員自己負責，透過直連進行，不經由連結，外部連線及其開關仍屬於這台電腦）。
 - 另（#3486）：還沒登入的瀏覽器可以用某位管理員自己的 App 登入成那位管理員（`/auth/totp`，只帶 6 位數驗證碼——由伺服器判斷是誰的；`TOTP_SIGNIN_OVER_PUBLIC_LINK`）；詳見 SECURITY.zh-TW.md。
-- 程式碼（alpha 分支）：`src/auth-api.ts`（`/auth/totp`）；`src/authority/web-authority.ts`；`src/fleet-manager.ts`（`deviceApprovalOwner`）。
+- 程式碼：`src/auth-api.ts`（`/auth/totp`）；`src/authority/web-authority.ts`；`src/fleet-manager.ts`（`deviceApprovalOwner`）。
 - 相關決議與議題：#3008、#3165、fleet decision 0471da59。
 
 ## web session 與 verified web go-ahead（已驗證的網頁授權）
 
 web session 是登入的瀏覽器（直連儀表板、區網、tailnet，或 opt-in 的連結）。session 要帶上帳號的授權——訊息顯示為 `@web:v`——必須該帳號先在 Discord 或 Telegram 上確認過（#1939）；訪客 session 永遠沒資格。Agent 檢查 `web-verified` 收據，跟 Discord、Telegram 訊息一樣。go-ahead 動作（破壞性、不可逆、花錢、授權類）要有 Discord／Telegram 收據或 `web (verified)` 收據——瀏覽器開著本身什麼都證明不了。
 
-裝置代碼登入（alpha 實驗功能）：在開啟網頁授權的純網頁艦隊上，新裝置會顯示 8 碼代碼，由已驗證的擁有者在已登入的裝置上核准。核准後得到的是一般工作階段——普通的 `@web`，永遠不會帶有核准者的擁有者授權。在純網頁艦隊上，只有已驗證的擁有者可以結束別的工作階段。
+裝置代碼登入：在開啟網頁授權的純網頁 Fleet 上，新裝置會顯示 8 碼代碼，由已驗證的擁有者在已登入的裝置上核准。核准後得到的是一般工作階段——普通的 `@web`，永遠不會帶有核准者的擁有者授權。在純網頁 Fleet 上，只有已驗證的擁有者可以結束別的工作階段。
 
 已登入的網頁帳號即使在瀏覽器還沒驗證前，也能被辨識為聯絡權限的對象。在有聊天連線的艦隊上，主機登入碼不指名聊天帳號。沒有綁定帳號的已核准裝置，也不會繼承核准它的瀏覽器的身分。請使用帳號登入，或受支援的主機登入路徑，不要把儀表板的存取當成帳號辨識。**撤銷網頁授權**會讓該瀏覽器不能再給出 go-ahead，但仍保持登入：它的訊息仍會辨識出帳號，用於聯絡權限。遺失的裝置，請用該裝置的**登出**或**全部登出**，同時結束帳號辨識。它的訊息與回覆按鈕的選擇，在驗證前仍沒有 go-ahead 授權。已知的帳號不等於已核准。來源不明的情況保持不明。舊有的保留來源無法從今天的 session 推論：在目前的流程中，已驗證、負責管理的管理員可以使用發送 Agent 的「權限」→「清除保留的來源」，接受目前的對話為自己的工作。這是明確、有稽核紀錄的重設，不是自動修復。既有的聯絡申請不會被重播。Needs you 的聯絡卡片與被拒絕的聯絡回應，都會指出這條復原路徑。一旦同卡流程開啟，每筆申請改在自己的卡片上決定：**清除保留的來源**不再存在，那個區段改顯示 **保留的來源（歷史）**，先前的清除紀錄保留在「歷史」中。
 

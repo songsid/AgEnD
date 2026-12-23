@@ -136,7 +136,7 @@ export function permissionNotes({ roles = null, list = null } = {}) {
 
 const open = (view) => (e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; e.preventDefault(); navigate(`/ui/hub/admin?view=${view}`); };
 /**
- * The table. `features`: which feature rows this Hub offers ({rooms, apps, personal}); `scope`: the session's csrf, which the
+ * The table. `features`: which feature rows this Hub offers ({rooms, apps, personal}), and `roles: false` where it serves no roles; `scope`: the session's csrf, which the
  * AI apps and personal agents reads are bound to.
  */
 export const PERMISSIONS_CHANGED = "agend:hub-permissions-changed";
@@ -148,13 +148,15 @@ export function PermissionsSummary({ client, features = {}, scope = null }) {
     let live = true;
     const read = (fn) => Promise.resolve().then(fn).catch(() => ({ ok: false }));
     const has = (m) => typeof client?.[m] === "function";
-    void Promise.all([has("roles") ? read(() => client.roles()) : null, has("groupPolicy") ? read(() => client.groupPolicy()) : null,
+    // M-5074: roles only where this Hub serves them (session role-settings-v1); a Hub without them (a binding awaiting repair)
+    // shows its other sources, not "Couldn't read this". A caller that does not say (an older page) reads them as before.
+    void Promise.all([features.roles !== false && has("roles") ? read(() => client.roles()) : null, has("groupPolicy") ? read(() => client.groupPolicy()) : null,
       has("enrolmentCodes") ? read(() => client.enrolmentCodes()) : null,
       features.rooms ? read(() => client.roomCreators()) : undefined, features.apps ? read(() => client.aiAppsSettings(client.aiAppsScope?.())) : undefined,
       features.personal ? read(() => client.personalAgentSettings(scope)) : undefined])
       .then(([roles, list, codes, rooms, apps, personal]) => { if (live) setData({ roles, list, codes, rooms, apps, personal }); });
     return () => { live = false; };
-  }, [client, scope, features.rooms, features.apps, features.personal, tick]);
+  }, [client, scope, features.rooms, features.apps, features.personal, features.roles, tick]);
   if (!data) return html`<section class="card hub-perm-summary" aria-busy="true"><h3>${hps("title")}</h3><${Skeleton} variant="rows" lines=${4} /></section>`;
   const rows = permissionRows(data), notes = permissionNotes(data);
   return html`<section class="card hub-perm-summary" data-perm-summary="1"><h3>${hps("title")}</h3><p class="note">${hps("lead")}</p>

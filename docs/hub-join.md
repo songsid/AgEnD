@@ -60,11 +60,12 @@ The page says what happened and what to do. The most common messages:
 | "*Hub*" does not accept organization-account connections yet. | Ask the Hub administrator to turn them on. |
 | The Hub and this Fleet need different host names. | The Hub and your AgEnD must have different host names; a different port is not enough. |
 | "*Hub*" presents a different identity than before. | Nothing was connected. Check with your Hub administrator before you choose **Replace saved Hub identity**. |
-| Your organization account may not connect a Fleet. | Ask your Hub administrator to add you (or one of your groups). |
-| You have reached the limit of connected Fleets. | Revoke one of your Fleets on the Hub first. |
-| The Hub is handling other connections and will retry shortly. | Nothing to do; it tries again by itself. |
+| Your organization account may not connect a Fleet. | Ask your Hub administrator to add you (or one of your groups). If you used an individual invitation, it works for 10 minutes: ask for a new one. |
+| You have reached the limit of connected Fleets. | Revoke one of your Fleets on the Hub first: **My agents → Shared agents**, the menu on its row. |
+| The Hub can't take another connection right now. | The attempt is still waiting. If it stays for a few minutes, ask your Hub administrator. |
+| The Hub couldn't take this connection, and this attempt has stopped. | Waiting won't help: use **Recover this connection** or **Cancel connection**. |
 | This attempt timed out and nothing was created. | Press **Sign in with organization account** again. |
-| Another connection with a pairing code is still in progress for you. | Finish or stop it on the Hub first. |
+| Another connection is still in progress for you, such as a pairing code from your administrator. | Finish it, or wait for it to end by itself within 10 minutes, then try again. |
 | The result could not be confirmed. | Choose **Check again**. Do not start again. |
 | The Hub did not accept this join code… | It may have ended or been mistyped, or your account may not connect a Fleet. Ask your Hub administrator for a current code, then start again. |
 | This join code is no longer valid or has been used up. | Ask your Hub administrator for a new code. |
@@ -85,31 +86,31 @@ Stable releases default to ordinary certificate trust. For a pilot, a Fleet admi
 
 ### Other ways
 
-Under **Other ways** there is the older **pairing code** method, for a Hub that cannot use organization sign-in. If you paste a pairing code into the Hub address box, the page opens **Other ways** for you with it filled in. Its switch, **Allow this fleet to connect to a Hub**, applies as soon as you change it (there is no Save).
+Under **Other ways** there is the older **pairing code** method, for a Hub that cannot use organization sign-in. If you paste a pairing code into the Hub address box, the page opens **Other ways** for you with it filled in. Its switch, **Allow this Fleet to use a Hub**, applies as soon as you change it (there is no Save).
 
 ## For the Hub administrator: let members join
 
-On the Hub, **Administration** opens with the **Let members join** card. While no Fleet is connected yet, the same card is also on your welcome page. It has three steps. Steps 1 and 2 are marked **Done** from what the Hub has saved.
+On the Hub, open **Administration → People and Fleets** and find the **Let members connect Fleets** card. While no Fleet is connected yet, a banner on your welcome page also takes you to that page. The card has three steps. Steps 1 and 2 are marked **Done** from what the Hub has saved.
 
 1. **Let members connect Fleets with their organization account.** Turn on **Allow organization-account Fleet connections**.
 2. **Who can connect a Fleet.** The allowed list and roles decide this; the step counts the allowed-list entries that let people connect a Fleet (for example "1 of 3 allowed-list entries lets people connect a Fleet.") and shows **Edit the allowed list**, which opens **Permissions → Allowed list**, the one place the list is edited. A live join code also completes this step. More about the list: [Hub group permissions](hub-group-permissions.md).
-3. **Tell members how to join.** Once steps 1 and 2 are done, the card shows one sentence with your Hub's address: "In AgEnD, open Settings → Hub, enter *hub.example.com*, then sign in with the organization account." **Copy these instructions** and send it to your members. They follow [the steps above](#for-everyone-connect-your-fleet). Step 3 is also where you create a [join code](#join-codes).
+3. **Tell members how to join.** Once steps 1 and 2 are done, the card shows one sentence with your Hub's address: "In AgEnD, open Settings → Hub, enter *hub.example.com*, then sign in with the organization account." **Copy these instructions** and send it to your members. They follow [the steps above](#for-everyone-connect-your-fleet). Step 2 is also where you create a [join code](#join-codes).
 
 Under the card:
 
 - **Individual invitations** lets one named person connect without being in an allowed group.
 - **Link with key fingerprint (Advanced)** is a link that also carries the Hub's identity, for a member who must check the fingerprint by hand. They paste it into the same Hub address box.
 
-The **Connected fleets** list shows each Fleet by its name, with its owner under it. Revoked Fleets are folded under **Revoked (*n*)**. To end a Fleet's connection from the Hub, open its row's menu and choose **Revoke…**.
+The **Connected fleets** list shows each Fleet by its name, with its owner under it. Revoked Fleets are folded under **Revoked (*n*)**. To end a Fleet's connection from the Hub, open its row's menu and choose **Revoke…**. To stop only one of its agents, a Hub administrator chooses **Shared agents** in the same menu, then **Stop sharing** beside the agent.
 
 ### Join codes
 
 A join code lets a group of people connect at once, for example everyone at a workshop, without adding a group first.
 
-1. In step 3 of the card, press **Create join code** and choose:
+1. In step 2 of the card, press **Create join code** and choose:
    - **Valid until:** In 1 hour, End of today (the default), or In 7 days. A code can't be extended; create a new one.
    - **Maximum Fleets:** how many Fleets may connect with it, 1–200 (30 by default).
-   - **Who can use it:** Anyone in the organization directory, or One organization group (**Find group**).
+   - **Who can use it:** Anyone in the organization directory, or One AD group (**Find group**).
    - Under **More**, **Fleets per person** (1 by default, at most 8).
 2. The card shows the code in large type (8 characters, `XXXX-XXXX`) and one sentence: "In AgEnD Settings → Hub, enter *hub.example.com* and this code." **Copy** it and send it to your members. They type the address and the code in the same box: `hub.example.com K7QF-3M9P`, or paste the whole message.
 3. While it is live, the card shows **Connected *n* / *max***, how many connections are in progress, and **Recent connections**. If the Hub has fewer free Fleet places than the code allows, the card says so.

@@ -99,6 +99,7 @@ async function startFleet() {
   return { port, cookie, stop: () => new Promise<void>(res => server.close(() => res())) };
 }
 
+const FIRST_READ = readFileSync("src/ui/shared/early-reads.js", "utf8").split("\n").filter(l => !/^\s*\/\//.test(l)).join("\n").trim();
 describe("every panel as served", () => {
   it("each inline <script> carries this response's nonce, the CSP names that nonce and nothing inline, and the nonce is fresh each time", async () => {
     const h = await startFleet();
@@ -116,10 +117,14 @@ describe("every panel as served", () => {
           const scripts = [...res.body.matchAll(/<script\b([^>]*)>/gi)].map(x => x[1]!);
           const inline = scripts.filter(a => !/\ssrc=/.test(a));
           // M-3314: the app shell's only inline scripts are its import map, with this response's nonce, and its module
-          // graph as data (application/json, which no policy runs); everything that executes is external.
+          // graph as data (application/json, which no policy runs); everything else that executes is external.
+          // M-5149: a member's chat page has one more, its first read: our own file, whole and nothing else.
           if (path !== "/signin") {
             const code = inline.filter(a => !/^ type="application\/json" id="agend-modules"$/.test(a));
-            expect(code, `${path}: the app shell's only inline script is its import map, with this response's nonce`).toEqual([` type="importmap" nonce="${m![1]}"`]);
+            const first = path === "/ui" ? [` nonce="${m![1]}"`] : [];
+            expect(code, `${path}: the app shell's only inline scripts are its first read (a chat page) and its import map, with this response's nonce`)
+              .toEqual([...first, ` type="importmap" nonce="${m![1]}"`]);
+            if (first.length) expect(/<script nonce="[^"]+">([\s\S]*?)<\/script>/.exec(res.body)![1]).toBe(FIRST_READ);
           }
           // Every response gets its own nonce, inline script or not.
           expect(m, `${path}: script-src names this response's nonce`).not.toBeNull();

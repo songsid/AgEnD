@@ -189,6 +189,8 @@ export class RestartProgress {
   private progressEditWorker: Promise<void> | null = null;
   private pendingProgressText: string | null = null;
   private finished = false;
+  /** M-5238: ended from outside: nothing is written, or owed, from here on. */
+  private abandoned = false;
   private readonly mode: RestartProgressMode;
   /** Timestamp of the last successfully dispatched non-terminal progress edit. */
   private lastProgressEditAt = -PROGRESS_THROTTLE_MS;
@@ -234,9 +236,10 @@ export class RestartProgress {
       const sent = await adapter.sendText(
         target.chatId,
         `🔄 Fleet restarting — ${this.total} instances starting...`,
-        { threadId: target.threadId },
+        { threadId: target.threadId, editable: true },
       );
       this.messageId = sent.messageId;
+      if (this.finished) return true;                             // ended while this was being posted (abandon)
       if (this.ready >= 5) this.maybeQueueProgressEdit();
       this.updateTimer = setInterval(() => this.queueProgressEdit(), 30_000);
       this.updateTimer.unref?.();
@@ -303,6 +306,22 @@ export class RestartProgress {
     this.target = target;
     this.messageId = null;
     return this.deliverTerminal(text, null);
+  }
+
+  /**
+   * M-5238: the start this reported was ended, by a stop or a newer start: no more edits, and no final line (the next
+   * start says its own). One still owed is dropped too, whether finish() is waiting to write it or the background retry
+   * has it. A call already with the provider can't be recalled.
+   */
+  abandon(): void {
+    this.abandoned = true;
+    this.finished = true;
+    if (this.deferredTerminal?.timer) clearTimeout(this.deferredTerminal.timer);
+    this.deferredTerminal = null;
+    this.pendingProgressText = null;
+    this.wakeBackoff?.();
+    if (this.updateTimer) { clearInterval(this.updateTimer); this.updateTimer = null; }
+    if (this.throttleTimer) { clearTimeout(this.throttleTimer); this.throttleTimer = null; }
   }
 
   get readyCount(): number { return this.ready; }
@@ -459,7 +478,7 @@ export class RestartProgress {
       const remaining = deadline - Date.now();
       if (remaining <= 0) break;
       const editAdapter = adapter;
-      const editing = Promise.resolve().then(() => editAdapter.editMessage(target.chatId, this.messageId!, text, target.threadId));
+      const editing = this.dispatchTerminal(() => editAdapter.editMessage(target.chatId, this.messageId!, text, target.threadId));
       const edit = await this.beforeDeadline(() => editing, deadline);
       if (edit.status === "fulfilled") { this.landedText = text; return true; }
       if (edit.status === "timeout") {
@@ -495,7 +514,7 @@ export class RestartProgress {
     adapter = await this.waitForReadyAdapter(deadline);
     if (!adapter) return this.adapterNotReady(text);
     const sendAdapter = adapter;
-    const posting = Promise.resolve().then(() => sendAdapter.sendText(target.chatId, text, { threadId: target.threadId }));
+    const posting = this.dispatchTerminal(() => sendAdapter.sendText(target.chatId, text, { threadId: target.threadId, editable: true }));
     const sent = await this.beforeDeadline(() => posting, deadline);
     if (sent.status === "fulfilled") {
       this.landedText = text;
@@ -525,6 +544,7 @@ export class RestartProgress {
    * never settles within the window is given up loudly. Returns true: the completion is owed here.
    */
   private awaitOutcome(text: string, call: Promise<unknown>, posted: boolean): true {
+    if (this.abandoned) return true;
     const state: DeferredTerminal = { text, timer: null, giveUpAt: Date.now() + TERMINAL_BACKGROUND_WINDOW_MS };
     this.deferredTerminal = state;
     this.logger.warn({ timeout_ms: RESTART_PROGRESS_TERMINAL_TIMEOUT_MS },
@@ -556,6 +576,7 @@ export class RestartProgress {
    * late settlement may write the newer text it missed.
    */
   private deferTerminal(text: string, at: number, reason: string): true {
+    if (this.abandoned) return true;                              // owed by nobody; the caller posts no second one either
     const state: DeferredTerminal = {
       text, timer: null, giveUpAt: Date.now() + TERMINAL_BACKGROUND_WINDOW_MS,
     };
@@ -577,10 +598,21 @@ export class RestartProgress {
     state.timer.unref?.();
   }
 
+  /**
+   * M-5238: every write of a final line goes through here. Whether its start was ended is asked as the call is made: the
+   * readiness check before it is at least one microtask old. A skipped write rejects, so it never counts as landed.
+   */
+  private dispatchTerminal<T>(call: () => Promise<T>): Promise<T> {
+    return Promise.resolve().then(() => {
+      if (this.abandoned) throw new Error("not sent: the start it reports was ended");
+      return call();
+    });
+  }
+
   /** One provider call for the deferred terminal; resolves "unknown" when its deadline passes unsettled. */
   private async deferredCall<T>(call: () => Promise<T>, onLate: (ok: boolean, value?: T, reason?: unknown) => void)
     : Promise<{ status: "fulfilled"; value: T } | { status: "rejected"; reason: unknown } | { status: "unknown" }> {
-    const op = Promise.resolve().then(call);
+    const op = this.dispatchTerminal(call);
     let late = false;
     op.then(v => { if (late) onLate(true, v); }, reason => { if (late) onLate(false, undefined, reason); });
     const result = await this.beforeDeadline(() => op, Date.now() + RESTART_PROGRESS_TERMINAL_TIMEOUT_MS);
@@ -643,7 +675,7 @@ export class RestartProgress {
   /** The background retry's new message: no message to edit, or its edit was refused. */
   private async postDeferred(state: DeferredTerminal, adapter: ChannelAdapter, target: RestartProgressTarget): Promise<void> {
     const fresh = state.text;
-    const posted = await this.deferredCall(() => adapter.sendText(target.chatId, fresh, { threadId: target.threadId }),
+    const posted = await this.deferredCall(() => adapter.sendText(target.chatId, fresh, { threadId: target.threadId, editable: true }),
       (ok, value, reason) => {
         if (ok && value) this.messageId = value.messageId;
         this.settleLate(state, fresh, ok, reason);
@@ -683,6 +715,7 @@ export class RestartProgress {
    * stays a loud failure as before.
    */
   private adapterNotReady(text: string): boolean {
+    if (this.abandoned) return true;
     const adapter = this.resolveAdapter();
     if (adapter && this.adapterReady(adapter)) return this.terminalDeliveryFailed();
     return this.deferTerminal(text, Date.now() + TERMINAL_BACKGROUND_RETRY_MS, "adapter not ready");
@@ -711,7 +744,7 @@ export class RestartProgress {
   private async waitForReadyAdapter(deadline: number): Promise<ChannelAdapter | undefined> {
     while (true) {
       const remaining = deadline - Date.now();
-      if (remaining <= 0) return undefined;
+      if (remaining <= 0 || this.abandoned) return undefined;
       const adapter = this.resolveAdapter();
       if (adapter && this.adapterReady(adapter)) return adapter;
       await new Promise<void>(resolve => {

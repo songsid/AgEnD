@@ -21,12 +21,14 @@ afterEach(() => { vi.useRealTimers(); rmSync(dir, { recursive: true, force: true
 
 function rig(current: () => string) {
   const keys: string[] = [];
+  const backend = new OpenCodeBackend(join(dir, "inst"));
+  backend.buildCommand({ instanceName: "oc", instanceDir: join(dir, "inst"), workingDirectory: dir, mcpServers: {} } as any);   // a launch that skips prompts (M-5231)
   const d: any = new Daemon("oc", {
     working_directory: dir, backend: "opencode",
     restart_policy: { max_retries: 0, backoff: "linear", reset_after: 0 },
     context_guardian: { grace_period_ms: 600_000, max_age_hours: 0 },
     log_level: "silent",
-  } as any, join(dir, "inst"), false, new OpenCodeBackend(join(dir, "inst")) as any, undefined, logger);
+  } as any, join(dir, "inst"), false, backend as any, undefined, logger);
   d.tmux = {
     isWindowAlive: async () => true,
     capturePane: async () => current(),

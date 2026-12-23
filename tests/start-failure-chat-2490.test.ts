@@ -231,6 +231,6 @@ describe("#2490 the words", () => {
     expect(text).toContain("npm install -g --allow-scripts=@songsid/agend @songsid/agend@2.2.6 && agend restart");
     expect(text).toContain(join(home, "fleet.log"));
     setLocale("zh-TW");
-    expect(chatNoticeText(home, record, null, NOW, null)).toContain("fleet 無法啟動");
+    expect(chatNoticeText(home, record, null, NOW, null)).toContain("Fleet 無法啟動");
   });
 });

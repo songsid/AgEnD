@@ -272,7 +272,7 @@ describe("a change that did not go through says why, and can be sent again", () 
     ["expired", "expired", "It was not completed within 5 minutes. Check what the settings are now.", "5 分鐘內沒有完成，請確認設定目前的內容。"],
     ["expired", "not_found", "AgEnD no longer has this request (it timed out or was cleared). Check what the settings are now.", "AgEnD 已經沒有這項請求（已逾時或已清除），請確認設定目前的內容。"],
     ["stale", "settings_changed", "Settings changed after you asked for this, so it was not applied. Review them and make the change again in Settings.", "你送出之後設定又被修改了，所以沒有套用。請檢查設定後，到設定重新做一次這項變更。"],
-    ["stale", "request_no_longer_current", "The sign-in that asked for it ended, or the fleet changed, so it was not applied. Make the change again in Settings.", "送出這項變更的登入已結束，或 fleet 有變動，所以沒有套用。請到設定重新做一次這項變更。"],
+    ["stale", "request_no_longer_current", "The sign-in that asked for it ended, or the fleet changed, so it was not applied. Make the change again in Settings.", "送出這項變更的登入已結束，或 Fleet 有變動，所以沒有套用。請到設定重新做一次這項變更。"],
     ["stale", "fleet_stopped", "AgEnD stopped before it could be applied. Make the change again in Settings.", "AgEnD 在套用前停止了。請到設定重新做一次這項變更。"],
   ])("%s / %s: the reason in the page's language", async (state, reason, en, zh) => {
     expect((await card(ended(state, reason))).text()).toContain(en);

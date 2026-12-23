@@ -300,6 +300,16 @@ describe("M-4292: each surface tells the book what a change typed or moved", () 
     await drive(handleHubWebInitHttp, deps, "POST", "/api/settings/hub/setup/commit", { ref: REF });
     expect(posted).toEqual([{ kind: "secret", keys: ["hub_link_notice.setup_secret", "hub_link_notice.member_address"], args: ["https://member.example.org"], who: "Alex" }]);
   });
+  // M-5073 (#5734, Prism): over HTTP, a name the directory does not have is 400 `administrator`; a directory failure stays 503.
+  it("M-5073: setup refusals over HTTP: 400 administrator for an unknown name, 503 directory for the connection", async () => {
+    const { HubWebInitError } = await import("../src/hub/init/web-error.js");
+    const { o, book } = setup(false);
+    for (const [code, status] of [["administrator", 400], ["directory", 503]] as const) {
+      const control = { prepare: async () => { throw new HubWebInitError(code); } };
+      const deps = { hubSetupSession: () => o, hubSetup: async () => control, hubLinkNotices: book };
+      expect(await drive(handleHubWebInitHttp, deps, "POST", "/api/settings/hub/setup/prepare", { bindPassword: "syn-not-real" })).toEqual({ status, body: { error: code } });
+    }
+  });
   it("M-4308: a prepare with a blank address remembers no address line", async () => {
     const { posted, o, book } = setup(true);
     const control = { prepare: async () => ({ ok: true, ref: REF }), commit: async () => ({ ok: true }) };

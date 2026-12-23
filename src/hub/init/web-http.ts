@@ -122,7 +122,7 @@ export function handleHubWebInitHttp(req: IncomingMessage, res: ServerResponse, 
     send(res, 200, result);
   })().catch(error => {
     const code = error instanceof HubWebInitError ? error.code : error instanceof z.ZodError ? "invalid" : "unavailable";
-    const status = code === "invalid" ? 400 : code === "denied" || code === "trust" ? 403 : code === "expired" ? 410 : ["stale", "busy", "initialized", "incomplete"].includes(code) ? 409 : 503;
+    const status = code === "invalid" || code === "administrator" ? 400 : code === "denied" || code === "trust" ? 403 : code === "expired" ? 410 : ["stale", "busy", "initialized", "incomplete"].includes(code) ? 409 : 503;
     send(res, status, { error: code });
   });
   return true;

@@ -84,7 +84,7 @@ describe("#2505 follow-up: what agend stop does with each result", () => {
     expect(en.line).toMatch(/^Stop requested, but launchd is still unloading the fleet after 30 s; an `agend start` now would fail\./);
     expect(en.line).not.toContain("Service stopped");
     setLocale("zh-TW");
-    expect(serviceStopReport("unloading").line).toContain("launchd 仍在卸載 fleet");
+    expect(serviceStopReport("unloading").line).toContain("launchd 仍在卸載 Fleet");
     setLocale("en");
     expect(serviceStopReport(false)).toEqual({ kind: "fallback", exitCode: 0 });
   });

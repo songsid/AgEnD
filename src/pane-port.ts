@@ -15,6 +15,8 @@ export type PaneOutputEventName = `output:${string}`;
 
 export interface Pane {
   getLastInputDiagnostic?(): PaneInputDiagnostic | null;
+  /** M-5063: leave the backend's faint input-box text (a prompt suggestion) out of plain captures. */
+  setComposerFaint?(composer: import("./ansi-faint.js").ComposerFaint | null): void;
   createWindow(command: string, cwd: string, windowName?: string): Promise<string>;
   respawnWindow(command: string, cwd: string, admission?: () => void): Promise<void>;
   killWindow(): Promise<void>;

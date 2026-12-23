@@ -19,7 +19,7 @@ let r: Awaited<ReturnType<typeof s3bRig>> | undefined;
 afterEach(async () => { await r?.close(); r = undefined; });
 const caps = ["welcome-caps-v1", "room-ask-v1"];
 
-async function group(opts: { assistant?: (input: { messageId: string }) => Promise<{ text: string }> } = {}) {
+async function group(opts: { assistant?: (input: { messageId: string }) => Promise<{ text: string }>; caps?: string[] } = {}) {
   r = await s3bRig({ realAudit: true });
   if (opts.assistant) {
     r.httpDeps.roomAssistant = { available: () => ({ enabled: true, backend: "inert", running: 0, cap: 3, state: "idle" }), ask: opts.assistant, forget() {} };
@@ -27,7 +27,7 @@ async function group(opts: { assistant?: (input: { messageId: string }) => Promi
   }
   const alex = r.addPerson("alex", "Alex"), bob = r.addPerson("bob", "Bob"); r.addPerson("cara", "Cara");
   const [admin, a, b, c] = await Promise.all([r.signIn("admin"), r.signIn("alex"), r.signIn("bob"), r.signIn("cara")]);
-  const fleetId = randomUUID(), link = r.link(fleetId, r.admin, 1, caps);
+  const fleetId = randomUUID(), link = r.link(fleetId, r.admin, 1, opts.caps ?? caps);
   const e: HubExposure = { id: randomUUID(), fleetId, owner: r.admin, displayName: "Notes", revision: 1, state: "published",
     dataViewId: "agent", allowedTools: [], policyDigest: "b".repeat(64) };
   await r.http.receive(r.frame("exposure.snapshot", { revision: 1, exposures: [e] }, link) as never, link);
@@ -55,6 +55,7 @@ it("withdraws my queued question in a group room: the question stays, its answer
   expect(answer).toMatchObject({ stage: "not-answered", reasonCode: "asker-withdrawn", text: "" });
   expect(r!.db.prepare("SELECT state,reason_code FROM hub_room_deliveries").get()).toEqual({ state: "retired", reason_code: "asker-withdrawn" });
   expect(r!.db.prepare("SELECT reason_code FROM hub_audit WHERE action='room.question-withdrawn'").all()).toEqual([{ reason_code: "author" }]);
+  expect(question.ask.withdrawnBy).toBeUndefined();                // M-5127: the asker's own withdraw keeps its wording
   // Nothing is open any more: a second withdraw is refused, and the delivery is never sent once the transport is back.
   const again = await w.withdraw(w.a, post);
   expect(again.status).toBe(409); expect(again.json.code).toBe("not-open");
@@ -75,16 +76,89 @@ it("withdraws a question the agent already has; its late answer is discarded", a
   expect(list.find(m => m.id === post).ask).toMatchObject({ withdrawn: 1, reason: "withdrawn" });
 });
 
-it("refuses anyone but the asker: another member, the agent's owner (a manager), a stranger", async () => {
+it("refuses another plain member and a stranger (M-5127: a manager may, below)", async () => {
   const w = await group(); r!.setTransport(false);
   const post = await w.ask();
-  const bob = await w.withdraw(w.b, post), owner = await w.withdraw(w.admin, post), cara = await w.withdraw(w.c, post);
-  expect(bob.status).toBe(403); expect(owner.status).toBe(403); expect(cara.status).toBe(404);
+  const bob = await w.withdraw(w.b, post), cara = await w.withdraw(w.c, post);
+  expect(bob.status).toBe(403); expect(cara.status).toBe(404);
   expect(r!.db.prepare("SELECT state FROM hub_room_deliveries").get()).toEqual({ state: "queued" });
   expect(r!.db.prepare("SELECT 1 FROM hub_audit WHERE action='room.question-withdrawn'").get()).toBeUndefined();
   // Wrong verb, and an unknown message.
   expect((await r!.call(w.a, "GET", `${w.messages}/${post}/withdraw`)).status).toBe(405);
   expect((await w.withdraw(w.a, randomUUID())).status).toBe(404);
+});
+
+it("M-5127: a room manager withdraws a member's question; audited as the manager", async () => {
+  const w = await group(); r!.setTransport(false);
+  const post = await w.ask("Stuck");
+  const out = await w.withdraw(w.admin, post);
+  expect(out.status).toBe(200); expect(out.json).toEqual({ ok: true, withdrawn: 1 });
+  // Recorded as withdrawn by someone other than the asker: the question says so (withdrawnBy), its answer ends as usual.
+  expect(r!.db.prepare("SELECT state,reason_code FROM hub_room_deliveries").get()).toEqual({ state: "retired", reason_code: "withdrawn-by-other" });
+  expect(r!.db.prepare("SELECT reason_code FROM hub_audit WHERE action='room.question-withdrawn'").all()).toEqual([{ reason_code: "manager" }]);
+  const list = await w.read(post);
+  expect(list.find(m => m.id === post).ask).toMatchObject({ withdrawn: 1, reason: "withdrawn", withdrawnBy: "other" });
+  expect(list.find(m => m.answerTo === post)).toMatchObject({ stage: "not-answered", reasonCode: "asker-withdrawn" });
+});
+
+it("M-5127: a question an agent asked can be withdrawn by that agent's owner, never by another plain member", async () => {
+  const w = await group(); r!.setTransport(false);
+  const post = await w.ask("Asked by the agent");
+  // The same row as an agent's own question (src/hub/rooms/agents.ts posts it so): its author is the agent's exposure.
+  r!.db.prepare("UPDATE hub_room_posts SET author_kind='agent', author_id=?, author_subject=? WHERE id=?").run(w.e.id, personKeyString(r!.admin), post);
+  expect((await w.withdraw(w.a, post)).status).toBe(403);           // the person who typed nothing here is no author of it
+  expect((await w.withdraw(w.b, post)).status).toBe(403);
+  const out = await w.withdraw(w.admin, post);
+  expect(out.status).toBe(200);
+  expect(r!.db.prepare("SELECT state FROM hub_room_deliveries").get()).toEqual({ state: "retired" });
+  expect(r!.db.prepare("SELECT reason_code FROM hub_audit WHERE action='room.question-withdrawn'").all()).toEqual([{ reason_code: "owner" }]);
+});
+
+it("M-5127: deleting a question the agent already has retires its delivery, tells the Fleet, and discards a late answer", async () => {
+  const w = await group({ caps: [...caps, "question-withdraw-v1"] }), post = await w.ask("Delete me");
+  await vi.waitFor(() => expect(asks()).toHaveLength(1));
+  expect(r!.db.prepare("SELECT state FROM hub_room_deliveries").get()).toEqual({ state: "sent" });
+  const before = r!.sent.length;
+  expect((await r!.call(w.a, "DELETE", `${w.messages}/${post}`)).status).toBe(200);
+  expect(r!.db.prepare("SELECT state FROM hub_room_deliveries").get()).toEqual({ state: "retired" });
+  // Told after commit, as a withdraw is (question.withdraw, on a link that took the capability).
+  const delivery = (r!.db.prepare("SELECT id FROM hub_room_deliveries").get() as { id: string }).id;
+  await vi.waitFor(() => expect(r!.sent.slice(before).filter(s => s.frame.type === "question.withdraw")).toHaveLength(1));
+  expect(r!.sent.slice(before).filter(s => s.frame.type === "question.withdraw").map(s => (s.frame.payload as any).messageId)).toEqual([delivery]);
+  // No longer "working": its answer row reads not answered.
+  expect((r!.db.prepare("SELECT stage FROM hub_room_posts WHERE answer_to=?").get(post) as { stage: string }).stage).toBe("not-answered");
+  const input = asks()[0]!.frame.payload as HubRoomAsk;
+  await r!.http.receive(r!.frame("room.answer", { messageId: input.messageId, roomId: w.id, exposureId: w.e.id, answerId: randomUUID(), text: "Too late" }, w.link) as never, w.link);
+  expect(JSON.stringify(await w.read(post))).not.toContain("Too late");
+  // Never sent again.
+  const sentAsks = asks().length; await new Promise(res => setTimeout(res, 50));
+  expect(asks()).toHaveLength(sentAsks);
+});
+
+it("M-5127 (Prism P2): a delete also emits the answers it ended, so an open thread drops them from its working line", async () => {
+  const emitted: any[] = [];
+  const spy = vi.spyOn(HubGroupRooms.prototype as any, "emit").mockImplementation(function (this: any, event: any) { emitted.push(event); });
+  try {
+    const w = await group(), post = await w.ask("Delete me");
+    await vi.waitFor(() => expect(asks()).toHaveLength(1));
+    const reply = (r!.db.prepare("SELECT id FROM hub_room_posts WHERE answer_to=?").get(post) as { id: string }).id;
+    emitted.length = 0;
+    expect((await r!.call(w.a, "DELETE", `${w.messages}/${post}`)).status).toBe(200);
+    const updated = emitted.filter(e => e.type === "message.updated").map(e => e.data.message);
+    expect(updated.find(m => m.id === post)?.removed).toBeTruthy();
+    expect(updated.find(m => m.id === reply)).toMatchObject({ answerTo: post, stage: "not-answered" });
+  } finally { spy.mockRestore(); }
+});
+
+it("M-5127 (Prism P3): withdraw stays a room member's act: the agent's owner who is not in the room is not found", async () => {
+  const w = await group(); r!.setTransport(false);
+  const post = await w.ask("Asked by an agent");
+  // An agent whose owner (Cara) is not a member of this room asked it; delete's owner-only route could remove it, but a
+  // withdraw acts inside the room.
+  r!.db.prepare("UPDATE hub_room_posts SET author_kind='agent', author_id=?, author_subject=? WHERE id=?").run(randomUUID(), personKeyString(r!.addPerson("cara2", "Cara2")), post);
+  const cara = await r!.signIn("cara2");
+  expect((await w.withdraw(cara, post)).status).toBe(404);
+  expect(r!.db.prepare("SELECT state FROM hub_room_deliveries").get()).toEqual({ state: "queued" });
 });
 
 it("refuses a question with nothing open: answered, or one that asked no agent", async () => {

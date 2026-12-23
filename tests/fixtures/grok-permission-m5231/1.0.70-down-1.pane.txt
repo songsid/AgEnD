@@ -1,0 +1,40 @@
+
+  /t/w/repo                                                                                  1.4K / 256K │ [Dashboard]
+
+
+     ❯ use tool please                                                                                       6:58 PM
+
+
+     ◆ Running remove a scratch dir and fetch a URL
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+    ◆ Remove a scratch dir and fetch a URL… 5.9s                                                 6.0s ⇣1.38k [↓][stop]
+
+  ┃
+  ┃  ›  Remove a scratch dir and fetch a URL
+  ┃  │ mkdir -p /tmp/aud-x && rm -rf /tmp/aud-x && curl -s http://127.0.0.1:18080/v1/models > /tmp/approval-marker
+  ┃  ← → narrow scope
+  ┃
+  ┃  1 (○) Yes, and don't ask again for anything (always-approve mode)
+  ┃  2 (○) Yes, proceed
+  ┃  3 (●) No, reject (type to add feedback)
+  ┃  4 (○) Never allow: mkdir -p
+  ┃
+
+  1/4:select  │  Tab:next option  │  ←/→:scope  │  Ctrl+o:always-approve  │  Ctrl+c:cancel  │  Esc:scrollback
+

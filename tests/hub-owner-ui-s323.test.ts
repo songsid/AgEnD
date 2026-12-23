@@ -3,7 +3,7 @@
 // its pages; each shared row's summary or state; one open row's Who may ask, Recent questions, Intro and Rooms with Show
 // more; the older-Hub, unreachable and no-longer-eligible lines; an older client or host keeps today's section.
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { page, h, settle, type AppPage } from "./helpers/app-harness.js";
+import { page, h, settle, settleWhile, type AppPage } from "./helpers/app-harness.js";
 import { fire, MiniElement } from "./helpers/mini-dom.js";
 
 const E1 = "11111111-2222-4333-8444-555555555555", E2 = "22222222-3333-4444-8555-666666666666";
@@ -179,7 +179,7 @@ describe("Settings → Hub: the shared rows and one open row", () => {
     const spy = vi.spyOn(MiniElement.prototype, "scrollIntoView").mockImplementation(function (this: any) { scrolled.push(this.getAttribute("id") ?? ""); });
     try {
       const { pg } = await rig(reads(), [row("atlas", E1), row("bolt", E2, { state: "withdrawn", policy: null })], "en", "#hub-agent-bolt");
-      for (let i = 0; i < 50 && !scrolled.includes("hub-agent-bolt"); i++) await settle(5);
+      await settleWhile(() => !scrolled.includes("hub-agent-bolt"), 5);
       expect(scrolled).toContain("hub-agent-bolt");
       expect(scrolled).not.toContain("hub-agent-atlas");
       expect(pg.root.querySelectorAll(".shared-agent-detail")).toHaveLength(0);

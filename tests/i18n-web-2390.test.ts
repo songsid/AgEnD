@@ -47,7 +47,7 @@ describe("#2390 app icon refusals: named by the host, said by the page", () => {
     expect(appIconDetail({ detail: "something new", detail_key: "from_a_newer_host" })).toBe("something new");
     expect(appIconDetail({ detail: "an older host" })).toBe("an older host");
     expect(t("settings.appIconError_app_icon_too_large", appIconDetail({ detail: "at most 5 MiB", detail_key: "max_size", detail_args: [5] }))).toBe("圖片太大（最多 5 MiB）。");
-    expect(t("settings.appIconError_app_icon_not_kept")).toBe("這個 fleet 沒有保存 App 圖示。");
+    expect(t("settings.appIconError_app_icon_not_kept")).toBe("這個 Fleet 沒有保存 App 圖示。");
   });
 
   it("in English the page reads as before", async () => {

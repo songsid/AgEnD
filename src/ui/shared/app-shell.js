@@ -499,9 +499,9 @@ register("memoryNotice", {
     criticalShort: "Critical memory · Starts paused",
   },
   "zh-TW": {
-    hostMemory_elevated: "主機記憶體壓力偏高：新的 agent 一次啟動一個，至少間隔 5 秒",
-    hostMemory_critical: "主機記憶體壓力嚴重：新的 agent 會等記憶體恢復再啟動",
-    hostMemory_top: "最大：{0}", hostMemory_ownerFleet: "fleet 本身", hostMemory_ownerTmux: "tmux", hostMemory_ownerOther: "不屬於任何 Agent",
+    hostMemory_elevated: "主機記憶體壓力偏高：新的 Agent 一次啟動一個，至少間隔 5 秒",
+    hostMemory_critical: "主機記憶體壓力嚴重：新的 Agent 會等記憶體恢復再啟動",
+    hostMemory_top: "最大：{0}", hostMemory_ownerFleet: "Fleet 本身", hostMemory_ownerTmux: "tmux", hostMemory_ownerOther: "不屬於任何 Agent",
     elevated: "主機記憶體偏高（最大：{0}）。這段期間 Agent 會一個一個啟動。",
     critical: "主機記憶體不足（最大：{0}）。暫停啟動新的 Agent。",
     elevatedShort: "記憶體偏高，Agent 逐一啟動",
@@ -743,7 +743,7 @@ register("pendingSummary", {
     "hub.pairing.summary.withdraw": "撤下所有分享到該 Hub 的 Agent；由 Hub 管理員在該處撤銷這個 Fleet",
     "settings_confirm.summary.default": "預設", "settings_confirm.summary.absent": "未設定", "settings_confirm.summary.fingerprint": "指紋",
     "settings_confirm.summary.text_chars": "{0} 字", "settings_confirm.summary.text_none": "未設定",
-    "settings_confirm.summary.in_effect": "{0}（實際生效）", "settings_confirm.summary.inherit": " — {0} 個 agent 繼承此設定：{1}", "settings_confirm.summary.more": " 等另外 {0} 個",
+    "settings_confirm.summary.in_effect": "{0}（實際生效）", "settings_confirm.summary.inherit": " — {0} 個 Agent 繼承此設定：{1}", "settings_confirm.summary.more": " 等另外 {0} 個",
     "settings_confirm.summary.deleted": "已刪除", "settings_confirm.summary.deleted_discarding": "已刪除，並捨棄 worktree 裡未提交的變更", "settings_confirm.summary.add": "新增", "settings_confirm.summary.remove": "移除", "settings_confirm.summary.order": "順序",
     "settings_confirm.summary.removed": "已移除欄位（繼承／未指定的政策）", "settings_confirm.summary.connections": "連接順序／主要連接",
     "settings_confirm.summary.connection": "連接", "settings_confirm.summary.confirmed": "需確認的操作",
@@ -1038,7 +1038,7 @@ register("pendingEnded", {
     why_expired: "5 分鐘內沒有完成，請確認設定目前的內容。",
     why_not_found: "AgEnD 已經沒有這項請求（已逾時或已清除），請確認設定目前的內容。",
     why_settings_changed: "你送出之後設定又被修改了，所以沒有套用。請檢查設定後，到設定重新做一次這項變更。",
-    why_request_no_longer_current: "送出這項變更的登入已結束，或 fleet 有變動，所以沒有套用。請到設定重新做一次這項變更。",
+    why_request_no_longer_current: "送出這項變更的登入已結束，或 Fleet 有變動，所以沒有套用。請到設定重新做一次這項變更。",
     why_fleet_stopped: "AgEnD 在套用前停止了。請到設定重新做一次這項變更。",
     resend: "重新送出",
     resendFailed: "無法重新送出，請到設定重新做一次這項變更。",
@@ -1394,6 +1394,8 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       || (typeof matchMedia === "function" && matchMedia("(display-mode: standalone)").matches);
     const affected = () => ios() && standalone();
     const unzoomed = () => Math.abs((Number(vv.scale) || 1) - 1) < 0.01;
+    // M-5152: a hidden page (the app switcher, another app) has no keyboard, whatever the focus says.
+    const visible = () => typeof document === "undefined" || document.visibilityState !== "hidden";
     const orientation = () => (vv.width > tallest ? "landscape" : "portrait");
     // The keyboards this device reported, per orientation: read from storage once, kept in memory; the latest settled reading
     // of an episode is written once, when its field is left (never on the typing path, never the largest ever seen).
@@ -1426,7 +1428,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     // focusout came, its focusin not yet) — the keyboard stays up then (Prism #4689).
     const typingOn = (typing) => typing || (focusedAt > 0 && !leaving);
     const unreported = (typing) => turned && typingOn(typing) && !held && tallest > 2 * KEYBOARD_MIN_PX && focusedAt > 0 && now() - focusedAt >= STALE_MS
-      && coarse() && unzoomed() && affected() && tallest - vv.height <= KEYBOARD_MIN_PX;
+      && coarse() && unzoomed() && affected() && tallest - vv.height <= KEYBOARD_MIN_PX && visible();
     /** The view's height, or — the keyboard up but unreported (M-4054) — the tallest view less the keyboard. */
     const viewHeight = (typing) => {
       if (!unreported(typing)) return vv.height;
@@ -1464,6 +1466,28 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     let leaving = false, closingUntil = 0;
     const closing = (el, on) => { if (el?.setAttribute) { if (on) el.setAttribute("data-kb-closing", ""); else el.removeAttribute("data-kb-closing"); } };
     const unfit = (el) => { if (el?.style) { el.style.removeProperty("height"); el.style.removeProperty("transform"); el.style.removeProperty("--view-h"); } closing(el, false); closingUntil = 0; };
+    // M-5152 (the user, iPhone home-screen app: a keyboard-height blank under the composer with no keyboard, seen in the
+    // app switcher; not reproducible): what the fit saw when it set a gap with no text field focused, or found one on the
+    // way back — numbers and states only, never text. console.debug, and the last KB_DIAG_MAX in localStorage
+    // (agend_kb_diag) for Safari's Web Inspector. At most one line per KB_DIAG_MS for the same reason.
+    const KB_DIAG = "agend_kb_diag", KB_DIAG_MAX = 20, KB_DIAG_MS = 2000;
+    let diagAt = -Infinity, diagWhy = "";
+    const kbDiag = (why) => {
+      const t = now();
+      if (why === diagWhy && t - diagAt < KB_DIAG_MS) return;
+      diagAt = t; diagWhy = why;
+      const el = root.current, line = { at: new Date().toISOString(), why, shellH: el?.style?.height || "", fitH, tallest,
+        viewH: Math.round(vv.height), viewW: Math.round(vv.width), innerH: typeof window !== "undefined" ? window.innerHeight : 0,
+        keyboard: !!shellStore.get().keyboard, field: isTextEntry(document.activeElement), turned, held, leaving,
+        focusedMs: focusedAt > 0 ? Math.round(t - focusedAt) : -1, follow: t < followUntil, visible: visible(), scale: Number(vv.scale) || 1 };
+      try { console.debug("[agend kb]", line); } catch { /* no console */ }
+      try {
+        const kept = JSON.parse(localStorage.getItem(KB_DIAG) || "[]");
+        const list = Array.isArray(kept) ? kept : [];
+        list.push(line);
+        localStorage.setItem(KB_DIAG, JSON.stringify(list.slice(-KB_DIAG_MAX)));
+      } catch { /* storage refused: the console line is enough */ }
+    };
     const fit = () => {
       const el = root.current;
       if (!el?.style || tapHeld()) return;
@@ -1509,6 +1533,8 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       fitH = gone ? tallest : left ? h : pending ? fitH : h;
       fitTop = top; fitW = w;
       closing(el, now() < closingUntil);
+      // M-5152: a keyboard's gap with no text field focused should never be: noted (numbers only) for a later diagnosis.
+      if (!typingNow && !composingNow && tallest - fitH > KEYBOARD_MIN_PX) kbDiag("gap-without-field");
       el.style.setProperty("height", `${fitH}px`);
       el.style.setProperty("--view-h", `${fitH}px`);   // M-4055: the composer's box keeps to this view (app.css)
       el.style.removeProperty("transform");
@@ -1601,11 +1627,34 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       } else if (leaving) { focusedAt = 0; turned = false; keepKb(); }   // the episode after the turn is over
       check(); follow();
     };
+    // M-5152: coming back (the app switcher, another app, a restored page) iOS shows no keyboard, even with a text field
+    // still focused, and the view may report nothing new. Every keyboard state from before is dropped and the view measured
+    // afresh: a stand-in (M-4054) ends, a held or pending "down" ends, a composition still open ends (its compositionend
+    // may never come), and this width's tallest is read again — so a
+    // keyboard's gap left from before cannot stay. A window resize is measured like the view's own.
+    const resync = (e) => {
+      if (!visible()) return;
+      const el = root.current, shellH = parseFloat(el?.style?.height || "");
+      if (shellH > 0 && tallest - shellH > KEYBOARD_MIN_PX && !isTextEntry(document.activeElement)) kbDiag(`back-with-gap:${e?.type || "?"}`);
+      turned = false; focusedAt = 0; held = false; downSince = 0; upLowest = 0; leaving = false; retireKb();
+      // An IME composition iOS ended while away (no compositionend reached the page) holds nothing either (Prism #5749).
+      composing = null; composedAt = -Infinity; moveSince = 0;
+      if (staleTimer && typeof clearTimeout === "function") clearTimeout(staleTimer);
+      staleTimer = 0; width = -1; facing = "";
+      check();
+    };
+    const sized = () => check();
+    // The window's focus can come with a text field focused and its keyboard really up: then measured, never reset.
+    const refocused = (e) => (isTextEntry(document.activeElement) ? check() : resync(e));
     const start = (e) => { composing = (e && e.target) || document.activeElement || null; };
     const end = () => { composing = null; composedAt = now(); check(); };
     check();
     vv.addEventListener("resize", check);
     vv.addEventListener("scroll", fit);
+    document.addEventListener("visibilitychange", resync);
+    window.addEventListener("pageshow", resync);
+    window.addEventListener("focus", refocused);
+    window.addEventListener("resize", sized);
     document.addEventListener("focusin", focusChanged);
     document.addEventListener("focusout", focusChanged);
     document.addEventListener("pointerdown", tapped, true);
@@ -1617,6 +1666,8 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     document.addEventListener("compositionend", end, true);
     return () => {
       vv.removeEventListener("resize", check); vv.removeEventListener("scroll", fit); document.removeEventListener("focusin", focusChanged); document.removeEventListener("focusout", focusChanged);
+      document.removeEventListener("visibilitychange", resync); window.removeEventListener("pageshow", resync);
+      window.removeEventListener("focus", refocused); window.removeEventListener("resize", sized);
       document.removeEventListener("pointerdown", tapped, true); document.removeEventListener("pointerup", tapped, true); document.removeEventListener("click", clicked, true);
       document.removeEventListener("pointercancel", untapped, true); document.removeEventListener("keydown", untapped, true);
       if (tapTimer && typeof clearTimeout === "function") clearTimeout(tapTimer);

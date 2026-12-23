@@ -376,7 +376,7 @@ The guard also blocks `find` actions `-exec`, `-execdir`, `-ok` and `-okdir` tha
 ## request-based contact approvals (Settings → Access & security)
 
 The card **Request-based contact approvals** (依請求核准聯絡): one approval covers a request's onward contacts. In a
-version that can't turn it on (2.4.0), a never-activated card says only that, plus "Until this is on, nothing changes:
+version that can't turn it on (2.4 and 2.5), a never-activated card says only that, plus "Until this is on, nothing changes:
 contacts between agents keep following your current contact settings." No list, no buttons: nothing to do.
 
 When a version can turn it on, the card lists what an On would wait for:
@@ -394,7 +394,7 @@ When a version can turn it on, the card lists what an On would wait for:
   for, like a deliberately stopped one. Nothing restarts automatically, and the busy test itself is unchanged.
 
 - Can: acknowledge earlier results (owner, verified Settings confirm); Check again.
-- Can't: be turned on in 2.4.0; acknowledge without the owner; resend.
+- Can't: be turned on in 2.4 or 2.5; acknowledge without the owner; resend.
 - Code: `src/fleet-manager.ts` (`requestContextBlockers`, `requestContextUncertainGroups`); `src/delivery-outbox.ts`
   (`REQUEST_CONTEXT_UNCERTAIN_NO_CONTACT_SQL`, `acknowledgeRequestContextLegacyDeliveries`); `src/ui/request-context-control.js`.
 - Refs: M-3963 (#4638), M-3965, M-3896, S-274.
@@ -414,8 +414,8 @@ On a web-only fleet, the Notices feed (`/ui/notices`) — what General would
 have said in chat, kept, pushed and listed. Admins only, never a guest.
 
 - Can: be listed and marked seen.
-- Can't: be read by guests; on a chat fleet the feed is null because General
-  says them.
+- Can't: be read by guests. On a chat fleet General says most of them; the feed
+  is there once something is kept in it.
 - Code: `src/web-api.ts:3391-3399` (`GET /ui/notices/list`, `POST /ui/notices/seen`; #2910 D2); `src/web-notices.ts:2-7`.
 - Refs: #2910 D2.
 
@@ -424,7 +424,8 @@ have said in chat, kept, pushed and listed. Admins only, never a guest.
 A channel message's status reactions, driven by the delivering daemon:
 ⏳ queued (CLI busy, waiting), 👀 delivered (pasted + Enter, the agent has it),
 ✅ confirmed (processing observed, or a native queue hand-off succeeded),
-❌ failed (window gone, retries exhausted). Cross-instance rows add two
+❌ failed (window gone, retries exhausted). These are Discord's; Telegram shows
+👀 while queued or delivered and 👎 on failure. Cross-instance rows add two
 states: `uncertain` — the evidence was inconclusive: it may already have arrived, so
 check it, then confirm (resend only if it shows `failed`), and never forward it as consent; and the queued hand-off (#3030) — a message handed to a
 backend-native queue, watched in the transcript and settled ✅ when a turn
@@ -558,7 +559,7 @@ the next `/status`; if the columns change, it starts clean.
 A named credential set for one backend (`CREDENTIAL_HOMES`), so one fleet can
 act under several accounts. `/login <backend> <profile>` signs a profile in from
 chat for Claude Code, Codex and Kiro only. Antigravity (agy) has named accounts
-too, but they are connected only from the dashboard (Settings → Accounts);
+too, but they are connected only from the dashboard (Settings → AI accounts & keys);
 `/login agy` in chat is not supported.
 
 - Can: separate accounts per instance or backend.
@@ -584,10 +585,9 @@ On the fixed link, administrators who authorized their browser through Discord o
 
 ## native Windows agent / paired PC / runtime
 
-Today AgEnD runs on Linux and macOS (on Windows: under WSL, with desktop
-shortcuts from `agend shortcuts`). The rest is alpha only
-(`origin/release/2.3.5-alpha`, adapting the external #2934 — decision
-72353fdf).
+AgEnD runs on Linux and macOS (on Windows: under WSL, with desktop
+shortcuts from `agend shortcuts`). Windows agents and paired PCs are in the
+stable release since 2.4.0 (adapting the external #2934 — decision 72353fdf).
 
 - A native Windows agent uses this PC's Windows-side CLI: AgEnD in WSL
   discovers native Windows CLIs and runs Windows agents in the same fleet
@@ -603,7 +603,7 @@ shortcuts from `agend shortcuts`). The rest is alpha only
   administrator authority — stay on the host (#3007).
 - People are allowed through **Settings → Chat & connections → Chat connections → the bot → Allowed users (primary bot)**, not runtime pairing. Legacy people-access codes are removed;
   existing saved grants remain. This does not grant fleet-admin authority.
-- Code (alpha branch): `docs/remote-runtime.md`, `docs/windows-cli-preview.md`,
+- Code: `docs/remote-runtime.md`, `docs/windows-cli-preview.md`,
   `docs/windows-general.md`; `src/runtime-bundle.ts`.
 - Refs: 72353fdf, #2936, #3007.
 
@@ -623,21 +623,21 @@ with authority.
   `src/public-preview.ts:4-5`.
 - Refs: `docs/named-tunnel.md`.
 
-## connections from outside (alpha only)
+## connections from outside
 
-`origin/release/2.3.5-alpha`: a web-only fleet may open itself to the
+In the stable release since 2.4.0: a web-only fleet may open itself to the
 internet — "Allow connections from outside" — and sign the outside browser in
 with an authenticator-app TOTP code (#3008; fleet decision 0471da59). While
 that switch is on and "Only this computer can authorize" is off, the browser
 signed in this way is the verified owner, the same as the host operator.
 
-- Can (alpha): reach the dashboard from outside without a tunnel the operator
+- Can: reach the dashboard from outside without a tunnel the operator
   builds; sign in with the authenticator app's code and, as the verified owner,
   approve a new device and sign other devices out (maintainer ruling, #3165).
-- Can't: use it on main today — alpha only; set up, re-bind or remove the
-  authenticator (each signed-in admin's own, over a direct connection; connections from outside stay this computer's).
+- Can't: set up, re-bind or remove the
+  authenticator over the link (each signed-in admin's own, over a direct connection; connections from outside stay this computer's).
 - Also (#3486): a browser that is not signed in yet can sign in as one admin with that admin's own app (`/auth/totp` with the 6-digit code alone — the server works out whose it is; `TOTP_SIGNIN_OVER_PUBLIC_LINK`); see SECURITY.md.
-- Code (alpha branch): `src/auth-api.ts` (`/auth/totp`);
+- Code: `src/auth-api.ts` (`/auth/totp`);
   `src/authority/web-authority.ts`; `src/fleet-manager.ts` (`deviceApprovalOwner`).
 - Refs: #3008, #3165, fleet decision 0471da59.
 
@@ -651,7 +651,7 @@ on Discord or Telegram (#1939); a guest session never qualifies. Agents check a
 (see "go-ahead" below) needs a Discord/Telegram receipt or a `web (verified)`
 one — an open browser alone proves nothing.
 
-Device-code sign-in (alpha experiment): on a web-only fleet with web
+Device-code sign-in: on a web-only fleet with web
 authorization on, a new device shows an 8-character code and the verified owner
 approves it from a signed-in device. The session it gets is an ordinary one —
 plain `@web`, never the approver's owner authority. On a web-only fleet only

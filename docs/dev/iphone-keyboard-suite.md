@@ -50,6 +50,7 @@ docker run --rm --init --ipc=host --memory 3g --user "$(id -u):$(id -g)" -e HOME
 | `selection-reads-composing` | M-3356 #4208 | 注音 flickered iOS's candidate bar: the undo history read the box's selection on every composition key. |
 | `quote-reads-composing` | M-3356 #4208 | The same, from the Quote pill's selection check. |
 | `standalone-turn-unreported` | M-4054 | Home-screen app only: after turning to landscape and back, iOS reported no keyboard (no resize, no pan), so the composer sat under the keyboard while it was up. |
+| `gap-outlives-keyboard` | M-5152 | Home-screen app: a keyboard's height of blank under the composer with no keyboard open (seen in the app switcher). On the way back iOS shows no keyboard and the view may report nothing new, so a stand-in or keyboard state from before stayed. Now every return re-measures from scratch. |
 | `composer-drag-pans-page` | M-4055 | A long draft could not be scrolled: a swipe in the box moved the whole page instead, so earlier lines were out of reach. |
 | `drawer-filter-above-keyboard` | M-4870 | Mobile drawer: focusing the agent filter floated the filter row over a safe-area gap where list rows bled below it, with the account footer still underneath. |
 

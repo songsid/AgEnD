@@ -9,7 +9,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import { h, page, settle, type AppPage } from "./helpers/app-harness.js";
+import { h, page, settle, settleWhile, type AppPage } from "./helpers/app-harness.js";
 import { fire, installDom } from "./helpers/mini-dom.js";
 
 const mounted: AppPage[] = [];
@@ -70,7 +70,7 @@ async function app(path: string, { narrow = true, guest = null as null | "truste
 }
 /** View's roster is read after it mounts (/api/profiles, or a guest's status frame): wait until it shows the agent's status. */
 async function viewLoaded(pg: AppPage) {
-  for (let i = 0; i < 60 && !pg.root.querySelector(".p-view > .panel-head .panel-sub .status"); i++) await settle(2);
+  await settleWhile(() => !pg.root.querySelector(".p-view > .panel-head .panel-sub .status"), 2);
   expect(pg.root.querySelector(".p-view > .panel-head .panel-sub .status"), "View loaded its agent (not an empty header)").toBeTruthy();
 }
 async function openSheet(pg: AppPage, panel: string) {

@@ -19,6 +19,7 @@ import { ha as hApps } from "./hub-ai-apps-strings.js";
 import { hg } from "./hub-grant-strings.js";
 import { ho, linkHubOwnerCss } from "./hub-owner-strings.js";
 import { personLink, personTarget, personText } from "./hub-person.js";
+import { OwnedFleetRevoke } from "./hub-quick-pairing.js";
 import * as panelHub from "./panel-hub.js";
 
 const Avatar = (props) => html`<${panelHub.Avatar} ...${props} />`;
@@ -354,6 +355,10 @@ function HubOwnerFleetList({ client }) {
   const session = useSession();
   const ownerAsk = ownerAskOffered(session, client);
   const [result, reload] = useRead(() => client.myFleets());
+  // M-5221: a member may revoke their own Fleet here. Its agents leave the list above, which then reads again.
+  const revocable = session?.features?.includes("quick-pairing-v1") && client?.quickPairingV1 === true;
+  const [revoked, setRevoked] = useState(0);
+  const onRevoked = () => { setRevoked(n => n + 1); void reload(); };
   return html`<div class="col hub-owner s-section-layout" data-hub-owner-pointer>
     ${session?.features?.includes("mcp-apps-v1") ? html`<section id="my-ai-apps" class="hub-agent-section" aria-labelledby="my-ai-apps-title">
       <h2 id="my-ai-apps-title">${hApps("title")}</h2>
@@ -362,7 +367,7 @@ function HubOwnerFleetList({ client }) {
     ${session?.features?.includes("preview-shares-v1") ? html`<${LazyRoomPart} key=${session.csrf} load=${() => import("./hub-preview-sharing.js")} name="SharedPreviewPages" props=${{ client }} />` : null}
     <section class="hub-agent-section" aria-labelledby="hub-shared-agents-title">
       <h2 id="hub-shared-agents-title">${pointer("title")}</h2>
-      ${ownerAsk ? html`<${HubSharedAgentList} client=${client} />` : null}
+      ${ownerAsk ? html`<${HubSharedAgentList} key=${revoked} client=${client} />` : null}
       <div class="card">
         <p>${ownerAsk ? hoa("shareInFleet") : pointer("moved")}</p>
         ${!result ? html`<${Skeleton} variant="rows" lines=${2} />` : !result.ok
@@ -372,6 +377,7 @@ function HubOwnerFleetList({ client }) {
               <span class="hub-row-text"><strong>${fleet.label || fleet.id}</strong>
                 ${fleet.ownerManage === false && !ownerAsk ? html`<small class="note">${pointer("updateFleet")}</small>` : null}</span>
               <span class="status"><span class=${`dot ${fleet.connected ? "ok" : "off"}`} aria-hidden="true"></span>${pointer(fleet.connected ? "online" : "offline")}</span>
+              ${revocable ? html`<${OwnedFleetRevoke} fleet=${fleet} onRevoked=${onRevoked} />` : null}
             </div>`)}</div>` : html`<p>${pointer("noFleet")}</p>`}
         ${result?.ok && result.fleets.length && !ownerAsk ? html`<p class="note">${pointer("away")}</p>` : null}
       </div>

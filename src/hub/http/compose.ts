@@ -693,7 +693,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
         signedIn();
         const recommendedVersion = recommendations.settings().recommendedVersion;
         const fleets = deps.store.read().fleets.filter(f => f.status === "active" && personKeyString(f.owner) === personKeyString(owner))
-          .map(f => { const { version, versionState, connected, ownerManage } = fleetVersions.view(f.id, recommendedVersion, db); return { id: f.id, label: f.label ?? null, version, versionState, connected, ownerManage }; });
+          .map(f => { const { version, versionState, connected, ownerManage } = fleetVersions.view(f.id, recommendedVersion, db); return { id: f.id, label: f.label ?? null, generation: f.generation, version, versionState, connected, ownerManage }; });
         send(res, 200, { fleets });
       });
     }
@@ -2206,6 +2206,10 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       if (method !== "POST") throw new HttpError(405, "method");
       csrf(); await guard(() => deps.pairing.revoke(ctx, uuid(r![1]))); agentCatalogs.prune(); try { agentPictures.prune(); } catch { agentPictures.noteChange(); } deps.pairingNotices?.committed();
       outcome("Hub Fleet removed", { fleetId: r![1] }, req); return send(res, 200, { ok: true });
+    }
+    if ((r = /^\/hub\/v1\/admin\/fleets\/([^/]+)\/exposures$/.exec(path))) {
+      if (method !== "GET") throw new HttpError(405, "method");
+      signedIn(); return send(res, 200, { agents: await guard(() => catalog.fleetExposures(ctx, uuid(r![1]))) });
     }
     if ((r = /^\/hub\/v1\/admin\/exposures\/([^/]+)\/freeze$/.exec(path))) {
       if (method !== "POST") throw new HttpError(405, "method");

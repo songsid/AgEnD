@@ -15,6 +15,9 @@ The daemon derives idle/working/stuck itself (per-backend), so you do **not** ne
 scrape prompts. Don't hand-write pane-text checks like `X% !>` — that prompt is
 kiro-specific and wrong for claude-code / codex / grok / antigravity.
 
+Reporting health on a fleet whose only Claude account uses the subscription login: see the credential-profiles skill,
+**One Claude account on the subscription login**.
+
 ## See what an agent is actually doing
 
 When the user wants the live screen (not just a status word):

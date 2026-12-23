@@ -1,5 +1,5 @@
 /**
- * #3212 PR 3: Settings → Accounts → Sign out (accounts-signout.ts), on a real scratch disk with the CLI stood in.
+ * #3212 PR 3: Settings → AI accounts & keys → Sign out (accounts-signout.ts), on a real scratch disk with the CLI stood in.
  * - Each CLI's own logout, run as a launch runs it: Claude Code `auth logout`, Codex `logout`, Kiro `logout`, with the
  *   profile's variable (CLAUDE_CONFIG_DIR / CODEX_HOME / XDG_DATA_HOME) for a named account and none for the default;
  *   a CLI with no logout is refused, as is an unconfirmed request, an invalid name, a folder that is not AgEnD's own and
@@ -148,11 +148,11 @@ describe("FleetManager", () => {
     const { data } = profileDir();
     const s = self(data);
     expect(await signOut(s.fm, "claude-code", "work", true, "Firefox on Linux")).toEqual({ ok: true });
-    expect(s.info).toHaveBeenCalledWith({ backend: "claude-code", profile: "work", by: "Firefox on Linux" }, "Account signed out from Settings → Accounts");
+    expect(s.info).toHaveBeenCalledWith({ backend: "claude-code", profile: "work", by: "Firefox on Linux" }, "Account signed out from Settings → AI accounts & keys");
     expect(JSON.stringify(s.info.mock.calls)).not.toContain(data);
     expect(s.events).toEqual(["forget", ["refresh", ["claude-code"]]]);
     expect(await signOut(s.fm, "claude-code", null, true, "x")).toEqual({ ok: true });
-    expect(s.info).toHaveBeenLastCalledWith({ backend: "claude-code", profile: "(default)", by: "x" }, "Account signed out from Settings → Accounts");
+    expect(s.info).toHaveBeenLastCalledWith({ backend: "claude-code", profile: "(default)", by: "x" }, "Account signed out from Settings → AI accounts & keys");
   });
   it("refused while a sign-in for it runs: the controller (any letter case), or the window held for its backend", async () => {
     const { data } = profileDir();

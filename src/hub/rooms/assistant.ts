@@ -24,10 +24,12 @@ export class HubRoomAssistant {
     const row = db.prepare("SELECT state,reason FROM hub_room_assistant_calls WHERE parent_id=?").get(parent) as { state: Call["state"]; reason: string | null } | undefined;
     if (!row) return undefined;
     // M-4399: a call its asker withdrew is "withdrawn", not "failed".
-    const withdrawn = Number(row.state === "failed" && row.reason === "withdrawn"), failed = Number(row.state === "failed" && !withdrawn);
+    // M-5127: withdrawn by someone other than its asker (an agent's owner, a room manager) counts the same, and says so.
+    const byOther = row.state === "failed" && row.reason === "withdrawn-by-other";
+    const withdrawn = Number(row.state === "failed" && (row.reason === "withdrawn" || byOther)), failed = Number(row.state === "failed" && !withdrawn);
     const reason = withdrawn ? "withdrawn" as const : failed ? (row.reason === "unavailable" || row.reason === "interrupted" ? row.reason : "unknown" as const) : undefined;
     return { total: 1, answered: Number(row.state === "answered"), working: Number(row.state === "working"), later: Number(row.state === "queued"),
-      ...(failed ? { failed } : {}), ...(withdrawn ? { withdrawn } : {}), ...(reason ? { reason } : {}) };
+      ...(failed ? { failed } : {}), ...(withdrawn ? { withdrawn } : {}), ...(byOther ? { withdrawnBy: "other" as const } : {}), ...(reason ? { reason } : {}) };
   }
   warning(db: DB, parent: string): boolean { return !!db.prepare("SELECT 1 FROM hub_room_assistant_calls WHERE parent_id=? AND reason='unavailable'").get(parent); }
   enqueue(db: DB, tx: HubTx, parent: RoomPostRow, askerMember: string, direct: boolean): void {

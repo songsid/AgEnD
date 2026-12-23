@@ -1159,10 +1159,13 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
   private readonly keyboardTopics = new Map<string, { generation: number; installing: number; cleared: boolean }>();
 
   /** Only ordinary Fleet topic messages may carry a reply keyboard. A Telegram
-   * text button sends its caption verbatim. Never translate a typed label. */
-  private async withTopicKeyboard<T>(chatId: string, threadId: string | undefined,
+   * text button sends its caption verbatim. Never translate a typed label.
+   * M-5189: Telegram edits only messages with an inline keyboard or none, so one that will be edited goes without it
+   * and changes nothing here: the topic's next other message carries the keyboard, or its removal. */
+  private async withTopicKeyboard<T>(chatId: string, opts: Pick<SendOpts, "threadId" | "editable"> | undefined,
     send: (extra: { reply_markup?: { keyboard: { text: string }[][]; resize_keyboard: true } | { remove_keyboard: true } }) => Promise<T>): Promise<T> {
-    if (!threadId || !this.topicReplies) return send({});
+    const threadId = opts?.threadId;
+    if (!threadId || opts.editable || !this.topicReplies) return send({});
     const list = this.topicReplies(chatId, threadId);
     if (!list) return send({});
     const key = chatId + ":" + threadId;
@@ -1205,7 +1208,7 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
     // nothing in the text needs escaping). A longer text is sent as below, without them.
     const links = plainTextLinks(text, opts);
     if (links && text.length <= (opts?.chunkLimit ?? 4096)) {
-      const msg = await this.replyOrPlain(opts?.replyTo, (reply) => this.withTopicKeyboard(chatId, opts?.threadId, keyboard => this.bot.api.sendMessage(Number(chatId), text, {
+      const msg = await this.replyOrPlain(opts?.replyTo, (reply) => this.withTopicKeyboard(chatId, opts, keyboard => this.bot.api.sendMessage(Number(chatId), text, {
         ...threadOptions(opts?.threadId), entities: links, link_preview_options: { is_disabled: true }, ...reply, ...keyboard,
       })), opts?.replyStrict);
       return { messageId: String(msg.message_id), chatId, threadId: opts?.threadId };
@@ -1217,7 +1220,7 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
         console.warn("[telegram] sendRichMessage is unavailable; falling back to sendMessage");
       } else {
         try {
-          const result: any = await this.replyOrPlain(opts?.replyTo, (reply) => this.withTopicKeyboard(chatId, opts?.threadId, keyboard => sendRichMessage.call((this.bot.api as any).raw, {
+          const result: any = await this.replyOrPlain(opts?.replyTo, (reply) => this.withTopicKeyboard(chatId, opts, keyboard => sendRichMessage.call((this.bot.api as any).raw, {
             chat_id: Number(chatId),
             rich_message: { markdown: text },
             ...threadOptions(opts?.threadId),
@@ -1259,7 +1262,7 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
       }
 
       // Send first chunk directly to get the messageId; enqueue the rest
-      this.replyOrPlain(opts?.replyTo, (reply) => this.withTopicKeyboard(chatId, opts?.threadId, keyboard => this.sendFormattedChunk(chatId, chunks[0], opts?.format, {
+      this.replyOrPlain(opts?.replyTo, (reply) => this.withTopicKeyboard(chatId, opts, keyboard => this.sendFormattedChunk(chatId, chunks[0], opts?.format, {
         ...threadOptions(threadId),
         ...(opts?.disablePreview ? { link_preview_options: { is_disabled: true } } : {}),
         ...reply, ...keyboard,

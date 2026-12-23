@@ -3,6 +3,7 @@ import { readdir, realpath } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { execFile } from "./child-process.js";
 import { loadYamlKeepingIds } from "./yaml-id-safe.js";
+import { chatConnections } from "./web-only-fleet.js";
 import { classicInstanceName } from "./classic-channel-manager.js";
 import { sanitizeInstanceName } from "./topic-commands.js";
 import { t } from "./locale.js";
@@ -96,7 +97,7 @@ export async function collectResourceReport(dataDir: string, overrides: Partial<
           addWorkspace(workDir || join(dataDir, "workspaces", name), name);
         }
       } else {
-        const firstChannel = Array.isArray(fleet.channels) && fleet.channels.length > 0 ? fleet.channels[0] : fleet.channel;
+        const firstChannel = chatConnections<Record<string, any>>(fleet)[0];
         const primaryAdapter = firstChannel?.id ?? firstChannel?.type;
         for (const [key, entry] of Object.entries(entries)) {
           const channelId = entry.channelId ?? key;

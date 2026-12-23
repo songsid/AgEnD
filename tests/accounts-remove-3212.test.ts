@@ -1,5 +1,5 @@
 /**
- * #3212 PR 2: Settings → Accounts — + Add account and Remove (accounts-profiles.ts), on a real scratch disk.
+ * #3212 PR 2: Settings → AI accounts & keys — + Add account and Remove (accounts-profiles.ts), on a real scratch disk.
  * Remove's safeguards (issuecomment-6684192752), one test per refusal, each deleting nothing: in use (agent, ClassicBot
  * room, fleet default), a wrong or missing typed name, a link at the root / backend / profile level, a way out of the
  * root, not owned, not a directory, the default sign-in's home, a sign-in running, an invalid name, a profile that does
@@ -168,7 +168,7 @@ describe("Remove: the positive case", () => {
     self.loginController = { signingIn: () => false, activeBackend: null };
     info.mockClear();
     expect(await call(self, "claude-code", "spare", "spare", "Firefox on Linux")).toEqual({ ok: true });
-    expect(info).toHaveBeenCalledWith({ backend: "claude-code", profile: "spare", by: "Firefox on Linux" }, "Credential profile removed from Settings → Accounts");
+    expect(info).toHaveBeenCalledWith({ backend: "claude-code", profile: "spare", by: "Firefox on Linux" }, "Credential profile removed from Settings → AI accounts & keys");
     expect(JSON.stringify(info.mock.calls)).not.toContain(data);        // never a path
   });
 });

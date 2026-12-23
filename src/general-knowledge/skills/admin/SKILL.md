@@ -16,7 +16,7 @@ roles: [general]
 | Area | The admin asks | How |
 |---|---|---|
 | Agents | create, delete, replace, start, stop, pause, wake, restart | Tool (`create_instance` … `restart_instance`); see instance-lifecycle |
-| Agents | backend, model, tool set, auto-pause, name, description | Tool `update_instance_config` (a change restarts the agent) |
+| Agents | backend, model, tool set, auto-pause, name, description | Tool `update_instance_config`. A backend switch or a changed `backend_options` value restarts a running agent. A new model or tool set is saved and takes effect at its next start: tell the person, and if they want it now, use `restart_instance` when the agent is idle |
 | Agents | reasoning effort | Tool `update_instance_config` {effort}, after `get_effort` shows the levels it takes; your own effort is the person's (Settings, or /effort) |
 | Accounts | move an agent to another account | Tool `update_instance_config` (credential profile), once that account exists; see credential-profiles |
 | Accounts | add or sign in an account | The person: `/login`, or Settings → AI accounts (a browser sign-in) |

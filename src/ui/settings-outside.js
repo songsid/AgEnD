@@ -46,7 +46,7 @@ register("outside", {
     askContinue: "Continue", askRemoveGo: "Remove", askCode: "Authenticator code",
   },
   "zh-TW": {
-    title: "擁有者驗證", lead: "使用驗證器 App 的 6 位數驗證碼，從外面證明你是這個 fleet 的擁有者。",
+    title: "擁有者驗證", lead: "使用驗證器 App 的 6 位數驗證碼，從外面證明你是這個 Fleet 的擁有者。",
     stateOn: "驗證器已設定", stateOff: "尚未設定", switch: "允許從外面連線",
     needApp: "請先設定驗證器 App。從外面登入時會要求輸入它的 6 位數驗證碼。",
     setUp: "設定驗證器",

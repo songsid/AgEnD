@@ -24,7 +24,7 @@ describe("#2390 settings outcomes and labels (part 1 follow-up)", () => {
       expect(cjk(t(`settings_confirm.result.${k}`)), k).toBe(true);
     }
     expect([t("settings_confirm.admin_label", "42"), t("settings_confirm.web_verified_label", "Ann"), t("settings_confirm.host_operator")])
-      .toEqual(["fleet 管理員 42", "Ann（網頁驗證）", "主機操作者"]);
+      .toEqual(["Fleet 管理員 42", "Ann（網頁驗證）", "主機操作者"]);
     expect([settingsSourceLabel("web_session"), settingsSourceLabel("public_link"), settingsSourceLabel("something_new")]).toEqual(["網頁儀表板", "公開連結", "something_new"]);
     expect(src("settings-confirmation.ts")).not.toMatch(/this\.finish\([^)]*"[A-Z][a-z]+ [a-z]/);
     expect(src("settings-control.ts")).toContain('label: t("settings_confirm.host_operator")');
@@ -64,7 +64,7 @@ describe("#2390 service lines (restart, install, doctor)", () => {
   it("the NotifyAccess repair and refusal, and a leftover's detail, in zh-TW", () => {
     setLocale("zh-TW");
     expect(notifyRepairLines({ kind: "repaired", path: "/u/zz.conf", from: "main", dropIns: ["/u/a.conf"] }, "agend.service", "systemctl daemon-reload"))
-      .toEqual(["  ✓ /u/zz.conf：NotifyAccess=all —— systemd 先前載入的是 NotifyAccess=main（來自 /u/a.conf），它會拒絕 fleet 的就緒訊號，每 15 分鐘重新啟動一次（#2331）"]);
+      .toEqual(["  ✓ /u/zz.conf：NotifyAccess=all —— systemd 先前載入的是 NotifyAccess=main（來自 /u/a.conf），它會拒絕 Fleet 的就緒訊號，每 15 分鐘重新啟動一次（#2331）"]);
     const [refused] = notifyRepairLines({ kind: "refused", notifyAccess: "main", dropIns: [], detail: t("service.notify_still_set") }, "agend.service", "systemctl daemon-reload");
     expect(refused).toContain("AgEnD 自己的 drop-in 之後它仍然被設定");
     expect(refused).toContain("請刪除設定 NotifyAccess 的那一行，執行 `systemctl daemon-reload`，再執行 `agend restart`（#2331）。");

@@ -297,7 +297,7 @@ describe("the stream's modes (#1408 §3)", () => {
     const s = createStream({ mode: "full", env: f.env });
     expect(f.sources).toHaveLength(0);                 // listeners first: nothing sent on connect is missed
     s.start(); s.start();
-    expect(f.sources.map(x => x.url)).toEqual(["/ui/events"]);
+    expect(f.sources.map(x => x.url)).toEqual(["/ui/events?status=changes"]);
     f.sources[0].listeners.status({ data: JSON.stringify({ instances: [] }) });
     vi.advanceTimersByTime(20_000);
     f.sources[0].listeners.status({ data: JSON.stringify({ instances: [] }) });
@@ -381,9 +381,9 @@ describe("the stream's modes (#1408 §3)", () => {
   it("the app opens the stream only after the chat's store is attached", () => {
     const app = readFileSync(join(process.cwd(), "src", "ui", "shared", "app.js"), "utf8");
     // The store it boots is published as the page's prompt owner (#1463 review: a Retry's store included).
-    expect(app).toMatch(/const loadChat = retryable\(\(a\) => import\([^)]*\)\)\.then\(\(m\) => \{\n(?:\s*\/\/[^\n]*\n)*\s*appStore\.set\(\{ chatOwner: m\.boot\(\{ stream, boot \}\) \}\);\n[\s\S]*?if \(stream\.started\(\)\) stream\.catchUp\(\);\n\s*return m;\n\s*\}\)\);/);
-    expect(app).toMatch(/const chatBoot = loadChat\(\);\n\s*chatBoot\.catch\(\(\) => \{\}\)\.finally\(\(\) => stream\.start\(\)\)/);
-    expect(app.indexOf("stream.start()")).toBeGreaterThan(app.indexOf("m.boot("));
+    expect(app).toMatch(/const loadChat = retryable\(\(a\) => import\([^)]*\)\)\.then\(\(m\) => \{\n(?:\s*\/\/[^\n]*\n)*\s*appStore\.set\(\{ chatOwner: m\.boot\(\{ stream, boot, firstRead: stream\.started\(\) \? null : firstRead \}\) \}\);\n[\s\S]*?if \(stream\.started\(\)\) stream\.catchUp\(\);\n\s*return m;\n\s*\}\)\);/);
+    expect(app).toMatch(/const chatBoot = loadChat\(\);\n\s*chatBoot\.catch\(\(\) => \{\}\)\.finally\(\(\) => stream\.start\(firstRead\?\.done\)\)/);
+    expect(app.indexOf("stream.start(")).toBeGreaterThan(app.indexOf("m.boot("));
   });
 });
 

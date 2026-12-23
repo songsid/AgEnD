@@ -306,9 +306,11 @@ describe("the page leaving and coming back (pagehide / pageshow)", () => {
     expect([w.sources.length, w.fetched.length], "nothing left running").toEqual([1, 0]);
     s.resume();
     expect(w.sources.length).toBe(2);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(w.fetched.map(f => f.url), "M-5148: what was missed is asked for at once").toEqual(["/ui/poll?after="]);
     w.sources[1].frame("status", status);
     await vi.advanceTimersByTimeAsync(0);
-    expect(w.fetched.map(f => f.url)).toEqual(["/ui/poll?after="]);
+    expect(w.fetched.map(f => f.url), "and once more when the new stream listens").toEqual(["/ui/poll?after=", "/ui/poll?after=bb-0"]);
     s.close();
   });
   it("the app wires them: pagehide suspends, a pageshow from the back-forward cache resumes", () => {
@@ -496,7 +498,10 @@ describe("work in flight is owned: suspend, resume and a stream back live let go
     expect(seen).toEqual([]);
     w.releaseAt(1, snapOf({ messages: [{ id: "B-NEW" }] }));
     await vi.advanceTimersByTimeAsync(0);
-    expect(seen).toEqual(["B-NEW", "LIVE"]);
+    expect(seen, "M-5148: B was asked before the stream listened; LIVE waits for the read after it").toEqual(["B-NEW"]);
+    w.releaseAt(2, snapOf({ messages: [{ id: "B-NEWER" }] }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(seen).toEqual(["B-NEW", "B-NEWER", "LIVE"]);
     s.close();
   });
 
