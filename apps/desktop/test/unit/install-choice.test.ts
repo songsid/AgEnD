@@ -43,8 +43,8 @@ test("the first page says what was decided, word for word, in both languages", (
   assert.deepEqual(zh.options.map(option => option.button), ["使用 Windows", "使用 WSL"]);
   assert.equal(en.options[0]!.text, "AgEnD runs directly on Windows, without WSL. Agents work with your Windows files and programs. This way is new: some AI tools and functions do not work yet.");
   assert.equal(zh.options[0]!.text, "AgEnD 直接在 Windows 上執行，不需要 WSL。Agent 使用你的 Windows 檔案和程式。這是新的執行方式，部分 AI 工具和功能還不能使用。");
-  assert.equal(en.options[1]!.text, "AgEnD runs in a Linux system that Windows provides (WSL 2). This is how AgEnD has run on Windows until now. Agents work with the files inside that Linux system. All of AgEnD's functions work here. If WSL is not installed yet, Windows may need to restart.");
-  assert.equal(zh.options[1]!.text, "AgEnD 在 Windows 提供的 Linux 系統（WSL 2）裡執行。這是 AgEnD 到目前為止在 Windows 上的執行方式。Agent 使用的是那個 Linux 系統裡的檔案。AgEnD 的所有功能都能在這裡使用。如果尚未安裝 WSL，Windows 可能需要重新啟動。");
+  assert.equal(en.options[1]!.text, "AgEnD runs in a Linux system that Windows provides (WSL 2). This is how AgEnD has run on Windows until now. Agents work with the files inside that Linux system. Agents there can also reach your Windows files, through the drives Windows shares with the Linux system. All of AgEnD's functions work here. If WSL is not installed yet, Windows may need to restart.");
+  assert.equal(zh.options[1]!.text, "AgEnD 在 Windows 提供的 Linux 系統（WSL 2）裡執行。這是 AgEnD 到目前為止在 Windows 上的執行方式。Agent 使用的是那個 Linux 系統裡的檔案。那裡的 Agent 也能透過 Windows 分享給 Linux 系統的磁碟機存取你的 Windows 檔案。AgEnD 的所有功能都能在這裡使用。如果尚未安裝 WSL，Windows 可能需要重新啟動。");
   // Nothing is promised that is not true: no "nothing else to install", and no AI tool named as working.
   for (const view of [en, zh]) {
     const all = JSON.stringify([view.title, view.intro, view.options.map(option => option.text)]);
@@ -75,6 +75,10 @@ test('"This PC" lists what was found and no more, and the WSL steps show only on
   const wsl = setupView(FACTS, "wsl", en);
   assert.equal(wsl.wslNote, "This version cannot connect to AgEnD in WSL yet. Below is what it would do.");
   assert.equal(wsl.wslSteps.length, 4);
+  // The last step says what it does and promises nothing about files: a Linux system in WSL sees the Windows drives.
+  assert.equal(wsl.wslSteps[3], "Stop it from here.");
+  assert.equal(setupView(FACTS, "wsl", stringsFor("zh-TW")).wslSteps[3], "從這裡停止它。");
+  assert.doesNotMatch(JSON.stringify([stringsFor("en").setup, stringsFor("zh-TW").setup]), /not touched|不會動到/);
   assert.deepEqual(wsl.options.map(option => option.chosen), [false, true]);
   assert.equal(setupView(FACTS, "wsl", stringsFor("zh-TW")).wslNote, "這個版本還不能連線到 WSL 裡的 AgEnD。以下是它會做的事。");
 });
