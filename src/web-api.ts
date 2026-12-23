@@ -100,7 +100,7 @@ import { ONBOARDING_BACKENDS } from "./backend-signin-pending.js";
 import { STRUCTURED_SIGNIN_BACKENDS } from "./structured-signin.js";
 import { isRuntimeDefaultLoginCli, type RuntimeDefaultLoginCli } from "./cli-registry.js";
 import { evaluateWebRequest, isPassiveWebRead, isSecureRequest, isWebRequestAuthorized, readSessionCookies, WEB_TOKEN_INVALID_MESSAGE, type WebGateRequest } from "./web-auth.js";
-import { chatCopyOff, chatCopyOffCookies, type ChatCopyKeys } from "./web-chat-copy.js";
+import { chatCopyOff, chatCopyOffCookies, chatCopyOffRenewal, type ChatCopyKeys } from "./web-chat-copy.js";
 import { dashboardOriginFor, type PreviewAvailability } from "./web-preview.js";
 import { WEB_CHAT_CARDS_OVERFLOW, catchUpWindow, newWebMessageId, parseLastEventId, tickWindow, webChatReplyRef, webChatReplyText, type WebChatAttachment, type WebChatHistory, type WebChatMessage, type WebChatPost } from "./web-chat-history.js";
 import { PAGE_SHARE_LIMITS, htmlFences, htmlTitle } from "./page-share.js";
@@ -688,7 +688,7 @@ export interface WebApiContext extends ClaudeCredentialApi {
    */
   pendingReactionsMeta?(instanceName: string, content?: string): { meta: Record<string, string>; consume: () => void };
   getUiStatus(): unknown;
-  /** M-5444: as AppShellContext: the chat copy's key and who turned it off, and whose device a cookie proves. */
+  /** M-5444: as AppShellContext: the chat copy's key. */
   chatCopy?: ChatCopyKeys | null;
   /** S-351: the status changed — one coalesced frame to every stream (FleetManager.markStatusDirty); absent: emit it now. */
   markStatusDirty?(): void;
@@ -4694,9 +4694,8 @@ export function handleWebRequest(
       const a = chatCopyAdmission(req, ctx);
       if (!a) { json(res, 403, { error: "chat_copy_not_offered" }); return; }
       const key = body.on ? ctx.chatCopy!.keyFor(a.sessionId, tokenEpoch(ctx.webToken!)) : {};
-      const cookies = key ? chatCopyOffCookies(a.cookie, { publicLink: a.link, secure: isSecureRequest(req) }, a.session.owner, !body.on) : null;
-      if (!key || !cookies) { json(res, 500, { error: "chat_copy_not_saved" }); return; }
-      addCookies(res, cookies);
+      if (!key) { json(res, 500, { error: "chat_copy_not_saved" }); return; }
+      addCookies(res, chatCopyOffCookies(a.cookie, { publicLink: a.link, secure: isSecureRequest(req) }, a.session.owner, !body.on));
       json(res, 200, { offered: true, on: body.on, ...key });
     })().catch(err => {
       ctx.logger.error({ err: (err as Error).message }, "Chat copy choice failed");
@@ -6803,9 +6802,8 @@ function handleUpload(req: IncomingMessage, res: ServerResponse, url: URL, ctx: 
 export type PublicPreviewForUi = PreviewAvailability & { boot: string | null; frameSrc: string | null; detail?: string };
 
 export interface AppShellContext {
-  /** M-5444: the chat copy's key and who turned it off; absent: no page may keep one. */
+  /** M-5444: the chat copy's key; absent: no page may keep one. */
   chatCopy?: ChatCopyKeys | null;
-  /** #1570: the returning device a cookie proves, for whose choice the chat copy's is. */
   previewForUi?(hostHeader: string | undefined, secure: boolean): (PreviewAvailability & { boot: string | null }) | null;
   publicPreviewForUi?(exposureId: string, dashboardOrigin: string): PublicPreviewForUi;
   /** #1523 N3: `web.usage_panel` — the header's ◔ is offered unless it is false (the page needs no probe read for it). */
@@ -7228,8 +7226,8 @@ function chatCopyMark(req: IncomingMessage, res: ServerResponse, ctx: ChatCopyCo
     const a = chatCopyAdmission(req, ctx);
     if (!a) return "";
     if (a.off) {
-      const renewed = chatCopyOffCookies(a.cookie, { publicLink: a.link, secure: isSecureRequest(req) }, a.session.owner, true);
-      if (renewed) addCookies(res, renewed);                   // the choice lasts for as long as the person comes back
+      const renewed = chatCopyOffRenewal(a.cookie, { publicLink: a.link, secure: isSecureRequest(req) }, a.session.owner);
+      if (renewed.length) addCookies(res, renewed);            // the choice lasts for as long as the person comes back
       return ' data-chat-copy="off"';
     }
     const k = ctx.chatCopy!.keyFor(a.sessionId, tokenEpoch(ctx.webToken!));
