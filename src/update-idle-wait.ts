@@ -110,8 +110,8 @@ export async function waitForManualStart(d: ManualStartDeps): Promise<ManualStar
 /** What a manual update says about the agents it interrupts, or null with none working. */
 export function interruptedLine(working: number): string | null {
   if (working < 1) return null;
-  return working === 1 ? "  ℹ 1 agent is working. It stops for a few minutes, then picks up where it was."
-    : `  ℹ ${working} agents are working. They stop for a few minutes, then pick up where they were.`;
+  return working === 1 ? "  ℹ 1 agent is working. It stops for a few minutes. You may need to tell it to continue afterwards."
+    : `  ℹ ${working} agents are working. They stop for a few minutes. Some may need you to tell them to continue afterwards.`;
 }
 
 export const IDLE_WAIT_FIRST_POLL_MS = 1_000;
