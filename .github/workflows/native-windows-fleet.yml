@@ -15,13 +15,15 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # ON THIS SIDE BRANCH ONLY (exp/agend3-pc-rehearsal, never merged): for one run this job replaces the other two.
-  # It sends the commands written for the test PC (apps/desktop/test/pc-rehearsal/test-pc-steps.md) to this machine
-  # exactly as they will be sent to that PC: step 0 to 9, then two refusals of the clean-up, then the clean-up.
-  # No account, no secret; read-only rights; only the steps' own output is kept.
-  pc-rehearsal:
+  # ON THIS SIDE BRANCH ONLY (exp/agend3-pc-rehearsal, never merged). For this run one job replaces the others: the
+  # check of a fleet on Windows itself, with new steps for an agent that uses Claude Code. A stand-in takes Claude
+  # Code's place, laid out as on the test PC; the agent is made with the call the dashboard's form makes; and the real,
+  # pinned Claude Code is started once with the recorded arguments, with no account, to see that it understands them.
+  # No account, no secret; read-only rights; only the check's own logs are kept. (The job for the test PC's commands,
+  # pc-rehearsal, ran at ac2a607a and is not repeated here; its files are unchanged.)
+  claude-agent:
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 30
     defaults:
       run:
         shell: bash
@@ -34,13 +36,18 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '22'
-      - name: The test PC's commands, step 0 to the clean-up
+      # better-sqlite3 ships its Windows binary; with install scripts on, npm ci compiles it instead (no toolchain here).
+      - name: Install
+        run: npm ci --ignore-scripts
+      - name: Build
+        run: npm run build --script-shell bash
+      - name: A fleet on Windows itself, and an agent with Claude Code
         env:
-          OUT: ${{ runner.temp }}/pc-rehearsal
-        run: node apps/desktop/test/pc-rehearsal/run.mjs
+          OUT: ${{ runner.temp }}/native-windows-check
+        run: node scripts/ci/native-windows-fleet-check.mjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: pc-rehearsal
-          path: ${{ runner.temp }}/pc-rehearsal
+          name: claude-agent-logs
+          path: ${{ runner.temp }}/native-windows-check
           retention-days: 7
