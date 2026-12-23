@@ -11798,6 +11798,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (peopleBefore) { this.personRemoval?.configChanged(peopleBefore, loaded); this.testRoomSwitchesChanged(); }   // #4567: an edited fleet.yaml too
     this.warnAboutRemovedLoginMode(loaded);
     this.enforceGuestSwitch();
+    this.enforceChatCopySwitch();
     this.observeWebAuthority();                      // #2453 review: a reload's web-authority switches are seen at once
     this.observeRuntimeSwitches();                   // M-2255: so are the Windows runtimes' switches
     this.observeHubSwitches();                       // S-51: and the Hub's (no-op until the fleet has started)
@@ -16644,7 +16645,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       this.returningDevices = new ReturningDevices({ dataDir: this.dataDir, onWarn: message => this.logger.warn(message) });
       this.enforceGuestSwitch();                     // #1920: guests' devices too, if guests went off while down
     }
-    this.chatCopy ??= new ChatCopyKeys({ dataDir: this.dataDir, onWarn: message => this.logger.warn(message) });
+    if (!this.chatCopy) {
+      this.chatCopy = new ChatCopyKeys({ dataDir: this.dataDir, onWarn: message => this.logger.warn(message) });
+      this.enforceChatCopySwitch();                  // turned off while the fleet was down
+    }
     if (!this.webLoginCodes) {
       this.webLoginCodes = new WebLoginCodes({
         onEvent: event => {
@@ -24272,6 +24276,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       && (p.path[1] === "enabled" ? p.value !== true || p.remove : p.path.length === 1))) this.invalidateHubCompanyJoin();
     this.publicWebLink?.refresh();
     this.enforceGuestSwitch();                       // #1920: a Settings save turning guests off ends their sessions
+    this.enforceChatCopySwitch();
     this.observeWebAuthority();                      // #2453 review: so is a web-authority switch (off is always seen)
     if (!this.fleetConfig || !this.configPath) return;
     if (this.savedFleetConfigSnapshot && JSON.stringify(this.localWindowsPaneWorkspaces(this.savedFleetConfigSnapshot))
@@ -40295,6 +40300,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     finally { this.guestRoomsPass = false; }
   }
   private guestRoomsPass = false;
+
+  /** M-5444: `web.chat_copy: false` makes every copy a browser has kept unreadable, at once and for good: on again, they start anew. */
+  private enforceChatCopySwitch(): void { if (this.fleetConfig?.web?.chat_copy === false) this.chatCopy?.renew(); }
 
   /**
    * #1920 §3.5: guest sign-in turned off ends every guest session — checked when the configuration is read or saved

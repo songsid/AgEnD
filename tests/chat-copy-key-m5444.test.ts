@@ -14,6 +14,8 @@ import { bindGatewayRequest } from "../src/web-request-context.js";
 import { isPublicWebRoute } from "../src/public-web-gateway.js";
 import { GUEST_ROUTES } from "../src/web-guest-access.js";
 import { keepWithdrawnWebSignins } from "../src/update-restore-web-signin.js";
+import { planRestore } from "../src/restore-plan.js";
+import { FleetManager } from "../src/fleet-manager.js";
 
 const dirs: string[] = []; const scratch = () => { const d = mkdtempSync(join(tmpdir(), "chat-copy-")); dirs.push(d); return d; };
 afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
@@ -61,6 +63,10 @@ describe("whose choice it is", () => {
     const keys = new ChatCopyKeys(); const who = (i: number) => ({ who: i.toString(16).padStart(64, "0") }); for (let i = 0; i <= CHAT_COPY_OFF_MAX; i++) keys.setOff(who(i), true);
     expect([keys.isOff(who(0)), keys.isOff(who(1)), keys.isOff(who(CHAT_COPY_OFF_MAX))]).toEqual([false, true, true]);
   });
+  it("a choice that lasts is not pushed out by choices that end with their sign-in", () => {
+    const keys = new ChatCopyKeys({ now: () => 1_000 }), who = (i: number) => i.toString(16).padStart(64, "0"), mine = { who: who(1) }; keys.setOff(mine, true);
+    for (let i = 2; i <= CHAT_COPY_OFF_MAX + 40; i++) keys.setOff({ who: who(i), until: 9_000 }, true); expect([keys.isOff(mine), keys.isOff({ who: who(2) }), keys.isOff({ who: who(CHAT_COPY_OFF_MAX + 40) })]).toEqual([true, false, true]);
+  });
 });
 
 describe("after a restore", () => {
@@ -72,6 +78,22 @@ describe("after a restore", () => {
     const home = scratch(), aside = scratch(); mkdirSync(home, { recursive: true }); writeFileSync(join(home, CHAT_COPY_FILE), body("a", off("1"))); writeFileSync(join(aside, CHAT_COPY_FILE), body("b", off("2")));
     keepWithdrawnWebSignins(home, aside); expect(file(home)).toEqual({ version: 1, off: [off("1"), off("2")] });
     writeFileSync(join(home, CHAT_COPY_FILE), body("a")); keepWithdrawnWebSignins(home, scratch()); expect(existsSync(join(home, CHAT_COPY_FILE))).toBe(false);
+  });
+});
+
+it("an exported archive holds who turned it off, never the secret; nobody did: no file", () => {
+  const data = scratch(), home = scratch(); writeFileSync(join(data, "fleet.yaml"), "instances: {}\n"); const keys = new ChatCopyKeys({ dataDir: data }); keys.keyFor(SID, EPOCH);
+  const planned = () => (planRestore(data, home).files as Map<string, { json?: string; bytes: number }>).get(`fleet/${CHAT_COPY_FILE}`); expect(planned()).toBeUndefined();
+  keys.setOff({ who: "1".repeat(64) }, true); const p = planned()!; expect(JSON.parse(p.json!)).toEqual({ version: 1, off: [{ who: "1".repeat(64), at: expect.any(Number) }] }); expect(p.bytes).toBe(Buffer.byteLength(p.json!)); expect(file(data)).toHaveProperty("secret");
+});
+
+describe("web.chat_copy: false", () => {
+  it("ends every copy at once: when the setting changes or is read again, and at a start, without waiting for a page", () => {
+    const enforce = (FleetManager.prototype as any).enforceChatCopySwitch as (this: object) => void, keys = new ChatCopyKeys(), first = keys.keyFor(SID, EPOCH), fleet = (web?: object) => ({ fleetConfig: { web }, chatCopy: keys });
+    enforce.call(fleet({})); enforce.call(fleet({ chat_copy: true })); expect(keys.keyFor(SID, EPOCH)).toEqual(first); enforce.call(fleet({ chat_copy: false })); expect(keys.keyFor(SID, EPOCH).key).not.toBe(first.key); expect(() => enforce.call({ fleetConfig: null, chatCopy: null })).not.toThrow();
+    const dir = scratch(); writeFileSync(join(dir, "web.token"), "c".repeat(48), { mode: 0o600 }); const saved = new ChatCopyKeys({ dataDir: dir }).keyFor(SID, EPOCH), fm = new FleetManager(dir) as any; fm.fleetConfig = { instances: {}, web: { chat_copy: false } }; fm.initializeWebSessions();
+    expect(file(dir)).not.toHaveProperty("secret"); expect(fm.chatCopy.keyFor(SID, EPOCH).key).not.toBe(saved.key);
+    const src = readFileSync("src/fleet-manager.ts", "utf8"); expect(src.match(/this\.enforceGuestSwitch\(\);[^\n]*\n\s*this\.enforceChatCopySwitch\(\);/g)).toHaveLength(2);        // a reload, and a Settings save
   });
 });
 
