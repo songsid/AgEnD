@@ -3,8 +3,8 @@ import { getPriority } from "node:os";
 /**
  * M-5434: agents' work runs at a lower CPU priority than AgEnD itself. On a computer whose cores are all taken, AgEnD's one
  * main thread otherwise waits in line behind the CLIs, their tests and builds: it stood still for seconds, and messages with
- * it. Measured with 57 agents on two crowded cores (#M-5393): 8.7 s of waiting a minute became 3.0 s, and all agents were
- * ready after 96 s instead of 131 s. With free cores it changes nothing: a low priority only matters when they compete.
+ * it. Measured with 57 agents on two crowded cores: 7.2 s of waiting a minute became 2.7 s; the agents were
+ * ready no sooner and no later. With free cores it changes nothing: a low priority only matters when they compete.
  */
 export type AgentCpuPriority = "low" | "normal";
 export const AGENT_CPU_PRIORITIES: readonly AgentCpuPriority[] = ["low", "normal"];
