@@ -62,6 +62,8 @@ interface ConsumedWatchCommon {
   current(): boolean;
   /** The hit: record it (the outbox decides what it changes). */
   consumed(via: ConsumedVia, evidence: string): void;
+  /** M-5381: told just before `consumed`: when the CLI wrote the entry that shows it (epoch ms), where the entry says so. It proves nothing. */
+  takenAt?(ms: number): void;
   /** #3030: the leading marker to look for; default the delivery's own `[agend-delivery-id:<deliveryId>]`. */
   marker?: string;
   /** #3898: with `marker`, the exact text pasted: also proves a message the CLI merged into one entry with others. */
@@ -95,6 +97,8 @@ export class ConsumedWatch {
   private timer: NodeJS.Timeout | null = null;
   private readonly startedAt = performance.now();
   private ended = false;
+  /** M-5381: the time beside the entry that was found, for `takenAt` only. */
+  private writtenAt: number | null = null;
 
   constructor(private readonly target: ConsumedWatchTarget, private readonly onEnd: (why: Ended) => void) {
     this.offset = target.offset ?? target.reader!.readPosition;
@@ -196,6 +200,7 @@ export class ConsumedWatch {
       this.offset += chunk.length;
       const found = measureSyncWork("consumedWatch.scan", () => this.scan(chunk));
       if (found) {
+        if (this.writtenAt !== null) { try { this.target.takenAt?.(this.writtenAt); } catch { /* told, not needed: the proof below stands */ } }
         this.target.consumed(found.via, found.evidence);
         return this.end("consumed");
       }
@@ -242,6 +247,9 @@ export class ConsumedWatch {
           : transcriptDeltaDeliveryMarker(text, this.target.backend, this.target.deliveryId);
         if (kind === "user") found = { via: "turn", evidence: "transcript-consumed:user-entry" };
         else if (kind === "absorbed") found = { via: "mid_turn", evidence: "transcript-consumed:absorbed-mid-turn" };
+        // Asked of each entry by itself, the judge names the one it accepted (it reads entry by entry too).
+        const { marker, backend, wire } = this.target;
+        if (found && this.target.takenAt && marker) this.writtenAt = entryTime(text, marker, (line) => transcriptDeltaMarkerKind(line, backend, marker, wire) === kind);
       }
     }
     if (this.carry.length > CONSUMED_WATCH.maxLineBytes) {
@@ -250,6 +258,23 @@ export class ConsumedWatch {
     }
     return found;
   }
+}
+
+/**
+ * M-5381: the time beside the entry in `text` that `proves` the message was taken, or null: no such entry, no time in it, or more than one with different
+ * times. Another entry that only quotes the marker (the agent repeating it) is never the one. Read after the judgement above, which it does not change.
+ */
+export function entryTime(text: string, marker: string, proves: (line: string) => boolean): number | null {
+  try {
+    let found: number | null = null;
+    for (const line of text.split("\n")) {
+      if (!line.includes(marker) || !proves(line)) continue;
+      const ms = Date.parse((JSON.parse(line) as { timestamp?: string }).timestamp ?? "");
+      if (!Number.isFinite(ms) || (found !== null && found !== ms)) return null;
+      found = ms;
+    }
+    return found;
+  } catch { return null; }
 }
 
 async function readAt(path: string, offset: number, length: number): Promise<Buffer | null> {

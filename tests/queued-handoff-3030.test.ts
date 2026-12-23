@@ -14,7 +14,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Daemon } from "../src/daemon.js";
+import { Daemon, CANCELLED_HUMANS_NOTICE_MS } from "../src/daemon.js";
 import { ClaudeCodeBackend } from "../src/backend/claude-code.js";
 import { ConsumedWatch, consumedWatches, type ConsumedWatchTarget } from "../src/delivery-consumed-watch.js";
 import { QUEUED_HANDOFFS_FILE, QUEUED_HANDOFFS_MAX, QueuedHandoffStore, type QueuedHandoff, type LocalQueuedHandoff } from "../src/queued-handoffs.js";
@@ -205,6 +205,66 @@ describe("a person's message handed to a busy Claude", () => {
     expect(r.store.list()).toEqual([]);
   });
 
+  /** M-5381: what the delivery's one line says, through the real delivery code; the ticks above are as they were. */
+  const stepLines = (info: { mock: { calls: unknown[][] } }) => info.mock.calls.map((c) => c[0]).filter((l): l is string => typeof l === "string" && l.startsWith("Delivery steps "));
+  it("M-5381: its steps are one log line at ✅, with when the CLI took it, and none of its text", async () => {
+    const info = vi.spyOn(logger, "info"); info.mockClear();
+    try {
+      const r = await handOff(personMeta({ source: "web" }));
+      expect(stepLines(info)).toEqual([]);                                   // still in the CLI's queue
+      r.watches[0].takenAt!(Date.now() - 40); r.watches[0].consumed("turn", "transcript-consumed:user-entry");
+      const lines = stepLines(info); expect(lines).toHaveLength(1);
+      expect(lines[0]).toMatch(/^Delivery steps agent=worker cli=claude-code source=web outcome=confirmed busy=1 recorded=-?\d+ turn=\d+ ready=\d+ pasted=\d+ enter=\d+ sent=\d+ taken=\d+ confirmed=\d+ pastes=1 id=[0-9a-f]{8}$/);
+      const at = Object.fromEntries(lines[0].split(" ").slice(2).map((p) => p.split("=")));
+      const order = ["turn", "ready", "pasted", "enter", "sent"].map((k) => Number(at[k])); expect(order).toEqual([...order].sort((a, b) => a - b));
+      expect(lines[0]).not.toMatch(/hello|han|chat|m1/);
+    } finally { info.mockRestore(); }
+  });
+  it("M-5381: a delivery that fails, and an agent's own message: one line with the reason, and none", async () => {
+    const info = vi.spyOn(logger, "info"); info.mockClear();
+    try {
+      const h = makeDaemon(scratch("steps"), busyScreen, null); h.daemon.tmux = null;
+      h.daemon.pushChannelMessage("hello", personMeta({ source: "web" }));
+      expect(stepLines(info)).toEqual([expect.stringMatching(/ outcome=failed:\S+ busy=0 .*pastes=0 /)]); expect(h.events[0][0]).toBe("message_failed");
+      h.daemon.pushChannelMessage("hello", { ...personMeta(), from_instance: "other" }); expect(stepLines(info)).toHaveLength(1);
+      delete h.daemon.config.backend; h.daemon.pushChannelMessage("hello", personMeta({ source: "web" }));                  // no `backend` in fleet.yaml: Claude Code
+      expect(stepLines(info).at(-1)).toContain(" cli=claude-code source=web outcome=failed:");
+    } finally { info.mockRestore(); }
+  });
+
+  it("M-5381: no terminal to write to: the times end there, also for a message that will be sent again and of which nobody is told anything now", () => {
+    const info = vi.spyOn(logger, "info"); info.mockClear();
+    try {
+      for (const [more, outcome] of [[{}, "failed:"], [{ delivery_id: "d1", delivery_attempt: "1" }, "unsent"], [{ handoff_redelivery: "h1", handoff_redeliveries: "1" }, "unsent"]] as const) {
+        info.mockClear(); const h = makeDaemon(scratch("no-terminal"), busyScreen, null); h.daemon.tmux = null; h.daemon.pushChannelMessage("hello", { ...personMeta({ source: "web" }), ...more });
+        expect(stepLines(info), outcome).toEqual([expect.stringContaining(` outcome=${outcome}`)]); expect(h.daemon.deliverySteps.size, outcome).toBe(0); expect(h.events, outcome).toHaveLength(outcome === "failed:" ? 1 : 0);
+      }
+    } finally { info.mockRestore(); }
+  });
+  it("M-5381: a web message cancelled while it waits behind another paste: one line, 'cancelled', before and after the notice goes out", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] }); const info = vi.spyOn(logger, "info"); info.mockClear();
+    try {
+      let release = () => {}; const h = makeDaemon(scratch("cancelled"), busyScreen, null), told: unknown[] = []; h.daemon.on("human_messages_cancelled", (d: unknown) => told.push(d));
+      const deliver = vi.spyOn(h.daemon, "deliverMessage").mockImplementation(() => new Promise((ok) => { release = () => ok(false); }));
+      h.daemon.pushChannelMessage("from an agent", { ...personMeta({ message_id: "a1" }), from_instance: "other" }); h.daemon.pushChannelMessage("hello", personMeta({ source: "web", message_id: "m2" })); await vi.advanceTimersByTimeAsync(10);
+      expect([deliver.mock.calls.length, h.daemon.deliverySteps.size, stepLines(info)]).toEqual([1, 1, []]); h.daemon.clearPendingDeliveries(); release(); await h.daemon.pasteLock;
+      expect(deliver).toHaveBeenCalledTimes(1); expect(stepLines(info)).toEqual([expect.stringMatching(/ source=web outcome=cancelled .*pastes=0 /)]); expect([h.daemon.deliverySteps.size, told]).toEqual([0, []]);
+      await vi.advanceTimersByTimeAsync(CANCELLED_HUMANS_NOTICE_MS + 100); expect(told).toEqual([{ messages: [{ chatId: "chat", messageId: "m2" }] }]); expect(stepLines(info)).toHaveLength(1);
+    } finally { info.mockRestore(); }
+  });
+  it("M-5381: a /raw paste from the web chat has no times: no line when it is done, nor when the agent stops, and it is not counted beside a real message", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] }); const info = vi.spyOn(logger, "info"); info.mockClear();
+    // The daemon's own stop, without a terminal: there is no CLI to quit here.
+    const stopped = async (h: ReturnType<typeof makeDaemon>) => { h.daemon.tmux = null; const stopping = h.daemon.stop().catch(() => {}); await vi.advanceTimersByTimeAsync(30_000); await stopping; };
+    try {
+      const h = makeDaemon(scratch("raw"), busyScreen, null), deliver = vi.spyOn(h.daemon, "deliverMessage").mockResolvedValue(true);
+      h.daemon.pushChannelMessage("/raw /compact", personMeta({ source: "web" })); await h.daemon.pasteLock;
+      expect(deliver.mock.calls.map((c) => c[0])).toEqual(["/compact"]); expect([h.daemon.deliverySteps?.size ?? 0, h.events]).toEqual([0, []]); await stopped(h); expect(stepLines(info)).toEqual([]);
+      let release = () => {}; const two = makeDaemon(scratch("raw-two"), busyScreen, null), held = vi.spyOn(two.daemon, "deliverMessage").mockImplementation(() => new Promise((ok) => { release = () => ok(false); }));
+      two.daemon.pushChannelMessage("hello", personMeta({ source: "web" })); two.daemon.pushChannelMessage("/raw /clear", personMeta({ source: "web", message_id: "m2" })); await vi.advanceTimersByTimeAsync(10);
+      expect([held.mock.calls.length, two.daemon.deliverySteps.size]).toEqual([1, 1]); const ending = stopped(two); expect(stepLines(info)).toEqual([expect.stringContaining(" outcome=stopped ")]); release(); await ending; expect(stepLines(info)).toHaveLength(1);
+    } finally { info.mockRestore(); }
+  });
   it("never taken by an idle CLI: ❌ and one notice (not-taken), the record goes, nothing pasted again", async () => {
     const r = await handOff(personMeta());
     r.watches[0].notTaken!();
@@ -382,6 +442,7 @@ describe("a redelivery is written only by the CLI it was issued for", () => {
     await h.daemon.pasteLock;
     expect(deliver).not.toHaveBeenCalled();
     expect(store.list()).toEqual([entry({ holder: "replaced:9" })]);
+    expect([h.daemon.deliverySteps.size, h.events], "M-5381: its times end with it, and nobody is told anything").toEqual([0, []]);
     expect(h.daemon.redeliveryStillOurs({ handoff_redelivery: "h1", handoff_holder: h.daemon.handoffHolder() })).toBe(false);
     store.put(entry({ holder: h.daemon.handoffHolder() }));
     expect(h.daemon.redeliveryStillOurs({ handoff_redelivery: "h1", handoff_holder: h.daemon.handoffHolder() })).toBe(true);

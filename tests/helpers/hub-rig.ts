@@ -1,4 +1,5 @@
-import Database from "better-sqlite3";
+import type Database from "better-sqlite3";
+import { scratchDatabase } from "./scratch-database.js";
 import { createServer as netServer } from "node:net";
 import { mkdtempSync, mkdirSync, chmodSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -70,7 +71,7 @@ export async function hubRig(options: { serverSecrets?: HubServerOptions["secret
     const owner = { realm: "directory", objectId: randomUUID() }; let eligible = true, enabled = true, floor = 0;
     const directory: HubDirectory = { realm: "directory", signIn: async () => ({ ok: false, reason: "invalid-credentials" }), checkEligibility: async () => eligible ? { eligible: true, person: { key: owner, login: "owner", dn: "private", groups: [] } } : { eligible: false, reason: "disabled" }, close: async () => {} };
     const ctx: HubRequestContext = { requestId: randomUUID(), current: async () => ({ kind: "directory", person: owner, sessionId: randomUUID() }), requirePerson: async () => owner, requireAdmin: async () => ({ kind: "local-host", sessionId: randomUUID(), directoryBinding: owner }) };
-    const db = new Database(join(root, "test.sqlite")); cleanups.push(() => { db.close(); }); chmodSync(join(root, "test.sqlite"), 0o600); db.exec("CREATE TABLE audit (value TEXT)"); migrateHubTransportStore(db);
+    const db = scratchDatabase(join(root, "test.sqlite")); cleanups.push(() => { db.close(); }); chmodSync(join(root, "test.sqlite"), 0o600); db.exec("CREATE TABLE audit (value TEXT)"); migrateHubTransportStore(db);
     const store = new HubTransportStore(db, { floor: { read: () => floor, raise: n => { floor = n; } }, appendAudit: (value, tx) => { tx.prepare("INSERT INTO audit VALUES(?)").run(JSON.stringify(value)); } }); store.initialize();
     const received: HubMemberFrame[] = [], holds: Array<{ fleet: string | null; code: string }> = [];
     let server!: HubServer;
