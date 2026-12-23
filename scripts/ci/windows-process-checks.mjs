@@ -17,7 +17,24 @@ const idle = () => spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"]
 const oldLook = pid => `$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; $p=Get-Process -Id ${pid} -ErrorAction Stop; $o=Get-CimInstance Win32_OperatingSystem -ErrorAction Stop; `
   + "[Console]::Write((@{birth=[string]$p.StartTime.ToUniversalTime().Ticks;boot=[string]$o.LastBootUpTime.ToUniversalTime().Ticks}|ConvertTo-Json -Compress))";
 
-let ownAsBefore;   // this process, as the old way gives it: what the installer's lock must hold
+/**
+ * Whether .NET's date from Get-CimInstance keeps all six digits of WMI's text, as `windowsBootTicks` does. A boot time often ends in zeros and cannot show it, so every
+ * running process's creation time is reckoned both ways. Only counts are printed.
+ */
+async function sameConversion(windowsBootTicks) {
+  const script = "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; $text=@{}; Get-WmiObject Win32_Process | Where-Object CreationDate | ForEach-Object { $text[[string]$_.ProcessId]=$_.CreationDate }; "
+    + "Get-CimInstance Win32_Process | Where-Object CreationDate | ForEach-Object { $t=$text[[string]$_.ProcessId]; if ($t) { [Console]::WriteLine([string]$_.CreationDate.ToUniversalTime().Ticks + ' ' + $t) } }";
+  const asked = spawnSync(powershell, encoded(script), { encoding: "utf8", timeout: 90_000, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+  must(asked.status === 0, `the creation times were not read (${asked.error?.code ?? asked.status})`);
+  const rows = asked.stdout.split(/\r?\n/).filter(Boolean).map(line => line.split(" ")), fine = rows.filter(([, text]) => !/\.\d{3}000[+-]/.test(text));
+  const other = rows.filter(([ticks, text]) => windowsBootTicks(text) !== ticks);
+  must(fine.length >= 5, `only ${fine.length} of ${rows.length} creation times have digits below a millisecond, so this proves nothing`);
+  // One process id may be given to a new process between the two lists; more than one difference is no accident.
+  must(other.length <= 1, `${other.length} of ${rows.length} creation times come out differently`);
+  return `${rows.length - other.length} of ${rows.length} creation times are the same both ways, ${fine.length} of them with digits below a millisecond`;
+}
+
+let ownAsBefore, bootIsFine;   // this process, as the old way gives it: what the installer's lock must hold
 export async function lookIsQuickAndTheSame() {
   const { observeRuntimeProcess } = await load("runtime-update-lock.js"), boots = await load("runtime-pane-boot.js"), other = idle(), times = [];
   try {
@@ -31,6 +48,7 @@ export async function lookIsQuickAndTheSame() {
       const old = JSON.parse(asked.stdout.trim());
       must(now.proof.birth === old.birth, "the start time is not the one the old way gives");
       must(now.proof.boot === boots.paneSystemBootId(old.boot), "the boot value is not the one the old way gives");
+      bootIsFine = !/0000$/.test(old.boot);   // ticks: the last digit is always 0, the three before it are the microseconds below a millisecond
       if (pid === process.pid) ownAsBefore = { pid, birth: old.birth, boot: boots.paneSystemBootId(old.boot) };
       must(await boots.readPaneSystemBootId() === now.proof.boot, "the pane's boot value is another one");
     }
@@ -39,7 +57,8 @@ export async function lookIsQuickAndTheSame() {
   while (other.exitCode === null && other.signalCode === null) await sleep(50);
   const gone = await observeRuntimeProcess(other.pid);
   must(gone.state === "gone", `an ended process is "${gone.state}"`);
-  return `answered in ${times.join(" and ")} ms, with the start time and boot value of the old way; an ended process is gone`;
+  const conversion = await sameConversion(boots.windowsBootTicks);
+  return `answered in ${times.join(" and ")} ms, with the start time and boot value of the old way; an ended process is gone; the boot time has digits below a millisecond here: ${bootIsFine ? "yes" : "no"}; ${conversion}`;
 }
 
 /** AgEnD's own installer, from the lock to a Claude Code that starts. It downloads the pinned package from npm's registry. No account, no sign-in. */
