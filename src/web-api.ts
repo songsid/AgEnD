@@ -100,8 +100,7 @@ import { ONBOARDING_BACKENDS } from "./backend-signin-pending.js";
 import { STRUCTURED_SIGNIN_BACKENDS } from "./structured-signin.js";
 import { isRuntimeDefaultLoginCli, type RuntimeDefaultLoginCli } from "./cli-registry.js";
 import { evaluateWebRequest, isPassiveWebRead, isSecureRequest, isWebRequestAuthorized, readSessionCookies, WEB_TOKEN_INVALID_MESSAGE, type WebGateRequest } from "./web-auth.js";
-import { chatCopyWho, type ChatCopyKeys, type ChatCopyWho } from "./web-chat-copy.js";
-import { readDeviceCookies, type ReturningDevice } from "./web-returning-device.js";
+import { chatCopyOff, chatCopyOffCookies, type ChatCopyKeys } from "./web-chat-copy.js";
 import { dashboardOriginFor, type PreviewAvailability } from "./web-preview.js";
 import { WEB_CHAT_CARDS_OVERFLOW, catchUpWindow, newWebMessageId, parseLastEventId, tickWindow, webChatReplyRef, webChatReplyText, type WebChatAttachment, type WebChatHistory, type WebChatMessage, type WebChatPost } from "./web-chat-history.js";
 import { PAGE_SHARE_LIMITS, htmlFences, htmlTitle } from "./page-share.js";
@@ -691,7 +690,6 @@ export interface WebApiContext extends ClaudeCredentialApi {
   getUiStatus(): unknown;
   /** M-5444: as AppShellContext: the chat copy's key and who turned it off, and whose device a cookie proves. */
   chatCopy?: ChatCopyKeys | null;
-  verifyReturningDevice?(value: string | undefined): ReturningDevice | null;
   /** S-351: the status changed — one coalesced frame to every stream (FleetManager.markStatusDirty); absent: emit it now. */
   markStatusDirty?(): void;
   /** S-354: a status build at most ~2 s old (FleetManager.sharedUiStatus); absent: a fresh one. */
@@ -4683,16 +4681,12 @@ export function handleWebRequest(
     });
     return true;
   }
-  // M-5444: GET /ui/chat-copy → { offered, on, scope }: may this sign-in keep recent chats in its browser, and does it. `scope`: "device" — the
-  // choice holds for this account on this device; "sign-in" — until this sign-in ends. POST { on } changes it; turned on, the answer carries the key.
+  // M-5444: GET /ui/chat-copy → { offered, on }: may this sign-in keep recent chats in its browser, and does it. POST { on } changes it, for this account in
+  // this browser (a cookie: web-chat-copy.ts); turned on, the answer carries the key.
   if ((method === "GET" || method === "POST") && path === "/ui/chat-copy") {
-    const answer = (extra: object = {}) => {
-      const a = chatCopyAdmission(req, ctx);
-      json(res, 200, a ? { offered: true, on: !ctx.chatCopy!.isOff(a.who), scope: a.who.until === undefined ? "device" : "sign-in", ...extra } : { offered: false, on: false });
-    };
     (async () => {
       res.setHeader("Cache-Control", "private, no-store");
-      if (method === "GET") { answer(); return; }
+      if (method === "GET") { const a = chatCopyAdmission(req, ctx); json(res, 200, a ? { offered: true, on: !a.off } : { offered: false, on: false }); return; }
       let body: Record<string, unknown>;
       try { body = await parseBody(req); } catch { json(res, 400, { error: "Invalid JSON" }); return; }
       if (!permitWebContinuation(req, res, ctx)) return;
@@ -4700,8 +4694,10 @@ export function handleWebRequest(
       const a = chatCopyAdmission(req, ctx);
       if (!a) { json(res, 403, { error: "chat_copy_not_offered" }); return; }
       const key = body.on ? ctx.chatCopy!.keyFor(a.sessionId, tokenEpoch(ctx.webToken!)) : {};
-      if (!key || !ctx.chatCopy!.setOff(a.who, !body.on)) { json(res, 500, { error: "chat_copy_not_saved" }); return; }
-      answer(key);
+      const cookies = key ? chatCopyOffCookies(a.cookie, { publicLink: a.link, secure: isSecureRequest(req) }, a.session.owner, !body.on) : null;
+      if (!key || !cookies) { json(res, 500, { error: "chat_copy_not_saved" }); return; }
+      res.setHeader("Set-Cookie", cookies);
+      json(res, 200, { offered: true, on: body.on, ...key });
     })().catch(err => {
       ctx.logger.error({ err: (err as Error).message }, "Chat copy choice failed");
       try { json(res, 500, { error: "chat_copy_failed" }); } catch { /* already answered */ }
@@ -6810,7 +6806,6 @@ export interface AppShellContext {
   /** M-5444: the chat copy's key and who turned it off; absent: no page may keep one. */
   chatCopy?: ChatCopyKeys | null;
   /** #1570: the returning device a cookie proves, for whose choice the chat copy's is. */
-  verifyReturningDevice?(value: string | undefined): ReturningDevice | null;
   previewForUi?(hostHeader: string | undefined, secure: boolean): (PreviewAvailability & { boot: string | null }) | null;
   publicPreviewForUi?(exposureId: string, dashboardOrigin: string): PublicPreviewForUi;
   /** #1523 N3: `web.usage_panel` — the header's ◔ is offered unless it is false (the page needs no probe read for it). */
@@ -7208,27 +7203,30 @@ export function shellPreload(mode: AppShellMode, guest: boolean, path: string, w
  * computer (or a private network), or over the fixed public link it was made on. Never a guest, a read-only session, the CLI's token, a reader of
  * /view or a temporary link; nobody while `web.chat_copy` is false.
  */
-function chatCopyAdmission(req: IncomingMessage, ctx: ChatCopyContext): { sessionId: string; session: SessionRecord; who: ChatCopyWho } | null {
+function chatCopyAdmission(req: IncomingMessage, ctx: ChatCopyContext): { sessionId: string; session: SessionRecord; cookie: string | undefined; link: boolean; off: boolean } | null {
   const token = ctx.webToken;
   if (!token || !ctx.chatCopy) return null;
   if (ctx.fleetConfig?.web?.chat_copy === false) { ctx.chatCopy.renew(); return null; }
   const v = evaluateWebRequest(req as unknown as WebGateRequest, new URL(req.url ?? "/", "http://localhost"), token, ctx.webSessions, { touch: false });
-  if (v.kind !== "allow" || v.via !== "session" || v.session.tier !== "admin" || !ctx.chatCopy.ready()) return null;
+  if (v.kind !== "allow" || v.via !== "session" || v.session.tier !== "admin") return null;
   const link = gatewayRequestContext(req);
   if (link ? !(link.named && v.session.surface === "gateway" && v.session.linkKey) : v.session.surface !== "local") return null;
   const sessionId = readSessionCookies(req as unknown as WebGateRequest, token).find((c) => sessionIdHash(c) === v.session.idHash);
   if (!sessionId) return null;
   const cookie = typeof req.headers.cookie === "string" ? req.headers.cookie : undefined;
-  const devices = readDeviceCookies(cookie, !!link, token).map((c) => ctx.verifyReturningDevice?.(c) ?? null);
-  return { sessionId, session: v.session, who: chatCopyWho(v.session, devices) };
+  return { sessionId, session: v.session, cookie, link: !!link, off: chatCopyOff(cookie, !!link, v.session.owner) };
 }
-type ChatCopyContext = Pick<AppShellContext, "webToken" | "webSessions" | "fleetConfig" | "chatCopy" | "verifyReturningDevice">;
+type ChatCopyContext = Pick<AppShellContext, "webToken" | "webSessions" | "fleetConfig" | "chatCopy">;
 /** The page's mark: the key, or that the person turned the copy off, or nothing (the page then deletes a copy it finds). */
-function chatCopyMark(req: IncomingMessage, ctx: ChatCopyContext): string {
+function chatCopyMark(req: IncomingMessage, res: ServerResponse, ctx: ChatCopyContext): string {
   try {
     const a = chatCopyAdmission(req, ctx);
     if (!a) return "";
-    if (ctx.chatCopy!.isOff(a.who)) return ' data-chat-copy="off"';
+    if (a.off) {
+      const again = chatCopyOffCookies(a.cookie, { publicLink: a.link, secure: isSecureRequest(req) }, a.session.owner, true);
+      if (again) res.setHeader("Set-Cookie", again);                       // the choice lasts for as long as the person comes back
+      return ' data-chat-copy="off"';
+    }
     const k = ctx.chatCopy!.keyFor(a.sessionId, tokenEpoch(ctx.webToken!));
     if (!k) return "";
     return ` data-chat-copy="on" data-chat-copy-key="${k.key}" data-chat-copy-mark="${k.mark}"`;
@@ -7261,7 +7259,7 @@ export function serveAppShell(req: IncomingMessage, res: ServerResponse, ctx: Ap
     const frameSrc = [previewFrames, fileFrame].filter(Boolean).join(" ");
     const bodyTag = shellBodyTag(req, ctx, mode, viewer);
     // M-5444: the chat copy's key, for this sign-in's page only. A page with a key is never stored by the browser, whatever its route says.
-    const copy = mode === "full" ? chatCopyMark(req, ctx) : "";
+    const copy = mode === "full" ? chatCopyMark(req, res, ctx) : "";
     if (copy) res.setHeader("Cache-Control", "private, no-store");
     const guest = mode === "full" && !!viewer?.guest;
     // M-5149: on a chat's page, its first read goes out before the styles and the modules.

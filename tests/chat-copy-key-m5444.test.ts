@@ -1,6 +1,7 @@
 /**
  * M-5444 PR 2: who gets the key of a chat copy, and whose choice it is. The rule everywhere: no key for anyone but a complete admin sign-in on this
- * computer or over the fixed link, and no key that an ended sign-in, a rotated token, a renewed secret or a restored home could make again.
+ * computer or over the fixed link, and no key that an ended sign-in, a rotated token, a renewed secret or a restored home could make again. And a copy that
+ * a person turned off in a browser is not turned on there by anything but that person.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createServer, request, type Server } from "node:http";
@@ -8,7 +9,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, wri
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { atomicWriteFileSync } from "../src/atomic-write.js";
-import { CHAT_COPY_FILE, CHAT_COPY_OFF_MAX, ChatCopyKeys, chatCopyAfterRestore, chatCopyWho } from "../src/web-chat-copy.js";
+import { CHAT_COPY_FILE, CHAT_COPY_OFF_MAX, ChatCopyKeys, chatCopyOff, chatCopyOffCookies } from "../src/web-chat-copy.js";
 import { WebSessionStore, csrfTokenFor, sessionIdHash, tokenEpoch } from "../src/web-session.js";
 import { handleWebRequest, type WebApiContext } from "../src/web-api.js";
 import { bindGatewayRequest } from "../src/web-request-context.js";
@@ -41,64 +42,45 @@ describe("the key", () => {
     expect(statSync(join(dir, CHAT_COPY_FILE)).mode & 0o777).toBe(0o600); expect(file(dir).secret).toMatch(/^[0-9a-f]{64}$/);
     for (const v of [k.key, Buffer.from(k.key, "base64").toString("hex"), k.mark, SID, sessionIdHash(SID), "token-1"]) expect(text).not.toContain(v);
   });
-  it("a damaged secret gives another key, a file that can't be written none; never an error", () => {
-    const dir = scratch(), k = key(new ChatCopyKeys({ dataDir: dir })); writeFileSync(join(dir, CHAT_COPY_FILE), JSON.stringify({ version: 1, secret: "short", tokenEpoch: EPOCH, off: [] })); expect(key(new ChatCopyKeys({ dataDir: dir })).key).not.toBe(k.key);
-    const warn = vi.fn(), lost = new ChatCopyKeys({ dataDir: scratch(), onWarn: warn, write: () => { throw new Error("EACCES"); } });
-    expect([lost.keyFor(SID, EPOCH), lost.keyFor(SID, EPOCH), lost.setOff({ who: "d".repeat(64) }, true), lost.isOff({ who: "d".repeat(64) })]).toEqual([null, null, false, false]); expect(warn).toHaveBeenCalledTimes(1);
+  it("a damaged file, or one that can't be read, gives another key; one that can't be written none; never an error", () => {
+    const dir = scratch(), k = key(new ChatCopyKeys({ dataDir: dir })), path = join(dir, CHAT_COPY_FILE);
+    for (const bad of ["{ nope", "[]", "null", JSON.stringify({ version: 2, secret: "c".repeat(64), tokenEpoch: EPOCH }), JSON.stringify({ version: 1, secret: "short", tokenEpoch: EPOCH })]) { writeFileSync(path, bad); expect(key(new ChatCopyKeys({ dataDir: dir })).key, bad).not.toBe(k.key); expect(file(dir).secret).toMatch(/^[0-9a-f]{64}$/); }
+    const warn = vi.fn(), lost = new ChatCopyKeys({ dataDir: scratch(), onWarn: warn, write: () => { throw new Error("EACCES"); } }); expect([lost.keyFor(SID, EPOCH), lost.keyFor(SID, EPOCH)]).toEqual([null, null]); expect(warn).toHaveBeenCalledTimes(1);
+  });
+  it("a secret that could not be read at the start is ended by a renewal all the same", () => {
+    const dir = scratch(), old = key(new ChatCopyKeys({ dataDir: dir })), blind = new ChatCopyKeys({ dataDir: dir, read: () => { throw Object.assign(new Error("EIO"), { code: "EIO" }); } }); expect(blind.renewPending).toBe(true);
+    expect([blind.renew(), blind.renewPending]).toEqual([true, false]); expect(file(dir)).not.toHaveProperty("secret"); expect(key(new ChatCopyKeys({ dataDir: dir })).key).not.toBe(old.key);
   });
 });
 
 describe("whose choice it is", () => {
-  const owner = { adapterId: "discord", userId: "u1" }, session = (o?: typeof owner, id = SID) => ({ idHash: sessionIdHash(id), absoluteExpiry: 5_000, ...(o ? { owner: o } : {}) }), device = (o = owner, more = {}) => ({ idHash: "e".repeat(64), owner: { ...o, chatId: "G" }, ...more });
-  it("an account on its own device keeps it across sign-ins; anything less is that sign-in's only", () => {
-    const mine = chatCopyWho(session(owner), [device()]); expect(mine).not.toHaveProperty("until"); expect(chatCopyWho(session(owner, OTHER), [device()])).toEqual(mine);
-    for (const w of [chatCopyWho(session(owner), [null]), chatCopyWho(session(), [device()]), chatCopyWho(session(owner), [device({ adapterId: "discord", userId: "u2" })]), chatCopyWho(session(owner), [device(owner, { tier: "guest" })])]) { expect(w.until).toBe(5_000); expect(w.who).not.toBe(mine.who); }
-    expect(chatCopyWho(session({ adapterId: "discord", userId: "u2" }), [device({ adapterId: "discord", userId: "u2" })]).who).not.toBe(mine.who);
+  const ann = { adapterId: "discord", userId: "u1" }, ben = { adapterId: "discord", userId: "u2" }, here = { publicLink: false, secure: false }, link = { publicLink: true, secure: true };
+  /** A browser: what it holds after these answers, sent as it would be to a page here or over the link. */
+  const browser = () => { const jar = new Map<string, string>(); return { jar, header: (https = false) => [...jar].filter(([n]) => https || !n.startsWith("__Host-")).map(([n, v]) => `${n}=${v}`).join("; ") || undefined,
+    take: (cookies: string[] | null) => { for (const c of cookies ?? []) { const [pair, ...attrs] = c.split("; "), [n, v] = pair!.split("=") as [string, string]; if (attrs.includes("Max-Age=0")) jar.delete(n); else jar.set(n, v); } } }; };
+  it("is on until turned off; then off for that account in that browser, and nobody else's", () => {
+    const b = browser(); expect(chatCopyOff(b.header(), false, ann)).toBe(false); b.take(chatCopyOffCookies(b.header(), here, ann, true)); expect([ann, ben, undefined].map((o) => chatCopyOff(b.header(), false, o))).toEqual([true, false, false]);
+    b.take(chatCopyOffCookies(b.header(), here, undefined, true)); b.take(chatCopyOffCookies(b.header(), here, ann, false)); expect([ann, ben, undefined].map((o) => chatCopyOff(b.header(), false, o))).toEqual([false, false, true]);
+    b.take(chatCopyOffCookies(b.header(), here, undefined, false)); expect(b.jar.size).toBe(0);
   });
-  it("follows the browser when a sign-in replaces its device, and picks this account's among several", () => {
-    const first = device(), next = device(owner, { idHash: "f".repeat(64), line: first.idHash }), theirs = device({ adapterId: "discord", userId: "u2" }), mine = chatCopyWho(session(owner), [first]);
-    expect(chatCopyWho(session(owner, OTHER), [next])).toEqual(mine); expect(chatCopyWho(session(owner), [null, theirs, next])).toEqual(mine); expect(chatCopyWho(session(owner), [device(owner, { idHash: "f".repeat(64) })]).who).not.toBe(mine.who);
+  it("is a cookie scripts can't read, kept as long as a browser keeps one, with no name in it; over https only the `__Host-` one", () => {
+    const [plain] = chatCopyOffCookies(undefined, here, ann, true)!, [secure, ...more] = chatCopyOffCookies(undefined, link, ann, true)!; expect(more).toEqual([]);
+    expect(plain).toMatch(/^agend_chat_copy_off=[0-9a-f]{16}; Path=\/; HttpOnly; SameSite=Strict; Max-Age=34560000$/); expect(secure).toMatch(/^__Host-agend_chat_copy_off=[0-9a-f]{16}; Path=\/; HttpOnly; SameSite=Strict; Max-Age=34560000; Secure$/); expect(plain).not.toMatch(/discord|u1/);
   });
-  it("is on until turned off, survives a restart and a renewed secret, and a sign-in's own ends with it", () => {
-    const dir = scratch(); let now = 1_000; const make = () => new ChatCopyKeys({ dataDir: dir, now: () => now }), a = { who: "1".repeat(64) }, b = { who: "2".repeat(64), until: 5_000 }, keys = make();
-    expect(keys.isOff(a)).toBe(false); expect([keys.setOff(a, true), keys.setOff(b, true)]).toEqual([true, true]); keys.renew(); key(keys, SID, NEXT);
-    expect([make().isOff(a), make().isOff(b)]).toEqual([true, true]); now = 6_000; expect([make().isOff(a), make().isOff(b)]).toEqual([true, false]);
-    expect(make().setOff(a, false)).toBe(true); expect(make().isOff(a)).toBe(false); expect(file(dir).off).toEqual([]);
+  it("the same address with and without https: turned on again there, no other cookie keeps it off; over the public link the plain one doesn't count", () => {
+    const b = browser(); b.take(chatCopyOffCookies(b.header(), here, ann, true)); expect(chatCopyOff(b.header(true), false, ann)).toBe(true); expect(chatCopyOff(b.header(true), true, ann)).toBe(false);
+    b.take(chatCopyOffCookies(b.header(true), { publicLink: false, secure: true }, ben, true)); expect(b.jar.size).toBe(2); b.take(chatCopyOffCookies(b.header(true), { publicLink: false, secure: true }, ann, false)); expect([chatCopyOff(b.header(true), false, ann), chatCopyOff(b.header(true), false, ben), chatCopyOff(b.header(), false, ann)]).toEqual([false, true, false]);
   });
-  const who = (i: number) => i.toString(16).padStart(64, "0"), full = () => { const dir = scratch(); writeFileSync(join(dir, CHAT_COPY_FILE), JSON.stringify({ version: 1, off: Array.from({ length: CHAT_COPY_OFF_MAX }, (_, i) => ({ who: who(i), at: i + 1 })) })); return { dir, keys: new ChatCopyKeys({ dataDir: dir, now: () => 1_000 }) }; };
-  it("no room: the new choice is refused, of either kind, and nobody else's goes for it; turning it on again always works", () => {
-    const f = full(), mine = { who: who(9_001) }, once = { who: who(9_002), until: 9_000 }; expect([f.keys.setOff(mine, true), f.keys.isOff(mine), f.keys.setOff(once, true), f.keys.isOff(once)]).toEqual([false, false, false, false]);
-    expect(file(f.dir).off).toHaveLength(CHAT_COPY_OFF_MAX); expect([f.keys.isOff({ who: who(0) }), f.keys.setOff({ who: who(0) }, true)]).toEqual([true, true]);        // changing one's own needs no room
-    expect([f.keys.setOff({ who: who(1) }, false), f.keys.setOff(once, true), f.keys.isOff(once), f.keys.isOff({ who: who(2) })]).toEqual([true, true, true, true]);
-  });
-});
-
-describe("when the file is there and can't be read", () => {
-  const eio = () => { throw Object.assign(new Error("EIO: i/o error, read"), { code: "EIO" }); }, me = { who: "1".repeat(64) };
-  const rig = () => { const dir = scratch(), first = new ChatCopyKeys({ dataDir: dir }), old = key(first); first.setOff(me, true); const st = { bad: true }, warn = vi.fn(), text = readFileSync(join(dir, CHAT_COPY_FILE), "utf8"); return { dir, old, st, warn, text, keys: new ChatCopyKeys({ dataDir: dir, onWarn: warn, read: (p) => (st.bad ? eio() : readFileSync(p, "utf8")) }) }; };
-  it("no key, no choice and no writing until it can be; then whoever had turned it off still has, and the key is the one from before", () => {
-    const h = rig(); expect([h.keys.ready(), h.keys.keyFor(SID, EPOCH), h.keys.isOff({ who: "2".repeat(64) }), h.keys.setOff({ who: "2".repeat(64) }, true)]).toEqual([false, null, true, false]);
-    expect(readFileSync(join(h.dir, CHAT_COPY_FILE), "utf8")).toBe(h.text); expect(h.warn).toHaveBeenCalledTimes(1); h.st.bad = false; expect([h.keys.ready(), h.keys.isOff(me), h.keys.isOff({ who: "2".repeat(64) })]).toEqual([true, true, false]); expect(key(h.keys)).toEqual(h.old);
-  });
-  it("a renewal meanwhile holds once it can be read: the old secret never counts again, the choices stay", () => {
-    const h = rig(); expect([h.keys.renew(), h.keys.renewPending]).toEqual([false, true]); h.st.bad = false; expect([h.keys.ready(), h.keys.renewPending, h.keys.isOff(me)]).toEqual([true, false, true]); expect(key(h.keys).key).not.toBe(h.old.key);
-  });
-  it("one that isn't what AgEnD writes is left as it is, and holds everything back too; one that isn't there at all is a fresh start", () => {
-    for (const bad of ["{ nope", "[]", "null", JSON.stringify({ version: 2, off: [] }), JSON.stringify({ version: 1, off: "x" })]) { const dir = scratch(), path = join(dir, CHAT_COPY_FILE); writeFileSync(path, bad); const k = new ChatCopyKeys({ dataDir: dir }); expect([k.keyFor(SID, EPOCH), k.setOff(me, true), readFileSync(path, "utf8")], bad).toEqual([null, false, bad]); rmSync(path); expect([k.ready(), k.isOff(me), !!k.keyFor(SID, EPOCH)]).toEqual([true, false, true]); }
+  it("a cookie that isn't ours counts as off, until the person turns it on; no room for one more account: refused, and nothing changes", () => {
+    for (const bad of ["1", "x".repeat(16), "abc.def", "0123456789abcdef.", "all"]) { expect(chatCopyOff(`a=b; agend_chat_copy_off=${bad}`, false, ann), bad).toBe(true); expect(chatCopyOffCookies(`agend_chat_copy_off=${bad}`, here, ann, false)![0]).toContain("Max-Age=0"); }
+    const b = browser(); for (let i = 0; i < CHAT_COPY_OFF_MAX; i++) b.take(chatCopyOffCookies(b.header(), here, { adapterId: "discord", userId: `x${i}` }, true)); expect(chatCopyOffCookies(b.header(), here, ann, true)).toBeNull(); expect(chatCopyOffCookies(b.header(), here, { adapterId: "discord", userId: "x3" }, true)).not.toBeNull(); expect(b.header()!.length).toBeLessThan(700);
   });
 });
 
 describe("when the file can't be written", () => {
-  const rig = () => { const dir = scratch(), st = { full: false }, warn = vi.fn(); const make = () => new ChatCopyKeys({ dataDir: dir, onWarn: warn, write: (...a) => { if (st.full) throw new Error("ENOSPC"); atomicWriteFileSync(...a); } }); return { dir, st, warn, make }; };
-  const me = { who: "1".repeat(64) }, you = { who: "2".repeat(64) };
-  it("a choice that isn't saved is not made: neither way", () => {
-    const h = rig(), keys = h.make(); keys.setOff(me, true); h.st.full = true;
-    expect([keys.setOff(me, false), keys.isOff(me), keys.setOff(you, true), keys.isOff(you)]).toEqual([false, true, false, false]); expect([h.make().isOff(me), h.make().isOff(you)]).toEqual([true, false]);
-    h.st.full = false; expect([keys.setOff(me, false), keys.isOff(me)]).toEqual([true, false]);
-  });
-  it("a renewal holds after a restart all the same: the old secret is struck out in place, the choices stay; no new key until it can be saved", () => {
-    const h = rig(), keys = h.make(), old = key(keys); keys.setOff(me, true); h.st.full = true; expect([keys.renew(), keys.renewPending, keys.keyFor(SID, EPOCH)]).toEqual([true, false, null]);
-    expect(file(h.dir)).toMatchObject({ secret: "x".repeat(64), off: [{ who: me.who }] }); const again = h.make(); expect(again.isOff(me)).toBe(true); expect(again.keyFor(SID, EPOCH)).toBeNull();
+  const rig = () => { const dir = scratch(), st = { full: false }; const make = () => new ChatCopyKeys({ dataDir: dir, write: (...a) => { if (st.full) throw new Error("ENOSPC"); atomicWriteFileSync(...a); } }); return { dir, st, make }; };
+  it("a renewal holds after a restart all the same: the old secret is struck out in place; no new key until it can be saved", () => {
+    const h = rig(), keys = h.make(), old = key(keys); h.st.full = true; expect([keys.renew(), keys.renewPending, keys.keyFor(SID, EPOCH)]).toEqual([true, false, null]); expect(file(h.dir).secret).toBe("x".repeat(64)); const again = h.make(); expect(again.keyFor(SID, EPOCH)).toBeNull();
     h.st.full = false; expect(key(again).key).not.toBe(old.key); expect(file(h.dir).secret).toMatch(/^[0-9a-f]{64}$/);
   });
   it("nor can that: it is pending, tried again when the setting is read, also once it is back on", () => {
@@ -108,22 +90,9 @@ describe("when the file can't be written", () => {
   });
 });
 
-describe("after a restore", () => {
-  it("the snapshot's secret never comes back, and whoever had turned it off, before or since, still has", () => {
-    const off = (n: string) => ({ who: n.repeat(64), at: 1 }), body = (secret: string, ...list: object[]) => JSON.stringify({ version: 1, secret: secret.repeat(64), tokenEpoch: EPOCH, off: list });
-    const out = JSON.parse(chatCopyAfterRestore(body("a", off("1")), body("b", off("2")))!); expect(out).toEqual({ version: 1, off: [off("1"), off("2")] });
-    expect(chatCopyAfterRestore(JSON.stringify(out), body("b", off("2")))).toBe(JSON.stringify(out));                                          // run again: the same
-    expect([chatCopyAfterRestore(body("a"), null), chatCopyAfterRestore("{ nope", "also nope"), chatCopyAfterRestore(null, null)]).toEqual([null, null, null]);
-    const home = scratch(), aside = scratch(); mkdirSync(home, { recursive: true }); writeFileSync(join(home, CHAT_COPY_FILE), body("a", off("1"))); writeFileSync(join(aside, CHAT_COPY_FILE), body("b", off("2")));
-    keepWithdrawnWebSignins(home, aside); expect(file(home)).toEqual({ version: 1, off: [off("1"), off("2")] });
-    writeFileSync(join(home, CHAT_COPY_FILE), body("a")); keepWithdrawnWebSignins(home, scratch()); expect(existsSync(join(home, CHAT_COPY_FILE))).toBe(false);
-  });
-});
-
-it("an exported archive holds who turned it off, never the secret; nobody did: no file", () => {
-  const data = scratch(), home = scratch(); writeFileSync(join(data, "fleet.yaml"), "instances: {}\n"); const keys = new ChatCopyKeys({ dataDir: data }); key(keys, SID, EPOCH);
-  const planned = () => (planRestore(data, home).files as Map<string, { json?: string; bytes: number }>).get(`fleet/${CHAT_COPY_FILE}`); expect(planned()).toBeUndefined();
-  keys.setOff({ who: "1".repeat(64) }, true); const p = planned()!; expect(JSON.parse(p.json!)).toEqual({ version: 1, off: [{ who: "1".repeat(64), at: expect.any(Number) }] }); expect(p.bytes).toBe(Buffer.byteLength(p.json!)); expect(file(data)).toHaveProperty("secret");
+it("Go back never brings a secret back, and an exported archive holds none", () => {
+  const home = scratch(), aside = scratch(); new ChatCopyKeys({ dataDir: home }).keyFor(SID, EPOCH); keepWithdrawnWebSignins(home, aside); expect(existsSync(join(home, CHAT_COPY_FILE))).toBe(false);
+  writeFileSync(join(home, "fleet.yaml"), "instances: {}\n"); new ChatCopyKeys({ dataDir: home }).keyFor(SID, EPOCH); expect([...planRestore(home, scratch()).files.keys()].filter((k) => k.includes("chat-copy"))).toEqual([]);
 });
 
 describe("web.chat_copy: false", () => {
@@ -141,7 +110,7 @@ describe("the page and the route", () => {
   type Kind = { tier?: "admin" | "read" | "guest"; link?: "fixed" | "temporary" };
   async function fixture(web: Record<string, unknown> = {}, chatCopy = new ChatCopyKeys()) {
     const token = "scratch-token", sessions = new WebSessionStore({ linkKeyOf: (id: string) => (id === "fixed" ? "f".repeat(64) : null) }), fleetConfig = { web, instances: {} };
-    const ctx = { webToken: token, webSessions: sessions, chatCopy, fleetConfig, verifyReturningDevice: () => null, logger: { info() {}, warn() {}, error() {}, debug() {} } } as unknown as WebApiContext;
+    const ctx = { webToken: token, webSessions: sessions, chatCopy, fleetConfig, logger: { info() {}, warn() {}, error() {}, debug() {} } } as unknown as WebApiContext;
     const server = createServer((req, res) => {
       const link = req.headers["x-test-link"];
       if (link) bindGatewayRequest(req, { surface: "gateway", exposureId: String(link), expectedOrigin: origin, isCurrent: () => true, ...(link === "fixed" ? { named: true } : {}) } as Parameters<typeof bindGatewayRequest>[1]);
@@ -149,12 +118,12 @@ describe("the page and the route", () => {
     });
     servers.push(server); await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
     const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
-    const as = (k: Kind = {}) => {
-      const tier = k.tier ?? "admin", made = sessions.create({ tier, surface: k.link ? "gateway" : "local", label: "Phone", tokenEpoch: tokenEpoch(token), ...(k.link ? { exposureId: k.link } : {}), ...(tier === "guest" ? { owner: { adapterId: "discord", userId: "g1" } } : {}) })!;
+    const as = (k: Kind = {}, owner?: { adapterId: string; userId: string }) => {
+      const tier = k.tier ?? "admin", made = sessions.create({ tier, surface: k.link ? "gateway" : "local", label: "Phone", tokenEpoch: tokenEpoch(token), ...(k.link ? { exposureId: k.link } : {}), ...(tier === "guest" ? { owner: { adapterId: "discord", userId: "g1" } } : owner ? { owner } : {}) })!;
       return { sessionId: made.sessionId, headers: { cookie: `${k.link ? "__Host-" : ""}agend_session=${made.sessionId}`, origin, "x-agend-csrf": csrfTokenFor(made.sessionId), "content-type": "application/json", ...(k.link ? { "x-test-link": k.link } : {}) } as Record<string, string> };
     };
-    const call = (method: string, path: string, headers: Record<string, string>, body?: unknown) => new Promise<{ status: number; text: string; cache?: string }>((resolve, reject) => {
-      const r = request(`${origin}${path}`, { method, headers }, (res) => { const c: Buffer[] = []; res.on("data", (d) => c.push(d)); res.on("end", () => resolve({ status: res.statusCode!, text: Buffer.concat(c).toString(), cache: res.headers["cache-control"] })); }); r.on("error", reject); r.end(body === undefined ? undefined : JSON.stringify(body));
+    const call = (method: string, path: string, headers: Record<string, string>, body?: unknown) => new Promise<{ status: number; text: string; cache?: string; set: string[] }>((resolve, reject) => {
+      const r = request(`${origin}${path}`, { method, headers }, (res) => { const c: Buffer[] = []; res.on("data", (d) => c.push(d)); res.on("end", () => resolve({ status: res.statusCode!, text: Buffer.concat(c).toString(), cache: res.headers["cache-control"], set: res.headers["set-cookie"] ?? [] })); }); r.on("error", reject); r.end(body === undefined ? undefined : JSON.stringify(body));
     });
     const mark = (html: string) => ({ state: /data-chat-copy="([^"]*)"/.exec(html)?.[1], key: /data-chat-copy-key="([^"]*)"/.exec(html)?.[1], mark: /data-chat-copy-mark="([^"]*)"/.exec(html)?.[1] });
     return { as, call, chatCopy, fleetConfig, sessions, token, mark, page: async (who: { headers: Record<string, string> }) => { const r = await call("GET", "/ui", who.headers); return { ...r, ...mark(r.text) }; } };
@@ -175,27 +144,22 @@ describe("the page and the route", () => {
     const who = f.as(), before = (await f.page(who)).key; f.fleetConfig.web = { chat_copy: false }; expect((await f.page(who)).text).not.toContain("data-chat-copy");
     f.fleetConfig.web = {}; const after = (await f.page(who)).key; expect(after).toBeTruthy(); expect(after).not.toBe(before);                      // copies from before can't be read again
   });
-  it("turned off: the page says so and has no key; turned on again, the answer brings it", async () => {
-    const f = await fixture(), who = f.as(), other = f.as(), key = (await f.page(who)).key;
-    expect(JSON.parse((await f.call("GET", "/ui/chat-copy", who.headers)).text)).toEqual({ offered: true, on: true, scope: "sign-in" });
-    const off = await f.call("POST", "/ui/chat-copy", who.headers, { on: false }); expect(JSON.parse(off.text)).toEqual({ offered: true, on: false, scope: "sign-in" });
-    const r = await f.page(who); expect([r.state, r.key]).toEqual(["off", undefined]); expect((await f.page(other)).state).toBe("on");
-    const on = await f.call("POST", "/ui/chat-copy", who.headers, { on: true }); expect(JSON.parse(on.text)).toMatchObject({ on: true, key }); expect(on.cache).toContain("no-store");
-    expect((await f.call("POST", "/ui/chat-copy", who.headers, { on: "yes" })).status).toBe(400); expect((await f.call("POST", "/ui/chat-copy", { ...who.headers, "x-agend-csrf": "" }, { on: false })).status).toBeGreaterThanOrEqual(400);
+  /** The same browser goes on: this request's cookies, with what the answer set. */
+  const after = (who: { headers: Record<string, string> }, set: string[]) => { const jar = new Map(who.headers.cookie!.split("; ").map((c) => c.split("=") as [string, string])); for (const c of set) { const [n, v] = c.split(";")[0]!.split("=") as [string, string]; if (/Max-Age=0/.test(c)) jar.delete(n); else jar.set(n, v); } who.headers.cookie = [...jar].map((c) => c.join("=")).join("; "); };
+  it("turned off: the answer and the next page say so, without a key, and the choice is kept for longer with every page; turned on again, the answer brings the key", async () => {
+    const f = await fixture(); for (const k of [{}, { link: "fixed" as const }]) {
+      const who = f.as(k), had = (await f.page(who)).key; expect(JSON.parse((await f.call("GET", "/ui/chat-copy", who.headers)).text)).toEqual({ offered: true, on: true });
+      const off = await f.call("POST", "/ui/chat-copy", who.headers, { on: false }); expect([off.status, JSON.parse(off.text)]).toEqual([200, { offered: true, on: false }]); expect(off.set).toHaveLength(1); after(who, off.set);
+      const r = await f.page(who); expect([r.state, r.key, r.set]).toEqual(["off", undefined, off.set]); expect(JSON.parse((await f.call("GET", "/ui/chat-copy", who.headers)).text)).toEqual({ offered: true, on: false }); expect((await f.page(f.as(k))).state).toBe("on");
+      const on = await f.call("POST", "/ui/chat-copy", who.headers, { on: true }); expect(JSON.parse(on.text)).toMatchObject({ offered: true, on: true, key: had }); expect(on.cache).toContain("no-store"); after(who, on.set); expect((await f.page(who)).state).toBe("on");
+    }
+    const who = f.as(); expect((await f.call("POST", "/ui/chat-copy", who.headers, { on: "yes" })).status).toBe(400); expect((await f.call("POST", "/ui/chat-copy", { ...who.headers, "x-agend-csrf": "" }, { on: false })).status).toBeGreaterThanOrEqual(400);
   });
-  it("turning it on that can't be saved: 500, and the next page is still without a key; off likewise stays on", async () => {
-    const dir = scratch(); let full = false; const f = await fixture({}, new ChatCopyKeys({ dataDir: dir, write: (...a) => { if (full) throw new Error("ENOSPC"); atomicWriteFileSync(...a); } })), who = f.as();
-    expect((await f.call("POST", "/ui/chat-copy", who.headers, { on: false })).status).toBe(200); full = true; const failed = await f.call("POST", "/ui/chat-copy", who.headers, { on: true }); expect(failed.status).toBe(500); expect(failed.text).not.toContain('"key"');
-    let r = await f.page(who); expect([r.state, r.key]).toEqual(["off", undefined]); full = false; expect((await f.call("POST", "/ui/chat-copy", who.headers, { on: true })).status).toBe(200);
-    full = true; expect((await f.call("POST", "/ui/chat-copy", who.headers, { on: false })).status).toBe(500); r = await f.page(who); expect(r.state).toBe("on");
-    f.chatCopy.renew(); r = await f.page(who); expect(r.status).toBe(200); expect(r.text).not.toContain("data-chat-copy");                         // no key can be saved: a page without one
-  });
-  it("no room for the choice: 500, and it is still on; while the choices can't be read: not offered, no key on the page, nothing turned back on", async () => {
-    const dir = scratch(), who = (i: number) => i.toString(16).padStart(64, "0"); writeFileSync(join(dir, CHAT_COPY_FILE), JSON.stringify({ version: 1, off: Array.from({ length: CHAT_COPY_OFF_MAX }, (_, i) => ({ who: who(i), at: 1 })) })); let bad = false;
-    const f = await fixture({}, new ChatCopyKeys({ dataDir: dir })), me = f.as(), no = await f.call("POST", "/ui/chat-copy", me.headers, { on: false }); expect([no.status, JSON.parse(no.text)]).toEqual([500, { error: "chat_copy_not_saved" }]); expect((await f.page(me)).state).toBe("on");
-    const g = await fixture({}, new ChatCopyKeys({ dataDir: scratch() })), them = g.as(); await g.call("POST", "/ui/chat-copy", them.headers, { on: false }); const store = g.chatCopy as any, path = store.path; store.unread = true; store.read = (p: string) => { if (bad) throw Object.assign(new Error("EIO"), { code: "EIO" }); return readFileSync(p, "utf8"); }; bad = true;
-    const text = readFileSync(path, "utf8"), page = await g.page(them); expect(page.status).toBe(200); expect(page.text).not.toContain("data-chat-copy"); expect(JSON.parse((await g.call("GET", "/ui/chat-copy", them.headers)).text)).toEqual({ offered: false, on: false }); expect((await g.call("POST", "/ui/chat-copy", them.headers, { on: true })).status).toBe(403);
-    expect(readFileSync(path, "utf8")).toBe(text); bad = false; expect((await g.page(them)).state).toBe("off");
+  it("a refused choice says so and changes nothing: never 'on' for someone who asked for off, nor a key for a choice that wasn't made", async () => {
+    let full = false; const f = await fixture({}, new ChatCopyKeys({ dataDir: scratch(), write: (...a) => { if (full) throw new Error("ENOSPC"); atomicWriteFileSync(...a); } })), who = f.as({}, { adapterId: "discord", userId: "u1" });
+    who.headers.cookie += `; agend_chat_copy_off=${Array.from({ length: CHAT_COPY_OFF_MAX }, (_, i) => i.toString(16).padStart(16, "0")).join(".")}`; const no = await f.call("POST", "/ui/chat-copy", who.headers, { on: false }); expect([no.status, JSON.parse(no.text), no.set]).toEqual([500, { error: "chat_copy_not_saved" }, []]);
+    const other = f.as(); after(other, (await f.call("POST", "/ui/chat-copy", other.headers, { on: false })).set); full = true; f.chatCopy.renew(); const still = await f.call("POST", "/ui/chat-copy", other.headers, { on: true }); expect([still.status, still.set]).toEqual([500, []]); expect(still.text).not.toContain('"key"'); expect((await f.page(other)).state).toBe("off");
+    const third = await f.page(f.as()); expect(third.status).toBe(200); expect(third.text).not.toContain("data-chat-copy");                         // no key can be saved: a page without one
   });
   it("an ended sign-in gets nothing", async () => {
     const f = await fixture(), who = f.as(); expect((await f.page(who)).key).toBeTruthy(); f.sessions.revokeAll(); expect((await f.call("GET", "/ui", who.headers)).text).not.toContain("data-chat-copy");

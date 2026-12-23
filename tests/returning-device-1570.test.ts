@@ -364,36 +364,30 @@ describe("⑤ /dashboard revoke and token rotation end every device", () => {
   });
 });
 
-describe("M-5444: a new sign-in on the same browser replaces its device and keeps what was chosen for it", () => {
+describe("M-5444: a chat copy turned off stays off in that browser, whoever signs in there", () => {
+  type Browser = Map<string, string>;
+  const keep = (b: Browser, set: string | string[] | undefined) => { for (const c of ([] as string[]).concat(set ?? [])) { const [n, v] = c.split(";")[0]!.split("=") as [string, string]; if (/Max-Age=0/.test(c)) b.delete(n); else b.set(n, v); } };
+  const header = (b: Browser) => [...b].map((c) => c.join("=")).join("; ");
+  /** A full sign-in with a code delivered to `user`, in this browser. */
+  async function visit(h: ReturnType<typeof rig>, b: Browser, user = "admin") { const r = await h.call("/auth/login", "POST", { body: { code: await h.dashboardCode("local", user) }, cookie: header(b) || undefined }); expect(r.status).toBe(200); keep(b, r.cookies); }
   /** GET or POST /ui/chat-copy through the real handler, with this FleetManager as its context. */
-  async function choice(h: ReturnType<typeof rig>, cookie: string, on?: boolean) {
-    const session = /agend_session_[0-9a-f]{16}=([^;]+)/.exec(cookie)![1]!, method = on === undefined ? "GET" : "POST"; let body = "";
-    const req = Object.assign(new EventEmitter(), { method, url: "/ui/chat-copy", socket: { remoteAddress: "127.0.0.1" }, destroy: vi.fn(), headers: { host: LOCAL_HOST, cookie, "user-agent": UA, ...(on === undefined ? {} : { origin: LOCAL_ORIGIN, "content-type": "application/json", "x-agend-csrf": csrfTokenFor(session) }) } });
-    const res = { destroyed: false, headersSent: false, setHeader: () => {}, writeHead: () => {}, end: (text = "") => { body = String(text); }, destroy: vi.fn(), on: () => {}, once: () => {} };
-    expect(handleWebRequest(req as never, res as never, new URL("/ui/chat-copy", LOCAL_ORIGIN), h.fm as unknown as WebApiContext)).toBe(true);
-    if (on !== undefined) { req.emit("data", Buffer.from(JSON.stringify({ on }))); req.emit("end"); }
-    await flush(); await vi.advanceTimersByTimeAsync(0); await flush(); return JSON.parse(body) as { offered: boolean; on: boolean; scope: string };
+  async function choice(h: ReturnType<typeof rig>, b: Browser, on?: boolean) {
+    const session = /agend_session_[0-9a-f]{16}=([^;]+)/.exec(header(b))![1]!, method = on === undefined ? "GET" : "POST", out: Record<string, any> = {}; let body = "";
+    const req = Object.assign(new EventEmitter(), { method, url: "/ui/chat-copy", socket: { remoteAddress: "127.0.0.1" }, destroy: vi.fn(), headers: { host: LOCAL_HOST, cookie: header(b), "user-agent": UA, ...(on === undefined ? {} : { origin: LOCAL_ORIGIN, "content-type": "application/json", "x-agend-csrf": csrfTokenFor(session) }) } });
+    const res = { destroyed: false, headersSent: false, setHeader: (k: string, v: unknown) => { out[k] = v; }, writeHead: () => {}, end: (text = "") => { body = String(text); }, destroy: vi.fn(), on: () => {}, once: () => {} };
+    expect(handleWebRequest(req as never, res as never, new URL("/ui/chat-copy", LOCAL_ORIGIN), h.fm as unknown as WebApiContext)).toBe(true); if (on !== undefined) { req.emit("data", Buffer.from(JSON.stringify({ on }))); req.emit("end"); }
+    await flush(); await vi.advanceTimersByTimeAsync(0); await flush(); keep(b, out["Set-Cookie"]); return JSON.parse(body) as { offered: boolean; on: boolean };
   }
-  /** One full sign-in with a code delivered to `user`; the browser's cookies after it. */
-  async function visit(h: ReturnType<typeof rig>, cookie = "", user = "admin") {
-    const r = await h.call("/auth/login", "POST", { body: { code: await h.dashboardCode("local", user) }, cookie: cookie || undefined }); expect(r.status).toBe(200);
-    return r.cookies.map((c) => c.split(";")[0]).join("; ");
-  }
-  it("two real sign-ins: another device cookie, the copy still off; turned on, a third finds it on", async () => {
-    const h = rig(), first = await visit(h); expect(await choice(h, first, false)).toMatchObject({ on: false, scope: "device" });
-    const second = await visit(h, first), device = (c: string) => /agend_device_[0-9a-f]{16}=([^;]+)/.exec(c)![1]; expect(device(second)).not.toBe(device(first)); expect(await choice(h, second)).toEqual({ offered: true, on: false, scope: "device" });
-    expect((await choice(h, second, true)).on).toBe(true); expect((await choice(h, await visit(h, second))).on).toBe(true);
+  const OFF = { offered: true, on: false }, ON = { offered: true, on: true };
+  it("the same person again, after someone else, after a guest, after every device was forgotten; and only for them", async () => {
+    const h = rig(), b: Browser = new Map(); await visit(h, b); expect(await choice(h, b)).toEqual(ON); expect(await choice(h, b, false)).toEqual(OFF); await visit(h, b); expect(await choice(h, b)).toEqual(OFF);
+    await visit(h, b, "admin2"); expect(await choice(h, b)).toEqual(ON); await visit(h, b); expect(await choice(h, b)).toEqual(OFF);
+    const [name] = [...b.keys()].filter((n) => n.startsWith("agend_device_")); b.set(name!, h.s.rememberGuestDevice({ adapterId: "owner", userId: "alice" }, { surface: "local", label: "Firefox" })!); await visit(h, b); expect(await choice(h, b)).toEqual(OFF);
+    h.s.revokeWebSessions(); await visit(h, b); expect(await choice(h, b)).toEqual(OFF); expect(await choice(h, b, true)).toMatchObject(ON); await visit(h, b); expect(await choice(h, b)).toEqual(ON);
+    const elsewhere: Browser = new Map(); await choice(h, b, false); await visit(h, elsewhere); expect(await choice(h, elsewhere)).toEqual(ON);
   });
-  it("another account on this browser, or this account on another browser, has its own", async () => {
-    const h = rig(), mine = await visit(h); await choice(h, mine, false); expect(await choice(h, await visit(h, mine, "admin2"))).toMatchObject({ on: true, scope: "device" }); expect(await choice(h, await visit(h))).toMatchObject({ on: true, scope: "device" });
-  });
-  it("a browser that signs in often keeps three places, so it never pushes another one out; a restart knows the line", () => {
-    const dir = mkdtempSync(join(tmpdir(), "agend-line-")), token = "c".repeat(48), epoch = tokenEpoch(token), input = { surface: "local" as const, label: "x", tokenEpoch: epoch, webToken: token }, who = { adapterId: "o", userId: "admin", chatId: "G" } as never;
-    try {
-      let now = 0; const make = () => new ReturningDevices({ dataDir: dir, now: () => ++now }), devices = make(), phone = devices.remember(who, input); let desk = devices.remember(who, input), before = ""; const line = devices.verify(desk, token, epoch)!.idHash;
-      for (let i = 0; i < 40; i++) { before = desk; desk = devices.remember(who, { ...input, previous: [devices.verify(desk, token, epoch)!] }); }
-      expect([!!devices.verify(phone, token, epoch), !!devices.verify(before, token, epoch), devices.size]).toEqual([true, true, 4]); expect(make().verify(desk, token, epoch)!.line).toBe(line);
-    } finally { rmSync(dir, { recursive: true, force: true }); }
+  it("after the web token was rotated too", async () => {
+    const h = rig(), b: Browser = new Map(); await visit(h, b); await choice(h, b, false); rotateWebToken(h.dir); await vi.advanceTimersByTimeAsync(5_000); await visit(h, b); expect(await choice(h, b)).toEqual(OFF);
   });
 });
 
