@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 const old = await vi.hoisted(async () => {
   const { execFileSync } = await import("node:child_process"); const { mkdirSync } = await import("node:fs");
   const dir = `${process.cwd()}/.artifacts/old-old-0-hub-m5430.test`; mkdirSync(dir, { recursive: true });
-  execFileSync("bash", ["-c", `git archive v2.4.0-beta.31 src package.json | tar -x -C "${dir}"`]); return dir;
+  execFileSync("bash", ["-c", `git archive v2.4.0-beta.31 src launcher package.json | tar -x -C "${dir}"`]); return dir;
 });
 vi.mock("../src/hub/server.js", async () => await import(/* @vite-ignore */ `${old}/src/hub/server.ts`));
 import { hubRig } from "./helpers/hub-rig.js";
