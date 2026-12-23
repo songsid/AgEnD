@@ -77,7 +77,8 @@ $rows=foreach($p in ([wmisearcher]'SELECT ProcessId,ParentProcessId,Name,Command
   const ran = spawnSync(powershell, ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")],
     { encoding: "utf8", timeout: 60_000, maxBuffer: 32 * 1024 * 1024, windowsHide: true });
   if (ran.status !== 0) throw new Error(`the process list failed: ${ran.error?.code ?? ran.status}`);
-  return JSON.parse(ran.stdout);
+  // Not the parser's own message: it quotes the text, and the text holds command lines.
+  try { return JSON.parse(ran.stdout); } catch { throw new Error("the process list could not be read"); }
 }
 const mib = bytes => Math.round(bytes / 1024 / 1024 * 10) / 10;
 
