@@ -101,7 +101,7 @@ describe("M-4806 the external-agent (Orca) card on My AI apps", () => {
     expect(shownLines(pg)).toEqual([install, "herdr agent list", `agendhub-bridge login --driver herdr ${at} --agent "Helper=<pane ID or name>"`, `agendhub-bridge run --driver herdr ${at}`]);
     expect(card(pg).querySelectorAll(".hub-bridge-windows")).toHaveLength(0); expect(card(pg).textContent).not.toContain("orchestration");
     // The room manager's step is the last one for every kind.
-    for (const kind of apps.BRIDGE_KINDS) { await pick(pg, kind); expect(card(pg).querySelectorAll(".hub-bridge-steps > li")).toHaveLength(5); expect(card(pg).querySelector(".hub-bridge-steps").lastElementChild.className).toBe("hub-bridge-room"); }
+    for (const kind of apps.BRIDGE_KINDS) { await pick(pg, kind); const steps = [...card(pg).querySelectorAll(".hub-bridge-steps > li")] as any[]; expect(steps).toHaveLength(5); expect(steps.at(-1).getAttribute("class")).toBe("hub-bridge-room"); }
   });
 
   it("#5877: the commands are the bridge's own: its README has them, and its command line takes every option", () => {
