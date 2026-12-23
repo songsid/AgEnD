@@ -57,6 +57,8 @@ type ExecutionFleetContext = FleetContext & {
   getInstanceExecutionState?(instanceName: string): "idle" | "working" | "stuck" | null;
   /** The running launch's own steer capability (CliBackend.supportsSteer, #1405); undefined when it has none to give. */
   instanceLaunchSupportsSteer?(instanceName: string): boolean | undefined;
+  /** The instance runs over ACP: it has no terminal, so what is typed into a pane is answered, not sent. */
+  instanceRunsAcp?(instanceName: string): boolean;
 };
 
 /** Sanitize a directory name into a valid instance name. Keeps Unicode letters (incl. CJK). */
@@ -1043,10 +1045,17 @@ export class TopicCommands {
     // `/raw <text>` is pasted into the CLI as typed, with no [user:] envelope (daemon.ts): it is CLI input, so only
     // the owning bot's fleet admin may send it (#754 audit). An admin's falls through to delivery unchanged.
     if (command === "raw") {
-      if (this.ctx.isFleetAdmin(msg.userId, msg.adapterId)) return false;
       const adapter = this.getReplyAdapter(msg);
-      if (adapter) await adapter.sendText(msg.chatId, t("permission.denied"), { threadId: msg.threadId });
-      return true;
+      if (!this.ctx.isFleetAdmin(msg.userId, msg.adapterId)) {
+        if (adapter) await adapter.sendText(msg.chatId, t("permission.denied"), { threadId: msg.threadId });
+        return true;
+      }
+      // An ACP agent has no terminal to type into: `/raw` would reach it as a question.
+      if (this.runsAcp(instanceName)) {
+        if (adapter) await adapter.sendText(msg.chatId, t("acp.unsupported_command", "/raw", instanceName), { threadId: msg.threadId });
+        return true;
+      }
+      return false;
     }
 
     if (command !== "ctx") return false;
@@ -1071,6 +1080,8 @@ export class TopicCommands {
       return t(`${action}.failed`, instanceName, (err as Error).message);
     }
   }
+
+  private runsAcp(instanceName: string): boolean { return this.ctx.instanceRunsAcp?.(instanceName) === true; }
 
   /** Resolve the effective backend name for fleet or classic instances. */
   private effectiveBackend(instanceName: string): string {
@@ -1176,6 +1187,7 @@ export class TopicCommands {
    * the command reached the pane (`raw_paste_written`). A write the IPC refuses is not sent.
    */
   compactInstance(instanceName: string, instructions?: string, notify?: () => string | null): { sent: boolean; text: string } {
+    if (this.runsAcp(instanceName)) return { sent: false, text: t("acp.unsupported_command", "/compact", instanceName) };
     const ipc = this.ctx.instanceIpcClients.get(instanceName);
     if (ipc?.connected) {
       const classicBackend = this.ctx.classicChannels?.getChannelIdByInstance(instanceName)
@@ -1216,6 +1228,7 @@ export class TopicCommands {
 
   /** Whether the instance backend exposes a verified full-reset command. */
   supportsClear(instanceName: string): boolean {
+    if (this.runsAcp(instanceName)) return false;
     return clearCommandForBackend(this.effectiveBackend(instanceName)) !== null;
   }
 
@@ -1239,8 +1252,11 @@ export class TopicCommands {
     msg: Pick<InboundMessage, "chatId" | "messageId" | "username" | "userId" | "threadId" | "adapterId" | "source" | "humanOrigin" | "humanOriginalBody"> & { webGuest?: boolean },
   ): string {
     const backend = this.effectiveBackend(instanceName);
+    // ACP defines no mid-turn input, and an ACP agent's turn is never cut short for another message: `/steer` is handed over like any
+    // message, the runner queues it behind the running turn, and the reply says so.
+    const acp = this.runsAcp(instanceName);
     const launchSupportsSteer = this.ctx.instanceLaunchSupportsSteer?.(instanceName);
-    if (!instanceSupportsSteer(backend, launchSupportsSteer)) {
+    if (!acp && !instanceSupportsSteer(backend, launchSupportsSteer)) {
       // A backend that answers per launch (kiro, #1405) can steer, just not as this instance runs now.
       return launchSupportsSteer === false ? t("steer.unsupported_launch", backend) : t("steer.unsupported", backend);
     }
@@ -1265,6 +1281,7 @@ export class TopicCommands {
       ? this.ctx.sendHumanControl(instanceName, payload, msg.humanOrigin, msg.humanOriginalBody ?? content)
       : ipc.send(payload) !== false;
     if (!sent) return t("steer.not_connected");
+    if (acp) return t(["working", "stuck"].includes(this.ctx.getInstanceExecutionState?.(instanceName) ?? "") ? "steer.queued_acp" : "steer.idle_acp", instanceName);
     return t("steer.sent", instanceName);
   }
 
@@ -1307,6 +1324,7 @@ export class TopicCommands {
 
   /** sendClear, saying whether the command was handed to the daemon (board 003648ac: the web chat's card then leaves). */
   clearInstance(instanceName: string): { sent: boolean; text: string } {
+    if (this.runsAcp(instanceName)) return { sent: false, text: t("acp.unsupported_command", "/clear", instanceName) };
     const backend = this.effectiveBackend(instanceName);
     const cmd = clearCommandForBackend(backend);
     if (!cmd) return { sent: false, text: t("clear.unsupported") };
@@ -1326,6 +1344,7 @@ export class TopicCommands {
 
   /** Send a backend-appropriate session-save command to a fleet-topic instance. */
   async sendSave(instanceName: string, filename: string): Promise<string> {
+    if (this.runsAcp(instanceName)) return t("acp.unsupported_command", "/save", instanceName);
     const classicBackend = this.ctx.classicChannels?.getChannelIdByInstance(instanceName)
       ? this.ctx.classicChannels.getBackendByInstance(instanceName, this.ctx.fleetConfig?.defaults?.backend)
       : undefined;

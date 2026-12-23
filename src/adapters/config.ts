@@ -9,21 +9,40 @@ export function runtimeProblem(value: unknown): string | null {
 }
 
 /** The adapters `cli_adapter` may name. An id is added together with the code that implements it. */
-export type CliAdapterId = "tmux";
+export type CliAdapterId = "tmux" | "acp";
 
 /** Adapters a `cli_adapter` value may name. */
-export const SUPPORTED_CLI_ADAPTERS: readonly CliAdapterId[] = ["tmux"];
+export const SUPPORTED_CLI_ADAPTERS: readonly CliAdapterId[] = ["tmux", "acp"];
+
+/**
+ * Which backends each adapter may run (design §2.1). `tmux` runs every backend, so it is not listed. A backend that
+ * is not listed for an adapter is refused at config load, never at launch.
+ */
+export const ADAPTER_BACKENDS: Readonly<Record<Exclude<CliAdapterId, "tmux">, readonly string[]>> = {
+  acp: ["grok", "antigravity"],
+};
+
+/** The adapters the UI may offer for `backend` (always starts with `tmux`). */
+export function adaptersForBackend(backend: string): CliAdapterId[] {
+  return SUPPORTED_CLI_ADAPTERS.filter(id => id === "tmux" || ADAPTER_BACKENDS[id].includes(backend));
+}
 
 /**
  * Why a `cli_adapter` value is refused, or null when it is acceptable. Absent (or null) means `tmux`.
  * One rule for the config validator, the loader and `selectAdapter`. `backend` is the instance's effective backend;
- * `tmux` runs every backend, so it is not consulted yet (an adapter that runs only some backends will judge it here).
+ * without one only `tmux` is acceptable (a structured adapter always runs one specific CLI).
  */
-export function cliAdapterProblem(value: unknown, _backend?: string): string | null {
+export function cliAdapterProblem(value: unknown, backend?: string): string | null {
   if (value === undefined || value === null) return null;
   if (typeof value !== "string") return "must be a string";
   if (value === "tmux") return null;
-  return `"${value}" is not supported yet (use "tmux", or leave it unset for the default)`;
+  if (!(SUPPORTED_CLI_ADAPTERS as readonly string[]).includes(value)) {
+    return `"${value}" is not supported yet (use "tmux", or "acp" for ${ADAPTER_BACKENDS.acp.join(" / ")}; leave it unset for the default)`;
+  }
+  const allowed = ADAPTER_BACKENDS[value as Exclude<CliAdapterId, "tmux">];
+  if (backend === undefined) return `"${value}" is not supported yet without a backend (it is set per instance, for ${allowed.join(" / ")})`;
+  if (!allowed.includes(backend)) return `"${value}" is not supported yet for backend "${backend}" (only ${allowed.join(" / ")})`;
+  return null;
 }
 
 /**
@@ -39,9 +58,21 @@ export function windowsAdapterProblem(inst: { cli_adapter?: unknown }): { key: "
 }
 
 /**
+ * Why an `acp` instance cannot start on its configured account, or null. Only the CLI's own sign-in runs over ACP in this release: a
+ * named account (`backend_options.<backend>.credential_profile`) is refused, never run on the default sign-in instead.
+ */
+export function acpAccountProblem(config: { cli_adapter?: unknown; backend_options?: unknown }, backend: string): string | null {
+  if (config.cli_adapter !== "acp") return null;
+  const options = config.backend_options && typeof config.backend_options === "object" ? (config.backend_options as Record<string, unknown>)[backend] : undefined;
+  const profile = options && typeof options === "object" ? (options as { credential_profile?: unknown }).credential_profile : undefined;
+  return profile === undefined ? null
+    : `"acp" runs ${backend} on its own sign-in only; backend_options.${backend}.credential_profile is not supported over ACP yet (remove it, or use "tmux")`;
+}
+
+/**
  * What `cli_adapter` becomes when an agent's Runtime or CLI is switched (`config` is the new configuration, runtime and backend
  * already set). A Windows agent never takes one, and a backend that cannot run it drops it, so the agent goes back to the
- * terminal / native way of running. `skipPermissions` is not touched.
+ * terminal / native way of running; a backend that can still run it (grok ↔ antigravity) keeps it. `skipPermissions` is not touched.
  */
 export function adapterAfterRuntimeChange<T extends { cli_adapter?: unknown; runtime?: unknown; backend?: unknown }>(config: T, defaultBackend?: string): T {
   if (config.cli_adapter === undefined || config.cli_adapter === null) return config;

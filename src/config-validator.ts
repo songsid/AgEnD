@@ -24,7 +24,7 @@ import { dashboardAccessProblem } from "./dashboard-permissions.js";
 import { validWindowsAgentId, validWindowsDirectory } from "./windows-cli-worker.js";
 import { isNativeProviderId, nativeProvider } from "./windows-cli-providers.js";
 import { linuxMode, linuxSelection } from "./linux-runtime-config.js";
-import { cliAdapterProblem, runtimeProblem, windowsAdapterProblem } from "./adapters/config.js";
+import { acpAccountProblem, cliAdapterProblem, runtimeProblem, windowsAdapterProblem } from "./adapters/config.js";
 import { updatesProblems } from "./update-settings.js";
 import { connectorConfigProblems } from "./connector-registry.js";
 import { reportingLines } from "./reporting-lines.js";
@@ -740,6 +740,11 @@ export function validateFleetConfig(config: unknown, opts: { rooms?: Iterable<st
       if (problem) err(`instances.${name}.backend`, problem);
       const adapterProblem = cliAdapterProblem(inst.cli_adapter, (typeof inst.backend === "string" ? inst.backend : undefined) ?? (isObj(config.defaults) && typeof config.defaults.backend === "string" ? config.defaults.backend : undefined) ?? "claude-code");
       if (adapterProblem) err(`instances.${name}.cli_adapter`, adapterProblem);
+      else {
+        const instBackend = (typeof inst.backend === "string" ? inst.backend : undefined) ?? (isObj(config.defaults) && typeof config.defaults.backend === "string" ? config.defaults.backend : undefined) ?? "claude-code";
+        const accountProblem = acpAccountProblem(inst, instBackend);
+        if (accountProblem) err(`instances.${name}.cli_adapter`, accountProblem);
+      }
       if (inst.working_directory !== undefined && typeof inst.working_directory !== "string") {
         err(`instances.${name}.working_directory`, "must be a string path");
       }

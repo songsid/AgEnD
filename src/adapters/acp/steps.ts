@@ -248,6 +248,16 @@ export class AcpStepStore {
   }
 
   /** A permission step's outcome: its buttons are gone, `note` says what was chosen. */
+  /**
+   * What a waiting permission request's card says, read from its step: the title and subject the step already masked and bounded for the
+   * page (`stepBody`, `stepSubject`), never the CLI's raw tool data. Null when the step is not a permission request of this store.
+   */
+  permissionText(stepId: string): { title: string; subject?: string } | null {
+    const step = this.byId.get(stepId);
+    if (!step || step.kind !== "permission") return null;
+    return { title: step.body || step.tool || "", ...(step.subject ? { subject: step.subject } : {}) };
+  }
+
   resolvePermission(stepId: string, note: string): void {
     const step = this.byId.get(stepId);
     this.permissions.delete(stepId);
@@ -256,6 +266,21 @@ export class AcpStepStore {
     step.note = label(note, 80);
     delete step.options;
     this.put(step, true);
+  }
+
+  /** Retire every waiting permission step together (e.g. turn cancelled on the wire), before any listener can post a next card. */
+  cancelAllPermissions(note = "cancelled"): void {
+    const items = [...this.permissions.values()];
+    if (!items.length) return;
+    for (const info of items) this.permissions.delete(info.stepId);
+    for (const info of items) {
+      const step = this.byId.get(info.stepId);
+      if (!step || step.status !== "running") continue;
+      step.status = "interrupted";
+      step.note = label(note, 80);
+      delete step.options;
+      this.put(step, true);
+    }
   }
 
   private readonly autoIds = new Set<string>();
@@ -407,7 +432,12 @@ export class AcpStepStore {
     this.closeOpen();
     const tool = e.tool && typeof e.tool === "object" ? e.tool as Record<string, unknown> : {};
     const title = typeof tool.title === "string" ? tool.title : "tool";
-    const stepId = `perm-${idKey(e.requestId)}-${this.turn || "x"}-${++this.seq}`;
+    const seq = ++this.seq;
+    const rawStepId = `perm-${idKey(e.requestId)}-${this.turn || "x"}-${seq}`;
+    // Keep every generated step id within POST /ui/permission's 64-character limit (long request ids are digested).
+    const stepId = rawStepId.length <= 64
+      ? rawStepId
+      : `perm-h${createHash("sha256").update(`${e.requestId}\0${this.turn}\0${seq}`).digest("hex").slice(0, 24)}-${seq}`;
     const step: Mutable<LogStep> = { id: stepId, turn: this.turn, ts: this.now(), kind: "permission", status: "running", tool: toolLabel(toolNameOf(tool), tool.kind) };
     const cat = typeof tool.kind === "string" ? CAT[tool.kind] : undefined;
     if (cat) step.cat = cat;

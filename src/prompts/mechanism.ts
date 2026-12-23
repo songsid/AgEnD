@@ -664,6 +664,7 @@ export abstract class PromptMechanism {
         ...(e.assistFor ? { assistFor: e.assistFor } : {}),
         ...(e.web.view ? { view: e.web.view } : {}),
         ...(e.remoteCard?.policyRecourse ? { policyRecourse: true as const } : {}),
+        ...(e.remoteCard?.acpPermission ? { acpPermission: true as const } : {}),
       });
     }
     return out;

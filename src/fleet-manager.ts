@@ -579,8 +579,12 @@ import { redactSecrets } from "./tool-progress.js";
 import { idleGateTimeoutLog } from "./idle-gate-log.js";
 import { DEFAULT_STUCK_TIMEOUT_MS, INPUT_ROUTES, readLastInboundAt, type Daemon, type OwnSwitchOutcome } from "./daemon.js";
 import type { InstanceRunner } from "./adapters/types.js";
-import { cancelRunner, capabilitiesOf, processStatusOf, requestContextTmuxRunner, requestContextTmuxRunnerOrSkip } from "./adapters/registry.js";
+import { adapterOf, cancelRunner, capabilitiesOf, processStatusOf, requestContextTmuxRunner, requestContextTmuxRunnerOrSkip } from "./adapters/registry.js";
 import { adapterRefusal, UnsupportedAdapterError } from "./adapters/select.js";
+import type { AcpRunner } from "./adapters/acp/acp-runner.js";
+import { splitAcpModel } from "./adapters/acp/model-id.js";
+import { cliList, cliText } from "./adapters/acp/profiles.js";
+import { adapterAfterRuntimeChange } from "./adapters/config.js";
 import { CODEX_INLINE_MODEL_MIN, codexModelCommand } from "./backend/codex-model-switch.js";
 import { CLI_RUNTIME_SWITCH, type CliSwitchWant } from "./backend/cli-runtime-switch.js";
 import { readKiroLedger } from "./backend/kiro-engine-ledger.js";
@@ -1458,6 +1462,13 @@ interface RequestContextModes {
  publish(ready:()=>boolean):import("./request-context-installation.js").RequestContextInstallationState;
 }
 
+/**
+ * #3334: a CLI-owned dialog (its legacy `webOnly` marker) is answered only by the owning adapter's fleet admin, from chat as from the
+ * dashboard. An ACP permission card (`acpPermission`) is one: a non-admin's click is refused before anything reaches the CLI (#3731 review).
+ */
+export function remoteCardRequiresAdmin(card: RemoteCard): boolean {
+  return card.kind === "question" && card.webOnly === true;
+}
 
 /** M-4350: a human message's held-notes carry token (meta): read and removed before its receipt is made, never delivered.
  *  A module function, not a method: deliverToInstance is also run on stand-in objects (its tests, the facade). */
@@ -3288,6 +3299,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         if(before.backend!==target.backend)config.model_failover=[];
         for(const key of ["machine_id","native_agent_id","native_adapter","native_sandbox"] as const)delete config[key];
         if(!sameAccount)delete config.backend_options;
+        // #3731: an ACP agent keeps its mode only when the new CLI can run it too (grok ↔ antigravity); otherwise it is a terminal agent again.
+        adapterAfterRuntimeChange(config,this.fleetConfig?.defaults?.backend);
         return {config,discard:()=>{}};
       },
       closed:async(name,before)=>{
@@ -4799,6 +4812,33 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       this.needsYou?.poke();this.markStatusDirty();
     });
   }
+  /**
+   * Where a person can sign `backend` in on this host, for the "not signed in" message of an ACP instance (toast and Log).
+   * Follows #5809: name only sign-in paths that work for that CLI, using its UI product heading and Connect or Reconnect on the
+   * default account in Settings → AI accounts & keys (usable accounts show Reconnect even when ACP just rejected the login).
+   */
+  signInHint(backend: string, label: string): string {
+    let dashboard = false;
+    try { dashboard = this.backendSignInTargets().some(t => t.backend === backend && !t.profile && t.signIn); } catch { dashboard = false; }
+    const product = hostFacts(backend, "usage")?.name ?? label;
+    if (dashboard) {
+      return `Press Connect or Reconnect on the default ${product} account in Settings → AI accounts & keys, then restart the instance.`;
+    }
+    const flow = LOGIN_FLOWS[backend];
+    const chatSignsIn = !!flow && flow.remoteLogin !== "unsupported";
+    const structured = chatSignsIn ? null : hostFacts(backend, "structuredSignIn");
+    const cmd = flow?.command ?? label;
+    if (structured) {
+      const binary = hostFacts(backend, "install")?.binary ?? label;
+      const min = structured.minVersion ? ` to ${structured.minVersion} or newer` : "";
+      return `If the default ${product} account in Settings → AI accounts & keys has a Connect or Reconnect button, press it. If not, update ${binary}${min}, or sign in on the host with \`${cmd}\`, then restart the instance.`;
+    }
+    if (chatSignsIn) {
+      return `The dashboard cannot connect ${product} on this host. Sign in with \`/login ${backend}\` in a chat channel, or from a terminal (open the View tab of a terminal-mode (tmux) agent that runs ${label}, or run \`${cmd}\` on the host), then restart the instance.`;
+    }
+    return `The dashboard cannot connect ${product} on this host. Sign in on the host with \`${cmd}\`, then restart the instance.`;
+  }
+
   nativePanePinnedSession(name:string):string|null{
     const config=this.fleetConfig?.instances[name];if(!isNativePaneInstance(config)||!config.native_agent_id)return null;
     const agent=windowsAgentsFor(this,this.runtimeWindowsExecutor()).get(config.native_agent_id);
@@ -5659,6 +5699,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (this.shuttingDown || !config) return false;
     // Windows agents run through their own runtime, which has no pre-input hook: not a P1 representative.
     if (isNativeExecInstance(config)) return false;
+    // An agent that runs over ACP has no Hub question path yet (no contact window, no answer-only policy, no reply route): it takes no
+    // Hub question rather than one without those limits (#3731 review, must-fix 1). Refused before anything is written or opened.
+    if (this.instanceRunsAcp(input.agent)) { this.logger.info({ agent: input.agent }, "Hub question not delivered: the agent runs over ACP"); return false; }
     const consent = input.sharingConsent;
     const readView = () => consent ? this.hubMemberExposures()?.sharingPolicy?.(input.agent) : null;
     const view = readView();
@@ -12777,6 +12820,16 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   /** #1218: GET /ui/steps — an instance's steps, read on demand (null: no such instance). */
   logSteps(name: string, q: LogQuery): Promise<LogAnswer | null> { return this.log.steps(name, q); }
+
+  /**
+   * #3731: POST /ui/permission — a fleet admin answers an ACP instance's waiting permission request, named by the step id AgEnD gave it
+   * (never the agent's JSON-RPC id). Null: applied; else why it was not.
+   */
+  answerAcpPermission(name: string, stepId: string, decision: "allow" | "deny" | "cancel"): string | null {
+    const runner = this.lifecycle.daemons.get(name);
+    if (!runner || adapterOf(runner)?.id !== "acp") return `"${name}" is not running over ACP`;
+    return (runner as unknown as AcpRunner).answerPermissionByUser(stepId, decision);
+  }
   private subagentReader = new SubagentService(name => this.lifecycle.daemons.get(name)?.subagentSource() ?? null);
   subagentRuns(name: string) { return this.subagentReader.read(name); }
 
@@ -14583,7 +14636,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       }
       const filename = data.options?.filename as string;
       if (!SAVE_FILENAME_RE.test(filename ?? "")) { await data.respond(t("filename.invalid")); return; }
-      this.pasteRawToClassicInstance(name, `/chat load ${filename}`);
+      if (!this.pasteRawToClassicInstance(name, `/chat load ${filename}`)) { await data.respond(this.instanceRunsAcp(name) ? this.acpUnsupported(name, "/load") : t("compact.not_connected")); return; }
       await data.respond(t("save.sent", `/chat load ${filename}`, name));
     } else if (data.command === "model") {
       await this.handleModelSlash(data, adapterId);
@@ -21743,7 +21796,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           const backend = this.classicChannels.getBackendByInstance(saveName, this.fleetConfig?.defaults?.backend);
           const cmd = saveCommandForBackend(backend, filename);
           if (!cmd) { await msgAdapter?.sendText(chatId, t("save.unsupported")); return; }
-          this.pasteRawToClassicInstance(saveName, cmd);
+          if (!this.pasteRawToClassicInstance(saveName, cmd)) {
+            await msgAdapter?.sendText(chatId, this.instanceRunsAcp(saveName) ? this.acpUnsupported(saveName, "/save") : t("save.not_connected"));
+            return;
+          }
           await msgAdapter?.sendText(chatId, t("save.sent", cmd, saveName));
           return;
         }
@@ -27719,7 +27775,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     chatId: string,
     threadId?: string,
   ): Promise<string | null> {
-    if (!this.topicCommands.supportsClear(instanceName)) return t("clear.unsupported");
+    if (!this.topicCommands.supportsClear(instanceName)) return this.instanceRunsAcp(instanceName) ? this.acpUnsupported(instanceName, "/clear") : t("clear.unsupported");
 
     const adapterId = adapter.id;
     if (!adapterId) return t("clear.prompt_unavailable");
@@ -28774,7 +28830,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       pauseWake: (instance, action) => this.topicCommands.runPauseWake(instance, action),
       save: (instance, filename) => this.topicCommands.sendSave(instance, filename),
       clearAsk: (instance) => {
-        if (!this.topicCommands.supportsClear(instance)) return { refused: t("clear.unsupported") };
+        if (!this.topicCommands.supportsClear(instance)) return { refused: this.instanceRunsAcp(instance) ? this.acpUnsupported(instance, "/clear") : t("clear.unsupported") };
         const fence = this.clearTargetFence(instance);
         if (!fence) return { refused: t("clear.not_connected") };
         const now = performance.now();
@@ -29230,11 +29286,14 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // #3334: CLI-owned dialogs also reach chat fleets. Their legacy webOnly marker now requires the owning
     // adapter's fleet admin to answer; ordinary agent questions retain their existing conversation authority.
     this.retireRemoteCard(instanceName, null, t("card.answered_in_pane"));
-    const requiresAdmin = card.kind === "question" && card.webOnly === true;
+    const requiresAdmin = remoteCardRequiresAdmin(card);
     // Classic rooms may include people outside the fleet. Keep their generic parked notice; the full CLI dialog
     // and its approval live only on the existing admin dashboard, never in that room or an assumed-private General.
     const privateDashboard = requiresAdmin && this.classicChannels?.getChannelIdByInstance(instanceName) !== undefined;
-    const place = privateDashboard ? { adapter: WEB_ONLY_PROMPT_SINK, adapterId: "web", chatId: "web" } : this.remoteCardPlace(instanceName);
+    // An ACP agent's permission request with no chat place of its own (a sub-topic child on a chat fleet has no topic: its chat is its web
+    // sub-chat) is put to the dashboard, where Needs you lists it under the child: never the parent's group, and never left unanswerable.
+    const place = privateDashboard ? { adapter: WEB_ONLY_PROMPT_SINK, adapterId: "web", chatId: "web" } : this.remoteCardPlace(instanceName)
+      ?? (card.kind === "question" && card.acpPermission ? { adapter: WEB_ONLY_PROMPT_SINK, adapterId: "web", chatId: "web" } : null);
     if (!place) {
       this.logger.warn({ instanceName }, "A card is waiting on screen but the instance has no place to post it — the parked notice stands");
       return;
@@ -29251,10 +29310,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const nonce = await this.postNonceButtonPrompt({
       prefix: REMOTE_CARD_CALLBACK_PREFIX, alertType: "interactive_prompt", instanceName, ...place,
       message: prompt.message, choices: prompt.choices, webInput: prompt.webInput, ...(prompt.view ? { view: prompt.view } : {}),
-      expiredText: t("card.expired", instanceName), timeoutMs: REMOTE_CARD_TIMEOUT_MS,
+      expiredText: t(card.kind === "question" && card.acpPermission ? "card.permission_expired" : "card.expired", instanceName), timeoutMs: REMOTE_CARD_TIMEOUT_MS,
       extra: { remoteCard: { identity: card.identity, kind: card.kind, options: shown.kind === "question" ? shown.options.map(o => ({ n: o.n, title: o.title })) : [],
         requiresAdmin, ownerAdapterId: this.getInstanceAdapterId(instanceName), humanOnly: card.kind === "question" && card.humanOnly === true,
-        ...(card.kind === "question" && card.policyRecourse ? { policyRecourse: true as const } : {}) } },
+        ...(card.kind === "question" && card.policyRecourse ? { policyRecourse: true as const } : {}),
+        ...(card.kind === "question" && card.acpPermission ? { acpPermission: true as const } : {}) } },
     });
     if (nonce) this.remoteCardPosts.set(instanceName, nonce);
   }
@@ -29424,6 +29484,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       : this.routing.resolve(data.channelId);
     if (!target) {
       await data.respond(t("classic.no_agent_start"));
+      return;
+    }
+    // An ACP agent has no terminal to type a save command into.
+    if (this.instanceRunsAcp(target.name)) {
+      await data.respond(this.acpUnsupported(target.name, "/save"));
       return;
     }
     const filename = (data.options?.filename as string) ?? "";
@@ -34252,7 +34317,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    */
   private runRuntimeModelSwitch(instanceName: string, model: string): Promise<OwnSwitchOutcome> {
     const ipc = this.instanceIpcClients.get(instanceName);
-    if (!ipc) return Promise.resolve({ outcome: "not_sent" });
+    if (!ipc || this.instanceRunsAcp(instanceName)) return Promise.resolve({ outcome: "not_sent" });
     const id = `switch-${randomUUID()}`;
     return new Promise(resolve => {
       const timer = setTimeout(() => { this.runtimeSwitchWaiters.delete(id); resolve({ outcome: "not_confirmed" }); }, RUNTIME_SWITCH_RESULT_MS);
@@ -34424,14 +34489,67 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return { known, names: [...aliases, ...api.filter(id => !id.endsWith("[1m]")).slice(0, 12)] };
   }
 
-  private pasteRawToClassicInstance(instanceName: string, text: string): void {
+  /**
+   * Whether the instance runs over ACP (a running one by the adapter it was built with; one that is not running by its
+   * configuration). An ACP instance has no terminal: everything the fleet does by typing into a pane (`raw_paste`, keys) is
+   * answered for it instead of being sent, because an ACP agent reads whatever arrives as a prompt.
+   */
+  instanceRunsAcp(instanceName: string): boolean {
+    const runner = this.lifecycle?.daemons.get(instanceName);
+    if (runner) return adapterOf(runner)?.id === "acp";
+    const inst = this.fleetConfig?.instances[instanceName];
+    return (inst?.cli_adapter ?? this.fleetConfig?.defaults?.cli_adapter) === "acp";
+  }
+
+  /** The running instance's ACP runner, or null (not ACP, or not running). */
+  private acpRunnerOf(instanceName: string): AcpRunner | null {
+    const runner = this.daemons.get(instanceName);
+    return runner && adapterOf(runner)?.id === "acp" ? runner as unknown as AcpRunner : null;
+  }
+
+  /**
+   * #3731: a person's message whose ACP turn an earlier daemon began and never finished (kill -9, OOM, a reboot): its reply may be lost. A web
+   * message gets a status line in its chat naming it (its time and the start of its words); a chat platform's message gets a reply in its own chat and thread (else the instance's
+   * topic). AgEnD's own words only.
+   */
+  noticeInterruptedTurn(instanceName: string, m: { chatId: string; messageId: string; threadId?: string; adapterId?: string; ts?: string; startedAt: number }): void {
+    const when = m.ts && Number.isFinite(Date.parse(m.ts)) ? Date.parse(m.ts) : m.startedAt;
+    const at = new Date(when).toISOString().slice(11, 16) + " UTC";
+    const text = t("acp.turn_interrupted", this.shownInstanceName(instanceName), at);
+    if (isWebMessageId(m.messageId)) {
+      // A restart keeps the row but not its web message id: found by its own timestamp then.
+      const row = this.webChatHistory.findByMessageId(instanceName, m.messageId)
+        ?? (m.ts ? this.webChatHistory.list(instanceName).find(r => r.role === "user" && r.ts === m.ts) : undefined);
+      // A status line carries no reply link in the web chat: it names the message by its time and the start of the person's own words.
+      const quoted = row ? t("acp.turn_interrupted_quoted", this.shownInstanceName(instanceName), at, webChatReplyRef(row).text) : text;
+      this.emitSseEvent("message", { instance: instanceName, role: "status", sender: "AgEnD", text: quoted, ts: new Date().toISOString() });
+      return;
+    }
+    const adapter = (m.adapterId ? this.worlds.get(m.adapterId)?.adapter : undefined) ?? this.getAdapterForInstance(instanceName) ?? undefined;
+    if (!adapter || !m.chatId) { this.notifyInstanceTopic(instanceName, text); return; }
+    void adapter.sendText(m.chatId, text, { ...(m.threadId ? { threadId: m.threadId } : {}), replyTo: m.messageId })
+      .catch(() => this.notifyInstanceTopic(instanceName, text));
+  }
+
+  /** The reply for a terminal-only operation asked of an ACP instance. */
+  private acpUnsupported(instanceName: string, operation: string): string {
+    return t("acp.unsupported_command", operation, this.shownInstanceName(instanceName));
+  }
+
+  /** Types `text` into a classic instance's pane. False when it was not sent (no IPC, or the instance runs over ACP and has no pane). */
+  private pasteRawToClassicInstance(instanceName: string, text: string): boolean {
+    if (this.instanceRunsAcp(instanceName)) {
+      this.logger.warn({ instanceName, text: text.slice(0, 60) }, "Raw paste not sent: the instance runs over ACP and has no terminal");
+      return false;
+    }
     const ipc = this.instanceIpcClients.get(instanceName);
     if (!ipc) {
       this.logger.warn({ instanceName }, "Cannot paste raw: IPC not connected");
-      return;
+      return false;
     }
     ipc.send({ type: "raw_paste", content: text });
     this.logger.info({ instanceName, text: text.slice(0, 100) }, "Raw paste sent to classic instance");
+    return true;
   }
 
   /** Resolve the backend name configured for an instance (fleet or classic). */
@@ -35593,6 +35711,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (opts?.current && !opts.current()) return t("menu.instance_replaced", this.shownInstanceName(instanceName));
     if (isWindowsInstance(this.fleetConfig?.instances[instanceName])) return t("effort.unsupported", this.backendNameForInstance(instanceName));
     const level = requested.trim().toLowerCase();
+    // An ACP agent has no pane to type `/effort` into: its effort is a session setting, set through the protocol.
+    if (this.instanceRunsAcp(instanceName)) return this.applyAcpSetting(instanceName, "effort", level);
     const backendName = this.backendNameForInstance(instanceName);
     let strategy: "runtime" | "restart" | "unsupported" = "unsupported";
     let supported: string[] = [];
@@ -35744,6 +35864,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       });
       return t("model.restart_success",instanceName,model);
     }
+    // An ACP agent has no pane to type `/model` into: its model is a session setting, set through the protocol.
+    if (this.instanceRunsAcp(instanceName)) return this.applyAcpSetting(instanceName, "model", model);
     const backendName = this.backendNameForInstance(instanceName);
     let strategy: "runtime" | "restart" = "restart";
     try {
@@ -35817,6 +35939,44 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     await this.restartSingleInstance(instanceName, { ownerCurrent: opts?.current });
     return `${warn}${t("model.restart_success", instanceName, model)}${this.effortSuffix(instanceName)}`;
   }
+
+  /**
+   * `/effort` and `/model` for an instance that runs over ACP: the agent's own session setting (`session/set_config_option`),
+   * which needs neither a pane nor a restart. A running agent answers with the values it takes; one it does not take is refused
+   * with that list and nothing is saved. The value is saved for the next start either way (the runner applies it at each start).
+   */
+  private async applyAcpSetting(instanceName: string, kind: "effort" | "model", requested: string): Promise<string> {
+    const runner = this.acpRunnerOf(instanceName);
+    const live = runner ? runner.sessionSettingValues(kind) : [];
+    const backendName = this.backendNameForInstance(instanceName);
+    let value = requested;
+    let warn = "";
+    if (kind === "effort") {
+      const canonical = FleetManager.EFFORT_LEVELS as readonly string[];
+      if (!canonical.includes(value)) return t("effort.unknown", value, canonical.join(", "));
+      const offered = live.length ? [...live] : this.effortLevelsFor(instanceName);
+      if (!offered.length) return t("effort.unsupported", backendName);
+      const applied = FleetManager.clampEffort(value, offered);
+      if (!applied) return t("effort.no_canonical", backendName);
+      if (applied !== value) warn = t("effort.clamped", applied, value, backendName);
+      value = applied;
+    } else if (live.length && !splitAcpModel(value, live)) {
+      return t("model.unknown_name", value, cliList(live));
+    }
+    if (runner) {
+      const result = await runner.setSessionSetting(kind, value);
+      if (!result.ok) {
+        return `${warn}${t("acp.setting_failed", this.shownInstanceName(instanceName), kind === "effort" ? "effort" : "model", value, cliText(result.message))}${result.accepted.length ? ` ${t("acp.setting_offered", cliList(result.accepted))}` : ""}`;
+      }
+    }
+    const saved = kind === "effort"
+      ? (() => { const inst = this.fleetConfig?.instances[instanceName]; if (!inst) return false; (inst as { effort?: string }).effort = value; this.saveFleetConfig(); return true; })()
+      : this.persistInstanceModel(instanceName, value);
+    if (!saved) return `${warn}${t("model.persist_failed", instanceName)}`;
+    if (!runner) return `${warn}${t("acp.setting_saved", this.shownInstanceName(instanceName), kind === "effort" ? "effort" : "model", value)}`;
+    return `${warn}${t(kind === "effort" ? "effort.runtime_success" : "model.runtime_success", instanceName, value)}`;
+  }
+
 
   /** Save an instance's model (fleet.yaml, or its ClassicBot channel). False when neither holds it. */
   private persistInstanceModel(instanceName: string, model: string): boolean {
