@@ -9,7 +9,7 @@ import type { Strings } from "./strings.js";
 
 export interface BrowserRow {
   agent: string;
-  /** What the row shows for the agent: what the person called it, or its name when it has no other. */
+  /** What the row shows for the agent: the name it was given with its own name beside it, or its own name alone (`agentLabel`). */
   label: string;
   state: BrowserState;
   stateText: string;
@@ -118,9 +118,15 @@ export function browsersToTurnOff(state: FleetState, listed: readonly string[], 
  * proven the fleet (not a state that is still shown from an earlier look), and the fleet to be the one the person
  * chose to use.
  */
-/** What a person reads for an agent: what they called it, or its name. */
+/**
+ * What a person reads for an agent: the name it was given, with the agent's own name beside it. The given name
+ * (`display_name`) can be changed, also at the agent's own request, so by itself it does not say which agent this is;
+ * the agent's own name cannot be changed. A Windows agent's own name is `windows-<id>`: its first part is shown.
+ */
 export function agentLabel(agent: string, labels: Readonly<Record<string, string>>): string {
-  return Object.hasOwn(labels, agent) ? labels[agent]! : agent;
+  if (!Object.hasOwn(labels, agent)) return agent;
+  const own = /^(windows-[0-9a-f]{8})-[0-9a-f-]{27}$/.exec(agent)?.[1] ?? agent;
+  return `${labels[agent]!} (${own})`;
 }
 
 /** The agents a browser may be on for: the fleet's, without those that get none (`facts`). */

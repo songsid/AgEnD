@@ -201,7 +201,8 @@ and from the person's own browser, and it is **off until a person turns it on**.
     resolved first): it could write its own file. Two agents whose names differ only in capital letters get none
     either: on Windows the two are one folder.
   - A Windows agent's own name is `windows-<id>`, so its folder is plain letters whatever the person called it. The
-    panel and the On question show the name the person gave (`display_name`). Agents of other kinds whose names
+    panel and the On question show the given name (`display_name`) with the agent's own name beside it, as in
+    "小幫手 (windows-0a1b2c3d)": the given name can be changed, also at the agent's own request, the other cannot. Agents of other kinds whose names
     hold letters a folder cannot safely be made from are not listed; the panel says how many, and that they get no
     browser.
 - **Everywhere else, by hand:** start that agent's Playwright MCP with `--config <that file>`. The file's content is

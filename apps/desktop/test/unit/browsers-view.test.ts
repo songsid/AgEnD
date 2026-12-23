@@ -188,9 +188,13 @@ test("S-467: a Windows agent that gets no browser is shown with the reason and w
 test("S-467: a row shows what the person called the agent; the agent's own name stays what the page sends back", () => {
   const id = "windows-0a1b2c3d-1111-2222-3333-444455556666";
   const rows = browsersView("running", [off(id), off("scout"), off("constructor")], en, true, true, {}, { [id]: "小幫手" }).rows;
-  assert.deepEqual(rows.map(row => [row.agent, row.label]), [[id, "小幫手"], ["scout", "scout"], ["constructor", "constructor"]]);
-  assert.equal(agentLabel(id, { [id]: "小幫手" }), "小幫手");
+  assert.deepEqual(rows.map(row => [row.agent, row.label]), [[id, "小幫手 (windows-0a1b2c3d)"], ["scout", "scout"], ["constructor", "constructor"]]);
   assert.equal(agentLabel("scout", {}), "scout");
+  // The given name can be changed, also at the agent's own request; the agent's own name cannot. So a name that
+  // reads as another agent, or as something else in the question, still shows which agent it is.
+  assert.equal(agentLabel(id, { [id]: "every agent" }), "every agent (windows-0a1b2c3d)");
+  assert.equal(agentLabel("scout", { scout: "mapper" }), "mapper (scout)");
+  assert.equal(en.browsers.confirmTitle.replace("{agent}", () => agentLabel(id, { [id]: "小幫手" })), "Let 小幫手 (windows-0a1b2c3d) use its own browser?");
 });
 
 test("agents whose name cannot be a folder's name are not listed, and the panel says how many and that they get no browser", () => {
