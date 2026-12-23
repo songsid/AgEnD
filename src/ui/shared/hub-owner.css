@@ -69,6 +69,14 @@
 @media (max-width: 899px), (pointer: coarse) {
   .hub-fleet-update .btn, .hub-fleet-update-all .btn { min-width: var(--tap); min-height: var(--tap); }
 }
+/* M-5328: a Fleet's shared agents. On a phone the whole name has its own line (names often differ only at the end), then
+   the tag and Stop sharing. */
+@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
+  .hub-fleet-agents .s-row.hub-row { flex-wrap: wrap; }
+  .hub-fleet-agents .hub-row > .hub-row-text { flex: 1 1 100%; }
+  .hub-fleet-agents .hub-row-text strong { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+  .hub-fleet-agents .hub-row > .btn { margin-inline-start: auto; }
+}
 /* §2.3: the older-Fleet banner — its words, and Close beside them (never on a line of its own). */
 .hub-versions-banner { display: flex; align-items: flex-start; gap: var(--s-2); }
 .hub-versions-banner > span { flex: 1 1 auto; min-width: 0; }
