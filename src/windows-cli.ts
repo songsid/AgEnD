@@ -1,4 +1,4 @@
-import { validateNativeBrowserRequest, type NativeBrowserRequest } from "./agent-browser-link.js";
+import { agentBrowserDetection, validateNativeBrowserRequest, type NativeBrowserRequest } from "./agent-browser-link.js";
 import {nativeExecInputRequestDigest,validateNativeExecInputClaim,validateNativeExecInputProof,type NativeExecInputClaim,type NativeExecInputProof} from "./native-exec-input.js";
 /** Opt-in, single-task Windows CLI bridge. The existing Linux fleet remains unchanged. */
 import { localWindowsCliEnabled, remoteRuntimeEnabled } from "./runtime-switches.js";
@@ -327,12 +327,12 @@ export class WindowsCliBridge {
     if (!detected.runnable) throw new Error(detected.reason || "This Windows CLI could not run at the last detection; detect again after fixing it");
     if (options.mcp && !detected.supports?.mcp) throw new Error("Update this Windows CLI and detect it again to use scoped AgEnD MCP tools");
     // S-467: the browser's other tools are denied by name, which needs a flag of the CLI, and the worker adds that
-    // flag whenever a browser is attached. So a browser is attached only when the last detection SAID that this
-    // Claude Code's help names the flag. A detection that said no, and one kept from before this was looked at
-    // (which says nothing), give no browser: a CLI without the flag would otherwise refuse the whole message. The
-    // message itself runs as always, with AgEnD's own tools. Nothing is probed here: the person presses Detect again
-    // (the desktop app's panel says so for such an agent).
-    if (options.browser && detected.supports?.denyTools !== true) { const { browser: _noBrowser, ...rest } = options; options = rest; }
+    // flag whenever a browser is attached. So a browser is attached only when the kept detection says "yes" to it
+    // (`agentBrowserDetection`: one reading, which the desktop app's panel uses too, so the panel offers On exactly
+    // where this line attaches). Any other answer gives no browser: a CLI without the flag would otherwise refuse
+    // the whole message. The message itself runs as always, with AgEnD's own tools. Nothing is probed here: the
+    // person presses Detect again, and the panel says so for such an agent.
+    if (options.browser && agentBrowserDetection(this.cachedProbe) !== "yes") { const { browser: _noBrowser, ...rest } = options; options = rest; }
     if(options.answerOnly && (!["sandbox-unavailable","profile-unavailable"].includes(detected.personalStatus??"") || detected.answerOnlyStatus!=="ready"))throw Error("Answer only has not passed on this computer");
     if (input.sandbox === "read-only" && !detected.readOnlySupport) throw new Error("The installed Windows CLI cannot enforce the selected read-only policy");
     if (this.submitted.size >= 4096) throw new Error("Preview request limit reached; restart AgEnD before submitting new tasks");

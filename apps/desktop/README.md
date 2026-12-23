@@ -202,16 +202,16 @@ and from the person's own browser, and it is **off until a person turns it on**.
     are passed to Claude Code as denied by name (`--disallowedTools`), which takes them out of what the model is
     shown; anything on neither list is refused because this kind of run cannot ask and nothing else is named. The
     Windows run fails when the two lists together are not exactly what the pinned server offers (run 51392327861:
-    they are). AgEnD attaches a browser only when its last detection of this computer's CLIs said that Claude
-    Code's help names that flag. A detection that said no, and one kept from before this was looked at, give no
-    browser; the message runs as always. The panel reads that kept detection from AgEnD's home
-    (`windows-cli-inventory.json`) and shows such an agent without On, with what to do: press Detect again
-    (Settings → Runtime, the This PC card), or update Claude Code first. A file that is missing or cannot be
-    understood counts as "not checked yet", never as a yes. With a browser on, only AgEnD's own MCP
-    file counts for that message. **That a real Claude Code refuses a tool outside the list has not been shown in
-    any run:** the Windows check uses a stand-in. **A build in which an agent drives a browser goes in front of
-    nobody before a real, signed-in Claude Code has refused such a tool and the security review has given its
-    verdict on that head.**
+    they are).
+  - **Whether this computer's Claude Code can be given a browser is read from AgEnD's kept detection of the CLIs,
+    by one function that both sides use** (`agentBrowserDetection`, in the rule file the shell keeps a copy of).
+    AgEnD attaches a browser only on its "yes": Claude Code could run at the last detection, is not signed out,
+    and its help named every flag the browser needs. The panel offers On on the same "yes" and otherwise shows the
+    agent without On, with what to do: press Detect again (Settings → Runtime, the This PC card) when nothing is
+    said yet or the last check failed, update Claude Code when a check that worked did not find a flag, sign in
+    when it is signed out. A kept file that is missing, cannot be understood, or lacks a field of its envelope
+    counts as "not checked yet", never as a yes. **After an update to this version nothing is said yet, so Detect
+    again must be pressed once.** The message of an agent that gets no browser runs as always.
   - Before it attaches anything AgEnD asks the door once, without the secret. A file left by a shell that ended
     hard, with no door behind it, costs the agent nothing: the message runs without a browser.
   - An agent whose work folder is, contains or lies inside `<AgEnD home>/agent-browsers` gets no browser (links are

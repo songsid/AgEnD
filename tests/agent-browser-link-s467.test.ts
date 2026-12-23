@@ -5,14 +5,14 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:f
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { describe, expect, it } from "vitest";
-import { AGENT_BROWSER_DENIED_TOOLS, agentBrowserRefusal,
+import { AGENT_BROWSER_DENIED_TOOLS, agentBrowserDetection, agentBrowserRefusal,
   AGENT_BROWSER_CONTEXT, AGENT_BROWSER_CONTEXT_NOT_STARTED_BY_APP, AGENT_BROWSER_MCP_CLI_ENV, AGENT_BROWSER_TOOLS,
   agentBrowserCli, agentBrowserDoorAnswers, agentBrowserFile, agentBrowserForMessage, agentMayHaveBrowser, checkedPlaywrightConfig,
   agentBrowserDoorOrCancelled, agentBrowserSentenceText, foldersTouch, insideFolder, isAgentBrowserSentence, parseAgentBrowserFile, readAgentBrowserFile, realThroughAncestors, removeAgentBrowserOutput,
   validAgentBrowserName, validateNativeBrowserRequest, writeAgentBrowserCopy,
 } from "../src/agent-browser-link.js";
 import { buildNativeInvocation, nativeMcpServerConfig, type NativeBrowserLaunch, type NativeMcpLaunch } from "../src/windows-cli-providers.js";
-import { nativeCliEnvironment } from "../src/windows-cli-worker.js";
+import { nativeCliEnvironment, probeNativeClis } from "../src/windows-cli-worker.js";
 import { nativeInstanceName } from "../src/native-instance-registry.js";
 
 const ENDPOINT = `ws://127.0.0.1:41234/${"ab".repeat(16)}`;
@@ -384,6 +384,65 @@ describe("S-467: the worker's wait for the door, and its clean-up", () => {
       expect(removeAgentBrowserOutput(made.outputDir)).toBe(true);
       expect(readdirSync(temp)).toEqual(["playwright.json"]);
     } finally { rmSync(temp, { recursive: true, force: true }); }
+  });
+});
+
+describe("S-467: what the kept detection says about a browser for Claude Code: one reading, for AgEnD and for the panel", () => {
+  /** A Claude Code row as a detection writes it, with what a test changes in it. */
+  const row = (over: Record<string, unknown> = {}, supports: Record<string, unknown> = {}): Record<string, unknown> =>
+    ({ id: "claude-code", path: "C:\\claude.cmd", version: "2.1.355", authenticated: true, runnable: true, readOnlySupport: true, supports: { execution: true, resume: true, model: true, mcp: true, denyTools: true, ...supports }, models: [], ...over });
+  const kept = (rows: unknown[], over: Record<string, unknown> = {}): Record<string, unknown> => ({ home: "C:\\Users\\ann", probedAt: 1_800_000_000_000, clis: rows, ...over });
+  const says = (value: unknown) => agentBrowserDetection(value);
+
+  it("yes only for a Claude Code that could run, is not signed out, and whose help named every flag the browser needs", () => {
+    expect(says(kept([{ id: "codex", runnable: true, supports: { mcp: true } }, row()]))).toBe("yes");
+    // Not asked whether it is signed in (null) is not "signed out".
+    expect(says(kept([row({ authenticated: null })]))).toBe("yes");
+    expect(says(kept([row({ authenticated: false })]))).toBe("sign-in");
+    // Signed out comes first, whatever else the row says: the person signs in before anything else helps.
+    expect(says(kept([row({ authenticated: false, runnable: false }, { denyTools: false })]))).toBe("sign-in");
+    // Could not run at the last detection: its help or version gave nothing usable.
+    expect(says(kept([row({ runnable: false, reason: "The Windows CLI help check returned no usable output" }, { execution: false, mcp: false, denyTools: undefined })]))).toBe("check-failed");
+    for (const runnable of [undefined, null, "true", 1]) expect(says(kept([row({ runnable })])), String(runnable)).toBe("check-failed");
+    // It could run and its help was read, but a flag is missing.
+    expect(says(kept([row({}, { denyTools: false })]))).toBe("too-old");
+    expect(says(kept([row({}, { mcp: false })]))).toBe("too-old");
+    // It could run, but nothing is said about the flag: a detection from before it was looked at.
+    for (const denyTools of [undefined, null, "true", 1]) expect(says(kept([row({}, { denyTools })])), String(denyTools)).toBe("not-checked");
+    for (const supports of [undefined, null, "yes", 5]) expect(says(kept([row({ supports })])), String(supports)).toBe("not-checked");
+  });
+
+  it("not checked for anything that is not a detection as AgEnD keeps one: each field of the envelope, the row, another shape", () => {
+    // The envelope, as AgEnD checks it after a restart (it throws such a file away): each field left out or of another type.
+    for (const over of [{ home: undefined }, { probedAt: undefined }, { clis: undefined }, { home: 5 }, { probedAt: "1" }, { probedAt: null }, { clis: {} }, { clis: "claude-code" }])
+      expect(says(kept([row()], over)), JSON.stringify(over)).toBe("not-checked");
+    for (const other of [null, undefined, "", "yes", 5, true, [], [kept([row()])], {}]) expect(says(other), JSON.stringify(other)).toBe("not-checked");
+    // No row for Claude Code, or rows that are no rows.
+    expect(says(kept([]))).toBe("not-checked");
+    expect(says(kept([{ id: "codex", runnable: true, supports: { mcp: true, denyTools: true } }, null, "claude-code", 5]))).toBe("not-checked");
+    // The first row for Claude Code is the one that counts, as for AgEnD's own lookup.
+    expect(says(kept([row({ authenticated: false }), row()]))).toBe("sign-in");
+  });
+
+  it("real detections go through it: a help check that failed says nothing about the flag, also when part of the help came back", async () => {
+    const HELP = "Usage: claude --print --output-format --input-format --permission-prompts --permission-mode --tools --strict-mcp-config --mcp-config --allowedTools --setting-sources --settings --resume";
+    const detect = async (help: { ok: boolean; text: string }, signedIn = true): Promise<{ answer: string; supports: Record<string, unknown> }> => {
+      const found = await probeNativeClis({
+        find: async id => id === "claude-code" ? { path: "C:\\CLI\\claude.exe", command: "C:\\CLI\\claude.exe", args: [] } : null,
+        run: async (_entry, args) => args.includes("--version") ? { ok: true, text: "2.1.355 (Claude Code)" } : args.includes("status") ? { ok: true, text: JSON.stringify({ loggedIn: signedIn }) } : help,
+      });
+      // As AgEnD keeps it: the detection's own fields and the time it was made.
+      return { answer: says({ ...found, probedAt: 1_800_000_000_000 }), supports: found.clis.find(entry => entry.id === "claude-code")!.supports as Record<string, unknown> };
+    };
+    expect(await detect({ ok: true, text: `${HELP} --disallowedTools` })).toMatchObject({ answer: "yes", supports: { denyTools: true } });
+    expect(await detect({ ok: true, text: HELP })).toMatchObject({ answer: "too-old", supports: { denyTools: false } });
+    expect((await detect({ ok: true, text: `${HELP} --disallowedTools` }, false)).answer).toBe("sign-in");
+    // The help check failed (a timeout, a crash). Nothing came back, or only a part did, the flag's name among it.
+    for (const help of [{ ok: false, text: "" }, { ok: false, text: `${HELP} --disallowedTools` }, { ok: false, text: "--disallowedTools" }, { ok: true, text: "" }, { ok: true, text: "   " }]) {
+      const failed = await detect(help);
+      expect(failed.answer, JSON.stringify(help)).toBe("check-failed");
+      expect(Object.hasOwn(failed.supports, "denyTools"), JSON.stringify(help)).toBe(false);
+    }
   });
 });
 

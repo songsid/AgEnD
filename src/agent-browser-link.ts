@@ -53,6 +53,37 @@ export const AGENT_BROWSER_DENIED_TOOLS: readonly string[] = Object.freeze([
   "browser_network_request", "browser_find", "browser_resize", "browser_emulate_media",
 ]);
 
+/**
+ * What AgEnD's kept detection of this computer's CLIs says about giving Claude Code a browser. One reading for both
+ * sides: AgEnD attaches a browser only on "yes", and the desktop app's panel offers On only on "yes" and shows the
+ * other answers as what to do. So the panel cannot promise what AgEnD then withholds.
+ *   - "yes": Claude Code could run at the last detection, is not signed out, and its help named the flags the
+ *     browser needs (AgEnD's own tool flags, and `--disallowedTools` for the nine denied tools)
+ *   - "too-old": it could run, and its help was read, but a flag is missing. Only a check that worked says this
+ *   - "sign-in": it is signed out
+ *   - "check-failed": it could not run at the last detection for another reason (its help or version check gave
+ *     nothing usable, say). The person presses Detect again
+ *   - "not-checked": there is no answer to read: nothing kept, a kept thing of another shape, no row for Claude
+ *     Code, or a detection from before the flag was looked at. The person presses Detect again
+ * `detection` is the kept detection as an object: what AgEnD holds in memory, or the kept file's text parsed. Its
+ * envelope is checked as AgEnD checks it after a restart (the list, the home as text, the time as a number); a kept
+ * file AgEnD would throw away is "not-checked" here too.
+ */
+export type AgentBrowserDetection = "yes" | "too-old" | "sign-in" | "check-failed" | "not-checked";
+export function agentBrowserDetection(detection: unknown): AgentBrowserDetection {
+  const kept = typeof detection === "object" && detection !== null && !Array.isArray(detection) ? detection as { clis?: unknown; home?: unknown; probedAt?: unknown } : null;
+  if (kept === null || !Array.isArray(kept.clis) || typeof kept.home !== "string" || typeof kept.probedAt !== "number") return "not-checked";
+  const row = (kept.clis as unknown[]).find(entry => typeof entry === "object" && entry !== null && (entry as { id?: unknown }).id === "claude-code") as { authenticated?: unknown; runnable?: unknown; supports?: unknown } | undefined;
+  if (row === undefined) return "not-checked";
+  if (row.authenticated === false) return "sign-in";
+  if (row.runnable !== true) return "check-failed";
+  // A row that says nothing about what its CLI supports is no detection's row: nothing is read into it.
+  if (typeof row.supports !== "object" || row.supports === null) return "not-checked";
+  const supports = row.supports as { mcp?: unknown; denyTools?: unknown };
+  if (supports.mcp !== true || supports.denyTools === false) return "too-old";
+  return supports.denyTools === true ? "yes" : "not-checked";
+}
+
 /** Where a browser's door is, and what opens it. */
 export interface AgentBrowserLink { endpoint: string; authorization: string }
 /** What AgEnD hands its Windows worker for one message: the checked link, and the program to run. */

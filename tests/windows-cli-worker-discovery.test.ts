@@ -101,6 +101,13 @@ describe("native Windows CLI discovery", () => {
     const withFlag = await detect(`${HELP} --disallowedTools`), without = await detect(HELP);
     expect(withFlag.find(row => row.id === "claude-code")?.supports).toMatchObject({ mcp: true, denyTools: true });
     expect(without.find(row => row.id === "claude-code")?.supports).toMatchObject({ mcp: true, denyTools: false });
+    // A help check that failed says nothing about the flag, whatever part of the help came back: "too old" is never read from it.
+    const failed = (await probeNativeClis({
+      find: async id => id === "claude-code" ? executable(id) : null,
+      run: async (_entry, args) => args.includes("--version") ? { ok: true, text: "2.1.355 (Claude Code)" } : args.includes("status") ? { ok: true, text: JSON.stringify({ loggedIn: true }) } : { ok: false, text: `${HELP} --disallowedTools` },
+    })).clis.find(row => row.id === "claude-code")!;
+    expect(Object.hasOwn(failed.supports, "denyTools")).toBe(false);
+    expect(failed.runnable).toBe(false);
     // AgEnD's own tools do not depend on it: only the browser does.
     for (const rows of [withFlag, without]) for (const row of rows) if (row.id !== "claude-code") expect(Object.hasOwn(row.supports, "denyTools"), row.id).toBe(false);
   });

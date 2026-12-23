@@ -581,7 +581,9 @@ async function probeNativeCli(id: NativeCliId, options: NativeProbeOptions, incl
     ...base, path: executable.path, version: versionText,
     authenticated, readOnlySupport, supports: { ...base.supports, execution: base.supports.execution && compatible && versionAvailable,
       mcp:provider.supports.mcp === true && compatible && versionAvailable && (id === "codex" ? help.text.includes("--config") : ["--mcp-config","--strict-mcp-config","--allowedTools"].every(flag => help.text.includes(flag))),
-      ...(id === "claude-code" ? { denyTools: help.text.includes("--disallowedTools") } : {}) },
+      // Said only by a help check that worked: a check that failed or came back empty says nothing about the flag,
+      // and "this Claude Code is too old" must never be read from a check that did not happen.
+      ...(id === "claude-code" && help.ok && help.text.trim() ? { denyTools: help.text.includes("--disallowedTools") } : {}) },
     models, modelsSource: models.length ? id === "codex" ? "cli-cache" : id === "claude-code" ? "official-catalog" : "cli-list" : "unavailable",
     ...(identity ? { identity } : {}),
     runnable: versionAvailable && compatible && provider.supports.execution && authenticated !== false,

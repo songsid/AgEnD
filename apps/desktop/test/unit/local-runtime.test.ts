@@ -3,8 +3,8 @@ import { test } from "node:test";
 import type { LocalRuntimeConfig } from "../../src/config.js";
 import { RuntimeError, type FleetPresence } from "../../src/daemon-runtime.js";
 import { FLEET_IDENTITY_PATH, fleetIdentityProof } from "../../src/fleet-identity-proof.js";
-import { AGENT_BROWSER_MCP_CLI_ENV, agentBrowserForMessage } from "../../src/agent-browser-link.js";
-import { DEFAULT_HEALTH_PORT, LocalRuntime, NO_PROOF_ROUTE, REPAIR_AND_REOPEN, DETECTION_FILE, agentBrowserSnapshotFrom, agentNamesFrom, claudeCodeDeniesTools, healthPortFrom, isFleetStartCommandLine, type ExecResult, type LocalRuntimeDeps } from "../../src/local-runtime.js";
+import { AGENT_BROWSER_MCP_CLI_ENV, agentBrowserDetection, agentBrowserForMessage } from "../../src/agent-browser-link.js";
+import { DEFAULT_HEALTH_PORT, LocalRuntime, NO_PROOF_ROUTE, REPAIR_AND_REOPEN, DETECTION_FILE, agentBrowserSnapshotFrom, agentNamesFrom, browserDetectionFrom, healthPortFrom, isFleetStartCommandLine, type ExecResult, type LocalRuntimeDeps } from "../../src/local-runtime.js";
 import type { LoopbackResponse } from "../../src/loopback-http.js";
 
 const HOME = "/scratch/ag";
@@ -513,9 +513,14 @@ const WIN_HOME = "C:\\Users\\ann\\.agend";
 const served = (more = ""): string => `{ runtime: windows, backend: claude-code, native_sandbox: workspace-write, working_directory: 'C:\\Users\\ann\\work'${more} }`;
 /** Every place is where it says it is, unless a test says otherwise. */
 const asWritten = (path: string): string => path;
-/** AgEnD's kept detection, as far as the panel reads it: what it says about Claude Code and the flag the denied tools need. */
-const detected = (denyTools?: unknown): string => JSON.stringify({ home: "C:\\Users\\ann", probedAt: 1, clis: [{ id: "codex", supports: { execution: true } }, { id: "claude-code", supports: { execution: true, mcp: true, ...(denyTools === undefined ? {} : { denyTools }) } }] });
-const DETECTED_YES = detected(true);
+/**
+ * AgEnD's kept detection as it writes it: the envelope and one row per CLI. `row` changes Claude Code's row, `supports`
+ * what it supports, `envelope` the fields around the rows (undefined leaves a field out).
+ */
+const detected = (supports: Record<string, unknown> = {}, row: Record<string, unknown> = {}, envelope: Record<string, unknown> = {}): string => JSON.stringify({ home: "C:\\Users\\ann", probedAt: 1_800_000_000_000,
+  clis: [{ id: "codex", runnable: true, authenticated: true, supports: { execution: true, mcp: true } },
+    { id: "claude-code", path: "C:\\claude.cmd", version: "2.1.355", runnable: true, authenticated: true, supports: { execution: true, resume: true, model: true, mcp: true, denyTools: true, ...supports }, ...row }], ...envelope });
+const DETECTED_YES = detected();
 /**
  * This file's stand-in keeps its files under "/" paths, so a runtime made with it reads nothing on Windows (S-500).
  * The new checks that go through such a runtime are for the other systems until that is corrected; what they check
@@ -586,19 +591,31 @@ test("S-467: the app says 'automatic' only where AgEnD would give the browser: a
   }
 });
 
-test("S-467: the panel offers On only when AgEnD's kept detection says that Claude Code knows the flag; otherwise it says what to do, and never offers On by mistake", () => {
+test("S-467: the panel offers On only where AgEnD's own reading of its kept detection says yes; otherwise it says what to do, and never offers On by mistake", () => {
   const yaml = ["instances:", `  scout: ${served()}`, "  reader: { runtime: windows, backend: claude-code, native_sandbox: read-only, working_directory: 'C:\\Users\\ann\\work' }", "  linux: { backend: claude-code }", ""].join("\n");
   const scout = (detection: string | null): string => agentBrowserSnapshotFrom(yaml, WIN_HOME, asWritten, detection).facts.scout!;
   assert.equal(scout(DETECTED_YES), "automatic");
-  // The detection says no: Claude Code must be updated first.
-  assert.equal(scout(detected(false)), "cli-too-old");
-  // It says nothing: kept from before this was looked at, missing, or not to be understood. Never a yes.
-  const silent = [null, "", "{", "[]", "null", "5", JSON.stringify({ clis: 5 }), JSON.stringify({ clis: [] }), JSON.stringify({ clis: [{ id: "codex", supports: { denyTools: true } }] }),
-    detected(), detected("true"), detected(1), detected(null), JSON.stringify({ clis: [{ id: "claude-code" }] }), JSON.stringify({ clis: [{ id: "claude-code", supports: "yes" }] }), JSON.stringify({ clis: [null, { id: "claude-code", supports: null }] })];
+  // A check that worked did not find the flag the denied tools need, or the flags AgEnD's own tools need: update first.
+  assert.equal(scout(detected({ denyTools: false })), "cli-too-old");
+  assert.equal(scout(detected({ mcp: false })), "cli-too-old");
+  // Signed out: AgEnD would refuse the message itself, so the panel promises nothing and says what to do. Also when the flag is there.
+  assert.equal(scout(detected({}, { authenticated: false, runnable: false })), "sign-in");
+  // The last check failed (the help gave nothing usable, or only a part of it): the row could not run, and says nothing of the flag.
+  assert.equal(scout(detected({ execution: false, mcp: false, denyTools: undefined }, { runnable: false, authenticated: null, reason: "The Windows CLI help check returned no usable output" })), "detect-again");
+  assert.equal(scout(detected({ denyTools: true }, { runnable: false })), "detect-again", "a flag that came back in part of a failed check is no yes");
+  // Nothing is said: kept from before the flag was looked at, missing, or not to be understood. Never a yes.
+  const silent = [null, "", "{", "[]", "null", "5", JSON.stringify({ clis: 5 }), JSON.stringify({ clis: [] }), detected({ denyTools: undefined }), detected({ denyTools: "true" }), detected({ denyTools: 1 }), detected({ denyTools: null }),
+    detected({}, { id: "claude" }), detected({}, { supports: "yes" }), detected({}, { supports: null })];
   for (const detection of silent) assert.equal(scout(detection), "detect-again", String(detection));
-  assert.deepEqual([claudeCodeDeniesTools(DETECTED_YES), claudeCodeDeniesTools(detected(false)), claudeCodeDeniesTools(detected()), claudeCodeDeniesTools(null)], [true, false, null, null]);
+  // A kept file AgEnD itself throws away after a restart (a field of its envelope is missing or of another type) is no yes either.
+  for (const envelope of [{ home: undefined }, { probedAt: undefined }, { home: 5 }, { probedAt: "1800000000000" }, { clis: undefined }])
+    assert.equal(scout(detected({}, {}, envelope)), "detect-again", JSON.stringify(envelope));
+  // The reading is AgEnD's own function, of which the app keeps an identical copy: the panel's answer is that function's answer.
+  for (const detection of [DETECTED_YES, detected({ denyTools: false }), detected({}, { authenticated: false }), detected({}, { runnable: false }), detected({ denyTools: undefined }), detected({}, {}, { home: undefined })])
+    assert.equal(browserDetectionFrom(detection), agentBrowserDetection(JSON.parse(detection)));
+  assert.deepEqual([browserDetectionFrom(null), browserDetectionFrom("not json")], ["not-checked", "not-checked"]);
   // Only an agent that would otherwise get a browser is told so: the others keep their own reason, and a hand-connected one is as before.
-  for (const detection of [DETECTED_YES, detected(false), null]) {
+  for (const detection of [DETECTED_YES, detected({ denyTools: false }), null]) {
     const facts = agentBrowserSnapshotFrom(yaml, WIN_HOME, asWritten, detection).facts;
     assert.deepEqual([facts.reader, facts.linux], ["read-only", "manual"]);
   }
@@ -606,7 +623,8 @@ test("S-467: the panel offers On only when AgEnD's kept detection says that Clau
   if (STAND_IN_FILES_READABLE) {
     const files = (detection?: string): Record<string, string> => ({ "fleet.yaml": `health_port: 29411\n${yaml}`, ...(detection === undefined ? {} : { [DETECTION_FILE]: detection }) });
     assert.equal(runtimeWith(harness({ files: files(DETECTED_YES) })).agentBrowserSnapshot().facts.scout, "automatic");
-    assert.equal(runtimeWith(harness({ files: files(detected(false)) })).agentBrowserSnapshot().facts.scout, "cli-too-old");
+    assert.equal(runtimeWith(harness({ files: files(detected({ denyTools: false })) })).agentBrowserSnapshot().facts.scout, "cli-too-old");
+    assert.equal(runtimeWith(harness({ files: files(detected({}, { authenticated: false })) })).agentBrowserSnapshot().facts.scout, "sign-in");
     assert.equal(runtimeWith(harness({ files: files() })).agentBrowserSnapshot().facts.scout, "detect-again");
     assert.equal(runtimeWith(harness({ files: files("not json") })).agentBrowserSnapshot().facts.scout, "detect-again");
   }

@@ -127,7 +127,11 @@ test("Off while the browser is still starting: the browser is told to quit and i
       else r.helper.disconnect();
       const code = await r.exited;
       // When the helper is gone, so is the browser: it was told to quit, not left to notice a lost pipe.
-      assert.equal(isAlive(browserPid), false, `${how}: the browser outlived its helper`);
+      const gone = !isAlive(browserPid);
+      // Seen gone: its number is forgotten, so that the clean-up below never sends a signal to a number that by
+      // then could be another process's.
+      if (gone) browserPid = 0;
+      assert.equal(gone, true, `${how}: the browser outlived its helper`);
       assert.equal(existsSync(join(r.dataDir, "scout", "asked-to-quit")), true, `${how}: the browser was asked to quit`);
       assert.equal(existsSync(join(r.dataDir, "scout", "ended-by-signal")), false);
       assert.equal(code, 0);
