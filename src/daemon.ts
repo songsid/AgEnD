@@ -12973,11 +12973,13 @@ export class Daemon extends EventEmitter {
    * M-5386: the waits for an idle pane that follow one another without a delivery getting through. 12-23: AgEnD had lost
    * track of four agents' windows, each message waited up to 30 minutes, then the next, and only the log said so.
    */
-  private deliveryHold: { idle: { since: number; mono: number } | null; waits: number; told: boolean; gap: ReturnType<typeof setTimeout> | null } | null = null;
+  private deliveryHold: { idle: { since: number; mono: number } | null; waits: number; endedMono: number; told: boolean; gap: ReturnType<typeof setTimeout> | null } | null = null;
   /** The hold Needs you lists: since when this agent has sat idle with deliveries waiting; null while there is none to tell. */
   heldDeliveries(): { since: number } | null { const hold = this.deliveryHold; return hold?.told && hold.idle ? { since: hold.idle.since } : null; }
   private beginDeliveryHold(): NonNullable<typeof this.deliveryHold> {
-    const hold = this.deliveryHold ??= { idle: null, waits: 0, told: false, gap: null };
+    const last = this.deliveryHold;
+    if (last && last.waits === 0 && !last.told && performance.now() - last.endedMono > DELIVERY_HELD_GAP_MS) this.deliveryHold = null;
+    const hold = this.deliveryHold ??= { idle: null, waits: 0, endedMono: 0, told: false, gap: null };
     if (!hold.told) this.noteHoldIdle(hold);
     if (hold.gap) { clearTimeout(hold.gap); hold.gap = null; }
     hold.waits++;
@@ -13009,6 +13011,8 @@ export class Daemon extends EventEmitter {
     };
     if (delivered) { clear(); return; }
     if (hold.waits > 0) return;
+    hold.endedMono = performance.now();
+    if (!hold.told) return;   // nothing is listed, so nothing has to be taken back: the next wait sees how long ago this was
     hold.gap = setTimeout(() => { hold.gap = null; if (this.deliveryHold === hold && hold.waits === 0) clear(); }, DELIVERY_HELD_GAP_MS);
     hold.gap.unref?.();
   }

@@ -58,6 +58,18 @@ describe("an idle agent whose messages don't get through", () => {
     expect([d.heldDeliveries(), told]).toEqual([null, [true, false]]);
   });
 
+  it("waits that give up add up to the 10 minutes only when they follow each other; nothing is left behind by one alone", async () => {
+    for (const [gap, listed] of [[MIN, true], [3 * MIN, false]] as const) {
+      vi.setSystemTime(T0);
+      const { d, waits, wait } = agent(), before = vi.getTimerCount();
+      wait(); await pass(6 * MIN); waits[0]!.resolve(false); await pass(0);
+      expect(vi.getTimerCount(), "no timer after a wait nobody was told of").toBe(before);
+      await pass(gap); wait(); await pass(6 * MIN);
+      expect(d.heldDeliveries() !== null, `${gap / MIN} min apart`).toBe(listed);
+      waits[1]!.resolve(true); await pass(0);
+    }
+  });
+
   it("a wait that fails ends like one that gave up, and still fails for its caller", async () => {
     const { d, waits, wait } = agent();
     const p = wait(); await pass(11 * MIN);
