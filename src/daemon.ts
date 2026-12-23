@@ -7430,7 +7430,7 @@ export class Daemon extends EventEmitter {
         // M-5325: every such prompt opens in the same words, so one still on screen from an earlier interruption hides
         // this one's arrival when it scrolls out. The delivery's own id leads the text, as on any other delivery.
         const marker = `[agend-delivery-id:${delivery.deliveryId}]`, text = `${marker}\n${content}`;
-        const signature: SubmissionSignature = { value: marker.slice(1, -1), unique: true, takenMarker: marker };
+        const signature: SubmissionSignature = { value: marker.slice(1, -1), unique: true };
         const baseline = this.paneEvidence(pane, signature);
         const attempt = { ...delivery, contentSha256: deliveryContentDigest(content) };
         if (!this.beginDurableDelivery(attempt, evidence)) return;
