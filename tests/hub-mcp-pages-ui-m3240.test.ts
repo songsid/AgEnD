@@ -96,6 +96,7 @@ it.each(["en","zh-TW"])("#5877: the external-agents switch is always there, expl
  enabled.checked=false;fire(enabled,"change");await settle(5);expect([box().disabled,box().checked]).toEqual([true,false]);
  enabled.checked=true;fire(enabled,"change");await settle(5);fire(button(p,zh?"儲存":"Save"),"click");await settle(10);
  expect(client.saveAiAppsSettings).toHaveBeenCalledExactlyOnceWith("owned-scope",{gateway:true,revision:1,enabled:true,everyone:true,subjects:[]});
+ pages.pop();await p.unmount();p.restore();   // one page at a time
  const on=await mount("AiAppsAdminCard",language,{aiAppsSettings:vi.fn(async()=>({ok:true,gateway:true,revision:1,enabled:true,everyone:true,subjects:[]}))});
  expect(on.p.root.querySelector(".hub-external-steps a")!.getAttribute("href")).toBe("/ui/hub/exposures?section=ai-apps");
 });
