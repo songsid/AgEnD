@@ -1,3 +1,4 @@
+import { emptyOpenCodeComposer } from "./opencode-composer.js";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { execFileSync } from "node:child_process";
 import { execFile } from "../child-process.js";
@@ -200,6 +201,8 @@ export class OpenCodeBackend implements CliBackend {
 
     writeFileSync(configPath, JSON.stringify(oc, null, 2));
   }
+
+  emptyRecoveryInput(pane: string): boolean { return emptyOpenCodeComposer(pane); }
 
   getReadyPattern(): RegExp {
     return /Ask anything|ctrl\+p commands/m;

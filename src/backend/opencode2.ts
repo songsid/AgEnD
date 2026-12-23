@@ -1,3 +1,4 @@
+import { emptyOpenCodeComposer } from "./opencode-composer.js";
 import { randomBytes } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -241,6 +242,7 @@ export class OpenCode2Backend implements CliBackend {
     return rows.map(row => row.slice(5)).join("").replace(/\s/g, "") === wire.replace(/\s/g, "");
   }
 
+  emptyRecoveryInput(pane: string): boolean { return emptyOpenCodeComposer(pane); }
   getReadyPattern() { return openCode2Ready; }
   getBusyPattern() { return openCode2Busy; }
   getQuitCommand() { return "/quit"; }
