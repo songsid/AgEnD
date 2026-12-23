@@ -158,9 +158,10 @@ export class WorkingStateJournal {
       if (previous && comparable(previous.current) === comparable(snapshot)
         && !(boundary && previous.current.reason !== snapshot.reason)) return null;
       let prior = previous?.prior ?? null;
-      // Idle task metadata is still observable, but cannot hide later genuine
-      // work. Keep legacy-owned turns and the continuation-marker inheritance above.
-      if (prior && !hasInterruptedExecution(prior) && !prior.observation.turn && hasInterruptedExecution(snapshot)) prior = null;
+      // A prior that is no interruption (an idle agent with a card, or with a request it never answered) is only
+      // metadata: nothing recovers from it, so it cannot hide later genuine work (M-5325). The continuation marker it
+      // may carry was inherited above.
+      if (prior && !hasInterruptedExecution(prior) && hasInterruptedExecution(snapshot)) prior = null;
       if (!prior && previous?.current.managerBootId !== snapshot.managerBootId && previous && notable(previous.current)) prior = previous.current;
       if (!prior && boundary && notable(snapshot)) prior = snapshot;
       // A later graceful stop is authoritative: work that reached idle before

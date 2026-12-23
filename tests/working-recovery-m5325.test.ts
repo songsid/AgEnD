@@ -229,6 +229,50 @@ describe("one prompt per interruption", () => {
   });
 });
 
+describe("an earlier stop never hides a later interruption", () => {
+  const turn = (over = {}) => ({ generation: 1, deliveryId: null, correlationId: "c1", messageId: "m1", cancelled: false, completionDelivered: false, ...over });
+  // One fleet run on the same outbox file: what the fleet records, in order, handing on what it kept each time.
+  const run = (path: string | undefined, boot: string, steps: Array<[WorkingStateSnapshot["reason"], Partial<WorkingStateSnapshot["observation"]>, Partial<WorkingStateSnapshot>?]>) => {
+    const outbox = store(boot, path);
+    for (const [reason, over, top] of steps) {
+      const { managerBootId: _, ...s } = snap({ owner: { bootId: boot, spawnGeneration: 1, launchAttempt: 1, launchFenceEpoch: 0 }, ...over }, { reason, ...top });
+      const entry = outbox.observeWorkingState("worker", s);
+      if (entry?.prior) outbox.workingRecovery.discover("worker", entry.prior, boot);
+    }
+    return outbox;
+  };
+  const work = { lastInputId: "second", turn: turn({ generation: 2, messageId: "m2" }) };
+  it.each([
+    ["with a request it never answered", { executionState: "idle", turn: turn() }, {}],
+    ["with a cancelled request", { executionState: "working", turn: turn({ cancelled: true }) }, { totalReferences: 1 }],
+    ["with a card", { executionState: "idle" }, { totalReferences: 1 }],
+  ] as const)("an agent stopped %s, then cut off while working, still gets its one prompt", (_, stopped, top) => {
+    const path = run(undefined, "run-1", [["execution", { lastInputId: "first" }], ["before_stop", { lastInputId: "first", ...stopped }, top]]).path;
+    const second = run(path, "run-2", [["published", { executionState: "idle" }], ["execution", work], ["before_stop", work]]);
+    expect(second.getWorkingState("worker")?.prior?.observation).toMatchObject({ executionState: "working", lastInputId: "second" });
+    const third = run(path, "run-3", [["published", { executionState: "idle" }]]), episode = third.workingRecovery.get("worker")!;
+    expect(episode).toMatchObject({ outcome: "deferred", snapshot: { observation: { lastInputId: "second" } } });
+    expect(decide(episode.snapshot).outcome).toBe("ready");
+  });
+  it("a crash, with no stop recorded, is found the same way", () => {
+    const path = run(undefined, "run-1", [["before_stop", { executionState: "idle", turn: turn() }]]).path;
+    run(path, "run-2", [["published", { executionState: "idle" }], ["execution", work]]);
+    expect(run(path, "run-3", [["published", { executionState: "idle" }]]).workingRecovery.get("worker")?.snapshot.observation.lastInputId).toBe("second");
+  });
+  it("an agent that only ever stopped idle is told nothing", () => {
+    const idle = { executionState: "idle", turn: turn() } as const, path = run(undefined, "run-1", [["before_stop", idle]]).path;
+    run(path, "run-2", [["published", { executionState: "idle" }], ["before_stop", idle]]);
+    expect(run(path, "run-3", [["published", { executionState: "idle" }]]).workingRecovery.get("worker")).toBeNull();
+  });
+  it("an interruption nobody has dealt with yet is kept over a later one, and its continuation marker goes on", () => {
+    const path = run(undefined, "run-1", [["before_stop", { ...work, lastInputId: "first" }]]).path;
+    expect(run(path, "run-2", [["execution", work], ["before_stop", work]]).getWorkingState("worker")?.prior?.observation.lastInputId).toBe("first");
+    const marked = { sessionId: "s1", recoveryDeliveryId: "told-once" };
+    const other = run(undefined, "run-1", [["before_stop", { ...marked, executionState: "idle", turn: turn() }]]).path;
+    expect(run(other, "run-2", [["before_stop", { ...work, sessionId: "s1" }]]).getWorkingState("worker")?.prior?.observation.recoveryDeliveryId).toBe("told-once");
+  });
+});
+
 describe("#1209 hands over what it can't tell", () => {
   const resume = async (backendName: string) => {
     const f = daemonOn(backendName); f.d.pushChannelMessage = vi.fn(); f.d.lastSpawnAt = Date.now() - 60_000;
