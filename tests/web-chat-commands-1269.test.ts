@@ -58,7 +58,7 @@ describe("the chat's commands (the real page modules)", () => {
   const pages: AppPage[] = [];
   afterEach(async () => { for (const pg of pages.splice(0)) { await pg.unmount(); pg.restore(); } delete (globalThis as any).confirm; });
 
-  async function chatPage(instOver: Record<string, unknown> = {}) {
+  async function chatPage(instOver: Record<string, unknown> = {}, withToasts = false) {
     vi.resetModules();
     const harness = await import("./helpers/app-harness.js");
     const p = harness.page({ storage: { agend_tour_done: "1" } });       // no first-visit tour (its Esc comes first)
@@ -72,7 +72,8 @@ describe("the chat's commands (the real page modules)", () => {
     const timers: Array<{ fn: () => void; ms: number }> = [];
     panel.boot({ stream, boot: null, deps: { fetch: fx.fn, toast() {}, setTimeout: (fn: () => void, ms: number) => { timers.push({ fn, ms }); return timers.length; } } });
     stream.emit("status", { uptime: 1, instances: [inst("w", instOver)] });
-    await p.mount(harness.h("main", { id: "main" }, harness.h(panel.ChatPanel, { route: { panel: "chat", instance: "w" }, navKey: "chat|w" })));
+    await p.mount(harness.h("main", { id: "main" }, harness.h(panel.ChatPanel, { route: { panel: "chat", instance: "w" }, navKey: "chat|w" }),
+      withToasts ? harness.h((await import("/assets/ui-toast.js" as string)).Toasts) : null));
     await settle();
     const box = () => p.root.querySelector("#msgIn");
     const type = async (text: string) => { box().value = text; fire(box(), "input"); await settle(); };
@@ -203,6 +204,21 @@ describe("the chat's commands (the real page modules)", () => {
     expect(!!c.card()).toBe(false);
     await c.type("/ctx"); await c.key("Enter");                                        // the palette's own pick, exactly typed
     expect(c.commands().at(-1)!.body).toEqual({ instance: "w", command: "ctx" });
+  });
+
+  it.each([
+    ["an agent that runs once per message", {}, /runs once per message, so there is no open CLI/],
+    ["a persistent agent that takes no commands", { native_adapter: "pane", capabilities: { commands: false } }, /does not support this CLI command yet/],
+  ])("S-482: %s on Windows says why a command does not work; the draft stays and nothing is sent", async (_which, over, why) => {
+    const c = await chatPage({ runtime: "windows", context_pct: null, ...over }, true);
+    const said = () => [...c.p.root.querySelectorAll(".toasts .toast")].map((one: any) => one.textContent as string);
+    for (const [at, line] of ["/ctx", "/compact keep the notes", "/clear"].entries()) {
+      await c.type(line); await c.key("Enter");
+      expect(c.box().value).toBe(line);
+      expect(said()).toHaveLength(at + 1);
+      expect(said()[at]).toMatch(why);
+    }
+    expect(c.commands()).toEqual([]); expect(c.sends()).toEqual([]);
   });
 
   it("not a command: '/foo', '/raw …' and a command beside a file go as messages; '/btw' alone completes, it does not run", async () => {
