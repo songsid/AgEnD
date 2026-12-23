@@ -69,6 +69,36 @@ describe("M-5374: Settings while the server does not answer", () => {
     await all;
     expect(done.mock.calls[0]![0]).toMatchObject({ connections: [{ id: "dc" }], hostAlerts: { on: true }, providerOk: true, providerSecrets: [{ id: "key" }], fleetUp: true, version: "2.5.0" });
   });
+  /** Answers what is waiting for one path; everything else goes on waiting. */
+  const reply = async (path: string, r: Reply) => { const w = waiting.find((x) => x.path === path)!; waiting = waiting.filter((x) => x !== w); w.reply(r); await settle(15); };
+  const errorShown = () => [!!q("[data-settings-section] .error-state"), !!q("[data-settings-section] .sk-say")];
+  const open = async () => { await p.mount(h(settings.SettingsPanel, { route: { panel: "settings", section: "agents" }, navKey: "s|1|en" })); await settle(5); };
+  it("a config that can't be read is said at once, while another answer never comes", async () => {
+    const bad = settings.loadAll(lease); await settle(5); await reply("/api/settings/fleet/raw", { status: 503 });
+    expect(await bad).toEqual({ error: true }); expect(waiting.map((w) => w.path)).toContain("/api/profiles");
+    waiting = []; await open(); await reply("/api/settings/fleet/raw", { status: 503 }); expect(errorShown()).toEqual([true, false]);
+    await reply("/api/profiles", { throws: true }); expect(errorShown()).toEqual([true, false]);
+  });
+  it("a connection that drops shows the error with Retry, and Retry loads the page", async () => {
+    await open(); await reply("/api/profiles", { throws: true }); expect(errorShown()).toEqual([false, true]);
+    await reply("/api/settings/fleet/raw", { body: {} }); expect(errorShown()).toEqual([true, false]);
+    waiting = []; q("[data-settings-section] .error-state button").click(); await settle(5);
+    const answer = (path: string): Reply => ({ body: path.endsWith("/schema") ? { ...schema, host_alert_defaults: undefined, provider_secrets: false } : path === "/api/fleet" ? { instances: [], version: "2.5.0" } : {} });
+    await thaw(answer); await thaw(answer); expect(errorShown()).toEqual([false, false]);
+  });
+  it("a connection that drops after Settings closed changes nothing", async () => {
+    await open(); const late = waiting; waiting = []; await p.unmount();
+    for (const w of late) w.reply({ throws: true }); await settle(15); expect(p.root.childNodes.length).toBe(0); expect(waiting).toEqual([]);
+  });
+  it("an agent's own Settings page: a connection that drops is an error there too, and a later failure keeps what is shown", async () => {
+    const details = await import("/ui/js/agent-details-settings.js" as string), live = { ...lease, hold: () => {}, timeout: () => 0, interval: () => 0, clear: () => {}, on: () => {} }; let got: any;
+    function Page() { got = details.useAgentSettings({ name: "atlas", lease: live, enabled: true, navKey: "d|1|en" }); return h("div", null); }
+    await p.mount(h(Page, null)); await vi.waitFor(() => expect(waiting.map((w) => w.path)).toContain("/api/profiles"));
+    await reply("/api/profiles", { throws: true }); await reply("/api/settings/fleet/raw", { body: {} }); expect(got.data).toEqual({ error: true });
+    const answer = (path: string): Reply => ({ body: path.endsWith("/schema") ? { provider_secrets: false } : path === "/api/fleet" ? { instances: [], version: "2.5.0" } : {} });
+    waiting = []; void got.reload(); await settle(5); await thaw(answer); await thaw(answer); expect(got.data.version).toBe("2.5.0");
+    waiting = []; const again = got.reload(); await settle(5); await thaw(() => ({ throws: true })); expect(await again).toBe(false); expect(got.data.version).toBe("2.5.0");
+  });
   it("asks for alerts and keys only where the schema offers them; a config that can't be read is an error", async () => {
     let got: any; const all = settings.loadAll(lease).then((r: any) => { got = r; }); await settle(5);
     await thaw((path) => ({ body: path.endsWith("/schema") ? { provider_secrets: false } : {} })); await all;

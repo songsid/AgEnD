@@ -138,16 +138,20 @@ let loads = 0;
 /**
  * Everything the panel shows. Returns null if the lease ended meanwhile. M-5374: in two rounds, never one request after another: on a
  * busy host each answer can take seconds, and eight in a row added up. The second round is what only the schema can say to ask for.
+ * A config that can't be read is said at once, whatever the other answers do. A read that fails on the way rejects (the caller says so).
  */
 export async function loadAll(lease) {
   const out = { schema: DEFAULT_SCHEMA };
   // fleet/raw: forms edit the user-authored config, not defaults-expanded runtime values.
-  const [schema, fleet, classic, connections, live] = await Promise.all([
-    read(lease, "/api/settings/schema"), read(lease, "/api/settings/fleet/raw"), read(lease, "/api/settings/classic"),
-    read(lease, "/api/settings/connections"), loadLive(lease)]);
+  const config = read(lease, "/api/settings/fleet/raw");
+  const others = Promise.all([read(lease, "/api/settings/schema"), read(lease, "/api/settings/classic"), read(lease, "/api/settings/connections"), loadLive(lease)]);
+  others.catch(() => {});                                    // heard below; without the config nobody waits for them
+  const fleet = await config;
+  if (!lease.current()) return null;
+  if (!fleet.ok) return { error: true };
+  const [schema, classic, connections, live] = await others;
   if (!lease.current()) return null;
   if (schema.ok && schema.body) out.schema = schema.body;
-  if (!fleet.ok) return { error: true };
   out.fleet = fleet.body || {};
   out.classic = classic.body || {};
   out.connections = connections.ok && Array.isArray(connections.body) ? connections.body : [];
@@ -219,13 +223,21 @@ export function SettingsPanel({ route, navKey }) {
   };
   const { settingsOp: op, pendingChanges } = useStore(appStore);
   const gen = useRef(0);
+  const shown = useRef(false);                        // the settings are on screen (not the wait, not the error)
 
   useEffect(() => { setTitle(`${tn("title")} · ${tn(`sec_${section}`)}`); }, [section, navKey]);
 
   const reload = async () => {
     const mine = ++gen.current;
-    const next = await loadAll(mount);
+    let next;
+    try { next = await loadAll(mount); } catch (err) {
+      // A connection that dropped: nothing shown yet, so the error with Retry, never a wait without end. Later the page stays, and whoever asked hears it.
+      if (mine !== gen.current || !mount.current()) return;
+      if (shown.current) throw err;
+      next = { error: true };
+    }
     if (!next || mine !== gen.current || !mount.current()) return;
+    shown.current = !next.error;
     setData(next);
   };
   const reloadLive = async () => {

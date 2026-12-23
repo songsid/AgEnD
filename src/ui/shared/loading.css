@@ -15,6 +15,8 @@
 .s-profile { position: relative; }
 .s-profile-fields { display: flex; flex-direction: column; gap: var(--s-3, 12px); }
 .sk-reserve { visibility: hidden; pointer-events: none; }
+/* M-5374: under a section's own heading the wait lines up with it: the page has its padding already. */
+.s-section-layout > .sk-lines { max-width: none; margin: 0; padding: var(--s-2) 0; }
 .sk-profile-cover { position: absolute; inset: 52px 16px 16px; }
 .s-pref-profile-fields > .sk-profile-cover { inset: 0; }
 .sk-profile-cover .skeleton { padding: 0; margin: 0; max-width: none; }

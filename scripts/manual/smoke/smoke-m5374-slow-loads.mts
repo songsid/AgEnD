@@ -14,7 +14,8 @@ const SEEN = `(() => {
   let opacity = 1, bg = null;
   for (let e = say; e; e = e.parentElement) { const s = getComputedStyle(e); opacity *= Number(s.opacity); if (!bg && !/rgba\\(0, 0, 0, 0\\)|transparent/.test(s.backgroundColor)) bg = s.backgroundColor; }
   const b = say.getBoundingClientRect(), a = lum(getComputedStyle(say).color), z = lum(bg || "rgb(255,255,255)");
-  return { say: say.textContent, head: head && head.textContent.trim().slice(0, 40), opacity, onScreen: b.width > 0 && b.top >= 0 && b.bottom <= innerHeight, contrast: Math.round((Math.max(a, z) + 0.05) / (Math.min(a, z) + 0.05) * 10) / 10 };
+  const page = document.querySelector("[data-settings-section] .s-toolbar");
+  return { inset: page ? Math.round(b.left - page.getBoundingClientRect().left) : null, say: say.textContent, head: head && head.textContent.trim().slice(0, 40), opacity, onScreen: b.width > 0 && b.top >= 0 && b.bottom <= innerHeight, contrast: Math.round((Math.max(a, z) + 0.05) / (Math.min(a, z) + 0.05) * 10) / 10 };
 })()`;
 for (const c of matrix(process.env.MATRIX ?? "quick")) {
   for (const [name, path, code, data, ready] of [
@@ -38,7 +39,7 @@ for (const c of matrix(process.env.MATRIX ?? "quick")) {
       open?.(); const arrived = await page.waitForSelector(ready, { timeout: 15000 }).then(() => true, () => false); await page.waitForTimeout(300);
       const left = await page.evaluate(`document.querySelectorAll(".sk-say").length`), reports = await csp();
       out[key] = { held: hits, ...seen, arrived, left, errors, csp: reports };
-      if (!hits || !seen.say || !seen.head || seen.opacity < 1 || !seen.onScreen || seen.contrast < 4.5 || !arrived || left || errors.length || reports.length) fail.push(key);
+      if (!hits || Math.abs(seen.inset ?? 0) > 2 || (kind === "data" && name === "settings" && seen.inset === null) || !seen.say || !seen.head || seen.opacity < 1 || !seen.onScreen || seen.contrast < 4.5 || !arrived || left || errors.length || reports.length) fail.push(key);
       } catch (e) { out[key] = { held: hits, broke: String(e).split("\n")[0] }; fail.push(key); }
       console.log(key, JSON.stringify(out[key]));   // case by case: a run that ends early still tells what it measured
       open?.(); await ctx.close();
