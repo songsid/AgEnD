@@ -6,7 +6,7 @@ import { lstatSync, readFileSync } from "node:fs";
 import { atomicWriteFileSync } from "./atomic-write.js";
 import { runtimeJobDigest } from "./runtime-client-store.js";
 import { validatePaneMcpBody, validatePaneMcpOwner, samePaneMcpOwner, type PaneMcpBody, type PaneMcpOwner } from "./runtime-pane-mcp-protocol.js";
-import { OUTBOUND_TOOL_SCHEMAS, withComposites, expandCompositeCall } from "./channel/mcp-tools.js";
+import { OUTBOUND_TOOL_SCHEMAS, withComposites, expandCompositeCall, unknownToolArgument } from "./channel/mcp-tools.js";
 import { redactDiagnostics } from "./diagnostic-redaction.js";
 import { validateRequestContextCallStamp, type RequestContextCallStamp } from "./request-context-call-protocol.js";
 import type { RequestContextCallLease, RequestContextCallAdmission } from "./request-context-call.js";
@@ -169,6 +169,8 @@ export class PaneMcpAuthorityLease {
     if ("error" in expanded) return { result: errorResult(expanded.error) };
     const { name: tool, args } = expanded;
     if (!this.allowed(tool, args)) throw Error("Pane tool access was revoked");
+    const unknown = unknownToolArgument(tool, args);
+    if (unknown) return { result: errorResult(unknown) };
     const parsed = OUTBOUND_TOOL_SCHEMAS.get(tool)?.safeParse(args);
     if (!parsed?.success) return { result: errorResult("Invalid tool arguments") };
     const checked = parsed.data as Record<string, unknown>, digest = runtimeJobDigest({ tool, args: checked });

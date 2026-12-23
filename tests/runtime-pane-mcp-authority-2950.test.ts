@@ -15,6 +15,13 @@ function rig(){const root=mkdtempSync(join(tmpdir(),'agend-pane-tool-'));roots.p
  const lease=new PaneMcpAuthorityLease(file,authority),body:Extract<PaneMcpBody,{method:'tools/call'}>={op:'pane-mcp',method:'tools/call',owner,helperId:randomUUID(),callId:'a'.repeat(64),params:{name:'reply',arguments:{text:'PRIVATE_PROMPT'}}};
  return{lease,authority,file,owner,machineId,body,invoke,written,inactive:()=>active=false,revoke:()=>permitted=false,call:(b:unknown=body,current=()=>true)=>lease.handle(machineId,b,current)};
 }
+it('rejects unknown reply keys before reserving a pane operation or posting',async()=>{
+ const f=rig();
+ const bad=await f.call({...f.body,params:{name:'reply',arguments:{text:'private',components:[]}}});
+ expect(bad).toMatchObject({result:{isError:true,content:[{text:expect.stringMatching(/unknown key "components".*Valid keys:.*buttons/)}]}});
+ expect(f.invoke).not.toHaveBeenCalled();
+ await f.call();expect(f.invoke).toHaveBeenCalledOnce();
+});
 it('reserves one durable operation before invocation and never persists prompt or result content',async()=>{
  const f=rig();f.invoke.mockImplementationOnce(async(input)=>{const ledger=readFileSync(f.file,'utf8');expect(ledger).toContain(input.operationId);expect(ledger).toContain('prepared');return{result:{ok:true,secret:'PRIVATE_RESULT'}};});
  const first=await f.call()as any;expect(first.result.content[0].text).toContain('PRIVATE_RESULT');expect(f.written).not.toHaveBeenCalled();
