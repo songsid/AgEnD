@@ -7246,7 +7246,7 @@ export function serveAppShell(req: IncomingMessage, res: ServerResponse, ctx: Ap
     // M-5149: on a chat's page, its first read goes out before the styles and the modules.
     const route = shellRoute("GET", new URL(req.url ?? "/", "http://localhost").pathname);
     const chatPage = mode === "full" && !guest && route?.kind === "shell" && route.route.panel === "chat";
-    const page = withAppIconLinks(html).replace('<html lang="en">', shellHtmlTag(ctx, mode, viewer)).replace("<body>", bodyTag.replace("<body ", `<body${copy} `));
+    const page = withAppIconLinks(html).replace('<html lang="en">', shellHtmlTag(ctx, mode, viewer)).replace("<body>", bodyTag.replace(/>$/, () => `${copy}>`));
     // M-3314: the shell's files under this version, and the modules this load will import preloaded at once.
     const preload = shellPreload(mode, guest, new URL(req.url ?? "/", "http://localhost").pathname, bodyTag.includes('data-chat-workspace="1"'));
     // Only while the files are still the ones <V> names: between an update's install and its restart the shell is the
