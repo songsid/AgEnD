@@ -97,6 +97,10 @@ both are needed.
   everything the app, AgEnD and Claude Code write: AgEnD's home, the app's data and profiles, temp, a pinned Claude
   Code and its sign-in. It writes `start-app.cmd`, `sign-in-claude.cmd` and `sign-out.cmd`. Nothing outside the
   folder is changed, and the scripts' PATH holds the folder and Windows only. Deleting the folder removes it all.
+  Claude Code is pinned by content: its two archives are downloaded, their SHA-512 is compared with the values in
+  the script before anything is unpacked or started, and the program is unpacked from those bytes by the script
+  itself, without npm. A mismatch stops the script. The sign-in and sign-out scripts also compare the names of the
+  entries in Windows' credential store, to show whether the sign-in is kept outside the folder.
 - **Tried on Windows** only in the GitHub Windows job (`desktop-app` in `.github/workflows/native-windows-fleet.yml`,
   `test/e2e/windows-run.mjs`): the first page, Start, the dashboard signed in, the app closed with AgEnD left
   running, the app opened again, Stop.

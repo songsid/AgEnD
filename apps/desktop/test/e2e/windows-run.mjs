@@ -90,6 +90,34 @@ try {
   await sleep(2000);
   check("after Stop: nothing answers on the fleet's address, its process is gone, and its lock is released", !(await health()).answering && fleetPid > 1 && !alive(fleetPid) && lock() === null, { answering: (await health()).answering, lock: lock() !== null });
 
+  // ── The scripts a person will double-click: tried here once, as far as that needs no account ──
+  if (process.platform === "win32" && process.env.GITHUB_ACTIONS === "true") {
+    const cmd = process.env.ComSpec ?? "cmd.exe";
+    if (withClaude) {
+      // sign-out.cmd: it signs out (nobody is signed in), shows the one status sentence, and looks at the names in
+      // Windows' credential store. Its `pause` gets no keyboard here and goes on.
+      const signOut = spawnSync(cmd, ["/d", "/c", join(folder, "sign-out.cmd")], { encoding: "utf8", timeout: 180_000, stdio: ["ignore", "pipe", "pipe"] });
+      const said = String(signOut.stdout ?? "");
+      writeFileSync(join(out, "logs", "sign-out-cmd.log"), `${said}\n${signOut.stderr ?? ""}`);
+      check("sign-out.cmd runs to its end without an account: nobody is signed in, and Windows' credential store holds no entry of Claude",
+        signOut.status === 0 && said.includes("Not signed in.") && said.includes("holds no entry of Claude."), { exit: signOut.status, lines: said.split(/\r?\n/).filter(Boolean).slice(0, 6) });
+    }
+    // start-app.cmd: it sets the folder's environment and starts the real app (not the test main). That the app's
+    // own program is running is all that is asked of it here; then it is ended. The fleet is stopped and stays so.
+    const running = () => { const list = spawnSync("tasklist", ["/FI", "IMAGENAME eq electron.exe", "/FO", "CSV", "/NH"], { encoding: "utf8", timeout: 20_000 }); return String(list.stdout ?? "").toLowerCase().split("electron.exe").length - 1; };
+    const before = running();
+    const started = spawnSync(cmd, ["/d", "/c", join(folder, "start-app.cmd")], { encoding: "utf8", timeout: 60_000, stdio: ["ignore", "pipe", "pipe"] });
+    let seen = 0;
+    for (let i = 0; i < 30 && seen === 0; i += 1) { await sleep(1000); seen = running(); }
+    await sleep(5000);
+    const fleetAfter = await health();
+    spawnSync("taskkill", ["/F", "/T", "/IM", "electron.exe"], { timeout: 30_000, stdio: "ignore" });
+    await sleep(2000);
+    check("start-app.cmd starts the app's own program from the folder, and starts no fleet by itself", before === 0 && started.status === 0 && seen > 0 && !fleetAfter.answering, { before, exit: started.status, processes: seen, fleetAnswering: fleetAfter.answering });
+    check("the app that start-app.cmd started was ended again", running() === 0, { left: running() });
+  } else {
+    console.log("info: start-app.cmd and sign-out.cmd were not executed: only the GitHub Windows job does that (it ends every electron.exe afterwards)");
+  }
   check("the pictures were taken", ["w0-first-page-app.png", "w0-wsl-chosen-app.png", "w1-stopped-app.png", "w2-running-app.png", "w2-running-dashboard.png", "w3-reopened-dashboard.png", "w4-stopped-app.png"].every(name => existsSync(join(out, name))), readdirSync(out).filter(name => name.endsWith(".png")));
   exit = checks.every(entry => entry.ok) ? 0 : 1;
 } catch (err) {
