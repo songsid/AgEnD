@@ -10,6 +10,7 @@ import { describe, expect, it } from "vitest";
 import { AGENT_NICE, agentPriorityLaunchPrefix } from "../src/agent-priority.js";
 import { coredumpFilterLaunchPrefix } from "../src/coredump-filter.js";
 import { validateFleetConfig } from "../src/config-validator.js";
+import { SUB_TOPIC_INHERITED_KEYS } from "../src/sub-topic.js";
 
 const base = getPriority(), posix = process.platform !== "win32";
 const lowered = process.platform === "darwin" ? Math.min(19, base + AGENT_NICE) : Math.max(base, AGENT_NICE);   // BSD's renice -n adds, Linux's sets
@@ -47,6 +48,7 @@ describe("the setting", () => {
     expect(daemon.match(/this\.backend!\.buildCommand\(/g), "one place builds the command").toHaveLength(1);
     expect(daemon).toContain("agentPriorityLaunchPrefix(this.config.cpu_priority) + `${envPrefix} ` + this.backend!.buildCommand(launchConfig)");
   });
+  it("a sub-topic agent takes its parent's setting", () => { expect(SUB_TOPIC_INHERITED_KEYS).toContain("cpu_priority"); });
   it.each([["low", true], ["normal", true], ["high", false], [10, false], [false, false]] as const)("cpu_priority: %s is accepted: %s", (value, ok) => {
     const errors = (config: object) => JSON.stringify(validateFleetConfig(config)).includes("cpu_priority");
     const agent = { working_directory: "/tmp/w" };
