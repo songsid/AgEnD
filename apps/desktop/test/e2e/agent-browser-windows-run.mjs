@@ -56,7 +56,24 @@ const note = (what, value) => { notes.push({ what, value: clean(value) }); conso
 const must = (ok, message) => { if (!ok) throw new Error(message); };
 const sleep = ms => new Promise(done => setTimeout(done, ms));
 const same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
-const entries = () => readFileSync(started, "utf8").split("\n").filter(Boolean).map(text => JSON.parse(text));
+/**
+ * The stand-in's records, one per message. It writes a line per step (start, opened, each tool, end) with the
+ * message's own id, so that a message that never ends still shows how far it came; here they become one record.
+ */
+const entries = () => {
+  const runs = new Map();
+  for (const line of readFileSync(started, "utf8").split("\n").filter(Boolean).map(text => JSON.parse(text))) {
+    if (line.kind === "start") runs.set(line.run, { ...line.entry, steps: ["start"], ended: false });
+    const record = runs.get(line.run);
+    if (record === undefined || line.kind === "start") continue;
+    record.steps.push(`${line.kind}@${line.atMs}`);
+    if (line.kind === "opened") record.browser = { ...line.browser, calls: [] };
+    else if (line.kind === "call") record.browser?.calls.push(line.call);
+    else if (line.kind === "failed") record.failed = line.failed;
+    else if (line.kind === "end") { record.ended = true; record.server = line.server; }
+  }
+  return [...runs.values()];
+};
 const ask = (path, init = {}) => fetch(base + path, { redirect: "manual", signal: AbortSignal.timeout(5000), ...init });
 /** The processes whose command line names a folder: a browser with that profile, and its helpers. */
 const processesNaming = folder => {
@@ -67,8 +84,11 @@ const processesNaming = folder => {
 let fleet = null, fleetLog = "", session = null, site = null, exit = 1;
 try {
   check("both builds and Playwright MCP are there", existsSync(cli) && existsSync(join(desktop, "dist", "agent-browser", "session.js")) && existsSync(playwrightCli));
-  // A page of this machine for the browser to open.
+  // A page of this machine for the browser to open. Every request is noted: whether the browser asked at all splits
+  // "the browser never asked" from "the answer never came back".
+  const asked = [], runBegan = Date.now();
   site = createServer((req, res) => {
+    asked.push({ atMs: Date.now() - runBegan, url: String(req.url).slice(0, 80) });
     const mark = req.url?.startsWith("/two") ? "TWO" : "ONE";
     res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(`<!doctype html><html><head><title>Agent browser page ${mark}</title></head><body><h1>PAGE-MARK-${mark}</h1><p>A page served on this machine for S-467.</p></body></html>`);
   });
@@ -158,9 +178,19 @@ try {
   check("On: the config file is in AgEnD's home under the agent's name, and not beside the profile", same(session.configPath, linkFile) && existsSync(session.profileDir) && !existsSync(join(appData, "agent-browsers", agent, "playwright-mcp.json")),
     { inHome: same(session.configPath, linkFile), besideProfile: existsSync(join(appData, "agent-browsers", agent, "playwright-mcp.json")) });
   const profileDir = session.profileDir;
+  note("On: how long the browser took to show its first page, which On now waits for", { ms: session.firstPageMs });
 
   const outsideShot = join(outside, "shot-outside.png");
+  const askedBefore = asked.length, onBegan = Date.now() - runBegan;
   const on = await message(agent, `browse:${siteOrigin}/one tabs shot:shot-inside.png shot:${outsideShot}`);
+  // What explains a tool that does not answer: each step of the stand-in with its time, whether the page was asked
+  // for, what the door refused, the largest commands it passed on, and the server's and the browser's last words.
+  const tail = (path, size) => { try { return readFileSync(path, "utf8").slice(-size); } catch { return "(no such file)"; } };
+  note("the message with the browser: the stand-in's steps, and whether its record is complete", { steps: on.record?.steps ?? [], ended: on.record?.ended ?? false, server: on.record?.server ?? null });
+  note("the message with the browser: each tool", (on.record?.browser?.calls ?? []).map(done => ({ tool: done.tool, ms: done.ms, error: done.error, says: done.text.slice(0, 300), serverSaid: done.serverSaid?.slice(-600) })));
+  note("the message with the browser: requests the test's own page server saw", { messageBeganAtMs: onBegan, requests: asked.slice(askedBefore) });
+  note("the door: what it refused, and the deepest and the largest command it passed on", { refused: tail(session.doorLogPath, 2000), deepest: session.deepestCommand, largest: session.largestCommand });
+  note("the browser's own output, its last lines", tail(join(dirname(session.profileDir), "browser.log"), 2500));
   const record = on.record, server = browserServer(record), entry = server === null ? null : record.mcp.servers[server];
   check("browser on: the message is answered, and the page was opened and read through the server AgEnD named", on.status === "completed" && on.answered && /seen: .*PAGE-MARK-ONE/.test(on.output), { status: on.status, error: on.error, output: on.output.slice(0, 300), failed: record?.failed, browser: record?.browser && { opened: record.browser.opened, why: record.browser.why, calls: record.browser.calls.map(done => `${done.tool}${done.error ? ` (error: ${done.text.slice(0, 160)})` : ""}`) } });
   check("the browser's server is this fleet's Node on Playwright MCP's cli.js with the path of a config file, and nothing else", entry !== null && /[\\/]node\.exe$/i.test(entry.command) && entry.args.length === 3 && same(entry.args[0], playwrightCli) && entry.args[1] === "--config" && JSON.stringify(entry.keys) === '["args","command"]', entry);

@@ -104,7 +104,7 @@ export function runHelper(): void {
     }, (err: unknown) => {
       // Only this app's own words for the known refusals; anything else could quote what it was given.
       const text = err instanceof Error ? err.message : "";
-      const known = /^(not an agent name|an agent's browser profile cannot be one of the person's own browser profiles|the data folder must be an absolute, normalised path)$/.test(text);
+      const known = /^(not an agent name|The browser did not show a page|an agent's browser profile cannot be one of the person's own browser profiles|the data folder must be an absolute, normalised path)$/.test(text);
       link.send({ type: "failed", agent, message: known ? text : "The browser could not be started" });
       process.exit(1);
     });

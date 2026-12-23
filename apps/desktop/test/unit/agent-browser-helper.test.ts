@@ -9,14 +9,26 @@ import type { FromHelper } from "../../src/agent-browser/helper.js";
 
 const helperPath = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "src", "agent-browser", "helper.js");
 
-/** A stand-in browser: it notes its process id beside its profile, and quits when it reads Browser.close on descriptor 3. */
+/**
+ * A stand-in browser: it notes its process id beside its profile, and quits when it reads Browser.close on descriptor 3.
+ * Asked for its targets it names one page on descriptor 4, as a browser with its window open does.
+ */
 const FAKE_BROWSER = `#!/usr/bin/env node
 const fs = require("fs"), path = require("path");
 const profile = process.argv.find(arg => arg.startsWith("--user-data-dir=")).slice("--user-data-dir=".length);
 fs.writeFileSync(path.join(path.dirname(profile), "browser.pid"), String(process.pid));
 const input = fs.createReadStream(null, { fd: 3 });
 let seen = "";
-input.on("data", chunk => { seen += chunk; if (seen.includes("Browser.close")) process.exit(0); });
+let read = 0;
+input.on("data", chunk => {
+  seen += chunk;
+  for (let end = seen.indexOf("\\0", read); end !== -1; end = seen.indexOf("\\0", read)) {
+    const message = JSON.parse(seen.slice(read, end));
+    read = end + 1;
+    if (message.method === "Target.getTargets") fs.writeSync(4, JSON.stringify({ id: message.id, result: { targetInfos: [{ targetId: "T1", type: "page", url: "about:blank" }] } }) + "\\0");
+  }
+  if (seen.includes("Browser.close")) process.exit(0);
+});
 input.on("end", () => process.exit(0));
 setInterval(() => {}, 1000);
 `;

@@ -12,10 +12,16 @@
 //   tabs                  browser_tabs, list
 //   shot:<file name>      browser_take_screenshot with that file name
 // What the tools answered goes into started.jsonl and, in short, into the stand-in's own answer.
+// The record is written as the message goes, one line per step with the message's own id (`run`): "start" before the
+// server is started, "opened" when it answered, one "call" after each tool, "end" last. A message that is ended from
+// outside, or whose tool never answers, then still shows how far it came. Each tool gets 12 seconds.
+// One thing is added to the server's environment that Claude Code would not add: DEBUG=pw:api, so that the server's
+// own error output says what it was doing when a tool does not answer. Its last lines are kept, cut like the rest.
 // It decides nothing about which tools are allowed: that is Claude Code's part, by the arguments recorded here.
 "use strict";
 const { spawn } = require("node:child_process");
 const { randomUUID } = require("node:crypto");
+const CALL_MS = 12_000;
 const { appendFileSync, readFileSync } = require("node:fs");
 const { join } = require("node:path");
 
@@ -28,9 +34,11 @@ const cut = text => String(text).replace(/Bearer [A-Za-z0-9_-]{20,}/g, "Bearer [
 
 /** A small MCP client over the server's standard input and output: one JSON message per line. */
 function startServer(entry) {
-  const child = spawn(entry.command, entry.args, { cwd: process.cwd(), env: process.env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+  const child = spawn(entry.command, entry.args, { cwd: process.cwd(), env: { ...process.env, DEBUG: "pw:api" }, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
   const pending = new Map();
-  let buffer = "", nextId = 1, stderr = "";
+  let buffer = "", nextId = 1, stderr = "", exited = null;
+  const began = Date.now();
+  child.stdin.on("error", () => { /* the server ended: the calls say so */ });
   child.stdout.on("data", chunk => {
     buffer += chunk.toString("utf8");
     for (;;) {
@@ -43,21 +51,24 @@ function startServer(entry) {
       if (waiting) { pending.delete(message.id); waiting(message); }
     }
   });
-  child.stderr.on("data", chunk => { stderr = (stderr + chunk.toString("utf8")).slice(-1500); });
-  child.once("exit", () => { for (const waiting of pending.values()) waiting({ error: { message: "the server exited" } }); pending.clear(); });
+  child.stderr.on("data", chunk => { stderr = (stderr + chunk.toString("utf8")).slice(-4000); });
+  child.once("exit", (code, signal) => { exited = { code, signal, afterMs: Date.now() - began }; for (const waiting of pending.values()) waiting({ error: { message: "the server exited" } }); pending.clear(); });
   child.once("error", error => { for (const waiting of pending.values()) waiting({ error: { message: String(error.code ?? error.message) } }); pending.clear(); });
   const send = message => { try { child.stdin.write(JSON.stringify(message) + "\n"); } catch { /* it ended */ } };
   const request = (method, params, ms) => new Promise(done => {
+    if (exited !== null) { done({ error: { message: "the server has exited" } }); return; }
     const id = nextId++;
     const limit = setTimeout(() => { pending.delete(id); done({ error: { message: `no answer within ${ms} ms` } }); }, ms);
     pending.set(id, message => { clearTimeout(limit); done(message); });
     send({ jsonrpc: "2.0", id, method, params });
   });
   /** A tool's answer as text, and whether the tool called it an error. */
-  const call = async (name, toolArgs, ms = 40_000) => {
+  const call = async (name, toolArgs, ms = CALL_MS) => {
     const began = Date.now(), answer = await request("tools/call", { name, arguments: toolArgs }, ms);
     const text = answer.error ? String(answer.error.message) : (answer.result?.content ?? []).filter(part => part.type === "text").map(part => part.text).join("\n");
-    return { tool: name, error: Boolean(answer.error) || answer.result?.isError === true, ms: Date.now() - began, text: cut(text).slice(0, 1500) };
+    const failed = Boolean(answer.error) || answer.result?.isError === true;
+    // With a tool that failed or did not answer: what the server said last on its error output.
+    return { tool: name, error: failed, ms: Date.now() - began, text: cut(text).slice(0, 1500), ...(failed ? { serverSaid: cut(stderr).slice(-1500) } : {}) };
   };
   return {
     pid: child.pid,
@@ -69,7 +80,10 @@ function startServer(entry) {
       return { ok: !listed.error, tools: (listed.result?.tools ?? []).map(tool => tool.name) };
     },
     call,
-    close() { try { child.stdin.end(); } catch { /* gone */ } setTimeout(() => { try { child.kill(); } catch { /* gone */ } }, 3000).unref(); return new Promise(done => { child.once("exit", done); setTimeout(done, 5000).unref(); }); },
+    state: () => ({ exited, saidLast: cut(stderr).slice(-2500) }),
+    // A server that has ended already has nothing to wait for. These timers keep the stand-in alive: without that it
+    // would end by itself, with no answer and no record, while it waits for a server that is gone.
+    close() { if (exited !== null) return Promise.resolve(); try { child.stdin.end(); } catch { /* gone */ } const kill = setTimeout(() => { try { child.kill(); } catch { /* gone */ } }, 3000); return new Promise(done => { const limit = setTimeout(done, 5000); child.once("exit", () => { clearTimeout(kill); clearTimeout(limit); done(); }); }); },
   };
 }
 
@@ -83,8 +97,10 @@ else if (args.includes("--print")) {
   let message = "";
   process.stdin.setEncoding("utf8").on("data", part => { message += part; }).on("end", async () => {
     // Looked at before anything is cut: does an argument hold the door's address or its secret?
+    const run = randomUUID(), began = Date.now();
+    const step = (kind, value) => record({ run, kind, atMs: Date.now() - began, ...value });
     const entry = { args: args.map(cut), secretInArguments: /Bearer [A-Za-z0-9_-]{20,}|ws:\/\//.test(args.join(" ")), cwd: process.cwd(), playwrightVariables: Object.keys(process.env).filter(name => /^playwright/i.test(name)).sort(), browserSentence: /turned your agent browser on/.test(message), mcp: null, playwrightConfig: null, browser: null };
-    let said = "no browser tools in this turn";
+    let said = "no browser tools in this turn", client = null;
     try {
       const mcpFile = valueOf("--mcp-config");
       const config = mcpFile && !mcpFile.trim().startsWith("{") ? JSON.parse(readFileSync(mcpFile, "utf8")) : { mcpServers: {} };
@@ -94,20 +110,26 @@ else if (args.includes("--print")) {
         const server = config.mcpServers[browserName], playwrightFile = server.args[server.args.indexOf("--config") + 1];
         // Kept: the keys and the shape. Cut: the secret and the door's path.
         entry.playwrightConfig = { file: playwrightFile, content: JSON.parse(cut(readFileSync(playwrightFile, "utf8"))) };
-        const client = startServer(server), opened = await client.open();
-        entry.browser = { server: browserName, opened: opened.ok, why: opened.why, toolsOffered: opened.tools?.length ?? 0, offersCodeTool: opened.tools?.includes("browser_run_code_unsafe") ?? null, calls: [] };
+      }
+      // Written before anything is started: a message that never ends still shows what it was started with.
+      step("start", { entry });
+      if (browserName) {
+        client = startServer(config.mcpServers[browserName]);
+        const opened = await client.open(), calls = [];
+        step("opened", { browser: { server: browserName, opened: opened.ok, why: opened.why, toolsOffered: opened.tools?.length ?? 0, offersCodeTool: opened.tools?.includes("browser_run_code_unsafe") ?? null } });
         if (opened.ok) {
+          const use = async (name, toolArgs) => { const done = await client.call(name, toolArgs); calls.push(done); step("call", { call: done }); };
           const url = /browse:(http:\/\/127\.0\.0\.1:\d+\/[A-Za-z0-9/_?=&.-]*)/.exec(message)?.[1];
-          if (url) { entry.browser.calls.push(await client.call("browser_navigate", { url })); entry.browser.calls.push(await client.call("browser_snapshot", {})); }
-          if (/\btabs\b/.test(message)) entry.browser.calls.push(await client.call("browser_tabs", { action: "list" }));
-          for (const found of message.matchAll(/shot:(\S+)/g)) entry.browser.calls.push(await client.call("browser_take_screenshot", { filename: found[1] }));
-          const marks = [...new Set(entry.browser.calls.flatMap(call => call.text.match(/PAGE-MARK-[A-Z0-9]+/g) ?? []))];
-          said = `browser tools used: ${entry.browser.calls.map(call => `${call.tool}${call.error ? " (error)" : ""}`).join(", ") || "none"}; seen: ${marks.join(" ") || "nothing"}`;
+          if (url) { await use("browser_navigate", { url }); await use("browser_snapshot", {}); }
+          if (/\btabs\b/.test(message)) await use("browser_tabs", { action: "list" });
+          for (const found of message.matchAll(/shot:(\S+)/g)) await use("browser_take_screenshot", { filename: found[1] });
+          const marks = [...new Set(calls.flatMap(call => call.text.match(/PAGE-MARK-[A-Z0-9]+/g) ?? []))];
+          said = `browser tools used: ${calls.map(call => `${call.tool}${call.error ? " (error)" : ""}`).join(", ") || "none"}; seen: ${marks.join(" ") || "nothing"}`;
         } else said = `the browser's server did not open: ${opened.why}`;
         await client.close();
       }
-    } catch (error) { entry.failed = cut(String(error?.message ?? error)).slice(0, 400); said = `the stand-in failed: ${entry.failed}`; }
-    record(entry);
+    } catch (error) { entry.failed = cut(String(error?.message ?? error)).slice(0, 400); said = `the stand-in failed: ${entry.failed}`; step("failed", { failed: entry.failed }); }
+    step("end", { said, server: client?.state() ?? null });
     const marker = message.match(/marker-[0-9a-f]{8}/g)?.at(-1) ?? "no marker";
     const session_id = resumed ?? randomUUID(), text = `${resumed ? "same" : "new"} conversation ${marker}; ${said}`;
     line({ type: "system", subtype: "init", session_id });

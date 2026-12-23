@@ -44,6 +44,8 @@ export interface SessionOptions {
   spawn?: (file: string, args: readonly string[], logPath: string, env: Record<string, string>) => SpawnedBrowser;
   /** How long the browser gets to quit by itself, and then to end after being told to. */
   quitGraceMs?: number;
+  /** How long the browser gets to show its first page before On fails (`browserHasPage`). */
+  firstPageMs?: number;
 }
 
 export interface SpawnedBrowser {
@@ -109,6 +111,56 @@ export function removeLeftoverConfigs(dataDir: string): string[] {
     } catch { /* it is replaced at this agent's next On in any case */ }
   }
   return cleaned;
+}
+
+/** How long a browser gets to show its first page. A first start on a slow computer, with a new profile, takes a while. */
+export const FIRST_PAGE_MS = 60_000;
+
+/**
+ * Waits until the browser answers on its pipe and has its first page, and says how long that took; null when it did
+ * not within the limit, or the pipe was lost.
+ *
+ * Why: a browser that was started a moment ago takes commands before it has opened its window. A client that asks
+ * such a browser for a new tab can wait for it without end (Windows run 51377329520: the first message's tools never
+ * answered, the next message's did). So the door is opened, and the agent's file written, only for a browser that
+ * shows a page.
+ *
+ * It asks `Target.getTargets`, one question at a time, and reads only the answer to its own question. The door does
+ * not exist yet, so no client's answer can be taken, and no answer of these questions can reach a client: the next
+ * question is asked only after the last one was answered, and a question still open at the limit ends the session.
+ */
+export function browserHasPage(pipe: CdpPipe, limitMs: number = FIRST_PAGE_MS, pauseMs = 200): Promise<number | null> {
+  const began = Date.now();
+  return new Promise(resolve => {
+    let id = 0, done = false, again: NodeJS.Timeout | null = null;
+    const end = (value: number | null): void => {
+      if (done) return;
+      done = true;
+      clearTimeout(limit);
+      clearInterval(watch);
+      if (again !== null) clearTimeout(again);
+      pipe.onMessage = () => { /* nobody listens until the door does */ };
+      resolve(value);
+    };
+    const limit = setTimeout(() => end(null), limitMs);
+    const watch = setInterval(() => { if (pipe.closed) end(null); }, 50);
+    const ask = (): void => {
+      again = null;
+      if (done) return;
+      if (pipe.closed) { end(null); return; }
+      id += 1;
+      pipe.send(JSON.stringify({ id, method: "Target.getTargets" }));
+    };
+    pipe.onMessage = message => {
+      let answer: { id?: unknown; result?: { targetInfos?: unknown } };
+      try { answer = JSON.parse(message) as typeof answer; } catch { return; }
+      if (typeof answer !== "object" || answer === null || answer.id !== id) return;      // an event, or nothing of ours
+      const targets = Array.isArray(answer.result?.targetInfos) ? answer.result.targetInfos as unknown[] : [];
+      if (targets.some(target => typeof target === "object" && target !== null && (target as { type?: unknown }).type === "page")) end(Date.now() - began);
+      else again = setTimeout(ask, pauseMs);
+    };
+    ask();
+  });
 }
 
 /** The door's log of refused commands, next to the agent's config file. */
@@ -253,11 +305,14 @@ export class AgentBrowserSession {
       throw err;
     }
     const graceMs = options.quitGraceMs ?? 5000;
-    let pipe: CdpPipe | null = null, proxy: CdpProxy | null = null, ownConfig: FileIdentity | null = null;
+    let pipe: CdpPipe | null = null, proxy: CdpProxy | null = null, ownConfig: FileIdentity | null = null, firstPageMs: number | null = null;
     // Until the session exists, a lost pipe is only noted; from then on it ends the session.
     let lostEarly = false, onPipeLost = (): void => { lostEarly = true; };
     try {
       pipe = new CdpPipe(browser.toBrowser, browser.fromBrowser);
+      // No door, and no file for the agent, before the browser shows its first page.
+      firstPageMs = await browserHasPage(pipe, options.firstPageMs ?? FIRST_PAGE_MS);
+      if (firstPageMs === null) throw new Error("The browser did not show a page");
       // What the door refuses is written down, by the command's name and the door's own sentence, never its parameters:
       // a tool that hangs because the door refused something must be explainable. New at every On, its owner's alone.
       const doorLog = join(agentDir, DOOR_LOG);
@@ -282,11 +337,15 @@ export class AgentBrowserSession {
       throw err;
     }
     const session = new AgentBrowserSession(options.agent, configPath, agentDir, ownConfig, profileDir, browser, pipe, proxy, forward, graceMs);
+    session.firstPageMs = firstPageMs ?? 0;
     onPipeLost = () => { void session.stop(); };
     // Lost between the look above and now.
     if (lostEarly || pipe.closed) void session.stop();
     return session;
   }
+
+  /** How long the browser took to show its first page at On, in milliseconds. For records. */
+  firstPageMs = 0;
 
   /** Where the door writes down what it refuses. */
   get doorLogPath(): string {
