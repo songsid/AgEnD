@@ -30,7 +30,7 @@ import type { AddressInfo, Socket } from "node:net";
 import { randomUUID } from "node:crypto";
 import { WebSocketServer, WebSocket } from "ws";
 import type { HubMemberFrame, HubServerFrame, PersonKey } from "./types.js";
-import { HUB_CAPABILITIES, HUB_LIMITS, HUB_OPTIONAL_CAPABILITIES, HUB_PATHS, HUB_REVOCATION_FLOOR_HEADER, parseMemberFrame, encodeServerFrame } from "./protocol.js";
+import { HUB_CAPABILITIES, HUB_LIMITS, HUB_OPTIONAL_CAPABILITIES, HUB_PATHS, HUB_REVOCATION_FLOOR_HEADER, HUB_FEATURES_HEADER, HUB_HEADER_FEATURES, assertHubHeaderFeatures, parseHubFeaturesHeader, parseMemberFrame, encodeServerFrame } from "./protocol.js";
 import { HubSocket, type HubLinkCloseCode } from "./socket.js";
 import { HUB_RECOMMENDATION_CAPABILITY } from "./recommendation-model.js";
 import { HUB_DISPLAY_NAME_PATH, hubDisplayNameSchema } from "./display-name.js";
@@ -84,6 +84,8 @@ export function assertHubLinkCapabilities(list: readonly string[]): void {
   if (HUB_WELCOME_PROTECTED.length > HUB_WELCOME_MAX) throw new Error(`Hub link capabilities: the protected set has more than ${HUB_WELCOME_MAX} names`);
 }
 interface Connection { link: HubSocket<HubMemberFrame, HubServerFrame>; context: HubLinkContext; ready: boolean; hello: boolean; timer: NodeJS.Timeout;
+  /** M-5430: the names on this member's connect header. */
+  headerFeatures: readonly string[];
   introOffered?: boolean;
   briefOffered?:boolean;
   picturesOffered?: boolean;
@@ -115,6 +117,8 @@ export interface HubServerOptions {
   hold(fleetId: string | null, code: HubLinkCloseCode): void;
   /** The optional features this Hub offers (tests use a smaller list to stand in for an older Hub). */
   capabilities?: readonly string[];
+  /** The features this Hub takes from the connect header (default HUB_HEADER_FEATURES; tests name their own). */
+  headerFeatures?: readonly string[];
   /** Key-proved enrollment lives only on this pinned machine listener. */
   companyJoin?: HubCompanyJoin;
   /** web-origin-v1 (M-2901): this Hub's current web address, signed for the one Fleet this link authenticated. */
@@ -143,7 +147,8 @@ export class HubServer {
   private stopped = false;
   private accepting = 0;
   private handshakes = 0;
-  constructor(private readonly options: HubServerOptions) { if (options.capabilities) assertHubLinkCapabilities(options.capabilities); }
+  constructor(private readonly options: HubServerOptions) { if (options.capabilities) assertHubLinkCapabilities(options.capabilities);
+    assertHubHeaderFeatures(options.headerFeatures ?? HUB_HEADER_FEATURES, options.capabilities ?? HUB_OPTIONAL_CAPABILITIES); }
   private current(): boolean { return !this.stopped && this.options.current(); }
   private hubTime(): number { return Math.trunc(this.options.now?.() ?? Date.now()); }
   address(): AddressInfo | null { const x = this.server?.address(); return x && typeof x !== "string" ? x : null; }
@@ -234,7 +239,7 @@ export class HubServer {
             clearTimeout(connection?.timer); if (this.connections.get(binding.fleetId) === connection) this.connections.delete(binding.fleetId);
             this.options.hold(binding.fleetId, code);
           }, failed: cause => { try { this.options.log?.("warn", "Hub member link frame refused", { fleetId: binding.fleetId, ...cause }); } catch { /* diagnostics only */ } } });
-        connection = { link, context, ready: false, hello: false, timer: setTimeout(() => link.end(), 5_000),
+        connection = { link, context, ready: false, hello: false, headerFeatures: parseHubFeaturesHeader(req.headers[HUB_FEATURES_HEADER]), timer: setTimeout(() => link.end(), 5_000),
           binding: { generation: binding.generation, revocationVersion: binding.revocationVersion } }; connection.timer.unref();
         this.connections.set(binding.fleetId, connection);
       });
@@ -257,6 +262,10 @@ export class HubServer {
           && offered.length < (frame.payload.capabilities.includes(HUB_WELCOME_WIDE_CAPABILITY) ? HUB_WELCOME_WIDE_MAX : HUB_WELCOME_MAX))
         offered.push("external-agent-v1");
       for (const c of offered) if (frame.payload.capabilities.includes(c)) features.add(c);
+      // M-5430: features past the full hello, only to a member that sent them and reads the wide welcome.
+      if (offered.includes("welcome-caps-v1") && frame.payload.capabilities.includes("welcome-caps-v1") && frame.payload.capabilities.includes(HUB_WELCOME_WIDE_CAPABILITY))
+        for (const c of this.options.headerFeatures ?? HUB_HEADER_FEATURES)
+          if (connection.headerFeatures.includes(c) && offered.length < HUB_WELCOME_WIDE_MAX) { offered.push(c); features.add(c); }
       // This is a Hub-only receiver offer; it does not take a slot in a member hello.
       if(features.has(HUB_ROOM_ASK_CAPABILITY)&&offered.includes(HUB_ROOM_ANSWER_STATUS_CAPABILITY))features.add(HUB_ROOM_ANSWER_STATUS_CAPABILITY);
       if(features.has(HUB_ROOM_ASK_CAPABILITY)&&features.has(HUB_ROOM_REACT_CAPABILITY)&&offered.includes(HUB_ROOM_REACT_ACK_CAPABILITY))features.add(HUB_ROOM_REACT_ACK_CAPABILITY);

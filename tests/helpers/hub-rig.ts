@@ -41,6 +41,8 @@ export async function hubRig(options: { serverSecrets?: HubServerOptions["secret
   serverOwner?: HubServerOptions["owner"];
   /** M-2901: the Hub's signed web-address statement (server) and the member's receiver of it (client). */
   serverWebOrigin?: HubServerOptions["webOrigin"]; clientWebOrigin?: HubClientOptions["webOrigin"];
+  /** M-5430: the features each end takes over the connect header. */
+  serverHeaderFeatures?: HubServerOptions["headerFeatures"]; clientHeaderFeatures?: HubClientOptions["headerFeatures"];
   /** Phase 1 Fleet values; offered only to a reporting Hub. */
   clientInfo?: HubClientOptions["fleetInfo"];
   /** #3429 B: the member's dial order (a pending relocation's `to`, then the anchor). */
@@ -75,7 +77,7 @@ export async function hubRig(options: { serverSecrets?: HubServerOptions["secret
     const pairing = new HubPairingService({ store, directory, identity: { ...identity, memberOrigin, webOrigin: `https://127.0.0.1:${port + 1}` }, enabled: () => enabled, fenceFleet: (id, reason) => server?.fenceFleet(id, reason), refreshAuthorization: () => server?.refreshAuthorization() });
     let serverGate: (() => Promise<void>) | undefined;
     let receiver: HubServerOptions["receive"] | undefined;
-    server = new HubServer({ secrets: options.serverSecrets, home: root, hubId: identity.hubId, memberOrigin, displayName: options.serverDisplayName, listen: { host: "127.0.0.1", port }, pairing, capabilities: options.serverCapabilities, webOrigin: options.serverWebOrigin,
+    server = new HubServer({ secrets: options.serverSecrets, home: root, hubId: identity.hubId, memberOrigin, displayName: options.serverDisplayName, listen: { host: "127.0.0.1", port }, pairing, capabilities: options.serverCapabilities, headerFeatures: options.serverHeaderFeatures, webOrigin: options.serverWebOrigin,
       ready: options.serverReady, connected: options.serverConnected, log: options.serverLog, ...(options.serverOwner ? { owner: options.serverOwner } : {}),
       current: () => enabled, hold: (fleet, code) => holds.push({ fleet, code }), receive: async (frame, link) => {
         received.push(frame); await serverGate?.(); if (!link.current()) return;
@@ -97,7 +99,7 @@ export async function hubRig(options: { serverSecrets?: HubServerOptions["secret
     /** `capabilities`: the optional features this member offers ([] stands in for an older member). */
     const client = (onFrame: (frame: any, link: HubMemberLink) => Promise<void> = async () => {}, reconcileGate?: () => Promise<void>, capabilities?: readonly string[], home = memberHome) => {
       const state: { link: HubMemberLink | null; holds: string[]; syncs: number } = { link: null, holds: [], syncs: 0 };
-      const value = new HubMemberClient({ secrets: options.clientSecrets, home, hubId: identity.hubId, memberOrigin, current: () => enabled, log: options.clientLog, fleetInfo: options.clientInfo, receiveRecommendations: options.clientRecommendations, roomContext: options.clientRoomContext, agentIntro:options.clientAgentIntro, ownerManage: options.clientOwnerManage, capabilities: capabilities ?? options.clientCapabilities, webOrigin: options.clientWebOrigin, ...(options.clientDial ? { dial: options.clientDial } : {}),
+      const value = new HubMemberClient({ secrets: options.clientSecrets, home, hubId: identity.hubId, memberOrigin, current: () => enabled, log: options.clientLog, fleetInfo: options.clientInfo, receiveRecommendations: options.clientRecommendations, roomContext: options.clientRoomContext, agentIntro:options.clientAgentIntro, ownerManage: options.clientOwnerManage, capabilities: capabilities ?? options.clientCapabilities, headerFeatures: options.clientHeaderFeatures, webOrigin: options.clientWebOrigin, ...(options.clientDial ? { dial: options.clientDial } : {}),
         reconcile: async link => { state.link = link; state.syncs++; await link.exchange({ v: 1, type: "reconcile", requestId: randomUUID(), linkEpoch: link.linkEpoch, payload: { afterReceiptSequence: 0, messages: [] } }, "reconcile"); await reconcileGate?.(); }, receive: onFrame,
         hold: code => state.holds.push(code), random: () => 0 }); clients.push(value); return { value, state };
     };

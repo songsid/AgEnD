@@ -23,7 +23,7 @@ import { HUB_OWNER_MANAGE_CAPABILITY, OWNER_REQUEST_TIMEOUT_MS } from "./owner-m
 /** Outbound-only pinned member connection. Reconnect reconciles; it never repeats an input/tool operation. */
 import { WebSocket } from "ws";
 import { randomUUID } from "node:crypto";
-import { HUB_PAIRING_NOTICE_REVIEW_CAPABILITY, HUB_ACCESS_NOTICE_CAPABILITY, HUB_RESTART_NOTICE_CAPABILITY, HUB_ASKER_NAME_CAPABILITY, HUB_FLEET_UPDATE_CAPABILITY, HUB_WELCOME_WIDE_CAPABILITY, HUB_HELLO_MAX, HUB_CAPABILITIES, HUB_LIMITS, HUB_REVOCATION_FLOOR_HEADER, HUB_OPTIONAL_CAPABILITIES, HUB_ROOM_ASK_CAPABILITY, HUB_ROOM_BUTTONS_CAPABILITY, HUB_ROOM_POST_CAPABILITY, HUB_ROOM_REACT_CAPABILITY, HUB_PATHS, parseServerFrame, encodeMemberFrame } from "./protocol.js";
+import { HUB_PAIRING_NOTICE_REVIEW_CAPABILITY, HUB_ACCESS_NOTICE_CAPABILITY, HUB_RESTART_NOTICE_CAPABILITY, HUB_ASKER_NAME_CAPABILITY, HUB_FLEET_UPDATE_CAPABILITY, HUB_WELCOME_WIDE_CAPABILITY, HUB_HELLO_MAX, HUB_CAPABILITIES, HUB_LIMITS, HUB_REVOCATION_FLOOR_HEADER, HUB_FEATURES_HEADER, HUB_HEADER_FEATURES, assertHubHeaderFeatures, HUB_OPTIONAL_CAPABILITIES, HUB_ROOM_ASK_CAPABILITY, HUB_ROOM_BUTTONS_CAPABILITY, HUB_ROOM_POST_CAPABILITY, HUB_ROOM_REACT_CAPABILITY, HUB_PATHS, parseServerFrame, encodeMemberFrame } from "./protocol.js";
 import { HubSocket } from "./socket.js";
 import { HUB_RECOMMENDATION_CAPABILITY } from "./recommendation-model.js";
 import { HUB_FLEET_INFO_CAPABILITY } from "./fleet-info.js";
@@ -67,6 +67,8 @@ export interface HubClientOptions {
   allowOfflineStart?: boolean;
   log?(level: "info" | "warn", message: string, meta?: Record<string, unknown>): void;
   receiveRecommendations?: boolean;
+  /** Features sent on the connect header, not in the hello (default HUB_HEADER_FEATURES; tests name their own). */
+  headerFeatures?: readonly string[];
   /** Explicit opt-in without another hello capability name. */
   roomContext?: boolean;
   agentIntro?: boolean;
@@ -133,6 +135,9 @@ export class HubMemberClient implements HubMemberTransport {
     // M-3942: the hello carries at most 32 names (protocol.ts); a longer offer would fail every connect, so fail at mount.
     const hello = HUB_CAPABILITIES.length + (options.capabilities ?? HUB_OPTIONAL_CAPABILITIES).length;
     if (hello > HUB_HELLO_MAX) throw new Error(`Hub hello capabilities: ${hello} names, a Hub reads at most ${HUB_HELLO_MAX}`);
+    // M-5430: one-time secrets take a hello slot at connect; a full list used to drop them without a word.
+    if (options.secrets && (options.capabilities ?? HUB_OPTIONAL_CAPABILITIES).includes("welcome-caps-v1") && hello + 1 > HUB_HELLO_MAX) throw new Error("Hub hello capabilities: no slot left for one-time secrets; add new features to HUB_HEADER_FEATURES");
+    assertHubHeaderFeatures(options.headerFeatures ?? HUB_HEADER_FEATURES, options.capabilities ?? HUB_OPTIONAL_CAPABILITIES);
     // This computer's clock jumped (a time sync, a suspend) since the upgrade measured the Hub's: end the link, so the next
     // upgrade measures again. Until then this computer's own clock judges (src/hub/clock.ts).
     options.clock?.onJump(() => {
@@ -170,7 +175,10 @@ export class HubMemberClient implements HubMemberTransport {
     const agent = pinnedHubAgent({ memberOrigin: origin, spkiSha256: profile.hub.spkiSha256 }, () => this.current());
     // M-3205: the durable floor rides on the upgrade so a restored Hub can catch up; an older Hub ignores the header.
     let floor = this.revocation; try { floor = Math.max(floor, this.options.revocationFloor?.() ?? 0); } catch { /* the journal answers on the next attempt */ }
-    const headers: Record<string, string> = { Authorization: `Bearer ${profile.credential}`, ...(Number.isSafeInteger(floor) && floor > 0 ? { [HUB_REVOCATION_FLOOR_HEADER]: String(floor) } : {}) };
+    // M-5430: features past the full hello, for a member that reads the wide welcome; never on the legacy retry.
+    const extra = !this.legacyHello && offered.includes("welcome-caps-v1") && offered.includes(HUB_WELCOME_WIDE_CAPABILITY) ? this.options.headerFeatures ?? HUB_HEADER_FEATURES : [];
+    const headers: Record<string, string> = { Authorization: `Bearer ${profile.credential}`, ...(Number.isSafeInteger(floor) && floor > 0 ? { [HUB_REVOCATION_FLOOR_HEADER]: String(floor) } : {}),
+      ...(extra.length ? { [HUB_FEATURES_HEADER]: extra.join(",") } : {}) };
     const ws = new WebSocket(endpoint, { headers, agent,
       followRedirects: false, handshakeTimeout: HUB_LIMITS.rpcTimeout, maxPayload: HUB_LIMITS.frame, perMessageDeflate: false });
     this.opening = ws;
@@ -219,7 +227,7 @@ export class HubMemberClient implements HubMemberTransport {
             // names, asker identity or direct posts) until it drops; the retry line above says only that it was tried.
             if (this.legacyHello) try { this.options.log?.("warn", "Hub link is on a legacy capability offer", { phase: "legacy-link" }); } catch { /* diagnostics only */ }
           }
-          return this.receive(frame, link, handshake, handshakeTimer, origin, offered); }, closed: code => {
+          return this.receive(frame, link, handshake, handshakeTimer, origin, offered, extra); }, closed: code => {
           clearTimeout(handshakeTimer); const wasStopped = this.stopped, usable = this.ready;
           if (code === "replaced" || code === "revoked") this.stopped = true;
           if (this.link !== link) return;
@@ -247,7 +255,7 @@ export class HubMemberClient implements HubMemberTransport {
         payload: { supportedVersions: [1], capabilities: [...HUB_CAPABILITIES, ...offered], memberBootId: this.bootId } }).catch(() => link.end());
     });
   }
-  private async receive(frame: HubServerFrame, link: HubSocket<HubServerFrame, HubMemberFrame>, handshake: string, timeout: NodeJS.Timeout, endpoint: string, offered: readonly string[]): Promise<void> {
+  private async receive(frame: HubServerFrame, link: HubSocket<HubServerFrame, HubMemberFrame>, handshake: string, timeout: NodeJS.Timeout, endpoint: string, offered: readonly string[], extra: readonly string[]): Promise<void> {
     if (!link.current()) return;
     if (!this.view) {
       if (frame.type === "welcome" && frame.requestId === handshake && frame.payload.hubId !== this.profile!.hub.hubId) {
@@ -260,7 +268,7 @@ export class HubMemberClient implements HubMemberTransport {
       const self = this;
       const canReportInfo = offered.includes("welcome-caps-v1") && frame.payload.capabilities?.includes(HUB_FLEET_INFO_CAPABILITY) === true;
       const canReceiveRecommendation = canReportInfo && !!this.options.fleetInfo && this.options.receiveRecommendations === true && frame.payload.capabilities?.includes(HUB_RECOMMENDATION_CAPABILITY) === true;
-      const features = new Set(offered.includes("welcome-caps-v1") ? offered.filter(c => frame.payload.capabilities?.includes(c)) : []);
+      const features = new Set(offered.includes("welcome-caps-v1") ? [...offered, ...extra].filter(c => frame.payload.capabilities?.includes(c)) : []);
       if(!features.has("welcome-caps-v1")||!features.has(HUB_ROOM_ASK_CAPABILITY))features.delete(HUB_ROOM_ASKER_IDENTITY_CAPABILITY);
       if(this.options.agentIntro && features.has("welcome-caps-v1") && frame.payload.capabilities?.includes(HUB_AGENT_INTRO_CAPABILITY))features.add(HUB_AGENT_INTRO_CAPABILITY);
       if (this.options.agentPictures && features.has("welcome-caps-v1") && frame.payload.capabilities?.includes(HUB_AGENT_PICTURES_CAPABILITY)) features.add(HUB_AGENT_PICTURES_CAPABILITY);
