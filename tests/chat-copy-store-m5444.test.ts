@@ -5,7 +5,7 @@
 import { describe, expect, it } from "vitest";
 import { randomBytes } from "node:crypto";
 // @ts-expect-error product UI
-import { COPY, keepable, openChatCopy, revOf, takeChatCopyMark, toKeep } from "../src/ui/shared/chat-copy.js";
+import { COPY, keepable, lockOf, openChatCopy, revOf, takeChatCopyMark, toKeep } from "../src/ui/shared/chat-copy.js";
 
 const NOW = Date.parse("2026-12-24T08:00:00Z"), DAY = 86_400_000;
 const sign = () => ({ on: true, key: randomBytes(32).toString("base64"), mark: randomBytes(8).toString("hex") });
@@ -76,6 +76,11 @@ describe("when it goes", () => {
     const bad = { ...memory(), owned: async () => { throw new Error("full"); } }, d = await open(sign(), bad); expect(await d.write("a", [msg(1)])).toBeNull(); expect(await d.read("a")).toBeNull();
     expect(await open(sign(), { claim: async () => { throw new Error("refused"); } })).toBeNull();
   });
+});
+
+it("opens with the lock alone, again and again, and nothing in the lock gives the key back; without one there is no copy", async () => {
+  const s = sign(), store = memory(), lock = await lockOf(s), held = { on: true, mark: s.mark, lock: Promise.resolve(lock) }, a = await open(held, store); await a.write("x", [msg(1)]); expect(await (await open(held, store)).read("x")).not.toBeNull(); expect(await (await open(s, store)).read("x")).not.toBeNull();
+  expect(Object.values(lock).every((v) => typeof v === "function")).toBe(true); expect(JSON.stringify(lock)).toBe("{}"); expect(await open({ on: true, mark: s.mark, lock: Promise.resolve(null) }, store)).toBeNull();
 });
 
 describe("7 days, also for a chat nobody opens again", () => {

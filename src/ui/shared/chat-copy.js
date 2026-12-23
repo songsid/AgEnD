@@ -74,7 +74,8 @@ export function toKeep(messages, now = Date.now()) {
 }
 
 // ── The lock ──
-async function lockOf({ key, mark }, subtle) {
+/** What opens and closes this sign-in's records, from the key's text. The page keeps this and lets the text go: the keys in it can't be read out again. */
+export async function lockOf({ key, mark }, subtle = globalThis.crypto?.subtle) {
   const raw = Uint8Array.from(atob(key), (c) => c.charCodeAt(0)); if (raw.length !== 32) throw new Error("key");
   const base = await subtle.importKey("raw", raw, "HKDF", false, ["deriveKey"]); raw.fill(0);
   const from = (info) => ({ name: "HKDF", hash: "SHA-256", salt: new Uint8Array(0), info: utf8.encode(info) });
@@ -90,12 +91,12 @@ async function lockOf({ key, mark }, subtle) {
 
 /**
  * This sign-in's copy, or null where there can be none (no key, not https or this computer, storage refused). Opening it takes the database over: one of
- * another sign-in is emptied first. `store`, `subtle` and `now` are given by the tests.
+ * another sign-in is emptied first. `marked`: { on, mark } with its `lock` (lockOf), or with the `key` to make it from. `store`, `subtle`, `now`: the tests.
  */
 export async function openChatCopy(marked, { store, subtle = globalThis.crypto?.subtle, now = Date.now } = {}) {
   if (!marked?.on || !subtle) return null;
   let db, lock;
-  try { lock = await lockOf(marked, subtle); db = store ?? await openIndexedDb(); await db.claim(marked.mark); } catch { return null; }
+  try { lock = await (marked.lock ?? lockOf(marked, subtle)); if (!lock) return null; db = store ?? await openIndexedDb(); await db.claim(marked.mark); } catch { return null; }
   const { mark } = marked; let dead = false, turn = Promise.resolve();
   /** One change at a time, so that two writes never start from the same list. A failure is no copy, never an error. */
   const next = (fn) => { const p = turn.then(() => (dead ? null : fn())).catch(() => null); turn = p; return p; };

@@ -107,6 +107,9 @@ describe("the page's side", () => {
       said(); reads.mockClear(); await vi.advanceTimersByTimeAsync(4_000); expect(reads).toHaveBeenCalled();                                          // the next change is kept again
     } finally { vi.useRealTimers(); }
   });
+  it("the page keeps the lock, not the key's text", () => {
+    const src = readFileSync("src/ui/chat-copy-keep.js", "utf8"); expect(src.match(/marked = (?!locked\(|null|\{ off: true \})/g)).toBeNull(); expect(src.match(/marked = locked\(/g)).toHaveLength(2); expect(src).toContain("({ on: true, mark: m.mark, lock:".slice(1));
+  });
   it("turning it off deletes first, also when the server can't be reached", async () => {
     keep.startChatCopy(body({ chatCopy: "on", chatCopyKey: Buffer.alloc(32, 7).toString("base64"), chatCopyMark: "0123456789abcdef" })); await settle(5); const was = g.fetch; g.fetch = async () => { throw new TypeError("offline"); };
     try { expect(await keep.chooseChatCopy(false)).toBeNull(); expect(idb.dropped).toBe(1); } finally { g.fetch = was; }

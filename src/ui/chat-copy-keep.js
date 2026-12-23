@@ -1,6 +1,6 @@
 // M-5444: the page's side of the chat copy (/assets/chat-copy.js): opens it with this sign-in's key, keeps the chats this person opens, and ends it.
 // The store shows what `read` gives until the server's own answer is there (chat-store.js showKept); nothing here is ever shown after that.
-import { dropChatCopy, openChatCopy, takeChatCopyMark } from "/assets/chat-copy.js";
+import { dropChatCopy, lockOf, openChatCopy, takeChatCopyMark } from "/assets/chat-copy.js";
 import { appStore } from "/assets/app-store.js";
 import { register } from "/assets/app-i18n.js";
 
@@ -21,6 +21,8 @@ register("chatCopy", {
 
 /** A chat is written this long after its last change, and at once when the page goes to the background (a phone may end it there). */
 export const WRITE_AFTER_MS = 3_000;
+/** This sign-in's mark with the lock made from its key, not the key itself: nothing on the page holds that after this. No lock (no https): no copy. */
+const locked = (m) => (m?.on ? { on: true, mark: m.mark, lock: lockOf(m).catch(() => null) } : m);
 let marked = null, copy = Promise.resolve(null), ended = false;
 const offered = () => marked?.on === true && !ended;
 const opened = () => { copy = offered() ? openChatCopy(marked).catch(() => null) : Promise.resolve(null); return copy; };
@@ -33,7 +35,7 @@ async function drop() {
 
 /** Takes the key off the page, once. A page without one deletes whatever copy it finds. Returns what the chat's store reads from. */
 export function startChatCopy(body) {
-  marked = takeChatCopyMark(body); ended = false;
+  marked = locked(takeChatCopyMark(body)); ended = false;
   if (offered()) void opened(); else void dropChatCopy();
   globalThis.AgendAuth?.onSessionEnd?.(() => { ended = true; marked = null; void drop(); });
   return { read: async (name) => (await copy)?.read(name) ?? null };
@@ -70,7 +72,7 @@ export async function chooseChatCopy(on) {
   if (!on) await drop();
   const b = await ask({ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ on }) }).catch(() => null);
   if (b && !b.on) marked = { off: true };
-  else if (b?.on && b.key && /^[0-9a-f]{16}$/.test(b.mark || "")) { marked = { on: true, key: b.key, mark: b.mark }; ended = false; }
+  else if (b?.on && b.key && /^[0-9a-f]{16}$/.test(b.mark || "")) { marked = locked({ on: true, key: b.key, mark: b.mark }); ended = false; }
   if (offered()) await opened();
   return b ? { offered: b.offered, on: b.on } : null;
 }
