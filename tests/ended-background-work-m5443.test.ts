@@ -161,9 +161,11 @@ describe("one message per stop", () => {
   it("a fleet that dies between the message and the settled marker does not send a second one", async () => {
     const f = fleet(), one = f.boot(), d = one.launch(); worked(d); await stop(d); one.down();
     const marker = readFileSync(join(one.dir, "background-work-ended.json"));
-    const two = f.boot(); two.launch("READY"); await two.settled(); expect(two.told()).toHaveLength(1); two.down();
+    const two = f.boot(); two.launch("READY"); await two.settled(); expect(two.told()).toHaveLength(1);
+    two.fm.deliveryOutbox.db.prepare("UPDATE deliveries SET state='delivered'").run(); two.down(); // else the waiting first one would hide a second
     writeFileSync(join(two.dir, "background-work-ended.json"), marker);
     const three = f.boot(); three.launch("READY"); await three.settled(); expect(three.told()).toHaveLength(1);
+    expect(readEndedIdleWork(three.dir)).toBeNull();
   });
   it("names the update only for a stop of the run before", async () => {
     const f = fleet(), one = f.boot(), d = one.launch(); worked(d); one.fm.recordWorkingRestartIntent("update"); await stop(d); one.down();
@@ -204,5 +206,14 @@ describe("one message per stop", () => {
     two.fm.deliveryOutbox.db.prepare("UPDATE deliveries SET state='cancelled' WHERE source_key='other:1'").run();
     const refused = vi.spyOn(two.fm.deliveryOutbox, "admissionsRefused").mockReturnValue(true); two.tick(); expect(two.told()).toEqual([]);
     refused.mockReturnValue(false); two.tick(); expect(two.told()).toHaveLength(1);
+  });
+  it("waits for a calm fleet, and while the working recovery still has something open for the agent", async () => {
+    const f = fleet(), one = f.boot(), d = one.launch(); worked(d); await stop(d); one.down();
+    const two = f.boot(); two.launch("READY");
+    const storm = vi.spyOn(two.fm.stormWindow, "isActive").mockReturnValue(true); await two.settled(); expect(two.told()).toEqual([]);
+    storm.mockReturnValue(false); two.tick(); await vi.advanceTimersByTimeAsync(31_000);
+    const open = vi.spyOn(two.fm.deliveryOutbox.workingRecovery, "get").mockReturnValue({ outcome: "deferred" } as any);
+    two.fm.endedWork.tick(); expect(two.told()).toEqual([]);
+    open.mockRestore(); two.tick(); expect(two.told()).toHaveLength(1);
   });
 });
