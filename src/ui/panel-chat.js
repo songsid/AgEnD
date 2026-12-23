@@ -1355,8 +1355,12 @@ function Thread({ name, label = name, th, bindings, firstLine = "" }) {
     // Up to date, at the reader's place (the bottom unless they had scrolled up); a kept one's cards say what they can do.
     thread.render(rowsOf(name), { restore: store.state.scrollMemo[name] ?? null });
     if (kept) thread.refreshCards();
-    const offTimer = kept || guestPage() ? null : timeChatOpen(ls);            // M-5444: a kept one is there at once
+    const opening = guestPage() ? null : timeChatOpen(kept ? null : ls, name); // M-5444: a kept one is there at once
     const unfollow = follow(name, thread);
+    // After `follow`, which draws what a change brought: by now an empty list is an empty chat, or one that couldn't be read.
+    const settled = () => { if (store.state.historyLoaded.has(name) || store.state.historyFailed.has(name)) opening?.settled(); };
+    const offSettled = store.subscribe((instance) => { if (instance === name) settled(); });
+    settled();
     const onScroll = () => { store.state.scrollMemo[name] = thread.onScroll(); };
     sc.addEventListener("scroll", onScroll, { passive: true });
     ls.addEventListener("click", thread.onClick);
@@ -1422,7 +1426,7 @@ function Thread({ name, label = name, th, bindings, firstLine = "" }) {
     if (!paneNow.current) window.addEventListener("hashchange", onHash);
     return () => {
       window.removeEventListener("hashchange", onHash);
-      offTimer?.();
+      offSettled(); opening?.stop();
       unfollow();
       offActions(); offQuote(); offCells();
       sc.removeEventListener("scroll", onScroll);

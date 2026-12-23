@@ -1,14 +1,24 @@
 // M-5444: how long it took until a chat's first message was on screen, reported once to this fleet's own log (src/chat-open-log.ts), so that a real
 // phone's times are known before and after a change. Numbers and yes/no only: no chat, no agent, no person, no address. It waits until the chat has
 // settled before it reports, and anything that goes wrong here is dropped: measuring never slows or breaks opening a chat.
+import { appStore } from "/assets/app-store.js";
+import { navStore } from "/assets/app-nav.js";
 const REPORT_AFTER_MS = 4_000, GIVE_UP_MS = 60_000, MOST_PER_PAGE = 20;
 /** The app's own idea of a phone's width (agent-sheet.js usePhone). */
 const PHONE = "(max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px)";
 let reports = 0;
-/** The first chat of a page that was opened on a chat counts from the page's own start; any other from when it was chosen. */
-let firstOfPage = typeof location !== "undefined" && /^\/(?:ui(?:\/chat\/[^/]+)?)?$/.test(location.pathname);
+/**
+ * The chat chosen last and when: { name, at, load }. The one the page itself was opened on (app.js `bootChat`, the one it came back to included) counts from
+ * the page's start; any other from the moment it was chosen, however long the page had been showing something else. Taken by the first list drawn for it.
+ */
+let chosen = null, current = null;
+const chatOf = (s) => (s.route?.panel === "chat" ? s.route.instance ?? null : null);
+const pageStart = () => { current = chatOf(navStore.get()); chosen = current && current === appStore.get().bootChat ? { name: current, at: 0, load: true } : null; };
+pageStart();
+navStore.subscribe((s) => { const name = chatOf(s); if (name === current) return; current = name; chosen = name ? { name, at: performance.now(), load: false } : null; });
 /** Tests only: a new page. */
-export function resetChatOpenTime(first = true) { reports = 0; firstOfPage = first; }
+export function resetChatOpenTime() { reports = 0; pageStart(); }
+const NOT_TIMED = Object.freeze({ stop() {}, settled() {} });
 
 const media = (q) => { try { return typeof matchMedia === "function" && matchMedia(q).matches; } catch { return false; } };
 function report(first, load) {
@@ -20,15 +30,17 @@ function report(first, load) {
 }
 
 /**
- * Times the chat whose message list is `list` (just put on screen, with or without messages yet). Returns the function that stops it (the chat left).
- * A page in the background at any moment until then is not timed: a browser slows those down.
+ * Times the chat `name`, whose message list is `list` (just put on screen, with or without messages yet; null: it was still there from before, nothing to
+ * time). Returns `stop` (the chat left) and `settled` (its history has been read, or couldn't be: a chat still empty then has no first message to wait for,
+ * and one that comes later is no opening). A page in the background at any moment until then is not timed: a browser slows those down.
  */
-export function timeChatOpen(list) {
+export function timeChatOpen(list, name) {
   try {
-    const load = firstOfPage, start = load ? 0 : performance.now(); firstOfPage = false;
-    if (reports >= MOST_PER_PAGE || document.visibilityState !== "visible" || typeof MutationObserver !== "function") return () => {};
-    let done = false, watch = null;
-    const stop = () => { done = true; watch?.disconnect(); document.removeEventListener("visibilitychange", hidden); };
+    const c = chosen?.name === name ? chosen : null; if (c) chosen = null;
+    const left = c ? GIVE_UP_MS - (performance.now() - c.at) : 0;
+    if (!list || left <= 0 || reports >= MOST_PER_PAGE || document.visibilityState !== "visible" || typeof MutationObserver !== "function") return NOT_TIMED;
+    let done = false, watch = null, deadline = null;
+    const stop = () => { done = true; clearTimeout(deadline); watch?.disconnect(); watch = null; document.removeEventListener("visibilitychange", hidden); };
     const hidden = () => { if (document.visibilityState !== "visible") stop(); };
     const look = () => {
       if (done || !list.querySelector(".msg[data-key]")) return;
@@ -36,13 +48,14 @@ export function timeChatOpen(list) {
       // Two frames on, the message has been painted.
       requestAnimationFrame(() => requestAnimationFrame(() => {
         if (done) return;
-        const first = performance.now() - start; stop();
-        if (first <= GIVE_UP_MS) { reports++; report(first, load); }
+        const first = performance.now() - c.at; stop();
+        if (first <= GIVE_UP_MS) { reports++; report(first, c.load); }
       }));
     };
     document.addEventListener("visibilitychange", hidden);
     watch = new MutationObserver(look); watch.observe(list, { childList: true, subtree: true });
+    deadline = setTimeout(stop, left);
     look();
-    return stop;
-  } catch { return () => {}; }
+    return { stop, settled: () => { if (watch && !list.querySelector(".msg[data-key]")) stop(); } };
+  } catch { return NOT_TIMED; }
 }

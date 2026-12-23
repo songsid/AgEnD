@@ -1,7 +1,7 @@
 /** M-5444 PR 1: how long a chat took to show its first message, as one log line. The page measures without getting in the way; the server writes numbers only. */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createServer, request, type Server } from "node:http";
-import { page, type AppPage } from "./helpers/app-harness.js";
+import { h, page, type AppPage } from "./helpers/app-harness.js";
 import { CHAT_OPENED_PER_MINUTE, chatOpenedLimiter, chatOpenedLine, parseChatOpened } from "../src/chat-open-log.js";
 import { WebSessionStore, csrfTokenFor, tokenEpoch } from "../src/web-session.js";
 import { handleWebRequest, type WebApiContext } from "../src/web-api.js";
@@ -66,13 +66,19 @@ describe("POST /ui/chat-opened", () => {
 });
 
 describe("the page", () => {
-  let p: AppPage, m: any, now = 0, frames: Array<() => void> = [], sent: Array<{ url: string; body: any }> = [], change: () => void = () => {}, watching = 0;
+  let p: AppPage, m: any, nav: any, app: any, chat: any, now = 0, frames: Array<() => void> = [], sent: Array<{ url: string; body: any }> = [], change: () => void = () => {}, watching = 0, reads: Array<(messages: unknown[] | null) => void> = [];
   const g = globalThis as any, saved: Record<string, unknown> = {};
   const set = (k: string, v: unknown) => { saved[k] = g[k]; g[k] = v; };
-  beforeAll(async () => { p = page({ url: "http://127.0.0.1:19280/ui/chat/atlas" }); m = await import("/ui/js/chat-open-time.js" as string); });
+  beforeAll(async () => { p = page({ url: "http://127.0.0.1:19280/ui/chat/atlas" }); nav = await import("/assets/app-nav.js" as string); app = await import("/assets/app-store.js" as string);
+    m = await import("/ui/js/chat-open-time.js" as string); chat = await import("/ui/js/panel-chat.js" as string);
+    const deps = { fetch: (url: string) => new Promise((ok) => { if (String(url).includes("/ui/history?")) reads.push((messages) => ok({ ok: !!messages, status: messages ? 200 : 503, json: async () => ({ messages }) })); else ok({ ok: true, status: 200, json: async () => ({}) }); }) };
+    chat.boot({ stream: { on: () => () => {} }, boot: null, deps }); });
+  /** The app's own two steps: the address says what is shown, and app.js says what the page was opened on. */
+  const choose = (name: string | null) => nav.navStore.set((x: any) => ({ route: { panel: "chat", ...(name ? { instance: name } : {}) }, seq: x.seq + 1 }));
+  const openedOn = (name: string | null) => { choose(name); app.appStore.set({ bootChat: name }); m.resetChatOpenTime(); };
   afterAll(() => p.restore());
   beforeEach(() => {
-    now = 0; frames = []; sent = []; watching = 0; m.resetChatOpenTime();
+    now = 0; frames = []; sent = []; watching = 0; reads = []; openedOn("atlas");
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }); vi.spyOn(performance, "now").mockImplementation(() => now);
     set("requestAnimationFrame", (fn: () => void) => { frames.push(fn); return 0; });
     set("fetch", async (url: string, o: any) => { sent.push({ url, body: JSON.parse(o.body) }); return { ok: true }; });
@@ -85,26 +91,61 @@ describe("the page", () => {
   const paint = () => { for (let i = 0; i < 2; i++) for (const f of frames.splice(0)) f(); };
 
   it("counts the page's first chat from the page's start, and reports it once, only after the chat has settled", async () => {
-    const l = list(); now = 900; m.timeChatOpen(l.el); now = 1300; l.draw(); expect(watching).toBe(0); now = 1316; paint();
+    const l = list(); now = 900; m.timeChatOpen(l.el, "atlas"); now = 1300; l.draw(); expect(watching).toBe(0); now = 1316; paint();
     await vi.advanceTimersByTimeAsync(3_900); expect(sent).toEqual([]);
     await vi.advanceTimersByTimeAsync(200); expect(sent).toHaveLength(1);
     expect(sent[0]).toMatchObject({ url: "/ui/chat-opened", body: { how: "load", first: 1316, phone: false, app: false, copy: false } });
     expect(parseChatOpened(sent[0]!.body)).not.toBeNull();
   });
   it("counts another chat from when it was chosen; one that is there already counts too", async () => {
-    m.timeChatOpen(list().el)(); const l = list(); l.draw(); now = 5_000; m.timeChatOpen(l.el); now = 5_040; paint();
+    m.timeChatOpen(list().el, "atlas").stop(); const l = list(); l.draw(); now = 5_000; choose("bo"); now = 5_010; m.timeChatOpen(l.el, "bo"); now = 5_040; paint();
     await vi.advanceTimersByTimeAsync(5_000); expect(sent.map((s) => s.body)).toEqual([expect.objectContaining({ how: "switch", first: 40 })]); expect(sent[0]!.body).not.toHaveProperty("page");
   });
   it("left before a message came, in the background, or never drawn: nothing", async () => {
-    const left = list(); const stop = m.timeChatOpen(left.el); stop(); left.draw(); paint();
-    const away = list(); m.timeChatOpen(away.el); visible(false); document.dispatchEvent(new (g.Event)("visibilitychange")); visible(true); away.draw(); paint();
-    visible(false); const dark = list(); m.timeChatOpen(dark.el); dark.draw(); paint();
+    const left = list(); m.timeChatOpen(left.el, "atlas").stop(); left.draw(); paint();
+    choose("bo"); const away = list(); m.timeChatOpen(away.el, "bo"); visible(false); document.dispatchEvent(new (g.Event)("visibilitychange")); visible(true); away.draw(); paint();
+    visible(false); choose("cy"); const dark = list(); m.timeChatOpen(dark.el, "cy"); dark.draw(); paint();
     await vi.advanceTimersByTimeAsync(10_000); expect(sent).toEqual([]);
   });
   it("reports a bounded number a page, and nothing it does can break the chat", async () => {
-    for (let i = 0; i < 30; i++) { const l = list(); m.timeChatOpen(l.el); l.draw(); paint(); }
+    for (let i = 0; i < 30; i++) { choose(`a${i}`); const l = list(); m.timeChatOpen(l.el, `a${i}`); l.draw(); paint(); }
     await vi.advanceTimersByTimeAsync(10_000); expect(sent).toHaveLength(20);
-    g.fetch = () => { throw new Error("no network"); }; m.resetChatOpenTime(); const l = list(); m.timeChatOpen(l.el); l.draw(); paint();
-    await expect(vi.advanceTimersByTimeAsync(10_000)).resolves.not.toThrow(); expect(() => m.timeChatOpen(null)()).not.toThrow();
+    g.fetch = () => { throw new Error("no network"); }; openedOn("atlas"); const l = list(); m.timeChatOpen(l.el, "atlas"); l.draw(); paint();
+    await expect(vi.advanceTimersByTimeAsync(10_000)).resolves.not.toThrow(); expect(() => m.timeChatOpen(null, "atlas").stop()).not.toThrow();
+  });
+  it("a page that was opened on no chat has no 'load': the one picked 15 s later counts from the pick", async () => {
+    openedOn(null); now = 15_000; choose("bo"); now = 15_030; const l = list(); m.timeChatOpen(l.el, "bo"); now = 15_300; l.draw(); now = 15_316; paint();
+    await vi.advanceTimersByTimeAsync(5_000); expect(sent.map((x) => x.body)).toEqual([expect.objectContaining({ how: "switch", first: 316 })]);
+  });
+  it("a chat nobody just chose is not timed: drawn anew where it was, beside another, or still there from before", async () => {
+    const first = list(); m.timeChatOpen(first.el, "atlas").stop(); for (const name of ["atlas", "beside"]) { const l = list(); m.timeChatOpen(l.el, name); l.draw(); }
+    choose("bo"); m.timeChatOpen(null, "bo"); const again = list(); m.timeChatOpen(again.el, "bo"); again.draw(); paint(); await vi.advanceTimersByTimeAsync(5_000); expect([sent, watching]).toEqual([[], 0]);
+  });
+  it("stops watching at the deadline, counted from the choice, and when the history has settled without a message", async () => {
+    const l = list(); now = 20_000; m.timeChatOpen(l.el, "atlas"); expect(watching).toBe(1); await vi.advanceTimersByTimeAsync(39_900); expect(watching).toBe(1); await vi.advanceTimersByTimeAsync(200); expect(watching).toBe(0);
+    choose("bo"); const e = list(), t = m.timeChatOpen(e.el, "bo"); t.settled(); expect(watching).toBe(0); e.draw(); paint();
+    choose("cy"); const d = list(), u = m.timeChatOpen(d.el, "cy"); d.draw(); u.settled(); paint(); await vi.advanceTimersByTimeAsync(5_000); expect(sent).toHaveLength(1); expect(vi.getTimerCount()).toBe(0);
+  });
+
+  describe("in the chat itself", () => {
+    const row = (instance: string, id: number) => ({ instance, boot: "b0", id, role: "user", sender: "Han", text: `m${id}`, ts: "2026-12-24T08:00:00.000Z" });
+    const show = async (name: string | null) => { choose(name); const drawn = p.mount(h(chat.ChatPanel, { route: { panel: "chat", ...(name ? { instance: name } : {}) }, navKey: `chat:${name}|1|en` })); await turns(); await drawn; };
+    const turns = async () => { for (let i = 0; i < 20; i++) { await vi.advanceTimersByTimeAsync(1); for (const f of frames.splice(0)) f(); } };
+    beforeEach(() => { app.applyStatus({ uptime: 1, connections: 0, instances: ["dot", "eve", "fay", "gus"].map((name) => ({ name, status: "running", state: "idle", execution_state: "idle" })) }); });
+    afterEach(async () => { const gone = p.unmount(); await turns(); await gone; });   // the harness waits on the timers this test turns
+    const answer = async (messages: unknown[] | null) => { for (const f of reads.splice(0)) f(messages); await turns(); };
+    const seen = async () => { change(); await turns(); await vi.advanceTimersByTimeAsync(5_000); return sent.filter((x) => x.url === "/ui/chat-opened").map((x) => x.body); };
+    it("the picker, then a chat 15 s later: 'switch', from the pick", async () => {
+      openedOn(null); await show(null); now = 15_000; await show("dot"); now = 15_200; await answer([row("dot", 1)]); expect(await seen()).toEqual([expect.objectContaining({ how: "switch", first: 200 })]);
+    });
+    it("an empty chat, and the first message sent 20 s later: nothing", async () => {
+      await show("eve"); expect(watching).toBe(1); await answer([]); expect(watching).toBe(0); now = 20_000; chat.store.ingest(row("eve", 1)); await turns(); expect(p.root.querySelector(".p-chat .msg[data-key]")).not.toBeNull(); expect(await seen()).toEqual([]);
+    });
+    it("a chat that couldn't be read, and read again 20 s later: nothing", async () => {
+      await show("fay"); expect(watching).toBe(1); await answer(null); expect(watching).toBe(0); now = 20_000; void chat.store.openHistory("fay"); await turns(); await answer([row("fay", 1)]); expect(p.root.querySelector(".p-chat .msg[data-key]")).not.toBeNull(); expect(await seen()).toEqual([]);
+    });
+    it("a chat the page was opened on: 'load', from the page's start", async () => {
+      openedOn("gus"); now = 700; await show("gus"); now = 1_100; await answer([row("gus", 1)]); expect(await seen()).toEqual([expect.objectContaining({ how: "load", first: 1_100 })]);
+    });
   });
 });
