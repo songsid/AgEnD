@@ -20,9 +20,10 @@ const hubFull = hubLinkCapabilities({ roomAskerIdentityV1: true, memberConnected
 const memberFull = memberLinkCapabilities({ updates: true, askerIdentity: true, roomAsk: true, roomPost: true, withdraw: true });
 const NEW = ["future-a-v1", "future-b-v1"];
 type Options = NonNullable<Parameters<typeof hubRig>[0]>;
+const member = protocol.parseMemberFrame, hub = protocol.parseServerFrame;   // the real ones, before any spy
 /** One real TLS link: the hello and welcome names that crossed it, and what each end holds. */
 async function link(options: Options, refuse?: (names: number) => boolean) {
-  const member = protocol.parseMemberFrame, hub = protocol.parseServerFrame, hello: (readonly string[])[] = [], welcome: string[][] = [];
+  const hello: (readonly string[])[] = [], welcome: string[][] = [];
   vi.spyOn(protocol, "parseMemberFrame").mockImplementation(input => {
     const f = member(input);
     if (f.type === "hello") { hello.push(f.payload.capabilities); if (refuse?.(f.payload.capabilities.length)) throw new Error("older Hub"); }

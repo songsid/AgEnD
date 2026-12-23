@@ -263,7 +263,7 @@ export class HubServer {
         offered.push("external-agent-v1");
       for (const c of offered) if (frame.payload.capabilities.includes(c)) features.add(c);
       // M-5430: features past the full hello, only to a member that sent them and reads the wide welcome.
-      if (offered.includes("welcome-caps-v1") && features.has("welcome-caps-v1") && features.has(HUB_WELCOME_WIDE_CAPABILITY))
+      if (offered.includes("welcome-caps-v1") && frame.payload.capabilities.includes("welcome-caps-v1") && frame.payload.capabilities.includes(HUB_WELCOME_WIDE_CAPABILITY))
         for (const c of this.options.headerFeatures ?? HUB_HEADER_FEATURES)
           if (connection.headerFeatures.includes(c) && offered.length < HUB_WELCOME_WIDE_MAX) { offered.push(c); features.add(c); }
       // This is a Hub-only receiver offer; it does not take a slot in a member hello.
