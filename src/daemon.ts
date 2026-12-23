@@ -190,6 +190,10 @@ const DECISION_TOOLS = new Set(["post_decision", "list_decisions", "update_decis
 const TASK_TOOL = "task";
 /** M-5063: how often a delivery still waiting for the pane to read idle says so (and why). */
 const DELIVERY_HELD_LOG_MS = 60_000;
+/** M-5386: a delivery held this long while its agent reads idle is shown to the person (Needs you), not only logged. */
+const DELIVERY_HELD_TELL_MS = 10 * 60_000;
+/** M-5386: a wait that gave up is usually followed at once by the next one: the same hold, unless none comes within this. */
+const DELIVERY_HELD_GAP_MS = 2 * 60_000;
 // Tools whose success proves the agent performed an outbound action this turn.
 // While any of these succeeded, a dead-MCP proxy reply would duplicate output.
 const TURN_OUTBOUND_TOOLS = new Set([
@@ -13089,12 +13093,64 @@ export class Daemon extends EventEmitter {
   /** M-5063: log the held readiness wait every DELIVERY_HELD_LOG_MS until `wait` settles; the result passes through. */
   private withHeldDeliveryLog<T>(windowId: string, wait: Promise<T>): Promise<T> {
     const started = Date.now();
+    const hold = this.beginDeliveryHold();
     const log = setInterval(() => {
       this.logger.warn({ waitedMs: Date.now() - started, ...this.deliveryIdleReading(windowId) },
         "Delivery waiting for the pane to read idle");
+      this.tellDeliveryHold(hold);
     }, DELIVERY_HELD_LOG_MS);
     log.unref?.();
-    return wait.finally(() => clearInterval(log));
+    // Gave up (false) or threw: the messages behind it still wait. Anything else (idle, stopped) ended this hold.
+    return wait.then(result => { this.endDeliveryHold(hold, (result as unknown) !== false); return result; },
+      err => { this.endDeliveryHold(hold, false); throw err; }).finally(() => clearInterval(log));
+  }
+
+  /**
+   * M-5386: the waits for an idle pane that follow one another without a delivery getting through. 12-23: AgEnD had lost
+   * track of four agents' windows, each message waited up to 30 minutes, then the next, and only the log said so.
+   */
+  private deliveryHold: { idle: { since: number; mono: number } | null; waits: number; endedMono: number; told: boolean; gap: ReturnType<typeof setTimeout> | null } | null = null;
+  /** The hold Needs you lists: since when this agent has sat idle with deliveries waiting; null while there is none to tell. */
+  heldDeliveries(): { since: number } | null { const hold = this.deliveryHold; return hold?.told && hold.idle ? { since: hold.idle.since } : null; }
+  private beginDeliveryHold(): NonNullable<typeof this.deliveryHold> {
+    const last = this.deliveryHold;
+    if (last && last.waits === 0 && !last.told && performance.now() - last.endedMono > DELIVERY_HELD_GAP_MS) this.deliveryHold = null;
+    const hold = this.deliveryHold ??= { idle: null, waits: 0, endedMono: 0, told: false, gap: null };
+    if (!hold.told) this.noteHoldIdle(hold);
+    if (hold.gap) { clearTimeout(hold.gap); hold.gap = null; }
+    hold.waits++;
+    return hold;
+  }
+  /**
+   * The 10 minutes count only while the agent sits idle: one at work, or waiting for a person's answer (its own item),
+   * holds its messages as it should, however long.
+   */
+  private noteHoldIdle(hold: NonNullable<typeof this.deliveryHold>): void {
+    if (this.instanceState !== "idle" || this.inputBlockedDialogKey !== null) hold.idle = null;
+    else hold.idle ??= { since: Date.now(), mono: performance.now() };
+  }
+  private tellDeliveryHold(hold: NonNullable<typeof this.deliveryHold>): void {
+    if (this.deliveryHold !== hold) return;
+    this.noteHoldIdle(hold);
+    const told = hold.idle !== null && performance.now() - hold.idle.mono >= DELIVERY_HELD_TELL_MS;
+    if (told === hold.told) return;
+    hold.told = told;
+    this.emit("deliveries_held", { name: this.name, held: told });
+  }
+  private endDeliveryHold(hold: NonNullable<typeof this.deliveryHold>, delivered: boolean): void {
+    hold.waits--;
+    if (this.deliveryHold !== hold) return;
+    const clear = () => {
+      if (hold.gap) { clearTimeout(hold.gap); hold.gap = null; }
+      this.deliveryHold = null;
+      if (hold.told) this.emit("deliveries_held", { name: this.name, held: false });
+    };
+    if (delivered) { clear(); return; }
+    if (hold.waits > 0) return;
+    hold.endedMono = performance.now();
+    if (!hold.told) return;   // nothing is listed, so nothing has to be taken back: the next wait sees how long ago this was
+    hold.gap = setTimeout(() => { hold.gap = null; if (this.deliveryHold === hold && hold.waits === 0) clear(); }, DELIVERY_HELD_GAP_MS);
+    hold.gap.unref?.();
   }
 
   private pollPaneIdleForDelivery(windowId: string, timeoutMs: number): Promise<boolean> {

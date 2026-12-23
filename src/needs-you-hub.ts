@@ -413,6 +413,7 @@ export class NeedsYouHub {
       return this.ctx.t("needs.connector_signin_line", this.ctx.t("needs.reason.connector_signin", c.connectors.join(this.ctx.t("needs.mcp_missing_sep"))),
         this.ctx.t("needs.connector_signin_step"));
     }
+    if (item.reason === "deliveries_held") return this.ctx.t("needs.deliveries_held_line", this.ctx.t("needs.reason.deliveries_held"), this.ctx.t("needs.deliveries_held_step"));
     const reason = item.runtimeUpdate ? this.ctx.t("runtime.update.attention") : item.reason === "usage_limit"
       ? this.ctx.t("needs.reason.usage_limit", item.detail || "Claude")
       : this.ctx.t(`needs.reason.${item.kiroChoice ? "kiro_choice" : item.reason}`);
