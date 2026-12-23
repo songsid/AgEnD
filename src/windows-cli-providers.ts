@@ -117,6 +117,19 @@ export interface NativeInvocationOptions {
   /** For file transports, a private file containing exactly task.prompt, owned/cleaned up by the worker. */
   promptFile?: string;
   mcp?: NativeMcpLaunch;
+  /** S-467: the agent browser of the desktop app, for this one message. Claude Code with file access only. */
+  browser?: NativeBrowserLaunch;
+}
+/**
+ * Playwright MCP as one more server of the message's MCP file. `playwrightConfigPath` is AgEnD's own checked copy
+ * (agent-browser-link.ts); the door's secret is in that file and never in an argument here.
+ */
+/** Which tools: the worker passes its fixed list (AGENT_BROWSER_TOOLS in agent-browser-link.ts); this file stays free of that import, because it also travels in the Linux runtime bundle. */
+export interface NativeBrowserLaunch { nodePath: string; cliPath: string; playwrightConfigPath: string; configPath: string; serverName: string; tools: readonly string[] }
+function checkBrowserLaunch(value: NativeBrowserLaunch): void {
+  const path = (v: unknown): v is string => typeof v === "string" && /^(?:[a-z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+)/i.test(v) && !/[\x00-\x1f\x7f"]/.test(v);
+  if (![value.nodePath,value.cliPath,value.playwrightConfigPath,value.configPath].every(path) || !/[\\/]node\.exe$/i.test(value.nodePath) || !/[\\/]cli\.js$/.test(value.cliPath)
+    || !/^agend_browser_[a-f0-9]{12}$/.test(value.serverName) || !value.tools.length || value.tools.length > 32 || value.tools.some(tool => !/^browser_[a-z][a-z_]{0,47}$/.test(tool))) throw new Error("Invalid agent browser launch");
 }
 export interface NativeMcpLaunch { nodePath: string; helperPath: string; connectionPath: string; configPath: string; tools: string[]; serverName?: string }
 function checkMcpLaunch(value: NativeMcpLaunch): void {
@@ -125,9 +138,14 @@ function checkMcpLaunch(value: NativeMcpLaunch): void {
     || !/[\\/]windows-native-mcp\.js$/.test(value.helperPath) || !Array.isArray(value.tools) || !value.tools.length || value.tools.length > 128
     || value.tools.some(tool => !/^[a-z][a-z0-9_]{0,63}$/.test(tool)) || value.serverName !== undefined && !/^agend_native_[a-f0-9]{12}$/.test(value.serverName)) throw new Error("Invalid native MCP launch");
 }
-export function nativeMcpServerConfig(launch: NativeMcpLaunch): { mcpServers: Record<string,{command:string;args:string[]}> } {
-  checkMcpLaunch(launch);
-  return { mcpServers:{[launch.serverName ?? NATIVE_MCP_SERVER]:{ command:launch.nodePath,args:[launch.helperPath,"--connection-file",launch.connectionPath] }} };
+export function nativeMcpServerConfig(launch: NativeMcpLaunch | undefined, browser?: NativeBrowserLaunch): { mcpServers: Record<string,{command:string;args:string[]}> } {
+  if (launch) checkMcpLaunch(launch);
+  if (browser) checkBrowserLaunch(browser);
+  return { mcpServers:{
+    ...(launch ? {[launch.serverName ?? NATIVE_MCP_SERVER]:{ command:launch.nodePath,args:[launch.helperPath,"--connection-file",launch.connectionPath] }} : {}),
+    // Only the path of AgEnD's checked copy: the door's address and secret are inside that file.
+    ...(browser ? {[browser.serverName]:{ command:browser.nodePath,args:[browser.cliPath,"--config",browser.playwrightConfigPath] }} : {}),
+  } };
 }
 export interface NativeInvocation {
   args: string[];
@@ -180,7 +198,20 @@ export function buildNativeInvocation(task: NativeProviderTask, options: NativeI
         // still use the CLI policy; headless denies requests needing a prompt, while ambient allow rules may allow them.
         args.push("--permission-mode", "acceptEdits");
       }
-      if (options.mcp) args.push("--mcp-config",options.mcp.configPath,"--allowedTools",options.mcp.tools.map(tool=>`mcp__${options.mcp!.serverName ?? NATIVE_MCP_SERVER}__${tool}`).join(","));
+      const browser = options.browser;
+      if (browser) {
+        checkBrowserLaunch(browser);
+        // A browser clicks and types on websites: never for a read-only agent, whoever asks.
+        if (task.sandbox !== "workspace-write") throw new Error("The agent browser needs file access workspace-write");
+        if (options.mcp && options.mcp.configPath !== browser.configPath) throw new Error("Invalid agent browser launch");
+        // With a browser on, only AgEnD's own MCP file counts: a server of the same name from a work-folder .mcp.json
+        // or from the person's settings cannot take the names that are pre-allowed below.
+        args.push("--strict-mcp-config");
+      }
+      // Allowed by name, and nothing else of either server: this run cannot ask, so what is not named here is refused.
+      const allowed = [...(options.mcp ? options.mcp.tools.map(tool=>`mcp__${options.mcp!.serverName ?? NATIVE_MCP_SERVER}__${tool}`) : []),
+        ...(browser ? browser.tools.map(tool=>`mcp__${browser.serverName}__${tool}`) : [])];
+      if (options.mcp || browser) args.push("--mcp-config",(options.mcp ?? browser!).configPath,"--allowedTools",allowed.join(","));
       if (resume) args.push("--resume", resume);
       return { args: withModel(args), stdin: task.prompt };
     }

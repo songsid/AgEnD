@@ -1,3 +1,4 @@
+import { validateNativeBrowserRequest, type NativeBrowserRequest } from "./agent-browser-link.js";
 import {nativeExecInputRequestDigest,validateNativeExecInputClaim,validateNativeExecInputProof,type NativeExecInputClaim,type NativeExecInputProof} from "./native-exec-input.js";
 /** Opt-in, single-task Windows CLI bridge. The existing Linux fleet remains unchanged. */
 import { localWindowsCliEnabled, remoteRuntimeEnabled } from "./runtime-switches.js";
@@ -47,6 +48,8 @@ export interface WindowsRunOptions {
   personal?: true;
   answerOnly?: true;
   resumeSessionId?: string; onSettled?: (task: WindowsCliTask) => void; mcp?: NativeMcpConnection; context?: string; machineId?: string;
+  /** S-467: the desktop app's agent browser for this message. Only for an agent of this computer; a paired Runtime's bridge never sends it on. */
+  browser?: NativeBrowserRequest;
   /** A credential profile NAME for a paired Runtime computer. It is only a name: that computer's Runtime turns it into its own folder. */
   credentialProfile?: string;
   /** Set only by a Runtime's own bridge, after it resolved `credentialProfile` under its profile root. Never an AgEnD-side or network value. */
@@ -303,6 +306,10 @@ export class WindowsCliBridge {
     if (options.answerOnly && !options.personal) throw Error("Answer only requires a personal Runtime");
     if (options.personal) assertPersonalTask(input, options as unknown as Record<string, unknown>);
     if (options.mcp) options = {...options,mcp:validateNativeMcpConnection(options.mcp)};
+    if (options.browser) {
+      if (options.machineId || options.personal || input.cli !== "claude-code" || input.sandbox !== "workspace-write") throw new Error("Invalid agent browser request");
+      options = {...options,browser:validateNativeBrowserRequest(options.browser,input.cwd)};
+    }
     if (options.context !== undefined && (typeof options.context !== "string" || options.context.length > 2000 || options.context.includes("\0"))) throw new Error("Invalid native task context");
     if (options.credentialHome !== undefined && (!isCredentialProfileCli(input.cli) || !validWindowsDirectory(options.credentialHome))) throw new Error("Invalid credential profile folder");
     const old = this.tasks.get(input.requestId);
@@ -439,7 +446,7 @@ export class WindowsCliBridge {
           if (finished) this.active = null;
           resolve();
         });
-        child.stdin!.write(`${JSON.stringify({ op: "run", task: input, ...(options.execInput?{execInput:options.execInput}:{}), ...(options.personal ? { personal: true, ...(options.answerOnly ? { answerOnly: true } : {}) } : {}), ...(options.resumeSessionId ? { resumeSessionId: options.resumeSessionId } : {}),...(options.mcp ? {mcp:options.mcp} : {}),...(options.context ? {context:options.context} : {}),...(options.credentialHome ? {credentialHome:options.credentialHome} : {}) })}\n`);
+        child.stdin!.write(`${JSON.stringify({ op: "run", task: input, ...(options.execInput?{execInput:options.execInput}:{}), ...(options.personal ? { personal: true, ...(options.answerOnly ? { answerOnly: true } : {}) } : {}), ...(options.resumeSessionId ? { resumeSessionId: options.resumeSessionId } : {}),...(options.mcp ? {mcp:options.mcp} : {}),...(options.browser ? {browser:options.browser} : {}),...(options.context ? {context:options.context} : {}),...(options.credentialHome ? {credentialHome:options.credentialHome} : {}) })}\n`);
       });
     } catch (e) { task.error = e instanceof Error ? e.message : "Windows CLI launch failed"; task.status = "failed"; task.outcomeConfirmed = true; task.finishedAt = Date.now(); this.active = null; }
     finally { try { options.onSettled?.(visible(task)); } catch (e) { task.error = `Could not save Windows conversation: ${e instanceof Error ? e.message : e}`; task.status = "failed"; } }

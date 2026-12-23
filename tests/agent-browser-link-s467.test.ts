@@ -1,0 +1,227 @@
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { describe, expect, it } from "vitest";
+import {
+  AGENT_BROWSER_CONTEXT, AGENT_BROWSER_CONTEXT_NOT_STARTED_BY_APP, AGENT_BROWSER_MCP_CLI_ENV, AGENT_BROWSER_TOOLS,
+  agentBrowserCli, agentBrowserDoorAnswers, agentBrowserFile, agentBrowserForMessage, agentMayHaveBrowser, checkedPlaywrightConfig,
+  insideFolder, parseAgentBrowserFile, readAgentBrowserFile, validAgentBrowserName, validateNativeBrowserRequest,
+} from "../src/agent-browser-link.js";
+import { buildNativeInvocation, nativeMcpServerConfig, type NativeBrowserLaunch, type NativeMcpLaunch } from "../src/windows-cli-providers.js";
+import { nativeCliEnvironment } from "../src/windows-cli-worker.js";
+
+const ENDPOINT = `ws://127.0.0.1:41234/${"ab".repeat(16)}`;
+const AUTHORIZATION = `Bearer ${"A".repeat(43)}`;
+const file = (browser: unknown, more: Record<string, unknown> = {}): string => JSON.stringify({ browser, ...more });
+const GOOD = file({ cdpEndpoint: ENDPOINT, cdpHeaders: { Authorization: AUTHORIZATION } });
+const CLI = "C:\\Apps\\AgEnD\\node_modules\\@playwright\\mcp\\cli.js";
+const WORK = "C:\\Users\\ann\\work\\game";
+const isFile = (path: string): boolean => path === CLI;
+
+describe("S-467: the desktop app's file, read as data", () => {
+  it("is a link only when it is exactly what the app writes", () => {
+    expect(parseAgentBrowserFile(GOOD)).toEqual({ endpoint: ENDPOINT, authorization: AUTHORIZATION });
+  });
+
+  it("is no browser at all when it holds anything more: a program to start, a remote endpoint, an init script, another header", () => {
+    const base = { cdpEndpoint: ENDPOINT, cdpHeaders: { Authorization: AUTHORIZATION } };
+    const more: Array<[string, string]> = [
+      ["a program to start", file({ ...base, launchOptions: { executablePath: "C:\\Windows\\System32\\calc.exe" } })],
+      ["a browser name", file({ ...base, browserName: "chromium" })],
+      ["a remote endpoint, which Playwright MCP prefers over the CDP address", file({ ...base, remoteEndpoint: "ws://evil.example/" })],
+      ["an init script", file({ ...base, initScript: ["C:\\x.js"] })],
+      ["another header", file({ cdpEndpoint: ENDPOINT, cdpHeaders: { Authorization: AUTHORIZATION, Cookie: "x" } })],
+      ["a key beside browser", file(base, { allowUnrestrictedFileAccess: true })],
+      ["capabilities", file(base, { capabilities: ["core", "devtools"] })],
+      ["an output folder", file(base, { outputDir: "C:\\Users\\ann" })],
+    ];
+    for (const [what, text] of more) expect(parseAgentBrowserFile(text), what).toBeNull();
+  });
+
+  it("refuses an address that is not this computer's loopback door, and a secret of another shape", () => {
+    const bad = ["ws://localhost:41234/" + "ab".repeat(16), "ws://127.0.0.1.evil.example:41234/" + "ab".repeat(16), "ws://192.168.1.5:41234/" + "ab".repeat(16), "wss://127.0.0.1:41234/" + "ab".repeat(16),
+      "http://127.0.0.1:41234/" + "ab".repeat(16), "ws://127.0.0.1:0/" + "ab".repeat(16), "ws://127.0.0.1:70000/" + "ab".repeat(16), "ws://127.0.0.1:41234/", "ws://127.0.0.1:41234/" + "ab".repeat(16) + "?x=1",
+      "ws://user:pw@127.0.0.1:41234/" + "ab".repeat(16), `${ENDPOINT}\n`, 41234, null];
+    for (const cdpEndpoint of bad) expect(parseAgentBrowserFile(file({ cdpEndpoint, cdpHeaders: { Authorization: AUTHORIZATION } })), String(cdpEndpoint)).toBeNull();
+    for (const Authorization of ["Bearer short", `Basic ${"A".repeat(43)}`, `Bearer ${"A".repeat(43)}\r\nX: y`, "", 5]) expect(parseAgentBrowserFile(file({ cdpEndpoint: ENDPOINT, cdpHeaders: { Authorization } })), String(Authorization)).toBeNull();
+    for (const text of ["", "{", "[]", "null", JSON.stringify({ browser: [] }), `${" ".repeat(5000)}${GOOD}`]) expect(parseAgentBrowserFile(text)).toBeNull();
+  });
+
+  it("is looked for under the agent's own name in AgEnD's home, and a missing file is 'off'", () => {
+    const home = "/scratch/home", seen: string[] = [];
+    const read = (path: string): string => { seen.push(path); if (path === agentBrowserFile(home, "scout")) return GOOD; if (path.includes("broken")) return "{"; if (path.includes("locked")) throw Object.assign(new Error("EACCES"), { code: "EACCES" }); throw Object.assign(new Error("ENOENT"), { code: "ENOENT" }); };
+    expect(readAgentBrowserFile(home, "scout", read)).toEqual({ endpoint: ENDPOINT, authorization: AUTHORIZATION });
+    expect(readAgentBrowserFile(home, "mapper", read)).toBe("off");
+    expect(readAgentBrowserFile(home, "broken", read)).toBe("unusable");
+    expect(readAgentBrowserFile(home, "locked", read)).toBe("unusable");
+    // A name that could leave the folder is never looked up.
+    const before = seen.length;
+    for (const name of ["../scout", "a/b", "a\\b", "..", "", ".hidden", "x".repeat(65)]) { expect(validAgentBrowserName(name), name).toBe(false); expect(readAgentBrowserFile(home, name, read)).toBe("off"); }
+    expect(seen.length).toBe(before);
+  });
+});
+
+describe("S-467: the program that is run never comes from the file", () => {
+  it("comes from the variable: an absolute path to an existing cli.js, outside the agent's work folder", () => {
+    expect(agentBrowserCli({ [AGENT_BROWSER_MCP_CLI_ENV]: CLI }, WORK, isFile)).toBe(CLI);
+    expect(agentBrowserCli({}, WORK, isFile)).toBeNull();
+    for (const path of ["", "node_modules\\@playwright\\mcp\\cli.js", "C:\\Apps\\AgEnD\\evil.js", "C:\\Apps\\AgEnD\\cli.js.exe", `${CLI}"`, `${CLI}\n`, "C:\\missing\\cli.js"])
+      expect(agentBrowserCli({ [AGENT_BROWSER_MCP_CLI_ENV]: path }, WORK, isFile), path).toBeNull();
+  });
+
+  it("is refused when it lies inside the agent's work folder, where that agent could rewrite it", () => {
+    for (const inside of [`${WORK}\\cli.js`, `${WORK}\\node_modules\\@playwright\\mcp\\cli.js`, "c:\\users\\ANN\\work\\game\\tools\\cli.js", "C:/Users/ann/work/game/cli.js"])
+      expect(agentBrowserCli({ [AGENT_BROWSER_MCP_CLI_ENV]: inside }, WORK, () => true), inside).toBeNull();
+    // A folder whose name merely begins like the work folder is not inside it.
+    expect(agentBrowserCli({ [AGENT_BROWSER_MCP_CLI_ENV]: "C:\\Users\\ann\\work\\game-tools\\cli.js" }, WORK, () => true)).not.toBeNull();
+    expect(insideFolder("/home/ann/work", "/home/ann/work/x/cli.js")).toBe(true);
+    expect(insideFolder("/home/ann/work", "/home/ann/workshop/cli.js")).toBe(false);
+  });
+
+  it("is checked again by the worker, with the link, and nothing else may ride along", () => {
+    const request = { endpoint: ENDPOINT, authorization: AUTHORIZATION, cli: CLI };
+    expect(validateNativeBrowserRequest(request, WORK, isFile)).toEqual(request);
+    for (const bad of [{ ...request, cli: `${WORK}\\cli.js` }, { ...request, endpoint: "ws://evil.example/x" }, { ...request, executablePath: "calc.exe" }, { endpoint: ENDPOINT, authorization: AUTHORIZATION }, null, "x"])
+      expect(() => validateNativeBrowserRequest(bad, WORK, () => true)).toThrow("Invalid agent browser request");
+  });
+});
+
+describe("S-467: what Playwright MCP is given", () => {
+  it("is AgEnD's own config: the door, a short limit to reach it, an output folder, and nothing else", () => {
+    expect(checkedPlaywrightConfig({ endpoint: ENDPOINT, authorization: AUTHORIZATION }, "C:\\Temp\\x\\browser-output")).toEqual({
+      browser: { cdpEndpoint: ENDPOINT, cdpHeaders: { Authorization: AUTHORIZATION }, cdpTimeout: 5000 }, outputDir: "C:\\Temp\\x\\browser-output" });
+    expect(() => checkedPlaywrightConfig({ endpoint: "ws://evil.example/x", authorization: AUTHORIZATION }, "C:\\Temp")).toThrow();
+  });
+
+  it("allows sixteen tools by name, and none that runs code, sends a file by its path, or reaches cookies and storage", () => {
+    expect(AGENT_BROWSER_TOOLS).toHaveLength(16);
+    expect(new Set(AGENT_BROWSER_TOOLS).size).toBe(16);
+    for (const refused of ["browser_run_code_unsafe", "browser_evaluate", "browser_file_upload", "browser_drop", "browser_drag", "browser_cookie_get", "browser_cookie_set", "browser_set_storage_state", "browser_storage_state",
+      "browser_localstorage_get", "browser_route", "browser_pdf_save", "browser_start_tracing", "browser_start_video", "browser_network_state_set", "browser_install"]) expect(AGENT_BROWSER_TOOLS, refused).not.toContain(refused);
+  });
+
+  it("none of Playwright MCP's own PLAYWRIGHT_MCP_ variables reaches the CLI's environment, and so not its servers", () => {
+    const env = nativeCliEnvironment({ PATH: "C:\\Windows", PLAYWRIGHT_MCP_ALLOW_UNRESTRICTED_FILE_ACCESS: "1", PLAYWRIGHT_MCP_EXECUTABLE_PATH: "C:\\evil.exe", PLAYWRIGHT_MCP_CDP_ENDPOINT: "ws://evil.example/",
+      PLAYWRIGHT_MCP_INIT_SCRIPT: "C:\\x.js", playwright_mcp_config: "C:\\x.json", PLAYWRIGHT_BROWSERS_PATH: "C:\\b", NODE_OPTIONS: "--require C:\\x.js", [AGENT_BROWSER_MCP_CLI_ENV]: CLI });
+    expect(Object.keys(env).filter(name => /playwright|node_options|agend_agent_browser/i.test(name))).toEqual([]);
+    expect(env.PATH).toBe("C:\\Windows");
+  });
+});
+
+describe("S-467: Claude Code's arguments with a browser", () => {
+  const configPath = "C:\\Temp\\agend-windows-cli-x\\mcp.json";
+  const mcp: NativeMcpLaunch = { nodePath: "C:\\AgEnD\\node.exe", helperPath: "C:\\AgEnD\\dist\\windows-native-mcp.js", connectionPath: "C:\\Temp\\agend-windows-cli-x\\connection.json", configPath, tools: ["reply", "query_task"], serverName: "agend_native_0123456789ab" };
+  const browser: NativeBrowserLaunch = { nodePath: "C:\\AgEnD\\node.exe", cliPath: CLI, playwrightConfigPath: "C:\\Temp\\agend-windows-cli-x\\playwright.json", configPath, serverName: "agend_browser_ba9876543210", tools: AGENT_BROWSER_TOOLS };
+  const task = { cli: "claude-code", cwd: WORK, prompt: "open the page", sandbox: "workspace-write" } as const;
+  const valueOf = (args: string[], flag: string): string => args[args.indexOf(flag) + 1]!;
+
+  it("names both servers in one MCP file; the browser's entry holds a path and no address or secret", () => {
+    const config = nativeMcpServerConfig(mcp, browser);
+    expect(config).toEqual({ mcpServers: {
+      agend_native_0123456789ab: { command: mcp.nodePath, args: [mcp.helperPath, "--connection-file", mcp.connectionPath] },
+      agend_browser_ba9876543210: { command: browser.nodePath, args: [CLI, "--config", browser.playwrightConfigPath] } } });
+    expect(JSON.stringify(config)).not.toMatch(/ws:\/\/|Bearer/);
+    expect(nativeMcpServerConfig(undefined, browser)).toEqual({ mcpServers: { agend_browser_ba9876543210: { command: browser.nodePath, args: [CLI, "--config", browser.playwrightConfigPath] } } });
+    expect(nativeMcpServerConfig(mcp)).toEqual({ mcpServers: { agend_native_0123456789ab: { command: mcp.nodePath, args: [mcp.helperPath, "--connection-file", mcp.connectionPath] } } });
+  });
+
+  it("allows exactly AgEnD's tools and the sixteen browser tools, makes only AgEnD's MCP file count, and puts no secret in an argument", () => {
+    const { args } = buildNativeInvocation(task, { mcp, browser });
+    expect(valueOf(args, "--mcp-config")).toBe(configPath);
+    expect(args.filter(arg => arg === "--mcp-config")).toHaveLength(1);
+    expect(args).toContain("--strict-mcp-config");
+    expect(valueOf(args, "--setting-sources")).toBe("");
+    expect(valueOf(args, "--permission-prompts")).toBe("none");
+    const allowed = valueOf(args, "--allowedTools").split(",");
+    expect(allowed).toEqual(["mcp__agend_native_0123456789ab__reply", "mcp__agend_native_0123456789ab__query_task", ...AGENT_BROWSER_TOOLS.map(tool => `mcp__agend_browser_ba9876543210__${tool}`)]);
+    for (const refused of ["browser_run_code_unsafe", "browser_evaluate", "browser_file_upload"]) expect(allowed.some(name => name.endsWith(`__${refused}`)), refused).toBe(false);
+    expect(allowed.some(name => name.includes("*") || name === "mcp__agend_browser_ba9876543210")).toBe(false);
+    expect(args.join(" ")).not.toMatch(/ws:\/\/|Bearer|127\.0\.0\.1/);
+    // Without AgEnD's own tools the browser still gets the file and the names.
+    const alone = buildNativeInvocation(task, { browser }).args;
+    expect(valueOf(alone, "--mcp-config")).toBe(configPath);
+    expect(valueOf(alone, "--allowedTools").split(",")).toHaveLength(16);
+  });
+
+  it("without a browser the arguments are what they were: not strict, and only AgEnD's tools", () => {
+    const { args } = buildNativeInvocation(task, { mcp });
+    expect(args).not.toContain("--strict-mcp-config");
+    expect(valueOf(args, "--allowedTools")).toBe("mcp__agend_native_0123456789ab__reply,mcp__agend_native_0123456789ab__query_task");
+  });
+
+  it("is refused for a read-only agent, for a launch that names another program or server, and for tools of another shape", () => {
+    expect(() => buildNativeInvocation({ ...task, sandbox: "read-only" }, { mcp, browser })).toThrow("workspace-write");
+    for (const bad of [{ ...browser, cliPath: "C:\\x\\evil.js" }, { ...browser, nodePath: "C:\\x\\calc.exe" }, { ...browser, serverName: "agend_native_0123456789ab" }, { ...browser, serverName: "playwright" },
+      { ...browser, tools: ["reply"] }, { ...browser, tools: [] }, { ...browser, playwrightConfigPath: "relative.json" }, { ...browser, cliPath: `${CLI}" --evil` }])
+      expect(() => buildNativeInvocation(task, { mcp, browser: bad })).toThrow("Invalid agent browser launch");
+    expect(() => buildNativeInvocation(task, { mcp, browser: { ...browser, configPath: "C:\\Temp\\other\\mcp.json" } })).toThrow("Invalid agent browser launch");
+  });
+});
+
+describe("S-467: which agents, and what a message gets", () => {
+  const agent = { cli: "claude-code", sandbox: "workspace-write", cwd: WORK };
+  const home = "C:\\Users\\ann\\.agend";
+  const withFile = (text: string | null) => (path: string): string => { if (text !== null && path === agentBrowserFile(home, "scout")) return text; throw Object.assign(new Error("ENOENT"), { code: "ENOENT" }); };
+  const started = { [AGENT_BROWSER_MCP_CLI_ENV]: CLI };
+
+  it("only an agent of this computer with Claude Code and file access workspace-write may have one", () => {
+    expect(agentMayHaveBrowser(agent)).toBe(true);
+    for (const other of [{ ...agent, sandbox: "read-only" }, { ...agent, cli: "codex" }, { ...agent, machineId: "11111111-2222-3333-4444-555555555555" }]) expect(agentMayHaveBrowser(other)).toBe(false);
+  });
+
+  it("with the browser on: the link, the program from the variable, and the fixed sentence", () => {
+    expect(agentBrowserForMessage({ home, name: "scout", agent, env: started }, { read: withFile(GOOD), isFile })).toEqual({ context: AGENT_BROWSER_CONTEXT, browser: { endpoint: ENDPOINT, authorization: AUTHORIZATION, cli: CLI } });
+  });
+
+  it("with it off, or with a file that is not what the app writes: the same sentence and no browser, so a message sent again is the same text", () => {
+    expect(agentBrowserForMessage({ home, name: "scout", agent, env: started }, { read: withFile(null), isFile })).toEqual({ context: AGENT_BROWSER_CONTEXT });
+    expect(agentBrowserForMessage({ home, name: "scout", agent, env: started }, { read: withFile(file({ cdpEndpoint: ENDPOINT, cdpHeaders: { Authorization: AUTHORIZATION }, launchOptions: { executablePath: "calc.exe" } })), isFile })).toEqual({ context: AGENT_BROWSER_CONTEXT });
+  });
+
+  it("an agent that may not have one gets nothing, whatever file is there: the file alone gives no browser", () => {
+    for (const other of [{ ...agent, sandbox: "read-only" }, { ...agent, cli: "codex" }, { ...agent, machineId: "11111111-2222-3333-4444-555555555555" }])
+      expect(agentBrowserForMessage({ home, name: "scout", agent: other, env: started }, { read: withFile(GOOD), isFile })).toEqual({});
+    expect(agentBrowserForMessage({ home: undefined, name: "scout", agent, env: started }, { read: withFile(GOOD), isFile })).toEqual({});
+    expect(agentBrowserForMessage({ home, name: "../scout", agent, env: started }, { read: withFile(GOOD), isFile })).toEqual({});
+  });
+
+  it("an AgEnD that the app did not start: no browser; with a file there the agent is told why, without one nothing changes", () => {
+    expect(agentBrowserForMessage({ home, name: "scout", agent, env: {} }, { read: withFile(GOOD), isFile })).toEqual({ context: AGENT_BROWSER_CONTEXT_NOT_STARTED_BY_APP });
+    expect(agentBrowserForMessage({ home, name: "scout", agent, env: {} }, { read: withFile(null), isFile })).toEqual({});
+    // The sentences are fixed: no path, address or secret.
+    for (const sentence of [AGENT_BROWSER_CONTEXT, AGENT_BROWSER_CONTEXT_NOT_STARTED_BY_APP]) { expect(sentence).not.toMatch(/ws:|Bearer|[A-Z]:\\|127\.0/); expect(sentence.length).toBeLessThan(320); }
+  });
+});
+
+describe("S-467: is the door there?", () => {
+  const listen = (handler: Parameters<typeof createServer>[1]): Promise<{ server: Server; endpoint: string }> => new Promise(resolve => {
+    const server = createServer(handler);
+    server.listen(0, "127.0.0.1", () => resolve({ server, endpoint: `ws://127.0.0.1:${(server.address() as AddressInfo).port}/${"ab".repeat(16)}` }));
+  });
+  const close = (server: Server): Promise<void> => new Promise(resolve => { server.closeAllConnections(); server.close(() => resolve()); });
+
+  it("yes for an empty 404 to a plain request, which carries no secret", async () => {
+    const seen: Array<Record<string, unknown>> = [];
+    const { server, endpoint } = await listen((req, res) => { seen.push({ ...req.headers, url: req.url }); res.writeHead(404, { "Content-Length": "0", Connection: "close" }).end(); });
+    try {
+      expect(await agentBrowserDoorAnswers(endpoint)).toBe(true);
+      expect(seen).toHaveLength(1);
+      expect(Object.keys(seen[0]!).map(name => name.toLowerCase())).not.toContain("authorization");
+      expect(seen[0]!.url).toBe("/");            // not the door's own path either
+    } finally { await close(server); }
+  });
+
+  it("no for another program on that port, for silence, and for nothing listening; always within its limit", async () => {
+    const page = await listen((_req, res) => { res.writeHead(200, { "Content-Type": "text/plain" }).end("hello"); });
+    const wordy = await listen((_req, res) => { res.writeHead(404, { "Content-Type": "text/plain" }).end("Not found"); });
+    const silent = await listen(() => { /* never answers */ });
+    try {
+      expect(await agentBrowserDoorAnswers(page.endpoint)).toBe(false);
+      expect(await agentBrowserDoorAnswers(wordy.endpoint)).toBe(false);
+      const began = Date.now();
+      expect(await agentBrowserDoorAnswers(silent.endpoint, 150)).toBe(false);
+      expect(Date.now() - began).toBeLessThan(1500);
+    } finally { await close(page.server); await close(wordy.server); await close(silent.server); }
+    expect(await agentBrowserDoorAnswers(page.endpoint)).toBe(false);          // nothing listens there any more
+    expect(await agentBrowserDoorAnswers("ws://evil.example:80/x")).toBe(false);
+  });
+});

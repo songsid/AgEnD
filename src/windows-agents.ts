@@ -40,7 +40,7 @@ export class MachineSlotLimitError extends Error {
   }
 }
 export interface WindowsAgentPatch { name?: string; cwd?: string; description?: string; instructions?: string; sandbox?: WindowsAgent["sandbox"]; cli?: NativeProviderId; model?: string }
-export interface WindowsAgentSendOptions extends Pick<WindowsRunOptions,"execInput"|"onInputWritten"> { onSettled?: (task: WindowsCliTask) => void; mcp?: NativeMcpConnection; context?: string; credentialProfile?: string; requestContextInputKey?:string;requestContextReference?:Readonly<NativeExecContextReference> }
+export interface WindowsAgentSendOptions extends Pick<WindowsRunOptions,"execInput"|"onInputWritten"> { onSettled?: (task: WindowsCliTask) => void; mcp?: NativeMcpConnection; browser?: import("./agent-browser-link.js").NativeBrowserRequest; context?: string; credentialProfile?: string; requestContextInputKey?:string;requestContextReference?:Readonly<NativeExecContextReference> }
 interface AgentData { version: 1; agents: WindowsAgent[]; requests: Record<string, { agentId: string; digest: string; execInput?:Readonly<NativeExecInputClaim>;execOptionsSha256?:string;requestContextInputKey?:string;requestContextReference?:Readonly<NativeExecContextReference>;requestContextReferenceSha256?:string;execCompletion?:{confirmed:true;proof:Readonly<NativeExecInputProof>;resultSha256:string} }> }
 /** The preview and actual bridge invocation share one formatter; no second instruction/context composition. */
 export function windowsAgentExecutionTask(agent:Pick<WindowsAgent,"cli"|"cwd"|"sandbox"|"model"|"instructions">,requestId:string,prompt:string):NativeTaskInput {
@@ -392,7 +392,7 @@ export class WindowsAgents {
       return this.bridge.start(executionTask, authorized, {
         resumeSessionId: agent.threadId,
         ...(agent.machineId ? {machineId:agent.machineId} : {}),
-        ...(options.mcp ? {mcp:options.mcp} : {}),...(options.context ? {context:options.context} : {}),
+        ...(options.mcp ? {mcp:options.mcp} : {}),...(options.browser && !agent.machineId ? {browser:options.browser} : {}),...(options.context ? {context:options.context} : {}),
         ...(options.credentialProfile ? {credentialProfile:options.credentialProfile} : {}),
         ...(execInput?{execInput,onInputWritten:(value:import("./native-exec-input.js").NativeExecInputProof)=>{
           const proof=validateNativeExecInputProof(value,execInput),current=this.find(id),request=this.data.requests[requestId];
