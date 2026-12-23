@@ -46,9 +46,13 @@ function ownCookies(cookieHeader: string | undefined, publicLink: boolean, accou
 }
 /** Whether this account turned the copy off in this browser. Whatever the cookie's value is: it is there. */
 export function chatCopyOff(cookieHeader: string | undefined, publicLink: boolean, account: Account): boolean { return ownCookies(cookieHeader, publicLink, account).size > 0; }
-/** The cookies that say so from now on, or no longer. Only this account's. */
-export function chatCopyOffCookies(cookieHeader: string | undefined, at: At, account: Account, off: boolean, now = Date.now()): string[] {
+/**
+ * The cookies that say so from now on, or no longer. Only this account's. Null: it can't be turned on from here, because the browser also sends the `__Host-`
+ * one and only an https answer can delete that (http://localhost after https://localhost; a proxy that no longer says https): it would be off again at once.
+ */
+export function chatCopyOffCookies(cookieHeader: string | undefined, at: At, account: Account, off: boolean, now = Date.now()): string[] | null {
   const secure = at.secure || at.publicLink, own = [...ownCookies(cookieHeader, at.publicLink, account).keys()];
+  if (!off && !secure && own.some((n) => n.startsWith("__Host-"))) return null;
   // Also where the browser has it from before under the other name (the same address without https); a page without https can't set the `__Host-` one.
   return [...new Set([`${secure ? CHAT_COPY_OFF_COOKIE_SECURE : CHAT_COPY_OFF_COOKIE}_${tagOf(account)}`, ...own.filter((n) => secure || !n.startsWith("__Host-"))])]
     .map((name) => [`${name}=${off ? Math.floor(now / DAY_MS) : ""}`, "Path=/", "HttpOnly", "SameSite=Strict", `Max-Age=${off ? OFF_MAX_AGE_S : 0}`, ...(name.startsWith("__Host-") ? ["Secure"] : [])].join("; "));
@@ -57,7 +61,7 @@ export function chatCopyOffCookies(cookieHeader: string | undefined, at: At, acc
 export function chatCopyOffRenewal(cookieHeader: string | undefined, at: At, account: Account, now = Date.now()): string[] {
   const own = ownCookies(cookieHeader, at.publicLink, account), today = Math.floor(now / DAY_MS);
   const fresh = own.size > 0 && [...own.values()].every((v) => /^\d{1,6}$/.test(v) && today - Number(v) >= 0 && today - Number(v) < OFF_RENEW_DAYS);
-  return own.size === 0 || fresh ? [] : chatCopyOffCookies(cookieHeader, at, account, true, now);
+  return own.size === 0 || fresh ? [] : chatCopyOffCookies(cookieHeader, at, account, true, now) ?? [];
 }
 
 // ── The key ──
