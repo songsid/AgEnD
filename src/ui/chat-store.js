@@ -287,7 +287,7 @@ export function createChatStore(deps) {
     let c = null; try { c = await deps.chatCopy.read(name); } catch { /* no copy */ }
     if (!c || !Array.isArray(c.messages) || !c.messages.length || !nothing()) return !!s.kept[name];
     s.kept[name] = { saved: c.saved, below: c.below ?? null };
-    s.msgs[name] = c.messages.map(({ files, ...m }) => ({ ...m, instance: name, kept: true, ...(files ? { text: `${m.text}\n\n${files === 1 ? t("chatCopy.fileOne") : t("chatCopy.files", files)}` } : {}) }));
+    s.msgs[name] = c.messages.map(({ files, ...m }) => ({ ...m, instance: name, kept: true, ...(files ? { keptNote: files === 1 ? t("chatCopy.fileOne") : t("chatCopy.files", files) } : {}) }));
     changed(name, "msgs"); changed(name, "history");
     return true;
   }

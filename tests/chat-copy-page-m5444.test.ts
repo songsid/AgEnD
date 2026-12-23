@@ -40,6 +40,15 @@ describe("a kept chat", () => {
     expect(store.settledMessages("cat")).toBeNull(); expect(await store.loadOlder("cat")).toBe(false); expect(waiting.some((w) => w.path.includes("/older"))).toBe(false);
     await thaw(history([row("cat", 1, "q"), row("cat", 2, "a")])); expect(p.root.querySelectorAll('.p-chat .msg [data-act="reply"]').length).toBeGreaterThan(0); expect(store.settledMessages("cat")).toHaveLength(2);
   });
+  it("a quote in it is there to read only, also after the read failed; from the server it shows that message again. Files not kept are a note, not the agent's words", async () => {
+    const quoting = (more = {}) => row("oda", 2, "an answer", { replyTo: { boot: "b0", id: 1, sender: "Han", role: "user", text: "the question" }, ...more }); copies.oda = saved(quoting({ files: 2 })); await open("oda");
+    const still = () => { const e = q(".p-chat .msg-quote"); expect([e.tagName, e.textContent.includes("the question"), p.root.querySelectorAll('.p-chat [data-act="jumpQuote"]').length]).toEqual(["DIV", true, 0]); }; still();
+    expect(q(".p-chat .kept-note").textContent).toBe("2 files not kept on this device"); expect(q(".p-chat .msg .md").textContent).not.toContain("not kept"); await thaw((path) => (path.startsWith("/ui/history?") ? { throws: true } : {})); expect(store.historyState("oda")).toBe("keptFailed"); still();
+    q(".kept-line button").click(); await settle(5); await thaw(history([row("oda", 1, "the question"), quoting()])); expect(q('.p-chat [data-act="jumpQuote"]')?.tagName).toBe("BUTTON"); expect(q(".p-chat .kept-note")).toBeNull();
+  });
+  it("one from yesterday says so in the middle of its sentence", async () => {
+    copies.pia = { ...saved(row("pia", 1, "old")), saved: Date.now() - 86_400_000 }; await open("pia"); expect(keptLine()).toMatch(/^Saved copy from yesterday \d/);
+  });
   it("the server can't be reached: the copy stays, says so, and Try again asks once more", async () => {
     copies.dan = saved(row("dan", 1, "still here")); await open("dan"); await thaw((path) => (path.startsWith("/ui/history?") ? { throws: true } : {}));
     expect([text().includes("still here"), store.historyState("dan")]).toEqual([true, "keptFailed"]); expect(keptLine()).toMatch(/couldn't update.*Try again$/); q(".kept-line button").click(); await settle(5); expect(keptLine()).toMatch(/updating…$/);
@@ -90,6 +99,14 @@ describe("the page's side", () => {
   it("the pages that load none of this delete the same database by its name", () => {
     for (const f of ["app.js", "signin.js"]) expect(readFileSync(`src/ui/shared/${f}`, "utf8")).toContain(`deleteDatabase("${DB_NAME}")`);
   });
+  it("deleted is deleted: what was still to be written before it is not written after", async () => {
+    vi.useFakeTimers(); try {
+      const subs: Array<(n: string, k: string) => void> = [], rows = [row("a", 1, "x")], reads = vi.fn(() => rows), fresh = await import("/assets/app-store.js" as string); fresh.applyStatus({ uptime: 1, connections: 0, instances: [{ name: "a", status: "running", state: "idle", execution_state: "idle" }] });
+      keep.startChatCopy(body({ chatCopy: "on", chatCopyKey: Buffer.alloc(32, 7).toString("base64"), chatCopyMark: "0123456789abcdef" })); keep.keepChats({ subscribe: (f: any) => { subs.push(f); }, settledMessages: reads }); const said = () => { for (const f of subs) f("a", "msgs"); };
+      said(); reads.mockClear(); await vi.advanceTimersByTimeAsync(2_000); const gone = keep.deleteChatCopyNow(); await vi.advanceTimersByTimeAsync(10); await gone; await vi.advanceTimersByTimeAsync(10_000); expect(reads).not.toHaveBeenCalled(); expect(idb.dropped).toBeGreaterThan(0);
+      said(); reads.mockClear(); await vi.advanceTimersByTimeAsync(4_000); expect(reads).toHaveBeenCalled();                                          // the next change is kept again
+    } finally { vi.useRealTimers(); }
+  });
   it("turning it off deletes first, also when the server can't be reached", async () => {
     keep.startChatCopy(body({ chatCopy: "on", chatCopyKey: Buffer.alloc(32, 7).toString("base64"), chatCopyMark: "0123456789abcdef" })); await settle(5); const was = g.fetch; g.fetch = async () => { throw new TypeError("offline"); };
     try { expect(await keep.chooseChatCopy(false)).toBeNull(); expect(idb.dropped).toBe(1); } finally { g.fetch = was; }
@@ -101,18 +118,14 @@ describe("the switch in Preferences", () => {
   beforeEach(() => { was = g.fetch; secure = g.isSecureContext; g.isSecureContext = true; posted = []; g.fetch = async (_u: string, o: any = {}) => { if (o.method === "POST") posted.push(JSON.parse(o.body)); if (!answer) throw new TypeError("offline"); return { ok: true, status: 200, json: async () => answer }; }; });
   afterEach(() => { g.fetch = was; g.isSecureContext = secure; });
   const show = async () => { await p.mount(h(ChatCopyPref, {})); await settle(10); return text(); };
-  it("says how long the choice lasts only where it ends with the sign-in, and what is lasting then", async () => {
-    answer = { offered: true, on: true, scope: "device" }; const lasting = await show(); expect(lasting).toContain("Keep recent chats on this device"); expect(lasting).not.toMatch(/until this sign-in ends|fleet\.yaml/); await p.unmount();
-    answer = { offered: true, on: true, scope: "sign-in" }; expect(await show()).toContain("Your choice counts until this sign-in ends. To turn it off for good, for everyone, set web.chat_copy: false in fleet.yaml.");
-  });
   it("is not there where no copy is offered, or the server can't say", async () => { answer = { offered: false, on: false }; expect(await show()).toBe(""); await p.unmount(); answer = null; expect(await show()).toBe(""); });
   it("stays where it was put while the server is asked, and doesn't take a second press meanwhile", async () => {
-    answer = { offered: true, on: true, scope: "device" }; await show(); let reply!: () => void; const plain = g.fetch; g.fetch = async (u: string, o: any = {}) => { if (o.method === "POST") await new Promise<void>((r) => { reply = r; }); return plain(u, o); };
+    answer = { offered: true, on: true }; await show(); let reply!: () => void; const plain = g.fetch; g.fetch = async (u: string, o: any = {}) => { if (o.method === "POST") await new Promise<void>((r) => { reply = r; }); return plain(u, o); };
     const box = q("#pref-chat-copy"); box.checked = false; fire(box, "change"); await settle(15); expect([q("#pref-chat-copy").checked, q("#pref-chat-copy").disabled, q("#chatCopyDrop")]).toEqual([false, true, null]);
-    answer = { offered: true, on: false, scope: "device" }; reply(); await settle(15); expect([q("#pref-chat-copy").checked, q("#pref-chat-copy").disabled]).toEqual([false, false]);
+    answer = { offered: true, on: false }; reply(); await settle(15); expect([q("#pref-chat-copy").checked, q("#pref-chat-copy").disabled]).toEqual([false, false]);
   });
   it("a choice that couldn't be saved says so, and the switch goes back", async () => {
-    answer = { offered: true, on: true, scope: "device" }; await show(); answer = null; const box = q("#pref-chat-copy"); box.checked = false; fire(box, "change"); await settle(15);
+    answer = { offered: true, on: true }; await show(); answer = null; const box = q("#pref-chat-copy"); box.checked = false; fire(box, "change"); await settle(15);
     expect(posted).toEqual([{ on: false }]); expect(text()).toContain("This couldn't be saved. Try again."); expect(q("#pref-chat-copy").checked).toBe(true);
   });
 });

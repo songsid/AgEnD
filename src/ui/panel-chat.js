@@ -1489,7 +1489,7 @@ function Thread({ name, label = name, th, bindings, firstLine = "", handsOver = 
     <div class="focus-dock"><${FocusStrip} name=${name} hidden=${hidden} shown=${!!jump.show && !jumpIdle.idle} /></div>
     ${history === "failed" ? html`<${ErrorState} message=${t(empty ? "chatHistoryFail.all" : "chatHistoryFail.earlier")} onRetry=${() => void store.openHistory(name)} />`
       : history === "loading" || (history === "first" && empty) ? html`<${Skeleton} variant="rows" lines=${3} say=${true} />` : null}
-    ${history === "kept" || history === "keptFailed" ? html`<div class="kept-line" role="status"><span class="note">${t(history === "kept" ? "chatCopy.updating" : "chatCopy.failed", chatTime(new Date(store.keptAt(name)).toISOString(), { yesterday: (hm) => t("chat.yesterdayAt", hm) }))}</span>${
+    ${history === "kept" || history === "keptFailed" ? html`<div class="kept-line" role="status"><span class="note">${t(history === "kept" ? "chatCopy.updating" : "chatCopy.failed", chatTime(new Date(store.keptAt(name)).toISOString(), { yesterday: (hm) => t("chatCopy.yesterday", hm) }))}</span>${
       history === "keptFailed" ? html`<button type="button" data-trust="thread-control" class="btn btn-sm" onClick=${() => void store.openHistory(name)}>${t("chatCopy.again")}</button>` : null}</div>` : null}
     <div class="thread-host" ref=${host}></div>
     ${history ? null : empty === "hidden" ? html`<${Empty} icon="chat" title=${t("chat.guestAllHidden")} hint=${t("chat.guestAllHiddenHint")} />`

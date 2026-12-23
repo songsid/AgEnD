@@ -9,13 +9,13 @@ register("chatCopy", {
     updating: "Saved copy from {0} · updating…", failed: "Saved copy from {0} · couldn't update", again: "Try again", files: "{0} files not kept on this device", fileOne: "1 file not kept on this device",
     keep: "Keep recent chats on this device",
     keepHelp: "Recent chats show at once, also when AgEnD is busy. This browser keeps the text of the last 50 messages of 10 chats, encrypted. After you sign out, it can't be read.",
-    signinOnly: "Your choice counts until this sign-in ends.", forEveryone: "To turn it off for good, for everyone, set web.chat_copy: false in fleet.yaml.", drop: "Delete now", dropped: "Deleted from this device.", notSaved: "This couldn't be saved. Try again.",
+    yesterday: "yesterday {0}", drop: "Delete now", dropped: "Deleted from this device.", notSaved: "This couldn't be saved. Try again.",
   },
   "zh-TW": {
     updating: "{0} 存下的內容 · 更新中…", failed: "{0} 存下的內容 · 無法更新", again: "再試一次", files: "{0} 個檔案未保留在這台裝置", fileOne: "1 個檔案未保留在這台裝置",
     keep: "在這台裝置保留最近的聊天",
     keepHelp: "最近的聊天會立刻顯示，AgEnD 忙碌時也一樣。這個瀏覽器會保留 10 個聊天、每個最近 50 則訊息的文字，並且加密。登出後就無法讀取。",
-    signinOnly: "這個選擇只在這次登入期間有效。", forEveryone: "若要為所有人一直關閉，請在 fleet.yaml 設定 web.chat_copy: false。", drop: "立即刪除", dropped: "已從這台裝置刪除。", notSaved: "無法儲存，請再試一次。",
+    yesterday: "昨天 {0}", drop: "立即刪除", dropped: "已從這台裝置刪除。", notSaved: "無法儲存，請再試一次。",
   },
 });
 
@@ -24,7 +24,12 @@ export const WRITE_AFTER_MS = 3_000;
 let marked = null, copy = Promise.resolve(null), ended = false;
 const offered = () => marked?.on === true && !ended;
 const opened = () => { copy = offered() ? openChatCopy(marked).catch(() => null) : Promise.resolve(null); return copy; };
-async function drop() { const c = await copy; c?.close(); copy = Promise.resolve(null); await dropChatCopy(); }
+/** Chats waiting to be written; `emptied` counts the deletions. What was to be written before one is not written after it: deleted is deleted. */
+const waiting = new Map(); let emptied = 0;
+async function drop() {
+  emptied++; for (const timer of waiting.values()) clearTimeout(timer); waiting.clear();
+  const c = await copy; c?.close(); copy = Promise.resolve(null); await dropChatCopy();
+}
 
 /** Takes the key off the page, once. A page without one deletes whatever copy it finds. Returns what the chat's store reads from. */
 export function startChatCopy(body) {
@@ -38,11 +43,11 @@ export function startChatCopy(body) {
 const ownChat = (name) => { const i = (appStore.get().instances || []).find((x) => x.name === name); return !!i && !i.classic; };
 /** Keeps what the store holds of the chats this person opened, for the life of the page. `below(name)`: the room under a shown chat's messages now, in px. */
 export function keepChats(store, below = () => null) {
-  const waiting = new Map();
   const write = async (name) => {
     clearTimeout(waiting.get(name)); waiting.delete(name);
     const rows = offered() && ownChat(name) ? store.settledMessages(name) : null; if (!rows) return;
-    const px = below(name); await (await copy)?.write(name, rows, px > 0 ? { px, width: globalThis.innerWidth } : null);
+    const px = below(name), before = emptied, c = await copy; if (before !== emptied) return;
+    await c?.write(name, rows, px > 0 ? { px, width: globalThis.innerWidth } : null);
   };
   store.subscribe((name, kind) => {
     if (kind !== "msgs" || !offered() || !store.settledMessages(name)) return;
@@ -58,7 +63,7 @@ export function keepChats(store, below = () => null) {
 
 // ── Settings → Preferences ──
 const ask = async (o) => { const r = await fetch("/ui/chat-copy", { cache: "no-store", ...o }); const b = await r.json().catch(() => null); return r.ok && b && typeof b.on === "boolean" ? b : null; };
-/** { offered, on, scope } as the server has it, or null when it can't say. */
+/** { offered, on } as the server has it, or null when it can't say. */
 export const chatCopyChoice = () => ask({}).catch(() => null);
 /** Turns it on or off. Off deletes the copy first: it is gone from here even if the server can't be reached. */
 export async function chooseChatCopy(on) {
@@ -67,7 +72,7 @@ export async function chooseChatCopy(on) {
   if (b && !b.on) marked = { off: true };
   else if (b?.on && b.key && /^[0-9a-f]{16}$/.test(b.mark || "")) { marked = { on: true, key: b.key, mark: b.mark }; ended = false; }
   if (offered()) await opened();
-  return b ? { offered: b.offered, on: b.on, scope: b.scope } : null;
+  return b ? { offered: b.offered, on: b.on } : null;
 }
 /** Deletes the copy and starts an empty one; what is on screen stays. */
 export async function deleteChatCopyNow() { await drop(); if (offered()) await opened(); }
