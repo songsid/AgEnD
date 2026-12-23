@@ -474,6 +474,42 @@ describe("Hub administration and pairing (S3b)", () => {
     expect(view.json.pairings[0]).toMatchObject({ ownerConfirmed: true, adminApproved: true, owner: { name: "olivia", login: "olivia" } });
     void owner; void WEB_ORIGIN;
   });
+
+  it("M-5221: a person cancels their own pairing before it connects, whoever made the code, and nobody else's", async () => {
+    const r = rig = await s3bRig();
+    r.addPerson("olivia"); r.addPerson("bo");
+    const o = await r.signIn("olivia"), b = await r.signIn("bo"), ad = await r.signIn("admin");
+    const make = async () => (await r.call(ad, "POST", "/hub/v1/admin/pairings", { login: "olivia" })).json;
+    const mine = async (who = o) => (await r.call(who, "GET", "/hub/v1/pairings")).json;
+    const cancel = (who: typeof o, id: string) => r.call(who, "POST", `/hub/v1/pairings/${id}/cancel`);
+    // A code nobody has used: listed apart from the ones to confirm, with no code and no fingerprint.
+    const first = await make();
+    expect(await mine()).toEqual({ pairings: [], unused: [{ id: first.pairingId, expiresAt: first.expiresAt }] });
+    expect(await mine(b)).toEqual({ pairings: [], unused: [] });
+    expect((await cancel(b, first.pairingId)).status).toBe(404);
+    expect((await cancel(ad, first.pairingId)).status).toBe(404);          // an administrator's own "mine" is not this person's
+    expect((await r.call(o, "GET", `/hub/v1/pairings/${first.pairingId}/cancel`)).status).toBe(405);
+    expect((await r.call({ ...o, csrf: "wrong" }, "POST", `/hub/v1/pairings/${first.pairingId}/cancel`)).status).toBe(403);
+    expect((await mine()).unused).toHaveLength(1);
+    expect((await cancel(o, first.pairingId)).status).toBe(200);
+    expect(() => r.pairing.pair({ code: first.code })).toThrow();        // the code no longer works
+    expect((await cancel(o, first.pairingId)).status).toBe(404);
+    // One in use, confirmed by its owner and approved by the administrator, but not connected yet.
+    const second = await make(), pending = r.pairing.pair({ code: second.code }), fingerprint = pending.fingerprint;
+    expect(await mine()).toMatchObject({ pairings: [{ id: pending.pairingId, fingerprint }], unused: [] });
+    expect((await r.call(o, "POST", `/hub/v1/pairings/${pending.pairingId}/confirm`, { fingerprint })).status).toBe(200);
+    expect((await r.call(ad, "POST", `/hub/v1/admin/pairings/${pending.pairingId}/approve`, { fingerprint })).status).toBe(200);
+    expect((await cancel(o, pending.pairingId)).status).toBe(200);
+    await expect(r.pairing.claim({ pairingId: pending.pairingId, fleetId: pending.fleetId, claimSecret: pending.claimSecret })).rejects.toThrow();
+    expect(r.store.read().fleets).toEqual([]); expect(await mine()).toEqual({ pairings: [], unused: [] });
+    // One that connected is a Fleet: cancelling finds nothing, and the Fleet stays.
+    const third = await make(), done = r.pairing.pair({ code: third.code });
+    await r.call(o, "POST", `/hub/v1/pairings/${done.pairingId}/confirm`, { fingerprint: done.fingerprint });
+    await r.call(ad, "POST", `/hub/v1/admin/pairings/${done.pairingId}/approve`, { fingerprint: done.fingerprint });
+    expect((await r.pairing.claim({ pairingId: done.pairingId, fleetId: done.fleetId, claimSecret: done.claimSecret })).status).toBe("approved");
+    expect((await cancel(o, done.pairingId)).status).toBe(404);
+    expect(r.store.read().fleets).toMatchObject([{ id: done.fleetId, status: "active" }]);
+  });
 });
 
 

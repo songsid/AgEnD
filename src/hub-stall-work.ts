@@ -21,7 +21,7 @@ const dynamic = `
   preview-shares/* admin/preview-shares/*
   admin/assistant/rooms/*/stop admin/enrolment-codes/*/revoke admin/fleet-updates/*/cancel admin/pairings/*/approve
   admin/fleets/*/revoke admin/exposures/*/freeze admin/rooms/* admin/rooms/*/join
-  security-notices/member-address/*/ack security-notices/directory/*/ack quick-pairing/*/stop fleets/*/revoke
+  security-notices/member-address/*/ack security-notices/directory/*/ack quick-pairing/*/stop pairings/*/cancel fleets/*/revoke
   notices/*/ack notices/*/review roles/notices/*/ack agent-messages/* grants/*/extend grants/*
   exposures/*/grant-subjects/search exposures/*/activity exposures/*/rooms exposures/*/sharing teams/*
   agent-requests/* agent-requests/*/accept agent-requests/*/decline invitations/*/accept invitations/*/decline
