@@ -2105,7 +2105,7 @@ export function OwnerAgentMessages(props) {
  */
 // S-296: "allowed-list" opens the allowed list in both modes (roles mode maps it to its own route below).
 const ADMIN_TAB_VIEWS = { overview: "overview", people: "people", manage: "people", teams: "teams", permissions: "permissions", groups: "permissions", "allowed-list": "permissions",
-  roles: "permissions", features: "features", "this-hub": "this-hub", directory: "this-hub", email: "this-hub" };
+  roles: "permissions", features: "features", "ai-apps": "features", "this-hub": "this-hub", directory: "this-hub", email: "this-hub" };
 let pendingAnchor = "";   // M-3162: a card on Manage to bring into view once it is drawn (Overview's links: "join", "fleets")
 export function takeAdminAnchor() { const a = pendingAnchor; pendingAnchor = ""; return a; }
 function openAdminTab(view, anchor = "") { pendingAnchor = anchor; navigate(`/ui/hub/admin?view=${view}`); }
@@ -2176,14 +2176,23 @@ function HubAdmin({ admin }) {
     <${LazyRoomPart} load=${() => import("./hub-admin-manage.js")} name="HubAdminPage" props=${{ groups, companyJoin: s?.features?.includes("company-join-v1"), directory }} />`;
 }
 const assistantLive = (s) => s?.features?.includes("room-assistant-v1") && hubClient().assistantAdminV1 === true;
-/** S-297: an older address's card on its new tab (?view=email → This Hub's Email card): brought into view once drawn. */
+/** S-297: an older address's card on its new tab (?view=email → This Hub's Email card): brought into view once drawn.
+ *  #5877: and again while the cards above it still load and push it away (5 s at most), until the person does anything. */
+const HANDS_ON = ["wheel", "touchstart", "pointerdown", "keydown"];
 function ScrollToCard({ selector }) {
   useEffect(() => {
-    let tries = 0, timer = null;
-    const go = () => { const el = typeof document !== "undefined" ? document.querySelector?.(selector) : null;
-      if (el) { el.scrollIntoView?.({ block: "start" }); return; }
-      if (++tries < 40) timer = setTimeout(go, 50); };
-    go(); return () => clearTimeout(timer);
+    if (typeof document === "undefined") return undefined;
+    let tries = 0, timer = null, at = null;
+    const top = (el) => Math.round(el.getBoundingClientRect?.().top ?? 0);
+    const stop = () => { clearTimeout(timer); for (const type of HANDS_ON) document.removeEventListener?.(type, stop, true); };
+    const go = () => {
+      const el = document.querySelector?.(selector);
+      if (el && at === null) tries = 0;
+      if (el && (at === null || top(el) !== at)) { el.scrollIntoView?.({ block: "start" }); at = top(el); }
+      if (++tries < (at === null ? 40 : 100)) timer = setTimeout(go, 50); else stop();
+    };
+    for (const type of HANDS_ON) document.addEventListener?.(type, stop, true);
+    go(); return stop;
   }, [selector]);
   return null;
 }
@@ -2195,6 +2204,7 @@ function HubAdminFeatures({ session: s }) {
       ${assistantLive(s) ? html`<${LazyAssistantAdmin} />` : null}
       ${s?.features?.includes("mcp-apps-v1") ? html`<${LazyRoomPart} load=${()=>import("./hub-ai-apps.js")} name="AiAppsAdminCard" props=${{client:hubClient()}}/>` : null}
       ${s?.features?.includes("preview-shares-v1") ? html`<${LazyRoomPart} key=${s.csrf} load=${() => import("./hub-preview-sharing.js")} name="PreviewSharingAdmin" props=${{ client: hubClient() }} />` : null}
+      ${/* #5877: ?view=ai-apps lands on the AI apps card */ adminView() === "ai-apps" ? html`<${ScrollToCard} selector="#hub-admin-ai-apps" />` : null}
     </div></div>`;
 }
 /** S-297 (S-293 §3): People and Fleets opens with who can sign in — read-only; the AD connection is edited under This Hub. */

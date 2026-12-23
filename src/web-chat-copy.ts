@@ -1,70 +1,95 @@
 /**
- * M-5444 PR 2: the key of the chat copy a browser may keep (docs/design/local-chat-copy-m5444.md), and who has turned the copy off.
+ * M-5444 PR 2: the key of the chat copy a browser may keep (docs/design/local-chat-copy-m5444.md), and who has turned the copy off in this browser.
  *
  * - **The key** is HMAC(secret, session id): the server can make it again for every page of the same sign-in and stores nothing per sign-in. The page
  *   gets it with the page itself; a sign-in that has ended gets none, so its copy can't be read any more, wherever it still lies.
  * - **The secret** is random and its own, never derived from `web.token`: people and tools handle that one, and a leaked token would still open old
  *   copies. It belongs to one token epoch: `agend web-token rotate` (from any process) makes the next page's key a new one. So does `renew()`.
  *   A plain hash of the session id would not do either: an expired cookie can still lie in the browser's files, beside the copy.
- * - **The choice**: the copy is on until the person turns it off. That is kept here, by account and device, never on the device: the next person on the
- *   same browser would inherit it. A sign-in that names no account or no known device has it for that sign-in only.
+ * - **The choice**: the copy is on until the person turns it off. That is a cookie of this browser, where the copy itself would be: one tag for each account
+ *   that turned it off here. So the next person does not inherit it, nobody else's sign-in ends it, and there is no list on the server that could be
+ *   unreadable, full, restored from before, or tied to a sign-in's records. It goes only when the person turns the copy on, or the browser's cookies go.
  *
- * `web-chat-copy.json` {version: 1, secret, tokenEpoch, off: [{who, at, until?}]}, mode 0600; `who` is a hash and names nobody. No secret or a damaged one
- * is always safe: another key, so older copies are unreadable and the page starts a new one. What a restart would read is what counts: nothing here changes
- * until it is written, and while it can't be written there is no key at all.
+ * `web-chat-copy.json` {version: 1, secret, tokenEpoch}, mode 0600. No secret, a damaged one or a file that can't be read is always safe: another key, so
+ * older copies are unreadable and the page starts a new one. While a new secret can't be saved there is no key at all.
  */
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { closeSync, fsyncSync, openSync, readFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { atomicWriteFileSync } from "./atomic-write.js";
-import { deviceLine, ownDevice, type ReturningDevice } from "./web-returning-device.js";
 
 export const CHAT_COPY_FILE = "web-chat-copy.json";
-/** People and devices that turned it off; past this the choices of single sign-ins go first (they end by themselves), then the ones longest ago. */
-export const CHAT_COPY_OFF_MAX = 500;
 const HEX64 = /^[0-9a-f]{64}$/;
-const sha256 = (s: string): string => createHash("sha256").update(s).digest("hex");
 
+// ── The choice ──
+/** Not named after `web.token` as the sign-in cookies are: the choice outlives a rotated token. It proves nothing and lets nobody in. */
+export const CHAT_COPY_OFF_COOKIE = "agend_chat_copy_off", CHAT_COPY_OFF_COOKIE_SECURE = "__Host-agend_chat_copy_off";
+/** The longest a browser keeps a cookie; begun anew with every page the person opens while it is off. */
+const OFF_MAX_AGE_S = 400 * 24 * 60 * 60;
+/** Accounts in one browser. */
+export const CHAT_COPY_OFF_MAX = 32;
+const TAGS = /^[0-9a-f]{16}(?:\.[0-9a-f]{16})*$/;
+type Account = { readonly adapterId: string; readonly userId: string } | undefined;
+/** Whose choice: the account, or the one operator every sign-in without an account is. */
+const tagOf = (o: Account): string => createHash("sha256").update(`agend-chat-copy-off-v1\0${o ? `${o.adapterId}\0${o.userId}` : ""}`).digest("hex").slice(0, 16);
+
+function offTags(cookieHeader: string | undefined, publicLink: boolean): { tags: Set<string>; unclear: boolean; names: string[] } {
+  const tags = new Set<string>(), names: string[] = []; let unclear = false;
+  for (const part of (cookieHeader ?? "").split(";")) {
+    const eq = part.indexOf("="), name = part.slice(0, Math.max(0, eq)).trim(), value = part.slice(eq + 1).trim();
+    // Over the public link only the `__Host-` one counts, as for the device cookie.
+    if ((name !== CHAT_COPY_OFF_COOKIE_SECURE && (publicLink || name !== CHAT_COPY_OFF_COOKIE)) || !value) continue;
+    names.push(name);
+    if (TAGS.test(value)) for (const tag of value.split(".")) tags.add(tag); else unclear = true;
+  }
+  return { tags, unclear, names };
+}
+/** Whether this account turned the copy off in this browser. A cookie that isn't one of ours counts as off. */
+export function chatCopyOff(cookieHeader: string | undefined, publicLink: boolean, account: Account): boolean {
+  const { tags, unclear } = offTags(cookieHeader, publicLink); return unclear || tags.has(tagOf(account));
+}
+/** The cookies that say so from now on (or no longer), everybody else's choice as it was. Null: no room, and nothing changes. */
+export function chatCopyOffCookies(cookieHeader: string | undefined, at: { publicLink: boolean; secure: boolean }, account: Account, off: boolean): string[] | null {
+  const { tags, names } = offTags(cookieHeader, at.publicLink), tag = tagOf(account);
+  if (off) tags.add(tag); else tags.delete(tag);
+  if (tags.size > CHAT_COPY_OFF_MAX) return null;
+  const secure = at.secure || at.publicLink, value = [...tags].join(".");
+  // Also where the browser has it from before under the other name (the same address without https).
+  return [...new Set([secure ? CHAT_COPY_OFF_COOKIE_SECURE : CHAT_COPY_OFF_COOKIE, ...(secure ? names : names.filter((n) => n === CHAT_COPY_OFF_COOKIE))])]
+    .map((name) => [`${name}=${value}`, "Path=/", "HttpOnly", "SameSite=Strict", `Max-Age=${value ? OFF_MAX_AGE_S : 0}`, ...(secure ? ["Secure"] : [])].join("; "));
+}
+
+// ── The key ──
 export interface ChatCopyKey {
   /** 32 bytes, base64: the page imports it as a key that can't be read out again. */
   readonly key: string;
   /** Names this sign-in inside the copy, so that a tab of an earlier one neither writes nor deletes in it. Not a secret. */
   readonly mark: string;
 }
-/** Whose choice it is: an account on a device it signed in on before, else this sign-in. `until`: when it can be forgotten. */
-export interface ChatCopyWho { readonly who: string; readonly until?: number }
-interface Off { who: string; at: number; until?: number }
-
-export function chatCopyWho(session: { idHash: string; absoluteExpiry: number; owner?: { adapterId: string; userId: string } },
-  devices: ReadonlyArray<Pick<ReturningDevice, "idHash" | "line" | "tier" | "owner"> | null>): ChatCopyWho {
-  const o = session.owner, device = o ? ownDevice(devices, o) : null;
-  // By the browser's line, not the device: the next sign-in here replaces the device, and the choice stays.
-  if (o && device) return { who: sha256(`agend-chat-copy-person-v1\0${o.adapterId}\0${o.userId}\0${deviceLine(device)}`) };
-  return { who: sha256(`agend-chat-copy-signin-v1\0${session.idHash}`), until: session.absoluteExpiry };
-}
 
 export class ChatCopyKeys {
   private readonly path: string | null;
-  private readonly now: () => number;
   private readonly warn: (message: string) => void;
+  private readonly write: typeof atomicWriteFileSync;
   private secret: string | null = null;
   private epoch: string | null = null;
-  private off: Off[] = [];
-  /** A renewal that is not on disk: a restart would read the old secret again. */
+  /** The file may still hold a secret that must not count any more, or one that was never read: a renewal has to write, whatever is known here. */
   private pending = false;
   private warned = false;
-  private readonly write: typeof atomicWriteFileSync;
 
-  constructor(opts: { dataDir?: string; now?: () => number; onWarn?: (message: string) => void; write?: typeof atomicWriteFileSync } = {}) {
-    this.write = opts.write ?? atomicWriteFileSync;
+  constructor(opts: { dataDir?: string; onWarn?: (message: string) => void; write?: typeof atomicWriteFileSync; read?: (path: string) => string } = {}) {
     this.path = opts.dataDir ? join(opts.dataDir, CHAT_COPY_FILE) : null;
-    this.now = opts.now ?? Date.now; this.warn = opts.onWarn ?? (() => {});
-    this.load();
+    this.warn = opts.onWarn ?? (() => {}); this.write = opts.write ?? atomicWriteFileSync;
+    if (!this.path) return;
+    try {
+      const f = JSON.parse((opts.read ?? ((path) => readFileSync(path, "utf8")))(this.path)) as Record<string, unknown> | null;
+      if (f?.version === 1 && typeof f.secret === "string" && HEX64.test(f.secret) && typeof f.tokenEpoch === "string" && HEX64.test(f.tokenEpoch)) { this.secret = f.secret; this.epoch = f.tokenEpoch; }
+    } catch (err) { this.pending = (err as NodeJS.ErrnoException).code !== "ENOENT"; }
   }
 
   /** The key of the sign-in whose cookie value is `sessionId`, already admitted under `tokenEpoch`; null while a new secret can't be saved (no copy then). */
   keyFor(sessionId: string, tokenEpoch: string): ChatCopyKey | null {
-    if ((!this.secret || this.epoch !== tokenEpoch) && !this.save({ secret: randomBytes(32).toString("hex"), epoch: tokenEpoch, off: this.live() })) return null;
+    if ((!this.secret || this.epoch !== tokenEpoch) && !this.save(randomBytes(32).toString("hex"), tokenEpoch)) return null;
     const mac = (label: string) => createHmac("sha256", Buffer.from(this.secret!, "hex")).update(`${label}\0${sessionId}`).digest();
     return { key: mac("agend-chat-copy-key-v1").toString("base64"), mark: mac("agend-chat-copy-mark-v1").subarray(0, 8).toString("hex") };
   }
@@ -76,43 +101,24 @@ export class ChatCopyKeys {
   renew(): boolean {
     if (!this.secret && !this.pending) return true;
     this.secret = null; this.epoch = null;
-    if (!this.save({ secret: null, epoch: null, off: this.live() })) this.pending = !this.strike();
+    if (!this.save(null, null)) this.pending = !this.strike();
     return !this.pending;
   }
   get renewPending(): boolean { return this.pending; }
 
-  isOff(w: ChatCopyWho): boolean { return this.live().some((o) => o.who === w.who); }
-  /** Whether it was saved; if not, nothing has changed. */
-  setOff(w: ChatCopyWho, off: boolean): boolean {
-    const rest = this.live().filter((o) => o.who !== w.who);
-    const list = off ? bounded([...rest, { who: w.who, at: this.now(), ...(w.until === undefined ? {} : { until: w.until }) }]) : rest;
-    return this.save({ secret: this.secret, epoch: this.epoch, off: list });
-  }
-  private live(): Off[] { const now = this.now(); return this.off.filter((o) => o.until === undefined || o.until > now); }
-
-  private load(): void {
-    if (!this.path) return;
-    let raw: unknown;
-    try { raw = JSON.parse(readFileSync(this.path, "utf8")); } catch { return; }
-    const f = raw && typeof raw === "object" ? raw as Record<string, unknown> : {};
-    if (f.version !== 1) return;
-    if (typeof f.secret === "string" && HEX64.test(f.secret) && typeof f.tokenEpoch === "string" && HEX64.test(f.tokenEpoch)) { this.secret = f.secret; this.epoch = f.tokenEpoch; }
-    this.off = chatCopyOffList(f.off);
-  }
-  /** Writes `next`, and only then makes it what counts here. */
-  private save(next: { secret: string | null; epoch: string | null; off: Off[] }): boolean {
+  /** Writes the secret, and only then makes it what counts here. */
+  private save(secret: string | null, epoch: string | null): boolean {
     if (this.path) {
-      try {
-        this.write(this.path, JSON.stringify({ version: 1, ...(next.secret ? { secret: next.secret, tokenEpoch: next.epoch } : {}), off: next.off }), { mode: 0o600 });
-      } catch (err) {
+      try { this.write(this.path, JSON.stringify({ version: 1, ...(secret ? { secret, tokenEpoch: epoch } : {}) }), { mode: 0o600 }); }
+      catch (err) {
         if (!this.warned) this.warn(`The chat copy's key file could not be saved (${(err as Error).message}); browsers keep no new chat copy until it can be`);
         this.warned = true; return false;
       }
     }
-    this.secret = next.secret; this.epoch = next.epoch; this.off = next.off; this.pending = false; this.warned = false;
+    this.secret = secret; this.epoch = epoch; this.pending = false; this.warned = false;
     return true;
   }
-  /** Makes the secret in the file unusable where it stands, the rest untouched. Whether no usable one is left there. */
+  /** Makes the secret in the file unusable where it stands. Whether no usable one is left there. */
   private strike(): boolean {
     if (!this.path) return true;
     let fd: number | null = null;
@@ -124,27 +130,4 @@ export class ChatCopyKeys {
     } catch (err) { return (err as NodeJS.ErrnoException).code === "ENOENT"; }
     finally { if (fd !== null) try { closeSync(fd); } catch { /* closed */ } }
   }
-}
-
-/** At most CHAT_COPY_OFF_MAX, oldest first: a lasting choice is never pushed out by one that ends with a sign-in. */
-function bounded(list: Off[]): Off[] {
-  const over = list.length - CHAT_COPY_OFF_MAX;
-  if (over <= 0) return list;
-  const out = new Set([...list.filter((o) => o.until !== undefined), ...list.filter((o) => o.until === undefined)].slice(0, over));
-  return list.filter((o) => !out.has(o));
-}
-/** The well-formed entries of a file's `off` list. */
-export function chatCopyOffList(v: unknown): Off[] {
-  return bounded((Array.isArray(v) ? v : []).filter((o): o is Off => !!o && typeof o === "object" && HEX64.test(String((o as Off).who)) && Number.isFinite((o as Off).at)
-    && ((o as Off).until === undefined || Number.isFinite((o as Off).until))).map((o) => ({ who: o.who, at: o.at, ...(o.until === undefined ? {} : { until: o.until }) })));
-}
-
-/**
- * After a restore, and in an exported archive (`current` null): the saved secret never comes back (it could open copies made before a later renewal), and nobody who had turned the copy off
- * finds it on again: both lists count. What `home` should hold, or null for no file.
- */
-export function chatCopyAfterRestore(restored: string | null, current: string | null): string | null {
-  const list = (text: string | null): Off[] => { try { return chatCopyOffList((JSON.parse(text ?? "") as { off?: unknown }).off); } catch { return []; } };
-  const byWho = new Map([...list(restored), ...list(current)].map((o) => [o.who, o]));
-  return byWho.size ? JSON.stringify({ version: 1, off: [...byWho.values()] }) : null;
 }

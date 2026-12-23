@@ -8387,7 +8387,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private readonly guestAccountRevokes = new Map<string, number>();
   /** #1570: browsers that may ask the sign-in page for a fresh code, and how often they may. */
   private returningDevices: ReturningDevices | null = null;
-  /** M-5444: the key of the chat copies browsers may keep, and who turned them off (web-api). */
+  /** M-5444: the key of the chat copies browsers may keep (web-api). */
   chatCopy: ChatCopyKeys | null = null;
   private readonly codeRequestLimiter = new CodeRequestLimiter();
   /** #1920 step 4b: guests' device code requests, limited apart — guests never use up the admins' fleet-wide budget. */
@@ -17860,7 +17860,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   /** #1570 (auth-api): this browser becomes a returning device of the code's owner. The cookie value, or null. */
-  rememberReturningDevice(owner: LoginCodeOwner, input: { surface: "local" | "gateway"; label: string; previous?: readonly ReturningDevice[] }): string | null {
+  rememberReturningDevice(owner: LoginCodeOwner, input: { surface: "local" | "gateway"; label: string }): string | null {
     const token = this.webToken;
     if (!token) return null;
     this.initializeWebSessions();

@@ -27,8 +27,6 @@ export const DEVICE_COOKIE = "agend_device";
 export const DEVICE_COOKIE_SECURE = "__Host-agend_device";
 export const DEVICE_MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000;
 export const MAX_RETURNING_DEVICES = 16;
-/** M-5444: of one browser: its newest, and two before it (an answer that never arrived, two tabs signing in at once). Older ones no browser holds any more. */
-export const MAX_DEVICES_PER_LINE = 3;
 /**
  * #1920 step 4b: a guest's devices are counted apart, so guests never push an admin's device out (nor the reverse) —
  * as their sessions: the least recently remembered of the account's first, then of all guests.
@@ -44,11 +42,6 @@ const HASH_PATTERN = /^[0-9a-f]{64}$/;
 export interface ReturningDevice {
   readonly idHash: string;
   /**
-   * M-5444: which browser this is, across its sign-ins: every sign-in gives it a new device, which keeps the line of the one it replaces (its first device's
-   * `idHash`; absent on that first one). See deviceLine. A choice kept for this browser hangs on it.
-   */
-  readonly line?: string;
-  /**
    * #1920 step 4b: "guest" — a guest's device; a code it asks for is a guest code, for that account, by DM. Absent: an
    * admin's (every device before guests), whose code goes as before.
    */
@@ -60,13 +53,6 @@ export interface ReturningDevice {
   readonly tokenEpoch: string;
   readonly created: number;
   readonly expires: number;
-}
-
-export const deviceLine = (d: { readonly idHash: string; readonly line?: string }): string => d.line ?? d.idHash;
-/** The device that is this very account's own, never a guest's: one remembered for somebody else on the same browser says nothing about this person. */
-export function ownDevice<D extends Pick<ReturningDevice, "tier" | "owner">>(devices: Iterable<D | null | undefined>, account: { adapterId: string; userId: string }): D | null {
-  for (const d of devices) if (d && d.tier !== "guest" && d.owner.adapterId === account.adapterId && d.owner.userId === account.userId) return d;
-  return null;
 }
 
 function signingKey(webToken: string): Buffer {
@@ -81,7 +67,6 @@ function isDevice(v: unknown): v is ReturningDevice {
   if (!v || typeof v !== "object") return false;
   const d = v as Record<string, unknown>, o = d.owner as Record<string, unknown> | undefined;
   return typeof d.idHash === "string" && HASH_PATTERN.test(d.idHash)
-    && (d.line === undefined || (typeof d.line === "string" && HASH_PATTERN.test(d.line)))
     && (d.tier === undefined || d.tier === "guest")
     && !!o && typeof o.adapterId === "string" && typeof o.userId === "string" && typeof o.chatId === "string"
     && (o.threadId === undefined || typeof o.threadId === "string")
@@ -106,12 +91,9 @@ export class ReturningDevices {
 
   get size(): number { return this.byHash.size; }
 
-  /**
-   * Record this browser as a returning device of `owner`; the returned value is the cookie, given out once. `previous`: the devices this browser proved with
-   * its request (verified); the one that is the same account's is the one replaced.
-   */
-  remember(owner: LoginCodeOwner, input: { surface: SessionSurface; label: string; tokenEpoch: string; webToken: string; previous?: readonly ReturningDevice[] }): string {
-    return this.add({ adapterId: owner.adapterId, userId: owner.userId, chatId: owner.chatId, ...(owner.threadId !== undefined ? { threadId: owner.threadId } : {}) }, input, undefined, ownDevice(input.previous ?? [], owner));
+  /** Record this browser as a returning device of `owner`; the returned value is the cookie, given out once. */
+  remember(owner: LoginCodeOwner, input: { surface: SessionSurface; label: string; tokenEpoch: string; webToken: string }): string {
+    return this.add({ adapterId: owner.adapterId, userId: owner.userId, chatId: owner.chatId, ...(owner.threadId !== undefined ? { threadId: owner.threadId } : {}) }, input);
   }
 
   /** #1920 step 4b: a guest's returning device (its own caps); its code requests are guest codes, by DM. */
@@ -119,11 +101,11 @@ export class ReturningDevices {
     return this.add({ adapterId: account.adapterId, userId: account.userId, chatId: "" }, input, "guest");
   }
 
-  private add(owner: ReturningDevice["owner"], input: { surface: SessionSurface; label: string; tokenEpoch: string; webToken: string }, tier?: "guest", replaces: ReturningDevice | null = null): string {
+  private add(owner: ReturningDevice["owner"], input: { surface: SessionSurface; label: string; tokenEpoch: string; webToken: string }, tier?: "guest"): string {
     const deviceId = randomBytes(16).toString("hex");
     const now = this.now();
     const device: ReturningDevice = {
-      idHash: sha256(deviceId), ...(replaces ? { line: deviceLine(replaces) } : {}), ...(tier ? { tier } : {}), owner,
+      idHash: sha256(deviceId), ...(tier ? { tier } : {}), owner,
       surface: input.surface, label: input.label.slice(0, 80), tokenEpoch: input.tokenEpoch, created: now, expires: now + DEVICE_MAX_AGE_MS,
     };
     this.byHash.set(device.idHash, device);
@@ -135,10 +117,7 @@ export class ReturningDevices {
     if (tier === "guest") {
       oldestOf(d => d.tier === "guest" && d.owner.adapterId === owner.adapterId && d.owner.userId === owner.userId, MAX_GUEST_RETURNING_DEVICES_PER_ACCOUNT);
       oldestOf(d => d.tier === "guest", MAX_GUEST_RETURNING_DEVICES);
-    } else {
-      if (replaces) oldestOf(d => d.tier !== "guest" && deviceLine(d) === deviceLine(device), MAX_DEVICES_PER_LINE);
-      oldestOf(d => d.tier !== "guest", MAX_RETURNING_DEVICES);
-    }
+    } else oldestOf(d => d.tier !== "guest", MAX_RETURNING_DEVICES);
     this.persist();
     return `${deviceId}.${sign(deviceId, input.webToken)}`;
   }

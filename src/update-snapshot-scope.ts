@@ -206,7 +206,7 @@ export const WRITER_INVENTORY: readonly Writer[] = [
   home("web-authority.json", "post-commit", "web sign-in"),
   home("web-authorization-cards.json", "post-commit", "web sign-in"),
   home("web-authorizations.json", "post-commit", "web sign-in"),
-  home("web-chat-copy.json", "post-commit", "chat copies kept in browsers: their key's secret, and who turned them off (web-chat-copy)"),
+  home("web-chat-copy.json", "post-commit", "chat copies kept in browsers: their key's secret (web-chat-copy)"),
   home("web-devices.json", "post-commit", "web sign-in"),
   home("web-host-authorized", "post-commit", "web host"),
   home("web-mods", "post-commit", "web mods"),
