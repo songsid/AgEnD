@@ -208,6 +208,7 @@ export class OpenCodeBackend implements CliBackend {
 
   workingSessionId(): string | null { return this.launchedSessionId; }
   emptyRecoveryInput(pane: string): boolean { return emptyOpenCodeComposer(pane); }
+  emptyRecoveryInputProvesSent(): boolean { return true; }
 
   getReadyPattern(): RegExp {
     return /Ask anything|ctrl\+p commands/m;

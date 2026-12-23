@@ -2800,11 +2800,14 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         episode.snapshot.managerBootId === this.managerBootId && episode.snapshot.reason !== "before_stop" ? "unknown_interruption" : this.workingRecoveryCause, advisory), advisory),
       log: (episode, outcome, reason, sessions) => {
         const requestedAction = this.workingRecoveryCause === "unknown_interruption" ? null : this.workingRecoveryCause;
+        // A request alone does not prove how an agent ended. The record an earlier run wrote as it stopped the agent does (M-5442).
+        const observedCause = episode.snapshot.reason === "before_stop" && episode.snapshot.managerBootId !== this.managerBootId
+          ? this.workingRecoveryCause : "unknown_interruption";
         this.logger.info({ name: episode.instance, episode: episode.key, outcome, reason, ...sessions,
-          observedCause: "unknown_interruption", requestedAction }, "Interrupted work recovery decision");
+          observedCause, requestedAction }, "Interrupted work recovery decision");
         this.eventLog?.insert(episode.instance, "working_state", {
-          message: `Interrupted work: ${outcome} (${reason}); observed cause unknown_interruption${requestedAction ? `; prior requested action ${requestedAction}` : ""}.`,
-          reason, outcome, ...sessions, observedCause: "unknown_interruption", requestedAction });
+          message: `Interrupted work: ${outcome} (${reason}); observed cause ${observedCause}${requestedAction && requestedAction !== observedCause ? `; prior requested action ${requestedAction}` : ""}.`,
+          reason, outcome, ...sessions, observedCause, requestedAction });
       },
     });
     if (this.workingRecoveryTimer) clearInterval(this.workingRecoveryTimer);
