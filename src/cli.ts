@@ -262,8 +262,8 @@ function openCliSchedulerDb(): SchedulerDb {
 
 /**
  * S-312: before any lock or attempt, wait (nothing held) for the running fleet to be idle — up to `updates.maxIdleWait`.
- * Every launch comes here: a typed `agend update`, and the fleet's own (web, card, idle queue, unattended) through
- * launchInstalledUpdate. No fleet, or no answer: the update goes on as before ("go-on").
+ * M-5314: only an idle or automatic update comes here (the fleet marks those, UPDATE_LAUNCH.waitIdle); a person's own start
+ * goes through startManualUpdate below. No fleet, or no answer: the update goes on as before ("go-on").
  * While it waits, the update's record is marked waiting (Fable #4949 F2): still an update for admission, not yet one for
  * crash alerts or a full restart, and its 15-minute life starts when the wait ends. `create`: with no record (a typed
  * update), this updater writes its own. "superseded": a restart or another update replaced that record — stop.
@@ -271,13 +271,10 @@ function openCliSchedulerDb(): SchedulerDb {
 async function waitForIdleFleetBeforeUpdate(create: boolean): Promise<"go-on" | "timeout" | "superseded"> {
   const [{ loadFleetConfig }, { resolveUpdates }, { readFleetLockRecord }, w, m] = await Promise.all([
     import("./config.js"), import("./update-settings.js"), import("./fleet-lock.js"), import("./update-idle-wait.js"), import("./update-marker.js")]);
-  const rec = readFleetLockRecord(DATA_DIR);
-  if (rec?.role !== "fleet") return "go-on";
-  let port = 19280, raw: import("./update-settings.js").UpdatesSettings | undefined;
-  try { const fleet = loadFleetConfig(FLEET_CONFIG_PATH); port = fleet.health_port ?? 19280; raw = fleet.updates; } catch { /* the defaults */ }
-  let token = "";
-  try { token = readFileSync(join(DATA_DIR, "web.token"), "utf-8").trim(); } catch { /* no answer without it */ }
-  const maxMs = resolveUpdates(raw).maxIdleWait * 3_600_000;
+  const fleet = runningFleetAsk(readFleetLockRecord, loadFleetConfig);
+  if (!fleet) return "go-on";
+  const { port, token } = fleet;
+  const maxMs = resolveUpdates(fleet.updates).maxIdleWait * 3_600_000;
   let marked = false;
   const r = await w.waitForIdleFleet({
     ask: () => w.askFleetIdle(port, token), sleep: ms => new Promise(res => setTimeout(res, ms)), now: () => performance.now(),
@@ -289,6 +286,51 @@ async function waitForIdleFleetBeforeUpdate(create: boolean): Promise<"go-on" | 
   if (marked) m.endUpdateWait(DATA_DIR, process.pid, r === "timeout" ? "timeout" : "go-on");
   return r === "timeout" ? "timeout" : "go-on";
 }
+
+/** The running fleet's port, its token and its update settings, to ask it something; null with no fleet on this home. */
+function runningFleetAsk(readLock: typeof import("./fleet-lock.js").readFleetLockRecord, loadConfig: typeof import("./config.js").loadFleetConfig,
+): { port: number; token: string; updates: import("./update-settings.js").UpdatesSettings | undefined } | null {
+  if (readLock(DATA_DIR)?.role !== "fleet") return null;
+  let port = 19280, updates: import("./update-settings.js").UpdatesSettings | undefined, token = "";
+  try { const fleet = loadConfig(FLEET_CONFIG_PATH); port = fleet.health_port ?? 19280; updates = fleet.updates; } catch { /* the defaults */ }
+  try { token = readFileSync(join(DATA_DIR, "web.token"), "utf-8").trim(); } catch { /* no answer without it */ }
+  return { port, token, updates };
+}
+
+/**
+ * M-5314: a manual update's or Go back's start through the transaction, before any lock or attempt. It never waits for an
+ * agent to finish; it says how many it interrupts, and gives a hand-off, a starting fleet or a topic check two minutes.
+ */
+async function startManualUpdate(create: boolean): Promise<import("./update-idle-wait.js").ManualStart> {
+  const [{ loadFleetConfig }, { readFleetLockRecord }, w, m] = await Promise.all([
+    import("./config.js"), import("./fleet-lock.js"), import("./update-idle-wait.js"), import("./update-marker.js")]);
+  const fleet = runningFleetAsk(readFleetLockRecord, loadFleetConfig);
+  if (!fleet) return { result: "go-on", working: 0 };
+  const maxMs = w.MANUAL_START_WAIT_MS;
+  let marked = false;
+  const r = await w.waitForManualStart({
+    ask: () => w.askManualStart(fleet.port, fleet.token), sleep: ms => new Promise(res => setTimeout(res, ms)), now: () => performance.now(),
+    log: line => console.log(line), maxMs,
+    onWait: () => { marked = m.markUpdateWaiting(DATA_DIR, { now: Date.now(), pid: process.pid, untilMs: maxMs + 60_000, create }); },
+    stillMine: () => !marked || m.holdsUpdateWait(DATA_DIR, process.pid),
+  });
+  if (r.result === "superseded") return r;
+  if (marked) m.endUpdateWait(DATA_DIR, process.pid, r.result === "not-ready" ? "timeout" : "go-on");
+  if (r.result === "go-on") { const line = w.interruptedLine(r.working); if (line) console.log(line); }
+  return r;
+}
+
+/** M-5314: today's updater never waited; it says how many working agents it interrupts, when the running fleet can tell. */
+async function sayInterruptedAgents(): Promise<number> {
+  const [{ loadFleetConfig }, { readFleetLockRecord }, w] = await Promise.all([import("./config.js"), import("./fleet-lock.js"), import("./update-idle-wait.js")]);
+  const fleet = runningFleetAsk(readFleetLockRecord, loadFleetConfig);
+  const working = fleet ? (await w.askManualStart(fleet.port, fleet.token, fetch, 5_000))?.working ?? 0 : 0;
+  const line = w.interruptedLine(working);
+  if (line) console.log(line);
+  return working;
+}
+
+const NOT_READY_WORDS = { starting: "the fleet is still starting", reconcile: "the fleet is still checking its topics" } as const;
 
 /**
  * M-3770 2.5: the service a Phase 2 update drives — a systemd unit (the user's, else the system's) as the transaction
@@ -334,9 +376,10 @@ async function goBackFromCli(committedId: string): Promise<void> {
   const launch = UPDATE_LAUNCH.receipt !== undefined && fleetPid !== null ? { receipt: UPDATE_LAUNCH.receipt, fleetPid } : undefined;
   const confirmed = Array.isArray(UPDATE_LAUNCH.setAside) ? { confirmedSetAside: UPDATE_LAUNCH.setAside } : {};
   // A web Go back's record is the fleet's: it is marked waiting, never given a stage here (the fleet writes those).
-  const waited = await waitForIdleFleetBeforeUpdate(false);
-  if (waited !== "go-on") {
-    console.error(waited === "timeout" ? "  ✗ Not gone back: the fleet isn't idle. Nothing was changed." : "  ✗ Not gone back: a restart or another update took over while it waited. Nothing was changed.");
+  // M-5314: a Go back is always a person's own start: it never waits for working agents.
+  const started = await startManualUpdate(false);
+  if (started.result !== "go-on") {
+    console.error(started.result === "not-ready" ? `  ✗ Not gone back: ${NOT_READY_WORDS[started.why]}. Nothing was changed. Try again in a few minutes.` : "  ✗ Not gone back: a restart or another update took over while it waited. Nothing was changed.");
     process.exitCode = 1; return;
   }
   const r = runGoBackUpdate({ home: DATA_DIR, committedId, service: service.owned, cliEntry: canonicalCliEntry(), ...confirmed, ...(launch ? { webReceipt: launch.receipt } : {}) }, {
@@ -1976,6 +2019,7 @@ program
       if (verdict.kind === "unknown") console.log(verdict.note);
     }
 
+    let interruptedSaid: number | null = null;   // M-5314: how many working agents Phase 2 said it interrupts, if it got that far
     // ── M-3770 2.5: the update transaction (Phase 2), only where selection says so; Phase 1 below otherwise, unchanged ──
     // The journal comes first (Fable #4551 F1): an open or unresolved attempt refuses either updater. Until the flip
     // (S-261) the switch is off and nothing more is asked — no registry read, no readiness run.
@@ -2047,8 +2091,18 @@ program
         let installPrefix = npmPrefixFound;
         try { installPrefix = realpathSync(npmPrefixFound); } catch { /* the prefix lock says so */ }
         // S-312: the wait comes first, so the record isn't "in progress" (alerts held back, its 15 minutes running) for it.
-        const waited = await waitForIdleFleetBeforeUpdate(true);
-        if (waited === "superseded") {
+        // M-5314: only an idle or automatic update waits for idle agents; a person's own start never does.
+        const manual = !UPDATE_LAUNCH.waitIdle;
+        const started = manual ? await startManualUpdate(true) : null;
+        const waited = manual ? "go-on" : await waitForIdleFleetBeforeUpdate(true);
+        if (started?.result === "not-ready") {
+          const line = `  ✗ Not updated to v${targetVersion}: ${NOT_READY_WORDS[started.why]} — nothing was changed. Try again in a few minutes.`;
+          console.error(line);
+          setUpdateProgressStage(DATA_DIR, "failed", { error: line.trim() });
+          process.exitCode = 1;
+          return;
+        }
+        if (waited === "superseded" || started?.result === "superseded") {
           console.error("  ✗ Not updated: a restart or another update took over while it waited. Nothing was changed.");
           process.exitCode = 1;
           return;
@@ -2060,14 +2114,15 @@ program
           process.exitCode = 1;
           return;
         }
+        if (started?.result === "go-on") interruptedSaid = started.working;
         markUpdateInProgress(DATA_DIR, Date.now(), process.pid, { writerBound: true });        // "preparing" until the barrier holds; S-252
-        const r = runTransactionUpdate({ home: DATA_DIR, target: { name: "@songsid/agend", version: targetVersion }, prefix: installPrefix, service: service.owned, cliEntry: canonicalCliEntry() }, {
+        const r = runTransactionUpdate({ home: DATA_DIR, target: { name: "@songsid/agend", version: targetVersion }, prefix: installPrefix, service: service.owned, cliEntry: canonicalCliEntry(), manual }, {
           host: realHostEnv(), liveness, self, hex8: () => randomBytes(4).toString("hex"), date: () => new Date(),
           lockDeps: { ...liveness, pid: process.pid, newToken: () => randomBytes(16).toString("hex"), now: () => new Date(), log: (message: string) => console.log(message) },
           installEnv: { run: (command, args, o) => { const x = spawnSync(command, args, { stdio: "inherit", env: o.env, cwd: o.cwd }); return { status: x.status, signal: x.signal }; } },
           proveWritersGone: () => hands.proveWritersGone({ updater: { pid: self.pid, start: self.start }, runner: null, helpers: [] }),
           waitHandedBack: done => hands.waitHandedBack(done),
-          progress: stage => { setUpdateProgressStage(DATA_DIR, stage, stage === "downloading" || stage === "installed" ? { version: targetVersion } : {}); },
+          progress: stage => { setUpdateProgressStage(DATA_DIR, stage, stage === "downloading" || stage === "installed" ? { version: targetVersion } : stage === "stopping" ? { interrupted: interruptedSaid ?? 0 } : {}); },
           log: line => console.log(line),
         });
         // Nothing opened (the install couldn't be proven, or a lock was refused) and every lock released: this host keeps
@@ -2105,10 +2160,12 @@ program
     };
     const viaInstaller = !needsSudo && targetVersion !== null && shipsInstaller();
     if (!needsSudo && !viaInstaller) console.log(t("cli.no_own_installer", pkg));
+    // M-5314: a person's own update says how many working agents it interrupts; an idle or automatic one has waited for them.
+    const interrupted = UPDATE_LAUNCH.waitIdle ? 0 : interruptedSaid ?? await sayInterruptedAgents();
     if (viaInstaller) {
       console.log(`\n  Updating AgEnD v${pkgVersion} → v${targetVersion} (its own installer)...\n`);
       markUpdateInProgress(DATA_DIR);
-      setUpdateProgressStage(DATA_DIR, "downloading", { version: targetVersion! });
+      setUpdateProgressStage(DATA_DIR, "downloading", { version: targetVersion!, interrupted });
       // AGEND_UPDATE_OWNER_PID: the marker this process just wrote is the installer's to carry on (and no one else's).
       // M-3812: from the filesystem (drive) root, never the folder `agend update` was started in. Inside a project npm
       // exec puts its node_modules/.bin first on PATH, and the installer would run on that project's own `node`. `pkg`
@@ -2146,7 +2203,7 @@ program
       console.error(message);
       process.exit(1);
     };
-    setUpdateProgressStage(DATA_DIR, "downloading");
+    setUpdateProgressStage(DATA_DIR, "downloading", { interrupted });
 
     if (needsSudo) {
       // ── nvm path: install without sudo ──

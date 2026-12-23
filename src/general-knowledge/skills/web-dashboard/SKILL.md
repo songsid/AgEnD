@@ -842,7 +842,9 @@ In **Needs you**, an admin can **Dismiss** a failed update. The warning clears a
 - **In General's chat** (or where `/update` is typed) the card is a message with **Update now / Update when idle /
   Tonight / Not now** (「立即更新／閒置時更新／今晚／先不要」); a wait or a set time: **Update now / Cancel**, naming who
   it waits for. Update now asks once. Non-admins are told privately; the buttons stay. Web-only fleet: no chat card.
-- **`/update now`** in a chat (fleet admin) updates at once, after the machine checks. Bare `/update` checks and says
+- **`/update now`** in a chat (fleet admin) updates at once, after the machine checks. So do **Update now**, **Go back** and
+  `agend update` in a terminal: they never wait for idle agents. Working agents stop for a few minutes and pick up where
+  they were. A fleet still starting, or a message being handed over, can hold the start for up to 2 minutes. Bare `/update` checks and says
   where it stands with the card (a web chat: in a dialog; on a phone the top line hides while that dialog or its
   Update now question is open and returns on close; a desktop keeps it).
   If AgEnD can't confirm the update status, try `/update` again in a moment. Progress:

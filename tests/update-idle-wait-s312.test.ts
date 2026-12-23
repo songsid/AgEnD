@@ -254,12 +254,14 @@ describe("S-312 F2: the update's record while it waits", () => {
   });
 });
 
-describe("S-312: agend update waits before any lock or attempt — every launch, the Go back too", () => {
+describe("S-312: agend update waits before any lock or attempt (M-5314: an idle or automatic one for idle, a manual one for a moment)", () => {
   const cli = readFileSync(join(__dirname, "..", "src", "cli.ts"), "utf8");
   it("the wait comes before runTransactionUpdate and runGoBackUpdate, and a timeout returns before either", () => {
     const tx = cli.indexOf("const r = runTransactionUpdate("), goBack = cli.indexOf("const r = runGoBackUpdate(");
-    const waits = [...cli.matchAll(/const waited = await waitForIdleFleetBeforeUpdate\((true|false)\);/g)].map(m => m.index!);
+    const waits = [...cli.matchAll(/await startManualUpdate\((true|false)\)/g)].map(m => m.index!);
     expect(waits).toHaveLength(2);
+    expect(cli.indexOf("await waitForIdleFleetBeforeUpdate(true)")).toBeGreaterThan(goBack);
+    expect(cli.indexOf("await waitForIdleFleetBeforeUpdate(true)")).toBeLessThan(cli.indexOf("markUpdateInProgress(DATA_DIR, Date.now(), process.pid, { writerBound: true });"));
     expect(waits.some(i => i < goBack && goBack - i < 800)).toBe(true);
     expect(waits.some(i => i < tx && tx - i < 2500)).toBe(true);
     // F2: the update's own "in progress" mark comes after the wait, never before it.

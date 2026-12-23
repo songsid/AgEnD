@@ -83,7 +83,7 @@ import { FleetManager } from "../src/fleet-manager.js";
 import { TopicCommands } from "../src/topic-commands.js";
 import { DELAYED_UPDATE_SCRIPT } from "../src/update-dispatch.js";
 import { beginUpdateProgress as beginUpdateMarker, clearUpdateMarker, isUpdateInProgress, markUpdateInProgress, readUpdateProgress, setUpdateProgressStage } from "../src/update-marker.js";
-import { UPDATE_CHAT_LAUNCH_ENV, UPDATE_LAUNCH_KEY_ENV } from "../src/update-selection-preflight.js";
+import { UPDATE_CHAT_LAUNCH_ENV, UPDATE_LAUNCH_KEY_ENV, UPDATE_WAIT_IDLE_ENV } from "../src/update-selection-preflight.js";
 import { ReplyTargetGoneError, StrictReplyRefusedError } from "../src/channel/message-edit-errors.js";
 
 const dirs: string[] = [];
@@ -266,6 +266,7 @@ describe("S-315: a chat /update's updater is bound to a claim when the machine i
       const env = launches[0]!.env;
       expect(env[UPDATE_LAUNCH_KEY_ENV]).toMatch(/^[0-9a-f]{32}$/);
       expect(env[UPDATE_CHAT_LAUNCH_ENV]).toBeUndefined();
+      expect(env[UPDATE_WAIT_IDLE_ENV]).toBeUndefined();                                // M-5314: a person's own start
       const claim = (fm as any).webUpdateOwned;
       expect(claim).toMatchObject({ chat: true });
       expect((fm as any).updateLaunch).toMatchObject({ key: env[UPDATE_LAUNCH_KEY_ENV], claim, markerStartedAt: claim.startedAt });
@@ -273,6 +274,18 @@ describe("S-315: a chat /update's updater is bound to a claim when the machine i
         target: { adapterId: "telegram-main", chatId: "chat", threadId: "1", messageId: "p1", launch: "claimed" } } });
       launches[0]!.child.emit("exit", 0);
       expect((fm as any).webUpdateOwned).toBeNull();
+    } finally { fleet.stop(); }
+  });
+
+  it.each([["press", undefined], ["press-when-idle", "1"], ["unattended", "1"]] as const)("M-5314: only a launch nobody is waiting on is marked to wait for idle (%s)", async (kind, mark) => {
+    globalInstall();
+    const asked: string[] = [];
+    const fleet = fleetLaunch({ updatePreflightGate: async (k: string) => { asked.push(k); return null; } });
+    try {
+      await (fleet.fm as any).launchInstalledUpdate("test", null, () => true, "2.9.0", kind);
+      expect(launches).toHaveLength(1);
+      expect(launches[0]!.env[UPDATE_WAIT_IDLE_ENV]).toBe(mark);
+      expect(asked).toEqual([kind === "unattended" ? "unattended" : "press"]);
     } finally { fleet.stop(); }
   });
 
@@ -285,6 +298,7 @@ describe("S-315: a chat /update's updater is bound to a claim when the machine i
       expect(launches).toHaveLength(1);
       expect(launches[0]!.env[UPDATE_LAUNCH_KEY_ENV]).toMatch(/^[0-9a-f]{32}$/);
       expect(launches[0]!.env[UPDATE_CHAT_LAUNCH_ENV]).toBeUndefined();
+      expect(launches[0]!.env[UPDATE_WAIT_IDLE_ENV]).toBeUndefined();
       expect(readUpdateProgress(fm.dataDir)?.progress.target).toMatchObject({ messageId: "prog1", launch: "claimed" });
     } finally { fleet.stop(); }
   });

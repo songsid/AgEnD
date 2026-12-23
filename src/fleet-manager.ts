@@ -501,8 +501,8 @@ import { HOME_UPDATE_LOCK_FILE } from "./home-update-lock.js";
 import { compareSemver, installedChannel, updateNoticeKey } from "./update-check.js";
 import { idleClaimOutcome, idleUpdateMessageId, UpdateOfferCard, updateAnswerLabel, updateOfferReply, type UpdateCardView } from "./update-card.js";
 import { preflightAllows, preflightBlocking, preflightRefusal, preflightWords, type UpdatePreflight } from "./update-readiness.js";
-import { boundLaunch, launchMarkerOf, ownLaunchMarker, UPDATE_CHAT_LAUNCH_ENV, UPDATE_LAUNCH_KEY_ENV, UPDATE_LAUNCH_RECEIPT_ENV, GO_BACK_SET_ASIDE_ENV, updatePreflightRequest } from "./update-selection-preflight.js";
-import { fleetIdleAnswer, updateIdleRequest } from "./update-idle-wait.js";
+import { boundLaunch, launchMarkerOf, ownLaunchMarker, UPDATE_CHAT_LAUNCH_ENV, UPDATE_LAUNCH_KEY_ENV, UPDATE_LAUNCH_RECEIPT_ENV, GO_BACK_SET_ASIDE_ENV, UPDATE_WAIT_IDLE_ENV, type UpdateLaunchKind, updatePreflightRequest } from "./update-selection-preflight.js";
+import { fleetIdleAnswer, manualStartAnswer, updateIdleRequest } from "./update-idle-wait.js";
 import { inUpdatePause, resolveUpdates } from "./update-settings.js";
 import { resolveInstalledAgend, npmForRunningInstall } from "./update-dispatch.js";
 import { HUB_UPDATE_NOTICE_FILE, HUB_UPDATE_REMIND_MS, hubNoticeDue, hubNoticeKey, readHubNoticeState, writeHubNoticeState } from "./hub-update-notice.js";
@@ -2359,6 +2359,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return fleetIdleAnswer(this.updateBarrierSnapshot(), process.env.AGEND_UPDATE_TX === "1" && this.updateRequestContextOn());
   }
 
+  /** M-5314: GET /update/idle?start=manual — what holds a manual update for a moment, and how many agents it interrupts. */
+  private updateManualStartAnswer() {
+    return manualStartAnswer(this.updateBarrierSnapshot(), process.env.AGEND_UPDATE_TX === "1" && this.updateRequestContextOn(), this.updateBusyNames().length);
+  }
+
   private updateControlTick(): void {
     if (this.shuttingDown) return;
     // Idle (Fable #4554 nit): no `current` pointer, no update — nothing to parse, and no barrier can stay up.
@@ -2383,7 +2388,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         senderLive: sender => this.updateSenderLive(sender),
         handlers: {
           "status": (_req, attempt) => ({ status: "ok", value: { pid: self.pid, nonce: self.nonce, stage: attempt.stage } }),
-          "barrier.arm": (_req, attempt) => this.armUpdateBarrier(attempt),
+          "barrier.arm": (req, attempt) => this.armUpdateBarrier(attempt, req.args?.manual === true),
           "trial.prove": (_req, attempt) => this.proveUpdateTrial(attempt, self),
           ...Object.fromEntries((Object.keys(COMMIT_OPS) as CommitStep[]).map(step => [COMMIT_OPS[step], (_req: unknown, attempt: UpdateAttemptRecord) =>
             this.updateTrialGenerationIs(attempt, self) ?? this.updateCommitStep(step, attempt)])),
@@ -2432,15 +2437,15 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   /**
    * `barrier.arm` (2.2, §2.3): attach a barrier bound to the attempt, fence and check again with no await. Held: it stays
    * up until the attempt ends. Busy or refused: it comes down at once (the updater abandons). Idempotent for the same
-   * attempt. Never held while request-context is On (gate (b)).
+   * attempt. Never held while request-context is On (gate (b)). `manual` (M-5314): over working agents and a pause window.
    */
-  private armUpdateBarrier(attempt: UpdateAttemptRecord): ControlResult {
+  private armUpdateBarrier(attempt: UpdateAttemptRecord, manual = false): ControlResult {
     if (this.updateBarrier?.attemptId === attempt.id && this.updateBarrier.barrier.armed()) return { status: "ok", value: "held" };
     if (this.updateRequestContextOn()) return { status: "ok", value: "refused" };
     const barrier = new QuiescenceBarrier(this.dataDir);
     barrier.bind(attempt);
     this.setUpdateBarrier({ attemptId: attempt.id, barrier });
-    const result = barrier.secondCheck(this.updateBarrierSnapshot());
+    const result = barrier.secondCheck(this.updateBarrierSnapshot(), manual);
     if (result !== "held") this.setUpdateBarrier(null);
     return { status: "ok", value: result };
   }
@@ -4295,7 +4300,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     id: string; version: string; origin: string; messageId: string;
     control: import("./update-idle.js").IdleUpdateLaunch; hub: boolean; onExit: () => void;
     /** M-3770: whose start it is, for the pre-flight's class (a press, or a schedule/idle wait nobody pressed). */
-    kind: "press" | "unattended";
+    kind: UpdateLaunchKind;
   }): Promise<boolean> {
     if (this.shuttingDown || this.webUpdateOwned || isUpdateInProgress(this.dataDir) || !input.control.current()) return false;
     if (!this.newerUpdateTarget(input.version)) return false;
@@ -11756,7 +11761,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * independently with its log — or a failure in the progress marker. `stillAllowed` is asked again once the awaits
    * are done (the asker may have lost the right, or the fleet begun stopping, meanwhile).
    */
-  private async launchInstalledUpdate(origin: string, claim: { startedAt: number; chat?: true; receiptless?: true } | null, stillAllowed: () => boolean, pin?: string, kind: "press" | "unattended" = "press", goBack?: { attemptId: string; setAside: readonly string[] }): Promise<import("node:child_process").ChildProcess | null> {
+  private async launchInstalledUpdate(origin: string, claim: { startedAt: number; chat?: true; receiptless?: true } | null, stillAllowed: () => boolean, pin?: string, kind: UpdateLaunchKind = "press", goBack?: { attemptId: string; setAside: readonly string[] }): Promise<import("node:child_process").ChildProcess | null> {
     const { spawn } = await import("./child-process.js");
     // Prism #4896 P2-2: a Go back's failures land only on its own receipt (the claim's startedAt, by this fleet), never on
     // a successor's record published since — early refusals and the launch watcher's late exit alike.
@@ -11773,7 +11778,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // /update — and its own marker as they are now, proved unchanged before the key. Never inferred from webUpdateOwned.
     const atEntry = { claim, marker: launchMarkerOf(readUpdateProgress(this.dataDir)) };
     // M-3770 (#4480 §4): the machine's pre-flight, proven again now — before the installed agend is resolved or run.
-    const refused = await this.updatePreflightGate(kind);
+    const refused = await this.updatePreflightGate(kind === "unattended" ? "unattended" : "press");
     if (refused) {
       fail(refused);
       return null;
@@ -11829,7 +11834,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       detached: true, stdio: ["ignore", logFd ? logFd.fd : "ignore", logFd ? logFd.fd : "ignore"],
       env: { ...withOrigin(origin), ...(own ? { [UPDATE_LAUNCH_KEY_ENV]: own.key } : {}), ...(claim && !claim.receiptless ? {} : { [UPDATE_CHAT_LAUNCH_ENV]: "1" }),
         // S-327 PR B: a Go back's updater recognises the receipt this launch wrote (named here, proven bound above) and never writes it.
-        ...(goBack && own ? { [UPDATE_LAUNCH_RECEIPT_ENV]: String(own.markerStartedAt), [GO_BACK_SET_ASIDE_ENV]: JSON.stringify(goBack.setAside) } : {}) },
+        ...(goBack && own ? { [UPDATE_LAUNCH_RECEIPT_ENV]: String(own.markerStartedAt), [GO_BACK_SET_ASIDE_ENV]: JSON.stringify(goBack.setAside) } : {}),
+        // M-5314: only a start nobody is waiting on waits for idle agents; a person's own press never does.
+        ...(kind === "press" ? {} : { [UPDATE_WAIT_IDLE_ENV]: "1" }) },
     });
     } catch (err) { if (logFd) closeSync(logFd.fd); throw err; }
     if (logFd) closeSync(logFd.fd); // parent closes its copy; the child's fd stays open
@@ -37503,7 +37510,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         id, version, origin: `idle update ${version}`, messageId: idleUpdateMessageId(id), control, hub: false,
         // M-3770 (#4480 §4.1): "Update when idle" is an admin's press that waits for idle; a picked time is a schedule,
         // which an admin-only machine never takes.
-        kind: this.updateCard?.view()?.lastAnswer?.action === "when-idle" ? "press" : "unattended",
+        kind: this.updateCard?.view()?.lastAnswer?.action === "when-idle" ? "press-when-idle" : "unattended",
         onExit: () => { this.updateCard?.settleLocal(id, this.claimedIdleOutcome(id, version).state); },
       }),
       currentVersion: () => { try { return this.runningAgendVersion(); } catch { return null; } },
@@ -38294,7 +38301,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         const asked = updateIdleRequest(gateVia, !!gatewayRequestContext(req));
         if (!asked.ok) { res.writeHead(asked.status, { "Content-Type": "application/json" }); res.end(JSON.stringify({ error: asked.error })); return; }
         res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
-        res.end(JSON.stringify(this.updateIdleAnswer()));
+        res.end(JSON.stringify(new URL(req.url ?? "/", "http://localhost").searchParams.get("start") === "manual" ? this.updateManualStartAnswer() : this.updateIdleAnswer()));
         return;
       }
 

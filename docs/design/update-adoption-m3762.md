@@ -263,7 +263,7 @@ The full flow runs only on a machine in class **Self** (§4). Both the running v
    - **Manual recovery** (the old version also fails its proof): the journal says so, the service stays stopped, and the card and Needs you say "Needs a hand", with the log and the exact command to run.
 8. **Release the locks**, and post one line in General: "Updated to v2.4.1; carrying on."
 
-The plain `agend update` CLI, run by an operator at a shell, takes the same transaction when the machine is in class Self. `--now` skips the drain wait but not the barrier.
+The plain `agend update` CLI, run by an operator at a shell, takes the same transaction when the machine is in class Self. It doesn't wait for idle agents, and the barrier holds over working ones (M-5314; update-quiescence-s244.md, "Manual updates").
 
 ---
 

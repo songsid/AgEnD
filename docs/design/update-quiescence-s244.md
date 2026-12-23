@@ -30,7 +30,7 @@ The close is the updater's `abandoning` procedure. The fleet was not stopped, so
 
 If the second check finds the fleet idle, still in that same synchronous stretch, the fleet writes the outbox prefix below. The updater then advances to `barrier`. The fences stay up for 2.3.
 
-`agend update --now`, and the card's **Update now**, skip the wait and do step 2 once. They do not skip the barrier. If the second check fails, the same close runs, nothing is installed, and the caller is told the fleet is not idle. A busy fleet is not held for `updates.maxIdleWait`.
+**Manual updates (M-5314, user 2026-12-23).** The wait above is for idle and automatic updates only: Update when idle, a picked time, a Hub request the idle queue starts, an automatic update. The fleet marks those for its updater (`AGEND_UPDATE_WAIT_IDLE`). Everything else is a person's own start: `agend update`, **Update now**, `/update now`, Go back. It skips the wait and does step 2 once, with `barrier.arm`'s `args.manual`. The barrier still fences and writes the prefix, but the second check then accepts working agents, a hand-off under way and a pause window. It still refuses a pin, a stopping or starting fleet, a reconcile, another claim, and request-context. Before it opens an attempt, a manual update waits at most 2 minutes (`GET /update/idle?start=manual`) for what is over in a moment. A hand-off that lasts longer no longer holds it. A fleet still starting, or a topic check, stops it with that reason. Interrupted agents continue as after any restart (#1209). There is no `--now` option.
 
 ## What the journal holds, and in which order
 
