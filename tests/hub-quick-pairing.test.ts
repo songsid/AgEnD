@@ -75,6 +75,25 @@ describe("M-5415 pairing audit targets", () => {
     for (const value of [offer.code, pair.claimSecret, pair.fingerprint]) expect(rows).not.toContain(value);
   });
 
+  it("M-5421: keeps denied claim records without attributing unmatched IDs, even after a concurrent stop", async () => {
+    const w = fixture(), { input } = await w.pending();
+    for (const mismatch of [{ pairingId: randomUUID() }, { fleetId: randomUUID() }, { claimSecret: "0".repeat(64) }]) {
+      await expect(w.service.claim({ ...input, ...mismatch })).rejects.toThrow("denied");
+    }
+    // The initial match is stale by the time the claim writes its audit row.
+    const original = w.eligible.getMockImplementation()!;
+    w.eligible.mockImplementationOnce(async person => {
+      await w.service.cancelOwned(w.ctx, input.pairingId);
+      return original(person);
+    });
+    await expect(w.service.claim(input)).rejects.toThrow("denied");
+    expect(records(w).slice(-5)).toEqual([
+      ...Array(3).fill({ action: "pairing.claimed", code_id: null, result: "denied" }),
+      { action: "pairing.owner-cancelled", code_id: input.pairingId, result: "allowed" },
+      { action: "pairing.claimed", code_id: null, result: "denied" },
+    ]);
+  });
+
   it("names the old quick offer on permission loss, distinct from the new attempt", async () => {
     const w = fixture(); w.enable();
     const offer = await w.service.createQuick(w.ctx, { label: "Lab" });
@@ -130,6 +149,8 @@ describe("self-service pairing skips only the admin wait", () => {
     w.read.mockImplementation(async person=>mode==="unknown"?{kind:"unknown"}:{kind:"complete",person,groups:[],observedAt:100});
     const input={pairingId:p.pairingId,fleetId:p.fleetId,claimSecret:p.claimSecret};
     await expect(w.service.claim(input)).rejects.toThrow(mode==="unknown"?"unavailable":"denied");
+    expect(w.db.prepare("SELECT code_id, result FROM hub_audit WHERE action='pairing.claimed'").all())
+      .toEqual([{ code_id: offer.pairingId, result: "denied" }]);
     expect(w.store.read().fleets).toEqual([]);expect(w.enqueue).not.toHaveBeenCalled();
     expect(w.store.read().pairings).toHaveLength(mode==="unknown"?1:0);
     if(mode==="unknown"){w.read.mockImplementation(async person=>({kind:"complete",person,groups:[w.group.objectId],observedAt:100}));expect((await w.service.claim(input)).status).toBe("approved");}
