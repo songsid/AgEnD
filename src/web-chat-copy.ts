@@ -18,7 +18,7 @@ import { join } from "node:path";
 import { atomicWriteFileSync } from "./atomic-write.js";
 
 export const CHAT_COPY_FILE = "web-chat-copy.json";
-/** People and devices that turned it off; past this the one longest ago goes first. */
+/** People and devices that turned it off; past this the choices of single sign-ins go first (they end by themselves), then the ones longest ago. */
 export const CHAT_COPY_OFF_MAX = 500;
 const HEX64 = /^[0-9a-f]{64}$/;
 const sha256 = (s: string): string => createHash("sha256").update(s).digest("hex");
@@ -71,7 +71,7 @@ export class ChatCopyKeys {
   /** Whether a restart will still know it. */
   setOff(w: ChatCopyWho, off: boolean): boolean {
     const rest = this.live().filter((o) => o.who !== w.who);
-    this.off = off ? [...rest, { who: w.who, at: this.now(), ...(w.until === undefined ? {} : { until: w.until }) }].slice(-CHAT_COPY_OFF_MAX) : rest;
+    this.off = off ? bounded([...rest, { who: w.who, at: this.now(), ...(w.until === undefined ? {} : { until: w.until }) }]) : rest;
     return this.save();
   }
   private live(): Off[] { const now = this.now(); return this.off.filter((o) => o.until === undefined || o.until > now); }
@@ -94,14 +94,21 @@ export class ChatCopyKeys {
   }
 }
 
+/** At most CHAT_COPY_OFF_MAX, oldest first: a lasting choice is never pushed out by one that ends with a sign-in. */
+function bounded(list: Off[]): Off[] {
+  const over = list.length - CHAT_COPY_OFF_MAX;
+  if (over <= 0) return list;
+  const out = new Set([...list.filter((o) => o.until !== undefined), ...list.filter((o) => o.until === undefined)].slice(0, over));
+  return list.filter((o) => !out.has(o));
+}
 /** The well-formed entries of a file's `off` list. */
 export function chatCopyOffList(v: unknown): Off[] {
-  return (Array.isArray(v) ? v : []).filter((o): o is Off => !!o && typeof o === "object" && HEX64.test(String((o as Off).who)) && Number.isFinite((o as Off).at)
-    && ((o as Off).until === undefined || Number.isFinite((o as Off).until))).slice(-CHAT_COPY_OFF_MAX).map((o) => ({ who: o.who, at: o.at, ...(o.until === undefined ? {} : { until: o.until }) }));
+  return bounded((Array.isArray(v) ? v : []).filter((o): o is Off => !!o && typeof o === "object" && HEX64.test(String((o as Off).who)) && Number.isFinite((o as Off).at)
+    && ((o as Off).until === undefined || Number.isFinite((o as Off).until))).map((o) => ({ who: o.who, at: o.at, ...(o.until === undefined ? {} : { until: o.until }) })));
 }
 
 /**
- * After a restore: the snapshot's secret never comes back (it could open copies made before a later renewal), and nobody who had turned the copy off
+ * After a restore, and in an exported archive (`current` null): the saved secret never comes back (it could open copies made before a later renewal), and nobody who had turned the copy off
  * finds it on again: both lists count. What `home` should hold, or null for no file.
  */
 export function chatCopyAfterRestore(restored: string | null, current: string | null): string | null {

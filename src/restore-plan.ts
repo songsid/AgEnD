@@ -13,6 +13,7 @@ import { kiroOwnedConversation } from "./backend/kiro-identity.js";
 import { readKiroV3Identity } from "./backend/kiro-v3-identity.js";
 import { museSessionDirs } from "./backend/muse.js";
 import { selectedGeneralHostSession } from "./general-binding.js";
+import { CHAT_COPY_FILE, chatCopyAfterRestore } from "./web-chat-copy.js";
 
 // Only fixed, non-sensitive details belong in the CLI integrity message.
 export class ArchiveDetail extends Error {}
@@ -110,6 +111,12 @@ export function planRestore(data: string, home: string) {
     }
   }
   for (const key of settings) add("fleet/" + key);
+  // M-5444: an archive never holds the secret of the chat copies browsers keep, only who turned them off.
+  const copies = files.get("fleet/" + CHAT_COPY_FILE);
+  if (copies) {
+    const json = chatCopyAfterRestore(readFileSync(copies.path, "utf8"), null);
+    if (json === null) files.delete("fleet/" + CHAT_COPY_FILE); else files.set("fleet/" + CHAT_COPY_FILE, { ...copies, bytes: Buffer.byteLength(json), json });
+  }
   for (const key of stores) tree("fleet/" + key, join(data, key));
   for (const key of logins) add("user/" + key);
   const profiles = join(data, "credential-profiles");
