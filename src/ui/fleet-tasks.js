@@ -38,7 +38,7 @@ import { InsightsDialog } from "./fleet-task-stats.js";
 import { ToSort, sortCount } from "./fleet-task-sort.js";
 import { UnreadStrip, UnreadMark, markFor, useUnreadCards } from "./fleet-task-unread.js";
 import { ArchiveDialog, ArchivedLink, ArchivedTag, DONE_PAGE, newestDone, weekLabel } from "./fleet-task-archive.js";
-import { ManageViewsDialog, SaveViewDialog, SavedViewsMenu, activeSavedViewId, applySavedView, createSavedView, useSavedViews } from "./fleet-task-saved-views.js";
+import { MAX_SAVED_VIEWS, ManageViewsDialog, SaveViewDialog, SavedViewsMenu, activeSavedViewId, applySavedView, createSavedView, readSavedViews, useSavedViews } from "./fleet-task-saved-views.js";
 import { TasksShortcutsDialog, nextViewOf, resolveTaskShortcut } from "./fleet-task-shortcuts.js";
 import { BatchBar, batchNeedsReason, batchSummaryText, pruneSelection, runBatchAction, toggleSelectAll, toggleSelectId } from "./fleet-task-batch.js";
 
@@ -213,6 +213,11 @@ export function TaskBoardTab({ lease }) {
 
   // Clear keyboard highlight when switching project, view, or entering/leaving a card page.
   useEffect(() => { setKbdCardId(null); }, [at, display.view, openId]);
+  // Prune stale keyboard selection whenever filters, search, display options, or board data hide/remove the card.
+  useEffect(() => {
+    if (!kbdCardId || typeof document === "undefined") return;
+    if (!pageOrder(document).includes(kbdCardId)) setKbdCardId(null);
+  }, [kbdCardId, filters, query, display.done, display.subs, state]);
 
   // Global keyboard shortcuts for Fleet › Tasks (C, /, V, J/K, Enter, ?), strictly isolated from inputs, IME, and dialogs.
   useEffect(() => {
@@ -222,6 +227,15 @@ export function TaskBoardTab({ lease }) {
       if (!ctx) return;
       const res = resolveTaskShortcut(e, ctx);
       if (!res) return;
+      if (res.action === "openSelected" && res.id) {
+        if (!pageOrder(document).includes(res.id)) {
+          ctx.setKbdCardId(null);
+          return;
+        }
+        e.preventDefault();
+        ctx.openCard(res.id);
+        return;
+      }
       e.preventDefault();
       if (res.action === "help") {
         ctx.setDialog({ kind: "shortcuts" });
@@ -249,8 +263,6 @@ export function TaskBoardTab({ lease }) {
         el?.scrollIntoView?.({ block: "nearest" });
         const focusEl = el?.querySelector?.(".tb-tile-title, .tb-row-title, .cmd-ask-title, .cmd-tcard-title, .tb-wait-title");
         focusEl?.focus?.({ preventScroll: true });
-      } else if (res.action === "openSelected" && res.id) {
-        ctx.openCard(res.id);
       }
     };
     document.addEventListener("keydown", onKey);
@@ -406,8 +418,12 @@ export function TaskBoardTab({ lease }) {
       onSaved=${(p) => { if (!lease.current()) return; setDialog(null); reload(); if (!dialog.project) setAt(p.id); }} />` : null}
     ${dialog && dialog.kind === "saveView" && writable ? html`<${SaveViewDialog} display=${display} filters=${filters} query=${query} count=${savedViews.length}
       onClose=${() => setDialog(null)} onSave=${(name) => {
-        const entry = createSavedView({ name, display, filters, query, existing: savedViews });
-        if (!entry) { toast(t("tasksaved.nameRequired"), false); return; }
+        const trimmed = String(name || "").trim();
+        if (!trimmed) { toast(t("tasksaved.nameRequired"), false); return; }
+        const current = readSavedViews();
+        if (current.length >= MAX_SAVED_VIEWS) { toast(t("tasksaved.limitReached", MAX_SAVED_VIEWS), false); return; }
+        const entry = createSavedView({ name: trimmed, display, filters, query, existing: current });
+        if (!entry) { toast(t("tasksaved.nameInvalid"), false); return; }
         addView(entry);
         setDialog(null);
         toast(t("tasksaved.savedToast", entry.name));
@@ -604,6 +620,7 @@ function ProjectBoard({ project, projects = [], cards, boardOff = [], stats: sta
   const [spot, setSpot] = useState(null);
   const { instances } = useStore(appStore);
   const [selectedIds, setSelectedIds] = useState(() => new Set());
+  const batchPending = useRef(false);
   const [batchBusy, setBatchBusy] = useState(false);
   const [batchReport, setBatchReport] = useState(null);
   const key = project === NO_PROJECT ? NO_PROJECT : project.id;
@@ -671,31 +688,32 @@ function ProjectBoard({ project, projects = [], cards, boardOff = [], stats: sta
   const selectedCards = visibleListRows.filter((c) => activeSelectedIds.has(c.id));
 
   async function runBatch(action) {
-    if (!writable || batchBusy || !selectedCards.length) return;
-    const need = batchNeedsReason(selectedCards, action);
-    let reason;
-    if (need) {
-      if (need.kind === "block") {
-        const r = await askText({ title: t("taskbatch.blockTitle", need.count), label: t("tasks.blockLabel"), required: true, confirmLabel: t("tasks.block") });
-        if (r === null) return;
-        reason = r;
-      } else if (need.kind === "sendBack") {
-        const r = await askText({ title: t("taskbatch.sendBackTitle", need.count), label: t("tasks.sendBackLabel"), required: true, confirmLabel: t("tasks.sendBack") });
-        if (r === null) return;
-        reason = r;
-      } else if (need.kind === "confirmGap") {
-        const r = await askText({ title: t("taskbatch.confirmGapTitle", need.count), label: t("taskbatch.confirmGapLabel", need.count), confirmLabel: t("tasks.confirmAnyway") });
-        if (r === null) return;
-        if (r) reason = r;
-      } else if (need.kind === "cancel") {
-        const r = await askText({ title: t("taskbatch.cancelTitle", need.count), label: t("tasks.cancelLabel"), confirmLabel: t("taskbatch.cancelConfirm", need.count), danger: true });
-        if (r === null) return;
-        if (r) reason = r;
-      }
-    }
-    setBatchBusy(true);
-    setBatchReport(null);
+    if (!writable || batchPending.current || !selectedCards.length) return;
+    batchPending.current = true;
     try {
+      const need = batchNeedsReason(selectedCards, action);
+      let reason;
+      if (need) {
+        if (need.kind === "block") {
+          const r = await askText({ title: t("taskbatch.blockTitle", need.count), label: t("tasks.blockLabel"), required: true, confirmLabel: t("tasks.block") });
+          if (r === null) return;
+          reason = r;
+        } else if (need.kind === "sendBack") {
+          const r = await askText({ title: t("taskbatch.sendBackTitle", need.count), label: t("tasks.sendBackLabel"), required: true, confirmLabel: t("tasks.sendBack") });
+          if (r === null) return;
+          reason = r;
+        } else if (need.kind === "confirmGap") {
+          const r = await askText({ title: t("taskbatch.confirmGapTitle", need.count), label: t("taskbatch.confirmGapLabel", need.count), confirmLabel: t("tasks.confirmAnyway") });
+          if (r === null) return;
+          if (r) reason = r;
+        } else if (need.kind === "cancel") {
+          const r = await askText({ title: t("taskbatch.cancelTitle", need.count), label: t("tasks.cancelLabel"), confirmLabel: t("taskbatch.cancelConfirm", need.count), danger: true });
+          if (r === null) return;
+          if (r) reason = r;
+        }
+      }
+      setBatchBusy(true);
+      setBatchReport(null);
       const res = await runBatchAction({ cards: selectedCards, action: reason !== undefined ? { ...action, reason } : action });
       toast(batchSummaryText(res), res.failed.length === 0);
       for (const n of res.notes) toast(n);
@@ -708,6 +726,7 @@ function ProjectBoard({ project, projects = [], cards, boardOff = [], stats: sta
       }
       if (res.ok.length > 0 || res.failed.some((f) => f.status === 409)) reload();
     } finally {
+      batchPending.current = false;
       setBatchBusy(false);
     }
   }

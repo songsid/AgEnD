@@ -17,8 +17,10 @@ import { WebPrefsStore, OPERATOR } from "../src/web-prefs.js";
 import { Scheduler, DEFAULT_SCHEDULER_CONFIG } from "../src/scheduler/index.js";
 
 let p: AppPage;
-let app: any, nav: any, fleet: any, i18n: any;
+let app: any, nav: any, fleet: any, i18n: any, prefsMod: any;
 let savedViewsMod: any, shortcutsMod: any, batchMod: any;
+let hostPrefs: Record<string, unknown> = {};
+let hostPrefsRev = 1;
 const requests: Array<{ path: string; method: string; body: any }> = [];
 let handler: (path: string, method: string, body: any) => unknown = () => ({});
 
@@ -52,11 +54,13 @@ const M4 = card({ id: "M-4", title: "Polish low priority docs", status: "open", 
 const CARDS = [M1, M2, M3, M4];
 
 beforeAll(async () => {
-  p = page({ url: "http://127.0.0.1:19280/ui/fleet", storage: { agend_tour_done: "1" } });
+  p = page({ url: "http://127.0.0.1:19280/ui/fleet", storage: { agend_tour_done: "1", agend_prefs_synced: "1" } });
+  p.document.documentElement.setAttribute("data-prefs", JSON.stringify({ rev: 1, values: {} }));
   (globalThis as any).fetch = fetchFake;
   app = await import("/assets/app-store.js");
   nav = await import("/assets/app-nav.js");
   i18n = await import("/assets/app-i18n.js");
+  prefsMod = await import("/assets/app-prefs.js");
   fleet = await import("/ui/js/panel-fleet.js");
   savedViewsMod = await import("/ui/js/fleet-task-saved-views.js");
   shortcutsMod = await import("/ui/js/fleet-task-shortcuts.js");
@@ -70,11 +74,13 @@ beforeEach(async () => {
   await p.unmount();
   requests.length = 0;
   i18n.setLang("en");
+  hostPrefs = {};
   const ls = (globalThis as any).localStorage;
   for (const k of ["agend_tasks_project", "agend_tasks_display", "agend_tasks_filters", "agend_tasks_query", "agend_tasks_saved_views"]) ls.removeItem(k);
   for (const k of ["publicLink", "linkMedia", "tier"]) delete (globalThis as any).document.body.dataset[k];
   (globalThis as any).history.replaceState(null, "", "/ui/fleet");
-  handler = (path, method) => {
+  app.appStore.set({ streamOn: null });
+  handler = (path, method, body) => {
     if (path.startsWith("/ui/tasks/board")) return { rev: 1, projects: [P1, P2, P_ARCH], cards: CARDS, boardOff: ["off-bot"] };
     if (path.startsWith("/ui/tasks/work")) return { instances: [] };
     const m = /^\/ui\/tasks\/cards\/([^/]+)(\/move)?$/.exec(path);
@@ -86,9 +92,21 @@ beforeEach(async () => {
       const found = CARDS.find((c) => c.id === decodeURIComponent(m[1]!)) ?? M1;
       return { card: found, parent: null, children: [], watchers: [], inheritedWatchers: [], leader: null, followsProgress: true, comments: [], logs: [], history: [] };
     }
-    if (path === "/ui/prefs" && method === "POST") return { values: {}, rev: 2, changed: ["tasks.savedViews"] };
+    if (path === "/ui/prefs" && method === "GET") return { values: { ...hostPrefs }, rev: hostPrefsRev };
+    if (path === "/ui/prefs" && method === "POST") {
+      for (const [k, v] of Object.entries(body?.set || {})) {
+        if (v === null) delete hostPrefs[k];
+        else hostPrefs[k] = v;
+      }
+      hostPrefsRev++;
+      return { values: { ...hostPrefs }, rev: hostPrefsRev, changed: Object.keys(body?.set || {}) };
+    }
     return {};
   };
+  // Align app-prefs in-memory host cache to clean empty state for each test.
+  hostPrefsRev++;
+  await prefsMod.refresh();
+  requests.length = 0;
   app.applyStatus({
     uptime: 1,
     instances: [
@@ -566,5 +584,157 @@ describe("List multi-select batch operations (status, assignee, priority, projec
     expect(body).toContain("Fleet 指揮");
     expect(body).not.toContain("艦隊");
     expect(body).not.toContain("代理");
+  });
+
+  it("updates Saved Views live when onPrefsChanged fires from another device", async () => {
+    await mount();
+    hostPrefs = {
+      "tasks.savedViews": [
+        { id: "v-remote-1", name: "Synced Radar", view: "command", group: "status", order: "priority", dir: "asc", done: "recent", subs: false, filters: "priority:urgent", query: "" },
+      ],
+    };
+    hostPrefsRev++;
+    expect(await prefsMod.refresh()).toBe(true);
+    await settle(6);
+    fire(q(".tb-saved-menu > button"), "click");
+    await settle(4);
+    const labels = qa(".tb-saved-menu .menu-list button").map((b) => text(b));
+    expect(labels).toContain("Synced Radar");
+  });
+
+  it("clears stale kbdCardId when a card is filtered out or removed and does not open hidden cards on Enter", async () => {
+    await mount();
+    // Select first visible row (M-2) with J.
+    fire((globalThis as any).document, "keydown", { key: "j" });
+    await settle(4);
+    expect(q(".tb-row.is-kbd-selected")?.getAttribute("data-row")).toBe("M-2");
+
+    // Search for M-1's unique title -> M-2 is now filtered out.
+    const findInput = q("#tb-find-input");
+    findInput.value = "saved views";
+    fire(findInput, "input");
+    await settle(6);
+    expect(qa(".tb-row").map((r) => r.getAttribute("data-row"))).toEqual(["M-1"]);
+    expect(q(".tb-row.is-kbd-selected")).toBeNull();
+
+    // Pressing Enter outside inputs must NOT open hidden card M-2.
+    fire((globalThis as any).document, "keydown", { key: "Enter" });
+    await settle(6);
+    expect(q(".tp")).toBeNull();
+
+    // Also verify removal via board stream refresh prunes stale kbdCardId.
+    findInput.value = "";
+    fire(findInput, "input");
+    await settle(6);
+    fire((globalThis as any).document, "keydown", { key: "j" });
+    await settle(4);
+    expect(q(".tb-row.is-kbd-selected")?.getAttribute("data-row")).toBe("M-2");
+
+    let boardCards = [M1, M3, M4];
+    let boardRev = 2;
+    let streamListener: ((change: any) => void) | null = null;
+    app.appStore.set({
+      streamOn: (ev: string, fn: any) => {
+        if (ev === "tasks") streamListener = fn;
+        return () => {};
+      },
+    });
+    const baseHandler = handler;
+    handler = (path, method, body) => {
+      if (path.startsWith("/ui/tasks/board")) return { rev: boardRev, projects: [P1, P2, P_ARCH], cards: boardCards, boardOff: ["off-bot"] };
+      return baseHandler(path, method, body);
+    };
+    await mount();
+    // Under status grouping, M-4 (open) is first visible row.
+    fire((globalThis as any).document, "keydown", { key: "j" });
+    await settle(4);
+    expect(q(".tb-row.is-kbd-selected")?.getAttribute("data-row")).toBe("M-4");
+    // Remove M-4 via board stream update -> kbdCardId clears and Enter does not open M-4.
+    boardCards = [M1, M3];
+    boardRev = 9;
+    expect(streamListener).toBeTruthy();
+    streamListener!({ rev: 9, ids: ["M-4"] });
+    await new Promise((r) => setTimeout(r, 320));
+    await settle(10);
+    expect(q(".tb-row.is-kbd-selected")).toBeNull();
+    fire((globalThis as any).document, "keydown", { key: "Enter" });
+    await settle(6);
+    expect(q(".tp")).toBeNull();
+  });
+
+  it("prunes and clears list selectedIds on filter, search, view switch, project switch, and board refresh removal", async () => {
+    let liveCards = [M1, M2, M3, M4];
+    let boardRev = 1;
+    let streamListener: ((change: any) => void) | null = null;
+    app.appStore.set({
+      streamOn: (ev: string, fn: any) => {
+        if (ev === "tasks") streamListener = fn;
+        return () => {};
+      },
+    });
+    const baseHandler = handler;
+    handler = (path, method, body) => {
+      if (path.startsWith("/ui/tasks/board")) return { rev: boardRev, projects: [P1, P2, P_ARCH], cards: liveCards, boardOff: ["off-bot"] };
+      return baseHandler(path, method, body);
+    };
+    await mount();
+
+    // 1. Select M-1 and M-2 -> search hides M-2 -> selection prunes to 1 (M-1).
+    fire(q('[data-row="M-1"] .tb-row-check input'), "change");
+    fire(q('[data-row="M-2"] .tb-row-check input'), "change");
+    await settle(4);
+    expect(text(q(".tb-batch-count"))).toBe("2 selected");
+
+    const findInput = q("#tb-find-input");
+    findInput.value = "saved views";
+    fire(findInput, "input");
+    await settle(6);
+    expect(text(q(".tb-batch-count"))).toBe("1 selected");
+
+    // 2. Clear search, apply "Waiting for me" filter (only M-3 visible) -> M-1 pruned, batch bar disappears.
+    findInput.value = "";
+    fire(findInput, "input");
+    await settle(6);
+    fire(q(".tb-saved-menu > button"), "click");
+    await settle(4);
+    fire(qa(".tb-saved-menu .menu-list button").find((b) => text(b) === "Waiting for me"), "click");
+    await settle(6);
+    expect(q(".tb-batch-bar")).toBeNull();
+
+    // Reset filter to All, select M-1 and M-3, then remove M-1 via board stream refresh -> only M-3 stays selected.
+    fire(q(".tb-saved-menu > button"), "click");
+    await settle(4);
+    fire(qa(".tb-saved-menu .menu-list button").find((b) => text(b) === "All"), "click");
+    await settle(6);
+    fire(q('[data-row="M-1"] .tb-row-check input'), "change");
+    fire(q('[data-row="M-3"] .tb-row-check input'), "change");
+    await settle(4);
+    expect(text(q(".tb-batch-count"))).toBe("2 selected");
+
+    liveCards = [M2, M3, M4];
+    boardRev = 3;
+    streamListener!({ rev: 3, ids: ["M-1"] });
+    await new Promise((r) => setTimeout(r, 320));
+    await settle(10);
+    expect(text(q(".tb-batch-count"))).toBe("1 selected");
+
+    // 3. Switch view (List -> Board -> List) -> selection is cleared.
+    fire(qa(".tb-view-toggle button").find((b) => text(b) === "Board"), "click");
+    await settle(6);
+    fire(qa(".tb-view-toggle button").find((b) => text(b) === "List"), "click");
+    await settle(6);
+    expect(q(".tb-batch-bar")).toBeNull();
+
+    // 4. Select M-2, switch back to Projects Home and into Beta Project -> selection is cleared.
+    fire(q('[data-row="M-2"] .tb-row-check input'), "change");
+    await settle(4);
+    expect(text(q(".tb-batch-count"))).toBe("1 selected");
+    fire(q(".tb-head-back"), "click");
+    await settle(6);
+    const betaBtn = qa(".tb-project-open").find((b) => text(b).includes("Beta Project"));
+    expect(betaBtn).toBeTruthy();
+    fire(betaBtn, "click");
+    await settle(6);
+    expect(q(".tb-batch-bar")).toBeNull();
   });
 });

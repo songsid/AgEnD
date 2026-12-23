@@ -106,6 +106,11 @@ describe("the registry: each key validated on its own, unknown keys refused", ()
       [{}],
       [{ id: "bad id", name: "X", view: "list", group: "status", order: "manual", dir: "asc", done: "recent", subs: false, filters: "", query: "" }],
       [{ id: "v1", name: "", view: "list", group: "status", order: "manual", dir: "asc", done: "recent", subs: false, filters: "", query: "" }],
+      [{ id: "v1", name: "  Untrimmed  ", view: "list", group: "status", order: "manual", dir: "asc", done: "recent", subs: false, filters: "", query: "" }],
+      [{ id: "v1", name: "Bad\u0007Name", view: "list", group: "status", order: "manual", dir: "asc", done: "recent", subs: false, filters: "", query: "" }],
+      [{ id: "v1", name: "X", view: "list", group: "status", order: "manual", dir: "asc", done: "recent", subs: false, filters: "status:\u0000open", query: "" }],
+      [{ id: "v1", name: "X", view: "list", group: "status", order: "manual", dir: "asc", done: "recent", subs: false, filters: "", query: "bad\nline" }],
+      [{ id: "v1", name: "X", view: "list", group: "status", order: "manual", dir: "asc", done: "recent", subs: false, filters: "", query: "", extra: 1 }],
       [{ id: "v1", name: "X", view: "kanban", group: "status", order: "manual", dir: "asc", done: "recent", subs: false, filters: "", query: "" }],
       [{ id: "v1", name: "X", view: "list", group: "status", order: "manual", dir: "asc", done: "recent", subs: "no", filters: "", query: "" }],
       [

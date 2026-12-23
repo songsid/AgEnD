@@ -40,7 +40,7 @@ const FilterIcon = () => html`<svg class="icon" width="16" height="16" viewBox="
 /** A labelled menu button, with only the Menu props an older cached ui-menu.js has (`trigger`, `triggerClass`). */
 function TextMenu({ cls, icon, text, tip, active = false, items }) {
   const glyph = icon === "filter" ? html`<${FilterIcon} />` : icon ? html`<${Icon} name=${icon} size=${16} />` : null;
-  return html`<${Menu} cls=${cls} label=${tip ? `${text}, ${tip}` : text} active=${active} items=${items}
+  return html`<${Menu} cls=${cls} fit label=${tip ? `${text}, ${tip}` : text} active=${active} items=${items}
     triggerClass="btn btn-sm menu-text" trigger=${html`${glyph}<span>${text}</span>`} />`;
 }
 

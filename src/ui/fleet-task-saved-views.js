@@ -38,6 +38,7 @@ register("tasksaved", {
     deletedToast: "Deleted view “{0}”",
     limitReached: "At most {0} saved views",
     nameRequired: "Enter a view name",
+    nameInvalid: "View name must be 1–60 characters without control characters",
     manageTitle: "Manage saved views",
     manageEmpty: "No saved views yet. Adjust filters or sorting, then pick “Save current view…”.",
     applyLabel: "Apply",
@@ -71,6 +72,7 @@ register("tasksaved", {
     deletedToast: "已刪除檢視「{0}」",
     limitReached: "最多可儲存 {0} 個自訂檢視",
     nameRequired: "請輸入檢視名稱",
+    nameInvalid: "檢視名稱須為 1–60 個字元，且不可含控制字元",
     manageTitle: "管理自訂檢視",
     manageEmpty: "還沒有自訂檢視。調整篩選或排序後，選擇「儲存目前檢視…」即可新增。",
     applyLabel: "套用",
@@ -264,8 +266,8 @@ export function useSavedViews() {
   };
   return {
     views,
-    addView: (entry) => saveList([...views, entry]),
-    removeView: (id) => saveList(views.filter((v) => v.id !== id)),
+    addView: (entry) => saveList([...readSavedViews(), entry]),
+    removeView: (id) => saveList(readSavedViews().filter((v) => v.id !== id)),
   };
 }
 
@@ -312,7 +314,7 @@ export function SavedViewsMenu({ views = [], activeId = null, writable = false, 
   const activePreset = !activeCustom && activeId && activeId !== "preset:all" ? BUILTIN_VIEWS.find((p) => p.id === activeId) : null;
   const btnText = activeCustom ? activeCustom.name : activePreset ? t(activePreset.labelKey) : t("tasksaved.views");
   const isActive = !!activeCustom || !!activePreset;
-  return html`<${Menu} cls="tb-saved-menu" label=${`${t("tasksaved.views")}, ${t("tasksaved.viewsTip")}`} active=${isActive} items=${items}
+  return html`<${Menu} cls="tb-saved-menu" fit label=${`${t("tasksaved.views")}, ${t("tasksaved.viewsTip")}`} active=${isActive} items=${items}
     triggerClass="btn btn-sm menu-text" trigger=${html`<${Icon} name="star" size=${16} /><span class="tb-saved-label">${btnText}</span>`} />`;
 }
 
