@@ -13,6 +13,7 @@
 import { watchHubWork } from "./hub-stall-work.js";
 import { closeSyncWorkBursts, slowSyncWorkSince } from "./sync-work-attribution.js";
 import { performance, monitorEventLoopDelay, PerformanceObserver } from "node:perf_hooks";
+import { closeSync, openSync, readSync } from "node:fs";
 import { availableParallelism, loadavg } from "node:os";
 
 /**
@@ -30,6 +31,9 @@ import { availableParallelism, loadavg } from "node:os";
  *    review) — so the WARN never says the gap held that stall. Gaps late by less than half the stall threshold are not
  *    reported at all.
  * Running and waiting need opposite fixes: the fleet's own synchronous work, or the host's load and slow system calls.
+ * Which of those two it waited for (M-5458) is said where Linux tells how long the thread stood in line for a free CPU:
+ * what neither that nor the CPU explains of the late part it was blocked, "at least", because the on-time interval's own
+ * CPU and waiting are in both numbers.
  */
 export const STALL_PROBE_MS = 100;
 /** Share of the late part with CPU at or above which the thread was running; at or below STALL_WAITING_SHARE, waiting. */
@@ -37,7 +41,26 @@ export const STALL_BUSY_SHARE = 0.7;
 export const STALL_WAITING_SHARE = 0.3;
 
 type CpuSource = "main-thread" | "process";
-interface StallProbe { lateMs: number; wallMs: number; cpuMs: number; endedAt: number; }
+interface StallProbe { lateMs: number; wallMs: number; cpuMs: number; cpuWaitMs: number | null; endedAt: number; }
+
+/** How long the main thread has stood in line for a free CPU so far, in ms; null where the kernel doesn't say. */
+export interface CpuWaitClock { read(): number | null; close(): void; }
+/** Linux: the second number of the thread's schedstat. The file stays open: one small read in memory per probe. */
+export function cpuWaitClock(path = `/proc/self/task/${process.pid}/schedstat`): CpuWaitClock {
+  let fd: number | null = null;
+  try { fd = openSync(path, "r"); } catch { /* not Linux, or not told */ }
+  const buffer = Buffer.alloc(96);
+  return {
+    read() {
+      if (fd === null) return null;
+      try {
+        const [ran, waited] = buffer.toString("latin1", 0, readSync(fd, buffer, 0, buffer.length, 0)).trim().split(" ").map(Number);
+        return ran! > 0 && Number.isFinite(waited) ? waited! / 1e6 : null;       // all zeros: the kernel doesn't count it
+      } catch { return null; }
+    },
+    close() { if (fd !== null) try { closeSync(fd); } catch { /* already gone */ } fd = null; },
+  };
+}
 
 /** A stall at least this long (of Discord's 3000 ms acknowledgement window) is logged. */
 export const EVENT_LOOP_STALL_MS = 1_000;
@@ -74,6 +97,8 @@ export function startEventLoopWatch(opts: {
   /** Test seams for the CPU probe (#1235). `cpuUsage` with `cpuSource` stands in for the CPU clock Node offers. */
   cpuUsage?: () => NodeJS.CpuUsage;
   cpuSource?: CpuSource;
+  /** Stands in for the kernel's count of time spent waiting for a CPU; with `cpuUsage` alone there is none. */
+  cpuWait?: CpuWaitClock;
   wallClock?: () => number;
   loadAverage?: () => number[];
   cores?: number;
@@ -103,8 +128,10 @@ export function startEventLoopWatch(opts: {
   const cpuUsage = opts.cpuUsage ?? (cpuSource === "main-thread" ? () => threadCpuUsage!.call(process) : () => process.cpuUsage());
   const wallClock = opts.wallClock ?? Date.now;
   const probeMs = opts.probeMs ?? STALL_PROBE_MS;
+  const cpuWait = opts.cpuWait ?? (opts.cpuUsage ? null : cpuWaitClock());
   let probeAt = performance.now();
   let probeCpu = cpuUsage();
+  let probeWait = cpuWait?.read() ?? null;
   const hub = watchHubWork();
   let worstProbe: StallProbe | null = null;
   /** Close the gap since the last tick (a tick, or a window's end) and start the next one here. */
@@ -114,10 +141,12 @@ export function startEventLoopWatch(opts: {
     const wallMs = now - probeAt;
     const lateMs = wallMs - probeMs;
     const cpuMs = (cpu.user - probeCpu.user + cpu.system - probeCpu.system) / 1_000;
-    probeAt = now; probeCpu = cpu;
+    const wait = cpuWait?.read() ?? null;
+    const cpuWaitMs = wait === null || probeWait === null ? null : Math.max(0, wait - probeWait);
+    probeAt = now; probeCpu = cpu; probeWait = wait;
     const newWorst = lateMs > 0 && (!worstProbe || lateMs > worstProbe.lateMs);
     hub.probe(newWorst);
-    if (newWorst) worstProbe = { lateMs, wallMs, cpuMs, endedAt: wallClock() };
+    if (newWorst) worstProbe = { lateMs, wallMs, cpuMs, cpuWaitMs, endedAt: wallClock() };
   };
   const probeTimer = setInterval(probe, probeMs);
   probeTimer.unref?.();
@@ -128,6 +157,7 @@ export function startEventLoopWatch(opts: {
     return {
       gapStartedAt: new Date(p.endedAt - p.wallMs).toISOString(), gapEndedAt: new Date(p.endedAt).toISOString(),
       gapMs: Math.round(p.wallMs), lateMs: Math.round(p.lateMs), cpuMs: Math.round(p.cpuMs), cpuOf: cpuSource, verdict,
+      ...(p.cpuWaitMs === null ? {} : { cpuWaitMs: Math.round(p.cpuWaitMs), blockedMs: Math.round(Math.max(0, p.lateMs - p.cpuMs - p.cpuWaitMs)) }),
     } as const;
   };
 
@@ -155,7 +185,7 @@ export function startEventLoopWatch(opts: {
       const cores = opts.cores ?? availableParallelism();
       const gap = longestProbeGap;
       const gapText = gap
-        ? `; longest probe gap in this window: ${gap.gapMs}ms (${gap.lateMs}ms late, ending ${gap.gapEndedAt}), in which ${gap.cpuOf === "main-thread" ? "the main thread" : "the whole process (all threads)"} got ${gap.cpuMs}ms of CPU: ${gap.verdict === "running" ? "the thread was running through that gap (synchronous work in this process)"
+        ? `; longest probe gap in this window: ${gap.gapMs}ms (${gap.lateMs}ms late, ending ${gap.gapEndedAt}), in which ${gap.cpuOf === "main-thread" ? "the main thread" : "the whole process (all threads)"} got ${gap.cpuMs}ms of CPU${gap.cpuWaitMs === undefined ? "" : `, waited ${gap.cpuWaitMs}ms for a free CPU and was blocked (disk or another system call) for at least ${gap.blockedMs}ms`}: ${gap.verdict === "running" ? "the thread was running through that gap (synchronous work in this process)"
           : gap.verdict === "waiting" ? "the thread was not running for most of that gap (blocked in a system call, or starved by other load on the host)"
           : "not enough to tell running from waiting"}`
         : "";
@@ -168,7 +198,7 @@ export function startEventLoopWatch(opts: {
         meanMs: Math.round(histogram.mean / 1e6),
         longestProbeGap,
         hostLoad: { load1: load[0], load5: load[1], load15: load[2], cores },
-      }, `Event loop stalled for ${maxMs}ms — Discord slash commands (3s to acknowledge) and gateway heartbeats arriving then could be missed${syncWork.length ? `; slow sync work: ${syncWork.map(entry => `${entry.caller}=${entry.durationMs}ms${entry.count ? ` (${entry.count} calls)` : ""}`).join(", ")}` : "; slow sync work: unknown"}${gcWork.length ? `; GC pauses: ${gcWork.map(entry => `kind ${entry.kind}=${entry.durationMs}ms`).join(", ")}` : ""}${gapText}; host load ${load.join("/")} on ${cores} cores`);
+      }, `Event loop stalled for ${maxMs}ms — Discord slash commands (3s to acknowledge) and gateway heartbeats arriving then could be missed${syncWork.length ? `; slow sync work: ${syncWork.map(entry => `${entry.caller}=${entry.durationMs}ms${entry.count ? ` (${entry.count} calls)` : ""}${entry.within ? ` (part of ${entry.within})` : ""}`).join(", ")}` : "; slow sync work: unknown"}${gcWork.length ? `; GC pauses: ${gcWork.map(entry => `kind ${entry.kind}=${entry.durationMs}ms`).join(", ")}` : ""}${gapText}; host load ${load.join("/")} on ${cores} cores`);
     }
     histogram.reset();
     return maxMs;
@@ -177,6 +207,6 @@ export function startEventLoopWatch(opts: {
   timer.unref?.();
   return {
     check,
-    stop: () => { hub.stop(); stopped = true; clearInterval(timer); clearInterval(probeTimer); gcObserver.disconnect(); histogram.disable(); },
+    stop: () => { hub.stop(); stopped = true; clearInterval(timer); clearInterval(probeTimer); cpuWait?.close(); gcObserver.disconnect(); histogram.disable(); },
   };
 }

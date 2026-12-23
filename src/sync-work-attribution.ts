@@ -1,7 +1,10 @@
 import { performance } from "node:perf_hooks";
 
-/** A slow synchronous stretch; `count` is set when it was a burst of back-to-back calls (their summed work). */
-export interface SlowSyncWork { caller: string; durationMs: number; endedAt: number; count?: number; }
+/**
+ * A slow synchronous stretch; `count` is set when it was a burst of back-to-back calls (their summed work). `within`: every
+ * call of it ran inside that other measured call, whose own time already holds it (M-5458) — adding both counts it twice.
+ */
+export interface SlowSyncWork { caller: string; durationMs: number; endedAt: number; count?: number; within?: string; }
 const CAPACITY = 64;
 const MIN_MS = 50;
 /**
@@ -11,8 +14,10 @@ const MIN_MS = 50;
  */
 const BURST_GAP_MS = 10;
 const recent: SlowSyncWork[] = [];
-interface Burst { endedAt: number; totalMs: number; count: number; entry: SlowSyncWork | null; }
+interface Burst { endedAt: number; totalMs: number; count: number; within: string | null; entry: SlowSyncWork | null; }
 const bursts = new Map<string, Burst>();
+/** The measured call that is running now, if any. */
+let running: string | null = null;
 
 // Fixed names only. The reporter can still read the active step if the loop
 // never returns to noteSyncWork. Index zero means outside these steps.
@@ -26,8 +31,11 @@ export function measureSyncWork<T>(caller: string, operation: () => T): T {
   const startedAt = performance.now();
   const step = liveSteps.indexOf(caller);
   const outer = step > 0 ? Atomics.exchange(liveStep, 0, step) : 0;
+  const around = running;
+  running = caller;
   try { return operation(); }
   finally {
+    running = around;
     if (step > 0) Atomics.store(liveStep, 0, outer);
     noteSyncWork(caller, startedAt);
   }
@@ -42,11 +50,12 @@ export function noteSyncWork(caller: string, startedAt: number, endedAt = perfor
   const durationMs = endedAt - startedAt;
   let burst = bursts.get(caller);
   if (!burst || startedAt - burst.endedAt > BURST_GAP_MS) {
-    burst = { endedAt, totalMs: 0, count: 0, entry: null };
+    burst = { endedAt, totalMs: 0, count: 0, within: running, entry: null };
     bursts.set(caller, burst);
   }
   burst.totalMs += durationMs;
   burst.count++;
+  if (burst.within !== running) burst.within = null;               // not all of it in the same call: not said
   burst.endedAt = endedAt;
   if (burst.totalMs < MIN_MS) return;
   if (!burst.entry) {
@@ -57,6 +66,7 @@ export function noteSyncWork(caller: string, startedAt: number, endedAt = perfor
   burst.entry.durationMs = Math.round(burst.totalMs);
   burst.entry.endedAt = endedAt;
   if (burst.count > 1) burst.entry.count = burst.count;
+  if (burst.within) burst.entry.within = burst.within; else delete burst.entry.within;
 }
 
 /**
@@ -69,4 +79,4 @@ export function closeSyncWorkBursts(): void { bursts.clear(); }
 export function slowSyncWorkSince(since: number, until: number): SlowSyncWork[] {
   return recent.filter(entry => entry.endedAt > since && entry.endedAt <= until).map(entry => ({ ...entry }));
 }
-export function resetSyncWorkAttributionForTests(): void { recent.length = 0; bursts.clear(); }
+export function resetSyncWorkAttributionForTests(): void { recent.length = 0; bursts.clear(); running = null; }
