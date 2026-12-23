@@ -7757,6 +7757,14 @@ export class Daemon extends EventEmitter {
       || !!this.pauseWakeTransition && (this.pauseWakeState === "pausing" || this.pauseWakeState === "waking");
   }
 
+  /**
+   * M-5324: paused with its CLI proven gone, and no pause or wake under way. The idle checks ask this, because a pause leaves
+   * `processStatus` at "running" (it ends the CLI itself and turns the health check off, so nothing reports the exit).
+   */
+  get isAsleep(): boolean {
+    return this.pauseWakeState === "paused" && !this.hasPendingPauseWake;
+  }
+
   /** Settle pane admission as well as the published pause/wake transition. */
   async waitForPauseWakeTransition(): Promise<void> {
     while (this.hasPendingPauseWake) {

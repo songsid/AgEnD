@@ -2458,6 +2458,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       return {
         process: this.getInstanceStatus(name),
         daemonProcess: this.daemons.get(name)?.getProcessStatus?.(),
+        asleep: this.pausedAndAsleep(name), wakeInFlight: this.wakeOnItsWay(name),
         execution: this.getInstanceExecutionState(name) ?? "unknown",
         phase: this.getInstanceInteraction(name)?.phase,
         workerBusy: worker?.busy === true, workerInFlight: !!worker?.inFlight,
@@ -4261,17 +4262,19 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return true;
   }
   /**
-   * M-3960: a paused instance that is doing no work, for both idle checks (the Hub-requested update and Update when idle).
+   * M-3960: a paused instance that is doing no work, for every idle check (the Hub-requested update, Update when idle, and the
+   * update transaction's barrier).
    * A pause persisted across a restart starts no daemon at all ("Persisted paused instance — skipping startup"): before,
    * that read as an unknown process, counted as busy and held every idle update until it expired. A live daemon is
-   * asleep only once its process has stopped. A wake on its way is checked first, by wakeOnItsWay().
+   * asleep once its pause has settled (M-5324: its process status still says "running" then) or its process has stopped.
+   * A wake on its way is checked first, by wakeOnItsWay().
    */
   private pausedAndAsleep(name: string): boolean {
     const daemon = this.daemons.get(name);
     if (!daemon) return true;
-    return ["stopped", "crashed"].includes(daemon.getProcessStatus?.() ?? "unknown");
+    return daemon.isAsleep === true || ["stopped", "crashed"].includes(daemon.getProcessStatus?.() ?? "unknown");
   }
-  /** M-3960: a wake of `name` is under way: its lifecycle flight, or the wake coordinator's admission. Busy for both idle checks. */
+  /** M-3960: a wake of `name` is under way: its lifecycle flight, or the wake coordinator's admission. Busy for every idle check. */
   private wakeOnItsWay(name: string): boolean {
     return this.lifecycle.wakeInFlight(name) || this.wakeCoordinator?.isWaking(name) === true;
   }
