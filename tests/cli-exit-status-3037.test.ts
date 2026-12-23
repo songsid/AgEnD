@@ -80,7 +80,7 @@ async function crash(opts: { fresh?: boolean; conflict?: boolean; lightweight?: 
   const { d, read, logger } = rig();
   d.config.restart_policy.max_retries = 1;
   d.config.lightweight = !!opts.lightweight;
-  d.paneHost = { listWindows: async () => [] };
+  d.paneTransport = { listWindows: async () => [] };
   d.checkpointSessionId = vi.fn();
   d.resetTranscriptBeforeAdmission = async () => true;
   d.writeRotationSnapshot = vi.fn();
