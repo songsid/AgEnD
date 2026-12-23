@@ -742,6 +742,7 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
           return { agent: local.agent, consentId: local.consentId, revision: local.exposure.revision, token: consent.token, contactLimit: local.contactLimit !== false };
         },
         deliver: input => options.representative.deliver(input), ...(memberFiles ? { files: memberFiles } : {}),
+        agentRunning: agent => { const state = options.representative.readState?.(agent); return !state || state instanceof Promise || state.process === "running"; },
         ...(options.representative.updateHeld ? { updateHeld: options.representative.updateHeld } : {}) });
       function pendingOwnerQuestions() {
         return decisions.waiting().flatMap(key => {
