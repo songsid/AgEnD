@@ -139,8 +139,8 @@ const BRIDGE_GUIDE=`https://github.com/songsid/AgEnD/blob/bridge-v${BRIDGE_VERSI
  *  a word longer than the line still wraps inside itself). An option and its value ("--driver herdr") stay together too.
  *  The spaces stay text: what shows is what Copy copies. */
 const words=text=>String(text).split(/ (?!herdr$|herdr )/).flatMap((w,i)=>i?[" ",html`<span class="hub-bridge-word">${w}</span>`]:[html`<span class="hub-bridge-word">${w}</span>`]);
-/** #5877: whether My AI apps also says that this exists while it is off for this person. M-4806 hid it; the one place to change. */
-export const SHOW_EXTERNAL_WHEN_OFF=false;
+/** #5877: My AI apps also says that this exists while it is off for this person (M-5463, the project owner's decision). M-4806 hid it. */
+export const SHOW_EXTERNAL_WHEN_OFF=true;
 /** The card while it is off: what it is and who can turn it on. No command and no Copy: they wouldn't work yet. */
 export function ExternalAgentOffCard({admin}){
  return html`<section class="card hub-bridge-card hub-bridge-off"><h3>${t("hubOrcaCard.title")}</h3><p class="note">${t("hubOrcaCard.lead")}</p><p>${t("hubOrcaCard.off")}</p>
@@ -276,7 +276,8 @@ export function MyAiAppsPage({client,admin=false}){
   ${/* M-4052 (Sentinel's M-4048 #8): while this account may not connect an app, no setup steps or copy actions (a copied
      prompt read as "ready to use"); the reason and the existing connections stay, and the steps come back once allowed. */ ""}
   ${view.available===false?html`<section class="card"><p role="status">${ha("denied")}</p></section>`:html`<${SetupCard} address=${view.address}/>`}
-  ${/* M-4806: only when the admin allows external agents and this person may connect apps (the server's externalAgents). */
+  ${/* M-4806: the steps only when the admin allows external agents and this person may connect apps (the server's
+     externalAgents); otherwise what it is and who can turn it on. A Hub that doesn't report it shows neither. */
     view.available!==false&&view.externalAgents===true?html`<${ExternalAgentCard} address=${view.address}/>`
     :SHOW_EXTERNAL_WHEN_OFF&&view.externalAgents===false?html`<${ExternalAgentOffCard} admin=${admin}/>`:null}
   <section class="card"><h3>${t("hubAppsList.connected")}</h3><p class="note">${ha("idle")}</p>${view.apps?.length?html`<ul class="hub-app-list">${view.apps.map(app=>html`<li class="s-row hub-app-entry" key=${app.id}><div class="hub-app-row"><strong>${app.name}</strong><small class="note">${appConnectionDates(app.connectedAt,app.lastUsedAt)}</small><small>${ha("may",[...APP_SCOPES,...gatewayScopes].filter(scope=>app.scopes?.includes(scope)).map(scopeLabel).join(" · "))}</small></div><button type="button" class="btn hub-app-button hub-app-disconnect" disabled=${busy!==null} onClick=${()=>disconnect(app.id)}>${ha("disconnect")}</button>${app.agents?.length?html`<p class="note hub-answer-rules-help" id=${"hub-answer-rules-help-"+app.id}>${t("hubAnswerRules.help")}</p>`:null}${(app.agents||[]).map(agent=>html`<${AnswerRules} key=${agent.id} client=${client} scope=${scope} agent=${agent} helpId=${"hub-answer-rules-help-"+app.id}/>`)}</li>`)}</ul>`:html`<p>${ha("empty")}</p>`}<p role="status" class="note">${note}</p></section>`}</div>`;
@@ -307,8 +308,8 @@ export function AudienceAdminCard({client, policy = null, words = ha}){
   ${/* #5877: always here, so an administrator sees it exists; it needs AI apps on (the Hub turns both off together). */
     !policy?html`<label class="check"><input type="checkbox" checked=${draft.enabled&&!!draft.gateway} disabled=${busy||!draft.enabled} aria-describedby="hub-external-about" onChange=${e=>setDraft({...draft,gateway:e.target.checked})}/><span>${t("hubGateway.gateway")}</span></label>
   <div class="hub-external-about" id="hub-external-about">${draft.enabled?null:html`<p class="note"><strong>${t("hubOrcaCard.adminFirst")}</strong></p>`}<p class="note">${t("hubOrcaCard.admin")}</p><p class="note hub-bridge-safety">${t("hubOrcaCard.safety")}</p></div>
-  ${/* Only once My AI apps has something to show there: the saved setting, not the box above. */
-    view.gateway?html`<${ExternalStepsLink} client=${client} scope=${scope}/>`:SHOW_EXTERNAL_WHEN_OFF?adminStepsLink():null}`:null}
+  ${/* Only once My AI apps has the steps (while off its card has none): the saved setting, not the box above. */
+    view.gateway?html`<${ExternalStepsLink} client=${client} scope=${scope}/>`:null}`:null}
   ${[true,false].map(everyone=>html`<label class="check"><input type="radio" name=${name} checked=${draft.everyone===everyone} disabled=${busy||!draft.enabled} onChange=${()=>setDraft(old=>({...old,everyone}))}/><span>${ha(everyone?"everyone":"selected")}</span></label>`)}
   ${!draft.everyone?html`<ul class="hub-app-list">${draft.subjects.map(row=>html`<li class="s-row" key=${`${row.kind}:${row.id}`}><span class="grow">${row.name} · ${subjectText(row.kind)}</span><button type="button" class="btn hub-app-button" disabled=${busy||!draft.enabled} aria-label=${ha("removeLabel",row.name)} onClick=${()=>setDraft({...draft,subjects:draft.subjects.filter(x=>x!==row)})}>${ha("remove")}</button></li>`)}</ul><${SubjectPicker} client=${client} search=${search} disabled=${busy||!draft.enabled} onPick=${pick} resolve=${entries=>client[methods.resolve](scope,entries)} afterAdd=${pasteText("saveToFinish")} already=${row=>draft.subjects.some(s=>s.kind==="person"&&s.id===`${row.person?.realm}/${row.person?.objectId}`)}/><${AdGroupsNote}/>`:null}
   <p class="note">${words("narrowWarning")}</p><div class="hub-app-actions"><button type="button" class="btn btn-primary hub-app-button" disabled=${busy} onClick=${save}>${ha("save")}</button></div><p class="note" role="status">${note}</p>`:null}</section>`;
