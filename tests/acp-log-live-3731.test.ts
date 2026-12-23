@@ -338,13 +338,97 @@ describe("LogService live feed reliability (watch rebind & overflow reset)", () 
 
     const ans = await svc.steps("g", { key: "300-1", after: 1 }) as any;
     expect(ans.supported).toBe(true);
-    // Must flag reset: true so the page replaces its list rather than advancing `after` to 47 while silently dropping t-1's completion.
+    // Must flag reset: true AND overflow: true so the page replaces steps without wiping Fleet events or claiming a new conversation.
     expect(ans.reset).toBe(true);
+    expect(ans.overflow).toBe(true);
     expect(ans.after).toBe(47);
     expect(ans.steps.length).toBeGreaterThan(0);
     expect(ans.steps.length).toBeLessThan(allSteps.length);
     // Verify a full snapshot (after === undefined) was fetched on overflow.
     expect(snapshotCalls).toContain(1);
     expect(snapshotCalls.filter(a => a === undefined).length).toBeGreaterThanOrEqual(2); // 1 for stale rev probe, 1 for bounded reset snapshot
+  });
+
+  it("Log page replaces steps on overflow while keeping existing Fleet events, merging event deltas, and suppressing the new-conversation notice (control: key change still shows it)", async () => {
+    const tickHandlers: Array<(d: any) => void> = [];
+    const answers: unknown[] = [
+      // Initial open: 1 running tool + 1 Fleet event (id: 5)
+      {
+        enabled: true, instance: "agy", backend: "grok", supported: true, key: "300-1",
+        steps: [{ id: "t-old", turn: "1", ts: 1000, kind: "tool", cat: "run", tool: "bash", subject: "old-running-cmd", status: "running" }],
+        events: [{ id: 5, ts: 1005, type: "crash_respawn", detail: "earlier respawn" }],
+        before: null, after: 1, ev: 5,
+      },
+      // Pull 1: same-key overflow with events: [] (because ev=5 was sent and no new event arrived)
+      {
+        enabled: true, instance: "agy", backend: "grok", supported: true, key: "300-1",
+        steps: [{ id: "t-snap1", turn: "1", ts: 2000, kind: "tool", cat: "run", tool: "bash", subject: "bounded-snapshot-1", status: "done" }],
+        events: [],
+        before: null, after: 47, ev: 5, reset: true, overflow: true,
+      },
+      // Pull 2: same-key overflow WITH a new Fleet event delta (id: 6)
+      {
+        enabled: true, instance: "agy", backend: "grok", supported: true, key: "300-1",
+        steps: [{ id: "t-snap2", turn: "1", ts: 3000, kind: "tool", cat: "run", tool: "bash", subject: "bounded-snapshot-2", status: "done" }],
+        events: [{ id: 6, ts: 3005, type: "mcp_recovered", detail: "delta event" }],
+        before: null, after: 60, ev: 6, reset: true, overflow: true,
+      },
+      // Pull 3 (control): genuine new conversation with new key (reset: true, no overflow)
+      {
+        enabled: true, instance: "agy", backend: "grok", supported: true, key: "400-2",
+        steps: [{ id: "t-fresh", turn: "1", ts: 4000, kind: "tool", cat: "run", tool: "bash", subject: "fresh-cmd", status: "done" }],
+        events: [],
+        before: null, after: 1, ev: 6, reset: true,
+      },
+    ];
+    let idx = 0;
+    const pg = page({ url: "http://127.0.0.1:19280/ui/log/agy", storage: { agend_tour_done: "1" } });
+    mounted.push(pg);
+    (globalThis as any).fetch = async (url: string) => {
+      const body = url.startsWith("/ui/steps") ? (answers[Math.min(idx++, answers.length - 1)] ?? {}) : {};
+      return { ok: true, status: 200, json: async () => structuredClone(body), text: async () => JSON.stringify(body) };
+    };
+    const { startRouter } = await import("/assets/app-nav.js");
+    const { applyStatus } = await import("/assets/app-store.js");
+    const { Shell } = await import("/assets/app-shell.js");
+    startRouter(pg.window);
+    applyStatus({ instances: [row({ cli_adapter: "acp", pane_view: false, backend: "grok", status: "running" })] });
+    appStore.set({
+      streamOn: (ev: string, fn: (d: any) => void) => {
+        if (ev === "steps_tick") tickHandlers.push(fn);
+        return () => {};
+      },
+    });
+    const stub = (n: string) => [n, { Component: () => h("div", {}, n) }] as const;
+    await pg.mount(h(Shell, { panels: new Map<string, unknown>([["log", { load: async () => logp.LogPanel }], stub("chat"), stub("view"), stub("details"), stub("fleet"), stub("settings"), stub("needs")]), onNewInstance() {} }));
+    await settle(10);
+
+    const logText = () => text(pg.root.querySelector(".p-log")) ?? "";
+    expect(logText()).toContain("old-running-cmd");
+    expect(logText()).toContain("earlier respawn");
+    expect(pg.root.querySelector(".log-notice")).toBeNull();
+
+    // Trigger Pull 1 (same-key overflow, events: [])
+    for (const fn of tickHandlers) fn({ instance: "agy" });
+    await settle(10);
+    expect(logText()).not.toContain("old-running-cmd");
+    expect(logText()).toContain("bounded-snapshot-1");
+    expect(logText()).toContain("earlier respawn");
+    expect(pg.root.querySelector(".log-notice")).toBeNull();
+
+    // Trigger Pull 2 (same-key overflow with new Fleet event delta id: 6)
+    for (const fn of tickHandlers) fn({ instance: "agy" });
+    await settle(10);
+    expect(logText()).not.toContain("bounded-snapshot-1");
+    expect(logText()).toContain("bounded-snapshot-2");
+    expect(logText()).toContain("earlier respawn");
+    expect(logText()).toContain("delta event");
+    expect(pg.root.querySelector(".log-notice")).toBeNull();
+
+    // Trigger Pull 3 (control: real new conversation with new key -> notice MUST show)
+    for (const fn of tickHandlers) fn({ instance: "agy" });
+    await settle(10);
+    expect(logText()).toContain("fresh-cmd");
+    expect(text(pg.root.querySelector(".log-notice"))).toContain("A new conversation began: showing it from its latest steps.");
   });
 });

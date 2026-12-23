@@ -174,18 +174,19 @@ function LogView({ name, inst, navKey, exec, awaiting }) {
     c.before = null; c.trimmed = true; c.epoch++;
     return merged.slice(merged.length - PAGE_MAX);
   };
-  const take = (j, { replace = false } = {}) => {
+  const take = (j, { replace = false, replaceEvents = replace } = {}) => {
     if (!j.enabled) { setState({ phase: "off" }); return; }
     setInfo({ backend: j.backend, supported: j.supported, reason: j.reason || null });
     const c = cursor.current;
+    const prevKey = c.key;
     if (j.key) c.key = j.key;
     if (j.after !== null && j.after !== undefined) { c.after = j.after; c.skip = !!j.skip; }
     if (replace) { c.before = j.before ?? null; c.trimmed = false; c.epoch++; }
     if (typeof j.ev === "number") c.ev = Math.max(c.ev, j.ev);
     setSteps((list) => capPage(replace ? j.steps || [] : mergeSteps(list, j.steps || [])));
-    if (j.events && j.events.length) setEvents((list) => (replace ? j.events : [...list, ...j.events.filter((e) => !list.some((x) => x.id === e.id))]));
-    else if (replace) setEvents([]);
-    if (j.reset) setNotice(tl("reset"));
+    if (j.events && j.events.length) setEvents((list) => (replaceEvents ? j.events : [...list, ...j.events.filter((e) => !list.some((x) => x.id === e.id))]));
+    else if (replaceEvents) setEvents([]);
+    if (j.reset && !j.overflow && (!prevKey || !j.key || j.key !== prevKey)) setNotice(tl("reset"));
     setState({ phase: "on" });
   };
 
@@ -211,7 +212,7 @@ function LogView({ name, inst, navKey, exec, awaiting }) {
       if (c.key) params.key = c.key;
       if (c.skip) params.skip = "1";
       const j = await read(q(params));
-      if (j) take(j, { replace: !!j.reset });
+      if (j) take(j, { replace: !!(j.reset || j.overflow), replaceEvents: !!j.reset && !j.overflow });
     } catch { /* the next tick or poll tries again */ }
     finally {
       reading.current = false;

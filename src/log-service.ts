@@ -157,6 +157,8 @@ export type LogAnswer =
     more?: boolean;
     /** The page's cursor was for another transcript (a new session) or past its end: start again from this answer. */
     reset?: boolean;
+    /** Incremental live step delta exceeded LOG_RESPONSE_MAX_BYTES: steps are a bounded reset snapshot, not a new conversation. */
+    overflow?: boolean;
     /** The newest event id this answer saw (for `ev=`). */
     ev: number;
   };
@@ -300,7 +302,7 @@ export class LogService {
       const fullSettled = project(full.steps);
       if (!fullSettled) { this.releaseLive(name, "chat"); return offAnswer(); }
       return {
-        ...base, supported: true, key: live.key, ...fullSettled, steps: fitBytes(fullSettled.steps), before: null, after: full.rev, reset: true,
+        ...base, supported: true, key: live.key, ...fullSettled, steps: fitBytes(fullSettled.steps), before: null, after: full.rev, reset: true, overflow: true,
       };
     }
     return {
