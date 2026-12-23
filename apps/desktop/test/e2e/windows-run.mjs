@@ -20,7 +20,18 @@ const made = spawnSync(process.execPath, [join(desktop, "scripts", "make-test-fo
 writeFileSync(join(out, "logs", "make-test-folder.log"), `${made.stdout ?? ""}\n${made.stderr ?? ""}`);
 const madeFacts = (() => { try { return JSON.parse(String(made.stdout ?? "").trim().split(/\r?\n/).pop()); } catch { return null; } })();
 const home = join(folder, "data", "agend-home"), configPath = join(folder, "desktop.json");
-const folderEnv = (() => { try { return JSON.parse(readFileSync(configPath, "utf8")).runtime.env; } catch { return { ...process.env }; } })();
+// The environment for everything this run starts is the folder's own, read from its settings. Without them the run
+// stops here: it never goes on with the job's whole environment in their place.
+let folderEnv;
+try {
+  folderEnv = JSON.parse(readFileSync(configPath, "utf8")).runtime.env;
+  if (typeof folderEnv !== "object" || folderEnv === null) throw new Error("no environment in the settings");
+} catch {
+  writeFileSync(join(out, "result.json"), JSON.stringify({ ok: false, total: 1, failed: ["the test folder was assembled, with settings that can be read"], checks: [{ name: "the test folder was assembled, with settings that can be read", ok: false, info: { exit: made.status } }] }, null, 2));
+  console.log("FAIL the test folder was assembled, with settings that can be read");
+  try { rmSync(scratch, { recursive: true, force: true }); } catch { /* nothing to remove */ }
+  process.exit(1);
+}
 
 const electron = join(desktop, "node_modules", "electron", "dist", process.platform === "win32" ? "electron.exe" : "electron");
 const testMain = join(desktop, "dist-test", "test", "e2e", "win-harness.js");
@@ -132,6 +143,10 @@ try {
     if (token.length >= 16) secrets["the web token"] = token;
     const codes = ["start", "reopen"].flatMap(phase => { try { return JSON.parse(readFileSync(join(priv, `codes-${phase}.json`), "utf8")); } catch { return []; } });
     codes.forEach((code, index) => { if (typeof code === "string" && code.length >= 8) { secrets[`sign-in code ${index + 1}`] = code; secrets[`sign-in code ${index + 1} without its dash`] = code.replace("-", ""); } });
+    // The secret of each agent browser's door that the run turned on: the test main noted it in its private folder.
+    let doors = [];
+    try { doors = JSON.parse(readFileSync(join(priv, "browser-secrets.json"), "utf8")); } catch { /* no browser was turned on */ }
+    doors.forEach((secret, index) => { if (typeof secret === "string" && secret.length >= 16) secrets[`the secret of agent browser ${index + 1}'s door`] = secret; });
     check("the secrets to look for are real: the web token and at least one sign-in code", /^[0-9a-f]{48}$/.test(token) && codes.length >= 1, { token: token.length, codes: codes.length });
     const hits = [];
     // Everything that is kept, and everything the app itself wrote. The fleet's own folder is not searched: its

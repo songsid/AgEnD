@@ -62,6 +62,8 @@ async function main(): Promise<void> {
   const home = config.runtime.agendHome;
   const codes: string[] = [];
   const counts = { starts: 0, stops: 0, confirms: 0, looks: 0 };
+  /** The secrets of the agent browsers' doors this run turned on. */
+  const browserSecrets: string[] = [];
   const wrapRuntime = (inner: DaemonRuntime): DaemonRuntime => ({
     kind: inner.kind, tellsLeftovers: inner.tellsLeftovers, label: inner.label, origin: inner.origin, startLogPath: inner.startLogPath,
     probe: () => { counts.looks += 1; return inner.probe(); },
@@ -93,7 +95,7 @@ async function main(): Promise<void> {
   const press = (id: string): Promise<void> => inShell(`document.getElementById(${JSON.stringify(id)}).click()`);
   const nothingSecretOnScreen = async (): Promise<boolean> => {
     const token = existsSync(join(home, "web.token")) ? readFileSync(join(home, "web.token"), "utf-8").trim() : "";
-    const secrets = [...codes, ...codes.map(code => code.replace("-", "")), ...(token ? [token] : [])];
+    const secrets = [...codes, ...codes.map(code => code.replace("-", "")), ...(token ? [token] : []), ...browserSecrets];
     for (const contents of webContents.getAllWebContents()) {
       if (contents.getURL() === "") continue;
       const shown = await within("a page", contents.executeJavaScript(`JSON.stringify([location.href, document.title, document.documentElement ? document.documentElement.innerText : "",
@@ -231,7 +233,10 @@ async function main(): Promise<void> {
         const on = await waitFor("the browser to be on, or to say why not", row, seen => seen !== null && (seen.state === "on" || seen.state === "failed"), 90_000);
         notes["afterOn"] = on;
         if (on?.state === "on") {
-          const config = JSON.parse(readFileSync(on.path, "utf-8")) as { browser: { cdpEndpoint: string } };
+          const config = JSON.parse(readFileSync(on.path, "utf-8")) as { browser: { cdpEndpoint: string; cdpHeaders?: { Authorization?: string } } };
+          // The door's secret is noted where the runner looks for secrets, and nowhere that is kept.
+          const doorSecret = String(config.browser.cdpHeaders?.Authorization ?? "").replace(/^Bearer /, "");
+          if (doorSecret !== "") { browserSecrets.push(doorSecret); writeFileSync(join(PRIVATE, "browser-secrets.json"), JSON.stringify(browserSecrets), { mode: 0o600 }); }
           notes["door"] = config.browser.cdpEndpoint.replace(/^(ws:\/\/127\.0\.0\.1:[0-9]+)\/.*/, "$1");
           await capture("w6-agent-browser-on");
           await inShell(`document.querySelector('.browser-row[data-agent="scratch-one"] .browser-turn').click()`);
