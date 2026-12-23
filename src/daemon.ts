@@ -10582,7 +10582,9 @@ export class Daemon extends EventEmitter {
     // M-4446 (Fable #5184 P2): a redelivery a stop dropped is no cancel while its record is still on file: the next CLI
     // sends it. Its record gone (a paste was attempted, or the store cannot be read), the person is told as before.
     if (meta.handoff_redelivery && this.deliveryWritesStopping && this.redeliveryOnFile(meta.handoff_redelivery)) return;
-    this.cancelledHumans.push({ chatId: meta.chat_id, messageId: meta.message_id, ...(meta.thread_id ? { threadId: meta.thread_id } : {}) });
+    const cancelled = { chatId: meta.chat_id, messageId: meta.message_id, ...(meta.thread_id ? { threadId: meta.thread_id } : {}) };
+    this.cancelledHumans.push(cancelled);
+    this.deliverySteps?.end(cancelled, "cancelled");             // M-5381: from here on it is; the word to the person goes out with the others below
     if (this.cancelledHumansTimer) clearTimeout(this.cancelledHumansTimer);
     this.cancelledHumansTimer = setTimeout(() => {
       this.cancelledHumansTimer = null;

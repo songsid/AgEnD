@@ -14,7 +14,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Daemon } from "../src/daemon.js";
+import { Daemon, CANCELLED_HUMANS_NOTICE_MS } from "../src/daemon.js";
 import { ClaudeCodeBackend } from "../src/backend/claude-code.js";
 import { ConsumedWatch, consumedWatches, type ConsumedWatchTarget } from "../src/delivery-consumed-watch.js";
 import { QUEUED_HANDOFFS_FILE, QUEUED_HANDOFFS_MAX, QueuedHandoffStore, type QueuedHandoff, type LocalQueuedHandoff } from "../src/queued-handoffs.js";
@@ -232,6 +232,17 @@ describe("a person's message handed to a busy Claude", () => {
     } finally { info.mockRestore(); }
   });
 
+  it("M-5381: a web message cancelled while it waits behind another paste: one line, 'cancelled', before and after the notice goes out", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] }); const info = vi.spyOn(logger, "info"); info.mockClear();
+    try {
+      let release = () => {}; const h = makeDaemon(scratch("cancelled"), busyScreen, null), told: unknown[] = []; h.daemon.on("human_messages_cancelled", (d: unknown) => told.push(d));
+      const deliver = vi.spyOn(h.daemon, "deliverMessage").mockImplementation(() => new Promise((ok) => { release = () => ok(false); }));
+      h.daemon.pushChannelMessage("from an agent", { ...personMeta({ message_id: "a1" }), from_instance: "other" }); h.daemon.pushChannelMessage("hello", personMeta({ source: "web", message_id: "m2" })); await vi.advanceTimersByTimeAsync(10);
+      expect([deliver.mock.calls.length, h.daemon.deliverySteps.size, stepLines(info)]).toEqual([1, 1, []]); h.daemon.clearPendingDeliveries(); release(); await h.daemon.pasteLock;
+      expect(deliver).toHaveBeenCalledTimes(1); expect(stepLines(info)).toEqual([expect.stringMatching(/ source=web outcome=cancelled .*pastes=0 /)]); expect([h.daemon.deliverySteps.size, told]).toEqual([0, []]);
+      await vi.advanceTimersByTimeAsync(CANCELLED_HUMANS_NOTICE_MS + 100); expect(told).toEqual([{ messages: [{ chatId: "chat", messageId: "m2" }] }]); expect(stepLines(info)).toHaveLength(1);
+    } finally { info.mockRestore(); }
+  });
   it("M-5381: a /raw paste from the web chat has no times: no line when it is done, nor when the agent stops, and it is not counted beside a real message", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] }); const info = vi.spyOn(logger, "info"); info.mockClear();
     // The daemon's own stop, without a terminal: there is no CLI to quit here.
