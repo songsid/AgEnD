@@ -11,6 +11,7 @@ import { mkdirSync, rmSync, existsSync, readFileSync, writeFileSync } from "node
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import pino from "pino";
+import { DeliveryStepLog } from "../src/delivery-steps.js";
 import type { Logger } from "../src/logger.js";
 
 const rootLogger = pino({ level: "silent" }) as Logger;
@@ -1300,6 +1301,16 @@ describe("Daemon /steer delivery", () => {
     expect(control.waitUntilIdle).toHaveBeenCalled(); // the fallback path
     expect(tmux.pasteBuffer).toHaveBeenCalledTimes(2); // busy paste + idle re-paste
     expect(confirmed).toHaveBeenCalled();
+  }, 15_000);
+
+  it("M-5381: that second paste is timed as one of its own, into an idle prompt; what else runs before a paste ran once", async () => {
+    const { daemon, tmux } = makeSteerDaemon("grok", false, "✻ thinking… nothing else"), lines: string[] = [], before = vi.fn();
+    const steps = new DeliveryStepLog(daemon, { agent: "worker", cli: () => "grok", log: (l) => { lines.push(l); } }).begin({ chatId: "c", messageId: "m" }, { source: "web" });
+    await (daemon as any).deliverMessage("[STEERING] steer that will be swallowed by the TUI redraw", { chatId: "c", messageId: "m" },
+      { steer: true, verdict: { reached: false, steps }, beforePaneWrite: () => { before(); steps!.mark("ready"); } });
+    expect(tmux.pasteBuffer).toHaveBeenCalledTimes(2); expect(before).toHaveBeenCalledTimes(1); expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatch(/ outcome=confirmed busy=0 ready=\d+ pasted=\d+ enter=\d+ sent=\d+ confirmed=\d+ pastes=2 /);
+    const at = Object.fromEntries(lines[0]!.split(" ").slice(2).map((x) => x.split("="))); expect(Number(at.sent)).toBeLessThan(Number(at.ready)); expect(Number(at.enter)).toBeGreaterThanOrEqual(Number(at.pasted));
   }, 15_000);
 
   it("delivers steer to an IDLE pane exactly like a normal message", async () => {
