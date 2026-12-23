@@ -1,6 +1,15 @@
 // M-5370: what a Hub room says must still be true. Pure. A file of its own: a tab kept open over an upgrade has the older
 // hub-room-working.js and hub-room-agent-strings.js in memory, and new names in those would stop the page (M-4548).
+import { register, t } from "/assets/app-i18n.js";
+import { unitText } from "/assets/clock-text.js";
 import { HANDOFF_GRACE_MS } from "./hub-room-working.js";
+
+register("hubRoomCurrent", {
+  en: { noAnswerOne: "{0} hasn't answered for {1}", noAnswerMany: "{0} agents haven't answered for {1}",
+    paused: "{0} is paused", stopped: "{0} is stopped", offline: "{0} is offline", restingMany: "{0} agents aren't running" },
+  "zh-TW": { noAnswerOne: "{0} 已經 {1} 沒有回答", noAnswerMany: "{0} 個 Agent 已經 {1} 沒有回答",
+    paused: "{0} 已暫停", stopped: "{0} 已停止", offline: "{0} 離線中", restingMany: "{0} 個 Agent 沒有在執行" },
+});
 
 /** M-5370: when a "posting too often" line is over — the minute it names; null for any other line. */
 export function rateStopEnds(system) {
@@ -20,4 +29,39 @@ export function activeWorkers(workers, members, now = Date.now()) {
     if (presence === "paused" || presence === "offline" || presence === "later") return false;
     return !(presence === "idle" && typeof w.at === "number" && now - w.at > HANDOFF_GRACE_MS);
   });
+}
+
+/** Of the same agents, the ones that cannot be at it, in words: "Notes is paused", or how many there are. null: none. */
+export function restingLine(workers, members) {
+  const byId = new Map((Array.isArray(members) ? members : []).filter((m) => m && m.kind === "agent").map((m) => [m.id, m]));
+  const resting = [];
+  for (const w of Array.isArray(workers) ? workers : []) {
+    const m = w && w.kind === "agent" ? byId.get(w.id) : null;
+    const state = !m ? null : m.presence === "paused" ? (m.presenceReason === "stopped" ? "stopped" : "paused") : m.presence === "offline" || m.presence === "later" ? "offline" : null;
+    if (state) resting.push(t(`hubRoomCurrent.${state}`, w.name));
+  }
+  return resting.length > 1 ? t("hubRoomCurrent.restingMany", resting.length) : resting[0] ?? null;
+}
+
+/** How long a question waits before the room offers to withdraw it by its bar (its menu always does). */
+export const NO_ANSWER_MS = 30 * 60_000;
+/**
+ * The oldest question of a group room that has waited NO_ANSWER_MS and that the viewer may withdraw (`mayWithdraw`: the
+ * ids the store lists by the Hub's own rule; the Hub decides). `pending`: the answers still to come; `askedAt(id)`: when
+ * the question was asked. → { question, text } | null.
+ */
+export function unansweredQuestion(pending, mayWithdraw, askedAt, now = Date.now()) {
+  const names = new Map();
+  for (const m of Array.isArray(pending) ? pending : []) {
+    if (!m || m.author?.kind !== "agent" || !mayWithdraw.includes(m.answerTo)) continue;
+    names.set(m.answerTo, [...(names.get(m.answerTo) || []), String(m.author.name || "")]);
+  }
+  let oldest = null;
+  for (const [question, who] of names) {
+    const at = askedAt(question);
+    if (typeof at === "number" && now - at >= NO_ANSWER_MS && (!oldest || at < oldest.at)) oldest = { question, who, at };
+  }
+  if (!oldest) return null;
+  const minutes = Math.floor((now - oldest.at) / 60_000), waited = minutes < 60 ? unitText(minutes, "min") : unitText(Math.floor(minutes / 60), "h");
+  return { question: oldest.question, text: oldest.who.length === 1 ? t("hubRoomCurrent.noAnswerOne", oldest.who[0], waited) : t("hubRoomCurrent.noAnswerMany", oldest.who.length, waited) };
 }

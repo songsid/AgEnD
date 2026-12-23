@@ -83,6 +83,8 @@ export interface RoomAskOptions {
   /** Only a published, owner-consented mapping with the agent's current lifecycle token. */
   localExposure(id: string): RoomExposure | null;
   deliver(input: HubRepresentativeDelivery): Promise<boolean>;
+  /** M-5370: false: its process is paused, stopped or crashed (asleep ones too, while they cannot be woken). */
+  agentRunning?(agent: string): boolean;
   /** S-244: while an update barrier is up, a queued ask stays queued. */
   updateHeld?: () => boolean;
   locale?: "en" | "zh-TW";
@@ -424,7 +426,7 @@ export class HubRoomAskAdapter {
       await this.report({ caller: saved.local.agent, correlationId: saved.cid, text: ownerQuestionFinalText(gate.outcome), callerCurrent: () => this.current(saved) && this.usable(source) });
       return;
     }
-    this.save(id, "dispatching", saved);
+    this.save(id, "dispatching", saved); this.handOffFailed.delete(id);
     const current = () => this.usable(source) && this.admitted.get(id)?.source === source && this.current(saved) && this.provenanceReady(saved);
     try {
       if (saved.generation && source.features?.has(HUB_ROOM_CONTEXT_CAPABILITY) && !await this.ensureContext(source,saved.ask.exposureId,saved.local.agent,saved.generation)) throw new HubProtocolError("stale");
@@ -461,13 +463,13 @@ export class HubRoomAskAdapter {
       if (latest?.state === "input" && !delivered && this.options.updateHeld?.()) this.save(id, "queued", this.read(latest));
       // M-5370: a refused hand-off is told to the Hub (the next flush), not left reading "working"; a late answer still counts.
       else if (latest?.state === "input") { if (delivered) this.save(id, "delivered", this.read(latest)); else this.save(id, "held", this.unanswered(this.read(latest), "not-delivered")); }
-      else if (latest?.state === "dispatching") this.save(id, "queued", this.read(latest));
+      else if (latest?.state === "dispatching") { this.save(id, "queued", this.read(latest)); if (!this.options.updateHeld?.()) this.handOffFailed.add(id); }
     } catch {
       if (this.closed) return;
       const latest = this.row(id);
       if (latest?.state === "input" && this.options.updateHeld?.()) this.save(id, "queued", this.read(latest));
       else if (latest?.state === "input") this.save(id, "held", this.unanswered(this.read(latest), "not-delivered"));
-      else if (latest?.state === "dispatching") this.save(id, "queued", this.read(latest));
+      else if (latest?.state === "dispatching") { this.save(id, "queued", this.read(latest)); if (!this.options.updateHeld?.()) this.handOffFailed.add(id); }
     } finally {
       if (this.admitted.get(id)?.source === source) this.admitted.delete(id);
     }
@@ -583,23 +585,31 @@ export class HubRoomAskAdapter {
     return saved.answer||saved.owed?.phase===2?saved:{...saved,owed:{...saved.owed,lastTurn:`${why}:${saved.cid}`,phase:2,markerId:saved.owed?.markerId??randomUUID()}};
   }
   /**
-   * M-5370: a question handed to a conversation its agent has left (its CLI started afresh, or a new conversation) can no
-   * longer be answered: report() refuses it and no turn of the new one settles it. Say so to the Hub, or the room reads
-   * "working" for the rest of the day. An agent that is not running is given AGENT_GONE_MS (its Fleet may be starting and
-   * take the same conversation up again, and then a late answer still counts); a fresh start always is a new conversation.
+   * M-5370: questions no answer can come for any more are told to the Hub, or the room reads "working" for the rest of the day:
+   * - the agent left the conversation the question belongs to (its CLI started afresh, or a new conversation): report()
+   *   refuses an answer, no turn of the new one settles it, and one still queued is never handed over;
+   * - the agent has not been running for AGENT_GONE_MS (its Fleet may be starting, or waking it): with the question in its
+   *   hands, or one that could not be handed over because it does not start. Should the same conversation go on after all,
+   *   its late answer still counts. A question held for a sharing policy, its owner or an update has an end of its own.
    */
   private readonly goneSince=new Map<string,number>();
+  private readonly handOffFailed=new Set<string>();
   private settleAbandoned():void{
-    for(const row of this.options.db.prepare("SELECT * FROM hub_room_asks WHERE state IN ('input','delivered','held') ORDER BY rowid").all() as Row[]){
-      if(this.running.has(row.message_id))continue;
-      const saved=this.read(row),now=saved.generation?this.options.generation?.(saved.local.agent)??null:undefined;
-      if(now===undefined||now===saved.generation||saved.answer||saved.owed?.phase===2||!this.open(saved)||!this.current(saved,false)||this.reactionSettled(saved)){this.goneSince.delete(row.message_id);continue;}
-      if(now===null){
-        const at=(this.options.now??Date.now)(),since=this.goneSince.get(row.message_id)??at;this.goneSince.set(row.message_id,since);
+    for(const row of this.options.db.prepare("SELECT * FROM hub_room_asks WHERE state IN ('queued','input','delivered','held') ORDER BY rowid").all() as Row[]){
+      const id=row.message_id;
+      if(this.running.has(id))continue;
+      const saved=this.read(row),agent=saved.local.agent;
+      if(saved.answer||saved.owed?.phase===2||!this.open(saved)||!this.current(saved,false)||this.reactionSettled(saved)){this.goneSince.delete(id);continue;}
+      const now=this.options.generation?.(agent)??null,left=!!saved.generation&&now!==null&&now!==saved.generation;
+      if(!left){
+        const gone=(now===null||this.options.agentRunning?.(agent)===false)&&(row.state!=="queued"||this.handOffFailed.has(id));
+        if(!gone){this.goneSince.delete(id);continue;}
+        const at=(this.options.now??Date.now)(),since=this.goneSince.get(id)??at;this.goneSince.set(id,since);
         if(at-since<AGENT_GONE_MS)continue;
       }
-      this.goneSince.delete(row.message_id);
-      this.save(row.message_id,row.state,this.unanswered(saved,"conversation-ended"));
+      this.goneSince.delete(id);this.handOffFailed.delete(id);
+      if(row.state==="queued"){this.admitted.delete(id);this.policyHeld.delete(id);this.options.endPolicyWait?.(id);}
+      this.save(id,row.state==="queued"?"held":row.state,this.unanswered(saved,left?"conversation-ended":"agent-gone"));
     }
   }
   /** The questions whose "no answer" the Hub has not confirmed yet. Not tied to the conversation: it may be the one that ended. */

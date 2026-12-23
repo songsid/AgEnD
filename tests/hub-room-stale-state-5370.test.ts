@@ -10,6 +10,7 @@ import Database from "better-sqlite3";
 import { randomBytes, randomUUID } from "node:crypto";
 import { s3bRig } from "./helpers/hub-s3b-rig.js";
 import { page, h, type AppPage } from "./helpers/app-harness.js";
+import { fire } from "./helpers/mini-dom.js";
 import { HubRoomAskAdapter, migrateRoomAsks, type RoomAskLink, type RoomAskOptions } from "../src/hub/member/room-ask.js";
 import { personKeyString } from "../src/hub/identity.js";
 import { HUB_ROOM_ANSWER_STATUS_CAPABILITY } from "../src/hub/room-answer-status-model.js";
@@ -21,7 +22,7 @@ afterEach(async () => { await r?.close(); r = undefined; for (const db of dbs.sp
 
 /** A Hub room and the member Fleet's own room-question adapter on it, on one clock. */
 async function world(features = caps) {
-  let at = Date.now(), generation: string | null = randomUUID(), deliver = async () => true, held = false;
+  let at = Date.now(), generation: string | null = randomUUID(), deliver = async () => true, held = false, running = true, wakes = true;
   r = await s3bRig({ now: () => at, realAudit: true });
   const people = [personKeyString(r.addPerson("alex", "Alex"))];
   const admin = await r.signIn("admin"), fleetId = randomUUID(), link = r.link(fleetId, r.admin, 1, features);
@@ -37,9 +38,9 @@ async function world(features = caps) {
     sent.push(payload); await r!.http.receive(r!.frame("room.answer", payload, link) as never, link);
     adapter.acknowledge({ messageId: payload.messageId, answerId: payload.answerId }, memberLink);
   } } as unknown as RoomAskLink;
-  const options: RoomAskOptions = { db, bindingKey: "m5370", encryptionKey: randomBytes(32), now: () => at, current: () => true, generation: () => generation, updateHeld: () => held,
+  const options: RoomAskOptions = { db, bindingKey: "m5370", encryptionKey: randomBytes(32), now: () => at, current: () => true, generation: () => generation, agentRunning: () => running, updateHeld: () => held,
     localExposure: id => id === e.id ? { agent: "Notes", consentId: "consent", revision: 1, token: "owned" } : null,
-    deliver: async input => { if (!await input.beforeInput()) return false; inputs.push(input); return deliver(); } };
+    deliver: async input => { if (!wakes || !await input.beforeInput()) return false; inputs.push(input); return deliver(); } };
   adapter = new HubRoomAskAdapter(options); adapter.connected(memberLink);
   const ask = async (confirm = true) => {
     const before = r!.sent.length;
@@ -59,7 +60,7 @@ async function world(features = caps) {
     return { ask: rows.find((m: any) => m.id === id).ask, stage: answer?.stage, reason: answer?.reasonCode, text: answer?.text };
   };
   return { adapter, ask, shown, sent, inputs, advance: (n: number) => { at += n; }, setGeneration: (g: string | null) => { generation = g; },
-    failDelivery: (how: "refused" | "throws") => { deliver = async () => { if (how === "throws") throw Error("gone"); return false; }; }, setHeld: (on: boolean) => { held = on; } };
+    failDelivery: (how: "refused" | "throws") => { deliver = async () => { if (how === "throws") throw Error("gone"); return false; }; }, setHeld: (on: boolean) => { held = on; }, setRunning: (on: boolean) => { running = on; }, setWakes: (on: boolean) => { wakes = on; } };
 }
 
 describe("the Fleet tells the Hub that no answer is coming", () => {
@@ -90,6 +91,34 @@ describe("the Fleet tells the Hub that no answer is coming", () => {
     w.setGeneration(generation);
     expect(await w.adapter.report({ caller: "Notes", correlationId: w.inputs[0].correlationId, text: "Here it is" })).toMatchObject({ ok: true });
     expect(await w.shown(id)).toMatchObject({ stage: "answered", text: "Here it is" });
+  });
+
+  it("an agent asleep (reported idle) that cannot be woken: the question is not taken in silence", async () => {
+    const w = await world(); w.setGeneration(null); w.setRunning(false); w.setWakes(false);
+    const id = await w.ask(false); expect(w.inputs).toEqual([]);
+    expect(await w.shown(id)).toMatchObject({ stage: "working" });       // what the room says so far
+    await w.adapter.flush(); w.advance(9 * 60_000); await w.adapter.flush(); expect(w.sent).toEqual([]);
+    w.advance(60_000); await w.adapter.flush();
+    expect(await w.shown(id)).toMatchObject({ stage: "not-answered", reason: "finished-without-answer" });
+    // It wakes later: the question already reported is not handed over after all; a new one is.
+    w.setGeneration(randomUUID()); w.setRunning(true); w.setWakes(true); await w.adapter.flush(); expect(w.inputs).toEqual([]);
+    await w.ask(); expect(w.inputs).toHaveLength(1);
+  });
+
+  it("an agent that is running but busy keeps its question, however long the hand-off waits", async () => {
+    const w = await world(); w.setWakes(false); const id = await w.ask(false);
+    for (let i = 0; i < 5; i++) { w.advance(HOUR); await w.adapter.flush(); }
+    expect(w.sent).toEqual([]); expect(await w.shown(id)).toMatchObject({ stage: "working" });
+    // …and is told at once when the conversation it was meant for is over.
+    w.setGeneration(randomUUID()); await w.adapter.flush(); expect(await w.shown(id)).toMatchObject({ stage: "not-answered" });
+  });
+
+  it("put to sleep with the question unanswered: reported after ten minutes, though its conversation is kept", async () => {
+    const w = await world(), id = await w.ask(); w.setRunning(false);
+    await w.adapter.flush(); w.advance(10 * 60_000); await w.adapter.flush();
+    expect(await w.shown(id)).toMatchObject({ stage: "not-answered" });
+    w.setRunning(true); expect(await w.adapter.report({ caller: "Notes", correlationId: w.inputs[0].correlationId, text: "Back" })).toMatchObject({ ok: true });
+    expect(await w.shown(id)).toMatchObject({ stage: "answered", text: "Back" });
   });
 
   it("an answered question is never reported, and one older than the Hub keeps open is left alone", async () => {
@@ -127,10 +156,10 @@ describe("the Fleet tells the Hub that no answer is coming", () => {
 });
 
 describe("the room page", () => {
-  let working: any, current: any, thread: any, preact: AppPage | undefined;
+  let working: any, current: any, i18n: any, thread: any, preact: AppPage | undefined;
   beforeAll(async () => {
     const pg = page({ url: "http://127.0.0.1:19280/ui/hub" });
-    working = await import("/ui/js/hub-room-working.js"); current = await import("/ui/js/hub-room-current.js"); thread = await import("/ui/js/hub-room-thread.js");
+    working = await import("/ui/js/hub-room-working.js"); current = await import("/ui/js/hub-room-current.js"); i18n = await import("/assets/app-i18n.js"); thread = await import("/ui/js/hub-room-thread.js");
     pg.restore();
   });
   afterEach(async () => { await preact?.unmount(); preact?.restore(); preact = undefined; });
@@ -145,6 +174,18 @@ describe("the room page", () => {
     expect(current.activeWorkers([{ kind: "assistant", id: "assistant", name: "x", at: 0 }], [{ id: "assistant", kind: "assistant", presence: "idle" }], now)).toHaveLength(1);
   });
 
+  it.each([["en", "Notes is paused", "Notes is stopped", "Notes is offline", "2 agents aren't running"], ["zh-TW", "Notes 已暫停", "Notes 已停止", "Notes 離線中", "2 個 Agent 沒有在執行"]])(
+    "says the agent's real state instead of working (%s)", (lang, paused, stopped, offline, many) => {
+      i18n.setLang(lang, { store: false });
+      try {
+        const w = (id: string, name: string) => ({ kind: "agent", id, name, at: 0 }), m = (id: string, presence: string, presenceReason?: string) => ({ id, kind: "agent", presence, presenceReason });
+        const of = (...members: any[]) => current.restingLine([w("a", "Notes"), w("b", "Planner")], members);
+        expect([of(m("a", "paused", "quota")), of(m("a", "paused", "stopped")), of(m("a", "offline")), of(m("a", "later"))]).toEqual([paused, stopped, offline, offline]);
+        expect(of(m("a", "offline"), m("b", "paused"))).toBe(many);
+        expect(of(m("a", "idle"), m("b", "working"))).toBeNull();
+      } finally { i18n.setLang("en", { store: false }); }
+    });
+
   it("the working line goes when the agent turns idle, without a new message", async () => {
     let presence = "working", bump = () => {};
     const store = { workers: () => [{ kind: "agent", id: "a", name: "Notes", at: Date.now() - HOUR }], detail: () => ({ members: [{ id: "a", kind: "agent", presence }] }),
@@ -155,6 +196,31 @@ describe("the room page", () => {
     expect(preact.root.textContent).toContain("Notes is working on it");
     presence = "idle"; bump(); await new Promise(done => setTimeout(done, 20));
     expect(preact.root.textContent).not.toContain("working on it");
+  });
+
+  it.each([["en", "Notes hasn't answered for 35 min", "2 agents haven't answered for 5 h"], ["zh-TW", "Notes 已經 35 分鐘 沒有回答", "2 個 Agent 已經 5 小時 沒有回答"]])(
+    "half an hour without an answer: says for how long, to those who may withdraw the question (%s)", async (lang, one, many) => {
+      const now = 1_800_000_000_000, MIN = 60_000, asked: Record<string, number> = { q1: now - 35 * MIN, q2: now - 5 * HOUR - 20 * MIN, q3: now - 29 * MIN };
+      const row = (q: string, name: string) => ({ answerTo: q, stage: "working", author: { kind: "agent", id: name, name } });
+      const rows = [row("q1", "Notes"), row("q2", "Notes"), row("q2", "Planner"), row("q3", "Notes")];
+      const of = (...may: string[]) => current.unansweredQuestion(rows, may, (id: string) => asked[id], now);
+      const root = (globalThis as any).document?.documentElement, before = root?.lang;
+      i18n.setLang(lang, { store: false }); if (root) root.lang = lang;
+      try {
+        expect(of("q1", "q3")).toEqual({ question: "q1", text: one });
+        expect(of("q1", "q2", "q3")).toEqual({ question: "q2", text: many });      // the oldest first
+        expect(of("q3")).toBeNull(); expect(of()).toBeNull();                       // not half an hour yet; not mine to withdraw
+      } finally { i18n.setLang("en", { store: false }); if (root) root.lang = before; }
+    });
+
+  it("the bar's Withdraw takes back the question the line is about, also while the agent says it is working", async () => {
+    const pressed: string[] = [], store = { subscribePresence: () => () => {} };
+    preact = page({ url: "http://127.0.0.1:19280/ui/hub" });
+    await preact.mount(h(thread.RoomWorkingBar, { store, lineOf: () => ({ text: "Notes is working on it" }), unansweredOf: () => ({ question: "q2", text: "Notes hasn't answered for 5 h" }),
+      withdraw: (q: string) => ({ busy: false, onClick: () => { pressed.push(q); } }) }));
+    expect(preact.root.textContent).toContain("Notes hasn't answered for 5 h"); expect(preact.root.textContent).not.toContain("is working on it");
+    fire(preact.root.querySelector("#hubWithdrawBtn") as never, "click");
+    expect(pressed).toEqual(["q2"]);
   });
 
   it("a “posting too often” line goes at the minute it names; the other lines stay", async () => {

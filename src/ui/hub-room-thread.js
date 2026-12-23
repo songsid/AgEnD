@@ -45,7 +45,7 @@ import { InstallAppButton, installLabel, installOffered, installStore, runInstal
 import { createHubButtonActions } from "./hub-button-actions.js";
 import { linkRoomsU2Css } from "./hub-room-new-strings.js";
 import { directStatus, workingLine } from "./hub-room-working.js";
-import { activeWorkers, rateStopEnds } from "./hub-room-current.js";
+import { activeWorkers, rateStopEnds, restingLine, unansweredQuestion } from "./hub-room-current.js";
 import { roomSource, mountSourceAuthor } from "./hub-room-source.js";
 import { countsLine } from "./hub-room-list.js";
 import { DropOverlay, MAX_FILES, PendingFiles, hf, hubFileAttachment, pageCarriesFiles, putBackText, roomTakesFiles, uploadChosen, useFileDrop } from "./hub-attachments.js";
@@ -2164,6 +2164,8 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
   // Who: this room's answers being worked on; the words: workingLine() (#3857), the one place that says it.
   // M-5370: and by each agent's own reported state (activeWorkers): one that stopped is not said to be working.
   const workingOfRoom = (now) => workingLine({ members: activeWorkers(store.workers(), store.detail()?.members, now).map((w) => ({ ...w, presence: "working" })) });
+  // M-5370: and, after half an hour, that no answer came, with Withdraw for those who may take the question back.
+  const unansweredOfRoom = (now) => unansweredQuestion(store.pendingAnswers(), [...store.openQuestions(), ...store.othersWithdrawable()], (id) => store.rawMessage(id)?.at, now);
   // M-3596: a 1:1 room says what its own question is doing — the Fleet chat's bar: working (with the time since the agent got
   // it), or waiting and why (behind another question, busy, paused, offline, or just sent). The asker's own questions only.
   const statusOf = (now) => room.kind === "direct" && typeof store.pendingAnswers === "function"
@@ -2225,7 +2227,7 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
       ${html`<div class="dock hub-dock" data-trust="composer" hidden=${inOffice}><div class="dock-col">
         ${room.kind === "direct" ? (status ? html`<${DirectStatusBar} statusOf=${statusOf}
             withdraw=${(q) => (store.openQuestions?.() || []).includes(q) || (store.othersWithdrawable?.() || []).includes(q) ? { busy: withdrawing, onClick: () => { void withdrawQuestion(q); } } : null} />` : null)
-          : store.workers().length ? html`<${RoomWorkingBar} store=${store} lineOf=${workingOfRoom} />` : null}
+          : store.pendingAnswers().length ? html`<${RoomWorkingBar} store=${store} lineOf=${workingOfRoom} restingOf=${() => restingLine(store.workers(), store.detail()?.members)} unansweredOf=${unansweredOfRoom} withdraw=${(q) => ({ busy: withdrawing, onClick: () => { void withdrawQuestion(q); } })} />` : null}
         ${room.kind==="direct"&&room.directMessagesMuted?html`<p class="note" role="status">${t("hubDirectPosts.mutedNotice",title)}</p>`:null}
         ${/* The room's read failed while the thread is in (the thread says it itself when it is not): the shared retry. */ ""}
         ${readFailed && store.loaded() ? html`<${ErrorState} onRetry=${() => { void store.refresh(); }} />` : null}
@@ -2245,15 +2247,24 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
   </div>`;
 }
 
-/** M-5370: a group room's working line, worked out again as an agent's state changes and as its hand-off grace passes. */
-export function RoomWorkingBar({ store, lineOf }) {
+/**
+ * M-5370: a group room's bar, worked out again as an agent's state changes and as time passes: who is working (or that the agent
+ * asked is paused, stopped or offline), or — once a
+ * question the viewer may withdraw has had no answer for NO_ANSWER_MS — for how long, with Withdraw for that question.
+ */
+export function RoomWorkingBar({ store, lineOf, restingOf = () => null, unansweredOf = () => null, withdraw = () => null }) {
   const [, tick] = useState(0);
   useEffect(() => {
     const bump = () => tick((n) => n + 1), off = store.subscribePresence?.(bump) ?? (() => {}), h = setInterval(bump, 10_000);
     return () => { off(); clearInterval(h); };
   }, [store]);
+  const late = unansweredOf(Date.now()), w = late ? withdraw(late.question) : null;
+  if (late) return html`<${WorkBarView} kind="awaiting" label=${late.text} note="" noteTitle="" ids=${{ stopBtn: "hubWithdrawBtn" }}
+    stop=${w ? { label: t("hubWithdrawButton.label"), title: t("hubWithdraw.menu"), disabled: !!w.busy, onClick: w.onClick } : null} />`;
   const line = lineOf(Date.now());
-  return line ? html`<${WorkBarView} kind="working" label=${line.text} elapsed="" elapsedTitle="" />` : null;
+  if (line) return html`<${WorkBarView} kind="working" label=${line.text} elapsed="" elapsedTitle="" />`;
+  const resting = restingOf();   // nobody at it: say so when the agent is paused, stopped or offline
+  return resting ? html`<${WorkBarView} kind="awaiting" label=${resting} note="" noteTitle="" />` : null;
 }
 
 /** M-3596: a 1:1 room's status line — the Fleet chat's work bar (working, its elapsed time ticking; or waiting, and why). */
