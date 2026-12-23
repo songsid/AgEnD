@@ -108,6 +108,20 @@ describe("S-327: agend update --go-back's driver", () => {
     expect(existsSync(join(w.home, ".update.lock"))).toBe(false);
   });
 
+  it("M-5321: a program outside the service uses the home: refused by name before the progress is claimed; Go back never asked", () => {
+    const w = world(); offered();
+    const service = { kind: "systemd" as const, unit: "com.agend.fleet.service", fragmentPath: "/u/com.agend.fleet.service" };
+    committedService = service;
+    writeFileSync(join(w.home, "fleet.lock"), JSON.stringify({ role: "fleet", pid: process.pid, nonce: "b".repeat(32), startedAt: new Date(0).toISOString() }));
+    const asked: unknown[] = [], claim = vi.fn(() => null);
+    const host: HostEnv = { ...w.env.host, run: (_, a) => (a.includes("MainPID") ? { status: 0, stdout: `${process.pid}\n` } : { status: 1, stdout: "" }) };
+    const r = runGoBackUpdate({ ...w.input, service }, { ...w.env, host, claimProgress: claim, outsidePrograms: (u, pid) => { asked.push([u, pid]); return "in use by vim"; } });
+    expect(r).toEqual({ ran: false, reason: "in use by vim" });
+    expect(asked).toEqual([["com.agend.fleet.service", process.pid]]);
+    expect([claim.mock.calls, goBackCalls]).toEqual([[], []]);
+    expect(existsSync(join(w.home, ".update.lock"))).toBe(false);
+  });
+
   it("M-5314: its hold asks as a manual update, so a working agent doesn't refuse a Go back", () => {
     const w = world(); offered();
     goBackResult = { ok: true, attempt: { id: "x" } };

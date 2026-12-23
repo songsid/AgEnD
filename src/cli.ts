@@ -367,7 +367,7 @@ async function goBackFromCli(committedId: string): Promise<void> {
   const ticks = admission.startTicks(process.pid), boot = admission.bootId();
   const self = { pid: process.pid, start: { processStart, ...(ticks !== null && boot !== null ? { startTicks: ticks, bootId: boot } : {}) } };
   const liveness = { processStart: admission.processStart, startTicks: admission.startTicks, bootId: admission.bootId, exists: admission.exists };
-  const hands = realHands(DATA_DIR);
+  const hands = realHands(DATA_DIR), outside = await outsideHand(self, liveness);
   // Prism #4876: an update is marked running only under the locks, once everything is proven, and only where no one
   // else's record is touched (claimGoBackProgress). No stage is written after it: a web launch's record is the fleet's
   // (S-327 PR B: recognised by the receipt the fleet named at spawn, never written here).
@@ -386,7 +386,7 @@ async function goBackFromCli(committedId: string): Promise<void> {
     host: realHostEnv(), liveness, self, hex8: () => randomBytes(4).toString("hex"), date: () => new Date(),
     lockDeps: { ...liveness, pid: process.pid, newToken: () => randomBytes(16).toString("hex"), now: () => new Date(), log: (message: string) => console.log(message) },
     installEnv: { run: (command, args, o) => { const x = spawnSync(command, args, { stdio: "inherit", env: o.env, cwd: o.cwd }); return { status: x.status, signal: x.signal }; } },
-    proveWritersGone: () => hands.proveWritersGone({ updater: { pid: self.pid, start: self.start }, runner: null, helpers: [] }),
+    proveWritersGone: () => hands.proveWritersGone({ updater: { pid: self.pid, start: self.start }, runner: null, helpers: [] }), outsidePrograms: outside,
     waitHandedBack: done => hands.waitHandedBack(done),
     log: line => console.log(line),
     guard: realGoBackGuard,
@@ -395,6 +395,14 @@ async function goBackFromCli(committedId: string): Promise<void> {
   const words = goBackWords(r);
   for (const line of words.lines) (words.exitCode ? console.error : console.log)(line);
   process.exitCode = words.exitCode;
+}
+
+/** M-5321: what else uses this home, outside the fleet's own service, seen by this updater (src/update-outside.ts). */
+async function outsideHand(self: import("./update-writers.js").Identity, liveness: import("./update-journal.js").LivenessDeps) {
+  const [{ outsidePrograms, readCgroup }, { realHostEnv }, { procWritersDeps }, { sameStart }] = await Promise.all([
+    import("./update-outside.js"), import("./update-host.js"), import("./update-writers.js"), import("./update-recovery/recover.js")]);
+  const { sleep, now } = realHostEnv(), writers = procWritersDeps(sameStart(liveness), pid => liveness.processStart(pid));
+  return (unit: string, fleetPid: number) => outsidePrograms(DATA_DIR, unit, fleetPid, { updater: self, runner: null, helpers: [] }, { writers, cgroupOf: readCgroup, sleep, now });
 }
 
 /** M-3770 part 6 (design update-wiring-m3770.md §15): `agend update --resolve [--clear <value>]` and `--recover`. */
@@ -2087,7 +2095,7 @@ program
         const ticks = admission.startTicks(process.pid), boot = admission.bootId();
         const self = { pid: process.pid, start: { processStart, ...(ticks !== null && boot !== null ? { startTicks: ticks, bootId: boot } : {}) } };
         const liveness = { processStart: admission.processStart, startTicks: admission.startTicks, bootId: admission.bootId, exists: admission.exists };
-        const hands = realHands(DATA_DIR);
+        const hands = realHands(DATA_DIR), outside = await outsideHand(self, liveness);
         let installPrefix = npmPrefixFound;
         try { installPrefix = realpathSync(npmPrefixFound); } catch { /* the prefix lock says so */ }
         // S-312: the wait comes first, so the record isn't "in progress" (alerts held back, its 15 minutes running) for it.
@@ -2120,14 +2128,15 @@ program
           host: realHostEnv(), liveness, self, hex8: () => randomBytes(4).toString("hex"), date: () => new Date(),
           lockDeps: { ...liveness, pid: process.pid, newToken: () => randomBytes(16).toString("hex"), now: () => new Date(), log: (message: string) => console.log(message) },
           installEnv: { run: (command, args, o) => { const x = spawnSync(command, args, { stdio: "inherit", env: o.env, cwd: o.cwd }); return { status: x.status, signal: x.signal }; } },
-          proveWritersGone: () => hands.proveWritersGone({ updater: { pid: self.pid, start: self.start }, runner: null, helpers: [] }),
+          proveWritersGone: () => hands.proveWritersGone({ updater: { pid: self.pid, start: self.start }, runner: null, helpers: [] }), outsidePrograms: outside,
           waitHandedBack: done => hands.waitHandedBack(done),
           progress: stage => { setUpdateProgressStage(DATA_DIR, stage, stage === "downloading" || stage === "installed" ? { version: targetVersion } : stage === "stopping" ? { interrupted: interruptedSaid ?? 0 } : {}); },
           log: line => console.log(line),
         });
         // Nothing opened (the install couldn't be proven, or a lock was refused) and every lock released: this host keeps
         // updating the way it does today (Fable part 5 (b)), and says why.
-        if (!r.ran) {
+        // M-5321: a refusal is the person's to clear first; today's updater must not go on in its place.
+        if (!r.ran && !r.refused) {
           console.log(`  ℹ The update transaction can't run here (${r.reason}); today's updater updates it.`);
         } else {
         const words = phase2Words(r, targetVersion);
