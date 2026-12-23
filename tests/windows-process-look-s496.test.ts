@@ -2,6 +2,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { EventEmitter } from "node:events";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const said = vi.hoisted(() => ({ stdout: "", scripts: [] as string[] }));
 vi.mock("../src/child-process.js", () => ({
@@ -11,6 +12,8 @@ vi.mock("../src/child-process.js", () => ({
     done(null, { stdout: said.stdout, stderr: "" });
   }),
 }));
+import { spawn } from "../src/child-process.js";
+import { ExecHelper } from "../src/tmux-exec-helper.js";
 import { paneSystemBootId, readPaneSystemBootId, readProcessCommandLine, windowsBootTicks } from "../src/runtime-pane-boot.js";
 import { RUNTIME_INSTALL_LOCK, acquireRuntimeInstallLock, observeRuntimeProcess } from "../src/runtime-update-lock.js";
 
@@ -74,5 +77,17 @@ describe("what AgEnD asks PowerShell", () => {
     for (const script of said.scripts) expect(script).not.toMatch(/\b[A-Z][a-z]+-[A-Z]\w+/);
     expect(said.scripts[0]).toContain(`GetProcessById(${process.pid})`);
     expect(said.scripts[2]).toContain(`Win32_Process.Handle='${process.pid}'`);
+  });
+});
+
+describe("the fleet's helper process", () => {
+  it("starts without a console window: an AgEnD without a console would open one, and it would stay (S-480)", async () => {
+    const child = Object.assign(new EventEmitter(), { stdin: null, stdout: null, unref() {}, kill: () => true });
+    vi.mocked(spawn).mockReturnValue(child as never);
+    const helper = new ExecHelper({ direct: async () => { throw new Error("not used"); }, path: () => "" });
+    await helper.start();
+    expect(spawn).toHaveBeenCalledTimes(1);
+    expect(spawn).toHaveBeenCalledWith(process.execPath, expect.any(Array), expect.objectContaining({ windowsHide: true }));
+    child.emit("close"); await helper.stop();
   });
 });
