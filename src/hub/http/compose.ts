@@ -2215,6 +2215,10 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       csrf(); await guard(() => deps.pairing.revoke(ctx, uuid(r![1]))); agentCatalogs.prune(); try { agentPictures.prune(); } catch { agentPictures.noteChange(); } deps.pairingNotices?.committed();
       outcome("Hub Fleet removed", { fleetId: r![1] }, req); return send(res, 200, { ok: true });
     }
+    if ((r = /^\/hub\/v1\/admin\/fleets\/([^/]+)\/exposures$/.exec(path))) {
+      if (method !== "GET") throw new HttpError(405, "method");
+      signedIn(); return send(res, 200, { agents: await guard(() => catalog.fleetExposures(ctx, uuid(r![1]))) });
+    }
     if ((r = /^\/hub\/v1\/admin\/exposures\/([^/]+)\/freeze$/.exec(path))) {
       if (method !== "POST") throw new HttpError(405, "method");
       csrf(); const b = await body(); await guard(() => catalog.freeze(ctx, uuid(r![1]), int(b.revision), true));

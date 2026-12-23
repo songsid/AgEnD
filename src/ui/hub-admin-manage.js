@@ -1,9 +1,10 @@
 // M-4849 W2-9: lazy People & Fleets administration page — defers hub-fleet-versions.js and hub-company-join.js from Hub chat cold boot.
 import { html, useEffect, useState } from "/assets/app-html.js";
-import { t } from "/assets/app-i18n.js";
+import { register, t } from "/assets/app-i18n.js";
 import { Icon } from "/assets/ui-icons.js";
 import { Menu } from "/assets/ui-menu.js";
 import { confirmDialog } from "/assets/ui-confirm.js";
+import { Dialog } from "/assets/ui-dialog.js";
 import { toast } from "/assets/ui-toast.js";
 import { ErrorState, Skeleton } from "/assets/ui-states.js";
 import { compareGroups, hubClient } from "./hub-client.js";
@@ -20,6 +21,41 @@ import {
 } from "./hub-fleet-versions.js";
 import * as panelHub from "./panel-hub.js";
 
+register("hubFleetAgents", {
+  en: { item: "Shared agents", title: "Agents shared by {0}", none: "This Fleet isn't sharing any agents.",
+    changed: "This agent's sharing changed since the list was read. Check the new list, then try again." },
+  "zh-TW": { item: "分享的 Agent", title: "{0} 分享的 Agent", none: "這個 Fleet 沒有分享任何 Agent。",
+    changed: "讀取清單之後，這個 Agent 的分享有變動。請核對新的清單，然後再試一次。" },
+});
+const canListAgents = () => typeof hubClient().fleetAgents === "function";
+
+/** M-5221: what one Fleet shares, each with Stop sharing (the Hub-side hold; its owner shares it again from the Fleet). */
+function FleetAgentsDialog({ fleet, title, onClose }) {
+  const { errText, useRead } = panelHub;
+  const [view, reload] = useRead(() => hubClient().fleetAgents(fleet.id));
+  const [busy, setBusy] = useState(false), [error, setError] = useState(null);
+  const stop = async (a) => {
+    if (!(await confirmDialog({ message: hw("freezeAsk", a.name), confirmLabel: hw("freeze"), danger: true }))) return;
+    setBusy(true); setError(null);
+    const r = await hubClient().freeze(a.id, a.revision);
+    if (!r.ok) setError(r.code === "conflict" ? t("hubFleetAgents.changed") : errText(r));
+    setBusy(false); reload();
+  };
+  const agents = view?.agents;
+  return html`<${Dialog} title=${t("hubFleetAgents.title", title)} onClose=${onClose} busy=${busy}>
+    ${error ? html`<p class="err" role="alert">${error}</p>` : null}
+    ${view?.error ? html`<${ErrorState} message=${view.error} onRetry=${reload} />` : null}
+    ${!agents ? (view?.error ? null : html`<${Skeleton} variant="rows" lines=${3} />`)
+      : !agents.length ? html`<p class="note">${t("hubFleetAgents.none")}</p>`
+      : html`<div class="hub-rows">${agents.map(a => html`<div key=${a.id} class="s-row hub-row" data-agent=${a.id}>
+        <span class="hub-row-text"><strong>${a.name}</strong></span>
+        ${a.state === "frozen" ? html`<span class="tag warn">${ho("statePaused")}</span>`
+          : html`<span class=${a.state === "paused" ? "tag warn" : "tag ok"}>${a.state === "paused" ? t("hubSharing.paused") : ho("stateShared")}</span>
+            <button type="button" class="btn btn-sm" disabled=${busy} aria-label=${`${hw("freeze")}: ${a.name}`} onClick=${() => stop(a)}>${hw("freeze")}</button>`}
+      </div>`)}</div>`}
+  </${Dialog}>`;
+}
+
 export function HubAdminPage({ groups = false, companyJoin = false, directory = false } = {}) {
   const { Avatar, LazyRoomPart, WhoCanSignInCard, copyText, errText, newer, takeAdminAnchor, useRead, useSession, when } = panelHub;
   const assistantSession = useSession();
@@ -32,6 +68,7 @@ export function HubAdminPage({ groups = false, companyJoin = false, directory = 
   const [login, setLogin] = useState("");
   const [offer, setOffer] = useState(null);
   const [msg, setMsg] = useState(null);
+  const [agentsOf, setAgentsOf] = useState(null);   // M-5221: the Fleet whose shared agents are open
   useEffect(() => { linkHubChatCss(); linkHubOwnerCss(); }, []);
   const create = async (e) => {
     e.preventDefault();
@@ -86,6 +123,7 @@ export function HubAdminPage({ groups = false, companyJoin = false, directory = 
   const accessEntry = companyJoin && companyViews.companyJoinAdminEntryV1 === true && ownerEntryWords.ownerAdminEntryV1 === true;
   const ManualFrame = accessEntry ? "details" : "div";
   return html`<div class="col hub-owner hub-admin hub-admin-col">${lead}
+    ${agentsOf ? html`<${FleetAgentsDialog} key=${agentsOf.id} fleet=${agentsOf} title=${fleetTitle(agentsOf)} onClose=${() => setAgentsOf(null)} />` : null}
     <div class="s-section-layout">
       ${fullAdmin ? html`<${WhoCanSignInCard} directory=${directory} />` : null}
       ${canJoin && companyJoin ? html`<${CompanyJoinAdminCard} entry=${accessEntry} groups=${groups} />` : null}
@@ -103,7 +141,7 @@ export function HubAdminPage({ groups = false, companyJoin = false, directory = 
             <span class="hub-row-text"><strong>${fleetTitle(f)}</strong>${f.owner ? html`<small class="note">${personLink(f.owner.person, f.owner.name)}${f.owner.login ? html` · <code>${f.owner.login}</code>` : null}</small>` : null}${fleetDetail(f).map(text => html`<small class="note hub-fleet-detail">${text}</small>`)}</span>
             ${hasVersions(fleets) && f.status !== "revoked" ? html`<${FleetVersionCells} fleet=${f} recommended=${view.recommendedVersion ?? null} />` : null}
             ${hasUpdates(fleets) && f.status === "active" ? html`<${FleetUpdateCell} fleet=${f} recommended=${view.recommendedVersion ?? null} revision=${view.recommendationRevision ?? 0} client=${hubClient()} onChanged=${reload} />` : null}
-            ${f.status === "active" ? html`<span class="tag ok">${ho("active")}</span><${Menu} label=${ho("rowMenu", f.label || (f.owner ? f.owner.name : f.id))} items=${[{ key: "revoke", label: ho("revokeItem"), icon: "trash", danger: true, onSelect: () => revoke(f) }]} />`
+            ${f.status === "active" ? html`<span class="tag ok">${ho("active")}</span><${Menu} label=${ho("rowMenu", f.label || (f.owner ? f.owner.name : f.id))} items=${[...(fullAdmin && canListAgents() ? [{ key: "agents", label: t("hubFleetAgents.item"), onSelect: () => setAgentsOf(f) }] : []), { key: "revoke", label: ho("revokeItem"), icon: "trash", danger: true, onSelect: () => revoke(f) }]} />`
               : html`<span class="tag">${ho("revokedTag")}</span>`}
           </div>`;
           const current = fleets.filter((f) => f.status !== "revoked" && (!needsOnly || behind(f))).sort((a, b) => (a.status === "active" ? 0 : 1) - (b.status === "active" ? 0 : 1));

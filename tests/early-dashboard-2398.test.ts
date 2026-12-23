@@ -204,7 +204,7 @@ function restartStopStage(fm: any, instanceNames: string[]): Promise<void> {
   const body = statements.slice(begin + 1, end).map(st => st.getText(ast)).join("\n");
   const script = ts.transpileModule(`(async function(){ ${body} }).call(fm)`,
     { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } }).outputText;
-  return runInNewContext(script, { fm, instanceNames });
+  return runInNewContext(script, { fm, instanceNames, ended: () => false });
 }
 
 describe("dashboard before agents (#2398)", () => {
@@ -648,6 +648,19 @@ describe("a stop that begins during startup (M-5238)", () => {
     await new Promise(done => setTimeout(done, 20));
     expect(edits).toEqual([]);
     releaseWorker(); await boot; next.resolve(); await other;
+  });
+
+  it("a newer start: the agents still waiting in the old start's queue are not started by it (M-5273)", async () => {
+    const { fm, boot, releaseGeneral } = await heldBoot(false, false, true);
+    const go = deferred(), next = deferred(), queued: unknown[] = [];
+    vi.mocked(fm.lifecycle.start).mockImplementation(async (...args: unknown[]) => { queued.push(args[0]); await go.promise; });
+    releaseGeneral();
+    await vi.waitFor(() => expect(queued).toHaveLength(2));            // two at a time; 40 more are waiting
+    vi.spyOn(fm, "startAllWithinDeadline").mockImplementation(async () => { await next.promise; });
+    const other = fm.startAll(fm.configPath);
+    go.resolve(); await boot;
+    expect(queued).toHaveLength(2);
+    next.resolve(); await other;
   });
 
   for (const how of ["a stop", "a newer start"] as const) it(`${how} at the end of a web-only fleet's start: its link from outside is not opened`, async () => {

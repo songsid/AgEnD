@@ -644,6 +644,16 @@ export class HubCatalogService {
    * Freeze an exposure on the Hub (narrowing only): its owner or the Hub administrator. It holds every revision up to
    * the current one; the member re-consenting a newer revision lifts it.
    */
+  /** M-5221: what one connected Fleet shares, for the administrator who may stop it. Never who asked, or what. */
+  async fleetExposures(ctx: HubRequestContext, fleetId: string): Promise<{ id: string; name: string; revision: number; state: HubExposure["state"] }[]> {
+    const permit = await this.core.management(ctx, "hub.admin");
+    return this.core.atomic(db => {
+      if (!this.core.deps.store.read().fleets.some(f => f.id === fleetId && f.status !== "revoked")) throw new HubProtocolError("not-found");
+      const rows = db.prepare("SELECT id,display_name,revision,state,frozen_through,sharing_paused FROM hub_exposures WHERE fleet_id=? AND state<>'withdrawn' ORDER BY display_name,id").all(fleetId) as
+        Pick<ExposureRow, "id" | "display_name" | "revision" | "state" | "frozen_through" | "sharing_paused">[];
+      return rows.map(row => ({ id: row.id, name: row.display_name, revision: row.revision, state: effectiveExposureState(row) }));
+    }, { assertCurrent: () => permit.assertCurrent() });
+  }
   async freeze(ctx: HubRequestContext, id: string, revision: number, admin: boolean): Promise<void> {
     const permit = admin ? await this.core.management(ctx,"hub.admin") : null;
     const person = permit?.actor.kind === "directory" ? permit.actor.person : await ctx.requirePerson();

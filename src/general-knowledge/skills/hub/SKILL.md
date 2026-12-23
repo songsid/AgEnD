@@ -883,6 +883,8 @@ owner sees, and updating a Fleet from the Hub with its owner's yes, are under [F
   older answers with no recorded time are excluded. Hub-assistant activity stays in the room message split.
 - **Connected Fleets** lists each Fleet by its name with its owner under it. A row's menu has **Revoke…**: "It
   disconnects and everything it shares is withdrawn." Revoked Fleets fold under **Revoked (*n*)**.
+  For a Hub administrator the menu also has **Shared agents** (分享的 Agent): the agents that Fleet shares, each with
+  **Stop sharing** (停止分享). To share one again, its owner shares it again from the Fleet and allows people again.
   A revoked Fleet's old publications stay hidden even if it reconnects as a new Fleet. Reconnecting does not restore those shares; other active agents and their chats remain available.
 - **Individual invitations** (個別邀請): **Organization sign-in name** → **Create invitation** → **Copy invitation**. It lets
   one named, eligible person connect a Fleet without being in an allowed group. Issuing it is the administrator's

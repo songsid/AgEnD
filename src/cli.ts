@@ -3943,19 +3943,15 @@ async function lsAction(opts: { json?: boolean; namesOnly?: boolean; resources?:
     } catch { /* tmux not running */ }
 
     // Determine platform source for each instance
-    const channelTypes = new Set<string>();
-    if (config.channels?.length) {
-      for (const ch of config.channels) channelTypes.add(ch.type);
-    } else if (config.channel?.type) {
-      channelTypes.add(config.channel.type);
-    }
+    const { chatConnections } = await import("./web-only-fleet.js");
+    const channelList = chatConnections(config);
+    const channelTypes = new Set<string>(channelList.map(ch => ch.type).filter(Boolean));
     const singleSource = channelTypes.size === 1
       ? (channelTypes.has("telegram") ? "TG" : channelTypes.has("discord") ? "DC" : "—")
       : null;
 
     // A fleet instance's source is the adapter the fleet routes it by: its channel_id, else the first connection
     // (FleetManager.getInstanceAdapterId) — never guessed from its topic id, so `ls` and routing cannot disagree.
-    const channelList = config.channels?.length ? config.channels : config.channel ? [config.channel] : [];
     const typeByAdapter = new Map(channelList.map((ch) => [ch.id ?? ch.type, ch.type] as const));
     const firstAdapter = channelList[0] ? (channelList[0].id ?? channelList[0].type) : undefined;
     const sourceOfType = (type: string | undefined): string => (type === "telegram" ? "TG" : type === "discord" ? "DC" : "—");

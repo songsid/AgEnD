@@ -14,6 +14,7 @@ import { execSync, spawnSync as spawnSyncImpl } from "node:child_process";
 import yaml from "js-yaml";
 // M-4386: fleet.yaml is read keeping long platform IDs as text, so a write-back never rounds them.
 import { loadYamlKeepingIds } from "./yaml-id-safe.js";
+import { chatConnections } from "./web-only-fleet.js";
 import { BACKENDS, validateBotToken, verifyBotToken } from "./setup-wizard.js";
 import { ensureWorkspaceGit, getAgendHome } from "./paths.js";
 import { envLineKey } from "./env-file.js";
@@ -230,6 +231,11 @@ async function maybeUpdateClassicBot(rl: import("node:readline/promises").Interf
   }
 }
 
+/** The first Discord connection of a fleet.yaml as written (M-5292: never an ignored `channel` beside `channels`, nor another platform's). */
+export function discordConnection(fleet: Record<string, any> | null | undefined): Record<string, any> | undefined {
+  return chatConnections<Record<string, any>>(fleet).find(c => c?.type === "discord");
+}
+
 /** Read Discord bot token from .env (uses bot_token_env from fleet.yaml) */
 function readDiscordToken(): string | null {
   if (!existsSync(ENV_PATH)) return null;
@@ -238,7 +244,7 @@ function readDiscordToken(): string | null {
   if (existsSync(FLEET_CONFIG_PATH)) {
     try {
       const fleet = loadYamlKeepingIds(readFileSync(FLEET_CONFIG_PATH, "utf-8")) as Record<string, any>;
-      const envName = fleet?.channel?.bot_token_env;
+      const envName = discordConnection(fleet)?.bot_token_env;
       if (envName) {
         const m = content.match(new RegExp(`^${envName}=(\\S+)`, "m"));
         if (m) return m[1];
@@ -731,8 +737,7 @@ export async function runQuickstart(): Promise<void> {
     if (existsSync(FLEET_CONFIG_PATH)) {
       // Persona bot is only offered when there's already a Discord channel.
       const existingCfg = loadYamlKeepingIds(readFileSync(FLEET_CONFIG_PATH, "utf-8")) as Record<string, any>;
-      const hasDiscord = existingCfg?.channel?.type === "discord"
-        || (existingCfg?.channels ?? []).some((c: any) => c.type === "discord");
+      const hasDiscord = !!discordConnection(existingCfg);
       console.log(`  ${yellow("fleet.yaml already exists.")} What would you like to do?`);
       console.log("    1. Add allowed users");
       console.log("    2. Add another platform");

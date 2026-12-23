@@ -99,6 +99,12 @@ describe("#2131 exclusively configured workspace names", () => {
     expect(await writeAgentFile("new-output", "sample.svg", Buffer.from("x"), f.opts)).toMatchObject({ ok: false });
     expect(readFileSync(file)).toEqual(bytes); expect(readdirSync(f.stateDir).sort()).toEqual(before); expect(existsSync(join(f.workspace, "new-output"))).toBe(false);
   });
+  it("M-5292: a `channel` beside an empty `channels` is ignored: it names no primary connection", async () => {
+    const f = fixture("workspaces/classic-room-1234-old");
+    f.save(join(f.stateDir, "fleet.yaml"), JSON.stringify({ channel: { type: "discord", id: "old" }, channels: [], instances: { alpha: { working_directory: f.workspace } } }));
+    f.save(join(f.stateDir, "classicBot.yaml"), JSON.stringify({ channels: { "1234": { name: "Room", channelId: "1234", adapterId: "old" } } }));
+    expect(await f.read("portrait.webp")).toMatchObject({ ok: false });       // the room's own folder, by the name the fleet gives it
+  });
   it("legacy single-adapter type supplies its default primary id", async () => {
     const f = fixture("workspaces/classic-room-1234");
     f.save(join(f.stateDir, "fleet.yaml"), JSON.stringify({ channel: { type: "discord" }, instances: { alpha: { working_directory: f.workspace } } }));

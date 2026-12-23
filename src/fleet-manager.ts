@@ -6163,10 +6163,14 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private startupProgress: RestartProgress | null = null;
   /** M-5238: the ready line posted as its own message (sendFleetStartCompletionFallback); it may still be owed for a while. */
   private startupReadyPost: RestartProgress | null = null;
-  /** M-5238: a stop, or a newer start: whatever the last start still had to say is not said. */
+  /** M-5273: the in-process restart that is running (or whose final line is still owed). A stop, or a start, takes it away. */
+  private restartRun: { progress: RestartProgress | null } | null = null;
+  /** M-5238: a stop, or a newer start: whatever the last start, or in-process restart, still had to do or say is not done or said. */
   private endStartupMessages(): void {
     this.startupProgress?.abandon();
     this.startupReadyPost?.abandon();
+    this.restartRun?.progress?.abandon();
+    this.restartRun = null;
   }
   private startupDashboard: FleetStartup | null = null;
   private adapterState = new Map<string, { status: "connected" | "retrying" | "failed"; retryCount: number; lastError?: string; retryTimer?: ReturnType<typeof setTimeout> }>();
@@ -15300,6 +15304,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     topicMode: boolean,
     onReady?: (name: string) => void,
     classic: ClassicChannel[] = [],
+    /** M-5273: whether the start or restart that queued these was ended; what still waits in the queue is then not started. */
+    ended: () => boolean = () => false,
   ): Promise<void> {
     // Persisted pauses are intentionally preserved across fleet restarts. Filter
     // them before grouping/staggering: startInstance() retains its own guard as
@@ -15333,7 +15339,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     }, async () => {
       peakConcurrentStarts = Math.max(peakConcurrentStarts, ++active);
       try {
-        if (await start()) {
+        if (!ended() && await start()) {
           readyInstances++;
           onReady?.(name);
         }
@@ -18738,7 +18744,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // chat connection to spawn: its open-list is set above (reregisterClassicChannels) and inbound queues until it is up.
     const classicAtBoot = topicMode && (fleet.channel || fleet.channels?.length) ? this.classicChannels?.getAll() ?? [] : [];
     if (others.length > 0 || classicAtBoot.length > 0) {
-      await this.startInstancesWithConcurrency(others, topicMode, () => startupProgress.markReady(), classicAtBoot);
+      await this.startInstancesWithConcurrency(others, topicMode, () => startupProgress.markReady(), classicAtBoot, ended);
       if (ended()) return;
     }
 
@@ -38783,6 +38789,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       this.logger.error("Cannot restart: no config path (was startAll called?)");
       return;
     }
+    if (this.shuttingDown) {
+      this.logger.info("Graceful restart skipped: the fleet is stopping");
+      return;
+    }
     // A graceful restart keeps this manager process, so the startup probe does
     // not run again. Without this, `agend restart` left the cached CLI env
     // untouched and `/model` kept serving an old list until a cold start —
@@ -38796,6 +38806,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       return;
     }
 
+    // M-5273: asked after every wait: a stop (or a start) that began meanwhile has the fleet now, so this restart starts,
+    // reports and clears nothing more.
+    this.restartRun?.progress?.abandon();                              // the last restart's ready line, if still owed
+    const run: { progress: RestartProgress | null } = this.restartRun = { progress: null };
+    const ended = (): boolean => this.restartRun !== run;
+
     this.workingRecoveryGroup = randomUUID();
     this.recordWorkingRestartIntent("manual_restart");
     this.workingRecovery?.reset();
@@ -38805,6 +38821,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (place && this.adapter) {
       await this.adapter.sendText(place.chatId, t("restart.graceful_initiated"), { threadId: place.threadId })
         .catch(e => this.logger.warn({ err: e }, "Failed to post restart notification"));
+      if (ended()) return;
     }
 
     const IDLE_TIMEOUT_MS = 5 * 60 * 1000;
@@ -38832,6 +38849,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     } finally {
       clearTimeout(timeoutHandle!);
     }
+    if (ended()) return;
 
     this.logger.info("All instances idle — restarting...");
     const restartStartedAt = Date.now();
@@ -38843,11 +38861,14 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
     for (const [, ipc] of this.instanceIpcClients) {
       await ipc.close();
+      if (ended()) return;                                             // a newer start may have added its links to this map
     }
     this.instanceIpcClients.clear();
     this.requestContextFleetCalls?.clear();
 
-    await this.stopInstancesInBatches(instanceNames, name => this.stopInstance(name));
+    // Asked per agent, not once after the last batch: a name in a later batch may be the newer start's agent by then.
+    await this.stopInstancesInBatches(instanceNames, async name => { if (!ended()) await this.stopInstance(name); });
+    if (ended()) return;
 
     // Kill remaining orphan windows to prevent stale state on restart
     try {
@@ -38855,6 +38876,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       agendNames.add("general");
       const existingWindows = await TmuxManager.listWindows(getTmuxSession());
       for (const w of existingWindows) {
+        if (ended()) return;                                           // a newer start's windows have the same names
         if (agendNames.has(w.name)) {
           const tm = new TmuxManager(getTmuxSession(), w.id);
           await tm.killWindow();
@@ -38863,11 +38885,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     } catch (err) {
       this.logger.debug({ err }, "Restart tmux window cleanup failed (best effort)");
     }
+    if (ended()) return;
 
     const fleet = this.loadConfig(this.configPath);
     this.fleetConfig = fleet;
     const topicMode = daemonTopicMode(fleet);
-    const restartProgress = new RestartProgress(
+    const restartProgress = run.progress = new RestartProgress(
       this.runnableStartupCount(fleet, topicMode),
       restartStartedAt,
       this.logger,
@@ -38879,15 +38902,19 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const restartOthers = restartEntries.filter(([_, cfg]) => !cfg.general_topic);
     for (const [name, cfg] of restartGenerals) {
       if (await this.startInstanceUnattended(name, cfg, topicMode, "general instance")) restartProgress.markReady();
+      if (ended()) return;
     }
     // General is ready again; now its topic can own the live progress message.
     await restartProgress.start(progressTarget);
+    if (ended()) return;
     // The ClassicBot rooms (killed during orphan cleanup) restart with the fleet instances, in the same queue; their
     // open-lists are refreshed first so a room's inbound is never dropped while it starts.
     const restartClassic = topicMode ? this.classicChannels?.getAll() ?? [] : [];
     if (restartClassic.length > 0) this.reregisterClassicChannels();
     if (restartOthers.length > 0 || restartClassic.length > 0) {
-      await this.startInstancesWithConcurrency(restartOthers, topicMode, () => restartProgress.markReady(), restartClassic);
+      try { await this.startInstancesWithConcurrency(restartOthers, topicMode, () => restartProgress.markReady(), restartClassic, ended); }
+      catch (err) { if (!ended()) throw err; }                         // a stop turns the queued starts away
+      if (ended()) return;
     }
 
     if (topicMode) {
@@ -38913,6 +38940,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const pausedNames2 = allNotRunning2.filter(n => this.lifecycle.isPaused(n));
     const failedNames = allNotRunning2.filter(n => !this.lifecycle.isPaused(n));
     const { createRequire } = await import("node:module");
+    if (ended()) return;                                               // the import yields too
     const _require2 = createRequire(import.meta.url);
     const agendVersion2 = _require2("../package.json").version ?? "unknown";
     const progressCompleted = await restartProgress.finish(this.completionSummary({
@@ -38922,6 +38950,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       pausedNames: pausedNames2,
       failedNames,
     }));
+    if (ended()) return;
     if (place && this.adapter) {
       let restartText: string;
       if (failedNames.length === 0 && pausedNames2.length === 0) {
@@ -38938,11 +38967,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       }
     }
     // On its own: a primary channel that is down doesn't silence the agents on another one. A fleet without chat has no topics to tell.
-    if (this.fleetConfig?.channels?.length || this.fleetConfig?.channel) await this.notifyInstancesRestarted(place?.chatId ?? "");
+    if (this.fleetConfig?.channels?.length || this.fleetConfig?.channel) await this.notifyInstancesRestarted(place?.chatId ?? "", ended);
   }
 
   /** Tell each agent's own topic, on its own connection and group (M-5200: a topic id means nothing in another channel's group). The agents' reminder goes either way. */
-  private async notifyInstancesRestarted(primaryChatId: string): Promise<void> {
+  private async notifyInstancesRestarted(primaryChatId: string, ended: () => boolean = () => false): Promise<void> {
     // Notify each instance's channel — staggered to avoid rate limit storm
     const instances = Object.entries(this.fleetConfig?.instances ?? {});
     this.logger.info({ count: instances.length }, "Sending restart notification to instances (staggered)");
@@ -38950,6 +38979,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const BATCH_DELAY_MS = 2500;
     for (let i = 0; i < instances.length; i += BATCH_SIZE) {
       if (i > 0) await new Promise(r => setTimeout(r, BATCH_DELAY_MS));
+      if (ended()) return;
       const batch = instances.slice(i, i + BATCH_SIZE);
       for (const [name, config] of batch) {
         const threadId = config.topic_id != null ? String(config.topic_id) : undefined;
