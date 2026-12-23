@@ -19,6 +19,7 @@ describe("trusted native human ingress snapshots", () => {
   it.each([false, true])("Telegram real grammy dispatch bot=%s preserves actual actor and raw message", async botFlag => {
     const r = root();
     const adapter = new TelegramAdapter({ id: "native-tg", botToken: "123456789:TEST-FIXTURE-NO-REAL-TOKEN", inboxDir: r, accessManager: { isAllowed: () => true } as any });
+    cleanup.push(() => adapter.stop());   // saves its last update ID before the folder goes, not after the test
     const bot: any = adapter.getBot();
     bot.botInfo = { id: 99, is_bot: true, first_name: "fixture", username: "fixture_bot", can_join_groups: true, can_read_all_group_messages: true, supports_inline_queries: false };
     const seen: any[] = []; adapter.on("message", msg => seen.push(msg));
@@ -93,6 +94,7 @@ it("Discord's SDK admission basis keeps the actual non-primary guild, not routin
 });
 it.each(["private","supergroup"] as const)("Telegram rich SDK updates capture the %s admission basis",async type=>{
  const r=root(),adapter=new TelegramAdapter({id:"native-tg",botToken:"123456789:TEST-FIXTURE-NO-REAL-TOKEN",inboxDir:r,accessManager:{isAllowed:()=>true} as any}),bot:any=adapter.getBot();
+ cleanup.push(()=>adapter.stop());
  bot.botInfo={id:99,is_bot:true,first_name:"fixture",username:"fixture_bot",can_join_groups:true,can_read_all_group_messages:true,supports_inline_queries:false};
  const seen:any[]=[];adapter.on("message",m=>seen.push(m));const errors:unknown[]=[];bot.catch((e:unknown)=>errors.push(e));
  const chatId=type==="private"?42:-100;
@@ -107,6 +109,7 @@ it("Discord button SDK origin retains its actual guild/channel basis",async()=>{
 });
 it("Telegram callback SDK origin retains a private-user basis without confusing the bot's prompt author",async()=>{
  const r=root(),adapter=new TelegramAdapter({id:"native-tg",botToken:"123456789:TEST-FIXTURE-NO-REAL-TOKEN",inboxDir:r,accessManager:{isAllowed:()=>true} as any}),bot:any=adapter.getBot();
+ cleanup.push(()=>adapter.stop());
  bot.botInfo={id:99,is_bot:true,first_name:"fixture",username:"fixture_bot",can_join_groups:true,can_read_all_group_messages:true,supports_inline_queries:false};bot.api.config.use(async()=>({ok:true,result:true}));
  const seen:any[]=[];adapter.on("callback_query",m=>{seen.push(m);m.ack();});const errors:unknown[]=[];bot.catch((e:unknown)=>errors.push(e));
  await bot.handleUpdate({update_id:1,callback_query:{id:"click",chat_instance:"fixture",data:"synthetic",from:{id:42,is_bot:false,first_name:"Person"},message:{message_id:7,date:1,chat:{id:42,type:"private"},from:{id:99,is_bot:true,first_name:"Bot"},text:"Prompt"}}});
