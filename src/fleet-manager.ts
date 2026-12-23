@@ -534,7 +534,7 @@ import { fleetIdleAnswer, manualStartAnswer, updateIdleRequest } from "./update-
 import { inUpdatePause, resolveUpdates } from "./update-settings.js";
 import { resolveInstalledAgend, npmForRunningInstall } from "./update-dispatch.js";
 import { HUB_UPDATE_NOTICE_FILE, HUB_UPDATE_REMIND_MS, hubNoticeDue, hubNoticeKey, readHubNoticeState, writeHubNoticeState } from "./hub-update-notice.js";
-import { joinSentences, resolveUpdateLaunch, openUpdateLog, updateLogPath, watchUpdateLaunch } from "./update-launch.js";
+import { installerCommand, joinSentences, resolveUpdateLaunch, openUpdateLog, updateLogPath, watchUpdateLaunch } from "./update-launch.js";
 import { readGoBackResultRecord, goBackResultOf } from "./update-goback-outcome.js";
 import { failureCause, hostTimeZone, isWebUpdateTarget, readLogTail, RUNNING_AGEND_VERSION, updateOffer, previousUpdatePath, webGoBackView, webProgressOf, webUpdateTarget, type PreviousUpdatePath, type UpdateOffer, type WebGoBackChanges, type WebUpdateHost, type WebUpdatePin, type WebUpdateProgress } from "./web-update.js";
 import { beyondConfirmed, goBackChanges, readGoBackOffer } from "./update-goback.js";
@@ -18962,7 +18962,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       // #2264: an update whose fleet comes back on another version did not land — say so in its final message (the
       // version it aimed for, the one running, and the one repair), never just "updated".
       const aimedAt = pendingProgressOperation === "update" ? pendingUpdateProgress?.progress.version : undefined;
-      const notLanded = aimedAt && agendVersion !== "unknown" && aimedAt !== agendVersion ? t("update.not_landed", aimedAt, agendVersion) : null;
+      const notLanded = aimedAt && agendVersion !== "unknown" && aimedAt !== agendVersion ? t("update.not_landed", aimedAt, agendVersion, installerCommand(aimedAt, agendVersion)) : null;
       const completionSummary: RestartProgressSummary = this.completionSummary({
         running: started,
         total,
@@ -26995,6 +26995,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           return null;
         })(),
         connectorSignin: this.daemons.get(name)?.connectorSignin?.() ?? null,
+        // A paused or stopped agent isn't one whose messages are stuck.
+        deliveriesHeld: pauseReason || crashed || this.lifecycle.isPaused(name) ? null : this.daemons.get(name)?.heldDeliveries?.() ?? null,
         mcpMissing: (() => { const m = this.daemons.get(name)?.mcpMissing?.(); return m ? { names: m.names, from: this.claudeProfileLabel(m.fromConfigDir), to: this.claudeProfileLabel(m.toConfigDir), since: m.since } : null; })(),
         nativeDeliveryHold: this.daemons.get(name)?.nativeDeliveryHold?.() ?? null,
         generalLocation: this.generalLocationAttention(name),
@@ -31457,6 +31459,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     } else removed = removeAccountProfile(this.dataDir, this.removalRequest(backend, name, confirm, null));
     if (!removed.ok) return refused(removed);
     this.logger.info({ backend, profile, by, ...(keychainLeft ? { keychainLeft } : {}) }, "Credential profile removed from Settings → AI accounts & keys");
+    // M-5373: its keep-alive and what that asked in Needs you go with it. Never the removal's own failure.
+    try { this.signInKeepAlive?.forgetRemoved(); } catch (err) { this.logger.debug({ err: String((err as Error)?.message ?? err) }, "Keep-alive could not forget a removed account"); }
     return keychainLeft ? { ok: true, keychainLeft: true } : { ok: true };
   }
 

@@ -92,6 +92,6 @@ describe("#2390 CLI lines", () => {
 
   it("the update line the updater parses stays English (update-launch reads its version from it)", () => {
     expect(src("cli.ts")).toContain("Updating AgEnD v${pkgVersion} → v${targetVersion} (its own installer)...");
-    expect(src("update-launch.ts")).toContain("/Updating AgEnD v\\S+ → v(\\S+?)\\.\\.\\./");
+    expect(src("update-launch.ts")).toContain("/Updating AgEnD v\\S+ → v(\\S+?)(?:\\.\\.\\.| \\()/");
   });
 });

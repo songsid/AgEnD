@@ -46,13 +46,15 @@ export interface Pane {
   capturePaneWithHistory(lines?: number, timeoutMs?: number): Promise<string>;
   capturePaneJoined(lines?: number): Promise<string>;
   getWindowId(): string;
+  /** M-5388: the pane of the window this object just created, as tmux named it then; null when it must be looked up. */
+  getCreatedPaneId?(): string | null;
 }
 
 /** Output timestamps are wall-clock times. Unknown/blind observations never prove idle. */
 export interface PaneObservation {
   start(): void;
   stop(): void;
-  registerWindow(id: string): Promise<void>;
+  registerWindow(id: string, paneId?: string): Promise<void>;
   unregisterWindow(id: string): void;
   getObservationResetAt(): number;
   isObservationBlind(): boolean;

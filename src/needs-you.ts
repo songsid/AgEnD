@@ -139,7 +139,7 @@ export type NeedsYouReason =
   | "hang" | "exited" | "assist" | "question"                       // prompt
   | "permission" | "dangerous_command" | "login" | "dialog" | "grok_free_usage" | "terminal_input" | "codex_policy_recourse"   // awaiting_input
   | "general_windows_offline" | "general_location_hold"
-  | "model_unavailable" | "model_switch" | "auth_paused" | "stale_auth" | "claude_session_refused" | "crashed" | "usage_limit" | "native_pane_hold" | "backend_missing" | "mcp_missing" | "connector_signin"  // instance
+  | "model_unavailable" | "model_switch" | "auth_paused" | "stale_auth" | "claude_session_refused" | "crashed" | "usage_limit" | "native_pane_hold" | "backend_missing" | "mcp_missing" | "connector_signin" | "deliveries_held"  // instance
   | "delivery_uncertain" | "delivery_failed"                        // delivery
   | "missed_offline"                                                // missed while the fleet was down
   | "task_review" | "task_blocked" | "task_stalled" | "backend_signin" | "config_invalid" | "config_fallback"
@@ -230,6 +230,8 @@ export interface InstanceInput {
   mcpMissing?: { names: string[]; from: string; to: string; since: number } | null;
   /** M-4600 (#5372): claude.ai connectors whose authenticate call waits (the turn is held until they are connected). */
   connectorSignin?: { connectors: string[]; since: number } | null;
+  /** M-5386: since when this agent, idle by AgEnD's own reading, has had messages waiting to be delivered (over 10 minutes). */
+  deliveriesHeld?: { since: number } | null;
 }
 
 export interface DeliveryInput {
@@ -413,6 +415,10 @@ export function deriveNeedsYou(inputs: NeedsYouInputs): NeedsYouItem[] {
       const c = inst.connectorSignin;
       items.push({ id: `connector-signin:${inst.name}:${c.since}`, type: "instance", instance: inst.name, reason: "connector_signin",
         detail: oneLine(c.connectors.join(", ")), since: c.since, connectorSignin: { connectors: [...c.connectors] } });
+    }
+    if (inst.deliveriesHeld) {
+      items.push({ id: `deliveries-held:${inst.name}:${inst.deliveriesHeld.since}`, type: "instance", instance: inst.name, reason: "deliveries_held",
+        detail: "", since: inst.deliveriesHeld.since });
     }
     if (inst.backendMissing) {
       const m = inst.backendMissing;

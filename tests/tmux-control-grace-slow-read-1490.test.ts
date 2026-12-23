@@ -39,7 +39,7 @@ type Internals = {
   paneToWindow: Map<string, string>;
   lastOutputAt: Map<string, number>;
   mono: () => number;
-  resolvePane(windowId: string): Promise<void>;
+  resolvePanes(windowIds: readonly string[]): Promise<void>;
   resetPaneObservations(): void;
   getObservationResetAt(): number;
 };
@@ -96,7 +96,7 @@ describe("the reconnect grace is counted per window, from its re-resolution (#14
     internals.registeredWindows.add("@9");
     internals.resetPaneObservations();                     // connect(): every mapping dropped, grace armed
     await vi.advanceTimersByTimeAsync(3_000);              // re-resolution of the last window is slow: past the grace
-    const resolving = internals.resolvePane.call(client, "@9");
+    const resolving = internals.resolvePanes.call(client, ["@9"]);
     reads.shift()!("%9\n");
     await resolving;
     expect(internals.paneToWindow.get("%9")).toBe("@9");
@@ -116,7 +116,7 @@ describe("the reconnect grace is counted per window, from its re-resolution (#14
     internals.registeredWindows.add("@9");
     internals.resetPaneObservations();
     await vi.advanceTimersByTimeAsync(3_000);
-    await internals.resolvePane.call(client, "@9");
+    await internals.resolvePanes.call(client, ["@9"]);
     internals.lastOutputAt.set("%9", Date.now());
     expect(client.isIdle("@9")).toBe(false);
     await vi.advanceTimersByTimeAsync(2_000);

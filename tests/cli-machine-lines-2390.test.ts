@@ -55,7 +55,7 @@ describe("#2390 follow-up: lines another program reads stay English", () => {
   const cli = read("src/cli.ts");
   const enValues = Object.values((() => { setLocale("en"); const keys = [...read("src/locale.ts").matchAll(/^\s+"([\w.-]+)": "/gm)].map((m) => m[1]!); return Object.fromEntries(keys.map((k) => [k, t(k)])); })());
   const MACHINE: Array<{ printed: string; where: string; reader: string; pattern: string }> = [
-    { printed: "Updating AgEnD v${pkgVersion} → v${targetVersion} (its own installer)...", where: "src/cli.ts", reader: "src/update-launch.ts", pattern: "/Updating AgEnD v\\S+ → v(\\S+?)\\.\\.\\./" },
+    { printed: "Updating AgEnD v${pkgVersion} → v${targetVersion} (its own installer)...", where: "src/cli.ts", reader: "src/update-launch.ts", pattern: "/Updating AgEnD v\\S+ → v(\\S+?)(?:\\.\\.\\.| \\()/" },
     { printed: "readBackLine(`  Updating AgEnD v${old.version} → v${i.target.version} (update ${id})`", where: "src/update-phase2.ts", reader: "src/update-launch.ts", pattern: "/Updating AgEnD v\\S+ → v(" },
     { printed: "Updating AgEnD to ${tag}...", where: "src/cli.ts", reader: "src/update-launch.ts", pattern: "/Updating AgEnD to (\\S+?)\\.\\.\\./" },
     { printed: "systemd does not know ${name}", where: "src/service-activation.ts", reader: "src/update-launch.ts", pattern: "/systemd does not know /" },

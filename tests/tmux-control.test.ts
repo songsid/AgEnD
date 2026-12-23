@@ -46,7 +46,7 @@ describe("TmuxControlClient reconnect", () => {
     spawnMock.mockReset();
     execFileMock.mockReset();
     spawnMock.mockReturnValue(makeFakeProc());
-    // Default: execFile returns empty stdout so resolvePane is a harmless no-op
+    // Default: execFile returns empty stdout so resolvePanes is a harmless no-op
     execFileMock.mockImplementation((_cmd, _args, _options, cb: (e: Error | null, s: string) => void) => cb(null, ""));
   });
 
@@ -87,7 +87,7 @@ describe("TmuxControlClient reconnect", () => {
 
     expect(internal.paneToWindow.size).toBe(0);
     expect(internal.lastOutputAt.size).toBe(0);
-    // Registered windows are preserved so resolvePane can refresh them
+    // Registered windows are preserved so resolvePanes can refresh them
     expect(internal.registeredWindows.has("@5")).toBe(true);
     expect(spawnMock).toHaveBeenCalledWith(
       tmuxBinary(),   // AgEnD's own tmux, by its resolved path (never PATH's "tmux")
@@ -97,7 +97,7 @@ describe("TmuxControlClient reconnect", () => {
     expect(spawnMock.mock.calls[0][1]).not.toContain("-r");
   });
 
-  it("re-resolves all registered windows after reconnect", async () => {
+  it("re-resolves all registered windows after reconnect, with one question (M-5388)", async () => {
     const client = new TmuxControlClient("s", 100);
     const internal = client as unknown as ClientInternals;
     internal.registeredWindows.add("@5");
@@ -113,16 +113,17 @@ describe("TmuxControlClient reconnect", () => {
       if (!nonce) return;
       const id = ++number;
       queueMicrotask(() => proc.stdout.emit("data", Buffer.from(
-        `%begin 1 ${id} 1\n%99\n%end 1 ${id} 1\n%begin 1 ${id + 1} 1\n${nonce}\n%end 1 ${id + 1} 1\n`)));
+        `%begin 1 ${id} 1\n@5 %50\n@6 %60\n@7 %70\n%end 1 ${id} 1\n%begin 1 ${id + 1} 1\n${nonce}\n%end 1 ${id + 1} 1\n`)));
     });
 
     internal.connect();
     proc.stdout.emit("data", Buffer.from("%begin 1 1 0\n%end 1 1 0\n"));
-    // Allow the fired-and-forget resolvePane promises to settle
+    // Allow the fired-and-forget resolvePanes promises to settle
     await new Promise(r => setImmediate(r));
 
-    expect(seen.some(s => s.includes("@5"))).toBe(true);
-    expect(seen.some(s => s.includes("@7"))).toBe(true);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toContain("'list-panes' '-s'");
+    expect([...internal.paneToWindow]).toEqual([["%50", "@5"], ["%70", "@7"]]);   // @6 is nobody's agent
   });
 
   it("emits a window-scoped output event from tmux control mode", () => {
