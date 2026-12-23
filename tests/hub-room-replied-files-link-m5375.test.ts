@@ -2,6 +2,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
+import { hubListenerPorts } from "./helpers/hub-listener-ports.js";
 import { roomLinkWorld, sha256 } from "./helpers/hub-room-link-world.js";
 import type { HubRepresentativeDelivery } from "../src/hub/representative.js";
 
@@ -11,7 +12,7 @@ async function world() {
   mkdirSync(".artifacts", { recursive: true });
   const root = mkdtempSync(join(process.cwd(), ".artifacts/hub-replied-")); cleanup.push(() => rmSync(root, { recursive: true, force: true }));
   const stateDir = join(root, "state"), inboxDir = join(stateDir, "inbox"), inputs: HubRepresentativeDelivery[] = [];
-  const w = await roomLinkWorld({ root, stateDir, inboxDir, agent: "notes", deliver: async input => { if (!input.stillCurrent() || !await input.beforeInput()) return false; inputs.push(input); return true; } });
+  const w = await roomLinkWorld({ ports: hubListenerPorts(), root, stateDir, inboxDir, agent: "notes", deliver: async input => { if (!input.stillCurrent() || !await input.beforeInput()) return false; inputs.push(input); return true; } });
   cleanup.push(w.close);
   const saved = () => readdirSync(inboxDir).sort().map(name => sha256(readFileSync(join(inboxDir, name))));
   return { ...w, inputs, saved };

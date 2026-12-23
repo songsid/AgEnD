@@ -1,13 +1,13 @@
 /**
  * M-5375: one Hub and one Fleet over the real transport (local TLS/WSS, scratch home, fake directory): the Hub's HTTP, rooms and
  * attachment store on one side, HubMemberClient, HubRoomAskAdapter and HubMemberFiles on the other. `deliver` is the agent's input.
+ * It uses nothing of Vitest, so a check with a real CLI can run it too.
  */
 import Database from "better-sqlite3";
 import { createHash, createPrivateKey, randomBytes, randomUUID } from "node:crypto";
 import { chmodSync, mkdirSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
-import { hubListenerPorts } from "./hub-listener-ports.js";
 import { provisionHubIdentity } from "../../src/hub/tls.js";
 import { HubTransportStore, migrateHubTransportStore } from "../../src/hub/store.js";
 import { HubPairingService } from "../../src/hub/pairing.js";
@@ -26,12 +26,12 @@ import type { HubRepresentativeDelivery } from "../../src/hub/representative.js"
 import type { HubDirectory, HubTx, PersonKey } from "../../src/hub/types.js";
 
 export const sha256 = (b: string | Buffer) => createHash("sha256").update(b).digest("hex");
-export async function roomLinkWorld(opts: { root: string; stateDir: string; inboxDir: string; agent: string; deliver(input: HubRepresentativeDelivery): Promise<boolean> }) {
+export async function roomLinkWorld(opts: { ports: { next(): Promise<number>; close(): Promise<void> }; root: string; stateDir: string; inboxDir: string; agent: string; deliver(input: HubRepresentativeDelivery): Promise<boolean> }) {
   const { root } = opts, cleanup: (() => Promise<void> | void)[] = [];
   const close = async () => { for (const dispose of cleanup.splice(0).reverse()) await dispose(); };
   const hubHome = join(root, "hub-home"), memberHome = join(root, "member-home");
   for (const dir of [hubHome, memberHome]) { mkdirSync(dir, { recursive: true, mode: 0o700 }); chmodSync(dir, 0o700); }
-  const ports = hubListenerPorts(); cleanup.push(ports.close);
+  const { ports } = opts; cleanup.push(() => ports.close());
   const port = await ports.next(), memberOrigin = `https://127.0.0.1:${port}`, webOrigin = "https://hub-web.example.test";
   const identity = await provisionHubIdentity({ home: hubHome, memberOrigin });
   const issuerKey = createPrivateKey(readPrivateFile(hubHome, "hub/keys/issuer-key.pem"));
