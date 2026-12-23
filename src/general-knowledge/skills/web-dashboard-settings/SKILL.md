@@ -59,7 +59,7 @@ confirm. After a failure, unapplied changes are staged again
 | Language: English / 中文 | page language (not the bots' replies — that is Shared agent settings → Language). In 中文 every time on the dashboard is a 24-hour clock (00:19, 19:45; never 上午/下午) and durations say 小時/分鐘/秒; English keeps its own time format. Times keep their zone either way: chat lines in the fleet's zone, other times in the browser's | host prefs `lang` |
 | Names: Nickname first / Real name first | sidebar names | host prefs `names.primary` |
 | Allow HTML previews | the preview opt-in | host prefs `preview.optIn` |
-| Keep recent chats on this device（在這台裝置保留最近的聊天）; **Delete now** deletes the copy that is there | a chat shows an encrypted copy (text of its last 50 messages, 10 chats, at most 7 days) until AgEnD answers. Admins only; no switch where no copy is kept (a guest, a temporary link, `web.chat_copy: false`). Can't be read after sign-out | the host, for this device; signed in without a Discord or Telegram account, until that sign-in ends |
+| Keep recent chats on this device（在這台裝置保留最近的聊天）; **Delete now** deletes the copy that is there | a chat shows an encrypted copy (text of its last 50 messages, 10 chats, at most 7 days) until AgEnD answers. Admins only; no switch where no copy is kept (a guest, a temporary link, `web.chat_copy: false`). Can't be read after sign-out | this browser, for your account (a cookie) |
 | Chat tour (this device) | replays the chat tour | browser |
 
 **Look** — Theme (System / Light / Dark; host prefs `theme`) is its first card; for the others see the `web-dashboard` skill, "Look".
