@@ -146,7 +146,7 @@ describe("who may see them", () => {
     const second = async () => { const before = w.asks().length; await w.post(w.bea, "@Notes and this?", { mentions: [w.notes.id], replyTo: target });
       await vi.waitFor(() => expect(w.asks().length).toBeGreaterThan(before)); return w.asks().at(-1)!; };
     const withdraw = (id: string) => w.r.db.prepare("UPDATE hub_room_deliveries SET state='retired' WHERE id=?").run(id);
-    return { ...w, f, a, read, release, second, withdraw, denied };
+    return { ...w, f, a, target, read, release, second, withdraw, denied };
   }
   it("a second reply that arrives during the first one's permission check doesn't cost it the file", async () => {
     const w = await twoReplies(), b = await w.second(); expect(b.repliedFiles?.files?.map(x => x.id)).toEqual([w.f.id]);
@@ -161,6 +161,13 @@ describe("who may see them", () => {
     w.denied.add(w.a.messageId); await expect(w.get(w.f.id)).rejects.toMatchObject({ code: "denied" });
     w.denied.clear(); w.withdraw(b.messageId); expect((await w.get(w.f.id)).payload.id).toBe(w.f.id);
     w.withdraw(w.a.messageId); await expect(w.get(w.f.id)).rejects.toMatchObject({ code: "not-found" });
+  });
+
+  it("refused questions cost one permission check per asker, however many they asked", async () => {
+    const w = await twoReplies(); w.release(); await w.read; await w.second(); await w.second(); await w.ask(w.target);
+    for (const a of w.asks()) w.denied.add(a.messageId);
+    const checks = vi.mocked(HubCore.prototype.groupExposure); checks.mockClear();
+    await expect(w.get(w.f.id)).rejects.toMatchObject({ code: "denied" }); expect(checks).toHaveBeenCalledTimes(2);
   });
 
   it("an older Fleet gets today's question, with the count and no file", async () => {
