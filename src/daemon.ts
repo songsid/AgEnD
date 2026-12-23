@@ -5788,7 +5788,9 @@ export class Daemon extends EventEmitter {
               const keyScreen = this.nativePaneLifecycle || proofKey ? await pollTmux.capturePane() : currentPane;
               if (stale() || !Daemon.dialogMatches(dialog, keyScreen)) return;
               let sent = false;
-              if (SPECIAL_KEYS.has(key)) {
+              if (key === "BSpace") {
+                sent = await pollTmux.deleteBackward(1);   // M-5354
+              } else if (SPECIAL_KEYS.has(key)) {
                 sent = await (this.nativePaneLifecycle ? pollTmux.sendSpecialKey(key as "Enter" | "Escape" | "Up" | "Down" | "Right" | "Left", undefined, { kind: "dialog", screen: keyScreen }) : pollTmux.sendSpecialKey(key as "Enter" | "Escape" | "Up" | "Down" | "Right" | "Left"));
               } else if (dialog.literalKeys) {
                 sent = await (this.nativePaneLifecycle ? pollTmux.sendKeys(key, { kind: "dialog", screen: keyScreen }) : pollTmux.sendKeys(key)); // typed, no Enter (#2872)

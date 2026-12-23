@@ -891,6 +891,8 @@ const CLAUDE_CONFIRM_FOOTER = /^[ \t]*[Ee]nter to confirm · [Ee]sc to cancel[ \
 /**
  * M-5340: Claude's optional rating question, live right above an EMPTY input box (29 real frames, 2.1.35x and before):
  *
+ *   ✻ Worked for 2m 39s · done 10:43 AM         (or the live spinner; blank and `⎿` tip rows may follow it)
+ *
  *   ● How is Claude doing this session? (optional)
  *     1: Bad    2: Fine   3: Good   0: Dismiss
  *                                       (blank, or a right-aligned notice)
@@ -899,15 +901,29 @@ const CLAUDE_CONFIRM_FOOTER = /^[ \t]*[Ee]nter to confirm · [Ee]sc to cancel[ \
  * One digit answers it. With a draft in the box the digit would be typed into the draft, so that is not a match. The
  * launch turns the question off; this answers one that shows anyway. Only 0 is ever sent. The follow-up that asks to
  * share the transcript has no entry on purpose: AgEnD never answers it.
+ *
+ * M-5354: a reply that quotes the two lines looks the same down to the box, but it stands under the message it answers,
+ * not under a status row, so the status row is required (all 29 frames have it).
  */
 const CLAUDE_SURVEY_TITLE = /^● How is Claude doing this session\? \(optional\)$/m;
 const CLAUDE_SURVEY_OPTIONS = /^  1: Bad +2: Fine +3: Good +0: Dismiss$/;
-export function claudeSurveyActive(pane: string): boolean {
+/** Claude's own row at column 0 with a spinner glyph: the live spinner, or the finished turn's `✻ Worked for …`. */
+const CLAUDE_SURVEY_STATUS_ROW = /^[✻✽✢·✶*] \S/;
+/** The rows above the box when the question's two lines stand right there and the box holds exactly `text`. */
+function claudeSurveyLinesAbove(pane: string, text: string): string[] | null {
   const frame = claudeInputBoxFrame(pane);
-  if (!frame || readClaudeInputBox(pane)?.text !== "") return false;
+  if (!frame || readClaudeInputBox(pane)?.text !== text) return null;
   const rows = claudeRows(pane).map(row => row.trimEnd());
-  return CLAUDE_SURVEY_TITLE.test(rows[frame.top - 3] ?? "") && CLAUDE_SURVEY_OPTIONS.test(rows[frame.top - 2] ?? "");
+  return CLAUDE_SURVEY_TITLE.test(rows[frame.top - 3] ?? "") && CLAUDE_SURVEY_OPTIONS.test(rows[frame.top - 2] ?? "")
+    ? rows.slice(0, frame.top - 3) : null;
 }
+export function claudeSurveyActive(pane: string): boolean {
+  const above = claudeSurveyLinesAbove(pane, "");
+  const status = above?.reverse().find(row => row.trim() !== "" && !CLAUDE_STATUS_TIP_ROW.test(row));
+  return status !== undefined && CLAUDE_SURVEY_STATUS_ROW.test(status);
+}
+/** M-5354: how long after its 0 AgEnD still takes a lone 0 under the question for its own. */
+const CLAUDE_SURVEY_LEFTOVER_MS = 60_000;
 
 export interface ClaudeChoiceDialogState {
   /** The dialog is the live, bottom-most interactive region. */
@@ -2684,15 +2700,34 @@ export class ClaudePaneDetectors {
     ];
   }
 
+  /** M-5354: when AgEnD last typed the rating question's 0 (performance.now()), and whether one was left in the box. */
+  private surveyDigitAt: number | null = null;
+  private surveyDigitLeft = false;
+  /** A new launch: nothing typed yet. */
+  protected resetSurveyDigit(): void { this.surveyDigitAt = null; this.surveyDigitLeft = false; }
+
   getRuntimeDialogs(): RuntimeDialog[] {
     return [
       {
         // M-5340 (dialog rule 3). Not blocksDelivery: a message goes in past this question, and always has.
         pattern: CLAUDE_SURVEY_TITLE,
-        isActive: claudeSurveyActive,
+        isActive: pane => !this.surveyDigitLeft && claudeSurveyActive(pane),
         keys: ["0"],
         literalKeys: true,
+        onAnswered: () => { this.surveyDigitAt = performance.now(); },
         description: "Claude session rating question — dismiss",
+      },
+      {
+        // M-5354: the question only looked real, so AgEnD's 0 landed in the box, where it would hold every message back
+        // (AgEnD writes onto no text it can't prove is its own). Answered, the real question is gone; here its two lines
+        // still stand above a box that holds exactly that 0. One Backspace, once: no other 0 is typed in this launch, or
+        // the same lines would get one again.
+        pattern: CLAUDE_SURVEY_TITLE,
+        isActive: pane => this.surveyDigitAt !== null && performance.now() - this.surveyDigitAt < CLAUDE_SURVEY_LEFTOVER_MS
+          && claudeSurveyLinesAbove(pane, "0") !== null,
+        keys: ["BSpace"],
+        onAnswered: () => { this.surveyDigitAt = null; this.surveyDigitLeft = true; },
+        description: "Claude rating question's leftover 0 — remove",
       },
       {
         // Claude Code shows a session resume prompt when session is old/large —
@@ -3018,6 +3053,7 @@ export class ClaudeCodeBackend extends ClaudePaneDetectors implements CliBackend
   }
 
   buildCommand(config: CliBackendConfig): string {
+    this.resetSurveyDigit();
     this.assertManagedSelection(config);
     if (config.managedClaudeCredential && (!this.managedLaunch || ["home", "profile", "id", "revision", "kind"].some(key =>
       this.managedLaunch!.binding[key as keyof ManagedClaudeBinding] !== config.managedClaudeCredential![key as keyof ManagedClaudeBinding])))
