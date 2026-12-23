@@ -246,7 +246,7 @@ export function AgentTag() {
 }
 
 /** The feed of `name`'s steps (the chat's own read, live by `steps_tick`), held while `on`; redraws when it changes. */
-function useFeed(name, on, busy) {
+export function useFeed(name, on, busy) {
   const [, bump] = useState(0);
   const working = useRef(busy);
   working.current = busy;

@@ -28,7 +28,8 @@ const StatusIcon = (props) => (typeof taskCommon.StatusIcon === "function"
 const PriorityIcon = (props) => (typeof taskCommon.PriorityIcon === "function" ? html`<${taskCommon.PriorityIcon} ...${props} />` : null);
 import { CardPage, assigneeItems } from "./fleet-task-card.js";
 import { CardMenu, cardAt, cardMenuItems, pageOrder, stepsOf } from "./fleet-task-menu.js";
-import { ListView, NO_REACH, SubList, TaskToolbar, doneShown, formatFilters, keepFilters, listRows, mainMatches, readDisplay, scrollReach, startFilters, writeDisplay } from "./fleet-task-view.js";
+import { ListView, NO_REACH, SubList, TaskToolbar, cardMatches, doneShown, formatFilters, keepFilters, listRows, mainMatches, readDisplay, scrollReach, searchMatches, startFilters, writeDisplay } from "./fleet-task-view.js";
+import { CommandView } from "./fleet-task-command.js";
 import { CreateMainDialog } from "./fleet-task-create.js";
 import { InstancesDrawer } from "./fleet-task-work.js";
 import { RunMark, inProgressBy, readyOpenBy, runOf, useRunContext } from "./fleet-task-run.js";
@@ -218,7 +219,7 @@ export function TaskBoardTab({ lease }) {
   const archiveDays = typeof state.data.archiveAfterDays === "number" ? state.data.archiveAfterDays : 0;
   const body = project === null
     ? html`<${Home} cards=${cards} projects=${projects} stats=${stats} writable=${writable} onOpenProject=${setAt} onOpen=${openCard} onDialog=${setDialog} onInstances=${showInstances} reload=${reload} archiveDays=${archiveDays} />`
-    : html`<${ProjectBoard} project=${project} cards=${cards} stats=${stats} flashed=${flashed} display=${display} filters=${filters} query=${query} writable=${writable}
+    : html`<${ProjectBoard} project=${project} cards=${cards} stats=${stats} flashed=${flashed} tick=${tick} display=${display} filters=${filters} query=${query} writable=${writable}
         archiveDays=${archiveDays} onArchive=${() => setDialog({ kind: "archive", project })}
         onDisplay=${setDisplay} onFilters=${setFilters} onQuery=${setQuery} onBack=${() => setAt(null)} onMore=${openMenuFor} onOwner=${openOwnerMenu}
         notSorted=${sortCount(cards, projects)} onOpenNoProject=${() => setAt(NO_PROJECT)}
@@ -310,7 +311,7 @@ export function TaskBoardTab({ lease }) {
     ${writable ? null : html`<p class="tb-readonly" role="note"><${Icon} name="eye" size=${16} />${t("tasks.readOnly")}</p>`}
     ${writable && !openId ? html`<${BoardOffNote} names=${boardOff} />` : null}
     ${openId ? html`<${CardPage} key=${openId} id=${openId} tick=${tick} projects=${projects} cards=${cards} boardOff=${boardOff} doing=${inProgressBy(cards)} ready=${readyOpenBy(cards)} writable=${writable} place=${writable ? placeOf(cards, openId, reload) : null}
-      steps=${stepsOf(trail, openId, cards)} where=${where} back=${t(display.view === "list" ? "taskcard.backList" : "taskcard.backBoard")}
+      steps=${stepsOf(trail, openId, cards)} where=${where} back=${t(display.view === "list" ? "taskcard.backList" : display.view === "command" ? "taskcard.backCommand" : "taskcard.backBoard")}
       onBack=${closeCard} onOpen=${openCard} onStep=${stepToCard} reloadBoard=${reload} />` : body}
     ${menuCard ? html`<${CardMenu} at=${{ x: menu.x, y: menu.y }} label=${t("taskmenu.label", menuCard.id)} onClose=${closeMenu}
       items=${cardMenuItems(menuCard, { writable, names, act: (a) => menuAct(menuCard, a) })} />` : null}
@@ -483,7 +484,7 @@ export function SearchBox({ onOpen, archiveDays = 0 }) {
 
 // ── A project's board ─────────────────────────────────────
 
-function ProjectBoard({ project, cards, stats: statsOf, flashed, display, filters, query, writable, notSorted = 0, onOpenNoProject, onDisplay, onFilters, onQuery, onBack, onOpen, onMore, onOwner, onCreate, onInstances, reload, archiveDays = 0, onArchive = null }) {
+function ProjectBoard({ project, cards, stats: statsOf, flashed, tick = 0, display, filters, query, writable, notSorted = 0, onOpenNoProject, onDisplay, onFilters, onQuery, onBack, onOpen, onMore, onOwner, onCreate, onInstances, reload, archiveDays = 0, onArchive = null }) {
   const [expanded, setExpanded] = useState({});
   // M-3668: the Done column (and the list's done rows) shows its newest DONE_PAGE, DONE_PAGE more at a time.
   const [doneLimit, setDoneLimit] = useState(DONE_PAGE);
@@ -537,11 +538,14 @@ function ProjectBoard({ project, cards, stats: statsOf, flashed, display, filter
   const insightCards = () => (display.view === "list" && display.subs
     ? listRows(matched, subsOf, display, filters, now, query)
     : matched.flatMap((c) => [c, ...(subsOf.get(c.id) || [])]));
+  const cmdCards = own.filter((c) => doneShown(c, display.done, now) && cardMatches(c, filters) && searchMatches(c, query));
   const listBody = () => {
     const rows = listRows(mains, subsOf, display, filters, now, query);
     return rows.length === 0 ? empty() : html`<${ListView} rows=${rows} display=${display} subsOf=${subsOf} byId=${byId} flashed=${flashed} now=${now} runs=${runs} unread=${unread}
       expanded=${expanded} onToggleSubs=${toggleSubs} onOpen=${onOpen} onMore=${onMore} onOwner=${onOwner} cards=${cards} lead=${lead} writable=${writable} onDisplay=${onDisplay} scope=${String(key)} />${moreDone}`;
   };
+  const commandBody = () => html`<${CommandView} cards=${cmdCards} allCards=${cards} tick=${tick} writable=${writable}
+    onOpen=${onOpen} reload=${reload} searching=${searching} query=${query} onQuery=${onQuery} archived=${archived} />`;
 
   const dropping = useRef(false);
   // A card moved from the keyboard is drawn again in its new place, and the focus it had goes with the old tile: give it
@@ -559,7 +563,7 @@ function ProjectBoard({ project, cards, stats: statsOf, flashed, display, filter
   // scrollbar until it is used, so while some columns are out of sight the toolbar has buttons that scroll them.
   const scrollEl = useRef(null);
   const [reach, setReach] = useState(NO_REACH);
-  const showsColumns = display.view !== "list" && mains.length > 0;
+  const showsColumns = display.view === "board" && mains.length > 0;
   // On a phone the statuses are one row of pills that scrolls sideways: the picked one is brought into view (the first time at
   // once, then smoothly) — by the person's tap, or because it is the status that opens first (Review may be the fourth).
   const pillRow = useRef(null);
@@ -679,8 +683,8 @@ function ProjectBoard({ project, cards, stats: statsOf, flashed, display, filter
     </div>
     <${UnreadStrip} cards=${cards} onOpen=${onOpen} />
     <${TaskToolbar} cards=${own} display=${display} onDisplay=${onDisplay} filters=${filters} onFilters=${onFilters} query=${query} onQuery=${onQuery} archiving=${archiveDays > 0}
-      scroller=${display.view === "list" ? null : { reach, by: scrollColumns }} />
-    ${display.view === "list" ? listBody() : mains.length === 0 && !drag ? empty()
+      scroller=${display.view === "board" ? { reach, by: scrollColumns } : null} />
+    ${display.view === "list" ? listBody() : display.view === "command" ? commandBody() : mains.length === 0 && !drag ? empty()
     : html`${html`<div class="tb-seg tb-status-seg" role="group" aria-label=${t("taskview.statusTabs")} ref=${pillRow}>${columns.map((status) => {
         const count = (status === "done" ? doneAll : mains.filter((c) => c.status === status)).length;
         return html`<button key=${status} type="button" aria-pressed=${current === status ? "true" : "false"} class=${`tb-seg-btn${current === status ? " active" : ""}${count === 0 ? " is-empty" : ""}`}

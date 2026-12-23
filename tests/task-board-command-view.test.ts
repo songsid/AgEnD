@@ -1,0 +1,321 @@
+/**
+ * Fleet › Tasks Command view:
+ *  1. View switch ("Board" | "List" | "Command") persists on device and returns to Command from CardPage.
+ *  2. Zone 1 ("Needs your reply & decision") surfaces only waitsForPerson cards (inline reply for blocked,
+ *     Confirm / Send back for review) with 409 version-conflict recovery; internal Agent-to-Agent waits stay quiet in Zone 2.
+ *  3. Zone 2 ("Agent live activity") combines /ui/tasks/work + /ui/tasks/board with project/all scope switching,
+ *     inline Steer (POST /ui/send), and immediate Stop (chatOwner.cancelReply or POST /ui/cancel/:name).
+ *  4. Zone 3 (Quick Peek drawer) shows live Agent steps, internal discussion with safe @mention/#M-n rendering,
+ *     inline Steer/Comment/Stop, and jump to the full CardPage.
+ *  5. Read-only public links and guest sessions strictly hide all write/control actions and never leak hidden agents/cards.
+ */
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { page, settle, h, type AppPage } from "./helpers/app-harness.js";
+import { fire } from "./helpers/mini-dom.js";
+
+const CMD_JS = fileURLToPath(new URL("../src/ui/fleet-task-command.js", import.meta.url));
+let p: AppPage;
+let app: any, nav: any, fleet: any, view: any, cmd: any, i18n: any;
+const requests: Array<{ path: string; method: string; body: any }> = [];
+let handler: (path: string, method: string, body: any) => unknown = () => ({});
+
+const fetchFake = async (path: string, o: any = {}) => {
+  const method = o.method ?? "GET";
+  const body = o.body ? JSON.parse(o.body) : null;
+  requests.push({ path, method, body });
+  const out: any = await handler(path, method, body);
+  const status = out && typeof out === "object" && "__status" in out ? out.__status : 200;
+  return { ok: status < 400, status, json: async () => out };
+};
+
+const ago = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
+const card = (over: Record<string, unknown>) => ({
+  id: "M-1", uuid: String(over.id ?? "M-1"), kind: "main", projectId: 1, parentId: null, title: "A card", status: "open",
+  assignee: "dev-a", dispatcher: { kind: "person", name: "operator" }, waitsForPerson: false, confirmer: null, priority: "normal",
+  size: "M", needsReview: true, dependsOn: [], goal: "Ship feature", scope: "", acceptance: [], context: "", state: "",
+  blockedReason: "", result: "", sort: 1, createdBy: "operator", version: 2, createdAt: ago(5), updatedAt: ago(1),
+  startedAt: null, submittedAt: null, doneAt: null, progress: { total: 0, open: 0, claimed: 0, blocked: 0, review: 0, done: 0 },
+  unmetDeps: [], commentCount: 0, newCommentCount: 0, lastComment: null, ...over,
+});
+
+const PROJECT = { id: 1, name: "Tasks Experience", description: "Command view", archived: false, sort: 1, createdAt: ago(20) };
+const M1 = card({ id: "M-1", title: "Build Command view", status: "claimed", assignee: "dev-a", priority: "urgent", state: "Editing command view", commentCount: 2, sort: 1 });
+const S1 = card({ id: "S-1", kind: "sub", parentId: "M-1", title: "Internal contrast check", status: "blocked", assignee: "reviewer", dispatcher: { kind: "instance", name: "dev-a" }, waitsForPerson: false, blockedReason: "Waiting on dev-a CSS", sort: 1 });
+const M3 = card({ id: "M-3", title: "Unify status icons", status: "review", assignee: "reviewer", waitsForPerson: true, priority: "high", result: "All 14px SVG icons verified.", version: 3, sort: 2 });
+const M4 = card({ id: "M-4", title: "Fix Safari reply box", status: "blocked", assignee: "dev-b", waitsForPerson: true, priority: "urgent", blockedReason: "Pin composer to bottom or end of timeline?", version: 5, sort: 3 });
+const M_OTHER = card({ id: "M-9", projectId: 2, title: "Other project task", status: "claimed", assignee: "dev-a", priority: "normal", sort: 1 });
+const UNASSIGNED = card({ id: "M-6", title: "Unassigned backlog item", status: "open", assignee: null, priority: "low", sort: 4 });
+
+beforeAll(async () => {
+  p = page({ url: "http://127.0.0.1:19280/ui/fleet", storage: { agend_tour_done: "1" } });
+  (globalThis as any).fetch = fetchFake;
+  app = await import("/assets/app-store.js");
+  nav = await import("/assets/app-nav.js");
+  i18n = await import("/assets/app-i18n.js");
+  fleet = await import("/ui/js/panel-fleet.js");
+  view = await import("/ui/js/fleet-task-view.js");
+  cmd = await import("/ui/js/fleet-task-command.js");
+  nav.startRouter(p.window);
+});
+afterAll(() => { p.restore(); delete (globalThis as any).fetch; });
+
+let mounts = 0;
+beforeEach(async () => {
+  await p.unmount();
+  requests.length = 0;
+  i18n.setLang("en");
+  const ls = (globalThis as any).localStorage;
+  for (const k of ["agend_tasks_project", "agend_tasks_display", "agend_tasks_filters", "agend_tasks_query"]) ls.removeItem(k);
+  for (const k of ["publicLink", "linkMedia", "tier", "chatActivity"]) delete (globalThis as any).document.body.dataset[k];
+  (globalThis as any).history.replaceState(null, "", "/ui/fleet");
+  app.appStore.set({ chatOwner: null });
+  handler = (path) => {
+    if (path.startsWith("/ui/tasks/board")) return { rev: 1, projects: [PROJECT], cards: [M1, S1, M3, M4, UNASSIGNED], boardOff: [] };
+    if (path.startsWith("/ui/tasks/work")) {
+      return {
+        instances: [
+          { name: "dev-a", doing: [M1, M_OTHER], blocked: [], review: [], ready: [], waiting: [], mains: [], sentBack: [], newComments: [] },
+          { name: "dev-b", doing: [], blocked: [M4], review: [], ready: [], waiting: [], mains: [], sentBack: [], newComments: [] },
+          { name: "reviewer", doing: [], blocked: [S1], review: [M3], ready: [], waiting: [], mains: [], sentBack: [], newComments: [] },
+        ],
+      };
+    }
+    if (path === "/ui/tasks/cards/M-1") {
+      return {
+        card: M1, parent: null, children: [S1], watchers: [], inheritedWatchers: [], leader: null, followsProgress: true,
+        comments: [
+          { id: 1, author: "dev-a", authorKind: "instance", kind: "comment", text: "Ping @reviewer about #M-3 and @secret-bot #M-999", at: ago(1) },
+          { id: 2, author: "reviewer", authorKind: "instance", kind: "comment", text: "@dev-a looks good", at: ago(1) },
+        ],
+        logs: [{ id: 1, author: "dev-a", authorKind: "instance", text: "Started implementation", at: ago(1) }],
+        history: [],
+      };
+    }
+    if (path === "/ui/tasks/cards/M-4") {
+      return { card: { ...M4, version: 6 }, parent: null, children: [], watchers: [], inheritedWatchers: [], leader: null, followsProgress: true, comments: [], logs: [], history: [] };
+    }
+    if (path === "/ui/tasks/cards/M-4/move") return { card: { ...M4, status: "claimed" }, notes: [] };
+    if (path === "/ui/tasks/cards/M-3/move") return { card: { ...M3, status: "done" }, notes: [] };
+    if (path === "/ui/send") return { sent: true, messageId: "msg-1" };
+    if (path.startsWith("/ui/cancel/")) return { cancelled: "dev-a" };
+    return {};
+  };
+  app.applyStatus({
+    uptime: 1,
+    instances: [
+      { name: "dev-a", status: "running", state: "working", execution_state: "working" },
+      { name: "dev-b", status: "running", state: "idle", execution_state: "idle" },
+      { name: "reviewer", status: "running", state: "idle", execution_state: "idle" },
+    ],
+  });
+});
+
+async function mount(display: Record<string, unknown> | null = { view: "command" }) {
+  await p.unmount();
+  (globalThis as any).localStorage.setItem("agend_tasks_project", "1");
+  if (display) (globalThis as any).localStorage.setItem("agend_tasks_display", JSON.stringify(display));
+  await p.mount(h(fleet.FleetPanel, { route: { panel: "fleet", tab: "tasks" }, navKey: `fleet:tasks|cmd-${++mounts}|en` }));
+  await settle(10);
+}
+
+const q = (sel: string) => p.root.querySelector(sel);
+const qa = (sel: string) => [...p.root.querySelectorAll(sel)] as any[];
+const text = (el: any): string => (el ? el.childNodes.map((n: any) => (n.nodeType === 3 ? n.textContent : text(n)) ?? "").map((s: string) => s.replace(/\s+/g, " ").trim()).filter(Boolean).join(" ") : "");
+
+describe("Fleet › Tasks Command view", () => {
+  it("switches between Board, List, and Command, persists the choice, and labels Back from CardPage", async () => {
+    expect(view.VIEWS).toEqual(["board", "list", "command"]);
+    expect(view.cleanDisplay({ view: "command" }).view).toBe("command");
+    await mount({ view: "board" });
+    expect(q(".tb-columns")).toBeTruthy();
+    expect(q(".cmd-view")).toBeNull();
+    const cmdBtn = qa(".tb-view-toggle button").find((b) => text(b) === "Command");
+    expect(cmdBtn).toBeTruthy();
+    fire(cmdBtn, "click");
+    await settle(10);
+    expect(q(".cmd-view")).toBeTruthy();
+    expect(q(".tb-columns")).toBeNull();
+    expect(JSON.parse((globalThis as any).localStorage.getItem("agend_tasks_display")).view).toBe("command");
+    // Open Quick Peek on M-1, then jump to full card page and verify Back label.
+    fire(q('.cmd-tcard[data-card="M-1"] .cmd-tcard-title'), "click");
+    await settle(8);
+    expect(q("dialog.cmd-peek-dlg")).toBeTruthy();
+    fire(q(".cmd-peek-open"), "click");
+    await settle(10);
+    expect(text(q(".tp-back"))).toBe("Back to command");
+  });
+
+  it("Zone 1 surfaces only waitsForPerson cards (excluding internal Agent waits) and submits inline reply & confirm", async () => {
+    await mount();
+    const askIds = qa("[data-ask-card]").map((el) => el.getAttribute("data-ask-card"));
+    // M-4 (blocked, waitsForPerson) and M-3 (review, waitsForPerson) appear; S-1 (blocked, waitsForPerson: false) does NOT.
+    expect(askIds).toEqual(["M-4", "M-3"]);
+    // S-1 stays quietly inside reviewer's swimlane with its internal wait hint.
+    const s1Card = q('[data-lane="reviewer"] [data-card="S-1"]');
+    expect(s1Card).toBeTruthy();
+    expect(text(s1Card.querySelector(".cmd-tinternal"))).toContain("Waiting on dev-a CSS");
+
+    // Inline reply on M-4 sends POST /ui/tasks/cards/M-4/move with comment + version.
+    const replyInput = q('[data-ask-card="M-4"] .cmd-ask-reply input');
+    replyInput.value = "Pin it to the bottom like chat";
+    fire(replyInput, "input");
+    await settle(2);
+    fire(q('[data-ask-card="M-4"] .cmd-ask-reply .btn-primary'), "click");
+    await settle(10);
+    const replyMove = requests.find((r) => r.method === "POST" && r.path === "/ui/tasks/cards/M-4/move");
+    expect(replyMove?.body).toEqual({ to: "claimed", comment: "Pin it to the bottom like chat", version: 5 });
+
+    // Confirm done on M-3 sends POST /ui/tasks/cards/M-3/move with to: "done" + version.
+    fire(q('[data-ask-card="M-3"] .cmd-btn-ok'), "click");
+    await settle(10);
+    const confirmMove = requests.find((r) => r.method === "POST" && r.path === "/ui/tasks/cards/M-3/move");
+    expect(confirmMove?.body).toEqual({ to: "done", version: 3 });
+  });
+
+  it("handles 409 version conflict on Zone 1 reply by preserving typed text and resending with fresh version", async () => {
+    let attempts = 0;
+    const baseHandler = handler;
+    handler = (path, method, body) => {
+      if (method === "POST" && path === "/ui/tasks/cards/M-4/move") {
+        attempts++;
+        if (attempts === 1) return { __status: 409, code: "conflict", key: "conflict", args: ["M-4", "dev-b"] };
+        return { card: { ...M4, status: "claimed", version: 7 }, notes: [] };
+      }
+      return baseHandler(path, method, body);
+    };
+    await mount();
+    const replyInput = q('[data-ask-card="M-4"] .cmd-ask-reply input');
+    replyInput.value = "Keep composer pinned";
+    fire(replyInput, "input");
+    await settle(2);
+    fire(q('[data-ask-card="M-4"] .cmd-ask-reply .btn-primary'), "click");
+    await settle(10);
+    // AskHost conflict dialog opens with the user's text intact.
+    const conflictTa = q("dialog textarea");
+    expect(conflictTa, "conflict dialog should open with preserved text").toBeTruthy();
+    expect(conflictTa.value).toBe("Keep composer pinned");
+    fire(q("dialog .dlg-actions .btn-primary"), "click");
+    await settle(10);
+    const moves = requests.filter((r) => r.method === "POST" && r.path === "/ui/tasks/cards/M-4/move");
+    expect(moves.map((m) => m.body)).toEqual([
+      { to: "claimed", comment: "Keep composer pinned", version: 5 },
+      { to: "claimed", comment: "Keep composer pinned", version: 6 },
+    ]);
+  });
+
+  it("Zone 2 supports project/all scope switching, inline Steer (POST /ui/send), and Stop (chatOwner.cancelReply)", async () => {
+    const cancelReply = vi.fn(async () => {});
+    app.appStore.set({ chatOwner: { cancelReply } });
+    await mount();
+    // Working agent dev-a comes first; unassigned lane holds M-6; M-9 (other project) not in project scope.
+    expect(qa("[data-lane]").map((el) => el.getAttribute("data-lane"))).toEqual(["dev-a", "dev-b", "reviewer", "unassigned"]);
+    expect(q('[data-lane="dev-a"] [data-card="M-9"]')).toBeNull();
+
+    // Switch scope to All projects -> M-9 from /ui/tasks/work appears in dev-a's lane.
+    const allBtn = qa(".cmd-scope-seg button").find((b) => text(b) === "All projects");
+    fire(allBtn, "click");
+    await settle(6);
+    expect(q('[data-lane="dev-a"] [data-card="M-9"]')).toBeTruthy();
+
+    // Open inline Steer on dev-a and send instruction -> POST /ui/send.
+    const steerToggle = qa('[data-lane="dev-a"] .cmd-lane-ctrl button').find((b) => text(b) === "Steer");
+    fire(steerToggle, "click");
+    await settle(4);
+    const steerIn = q('[data-lane="dev-a"] .cmd-lane-steer input');
+    steerIn.value = "Focus on phone touch targets first";
+    fire(steerIn, "input");
+    await settle(2);
+    fire(q('[data-lane="dev-a"] .cmd-lane-steer .btn-primary'), "click");
+    await settle(6);
+    const sent = requests.find((r) => r.method === "POST" && r.path === "/ui/send");
+    expect(sent?.body).toMatchObject({ instance: "dev-a", message: "Focus on phone touch targets first" });
+    expect(typeof sent?.body.clientId).toBe("string");
+
+    // Click Stop on working dev-a -> calls chatOwner.cancelReply("dev-a").
+    const stopBtn = q('[data-lane="dev-a"] .cmd-lane-ctrl .btn-danger');
+    expect(stopBtn).toBeTruthy();
+    fire(stopBtn, "click");
+    await settle(6);
+    expect(cancelReply).toHaveBeenCalledWith("dev-a");
+
+    // Fallback when chatOwner is absent calls POST /ui/cancel/:name directly.
+    app.appStore.set({ chatOwner: null });
+    await cmd.stopAgent("dev-a", { chatOwner: null, fetchFn: fetchFake });
+    expect(requests.some((r) => r.method === "POST" && r.path === "/ui/cancel/dev-a")).toBe(true);
+  });
+
+  it("Quick Peek drawer renders safe internal discussion, Steer/Comment/Stop, and handles card refs", async () => {
+    const cancelReply = vi.fn(async () => {});
+    app.appStore.set({ chatOwner: { cancelReply } });
+    await mount();
+    fire(q('.cmd-tcard[data-card="M-1"] .cmd-tcard-title'), "click");
+    await settle(10);
+    const dlg = q("dialog.cmd-peek-dlg");
+    expect(dlg).toBeTruthy();
+    // Safe @mention and #M-3 resolution: visible @reviewer & #M-3 highlighted, unknown @secret-bot & #M-999 stay plain text.
+    const mentions = [...dlg.querySelectorAll(".cmd-peek-msg .mention")].map((el: any) => el.textContent);
+    expect(mentions).toEqual(["@reviewer", "@dev-a"]);
+    expect(dlg.textContent).toContain("@secret-bot");
+    const refs = [...dlg.querySelectorAll(".cmd-peek-msg a.task-ref")].map((el: any) => el.getAttribute("data-task-ref"));
+    expect(refs).toEqual(["M-3"]);
+    expect(dlg.textContent).toContain("#M-999");
+
+    // Stop inside Quick Peek works for working dev-a.
+    fire(dlg.querySelector(".cmd-peek-live .btn-danger"), "click");
+    await settle(6);
+    expect(cancelReply).toHaveBeenCalledWith("dev-a");
+
+    // Post a card comment from Quick Peek footer.
+    const footInput = dlg.querySelector(".cmd-peek-foot input");
+    footInput.value = "Looks ready to ship";
+    fire(footInput, "input");
+    await settle(2);
+    const commentBtn = [...dlg.querySelectorAll(".cmd-peek-foot button")].find((b: any) => text(b) === "Comment");
+    fire(commentBtn, "click");
+    await settle(10);
+    const posted = requests.find((r) => r.method === "POST" && r.path === "/ui/tasks/cards/M-1");
+    expect(posted?.body).toEqual({ comment: "Looks ready to ship" });
+  });
+
+  it("read-only public link strictly hides all write/control actions and never leaks hidden agents or cards", async () => {
+    (globalThis as any).document.body.dataset.publicLink = "1";
+    // Simulate gateway filtering: hidden agents are absent from instances and work.
+    app.applyStatus({ uptime: 1, instances: [] });
+    handler = (path) => {
+      if (path.startsWith("/ui/tasks/board")) return { rev: 1, projects: [PROJECT], cards: [M1, M3, M4], boardOff: [] };
+      if (path.startsWith("/ui/tasks/work")) return { instances: [{ name: "dev-a", doing: [M1], blocked: [], review: [], ready: [], waiting: [], mains: [], sentBack: [], newComments: [] }] };
+      if (path === "/ui/tasks/cards/M-1") {
+        return {
+          card: M1, parent: null, children: [], watchers: [], inheritedWatchers: [], leader: null, followsProgress: true,
+          comments: [{ id: 1, author: "dev-a", authorKind: "instance", kind: "comment", text: "See @dev-a and #M-999 private", at: ago(1) }],
+          logs: [], history: [],
+        };
+      }
+      return {};
+    };
+    await mount();
+    // Zone 1 ask cards render read-only: NO reply input, NO Confirm/Send back buttons.
+    expect(q(".cmd-ask-reply")).toBeNull();
+    expect(q(".cmd-ask-actions")).toBeNull();
+    // Zone 2 lanes: NO Steer or Stop buttons.
+    expect(q(".cmd-lane-ctrl")).toBeNull();
+    expect(q(".cmd-lane-steer")).toBeNull();
+    // Quick Peek drawer: NO footer input/buttons, NO live steps section for hidden agent, NO leaked @mention/#M-999.
+    fire(q('.cmd-tcard[data-card="M-1"] .cmd-tcard-title'), "click");
+    await settle(10);
+    expect(q(".cmd-peek-foot")).toBeNull();
+    expect(q(".cmd-peek-live")).toBeNull();
+    expect(q(".cmd-peek-msg .mention")).toBeNull();
+    expect(q('.cmd-peek-msg a.task-ref[data-task-ref="M-999"]')).toBeNull();
+    expect(requests.some((r) => r.path.startsWith("/ui/steps"))).toBe(false);
+  });
+
+  it("source hygiene: no inline style=, no odd 13px icons, and zh-TW preserves Fleet/Agent terms", () => {
+    const src = readFileSync(CMD_JS, "utf8");
+    expect(src).not.toMatch(/\bstyle=/);
+    expect(src).not.toMatch(/size=\$\{13\}/);
+    expect(src).not.toMatch(/艦隊|(?<!反向)代理/);
+  });
+});

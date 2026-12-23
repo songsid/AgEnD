@@ -952,7 +952,7 @@ describe("one toolbar row", () => {
     // One row: the switch, the search field, then Filter, Display and the phone's 🔍 together (a phone puts them at the row's right).
     expect([...q(".tb-view-bar").children].map((el: any) => el.className.split(" ")[0])).toEqual(["tb-seg", "tb-search", "tb-view-actions"]);
     expect([...q(".tb-view-actions").children].map((el: any) => el.className.split(" ")[0])).toEqual(["menu", "menu", "btn"]);
-    expect(qa(".tb-view-toggle button").map((b) => [text(b), b.getAttribute("aria-pressed")])).toEqual([["Board", "true"], ["List", "false"]]);
+    expect(qa(".tb-view-toggle button").map((b) => [text(b), b.getAttribute("aria-pressed")])).toEqual([["Board", "true"], ["List", "false"], ["Command", "false"]]);
     await toggle("List");
     expect(q(".tb-columns")).toBeNull();
     expect(rows().length).toBeGreaterThan(0);

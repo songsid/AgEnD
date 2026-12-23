@@ -1,0 +1,753 @@
+// Fleet › Tasks: the Command view — puts cards waiting on the person (questions and confirmations, waitsForPerson)
+// up front, keeps Agent-to-Agent collaboration quiet in per-Agent swimlanes with inline steer and stop controls,
+// and opens a right-side Quick Peek drawer to watch live tool steps and internal discussion without leaving the view.
+// Reuses existing APIs only (GET /ui/tasks/board, GET /ui/tasks/work, GET/POST /ui/tasks/cards/:id[/move],
+// POST /ui/send, chatOwner.cancelReply / POST /ui/cancel/:name, GET /ui/steps?chat=1). No style attribute (CSP).
+import { html, useEffect, useMemo, useRef, useState } from "/assets/app-html.js";
+import { register, t } from "/assets/app-i18n.js";
+import { appStore, useStore } from "/assets/app-store.js";
+import { chatPath, detailsPath } from "/assets/app-route.js";
+import { Dialog } from "/assets/ui-dialog.js";
+import { Icon } from "/assets/ui-icons.js";
+import { Empty, ErrorState, Skeleton } from "/assets/ui-states.js";
+import { toast } from "/assets/ui-toast.js";
+import { InstanceAvatar, dotLabel, dotState, namesOf, namesStore } from "/assets/instance-nav.js";
+import { ActivityBlock, activityDrawCtx, activityOffered, activityPrefs, activitySnapshot } from "./chat-activity.js";
+import { stepLine } from "./log-row.js";
+import { PriorityIcon, StatusIcon, StatusPill, Who, boardApi, checklistText, errorText, moveCard, notesForPeople, relTime, reviewLabel, waitsForYou, waitsList, waitsOn } from "./fleet-task-common.js";
+import { AgentTag, claimedSince, liveGroupOf, useFeed } from "./fleet-task-run.js";
+import { MdBody, commentHtml } from "./fleet-task-md.js";
+
+register("taskcmd", {
+  en: {
+    askTitle: "Needs your reply & decision",
+    askHint: "Only questions for you and work awaiting your confirmation — internal Agent discussion stays quiet below.",
+    askEmpty: "Nothing waiting for your reply or confirmation — Agents are moving forward on their own.",
+    badgeQuestion: "Question for you",
+    badgeConfirm: "Ready to confirm",
+    fromWho: "from {0}",
+    details: "Details",
+    noQuestion: "Blocked waiting for your input.",
+    noSummary: "Ready for your confirmation.",
+    replyPlaceholder: "Type your decision and resume…",
+    replyLabel: "Reply to {0}",
+    replySend: "Reply & resume",
+    confirmDone: "Confirm done",
+    sendBack: "Send back",
+    lanesTitle: "Agent live activity",
+    lanesHint: "Click any card to inspect live steps and Agent discussion, or steer and stop in place.",
+    scopeLabel: "Swimlane scope",
+    scopeProject: "This project",
+    scopeAll: "All projects",
+    lanesEmpty: "No active Agents or cards match right now.",
+    unassignedLane: "Unassigned",
+    activeCards1: "1 card",
+    activeCardsN: "{0} cards",
+    waitingYourReply: "Waiting for your reply on {0}",
+    steer: "Steer",
+    steerPlaceholder: "Send a direct instruction to {0}…",
+    steerLabel: "Steer {0}",
+    steerSend: "Send steer",
+    steerSent: "Sent instruction to {0}",
+    steerFailed: "Could not send instruction to {0}: {1}",
+    stop: "Stop",
+    stopping: "Stopping…",
+    stopSent: "{0}: stop signal sent",
+    stopFailed: "Could not stop {0}: {1}",
+    shownAbove: "Shown above",
+    internalWait: "Waiting internally (no action needed from you)",
+    internalChat1: "1 comment (internal)",
+    internalChatN: "{0} comments (internal)",
+    peekOpenFull: "Open full card",
+    peekLiveTitle: "{0} live steps",
+    peekNotRunning: "Idle right now",
+    peekThreadTitle: "Discussion (watch mode)",
+    peekThreadNote: "Agent-to-Agent discussion stays here without interrupting you. Watch anytime, steer directly, or leave a card comment below.",
+    peekThreadEmpty: "No comments yet.",
+    peekLogTag: "Progress",
+    peekInputPlaceholder: "Steer {0} or leave a card comment…",
+    peekCommentPlaceholder: "Leave a card comment…",
+    peekInputLabel: "Steer or comment on {0}",
+    peekCommentBtn: "Comment",
+    peekCommentSent: "Comment posted on {0}",
+    peekLoadFailed: "Could not read card {0}",
+    workFailed: "Could not refresh Fleet work list.",
+  },
+  "zh-TW": {
+    askTitle: "需要你回應與拍板",
+    askHint: "只顯示問你的問題與等你確認的交件；Agent 內部溝通不打擾這裡",
+    askEmpty: "目前沒有需要你回應的問題或待確認項目，Agent 們正自行推進中。",
+    badgeQuestion: "詢問你的問題",
+    badgeConfirm: "交件等你確認",
+    fromWho: "來自 {0}",
+    details: "看詳情",
+    noQuestion: "卡住，等你回覆後繼續。",
+    noSummary: "已完成並等待你確認。",
+    replyPlaceholder: "直接輸入你的決定並繼續…",
+    replyLabel: "回覆 {0}",
+    replySend: "回覆並繼續",
+    confirmDone: "確認完成",
+    sendBack: "退回修改",
+    lanesTitle: "Agent 即時動態",
+    lanesHint: "隨時點卡片旁觀執行步驟與 Agent 之間討論，也可直接「插話」或「立即終止」",
+    scopeLabel: "泳道顯示範圍",
+    scopeProject: "本專案",
+    scopeAll: "全部專案",
+    lanesEmpty: "目前沒有符合條件的 Agent 或卡片。",
+    unassignedLane: "尚未指派",
+    activeCards1: "1 張卡",
+    activeCardsN: "{0} 張卡",
+    waitingYourReply: "等待你處理 {0}",
+    steer: "插話",
+    steerPlaceholder: "直接對 {0} 插話指示（不用跳去聊天室）…",
+    steerLabel: "對 {0} 插話",
+    steerSend: "送出插話",
+    steerSent: "已送出插話給 {0}",
+    steerFailed: "無法送出插話給 {0}：{1}",
+    stop: "立即終止",
+    stopping: "正在終止…",
+    stopSent: "{0}：已送出終止訊號",
+    stopFailed: "無法終止 {0}：{1}",
+    shownAbove: "已顯示於上方待回應",
+    internalWait: "內部相依或等待中（無需你介入）",
+    internalChat1: "內部討論 1 則",
+    internalChatN: "內部討論 {0} 則",
+    peekOpenFull: "開啟完整卡片",
+    peekLiveTitle: "{0} 即時執行步驟",
+    peekNotRunning: "目前未執行",
+    peekThreadTitle: "溝通紀錄（旁觀模式）",
+    peekThreadNote: "Agent 之間的討論預設留在這裡不打擾你；你隨時可以檢視，或在下方直接插話或留一則卡片留言。",
+    peekThreadEmpty: "尚無留言紀錄。",
+    peekLogTag: "進度",
+    peekInputPlaceholder: "對 {0} 插話指示，或留一則卡片留言…",
+    peekCommentPlaceholder: "留一則卡片留言…",
+    peekInputLabel: "對 {0} 插話或留言",
+    peekCommentBtn: "留言",
+    peekCommentSent: "已在 {0} 留下留言",
+    peekLoadFailed: "無法讀取卡片 {0}",
+    workFailed: "目前無法更新 Fleet 工作清單。",
+  },
+});
+
+const PRIO_RANK = { urgent: 0, high: 1, normal: 2, low: 3 };
+const STATUS_RANK = { claimed: 0, blocked: 1, review: 2, open: 3, done: 4, cancelled: 5 };
+const BUSY_STATES = new Set(["working", "needs", "stuck"]);
+
+const rid = () => {
+  try { if (globalThis.crypto && typeof globalThis.crypto.randomUUID === "function") return globalThis.crypto.randomUUID(); } catch { /* fallback */ }
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+};
+
+// ── Pure helpers (tests import these) ─────────────────────────
+
+/**
+ * Cards that directly need the person's reply or confirmation (`waitsForPerson === true`).
+ * Questions (blocked) come first, then confirmations (review), ordered by priority and board sort.
+ */
+export function askCardsOf(cards) {
+  return (Array.isArray(cards) ? cards : [])
+    .filter((c) => c && c.status !== "cancelled" && waitsForYou(c) && (c.status === "blocked" || c.status === "review"))
+    .sort((a, b) => {
+      const ak = a.status === "blocked" ? 0 : 1, bk = b.status === "blocked" ? 0 : 1;
+      if (ak !== bk) return ak - bk;
+      return (PRIO_RANK[a.priority] ?? 2) - (PRIO_RANK[b.priority] ?? 2) || (a.sort ?? 0) - (b.sort ?? 0) || String(a.id).localeCompare(String(b.id));
+    });
+}
+
+/** Order cards inside an Agent's swimlane: in progress first, then blocked, review, to do, done. */
+function orderLaneCards(list) {
+  return [...list].sort((a, b) => (STATUS_RANK[a.status] ?? 9) - (STATUS_RANK[b.status] ?? 9)
+    || (PRIO_RANK[a.priority] ?? 2) - (PRIO_RANK[b.priority] ?? 2)
+    || (a.sort ?? 0) - (b.sort ?? 0)
+    || String(a.id).localeCompare(String(b.id)));
+}
+
+/** Deduplicate cards returned across GET /ui/tasks/work buckets for one Agent. */
+function workCardsOf(w) {
+  const seen = new Set();
+  const out = [];
+  for (const list of [w.doing, w.blocked, w.review, w.mains, w.ready, w.waiting]) {
+    for (const c of Array.isArray(list) ? list : []) {
+      if (!c || !c.id || seen.has(c.id)) continue;
+      // Only cards actually owned by this agent (work.ready may include unassigned claimable cards).
+      if (c.assignee && c.assignee !== w.name) continue;
+      if (!c.assignee) continue;
+      seen.add(c.id);
+      out.push(c);
+    }
+  }
+  return orderLaneCards(out);
+}
+
+/**
+ * Build visible Agent swimlanes from GET /ui/tasks/work + visible project cards + dashboard store.
+ * Strictly uses only visible agents and cards (never reveals hidden agents over public links).
+ */
+export function agentLanesOf({ work = null, cards = [], instances = [], exec = {}, awaiting = {}, scope = "project" }) {
+  const byInst = new Map((instances || []).map((i) => [i.name, i]));
+  const workByName = new Map((Array.isArray(work) ? work : []).map((w) => [w.name, w]));
+  const projectByAgent = new Map();
+  const unassigned = [];
+
+  for (const c of Array.isArray(cards) ? cards : []) {
+    if (!c || c.status === "cancelled") continue;
+    if (c.assignee) projectByAgent.set(c.assignee, [...(projectByAgent.get(c.assignee) || []), c]);
+    else unassigned.push(c);
+  }
+
+  const names = new Set([...workByName.keys(), ...projectByAgent.keys()]);
+  const lanes = [];
+  for (const name of names) {
+    const it = byInst.get(name) || null;
+    const w = workByName.get(name) || null;
+    const state = it ? dotState(it, exec[name], awaiting[name]) : null;
+    const laneCards = scope === "all" && w ? workCardsOf(w) : orderLaneCards(projectByAgent.get(name) || []);
+    // In project scope, keep agents that have cards in this project or are actively busy right now.
+    if (scope === "project" && laneCards.length === 0 && !BUSY_STATES.has(state)) continue;
+    lanes.push({
+      name,
+      it,
+      state,
+      busy: BUSY_STATES.has(state),
+      cards: laneCards,
+      sentBack: new Set(w && Array.isArray(w.sentBack) ? w.sentBack : []),
+      newComments: new Set(w && Array.isArray(w.newComments) ? w.newComments : []),
+      unassigned: false,
+    });
+  }
+
+  const rank = (l) => (l.busy ? 0 : l.cards.length ? 1 : l.it && l.it.status === "running" ? 2 : 3);
+  lanes.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+
+  if (scope === "project" && unassigned.length > 0) {
+    lanes.push({
+      name: "",
+      it: null,
+      state: null,
+      busy: false,
+      cards: orderLaneCards(unassigned),
+      sentBack: new Set(),
+      newComments: new Set(),
+      unassigned: true,
+    });
+  }
+  return lanes;
+}
+
+/**
+ * Quiet 1-line internal hint for a card inside an Agent's swimlane.
+ * Keeps internal Agent-to-Agent waits/discussions visible in the lane without interrupting Zone 1.
+ */
+export function internalHintOf(card, sentBack = null) {
+  if (!card) return null;
+  if (card.status === "blocked" && !waitsForYou(card)) {
+    return { kind: "internal", text: card.blockedReason || t("taskcmd.internalWait") };
+  }
+  if (card.status === "review" && !waitsForYou(card)) {
+    return { kind: "internal", text: reviewLabel(card) };
+  }
+  if (waitsOn(card)) {
+    return { kind: "dep", text: t("tasks.waitsFor", waitsList(card, t("tasks.workJoin"))) };
+  }
+  if (sentBack && sentBack.has(card.id)) {
+    return { kind: "sentback", text: t("tasks.workSentBack") };
+  }
+  if (card.commentCount > 0) {
+    return { kind: "chat", text: t(card.commentCount === 1 ? "taskcmd.internalChat1" : "taskcmd.internalChatN", card.commentCount) };
+  }
+  return null;
+}
+
+/** Send an inline steer instruction directly to an Agent via POST /ui/send. */
+export async function steerAgent(name, text, fetchFn = globalThis.fetch) {
+  const words = String(text || "").trim();
+  if (!name || !words) return { ok: false, error: "" };
+  try {
+    const r = await fetchFn("/ui/send", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ instance: name, message: words, clientId: rid() }),
+    });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || d.error || d.sent === false) {
+      return { ok: false, error: d.error || `HTTP ${r.status}` };
+    }
+    return { ok: true, data: d };
+  } catch (err) {
+    return { ok: false, error: err && err.message ? err.message : String(err) };
+  }
+}
+
+/**
+ * Stop an Agent's current reply immediately: reuses chatStore.cancelReply(name) (same as chat room),
+ * falling back to POST /ui/cancel/:name when the chat panel has not been booted (e.g. isolated tests).
+ */
+export async function stopAgent(name, { chatOwner = appStore.get().chatOwner, fetchFn = globalThis.fetch } = {}) {
+  if (!name) return false;
+  if (chatOwner && typeof chatOwner.cancelReply === "function") {
+    await chatOwner.cancelReply(name);
+    return true;
+  }
+  try {
+    const r = await fetchFn(`/ui/cancel/${encodeURIComponent(name)}`, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+    });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || d.error) {
+      toast(t("taskcmd.stopFailed", name, d.error || `HTTP ${r.status}`), false);
+      return false;
+    }
+    toast(t("taskcmd.stopSent", name));
+    return true;
+  } catch (err) {
+    toast(t("taskcmd.stopFailed", name, err && err.message ? err.message : String(err)), false);
+    return false;
+  }
+}
+
+// ── Zone 1: Direct Action Cards Asking YOU ────────────────────
+
+function AskCard({ card, writable, busy, onReply, onConfirm, onSendBack, onPeek }) {
+  const isQuestion = card.status === "blocked";
+  const [draft, setDraft] = useState("");
+  const gap = !isQuestion ? checklistText(card) : "";
+  const quote = isQuestion
+    ? (card.blockedReason || t("taskcmd.noQuestion"))
+    : (card.result || card.state || t("taskcmd.noSummary"));
+
+  async function submitReply() {
+    const text = draft.trim();
+    if (!text || busy) return;
+    const ok = await onReply(card, text);
+    if (ok) setDraft("");
+  }
+
+  return html`<article class=${`cmd-ask-card${isQuestion ? " is-question" : " is-confirm"}`} data-ask-card=${card.id}>
+    <div class="cmd-ask-top">
+      <span class=${`cmd-ask-badge${isQuestion ? " is-q" : " is-c"}`}>${t(isQuestion ? "taskcmd.badgeQuestion" : "taskcmd.badgeConfirm")}</span>
+      <${PriorityIcon} priority=${card.priority} size=${14} title=${t(`tasks.${card.priority}`)} label=${t(`tasks.${card.priority}`)} />
+      <span class="tb-code">${card.id}</span>
+      ${card.assignee ? html`<span class="cmd-ask-from">${t("taskcmd.fromWho", card.assignee)}</span>` : null}
+      <button type="button" class="btn btn-ghost btn-sm cmd-ask-peek" onClick=${() => onPeek(card.id)}>${t("taskcmd.details")}</button>
+    </div>
+    <h4 class="cmd-ask-head"><button type="button" class="cmd-ask-title" onClick=${() => onPeek(card.id)}>${card.title}</button></h4>
+    <p class="cmd-ask-quote">${quote}</p>
+    ${gap ? html`<span class="tb-tag wrapup cmd-ask-gap">${gap}</span>` : null}
+    ${!writable ? null : isQuestion
+      ? html`<div class="cmd-ask-reply">
+          <input type="text" value=${draft} disabled=${busy} placeholder=${t("taskcmd.replyPlaceholder")} aria-label=${t("taskcmd.replyLabel", card.id)}
+            onInput=${(e) => setDraft(e.target.value)}
+            onKeyDown=${(e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); void submitReply(); } }} />
+          <button type="button" class="btn btn-primary btn-sm" disabled=${busy || !draft.trim()} onClick=${() => void submitReply()}>${t("taskcmd.replySend")}</button>
+        </div>`
+      : html`<div class="cmd-ask-actions">
+          <button type="button" class="btn btn-sm cmd-btn-ok" disabled=${busy} onClick=${() => void onConfirm(card)}><${Icon} name="check" size=${14} />${t("taskcmd.confirmDone")}</button>
+          <button type="button" class="btn btn-sm" disabled=${busy} onClick=${() => void onSendBack(card)}>${t("taskcmd.sendBack")}</button>
+        </div>`}
+  </article>`;
+}
+
+// ── Zone 2: Agent Fleet Swimlanes ─────────────────────────────
+
+/** Live one-line step preview for a working Agent (admin sessions with tool progress on; silent fallback otherwise). */
+function LaneLiveStep({ name, active, fallback }) {
+  useStore(activityPrefs);
+  const offered = active && !!name && activityOffered() && activityPrefs.get().on;
+  useFeed(name, offered, active);
+  let liveText = "";
+  if (offered) {
+    const snap = activitySnapshot(name);
+    const steps = snap && Array.isArray(snap.steps) ? snap.steps : [];
+    const last = steps.length ? steps[steps.length - 1] : null;
+    if (last) liveText = stepLine(last, activityDrawCtx(name).paths);
+  }
+  const text = liveText || fallback;
+  return text ? html`<span class="cmd-lane-step" title=${text}>${text}</span>` : null;
+}
+
+function laneFallbackStep(lane) {
+  const claimed = lane.cards.find((c) => c.status === "claimed" && c.state);
+  if (claimed) return String(claimed.state).split("\n")[0];
+  const ask = lane.cards.find((c) => waitsForYou(c) && (c.status === "blocked" || c.status === "review"));
+  if (ask) return t("taskcmd.waitingYourReply", ask.id);
+  if (lane.cards.length === 1) return t("taskcmd.activeCards1");
+  if (lane.cards.length > 1) return t("taskcmd.activeCardsN", lane.cards.length);
+  return "";
+}
+
+function AgentLane({ lane, writable, steerOpen, stopping, onToggleSteer, onSteer, onStop, onPeek }) {
+  const [draft, setDraft] = useState("");
+  const [sending, setSending] = useState(false);
+  const steerRef = useRef(null);
+
+  useEffect(() => {
+    if (steerOpen && steerRef.current) steerRef.current.focus();
+  }, [steerOpen]);
+
+  const canControl = writable && !lane.unassigned && !!lane.it;
+  const displayName = lane.unassigned ? t("taskcmd.unassignedLane") : lane.it ? namesOf(lane.it).primary : lane.name;
+  const altName = lane.it ? namesOf(lane.it).secondary : "";
+  const pillState = lane.state || "idle";
+  const pillText = stopping ? t("taskcmd.stopping") : lane.state ? dotLabel(lane.state) : "";
+
+  async function submitSteer() {
+    const text = draft.trim();
+    if (!text || sending) return;
+    setSending(true);
+    try {
+      const ok = await onSteer(lane.name, text);
+      if (ok) { setDraft(""); onToggleSteer(null); }
+    } finally {
+      setSending(false);
+    }
+  }
+
+  return html`<section class=${`cmd-lane${lane.busy ? " is-busy" : ""}${lane.unassigned ? " is-unassigned" : ""}`} data-lane=${lane.unassigned ? "unassigned" : lane.name}>
+    <div class="cmd-lane-head">
+      <div class="cmd-lane-who">
+        ${lane.unassigned
+          ? html`<span class="cmd-lane-icon" aria-hidden="true"><${Icon} name="inbox" size=${16} /></span>`
+          : lane.it
+            ? html`<${InstanceAvatar} it=${lane.it} state=${lane.state} />`
+            : html`<${Who} name=${lane.name} />`}
+        <span class="cmd-lane-name" title=${lane.name || displayName}>${displayName}</span>
+        ${altName ? html`<span class="muted cmd-lane-alt">${altName}</span>` : null}
+      </div>
+      ${pillText ? html`<span class=${`cmd-lane-pill s-${pillState}`}>${pillState === "working" ? html`<span class="tr-dot" aria-hidden="true"></span>` : null}${pillText}</span>` : null}
+      <${LaneLiveStep} name=${lane.name} active=${lane.state === "working"} fallback=${laneFallbackStep(lane)} />
+      ${canControl ? html`<div class="cmd-lane-ctrl">
+        <button type="button" class="btn btn-ghost btn-sm" aria-expanded=${steerOpen ? "true" : "false"} onClick=${() => onToggleSteer(steerOpen ? null : lane.name)}>
+          <${Icon} name="chat" size=${14} />${t("taskcmd.steer")}</button>
+        ${lane.busy ? html`<button type="button" class="btn btn-danger btn-sm" disabled=${stopping} onClick=${() => void onStop(lane.name)}>
+          <${Icon} name="stop" size=${14} />${stopping ? t("taskcmd.stopping") : t("taskcmd.stop")}</button>` : null}
+      </div>` : null}
+    </div>
+    ${canControl && steerOpen ? html`<div class="cmd-lane-steer">
+      <input type="text" ref=${steerRef} value=${draft} disabled=${sending} placeholder=${t("taskcmd.steerPlaceholder", lane.name)} aria-label=${t("taskcmd.steerLabel", lane.name)}
+        onInput=${(e) => setDraft(e.target.value)}
+        onKeyDown=${(e) => {
+          if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); void submitSteer(); }
+          else if (e.key === "Escape") { e.preventDefault(); onToggleSteer(null); }
+        }} />
+      <button type="button" class="btn btn-primary btn-sm" disabled=${sending || !draft.trim()} onClick=${() => void submitSteer()}>${t("taskcmd.steerSend")}</button>
+      <button type="button" class="btn btn-ghost btn-sm" disabled=${sending} onClick=${() => onToggleSteer(null)}>${t("tasks.cancel")}</button>
+    </div>` : null}
+    ${lane.cards.length ? html`<div class="cmd-lane-cards">
+      ${lane.cards.map((c) => {
+        const hint = internalHintOf(c, lane.sentBack);
+        const running = c.status === "claimed" && lane.state === "working";
+        return html`<div key=${c.id} class=${`cmd-tcard st-${c.status}${running ? " is-run" : ""}`} data-card=${c.id} onClick=${() => onPeek(c.id)}>
+          <div class="cmd-tcard-top">
+            <${StatusIcon} status=${c.status} size=${14} label=${t(`tasks.${c.status}`)} />
+            <span class="tb-code">${c.id}</span>
+            <span class="cmd-tcard-st">${t(`tasks.${c.status}`)}</span>
+            <${PriorityIcon} priority=${c.priority} size=${14} title=${t(`tasks.${c.priority}`)} label=${t(`tasks.${c.priority}`)} />
+            ${waitsForYou(c) ? html`<span class="cmd-tcard-above">${t("taskcmd.shownAbove")}</span>` : null}
+          </div>
+          <button type="button" class="cmd-tcard-title" onClick=${(e) => { e.stopPropagation(); onPeek(c.id); }}>${c.title}</button>
+          ${hint ? html`<span class=${`cmd-tinternal k-${hint.kind}`} title=${hint.text}>
+            <${Icon} name=${hint.kind === "dep" ? "clock" : "chat"} size=${12} /><span>${hint.text}</span></span>` : null}
+        </div>`;
+      })}
+    </div>` : null}
+  </section>`;
+}
+
+// ── Zone 3: Quick Peek Drawer ─────────────────────────────────
+
+function QuickPeekDrawer({ cardId, cardSummary, allCards, tick, writable, stopping, onClose, onSelectCard, onOpenFull, onSteer, onStop, reload }) {
+  const store = useStore(appStore);
+  useStore(activityPrefs);
+  const [detail, setDetail] = useState(null);
+  const [error, setError] = useState(false);
+  const [input, setInput] = useState("");
+  const [sending, setSending] = useState(false);
+  const seq = useRef(0);
+
+  async function loadDetail() {
+    const mine = ++seq.current;
+    try {
+      const d = await boardApi.card(cardId);
+      if (mine === seq.current) { setDetail(d); setError(false); }
+    } catch {
+      if (mine === seq.current) setError(true);
+    }
+  }
+  useEffect(() => {
+    setDetail(null);
+    setError(false);
+    setInput("");
+    void loadDetail();
+  }, [cardId, tick]);
+
+  const card = (detail && detail.card) || cardSummary;
+  const assignee = card && card.assignee ? card.assignee : null;
+  const instances = store.instances || [];
+  const it = assignee ? instances.find((i) => i.name === assignee) || null : null;
+  const state = it ? dotState(it, (store.exec || {})[assignee], (store.awaiting || {})[assignee]) : null;
+  const busy = BUSY_STATES.has(state);
+  const isStopping = !!assignee && stopping.has(assignee);
+
+  const offered = !!it && activityOffered() && activityPrefs.get().on;
+  useFeed(assignee, offered && busy, busy);
+  const snap = offered ? activitySnapshot(assignee) : null;
+  const group = snap ? liveGroupOf(snap, { since: claimedSince(detail), busy }) : null;
+  const stepsOff = snap && !snap.dead && snap.info && snap.info.level === "off";
+  const noSteps = snap && snap.info && snap.info.supported === false;
+
+  // Public-link-safe markdown options: only highlight visible fleet instances and visible board cards.
+  const mdOpts = useMemo(() => {
+    const cardMap = new Map((allCards || []).map((c) => [c.id, c]));
+    const mentionLabels = instances.map((i) => i && i.name).filter(Boolean).map((n) => `@${n}`);
+    return {
+      ...(mentionLabels.length ? { mentionLabels } : {}),
+      ...(cardMap.size ? { taskRefs: (code) => { const c = cardMap.get(code); return c ? { title: c.title, status: c.status, statusLabel: t(`tasks.${c.status}`) } : null; } } : {}),
+    };
+  }, [allCards, instances]);
+
+  const entries = useMemo(() => {
+    if (!detail) return [];
+    const list = [];
+    for (const c of detail.comments || []) {
+      if (c.deleted) continue;
+      list.push({ key: `c-${c.id}`, type: "comment", at: c.at, who: c.author, by: c.authorKind || "", text: c.text, kind: c.kind });
+    }
+    for (const l of detail.logs || []) {
+      list.push({ key: `l-${l.id}`, type: "log", at: l.at, who: l.author, by: l.authorKind || "", text: l.text });
+    }
+    return list.sort((a, b) => (Date.parse(a.at) || 0) - (Date.parse(b.at) || 0));
+  }, [detail]);
+
+  async function sendComment() {
+    const text = input.trim();
+    if (!text || sending || !card) return;
+    setSending(true);
+    try {
+      const r = await boardApi.update(card.id, { comment: text });
+      for (const n of notesForPeople(r && r.notes)) toast(n);
+      toast(t("taskcmd.peekCommentSent", card.id));
+      setInput("");
+      await loadDetail();
+      reload();
+    } catch (err) {
+      toast(errorText(err), false);
+    } finally {
+      setSending(false);
+    }
+  }
+
+  async function sendSteer() {
+    const text = input.trim();
+    if (!text || sending || !it) return;
+    setSending(true);
+    try {
+      const ok = await onSteer(assignee, text);
+      if (ok) setInput("");
+    } finally {
+      setSending(false);
+    }
+  }
+
+  const headTitle = card
+    ? `${card.id} · ${t(`tasks.${card.status}`)}${assignee ? ` · ${assignee}` : ""}`
+    : cardId;
+
+  const tools = html`<button type="button" class="btn btn-ghost btn-sm cmd-peek-open" onClick=${() => { onClose(); onOpenFull(cardId); }}>
+    <${Icon} name="external" size=${14} />${t("taskcmd.peekOpenFull")}</button>`;
+
+  const actions = writable && card ? html`<div class="cmd-peek-foot">
+    <input type="text" value=${input} disabled=${sending}
+      placeholder=${it ? t("taskcmd.peekInputPlaceholder", assignee) : t("taskcmd.peekCommentPlaceholder")}
+      aria-label=${t("taskcmd.peekInputLabel", card.id)}
+      onInput=${(e) => setInput(e.target.value)}
+      onKeyDown=${(e) => {
+        if (e.key === "Enter" && !e.isComposing) {
+          e.preventDefault();
+          void (it ? sendSteer() : sendComment());
+        }
+      }} />
+    ${it ? html`<button type="button" class="btn btn-primary btn-sm" disabled=${sending || !input.trim()} onClick=${() => void sendSteer()}>${t("taskcmd.steer")}</button>` : null}
+    <button type="button" class=${`btn btn-sm${it ? "" : " btn-primary"}`} disabled=${sending || !input.trim()} onClick=${() => void sendComment()}>${t("taskcmd.peekCommentBtn")}</button>
+  </div>` : null;
+
+  return html`<${Dialog} title=${headTitle} onClose=${onClose} wide drawer tools=${tools} actions=${actions} cls="cmd-peek-dlg">
+    <div class="cmd-peek">
+      ${card ? html`<div class="cmd-peek-summary">
+        <h3 class="cmd-peek-title">${card.title}</h3>
+        <div class="cmd-peek-meta">
+          <${StatusPill} status=${card.status} card=${card} />
+          <${PriorityIcon} priority=${card.priority} size=${14} title=${t(`tasks.${card.priority}`)} label=${t(`tasks.${card.priority}`)} />
+          ${assignee ? html`<${Who} name=${assignee} presence />` : html`<span class="muted">${t("tasks.nobody")}</span>`}
+        </div>
+        ${card.status === "blocked" && card.blockedReason ? html`<p class="cmd-peek-callout is-q">${card.blockedReason}</p>` : null}
+        ${card.status === "review" && (card.result || card.state) ? html`<p class="cmd-peek-callout is-c">${card.result || card.state}</p>` : null}
+      </div>` : null}
+
+      ${it ? html`<section class="cmd-peek-live" aria-label=${t("taskcmd.peekLiveTitle", assignee)}>
+        <div class="cmd-peek-live-head">
+          <span class="cmd-peek-live-who">
+            <${InstanceAvatar} it=${it} state=${state} />
+            <strong>${t("taskcmd.peekLiveTitle", assignee)}</strong>
+          </span>
+          <div class="cmd-peek-live-actions">
+            <a class="btn btn-ghost btn-sm" href=${chatPath(assignee)} title=${t("taskrun.openChatTip", assignee)}>
+              <${Icon} name="chat" size=${14} />${t("taskrun.openChat")}</a>
+            ${writable && busy
+              ? html`<button type="button" class="btn btn-danger btn-sm" disabled=${isStopping} onClick=${() => void onStop(assignee)}>
+                  <${Icon} name="stop" size=${14} />${isStopping ? t("taskcmd.stopping") : t("taskcmd.stop")}</button>`
+              : !busy ? html`<span class="muted cmd-peek-idle">${t("taskcmd.peekNotRunning")}</span>` : null}
+          </div>
+        </div>
+        ${group ? html`<${ActivityBlock} group=${group} ctx=${activityDrawCtx(assignee)} />` : null}
+        ${!group && noSteps ? html`<p class="muted cmd-peek-subnote">${t("taskrun.noSteps")}</p>`
+          : !group && stepsOff ? html`<p class="muted cmd-peek-subnote">${t("taskrun.stepsOff", assignee)} <a class="link" href=${detailsPath(assignee)}>${t("taskrun.stepsOffLink")}</a></p>`
+          : !group && !busy ? html`<p class="muted cmd-peek-subnote">${t("taskrun.idleNote", assignee)}</p>` : null}
+      </section>` : null}
+
+      <section class="cmd-peek-thread" aria-label=${t("taskcmd.peekThreadTitle")}>
+        <h4 class="cmd-peek-sec-title">${t("taskcmd.peekThreadTitle")}</h4>
+        <p class="cmd-peek-note">${t("taskcmd.peekThreadNote")}</p>
+        ${error ? html`<${ErrorState} message=${t("taskcmd.peekLoadFailed", cardId)} onRetry=${() => void loadDetail()} />`
+          : !detail ? html`<${Skeleton} lines=${3} />`
+          : !entries.length ? html`<p class="muted cmd-peek-empty">${t("taskcmd.peekThreadEmpty")}</p>`
+          : html`<ol class="cmd-peek-list">${entries.map((e) => {
+            const byPerson = e.by === "person";
+            const byAgent = e.by === "instance";
+            const body = e.type === "comment" ? commentHtml(e.text, mdOpts) : "";
+            return html`<li key=${e.key} class=${`cmd-peek-msg${byPerson ? " by-person" : ""}${e.type === "log" ? " is-log" : ""}`}>
+              <div class="cmd-peek-msg-head">
+                <strong class="cmd-peek-msg-who">${e.who}</strong>
+                ${byAgent ? html`<${AgentTag} />` : null}
+                ${e.type === "log" ? html`<span class="tb-tag tl-kind">${t("taskcmd.peekLogTag")}</span>` : null}
+                ${e.kind === "reject" ? html`<span class="tb-tag st-blocked">${t("taskcard.rejectTag")}</span>` : null}
+                ${e.kind === "approve" ? html`<span class="tb-tag st-done">${t("taskcard.approveTag")}</span>` : null}
+                <span class="muted cmd-peek-msg-time">${relTime(e.at)}</span>
+              </div>
+              ${body ? html`<${MdBody} body=${body} onOpenCard=${(refId) => onSelectCard(refId)} />` : html`<div class="cmd-peek-msg-body">${e.text}</div>`}
+            </li>`;
+          })}</ol>`}
+      </section>
+    </div>
+  </${Dialog}>`;
+}
+
+// ── Main Command View ─────────────────────────────────────────
+
+export function CommandView({ cards, allCards, tick = 0, writable = false, onOpen, reload, searching = false, query = "", onQuery = null, archived = false }) {
+  const { instances, exec, awaiting, chatOwner } = useStore(appStore);
+  useStore(namesStore);
+  const [work, setWork] = useState(null);
+  const [workErr, setWorkErr] = useState(false);
+  const [workRetry, setWorkRetry] = useState(0);
+  const [scope, setScope] = useState("project");
+  const [steerFor, setSteerFor] = useState(null);
+  const [peekId, setPeekId] = useState(null);
+
+  const pendingCards = useRef(new Set());
+  const [busyCards, setBusyCards] = useState(() => new Set());
+  const pendingStops = useRef(new Set());
+  const [stopping, setStopping] = useState(() => new Set());
+
+  useEffect(() => {
+    let live = true;
+    boardApi.work().then(
+      (d) => { if (live) { setWork(Array.isArray(d && d.instances) ? d.instances : []); setWorkErr(false); } },
+      () => { if (live) setWorkErr(true); },
+    );
+    return () => { live = false; };
+  }, [tick, workRetry]);
+
+  const asks = useMemo(() => askCardsOf(cards), [cards]);
+  const lanes = useMemo(() => agentLanesOf({ work, cards, instances, exec, awaiting, scope }), [work, cards, instances, exec, awaiting, scope]);
+  const peekSummary = useMemo(() => {
+    if (!peekId) return null;
+    const direct = (allCards || []).find((c) => c.id === peekId) || (cards || []).find((c) => c.id === peekId);
+    if (direct) return direct;
+    for (const l of lanes) {
+      const hit = l.cards.find((c) => c.id === peekId);
+      if (hit) return hit;
+    }
+    return null;
+  }, [peekId, allCards, cards, lanes]);
+
+  async function runCardAction(card, fn, okKey) {
+    if (pendingCards.current.has(card.id)) return false;
+    pendingCards.current.add(card.id);
+    setBusyCards(new Set(pendingCards.current));
+    try {
+      const r = await fn();
+      if (r) { toast(t(okKey, card.id)); reload(); return true; }
+      return false;
+    } finally {
+      pendingCards.current.delete(card.id);
+      setBusyCards(new Set(pendingCards.current));
+    }
+  }
+
+  const handleReply = (card, text) => runCardAction(card, () => moveCard(card, "claimed", { comment: text }), "tasks.answered");
+  const handleConfirm = (card) => runCardAction(card, () => moveCard(card, "done"), "tasks.confirmed");
+  const handleSendBack = (card) => runCardAction(card, () => moveCard(card, "claimed"), "tasks.sentBack");
+
+  async function handleSteer(name, text) {
+    const r = await steerAgent(name, text);
+    if (r.ok) { toast(t("taskcmd.steerSent", name)); return true; }
+    toast(t("taskcmd.steerFailed", name, r.error || t("tasks.loadFailed")), false);
+    return false;
+  }
+
+  async function handleStop(name) {
+    if (pendingStops.current.has(name)) return;
+    pendingStops.current.add(name);
+    setStopping(new Set(pendingStops.current));
+    try {
+      await stopAgent(name, { chatOwner });
+    } finally {
+      pendingStops.current.delete(name);
+      setStopping(new Set(pendingStops.current));
+    }
+  }
+
+  if (searching && !asks.length && !lanes.length) {
+    return html`<${Empty} icon="tasks" title=${t("tasks.emptyFiltered")} hint=${archived ? undefined : t("tasks.emptyBoardHint")}
+      action=${query.trim() !== "" && onQuery ? html`<button type="button" class="btn" onClick=${() => onQuery("")}>${t("taskview.clearSearch")}</button>` : null} />`;
+  }
+
+  return html`<div class="cmd-view">
+    <section class="cmd-zone cmd-ask-zone" aria-label=${t("taskcmd.askTitle")}>
+      <div class="cmd-sec-head">
+        <h3 class="cmd-sec-title">${t("taskcmd.askTitle")} <span class=${`cmd-cnt${asks.length ? " has-items" : ""}`}>${asks.length}</span></h3>
+        <span class="cmd-sec-hint">${t("taskcmd.askHint")}</span>
+      </div>
+      ${asks.length === 0
+        ? html`<div class="cmd-ask-empty"><${StatusIcon} status="done" size=${14} /><span>${t("taskcmd.askEmpty")}</span></div>`
+        : html`<div class="cmd-ask-grid">${asks.map((c) => html`<${AskCard} key=${c.id} card=${c} writable=${writable} busy=${busyCards.has(c.id)}
+            onReply=${handleReply} onConfirm=${handleConfirm} onSendBack=${handleSendBack} onPeek=${setPeekId} />`)}</div>`}
+    </section>
+
+    <section class="cmd-zone cmd-lanes-zone" aria-label=${t("taskcmd.lanesTitle")}>
+      <div class="cmd-sec-head">
+        <h3 class="cmd-sec-title">${t("taskcmd.lanesTitle")}</h3>
+        <div class="tb-seg cmd-scope-seg" role="group" aria-label=${t("taskcmd.scopeLabel")}>
+          <button type="button" aria-pressed=${scope === "project" ? "true" : "false"} class=${`tb-seg-btn${scope === "project" ? " active" : ""}`}
+            onClick=${() => setScope("project")}>${t("taskcmd.scopeProject")}</button>
+          <button type="button" aria-pressed=${scope === "all" ? "true" : "false"} class=${`tb-seg-btn${scope === "all" ? " active" : ""}`}
+            onClick=${() => setScope("all")}>${t("taskcmd.scopeAll")}</button>
+        </div>
+        <span class="cmd-sec-hint">${t("taskcmd.lanesHint")}</span>
+      </div>
+      ${workErr && !work ? html`<${ErrorState} message=${t("taskcmd.workFailed")} onRetry=${() => setWorkRetry((n) => n + 1)} />`
+        : !work && !lanes.length ? html`<${Skeleton} lines=${4} />`
+        : !lanes.length ? html`<${Empty} icon="team" title=${t("taskcmd.lanesEmpty")} />`
+        : html`<div class="cmd-lanes">${lanes.map((lane) => html`<${AgentLane} key=${lane.unassigned ? "__unassigned" : lane.name}
+            lane=${lane} writable=${writable} steerOpen=${steerFor === lane.name} stopping=${stopping.has(lane.name)}
+            onToggleSteer=${setSteerFor} onSteer=${handleSteer} onStop=${handleStop} onPeek=${setPeekId} />`)}</div>`}
+    </section>
+
+    ${peekId ? html`<${QuickPeekDrawer} cardId=${peekId} cardSummary=${peekSummary} allCards=${allCards} tick=${tick} writable=${writable}
+      stopping=${stopping} onClose=${() => setPeekId(null)} onSelectCard=${setPeekId} onOpenFull=${onOpen}
+      onSteer=${handleSteer} onStop=${handleStop} reload=${reload} />` : null}
+  </div>`;
+}
