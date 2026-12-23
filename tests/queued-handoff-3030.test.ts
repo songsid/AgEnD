@@ -232,6 +232,15 @@ describe("a person's message handed to a busy Claude", () => {
     } finally { info.mockRestore(); }
   });
 
+  it("M-5381: no terminal to write to: the times end there, also for a message that will be sent again and of which nobody is told anything now", () => {
+    const info = vi.spyOn(logger, "info"); info.mockClear();
+    try {
+      for (const [more, outcome] of [[{}, "failed:"], [{ delivery_id: "d1", delivery_attempt: "1" }, "unsent"], [{ handoff_redelivery: "h1", handoff_redeliveries: "1" }, "unsent"]] as const) {
+        info.mockClear(); const h = makeDaemon(scratch("no-terminal"), busyScreen, null); h.daemon.tmux = null; h.daemon.pushChannelMessage("hello", { ...personMeta({ source: "web" }), ...more });
+        expect(stepLines(info), outcome).toEqual([expect.stringContaining(` outcome=${outcome}`)]); expect(h.daemon.deliverySteps.size, outcome).toBe(0); expect(h.events, outcome).toHaveLength(outcome === "failed:" ? 1 : 0);
+      }
+    } finally { info.mockRestore(); }
+  });
   it("M-5381: a web message cancelled while it waits behind another paste: one line, 'cancelled', before and after the notice goes out", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] }); const info = vi.spyOn(logger, "info"); info.mockClear();
     try {

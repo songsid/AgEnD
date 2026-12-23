@@ -10909,6 +10909,7 @@ export class Daemon extends EventEmitter {
       this.logger.warn("Cannot push channel message: tmux not running");
       this.deferDurableDelivery(meta, "target tmux is unavailable");
       this.failUnwrittenHuman(meta, "tmux-unavailable");
+      this.deliverySteps?.queueLeft(steps, false);                // M-5381: that says nothing of one that will be sent again; its times end here all the same
       return;
     }
     // Remember (and persist) the reply target. Only real channel messages have a
