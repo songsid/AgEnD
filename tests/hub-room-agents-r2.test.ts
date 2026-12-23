@@ -1,5 +1,5 @@
 /** R2 production HTTP/SQLite queue with owned inert member links; never starts an agent. */
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import { s3bRig } from "./helpers/hub-s3b-rig.js";
 import { personKeyString } from "../src/hub/identity.js";
@@ -351,4 +351,55 @@ it("keeps a late answer and its unread badge behind the original question's join
   expect((await r!.call(c, "GET", `/hub/v1/rooms/${w.id}/messages`)).text).not.toContain("Earlier question answer");
   expect((await r!.call(c, "GET", "/hub/v1/rooms?v=2")).json.rooms[0].unread).toBe(0);
   expect((await r!.call(w.a, "GET", `/hub/v1/rooms/${w.id}/messages`)).text).toContain("Earlier question answer");
+});
+
+describe("M-5127: re-sends back off and record no repeated allowed checks", () => {
+  const wakeOf = (w: Awaited<ReturnType<typeof world>>) => () => r!.http.receive(r!.frame("agent.state", { exposureId: w.e.id, state: "idle" }, w.link) as never, w.link);
+
+  it("a sent, unanswered question is sent again at 30 s, 60 s, 2 min, 4 min, 8 min — not every 30 s", async () => {
+    const w = await world(); await send(w); await vi.waitFor(() => expect(asks()).toHaveLength(1));
+    const wake = wakeOf(w), at: number[] = [];
+    for (let t = 10; t <= 500; t += 10) {
+      w.advance(10_000); const before = asks().length; await wake();
+      await new Promise(resolve => setTimeout(resolve, 5));
+      if (asks().length > before) at.push(t);
+    }
+    expect(at).toEqual([30, 60, 120, 240, 480]);
+  });
+
+  it("an unchanged re-send pushes no tab update; a rejected one puts the reply back to queued and pushes it (Prism #5753)", async () => {
+    const { HubRoomAgents } = await import("../src/hub/rooms/agents.js");
+    const update = vi.spyOn(HubRoomAgents.prototype as any, "update");
+    try {
+      const w = await world(); await send(w); await vi.waitFor(() => expect(asks()).toHaveLength(1));
+      const reply = () => (r!.db.prepare("SELECT stage FROM hub_room_posts WHERE answer_to IS NOT NULL").get() as { stage: string }).stage;
+      expect(reply()).toBe("working");
+      update.mockClear();
+      w.advance(30_000); await wakeOf(w)(); await vi.waitFor(() => expect(asks()).toHaveLength(2));   // unchanged re-send
+      await new Promise(res => setTimeout(res, 20));
+      expect(update).not.toHaveBeenCalled();
+      r!.setSendFails(true);
+      w.advance(30_000); await wakeOf(w)();                                                          // rejected re-send
+      await vi.waitFor(() => expect(r!.db.prepare("SELECT state FROM hub_room_deliveries").get()).toEqual({ state: "queued" }));
+      expect(reply()).toBe("queued");
+      await vi.waitFor(() => expect(update).toHaveBeenCalled());
+    } finally { r?.setSendFails(false); update.mockRestore(); }
+  });
+
+  it("the first send is checked as before; a re-send is checked as a repeat read (listingRead: no routine allowed rows)", async () => {
+    // What listingRead leaves out, and keeps (denials, holds, a changed resource), is proved in hub-group-message-boundaries.
+    const { HubCore } = await import("../src/hub/http/core.js");
+    const real = HubCore.prototype.groupExposure, seen: boolean[] = [];
+    const spy = vi.spyOn(HubCore.prototype, "groupExposure").mockImplementation(function (this: any, ...args: any[]) {
+      seen.push(args[2]?.listingRead === true);
+      return real.apply(this, args as never);
+    });
+    try {
+      const w = await world(); await send(w); await vi.waitFor(() => expect(asks()).toHaveLength(1));
+      const first = seen.splice(0);
+      expect(first.length).toBeGreaterThan(0); expect(first.every(x => x === false)).toBe(true);
+      w.advance(30_000); await wakeOf(w)(); await vi.waitFor(() => expect(asks()).toHaveLength(2));
+      expect(seen.length).toBeGreaterThan(0); expect(seen.every(x => x === true)).toBe(true);
+    } finally { spy.mockRestore(); }
+  });
 });

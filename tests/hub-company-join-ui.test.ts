@@ -251,6 +251,6 @@ describe("company join UI", () => {
     fetcher(path => path.includes("/browser?") ? { ok: true, state: "pending", label: "Fleet A", outerDeadline: Date.now() + 600_000 } : { ok: false, code: "offer-pending" });
     const p = await mount(hub.HubCompanyJoinPage, { session: { login: "carol", csrf: "csrf" } }, "https://hub.example.test/ui/hub?join=" + id);
     fire(button(p, "Connect as carol"), "click"); await settle(12);
-    expect(p.root.textContent).toContain("Another connection with a pairing code is still in progress for you. Finish or stop it on the Hub first.");
+    expect(p.root.textContent).toContain("Another connection is still in progress for you, such as a pairing code from your administrator. Finish it, or wait for it to end by itself within 10 minutes, then try again.");
   });
 });

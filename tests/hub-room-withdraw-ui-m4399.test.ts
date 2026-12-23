@@ -310,6 +310,18 @@ it("PR3 (leader copy PASS): someone else's withdrawn question keeps \"the person
   expect(theirs.map((m: any) => m.text)).toEqual(["Bob 的", "提問的人已撤回"]);
 });
 
+it("M-5127 (leader copy): withdrawn by someone other than its asker, the line is neutral for everyone, the asker too", async () => {
+  const ask = { total: 1, answered: 0, working: 0, later: 0, withdrawn: 1, reason: "withdrawn", withdrawnBy: "other" };
+  const a = { id: "a", roomId: "r", at: 2, author: agent, text: "", mentions: [], answerTo: "q", stage: "not-answered", reasonCode: "asker-withdrawn" };
+  for (const [lang, word] of [["en", "This question was withdrawn."], ["zh-TW", "這個問題已撤回。"]] as const) {
+    const { thread } = await load(lang);
+    for (const author of [me, other]) {
+      const view = thread.toThreadMessages([{ id: "q", roomId: "r", at: 1, author, text: "Q", mentions: ["notes"], ask }, a], { meId: "me", ids: new Map() });
+      expect(view.find((m: any) => m.progressOf === "q")?.text).toBe(word);
+    }
+  }
+});
+
 it("M-4460 offers withdrawal on an uncertain direct question and keeps its text", async () => {
   const { thread } = await load();
   const rows = [{ id: "q", roomId: "r", at: 1, author: me, text: "Keep this", mentions: [], stage: "not-answered", receiptStage: "uncertain" }];

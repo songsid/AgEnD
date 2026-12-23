@@ -100,7 +100,7 @@ AgEnD 2.5 is about doing more in one chat while keeping your work safe. You can 
 
 - **Shorter instructions.** AgEnD's added text for Claude Code, Codex and Antigravity agents is about a third shorter, with the same rules said once each. Antigravity agents also warn in their Settings tab and at startup when their instructions pass the 24,000 bytes Antigravity reads, or when several share one working directory.
 - **Trust prompts.** Claude Code's **Trust this repository?** is answered for a folder inside a git repository; a question that would trust your home folder or every worktree still waits for you. Claude Code 2.1.353's folder trust question is recognised again. Muse Code 1.5.1's **Trust this host?** now waits for you in the agent's terminal.
-- **Install / update CLI** offers Kiro CLI 3.13.0, Grok 1.0.116, Antigravity 1.6.1 (also on Windows) and OpenCode 2.6.6.
+- **Install / update CLI** offers Kiro CLI 3.13.0, Grok 1.0.116, Antigravity 1.6.2 (also on Windows) and OpenCode 2.6.7.
 - **OpenCode 2** tells the agent why AgEnD declined a dangerous command, and Needs you reads **Dangerous command held: review it**.
 - **Claude permission prompts and long dangerous commands.** For a Claude agent set to ask before acting, questions about files outside its folder now reach you in Needs you and in the agent's chat. A dangerous command too long for Claude Code's confirmation card is now answered No like other dangerous commands, or kept for you when AgEnD can't tell what the card is.
 - **More agents pick up interrupted work after a restart.** AgEnD can remind Codex, Muse, OpenCode, Grok and Kiro agents about unfinished tasks when it confirms the same session resumed. Antigravity agents receive the reminder only for an unfinished task card still assigned to them.
@@ -140,7 +140,7 @@ AgEnD 2.5 is about doing more in one chat while keeping your work safe. You can 
 There's no **Go back** from 2.4.x to 2.5, so going back means restoring the backup you took before upgrading.
 
 1. Stop the Fleet (and the Hub, if you run one).
-2. Reinstall the 2.4 version you came from, for example `npm install -g @songsid/agend@2.4.6`.
+2. Reinstall the 2.4 version you came from, for example `npm install -g --allow-scripts=@songsid/agend @songsid/agend@2.4.6`.
 3. Put your `~/.agend` backup back. A Hub host must restore its backup too: 2.4.x refuses the 2.5 Hub database.
 4. Start the Fleet, and enter again any secrets you added or changed since the upgrade.
 

@@ -192,6 +192,8 @@ const CROSS_INSTANCE_TOOLS = new Set(["hub_owner_note", "hub_policy", "hub_offer
 const SCHEDULE_TOOLS = new Set(["create_schedule", "list_schedules", "update_schedule", "delete_schedule"]);
 const DECISION_TOOLS = new Set(["post_decision", "list_decisions", "update_decision"]);
 const TASK_TOOL = "task";
+/** M-5063: how often a delivery still waiting for the pane to read idle says so (and why). */
+const DELIVERY_HELD_LOG_MS = 60_000;
 // Tools whose success proves the agent performed an outbound action this turn.
 // While any of these succeeded, a dead-MCP proxy reply would duplicate output.
 const TURN_OUTBOUND_TOOLS = new Set([
@@ -2126,6 +2128,8 @@ export class Daemon extends EventEmitter {
   private queuedHandoffStore: QueuedHandoffStore | null = null;
   /** M-4446: people's messages in the paste queue not yet written; a stop keeps the unwritten ones for the next CLI. */
   private readonly unwrittenHumans = new Set<{ content: string; meta: Record<string, string>; verdict?: DeliveryVerdict; kept: boolean }>();
+  /** M-5142: set by the lifecycle — a fresh receipt preparation for a kept, never-written message this CLI sends. */
+  humanReceiptRedelivery?: (request: { receiptId: string; content: string; meta: Record<string, string> }) => string | null;
   private cancelledHumans: Array<{ chatId: string; messageId: string; threadId?: string }> = [];
   private cancelledHumansTimer: ReturnType<typeof setTimeout> | null = null;
   private firstDeliveryDelay = new FirstDeliveryDelay();
@@ -2764,8 +2768,11 @@ export class Daemon extends EventEmitter {
     const next: QueuedHandoff = { ...entry, holder, redeliveries: entry.redeliveries + 1 };
     try { this.handoffStore().put(next); }
     catch (err) { this.logger.warn({ err, handoff: entry.id }, "Could not update a queued hand-off record; not redelivered now"); return "skipped"; }
-    // Never a fresh receipt: the person's receipt was settled by the first write.
-    const { human_receipt_id: _r, human_owner_key: _o, human_daemon_owner: _d, human_wire_sha256: _w, ...meta } = entry.meta;
+    // Never a fresh receipt: the person's receipt was settled by the first write. #5738: nor the old CLI's one-time prepare
+    // token (a message held before its first write still carries it): this daemon has no such preparation, and the write
+    // would throw "Human delivery preparation is unavailable" and drop the message (MSG-3 in the #5738 rig).
+    const { human_receipt_id: _r, human_owner_key: _o, human_daemon_owner: _d, human_wire_sha256: _w, human_prepare_token: _t, ...meta } = entry.meta;
+    if (_t !== undefined) this.logger.info({ handoff: entry.id }, "Kept message sent again without the previous CLI's one-time prepare token (held before its first write)");
     this.pushChannelMessage(entry.content, { ...meta, handoff_redelivery: entry.id,
       handoff_redeliveries: String(next.redeliveries), handoff_holder: next.holder, signin_held_at: String(firstAt) }, undefined, epoch);
     return "redelivered";
@@ -3911,8 +3918,10 @@ export class Daemon extends EventEmitter {
       try { this.handoffStore().put(next); }
       catch (err) { this.logger.warn({ err, handoff: entry.id }, "Could not update a queued hand-off record; not redelivered now"); continue; }
       redelivered++;
-      // The person's receipt was settled by the first write: the redelivery carries its marker, not its receipt binding.
-      const { human_receipt_id: _r, human_owner_key: _o, human_daemon_owner: _d, human_wire_sha256: _w, ...meta } = entry.meta;
+      // The person's receipt was settled by the first write: the redelivery carries its marker, not its receipt binding,
+      // nor the gone CLI's one-time prepare token (#5738).
+      const { human_receipt_id: _r, human_owner_key: _o, human_daemon_owner: _d, human_wire_sha256: _w, human_prepare_token: _t, ...meta } = entry.meta;
+      if (_t !== undefined) this.logger.info({ handoff: entry.id }, "Queued hand-off sent again without the previous CLI's one-time prepare token");
       this.pushChannelMessage(entry.content, { ...meta, handoff_redelivery: entry.id,
         handoff_redeliveries: String(next.redeliveries), handoff_holder: next.holder }, undefined, epoch);
     }
@@ -4318,7 +4327,7 @@ export class Daemon extends EventEmitter {
         const acquired = await this.nativePaneLifecycle.acquire(() => {
           this.startupAdmission?.(); if (this.startupAborted) throw Error("Native launch was superseded");
         });
-        this.tmux = acquired.pane; this.nativeTranscriptSource = acquired.source; nativeDisposition = acquired.disposition;
+        this.tmux = acquired.pane; this.nativeTranscriptSource = acquired.source; nativeDisposition = acquired.disposition; this.applyComposerFaint();
         this.lastSpawnAt = Date.now(); this.setProcessStatus("running");
         this.bindInstanceStateOutputListener(this.tmux.getWindowId()); this.saveSessionId();
         // New/resumed native processes can still be painting their first frame. Keep deliveries behind the same
@@ -4357,6 +4366,7 @@ export class Daemon extends EventEmitter {
       resolveTmuxLogicalSize(this.config.terminal),
       this.controlClient,
     );
+    this.applyComposerFaint();
 
     // M-2457 §6 rule 3: a window-id 2.3 wrote names a window of the SYSTEM tmux's default server.
     // That window is proven ours, checkpointed and closed (or this instance is held) — and the id is dropped, as it
@@ -5736,7 +5746,9 @@ export class Daemon extends EventEmitter {
               const keyScreen = this.nativePaneLifecycle || proofKey ? await pollTmux.capturePane() : currentPane;
               if (stale() || !Daemon.dialogMatches(dialog, keyScreen)) return;
               let sent = false;
-              if (SPECIAL_KEYS.has(key)) {
+              if (key === "BSpace") {
+                sent = await pollTmux.deleteBackward(1);   // M-5354
+              } else if (SPECIAL_KEYS.has(key)) {
                 sent = await (this.nativePaneLifecycle ? pollTmux.sendSpecialKey(key as "Enter" | "Escape" | "Up" | "Down" | "Right" | "Left", undefined, { kind: "dialog", screen: keyScreen }) : pollTmux.sendSpecialKey(key as "Enter" | "Escape" | "Up" | "Down" | "Right" | "Left"));
               } else if (dialog.literalKeys) {
                 sent = await (this.nativePaneLifecycle ? pollTmux.sendKeys(key, { kind: "dialog", screen: keyScreen }) : pollTmux.sendKeys(key)); // typed, no Enter (#2872)
@@ -6049,6 +6061,11 @@ export class Daemon extends EventEmitter {
         // M-4293: a ready prompt is no repair for a CLI whose sign-in ended (Claude's own record): it still holds.
         if (!this.claudeSignInLostIssue()) this.authFailureUnresolved = false;
         this.clearErrorRecoveryGate();
+        // #5737: nor is it a recovery to announce. The hold ends with a new CLI (after the sign-in) or an answer.
+        if (this.claudeSignInLostIssue()) {
+          this.logger.info({ downtime_s: downtime }, "PTY prompt is back, but the sign-in hold still holds — no recovery announced");
+          return;
+        }
         this.logger.info({ downtime_s: downtime }, "PTY error recovered — agent is ready again");
         this.emit("pty_recovered", { name: this.name, downtime_s: downtime });
         return;
@@ -7620,6 +7637,7 @@ export class Daemon extends EventEmitter {
         released(); abandonHub(); this.noteInputsSettled();
         this.deferDurableDelivery(meta, `target wake failed before pane submission: ${(err as Error).message}`);
         this.logger.error({ err: (err as Error).message }, "Wake failed for inbound delivery");
+        this.failUnwrittenHuman(meta, "wake-failed");
       });
     } else if (msg.type === "raw_paste") {
       this.handleRawPasteIpcMessage(msg);
@@ -7867,6 +7885,18 @@ export class Daemon extends EventEmitter {
       || !!this.pauseWakeTransition && (this.pauseWakeState === "pausing" || this.pauseWakeState === "waking");
   }
 
+  /**
+   * M-5324: paused, with no work to interrupt and no pause or wake under way. The idle checks ask this, because a pause leaves
+   * `processStatus` at "running" (it ends the CLI itself and turns the health check off, so nothing reports the exit).
+   * After a pause the CLI is proven gone. After a failed wake one may still be there, but it never became ready and was
+   * given no input. A wake waiting for a credential change to end (`wakesHeld`) is under way, though the state still says "paused".
+   */
+  get isAsleep(): boolean {
+    return this.pauseWakeState === "paused" && !this.hasPendingPauseWake && !this.wakesHeld;
+  }
+  /** Wakes waiting in wake() for claudeCredentialWakeHold. Not part of hasPendingPauseWake: waitForPauseWakeTransition has no promise of theirs to await. */
+  private wakesHeld = 0;
+
   /** Settle pane admission as well as the published pause/wake transition. */
   async waitForPauseWakeTransition(): Promise<void> {
     while (this.hasPendingPauseWake) {
@@ -7897,7 +7927,11 @@ export class Daemon extends EventEmitter {
       throw Error(t("opencode2.wake_limit"));
     }
     // M-4315: a credential change holds this paused agent's wake until it ends; the spawn then reads what it left.
-    if (this.claudeCredentialWakeHold) { await this.claudeCredentialWakeHold; return this.wake(timeoutMs, reason); }
+    if (this.claudeCredentialWakeHold) {
+      this.wakesHeld++;
+      try { await this.claudeCredentialWakeHold; } finally { this.wakesHeld--; }
+      return this.wake(timeoutMs, reason);
+    }
 
     const startedAt = performance.now();
     this.pauseWakeState = "waking";
@@ -10278,8 +10312,10 @@ export class Daemon extends EventEmitter {
   }
 
   /**
-   * M-4446: an unwritten record, sent once by this CLI through the ordinary queue. Never a fresh receipt (the first
-   * process settled it). Past the redelivery limit it is not sent again: its person is told.
+   * M-4446: an unwritten record, sent once by this CLI through the ordinary queue. Never a fresh receipt, and never the
+   * gone CLI's binding or one-time prepare token. M-5142: the same receipt gets a fresh preparation on this daemon
+   * (humanReceiptRedelivery), so the write that really happens settles it once; without one it goes as before. Past the
+   * redelivery limit it is not sent again: its person is told.
    */
   private redeliverUnwritten(entry: QueuedHandoff, holder: string, epoch: number): "redelivered" | "unsent" | "skipped" {
     let current: QueuedHandoff | undefined;
@@ -10294,9 +10330,18 @@ export class Daemon extends EventEmitter {
     const next: QueuedHandoff = { ...entry, holder, redeliveries: entry.redeliveries + 1 };
     try { this.handoffStore().put(next); }
     catch (err) { this.logger.warn({ err, handoff: entry.id }, "Could not update a kept message record; not sent now"); return "skipped"; }
-    const { human_receipt_id: _r, human_owner_key: _o, human_daemon_owner: _d, human_wire_sha256: _w, human_prepare_token: _t, ...meta } = entry.meta;
-    this.pushChannelMessage(entry.content, { ...meta, handoff_redelivery: entry.id,
-      handoff_redeliveries: String(next.redeliveries), handoff_holder: holder }, undefined, epoch);
+    const { human_receipt_id: receiptId, human_owner_key: _o, human_daemon_owner: _d, human_wire_sha256: _w,
+      human_prepare_token: _t, human_wire_dialect: _x, ...meta } = entry.meta;
+    const redelivery = { ...meta, handoff_redelivery: entry.id, handoff_redeliveries: String(next.redeliveries), handoff_holder: holder };
+    // The record on file is this message's proof that no writer pasted it (it goes in the paste's own tick): its receipt
+    // may move to this CLI's write, whichever earlier writer it was bound to (rebindUnwrittenHumanReceipt).
+    let token: string | null = null;
+    if (receiptId) {
+      try { token = this.humanReceiptRedelivery?.({ receiptId, content: entry.content, meta: { ...redelivery, human_receipt_id: receiptId } }) ?? null; }
+      catch (err) { this.logger.warn({ err, handoff: entry.id }, "Could not prepare a kept message's receipt; sent without it"); }
+    }
+    this.pushChannelMessage(entry.content, token ? { ...redelivery, human_receipt_id: receiptId!, human_prepare_token: token } : redelivery,
+      undefined, epoch);
     return "redelivered";
   }
 
@@ -10313,6 +10358,21 @@ export class Daemon extends EventEmitter {
   }
 
   /** M-4446: people's messages a stop could not carry to the next CLI: marked ❌, and their person told at once. */
+  /**
+   * M-5132: a person's channel or web message this daemon ended without writing it, with no ❌ sent for it, is told
+   * failed (❌ on the platform; the web's ! with Retry), never left at ⏳ / ◷. Agents' messages and durable rows keep
+   * their own retry (#826), and a redelivery its record still owns. Logged with the exit (never the text), so the next
+   * report shows which way it ended.
+   */
+  private failUnwrittenHuman(meta: Record<string, string>, exit: string): void {
+    if (meta.from_instance || meta.delivery_id || meta.handoff_redelivery) return;
+    const status = channelStatus(meta);
+    if (!status) return;
+    this.logger.warn({ instance: this.name, kind: meta.source === "web" ? "web" : "channel", exit, messageId: status.messageId },
+      "A person's message ended without reaching the CLI — reported failed");
+    this.emit("message_failed", { ...status, phase: "not-written", proof: exit });
+  }
+
   private tellUnsentHumans(metas: Array<Record<string, string>>): void {
     const messages = metas.map(m => channelStatus(m)).filter((s): s is DeliveryStatus => !!s)
       .map(s => ({ chatId: s.chatId, messageId: s.messageId, ...(s.threadId ? { threadId: s.threadId } : {}) }));
@@ -10326,7 +10386,8 @@ export class Daemon extends EventEmitter {
    * message with no chat to mark has nowhere to say it.
    */
   private noteCancelledHuman(meta: Record<string, string>): void {
-    if (meta.from_instance || meta.delivery_id || !meta.chat_id || !meta.message_id) return;
+    // M-5132: a web message has no platform chat on a web-only fleet; it is marked by its message id (channelStatus).
+    if (meta.from_instance || meta.delivery_id || (!meta.chat_id && meta.source !== "web") || !meta.message_id) return;
     // M-4446 (Fable #5184 P2): a redelivery a stop dropped is no cancel while its record is still on file: the next CLI
     // sends it. Its record gone (a paste was attempted, or the store cannot be read), the person is told as before.
     if (meta.handoff_redelivery && this.deliveryWritesStopping && this.redeliveryOnFile(meta.handoff_redelivery)) return;
@@ -10639,6 +10700,7 @@ export class Daemon extends EventEmitter {
     if (!this.tmux) {
       this.logger.warn("Cannot push channel message: tmux not running");
       this.deferDurableDelivery(meta, "target tmux is unavailable");
+      this.failUnwrittenHuman(meta, "tmux-unavailable");
       return;
     }
     // Remember (and persist) the reply target. Only real channel messages have a
@@ -10808,6 +10870,12 @@ export class Daemon extends EventEmitter {
           this.finishDurableDelivery(durable, "uncertain", `${verdict.phase ?? "post-submit"}:${verdict.proof ?? "unproven"}`, verdict);
         } else {
           this.abortDurableDelivery(durable, "delivery did not reach pane submission");
+          // M-5132: a person's message that ended here was never written and no ❌ was sent for it (a fenced write, a
+          // storm stop, a pane that never took it): told failed, never left at ⏳ / ◷. A cancel (the epoch moved) is
+          // told below; one kept across a stop is sent by the next CLI (M-4446).
+          if (!durable && !unwritten?.kept && !verdict.keptAcrossStop && this.isDeliveryEpochCurrent(deliveryEpoch)) {
+            this.failUnwrittenHuman(meta, `${verdict.phase ?? "delivery"}:${verdict.proof ?? "not-written"}`);
+          }
         }
       } catch (err) {
         // The verdict goes along: a write that started and then threw is still a hand-off the CLI may consume (#1201).
@@ -13007,12 +13075,51 @@ export class Daemon extends EventEmitter {
   private waitForPaneIdleForDelivery(windowId: string, timeoutMs: number | undefined, stop: () => Promise<boolean>): Promise<boolean | "stopped">;
   private waitForPaneIdleForDelivery(windowId: string, timeoutMs = 30 * 60_000, stop?: () => Promise<boolean>): Promise<boolean | "stopped"> {
     if (!this.controlClient) return Promise.resolve(true);
-    if (stop) return this.waitForPaneIdleOrStop(windowId, timeoutMs, stop);
-    if (!this.canTrustRedrawIdleState()) {
-      return this.controlClient.waitUntilIdle(windowId, timeoutMs);
-    }
+    // M-5063: a delivery that waits here says why, once a minute, rather than holding every message behind it silently
+    // (gflow, 12-22: 12 minutes, nothing logged). The order of the readings is unchanged.
+    if (stop) return this.withHeldDeliveryLog(windowId, this.waitForPaneIdleOrStop(windowId, timeoutMs, stop));
+    if (!this.canTrustRedrawIdleState()) return this.withHeldDeliveryLog(windowId, this.controlClient.waitUntilIdle(windowId, timeoutMs));
     if (this.isPaneIdleForDelivery(windowId)) return Promise.resolve(true);
+    return this.withHeldDeliveryLog(windowId, this.pollPaneIdleForDelivery(windowId, timeoutMs));
+  }
 
+  /**
+   * M-5063: what the readiness wait sees, for the held-delivery log: the tmux silence reading, whether the state
+   * machine's idle is trusted (and what it says), and how old the pane's last output and that idle observation are.
+   */
+  private deliveryIdleReading(windowId: string): Record<string, unknown> {
+    const control = this.controlClient, now = Date.now();
+    const lastOutputAt = control?.getLastOutputAt(windowId);
+    const observedAt = this.instanceStateMachine?.snapshot().observedAt;
+    const resetAt = control?.getObservationResetAt();
+    return {
+      silent: control ? control.isIdle(windowId) : null,
+      trusted: this.canTrustRedrawIdleState(),
+      state: this.instanceState,
+      lastOutputAgoMs: lastOutputAt === undefined ? null : now - lastOutputAt,
+      idleObservedAgoMs: observedAt === undefined ? null : now - observedAt,
+      observationResetAgoMs: resetAt === undefined ? null : now - resetAt,
+      queued: this.pasteQueueDepth,
+    };
+  }
+
+  /** M-5063: the pane leaves this backend's faint input-box text (a prompt suggestion) out of its plain captures. */
+  private applyComposerFaint(): void {
+    this.tmux?.setComposerFaint?.(this.backend?.composerFaint?.() ?? null);
+  }
+
+  /** M-5063: log the held readiness wait every DELIVERY_HELD_LOG_MS until `wait` settles; the result passes through. */
+  private withHeldDeliveryLog<T>(windowId: string, wait: Promise<T>): Promise<T> {
+    const started = Date.now();
+    const log = setInterval(() => {
+      this.logger.warn({ waitedMs: Date.now() - started, ...this.deliveryIdleReading(windowId) },
+        "Delivery waiting for the pane to read idle");
+    }, DELIVERY_HELD_LOG_MS);
+    log.unref?.();
+    return wait.finally(() => clearInterval(log));
+  }
+
+  private pollPaneIdleForDelivery(windowId: string, timeoutMs: number): Promise<boolean> {
     return new Promise(resolve => {
       const check = setInterval(() => {
         if (!this.isPaneIdleForDelivery(windowId)) return;
@@ -13205,14 +13312,16 @@ export class Daemon extends EventEmitter {
       // paste and this Enter would take the key as its answer. Read the pane once more: such a dialog withholds the
       // Enter (the caller keeps the delivery uncertain → Needs-you; the dialog scanner parks it for a person). Nothing
       // else is judged — an unknown or unreadable screen sends: #2958's composer proof (decision f57474aa) is NOT back.
-      // Only a caller that can hold asks (onInputHeld); a native pane read its own screen above, every round.
-      if (!native && (onInputHeld || acceptsDraft) && !linuxDialogRead) {
+      // A native pane read its own screen above, every round.
+      // M-5231: every Enter asks, a recovery or defensive one too: the turn this delivery started can put up an approval
+      // before that Enter, which would approve it. A caller that cannot hold is stopped only by a dialog that blocks delivery.
+      if (!native && !linuxDialogRead) {
         linuxDialogRead = true;
         let finalPane: string | null = null;
         try { finalPane = await tmux!.capturePane(); } catch { finalPane = null; }
         if (!current()) return false;
         let dialog: string | undefined;
-        try { dialog = finalPane === null ? undefined : (this.backend?.getRuntimeDialogs?.() ?? []).find(d => Daemon.dialogMatches(d, finalPane!))?.description; } catch { dialog = undefined; }
+        try { dialog = finalPane === null ? undefined : (this.backend?.getRuntimeDialogs?.() ?? []).find(d => (onInputHeld || acceptsDraft || d.blocksDelivery || d.holdOnly) && Daemon.dialogMatches(d, finalPane!))?.description; } catch { dialog = undefined; }
         if (dialog !== undefined) {
           onInputHeld?.("dialog");
           this.logger.warn({ phase, dialog }, "A dialog is on the pane; the delivery's Enter is withheld (it would answer it)");
@@ -13848,7 +13957,7 @@ export class Daemon extends EventEmitter {
         if (verdict.handoff && !verdict.trackHandoff?.id) this.dropQueuedHandoff(verdict);
         verdict.handoff = undefined;
         verdict.roomInputQueued = false;
-        if (windowId && this.controlClient && !(await this.controlClient.waitUntilIdle(windowId))) {
+        if (windowId && this.controlClient && !(await this.withHeldDeliveryLog(windowId, this.controlClient.waitUntilIdle(windowId)))) {
           verdict.phase = "native-queue-idle-wait";
           verdict.proof = "idle-wait-failed";
           return false;
@@ -14812,6 +14921,7 @@ export class Daemon extends EventEmitter {
         resolveTmuxLogicalSize(this.config.terminal),
         this.controlClient,
       );
+      this.applyComposerFaint();
       const recoveredTmux = this.tmux;
       this.writeWindowId(match.id);
       // The window we were talking to is gone; leaving it registered means the

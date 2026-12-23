@@ -120,6 +120,15 @@ describe("read-only resource inventory", () => {
     expect(report.workspaces.flatMap(row => row.names).sort()).toEqual(names.sort());
   });
 
+  it("M-5292: an ignored `channel` beside an empty `channels` is no primary connection for a legacy Classic name", async () => {
+    const dir = root();
+    config(dir, { instances: {}, channel: { id: "old", type: "telegram" }, channels: [] });
+    writeFileSync(join(dir, "classicBot.yaml"), yaml.dump({ channels: { "1234": { name: "Room", adapterId: "old" } } }));
+    for (const name of ["classic-room-1234-old", "classic-room-1234"]) instance(dir, name);
+    const report = await collectResourceReport(dir, probe);
+    expect(report.orphans?.map(row => row.names[0])).toEqual(["classic-room-1234"]);
+  });
+
   it("lists only unregistered real instance directories, without following links or touching sources", async () => {
     const dir = root(); config(dir, { instances: { current: {} } });
     for (const name of ["current", "retired"]) instance(dir, name);

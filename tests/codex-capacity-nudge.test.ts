@@ -464,7 +464,7 @@ describe("the daemon's continue nudge", () => {
       await r.poll(700);                                     // the paste and the Enter (after its 500 ms settle) complete; no poll is due yet
       expect(r.sent).toEqual(["Continue only if the last request is unfinished; if it is done, reply that it is done."]);
       expect(r.enters.count).toBe(1);
-      expect(r.screen.reads).toBe(holdAt);                   // the primitive's capture was the only picture it took
+      expect(r.screen.reads).toBe(holdAt + 1);               // the primitive's one capture, then the Enter's look for a dialog (M-5231)
     });
 
     it("the RETRY Enter (the first one was not seen to submit) is guarded too", async () => {

@@ -118,8 +118,12 @@ export class OpenCodeBackend implements CliBackend {
     await probeOpencodeAutoSupport(this.binaryPath);
   }
 
+  /** M-5231: this launch skips permission prompts. False until a launch says so: an unknown launch never auto-approves. */
+  private skipsPermissions = false;
+
   buildCommand(config: CliBackendConfig): string {
     this.checkAdmittedBinary();
+    this.skipsPermissions = config.skipPermissions !== false;
     // Use per-instance config via OPENCODE_CONFIG env (set in writeConfig)
     let cmd = this.binaryPath;
     // Every other backend runs with its skip-permissions switch; OpenCode asks before it touches a
@@ -367,6 +371,17 @@ export class OpenCodeBackend implements CliBackend {
     // Right+Enter = "Allow always", an implicit and wider grant.) Both are structural, not a
     // viewport grep: a transcript that quotes the prompt has the idle prompt below it and is not
     // answered, and while a real one is up the pane takes no delivery and is not "stuck".
+    // M-5231 (decision e836a515): that net is for a launch that skips prompts. In manual mode, or when the launch is
+    // unknown, both pages wait for a person. No buttons: the pane's text doesn't show which choice is highlighted.
+    if (!this.skipsPermissions) {
+      const held = { keys: [], holdOnly: true, blocksDelivery: true, inputBlocked: true, interactionKind: "permission" } as const;
+      return [
+        { ...held, keys: [], pattern: /Permission required/i, isActive: opencodePermissionPromptActive, requestIdentity: opencodePermissionRequest,
+          description: "OpenCode is asking for permission — waiting for a person" },
+        { ...held, keys: [], pattern: /Always allow/i, isActive: opencodeAlwaysConfirmActive, requestIdentity: opencodeAlwaysRequest,
+          description: "OpenCode 'Always allow' confirmation — waiting for a person" },
+      ];
+    }
     return [
       {
         pattern: /Permission required/i,

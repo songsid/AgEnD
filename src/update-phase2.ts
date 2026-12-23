@@ -41,6 +41,8 @@ export interface Phase2Input {
   service: OwnedService | null;
   /** The running (old) install's CLI entry, `<package>/dist/cli.js`: the kit's runner is bundled beside it. */
   cliEntry: string;
+  /** M-5314: a person started it (typed, Update now, /update now): it doesn't wait for working agents. False: an idle or automatic one. */
+  manual: boolean;
 }
 
 export interface Phase2Env {
@@ -55,6 +57,10 @@ export interface Phase2Env {
   installEnv: Omit<InstallHandEnv, "readFile">;
   /** §4.4's writers proof, with this updater exempt. */
   proveWritersGone(): { ok: true } | { ok: false; reason: string };
+  /** M-5321: why the service's stop would be for nothing (a program outside it uses the home); null: nothing is. */
+  outsidePrograms?(unit: string, fleetPid: number): string | null;
+  /** M-5321: the update goes ahead: called once, just before the running fleet is asked to hold its agents. */
+  beforeHold?(): void;
   /** Abandon's hand-back wait (bounded) until `done()`. */
   waitHandedBack(done: () => boolean): boolean;
   takeLease?: Parameters<typeof drainHand>[2];
@@ -87,8 +93,11 @@ export interface Phase2Env {
 }
 
 export type Phase2Result =
-  /** `terminal`: an open or unresolved attempt stands in the way — the caller stops; no other updater may run either. */
-  | { ran: false; reason: string; terminal?: true }
+  /**
+   * `terminal`: an open or unresolved attempt stands in the way — the caller stops; no other updater may run either.
+   * `refused`: the person has something to do first, and no other updater may go on instead.
+   */
+  | { ran: false; reason: string; terminal?: true; refused?: true }
   | { ran: true; result: UpdateResult; refresh?: RefreshOutcome };
 
 export function runTransactionUpdate(i: Phase2Input, x: Phase2Env): Phase2Result {
@@ -142,6 +151,8 @@ export function runTransactionUpdate(i: Phase2Input, x: Phase2Env): Phase2Result
     if (!now.ownership.ok) return { ran: false, reason: `the install can't be proven: ${now.ownership.reason}` };
     if (now.tuple.state !== "complete") return { ran: false, reason: `the installed AgEnD can't be read whole: ${now.tuple.reason}` };
     const ownership = now.ownership.value, old = now.tuple.tuple;
+    const inUse = i.service && oldFleet ? x.outsidePrograms?.(i.service.unit, oldFleet.pid) ?? null : null;
+    if (inUse) return { ran: false, reason: inUse, refused: true };
     // 2. The attempt, with that fleet as generation `old`.
     const opened = openAttempt(i.home, { id, kind: "update", updater: x.self, from: { name: i.target.name, version: old.version, integrity: old.integrity },
       to: { name: i.target.name, version: i.target.version, integrity: null }, extra: openingIdentity(ownership, old, oldFleet, x.date()) }, io);
@@ -157,7 +168,7 @@ export function runTransactionUpdate(i: Phase2Input, x: Phase2Env): Phase2Result
       // A detached fleet starts as the transaction proved it: the live tuple's Node and entry (Fable part 5 F1).
       manager: updaterManager(i.home, i.service, () => { const t = live().tuple; return t.state === "complete" ? [t.tuple.interpreter, t.tuple.entry] : null; }, x.host),
       waitTakeover: waitTakeover(i.home, x.host),
-      barrier: a => { const b = barrierHand(i.home, oldFleet, mailbox)(a); if (b.ok) x.progress?.("stopping"); return b; },
+      barrier: a => { x.beforeHold?.(); const b = barrierHand(i.home, oldFleet, { ...mailbox, manual: i.manual })(a); if (b.ok) x.progress?.("stopping"); return b; },
       drain: drainHand(i.home, l => { lease = l; }, x.takeLease),
       kit: kitSources(i.cliEntry, x.host),
       beforeInstall: () => {
@@ -295,6 +306,8 @@ export function runGoBackUpdate(i: GoBackInput, x: Phase2Env & {
     // (a detached update's retained entry has no unit preimage for a service attached since). Refused before anything stops.
     const changed = ownershipDiff(identity.ownership, ownership);
     if (changed.length) return { ran: false, reason: `the install changed since that update (${changed.join(", ")})` };
+    const inUse = i.service && oldFleet ? x.outsidePrograms?.(i.service.unit, oldFleet.pid) ?? null : null;
+    if (inUse) return { ran: false, reason: inUse };
     const claimed = x.claimProgress?.() ?? null;
     if (claimed !== null) return { ran: false, reason: claimed };
     // S-329 (Prism #4897 P2-1): which attempt is this web Go back's, recorded by this code (the newer version's) before it
@@ -311,7 +324,7 @@ export function runGoBackUpdate(i: GoBackInput, x: Phase2Env & {
       plistArgs: plistProgramArguments,
       manager: updaterManager(i.home, i.service, () => { const t = live().tuple; return t.state === "complete" ? [t.tuple.interpreter, t.tuple.entry] : null; }, x.host),
       waitTakeover: waitTakeover(i.home, x.host),
-      barrier: a => { const b = barrierHand(i.home, oldFleet, mailbox)(a); if (b.ok) x.progress?.("stopping"); return b; },
+      barrier: a => { x.beforeHold?.(); const b = barrierHand(i.home, oldFleet, { ...mailbox, manual: true })(a); if (b.ok) x.progress?.("stopping"); return b; },
       drain: drainHand(i.home, l => { lease = l; }, x.takeLease),
       kit: kitSources(i.cliEntry, x.host),
       live,

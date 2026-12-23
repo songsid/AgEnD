@@ -79,6 +79,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { createReadStream, createWriteStream, existsSync, readFileSync, closeSync, constants as fsConstants } from "node:fs";
 import { open as openFile } from "node:fs/promises";
 import { servedAssets } from "./auth-api.js";
+import { statusFrameFor, statusRevision, streamTakesChanges } from "./web-status-changes.js";
 import { assetIntact, assetsUnchanged, assetVersion, assetVersionMark, answerStaleAsset, buildModuleGraph, staticClosure, versionShell, IMMUTABLE_PRIVATE, type ModuleGraph } from "./web-asset-version.js";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -509,7 +510,9 @@ export function broadcastSseEvent(
       }
       const project = streamContactProjection.get(client);
       const shown = project ? project(event, data) : webPromptDelivery(data) ? undefined : data;
-      if (shown !== undefined) client.write(shown === data ? payload : sseFrame(event, shown, id));
+      // M-5149: a stream that takes the status as changes gets what moved since its last frame.
+      const status = event === "status" && shown === data ? statusFrameFor(client, data) : null;
+      if (shown !== undefined) client.write(status ?? (shown === data ? payload : sseFrame(event, shown, id)));
     } catch (err) {
       dead.push(client);
       onError?.(err);
@@ -1809,8 +1812,8 @@ function handleOfficeSkins(req: IncomingMessage, res: ServerResponse, url: URL, 
 }
 
 /**
- * #2692: the agents' skin-pack changes, for the Office page (Edit offices → Skin packs) — an admin session only, never
- * the CLI token, a guest or the public link (as uploading a pack by hand). GET { approval, agents, pending, log };
+ * #2692: the agents' skin-pack changes, for the Office page (Edit offices → Skin packs) — an admin session only, over
+ * the public link too (M-3278), never the CLI token or a guest (as uploading a pack by hand). GET { approval, agents, pending, log };
  * POST { approval: "apply" | "approve" } sets the fleet's approval mode; POST /<id> { decision: "approve" | "reject" }
  * decides a pending change (judged again on a yes). Every change is `office_pack_changes` on the stream.
  */
@@ -2989,6 +2992,8 @@ interface StatusTickStream {
   alive(): boolean;
   /** A guest's scope, read at the tick; null for an admin's stream (the whole status). */
   scope: (() => ReadonlySet<string>) | null;
+  /** M-5149: this stream's own frame for the status (changes since its last one); null: the frame every other gets. */
+  own(status: unknown): string | null;
   write(frame: string): void;
 }
 const statusTicks = new WeakMap<WebApiContext, { streams: Set<StatusTickStream>; timer: ReturnType<typeof setInterval> | null }>();
@@ -3019,7 +3024,7 @@ function statusTick(ctx: WebApiContext, t: { streams: Set<StatusTickStream> }): 
   };
   for (const s of live) {
     let frame: string;
-    try { frame = frameFor(s); } catch { continue; }
+    try { frame = (s.scope ? null : s.own(status)) ?? frameFor(s); } catch { continue; }
     s.write(frame);
   }
 }
@@ -3443,7 +3448,7 @@ export function handleWebRequest(
     }
     res.writeHead(200, {
       "Content-Type": "text/event-stream",
-      "Cache-Control": "no-cache",
+      "Cache-Control": "no-store",   // it carries chat messages: never kept, by a browser or a proxy (M-5190)
       Connection: "keep-alive",
     });
     // #1823 (#1830 review): with the status, the server's clock — now and with every heartbeat — that the page counts a
@@ -3505,12 +3510,17 @@ export function handleWebRequest(
       }
       return value;
     });
-    const statusFrame = () => { const status = recentUiStatus(ctx); return `event: status\ndata: ${JSON.stringify(guest ? guestStatus(status, guest.scope()) : status)}\n\n`; };
+    // M-5149: `status=changes` — an admin's page that puts the status together itself; `rev`: the one it already has.
+    if (!guest && url.searchParams.get("status") === "changes") streamTakesChanges(res, url.searchParams.get("rev"));
+    const statusFrame = () => { const status = recentUiStatus(ctx); return (guest ? null : statusFrameFor(res, status)) ?? `event: status\ndata: ${JSON.stringify(guest ? guestStatus(status, guest.scope()) : status)}\n\n`; };
     res.write(`${statusFrame()}${sseClock()}`);
     // An EventSource that reconnects says what it last saw: send what it missed, before anything new.
     // M-4381: within a poll's catch-up budget (CATCH_UP_MAX), the newest; when older ones were left out, `gap` follows
     // them — the page reads its chats' newest history again, as after a truncated poll (M-2260), never a silent hole.
-    const lastSeen = parseLastEventId(req.headers["last-event-id"]);
+    // M-5149: a page that read its chat before this stream says where that read ended (`after`, as a poll's; `ticks`: its
+    // tick cursor), so what was said in between comes now, on the stream itself.
+    const read = guest ? null : url.searchParams.get("after");
+    const lastSeen = parseLastEventId(req.headers["last-event-id"] ?? read ?? undefined);
     // #5157 review: one `gap` for the connect, after the replay and the deliveries, whichever of them was cut (each gap
     // makes every shown chat read its history again).
     let cut = false;
@@ -3536,6 +3546,13 @@ export function handleWebRequest(
       const ticks = guest ? guestRecentDeliveries(ctx.webChatHistory, guest, guest.scope()) : ctx.webChatHistory.recentDeliveries();
       res.write(`event: deliveries\ndata: ${JSON.stringify(ticks.deliveries)}\n\n`);
       cut ||= ticks.truncated;
+      if (read && !req.headers["last-event-id"] && url.searchParams.has("ticks")) {
+        const since = ctx.webChatHistory.ticksSince(url.searchParams.get("ticks"));
+        const moved = tickWindow({ reply_buttons: ctx.webChatHistory.buttonStates(since), reactions: ctx.webChatHistory.reactionStates(since) });
+        for (const u of moved.ticks.reply_buttons) res.write(sseFrame("reply_buttons", u));
+        for (const u of moved.ticks.reactions) res.write(sseFrame("reactions", u));
+        cut ||= moved.truncated;
+      }
     }
     if (cut) res.write(sseFrame("gap", {}));
     // The same for the fleet prompts (C4): one posted, answered or expired during a gap is caught up here.
@@ -3564,6 +3581,7 @@ export function handleWebRequest(
         return false;
       },
       scope: guest ? () => guest.scope() : null,
+      own: (status) => statusFrameFor(res, status),
       write: (frame) => {
         try {
           const currentPrompts = !guest && ctx.projectWebPrompts ? promptsSnapshot() : lastPromptsFrame;
@@ -3611,7 +3629,12 @@ export function handleWebRequest(
     // #2848: the chat has messages, none of them a guest's to see (all between agents, or kept before they were marked):
     // said, so its empty chat is explained rather than blank. Only that there are some — never how many, or what.
     const allHidden = !!guest && messages.length === 0 && (ctx.webChatHistory?.list(instance, 1).length ?? 0) > 0;
-    json(res, 200, { messages, resendOwner: webPersonOf(req, url, ctx)?.voterKey ?? null, boot: ctx.webChatHistory?.boot ?? null, lastId: ctx.webChatHistory?.lastId ?? 0, ...(allHidden ? { allHidden: true } : {}) });
+    // M-5149: `status=1` — a page's first read (early-reads.js): with the chat, the status it is drawn with and where both
+    // end (a poll's cursors), all of this one instant; its stream then starts from there. Never a guest's: those cursors
+    // are not its to hold.
+    const status = !guest && url.searchParams.get("status") === "1" ? recentUiStatus(ctx) : null;
+    const first = status ? { status, statusRev: statusRevision(status), cursor: ctx.webChatHistory?.pollCursor() ?? null, tickCursor: ctx.webChatHistory?.tickCursor() ?? null } : {};
+    json(res, 200, { messages, resendOwner: webPersonOf(req, url, ctx)?.voterKey ?? null, boot: ctx.webChatHistory?.boot ?? null, lastId: ctx.webChatHistory?.lastId ?? 0, ...first, ...(allHidden ? { allHidden: true } : {}) });
     return true;
   }
 
@@ -3945,7 +3968,7 @@ export function handleWebRequest(
     });
     return true;
   }
-  const subTopicAction = /^\/ui\/sub-topics\/(start|close|reopen|proposal|pending)$/.exec(path);
+  const subTopicAction = /^\/ui\/sub-topics\/(start|close|reopen|proposal|pending|keep|reminder)$/.exec(path);
   if (method === "POST" && subTopicAction) {
     const admission = adminAdmissionOf(req, url, ctx);
     if (!admission || guestRequestOf(req)) { req.resume(); json(res, 403, { error: "admin_only" }); return true; }
@@ -3984,6 +4007,15 @@ export function handleWebRequest(
           }
           case "close": { const child = name("child"); if (!child) { json(res, 400, { error: "child required" }); return; } done(ctl.close(child)); return; }
           case "reopen": { const child = name("child"); if (!child) { json(res, 400, { error: "child required" }); return; } done(await ctl.reopen(child)); return; }
+          // #5733: Keep open on or off (an open child, Fleet admins only, as for archive).
+          case "keep": { const child = name("child"); if (!child || typeof b.keep !== "boolean") { json(res, 400, { error: "child and keep (true or false) required" }); return; } done(ctl.setKeepOpen(child, b.keep)); return; }
+          // #5733 (Prism on #5735): the idle reminder card's own buttons, with the stretch the card was for.
+          case "reminder": {
+            const child = name("child"), action = b.action, stretch = typeof b.stretch === "string" && b.stretch.length <= 40 ? b.stretch : "";
+            if (!child || !stretch || (action !== "keep" && action !== "archive")) { json(res, 400, { error: "child, stretch and action (keep or archive) required" }); return; }
+            done(ctl.answerIdleReminder(child, stretch, action));
+            return;
+          }
           case "proposal": {
             const parent = name("parent"), id = typeof b.id === "string" ? b.id : "", action = b.action;
             if (!parent || !id || (action !== "start" && action !== "decline")) { json(res, 400, { error: "parent, id and action (start or decline) required" }); return; }
@@ -7030,6 +7062,17 @@ function shellBodyTag(req: IncomingMessage, ctx: AppShellContext, mode: AppShell
     + `${mode === "full" && viewer?.guest && viewer.owner ? guestBodyAttrs(ctx, viewer.owner, attr) : ""}>`;
 }
 /**
+ * M-5149: a chat page's first read (ui/shared/early-reads.js), in the page itself: as a file it waited behind the couple of
+ * hundred modules the page preloads. Its comments stay here. sendPanelHtml gives it the page's nonce, as every script.
+ */
+let earlyReads: string | null = null;
+export function withEarlyReads(page: string): string {
+  try { earlyReads ??= readFileSync(join(__dirname, "ui", "shared", "early-reads.js"), "utf-8").replace(/^\s*\/\/.*\n/gm, "").trim(); }
+  catch { return page; }                                       // the page then reads as it does without it
+  return page.replace("<title>", () => `<script>${earlyReads}</script>\n<title>`);
+}
+
+/**
  * AgEnD Hub P1, slice 3: the app shell as a Hub's own workspace (served only by the Hub's listener, at its own origin).
  * It boots Hub-only (app.js: no fleet stream, chat, Needs you, preferences or themes). Nothing of the request is read
  * — no cookie (the fleet's or the Hub's), no session, no Host: who is signed in is the page's own /hub/v1/session.
@@ -7132,14 +7175,17 @@ export function serveAppShell(req: IncomingMessage, res: ServerResponse, ctx: Ap
     const fileFrame = own && fileViewer?.kind === "allow" && fileViewer.via === "session" && fileViewer.session.tier === "admin" ? `${own}/ui/reply-preview` : null;
     const frameSrc = [previewFrames, fileFrame].filter(Boolean).join(" ");
     const bodyTag = shellBodyTag(req, ctx, mode, viewer);
+    const guest = mode === "full" && !!viewer?.guest;
+    // M-5149: on a chat's page, its first read goes out before the styles and the modules.
+    const route = shellRoute("GET", new URL(req.url ?? "/", "http://localhost").pathname);
+    const chatPage = mode === "full" && !guest && route?.kind === "shell" && route.route.panel === "chat";
     const page = withAppIconLinks(html).replace('<html lang="en">', shellHtmlTag(ctx, mode, viewer)).replace("<body>", bodyTag);
     // M-3314: the shell's files under this version, and the modules this load will import preloaded at once.
-    const guest = mode === "full" && !!viewer?.guest;
     const preload = shellPreload(mode, guest, new URL(req.url ?? "/", "http://localhost").pathname, bodyTag.includes('data-chat-workspace="1"'));
     // Only while the files are still the ones <V> names: between an update's install and its restart the shell is the
     // plain one (no-store files, as before this change), never one that names <V> over files it does not describe.
     const shell = assetsUnchanged() ? versionShell(page, assetVersion(), preload, mode === "full" && !guest ? appModuleGraph() : undefined) : page;
-    sendPanelHtml(res, shell, 200, {},
+    sendPanelHtml(res, chatPage ? withEarlyReads(shell) : shell, 200, {},
       { ...(frameSrc ? { frameSrc } : {}), mediaSrc });
   } catch {
     json(res, 500, { error: "app.html not found" });

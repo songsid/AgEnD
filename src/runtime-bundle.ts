@@ -106,7 +106,7 @@ export function createRuntimeBundle(options: RuntimeBundleOptions = {}): Runtime
   const wsDirectory = options.wsDirectory ?? dirname(createRequire(import.meta.url).resolve("ws/package.json"));
   const wsPackage = readCodeFile(join(wsDirectory, "package.json"));
   const ws = JSON.parse(wsPackage.toString("utf8"));
-  if (ws.name !== "ws" || !["8.22.0", "8.22.1"].includes(ws.version)) throw new Error("This installed WebSocket version has not been verified for the runtime bundle");
+  if (ws.name !== "ws" || ws.version !== "8.23.4") throw new Error("This installed WebSocket version has not been verified for the runtime bundle");
   const entries: Array<readonly [string, Buffer]> = [];
   let total = 0;
   const add = (name: string, bytes: Buffer): void => {

@@ -306,6 +306,11 @@ export interface SendOpts {
    * never the text without the reply. Telegram and Discord honour it.
    */
   replyStrict?: boolean;
+  /**
+   * M-5189: this message will be edited later (a progress line). Telegram refuses to edit a message that carries a
+   * reply keyboard or removes one, so it goes without a topic's quick-reply keyboard; the next other message has it.
+   */
+  editable?: boolean;
   /** "html": the caller's own platform HTML. "markdown": an agent's markdown (#1658 — Telegram converts it escape-first). */
   format?: "text" | "html" | "markdown";
   chunkLimit?: number;

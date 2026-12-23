@@ -740,22 +740,45 @@ describe("the wizard in the panel", () => {
     expect(sent.filter(r => r.path === "/api/settings/quickstart/plan").map(r => r.body.working_directory)).toEqual([""]);
   });
 
+  it("M-5220: the Backend list and the note under it say product names; the value stays the id", async () => {
+    env = { ...env, backends: ["claude-code", "opencode2"] };
+    await mountWizard();
+    const options = [...p.root.querySelectorAll("#wz-be option")].map((o: any) => [o.value || o.getAttribute("value"), o.textContent]);
+    expect(options).toEqual([["claude-code", "Claude Code"], ["opencode2", "OpenCode 2"]]);
+    expect(p.root.textContent).toContain("Found on this host: Claude Code, OpenCode 2");
+  });
+
+  it.each([["en", "Claude Code was not found on this host; the agent will fail to start until it is installed."],
+    ["zh-TW", "這台主機上找不到 Claude Code；安裝之前，Agent 會無法啟動。"]])("M-5220: with no CLI found, the preview's warning names the product and its YAML keeps the id (%s)", async (language, warning) => {
+    (await import("/assets/app-i18n.js")).setLang(language, { persist: false });
+    env = { ...env, backends: [] };
+    await mountWizard();
+    planOverride = { status: 200, body: { channel: { type: "telegram" }, instance: { name: "agent-1", working_directory: "/tmp/app", backend: "claude-code", channel_id: "telegram" },
+      channel_id: "telegram", token_env: "AGEND_TELEGRAM_TOKEN", env_keys: ["AGEND_TELEGRAM_TOKEN"], warnings: ["claude-code was not found on this host; the agent will fail to start until it is installed."] } };
+    await next(); await next();
+    await type("wz-user", "42"); await type("wz-token", "123456:ABC");
+    button(tn("wizardVerify")).click(); await settle(8);
+    await next();
+    await vi.waitFor(() => expect(p.root.querySelector(".feedback.warning")?.textContent).toBe(warning));
+    expect(p.root.querySelector(".s-yaml")?.textContent).toContain("backend: claude-code");
+  });
+
   it("#2726 in 繁體中文: the field and its default, and the host's refusal and warning in the page's language", async () => {
     (await import("/assets/app-i18n.js")).setLang("zh-TW", { persist: false });
     env = { ...env, workspaces_dir: "/root/.agend/workspaces" };
     await mountWizard();
     expect(p.root.querySelector("label[for=wz-wd]")?.textContent).toBe("工作目錄（選填）");
-    expect(field("wz-wd-note").textContent).toBe("留空的話，agent 會有自己的資料夾 /root/.agend/workspaces/agent-1，由 AgEnD 建立。若要填寫，必須是絕對路徑。");
+    expect(field("wz-wd-note").textContent).toBe("留空的話，Agent 會有自己的資料夾 /root/.agend/workspaces/agent-1，由 AgEnD 建立。若要填寫，必須是絕對路徑。");
     planOverride = { status: 409, body: { error: 'an agent called "agent-1" already exists — connect it as an existing agent, or choose another name' } };
     await type("wz-wd", "/tmp/app"); await next(); await next();
     await type("wz-user", "42"); await type("wz-token", "123456:ABC");
     button(tn("wizardVerify")).click(); await settle(8);
     await next();
-    expect(p.root.querySelector(".feedback.error")?.textContent).toBe("已經有名為「agent-1」的 agent —— 請把它當作既有的 agent 連接，或換一個名稱");
+    expect(p.root.querySelector(".feedback.error")?.textContent).toBe("已經有名為「agent-1」的 Agent —— 請把它當作既有的 Agent 連接，或換一個名稱");
     planOverride = { status: 200, body: { channel: { type: "telegram" }, instance: { name: "agent-1", working_directory: "/root/.agend/workspaces/agent-1", backend: "codex", channel_id: "telegram" },
       channel_id: "telegram", token_env: "AGEND_TELEGRAM_TOKEN", env_keys: ["AGEND_TELEGRAM_TOKEN"], warnings: ["codex was not found on this host; the agent will fail to start until it is installed."] } };
     await next();
-    await vi.waitFor(() => expect(p.root.querySelector(".feedback.warning")?.textContent).toBe("這台主機上找不到 codex；安裝之前，agent 會無法啟動。"));
+    await vi.waitFor(() => expect(p.root.querySelector(".feedback.warning")?.textContent).toBe("這台主機上找不到 Codex；安裝之前，Agent 會無法啟動。"));
     expect(p.root.textContent).toContain("/root/.agend/workspaces/agent-1");
     const { applyErrorText } = await import("/ui/js/panel-settings.js");
     expect(applyErrorText("invalid_quickstart")).toBe("伺服器拒絕了它（這份設定無效。請檢查後再試一次。）");

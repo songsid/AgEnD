@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { page, h, settle, type AppPage } from "./helpers/app-harness.js";
+import { page, h, settle, settleWhile, type AppPage } from "./helpers/app-harness.js";
 import { fire } from "./helpers/mini-dom.js";
 let widget: any, words: any, clients: any, panel: any;
 const pages: AppPage[] = [];
@@ -198,7 +198,7 @@ describe("Hub room-assistant administration with the real shared UI", () => {
       rooms: async () => ({ ok: true, rooms: [] }), onSignedOut: () => () => {}, session: async () => ({ ok: true, signedIn: true, admin: true, displayName: "Admin", features: offered ? ["room-assistant-v1"] : [] }),
       adminOverview: async () => ({ ok: true, fleets: [], pairings: [] }), notices: async () => ({ ok: true, notices: [] }) });
     panel.resetHubSession(); await p.mount(h(panel.HubPanel, { route: { panel: "hub", tab: "admin" } }));
-    for (let i = 0; i < 20 && (!p.root.querySelector(".hub-admin-rooms")?.textContent || offered && capable && !read.mock.calls.length); i++) await settle(5);
+    await settleWhile(() => (!p.root.querySelector(".hub-admin-rooms")?.textContent || offered && capable && !read.mock.calls.length), 5);
     await settle(10);
     expect(read.mock.calls.length > 0).toBe(offered && capable);
     expect(p.root.textContent.includes("Room assistant")).toBe(offered && capable);

@@ -265,7 +265,7 @@ Runtime 連上之後（第一次，或已儲存的配對資料重新連線），
 
 runtime 使用 `/runtime/v1/connect`，與配對和儀表板位於同一個可從外部連到的 AgEnD 服務上。遠端 origin 需要 HTTPS／WSS 與有效憑證。HTTP 只接受完全相符的 loopback 主機名稱，例如透過私人 SSH 轉發的 `http://localhost:19280`。用戶端會拒絕帶有憑證的網址與轉址。
 
-既有的 coordinator 監聽器仍綁定在 loopback。開放新的連接埠、變更防火牆，或設定 TLS／proxy 存取，是另外的主機操作。配對本身不會讓監聽器自動可連。proxy 必須轉送 `/runtime/v1/connect` 的 WebSocket 升級，以及 `/runtime/v1/pair`、`/runtime/v1/claim`、`/runtime/v1/rotate` 的 POST 請求。一行安裝還需要 `/runtime/install.ps1` 與 `/runtime/v1/bundle/windows.zip` 的 GET。配對碼十分鐘後過期，且只能使用一次。runtime 的機器憑證與瀏覽器 session 無關。瀏覽器 cookie 與 origin 無法驗證 runtime 連線通道。
+既有的 coordinator 監聽器仍綁定在 loopback。開放新的連接埠、變更防火牆，或設定 TLS／proxy 存取，是另外的主機操作。配對本身不會讓監聽器自動可連。proxy 必須轉送 `/runtime/v1/connect` 的 WebSocket 升級，以及 `/runtime/v1/pair`、`/runtime/v1/claim`、`/runtime/v1/rotate` 的 POST 請求。一行安裝還需要 `/runtime/v1/enroll-hello` 與 `/runtime/v1/enroll` 的 POST，以及 `/runtime/install.ps1` 與 `/runtime/v1/bundle/windows.zip` 的 GET。配對碼十分鐘後過期，且只能使用一次。runtime 的機器憑證與瀏覽器 session 無關。瀏覽器 cookie 與 origin 無法驗證 runtime 連線通道。
 
 這個預覽不會為其他電腦開啟 runtime 監聽器。它的逐回合 MCP 中繼綁定在**僅限 127.0.0.1**的臨時連接埠，並要求每次啟用執行各有一組獨立的隨機能力。它透過已驗證的對外 runtime 連線，轉送受範圍限制的 AgEnD 工具呼叫。CLI 絕不會拿到永久的機器憑證。既有的本機 `/agent` 限制維持不變。
 
@@ -294,7 +294,7 @@ runtime 使用 `/runtime/v1/connect`，與配對和儀表板位於同一個可�
 
 **這個設定絕對不要使用 `tailscale funnel`。** Funnel 會把服務發布到網際網路。Serve 只用於 tailnet 內的存取。tailnet 成員資格與其存取規則，會成為可連到的配對／claim 端點的信任邊界的一部分。只允許預期的裝置與使用者，並保留 AgEnD 的一次性碼、本機管理員核准與機器憑證檢查。Tailscale 的身分標頭不能取代 AgEnD 的驗證。
 
-請把 origin 掛在 `/`，不要改寫路徑。proxy 必須保留兩個 JSON POST（`/runtime/v1/pair`、`/runtime/v1/claim` 與 `/runtime/v1/rotate`），以及 HTTP/1.1 WebSocket 升級（`/runtime/v1/connect`），包括 runtime 的 Authorization 標頭。請透過所選的 proxy，驗證一次完整的配對／核准／claim，以及一條線上的 Runtime 連線。單獨載入儀表板並不能證明 WebSocket 路徑可用。驗證實際的 tailnet 部署時，請記錄 Tailscale 版本，並確認連線（包括重新連線）後仍保持在線。自動化的 proxy 測試本身，不能證明某個特定的 Tailscale 安裝或其存取政策。
+請把 origin 掛在 `/`，不要改寫路徑。proxy 必須保留這些 JSON POST（`/runtime/v1/pair`、`/runtime/v1/claim`、`/runtime/v1/rotate`、`/runtime/v1/enroll-hello` 與 `/runtime/v1/enroll`），以及 HTTP/1.1 WebSocket 升級（`/runtime/v1/connect`），包括 runtime 的 Authorization 標頭。請透過所選的 proxy，驗證一次完整的配對／核准／claim，以及一條線上的 Runtime 連線。單獨載入儀表板並不能證明 WebSocket 路徑可用。驗證實際的 tailnet 部署時，請記錄 Tailscale 版本，並確認連線（包括重新連線）後仍保持在線。自動化的 proxy 測試本身，不能證明某個特定的 Tailscale 安裝或其存取政策。
 
 ### SSH 本機轉發
 
@@ -316,11 +316,11 @@ ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:19280:127.0.0.1:19280 user@coord
 
 ## 清單與模型
 
-配對後，選擇該電腦並更新 CLI 清單。建立 Agent 或選模型會讀取上一次成功偵測到的結果。更新失敗時仍會保留舊清單。請核對更新時間。只有已安裝且相容的 CLI 可選。若 Runtime 本機的清單損毀，必須重新偵測。
+配對後，選擇該電腦並按**重新偵測**。建立 Agent 或選模型會讀取上一次成功偵測到的結果。更新失敗時仍會保留舊清單。請核對更新時間。只有已安裝且相容的 CLI 可選。若 Runtime 本機的清單損毀，必須重新偵測。
 
-配對與重新連線會建立 runtime 連線，但不會啟動 CLI 偵測。核准新配對的電腦後，請開啟**設定 → Runtime**，按那台電腦的**更新 CLI 清單**按鈕，明確執行偵測。在成功偵測並儲存之前，電腦可能已在線上，而 CLI 清單卻是空的。本機 Windows CLI 偵測同樣需要在本機診斷中由管理員明確執行。
+配對與重新連線會建立 runtime 連線，但不會啟動 CLI 偵測。核准新配對的電腦後，請開啟**設定 → Runtime**，按那台電腦的**重新偵測**按鈕，明確執行偵測。在成功偵測並儲存之前，電腦可能已在線上，而 CLI 清單卻是空的。本機 Windows CLI 偵測同樣需要在本機診斷中由管理員明確執行。
 
-建立 Agent、CLI 選擇器與原生模型選擇器，讀取的是上一次成功儲存的清單。開啟這些畫面、透過 GET 請求重新整理模型選擇器、連線或重新連線 runtime，以及開始任務，都不會執行 CLI 偵測。沒有定期的背景偵測。安裝、移除、更新或登入 CLI 之後，請使用**更新 CLI 清單**。單獨重新整理電腦清單，只會重新載入 coordinator 已儲存的電腦資訊。
+建立 Agent、CLI 選擇器與原生模型選擇器，讀取的是上一次成功儲存的清單。開啟這些畫面、透過 GET 請求重新整理模型選擇器、連線或重新連線 runtime，以及開始任務，都不會執行 CLI 偵測。沒有定期的背景偵測。安裝、移除、更新或登入 CLI 之後，請使用**重新偵測**。單獨重新整理電腦清單，只會重新載入 coordinator 已儲存的電腦資訊。
 
 成功的偵測會儲存 CLI 清單與其更新時間，供之後的讀取與重新連線使用。失敗或不完整的偵測會保留先前成功的清單。偵測會回報版本、登入是否可用，以及模型清單的來源，但不會讀取或上傳 CLI 的登入 token。
 
@@ -369,13 +369,13 @@ Runtime 的私人清單檔是本機的執行閘門。若該檔案被移除或損
 
 Runtime 會在那台電腦上讀取 `claude auth status`，對每個 credential profile 與電腦自己的預設登入，回報**完整的 email 與方案**，顯示成 `work · alice@example.com · Team`（設定 → Runtime 的電腦卡片，以及 Agent 的「Claude 帳號」選單）。同一個人的多個帳號前綴通常相同，縮短成 `al***@example.com` 會讓兩個帳號看起來一樣，所以顯示完整地址。email 只會經由 Runtime 與所配對 AgEnD 之間已驗證的連線傳送。不會被記錄，也不會出現在錯誤訊息、audit、通知或聊天回覆裡，Runtime 只把它存在該 profile 自己資料夾內的狀態快取中（Windows 上受該使用者資料夾的 ACL 保護，POSIX 為 `0600`）。沒有 email、含非 ASCII 字元、含空白或第二個 `@`、或超過 254 字元時不會回報（絕不截短後送出）。API key 登入顯示為「沒有帳號 email（API key）」。方案是 `free`、`pro`、`max`、`team`、`enterprise` 或 `unknown` 其中之一。AgEnD 只接受這個格式（舊版 Runtime 已快取的 `ab***@example.com` 仍可接受），其他一律視為通訊協定錯誤，錯誤訊息只指出欄位，不會附上內容。`agend-runtime` 在終端機中只印出遮罩後的 `ab***@example.com` 格式，絕不印出完整地址。只有按「重新偵測」或 `agend-runtime login` 之後才會更新。不認得這個欄位的舊版 Runtime 就只是不顯示。
 
-**只有 fleet 管理員的 session 看得到這些詳細資訊**（email 與方案），不論是直接連到 dashboard（這台電腦、區網、tailnet 或自己的 proxy），或自 M-3278 起經由臨時公開連結或固定位址（named tunnel），見[三種連線方式比較](web-dashboard.zh-TW.md#三種連線方式比較)。在 Runtime 頁、Claude 帳號選單、設定 → Agents 與設定 → Accounts 看到。其他人看到的是同一個頁面但沒有這兩項，profile 名稱與是否已登入照舊：任何一種連線方式的 guest、唯讀 session，以及用 CLI header token 呼叫的 Agent 都看不到。Agent 工具與 Agent 能讀到的內容裡也沒有。
+**只有 fleet 管理員的 session 看得到這些詳細資訊**（email 與方案），不論是直接連到 dashboard（這台電腦、區網、tailnet 或自己的 proxy），或自 M-3278 起經由臨時公開連結或固定位址（named tunnel），見[三種連線方式比較](web-dashboard.zh-TW.md#三種連線方式比較)。在 Runtime 頁、Claude 帳號選單、設定 → Agent 與設定 → AI 帳號與金鑰 看到。其他人看到的是同一個頁面但沒有這兩項，profile 名稱與是否已登入照舊：任何一種連線方式的 guest、唯讀 session，以及用 CLI header token 呼叫的 Agent 都看不到。Agent 工具與 Agent 能讀到的內容裡也沒有。
 
 - **終端機**（常駐窗格）依終端機分別套用 profile，所以長時間執行的主機永遠不會帶著另一個帳號的環境。升級前就已在執行的終端機主機，會持續拒絕 profile，直到它的窗格關閉、新的主機啟動為止。
 
 ## 遠端設定：讓 AgEnD 管理電腦上的帳號
 
-預設情況下，fleet 管理員只能*選擇*電腦上已有的 profile。開啟 **accounts** 開關後，該電腦的本機管理員也允許儀表板新增、登入、登出與移除 Claude Code profile，但只限**這個 Runtime 所建立的**。第二個開關 **install** 保留給從 Runtime 自己的封閉清單安裝 CLI。本節說明 Runtime 端（#3190 Part 3a）。儀表板端在設定 → Accounts，見[下文](#從設定--ai-帳號與金鑰--帳號管理電腦的帳號遠端設定3c)。
+預設情況下，fleet 管理員只能*選擇*電腦上已有的 profile。開啟 **accounts** 開關後，該電腦的本機管理員也允許儀表板新增、登入、登出與移除 Claude Code profile，但只限**這個 Runtime 所建立的**。第二個開關 **install** 保留給從 Runtime 自己的封閉清單安裝 CLI。本節說明 Runtime 端（#3190 Part 3a）。儀表板端在設定 → AI 帳號與金鑰，見[下文](#從設定--ai-帳號與金鑰--帳號管理電腦的帳號遠端設定3c)。
 
 ```powershell
 .\agend-runtime.cmd remote-setup status
@@ -387,7 +387,7 @@ Runtime 會在那台電腦上讀取 `claude auth status`，對每個 credential 
 - **預設關閉，只能在那台電腦上設定。** 開關存在配對自己資料夾中的 `remote-setup.json`。Runtime 協定中沒有任何東西會寫入它們，所以 AgEnD 無法打開。開關關閉時，每個對應的請求都會被拒絕，並附上要在那台電腦執行的指令。兩個開關彼此獨立。`--for` 接受 `2h`、`90m` 或小時數（1 分鐘到 168 小時）。過期的開關視為關閉，而結束時間距離現在超過 168 小時的定時開關也視為關閉（時鐘被往回調、或手寫的值，都不能讓它重新生效）。在每個可能等待的檢查之後（擁有權、PowerShell 連結檢查、CLI 查找），以及每個會造成變更的步驟之前，開關都會被重新檢查：建立 profile 資料夾、啟動登入子程序、啟動登出、刪除備份、移除時的重新命名、寫入檢查的快取，以及啟動安裝。在請求等待期間關閉或到期的開關，會在該處停止它。之後不會建立、啟動、重新命名或刪除任何東西。開關關閉時，結束與關閉已在執行的內容仍然可以進行。登入進行中時，Runtime 每幾秒會檢查一次開關：若開關被關閉或到期，登入會被結束（它的 CLI 程序會被終止，若無法確認，下次檢查時再試一次），紀錄會寫入 `switch_off`。
 - **兩個請求刻意不檢查開關。** `accounts.switches` 只讀取兩個開關，讓儀表板能說明某個請求為何會被拒絕。`signin.close` 只結束已在執行的登入，所以關閉開關不會留下無法關閉的登入。
 - **停止與連線。** 請求只有在 Runtime 未停止、且請求所經的連線仍是目前有效的連線時才會被接受。它會被計數，直到完全結束為止。Runtime 停止時，會先關閉接受請求的入口，然後等待所有進行中的請求（正在等待 CLI 查找的啟動，在醒來時會發現門已關上，不會建立任何東西），接著結束任何登入。連線中斷時，在它上面開始的登入會被結束，舊連線的請求不能再啟動任何東西，且回應只會送回發出請求的那條連線（遲到的回應會被丟棄，絕不送到之後的連線）。正在準備或試用中的受管理更新會拒絕帳號請求（`holding new work`）。開啟中的登入、正在執行的登出或安裝，以及進行中的請求，都算作 Runtime 活動：只要其中任何一個存在，更新的防護就不會放行。
-- **自己的訊框，AgEnD 不儲存。** 請求以 `account.request`／`account.response` 傳送，而不是 `request`：伺服器會把每個 `request` 與其回應寫入磁碟日誌，而登入連結或一次性碼不能寫進去。能力：`remote-signin`（這個 Runtime 能執行帳號操作），以及 `cli-install`（只有安裝程式接好時才會回報。本程式目前從未回報）。AgEnD 只能把 `account.request` 送給回報 `remote-signin` 的 Runtime。較舊的 Runtime 會把該訊框視為通訊協定錯誤並中斷連線。
+- **自己的訊框，AgEnD 不儲存。** 請求以 `account.request`／`account.response` 傳送，而不是 `request`：伺服器會把每個 `request` 與其回應寫入磁碟日誌，而登入連結或一次性碼不能寫進去。能力：`remote-signin`（這個 Runtime 能執行帳號操作），以及 `cli-install`（能安裝 CLI 時才會回報，原生 Windows x64 的 Runtime 會回報）。AgEnD 只能把 `account.request` 送給回報 `remote-signin` 的 Runtime。較舊的 Runtime 會把該訊框視為通訊協定錯誤並中斷連線。
 - **只有名稱與 id。** 請求只包含 CLI id、profile 名稱、登入方式，以及為紀錄提供的操作者名稱。絕不包含 argv、指令、路徑或環境。多出的欄位會被拒絕，錯誤訊息只指出欄位，不會附上值。
 - **登入。** 伺服器的 `StructuredSignIn` 會驅動五個呼叫（start、capture、status、write、close）。Runtime 自己組出指令（`claude auth login --claudeai`），並設定 `CLAUDE_CONFIG_DIR` 為該 profile 的資料夾、`BROWSER=true`、使用管線、不經 shell，以及結束時會移除的暫存資料夾。
   - **只支援訂閱帳號。** 要求 Console 登入（`method: "console"`）會回覆 `unsupported`，並附上要在那台電腦執行的指令（`agend-runtime login claude-code NAME`）：不建立 API key 的 Console 登入會儲存在設定資料夾之外，所以 profile 既無法隔離也無法移除它。協定保留兩種方式的值，因此之後開放時不需要改動協定。
@@ -413,10 +413,10 @@ Runtime 會在那台電腦上讀取 `claude auth status`，對每個 credential 
 
 ## 從「設定 → AI 帳號與金鑰 → 帳號」管理電腦的帳號（遠端設定，3c）
 
-開啟 **accounts** 開關（`agend-runtime remote-setup accounts on --for 2h`）之後，fleet 管理員就能在**設定 → Agents → Accounts** 中管理那台電腦的 Claude Code 帳號，位於 **On <電腦名稱>** 之下：**+ Add account**、**Sign in**、**Sign out…** 與 **Remove…**。這與主機的檢視、對話框與登入實作相同（[網頁儀表板](web-dashboard.zh-TW.md#設定)）：電腦是 `machine` 範圍下的更多列，而不是第二個畫面。登入則是以電腦的 Runtime 作為傳輸的 `StructuredSignIn`。每個操作在 Runtime 端做什麼，見上面的 Runtime 端說明。
+開啟 **accounts** 開關（`agend-runtime remote-setup accounts on --for 2h`）之後，fleet 管理員就能在**設定 → AI 帳號與金鑰** 中管理那台電腦的 Claude Code 帳號，位於 **On <電腦名稱>** 之下：**+ Add account**、**Sign in**、**Sign out…** 與 **Remove…**。這與主機的檢視、對話框與登入實作相同（[網頁儀表板](web-dashboard.zh-TW.md#設定)）：電腦是 `machine` 範圍下的更多列，而不是第二個畫面。登入則是以電腦的 Runtime 作為傳輸的 `StructuredSignIn`。每個操作在 Runtime 端做什麼，見上面的 Runtime 端說明。
 
 - **伺服器只請求這些。** CLI id、profile **名稱**、方式（只支援 `subscription`），以及請求者的稽核名稱（`admin:<session handle>`，絕不是標籤或地址），以 `account.request`／`account.response` 訊框傳送：即 coordinator 的 `callAccount`，它把呼叫保存在記憶體中，絕不寫入日誌或其回應。伺服器只會把 `account.request` 送給回報 `remote-signin` 的 Runtime。它絕不送出 argv、指令、路徑或環境。登入以 `signin.start`、`signin.capture`、`signin.status`、`signin.write`（一組驗證碼）與 `signin.close` 送達 Runtime。
-- **誰可以請求。** 只有直接連到的儀表板上、fleet 的本機管理員 session，在讀取請求主體之前與之後各檢查一次，並需要 CSRF：guest、唯讀 session、CLI 的 header token、公開連結或閘道都不行。主機的同類路由以 `machine`（配對電腦的 id）傳遞：`POST /ui/accounts/<cli>` `{ name, machine }`、`DELETE /ui/accounts/<cli>/<name>` `{ confirm, machine }`、`POST /ui/accounts/<cli>/signout` `{ profile, confirm, machine }`，以及登入控制項位於 `/ui/browser-backend-signins?machine=<id>&profile=<name>`。較舊的設定分頁不會送出這些，但仍然可以運作。
+- **誰可以請求。** 只有 Fleet 管理員的工作階段，直接連到儀表板或透過公開連結都可以（M-3278），在讀取請求主體之前與之後各檢查一次，並需要 CSRF：訪客、唯讀工作階段、CLI 的 header token 都不行。主機的同類路由以 `machine`（配對電腦的 id）傳遞：`POST /ui/accounts/<cli>` `{ name, machine }`、`DELETE /ui/accounts/<cli>/<name>` `{ confirm, machine }`、`POST /ui/accounts/<cli>/signout` `{ profile, confirm, machine }`，以及登入控制項位於 `/ui/browser-backend-signins?machine=<id>&profile=<name>`。較舊的設定分頁不會送出這些，但仍然可以運作。
 - **列上顯示的內容。** 電腦的 Runtime 會回報每個 profile，以及它是否**由自己建立**（它自己的 `created.json` 紀錄。沒有說明的 Runtime 會被視為「不知道是不是我們建立的」）。只有這類 profile 會提供登入、登出與移除。無法變更的列會在 `scope.readOnlyReason` 中附上原因碼，頁面會把它翻譯成文字：`offline`、`runtime_old`、`accounts_off`（擁有者的開關，從電腦讀取並快取數秒）、`switch_unreadable`、`not_installed`（適用整台電腦）、`not_created`，以及 `default_login`（適用單一列）。每一項都會說明要在那台電腦執行什麼。Windows 使用者自己的 Claude 登入是唯讀的：沒有登入、切換或登出（Antigravity 的預設登入是例外，見下）。電腦的列上沒有用量。
 - **Antigravity 在電腦上（AGEND-224。源自 AGEND-113／119／124）。** Runtime 自己建立 `agy.exe acp --login`（agy 1.5.0 或更新。管線、沒有終端機、`BROWSER=true`，在暫存資料夾中），伺服器送出 `signin.start` `{ cli: "antigravity", method: "subscription", actor }` 與 `accounts.check` `{ cli: "antigravity" }`，絕不送出路徑、argv 或環境。提供兩種登入，各自受同一個本機 `accounts` 開關控制，電腦上同時只一次登入，間隔 5 秒、每小時 12 次，十分鐘限制，並寫入 `audit.jsonl`。**Windows 使用者自己的登入**（每個 Windows 使用者一個，保存在 Credential Manager 的 `gemini:antigravity` 下，所有資料夾共用）提供**連接**／**斷開連接**，**沒有 profile**。連接會**取代**它，所以頁面會先詢問，**斷開連接**會移除該項目（稽核中為 `login.signout`），並執行 `agy models` 確認是否成功。**具名帳號**（`accounts-antigravity` 能力）位於 Runtime 自己資料夾下的 `credential-profiles\antigravity\<name>`，且只會觸及這台 Runtime 建立的帳號：每次啟動（連線、狀態、Agent 的任務）都會帶著 `--app_data_dir <相對於 ~/.gemini 的路徑>` 與註冊表的 `pin`。位於其他磁碟機的資料夾沒有相對路徑，會被拒絕。連線之前，Runtime 會對它自己資料夾下的空白暫存資料夾執行 `agy models`，只有明確的「未連接」才能證明隔離，否則回覆 `not_isolated`，而且不會啟動或建立任何東西。具名帳號的**斷開連接**會在已驗證的資料夾中移除其 token 檔，並執行 `agy models`。畫面精簡為四行（只限 `accounts.google.com` 的連結、驗證碼提示、「無法登入」、「登入已取消」）。輸入框只接受驗證碼。舊版 Runtime 仍會顯示它回報的帳號，但不提供操作。其預設登入照常運作。
 - **每台電腦一次只進行一次登入**，由該電腦自己的 `LoginWindowLock` 控制（Runtime 也強制執行自己的限制：一次一個、相隔 5 秒、每小時 12 次、十分鐘）。同一個 profile 可加入。其他情況則是 `machine_busy`。無法確認的關閉（電腦離線）會讓電腦保持保留狀態，並在下次啟動時重試，等 Runtime 表示該登入已不再執行後即會成功。
@@ -430,10 +430,11 @@ Runtime 會在那台電腦上讀取 `claude auth status`，對每個 credential 
 
 開啟 **install** 開關（`agend-runtime remote-setup install on --for 2h`）之後，fleet 管理員就能在設定 → Runtime 中，按已配對電腦卡片上的**安裝**。它預設關閉，只有該電腦的本機管理員能開啟。儀表板可以讀取開關，但永遠不能變更它。只有在 Runtime 具有安裝程式時，它才會回報 `cli-install`（原生 Windows、x64。本版本不支援 Windows ARM）。較舊的 Runtime 會被提示更新。
 
-- **只限 Claude Code 與 Codex。** 伺服器只送出 CLI id。套件、**確切版本**、登錄來源（`https://registry.npmjs.org/`）、argv 與資料夾，都由 Runtime 自己寫在 `runtime-cli-install.ts` 中。版本與其套件的登錄雜湊，是同一張表中的一筆資料，所以只會一起改變。版本是為了完整性而固定的釘選，與常駐終端機的版本清單無關。Grok、Antigravity 與 Kiro 不會從儀表板安裝：它們以供應商的 PowerShell 腳本（或需要系統管理員權限的 MSI）發布，其內容無法被釘選，所以儀表板只會顯示各官方指令，請電腦擁有者自行執行。
+- **Claude Code、Codex、OpenCode 與 Antigravity。** 伺服器只送出 CLI id。套件或下載位址、**確切版本**、登錄來源（`https://registry.npmjs.org/`）、argv 與資料夾，都由 Runtime 自己寫在 `runtime-cli-install.ts` 中。Antigravity 沒有 npm 套件，是從供應商自己的位址下載單一檔案。版本與其套件或檔案的雜湊，是同一張表中的一筆資料，所以只會一起改變。版本是為了完整性而固定的釘選，與常駐終端機的版本清單無關。Grok、Kiro 與 Muse 不會從儀表板安裝：Grok 的程式沒有簽章，Kiro 是裝進 Program Files 的 MSI，Muse 會自行安裝，所以儀表板只會顯示各官方指令，請電腦擁有者自行執行。
+- **確切版本的唯一例外：更新 Antigravity。** **更新到最新版（未經盤點）** 會取得供應商清單上最新的版本。Runtime 只接受供應商的固定位址，並在切換前用該清單核對檔案的 sha512，以及確認簽章者是 `Google LLC`。
 - **每位使用者，不需系統管理員，不改 PATH。** 以 `node.exe npm-cli.js install <package>@<version> --ignore-scripts` 安裝，不經過 shell，安裝到 `<配對資料夾>\cli\<id>\<version>`。不使用全域 npm，也不使用供應商腳本。npm 不讀取使用者或全域設定：它會拿到兩個受控的 `.npmrc` 檔（`--userconfig`、`--globalconfig`）、`--global=false`、`--prefix <暫存資料夾>` 與官方登錄來源，並同時寫在命令列與環境中，因此使用者自己的 `.npmrc` 裡的 `global=true`、`prefix=`、限定範圍的登錄或 token，都無法把安裝移出配對資料夾，或導到別處。子程序的環境採允許清單（Windows 基本設定、proxy 與憑證設定）。任何 fleet 祕密都不會進入。
-- **四項檢查，全部通過後才會移動 `current.json`**（原子操作）：npm 自己的完整性檢查。Runtime 寫入的每個套件登錄 sha512。`npm audit signatures`。以及原生執行檔的 Authenticode 簽章，其憑證主體必須有 CN 與 O，且各自與預期名稱完全相同（`Anthropic, PBC`／`OpenAI OpCo, LLC`。僅以該名稱開頭、或 O 正確而 CN 錯誤的，都會被拒絕）。任何失敗都不會切換任何東西。已安裝的版本會被保留不動。對它的請求會在任何東西被記為開始之前就被拒絕（`rate_limited`，連同重複請求一起摺疊在 `audit.jsonl` 中），所以一直提出請求的協調器不能把真正的操作擠出日誌。同一個 CLI 也至多每 5 秒嘗試一次。取代既有安裝時，會先把舊資料夾移到一旁，名為 `<version>.old`，再放入新的，然後刪除 `.old`（刪除失敗會被忽略，並在下次安裝時清除）。若交換失敗，舊資料夾會移回，`current.json` 不會被動到。切換之後，該 CLI 的其他版本與 npm 快取會以盡力而為的方式移除。Runtime 即將寫入的位置若是連結，會被拒絕。目前尚無解除安裝功能。
-- **Runtime 會先找到它。** `findCli` 會在 PATH 之前先查看 `<配對資料夾>\cli`（資料夾透過 `AGEND_MANAGED_CLI_ROOT` 傳給輔助程式，這是允許清單中的 Windows 路徑變數）。指向與此 Runtime 所釘選版本不同的指標，不會被使用。
+- **npm 套件的四項檢查，全部通過後才會移動 `current.json`**（原子操作；Antigravity 的檔案則改為檢查大小、sha512 與簽章者）：npm 自己的完整性檢查。Runtime 寫入的每個套件登錄 sha512。`npm audit signatures`。以及原生執行檔的 Authenticode 簽章，其憑證主體必須有 CN 與 O，且各自與預期名稱完全相同（`Anthropic, PBC`／`OpenAI OpCo, LLC`／OpenCode 的 `Anomaly Innovations, Inc https://anoma.ly/`。僅以該名稱開頭、或 O 正確而 CN 錯誤的，都會被拒絕）。任何失敗都不會切換任何東西。已安裝的版本會被保留不動。對它的請求會在任何東西被記為開始之前就被拒絕（`rate_limited`，連同重複請求一起摺疊在 `audit.jsonl` 中），所以一直提出請求的協調器不能把真正的操作擠出日誌。同一個 CLI 也至多每 5 秒嘗試一次。取代既有安裝時，會先把舊資料夾移到一旁，名為 `<version>.old`，再放入新的，然後刪除 `.old`（刪除失敗會被忽略，並在下次安裝時清除）。若交換失敗，舊資料夾會移回，`current.json` 不會被動到。切換之後，該 CLI 的其他版本與 npm 快取會以盡力而為的方式移除。Runtime 即將寫入的位置若是連結，會被拒絕。目前尚無解除安裝功能。
+- **Runtime 會先找到它。** `findCli` 會在 PATH 之前先查看 `<配對資料夾>\cli`（資料夾透過 `AGEND_MANAGED_CLI_ROOT` 傳給輔助程式，這是允許清單中的 Windows 路徑變數）。指向與此 Runtime 所釘選版本不同的指標，不會被使用。唯一例外是透過更新裝上的較新 Antigravity 版本。
 - **一次一個，所有步驟共用一個 10 分鐘的總期限**（npm 安裝、簽章稽核與發布者檢查），並隨 Runtime 停止。期限到了，安裝會以 `timed-out` 結束。Runtime 停止則以 `cancelled` 結束。npm 輸出超過大小限制則為 `install-failed`。AgEnD 自己的等待時間是 11 分鐘，比 Runtime 的更長。第二個安裝會被拒絕（即使兩個請求同時到達，或第一個請求仍在等待 Runtime 的第一個回覆時也一樣）。失敗會有明確類型（`npm-missing`、`install-failed`、`timed-out`、`integrity-mismatch`、`signature-check-failed`、`publisher-mismatch`、`cancelled`），附上不含路徑、URL 或 npm 輸出的句子。儀表板會顯示工作為安裝中、已完成或失敗。不會顯示個別步驟。
 - **開關與連線在每個效果之前都會重新檢查。** 安裝開關（仍開著、未到期）與請求所經的連線（仍是目前有效的連線），會在 npm 安裝之前、`npm audit signatures` 之前、發布者檢查之前，以及在資料夾交換與指標寫入的同一個同步步驟中再次檢查。執行期間若有變化，會停止下一個步驟（該步驟自己的程序不會被放棄：它會被等待，且其鎖會如上釋放），不會啟用任何東西。記錄下來的是 Runtime 自己的句子與原因（`switch_off`，或連線改變時的 `failed`）。
 - **執行期間的隔離仍然有效。** CLI 資料夾、id 資料夾與暫存資料夾，在等待共用鎖之前就會被確認（那時會取得它們的身分，並在等待之後、寫入任何東西之前再次檢查）：等待期間出現的 id 資料夾不會被接管。每次等待之後，以及每次寫入、重新命名、移除與指標寫入之前，它們的身分與位置都會被再次檢查。被連結或其他資料夾替換的，會停止安裝，且絕不會透過它寫入、重新命名或刪除。尋找已安裝的程式時，會拒絕本身就是連結的 CLI 資料夾，而不只是其內部的連結。
@@ -442,7 +443,7 @@ Runtime 會在那台電腦上讀取 `claude auth status`，對每個 credential 
 - **會立即失敗的拒絕是錯誤，不是工作。** 送出請求後，AgEnD 會等待最多 1.5 秒看電腦的回覆。若電腦在那段時間內拒絕（安裝開關關閉、CLI 不在它的表格中、它離線），請求會以 400 回覆，附上電腦自己的句子，且不留下工作（先前的工作會再次顯示）。若那時仍無回應，請求會回覆 202，頁面會接著追蹤工作。
 - **AgEnD 不儲存。** 請求以 `account.request` 透過 `RuntimeCoordinator.callAccount` 傳送，只存在記憶體中：不寫入日誌、不寫入檔案，也不記錄負載或回覆。頁面追蹤的安裝工作同樣只在記憶體中。
 - **誰可以請求。** 只限本機管理員 session（與能看到帳號的人相同）：不接受 header token、guest、公開連結、外部管理員或 agent。電腦的 `audit.jsonl` 中記錄的名稱是不透明的 session 代號（`admin:<16 hex>`）。
-- **本版本不包含：** 解除安裝（手動刪除 `<配對資料夾>\cli\<id>`）、更新（新的 AgEnD 版本會移動釘選）、Codex 登入。
+- **本版本不包含：** 解除安裝（手動刪除 `<配對資料夾>\cli\<id>`）、Codex 登入。
 
 ## 私有狀態與移除
 

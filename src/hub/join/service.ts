@@ -5,7 +5,7 @@ import { z } from "zod";
 import { HubProtocolError, hash, plain, uuid, person, token, validated, parseStrictJson } from "../validation.js";
 import { canonicalArguments, personKeyString, sha256 } from "../identity.js";
 import type { HubRequestContext, PersonKey, HubActor } from "../types.js";
-import type { HubTransportStore } from "../store.js";
+import { addHubFleet, freeHubFleetPlaces, type HubTransportStore } from "../store.js";
 import type { HubAuditStore } from "../audit/index.js";
 import type { HubPairingNotices } from "../pairing-notices.js";
 import type { HubGroupAuthorization, HubGroupPermit } from "../group-policy/authorization.js";
@@ -48,6 +48,9 @@ export interface CompanyJoinOptions {
   refreshAuthorization?(): void;
   management?: Pick<HubManagementAuthority, "require">;
 }
+/** The audit rows that say when a Fleet joined. The partial index below holds only these: SQLite uses it only while the
+ * query repeats this exact text, and an existing Hub keeps the index it has, so a changed list needs a new index name. */
+const FLEET_JOINED = "action IN('pairing.claimed','company-join.group-approved','company-join.admin-approved','company-join.code-approved') AND result='allowed'";
 export class HubCompanyJoin {
   readonly records: CompanyJoinRecords;
   readonly codes: HubEnrolmentCodes;
@@ -55,6 +58,9 @@ export class HubCompanyJoin {
   private sealer?: ReturnType<typeof createJoinSealer>;
   constructor(private readonly options: CompanyJoinOptions) {
     this.directoryEpoch = readHubSessionEpoch(options.db);
+    // An optional query accelerator only (as hub_direct_pending): built once at mount, without raising the schema floor.
+    // Without it, a Fleet whose join was never recorded, or is past retention, costs a read of all its audit rows.
+    options.db.exec(`CREATE INDEX IF NOT EXISTS hub_audit_fleet_joined ON hub_audit(fleet_id) WHERE ${FLEET_JOINED}`);
     this.records = new CompanyJoinRecords(options.db, () => this.now(), record => this.session(record));
     this.codes = new HubEnrolmentCodes({ db: options.db, home: options.home, hubId: options.identity.hubId, now: () => this.now(),
       audit: (action, codeId, use, actor) => this.audit(action, use?.requestId ?? codeId, use?.owner ?? actor ?? this.options.administrator, use?.fleetId, codeId) });
@@ -101,7 +107,7 @@ export class HubCompanyJoin {
     validated(uuid, id);
     const row = this.options.db.prepare("SELECT source FROM hub_group_resources WHERE resource_key=?").get(JSON.stringify(["fleet", id, 1])) as
       { source: "group" | "manual" | "code" } | undefined;
-    const issued = this.options.db.prepare("SELECT at FROM hub_audit WHERE fleet_id=? AND action IN('pairing.claimed','company-join.group-approved','company-join.admin-approved','company-join.code-approved') AND result='allowed' ORDER BY sequence LIMIT 1")
+    const issued = this.options.db.prepare(`SELECT at FROM hub_audit WHERE fleet_id=? AND ${FLEET_JOINED} ORDER BY sequence LIMIT 1`)
       .get(id) as { at: number } | undefined;
     return { source: row?.source ?? null, createdAt: issued?.at ?? null };
   }
@@ -194,7 +200,7 @@ export class HubCompanyJoin {
     const scopeProof = await this.options.groups.validateCodeScope(body.scope, { requestId: ctx.requestId, current: () => { actor.assertCurrent(); return true; } }, actor.person);
     actor.assertCurrent();
     return this.atomic(() => { actor.assertCurrent(); scopeProof.assertCurrent(); if (!this.control().enabled || this.control().revision !== revision) throw new HubProtocolError("revoked");
-      const result = { ...this.codes.create(actor.person, body), freeFleetRows: Math.max(0, 256 - this.options.store.read().fleets.length) }; actor.assertCurrent(); scopeProof.assertCurrent(); if (!this.control().enabled || this.control().revision !== revision) throw new HubProtocolError("revoked"); return result;
+      const result = { ...this.codes.create(actor.person, body), freeFleetRows: freeHubFleetPlaces(this.options.store.read()) }; actor.assertCurrent(); scopeProof.assertCurrent(); if (!this.control().enabled || this.control().revision !== revision) throw new HubProtocolError("revoked"); return result;
     });
   }
   async listCodes(ctx: HubRequestContext) {
@@ -618,12 +624,11 @@ export class HubCompanyJoin {
       if (code) { consumedCode = this.codes.assertDefinition(code); this.codes.consume(consumedCode, { requestId: b.requestId, fleetId: b.fleetId, owner }); }
       eligibility.assertCurrent(); permit.assertCurrent(); if (!live()) throw new HubProtocolError("revoked");
       this.options.store.mutate({ at: this.now(), requestId: b.requestId, actor: { kind: "person", person: owner },
-        fleetId: b.fleetId, action: expected.enrolmentCodeId ? "company-join.code-approved" : expected.invitationId ? "company-join.admin-approved" : "company-join.group-approved", result: "allowed", ...(expected.enrolmentCodeId ? { codeId: expected.enrolmentCodeId, reasonCode: "code" } : {}) }, state => {
+        fleetId: b.fleetId, action: expected.enrolmentCodeId ? "company-join.code-approved" : expected.invitationId ? "company-join.admin-approved" : "company-join.group-approved", result: "allowed", ...(expected.enrolmentCodeId ? { codeId: expected.enrolmentCodeId, reasonCode: "code" } : {}) }, (state, database) => {
         if (!live()) throw new HubProtocolError("revoked");
         const old = this.superseded(expected, state, owner);
         if (!expected.invitationId && automaticFleetSlots(state, owner, this.now(), this.records.reservations(owner, b.requestId)) - Number(!!old) >= permit.maxFleets) throw new CompanyJoinLimit();
-        if (state.fleets.length >= 256 || state.fleets.some(f => f.id === b.fleetId)) throw new HubProtocolError("backpressure");
-        state.fleets.push({ id: b.fleetId, owner, credentialHash: issuedHash, generation: 1, status: "active", label: expected.label });
+        addHubFleet(state, database, { id: b.fleetId, owner, credentialHash: issuedHash, generation: 1, status: "active", label: expected.label });
       }, () => { eligibility.assertCurrent(); permit.assertCurrent(); if (!live()) throw new HubProtocolError("revoked"); finalCode(); });
       permit.commit(this.options.db);
       const source = this.provenance({ ...expected, owner });

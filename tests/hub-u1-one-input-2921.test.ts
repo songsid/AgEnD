@@ -38,10 +38,16 @@ describe("M-2921: what the one input holds", () => {
     ["-bad.example.com", { kind: "error", error: "E1" }],
   ])("%j → %j", (typed, kind) => { expect(one.classifyHubInput(typed)).toEqual(kind); });
   it("S1 refusals of a pending request map to E13 / E10 / E9 / E11; anything else to nothing", () => {
-    expect(one.waitingMessage("offer-pending")).toContain("Another connection with a pairing code");
+    expect(one.waitingMessage("offer-pending")).toContain("Another connection is still in progress for you");
     expect(one.waitingMessage("limit-reached")).toContain("limit of connected Fleets");
     expect(one.waitingMessage("denied")).toContain("may not connect a Fleet");
-    expect(one.waitingMessage("backpressure")).toContain("will retry shortly");
+    // M-5222: no promise to retry (a full Hub, or a held attempt, never does), and what to do if it stays.
+    expect(one.waitingMessage("backpressure")).toBe("The Hub can't take another connection right now. If this doesn't clear in a few minutes, ask your Hub administrator.");
+    // A held attempt has stopped: it names its two buttons and never says to wait.
+    const held = one.reasonMessage({ state: "held", reason: "backpressure" });
+    expect(held).toContain("this attempt has stopped"); expect(held).toContain("Recover this connection"); expect(held).toContain("Cancel connection");
+    expect(held).not.toMatch(/few minutes|wait/i);
+    expect(one.reasonMessage({ state: "ended", reason: "backpressure" })).toBe(one.waitingMessage("backpressure"));
     expect(one.waitingMessage(null)).toBeNull(); expect(one.waitingMessage("other")).toBeNull();
   });
   it("E12 only when nothing was issued; an issued expiry keeps the existing wording", () => {
@@ -66,6 +72,6 @@ describe("M-2921: the sign-in wait on the Fleet card", () => {
   });
   it("a Hub refusal of the pending request shows on the Fleet card (E13), not only in the Hub tab", async () => {
     const p = await waitingCard("offer-pending");
-    expect(p.root.querySelector('[role="alert"]').textContent).toBe("Another connection with a pairing code is still in progress for you. Finish or stop it on the Hub first.");
+    expect(p.root.querySelector('[role="alert"]').textContent).toBe("Another connection is still in progress for you, such as a pairing code from your administrator. Finish it, or wait for it to end by itself within 10 minutes, then try again.");
   });
 });

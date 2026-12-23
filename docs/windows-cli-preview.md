@@ -1,6 +1,6 @@
 # Windows CLI task preview
 
-This page describes the default **per-turn exec** adapter. The 2.3.5 alpha line also offers an opt-in [persistent terminal adapter](windows-persistent-panes.md) ([繁體中文](windows-persistent-panes.zh-TW.md)) for audited Codex and Claude Code releases, with ordinary topic, Needs-you, progress and reply-guard integration. Its version-only launch check and lifecycle rules are described there.
+This page describes the default **per-turn exec** adapter. There is also an opt-in, alpha [persistent terminal adapter](windows-persistent-panes.md) ([繁體中文](windows-persistent-panes.zh-TW.md)) for audited Codex and Claude Code releases, with ordinary topic, Needs-you, progress and reply-guard integration. Its version-only launch check and lifecycle rules are described there.
 
 This opt-in runtime lets AgEnD running in WSL discover native Windows CLIs and
 run Windows agents in the same Fleet instance registry as Linux agents. Runtime
@@ -26,8 +26,8 @@ it to Settings.
 AGEND_WINDOWS_CLI=1
 ```
 
-Sign in to the local dashboard as an administrator. Open **Settings → Windows CLI**
-at `/settings/windows-cli`. The old `/ui/windows-cli` address also opens this
+Sign in to the local dashboard as an administrator. Open **Settings → Runtime**, then
+the CLI diagnostics. The old `/settings/windows-cli` and `/ui/windows-cli` addresses also open this
 Settings section. Detection shows native executable paths, versions
 and sign-in status. Codex, Claude Code, Antigravity, Grok, OpenCode and Muse have
 native task adapters. The picker shows installed, compatible task-capable CLIs;
@@ -61,7 +61,7 @@ checking that its executable is still installed. Failed refreshes retain the
 page's last successful inventory with a warning. Nothing is persisted to
 browser storage.
 
-One-off tasks in the Windows CLI settings section use an existing Windows
+One-off tasks in Settings → Runtime use an existing Windows
 directory, such as `C:\Projects\example`. Registered agents may leave their
 working directory empty, as described below.
 Read-only is the default where available: Codex uses its native sandbox, while
@@ -193,7 +193,7 @@ catalog and uses this Claude fallback only when that catalog is empty.
 
 The page shares model answers for 30 seconds. Native model lists come from the
 last detection; reading them starts nothing, and Refresh models does not detect
-again (use Detect again in Settings → Windows CLI). The WSL model endpoint remains a read of
+again (use Detect again in Settings → Runtime). The WSL model endpoint remains a read of
 the coordinator's cached account catalog. Listing models does not send a model
 inference request or modify an agent's settings.
 

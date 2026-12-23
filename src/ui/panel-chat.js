@@ -38,7 +38,7 @@ import { UsageDialog } from "/assets/usage-dialog.js";
 import { navigate, navStore } from "/assets/app-nav.js";
 import { Menu } from "/assets/ui-menu.js";
 import { Dialog } from "/assets/ui-dialog.js";
-import { Empty, Skeleton } from "/assets/ui-states.js";
+import { Empty, ErrorState, Skeleton } from "/assets/ui-states.js";
 import { Icon } from "/assets/ui-icons.js";
 import { recordEdit } from "/assets/text-undo.js";
 import { toast } from "/assets/ui-toast.js";
@@ -571,11 +571,11 @@ export async function setPreviewOptIn(on, commit = (apply) => apply()) {
 }
 
 /** Once per page, in "full" mode: the store on the app's stream, previews (#1306), the sidebar's chat controls. */
-export function boot({ stream, boot: bootData, deps = {} }) {
+export function boot({ stream, boot: bootData, firstRead = null, deps = {} }) {
   if (store) return store;
   appStore.set({ cliProductMark: CliProductMark });
   store = createChatStore({
-    fetch: (...a) => fetch(...a), toast, announce, t, setTimeout: (fn, ms) => setTimeout(fn, ms), confirm: confirmDialog,
+    fetch: (...a) => fetch(...a), toast, announce, t, setTimeout: (fn, ms) => setTimeout(fn, ms), confirm: confirmDialog, firstRead,
     XMLHttpRequest: typeof XMLHttpRequest === "function" ? XMLHttpRequest : undefined,   // an upload's progress (chat-store.js)
     ...deps,
   });
@@ -1306,6 +1306,11 @@ function follow(name, thread) {
 
 /** The thread's view: Preact owns the scroller and the jump pill; the kept list (chat-thread.js) is put inside it. */
 export { JUMP_IDLE_MS };
+// M-5223: here, not in the shared chat-strings.js: a tab open across an update keeps that one.
+register("chatHistoryFail", {
+  en: { all: "This chat's messages couldn't be loaded.", earlier: "Earlier messages couldn't be loaded." },
+  "zh-TW": { all: "無法載入這個聊天的訊息。", earlier: "無法載入先前的訊息。" },
+});
 function Thread({ name, label = name, th, bindings, firstLine = "" }) {
   const pane = paneContext.usePane?.(), paneNow = useRef(pane); paneNow.current = pane;
   const scroller = useRef(null), host = useRef(null);
@@ -1314,6 +1319,8 @@ function Thread({ name, label = name, th, bindings, firstLine = "" }) {
   const [hidden, setHidden] = useState(0);                                     // M-4432: rows the focus rule hides (the thread counts)
   const focusOn = useStore(focusStore).on ?? focusOf();
   const [empty, setEmpty] = useState(false);
+  useChatTick(name, ["history"]);
+  const history = store.historyState(name);                                    // M-5223: a failed read is never an empty chat
   // M-3492/M-3493: 最新 fades out JUMP_IDLE_MS after the last scroll (shared with the Hub's threads: jump-idle.js).
   const [ask, setAsk] = useState(null);
   const jumpIdle = useJumpIdle(scroller, jump.show, name);
@@ -1435,8 +1442,10 @@ function Thread({ name, label = name, th, bindings, firstLine = "" }) {
     ${ask?.name === name && html`<${SecretDialog} key=${ask.request.id} instance=${name} label=${label} request=${ask.request} onClose=${() => setAsk(null)} />`}
     <div class="scroller" ref=${scroller}>
     <div class="focus-dock"><${FocusStrip} name=${name} hidden=${hidden} shown=${!!jump.show && !jumpIdle.idle} /></div>
+    ${history === "failed" ? html`<${ErrorState} message=${t(empty ? "chatHistoryFail.all" : "chatHistoryFail.earlier")} onRetry=${() => void store.openHistory(name)} />`
+      : history === "loading" ? html`<${Skeleton} variant="rows" lines=${3} />` : null}
     <div class="thread-host" ref=${host}></div>
-    ${empty === "hidden" ? html`<${Empty} icon="chat" title=${t("chat.guestAllHidden")} hint=${t("chat.guestAllHiddenHint")} />`
+    ${history ? null : empty === "hidden" ? html`<${Empty} icon="chat" title=${t("chat.guestAllHidden")} hint=${t("chat.guestAllHiddenHint")} />`
       : empty ? html`<${Empty} icon="chat" title=${firstLine || t("chat.noMessages")} hint=${firstLine ? t("chat.noMessages") : undefined} />` : null}
     </div><div class="jump-dock">${/* #5500: always mounted, so it fades in and out (chat-motion.css) instead of popping; while not needed it is
       hidden, inert and out of the tab order. It is idle too, so a tab with an app.css older than chat-motion.css still

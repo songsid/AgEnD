@@ -15,6 +15,7 @@ import { AGENT_WHATS_NEW } from "../src/agent-whats-new.js";
 import { GRANT_MAX_MS } from "../src/hub/catalog.js";
 import { enrolmentCreate } from "../src/hub/enrolment-code.js";
 import { HUB_EXPOSURE_MAX } from "../src/hub/member/exposures.js";
+import { HUB_MAX_FLEETS } from "../src/hub/store.js";
 import { hubPilotTrustSettings } from "../src/hub-pilot-trust-settings.js";
 
 const PATH = join(process.cwd(), "src/general-knowledge/skills/hub/SKILL.md");
@@ -82,8 +83,8 @@ describe("the hub skill", () => {
     const join_ = source("src/hub/join/service.ts");
     expect(join_).toMatch(/outerDeadline = now \+ 600_000/);     // one attempt: 10 minutes
     expect(join_).toMatch(/expiresAt: now \+ 600_000/);          // an individual invitation: 10 minutes
-    expect(join_).toMatch(/256 - this\.options\.store\.read\(\)\.fleets\.length/);
-    expect(FLAT).toContain("| Fleets connected to one Hub | 256 |");
+    expect(HUB_MAX_FLEETS).toBe(256);
+    expect(FLAT).toContain(`| Fleets connected to one Hub | ${HUB_MAX_FLEETS} |`);
     expect(FLAT).toContain("| One connection attempt | 10 minutes |");
     expect(FLAT).toContain("| An individual invitation | valid 10 minutes |");
     expect(source("src/ui/hub-join-queue.js")).toMatch(/mine\.attempts >= 9/);   // the first try plus 8 retries
@@ -110,7 +111,7 @@ describe("the hub skill", () => {
       "允許他人提問…", "其他人可以把它加入房間", "包含巢狀群組的成員",
       "Chats", "New chat", "Waiting for the owner's Fleet", "At the owner's fleet", "Answered", "Not answered", "Outcome unknown",
       "Open on the Hub", "Connect a Fleet", "People excluded", "What this change does", "Turn on and save", "Turn off", "Resume", "Paused",
-      "Chat with an agent", "Connect your fleet", "Connected Fleets", "Organization sign-in name", "Create invitation", "Copy invitation",
+      "Your account can sign in, but no actions are allowed yet.", "從房間移除", "Connected Fleets", "Organization sign-in name", "Create invitation", "Copy invitation",
       "Advanced: connect with a pairing code", "Notices", "Acknowledge", "This Hub", "Hub name", "Set up a Hub", "Set up on this computer",
       "Test connection and review", "Create Hub", "Open Hub sign-in", "Checking whether the Hub is ready…", "Only Hub administrators can see this",
       "已帶入加入碼。", "讓成員連接 Fleet", "以組織帳號登入", "恢復這次連接", "個別邀請", "停止分享", "分享的 Agent", "登入 Hub", "Hub 位址", "加入碼",

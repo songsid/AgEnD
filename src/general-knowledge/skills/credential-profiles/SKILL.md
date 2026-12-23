@@ -1,6 +1,6 @@
 ---
 name: credential-profiles
-description: Run agents on more than one subscription or login of the same backend (credential profiles). Use when someone asks for a worker on a different account; to switch, change or move an agent's profile, credential profile, account or login (codex, claude-code, kiro-cli); whether its session or conversation continues after the switch; or which subscription an agent is using. Also 換帳號、換 profile、切換 codex/claude/kiro 登入、換訂閱、切換後接續 session. Currently kiro-cli, codex, claude-code and (dashboard only) antigravity.
+description: Run agents on more than one subscription or login of the same backend (credential profiles). Use when someone asks for a worker on a different account; to switch, change or move an agent's profile, credential profile, account or login (codex, claude-code, kiro-cli); whether its session or conversation continues after the switch; which subscription an agent is using; or a Claude login that expired or needs reconnecting, or a setup-token. Also 登入過期、重新連接、換帳號、換 profile、切換 codex/claude/kiro 登入、換訂閱、切換後接續 session. Currently kiro-cli, codex, claude-code and (dashboard only) antigravity.
 roles: [general]
 ---
 
@@ -103,7 +103,7 @@ path string, so a login under a differently spelled path (a relative
 `AGEND_HOME`, a trailing slash, a `~` that was never expanded) lands in another
 item, and the agent still finds no login.
 For `kiro-cli`, `codex` and `claude-code` the refusal also names `/login <backend> <profile>`: offer that first, since it works from chat.
-**Antigravity is the exception: never tell the user to type `/login` for it.** An Antigravity account is connected only from the dashboard (Settings → Accounts → **+ Add account** → Connect), so for it send the user there; a chat `/login agy …` is refused.
+**Antigravity is the exception: never tell the user to type `/login` for it.** An Antigravity account is connected only from the dashboard (Settings → AI accounts & keys → **+ Add account** → Connect), so for it send the user there; a chat `/login agy …` is refused.
 
 ## Create a worker on another subscription
 
@@ -171,8 +171,8 @@ A fleet admin can also add a named account (**+ Add account**: creates its
 folder, then signs it in) and remove one (**Remove…**: deletes its folder, its
 sign-in and, for Claude Code, its own conversation copies) from that page.
 Remove is refused while any agent, ClassicBot room or the fleet default uses it,
-or while it is signing in; it never touches the CLI's default sign-in. **Sign
-out…** runs the CLI's own logout for an account (Claude Code, Codex, Kiro), and
+or while it is signing in; it never touches the CLI's default sign-in. **Disconnect**
+runs the CLI's own logout for an account (Claude Code, Codex, Kiro), and
 **Switch account…** signs the default sign-in out and opens Sign in. There is no
 agent tool for any of these: tell the person where they are rather than deleting
 a profile folder or logging a CLI out yourself.
@@ -317,8 +317,8 @@ account's quota. An unused, signed-out profile directory is not a login row.
 Claude Code also has a row per profile: `Claude (work)`, `Claude (personal)`,
 next to the default Claude login when it is present on the host. A profile reads
 quota from its own login; a profile that is configured
-but has never been signed in shows **Not logged in — sign in with
-`/login claude-code <profile>`** (in chat, it adds the host command too).
+but has never been signed in shows **Not connected — connect it in Settings → AI accounts & keys →
+Accounts, or with `/login claude-code <profile>`**.
 
 On the web dashboard's usage card (#2014) the title line says just the
 provider — "Claude", "Codex", "Kiro" — with the plan badge, and the profile
@@ -336,6 +336,36 @@ and log it in, so report it as such rather than as a missing subscription.
 - **What a row has:** each instance's cache TTL as written and its 5m/1h write mix, the TTL it really behaves as (`effective_ttl`, with the gap-miss rate it is measured from), its expiry cost, and the keep-warm simulation and recommendation.
 - **When to look:** when someone asks why costs rose, whether to keep caches warm, or whether to set `backend_options.claude-code.prompt_cache_ttl: "1h"`. A row recommending `switch_to_1h` is the answer to the last one.
 - **What you can see:** as General you see every instance and the fleet summary.
+
+## One Claude account on the subscription login: suggest a setup-token
+
+If every Claude Code agent runs on one Claude account that uses the subscription login, one ended login stops them all at
+once. A setup-token connection avoids that. Mention it once per occasion, never again in the same conversation:
+- someone asks about Claude sign-in, a login that expired or "reached its time limit", reconnecting, or a Claude agent
+  that failed to start;
+- a Claude account's sign-in has just ended or needs reconnecting (Needs you, a failed start);
+- you are reporting fleet health.
+
+Only when exactly one Claude Code account is connected (the Default connection or one named account) and it uses the
+subscription login. Say nothing when there are several Claude accounts, or the account already uses a setup-token or an
+API key. On its Accounts card a saved setup-token shows the tag **Subscription token** (「訂閱權杖」), one set in the
+environment the badge **Agents: setup-token** (「Agent：setup-token」), and an API key **API key · pay as you go**
+(「API key · 按量付費」): any of these means it is not the subscription login. Their absence alone does not prove it is: ask,
+or say it as a condition ("if it uses the subscription login…").
+
+What to say, short, in the person's language:
+- A subscription login can reach its time limit (Claude Code says "Login reached its time limit"); every agent on it then
+  stops until someone signs in again. Team and Enterprise logins end on a set date, and Claude Code warns 10 days ahead.
+- A setup-token is a long-lived token for agents that run unattended; the dashboard says it usually lasts one year from
+  creation.
+- Where: Settings → **AI accounts & keys** (「AI 帳號與金鑰」) → that Claude account → **Connect** or **Reconnect**
+  (「連接」 or 「重新連接」) → in **Connect Claude Code** (「連接 Claude Code」) choose **Token from setup-token**
+  (「貼上 setup-token」) → **Get a token for me** (「幫我取得權杖」). It works on the local dashboard, and on the fixed link for an administrator
+  whose Discord or Telegram account owns that browser session; not on the temporary link.
+- Usage stays visible: the account's **Usage sign-in** (「用量登入」) reads its usage while the agents keep using the
+  setup-token.
+
+Never ask for a token in chat, and never handle one yourself: the dashboard creates and stores it.
 
 ## What to tell the user
 

@@ -28,6 +28,12 @@ async function mount(c: any, component = ui.QuickPairingGuide, props: any = { al
 }
 const txt = (p: AppPage) => p.root.textContent || "";
 const button = (p: AppPage, text: string) => [...p.root.querySelectorAll("button")].find((b: any) => b.textContent === text);
+/** M-5221: a member's own Fleet row keeps Revoke in its ⋯ menu. */
+const revokeFromMenu = async (p: AppPage) => {
+  fire(p.root.querySelector(".icon-btn"), "click"); await settle(10);
+  const item = [...p.root.querySelectorAll('[role="menuitem"]')].find((b: any) => b.textContent.includes("Revoke this fleet"));
+  expect(item).toBeDefined(); fire(item, "click"); await settle(20);
+};
 
 describe("quick-pairing guide preserves each proof and user intent", () => {
   it.each([false,true])("#3403: accepting the code or Hub confirmation (%s) does not finish the fleet-local step",async ownerConfirmed=>{
@@ -225,7 +231,7 @@ describe("security notices and exact owner narrowing", () => {
   });
   it("owner narrowing remains available without any self-service permission", async () => {
     const c = fake(), done = vi.fn(), p = await mount(c, ui.OwnedFleetRevoke, { fleet: { id: FLEET, generation: 7, status: "suspended" }, onRevoked: done });
-    fire(button(p, "Revoke this fleet"), "click"); await settle(20);
+    await revokeFromMenu(p);
     expect(c.revokeOwnFleet).toHaveBeenCalledExactlyOnceWith(FLEET, 7); expect(done).toHaveBeenCalledOnce();
   });
   it("Argon #4 (the leader's ruling): the owner's own-fleet Revoke asks first — No revokes nothing, Yes revokes once", async () => {
@@ -234,10 +240,10 @@ describe("security notices and exact owner narrowing", () => {
     // The harness answers confirmDialog through the page's confirm (tests/helpers/app-harness.ts): stand in for the person.
     const asked: string[] = []; let yes = false;
     vi.stubGlobal("confirm", (m: string) => { asked.push(m); return yes; });
-    fire(button(p, "Revoke this fleet"), "click"); await settle(20);
+    await revokeFromMenu(p);
     expect([asked.length, asked[0]?.includes("Olivia's laptop"), c.revokeOwnFleet.mock.calls.length, done.mock.calls.length]).toEqual([1, true, 0, 0]);
     yes = true;
-    fire(button(p, "Revoke this fleet"), "click"); await settle(20);
+    await revokeFromMenu(p);
     expect([asked.length, c.revokeOwnFleet.mock.calls, done.mock.calls.length]).toEqual([2, [[FLEET, 7]], 1]);
   });
 });

@@ -101,6 +101,17 @@ describe("server-owned initial setup",()=>{
       expect(r.material.cleanup).not.toHaveBeenCalled();
     }finally{await r.controller.close();}
   });
+  // M-5073 (A4): a name the directory answered it does not have is "administrator" (HTTP 400), not the catch-all "directory".
+  it("a sign-in name the directory does not have is its own refusal; an unreachable directory stays a directory failure",async()=>{
+    const r=fixture();try{
+      r.lookup.mockResolvedValueOnce({ok:false,reason:"not-found"} as any);
+      await expect(r.controller.prepare(r.input,r.owner)).rejects.toMatchObject({code:"administrator"});
+      r.lookup.mockResolvedValueOnce({ok:false,reason:"unavailable"} as any);
+      await expect(r.controller.prepare(r.input,r.owner)).rejects.toMatchObject({code:"directory"});
+      r.lookup.mockResolvedValueOnce({ok:false,reason:"not-eligible"} as any);
+      await expect(r.controller.prepare(r.input,r.owner)).rejects.toMatchObject({code:"directory"});
+    }finally{await r.controller.close();}
+  });
   it("refuses a mismatched uploaded key and audits both test and commit directory refusals",async()=>{
     const r=fixture();try{
       await expect(r.controller.prepare({...r.input,browserTls:{certPem:readFileSync(certs.cert,"utf8"),keyPem:readFileSync(certs.otherKey,"utf8")}},r.owner)).rejects.toMatchObject({code:"invalid"});

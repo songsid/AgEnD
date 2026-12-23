@@ -319,7 +319,7 @@ export class HubCatalogService {
     const person = await ctx.requirePerson(), me = personKeyString(person), now = this.core.now();
     const initial = this.core.atomic((db) => {
       const names = (id: string) => db.prepare("SELECT display_name, login_label FROM hub_people WHERE person=?").get(id) as { display_name: string; login_label: string } | undefined;
-      const retired = new Set(this.core.deps.store.read().fleets.filter(f => f.status === "revoked").map(f => f.id));
+      const retired = this.core.deps.store.revokedFleets();
       const mine = (db.prepare("SELECT * FROM hub_exposures WHERE owner=? AND state<>'withdrawn' ORDER BY display_name").all(me) as ExposureRow[])
         .filter(row => row.fleet_id===null||!retired.has(row.fleet_id)).map((row) => {
         const grants = (db.prepare("SELECT * FROM hub_grants WHERE exposure_id=? AND state='active' AND expires_at>? ORDER BY approved_at").all(row.id, now) as GrantRow[])
@@ -411,7 +411,7 @@ export class HubCatalogService {
     // Recheck ordinary grants after all asynchronous group reads too. A person row witnesses successful Hub
     // sign-in permanently; directory eligibility checks and ended sessions cannot manufacture or erase it.
     return this.core.atomic(db => {
-      const retired = new Set(this.core.deps.store.read().fleets.filter(f => f.status === "revoked").map(f => f.id));
+      const retired = this.core.deps.store.revokedFleets();
       const visibleMine = mine.flatMap(candidate => {
         const row = readExposure(db, candidate.id);
         if (!row || row.owner !== me || row.state === "withdrawn" || row.revision !== candidate.revision
@@ -644,6 +644,16 @@ export class HubCatalogService {
    * Freeze an exposure on the Hub (narrowing only): its owner or the Hub administrator. It holds every revision up to
    * the current one; the member re-consenting a newer revision lifts it.
    */
+  /** M-5221: what one connected Fleet shares, for the administrator who may stop it. Never who asked, or what. */
+  async fleetExposures(ctx: HubRequestContext, fleetId: string): Promise<{ id: string; name: string; revision: number; state: HubExposure["state"] }[]> {
+    const permit = await this.core.management(ctx, "hub.admin");
+    return this.core.atomic(db => {
+      if (!this.core.deps.store.read().fleets.some(f => f.id === fleetId && f.status !== "revoked")) throw new HubProtocolError("not-found");
+      const rows = db.prepare("SELECT id,display_name,revision,state,frozen_through,sharing_paused FROM hub_exposures WHERE fleet_id=? AND state<>'withdrawn' ORDER BY display_name,id").all(fleetId) as
+        Pick<ExposureRow, "id" | "display_name" | "revision" | "state" | "frozen_through" | "sharing_paused">[];
+      return rows.map(row => ({ id: row.id, name: row.display_name, revision: row.revision, state: effectiveExposureState(row) }));
+    }, { assertCurrent: () => permit.assertCurrent() });
+  }
   async freeze(ctx: HubRequestContext, id: string, revision: number, admin: boolean): Promise<void> {
     const permit = admin ? await this.core.management(ctx,"hub.admin") : null;
     const person = permit?.actor.kind === "directory" ? permit.actor.person : await ctx.requirePerson();

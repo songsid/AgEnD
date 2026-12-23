@@ -310,7 +310,7 @@ describe("native prompt observation through real Daemon / PaneStateMachine", () 
     const pane = readFileSync(new URL("./fixtures/opencode-1.18.34-permission-external-directory.pane.txt", import.meta.url), "utf8");
     const backend = Object.create(OpenCodeBackend.prototype);
     const h = harness(pane, backend.getRuntimeDialogs(), "opencode"); await confirm(h);
-    expect(h.d.getInteractionSnapshot().kind).toBe("dialog");
+    expect(h.d.getInteractionSnapshot().kind).toBe("permission");   // never launched: held for a person (M-5231)
     expect(h.d.inputBlockedDialogKey).not.toBeNull();
     expect(hooks.forbidden).not.toHaveBeenCalled();
   });

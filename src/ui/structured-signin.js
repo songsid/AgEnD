@@ -33,7 +33,7 @@ export const SIGNIN_STRINGS = {
     error_expired: "This login attempt expired. Start a new attempt.",
     error_busy: "Another sign-in is already running. Finish or cancel it, then try again.",
     error_signin_busy: "Another sign-in is already running. Finish or cancel it, then try again.",
-    error_signin_profile_unknown: "This account is not in the list. Add it with + Add account in Settings → Accounts, then connect it.",
+    error_signin_profile_unknown: "This account is not in the list. Add it with + Add account in Settings → AI accounts & keys, then connect it.",
     error_auth_unconfirmed: "The CLI exited, but credentials could not be verified. Retry or connect later.",
     error_provider_rejected: "The provider rejected this authorization. Retry or connect later.",
     error_not_isolated: "This CLI keeps one connection for every account on this computer (the system's keyring), so this account cannot have its own. Nothing was started and no connection was changed.",
@@ -79,7 +79,7 @@ export const SIGNIN_STRINGS = {
     error_expired: "這次登入已過期。請重新開始。",
     error_busy: "已有另一個登入正在進行。請等它結束或先取消，再試一次。",
     error_signin_busy: "已有另一個登入正在進行。請等它結束或先取消，再試一次。",
-    error_signin_profile_unknown: "清單裡沒有這個帳號。請先在 設定 → 帳號 用 + 新增帳號 加入，再連接。",
+    error_signin_profile_unknown: "清單裡沒有這個帳號。請先在 設定 → AI 帳號與金鑰 用 + 新增帳號 加入，再連接。",
     error_auth_unconfirmed: "CLI 已結束，但無法確認憑證。請重試或稍後連接。",
     error_provider_rejected: "平台拒絕了這次授權。請重試或稍後連接。",
     error_not_isolated: "這個 CLI 在這台電腦上只保留一份連接（系統鑰匙圈），所以這個帳號無法有自己的連接。沒有啟動任何東西，也沒有改到現有的連接。",
@@ -116,7 +116,7 @@ export const shortUrl = url => { const text = url.host + (url.pathname && url.pa
  * `dashboard` (#3321 S01, S12): the cards are inside the dashboard, where the dialog's own title names the CLI and the question "Sign in again?" is asked in the dashboard's
  * own confirmation (`ask`) — the setup page's heading, lead and "You can continue setup" are not repeated, and the browser's `confirm()` is not used.
  *
- * `dialog: true` (#3212, named accounts on this host): the cards are inside Settings → Accounts' sign-in dialog for ONE account, which says WHICH account in its title; it
+ * `dialog: true` (#3212, named accounts on this host): the cards are inside Settings → AI accounts & keys' sign-in dialog for ONE account, which says WHICH account in its title; it
  * is the same screen for the default account and a named one. So the rest of what the first-install page needs is left out too: no "Check sign-ins" button (the cards read
  * themselves every second) and no "Sign in later" (nothing would remember it). `focus` (a backend id) then shows only that backend's card: the default account's checklist may
  * hold others. The setup page and the installer's `?backend_signins=` list do not pass `dialog`, and look as they did.
@@ -198,7 +198,7 @@ export function mountStructuredSignIns(root, { endpoint, fetcher = fetch, change
       let url = null;
       if (active && login.url) { try { const u = new URL(login.url); if (u.protocol === "https:" && !u.username && !u.password) url = u; } catch {} }
       const stepped = active && (url || login.code);
-      // "Console only" is the first-run list's word for a CLI it does not sign in; Settings → Accounts (`dialog`, or a computer's own sign-in) does, so there it is a sign-in that is needed.
+      // "Console only" is the first-run list's word for a CLI it does not sign in; Settings → AI accounts & keys (`dialog`, or a computer's own sign-in) does, so there it is a sign-in that is needed.
       // While the steps show, the one-account dialog does not repeat "Not connected" above them.
       const missing = backend === "claude-code" && !machine ? "claudeUnavailable" : "notInstalled";
       if (!(single && active)) el("p", tr(usageRequired ? "usageRequired" : skipped ? "skipped" : state === "valid" ? "valid" : state === "not_installed" ? missing : state === "console_only" && !(dialog || machine) ? "consoleOnly" : "needed"), card);
@@ -241,7 +241,7 @@ export function mountStructuredSignIns(root, { endpoint, fetcher = fetch, change
         if (!(footerCancel && single)) button(card, tr("cancel"), () => perform({ operation: "cancel" }));   // the one-account dialog has it in its footer
       } else {
         if (login?.reason && login.reason !== "cancelled") el("p", errorText(login.reason), card);
-        // A CLI the first-run list only names the console command for (`view.console`, from the registry's `host.firstRunSignIn`) has no button there; in Settings → Accounts (a dialog, or a
+        // A CLI the first-run list only names the console command for (`view.console`, from the registry's `host.firstRunSignIn`) has no button there; in Settings → AI accounts & keys (a dialog, or a
         // computer's own sign-in) the caller has already chosen a CLI the registry says can be signed in, so it does.
         const usable = (dialog || machine || !consoleOnly(backend)) && state !== "not_installed";
         // Ridge #3321 S01: the question names THIS card's CLI, and says what a sign-in again does to it — only Kiro signs out

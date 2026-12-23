@@ -89,11 +89,11 @@ AgEnD（**Agent Engineering Daemon**）把你的 Telegram、Discord 或瀏覽器
 
 📊 **訂閱用量** — `/usage`（儀表板和 `get_usage` 工具也看得到）顯示 Claude、Codex、Kiro、Grok、Muse、Antigravity 訂閱還剩多少額度，每個訂閱各佔一列。
 
-🔑 **多組登入（credential profile）** — 用 `backend_options.<backend>.credential_profile`，讓 instance 或 ClassicBot 頻道改用同一個 backend 的第二個訂閱（目前支援 kiro-cli、Codex 和 Claude Code）。詳見[英文版設定參考](docs/configuration.md#credential-profiles-multiple-subscriptions-of-one-backend)。
+🔑 **多組登入（credential profile）** — 用 `backend_options.<backend>.credential_profile`，讓 instance 或 ClassicBot 頻道改用同一個 backend 的第二個訂閱（目前支援 kiro-cli、Codex、Claude Code 和 Antigravity）。詳見[英文版設定參考](docs/configuration.md#credential-profiles-multiple-subscriptions-of-one-backend)。
 
 🌐 **用手機完成登入** — `/login`（僅限 fleet 管理員）不必 SSH 就能讓 CLI 登入：Codex、Grok 這類裝置碼登入會把網址和代碼貼在聊天室；需要終端機的登入，則會在主機上開一個有時限、要權杖才能進入的瀏覽器終端機。kiro-cli 和 Claude Code 在你確認後，還能透過 Cloudflare Quick Tunnel 開一個暫時的公開連結；主機上沒有 `cloudflared` 時，AgEnD 會自動下載。要關掉這個功能，設定 `web_terminal.tunnel.allow_public: false`。詳見 [Configuration](docs/configuration.zh-TW.md#人不在機器旁完成-login公開連結)。
 
-💤 **自動暫停與喚醒** — 設定 `auto_pause_after`（分鐘，預設關閉）後，閒置的 instance 會被暫停，有新訊息進來時自動喚醒。也可以用 `/pause`、`/wake` 手動操作。
+💤 **自動暫停與喚醒** — 設定 `auto_pause_after`（分鐘；新 fleet 預設 120，既有 fleet 沒有這個設定時維持關閉）後，閒置的 instance 會被暫停，有新訊息進來時自動喚醒。也可以用 `/pause`、`/wake` 手動操作。
 
 🧠 **記憶體壓力保護** — Linux 和 macOS 的主機記憶體吃緊時，fleet 會放慢新 CLI 的啟動，危急時暫緩啟動。日誌、health 和儀表板仍顯示狀態，不再發送聊天廣播；人手動啟動、重啟或喚醒而被暫緩時，會收到原因。
 
@@ -190,20 +190,20 @@ graph LR
 
 | CLI | 版本 |
 | --- | --- |
-| Claude Code | 2.1.354 |
+| Claude Code | 2.1.355 |
 | Codex | 0.179.0 |
 | Kiro CLI | 3.13.0 |
-| Antigravity (agy) | 1.6.1 |
+| Antigravity (agy) | 1.6.2 |
 | Grok CLI | 1.0.116 |
 | Muse | 1.5.1-R11278.1 |
 | OpenCode（1.x） | 1.19.6 |
-| OpenCode 2 | 2.6.6 |
+| OpenCode 2 | 2.6.7 |
 
 ## 系統需求
 
 - macOS，或有 glibc 與 systemd 的 Linux。不支援 musl Linux（例如 Alpine）與沒有 systemd 的 Linux 主機（[說明](docs/upgrade-2.2.zh-TW.md#1-升級前)）。
 - Node.js ^22.14.0 || ^23.6.0 || >=24
-- tmux
+- tmux：AgEnD 內建，不需要自行安裝（[說明](docs/bundled-tmux.zh-TW.md)）
 - 以下任一 AI coding CLI（需安裝並完成認證）
 - 選用：Telegram bot token（[@BotFather](https://t.me/BotFather)）或 Discord bot token，想在聊天 app 裡也能使用 AgEnD 時才需要
 - Groq API key（選用，語音轉文字用）
@@ -321,7 +321,7 @@ channels:
         credential_profile: work   # "" = 回到共用的登入
 ```
 
-頻道的 `backend_options` 會覆蓋在 fleet.yaml defaults 的設定之上。目前 kiro-cli、Codex 和 Claude Code 支援 profile；profile 名稱不合法時，agent 會直接不啟動，而不是用錯的帳號跑；改了設定，執行中的 agent 會重啟。記得先讓這個 profile 登入，做法見[英文版設定參考](docs/configuration.md#credential-profiles-multiple-subscriptions-of-one-backend)。`classicBot.yaml` 的其他欄位請見 [Configuration](docs/configuration.zh-TW.md#classicbotyaml)。
+頻道的 `backend_options` 會覆蓋在 fleet.yaml defaults 的設定之上。目前 kiro-cli、Codex、Claude Code 和 Antigravity 支援 profile；profile 名稱不合法時，agent 會直接不啟動，而不是用錯的帳號跑；改了設定，執行中的 agent 會重啟。記得先讓這個 profile 登入，做法見[英文版設定參考](docs/configuration.md#credential-profiles-multiple-subscriptions-of-one-backend)。`classicBot.yaml` 的其他欄位請見 [Configuration](docs/configuration.zh-TW.md#classicbotyaml)。
 
 ## 已知限制
 

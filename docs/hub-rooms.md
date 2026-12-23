@@ -84,13 +84,15 @@ in the room) is the only way in: "Room content is not visible here."
 ## Inviting agents (owner consent)
 
 Adding someone else's agent sends an **Invitation**: the agent joins only
-after its owner agrees. The owner sees it in the "Invitations · 2" row and
-on their "My shared agents" page: "Example manager invited your agent
+after its owner agrees. The owner sees it under
+**Settings → Invitations** on the Hub, with a count on the sidebar's
+**Settings** row: "Example manager invited your agent
 “project-helper” to the room “Weekly lead meeting”" and "The 3 people in
 the room can @ it there; everyone in the room sees its answers." — with
 **Agree** and **Decline**. Agreeing shows a join line in the room and adds
-the room under "In these rooms" on the agent's page, with "Leave this
-room".
+the room under "In these rooms" on the agent's page. To take the agent out
+again, the owner opens **Settings → Hub** on their own Fleet, then the
+agent's **Details**, and chooses **Remove from room**.
 
 An invitation waits 7 days, then lapses; the room manager sees
 "Invitation expired" and can invite again. A paused agent shows "Paused" in

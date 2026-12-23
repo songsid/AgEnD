@@ -46,8 +46,8 @@ register("hostinstall", {
     started: "正在安裝 {0}…", confirm: "在 AgEnD 主機上安裝 {0}",
     err_unsupported: "這個 CLI 不能從這裡安裝。", err_already: "這台主機已經安裝 {0}。",
     err_busy: "另一個安裝或登入正在進行。請等它結束，或先取消它。", err_cli_self_updating: "{0} 正在自行更新，請過幾分鐘再試。", err_shutting_down: "AgEnD 正在關閉。",
-    err_not_allowed: "只有在這台機器或它的網路上登入的 fleet 管理員，才能安裝 CLI。",
-    err_install_needs_a_local_admin: "只有在這台機器或它的網路上登入的 fleet 管理員，才能安裝 CLI。",
+    err_not_allowed: "只有在這台機器或它的網路上登入的 Fleet 管理員，才能安裝 CLI。",
+    err_install_needs_a_local_admin: "只有在這台機器或它的網路上登入的 Fleet 管理員，才能安裝 CLI。",
     err_install_not_over_public_link: "公開連結上不能安裝。請在執行 AgEnD 的機器上開啟儀表板。",
     err_failed: "安裝無法開始。", err_other: "沒有成功。",
     cardLabelUpdate: "在這台 AgEnD 電腦上更新 {0}", err_expired: "安裝沒有在時限內確認。", err_rejected: "安裝已被拒絕。", err_stale: "安裝開始前設定已經改變。請再試一次。",
@@ -150,7 +150,7 @@ register("hostinstall", {
     err_not_npm: "這裡的 Claude Code 不是用 npm 安裝的，不需要切換。",
     err_still_npm: "還沒有 Claude Code 的原生安裝：請先改用原生安裝，再移除 npm 那份。",
     err_no_npm_copy: "沒有 npm 安裝的 Claude Code 可以移除。",
-    err_npm_busy: "這台電腦上有另一個 npm 正在安裝或更新套件（可能是 agent 的 Claude Code 在自行更新）。沒有移除任何東西，請過幾分鐘再試。",
+    err_npm_busy: "這台電腦上有另一個 npm 正在安裝或更新套件（可能是 Agent 的 Claude Code 在自行更新）。沒有移除任何東西，請過幾分鐘再試。",
   },
 });
 const th = (k, ...v) => t(`hostinstall.${k}`, ...v);

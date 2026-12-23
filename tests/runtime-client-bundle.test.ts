@@ -21,7 +21,7 @@ describe("standalone Windows runtime bundle", () => {
       expect(artifact.trim()).toBe("1");
       expect(readdirSync(join(bundle, "node_modules"))).toEqual(["@xterm", "node-pty", "ws"]);
       expect(readFileSync(join(bundle,"LICENSE"),"utf8")).toContain("MIT License");
-      const pkg = JSON.parse(readFileSync(join(bundle, "package.json"), "utf8")); expect(pkg.dependencies).toEqual({ ws: "8.22.0", "node-pty": "1.1.0", "@xterm/headless": "6.0.0", "@xterm/addon-serialize": "0.14.0" });
+      const pkg = JSON.parse(readFileSync(join(bundle, "package.json"), "utf8")); expect(pkg.dependencies).toEqual({ ws: "8.23.4", "node-pty": "1.1.0", "@xterm/headless": "6.0.0", "@xterm/addon-serialize": "0.14.0" });
       const manifest = JSON.parse(readFileSync(join(bundle, "bundle-manifest.json"), "utf8")); expect(manifest.nativeDependencies).toEqual([{ name: "node-pty", version: "1.1.0", platforms: ["win32-x64", "win32-arm64"], backend: "ConPTY" }]);
       const runtimeHome=join(directory,"unused-profile");
       const info=JSON.parse(execFileSync(process.execPath,[join(bundle,"dist/runtime-cli.js"),"--version"],{cwd:directory,encoding:"utf8",timeout:10_000,env:{...process.env,AGEND_RUNTIME_HOME:runtimeHome}}));

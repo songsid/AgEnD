@@ -19,7 +19,7 @@ export const OPENCODE_SPEC = {
     keepAlive: toVerify("Whether OpenCode's credentials need a keep-alive run has not been checked."),
     /** M-4553 (#5301): its own compactions are recorded in a transcript AgEnD reads (the soul.md reminder follows them). */
     transcriptCompactions: toVerify("Whether OpenCode's session store records its compactions (#5301) has not been checked."),
-    accountCard: none("OpenCode uses whatever provider keys the person configured; Settings → Accounts has no card for it."),
+    accountCard: none("OpenCode uses whatever provider keys the person configured; Settings → AI accounts & keys has no card for it."),
     usage: none("OpenCode consumes no subscription of its own, so the usage panel has no provider row for it."),
     idleSessionCheckpoint: yes(),
   },
@@ -38,7 +38,7 @@ export const OPENCODE_SPEC = {
     signIn: notApplicable("AgEnD has no sign-in flow for OpenCode."),
     namedAccounts: toVerify("Whether `opencode` on Windows can keep more than one set of credentials side by side has not been checked."),
     signOut: notApplicable("AgEnD has no sign-in flow for OpenCode, so nothing to sign out."),
-    accountRows: none("OpenCode has no card on Settings → Accounts."),
+    accountRows: none("OpenCode has no card on Settings → AI accounts & keys."),
     authStatus: notYetBuilt("undecided", "The Windows adapter has no sign-in probe for OpenCode (`authProbe` is null); its state is unknown, not signed out."),
     identity: notApplicable("Needs a sign-in probe on the computer first."),
     usage: none("OpenCode consumes no subscription of its own."),

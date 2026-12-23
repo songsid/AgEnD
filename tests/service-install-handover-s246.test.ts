@@ -179,7 +179,8 @@ describe("S-246: agend install takes the hand-over", () => {
     const fn = installer.slice(installer.indexOf("export function activateService("));
     expect(fn).toContain("if (!options.preservePidFile && !options.fleetStopped && existsSync(pidPath)) {");
     expect(fn).toContain("if (!options.fleetStopped) prepareServiceActivation(plistPath);");
-    expect(fn.indexOf("prepareServiceActivation(plistPath);")).toBeLessThan(fn.indexOf('process.kill(pid, "SIGTERM")'));
+    expect(fn.indexOf("prepareServiceActivation(plistPath);")).toBeLessThan(fn.indexOf("stopFleetBeforeService(pidPath)"));
+    expect(fn).not.toContain('"SIGTERM"');   // M-5237: no raw signal of its own
   });
 
   it("the owner's proof is agend restart's, line for line (restart keeps its own, run by the #1071 rig)", () => {

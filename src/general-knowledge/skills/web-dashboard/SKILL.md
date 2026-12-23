@@ -72,16 +72,19 @@ hostname (named tunnel, `web.public_link.hostname`) the minutes go up to 10080, 
 `web.public_link.auto_open` reopens the link after AgEnD starts for the admin who last opened it (nothing posted; sign-in
 still needs a code).
 Close it with **Close public link** → **Close link (signs public browsers out)**, `/web revoke`, or let it expire.
-Over a public link (temporary or fixed) a fleet admin has the dashboard as reached directly (M-3278, the user's decision):
+Over a public link (temporary or fixed) a fleet admin has the dashboard as reached directly (M-3278):
 schedules, teams, the task board, the Office editor, preferences and pins, Settings → Access & security (Guests, Web
 authority, sessions, the link itself), **Retry now** and **Close public link** — including confirming a change that opens
-a link, as the settings role allows — and also secrets and tokens, Settings → Hub (setting up a Hub, its directory and
-addresses stay on the AgEnD computer itself), Runtime and Windows CLIs (downloading the Windows Runtime package and
-copying its install command stay on the AgEnD computer: a Runtime connects to it, never through the link), connecting AI accounts, installing and updating CLIs,
-updating AgEnD, an agent's Files & changes, custom CSS, the app icon, mods, `/raw` and `/save`. An admin there also has
-**Open beside** (split chat; its layout is kept as on the dashboard reached directly), the **Subagents** row and the chat's
+a link, as the settings role allows — and also secrets and tokens, Settings → Hub, Runtime and Windows CLIs, connecting
+AI accounts, installing and updating CLIs, updating AgEnD, an agent's Files & changes, custom CSS, the app icon, mods, `/raw` and `/save`. An admin there also has
+**Open beside** (split chat; its layout is kept), the **Subagents** row and the chat's
 activity steps (and **Show thinking** when it is on). Two technical limits stay: no live stream on a temporary link (the
-page polls; the fixed address streams for an admin session, at most 8 at once) and 95 MB a file. Guests and read-only sessions are unchanged. HTML previews work over it through a second tunnel
+page polls; the fixed address streams for an admin session, at most 8 at once) and 95 MB a file. Guests and read-only sessions are unchanged.
+Refused over any public link, for an admin too: **Personal assistant** tokens, pasting or removing a saved Claude
+credential, **This computer's clock**, **Test Room**, and downloading the Windows Runtime package or copying its
+install command. Fixed link only, for a verified admin: **Get a token for me** (it can
+replace a saved credential), AgEnD connectors, and setting up a Hub, its directory and addresses.
+HTML previews work over a public link through a second tunnel
 of their own (`web.preview_on_public_link`, default on). With a fixed hostname, **Preview address**
 (`web.public_link.preview_hostname`, M-3814) puts them on a second route of the same tunnel instead: Cloudflare → the
 tunnel's Routes → Add route → Published application, that name → `http://127.0.0.1:<preview port>` (web port + 1). It
@@ -265,7 +268,8 @@ strike, links, and tables (header row plus separator, alignment, up to 20 column
 a Discord server emoji (`<:name:id>`) of the fleet's servers shows as its picture, and any other (or one whose picture
 can't load) as `:name:`. Unicode emoji are drawn by the system's colour emoji font under every theme font (boxes on
 Linux mean no colour emoji font is installed). A bare URL is a link, also right after CJK text or
-full-width punctuation (it ends at the first one, #3716). There is no @-autocomplete in the composer.
+full-width punctuation (it ends at the first one, #3716). Typing `@` in the composer opens a menu of agents and, for an admin, people
+seen in this fleet's chats; picking one inserts `@<name>`.
 
 **Subagents (#3516).** When Claude Code runs child agents, a read-only **Subagents** (「子 Agent」) row in the chat lists
 them: "N running", "N finished", "Main Agent task: …" (up to 16 recent). A fleet admin sees it over the public link too
@@ -301,7 +305,8 @@ Access & security → **Shared pages** lists the live ones.
 
 **Slash commands** (the **Commands** palette): `/ctx`, `/compact [instructions]`, `/clear` (asks first), `/model
 [name]`, `/backend [backend] [model] [effort]` (asks first), `/effort [level]`, `/cancel`, `/btw`, `/steer`, `/pause`,
-`/wake`, `/save <file>` (not for a guest on a public link; an admin session there may, M-3278). Anything else: "Not a command here — Enter sends it as a message."
+`/wake`, `/save <file>` (not for a guest on a public link; an admin session there may, M-3278), and the read-only
+reports `/sysinfo` and `/status`. Anything else: "Not a command here — Enter sends it as a message."
 `/backend` also works in a ClassicBot room, on web, Discord and Telegram, for an admin of that room. Choose the backend,
 then its model and effort, and confirm. Nothing changes before confirmation. Each backend's saved account settings
 are kept; a stopped room stays stopped. For a restricted room, the confirmation explains guard coverage: an uncovered
@@ -323,7 +328,8 @@ shows **Context N% used · Compact · Clear…** with **✕** to hide it for thi
 bottom right with a count badge. A desk is unchanged.
 
 **History.** The server keeps the last 500 messages (about 1M characters) per instance in its workspace
-`web-chat.json`; the page loads the last 200. There is no "load older". After a restart, buttons and ticks are not
+`web-chat.json`; the page opens with the last 200; scroll up for older ones
+(**Scrolling back**; not for guests). After a restart, buttons and ticks are not
 restored; files that can't be served again show as unavailable.
 
 **Copies in Discord/Telegram (web echo).** For a fleet topic instance, each web message is also posted to its topic as
@@ -714,7 +720,7 @@ desktop's sidebar (M-3252; `nav.densityPhone` / `nav.density`, both synced; Save
 one shown, there and in the list's **Custom** menu, is the screen's own. Defaults: desktop Compact, phone Detailed; a choice
 made before the split stays the desktop's. Compact uses a status dot (working pulses), name and muted last-reply time,
 without an avatar: 30 px on desktop, 40 px on phones. Hover shows the existing details tooltip. Filters, favorites,
-groups, sorting and keyboard links are the same. **Compact row name** in **Custom** and Settings → **This device**
+groups, sorting and keyboard links are the same. **Compact row name** in **Custom** and Settings → **Preferences**
 chooses one visible name: **Display name** (暱稱) or **Instance name** (實際名稱). This single synced choice applies to
 both desktop and phone; density still belongs to each layout. Until a compact name is chosen, the existing leading-name
 choice is kept (normally the display name, falling back to the instance name). The other name remains in the tooltip
@@ -863,9 +869,9 @@ In **Needs you**, an admin can **Dismiss** a failed update. The warning clears a
 - **Update when idle** (「閒置時更新」), the main button (**Update now** first), waits until no agent is working, then updates. While it
   waits, the card names who it waits for ("Waiting for: A, B and 3 more" / 「正在等：A、B，另有 3 個」), with
   **Update now** (「立即更新」), **Pick a time** and **Cancel** (「取消」). Update now asks once, naming how many agents
-  are working; they stop for a few minutes and pick up where they were. A wait longer than `updates.maxIdleWait`
-  (24 h by default) gives up and the card asks again.
-  With trial updates enabled, AgEnD also waits for background topic checks to finish while waiting for agents to become idle.
+  are working; they stop for a few minutes, and some may need telling to continue. A wait longer than
+  `updates.maxIdleWait` (24 h by default) gives up and the card asks again.
+  With trial updates on, it also waits for topic checks.
 - **Pick a time** (「選個時間」): tonight (22:00), tomorrow morning (08:00), or another day and time within 7 days
   (24-hour). At that time it still waits for idle. While scheduled: **Update now**, **Cancel**. Only a machine where
   AgEnD can update itself takes a schedule (below); elsewhere the button isn't offered.
@@ -874,7 +880,8 @@ In **Needs you**, an admin can **Dismiss** a failed update. The warning clears a
 - **In General's chat** (or where `/update` is typed) the card is a message with **Update now / Update when idle /
   Tonight / Not now** (「立即更新／閒置時更新／今晚／先不要」); a wait or a set time: **Update now / Cancel**, naming who
   it waits for. Update now asks once. Non-admins are told privately; the buttons stay. Web-only fleet: no chat card.
-- **`/update now`** in a chat (fleet admin) updates at once, after the machine checks. Bare `/update` checks and says
+- **`/update now`** in a chat (fleet admin) updates at once, after the machine checks. So do **Update now**, **Go back** and
+  `agend update`; a starting fleet or a hand-over can hold it up to 2 minutes. Bare `/update` checks and says
   where it stands with the card (a web chat: in a dialog; on a phone the top line hides while that dialog or its
   Update now question is open and returns on close; a desktop keeps it).
   If AgEnD can't confirm the update status, try `/update` again in a moment. Progress:
@@ -934,7 +941,7 @@ decides nothing: only Update now, Pick a time or Cancel change the update. Hover
 ## Look
 
 For an agent changing its *own* look, the `web-appearance` skill has the tools and limits. What a person sees in
-Settings → **Look**, card by card (the app icon and card upload limits are in **Web dashboard**; following reduced motion and custom CSS off here are in **Preferences**):
+Settings → **Look**, card by card:
 - **Colours** — **Other…** (「其他…」) in the theme menu, or **Choose…** (「選擇…」) in Look, opens a centred chooser: Default, Clear Sky / 晴空,
   Meadow / 青草, Night Violet / 夜紫 and Mint / 薄荷. Every palette works with System, Light and Dark; changing the
   appearance keeps the palette. Choices preview at once; **Apply** keeps them, **Cancel** or Escape puts them back.
@@ -957,11 +964,12 @@ Settings → **Look**, card by card (the app icon and card upload limits are in 
   can't load from the internet (put pictures and fonts under Assets: PNG, WebP, JPEG, GIF, WOFF2, 1 MiB in total).
   **Save and try**, then **Keep** within 15 s or it reverts; **Turn off (all devices)**; earlier versions **Use
   this**. If something is hidden or broken, open the page with `?safe=1`, or tick **Turn off custom CSS on this
-  device** (in Preferences).
+  device** (in the same card).
 - **Restore defaults** — resets this host's appearance settings (it lists what it resets first).
 
-Moved out of Look in 2.3.2 (#2347). **Preferences** (this device only): **Effects: follow the system's reduced-motion
-setting** (off by default): on, ambient effects stay still while the system asks for reduced motion. Otherwise they play, with one shared one-time chat note and a local action to follow the system. And **Turn off custom CSS on this device**. **Web dashboard**: the **App icon**;
+Two switches in Look are for this device only: **Effects: follow the system's reduced-motion setting** (off by
+default): on, ambient effects stay still while the system asks for reduced motion. And **Turn off custom CSS on this device**.
+Not in Look (#2347), in **Web dashboard**: the **App icon**;
 **Identity card upload limits** — portrait and banner size limits and per-agent picture quota (`web.appearance.*`);
 lowering applies at once, raising waits for an admin.
 
@@ -995,8 +1003,7 @@ names are kept apart: the **dashboard's** external name goes in `web.allowed_hos
 a **different** host name, mapped to the preview port, that is neither the dashboard's `hostname` nor in
 `web.allowed_hosts` (the validator refuses a preview origin the dashboard answers to). "Something else answered on
 the preview port": another program holds it — change `web.preview_port` (restart). If fleet.log says "Preview
-listener unavailable", the port could not be bound (older versions' cards then wrongly said previews were turned
-off).
+listener unavailable", the port could not be bound.
 
 **Public link fails at once.** Read the step list the bot posts and daemon.log's "Public web link … startup failed":
 - "another tunnel is still running" — a `/login` link or an unconfirmed old tunnel; wait for it to end, or close it;
@@ -1008,20 +1015,21 @@ off).
 - "Cloudflare gave no public address in time" — only after a real 60 s wait;
 - no steps at all: `web.public_link.allow_public: false`, or the sender is not a fleet admin.
 
-**"Your session has ended."** It lasted its 48 h (or the idle limit), a public link closed or ran out (at most 8 h) or sat 30 min idle,
+**"Your session has ended."** It lasted its 48 h or sat idle, a public link closed or ran out (8 h by default),
 or someone ran `/web revoke`, **Sign out everywhere** or `agend web-token rotate`. Get a new code: `/web`, **Send me
 a new code**, or `agend web` on the host. "No session — open the dashboard link again" means the browser keeps no
 cookies for the site.
 
 **No live updates ("it only refreshes every few seconds").** The page normally keeps one live stream; if nothing
 arrives within 15 s, it stays silent 30 s, or a proxy buffers it, the page polls every 5 s instead and retries the
-stream in the background. Nothing is lost except immediacy (the Log tab may lag up to 30 s). A public link always
-polls. "Can't reach AgEnD — it may be restarting" means even polling failed.
+stream in the background. Nothing is lost except immediacy (the Log tab may lag up to 30 s). The temporary link
+always polls. "Can't reach AgEnD — it may be restarting" means even polling failed.
 
 **Usage meters missing.** `web.usage_panel: false`, the window is narrower than 1200 px (use the Usage button), or
 no instance uses that provider.
 
-**Settings won't change something.** Over a public link, Web settings and appearance are read only; a loosening
+**Settings won't change something.** Over a public link a fleet admin changes settings and appearance as on the
+dashboard reached directly. Guests and read-only sessions cannot. A loosening
 change waits for an admin's confirmation in General chat; a value in the "Set in fleet.yaml" list must be edited in
 fleet.yaml (Advanced, or the file) and `agend reload`.
 

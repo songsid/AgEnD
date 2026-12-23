@@ -88,7 +88,7 @@ describe("the chat tour (#1366, #1854)", () => {
     expect(p.text()).toBe("This is the agent's conversation. If it also has a Telegram or Discord chat, web echo (Settings → Chat & connections) decides whether what you send here shows there too.");
     const z = await load({ lang: "zh-TW" });
     z.click(z.button("下一步"));
-    expect(z.text()).toBe("這是這個 Agent 的對話。如果它也有 Telegram 或 Discord 聊天，在這裡送出的訊息是否也出現在那裡，由「設定 → 聊天與連線」的網頁轉發決定。");
+    expect(z.text()).toBe("這是這個 Agent 的對話。如果它也有 Telegram 或 Discord 聊天，在這裡送出的訊息是否也出現在那裡，由「設定 → 聊天與連線」的「Web 同步」決定。");
   });
 
   it("started: step 1 of 5, the instance list outlined, focus on Next", async () => {

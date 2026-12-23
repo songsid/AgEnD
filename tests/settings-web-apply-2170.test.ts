@@ -313,7 +313,7 @@ describe("the fleet: who may confirm by applying", () => {
       const f = fleet(), p = f.propose();
       await tick(); await tick();
       const alert = f.adapters[1]!.notifyAlert.mock.calls[0]![1] as { message: string; choices: Array<{ label: string }> };
-      expect(alert.message.split("\n").slice(0, 3)).toEqual(["🔒 設定變更等待 fleet 管理員確認", "來源：網頁儀表板", "提出者：browser"]);
+      expect(alert.message.split("\n").slice(0, 3)).toEqual(["🔒 設定變更等待 Fleet 管理員確認", "來源：網頁儀表板", "提出者：browser"]);
       expect(alert.choices.map((c) => c.label)).toEqual(["確認", "拒絕"]);
       const view = await f.store.decide(p.view.id, "reject", { label: "admin", current: () => true });
       expect(view.outcome?.message).toBe("變更已被拒絕。");

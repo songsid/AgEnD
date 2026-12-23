@@ -232,6 +232,36 @@ describe("Hub catalog mirror and grants (S3b)", () => {
   });
 });
 
+describe("M-5221: an administrator reads what a Fleet shares, and stops one", () => {
+  it("only an administrator reads it: name, id, revision and state, nothing about who asks", async () => {
+    const r = rig = await s3bRig();
+    const { e, link, a, o, roomId } = await world(r), ad = await r.signIn("admin");
+    const url = `/hub/v1/admin/fleets/${link.fleetId}/exposures`, list = async () => (await r.call(ad, "GET", url)).json;
+    const fleets = (work: (all: any[]) => void) => r.store.mutate({ requestId: randomUUID(), at: Date.now(), actor: { kind: "local-host" }, action: "fixture", result: "completed" }, state => { work(state.fleets); });
+    fleets(all => all.push({ id: link.fleetId, owner: link.owner, generation: 1, status: "active", credentialHash: "a".repeat(64) }));
+    await r.call(a, "POST", `/hub/v1/rooms/${roomId}/messages`, { idempotencyKey: randomUUID(), text: "A private question" });
+    expect((await r.call(null, "GET", url)).status).toBe(401);
+    expect((await r.call(a, "GET", url)).status).toBe(403);
+    expect((await r.call(o, "GET", url)).status).toBe(403);             // the Fleet's own owner has their own page
+    expect((await r.call(ad, "POST", url)).status).toBe(405);
+    expect((await r.call(ad, "GET", `/hub/v1/admin/fleets/${randomUUID()}/exposures`)).status).toBe(404);
+    expect(await list()).toEqual({ agents: [{ id: e.id, name: e.displayName, revision: 1, state: "published" }] });
+    // Stop: a stale revision is refused, the right one holds this version, and the asker is refused.
+    expect((await r.call(o, "POST", `/hub/v1/admin/exposures/${e.id}/freeze`, { revision: 1 })).status).toBe(403);
+    expect((await r.call(ad, "POST", `/hub/v1/admin/exposures/${e.id}/freeze`, { revision: 2 })).status).toBe(409);
+    expect((await list()).agents[0].state).toBe("published");
+    expect((await r.call(ad, "POST", `/hub/v1/admin/exposures/${e.id}/freeze`, { revision: 1 })).status).toBe(200);
+    expect((await list()).agents).toEqual([{ id: e.id, name: e.displayName, revision: 1, state: "frozen" }]);
+    expect((await r.call(a, "POST", `/hub/v1/rooms/${roomId}/messages`, { idempotencyKey: randomUUID(), text: "again" })).status).toBe(403);
+    // Its owner shares a newer version: listed as shared again. Withdrawn: not listed.
+    await r.http.receive(r.frame("exposure.snapshot", { revision: 2, exposures: [{ ...e, revision: 2, policyDigest: "c".repeat(64) }] }, link) as never, link);
+    expect((await list()).agents).toMatchObject([{ revision: 2, state: "published" }]);
+    await r.http.receive(r.frame("exposure.snapshot", { revision: 3, exposures: [] }, link) as never, link);
+    expect(await list()).toEqual({ agents: [] });
+    fleets(all => { all[0].status = "revoked"; }); expect((await r.call(ad, "GET", url)).status).toBe(404);
+  });
+});
+
 describe("Hub rooms, dispatch, leases and answers (S3b)", () => {
   it("commits a question before 'queued', dedups by key, and refuses a changed body", async () => {
     rig = await s3bRig();

@@ -5,9 +5,17 @@
 /** The two fields that decide it (a narrow shape: every config view in the code base has them, or neither). */
 type ChannelShape = { channel?: { mode?: string } | null; channels?: ReadonlyArray<{ mode?: string }> | null };
 
-/** No chat connection of any kind (no `channel`, no `channels`): the fleet is used from the web dashboard. */
+/**
+ * M-5292: the chat connections a config has, as the loader reads them (config.ts): `channels` when it is a list, even an empty one,
+ * else the legacy `channel`. For code that has fleet.yaml as written, where an ignored `channel` can still sit beside `channels`.
+ */
+export function chatConnections<T>(cfg: { channel?: T | null; channels?: readonly T[] | null } | null | undefined): readonly T[] {
+  return Array.isArray(cfg?.channels) ? cfg.channels : cfg?.channel ? [cfg.channel] : [];
+}
+
+/** No chat connection of any kind: the fleet is used from the web dashboard. */
 export function isWebOnlyFleetConfig(cfg: ChannelShape | null | undefined): boolean {
-  return cfg != null && !cfg.channel && !(cfg.channels?.length);
+  return cfg != null && !chatConnections(cfg).length;
 }
 
 /**
@@ -16,7 +24,7 @@ export function isWebOnlyFleetConfig(cfg: ChannelShape | null | undefined): bool
  * from the dashboard instead of a topic. One answer for every start path (startup, restart, reload, the web's Start).
  */
 export function daemonTopicMode(cfg: ChannelShape | null | undefined): boolean {
-  return cfg?.channel?.mode === "topic" || !!cfg?.channels?.some(channel => channel.mode === "topic") || isWebOnlyFleetConfig(cfg);
+  return chatConnections(cfg).some(channel => channel?.mode === "topic") || isWebOnlyFleetConfig(cfg);
 }
 
 /**

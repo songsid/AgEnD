@@ -19,11 +19,12 @@ register("joinOne", {
     E6: "“{0}” does not accept organization-account connections yet. Ask its administrator to turn them on.",
     E7: "The Hub and this Fleet need different host names. A different port is not enough.",
     E8: "“{0}” presents a different identity than before, so nothing was connected. Confirm with your Hub administrator, then choose Replace saved Hub identity.",
-    E9: "Your organization account may not connect a Fleet. Ask your Hub administrator.",
+    E9: "Your organization account may not connect a Fleet. If you used an invitation, it may have expired (it works for 10 minutes). Ask your Hub administrator.",
     E10: "You have reached the limit of connected Fleets. Revoke one on the Hub first.",
-    E11: "The Hub is handling other connections and will retry shortly.",
+    E11: "The Hub can't take another connection right now. If this doesn't clear in a few minutes, ask your Hub administrator.",
+    E11Held: "The Hub couldn't take this connection, and this attempt has stopped. Choose Recover this connection to try again, or Cancel connection. If it keeps happening, ask your Hub administrator.",
     E12: "This attempt timed out and nothing was created. Press again.",
-    E13: "Another connection with a pairing code is still in progress for you. Finish or stop it on the Hub first.",
+    E13: "Another connection is still in progress for you, such as a pairing code from your administrator. Finish it, or wait for it to end by itself within 10 minutes, then try again.",
     E14: "The result could not be confirmed. Choose Check again; do not start again.",
     limited: "Too many lookups. Wait a minute, then try again.",
     opened: "Opened the sign-in tab for {0}…", left: "{0} left", reopen: "Reopen tab", cancel: "Cancel",
@@ -36,7 +37,7 @@ register("joinOne", {
   "zh-TW": {
     input: "Hub 位址", placeholder: "hub.example.com", go: "以組織帳號登入", other: "其他方式",
     otherPairing: "這看起來是配對碼，請在下方使用。",
-    found: "找到「{0}」。這台 Fleet 會顯示為「{1}」", rename: "改名", label: "Fleet 名稱（選填）",
+    found: "找到「{0}」。這個 Fleet 會顯示為「{1}」", rename: "改名", label: "Fleet 名稱（選填）",
     probing: "正在查詢 Hub…",
     E1: "這不是 Hub 位址。請輸入像 hub.example.com 的位址。",
     E2: "Hub 位址必須是 https。",
@@ -44,17 +45,18 @@ register("joinOne", {
     E4: "{0} 的憑證不受這台電腦信任，所以沒有連接。請向 Hub 管理員確認位址或憑證。",
     E5: "{0} 不是 AgEnD Hub。",
     E6: "「{0}」還沒開放用組織帳號連接。請 Hub 管理員開啟。",
-    E7: "Hub 和這台 Fleet 的網址要用不同的主機名稱。只換連接埠不行。",
+    E7: "Hub 和這個 Fleet 的網址要用不同的主機名稱。只換連接埠不行。",
     E8: "「{0}」的身分和上次不同，所以沒有連接。請向 Hub 管理員確認後，再選「更換已儲存的 Hub 身分」。",
-    E9: "你的組織帳號沒有連接 Fleet 的權限。請找 Hub 管理員。",
+    E9: "你的組織帳號沒有連接 Fleet 的權限。如果你用的是邀請，邀請可能已過期（10 分鐘內有效）。請找 Hub 管理員。",
     E10: "你連接的 Fleet 已達上限。請先在 Hub 撤銷一台。",
-    E11: "Hub 正在處理其他連接，稍後會自動再試。",
+    E11: "Hub 目前無法再接受連接。如果幾分鐘後仍然這樣，請找 Hub 管理員。",
+    E11Held: "Hub 無法接受這次連接，這次嘗試已停止。請按「恢復這次連接」再試，或按「取消連接」。如果一直這樣，請找 Hub 管理員。",
     E12: "這次連接逾時了，沒有建立任何東西。請再按一次。",
-    E13: "你有另一個用配對碼的連接還沒完成。請先在 Hub 完成或停止它。",
+    E13: "你有另一個連接還沒完成，例如管理員給你的配對碼。請先完成它，或等它在 10 分鐘內自動結束，然後再試一次。",
     E14: "無法確認結果。請按「再次檢查」，不要重新開始。",
     limited: "查詢太多次了。請等一分鐘再試。",
     opened: "已開啟 {0} 的登入分頁…", left: "剩 {0}", reopen: "重新開啟分頁", cancel: "取消",
-    ownerLine: "以 {0} 的組織帳號連接 · 這台 Fleet 叫「{1}」",
+    ownerLine: "以 {0} 的組織帳號連接 · 這個 Fleet 叫「{1}」",
     reconnect: "重新連接", remove: "移除這個連接",
     revokedHint: "Hub 結束了這個 Fleet 的連接，例如它變更了 Fleet 連接位址之後。按「重新連接」以組織帳號再次登入即可，不需要其他步驟。",
     removeAsk: "要移除與「{0}」的連接嗎？你分享的 Agent 會停止回答。", removeYes: "移除", removeNo: "保留",
@@ -119,12 +121,12 @@ export function probeMessage(p, host) {
 export function waitingMessage(waiting) {
   return waiting === "offer-pending" ? j1("E13") : waiting === "limit-reached" ? j1("E10") : waiting === "denied" ? j1("E9") : waiting === "backpressure" ? j1("E11") : null;
 }
-/** A held or ended operation's reason, in the spec's words where it has them (else null: the existing wording). */
+/** M-5222: a held attempt no longer goes on by itself, so it is never told to wait. A held or ended operation's reason, in the spec's words where it has them (else null: the existing wording). */
 export function reasonMessage(view) {
   const r = view?.reason;
   // "nothing was created" only when that is known (#4977: a lost reply past the deadline gets the expired words instead).
   if (r === "expired" && !view.issued && view.outcomeKnown !== false) return j1("E12");
-  return r === "denied" ? j1("E9") : r === "limit-reached" ? j1("E10") : r === "backpressure" ? j1("E11") : r === "offer-pending" ? j1("E13")
+  return r === "denied" ? j1("E9") : r === "limit-reached" ? j1("E10") : r === "backpressure" ? j1(view.state === "held" ? "E11Held" : "E11") : r === "offer-pending" ? j1("E13")
     : r === "unknown" || r === "uncertain" ? j1("E14") : r === "separate-hostnames" ? j1("E7") : null;
 }
 /** mm:ss left until `deadline` (epoch ms). */

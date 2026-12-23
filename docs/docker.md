@@ -26,8 +26,8 @@ path. Docker suits trials, demos, and machines where they would rather not insta
 
 | Question | Why it matters |
 |---|---|
-| Which AI backends? (`claude-code`, `codex`, `kiro-cli`, `grok`, `opencode`, `antigravity`, `muse`) | Step 4 installs only these |
-| Pin any CLI version? | `claude-code` and `kiro-cli` installers take a version; the others install the newest |
+| Which AI backends? (`claude-code`, `codex`, `kiro-cli`, `grok`, `opencode`, `opencode2`, `antigravity`, `muse`) | Step 4 installs only these |
+| Pin any CLI version? | `claude-code`, `kiro-cli` and `opencode2` installs take a version; the others install the newest |
 | Web only, or also a Telegram or Discord channel? | Step 5's `fleet.yaml`; a channel needs a bot token, the group or guild id, and their user id |
 | Host OS: Linux, or Docker Desktop on macOS or Windows (WSL)? | WSL has a bind-mount trap (see [Troubleshooting](#troubleshooting)) |
 | CPU architecture (`uname -m`: `x86_64` or `aarch64`)? | kiro-cli's pinned tarball is per architecture |
@@ -149,6 +149,7 @@ keep it. Replace `<version>` with a pin, or use the unpinned form.
 | codex | `curl -fsSL https://chatgpt.com/codex/install.sh \| CODEX_NON_INTERACTIVE=1 sh` | ❌ |
 | grok | `curl -fsSL https://x.ai/cli/install.sh \| bash` | ❌ |
 | opencode | `curl -fsSL https://opencode.ai/install \| bash` | ❌ |
+| opencode2 | `OPENCODE_DISABLE_AUTOUPDATE=1 npm install --global=false --prefix "$HOME/.opencode/agend-v2" --no-save --no-audit --no-fund @opencode/cli@latest` | the same line, ending in `@opencode/cli@<version>` |
 | antigravity | `curl -fsSL https://antigravity.google/cli/install.sh \| bash` | ❌ |
 | muse | `mkdir -p ~/.local/bin && curl -fsSL https://api.meta.ai/muse-launcher.sh -o ~/.local/bin/muse && chmod +x ~/.local/bin/muse && MUSE_LAUNCHER_INSTALL=1 ~/.local/bin/muse` | ❌ |
 
@@ -230,7 +231,7 @@ until curl -fsS http://127.0.0.1:19280/health >/dev/null; do sleep 3; done; dock
 Check the fleet and its instances:
 
 ```sh
-docker compose exec agend tmux list-windows -t agend
+docker compose exec agend agend tmux list-windows -t agend
 docker compose logs --tail 50 agend
 ```
 
@@ -255,20 +256,21 @@ Use any one of these per backend:
 | kiro-cli | ✅ | ❌ | ✅ |
 | grok | ✅ | ✅ | ✅ |
 | opencode | ❌ | ✅ | ✅ |
-| antigravity | ❌ | ❌ | ✅ |
+| opencode2 | ❌ | ✅ | ✅ |
+| antigravity | dashboard only | ❌ | ✅ |
 | muse | ❌ | ❌ | ✅ |
 
 The API keys:
 - claude-code: `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`;
 - codex: `OPENAI_API_KEY`;
 - grok: `XAI_API_KEY`;
-- opencode: its providers' own keys.
+- opencode and opencode2: their providers' own keys.
 
 - **`/login`:** in General, or the dashboard's sign-in for a backend. Browser and device-code flows work as on any
   install.
 - **An API key:** add it to `.env`, then run `docker compose up -d` (it re-reads `.env`).
 - **A shell:** `docker compose exec -it agend claude` (or `codex`, `kiro-cli`, `grok`, …). The person follows that CLI's
-  own login.
+  own login. OpenCode 2 is not on `PATH`: run `docker compose exec -it agend /home/agend/.opencode/agend-v2/node_modules/.bin/opencode2`.
 
 Logins are kept in the home volume.
 
@@ -355,7 +357,7 @@ docker compose up -d
 |---|:-:|:-:|
 | Web dashboard and web chat | ✅ | ✅ |
 | Telegram / Discord | ✅ | ✅ |
-| All seven backends install and run | ✅ | ✅ |
+| All eight backends install and run | ✅ | ✅ |
 | `/login` for claude-code, codex, kiro-cli, grok | ✅ | ✅ |
 | `agend update` / `/update` | ✅ | ❌ |
 | `agend restart` / `stop` / `install` | ✅ | ❌ |

@@ -1,3 +1,4 @@
+import type { ComposerFaint } from "../ansi-faint.js";
 import { displayWidth } from "../ls-rows.js";
 import { prepareManagedClaudeLaunch, type ManagedClaudeLaunch, type ManagedClaudeBinding, type ManagedClaudeRuntime } from "../claude-credential-launch.js";
 import { CLAUDE_DANGEROUS_COMMAND_BLOCKED_NOTICE, writeClaudeDangerGuard } from "./claude-danger-guard.js";
@@ -818,7 +819,11 @@ export function claudeSessionNameArg(config: Pick<CliBackendConfig, "instanceNam
   return name;
 }
 
-export function readClaudeInputBox(pane: string): InputBox | null {
+/**
+ * The live input box's frame: the row index (in `pane.split("\n")`) of its upper and lower rule. The same structural
+ * reading readClaudeInputBox makes, so a `❯` row in the history above is never taken for the box (M-5063).
+ */
+export function claudeInputBoxFrame(pane: string): { top: number; bottom: number } | null {
   const all = claudeRows(pane).map(row => row.trimEnd());
   // The background agents' session list sits under the footer; with it counted, two agents hid the box and every
   // delivery waited for all of them to finish (the leader, 2026-10-27).
@@ -834,6 +839,18 @@ export function readClaudeInputBox(pane: string): InputBox | null {
     if (claudeBoxTop(rows[i]!, rows[bottom]!)) { top = i; break; }
   }
   if (top < 0 || bottom - top < 2) return null;
+  if (!/^❯(?:[\u00a0 ]|$)/.test(rows[top + 1]!)) return null;
+  // Every row after the prompt row is blank or a two-space continuation, as readClaudeInputBox requires: anything else
+  // (an answer's `●` row between two rules) is not the box, and no filter may make it one (Prism r2).
+  for (let i = top + 2; i < bottom; i++) if (rows[i] !== "" && !rows[i]!.startsWith("  ")) return null;
+  return { top, bottom };
+}
+
+export function readClaudeInputBox(pane: string): InputBox | null {
+  const frame = claudeInputBoxFrame(pane);
+  if (!frame) return null;
+  const { top, bottom } = frame;
+  const rows = claudeRows(pane).map(row => row.trimEnd());
   const inner = rows.slice(top + 1, bottom);
   const first = /^❯(?:[\u00a0 ](.*))?$/.exec(inner[0]!);
   if (!first) return null;
@@ -872,6 +889,43 @@ function claudeQueueBlockAbove(rows: readonly string[], top: number): boolean {
 
 /** The footer every confirm-style select dialog ends with (trust, bypass, MCP, resume, …). */
 const CLAUDE_CONFIRM_FOOTER = /^[ \t]*[Ee]nter to confirm · [Ee]sc to cancel[ \t]*$/;   // M-4359: 2.1.341 lower-cases the keys
+
+/**
+ * M-5340: Claude's optional rating question, live right above an EMPTY input box (29 real frames, 2.1.35x and before):
+ *
+ *   ✻ Worked for 2m 39s · done 10:43 AM         (or the live spinner; blank and `⎿` tip rows may follow it)
+ *
+ *   ● How is Claude doing this session? (optional)
+ *     1: Bad    2: Fine   3: Good   0: Dismiss
+ *                                       (blank, or a right-aligned notice)
+ *   ──────────────────────────────  (the input box)
+ *
+ * One digit answers it. With a draft in the box the digit would be typed into the draft, so that is not a match. The
+ * launch turns the question off; this answers one that shows anyway. Only 0 is ever sent. The follow-up that asks to
+ * share the transcript has no entry on purpose: AgEnD never answers it.
+ *
+ * M-5354: a reply that quotes the two lines looks the same down to the box, but it stands under the message it answers,
+ * not under a status row, so the status row is required (all 29 frames have it).
+ */
+const CLAUDE_SURVEY_TITLE = /^● How is Claude doing this session\? \(optional\)$/m;
+const CLAUDE_SURVEY_OPTIONS = /^  1: Bad +2: Fine +3: Good +0: Dismiss$/;
+/** Claude's own row at column 0 with a spinner glyph: the live spinner, or the finished turn's `✻ Worked for …`. */
+const CLAUDE_SURVEY_STATUS_ROW = /^[✻✽✢·✶*] \S/;
+/** The rows above the box when the question's two lines stand right there and the box holds exactly `text`. */
+function claudeSurveyLinesAbove(pane: string, text: string): string[] | null {
+  const frame = claudeInputBoxFrame(pane);
+  if (!frame || readClaudeInputBox(pane)?.text !== text) return null;
+  const rows = claudeRows(pane).map(row => row.trimEnd());
+  return CLAUDE_SURVEY_TITLE.test(rows[frame.top - 3] ?? "") && CLAUDE_SURVEY_OPTIONS.test(rows[frame.top - 2] ?? "")
+    ? rows.slice(0, frame.top - 3) : null;
+}
+export function claudeSurveyActive(pane: string): boolean {
+  const above = claudeSurveyLinesAbove(pane, "");
+  const status = above?.reverse().find(row => row.trim() !== "" && !CLAUDE_STATUS_TIP_ROW.test(row));
+  return status !== undefined && CLAUDE_SURVEY_STATUS_ROW.test(status);
+}
+/** M-5354: how long after its 0 AgEnD still takes a lone 0 under the question for its own. */
+const CLAUDE_SURVEY_LEFTOVER_MS = 60_000;
 
 export interface ClaudeChoiceDialogState {
   /** The dialog is the live, bottom-most interactive region. */
@@ -2411,6 +2465,15 @@ export class ClaudePaneDetectors {
     return rows.join("\n");
   }
 
+  /**
+   * M-5063 (gflow, 12-22): Claude paints a prompt suggestion in the empty box, faint, after a turn ends
+   * (`❯\u00a0ESC[2m…ESC[0m`); a plain capture shows it as typed text. The pane leaves the box row's faint text out —
+   * except the queued placeholder, which is the box's own reading of a queue it holds (#1169).
+   */
+  composerFaint(): ComposerFaint {
+    return { frame: claudeInputBoxFrame, keep: (text: string) => text.trim() === CLAUDE_QUEUED_PLACEHOLDER };
+  }
+
   /** #1200: the live input box, read structurally (readClaudeInputBox). */
   readInputRow(pane: string): InputBox | null {
     return readClaudeInputBox(pane);
@@ -2647,9 +2710,37 @@ export class ClaudePaneDetectors {
     ];
   }
 
+  /** M-5354: when AgEnD last typed the rating question's 0 (performance.now()), and whether one was left in the box. */
+  private readonly surveyDigit: { at: number | null; left: boolean } = { at: null, left: false };
+  /** A new launch: nothing typed yet. */
+  protected resetSurveyDigit(): void { Object.assign(this.surveyDigit, { at: null, left: false }); }
+
   getRuntimeDialogs(): RuntimeDialog[] {
+    // The table is also read on no instance (M-4094): that copy then keeps its own state.
+    const survey: { at: number | null; left: boolean } = (this as ClaudePaneDetectors | null)?.surveyDigit ?? { at: null, left: false };
     return [
       ...(this?.manualPermissions === true ? [claudeFilePermission] : []),
+      {
+        // M-5340 (dialog rule 3). Not blocksDelivery: a message goes in past this question, and always has.
+        pattern: CLAUDE_SURVEY_TITLE,
+        isActive: pane => !survey.left && claudeSurveyActive(pane),
+        keys: ["0"],
+        literalKeys: true,
+        onAnswered: () => { survey.at = performance.now(); },
+        description: "Claude session rating question — dismiss",
+      },
+      {
+        // M-5354: the question only looked real, so AgEnD's 0 landed in the box, where it would hold every message back
+        // (AgEnD writes onto no text it can't prove is its own). Answered, the real question is gone; here its two lines
+        // still stand above a box that holds exactly that 0. One Backspace, once: no other 0 is typed in this launch, or
+        // the same lines would get one again.
+        pattern: CLAUDE_SURVEY_TITLE,
+        isActive: pane => survey.at !== null && performance.now() - survey.at < CLAUDE_SURVEY_LEFTOVER_MS
+          && claudeSurveyLinesAbove(pane, "0") !== null,
+        keys: ["BSpace"],
+        onAnswered: () => { survey.at = null; survey.left = true; },
+        description: "Claude rating question's leftover 0 — remove",
+      },
       {
         // Claude Code shows a session resume prompt when session is old/large —
         // sometimes only after loading the session, i.e. after the startup scan
@@ -2974,6 +3065,7 @@ export class ClaudeCodeBackend extends ClaudePaneDetectors implements CliBackend
   }
 
   buildCommand(config: CliBackendConfig): string {
+    this.resetSurveyDigit();
     this.assertManagedSelection(config);
     if (config.managedClaudeCredential && (!this.managedLaunch || ["home", "profile", "id", "revision", "kind"].some(key =>
       this.managedLaunch!.binding[key as keyof ManagedClaudeBinding] !== config.managedClaudeCredential![key as keyof ManagedClaudeBinding])))
@@ -2987,7 +3079,9 @@ export class ClaudeCodeBackend extends ClaudePaneDetectors implements CliBackend
       || guard && classicPlanDigest(config.classicRestriction) !== guard.digest)) throw Error("Restricted room CLI policy is not current");
     const settingsPath = guard?.settingsPath ?? join(this.instanceDir, "claude-settings.json");
     const mcpConfigPath = guard?.mcpPath ?? join(this.instanceDir, "mcp-config.json");
-    const envPrefix = [`AGEND_CLAUDE_LAUNCH_ID=${this.observationLaunchId}`, "CMUX_CLAUDE_HOOKS_DISABLED=1", "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1"];
+    const envPrefix = [`AGEND_CLAUDE_LAUNCH_ID=${this.observationLaunchId}`, "CMUX_CLAUDE_HOOKS_DISABLED=1", "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1",
+      // M-5340: no "How is Claude doing this session?" question in an agent's pane (documented off switch).
+      "CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY=1"];
     // #1699: a named credential profile is its own config dir — its login, account, trust and conversations. No profile:
     // no credential additions or directories; the common observation marker above is independent of profile selection.
     const profileDir = claudeProfileConfigDir(config.backendOptions);
@@ -3013,7 +3107,7 @@ export class ClaudeCodeBackend extends ClaudePaneDetectors implements CliBackend
     }
     const args = ["--settings", settingsPath, "--mcp-config", mcpConfigPath];
     const managedEnv: Record<string, string> = { AGEND_CLAUDE_LAUNCH_ID: this.observationLaunchId,
-      CMUX_CLAUDE_HOOKS_DISABLED: "1", CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: guard ? "0" : "1" };
+      CMUX_CLAUDE_HOOKS_DISABLED: "1", CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: guard ? "0" : "1", CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY: "1" };
     if (profileDir) managedEnv.CLAUDE_CONFIG_DIR = profileDir;
     if (ttl) { managedEnv.CLAUDE_CODE_PROMPT_CACHE_TTL = ttl; managedEnv.CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL = ttl; }
     if (guard) Object.assign(managedEnv, { CLAUDE_CODE_EXPERIMENTAL_CODE_MODE: "0", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1", ENABLE_TOOL_SEARCH: "false", NODE_OPTIONS: "", NODE_PATH: "" });
@@ -3160,6 +3254,11 @@ export class ClaudeCodeBackend extends ClaudePaneDetectors implements CliBackend
     // (--settings): claude 2.1.286 then never paints the dialog (verified live).
     // Only when the flag is actually passed — see buildCommand.
     if (config.skipPermissions !== false) settings.skipDangerousModePermissionPrompt = true;
+    // M-5063 (gflow, 12-22): no prompt suggestions. Claude paints one faint in the empty box when a turn ends; nobody
+    // types into an agent's pane, and to a reader of the box it looked like a draft. The capture also leaves faint box
+    // text out (composerFaint); this keeps the box empty at the source. Flag-level only: the person's own settings
+    // are untouched (claude 2.1.355: promptSuggestionEnabled).
+    settings.promptSuggestionEnabled = false;
     // AGEND-181: without this the interactive TUI writes empty thinking blocks to its transcript (the API returns no
     // summary unless asked); with it they carry text the chat timeline can show. Applies at the next launch.
     if (config.thinkingSummaries === true) settings.showThinkingSummaries = true;

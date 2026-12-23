@@ -62,7 +62,8 @@ export interface GroupCheckContext {
    * registration): read the directory now, as before, not the person's kept answer. Server-set only.
    */
   fresh?: true;
-  /** Opt in only for the HTTP agent and room lists and direct message history. Resource checks still verify active provenance. */
+  /** Opt in only for the HTTP agent and room lists, direct message history, and (M-5127) a room question's re-send on the
+   *  link that already took it. Resource checks still verify active provenance. */
   listingRead?: true;
 }
 export type HubOperationalPolicy = HubCanonicalPolicy["policy"];

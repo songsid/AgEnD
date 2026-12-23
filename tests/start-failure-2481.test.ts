@@ -217,7 +217,7 @@ describe("#2481 what the person reads", () => {
   it("zh-TW, with the command untouched", () => {
     setLocale("zh-TW");
     const lines = startFailureLines(failure, "/h");
-    expect(lines[0]).toBe("⚠ AgEnD v2.3.0 已安裝，但 fleet 無法啟動（launchd: exit 1, started 6 times）。");
+    expect(lines[0]).toBe("⚠ AgEnD v2.3.0 已安裝，但 Fleet 無法啟動（launchd: exit 1, started 6 times）。");
     expect(lines[1]).toContain("npm install -g --allow-scripts=@songsid/agend @songsid/agend@2.2.6 && agend restart");
   });
 });

@@ -66,7 +66,7 @@ describe("Share… (#2636)", () => {
     expect(p.root.querySelector("[role=alert]").textContent).toBe("Cloudflare is limiting new quick tunnels right now. Try again in a few minutes.");
     expect(p.root.querySelector(".os-url")).toBeNull();
     expect(D.refusalText({ error: "too_many" })).toContain("At most 10");
-    expect(D.refusalText({ error: "tunnel", reason: "unreachable" })).toContain("(unreachable)");
+    expect(D.refusalText({ error: "tunnel", reason: "unreachable" })).toBe("The share link's tunnel did not start. Try again later.");   // M-5223: never the code
     await p.unmount();
   });
 
@@ -92,6 +92,90 @@ describe("Share… (#2636)", () => {
     await p.mount(h(D.OfficeSharesCard, none));
     await settle(3);
     expect(p.root.querySelector(".os-card")).toBeNull();                       // not this session's: nothing shown
+    await p.unmount();
+  });
+});
+
+describe("M-5208: a Revoke or a list read that failed is said, and nothing reads as ended unless the host says so", () => {
+  const TWO = () => [{ ...SHARE, office_name: "HQ" }, { ...SHARE, id: "e5f6a7b8", office: "all" }];
+  type Answer = { status: number; body?: unknown } | "offline";
+  /** A host whose DELETE and GET answers are set per step; `shares` is what it really keeps open. */
+  function flaky(shares: any[]) {
+    const st = { shares, del: null as Answer | null, list: null as Answer | null, dels: [] as string[], onDelete: () => {} };
+    const give = (a: Answer) => { if (a === "offline") throw new TypeError("Failed to fetch"); return { ok: a.status >= 200 && a.status < 300, status: a.status, json: async () => { if (a.body === undefined) throw new SyntaxError("not JSON"); return a.body; } }; };
+    const get = async (path: string, o: { method?: string } = {}) => {
+      if (o.method === "DELETE") {
+        st.dels.push(path); st.onDelete();
+        if (st.del) return give(st.del);
+        const id = path.split("/").at(-1), n = st.shares.length;
+        st.shares = id === "all" ? [] : st.shares.filter((s) => s.id !== id);
+        return give(n > st.shares.length ? { status: 200, body: { revoked: n - st.shares.length } } : { status: 404, body: { error: "not_found" } });
+      }
+      return give(st.list ?? { status: 200, body: { enabled: true, shares: st.shares } });
+    };
+    return { st, get };
+  }
+  const card = async (get: unknown) => { await p.mount(h(D.OfficeSharesCard, { get })); await settle(3); };
+  const rows = () => p.root.querySelectorAll(".os-rows .os-row").length;
+  const alerts = () => p.root.querySelectorAll("[role=alert]").map((e: any) => (e.querySelector("span") ?? e).textContent);
+  const revokeFirst = async () => { p.root.querySelector(".os-rows .os-row button").click(); await settle(5); };
+
+  it.each([["the network is down", "offline"], ["a server error", { status: 500, body: { error: "x" } }], ["not an admin any more", { status: 403, body: { error: "office_share_needs_an_admin_session" } }],
+    ["a 200 that is not the host's answer (a sign-in page)", { status: 200 }], ["an older route's 404", { status: 404, body: { error: "not found" } }]] as Array<[string, Answer]>)("Revoke fails — %s: said, the link stays listed, and Revoke works again", async (_n, del) => {
+    const { st, get } = flaky(TWO()); st.del = del;
+    await card(get);
+    await revokeFirst();
+    expect([rows(), alerts()]).toEqual([2, ["The link couldn't be revoked. Try again."]]);
+    st.del = null;
+    await revokeFirst();
+    expect([rows(), alerts()]).toEqual([1, []]);
+    await p.unmount();
+  });
+
+  it("Revoke all fails: said for all of them, both stay", async () => {
+    const { st, get } = flaky(TWO()); st.del = "offline";
+    await card(get);
+    p.root.querySelector(".os-all").click(); await settle(5);
+    expect([rows(), alerts()]).toEqual([2, ["The links couldn't be revoked. Try again."]]);
+    await p.unmount();
+  });
+
+  it("the answer was lost but the link ended: the next list says so, no failure is left", async () => {
+    const { st, get } = flaky(TWO()); st.del = "offline"; st.onDelete = () => { st.shares = st.shares.slice(1); };
+    await card(get);
+    await revokeFirst();
+    expect([rows(), alerts()]).toEqual([1, []]);
+    await p.unmount();
+  });
+
+  it("the list could not be read (first): an error with Try again, never \"No share links are open.\"", async () => {
+    const { st, get } = flaky(TWO()); st.list = { status: 500, body: {} };
+    await card(get);
+    expect([alerts(), p.root.querySelector(".os-none")]).toEqual([["The share links couldn't be loaded."], null]);
+    expect(p.root.querySelector(".os-unread button").textContent).toBe("Try again");
+    st.list = null;
+    p.root.querySelector(".os-unread button").click(); await settle(4);
+    expect([rows(), alerts()]).toEqual([2, []]);
+    await p.unmount();
+  });
+
+  it("the list could not be read again: the last known links stay, with the error; one the host said ended is gone", async () => {
+    const { st, get } = flaky(TWO()); st.onDelete = () => { st.list = "offline"; };
+    await card(get);
+    await revokeFirst();
+    expect([rows(), alerts(), p.root.querySelector(".os-none")]).toEqual([1, ["The share links couldn't be loaded."], null]);
+    await revokeFirst();                                                        // the last one ended too: still no claim that none is open
+    expect([rows(), alerts(), p.root.querySelector(".os-none")]).toEqual([0, ["The share links couldn't be loaded."], null]);
+    await p.unmount();
+  });
+
+  it("the Share… dialog says it too, and says nothing about open links before the list is read", async () => {
+    let answer: (v: unknown) => void = () => {};
+    const get = () => new Promise((r) => { answer = r; });
+    await p.mount(h(D.ShareDialog, { offices: OFFICES, current: null, get, onClose: () => {} })); await settle(2);
+    expect([p.root.querySelector(".os-none"), alerts()]).toEqual([null, []]);
+    answer({ ok: false, status: 403, json: async () => ({}) }); await settle(3);
+    expect([p.root.querySelector(".os-none"), alerts()]).toEqual([null, ["The share links couldn't be loaded."]]);
     await p.unmount();
   });
 });

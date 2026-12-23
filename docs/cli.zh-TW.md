@@ -10,7 +10,7 @@ Telegram fleet 選單列出 23 個指令，ClassicBot 選單列出 11 個；Disc
 | `/status` | Fleet 表格：Backend、Model、Context、推理強度、執行狀態 | — | 🔒 管理員 |
 | `/sysinfo` | 詳細系統診斷（版本、負載、IPC 狀態、各 backend CLI 版本）；Telegram 另可用 `/sys-info`、`/sys_info` | — | 所有人 |
 | `/web` (`/dashboard` 別名) | 開啟登入選單，按登入按鈕才會私送一次性登入碼。Discord 私訊失敗可改用僅自己可見的回覆；Telegram 私送被拒時會說明如何先私訊啟動 bot。`/web revoke` 登出所有瀏覽器。`/dashboard` 列為已棄用，會先印提示再做同一件事 | `[revoke]` | 🔒 管理員 |
-| `/backend` | 切換 fleet instance 的 backend；ClassicBot 用設定頁或 `classicBot.yaml` | 名稱或選單 | 🔒 管理員 |
+| `/backend` | 切換 fleet instance 或 ClassicBot 房間 agent 的 backend | 名稱或選單 | 🔒 管理員 |
 | `/visibility` | 跨 instance 訊息顯示方式 | `full\|summary\|hidden`；Telegram 限 General | 🔒 管理員 |
 | `/profile` | 在 General 錄製執行中 fleet 的 CPU profile（預設 60 秒，上限 1,800 秒） | `[seconds]` | 🔒 管理員 |
 | `/ctx` | 顯示 Agent 的 Context 使用量 | — | 所有人 |
@@ -84,7 +84,7 @@ agend fleet start               # 啟動所有實例（手動模式）；已安�
 agend fleet start <name>        # 啟動指定實例
 agend fleet stop                # 停止所有實例；已安裝服務時改執行 `agend stop`
 agend fleet stop <name>         # 停止指定實例
-agend fleet restart [<name>]    # 已淘汰：改執行 `agend restart [<name>]`（--reload 會被忽略）
+agend fleet restart [<name>]    # 已淘汰：改執行 `agend restart [<name>]`（沒有指定名稱時忽略 --reload，有指定時會拒絕）
 ```
 
 在已安裝 AgEnD 服務的主機上（systemd 使用者或系統 unit，或 launchd job），手動執行 `agend fleet start`、`agend fleet stop` 會改交給 `agend start` / `agend stop` 並提示一行，讓服務管理器繼續管理 fleet：不會在服務旁邊多出一個沒人管的 fleet，也不會出現被 systemd 復原的停止（#2356）。服務管理器自己的 `fleet start`（unit 的 `ExecStart`、launchd job）以及沒有安裝服務的主機（Docker、手動設定）照舊直接啟動。指定實例名稱（`fleet start <name>`、`fleet stop <name>`）的用法不變。`agend stop` 也會停止系統 unit（`agend.service`）。若已安裝的服務在這台主機上無法執行（檔案寫好了但從未啟用，或 launchd 沒有可用的 session），`agend start` 會拒絕在它旁邊啟動 fleet 並說明原因；從你自己的 shell（不是 agent session）執行 `agend fleet start --direct`，就會不經服務直接啟動 fleet。fleet 自己的鎖仍會拒絕同一個 AgEnD home 上的第二個 fleet。**有自己 `AGEND_HOME` 的第二個 fleet（#2741）** 不會交給執行另一個 home 的服務：已安裝的 unit 或 plist 的 `AGEND_HOME`（沒寫則為預設 home）必須就是這個程序的 home；其他 home 的 fleet 會直接啟動或停止。任何名稱的 unit，只要 `ExecStart` 是 `agend fleet start` 且 `Type=notify`（systemd 設定了 `NOTIFY_SOCKET`，程序也在該服務的 cgroup 裡），都算服務管理器自己的啟動，會執行它自己的 fleet，而不是交給 `com.agend.fleet`。如果在設定了 `NOTIFY_SOCKET` 時仍然交出，會再多一行說明，並建議在 unit 的 `ExecStart` 使用 `agend fleet start --direct`。
@@ -123,7 +123,8 @@ agend logs --instance <name>    # 只看指定實例
 agend export-chat               # 把 fleet 活動匯出成 HTML 聊天記錄
 agend export-chat --from <date> --to <date> -o <path>
 agend profile [seconds]         # 錄製執行中 fleet 的 CPU profile（僅本機操作者；預設 60 秒，上限 1800）
-agend delivery show             # 讀取一筆耐久 delivery 狀態（操作者；查詢會寫入本機稽核）
+agend delivery show --delivery-id <id>  # 讀取一筆耐久 delivery 狀態（操作者；查詢會寫入本機稽核）。
+                                # --delivery-id、--operation-id、--correlation-id、--message-id 只能擇一
 ```
 
 `agend rollback <version>` 是回到 2.3.x 版本的方式。從 2.5 回到 2.4 要還原升級前做的備份，見[回到 2.4](whats-new-2.5.zh-TW.md#回到-24)。在 2.5 之內，試運行更新會提供[退回](#試運行更新與退回選用)。
@@ -201,7 +202,7 @@ agend setup --tunnel            # ……並公開出去，讓手機也能開
 
 頁面在完成、15 分鐘到、或閒置 10 分鐘後自己關掉——沒人看著的設定表單就是暴露面。
 
-**Web only (no bot)**（#2233）是 Telegram、Discord 之外的第三個選項：不用 bot token、不用管理員 ID、也沒有要驗證的東西。它只寫入第一個 agent、不建立聊天連線，所以 AgEnD 從網頁儀表板使用（在機器上用 `agend web --code` 取得登入碼），後端 CLI 也在那裡登入（設定 → Agent → 登入）。之後可以在設定加上 Discord 或 Telegram。主機確認（`agend settings confirm <id>`）一樣要做。
+**Web only (no bot)**（#2233）是 Telegram、Discord 之外的第三個選項：不用 bot token、不用管理員 ID、也沒有要驗證的東西。它只寫入第一個 agent、不建立聊天連線，所以 AgEnD 從網頁儀表板使用（在機器上用 `agend web --code` 取得登入碼），後端 CLI 也在那裡登入（設定 → AI 帳號與金鑰）。之後可以在設定加上 Discord 或 Telegram。主機確認（`agend settings confirm <id>`）一樣要做。
 
 **工作目錄**可以不填（#2726）。留空的話，agent 會有自己的資料夾 `~/.agend/workspaces/<agent 名稱>`（有設 `AGEND_HOME` 時在它底下）。這就是 `create_instance` 在建立沒有指定目錄的 agent 時用的資料夾，頁面會在欄位下方顯示這個路徑。你確認之後，資料夾會以私有權限（mode 700）建立，並有自己的 git repository；fleet.yaml 會寫入完整路徑。要自己填的話，必須是絕對路徑。連接既有的 agent 時，不會更動它的目錄。
 
@@ -229,9 +230,9 @@ AgEnD 執行中時，設定頁會拒絕啟動。設定頁開著時，fleet 也�
 
 ### 儀表板登入與 session
 
-在 General 傳 `/web`，再按 **💻 AgEnD 電腦登入（取碼）**（其他裝置可選臨時公開）。私送內容包含頁面與登入碼；主機上的 `agend web --code` 也可取碼。只有最新的碼有效，五分鐘內限用一次。
+在 General 傳 `/web`，再按 **💻 AgEnD 電腦登入（取碼）**（其他裝置可選臨時公開）。私送內容包含頁面與登入碼；主機上的 `agend web --code` 也可取碼。只有最新的碼有效，五分鐘內限用一次。全新安裝後的第一組碼，若在主機的終端機執行 `agend web` 取得，可用 60 分鐘，WSL 除外。
 
-- 直接連線的 dashboard session 預設 48 小時，可用 `web.session.local.*` 設定。公開連結 session 最多四小時、閒置 30 分鐘，或連結關閉時結束。
+- 直接連線的 dashboard 工作階段預設 48 小時，可用 `web.session.local.*` 設定。公開連結工作階段最多八小時、閒置 30 分鐘，或連結關閉時結束。有固定主機名稱時，可用 `web.session.public_link.*` 調到最長 168 小時、閒置 1440 分鐘，但不會超過帳號自己的期限（管理員看 `web.session.local`，訪客看 `web.guests.session`）。
 - `/web revoke` 登出所有瀏覽器並撤回未使用的碼；`agend web-token rotate` 另更換 header token。
 - 登入碼或 session 授予 web 管理權限，請勿轉傳；session cookie 不是經驗證的平台身分。
 - 瀏覽器寫入需 session 的 CSRF 值及符合 Host 的 Origin。腳本用 `X-Agend-Token`；有提供 Origin 時仍須符合 Host。

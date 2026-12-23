@@ -39,7 +39,7 @@ export interface JoinHttpResult {
 }
 
 /** Only dummy passwords. Mutable entries let tests change eligibility/membership across a held browser operation. */
-export async function companyJoinRig(directoryListening: (port: number) => void, options: { host?: string; certificates?: CompanyJoinCertificates; now?: () => number; log?: (level: "info" | "warn", message: string, meta?: Record<string, unknown>) => void } = {}) {
+export async function companyJoinRig(directoryListening: (port: number) => void, options: { roles?: true; host?: string; certificates?: CompanyJoinCertificates; now?: () => number; log?: (level: "info" | "warn", message: string, meta?: Record<string, unknown>) => void } = {}) {
   const host = options.host ?? "hub.example.test";
   const now = options.now ?? (() => Date.now());
   if (options.certificates && options.certificates.host !== host) throw Error("Owned certificate hostname mismatch");
@@ -92,7 +92,10 @@ export async function companyJoinRig(directoryListening: (port: number) => void,
         memberAddressDecision = decision;
         return () => { memberAddressDecision = undefined; };
       },
-      components: { http: async () => ({ migrations: httpEntry.migrations, createHubHttp(value) {
+      // M-5074: `roles: true` mounts roles as the product's S3B_HTTP_ENTRY does (src/hub/runtime.ts), so a walk sees the real
+      // Permissions page; without it /hub/v1/roles answers 404. Off by default: these suites test the group-policy paths, which
+      // answer differently once role administration takes them over.
+      components: { http: async () => ({ ...(options.roles ? { roleSettingsV1: true as const } : {}), migrations: httpEntry.migrations, createHubHttp(value) {
         deps = value; return httpEntry.createHubHttp(value, hubTxDatabase);
       } }) },
       createDirectory: (cfg, secrets) => directory = createHubDirectory({ ...cfg, caPem: dcCerts.ca }, secrets, { now }),

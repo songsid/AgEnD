@@ -1,0 +1,40 @@
+
+  /t/w/repo                                                                                  1.4K / 256K │ [Dashboard]
+
+
+     ❯ use tool please                                                                                       6:59 PM
+
+
+     ◆ Rejected mkdir -p /tmp/aud-x && rm -rf /tmp/aud-x && curl -s http://127.0.0.1:18080/v1/models > /tmp/approva…
+
+     Turn cancelled because a permission was denied in 5.5s.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ ❯                                                                                                                │
+  ╰────────────────────────────────────────────────────────────────────────────────────────────────────── grok-mock ─╯
+
+  Shift+Tab:mode  │  Ctrl+x:shortcuts
+

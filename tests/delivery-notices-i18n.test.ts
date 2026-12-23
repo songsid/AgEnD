@@ -119,7 +119,7 @@ describe.each<Locale>(["en", "zh-TW"])("delivery notices in %s", locale => {
       if (result.safe_to_retry) expect(result.error_summary).not.toContain(locale === "en" ? "Do not resend" : "不要重送");
       expect(result.state).toBe(state);
       expect(result.safe_to_retry).toBe(["queued", "delivering", "retry_wait", "failed"].includes(state));
-      if (state === "delivered") expect(result.status_summary).toContain(locale === "en" ? "does not mean the agent finished" : "不代表 agent 已處理完畢");
+      if (state === "delivered") expect(result.status_summary).toContain(locale === "en" ? "does not mean the agent finished" : "不代表 Agent 已處理完畢");
     }
     for (const error of ["TTL expired", "attempt limit", "reconciliation required", "best-effort-submission:unverified", "/private/auth.json secret-token"]) {
       db.prepare("UPDATE deliveries SET last_error=? WHERE delivery_id=?").run(error, row.deliveryId);

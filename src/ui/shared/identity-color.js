@@ -293,7 +293,7 @@ register("color", {
   "zh-TW": {
     menu: "顏色…", title: "{0} 的顏色", colour: "顏色", custom: "自訂", hex: "色碼", noPick: "不指定",
     places: "顯示位置", place_name: "名稱", place_bar: "左側色條", place_ring: "頭像外框", useDefault: "使用這台主機的預設位置",
-    src_person: "目前顯示：有人挑選的顏色。", src_agent: "目前顯示：agent 自己的顏色。", src_role: "目前顯示：它的 bot 在 Discord 身分組的顏色。",
+    src_person: "目前顯示：有人挑選的顏色。", src_agent: "目前顯示：Agent 自己的顏色。", src_role: "目前顯示：它的 bot 在 Discord 身分組的顏色。",
     src_auto: "目前顯示：自動配色。", save: "儲存", cancel: "取消", reset: "重設",
     saved: "已儲存 {0} 的顏色", failed: "無法儲存顏色：{0}",
     offNote: "這台主機已關閉顏色（設定 → 外觀）。在這裡挑的顏色會保留，重新開啟後就會出現。",

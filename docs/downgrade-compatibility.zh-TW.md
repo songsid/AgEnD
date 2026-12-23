@@ -2,6 +2,8 @@
 
 這是 #1441 Part C 的報告。**實測資料 store 可由 2.1.12 開啟、寫入，再由新版重新開啟；這不等於可安全 live 降版。** 舊版不執行多項新的安全政策，也不保留所有新功能。
 
+> **以下是先前執行的結果。** CI 現在只用已發布的 **2.3.3** 執行這些檢查，腳本也拒絕其他基準版本，所以下面 2.1.12、2.2.6 與 2.3.1 的結果無法用目前的腳本重跑。要執行現在的檢查，請在 prefix 安裝 `@songsid/agend@2.3.3`，並傳入 Node 22 執行檔與 `2.3.3`。
+
 ## 證據與重跑
 
 來源：新版 `34828033a007f8ef3cb22f07a96d12eb6d314069`；基準 `v2.1.12` commit `7a8160a12ac4024bffc5165b5b6e03af851cacf2`。舊版使用已發布的 `@songsid/agend@2.1.12`，沒有用新版依賴重建舊來源。
@@ -11,17 +13,18 @@ Linux x64 三階段成功：Node 22.22.2 / better-sqlite3 13.0.3 → Node 20.19.
 本機 23 個 labelled group、build、test typecheck 通過；既有 focused 五檔 71/71。六個 compiled-JS counterfactual（schema version、ack metadata、舊 recovery、schedule deletion、normalized config loss、Kiro ownership）先 syntax check 通過，再直接 AssertionError 紅。這是 scratch build／installed-package probe，沒有宣稱六個 TypeScript mutation 或本機全套；所有變異 artifact 精確還原後往返再次通過。
 
 ```sh
+# 當時 2.1.12 的執行方式（目前的腳本只接受 2.3.3）。
 npm ci
 npm run build
 # 先用 Node 20 把 @songsid/agend@2.1.12 安裝到可丟棄的明確 prefix。
 node scripts/check-data-downgrade.mjs /scratch/prefix/lib/node_modules/@songsid/agend /scratch/node20/bin/node 2.1.12
 ```
 
-Runner 自建唯一 scratch AGEND_HOME，依序執行三階段；每階段關閉所有 store，輸出版本與斷言，最後只刪自己建立的目錄。子程序環境採 allowlist，不繼承 bot token、NODE_OPTIONS 或 live IPC 路徑。每階段在 import production leaf module 前攔截 child_process。Kiro 只呼叫檔案操作的 prototype method，不建 constructor。不啟 fleet、tmux、adapter、inspector、service 或 backend。CI `data-downgrade.yml` 重跑並上傳 JSON。
+Runner 自建唯一 scratch AGEND_HOME，依序執行三階段；每階段關閉所有 store，輸出版本與斷言，最後只刪自己建立的目錄。子程序環境採 allowlist，不繼承 bot token、NODE_OPTIONS 或 live IPC 路徑。每階段在 import production leaf module 前攔截 child_process。Kiro 只呼叫檔案操作的 prototype method，不建 constructor。不啟 fleet、tmux、adapter、inspector、service 或 backend。CI 在 `data-downgrade.yml` 用 2.3.3 執行並上傳 JSON。
 
 ## 2.2.6（自 2.3.1 起）
 
-同樣的三個階段也會用已發布的 **2.2.6** 當舊版跑一次，執行時用它自己附的 Node 22（`node_modules/@songsid/agend-node-<platform>`）。#2483 的 Mac 復原建議（`npm i -g @songsid/agend@2.2.6`，再 `agend restart`）和 #2481 的 Mac 自動還原，退回的就是這個版本。runner 會從套件讀出基準版本，並檢查各自用哪個 Node 執行。
+同樣的三個階段當時也用已發布的 **2.2.6** 當舊版跑了一次，執行時用它自己附的 Node 22（`node_modules/@songsid/agend-node-<platform>`）。#2483 的 Mac 復原建議（`npm i -g @songsid/agend@2.2.6`，再 `agend restart`）和 #2481 的 Mac 自動還原，退回的就是這個版本。runner 會從套件讀出基準版本，並檢查各自用哪個 Node 執行。
 
 2.2.6 通過和 2.1.12 相同的舊版檢查，差別如下，都在預期內：
 - 它已經認得 `needs_you`，正規化重寫時也會保留；
@@ -32,7 +35,7 @@ Runner 自建唯一 scratch AGEND_HOME，依序執行三階段；每階段關閉
 
 ## 辦公室畫面（2.3.1 與 2.2.6）
 
-`scripts/check-office-config-downgrade.mjs`（在 `data-downgrade.yml` 裡執行）用已發布的 **2.3.1** 與 **2.2.6** 套件檢查以下幾點：
+`scripts/check-office-config-downgrade.mjs` 當時用已發布的 **2.3.1** 與 **2.2.6** 套件檢查了以下幾點：
 - **fleet.yaml：** `office_access` 與 `office_pack_access` 存在 `dashboard` 之外。兩個版本的驗證器都接受這個檔案，舊版載入再重寫會保留這兩個欄位，回到新版後目前的權限檢查也看得到它們。
 - **已存的辦公室（`web-offices.json`）：** 2.2.6 沒有辦公室畫面，從不讀這個檔案。2.3.1 的辦公室項目只接受 `id`、`name`、`skin`、`members` 與 `layout`；讀檔時，有其他欄位的項目會被丟掉，下一次儲存時會依它讀到的內容重寫整個檔案。所以比它新的東西都依辦公室 id 存在辦公室清單旁邊：編輯配置的 `overrides`（#2706）、夜間位置（`furnitureNight`，#2665）、保留座位（`seatFor`，#2691）、信件落點（`mailDrop`，#2736）與待命只在自己的區域走動（`stayInArea`，#4104；較舊的版本會忽略它，儲存時會把它丟掉，那間辦公室閒著的人就照以前一樣走動）。這項檢查會寫入一間含所有配置的辦公室，再用 2.3.1 的 store 讀取並儲存：每間辦公室都保留下來，只少了配置，因為 2.3.1 儲存時不會保留辦公室清單旁邊的資料。整個 fleet 的風格（`autoSkin`，#2716）也存在清單旁邊：較舊的版本會忽略它，儲存時會把它丟掉，所以整個 fleet 會回到預設風格，或各瀏覽器自己選的風格。Fleet 自己的等級頭銜（`levels`，#3679）也一樣：較舊的版本會忽略它們，儲存時會把它們丟掉，所以每間辦公室會回到儀表板內建的頭銜（外觀包自己的頭銜仍會顯示）。
 - **在 2.3.2 之內：** #2706 之前的 beta 只在項目裡找 overrides，所以降回那一版後，辦公室會顯示但沒有配置，在那裡儲存會丟掉配置。#2736 之前的 beta（2.3.2-beta.14 及更早）會保留辦公室的配置，但不會保留存在旁邊的信件落點；在那裡儲存會丟掉信件落點。
@@ -40,9 +43,13 @@ Runner 自建唯一 scratch AGEND_HOME，依序執行三階段；每階段關閉
 
 回到新版也無法重建舊版儲存時丟掉的配置。若配置很重要，降版前請先備份 `web-offices.json`。
 
+## 新 Fleet 的任務看板
+
+新建立的 `fleet.yaml`（`agend init`、`agend quickstart`、設定頁）以前會寫入 `defaults.dashboard.task_board: false`，現在完全不寫任務看板的設定，所以看板是開啟的。降版時不需要另外處理：有 `dashboard` 的每個版本讀到沒有這個欄位的檔案，都會當成允許。更早的版本沒有這個設定，看板一律開啟。既有的檔案不會被改寫，所以自己選的 `false` 會保留。這項變更只是讓檔案變小，沒有新增欄位。
+
 ## 設定頁的預設目錄（2.3.1 與 2.2.6）
 
-從 #2726 起，設定頁可以不填 agent 的工作目錄。這時 agent 會使用自己的工作區，而 fleet.yaml 會寫入完整路徑：`working_directory: <AGEND_HOME>/workspaces/<名稱>`。每個版本建立沒有指定目錄的 agent 時，寫入的都是同樣的形式。`scripts/check-setup-workdir-downgrade.mjs`（在 `data-downgrade.yml` 中）會照設定頁的方式寫出這份設定，「只用網頁」和接 bot 兩種都寫。接著檢查已發佈的 **2.3.1** 和 **2.2.6** 的驗證器接受這個檔案，而且它們的載入器讀到的是同一個資料夾。
+從 #2726 起，設定頁可以不填 agent 的工作目錄。這時 agent 會使用自己的工作區，而 fleet.yaml 會寫入完整路徑：`working_directory: <AGEND_HOME>/workspaces/<名稱>`。每個版本建立沒有指定目錄的 agent 時，寫入的都是同樣的形式。`scripts/check-setup-workdir-downgrade.mjs`（在 `data-downgrade.yml` 中）會照設定頁的方式寫出這份設定，「只用網頁」和接 bot 兩種都寫。當時接著檢查已發佈的 **2.3.1** 和 **2.2.6** 的驗證器接受這個檔案，而且它們的載入器讀到的是同一個資料夾。
 
 ## 結果
 

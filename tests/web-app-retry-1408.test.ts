@@ -27,13 +27,14 @@ vi.doMock("/ui/js/panel-chat.js", async () => { throw new Error("network: the fi
 afterEach(() => { vi.useRealTimers(); restore?.(); restore = null; vi.resetModules(); });
 
 /** A page with the real entry, whose first chat import fails. `poll` answers each /ui/poll in turn. */
-async function scenario(poll: PollAnswer[], badge?: number[]) {
+async function scenario(poll: PollAnswer[], badge?: number[], early?: { read: unknown; history: unknown[] }) {
   vi.resetModules();
   const dom = installDom({ url: "http://127.0.0.1:19280/ui/chat/alpha", storage: { agend_tour_done: "1" } });
   const app = dom.document.createElement("div"); app.id = "app"; dom.document.body.appendChild(app);
   dom.document.body.setAttribute("data-mode", "full");
   const sources: any[] = [], requests: string[] = [];
   const g = globalThis as any;
+  if (early) g.AgendFirstRead = { instance: "alpha", done: Promise.resolve(early.read) };
   if (badge) {
     g.matchMedia = (q: string) => ({ matches: q === "(display-mode: standalone)", addEventListener() {}, removeEventListener() {} });
     g.navigator.setAppBadge = async (n: number) => { badge.push(n); };
@@ -47,7 +48,7 @@ async function scenario(poll: PollAnswer[], badge?: number[]) {
     requests.push(`${init.method ?? "GET"} ${path}`);
     if (path.startsWith("/ui/poll")) return (poll[polls++] ?? poll[poll.length - 1]!)();
     // The history carries each message's current tick, as the server's web-chat history does (m.delivery).
-    const json = path.startsWith("/ui/history") ? { messages: [{ ...MSG, delivery: "delivered" }] } : {};
+    const json = path.startsWith("/ui/history") ? { messages: early?.history ?? [{ ...MSG, delivery: "delivered" }] } : {};
     return { ok: !path.startsWith("/auth/"), status: path.startsWith("/auth/") ? 401 : 200, json: async () => json };
   };
   const { options, render } = await import("/assets/preact.module.js");
@@ -55,10 +56,10 @@ async function scenario(poll: PollAnswer[], badge?: number[]) {
   restore = () => {
     // Stop the real stream and unmount before replacing globals; an unfinished retry must never poll the next case.
     dom.window._fire(new Event("pagehide", { target: dom.window, eventPhase: 2 } as any), false); render(null, app);
-    dom.restore(); delete g.EventSource; delete g.fetch;
+    dom.restore(); delete g.EventSource; delete g.fetch; delete g.AgendFirstRead;
   };
   await import("/assets/app.js");
-  await vi.waitFor(() => expect(sources.map(s => s.url)).toEqual(["/ui/events"]));
+  await vi.waitFor(() => expect(sources.map(s => s.url)).toEqual([`/ui/events?status=changes${early ? "&rev=p-1&after=1-4&ticks=1-2" : ""}`]));
   await vi.waitFor(() => expect(app.querySelector(".error-state")).not.toBeNull());
   // The page's stream: the newest EventSource (#1580: a reconnect opens a new one and lets the old one go).
   const send = (name: string, data: unknown, lastEventId?: string) => sources.at(-1).listeners[name]?.({ data: JSON.stringify(data), lastEventId });
@@ -102,6 +103,18 @@ describe("Retry after a failed first load of the chat", () => {
       expect(text).toMatch(/Alice 已於 .+ 嘗試回覆，但沒有成功。/);
       expect(s.app.querySelector(".toast.ok")).toBeNull();
     } finally { setLang("en"); }
+  });
+
+  it("M-5149 (#5760 review): the page's first read is not the late chat's — a message said before Retry is there, with the one before it", async () => {
+    const m4 = { ...MSG, id: 4, text: "in the first read", messageId: "m4" }, m5 = { ...MSG, text: "said while no chat listened" };
+    const s = await scenario([answer({ ...SNAPSHOT, prompts: [] })], undefined,
+      { read: { messages: [m4], status: STATUS, statusRev: "p-1", cursor: "1-4", tickCursor: "1-2" }, history: [m4, m5] });
+    s.send("message", m5, "1-5");                                        // the cursor moves past it, and nobody has it
+    s.retry();
+    await vi.waitFor(() => expect(s.app.querySelectorAll(".msg")).toHaveLength(2), { timeout: 8000 });
+    expect(s.app.querySelector("#msgs, .p-chat")!.textContent).toContain("said while no chat listened");
+    expect(s.requests).toContain("GET /ui/poll?after=1-5&ticks=1-2");     // the catch-up alone would never bring it
+    expect(s.requests.filter(r => r.startsWith("GET /ui/history?instance=alpha"))).toHaveLength(1);
   });
 
   it("shows the prompt still open, not the one resolved in the gap, with the current tick — on one live stream", async () => {

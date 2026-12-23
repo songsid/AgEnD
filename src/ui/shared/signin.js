@@ -264,6 +264,9 @@
   function showForm() {
     $("checking").hidden = true;
     $("form").hidden = false;
+    // Nobody is signed in here: unsent text an earlier page set aside (page-reload.js ASIDE_PREFIX) can go back to no one.
+    // Only now — while the session is still being checked, it may be that person's.
+    try { for (const k of Object.keys(localStorage)) if (k.startsWith("agend.aside.v1.")) localStorage.removeItem(k); } catch { /* storage blocked: nothing was kept */ }
     // A sign-out the server could not make durable says so here, once (agend-auth.js signOut).
     try {
       const note = sessionStorage.getItem("agend_signout_note");

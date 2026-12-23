@@ -7,6 +7,7 @@ import { html, useEffect, useRef, useState } from "/assets/app-html.js";
 import { register, t } from "/assets/app-i18n.js";
 import { Dialog } from "/assets/ui-dialog.js";
 import { Icon } from "/assets/ui-icons.js";
+import { ErrorState } from "/assets/ui-states.js";
 import { toast } from "/assets/ui-toast.js";
 import { confirmDialog } from "/assets/ui-confirm.js";
 import { dateTimeText } from "/assets/clock-text.js";
@@ -58,6 +59,8 @@ register("agentSecrets", {
     e_save_unconfirmed: "AgEnD couldn’t confirm the save. Check the agent’s secrets before sending again.",
     e_failed: "Couldn't save the secret. Try again.",
     e_updating: "AgEnD is finishing an update. Try again in a moment.",
+    e_deleteFailed: "Couldn't delete the secret. Try again.",
+    e_loadFailed: "Couldn't load the secrets.",
   },
   "zh-TW": {
     reception: "接受來自 Hub 的機密", off: "關閉", direct: "僅限一對一", rooms: "一對一和房間",
@@ -104,6 +107,8 @@ register("agentSecrets", {
     e_save_unconfirmed: "AgEnD 無法確認機密是否已儲存。再次傳送前，請先到 Agent 頁面查看機密清單。",
     e_failed: "無法儲存機密，請再試一次。",
     e_updating: "AgEnD 正在完成更新，請稍後再試。",
+    e_deleteFailed: "無法刪除機密，請再試一次。",
+    e_loadFailed: "無法載入機密。",
   },
 });
 export const sx = (key, ...args) => t(`agentSecrets.${key}`, ...args);
@@ -117,6 +122,8 @@ export function secretError(res, errors = ERRORS) {
   const code = res && res.body && typeof res.body.error === "string" ? res.body.error : "";
   return sx(Object.prototype.hasOwnProperty.call(errors, code) ? errors[code] : "e_failed");
 }
+/** M-5223: whether the server refused with a reason of its own; otherwise the read or delete just failed, in its own words. */
+const refused = (res) => typeof res?.body?.error === "string" && Object.prototype.hasOwnProperty.call(ERRORS, res.body.error);
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const chars = (v) => [...v].length;
 
@@ -228,7 +235,7 @@ export function AgentSecrets({ name }) {
     let res;
     try { res = await api(`/ui/secrets?instance=${encodeURIComponent(name)}`); } catch { res = null; }
     if (!alive.current) return;
-    setData(res && res.ok && res.body && Array.isArray(res.body.secrets) ? res.body : { error: secretError(res) });
+    setData(res && res.ok && res.body && Array.isArray(res.body.secrets) ? res.body : refused(res) ? { error: secretError(res) } : { failed: true });
   }
   useEffect(() => { load(); }, [name]);
   async function changeLevel(row) {
@@ -245,10 +252,11 @@ export function AgentSecrets({ name }) {
     let res;
     const target = hub ? { name: hub.name, segment: hub.segment, revision: hub.revision } : { name: secret };
     try { res = await api(hub ? "/ui/secrets/hub-delete" : "/ui/secrets/delete", { method: "POST", body: JSON.stringify({ instance: name, ...target }) }); } catch { res = null; }
-    if (res && res.ok) toast(sx("deleted", secret)); else toast(secretError(res), false);
+    if (res && res.ok) toast(sx("deleted", secret)); else toast(refused(res) ? secretError(res) : sx("e_deleteFailed"), false);
     load();
   }
   if (!data) return null;
+  if (data.failed) return html`<${ErrorState} message=${sx("e_loadFailed")} onRetry=${() => { setData(null); load(); }} />`;
   if (data.error) return html`<p class="note">${data.error}</p>`;
   return html`<div class="agent-secrets">
     ${data.hubReception?.policy ? html`<${HubReception} key=${name} name=${name} view=${data.hubReception} reload=${load} />` : null}
