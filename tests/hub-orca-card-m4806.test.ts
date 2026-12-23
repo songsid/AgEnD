@@ -2,8 +2,9 @@
  * M-4806 (#5496): My AI apps shows how to connect an external agent (Orca) — only when the administrator allows external
  * agents and this person may connect apps (the server's `externalAgents`), never as a disabled teaser. The commands use
  * this Hub's own address (the bridge's `--hub`: the HTTPS origin of the MCP resource), each Copy copies exactly what is
- * shown, and the full guide is linked in the page's language.
+ * shown, and the full guide is linked. #5877: Orca chat, Orca terminal and herdr each have their own complete steps.
  */
+import { readFileSync } from "node:fs";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { page, h, settle, type AppPage } from "./helpers/app-harness.js";
 import { fire } from "./helpers/mini-dom.js";
@@ -45,7 +46,12 @@ async function hub(view: Record<string, unknown>, lang = "en") {
   return pg;
 }
 const titles = (pg: AppPage) => [...pg.root.querySelectorAll("#my-ai-apps .card h3")].map((n: any) => n.textContent);
+const pick = async (pg: AppPage, kind: string) => { const s = card(pg).querySelector("select"); s.value = kind; fire(s, "change"); await settle(5); };
+const shownLines = (pg: AppPage) => [...card(pg).querySelectorAll(".hub-bridge-line code")].map((c: any) => c.textContent);
 const card = (pg: AppPage) => pg.root.querySelector(".hub-bridge-card") as any;
+
+const bridge = (f: string) => readFileSync(new URL(`../packages/agendhub-bridge/${f}`, import.meta.url), "utf8");
+const GUIDE = `https://github.com/songsid/AgEnD/blob/bridge-v${JSON.parse(bridge("package.json")).version}/packages/agendhub-bridge/README.md`;
 
 describe("M-4806 the external-agent (Orca) card on My AI apps", () => {
   it("shown only with external agents allowed and app permission; never a teaser otherwise", async () => {
@@ -58,21 +64,22 @@ describe("M-4806 the external-agent (Orca) card on My AI apps", () => {
 
   it("the steps use this Hub's own address, and each Copy copies exactly what is shown", async () => {
     const copied: string[] = [];
-    const pg = await hub({ externalAgents: true });
+    const pg = await hub({ externalAgents: true }); await pick(pg, "terminal");
     // After the page exists: its harness puts its own navigator in place.
     const had = Object.getOwnPropertyDescriptor(g, "navigator");
     Object.defineProperty(g, "navigator", { configurable: true, value: { ...(g.navigator || {}), clipboard: { writeText: async (s: string) => { copied.push(s); } } } });
     try {
-      const shown = [...card(pg).querySelectorAll(".hub-bridge-line code")].map((c: any) => c.textContent);
+      const shown = shownLines(pg);
       expect(shown).toEqual([
         "npm install -g @songsid/agendhub-bridge@next",
-        'agendhub-bridge login --hub https://hub.example.com --agent "<name>=<agent address>"',
+        "orca-ide terminal list --json",
+        'agendhub-bridge login --hub https://hub.example.com --agent "Helper=<terminal handle>"',
         "agendhub-bridge run --hub https://hub.example.com",
         "When you get an orchestration notice, run orca-ide orchestration check, then answer with orca-ide orchestration reply --id <id> and keep the subject unchanged.",
       ]);
       for (const button of card(pg).querySelectorAll(".hub-bridge-line button")) { fire(button, "click"); await settle(3); }
       expect(copied).toEqual(shown);
-      expect([...card(pg).querySelectorAll(".hub-bridge-line button")].map((b: any) => b.getAttribute("aria-label"))).toEqual(["Copy step 1", "Copy step 2", "Copy step 3", "Copy"]);
+      expect([...card(pg).querySelectorAll(".hub-bridge-line button")].map((b: any) => b.getAttribute("aria-label"))).toEqual(["Copy step 1", "Copy step 2", "Copy step 3", "Copy step 4", "Copy"]);
       await new Promise(r => setTimeout(r, 150)); await settle(2);   // M-4811: the live region is set a moment after it empties
       expect(card(pg).querySelector('[role="status"]').textContent).toBe("Copied.");   // ha("copied"), as the setup card says it
       // Lumen's note 1: after the steps, the room manager still has to let the agent in.
@@ -80,16 +87,43 @@ describe("M-4806 the external-agent (Orca) card on My AI apps", () => {
     } finally { if (had) Object.defineProperty(g, "navigator", had); else delete g.navigator; }
   });
 
-  it("links the full guide (the bridge's npm page, both languages, for now), in a new tab; the requirements and safety lines; zh-TW copy", async () => {
+  it("#5877: each kind of agent has its own complete commands, and only an Orca terminal agent needs the instruction", async () => {
+    const pg = await hub({ externalAgents: true });
+    const install = "npm install -g @songsid/agendhub-bridge@next", at = "--hub https://hub.example.com";
+    const texts = () => [...card(pg).querySelectorAll(".hub-bridge-steps > li")].map((li: any) => (li.querySelector(":scope > span") ?? li.querySelector("span") ?? li).textContent);
+    expect([...card(pg).querySelectorAll("option")].map((o: any) => [o.getAttribute("value"), o.textContent])).toEqual([["chat", "Orca chat"], ["terminal", "Orca terminal"], ["herdr", "herdr"]]);
+    expect(shownLines(pg), "Orca chat first").toEqual([install, "orca-ide agent list --json", `agendhub-bridge login ${at} --agent "Helper=orca_session_id:<id>"`, `agendhub-bridge run ${at}`]);
+    expect(card(pg).querySelectorAll(".hub-bridge-windows")).toHaveLength(1); expect(card(pg).textContent).not.toContain("orchestration");
+    await pick(pg, "terminal");
+    expect(shownLines(pg)).toHaveLength(5); expect(card(pg).querySelectorAll(".hub-bridge-windows")).toHaveLength(1);
+    expect(texts()[2]).toContain("Open a new Orca terminal for the bridge. Log in there"); expect(texts()[3]).toBe("Start the bridge in that same terminal and keep it running.");
+    await pick(pg, "herdr");
+    expect(shownLines(pg)).toEqual([install, "herdr agent list", `agendhub-bridge login --driver herdr ${at} --agent "Helper=<pane ID or name>"`, `agendhub-bridge run --driver herdr ${at}`]);
+    expect(card(pg).querySelectorAll(".hub-bridge-windows")).toHaveLength(0); expect(card(pg).textContent).not.toContain("orchestration");
+    // The room manager's step is the last one for every kind.
+    for (const kind of apps.BRIDGE_KINDS) { await pick(pg, kind); expect(card(pg).querySelectorAll(".hub-bridge-steps > li")).toHaveLength(5); expect(card(pg).querySelector(".hub-bridge-steps").lastElementChild.className).toBe("hub-bridge-room"); }
+  });
+
+  it("#5877: the commands are the bridge's own: its README has them, and its command line takes every option", () => {
+    const readme = bridge("README.md"), cli = bridge("src/cli.js"), hubAt = "https://hub.example.org";
+    const example: Record<string, [string, string]> = { chat: ["Helper=orca_session_id:<id>", "Helper=orca_session_id:<id>"], terminal: ["Helper=<terminal handle>", "Helper=$AGENT_ADDRESS"], herdr: ["Helper=<pane ID or name>", "Helper=w1:p1"] };
+    for (const kind of apps.BRIDGE_KINDS) for (const [, command] of apps.bridgeSteps(hubAt, kind)) {
+      expect(readme, command).toContain(command.replace(...example[kind]!));
+      if (!command.startsWith("agendhub-bridge ")) continue;
+      for (const [, option] of command.matchAll(/ --(\w+)/g)) expect(cli).toContain(`${option}:{type:'string'`);
+    }
+  });
+
+  it("links the full guide (the README of the bridge version it installs), in a new tab; the requirements and safety lines; zh-TW copy", async () => {
     let pg = await hub({ externalAgents: true });
     let link = card(pg).querySelector("a");
     expect([link.getAttribute("href"), link.getAttribute("target"), link.getAttribute("rel"), link.textContent])
-      .toEqual(["https://www.npmjs.com/package/@songsid/agendhub-bridge", "_blank", "noopener noreferrer", "Read the full guide"]);
+      .toEqual([GUIDE, "_blank", "noopener noreferrer", "Read the full guide"]);
     expect(card(pg).textContent).toContain("Needs Linux or Windows, Node.js 22.13 or later, Orca or herdr, and a desktop keyring (or Windows DPAPI).");
     expect(card(pg).querySelector(".hub-bridge-safety").textContent).toBe("Neither Orca nor herdr limits what the agent does with these questions, so connect a dedicated agent that is read-only or sandboxed.");
     pg = await hub({ externalAgents: true }, "zh-TW");
     link = card(pg).querySelector("a");
-    expect([link.getAttribute("href"), link.textContent]).toEqual(["https://www.npmjs.com/package/@songsid/agendhub-bridge", "閱讀完整指南"]);
+    expect([link.getAttribute("href"), link.textContent]).toEqual([GUIDE, "閱讀完整指南"]);
     expect(card(pg).querySelector("p.note").textContent).toBe("Orca 或 herdr 裡的 Agent 可以透過你電腦上的 bridge，回答房間裡對它的 @ 提及。它只會回答，不能讀房間、不能在房間發言，也不能變更 Hub 上的任何東西。");
     expect(card(pg).querySelector(".hub-bridge-safety").textContent).toBe("Orca 和 herdr 都不會限制 Agent 如何處理這些問題，所以請連接專用的唯讀或沙盒 Agent。");
     expect(card(pg).querySelector("h3").textContent).toBe("連接外部 Agent（Orca / herdr）");
@@ -103,7 +137,7 @@ describe("M-4806 the external-agent (Orca) card on My AI apps", () => {
     try {
       const lines = () => [...card(pg).querySelectorAll(".hub-bridge-line")] as any[];
       const done = () => lines().map((l) => l.querySelector(".hub-bridge-done")?.textContent ?? null);
-      expect(done()).toEqual([null, null, null, null]);
+      expect(done()).toEqual([null, null, null, null]);   // Orca chat's four commands
       fire(lines()[1].querySelector("button"), "click"); await settle(3);
       expect(done(), "by step 2's Copy only").toEqual([null, "Copied.", null, null]);
       expect(lines()[1].querySelector(".hub-bridge-done").getAttribute("aria-hidden")).toBe("true");
@@ -115,8 +149,8 @@ describe("M-4806 the external-agent (Orca) card on My AI apps", () => {
   });
 
   it("M-4808: each word of a command is kept whole (no break at orca-ide's hyphen), and the shown text is still what Copy copies", async () => {
-    const pg = await hub({ externalAgents: true });
-    const instruction = [...card(pg).querySelectorAll(".hub-bridge-line code")][3] as any;
+    const pg = await hub({ externalAgents: true }); await pick(pg, "terminal");
+    const instruction = [...card(pg).querySelectorAll(".hub-bridge-line code")][4] as any;
     const word = [...instruction.querySelectorAll(".hub-bridge-word")].map((w: any) => w.textContent);
     expect(word).toContain("orca-ide");
     expect(word.join(" ")).toBe(instruction.textContent);

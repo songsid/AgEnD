@@ -49,7 +49,7 @@ import { AdGroupsNote } from "./hub-ad-groups-note.js";
    never added to the shared hub-ai-apps-strings.js, which an open tab may hold from the release before. */
 register("hubAppsList",{en:{connected:"Connected apps"},"zh-TW":{connected:"已連接的 App"}});
 
-/* M-4806 (#5496) + M-4850 (#5559): how to connect an external agent (Orca or herdr) through the bridge,
+/* M-4806 (#5496) + M-4850 (#5559), #5877: how to connect an external agent (Orca or herdr) through the bridge,
    in its own namespace for the same reason. */
 register("hubOrcaCard",{
   en:{
@@ -57,8 +57,21 @@ register("hubOrcaCard",{
     lead:"An agent in Orca or herdr can answer @-mentions in rooms through a bridge on your computer. It only answers: it can’t read rooms, post or change anything on the Hub.",
     safety:"Neither Orca nor herdr limits what the agent does with these questions, so connect a dedicated agent that is read-only or sandboxed.",
     install:"Install the bridge.",
-    login:"Log in with the name the room will see and the agent’s address (herdr pane ID or name, Orca terminal handle or session ID; add --driver herdr for herdr), then approve in your browser.",
-    run:"Start the bridge (add --driver herdr for herdr; keep it in a dedicated Orca terminal for Orca terminal agents).",
+    kind:"Which agent do you want to connect?",
+    chat:"Orca chat",
+    terminal:"Orca terminal",
+    herdr:"herdr",
+    findChat:"Find the agent. Look for an entry with kind \"chat\" and copy its address, which starts with orca_session_id:",
+    findTerminal:"Find the agent's terminal and copy its handle, which starts with term_",
+    findHerdr:"Find the agent and copy its pane ID, such as w1:p1, or its name.",
+    windows:"On Windows, use orca.exe instead of orca-ide.",
+    login:"Log in, then approve in your browser. Replace Helper with the name the room will see, and the part after = with what you copied.",
+    loginTerminal:"Open a new Orca terminal for the bridge. Log in there, then approve in your browser. Replace Helper with the name the room will see, and the part after = with what you copied.",
+    run:"Start the bridge and keep it running.",
+    runTerminal:"Start the bridge in that same terminal and keep it running.",
+    admin:"Members can connect an agent from Orca or herdr through a bridge on their own computer. It only answers @-mentions, in rooms where a room manager allows it.",
+    adminSteps:"See the steps in My AI apps",
+    adminFirst:"Turn on \"Let people connect their own AI apps\" first.",
     room:"Then ask a room manager to allow the agent in the room’s settings, under External agents.",
     instruct:"For Orca terminal agents, add this to the agent’s instructions in Orca:",
     needs:"Needs Linux or Windows, Node.js 22.13 or later, Orca or herdr, and a desktop keyring (or Windows DPAPI).",
@@ -72,8 +85,21 @@ register("hubOrcaCard",{
     lead:"Orca 或 herdr 裡的 Agent 可以透過你電腦上的 bridge，回答房間裡對它的 @ 提及。它只會回答，不能讀房間、不能在房間發言，也不能變更 Hub 上的任何東西。",
     safety:"Orca 和 herdr 都不會限制 Agent 如何處理這些問題，所以請連接專用的唯讀或沙盒 Agent。",
     install:"安裝 bridge。",
-    login:"用房間裡要顯示的名稱和 Agent 的位址（herdr pane ID 或名稱、Orca 終端機 handle 或 session ID，herdr 請加 --driver herdr）登入，然後在瀏覽器中核准。",
-    run:"啟動 bridge（herdr 請加 --driver herdr。Orca 終端機型 Agent 請在專用的 Orca 終端機中持續執行）。",
+    kind:"你要連接哪一種 Agent？",
+    chat:"Orca 聊天",
+    terminal:"Orca 終端機",
+    herdr:"herdr",
+    findChat:"找出 Agent。在結果中找 kind 為 \"chat\" 的項目，複製它以 orca_session_id: 開頭的位址。",
+    findTerminal:"找出 Agent 所在的終端機，複製它以 term_ 開頭的 handle。",
+    findHerdr:"找出 Agent，複製它的 pane ID（例如 w1:p1）或名稱。",
+    windows:"在 Windows 上，請用 orca.exe 代替 orca-ide。",
+    login:"登入，然後在瀏覽器中核准。把 Helper 換成房間裡要顯示的名稱，= 後面換成你剛才複製的內容。",
+    loginTerminal:"為 bridge 開一個新的 Orca 終端機，在裡面登入，然後在瀏覽器中核准。把 Helper 換成房間裡要顯示的名稱，= 後面換成你剛才複製的內容。",
+    run:"啟動 bridge，並讓它持續執行。",
+    runTerminal:"在同一個終端機中啟動 bridge，並讓它持續執行。",
+    admin:"成員可以透過自己電腦上的 bridge，連接 Orca 或 herdr 的 Agent。它只會在房間管理員允許的房間裡回答 @ 提及。",
+    adminSteps:"到「我的 AI App」查看步驟",
+    adminFirst:"請先開啟「允許成員連接自己的 AI App」。",
     room:"接著請房間管理員在房間設定的「外部 Agent」裡允許這個 Agent。",
     instruct:"若使用 Orca 終端機型 Agent，把這段加到 Orca 中這個 Agent 的指示：",
     needs:"需要 Linux 或 Windows、Node.js 22.13 以上版本、Orca 或 herdr，以及桌面金鑰圈（或 Windows DPAPI）。",
@@ -85,21 +111,31 @@ register("hubOrcaCard",{
 });
 /** M-4806: the bridge's `--hub`: this Hub's own HTTPS origin (the MCP resource is `<origin>/mcp`); "" when it isn't one. */
 export function bridgeHub(address){try{const u=new URL(String(address||""));return u.protocol==="https:"?u.origin:"";}catch{return "";}}
-/** M-4806: the guide's steps with this Hub's address, and the instruction the agent needs (the guide's words). */
-export function bridgeSteps(hub){
- return [["install","npm install -g @songsid/agendhub-bridge@next"],
-  ["login",`agendhub-bridge login --hub ${hub} --agent "<name>=<agent address>"`],
-  ["run",`agendhub-bridge run --hub ${hub}`]];
+/** #5877: the kinds of agent the bridge connects: how to find one, and what its address looks like. An Orca terminal agent's
+ *  bridge logs in and runs inside a terminal of its own (drivers/orca.js ready()). */
+const BRIDGE_AGENTS=Object.freeze({
+ chat:{find:["findChat","orca-ide agent list --json"],address:"orca_session_id:<id>",login:"login",run:"run",driver:""},
+ terminal:{find:["findTerminal","orca-ide terminal list --json"],address:"<terminal handle>",login:"loginTerminal",run:"runTerminal",driver:""},
+ herdr:{find:["findHerdr","herdr agent list"],address:"<pane ID or name>",login:"login",run:"run",driver:" --driver herdr"}
+});
+export const BRIDGE_KINDS=Object.freeze(Object.keys(BRIDGE_AGENTS));
+/** The steps with this Hub's address, in the guide's words: [text key, command]. */
+export function bridgeSteps(hub,kind){
+ const a=BRIDGE_AGENTS[kind];
+ return [["install","npm install -g @songsid/agendhub-bridge@next"],a.find,
+  [a.login,`agendhub-bridge login${a.driver} --hub ${hub} --agent "Helper=${a.address}"`],
+  [a.run,`agendhub-bridge run${a.driver} --hub ${hub}`]];
 }
 export const BRIDGE_INSTRUCTION="When you get an orchestration notice, run orca-ide orchestration check, then answer with orca-ide orchestration reply --id <id> and keep the subject unchanged.";
-/** The full guide: the bridge's npm page (its README) in both languages, for now — the website's hub-orca-bridge page goes
- *  live once 2.5 reaches main (the leader, M-4806). */
-const BRIDGE_GUIDE="https://www.npmjs.com/package/@songsid/agendhub-bridge";
+/** The full guide (#5877): the README of the bridge version `@next` installs. npm's own page shows the older `latest`'s.
+ *  A test holds the version to packages/agendhub-bridge/package.json. */
+export const BRIDGE_VERSION="0.1.0-alpha.4";
+const BRIDGE_GUIDE=`https://github.com/songsid/AgEnD/blob/bridge-v${BRIDGE_VERSION}/packages/agendhub-bridge/README.md`;
 /** M-4808 (Lumen): a command's words, each kept whole (it breaks between words, never at a hyphen inside "orca-ide";
  *  a word longer than the line still wraps inside itself). The spaces stay text: what shows is what Copy copies. */
 const words=text=>String(text).split(" ").flatMap((w,i)=>i?[" ",html`<span class="hub-bridge-word">${w}</span>`]:[html`<span class="hub-bridge-word">${w}</span>`]);
 function ExternalAgentCard({address}){
- const hub=bridgeHub(address),[note,setNote]=useState({at:-1,text:""}),[live,setLive]=useState(""),timer=useRef(0);
+ const hub=bridgeHub(address),[kind,setKind]=useState("chat"),[note,setNote]=useState({at:-1,text:""}),[live,setLive]=useState(""),timer=useRef(0);
  useEffect(()=>()=>clearTimeout(timer.current),[]);
  if(!hub)return null;
  // M-4811 (Lumen): the live region is emptied, then given the result a moment later, so a second Copy (the same words)
@@ -110,11 +146,14 @@ function ExternalAgentCard({address}){
  // at the card's end still says it to a screen reader.
  const line=(text,label,at)=>html`<div class="hub-bridge-line"><code>${words(text)}</code><button type="button" class="btn btn-sm hub-app-button" aria-label=${label} onClick=${()=>copy(text,at)}>${t("hubOrcaCard.copy")}</button>
   ${note.at===at?html`<small class="note hub-bridge-done" aria-hidden="true">${note.text}</small>`:null}</div>`;
+ const steps=bridgeSteps(hub,kind);
  return html`<section class="card hub-bridge-card"><h3>${t("hubOrcaCard.title")}</h3><p class="note">${t("hubOrcaCard.lead")}</p>
   <p class="note hub-bridge-safety">${t("hubOrcaCard.safety")}</p>
-  <ol class="hub-bridge-steps">${bridgeSteps(hub).map(([key,command],i)=>html`<li key=${key}><span>${t("hubOrcaCard."+key)}</span>${line(command,t("hubOrcaCard.copyStep",i+1),i)}</li>`)}</ol>
-  <p class="hub-bridge-room">${t("hubOrcaCard.room")}</p>
-  <p>${t("hubOrcaCard.instruct")}</p>${line(BRIDGE_INSTRUCTION,t("hubOrcaCard.copy"),3)}
+  <label class="field"><span>${t("hubOrcaCard.kind")}</span><select value=${kind} onChange=${e=>{setKind(e.target.value);setNote({at:-1,text:""});}}>${BRIDGE_KINDS.map(k=>html`<option value=${k}>${t("hubOrcaCard."+k)}</option>`)}</select></label>
+  <ol class="hub-bridge-steps">${steps.map(([key,command],i)=>html`<li key=${key}><span>${t("hubOrcaCard."+key)}</span>${line(command,t("hubOrcaCard.copyStep",i+1),i)}${
+    command.startsWith("orca-ide ")?html`<small class="note hub-bridge-windows">${t("hubOrcaCard.windows")}</small>`:null}</li>`)}
+   <li class="hub-bridge-room">${t("hubOrcaCard.room")}</li></ol>
+  ${kind==="terminal"?html`<p>${t("hubOrcaCard.instruct")}</p>${line(BRIDGE_INSTRUCTION,t("hubOrcaCard.copy"),steps.length)}`:null}
   <p class="note">${t("hubOrcaCard.needs")}</p>
   <p><a href=${BRIDGE_GUIDE} target="_blank" rel="noopener noreferrer">${t("hubOrcaCard.guide")}</a></p>
   <p class="sr-only" role="status">${live}</p></section>`;
@@ -243,7 +282,10 @@ export function AudienceAdminCard({client, policy = null, words = ha}){
  const save=async()=>{if(busy||!draft)return;const mine=life.current;setBusy(true);let out;try{out=await client[methods.save](scope,draft);}catch{out={ok:false};}if(mine!==life.current)return;setBusy(false);setNote(out.ok?ha("saved"):errorText(out));if(out.ok)reload();};
  return html`<section class="card hub-ai-apps"><h3>${words("adminTitle")}</h3>${!ready?html`<${StyleWait} ready=${ready} retry=${retry}/>`:view===null?html`<p role="status">${ha("loading")}</p>`:!view.ok?html`<${ReadError} value=${view} retry=${reload}/>`:draft?html`
   <label class="check"><input class="s-ui-toggle" type="checkbox" role="switch" checked=${draft.enabled} disabled=${busy} onChange=${e=>{const value=e.target.checked;setDraft(old=>({...old,enabled:value}));}}/><span>${words("adminSwitch")}</span></label>
-  ${!policy&&draft.enabled?html`<label class="check"><input type="checkbox" checked=${!!draft.gateway} disabled=${busy} onChange=${e=>setDraft({...draft,gateway:e.target.checked})}/><span>${t("hubGateway.gateway")}</span></label>`:null}
+  ${/* #5877: always here, so an administrator sees it exists; it needs AI apps on (the Hub turns both off together). */
+    !policy?html`<label class="check"><input type="checkbox" checked=${draft.enabled&&!!draft.gateway} disabled=${busy||!draft.enabled} aria-describedby="hub-external-about" onChange=${e=>setDraft({...draft,gateway:e.target.checked})}/><span>${t("hubGateway.gateway")}</span></label>
+  <div class="hub-external-about" id="hub-external-about">${draft.enabled?null:html`<p class="note"><strong>${t("hubOrcaCard.adminFirst")}</strong></p>`}<p class="note">${t("hubOrcaCard.admin")}</p><p class="note hub-bridge-safety">${t("hubOrcaCard.safety")}</p></div>
+  <p class="hub-external-steps"><a href="/ui/hub/exposures?section=ai-apps">${t("hubOrcaCard.adminSteps")}</a></p>`:null}
   ${[true,false].map(everyone=>html`<label class="check"><input type="radio" name=${name} checked=${draft.everyone===everyone} disabled=${busy||!draft.enabled} onChange=${()=>setDraft(old=>({...old,everyone}))}/><span>${ha(everyone?"everyone":"selected")}</span></label>`)}
   ${!draft.everyone?html`<ul class="hub-app-list">${draft.subjects.map(row=>html`<li class="s-row" key=${`${row.kind}:${row.id}`}><span class="grow">${row.name} · ${subjectText(row.kind)}</span><button type="button" class="btn hub-app-button" disabled=${busy||!draft.enabled} aria-label=${ha("removeLabel",row.name)} onClick=${()=>setDraft({...draft,subjects:draft.subjects.filter(x=>x!==row)})}>${ha("remove")}</button></li>`)}</ul><${SubjectPicker} client=${client} search=${search} disabled=${busy||!draft.enabled} onPick=${pick} resolve=${entries=>client[methods.resolve](scope,entries)} afterAdd=${pasteText("saveToFinish")} already=${row=>draft.subjects.some(s=>s.kind==="person"&&s.id===`${row.person?.realm}/${row.person?.objectId}`)}/><${AdGroupsNote}/>`:null}
   <p class="note">${words("narrowWarning")}</p><div class="hub-app-actions"><button type="button" class="btn btn-primary hub-app-button" disabled=${busy} onClick=${save}>${ha("save")}</button></div><p class="note" role="status">${note}</p>`:null}</section>`;

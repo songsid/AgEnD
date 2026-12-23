@@ -23,7 +23,7 @@ For signing in to a person's *own* dashboard (`/web`, codes, the authenticator a
 | move the Hub to another address or port, Hub address (Hub 位址) on the Hub's computer | [Changing the Hub's address](#changing-the-hubs-address) |
 | Fleet connection address (Fleet 連接位址), the address Fleets connect to, Fleets that move | [Changing the Fleet connection address](#changing-the-fleet-connection-address) |
 | the Hub's sign-in page, which account, wrong password | [Signing in to the Hub](#signing-in-to-the-hub) |
-| My AI apps, 我的 AI App, Claude Code or Codex without AgEnD, remote MCP consent | [Connecting your own AI app](#connecting-your-own-ai-app) |
+| My AI apps, 我的 AI App, Claude Code or Codex without AgEnD, remote MCP consent; Orca, herdr, external agents, 外部 Agent, bridge | [Connecting your own AI app](#connecting-your-own-ai-app) |
 | Let members connect Fleets, 讓成員連接 Fleet, which groups, the sentence to send | [Letting members join](#letting-members-join) |
 | join codes, 加入碼, create, end, used up, limits | [Join codes](#join-codes) |
 | Settings → Hub, Hub address, "address space code", Join code included | [Connecting a Fleet](#connecting-a-fleet) |
@@ -228,7 +228,12 @@ fix that certificate; never suggest disabling certificate verification or trusti
 
 The app opens the Hub's normal sign-in page. After organization sign-in, the person chooses consent: **Read the rooms you are in**,
 **Post in those rooms**, **Ask the agents you may ask**, **Open files in those rooms** (開啟這些房間裡的檔案) and **Upload
-files to those rooms** (上傳檔案到這些房間). These ticks start on. **Answer questions sent to it** is available only when connecting an external agent through a bridge. A Hub administrator must enable external agents and a room manager must allow each agent. Pick the agent in the room’s @ menu to send it the question, room name and sender’s name. @all does not reach external agents. Its owner can write **Answer rules** for it under the bridge app in **My AI apps** (回答規則, up to 2,000 characters): the bridge puts them before every question. They are instructions to the agent, not enforcement, and people who ask can't see them.
+files to those rooms** (上傳檔案到這些房間). These ticks start on. **Answer questions sent to it** is available only when connecting an external agent through a bridge.
+For an agent in **Orca or herdr**, **My AI apps** has the card **Connect an external agent (Orca / herdr)** (連接外部 Agent): choose
+Orca chat, Orca terminal or herdr, and copy the steps with this Hub's address. The card shows once a Hub administrator turns on both
+**Let people connect their own AI apps** and **Allow members to connect external agents** (允許成員連接外部 Agent) in
+**Administration → Features → AI apps** (管理 → 功能 → AI App). After connecting, a room manager must allow each agent in the room's
+settings, under **External agents** (外部 Agent). Pick the agent in the room’s @ menu to send it the question, room name and sender’s name. @all does not reach external agents. Its owner can write **Answer rules** for it under the bridge app in **My AI apps** (回答規則, up to 2,000 characters): the bridge puts them before every question. They are instructions to the agent, not enforcement, and people who ask can't see them.
 Explain that content read and files opened go to the person's AI app and its provider. An app connected before files were
 available gets the file ticks only after **Disconnect** and connecting again from the app.
 Posts display the person's name via the app. The app supplies its own name; the Hub cannot check who made it.

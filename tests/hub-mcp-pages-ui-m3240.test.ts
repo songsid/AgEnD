@@ -82,6 +82,20 @@ it("saves the administrator's default-off policy and exact selected-person subje
  const kind=p.root.querySelector("[data-subject-kind]");kind.value="person";fire(kind,"change");await settle(10);const input=p.root.querySelector('input[type="search"]');input.value="Ca";fire(input,"input");await settle(330);fire(button(p,"Choose"),"click");await settle(10);fire(button(p,"Save"),"click");await settle(15);
  expect(client.saveAiAppsSettings).toHaveBeenCalledExactlyOnceWith("owned-scope",{revision:1,enabled:true,everyone:false,subjects:[{kind:"person",id:"corp/person-a",name:"Casey"}]});
 });
+it.each(["en","zh-TW"])("#5877: the external-agents switch is always there, explained, and needs AI apps on (%s)",async language=>{
+ const{p,client}=await mount("AiAppsAdminCard",language),zh=language==="zh-TW";
+ const box=()=>[...p.root.querySelectorAll('label.check input[type="checkbox"]')].find((x:any)=>x.getAttribute("role")!=="switch") as any,about=()=>p.root.querySelector("#hub-external-about")!.textContent!;
+ const first=zh?"請先開啟「允許成員連接自己的 AI App」。":'Turn on "Let people connect their own AI apps" first.';
+ expect([box().disabled,box().checked,box().getAttribute("aria-describedby")]).toEqual([true,false,"hub-external-about"]);expect(about()).toContain(first);
+ expect(about()).toContain(zh?"它只會在房間管理員允許的房間裡回答 @ 提及。":"It only answers @-mentions, in rooms where a room manager allows it.");expect(p.root.querySelector(".hub-bridge-safety")).toBeTruthy();
+ expect(p.root.querySelector(".hub-external-steps a")!.getAttribute("href")).toBe("/ui/hub/exposures?section=ai-apps");
+ const enabled=p.root.querySelector('[role="switch"]') as any;enabled.checked=true;fire(enabled,"change");await settle(10);
+ expect(box().disabled).toBe(false);expect(about()).not.toContain(first);box().checked=true;fire(box(),"change");await settle(5);
+ // Turning AI apps off again shows both off, as the Hub saves them.
+ enabled.checked=false;fire(enabled,"change");await settle(5);expect([box().disabled,box().checked]).toEqual([true,false]);
+ enabled.checked=true;fire(enabled,"change");await settle(5);fire(button(p,zh?"儲存":"Save"),"click");await settle(10);
+ expect(client.saveAiAppsSettings).toHaveBeenCalledExactlyOnceWith("owned-scope",{gateway:true,revision:1,enabled:true,everyone:true,subjects:[]});
+});
 it("renders app labels as text and refuses all controls on a denied consent",async()=>{
  const{p,client}=await mount("AppConsentPage","en",{appConsent:vi.fn(async()=>({ok:false,status:403}))});expect(p.root.textContent).toContain("administrator");expect(button(p,"Allow")).toBeUndefined();expect(client.saveAppConsent).not.toHaveBeenCalled();
 });
