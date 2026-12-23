@@ -505,6 +505,31 @@ describe("Hub administration and pairing (S3b)", () => {
     void owner; void WEB_ORIGIN;
   });
 
+  it("M-5415: owner cancellation counts misses and successes per person across IDs and sessions for one minute", async () => {
+    let now = Date.now();
+    const r = rig = await s3bRig({ now: () => now });
+    r.addPerson("olivia"); r.addPerson("bo");
+    const o = await r.signIn("olivia"), otherSession = await r.signIn("olivia"), b = await r.signIn("bo"), ad = await r.signIn("admin");
+    const make = async (login: string) => (await r.call(ad, "POST", "/hub/v1/admin/pairings", { login })).json.pairingId;
+    const first = await make("olivia"), second = await make("olivia"), theirs = await make("bo");
+    const cancel = (who: typeof o, id: string) => r.call(who, "POST", `/hub/v1/pairings/${id}/cancel`);
+    expect((await cancel({ ...o, csrf: "wrong" }, first)).status).toBe(403);
+    expect((await cancel(o, theirs)).status).toBe(404);
+    for (let i = 0; i < 8; i++) expect((await cancel(o, randomUUID())).status).toBe(404);
+    expect((await cancel(o, first)).status).toBe(200);
+    const revision = r.store.read().revision;
+    now += 59_999;
+    expect((await cancel(otherSession, second)).status).toBe(429);
+    expect(r.store.read().revision).toBe(revision);
+    expect((await cancel(b, theirs)).status).toBe(200);
+    now++;
+    expect((await cancel(otherSession, second)).status).toBe(200);
+    const events = (r.db.prepare("SELECT value FROM audit_rows").all() as { value: string }[])
+      .map(row => JSON.parse(row.value)).filter(event => event.action === "pairing.owner-cancelled");
+    expect(events.filter(e => e.result === "allowed").map(e => e.codeId)).toEqual([first, theirs, second]);
+    expect(events.filter(e => e.result === "denied")).toHaveLength(9);
+  });
+
   it("M-5221: a person cancels their own pairing before it connects, whoever made the code, and nobody else's", async () => {
     const r = rig = await s3bRig();
     r.addPerson("olivia"); r.addPerson("bo");
