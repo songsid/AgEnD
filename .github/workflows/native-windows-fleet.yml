@@ -15,9 +15,14 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  fleet:
+  # ON THIS SIDE BRANCH ONLY (exp/agend3-msix, never merged). For this run one job replaces the others: an MSIX test
+  # package of the desktop app is built, signed with a throw-away certificate, installed, tried and removed, all on
+  # this machine (S-487). The certificate is made in the job with a key that cannot be exported and is signed with by
+  # its thumbprint, so no key file exists; it is removed at the end and the machine is thrown away. No account, no
+  # secret, read-only rights. Kept: logs and pictures of the app's own pages. Never the signed package.
+  msix:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 90
     defaults:
       run:
         shell: bash
@@ -30,45 +35,12 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '22'
-      # better-sqlite3 ships its Windows binary; with install scripts on, npm ci compiles it instead (no toolchain here).
-      - name: Install
-        run: npm ci --ignore-scripts
-      - name: The database opens with the shipped binary
-        run: node -e "const D=require('better-sqlite3');console.log(new D(':memory:').prepare('select sqlite_version() v').get().v)"
-      - name: Build
-        id: build
-        run: npm run build --script-shell bash
-      - name: Unit tests of the Windows host code
-        run: npx --no-install vitest run tests/native-windows-host-s426.test.ts --maxWorkers=1
-      - name: Start, use, stop and restart a scratch fleet
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+      # First of all, in the job's first minute: does makeappx accept the manifest? A few prepared forms are tried on
+      # a nearly empty package folder, and the job stops here if none packs. Nothing is built or signed for it.
+      - name: Try the manifest before anything is built
         env:
-          OUT: ${{ runner.temp }}/native-windows-check
-        run: node scripts/ci/native-windows-fleet-check.mjs
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: native-windows-fleet-logs
-          path: ${{ runner.temp }}/native-windows-check
-          retention-days: 7
-
-  # S-447: the desktop app on the same Windows. It opens the app's window, starts and stops a scratch fleet through it,
-  # and keeps logs and pictures of the app's own pages. No account, no secret; the scratch folder is deleted at the end.
-  desktop-app:
-    runs-on: windows-latest
-    timeout-minutes: 40
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - name: Keep line endings as committed
-        run: git config --global core.autocrlf false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: '22'
+          OUT: ${{ runner.temp }}/msix-check
+        run: node apps/desktop/test/msix/run.mjs --manifest-only
       - name: Install AgEnD
         run: npm ci --ignore-scripts
       - name: Build AgEnD
@@ -76,35 +48,25 @@ jobs:
       - name: Install the app
         working-directory: apps/desktop
         run: npm ci --ignore-scripts
-      # electron@45 has no install script of its own any more: its program is fetched by this step. The download is
-      # checked against the checksums that come inside the npm package (node_modules/electron/checksums.json), which
-      # the lockfile's integrity covers. No setting here asks for checksums from the network instead.
+      # Checked against the checksums that come inside the npm package, which the lockfile's integrity covers.
       - name: Fetch Electron's program
         working-directory: apps/desktop
         run: node node_modules/electron/install.js
       - name: Build the app
-        id: app
         working-directory: apps/desktop
         run: npm run build
-      # The app's unit tests were written and run on Linux. Here they are recorded, to learn what Windows changes, and
-      # do not decide the job yet.
-      - name: The app's unit tests on Windows (recorded)
-        if: ${{ !cancelled() && steps.app.outcome == 'success' }}
-        continue-on-error: true
-        working-directory: apps/desktop
-        run: |
-          mkdir -p "$RUNNER_TEMP/desktop-windows-check-unit"
-          node --test --test-timeout=30000 --test-force-exit "dist-test/test/unit/*.test.js" > "$RUNNER_TEMP/desktop-windows-check-unit/unit-tests.txt" 2>&1
-      - name: Start, close, reopen and stop through the app's window
-        if: ${{ !cancelled() && steps.app.outcome == 'success' }}
+      - name: Package, sign, install, try, remove
         env:
-          OUT: ${{ runner.temp }}/desktop-windows-check
-        run: node apps/desktop/test/e2e/windows-run.mjs
+          OUT: ${{ runner.temp }}/msix-check
+          # "store": the package in the shape the Store would need (no second application for Node), installed, with
+          # the app's own test run in it; and the timing of AgEnD's look at its own process. The three runs before
+          # were "first" (start, update, removal), "cli" and "profile" (CLIs, the agent browser, the certification kit).
+          # Now "profile" once more, after S-496: does AgEnD's own installer run to its end inside the package too?
+          MSIX_PART: profile
+        run: node apps/desktop/test/msix/run.mjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: desktop-app-windows
-          path: |
-            ${{ runner.temp }}/desktop-windows-check
-            ${{ runner.temp }}/desktop-windows-check-unit
+          name: msix-check
+          path: ${{ runner.temp }}/msix-check
           retention-days: 7
