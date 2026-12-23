@@ -4197,12 +4197,16 @@ export class Daemon extends EventEmitter {
    * instance with no log feed. Extracted so the failure path is unit-testable
    * without driving the real lifecycle.
    */
-  private async attachPipePaneLog(): Promise<void> {
+  private async attachPipePaneLog(current?: () => boolean): Promise<void> {
     const outputLog = join(this.instanceDir, "output.log");
+    const pane = this.tmux, generation = this.spawnGeneration;
     await rotateLogIfNeededAsync(outputLog);
-    await this.tmux!.pipeOutput(outputLog).catch(err => {
+    if (!pane || pane !== this.tmux || generation !== this.spawnGeneration || (current && !current())) return;
+    try {
+      await pane.pipeOutput(outputLog);
+    } catch (err) {
       this.logger.warn({ err }, "Failed to attach pipe-pane — instance output log will be missing");
-    });
+    }
   }
 
   private startupAdmission: (() => void) | undefined;
@@ -4969,6 +4973,28 @@ export class Daemon extends EventEmitter {
     this.mcpRestartGraceTrigger = null;
   }
 
+  // #5867: pipe-pane belongs to the dead pane. Both health recoveries create
+  // a new window, even when the initial attach failed. False means a fresh
+  // session succeeded, so it needs the same log feed as a resumed one.
+  private async respawnClaudeWindow(): Promise<{ resumed: boolean; current: () => boolean } | null> {
+    const fence = this.launchFenceEpoch;
+    const launch = this.spawnClaudeWindow();
+    // beginSpawn advances the generation synchronously. The window and attempt
+    // can legitimately change during resume retries, so pin those on success.
+    const generation = this.spawnGeneration;
+    const resumed = await launch;
+    const pane = this.tmux, owner = this.interactionOwner();
+    const windowId = pane?.getWindowId?.();
+    const current = () => !!pane && pane === this.tmux && windowId === pane.getWindowId?.()
+      && fence === this.launchFenceEpoch && generation === this.spawnGeneration
+      && sameInteractionOwner(owner, this.interactionOwner())
+      && !this.runtimeMonitorsFrozen && !this.healthCheckPaused && !this.spawning
+      && !this.isPaused && this.pauseWakeState !== "waking";
+    if (!current()) return null;
+    if (!this.config.lightweight) await this.attachPipePaneLog(current);
+    return current() ? { resumed, current } : null;
+  }
+
   private startHealthCheck(): void {
     if (this.runtimeMonitorsFrozen || this.healthCheckTimer) return;
     const { max_retries, backoff, reset_after } = this.config.restart_policy;
@@ -5278,7 +5304,9 @@ export class Daemon extends EventEmitter {
               this.skipResume = true;
               await new Promise(r => setTimeout(r, 2_000));
               try {
-                await this.spawnClaudeWindow();
+                if (discardStaleHealth()) return;
+                const recovery = await this.respawnClaudeWindow();
+                if (!recovery?.current()) { scheduleNext(); return; }
                 this.setProcessStatus("running");
                 // #3030: messages a gone CLI still had queued — judged by its transcript, redelivered once or reported.
                 void this.reconcileQueuedHandoffs().catch(err => this.logger.warn({ err }, "Queued hand-off reconciliation failed"));
@@ -5430,12 +5458,15 @@ export class Daemon extends EventEmitter {
             this.writeRotationSnapshot("crash");
             // Try --resume first; spawnClaudeWindow falls back to fresh session if resume fails
             this.collateralOomRecovery = collateralOom;
-            let resumed: boolean;
-            try { resumed = await this.spawnClaudeWindow(); }
+            let recovery;
+            try { recovery = await this.respawnClaudeWindow(); }
             finally { this.collateralOomRecovery = false; }
+            if (!recovery?.current()) { scheduleNext(); return; }
+            const { resumed } = recovery;
             if (!resumed) {
               // Resume failed → fresh session → inject snapshot for context
               await this.injectSnapshotMessage();
+              if (!recovery.current()) { scheduleNext(); return; }
             } else {
               // Clean up stale snapshot — resume restored full context
               try { unlinkSync(join(this.instanceDir, "rotation-state.json")); } catch { /* may not exist */ }
@@ -7511,6 +7542,23 @@ export class Daemon extends EventEmitter {
       && (backend.emptyRecoveryInput?.(pane, this.ownedWorkingSession) ?? true);
   }
 
+  /**
+   * M-5441: whether the continuation went out, also on a CLI whose input box AgEnD has no general reader for (OpenCode). The
+   * shared judge never proves a submit there, although the prompt arrived: it stayed "uncertain", and an agent that was done
+   * within seconds missed the prompt of its next interruption. One screen settles it: the delivery's own id is on it (a
+   * narrow pane may wrap it), and the box is positively empty. A prompt typed but not sent would still be in the box.
+   * Only for a CLI that opted in (`emptyRecoveryInputProvesSent`): Kiro's newer screens have no reader either, unproven.
+   */
+  private async confirmContinuation(signature: SubmissionSignature, baseline: PaneEvidence, current: () => boolean): Promise<SubmitProof> {
+    const proof = await this.confirmSubmitted(signature, baseline, current);
+    if (proof === "submitted" || !this.backend?.emptyRecoveryInput || !this.backend.emptyRecoveryInputProvesSent?.()
+      || this.readsInput() || !this.tmux || !current()) return proof;
+    let pane: string;
+    try { pane = await this.tmux.capturePane(); } catch { return proof; }
+    if (!current()) return "unproven";
+    return pane.replace(/[\s\u2503]/g, "").includes(signature.value) && this.backend.emptyRecoveryInput(pane, this.ownedWorkingSession) ? "submitted" : proof;
+  }
+
   /** Local system work: no user turn, channel reply target, wake or replay of an original request. */
   async deliverWorkingRecovery(content: string, delivery: { deliveryId: string; attemptNo: number }, admitted: () => boolean): Promise<void> {
     const tmux = this.tmux, owner = JSON.stringify(this.interactionOwner()), epoch = this.deliveryEpoch;
@@ -7560,10 +7608,10 @@ export class Daemon extends EventEmitter {
         // M-5325: the CLI draws a submit a moment after the Enter, so one look right after it proves nothing: ask for
         // the usual window. Only the look repeats, never the key. An unproven prompt holds back the agent's next one.
         const deadline = performance.now() + POST_ENTER_PROOF_WINDOW_MS;
-        let proof = await this.confirmSubmitted(signature, baseline, current);
+        let proof = await this.confirmContinuation(signature, baseline, current);
         while (proof !== "submitted" && current() && performance.now() < deadline) {
           await new Promise(resolve => setTimeout(resolve, POST_ENTER_PROOF_POLL_MS));
-          proof = await this.confirmSubmitted(signature, baseline, current);
+          proof = await this.confirmContinuation(signature, baseline, current);
         }
         const committed = this.deliveryOutbox.complete(delivery.deliveryId, this.bootId, delivery.attemptNo,
           proof === "submitted" ? "delivered" : "uncertain", "local continuation Enter attempted once; no replay");
@@ -7598,7 +7646,7 @@ export class Daemon extends EventEmitter {
       executionState: this.processStatus === "running" ? this.isPaused ? "paused" : this.instanceState : null,
       processStatus: this.getProcessStatus(), sessionId: this.ownedWorkingSession, backendTurnId: null,
       ...(this.recoveryContinuationId ? { recoveryDeliveryId: this.recoveryContinuationId } : {}),
-      ...(this.observedWorkOrigin() ? { workOrigin: this.observedWorkOrigin()! } : {}),
+      workOrigin: this.observedWorkOrigin() ?? "unknown",
       ...(this.lastInputId ? { lastInputId: this.lastInputId } : {}),
       backgroundWork: this.workingBackgroundObservation,
       turn: turn ? { generation: turn.generation,

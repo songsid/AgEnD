@@ -8,7 +8,7 @@ import { windowsCliEnabled } from "./windows-cli.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { dispatchAgentOperation, type AgentEndpointContext } from "./agent-endpoint.js";
-import { TOOLS, OUTBOUND_TOOL_SCHEMAS, withComposites, expandCompositeCall } from "./channel/mcp-tools.js";
+import { TOOLS, OUTBOUND_TOOL_SCHEMAS, withComposites, expandCompositeCall, unknownToolArgument } from "./channel/mcp-tools.js";
 import { dashboardRefusalIn } from "./dashboard-permissions.js";
 import { gatewayRequestContext } from "./web-request-context.js";
 import { readBoundedWebBody } from "./web-body.js";
@@ -239,6 +239,8 @@ export class NativeMcpSessions {
       if("error" in expanded){json(res,200,toolError(expanded.error));return;}
       const name=expanded.name;params.arguments=expanded.args;
       if(!this.allowed(session,name)){json(res,403,{error:"This native MCP tool is not available to this instance or access mode"});return;}
+      const unknown=unknownToolArgument(name,expanded.args);
+      if(unknown){json(res,200,toolError(unknown));return;}
       const parsed=OUTBOUND_TOOL_SCHEMAS.get(name)?.safeParse(params.arguments);
       if(!parsed?.success){json(res,200,toolError("Invalid tool arguments"));return;}
       const args=parsed.data as Record<string,unknown>;

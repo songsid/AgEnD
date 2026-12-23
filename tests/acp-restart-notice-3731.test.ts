@@ -16,6 +16,8 @@ import { AGY_PROFILE } from "../src/adapters/acp/profiles.js";
 import { FleetManager } from "../src/fleet-manager.js";
 import { InstanceLifecycle } from "../src/instance-lifecycle.js";
 import { setLocale } from "../src/locale.js";
+import { DeliveryOutbox } from "../src/delivery-outbox.js";
+import { decideWorkingRecovery } from "../src/working-recovery.js";
 import type { InstanceConfig } from "../src/types.js";
 
 const FAKE = join(import.meta.dirname, "fixtures", "acp", "fake-acp-agent.mjs");
@@ -66,6 +68,22 @@ describe("the running turn is recorded until it ends", () => {
     await h.runner.adapter.cancel();                                           // the turn ends (here: Stop)
     await settle(() => !existsSync(join(dir, TURN_RECORD_FILE)));
     expect(existsSync(join(dir, TURN_RECORD_FILE)), "the record outlived its turn").toBe(false);
+  }, 20000);
+
+  it("M-5450: cut off while working, its record says the origin is unknown, not that an older version left none; it is never continued", async () => {
+    const dir = tmp(), h = await boot(dir), outbox = new DeliveryOutbox(join(dir, "outbox.db"), "run-1");
+    try {
+      h.fleet.send(web("work #slow", "web-0003"));
+      await settle(() => h.runner.getWorkingStateObservation().executionState === "working");
+      const entry = outbox.observeWorkingState("worker", { version: 1, observedAt: 1, reason: "before_stop", lastActivityAt: 1,
+        observation: h.runner.getWorkingStateObservation(), references: [], totalReferences: 0, unavailable: [] });
+      const snapshot = entry!.current;
+      expect(snapshot.observation).toMatchObject({ executionState: "working", workOrigin: "unknown" });
+      expect(decideWorkingRecovery({ instance: "worker", key: "k", group: "g", snapshot, outcome: "deferred", reason: "", deliveryId: null },
+        h.runner.getWorkingRecoveryState(), true, () => undefined)).toEqual({ outcome: "excluded", reason: "origin_unknown" });
+      expect(h.runner.getWorkingRecoveryState().cancelled).toBe(true);
+    } finally { outbox.close(); }
+    await h.runner.adapter.cancel();
   }, 20000);
 
   it("a turn that ends normally leaves nothing, so the next start tells nobody", async () => {
