@@ -21,7 +21,7 @@ import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync,
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { deflateSync, crc32 } from "node:zlib";
-import { cliPart } from "./cli-part.mjs";
+import { cliPart, helpers } from "./cli-part.mjs";
 
 if (process.platform !== "win32" || process.env.GITHUB_ACTIONS !== "true") { console.error("this runs on GitHub's Windows machine only"); process.exit(2); }
 const repo = resolve("."), desktop = join(repo, "apps", "desktop");
@@ -31,8 +31,13 @@ mkdirSync(join(out, "logs"));
 const NAME = "AgEnD.MsixTest", PUBLISHER = "CN=AgEnD MSIX test", APP_ALIAS = "agend-msix-test.exe", NODE_ALIAS = "agend-msix-node.exe";
 const NODE = { file: "node-v22.24.0-win-x64.zip", from: "https://nodejs.org/dist/v22.24.0/node-v22.24.0-win-x64.zip", sha256: "4263b6f719b291ceec663d4416100e745429f3981e76eb97d362409e635e3366", folder: "node-v22.24.0-win-x64" };
 const port = 19391, base = `http://127.0.0.1:${port}`;
-// Two parts, one per run (MSIX_PART): "first" is start, update and removal; "cli" is AI CLIs and an agent (cli-part.mjs).
-const PART = process.env.MSIX_PART === "cli" ? "cli" : "first", VERSIONS = PART === "cli" ? ["0.0.1.0"] : ["0.0.1.0", "0.0.2.0"];
+// Three parts, one per run (MSIX_PART): "first" is start, update and removal; "cli" is AI CLIs and an agent with the
+// CLIs where a person's npm puts them; "profile" is the last step: AgEnD's home and its CLIs in the profile, an agent's
+// browser, and the Windows App Certification Kit (cli-part.mjs for the CLIs of both).
+const PART = ["cli", "profile"].includes(process.env.MSIX_PART) ? process.env.MSIX_PART : "first", VERSIONS = PART === "first" ? ["0.0.1.0", "0.0.2.0"] : ["0.0.1.0"];
+// The two later parts write into the real profile of the machine they run on (small files, a stand-in, and in the
+// last one AgEnD's home itself): only on GitHub's machine, which is thrown away after the job.
+if (PART !== "first" && process.env.GITHUB_ACTIONS !== "true") { console.error(`the "${PART}" part writes into the real profile folder, so it runs on GitHub's Windows machine only`); process.exit(2); }
 /** Values that must not reach the log or a kept file: the web token, a sign-in code, a session's cookie. */
 const secrets = new Set();
 
@@ -177,11 +182,11 @@ const nodeHasName = variant.node !== "none";
   check("the portable Node has the fixed SHA-256", answer.ok && sum === NODE.sha256, { status: answer.status, sum });
   if (sum !== NODE.sha256) throw new Error("the Node archive is not the expected one; nothing was unpacked");
   writeFileSync(zip, bytes);
-  const unpacked = spawnSync(join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe"), ["-xf", zip, "-C", work, ...(PART === "cli" ? [] : [`${NODE.folder}/node.exe`])], { timeout: 300_000, stdio: "ignore" });
+  const unpacked = spawnSync(join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe"), ["-xf", zip, "-C", work, ...(PART !== "first" ? [] : [`${NODE.folder}/node.exe`])], { timeout: 300_000, stdio: "ignore" });
   check("node.exe is unpacked", unpacked.status === 0 && existsSync(join(work, NODE.folder, "node.exe")));
   mkdirSync(join(stage, "node")); copyFileSync(join(work, NODE.folder, "node.exe"), join(stage, "node", "node.exe"));
   // For the part that installs a CLI with npm: npm beside the package's Node, where AgEnD's own installer looks for it.
-  if (PART === "cli") { cpSync(join(work, NODE.folder, "node_modules", "npm"), join(stage, "node", "node_modules", "npm"), { recursive: true }); check("npm is beside the package's Node", existsSync(join(stage, "node", "node_modules", "npm", "bin", "npm-cli.js"))); }
+  if (PART !== "first") { cpSync(join(work, NODE.folder, "node_modules", "npm"), join(stage, "node", "node_modules", "npm"), { recursive: true }); check("npm is beside the package's Node", existsSync(join(stage, "node", "node_modules", "npm", "bin", "npm-cli.js"))); }
   mkdirSync(join(stage, "Assets"));
   png(50, join(stage, "Assets", "StoreLogo.png")); png(150, join(stage, "Assets", "Square150x150Logo.png")); png(44, join(stage, "Assets", "Square44x44Logo.png"));
   note("the package folder was staged in seconds", Math.round((Date.now() - began) / 1000));
@@ -190,7 +195,9 @@ const nodeHasName = variant.node !== "none";
 
 let thumbprint = "", exit = 1;
 // AgEnD's home is inside the scratch folder: the app's test main drives only a fleet whose home is there, and says so.
-const scratch = join(work, "scratch"), home = join(scratch, "agend-home"), priv = join(work, "private");
+// In the last step it is where AgEnD keeps it for a person: %USERPROFILE%\.agend, which must not be there before.
+const scratch = join(work, "scratch"), home = PART === "profile" ? join(process.env.USERPROFILE ?? work, ".agend") : join(scratch, "agend-home"), priv = join(work, "private");
+if (PART === "profile" && existsSync(home)) { console.error("this machine has an AgEnD home in its profile already; the last step runs only where there is none"); process.exit(2); }
 /** How one question to AgEnD's address ends: "answers", "refused" (nothing listens there), "silent" (no answer within 4 s), or the error's own name. */
 const ask = async () => {
   try { const answer = await fetch(`${base}/health`, { signal: AbortSignal.timeout(4000) }); return (await answer.json()).startupComplete === true ? "answers" : "answers, not ready"; }
@@ -269,7 +276,7 @@ $c.Thumbprint`);
     ComSpec: process.env.ComSpec ?? join(sys, "System32", "cmd.exe"), PATHEXT: ".COM;.EXE;.BAT;.CMD", USERPROFILE: process.env.USERPROFILE, USERNAME: process.env.USERNAME ?? "",
     ...Object.fromEntries(["ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "ProgramData"].filter(name => process.env[name]).map(name => [name, process.env[name]])),
     APPDATA: process.env.APPDATA, LOCALAPPDATA: process.env.LOCALAPPDATA, TEMP: tmpdir(), TMP: tmpdir(), AGEND_HOME: home, DISABLE_AUTOUPDATER: "1" });
-  const writeSettings = location => writeFileSync(settings, `${JSON.stringify({ runtime: { kind: "local", agendHome: home, agendCommand: "agend", ...(({ node, entry }) => ({ node, entry }))(paths(location)), env: runtimeEnv(location) }, agentBrowser: { enabled: false } }, null, 2)}\n`);
+  const writeSettings = location => writeFileSync(settings, `${JSON.stringify({ runtime: { kind: "local", agendHome: home, agendCommand: "agend", ...(({ node, entry }) => ({ node, entry }))(paths(location)), env: runtimeEnv(location) }, agentBrowser: { enabled: PART === "profile" } }, null, 2)}\n`);
   for (const dir of [home, priv, scratch]) mkdirSync(dir, { recursive: true });
   writeFileSync(join(home, "fleet.yaml"), `health_port: ${port}\ndefaults: {}\nruntimes:\n  windows_cli: true\ninstances: {}\n`);
   writeSettings(pkg.location);
@@ -292,7 +299,7 @@ $c.Thumbprint`);
     direct.once("spawn", () => settle("directly")(direct));
   });
   const runApp = async (phase, location) => {
-    const ran = await startByAlias(APP_ALIAS, [paths(location).testMain], { ...runtimeEnv(location), AGEND_DESKTOP_CONFIG: settings, E2E_PHASE: phase, E2E_OUT: out, E2E_PRIVATE: priv, E2E_SCRATCH: scratch, E2E_RUNTIME_CARD: "0", E2E_AGENT_BROWSER: "0" }, true);
+    const ran = await startByAlias(APP_ALIAS, [paths(location).testMain], { ...runtimeEnv(location), AGEND_DESKTOP_CONFIG: settings, E2E_PHASE: phase, E2E_OUT: out, E2E_PRIVATE: priv, E2E_SCRATCH: PART === "profile" ? process.env.USERPROFILE : scratch, E2E_RUNTIME_CARD: "0", E2E_AGENT_BROWSER: PART === "profile" ? "1" : "0" }, true);
     writeFileSync(join(out, "logs", `app-${phase}.log`), ran.log);
     let result; try { result = JSON.parse(readFileSync(join(out, `result-${phase}.json`), "utf8")); } catch { result = { ok: false, checks: [], error: "the app's test main left no result" }; }
     for (const entry of result.checks) checks.push({ name: `[${phase}, inside the package] ${entry.name}`, ok: entry.ok });
@@ -301,8 +308,66 @@ $c.Thumbprint`);
   };
 
   // The second step is a run of its own: AI CLIs and an agent. It ends here; the block at the end removes what is left.
-  if (PART === "cli") {
-    await cliPart({ check, note, ps, sleep, work, scratch, home, out, base, pkg, desktop, NODE_ALIAS, startByAlias, paths, runtimeEnv, identityOf, appx, installedNow, health, agendNow, secrets });
+  if (PART !== "first") {
+    const shared = { check, note, ps, sleep, work, scratch, home, out, base, pkg, desktop, NODE_ALIAS, startByAlias, paths, runtimeEnv, identityOf, appx, installedNow, health, agendNow, secrets, PART };
+    if (PART === "profile") {
+      // ── An agent's browser, from inside the package, with AgEnD's home in the profile: the app's own test drives it ──
+      const { landed, shown, inside, jobs, helper } = helpers(shared);
+      const first = await runApp("start", pkg.location);
+      check("from inside the package, with AgEnD's home in %USERPROFILE%\\.agend: the first page, Windows, Start, the dashboard signed in; every check of the app's own test passed", first.result.ok === true && first.ran.code === 0,
+        { exit: first.ran.code, error: first.result.error, failed: first.result.checks.filter(entry => !entry.ok).map(entry => entry.name).slice(0, 8), total: first.result.checks.length });
+      // The app turns the browser on and waits; the looks are taken while it is on; then the app is ended hard.
+      const killNote = join(priv, "kill-me.json"), waiting = runApp("kill", pkg.location);
+      let told = null;
+      for (let i = 0; i < 300 && told === null; i += 1) { await sleep(1000); try { told = JSON.parse(readFileSync(killNote, "utf8")); } catch { /* not yet */ } }
+      if (told === null) check("the app turned an agent's browser on and waited", false, "it never said that it was ready");
+      else {
+        note("an agent's browser is on: its config file, by the path the app shows", shown(told.config));
+        note("that config file, for a program outside the package", { "is there by the path the app shows": existsSync(told.config), "where it really is": landed(told.config) });
+        note("the browser's profile folder", { "by the path the app names": shown(told.profile), "where it really is": landed(told.profile) });
+        // An agent's CLI is a program outside the package that a program of the package started: does such a one see the file by that path?
+        const innerJob = join(jobs, "browser-look.json"), innerAnswer = join(jobs, "browser-look-answer.json");
+        writeFileSync(innerJob, JSON.stringify({ op: "look", paths: [told.config, told.profile], answer: innerAnswer }));
+        await inside({ op: "run", file: process.execPath, args: [helper, innerJob] });
+        let seen = null; try { seen = JSON.parse(readFileSync(innerAnswer, "utf8")).map(entry => entry.kind); } catch { /* it said nothing */ }
+        note("the same two paths, for a program outside the package that a program of the package started (as AgEnD starts an agent's CLI)", seen === null ? "no answer" : { config: seen[0], profile: seen[1] });
+        const browsers = /['\[\]*?`$]/.test(told.profile) ? [] : ps(`Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*${told.profile}*' } | ForEach-Object { "$($_.ProcessId)|$($_.Name)" }`).out.split(/\r?\n/).filter(Boolean).map(line => line.split("|"));
+        check("the agent's browser runs, started from inside the package with the Chrome installed on this PC", browsers.length > 0 && browsers.every(([, name]) => /^chrome\.exe$/i.test(name)), { processes: browsers.length, names: [...new Set(browsers.map(([, name]) => name))] });
+        if (browsers.length > 0) note("the agent's browser: which package Windows counts its process in", identityOf(Number(browsers[0][0])));
+        spawnSync("taskkill", ["/F", "/PID", String(Number(told.pid))], { timeout: 30_000, stdio: "ignore" });
+        await waiting;
+        await sleep(5000);
+      }
+      const again = await runApp("reopen", pkg.location);
+      check("from inside the package: a new app finds the fleet, the config file left by the app that was ended hard is gone, the browser goes on and off, and Stop works", again.result.ok === true && again.ran.code === 0,
+        { exit: again.ran.code, error: again.result.error, failed: again.result.checks.filter(entry => !entry.ok).map(entry => entry.name).slice(0, 8), total: again.result.checks.length });
+      if (told !== null) note("after Off and Stop: the browser's profile folder", { "where it really is": landed(told.profile) });
+    }
+    await cliPart(shared);
+    if (PART === "profile") {
+      // ── The Windows App Certification Kit, on the signed package; its report is kept ──
+      // The package is not installed any more at this point (the kit installs it itself), and its certificate is still trusted.
+      const kit = "C:\\Program Files (x86)\\Windows Kits\\10\\App Certification Kit\\appcert.exe", report = join(out, "appcert-report.xml");
+      if (installedNow() !== null) appx(`Remove-AppxPackage -Package '${installedNow().fullName}'`);
+      if (!existsSync(kit)) note("the Windows App Certification Kit", "not on this machine");
+      else {
+        spawnSync(kit, ["reset"], { timeout: 300_000, stdio: "ignore", windowsHide: true });
+        const began = Date.now();
+        const ran = spawnSync(kit, ["test", "-appxpackagepath", packages["0.0.1.0"], "-reportoutputpath", report], { encoding: "utf8", timeout: 1_800_000, maxBuffer: 64 * 1024 * 1024, windowsHide: true });
+        writeFileSync(join(out, "logs", "appcert.log"), `${ran.stdout ?? ""}\n${ran.stderr ?? ""}\n${ran.error?.code ?? ""}`);
+        let overall = "no report", failedTests = [];
+        try {
+          const text = readFileSync(report, "utf8");
+          overall = /OVERALL_RESULT="([A-Z_]+)"/.exec(text)?.[1] ?? "not said";
+          failedTests = [...text.matchAll(/<TEST [^>]*NAME="([^"]+)"[^>]*>\s*(?:<[^>]+>\s*)*?<RESULT><!\[CDATA\[(FAIL|WARNING)\]\]><\/RESULT>/g)].map(found => `${found[2]}: ${found[1]}`).slice(0, 30);
+        } catch { /* it left no report */ }
+        note("the Windows App Certification Kit on the test package", { exit: ran.status ?? ran.error?.code, minutes: Math.round((Date.now() - began) / 60_000), overall, failedOrWarned: failedTests, report: existsSync(report) ? "kept as appcert-report.xml" : "none",
+          said: String(ran.stdout ?? "").trim().split(/\r?\n/).slice(-4) });
+        check("the Windows App Certification Kit ran on the package and left its report", existsSync(report), { exit: ran.status ?? ran.error?.code });
+        const left = installedNow();
+        if (left !== null) note("the kit left the package installed; removing it", appx(`Remove-AppxPackage -Package '${left.fullName}'`));
+      }
+    }
     exit = checks.every(entry => entry.ok) ? 0 : 1;
     break main;
   }
