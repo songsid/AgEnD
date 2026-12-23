@@ -528,36 +528,37 @@ describe("M-4359: a new agent in a new folder (2.1.346, the start a fleet restar
     expect(startupActs(pane("bypass-dialog-cursor-accept")).filter(([d]) => String(d).startsWith("Claude Bypass")).map(([, k]) => k)).toEqual([["Enter"]]);
     expect(backend.getReadyPattern().test(pane("bypass-accepted"))).toBe(true);
   });
-  it("a git worktree (launched untrusted) shows the 2.1.334 repository dialog: held for a person, no key, at either cursor", () => {
+  it("a git worktree (launched untrusted) shows the 2.1.334 repository dialog: Down from No, Enter on Yes (M-5362)", () => {
     for (const name of ["trust-worktree", "trust-worktree-down"]) {
       const p = pane(name);
       expect(p, name).toContain("This folder is part of the repository at:");
       expect(p, name).toMatch(/^ +(?:❯ )?Yes, I trust this folder and its repository$/m);
       const d = backend.getStartupDialogs().find(x => (x.isActive ? x.isActive(p) : x.pattern.test(p)) && x.description.startsWith("Claude workspace trust dialog"));
-      expect(d?.description, name).toMatch(/^Claude workspace trust dialog — for a whole git repository — holding for a person/);
-      expect(d?.keys ?? [], name).toEqual([]);
+      expect(d?.keys, name).toEqual([name === "trust-worktree" ? "Down" : "Enter"]);
     }
   });
-  it("a folder whose own settings pre-approve a tool asks again, and is held the same way", () => {
+  it("a folder whose own settings pre-approve a tool asks again: Enter on No, so it runs without those permissions", () => {
     const p = pane("trust-repo-settings");
     expect(p).toMatch(/This folder pre-approves 1 tool permission in \.claude\/settings\.json/);
     expect(p).toMatch(/^ ❯ No, continue without these permissions$/m);
     const d = backend.getStartupDialogs().find(x => (x.isActive ? x.isActive(p) : x.pattern.test(p)) && x.description.startsWith("Claude workspace trust dialog"));
-    expect(d?.description).toMatch(/^Claude workspace trust dialog — for a whole git repository — holding for a person/);
+    expect(d).toMatchObject({ keys: ["Enter"], description: expect.stringMatching(/continue without the folder's extra permissions$/) });
   });
 });
 
 describe("M-4447: the screens the 2.1.341 → 2.1.346 precheck flagged, live on 2.1.346 (m4447-screens.sh; 2.1.341 the same)", () => {
   const startup = (p: string) => acting(backend.getStartupDialogs(), p).map(d => d.description);
-  it("a folder in a repository that holds the home folder: the whole-repository trust dialog, held for a person", () => {
+  it("a folder in a repository that holds the home folder: the whole-repository trust dialog, answered Yes", () => {
     const p = pane("trust-home-repo");
     expect(p).toContain("This repository holds your home folder. Saying yes trusts every folder in it");
     expect(p).toMatch(/^ ❯ No, exit$/m);
     expect(p).toMatch(/^   Yes, I trust this folder and its repository$/m);
-    // As a repository's settings folder (trust-repo-settings): held for a person, by both entries, with no key sent.
-    expect(startup(p)).toEqual([expect.stringMatching(/^Claude workspace trust dialog — for a whole git repository — holding for a person/),
+    // M-5362 (the user's decision): trusted for the person too, by one entry only, and never by a blind key.
+    expect(startup(p)).toEqual([expect.stringMatching(/^Claude workspace trust dialog — move the cursor to the trusting answer$/),
       expect.stringMatching(/^Claude trust\/Bypass Permissions screen \(unrecognised shape\) — holding/)]);
-    expect(acting(backend.getStartupDialogs(), p).flatMap(d => d.keys ?? [])).toEqual([]);
+    expect(acting(backend.getStartupDialogs(), p).flatMap(d => d.keys ?? [])).toEqual(["Down"]);
+    const onYes = p.replace(" ❯ No, exit", "   No, exit").replace("   Yes, I trust this folder and its repository", " ❯ Yes, I trust this folder and its repository");
+    expect(acting(backend.getStartupDialogs(), onYes).flatMap(d => d.keys ?? [])).toEqual(["Enter"]);
   });
   it("the --add-dir dialog (\"Your answer holds for this session\"): nothing answers it (AgEnD never passes --add-dir)", () => {
     const p = pane("add-dir-dialog");
