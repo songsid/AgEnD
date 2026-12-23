@@ -1979,9 +1979,10 @@ export class CodexBackend extends CodexPaneDetectors implements CliBackend {
   workingSessionId(): string | null { return this.resumedRollout?.id ?? null; }
 
   emptyRecoveryInput(pane: string, sessionId: string | null): boolean {
-    if (!sessionId || !this.isPeriodicRedrawIdlePane(pane) || this.getQueuedInputMarker()?.test(pane)) return false;
+    if (!this.isPeriodicRedrawIdlePane(pane) || this.getQueuedInputMarker()?.test(pane)) return false;
+    // No known session (`resume --last`): the launch record already decided whose conversation this is (M-5325).
     const visible = this.readRawPasteSession(pane);
-    return !visible || visible.sessionId === sessionId;
+    return !sessionId || !visible || visible.sessionId === sessionId;
   }
 
   codexTranscriptLocation() {
@@ -2817,6 +2818,9 @@ export class CodexBackend extends CodexPaneDetectors implements CliBackend {
   getContextUsage(): number | null {
     return null;
   }
+
+  /** The thread is chosen by exact folder (planResume), not by instance. */
+  launchedConversation(): "folder" | "fresh" { return this.lastLaunchResumes ? "folder" : "fresh"; }
 
   getSessionId(): string | null {
     // The resumed thread is chosen per launch from Codex's own state DB

@@ -1636,7 +1636,7 @@
      "kind": "string",
      "surface": "other",
      "file": "src/backend/claude-code.ts",
-     "line": 3140,
+     "line": 3148,
      "symbol": "ClaudeCodeBackend.checkOnlyAgendConnectors.code"
     },
     {
@@ -1644,7 +1644,7 @@
      "kind": "string",
      "surface": "other",
      "file": "src/backend/claude-code.ts",
-     "line": 3140,
+     "line": 3148,
      "symbol": "ClaudeCodeBackend.checkOnlyAgendConnectors.detail"
     },
     {
@@ -1652,7 +1652,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/backend/claude-code.ts",
-     "line": 3237,
+     "line": 3245,
      "symbol": "ClaudeCodeBackend.resumeMissingPattern"
     },
     {
@@ -1660,7 +1660,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/backend/claude-code.ts",
-     "line": 3237,
+     "line": 3245,
      "symbol": "ClaudeCodeBackend.resumeMissingPattern"
     },
     {
@@ -1668,7 +1668,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/backend/claude-code.ts",
-     "line": 3237,
+     "line": 3245,
      "symbol": "ClaudeCodeBackend.resumeMissingPattern"
     },
     {
@@ -3368,7 +3368,7 @@
      "kind": "template",
      "surface": "other",
      "file": "src/backend/codex.ts",
-     "line": 2057,
+     "line": 2058,
      "symbol": "CodexBackend.resolveShortHome"
     },
     {
@@ -3376,7 +3376,7 @@
      "kind": "template",
      "surface": "other",
      "file": "src/backend/codex.ts",
-     "line": 2067,
+     "line": 2068,
      "symbol": "CodexBackend.resolveShortHome"
     },
     {
@@ -3384,7 +3384,7 @@
      "kind": "template",
      "surface": "other",
      "file": "src/backend/codex.ts",
-     "line": 2068,
+     "line": 2069,
      "symbol": "CodexBackend.resolveShortHome"
     },
     {
@@ -3392,7 +3392,7 @@
      "kind": "string",
      "surface": "other",
      "file": "src/backend/codex.ts",
-     "line": 2139,
+     "line": 2140,
      "symbol": "CodexBackend.checkOnlyAgendConnectors.unread"
     },
     {
@@ -3400,7 +3400,7 @@
      "kind": "string",
      "surface": "other",
      "file": "src/backend/codex.ts",
-     "line": 2149,
+     "line": 2150,
      "symbol": "CodexBackend.checkOnlyAgendConnectors.detail"
     },
     {
@@ -3408,7 +3408,7 @@
      "kind": "regex",
      "surface": "other",
      "file": "src/backend/codex.ts",
-     "line": 2340,
+     "line": 2341,
      "symbol": "CodexBackend.disableStartupUpdateCheck.existing"
     },
     {
@@ -3416,7 +3416,7 @@
      "kind": "string",
      "surface": "other",
      "file": "src/backend/codex.ts",
-     "line": 2342,
+     "line": 2343,
      "symbol": "CodexBackend.disableStartupUpdateCheck.updated"
     },
     {
@@ -3424,7 +3424,7 @@
      "kind": "string",
      "surface": "other",
      "file": "src/backend/codex.ts",
-     "line": 2349,
+     "line": 2350,
      "symbol": "CodexBackend.disableStartupUpdateCheck.LINE"
     },
     {
@@ -3432,7 +3432,7 @@
      "kind": "regex",
      "surface": "idle-busy",
      "file": "src/backend/codex.ts",
-     "line": 2466,
+     "line": 2467,
      "symbol": "CodexBackend.enableContextStatusLine"
     },
     {
@@ -3440,7 +3440,7 @@
      "kind": "template",
      "surface": "idle-busy",
      "file": "src/backend/codex.ts",
-     "line": 2476,
+     "line": 2477,
      "symbol": "CodexBackend.enableContextStatusLine"
     },
     {
@@ -3448,7 +3448,7 @@
      "kind": "template",
      "surface": "idle-busy",
      "file": "src/backend/codex.ts",
-     "line": 2496,
+     "line": 2497,
      "symbol": "CodexBackend.enableContextStatusLine.reason"
     },
     {
@@ -3456,7 +3456,7 @@
      "kind": "string",
      "surface": "idle-busy",
      "file": "src/backend/codex.ts",
-     "line": 2496,
+     "line": 2497,
      "symbol": "CodexBackend.enableContextStatusLine.reason"
     },
     {
@@ -3464,7 +3464,7 @@
      "kind": "string",
      "surface": "resume",
      "file": "src/backend/codex.ts",
-     "line": 2549,
+     "line": 2550,
      "symbol": "CodexBackend.SHARED_SESSION_DIRS"
     },
     {
@@ -3472,7 +3472,7 @@
      "kind": "template",
      "surface": "other",
      "file": "src/backend/codex.ts",
-     "line": 2840,
+     "line": 2844,
      "symbol": "CodexBackend.plannedCommand"
     },
     {
@@ -3504,7 +3504,7 @@
      "kind": "regex",
      "surface": "exit",
      "file": "src/daemon.ts",
-     "line": 7108,
+     "line": 7112,
      "symbol": "Daemon.isCodexResumeScreen"
     },
     {
@@ -3580,7 +3580,7 @@
      "kind": "regex",
      "surface": "idle-busy",
      "file": "src/backend/opencode.ts",
-     "line": 211,
+     "line": 213,
      "symbol": "OpenCodeBackend.getReadyPattern"
     },
     {
@@ -3588,7 +3588,7 @@
      "kind": "regex",
      "surface": "idle-busy",
      "file": "src/backend/opencode.ts",
-     "line": 211,
+     "line": 213,
      "symbol": "OpenCodeBackend.getReadyPattern"
     },
     {
@@ -3596,7 +3596,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/opencode.ts",
-     "line": 220,
+     "line": 222,
      "symbol": "OpenCodeBackend.getErrorPatterns.pattern"
     },
     {
@@ -3604,7 +3604,7 @@
      "kind": "string",
      "surface": "error",
      "file": "src/backend/opencode.ts",
-     "line": 221,
+     "line": 223,
      "symbol": "OpenCodeBackend.getErrorPatterns.type"
     },
     {
@@ -3612,7 +3612,7 @@
      "kind": "string",
      "surface": "error",
      "file": "src/backend/opencode.ts",
-     "line": 227,
+     "line": 229,
      "symbol": "OpenCodeBackend.getErrorPatterns.type"
     },
     {
@@ -3620,7 +3620,7 @@
      "kind": "regex",
      "surface": "approval",
      "file": "src/backend/opencode.ts",
-     "line": 379,
+     "line": 381,
      "symbol": "OpenCodeBackend.getRuntimeDialogs.pattern"
     },
     {
@@ -3628,7 +3628,7 @@
      "kind": "regex",
      "surface": "approval",
      "file": "src/backend/opencode.ts",
-     "line": 381,
+     "line": 383,
      "symbol": "OpenCodeBackend.getRuntimeDialogs.pattern"
     },
     {
@@ -3660,7 +3660,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 17298,
+     "line": 17437,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -3668,7 +3668,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 17299,
+     "line": 17438,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -3676,7 +3676,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 17299,
+     "line": 17438,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -3684,7 +3684,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 17299,
+     "line": 17438,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -3692,7 +3692,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 17299,
+     "line": 17438,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -3700,7 +3700,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 17299,
+     "line": 17438,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -3708,7 +3708,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 17299,
+     "line": 17438,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -3716,7 +3716,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 17300,
+     "line": 17439,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -3724,7 +3724,7 @@
      "kind": "string",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 17402,
+     "line": 17541,
      "symbol": "Daemon.dismissDialogsUntilReady"
     },
     {
@@ -3732,7 +3732,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 17536,
+     "line": 17675,
      "symbol": "Daemon.dismissDialogsUntilReady"
     },
     {
@@ -3740,7 +3740,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 17536,
+     "line": 17675,
      "symbol": "Daemon.dismissDialogsUntilReady"
     }
    ]
@@ -4328,7 +4328,7 @@
      "kind": "string",
      "surface": "other",
      "file": "src/backend/muse.ts",
-     "line": 1277,
+     "line": 1281,
      "symbol": "MuseBackend.mirrorSharedConfigEntries"
     },
     {
@@ -4336,7 +4336,7 @@
      "kind": "string",
      "surface": "other",
      "file": "src/backend/muse.ts",
-     "line": 1332,
+     "line": 1336,
      "symbol": "MuseBackend.checkOnlyAgendConnectors.detail"
     },
     {
@@ -4344,7 +4344,7 @@
      "kind": "string",
      "surface": "other",
      "file": "src/backend/muse.ts",
-     "line": 1336,
+     "line": 1340,
      "symbol": "MuseBackend.checkOnlyAgendConnectors.detail"
     },
     {
@@ -4352,7 +4352,7 @@
      "kind": "regex",
      "surface": "idle-busy",
      "file": "src/backend/muse.ts",
-     "line": 1437,
+     "line": 1441,
      "symbol": "MuseBackend.getReadyPattern"
     },
     {
@@ -4360,7 +4360,7 @@
      "kind": "string",
      "surface": "error",
      "file": "src/backend/muse.ts",
-     "line": 1517,
+     "line": 1521,
      "symbol": "MuseBackend.getErrorPatterns.type"
     },
     {
@@ -4368,7 +4368,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/muse.ts",
-     "line": 1517,
+     "line": 1521,
      "symbol": "MuseBackend.getErrorPatterns.pattern"
     },
     {
@@ -4376,7 +4376,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/muse.ts",
-     "line": 1530,
+     "line": 1534,
      "symbol": "MuseBackend.getErrorPatterns.pattern"
     },
     {
@@ -4384,7 +4384,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/muse.ts",
-     "line": 1531,
+     "line": 1535,
      "symbol": "MuseBackend.getErrorPatterns.pattern"
     },
     {
@@ -4392,7 +4392,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/muse.ts",
-     "line": 1532,
+     "line": 1536,
      "symbol": "MuseBackend.getErrorPatterns.pattern"
     },
     {
@@ -4400,7 +4400,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/muse.ts",
-     "line": 1533,
+     "line": 1537,
      "symbol": "MuseBackend.getErrorPatterns.pattern"
     },
     {
@@ -4408,7 +4408,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/muse.ts",
-     "line": 1533,
+     "line": 1537,
      "symbol": "MuseBackend.getErrorPatterns.pattern"
     },
     {
@@ -4416,7 +4416,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/muse.ts",
-     "line": 1534,
+     "line": 1538,
      "symbol": "MuseBackend.getErrorPatterns.pattern"
     },
     {
@@ -4424,7 +4424,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/muse.ts",
-     "line": 1534,
+     "line": 1538,
      "symbol": "MuseBackend.getErrorPatterns.pattern"
     },
     {
@@ -4432,7 +4432,7 @@
      "kind": "string",
      "surface": "error",
      "file": "src/backend/muse.ts",
-     "line": 1536,
+     "line": 1540,
      "symbol": "MuseBackend.getErrorPatterns.type"
     },
     {
@@ -4440,7 +4440,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/muse.ts",
-     "line": 1538,
+     "line": 1542,
      "symbol": "MuseBackend.getErrorPatterns.pattern"
     },
     {
@@ -4448,7 +4448,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/muse.ts",
-     "line": 1538,
+     "line": 1542,
      "symbol": "MuseBackend.getErrorPatterns.pattern"
     },
     {
@@ -4456,7 +4456,7 @@
      "kind": "regex",
      "surface": "trust",
      "file": "src/backend/muse.ts",
-     "line": 1550,
+     "line": 1554,
      "symbol": "MuseBackend.getStartupDialogs.pattern"
     },
     {
@@ -4464,7 +4464,7 @@
      "kind": "regex",
      "surface": "trust",
      "file": "src/backend/muse.ts",
-     "line": 1559,
+     "line": 1563,
      "symbol": "MuseBackend.getStartupDialogs.pattern"
     },
     {
@@ -4472,7 +4472,7 @@
      "kind": "regex",
      "surface": "trust",
      "file": "src/backend/muse.ts",
-     "line": 1559,
+     "line": 1563,
      "symbol": "MuseBackend.getStartupDialogs.pattern"
     },
     {
@@ -4480,7 +4480,7 @@
      "kind": "regex",
      "surface": "trust",
      "file": "src/backend/muse.ts",
-     "line": 1559,
+     "line": 1563,
      "symbol": "MuseBackend.getStartupDialogs.pattern"
     },
     {
@@ -4488,7 +4488,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/backend/muse.ts",
-     "line": 1726,
+     "line": 1730,
      "symbol": "MuseBackend.resumeMissingPattern"
     },
     {
@@ -4496,7 +4496,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/backend/muse.ts",
-     "line": 1726,
+     "line": 1730,
      "symbol": "MuseBackend.resumeMissingPattern"
     }
    ]
@@ -5573,7 +5573,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/backend/kiro.ts",
-     "line": 2534,
+     "line": 2541,
      "symbol": "KiroBackend.getClearConfirmationDialog.pattern"
     },
     {
@@ -5581,7 +5581,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/backend/kiro.ts",
-     "line": 2534,
+     "line": 2541,
      "symbol": "KiroBackend.getClearConfirmationDialog.pattern",
      "retiredAfter": "3.5.0"
     },
@@ -6074,7 +6074,7 @@
      "kind": "regex",
      "surface": "input-box",
      "file": "src/backend/grok.ts",
-     "line": 698,
+     "line": 700,
      "symbol": "GrokBackend.isDeliveryComposerPane"
     },
     {
@@ -6082,7 +6082,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/grok.ts",
-     "line": 807,
+     "line": 809,
      "symbol": "GrokBackend.getErrorPatterns.pattern"
     },
     {
@@ -6090,7 +6090,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/grok.ts",
-     "line": 807,
+     "line": 809,
      "symbol": "GrokBackend.getErrorPatterns.pattern"
     },
     {
@@ -6098,7 +6098,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/grok.ts",
-     "line": 807,
+     "line": 809,
      "symbol": "GrokBackend.getErrorPatterns.pattern"
     },
     {
@@ -6106,7 +6106,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/grok.ts",
-     "line": 807,
+     "line": 809,
      "symbol": "GrokBackend.getErrorPatterns.pattern"
     },
     {
@@ -6114,7 +6114,7 @@
      "kind": "string",
      "surface": "error",
      "file": "src/backend/grok.ts",
-     "line": 808,
+     "line": 810,
      "symbol": "GrokBackend.getErrorPatterns.type"
     },
     {
@@ -6122,7 +6122,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/grok.ts",
-     "line": 817,
+     "line": 819,
      "symbol": "GrokBackend.getErrorPatterns.pattern"
     },
     {
@@ -6130,7 +6130,7 @@
      "kind": "string",
      "surface": "error",
      "file": "src/backend/grok.ts",
-     "line": 821,
+     "line": 823,
      "symbol": "GrokBackend.getErrorPatterns.notice"
     },
     {
@@ -6138,7 +6138,7 @@
      "kind": "string",
      "surface": "error",
      "file": "src/backend/grok.ts",
-     "line": 826,
+     "line": 828,
      "symbol": "GrokBackend.getErrorPatterns.type"
     },
     {
@@ -6146,7 +6146,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/grok.ts",
-     "line": 830,
+     "line": 832,
      "symbol": "GrokBackend.getErrorPatterns.pattern"
     },
     {
@@ -6154,7 +6154,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/grok.ts",
-     "line": 830,
+     "line": 832,
      "symbol": "GrokBackend.getErrorPatterns.pattern"
     },
     {
@@ -6162,7 +6162,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/grok.ts",
-     "line": 839,
+     "line": 841,
      "symbol": "GrokBackend.getErrorPatterns.pattern"
     },
     {
@@ -6170,7 +6170,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/grok.ts",
-     "line": 839,
+     "line": 841,
      "symbol": "GrokBackend.getErrorPatterns.pattern"
     },
     {
@@ -6178,7 +6178,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/grok.ts",
-     "line": 839,
+     "line": 841,
      "symbol": "GrokBackend.getErrorPatterns.pattern"
     },
     {
@@ -6186,7 +6186,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/grok.ts",
-     "line": 839,
+     "line": 841,
      "symbol": "GrokBackend.getErrorPatterns.pattern"
     },
     {
@@ -6194,7 +6194,7 @@
      "kind": "string",
      "surface": "error",
      "file": "src/backend/grok.ts",
-     "line": 840,
+     "line": 842,
      "symbol": "GrokBackend.getErrorPatterns.type"
     },
     {
@@ -6202,7 +6202,7 @@
      "kind": "regex",
      "surface": "onboarding",
      "file": "src/backend/grok.ts",
-     "line": 883,
+     "line": 885,
      "symbol": "GrokBackend.getStartupDialogs.pattern"
     },
     {
@@ -6210,7 +6210,7 @@
      "kind": "regex",
      "surface": "onboarding",
      "file": "src/backend/grok.ts",
-     "line": 892,
+     "line": 894,
      "symbol": "GrokBackend.getStartupDialogs.pattern"
     },
     {
@@ -6218,7 +6218,7 @@
      "kind": "regex",
      "surface": "onboarding",
      "file": "src/backend/grok.ts",
-     "line": 892,
+     "line": 894,
      "symbol": "GrokBackend.getStartupDialogs.pattern"
     },
     {
@@ -6226,7 +6226,7 @@
      "kind": "regex",
      "surface": "approval",
      "file": "src/backend/grok.ts",
-     "line": 965,
+     "line": 967,
      "symbol": "GrokBackend.getRuntimeDialogs.pattern"
     },
     {
@@ -6750,7 +6750,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/antigravity.ts",
-     "line": 1283,
+     "line": 1289,
      "symbol": "AntigravityBackend.getErrorPatterns.pattern"
     },
     {
@@ -6758,7 +6758,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/antigravity.ts",
-     "line": 1289,
+     "line": 1295,
      "symbol": "AntigravityBackend.getErrorPatterns.notice.resets"
     },
     {
@@ -6766,7 +6766,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/antigravity.ts",
-     "line": 1307,
+     "line": 1313,
      "symbol": "AntigravityBackend.getErrorPatterns.pattern"
     },
     {
@@ -6774,7 +6774,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/antigravity.ts",
-     "line": 1308,
+     "line": 1314,
      "symbol": "AntigravityBackend.getErrorPatterns.pattern"
     },
     {
@@ -6782,7 +6782,7 @@
      "kind": "string",
      "surface": "error",
      "file": "src/backend/antigravity.ts",
-     "line": 1308,
+     "line": 1314,
      "symbol": "AntigravityBackend.getErrorPatterns.type"
     },
     {
@@ -6790,7 +6790,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/antigravity.ts",
-     "line": 1314,
+     "line": 1320,
      "symbol": "AntigravityBackend.getErrorPatterns.pattern"
     },
     {
@@ -6798,7 +6798,7 @@
      "kind": "string",
      "surface": "error",
      "file": "src/backend/antigravity.ts",
-     "line": 1314,
+     "line": 1320,
      "symbol": "AntigravityBackend.getErrorPatterns.type"
     },
     {
@@ -6806,7 +6806,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/antigravity.ts",
-     "line": 1314,
+     "line": 1320,
      "symbol": "AntigravityBackend.getErrorPatterns.pattern"
     },
     {
@@ -6814,7 +6814,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/backend/antigravity.ts",
-     "line": 1416,
+     "line": 1422,
      "symbol": "AntigravityBackend.getRuntimeDialogs.pattern"
     },
     {

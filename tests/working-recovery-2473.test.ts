@@ -13,7 +13,7 @@ afterEach(() => { close.splice(0).forEach(fn => fn()); dirs.splice(0).forEach(p 
 const snapshot = (over: Partial<WorkingStateSnapshot> = {}): WorkingStateSnapshot => ({ version: 1, managerBootId: "old-run", observedAt: 1,
   reason: "before_stop", lastActivityAt: 1, observation: { owner: { bootId: "old", spawnGeneration: 1, launchAttempt: 1, launchFenceEpoch: 0 },
     backend: "claude-code", configuration: "a".repeat(64), executionState: "working", processStatus: "running", backgroundWork: false,
-    sessionId: "owned-session", backendTurnId: null, turn: null }, references: [{ kind: "task", id: "task-a", version: 3, status: "claimed" }],
+    sessionId: "owned-session", backendTurnId: null, turn: null, workOrigin: "open" }, references: [{ kind: "task", id: "task-a", version: 3, status: "claimed" }],
   totalReferences: 1, unavailable: [], ...over });
 const live = (): RecoveryLive => ({ owner: "new-launch", configuration: "a".repeat(64), sessionId: "owned-session", idle: true,
   paused: false, stopped: false, legacyPending: false, legacyCovered: false, nativeWork: false, cancelled: false, background: false });
@@ -96,7 +96,10 @@ describe("stable, durable, pressure-paced working recovery", () => {
     expect(f.store.beginRun("run-e", 127, 5)).toBe("update");
     f.store.requested("run-e", "manual_restart"); f.store.clearRequested("run-e");
     expect(f.store.beginRun("run-f", 128, 6)).toBe("unknown_interruption");
-    expect(buildWorkingRecoveryPrompt(snapshot().references, "manual_restart", true)).toContain("observed cause: unknown interruption; prior requested action: manual_restart");
+    // Only a requested action is named; a process death with none says nothing about its cause.
+    const work = { request: null, tasks: ["task-a"], owed: [] };
+    expect(buildWorkingRecoveryPrompt(work, "manual_restart", true)).toContain("(AgEnD was being restarted)");
+    expect(buildWorkingRecoveryPrompt(work, "unknown_interruption", true)).toContain("You were interrupted while you were working. ");
   });
   it("requires final READY, two continuous run minutes and thirty continuous normal seconds", () => {
     const f = fixture(); f.time(300_000); f.coordinator.tick(); expect(f.admissions).toEqual([]);
@@ -154,7 +157,7 @@ describe("stable, durable, pressure-paced working recovery", () => {
     f.time(130_000); expect(f.coordinator.canDispatch(a.instance, a.key)).toBe(true);
   });
   it("cancellation is durable and scoped independently from a pause or outbox cancelled-notice state", () => {
-    const f = fixture(); f.store.cancel("worker", "a".repeat(64), "owned-session");
+    const f = fixture(); f.store.cancel("worker", snapshot().observation);
     f.coordinator.ready(); f.coordinator.tick(); f.time(120_000); f.coordinator.tick();
     expect(f.admissions).toHaveLength(0); expect(f.store.get("worker")?.reason).toBe("cancelled");
   });
@@ -166,11 +169,14 @@ describe("authority and legacy coexistence", () => {
     expect(decideWorkingRecovery(episode(), { ...live(), background: null }, true, card)).toMatchObject({ outcome: "ready", advisory: true });
     expect(decideWorkingRecovery(episode(), live(), true, card)).toMatchObject({ outcome: "ready", advisory: false });
     expect(decideWorkingRecovery(episode(), { ...live(), background: null, sessionId: null }, true, card)).toEqual({ outcome: "deferred", reason: "session_unknown" });
-    const text = buildWorkingRecoveryPrompt(snapshot().references, "unknown_interruption", true);
-    expect(text).toContain("background state is unknown"); expect(text).toContain("jobs, processes, worktrees, receipts");
-    expect(text).toContain("only unfinished work"); expect(text).toContain("report normally");
-    expect(text).toContain("Never restart a command or re-send a delegation blindly");
-    expect(buildWorkingRecoveryPrompt(snapshot().references, "manual_restart", false)).not.toContain("background state is unknown");
+    const work = { request: "corr", tasks: ["task-a"], owed: ["owed-1"] }, text = buildWorkingRecoveryPrompt(work, "unknown_interruption", true);
+    expect(text).toContain("You were on: request \"corr\"; task cards task-a; replies you owe \"owed-1\".");
+    expect(text).toContain("can't tell whether your background jobs"); expect(text).toContain("running jobs, processes, files, worktrees");
+    expect(text).toContain("only what is unfinished and still yours"); expect(text).toContain("Never repeat a command");
+    expect(text).toContain("If you don't have this context, look it up or ask."); expect(text).toContain("the reply tool");
+    expect(text).not.toContain("being updated"); expect(buildWorkingRecoveryPrompt(work, "update", false)).toContain("AgEnD was being updated");
+    expect(buildWorkingRecoveryPrompt(work, "manual_restart", false)).not.toContain("background jobs are");
+    expect(buildWorkingRecoveryPrompt({ request: null, tasks: [], owed: [] }, "update", false)).toContain("check what you were doing");
   });
   it.each(["paused", "stopped", "legacyPending", "legacyCovered", "nativeWork", "cancelled"] as const)("never drives through %s", key => {
     const current = { ...live(), [key]: true }; expect(decideWorkingRecovery(episode(), current, true, card).outcome).not.toBe("ready");
@@ -182,17 +188,22 @@ describe("authority and legacy coexistence", () => {
     expect(decideWorkingRecovery(episode(), live(), true, () => null)).toEqual({ outcome: "deferred", reason: "task_store_unavailable" });
     expect(decideWorkingRecovery(episode(), live(), true, () => undefined)).toEqual({ outcome: "excluded", reason: "no_unfinished_task" });
     expect(decideWorkingRecovery(episode(), live(), true, () => ({ ...card(), assignee: "other" })).outcome).toBe("excluded");
-    expect(decideWorkingRecovery(episode(), live(), true, () => ({ ...card(), version: 4 })).outcome).toBe("excluded");
+    // M-5325: a comment on a card that is still its own does not leave the agent idle; the prompt says to read the card first.
+    expect(decideWorkingRecovery(episode(), live(), true, () => ({ ...card(), version: 4 })).outcome).toBe("ready");
     for (const sessionId of [null, "other"]) expect(decideWorkingRecovery(episode(), { ...live(), sessionId }, true, card).outcome).not.toBe("ready");
     expect(decideWorkingRecovery(episode(), { ...live(), configuration: "b".repeat(64) }, true, card).outcome).toBe("excluded");
   });
-  it("legacy-covered turns and mixed tasks/owed replies remain with #1209/#926; waiting alone does not drive", () => {
+  it("a cut-off turn and an owed reply are taken up too; what another path already covered is not, nor is waiting alone", () => {
     const s = snapshot(); s.observation.turn = { generation: 1, deliveryId: "old", correlationId: "corr", messageId: "msg", cancelled: false, completionDelivered: false };
-    expect(decideWorkingRecovery(episode(s), live(), true, card)).toEqual({ outcome: "excluded", reason: "legacy_owned" });
+    expect(decideWorkingRecovery(episode(s), live(), true, card)).toMatchObject({ outcome: "ready", work: { request: "corr", tasks: ["task-a"], owed: [] } });
+    expect(decideWorkingRecovery(episode(s), { ...live(), legacyCovered: true }, true, card)).toEqual({ outcome: "excluded", reason: "legacy_owned" });
     const owed = snapshot({ references: [...snapshot().references, { kind: "owed", correlationId: "corr", requester: "peer", owner: "worker", deliveryId: "d" }], totalReferences: 2 });
-    expect(decideWorkingRecovery(episode(owed), live(), true, card)).toEqual({ outcome: "excluded", reason: "legacy_owned" });
+    expect(decideWorkingRecovery(episode(owed), live(), true, card)).toMatchObject({ outcome: "ready", work: { request: null, tasks: ["task-a"], owed: ["corr"] } });
+    // Answered or closed since: only the card is left; with no card either, there is nothing to go on with.
+    expect(decideWorkingRecovery(episode(owed), live(), true, card, () => false)).toMatchObject({ outcome: "ready", work: { tasks: ["task-a"], owed: [] } });
+    expect(decideWorkingRecovery(episode(owed), live(), true, () => undefined, () => false)).toEqual({ outcome: "excluded", reason: "no_unfinished_task" });
     owed.references = [{ kind: "waiting", correlationId: "corr", requester: "worker", owner: "peer", deliveryId: "d" }]; owed.totalReferences = 1;
-    expect(decideWorkingRecovery(episode(owed), live(), true, card).outcome).toBe("excluded");
+    expect(decideWorkingRecovery(episode(owed), live(), true, card)).toMatchObject({ outcome: "ready", work: { request: null, tasks: [], owed: [] } });
   });
   it("a crash-loop fresh launch can inspect task state, while a deliberate fresh choice cannot", () => {
     expect(decideWorkingRecovery(episode(), { ...live(), sessionId: "fresh-loop", crashLoopFresh: true }, true, card).outcome).toBe("ready");
@@ -287,7 +298,7 @@ describe("2026-10-25 real update shapes", () => {
       const s = snapshot({ references, totalReferences: 2 });
       expect(decideWorkingRecovery(episode(s), live(), true, id => id === ref.id
         ? { uuid: id, version: 99, assignee: "worker", status } : card()))
-        .toMatchObject({ outcome: "ready", tasks: [snapshot().references[0]] });
+        .toMatchObject({ outcome: "ready", work: { tasks: ["task-a"] } });
     }
   });
   it("a deferred episode keeps its key across a new fleet start", () => {
@@ -311,26 +322,11 @@ describe("M-4934 interrupted work fences", () => {
     expect(f.store.get("other")).toBeNull();
   });
 
-  it("only advises an id-less continuation for unchanged claimed work and retains every other fence", () => {
-    const before = snapshot();
-    before.observation.backend = "antigravity";
-    before.observation.sessionId = null;
-    const row = episode(before);
-    const state = { ...live(), sessionId: null, unverifiedContinue: true };
-    const decide = (patch: Partial<RecoveryLive> = {}, current: RecoveryCard | undefined = card()) =>
-      decideWorkingRecovery(row, { ...state, ...patch }, true, () => current);
-    expect(decide()).toMatchObject({ outcome: "ready", advisory: true });
-    for (const change of [{ assignee: "other" }, { status: "done" }, { status: "review" }]) {
-      expect(decide({}, { ...card(), ...change })).toEqual({ outcome: "excluded", reason: "session_unverifiable" });
-    }
-    expect(decide({}, { ...card(), version: 4 })).toMatchObject({ reason: "task_changed" });
-    for (const patch of [{ freshChoice: true }, { cancelled: true }, { nativeWork: true }, { paused: true },
-      { background: true }, { legacyCovered: true }, { legacyPending: true }, { unverifiedContinue: false }]) {
-      expect(decide(patch).outcome).not.toBe("ready");
-    }
-    before.observation.backend = "codex";
-    expect(decide()).toEqual({ outcome: "deferred", reason: "session_unknown" });
-    before.observation.sessionId = "prior";
-    expect(decide({ sessionId: "different", crashLoopFresh: true }).outcome).toBe("excluded");
+  it("a CLI that names its session is held to it on both sides, whatever the launch says it continued", () => {
+    const before = snapshot(); before.observation.backend = "codex"; before.observation.sessionId = "prior";
+    const decide = (patch: Partial<RecoveryLive>) => decideWorkingRecovery(episode(before), { ...live(), ...patch }, true, card);
+    expect(decide({ sessionId: "prior", conversation: "folder", sharedFolder: true }).outcome).toBe("ready");
+    expect(decide({ sessionId: "different", conversation: "own" })).toEqual({ outcome: "excluded", reason: "session_changed" });
+    expect(decide({ sessionId: null, conversation: null })).toEqual({ outcome: "deferred", reason: "session_unknown" });
   });
 });

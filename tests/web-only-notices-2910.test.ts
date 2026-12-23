@@ -103,7 +103,7 @@ describe("#2910 D2 the fleet: what would have gone to General is a Notice", () =
     const f = fleet();
     expect([f.fm.notifyFleetError("Something broke"), f.fm.notifyFleetError("Something broke")]).toEqual([true, false]);
     expect(f.notices().map(n => [n.kind, n.text, "instance" in n])).toEqual([["fleet", "Something broke", false]]);
-    expect(f.sse).toEqual([["notice", { notice: expect.objectContaining({ id: 1, kind: "fleet", text: "Something broke" }), unread: 1 }]]);
+    expect(f.sse).toEqual([["notice", { notice: expect.objectContaining({ id: 1, kind: "fleet", text: "Something broke" }), unread: 1, rev: expect.any(Number) }]]);
   });
   it("an agent's topic notice: kept about that agent, place tokens as plain names; an unknown name is not linked", () => {
     const f = fleet();

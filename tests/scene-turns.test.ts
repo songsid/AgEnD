@@ -81,6 +81,7 @@ describe("the daemon's channel /raw branch ends a scene turn (review: same as th
       deliveryEpoch: 1, sceneTurns: t, logger, tmux: {}, pasteLock: Promise.resolve(), pasteQueueDepth: 0,
       autoPauseController: { recordActivity: noop }, pendingWork: { recordInbound: noop },
       recordRecentUserMessage: noop, updateLastChat: noop, deliverMessage: vi.fn(async () => undefined),
+      noteWorkInput: noop,
     });
     const noteInput = vi.spyOn(t, "noteInput");
     const guard = { generation: 7, messageId: "wm-1" };

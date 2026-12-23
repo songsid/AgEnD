@@ -858,20 +858,20 @@ Load `web-dashboard-settings` for Settings tabs, controls, and configuration key
 
 **One update card per fleet** (M-3770). The same card shows in three places, and an answer in one shows in the others:
 the web's top line, Settings → Advanced → **Version and update** (「版本與更新」), and a message in General's chat topic.
-It is edited to the newest version on the install's own line, never one card per version. Only a fleet admin answers
+It always shows the newest version on the install's own line. Only a fleet admin answers
 it; guests and agents can't update.
-In **Needs you**, an admin can **Dismiss** a failed update. The warning clears automatically when AgEnD is running the target version.
+In **Needs you**, an admin can **Dismiss** a failed update. The warning clears by itself once the target version runs.
 
 - **The card:** **AgEnD *X* is ready.** (「AgEnD X 可以更新了。」) and one line that says only what is true here. On a
   service install it reads "Your work continues; if the new version won't start, AgEnD tries to roll back to *Y*."
   (「工作照常進行；新版起不來時，AgEnD 會嘗試退回 Y。」). This is best effort: the package and its service unit are put
-  back, not AgEnD's data. Where this setup needs AgEnD restarted by hand, the line says so and asks you to check on it after the update.
+  back, not AgEnD's data. Where AgEnD must be restarted by hand, the line says so and asks you to check on it afterwards.
 - **Update when idle** (「閒置時更新」), the main button (**Update now** first), waits until no agent is working, then updates. While it
   waits, the card names who it waits for ("Waiting for: A, B and 3 more" / 「正在等：A、B，另有 3 個」), with
   **Update now** (「立即更新」), **Pick a time** and **Cancel** (「取消」). Update now asks once, naming how many agents
   are working; they stop for a few minutes, and some may need telling to continue. A wait longer than
   `updates.maxIdleWait` (24 h by default) gives up and the card asks again.
-  With trial updates on, it also waits for topic checks.
+  With trial updates on, this wait also covers topic checks.
 - **Pick a time** (「選個時間」): tonight (22:00), tomorrow morning (08:00), or another day and time within 7 days
   (24-hour). At that time it still waits for idle. While scheduled: **Update now**, **Cancel**. Only a machine where
   AgEnD can update itself takes a schedule (below); elsewhere the button isn't offered.
@@ -881,9 +881,10 @@ In **Needs you**, an admin can **Dismiss** a failed update. The warning clears a
   Tonight / Not now** (「立即更新／閒置時更新／今晚／先不要」); a wait or a set time: **Update now / Cancel**, naming who
   it waits for. Update now asks once. Non-admins are told privately; the buttons stay. Web-only fleet: no chat card.
 - **`/update now`** in a chat (fleet admin) updates at once, after the machine checks. So do **Update now**, **Go back** and
-  `agend update`; a starting fleet or a hand-over can hold it up to 2 minutes. Bare `/update` checks and says
-  where it stands with the card (a web chat: in a dialog; on a phone the top line hides while that dialog or its
-  Update now question is open and returns on close; a desktop keeps it).
+  `agend update` in a terminal: they never wait for idle agents, and working agents stop for a few minutes. A starting
+  fleet or a hand-over can hold them up to 2 minutes. Bare `/update` checks and says
+  where it stands with the card (a web chat: in a dialog; on a phone only, the top line hides while that dialog or its
+  Update now question is open).
   If AgEnD can't confirm the update status, try `/update` again in a moment. Progress:
   **Step *n* of 4** — preparing, downloading and installing, installed and restarting, starting ("Closing this page does not affect the update."). A failure says why (**the update source
   could not be reached** / **no permission to install** / **did not finish**), whether anything changed ("AgEnD is still

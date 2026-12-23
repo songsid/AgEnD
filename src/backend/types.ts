@@ -800,6 +800,13 @@ export interface CliBackend {
    * it (stranded), where a backend without one can only say "unverifiable".
    */
   readInputRow?(pane: string): InputBox | null;
+  /** M-5325: for a CLI without `readInputRow`: true when AgEnD can see text in the box. False or absent proves nothing. */
+  inputBoxHoldsText?(pane: string): boolean;
+  /**
+   * M-5325: which conversation the last buildCommand continued: this instance's "own" (an id kept for it alone), the
+   * latest one of its "folder" (another agent, or a person, may have made it), or none ("fresh").
+   */
+  launchedConversation?(): import("../working-recovery.js").LaunchConversation;
   /** M-5063: the input-box row whose faint text (a prompt suggestion) the pane leaves out of plain captures. */
   composerFaint?(): import("../ansi-faint.js").ComposerFaint;
 

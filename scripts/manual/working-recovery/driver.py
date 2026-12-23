@@ -121,7 +121,7 @@ def continuation(leg, count_before, pid=None):
     entry = wait(leg+' continuation', lambda: rows[-1] if len(rows := inputs()) > count_before else None, timeout=210)
     check(leg+' stability interval is real', entry['at']-ready_at >= 120_000, {'ready': ready_at, 'input': entry})
     check(leg+' advisory instructions reached real stdin', all(s in entry['text'] for s in [
-        'background state is unknown', 'jobs, processes, worktrees, receipts', 'only unfinished work', 'Never restart a command or re-send a delegation blindly']))
+        'whether your background jobs are still running', 'running jobs, processes, files, worktrees', 'only what is unfinished and still yours', 'Never repeat a command']))
     check(leg+' one physical continuation', len(inputs()) == count_before+1)
     receipt['legs'][leg] = {'unit': current, 'ready_at': ready_at, 'input': entry}
     capture(leg)

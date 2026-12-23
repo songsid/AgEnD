@@ -3051,6 +3051,7 @@ export class ClaudeCodeBackend extends ClaudePaneDetectors implements CliBackend
     // own project transcript as the source of truth instead of the generic
     // marker alone. This also makes an empty/missing Classic workspace start
     // fresh rather than entering a resume crash loop.
+    this.launchConversation = "fresh";
     const retainedGeneral = selectedGeneralHostSession(this.instanceDir, config.instanceName, "claude-code", config.workingDirectory);
     const repairSession = !config.skipResume && config.resumeSessionId
       && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(config.resumeSessionId) ? config.resumeSessionId : null;
@@ -3065,9 +3066,11 @@ export class ClaudeCodeBackend extends ClaudePaneDetectors implements CliBackend
       const path = join(projects, `${retainedGeneral}.jsonl`);
       try { if (!lstatSync(path).isFile()) throw Error("not regular"); }
       catch { throw new ResumeBlockedError(t("general_location.start_failed"), t("general_location.start_failed")); }
+      this.launchConversation = "own";
       cmd += ` --resume ${shellQuote(retainedGeneral)}`; args.push("--resume", retainedGeneral);
       sessionName = named(path);
     } else if (repairSession) {
+      this.launchConversation = "own";
       cmd += ` --resume ${shellQuote(repairSession)}`; args.push("--resume", repairSession);
       sessionName = named(join(projects, `${repairSession}.jsonl`));
     } else if (!config.skipResume && existsSync(sessionIdFile) && this.hasProjectSession(config.workingDirectory, profileDir)) {
@@ -3076,6 +3079,7 @@ export class ClaudeCodeBackend extends ClaudePaneDetectors implements CliBackend
       // only given bound to the conversation that was read — `--resume <that id>`, the one `--continue` would pick
       // now. No unambiguous newest, a newest that is no conversation, or a title that is kept: the plain `--continue`,
       // without a name.
+      this.launchConversation = "folder";
       const newest = newestClaudeSession(projects);
       const transcript = newest ? join(projects, `${newest}.jsonl`) : null;
       // Only a real conversation is resumed by id; an empty or metadata-only newest file keeps the plain --continue.
@@ -3110,6 +3114,10 @@ export class ClaudeCodeBackend extends ClaudePaneDetectors implements CliBackend
     }
     return cmd;
   }
+
+  private launchConversation: "own" | "folder" | "fresh" = "fresh";
+  /** `--continue` takes the newest conversation of the folder, whoever made it. */
+  launchedConversation(): "own" | "folder" | "fresh" { return this.launchConversation; }
 
   private hasProjectSession(workingDirectory: string, profileDir: string | null): boolean {
     const cwd = workingDirectory.trim();

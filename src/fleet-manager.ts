@@ -301,7 +301,8 @@ import { IpcClient, type InstanceClient } from "./channel/ipc-bridge.js";
 import { NativeDaemonClient } from "./native-daemon-client.js";
 import { usesChannelAddress, TOOLS } from "./channel/mcp-tools.js";
 import type { AdapterHealthSnapshot, ChannelAdapter, InboundMessage, InboundReaction, Choice, SendOpts, SentMessage, TopicPresence, StickerInfo, StickerList, StickerPreview, StickerTarget } from "./channel/types.js";
-import { ParkedNotices, PARKED_NOTICE_LEDGER_FILE } from "./parked-notices.js";
+import { ParkedNotices, PARKED_NOTICE_LEDGER_FILE, type ParkedNoticeDeps } from "./parked-notices.js";
+import { StartupRetryNotices, STARTUP_RETRY_NOTICE_LEDGER_FILE } from "./startup-retry-notices.js";
 import { formatFleetTime } from "./tz-utils.js";
 import { createAdapter } from "./channel/factory.js";
 import { SubTopicDiscord, type ChildRoute } from "./sub-topic-discord.js";
@@ -569,7 +570,7 @@ import { assertExplicitInstanceRemoval, authorizeExplicitInstanceRemoval, assert
 import { KNOWN_BACKENDS, validateFleetConfig } from "./config-validator.js";
 import { isRemovedBackend, removedBackendMessage } from "./backend/removed.js";
 import { presentationState, interactionSummary, sameInteractionOwner } from "./interaction-observation.js";
-import type { WorkingStateObservation, WorkingStateReason, WorkingStateReference } from "./working-state-journal.js";
+import { type WorkingStateObservation, type WorkingStateReason, type WorkingStateReference } from "./working-state-journal.js";
 import { describeSelfOom } from "./session-oom.js";
 import { assertNoSessionOomStop, readSessionOomStop, captureSessionOomRetry, clearSessionOomStopForRetry, SessionOomStoppedError, sessionOomStopHint, type SessionOomRetry } from "./session-oom-stop.js";
 import type { InstanceState, InstanceStateSnapshot, InteractionOwner, InteractionSnapshot, RemoteCard } from "./backend/types.js";
@@ -583,6 +584,7 @@ import { adapterRefusal, UnsupportedAdapterError } from "./adapters/select.js";
 import { CODEX_INLINE_MODEL_MIN, codexModelCommand } from "./backend/codex-model-switch.js";
 import { CLI_RUNTIME_SWITCH, type CliSwitchWant } from "./backend/cli-runtime-switch.js";
 import { readKiroLedger } from "./backend/kiro-engine-ledger.js";
+import { clearInFlightTurnMarker } from "./turn-resume.js";
 import { clearPausedMarker, isOpenCodeLimit, isQuotaPause, isSignInPause, readPausedAt, readPausedLogin, readPauseReason, writePausedLogin, writePausedMarker } from "./pause-marker.js";
 import { readBackgroundWorkEndedMarker } from "./background-work-ended.js";
 import { DEFAULT_WARM_OVERFLOW, WakeCoordinator } from "./wake-coordinator.js";
@@ -689,6 +691,8 @@ interface ReconcileOutcome {
   rejected?: string;
 }
 
+/** M-5355: a web-only fleet's Notices, as the place a notice was posted (never a connection's id: those cannot start with "@"). */
+const WEB_NOTICE_PLACE = "@web-notices";
 /** A self-restart is a whole service restart; 120s is the apply budget, not this. */
 const SELF_RESTART_DEADLINE_MS = 300_000;
 /** M-3964: how long bare `/update` waits for its fresh update check before answering from the stored one. */
@@ -2771,14 +2775,16 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         const daemon = this.daemons.get(name);
         if (this.sessionOomStopped(name)) return { owner: "", configuration: "", sessionId: null, idle: false,
           paused: false, stopped: true, legacyPending: false, legacyCovered: false, nativeWork: false, cancelled: false, background: null };
-        return daemon?.getWorkingRecoveryState?.() ?? null;
+        const state = daemon?.getWorkingRecoveryState?.();
+        return state ? { ...state, sharedFolder: this.sharesConversationFolder(name), restricted: this.heldToOutsideRequest(name) } : null;
       },
       card: id => this.scheduler?.db.board.findCard(id) ?? (this.scheduler ? undefined : null),
       laneFree: name => !this.isInstanceRestarting(name) && !this.activeDurableTargets.has(name)
         && outbox.countForTarget(name, ["queued", "retry_wait", "delivering", "submission_started", "reconciliation_pending"]) === 0,
-      admit: (episode, tasks, advisory) => outbox.admitWorkingRecovery(episode,
-        buildWorkingRecoveryPrompt(tasks, this.workingRecoveryCause, advisory,
-          episode.snapshot.observation.backend === "antigravity" && !episode.snapshot.observation.sessionId), advisory),
+      owedOpen: (name, id) => outbox.openReplyObligations(name).some(row => row.correlationId === id),
+      // The fleet's own reason belongs to what an earlier run left behind; a CLI that died in this run has its own.
+      admit: (episode, work, advisory) => outbox.admitWorkingRecovery(episode, buildWorkingRecoveryPrompt(work,
+        episode.snapshot.managerBootId === this.managerBootId && episode.snapshot.reason !== "before_stop" ? "unknown_interruption" : this.workingRecoveryCause, advisory), advisory),
       log: (episode, outcome, reason, sessions) => {
         const requestedAction = this.workingRecoveryCause === "unknown_interruption" ? null : this.workingRecoveryCause;
         this.logger.info({ name: episode.instance, episode: episode.key, outcome, reason, ...sessions,
@@ -2795,6 +2801,30 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       catch { this.logger.warn("Working recovery deferred: prerequisites or durable store unavailable"); }
     }, 1_000);
     this.workingRecoveryTimer.unref?.();
+  }
+  /** M-5325: does another agent run the same CLI in the same folder? "The latest conversation here" may then be its own. */
+  private sharesConversationFolder(name: string): boolean {
+    const place = (n: string): string | null => {
+      const config = this.daemons.get(n)?.getConfigSnapshot?.() ?? this.fleetConfig?.instances[n];
+      if (!config?.working_directory) return null;
+      let dir = resolvePath(config.working_directory);
+      try { dir = realpathSync(dir); } catch { /* compare it as written */ }
+      return `${config.backend ?? this.fleetConfig?.defaults?.backend ?? "claude-code"}\n${dir}`;
+    };
+    const own = place(name);
+    if (!own) return true;
+    const names = new Set([...Object.keys(this.fleetConfig?.instances ?? {}), ...this.daemons.keys(), ...(this.classicChannels?.getAll() ?? []).map(room => room.instanceName)]);
+    return [...names].some(other => other !== name && place(other) === own);
+  }
+  /**
+   * M-5325: is this agent still on an outside request, as the stores have it (a restart loses what was only in memory)?
+   * null: unreadable. Its retained contact origin is not asked: it is on disk, a prompt neither clears nor changes it, and
+   * it holds the agent's calls as before. Two people talking to one agent would otherwise leave it idle for ever.
+   */
+  private heldToOutsideRequest(name: string): boolean | null {
+    try {
+      return this.classicContactRestricted(name) || this.hubContactRestricted(name) || this.deliveryOutbox?.heldRequestContext(name) === true;
+    } catch { return null; }
   }
   private recoveryDeliveryEligible(row: OutboxDelivery, writing = false): boolean {
     if (row.kind !== WORKING_RECOVERY_KIND) return true;
@@ -4466,7 +4496,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const text = t(`hub_fleet_update.${n.state}`, n.hubName, n.requestedBy, n.version, n.currentVersion ?? "");
     const prior = store.view().items.some(i => i.hubUpdate?.requestId === n.requestId && i.hubUpdate.state === n.state);
     const notice = store.addDurable({ kind: "update", text, hubUpdate: n }); if (!notice) return false;
-    this.emitSseEvent("notice", { notice, unread: store.unread() });
+    this.emitSseEvent("notice", { notice, unread: store.unread(), rev: store.revision() });
     if (!prior && !this.webOnlyPromptPlace()) void this.postHubUpdateChat(n, text).catch(() => this.logger.warn("Hub update owner chat notice could not be posted"));
     return true;
   }
@@ -7127,7 +7157,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // And on a chat fleet always the shared web Notices — persisted, shown to every admin of the dashboard: a chat send reports a
     // dispatch, not a delivery, and may fail afterwards or never reach an admin of another connection.
     const store = this.webNoticeStore(), note = store?.add({ kind: "fleet", text: stripPlaceRefs(text) });
-    if (note && store) this.emitSseEvent("notice", { notice: note, unread: store.unread() });
+    if (note && store) this.emitSseEvent("notice", { notice: note, unread: store.unread(), rev: store.revision() });
     else this.logger.warn({ id }, "A security Notice could not be announced on the dashboard");
   }
   /** Who an authenticator action is named after in its Notice. */
@@ -10679,7 +10709,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       const entry = outbox.observeWorkingState(name, { version: 1, reason, observedAt: Date.now(), observation,
         lastActivityAt: this.lastActivity.get(name) ?? null, references, totalReferences, unavailable });
       if (!entry) return;
-      if (reason === "cancelled") outbox.workingRecovery.cancel(name, observation.configuration, observation.sessionId);
+      if (reason === "cancelled") outbox.workingRecovery.cancel(name, entry.current.observation);
+      if (daemon.recoveryWorkedAndIdle?.()) outbox.workingRecovery.releaseUncertain(name);
       if (entry.prior) outbox.workingRecovery.discover(name, entry.prior, this.workingRecoveryGroup);
       const state = entry.current.observation.executionState ?? "unknown";
       const counts = { tasks: entry.current.references.filter(r => r.kind === "task").length,
@@ -11537,6 +11568,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (this.reloadPending) this.scheduleReconcile();
     void this.sweepOrphanedCancelButtons();
     void this.parkedNotices.sweep().catch(err => this.logger.warn({ err }, "Parked-dialog notice sweep failed"));
+    if (existsSync(join(this.dataDir, STARTUP_RETRY_NOTICE_LEDGER_FILE))) void this.startupRetryStore.sweep().catch(err => this.logger.warn({ err }, "Startup-retry notice sweep failed"));
   }
 
   /**
@@ -15434,6 +15466,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (!pending) return;
     clearTimeout(pending.timer);
     this.startupRetries.delete(name);
+    this.settleStartupRetryNotice(name);
     this.logger.info({ name }, "Pending automatic startup retry cancelled");
   }
 
@@ -15592,6 +15625,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   private async runStartupRetry(name: string, attempt: number): Promise<void> {
+    try { await this.attemptStartupRetry(name, attempt); }
+    finally { this.settleStartupRetryNotice(name); }
+  }
+
+  private async attemptStartupRetry(name: string, attempt: number): Promise<void> {
     this.startupRetries.delete(name);
     if (this.shuttingDown) return;
     if (this.sessionOomStopped(name)) return;
@@ -15891,16 +15929,77 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       if (!entry) return;
       const list = entry.names.join(", ");
       if (kind === "scheduled") {
-        let text = t("fleet.startup_retry_scheduled", entry.names.length, list, this.formatStormDelay(entry.delayMs));
-        const downBackends = [...new Set(entry.names.map(n => this.backendNameOf(n)))].filter(b => this.backendOutage.isActive(b));
-        if (downBackends.length) text += `\n${t("fleet.startup_retry_outage", downBackends.join(", "))}`;
-        this.notifyFleetError(text);
+        const outageOf = new Map(entry.names.map(n => [n, this.backendNameOf(n)] as const).filter(([, b]) => this.backendOutage.isActive(b)));
+        // M-5355: only the agents a retry is still coming for (a person may have stopped one within the second).
+        this.startupRetryLive.post(entry.names.filter(n => this.startupRetries.has(n) || this.startupRetriesRunning.has(n)), { delayMs: entry.delayMs, outageOf });
       } else {
         this.notifyFleetError(t("fleet.startup_retry_gave_up", entry.names.length, list));
+        for (const n of entry.names) this.settleStartupRetryNotice(n);   // that message names them now
       }
     }, FleetManager.STARTUP_RETRY_NOTICE_AGGREGATE_MS);
     timer.unref?.();
     this.startupRetryNotices.set(kind, { names: [name], delayMs, timer });
+  }
+
+  /** M-5355: `name` leaves the "failed to start, retrying" notice, unless a retry is still coming or the final "gave up" is about to say it. */
+  private settleStartupRetryNotice(name: string): void {
+    if (this.shuttingDown || this.startupRetries.has(name) || this.startupRetriesRunning.has(name)) return;
+    if (this.startupRetryNotices.get("gave_up")?.names.includes(name)) return;
+    this.startupRetryLive?.settle(name, this.daemons.has(name));
+  }
+
+  private readonly startupRetryLive = new StartupRetryNotices({
+    store: () => this.startupRetryStore,
+    text: (names, { delayMs, outageOf }) => {
+      const down = [...new Set(names.flatMap(n => outageOf.get(n) ?? []))];
+      return t("fleet.startup_retry_scheduled", names.length, names.join(", "), this.formatStormDelay(delayMs))
+        + (down.length ? `\n${t("fleet.startup_retry_outage", down.join(", "))}` : "");
+    },
+    coalesceMs: FleetManager.STARTUP_RETRY_NOTICE_AGGREGATE_MS,
+    warn: (err, message) => this.logger.warn({ err }, message),
+  });
+
+  private startupRetryNoticeStore: ParkedNotices | null = null;
+  private get startupRetryStore(): ParkedNotices {
+    if (!this.shuttingDown && this.startupRetryNoticeStore?.retired()) this.startupRetryNoticeStore = null;
+    return this.startupRetryNoticeStore ??= new ParkedNotices({
+      file: join(this.dataDir, STARTUP_RETRY_NOTICE_LEDGER_FILE),
+      logger: this.logger, label: "Startup-retry",
+      post: (_key, _place, text) => this.postStartupRetryNotice(text),
+      adapterFor: id => id === WEB_NOTICE_PLACE ? this.webNoticePlace() : this.noticeAdapter(id),
+      resolvedText: row => row.recovered ? t("fleet.startup_retry_resolved") : null,   // given up, stopped or left by the last run: never "resolved"
+      render: (row, text) => row.adapterId === WEB_NOTICE_PLACE ? stripPlaceRefs(text) : this.renderPlaces(row.adapterId, text).text,
+    });
+  }
+
+  /** Where notifyFleetError would post, handing back what is needed to change it: General (or the fleet's notice channel), or a web-only fleet's Notices. */
+  private async postStartupRetryNotice(text: string): ReturnType<ParkedNoticeDeps["post"]> {
+    if (this.webOnlyPromptPlace()) {
+      const store = this.webNoticeStore();
+      if (!store) return null;
+      const notice = store.add({ kind: "fleet", text: stripPlaceRefs(text) });
+      this.emitSseEvent("notice", { notice, unread: store.unread(), rev: store.revision() });
+      return { adapterId: WEB_NOTICE_PLACE, chatId: "notices", messageId: String(notice.id) };
+    }
+    const general = Object.values(this.fleetConfig?.instances ?? {}).find(config => config.general_topic === true);
+    if (general && isNativeExecInstance(general)) { this.notifyFleetError(text, { throttle: false }); return null; }   // a passing line on an open page: nothing is kept to take back
+    const posted = await this.postParkedNotice("", "general", text);
+    if (posted) this.logger.info({ notice: noticePreview(text) }, "Fleet notice delivered");
+    else this.logger.warn({ text: stripPlaceRefs(text) }, "Startup-retry notice could not be delivered (no adapter or no target yet)");
+    return posted;
+  }
+
+  /** The web-only fleet's Notices, edited and deleted like a chat message (ParkedNotices uses nothing else of an adapter). */
+  private webNoticePlace(): Pick<ChannelAdapter, "editMessage" | "deleteMessage"> {
+    const change = (data: (store: WebNotices) => object | null) => {
+      const store = this.webNoticeStore();
+      const event = store && data(store);
+      if (event) this.emitSseEvent("notice", { ...event, unread: store!.unread(), rev: store!.revision() });
+    };
+    return {
+      editMessage: async (_chat, id, text) => change(store => { const notice = store.reword(Number(id), text); return notice && { notice, changed: true }; }),
+      deleteMessage: async (_chat, id) => change(store => store.remove(Number(id)) ? { removed: Number(id) } : null),
+    };
   }
 
   private runnableStartupCount(fleet: FleetConfig, includeClassic: boolean): number {
@@ -16033,6 +16132,25 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     })().finally(() => { if (this.stopsInFlight.get(name) === run) this.stopsInFlight.delete(name); });
     this.stopsInFlight.set(name, run);
     return run;
+  }
+
+  /**
+   * M-5325 (leader): a person's own Stop (dashboard, `agend fleet stop <agent>`, the stop_instance tool). Unlike a restart,
+   * an update or a crash it interrupts nothing: started again, the agent is not told to continue.
+   */
+  async stopInstanceByPerson(name: string): Promise<{ backgroundWorkEnded: boolean }> {
+    this.observeWorkingState(name, "before_stop");
+    this.noteStoppedByPerson(name);                  // before the CLI is touched, so a fleet that dies meanwhile knows it too
+    try { return await this.stopInstance(name); }
+    finally { this.noteStoppedByPerson(name); }      // and what the stop itself recorded
+  }
+  /** M-5325: a person stopped or paused `name`: neither the prompt, nor one already queued, nor #1209's continuation follows. */
+  noteStoppedByPerson(name: string): void {
+    clearInFlightTurnMarker(this.getInstanceDir(name));
+    try {
+      const queued = this.deliveryOutbox?.workingRecovery.stoppedByPerson(name);
+      if (queued) this.deliveryOutbox?.withdrawWorkingRecovery(queued, "a person stopped the agent");
+    } catch (err) { this.logger.warn({ err, name }, "Could not record that a person stopped this agent"); }
   }
 
   /** Restart a single instance, reloading fleet.yaml first to pick up config changes. */
@@ -26174,7 +26292,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (!store) return false;
     const known = instance !== undefined && Object.hasOwn(this.fleetConfig?.instances ?? {}, instance) ? instance : undefined;
     const notice = store.add({ kind, text: stripPlaceRefs(text), ...(known ? { instance: known } : {}), ...(card ? { card } : {}) });
-    this.emitSseEvent("notice", { notice, unread: store.unread() });
+    this.emitSseEvent("notice", { notice, unread: store.unread(), rev: store.revision() });
     return true;
   }
 
@@ -26185,7 +26303,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const known = instance !== undefined && Object.hasOwn(this.fleetConfig?.instances ?? {}, instance) ? instance : undefined;
     const notice = store?.addDurable({ kind, text: stripPlaceRefs(text), ...(known ? { instance: known } : {}) }) ?? null;
     if (!notice) return false;
-    this.emitSseEvent("notice", { notice, unread: store!.unread() });
+    this.emitSseEvent("notice", { notice, unread: store!.unread(), rev: store!.revision() });
     return true;
   }
 
@@ -26278,6 +26396,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   // ── Parked-dialog notices (#2897) ──
 
+  /** The adapter that posted a notice, by its world id; undefined when that world is gone. */
+  private noticeAdapter(adapterId: string): ChannelAdapter | undefined {
+    return this.worlds.get(adapterId)?.adapter ?? (adapterId === this.getPrimaryAdapterId() ? this.adapter ?? undefined : undefined);
+  }
+
   private parkedNoticesStore: ParkedNotices | null = null;
   private get parkedNotices(): ParkedNotices {
     if (!this.shuttingDown && this.parkedNoticesStore?.retired()) this.parkedNoticesStore = null;
@@ -26285,8 +26408,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       file: join(this.dataDir, PARKED_NOTICE_LEDGER_FILE),
       logger: this.logger,
       post: (instanceName, place, text) => this.postParkedNotice(instanceName, place, text),
-      adapterFor: adapterId => this.worlds.get(adapterId)?.adapter
-        ?? (adapterId === this.getPrimaryAdapterId() ? this.adapter ?? undefined : undefined),
+      adapterFor: adapterId => this.noticeAdapter(adapterId),
       resolvedText: () => t("fleet.dialog_parked_resolved"),
       // A ClassicBot room names places as plain text (#1990), as its post did.
       render: (row, text) => row.place === "topic" && this.classicChannels?.getChannelIdByInstance(row.instanceName) === row.chatId
@@ -36776,6 +36898,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     this.missingBinaryNotices?.clear();
     for (const pending of this.startupRetryNotices.values()) clearTimeout(pending.timer);
     this.startupRetryNotices.clear();
+    this.startupRetryLive?.dispose();
     // S-352 F12: the other two notice batches and both update timers, so nothing posts or polls after shutdown.
     for (const pending of this.unsupportedCliNotices?.values() ?? []) clearTimeout(pending.timer);
     this.unsupportedCliNotices?.clear();
@@ -36904,6 +37027,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // An unconfirmed ledger never prevents the rest of the Fleet's teardown.
     await this.parkedNoticesStore?.dispose().catch(err => {
       this.logger.warn({ err }, "Parked-dialog notice shutdown is unconfirmed; continuing fleet teardown");
+    });
+    await this.startupRetryNoticeStore?.dispose().catch(err => {
+      this.logger.warn({ err }, "Startup-retry notice shutdown is unconfirmed; continuing fleet teardown");
     });
 
     // Close IPC clients in parallel — serial close over a large fleet adds
@@ -38978,6 +39104,22 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (this.fleetConfig?.channels?.length || this.fleetConfig?.channel) await this.notifyInstancesRestarted(place?.chatId ?? "", ended);
   }
 
+  /**
+   * M-5325: may the restart notice tell this agent to continue? Not when it was cut off on a Hub, guest or restricted-room
+   * request (or AgEnD can't tell), and not when something has already told it. A yes leaves the interruption's receipt first.
+   */
+  private mayTellToContinue(name: string, daemon: InstanceRunner | undefined): boolean {
+    if (this.heldToOutsideRequest(name) !== false) return false;
+    const outbox = this.deliveryOutbox;
+    if (!outbox || !daemon) return true;
+    try {
+      if (outbox.workingRecovery.cutOff(name, daemon.bootId).cut.some(c => c.snapshot.observation.workOrigin !== "open")) return false;
+      if (outbox.settleInterruptedWork(name, daemon.bootId, "restart_notice") === "already") return false;
+      daemon.noteLegacyRestartReminder?.();
+      return true;
+    } catch { return false; }
+  }
+
   /** Tell each agent's own topic, on its own connection and group (M-5200: a topic id means nothing in another channel's group). The agents' reminder goes either way. */
   private async notifyInstancesRestarted(primaryChatId: string, ended: () => boolean = () => false): Promise<void> {
     // Notify each instance's channel — staggered to avoid rate limit storm
@@ -38995,7 +39137,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         const isNewSession = daemon?.isNewSession ?? false;
         const msg = isNewSession
           ? "Fleet restart complete. Configuration changed — starting fresh session."
-          : "Fleet restart complete. Continue from where you left off.";
+          : this.mayTellToContinue(name, daemon) ? "Fleet restart complete. Continue from where you left off." : "Fleet restart complete.";
 
         // Its own connection, once ready: getAdapterForInstance falls back to the primary one, and a world is registered before its login.
         const own = this.getInstanceAdapterId(name), chatId = this.getGroupIdForInstance(name);
@@ -39007,7 +39149,6 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
         const ipc = this.instanceIpcClients.get(name);
         if (ipc?.connected) {
-          daemon?.noteLegacyRestartReminder?.();
           ipc.send({
             type: "fleet_inbound",
             content: msg,
@@ -40389,7 +40530,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
             // in-memory daemon and stops just this instance. (Doing this from a
             // detached CLI FleetManager would read the shared daemon.pid — the
             // fleet's own pid — and kill the whole fleet.)
-            await this.stopInstance(name);
+            await this.stopInstanceByPerson(name);
             this.logger.info({ name }, "Instance stopped");
             this.markStatusDirty();
             res.writeHead(200);
@@ -40874,7 +41015,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       // shown here rather than in chat). null when normal, unknown or advisory.
       host_memory: this.hostMemoryIndicator(),
       // #2910 D2: a web-only fleet's newest Notice — a polling page (no SSE `notice`) reads the list again when it moves.
-      ...(this.hasWebNotices() ? { notices_newest: this.webNoticeStore()?.newest() ?? 0 } : {}),
+      // M-5355: and its change number, for one reworded or taken back.
+      ...(this.hasWebNotices() ? { notices_newest: this.webNoticeStore()?.newest() ?? 0, notices_rev: this.webNoticeStore()?.revision() ?? 0 } : {}),
       // alpha.2 (M-2300, #2997 review): agents' requests changed — the owner's page reads GET /ui/agent-proposals again.
       // M-4326: every fleet — a chat fleet's web-verified admin decides agents' requests in Needs you too.
       agent_proposals_rev: this.agentProposalsRev,
