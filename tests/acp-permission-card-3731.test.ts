@@ -221,12 +221,27 @@ describe("the card's text", () => {
     const h = await setup("web");
     await eachShape(h, () => h.posted.length, () => JSON.stringify(h.fm.listWebPrompts()) + JSON.stringify(h.posted.at(-1)));
   }, 30000);
-  it("the mysql password rule leaves ordinary -p flags alone and covers quoted spaces and leading dashes", () => {
+  it("the mysql password rule leaves ordinary -p flags alone and covers quoted, escaped, and long-line forms", () => {
     for (const plain of ["mkdir -p build/out", "ssh -p 8080 host", "gcc -pthread a.c", "mysql -P3306 -u root -p shop", "echo mysql; mkdir -p x"]) expect(maskSecrets(plain)).toBe(plain);
     expect(maskSecrets("mysqldump -h db -uadmin -pS3cr3t! app")).toBe("mysqldump -h db -uadmin -p[REDACTED] app");
     expect(maskSecrets("mysql -u root -p'my secret pw' shop")).toBe("mysql -u root -p[REDACTED] shop");
     expect(maskSecrets('mysql -u root -p"my secret pw" shop')).toBe("mysql -u root -p[REDACTED] shop");
     expect(maskSecrets("mysql -u root -p-leadingDash9 shop")).toBe("mysql -u root -p[REDACTED] shop");
+    // Shell quoting and escape hardening: mixed/adjacent quotes, escaped quotes, escaped spaces, ANSI-C quoting, unclosed quotes.
+    expect(maskSecrets('mysql -u root -p"my \\"quoted\\" pw" shop')).toBe("mysql -u root -p[REDACTED] shop");
+    expect(maskSecrets("mysql -u root -p'a'\\''b c' shop")).toBe("mysql -u root -p[REDACTED] shop");
+    expect(maskSecrets('mysql -u root -pprefix"a b"suffix shop')).toBe("mysql -u root -p[REDACTED] shop");
+    expect(maskSecrets("mysql -u root -pfoo\\ bar\\ baz shop")).toBe("mysql -u root -p[REDACTED] shop");
+    expect(maskSecrets("mysql -u root -p$'a\\'b c' shop")).toBe("mysql -u root -p[REDACTED] shop");
+    expect(maskSecrets("mysql -u root -p'unclosed secret with spaces")).toBe("mysql -u root -p[REDACTED]");
+    expect(maskSecrets('mysql -u root -p"a;b" ; echo ok')).toBe("mysql -u root -p[REDACTED] ; echo ok");
+    // Work bound: only the first 2,000 characters of a line are scanned (masks early values quickly; ignores past 2,000 chars).
+    const earlyOnLong = `mysql -u root -pEarlyPw99 ${"a ".repeat(25_000)}`;
+    const maskedEarly = maskSecrets(earlyOnLong);
+    expect(maskedEarly.startsWith("mysql -u root -p[REDACTED] a ")).toBe(true);
+    expect(maskedEarly).not.toContain("EarlyPw99");
+    const pastLimit = `mysql ${"a ".repeat(1500)}-pPast2000Pw shop`;
+    expect(maskSecrets(pastLimit)).toBe(pastLimit);
   });
   it("a terminal card keeps its own closing line", () => {
     const card = { kind: "question", identity: "i", title: "Q", question: "q", page: "options", options: [{ n: 1, title: "Yes", recommended: false, description: null }], freeText: false, cursor: null, typed: null, rowWidth: 0, noSkip: true } as any;
