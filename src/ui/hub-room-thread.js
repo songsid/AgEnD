@@ -1561,7 +1561,9 @@ export function hubOutboxesForTests() { return outboxes; }
 /** Carbon on #5287: a chat removed from the list (panel-hub.js removeChat) — its unsent files go (never a held reload). */
 export function forgetHubRoomFiles(key) { outboxes.get(key)?.setFiles([]); }
 function hubOutbox(key) { let o = outboxes.get(key); if (!o) { o = makeOutbox(key); outboxes.set(key, o); } return o; }
-const outImage = (f) => (/^image\//.test(String(f.mime || f.file?.type || "")) ? (f.preview || f.url) : undefined);
+// #5845: only what the Hub shows as a picture once it is stored (hubFileAttachment); any other image type is a download there.
+const HUB_PICTURE = /^image\/(?:png|jpeg|gif|webp)$/;
+const outImage = (f) => (HUB_PICTURE.test(String(f.mime || f.file?.type || "")) ? (f.preview || f.url) : undefined);
 /**
  * One file of a bubble moved on — only by the upload attempt that owns it now (Prism on #5159): an attempt the bubble
  * gave up on (stalled, replaced by Retry's) can no longer write its late progress, file or refusal over the current one.
@@ -1855,7 +1857,7 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
   // their upload bars; a failed one offers Retry (the same post key: never stored twice), Put back and Delete.
   const outTake = (clientId) => outbox.take(clientId);
   const outFile = (f) => {
-    const preview = !f.url && f.file && /^image\//.test(String(f.file.type || "")) && globalThis.URL?.createObjectURL ? globalThis.URL.createObjectURL(f.file) : undefined;
+    const preview = !f.url && f.file && HUB_PICTURE.test(String(f.file.type || "")) && globalThis.URL?.createObjectURL ? globalThis.URL.createObjectURL(f.file) : undefined;
     const x = { key: f.key, name: f.name, size: f.size || 0, mime: f.mime, file: f.file, id: f.id || null, hubUrl: f.url, preview, loaded: f.loaded || 0,
       total: f.total || f.size || 0, state: f.state === "ready" ? "done" : f.state === "failed" ? "failed" : "uploading", ...(f.text ? { text: f.text } : {}) };
     return { ...x, url: outImage(x) };

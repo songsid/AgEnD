@@ -95,9 +95,9 @@ const sendBtn = (pg: AppPage) => fire(pg.root.querySelector(".hub-room-page #sen
 const bubble = (pg: AppPage) => pg.root.querySelector(".hub-room-page .thread .msg.out") as any;
 const act = (pg: AppPage, a: string) => fire(bubble(pg).querySelector(`[data-act="${a}"]`), "click");
 const chips = (pg: AppPage) => [...pg.root.querySelectorAll(".hub-room-page .hub-pending-files .file-chip")].map((c: any) => c.getAttribute("data-state"));
-const choose = (pg: AppPage, n = 1) => {
+const choose = (pg: AppPage, n = 1, type = "image/png") => {
   const input = pg.root.querySelector('.hub-room-page input[type="file"]') as any;
-  Object.defineProperty(input, "files", { value: Array.from({ length: n }, (_, i) => new File([new Uint8Array(1024)], `plan-${i}.png`, { type: "image/png" })), configurable: true });
+  Object.defineProperty(input, "files", { value: Array.from({ length: n }, (_, i) => new File([new Uint8Array(1024)], `plan-${i}.${type === "image/png" ? "png" : "bin"}`, { type })), configurable: true });
   fire(input, "change");
 };
 const attach = async (pg: AppPage, n = 1) => { choose(pg, n); await until(() => chips(pg).length >= n && chips(pg).every((c) => c === "ready")); };
@@ -283,6 +283,23 @@ describe("M-4396: the Hub's sending bubble", () => {
       await until(() => !bubble(pg));
       expect(freed).toEqual(made);
     } finally { g.URL.createObjectURL = real.create; g.URL.revokeObjectURL = real.revoke; }
+  });
+
+  it.each([["image/png", 1], ["image/jpeg", 1], ["image/gif", 1], ["image/webp", 1], ["image/svg+xml", 0], ["image/bmp", 0], ["image/avif", 0], ["image/x-icon", 0], ["image/tiff", 0], ["image/heic", 0]])(
+    "#5845: %s sent while it uploads is drawn from the file itself %i time(s): only the types the Hub shows as pictures", async (type_, count) => {
+    const made: string[] = [], real = g.URL.createObjectURL;
+    g.URL.createObjectURL = () => { const u = `blob:preview-${made.length}`; made.push(u); return u; };
+    try {
+      const { pg, releaseUploads } = await roomPage("room-weekly", 0, { holdUploads: true });
+      choose(pg, 1, type_);
+      await until(() => chips(pg).includes("uploading"));
+      await type(msgIn(pg), "A file");
+      sendBtn(pg);
+      await until(() => !!bubble(pg));
+      expect(made).toHaveLength(count); expect(bubble(pg).innerHTML.includes("blob:")).toBe(count === 1);
+      releaseUploads();
+      await until(() => !bubble(pg));
+    } finally { g.URL.createObjectURL = real; }
   });
 
   it("a session boundary drops the room's sends: one still uploading never posts, and its bubble goes", async () => {
