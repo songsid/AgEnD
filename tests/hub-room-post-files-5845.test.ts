@@ -76,9 +76,9 @@ it("the Hub binds only this Fleet's own complete files, and a refused one undoes
   const w = await world(), link = w.postLink(), id = randomUUID(), bytes = Buffer.from("not a picture");
   const raw = (ref: object) => link.post({ exposureId: w.exposureId, room: w.roomId, text: "raw", idempotencyKey: randomUUID(), attachments: [ref as never] });
   const ref = { id, name: "a.txt", size: bytes.length, mime: "text/plain", sha256: sha256(bytes) };
-  await expect(raw(ref)).rejects.toThrow();                                               // never sent
+  expect(await raw(ref)).toMatchObject({ ok: false });                                          // never sent
   await link.putFile!({ id, offset: 0, total: bytes.length, sha256: ref.sha256, data: bytes.toString("base64") });
-  await expect(raw({ ...ref, name: "a.png", mime: "image/png" })).rejects.toThrow();      // not the image its name says
+  expect(await raw({ ...ref, name: "a.png", mime: "image/png" })).toMatchObject({ ok: false });      // not the image its name says
   expect(await w.agentPosts()).toEqual([]);
   expect(await raw(ref)).toMatchObject({ ok: true });
 }, 40_000);

@@ -43,7 +43,8 @@ export async function roomLinkWorld(opts: { ports: { next(): Promise<number>; cl
   const sql = (tx: HubTx) => { const d = live.get(tx); if (!d) throw new Error("tx is not running"); return d; };
   const reads: string[] = [];
   const audit = { append(_tx: HubTx, r: { action: string; reasonCode?: string }) { if (r.action === "file.transfer") reads.push(r.reasonCode ?? ""); }, async read() { return []; }, async readContent(): Promise<never> { throw new Error("n/a"); } };
-  const content = { put(tx: HubTx, p: { question?: string; answer?: string }) { sql(tx); const ref = randomBytes(16).toString("hex"); contents.set(ref, p); return ref; }, get: (ref: string) => contents.get(ref) };
+  const content = { put(tx: HubTx, p: { question?: string; answer?: string }) { sql(tx); const ref = randomBytes(16).toString("hex"); contents.set(ref, p); return ref; }, get: (ref: string) => contents.get(ref),
+    removeMessage(tx: HubTx, _messageId: string, refs: readonly string[]) { sql(tx); for (const ref of refs) contents.delete(ref); } };
   let floor = 0, enabled = true, server!: HubServer; cleanup.push(() => { enabled = false; });
   const store = new HubTransportStore(db, { floor: { read: () => floor, raise: n => { floor = n; } }, appendAudit: () => {} }); store.initialize();
   const people = new Map<string, PersonKey>();
