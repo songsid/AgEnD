@@ -62,7 +62,7 @@ describe("#5830: Refresh leaves the accounts as they were", () => {
   it("only the account that differs says so, with its details closed", async () => {
     await mount("en", true, three());
     await refreshAll([login(1), login(2, { status: "error", metrics: [], error: "Sign in again." }, { result: "failed", reason: "expired" }), login(3)]);
-    expect(all(".u-read-details")).toHaveLength(1); expect(all(".u-read-details")[0].hasAttribute("open")).toBe(false);
+    expect(all(".u-read-details")).toHaveLength(1); expect(all(".u-read-details")[0].open).toBe(false);
     expect(all(".u-read-details")[0].textContent).toContain("Sign in again.");
   });
   it("the shared line goes after six seconds", async () => {
@@ -77,6 +77,6 @@ describe("#5830: Refresh leaves the accounts as they were", () => {
     await mount("en", true, three());
     (globalThis as any).fetch = async () => ({ ok: true, json: async () => ({ providers: [login(1, {}, wait(26))], retryAfterSec: 26 }) });
     fire(all(".u-account-refresh")[0], "click"); await settle(20);
-    expect(all(".u-read-details")).toHaveLength(1); expect(all(".u-read-details")[0].hasAttribute("open")).toBe(true); expect(shared()).toEqual([]);
+    expect(all(".u-read-details")).toHaveLength(1); expect(all(".u-read-details")[0].open).toBe(true); expect(shared()).toEqual([]);
   });
 });
