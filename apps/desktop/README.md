@@ -224,6 +224,7 @@ browser runs as the person, and the protocol that drives it controls everything 
 
 ```sh
 npm ci            # in this folder; Electron 45.8.2 is pinned
+node node_modules/electron/install.js   # fetches Electron's program; electron@45 no longer does that at install
 npm run build
 npm test          # unit tests, no Electron and no fleet
 ```
