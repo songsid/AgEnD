@@ -73,3 +73,63 @@ it("a pane that is alive on recheck is monitored again without an exit or respaw
   expect(r.ended).not.toHaveBeenCalled(); expect(r.kill).not.toHaveBeenCalled(); expect(r.d.spawnClaudeWindow).not.toHaveBeenCalled();
   expect(r.d.healthCheckTimer).not.toBeNull();
 });
+
+// #5867: pipe-pane belongs to the window. Exercise the real health tick and
+// log attachment, replacing only the dead window and the physical launch.
+async function crash(opts: { fresh?: boolean; conflict?: boolean; lightweight?: boolean; firstFailed?: boolean; spawnFailed?: boolean; attachFailed?: boolean } = {}) {
+  const { d, read, logger } = rig();
+  d.config.restart_policy.max_retries = 1;
+  d.config.lightweight = !!opts.lightweight;
+  d.paneHost = { listWindows: async () => [] };
+  d.checkpointSessionId = vi.fn();
+  d.resetTranscriptBeforeAdmission = async () => true;
+  d.writeRotationSnapshot = vi.fn();
+  d.injectSnapshotMessage = vi.fn();
+  d.reconcileQueuedHandoffs = async () => {};
+  read.mockResolvedValue("1 7 1234\n");
+  if (opts.conflict) d.tmux.capturePaneWithHistory.mockResolvedValue("Session is currently running");
+  const oldPipe = vi.spyOn(d.tmux, "pipeOutput").mockResolvedValue(undefined);
+  if (opts.firstFailed) {
+    oldPipe.mockRejectedValueOnce(new Error("dead before attach"));
+    await d.attachPipePaneLog();
+    expect(logger.warn).toHaveBeenCalledWith(expect.anything(), expect.stringContaining("Failed to attach pipe-pane"));
+  }
+  const pipe = vi.fn(async (_path: string) => {});
+  if (opts.attachFailed) pipe.mockRejectedValueOnce(new Error("pipe unavailable"));
+  const recovered = vi.fn();
+  d.on("crash_respawn", recovered);
+  d.spawnClaudeWindow.mockImplementation(async () => {
+    if (opts.spawnFailed) throw new Error("launch failed");
+    d.tmux = { getWindowId: () => "@2", pipeOutput: pipe, getPaneStatus: async () => ({ alive: true }) };
+    return !opts.fresh;
+  });
+  d.startHealthCheck();
+  await vi.advanceTimersByTimeAsync(opts.conflict ? 2025 : 1025);
+  expect(d.spawnClaudeWindow).toHaveBeenCalledOnce();
+  expect(oldPipe).toHaveBeenCalledTimes(opts.firstFailed ? 1 : 0);
+  return { d, pipe, recovered, logger };
+}
+
+it.each([{}, { fresh: true }, { firstFailed: true }, { conflict: true, fresh: true }])(
+  "reattaches output.log to the replacement before announcing recovery %j", async opts => {
+    const { d, pipe, recovered } = await crash(opts);
+    expect(recovered).toHaveBeenCalledOnce();
+    expect(pipe.mock.calls).toEqual([[join(d.instanceDir, "output.log")]]);
+    expect(pipe.mock.invocationCallOrder[0]).toBeLessThan(recovered.mock.invocationCallOrder[0]!);
+  },
+);
+it("does not enable logging on lightweight recovery", async () => {
+  const { pipe, recovered } = await crash({ lightweight: true });
+  expect(recovered).toHaveBeenCalledOnce();
+  expect(pipe).not.toHaveBeenCalled();
+});
+it("does not attach or announce recovery when launch fails", async () => {
+  const { pipe, recovered } = await crash({ spawnFailed: true });
+  expect(recovered).not.toHaveBeenCalled();
+  expect(pipe).not.toHaveBeenCalled();
+});
+it("warns on a failed reattach without losing the recovered CLI", async () => {
+  const { logger, recovered } = await crash({ attachFailed: true });
+  expect(logger.warn).toHaveBeenCalledWith(expect.anything(), expect.stringContaining("Failed to attach pipe-pane"));
+  expect(recovered).toHaveBeenCalledOnce();
+});
