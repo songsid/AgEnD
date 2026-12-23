@@ -87,7 +87,7 @@ function rig(o: { busy?: boolean; unhealthy?: boolean; trialExits?: boolean; hel
     proveMs: 3000, log: line => appendFileSync(join(root, "updater.log"), line + "\n"),
     progress: stage => appendFileSync(join(root, "updater.log"), `stage ${stage}\n`),
   };
-  const input = { home, target: { name: "@songsid/agend", version: "2.5.1" }, prefix, service: null, cliEntry: join(pkgDir, "dist", "cli.js") };
+  const input = { home, target: { name: "@songsid/agend", version: "2.5.1" }, prefix, service: null, cliEntry: join(pkgDir, "dist", "cli.js"), manual: false };
   const version = () => (JSON.parse(readFileSync(join(pkgDir, "package.json"), "utf8")) as { version: string }).version;
   return { root, home, prefix, pkgDir, node, spawned, startFleet, events, env, input, npmCalls, version };
 }
@@ -195,6 +195,17 @@ describe("M-3770 2.5 part 7: the scratch end-to-end rig (stand-in fleets, a deta
     expect(readCurrent(r.home).state).toBe("none");
     const id = r.events().length ? out.ran && out.result.attempt.id : "";
     expect(id && readAttemptRecord(r.home, id)?.stage).toBe("abandoned");
+  });
+
+  it("M-5314: a manual update over the same busy fleet — held, installed and committed", () => {
+    const r = rig({ busy: true });
+    const old = r.startFleet("old");
+    until(() => readFleetLockRecord(r.home)?.pid === old.pid);
+    const out = runTransactionUpdate({ ...r.input, manual: true }, r.env);
+    expect(out.ran && out.result.ok, JSON.stringify(out)).toBe(true);
+    expect(r.version()).toBe("2.5.1");
+    expect(r.events()).toEqual(expect.arrayContaining(["old barrier held (manual)", "old stopped", "trial commit deliverInbox"]));
+    expect(readCurrent(r.home).state).toBe("none");
   });
 
   it("launchd-shaped (S-260's baseline): selection keeps today's updater; nothing of the transaction runs", () => {

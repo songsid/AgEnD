@@ -182,8 +182,6 @@ describe("S-312: the updater's wait", () => {
           : "Not updated to v2.5.1: the fleet isn't idle — nothing was changed.");
         expect(t("update.terminal.replaced")).toBe(zh ? "等待期間有重新啟動或其他更新接手，這次更新已取消。"
           : "Not updated: a restart or another update took over while it waited. Nothing was changed.");
-        expect(t("update.terminal.backBusy")).toBe(zh ? "Fleet 仍在忙碌，這次「退回上一版」已取消。版本維持不變。"
-          : "Not gone back: the fleet isn't idle. Nothing was changed.");
         expect(t("update.terminal.backReplaced")).toBe(zh ? "等待期間有重新啟動或其他更新接手，這次「退回上一版」已取消。"
           : "Not gone back: a restart or another update took over while it waited. Nothing was changed.");
       }
@@ -322,12 +320,14 @@ describe("S-312 F2: the update's record while it waits", () => {
   });
 });
 
-describe("S-312: agend update waits before any lock or attempt — every launch, the Go back too", () => {
+describe("S-312: agend update waits before any lock or attempt (M-5314: an idle or automatic one for idle, a manual one for a moment)", () => {
   const cli = readFileSync(join(__dirname, "..", "src", "cli.ts"), "utf8");
   it("the wait comes before runTransactionUpdate and runGoBackUpdate, and a timeout returns before either", () => {
     const tx = cli.indexOf("const r = runTransactionUpdate("), goBack = cli.indexOf("const r = runGoBackUpdate(");
-    const waits = [...cli.matchAll(/const waited = await waitForIdleFleetBeforeUpdate\((true|false)\);/g)].map(m => m.index!);
+    const waits = [...cli.matchAll(/await startManualUpdate\((true|false)\)/g)].map(m => m.index!);
     expect(waits).toHaveLength(2);
+    expect(cli.indexOf("await waitForIdleFleetBeforeUpdate(true)")).toBeGreaterThan(goBack);
+    expect(cli.indexOf("await waitForIdleFleetBeforeUpdate(true)")).toBeLessThan(cli.indexOf("markUpdateInProgress(DATA_DIR, Date.now(), process.pid, { writerBound: true });"));
     expect(waits.some(i => i < goBack && goBack - i < 800)).toBe(true);
     expect(waits.some(i => i < tx && tx - i < 2500)).toBe(true);
     // F2: the update's own "in progress" mark comes after the wait, never before it.
@@ -341,6 +341,6 @@ describe("S-312: agend update waits before any lock or attempt — every launch,
     expect(fm).toContain('["installed", "stopping", "starting"].includes(progress.stage) : isUpdateUnderway(this.dataDir);');
     expect(cli).toContain('t("update.terminal.timeout", targetVersion)');
     expect(cli).toContain('t("update.terminal.replaced")');
-    expect(cli).toContain('waited === "timeout" ? "update.terminal.backBusy" : "update.terminal.backReplaced"');
+    expect(cli).toContain('t("update.terminal.backReplaced")');
   });
 });
