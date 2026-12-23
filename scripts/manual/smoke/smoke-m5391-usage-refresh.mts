@@ -22,18 +22,21 @@ for (const c of matrix("desk-light-en,phone-dark-zh-TW")) for (const away of [fa
     let hold: Promise<void> | null = null, release = () => {};
     await page.route("**/api/ai-usage*", async (r: any) => { const pressed = r.request().url().includes("force=1"); if (pressed && hold) await hold; await r.fulfill({ json: snapshot(pressed) }).catch(() => {}); });
     await page.setViewportSize(c.device === "phone" ? { width: 360, height: 640 } : { width: 1366, height: 560 });
-    await page.reload(); await page.locator("button.hd-usage:visible").first().click();
+    await page.reload();
+    // A desk's header has the button; a phone's chat has it in the ⋯ sheet.
+    if (c.device === "phone") { await page.locator(".chat-sheet-more:visible").click({ timeout: 10000 }); await page.locator("dialog[open]").getByRole("button", { name: c.lang === "zh-TW" ? "用量" : "Usage", exact: true }).click({ timeout: 10000 }); }
+    else await page.locator("button.hd-usage:visible").first().click({ timeout: 10000 });
     const button = page.locator(".u-foot button:visible").last(); await button.scrollIntoViewIfNeeded(); await page.waitForTimeout(300);
     const before: any = await page.evaluate(LOOK); await page.screenshot({ path: shotPath(SMOKE, c, `${away ? "away" : "at"}-1-before`) });
     if (away) hold = new Promise<void>((r) => { release = r; });
     await button.click();
     if (away) { await page.evaluate(`(document.querySelector(".u-foot").closest(".u-rail-body, .dlg-body")).scrollTop = 0`); release(); }
-    await page.waitForFunction(`document.querySelector(".u-refresh-all")?.textContent`, null, { timeout: 8000 }); await page.waitForTimeout(200);
+    await page.waitForSelector(".u-refresh-all", { state: "attached", timeout: 8000 }); await page.waitForTimeout(200);   // the element is there only while it says something
     const after: any = await page.evaluate(LOOK); await page.screenshot({ path: shotPath(SMOKE, c, `${away ? "away" : "at"}-2-after`) });
     const reports = await csp(), ok = before.scrolls && !!after.said && after.details === 0 && !after.sideways && !errors.length && !reports.length && (away ? after.scrollTop === 0 : before.inView && after.inView);
     console.log(key, JSON.stringify({ ok, before, after, errors, csp: reports })); if (!ok) fail.push(key);
     if (!away) { await page.waitForTimeout(6300); const later: any = await page.evaluate(LOOK), gone = !later.said && later.inView; console.log(`${key}-later`, JSON.stringify({ ok: gone, later })); if (!gone) fail.push(`${key}-later`); }
-  } catch (e) { fail.push(key); console.log(key, "BROKE", String(e).split("\n")[0]); }
+  } catch (e) { fail.push(key); console.log(key, "BROKE", String(e).split("\n").slice(0, 4).join(" | ")); await page.screenshot({ path: shotPath(SMOKE, c, `${away ? "away" : "at"}-broke`) }).catch(() => {}); }
   await ctx.close();
 }
 console.log(fail.length ? `FAIL ${fail.join(", ")}` : "PASS"); await fx.close(); process.exit(fail.length ? 1 : 0);
