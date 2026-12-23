@@ -16,7 +16,7 @@ mkdirSync(join(out, "logs"), { recursive: true });
 const scratch = mkdtempSync(join(tmpdir(), "agend-desktop-")), folder = join(scratch, "agend3-test"), priv = join(scratch, "private");
 mkdirSync(priv, { recursive: true });
 const withClaude = process.env.E2E_CLAUDE !== "0";
-const made = spawnSync(process.execPath, [join(desktop, "scripts", "make-test-folder.mjs"), folder, "--port", String(port), ...(withClaude ? [] : ["--no-claude"])], { encoding: "utf8", timeout: 900_000 });
+const made = spawnSync(process.execPath, [join(desktop, "scripts", "make-test-folder.mjs"), folder, "--port", String(port), "--agent-browser", "on", ...(withClaude ? [] : ["--no-claude"])], { encoding: "utf8", timeout: 900_000 });
 writeFileSync(join(out, "logs", "make-test-folder.log"), `${made.stdout ?? ""}\n${made.stderr ?? ""}`);
 const madeFacts = (() => { try { return JSON.parse(String(made.stdout ?? "").trim().split(/\r?\n/).pop()); } catch { return null; } })();
 const home = join(folder, "data", "agend-home"), configPath = join(folder, "desktop.json");
@@ -72,6 +72,9 @@ function keepLogs() {
 }
 try {
   check("the app and AgEnD are built", existsSync(electron) && existsSync(testMain) && existsSync(cli), { electron: existsSync(electron), testMain: existsSync(testMain), cli: existsSync(cli) });
+  const headNow = spawnSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).stdout?.trim();
+  check("the folder records the commit it was made from, and it is this checkout's own", madeFacts?.commit === headNow && /^[0-9a-f]{40}$/.test(String(headNow)) && read(join(folder, "commit.txt")) === headNow && !existsSync(join(folder, "credential-names.cmd")),
+    { recorded: String(madeFacts?.commit).slice(0, 12), head: String(headNow).slice(0, 12) });
   check("the test folder was assembled by its script: settings, start-app.cmd and, with Claude Code, its sign-in and sign-out scripts", made.status === 0 && madeFacts !== null && existsSync(configPath)
     && existsSync(join(folder, "start-app.cmd")) && (!withClaude || (existsSync(join(folder, "sign-in-claude.cmd")) && existsSync(join(folder, "sign-out.cmd")))), { exit: made.status, facts: madeFacts });
   if (withClaude) {
@@ -105,14 +108,17 @@ try {
   if (process.platform === "win32" && process.env.GITHUB_ACTIONS === "true") {
     const cmd = process.env.ComSpec ?? "cmd.exe";
     if (withClaude) {
-      // sign-out.cmd: it signs out (nobody is signed in), shows the one status sentence, and looks at the names in
-      // Windows' credential store. Its `pause` gets no keyboard here and goes on.
+      // sign-out.cmd: it signs out (nobody is signed in), shows the status and whether a sign-in is left in the
+      // folder (by the presence of one file), and ends with the step that is the person's own. Windows' credential
+      // store is not looked at by anything here. Its `pause` gets no keyboard and goes on.
       const signOut = spawnSync(cmd, ["/d", "/c", join(folder, "sign-out.cmd")], { encoding: "utf8", timeout: 180_000, stdio: ["ignore", "pipe", "pipe"] });
       const said = String(signOut.stdout ?? "");
       writeFileSync(join(out, "logs", "sign-out-cmd.log"), `${said}\n${signOut.stderr ?? ""}`);
-      check("sign-out.cmd runs to its end without an account: nobody is signed in, and Windows' credential store holds no entry of Claude",
-        signOut.status === 0 && said.includes("Not signed in.") && said.includes("holds no entry of Claude.") && said.includes("This folder can be deleted now.")
-          && said.includes("尚未登入。") && said.includes("可以刪除這個資料夾了。"), { exit: signOut.status, lines: said.split(/\r?\n/).filter(Boolean).slice(0, 12) });
+      check("sign-out.cmd runs to its end without an account: nobody is signed in, no sign-in is left in the folder, and its last step is the browser",
+        signOut.status === 0 && said.includes("Not signed in.") && said.includes("No sign-in is left in the test folder.") && said.includes("Done. You can close this window. We delete the test folder.")
+          && said.includes("Last step: in the browser you used to sign in, sign out of claude.ai.") && said.includes("If it was a private window, just close it.")
+          && said.includes("尚未登入。") && said.includes("測試資料夾裡已沒有登入資料。") && said.includes("完成了，可以關閉這個視窗。測試資料夾由我們刪除。") && said.includes("最後一步：請到剛才登入時使用的瀏覽器，登出 claude.ai。")
+          && !/cmdkey|credential store|認證管理員/i.test(said), { exit: signOut.status, lines: said.split(/\r?\n/).filter(Boolean).slice(0, 12) });
     }
     // start-app.cmd: it sets the folder's environment and starts the real app (not the test main). That the app's
     // own program is running is all that is asked of it here; then it is ended. The fleet is stopped and stays so.

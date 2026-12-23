@@ -30,19 +30,12 @@ function sayStatus(state) {
 }
 
 /**
- * Windows' credential store: how many entries it has, and the names of those of Claude or Anthropic. Every other
- * name is dropped here, before anything is kept or shown: such names often hold e-mail addresses and server names.
+ * Where Claude Code keeps its sign-in when its configuration folder is this folder's: one file. Only whether it is
+ * there is asked. It is never opened, and nothing of it is printed. Windows' own credential store is not looked at
+ * at all: even a list of its names would show what is none of this program's business.
  */
-function credentialStore() {
-  const listed = spawnSync("cmdkey", ["/list"], { encoding: "utf8", timeout: 20_000, windowsHide: true });
-  if (listed.error || listed.status !== 0) return null;
-  const lines = String(listed.stdout ?? "").split(/\r?\n/).map(line => line.trim()).filter(Boolean);
-  // An entry's name stands after "Target:" (in Windows' own language; English and Chinese are known here). For the
-  // count that is enough. An entry of Claude is looked for in every line, whatever the label is called.
-  const total = lines.filter(line => /^(?:Target|目標)\s*[:：]/i.test(line)).length;
-  const claude = lines.filter(line => /claude|anthropic/i.test(line)).map(line => line.replace(/^[^:：]*[:：]\s*/, "")).sort();
-  return { total, claude };
-}
+const credentialsFile = join(data, "claude", ".credentials.json");
+
 /** The names beginning with ".claude" in the person's own profile folder: where Claude Code keeps things by default. */
 function profileNames() {
   const home = process.env.USERPROFILE || process.env.HOME || "";
@@ -57,25 +50,20 @@ if (mode === "status") {
 
 if (mode === "sign-in") {
   mkdirSync(data, { recursive: true });
-  writeFileSync(noteFile, JSON.stringify({ store: credentialStore(), profile: profileNames() }));
+  writeFileSync(noteFile, JSON.stringify({ profile: profileNames() }));
   say("接下來 Claude Code 會請你登入。這個視窗不會保存你輸入的任何內容。", "Claude Code will now ask you to sign in. Nothing you type here is kept by this window.");
-  say("登入會在這台電腦的瀏覽器開啟網頁。登出 Claude Code 並不會讓瀏覽器登出。請用無痕（私密）視窗開啟登入網址，或在結束後到瀏覽器登出。",
-    "The sign-in opens a page in this PC's browser. Signing out of Claude Code does not sign that browser out. Open the address in a private window, or sign out in the browser afterwards.");
+  say("登入會在這台電腦的瀏覽器開啟網頁。登出 Claude Code 並不會讓瀏覽器登出。建議用無痕（私密）視窗開啟登入網址。否則請在結束後到那個瀏覽器登出 claude.ai。",
+    "The sign-in opens a page in this PC's browser. Signing out of Claude Code does not sign that browser out. We recommend opening the address in a private window. Otherwise, sign out of claude.ai in that browser afterwards.");
   spawnSync(claude, ["auth", "login"], { stdio: "inherit" });
   console.log("");
   const state = signedIn();
   sayStatus(state);
-  let before = { store: null, profile: null };
+  let before = { profile: null };
   try { before = JSON.parse(readFileSync(noteFile, "utf8")); } catch { /* nothing to compare with */ }
-  const store = credentialStore();
-  if (store === null || before.store === null) say("無法查看 Windows 認證管理員。", "Windows' credential store could not be looked at.");
-  else {
-    const newClaude = store.claude.filter(name => !before.store.claude.includes(name));
-    if (newClaude.length === 0) say("Windows 認證管理員沒有新增 Claude 的項目。", "Windows' credential store has no new entry of Claude.");
-    else say(`Windows 認證管理員新增了 Claude 的項目：${newClaude.join("、")}`, `Windows' credential store has new entries of Claude: ${newClaude.join(", ")}`);
-    const others = (store.total - store.claude.length) - (before.store.total - before.store.claude.length);
-    if (others > 0) say(`另外新增了 ${others} 個其他項目（不顯示名稱）。`, `${others} other new entries appeared (their names are not shown).`);
-  }
+  // Where the sign-in is kept, by presence only.
+  const kept = existsSync(credentialsFile);
+  if (state === true && kept) say("登入資料存放在這個測試資料夾裡。", "The sign-in is stored in this test folder.");
+  else if (state === true) say("在測試資料夾裡找不到登入資料。請先不要刪除資料夾，並告訴我們。", "The sign-in was not found in the test folder. Do not delete the folder yet, and tell us.");
   const profile = profileNames();
   if (profile === null || before.profile === null) say("無法查看你的使用者資料夾。", "Your profile folder could not be looked at.");
   else {
@@ -90,19 +78,23 @@ if (mode === "sign-in") {
 spawnSync(claude, ["auth", "logout"], { stdio: "ignore", timeout: 60_000, windowsHide: true });
 const state = signedIn();
 sayStatus(state);
-const store = credentialStore();
-let clean = state === false;
-if (store === null) { say("無法查看 Windows 認證管理員。", "Windows' credential store could not be looked at."); clean = false; }
-else if (store.claude.length === 0) say("Windows 認證管理員裡沒有 Claude 的項目。", "Windows' credential store holds no entry of Claude.");
-else { say(`Windows 認證管理員裡仍有 Claude 的項目：${store.claude.join("、")}。請先不要刪除資料夾。`, `Windows' credential store still holds an entry of Claude: ${store.claude.join(", ")}. Do not delete the folder yet.`); clean = false; }
+// After the sign-out: the file is gone, or Claude Code itself says that nobody is signed in. Presence only.
+const left = existsSync(credentialsFile);
+const clean = state === false || !left;
+if (!left) say("測試資料夾裡已沒有登入資料。", "No sign-in is left in the test folder.");
+else if (state === false) say("登入資料的檔案還在測試資料夾裡，但 Claude Code 表示尚未登入。", "The sign-in's file is still in the test folder, but Claude Code says that nobody is signed in.");
+else say("登入資料還在測試資料夾裡。", "The sign-in is still in the test folder.");
 if (existsSync(noteFile)) {
   let before = { profile: null };
   try { before = JSON.parse(readFileSync(noteFile, "utf8")); } catch { /* nothing to compare with */ }
   const profile = profileNames();
-  const left = profile !== null && before.profile !== null ? profile.filter(name => !before.profile.includes(name)) : [];
-  if (left.length > 0) say(`登入後在你的使用者資料夾出現的項目還在：${left.join("、")}`, `What appeared in your profile folder at the sign-in is still there: ${left.join(", ")}`);
+  const stillThere = profile !== null && before.profile !== null ? profile.filter(name => !before.profile.includes(name)) : [];
+  if (stillThere.length > 0) say(`登入後在你的使用者資料夾出現的項目還在：${stillThere.join("、")}`, `What appeared in your profile folder at the sign-in is still there: ${stillThere.join(", ")}`);
 }
-say("提醒：如果登入時沒有使用無痕視窗，請到瀏覽器登出 Claude。", "Reminder: if you did not use a private window for the sign-in, sign out of Claude in the browser.");
-if (clean) say("可以刪除這個資料夾了。", "This folder can be deleted now.");
-else say("請先不要刪除這個資料夾。", "Do not delete this folder yet.");
+// The person does not delete the folder: that is done for them afterwards. They are told when they are done here.
+if (clean) say("完成了，可以關閉這個視窗。測試資料夾由我們刪除。", "Done. You can close this window. We delete the test folder.");
+else say("請先不要刪除這個資料夾，並告訴我們。", "Do not delete this folder yet, and tell us.");
+// The last step is the person's own, whatever happened above: this program cannot sign a browser out, and does not try.
+say("最後一步：請到剛才登入時使用的瀏覽器，登出 claude.ai。", "Last step: in the browser you used to sign in, sign out of claude.ai.");
+say("如果用的是無痕視窗，關閉它就可以了。", "If it was a private window, just close it.");
 process.exit(clean ? 0 : 1);

@@ -3,10 +3,16 @@
 // three scripts for a person to double-click: start-app.cmd, sign-in-claude.cmd, sign-out.cmd.
 //
 //   node apps/desktop/scripts/make-test-folder.mjs <folder> [--claude 2.1.355] [--no-claude] [--port 19480]
+//        [--agent-browser on]
+//
+// The agents' browsers are switched off in the folder's settings unless `--agent-browser on` is given: the panel
+// then offers nothing and the app refuses the call. The folder records the commit it was made from (commit.txt),
+// and it is made only from a checkout without uncommitted changes: what is in it is exactly that commit.
 //
 // Run from the repository's root, after both builds, with the Node that AgEnD should run on. Nothing outside
 // <folder> is written: no installer, no registry, no system setting. The scripts' PATH holds this folder and Windows
 // only, so AgEnD finds no other AI tool on the PC. To remove everything: delete the folder.
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
@@ -24,6 +30,13 @@ const port = Number(option("--port", "19480"));
 if (!Number.isInteger(port) || port < 1024 || port > 65535 || port === 19280) { console.error("the port must be a free one above 1023, and not AgEnD's own 19280"); process.exit(2); }
 
 const repo = resolve("."), desktop = join(repo, "apps", "desktop"), cli = join(repo, "dist", "cli.js");
+const agentBrowserOn = option("--agent-browser", "off") === "on";
+// Exactly one commit: the checkout's own, with nothing changed on top of it. Build output is not tracked and does not count.
+const git = (...gitArgs) => spawnSync("git", gitArgs, { cwd: repo, encoding: "utf8", timeout: 30_000 });
+const head = git("rev-parse", "HEAD"), changed = git("status", "--porcelain", "--untracked-files=no");
+const commit = String(head.stdout ?? "").trim();
+if (head.status !== 0 || !/^[0-9a-f]{40}$/.test(commit)) { console.error("this is not a git checkout whose commit can be read: the folder would not know what it was made from"); process.exit(1); }
+if (changed.status !== 0 || String(changed.stdout ?? "").trim() !== "") { console.error("the checkout has uncommitted changes: the folder is made from a commit and nothing else"); process.exit(1); }
 const electron = join(desktop, "node_modules", "electron", "dist", process.platform === "win32" ? "electron.exe" : "electron");
 for (const [what, path] of [["AgEnD's built entry", cli], ["the app's build", join(desktop, "dist", "main.cjs")], ["Electron", electron]]) {
   // Electron's program is not fetched by `npm ci` (electron@45 has no install script): run
@@ -130,7 +143,8 @@ const env = {
 };
 if (!existsSync(join(dirs.home, "fleet.yaml"))) writeFileSync(join(dirs.home, "fleet.yaml"), `health_port: ${port}\ndefaults: {}\nruntimes:\n  windows_cli: true\ninstances: {}\n`);
 const configPath = join(folder, "desktop.json");
-writeFileSync(configPath, `${JSON.stringify({ runtime: { kind: "local", agendHome: dirs.home, agendCommand: "agend", node: nodeExe, entry: cli, env } }, null, 2)}\n`);
+writeFileSync(configPath, `${JSON.stringify({ runtime: { kind: "local", agendHome: dirs.home, agendCommand: "agend", node: nodeExe, entry: cli, env }, agentBrowser: { enabled: agentBrowserOn } }, null, 2)}\n`);
+writeFileSync(join(folder, "commit.txt"), `${commit}\n`);
 
 // What a person sees in the sign-in and sign-out windows, and the checks behind them: one program, copied in.
 copyFileSync(join(desktop, "scripts", "test-folder-tools", "claude-session.mjs"), join(dirs.tools, "claude-session.mjs"));
@@ -148,4 +162,4 @@ if (claudeExe !== null) {
   writeFileSync(join(folder, "sign-out.cmd"), ["@echo off", 'call "%~dp0env.cmd"', session("sign-out"), "pause", ""].join("\r\n"));
   writeFileSync(join(folder, "claude-status.cmd"), ["@echo off", 'call "%~dp0env.cmd"', session("status"), ""].join("\r\n"));
 }
-console.log(JSON.stringify({ folder, port, claude: claudeVersion, claudeProgramFound: claudeExe !== null, scripts: readdirSync(folder).filter(name => name.endsWith(".cmd")) }));
+console.log(JSON.stringify({ folder, commit, port, agentBrowser: agentBrowserOn ? "on" : "off", claude: claudeVersion, claudeProgramFound: claudeExe !== null, scripts: readdirSync(folder).filter(name => name.endsWith(".cmd")) }));

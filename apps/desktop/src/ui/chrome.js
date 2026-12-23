@@ -38,6 +38,8 @@
   // ── The agents' browsers: a panel in place of the dashboard, opened from the bar. Every row is built from what
   // the main process says, as text. A click sends the agent's name; what happens is decided there. ──
   let panelOpen = false;
+  /** The app's settings switch the agents' browsers off: there is no button for them then. */
+  let browsersOff = false;
   function el(tag, className, text) {
     const node = document.createElement(tag);
     if (className) node.className = className;
@@ -46,6 +48,8 @@
   }
   function renderBrowsers(view) {
     if (!view) return;
+    browsersOff = view.enabled === false;
+    $("browsers-toggle").hidden = browsersOff || setupShown;
     $("browsers-toggle").textContent = panelOpen ? view.closeText : view.openText;
     $("browsers-intro").textContent = view.intro;
     $("browsers-empty").textContent = view.empty;
@@ -94,7 +98,7 @@
     else { $("main").hidden = panelOpen; $("browsers").hidden = !panelOpen; }
     $("setup-toggle").hidden = !setup.required || setup.chosen === null;
     $("setup-toggle").textContent = view.openText;
-    $("browsers-toggle").hidden = setup.open;
+    $("browsers-toggle").hidden = setup.open || browsersOff;
     $("setup-title").textContent = view.title;
     $("setup-intro").textContent = view.intro;
     $("setup-options").replaceChildren(...view.options.map(option => {

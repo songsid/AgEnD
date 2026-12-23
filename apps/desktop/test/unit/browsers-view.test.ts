@@ -112,3 +112,15 @@ test("the browser's helper inherits what a browser needs and none of the shell's
     { Path: "C:\\Windows", SystemRoot: "C:\\Windows", LocalAppData: "C:\\Users\\x\\AppData\\Local" });
   assert.deepEqual(helperEnv({ path: "/usr/bin" }, "linux"), {}, "elsewhere `path` is not PATH");
 });
+
+test("switched off in the settings: nothing is offered for any agent, whatever the fleet's state or a browser's", () => {
+  for (const state of ["running", "unclear", "stopped"] as const) {
+    const view = browsersView(state, [on("alpha"), off("beta")], en, false);
+    assert.equal(view.enabled, false, state);
+    assert.deepEqual(view.rows, [], state);
+    assert.equal(view.intro + view.empty + view.howTo + view.restartNote, "", state);
+  }
+  // Not said: on, as before.
+  assert.equal(browsersView("running", [off("alpha")], en).enabled, true);
+  assert.equal(browsersView("running", [off("alpha")], en, true).rows.length, 1);
+});

@@ -106,3 +106,11 @@ test("the daemon's environment may hold every name a system allows, and none it 
     assert.throws(() => parseShellConfig(withEnv(bad), "/x.json", isFile), ConfigError, JSON.stringify(bad));
   }
 });
+
+test("the agents' browsers can be switched off altogether in the settings, by true or false and nothing else", () => {
+  const withBrowser = (value: string): string => `{"runtime": {"kind": "local", "agendHome": "/a"}, "agentBrowser": ${value}}`;
+  assert.deepEqual(parseShellConfig(withBrowser('{"enabled": false}'), "/x.json", isFile).agentBrowser, { enabled: false });
+  assert.deepEqual(parseShellConfig(withBrowser('{"enabled": true, "chromium": "/opt/chromium/chrome"}'), "/x.json", isFile).agentBrowser, { chromium: "/opt/chromium/chrome", enabled: true });
+  assert.deepEqual(parseShellConfig(withBrowser("{}"), "/x.json", isFile).agentBrowser, {});
+  for (const bad of ['{"enabled": "off"}', '{"enabled": 0}', '{"enabled": null}', '{"on": false}']) assert.throws(() => parseShellConfig(withBrowser(bad), "/x.json", isFile), ConfigError, bad);
+});

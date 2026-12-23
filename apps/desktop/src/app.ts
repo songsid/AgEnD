@@ -229,6 +229,8 @@ export async function startShell(app: App, options: ShellOptions): Promise<Runni
     browser: chooseBrowser({ platform: process.platform, env: process.env, homedir: homedir(), exists: existsSync }, options.config.agentBrowser?.chromium),
     startHelper: startBrowserHelper,
   });
+  /** The app's settings can switch the agents' browsers off altogether (`agentBrowser.enabled: false`). */
+  const browsersEnabled = options.config.agentBrowser?.enabled !== false;
   const confirmBrowserOn = options.confirmBrowserOn ?? askToTurnOn;
   /** The agents the person has already said yes for, in this run of the shell. */
   const confirmedAgents = new Set<string>();
@@ -236,7 +238,7 @@ export async function startShell(app: App, options: ShellOptions): Promise<Runni
   const agentsNow = (): string[] => listedAgents(controller.snapshot.state, () => runtime.agents());
   const browsersNow = (): BrowsersView => {
     const state = controller.snapshot.state;
-    return browsersView(state, shownBrowsers(state, browsers.list(agentsNow()), browsers.known()), strings);
+    return browsersView(state, shownBrowsers(state, browsers.list(agentsNow()), browsers.known()), strings, browsersEnabled);
   };
   const tellBrowsers = (): void => {
     if (!window.isDestroyed()) window.webContents.send("shell:browsers", browsersNow());
@@ -415,6 +417,8 @@ export async function startShell(app: App, options: ShellOptions): Promise<Runni
       browsers.turnOff(agent);
       return browsersNow();
     }
+    // Switched off in the settings: refused here, whatever the page shows or sends.
+    if (!browsersEnabled) throw new Error("refused");
     if (!agentsNow().includes(agent)) return browsersNow();
     if (!confirmedAgents.has(agent)) {
       if (!await confirmBrowserOn(window, strings, agent)) return browsersNow();
@@ -455,7 +459,7 @@ export async function startShell(app: App, options: ShellOptions): Promise<Runni
   });
   ipcMain.handle("shell:panel", (event, open: unknown) => {
     fromShellPage(event);
-    panelOpen = open === true;
+    panelOpen = open === true && browsersEnabled;
     showOrHide();
     return browsersNow();
   });

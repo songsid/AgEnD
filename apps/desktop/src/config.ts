@@ -35,6 +35,11 @@ export interface AgentBrowserConfig {
    * An installed Chrome always comes first; the person's own profile is never used either way.
    */
   chromium?: string;
+  /**
+   * `false` switches the agents' browsers off altogether: the window offers no panel for them, and the main process
+   * refuses to turn one on whoever asks. Not given: on.
+   */
+  enabled?: boolean;
 }
 
 export interface ShellConfig {
@@ -95,7 +100,8 @@ export function parseShellConfig(text: string, where: string, isFile: (path: str
   let agentBrowser: AgentBrowserConfig | undefined;
   if (raw.agentBrowser !== undefined) {
     if (!isRecord(raw.agentBrowser)) throw new ConfigError(`${where}: "agentBrowser" must be an object`);
-    onlyKeys(raw.agentBrowser, ["chromium"], `${where}: agentBrowser`);
+    onlyKeys(raw.agentBrowser, ["chromium", "enabled"], `${where}: agentBrowser`);
+    if (raw.agentBrowser.enabled !== undefined && typeof raw.agentBrowser.enabled !== "boolean") throw new ConfigError(`${where}: agentBrowser.enabled must be true or false`);
     if (raw.agentBrowser.chromium === undefined) agentBrowser = {};
     else {
       const chromium = absolutePath(raw.agentBrowser.chromium, `${where}: agentBrowser.chromium`);
@@ -103,6 +109,7 @@ export function parseShellConfig(text: string, where: string, isFile: (path: str
       if (!isFile(chromium)) throw new ConfigError(`${where}: agentBrowser.chromium names ${chromium}, which is not a file`);
       agentBrowser = { chromium };
     }
+    if (raw.agentBrowser.enabled !== undefined) agentBrowser.enabled = raw.agentBrowser.enabled;
   }
   const runtime = raw.runtime;
   if (!isRecord(runtime)) throw new ConfigError(`${where}: "runtime" must be an object`);

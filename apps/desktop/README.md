@@ -102,9 +102,12 @@ both are needed.
   itself, without npm. A mismatch stops the script. The sign-in and sign-out windows speak Traditional Chinese with
   English below, printed by one small program (`scripts/test-folder-tools/claude-session.mjs`) so that they are
   readable in any command window. They say that the PC's browser stays signed in after a sign-out of Claude Code,
-  and they show whether the sign-in left anything outside the folder: an entry of Claude in Windows' credential
-  store, or a new `.claude…` name in the person's profile folder. Of the credential store only names of Claude or
-  Anthropic are kept or shown; other entries are counted and never named. A folder path with a `%` or a `"` is
+  recommend a private window, and end with the person's own step: signing out of claude.ai in that browser. Where
+  the sign-in is kept is checked by presence only: the one file of Claude Code's configuration folder inside the
+  test folder, which is never opened. Windows' credential store is not looked at by any of the scripts. A new
+  `.claude…` name in the person's profile folder is reported by its name. The folder records the commit it was made
+  from (`commit.txt`) and is made only from a checkout without uncommitted changes. The agents' browsers are switched
+  off in its settings unless it is made with `--agent-browser on`. A folder path with a `%` or a `"` is
   refused: the scripts could not be written safely.
 - **Tried on Windows** only in the GitHub Windows job (`desktop-app` in `.github/workflows/native-windows-fleet.yml`,
   `test/e2e/windows-run.mjs`): the first page, Start, the dashboard signed in, the app closed with AgEnD left

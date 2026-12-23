@@ -20,6 +20,8 @@ export interface BrowserRow {
 }
 
 export interface BrowsersView {
+  /** False when the app's settings switch the agents' browsers off: the window then offers nothing for them. */
+  enabled: boolean;
   /** The bar's button, and what it says while the panel is open. */
   openText: string;
   closeText: string;
@@ -54,8 +56,10 @@ export function shownBrowsers(state: FleetState, listed: readonly AgentBrowserSt
   return [];
 }
 
-export function browsersView(state: FleetState, shown: readonly AgentBrowserStatus[], strings: Strings): BrowsersView {
+export function browsersView(state: FleetState, shown: readonly AgentBrowserStatus[], strings: Strings, enabled = true): BrowsersView {
   const words = strings.browsers;
+  // Switched off in the settings: no row, no button, whatever the fleet's state. The main process refuses On as well.
+  if (!enabled) return { enabled: false, openText: words.open, closeText: words.close, intro: "", empty: "", configLabel: "", howTo: "", restartNote: "", copyText: "", rows: [] };
   const mayTurnOn = state === "running";
   const rows = shown.map((status): BrowserRow => {
     const action = status.state === "on" ? "off" : mayTurnOn && (status.state === "off" || status.state === "failed") ? "on" : null;
@@ -71,7 +75,7 @@ export function browsersView(state: FleetState, shown: readonly AgentBrowserStat
     };
   });
   const empty = state === "unclear" ? words.unconfirmed : state !== "running" ? words.notRunning : rows.length === 0 ? words.none : "";
-  return { openText: words.open, closeText: words.close, intro: words.intro, empty, configLabel: words.configLabel, howTo: words.howTo, restartNote: words.restartNote, copyText: words.copy, rows };
+  return { enabled: true, openText: words.open, closeText: words.close, intro: words.intro, empty, configLabel: words.configLabel, howTo: words.howTo, restartNote: words.restartNote, copyText: words.copy, rows };
 }
 
 /**
