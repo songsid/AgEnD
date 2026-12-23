@@ -71,7 +71,8 @@ empty conversation. An existing classic instance moves with its conversation thr
 
 `cli_adapter: acp` runs a `backend: grok` (grok 1.0.77+) or `backend: antigravity` (agy 1.5.8+) agent over the CLI's own
 Agent Client Protocol instead of a terminal; unset (or `tmux`) is the terminal, as before. Any other backend with `acp` is
-refused and that agent stays stopped. It is set per agent in fleet.yaml, then the agent is restarted (a new conversation):
+refused and that agent stays stopped. It can be chosen in the web dashboard when creating or editing a `grok` or `antigravity`
+agent (switching an existing agent asks for confirmation and starts a new conversation), or set per agent in fleet.yaml and restarted:
 ```yaml
 instances:
   my-grok:
