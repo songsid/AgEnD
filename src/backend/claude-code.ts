@@ -3248,6 +3248,7 @@ export class ClaudeCodeBackend extends ClaudePaneDetectors implements CliBackend
   quitBlockedByDialog(pane: string): boolean {
     return claudeBackgroundWorkExitActive(pane);
   }
+  tellsEndedBackgroundWork(): boolean { return true; }
 
   // `claude --effort <level>` (low, medium, high, xhigh, max) and a `/effort`
   // slash command in the TUI — verified from `claude --help` on 2026-08-02.

@@ -591,7 +591,8 @@ import { CLI_RUNTIME_SWITCH, type CliSwitchWant } from "./backend/cli-runtime-sw
 import { readKiroLedger } from "./backend/kiro-engine-ledger.js";
 import { clearInFlightTurnMarker } from "./turn-resume.js";
 import { clearPausedMarker, isOpenCodeLimit, isQuotaPause, isSignInPause, readPausedAt, readPausedLogin, readPauseReason, writePausedLogin, writePausedMarker } from "./pause-marker.js";
-import { readBackgroundWorkEndedMarker } from "./background-work-ended.js";
+import { readBackgroundWorkEndedMarker, readEndedIdleWork, settleEndedIdleWork } from "./background-work-ended.js";
+import { EndedWorkNotices, ENDED_WORK_KEY, buildEndedWorkNotice } from "./ended-background-work.js";
 import { DEFAULT_WARM_OVERFLOW, WakeCoordinator } from "./wake-coordinator.js";
 import { TargetQueueWorker } from "./target-queue-worker.js";
 import { resolveDeliveryWorkerMode } from "./types.js";
@@ -2765,6 +2766,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   deliveryOutbox: DeliveryOutbox | null = null;
   private deliveryOutboxRecovered = false;
   private workingRecovery: WorkingRecoveryCoordinator | null = null;
+  private endedWork: EndedWorkNotices | null = null;
   private workingRecoveryTimer: ReturnType<typeof setInterval> | null = null;
   private workingRecoveryCause: RecoveryCause = "unknown_interruption";
   private workingRecoveryGroup = this.managerBootId;
@@ -2776,7 +2778,13 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private initializeWorkingRecovery(outbox: DeliveryOutbox): void {
     const store = outbox.workingRecovery;
     this.workingRecoveryCause = store.beginRun(this.managerBootId, process.pid, Date.now());
-    this.workingRecovery = new WorkingRecoveryCoordinator({
+    const live = (name: string) => {
+      const state = this.daemons.get(name)?.getWorkingRecoveryState?.();
+      return state ? { ...state, sharedFolder: this.sharesConversationFolder(name), restricted: this.heldToOutsideRequest(name) } : null;
+    };
+    const laneFree = (name: string) => !this.isInstanceRestarting(name) && !this.activeDurableTargets.has(name)
+      && outbox.countForTarget(name, ["queued", "retry_wait", "delivering", "submission_started", "reconciliation_pending"]) === 0;
+    const recovery = this.workingRecovery = new WorkingRecoveryCoordinator({
       store, now: () => performance.now(), active: () => this.startupComplete && !this.shuttingDown && outbox.isOpen,
       pressure: () => {
         const p = this.memoryPressure.snapshot();
@@ -2784,15 +2792,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       }, storm: () => this.stormWindow.isActive(),
       enabled: name => this.recoveryEnabled(name),
       live: name => {
-        const daemon = this.daemons.get(name);
         if (this.sessionOomStopped(name)) return { owner: "", configuration: "", sessionId: null, idle: false,
           paused: false, stopped: true, legacyPending: false, legacyCovered: false, nativeWork: false, cancelled: false, background: null };
-        const state = daemon?.getWorkingRecoveryState?.();
-        return state ? { ...state, sharedFolder: this.sharesConversationFolder(name), restricted: this.heldToOutsideRequest(name) } : null;
+        return live(name);
       },
       card: id => this.scheduler?.db.board.findCard(id) ?? (this.scheduler ? undefined : null),
-      laneFree: name => !this.isInstanceRestarting(name) && !this.activeDurableTargets.has(name)
-        && outbox.countForTarget(name, ["queued", "retry_wait", "delivering", "submission_started", "reconciliation_pending"]) === 0,
+      laneFree,
       owedOpen: (name, id) => outbox.openReplyObligations(name).some(row => row.correlationId === id),
       // The fleet's own reason belongs to what an earlier run left behind; a CLI that died in this run has its own.
       admit: (episode, work, advisory) => outbox.admitWorkingRecovery(episode, buildWorkingRecoveryPrompt(work,
@@ -2809,10 +2814,21 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           reason, outcome, ...sessions, observedCause, requestedAction });
       },
     });
+    this.endedWork = new EndedWorkNotices({
+      daemons: () => [...this.daemons].map(([name, daemon]): [string, string] => [name, daemon.bootId]),
+      read: name => readEndedIdleWork(this.getInstanceDir(name)),
+      settle: (name, at) => settleEndedIdleWork(this.getInstanceDir(name), at),
+      live, enabled: name => this.recoveryEnabled(name), stable: () => recovery.stable(), now: () => performance.now(),
+      laneFree: name => laneFree(name) && !outbox.admissionsRefused() && store.get(name)?.outcome !== "deferred",
+      // The fleet's own reason belongs to a stop of an earlier run; one of this run was this agent's own restart.
+      admit: (name, key, work) => { outbox.admitSystemNotice(name, key,
+        buildEndedWorkNotice(work.at < performance.timeOrigin ? this.workingRecoveryCause : "manual_restart")); return true; },
+      log: (name, outcome, reason) => this.logger.info({ name, outcome, reason }, "Background work ended by a restart: decision"),
+    });
     if (this.workingRecoveryTimer) clearInterval(this.workingRecoveryTimer);
     this.workingRecoveryTimer = setInterval(() => {
       if (!outbox.isOpen || this.shuttingDown) return;
-      try { this.workingRecovery?.tick(); this.scheduleDeliveryOutboxPump(); }
+      try { this.workingRecovery?.tick(); this.endedWork?.tick(); this.scheduleDeliveryOutboxPump(); }
       catch { this.logger.warn("Working recovery deferred: prerequisites or durable store unavailable"); }
     }, 1_000);
     this.workingRecoveryTimer.unref?.();
@@ -16204,6 +16220,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   /** M-5325: a person stopped or paused `name`: neither the prompt, nor one already queued, nor #1209's continuation follows. */
   noteStoppedByPerson(name: string): void {
     clearInFlightTurnMarker(this.getInstanceDir(name));
+    try {
+      this.endedWork?.drop(name);
+      settleEndedIdleWork(this.getInstanceDir(name));
+      const key = `${ENDED_WORK_KEY}${name}:`;
+      this.deliveryOutbox?.withdrawWaitingNotices(key, () => true, "a person stopped the agent");
+    } catch (err) { this.logger.warn({ err, name }, "Could not record that a person stopped this agent"); }
     try {
       const queued = this.deliveryOutbox?.workingRecovery.stoppedByPerson(name);
       if (queued) this.deliveryOutbox?.withdrawWorkingRecovery(queued, "a person stopped the agent");
