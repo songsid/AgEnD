@@ -91,7 +91,7 @@ import {
   SYSTEMD_RESTART_INDETERMINATE_EXIT_CODE,
 } from "./service-restart-selection.js";
 import { getTmuxSession, loadRawFleetConfig } from "./config.js";
-import { detectLocale, setLocale, getLocale, t } from "./locale.js";
+import { detectLocale, setLocale, getLocale, t, tForLocale } from "./locale.js";
 import { settingsOutcomeText, settingsSourceLabel } from "./settings-confirmation.js";
 import { DeliveryOutbox, deliveryStatusSelector, type DeliveryStatusSelector } from "./delivery-outbox.js";
 import { DeliveryStatusArgs } from "./outbound-schemas.js";
@@ -446,7 +446,8 @@ async function sayInterruptedAgents(): Promise<number> {
   return working;
 }
 
-const NOT_READY_WORDS = { starting: "the fleet is still starting", reconcile: "the fleet is still checking its topics" } as const;
+const NOT_UPDATED = { starting: "update.terminal.notUpdatedStarting", reconcile: "update.terminal.notUpdatedTopics" } as const;
+const NOT_BACK = { starting: "update.terminal.notBackStarting", reconcile: "update.terminal.notBackTopics" } as const;
 
 /**
  * M-3770 2.5: the service a Phase 2 update drives — a systemd unit (the user's, else the system's) as the transaction
@@ -499,7 +500,7 @@ async function goBackFromCli(committedId: string): Promise<void> {
   // M-5314: a Go back is always a person's own start: it never waits for working agents.
   const started = await startManualUpdate(false);
   if (started.result !== "go-on") {
-    console.error(started.result === "not-ready" ? `  ✗ Not gone back: ${NOT_READY_WORDS[started.why]}. Nothing was changed. Try again in a few minutes.` : `  ✗ ${t("update.terminal.backReplaced")}`);
+    console.error(started.result === "not-ready" ? `  ✗ ${t(NOT_BACK[started.why])}` : `  ✗ ${t("update.terminal.backReplaced")}`);
     process.exitCode = 1; return;
   }
   const r = runGoBackUpdate({ home: DATA_DIR, committedId, service: service.owned, cliEntry: canonicalCliEntry(), ...confirmed, ...(launch ? { webReceipt: launch.receipt } : {}) }, {
@@ -2252,9 +2253,8 @@ program
         const started = manual ? await startManualUpdate(true) : null;
         const waited = manual ? "go-on" : await waitForIdleFleetBeforeUpdate(true);
         if (started?.result === "not-ready") {
-          const line = `  ✗ Not updated to v${targetVersion}: ${NOT_READY_WORDS[started.why]} — nothing was changed. Try again in a few minutes.`;
-          console.error(line);
-          failUpdateRecord(line.trim());
+          console.error(`  ✗ ${t(NOT_UPDATED[started.why], targetVersion)}`);
+          failUpdateRecord(`✗ ${tForLocale("en", NOT_UPDATED[started.why], targetVersion)}`);   // the record stays in English, as below
           process.exitCode = 1;
           return;
         }
