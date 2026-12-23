@@ -105,17 +105,17 @@ it("an identical retry returns the same file, never a second one; a changed inpu
   expect(rig!.db.prepare("SELECT used FROM hub_mcp_budgets WHERE kind='upload'").get()).toEqual({ used: 1 });
 });
 
-it("states the inline limit, the types and empty files; a refused upload leaves nothing and its operation can be retried", async () => {
+it("states the inline limit, a fake picture and empty files; a refused upload leaves nothing and its operation can be retried", async () => {
   const w = await world(), a = await w.app();
   const full = Buffer.alloc(HUB_FILE_UPLOAD_INLINE, 0x61);
   expect(await a.call("hub_file_upload", { operationId: randomUUID(), room: w.roomId, name: "full.txt", base64: b64(full) })).toMatchObject({ ok: true, file: { size: HUB_FILE_UPLOAD_INLINE } });
   expect(await a.call("hub_file_upload", { operationId: randomUUID(), room: w.roomId, name: "over.txt", base64: b64(Buffer.alloc(HUB_FILE_UPLOAD_INLINE + 1, 0x61)) })).toMatchObject({ ok: false, code: "too-large", message: expect.stringContaining("90 KiB") });
   const operationId = randomUUID();
-  expect(await a.call("hub_file_upload", { room: w.roomId, name: "run.exe", base64: b64("MZ"), operationId })).toMatchObject({ ok: false, code: "type-not-allowed", message: expect.stringContaining("Rooms take png") });
+  expect(await a.call("hub_file_upload", { room: w.roomId, name: "run.png", base64: b64("MZ"), operationId })).toMatchObject({ ok: false, code: "image-mismatch" });
   expect(await a.call("hub_file_upload", { operationId: randomUUID(), room: w.roomId, name: "fake.png", base64: b64("not a png") })).toMatchObject({ ok: false, code: "image-mismatch" });
   expect(await a.call("hub_file_upload", { operationId: randomUUID(), room: w.roomId, name: "../x.txt", base64: b64("x") })).toMatchObject({ ok: false, code: "invalid" });
   expect(rig!.db.prepare("SELECT count(*) AS n FROM hub_attachments WHERE direction='question'").get()).toEqual({ n: 1 });
-  expect(await a.call("hub_file_upload", { room: w.roomId, name: "run.txt", base64: b64("MZ"), operationId })).toMatchObject({ ok: true });
+  expect(await a.call("hub_file_upload", { room: w.roomId, name: "run.exe", base64: b64("MZ"), operationId })).toMatchObject({ ok: true });   // #5845: any type
 });
 
 it("uploads a larger file through a single-use PUT link; a lost result is recovered with the same operation", async () => {

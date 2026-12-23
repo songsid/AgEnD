@@ -14,7 +14,7 @@ export function attachmentLimits(config?: Partial<HubAttachmentLimits> | null): 
   return { fileBytes: pick("fileBytes"), files: pick("files"), messageBytes: pick("messageBytes") };
 }
 
-/** Extension → stored type. Everything else is refused with a reason. SVG is not here: it is never a supported type. */
+/** Extension → stored type. Everything else, SVG and programs included, is a plain download (`DOWNLOAD_ONLY`): never shown or opened in the page. */
 const ALLOWED: Readonly<Record<string, string>> = Object.freeze({
   png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", pdf: "application/pdf",
   txt: "text/plain", md: "text/markdown", csv: "text/csv", json: "application/json", html: "text/html", htm: "text/html",
@@ -24,12 +24,15 @@ const ALLOWED: Readonly<Record<string, string>> = Object.freeze({
 });
 const IMAGE = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
 export type AttachmentTypeRefusal = "type-not-allowed" | "image-mismatch" | "empty";
-/** The type a file is stored and served as, decided by its name; an image must also carry its format's magic bytes. */
-export function classifyAttachment(name: string, head: Buffer): { mime: string; image: boolean } | { refused: AttachmentTypeRefusal } {
+/** #5845: what any other type is stored and served as. */
+export const DOWNLOAD_ONLY = "application/octet-stream";
+/** The type a file is stored and served as, decided by its name; an image must also carry its format's magic bytes.
+ * `anyType`: false where the other side of the link is older and takes only the types above. */
+export function classifyAttachment(name: string, head: Buffer, anyType: boolean): { mime: string; image: boolean } | { refused: AttachmentTypeRefusal } {
   if (head.length === 0) return { refused: "empty" };
   const ext = /\.([a-z0-9]{1,8})$/i.exec(name)?.[1]?.toLowerCase();
   const mime = ext !== undefined && Object.hasOwn(ALLOWED, ext) ? ALLOWED[ext]! : undefined;
-  if (!mime) return { refused: "type-not-allowed" };
+  if (!mime) return anyType ? { mime: DOWNLOAD_ONLY, image: false } : { refused: "type-not-allowed" };
   if (!IMAGE.has(mime)) return { mime, image: false };
   return sniffImage(head) === mime ? { mime, image: true } : { refused: "image-mismatch" };
 }

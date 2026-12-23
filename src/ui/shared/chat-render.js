@@ -663,7 +663,7 @@
 
   /** #1306 §6.1 (Q4): an attachment a preview card is offered for — a fleet-issued id, a non-image named *.html / *.htm. */
   function isHtmlAttachment(a) {
-    return !!a && typeof a.id === "string" && /^[0-9a-f]{32}$/.test(a.id) && a.kind !== "photo" && typeof a.name === "string" && /\.html?$/i.test(a.name.trim());
+    return !!a && a.downloadOnly !== true && typeof a.id === "string" && /^[0-9a-f]{32}$/.test(a.id) && a.kind !== "photo" && typeof a.name === "string" && /\.html?$/i.test(a.name.trim());
   }
 
   /**
@@ -676,7 +676,7 @@
   var TEXT_EXT = { txt: 1, log: 1, toml: 1, yaml: 1, yml: 1, ini: 1, cfg: 1, conf: 1, xml: 1, diff: 1, patch: 1, sql: 1, css: 1, scss: 1, go: 1, rs: 1,
     java: 1, kt: 1, c: 1, h: 1, cc: 1, cpp: 1, hpp: 1, rb: 1, php: 1, swift: 1, jsonl: 1 };
   function attachmentPreviewType(a) {
-    if (!a || a.gone === true || typeof a.id !== "string" || !/^[0-9a-f]{32}$/.test(a.id) || a.kind === "photo" || typeof a.name !== "string") return null;
+    if (!a || a.gone === true || a.downloadOnly === true || typeof a.id !== "string" || !/^[0-9a-f]{32}$/.test(a.id) || a.kind === "photo" || typeof a.name !== "string") return null;
     var m = /\.([A-Za-z0-9]{1,8})$/.exec(a.name.trim());
     var ext = m ? m[1].toLowerCase() : "";
     if (Object.prototype.hasOwnProperty.call(MEDIA_EXT, ext)) return MEDIA_EXT[ext];

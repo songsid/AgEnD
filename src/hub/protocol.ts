@@ -27,6 +27,7 @@ export const HUB_FLEET_UPDATE_CAPABILITY = "fleet-update-v1";
  * use), never text the asker typed. Offered only beside fleet-update-v1 (a 32-name hello), and dropped with it on the
  * legacy retry, so a 16-name member hello is unchanged. */
 export const HUB_ASKER_NAME_CAPABILITY = "asker-name-v1";
+import { HUB_ANY_FILE_CAPABILITY } from "./any-file-model.js";
 import type { HubMemberFrame, HubServerFrame, HubAuthorizationRequest, HubAskerEnvelope } from "./types.js";
 import { validHubAnswerButtons } from "./buttons-model.js";
 import { recommendationSchema, recommendationAckSchema } from "./recommendation-model.js";
@@ -53,7 +54,7 @@ export const HUB_HELLO_MAX = 32;
  * sees. A Hub names one in its welcome only to a member that sent it, so an older member's bounded welcome is unchanged.
  * Add a new optional feature HERE, not to the hello lists.
  */
-export const HUB_HEADER_FEATURES: readonly string[] = Object.freeze([]);
+export const HUB_HEADER_FEATURES: readonly string[] = Object.freeze([HUB_ANY_FILE_CAPABILITY]);
 export const HUB_FEATURES_HEADER = "x-agend-features";
 /** At most this many names, one comma between them. */
 export const HUB_HEADER_FEATURES_MAX = 32;

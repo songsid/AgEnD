@@ -13,6 +13,7 @@ import {HUB_ROOM_BRIEF_CAPABILITY,roomBriefSchema,formatRoomBrief,type RoomBrief
 import { HUB_ROOM_FILE_COUNT_CAPABILITY } from "../room-file-count-model.js";
 import { HUB_ROOM_REPLIED_FILES_CAPABILITY, type HubRoomRepliedFiles } from "../room-replied-files-model.js";
 import { attachmentLimits } from "../attachments/limits.js";
+import { HUB_ANY_FILE_CAPABILITY } from "../any-file-model.js";
 /** Track C / seam2: injectable Fleet adapter. Track R owns the negotiated wire schemas and socket routing. */
 import type Database from "better-sqlite3";
 import {budgetRoomContext} from "./room-context-budget.js";
@@ -727,7 +728,7 @@ export class HubRoomAskAdapter {
   private async stageFiles(saved: Saved, source: RoomAskLink, outputCurrent:()=>boolean=()=>true): Promise<void> {
     const store = this.options.files, put = source.putFile, refs = saved.answer!.attachments!;
     if (!store || !put || !saved.answerFiles || !roomFilesNegotiated(source.features)) throw new HubProtocolError("incompatible");
-    const prepared = await store.prepare(saved.local.agent, saved.answerFiles);
+    const prepared = await store.prepare(saved.local.agent, saved.answerFiles, !!source.features?.has(HUB_ANY_FILE_CAPABILITY));
     if (prepared.length !== refs.length || prepared.some((p, i) => p.ref.sha256 !== refs[i]!.sha256 || p.ref.size !== refs[i]!.size || p.ref.name !== refs[i]!.name)) throw new HubProtocolError("conflict");
     for (const [i, file] of prepared.entries()) await store.send({ ref: refs[i]!, bytes: file.bytes }, chunk => {if(!outputCurrent() || !this.current(saved,false) || !this.usable(source))throw new HubProtocolError("stale");return put(chunk);});
   }
@@ -759,7 +760,7 @@ export class HubRoomAskAdapter {
       return this.finish(row, saved,()=>scopeCurrent() && input.callerCurrent?.()!==false);
     }
     if (!["input", "delivered", "held"].includes(row.state)) return no("Not sent: the question has not reached the agent.");
-    const prepared = files.length ? this.options.files!.prepare(saved.local.agent, files) : Promise.resolve([]);
+    const prepared = files.length ? this.options.files!.prepare(saved.local.agent, files, !!this.link?.features?.has(HUB_ANY_FILE_CAPABILITY)) : Promise.resolve([]);
     return prepared.then(list => {
       const latest = this.row(row.message_id);
       if (!latest || this.closed || !this.current(saved) || !scopeCurrent() || input.callerCurrent?.() === false) return { ok: false, message: "Not sent: this room question is no longer current." };

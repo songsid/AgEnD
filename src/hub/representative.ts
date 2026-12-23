@@ -1,4 +1,5 @@
 import { ownerQuestionFinalText, type OwnerQuestionGate } from "./member/owner-question-decision.js";
+import { HUB_ANY_FILE_CAPABILITY } from "./any-file-model.js";
 import {requestHubQuestionMatches} from "../request-hub-output.js";
 import {freezeHubRequestSnapshot,type HubRequestSnapshotV1} from "../request-hub-context.js";
 import type { HubHeldCloseOutcome } from "./question-close-model.js";
@@ -534,7 +535,7 @@ export class HubRepresentativeExecution {
       if (extras.files?.length) {
         const link = this.options.link(), files = this.options.files;
         if (!files || !link?.current() || !link.features?.has("attachments-v1")) throw new HubFileRefusal("this Hub can't receive files yet; answer with text only");
-        const prepared = await files.prepare(row.agent, extras.files);
+        const prepared = await files.prepare(row.agent, extras.files, link.features.has(HUB_ANY_FILE_CAPABILITY));
         live();
         for (const file of prepared) await files.send(file, async (chunk) => {
           live();

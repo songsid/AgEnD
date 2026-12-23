@@ -35,6 +35,7 @@ import { receiptForPeer } from "./receipt-reason.js";
 import type { HubAttachmentChunk, HubAttachmentRef } from "./types.js";
 import type { HubAttachmentStore } from "./attachments/store.js";
 import { isInlineImage } from "./attachments/limits.js";
+import { HUB_ANY_FILE_CAPABILITY } from "./any-file-model.js";
 import type { HubAnswer, HubExposure, HubGrant, HubReceipt, HubReconcile, HubReconcileReply, HubRequestContext, HubRoom, HubRoomEntry, HubServerFrame } from "./types.js";
 import type { HubLinkContext } from "./server.js";
 import { exposureOf, grantApplies, grantSubjectApplies, grantOf, readExposure, readGrant, readDirectAccess } from "./catalog.js";
@@ -235,9 +236,10 @@ export class HubRoomsService {
   async upload(ctx: HubRequestContext, roomId: string, name: string, bytes: Buffer, _settle?: undefined, connected = () => true): Promise<HubFileView> {
     const store = this.store(), { asker, permit } = await this.ownerEligible(ctx, roomId);
     const check = () => { if (!connected() || !this.core.live() || ctx.isCurrent?.() !== true) throw new HubProtocolError("revoked"); };
-    this.core.readAtomic(db => {
+    // #5845: an older Fleet would hold a question with a type it doesn't know, so its room keeps the short list.
+    const anyType = this.core.readAtomic(db => {
       const { exposure } = this.askerRoom(db, roomId, asker, this.core.now(), "ask", permit.grant);
-      this.requireFiles(exposure.fleetId);
+      this.requireFiles(exposure.fleetId); return this.features(exposure.fleetId).includes(HUB_ANY_FILE_CAPABILITY);
     }, permit);
     return store.upload(name, bytes, check, save => this.core.atomic((db, tx) => {
       const { room, exposure, grant } = this.askerRoom(db, roomId, asker, this.core.now(), "ask", permit.grant);
@@ -248,7 +250,7 @@ export class HubRoomsService {
         reasonCode: `question:${ref.size}:${ref.mime}:${ref.sha256}`, contentRef: this.core.deps.content.put(tx, { question: ref.name }),
         roomId, fleetId: exposure.fleetId??undefined, exposureId: exposure.id, ownerAtEvent: exposure.owner, grantId: grant.id, grantRevision: grant.revision });
       return fileView(roomId, ref);
-    }, permit));
+    }, permit), anyType);
   }
   /** One of this room's files, for its asker while read-own-room holds; every read is audited. */
   async download(ctx: HubRequestContext, roomId: string, fileId: string, connected = () => true): Promise<{ name: string; mime: string; image: boolean; bytes: Buffer }> {

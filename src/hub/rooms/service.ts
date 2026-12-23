@@ -1982,7 +1982,7 @@ export class HubGroupRooms {
         ...(ctx.application ? { codeId: ctx.application.id } : {}) });   // M-4254: an upload through an AI app names the app
       settle?.(db, ref.id);
       return groupFileView(id, ref);
-    }, this.fence(ctx)));
+    }, this.fence(ctx)), true);
   }
   /**
    * M-3125: one of this room's files, for a current member: a file on a post they can see (at or after their join floor, the

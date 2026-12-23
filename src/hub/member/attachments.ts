@@ -48,7 +48,7 @@ export class HubMemberFiles {
       }
       const bytes = Buffer.concat(parts);
       if (sha(bytes) !== f.sha256) throw new HubProtocolError("invalid");
-      const kind = classifyAttachment(f.name, bytes.subarray(0, 64));
+      const kind = classifyAttachment(f.name, bytes.subarray(0, 64), true);
       if ("refused" in kind || kind.mime !== f.mime) throw new HubProtocolError("invalid");
       // The stored name is opaque and bounded: the whole message id and the file's position (a retried hand-off rewrites the
       // same file; another message never can), plus the plain extension. The display name stays in the line for the agent.
@@ -62,7 +62,7 @@ export class HubMemberFiles {
   }
 
   /** The agent's files for its answer, copied and typed; refused as a whole with a reason the agent can act on. */
-  async prepare(agent: string, paths: readonly string[]): Promise<{ ref: HubAttachmentRef; bytes: Buffer }[]> {
+  async prepare(agent: string, paths: readonly string[], anyType: boolean): Promise<{ ref: HubAttachmentRef; bytes: Buffer }[]> {
     if (paths.length > this.limits.files) throw new HubFileRefusal(`at most ${this.limits.files} files`);
     const scratch = this.options.scratchDir(agent);
     if (!scratch) throw new HubFileRefusal("this agent cannot send files");
@@ -75,8 +75,8 @@ export class HubMemberFiles {
       try { bytes = await readFile(copy.path); } finally { await rm(copy.path, { force: true }); }
       const name = basename(path);
       if (!attachmentName.safeParse(name).success) throw new HubFileRefusal(`${name}: not a plain file name`);
-      const kind = classifyAttachment(name, bytes.subarray(0, 64));
-      if ("refused" in kind) throw new HubFileRefusal(`${name}: ${kind.refused === "type-not-allowed" ? "this type is not allowed (PNG, JPEG, GIF, WebP, PDF, txt, md, csv, json, docx, xlsx, pptx, html)" : kind.refused === "image-mismatch" ? "not the image its name says" : "empty"}`);
+      const kind = classifyAttachment(name, bytes.subarray(0, 64), anyType);
+      if ("refused" in kind) throw new HubFileRefusal(`${name}: ${kind.refused === "type-not-allowed" ? "this Hub takes only some types until it is updated (PNG, JPEG, GIF, WebP, PDF, txt, md, csv, json, docx, xlsx, pptx, html)" : kind.refused === "image-mismatch" ? "not the image its name says" : "empty"}`);
       out.push({ ref: { id: randomUUID(), name, size: bytes.length, mime: kind.mime, sha256: sha(bytes) }, bytes });
     }
     if (out.reduce((n, f) => n + f.bytes.length, 0) > this.limits.messageBytes) throw new HubFileRefusal(`more than ${this.limits.messageBytes / 1024 / 1024} MB together`);

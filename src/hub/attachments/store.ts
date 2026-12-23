@@ -96,9 +96,9 @@ export class HubAttachmentStore {
   }
 
   async upload<T>(name: string, bytes: Buffer, check: () => void,
-    commit: (save: (db: Database.Database, roomId: string, uploader: string) => HubAttachmentRef) => T): Promise<T> {
+    commit: (save: (db: Database.Database, roomId: string, uploader: string) => HubAttachmentRef) => T, anyType = false): Promise<T> {
     if (bytes.length > this.limits.fileBytes) throw new HubProtocolError("invalid");
-    const kind = classifyAttachment(name, bytes.subarray(0, 64));
+    const kind = classifyAttachment(name, bytes.subarray(0, 64), anyType);
     if ("refused" in kind) throw new HubAttachmentRefused(kind.refused);
     return this.process(bytes.length, async () => {
       const file = await this.prepare(bytes, check);
@@ -229,7 +229,7 @@ export class HubAttachmentStore {
   /** The asker's upload: classified by name and (for an image) magic bytes, stored, pending for one hour. */
   createUpload(db: Database.Database, input: { roomId: string; uploader: string; name: string; bytes: Buffer }): HubAttachmentRef {
     if (input.bytes.length > this.limits.fileBytes) throw new HubProtocolError("invalid");
-    const kind = classifyAttachment(input.name, input.bytes.subarray(0, 64));
+    const kind = classifyAttachment(input.name, input.bytes.subarray(0, 64), false);
     if ("refused" in kind) throw new HubAttachmentRefused(kind.refused);
     this.admit(db, { uploader: input.uploader }, input.bytes.length);
     return this.pendingFile(db, input.roomId, input.uploader, input.name, kind.mime, input.bytes.length, this.storeBlob(db, input.bytes));
@@ -364,7 +364,7 @@ export class HubAttachmentStore {
       if (!row || row.direction !== "answer" || row.fleet_id !== fleetId || row.sha256 !== r.sha256 || row.size !== r.size) throw new HubProtocolError("not-found");
       if (row.state === "bound") { if (row.message_id !== messageId || row.position !== i || row.name !== r.name || row.mime !== r.mime) throw new HubProtocolError("conflict"); return; }
       if ((row.expires_at ?? 0) <= this.now()) throw new HubProtocolError("expired");     // never resurrected by a late answer
-      const kind = classifyAttachment(r.name, this.chunk(db, r.sha256, 0).data.subarray(0, 64));
+      const kind = classifyAttachment(r.name, this.chunk(db, r.sha256, 0).data.subarray(0, 64), true);
       if ("refused" in kind || kind.mime !== r.mime) throw new HubProtocolError("invalid");
       db.prepare("UPDATE hub_attachments SET state='bound', name=?, mime=?, message_id=?, room_id=?, position=?, expires_at=NULL WHERE id=? AND state='staged'")
         .run(r.name, r.mime, messageId, roomId, i, r.id);

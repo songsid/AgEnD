@@ -1,0 +1,91 @@
+/** #5845 part 2: a Hub room takes a file of any type, both ways, over the real Hub link. What the Hub doesn't show itself is only ever a download. */
+import { randomUUID } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { hubListenerPorts } from "./helpers/hub-listener-ports.js";
+import { roomLinkWorld, sha256 } from "./helpers/hub-room-link-world.js";
+import { page } from "./helpers/app-harness.js";
+import type { HubRepresentativeDelivery } from "../src/hub/representative.js";
+
+const CAP = "any-file-v1", cleanup: (() => Promise<void> | void)[] = [];
+const FILES: Record<string, string> = { "all.zip": "PK\u0003\u0004", "logo.svg": "<svg xmlns='http://www.w3.org/2000/svg' onload='alert(1)'/>", "run.sh": "#!/bin/sh\necho hi", "tool.exe": "MZ", "conf.yaml": "a: 1", "page.xhtml": "<script>alert(1)</script>", "clip.mp4": "....ftyp", Makefile: "all:" };
+afterEach(async () => { for (const dispose of cleanup.splice(0).reverse()) await dispose(); });
+async function world(without?: { hub?: string; fleet?: string }, receipt?: Parameters<typeof roomLinkWorld>[0]["receipt"]) {
+  mkdirSync(".artifacts", { recursive: true });
+  const root = mkdtempSync(join(process.cwd(), ".artifacts/hub-any-file-")); cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+  const stateDir = join(root, "state"), inputs: HubRepresentativeDelivery[] = [];
+  const w = await roomLinkWorld({ ports: hubListenerPorts(), root, stateDir, inboxDir: join(stateDir, "inbox"), agent: "notes", ...(without ? { without } : {}), ...(receipt ? { receipt } : {}),
+    deliver: async input => { if (!input.stillCurrent() || !await input.beforeInput()) return false; inputs.push(input); return true; } });
+  cleanup.push(w.close);
+  const file = (name: string, bytes: string) => { const path = join(root, name); writeFileSync(path, bytes); return path; };
+  return { ...w, inputs, file };
+}
+
+it("an agent posts files of any type; a member gets the same bytes, always as a download, however the link is opened", async () => {
+  const w = await world(), names = Object.keys(FILES);
+  expect(await w.posts.post({ agent: "notes", current: () => true }, { room: w.roomId, text: "all of them", files: names.map(n => w.file(n, FILES[n]!)), operationId: randomUUID() })).toMatchObject({ ok: true });
+  const files = (await w.messages()).find(m => m.author.kind === "agent")!.files!;
+  expect(files.map(f => f.name)).toEqual(names);
+  for (const f of files) {
+    expect(f.mime, f.name).toBe("application/octet-stream");
+    for (const url of [f.url, `${f.url}/inline`, `${f.url}?inline=1`]) {
+      const got = await w.alex("GET", url);
+      expect(got, url).toMatchObject({ status: 200, type: "application/octet-stream" }); expect(got.disposition).toMatch(/^attachment;/);
+      expect(sha256(got.bytes)).toBe(sha256(FILES[f.name]!));
+    }
+    expect((await w.carol("GET", f.url)).status).not.toBe(200);
+  }
+}, 60_000);
+
+it("a person's files of any type reach the agent's inbox; its answer can carry them too; a fake picture is still refused", async () => {
+  const w = await world(), names = ["all.zip", "run.sh", "logo.svg"];
+  const ids = []; for (const n of names) ids.push(await w.upload(w.alex, n, Buffer.from(FILES[n]!)));
+  await w.post(w.alex, "@Notes check these", { files: ids, ask: true });
+  await vi.waitFor(() => expect(w.inputs).toHaveLength(1), { timeout: 20_000 });
+  const saved = [...w.inputs[0]!.text.matchAll(/\[📎 File: (\S+) → (\S+)\]/gu)];
+  expect(saved.map(m => m[1])).toEqual(names);
+  for (const [, name, path] of saved) expect(readFileSync(path!, "utf8")).toBe(FILES[name!]);
+  const answer = (files: string[]) => w.adapter.report({ caller: "notes", correlationId: w.inputs[0]!.correlationId, text: "Here", extras: { files } });
+  expect(await answer([w.file("fake.png", "MZ")])).toMatchObject({ ok: false, message: expect.stringContaining("not the image its name says") });
+  expect(await answer([w.file("conf.yaml", FILES["conf.yaml"]!)])).toMatchObject({ ok: true });
+  await vi.waitFor(async () => expect((await w.messages()).flatMap(m => m.author.kind === "agent" ? m.files ?? [] : []).map(f => f.name)).toEqual(["conf.yaml"]), { timeout: 20_000 });
+  await expect(w.upload(w.alex, "fake.png", Buffer.from("MZ"))).rejects.toThrow("415");
+}, 60_000);
+
+it("an older Hub: the agent's answer with another type is refused with the reason, before anything is sent", async () => {
+  const w = await world({ hub: CAP });
+  await w.post(w.alex, "@Notes the logs please", { ask: true });
+  await vi.waitFor(() => expect(w.inputs).toHaveLength(1), { timeout: 20_000 });
+  const answer = (name: string, body: string) => w.adapter.report({ caller: "notes", correlationId: w.inputs[0]!.correlationId, text: "Here", extras: { files: [w.file(name, body)] } });
+  expect(await answer("all.zip", "PK")).toMatchObject({ ok: false, message: expect.stringContaining("all.zip: this Hub takes only some types until it is updated") });
+  expect(await answer("a.txt", "a")).toMatchObject({ ok: true });
+}, 60_000);
+
+it("a post under the owner's receipt carries the agent's files, shown under the person's name via the agent; a lapsed receipt sends nothing", async () => {
+  const receiptId = `hmsg-${randomUUID()}`; let valid = true;
+  const w = await world(undefined, (_caller, id) => id === receiptId ? { receiptId, current: () => valid, fresh: () => valid } : null);
+  const send = (name: string) => w.posts.post({ agent: "notes", current: () => true }, { room: w.roomId, text: "For the team", files: [w.file(name, FILES[name]!)], operationId: randomUUID(), receiptId });
+  expect(await send("all.zip")).toMatchObject({ ok: true });
+  const [post] = (await w.messages()).filter(m => m.files?.length);
+  expect(post).toMatchObject({ author: { kind: "person", name: "olivia", via: { name: "Notes" } }, files: [{ name: "all.zip", mime: "application/octet-stream" }] });
+  expect(sha256((await w.alex("GET", post!.files![0]!.url)).bytes)).toBe(sha256(FILES["all.zip"]!));
+  expect((await w.carol("GET", post!.files![0]!.url)).status).not.toBe(200);
+  valid = false; expect(await send("run.sh")).toMatchObject({ ok: false, code: "denied" });
+  expect((await w.messages()).flatMap(m => m.files ?? []).map(f => f.name)).toEqual(["all.zip"]);
+}, 60_000);
+
+describe("on the page", () => {
+  let att: any, R: any;
+  beforeAll(async () => { const pg = page({ url: "http://127.0.0.1:19281/ui" }); att = await import("/ui/js/hub-attachments.js"); R = (globalThis as any).AgendChatRender ?? (await import("../src/ui/shared/chat-render.js" as string)).default; pg.restore(); });
+  const shown = (name: string, mime: string) => att.hubFileAttachment({ id: randomUUID(), name, size: 4, mime, url: "/hub/v1/rooms/r/files/f" });
+  it("a download-only file gets no text card, player or preview, whatever its name; today's types keep theirs", () => {
+    for (const name of [...Object.keys(FILES), "a.html", "a.md", "a.json"]) {
+      const a = shown(name, "application/octet-stream");
+      expect(a, name).toMatchObject({ downloadOnly: true }); expect(a).not.toHaveProperty("kind");
+      expect(R.attachmentPreviewType(a), name).toBeNull(); expect(R.isHtmlAttachment(a), name).toBe(false);
+    }
+    expect(R.attachmentPreviewType(shown("a.md", "text/markdown"))).toBe("md"); expect(R.isHtmlAttachment(shown("a.html", "text/html"))).toBe(true);
+    expect(R.attachmentPreviewType({ id: "a".repeat(32), name: "a.yaml" })).toBe("text");   // the Fleet's own chat is unchanged
+  });
+});

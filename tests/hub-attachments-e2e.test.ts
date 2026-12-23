@@ -27,7 +27,7 @@ import { HubSessions } from "../src/hub/sessions.js";
 import { HubCatalogService } from "../src/hub/catalog.js";
 import { createHubHttp, HUB_HTTP_MIGRATIONS } from "../src/hub/http/compose.js";
 import { HUB_ATTACHMENTS_MIGRATION, HubAttachmentStore } from "../src/hub/attachments/store.js";
-import { HUB_ATTACHMENT_CHUNK, HUB_OPTIONAL_CAPABILITIES } from "../src/hub/protocol.js";
+import { HUB_WELCOME_WIDE_CAPABILITY, HUB_ATTACHMENT_CHUNK, HUB_OPTIONAL_CAPABILITIES } from "../src/hub/protocol.js";
 import type { HubAttachmentRef, HubAuditRecord, HubDirectory, HubQuestion, HubTx, PersonKey } from "../src/hub/types.js";
 
 const sha = (b: string | Buffer) => createHash("sha256").update(b).digest("hex");
@@ -220,7 +220,7 @@ it("both directions end to end: upload → signed question with files → member
   expect(segments.some(s => s.ciphertext.includes(Buffer.from("north,42")) || s.ciphertext.includes(PNG.subarray(0, 64)))).toBe(false);
 });
 
-it("refused types and lookalike images never become files", async () => {
+it("a one-to-one room whose Fleet is older keeps the short list: refused types and lookalike images never become files", async () => {
   const w = await world();
   const svg = await w.alex("POST", `/hub/v1/rooms/${w.room.id}/files`, undefined, { bytes: Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'/>"), name: "logo.svg" });
   expect(svg.status).toBe(415); expect(svg.json.code).toBe("type-not-allowed");
@@ -250,3 +250,13 @@ it.each([["an older member", { memberCapabilities: ["welcome-caps-v1"] }], ["an 
     await vi.waitFor(() => expect(w.db.prepare("SELECT stage FROM hub_messages").get()).toEqual({ stage: "answered" }), { timeout: 10_000 });
     expect(w.seen[0]!.q).not.toHaveProperty("attachments");
   });
+
+it("#5845: a one-to-one room whose Fleet takes any type: a zip reaches it, and the page can only download it", async () => {
+  const caps = [...HUB_OPTIONAL_CAPABILITIES, HUB_WELCOME_WIDE_CAPABILITY], w = await world({ hubCapabilities: caps, memberCapabilities: caps, answer: "text" });
+  expect(w.room.features).toContain("any-file-v1");
+  const bytes = Buffer.from("PK\u0003\u0004 zip"), up = await w.alex("POST", `/hub/v1/rooms/${w.room.id}/files`, undefined, { bytes, name: "all.zip" });
+  expect(up.status).toBe(200); expect(up.json.file).toMatchObject({ name: "all.zip", mime: "application/octet-stream" });
+  await w.alex("POST", `/hub/v1/rooms/${w.room.id}/messages`, { idempotencyKey: randomUUID(), text: "look", files: [up.json.file.id] });
+  await vi.waitFor(() => expect(w.seen).toHaveLength(1), { timeout: 10_000 });
+  expect(w.seen[0]!.files[0]!.equals(bytes)).toBe(true);
+});
