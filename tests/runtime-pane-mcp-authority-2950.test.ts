@@ -18,7 +18,7 @@ function rig(){const root=mkdtempSync(join(tmpdir(),'agend-pane-tool-'));roots.p
 it('rejects unknown reply keys before reserving a pane operation or posting',async()=>{
  const f=rig();
  const bad=await f.call({...f.body,params:{name:'reply',arguments:{text:'private',components:[]}}});
- expect(bad.result).toMatchObject({isError:true,content:[{text:expect.stringMatching(/unknown key "components".*Valid keys:.*buttons/)}]});
+ expect(bad).toMatchObject({result:{isError:true,content:[{text:expect.stringMatching(/unknown key "components".*Valid keys:.*buttons/)}]}});
  expect(f.invoke).not.toHaveBeenCalled();
  await f.call();expect(f.invoke).toHaveBeenCalledOnce();
 });
