@@ -1,0 +1,19 @@
+╭─────────────────────────────────────────────────╮
+│ ✨ Update available! 0.180.0 -> 9.9.9           │
+│ Run npm install -g @openai/codex to update.     │
+│                                                 │
+│ See full release notes:                         │
+│ https://github.com/openai/codex/releases/latest │
+╰─────────────────────────────────────────────────╯
+
+
+  >_ OpenAI Codex (v0.180.0)
+     ~/project
+
+  Tip: Maximize usage with GPT-6.1 Sol. Try it on complex work for near-Astra performance at a lower cost.
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+› Ask Codex to do anything
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  gpt-5.4 · Context 100% left
+  ← for agents · ? for shortcuts                                                                                            ⚠ 2 warnings · f2 to view

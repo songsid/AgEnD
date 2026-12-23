@@ -812,7 +812,7 @@ export class TmuxControlClient extends EventEmitter implements TmuxReadPort, Pan
             // Drained: the stream is in step again and the next read may use it. Its answer went to the fallback.
             read.reject(new TmuxReadError("transport", "tmux control read deadline expired"));
             this.reads.wake();
-          } else if (read.lines[footer].startsWith("%error")) read.reject(new TmuxReadError("command", "tmux control read failed"));
+          } else if (read.lines[footer].startsWith("%error")) read.reject(new TmuxReadError("command", "tmux control read failed", undefined, output));
           else read.resolve(output);
         }
         return;
