@@ -6,6 +6,8 @@ import type { InboxPosition } from "../muse-door-inbox.js";
 
 export const MESSAGE_PROTOCOL = "agend.messages.v1";
 export const MESSAGE_BYTES = 25 * 1024 * 1024;
+/** Files on one message to or from the owner's assistant: this protocol's own limit, not the web chat's. */
+export const ASSISTANT_FILES_MAX = 5;
 const HEADER_BYTES = 128 * 1024; // Includes up to 16,384 JSON-escaped characters.
 export const MAX_MESSAGE_FRAME = 4 + HEADER_BYTES + MESSAGE_BYTES;
 
@@ -13,7 +15,7 @@ const label = z.string().min(1).max(255).regex(/^[^/\\\x00-\x1f\x7f]+$/).refine(
 const fields = {
   id: z.uuid(),
   text: z.string().max(16_384),
-  files: z.array(z.strictObject({ name: label, bytes: z.number().int().positive().max(MESSAGE_BYTES) })).max(5),
+  files: z.array(z.strictObject({ name: label, bytes: z.number().int().positive().max(MESSAGE_BYTES) })).max(ASSISTANT_FILES_MAX),
 };
 const request = z.strictObject({ ...fields, type: z.enum(["send_message", "post"]), target: label });
 const delivery = z.strictObject({ ...fields, type: z.literal("delivery"), source: z.enum(["agent", "room"]),
@@ -49,7 +51,7 @@ export function decodeMessage(frame: Buffer, direction: "request" | "delivery") 
   const json = new TextDecoder("utf-8", { fatal: true }).decode(frame.subarray(4, offset));
   // Bound work before validating individual descriptors and collecting errors.
   const parsed = JSON.parse(json);
-  if (!Array.isArray(parsed?.files) || parsed.files.length > 5) throw new Error("invalid-header");
+  if (!Array.isArray(parsed?.files) || parsed.files.length > ASSISTANT_FILES_MAX) throw new Error("invalid-header");
   const header = (direction === "delivery" ? delivery : request).parse(parsed);
   check(header, frame.length - offset);
   return { ...header, files: header.files.map(({ name, bytes }) => {

@@ -9,9 +9,10 @@
  * permission-mode-default.sh reproduces it). The direct-API and desktop variants are edits of the first, with the wording
  * read from the 2.1.335 binary.
  */
+import { useIsolatedClaudeProfileHome } from "./helpers/claude-profile-home.js";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { ClaudeCodeBackend, claudeAutoModeGatewayActive, claudeClassifierBillingActive, claudeClassifierBillingCard } from "../src/backend/claude-code.js";
 import { answerRemoteCard, type RemoteCardIo } from "../src/remote-card-answer.js";
 
@@ -36,9 +37,7 @@ const first = (table: Entry[], p: string) => table.find(d => matches(d, p)) ?? n
 const runtime = () => backend.getRuntimeDialogs!() as Entry[];
 // M-4112: the launch mode reads the person's Claude settings; none here (a missing folder and config dir), so `default`.
 const cfg = (extra: Record<string, unknown> = {}) => ({ instanceName: "t", workingDirectory: "/tmp/agend-test-cc4111-no-cwd", mcpServers: {}, instructions: undefined, ...extra }) as any;
-const savedConfigDir = process.env.CLAUDE_CONFIG_DIR;
-beforeAll(() => { process.env.CLAUDE_CONFIG_DIR = "/tmp/agend-test-cc4111-no-config"; });
-afterAll(() => { if (savedConfigDir === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = savedConfigDir; });
+useIsolatedClaudeProfileHome();
 
 describe("1. an agent that asks before acting starts in manual mode", () => {
   it("skipPermissions: false → --permission-mode default (the CLI's name for manual mode), no bypass", () => {

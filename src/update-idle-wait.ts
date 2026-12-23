@@ -101,7 +101,7 @@ export async function waitForManualStart(d: ManualStartDeps): Promise<ManualStar
     if (left <= 0) return answer.why === "hand-off" ? { result: "go-on", working: answer.working } : { result: "not-ready", why: answer.why };
     if (!waiting) {
       waiting = true; d.onWait?.();
-      d.log(`  … ${answer.why === "starting" ? "The fleet is still starting." : answer.why === "reconcile" ? "The fleet is checking its topics." : "A message is being handed over."} Waiting up to ${waitWords(d.maxMs)}.`);
+      d.log(`  … ${t(answer.why === "starting" ? "update.terminal.soonStarting" : answer.why === "reconcile" ? "update.terminal.soonTopics" : "update.terminal.soonHandOff", waitWords(d.maxMs))}`);
     }
     await d.sleep(Math.min(pause, left));
     pause = Math.min(pause * 2, MANUAL_START_MAX_POLL_MS);
@@ -111,8 +111,7 @@ export async function waitForManualStart(d: ManualStartDeps): Promise<ManualStar
 /** What a manual update says about the agents it interrupts, or null with none working. */
 export function interruptedLine(working: number): string | null {
   if (working < 1) return null;
-  return working === 1 ? "  ℹ 1 agent is working. It stops for a few minutes. You may need to tell it to continue afterwards."
-    : `  ℹ ${working} agents are working. They stop for a few minutes. Some may need you to tell them to continue afterwards.`;
+  return `  ℹ ${working === 1 ? t("update.progress.interrupts_one") : t("update.progress.interrupts", working)}`;
 }
 
 export const IDLE_WAIT_FIRST_POLL_MS = 1_000;

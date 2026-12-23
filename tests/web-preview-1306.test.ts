@@ -158,7 +158,7 @@ describe("the fleet runs it beside the web listener (scratch AGEND_HOME)", () =>
         "data-mode": "full", "data-subagents": "1", "data-dashboard-origin": `http://127.0.0.1:${h.port}`, "data-preview-origin": `http://127.0.0.1:${h.pport.port}`,
         "data-preview-boot": h.any.previewListener!.bootId, "data-preview-reason": "", "data-preview-reason-code": "", "data-usage-panel": "1", "data-log-tab": "0", "data-log-thinking": "0", "data-chat-activity": "1",
         // #1937: the upload limits in force (the defaults here).
-        "data-upload-limits": "{&#34;maxFileBytes&#34;:52428800,&#34;maxFiles&#34;:5,&#34;maxTotalBytes&#34;:104857600}",
+        "data-upload-limits": "{&#34;maxFileBytes&#34;:52428800,&#34;maxFiles&#34;:100,&#34;maxTotalBytes&#34;:104857600}",
         // #1770: the fleet's zone, which the chat reads its times and days in.
         "data-fleet-tz": process.env.TZ || Intl.DateTimeFormat().resolvedOptions().timeZone,
         // The signed-in scratch fleet has a readable, empty owner-CSS store (#1629).

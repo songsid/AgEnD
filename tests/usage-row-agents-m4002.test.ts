@@ -742,7 +742,7 @@ it.each([["en", true], ["zh-TW", false]] as const)("checks independent rows and 
   expect(calls).toEqual([direct.id, local.id, local.id]);
 });
 
-it("a manual batch compares each service reading and replaces earlier notices when a row must wait", async () => {
+it("a manual batch compares each service reading and says once what came of it (#5830), a later one replacing it", async () => {
   const time = new Date().toISOString();
   const read = { source: "service", result: "read", serviceAt: time, recordedAt: time, requestedAt: time };
   const a = { ...PROVIDERS[3]!, read }, b = { ...PROVIDERS[4]!, read };
@@ -752,12 +752,12 @@ it("a manual batch compares each service reading and replaces earlier notices wh
   (globalThis as any).fetch = async () => ({ ok: true, json: async () => ({ fetchedAt: time, providers: rows }) });
   const press = async () => { fire(p.root.querySelector(".u-foot button")!, "click"); await settle(20); };
   await press();
-  expect(p.root.textContent).toContain("Checked just now. Usage is unchanged.");
-  expect(p.root.textContent).toContain("Usage updated.");
-  expect(p.root.querySelectorAll(".u-read-details")).toHaveLength(2);
+  expect(p.root.querySelector(".u-refresh-all")!.textContent).toBe("Usage updated.");
+  expect(p.root.querySelectorAll(".u-read-details")).toHaveLength(0);
   rows = [a, changed].map(row => ({ ...row, read: { ...read, result: "waiting", reason: "cooldown", retryAt: new Date(Date.now() + 25000).toISOString() } }));
   await press();
-  expect(p.root.textContent).toContain("Waiting between refreshes");
+  expect(p.root.querySelector(".u-refresh-all")!.textContent).toMatch(/^Try refreshing again in 2[45] seconds\.$/);
+  expect(p.root.querySelectorAll(".u-read-details")).toHaveLength(0);
   expect(p.root.textContent).not.toContain("Usage updated.");
   expect(p.root.textContent).not.toContain("Checked just now.");
 });

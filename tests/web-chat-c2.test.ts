@@ -155,11 +155,12 @@ describe("WebFileLedger", () => {
     }
   });
 
-  it("refuses more than 5 files, or more than the message's total (configured: 25 MB), without marking any of them sent", () => {
+  it("refuses more than 100 files, or more than the message's total (configured: 25 MB), without marking any of them sent", () => {
     const ledger = new WebFileLedger({ limits: () => uploadLimits({ upload_max_total_mb: 25 }) });
     const inbox = join(dir, "inbox");
-    const six = Array.from({ length: 6 }, (_, i) => ledger.storeUpload({ instance: "w", inboxDir: inbox, bytes: PNG, name: `${i}.png`, type: png }).id);
-    expect(ledger.takeForMessage("w", six)).toEqual({ ok: false, error: "at most 5 files per message" });
+    const over = Array.from({ length: 101 }, (_, i) => ledger.storeUpload({ instance: "w", inboxDir: inbox, bytes: PNG, name: `${i}.png`, type: png }).id);
+    expect(ledger.takeForMessage("w", over)).toEqual({ ok: false, error: "at most 100 files per message" });
+    expect(ledger.takeForMessage("w", over.slice(0, 100)), "M-5346: 100 go").toMatchObject({ ok: true });
     const big: Buffer = Buffer.concat([PNG, Buffer.alloc(9 * 1024 * 1024)]) as Buffer;
     const three = [0, 1, 2].map(i => ledger.storeUpload({ instance: "w", inboxDir: inbox, bytes: big, name: `${i}.png`, type: png }).id);
     const res = ledger.takeForMessage("w", three);
@@ -401,6 +402,21 @@ describe("POST /ui/send with files", () => {
     expect(JSON.stringify(shown)).not.toContain(inbox);
   });
 
+  it.each([20, 100])("M-5346: %i files on one message all reach the agent and the chat; the 101st is refused in words", async (count) => {
+    const { c, delivered, events } = ctx();
+    const ids: string[] = [];
+    for (let i = 0; i < count; i++) ids.push((await upload(c, "w", PNG, `${i}.png`)).body.id);
+    if (count === 100) {
+      const over = await send(c, { instance: "w", message: "all", attachments: [...ids, "f".repeat(32)] });
+      expect(over).toEqual({ status: 400, body: { error: "attachments: at most 100 files per message" } });
+      expect(delivered).toEqual([]);
+    }
+    expect((await send(c, { instance: "w", message: "all", attachments: ids })).status).toBe(200);
+    expect(delivered[0]!.content.match(/\[📷 Image: /g)).toHaveLength(count);
+    expect(delivered[0]!.content.endsWith("\nall")).toBe(true);
+    expect(events.find(e => e.event === "message")!.data.attachments.map((a: { id: string }) => a.id)).toEqual(ids);
+  });
+
   it("a message may be files only; neither text nor files is refused", async () => {
     const { c } = ctx();
     const img = (await upload(c, "w", PNG, "a.png")).body;
@@ -626,9 +642,9 @@ describe("chat-render.js: file helpers", () => {
     const r = R.checkFiles([f("a", 40 * MB)], [f("empty", 0), f("big", 50 * MB + 1), f("b", 40 * MB), f("c", 40 * MB), f("d", 1 * MB)]);
     expect(r.kept.map((x: { name: string }) => x.name)).toEqual(["a", "b", "d"]);
     expect(r.rejected).toEqual([{ name: "empty", reason: "empty" }, { name: "big", reason: "too-large" }, { name: "c", reason: "too-much" }]);
-    const six = R.checkFiles([], [1, 2, 3, 4, 5, 6].map(i => f(String(i), 10)));
-    expect(six.kept).toHaveLength(5);
-    expect(six.rejected).toEqual([{ name: "6", reason: "too-many" }]);
+    const over = R.checkFiles([], Array.from({ length: 101 }, (_, i) => f(String(i + 1), 10)));
+    expect(over.kept).toHaveLength(100);
+    expect(over.rejected).toEqual([{ name: "101", reason: "too-many" }]);
   });
 
   it("attachmentsHtml: only fleet-issued ids become URLs, names are text, images inline, others downloads", () => {
@@ -692,6 +708,16 @@ async function chatStore() {
 const MB_BYTES = 1024 * 1024;
 
 describe("chat store: files in a send (chat-store.js, driven directly)", () => {
+  it("M-5346: files past the count share one notice, the other refusals keep their own", async () => {
+    const s = await chatStore();
+    s.store.addFiles("w", [{ name: "empty", size: 0 }, ...Array.from({ length: 150 }, (_, i) => ({ name: `${i + 1}.png`, size: 10 }))]);
+    expect(s.store.state.pendingFiles.w).toHaveLength(100);
+    expect(s.toasts).toEqual(["empty: empty file", "101.png +49: at most 100 files per message"]);
+    s.toasts.length = 0;
+    s.store.addFiles("w", [{ name: "one.png", size: 10 }]);
+    expect(s.toasts).toEqual(["one.png: at most 100 files per message"]);
+  });
+
   it("uploads each file, then sends the message naming them", async () => {
     const s = await chatStore();
     s.net.route = async (path, o) => (path.startsWith("/ui/upload")
@@ -804,7 +830,7 @@ describe("the composer's paste (panel-chat.js, mounted)", () => {
   });
 
   it.each([
-    ["five files are already attached", () => [1, 2, 3, 4, 5].map(i => ({ name: `${i}.png`, size: 10 }))],
+    ["100 files are already attached", () => Array.from({ length: 100 }, (_, i) => ({ name: `${i}.png`, size: 10 }))],
     ["100 MB is already taken", () => [{ name: "a.pdf", size: 50 * MB_BYTES }, { name: "b.pdf", size: 45 * MB_BYTES }, { name: "c.pdf", size: 5 * MB_BYTES - 5_000 }]],
   ])("no room — %s: nothing is attached, the browser pastes the text as usual", async (_why, pending) => {
     const name = await freshChat();

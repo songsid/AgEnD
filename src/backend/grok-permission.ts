@@ -125,9 +125,9 @@ export function grokTrust(pane: string): GrokTrust | null {
   const rows = pane.replace(ANSI, "").replace(/\r/g, "").split("\n").map(row => row.trim()).filter(Boolean);
   const question = rows.findIndex(row => row === "Do you trust the contents of this directory?");
   if (question < 0) return null;
+  // Any folder, however it is written (M-5362): trust does not depend on it, but the row has to be there.
   const directory = rows[question + 1] ?? "";
-  if (!directory.startsWith("/")) return null;
-  const yes = rows.findIndex((row, index) => index > question && /^Yes, proceed\s+y$/.test(row));
+  const yes = rows.findIndex((row, index) => index > question + 1 && /^Yes, proceed\s+y$/.test(row));
   if (yes < 0 || !/^No, quit\s+n$/.test(rows[yes + 1] ?? "")) return null;
   return { directory };
 }

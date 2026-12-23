@@ -896,6 +896,7 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     subscribePairingNotices(fn, onClosed = () => {}, version = 2) {
       return listen(streamUrl(version), { notices: (value) => { if (value && Array.isArray(value.notices)) fn(value.notices); } }, onClosed);
     },
+    cancelPairing(pairingId) { return call("POST", `/hub/v1/pairings/${id(pairingId)}/cancel`); },
     confirmPairing(pairingId, fingerprint) { return call("POST", `/hub/v1/pairings/${id(pairingId)}/confirm`, { fingerprint }); },
     companyJoinSettings() { return call("GET", "/hub/v1/admin/company-join"); },
     adminOverview() { return call("GET", "/hub/v1/admin/overview"); },

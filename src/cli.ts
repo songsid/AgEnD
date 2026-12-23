@@ -91,7 +91,7 @@ import {
   SYSTEMD_RESTART_INDETERMINATE_EXIT_CODE,
 } from "./service-restart-selection.js";
 import { getTmuxSession, loadRawFleetConfig } from "./config.js";
-import { detectLocale, setLocale, getLocale, t } from "./locale.js";
+import { detectLocale, setLocale, getLocale, readBackLine, t, tForLocale } from "./locale.js";
 import { settingsOutcomeText, settingsSourceLabel } from "./settings-confirmation.js";
 import { DeliveryOutbox, deliveryStatusSelector, type DeliveryStatusSelector } from "./delivery-outbox.js";
 import { DeliveryStatusArgs } from "./outbound-schemas.js";
@@ -221,7 +221,7 @@ function unresolvedAttemptSync(): string | null {
  * /update's receipt) says so; any other updater's in-progress record is left exactly as it is.
  */
 function refuseUpdate(why: string): void {
-  console.error(`\n  ✗ Not updated: ${why}\n`);
+  console.error(`\n  ✗ ${t("update.terminal.notUpdatedWhy", why)}\n`);
   failUpdateRecord(`Not updated: ${why}`);
   process.exitCode = 1;
 }
@@ -447,7 +447,8 @@ async function sayInterruptedAgents(): Promise<number> {
   return working;
 }
 
-const NOT_READY_WORDS = { starting: "the fleet is still starting", reconcile: "the fleet is still checking its topics" } as const;
+const NOT_UPDATED = { starting: "update.terminal.notUpdatedStarting", reconcile: "update.terminal.notUpdatedTopics" } as const;
+const NOT_BACK = { starting: "update.terminal.notBackStarting", reconcile: "update.terminal.notBackTopics" } as const;
 
 /**
  * M-3770 2.5: the service a Phase 2 update drives — a systemd unit (the user's, else the system's) as the transaction
@@ -462,25 +463,31 @@ async function transactionServiceOf(): Promise<{ kind: "systemd" | "launchd" | n
   return { kind: "systemd", system: !user, owned: { kind: "systemd", unit: basename(path), fragmentPath: path, scope: user ? "user" : "system" } };
 }
 
+/** Go back refused before it began: why, in the person's language where the reason has one. */
+function refuseGoBack(why: string): void {
+  console.error(`  ✗ ${t("update.terminal.notBack", why)}`);
+  process.exitCode = 1;
+}
+
 /**
  * S-327: `agend update --go-back <attempt>` — Go back through the update transaction (update-phase2.ts runGoBackUpdate),
  * the web's Go back launches it detached. The same host wiring as Phase 2's updater, S-230's real guard, and the update
  * marker (its receipt kept: a web Go back's progress is the web update's), tagged as the transaction's own (S-252).
  */
 async function goBackFromCli(committedId: string): Promise<void> {
-  if (!/^\d{8}T\d{6}Z-[a-f0-9]{8}$/.test(committedId)) { console.error("  ✗ Not gone back: that isn't an update's id."); process.exitCode = 1; return; }
+  if (!/^\d{8}T\d{6}Z-[a-f0-9]{8}$/.test(committedId)) { refuseGoBack(t("update.terminal.why.id")); return; }
   // Prism #4896 P2-1: a web Go back names what the person confirmed would be moved aside; unreadable, nothing runs.
   // A launch bound to the fleet's receipt is the web's: it must carry the list (Prism #4896 r2); `agend update --go-back` typed
   // by a person (no receipt) has none and keeps the CLI's path.
-  if (UPDATE_LAUNCH.setAside === "invalid" || (UPDATE_LAUNCH.receipt !== undefined && UPDATE_LAUNCH.setAside === undefined)) { console.error("  ✗ Not gone back: what was confirmed can't be read. Nothing was changed."); process.exitCode = 1; return; }
+  if (UPDATE_LAUNCH.setAside === "invalid" || (UPDATE_LAUNCH.receipt !== undefined && UPDATE_LAUNCH.setAside === undefined)) { refuseGoBack(t("update.terminal.why.confirmed")); return; }
   const service = await transactionServiceOf();
-  if (service.kind === "launchd") { console.error("  ✗ Not gone back: Go back on macOS comes with launchd's update transaction. Nothing was changed."); process.exitCode = 1; return; }
+  if (service.kind === "launchd") { refuseGoBack(t("update.terminal.why.macBack")); return; }
   const { spawnSync } = await import("node:child_process");
   const [{ runGoBackUpdate, goBackWords, claimGoBackProgress }, { realGoBackGuard }, { realHostEnv }, { realHands }, { randomBytes }, { createRequire }] = await Promise.all([
     import("./update-phase2.js"), import("./update-goback-guard.js"), import("./update-host.js"), import("./update-recovery/recover.js"), import("node:crypto"), import("node:module")]);
   const admission = createRequire(import.meta.url)("../launcher/install-admission.cjs") as { processStart(pid: number): string | null; startTicks(pid: number): string | null; bootId(): string | null; exists(pid: number): boolean };
   const processStart = admission.processStart(process.pid);
-  if (!processStart) { console.error("  ✗ Not gone back: this process's own start time can't be read. Nothing was changed."); process.exitCode = 1; return; }
+  if (!processStart) { refuseGoBack(t("update.terminal.why.start")); return; }
   const ticks = admission.startTicks(process.pid), boot = admission.bootId();
   const self = { pid: process.pid, start: { processStart, ...(ticks !== null && boot !== null ? { startTicks: ticks, bootId: boot } : {}) } };
   const liveness = { processStart: admission.processStart, startTicks: admission.startTicks, bootId: admission.bootId, exists: admission.exists };
@@ -495,12 +502,12 @@ async function goBackFromCli(committedId: string): Promise<void> {
   // Prism #5177 (round 3): the home update lock first, held until this command exits, the journal read under it — so the
   // wait's mark below and Go back's claim are written under it (sharedWrite).
   const homeRefused = takeHome("go back", installPrefixOf(fileURLToPath(new URL("..", import.meta.url))));
-  if (homeRefused) { console.error(`  ✗ Not gone back: ${homeRefused}. Nothing was changed.`); process.exitCode = 1; return; }
+  if (homeRefused) { refuseGoBack(homeRefused); return; }
   // A web Go back's record is the fleet's: it is marked waiting, never given a stage here (the fleet writes those).
   // M-5314: a Go back is always a person's own start: it never waits for working agents.
   const started = await startManualUpdate(false);
   if (started.result !== "go-on") {
-    console.error(started.result === "not-ready" ? `  ✗ Not gone back: ${NOT_READY_WORDS[started.why]}. Nothing was changed. Try again in a few minutes.` : `  ✗ ${t("update.terminal.backReplaced")}`);
+    console.error(started.result === "not-ready" ? `  ✗ ${t(NOT_BACK[started.why])}` : `  ✗ ${t("update.terminal.backReplaced")}`);
     process.exitCode = 1; return;
   }
   const r = runGoBackUpdate({ home: DATA_DIR, committedId, service: service.owned, cliEntry: canonicalCliEntry(), ...confirmed, ...(launch ? { webReceipt: launch.receipt } : {}) }, {
@@ -844,7 +851,7 @@ fleet
 
 fleet
   .command("restart")
-  .description("Deprecated: runs `agend restart` (removed in a later 2.4 release)")
+  .description("Deprecated: runs `agend restart`; use that instead")
   .argument("[instance]", "Restart only this instance (now `agend restart <instance>`)")
   .option("--reload", "Ignored: every full restart is `agend restart`")
   .option("-y, --yes", "Confirm when run from a fleet agent session (this affects every instance)")
@@ -1837,7 +1844,7 @@ program
       const { npmForUpdate } = await import("./update-dispatch.js");
       const found = await npmForUpdate();
       if (!found.ok) {
-        console.error(`\n  ✗ Not updated: ${found.reason}\n`);
+        console.error(`\n  ✗ ${t("update.terminal.notUpdatedWhy", found.reason)}\n`);
         failUpdateRecord(`Not updated: ${found.reason}`);
         process.exitCode = 1;
         return;
@@ -1887,7 +1894,7 @@ program
 
     // The restart stage, shared by a real update and by the stale-fleet case.
     const restartFleetForUpdate = (command: string, args: string[], version: string): "restarted" | "pending" | "failed" => {
-      console.log("  Restarting fleet...");
+      console.log(`  ${t("update.terminal.restarting")}`);
       sharedWrite("the restart", () => setUpdateProgressStage(DATA_DIR, "stopping", { version }));
       // `agend restart` may synchronously wait for a Type=notify service to finish
       // a multi-minute stop/start and send READY=1. Keep this parent wrapper alive
@@ -1975,7 +1982,7 @@ program
         // an existing service is refreshed: a detached fleet's update never calls this (#1631).
         refresh: () => {
           const result = capture(newAgend.command, [...newAgend.args, "install", "--no-activate"]);
-          if (result.status === 0) console.log("  ✓ Service file refreshed");
+          if (result.status === 0) console.log(`  ✓ ${t("update.terminal.serviceFile")}`);
           return result;
         },
         // Through the verified binary: never this process's code, which may be the old version or another checkout.
@@ -2010,7 +2017,7 @@ program
             } catch { /* receipt unverifiable: retire already ran; stdout stands */ }
           };
           if (!retireResult.ok) {
-            console.error(`  ✗ Old system install was not removed: ${retireResult.reason}`);
+            console.error(`  ✗ ${t("update.terminal.oldNotRemoved", retireResult.reason)}`);
             process.exitCode = 1;
             // Resolve the pending flag so no watch waits out the max age.
             await recordCleanup(null);
@@ -2024,7 +2031,7 @@ program
             await recordCleanup(null);
           }
         } else {
-          console.log("  Note: the old system install was kept, since the new one is not running yet.");
+          console.log(`  ${t("update.terminal.oldKept")}`);
         }
       }
       // The refresh above (`install --no-activate`) records a launchd plan; this activation consumed it. Compare-and-
@@ -2036,7 +2043,7 @@ program
       // #1853: in a WSL terminal without the Windows desktop shortcuts, say once how to make them (never makes them).
       if (outcome.ok) await import("./windows-shortcuts.js").then(m => m.printUpdateShortcutsHint(DATA_DIR)).catch(() => { /* a hint never fails an update */ });
       if (outcome.ok && outcome.via === "launchd-activation") {
-        console.log("  ✓ Service restarted (launchd loaded the verified job)");
+        console.log(`  ✓ ${t("update.terminal.launchdRestarted")}`);
         // The new fleet clears the update marker once it is up.
         return;
       }
@@ -2089,10 +2096,10 @@ program
         processStartMs: pid => processStartMs(pid),
         isFleetProcess: pid => isFleetStartCommandLine(readProcessCommandLine(pid)),
       })) {
-        console.log(`\n  v${pkgVersion} is installed, but the running fleet started before it was — verifying it before restarting onto it.`);
+        console.log(`\n  ${t("update.terminal.newer", pkgVersion)}`);
         const verified = await verifyInstalled();
         if (!verified.ok) return;
-        console.log(`  ✓ v${pkgVersion} verified — restarting the fleet onto it.\n`);
+        console.log(`  ✓ ${t("update.terminal.verified", pkgVersion)}\n`);
         // Prism #5177: the restart acts only under the home update lock for this install (held since the command began).
         const held = takeHome(`restart onto @songsid/agend@${pkgVersion}`, installPrefixOf(fileURLToPath(new URL("..", import.meta.url))));
         if (held) { refuseUpdate(held); return; }
@@ -2117,7 +2124,7 @@ program
         process.exitCode = 1;
         return;
       }
-      console.log(`\n  ✓ Already up to date (v${pkgVersion})\n`);
+      console.log(`\n  ✓ ${t("update.terminal.upToDate", pkgVersion)}\n`);
       updateRecordOutcome("complete", { version: pkgVersion });   // Prism #5177: this launch's own record only
       await import("./windows-shortcuts.js").then(m => m.printUpdateShortcutsHint(DATA_DIR)).catch(() => { /* a hint never fails an update */ });
       return;
@@ -2249,7 +2256,7 @@ program
           import("./update-phase2.js"), import("./update-host.js"), import("./update-recovery/recover.js"), import("node:crypto"), import("node:module")]);
         const admission = createRequire(import.meta.url)("../launcher/install-admission.cjs") as { processStart(pid: number): string | null; startTicks(pid: number): string | null; bootId(): string | null; exists(pid: number): boolean };
         const processStart = admission.processStart(process.pid);
-        if (!processStart) { console.error("\n  ✗ Not updated: this process's own start time can't be read. Nothing was changed.\n"); process.exitCode = 1; return; }
+        if (!processStart) { console.error(`\n  ✗ ${t("update.terminal.notUpdated", t("update.terminal.why.start"))}\n`); process.exitCode = 1; return; }
         const ticks = admission.startTicks(process.pid), boot = admission.bootId();
         const self = { pid: process.pid, start: { processStart, ...(ticks !== null && boot !== null ? { startTicks: ticks, bootId: boot } : {}) } };
         const liveness = { processStart: admission.processStart, startTicks: admission.startTicks, bootId: admission.bootId, exists: admission.exists };
@@ -2262,9 +2269,8 @@ program
         const started = manual ? await startManualUpdate(true) : null;
         const waited = manual ? "go-on" : await waitForIdleFleetBeforeUpdate(true);
         if (started?.result === "not-ready") {
-          const line = `  ✗ Not updated to v${targetVersion}: ${NOT_READY_WORDS[started.why]} — nothing was changed. Try again in a few minutes.`;
-          console.error(line);
-          failUpdateRecord(line.trim());
+          console.error(`  ✗ ${t(NOT_UPDATED[started.why], targetVersion)}`);
+          failUpdateRecord(`✗ ${tForLocale("en", NOT_UPDATED[started.why], targetVersion)}`);   // the record stays in English, as below
           process.exitCode = 1;
           return;
         }
@@ -2301,14 +2307,14 @@ program
         // updating the way it does today (Fable part 5 (b)), and says why.
         // M-5321: a refusal is the person's to clear first; today's updater must not go on in its place.
         if (!r.ran && !r.refused) {
-          console.log(`  ℹ The update transaction can't run here (${r.reason}); today's updater updates it.`);
+          console.log(`  ℹ ${t("update.terminal.cantRunHere", r.reason)}`);
         } else {
         const words = phase2Words(r, targetVersion);
         for (const line of words.lines) (words.exitCode ? console.error : console.log)(line);
         // A refresh warning travels with the completion (the chat's and the web's update receipt), with its command.
         // Prism #5177: the home lock is released by now — the outcome goes to this updater's own record only (a successor's
         // record, published meanwhile, is never written).
-        updateRecordOutcome(words.exitCode ? "failed" : "complete", words.exitCode ? { error: words.lines.join(" ").trim() }
+        updateRecordOutcome(words.exitCode ? "failed" : "complete", words.record !== null ? { error: words.record }
           : { version: targetVersion, ...(words.notice ? { warning: words.notice, ...(words.command ? { cleanupCommand: words.command } : {}) } : {}) });
         process.exitCode = words.exitCode;
         return;
@@ -2344,7 +2350,7 @@ program
       try { if (npmPrefixFound) installerPrefix = realpathSync(npmPrefixFound); } catch { /* as found */ }
       const held = takeHome(pkg, installerPrefix) ?? checkLinux();
       if (held) { refuseUpdate(held); return; }
-      console.log(`\n  Updating AgEnD v${pkgVersion} → v${targetVersion} (its own installer)...\n`);
+      console.log(readBackLine(`\n  Updating AgEnD v${pkgVersion} → v${targetVersion} (its own installer)...\n`, `\n  正在用新版的安裝程式，將 AgEnD 從 v${pkgVersion} 更新到 v${targetVersion}…\n`));
       markOwnUpdate();
       sharedWrite("its download", () => setUpdateProgressStage(DATA_DIR, "downloading", { version: targetVersion!, interrupted }));
       // AGEND_UPDATE_OWNER_PID: the marker this process just wrote is the installer's to carry on (and no one else's).
@@ -2365,9 +2371,9 @@ program
     }
 
     if (targetVersion) {
-      console.log(`\n  Updating AgEnD v${pkgVersion} → v${targetVersion}...\n`);
+      console.log(readBackLine(`\n  Updating AgEnD v${pkgVersion} → v${targetVersion}...\n`, `\n  正在將 AgEnD 從 v${pkgVersion} 更新到 v${targetVersion}…\n`));
     } else {
-      console.log(`\n  Updating AgEnD to ${tag}...\n`);
+      console.log(readBackLine(`\n  Updating AgEnD to ${tag}...\n`, `\n  正在將 AgEnD 更新到 ${tag}…\n`));
     }
 
     // Tell the running fleet that what happens next is planned. `npm install -g`
@@ -2378,8 +2384,8 @@ program
     // dies here does not silence real alerts.
     // Prism #5177: the record is written in the install's lock below, once the home update lock is held and the journal is
     // read again under it — never over another updater's record. A failure before that lands only on this launch's receipt.
-    const failUpdate = (message: string): never => {
-      failUpdateRecord(message.trim());
+    const failUpdate = (message: string, record = message.trim()): never => {
+      failUpdateRecord(record);
       console.error(message);
       process.exit(1);
     };
@@ -2387,14 +2393,15 @@ program
     if (needsSudo) {
       // ── nvm path: install without sudo ──
       if (!existsSync(nvmSh)) {
-        console.log("  Installing nvm (npm global requires sudo)...");
+        console.log(`  ${t("update.terminal.nvm")}`);
         try {
           execSync("curl -fsSL https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.3/install.sh | bash", { stdio: "inherit" });
         } catch {
-          failUpdate("  Failed to install nvm. Install manually: https://github.com/nvm-sh/nvm");
+          const link = "https://github.com/nvm-sh/nvm";
+          failUpdate(`  ${t("update.terminal.nvmFailed", link)}`, tForLocale("en", "update.terminal.nvmFailed", link));
         }
       }
-      console.log("  Using nvm to install Node 22...");
+      console.log(`  ${t("update.terminal.nvmNode")}`);
     }
 
     // ── Install, then verify, then clean up (#1446): nothing is removed before the new install is proven ──
@@ -2463,7 +2470,7 @@ program
     if (!installed.ok) return failUpdate(installed.message);
     const agendPath = installed.agendPath;
     const newVersion = installed.version;
-    console.log(`\n  ✓ Installed: v${newVersion} (${agendPath}; opened a database on its Node)`);
+    console.log(readBackLine(`\n  ✓ Installed: v${newVersion} (${agendPath}; opened a database on its Node)`, `\n  ✓ 已安裝 v${newVersion}（${agendPath}，已確認能用這個版本選用的 Node 開啟資料庫）`));
     sharedWrite("the install", () => setUpdateProgressStage(DATA_DIR, "installed", { version: newVersion }));
 
     await activateVerified(installed, needsSudo);

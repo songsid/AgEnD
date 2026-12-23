@@ -169,7 +169,7 @@ if (hubPage) {
     stream.on("notice", (d) => {
       const cur = appStore.get().notices;
       if (!cur || !cur.enabled) { readNotices(); return; }
-      const next = addNotice(cur, d && d.notice);
+      const next = addNotice(cur, d && d.notice, d);
       if (next !== cur) appStore.set({ notices: next });
     });
     // #1523 N2: one instance's Details (/ui/fleet/agent/<name>).

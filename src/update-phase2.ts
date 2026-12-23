@@ -13,7 +13,7 @@
 import { linuxInstallRefusal } from "./linux-runtime-downgrade.js";
 import { updateRequestContextMode, type UpdateRequestContextMode } from "./update-request-context.js";
 import { unresolvedAttemptRefusal } from "./update-phase.js";
-import { t } from "./locale.js";
+import { t, tForLocale } from "./locale.js";
 import { readFleetLockRecord } from "./fleet-lock.js";
 import { plistProgramArguments } from "./plist-args.js";
 import { acquireHomeUpdateLock } from "./home-update-lock.js";
@@ -30,6 +30,7 @@ import { readGoBackOffer, runGoBack, type GoBackGuard } from "./update-goback.js
 import { forgetGoBackResult, keepGoBackResult } from "./update-goback-outcome.js";
 import { createWriterBoundMarker, isUpdateInProgress, readUpdateProgress, updateMarkerState } from "./update-marker.js";
 import { isOwnLaunchMarker, launchMarkerOf } from "./update-selection-preflight.js";
+import type { InUse } from "./update-outside.js";
 
 export interface Phase2Input {
   home: string;
@@ -58,7 +59,7 @@ export interface Phase2Env {
   /** §4.4's writers proof, with this updater exempt. */
   proveWritersGone(): { ok: true } | { ok: false; reason: string };
   /** M-5321: why the service's stop would be for nothing (a program outside it uses the home); null: nothing is. */
-  outsidePrograms?(unit: string, fleetPid: number): string | null;
+  outsidePrograms?(unit: string, fleetPid: number): InUse | null;
   /** M-5321: the update goes ahead: called once, just before the running fleet is asked to hold its agents. */
   beforeHold?(): void;
   /** Abandon's hand-back wait (bounded) until `done()`. */
@@ -96,8 +97,9 @@ export type Phase2Result =
   /**
    * `terminal`: an open or unresolved attempt stands in the way — the caller stops; no other updater may run either.
    * `refused`: the person has something to do first, and no other updater may go on instead.
+   * `said`: the reason in the person's language, where it has one; `reason` stays English, for the record.
    */
-  | { ran: false; reason: string; terminal?: true; refused?: true }
+  | { ran: false; reason: string; said?: string; terminal?: true; refused?: true }
   | { ran: true; result: UpdateResult; refresh?: RefreshOutcome };
 
 export function runTransactionUpdate(i: Phase2Input, x: Phase2Env): Phase2Result {
@@ -152,12 +154,12 @@ export function runTransactionUpdate(i: Phase2Input, x: Phase2Env): Phase2Result
     if (now.tuple.state !== "complete") return { ran: false, reason: `the installed AgEnD can't be read whole: ${now.tuple.reason}` };
     const ownership = now.ownership.value, old = now.tuple.tuple;
     const inUse = i.service && oldFleet ? x.outsidePrograms?.(i.service.unit, oldFleet.pid) ?? null : null;
-    if (inUse) return { ran: false, reason: inUse, refused: true };
+    if (inUse) return { ran: false, ...inUse, refused: true };
     // 2. The attempt, with that fleet as generation `old`.
     const opened = openAttempt(i.home, { id, kind: "update", updater: x.self, from: { name: i.target.name, version: old.version, integrity: old.integrity },
       to: { name: i.target.name, version: i.target.version, integrity: null }, extra: openingIdentity(ownership, old, oldFleet, x.date()) }, io);
     if (!opened.ok) return { ran: false, terminal: true, reason: opened.reason };   // Prism #5177: never a fall-through
-    x.log(`  Updating AgEnD v${old.version} → v${i.target.version} (update ${id})`);
+    x.log(`  ${t("update.terminal.begun", old.version, i.target.version, id)}`);
     // 3. The hands.
     const bin = ownership.binLinks.agend;
     const mailbox = { from: { pid: x.self.pid, token: service.token }, sleep: x.host.sleep, now: x.host.now, log: x.log, io };
@@ -206,21 +208,26 @@ export function runTransactionUpdate(i: Phase2Input, x: Phase2Env): Phase2Result
   }
 }
 
-/** What `agend update` prints for a Phase 2 result, and the one-time notice a refresh warning leaves (Fable). */
-export function phase2Words(r: Phase2Result, version: string): { lines: string[]; exitCode: number; notice: string | null; command?: string } {
-  if (!r.ran) return { lines: [`  ✗ Not updated: ${r.reason}. Nothing was changed.`], exitCode: 1, notice: null };
+/** How an attempt that didn't commit ended, as the last word of its locale key. */
+const ENDED = { refused: "Abandoned", abandoned: "Abandoned", "rolled-back": "RolledBack", manual: "Manual", retry: "Retry" } as const;
+
+/**
+ * What `agend update` prints for a Phase 2 result, and the one-time notice a refresh warning leaves (Fable). The lines are
+ * in the person's language; `record` is a failure's English, for the update's own record (M-5345).
+ */
+export function phase2Words(r: Phase2Result, version: string): { lines: string[]; record: string | null; exitCode: number; notice: string | null; command?: string } {
+  if (!r.ran) return { lines: [`  ✗ ${t("update.terminal.notUpdated", r.said ?? r.reason)}`], record: `✗ ${tForLocale("en", "update.terminal.notUpdated", r.reason)}`, exitCode: 1, notice: null };
   const res = r.result;
   if (!res.ok) {
-    const how = res.outcome === "rolled-back" ? "the previous version runs again" : res.outcome === "abandoned" ? "nothing was changed"
-      : res.outcome === "manual" ? "it needs a person: run `agend update --resolve`" : "it resumes on the next fleet start";
-    return { lines: [`  ✗ Not updated to v${version}: ${res.reason} — ${how}.`], exitCode: 1, notice: null };
+    const key = `update.terminal.update${ENDED[res.outcome]}`;
+    return { lines: [`  ✗ ${t(key, version, res.reason)}`], record: `✗ ${tForLocale("en", key, version, res.reason)}`, exitCode: 1, notice: null };
   }
-  const lines = [`  ✓ Updated to v${version}.`];
+  const lines = [`  ✓ ${t("update.terminal.updated", version)}`];
   const f = r.refresh;
   let notice: string | null = null;
   if (f?.kind === "refreshed" || f?.kind === "unchanged") lines.push(`  ${f.note}`);
-  else if (f) { notice = t("update.refresh.notice", f.warning, f.command); lines.push(`  ⚠ ${notice}`); return { lines, exitCode: 0, notice, command: f.command }; }
-  return { lines, exitCode: 0, notice };
+  else if (f) { notice = t("update.refresh.notice", f.warning, f.command); lines.push(`  ⚠ ${notice}`); return { lines, record: null, exitCode: 0, notice, command: f.command }; }
+  return { lines, record: null, exitCode: 0, notice };
 }
 
 export interface GoBackInput {
@@ -241,7 +248,7 @@ export interface GoBackInput {
 }
 
 export type GoBackRunResult =
-  | { ran: false; reason: string }
+  | { ran: false; reason: string; said?: string }
   | { ran: true; from: string; result: ReturnType<typeof runGoBack> };
 
 /**
@@ -307,7 +314,7 @@ export function runGoBackUpdate(i: GoBackInput, x: Phase2Env & {
     const changed = ownershipDiff(identity.ownership, ownership);
     if (changed.length) return { ran: false, reason: `the install changed since that update (${changed.join(", ")})` };
     const inUse = i.service && oldFleet ? x.outsidePrograms?.(i.service.unit, oldFleet.pid) ?? null : null;
-    if (inUse) return { ran: false, reason: inUse };
+    if (inUse) return { ran: false, ...inUse };
     const claimed = x.claimProgress?.() ?? null;
     if (claimed !== null) return { ran: false, reason: claimed };
     // S-329 (Prism #4897 P2-1): which attempt is this web Go back's, recorded by this code (the newer version's) before it
@@ -315,7 +322,7 @@ export function runGoBackUpdate(i: GoBackInput, x: Phase2Env & {
     // a previous web Go back's record instead (Fable #4897). Best effort: neither ever stops the Go back.
     if (i.webReceipt !== undefined) keepGoBackResult(i.home, { startedAt: i.webReceipt, goBackOf: i.committedId, attemptId: id, version: entry.from });
     else forgetGoBackResult(i.home);
-    x.log(`  Going back from AgEnD v${old.version} to v${entry.from} (go-back ${id} of ${i.committedId})`);
+    x.log(`  ${t("update.terminal.backBegun", old.version, entry.from, id, i.committedId)}`);
     const mailbox = { from: { pid: x.self.pid, token: service.token }, sleep: x.host.sleep, now: x.host.now, log: x.log, io };
     const result = runGoBack(i.home, i.committedId, { id, updater: x.self, from: { name, version: old.version, integrity: old.integrity },
       extra: openingIdentity(ownership, old, oldFleet, x.date()) }, {
@@ -343,12 +350,10 @@ export function runGoBackUpdate(i: GoBackInput, x: Phase2Env & {
 
 /** What `agend update --go-back` prints, in Phase 2's words. */
 export function goBackWords(r: GoBackRunResult): { lines: string[]; exitCode: number } {
-  if (!r.ran) return { lines: [`  ✗ Not gone back: ${r.reason}. Nothing was changed.`], exitCode: 1 };
+  if (!r.ran) return { lines: [`  ✗ ${t("update.terminal.notBack", r.said ?? r.reason)}`], exitCode: 1 };
   const res = r.result;
-  if (res.ok) return { lines: [`  ✓ Went back to v${r.from}.`], exitCode: 0 };
-  const how = res.outcome === "refused" || res.outcome === "abandoned" ? "nothing was changed" : res.outcome === "rolled-back" ? "the current version runs again"
-    : res.outcome === "manual" ? "it needs a person: run `agend update --resolve`" : "it resumes on the next fleet start";
-  return { lines: [`  ✗ Not gone back to v${r.from}: ${res.reason} — ${how}.`], exitCode: 1 };
+  if (res.ok) return { lines: [`  ✓ ${t("update.terminal.back", r.from)}`], exitCode: 0 };
+  return { lines: [`  ✗ ${t(`update.terminal.back${ENDED[res.outcome]}`, r.from, res.reason)}`], exitCode: 1 };
 }
 
 /**

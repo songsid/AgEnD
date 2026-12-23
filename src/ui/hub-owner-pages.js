@@ -384,7 +384,7 @@ function HubOwnerFleetList({ client }) {
     </section>
     ${session?.features?.includes("message-moderation-v1") && typeof client.ownedMessages === "function"
       ? html`<${OwnerAgentMessages} client=${client} scope=${session.csrf} showPreview=${session.features.includes("owner-message-preview-v1") && typeof client.ownedMessage === "function"} />` : null}
-    <${HubPendingPairings} client=${client} />
+    <${HubPendingPairings} client=${client} onEnded=${reload} />
   </div>`;
 }
 
@@ -548,6 +548,10 @@ register("hubPendingPairing", {
     local: "If you haven't yet, also press \"It matches the Hub's screen\" in the Fleet's Settings → Hub.",
     quick: "The Fleet then finishes connecting by itself, as long as your account may connect another Fleet.",
     manual: "A Hub administrator then approves the connection.",
+    unused: "A pairing code for you hasn't been used yet.",
+    stop: "Stop",
+    stopAsk: "Stop this connection? The Fleet will not be connected. To try again, you need a new pairing code.",
+    ended: "This connection had already finished or ended, so nothing was stopped. If it finished, the Fleet is in the list above.",
   },
   "zh-TW": {
     named: "要把 {0} 連接到這個 Hub，請核對指紋和 {1} 上顯示的一致，再按「確認」。",
@@ -555,6 +559,10 @@ register("hubPendingPairing", {
     local: "如果還沒按，也請在 Fleet 的「設定 → Hub」按「和 Hub 畫面上的一致」。",
     quick: "之後只要你的帳號還能連接 Fleet，它就會自己完成連接。",
     manual: "之後由 Hub 管理員核准連接。",
+    unused: "有一組給你的配對碼還沒使用。",
+    stop: "停止",
+    stopAsk: "要停止這個連接嗎？Fleet 不會連接到這個 Hub。要再試一次，需要新的配對碼。",
+    ended: "這個連接先前已經完成或結束，所以沒有停止任何東西。如果已經完成，Fleet 會出現在上面的清單。",
   },
 });
 function pendingPairingHelp(pairing) {
@@ -568,7 +576,7 @@ function pendingPairingExpiry(at) {
   const [before, after] = hw("expires", "\u0000").split("\u0000");
   return html`${before}${dateTimeText(at, { dateStyle: "medium" })} <span class="hub-nowrap">${timeText(at, { timeStyle: "short" })}</span>${after}`;
 }
-function HubPendingPairings({ client }) {
+function HubPendingPairings({ client, onEnded }) {
   const [result, reload] = useRead(() => client.pairings());
   const [error, setError] = useState("");
   const confirmPendingPairing = async pairing => {
@@ -578,11 +586,23 @@ function HubPendingPairings({ client }) {
     if (!answer.ok) setError(errText(answer));
     await reload();
   };
-  if (!result?.ok || !result.pairings?.length) return null;
+  // M-5221: end one's own pairing, a code nobody used yet included. One that finished first is said, even with nothing left to list.
+  const stopPendingPairing = async pairing => {
+    if (!(await confirmDialog({ message: t("hubPendingPairing.stopAsk"), confirmLabel: t("hubPendingPairing.stop"), danger: true }))) return;
+    setError("");
+    const answer = await client.cancelPairing(pairing.id);
+    if (answer.status === 404) { setError(t("hubPendingPairing.ended")); void onEnded?.(); }   // it may be a Fleet by now
+    else if (!answer.ok) setError(errText(answer));
+    await reload();
+  };
+  const stopButton = pairing => typeof client.cancelPairing === "function"
+    ? html`<button type="button" class="btn btn-sm" onClick=${() => stopPendingPairing(pairing)}>${t("hubPendingPairing.stop")}</button>` : null;
+  const unused = result?.unused || [];
+  if (!error && (!result?.ok || !(result.pairings?.length || unused.length))) return null;
   return html`<section class="hub-pairings">
     <h3>${ho("pendingPairings")}</h3>
     ${error ? html`<p class="err" role="alert">${error}</p>` : null}
-    ${result.pairings.map(pairing => html`<article class="card hub-pending-pairing" key=${pairing.id}>
+    ${(result?.pairings || []).map(pairing => html`<article class="card hub-pending-pairing" key=${pairing.id}>
       ${pairing.label ? html`<strong class="hub-pairing-name">${pairing.label}</strong>` : null}
       <p class="note">${pendingPairingHelp(pairing)}</p>
       <div class="hub-pairing-actions">
@@ -590,8 +610,19 @@ function HubPendingPairings({ client }) {
           <code class="hub-fp-groups">${compareGroups(pairing.fingerprint)}</code>
           <small class="note">${pendingPairingExpiry(pairing.expiresAt)}</small>
         </div>
-        ${pairing.ownerConfirmed ? html`<span class="tag ok">${hw("confirmed")}</span>`
-          : html`<button type="button" class="btn btn-sm btn-primary" onClick=${() => confirmPendingPairing(pairing)}>${hw("confirmPairing")}</button>`}
+        <div class="hub-pairing-buttons">
+          ${pairing.ownerConfirmed ? html`<span class="tag ok">${hw("confirmed")}</span>`
+            : html`<button type="button" class="btn btn-sm btn-primary" onClick=${() => confirmPendingPairing(pairing)}>${hw("confirmPairing")}</button>`}
+          ${stopButton(pairing)}
+        </div>
+      </div>
+    </article>`)}
+    ${unused.map(pairing => html`<article class="card hub-pending-pairing" key=${pairing.id}>
+      ${pairing.label ? html`<strong class="hub-pairing-name">${pairing.label}</strong>` : null}
+      <p class="note">${t("hubPendingPairing.unused")}</p>
+      <div class="hub-pairing-actions">
+        <div class="hub-pairing-details"><small class="note">${pendingPairingExpiry(pairing.expiresAt)}</small></div>
+        ${stopButton(pairing)}
       </div>
     </article>`)}
   </section>`;

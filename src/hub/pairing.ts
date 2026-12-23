@@ -12,6 +12,7 @@ import { HubGroupEnrollmentRefusal } from "./group-policy/resources.js";
 import { automaticFleetSlots } from "./enrollment-budget.js";
 import { HUB_REVOCATION_CATCH_UP_INTERVAL_MS, HUB_REVOCATION_CATCH_UP_MAX } from "./protocol.js";
 import type { HubManagementAuthority, HubManagementPermission } from "./roles/authority.js";
+const OWNER_CANCEL_PER_MINUTE = 10;
 const TTL = 10 * 60_000;
 const secret = () => randomBytes(32).toString("hex");
 export interface HubPairingIdentity {
@@ -63,8 +64,9 @@ export class HubPairingService {
     const actor = await ctx.requireAdmin(), current = ctx.isCurrent?.bind(ctx);
     return { actor, assertCurrent: () => { this.check(); if (current && current() !== true) throw new HubProtocolError("revoked"); } };
   }
-  private audit(actor: HubActor | { kind: "member"; fleetId: string }, action: string, requestId: string) {
-    return { at: this.now(), requestId, actor: actor.kind === "directory" ? { kind: "person" as const, person: actor.person } : actor.kind === "member" ? actor : { kind: "local-host" as const }, action, result: "allowed" as const };
+  private audit(actor: HubActor | { kind: "member"; fleetId: string }, action: string, requestId: string, pairingId?: string) {
+    // Pairing codes have a public UUID. Only that ID goes in the audit store’s code_id column.
+    return { at: this.now(), requestId, ...(pairingId ? { codeId: pairingId } : {}), actor: actor.kind === "directory" ? { kind: "person" as const, person: actor.person } : actor.kind === "member" ? actor : { kind: "local-host" as const }, action, result: "allowed" as "allowed" | "denied" };
   }
   private budget(state: HubTransportState, key: string, maximum = 10): boolean {
     const now = this.now(); state.buckets = state.buckets.filter(x => now - x.since < 60_000);
@@ -94,7 +96,7 @@ export class HubPairingService {
     // Charge every admitted lookup, including denial/outage, before directory I/O. A failed proof reserves no slot.
     enrollment.atomic(() => {
       if (!live()) throw new HubProtocolError("revoked");
-      this.options.store.mutate(this.audit(actor, "pairing.quick-admission", ctx.requestId), state => {
+      this.options.store.mutate(this.audit(actor, "pairing.quick-admission", ctx.requestId, id), state => {
         if (!this.budget(state, `quick:${personKeyString(owner)}`, 5) || !this.budget(state, "quick:all", 48)) throw new HubProtocolError("backpressure");
       });
       if (!live()) throw new HubProtocolError("revoked");
@@ -108,9 +110,10 @@ export class HubPairingService {
         enrollment.atomic(() => {
           if (!live()) throw new HubProtocolError("revoked");
           const current = this.options.store.read();
-          if (current.pairings.some(p => p.automatic && personKeyString(p.owner) === personKeyString(owner) && ["offered", "pending"].includes(p.state))) {
-            this.options.store.mutate(this.audit(actor, "pairing.permission-removed", ctx.requestId), state => {
-              state.pairings = state.pairings.filter(p => !p.automatic || personKeyString(p.owner) !== personKeyString(owner) || !["offered", "pending"].includes(p.state));
+          for (const old of current.pairings) {
+            if (!old.automatic || personKeyString(old.owner) !== personKeyString(owner) || !["offered", "pending"].includes(old.state)) continue;
+            this.options.store.mutate(this.audit(actor, "pairing.permission-removed", ctx.requestId, old.id), state => {
+              state.pairings = state.pairings.filter(p => p.id !== old.id);
             });
           }
           if (!live()) throw new HubProtocolError("revoked");
@@ -123,7 +126,7 @@ export class HubPairingService {
     const code = randomBytes(6).toString("hex"), expiresAt = this.now() + TTL;
     enrollment.atomic(() => {
       permit.assertCurrent(); if (!live()) throw new HubProtocolError("revoked");
-      this.options.store.mutate(this.audit(actor, "pairing.quick-offered", ctx.requestId), state => {
+      this.options.store.mutate(this.audit(actor, "pairing.quick-offered", ctx.requestId, id), state => {
         state.pairings = state.pairings.filter(p => p.expiresAt > this.now());
         const own = state.pairings.filter(p => personKeyString(p.owner) === personKeyString(owner) && (p.state === "offered" || p.state === "pending"));
         if (own.some(p => !p.automatic)) throw new HubProtocolError("conflict");
@@ -139,17 +142,35 @@ export class HubPairingService {
     });
     return { pairingId: id, code, expiresAt };
   }
-  async stopQuick(ctx: HubRequestContext, pairId: string): Promise<void> {
+  async stopQuick(ctx: HubRequestContext, pairId: string): Promise<void> { return this.endOwned(ctx, pairId, "pairing.quick-stopped", true); }
+  /** M-5221: a person ends their own pairing before it connects, whoever made its code. It only removes the row: nothing is
+   *  granted, and one that is already claimed (a Fleet) is not found here. */
+  async cancelOwned(ctx: HubRequestContext, pairId: string): Promise<void> { return this.endOwned(ctx, pairId, "pairing.owner-cancelled", false); }
+  private async endOwned(ctx: HubRequestContext, pairId: string, action: string, automaticOnly: boolean): Promise<void> {
     validated(uuid, pairId); const owner = validated(person, await ctx.requirePerson()); this.check();
     if (ctx.isCurrent?.() !== true) throw new HubProtocolError("revoked");
-    const write = () => this.options.store.mutate(this.audit({ kind: "directory", person: owner, sessionId: "" }, "pairing.quick-stopped", ctx.requestId), state => {
+    const key = `cancel:${personKeyString(owner)}`;
+    if (!automaticOnly && this.throttled(this.options.store.read(), key, OWNER_CANCEL_PER_MINUTE)) throw new HubProtocolError("backpressure");
+    const event = this.audit({ kind: "directory", person: owner, sessionId: "" }, action, ctx.requestId, pairId);
+    const write = () => this.options.store.mutate(event, state => {
+      if (!automaticOnly && !this.budget(state, key, OWNER_CANCEL_PER_MINUTE)) throw new HubProtocolError("backpressure");
       const p = state.pairings.find(p => p.id === pairId);
-      if (!p?.automatic || personKeyString(p.owner) !== personKeyString(owner) || !["offered", "pending"].includes(p.state)) throw new HubProtocolError("not-found");
+      if (!p || personKeyString(p.owner) !== personKeyString(owner) || !["offered", "pending"].includes(p.state) || (automaticOnly && !p.automatic)) {
+        if (automaticOnly) throw new HubProtocolError("not-found");
+        // Commit the attempt even on a miss. Return the same 404 for every inaccessible ID.
+        event.result = "denied";
+        return;
+      }
       if (ctx.isCurrent?.() !== true) throw new HubProtocolError("revoked");
       state.pairings = state.pairings.filter(p => p.id !== pairId);
     });
-    if (!this.options.enrollment) throw new HubProtocolError("unavailable");
-    this.options.enrollment.atomic(() => { write(); if (ctx.isCurrent?.() !== true) throw new HubProtocolError("revoked"); });
+    if (this.options.enrollment) {
+      this.options.enrollment.atomic(() => { write(); if (ctx.isCurrent?.() !== true) throw new HubProtocolError("revoked"); });
+    } else {
+      if (automaticOnly) throw new HubProtocolError("unavailable");
+      write();
+    }
+    if (event.result === "denied") throw new HubProtocolError("not-found");
   }
   async create(ctx: HubRequestContext, owner: PersonKey): Promise<{ pairingId: string; code: string; expiresAt: number }> {
     owner = validated(person, owner); this.check();
@@ -158,7 +179,7 @@ export class HubPairingService {
     permit.assertCurrent();
     if (!eligible.eligible || personKeyString(eligible.person.key) !== personKeyString(owner)) throw new HubProtocolError("denied");
     const id = randomUUID(), code = randomBytes(6).toString("hex"), expiresAt = this.now() + TTL;
-    this.options.store.mutate(this.audit(permit.actor, "pairing.created", ctx.requestId), state => {
+    this.options.store.mutate(this.audit(permit.actor, "pairing.created", ctx.requestId, id), state => {
       permit.assertCurrent();
       state.pairings = state.pairings.filter(p => p.expiresAt > this.now());
       if (state.pairings.length + (this.options.automaticReservations?.retained() ?? 0) >= 64) throw new HubProtocolError("backpressure");
@@ -178,8 +199,9 @@ export class HubPairingService {
     const event = this.audit({ kind: "member", fleetId }, "pairing.claim-requested", randomUUID());
     const result = this.options.store.mutate(event, state => {
       const p = state.pairings.find(p => p.codeHash === sha256(code) && p.state === "offered" && p.expiresAt > this.now());
-      if (!p) { this.budget(state, "pair:invalid"); return null; }
-      if (!this.budget(state, `pair:${p.id}`)) return null;
+      if (!p) { this.budget(state, "pair:invalid"); event.result = "denied"; return null; }
+      event.codeId = p.id;
+      if (!this.budget(state, `pair:${p.id}`)) { event.result = "denied"; return null; }
       p.codeHash = null; p.claimHash = claimHash; p.fleetId = p.automatic ? p.fleetId : fleetId; p.state = "pending";
       if (event.actor.kind === "member" && p.fleetId) event.actor.fleetId = p.fleetId;
       p.fingerprint = hubPairingFingerprint(this.options.identity, p.id, p.owner, claimHash);
@@ -190,7 +212,7 @@ export class HubPairingService {
   async confirmOwner(ctx: HubRequestContext, pairId: string, fingerprint: string): Promise<void> {
     validated(uuid, pairId); validated(hash, fingerprint); const owner = await ctx.requirePerson(); this.check();
     const automatic = !!this.options.store.read().pairings.find(p => p.id === pairId)?.automatic;
-    const write = () => this.options.store.mutate(this.audit({ kind: "directory", person: owner, sessionId: "" }, "pairing.owner-confirmed", ctx.requestId), state => {
+    const write = () => this.options.store.mutate(this.audit({ kind: "directory", person: owner, sessionId: "" }, "pairing.owner-confirmed", ctx.requestId, pairId), state => {
       const p = state.pairings.find(p => p.id === pairId);
       if (!p || p.state !== "pending" || p.expiresAt <= this.now() || p.fingerprint !== fingerprint || personKeyString(p.owner) !== personKeyString(owner)) throw new HubProtocolError("denied");
       p.ownerConfirmed = true;
@@ -231,7 +253,7 @@ export class HubPairingService {
         throw error;
       }
     }
-    const write = () => this.options.store.mutate(this.audit(admin, "pairing.approved", ctx.requestId), state => {
+    const write = () => this.options.store.mutate(this.audit(admin, "pairing.approved", ctx.requestId, pairId), state => {
       permit.assertCurrent();
       const p = state.pairings.find(p => p.id === pairId);
       if (!p || p.state !== "pending" || p.expiresAt <= this.now() || p.fingerprint !== fingerprint || !p.ownerConfirmed) throw new HubProtocolError("denied");
@@ -287,7 +309,7 @@ export class HubPairingService {
       }
     }
     this.check();
-    const event = { ...this.audit({ kind: "member" as const, fleetId: body.fleetId }, "pairing.claimed", randomUUID()), result: "denied" as "allowed" | "denied" };
+    const event = { ...this.audit({ kind: "member" as const, fleetId: body.fleetId }, "pairing.claimed", randomUUID(), body.pairingId), result: "denied" as "allowed" | "denied" };
     const write = () => this.options.store.mutate(event, (state, database) => {
       // Recheck after directory I/O: concurrent polling or claim consumption cannot bypass the durable budget.
       const p = state.pairings.find(matches), liveKey = p ? `claim:${p.id}` : "claim:invalid", limit = p ? 60 : 10;

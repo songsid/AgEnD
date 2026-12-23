@@ -1,0 +1,45 @@
+
+────────────────────────────────────────────────────────────
+ Trust every worktree listed in this folder, now or later?
+
+ /home/u/a/p/gitdata
+ Opened from /home/u/a/p/wt
+
+ Files here can run code without asking. Learn more
+
+ ❯ No, exit
+   Yes, trust every listed worktree
+
+ enter to confirm · esc to cancel
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
