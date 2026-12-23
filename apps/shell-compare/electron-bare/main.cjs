@@ -5,7 +5,6 @@ const { app, BrowserWindow } = require("electron");
 const fs = require("node:fs"), http = require("node:http"), path = require("node:path");
 const needed = name => { const value = process.env[name]; if (!value) throw new Error(`${name} is not set`); return value; };
 const home = needed("AGEND_HOME"), port = Number(needed("COMPARE_PORT")), report = needed("COMPARE_REPORT"), origin = `http://127.0.0.1:${port}`;
-const ready = fs.readFileSync(path.join(__dirname, "ready.js"), "utf8");
 app.setPath("userData", needed("COMPARE_PROFILE"));
 
 const signInCode = () => new Promise((resolve, reject) => {
@@ -23,11 +22,10 @@ const signInCode = () => new Promise((resolve, reject) => {
 app.on("window-all-closed", () => app.quit());
 app.whenReady().then(async () => {
   const code = await signInCode();
-  const window = new BrowserWindow({ width: 1280, height: 860, title: "AgEnD", webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } });
+  const window = new BrowserWindow({ width: 1280, height: 860, useContentSize: true, title: "AgEnD", webPreferences: { preload: path.join(__dirname, "ready.js"), sandbox: true, contextIsolation: true, nodeIntegration: false } });
   window.setMenuBarVisibility(false);
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   window.webContents.on("will-navigate", (event, to) => { if (new URL(to).origin !== origin) event.preventDefault(); });
-  window.webContents.on("dom-ready", () => { window.webContents.executeJavaScript(ready).catch(() => {}); });
   window.webContents.on("page-title-updated", (_event, title) => { if (title.startsWith("AGEND-READY ")) fs.writeFileSync(report, title); });
   // loadURL's error text holds the whole address, with the code: it is never printed.
   await window.loadURL(`${origin}/signin#code=${encodeURIComponent(code)}`).catch(() => {});

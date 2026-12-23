@@ -1,16 +1,23 @@
-// S-449: runs inside the page of every shell that is compared, the same text in each. It says when the signed-in
-// dashboard shows its first content: the boot placeholder is gone, and the frame that shows it has been drawn. The
-// time travels in the page's title, because every shell can see a title without giving the page a bridge.
+// S-449: runs from the start of every page in every shell that is compared, the same text in each: an initialization
+// script in Tauri, a preload in Electron. It says when the signed-in dashboard of an empty fleet shows its content: the
+// "New agent" button on the chat page, which appears only when the data has arrived. A loading or an error panel does not
+// count. It is an estimate of "content ready", not of the first pixel. The result travels in the page's title, because
+// every shell can see a title without giving the page a bridge.
 (() => {
-  if (window.top !== window || window.__agendReady) return;
-  window.__agendReady = true;
+  if (window.top !== window) return;
   const shown = () => {
-    const app = document.getElementById("app");
-    return !location.pathname.startsWith("/signin") && app && app.childElementCount > 0 && !document.querySelector(".sk-boot");
+    const button = location.pathname.startsWith("/ui") && document.body?.dataset.mode === "full" ? document.querySelector("#main .p-chat .empty .btn-primary") : null;
+    if (!button) return false;
+    const box = button.getBoundingClientRect();
+    return box.width > 0 && box.height > 0 && getComputedStyle(button).visibility === "visible";
   };
   const look = () => {
     if (!shown()) { requestAnimationFrame(look); return; }
-    requestAnimationFrame(() => { document.title = `AGEND-READY ${Date.now()}`; });
+    // Two more frames: the one that shows it has then been drawn. If it is gone again, it was not the end state.
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      if (!shown()) { look(); return; }
+      document.title = `AGEND-READY ${Date.now()} ${innerWidth}x${innerHeight}@${devicePixelRatio}`;
+    }));
   };
-  look();
+  requestAnimationFrame(look);
 })();

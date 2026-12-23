@@ -37,8 +37,15 @@ function picture(file) {
   const script = `Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[Windows.Forms.Screen]::PrimaryScreen.Bounds
 $i=New-Object Drawing.Bitmap $b.Width,$b.Height; $g=[Drawing.Graphics]::FromImage($i); $g.CopyFromScreen($b.Location,[Drawing.Point]::Empty,$b.Size); $i.Save('${file.replaceAll("'", "''")}')`;
   const ran = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], { env, timeout: 60_000, windowsHide: true, stdio: "ignore" });
-  console.log(`picture ${file.split("\\").at(-1)}: ${ran.status === 0 ? "saved" : "failed"}`);
+  if (ran.status !== 0 || !existsSync(file)) throw new Error(`the picture ${file.split("\\").at(-1)} was not taken`);
 }
+
+// The Tauri shell uses the WebView2 that is on the machine, and its installer brings none: which one is part of the result.
+const webview = spawnSync("reg.exe", ["query", "HKLM\\SOFTWARE\\WOW6432Node\\Microsoft\\EdgeUpdate\\Clients\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}", "/v", "pv"], { env, encoding: "utf8", windowsHide: true });
+const webviewVersion = /pv\s+REG_SZ\s+([0-9.]+)/.exec(webview.stdout ?? "")?.[1];
+if (!webviewVersion) throw new Error("WebView2 is not installed on this machine");
+console.log(`WebView2 ${webviewVersion}`);
+writeFileSync(join(out, "machine.json"), JSON.stringify({ webview2: webviewVersion, electron: "45.8.2", tauri: "2.13.1" }, null, 2));
 
 let fleetText = "";
 const fleet = spawn(process.execPath, [cli, "fleet", "start"], { env, cwd: scratch, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
@@ -50,21 +57,22 @@ try {
     if (i > 240 || fleet.exitCode !== null) throw new Error("AgEnD did not start");
     await sleep(250);
   }
-  for (const shell of shells) {
-    const report = join(scratch, `${shell.name}.txt`);
-    const child = spawn(shell.exe, [], { env: { ...env, COMPARE_REPORT: report, COMPARE_PROFILE: join(scratch, `${shell.name}-picture`) }, stdio: "ignore" });
-    for (let i = 0; i < 240 && !existsSync(report) && child.exitCode === null; i++) await sleep(250);
-    await sleep(3000);
-    picture(join(out, `${shell.name}.png`));
-    console.log(`${shell.name}: ${existsSync(report) ? "the dashboard was shown" : "NO dashboard"}`);
-    spawnSync("taskkill.exe", ["/PID", String(child.pid), "/T", "/F"], { env, stdio: "ignore", windowsHide: true });
-    await sleep(1500);
-  }
   const list = join(scratch, "shells.json");
   writeFileSync(list, JSON.stringify(shells));
   const ran = spawnSync(process.execPath, [join(here, "measure.mjs"), out, list, "5", "30"], { env, encoding: "utf8", timeout: 25 * 60_000 });
   console.log(scrub(`${ran.stdout}${ran.stderr}`));
   if (ran.status !== 0) process.exitCode = 1;
+  // The pictures come last: a shell started for its picture first would have warmed the machine up for itself.
+  for (const shell of shells) {
+    const report = join(scratch, `${shell.name}.txt`);
+    const child = spawn(shell.exe, [], { env: { ...env, COMPARE_REPORT: report, COMPARE_PROFILE: join(scratch, `${shell.name}-picture`) }, stdio: "ignore" });
+    for (let i = 0; i < 240 && !existsSync(report) && child.exitCode === null; i++) await sleep(250);
+    await sleep(3000);
+    if (!existsSync(report)) throw new Error(`${shell.name} showed no dashboard for its picture`);
+    picture(join(out, `${shell.name}.png`));
+    spawnSync("taskkill.exe", ["/PID", String(child.pid), "/T", "/F"], { env, stdio: "ignore", windowsHide: true });
+    await sleep(1500);
+  }
 } catch (error) { console.error(`FAIL ${scrub(String(error.message))}`); process.exitCode = 1; } finally {
   writeFileSync(join(out, "fleet.log"), scrub(fleetText));
   spawnSync("taskkill.exe", ["/PID", String(fleet.pid), "/T", "/F"], { env, stdio: "ignore", windowsHide: true });
