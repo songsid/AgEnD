@@ -1812,7 +1812,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/daemon.ts",
-     "line": 1320,
+     "line": 1254,
      "symbol": "detectMalformedClaudeToolCall.closingTags"
     },
     {
@@ -3480,7 +3480,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/daemon.ts",
-     "line": 943,
+     "line": 877,
      "symbol": "LEGACY_NO_CONVERSATION"
     },
     {
@@ -3488,7 +3488,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/daemon.ts",
-     "line": 943,
+     "line": 877,
      "symbol": "LEGACY_NO_CONVERSATION"
     },
     {
@@ -3496,7 +3496,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/daemon.ts",
-     "line": 943,
+     "line": 877,
      "symbol": "LEGACY_NO_CONVERSATION"
     },
     {
@@ -3504,7 +3504,7 @@
      "kind": "regex",
      "surface": "exit",
      "file": "src/daemon.ts",
-     "line": 7122,
+     "line": 7056,
      "symbol": "Daemon.isCodexResumeScreen"
     },
     {
@@ -3636,7 +3636,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/daemon.ts",
-     "line": 943,
+     "line": 877,
      "symbol": "LEGACY_NO_CONVERSATION"
     },
     {
@@ -3644,7 +3644,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/daemon.ts",
-     "line": 943,
+     "line": 877,
      "symbol": "LEGACY_NO_CONVERSATION"
     },
     {
@@ -3652,7 +3652,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/daemon.ts",
-     "line": 943,
+     "line": 877,
      "symbol": "LEGACY_NO_CONVERSATION"
     },
     {
@@ -3660,7 +3660,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 17500,
+     "line": 17434,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -3668,7 +3668,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 17501,
+     "line": 17435,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -3676,7 +3676,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 17501,
+     "line": 17435,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -3684,7 +3684,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 17501,
+     "line": 17435,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -3692,7 +3692,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 17501,
+     "line": 17435,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -3700,7 +3700,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 17501,
+     "line": 17435,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -3708,7 +3708,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 17501,
+     "line": 17435,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -3716,7 +3716,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 17502,
+     "line": 17436,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -3724,7 +3724,7 @@
      "kind": "string",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 17604,
+     "line": 17538,
      "symbol": "Daemon.dismissDialogsUntilReady"
     },
     {
@@ -3732,7 +3732,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 17738,
+     "line": 17672,
      "symbol": "Daemon.dismissDialogsUntilReady"
     },
     {
@@ -3740,7 +3740,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 17738,
+     "line": 17672,
      "symbol": "Daemon.dismissDialogsUntilReady"
     }
    ]
@@ -5662,7 +5662,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/daemon.ts",
-     "line": 943,
+     "line": 877,
      "symbol": "LEGACY_NO_CONVERSATION"
     },
     {
@@ -5670,7 +5670,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/daemon.ts",
-     "line": 943,
+     "line": 877,
      "symbol": "LEGACY_NO_CONVERSATION"
     },
     {
@@ -5678,7 +5678,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/daemon.ts",
-     "line": 943,
+     "line": 877,
      "symbol": "LEGACY_NO_CONVERSATION"
     },
     {
@@ -6306,7 +6306,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/daemon.ts",
-     "line": 943,
+     "line": 877,
      "symbol": "LEGACY_NO_CONVERSATION"
     },
     {
@@ -6314,7 +6314,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/daemon.ts",
-     "line": 943,
+     "line": 877,
      "symbol": "LEGACY_NO_CONVERSATION"
     },
     {
@@ -6322,7 +6322,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/daemon.ts",
-     "line": 943,
+     "line": 877,
      "symbol": "LEGACY_NO_CONVERSATION"
     },
     {
@@ -6894,7 +6894,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/daemon.ts",
-     "line": 943,
+     "line": 877,
      "symbol": "LEGACY_NO_CONVERSATION"
     },
     {
@@ -6902,7 +6902,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/daemon.ts",
-     "line": 943,
+     "line": 877,
      "symbol": "LEGACY_NO_CONVERSATION"
     },
     {
@@ -6910,7 +6910,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/daemon.ts",
-     "line": 943,
+     "line": 877,
      "symbol": "LEGACY_NO_CONVERSATION"
     },
     {

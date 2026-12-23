@@ -8,20 +8,31 @@
  *
  * AgEnD's own agents are never named, whatever cgroup they are in: the fleet ends them itself. A service whose fleet uses a
  * tmux server a hand-started fleet left behind (tmux-server.ts keeps it) has that server, and every agent, outside its cgroup.
+ * A record of that server from before a reboot is no evidence: its number may be any program's by now (M-5365).
+ *
+ * A program an agent left running outside the service isn't the person's to know: where its environment proves it came from
+ * an agent's session of this home, that agent is named (M-5365).
  *
  * It refuses only what is proven to be in the way. Where the cgroup or a process can't be read, the update goes on and the
  * proof after the stop decides, as before.
  */
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { t, tForLocale } from "./locale.js";
-import { readServerRecord } from "./tmux-server.js";
+import { fromAnotherBoot, readServerRecord } from "./tmux-server.js";
 import { proveWritersGone, type Exempt, type Writer, type WritersDeps } from "./update-writers.js";
+
+/** What an agent's session hands to everything it starts: the home (AGEND_HOME) and the agent's name (AGEND_INSTANCE_NAME). */
+export interface AgentSession { home: string; agent: string }
 
 export interface OutsideDeps {
   writers: WritersDeps;
   /** `/proc/<pid>/cgroup`; null when it can't be read. */
   cgroupOf(pid: number): string | null;
+  /** The agent session `pid`'s environment names; null when it names none or can't be read. */
+  sessionOf(pid: number): AgentSession | null;
+  /** This boot's id; null when it can't be read. */
+  bootId(): string | null;
   sleep(ms: number): void;
   now(): number;
 }
@@ -44,13 +55,19 @@ export interface InUse { reason: string; said: string }
 type Say = (key: string, ...args: (string | number)[]) => string;
 const english: Say = (key, ...args) => tForLocale("en", key, ...args);
 
-function describe(w: Writer, home: string, name: string | null, say: Say): string {
+/** The agent of this home whose session started `pid`, when its environment proves it. Another home's agent isn't one. */
+function startedBy(pid: number, home: string, d: OutsideDeps): string | null {
+  const s = d.sessionOf(pid), real = (p: string) => { try { return realpathSync(p); } catch { return p; } };
+  return s && s.agent.trim() && real(s.home) === real(home) ? s.agent.trim() : null;
+}
+
+function describe(w: Writer, home: string, name: string | null, agent: string | null, say: Say): string {
   const shell = name !== null && SHELLS.has(name);
   const who = shell ? say("update.terminal.inUse.terminal") : name === null ? say("update.terminal.inUse.unnamed") : say("update.terminal.inUse.named", name);
   const how = w.how === "cwd" ? (shell ? "terminalIn" : "in") : w.how === "env" ? "env" : "open";
   const pid = shell ? say("update.terminal.inUse.shellPid", name, w.pid) : say("update.terminal.inUse.pid", w.pid);
   // A name or path is another program's to choose: no control character of it reaches the terminal.
-  return say(`update.terminal.inUse.${how}`, who, short(w.how === "env" ? home : w.path ?? home), pid).replace(/\p{Cc}/gu, "?");
+  return say(`update.terminal.inUse.${how}${agent === null ? "" : "Agent"}`, who, short(w.how === "env" ? home : w.path ?? home), pid, agent ?? "").replace(/\p{Cc}/gu, "?");
 }
 
 /** Is `pid` this home's recorded tmux server or under it? A wrong yes only leaves the matter to the proof after the stop. */
@@ -68,7 +85,7 @@ export function outsidePrograms(home: string, unit: string, fleetPid: number, ex
   const service = systemdPath(d.cgroupOf(fleetPid));
   if (!service || !service.endsWith(`/${unit}`)) return null;
   const outside = (pid: number) => { const path = systemdPath(d.cgroupOf(pid)); return path !== null && path !== service && !path.startsWith(`${service}/`); };
-  const server = readServerRecord(home)?.serverPid ?? null;
+  const record = readServerRecord(home), server = record && !fromAnotherBoot(record, d.bootId()) ? record.serverPid : null;
   const until = d.now() + OUTSIDE_GRACE_MS;
   let there: Set<number> | null = null;                                // outside at every look so far
   for (;;) {
@@ -77,18 +94,29 @@ export function outsidePrograms(home: string, unit: string, fleetPid: number, ex
     if (!left.length) return null;
     there = new Set(left.map(w => w.pid));
     if (d.now() >= until) {
-      const seen = left.map(w => ({ w, name: d.writers.nameOf?.(w.pid) ?? null }));
+      const seen = left.map(w => ({ w, name: d.writers.nameOf?.(w.pid) ?? null, agent: startedBy(w.pid, home, d) }));
       // Often the very terminal the update was typed in: going to another folder there is enough.
-      const terminal = seen.some(p => p.w.how === "cwd" && SHELLS.has(p.name ?? "")) ? "Terminal" : "";
+      // Not one an agent left running: nobody is typing there, so ending it is the way.
+      const terminal = seen.some(p => p.w.how === "cwd" && !p.agent && SHELLS.has(p.name ?? "")) ? "Terminal" : "";
+      const agent = seen.some(p => p.agent) ? "Agent" : "";
       const words = (say: Say) => {
-        const named = seen.slice(0, NAMED).map(p => describe(p.w, home, p.name, say)).join(say("update.terminal.inUse.and"))
+        const named = seen.slice(0, NAMED).map(p => describe(p.w, home, p.name, p.agent, say)).join(say("update.terminal.inUse.and"))
           + (seen.length > NAMED ? say("update.terminal.inUse.more", seen.length - NAMED) : "");
-        return seen.length === 1 ? say(`update.terminal.inUse.one${terminal}`, named) : say(`update.terminal.inUse.many${terminal}`, seen.length, named);
+        return seen.length === 1 ? say(`update.terminal.inUse.one${terminal}${agent}`, named) : say(`update.terminal.inUse.many${terminal}${agent}`, seen.length, named);
       };
       return { reason: words(english), said: words(t) };
     }
     d.sleep(POLL_MS);
   }
+}
+
+export function readSession(pid: number): AgentSession | null {
+  try {
+    const env = readFileSync(`/proc/${pid}/environ`, "utf8").split("\0");
+    const value = (key: string) => env.find(e => e.startsWith(`${key}=`))?.slice(key.length + 1);
+    const home = value("AGEND_HOME"), agent = value("AGEND_INSTANCE_NAME");
+    return home && agent ? { home, agent } : null;
+  } catch { return null; }
 }
 
 export function readCgroup(pid: number): string | null {
