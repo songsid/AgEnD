@@ -170,6 +170,7 @@ describe("one message per stop", () => {
     const f = fleet(), one = f.boot(), d = one.launch(); worked(d); one.fm.recordWorkingRestartIntent("manual_restart"); await stop(d); one.down();
     const two = f.boot(), idle = two.launch("READY"); two.tick(); expect(two.told()).toEqual([]);   // under two minutes
     two.fm.recordWorkingRestartIntent("update"); await stop(idle); two.down();
+    vi.spyOn(performance, "timeOrigin", "get").mockReturnValue(Date.now());                       // the update started this process
     const three = f.boot(); three.launch("READY"); await three.settled(); expect(three.fm.workingRecoveryCause).toBe("update");
     expect(three.told()).toEqual([expect.stringContaining("You were restarted while you were idle, and background jobs")]);
     expect(three.told()[0]).not.toContain("updated");
