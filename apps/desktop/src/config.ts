@@ -123,7 +123,9 @@ export function parseShellConfig(text: string, where: string, isFile: (path: str
     if (!isRecord(runtime.env)) throw new ConfigError(`${where}: runtime.env must be an object of strings`);
     const env: Record<string, string> = {};
     for (const [key, value] of Object.entries(runtime.env)) {
-      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key) || typeof value !== "string") {
+      // A variable's name as the systems themselves allow it: not empty, and without "=" or a NUL. Windows has names
+      // that a stricter rule would refuse, `ProgramFiles(x86)` among them, and the first Windows run failed on that.
+      if (key === "" || key.includes("=") || key.includes("\0") || typeof value !== "string" || value.includes("\0")) {
         throw new ConfigError(`${where}: runtime.env must be an object of strings`);
       }
       env[key] = value;

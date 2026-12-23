@@ -46,7 +46,8 @@ test("a broken configuration is refused, never replaced by the default fleet", (
     ["shell line as command", JSON.stringify({ runtime: { kind: "local", agendHome: "/a", agendCommand: "agend; rm -rf /" } })],
     ["relative command", JSON.stringify({ runtime: { kind: "local", agendHome: "/a", agendCommand: "./agend" } })],
     ["env not strings", JSON.stringify({ runtime: { kind: "local", agendHome: "/a", env: { A: 1 } } })],
-    ["env bad name", JSON.stringify({ runtime: { kind: "local", agendHome: "/a", env: { "A B": "x" } } })],
+    // A name no system allows. (A name with a space or a parenthesis is a name: Windows has `ProgramFiles(x86)`.)
+    ["env bad name", JSON.stringify({ runtime: { kind: "local", agendHome: "/a", env: { "A=B": "x" } } })],
   ];
   for (const [what, text] of bad) assert.throws(() => loadShellConfig(sources(text)), ConfigError, what);
   assert.throws(() => loadShellConfig({ env: { [CONFIG_ENV]: "relative.json" }, homedir: "/home/ann", readFile: noFile, isFile }), ConfigError);
@@ -93,5 +94,15 @@ test("Node and the entry are named together, by absolute path, or not at all", (
   assert.deepEqual([parseShellConfig(withRuntime(""), "/x.json", isFile).runtime.node, parseShellConfig(withRuntime(""), "/x.json", isFile).runtime.entry], [undefined, undefined]);
   for (const bad of [', "node": "/opt/node/bin/node"', ', "entry": "/opt/agend/dist/cli.js"', ', "node": "node", "entry": "/opt/agend/dist/cli.js"', ', "node": "/opt/node/bin/node", "entry": "dist/cli.js"', ', "node": 5, "entry": "/e"']) {
     assert.throws(() => parseShellConfig(withRuntime(bad), "/x.json", isFile), ConfigError, bad);
+  }
+});
+
+test("the daemon's environment may hold every name a system allows, and none it does not", () => {
+  const withEnv = (env: Record<string, unknown> | unknown[]): string => JSON.stringify({ runtime: { kind: "local", agendHome: "/a", env } });
+  // Windows' own: the first run of the app on Windows was refused for the first of these.
+  const windows = { "ProgramFiles(x86)": "C:\\Program Files (x86)", Path: "C:\\Windows", "CommonProgramFiles(x86)": "C:\\x", "A-B.C": "1", _: "", "1ST": "x" };
+  assert.deepEqual(parseShellConfig(withEnv(windows), "/x.json", isFile).runtime.env, windows);
+  for (const bad of [{ "": "x" }, { "A=B": "x" }, { "A\0B": "x" }, { A: "x\0y" }, { A: 5 }, { A: null }, ["A"]]) {
+    assert.throws(() => parseShellConfig(withEnv(bad), "/x.json", isFile), ConfigError, JSON.stringify(bad));
   }
 });
