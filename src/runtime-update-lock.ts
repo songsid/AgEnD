@@ -4,7 +4,7 @@ import { closeSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, read
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { execFile } from "./child-process.js";
-import { paneSystemBootId } from "./runtime-pane-boot.js";
+import { WINDOWS_BOOT_TIME, paneSystemBootId, windowsBootTicks } from "./runtime-pane-boot.js";
 import { nativeCliEnvironment } from "./windows-cli-worker.js";
 
 export const RUNTIME_INSTALL_LOCK = ".agend-runtime-install.lock";
@@ -23,6 +23,15 @@ export function parseRuntimeInstallLock(value: unknown): RuntimeInstallLockRecor
     || v.version !== 1 || !["installer", "supervisor"].includes(v.type) || typeof v.nonce !== "string" || !UUID.test(v.nonce)) throw new RuntimeInstallLockError("unsafe");
   return { version: 1, type: v.type, nonce: v.nonce, pid: v.pid, birth: v.birth, boot: v.boot };
 }
+/**
+ * "<start time in ticks> <boot time as WMI writes it>", nothing before, between or after. The start time must be written the one way .NET writes it and lie within its
+ * range: records are compared as text, and a second spelling of the same number would make a living owner look like another process.
+ */
+function lookAnswer(pid: number, text: string): RuntimeProcessProof {
+  const parts = /^([1-9]\d{16,18}) (\S+)$/.exec(text.trim());
+  if (!parts || BigInt(parts[1]!) > 3_155_378_975_999_999_999n) throw new Error("The process look gave no readable answer");
+  return { pid, birth: parts[1]!, boot: paneSystemBootId(windowsBootTicks(parts[2]!)) };
+}
 /** Fixed local query; no command line, profile, account, credential or response-provided program is read. */
 export async function observeRuntimeProcess(pid: number): Promise<RuntimeProcessObservation> {
   if (process.platform !== "win32" || !Number.isSafeInteger(pid) || pid < 1) return { state: "unknown" };
@@ -30,11 +39,12 @@ export async function observeRuntimeProcess(pid: number): Promise<RuntimeProcess
     return { state: (error as NodeJS.ErrnoException).code === "ESRCH" ? "gone" : "unknown" };
   }
   try {
-    const script = `$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; $p=Get-Process -Id ${pid} -ErrorAction Stop; $o=Get-CimInstance Win32_OperatingSystem -ErrorAction Stop; [Console]::Write((@{birth=[string]$p.StartTime.ToUniversalTime().Ticks;boot=[string]$o.LastBootUpTime.ToUniversalTime().Ticks}|ConvertTo-Json -Compress))`;
+    // No cmdlet, not even ConvertTo-Json: see WINDOWS_BOOT_TIME. The start time comes from the same .NET property that Get-Process shows, to the last tick.
+    const script = `$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; $p=[Diagnostics.Process]::GetProcessById(${pid}); [Console]::Write([string]$p.StartTime.ToUniversalTime().Ticks + ' ' + ${WINDOWS_BOOT_TIME})`;
     const result = await promisify(execFile)(join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
       ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")],
       { timeout: 10_000, maxBuffer: 4096, windowsHide: true, env: nativeCliEnvironment() });
-    const value = JSON.parse(result.stdout.trim()), candidate = { pid, birth: value.birth, boot: paneSystemBootId(value.boot) };
+    const candidate = lookAnswer(pid, result.stdout);
     return proof(candidate) ? { state: "alive", proof: candidate } : { state: "unknown" };
   } catch { return { state: "unknown" }; }
 }
