@@ -886,7 +886,8 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
               { ...browserCertificate.material(), minVersion: "TLSv1.2" },
               serveWeb,
             );
-            const retiredRuntime = new WebSocketServer({ noServer: true, clientTracking: false });
+            // It only says goodbye: a retired runtime's hello is far below this limit.
+            const retiredRuntime = new WebSocketServer({ noServer: true, clientTracking: false, maxPayload: 4096, perMessageDeflate: false });
             server.on("upgrade", (req, socket, head) => {
               let path: string;
               try { path = new URL(req.url ?? "/", settings.webOrigin).pathname; }
