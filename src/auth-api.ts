@@ -123,7 +123,7 @@ export interface AuthApiContext {
   /** #3008: this exposure is the link "Allow connections from outside" opened, open now (its sign-in asks for the code). */
   isOutsideLink?(exposureId: string): boolean;
   /** #1570: record this browser as a returning device of the code's owner; the cookie value, or null when not kept. */
-  rememberReturningDevice?(owner: LoginCodeOwner, input: { surface: "local" | "gateway"; label: string }): string | null;
+  rememberReturningDevice?(owner: LoginCodeOwner, input: { surface: "local" | "gateway"; label: string; previous?: readonly ReturningDevice[] }): string | null;
   /** #1920 step 4b: a guest's sign-in makes this browser a guest's returning device (its own caps). The cookie, or null. */
   rememberGuestDevice?(account: { adapterId: string; userId: string }, input: { surface: "local" | "gateway"; label: string }): string | null;
   /** #1827: a sign-in as this account — its display name then is the web name it starts with. */
@@ -486,6 +486,11 @@ async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknow
   } catch { return null; }
 }
 
+/** M-5444: the devices this browser's own cookies prove, before a sign-in gives it a new one. */
+function provenDevices(req: IncomingMessage, ctx: Pick<AuthApiContext, "webToken" | "verifyReturningDevice">): ReturningDevice[] {
+  const cookie = typeof req.headers.cookie === "string" ? req.headers.cookie : undefined;
+  return ctx.webToken ? readDeviceCookies(cookie, !!gatewayRequestContext(req), ctx.webToken).flatMap((c) => ctx.verifyReturningDevice?.(c) ?? []) : [];
+}
 function isJsonRequest(req: IncomingMessage): boolean {
   return String(req.headers["content-type"] ?? "").toLowerCase().startsWith("application/json");
 }
@@ -609,7 +614,7 @@ export function handleAuthRequest(
       // M-3163: as a code delivered privately to its owner does (#1570 above), a chat admin's authenticator sign-in makes this browser
       // a returning device of that admin, so a later visit can ask for a new code by DM. It grants nothing by itself.
       let device: string | null = null;
-      try { device = result.returningOwner ? ctx.rememberReturningDevice?.(result.returningOwner, { surface: record.surface, label }) ?? null : null; }
+      try { device = result.returningOwner ? ctx.rememberReturningDevice?.(result.returningOwner, { surface: record.surface, label, previous: provenDevices(req, ctx) }) ?? null : null; }
       catch (err) { ctx.logger.debug({ err }, "returning device not recorded"); }
       // The session, and this browser's marks: its id (when new) and the "known device" mark for this admin (it grants nothing by itself).
       json(res, 200, { ok: true, csrf: csrfTokenFor(sessionId), tier: record.tier, expiresAt: record.absoluteExpiry },
@@ -795,7 +800,7 @@ export function handleAuthRequest(
       let device: string | null = null;
       try {
         device = result.tier === "guest" && account ? ctx.rememberGuestDevice?.(account, { surface: record.surface, label }) ?? null
-          : result.owner ? ctx.rememberReturningDevice?.(result.owner, { surface: record.surface, label }) ?? null : null;
+          : result.owner ? ctx.rememberReturningDevice?.(result.owner, { surface: record.surface, label, previous: provenDevices(req, ctx) }) ?? null : null;
       } catch (err) { ctx.logger.debug({ err }, "returning device not recorded"); }
       const secure = isSecureRequest(gateReq);
       const session = buildSessionCookie(sessionId, secure, (record.absoluteExpiry - record.created) / 1000, token);

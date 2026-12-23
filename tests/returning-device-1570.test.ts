@@ -22,7 +22,8 @@ import { bindGatewayRequest } from "../src/web-request-context.js";
 import { isPublicWebRoute } from "../src/public-web-gateway.js";
 import { rotateWebToken } from "../src/web-auth.js";
 import { LOGIN_BREAKER_THRESHOLD } from "../src/web-login.js";
-import { tokenEpoch } from "../src/web-session.js";
+import { csrfTokenFor, tokenEpoch } from "../src/web-session.js";
+import { handleWebRequest, type WebApiContext } from "../src/web-api.js";
 import { CodeRequestLimiter, CODE_REQUEST_LIMITS, ReturningDevices, readDeviceCookie, buildDeviceCookie } from "../src/web-returning-device.js";
 import { setLocale } from "../src/locale.js";
 
@@ -360,6 +361,39 @@ describe("⑤ /dashboard revoke and token rotation end every device", () => {
     expect(buildDeviceCookie(value, false)).toMatch(/; Max-Age=7776000/);
     now += 90 * 24 * 60 * 60 * 1000;
     expect(devices.verify(value, token, tokenEpoch(token))).toBeNull();
+  });
+});
+
+describe("M-5444: a new sign-in on the same browser replaces its device and keeps what was chosen for it", () => {
+  /** GET or POST /ui/chat-copy through the real handler, with this FleetManager as its context. */
+  async function choice(h: ReturnType<typeof rig>, cookie: string, on?: boolean) {
+    const session = /agend_session_[0-9a-f]{16}=([^;]+)/.exec(cookie)![1]!, method = on === undefined ? "GET" : "POST"; let body = "";
+    const req = Object.assign(new EventEmitter(), { method, url: "/ui/chat-copy", socket: { remoteAddress: "127.0.0.1" }, destroy: vi.fn(), headers: { host: LOCAL_HOST, cookie, "user-agent": UA, ...(on === undefined ? {} : { origin: LOCAL_ORIGIN, "content-type": "application/json", "x-agend-csrf": csrfTokenFor(session) }) } });
+    const res = { destroyed: false, headersSent: false, setHeader: () => {}, writeHead: () => {}, end: (text = "") => { body = String(text); }, destroy: vi.fn(), on: () => {}, once: () => {} };
+    expect(handleWebRequest(req as never, res as never, new URL("/ui/chat-copy", LOCAL_ORIGIN), h.fm as unknown as WebApiContext)).toBe(true);
+    if (on !== undefined) { req.emit("data", Buffer.from(JSON.stringify({ on }))); req.emit("end"); }
+    await flush(); await vi.advanceTimersByTimeAsync(0); await flush(); return JSON.parse(body) as { offered: boolean; on: boolean; scope: string };
+  }
+  /** One full sign-in with a code delivered to `user`; the browser's cookies after it. */
+  async function visit(h: ReturnType<typeof rig>, cookie = "", user = "admin") {
+    const r = await h.call("/auth/login", "POST", { body: { code: await h.dashboardCode("local", user) }, cookie: cookie || undefined }); expect(r.status).toBe(200);
+    return r.cookies.map((c) => c.split(";")[0]).join("; ");
+  }
+  it("two real sign-ins: another device cookie, the copy still off; turned on, a third finds it on", async () => {
+    const h = rig(), first = await visit(h); expect(await choice(h, first, false)).toMatchObject({ on: false, scope: "device" });
+    const second = await visit(h, first), device = (c: string) => /agend_device_[0-9a-f]{16}=([^;]+)/.exec(c)![1]; expect(device(second)).not.toBe(device(first)); expect(await choice(h, second)).toEqual({ offered: true, on: false, scope: "device" });
+    expect((await choice(h, second, true)).on).toBe(true); expect((await choice(h, await visit(h, second))).on).toBe(true);
+  });
+  it("another account on this browser, or this account on another browser, has its own", async () => {
+    const h = rig(), mine = await visit(h); await choice(h, mine, false); expect(await choice(h, await visit(h, mine, "admin2"))).toMatchObject({ on: true, scope: "device" }); expect(await choice(h, await visit(h))).toMatchObject({ on: true, scope: "device" });
+  });
+  it("a browser that signs in often keeps three places, so it never pushes another one out; a restart knows the line", () => {
+    const dir = mkdtempSync(join(tmpdir(), "agend-line-")), token = "c".repeat(48), epoch = tokenEpoch(token), input = { surface: "local" as const, label: "x", tokenEpoch: epoch, webToken: token }, who = { adapterId: "o", userId: "admin", chatId: "G" } as never;
+    try {
+      let now = 0; const make = () => new ReturningDevices({ dataDir: dir, now: () => ++now }), devices = make(), phone = devices.remember(who, input); let desk = devices.remember(who, input), before = ""; const line = devices.verify(desk, token, epoch)!.idHash;
+      for (let i = 0; i < 40; i++) { before = desk; desk = devices.remember(who, { ...input, previous: [devices.verify(desk, token, epoch)!] }); }
+      expect([!!devices.verify(phone, token, epoch), !!devices.verify(before, token, epoch), devices.size]).toEqual([true, true, 4]); expect(make().verify(desk, token, epoch)!.line).toBe(line);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 });
 

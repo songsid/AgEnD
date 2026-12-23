@@ -4698,8 +4698,9 @@ export function handleWebRequest(
       if (!body || typeof body.on !== "boolean") { json(res, 400, { error: "on must be true or false" }); return; }
       const a = chatCopyAdmission(req, ctx);
       if (!a) { json(res, 403, { error: "chat_copy_not_offered" }); return; }
-      if (!ctx.chatCopy!.setOff(a.who, !body.on)) { json(res, 500, { error: "chat_copy_not_saved" }); return; }
-      answer(body.on ? ctx.chatCopy!.keyFor(a.sessionId, tokenEpoch(ctx.webToken!)) : {});
+      const key = body.on ? ctx.chatCopy!.keyFor(a.sessionId, tokenEpoch(ctx.webToken!)) : {};
+      if (!key || !ctx.chatCopy!.setOff(a.who, !body.on)) { json(res, 500, { error: "chat_copy_not_saved" }); return; }
+      answer(key);
     })().catch(err => {
       ctx.logger.error({ err: (err as Error).message }, "Chat copy choice failed");
       try { json(res, 500, { error: "chat_copy_failed" }); } catch { /* already answered */ }
@@ -7199,8 +7200,8 @@ function chatCopyAdmission(req: IncomingMessage, ctx: ChatCopyContext): { sessio
   const sessionId = readSessionCookies(req as unknown as WebGateRequest, token).find((c) => sessionIdHash(c) === v.session.idHash);
   if (!sessionId) return null;
   const cookie = typeof req.headers.cookie === "string" ? req.headers.cookie : undefined;
-  const device = readDeviceCookies(cookie, !!link, token).map((c) => ctx.verifyReturningDevice?.(c) ?? null).find((d) => d);
-  return { sessionId, session: v.session, who: chatCopyWho(v.session, device) };
+  const devices = readDeviceCookies(cookie, !!link, token).map((c) => ctx.verifyReturningDevice?.(c) ?? null);
+  return { sessionId, session: v.session, who: chatCopyWho(v.session, devices) };
 }
 type ChatCopyContext = Pick<AppShellContext, "webToken" | "webSessions" | "fleetConfig" | "chatCopy" | "verifyReturningDevice">;
 /** The page's mark: the key, or that the person turned the copy off, or nothing (the page then deletes a copy it finds). */
@@ -7210,6 +7211,7 @@ function chatCopyMark(req: IncomingMessage, ctx: ChatCopyContext): string {
     if (!a) return "";
     if (ctx.chatCopy!.isOff(a.who)) return ' data-chat-copy="off"';
     const k = ctx.chatCopy!.keyFor(a.sessionId, tokenEpoch(ctx.webToken!));
+    if (!k) return "";
     return ` data-chat-copy="on" data-chat-copy-key="${k.key}" data-chat-copy-mark="${k.mark}"`;
   } catch { return ""; }                                        // no copy; the page is as it was
 }
