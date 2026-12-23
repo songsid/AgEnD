@@ -1,3 +1,5 @@
+import { getPriority } from "node:os";
+
 /**
  * M-5434: agents' work runs at a lower CPU priority than AgEnD itself. On a computer whose cores are all taken, AgEnD's one
  * main thread otherwise waits in line behind the CLIs, their tests and builds: it stood still for seconds, and messages with
@@ -18,4 +20,16 @@ export const AGENT_NICE = 10;
 export function agentPriorityLaunchPrefix(priority: AgentCpuPriority | undefined, platform: NodeJS.Platform = process.platform): string {
   if (priority === "normal" || platform === "win32") return "";
   return `sh -c 'renice -n ${AGENT_NICE} -p $PPID' >/dev/null 2>&1; `;
+}
+
+/**
+ * AgEnD itself running lowered: a fleet without a service that an agent restarted or updated is a child of that agent's
+ * shell, and an ordinary user cannot raise a priority again. It then waits like its agents do, so the log says so once.
+ */
+export function loweredFleetWarning(nice: () => number = getPriority): string | null {
+  let own: number;
+  try { own = nice(); } catch { return null; }
+  if (own <= 0) return null;
+  return `AgEnD itself runs at a lowered CPU priority (nice ${own}), so it has less or no priority over its agents on a busy computer. `
+    + "It was probably started from an agent's shell. Restart AgEnD from your own terminal, or run it as a service, to undo this.";
 }

@@ -7,7 +7,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { getPriority } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { AGENT_NICE, agentPriorityLaunchPrefix } from "../src/agent-priority.js";
+import { AGENT_NICE, agentPriorityLaunchPrefix, loweredFleetWarning } from "../src/agent-priority.js";
 import { coredumpFilterLaunchPrefix } from "../src/coredump-filter.js";
 import { validateFleetConfig } from "../src/config-validator.js";
 import { SUB_TOPIC_INHERITED_KEYS } from "../src/sub-topic.js";
@@ -34,6 +34,23 @@ describe.skipIf(!posix)("the launch step, run by real shells", () => {
   it("where renice is missing or refuses, the agent still starts, quietly and at the normal priority", () => {
     const r = run("/bin/sh", `${agentPriorityLaunchPrefix("low").replace("renice", "/nonexistent/renice")}${NODE} -p '${PRINT}'`);
     expect([r.status, r.stderr, r.stdout.trim()]).toEqual([0, "", String(base)]);
+  });
+});
+
+describe("AgEnD itself started from an agent's shell", () => {
+  it("is named in the log, with the way out; a normal or raised priority and an unreadable one are not", () => {
+    expect(loweredFleetWarning(() => 10)).toMatch(/nice 10\).*Restart AgEnD from your own terminal/);
+    for (const nice of [() => 0, () => -5, () => { throw new Error("no"); }]) expect(loweredFleetWarning(nice)).toBeNull();
+  });
+  it.skipIf(!posix)("a process really started behind the launch step reports it", () => {
+    const module = join(import.meta.dirname, "..", "src", "agent-priority.ts");
+    const r = run("/bin/sh", `${agentPriorityLaunchPrefix("low")}${NODE} --experimental-strip-types --no-warnings --input-type=module -e 'const m = await import("file://${module}"); console.log(m.loweredFleetWarning());'`);
+    expect(r.stdout).toContain(`(nice ${lowered})`);
+  });
+  it("each AgEnD start checks it and writes it to daemon.log", () => {
+    const manager = readFileSync(join(import.meta.dirname, "..", "src", "fleet-manager.ts"), "utf8");
+    const start = manager.slice(manager.indexOf("async startAll(configPath"), manager.indexOf("private async startAllWithinDeadline("));
+    expect(start).toMatch(/const lowered = loweredFleetWarning\(\);[^\n]*\n\s*if \(lowered\) this\.logger\.warn\(lowered\);/);
   });
 });
 
