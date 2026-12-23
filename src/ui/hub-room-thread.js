@@ -45,7 +45,7 @@ import { InstallAppButton, installLabel, installOffered, installStore, runInstal
 import { createHubButtonActions } from "./hub-button-actions.js";
 import { linkRoomsU2Css } from "./hub-room-new-strings.js";
 import { directStatus, workingLine } from "./hub-room-working.js";
-import { activeWorkers, rateStopEnds, rateStopOver, restingLine, unansweredQuestion } from "./hub-room-current.js";
+import { activeWorkers, rateStopEnds, rateStopOver, reportedWorking, restingLine, unansweredQuestion } from "./hub-room-current.js";
 import { roomSource, mountSourceAuthor } from "./hub-room-source.js";
 import { countsLine } from "./hub-room-list.js";
 import { DropOverlay, MAX_FILES, PendingFiles, hf, hubFileAttachment, pageCarriesFiles, putBackText, roomTakesFiles, uploadChosen, useFileDrop } from "./hub-attachments.js";
@@ -2164,8 +2164,12 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
   // M-5370: and by each agent's own reported state (activeWorkers): one that stopped is not said to be working.
   const workingOfRoom = (now) => workingLine({ members: activeWorkers(store.workers(), store.detail()?.members, now).map((w) => ({ ...w, presence: "working" })) });
   // M-5370: and, after half an hour, that no answer came, with Withdraw for those who may take the question back.
-  const unansweredOfRoom = (now) => unansweredQuestion(store.pendingAnswers(), [...store.openQuestions(), ...store.othersWithdrawable()], (id) => store.rawMessage(id),
-    activeWorkers(store.workers(), store.detail()?.members, now), now);
+  // One whose Fleet says it is working on (Lumen on #5826): the bar still says so, with the time since it was asked.
+  const unansweredOfRoom = (now) => {
+    const members = store.detail()?.members, late = unansweredQuestion(store.pendingAnswers(), [...store.openQuestions(), ...store.othersWithdrawable()], (id) => store.rawMessage(id),
+      activeWorkers(store.workers(), members, now), now);
+    return late && { ...late, working: workingLine({ members: reportedWorking(late.ids, members) })?.text ?? null };
+  };
   // M-3596: a 1:1 room says what its own question is doing — the Fleet chat's bar: working (with the time since the agent got
   // it), or waiting and why (behind another question, busy, paused, offline, or just sent). The asker's own questions only.
   const statusOf = (now) => room.kind === "direct" && typeof store.pendingAnswers === "function"
@@ -2259,8 +2263,10 @@ export function RoomWorkingBar({ store, lineOf, restingOf = () => null, unanswer
     return () => { off(); clearInterval(h); };
   }, [store]);
   const late = unansweredOf(Date.now()), w = late ? withdraw(late.question) : null;
-  if (late) return html`<${WorkBarView} kind="awaiting" label=${late.text} note=${late.quote || ""} noteTitle=${late.full || ""} ids=${{ stopBtn: "hubWithdrawBtn" }}
-    stop=${w ? { label: t("hubWithdrawButton.label"), title: t("hubWithdraw.menu"), disabled: !!w.busy, onClick: w.onClick } : null} />`;
+  const stop = w ? { label: t("hubWithdrawButton.label"), title: [t("hubWithdraw.menu"), late.quote].filter(Boolean).join(" "), disabled: !!w.busy, onClick: w.onClick } : null;
+  if (late?.working) return html`<${WorkBarView} kind="working" label=${late.working} elapsed=${globalThis.AgendChatRender?.formatElapsed(Math.max(0, Date.now() - late.at)) ?? ""}
+    elapsedTitle="" stop=${stop} ids=${{ stopBtn: "hubWithdrawBtn" }} />`;
+  if (late) return html`<${WorkBarView} kind="awaiting" label=${late.text} note=${late.quote || ""} noteTitle=${late.full || ""} stop=${stop} ids=${{ stopBtn: "hubWithdrawBtn" }} />`;
   const line = lineOf(Date.now());
   if (line) return html`<${WorkBarView} kind="working" label=${line.text} elapsed="" elapsedTitle="" />`;
   const resting = restingOf();   // nobody at it: say so when the agent is paused, stopped or offline

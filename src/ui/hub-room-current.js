@@ -58,7 +58,7 @@ export const NO_ANSWER_MS = 30 * 60_000;
 /**
  * The oldest question of a group room that has waited NO_ANSWER_MS and that the viewer may withdraw (`mayWithdraw`: the
  * ids the store lists by the Hub's own rule; the Hub decides). `pending`: the answers still to come; `questionOf(id)`:
- * the message that asked; `active`: the agents really at work (activeWorkers). → { question, text, quote, full } | null;
+ * the message that asked; `active`: the agents really at work (activeWorkers). → { question, at, ids, text, quote, full } | null;
  * `quote` is how the question begins, for the bar to say which one it means (`full`: more of it, for its title).
  * Not one that only waits for an agent to come back (its own line says "answers after they come online"), and nothing
  * while an agent works on a newer question: the bar then says who.
@@ -68,7 +68,7 @@ export function unansweredQuestion(pending, mayWithdraw, questionOf, active = []
   const names = new Map();
   for (const m of Array.isArray(pending) ? pending : []) {
     if (!m || m.stage !== "working" || m.author?.kind !== "agent" || !mayWithdraw.includes(m.answerTo)) continue;
-    names.set(m.answerTo, [...(names.get(m.answerTo) || []), String(m.author.name || "")]);
+    names.set(m.answerTo, [...(names.get(m.answerTo) || []), { id: m.author.id, name: String(m.author.name || "") }]);
   }
   let oldest = null;
   for (const [question, who] of names) {
@@ -78,7 +78,12 @@ export function unansweredQuestion(pending, mayWithdraw, questionOf, active = []
   if (!oldest) return null;
   const minutes = Math.floor((now - oldest.at) / 60_000), waited = minutes < 60 ? unitText(minutes, "min") : unitText(Math.floor(minutes / 60), "h");
   let words = String(questionOf(oldest.question)?.text || "").replace(/\s+/g, " ").trim();
-  for (const name of oldest.who) if (name && words.startsWith(`@${name} `)) words = words.slice(name.length + 2);
+  for (const { name } of oldest.who) if (name && words.startsWith(`@${name} `)) words = words.slice(name.length + 2);
   const chars = [...words], cut = (n) => (chars.length > n ? `${chars.slice(0, n).join("").trimEnd()}…` : words);
-  return { question: oldest.question, quote: words ? t("hubRoomCurrent.quoted", cut(24)) : "", full: cut(300), text: oldest.who.length === 1 ? t("hubRoomCurrent.noAnswerOne", oldest.who[0], waited) : t("hubRoomCurrent.noAnswerMany", oldest.who.length, waited) };
+  return { question: oldest.question, at: oldest.at, ids: oldest.who.map((x) => x.id), quote: words ? t("hubRoomCurrent.quoted", cut(24)) : "", full: cut(300), text: oldest.who.length === 1 ? t("hubRoomCurrent.noAnswerOne", oldest.who[0].name, waited) : t("hubRoomCurrent.noAnswerMany", oldest.who.length, waited) };
+}
+
+/** The agents whose Fleet says, now, that they are working: `ids` of the question's agents → workers for workingLine(). */
+export function reportedWorking(ids, members) {
+  return (Array.isArray(members) ? members : []).filter((m) => m && m.kind === "agent" && m.presence === "working" && ids.includes(m.id)).map((m) => ({ kind: "agent", name: String(m.name || ""), presence: "working" }));
 }

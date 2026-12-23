@@ -282,6 +282,15 @@ describe("the room page", () => {
     expect(preact.root.textContent).toContain("Notes hasn't answered for 5 h"); expect(preact.root.querySelector(".work-bar .note").textContent).toBe("“What is left?”"); expect(preact.root.textContent).not.toContain("is working on it");
     fire(preact.root.querySelector("#hubWithdrawBtn") as never, "click");
     expect(pressed).toEqual(["q2"]);
+    // Its Fleet says it is working: the bar keeps saying that, with the time since it was asked, and still offers Withdraw.
+    await preact.unmount(); pressed.length = 0;
+    await preact.mount(h(thread.RoomWorkingBar, { store, lineOf: () => null, unansweredOf: () => ({ question: "q2", at: Date.now() - 40 * 60_000, text: "Notes hasn't answered for 40 min", quote: "“What is left?”", working: "Notes is working on it" }),
+      withdraw: (q: string) => ({ busy: false, onClick: () => { pressed.push(q); } }) }));
+    expect(preact.root.textContent).toContain("Notes is working on it"); expect(preact.root.textContent).toMatch(/40:0\d/); expect(preact.root.textContent).not.toContain("hasn't answered");
+    const button = preact.root.querySelector("#hubWithdrawBtn") as any; expect(button.getAttribute("title")).toContain("What is left?");
+    fire(button, "click"); expect(pressed).toEqual(["q2"]);
+    const m = (id: string, presence: string) => ({ id, kind: "agent", name: id, presence });
+    expect(current.reportedWorking(["a", "b"], [m("a", "idle"), m("b", "working"), m("c", "working")]).map((x: any) => x.name)).toEqual(["b"]);
   });
 
   it("a “posting too often” line stops naming a time once it has passed, and still says the @ was not delivered", async () => {
