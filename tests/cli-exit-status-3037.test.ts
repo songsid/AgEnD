@@ -133,3 +133,15 @@ it("warns on a failed reattach without losing the recovered CLI", async () => {
   expect(logger.warn).toHaveBeenCalledWith(expect.anything(), expect.stringContaining("Failed to attach pipe-pane"));
   expect(recovered).toHaveBeenCalledOnce();
 });
+
+it.each(["pane", "generation"])("drops the attach if the %s changes during rotation", async change => {
+  const { d } = rig();
+  const original = vi.spyOn(d.tmux, "pipeOutput").mockResolvedValue(undefined);
+  const replacement = vi.fn(async () => {});
+  const attaching = d.attachPipePaneLog();
+  if (change === "pane") d.tmux = { pipeOutput: replacement };
+  else d.spawnGeneration++;
+  await attaching;
+  expect(original).not.toHaveBeenCalled();
+  expect(replacement).not.toHaveBeenCalled();
+});

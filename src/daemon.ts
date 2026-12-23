@@ -4234,10 +4234,14 @@ export class Daemon extends EventEmitter {
    */
   private async attachPipePaneLog(): Promise<void> {
     const outputLog = join(this.instanceDir, "output.log");
+    const pane = this.tmux, generation = this.spawnGeneration;
     await rotateLogIfNeededAsync(outputLog);
-    await this.tmux!.pipeOutput(outputLog).catch(err => {
+    if (!pane || pane !== this.tmux || generation !== this.spawnGeneration) return;
+    try {
+      await pane.pipeOutput(outputLog);
+    } catch (err) {
       this.logger.warn({ err }, "Failed to attach pipe-pane — instance output log will be missing");
-    });
+    }
   }
 
   private startupAdmission: (() => void) | undefined;
@@ -5004,6 +5008,15 @@ export class Daemon extends EventEmitter {
     this.mcpRestartGraceTrigger = null;
   }
 
+  // #5867: pipe-pane belongs to the dead pane. Both health recoveries create
+  // a new window, even when the initial attach failed. False means a fresh
+  // session succeeded, so it needs the same log feed as a resumed one.
+  private async respawnClaudeWindow(): Promise<boolean> {
+    const resumed = await this.spawnClaudeWindow();
+    if (!this.config.lightweight) await this.attachPipePaneLog();
+    return resumed;
+  }
+
   private startHealthCheck(): void {
     if (this.runtimeMonitorsFrozen || this.healthCheckTimer) return;
     const { max_retries, backoff, reset_after } = this.config.restart_policy;
@@ -5313,7 +5326,7 @@ export class Daemon extends EventEmitter {
               this.skipResume = true;
               await new Promise(r => setTimeout(r, 2_000));
               try {
-                await this.spawnClaudeWindow();
+                await this.respawnClaudeWindow();
                 this.setProcessStatus("running");
                 // #3030: messages a gone CLI still had queued — judged by its transcript, redelivered once or reported.
                 void this.reconcileQueuedHandoffs().catch(err => this.logger.warn({ err }, "Queued hand-off reconciliation failed"));
@@ -5466,7 +5479,7 @@ export class Daemon extends EventEmitter {
             // Try --resume first; spawnClaudeWindow falls back to fresh session if resume fails
             this.collateralOomRecovery = collateralOom;
             let resumed: boolean;
-            try { resumed = await this.spawnClaudeWindow(); }
+            try { resumed = await this.respawnClaudeWindow(); }
             finally { this.collateralOomRecovery = false; }
             if (!resumed) {
               // Resume failed → fresh session → inject snapshot for context
