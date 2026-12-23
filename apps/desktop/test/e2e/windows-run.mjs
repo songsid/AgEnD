@@ -55,6 +55,12 @@ const take = (phase, label) => {
 
 let exit = 1;
 const secrets = {};
+/** AgEnD's own logs and the output of the start command, copied to what is kept. Also after a failure: then above all. */
+function keepLogs() {
+  for (const file of filesUnder(join(home, "logs"))) { try { writeFileSync(join(out, "logs", `agend-${file.split(/[\\/]/).pop()}`), readFileSync(file)); } catch { /* a log in use */ } }
+  for (const file of filesUnder(join(scratch, "appdata")).filter(name => name.endsWith(".log"))) { try { writeFileSync(join(out, "logs", `app-${file.split(/[\\/]/).pop()}`), readFileSync(file)); } catch { /* a log in use */ } }
+  try { writeFileSync(join(out, "logs", "files-in-agend-home.txt"), readdirSync(home).join("\n")); } catch { /* no folder */ }
+}
 try {
   check("the app and AgEnD are built", existsSync(electron) && existsSync(testMain) && existsSync(cli), { electron: existsSync(electron), testMain: existsSync(testMain), cli: existsSync(cli) });
 
@@ -82,9 +88,7 @@ try {
   const codes = ["start", "reopen"].flatMap(phase => { try { return JSON.parse(readFileSync(join(priv, `codes-${phase}.json`), "utf8")); } catch { return []; } });
   codes.forEach((code, index) => { if (code.length >= 8) { secrets[`sign-in code ${index + 1}`] = code; secrets[`sign-in code ${index + 1} without its dash`] = code.replace("-", ""); } });
   check("the secrets to look for are real: the web token and at least one sign-in code", /^[0-9a-f]{48}$/.test(token) && codes.length >= 1, { token: token.length, codes: codes.length });
-  for (const file of filesUnder(join(home, "logs"))) { try { writeFileSync(join(out, "logs", `agend-${file.split(/[\\/]/).pop()}`), readFileSync(file)); } catch { /* a log in use */ } }
-  const startLog = filesUnder(join(scratch, "appdata")).find(file => file.endsWith("fleet-start.log"));
-  if (startLog) writeFileSync(join(out, "logs", "fleet-start.log"), readFileSync(startLog));
+  keepLogs();
   const hits = [];
   // Everything that is kept, and everything the app itself wrote. The fleet's own folder is not searched: its
   // web.token file is the token, and its database may rightly hold what belongs to it.
@@ -98,6 +102,7 @@ try {
   exit = checks.every(entry => entry.ok) ? 0 : 1;
 } catch (err) {
   check("the run reached its end", false, String(err?.message ?? err).slice(0, 300));
+  try { keepLogs(); } catch { /* nothing to keep */ }
 } finally {
   // Whatever happened: no scratch fleet is left behind.
   if ((await health()).answering || lock() !== null) spawnSync(process.execPath, [cli, "fleet", "stop", "--yes"], { env: folderEnv, timeout: 60_000, stdio: "ignore" });

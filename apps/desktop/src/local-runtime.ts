@@ -38,7 +38,7 @@ const SELECT_TIMEOUT_MS = 10_000;
 const STOP_TIMEOUT_MS = 120_000;
 const ISSUE_TIMEOUT_MS = 5000;
 /** Shown with "Cannot confirm" when what answers gives no proof: an AgEnD from before the proof, or another program. */
-export const NO_PROOF_ROUTE = "What answers on this fleet's address did not prove that it is this fleet. An AgEnD older than this app cannot do that";
+export const NO_PROOF_ROUTE = "What answers on this fleet's address did not prove that it is this fleet. An AgEnD older than this app cannot do that. Update AgEnD, or check which program uses this address";
 
 export interface ExecResult {
   code: number | null;

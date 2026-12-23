@@ -10,7 +10,7 @@
  * Pictures are of the app's own pages (`capturePage`), never of the desktop. Before each one, every page's address,
  * text and form fields are searched for the web token and every sign-in code.
  */
-import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { app, webContents } from "electron";
@@ -49,6 +49,13 @@ async function waitFor<T>(what: string, read: () => T | Promise<T>, good: (value
 }
 const within = <T>(what: string, work: Promise<T>, ms = 15_000): Promise<T> =>
   Promise.race([work, new Promise<T>((_, reject) => setTimeout(() => reject(new Error(`${what} did not answer in ${ms} ms`)), ms))]);
+
+/**
+ * What is known at the moment something goes wrong, written to files: this machine is seen only through them. The
+ * state the app showed, what its bar said, the last look at the fleet, where the dashboard was, and pictures of the
+ * app's pages. Nothing here holds the token or a code: the pictures are taken only when no page shows one.
+ */
+let failureNotes: (() => Promise<void>) | null = null;
 
 async function main(): Promise<void> {
   const config = loadShellConfig({ env: process.env, homedir: homedir(), readFile: path => readFileSync(path, "utf-8"), isFile: path => existsSync(path) && statSync(path).isFile() });
@@ -100,9 +107,28 @@ async function main(): Promise<void> {
     if (shell.dashboardView.getVisible()) writeFileSync(join(OUT, `${name}-dashboard.png`), (await dashboard.capturePage()).toPNG());
   };
 
+  shellPage.on("console-message", (_event, level, message) => { if (level >= 2) console.log(`[app page] ${String(message).slice(0, 300)}`); });
+  const seen: string[] = [shell.status().state];
+  shell.controller.subscribe(snapshot => { seen.push(snapshot.detail ? `${snapshot.state} (${snapshot.detail})` : snapshot.state); });
+  failureNotes = async () => {
+    const notes: Record<string, unknown> = { phase: PHASE, platform: process.platform, statesSeen: seen.slice(-30), status: shell.status(), counts, codesIssued: codes.length };
+    try { notes["bar"] = await bar(); } catch (err) { notes["bar"] = `not readable: ${(err as Error).message}`; }
+    try { const look = await shell.runtime.probe(); notes["lastLook"] = look; } catch (err) { notes["lastLook"] = `failed: ${(err as Error).message}`; }
+    try { const at = new URL(dashboard.getURL() || "about:blank"); notes["dashboardAt"] = `${at.origin}${at.pathname}`; notes["dashboardVisible"] = shell.dashboardView.getVisible(); } catch { /* no address */ }
+    notes["filesInAgendHome"] = existsSync(home) ? readdirSync(home).slice(0, 60) : "the folder does not exist";
+    writeFileSync(join(OUT, `failure-${PHASE}.json`), JSON.stringify(notes, null, 2));
+    try {
+      if (await nothingSecretOnScreen()) {
+        writeFileSync(join(OUT, `failure-${PHASE}-app.png`), (await shellPage.capturePage()).toPNG());
+        writeFileSync(join(OUT, `failure-${PHASE}-dashboard.png`), (await dashboard.capturePage()).toPNG());
+      }
+    } catch { /* a page that cannot be pictured */ }
+  };
+
   check("the app's page is its own page, with no Node in it", shellPage.getURL() === SHELL_PAGE && await inShell<string>("typeof require + typeof process") === "undefinedundefined", shellPage.getURL());
   check("this system does not read other programs' command lines, and the app knows it", shell.runtime.tellsLeftovers === (process.platform === "linux"), { platform: process.platform, tellsLeftovers: shell.runtime.tellsLeftovers });
 
+  try {
   if (PHASE === "start") {
     await waitFor("the first look", () => shell.status().state, state => state === "stopped", 30_000);
     const before = await bar();
@@ -139,6 +165,11 @@ async function main(): Promise<void> {
   } else {
     throw new Error(`unknown phase ${PHASE}`);
   }
+  } catch (err) {
+    // A step that never came: said as a failed check, with everything known at this moment kept in files.
+    check("every step of this phase was reached", false, String((err as Error).message).slice(0, 400));
+  }
+  if (!checks.every(entry => entry.ok)) await failureNotes();
 
   writeFileSync(join(OUT, `result-${PHASE}.json`), JSON.stringify({ phase: PHASE, ok: checks.every(entry => entry.ok), checks, counts, codesIssued: codes.length }, null, 2));
   shell.window.close();
@@ -148,8 +179,11 @@ const giveUp = (reason: string): void => {
   // Only texts written in this file: it never puts a code or a token in one.
   writeFileSync(join(OUT, `result-${PHASE}.json`), JSON.stringify({ phase: PHASE, ok: false, checks, error: reason }, null, 2));
   console.error(`the test main failed: ${reason}`);
-  app.exit(1);
+  const leave = (): void => app.exit(1);
+  if (failureNotes === null) leave();
+  else void Promise.race([failureNotes(), new Promise(resolve => setTimeout(resolve, 20_000))]).then(leave, leave);
 };
+process.on("uncaughtException", err => { console.error(`uncaught: ${String(err?.message ?? err).slice(0, 400)}`); });
 app.disableHardwareAcceleration();
 registerShellScheme();
 setTimeout(() => giveUp("the phase did not finish in 480 s"), 480_000).unref();
