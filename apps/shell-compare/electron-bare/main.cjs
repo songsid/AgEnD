@@ -22,7 +22,7 @@ const signInCode = () => new Promise((resolve, reject) => {
 app.on("window-all-closed", () => app.quit());
 app.whenReady().then(async () => {
   const code = await signInCode();
-  const window = new BrowserWindow({ width: 1280, height: 860, useContentSize: true, title: "AgEnD", webPreferences: { preload: path.join(__dirname, "ready.js"), sandbox: true, contextIsolation: true, nodeIntegration: false } });
+  const window = new BrowserWindow({ width: 960, height: 620, useContentSize: true, title: "AgEnD", webPreferences: { preload: path.join(__dirname, "ready.js"), sandbox: true, contextIsolation: true, nodeIntegration: false } });
   window.setMenuBarVisibility(false);
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   window.webContents.on("will-navigate", (event, to) => { if (new URL(to).origin !== origin) event.preventDefault(); });

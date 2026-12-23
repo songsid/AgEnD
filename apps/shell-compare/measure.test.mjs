@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { cleaner, cleanValue, keepResults } from "./keep.mjs";
-import { confirmRoot, median, namesProfile, processTree, sampleProblem, shellProcesses, stopShell, summary } from "./measure.mjs";
+import { confirmRoot, median, namesProfile, pageProblem, processTree, sampleProblem, shellProcesses, sizeOf, stopShell, summary } from "./measure.mjs";
 
 const row = (pid, parent, started = String(pid)) => ({ pid, parent, started });
 test("the tree holds the shell and everything below it, and nothing else", () => {
@@ -80,4 +80,27 @@ test("only cleaned files are kept, and one that cannot be cleaned is not kept", 
   assert.equal(readFileSync(join(out, "fleet.log"), "utf8"), "code [code] [removed]");
   assert.deepEqual(JSON.parse(readFileSync(join(out, "good.json"), "utf8")), { ms: 23456723, said: "[code]" });
   assert.ok(existsSync(join(out, "x.png")) && !existsSync(join(out, "broken.json")) && !existsSync(join(out, "other.txt")));
+});
+
+test("a shell that has ended is never confirmed, even when another process has its id by then", () => {
+  const run = fakeRun({ started: null, ended: 1 });
+  assert.throws(() => confirmRoot(run, { processes: () => [mem(10, 1, "other.exe", "9")] }), /has ended/);
+  assert.equal(run.started, null);
+});
+test("stopping: no kill begins after the time is over", { timeout: 30_000 }, async () => {
+  const kills = [], begin = Date.now(), rows = Array.from({ length: 8 }, (_, i) => mem(20 + i, 11, `w.exe --user-data-dir=${PROFILE}`));
+  const slowKill = () => { kills.push(Date.now() - begin); while (Date.now() - begin < kills.length * 400); };
+  await assert.rejects(stopShell(fakeRun({ ended: 0 }), { processes: () => rows, kill: slowKill }, 1000), /processes are left/);
+  assert.ok(kills.length < 8 && kills.every(at => at < 1000), String(kills));
+  assert.ok(Date.now() - begin < 2000);
+});
+test("shells with windows of different sizes are not compared", () => {
+  assert.equal(pageProblem({ a: [{ page: "960x620@1" }], b: [{ page: "960x620@1" }] }), null);
+  assert.match(pageProblem({ a: [{ page: "1008x707@1" }], b: [{ page: "1028x749@1" }] }), /different sizes: 1008x707@1, 1028x749@1/);
+});
+test("the installed size counts every file in a folder", () => {
+  const folder = mkdtempSync(join(tmpdir(), "size-test-"));
+  writeFileSync(join(folder, "a"), "12345"); mkdirSync(join(folder, "sub")); writeFileSync(join(folder, "sub", "b"), "123");
+  assert.equal(sizeOf(folder), 8);
+  assert.equal(sizeOf(join(folder, "a")), 5);
 });

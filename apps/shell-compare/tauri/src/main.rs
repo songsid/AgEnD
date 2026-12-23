@@ -47,7 +47,7 @@ fn main() {
             page.set_fragment(Some(&format!("code={}", sign_in_code(&home, port)?)));
             WebviewWindowBuilder::new(app, "main", WebviewUrl::External(page))
                 .title("AgEnD")
-                .inner_size(1280.0, 860.0)
+                .inner_size(960.0, 620.0)   // fits the test machine's 1024x768 screen: a larger window is cut, by each shell in its own way
                 .data_directory(profile)
                 .initialization_script(include_str!("../../ready.js"))
                 .on_navigation(move |to| to.origin() == origin.origin())

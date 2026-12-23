@@ -4,7 +4,7 @@
 // The fleet already runs (AGEND_HOME, COMPARE_PORT), so its own start is no part of the result. The shells take turns,
 // each run in a new order, so that a machine that gets faster or slower does not favour one of them.
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -80,6 +80,16 @@ $rows=foreach($p in ([wmisearcher]'SELECT ProcessId,ParentProcessId,Name,Command
   // Not the parser's own message: it quotes the text, and the text holds command lines.
   try { return JSON.parse(ran.stdout); } catch { throw new Error("the process list could not be read"); }
 }
+/** What a program takes on the disk once it is installed: a file, or a folder with everything in it. */
+export function sizeOf(path) {
+  const info = lstatSync(path);
+  return info.isDirectory() ? readdirSync(path).reduce((sum, name) => sum + sizeOf(join(path, name)), 0) : info.size;
+}
+/** The shells are compared only when every one showed the same page size: a larger window needs more memory. */
+export function pageProblem(results) {
+  const sizes = new Set(Object.values(results).flat().map(result => result.page));
+  return sizes.size > 1 ? `the windows had different sizes: ${[...sizes].join(", ")}` : null;
+}
 const mib = bytes => Math.round(bytes / 1024 / 1024 * 10) / 10;
 
 /** Starts a shell with a profile and a report file of its own. `ended` is null while it runs. */
@@ -109,6 +119,7 @@ export async function shellReady(run, ms = 60_000) {
  * another program is waited for.
  */
 export function confirmRoot(run, deps = { processes }) {
+  if (run.ended !== null) throw new Error(`${run.name} has ended (${run.ended})`);   // its id may be another program's by now
   const root = deps.processes().find(row => row.pid === run.child.pid);
   if (!root) throw new Error(`${run.name}: its own process is gone`);
   if (run.started !== null && root.started !== run.started) throw new Error(`${run.name}: another process has its process id`);
@@ -120,15 +131,15 @@ export function confirmRoot(run, deps = { processes }) {
  * Fails when `ms` have passed, so that a shell that stays can neither slow the next one down nor hang the job.
  */
 export async function stopShell(run, deps = { processes, kill }, ms = 40_000) {
-  const until = Date.now() + ms, rest = most => Math.max(1000, Math.min(most, until - Date.now()));
+  const until = Date.now() + ms, rest = most => Math.max(1, Math.min(most, until - Date.now()));
   let left = [];
   while (Date.now() < until) {
     const rows = deps.processes(rest(20_000)), root = rows.find(row => row.pid === run.child.pid);
     if (run.ended === null && root && (run.started === null || root.started === run.started)) deps.kill(root.pid, rest(10_000));
     left = rows.filter(row => namesProfile(row.command, run.profile));
-    if (run.ended !== null) for (const row of left) deps.kill(row.pid, rest(10_000));
+    if (run.ended !== null) for (const row of left) if (Date.now() < until) deps.kill(row.pid, rest(10_000));
     if (run.ended !== null && left.length === 0) return;
-    await sleep(1000);
+    await sleep(rest(1000));
   }
   run.child.unref();
   throw new Error(`${run.name} did not end: ${run.ended === null ? "its own process still runs" : `${left.length} of its processes are left`}`);
@@ -180,10 +191,12 @@ async function main() {
         console.log(`${shell.name} run ${run}: start ${result.startMs} ms, ${result.privateMiB} MiB in ${result.processes} processes, page ${result.page}`);
       }
     }
+    const problem = pageProblem(results);
+    if (problem !== null) throw new Error(problem);
   } catch (error) { failed = error.message; console.error(`FAIL ${failed}`); process.exitCode = 1; }
   const table = shells.map(shell => {
     const [first, ...rest] = results[shell.name];
-    return { name: shell.name, installerMiB: shell.installer && existsSync(shell.installer) ? mib(statSync(shell.installer).size) : null, firstStartMs: first?.startMs ?? null,
+    return { name: shell.name, installerMiB: shell.installer && existsSync(shell.installer) ? mib(statSync(shell.installer).size) : null, installedMiB: shell.installed ? mib(sizeOf(shell.installed)) : null, firstStartMs: first?.startMs ?? null,
       ...(rest.length ? { startMs: summary(rest.map(r => r.startMs)), privateMiB: summary(rest.map(r => r.privateMiB)), commitMiB: summary(rest.map(r => r.commitMiB)), page: [...new Set(rest.map(r => r.page))] } : {}) };
   });
   writeFileSync(join(out, "comparison.json"), JSON.stringify({ node: process.version, runs, idleSeconds: idle, failed, table, raw: results }, null, 2));
