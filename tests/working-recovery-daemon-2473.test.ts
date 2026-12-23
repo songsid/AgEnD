@@ -33,7 +33,7 @@ function fixture() {
   const markTurn = vi.spyOn(daemon, "markTurnStarted");
   const outbox = new DeliveryOutbox(join(dir, "outbox.db"), "manager"); stores.push(outbox); daemon.setDeliveryOutboxPort(outbox);
   const snapshot: any = { version: 1, managerBootId: "old-manager", observedAt: 1, lastActivityAt: 1, reason: "before_stop",
-    observation: { ...daemon.getWorkingStateObservation(), executionState: "working" }, references: [{ kind: "task", id: "task", version: 1, status: "claimed" }], totalReferences: 1, unavailable: [] };
+    observation: { ...daemon.getWorkingStateObservation(), executionState: "working", workOrigin: "open" }, references: [{ kind: "task", id: "task", version: 1, status: "claimed" }], totalReferences: 1, unavailable: [] };
   outbox.observeWorkingState("worker", snapshot); outbox.workingRecovery.discover("worker", snapshot);
   const episode = outbox.workingRecovery.get("worker")! as RecoveryEpisode;
   outbox.admitWorkingRecovery(episode, "private recovery continuation");
@@ -93,7 +93,7 @@ describe("working continuation reuses the durable pane fence without a user turn
   });
   it("unrelated work observed before admission still blocks after it returns idle", async () => {
     const f = fixture();
-    for (const state of ["working", "idle"]) f.daemon.applyInstanceStateSnapshot({ state, observedAt: Date.now(), stateChangedAt: Date.now(), unchangedForMs: 0 });
+    for (const state of ["working", "idle"]) f.daemon.applyInstanceStateSnapshot({ state, observedAt: Date.now(), stateChangedAt: Date.now(), unchangedForMs: 0 }, state === "working" ? "BUSY" : "READY");
     await f.deliver(); expect(f.paste).not.toHaveBeenCalled(); expect(f.enter).not.toHaveBeenCalled();
     expect(f.outbox.get(f.row.deliveryId)?.state).toBe("retry_wait");
   });

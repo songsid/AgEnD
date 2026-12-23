@@ -56,6 +56,8 @@ export interface InFlightTurnMarker {
   armedAt: number;
   /** Seam checkpoint at arm time; null when the store was unreadable. */
   before: TurnFingerprint | null;
+  /** M-5325: whether the turn was a Hub, guest or restricted-room request; absent: not known. */
+  origin?: "open" | "restricted";
 }
 
 export const IN_FLIGHT_TURN_FILE = "in-flight-turn.json";
@@ -151,6 +153,7 @@ function parseInFlightTurnMarker(raw: unknown): InFlightTurnMarker | null {
     cwd: m.cwd,
     armedAt: typeof m.armedAt === "number" ? m.armedAt : 0,
     before: before && typeof before === "object" ? (before as TurnFingerprint) : null,
+    ...(m.origin === "open" || m.origin === "restricted" ? { origin: m.origin } : {}),
   };
 }
 

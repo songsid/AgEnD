@@ -1,5 +1,5 @@
 /** Real manager, daemon, task board and SQLite; no native CLI, tmux or network. */
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
@@ -46,7 +46,7 @@ function fixture() {
     readInputRow: (pane: string) => ({ text: pane.includes("DRAFT") ? "draft" : "", collapsedPastes: 0 }), getSessionId: () => "owned-session" };
   const dir = fm.getInstanceDir("worker"); mkdirSync(dir, { recursive: true, mode: 0o700 });
   const d = new Daemon("worker", fm.fleetConfig.instances.worker, dir, true, backend, undefined, pino({ level: "silent" }) as any) as any;
-  d.processStatus = "running"; d.instanceState = "idle"; d.recoveryBootSettled = true; d.saveSessionId();
+  d.processStatus = "running"; d.instanceState = "idle"; d.recoveryBootSettled = true; d.launchSettledAt = performance.now(); d.saveSessionId();
   d.ipcServer = { broadcast: vi.fn() }; d.mcpServerAlive = () => ({ alive: true, source: "connection" });
   d.start = d.wake = d.trySpawn = d.pushChannelMessage = io.forbidden;
   const paste = vi.fn(async (_text, opts) => opts.guard()), enter = vi.fn(async () => true);
@@ -63,7 +63,7 @@ function fixture() {
   const created = board.createCards(actor, { cards: [{ title: "private task text", assignee: "worker" }] }).cards[0];
   board.moveCard(actor, created.code, "claimed"); const card = board.findCard(created.uuid);
   const old: any = { version: 1, managerBootId: "previous-manager", observedAt: 1, reason: "before_stop", lastActivityAt: 1,
-    observation: { ...d.getWorkingStateObservation(), executionState: "working" }, references: [{ kind: "task", id: card.uuid, version: card.version, status: card.status }], totalReferences: 1, unavailable: [] };
+    observation: { ...d.getWorkingStateObservation(), executionState: "working", workOrigin: "open" }, references: [{ kind: "task", id: card.uuid, version: card.version, status: card.status }], totalReferences: 1, unavailable: [] };
   fm.deliveryOutbox.observeWorkingState("worker", old);
   fm.onDaemonReady("worker", d.bootId); // real publication discovers the retained prior snapshot
   const stable = async () => { fm.startupComplete = true; fm.workingRecovery.ready(); fm.workingRecovery.tick(); await vi.advanceTimersByTimeAsync(120_000); fm.workingRecovery.tick(); };
@@ -227,7 +227,7 @@ describe("#2473 manager recovery wiring", () => {
     expect(f.fm.deliveryOutbox.workingRecovery.get("worker").outcome).toBe("admitted");
     const row = await f.dispatch(); expect(row).toBeDefined();
     expect(f.paste).toHaveBeenCalledOnce(); expect(f.enter).toHaveBeenCalledOnce();
-    const text = f.paste.mock.calls[0][0]; expect(text).toContain("background state is unknown"); expect(text).toContain(f.card.uuid);
+    const text = f.paste.mock.calls[0][0]; expect(text).toContain("can't tell whether your background jobs"); expect(text).toContain(f.card.uuid);
     expect(text).not.toContain("private task text"); expect(f.d.turnReplyGuard.snapshot()).toBeNull();
     expect(f.fm.deliveryOutbox.get(row.deliveryId).state).toBe("delivered"); expect(await f.dispatch()).toBeUndefined();
     expect(f.fm.deliveryOutbox.listPending().find((r: any) => r.targetInstance === "general")).toBeUndefined();
@@ -270,5 +270,73 @@ describe("#2473 manager recovery wiring", () => {
     const f = fixture(); await f.stable(); f.board.moveCard({ kind: "instance", name: "worker" }, f.card.code, "done", { result: "Fixture task complete; inert assertions checked." });
     expect(await f.dispatch()).toBeUndefined(); expect(f.paste).not.toHaveBeenCalled();
     expect(f.fm.deliveryOutbox.listPending().filter((r: any) => r.targetInstance === "worker")).toEqual([]);
+  });
+  // ---- M-5325 ----
+  const restarted = async (f: any) => {
+    f.fm.fleetConfig.channels = []; f.fm.getInstanceAdapterId = () => null; f.fm.getGroupIdForInstance = () => "chat";
+    const sent: string[] = []; f.fm.instanceIpcClients = new Map([["worker", { connected: true, send: (m: any) => sent.push(m.content) }]]);
+    f.fm.daemons.delete("general"); delete f.fm.fleetConfig.instances.general;
+    await f.fm.notifyInstancesRestarted("chat"); return sent;
+  };
+  const cutOn = (f: any, workOrigin: string | undefined) => {
+    const db = f.fm.deliveryOutbox.db, store = f.fm.deliveryOutbox.workingRecovery, s = store.get("worker").snapshot;
+    if (workOrigin) s.observation.workOrigin = workOrigin; else delete s.observation.workOrigin;
+    db.prepare("DELETE FROM working_recovery_episodes").run(); db.prepare("DELETE FROM working_recovery_receipts").run();
+    db.prepare("UPDATE working_state_journal SET prior_json=?").run(JSON.stringify(s)); store.discover("worker", s, "g");
+  };
+  it("M-5325: the restart notice tells an agent to continue once, and the coordinator then says nothing, also in the next run", async () => {
+    const f = fixture(); expect(await restarted(f)).toEqual(["Fleet restart complete. Continue from where you left off."]);
+    expect(f.fm.deliveryOutbox.workingRecovery.get("worker")).toMatchObject({ outcome: "excluded", reason: "restart_notice" });
+    f.d.recoveryLegacyCovered = false; await f.stable(); expect(await f.dispatch()).toBeUndefined(); expect(f.paste).not.toHaveBeenCalled();
+    expect(await restarted(f)).toEqual(["Fleet restart complete. Continue from where you left off."]); // nothing is cut off now: today's notice
+  });
+  it.each(["restricted", undefined])("M-5325: an agent cut off on %s work is told only that the restart is complete, and gets no prompt", async origin => {
+    const f = fixture(); cutOn(f, origin); expect(await restarted(f)).toEqual(["Fleet restart complete."]);
+    await f.stable(); expect(await f.dispatch()).toBeUndefined(); expect(f.paste).not.toHaveBeenCalled();
+  });
+  it("M-5325: the notice says nothing about continuing after a prompt already went out", async () => {
+    const f = fixture(); await f.stable(); expect((await f.dispatch()).kind).toBe("working_recovery");
+    const prior = f.fm.deliveryOutbox.workingRecovery.get("worker").snapshot;
+    f.fm.deliveryOutbox.db.prepare("UPDATE working_state_journal SET prior_json=?").run(JSON.stringify(prior));
+    expect(await restarted(f)).toEqual(["Fleet restart complete."]);
+  });
+  it.each(["classicContactRestricted", "hubContactRestricted"])("M-5325: %s still holds at prompt time, and an unreadable store waits", async check => {
+    const f = fixture(); f.fm[check] = () => true; await f.stable();
+    expect(f.fm.deliveryOutbox.workingRecovery.get("worker")).toMatchObject({ outcome: "excluded", reason: "restricted_request" });
+    const g = fixture(); g.fm[check] = () => { throw Error("locked"); }; await g.stable();
+    expect(g.fm.deliveryOutbox.workingRecovery.get("worker")).toMatchObject({ outcome: "deferred", reason: "origin_unreadable" });
+  });
+  it("M-5325: request context: a pointer to an outside request excludes; without one the prompt goes out bound to no request, so its calls stay uncovered", async () => {
+    const f = fixture(); vi.spyOn(f.fm.deliveryOutbox, "heldRequestContext").mockReturnValue(true); await f.stable();
+    expect(f.fm.deliveryOutbox.workingRecovery.get("worker")).toMatchObject({ outcome: "excluded", reason: "restricted_request" });
+    const g = fixture(), socket: any = {}; expect(g.fm.deliveryOutbox.heldRequestContext("worker")).toBe(false);
+    const beforeWrite = vi.fn(), current = vi.fn(() => null);
+    g.d.requestContextLifecycle = { identity: () => ({ incarnation: "i", workGeneration: "g" }), turns: { current, beforeWrite, isCurrent: () => false } };
+    g.d.requestContextLaunch = () => "launch"; g.d.requestContextCapturedReply = () => ({ route: () => undefined, wait: async () => undefined, current: () => true });
+    await g.stable(); const row = await g.dispatch();
+    expect(g.fm.deliveryOutbox.get(row.deliveryId).state).toBe("delivered"); expect(beforeWrite).not.toHaveBeenCalled();
+    g.d.socketSessionNames.set(socket, "worker");
+    expect(g.d.beginRequestContextCall(socket).admission).toEqual({ coverage: "not-covered", reason: "unbound-input" });
+  });
+  it("M-5325: only the same CLI in the same folder shares a conversation; a link to that folder counts as it", () => {
+    const f = fixture(), own = f.fm.fleetConfig.instances.worker, other = join(f.fm.dataDir, "other"); mkdirSync(other);
+    f.fm.daemons.delete("general"); const general = f.fm.fleetConfig.instances.general;
+    expect(f.fm.sharesConversationFolder("worker")).toBe(true);
+    general.backend = "codex"; expect(f.fm.sharesConversationFolder("worker")).toBe(false);
+    general.backend = "claude-code"; general.working_directory = other; expect(f.fm.sharesConversationFolder("worker")).toBe(false);
+    symlinkSync(own.working_directory, join(other, "link")); general.working_directory = join(other, "link");
+    expect(f.fm.sharesConversationFolder("worker")).toBe(true); expect(f.fm.sharesConversationFolder("nobody")).toBe(true);
+  });
+  it("M-5325: a Kiro agent with no session id, no card and no turn gets its one prompt", async () => {
+    const f = fixture(); f.fm.fleetConfig.instances.general.working_directory = join(f.fm.dataDir, "elsewhere");
+    f.d.backend.readInputRow = undefined; f.d.ownedWorkingSession = null; f.d.launchConversation = "own";
+    const store = f.fm.deliveryOutbox.workingRecovery, s = store.get("worker").snapshot;
+    s.references = []; s.totalReferences = 0; s.observation.sessionId = null; s.observation.lastInputId = "r1";
+    f.fm.deliveryOutbox.db.prepare("DELETE FROM working_recovery_episodes").run();
+    f.fm.deliveryOutbox.db.prepare("UPDATE working_state_journal SET prior_json=?").run(JSON.stringify(s)); store.discover("worker", s, "g");
+    f.fm.workingRecoveryCause = "update"; await f.stable(); const row = await f.dispatch();
+    expect(row.kind).toBe("working_recovery"); expect(f.paste).toHaveBeenCalledOnce();
+    expect(f.paste.mock.calls[0][0]).toContain("(AgEnD was being updated)"); expect(f.paste.mock.calls[0][0]).toContain("no request or card on record");
+    f.fm.workingRecovery.tick(); expect(await f.dispatch()).toBeUndefined();
   });
 });

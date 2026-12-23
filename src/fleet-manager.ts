@@ -542,7 +542,7 @@ import { assertExplicitInstanceRemoval, type ExplicitInstanceRemoval } from "./i
 import { KNOWN_BACKENDS, validateFleetConfig } from "./config-validator.js";
 import { isRemovedBackend, removedBackendMessage } from "./backend/removed.js";
 import { presentationState, interactionSummary, sameInteractionOwner } from "./interaction-observation.js";
-import type { WorkingStateObservation, WorkingStateReason, WorkingStateReference } from "./working-state-journal.js";
+import { hasInterruptedExecution, type WorkingStateObservation, type WorkingStateReason, type WorkingStateReference } from "./working-state-journal.js";
 import { describeSelfOom } from "./session-oom.js";
 import { assertNoSessionOomStop, readSessionOomStop, captureSessionOomRetry, clearSessionOomStopForRetry, SessionOomStoppedError, sessionOomStopHint, type SessionOomRetry } from "./session-oom-stop.js";
 import type { InstanceState, InstanceStateSnapshot, InteractionOwner, InteractionSnapshot, RemoteCard } from "./backend/types.js";
@@ -2697,13 +2697,16 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         const daemon = this.daemons.get(name);
         if (this.sessionOomStopped(name)) return { owner: "", configuration: "", sessionId: null, idle: false,
           paused: false, stopped: true, legacyPending: false, legacyCovered: false, nativeWork: false, cancelled: false, background: null };
-        return daemon?.getWorkingRecoveryState?.() ?? null;
+        const state = daemon?.getWorkingRecoveryState?.();
+        return state ? { ...state, sharedFolder: this.sharesConversationFolder(name), restricted: this.heldToOutsideRequest(name) } : null;
       },
       card: id => this.scheduler?.db.board.findCard(id) ?? (this.scheduler ? undefined : null),
       laneFree: name => !this.isInstanceRestarting(name) && !this.activeDurableTargets.has(name)
         && outbox.countForTarget(name, ["queued", "retry_wait", "delivering", "submission_started", "reconciliation_pending"]) === 0,
-      admit: (episode, tasks, advisory) => outbox.admitWorkingRecovery(episode,
-        buildWorkingRecoveryPrompt(tasks, this.workingRecoveryCause, advisory), advisory),
+      owedOpen: (name, id) => outbox.openReplyObligations(name).some(row => row.correlationId === id),
+      // The fleet's own reason belongs to what an earlier run left behind; a CLI that died in this run has its own.
+      admit: (episode, work, advisory) => outbox.admitWorkingRecovery(episode, buildWorkingRecoveryPrompt(work,
+        episode.snapshot.managerBootId === this.managerBootId && episode.snapshot.reason !== "before_stop" ? "unknown_interruption" : this.workingRecoveryCause, advisory), advisory),
       log: (episode, outcome, reason) => {
         const requestedAction = this.workingRecoveryCause === "unknown_interruption" ? null : this.workingRecoveryCause;
         this.logger.info({ name: episode.instance, episode: episode.key, outcome, reason,
@@ -2720,6 +2723,30 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       catch { this.logger.warn("Working recovery deferred: prerequisites or durable store unavailable"); }
     }, 1_000);
     this.workingRecoveryTimer.unref?.();
+  }
+  /** M-5325: does another agent run the same CLI in the same folder? "The latest conversation here" may then be its own. */
+  private sharesConversationFolder(name: string): boolean {
+    const place = (n: string): string | null => {
+      const config = this.daemons.get(n)?.getConfigSnapshot?.() ?? this.fleetConfig?.instances[n];
+      if (!config?.working_directory) return null;
+      let dir = resolvePath(config.working_directory);
+      try { dir = realpathSync(dir); } catch { /* compare it as written */ }
+      return `${config.backend ?? this.fleetConfig?.defaults?.backend ?? "claude-code"}\n${dir}`;
+    };
+    const own = place(name);
+    if (!own) return true;
+    const names = new Set([...Object.keys(this.fleetConfig?.instances ?? {}), ...this.daemons.keys(), ...(this.classicChannels?.getAll() ?? []).map(room => room.instanceName)]);
+    return [...names].some(other => other !== name && place(other) === own);
+  }
+  /**
+   * M-5325: is this agent still on an outside request, as the stores have it (a restart loses what was only in memory)?
+   * null: unreadable. Its retained contact origin is not asked: it is on disk, a prompt neither clears nor changes it, and
+   * it holds the agent's calls as before. Two people talking to one agent would otherwise leave it idle for ever.
+   */
+  private heldToOutsideRequest(name: string): boolean | null {
+    try {
+      return this.classicContactRestricted(name) || this.hubContactRestricted(name) || this.deliveryOutbox?.heldRequestContext(name) === true;
+    } catch { return null; }
   }
   private recoveryDeliveryEligible(row: OutboxDelivery, writing = false): boolean {
     if (row.kind !== WORKING_RECOVERY_KIND) return true;
@@ -10385,7 +10412,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       const entry = outbox.observeWorkingState(name, { version: 1, reason, observedAt: Date.now(), observation,
         lastActivityAt: this.lastActivity.get(name) ?? null, references, totalReferences, unavailable });
       if (!entry) return;
-      if (reason === "cancelled") outbox.workingRecovery.cancel(name, observation.configuration, observation.sessionId);
+      if (reason === "cancelled") outbox.workingRecovery.cancel(name, entry.current.observation);
+      if (daemon.recoveryWorkedAndIdle?.()) outbox.workingRecovery.releaseUncertain(name);
       if (entry.prior) outbox.workingRecovery.discover(name, entry.prior, this.workingRecoveryGroup);
       const state = entry.current.observation.executionState ?? "unknown";
       const counts = { tasks: entry.current.references.filter(r => r.kind === "task").length,
@@ -37226,6 +37254,24 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (this.fleetConfig?.channels?.length || this.fleetConfig?.channel) await this.notifyInstancesRestarted(place?.chatId ?? "", ended);
   }
 
+  /**
+   * M-5325: may the restart notice tell this agent to continue? Not when it was cut off on a Hub, guest or restricted-room
+   * request (or AgEnD can't tell), and not when something has already told it. A yes leaves the interruption's receipt first.
+   */
+  private mayTellToContinue(name: string, daemon: Daemon | undefined): boolean {
+    if (this.heldToOutsideRequest(name) !== false) return false;
+    const outbox = this.deliveryOutbox;
+    if (!outbox || !daemon) return true;
+    try {
+      const entry = outbox.getWorkingState(name), episode = outbox.workingRecovery.get(name);
+      const cut = entry?.prior ?? (episode?.outcome === "deferred" ? episode.snapshot : null);
+      if (cut && hasInterruptedExecution(cut) && cut.observation.workOrigin !== "open") return false;
+      if (outbox.settleInterruptedWork(name, daemon.bootId, "restart_notice") === "already") return false;
+      daemon.noteLegacyRestartReminder?.();
+      return true;
+    } catch { return false; }
+  }
+
   /** Tell each agent's own topic, on its own connection and group (M-5200: a topic id means nothing in another channel's group). The agents' reminder goes either way. */
   private async notifyInstancesRestarted(primaryChatId: string, ended: () => boolean = () => false): Promise<void> {
     // Notify each instance's channel — staggered to avoid rate limit storm
@@ -37243,7 +37289,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         const isNewSession = daemon?.isNewSession ?? false;
         const msg = isNewSession
           ? "Fleet restart complete. Configuration changed — starting fresh session."
-          : "Fleet restart complete. Continue from where you left off.";
+          : this.mayTellToContinue(name, daemon) ? "Fleet restart complete. Continue from where you left off." : "Fleet restart complete.";
 
         // Its own connection, once ready: getAdapterForInstance falls back to the primary one, and a world is registered before its login.
         const own = this.getInstanceAdapterId(name), chatId = this.getGroupIdForInstance(name);
@@ -37255,7 +37301,6 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
         const ipc = this.instanceIpcClients.get(name);
         if (ipc?.connected) {
-          daemon?.noteLegacyRestartReminder?.();
           ipc.send({
             type: "fleet_inbound",
             content: msg,

@@ -606,6 +606,8 @@ export class GrokBackend implements CliBackend {
 
   private launchResumes = false;
   resumesPreservedQuotaHistory(): boolean { return this.launchResumes; }
+  /** The saved id is the newest session of the folder (getSessionId), whoever made it. */
+  launchedConversation(): "folder" | "fresh" { return this.launchResumes ? "folder" : "fresh"; }
 
   buildCommand(config: CliBackendConfig): string {
     this.launchResumes = false;

@@ -1,12 +1,13 @@
 import { createHash } from "node:crypto";
 import type Database from "better-sqlite3";
-import { hasInterruptedExecution, type WorkingStateSnapshot, type WorkingStateReference } from "./working-state-journal.js";
+import { hasInterruptedExecution, type WorkingStateSnapshot } from "./working-state-journal.js";
 import type { MemoryPressureSnapshot } from "./memory-pressure.js";
 
 export const WORKING_RECOVERY_KIND = "working_recovery";
 export const RECOVERY_STABLE_MS = 120_000;
 export const RECOVERY_NORMAL_MS = 30_000;
 export const RECOVERY_PACE_MS = 5_000;
+const UNCERTAIN_RELEASED = "uncertain_worked_since";
 export type RecoveryCause = "manual_restart" | "update" | "unknown_interruption";
 export type RecoveryOutcome = "deferred" | "excluded" | "admitted";
 export interface RecoveryEpisode {
@@ -27,61 +28,107 @@ export interface RecoveryLive {
   crashLoopFresh?: boolean;
   cancelled: boolean;
   background: boolean | null;
+  /**
+   * M-5325: which conversation this launch really continued, for a CLI that names no session: this agent's "own", the
+   * latest one in its "folder", or a "fresh" one. Absent or null: AgEnD has no proof.
+   */
+  conversation?: LaunchConversation | null;
+  /** Another agent runs the same CLI in the same folder, so "the latest one in the folder" may be that agent's. */
+  sharedFolder?: boolean;
+  /** The agent is still held to a Hub, guest or restricted-room request; null: that could not be read. */
+  restricted?: boolean | null;
+  /** How long this launch has been up (absent: only the fleet's own stability counts). */
+  settledForMs?: number;
 }
+export type LaunchConversation = "own" | "folder" | "fresh";
 export interface RecoveryCard { uuid: string; version: number; assignee: string | null; status: string }
-export type RecoveryVerdict = { outcome: "deferred" | "excluded"; reason: string } | { outcome: "ready"; tasks: WorkingStateReference[]; advisory: boolean };
+/** What the agent was on when it was cut off, by id only: never a request's text, a person's name or a chat. */
+export interface RecoveryWork { request: string | null; tasks: string[]; owed: string[] }
+export type RecoveryVerdict = { outcome: "deferred" | "excluded"; reason: string } | { outcome: "ready"; work: RecoveryWork; advisory: boolean };
 const taskMetadataOnly = (snapshot: WorkingStateSnapshot) => !hasInterruptedExecution(snapshot) && !snapshot.observation.turn;
 const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
-export function buildWorkingRecoveryPrompt(tasks: WorkingStateReference[], cause: RecoveryCause, advisory: boolean): string {
-  const ids = tasks.filter(r => r.kind === "task").slice(0, 16).map(r => r.id);
-  return `[system:working-recovery] Interrupted work; observed cause: unknown interruption${cause === "unknown_interruption" ? "" : `; prior requested action: ${cause}`}. `
-    + (advisory ? "Advisory: background state is unknown. " : "")
-    + `Task references: ${JSON.stringify(ids)}. Inspect existing jobs, processes, worktrees, receipts and each current card first. `
-    + "Continue only unfinished work still assigned to you, then report normally. Never restart a command or re-send a delegation blindly; do not replay the original request. "
-    + "This is one informational continuation for this work episode.";
+export function buildWorkingRecoveryPrompt(work: RecoveryWork, cause: RecoveryCause, advisory: boolean): string {
+  const on = [work.request ? `request ${work.request}` : "",
+    work.tasks.length ? `task cards ${work.tasks.join(", ")}` : "",
+    work.owed.length ? `replies you owe ${work.owed.join(", ")}` : ""].filter(Boolean).join("; ");
+  return "[system:working-recovery] You were interrupted while you were working"
+    + (cause === "update" ? " (AgEnD was being updated)" : cause === "manual_restart" ? " (AgEnD was being restarted)" : "") + ". "
+    + (on ? `You were on: ${on}. ` : "AgEnD has no request or card on record for it: check what you were doing. ")
+    + "First check what is already done: running jobs, processes, files, worktrees, messages you sent, and each card as it is now. "
+    + (advisory ? "AgEnD can't tell whether your background jobs are still running. " : "")
+    + "Then continue only what is unfinished and still yours. Never repeat a command, or send a message or a delegation again, without checking first. "
+    + "If you don't have this context, look it up or ask. If someone is waiting for your answer, send it the usual way (the reply tool for a person). "
+    + "If nothing is left to do, do nothing. AgEnD sends this once.";
 }
 
 /** Work identity, not boot identity: another failed boot must not create another prompt. */
 export function recoveryKey(instance: string, snapshot: WorkingStateSnapshot): string {
   return digest([instance, snapshot.observation.configuration, snapshot.observation.sessionId,
     snapshot.observation.turn, snapshot.observation.recoveryDeliveryId ?? null,
-    [...snapshot.references].sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)))]);
+    [...snapshot.references].sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
+    // M-5325: an agent whose CLI names no session, with no turn or card, is told apart by the last request it took up.
+    // Left out where an older build recorded none, so an episode it already decided keeps its key and its receipt.
+    ...(snapshot.observation.lastInputId ? [snapshot.observation.lastInputId] : [])]);
 }
+/** What one cancel covers: that session's current request, not everything the session does later. */
+const cancelScope = (o: WorkingStateSnapshot["observation"]): string | null =>
+  o.lastInputId ? digest([o.sessionId, o.lastInputId]) : o.sessionId;
 
-/** Stage 3 owns task-only episodes. The legacy turn/obligation owners remain intact until stage 4. */
+/**
+ * M-5325 (#2473 stage 4): the one place that decides whether a cut-off agent is told to continue, whatever CLI it runs.
+ * #1209's own continuation, the fleet's restart notice and a prompt already sent leave a receipt (settleElsewhere), so
+ * none of them is ever followed by a second one.
+ */
 export function decideWorkingRecovery(episode: RecoveryEpisode, live: RecoveryLive | null, enabled: boolean,
-  card: (id: string) => RecoveryCard | undefined | null): RecoveryVerdict {
-  if (!hasInterruptedExecution(episode.snapshot)) return { outcome: "excluded", reason: "not_working_at_interruption" };
-  if (!enabled) return { outcome: "deferred", reason: "opted_out" };
+  card: (id: string) => RecoveryCard | undefined | null,
+  owedOpen: (instance: string, correlationId: string) => boolean = () => true): RecoveryVerdict {
+  const excluded = (reason: string) => ({ outcome: "excluded" as const, reason }), deferred = (reason: string) => ({ outcome: "deferred" as const, reason });
+  if (!hasInterruptedExecution(episode.snapshot)) return excluded("not_working_at_interruption");
+  if (!enabled) return deferred("opted_out");
   const snapshot = episode.snapshot, previous = snapshot.observation;
-  if (previous.turn?.cancelled || previous.turn?.completionDelivered) return { outcome: "excluded", reason: "turn_terminal" };
-  if (!live) return { outcome: "deferred", reason: "not_running" };
-  if (live.stopped) return { outcome: "excluded", reason: "session_oom_stopped" };
-  if (live.cancelled) return { outcome: "excluded", reason: "cancelled" };
-  if (previous.configuration !== live.configuration) return { outcome: "excluded", reason: "configuration_changed" };
-  if (!previous.sessionId || !live.sessionId) return { outcome: "deferred", reason: "session_unknown" };
-  if (live.freshChoice) return { outcome: "excluded", reason: "fresh_session_choice" };
-  if (previous.sessionId !== live.sessionId && !live.crashLoopFresh) return { outcome: "excluded", reason: "session_changed" };
-  if (live.legacyPending) return { outcome: "deferred", reason: "legacy_pending" };
-  if (previous.turn || live.legacyCovered || snapshot.references.some(r => r.kind === "owed")) {
-    return { outcome: "excluded", reason: "legacy_owned" };
+  // A Hub question or a guest's request must never go on with the agent's normal rights: a restart loses the limits that
+  // were in memory. Not knowing counts as restricted.
+  if (previous.workOrigin !== "open") return excluded(previous.workOrigin === "restricted" ? "restricted_request" : "origin_unknown");
+  if (!live) return deferred("not_running");
+  if (live.stopped) return excluded("session_oom_stopped");
+  if (live.cancelled) return excluded("cancelled");
+  if (live.restricted === null) return deferred("origin_unreadable");
+  if (live.restricted) return excluded("restricted_request");
+  if (previous.configuration !== live.configuration) return excluded("configuration_changed");
+  if (live.freshChoice) return excluded("fresh_session_choice");
+  if (!live.crashLoopFresh) {
+    if (previous.sessionId && live.sessionId) {
+      if (previous.sessionId !== live.sessionId) return excluded("session_changed");
+    } else {
+      // Claude names its session only once it works again, and other CLIs never do: what the launch did is the proof.
+      if (!live.conversation) return deferred("session_unknown");
+      if (live.conversation === "fresh") return excluded("fresh_conversation");
+      if (live.conversation === "folder" && live.sharedFolder !== false) return excluded("shared_folder");
+    }
   }
-  if (snapshot.unavailable.length || snapshot.totalReferences > snapshot.references.length) return { outcome: "deferred", reason: "references_incomplete" };
-  const tasks: WorkingStateReference[] = [];
+  if (live.legacyPending) return deferred("legacy_pending");
+  if (live.legacyCovered) return excluded("legacy_owned");
+  let had = previous.turn ? 1 : 0;
+  const work: RecoveryWork = { request: previous.turn ? previous.turn.correlationId ?? previous.turn.messageId ?? previous.turn.deliveryId : null, tasks: [], owed: [] };
   for (const ref of snapshot.references) {
-    if (ref.kind !== "task") continue; // waiting on another agent never authorizes a resend
+    if (ref.kind !== "task") {
+      if (ref.kind !== "owed") continue; // waiting on another agent never authorizes a resend
+      had++;
+      if (owedOpen(episode.instance, ref.correlationId)) work.owed.push(ref.correlationId);
+      continue;
+    }
+    if (ref.status === "claimed") had++;
     const current = card(ref.id);
-    if (current === null) return { outcome: "deferred", reason: "task_store_unavailable" };
-    if (!current || current.assignee !== episode.instance || current.status !== "claimed") continue;
-    if (current.version !== ref.version) return { outcome: "excluded", reason: "task_changed" };
-    tasks.push(ref);
+    if (current === null) return deferred("task_store_unavailable");
+    if (current && current.assignee === episode.instance && current.status === "claimed") work.tasks.push(ref.id);
   }
-  if (!tasks.length) return { outcome: "excluded", reason: "no_unfinished_task" };
-  if (live.nativeWork) return { outcome: "excluded", reason: "native_reengaged" };
-  if (live.paused || !live.idle) return { outcome: "deferred", reason: "not_idle" };
-  if (live.background === true) return { outcome: "deferred", reason: "background_running" };
-  return { outcome: "ready", tasks, advisory: live.background === null };
+  if (live.crashLoopFresh ? !work.tasks.length : had > 0 && !previous.turn && !work.tasks.length && !work.owed.length) return excluded("no_unfinished_task");
+  if (live.nativeWork) return excluded("native_reengaged");
+  if ((live.settledForMs ?? RECOVERY_STABLE_MS) < RECOVERY_STABLE_MS) return deferred("awaiting_stability");
+  if (live.paused || !live.idle) return deferred("not_idle");
+  if (live.background === true) return deferred("background_running");
+  return { outcome: "ready", work, advisory: live.background === null };
 }
 
 /** Authoritative recovery state on the SAME SQLite connection as the outbox. */
@@ -112,13 +159,15 @@ export class WorkingRecoveryStore {
   clearRequested(bootId: string): void {
     this.db.prepare("UPDATE working_recovery_run SET requested_cause=NULL WHERE singleton=1 AND boot_id=?").run(bootId);
   }
-  cancel(instance: string, configuration: string, sessionId: string | null): void {
-    this.db.prepare("INSERT OR REPLACE INTO working_recovery_cancellations VALUES(?,?,?)").run(instance, configuration, sessionId);
+  cancel(instance: string, observation: WorkingStateSnapshot["observation"]): void {
+    this.db.prepare("INSERT OR REPLACE INTO working_recovery_cancellations VALUES(?,?,?)").run(instance, observation.configuration, cancelScope(observation));
   }
   cancelled(instance: string, snapshot: WorkingStateSnapshot): boolean {
     const row = this.db.prepare("SELECT configuration,session_id FROM working_recovery_cancellations WHERE instance_name=?").get(instance) as
       { configuration: string; session_id: string | null } | undefined;
-    return !!row && row.configuration === snapshot.observation.configuration && row.session_id === snapshot.observation.sessionId;
+    return !!row && row.configuration === snapshot.observation.configuration && (row.session_id === cancelScope(snapshot.observation)
+      // Written by an older build, which kept the session alone.
+      || row.session_id !== null && row.session_id === snapshot.observation.sessionId);
   }
   discover(instance: string, snapshot: WorkingStateSnapshot, group = snapshot.managerBootId): void {
     if (!hasInterruptedExecution(snapshot)) {
@@ -150,16 +199,57 @@ export class WorkingRecoveryStore {
           this.db.prepare("UPDATE working_recovery_episodes SET episode_group=? WHERE instance_name=? AND episode_key=?")
             .run(group, instance, key);
         }
+        if (current.outcome === "excluded") this.clearPrior(current);
         return;
       }
       // An admitted/uncertain delivery is owned by the outbox, never replaced by a new candidate.
       if (current?.outcome === "admitted" && current.deliveryId) {
         const delivery = this.db.prepare("SELECT state FROM deliveries WHERE delivery_id=?").get(current.deliveryId) as { state: string } | undefined;
-        if (!delivery || !["delivered", "failed", "cancelled"].includes(delivery.state)) return;
+        if (!delivery || !["delivered", "failed", "cancelled"].includes(delivery.state)
+          && !(delivery.state === "uncertain" && current.reason === UNCERTAIN_RELEASED)) return;
       }
       this.db.prepare(`INSERT OR REPLACE INTO working_recovery_episodes VALUES(?,?,?,?,?,?,NULL)`)
         .run(instance, key, group, JSON.stringify(snapshot), receipt?.outcome ?? "deferred", receipt?.reason ?? "awaiting_stability");
+      // Already decided under this key: the snapshot is spent, and must not keep the next interruption from being recorded.
+      if (receipt) this.clearPrior(this.get(instance)!);
     })();
+  }
+  /**
+   * M-5325: something else told this agent to go on (#1209's continuation, the fleet's restart notice), or proved that it
+   * needs no telling. The episode's receipt is written BEFORE that text is typed, so a fleet that dies in between never
+   * sends a second one. "already": this interruption has its receipt; "none": nothing cut off is on record.
+   */
+  settleElsewhere(instance: string, bootId: string, reason: string): "settled" | "already" | "none" {
+    return this.db.transaction(() => {
+      const row = this.db.prepare("SELECT current_json,prior_json FROM working_state_journal WHERE instance_name=?").get(instance) as
+        { current_json: string; prior_json: string | null } | undefined;
+      const current = row ? JSON.parse(row.current_json) as WorkingStateSnapshot : null;
+      const snapshot = row?.prior_json ? JSON.parse(row.prior_json) as WorkingStateSnapshot
+        : current && current.observation.owner.bootId !== bootId ? current : null;
+      const episode = this.get(instance), open = episode?.outcome === "deferred" ? episode : null;
+      const keys = new Set([...(snapshot && hasInterruptedExecution(snapshot) ? [recoveryKey(instance, snapshot)] : []), ...(open ? [open.key] : [])]);
+      if (!keys.size) return "none";
+      let settled = false;
+      for (const key of keys) {
+        settled = this.db.prepare("INSERT OR IGNORE INTO working_recovery_receipts VALUES(?,'excluded',?)").run(key, reason).changes === 1 || settled;
+      }
+      if (open && settled) {
+        this.db.prepare("UPDATE working_recovery_episodes SET outcome='excluded',reason=? WHERE instance_name=? AND episode_key=? AND outcome='deferred'")
+          .run(reason, instance, open.key);
+        this.clearPrior(open);
+      }
+      return settled ? "settled" : "already";
+    })();
+  }
+  /**
+   * A prompt that may or may not have arrived holds its episode, so a later interruption is not taken up. Once the agent
+   * has worked and gone idle after the writer let go, that question is over: other work may form its own episode. The
+   * receipt and the delivery stay, so the same work is still never prompted twice.
+   */
+  releaseUncertain(instance: string): boolean {
+    return this.db.prepare(`UPDATE working_recovery_episodes SET reason=? WHERE instance_name=? AND outcome='admitted' AND reason<>?
+      AND EXISTS (SELECT 1 FROM deliveries d WHERE d.delivery_id=working_recovery_episodes.delivery_id AND d.state='uncertain')`)
+      .run(UNCERTAIN_RELEASED, instance, UNCERTAIN_RELEASED).changes === 1;
   }
   get(instance: string): RecoveryEpisode | null {
     const row = this.db.prepare("SELECT * FROM working_recovery_episodes WHERE instance_name=?").get(instance) as any;
@@ -218,8 +308,9 @@ export interface WorkingRecoveryDependencies {
   enabled: (instance: string) => boolean;
   live: (instance: string) => RecoveryLive | null;
   card: (id: string) => RecoveryCard | undefined | null;
+  owedOpen?: (instance: string, correlationId: string) => boolean;
   laneFree: (instance: string) => boolean;
-  admit: (episode: RecoveryEpisode, tasks: WorkingStateReference[], advisory: boolean) => boolean;
+  admit: (episode: RecoveryEpisode, work: RecoveryWork, advisory: boolean) => boolean;
   log: (episode: RecoveryEpisode, outcome: string, reason: string) => void;
 }
 
@@ -243,7 +334,7 @@ export class WorkingRecoveryCoordinator {
   }
   verdict(episode: RecoveryEpisode): RecoveryVerdict {
     if (this.deps.store.cancelled(episode.instance, episode.snapshot)) return { outcome: "excluded", reason: "cancelled" };
-    return decideWorkingRecovery(episode, this.deps.live(episode.instance), this.deps.enabled(episode.instance), this.deps.card);
+    return decideWorkingRecovery(episode, this.deps.live(episode.instance), this.deps.enabled(episode.instance), this.deps.card, this.deps.owedOpen);
   }
   tick(): void {
     if (!this.stable()) return;
@@ -256,7 +347,7 @@ export class WorkingRecoveryCoordinator {
         continue;
       }
       if (!this.deps.laneFree(row.instance) || this.deps.now() - this.lastAdmittedAt < RECOVERY_PACE_MS) continue;
-      if (this.deps.admit(row, verdict.tasks, verdict.advisory)) { this.lastAdmittedAt = this.deps.now(); this.deps.log(row, "admitted", verdict.advisory ? "advisory_background_unknown" : "outbox_owned"); }
+      if (this.deps.admit(row, verdict.work, verdict.advisory)) { this.lastAdmittedAt = this.deps.now(); this.deps.log(row, "admitted", verdict.advisory ? "advisory_background_unknown" : "outbox_owned"); }
     }
   }
   /** Called again by the local pane writer, including after every awaited prerequisite. */

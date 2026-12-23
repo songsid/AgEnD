@@ -194,12 +194,18 @@ export class OpenCode2Backend implements CliBackend {
     });
   }
 
+  private launchResumes = false;
+  /** AgEnD made this id for this instance alone. */
+  launchedConversation(): "own" | "fresh" { return this.launchResumes ? "own" : "fresh"; }
+
   buildCommand(config: CliBackendConfig): string {
     const binary = this.executable();
     if (!this.content) throw new UnsupportedCliError(t("opencode2.unverified"));
     // 2.x creates the requested ID on first submission. Allocate before launch so
     // a sibling agent in this folder can never win a newest-session race.
-    this.session = (!config.skipResume && this.savedSession()) || "ses_" + randomBytes(13).toString("hex");
+    const saved = config.skipResume ? null : this.savedSession();
+    this.launchResumes = !!saved;
+    this.session = saved || "ses_" + randomBytes(13).toString("hex");
     // Disable .claude skill discovery only. AgEnD publishes to .agents/skills.
     return "OPENCODE_DISABLE_AUTOUPDATE=1 OPENCODE_DISABLE_CLAUDE_CODE_SKILLS=1 OPENCODE_CONFIG_CONTENT=" + shellQuote(this.content)
       + " " + shellQuote(binary) + " --standalone --session " + this.session;

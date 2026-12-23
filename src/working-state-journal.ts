@@ -27,7 +27,16 @@ export interface WorkingStateObservation {
   backendTurnId: null;
   /** A confirmed local continuation starts a demonstrably resumed work interval. */
   recoveryDeliveryId?: string;
+  /**
+   * M-5325: where the work running now came from, kept from its first input until the agent is idle again. "open" is
+   * the only value a continuation may follow; absent (an older build, or not known) is never read as open.
+   */
+  workOrigin?: WorkOrigin;
+  /** M-5325: the last request the agent took up. AgEnD's own continuations never set it: it names work, not a boot. */
+  lastInputId?: string;
 }
+/** M-5325: "restricted" is a Hub question, a guest, a restricted room, or an agent relaying one of those. */
+export type WorkOrigin = "open" | "restricted";
 export type WorkingStateReference =
   | { kind: "task"; id: string; version: number; status: "claimed" | "blocked" | "review" }
   | { kind: "owed" | "waiting"; correlationId: string; requester: string; owner: string; deliveryId: string };
@@ -76,6 +85,8 @@ function bounded(input: WorkingStateSnapshot): WorkingStateSnapshot {
         messageId: id(turn.messageId) ? turn.messageId : null, cancelled: turn.cancelled === true, completionDelivered: turn.completionDelivered === true } : null,
       sessionId: id(o.sessionId) ? o.sessionId : null, backendTurnId: null,
       ...(id(o.recoveryDeliveryId) ? { recoveryDeliveryId: o.recoveryDeliveryId } : {}),
+      ...(o.workOrigin === "open" || o.workOrigin === "restricted" ? { workOrigin: o.workOrigin } : {}),
+      ...(id(o.lastInputId) ? { lastInputId: o.lastInputId } : {}),
     },
     references: refs, totalReferences: Math.max(integer(input.totalReferences) ? input.totalReferences : 0, input.references.length),
     unavailable: ["tasks", "obligations"].filter(x => input.unavailable.includes(x as "tasks" | "obligations")) as Array<"tasks" | "obligations">,
@@ -123,10 +134,19 @@ export class WorkingStateJournal {
       // A confirmed continuation identifies work, not a CLI generation. A
       // replacement may temporarily lack session ownership; recover the marker
       // only after it proves the same configuration/session, never for a fresh one.
-      if (!snapshot.observation.recoveryDeliveryId && snapshot.observation.sessionId) {
-        const matching = [previous?.current, previous?.prior].find(s => s?.observation.recoveryDeliveryId
-          && s.observation.configuration === snapshot.observation.configuration
-          && s.observation.sessionId === snapshot.observation.sessionId);
+      const earlier = [previous?.current, previous?.prior].filter((s): s is WorkingStateSnapshot =>
+        !!s && s.observation.configuration === snapshot.observation.configuration);
+      // M-5325: a relaunched agent that took up nothing new is still on its last request. Without this a prompt that
+      // crashes the fleet would leave a snapshot naming no request, which would read as new work.
+      if (!snapshot.observation.lastInputId) {
+        const input = earlier.find(s => s.observation.lastInputId)?.observation.lastInputId;
+        if (input) snapshot = bounded({ ...snapshot, observation: { ...snapshot.observation, lastInputId: input } });
+      }
+      const o = snapshot.observation;
+      if (!o.recoveryDeliveryId && (o.sessionId || o.lastInputId)) {
+        // A CLI that names no session is matched on the request instead: both sides must lack the session.
+        const matching = earlier.find(s => s.observation.recoveryDeliveryId && s.observation.sessionId === o.sessionId
+          && (!!o.sessionId || s.observation.lastInputId === o.lastInputId));
         if (matching) {
           snapshot.observation.recoveryDeliveryId = matching.observation.recoveryDeliveryId;
           snapshot = bounded(snapshot); // The inherited metadata must also fit the byte budget.
