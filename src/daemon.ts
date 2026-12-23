@@ -58,7 +58,7 @@ import { assertNoSessionOomStop, readSessionOomStop, writeSessionOomStop, Sessio
 import { mcpServerState } from "./mcp-liveness.js";
 import { latestOpenCodeLimit, openCodePaneLimit } from "./opencode2-quota.js";
 import { isOpenCodeLimit, readPauseReason, clearPausedMarker, writePausedMarker, type PauseReason, type WakeReason } from "./pause-marker.js";
-import { writeBackgroundWorkEndedMarker } from "./background-work-ended.js";
+import { writeBackgroundWorkEndedMarker, type EndedIdleWork } from "./background-work-ended.js";
 import { resolveTmuxLogicalSize, TmuxManager } from "./tmux-manager.js";
 import type { ClaudePromptObservation } from "./transcript-records.js";
 import { claudeStatuslineBinding, TranscriptMonitor } from "./transcript-monitor.js";
@@ -7130,13 +7130,23 @@ export class Daemon extends EventEmitter {
     // #1716: the background work is about to be ended — record it where the
     // stop/restart reply and the instance topic notice can report it, so the
     // kill is never silent.
-    try { writeBackgroundWorkEndedMarker(this.instanceDir, reason); } catch { /* reporting only */ }
+    try { writeBackgroundWorkEndedMarker(this.instanceDir, reason, Date.now(), reason === "stop" ? this.idleAtStop : null); } catch { /* reporting only */ }
     await this.tmux.sendSpecialKey("Escape").catch(() => false);
     return true;
   }
 
+  /** M-5443: this agent as it was when its stop began, if it was idle: the quit command itself makes the CLI work. */
+  private idleAtStop: EndedIdleWork | null = null;
+  private idleWorkNow(): EndedIdleWork | null {
+    if (!this.backend?.tellsEndedBackgroundWork?.()) return null;
+    const o = this.getWorkingStateObservation();
+    if (o.executionState !== "idle" || o.turn?.cancelled) return null;
+    return { bootId: this.bootId, configuration: o.configuration, sessionId: o.sessionId, workOrigin: o.workOrigin ?? "unknown" };
+  }
+
   async stop(options: { nativePane?: "detach" | "close" } = {}): Promise<void> {
     this.publishWorkingState("before_stop");
+    try { this.idleAtStop = this.idleWorkNow(); } catch { this.idleAtStop = null; }
     this.logger.info("Stopping daemon instance");
     this.clearConnectorSignin();   // M-4600: the agent stops (or restarts): its waiting sign-in goes with it
     this.clearQuitRelaunchWatch();
@@ -7407,6 +7417,7 @@ export class Daemon extends EventEmitter {
       sessionId: this.ownedWorkingSession, idle: (ownsInput || this.instanceState === "idle") && this.pasteQueueDepth === 0,
       paused: this.isPaused, stopped: this.isSessionOomStopped(), legacyPending: !this.recoveryBootSettled,
       legacyCovered: this.recoveryLegacyCovered, nativeWork: !ownsInput && this.recoveryNativeWork,
+      inputSinceLaunch: this.launchOrigins.size > 0 || this.ownTextSinceSpawn,
       freshChoice: this.recoveryFreshChoice || this.isNewSession && !this.bootSkippedResume, crashLoopFresh: this.recoveryCrashLoopFresh,
       cancelled: this.recoveryCancelled, background: this.workingBackgroundObservation, conversation: this.launchConversation,
       settledForMs: this.launchSettledAt === null ? 0 : performance.now() - this.launchSettledAt };

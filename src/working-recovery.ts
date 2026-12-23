@@ -39,6 +39,8 @@ export interface RecoveryLive {
   sharedFolder?: boolean;
   /** The agent is still held to a Hub, guest or restricted-room request; null: that could not be read. */
   restricted?: boolean | null;
+  /** M-5443: something was typed into this launch, by anyone, or it went on by itself: it has read what its CLI left for it. */
+  inputSinceLaunch?: boolean;
   /** How long this launch has been up (absent: only the fleet's own stability counts). */
   settledForMs?: number;
 }
@@ -80,6 +82,28 @@ const cancelScope = (o: WorkingStateSnapshot["observation"]): string | null =>
   o.lastInputId ? digest([o.sessionId, o.lastInputId]) : o.sessionId;
 
 /**
+ * May this launch be told about what an earlier one was on? Only an agent that still runs, is held to no outside request,
+ * and goes on with the same conversation. Null: it may.
+ */
+export function launchRefusal(previous: { configuration: string; sessionId: string | null }, live: RecoveryLive):
+  { outcome: "deferred" | "excluded"; reason: string } | null {
+  const excluded = (reason: string) => ({ outcome: "excluded" as const, reason }), deferred = (reason: string) => ({ outcome: "deferred" as const, reason });
+  if (live.stopped) return excluded("session_oom_stopped");
+  if (live.cancelled) return excluded("cancelled");
+  if (live.restricted === null) return deferred("origin_unreadable");
+  if (live.restricted) return excluded("restricted_request");
+  if (previous.configuration !== live.configuration) return excluded("configuration_changed");
+  if (live.freshChoice) return excluded("fresh_session_choice");
+  if (live.crashLoopFresh) return null;
+  if (previous.sessionId && live.sessionId) return previous.sessionId !== live.sessionId ? excluded("session_changed") : null;
+  // Claude names its session only once it works again, and other CLIs never do: what the launch did is the proof.
+  if (!live.conversation) return deferred("session_unknown");
+  if (live.conversation === "fresh") return excluded("fresh_conversation");
+  if (live.conversation === "folder" && live.sharedFolder !== false) return excluded("shared_folder");
+  return null;
+}
+
+/**
  * M-5325 (#2473 stage 4): the one place that decides whether a cut-off agent is told to continue, whatever CLI it runs.
  * #1209's own continuation, the fleet's restart notice and a prompt already sent leave a receipt (settleElsewhere), so
  * none of them is ever followed by a second one.
@@ -97,22 +121,8 @@ export function decideWorkingRecovery(episode: RecoveryEpisode, live: RecoveryLi
   if (previous.workOrigin !== "open") return excluded(previous.workOrigin === "restricted" ? "restricted_request"
     : previous.workOrigin === undefined ? "origin_not_recorded" : "origin_unknown");
   if (!live) return deferred("not_running");
-  if (live.stopped) return excluded("session_oom_stopped");
-  if (live.cancelled) return excluded("cancelled");
-  if (live.restricted === null) return deferred("origin_unreadable");
-  if (live.restricted) return excluded("restricted_request");
-  if (previous.configuration !== live.configuration) return excluded("configuration_changed");
-  if (live.freshChoice) return excluded("fresh_session_choice");
-  if (!live.crashLoopFresh) {
-    if (previous.sessionId && live.sessionId) {
-      if (previous.sessionId !== live.sessionId) return excluded("session_changed");
-    } else {
-      // Claude names its session only once it works again, and other CLIs never do: what the launch did is the proof.
-      if (!live.conversation) return deferred("session_unknown");
-      if (live.conversation === "fresh") return excluded("fresh_conversation");
-      if (live.conversation === "folder" && live.sharedFolder !== false) return excluded("shared_folder");
-    }
-  }
+  const launch = launchRefusal(previous, live);
+  if (launch) return launch;
   if (live.legacyPending) return deferred("legacy_pending");
   if (live.legacyCovered) return excluded("legacy_owned");
   let had = previous.turn ? 1 : 0;
