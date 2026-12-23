@@ -290,6 +290,8 @@ export interface LifecycleContext {
   onNativePaneRecoverySettled?(name:string):void;
   holdNativePaneRecovery?(name:string,error:unknown):boolean;
   setNativePanePaused?(name: string, paused: boolean): void;
+  /** M-5325: a person paused this agent: what it was on before is not something to continue later. */
+  noteStoppedByPerson?(name: string): void;
   invalidateNativeMcp?(name: string): void;
   readonly agentCredentials?: Pick<import("./agent-credentials.js").AgentCredentials, "issue" | "invalidate">;
   readonly fleetConfig: FleetConfig | null;
@@ -2618,6 +2620,11 @@ export class InstanceLifecycle {
   }
 
   async pause(name: string, reason: PauseReason = "operator", admission?: CapacityNudgePauseGuard): Promise<void> {
+    await this.pauseOnce(name, reason, admission);
+    if (reason === "operator" && this.isPaused(name)) this.ctx.noteStoppedByPerson?.(name);
+  }
+
+  private async pauseOnce(name: string, reason: PauseReason, admission?: CapacityNudgePauseGuard): Promise<void> {
     this.cancelNativeRecovery(name);
     // Final backstop shared by slash, MCP, Settings, warm-cap, and any future
     // caller. General is the coordinator and must remain resident to route work.

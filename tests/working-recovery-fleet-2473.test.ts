@@ -1,5 +1,5 @@
 /** Real manager, daemon, task board and SQLite; no native CLI, tmux or network. */
-import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
@@ -22,6 +22,7 @@ import { Daemon } from "../src/daemon.js";
 import { FleetManager } from "../src/fleet-manager.js";
 import { Scheduler } from "../src/scheduler/index.js";
 import { recoveryKey } from "../src/working-recovery.js";
+import { IN_FLIGHT_TURN_FILE } from "../src/turn-resume.js";
 import { EventLog } from "../src/event-log.js";
 import { installFleetProcessHandlers } from "../src/fleet-process-handlers.js";
 import { beginUpdateProgress, markUpdateInProgress, setUpdateProgressStage } from "../src/update-marker.js";
@@ -53,7 +54,7 @@ function fixture(cli = "claude-code", previous: string | null = "owned-session")
     readInputRow: (pane: string) => ({ text: pane.includes("DRAFT") ? "draft" : "", collapsedPastes: 0 }), getSessionId: () => "owned-session" };
   const dir = fm.getInstanceDir("worker"); mkdirSync(dir, { recursive: true, mode: 0o700 });
   const d = new Daemon("worker", fm.fleetConfig.instances.worker, dir, true, backend, undefined, pino({ level: "silent" }) as any) as any;
-  d.processStatus = "running"; d.instanceState = "idle"; d.recoveryBootSettled = true; d.saveSessionId();
+  d.processStatus = "running"; d.instanceState = "idle"; d.recoveryBootSettled = true; d.launchSettledAt = performance.now(); d.saveSessionId();
   d.ipcServer = { broadcast: vi.fn() }; d.mcpServerAlive = () => ({ alive: true, source: "connection" });
   d.start = d.wake = d.pushChannelMessage = io.forbidden;
   if (cli === "claude-code") d.trySpawn = io.forbidden;
@@ -75,7 +76,7 @@ function fixture(cli = "claude-code", previous: string | null = "owned-session")
   const created = board.createCards(actor, { cards: [{ title: "private task text", assignee: "worker" }] }).cards[0];
   board.moveCard(actor, created.code, "claimed"); const card = board.findCard(created.uuid);
   const old: any = { version: 1, managerBootId: "previous-manager", observedAt: 1, reason: "before_stop", lastActivityAt: 1,
-    observation: { ...d.getWorkingStateObservation(), sessionId: previous, executionState: "working" }, references: [{ kind: "task", id: card.uuid, version: card.version, status: card.status }], totalReferences: 1, unavailable: [] };
+    observation: { ...d.getWorkingStateObservation(), sessionId: previous, executionState: "working", workOrigin: "open" }, references: [{ kind: "task", id: card.uuid, version: card.version, status: card.status }], totalReferences: 1, unavailable: [] };
   fm.deliveryOutbox.observeWorkingState("worker", old);
   fm.onDaemonReady("worker", d.bootId); // real publication discovers the retained prior snapshot
   const stable = async () => { fm.startupComplete = true; fm.workingRecovery.ready(); fm.workingRecovery.tick(); await vi.advanceTimersByTimeAsync(120_000); fm.workingRecovery.tick(); };
@@ -84,7 +85,7 @@ function fixture(cli = "claude-code", previous: string | null = "owned-session")
     if (row) { const sending = fm.dispatchDurableDelivery(row); await vi.advanceTimersByTimeAsync(1000); await sending; }
     return row;
   };
-  return { fm, d, dir, card, board, paste, enter, stable, dispatch, pressure: (v: string) => { level = v; } };
+  return { fm, d, dir, old, card, board, paste, enter, stable, dispatch, pressure: (v: string) => { level = v; } };
 }
 describe("#2473 manager recovery wiring", () => {
   it.each(["manual_restart", "update", "host_update"])("records completed SIGTERM shutdown intent as %s", async cause => {
@@ -239,7 +240,7 @@ describe("#2473 manager recovery wiring", () => {
     expect(f.fm.deliveryOutbox.workingRecovery.get("worker").outcome).toBe("admitted");
     const row = await f.dispatch(); expect(row).toBeDefined();
     expect(f.paste).toHaveBeenCalledOnce(); expect(f.enter).toHaveBeenCalledOnce();
-    const text = f.paste.mock.calls[0][0]; expect(text).toContain("background state is unknown"); expect(text).toContain(f.card.uuid);
+    const text = f.paste.mock.calls[0][0]; expect(text).toContain("can't tell whether your background jobs"); expect(text).toContain(f.card.uuid);
     expect(text).not.toContain("private task text"); expect(f.d.turnReplyGuard.snapshot()).toBeNull();
     expect(f.fm.deliveryOutbox.get(row.deliveryId).state).toBe("delivered"); expect(await f.dispatch()).toBeUndefined();
     expect(f.fm.deliveryOutbox.listPending().find((r: any) => r.targetInstance === "general")).toBeUndefined();
@@ -282,6 +283,140 @@ describe("#2473 manager recovery wiring", () => {
     const f = fixture(); await f.stable(); f.board.moveCard({ kind: "instance", name: "worker" }, f.card.code, "done", { result: "Fixture task complete; inert assertions checked." });
     expect(await f.dispatch()).toBeUndefined(); expect(f.paste).not.toHaveBeenCalled();
     expect(f.fm.deliveryOutbox.listPending().filter((r: any) => r.targetInstance === "worker")).toEqual([]);
+  });
+  // ---- M-5325 ----
+  const restarted = async (f: any) => {
+    f.fm.fleetConfig.channels = []; f.fm.getInstanceAdapterId = () => null; f.fm.getGroupIdForInstance = () => "chat";
+    const sent: string[] = []; f.fm.instanceIpcClients = new Map([["worker", { connected: true, send: (m: any) => sent.push(m.content) }]]);
+    f.fm.daemons.delete("general"); delete f.fm.fleetConfig.instances.general;
+    await f.fm.notifyInstancesRestarted("chat"); return sent;
+  };
+  const cutOn = (f: any, workOrigin: string | undefined) => {
+    const db = f.fm.deliveryOutbox.db, store = f.fm.deliveryOutbox.workingRecovery, s = store.get("worker").snapshot;
+    if (workOrigin) s.observation.workOrigin = workOrigin; else delete s.observation.workOrigin;
+    db.prepare("DELETE FROM working_recovery_episodes").run(); db.prepare("DELETE FROM working_recovery_receipts").run();
+    db.prepare("UPDATE working_state_journal SET prior_json=?").run(JSON.stringify(s)); store.discover("worker", s, "g");
+  };
+  it("M-5325: the restart notice tells an agent to continue once, and the coordinator then says nothing, also in the next run", async () => {
+    const f = fixture(); expect(await restarted(f)).toEqual(["Fleet restart complete. Continue from where you left off."]);
+    expect(f.fm.deliveryOutbox.workingRecovery.get("worker")).toMatchObject({ outcome: "excluded", reason: "restart_notice" });
+    f.d.recoveryLegacyCovered = false; await f.stable(); expect(await f.dispatch()).toBeUndefined(); expect(f.paste).not.toHaveBeenCalled();
+    expect(await restarted(f)).toEqual(["Fleet restart complete. Continue from where you left off."]); // nothing is cut off now: today's notice
+  });
+  it.each(["restricted", undefined])("M-5325: an agent cut off on %s work is told only that the restart is complete, and gets no prompt", async origin => {
+    const f = fixture(); cutOn(f, origin); expect(await restarted(f)).toEqual(["Fleet restart complete."]);
+    await f.stable(); expect(await f.dispatch()).toBeUndefined(); expect(f.paste).not.toHaveBeenCalled();
+  });
+  it.each(["restricted", undefined])("M-5325: the notice reads the origin where it writes the receipt: a cut-off still on record as another launch's current state (%s)", async origin => {
+    const f = fixture(); cutOn(f, origin); const db = f.fm.deliveryOutbox.db, cut = f.fm.deliveryOutbox.workingRecovery.get("worker").snapshot;
+    cut.observation.owner = { ...cut.observation.owner, bootId: "another-launch" };
+    db.prepare("DELETE FROM working_recovery_episodes").run(); db.prepare("UPDATE working_state_journal SET prior_json=NULL,current_json=?").run(JSON.stringify(cut));
+    expect(await restarted(f)).toEqual(["Fleet restart complete."]);
+    expect(db.prepare("SELECT count(*) n FROM working_recovery_receipts").get().n).toBe(0); // nobody was told, so nothing is settled
+  });
+  // The leader's rule: a person's own Stop (or pause) interrupts nothing.
+  const byPerson = {
+    "the dashboard's or a tool's Stop": (f: any) => f.fm.stopInstanceByPerson("worker"),
+    "a pause": async (f: any) => { f.d.pause = async () => { f.d.pauseWakeState = "paused"; }; await f.fm.lifecycle.pause("worker"); f.d.pauseWakeState = "active"; },
+  };
+  const stopIs = (f: any, stop: () => Promise<void>) => { f.fm.stopInstance = vi.fn(async () => { await stop(); return { backgroundWorkEnded: false }; }); };
+  it.each(Object.entries(byPerson))("M-5325: %s before the prompt went out: no prompt and no #1209 continuation follow", async (_, stop) => {
+    const f = fixture(); stopIs(f, async () => {}); const dir = f.fm.getInstanceDir("worker");
+    writeFileSync(join(dir, IN_FLIGHT_TURN_FILE), "{}");
+    await stop(f); expect(existsSync(join(dir, IN_FLIGHT_TURN_FILE))).toBe(false);
+    // A clean stop of an agent that is idle by now forgets the old cut-off altogether; a pause settles it.
+    expect(f.fm.deliveryOutbox.workingRecovery.get("worker")?.reason ?? "forgotten").toBe(_ === "a pause" ? "stopped_by_person" : "forgotten");
+    expect(f.fm.deliveryOutbox.getWorkingState("worker").prior).toBeNull();
+    await f.stable(); expect(await f.dispatch()).toBeUndefined(); expect(f.paste).not.toHaveBeenCalled();
+  });
+  it("M-5325: work a person's Stop ends is not prompted after the next start, also when the Fleet restarts in between; later work is", async () => {
+    const f = fixture(), outbox = f.fm.deliveryOutbox; outbox.db.exec("DELETE FROM working_recovery_episodes; DELETE FROM working_state_journal");
+    const work = (id: string, owner = "launch-1") => { const s = { ...JSON.parse(JSON.stringify(f.old)), managerBootId: f.fm.managerBootId };
+      s.observation.lastInputId = id; s.observation.owner.bootId = owner; return s; };
+    f.fm.observeWorkingState = () => { outbox.observeWorkingState("worker", work("request-1")); };
+    stopIs(f, async () => { outbox.observeWorkingState("worker", { ...work("request-1"), observedAt: 2 }); });
+    await f.fm.stopInstanceByPerson("worker");
+    // The next Fleet run finds the stopped agent's last state, which still reads "working".
+    const seen = work("request-1", "launch-1"); outbox.workingRecovery.discover("worker", seen, "next-run");
+    expect(outbox.workingRecovery.get("worker")).toMatchObject({ outcome: "excluded", reason: "stopped_by_person" });
+    outbox.workingRecovery.discover("worker", work("request-2", "launch-2"), "later-run");
+    expect(outbox.workingRecovery.get("worker")).toMatchObject({ outcome: "deferred" });
+  });
+  it.each(["only before the CLI is touched (the Fleet dies in the stop)", "only by the stop itself"])("M-5325: a person's Stop is on record when the work is seen %s", async when => {
+    const f = fixture(), outbox = f.fm.deliveryOutbox; outbox.db.exec("DELETE FROM working_recovery_episodes; DELETE FROM working_state_journal");
+    const s = { ...JSON.parse(JSON.stringify(f.old)), managerBootId: f.fm.managerBootId }; s.observation.lastInputId = "request-1";
+    const receipts = () => outbox.db.prepare("SELECT reason FROM working_recovery_receipts").all().map((r: any) => r.reason);
+    const see = () => { outbox.observeWorkingState("worker", s); }, early = when.startsWith("only before");
+    f.fm.observeWorkingState = () => { if (early) see(); };
+    let during: string[] = []; stopIs(f, async () => { during = receipts(); if (!early) see(); });
+    await f.fm.stopInstanceByPerson("worker"); expect(during).toEqual(early ? ["stopped_by_person"] : []); expect(receipts()).toEqual(["stopped_by_person"]);
+  });
+  it("M-5325: a person's Stop covers the work the agent is on now, also while an older cut-off is still on record", async () => {
+    const f = fixture(), outbox = f.fm.deliveryOutbox; outbox.db.exec("DELETE FROM working_recovery_episodes; DELETE FROM working_state_journal");
+    const work = (id: string, managerBootId = f.fm.managerBootId) => { const s = { ...JSON.parse(JSON.stringify(f.old)), managerBootId }; s.observation.lastInputId = id; return s; };
+    outbox.observeWorkingState("worker", work("request-old", "previous-manager"));
+    f.fm.observeWorkingState = () => { outbox.observeWorkingState("worker", work("request-new")); };
+    stopIs(f, async () => { const j = outbox.getWorkingState("worker"); expect([j.prior, j.current.observation.lastInputId]).toEqual([null, "request-new"]); });
+    f.fm.observeWorkingState("worker"); expect(outbox.getWorkingState("worker").prior.observation.lastInputId).toBe("request-old");
+    await f.fm.stopInstanceByPerson("worker");
+    for (const id of ["request-old", "request-new"]) { outbox.workingRecovery.discover("worker", work(id), "next-run");
+      expect(outbox.workingRecovery.get("worker"), id).toMatchObject({ outcome: "excluded", reason: "stopped_by_person" }); }
+  });
+  it("M-5325: a prompt already queued is withdrawn by a person's Stop; an ordinary stop (a restart) keeps everything", async () => {
+    const f = fixture(); await f.stable(); const id = f.fm.deliveryOutbox.workingRecovery.get("worker").deliveryId;
+    expect(f.fm.deliveryOutbox.get(id).state).toBe("queued");
+    stopIs(f, async () => {}); await f.fm.stopInstance("worker"); expect(f.fm.deliveryOutbox.get(id).state).toBe("queued");
+    await f.fm.stopInstanceByPerson("worker"); expect(f.fm.deliveryOutbox.get(id).state).toBe("cancelled");
+    expect(await f.dispatch()).toBeUndefined(); expect(f.paste).not.toHaveBeenCalled();
+  });
+  it("M-5325: AgEnD's own pause (idle, quota, error) is not a person's: the work stays on record", async () => {
+    const f = fixture(); f.d.pause = async () => { f.d.pauseWakeState = "paused"; };
+    await f.fm.lifecycle.pause("worker", "quota"); expect(f.fm.deliveryOutbox.workingRecovery.get("worker").outcome).toBe("deferred");
+  });
+  it("M-5325: the notice says nothing about continuing after a prompt already went out", async () => {
+    const f = fixture(); await f.stable(); expect((await f.dispatch()).kind).toBe("working_recovery");
+    const prior = f.fm.deliveryOutbox.workingRecovery.get("worker").snapshot;
+    f.fm.deliveryOutbox.db.prepare("UPDATE working_state_journal SET prior_json=?").run(JSON.stringify(prior));
+    expect(await restarted(f)).toEqual(["Fleet restart complete."]);
+  });
+  it.each(["classicContactRestricted", "hubContactRestricted"])("M-5325: %s still holds at prompt time, and an unreadable store waits", async check => {
+    const f = fixture(); f.fm[check] = () => true; await f.stable();
+    expect(f.fm.deliveryOutbox.workingRecovery.get("worker")).toMatchObject({ outcome: "excluded", reason: "restricted_request" });
+    const g = fixture(); g.fm[check] = () => { throw Error("locked"); }; await g.stable();
+    expect(g.fm.deliveryOutbox.workingRecovery.get("worker")).toMatchObject({ outcome: "deferred", reason: "origin_unreadable" });
+  });
+  it("M-5325: request context: a pointer to an outside request excludes; without one the prompt goes out bound to no request, so its calls stay uncovered", async () => {
+    const f = fixture(); vi.spyOn(f.fm.deliveryOutbox, "heldRequestContext").mockReturnValue(true); await f.stable();
+    expect(f.fm.deliveryOutbox.workingRecovery.get("worker")).toMatchObject({ outcome: "excluded", reason: "restricted_request" });
+    const g = fixture(), socket: any = {}; expect(g.fm.deliveryOutbox.heldRequestContext("worker")).toBe(false);
+    const beforeWrite = vi.fn(), current = vi.fn(() => null);
+    g.d.requestContextLifecycle = { identity: () => ({ incarnation: "i", workGeneration: "g" }), turns: { current, beforeWrite, isCurrent: () => false } };
+    g.d.requestContextLaunch = () => "launch"; g.d.requestContextCapturedReply = () => ({ route: () => undefined, wait: async () => undefined, current: () => true });
+    await g.stable(); const row = await g.dispatch();
+    expect(g.fm.deliveryOutbox.get(row.deliveryId).state).toBe("delivered"); expect(beforeWrite).not.toHaveBeenCalled();
+    g.d.socketSessionNames.set(socket, "worker");
+    expect(g.d.beginRequestContextCall(socket).admission).toEqual({ coverage: "not-covered", reason: "unbound-input" });
+  });
+  it("M-5325: only the same CLI in the same folder shares a conversation; a link to that folder counts as it", () => {
+    const f = fixture(), own = f.fm.fleetConfig.instances.worker, other = join(f.fm.dataDir, "other"); mkdirSync(other);
+    f.fm.daemons.delete("general"); const general = f.fm.fleetConfig.instances.general;
+    expect(f.fm.sharesConversationFolder("worker")).toBe(true);
+    general.backend = "codex"; expect(f.fm.sharesConversationFolder("worker")).toBe(false);
+    general.backend = "claude-code"; general.working_directory = other; expect(f.fm.sharesConversationFolder("worker")).toBe(false);
+    symlinkSync(own.working_directory, join(other, "link")); general.working_directory = join(other, "link");
+    expect(f.fm.sharesConversationFolder("worker")).toBe(true); expect(f.fm.sharesConversationFolder("nobody")).toBe(true);
+  });
+  it("M-5325: a Kiro agent with no session id, no card and no turn gets its one prompt", async () => {
+    const f = fixture(); f.fm.fleetConfig.instances.general.working_directory = join(f.fm.dataDir, "elsewhere");
+    f.d.backend.readInputRow = undefined; f.d.ownedWorkingSession = null; f.d.launchConversation = "own";
+    const store = f.fm.deliveryOutbox.workingRecovery, s = store.get("worker").snapshot;
+    s.references = []; s.totalReferences = 0; s.observation.sessionId = null; s.observation.lastInputId = "r1";
+    f.fm.deliveryOutbox.db.prepare("DELETE FROM working_recovery_episodes").run();
+    f.fm.deliveryOutbox.db.prepare("UPDATE working_state_journal SET prior_json=?").run(JSON.stringify(s)); store.discover("worker", s, "g");
+    f.fm.workingRecoveryCause = "update"; await f.stable(); const row = await f.dispatch();
+    expect(row.kind).toBe("working_recovery"); expect(f.paste).toHaveBeenCalledOnce();
+    expect(f.paste.mock.calls[0][0]).toContain("(AgEnD was being updated)"); expect(f.paste.mock.calls[0][0]).toContain("no request or card on record");
+    f.fm.workingRecovery.tick(); expect(await f.dispatch()).toBeUndefined();
   });
 });
 
@@ -384,15 +519,15 @@ describe("M-4934 tmux recovery across a fleet update", () => {
     expect(b.workingSessionId()).toBeNull();
   });
 
-  it("12-21 Antigravity --continue sends one card-only advisory, without inferring an id", async () => {
+  it("Antigravity, which names no session, is continued on what its launch did, and the log says no id was seen", async () => {
     const f = fixture("antigravity", null);
     f.d.backend.readInputRow = AntigravityBackend.prototype.readInputRow;
     f.d.backend.getReadyPattern = AntigravityBackend.prototype.getReadyPattern;
     f.d.tmux.capturePane.mockResolvedValue(pane("agy-1.3.1-idle-after-reply.pane.txt"));
     await f.d.trySpawn();
+    f.d.launchConversation = "own";
     await f.stable();
     const row = await f.dispatch();
-    expect(row.payload.content).toContain("Advisory: AgEnD could not confirm this is the same conversation");
     expect(row.payload.content).toContain(f.card.uuid);
     expect(row.payload.content).not.toContain("private task text");
     f.fm.workingRecovery.tick();
@@ -400,18 +535,24 @@ describe("M-4934 tmux recovery across a fleet update", () => {
     expect(f.enter).toHaveBeenCalledOnce();
     const event = f.fm.eventLog.query({ instance: "worker", type: "working_state" })
       .find((e: any) => e.payload.outcome === "admitted");
-    expect(event.payload).toMatchObject({ previousSessionPresent: false, liveSessionPresent: false,
-      sameSession: null, reason: "advisory_session_unverified" });
+    expect(event.payload).toMatchObject({ previousSessionPresent: false, liveSessionPresent: false, sameSession: null });
   });
 
-  it("does not turn a failed or fresh Antigravity launch into --continue", async () => {
+  it.each([null, "fresh"] as const)("Antigravity whose launch continued nothing (%s) is not told to go on", async conversation => {
     const f = fixture("antigravity", null);
-    f.d.trySpawnInsideGate.mockResolvedValueOnce(false);
     await f.d.trySpawn();
-    expect(f.d.getWorkingRecoveryState().unverifiedContinue).toBe(false);
-    f.d.skipResume = true;
-    await f.d.trySpawn();
+    f.d.launchConversation = conversation;
     await f.stable();
     expect(f.fm.deliveryOutbox.listPending()).toHaveLength(0);
+    expect(f.fm.deliveryOutbox.workingRecovery.get("worker").reason).toBe(conversation ? "fresh_conversation" : "session_unknown");
+  });
+
+  it("Codex with no known session takes the prompt on an empty box, and still never over a draft", () => {
+    const backend = Object.assign(Object.create(CodexBackend.prototype), { isolatedCodexHome: "scratch" });
+    const screen = pane("codex-audit-0175/01750/idle.pane.txt");
+    expect(backend.emptyRecoveryInput(screen, null)).toBe(true);
+    expect(backend.emptyRecoveryInput(screen, id)).toBe(true);
+    expect(backend.emptyRecoveryInput(screen, id.slice(0, -1) + "6")).toBe(false);
+    expect(backend.emptyRecoveryInput(screen.replace("Ask Codex to do anything", "draft"), null)).toBe(false);
   });
 });

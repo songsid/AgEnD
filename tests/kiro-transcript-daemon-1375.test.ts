@@ -101,7 +101,7 @@ async function wakeFixture() {
     turnReplyGuard: { reset: vi.fn() }, interactionObservation: { reset: vi.fn() }, bootId: "fixture-boot", launchAttempt: 1,
     clearQuitRelaunchWatch: vi.fn(), clearReplyGuardConfirm: vi.fn(), clearInteractionConfirmation: vi.fn(),
     interactivePromptDetector: { reset: vi.fn() }, blockingProcessDetector: { reset: vi.fn() }, stopInstanceStateMonitor: vi.fn(),
-    clearErrorRecoveryGate: vi.fn(), wakeBudgetMs: () => 1000, trySpawn: vi.fn(async () => true),
+    launchOrigins: new Set(), clearErrorRecoveryGate: vi.fn(), wakeBudgetMs: () => 1000, trySpawn: vi.fn(async () => true),
     startHealthCheck: vi.fn(), startErrorMonitor: vi.fn(), startInstanceStateMonitor: vi.fn(),
     guardian: { startWatching: vi.fn(), stop: vi.fn() }, ipcServer: { broadcast: vi.fn() },
   });

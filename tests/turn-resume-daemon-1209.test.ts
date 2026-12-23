@@ -303,3 +303,31 @@ describe("marker lifecycle on the daemon", () => {
     expect(existsSync(markerPath(daemon))).toBe(false);
   });
 });
+
+describe("M-5325: the continuation leaves its receipt before it types", () => {
+  const ready = (transcript: string[], settle: (...a: any[]) => string) => {
+    const dir = mkdtempSync(join(tmpdir(), "agend-resume-receipt-")); dirs.push(dir); claudeFixture(dir, transcript);
+    const daemon = makeDaemon(dir), order: string[] = [];
+    daemon.deliveryOutbox = { settleInterruptedWork: vi.fn((...a: any[]) => { order.push(`receipt:${a[2]}`); return settle(...a); }) };
+    daemon.pushChannelMessage = vi.fn(() => { order.push("typed"); });
+    writeInFlightTurnMarker(dir, testMarker({ cwd: dir })); daemon.lastSpawnAt = S0; vi.setSystemTime(new Date(S0 + 60_000));
+    return { daemon, order };
+  };
+  it("receipt first, then the text; a receipt that is already there means no text", async () => {
+    const a = ready([turnAt(T0), bookkeeping()], () => "settled");
+    await expect(a.daemon.maybeResumeInterruptedTurn()).resolves.toBe("injected"); expect(a.order).toEqual(["receipt:turn_continued", "typed"]);
+    const b = ready([turnAt(T0), bookkeeping()], () => "already");
+    await expect(b.daemon.maybeResumeInterruptedTurn()).resolves.toBe("skipped-already"); expect(b.order).toEqual(["receipt:turn_continued"]);
+  });
+  it("a store that can't be written does not stop the continuation, and this launch still counts as covered", async () => {
+    const a = ready([turnAt(T0), bookkeeping()], () => { throw new Error("busy"); });
+    await expect(a.daemon.maybeResumeInterruptedTurn()).resolves.toBe("injected"); expect(a.daemon.recoveryLegacyCovered).toBe(true);
+  });
+  it("activity after the start is the CLI going on by itself, unless AgEnD's own text may have caused it", async () => {
+    const after = [turnAt(T0), turnAt(S0 + 30_000)];
+    const a = ready(after, () => "settled"); await expect(a.daemon.maybeResumeInterruptedTurn()).resolves.toBe("skipped-cli-reengaged");
+    expect(a.order).toEqual(["receipt:native_reengaged"]); expect(a.daemon.recoveryLegacyCovered).toBe(true);
+    const b = ready(after, () => "settled"); b.daemon.ownTextSinceSpawn = true;
+    await expect(b.daemon.maybeResumeInterruptedTurn()).resolves.toBe("skipped-agend-text"); expect(b.order).toEqual([]); expect(b.daemon.recoveryLegacyCovered).toBe(false);
+  });
+});
