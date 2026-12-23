@@ -35,6 +35,12 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '22'
+      # First of all, in the job's first minute: does makeappx accept the manifest? A few prepared forms are tried on
+      # a nearly empty package folder, and the job stops here if none packs. Nothing is built or signed for it.
+      - name: Try the manifest before anything is built
+        env:
+          OUT: ${{ runner.temp }}/msix-check
+        run: node apps/desktop/test/msix/run.mjs --manifest-only
       - name: Install AgEnD
         run: npm ci --ignore-scripts
       - name: Build AgEnD

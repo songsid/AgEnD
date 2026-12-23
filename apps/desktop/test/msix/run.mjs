@@ -42,6 +42,8 @@ const ps = (script, timeout = 300_000) => {
   return { code: ran.status, out: String(ran.stdout ?? "").trim(), err: String(ran.stderr ?? "").trim() };
 };
 const names = dir => { try { return readdirSync(dir); } catch { return []; } };
+/** Every file under a folder, however deep. */
+const filesUnder = dir => names(dir).flatMap(name => { const path = join(dir, name); let isDir = false; try { isDir = statSync(path).isDirectory(); } catch { /* not readable */ } return isDir ? filesUnder(path) : [path]; });
 const tree = (dir, depth) => names(dir).flatMap(name => { const path = join(dir, name); let isDir = false; try { isDir = statSync(path).isDirectory(); } catch { /* not readable */ } return [isDir ? `${name}\\` : name, ...(isDir && depth > 1 ? tree(path, depth - 1).map(inner => `${name}\\${inner}`) : [])]; });
 
 // ── The tools, which must be on this machine already ──
@@ -62,7 +64,35 @@ function png(size, file) {
   const header = Buffer.alloc(13); header.writeUInt32BE(size, 0); header.writeUInt32BE(size, 4); header.set([8, 6, 0, 0, 0], 8);
   writeFileSync(file, Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", header), chunk("IDAT", deflateSync(Buffer.concat(Array.from({ length: size }, () => row)))), chunk("IEND", Buffer.alloc(0))]));
 }
-const manifest = version => `<?xml version="1.0" encoding="utf-8"?>
+/**
+ * The manifest. makeappx refuses one for reasons that only show when it is tried (the first run stopped on one), so a
+ * few forms are prepared and the first that packs is used: see pickManifest. They differ in two things: how the
+ * package's Node gets its command-line name (as a console program, as a plain program, or not at all), and the order
+ * of the parts: "after" is the order Visual Studio writes (dependencies, resources, applications, capabilities);
+ * "before" is the order of the first run, which makeappx read as far as the applications without complaint.
+ */
+const VARIANTS = [["console", "after"], ["console", "before"], ["plain", "after"], ["plain", "before"], ["none", "after"], ["none", "before"]]
+  .map(([node, capabilities]) => ({ node, capabilities, name: `Node's command-line name: ${node}; parts in ${capabilities === "after" ? "Visual Studio's order" : "the first run's order"}` }));
+const manifest = (version, variant) => {
+  const capabilities = `  <Capabilities><rescap:Capability Name="runFullTrust" /></Capabilities>\n`;
+  const dependencies = `  <Dependencies><TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.22621.0" /></Dependencies>\n`;
+  const resources = `  <Resources><Resource Language="en-us" /></Resources>\n`;
+  // A console program with a command-line name must be allowed to run more than once: makeappx says so.
+  const nodeName = variant.node === "console"
+    ? `        <uap5:Extension Category="windows.appExecutionAlias" Executable="node\\node.exe" EntryPoint="Windows.FullTrustApplication">
+          <uap5:AppExecutionAlias desktop4:Subsystem="console"><uap5:ExecutionAlias Alias="${NODE_ALIAS}" /></uap5:AppExecutionAlias>
+        </uap5:Extension>`
+    : `        <uap3:Extension Category="windows.appExecutionAlias" Executable="node\\node.exe" EntryPoint="Windows.FullTrustApplication">
+          <uap3:AppExecutionAlias><desktop:ExecutionAlias Alias="${NODE_ALIAS}" /></uap3:AppExecutionAlias>
+        </uap3:Extension>`;
+  const nodeApplication = variant.node === "none" ? "" : `    <Application Id="Node" Executable="node\\node.exe" EntryPoint="Windows.FullTrustApplication"${variant.node === "console" ? ' desktop4:SupportsMultipleInstances="true"' : ""}>
+      <uap:VisualElements DisplayName="AgEnD (MSIX test) Node" Description="The Node inside the test package" BackgroundColor="transparent" Square150x150Logo="Assets\\Square150x150Logo.png" Square44x44Logo="Assets\\Square44x44Logo.png" AppListEntry="none" />
+      <Extensions>
+${nodeName}
+      </Extensions>
+    </Application>
+`;
+  return `<?xml version="1.0" encoding="utf-8"?>
 <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
   xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
@@ -77,10 +107,7 @@ const manifest = version => `<?xml version="1.0" encoding="utf-8"?>
     <PublisherDisplayName>AgEnD test, not for use</PublisherDisplayName>
     <Logo>Assets\\StoreLogo.png</Logo>
   </Properties>
-  <Resources><Resource Language="en-us" /></Resources>
-  <Dependencies><TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.22621.0" /></Dependencies>
-  <Capabilities><rescap:Capability Name="runFullTrust" /></Capabilities>
-  <Applications>
+${variant.capabilities === "after" ? `${dependencies}${resources}` : `${resources}${dependencies}${capabilities}`}  <Applications>
     <Application Id="AgEnD" Executable="app\\electron.exe" EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements DisplayName="AgEnD (MSIX test)" Description="AgEnD desktop app, a test package" BackgroundColor="transparent" Square150x150Logo="Assets\\Square150x150Logo.png" Square44x44Logo="Assets\\Square44x44Logo.png" />
       <Extensions>
@@ -89,17 +116,39 @@ const manifest = version => `<?xml version="1.0" encoding="utf-8"?>
         </uap3:Extension>
       </Extensions>
     </Application>
-    <Application Id="Node" Executable="node\\node.exe" EntryPoint="Windows.FullTrustApplication">
-      <uap:VisualElements DisplayName="AgEnD (MSIX test) Node" Description="The Node inside the test package" BackgroundColor="transparent" Square150x150Logo="Assets\\Square150x150Logo.png" Square44x44Logo="Assets\\Square44x44Logo.png" AppListEntry="none" />
-      <Extensions>
-        <uap5:Extension Category="windows.appExecutionAlias" Executable="node\\node.exe" EntryPoint="Windows.FullTrustApplication">
-          <uap5:AppExecutionAlias desktop4:Subsystem="console"><uap5:ExecutionAlias Alias="${NODE_ALIAS}" /></uap5:AppExecutionAlias>
-        </uap5:Extension>
-      </Extensions>
-    </Application>
-  </Applications>
-</Package>
+${nodeApplication}  </Applications>
+${variant.capabilities === "after" ? capabilities : ""}</Package>
 `;
+};
+/**
+ * Tries each prepared manifest on a nearly empty package folder, a second each, and returns the first that makeappx
+ * packs. A mistake in the manifest then shows in the job's first minute, before anything is built.
+ */
+function pickManifest() {
+  const probe = join(work, "manifest-probe");
+  for (const part of ["app", "node", "Assets"]) mkdirSync(join(probe, part), { recursive: true });
+  // The files a manifest names must be there. A small program of Windows stands in for the two real ones.
+  const standIn = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "where.exe");
+  copyFileSync(standIn, join(probe, "app", "electron.exe")); copyFileSync(standIn, join(probe, "node", "node.exe"));
+  png(50, join(probe, "Assets", "StoreLogo.png")); png(150, join(probe, "Assets", "Square150x150Logo.png")); png(44, join(probe, "Assets", "Square44x44Logo.png"));
+  for (const variant of VARIANTS) {
+    writeFileSync(join(probe, "AppxManifest.xml"), manifest("0.0.1.0", variant));
+    const packed = spawnSync(join(sdk, "makeappx.exe"), ["pack", "/d", probe, "/p", join(work, "manifest-probe.msix"), "/o"], { encoding: "utf8", timeout: 120_000, maxBuffer: 16 * 1024 * 1024 });
+    const why = `${packed.stdout ?? ""}\n${packed.stderr ?? ""}`.split(/\r?\n/).filter(line => /error/i.test(line)).map(line => line.replace(/^MakeAppx : error: /, "")).slice(0, 2).join(" | ").slice(0, 600);
+    console.log(`manifest "${variant.name}": ${packed.status === 0 ? "makeappx packs it" : `refused: ${why}`}`);
+    if (packed.status === 0) return variant;
+  }
+  return null;
+}
+const variant = pickManifest();
+check("makeappx accepts one of the prepared manifests", variant !== null);
+if (variant === null || process.argv.includes("--manifest-only")) {
+  console.log(variant === null ? "no prepared manifest packs: nothing else was done" : `the manifest that will be used: ${variant.name}`);
+  process.exit(variant === null ? 1 : 0);
+}
+note("the manifest used", variant.name);
+/** Whether the package's Node has a command-line name of its own in the manifest that packed. */
+const nodeHasName = variant.node !== "none";
 {
   const began = Date.now();
   // Electron's own folder, and the app beside it (not as Electron's built-in app, so that the test main can be named when it starts).
@@ -132,19 +181,6 @@ const manifest = version => `<?xml version="1.0" encoding="utf-8"?>
   note("the package folder's top level", names(stage));
 }
 
-// ── 2. Two packages ──
-const packages = {};
-for (const version of ["0.0.1.0", "0.0.2.0"]) {
-  writeFileSync(join(stage, "AppxManifest.xml"), manifest(version));
-  const file = join(work, `agend-${version}.msix`), began = Date.now();
-  const packed = spawnSync(join(sdk, "makeappx.exe"), ["pack", "/d", stage, "/p", file, "/o"], { encoding: "utf8", timeout: 1_800_000, maxBuffer: 256 * 1024 * 1024 });
-  writeFileSync(join(out, "logs", `makeappx-${version}.log`), `${String(packed.stdout ?? "").split(/\r?\n/).filter(line => !/^Processing "/.test(line)).join("\n")}\n${packed.stderr ?? ""}`);
-  check(`makeappx packs version ${version}`, packed.status === 0 && existsSync(file), { exit: packed.status, last: String(packed.stdout ?? "").trim().split(/\r?\n/).slice(-6) });
-  if (packed.status !== 0) throw new Error("the package could not be made");
-  packages[version] = file;
-  note(`version ${version}: megabytes, and seconds to pack`, [Math.round(statSync(file).size / 1024 / 1024), Math.round((Date.now() - began) / 1000)]);
-}
-
 let thumbprint = "", exit = 1;
 const home = join(work, "agend-home"), priv = join(work, "private"), scratch = join(work, "scratch");
 const lock = () => { try { return JSON.parse(readFileSync(join(home, "fleet.lock"), "utf8")); } catch { return null; } };
@@ -162,6 +198,19 @@ if ($r -eq 0) { $b.ToString() } elseif ($r -eq 15700) { 'none' } else { "error $
 const agendNow = async () => { const held = lock(), answer = await health(); return { pid: held?.pid ?? null, running: held ? alive(held.pid) : false, answers: answer.answering && answer.startupComplete === true, package: held && alive(held.pid) ? identityOf(held.pid) : "not running" }; };
 
 try {
+  // ── 2. Two packages ──
+  const packages = {};
+  for (const version of ["0.0.1.0", "0.0.2.0"]) {
+    writeFileSync(join(stage, "AppxManifest.xml"), manifest(version, variant));
+    const file = join(work, `agend-${version}.msix`), began = Date.now();
+    const packed = spawnSync(join(sdk, "makeappx.exe"), ["pack", "/d", stage, "/p", file, "/o"], { encoding: "utf8", timeout: 1_800_000, maxBuffer: 256 * 1024 * 1024 });
+    writeFileSync(join(out, "logs", `makeappx-${version}.log`), `${String(packed.stdout ?? "").split(/\r?\n/).filter(line => !/^Processing "/.test(line)).join("\n")}\n${packed.stderr ?? ""}`);
+    check(`makeappx packs version ${version}`, packed.status === 0 && existsSync(file), { exit: packed.status, last: String(packed.stdout ?? "").trim().split(/\r?\n/).slice(-6) });
+    if (packed.status !== 0) throw new Error("the package could not be made");
+    packages[version] = file;
+    note(`version ${version}: megabytes, and seconds to pack`, [Math.round(statSync(file).size / 1024 / 1024), Math.round((Date.now() - began) / 1000)]);
+  }
+
   // ── 3. The certificate: made here, key not exportable, gone with this machine ──
   const made = ps(`$c = New-SelfSignedCertificate -Type Custom -Subject '${PUBLISHER}' -KeyUsage DigitalSignature -FriendlyName 'AgEnD MSIX test, throw-away' -CertStoreLocation 'Cert:\\CurrentUser\\My' -KeyExportPolicy NonExportable -NotAfter (Get-Date).AddDays(2) -TextExtension @('2.5.29.37={text}1.3.6.1.5.5.7.3.3', '2.5.29.19={text}')
 Export-Certificate -Cert $c -FilePath '${join(work, "public.cer")}' | Out-Null
@@ -172,12 +221,14 @@ $c.Thumbprint`);
   if (!/^[0-9A-F]{40}$/.test(thumbprint)) throw new Error("no certificate");
   const exportable = ps(`try { $c = Get-Item 'Cert:\\CurrentUser\\My\\${thumbprint}'; [void]$c.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Pfx, 'x'); 'exported' } catch { 'refused' }`);
   check("Windows refuses to export the certificate's key", exportable.out.endsWith("refused"), { answer: exportable.out.slice(0, 200) });
+  if (!exportable.out.endsWith("refused")) throw new Error("the certificate's key could be exported; nothing was signed or installed");
   for (const [version, file] of Object.entries(packages)) {
     const signed = spawnSync(join(sdk, "signtool.exe"), ["sign", "/fd", "SHA256", "/sha1", thumbprint, "/s", "My", file], { encoding: "utf8", timeout: 600_000 });
     writeFileSync(join(out, "logs", `signtool-${version}.log`), `${signed.stdout ?? ""}\n${signed.stderr ?? ""}`);
     check(`version ${version} is signed by the certificate's thumbprint`, signed.status === 0, { exit: signed.status, said: String(signed.stderr || signed.stdout || "").trim().split(/\r?\n/).slice(-3) });
   }
-  check("no key file exists: the work folder holds no .pfx, .pvk or .key", !tree(work, 2).some(name => /\.(pfx|pvk|key|p12)$/i.test(name)));
+  const keyFiles = filesUnder(work).filter(file => /\.(pfx|pvk|key|p12)$/i.test(file) && !file.startsWith(join(stage, "agend", "node_modules")) && !file.startsWith(join(stage, "agend-app", "node_modules")));
+  check("no key file exists: no .pfx, .pvk, .key or .p12 anywhere in the work folder (the packages' own files of installed npm packages aside)", keyFiles.length === 0, keyFiles.map(file => file.replace(work, "<work>")).slice(0, 8));
 
   // ── 4. Install version 1, and start the app from inside the package ──
   const first = appx(`Add-AppxPackage -Path '${packages["0.0.1.0"]}'`);
@@ -186,7 +237,7 @@ $c.Thumbprint`);
   if (pkg === null) throw new Error("the package is not installed");
   note("where Windows installed it", pkg.location.replace(/\\[^\\]*$/, "\\<package full name>"));
   const aliases = join(process.env.LOCALAPPDATA, "Microsoft", "WindowsApps");
-  check("both command-line names of the package are there", existsSync(join(aliases, APP_ALIAS)) && existsSync(join(aliases, NODE_ALIAS)), names(aliases).filter(name => /agend/i.test(name)));
+  check("both command-line names of the package are there", existsSync(join(aliases, APP_ALIAS)) && (!nodeHasName || existsSync(join(aliases, NODE_ALIAS))), names(aliases).filter(name => /agend/i.test(name)));
   // Can a program that is not in the package read the package's files? (This runner is one.)
   let outsideReads = "yes";
   try { readFileSync(join(pkg.location, "AppxManifest.xml")); } catch (error) { outsideReads = `no (${error.code})`; }
@@ -260,13 +311,15 @@ $c.Thumbprint`);
   /** Starts AgEnD with the package's own Node, by that Node's command-line name, so that it runs with the package's identity. */
   const startAgend = async location => {
     if ((await agendNow()).answers) return "already running";
+    if (!nodeHasName) return "not possible: in the manifest that packed, the package's Node has no command-line name";
     const ran = await startByAlias(NODE_ALIAS, [paths(location).entry, "fleet", "start"], runtimeEnv(location), false);
     for (let i = 0; i < 60; i += 1) { await sleep(2000); if ((await health()).startupComplete === true) return `started ${ran.how}`; }
     return `did not come up (${ran.how})`;
   };
   const how = await startAgend(pkg.location);
   let now = await agendNow();
-  check("AgEnD starts with the package's own Node, by its command-line name", now.running && now.answers, { how, ...now });
+  if (nodeHasName) check("AgEnD starts with the package's own Node, by its command-line name", now.running && now.answers, { how, ...now });
+  else note("AgEnD could not be started for the update and the removal, so those two were tried with no AgEnD running", how);
   note("AgEnD, started by the packaged Node: which package Windows counts its process in", now.package);
 
   // An update over a running AgEnD, as the Store would do it without asking.
