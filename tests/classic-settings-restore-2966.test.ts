@@ -25,9 +25,11 @@ import { noteSettingsWrite } from "../src/settings-transaction.js";
 const dirs: string[] = [];
 const previousHome = process.env.AGEND_HOME;
 afterEach(() => {
-  vi.restoreAllMocks();
-  if (previousHome === undefined) delete process.env.AGEND_HOME; else process.env.AGEND_HOME = previousHome;
-  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+  try { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); }
+  finally {                                                            // also when a removal fails: the next test must not meet these stand-ins
+    vi.restoreAllMocks();
+    if (previousHome === undefined) delete process.env.AGEND_HOME; else process.env.AGEND_HOME = previousHome;
+  }
 });
 const KEY = "123#discord", NAME = "classic-alpha-0001";
 const ROOM = { instanceName: NAME, channelId: "123", adapterId: "discord", name: "room" };
@@ -57,6 +59,9 @@ async function realFleet(opts: { starts?: Array<"ok" | "fail" | ((fm: any) => vo
   writeFileSync(join(dir, "fleet.yaml"), "instances: {}\n");
   const fm = new FleetManager(dir) as any;
   fm.loadConfig(join(dir, "fleet.yaml"));
+  // M-5435 (as M-5418): a single start also begins monitoring this computer. Its worker thread keeps saving into `dir`, so the
+  // removal failed with ENOTEMPTY now and then, and on WSL it asks powershell.exe, which the test guard refuses.
+  vi.spyOn(fm, "startHostMonitoringRuntime").mockImplementation(() => {});
   const log = { debug() {}, info() {}, warn() {}, error() {}, child() { return log; } } as never;
   const classic = new ClassicChannelManager(dir, log); classic.configureAdapters([{ id: "discord", type: "discord" }]);
   fm.classicChannels = classic; classic.reloadFromDisk();

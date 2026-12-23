@@ -7535,6 +7535,23 @@ export class Daemon extends EventEmitter {
       && (backend.emptyRecoveryInput?.(pane, this.ownedWorkingSession) ?? true);
   }
 
+  /**
+   * M-5441: whether the continuation went out, also on a CLI whose input box AgEnD has no general reader for (OpenCode). The
+   * shared judge never proves a submit there, although the prompt arrived: it stayed "uncertain", and an agent that was done
+   * within seconds missed the prompt of its next interruption. One screen settles it: the delivery's own id is on it (a
+   * narrow pane may wrap it), and the box is positively empty. A prompt typed but not sent would still be in the box.
+   * Only for a CLI that opted in (`emptyRecoveryInputProvesSent`): Kiro's newer screens have no reader either, unproven.
+   */
+  private async confirmContinuation(signature: SubmissionSignature, baseline: PaneEvidence, current: () => boolean): Promise<SubmitProof> {
+    const proof = await this.confirmSubmitted(signature, baseline, current);
+    if (proof === "submitted" || !this.backend?.emptyRecoveryInput || !this.backend.emptyRecoveryInputProvesSent?.()
+      || this.readsInput() || !this.tmux || !current()) return proof;
+    let pane: string;
+    try { pane = await this.tmux.capturePane(); } catch { return proof; }
+    if (!current()) return "unproven";
+    return pane.replace(/[\s\u2503]/g, "").includes(signature.value) && this.backend.emptyRecoveryInput(pane, this.ownedWorkingSession) ? "submitted" : proof;
+  }
+
   /** Local system work: no user turn, channel reply target, wake or replay of an original request. */
   async deliverWorkingRecovery(content: string, delivery: { deliveryId: string; attemptNo: number }, admitted: () => boolean): Promise<void> {
     const tmux = this.tmux, owner = JSON.stringify(this.interactionOwner()), epoch = this.deliveryEpoch;
@@ -7584,10 +7601,10 @@ export class Daemon extends EventEmitter {
         // M-5325: the CLI draws a submit a moment after the Enter, so one look right after it proves nothing: ask for
         // the usual window. Only the look repeats, never the key. An unproven prompt holds back the agent's next one.
         const deadline = performance.now() + POST_ENTER_PROOF_WINDOW_MS;
-        let proof = await this.confirmSubmitted(signature, baseline, current);
+        let proof = await this.confirmContinuation(signature, baseline, current);
         while (proof !== "submitted" && current() && performance.now() < deadline) {
           await new Promise(resolve => setTimeout(resolve, POST_ENTER_PROOF_POLL_MS));
-          proof = await this.confirmSubmitted(signature, baseline, current);
+          proof = await this.confirmContinuation(signature, baseline, current);
         }
         const committed = this.deliveryOutbox.complete(delivery.deliveryId, this.bootId, delivery.attemptNo,
           proof === "submitted" ? "delivered" : "uncertain", "local continuation Enter attempted once; no replay");
@@ -7622,7 +7639,7 @@ export class Daemon extends EventEmitter {
       executionState: this.processStatus === "running" ? this.isPaused ? "paused" : this.instanceState : null,
       processStatus: this.getProcessStatus(), sessionId: this.ownedWorkingSession, backendTurnId: null,
       ...(this.recoveryContinuationId ? { recoveryDeliveryId: this.recoveryContinuationId } : {}),
-      ...(this.observedWorkOrigin() ? { workOrigin: this.observedWorkOrigin()! } : {}),
+      workOrigin: this.observedWorkOrigin() ?? "unknown",
       ...(this.lastInputId ? { lastInputId: this.lastInputId } : {}),
       backgroundWork: this.workingBackgroundObservation,
       turn: turn ? { generation: turn.generation,

@@ -1,0 +1,36 @@
+
+  ┃
+  ┃  [hid:hmsg-00000001-0000-4000-8000-000000000001]
+  ┃  [user:web-user@web#web-user] WARM-op1 say hello
+  ┃  (message_id: web-aaaaaaaa-00000001)
+  ┃  (Answer with the reply tool; terminal text does not reach them.)
+  ┃  (This web chat has no quick replies. You can tell the person they can save some with + above the message box, or
+  ┃  in the agent's or team's settings.)
+  ┃
+
+     Noted.
+
+     ▣  Build · Mock model · 1.3s
+
+  ┃
+  ┃  [agend-delivery-id:00000002-0000-4000-8000-000000000002]
+  ┃  [from:general] HOLD-op1 please do the long job
+  ┃  (message_id: xmsg-1798045105946-azunj1 | correlation_id: cid-1798045105946-vn072q)
+  ┃
+
+     ▣  Build · Mock model
+
+
+
+
+
+
+
+
+  ┃
+  ┃
+  ┃
+  ┃  Build · Mock model Mock
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+   ⬝⬝⬝⬝⬝⬝⬝⬝  esc interrupt                                                                    12 (0%)  ctrl+p commands
+
