@@ -7529,7 +7529,7 @@ export class Daemon extends EventEmitter {
       executionState: this.processStatus === "running" ? this.isPaused ? "paused" : this.instanceState : null,
       processStatus: this.getProcessStatus(), sessionId: this.ownedWorkingSession, backendTurnId: null,
       ...(this.recoveryContinuationId ? { recoveryDeliveryId: this.recoveryContinuationId } : {}),
-      ...(this.observedWorkOrigin() ? { workOrigin: this.observedWorkOrigin()! } : {}),
+      workOrigin: this.observedWorkOrigin() ?? "unknown",
       ...(this.lastInputId ? { lastInputId: this.lastInputId } : {}),
       backgroundWork: this.workingBackgroundObservation,
       turn: turn ? { generation: turn.generation,
