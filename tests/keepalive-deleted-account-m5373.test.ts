@@ -3,7 +3,7 @@
  * did forget deleted accounts, but only when a pass found one due, about once a day, and nothing told it of a removal.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SETTINGS_FILE, SignInKeepAlive, readEntries, type KeepAliveDeps } from "../src/signin-keepalive.js";
@@ -22,7 +22,7 @@ function world(opts: { goneFolder?: boolean } = {}) {
   writeFileSync(join(data, SETTINGS_FILE), JSON.stringify({ version: 1, entries: [
     { backend: "claude-code", profile: "kept", enabled: true, record }, { backend: "claude-code", profile: "gone", enabled: true, record },
     { backend: "codex", profile: "gone", enabled: true, record }, { backend: "claude-code", profile: null, enabled: true, record } ] }));
-  const changed = vi.fn(), logs: string[] = [], acquire = vi.fn(() => "busy" as const);
+  const changed = vi.fn(), logs: string[] = [], acquire = vi.fn((_backend: string, _profile: string | null) => "busy" as const);
   const ka = new SignInKeepAlive({ dataDir: data, now: () => NOW, log: (_l: string, m: string, f: Record<string, unknown>) => { logs.push(`${m} ${JSON.stringify(f)}`); }, homeOf, acquire, changed, runners: {} } as unknown as KeepAliveDeps);
   return { ka, data, changed, logs, acquire, home: (p: string) => homeOf("claude-code", p) };
 }
@@ -64,6 +64,28 @@ describe("a deleted account", () => {
     w.ka.forgetRemoved(); w.ka.forgetRemoved();
     expect(w.changed).toHaveBeenCalledTimes(1);
     expect(names(w.ka.list())).toEqual(REST);
+  });
+
+  it.each([["a loop of links on the way to it", false], ["no permission to look into its parent", true]] as const)
+  ("a folder that can't be looked at (%s) is not a deleted one: nothing is forgotten, in memory or on disk", async (_name, permission) => {
+    if (permission && process.getuid?.() === 0) return;                          // root may look everywhere
+    vi.useFakeTimers();
+    const w = world({ goneFolder: true }), before = readFileSync(join(w.data, SETTINGS_FILE), "utf8"), all = names(w.ka.list());
+    const parent = join(w.data, "credential-profiles", "claude-code"), aside = `${parent}-aside`;
+    if (permission) chmodSync(parent, 0o000); else { renameSync(parent, aside); symlinkSync(parent, parent); }
+    try {
+      expect(() => lstatSync(w.home("kept"))).toThrow(permission ? /EACCES/ : /ELOOP/);
+      w.ka.start(); w.ka.forgetRemoved(); await w.ka.tick({ force: true });
+      expect(names(w.ka.list())).toEqual(all);
+      expect(names(w.ka.attention()).sort()).toEqual([...all].sort());
+      expect(readFileSync(join(w.data, SETTINGS_FILE), "utf8")).toBe(before);
+      expect(w.changed).not.toHaveBeenCalled();
+      expect(w.acquire.mock.calls.filter((c: unknown[]) => c[0] === "claude-code" && c[1] !== null), "and no CLI is run on it").toEqual([]);
+    } finally { if (permission) chmodSync(parent, 0o700); else { unlinkSync(parent); renameSync(aside, parent); } }
+    rmSync(w.home("gone"), { recursive: true });                                  // looked at again, and really deleted
+    w.ka.forgetRemoved();
+    expect([names(w.ka.list()), names(readEntries(w.data))]).toEqual([REST, REST]);
+    void w.ka.stop();
   });
 
   it("the default sign-in is never one: it is not AgEnD's folder to miss", () => {
