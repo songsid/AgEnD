@@ -13,6 +13,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { AccessManager } from "../src/channel/access-manager.js";
 import { TelegramAdapter } from "../src/channel/adapters/telegram.js";
 import { FleetManager } from "../src/fleet-manager.js";
+import { NeedsYouHub, type NeedsYouHubContext } from "../src/needs-you-hub.js";
+import type { TaskInput } from "../src/needs-you.js";
 import { setLocale, t } from "../src/locale.js";
 import { RestartProgress } from "../src/restart-progress.js";
 import { TopicCommands } from "../src/topic-commands.js";
@@ -70,6 +72,28 @@ async function fleet(replies: string[]) {
   fm.adapter = tg.adapter; fm.adapters.set("telegram", tg.adapter);
   fm.worlds.set("telegram", { id: "telegram", adapter: tg.adapter, groupId: GROUP });
   return { ...tg, fm };
+}
+
+/** The Needs you list with one stalled card (nothing to press in chat), General being topic 7; a clock the test moves. */
+function needsYou(dir: string, adapter: TelegramAdapter) {
+  let mono = 0, id = 0;
+  const timers = new Map<number, { at: number; fn: () => void }>();
+  const card = (title: string): TaskInput => ({ uuid: "u1", code: "M-1", title, status: "stalled", assignee: "worker", version: 1, note: "", since: 1 });
+  const tasks = [card("first")];
+  const hub = new NeedsYouHub({
+    dataDir: dir, now: () => 1_000_000, mono: () => mono,
+    setTimer: (fn, ms) => { timers.set(++id, { at: mono + ms, fn }); return id; }, clearTimer: h => { timers.delete(h as number); },
+    prompts: () => [], instances: () => [], deliveries: () => [], ownerOf: () => "telegram",
+    worlds: () => [{ id: "telegram", place: { type: "telegram", groupId: GROUP }, adapter }],
+    noticeTarget: () => ({ chatId: GROUP, threadId: "7" }), laneTarget: () => null, instanceTopic: () => undefined,
+    isFleetAdmin: () => true, fleetAdmins: () => [], emitSse: () => {}, acknowledge: () => true,
+    settings: () => ({ liveMessage: true, dm: false }), stopping: () => false, t: (k, ...a) => `${k}(${a.join(",")})`,
+    log: () => {}, tasks: () => tasks, taskAction: () => ({ ok: true, message: "" }),
+  } as NeedsYouHubContext);
+  cleanups.push(() => hub.stop());
+  /** Move the clock on; every timer now due runs once. */
+  const advance = (ms: number) => { mono += ms; for (const [h, timer] of [...timers]) if (timer.at <= mono) { timers.delete(h); timer.fn(); } };
+  return { hub, advance, rename: (title: string) => { tasks[0] = card(title); hub.poke(); } };
 }
 
 describe.each([["no saved quick replies", []], ["saved quick replies", ["Status?", "Go on"]]] as Array<[string, string[]]>)("M-5189, %s", (_, replies) => {
@@ -184,5 +208,19 @@ describe.each([["no saved quick replies", []], ["saved quick replies", ["Status?
     await vi.waitFor(() => expect(posted[0]?.text).toContain("fetching packages"), { timeout: 5_000 });
     expect(posted).toHaveLength(1); expect(refused).toEqual([]);
     await watch.onDone({ ok: false, detail: "cancelled" });
+  });
+
+  it("the Needs you list with no button to press is edited in place, and the topic's next message has the keyboard", async () => {
+    const { dir, adapter, posted, refused } = await telegram(replies);
+    const list = needsYou(dir, adapter);
+    list.hub.start();
+    await vi.waitFor(() => { list.advance(0); expect(posted).toHaveLength(1); });
+    expect(posted[0]).toMatchObject({ thread: 7, markup: undefined });
+    expect(posted[0]!.text).toContain("first");
+    list.rename("second");
+    await vi.waitFor(() => { list.advance(1_000); expect(posted[0]!.text).toContain("second"); });
+    expect(posted).toHaveLength(1); expect(refused).toEqual([]);
+    await adapter.sendText(GROUP, "next", { threadId: "7" });
+    expect(posted[1]!.markup).toEqual(ordinary(replies));
   });
 });
