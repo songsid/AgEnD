@@ -121,7 +121,7 @@ describe("restricted work is never continued", () => {
   it("work with no known input is unknown, and #1209's continuation keeps its turn's origin", () => {
     const f = daemonOn("kiro-cli"); f.state("working", "BUSY"); expect(f.origin()).toBe("unknown");
     // It reaches the stored record too: only an older build's record has no origin.
-    f.d.on("working_state", (e: any) => f.outbox.observeWorkingState("worker", { version: 1, managerBootId: "manager", observedAt: 1, reason: "execution",
+    f.d.on("working_state", (e: any) => f.outbox.observeWorkingState("worker", { version: 1, observedAt: 1, reason: "execution",
       lastActivityAt: 1, observation: e.observation, references: [], totalReferences: 0, unavailable: [] }));
     f.d.publishWorkingState("before_stop"); expect(f.outbox.getWorkingState("worker")!.current.observation.workOrigin).toBe("unknown");
     for (const origin of ["restricted", "open", undefined] as const) {
