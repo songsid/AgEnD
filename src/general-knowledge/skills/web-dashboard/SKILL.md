@@ -548,7 +548,7 @@ someone onto another valid seat in their area to seat them there immediately (pe
 its next real message's `[Recent reactions: …]` (never a wake; capped); a pack's `bubbles.<lang>.pat` / `.feed` give the words; packs with optional `snacks` show a floating snack tray (bottom-left; above zone pills on phone) for drag-to-feed, tap-to-arm, and placed snacks (up to 6 on floor, 30 s TTL, up to 4 nearest idle racers honoring `stayInArea`, first eats and others scatter; packs without `snacks` stay unchanged), and upload or delete **skin packs** (an
 artist's pictures: `manifest.json` plus PNG or WebP pictures, format v1, kept in `web-office-skins/` in the AgEnD home; the host
 checks every rule (picture sizes, sheet sizes, the canvas's shape; at most 220 files, 42 MiB and 64 Mpx decoded) and never changes a pack; strips, walking directions, `pat`, `stand` and frame lists are in
-`docs/office.md`). An agent with **Office skin
+`docs/office.md` in the AgEnD repository on GitHub). An agent with **Office skin
 packs** on (`office_pack_access`, Dashboard access) can check, upload, replace, delete and restore packs itself (one
 previous version kept per pack); **Agents changing packs** under the packs names those agents, sets whether their changes
 **Need my yes** (the default) or **Apply at once**, and approves or rejects the waiting ones (also from the notice's
@@ -659,7 +659,7 @@ anywhere else pans; zoom and pan are never animated.
 and bars go, and the zoom buttons, the overview (not on a phone), a small office switcher and Exit float over it. It
 uses the browser's fullscreen; where a page cannot have it (an iPhone) or the browser refuses, the office covers the
 window instead. Opening a chat leaves it, and it is never remembered.
-Pack authors: `foreground`, a furniture item's `depth`, `activeOn` and `hides`, `straight` walks and `idleVisits` are in `docs/office.md`.
+Pack authors: `foreground`, a furniture item's `depth`, `activeOn` and `hides`, `straight` walks and `idleVisits` are in `docs/office.md` in the AgEnD repository on GitHub.
 
 **Live traffic** (**Live** switch, on by default; **Key** in the toolbar explains it, as a strip above the canvas): a line for each message between instances.
 Colour by kind — task (delegate_task) purple, send/query/update teal, report pink, broadcast orange; between teams
@@ -962,7 +962,7 @@ reaches it through WSL's localhost forwarding. Compare the two sides:
 Any HTTP code (200, or 503 when the fleet is degraded) means that side reaches the listener; `000` means no
 connection. A 403 "Host not allowed" means the name used isn't localhost/127.0.0.1 — add it to `web.allowed_hosts`.
 If WSL answers and Windows doesn't, the forwarding is the problem: try `http://localhost:19280` vs
-`http://127.0.0.1:19280`, or the SSH tunnel in docs/web-dashboard.md. **Do not** tell the user to kill `wslrelay`
+`http://127.0.0.1:19280`, or the SSH tunnel in docs/web-dashboard.md in the AgEnD repository on GitHub. **Do not** tell the user to kill `wslrelay`
 or run `wsl --shutdown` — that stops every WSL program, AgEnD included. Changing WSL's networking mode is the user's
 own decision. If the port is taken by something else, chat says "Dashboard unavailable — health port … is already in
 use".
