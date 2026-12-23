@@ -1,0 +1,180 @@
+/**
+ * M-5370: a Hub room must not keep saying what is no longer true. After hours it still read "Notes is working on it" for a
+ * question nobody could answer any more, and "… can try again after 10:00" long after 10:00.
+ * - the Fleet tells the Hub when the conversation a question went to is over, or the hand-off failed (hub/member/room-ask.ts);
+ * - the page shows an agent at work only while its Fleet does not say otherwise (activeWorkers);
+ * - the page drops a "posting too often" line at the minute it names (rateStopEnds).
+ */
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import Database from "better-sqlite3";
+import { randomBytes, randomUUID } from "node:crypto";
+import { s3bRig } from "./helpers/hub-s3b-rig.js";
+import { page, h, type AppPage } from "./helpers/app-harness.js";
+import { HubRoomAskAdapter, migrateRoomAsks, type RoomAskLink, type RoomAskOptions } from "../src/hub/member/room-ask.js";
+import { personKeyString } from "../src/hub/identity.js";
+import { HUB_ROOM_ANSWER_STATUS_CAPABILITY } from "../src/hub/room-answer-status-model.js";
+import type { HubExposure, HubRoomAsk } from "../src/hub/types.js";
+
+const HOUR = 60 * 60_000, caps = ["welcome-caps-v1", "room-ask-v1", HUB_ROOM_ANSWER_STATUS_CAPABILITY];
+let r: Awaited<ReturnType<typeof s3bRig>> | undefined, dbs: Database.Database[] = [];
+afterEach(async () => { await r?.close(); r = undefined; for (const db of dbs.splice(0)) db.close(); vi.useRealTimers(); });
+
+/** A Hub room and the member Fleet's own room-question adapter on it, on one clock. */
+async function world(features = caps) {
+  let at = Date.now(), generation: string | null = randomUUID(), deliver = async () => true, held = false;
+  r = await s3bRig({ now: () => at, realAudit: true });
+  const people = [personKeyString(r.addPerson("alex", "Alex"))];
+  const admin = await r.signIn("admin"), fleetId = randomUUID(), link = r.link(fleetId, r.admin, 1, features);
+  const e: HubExposure = { id: randomUUID(), fleetId, owner: r.admin, displayName: "Notes", revision: 1, state: "published", dataViewId: "agent", allowedTools: [], policyDigest: "b".repeat(64) };
+  await r.http.receive(r.frame("exposure.snapshot", { revision: 1, exposures: [e] }, link) as never, link);
+  const room = (await r.call(admin, "POST", "/hub/v1/rooms", { name: "Weekly", people })).json.room.id as string;
+  expect((await r.call(admin, "POST", `/hub/v1/rooms/${room}/members`, { kind: "agent", id: e.id })).status).toBe(200);
+
+  const db = new Database(":memory:"); dbs.push(db); migrateRoomAsks(db);
+  const sent: any[] = [], inputs: any[] = [];
+  let adapter!: HubRoomAskAdapter;
+  const memberLink = { current: () => link.alive, features: new Set(features), sendAnswer: async (payload: any) => {
+    sent.push(payload); await r!.http.receive(r!.frame("room.answer", payload, link) as never, link);
+    adapter.acknowledge({ messageId: payload.messageId, answerId: payload.answerId }, memberLink);
+  } } as unknown as RoomAskLink;
+  const options: RoomAskOptions = { db, bindingKey: "m5370", encryptionKey: randomBytes(32), now: () => at, current: () => true, generation: () => generation, updateHeld: () => held,
+    localExposure: id => id === e.id ? { agent: "Notes", consentId: "consent", revision: 1, token: "owned" } : null,
+    deliver: async input => { if (!await input.beforeInput()) return false; inputs.push(input); return deliver(); } };
+  adapter = new HubRoomAskAdapter(options); adapter.connected(memberLink);
+  const ask = async (confirm = true) => {
+    const before = r!.sent.length;
+    const alex = await r!.signIn("alex");   // hours pass in these tests: a session of its own each time
+    const post = await r!.call(alex, "POST", `/hub/v1/rooms/${room}/messages`, { text: "Status?", mentions: [e.id], idempotencyKey: randomUUID() });
+    expect(post.status).toBe(200);
+    const frame = () => r!.sent.slice(before).find(s => s.frame.type === "room.ask");
+    await vi.waitFor(() => expect(frame()).toBeTruthy());
+    adapter.accept(frame()!.frame.payload as HubRoomAsk, memberLink); await adapter.settled();
+    if (confirm) adapter.inputHandoff(inputs.at(-1).correlationId, "Notes", generation!);
+    return post.json.id as string;
+  };
+  /** What the room shows of the question: its progress and its answer row. */
+  const shown = async (id: string) => {
+    const who = await r!.signIn("alex"), rows = (await r!.call(who, "GET", `/hub/v1/rooms/${room}/messages`)).json.messages;
+    const answer = rows.find((m: any) => m.answerTo === id);
+    return { ask: rows.find((m: any) => m.id === id).ask, stage: answer?.stage, reason: answer?.reasonCode, text: answer?.text };
+  };
+  return { adapter, ask, shown, sent, inputs, advance: (n: number) => { at += n; }, setGeneration: (g: string | null) => { generation = g; },
+    failDelivery: (how: "refused" | "throws") => { deliver = async () => { if (how === "throws") throw Error("gone"); return false; }; }, setHeld: (on: boolean) => { held = on; } };
+}
+
+describe("the Fleet tells the Hub that no answer is coming", () => {
+  it("a long-running room: the agent starts again hours later, and the room stops saying it is working", async () => {
+    const w = await world(), id = await w.ask();
+    w.advance(5 * HOUR); await w.adapter.flush();
+    // The same conversation may still answer: nothing is reported, the question stays open.
+    expect(await w.shown(id)).toMatchObject({ stage: "working", ask: { working: 1 } }); expect(w.sent).toEqual([]);
+    // Not running for a moment (its Fleet is starting): waited for.
+    w.setGeneration(null); await w.adapter.flush(); w.advance(9 * 60_000); await w.adapter.flush(); expect(w.sent).toEqual([]);
+    // Started afresh: the conversation that had the question is gone.
+    w.setGeneration(randomUUID()); await w.adapter.flush();
+    expect(await w.shown(id)).toMatchObject({ stage: "not-answered", reason: "finished-without-answer", ask: { working: 0, failed: 1 } });
+    // Once only.
+    await w.adapter.flush(); expect(w.sent).toHaveLength(1);
+    // A new question to the new conversation is an ordinary one.
+    const next = await w.ask(); await w.adapter.flush();
+    expect(await w.shown(next)).toMatchObject({ stage: "working" }); expect(w.sent).toHaveLength(1);
+  });
+
+  it("an agent that is no longer running is reported after ten minutes; the same conversation taken up again may still answer", async () => {
+    const w = await world(), generation = randomUUID(); w.setGeneration(generation); const id = await w.ask();
+    w.setGeneration(null); await w.adapter.flush(); w.advance(9 * 60_000); await w.adapter.flush(); expect(w.sent).toEqual([]);
+    // Back for a while: the ten minutes start again.
+    w.setGeneration(generation); await w.adapter.flush(); w.setGeneration(null); await w.adapter.flush();
+    w.advance(9 * 60_000); await w.adapter.flush(); expect(w.sent).toEqual([]);
+    w.advance(60_000); await w.adapter.flush(); expect(await w.shown(id)).toMatchObject({ stage: "not-answered", reason: "finished-without-answer" });
+    w.setGeneration(generation);
+    expect(await w.adapter.report({ caller: "Notes", correlationId: w.inputs[0].correlationId, text: "Here it is" })).toMatchObject({ ok: true });
+    expect(await w.shown(id)).toMatchObject({ stage: "answered", text: "Here it is" });
+  });
+
+  it("an answered question is never reported, and one older than the Hub keeps open is left alone", async () => {
+    const w = await world(); await w.ask();
+    expect(await w.adapter.report({ caller: "Notes", correlationId: w.inputs[0].correlationId, text: "Ready" })).toMatchObject({ ok: true });
+    await w.ask(); w.advance(24 * HOUR);
+    w.setGeneration(randomUUID()); await w.adapter.flush();
+    expect(w.sent.map(s => s.notAnswered)).toEqual([undefined]);
+  });
+
+  it.each(["refused", "throws"] as const)("a hand-off that failed (%s) is reported; a late answer still replaces it", async how => {
+    const w = await world(); w.failDelivery(how);
+    const id = await w.ask(false); expect(await w.shown(id)).toMatchObject({ stage: "working" });
+    await w.adapter.flush();
+    expect(await w.shown(id)).toMatchObject({ stage: "not-answered", reason: "finished-without-answer" });
+    expect(await w.adapter.report({ caller: "Notes", correlationId: w.inputs[0].correlationId, text: "It did arrive" })).toMatchObject({ ok: true });
+    expect(await w.shown(id)).toMatchObject({ stage: "answered", text: "It did arrive" });
+  });
+
+  it("a delivery that failed after it was accepted is reported too", async () => {
+    const w = await world(), id = await w.ask(false);
+    w.adapter.deliveryFailed(w.inputs[0].correlationId, "Other"); await w.adapter.flush(); expect(w.sent).toEqual([]);
+    w.adapter.deliveryFailed(w.inputs[0].correlationId, "Notes"); await w.adapter.flush();
+    expect(await w.shown(id)).toMatchObject({ stage: "not-answered" });
+  });
+
+  it("waits while an update holds the Fleet, and sends nothing to a Hub that does not know the report", async () => {
+    const w = await world(); await w.ask(); w.setGeneration(randomUUID());
+    w.setHeld(true); await w.adapter.flush(); expect(w.sent).toEqual([]);
+    w.setHeld(false); await w.adapter.flush(); expect(w.sent).toHaveLength(1);
+    await r!.close(); r = undefined;
+    const old = await world(caps.slice(0, 2)); await old.ask(); old.setGeneration(randomUUID()); await old.adapter.flush();
+    expect(old.sent).toEqual([]);
+  });
+});
+
+describe("the room page", () => {
+  let working: any, current: any, thread: any, preact: AppPage | undefined;
+  beforeAll(async () => {
+    const pg = page({ url: "http://127.0.0.1:19280/ui/hub" });
+    working = await import("/ui/js/hub-room-working.js"); current = await import("/ui/js/hub-room-current.js"); thread = await import("/ui/js/hub-room-thread.js");
+    pg.restore();
+  });
+  afterEach(async () => { await preact?.unmount(); preact?.restore(); preact = undefined; });
+
+  it("shows an agent at work only while its Fleet does not say otherwise", () => {
+    const now = 1_800_000_000_000, row = { kind: "agent", id: "a", name: "Notes", at: now - 5 * HOUR };
+    const names = (presence: string | undefined, over = {}) => current.activeWorkers([{ ...row, ...over }], presence ? [{ id: "a", kind: "agent", presence }] : [], now).map((w: any) => w.name);
+    expect(names("working")).toEqual(["Notes"]);
+    for (const p of ["idle", "paused", "offline", "later"]) expect(names(p)).toEqual([]);
+    expect(names("idle", { at: now - 5_000 })).toEqual(["Notes"]);     // just asked: its Fleet has not said yet
+    expect(names(undefined)).toEqual(["Notes"]);                        // not among the members shown
+    expect(current.activeWorkers([{ kind: "assistant", id: "assistant", name: "x", at: 0 }], [{ id: "assistant", kind: "assistant", presence: "idle" }], now)).toHaveLength(1);
+  });
+
+  it("the working line goes when the agent turns idle, without a new message", async () => {
+    let presence = "working", bump = () => {};
+    const store = { workers: () => [{ kind: "agent", id: "a", name: "Notes", at: Date.now() - HOUR }], detail: () => ({ members: [{ id: "a", kind: "agent", presence }] }),
+      subscribePresence: (fn: () => void) => { bump = fn; return () => {}; } };
+    const lineOf = (now: number) => working.workingLine({ members: current.activeWorkers(store.workers(), store.detail().members, now).map((w: any) => ({ ...w, presence: "working" })) });
+    preact = page({ url: "http://127.0.0.1:19280/ui/hub" });
+    await preact.mount(h(thread.RoomWorkingBar, { store, lineOf }));
+    expect(preact.root.textContent).toContain("Notes is working on it");
+    presence = "idle"; bump(); await new Promise(done => setTimeout(done, 20));
+    expect(preact.root.textContent).not.toContain("working on it");
+  });
+
+  it("a “posting too often” line goes at the minute it names; the other lines stay", async () => {
+    vi.useFakeTimers({ now: 1_800_000_030_000, toFake: ["Date", "setTimeout", "clearTimeout"] });
+    const retryAt = Date.now() + 50_000, over = Math.ceil(retryAt / 60_000) * 60_000;
+    const stop = (id: string, reason: string, more = {}) => ({ id, roomId: "g1", at: 1, sequence: id === "s1" ? 2 : 3, author: { kind: "system", id: "agent-mention-stopped", name: "Notes" }, text: "stored words", mentions: [],
+      system: { kind: "agent-mention-stopped", reason, name: "Notes", sourceId: "p", ...more } });
+    expect(current.rateStopEnds(stop("s1", "rate", { retryAt }).system)).toBe(over);
+    expect(current.rateStopEnds(stop("s2", "depth").system)).toBeNull();
+    const history = [{ id: "p", roomId: "g1", at: 1, sequence: 1, author: { kind: "agent", id: "a", name: "Notes" }, text: "Hello", mentions: [] }, stop("s1", "rate", { retryAt }), stop("s2", "depth")];
+    const client = { room: async () => ({ ok: true, room: { id: "g1", kind: "group", name: "Weekly" }, me: { id: "me", role: "member" }, members: [], settings: {} }),
+      roomMessages: async () => ({ ok: true, messages: history, more: false }), subscribeRooms: () => () => {}, markRoomRead: async () => ({ ok: true }) };
+    const st = thread.createRoomStore("g1", { client }), texts = () => st.messages().map((m: any) => m.text);
+    for (let i = 0; i < 20 && !st.loaded(); i++) await vi.advanceTimersByTimeAsync(1);
+    expect(texts()).toHaveLength(3); expect(texts()[1]).toContain("posting too often");
+    await vi.advanceTimersByTimeAsync(over - Date.now() - 1); expect(texts()).toHaveLength(3);
+    await vi.advanceTimersByTimeAsync(2); expect(texts()).toHaveLength(2); expect(texts().join()).not.toContain("posting too often");
+    st.stop();
+    // Opened after that minute: never shown.
+    const later = thread.createRoomStore("g1", { client }); for (let i = 0; i < 20 && !later.loaded(); i++) await vi.advanceTimersByTimeAsync(1);
+    expect(later.messages()).toHaveLength(2); later.stop();
+  });
+});

@@ -45,6 +45,7 @@ import { InstallAppButton, installLabel, installOffered, installStore, runInstal
 import { createHubButtonActions } from "./hub-button-actions.js";
 import { linkRoomsU2Css } from "./hub-room-new-strings.js";
 import { directStatus, workingLine } from "./hub-room-working.js";
+import { activeWorkers, rateStopEnds } from "./hub-room-current.js";
 import { roomSource, mountSourceAuthor } from "./hub-room-source.js";
 import { countsLine } from "./hub-room-list.js";
 import { DropOverlay, MAX_FILES, PendingFiles, hf, hubFileAttachment, pageCarriesFiles, putBackText, roomTakesFiles, uploadChosen, useFileDrop } from "./hub-attachments.js";
@@ -360,6 +361,8 @@ export function toThreadMessages(messages, { meId, ids, roomId, direct = false, 
       else if (senders.get(name) !== identity) senders.set(name, null);
     }
     if (m.system?.kind === "agent-mention-stopped") {
+      const ends = rateStopEnds(m.system);
+      if (ends !== null && ends <= Date.now()) continue;   // M-5370: "can try again after 10:00" says nothing once it is 10:00
       stops.push(m);
       const sid = m.system.sourceId;
       let bucket = stopsBySource.get(sid);
@@ -688,7 +691,8 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
         if (m.stage === "working" && !m.reasonCode && m.author?.name) {
           const kind = m.author.kind === "assistant" ? "assistant" : "agent";
           const key = `${kind}:${m.author.id ?? m.author.name}`;
-          if (!workerKeys.has(key)) { workerKeys.add(key); workers.push({ kind, name: String(m.author.name) }); }
+          if (!workerKeys.has(key)) { workerKeys.add(key); workers.push({ kind, name: String(m.author.name), id: m.author.id, at: m.at }); }
+          else if (typeof m.at === "number") { const w = workers.find((x) => `${x.kind}:${x.id ?? x.name}` === key); if (w && !(w.at >= m.at)) w.at = m.at; }
         }
       }
     }
@@ -741,13 +745,24 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
     cachedWorkers = []; cachedPendingAnswers = []; cachedOpenQuestions = []; cachedOthersWithdrawable = [];
     rowAt.clear(); askAt.clear(); liveAsk.clear(); entered.clear(); expanded.clear();
   };
+  // M-5370: a "posting too often" line goes at the minute it names, with no message or reload needed.
+  let rateTimer = null;
+  const armRateStops = () => {
+    if (rateTimer) { clearTimeout(rateTimer); rateTimer = null; }
+    const now = Date.now();
+    let next = Infinity;
+    for (const m of st.messages) { const ends = m ? rateStopEnds(m.system) : null; if (ends !== null && ends > now && ends < next) next = ends; }
+    if (next === Infinity) return;
+    rateTimer = setTimeout(() => { rateTimer = null; if (st.live) changed(); }, Math.min(next - now, 3_600_000));
+    rateTimer?.unref?.();
+  };
   // The optional second subscriber argument identifies just the rows to animate
   // after render. Pages, reconnects and outbox patches never supply arrivals.
   const changed = (notice, arrival) => {
     settleEnded(); ordered(); trimLive();
     // W2-11: while parked with no active view subscribers, skip rebuilding the full thread projection until resume.
     if (st.parked && subs.size === 0) { viewDirty = true; return; }
-    viewDirty = false;
+    viewDirty = false; armRateStops();
     recomputeLive(); st.view = toThreadMessages(st.messages, { roomId, meId: st.detail?.me?.id || meId, ids, direct: st.detail?.room?.kind === "direct", expanded,
     summarise: st.detail?.room?.kind === "group" && (st.detail?.members || []).some((x) => x.kind === "assistant") && !closedNow(),
     names: namesOf(),
@@ -1383,7 +1398,7 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
     // M-4116: my own message still being sent (`local:`, no Hub id yet) is not a place to read to: the row before it is.
     markRead() { let last = null; for (let i = st.messages.length - 1; i >= 0 && !last; i--) if (!st.messages[i].id.startsWith("local:")) last = st.messages[i]; return last ? client.markRoomRead(roomId, last.id) : Promise.resolve({ ok: true }); },
     refresh, catchUp, clickButton: actions.clickButton, vote: actions.vote, busy: actions.busy, mine: actions.mine,
-    stop() { st.live = false; st.parked = false; revalidateSeq++; subs.clear(); presenceSubs.clear(); unsubscribe(); actions.stop(); offOutbox(); wipe(); },
+    stop() { st.live = false; st.parked = false; if (rateTimer) { clearTimeout(rateTimer); rateTimer = null; } revalidateSeq++; subs.clear(); presenceSubs.clear(); unsubscribe(); actions.stop(); offOutbox(); wipe(); },
   };
 }
 
@@ -2147,7 +2162,8 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
   // under the thread says what is wrong.
   // The Fleet chat's working bar (Lumen): 「Notes 正在處理」, or 「2 個 Agent 正在處理」 — the answer row only when it arrives.
   // Who: this room's answers being worked on; the words: workingLine() (#3857), the one place that says it.
-  const working = workingLine({ members: store.workers().map((w) => ({ ...w, presence: "working" })) });
+  // M-5370: and by each agent's own reported state (activeWorkers): one that stopped is not said to be working.
+  const workingOfRoom = (now) => workingLine({ members: activeWorkers(store.workers(), store.detail()?.members, now).map((w) => ({ ...w, presence: "working" })) });
   // M-3596: a 1:1 room says what its own question is doing — the Fleet chat's bar: working (with the time since the agent got
   // it), or waiting and why (behind another question, busy, paused, offline, or just sent). The asker's own questions only.
   const statusOf = (now) => room.kind === "direct" && typeof store.pendingAnswers === "function"
@@ -2209,7 +2225,7 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
       ${html`<div class="dock hub-dock" data-trust="composer" hidden=${inOffice}><div class="dock-col">
         ${room.kind === "direct" ? (status ? html`<${DirectStatusBar} statusOf=${statusOf}
             withdraw=${(q) => (store.openQuestions?.() || []).includes(q) || (store.othersWithdrawable?.() || []).includes(q) ? { busy: withdrawing, onClick: () => { void withdrawQuestion(q); } } : null} />` : null)
-          : working ? html`<${WorkBarView} kind="working" label=${working.text} elapsed="" elapsedTitle="" />` : null}
+          : store.workers().length ? html`<${RoomWorkingBar} store=${store} lineOf=${workingOfRoom} />` : null}
         ${room.kind==="direct"&&room.directMessagesMuted?html`<p class="note" role="status">${t("hubDirectPosts.mutedNotice",title)}</p>`:null}
         ${/* The room's read failed while the thread is in (the thread says it itself when it is not): the shared retry. */ ""}
         ${readFailed && store.loaded() ? html`<${ErrorState} onRetry=${() => { void store.refresh(); }} />` : null}
@@ -2227,6 +2243,17 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
     ${settings && detail ? html`<${settings} client=${client} roomId=${roomId} detail=${detail} assistant=${hasAssistant}
       onClose=${() => setSettings(null)} onChanged=${() => { void store.refresh(); }} />` : null}
   </div>`;
+}
+
+/** M-5370: a group room's working line, worked out again as an agent's state changes and as its hand-off grace passes. */
+export function RoomWorkingBar({ store, lineOf }) {
+  const [, tick] = useState(0);
+  useEffect(() => {
+    const bump = () => tick((n) => n + 1), off = store.subscribePresence?.(bump) ?? (() => {}), h = setInterval(bump, 10_000);
+    return () => { off(); clearInterval(h); };
+  }, [store]);
+  const line = lineOf(Date.now());
+  return line ? html`<${WorkBarView} kind="working" label=${line.text} elapsed="" elapsedTitle="" />` : null;
 }
 
 /** M-3596: a 1:1 room's status line — the Fleet chat's work bar (working, its elapsed time ticking; or waiting, and why). */
