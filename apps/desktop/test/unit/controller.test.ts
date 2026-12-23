@@ -446,12 +446,14 @@ test("after end() nothing of the fleet is offered or done: a look under way is d
   answer(UP);
   await underWay;
   assert.deepEqual([controller.snapshot.state, buttons(controller.snapshot)], ["stopped", [false, false]], "the dropped look changed nothing");
-  // Neither action reaches the fleet, and nothing is looked at.
-  runtime.probe = async () => { throw new Error("looked at after end()"); };
+  // Neither action reaches the fleet, and nothing is looked at: the fleet is up and proven, so a look would allow Stop.
+  let lookedAt = 0;
+  runtime.probe = async () => { lookedAt += 1; return UP; };
   await controller.stop();
   await controller.start();
   await controller.refresh();
-  assert.deepEqual([runtime.stops, runtime.starts], [[], 0]);
+  assert.deepEqual([runtime.stops, runtime.starts, lookedAt], [[], 0, 0]);
+  assert.deepEqual([controller.snapshot.state, buttons(controller.snapshot)], ["stopped", [false, false]]);
   // Chosen again: it looks anew, and the buttons follow that look.
   runtime.probe = async () => UP;
   await controller.begin();
@@ -467,6 +469,9 @@ test("a start that was under way when the fleet was left is not heard afterwards
   runtime.exit({ code: 1, signal: null });
   await settle();
   assert.deepEqual(brief(controller.snapshot), ["stopped", ""]);
+  // Chosen again later: that old start is neither still waited for nor shown as a failure.
+  const again = await controller.begin();
+  assert.deepEqual([brief(again), buttons(again)], [["stopped", ""], [true, false]]);
 });
 
 test("what a look proved is told apart from what is shown: looks that keep changing their reason still count as lost proofs", async () => {
