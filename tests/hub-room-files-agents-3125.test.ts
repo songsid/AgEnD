@@ -79,6 +79,13 @@ it("an @agent post's files travel on its room.ask, and only the asked fleet pull
   await expect(w.r.http.receive(w.r.frame("attachment.get", { id: f.id, offset: 0 }, other) as never, other)).rejects.toThrow();
 });
 
+it("M-5438: a file stored under a name that reverses its text goes to the Fleet under the clean name", async () => {
+  const w = await world(), f = await w.upload("plan.txt", "the plan");
+  expect(w.r.db.prepare("UPDATE hub_attachments SET name=? WHERE id=?").run("plan\u202Eexe.txt", f.id).changes).toBe(1);
+  expect((await w.ask([f.id])).attachments!.map(a => a.name)).toEqual(["planexe.txt"]);
+  expect((await w.page()).flatMap(m => m.files ?? []).map((x: any) => x.name)).toEqual(["planexe.txt"]);
+});
+
 it("an older link (no room-answer-buttons-v1) gets the words only", async () => {
   const w = await world(BASE), f = await w.upload("plan.txt", "the plan");
   const sent = await w.ask([f.id]);
