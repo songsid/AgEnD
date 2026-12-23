@@ -61,7 +61,10 @@ export function sampleProblem(root, started, sample) {
 export const summary = values => ({ median: median(values), min: Math.min(...values), max: Math.max(...values), runs: values.length });
 
 /**
- * Every process, with its memory when that is asked for: Windows is slow to give the memory. [wmisearcher] and not Get-CimInstance, which takes about 30 s on this machine type.
+ * Every process, with its memory when that is asked for. Searching Win32_Process took 23 to 27 s on this machine type,
+ * whatever asked for it. Asking for one process by its id takes a fraction of a second (AgEnD's native-windows-host.ts does
+ * the same), so the ids come from .NET and each process is asked for by itself. One that ended meanwhile is left out;
+ * any other error ends the list, so that it is never silently incomplete.
  * - privateMiB: the private working set, which Task Manager shows as "Memory": RAM that only this process uses. Memory
  *   that processes share is in neither figure.
  * - commitMiB: private bytes, in RAM or paged out. Both come from one query, so they fit each other.
@@ -70,7 +73,9 @@ export const summary = values => ({ median: median(values), min: Math.min(...val
 function processes(timeout = 60_000, memory = false) {
   const script = `$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'
 $m=@{}; ${memory ? "foreach($p in ([wmisearcher]'SELECT IDProcess,WorkingSetPrivate,PrivateBytes FROM Win32_PerfRawData_PerfProc_Process').Get()){$m[[string]$p.IDProcess]=@([double]$p.WorkingSetPrivate,[double]$p.PrivateBytes)}" : ""}
-$rows=foreach($p in ([wmisearcher]'SELECT ProcessId,ParentProcessId,Name,CommandLine,CreationDate FROM Win32_Process').Get()){ $v=$m[[string]$p.ProcessId]
+$rows=foreach($q in [Diagnostics.Process]::GetProcesses()){ if($q.Id -eq 0){continue}
+ $p=[wmi]::new("Win32_Process.Handle='$($q.Id)'"); try{$p.Get()}catch{ if($_.Exception.GetBaseException().ErrorCode -eq 'NotFound'){continue}; throw }
+ $v=$m[[string]$p.ProcessId]
  [pscustomobject]@{pid=[int64]$p.ProcessId;parent=[int64]$p.ParentProcessId;name=$p.Name;command=$p.CommandLine;started=[string]$p.CreationDate;own=$(if($v){$v[0]});commit=$(if($v){$v[1]})}}
 [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); [Console]::Write((ConvertTo-Json -Compress @($rows)))`;
   const powershell = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
@@ -132,11 +137,11 @@ export function confirmRoot(run, deps = { processes }) {
  * surely its own are ended: the child while it runs and is the one that was started, and any that name its profile.
  * Fails when `ms` have passed, so that a shell that stays can neither slow the next one down nor hang the job.
  */
-export async function stopShell(run, deps = { processes, kill }, ms = 40_000) {
+export async function stopShell(run, deps = { processes, kill }, ms = 90_000) {
   const until = Date.now() + ms, rest = most => Math.max(1, Math.min(most, until - Date.now()));
   let left = [];
   while (Date.now() < until) {
-    const rows = deps.processes(rest(20_000)), root = rows.find(row => row.pid === run.child.pid);
+    const rows = deps.processes(rest(45_000)), root = rows.find(row => row.pid === run.child.pid);
     if (Date.now() < until && run.ended === null && root && (run.started === null || root.started === run.started)) deps.kill(root.pid, rest(10_000));
     left = rows.filter(row => namesProfile(row.command, run.profile));
     if (run.ended !== null) for (const row of left) if (Date.now() < until) deps.kill(row.pid, rest(10_000));
@@ -150,13 +155,13 @@ export async function stopShell(run, deps = { processes, kill }, ms = 40_000) {
  * Closes a shell's window as a person does, and waits until the shell and every process with its profile have ended by
  * themselves: only then has the browser engine surely written its profile. Fails after `ms`; stopShell() then cleans up.
  */
-export async function closeShell(run, deps = { processes, close }, ms = 30_000) {
+export async function closeShell(run, deps = { processes, close }, ms = 90_000) {
   const until = Date.now() + ms, rest = most => Math.max(1, Math.min(most, until - Date.now()));
   if (run.ended !== null) throw new Error(`${run.name} ended before its window was closed (${run.ended})`);
   deps.close(run.child.pid, rest(10_000));
   while (Date.now() < until) {
     await sleep(rest(500));
-    if (run.ended !== null && !deps.processes(rest(20_000)).some(row => namesProfile(row.command, run.profile))) {
+    if (run.ended !== null && !deps.processes(rest(45_000)).some(row => namesProfile(row.command, run.profile))) {
       if (run.ended !== 0) throw new Error(`${run.name} did not end normally (${run.ended})`);
       return;
     }
