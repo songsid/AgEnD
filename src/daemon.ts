@@ -54,6 +54,7 @@ import { EventEmitter } from "node:events";
 import type { InstanceConfig, RotationSnapshot, RotationSnapshotEvent } from "./types.js";
 import { rotateLogIfNeededAsync, type Logger } from "./logger.js";
 import { coredumpFilterLaunchPrefix } from "./coredump-filter.js";
+import { agentPriorityLaunchPrefix } from "./agent-priority.js";
 import { observeCliOomIdentity, confirmedCliOom, consecutiveSessionOoms, describeSelfOom, type SelfOomEvidence, type CliOomIdentity, type SessionOomCount } from "./session-oom.js";
 import { assertNoSessionOomStop, readSessionOomStop, writeSessionOomStop, SessionOomStoppedError, sessionOomStopHint } from "./session-oom-stop.js";
 import { mcpServerState } from "./mcp-liveness.js";
@@ -17321,7 +17322,8 @@ export class Daemon extends EventEmitter {
     // may belong to a tmux server the fleet did not start, which would hand
     // the CLI its own (full) filter instead of the fleet's.
     admit();
-    const cmd = coredumpFilterLaunchPrefix() + `${envPrefix} ` + this.backend!.buildCommand(launchConfig);
+    // M-5434: and lowers its own CPU priority, so that the agent's work never makes AgEnD itself wait for a core.
+    const cmd = coredumpFilterLaunchPrefix() + agentPriorityLaunchPrefix(this.config.cpu_priority) + `${envPrefix} ` + this.backend!.buildCommand(launchConfig);
     this.launchSelection = { model: launchConfig.model };
     // Every launched command re-arms the passive-transient check, including a
     // retry inside the same spawn: its load is a new one.
