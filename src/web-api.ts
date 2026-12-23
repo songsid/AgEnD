@@ -80,6 +80,7 @@ import { createReadStream, createWriteStream, existsSync, readFileSync, closeSyn
 import { open as openFile } from "node:fs/promises";
 import { servedAssets } from "./auth-api.js";
 import { statusFrameFor, statusRevision, streamTakesChanges } from "./web-status-changes.js";
+import { chatOpenedLimiter, chatOpenedLine, parseChatOpened } from "./chat-open-log.js";
 import { assetIntact, assetsUnchanged, assetVersion, assetVersionMark, answerStaleAsset, buildModuleGraph, staticClosure, versionShell, IMMUTABLE_PRIVATE, type ModuleGraph } from "./web-asset-version.js";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -4677,6 +4678,23 @@ export function handleWebRequest(
     });
     return true;
   }
+  // M-5444: POST /ui/chat-opened — how long a chat took to show its first message (chat-open-log.ts): one log line. An admin session's page only, on
+  // every listener; which kind of link it was is read from the connection. 204 whether it was written or over the limit: the page does nothing with it.
+  if (method === "POST" && path === "/ui/chat-opened") {
+    (async () => {
+      let body: unknown;
+      try { body = await parseBody(req); } catch { json(res, 400, { error: "Invalid JSON" }); return; }
+      if (!permitWebContinuation(req, res, ctx)) return;
+      const verdict = evaluateWebRequest(req as unknown as WebGateRequest, url, ctx.webToken ?? null, ctx.webSessions, { touch: false });
+      if (verdict.kind !== "allow" || verdict.via !== "session" || verdict.session.tier !== "admin") { json(res, 403, { error: "admin_session_only" }); return; }
+      const opened = parseChatOpened(body);
+      if (!opened) { json(res, 400, { error: "bad_report" }); return; }
+      const link = gatewayRequestContext(req);
+      if (chatOpenedAllowed()) ctx.logger.info(chatOpenedLine(opened, !link ? "local" : link.named ? "fixed" : "temporary"));
+      res.writeHead(204, { "Cache-Control": "no-store" }); res.end();
+    })().catch(() => { try { json(res, 500, { error: "not_logged" }); } catch { /* already answered */ } });
+    return true;
+  }
   // S-120 (D2a): POST /ui/public-link/close — 「立即關閉公開連結」 in Settings → 存取與安全 → 總覽. An admin session on this
   // fleet's own listener only: never over the public link itself (the gateway does not route it; refused here too), never
   // a guest, a read-only session or the CLI's header token. It only closes — nothing here opens a link — the way the chat
@@ -6936,6 +6954,7 @@ function namedLinkStream(req: IncomingMessage, ctx: Partial<Pick<WebApiContext, 
   const v = evaluateWebRequest(req as unknown as WebGateRequest, new URL(req.url ?? "/", "http://localhost"), ctx.webToken ?? null, ctx.webSessions, { touch: false });
   return v.kind === "allow" && v.via === "session" && v.session.tier === "admin";
 }
+const chatOpenedAllowed = chatOpenedLimiter();
 /** At most this many live streams over the public link at once (the gateway keeps 32 connections in all): a tab past it polls. */
 export const LINK_STREAMS_MAX = 8;
 const linkStreams = new WeakMap<object, Set<ServerResponse>>();

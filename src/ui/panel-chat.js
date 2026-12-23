@@ -270,6 +270,7 @@ import { registerDraftSource } from "/assets/page-reload.js";
 import { purgeReviewDrafts, reviewDrafts } from "./workspace-review-drafts.js";
 import { reviewCard } from "./workspace-review.js";
 import { createThread, msgKey } from "/assets/chat-thread.js";
+import { timeChatOpen } from "./chat-open-time.js";
 import { ComposerInput, WorkBarView, touchScreen } from "/assets/chat-composer.js";
 import { SecretDialog, sx } from "./agent-secrets.js";
 import { installMessageActions } from "/assets/chat-msg-actions.js";
@@ -1354,6 +1355,7 @@ function Thread({ name, label = name, th, bindings, firstLine = "" }) {
     // Up to date, at the reader's place (the bottom unless they had scrolled up); a kept one's cards say what they can do.
     thread.render(rowsOf(name), { restore: store.state.scrollMemo[name] ?? null });
     if (kept) thread.refreshCards();
+    const offTimer = kept || guestPage() ? null : timeChatOpen(ls);            // M-5444: a kept one is there at once
     const unfollow = follow(name, thread);
     const onScroll = () => { store.state.scrollMemo[name] = thread.onScroll(); };
     sc.addEventListener("scroll", onScroll, { passive: true });
@@ -1420,6 +1422,7 @@ function Thread({ name, label = name, th, bindings, firstLine = "" }) {
     if (!paneNow.current) window.addEventListener("hashchange", onHash);
     return () => {
       window.removeEventListener("hashchange", onHash);
+      offTimer?.();
       unfollow();
       offActions(); offQuote(); offCells();
       sc.removeEventListener("scroll", onScroll);
