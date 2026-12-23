@@ -239,6 +239,7 @@ export class OpenCode2Backend implements CliBackend {
 
   workingSessionId(): string | null { return this.session; }
   emptyRecoveryInput(pane: string): boolean { return emptyOpenCodeComposer(pane); }
+  emptyRecoveryInputProvesSent(): boolean { return true; }
 
   getSessionId() { return this.session ?? this.savedSession(); }
   getContextUsage() { return null; }
