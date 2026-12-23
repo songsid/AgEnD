@@ -31,7 +31,7 @@ const govern = async (ctx: any) => { const m = { mode: "through" as Mode, go: []
   await ctx.route((u: URL) => u.pathname === "/ui/history", async (r: any) => { try { if (m.mode === "hold") await new Promise<void>((y) => m.go.push(y)); if (m.mode === "refuse") await r.abort(); else await r.continue(); } catch { /* the page left */ } }); return m; };
 const release = (m: { mode: Mode; go: Array<() => void> }, mode: Mode = "through") => { m.mode = mode; for (const g of m.go.splice(0)) g(); };
 
-for (const c of matrix("phone-light-en,desk-dark-zh-TW")) {
+for (const c of matrix("phone-light-en,phone-dark-en,phone-dark-zh-TW,desk-dark-zh-TW")) {
   const tag = `${c.device}-${c.theme}-${c.lang}`, { ctx, page, csp } = await fx.page(c, { path: `/ui/chat/${enc(A)}` }), m = await govern(ctx); console.log(`\n== ${tag}`);
   const helper = "globalThis.__name ??= (f) => f;"; await ctx.addInitScript({ content: helper }); await page.evaluate(helper);   // tsx names the functions it sends into the page
   const shot = (name: string) => page.screenshot({ path: join(OUT, `${tag}-${name}.png`) });
@@ -64,6 +64,15 @@ for (const c of matrix("phone-light-en,desk-dark-zh-TW")) {
   ok("a tab that was open before writes nothing after that", (await held(other)) === null);
   await page.reload(); await page.waitForSelector(".p-chat .msg[data-key]"); await page.waitForTimeout(4_000); ok("off stays off on a new page", (await held(page)) === null);
   await prefs.locator("#pref-chat-copy").setChecked(true, { force: true }); await prefs.waitForTimeout(500); await page.reload(); ok("on again: kept again", await until(async () => (await held(page))?.chats === 1));
+  // A copy from yesterday, with a message that had two files: written with the page's own module and this sign-in's key, dated a day back. For the pictures.
+  const wrote = await page.evaluate(async (name) => {
+    const a = await (await fetch("/ui/chat-copy", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ on: true }) })).json();
+    const m = await import("/assets/chat-copy.js" as string), day = Date.now() - 86_400_000, c = await m.openChatCopy({ on: true, key: a.key, mark: a.mark }, { now: () => day }), at = new Date(day).toISOString();
+    const ok = await c.write(name, [{ boot: "b0", id: 1, role: "user", sender: "Alex 林", text: "Please send me yesterday's two reports.", ts: at }, { boot: "b0", id: 2, role: "agent", sender: name, text: "Here are both reports.", ts: at, attachments: [{}, {}] }]); c.close(); return ok;
+  }, A);
+  m.mode = "hold"; await page.goto(`${fx.base}/ui/chat/${enc(A)}`, { waitUntil: "commit" }); const past = await until(async () => (await rows(page)) === 2 && !!(await line(page))), said = await line(page), text = await page.evaluate(() => document.querySelector(".p-chat")!.textContent ?? "");
+  ok("yesterday's copy says when it is from, and that two files are not kept", wrote === true && past && /yesterday|昨天/i.test(said ?? "") && /2 files not kept on this device|2 個檔案未保留在這台裝置/.test(text), said); await page.waitForTimeout(4_500); await shot("6-yesterday");
+  m.mode = "refuse"; for (const g of m.go.splice(0)) g(); await until(async () => /Try again$|再試一次$/.test((await line(page)) ?? ""), 20_000); await shot("7-yesterday-failed"); release(m); await page.reload(); ok("and gives way to the server's", await until(async () => (await line(page)) === null && (await rows(page)) > 5));
   // web.chat_copy: false for the whole Fleet.
   fx.fm.fleetConfig.web = { ...fx.fm.fleetConfig.web, chat_copy: false }; await page.reload(); await page.waitForSelector(".p-chat .msg[data-key]"); ok("web.chat_copy: false: the next page deletes it", await until(async () => (await held(page)) === null));
   await prefs.reload(); await prefs.waitForSelector("#pref-lang"); await prefs.waitForTimeout(700); ok("and there is no switch", (await prefs.locator("#pref-chat-copy").count()) === 0);
