@@ -105,7 +105,9 @@ export async function roomLinkWorld(opts: { root: string; stateDir: string; inbo
     receive: async frame => { if (frame.type === "room.ask") adapter.accept(frame.payload, source!); } });
   cleanup.push(() => member.close()); await member.start();
   for (let i = 0; !(await olivia("GET", "/hub/v1/exposures")).mine?.length; i++) { if (i > 100) throw new Error("the agent was not published"); await new Promise(r => setTimeout(r, 50)); }
-  const roomId = (await olivia("POST", "/hub/v1/rooms", { name: "Weekly", people: [personKeyString(people.get("alex")!), personKeyString(people.get("bea")!)] })).room.id as string;
+  // Only an administrator creates rooms here; Olivia then adds her own agent.
+  const roomId = (await admin("POST", "/hub/v1/rooms", { name: "Weekly", people: ["olivia", "alex", "bea"].map(login => personKeyString(people.get(login)!)) })).room.id as string;
+  await admin("PATCH", `/hub/v1/rooms/${roomId}`, { membersCanAddOwnAgents: true });
   await olivia("POST", `/hub/v1/rooms/${roomId}/members`, { kind: "agent", id: exposureId });
   type Browser = typeof alex;
   const upload = async (who: Browser, name: string, bytes: Buffer) => (await who("POST", `/hub/v1/rooms/${roomId}/files`, undefined, { name, bytes })).file.id as string;
