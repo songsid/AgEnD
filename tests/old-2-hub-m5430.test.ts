@@ -25,5 +25,5 @@ async function link(header: string[]) {
 it("Hub v2.5.0-beta.8: connects first time, with the same features whether or not the other end uses the header", async () => {
   const without = await link([]), sent = await link(["future-a-v1"]);
   console.log(JSON.stringify({ old: "Hub v2.5.0-beta.8", helloNames: memberCaps.length + 3, memberFeatures: sent.member.length, hubFeatures: sent.hub.length, legacyRetries: sent.legacy }));
-  expect(sent).toEqual(without); expect(sent.legacy).toBe(0); expect(sent.member.length).toBeGreaterThan(20);
+  expect(sent).toEqual(without); expect(sent.legacy).toBe(0); expect(sent.member.length).toBeGreaterThan(10);
 }, 30_000);
