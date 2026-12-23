@@ -195,7 +195,7 @@ describe("the fleet announces from its own update launch", () => {
     const src = readFileSync(new URL("../src/fleet-manager.ts", import.meta.url), "utf8");
     const body = src.slice(src.indexOf("private async launchInstalledUpdate("), src.indexOf("private async announceHubRestart("));
     const at = (needle: string) => { const i = body.indexOf(needle); expect(i, needle).toBeGreaterThan(0); return i; };
-    expect(at("this.updatePreflightGate(kind)")).toBeLessThan(at("await this.announceHubRestart(pin)"));
+    expect(at("this.updatePreflightGate(kind ===")).toBeLessThan(at("await this.announceHubRestart(pin)"));
     expect(at("resolveUpdateLaunch(")).toBeLessThan(at("await this.announceHubRestart(pin)"));
     expect(at("await this.announceHubRestart(pin)")).toBeLessThan(at("spawn(launch.command"));
   });

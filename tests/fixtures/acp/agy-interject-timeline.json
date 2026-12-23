@@ -20,11 +20,11 @@
       "text": "順便告訴我今天幾號",
       "events": [
         { "do": "event", "e": { "kind": "thought", "text": "The person wants the date." } },
-        { "do": "event", "e": { "kind": "tool", "id": "c-r1", "title": "mcp_agend_reply", "toolKind": "other", "status": "completed", "rawInput": { "text": "今天是 2026 年 11 月 17 日（UTC）。" } } },
+        { "do": "event", "e": { "kind": "tool", "id": "c-r1", "name": "mcp_agend_acp_reply", "title": "Run mcp_agend_acp_reply", "toolKind": "other", "status": "completed", "rawInput": { "text": "今天是 2026 年 11 月 17 日（UTC）。" } } },
         { "do": "mcp", "text": "今天是 2026 年 11 月 17 日（UTC）。", "fleetAnswer": { "chatId": "web", "messageId": "web-r4a" } },
         { "do": "event", "e": { "kind": "thought", "text": "Now the command's output." } },
         { "do": "event", "e": { "kind": "tool", "id": "c-tail", "title": "tail out.txt", "toolKind": "execute", "status": "completed", "rawInput": { "command": "tail out.txt" }, "rawOutput": "A" } },
-        { "do": "event", "e": { "kind": "tool", "id": "c-r2", "title": "mcp_agend_reply", "toolKind": "other", "status": "completed", "rawInput": { "text": "指令執行完成，輸出為：`A`" } } },
+        { "do": "event", "e": { "kind": "tool", "id": "c-r2", "name": "mcp_agend_acp_reply", "title": "Run mcp_agend_acp_reply", "toolKind": "other", "status": "completed", "rawInput": { "text": "指令執行完成，輸出為：`A`" } } },
         { "do": "mcp", "text": "指令執行完成，輸出為：`A`", "fleetAnswer": { "chatId": "web", "messageId": "web-r4b" } },
         { "do": "event", "e": { "kind": "message", "text": "." } },
         { "do": "event", "e": { "kind": "turn_end", "stopReason": "end_turn" } }

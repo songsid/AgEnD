@@ -142,6 +142,14 @@ describe("exact owner narrowing and asynchronous proof races",()=>{
     const held=gate<PolicyGroupFacts>(),entered=gate<boolean>();w.read.mockImplementationOnce(()=>{entered.resolve(true);return held.promise});
     const work=w.service.claim({pairingId:p.pairingId,fleetId:p.fleetId,claimSecret:p.claimSecret}),refused=expect(work).rejects.toThrow();await entered.promise;await w.service.stopQuick(w.ctx,p.pairingId);held.resolve({kind:"complete",person:w.owner,groups:[w.group.objectId],observedAt:100});await refused;expect(w.store.read().fleets).toEqual([]);expect(w.enqueue).not.toHaveBeenCalled();
   });
+  it("M-5221: does not publish a held claim after the owner cancels, whoever made the code; a session that ended cancels nothing",async()=>{
+    const w=fixture();w.enable();const o=await w.service.createQuick(w.ctx,{label:"first"}),p=w.service.pair({code:o.code});await w.service.confirmOwner(w.ctx,p.pairingId,p.fingerprint);
+    await expect(w.service.cancelOwned({...w.ctx,isCurrent:()=>false},p.pairingId)).rejects.toThrow("revoked");expect(w.store.read().pairings).toHaveLength(1);
+    await expect(w.service.cancelOwned({...w.ctx,requirePerson:async()=>w.other},p.pairingId)).rejects.toThrow("not-found");
+    const held=gate<PolicyGroupFacts>(),entered=gate<boolean>();w.read.mockImplementationOnce(()=>{entered.resolve(true);return held.promise});
+    const work=w.service.claim({pairingId:p.pairingId,fleetId:p.fleetId,claimSecret:p.claimSecret}),refused=expect(work).rejects.toThrow();await entered.promise;await w.service.cancelOwned(w.ctx,p.pairingId);
+    held.resolve({kind:"complete",person:w.owner,groups:[w.group.objectId],observedAt:100});await refused;expect(w.store.read().fleets).toEqual([]);expect(w.store.read().pairings).toEqual([]);
+  });
   it("cannot auto approve a legacy preparation or a disabled notice composition",async()=>{
     const w=fixture();w.enable();w.prepare.mockResolvedValueOnce({source:"legacy",maxFleets:8,assertCurrent(){},commit(){}});
     await expect(w.service.createQuick(w.ctx,{label:"Lab"})).rejects.toThrow("denied");expect(w.store.read().pairings).toEqual([]);

@@ -352,7 +352,7 @@ export const TIPS: Tip[] = [
   // ── Beginner: web chat (2.2, #1366) ─────────────────────────────────
   { id: "tip-301", level: "beginner", text_en: "Web chat = talk to an Agent from a browser; it is the same conversation as that Agent's Telegram or Discord chat, so you can switch between phone and computer mid-conversation.", text_zh: "網頁聊天 = 在瀏覽器裡跟 Agent 對話。它和那個 Agent 在 Telegram 或 Discord 的對話是同一段，聊到一半可以在手機和電腦之間切換。" },
   { id: "tip-302", level: "beginner", text_en: "To open web chat, send `/web`, open the sign-in link and enter the one-time code. With guest sign-in on, guests can open the chats they have access to this way too.", text_zh: "要打開網頁聊天，先傳送 `/web`，再打開登入連結並輸入一次性登入碼。開啟訪客登入後，訪客也能用這個方法打開有權限的聊天。" },
-  { id: "tip-303", level: "beginner", text_en: "In web chat, use 📎, paste or drag in up to 5 files per message. The default limits are 50 MB per file and 100 MB per message.", text_zh: "在網頁聊天裡，按 📎、貼上或拖入檔案，每則訊息最多附 5 個檔案。預設每個檔案上限為 50 MB，每則訊息合計上限為 100 MB。" },
+  { id: "tip-303", level: "beginner", text_en: "In web chat, use 📎, paste or drag in up to 100 files per message. The default limits are 50 MB per file and 100 MB per message.", text_zh: "在網頁聊天裡，按 📎、貼上或拖入檔案，每則訊息最多附 100 個檔案。預設每個檔案上限為 50 MB，每則訊息合計上限為 100 MB。" },
   { id: "tip-304", level: "beginner", text_en: "Stop in web chat = interrupt the Agent's current reply, like the cancel button in Telegram; messages still waiting are dropped, but the Agent itself keeps running.", text_zh: "網頁聊天的 Stop = 中斷 Agent 目前的回覆，和 Telegram 的取消按鈕一樣。還在排隊的訊息會被丟掉，但 Agent 本身會繼續運行。" },
 
   // ── Beginner: dashboard and accounts (2.4.4) ───────────────────────

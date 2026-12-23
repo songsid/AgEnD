@@ -510,7 +510,8 @@ function makeFleet() {
     },
   } as any;
   const notifyFleetError = vi.fn();
-  Object.assign(fm, { notifyFleetError });
+  // Both ways a notice reaches General, seen as one: the "retrying" notice is posted so that it can be taken back (M-5355).
+  Object.assign(fm, { notifyFleetError, postStartupRetryNotice: async (text: string) => { notifyFleetError(text); return null; } });
   const startInstance = vi.spyOn(fm, "startInstance").mockRejectedValue(new Error("CLI failed to start after retry"));
   const cleanup = () => { fm.stormWindow.shutdown(); fm.spawnGate.shutdown(); for (const p of (fm as any).startupRetries.values()) clearTimeout(p.timer); for (const p of (fm as any).startupRetryNotices.values()) clearTimeout(p.timer); };
   return { fm, notifyFleetError, startInstance, cleanup };

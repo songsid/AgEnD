@@ -717,7 +717,13 @@ export function createChatStore(deps) {
     const res = R().checkFiles(s.pendingFiles[target] || [], [...(list || [])]);
     editDraft(target);
     s.pendingFiles[target] = res.kept;
-    for (const x of res.rejected) { const why = R().fileRejection(x.reason); deps.toast(`${x.name}: ${t(why.key, ...why.values)}`, false); }
+    // M-5346: files past the count share one notice ("a.png +49: …"): a whole folder may be dropped at once.
+    const over = res.rejected.filter((x) => x.reason === "too-many");
+    for (const x of res.rejected) {
+      if (x.reason === "too-many" && x !== over[0]) continue;
+      const why = R().fileRejection(x.reason), more = x === over[0] && over.length > 1 ? ` +${over.length - 1}` : "";
+      deps.toast(`${x.name}${more}: ${t(why.key, ...why.values)}`, false);
+    }
     changed(target);
   }
   function removeFile(target, index) { editDraft(target); (s.pendingFiles[target] || []).splice(index, 1); changed(target); }

@@ -139,16 +139,20 @@ export class HubPairingService {
     });
     return { pairingId: id, code, expiresAt };
   }
-  async stopQuick(ctx: HubRequestContext, pairId: string): Promise<void> {
+  async stopQuick(ctx: HubRequestContext, pairId: string): Promise<void> { return this.endOwned(ctx, pairId, "pairing.quick-stopped", true); }
+  /** M-5221: a person ends their own pairing before it connects, whoever made its code. It only removes the row: nothing is
+   *  granted, and one that is already claimed (a Fleet) is not found here. */
+  async cancelOwned(ctx: HubRequestContext, pairId: string): Promise<void> { return this.endOwned(ctx, pairId, "pairing.owner-cancelled", false); }
+  private async endOwned(ctx: HubRequestContext, pairId: string, action: string, automaticOnly: boolean): Promise<void> {
     validated(uuid, pairId); const owner = validated(person, await ctx.requirePerson()); this.check();
     if (ctx.isCurrent?.() !== true) throw new HubProtocolError("revoked");
-    const write = () => this.options.store.mutate(this.audit({ kind: "directory", person: owner, sessionId: "" }, "pairing.quick-stopped", ctx.requestId), state => {
+    const write = () => this.options.store.mutate(this.audit({ kind: "directory", person: owner, sessionId: "" }, action, ctx.requestId), state => {
       const p = state.pairings.find(p => p.id === pairId);
-      if (!p?.automatic || personKeyString(p.owner) !== personKeyString(owner) || !["offered", "pending"].includes(p.state)) throw new HubProtocolError("not-found");
+      if (!p || (automaticOnly && !p.automatic) || personKeyString(p.owner) !== personKeyString(owner) || !["offered", "pending"].includes(p.state)) throw new HubProtocolError("not-found");
       if (ctx.isCurrent?.() !== true) throw new HubProtocolError("revoked");
       state.pairings = state.pairings.filter(p => p.id !== pairId);
     });
-    if (!this.options.enrollment) throw new HubProtocolError("unavailable");
+    if (!this.options.enrollment) { if (automaticOnly) throw new HubProtocolError("unavailable"); write(); return; }
     this.options.enrollment.atomic(() => { write(); if (ctx.isCurrent?.() !== true) throw new HubProtocolError("revoked"); });
   }
   async create(ctx: HubRequestContext, owner: PersonKey): Promise<{ pairingId: string; code: string; expiresAt: number }> {

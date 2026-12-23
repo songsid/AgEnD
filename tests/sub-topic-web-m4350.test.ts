@@ -19,10 +19,10 @@ async function rig(revokeAfterDispatch = false) {
   const token = "a".repeat(48), sessions = new WebSessionStore();
   const admin = sessions.create({ tier: "admin", surface: "local", label: "admin", tokenEpoch: tokenEpoch(token) });
   const calls: any[] = [];
-  const capped = { error: "dev already has 3 open sub-topics. Archive one first. The one idle longest is T2.", code: "sub_topic_cap_agent", limit: 3,
+  const capped = { error: "dev already has 6 open sub-topics. Archive one first. The one idle longest is T2.", code: "sub_topic_cap_agent", limit: 6,
     idle: { child: "dev-sub2", title: "T2", parent: "dev" } };
   const ctl = {
-    start: async (input: any) => { calls.push(["start", input]); return input.title === "full" ? { error: "dev already has 3 open sub-topics." } : input.title === "capped" ? capped : { child: "dev-sub1" }; },
+    start: async (input: any) => { calls.push(["start", input]); return input.title === "full" ? { error: "dev already has 6 open sub-topics." } : input.title === "capped" ? capped : { child: "dev-sub1" }; },
     close: (child: string) => { calls.push(["close", child]); return { ok: true }; },
     answerIdleReminder: (child: string, stretch: string, action: string) => { calls.push(["reminder", child, stretch, action]);
       return stretch === "old" ? { error: "This reminder no longer applies.", code: "sub_topic_reminder_stale" } : { ok: true }; },
@@ -96,9 +96,9 @@ describe("sub-topic web routes", () => {
   it("the controller's refusal is a 409 with its words; bad bodies are 400, an unknown parent 404", async () => {
     const r = await rig();
     const full = await r.call("/ui/sub-topics/start", { parent: "dev", title: "full" });
-    expect([full.status, await full.json()]).toEqual([409, { error: "dev already has 3 open sub-topics." }]);
+    expect([full.status, await full.json()]).toEqual([409, { error: "dev already has 6 open sub-topics." }]);
     // M-4521: a coded refusal keeps its code, limit and idle child, for the page's words and its Open (start and reopen).
-    const coded = { error: "dev already has 3 open sub-topics. Archive one first. The one idle longest is T2.", code: "sub_topic_cap_agent", limit: 3,
+    const coded = { error: "dev already has 6 open sub-topics. Archive one first. The one idle longest is T2.", code: "sub_topic_cap_agent", limit: 6,
       idle: { child: "dev-sub2", title: "T2", parent: "dev" } };
     const capped = await r.call("/ui/sub-topics/start", { parent: "dev", title: "capped" });
     expect([capped.status, await capped.json()]).toEqual([409, coded]);

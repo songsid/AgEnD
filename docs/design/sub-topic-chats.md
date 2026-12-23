@@ -39,7 +39,7 @@ This design is the other half the user asked for: a helper a person can step int
 | D5 | Surfaces | Web: nested under the parent. Discord: a thread under the parent's channel. Telegram: none, so sub-topics don't flood Telegram with topics (user decision 12/10). |
 | D6 | End | The person closes it, which runs one conclusion turn. The conclusion goes back to the parent as information: it doesn't wake the parent to act (§9). Or it archives after 7 days idle, with no conclusion turn. The record stays and can be reopened. |
 | D7 | Folder | Every child gets its own folder: a worktree in a git repo, else its own empty folder that reads the parent's. The reason: every backend AgEnD runs resumes "the latest conversation in this folder", so two agents in one folder can resume each other's conversation (§6). |
-| D8 | Caps | 3 open per agent, 10 open per Fleet, pause after 2 hours idle, archive after 7 days idle, delete 30 days after the last activity (#5652). Also 20 archived per agent (design default). Running children count under `warm_cap`. |
+| D8 | Caps | 6 open per agent and 30 open per Fleet (3 and 10 until 12/23; M-5331), pause after 2 hours idle, archive after 7 days idle, delete 30 days after the last activity (#5652). Also 20 archived per agent (design default). Running children count under `warm_cap`. |
 | D9 | Usage | Shown and capped under the parent: usage report and `cost_guard` roll up to the parent. |
 | D10 | Card-bound mode | Phase 2, right after the web version; phase 1 reserves its fields. Only for an agent whose own "card sub-chats" switch is on (per agent, off by default). One in-progress sub task card = one sub-topic. The assignment is the go-ahead. Both limits apply: the agent's `board_cards_at_once` and the D8 caps. The result goes on the card, and card and chat link to each other (§4.1). |
 | D11 | Skills and `soul.md` | AgEnD's own skills are written into the child's folder as for any agent. The parent's untracked skills and `soul.md` are copied in at start, read-only for the child. Changes it wants go in its conclusion, and the parent applies them (§8.1). |
@@ -135,7 +135,7 @@ for the new card:
 - two limits apply, and both hold. First, the agent's `board_cards_at_once`: the parent's own in-progress card plus
   its card-bound children never exceed it. `task claim` already refuses past that limit (`checkOneAtATime`), so
   cards over it stay queued as open;
-- second, the D8 caps (3 open per agent, 10 per Fleet): card-bound children count toward them like any child, since
+- second, the D8 caps (6 open per agent, 30 per Fleet): card-bound children count toward them like any child, since
   neither decision exempts them. Over a D8 cap, `open_card_chat` refuses, naming the cap. The agent then works that
   card in its own conversation, as with the switch off.
 
@@ -409,7 +409,7 @@ Five PRs, about six and a half agent-days for one dev agent, including reviews. 
 | PR | Scope | Effort | Needs |
 |---|---|---|---|
 | 1 | Phase 0 gaps (§3): clean-only worktree removal (#5082). `created_by` and creator delete follow in a PR of their own | ~0.5 day | — |
-| 2 | Child instances on the web, workers included. Covers: `parent`; start from the web and by proposal; the handoff; its own worktree or folder; skills and `soul.md` copied in, read-only; the uncommitted-work card; Close with a conclusion; informing the parent without a turn (§9); pause after 2 hours idle, archive after 7 days idle, delete 30 days after the last activity; reopen; caps (3 per agent, 10 per Fleet) and depth; restart reconcile; sidebar nesting. Reserves the card-bound fields and `card_sub_chats` (read as off). | ~2.5 days | PR 1 |
+| 2 | Child instances on the web, workers included. Covers: `parent`; start from the web and by proposal; the handoff; its own worktree or folder; skills and `soul.md` copied in, read-only; the uncommitted-work card; Close with a conclusion; informing the parent without a turn (§9); pause after 2 hours idle, archive after 7 days idle, delete 30 days after the last activity; reopen; caps (6 per agent, 30 per Fleet) and depth; restart reconcile; sidebar nesting. Reserves the card-bound fields and `card_sub_chats` (read as off). | ~2.5 days | PR 1 |
 
 **Phase 2: task-card sub-chats (PR 3, ~1.5 days).** Right after phase 1 (user 12/10). This is the #4459 case: one dev
 working several cards at once.
@@ -438,7 +438,7 @@ Fleet decisions `e941c981` and `dd10251d`. Each answer is folded into the sectio
    for an agent whose own "card sub-chats" switch is on, per agent and off by default. `board_cards_at_once` still
    caps how many run at once. With the switch off, extra cards queue as today (§4.1).
 2. **Telegram:** web and Discord only; on Telegram the feature is absent (§7). Decided earlier on 12/10.
-3. **Defaults:** 3 open per agent, 10 per Fleet, pause after 2 hours idle, archive after 7 days idle, delete 30 days after the last activity (D8,
+3. **Defaults:** 6 open per agent and 30 per Fleet (3 and 10 until 12/23), pause after 2 hours idle, archive after 7 days idle, delete 30 days after the last activity (D8,
    §9, §10). Card-bound children count toward these caps and are also held to `board_cards_at_once` (§4.1).
 4. **Discord threads made by hand:** they don't become sub-topics. Only `/subtopic` opens one (D12, §4).
 5. **Closing:** the conclusion only informs the parent agent. It doesn't wake it to act (D6, §9).

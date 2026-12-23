@@ -45,10 +45,10 @@ describe("M-4781: what that is on 2.1.352", () => {
       expect(answer(p)[0], s).not.toBeNull();                         // the startup table acts on it
     }
   });
-  it("a plain folder is answered (keys sent); a repository subfolder is held for a person (#4735)", () => {
+  it("a plain folder and a repository subfolder are both answered (M-5362)", () => {
     const plain = answer(pane("352", "trust-plain"))[0]!, sub = answer(pane("352", "trust-repo-subfolder"))[0]!;
     expect(Array.isArray(plain.act) && plain.act.length > 0, JSON.stringify(plain)).toBe(true);
-    expect(sub.act).toBe("hold");
+    expect(sub.act).toEqual(["Down"]);
   });
   it("the project MCP tool's card is the M-4095 card (its row 2 unchanged: \"don't ask again for … commands in …\")", () => {
     const p = pane("352", "mcp-json-tool-card");

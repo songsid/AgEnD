@@ -1,11 +1,11 @@
 /**
- * M-5301, from the review of #5778. A trust that would cover the home folder, or a folder AgEnD cannot read, is a person's
- * (decision e836a515). Every approval Muse draws as its live prompt is held; the same words in a transcript are not.
+ * M-5301, from the review of #5778. Codex's and Grok's folder trust is answered for every agent folder, the home folder included
+ * (M-5362, the user's decision); a trust screen AgEnD does not know is a person's. Every approval Muse draws as its live prompt is held; the same words in a transcript are not.
  * Captured frames are used where one exists (fixtures/muse-1.5.1/prompts-m5301: network, file, tool and a two-option
  * command prompt). Where the header is swapped for another of the 1.5.1 binary's own, the test says so.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Daemon } from "../src/daemon.js";
@@ -14,7 +14,6 @@ import { GrokBackend } from "../src/backend/grok.js";
 import { MuseBackend, museApprovalRequestIdentity, museAskIdentity } from "../src/backend/muse.js";
 import { grokTrust } from "../src/backend/grok-permission.js";
 import { createNativePaneBackend } from "../src/backend/native-pane.js";
-import { trustCoversHome } from "../src/backend/trust-scope.js";
 import type { RuntimeDialog } from "../src/backend/types.js";
 
 const pane = (name: string) => readFileSync(join(__dirname, "fixtures", `${name}.pane.txt`), "utf8");
@@ -24,39 +23,18 @@ afterEach(() => { vi.restoreAllMocks(); for (const root of roots.splice(0)) rmSy
 const live = (dialogs: RuntimeDialog[], screen: string) => dialogs.find(d => (d.isActive ? d.isActive(screen) : d.pattern.test(screen)));
 const say = (dialogs: RuntimeDialog[], screen: string) => { const d = live(dialogs, screen); return d ? (d.holdOnly ? "held" : d.keys.join("+")) : "none"; };
 
-describe("which trust covers the home folder", () => {
-  it.each([
-    ["/home/ann", true], ["/home/ann/", true], ["/home", true], ["/", true], ["/home/ann/work/..", true],
-    ["/home/ann/work", false], ["/home/anna", false], ["/srv/repo", false], ["/home/bob", false],
-    [null, true], ["~", true], ["…/work", true], ["work", true], ["", true],
-  ])("posix home /home/ann: %s -> %s", (path, covers) => expect(trustCoversHome(path, "/home/ann")).toBe(covers));
-  it.each([
-    ["C:\\Users\\Ann", true], ["c:\\users\\ann", true], ["C:\\Users", true], ["C:\\", true], ["C:/Users/Ann", true],
-    ["C:\\Users\\Ann\\work", false], ["D:\\work", false], ["/srv/repo", true],
-  ])("windows home C:\\Users\\Ann: %s -> %s", (path, covers) => expect(trustCoversHome(path, "C:\\Users\\Ann")).toBe(covers));
-  it("a link to the home folder, and a home folder that is a link", () => {
-    const root = temp(), home = join(root, "real", "ann"), link = join(root, "link");
-    mkdirSync(join(home, "work"), { recursive: true });
-    symlinkSync(home, link);
-    expect(trustCoversHome(link, home)).toBe(true);
-    expect(trustCoversHome(home, link)).toBe(true);
-    expect(trustCoversHome(join(link, "work"), home)).toBe(false);
-  });
-});
-
 describe("the trust prompts", () => {
   const codexPane = (folder: string | null, note: string[] = []) => ["  Folder access", ...(folder === null ? [] : [`  ${folder}`]), "", ...note,
     "  Trust this folder?", "› 1. Trust and continue", "  2. Quit", "", "  enter continue · esc quit"].join("\n");
-  // Its home folder is not known here, and its paths mean nothing on this computer's disk: the path alone decides.
-  it.each([
-    ["C:\\Users\\Ann\\.agend\\workspaces\\a1", null, true], ["D:\\work", null, true], ["C:\\Users\\Ann\\repo\\sub", "C:\\Users\\Ann\\repo", true],
-    ["C:\\Users\\Ann", null, false], ["c:/users/ann/", null, false], ["C:\\Users", null, false], ["D:\\", null, false],
-    ["C:\\Users\\Ann\\repo", "C:\\Users\\Ann", false], [null, null, false], ["/srv/repo", null, false],
-  ])("Codex on a Windows computer: folder %s, repository root %s -> trusted by AgEnD: %s", (folder, root, trusted) => {
+  it.each<[string | null, string | null]>([
+    ["C:\\Users\\Ann\\.agend\\workspaces\\a1", null], ["D:\\work", null], ["C:\\Users\\Ann\\repo\\sub", "C:\\Users\\Ann\\repo"],
+    ["C:\\Users\\Ann", null], ["c:/users/ann/", null], ["C:\\Users", null], ["D:\\", null],
+    ["C:\\Users\\Ann\\repo", "C:\\Users\\Ann"], [null, null], ["/srv/repo", null],
+  ])("Codex on a Windows computer: folder %s, repository root %s is trusted by AgEnD", (folder, root) => {
     const b = createNativePaneBackend("codex", () => ({ sessionId: null, contextPercentage: null, statusLineItems: null, resumes: false }));
     const pane = codexPane(folder, root === null ? [] : [NOTE, `  ${root}`, ""]);
     for (const dialogs of [b.getStartupDialogs!(), b.getRuntimeDialogs!()]) {
-      expect(live(dialogs, pane)).toMatchObject(trusted ? { keys: ["Enter"] } : { keys: [], holdOnly: true });
+      expect(live(dialogs, pane)).toMatchObject({ keys: ["Enter"], verifyAfterKeys: true });
       expect(dialogs.find(d => d.holdOnly && d.heldReason && d.pattern.test(pane))!.heldReason!(pane)).toMatchObject({ reason: "Folder permission needs confirmation on this execution machine" });
     }
   });
@@ -72,16 +50,33 @@ describe("the trust prompts", () => {
     ["a repository rooted above home", join(homedir(), "work"), [NOTE, `  ${dirname(homedir())}`, ""]],
     ["no folder shown", null, []], ["a folder it cannot read", "…/work", []],
     ["a repository root it cannot read", "/srv/repo/pkg", [NOTE, "  …/repo", ""]], ["a repository root that is missing", "/srv/repo/pkg", [NOTE, ""]],
-  ])("Codex: %s is a person's", (_what, folder, note) => {
-    const b: any = new CodexBackend(temp()), screen = codexPane(folder, note);
-    expect(say(b.getStartupDialogs(), screen)).toBe("held");
-    expect(b.trustHoldReason(screen).trustHoldReason).toContain("cover the home folder");
+  ])("Codex: %s is trusted too", (_what, folder, note) => {
+    const b = new CodexBackend(temp()), screen = codexPane(folder, note);
+    for (const dialogs of [b.getStartupDialogs(), b.getRuntimeDialogs()]) expect(say(dialogs, screen)).toBe("Enter");
   });
-  it("Grok: a folder above home is a person's too", () => {
+  // Captured from the real CLI, with only the folder (and the repository root under it) swapped for the home folder.
+  it.each(["codex-0156-trust-wide", "codex-0156-trust-narrow", "codex-0159-untrusted-plain-dir-trust-prompt", "codex-0160-trust-prompt-git",
+    "codex-audit-0166/01660/trust", "codex-audit-0171/01710/trust", "codex-audit-0174/01740/trust", "codex-audit-0175/01750/trust", "codex-audit-0178/trust",
+  ])("Codex: the home folder on the real screen %s", file => {
+    const frame = pane(file), paths = frame.split("\n").filter(row => /^\s{0,2}(?:\/\S+|__(?:FOLDER|ROOT)__)\s*$/.test(row)).map(row => row.trim());
+    expect(paths.length).toBeGreaterThan(0);
+    const home = paths.reduce((screen, path) => screen.split(path).join(homedir()), frame);
+    for (const manual of [false, true]) {
+      const root = temp(), b = new CodexBackend(root);
+      b.buildCommand({ instanceName: "w", instanceDir: root, workingDirectory: root, mcpServers: {}, skipPermissions: !manual } as never);
+      for (const dialogs of [b.getStartupDialogs(), b.getRuntimeDialogs()]) for (const screen of [frame, home]) expect(say(dialogs, screen)).toBe("Enter");
+    }
+    // Still a person's: the cursor on another option, and an option AgEnD does not know.
+    const dialogs = new CodexBackend(temp()).getStartupDialogs();
+    expect(say(dialogs, home.replace("› 1. ", "  1. ").replace("  2. ", "› 2. "))).toBe("held");
+    expect(say(dialogs, home.replace("1. Trust and continue", "1. Trust everything"))).toBe("held");
+  });
+  it("Grok: every folder is trusted; a screen with other options is a person's", () => {
     const screen = pane("grok-1.0.89-audit/panes/approval-120-trust"), at = grokTrust(screen)!.directory;
     const dialogs = new GrokBackend(temp()).getStartupDialogs().filter(d => d.description.includes("trust"));
     expect(say(dialogs, screen)).toBe("y");
-    for (const folder of [homedir(), dirname(homedir()), "/"]) expect(say(dialogs, screen.replace(at, folder))).toBe("held");
+    for (const folder of [homedir(), dirname(homedir()), "/", "~", "C:\\Users\\Ann"]) expect(say(dialogs, screen.replace(at, folder))).toBe("y");
+    expect(say(dialogs, screen.replace("No, quit", "Always trust"))).toBe("held");
   });
 });
 

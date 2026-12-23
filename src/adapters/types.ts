@@ -87,7 +87,7 @@ type RunnerMembers = Pick<Daemon,
   | "bootId" | "isPaused" | "lastPausedAt" | "usageHold" | "notAcceptingReason"
   | "isErrorState" | "isCrashLoop" | "errorStateCause" | "lastErrorType"
   | "getConfigSnapshot" | "applyConfigUpdate" | "getInstanceState" | "getInteractionSnapshot"
-  | "getProcessStatus" | "getWorkingStateObservation" | "getWorkingRecoveryState" | "deliverWorkingRecovery"
+  | "getProcessStatus" | "getWorkingStateObservation" | "getWorkingRecoveryState" | "deliverWorkingRecovery" | "recoveryWorkedAndIdle"
   | "getModelOverride" | "setModelOverride" | "launchSupportsSteer" | "isNewSession" | "logLaunch" | "logTranscriptPath"
   | "stop" | "waitForIdle" | "requestPauseWhenIdle" | "pause" | "wake" | "waitForPauseWakeTransition" | "hasPendingPauseWake"
   | "fenceDeliveryWritesForStop" | "waitForDeliveryWritesToDrain" | "clearPendingDeliveries"
@@ -125,6 +125,8 @@ type OptionalRunnerMembers = Partial<Pick<Daemon,
   | "claudeSignInLostIssue" | "holdForEndedSignIn" | "claudeCredentialReady" | "holdPausedClaudeCredential"
   // M-4350: the agent's own process group, ended before its worktree is removed (none: nothing to wait for).
   | "processGroup"
+  // M-5324: a settled pause. Without it an idle check reads the runner's process status alone.
+  | "isAsleep"
 >>;
 
 /** What the fleet holds per running instance. Events are the existing daemon events (`on`/`once`/`off`). */

@@ -26,7 +26,7 @@ function env(s: ReturnType<typeof scratch>): Phase2Env {
   return { host, liveness: lockDeps, lockDeps, self: { pid: process.pid, start: START }, hex8: () => "a1b2c3d4", date: () => new Date("2026-11-27T18:00:00Z"),
     installEnv: { run: () => ({ status: 0 }) }, proveWritersGone: () => ({ ok: true }), waitHandedBack: () => true, log: () => {} };
 }
-const input = (s: ReturnType<typeof scratch>) => ({ home: s.home, target: { name: "@songsid/agend", version: "2.5.1" }, prefix: s.prefix, service: null, cliEntry: join(s.prefix, "dist", "cli.js") });
+const input = (s: ReturnType<typeof scratch>) => ({ home: s.home, target: { name: "@songsid/agend", version: "2.5.1" }, prefix: s.prefix, service: null, cliEntry: join(s.prefix, "dist", "cli.js"), manual: true });
 const lockFiles = (s: ReturnType<typeof scratch>) => [...readdirSync(s.home).filter(n => n.endsWith(".lock")), ...readdirSync(s.prefix).filter(n => n.endsWith(".lock"))];
 
 describe("M-3770 2.5 wiring part 5: agend update's Phase 2 driver", () => {
@@ -169,7 +169,7 @@ describe("M-3770 2.5 wiring part 5 (Fable (c)): the service driven is the one ru
     const { readFileSync } = await import("node:fs");
     const cli = readFileSync(new URL("../src/cli.ts", import.meta.url), "utf8");
     const block = cli.slice(cli.indexOf("── M-3770 2.5: the update transaction (Phase 2)"), cli.indexOf("── #2264: the target release installs itself ──"));
-    expect(block).toMatch(/if \(!r\.ran\) \{\s*console\.log\(`  ℹ The update transaction can't run here \(\$\{r\.reason\}\); today's updater updates it\.`\);\s*\} else \{/);
+    expect(block).toMatch(/if \(!r\.ran && !r\.refused\) \{\s*console\.log\(`  ℹ The update transaction can't run here \(\$\{r\.reason\}\); today's updater updates it\.`\);\s*\} else \{/);
     expect(block).toMatch(/systemUnit: service\.system, root: \(process\.getuid\?\.\(\) \?\? 0\) === 0,/);
   });
 });
