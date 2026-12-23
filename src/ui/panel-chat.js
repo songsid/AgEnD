@@ -271,6 +271,8 @@ import { registerDraftSource } from "/assets/page-reload.js";
 import { purgeReviewDrafts, reviewDrafts } from "./workspace-review-drafts.js";
 import { reviewCard } from "./workspace-review.js";
 import { createThread, msgKey } from "/assets/chat-thread.js";
+import { keepChats, startChatCopy } from "./chat-copy-keep.js";
+import { chatTime } from "/assets/chat-time.js";
 import { timeChatOpen } from "./chat-open-time.js";
 import { ComposerInput, WorkBarView, touchScreen } from "/assets/chat-composer.js";
 import { SecretDialog, sx } from "./agent-secrets.js";
@@ -576,8 +578,9 @@ export async function setPreviewOptIn(on, commit = (apply) => apply()) {
 export function boot({ stream, boot: bootData, firstRead = null, deps = {} }) {
   if (store) return store;
   appStore.set({ cliProductMark: CliProductMark });
+  const chatCopy = startChatCopy(document.body);                            // M-5444: with this sign-in's key, or none (then any copy found is deleted)
   store = createChatStore({
-    fetch: (...a) => fetch(...a), toast, announce, t, setTimeout: (fn, ms) => setTimeout(fn, ms), confirm: confirmDialog, firstRead,
+    chatCopy, fetch: (...a) => fetch(...a), toast, announce, t, setTimeout: (fn, ms) => setTimeout(fn, ms), confirm: confirmDialog, firstRead,
     XMLHttpRequest: typeof XMLHttpRequest === "function" ? XMLHttpRequest : undefined,   // an upload's progress (chat-store.js)
     ...deps,
   });
@@ -588,6 +591,7 @@ export function boot({ stream, boot: bootData, firstRead = null, deps = {} }) {
   // M-4159: a guest's @ menu is its granted agents only — the page never asks for people (and the server refuses it).
   peopleIndex = guestPage() ? null : createPeopleIndex((url, opts) => (deps.fetch || fetch)(url, opts));
   store.attach(stream);
+  if (!guestPage()) keepChats(store, roomBelow);
   // M-4381 PR2: a reload keeps each chat's unsent text, and a quiet one waits while there is any.
   registerDraftSource(store.draftSource());
   // A removed agent's draft must not follow a later agent that takes its name.
@@ -711,6 +715,13 @@ export function ChatPanel({ route, navKey }) {
   const app = useStore(appStore, (s) => ({ ready: s.ready, none: !s.instances.length, inst: name ? s.instances.find(i => i.name === name) ?? null : null,
     exec: name ? s.exec[name] : undefined, awaiting: name && Object.prototype.hasOwnProperty.call(s.awaiting, name) ? s.awaiting[name] : null }));
   const inst = app.inst;
+  // M-5444: a page just opened knows no agent yet: that comes with the chat's own messages, however long the server takes. The device's copy needs neither.
+  const [kept, setKept] = useState(null);
+  useEffect(() => {
+    if (app.ready || !name || !store.showKept) return undefined;
+    let live = true; void store.showKept(name).then((shown) => { if (live && shown) setKept(name); });
+    return () => { live = false; };
+  }, [name, app.ready]);
 
   useEffect(() => {
     if (store.show) {
@@ -734,10 +745,36 @@ export function ChatPanel({ route, navKey }) {
         : html`<${Empty} icon="chat" title=${t("chat.pick")}
           action=${html`<button type="button" class="btn only-narrow" onClick=${openDrawer}>${t("chat.backToList")}</button>`} />`}</div></div>`;
   }
+  if (!app.ready && kept === name) return html`<${KeptChat} key=${`kept-${name}`} name=${name} />`;
   if (!app.ready || (!inst && deleting)) return html`<div class="panel p-chat"><${PanelHeader} title=${name} /><div class="panel-body"><${Skeleton} lines=${5} say=${true} /></div></div>`;
   if (!inst) return html`<${NotFound} name=${name} />`;
   return html`<${ChatView} key=${name} name=${name} inst=${inst} lease=${lease} navKey=${navKey} exec=${app.exec}
     awaiting=${app.awaiting} />`;
+}
+
+/** M-5444: what stands under a shown chat's messages (the composer with this person's quick replies, a notice), in px; null when the chat isn't shown. */
+function roomBelow(name) {
+  try {
+    const main = mountedThreads.has(name) ? keptThreads.get(name)?.list.closest(".chat-main") : null, end = main?.querySelector(".jump-dock");
+    return end ? Math.round(main.getBoundingClientRect().bottom - end.getBoundingClientRect().bottom) : null;
+  } catch { return null; }
+}
+/**
+ * M-5444: the copy while the server's first answer is awaited: to read only. Its message list is the one the chat then goes on with, and the room the chat had
+ * under it is kept free, so the messages stay where they are when the composer comes.
+ */
+function KeptChat({ name }) {
+  // As the element's ref, not in an effect: it has to stand before the message list goes to its end (its layout effect runs first).
+  const room = useRef((el) => {
+    const b = store.keptBelow?.(name);
+    if (el && b && b.width === globalThis.innerWidth && b.px > 0 && b.px < globalThis.innerHeight / 2) el.style.setProperty("height", `${b.px}px`);
+  }).current;
+  const thread = useRef(null), bindings = useRef({ input: { current: null }, box: { current: null }, composing: false }).current;
+  return html`<div class="panel p-chat"><${PanelHeader} title=${name} />
+    <div class="chat-split"><div class="chat-main">
+      <${Thread} name=${name} bindings=${bindings} th=${thread} handsOver=${true} />
+      <div class="kept-room" aria-hidden="true" ref=${room}></div>
+    </div></div></div>`;
 }
 
 function NotFound({ name }) {
@@ -1314,7 +1351,7 @@ register("chatHistoryFail", {
   en: { all: "This chat's messages couldn't be loaded.", earlier: "Earlier messages couldn't be loaded." },
   "zh-TW": { all: "無法載入這個聊天的訊息。", earlier: "無法載入先前的訊息。" },
 });
-function Thread({ name, label = name, th, bindings, firstLine = "" }) {
+function Thread({ name, label = name, th, bindings, firstLine = "", handsOver = false }) {
   const pane = paneContext.usePane?.(), paneNow = useRef(pane); paneNow.current = pane;
   const scroller = useRef(null), host = useRef(null);
   const [jump, setJump] = useState({ show: false, unseen: 0 });
@@ -1357,7 +1394,7 @@ function Thread({ name, label = name, th, bindings, firstLine = "" }) {
     // Up to date, at the reader's place (the bottom unless they had scrolled up); a kept one's cards say what they can do.
     thread.render(rowsOf(name), { restore: store.state.scrollMemo[name] ?? null });
     if (kept) thread.refreshCards();
-    const opening = guestPage() ? null : timeChatOpen(kept ? null : ls, name); // M-5444: a kept one is there at once
+    const opening = guestPage() ? null : timeChatOpen(kept ? null : ls, name, () => store.keptAt?.(name) != null); // M-5444: a kept one is there at once
     const unfollow = follow(name, thread);
     // After `follow`, which draws what a change brought: by now an empty list is an empty chat, or one that couldn't be read.
     const settled = () => { if (store.state.historyLoaded.has(name) || store.state.historyFailed.has(name)) opening?.settled(); };
@@ -1428,7 +1465,7 @@ function Thread({ name, label = name, th, bindings, firstLine = "" }) {
     if (!paneNow.current) window.addEventListener("hashchange", onHash);
     return () => {
       window.removeEventListener("hashchange", onHash);
-      offSettled(); opening?.stop();
+      offSettled(); if (!handsOver) opening?.stop();                         // handed over: the list stays on screen, and so does its first message
       unfollow();
       offActions(); offQuote(); offCells();
       sc.removeEventListener("scroll", onScroll);
@@ -1436,8 +1473,9 @@ function Thread({ name, label = name, th, bindings, firstLine = "" }) {
       if (mountedThreads.get(name) === owner) mountedThreads.delete(name);
       e.sink = null;
       th.current = null;
-      // Passed through (new, and shown under THREAD_PASS_MS): let go. Otherwise kept for a later visit, within the budget.
-      if (keptThreads.get(name) === e && !kept && now() - shownAt < THREAD_PASS_MS) { keptThreads.delete(name); letGo(e, false); }
+      // Passed through (new, and shown under THREAD_PASS_MS): let go. Otherwise kept for a later visit, within the budget; so is one that hands over to the
+      // full chat (KeptChat), however soon that comes: it is not drawn twice while the page is opening.
+      if (keptThreads.get(name) === e && !kept && !handsOver && now() - shownAt < THREAD_PASS_MS) { keptThreads.delete(name); letGo(e, false); }
       else if (keptThreads.get(name) === e) { thread.park(); ls.remove(); trimKept(null); }   // kept for a later visit: the chat left
       else letGo(e, false);                                                // let go meanwhile (a new language)
     };
@@ -1453,6 +1491,8 @@ function Thread({ name, label = name, th, bindings, firstLine = "" }) {
     <div class="focus-dock"><${FocusStrip} name=${name} hidden=${hidden} shown=${!!jump.show && !jumpIdle.idle} /></div>
     ${history === "failed" ? html`<${ErrorState} message=${t(empty ? "chatHistoryFail.all" : "chatHistoryFail.earlier")} onRetry=${() => void store.openHistory(name)} />`
       : history === "loading" || (history === "first" && empty) ? html`<${Skeleton} variant="rows" lines=${3} say=${true} />` : null}
+    ${history === "kept" || history === "keptFailed" ? html`<div class="kept-line" role="status"><span class="note">${t(history === "kept" ? "chatCopy.updating" : "chatCopy.failed", chatTime(new Date(store.keptAt(name)).toISOString(), { yesterday: (hm) => t("chatCopy.yesterday", hm) }))}</span>${
+      history === "keptFailed" ? html`<button type="button" data-trust="thread-control" class="btn btn-sm" onClick=${() => void store.openHistory(name)}>${t("chatCopy.again")}</button>` : null}</div>` : null}
     <div class="thread-host" ref=${host}></div>
     ${history ? null : empty === "hidden" ? html`<${Empty} icon="chat" title=${t("chat.guestAllHidden")} hint=${t("chat.guestAllHiddenHint")} />`
       : empty ? html`<${Empty} icon="chat" title=${firstLine || t("chat.noMessages")} hint=${firstLine ? t("chat.noMessages") : undefined} />` : null}

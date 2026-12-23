@@ -264,7 +264,7 @@ const ASSETS: Readonly<Record<string, { file: string; type: string }>> = {
     // Hub PR A (#3226): the chat's drawing, shared by the fleet's chat and the Hub's (static code; messages are read
     // behind each listener's own gate): the thread, its Markdown renderer and previews, times, the composer and WorkBar,
     // the right-hand rail's frame and a page head. Their old /ui/js/ paths re-export them for tabs opened before.
-    "chat-thread.js", "chat-render.js", "preview.js", "html-attachment.js", "chat-time.js", "chat-composer.js", "side-rail.js", "page-head.js",
+    "chat-thread.js", "chat-render.js", "chat-copy.js", "preview.js", "html-attachment.js", "chat-time.js", "chat-composer.js", "side-rail.js", "page-head.js",
     // S-152: a message's menu (right-click, a phone's long press, swipe to reply), the Hub's rooms too. Its old /ui/js/ path
     // re-exports it.
     "chat-msg-actions.js",

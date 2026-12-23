@@ -1516,6 +1516,15 @@ img.amb-p { object-fit: contain; }
    scroller and 0 px tall, as 最新's is at the bottom: the strip floats over the first rows, so showing or fading it never
    moves the thread. Faded, taps pass through it; keyboard focus inside shows it again. Reduced motion: no fade. */
 .focus-dock { position: sticky; top: 0; height: 0; z-index: 5; }
+/* M-5444: while only the device's own copy is on screen: said at the top of what is in view, on the page's ground so that no message shows through. */
+/* The composer's place while only the copy is there; the height the chat had is set by the page, this is for when it isn't known. */
+.kept-room { flex-shrink: 0; height: 128px; }
+.s-pref-chat-copy-now { display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap; }
+.kept-line { position: sticky; top: 0; z-index: 4; display: flex; align-items: center; justify-content: center; gap: var(--s-2); padding: var(--s-1) var(--s-3); background: var(--bg); border-bottom: 1px solid var(--border); }
+/* A note of the copy under a message it holds, not the message's own words. */
+.kept-note { margin-top: var(--s-1); font-size: var(--fs-xs); color: var(--text-3); }
+.msg-quote.is-kept { cursor: default; pointer-events: none; }
+.p-settings .s-pref-chat-copy > span { text-wrap: balance; }
 .focus-strip {
   position: absolute; top: var(--s-2); left: 50%; transform: translateX(-50%); width: max-content;
   display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--s-2);

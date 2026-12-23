@@ -65,6 +65,7 @@ import { FirstRunCard, takeWizardRequest } from "./first-run.js";
 import { takeAgentRequest } from "./settings-request.js";
 // #1604: This device — the preview opt-in (one path: the app's confirm, then preview.js) and the tour, from the chat.
 import { setPreviewOptIn } from "./panel-chat.js";
+import { ChatCopyPref } from "./settings-chat-copy.js";
 import { startTour } from "./chat-tour.js";
 import "/assets/chat-strings.js";
 import { AppearanceSection } from "./settings-appearance.js";
@@ -743,6 +744,7 @@ export function DeviceSection() {
 
       <${DevicePrefs} labels=${true} fields=${["language", "density", "compactName"]} />
       ${P() ? html`<label class="check s-pref-preview"><span>${t("chat.previews")}</span><input id="pref-previews" class="s-ui-toggle" type="checkbox" checked=${on} onChange=${(e) => { const want = e.target.checked; setPreviewOptIn(want).then(setOn); }} /><small>${layoutText("previewsPersonalHint")}</small></label>` : null}
+      <${ChatCopyPref} />
     </section>
     <section class="card s-device s-local s-pref-help"><h3>${tn("prefsHelpGroup")}</h3>
       <div class="s-pref-help-row"><div><strong>${t("chat.tour")}</strong><p class="sub">${tn("prefsTourHint")}</p></div>
