@@ -241,18 +241,19 @@ export class HubAttachmentStore {
     if (ids.length > this.limits.files || new Set(ids).size !== ids.length) throw new HubProtocolError("invalid");
     const now = this.now(), rows = ids.map(id => db.prepare("SELECT * FROM hub_attachments WHERE id=?").get(id) as Row | undefined);
     if (rows.some(r => !r || r.direction !== "question" || r.state !== "pending" || r.room_id !== roomId || r.uploader !== uploader || (r.expires_at ?? 0) <= now)) throw new HubProtocolError("not-found");
-    const refs = rows.map(r => refOf(r!));
+    // M-5438: the clean name, which binding also saves, so a question's checksum, its file list and its Fleet all have the same one.
+    const refs = rows.map(r => ({ ...refOf(r!), name: shownFileName(r!.name) }));
     if (refs.reduce((n, r) => n + r.size, 0) > this.limits.messageBytes) throw new HubProtocolError("invalid");
     return refs;
   }
   bindQuestion(db: Database.Database, refs: readonly HubAttachmentRef[], messageId: string, fleetId: string): void {
-    const bind = db.prepare("UPDATE hub_attachments SET state='bound', message_id=?, fleet_id=?, position=?, expires_at=NULL WHERE id=? AND state='pending'");
-    refs.forEach((r, i) => { if (bind.run(messageId, fleetId, i, r.id).changes !== 1) throw new HubProtocolError("conflict"); });
+    const bind = db.prepare("UPDATE hub_attachments SET state='bound', name=?, message_id=?, fleet_id=?, position=?, expires_at=NULL WHERE id=? AND state='pending'");
+    refs.forEach((r, i) => { if (bind.run(r.name, messageId, fleetId, i, r.id).changes !== 1) throw new HubProtocolError("conflict"); });
   }
   /** M-3125: a person's files on a group-room post (no fleet: people chat in group rooms; agents get them through a room ask). */
   bindPost(db: Database.Database, refs: readonly HubAttachmentRef[], postId: string): void {
-    const bind = db.prepare("UPDATE hub_attachments SET state='bound', message_id=?, position=?, expires_at=NULL WHERE id=? AND state='pending'");
-    refs.forEach((r, i) => { if (bind.run(postId, i, r.id).changes !== 1) throw new HubProtocolError("conflict"); });
+    const bind = db.prepare("UPDATE hub_attachments SET state='bound', name=?, message_id=?, position=?, expires_at=NULL WHERE id=? AND state='pending'");
+    refs.forEach((r, i) => { if (bind.run(r.name, postId, i, r.id).changes !== 1) throw new HubProtocolError("conflict"); });
   }
   /** A message's files in one direction, in order. */
   forMessage(db: Database.Database, messageId: string, direction: "question" | "answer"): HubAttachmentRef[] {

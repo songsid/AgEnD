@@ -2,6 +2,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { createHash, randomUUID } from "node:crypto";
 import { s3bRig } from "./helpers/hub-s3b-rig.js";
+import { messageContentDigest } from "../src/hub/identity.js";
 import type { HubExposure, PersonKey } from "../src/hub/types.js";
 
 type Rig = Awaited<ReturnType<typeof s3bRig>>;
@@ -75,6 +76,18 @@ it("M-5438: a one-to-one download of a file stored under a name that reverses it
   rig.db.prepare("UPDATE hub_attachments SET name=? WHERE id=?").run("notes\u202Eexe.txt", f.id);
   const got = await rig.call(w.a, "GET", f.url); expect(got.status).toBe(200); expect(got.text).toBe("hello");
   expect(got.headers.get("content-disposition")).toBe("attachment; filename*=UTF-8''notesexe.txt");
+});
+
+it("M-5438: a one-to-one question sends such a stored name clean, under a checksum of the clean name; the same request again is the same question", async () => {
+  rig = await s3bRig({ attachments: true }); const w = await world(rig), room = w.rooms[0]!, f = (await w.upload(room, "notes.txt", "hello")).json.file;
+  rig.db.prepare("UPDATE hub_attachments SET name=? WHERE id=?").run("notes\u202Eexe.txt", f.id);
+  const body = { idempotencyKey: randomUUID(), text: "look", files: [f.id] }, path = `/hub/v1/rooms/${room}/messages`;
+  const asked = await rig.call(w.a, "POST", path, body); expect(asked.status).toBe(200);
+  await vi.waitFor(() => expect(rig!.sent.some(s => s.frame.type === "question")).toBe(true));
+  const { text, identity, attachments } = rig.sent.find(s => s.frame.type === "question")!.frame.payload as any;
+  expect(attachments.map((a: any) => a.name)).toEqual(["notesexe.txt"]);
+  expect(identity.contentDigest).toBe(messageContentDigest("question", text, { attachments }));   // what the Fleet checks
+  expect((await rig.call(w.a, "POST", path, body)).json.id).toBe(asked.json.id);
 });
 
 it("a file belongs to its room: another room of the same asker cannot serve or attach it", async () => {
