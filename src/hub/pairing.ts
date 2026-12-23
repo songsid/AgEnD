@@ -309,10 +309,12 @@ export class HubPairingService {
       }
     }
     this.check();
-    const event = { ...this.audit({ kind: "member" as const, fleetId: body.fleetId }, "pairing.claimed", randomUUID(), body.pairingId), result: "denied" as "allowed" | "denied" };
+    const event = { ...this.audit({ kind: "member" as const, fleetId: body.fleetId }, "pairing.claimed", randomUUID()), result: "denied" as "allowed" | "denied" };
     const write = () => this.options.store.mutate(event, (state, database) => {
       // Recheck after directory I/O: concurrent polling or claim consumption cannot bypass the durable budget.
       const p = state.pairings.find(matches), liveKey = p ? `claim:${p.id}` : "claim:invalid", limit = p ? 60 : 10;
+      // Only the live match can identify the audit target, even when authorization later denies the claim.
+      if (p) event.codeId = p.id;
       if (this.throttled(state, liveKey, limit)) throw new HubProtocolError("denied");
       if (!this.budget(state, liveKey, limit) || !p || !eligible || !owner || personKeyString(p.owner) !== personKeyString(owner)
         || p.fingerprint !== offered?.fingerprint) return null;
