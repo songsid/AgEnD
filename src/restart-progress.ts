@@ -236,7 +236,7 @@ export class RestartProgress {
       const sent = await adapter.sendText(
         target.chatId,
         `🔄 Fleet restarting — ${this.total} instances starting...`,
-        { threadId: target.threadId },
+        { threadId: target.threadId, editable: true },
       );
       this.messageId = sent.messageId;
       if (this.finished) return true;                             // ended while this was being posted (abandon)
@@ -514,7 +514,7 @@ export class RestartProgress {
     adapter = await this.waitForReadyAdapter(deadline);
     if (!adapter) return this.adapterNotReady(text);
     const sendAdapter = adapter;
-    const posting = this.dispatchTerminal(() => sendAdapter.sendText(target.chatId, text, { threadId: target.threadId }));
+    const posting = this.dispatchTerminal(() => sendAdapter.sendText(target.chatId, text, { threadId: target.threadId, editable: true }));
     const sent = await this.beforeDeadline(() => posting, deadline);
     if (sent.status === "fulfilled") {
       this.landedText = text;
@@ -675,7 +675,7 @@ export class RestartProgress {
   /** The background retry's new message: no message to edit, or its edit was refused. */
   private async postDeferred(state: DeferredTerminal, adapter: ChannelAdapter, target: RestartProgressTarget): Promise<void> {
     const fresh = state.text;
-    const posted = await this.deferredCall(() => adapter.sendText(target.chatId, fresh, { threadId: target.threadId }),
+    const posted = await this.deferredCall(() => adapter.sendText(target.chatId, fresh, { threadId: target.threadId, editable: true }),
       (ok, value, reason) => {
         if (ok && value) this.messageId = value.messageId;
         this.settleLate(state, fresh, ok, reason);

@@ -178,7 +178,7 @@ describe("#2175: the final update step lands on Telegram", () => {
     await expect(progress.finish(SUMMARY)).resolves.toBe(true);
     await vi.advanceTimersByTimeAsync(40_000);
     expect(sendText).toHaveBeenCalledTimes(1);
-    expect(sendText).toHaveBeenCalledWith("fleet", expect.stringContaining("✅ Update complete — v2.3.0-beta.10"), { threadId: "1" });
+    expect(sendText).toHaveBeenCalledWith("fleet", expect.stringContaining("✅ Update complete — v2.3.0-beta.10"), { threadId: "1", editable: true });
     expect(log.warn).toHaveBeenCalledWith(expect.objectContaining({ err: expect.any(Error) }), expect.stringMatching(/new message/));
     expect(progress.terminalDeferred).toBe(false);
   });
