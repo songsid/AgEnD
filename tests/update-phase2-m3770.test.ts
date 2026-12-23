@@ -101,7 +101,7 @@ describe("M-3770 2.5 wiring part 5 (Fable (c)): the service driven is the one ru
     const { readFileSync } = await import("node:fs");
     const cli = readFileSync(new URL("../src/cli.ts", import.meta.url), "utf8");
     const block = cli.slice(cli.indexOf("── M-3770 2.5: the update transaction (Phase 2)"), cli.indexOf("── #2264: the target release installs itself ──"));
-    expect(block).toMatch(/if \(!r\.ran\) \{\s*console\.log\(`  ℹ The update transaction can't run here \(\$\{r\.reason\}\); today's updater updates it\.`\);\s*\} else \{/);
+    expect(block).toMatch(/if \(!r\.ran && !r\.refused\) \{\s*console\.log\(`  ℹ The update transaction can't run here \(\$\{r\.reason\}\); today's updater updates it\.`\);\s*\} else \{/);
     expect(block).toMatch(/systemUnit: service\.system, root: \(process\.getuid\?\.\(\) \?\? 0\) === 0,/);
   });
 });

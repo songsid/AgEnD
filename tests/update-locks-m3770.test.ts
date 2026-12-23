@@ -287,6 +287,8 @@ describe("M-3770 2.1b: a missing home is leased, not skipped (Prism #4499)", () 
       import { takeSharedLease } from ${JSON.stringify(join(process.cwd(), "src", "state-lease.ts"))};
       const r = takeSharedLease(${JSON.stringify(h)}, "schedule");
       if (!r.ok) { console.error(r.reason); process.exit(2); }
+      // Released at exit, as the CLI does: a lease nothing refers to is closed by garbage collection, and its lock with it.
+      process.once("exit", () => r.lease.release());
       process.stdout.write("held\\n"); process.stdin.resume(); process.stdin.on("end", () => process.exit(0));`], { stdio: ["pipe", "pipe", "inherit"] });
     await new Promise<void>((resolve, reject) => { child.stdout!.once("data", () => resolve()); child.once("exit", c => reject(new Error(`child exited ${c}`))); });
     expect(statSync(h).mode & 0o777).toBe(0o700);
