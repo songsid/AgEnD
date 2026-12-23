@@ -281,4 +281,5 @@ export function notesBlock(notes: readonly SubTopicNote[]): string {
 export const SUB_TOPIC_INHERITED_KEYS = [
   "backend", "cli_adapter", "kiro_ui", "agent_mode", "model", "effort", "model_failover", "backend_options",
   "systemPrompt", "tool_set", "mcp_servers", "only_agend_connectors", "skipPermissions", "lightweight", "workflow",
+  "cpu_priority",   // M-5434: a child of an agent switched to "normal" is not lowered either
 ] as const satisfies readonly (keyof InstanceConfig)[];

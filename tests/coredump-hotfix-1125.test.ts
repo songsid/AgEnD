@@ -103,7 +103,7 @@ describe("(b) every AgEnD CLI launch sets its own filter — even in a tmux serv
 
   it.skipIf(!existsSync(cli))("the daemon puts it in front of every launch command (built daemon.js)", () => {
     const daemon = readFileSync(join(process.cwd(), "dist", "daemon.js"), "utf8");
-    expect(daemon).toMatch(/const cmd = coredumpFilterLaunchPrefix\(\) \+ `\$\{envPrefix\} ` \+ this\.backend\.buildCommand\(launchConfig\);/);
+    expect(daemon).toMatch(/const cmd = coredumpFilterLaunchPrefix\(\) \+ agentPriorityLaunchPrefix\(this\.config\.cpu_priority\) \+ `\$\{envPrefix\} ` \+ this\.backend\.buildCommand\(launchConfig\);/);
   });
 
   // A server that already existed with the default (0x33) filter — the
