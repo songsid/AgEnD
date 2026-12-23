@@ -361,8 +361,9 @@ describe("typing it", () => {
     expect(next.admitWorkingRecovery(next.workingRecovery.get("worker")!, "again")).toBe(false);
   });
   // The real judge on real-shaped screens: the CLI draws the submit only a moment after the Enter.
-  const late = async (backendName: string, backend: Record<string, unknown>, frames: (looks: number) => string) => {
-    const f = writer(backendName, backend, "READY"); delete f.d.confirmSubmitted; let entered = false, looks = 0;
+  let f2: any;
+  const late = async (backendName: string, backend: Record<string, unknown>, frames: (looks: number) => string, made?: (f: any) => void) => {
+    const f = writer(backendName, backend, "READY"); delete f.d.confirmSubmitted; made?.(f); let entered = false, looks = 0;
     f.d.tmux.sendSpecialKey = vi.fn(async () => { entered = true; return true; });
     f.d.tmux.capturePane = vi.fn(async () => entered ? frames(looks++) : "\u203a \nREADY");
     const p = f.d.deliverWorkingRecovery("continue", f.row, () => true); await vi.advanceTimersByTimeAsync(6_000); await p;
@@ -381,6 +382,13 @@ describe("typing it", () => {
     const f = await late("grok", { readInputRow: () => ({ text: "", collapsedPastes: 0 }) }, () => "\u203a \nREADY");
     expect(f.outbox.get(f.row.deliveryId)?.state).toBe("uncertain"); expect(f.d.tmux.sendSpecialKey).toHaveBeenCalledOnce();
     expect(f.d.getWorkingStateObservation().recoveryDeliveryId).toBeUndefined();
+  });
+  it.each([0, 2])("a screen read while the launch was being replaced proves nothing (look %i)", async at => {
+    const f = await late("grok", { readInputRow: () => ({ text: "", collapsedPastes: 0 }) }, n => {
+      if (n < at) return "\u203a \nREADY";
+      f2.d.deliveryEpoch++; return "\u203a continue\nworking on it\n\u203a \nREADY";
+    }, x => { f2 = x; });
+    expect(f.outbox.get(f.row.deliveryId)?.state).toBe("uncertain"); expect(f.d.getWorkingStateObservation().recoveryDeliveryId).toBeUndefined();
   });
   it("stops looking, and proves nothing, once the agent is another launch", async () => {
     let f: any; f = writer("grok", { readInputRow: () => ({ text: "", collapsedPastes: 0 }) }, "READY"); let looks = 0;
