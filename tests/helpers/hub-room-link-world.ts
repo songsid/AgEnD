@@ -22,6 +22,7 @@ import { hubLinkCapabilities } from "../../src/hub/compose/server.js";
 import { memberLinkCapabilities } from "../../src/hub/compose/member.js";
 import { HubMemberFiles } from "../../src/hub/member/attachments.js";
 import { HubRoomAskAdapter, migrateRoomAsks, type RoomAskLink } from "../../src/hub/member/room-ask.js";
+import { HubRoomPostAdapter, type RoomPostLink } from "../../src/hub/member/room-post.js";
 import type { HubRepresentativeDelivery } from "../../src/hub/representative.js";
 import type { HubDirectory, HubTx, PersonKey } from "../../src/hub/types.js";
 
@@ -84,11 +85,15 @@ export async function roomLinkWorld(opts: { ports: { next(): Promise<number>; cl
   await claimHubPairing({ home: memberHome, hubId: identity.hubId, approvedFingerprint: pending.fingerprint, expectedProfileDigest: null, current: () => enabled });
 
   const exposureId = randomUUID(), asks = new Database(":memory:"); cleanup.push(() => { asks.close(); }); migrateRoomAsks(asks);
+  const files = new HubMemberFiles({ stateDir: opts.stateDir, inboxDir: () => opts.inboxDir, scratchDir: () => join(root, "scratch") });
   const adapter = new HubRoomAskAdapter({ db: asks, bindingKey: "scratch-binding", encryptionKey: randomBytes(32), current: () => enabled, locale: "en",
     localExposure: id => id === exposureId ? { agent: opts.agent, consentId: "scratch-consent", revision: 1, token: "life-1" } : null,
-    files: new HubMemberFiles({ stateDir: opts.stateDir, inboxDir: () => opts.inboxDir, scratchDir: () => join(root, "scratch") }), deliver: opts.deliver });
+    files, deliver: opts.deliver });
   cleanup.push(() => adapter.close());
-  let source: RoomAskLink | null = null, features: ReadonlySet<string> = new Set();
+  const postDb = new Database(":memory:"); cleanup.push(() => { postDb.close(); });
+  const posts = new HubRoomPostAdapter({ db: postDb, binding: "scratch-binding", encryptionKey: randomBytes(32), current: () => enabled, files,
+    local: agent => agent === opts.agent ? { exposureId, revision: 1, consentId: "scratch-consent", token: "life-1" } : null });
+  let source: RoomAskLink | null = null, postLink: RoomPostLink | null = null, features: ReadonlySet<string> = new Set();
   const member = new HubMemberClient({ home: memberHome, hubId: identity.hubId, memberOrigin, current: () => enabled, hold: () => {}, random: () => 0,
     capabilities: memberLinkCapabilities({ updates: true, askerIdentity: false, roomAsk: true, roomPost: true }),
     reconcile: async l => {
@@ -97,7 +102,13 @@ export async function roomLinkWorld(opts: { ports: { next(): Promise<number>; cl
         sendAnswer: payload => l.send({ v: 1, type: "room.answer", requestId: randomUUID(), linkEpoch: l.linkEpoch, payload }),
         fetchFile: async (id, offset) => { const r = await l.exchange({ v: 1, type: "attachment.get", requestId: randomUUID(), linkEpoch: l.linkEpoch, payload: { id, offset } }, "attachment.chunk");
           if (r.type !== "attachment.chunk") throw new Error("not a chunk"); return r.payload; } };
+      const putFile: NonNullable<RoomPostLink["putFile"]> = async chunk => { await l.exchange({ v: 1, type: "attachment.put", requestId: randomUUID(), linkEpoch: l.linkEpoch, payload: chunk }, "attachment.ack"); };
+      source.putFile = putFile;
       adapter.connected(source);
+      postLink = { features: l.features, current: () => l.current(), putFile,
+        list: async id => ((await l.exchange({ v: 1, type: "room.list", requestId: randomUUID(), linkEpoch: l.linkEpoch, payload: { exposureId: id } }, "room.list-result")) as { payload: Awaited<ReturnType<RoomPostLink["list"]>> }).payload,
+        post: async payload => ((await l.exchange({ v: 1, type: "room.post", requestId: randomUUID(), linkEpoch: l.linkEpoch, payload }, "room.post-result")) as { payload: Awaited<ReturnType<RoomPostLink["post"]>> }).payload };
+      posts.connected(postLink);
       await l.send({ v: 1, type: "exposure.snapshot", requestId: randomUUID(), linkEpoch: l.linkEpoch, payload: { revision: 1, exposures: [{ id: exposureId, fleetId: l.profile.fleetId, owner: people.get("olivia")!,
         displayName: "Notes", revision: 1, state: "published", dataViewId: "agent", allowedTools: [], policyDigest: "b".repeat(64) }] } });
       await l.exchange({ v: 1, type: "reconcile", requestId: randomUUID(), linkEpoch: l.linkEpoch, payload: { afterReceiptSequence: 0, messages: [] } }, "reconcile");
@@ -114,5 +125,5 @@ export async function roomLinkWorld(opts: { ports: { next(): Promise<number>; cl
   const post = async (who: Browser, text: string, more: { files?: string[]; replyTo?: string; ask?: boolean } = {}) => (await who("POST", `/hub/v1/rooms/${roomId}/messages`,
     { text, files: more.files ?? [], mentions: more.ask ? [exposureId] : [], idempotencyKey: randomUUID(), ...(more.replyTo ? { replyTo: more.replyTo } : {}) })).id as string;
   const messages = async () => (await alex("GET", `/hub/v1/rooms/${roomId}/messages`)).messages as { id: string; text: string; author: { kind: string } }[];
-  return { adapter, alex, bea, close, features: () => features, messages, post, reads, roomId, upload };
+  return { adapter, posts, postLink: () => postLink!, exposureId, alex, bea, close, features: () => features, messages, post, reads, roomId, upload };
 }
