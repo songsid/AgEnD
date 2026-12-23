@@ -1,11 +1,12 @@
 /** #5845 part 2: a Hub room takes a file of any type, both ways, over the real Hub link. What the Hub doesn't show itself is only ever a download. */
 import { randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { hubListenerPorts } from "./helpers/hub-listener-ports.js";
 import { roomLinkWorld, sha256 } from "./helpers/hub-room-link-world.js";
 import { page } from "./helpers/app-harness.js";
+import { HubMemberFiles } from "../src/hub/member/attachments.js";
 import type { HubRepresentativeDelivery } from "../src/hub/representative.js";
 
 const CAP = "any-file-v1", cleanup: (() => Promise<void> | void)[] = [];
@@ -59,6 +60,26 @@ it("a name can't hide its real type: characters that reverse the text are taken 
   expect(await w.posts.post({ agent: "notes", current: () => true }, { room: w.roomId, text: "and this", files: [w.file(`2${trick}`, "MZ"), w.file("\u2067報告.zip", "PK")], operationId: randomUUID() })).toMatchObject({ ok: true });
   expect((await w.messages()).flatMap(m => m.files ?? []).map(f => f.name)).toEqual(["invoicegpj.exe", "2invoicegpj.exe", "報告.zip"]);
   await expect(w.upload(w.alex, "\u202E.exe", Buffer.from("MZ"))).rejects.toThrow("400");   // nothing but a hidden name is left
+}, 60_000);
+
+it("M-5438: an older Fleet's answer and post under such a name still arrive, without those characters; so do names stored before the update", async () => {
+  // As a Fleet before #5862 sends it: the file's own name, untouched.
+  const prepare = HubMemberFiles.prototype.prepare, spy = vi.spyOn(HubMemberFiles.prototype, "prepare");
+  spy.mockImplementation(async function (this: HubMemberFiles, agent, paths, anyType) {
+    return (await prepare.call(this, agent, paths, anyType)).map((f, i) => ({ ...f, ref: { ...f.ref, name: basename(paths[i]!) } })); });
+  cleanup.push(() => spy.mockRestore());
+  const w = await world({ fleet: CAP }), agentFiles = async () => (await w.messages()).flatMap(m => m.author.kind === "agent" ? m.files ?? [] : []);
+  await w.post(w.alex, "@Notes the notes please", { ask: true });
+  await vi.waitFor(() => expect(w.inputs).toHaveLength(1), { timeout: 20_000 });
+  expect(await w.adapter.report({ caller: "notes", correlationId: w.inputs[0]!.correlationId, text: "Here", extras: { files: [w.file("notes\u202Eexe.txt", "a")] } })).toMatchObject({ ok: true });
+  await vi.waitFor(async () => expect((await agentFiles()).map(f => f.name)).toEqual(["notesexe.txt"]), { timeout: 20_000 });
+  expect(await w.posts.post({ agent: "notes", current: () => true }, { room: w.roomId, text: "one more", files: [w.file("\u2067plan.md", "b")], operationId: randomUUID() })).toMatchObject({ ok: true });
+  expect((await agentFiles()).map(f => f.name)).toEqual(["notesexe.txt", "plan.md"]);
+  expect((w.db.prepare("SELECT name FROM hub_attachments ORDER BY name").all() as { name: string }[]).map(r => r.name)).toEqual(["notesexe.txt", "plan.md"]);
+  // A row from before the Hub's update still has its old name: neither the page nor the download shows it.
+  w.db.prepare("UPDATE hub_attachments SET name=? WHERE name=?").run("notes\u202Eexe.txt", "notesexe.txt");
+  const [old] = await agentFiles(); expect(old!.name).toBe("notesexe.txt");
+  const got = await w.alex("GET", old!.url); expect(got.status).toBe(200); expect(got.disposition).toMatch(/filename\*=UTF-8''notesexe\.txt$/);
 }, 60_000);
 
 it("an older Hub: the agent's answer with another type is refused with the reason, before anything is sent", async () => {
