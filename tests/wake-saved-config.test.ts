@@ -15,11 +15,12 @@ import { writePausedMarker, clearPausedMarker, hasPausedMarker, readPausedAt, re
 
 const rigs: Array<{ dir: string; fm: any }> = [];
 afterEach(async () => {
-  for (const { dir, fm } of rigs.splice(0)) {
-    fm.memoryPressure?.stop(); fm.spawnGate.shutdown(); fm.stormWindow.shutdown();
-    await removeFleetDir(dir, fm);
-  }
-  vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllEnvs();
+  try {
+    for (const { dir, fm } of rigs.splice(0)) {
+      fm.memoryPressure?.stop(); fm.spawnGate.shutdown(); fm.stormWindow.shutdown();
+      await removeFleetDir(dir, fm);
+    }
+  } finally { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllEnvs(); }   // also when a removal fails: the next test must not meet these stand-ins
 });
 
 async function rig() {
@@ -44,6 +45,9 @@ async function rig() {
   const fm = new FleetManager(dir) as any; rigs.push({ dir, fm }); fm.loadConfig(path);
   fm.startCliEnvProbeWorker = () => ({ promise: Promise.resolve(null), stopped: Promise.resolve(), terminate() {} });
   vi.spyOn(fm, "connectIpcToInstance").mockResolvedValue(undefined);
+  // M-5418: a single start also begins monitoring this computer. Its worker thread saves host-monitoring.sqlite.incidents
+  // in `dir` at any later moment (the removal then failed with ENOTEMPTY now and then), and on WSL it asks powershell.exe.
+  vi.spyOn(fm, "startHostMonitoringRuntime").mockImplementation(() => {});
   const launch = (daemon: any) => {
     daemon.backend.binaryPath = helper;
     const config = daemon.buildBackendConfig();

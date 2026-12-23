@@ -22,8 +22,9 @@ export async function settleFleetWrites(...fleets: unknown[]): Promise<void> {
 }
 
 /**
- * For a synchronous teardown that does not hold the fleet: retry ENOTEMPTY. Enough on its own, because the writer never
- * creates directories: a tmp file that lands mid-removal is taken on the retry, and one that comes after it fails.
+ * For a synchronous teardown that does not hold the fleet: retry ENOTEMPTY. It covers one late file only: Node empties the
+ * dir once more and then just repeats the rmdir, so a writer that is still at work (another thread) fails all the retries
+ * (M-5418). Such a writer has to be stopped, or never started, by the test.
  */
 export function removeScratchDirSync(dir: string): void {
   rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
