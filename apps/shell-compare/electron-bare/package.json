@@ -1,0 +1,13 @@
+{
+  "name": "agend-shell-electron-bare",
+  "version": "0.0.1",
+  "private": true,
+  "description": "S-449: a bare Electron window with AgEnD's dashboard, for a size and memory comparison",
+  "main": "main.cjs",
+  "scripts": { "ready": "node -e \"require('node:fs').copyFileSync('../ready.js','ready.js')\"", "pack": "npm run ready && electron-builder --win nsis --x64 --publish never" },
+  "devDependencies": { "electron": "45.8.2", "electron-builder": "26.18.0" },
+  "build": {
+    "appId": "test.agend.shell.electron", "productName": "AgEnD shell comparison (Electron)", "files": ["main.cjs", "ready.js"],
+    "electronLanguages": ["en-US", "zh-TW"], "win": { "icon": "icon.ico" }, "nsis": { "oneClick": true, "perMachine": false }
+  }
+}

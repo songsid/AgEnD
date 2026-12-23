@@ -1,0 +1,53 @@
+# AgEnD 3.0 prototype (M-5204, S-449): Electron or Tauri? Builds small shells with the same dashboard and measures them on
+# one Windows machine. Only for pushes to exp/agend3-compare. Nothing is published; the installers are only weighed.
+name: Shell comparison
+
+on:
+  push:
+    branches: [exp/agend3-compare]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: shell-compare-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compare:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Keep line endings as committed
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+      - name: Build AgEnD
+        run: npm ci --ignore-scripts && npm run build --script-shell bash
+      - name: Tests of the measuring script
+        run: node --test apps/shell-compare/measure.test.mjs
+      - name: Build the bare Electron window and its installer
+        working-directory: apps/shell-compare/electron-bare
+        run: npm ci --ignore-scripts && npm run ready && npx --no-install electron-builder --win nsis --x64 --publish never
+      - name: Build the Tauri shell and its installer
+        working-directory: apps/shell-compare/tauri
+        run: |
+          rustc --version
+          npx --yes @tauri-apps/cli@2.13.1 build --bundles nsis -- --locked
+      - name: Measure
+        env:
+          OUT: ${{ runner.temp }}/shell-compare
+        run: node apps/shell-compare/run-on-ci.mjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: shell-comparison
+          path: ${{ runner.temp }}/shell-compare
+          retention-days: 7
