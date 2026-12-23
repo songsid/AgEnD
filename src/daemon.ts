@@ -14245,7 +14245,9 @@ export class Daemon extends EventEmitter {
 
         // "unproven": nothing of ours is on screen — the paste itself was lost,
         // so pasting it again cannot duplicate anything.
+        verdict.steps?.mark("ready");
         const repasted = await this.tmux!.pasteBuffer(formatted);
+        if (repasted) verdict.steps?.pasted(false);
         if (!repasted) {
           this.logger.error({
             tmuxError: this.tmux!.getLastPasteError?.() ?? "unknown tmux paste failure",
@@ -14257,6 +14259,7 @@ export class Daemon extends EventEmitter {
         if (!(await this.sendDeliveryEnter("native-queue-idle-redelivery", handOffOwner, undefined, undefined, boxIsThisPaste))) {
           return this.failDelivery(verdict, status, "native-queue-redelivery", "tmux-send-keys-failed");
         }
+        verdict.steps?.mark("enter");
         if (windowId && this.controlClient) {
           if (await this.confirmAfterEnter(windowId, retryAt, signature, pasteBaseline, "native-queue-idle-redelivery-retry")) {
             if (status) this.emit("message_confirmed", status); // ✅

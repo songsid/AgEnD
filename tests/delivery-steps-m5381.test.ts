@@ -1,9 +1,10 @@
 /** M-5381: the times of a person's message through its delivery — one log line, whatever happened to it, and never a word of the message. */
 import { EventEmitter } from "node:events";
 import { describe, expect, it, vi } from "vitest";
-import { DeliveryStepLog, MAX_DELIVERIES_TIMED } from "../src/delivery-steps.js";
+import { DeliveryStepLog, MAX_DELIVERIES_TIMED, PHASES, PROOFS } from "../src/delivery-steps.js";
 import { CONSUMED_WATCH, ConsumedWatch, entryTime } from "../src/delivery-consumed-watch.js";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { transcriptDeltaMarkerKind } from "../src/delivery-reconciliation.js";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -33,7 +34,9 @@ describe("M-5381: one line per delivery", () => {
   it("a paste done again starts its steps again and is counted", () => {
     const r = rig(), t = r.log.begin(key, { source: "discord" })!;
     t.mark("turn"); r.clock.ms = 10; t.mark("ready"); t.pasted(false); r.clock.ms = 2010; t.mark("ready"); r.clock.ms = 2030; t.pasted(false); r.emitter.emit("message_confirmed", key);
-    expect(r.read()[0]).toMatchObject({ turn: "0", ready: "2010", pasted: "2030", pastes: "2" }); expect(r.read()[0]).not.toHaveProperty("recorded");
+    expect(r.read()[0]).toMatchObject({ turn: "0", ready: "2010", pasted: "2030", pastes: "2" });
+    const again = r.log.begin(key, { source: "web" })!; r.clock.ms = 3_000; again.mark("ready"); again.pasted(true); r.emitter.emit("message_delivered", key); r.clock.ms = 9_000; again.mark("ready"); again.pasted(false); again.mark("enter"); r.emitter.emit("message_confirmed", key);
+    expect(r.read()[1]).toMatchObject({ busy: "0", ready: "6970", enter: "6970", sent: "970", pastes: "2" });           // ✓ was shown once, after the first paste expect(r.read()[0]).not.toHaveProperty("recorded");
   });
   it("failed, cancelled, never taken and stopped: the steps reached, and why it ended", () => {
     const r = rig(), ends: Array<[() => void, string]> = [
@@ -57,7 +60,18 @@ describe("M-5381: one line per delivery", () => {
   it("writes nothing that came from outside: no ids, and a reason that is not AgEnD's own word is 'other'", () => {
     const r = rig("hub 分析"); r.log.begin({ chatId: "chat-secret", messageId: "msg-secret" }, { source: "we b\nx=1" });
     r.emitter.emit("message_failed", { chatId: "chat-secret", messageId: "msg-secret", phase: "write", proof: "could not open /home/a/secret file" });
-    expect(r.lines[0]).not.toMatch(/secret|\n/); expect(r.read()[0]).toMatchObject({ agent: "hub_分析", source: "other", outcome: "failed:write:other" });
+    expect(r.lines[0]).not.toMatch(/secret|\n/); expect(r.read()[0]).toMatchObject({ agent: "hub_分析", source: "other", outcome: "failed:other:other" });
+  });
+  it("a single word that is spelled like one of AgEnD's own is still 'other'", () => {
+    const r = rig(), fail = (phase: unknown, proof: unknown) => { r.log.begin(key, { source: "private-source" }); r.emitter.emit("message_failed", { ...key, phase, proof }); return r.read().at(-1)!; };
+    expect(fail("paste", "private-file.txt")).toMatchObject({ source: "other", outcome: "failed:paste:other" }); expect(fail("project-x", "stale").outcome).toBe("failed:other:stale");
+    expect(fail("not-written", "readiness:timeout-before-write").outcome).toBe("failed:readiness:timeout-before-write"); expect(fail("not-written", "readiness:a:b").outcome).toBe("failed:readiness:other"); expect(fail("not-written", "wake-failed").outcome).toBe("failed:not-written:wake-failed");
+    r.log.begin(key, { source: "web" }); r.emitter.emit("human_handoffs_unsettled", { reason: "customer-name", messages: [key] }); expect(r.read().at(-1)!.outcome).toBe("other");
+    const lines: string[] = [], odd = new DeliveryStepLog(new EventEmitter(), { agent: "a", cli: () => "my-tool", log: (l) => { lines.push(l); } }); odd.begin(key, { source: "web" }); odd.stop(); expect(lines[0]).toContain(" cli=other ");
+  });
+  it("knows every phase and proof daemon.ts reports in so many words", () => {
+    const src = readFileSync("src/daemon.ts", "utf8"), said = [...src.matchAll(/failDelivery\(verdict, status, "([a-z-]+)"(?:, "([a-z-]+)")?/g)]; expect(said.length).toBeGreaterThan(30);
+    expect(said.map((m) => m[1]!).filter((p) => !PHASES.has(p))).toEqual([]); expect(said.flatMap((m) => (m[2] ? [m[2]] : [])).filter((p) => !PROOFS.has(p))).toEqual([]);
   });
   it("an error in the timing or the log reaches nobody", () => {
     const emitter = new EventEmitter(), bad = () => { throw new Error("no clock"); };
@@ -69,10 +83,23 @@ describe("M-5381: one line per delivery", () => {
 
 describe("M-5381: when the CLI took it, from its own transcript", () => {
   const marker = "[agend-human-id:hmsg-1]", line = (o: object) => JSON.stringify(o) + "\n";
-  it("the last entry that holds the marker, and nothing where there is no time to read", () => {
-    const queued = line({ type: "queue-operation", operation: "enqueue", content: `${marker} hi`, timestamp: "2026-12-24T01:00:01.000Z" }), took = line({ type: "user", message: { content: `${marker} hi` }, timestamp: "2026-12-24T01:00:09.500Z" });
-    expect(entryTime(queued + took + line({ type: "assistant", timestamp: "2026-12-24T01:00:11.000Z" }), marker)).toBe(Date.parse("2026-12-24T01:00:09.500Z"));
-    expect([entryTime(line({ type: "user" }), marker), entryTime(`${marker} not json\n`, marker), entryTime(line({ m: marker, timestamp: "soon" }), marker)]).toEqual([null, null, null]);
+  const proves = (l: string) => transcriptDeltaMarkerKind(l, "claude-code", marker) === "user";
+  const took = line({ type: "user", message: { role: "user", content: `${marker} hi` }, timestamp: "2026-12-24T01:00:09.500Z" }), AT = Date.parse("2026-12-24T01:00:09.500Z");
+  it("the entry that proves it: not the note of queueing it before, nor the agent quoting the marker after", () => {
+    const queued = line({ type: "queue-operation", operation: "enqueue", content: `${marker} hi`, timestamp: "2026-12-24T01:00:01.000Z" });
+    const quote = line({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: `You sent ${marker} hi` }] }, timestamp: "2026-12-24T01:00:30.000Z" });
+    expect(entryTime(queued + took + quote, marker, proves)).toBe(AT);
+  });
+  it("nothing where it can't be told: no proof, no time, not an entry, or two that prove it at different times", () => {
+    expect([entryTime(line({ type: "assistant", text: marker, timestamp: "2026-12-24T01:00:30.000Z" }), marker, proves), entryTime(took.replace("2026-12-24T01:00:09.500Z", "soon"), marker, proves), entryTime(`${marker} not json\n`, marker, () => true),
+      entryTime(took + took.replace("09.500Z", "10.500Z"), marker, proves)]).toEqual([null, null, null, null]); expect(entryTime(took + took, marker, proves)).toBe(AT);
+  });
+  it("a teller that throws takes nothing away: 'consumed' still comes, once, and the watch ends as proven", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "m5381-")), path = join(dir, "t.jsonl"), consumed = vi.fn(), ended = vi.fn();
+    try {
+      writeFileSync(path, took); const watch = new ConsumedWatch({ deliveryId: "x", attemptNo: 0, backend: "claude-code", path, offset: 0, marker, current: () => true, takenAt: () => { throw new Error("no clock"); }, consumed }, ended);
+      await watch.look(); await watch.look(); expect(consumed.mock.calls).toEqual([["turn", "transcript-consumed:user-entry"]]); expect(ended.mock.calls).toEqual([["consumed"]]);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
   });
   it("the watch tells it just before it says 'consumed', which is as it was", async () => {
     const dir = mkdtempSync(join(tmpdir(), "m5381-")), path = join(dir, "t.jsonl"), calls: unknown[][] = [];

@@ -200,7 +200,7 @@ export class ConsumedWatch {
       this.offset += chunk.length;
       const found = measureSyncWork("consumedWatch.scan", () => this.scan(chunk));
       if (found) {
-        if (this.writtenAt !== null) this.target.takenAt?.(this.writtenAt);
+        if (this.writtenAt !== null) { try { this.target.takenAt?.(this.writtenAt); } catch { /* told, not needed: the proof below stands */ } }
         this.target.consumed(found.via, found.evidence);
         return this.end("consumed");
       }
@@ -247,7 +247,9 @@ export class ConsumedWatch {
           : transcriptDeltaDeliveryMarker(text, this.target.backend, this.target.deliveryId);
         if (kind === "user") found = { via: "turn", evidence: "transcript-consumed:user-entry" };
         else if (kind === "absorbed") found = { via: "mid_turn", evidence: "transcript-consumed:absorbed-mid-turn" };
-        if (found && this.target.takenAt) this.writtenAt = entryTime(text, this.target.marker ?? `[agend-delivery-id:${this.target.deliveryId}]`);
+        // Asked of each entry by itself, the judge names the one it accepted (it reads entry by entry too).
+        const { marker, backend, wire } = this.target;
+        if (found && this.target.takenAt && marker) this.writtenAt = entryTime(text, marker, (line) => transcriptDeltaMarkerKind(line, backend, marker, wire) === kind);
       }
     }
     if (this.carry.length > CONSUMED_WATCH.maxLineBytes) {
@@ -259,16 +261,19 @@ export class ConsumedWatch {
 }
 
 /**
- * M-5381: the time of the last entry in `text` that holds `marker` (a CLI notes a message when it queues it, and again when it takes it), or null.
- * Read only after the judgement above, which it does not change.
+ * M-5381: the time beside the entry in `text` that `proves` the message was taken, or null: no such entry, no time in it, or more than one with different
+ * times. Another entry that only quotes the marker (the agent repeating it) is never the one. Read after the judgement above, which it does not change.
  */
-export function entryTime(text: string, marker: string): number | null {
+export function entryTime(text: string, marker: string, proves: (line: string) => boolean): number | null {
   try {
-    const at = text.lastIndexOf(marker);
-    if (at < 0) return null;
-    const end = text.indexOf("\n", at), line = text.slice(text.lastIndexOf("\n", at) + 1, end < 0 ? undefined : end);
-    const ms = Date.parse((JSON.parse(line) as { timestamp?: string }).timestamp ?? "");
-    return Number.isFinite(ms) ? ms : null;
+    let found: number | null = null;
+    for (const line of text.split("\n")) {
+      if (!line.includes(marker) || !proves(line)) continue;
+      const ms = Date.parse((JSON.parse(line) as { timestamp?: string }).timestamp ?? "");
+      if (!Number.isFinite(ms) || (found !== null && found !== ms)) return null;
+      found = ms;
+    }
+    return found;
   } catch { return null; }
 }
 
