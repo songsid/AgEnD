@@ -38,6 +38,7 @@ import {
   SELECTION_MENU_EXPIRY,
   type SelectionMenuPrefix,
 } from "./prompts/registry.js";
+import { loweredFleetWarning } from "./agent-priority.js";
 import { SOUL_AFTER_COMPACT_NOTICE, compactionVisible, soulMemoryKept } from "./soul-after-compact.js";
 import { subTopicOf, SUB_TOPIC_CREATE_REFUSAL, SUB_TOPIC_DEPTH_REFUSAL, SUB_TOPIC_NOTES_CARRY, SUB_TOPIC_REFUSED_TOOLS } from "./sub-topic.js";
 import { answerProposal, sendProposal, settleProposal, PROPOSAL_PREFIX, type ProposalRoute } from "./sub-topic-proposal-discord.js";
@@ -656,6 +657,7 @@ import { GuestLoginCodes, WebLoginCodes, LOGIN_CODE_TTL_MS } from "./web-login.j
 import { listOptions, scheduleListAnswer, taskListAnswer, taskTitle } from "./agent-list-output.js";
 import { decisionListAnswer } from "./decision-list.js";
 import { CodeRequestLimiter, ReturningDevices, type ReturningDevice } from "./web-returning-device.js";
+import { ChatCopyKeys } from "./web-chat-copy.js";
 import { hubInitializationSession } from "./authority/hub-initialization.js";
 import { companyJoinSession } from "./authority/company-join.js";
 import { allowedHostNames, applyWebSecurityHeaders, hostnameOf, isHostAllowed, LOOPBACK_HOST_NAMES, WEB_HOST_REJECTED_MESSAGE } from "./web-host-guard.js";
@@ -2799,11 +2801,14 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         episode.snapshot.managerBootId === this.managerBootId && episode.snapshot.reason !== "before_stop" ? "unknown_interruption" : this.workingRecoveryCause, advisory), advisory),
       log: (episode, outcome, reason, sessions) => {
         const requestedAction = this.workingRecoveryCause === "unknown_interruption" ? null : this.workingRecoveryCause;
+        // A request alone does not prove how an agent ended. The record an earlier run wrote as it stopped the agent does (M-5442).
+        const observedCause = episode.snapshot.reason === "before_stop" && episode.snapshot.managerBootId !== this.managerBootId
+          ? this.workingRecoveryCause : "unknown_interruption";
         this.logger.info({ name: episode.instance, episode: episode.key, outcome, reason, ...sessions,
-          observedCause: "unknown_interruption", requestedAction }, "Interrupted work recovery decision");
+          observedCause, requestedAction }, "Interrupted work recovery decision");
         this.eventLog?.insert(episode.instance, "working_state", {
-          message: `Interrupted work: ${outcome} (${reason}); observed cause unknown_interruption${requestedAction ? `; prior requested action ${requestedAction}` : ""}.`,
-          reason, outcome, ...sessions, observedCause: "unknown_interruption", requestedAction });
+          message: `Interrupted work: ${outcome} (${reason}); observed cause ${observedCause}${requestedAction && requestedAction !== observedCause ? `; prior requested action ${requestedAction}` : ""}.`,
+          reason, outcome, ...sessions, observedCause, requestedAction });
       },
     });
     if (this.workingRecoveryTimer) clearInterval(this.workingRecoveryTimer);
@@ -8383,6 +8388,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private readonly guestAccountRevokes = new Map<string, number>();
   /** #1570: browsers that may ask the sign-in page for a fresh code, and how often they may. */
   private returningDevices: ReturningDevices | null = null;
+  /** M-5444: the key of the chat copies browsers may keep (web-api). */
+  chatCopy: ChatCopyKeys | null = null;
   private readonly codeRequestLimiter = new CodeRequestLimiter();
   /** #1920 step 4b: guests' device code requests, limited apart — guests never use up the admins' fleet-wide budget. */
   private readonly guestCodeRequestLimiter = new CodeRequestLimiter();
@@ -11801,6 +11808,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (peopleBefore) { this.personRemoval?.configChanged(peopleBefore, loaded); this.testRoomSwitchesChanged(); }   // #4567: an edited fleet.yaml too
     this.warnAboutRemovedLoginMode(loaded);
     this.enforceGuestSwitch();
+    this.enforceChatCopySwitch();
     this.observeWebAuthority();                      // #2453 review: a reload's web-authority switches are seen at once
     this.observeRuntimeSwitches();                   // M-2255: so are the Windows runtimes' switches
     this.observeHubSwitches();                       // S-51: and the Hub's (no-op until the fleet has started)
@@ -16658,6 +16666,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       this.returningDevices = new ReturningDevices({ dataDir: this.dataDir, onWarn: message => this.logger.warn(message) });
       this.enforceGuestSwitch();                     // #1920: guests' devices too, if guests went off while down
     }
+    if (!this.chatCopy) {
+      this.chatCopy = new ChatCopyKeys({ dataDir: this.dataDir, onWarn: message => this.logger.warn(message) });
+      this.enforceChatCopySwitch();                  // turned off while the fleet was down
+    }
     if (!this.webLoginCodes) {
       this.webLoginCodes = new WebLoginCodes({
         onEvent: event => {
@@ -17346,6 +17358,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     this.guestRevokes++;                              // and every guest /web still on its way
     // #1570: no browser may ask the sign-in page for a code any more.
     const devices = this.returningDevices!.revokeAll();
+    this.chatCopy?.renew();                           // M-5444: and no chat copy left in any of them can be read
     const sessions = this.webSessions!.revokeAll();
     // #1939 §10: and every web authority given so far (its receipts read as none).
     const authority = this.revokeWebAuthority();
@@ -18412,6 +18425,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // #3009: the event-loop watch runs on the main thread; this one does not, so a stall that never ends is still named.
     this.stallReporter?.stop();
     this.stallReporter = startStallReporter({ logFile: join(this.dataDir, "daemon.log") });
+    const lowered = loweredFleetWarning();   // M-5434
+    if (lowered) this.logger.warn(lowered);
     // M-3916: opt-in (AGEND_SQLITE_SYNC_TRACE=1): label synchronous SQLite writes in the stall log's slow sync work.
     try { if (installSqliteSyncTrace()) this.logger.info({ env: SQLITE_SYNC_TRACE_ENV }, "SQLite write attribution is on for the stall log"); }
     catch (err) { this.logger.warn({ err: (err as Error).message }, "SQLite write attribution could not be installed"); }
@@ -24282,6 +24297,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       && (p.path[1] === "enabled" ? p.value !== true || p.remove : p.path.length === 1))) this.invalidateHubCompanyJoin();
     this.publicWebLink?.refresh();
     this.enforceGuestSwitch();                       // #1920: a Settings save turning guests off ends their sessions
+    this.enforceChatCopySwitch();
     this.observeWebAuthority();                      // #2453 review: so is a web-authority switch (off is always seen)
     if (!this.fleetConfig || !this.configPath) return;
     if (this.savedFleetConfigSnapshot && JSON.stringify(this.localWindowsPaneWorkspaces(this.savedFleetConfigSnapshot))
@@ -40310,6 +40326,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     finally { this.guestRoomsPass = false; }
   }
   private guestRoomsPass = false;
+
+  /** M-5444: `web.chat_copy: false` makes every copy a browser has kept unreadable, at once and for good: on again, they start anew. */
+  private enforceChatCopySwitch(): void { if (this.fleetConfig?.web?.chat_copy === false || this.chatCopy?.renewPending) this.chatCopy?.renew(); }
 
   /**
    * #1920 §3.5: guest sign-in turned off ends every guest session — checked when the configuration is read or saved

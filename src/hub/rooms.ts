@@ -34,7 +34,8 @@ import { HUB_ASKER_NAME_CAPABILITY, HUB_LIMITS, answerSchema } from "./protocol.
 import { receiptForPeer } from "./receipt-reason.js";
 import type { HubAttachmentChunk, HubAttachmentRef } from "./types.js";
 import type { HubAttachmentStore } from "./attachments/store.js";
-import { isInlineImage } from "./attachments/limits.js";
+import { isInlineImage, shownFileName } from "./attachments/limits.js";
+import { HUB_ANY_FILE_CAPABILITY } from "./any-file-model.js";
 import type { HubAnswer, HubExposure, HubGrant, HubReceipt, HubReconcile, HubReconcileReply, HubRequestContext, HubRoom, HubRoomEntry, HubServerFrame } from "./types.js";
 import type { HubLinkContext } from "./server.js";
 import { exposureOf, grantApplies, grantSubjectApplies, grantOf, readExposure, readGrant, readDirectAccess } from "./catalog.js";
@@ -92,7 +93,7 @@ const receiptOf = (m: MessageRow): HubReceipt => ({ messageId: m.id, contentDige
 
 /** A file as the asker's browser sees it: always fetched through the room's own route. */
 export interface HubFileView { id: string; name: string; size: number; mime: string; url: string }
-const fileView = (roomId: string, r: HubAttachmentRef): HubFileView => ({ id: r.id, name: r.name, size: r.size, mime: r.mime, url: `/hub/v1/rooms/${roomId}/files/${r.id}` });
+const fileView = (roomId: string, r: HubAttachmentRef): HubFileView => ({ id: r.id, name: shownFileName(r.name), size: r.size, mime: r.mime, url: `/hub/v1/rooms/${roomId}/files/${r.id}` });
 export interface HubRoomEntryView extends HubRoomEntry {
   /** M-3596: an open question's progress — when it was handed to the agent, else how many open questions to it came first. */
   reopened?:true; ownPost?:true; startedAt?: number; ahead?: number; idempotencyKey?: string; via?:{id:string;name:string}; buttons?: import("./answer-button-set.js").HubButtonSetView; pollResult?: true; expired?: boolean; questionRemoved?: "author" | "retention" | "with-question"; answerRemoved?: "owner" | "retention" | "with-question"; deletedQuestionAndAnswer?: true; retentionDays?: number; questionFiles?: HubFileView[]; answerFiles?: HubFileView[] }
@@ -235,9 +236,10 @@ export class HubRoomsService {
   async upload(ctx: HubRequestContext, roomId: string, name: string, bytes: Buffer, _settle?: undefined, connected = () => true): Promise<HubFileView> {
     const store = this.store(), { asker, permit } = await this.ownerEligible(ctx, roomId);
     const check = () => { if (!connected() || !this.core.live() || ctx.isCurrent?.() !== true) throw new HubProtocolError("revoked"); };
-    this.core.readAtomic(db => {
+    // #5845: an older Fleet would hold a question with a type it doesn't know, so its room keeps the short list.
+    const anyType = this.core.readAtomic(db => {
       const { exposure } = this.askerRoom(db, roomId, asker, this.core.now(), "ask", permit.grant);
-      this.requireFiles(exposure.fleetId);
+      this.requireFiles(exposure.fleetId); return this.features(exposure.fleetId).includes(HUB_ANY_FILE_CAPABILITY);
     }, permit);
     return store.upload(name, bytes, check, save => this.core.atomic((db, tx) => {
       const { room, exposure, grant } = this.askerRoom(db, roomId, asker, this.core.now(), "ask", permit.grant);
@@ -248,7 +250,7 @@ export class HubRoomsService {
         reasonCode: `question:${ref.size}:${ref.mime}:${ref.sha256}`, contentRef: this.core.deps.content.put(tx, { question: ref.name }),
         roomId, fleetId: exposure.fleetId??undefined, exposureId: exposure.id, ownerAtEvent: exposure.owner, grantId: grant.id, grantRevision: grant.revision });
       return fileView(roomId, ref);
-    }, permit));
+    }, permit), anyType);
   }
   /** One of this room's files, for its asker while read-own-room holds; every read is audited. */
   async download(ctx: HubRequestContext, roomId: string, fileId: string, connected = () => true): Promise<{ name: string; mime: string; image: boolean; bytes: Buffer }> {
@@ -271,7 +273,7 @@ export class HubRoomsService {
       this.core.audit(tx, { requestId: ctx.requestId, actor: { kind: "person", person: asker }, action: "file.read", result: "allowed",
         reasonCode: `${row.direction}:${row.size}:${row.mime}:${row.sha256}`, ...(row.message_id ? { messageId: row.message_id } : {}),
         roomId, fleetId: exposure.fleetId??undefined, exposureId: exposure.id, ownerAtEvent: exposure.owner, grantId: grant.id, grantRevision: grant.revision });
-      return { name: row.name, mime: row.mime, image: isInlineImage(row.mime), bytes };
+      return { name: shownFileName(row.name), mime: row.mime, image: isInlineImage(row.mime), bytes };
     }, permit);
   }
 
@@ -1169,7 +1171,7 @@ export class HubRoomsService {
           if (!link.features.has(FILES)) throw new HubProtocolError("incompatible");
           this.store().bindAnswer(db, a.attachments, msg.id, msg.room_id, link.fleetId);
           for (const f of a.attachments) this.core.audit(tx, { requestId: a.releaseLease.decisionId, actor: { kind: "member", fleetId: link.fleetId }, action: "file.transfer", result: "completed",
-            reasonCode: `answer:${f.size}:${f.mime}:${f.sha256}`, contentRef: this.core.deps.content.put(tx, { answer: f.name }), messageId: msg.id, roomId: msg.room_id, fleetId: link.fleetId,
+            reasonCode: `answer:${f.size}:${f.mime}:${f.sha256}`, contentRef: this.core.deps.content.put(tx, { answer: shownFileName(f.name) }), messageId: msg.id, roomId: msg.room_id, fleetId: link.fleetId,
             exposureId: msg.exposure_id, ownerAtEvent: personFromString(msg.owner), grantId: msg.grant_id, grantRevision: msg.grant_revision });
         }
         this.buttons.record(db, tx, msg, a, now);

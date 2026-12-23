@@ -353,9 +353,7 @@ export class HubMcpTools {
   /** A refused upload is settled: the reservation goes (with its hour's budget) so the same operationId can be tried again. */
   private uploadRefused(p:HubMcpPrincipal,operationId:string,error:unknown):never|{ok:false;code:string;operationId:string;message:string} {
     this.core.atomic(db=>db.prepare("DELETE FROM hub_mcp_calls WHERE app_id=? AND operation_id=? AND message_id IS NULL").run(p.appId,operationId));
-    if(error instanceof HubAttachmentRefused)return {ok:false,code:error.refusal,operationId,message:error.refusal==="type-not-allowed"
-      ?"Not uploaded: this type isn't allowed. Rooms take png, jpg, gif, webp, pdf, txt, md, csv, json, html, docx, xlsx and pptx."
-      :error.refusal==="image-mismatch"?"Not uploaded: the picture's content doesn't match its file type.":"Not uploaded: the file is empty."};
+    if(error instanceof HubAttachmentRefused)return {ok:false,code:error.refusal,operationId,message:error.refusal==="image-mismatch"?"Not uploaded: the picture's content doesn't match its file type.":"Not uploaded: the file is empty."};
     throw error;
   }
   /** M-4254: the bytes for a spent upload link, through the app's live grant and the room's current AI-app setting. */

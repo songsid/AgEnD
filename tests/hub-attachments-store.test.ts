@@ -3,8 +3,9 @@ import { describe, expect, it } from "vitest";
 import Database from "better-sqlite3";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { HUB_ATTACHMENTS_MIGRATION, HubAttachmentRefused, HubAttachmentStore } from "../src/hub/attachments/store.js";
-import { attachmentLimits, classifyAttachment } from "../src/hub/attachments/limits.js";
-import { HUB_ATTACHMENT_CHUNK } from "../src/hub/protocol.js";
+import { attachmentLimits, classifyAttachment, shownFileName } from "../src/hub/attachments/limits.js";
+import { HUB_ATTACHMENT_CHUNK, attachmentName } from "../src/hub/protocol.js";
+import type { HubAttachmentRef } from "../src/hub/types.js";
 
 const sha = (b: Buffer) => createHash("sha256").update(b).digest("hex");
 function rig(start = 1_000_000) {
@@ -12,6 +13,11 @@ function rig(start = 1_000_000) {
   let now = start; const store = new HubAttachmentStore({ contentKey: randomBytes(32), now: () => now });
   const tx = <T>(f: () => T): T => db.transaction(f).immediate();
   return { db, store, tx, at: (t: number) => { now = t; } };
+}
+/** A person's waiting upload in one transaction, from the same store steps as `upload` (room for it, bytes, row). */
+function waiting(store: HubAttachmentStore, db: Database.Database, f: { roomId: string; uploader: string; name: string; bytes: Buffer }): HubAttachmentRef {
+  store.admit(db, { uploader: f.uploader }, f.bytes.length); const digest = store.storeBlob(db, f.bytes);
+  return (store as unknown as { pendingFile: (...a: unknown[]) => HubAttachmentRef }).pendingFile(db, f.roomId, f.uploader, f.name, "text/plain", f.bytes.length, digest);
 }
 const bytes = Buffer.concat([Buffer.from("a,b\n"), randomBytes(2 * HUB_ATTACHMENT_CHUNK)]);
 
@@ -54,29 +60,34 @@ describe("Hub attachment store", () => {
 
   it("retention: bound files older than the cut, expired uploads and stale staging go, then blobs nothing uses", async () => {
     const r = rig(1_000_000), room = randomUUID();
-    const old = r.tx(() => r.store.createUpload(r.db, { roomId: room, uploader: "corp/a", name: "old.txt", bytes: Buffer.from("old") }));
+    const old = r.tx(() => waiting(r.store, r.db, { roomId: room, uploader: "corp/a", name: "old.txt", bytes: Buffer.from("old") }));
     r.tx(() => r.store.bindQuestion(r.db, [old], randomUUID(), randomUUID()));
     // Uploaded after the content cut but never used: gone once its hour is up, not by the content policy.
     r.at(1_000_000 + 10);
-    r.tx(() => r.store.createUpload(r.db, { roomId: room, uploader: "corp/a", name: "unused.txt", bytes: Buffer.from("unused") }));
+    r.tx(() => waiting(r.store, r.db, { roomId: room, uploader: "corp/a", name: "unused.txt", bytes: Buffer.from("unused") }));
     r.at(1_000_000 + 2 * 3_600_000);
-    const fresh = r.tx(() => r.store.createUpload(r.db, { roomId: room, uploader: "corp/a", name: "new.txt", bytes: Buffer.from("new") }));
+    const fresh = r.tx(() => waiting(r.store, r.db, { roomId: room, uploader: "corp/a", name: "new.txt", bytes: Buffer.from("new") }));
     // The expired upload is already gone: admitting new.txt deleted it (R2). The purge takes the old bound one.
     expect(r.db.prepare("SELECT COUNT(*) AS n FROM hub_attachments WHERE name='unused.txt'").get()).toEqual({ n: 0 });
     expect(await r.store.purgeChunked(r.db, () => 1_000_000 + 1, () => true)).toEqual({ files: 1, blobs: 1, stopped: false });
     expect((r.db.prepare("SELECT id FROM hub_attachments").all() as { id: string }[]).map(x => x.id)).toEqual([fresh.id]);
   });
 
-  it("limits can only be lowered; types by name, images by magic bytes, SVG never", () => {
+  it("limits can only be lowered; types by name, images by magic bytes; any other type only where both sides take it, as a plain download (#5845)", async () => {
     expect(attachmentLimits({ fileBytes: 999 * 1024 * 1024, files: 50, messageBytes: 1 })).toEqual({ fileBytes: 20 * 1024 * 1024, files: 10, messageBytes: 1 });
     expect(attachmentLimits({ fileBytes: 1024 })).toMatchObject({ fileBytes: 1024 });
     const small = new HubAttachmentStore({ contentKey: randomBytes(32), limits: { fileBytes: 4 } }), db = new Database(":memory:"); HUB_ATTACHMENTS_MIGRATION.up(db);
-    expect(() => small.createUpload(db, { roomId: randomUUID(), uploader: "corp/a", name: "a.txt", bytes: Buffer.from("12345") })).toThrow();
-    expect(classifyAttachment("a.svg", Buffer.from("<svg/>"))).toEqual({ refused: "type-not-allowed" });
-    expect(classifyAttachment("a.PNG", Buffer.from("<html>"))).toEqual({ refused: "image-mismatch" });
-    expect(classifyAttachment("a.gif", Buffer.from("GIF89a...."))).toEqual({ mime: "image/gif", image: true });
-    expect(classifyAttachment("a.html", Buffer.from("<html>"))).toEqual({ mime: "text/html", image: false });
-    expect(() => rig().store.createUpload(new Database(":memory:"), { roomId: "r", uploader: "u", name: "x.exe", bytes: Buffer.from("MZ") })).toThrow(HubAttachmentRefused);
+    const refused = (store: HubAttachmentStore, name: string, body: string) => store.upload(name, Buffer.from(body), () => {}, () => { throw new Error("stored"); });
+    await expect(refused(small, "a.txt", "12345")).rejects.toThrow("invalid");
+    for (const name of ["a.svg", "a.zip", "a.exe", "a.sh", "a.yaml", "Makefile", "a.PNG.bin", "a.html.exe"]) {
+      expect(classifyAttachment(name, Buffer.from("<svg/>"), false), name).toEqual({ refused: "type-not-allowed" });
+      expect(classifyAttachment(name, Buffer.from("<svg/>"), true), name).toEqual({ mime: "application/octet-stream", image: false });
+    }
+    expect(classifyAttachment("a.zip", Buffer.alloc(0), true)).toEqual({ refused: "empty" });
+    expect(classifyAttachment("a.PNG", Buffer.from("<html>"), true)).toEqual({ refused: "image-mismatch" });
+    expect(classifyAttachment("a.gif", Buffer.from("GIF89a...."), true)).toEqual({ mime: "image/gif", image: true });
+    expect(classifyAttachment("a.html", Buffer.from("<html>"), true)).toEqual({ mime: "text/html", image: false });
+    await expect(refused(rig().store, "x.exe", "MZ")).rejects.toThrow(HubAttachmentRefused);
   });
 });
 
@@ -84,7 +95,7 @@ describe("Prism R1 on #3247: pending budgets, discarded transfers, expiry at bin
   it("waiting files are budgeted per uploader, per fleet and in all — a full budget refuses before anything is stored", () => {
     const db = new Database(":memory:"); HUB_ATTACHMENTS_MIGRATION.up(db);
     const s = new HubAttachmentStore({ contentKey: randomBytes(32), budget: { files: 2, bytes: 10, totalBytes: 14 } }), tx = <T>(f: () => T) => db.transaction(f).immediate();
-    const up = (who: string, text: string) => tx(() => s.createUpload(db, { roomId: randomUUID(), uploader: who, name: "a.txt", bytes: Buffer.from(text) }));
+    const up = (who: string, text: string) => tx(() => waiting(s, db, { roomId: randomUUID(), uploader: who, name: "a.txt", bytes: Buffer.from(text) }));
     up("corp/a", "1234"); up("corp/a", "5678");
     expect(() => up("corp/a", "9")).toThrow(/backpressure/);                      // count
     up("corp/b", "123456");
@@ -105,6 +116,34 @@ describe("Prism R1 on #3247: pending budgets, discarded transfers, expiry at bin
     expect(r.tx(() => r.store.stage(r.db, fleet, { id, offset: HUB_ATTACHMENT_CHUNK, total: data.length, sha256: wrong, data: data.subarray(HUB_ATTACHMENT_CHUNK) }))).toEqual({ complete: false, discarded: true });
     expect(r.db.prepare("SELECT COUNT(*) AS n FROM hub_attachment_staging").get()).toEqual({ n: 0 });
     expect(r.db.prepare("SELECT COUNT(*) AS n FROM hub_attachments").get()).toEqual({ n: 0 });
+  });
+
+  it("#5845: a download-only file under a name that reverses its text is not bound, even when a Fleet sends one", () => {
+    const r = rig(), fleet = randomUUID(), room = randomUUID(), data = Buffer.from("MZ"), id = randomUUID(), digest = sha(data);
+    r.tx(() => r.store.stage(r.db, fleet, { id, offset: 0, total: data.length, sha256: digest, data }));
+    const ref = { id, name: "invoicegpj.exe", size: data.length, mime: "application/octet-stream", sha256: digest };
+    expect(() => r.tx(() => r.store.bindAnswer(r.db, [{ ...ref, name: "invoice\u202Egpj.exe" }], randomUUID(), room, fleet))).toThrow("invalid");
+    expect(() => r.tx(() => r.store.bindAnswer(r.db, [{ ...ref, mime: "text/plain" }], randomUUID(), room, fleet))).toThrow("invalid");
+    r.tx(() => r.store.bindAnswer(r.db, [ref], randomUUID(), room, fleet));
+  });
+
+  it("M-5438: an older Fleet's answer under a name that reverses its text is kept, and the name is stored without those characters", () => {
+    const r = rig(), fleet = randomUUID(), room = randomUUID(), msg = randomUUID(), names = ["invoice\u202Eexe.txt", "\u2067\u5831\u544A.txt", "\u202E.txt", "\u202E\u202C.txt", "plain.txt"];
+    const refs = names.map((name, i) => { const id = randomUUID(), data = Buffer.from(`f${i}`), digest = sha(data);
+      r.tx(() => r.store.stage(r.db, fleet, { id, offset: 0, total: data.length, sha256: digest, data }));
+      return { id, name, size: data.length, mime: "text/plain", sha256: digest }; });
+    const bind = (list = refs) => r.tx(() => r.store.bindAnswer(r.db, list, msg, room, fleet));
+    bind();
+    const stored = r.tx(() => r.store.forMessage(r.db, msg, "answer")).map(f => f.name);
+    expect(stored).toEqual(["invoiceexe.txt", "\u5831\u544A.txt", "_.txt", "_.txt", "plain.txt"]);
+    for (const name of stored) expect(attachmentName.safeParse(name).success, name).toBe(true);
+    // The same answer again (its acknowledgement was lost) is still the same answer; another name is not.
+    expect(() => bind()).not.toThrow();
+    expect(() => bind(refs.map((f, i) => i ? f : { ...f, name: "other.txt" }))).toThrow("conflict");
+    // One bound before the Hub was updated keeps its old row, and its repeat is accepted too.
+    r.db.prepare("UPDATE hub_attachments SET name=? WHERE id=?").run(names[0], refs[0]!.id); expect(() => bind()).not.toThrow();
+    // Never longer than what was sent, so a name at the limit still fits everywhere.
+    const longest = `\u202E.${"a".repeat(251)}`; expect(attachmentName.safeParse(longest).success).toBe(true); expect(attachmentName.safeParse(shownFileName(longest)).success).toBe(true);
   });
 
   it("a staged answer file binds only before its expiry (exact boundary); an identical bound retry still answers", () => {
@@ -128,7 +167,7 @@ describe("Prism R2 on #3247: an expired waiting file gives its budget back only 
     let now = 1_000_000; const s = new HubAttachmentStore({ contentKey: randomBytes(32), now: () => now, budget: { totalBytes: 4 } });
     const tx = <T>(f: () => T) => db.transaction(f).immediate(), fleet = randomUUID();
     const add = (n: number) => { const data = Buffer.from(`f00${n}`);
-      return kind === "upload" ? tx(() => s.createUpload(db, { roomId: randomUUID(), uploader: "corp/a", name: "a.txt", bytes: data }))
+      return kind === "upload" ? tx(() => waiting(s, db, { roomId: randomUUID(), uploader: "corp/a", name: "a.txt", bytes: data }))
         : tx(() => s.stage(db, fleet, { id: randomUUID(), offset: 0, total: data.length, sha256: sha(data), data })); };
     add(0);
     expect(() => add(1)).toThrow(/backpressure/);                                   // still waiting: no room
@@ -158,7 +197,7 @@ describe("Prism R3 on #3247: one clock edge between the sweep and the count", ()
     let now = 1_000_000, step = 0; const s = new HubAttachmentStore({ contentKey: randomBytes(32), now: () => now + step, budget: { totalBytes: 4 } });
     const tx = <T>(f: () => T) => db.transaction(f).immediate(), fleet = randomUUID();
     const add = (n: number) => { const data = Buffer.from(`f00${n}`);
-      return kind === "upload" ? tx(() => s.createUpload(db, { roomId: randomUUID(), uploader: "corp/a", name: "a.txt", bytes: data }))
+      return kind === "upload" ? tx(() => waiting(s, db, { roomId: randomUUID(), uploader: "corp/a", name: "a.txt", bytes: data }))
         : tx(() => s.stage(db, fleet, { id: randomUUID(), offset: 0, total: data.length, sha256: sha(data), data })); };
     add(0);
     const expires = (db.prepare("SELECT expires_at FROM hub_attachments").get() as { expires_at: number }).expires_at;
@@ -173,7 +212,7 @@ describe("Prism R3 on #3247: one clock edge between the sweep and the count", ()
 describe("paged attachment cleanup", () => {
   function seed() {
     const r = rig(), roomId = randomUUID();
-    const upload = (body: string) => r.tx(() => r.store.createUpload(r.db, { roomId, uploader: "corp/a", name: "file.txt", bytes: Buffer.from(body) }));
+    const upload = (body: string) => r.tx(() => waiting(r.store, r.db, { roomId, uploader: "corp/a", name: "file.txt", bytes: Buffer.from(body) }));
     const bind = (file: ReturnType<typeof upload>) => r.tx(() => r.store.bindPost(r.db, [file], randomUUID()));
     const old = upload("shared");
     bind(old);
@@ -184,7 +223,7 @@ describe("paged attachment cleanup", () => {
 
   it("removes the last blob and all its segments inside message deletion while preserving a shared file", () => {
     const r = rig(), roomId = randomUUID(), messageId = randomUUID();
-    const upload = (body: Buffer) => r.store.createUpload(r.db, { roomId, uploader: "corp/a", name: "file.txt", bytes: body });
+    const upload = (body: Buffer) => waiting(r.store, r.db, { roomId, uploader: "corp/a", name: "file.txt", bytes: body });
     const shared = Buffer.from("shared");
     const { only, other } = r.tx(() => {
       const only = upload(bytes), first = upload(shared), other = upload(shared);
@@ -307,7 +346,7 @@ describe("yielding attachment transfers", () => {
   it("seals and opens outside transactions, deduplicates concurrent publication and reads both formats", async () => {
     const r = transfer();
     const ops = r.store as unknown as { seal: (...args: unknown[]) => unknown; open: (...args: unknown[]) => unknown };
-    const old = r.tx(() => r.store.createUpload(r.db, { name: "old.txt", bytes, roomId: "room", uploader: "u" }));
+    const old = r.tx(() => waiting(r.store, r.db, { name: "old.txt", bytes, roomId: "room", uploader: "u" }));
     for (const method of ["seal", "open"] as const) {
       const original = ops[method].bind(r.store);
       ops[method] = (...args) => { expect(r.db.inTransaction).toBe(false); return original(...args); };

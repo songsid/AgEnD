@@ -10,14 +10,14 @@ import { Icon } from "/assets/ui-icons.js";
 register("hubfiles", {
   en: { attach: "Attach files", off: "This agent can't receive files yet.", uploading: "Uploading…", remove: "Remove {0}",
     failed: "{0} wasn't attached: {1}", tooMany: "At most {0} files per question.", tooLarge: "it is over 20 MB",
-    typeNotAllowed: "this type isn't allowed (PNG, JPEG, GIF, WebP, PDF, text, Markdown, CSV, JSON, Word, Excel, PowerPoint, HTML)",
+    typeNotAllowed: "until this agent's AgEnD is updated, it takes only some types (PNG, JPEG, GIF, WebP, PDF, text, Markdown, CSV, JSON, Word, Excel, PowerPoint, HTML)",
     imageMismatch: "it isn't the image its name says", empty: "it is empty", busy: "too many files are waiting; send or remove some first",
     unavailable: "the agent can't receive files right now", other: "the Hub refused it ({0})", waitUpload: "Wait until the files are uploaded.",
     held: "This agent can't receive files right now. Send again when it can, or remove the files to send only the text.",
     reload: "Reload the page to attach files." },
   "zh-TW": { attach: "附加檔案", off: "這個 Agent 目前還不能接收檔案。", uploading: "上傳中…", remove: "移除 {0}",
     failed: "{0} 沒有附加：{1}", tooMany: "每個問題最多 {0} 個檔案。", tooLarge: "超過 20 MB",
-    typeNotAllowed: "不支援這種類型（PNG、JPEG、GIF、WebP、PDF、純文字、Markdown、CSV、JSON、Word、Excel、PowerPoint、HTML）",
+    typeNotAllowed: "這個 Agent 的 AgEnD 更新前只支援部分類型（PNG、JPEG、GIF、WebP、PDF、純文字、Markdown、CSV、JSON、Word、Excel、PowerPoint、HTML）",
     imageMismatch: "內容不是檔名所說的圖片", empty: "檔案是空的", busy: "等待中的檔案太多，請先送出或移除一些",
     unavailable: "Agent 目前無法接收檔案", other: "Hub 拒絕了這個檔案（{0}）", waitUpload: "請等檔案上傳完成。",
     held: "這個 Agent 目前無法接收檔案。等它可以接收時再送出，或移除檔案只送出文字。",
@@ -38,13 +38,15 @@ export const pageCarriesFiles = (client, store) => !!(client && client.filesV1 =
 /**
  * A Hub file ({ id: uuid, name, size, mime, url }) as the shared thread draws an attachment: its id as the 32 hex digits
  * the renderer accepts, its room URL (same origin, so the thread's link, image and text card read it there), and an
- * image (by its server-checked type) as a photo. Anything else is not drawn.
+ * image (by its server-checked type) as a photo. Anything else is not drawn. A type the Hub doesn't show itself
+ * (#5845: octet-stream, whatever the name says) is a download only: no text card, player or preview.
  */
 export function hubFileAttachment(f) {
   if (!f || typeof f.id !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(f.id)
     || typeof f.url !== "string" || !f.url.startsWith("/hub/v1/rooms/") || f.url.startsWith("//")) return null;
   const image = /^image\/(?:png|jpeg|gif|webp)$/.test(f.mime || "");
-  return { id: f.id.replace(/-/g, ""), name: String(f.name || "file"), size: Number(f.size) || 0, mime: f.mime, url: image ? `${f.url}/inline` : f.url, ...(image ? { kind: "photo" } : {}) };
+  return { id: f.id.replace(/-/g, ""), name: String(f.name || "file"), size: Number(f.size) || 0, mime: f.mime, url: image ? `${f.url}/inline` : f.url, ...(image ? { kind: "photo" } : {}),
+    ...(f.mime === "application/octet-stream" ? { downloadOnly: true } : {}) };
 }
 
 /** Why the server refused an upload, in words. */

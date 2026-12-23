@@ -1019,6 +1019,11 @@ export interface CliBackend {
   workingSessionId?(): string | null;
   /** Recovery only, for CLIs without readInputRow. Require a positively empty live composer. */
   emptyRecoveryInput?(pane: string, sessionId: string | null): boolean;
+  /**
+   * M-5441: on this CLI an empty input box, with the continuation's own id on screen, proves that it was sent. Opt in only
+   * after a round with the real CLI: a sent message shows its id, and an unsent one can be nowhere but in the box.
+   */
+  emptyRecoveryInputProvesSent?(): boolean;
   /** #3810: exact UUID passed to this launch, never inferred from newest cwd files. */
   getDeliverySessionId?(): string | null;
   /**

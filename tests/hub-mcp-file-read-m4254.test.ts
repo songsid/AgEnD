@@ -75,6 +75,22 @@ it("reads a text file inline, quoted, and audits the read with the app", async (
   expect(w.reads()).toHaveLength(1); expect(w.reads()[0]).toMatchObject({ roomId: w.roomId, codeId: a.appId });
 });
 
+it("M-5438: a name stored before the Hub took out the characters that reverse its text is clean in every answer of the file tools", async () => {
+  const w = await world(), a = await w.app(), old = (id: string, name: string) => expect(rig!.db.prepare("UPDATE hub_attachments SET name=? WHERE id=?").run(name, id).changes).toBe(1);
+  const text = await w.share("notes.txt", "hello"), pdf = await w.share("report.pdf", "%PDF-1.4 fake"), picture = await w.share("shot.png", PNG);
+  old(text, "notes\u202Eexe.txt"); old(pdf, "\u2067report.pdf"); old(picture, "\u202E.png");
+  expect((await a.call("hub_room_read", { room: w.roomId })).data.messages.flatMap((m: any) => m.files ?? []).map((f: any) => f.name)).toEqual(["notesexe.txt", "report.pdf", "_.png"]);
+  expect((await a.call("hub_file_read", { room: w.roomId, file: text })).data).toMatchObject({ file: { name: "notesexe.txt" }, text: "hello" });
+  const shown = (await a.raw("hub_file_read", { room: w.roomId, file: picture })).content as { text?: string }[];
+  expect(JSON.parse(shown[0]!.text!).data.file.name).toBe("_.png");
+  const linked = (await a.call("hub_file_read", { room: w.roomId, file: pdf })).data; expect(linked.file.name).toBe("report.pdf");
+  expect((await fetch(rig!.base + new URL(linked.download.url).pathname)).headers.get("content-disposition")).toBe("attachment; filename*=UTF-8''report.pdf");
+  // An upload still waiting to be posted, asked for again with the same call.
+  const upload = { room: w.roomId, name: "draft.txt", base64: Buffer.from("draft").toString("base64"), operationId: randomUUID() };
+  const first = await a.call("hub_file_upload", upload); expect(first).toMatchObject({ ok: true, file: { name: "draft.txt" } }); old(first.file.id, "draft\u202Eexe.txt");
+  expect(await a.call("hub_file_upload", upload)).toMatchObject({ ok: true, file: { id: first.file.id, name: "draftexe.txt" } });
+});
+
 it("cuts a long text at 256 KiB on a character boundary and links the whole file, fetched once", async () => {
   // A 3-byte character, so the 256 KiB cut falls inside one.
   const w = await world(), a = await w.app(), body = "中".repeat(HUB_FILE_TEXT_INLINE / 2), fileId = await w.share("long.txt", body);

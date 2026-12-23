@@ -1,3 +1,4 @@
+import { AGENT_CPU_PRIORITIES } from "./agent-priority.js";
 import { monitoringProblem } from "./host-monitoring-config.js";
 import { t } from "./locale.js";
 import { quotaNoticeProblem } from "./quota-notice-config.js";
@@ -45,7 +46,7 @@ export interface ValidationIssue {
 
 /** Every key `web:` takes (WebConfig, checked both ways at compile time): anything else is a typo or a guess, ignored. */
 const WEB_KEYS = ["experimental", "public_link", "echo_to_channel", "usage_panel", "usage_report_on_public_link", "log_tab", "log_thinking", "provider_secrets", "allowed_hosts", "view_access",
-  "notify_login", "notice_delivery", "session", "preview", "preview_port", "preview_origin", "preview_on_public_link", "preview_cdn", "themes", "appearance", "upload_max_file_mb", "upload_max_total_mb", "guests", "verified_authority", "search", "chat_archive", "office_share", "page_share", "office_levels", "login_qr"] as const satisfies ReadonlyArray<keyof WebConfig>;
+  "notify_login", "notice_delivery", "session", "preview", "preview_port", "preview_origin", "preview_on_public_link", "preview_cdn", "themes", "appearance", "upload_max_file_mb", "upload_max_total_mb", "guests", "verified_authority", "search", "chat_archive", "office_share", "page_share", "office_levels", "login_qr", "chat_copy"] as const satisfies ReadonlyArray<keyof WebConfig>;
 const WEB_KEYS_COMPLETE: Exclude<keyof WebConfig, typeof WEB_KEYS[number]> extends never ? true : never = true;
 void WEB_KEYS_COMPLETE;
 
@@ -167,6 +168,7 @@ export function validateFleetConfig(config: unknown, opts: { rooms?: Iterable<st
     } else if (value.kiro_ui !== undefined && !["legacy", "tui"].includes(String(value.kiro_ui))) {
       err(`${path}.kiro_ui`, "must be legacy or tui");
     }
+    if (value.cpu_priority !== undefined && !(AGENT_CPU_PRIORITIES as readonly unknown[]).includes(value.cpu_priority)) err(`${path}.cpu_priority`, "must be low or normal");
     if (value.agent_mode !== undefined && value.agent_mode !== "mcp" && value.agent_mode !== "cli") err(`${path}.agent_mode`, "must be mcp or cli");
     // `general` stays out on purpose: it is an identity, assigned from
     // `general_topic`, not a profile anyone picks. Everything else that a
@@ -492,6 +494,9 @@ export function validateFleetConfig(config: unknown, opts: { rooms?: Iterable<st
     }
     if (config.web.office_levels !== undefined && typeof config.web.office_levels !== "boolean") {
       err("web.office_levels", "must be a boolean");
+    }
+    if (config.web.chat_copy !== undefined && typeof config.web.chat_copy !== "boolean") {
+      err("web.chat_copy", "must be a boolean");
     }
     if (config.web.log_thinking !== undefined && typeof config.web.log_thinking !== "boolean") {
       err("web.log_thinking", "must be a boolean");

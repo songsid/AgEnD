@@ -312,6 +312,11 @@ export interface InstanceConfig {
   workflow?: string | false;
   /** Total startup timeout in ms for CLI backend (split 60/40 between output detection and idle wait). Default: 25000 */
   startup_timeout_ms?: number;
+  /**
+   * M-5434: the CPU priority of the agent and everything it starts. "low" (default): below AgEnD's own, which only matters
+   * while the computer's cores are all taken. "normal": the same as AgEnD's, as before. Taken at the agent's next start.
+   */
+  cpu_priority?: import("./agent-priority.js").AgentCpuPriority;
   /** Agent communication mode: "mcp" (default) or "cli" (HTTP endpoint, no MCP server). */
   agent_mode?: "mcp" | "cli";
   /**
@@ -523,6 +528,8 @@ export interface WebConfig {
   upload_max_file_mb?: number;
   /** #1937: all files on one web chat message together, in MB (whole number, 1–500; default 100). At most 100 files. */
   upload_max_total_mb?: number;
+  /** M-5444: browsers may keep an encrypted copy of recent chats, so that a chat opens at once (default true). false: no key is given, and copies made before can't be read. */
+  chat_copy?: boolean;
   /**
    * #1218: the instance Log tab (紀錄) — each agent's steps (prompts, replies, tool calls and results, errors) read on
    * demand from its own transcript, secrets masked. Default false: off, it does no work at all. Turning it on is an

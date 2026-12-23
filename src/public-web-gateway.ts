@@ -70,6 +70,8 @@ export function isPublicWebRoute(method: string, path: string): boolean {
   // over the link (prefs_not_over_public_link). Before, this route list refused the guest's write before the handler saw
   // it, and the page put the host's view back: a star vanished moments after it was set.
   if (method === "POST" && path === "/ui/prefs") return true;
+  if ((method === "GET" || method === "POST") && path === "/ui/chat-copy") return true; // M-5444: handler offers it only to an admin over the fixed link
+  if (method === "POST" && path === "/ui/chat-opened") return true; // M-5444: one log line of numbers; handler requires an admin session
   if (method === "POST" && /^\/api\/(profile|avatar)\/[^/]+$/.test(path)) return true;
   if (method === "DELETE" && /^\/api\/avatar\/[^/]+$/.test(path)) return true;   // #1630 follow-up: removing it, as uploading it
   // #1629 r4.1 Q2: the identity card follows the profile and avatar (the person's card, read and edited here); the

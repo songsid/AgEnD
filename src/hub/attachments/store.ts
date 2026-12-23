@@ -10,10 +10,10 @@
  */
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
-import { HUB_ATTACHMENT_CHUNK, HUB_ATTACHMENT_FILE_MAX } from "../protocol.js";
+import { HUB_ATTACHMENT_CHUNK, HUB_ATTACHMENT_FILE_MAX, attachmentName } from "../protocol.js";
 import { HubProtocolError } from "../validation.js";
 import type { HubAttachmentRef } from "../types.js";
-import { attachmentLimits, classifyAttachment, type HubAttachmentLimits } from "./limits.js";
+import { DOWNLOAD_ONLY, attachmentLimits, classifyAttachment, plainFileName, shownFileName, type HubAttachmentLimits } from "./limits.js";
 
 export const UPLOAD_TTL_MS = 60 * 60 * 1000;
 /** Files waiting to be used (an asker's uploads; a fleet's staged answer files) are budgeted, not only aged: per owner of
@@ -95,10 +95,10 @@ export class HubAttachmentStore {
     file.segments.forEach((s, i) => insert.run(file.digest, i, s.nonce, s.body));
   }
 
-  async upload<T>(name: string, bytes: Buffer, check: () => void,
-    commit: (save: (db: Database.Database, roomId: string, uploader: string) => HubAttachmentRef) => T): Promise<T> {
+  async upload<T>(rawName: string, bytes: Buffer, check: () => void,
+    commit: (save: (db: Database.Database, roomId: string, uploader: string) => HubAttachmentRef) => T, anyType = false): Promise<T> {
     if (bytes.length > this.limits.fileBytes) throw new HubProtocolError("invalid");
-    const kind = classifyAttachment(name, bytes.subarray(0, 64));
+    const name = this.uploadName(rawName), kind = classifyAttachment(name, bytes.subarray(0, 64), anyType);
     if ("refused" in kind) throw new HubAttachmentRefused(kind.refused);
     return this.process(bytes.length, async () => {
       const file = await this.prepare(bytes, check);
@@ -226,13 +226,9 @@ export class HubAttachmentStore {
     const all = Buffer.concat(parts); if (all.length !== total || sha(all) !== digest) throw new HubProtocolError("uncertain"); return all;
   }
 
-  /** The asker's upload: classified by name and (for an image) magic bytes, stored, pending for one hour. */
-  createUpload(db: Database.Database, input: { roomId: string; uploader: string; name: string; bytes: Buffer }): HubAttachmentRef {
-    if (input.bytes.length > this.limits.fileBytes) throw new HubProtocolError("invalid");
-    const kind = classifyAttachment(input.name, input.bytes.subarray(0, 64));
-    if ("refused" in kind) throw new HubAttachmentRefused(kind.refused);
-    this.admit(db, { uploader: input.uploader }, input.bytes.length);
-    return this.pendingFile(db, input.roomId, input.uploader, input.name, kind.mime, input.bytes.length, this.storeBlob(db, input.bytes));
+  private uploadName(raw: string): string {
+    const name = plainFileName(raw); if (name !== raw && !attachmentName.safeParse(name).success) throw new HubProtocolError("invalid");
+    return name;
   }
   private pendingFile(db: Database.Database, roomId: string, uploader: string, name: string, mime: string, size: number, digest: string): HubAttachmentRef {
     const now = this.now(), id = randomUUID();
@@ -245,18 +241,19 @@ export class HubAttachmentStore {
     if (ids.length > this.limits.files || new Set(ids).size !== ids.length) throw new HubProtocolError("invalid");
     const now = this.now(), rows = ids.map(id => db.prepare("SELECT * FROM hub_attachments WHERE id=?").get(id) as Row | undefined);
     if (rows.some(r => !r || r.direction !== "question" || r.state !== "pending" || r.room_id !== roomId || r.uploader !== uploader || (r.expires_at ?? 0) <= now)) throw new HubProtocolError("not-found");
-    const refs = rows.map(r => refOf(r!));
+    // M-5438: the clean name, which binding also saves, so a question's checksum, its file list and its Fleet all have the same one.
+    const refs = rows.map(r => ({ ...refOf(r!), name: shownFileName(r!.name) }));
     if (refs.reduce((n, r) => n + r.size, 0) > this.limits.messageBytes) throw new HubProtocolError("invalid");
     return refs;
   }
   bindQuestion(db: Database.Database, refs: readonly HubAttachmentRef[], messageId: string, fleetId: string): void {
-    const bind = db.prepare("UPDATE hub_attachments SET state='bound', message_id=?, fleet_id=?, position=?, expires_at=NULL WHERE id=? AND state='pending'");
-    refs.forEach((r, i) => { if (bind.run(messageId, fleetId, i, r.id).changes !== 1) throw new HubProtocolError("conflict"); });
+    const bind = db.prepare("UPDATE hub_attachments SET state='bound', name=?, message_id=?, fleet_id=?, position=?, expires_at=NULL WHERE id=? AND state='pending'");
+    refs.forEach((r, i) => { if (bind.run(r.name, messageId, fleetId, i, r.id).changes !== 1) throw new HubProtocolError("conflict"); });
   }
   /** M-3125: a person's files on a group-room post (no fleet: people chat in group rooms; agents get them through a room ask). */
   bindPost(db: Database.Database, refs: readonly HubAttachmentRef[], postId: string): void {
-    const bind = db.prepare("UPDATE hub_attachments SET state='bound', message_id=?, position=?, expires_at=NULL WHERE id=? AND state='pending'");
-    refs.forEach((r, i) => { if (bind.run(postId, i, r.id).changes !== 1) throw new HubProtocolError("conflict"); });
+    const bind = db.prepare("UPDATE hub_attachments SET state='bound', name=?, message_id=?, position=?, expires_at=NULL WHERE id=? AND state='pending'");
+    refs.forEach((r, i) => { if (bind.run(r.name, postId, i, r.id).changes !== 1) throw new HubProtocolError("conflict"); });
   }
   /** A message's files in one direction, in order. */
   forMessage(db: Database.Database, messageId: string, direction: "question" | "answer"): HubAttachmentRef[] {
@@ -356,18 +353,19 @@ export class HubAttachmentStore {
     return { complete: true };
   }
   /** Bind an answer's files: each must be a complete file this fleet sent, matching the ref's digest and size; its
-   * name decides its type and an image must carry its magic bytes, exactly as for an asker's upload. */
+   * name decides its type and an image must carry its magic bytes, exactly as for an asker's upload. An older Fleet may
+   * still send a name with characters that reverse its text: the answer is kept, the name is stored without them (M-5438). */
   bindAnswer(db: Database.Database, refs: readonly HubAttachmentRef[], messageId: string, roomId: string, fleetId: string): void {
     if (refs.length > this.limits.files || refs.reduce((n, r) => n + r.size, 0) > this.limits.messageBytes) throw new HubProtocolError("invalid");
     refs.forEach((r, i) => {
       const row = db.prepare("SELECT * FROM hub_attachments WHERE id=?").get(r.id) as Row | undefined;
       if (!row || row.direction !== "answer" || row.fleet_id !== fleetId || row.sha256 !== r.sha256 || row.size !== r.size) throw new HubProtocolError("not-found");
-      if (row.state === "bound") { if (row.message_id !== messageId || row.position !== i || row.name !== r.name || row.mime !== r.mime) throw new HubProtocolError("conflict"); return; }
+      if (row.state === "bound") { if (row.message_id !== messageId || row.position !== i || shownFileName(row.name) !== shownFileName(r.name) || row.mime !== r.mime) throw new HubProtocolError("conflict"); return; }
       if ((row.expires_at ?? 0) <= this.now()) throw new HubProtocolError("expired");     // never resurrected by a late answer
-      const kind = classifyAttachment(r.name, this.chunk(db, r.sha256, 0).data.subarray(0, 64));
-      if ("refused" in kind || kind.mime !== r.mime) throw new HubProtocolError("invalid");
+      const kind = classifyAttachment(r.name, this.chunk(db, r.sha256, 0).data.subarray(0, 64), true);
+      if ("refused" in kind || kind.mime !== r.mime || kind.mime === DOWNLOAD_ONLY && plainFileName(r.name) !== r.name) throw new HubProtocolError("invalid");
       db.prepare("UPDATE hub_attachments SET state='bound', name=?, mime=?, message_id=?, room_id=?, position=?, expires_at=NULL WHERE id=? AND state='staged'")
-        .run(r.name, r.mime, messageId, roomId, i, r.id);
+        .run(shownFileName(r.name), r.mime, messageId, roomId, i, r.id);
     });
   }
 

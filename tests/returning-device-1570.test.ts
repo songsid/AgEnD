@@ -22,7 +22,8 @@ import { bindGatewayRequest } from "../src/web-request-context.js";
 import { isPublicWebRoute } from "../src/public-web-gateway.js";
 import { rotateWebToken } from "../src/web-auth.js";
 import { LOGIN_BREAKER_THRESHOLD } from "../src/web-login.js";
-import { tokenEpoch } from "../src/web-session.js";
+import { csrfTokenFor, tokenEpoch } from "../src/web-session.js";
+import { handleWebRequest, type WebApiContext } from "../src/web-api.js";
 import { CodeRequestLimiter, CODE_REQUEST_LIMITS, ReturningDevices, readDeviceCookie, buildDeviceCookie } from "../src/web-returning-device.js";
 import { setLocale } from "../src/locale.js";
 
@@ -360,6 +361,42 @@ describe("⑤ /dashboard revoke and token rotation end every device", () => {
     expect(buildDeviceCookie(value, false)).toMatch(/; Max-Age=7776000/);
     now += 90 * 24 * 60 * 60 * 1000;
     expect(devices.verify(value, token, tokenEpoch(token))).toBeNull();
+  });
+});
+
+describe("M-5444: a chat copy turned off stays off in that browser, whoever signs in there", () => {
+  type Browser = Map<string, string>;
+  const keep = (b: Browser, set: string | string[] | undefined) => { for (const c of ([] as string[]).concat(set ?? [])) { const [n, v] = c.split(";")[0]!.split("=") as [string, string]; if (/Max-Age=0/.test(c)) b.delete(n); else b.set(n, v); } };
+  const header = (b: Browser) => [...b].map((c) => c.join("=")).join("; ");
+  /** A full sign-in with a code delivered to `user`, in this browser. */
+  async function visit(h: ReturnType<typeof rig>, b: Browser, user = "admin") { const r = await h.call("/auth/login", "POST", { body: { code: await h.dashboardCode("local", user) }, cookie: header(b) || undefined }); expect(r.status).toBe(200); keep(b, r.cookies); }
+  /** GET or POST /ui/chat-copy through the real handler, with this FleetManager as its context. */
+  async function choice(h: ReturnType<typeof rig>, b: Browser, on?: boolean) {
+    const session = /agend_session_[0-9a-f]{16}=([^;]+)/.exec(header(b))![1]!, method = on === undefined ? "GET" : "POST", out: Record<string, any> = {}; let body = "";
+    const req = Object.assign(new EventEmitter(), { method, url: "/ui/chat-copy", socket: { remoteAddress: "127.0.0.1" }, destroy: vi.fn(), headers: { host: LOCAL_HOST, cookie: header(b), "user-agent": UA, ...(on === undefined ? {} : { origin: LOCAL_ORIGIN, "content-type": "application/json", "x-agend-csrf": csrfTokenFor(session) }) } });
+    const res = { destroyed: false, headersSent: false, getHeader: (k: string) => out[k], setHeader: (k: string, v: unknown) => { out[k] = v; }, writeHead: () => {}, end: (text = "") => { body = String(text); }, destroy: vi.fn(), on: () => {}, once: () => {} };
+    expect(handleWebRequest(req as never, res as never, new URL("/ui/chat-copy", LOCAL_ORIGIN), h.fm as unknown as WebApiContext)).toBe(true); if (on !== undefined) { req.emit("data", Buffer.from(JSON.stringify({ on }))); req.emit("end"); }
+    await flush(); await vi.advanceTimersByTimeAsync(0); await flush(); keep(b, out["Set-Cookie"]); return JSON.parse(body) as { offered: boolean; on: boolean };
+  }
+  const OFF = { offered: true, on: false }, ON = { offered: true, on: true };
+  it("the same person again, after someone else, after a guest, after every device was forgotten; and only for them", async () => {
+    const h = rig(), b: Browser = new Map(); await visit(h, b); expect(await choice(h, b)).toEqual(ON); expect(await choice(h, b, false)).toEqual(OFF); await visit(h, b); expect(await choice(h, b)).toEqual(OFF);
+    await visit(h, b, "admin2"); expect(await choice(h, b)).toEqual(ON); await visit(h, b); expect(await choice(h, b)).toEqual(OFF);
+    const [name] = [...b.keys()].filter((n) => n.startsWith("agend_device_")); b.set(name!, h.s.rememberGuestDevice({ adapterId: "owner", userId: "alice" }, { surface: "local", label: "Firefox" })!); await visit(h, b); expect(await choice(h, b)).toEqual(OFF);
+    h.s.revokeWebSessions(); await visit(h, b); expect(await choice(h, b)).toEqual(OFF); expect(await choice(h, b, true)).toMatchObject(ON); await visit(h, b); expect(await choice(h, b)).toEqual(ON);
+    const elsewhere: Browser = new Map(); await choice(h, b, false); await visit(h, elsewhere); expect(await choice(h, elsewhere)).toEqual(ON);
+  });
+  it("probe (the leader, #5881): off here, a guest signs in on this browser, that guest's devices are revoked: still off for the admin, and the guest's cookie proves nothing any more", async () => {
+    for (const revoke of ["none", "that guest's", "every guest's", "guests turned off"] as const) {
+      const h = rig(), b: Browser = new Map(); await visit(h, b); expect(await choice(h, b, false), revoke).toEqual(OFF); const [name] = [...b.keys()].filter((n) => n.startsWith("agend_device_"));
+      const guest = h.s.rememberGuestDevice({ adapterId: "owner", userId: "alice" }, { surface: "local", label: "Firefox" })!; b.set(name!, guest); expect(h.s.verifyReturningDevice(guest), revoke).toMatchObject({ tier: "guest" });
+      if (revoke === "that guest's") h.s.returningDevices.revokeGuest({ adapterId: "owner", userId: "alice" }); if (revoke === "every guest's") h.s.returningDevices.revokeGuest(); if (revoke === "guests turned off") h.s.enforceGuestSwitch();
+      if (revoke !== "none") expect(h.s.verifyReturningDevice(b.get(name!)), revoke).toBeNull();
+      expect(await choice(h, b), `${revoke}, before signing in again`).toEqual(OFF); await visit(h, b); expect(await choice(h, b), `${revoke}, after`).toEqual(OFF);
+    }
+  });
+  it("after the web token was rotated too", async () => {
+    const h = rig(), b: Browser = new Map(); await visit(h, b); await choice(h, b, false); rotateWebToken(h.dir); await vi.advanceTimersByTimeAsync(5_000); await visit(h, b); expect(await choice(h, b)).toEqual(OFF);
   });
 });
 

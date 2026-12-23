@@ -362,7 +362,7 @@ function HubOwnerFleetList({ client }) {
   return html`<div class="col hub-owner s-section-layout" data-hub-owner-pointer>
     ${session?.features?.includes("mcp-apps-v1") ? html`<section id="my-ai-apps" class="hub-agent-section" aria-labelledby="my-ai-apps-title">
       <h2 id="my-ai-apps-title">${hApps("title")}</h2>
-      <${LazyRoomPart} key=${session.csrf} load=${() => import("./hub-ai-apps.js")} name="MyAiAppsPage" props=${{ client }} />
+      <${LazyRoomPart} key=${session.csrf} load=${() => import("./hub-ai-apps.js")} name="MyAiAppsPage" props=${{ client, admin: session.admin === true }} />
     </section>` : null}
     ${session?.features?.includes("preview-shares-v1") ? html`<${LazyRoomPart} key=${session.csrf} load=${() => import("./hub-preview-sharing.js")} name="SharedPreviewPages" props=${{ client }} />` : null}
     <section class="hub-agent-section" aria-labelledby="hub-shared-agents-title">

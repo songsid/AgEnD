@@ -495,6 +495,7 @@ export class AcpRunner extends EventEmitter {
       configuration: createHash("sha256").update(JSON.stringify([backend, this.config.working_directory, "acp"])).digest("hex"),
       executionState: this.getProcessStatus() === "running" ? this.isPaused ? "paused" : this.stuck ? "stuck" : this.busy ? "working" : "idle" : null,
       processStatus: this.getProcessStatus(), sessionId: this.adapter.sessionId(), backendTurnId: null, backgroundWork: null,
+      workOrigin: "unknown", // M-5450: not tracked here. Left out, it would read as an older version's record.
       turn: t ? { generation: this.turnSeq, deliveryId: t.deliveryId, correlationId: t.item.meta.correlation_id ?? null, messageId: t.item.meta.message_id ?? null, cancelled: t.cancelled, completionDelivered: t.outbound } : null,
     };
   }
