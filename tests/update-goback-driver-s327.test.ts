@@ -115,8 +115,8 @@ describe("S-327: agend update --go-back's driver", () => {
     writeFileSync(join(w.home, "fleet.lock"), JSON.stringify({ role: "fleet", pid: process.pid, nonce: "b".repeat(32), startedAt: new Date(0).toISOString() }));
     const asked: unknown[] = [], claim = vi.fn(() => null), beforeHold = vi.fn();
     const host: HostEnv = { ...w.env.host, run: (_, a) => (a.includes("MainPID") ? { status: 0, stdout: `${process.pid}\n` } : { status: 1, stdout: "" }) };
-    const r = runGoBackUpdate({ ...w.input, service }, { ...w.env, host, claimProgress: claim, beforeHold, outsidePrograms: (u, pid) => { asked.push([u, pid]); return "in use by vim"; } });
-    expect(r).toEqual({ ran: false, reason: "in use by vim" });
+    const r = runGoBackUpdate({ ...w.input, service }, { ...w.env, host, claimProgress: claim, beforeHold, outsidePrograms: (u, pid) => { asked.push([u, pid]); return { reason: "in use by vim", said: "vim 正在使用" }; } });
+    expect(r).toEqual({ ran: false, reason: "in use by vim", said: "vim 正在使用" });
     expect(asked).toEqual([["com.agend.fleet.service", process.pid]]);
     expect([claim.mock.calls, beforeHold.mock.calls, goBackCalls]).toEqual([[], [], []]);
     expect(existsSync(join(w.home, ".update.lock"))).toBe(false);

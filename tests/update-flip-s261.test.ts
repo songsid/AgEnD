@@ -220,7 +220,7 @@ describe("Prism #5177 round 3 / leader: no shared write without the home lock, n
   it("cli.ts: a terminal ran:false stops before today's updater; both runners get the held lock; the final outcome and the timeout go to this update's own record only", () => {
     const stop = action.indexOf("if (!r.ran && r.terminal) { refuseUpdate(r.reason); return; }");
     expect(stop).toBeGreaterThan(0);
-    expect(action.indexOf("The update transaction can't run here")).toBeGreaterThan(stop);
+    expect(action.indexOf("update.terminal.cantRunHere")).toBeGreaterThan(stop);
     expect(cli.match(/\.\.\.\(heldHome \? \{ heldHome: \{ installPrefix: heldHome\.installPrefix, retarget: \(prefix: string\) => retargetHome\(prefix\) \} \} : \{\}\),/g)).toHaveLength(2);
     expect(action).toMatch(/updateRecordOutcome\(words\.exitCode \? "failed" : "complete"/);
     // The terminal is localized, but progress consumers keep the original trimmed English error.

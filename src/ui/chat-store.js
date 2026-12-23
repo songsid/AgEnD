@@ -309,7 +309,8 @@ export function createChatStore(deps) {
     // M-5223: a chat never read yet whose read fails says so (historyState), never as a new, empty chat. A chat already
     // read keeps what it holds, and the next visit reads again.
     const failed = () => { s.historyRead.delete(name); if (!s.historyLoaded.has(name)) s.historyFailed.add(name); };
-    const before = s.historyFailed.has(name);
+    // M-5374: the first read says it is out too ("first"): until its answer, an empty chat is unknown, not empty.
+    const before = s.historyFailed.has(name) || !s.historyLoaded.has(name);
     if (before) changed(name, "history");                                   // a retry: "loading" while it is out
     // M-2260: after a gap, what this chat held when the read began may sit across a hole: the answer replaces it, and
     // only what arrived while the read was out (the live stream) is kept beside it — exactly what a reload would show.
@@ -996,8 +997,12 @@ export function createChatStore(deps) {
   }
   /** M-5223: a jump read this chat's messages after its first read had failed: nothing is missing any more. */
   function recovered(name) { s.historyLoaded.add(name); if (s.historyFailed.delete(name)) changed(name, "history"); }
-  /** M-5223: "failed" — this chat's history could not be read; "loading" — it is being read again; "" otherwise. */
-  function historyState(name) { return !s.historyFailed.has(name) ? "" : historyRequests.has(name) ? "loading" : "failed"; }
+  /** M-5223: "failed" — this chat's history could not be read; "loading" — it is being read again; M-5374: "first" — its first read is
+   *  out (nothing of it is known yet); "" otherwise. */
+  function historyState(name) {
+    const out = historyRequests.has(name);
+    return s.historyFailed.has(name) ? (out ? "loading" : "failed") : out && !s.historyLoaded.has(name) ? "first" : "";
+  }
   /** Jump to latest while scrolled back past an unloaded newest end: the live chat again, as a first visit reads it. */
   async function backToLatest(name) {
     const p = s.paging[name];

@@ -47,7 +47,7 @@ function FleetAgentsDialog({ fleet, title, onClose }) {
     ${view?.error ? html`<${ErrorState} message=${view.error} onRetry=${reload} />` : null}
     ${!agents ? (view?.error ? null : html`<${Skeleton} variant="rows" lines=${3} />`)
       : !agents.length ? html`<p class="note">${t("hubFleetAgents.none")}</p>`
-      : html`<div class="hub-rows">${agents.map(a => html`<div key=${a.id} class="s-row hub-row" data-agent=${a.id}>
+      : html`<div class="hub-rows hub-fleet-agents">${agents.map(a => html`<div key=${a.id} class="s-row hub-row" data-agent=${a.id}>
         <span class="hub-row-text"><strong>${a.name}</strong></span>
         ${a.state === "frozen" ? html`<span class="tag warn">${ho("statePaused")}</span>`
           : html`<span class=${a.state === "paused" ? "tag warn" : "tag ok"}>${a.state === "paused" ? t("hubSharing.paused") : ho("stateShared")}</span>
@@ -141,7 +141,7 @@ export function HubAdminPage({ groups = false, companyJoin = false, directory = 
             <span class="hub-row-text"><strong>${fleetTitle(f)}</strong>${f.owner ? html`<small class="note">${personLink(f.owner.person, f.owner.name)}${f.owner.login ? html` · <code>${f.owner.login}</code>` : null}</small>` : null}${fleetDetail(f).map(text => html`<small class="note hub-fleet-detail">${text}</small>`)}</span>
             ${hasVersions(fleets) && f.status !== "revoked" ? html`<${FleetVersionCells} fleet=${f} recommended=${view.recommendedVersion ?? null} />` : null}
             ${hasUpdates(fleets) && f.status === "active" ? html`<${FleetUpdateCell} fleet=${f} recommended=${view.recommendedVersion ?? null} revision=${view.recommendationRevision ?? 0} client=${hubClient()} onChanged=${reload} />` : null}
-            ${f.status === "active" ? html`<span class="tag ok">${ho("active")}</span><${Menu} label=${ho("rowMenu", f.label || (f.owner ? f.owner.name : f.id))} items=${[...(fullAdmin && canListAgents() ? [{ key: "agents", label: t("hubFleetAgents.item"), onSelect: () => setAgentsOf(f) }] : []), { key: "revoke", label: ho("revokeItem"), icon: "trash", danger: true, onSelect: () => revoke(f) }]} />`
+            ${f.status === "active" ? html`<span class="tag ok">${ho("active")}</span><${Menu} label=${ho("rowMenu", f.label || (f.owner ? f.owner.name : f.id))} items=${[...(fullAdmin && canListAgents() ? [{ key: "agents", label: t("hubFleetAgents.item"), icon: "bot", onSelect: () => setAgentsOf(f) }] : []), { key: "revoke", label: ho("revokeItem"), icon: "trash", danger: true, onSelect: () => revoke(f) }]} />`
               : html`<span class="tag">${ho("revokedTag")}</span>`}
           </div>`;
           const current = fleets.filter((f) => f.status !== "revoked" && (!needsOnly || behind(f))).sort((a, b) => (a.status === "active" ? 0 : 1) - (b.status === "active" ? 0 : 1));

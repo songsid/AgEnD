@@ -164,3 +164,8 @@ export function parseAntigravityToken(text: unknown): AccountIdentity | undefine
   const maskedEmail = cleanEmail((file as { [key: string]: unknown })[AGY_EMAIL_KEY]);
   return maskedEmail ? { maskedEmail } : undefined;
 }
+/** M-5372: whether two of agy's token files name the same account. Only the answer leaves this module; null: one names none. */
+export function sameAntigravityAccount(a: string, b: string): boolean | null {
+  const one = parseAntigravityToken(a)?.maskedEmail, other = parseAntigravityToken(b)?.maskedEmail;
+  return one && other ? one.toLowerCase() === other.toLowerCase() : null;
+}

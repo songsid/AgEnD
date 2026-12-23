@@ -55,6 +55,53 @@ function fixture() {
     enable, pending, approved, mutate, raw, off: () => { enabled = false; }, expire: () => { now += 600_001; } };
 }
 
+describe("M-5415 pairing audit targets", () => {
+  function records(w: ReturnType<typeof fixture>) {
+    expect(w.audit.verifyChain().ok).toBe(true);
+    return w.db.prepare("SELECT action, code_id, result FROM hub_audit WHERE action LIKE 'pairing.%' ORDER BY sequence").all();
+  }
+  it("links the manual lifecycle by UUID without retaining the code, claim secret or fingerprint", async () => {
+    const w = fixture(), offer = await w.service.create(w.ctx, w.owner);
+    const pair = w.service.pair({ code: offer.code });
+    const input = { pairingId: pair.pairingId, fleetId: pair.fleetId, claimSecret: pair.claimSecret };
+    await w.service.claim(input);
+    await w.service.confirmOwner(w.ctx, pair.pairingId, pair.fingerprint);
+    await w.service.approve(w.ctx, pair.pairingId, pair.fingerprint);
+    const result = await w.service.claim(input);
+    expect(result.status).toBe("approved");
+    expect(records(w)).toEqual(["created", "claim-requested", "claim-pending", "owner-confirmed", "approved", "claimed"]
+      .map(action => ({ action: "pairing." + action, code_id: offer.pairingId, result: "allowed" })));
+    const rows = JSON.stringify(w.db.prepare("SELECT * FROM hub_audit").all());
+    for (const value of [offer.code, pair.claimSecret, pair.fingerprint]) expect(rows).not.toContain(value);
+  });
+
+  it("names the old quick offer on permission loss, distinct from the new attempt", async () => {
+    const w = fixture(); w.enable();
+    const offer = await w.service.createQuick(w.ctx, { label: "Lab" });
+    w.read.mockImplementation(async person => ({ kind: "complete", person, groups: [], observedAt: 100 }));
+    await expect(w.service.createQuick(w.ctx, { label: "Next" })).rejects.toThrow("denied");
+    const rows = records(w);
+    expect(rows).toEqual([
+      { action: "pairing.quick-admission", code_id: offer.pairingId, result: "allowed" },
+      { action: "pairing.quick-offered", code_id: offer.pairingId, result: "allowed" },
+      { action: "pairing.quick-admission", code_id: expect.any(String), result: "allowed" },
+      { action: "pairing.permission-removed", code_id: offer.pairingId, result: "allowed" },
+    ]);
+    expect(rows[2]).not.toEqual(rows[0]);
+  });
+
+  it("distinguishes a stop from an unattributable code attempt", async () => {
+    const w = fixture(); w.enable();
+    const offer = await w.service.createQuick(w.ctx, { label: "Lab" });
+    await w.service.stopQuick(w.ctx, offer.pairingId);
+    expect(() => w.service.pair({ code: offer.code })).toThrow();
+    expect(records(w).slice(-2)).toEqual([
+      { action: "pairing.quick-stopped", code_id: offer.pairingId, result: "allowed" },
+      { action: "pairing.claim-requested", code_id: null, result: "denied" },
+    ]);
+  });
+});
+
 describe("self-service pairing skips only the admin wait", () => {
   it("requires explicit group allowance even when manual pairing remains available", async () => {
     const w=fixture();
@@ -69,6 +116,7 @@ describe("self-service pairing skips only the admin wait", () => {
     await w.service.confirmOwner(w.ctx,p.pairingId,p.fingerprint);
     const before=w.read.mock.calls.length, result=await w.service.claim(input);
     expect(result.status).toBe("approved"); expect(w.read.mock.calls.length).toBeGreaterThan(before);
+    expect(w.db.prepare("SELECT code_id FROM hub_audit WHERE action='pairing.automatically-approved'").get()).toEqual({ code_id: p.pairingId });
     expect(w.store.read().pairings[0]!.adminApproved).toBe(false); // do not manufacture an admin receipt
     expect(w.enqueue).toHaveBeenCalledOnce(); expect(w.committed).toHaveBeenCalledOnce();
     const notice=JSON.parse((w.db.prepare("SELECT body FROM test_notices").get() as {body:string}).body);
@@ -141,6 +189,14 @@ describe("exact owner narrowing and asynchronous proof races",()=>{
     const w=fixture();w.enable();const o=await w.service.createQuick(w.ctx,{label:"first"}),p=w.service.pair({code:o.code});await w.service.confirmOwner(w.ctx,p.pairingId,p.fingerprint);
     const held=gate<PolicyGroupFacts>(),entered=gate<boolean>();w.read.mockImplementationOnce(()=>{entered.resolve(true);return held.promise});
     const work=w.service.claim({pairingId:p.pairingId,fleetId:p.fleetId,claimSecret:p.claimSecret}),refused=expect(work).rejects.toThrow();await entered.promise;await w.service.stopQuick(w.ctx,p.pairingId);held.resolve({kind:"complete",person:w.owner,groups:[w.group.objectId],observedAt:100});await refused;expect(w.store.read().fleets).toEqual([]);expect(w.enqueue).not.toHaveBeenCalled();
+  });
+  it("M-5221: does not publish a held claim after the owner cancels, whoever made the code; a session that ended cancels nothing",async()=>{
+    const w=fixture();w.enable();const o=await w.service.createQuick(w.ctx,{label:"first"}),p=w.service.pair({code:o.code});await w.service.confirmOwner(w.ctx,p.pairingId,p.fingerprint);
+    await expect(w.service.cancelOwned({...w.ctx,isCurrent:()=>false},p.pairingId)).rejects.toThrow("revoked");expect(w.store.read().pairings).toHaveLength(1);
+    await expect(w.service.cancelOwned({...w.ctx,requirePerson:async()=>w.other},p.pairingId)).rejects.toThrow("not-found");
+    const held=gate<PolicyGroupFacts>(),entered=gate<boolean>();w.read.mockImplementationOnce(()=>{entered.resolve(true);return held.promise});
+    const work=w.service.claim({pairingId:p.pairingId,fleetId:p.fleetId,claimSecret:p.claimSecret}),refused=expect(work).rejects.toThrow();await entered.promise;await w.service.cancelOwned(w.ctx,p.pairingId);
+    held.resolve({kind:"complete",person:w.owner,groups:[w.group.objectId],observedAt:100});await refused;expect(w.store.read().fleets).toEqual([]);expect(w.store.read().pairings).toEqual([]);
   });
   it("cannot auto approve a legacy preparation or a disabled notice composition",async()=>{
     const w=fixture();w.enable();w.prepare.mockResolvedValueOnce({source:"legacy",maxFleets:8,assertCurrent(){},commit(){}});

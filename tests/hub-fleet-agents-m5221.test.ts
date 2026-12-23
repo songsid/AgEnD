@@ -34,6 +34,7 @@ async function fixture(o: { admin?: boolean; agents?: any[]; freeze?: any; witho
 describe("a Fleet's shared agents", () => {
   it("lists each agent with its state; only one still shared has Stop sharing", async () => {
     const w = await fixture(); expect(w.items.map(i => i.textContent)).toEqual([expect.stringContaining("Shared agents"), expect.stringContaining("Revoke")]);
+    expect(w.items.every(i => i.querySelector("svg")), "every item has an icon, so the labels line up").toBe(true);
     await w.open(); expect(w.c.fleetAgents).toHaveBeenCalledWith("f1");
     expect(w.p.document.querySelector("dialog .dlg-title")!.textContent).toBe("Agents shared by build-box");
     expect(["a1", "a2", "a3"].map(id => [w.row(id).querySelector(".tag").textContent, w.row(id).querySelectorAll("button").length])).toEqual([["Shared", 1], ["Sharing paused", 1], ["Sharing stopped on the Hub", 0]]);

@@ -148,7 +148,7 @@ export type RefreshOutcome =
  */
 export function refreshServiceDefinition(i: { bin: string; version: string; service: OwnedService | null }, x: RefreshEnv): RefreshOutcome {
   const command = `${i.bin} install --no-activate`;
-  if (!i.service) return { kind: "unchanged", note: "no service definition to refresh (a hand-started fleet)" };
+  if (!i.service) return { kind: "unchanged", note: t("update.refresh.none") };
   if (i.service.kind !== "systemd") return { kind: "skipped", warning: t("update.refresh.launchd"), command };
   const running = x.run(i.bin, ["--version"]);
   if (running.status !== 0 || running.stdout.trim() !== i.version) {
@@ -170,6 +170,6 @@ export function refreshServiceDefinition(i: { bin: string; version: string; serv
     }
     reloaded = true;
   }
-  if (!changed) return { kind: "unchanged", note: "the service definition is already current", ...(reloaded ? { reloaded: true as const } : {}) };
-  return { kind: "refreshed", reloaded, note: "the service definition was refreshed; it applies at the next restart" };
+  if (!changed) return { kind: "unchanged", note: t("update.refresh.current"), ...(reloaded ? { reloaded: true as const } : {}) };
+  return { kind: "refreshed", reloaded, note: t("update.refresh.done") };
 }

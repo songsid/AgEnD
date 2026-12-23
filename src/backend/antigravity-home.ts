@@ -33,9 +33,11 @@ import {
   writeSync,
   type Stats,
 } from "node:fs";
-import { dirname, join, resolve } from "node:path";
-import { AGY_TOKEN_NAME } from "../antigravity-store.js";
+import { basename, dirname, join, resolve } from "node:path";
+import { AGY_TOKEN_NAME, antigravityTokenMeta, readAntigravityTokenFileText, sameAntigravityRefreshToken } from "../antigravity-store.js";
 import { antigravityConversation } from "../antigravity-usage-scan.js";
+import { sameAntigravityAccount } from "../claude-auth-status.js";
+import { t } from "../locale.js";
 import { ensureInstanceDir } from "../private-dir.js";
 import { shellQuote } from "./types.js";
 
@@ -130,7 +132,72 @@ export function ensureAntigravityAgentHome(instanceDir: string): string {
 
 export interface LinkAuthResult {
   status: "linked" | "unchanged" | "unlinked_missing" | "recovered_replaced";
-  warning?: string;
+  /**
+   * agy had replaced the link with a real file (M-5372). `renewed`: the same account's login, which agy only renewed (log
+   * only). `moved`: the login of the account the agent used until a person chose this one (nothing to say). `other_account`:
+   * a login of another account. `unconfirmed`: AgEnD can't tell, or the account has no login file.
+   */
+  replaced?: "renewed" | "moved" | "other_account" | "unconfirmed";
+}
+
+/** The text a launch owes for a replaced link: in the chat (`tell`), or for the log only. Null: nothing to say. */
+export function replacedLoginText(replaced: LinkAuthResult["replaced"], agent: string): { text: string; tell: boolean } | null {
+  if (replaced === "renewed") return { text: t("agy.login_renewed", agent), tell: false };
+  if (replaced === "other_account") return { text: t("agy.login_other_account", agent), tell: true };
+  return replaced === "unconfirmed" ? { text: t("agy.login_unconfirmed", agent), tell: true } : null;
+}
+
+const REPLACED_PREFIX = `${AGY_TOKEN_NAME}.replaced-`;
+/** The account folder this agent's login link was last made for (a path, never a credential): what tells an account a person chose for the agent from one it was signed in to by hand. */
+export const AGY_LINKED_ACCOUNT_FILE = ".agend-linked-account";
+
+function readLinkedAccount(agyHome: string): string | null {
+  const file = join(agyHome, AGY_LINKED_ACCOUNT_FILE), st = lstatOrNull(file);
+  if (!st?.isFile() || st.size > 4096) return null;
+  try { return readFileSync(file, "utf8").trim() || null; } catch { return null; }
+}
+function recordLinkedAccount(agyHome: string, accountFolder: string): void {
+  const file = join(agyHome, AGY_LINKED_ACCOUNT_FILE), folder = resolve(accountFolder);
+  if (readLinkedAccount(agyHome) === folder) return;
+  try {
+    const st = lstatOrNull(file);
+    if (st) unlinkSync(file);   // never written through a link
+    writeFileSync(file, `${folder}\n`, { mode: 0o600, flag: "wx" });
+  } catch { /* best effort: without it a move is reported as before */ }
+}
+
+/** Whose login `file` is, against the account's own `source`: the address when both name one, else the refresh token. */
+function compareAgyLogin(file: string, source: string): "same" | "other" | "unknown" {
+  const mine = readAntigravityTokenFileText(file), shared = readAntigravityTokenFileText(source);
+  if (typeof mine !== "string" || typeof shared !== "string") return "unknown";
+  const account = sameAntigravityAccount(mine, shared);
+  if (account !== null) return account ? "same" : "other";
+  return sameAntigravityRefreshToken(mine, shared) ? "same" : "unknown";
+}
+
+/** Whether `source` holds a login that lasts at least as long as `file`'s: then `file` has nothing the account lacks. */
+function sharedLoginIsNewer(file: string, source: string): boolean {
+  const mine = readAntigravityTokenFileText(file), shared = readAntigravityTokenFileText(source);
+  if (typeof mine !== "string" || typeof shared !== "string") return false;
+  const a = antigravityTokenMeta(mine), b = antigravityTokenMeta(shared);
+  return a.state === "ok" && b.state === "ok" && b.hasRefresh && a.expiresAt !== undefined && b.expiresAt !== undefined && b.expiresAt >= a.expiresAt;
+}
+
+/** M-5372: at most one set-aside copy (the newest), and none once the account's own login is confirmed as new. */
+function pruneReplacedTokens(agyHome: string, source: string): void {
+  let names: string[];
+  try { names = readdirSync(agyHome).filter(name => name.startsWith(REPLACED_PREFIX)); } catch { return; }
+  const age = (name: string): number => Number(name.slice(REPLACED_PREFIX.length)) || 0;
+  names.sort((a, b) => age(b) - age(a));
+  names.forEach((name, i) => {
+    const path = join(agyHome, name), st = lstatOrNull(path);
+    if (!st || !(st.isFile() || st.isSymbolicLink())) return;
+    if (i === 0 && !(st.isFile() && compareAgyLogin(path, source) === "same" && sharedLoginIsNewer(path, source))) {
+      if (st.isFile() && (st.mode & 0o077) !== 0) { try { chmodSync(path, 0o600); } catch { /* best effort */ } }
+      return;
+    }
+    try { unlinkSync(path); } catch { /* best effort */ }
+  });
 }
 
 /**
@@ -138,9 +205,11 @@ export interface LinkAuthResult {
  *
  * Mirrors Codex's `linkAuthFile` (`src/backend/codex.ts`):
  * - Account folder and its token file must never be symlinks.
- * - If `agy` replaced the link with a real file (e.g. atomic rename on refresh),
- *   keep the stranded file as `antigravity-oauth-token.replaced-<ts>` (0600),
- *   emit a warning, and re-link to the account file.
+ * - If `agy` replaced the link with a real file, re-link to the account file. agy does
+ *   that on every renewal of its login, so for an agent that ran longer than a login
+ *   lasts it is the normal case (M-5372): the same account's login is only logged; any
+ *   other is reported to the person. The file is kept as one
+ *   `antigravity-oauth-token.replaced-<ts>` (0600) until the account's own is as new.
  * - If the account folder has no token file (e.g. signed out), remove any stale
  *   link so the agent never stays silently pointing at a previous account.
  */
@@ -162,41 +231,43 @@ export function linkAntigravityAuthFile(agyHome: string, accountFolder: string):
   const target = join(agyHome, AGY_TOKEN_NAME);
   const existing = lstatOrNull(target);
   const hasSource = !!sourceSt && sourceSt.isFile();
-  let recoveredWarning: string | undefined;
+  let replaced: LinkAuthResult["replaced"];
 
   if (existing?.isSymbolicLink()) {
     let current = "";
     try { current = resolve(dirname(target), readlinkSync(target)); } catch { /* unreadable */ }
-    if (current === source && hasSource) return { status: "unchanged" };
+    if (current === source && hasSource) {
+      pruneReplacedTokens(agyHome, source);
+      recordLinkedAccount(agyHome, accountFolder);
+      return { status: "unchanged" };
+    }
     try { unlinkSync(target); } catch { /* raced */ }
   } else if (existing) {
-    // Verified on agy 1.6.1 (M-4973 Rule 3): OAuth token refresh writes a temp file and
-    // renames it over the symlink. Keep the latest replaced copy (0600), prune older
-    // `.replaced-*` backups so stale credentials do not accumulate across restarts, and re-link.
-    const backupPrefix = `${AGY_TOKEN_NAME}.replaced-`;
-    const strandedName = `${backupPrefix}${Date.now()}`;
-    const stranded = join(agyHome, strandedName);
+    // agy (1.6.1, 1.6.3) renews its login a few minutes before it ends, about hourly: it writes a temp file and renames
+    // it over the link. Set the file aside first, so a failure below never loses a login the account doesn't have.
+    const whose = existing.isFile() && hasSource ? compareAgyLogin(target, source) : "unknown";
+    const before = readLinkedAccount(agyHome);
+    const left = before && before !== resolve(accountFolder) ? resolve(before, AGY_TOKEN_NAME) : null;
+    replaced = whose === "same" ? "renewed"
+      : left && existing.isFile() && compareAgyLogin(target, left) === "same" ? "moved"
+      : whose === "other" ? "other_account" : "unconfirmed";
+    const stranded = join(agyHome, `${REPLACED_PREFIX}${Date.now()}`);
     renameSync(target, stranded);
     if (existing.isFile()) {
       try { chmodSync(stranded, 0o600); } catch { /* best effort */ }
     }
-    try {
-      for (const name of readdirSync(agyHome)) {
-        if (!name.startsWith(backupPrefix) || name === strandedName) continue;
-        const oldPath = join(agyHome, name);
-        const oldSt = lstatOrNull(oldPath);
-        if (oldSt && (oldSt.isFile() || oldSt.isSymbolicLink())) {
-          try { unlinkSync(oldPath); } catch { /* best effort */ }
-        }
-      }
-    } catch { /* best effort */ }
-    recoveredWarning = `agy replaced ${AGY_TOKEN_NAME} in ${agyHome} with a real file — `
-      + `its login was no longer shared. Kept a copy at ${stranded} and re-linked to ${source}.`;
-    console.warn(`[agend] ${recoveredWarning}`);
+    console.warn(`[agend] agy replaced ${AGY_TOKEN_NAME} in ${agyHome} with a real file (${replaced})`);
+    if (replaced === "moved" && left) {
+      // The account it left has a login as new in its own folder: no copy of it stays with an agent that no longer uses it.
+      // Otherwise the agent's may be the only one that still works, so it is kept (gate ruling on #5823, 2026-12-23).
+      if (sharedLoginIsNewer(stranded, left)) { try { unlinkSync(stranded); } catch { /* best effort */ } }
+      else console.warn(`[agend] the account ${agyHome} was moved from has no login as new as the agent's: kept as ${basename(stranded)}`);
+    }
   }
+  pruneReplacedTokens(agyHome, source);
 
   if (!hasSource) {
-    return { status: "unlinked_missing", ...(recoveredWarning ? { warning: recoveredWarning } : {}) };
+    return { status: "unlinked_missing", ...(replaced ? { replaced } : {}) };
   }
 
   try {
@@ -204,9 +275,8 @@ export function linkAntigravityAuthFile(agyHome: string, accountFolder: string):
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
   }
-  return recoveredWarning
-    ? { status: "recovered_replaced", warning: recoveredWarning }
-    : { status: "linked" };
+  recordLinkedAccount(agyHome, accountFolder);
+  return replaced ? { status: "recovered_replaced", replaced } : { status: "linked" };
 }
 
 /**

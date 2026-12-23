@@ -35,6 +35,7 @@ import {
   handleKey, isMacLike, narrow, onPanelKey, openDrawer, retryable, searchShortcut, setSidebarWidth,
   setTitle, setTitleCount, shellStore, showDialog, sidebarWidthStore, toggleSidebar,
 } from "./shell-core.js";
+import * as shellCore from "./shell-core.js";
 
 export {
   Outlet, SIDEBAR_W, clampSidebarWidth, closeDialog, closeDrawer,
@@ -1257,6 +1258,19 @@ function RestartLine() {
 }
 
 // retryable and Outlet live in shell-core.js and are re-exported above.
+
+/**
+ * M-5374: a page whose module is still on its way, as the Outlet shows it: its own title in the usual header, and the wait in words. After an
+ * update Settings alone is over 200 files, which a busy host can take many seconds to serve; four pale bars with no title read as a blank page.
+ */
+const PANEL_TITLES = { settings: "app.settings", fleet: "app.fleet", needs: "app.needsNav", notices: "app.noticesNav", chat: "app.chat" };
+function PanelLoading({ route }) {
+  const { instances } = useStore(appStore, (s) => ({ instances: s.instances }));
+  const name = openInstanceOf(route), it = name ? (instances || []).find((i) => i.name === name) : null;
+  const title = name ? (it && it.display_name) || name : t(Object.hasOwn(PANEL_TITLES, route.panel) ? PANEL_TITLES[route.panel] : "app.loading");
+  return html`<div class="panel p-loading"><${PanelHeader} title=${title} /><div class="panel-body"><${Skeleton} lines=${4} say=${true} /></div></div>`;
+}
+shellCore.setPanelLoading?.(PanelLoading);   // by feature: a tab open across an update may still hold the shell-core.js from before
 
 /**
  * #2196: the open agent's colours on the whole page (its theme's page section, or a person's choice), drawn on the

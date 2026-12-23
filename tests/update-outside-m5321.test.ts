@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { OUTSIDE_GRACE_MS, outsidePrograms, readCgroup, type OutsideDeps } from "../src/update-outside.js";
 import type { Exempt } from "../src/update-writers.js";
+import { setLocale } from "../src/locale.js";
 import { writeServerRecord } from "../src/tmux-server.js";
 import { readCurrent } from "../src/update-journal.js";
 import { phase2Words, runTransactionUpdate, type Phase2Env } from "../src/update-phase2.js";
@@ -14,7 +15,7 @@ vi.mock("../src/update-host.js", async orig => ({ ...await orig<typeof import(".
   liveHand: () => () => ({ ownership: { ok: true, value: { binLinks: {} } }, tuple: { state: "complete", tuple: { version: "2.4.0", integrity: null } } }) }));
 
 const dirs: string[] = [];
-afterEach(() => { vi.unstubAllEnvs(); for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
+afterEach(() => { setLocale("en"); vi.unstubAllEnvs(); for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
 
 interface Proc { env?: string | null; cwd?: string; files?: string[]; name?: string; cgroup?: string | null; uid?: number; ppid?: number }
 const UNIT = "com.agend.fleet.service", SERVICE = `/user.slice/user-1000.slice/user@1000.service/app.slice/${UNIT}`, SESSION = "/user.slice/user-1000.slice/session-3.scope";
@@ -37,7 +38,7 @@ function world(more: Record<number, Proc>, o: { platform?: NodeJS.Platform; onSl
       sameProcess: () => true, uid: 1000, platform: o.platform ?? "linux",
     },
   };
-  return { home, now: () => now, ask: (unit = UNIT) => outsidePrograms(home, unit, FLEET, exempt, d) };
+  return { home, now: () => now, ask: (unit = UNIT) => outsidePrograms(home, unit, FLEET, exempt, d)?.reason ?? null, both: () => outsidePrograms(home, UNIT, FLEET, exempt, d) };
 }
 
 describe("M-5321: programs outside the service", () => {
@@ -59,6 +60,22 @@ describe("M-5321: programs outside the service", () => {
   it("five are named and the rest counted; a control character in a name never reaches the terminal", () => {
     const w = world(Object.fromEntries([400, 401, 402, 403, 404, 405, 406].map(pid => [pid, { name: "no\x1bde" }])));
     expect(w.ask()).toMatch(/^AgEnD's folder is in use by 7 programs: (no\?de started with \S+ \(process 40[0-4]\); ){5}and 2 more\. Close them, then try again$/);
+  });
+
+  it("in zh-TW the person reads the same facts, and the reason for the record stays in English", () => {
+    setLocale("zh-TW");
+    const terminal = world({ 400: { name: "bash", env: "", cwd: "HOME/workspaces" } });
+    expect(terminal.both()).toEqual({
+      reason: `AgEnD's folder is in use by a terminal open in ${terminal.home}/workspaces (bash, process 400). Go to another folder in it (for example, cd ~) or close it, then try again`,
+      said: `在 ${terminal.home}/workspaces 開啟的終端機（bash，PID 400）正在使用 AgEnD 的資料夾。請在該終端機切換到其他資料夾（例如 cd ~），或關閉它，然後再試一次。` });
+    const several = world({ 400: { name: "vim", env: "", files: ["HOME/scheduler.db"] }, 401: { name: "node" }, 402: { env: "", cwd: "HOME" }, 403: { name: "less", env: "", cwd: "HOME" } });
+    expect(several.both()!.said).toBe(`有 4 個程式正在使用 AgEnD 的資料夾：開啟了 ${several.home}/scheduler.db 的 vim（PID 400）、以 AGEND_HOME=${several.home} 啟動的 node（PID 401）、`
+      + `在 ${several.home} 執行的某個程式（PID 402）、在 ${several.home} 執行的 less（PID 403）。請關閉它們，然後再試一次。`);
+    expect(world({ 400: { name: "bash", env: "", cwd: "HOME" }, 401: { name: "vim" } }).both()!.said).toMatch(/。請關閉它們（終端機只要切換到其他資料夾即可），然後再試一次。$/);
+    const many = world(Object.fromEntries([400, 401, 402, 403, 404, 405, 406].map(pid => [pid, { name: "no\x1bde" }]))).both()!;
+    expect(many.said).toMatch(/^有 7 個程式正在使用 AgEnD 的資料夾：(以 AGEND_HOME=\S+ 啟動的 no\?de（PID 40[0-4]）、?){5}等，另有 2 個。請關閉它們，然後再試一次。$/);
+    const one = world({ 400: { name: "vim" } });
+    expect(one.both()!.said).toBe(`以 AGEND_HOME=${one.home} 啟動的 vim（PID 400）正在使用 AgEnD 的資料夾。請關閉它，然後再試一次。`);
   });
 
   it("a folder whose name only starts like the service's is outside it", () => {
@@ -146,7 +163,7 @@ describe("M-5321: the update it stops", () => {
         realpath: p => p, readFile: () => null, exists: live, kill: () => { throw new Error("nothing is ended"); }, spawnDetached: () => true, execPath: "/n/node", unlink: () => true },
       liveness: lockDeps, lockDeps, self: { pid: process.pid, start: START }, hex8: () => "a1b2c3d4", date: () => new Date(), installEnv: { run: () => { throw new Error("nothing is installed"); } },
       proveWritersGone: () => ({ ok: true }), waitHandedBack: () => true, log: () => {}, beforeHold: () => { holds++; },
-      outsidePrograms: (u, pid) => { asked.push([u, pid]); return "AgEnD's folder is in use by vim. Close it, then try again"; },
+      outsidePrograms: (u, pid) => { asked.push([u, pid]); return { reason: "AgEnD's folder is in use by vim. Close it, then try again", said: "vim 正在使用 AgEnD 的資料夾。請關閉它，然後再試一次。" }; },
     };
     const r = runTransactionUpdate({ home, target: { name: "@songsid/agend", version: "2.4.1" }, prefix, cliEntry: join(prefix, "cli.js"), manual: true,
       service: service ? { kind: "systemd", unit: UNIT, fragmentPath: unit } : null }, env);
@@ -155,8 +172,11 @@ describe("M-5321: the update it stops", () => {
 
   it("refused before an attempt is opened: the running fleet is never asked to hold or stop, every lock is released", () => {
     const { r, asked, home, prefix, holds } = update(true);
-    expect(r).toEqual({ ran: false, reason: "AgEnD's folder is in use by vim. Close it, then try again", refused: true });
-    expect(phase2Words(r, "2.4.1").lines).toEqual(["  ✗ Not updated: AgEnD's folder is in use by vim. Close it, then try again. Nothing was changed."]);
+    expect(r).toMatchObject({ ran: false, reason: "AgEnD's folder is in use by vim. Close it, then try again", refused: true });
+    setLocale("zh-TW");
+    const words = phase2Words(r, "2.4.1");
+    expect(words.lines).toEqual(["  ✗ 沒有更新，版本維持不變。原因：vim 正在使用 AgEnD 的資料夾。請關閉它，然後再試一次。"]);
+    expect(words.record, "the record stays in English").toBe("✗ Not updated: AgEnD's folder is in use by vim. Close it, then try again. Nothing was changed.");
     expect(asked).toEqual([[UNIT, process.pid]]);
     expect(holds).toBe(0);                                                                   // so "N agents are working" is never said
     expect(readCurrent(home).state).toBe("none");

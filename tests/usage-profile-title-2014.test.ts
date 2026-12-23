@@ -4,6 +4,7 @@
  * title line and the profile on its own muted line, with the full name as the tooltip. Rows without a profile are as
  * they were.
  */
+import { useIsolatedClaudeProfileHome } from "./helpers/claude-profile-home.js";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { h, page, settle, type AppPage } from "./helpers/app-harness.js";
 import { fetchAllUsage, providersForConfig, setUsageProviderDeadlineForTests, setUsageProvidersForTests } from "../src/usage/providers.js";
@@ -23,6 +24,8 @@ const BASE = [{ id: "claude", name: "Claude", fetch: async () => ({ status: "ok"
 afterEach(() => { setUsageProvidersForTests(null); setUsageProviderDeadlineForTests(null); });
 
 describe("the rows", () => {
+  useIsolatedClaudeProfileHome();
+
   it("a profile row carries its profile; the API name is unchanged; the shared row has none (and is \"Claude (default)\" beside profiles, #2236)", () => {
     const rows = providersForConfig(configWith(["team-alpha", null]), BASE);
     expect(rows.map(r => [r.id, r.name, r.profile])).toEqual([["claude", "Claude (default)", undefined], ["claude:team-alpha", "Claude (team-alpha)", "team-alpha"]]);
