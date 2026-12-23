@@ -14,6 +14,7 @@
  */
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
+import { t, tForLocale } from "./locale.js";
 import { readServerRecord } from "./tmux-server.js";
 import { proveWritersGone, type Exempt, type Writer, type WritersDeps } from "./update-writers.js";
 
@@ -38,12 +39,18 @@ function systemdPath(text: string | null): string | null {
 
 const short = (path: string) => { const h = homedir(); return path === h || path.startsWith(`${h}/`) ? `~${path.slice(h.length)}` : path; };
 
-function describe(w: Writer, home: string, name: string | null): string {
-  const shell = name !== null && SHELLS.has(name), who = shell ? "a terminal" : name ?? "a program";
-  const how = w.how === "cwd" ? `${shell ? "open" : "running"} in ${short(w.path ?? home)}`
-    : w.how === "env" ? `started with AGEND_HOME=${short(home)}` : `with ${short(w.path ?? home)} open`;
+/** The reason an update can't start: in English for its record, and as the person reads it. */
+export interface InUse { reason: string; said: string }
+type Say = (key: string, ...args: (string | number)[]) => string;
+const english: Say = (key, ...args) => tForLocale("en", key, ...args);
+
+function describe(w: Writer, home: string, name: string | null, say: Say): string {
+  const shell = name !== null && SHELLS.has(name);
+  const who = shell ? say("update.terminal.inUse.terminal") : name === null ? say("update.terminal.inUse.unnamed") : say("update.terminal.inUse.named", name);
+  const how = w.how === "cwd" ? (shell ? "terminalIn" : "in") : w.how === "env" ? "env" : "open";
+  const pid = shell ? say("update.terminal.inUse.shellPid", name, w.pid) : say("update.terminal.inUse.pid", w.pid);
   // A name or path is another program's to choose: no control character of it reaches the terminal.
-  return `${who} ${how} (${shell ? `${name}, ` : ""}process ${w.pid})`.replace(/\p{Cc}/gu, "?");
+  return say(`update.terminal.inUse.${how}`, who, short(w.how === "env" ? home : w.path ?? home), pid).replace(/\p{Cc}/gu, "?");
 }
 
 /** Is `pid` this home's recorded tmux server or under it? A wrong yes only leaves the matter to the proof after the stop. */
@@ -57,7 +64,7 @@ function underOwnServer(pid: number, server: number | null, d: WritersDeps): boo
 }
 
 /** Why the update can't start, naming the programs in the way; null when nothing is proven to be. */
-export function outsidePrograms(home: string, unit: string, fleetPid: number, exempt: Exempt, d: OutsideDeps): string | null {
+export function outsidePrograms(home: string, unit: string, fleetPid: number, exempt: Exempt, d: OutsideDeps): InUse | null {
   const service = systemdPath(d.cgroupOf(fleetPid));
   if (!service || !service.endsWith(`/${unit}`)) return null;
   const outside = (pid: number) => { const path = systemdPath(d.cgroupOf(pid)); return path !== null && path !== service && !path.startsWith(`${service}/`); };
@@ -70,12 +77,15 @@ export function outsidePrograms(home: string, unit: string, fleetPid: number, ex
     if (!left.length) return null;
     there = new Set(left.map(w => w.pid));
     if (d.now() >= until) {
-      const named = left.slice(0, NAMED).map(w => describe(w, home, d.writers.nameOf?.(w.pid) ?? null)).join("; ") + (left.length > NAMED ? `; and ${left.length - NAMED} more` : "");
+      const seen = left.map(w => ({ w, name: d.writers.nameOf?.(w.pid) ?? null }));
       // Often the very terminal the update was typed in: going to another folder there is enough.
-      const terminal = left.some(w => w.how === "cwd" && SHELLS.has(d.writers.nameOf?.(w.pid) ?? ""));
-      return left.length === 1
-        ? `AgEnD's folder is in use by ${named}. ${terminal ? "Go to another folder in it (for example, cd ~) or close it" : "Close it"}, then try again`
-        : `AgEnD's folder is in use by ${left.length} programs: ${named}. Close them${terminal ? " (in a terminal, going to another folder is enough)" : ""}, then try again`;
+      const terminal = seen.some(p => p.w.how === "cwd" && SHELLS.has(p.name ?? "")) ? "Terminal" : "";
+      const words = (say: Say) => {
+        const named = seen.slice(0, NAMED).map(p => describe(p.w, home, p.name, say)).join(say("update.terminal.inUse.and"))
+          + (seen.length > NAMED ? say("update.terminal.inUse.more", seen.length - NAMED) : "");
+        return seen.length === 1 ? say(`update.terminal.inUse.one${terminal}`, named) : say(`update.terminal.inUse.many${terminal}`, seen.length, named);
+      };
+      return { reason: words(english), said: words(t) };
     }
     d.sleep(POLL_MS);
   }

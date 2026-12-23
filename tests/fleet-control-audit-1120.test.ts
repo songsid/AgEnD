@@ -456,7 +456,7 @@ exit 1
         execFile(process.execPath, [join(copy, "src", "cli.ts"), "update", "--yes"], {
           // The detached restart's own `fleet start` (#1450 C5: this Node on the copy's cli.ts) is recorded by the test
           // process guard and never runs.
-          env: { NODE_OPTIONS: "--import tsx", HOME: join(inert, "home"), AGEND_HOME: join(inert, "home", ".agend"), PATH: join(inert, "bin"), NOTIFY_SOCKET: "", AGEND_INSTANCE_NAME: "agend-leader", AGEND_TEST_SELF_SPAWN_LOG: join(inert, "self-spawn.log") },
+          env: { TZ: "UTC", NODE_OPTIONS: "--import tsx", HOME: join(inert, "home"), AGEND_HOME: join(inert, "home", ".agend"), PATH: join(inert, "bin"), NOTIFY_SOCKET: "", AGEND_INSTANCE_NAME: "agend-leader", AGEND_TEST_SELF_SPAWN_LOG: join(inert, "self-spawn.log") },
           timeout: 60_000,
         }, (error, stdout, stderr) => {
           if (!error) resolve({ code: 0, stdout, stderr });
