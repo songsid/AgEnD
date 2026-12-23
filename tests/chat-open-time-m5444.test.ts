@@ -66,13 +66,13 @@ describe("POST /ui/chat-opened", () => {
 });
 
 describe("the page", () => {
-  let p: AppPage, m: any, nav: any, app: any, chat: any, now = 0, frames: Array<() => void> = [], sent: Array<{ url: string; body: any }> = [], change: () => void = () => {}, watching = 0, reads: Array<(messages: unknown[] | null) => void> = [];
+  let p: AppPage, m: any, nav: any, app: any, chat: any, now = 0, frames: Array<() => void> = [], sent: Array<{ url: string; body: any }> = [], keptCopy: any = null, change: () => void = () => {}, watching = 0, reads: Array<(messages: unknown[] | null) => void> = [];
   const g = globalThis as any, saved: Record<string, unknown> = {};
   const set = (k: string, v: unknown) => { saved[k] = g[k]; g[k] = v; };
   beforeAll(async () => { p = page({ url: "http://127.0.0.1:19280/ui/chat/atlas" }); nav = await import("/assets/app-nav.js" as string); app = await import("/assets/app-store.js" as string);
     m = await import("/ui/js/chat-open-time.js" as string); chat = await import("/ui/js/panel-chat.js" as string);
     const deps = { fetch: (url: string) => new Promise((ok) => { if (String(url).includes("/ui/history?")) reads.push((messages) => ok({ ok: !!messages, status: messages ? 200 : 503, json: async () => ({ messages }) })); else ok({ ok: true, status: 200, json: async () => ({}) }); }) };
-    chat.boot({ stream: { on: () => () => {} }, boot: null, deps }); });
+    chat.boot({ stream: { on: () => () => {} }, boot: null, deps: { ...deps, chatCopy: { read: async () => keptCopy } } }); });
   /** The app's own two steps: the address says what is shown, and app.js says what the page was opened on. */
   const choose = (name: string | null) => nav.navStore.set((x: any) => ({ route: { panel: "chat", ...(name ? { instance: name } : {}) }, seq: x.seq + 1 }));
   const openedOn = (name: string | null) => { choose(name); app.appStore.set({ bootChat: name }); m.resetChatOpenTime(); };
@@ -138,6 +138,12 @@ describe("the page", () => {
     it("the picker, then a chat 15 s later: 'switch', from the pick", async () => {
       openedOn(null); await show(null); now = 15_000; await show("dot"); now = 15_200; await answer([row("dot", 1)]); expect(await seen()).toEqual([expect.objectContaining({ how: "switch", first: 200 })]);
     });
+    it("from the device's copy: 'copy', timed to the copy, once, although the full chat takes the list over before it is painted", async () => {
+      app.appStore.set({ ready: false, instances: [] }); openedOn("ida"); keptCopy = { saved: Date.now(), below: null, messages: [{ boot: "b0", id: 1, role: "agent", sender: "ida", text: "kept", ts: "2026-12-24T08:00:00.000Z" }] }; now = 600;
+      const drawn = p.mount(h(chat.ChatPanel, { route: { panel: "chat", instance: "ida" }, navKey: "chat:ida|1|en" })); for (let i = 0; i < 20; i++) await vi.advanceTimersByTimeAsync(1); await drawn; expect(p.root.querySelector(".p-chat .msg[data-key]")).not.toBeNull(); change();
+      app.applyStatus({ uptime: 1, connections: 0, instances: [{ name: "ida", status: "running", state: "idle", execution_state: "idle" }] }); for (let i = 0; i < 20; i++) await vi.advanceTimersByTimeAsync(1); now = 640; await turns(); now = 4_400; keptCopy = null; await answer([row("ida", 1), row("ida", 2)]);
+      expect(await seen()).toEqual([expect.objectContaining({ how: "load", first: 640, copy: true })]);
+    });
     it("an empty chat, and the first message sent 20 s later: nothing", async () => {
       await show("eve"); expect(watching).toBe(1); await answer([]); expect(watching).toBe(0); now = 20_000; chat.store.ingest(row("eve", 1)); await turns(); expect(p.root.querySelector(".p-chat .msg[data-key]")).not.toBeNull(); expect(await seen()).toEqual([]);
     });
@@ -145,7 +151,7 @@ describe("the page", () => {
       await show("fay"); expect(watching).toBe(1); await answer(null); expect(watching).toBe(0); now = 20_000; void chat.store.openHistory("fay"); await turns(); await answer([row("fay", 1)]); expect(p.root.querySelector(".p-chat .msg[data-key]")).not.toBeNull(); expect(await seen()).toEqual([]);
     });
     it("a chat the page was opened on: 'load', from the page's start", async () => {
-      openedOn("gus"); now = 700; await show("gus"); now = 1_100; await answer([row("gus", 1)]); expect(await seen()).toEqual([expect.objectContaining({ how: "load", first: 1_100 })]);
+      openedOn("gus"); now = 700; await show("gus"); now = 1_100; await answer([row("gus", 1)]); expect(await seen()).toEqual([expect.objectContaining({ how: "load", first: 1_100, copy: false })]);
     });
   });
 });

@@ -21,10 +21,10 @@ export function resetChatOpenTime() { reports = 0; pageStart(); }
 const NOT_TIMED = Object.freeze({ stop() {}, settled() {} });
 
 const media = (q) => { try { return typeof matchMedia === "function" && matchMedia(q).matches; } catch { return false; } };
-function report(first, load) {
+function report(first, load, copy) {
   const nav = load ? performance.getEntriesByType?.("navigation")?.[0] : null;
   const body = { how: load ? "load" : "switch", first: Math.round(first), ...(nav && nav.responseEnd > 0 ? { page: Math.round(nav.responseEnd) } : {}), reload: nav?.type === "reload",
-    phone: media(PHONE), app: media("(display-mode: standalone)") || navigator.standalone === true, copy: false };
+    phone: media(PHONE), app: media("(display-mode: standalone)") || navigator.standalone === true, copy };
   const send = () => { try { void fetch("/ui/chat-opened", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), keepalive: true }).catch(() => {}); } catch { /* not measured */ } };
   setTimeout(send, REPORT_AFTER_MS);
 }
@@ -32,9 +32,9 @@ function report(first, load) {
 /**
  * Times the chat `name`, whose message list is `list` (just put on screen, with or without messages yet; null: it was still there from before, nothing to
  * time). Returns `stop` (the chat left) and `settled` (its history has been read, or couldn't be: a chat still empty then has no first message to wait for,
- * and one that comes later is no opening). A page in the background at any moment until then is not timed: a browser slows those down.
+ * and one that comes later is no opening). `fromCopy`: whether what is on screen is the copy this device kept, asked when the first message is there. A page in the background at any moment until then is not timed: a browser slows those down.
  */
-export function timeChatOpen(list, name) {
+export function timeChatOpen(list, name, fromCopy = () => false) {
   try {
     const c = chosen?.name === name ? chosen : null; if (c) chosen = null;
     const left = c ? GIVE_UP_MS - (performance.now() - c.at) : 0;
@@ -44,12 +44,12 @@ export function timeChatOpen(list, name) {
     const hidden = () => { if (document.visibilityState !== "visible") stop(); };
     const look = () => {
       if (done || !list.querySelector(".msg[data-key]")) return;
-      watch?.disconnect(); watch = null;
+      watch?.disconnect(); watch = null; const copy = fromCopy() === true;
       // Two frames on, the message has been painted.
       requestAnimationFrame(() => requestAnimationFrame(() => {
         if (done) return;
         const first = performance.now() - c.at; stop();
-        if (first <= GIVE_UP_MS) { reports++; report(first, c.load); }
+        if (first <= GIVE_UP_MS) { reports++; report(first, c.load, copy); }
       }));
     };
     document.addEventListener("visibilitychange", hidden);
