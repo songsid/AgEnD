@@ -284,6 +284,13 @@ export function AiAppsAdminCard({client}){
  return html`<${AudienceAdminCard} client=${client}/>`;
 }
 
+const adminStepsLink=()=>html`<p class="hub-external-steps"><a href="/ui/hub/exposures?section=ai-apps">${t("hubOrcaCard.adminSteps")}</a></p>`;
+/** Prism (#5883): My AI apps has the steps only for a person who may connect apps, and an administrator can be outside the
+ *  chosen people. The same personal answer that page reads decides: the link to the steps, or the full guide. */
+function ExternalStepsLink({client,scope}){
+ const[mine]=useRead(client,"aiApps",undefined,scope);
+ return mine===null?null:mine.ok&&mine.externalAgents===true?adminStepsLink():html`<p class="hub-external-steps"><a href=${BRIDGE_GUIDE} target="_blank" rel="noopener noreferrer">${t("hubOrcaCard.guide")}</a></p>`;
+}
 export function AudienceAdminCard({client, policy = null, words = ha}){
  const name = policy ? "hubPreviewShareAllowed" : "hubAppAllowed";
  const methods = policy || { scope: "aiAppsScope", settings: "aiAppsSettings", save: "saveAiAppsSettings",
@@ -300,7 +307,7 @@ export function AudienceAdminCard({client, policy = null, words = ha}){
     !policy?html`<label class="check"><input type="checkbox" checked=${draft.enabled&&!!draft.gateway} disabled=${busy||!draft.enabled} aria-describedby="hub-external-about" onChange=${e=>setDraft({...draft,gateway:e.target.checked})}/><span>${t("hubGateway.gateway")}</span></label>
   <div class="hub-external-about" id="hub-external-about">${draft.enabled?null:html`<p class="note"><strong>${t("hubOrcaCard.adminFirst")}</strong></p>`}<p class="note">${t("hubOrcaCard.admin")}</p><p class="note hub-bridge-safety">${t("hubOrcaCard.safety")}</p></div>
   ${/* Only once My AI apps has something to show there: the saved setting, not the box above. */
-    view.gateway||SHOW_EXTERNAL_WHEN_OFF?html`<p class="hub-external-steps"><a href="/ui/hub/exposures?section=ai-apps">${t("hubOrcaCard.adminSteps")}</a></p>`:null}`:null}
+    view.gateway?html`<${ExternalStepsLink} client=${client} scope=${scope}/>`:SHOW_EXTERNAL_WHEN_OFF?adminStepsLink():null}`:null}
   ${[true,false].map(everyone=>html`<label class="check"><input type="radio" name=${name} checked=${draft.everyone===everyone} disabled=${busy||!draft.enabled} onChange=${()=>setDraft(old=>({...old,everyone}))}/><span>${ha(everyone?"everyone":"selected")}</span></label>`)}
   ${!draft.everyone?html`<ul class="hub-app-list">${draft.subjects.map(row=>html`<li class="s-row" key=${`${row.kind}:${row.id}`}><span class="grow">${row.name} · ${subjectText(row.kind)}</span><button type="button" class="btn hub-app-button" disabled=${busy||!draft.enabled} aria-label=${ha("removeLabel",row.name)} onClick=${()=>setDraft({...draft,subjects:draft.subjects.filter(x=>x!==row)})}>${ha("remove")}</button></li>`)}</ul><${SubjectPicker} client=${client} search=${search} disabled=${busy||!draft.enabled} onPick=${pick} resolve=${entries=>client[methods.resolve](scope,entries)} afterAdd=${pasteText("saveToFinish")} already=${row=>draft.subjects.some(s=>s.kind==="person"&&s.id===`${row.person?.realm}/${row.person?.objectId}`)}/><${AdGroupsNote}/>`:null}
   <p class="note">${words("narrowWarning")}</p><div class="hub-app-actions"><button type="button" class="btn btn-primary hub-app-button" disabled=${busy} onClick=${save}>${ha("save")}</button></div><p class="note" role="status">${note}</p>`:null}</section>`;

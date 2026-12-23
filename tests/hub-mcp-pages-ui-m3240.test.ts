@@ -97,8 +97,28 @@ it.each(["en","zh-TW"])("#5877: the external-agents switch is always there, expl
  enabled.checked=true;fire(enabled,"change");await settle(5);fire(button(p,zh?"儲存":"Save"),"click");await settle(10);
  expect(client.saveAiAppsSettings).toHaveBeenCalledExactlyOnceWith("owned-scope",{gateway:true,revision:1,enabled:true,everyone:true,subjects:[]});
  pages.pop();await p.unmount();p.restore();   // one page at a time
- const on=await mount("AiAppsAdminCard",language,{aiAppsSettings:vi.fn(async()=>({ok:true,gateway:true,revision:1,enabled:true,everyone:true,subjects:[]}))});
+ const on=await mount("AiAppsAdminCard",language,{aiAppsSettings:vi.fn(async()=>({ok:true,gateway:true,revision:1,enabled:true,everyone:true,subjects:[]})),aiApps:vi.fn(async()=>({ok:true,address:"https://hub.example.com/mcp",available:true,externalAgents:true,apps:[]}))});
  expect(on.p.root.querySelector(".hub-external-steps a")!.getAttribute("href")).toBe("/ui/hub/exposures?section=ai-apps");
+});
+it.each(["en","zh-TW"])("#5883: an administrator outside the chosen people gets the guide, not a link to a page without the steps (%s)",async language=>{
+ const someoneElse={ok:true,gateway:true,revision:4,enabled:true,everyone:false,subjects:[{kind:"person",id:"corp/person-a",name:"Casey"}]};
+ const excluded={ok:true,address:"https://hub.example.com/mcp",available:false,externalAgents:false,apps:[]},allowed={...excluded,available:true,externalAgents:true};
+ const steps="/ui/hub/exposures?section=ai-apps",guide=/\/bridge-v[^/]+\/packages\/agendhub-bridge\/README\.md$/;
+ const{p,client}=await mount("AiAppsAdminCard",language,{aiAppsSettings:vi.fn(async()=>someoneElse),aiApps:vi.fn(async()=>excluded)});
+ const links=()=>[...p.root.querySelectorAll(".hub-external-steps a")].map((a:any)=>[a.getAttribute("href"),a.textContent]);
+ expect(client.aiApps).toHaveBeenCalledExactlyOnceWith("owned-scope",undefined);
+ expect(links()).toEqual([[expect.stringMatching(guide),language==="en"?"Read the full guide":"閱讀完整指南"]]);
+ // Allowed by the next save: the card reads the answer again and links to the steps.
+ client.aiApps.mockResolvedValue(allowed);fire(button(p,language==="en"?"Save":"儲存"),"click");await settle(25);
+ expect(links()).toEqual([[steps,language==="en"?"See the steps in My AI apps":"到「我的 AI App」查看步驟"]]);
+ // A failed check never promises the steps.
+ client.aiApps.mockRejectedValue(new Error("offline"));fire(button(p,language==="en"?"Save":"儲存"),"click");await settle(25);
+ expect(links()).toEqual([[expect.stringMatching(guide),expect.any(String)]]);
+});
+it("#5883: while the personal check is still running there is no link, and with external agents off nothing is asked",async()=>{
+ const waiting=await mount("AiAppsAdminCard","en",{aiAppsSettings:vi.fn(async()=>({ok:true,gateway:true,revision:1,enabled:true,everyone:true,subjects:[]})),aiApps:vi.fn(()=>new Promise(()=>{}))});
+ expect(waiting.p.root.querySelector(".hub-external-steps")).toBeNull();pages.pop();await waiting.p.unmount();waiting.p.restore();
+ const off=await mount("AiAppsAdminCard");expect(off.client.aiApps).not.toHaveBeenCalled();
 });
 it("renders app labels as text and refuses all controls on a denied consent",async()=>{
  const{p,client}=await mount("AppConsentPage","en",{appConsent:vi.fn(async()=>({ok:false,status:403}))});expect(p.root.textContent).toContain("administrator");expect(button(p,"Allow")).toBeUndefined();expect(client.saveAppConsent).not.toHaveBeenCalled();
