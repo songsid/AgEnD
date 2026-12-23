@@ -33,7 +33,7 @@ import {
   writeSync,
   type Stats,
 } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { AGY_TOKEN_NAME, antigravityTokenMeta, readAntigravityTokenFileText, sameAntigravityRefreshToken } from "../antigravity-store.js";
 import { antigravityConversation } from "../antigravity-usage-scan.js";
 import { sameAntigravityAccount } from "../claude-auth-status.js";
@@ -257,9 +257,11 @@ export function linkAntigravityAuthFile(agyHome: string, accountFolder: string):
       try { chmodSync(stranded, 0o600); } catch { /* best effort */ }
     }
     console.warn(`[agend] agy replaced ${AGY_TOKEN_NAME} in ${agyHome} with a real file (${replaced})`);
-    if (replaced === "moved") {
-      // The account it left keeps its own login in its own folder: no copy of it stays with an agent that no longer uses it.
-      try { unlinkSync(stranded); } catch { /* best effort */ }
+    if (replaced === "moved" && left) {
+      // The account it left has a login as new in its own folder: no copy of it stays with an agent that no longer uses it.
+      // Otherwise the agent's may be the only one that still works, so it is kept (gate ruling on #5823, 2026-12-23).
+      if (sharedLoginIsNewer(stranded, left)) { try { unlinkSync(stranded); } catch { /* best effort */ } }
+      else console.warn(`[agend] the account ${agyHome} was moved from has no login as new as the agent's: kept as ${basename(stranded)}`);
     }
   }
   pruneReplacedTokens(agyHome, source);

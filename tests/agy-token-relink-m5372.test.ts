@@ -112,9 +112,24 @@ describe("a login that is not the account's", () => {
     expect(copies()).toHaveLength(1);
   });
 
-  it("a person moved the agent to another account: quiet, and no copy of the account it left", () => {
+  it("moved to another account while the one it left has no login as new: quiet, but the agent's is kept, with a log line", () => {
     const a = account("a"), b = account("b");
     put(a, login({ ...A, ends: NOW })); put(b, login({ ...B, ends: NOW }));
+    linkAntigravityAuthFile(agyHome, a);
+    const text = login({ ...A, ends: NOW + HOUR }); renew(text);
+    expect(linkAntigravityAuthFile(agyHome, b)).toEqual({ status: "recovered_replaced", replaced: "moved" });
+    expect(copies()).toHaveLength(1);
+    expect(readFileSync(join(agyHome, copies()[0]!), "utf8")).toBe(text);
+    expect(lstatSync(join(agyHome, copies()[0]!)).mode & 0o777).toBe(0o600);
+    expect(warned.filter(w => w.includes("has no login as new as the agent's"))).toHaveLength(1);
+    expect(warned.join()).not.toMatch(/fake-|example\.invalid/);
+    linkAntigravityAuthFile(agyHome, b);
+    expect(copies(), "kept at the next start too").toHaveLength(1);
+  });
+
+  it("a person moved the agent to another account: quiet, and no copy when the account it left has a login as new", () => {
+    const a = account("a"), b = account("b");
+    put(a, login({ ...A, ends: NOW + HOUR })); put(b, login({ ...B, ends: NOW }));
     linkAntigravityAuthFile(agyHome, a);
     renew(login({ ...A, ends: NOW + HOUR }));
     expect(linkAntigravityAuthFile(agyHome, b)).toEqual({ status: "recovered_replaced", replaced: "moved" });
