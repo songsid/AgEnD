@@ -220,7 +220,11 @@ if (hubPage) {
         } });
     }).catch(() => {}); // no entry on a mixed/failed optional import
   }
-} else appStore.set({ connection: "none" });
+} else {
+  appStore.set({ connection: "none" });
+  // M-5444: a page without a sign-in has no key to a chat copy: one left here goes (a full page does it in chat-copy-keep.js).
+  import("./chat-copy.js").then((m) => m.dropChatCopy(), () => {});
+}
 
 startRouter(window);
 // #1629 r4 §3: the person's owner CSS (full app only; never on Settings, in safe mode or where this device turned it off;

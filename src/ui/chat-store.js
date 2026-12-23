@@ -60,7 +60,7 @@ const COMPACT_PAGE_LIMIT_MS = 11 * 60_000;
 export function createChatStore(deps) {
   const s = {
     resendOwner: null, resendBusy: new Set(), msgs: {}, drafts: {}, replies: {}, pendingFiles: {}, sending: {}, outgoing: {}, instanceStatus: {}, waking: {},
-    prompts: {}, workingSince: {}, stopping: {}, cancelling: {}, scrollMemo: {}, historyRead: new Set(), historyLoaded: new Set(), historyFailed: new Set(), gapped: new Set(), allHidden: new Set(), rbBusy: new Set(),
+    prompts: {}, workingSince: {}, stopping: {}, cancelling: {}, scrollMemo: {}, historyRead: new Set(), historyLoaded: new Set(), historyFailed: new Set(), kept: {}, gapped: new Set(), allHidden: new Set(), rbBusy: new Set(),
     pollMine: readPollMine(),
     // #1823 (#1828 review): the server's clock minus this device's. A poll's deadline is the server's; a page whose clock
     // is a few seconds off would count a 10 s poll wrong. Only the server's explicit `clock` sets it (#1830 review): a
@@ -277,8 +277,29 @@ export function createChatStore(deps) {
     s.historyRead.add(mine.instance);
     applyHistory(mine.instance, r, null);
   });
+  /**
+   * M-5444: what this device kept of a chat (chat-copy-keep.js), shown until the server's answer is there, and only where nothing else is: its rows are
+   * marked `kept` (chat-thread.js offers nothing on them), and the answer replaces them whole.
+   */
+  async function showKept(name) {
+    const nothing = () => !s.historyLoaded.has(name) && !(s.msgs[name] || []).length;
+    if (!deps.chatCopy || !nothing()) return;
+    let c = null; try { c = await deps.chatCopy.read(name); } catch { /* no copy */ }
+    if (!c || !Array.isArray(c.messages) || !c.messages.length || !nothing()) return;
+    s.kept[name] = { saved: c.saved };
+    s.msgs[name] = c.messages.map(({ files, ...m }) => ({ ...m, instance: name, kept: true, ...(files ? { text: `${m.text}\n\n${files === 1 ? t("chatCopy.fileOne") : t("chatCopy.files", files)}` } : {}) }));
+    changed(name, "msgs"); changed(name, "history");
+  }
+  function dropKept(name) {
+    if (!s.kept[name]) return;
+    delete s.kept[name]; s.msgs[name] = (s.msgs[name] || []).filter((m) => !m.kept);
+    changed(name, "history");
+  }
+  /** The chat's messages when they are the server's own newest: read, live, not scrolled back past the newest end. Else null. */
+  function settledMessages(name) { return s.historyLoaded.has(name) && !s.kept[name] && !s.gapped.has(name) && !s.paging[name]?.detached ? s.msgs[name] || [] : null; }
   /** One history answer into the store; `stale`: the keys it replaces (after a gap), or null. */
   function applyHistory(name, r, stale) {
+    dropKept(name);                                    // M-5444: the server's answer, never beside the copy it replaces
     recovered(name);                                   // M-5223: loaded, and an earlier failure is cleared on screen too
     if (typeof r.resendOwner === "string") s.resendOwner = r.resendOwner;
     // Kept even when the person has moved on: the store is page-lived, and the answer belongs to `name`.
@@ -312,6 +333,7 @@ export function createChatStore(deps) {
     // M-5374: the first read says it is out too ("first"): until its answer, an empty chat is unknown, not empty.
     const before = s.historyFailed.has(name) || !s.historyLoaded.has(name);
     if (before) changed(name, "history");                                   // a retry: "loading" while it is out
+    void showKept(name);
     // M-2260: after a gap, what this chat held when the read began may sit across a hole: the answer replaces it, and
     // only what arrived while the read was out (the live stream) is kept beside it — exactly what a reload would show.
     const stale = s.gapped.has(name) ? new Set((s.msgs[name] || []).map(msgKeyOf)) : null;
@@ -948,7 +970,7 @@ export function createChatStore(deps) {
   /** The reader is at the very top: the PAGE_SIZE messages before the oldest held. False: none (more), or busy. */
   async function loadOlder(name) {
     const p = pagingOf(name), rows = s.msgs[name] || [], gen = genOf(name);
-    if (p.busy || p.olderMore === false || !rows.length) return false;
+    if (p.busy || p.olderMore === false || !rows.length || s.kept[name]) return false;   // M-5444: the kept rows are about to be replaced
     p.busy = true;
     try {
       const r = await api("GET", `/ui/history/older?instance=${encodeURIComponent(name)}&before=${keyOfRow(rows[0])}&limit=${PAGE_SIZE}`);
@@ -988,6 +1010,7 @@ export function createChatStore(deps) {
     if (genOf(name) !== gen) return false;                             // another jump (or Jump to latest) came after it
     if (!r || !Array.isArray(r.messages) || !r.messages.length) return false;
     const p = pagingOf(name);
+    dropKept(name);
     s.msgs[name] = R().mergeMessages([], r.messages, Infinity);
     p.olderMore = r.olderMore === true; p.detached = r.newerMore === true; p.held = [];
     newList(name);
@@ -1001,6 +1024,7 @@ export function createChatStore(deps) {
    *  out (nothing of it is known yet); "" otherwise. */
   function historyState(name) {
     const out = historyRequests.has(name);
+    if (s.kept[name]) return out || !s.historyFailed.has(name) ? "kept" : "keptFailed";   // M-5444: the copy is on screen; its answer is awaited, or failed
     return s.historyFailed.has(name) ? (out ? "loading" : "failed") : out && !s.historyLoaded.has(name) ? "first" : "";
   }
   /** Jump to latest while scrolled back past an unloaded newest end: the live chat again, as a first visit reads it. */
@@ -1170,7 +1194,7 @@ export function createChatStore(deps) {
     onPrompt, applyPrompts, resolvePrompt, answerPrompt, answerByNonce, holdPrompt, releasePrompt, promptsFor,
     applyReplyButtons, clickReplyButton, applySecretRequest,
     uploadFile, send, sendQuickReply, sendReview, forgetReview, retryOutgoing, resendMessage, canResend, deleteOutgoing, cancelOutgoing, putBackOutgoing, threadRows, addFiles, removeFile, attachPastedText, fileBackAsText, isPasted, setDraft,
-    startReply, clearReply, findQuoted, loadOlder, loadNewer, loadAround, backToLatest, pagingState, addToDraft, captureDraft, draftCurrent, clearCapturedDraft, acceptDraft,
+    startReply, clearReply, findQuoted, settledMessages, keptAt: (name) => s.kept[name]?.saved ?? null, loadOlder, loadNewer, loadAround, backToLatest, pagingState, addToDraft, captureDraft, draftCurrent, clearCapturedDraft, acceptDraft,
     cancelReply, isUser, runCommand, dismissCommand, commandFree, reloadModelMenu,
     allHidden: (name) => s.allHidden.has(name), historyState,
   };

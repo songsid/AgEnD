@@ -1,0 +1,130 @@
+// M-5444: the copy of recent chats this browser may keep, so that a chat is there at once while the server's answer is on its way
+// (docs/design/local-chat-copy-m5444.md). This file is the copy itself: what is written, how it is locked, and when it goes. It draws nothing.
+//
+// - Locked with a key only the server can give, for this sign-in only, held in memory in a form that can't be read out again. Everything is encrypted:
+//   the messages, and the list of chats with its names and times. A record is named by a keyed hash. What shows from outside: that there is a copy, how
+//   many chats it has and how big they are.
+// - Two rules end it: a page without a key deletes all of it (dropChatCopy), and what this page's key does not open is deleted (open, read).
+// - The database carries the mark of the sign-in that owns it. Every write and delete asks for it in the same transaction, so a tab left from an earlier
+//   sign-in can do nothing to it. A tab that deletes the database closes every other tab's connection first; those stop there.
+// - Text of an agent's own chat only: see `keepable`. Anything that fails means no copy, never an error for the chat.
+export const DB_NAME = "agend-chat-copy";
+export const COPY = Object.freeze({ version: 1, chats: 10, messages: 50, chatBytes: 256 * 1024, days: 7 });
+const DAY_MS = 86_400_000;
+const utf8 = new TextEncoder(), text = new TextDecoder();
+
+/** The page's mark, taken off the page: { on, key, mark } for a sign-in with a copy, { off: true } where the person turned it off, else null. */
+export function takeChatCopyMark(body = globalThis.document?.body) {
+  const d = body?.dataset; if (!d) return null;
+  const { chatCopy: state, chatCopyKey: key, chatCopyMark: mark } = d;
+  delete d.chatCopy; delete d.chatCopyKey; delete d.chatCopyMark;
+  if (state === "off") return { off: true };
+  return state === "on" && key && /^[0-9a-f]{16}$/.test(mark || "") ? { on: true, key, mark } : null;
+}
+
+// ── The browser's database, as the few steps the copy needs. `owned`: run `fn` in one transaction, only while the database carries `mark`. ──
+const asked = (req) => new Promise((ok, no) => { req.onsuccess = () => ok(req.result); req.onerror = () => no(req.error); });
+export async function openIndexedDb(idb = globalThis.indexedDB) {
+  const req = idb.open(DB_NAME, COPY.version);
+  req.onupgradeneeded = () => { const db = req.result; for (const s of [...db.objectStoreNames]) db.deleteObjectStore(s); db.createObjectStore("meta"); db.createObjectStore("chats"); };
+  const db = await asked(req); let gone = false;
+  db.onversionchange = () => { gone = true; db.close(); };       // another tab deletes it: let it, and stop
+  const run = (fn) => new Promise((ok, no) => {
+    if (gone) { no(new Error("gone")); return; }
+    const tx = db.transaction(["meta", "chats"], "readwrite"); let out;
+    tx.oncomplete = () => ok(out); tx.onerror = tx.onabort = () => no(tx.error || new Error("aborted"));
+    fn(tx.objectStore("meta"), tx.objectStore("chats"), (v) => { out = v; });
+  });
+  return {
+    claim: (mark) => run((meta, chats, done) => { const r = meta.get("mark"); r.onsuccess = () => { done(r.result === mark); if (r.result !== mark) { meta.clear(); chats.clear(); meta.put(mark, "mark"); } }; }),
+    get: (store, id) => run((meta, chats, done) => { const r = (store === "meta" ? meta : chats).get(id); r.onsuccess = () => done(r.result); }),
+    owned: (mark, change) => run((meta, chats, done) => { const r = meta.get("mark"); r.onsuccess = () => { if (r.result !== mark) { done(false); return; }
+      for (const [store, id, value] of change) { const s = store === "meta" ? meta : chats; if (value === undefined) s.delete(id); else s.put(value, id); } done(true); }; }),
+    wipe: (mark) => run((meta, chats, done) => { const r = meta.get("mark"); r.onsuccess = () => { if (r.result !== mark) { done(false); return; } meta.delete("list"); chats.clear(); done(true); }; }),
+    close: () => { gone = true; db.close(); },
+  };
+}
+/** Deletes the whole copy, whoever's it is. A tab that still has it open lets go of it. */
+export async function dropChatCopy(idb = globalThis.indexedDB) {
+  try { if (idb) await new Promise((ok) => { const r = idb.deleteDatabase(DB_NAME); r.onsuccess = r.onerror = r.onblocked = () => ok(); }); } catch { /* storage refused: there is nothing to delete either */ }
+}
+
+// ── What is kept ──
+/** A message as it is kept, or null for one that never is: AgEnD's own (sign-in codes, approval cards, notices), and any without text to keep. */
+export function keepable(m) {
+  if (!m || typeof m.text !== "string" || !m.text || typeof m.boot !== "string" || !Number.isSafeInteger(m.id) || m.contactTicket || m.secretRequest) return null;
+  if (m.role !== "user" && m.role !== "agent" && !(m.role === "status" && m.crossInstance === true)) return null;
+  const files = Array.isArray(m.attachments) ? m.attachments.length : 0, q = m.replyTo;
+  return { boot: m.boot, id: m.id, role: m.role, sender: String(m.sender ?? ""), text: m.text, ts: String(m.ts ?? ""), ...(m.crossInstance ? { crossInstance: true } : {}), ...(m.channel ? { channel: true } : {}),
+    ...(Array.isArray(m.links) && m.links.length ? { links: m.links } : {}), ...(q && typeof q.text === "string" ? { replyTo: { boot: q.boot, id: q.id, sender: q.sender, role: q.role, text: q.text } } : {}), ...(files ? { files } : {}) };
+}
+/** The newest messages that fit: at most COPY.messages, no older than COPY.days, COPY.chatBytes in all. Oldest first, as they are shown. */
+export function toKeep(messages, now = Date.now()) {
+  const out = []; let bytes = 2;
+  for (let i = messages.length - 1; i >= 0 && out.length < COPY.messages; i--) {
+    const at = Date.parse(messages[i]?.ts ?? ""); if (Number.isFinite(at) && now - at > COPY.days * DAY_MS) break;
+    const k = keepable(messages[i]); if (!k) continue;
+    bytes += utf8.encode(JSON.stringify(k)).length + 1; if (bytes > COPY.chatBytes) break;
+    out.push(k);
+  }
+  return out.reverse();
+}
+
+// ── The lock ──
+async function lockOf({ key, mark }, subtle) {
+  const raw = Uint8Array.from(atob(key), (c) => c.charCodeAt(0)); if (raw.length !== 32) throw new Error("key");
+  const base = await subtle.importKey("raw", raw, "HKDF", false, ["deriveKey"]); raw.fill(0);
+  const from = (info) => ({ name: "HKDF", hash: "SHA-256", salt: new Uint8Array(0), info: utf8.encode(info) });
+  const box = await subtle.deriveKey(from("agend-chat-copy-box-v1"), base, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+  const names = await subtle.deriveKey(from("agend-chat-copy-names-v1"), base, { name: "HMAC", hash: "SHA-256", length: 256 }, false, ["sign"]);
+  const bound = (id) => utf8.encode(`${COPY.version}|${mark}|${id}`);           // a record opens only as the record it was written as
+  return {
+    idOf: async (name) => [...new Uint8Array(await subtle.sign("HMAC", names, utf8.encode(name)))].map((b) => b.toString(16).padStart(2, "0")).join(""),
+    seal: async (id, value) => { const iv = crypto.getRandomValues(new Uint8Array(12)); return { iv, data: await subtle.encrypt({ name: "AES-GCM", iv, additionalData: bound(id) }, box, utf8.encode(JSON.stringify(value))) }; },
+    open: async (id, sealed) => JSON.parse(text.decode(await subtle.decrypt({ name: "AES-GCM", iv: sealed.iv, additionalData: bound(id) }, box, sealed.data))),
+  };
+}
+
+/**
+ * This sign-in's copy, or null where there can be none (no key, not https or this computer, storage refused). Opening it takes the database over: one of
+ * another sign-in is emptied first. `store`, `subtle` and `now` are given by the tests.
+ */
+export async function openChatCopy(marked, { store, subtle = globalThis.crypto?.subtle, now = Date.now } = {}) {
+  if (!marked?.on || !subtle) return null;
+  let db, lock;
+  try { lock = await lockOf(marked, subtle); db = store ?? await openIndexedDb(); await db.claim(marked.mark); } catch { return null; }
+  const { mark } = marked; let dead = false, turn = Promise.resolve();
+  /** One change at a time, so that two writes never start from the same list. A failure is no copy, never an error. */
+  const next = (fn) => { const p = turn.then(() => (dead ? null : fn())).catch(() => null); turn = p; return p; };
+  const change = async (steps) => { const ok = await db.owned(mark, steps); if (!ok) dead = true; return ok; };
+  /** [{ id, name, opened, saved }], the chat opened last first. A list that doesn't open means nothing here is ours: all of it goes. */
+  const list = async () => {
+    const sealed = await db.get("meta", "list"); if (!sealed) return [];
+    try { const l = await lock.open("list", sealed); return Array.isArray(l) ? l : []; } catch { if (!(await db.wipe(mark))) dead = true; return []; }
+  };
+  return {
+    /** { saved, messages } as kept, or null. One that is too old or doesn't open is deleted. */
+    read: (name) => next(async () => {
+      const l = await list(), e = l.find((x) => x.name === name); if (!e) return null;
+      const drop = async () => { await change([["chats", e.id], ["meta", "list", await lock.seal("list", l.filter((x) => x !== e))]]); return null; };
+      if (!(now() - e.saved <= COPY.days * DAY_MS)) return drop();
+      const sealed = await db.get("chats", e.id); if (!sealed) return drop();
+      try { const messages = await lock.open(e.id, sealed); return Array.isArray(messages) && messages.length ? { saved: e.saved, messages } : null; } catch { return drop(); }
+    }),
+    /** Keeps the newest of `messages` for `name`, which was opened now; the chat opened longest ago makes room. */
+    write: (name, messages) => next(async () => {
+      const kept = toKeep(messages, now()), at = now(), id = await lock.idOf(name), l = (await list()).filter((x) => x.name !== name);
+      if (kept.length) l.unshift({ id, name, opened: at, saved: at });
+      const over = l.splice(COPY.chats);
+      return change([...(kept.length ? [["chats", id, await lock.seal(id, kept)]] : [["chats", id]]), ...over.map((x) => ["chats", x.id]), ["meta", "list", await lock.seal("list", l)]]);
+    }),
+    /** Forgets every chat whose agent is not in `names` any more. */
+    only: (names) => next(async () => {
+      const l = await list(), gone = l.filter((x) => !names.has(x.name)); if (!gone.length) return true;
+      return change([...gone.map((x) => ["chats", x.id]), ["meta", "list", await lock.seal("list", l.filter((x) => names.has(x.name)))]]);
+    }),
+    /** The end: nothing is read or written here any more. The database itself goes with dropChatCopy(). */
+    close: () => { dead = true; try { db.close?.(); } catch { /* closed already */ } },
+    get closed() { return dead; },
+  };
+}

@@ -270,6 +270,8 @@ import { registerDraftSource } from "/assets/page-reload.js";
 import { purgeReviewDrafts, reviewDrafts } from "./workspace-review-drafts.js";
 import { reviewCard } from "./workspace-review.js";
 import { createThread, msgKey } from "/assets/chat-thread.js";
+import { keepChats, startChatCopy } from "./chat-copy-keep.js";
+import { chatTime } from "/assets/chat-time.js";
 import { ComposerInput, WorkBarView, touchScreen } from "/assets/chat-composer.js";
 import { SecretDialog, sx } from "./agent-secrets.js";
 import { installMessageActions } from "/assets/chat-msg-actions.js";
@@ -574,8 +576,9 @@ export async function setPreviewOptIn(on, commit = (apply) => apply()) {
 export function boot({ stream, boot: bootData, firstRead = null, deps = {} }) {
   if (store) return store;
   appStore.set({ cliProductMark: CliProductMark });
+  const chatCopy = startChatCopy(document.body);                            // M-5444: with this sign-in's key, or none (then any copy found is deleted)
   store = createChatStore({
-    fetch: (...a) => fetch(...a), toast, announce, t, setTimeout: (fn, ms) => setTimeout(fn, ms), confirm: confirmDialog, firstRead,
+    chatCopy, fetch: (...a) => fetch(...a), toast, announce, t, setTimeout: (fn, ms) => setTimeout(fn, ms), confirm: confirmDialog, firstRead,
     XMLHttpRequest: typeof XMLHttpRequest === "function" ? XMLHttpRequest : undefined,   // an upload's progress (chat-store.js)
     ...deps,
   });
@@ -586,6 +589,7 @@ export function boot({ stream, boot: bootData, firstRead = null, deps = {} }) {
   // M-4159: a guest's @ menu is its granted agents only — the page never asks for people (and the server refuses it).
   peopleIndex = guestPage() ? null : createPeopleIndex((url, opts) => (deps.fetch || fetch)(url, opts));
   store.attach(stream);
+  if (!guestPage()) keepChats(store);
   // M-4381 PR2: a reload keeps each chat's unsent text, and a quiet one waits while there is any.
   registerDraftSource(store.draftSource());
   // A removed agent's draft must not follow a later agent that takes its name.
@@ -1444,6 +1448,8 @@ function Thread({ name, label = name, th, bindings, firstLine = "" }) {
     <div class="focus-dock"><${FocusStrip} name=${name} hidden=${hidden} shown=${!!jump.show && !jumpIdle.idle} /></div>
     ${history === "failed" ? html`<${ErrorState} message=${t(empty ? "chatHistoryFail.all" : "chatHistoryFail.earlier")} onRetry=${() => void store.openHistory(name)} />`
       : history === "loading" || (history === "first" && empty) ? html`<${Skeleton} variant="rows" lines=${3} say=${true} />` : null}
+    ${history === "kept" || history === "keptFailed" ? html`<div class="kept-line" role="status"><span class="note">${t(history === "kept" ? "chatCopy.updating" : "chatCopy.failed", chatTime(new Date(store.keptAt(name)).toISOString(), { yesterday: (hm) => t("chat.yesterdayAt", hm) }))}</span>${
+      history === "keptFailed" ? html`<button type="button" data-trust="thread-control" class="btn btn-sm" onClick=${() => void store.openHistory(name)}>${t("chatCopy.again")}</button>` : null}</div>` : null}
     <div class="thread-host" ref=${host}></div>
     ${history ? null : empty === "hidden" ? html`<${Empty} icon="chat" title=${t("chat.guestAllHidden")} hint=${t("chat.guestAllHiddenHint")} />`
       : empty ? html`<${Empty} icon="chat" title=${firstLine || t("chat.noMessages")} hint=${firstLine ? t("chat.noMessages") : undefined} />` : null}

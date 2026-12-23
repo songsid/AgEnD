@@ -1,0 +1,79 @@
+/**
+ * M-5444 PR 3: the copy itself. What is written, that nothing of it can be read from outside, and the two rules that end it. The browser's database is a
+ * plain in-memory one with the same steps (openIndexedDb is exercised in a real browser by scripts/manual/smoke/smoke-m5444-chat-copy.mts).
+ */
+import { describe, expect, it } from "vitest";
+import { randomBytes } from "node:crypto";
+// @ts-expect-error product UI
+import { COPY, keepable, openChatCopy, takeChatCopyMark, toKeep } from "../src/ui/shared/chat-copy.js";
+
+const NOW = Date.parse("2026-12-24T08:00:00Z"), DAY = 86_400_000;
+const sign = () => ({ on: true, key: randomBytes(32).toString("base64"), mark: randomBytes(8).toString("hex") });
+/** The database's steps, in memory; `raw` is what a program that reads the browser's files would see. */
+function memory() {
+  const raw = { meta: new Map<string, any>(), chats: new Map<string, any>() }, at = (s: string) => (s === "meta" ? raw.meta : raw.chats), owner = (m: string) => raw.meta.get("mark") === m;
+  return { raw, claim: async (m: string) => { const same = owner(m); if (!same) { raw.meta.clear(); raw.chats.clear(); raw.meta.set("mark", m); } return same; }, get: async (s: string, id: string) => at(s).get(id),
+    owned: async (m: string, change: Array<[string, string, unknown]>) => { if (!owner(m)) return false; for (const [s, id, v] of change) { if (v === undefined) at(s).delete(id); else at(s).set(id, v); } return true; },
+    wipe: async (m: string) => { if (!owner(m)) return false; raw.meta.delete("list"); raw.chats.clear(); return true; }, close() {} };
+}
+const msg = (id: number, more: Record<string, unknown> = {}) => ({ boot: "b0", id, instance: "atlas", role: id % 2 ? "user" : "agent", sender: id % 2 ? "Han" : "atlas", text: `message ${id}`, ts: new Date(NOW - 60_000).toISOString(), ...more });
+const open = (marked: any, store: any, now = () => NOW) => openChatCopy(marked, { store, now }) as Promise<any>;
+/** Everything the database holds, as text: names, keys and bytes. */
+const seen = (store: ReturnType<typeof memory>) => [...store.raw.meta, ...store.raw.chats].map(([k, v]) => k + (typeof v === "string" ? v : Buffer.from(v.iv).toString("latin1") + Buffer.from(v.data).toString("latin1"))).join("\n");
+
+describe("what is kept", () => {
+  it("text of people and agents, and messages between agents; never AgEnD's own, an approval, a request for a secret, or an empty one", () => {
+    expect(keepable(msg(1, { attachments: [{}, {}], buttons: { id: "x" }, delivery: "delivered", from: "discord:1", messageId: "m", previews: [1], reactions: ["x"] }))).toEqual({ boot: "b0", id: 1, role: "user", sender: "Han", text: "message 1", ts: expect.any(String), files: 2 });
+    expect(keepable(msg(2, { role: "status", crossInstance: true, links: [{ start: 0 }] }))).toMatchObject({ role: "status", crossInstance: true, links: [{ start: 0 }] });
+    for (const no of [msg(1, { role: "status", sender: "AgEnD", text: "Your sign-in code is ABCD-EFGH" }), msg(2, { contactTicket: { id: 1 } }), msg(2, { secretRequest: { id: "s" } }), msg(2, { text: "" }), msg(2, { boot: 7 }), null]) expect(keepable(no)).toBeNull();
+  });
+  it("the newest 50, no older than 7 days, 256 KiB a chat, oldest first", () => {
+    const many = Array.from({ length: 80 }, (_, i) => msg(i)); expect(toKeep(many, NOW).map((m: any) => m.id)).toEqual(many.slice(30).map((m) => m.id));
+    expect(toKeep([msg(1, { ts: new Date(NOW - 8 * DAY).toISOString() }), msg(2)], NOW).map((m: any) => m.id)).toEqual([2]);
+    const big = Array.from({ length: 5 }, (_, i) => msg(i, { text: "字".repeat(30_000) })); const kept = toKeep(big, NOW); expect(kept.map((m: any) => m.id)).toEqual([3, 4]); expect(Buffer.byteLength(JSON.stringify(kept))).toBeLessThanOrEqual(COPY.chatBytes);
+  });
+});
+
+describe("the lock", () => {
+  it("what was written comes back for the same sign-in; from outside there is no text, name, time or key to see", async () => {
+    const s = sign(), store = memory(), c = await open(s, store); await c.write("atlas-secret-name", [msg(1), msg(2)]);
+    expect(await c.read("atlas-secret-name")).toEqual({ saved: NOW, messages: [msg(1), msg(2)].map(keepable) }); expect(await (await open(s, store)).read("atlas-secret-name")).toMatchObject({ saved: NOW });
+    const all = seen(store); for (const v of ["message 1", "atlas", "Han", "2026-12", String(NOW), s.key, Buffer.from(s.key, "base64").toString("latin1"), Buffer.from(s.key, "base64").toString("hex")]) expect(all).not.toContain(v);
+    expect([...store.raw.meta.keys()].sort()).toEqual(["list", "mark"]); expect([...store.raw.chats.keys()]).toEqual([expect.stringMatching(/^[0-9a-f]{64}$/)]);
+  });
+  it("every write uses a new random value, and a record opens only in its own place", async () => {
+    const s = sign(), store = memory(), c = await open(s, store); await c.write("a", [msg(1)]); const first = [...store.raw.chats.values()][0]; await c.write("a", [msg(1)]); const again = [...store.raw.chats.values()][0];
+    expect(Buffer.from(again.iv)).not.toEqual(Buffer.from(first.iv)); await c.write("b", [msg(2)]); const [x, y] = [...store.raw.chats.keys()], v = store.raw.chats.get(x); store.raw.chats.set(x, store.raw.chats.get(y)); store.raw.chats.set(y, v);
+    expect([await c.read("a"), await c.read("b")]).toEqual([null, null]); expect(store.raw.chats.size).toBe(0);                 // and what doesn't open is deleted
+  });
+  it("the page's key is taken off the page, and an incomplete or 'off' mark gives none", async () => {
+    const s = sign(), body: any = { dataset: { chatCopy: "on", chatCopyKey: s.key, chatCopyMark: s.mark, mode: "full" } }; expect(takeChatCopyMark(body)).toEqual(s); expect(body.dataset).toEqual({ mode: "full" });
+    expect([takeChatCopyMark({ dataset: { chatCopy: "off" } }), takeChatCopyMark({ dataset: {} }), takeChatCopyMark({ dataset: { chatCopy: "on", chatCopyKey: s.key } })]).toEqual([{ off: true }, null, null]);
+    const store = memory(); for (const bad of [null, { off: true }, { ...s, key: "c2hvcnQ=" }, { ...s, key: "%" }]) expect(await open(bad, store)).toBeNull(); expect(store.raw.meta.size).toBe(0);
+  });
+});
+
+describe("when it goes", () => {
+  it("another sign-in finds nothing, and an old tab can neither write into the new one's copy nor delete it", async () => {
+    const store = memory(), before = await open(sign(), store); await before.write("atlas", [msg(1)]); const after = await open(sign(), store); expect(store.raw.chats.size).toBe(0); expect(await after.read("atlas")).toBeNull();
+    await after.write("atlas", [msg(3)]); const was = seen(store); await before.write("atlas", [msg(5)]); await before.only(new Set()); expect(await before.read("atlas")).toBeNull(); expect(before.closed).toBe(true); expect(seen(store)).toBe(was);
+    expect((await after.read("atlas")).messages.map((m: any) => m.id)).toEqual([3]);
+  });
+  it("a list that doesn't open: all of it goes; one chat that doesn't: that chat", async () => {
+    const s = sign(), store = memory(); let c = await open(s, store); await c.write("a", [msg(1)]); await c.write("b", [msg(2)]);
+    const a = [...store.raw.chats.keys()][0]!; store.raw.chats.set(a, { iv: new Uint8Array(12), data: new ArrayBuffer(40) }); expect(await c.read("a")).toBeNull(); expect((await c.read("b")).messages).toHaveLength(1); expect(store.raw.chats.size).toBe(1);
+    store.raw.meta.set("list", { iv: new Uint8Array(12), data: new ArrayBuffer(40) }); c = await open(s, store); expect(await c.read("b")).toBeNull(); expect([store.raw.chats.size, store.raw.meta.has("list")]).toEqual([0, false]);
+  });
+  it("older than 7 days, an agent that is gone, nothing left to keep, and the 11th chat: gone", async () => {
+    let now = NOW; const store = memory(), c = await open(sign(), store, () => now); for (let i = 0; i < 11; i++) { now += 1; await c.write(`agent${i}`, [msg(i)]); }
+    expect(store.raw.chats.size).toBe(COPY.chats); expect(await c.read("agent0")).toBeNull(); expect(await c.read("agent10")).not.toBeNull();
+    await c.only(new Set(["agent9", "agent10"])); expect(store.raw.chats.size).toBe(2); await c.write("agent9", [msg(1, { role: "status" })]); expect(await c.read("agent9")).toBeNull(); expect(store.raw.chats.size).toBe(1);
+    now += 7 * DAY + 1; expect(await c.read("agent10")).toBeNull(); expect(store.raw.chats.size).toBe(0);
+  });
+  it("two writes at once both count, and a database that fails is no copy, never an error", async () => {
+    const store = memory(), c = await open(sign(), store); await Promise.all([c.write("a", [msg(1)]), c.write("b", [msg(2)]), c.write("c", [msg(3)])]); for (const n of ["a", "b", "c"]) expect(await c.read(n)).not.toBeNull();
+    c.close(); expect(await c.read("a")).toBeNull(); expect(await c.write("a", [msg(1)])).toBeNull();
+    const bad = { ...memory(), owned: async () => { throw new Error("full"); } }, d = await open(sign(), bad); expect(await d.write("a", [msg(1)])).toBeNull(); expect(await d.read("a")).toBeNull();
+    expect(await open(sign(), { claim: async () => { throw new Error("refused"); } })).toBeNull();
+  });
+});
