@@ -90,7 +90,7 @@ function startServer(entry) {
 if (args.includes("--version")) console.log("2.1.355 (Claude Code)");
 else if (args.includes("--help")) {
   // The flags AgEnD looks for in the real help text before it calls the CLI usable and able to take its tools.
-  console.log("stand-in: --print --output-format --input-format --permission-prompts --permission-mode --tools --strict-mcp-config --mcp-config --allowedTools --setting-sources --settings --resume");
+  console.log("stand-in: --print --output-format --input-format --permission-prompts --permission-mode --tools --strict-mcp-config --mcp-config --allowedTools --disallowedTools --setting-sources --settings --resume");
 } else if (args.includes("auth") && args.includes("status")) console.log(JSON.stringify({ loggedIn: true, authMethod: "claude.ai" }));
 else if (args.includes("--print")) {
   const resumed = valueOf("--resume") ?? null;
@@ -116,7 +116,7 @@ else if (args.includes("--print")) {
       if (browserName) {
         client = startServer(config.mcpServers[browserName]);
         const opened = await client.open(), calls = [];
-        step("opened", { browser: { server: browserName, opened: opened.ok, why: opened.why, toolsOffered: opened.tools?.length ?? 0, offersCodeTool: opened.tools?.includes("browser_run_code_unsafe") ?? null } });
+        step("opened", { browser: { server: browserName, opened: opened.ok, why: opened.why, toolsOffered: opened.tools?.length ?? 0, toolNames: (opened.tools ?? []).slice(0, 200).map(name => String(name).slice(0, 80)), offersCodeTool: opened.tools?.includes("browser_run_code_unsafe") ?? null } });
         if (opened.ok) {
           const use = async (name, toolArgs) => { const done = await client.call(name, toolArgs); calls.push(done); step("call", { call: done }); };
           const url = /browse:(http:\/\/127\.0\.0\.1:\d+\/[A-Za-z0-9/_?=&.-]*)/.exec(message)?.[1];

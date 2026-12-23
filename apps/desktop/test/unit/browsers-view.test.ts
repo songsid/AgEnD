@@ -207,11 +207,20 @@ test("S-467: the agents are read once: names, facts and labels are one state of 
 
 test("S-467: another desktop app holds this AgEnD home's browsers: nothing can be turned on here, and the panel says why", () => {
   for (const strings of [en, stringsFor("zh-TW")]) {
-    const view = browsersView("running", [off("scout"), on("mapper")], strings, true, false, { scout: "manual", mapper: "manual" }, {}, 0, true);
+    const view = browsersView("running", [off("scout"), on("mapper")], strings, true, false, { scout: "manual", mapper: "manual" }, {}, 0, "held");
     assert.equal(view.empty, strings.browsers.otherApp);
     assert.deepEqual(view.rows.map(row => row.action), [null, "off"]);
     // Also if the caller said On were allowed: the row's own rule refuses.
-    assert.deepEqual(browsersView("running", [off("scout")], strings, true, true, { scout: "manual" }, {}, 0, true).rows.map(row => row.action), [null]);
+    assert.deepEqual(browsersView("running", [off("scout")], strings, true, true, { scout: "manual" }, {}, 0, "held").rows.map(row => row.action), [null]);
+    // It could not be made sure that no other app holds them: the same no, in other words.
+    const unsure = browsersView("running", [off("scout")], strings, true, true, { scout: "manual" }, {}, 0, "unknown");
+    assert.deepEqual([unsure.empty, unsure.rows.map(row => row.action)], [strings.browsers.cannotHold, [null]]);
+    assert.ok(!strings.browsers.cannotHold.includes("；") && strings.browsers.cannotHold !== strings.browsers.otherApp);
+    // A system that cannot hold a home yet: the same no, and the panel names the system and no cause that is not there.
+    const mac = browsersView("running", [off("scout")], strings, true, true, { scout: "manual" }, {}, 0, "unsupported");
+    assert.deepEqual([mac.empty, mac.rows.map(row => row.action)], [strings.browsers.notOnThisSystem, [null]]);
+    assert.match(strings.browsers.notOnThisSystem, /macOS/);
+    assert.deepEqual(browsersView("running", [off("scout")], strings, true, true, { scout: "manual" }, {}, 0, "").rows.map(row => row.action), ["on"]);
     assert.ok(!strings.browsers.otherApp.includes("；") && strings.browsers.otherApp.length > 25);
   }
   assert.match(en.browsers.otherApp, /Another AgEnD desktop app.*Close it first.*open this app again/);

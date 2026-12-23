@@ -33,12 +33,28 @@ input.on("end", () => process.exit(0));
 setInterval(() => {}, 1000);
 `;
 
+/**
+ * A stand-in browser that is still starting: it never names a page, and it does not leave when its pipe ends. It
+ * leaves only when it is told to (Browser.close), and notes that beside its profile. Whoever stops it must say so.
+ */
+const STARTING_BROWSER = `#!/usr/bin/env node
+const fs = require("fs"), path = require("path");
+const profile = process.argv.find(arg => arg.startsWith("--user-data-dir=")).slice("--user-data-dir=".length);
+fs.writeFileSync(path.join(path.dirname(profile), "browser.pid"), String(process.pid));
+const input = fs.createReadStream(null, { fd: 3 });
+let seen = "";
+input.on("data", chunk => { seen += chunk; if (seen.includes("Browser.close")) { fs.writeFileSync(path.join(path.dirname(profile), "asked-to-quit"), "yes"); process.exit(0); } });
+input.on("end", () => { /* nobody is there any more: this one stays, as a browser might */ });
+process.on("SIGTERM", () => { fs.writeFileSync(path.join(path.dirname(profile), "ended-by-signal"), "yes"); process.exit(0); });
+setInterval(() => {}, 1000);
+`;
+
 interface Rig { dir: string; dataDir: string; browser: string; helper: ChildProcess; messages: FromHelper[]; next: (type: FromHelper["type"]) => Promise<FromHelper>; exited: Promise<number | null> }
 
-function rig(): Rig {
+function rig(source: string = FAKE_BROWSER): Rig {
   const dir = mkdtempSync(join(tmpdir(), "agd-unit-"));
   const browser = join(dir, "fake-chrome");
-  writeFileSync(browser, FAKE_BROWSER);
+  writeFileSync(browser, source);
   chmodSync(browser, 0o755);
   const helper = fork(helperPath, ["--agend-agent-browser-helper"], { stdio: ["ignore", "ignore", "ignore", "ipc"], env: { PATH: process.env.PATH ?? "", HOME: dir } });
   const messages: FromHelper[] = [];
@@ -92,6 +108,32 @@ test("the helper starts the agent's browser, reports the config file's path and 
   } finally {
     r.helper.kill("SIGKILL");
     rmSync(r.dir, { recursive: true, force: true });
+  }
+});
+
+// The stand-in browser is a script with a "#!" line, which Windows does not start (S-500, like this file's other tests).
+test("Off while the browser is still starting: the browser is told to quit and is gone before the helper says it ended", { skip: process.platform === "win32" }, async () => {
+  for (const how of ["stop", "parent gone"] as const) {
+    const r = rig(STARTING_BROWSER);
+    try {
+      r.helper.send({ type: "start", agent: "scout", dataDir: r.dataDir, browser: { path: r.browser, kind: "chromium" } });
+      const browserPid = await browserPidIn(r.dataDir);
+      await new Promise(resolve => setTimeout(resolve, 300));          // the start is waiting for the first page
+      assert.equal(r.messages.length, 0, "nothing was reported yet: no session exists");
+      if (how === "stop") r.helper.send({ type: "stop" });
+      else r.helper.disconnect();
+      const code = await r.exited;
+      // When the helper is gone, so is the browser: it was told to quit, not left to notice a lost pipe.
+      assert.equal(isAlive(browserPid), false, `${how}: the browser outlived its helper`);
+      assert.equal(existsSync(join(r.dataDir, "scout", "asked-to-quit")), true, `${how}: the browser was asked to quit`);
+      assert.equal(existsSync(join(r.dataDir, "scout", "ended-by-signal")), false);
+      assert.equal(code, 0);
+      if (how === "stop") assert.deepEqual(r.messages, [{ type: "ended", agent: "scout" }], "ended, and never 'started' or 'failed'");
+      assert.equal(existsSync(join(r.dataDir, "scout", "playwright-mcp.json")), false);
+    } finally {
+      r.helper.kill("SIGKILL");
+      rmSync(r.dir, { recursive: true, force: true });
+    }
   }
 });
 

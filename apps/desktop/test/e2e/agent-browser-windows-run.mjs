@@ -171,7 +171,7 @@ try {
   /** The allowed names without the per-message name of AgEnD's own server, so that two messages can be compared. */
   const plain = names => names.map(name => name.replace(/^mcp__agend_native_[a-f0-9]{12}__/, "agend:"));
   const browserServer = record => Object.keys(record?.mcp?.servers ?? {}).find(name => name.startsWith("agend_browser_")) ?? null;
-  const noBrowser = record => record !== null && browserServer(record) === null && !allowedOf(record).some(name => name.includes("browser_")) && record.browser === null;
+  const noBrowser = record => record !== null && browserServer(record) === null && !allowedOf(record).some(name => name.includes("browser_")) && !record.args.includes("--disallowedTools") && record.browser === null;
 
   const agent = await create("Browser agent", "workspace-write", work);
   const readOnly = await create("Read-only agent", "read-only", workReadOnly);
@@ -219,6 +219,15 @@ try {
     && record.args.includes("--strict-mcp-config") && record.args[record.args.indexOf("--setting-sources") + 1] === "" && record.args[record.args.indexOf("--permission-prompts") + 1] === "none",
     { allowed: allowed.length, browserNames: allowed.filter(name => name.includes("browser_")).length, strict: record?.args.includes("--strict-mcp-config") });
   check("the browser's server offers more tools than are named, the one that runs code among them: the names are the gate", record?.browser?.toolsOffered > 16 && record.browser.offersCodeTool === true && !allowed.some(name => /browser_(run_code_unsafe|evaluate|file_upload)$/.test(name)), { offered: record?.browser?.toolsOffered, offersCodeTool: record?.browser?.offersCodeTool });
+  // The server's other tools are denied by name, which takes them out of what a real Claude Code shows its model.
+  // Allowed and denied together must be exactly what this server offers: a new Playwright MCP with a new tool fails here.
+  const deniedAt = record === null ? -1 : record.args.indexOf("--disallowedTools"), denied = deniedAt < 0 ? [] : record.args[deniedAt + 1].split(",");
+  const bare = names => names.filter(name => name.startsWith(`mcp__${server}__`)).map(name => name.slice(`mcp__${server}__`.length)).sort();
+  const offered = [...(record?.browser?.toolNames ?? [])].sort(), named = [...bare(allowed), ...bare(denied)].sort();
+  check("the server's other tools are denied by name, the one that runs code among them; allowed and denied together are exactly what the server offers",
+    server !== null && denied.length > 0 && denied.every(name => name.startsWith(`mcp__${server}__browser_`)) && ["browser_run_code_unsafe", "browser_evaluate", "browser_file_upload"].every(tool => denied.includes(`mcp__${server}__${tool}`))
+    && !denied.some(name => allowed.includes(name)) && offered.length > 0 && JSON.stringify(named) === JSON.stringify(offered),
+    { denied: denied.length, offered: offered.length, offeredButNotNamed: offered.filter(name => !named.includes(name)), namedButNotOffered: named.filter(name => !offered.includes(name)) });
   check("no argument holds the door's address or its secret", record?.secretInArguments === false && !record.args.join(" ").includes("127.0.0.1"));
   const temp = fleetEnv.TEMP.toLowerCase(), config = record?.playwrightConfig;
   check("Playwright MCP gets AgEnD's own copy in the message's temp folder: the door, a 5 s limit, an output folder there, and not one key more",

@@ -46,6 +46,11 @@ export interface SessionOptions {
   quitGraceMs?: number;
   /** How long the browser gets to show its first page before On fails (`browserHasPage`). */
   firstPageMs?: number;
+  /**
+   * The start is no longer wanted (Off, or the app going away, while the browser is still starting). The start then
+   * ends at once, takes down what it started in the usual order (asked to quit, waited for, ended), and fails.
+   */
+  cancel?: AbortSignal;
 }
 
 export interface SpawnedBrowser {
@@ -133,21 +138,26 @@ export const FIRST_PAGE_MS = 45_000;
  * not exist yet, so no client's answer can be taken, and no answer of these questions can reach a client: the next
  * question is asked only after the last one was answered, and a question still open at the limit ends the session.
  */
-export function browserHasPage(pipe: CdpPipe, limitMs: number = FIRST_PAGE_MS, pauseMs = 200): Promise<number | null> {
+export function browserHasPage(pipe: CdpPipe, limitMs: number = FIRST_PAGE_MS, pauseMs = 200, cancel?: AbortSignal): Promise<number | null> {
   const began = Date.now();
   return new Promise(resolve => {
     let id = 0, done = false, again: NodeJS.Timeout | null = null;
+    const cancelled = (): void => end(null);
     const end = (value: number | null): void => {
       if (done) return;
       done = true;
       clearTimeout(limit);
       clearInterval(watch);
+      cancel?.removeEventListener("abort", cancelled);
       if (again !== null) clearTimeout(again);
       pipe.onMessage = () => { /* nobody listens until the door does */ };
       resolve(value);
     };
     const limit = setTimeout(() => end(null), limitMs);
     const watch = setInterval(() => { if (pipe.closed) end(null); }, 50);
+    // No longer wanted: the wait ends now, and whoever waited takes the browser down.
+    if (cancel?.aborted) { end(null); return; }
+    cancel?.addEventListener("abort", cancelled, { once: true });
     const ask = (): void => {
       again = null;
       if (done) return;
@@ -315,7 +325,8 @@ export class AgentBrowserSession {
     try {
       pipe = new CdpPipe(browser.toBrowser, browser.fromBrowser);
       // No door, and no file for the agent, before the browser shows its first page.
-      firstPageMs = await browserHasPage(pipe, options.firstPageMs ?? FIRST_PAGE_MS);
+      firstPageMs = await browserHasPage(pipe, options.firstPageMs ?? FIRST_PAGE_MS, 200, options.cancel);
+      if (options.cancel?.aborted) throw new Error("The start was cancelled");
       if (firstPageMs === null) throw new Error("The browser did not show a page");
       // What the door refuses is written down, by the command's name and the door's own sentence, never its parameters:
       // a tool that hangs because the door refused something must be explainable. New at every On, its owner's alone.

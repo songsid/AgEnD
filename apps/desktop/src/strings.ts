@@ -79,6 +79,10 @@ export interface Strings {
     blocked: Record<BlockedBrowserFact, string>;
     /** Another desktop app on this computer holds this AgEnD home's agent browsers. */
     otherApp: string;
+    /** It could not be made sure that no other desktop app holds them. */
+    cannotHold: string;
+    /** This system has no way yet to make sure of that (macOS): no agent browser is offered there. */
+    notOnThisSystem: string;
   };
 }
 
@@ -167,6 +171,8 @@ const en: Strings = {
       unknown: "It cannot be confirmed right now whether this agent may use a browser, so none is offered for now.",
     },
     otherApp: "Another AgEnD desktop app is managing these browsers. Close it first, then open this app again.",
+    cannotHold: "AgEnD could not make sure that no other AgEnD desktop app is managing these browsers, so none can be turned on here.",
+    notOnThisSystem: "Agent browsers are not available on macOS yet.",
   },
 };
 
@@ -255,6 +261,8 @@ const zhTW: Strings = {
       unknown: "目前無法確認這個 Agent 能不能使用瀏覽器，所以先不提供。",
     },
     otherApp: "另一個 AgEnD 桌面應用程式正在管理這些瀏覽器。請先關閉它，再重新開啟這個應用程式。",
+    cannotHold: "無法確認是否有其他 AgEnD 桌面應用程式正在管理這些瀏覽器，所以這裡不能開啟瀏覽器。",
+    notOnThisSystem: "macOS 上目前還不能使用 Agent 瀏覽器。",
   },
 };
 

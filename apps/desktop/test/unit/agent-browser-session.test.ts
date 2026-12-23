@@ -358,6 +358,34 @@ test("On waits for the browser's first page: no door and no file before it, and 
   });
 });
 
+test("a start that is cancelled while it waits for the first page takes the browser down in order, and fails", async () => {
+  await withSession(async dataDir => {
+    // A browser that answers but has no page yet, and does not quit when asked: the whole take-down is needed.
+    const stubborn = fakeBrowser(true, Number.MAX_SAFE_INTEGER), cancel = new AbortController();
+    const starting = AgentBrowserSession.start({ agent: "scout", dataDir, browser: chrome, host, spawn: stubborn.spawn, quitGraceMs: 60, cancel: cancel.signal });
+    await new Promise(resolve => setTimeout(resolve, 150));
+    const began = Date.now();
+    cancel.abort();
+    await assert.rejects(starting, /The start was cancelled/);
+    assert.ok(Date.now() - began < 2000, "it did not wait for the 45 seconds");
+    assert.ok(stubborn.last().received().some(message => message.includes('"Browser.close"')), "the browser was asked to quit");
+    assert.deepEqual(stubborn.last().signals, ["SIGTERM", "SIGKILL"], "and ended when it did not");
+    assert.equal(existsSync(join(dataDir, "scout", CONFIG_FILE)), false);
+    // One that quits when asked needs no signal.
+    const polite = fakeBrowser(false, Number.MAX_SAFE_INTEGER), again = new AbortController();
+    const second = AgentBrowserSession.start({ agent: "scout", dataDir, browser: chrome, host, spawn: polite.spawn, quitGraceMs: 60, cancel: again.signal });
+    await new Promise(resolve => setTimeout(resolve, 100));
+    again.abort();
+    await assert.rejects(second, /The start was cancelled/);
+    assert.deepEqual(polite.last().signals, []);
+    // Cancelled before it began to wait: the same.
+    const early = fakeBrowser(false, 0), before = new AbortController();
+    before.abort();
+    await assert.rejects(AgentBrowserSession.start({ agent: "scout", dataDir, browser: chrome, host, spawn: early.spawn, quitGraceMs: 60, cancel: before.signal }), /The start was cancelled/);
+    assert.ok(early.last().received().some(message => message.includes('"Browser.close"')));
+  });
+});
+
 test("the wait for the first page reads only the answer to its own question", async () => {
   const toBrowser = new PassThrough(), fromBrowser = new PassThrough();
   const pipe = new CdpPipe(toBrowser, fromBrowser);
@@ -408,8 +436,11 @@ test("S-467: with a folder of AgEnD's home named, the config file goes there und
     const session = await AgentBrowserSession.start({ agent: "scout", dataDir, linkDir, browser: chrome, host, spawn: fake.spawn, quitGraceMs: 60 });
     assert.equal(session.configPath, join(linkDir, "scout", CONFIG_FILE));
     assert.deepEqual(readdirSync(join(linkDir, "scout")), [CONFIG_FILE], "only that file is in AgEnD's home");
-    assert.equal(statSync(session.configPath).mode & 0o777, 0o600);
-    assert.equal(statSync(join(linkDir, "scout")).mode & 0o777, 0o700);
+    // A file's mode keeps other users out on Linux and macOS only; Windows has no such mode to read back.
+    if (process.platform !== "win32") {
+      assert.equal(statSync(session.configPath).mode & 0o777, 0o600);
+      assert.equal(statSync(join(linkDir, "scout")).mode & 0o777, 0o700);
+    }
     // Exactly the two things AgEnD accepts in that file, and nothing more.
     const written = JSON.parse(readFileSync(session.configPath, "utf-8")) as { browser: Record<string, unknown> };
     assert.deepEqual([Object.keys(written), Object.keys(written.browser), Object.keys(written.browser.cdpHeaders as object)], [["browser"], ["cdpEndpoint", "cdpHeaders"], ["Authorization"]]);

@@ -23,7 +23,7 @@ import { chooseBrowser } from "./agent-browser/browser-path.js";
 import type { FromHelper } from "./agent-browser/helper.js";
 import { helperEnv } from "./agent-browser/helper-env.js";
 import { AgentBrowsers, type HelperHandle } from "./agent-browser/manager.js";
-import { takeBrowserHome } from "./agent-browser/home-owner.js";
+import { takeBrowserHome, type NotHeld } from "./agent-browser/home-owner.js";
 import { removeLeftoverConfigs } from "./agent-browser/session.js";
 import { agentLabel, agentSnapshot, agentsWithBrowser, browsersToTurnOff, browsersView, mayTurnOn, shownBrowsers, type BrowsersView } from "./browsers-view.js";
 import { fleetActions } from "./fleet-actions.js";
@@ -251,14 +251,15 @@ export async function startShell(app: App, options: ShellOptions): Promise<Runni
   const browserLinkDir = join(options.config.runtime.agendHome, "agent-browsers");
   /** The app's settings can switch the agents' browsers off altogether (`agentBrowser.enabled: false`). */
   const browsersEnabled = options.config.agentBrowser?.enabled !== false;
-  // The app's own data folder is this app's alone (its single-instance lock is kept there).
-  removeLeftoverConfigs(join(options.dataDir, "agent-browsers"));
-  // AgEnD's home is not: another desktop app, with another data folder, can be pointed at the same home. Only the app
-  // that holds the home's agent browsers sweeps there, writes there and offers On (agent-browser/home-owner.ts). An
-  // app whose browsers are switched off never asks for it, and so takes nothing from an app that uses them.
+  // AgEnD's home is not this app's alone: another desktop app, with another data folder, can be pointed at the same
+  // home. Only the app that holds the home's agent browsers sweeps there, writes there and offers On
+  // (agent-browser/home-owner.ts). An app whose browsers are switched off never asks for it, and so takes nothing
+  // from an app that uses them.
+  // This is the only sweep at the start. The app's own data folder is not swept: no config file is written there
+  // any more, and that folder can be another app's AgEnD home, whose files in it are live.
   const browserHome = await takeBrowserHome(options.config.runtime.agendHome, browsersEnabled, removeLeftoverConfigs);
-  /** Another app holds this home's agent browsers: nothing can be turned on here, and the panel says why. */
-  const otherAppHoldsBrowsers = browsersEnabled && !browserHome.owned;
+  /** Why nothing can be turned on here although browsers are switched on: another app holds this home's agent browsers, it could not be made sure that none does, or this system cannot hold a home yet. The panel says which. */
+  const noBrowsersHere: "" | NotHeld = !browsersEnabled || browserHome.owned ? "" : browserHome.why ?? "unknown";
   const browsers = new AgentBrowsers({
     dataDir: join(options.dataDir, "agent-browsers"),
     linkDir: browserLinkDir,
@@ -278,7 +279,7 @@ export async function startShell(app: App, options: ShellOptions): Promise<Runni
   const browsersNow = (): BrowsersView => {
     const state = controller.snapshot.state, fleet = fleetAgentsNow();
     // On is offered by the rule it is decided by: the latest look's own proof, of the fleet the person chose.
-    return browsersView(state, shownBrowsers(state, browsers.list(fleet.agents), browsers.known()), strings, browsersEnabled, mayTurnOnNow(), fleet.facts, fleet.labels, fleet.unlisted, otherAppHoldsBrowsers);
+    return browsersView(state, shownBrowsers(state, browsers.list(fleet.agents), browsers.known()), strings, browsersEnabled, mayTurnOnNow(), fleet.facts, fleet.labels, fleet.unlisted, noBrowsersHere);
   };
   /** Whether the fleet this shell is pointed at is the one the person chose to use. Set below, with the first page. */
   let fleetChosen = (): boolean => false;

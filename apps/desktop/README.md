@@ -198,10 +198,15 @@ and from the person's own browser, and it is **off until a person turns it on**.
     A path inside the agent's work folder is refused. An AgEnD that was started another way gives no browser tools,
     and the panel does not know that: a known gap. The agent is told so in its message.
   - Sixteen browser tools are allowed by name (opening, reading, clicking, typing, tabs, screenshots). Playwright
-    MCP offers many more whatever its config says, one of which runs code with all the person's rights; they are
-    refused because this kind of run cannot ask and nothing else is named. With a browser on, only AgEnD's own MCP
+    MCP offers nine more whatever its config says, one of which runs code with all the person's rights. Those nine
+    are passed to Claude Code as denied by name (`--disallowedTools`), which takes them out of what the model is
+    shown; anything on neither list is refused because this kind of run cannot ask and nothing else is named. The
+    Windows run fails when the two lists together are not exactly what the pinned server offers. A Claude Code
+    whose help does not name that flag gets no browser; its messages run as always. With a browser on, only AgEnD's own MCP
     file counts for that message. **That a real Claude Code refuses a tool outside the list has not been shown in
-    any run:** the Windows check uses a stand-in. It must be shown with a signed-in Claude Code before this ships.
+    any run:** the Windows check uses a stand-in. **A build in which an agent drives a browser goes in front of
+    nobody before a real, signed-in Claude Code has refused such a tool and the security review has given its
+    verdict on that head.**
   - Before it attaches anything AgEnD asks the door once, without the secret. A file left by a shell that ended
     hard, with no door behind it, costs the agent nothing: the message runs without a browser.
   - An agent whose work folder is, contains or lies inside `<AgEnD home>/agent-browsers` gets no browser (links are
@@ -212,8 +217,15 @@ and from the person's own browser, and it is **off until a person turns it on**.
     AgEnD gives the browser.
   - One desktop app at a time holds an AgEnD home's agent browsers. Two apps with different data folders can be
     pointed at one home; the second one then removes no file there, offers no On and says why. The holder is
-    whoever listens on a name made from the home's real place (a named pipe on Windows), which the system takes
-    back when that app ends, however it ends.
+    whoever listens on a name made from the home's real place (a named pipe on Windows, a socket that is no file
+    on Linux), which the system takes back when that app ends, however it ends. Whenever it is not clear that this
+    app alone holds the home, it does not: a home whose real place cannot be found out is not held. The app sweeps
+    nothing at its start but the home it holds; its own data folder is not swept (it can be another app's home).
+  - **Not on macOS yet.** macOS has only names that are files, which stay behind when an app ends hard, and two
+    apps that each "cleared a leftover" would both hold the home. So no agent browser is offered there, and the
+    panel says so. macOS needs a way of its own to hold a home.
+  - Off, or the shell going away, while a browser is still starting (On waits up to 45 s for its first page) takes
+    that browser down like a started one: it is asked to quit, waited for, and ended if it stays.
   - A message that is sent again gets the sentence about its browser that it got the first time, whatever changed
     since. Which sentence that was is saved with the message.
   - A Windows agent's own name is `windows-<id>`, so its folder is plain letters whatever the person called it. The

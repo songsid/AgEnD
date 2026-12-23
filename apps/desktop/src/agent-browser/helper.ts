@@ -71,10 +71,18 @@ export function runHelper(): void {
   let session: AgentBrowserSession | null = null;
   let agent = "";
   let ending = false;
+  /** A start that is still under way: the browser is running, and the session does not exist yet. */
+  let starting: Promise<void> | null = null;
+  const cancelStart = new AbortController();
 
   const end = async (): Promise<void> => {
     if (ending) return;
     ending = true;
+    // A browser that is still starting is a running browser. Its start is cancelled and waited for: the start takes
+    // the browser down in the usual order (asked to quit, waited for, ended) before it gives up. Only then is
+    // "ended" true. Leaving at once would leave the browser to notice by itself that nobody is there.
+    cancelStart.abort();
+    await starting?.catch(() => undefined);
     await session?.stop().catch(() => undefined);
     link.send({ type: "ended", agent });
     process.exit(0);
@@ -88,7 +96,8 @@ export function runHelper(): void {
     }
     if (!isStart(message) || session !== null || agent !== "") return;       // one browser per helper, started once
     agent = message.agent;
-    AgentBrowserSession.start({
+    starting = AgentBrowserSession.start({
+      cancel: cancelStart.signal,
       agent: message.agent,
       dataDir: message.dataDir,
       ...(message.linkDir === undefined ? {} : { linkDir: message.linkDir }),
@@ -99,9 +108,10 @@ export function runHelper(): void {
       session = started;
       // The person closed the browser's window, or it crashed: the session is over, and so is this helper.
       started.onEnd = () => { void end(); };
-      if (ending) { void started.stop(); return; }
+      if (ending) return;                                   // `end` waits for this start, and stops the session itself
       link.send({ type: "started", agent, configPath: started.configPath, profileDir: started.profileDir });
     }, (err: unknown) => {
+      if (ending) return;                                   // cancelled by `end`, which reports "ended"
       // Only this app's own words for the known refusals; anything else could quote what it was given.
       const text = err instanceof Error ? err.message : "";
       const known = /^(not an agent name|The browser did not show a page|an agent's browser profile cannot be one of the person's own browser profiles|the data folder must be an absolute, normalised path)$/.test(text);
