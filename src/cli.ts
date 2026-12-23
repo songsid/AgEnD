@@ -401,10 +401,10 @@ async function goBackFromCli(committedId: string): Promise<void> {
 
 /** M-5321: what else uses this home, outside the fleet's own service, seen by this updater (src/update-outside.ts). */
 async function outsideHand(self: import("./update-writers.js").Identity, liveness: import("./update-journal.js").LivenessDeps) {
-  const [{ outsidePrograms, readCgroup }, { realHostEnv }, { procWritersDeps }, { sameStart }] = await Promise.all([
+  const [{ outsidePrograms, readCgroup, readSession }, { realHostEnv }, { procWritersDeps }, { sameStart }] = await Promise.all([
     import("./update-outside.js"), import("./update-host.js"), import("./update-writers.js"), import("./update-recovery/recover.js")]);
   const { sleep, now } = realHostEnv(), writers = procWritersDeps(sameStart(liveness), pid => liveness.processStart(pid));
-  return (unit: string, fleetPid: number) => outsidePrograms(DATA_DIR, unit, fleetPid, { updater: self, runner: null, helpers: [] }, { writers, cgroupOf: readCgroup, sleep, now });
+  return (unit: string, fleetPid: number) => outsidePrograms(DATA_DIR, unit, fleetPid, { updater: self, runner: null, helpers: [] }, { writers, cgroupOf: readCgroup, sessionOf: readSession, bootId: () => liveness.bootId?.() ?? null, sleep, now });
 }
 
 /** M-3770 part 6 (design update-wiring-m3770.md §15): `agend update --resolve [--clear <value>]` and `--recover`. */
