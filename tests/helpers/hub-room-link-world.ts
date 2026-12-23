@@ -130,5 +130,8 @@ export async function roomLinkWorld(opts: { ports: { next(): Promise<number>; cl
   const post = async (who: Browser, text: string, more: { files?: string[]; replyTo?: string; ask?: boolean } = {}) => (await who("POST", `/hub/v1/rooms/${roomId}/messages`,
     { text, files: more.files ?? [], mentions: more.ask ? [exposureId] : [], idempotencyKey: randomUUID(), ...(more.replyTo ? { replyTo: more.replyTo } : {}) })).id as string;
   const messages = async () => (await alex("GET", `/hub/v1/rooms/${roomId}/messages`)).messages as { id: string; text: string; author: { kind: string; name: string }; removed?: boolean; files?: { id: string; name: string; mime: string; size: number; url: string }[] }[];
-  return { adapter, posts, postLink: () => postLink!, exposureId, olivia, carol, alex, bea, close, features: () => features, messages, post, reads, roomId, upload };
+  /** The questions as the Hub keeps them for (re)sending, oldest first. */
+  const stored = () => (db.prepare("SELECT payload_ref AS ref, payload_digest AS digest FROM hub_room_deliveries ORDER BY rowid").all() as { ref: string; digest: string }[])
+    .map(r => { const bytes = contents.get(r.ref)!.question!; if (sha256(bytes) !== r.digest) throw new Error("the stored question doesn't match its digest"); return JSON.parse(bytes) as { text: string; attachments?: { name: string }[] }; });
+  return { stored, adapter, posts, postLink: () => postLink!, exposureId, olivia, carol, alex, bea, close, features: () => features, messages, post, reads, roomId, upload };
 }

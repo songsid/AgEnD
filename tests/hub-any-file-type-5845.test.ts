@@ -83,6 +83,30 @@ it("a post under the owner's receipt carries the agent's files, shown under the 
   expect((await w.messages()).flatMap(m => m.files ?? []).map(f => f.name)).toEqual(["all.zip"]);
 }, 60_000);
 
+it("an older Fleet in a group room still gets the files it can take, and the names of the others; the Hub keeps that form for every resend", async () => {
+  const w = await world({ fleet: CAP });
+  const ids = []; for (const [n, b] of [["a.txt", "a"], ["all.zip", "PK"], ["b.md", "b"], ["run.sh", "#!"]] as const) ids.push(await w.upload(w.alex, n, Buffer.from(b)));
+  await w.post(w.alex, "@Notes check these", { files: ids, ask: true });
+  await vi.waitFor(() => expect(w.inputs).toHaveLength(1), { timeout: 20_000 });
+  const text = w.inputs[0]!.text, saved = [...text.matchAll(/\[📎 File: (\S+) → (\S+)\]/gu)];
+  expect(saved.map(m => [m[1], readFileSync(m[2]!, "utf8")])).toEqual([["a.txt", "a"], ["b.md", "b"]]);
+  expect(text).toContain("(From the Hub: this Fleet's AgEnD needs an update to receive these files: all.zip, run.sh)"); expect(text).not.toContain("could not be fetched");
+  expect(w.stored()).toMatchObject([{ text: "@Notes check these\n\n(From the Hub: this Fleet's AgEnD needs an update to receive these files: all.zip, run.sh)", attachments: [{ name: "a.txt" }, { name: "b.md" }] }]);
+  // Only such files: the question goes without a list, and still names them.
+  const zip = await w.upload(w.alex, "all.zip", Buffer.from("PK2")); await w.post(w.alex, "@Notes and this", { files: [zip], ask: true });
+  await vi.waitFor(() => expect(w.stored()[1]).toBeDefined(), { timeout: 20_000 });
+  await vi.waitFor(() => { expect(w.stored()[1]!.attachments).toBeUndefined(); expect(w.stored()[1]!.text).toContain("to receive this file: all.zip)"); }, { timeout: 20_000 });
+  // The room itself still shows every file.
+  expect((await w.messages()).find(m => m.text.includes("check these"))!.files!.map(f => f.name)).toEqual(["a.txt", "all.zip", "b.md", "run.sh"]);
+}, 60_000);
+
+it("a Fleet that takes any type gets the question unchanged", async () => {
+  const w = await world(), zip = await w.upload(w.alex, "all.zip", Buffer.from("PK"));
+  await w.post(w.alex, "@Notes check this", { files: [zip], ask: true });
+  await vi.waitFor(() => expect(w.inputs).toHaveLength(1), { timeout: 20_000 });
+  expect(w.stored()).toMatchObject([{ text: "@Notes check this", attachments: [{ name: "all.zip" }] }]); expect(w.inputs[0]!.text).not.toContain("From the Hub");
+}, 60_000);
+
 describe("on the page", () => {
   let att: any, R: any;
   beforeAll(async () => { const pg = page({ url: "http://127.0.0.1:19281/ui" }); att = await import("/ui/js/hub-attachments.js"); R = (globalThis as any).AgendChatRender ?? (await import("../src/ui/shared/chat-render.js" as string)).default; pg.restore(); });

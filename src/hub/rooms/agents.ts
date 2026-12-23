@@ -18,6 +18,8 @@ import { HUB_LIMITS, HUB_ROOM_ASK_CAPABILITY, HUB_ROOM_BUTTONS_CAPABILITY, roomA
 import type { HubLinkContext } from "../server.js";
 import type { HubAgentState, HubAnswerButtons, HubAttachmentChunk, HubAttachmentRef, HubRoomAsk, HubRoomAnswer, HubRoomAnswerAck, HubTx } from "../types.js";
 import { HubProtocolError, validated } from "../validation.js";
+import { DOWNLOAD_ONLY } from "../attachments/limits.js";
+import { HUB_ANY_FILE_CAPABILITY } from "../any-file-model.js";
 import { boundedRoomText as trim, roomContext, visibleReplyTarget } from "./context.js";
 import { isButtonPress } from "./buttons.js";
 import { HUB_ROOM_FILE_COUNT_CAPABILITY } from "../room-file-count-model.js";
@@ -327,6 +329,17 @@ export class HubRoomAgents {
     const e = d.source_exposure_id ? readExposure(db, d.source_exposure_id) : undefined;
     return !d.source_exposure_id || !!e && exposureOf(e).state === "published";
   }
+  /**
+   * #5845: a Fleet without any-file-v1 drops a question's whole file list over one type it doesn't know. It gets the files it
+   * can take, and the names of the others after the question's text. Undefined: nothing to leave out.
+   */
+  private forOlderFleet(ask: HubRoomAsk): Pick<HubRoomAsk, "text" | "attachments"> | undefined {
+    const left = ask.attachments?.filter(f => f.mime === DOWNLOAD_ONLY) ?? []; if (!left.length) return;
+    const kept = ask.attachments!.filter(f => f.mime !== DOWNLOAD_ONLY);
+    const note = `(From the Hub: this Fleet's AgEnD needs an update to receive ${left.length === 1 ? "this file" : "these files"}: ${left.map(f => f.name).join(", ")})`;
+    const text = trim(ask.text, HUB_LIMITS.question - Buffer.byteLength(note) - 2);
+    return { text: text.trim() ? `${text}\n\n${note}` : note, attachments: kept.length ? kept : undefined };
+  }
   /** M-3125: the files on a post (a person's, or an agent answer's), in order; none when the Hub has no attachment store. */
   private postFiles(db: DB, postId: string): HubAttachmentRef[] {
     const store = this.core.deps.attachments; if (!store) return [];
@@ -481,6 +494,8 @@ export class HubRoomAgents {
         if (!await this.core.eligible(personFromString(d.asker)) || !await this.core.eligible(personFromString(d.owner))) continue;
         const resend = d.state === "sent" && d.sent_epoch === link.linkEpoch;
         const permit = await this.permission(d, link, resend);
+        // The first send settles the form an older Fleet gets: it compares every later send with the one it saved, also after its update.
+        let settled: { ref: string; was: string; bytes: string } | undefined;
         const payload = this.core.atomic(db => {
           const current = db.prepare("SELECT * FROM hub_room_deliveries WHERE id=?").get(d.id) as Delivery;
           const e = readExposure(db, d.exposure_id);
@@ -494,6 +509,11 @@ export class HubRoomAgents {
           if(ask.brief&&!link.features.has(HUB_ROOM_BRIEF_CAPABILITY))delete ask.brief;
           // M-3125: an older member's strict schema refuses `attachments`; it gets the words only.
           if (ask.attachments && !roomFilesNegotiated(link.features)) delete ask.attachments;
+          const older = current.sent_epoch === 0 && !link.features.has(HUB_ANY_FILE_CAPABILITY) ? this.forOlderFleet(ask) : undefined;
+          if (older) {
+            Object.assign(ask, older); if (!older.attachments) delete ask.attachments;
+            settled = { ref: current.payload_ref, was: current.payload_digest, bytes: JSON.stringify({ ...JSON.parse(bytes), ...older }) };
+          }
           if(link.features.has(HUB_ROOM_ASKER_IDENTITY_CAPABILITY)){
             const signer=this.core.deps.issuer.signRoomAsker;
             const parent=db.prepare("SELECT * FROM hub_room_posts WHERE id=? AND room_id=?").get(d.parent_id,d.room_id)as RoomPostRow|undefined;
@@ -516,8 +536,13 @@ export class HubRoomAgents {
         }, permit);
         if (!payload || !link.current()) continue;
         // Persist dispatch intent before the socket write: a fast member answer may arrive before send() settles.
-        this.core.atomic(db => {
+        this.core.atomic((db, tx) => {
           if (!this.valid(db, d) || !this.sourcePublished(db, d) || this.core.now() >= d.expires_at) throw new HubProtocolError("stale");
+          if (settled) {
+            const content = this.core.deps.content; if (!content.redactRoomContext) throw new HubProtocolError("unavailable");
+            if (!db.prepare("UPDATE hub_room_deliveries SET payload_digest=? WHERE id=? AND payload_digest=?").run(digest(settled.bytes), d.id, settled.was).changes) throw new HubProtocolError("stale");
+            content.redactRoomContext(tx, settled.ref, settled.bytes);
+          }
           if (!settleDelivery(db, d.id, { kind: "dispatch", epoch: link.linkEpoch, at: this.core.now() })) throw new HubProtocolError("stale");
         }, permit);
         let retried = false;
