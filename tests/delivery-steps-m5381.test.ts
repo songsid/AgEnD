@@ -70,6 +70,12 @@ describe("M-5381: one line per delivery", () => {
     r.log.begin(key, { source: "web" }); r.emitter.emit("human_handoffs_unsettled", { reason: "customer-name", messages: [key] }); expect(r.read().at(-1)!.outcome).toBe("other");
     const lines: string[] = [], odd = new DeliveryStepLog(new EventEmitter(), { agent: "a", cli: () => "my-tool", log: (l) => { lines.push(l); } }); odd.begin(key, { source: "web" }); odd.stop(); expect(lines[0]).toContain(" cli=other ");
   });
+  it("one that left the queue unwritten and without a word is 'unsent'; one written, kept, already told or timed anew since is left alone, and it never throws", () => {
+    const r = rig(), first = r.log.begin(key, { source: "web" })!; r.log.queueLeft(first, true); expect([r.read(), r.log.size]).toEqual([[], 1]);
+    r.log.queueLeft(first, false); r.log.queueLeft(first, false); r.log.queueLeft(undefined, false); expect(r.read().map((l) => l.outcome)).toEqual(["unsent"]);
+    const old = r.log.begin(key, { source: "web" })!; r.log.begin(key, { source: "web", again: true }); r.log.queueLeft(old, false); expect([r.read().at(-1)!.outcome, r.log.size]).toEqual(["replaced", 1]);
+    const bad = new DeliveryStepLog(new EventEmitter(), { agent: "a", cli: () => "codex", log: () => { throw new Error("disk full"); } }), t = bad.begin(key, { source: "web" }); expect(() => bad.queueLeft(t, false)).not.toThrow(); expect(bad.size).toBe(0);
+  });
   it("names every CLI AgEnD can run", () => {
     for (const id of CLI_IDS) { const lines: string[] = [], log = new DeliveryStepLog(new EventEmitter(), { agent: "a", cli: () => id, log: (l) => { lines.push(l); } }); log.begin(key, { source: "web" }); log.stop(); expect(lines[0]).toContain(` cli=${id} `); }
   });

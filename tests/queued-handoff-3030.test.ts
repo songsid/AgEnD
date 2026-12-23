@@ -422,6 +422,7 @@ describe("a redelivery is written only by the CLI it was issued for", () => {
     await h.daemon.pasteLock;
     expect(deliver).not.toHaveBeenCalled();
     expect(store.list()).toEqual([entry({ holder: "replaced:9" })]);
+    expect([h.daemon.deliverySteps.size, h.events], "M-5381: its times end with it, and nobody is told anything").toEqual([0, []]);
     expect(h.daemon.redeliveryStillOurs({ handoff_redelivery: "h1", handoff_holder: h.daemon.handoffHolder() })).toBe(false);
     store.put(entry({ holder: h.daemon.handoffHolder() }));
     expect(h.daemon.redeliveryStillOurs({ handoff_redelivery: "h1", handoff_holder: h.daemon.handoffHolder() })).toBe(true);

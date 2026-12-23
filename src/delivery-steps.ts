@@ -110,6 +110,13 @@ export class DeliveryStepLog {
   taken(k: Key | undefined, wallMs: number): void {
     this.quiet(() => { const e = this.open.get(keyOf(k) ?? ""); if (e && Number.isFinite(wallMs)) e.times.mark("taken", Math.max(0, this.mono() - e.start - (this.wall() - wallMs))); });
   }
+  /**
+   * The delivery `times` was made for left the queue. `goesOn`: it was written, or is kept for the next CLI. If not, and nothing told how it ended (a redelivery
+   * that is no longer this CLI's is dropped without a word), its times end here. One already told is gone by now; a newer one of the same message goes on.
+   */
+  queueLeft(times: DeliveryTimes | undefined, goesOn: boolean): void {
+    this.quiet(() => { if (times && !goesOn) for (const [key, e] of this.open) if (e.times === times) { this.finish(key, "unsent"); break; } });
+  }
   end(k: Key | undefined, outcome: string): void { this.quiet(() => { const key = keyOf(k); if (key) this.finish(key, outcome); }); }
   /** The agent stops: what each open delivery had reached. One kept for the next CLI is timed anew there (`again=1`). */
   stop(): void { this.quiet(() => { for (const key of [...this.open.keys()]) this.finish(key, "stopped"); }); }

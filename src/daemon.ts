@@ -11106,6 +11106,7 @@ export class Daemon extends EventEmitter {
         this.finishHumanReceipt(meta, verdict);
         if (unwritten) this.unwrittenHumans?.delete(unwritten);
         if (!delivered && !verdict.paneWriteStarted && !unwritten?.kept && !this.isDeliveryEpochCurrent(deliveryEpoch)) this.noteCancelledHuman(meta);
+        this.deliverySteps?.queueLeft(steps, delivered || !!verdict.paneWriteStarted || !!unwritten?.kept);   // M-5381: log only, never throws
         this.pasteQueueDepth--; this.noteInputsSettled();
         if (hubInput && !delivered && !verdict.paneWriteStarted && this.hubInputWithdrawn(hubInput)) this.dropWithdrawnHubInput(hubInput, "paste-wait");
         this.trackHubInput(hubInput, -1);
