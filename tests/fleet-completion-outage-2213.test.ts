@@ -30,7 +30,7 @@ describe("#2213: the fleet completion survives an outage at fleet start", () => 
     up = true;
     await vi.advanceTimersByTimeAsync(20_000);
     expect(sendText).toHaveBeenCalledTimes(triedDuringOutage + 1);
-    expect(sendText).toHaveBeenLastCalledWith("g", "Fleet ready. 4/4", { threadId: "1" });
+    expect(sendText).toHaveBeenLastCalledWith("g", "Fleet ready. 4/4", { threadId: "1", editable: true });
     expect(poster.terminalDeferred).toBe(false);
     expect(poster.terminalLanded("Fleet ready. 4/4")).toBe(true);
     await vi.advanceTimersByTimeAsync(TERMINAL_BACKGROUND_WINDOW_MS);

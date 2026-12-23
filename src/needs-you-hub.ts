@@ -609,7 +609,7 @@ export class NeedsYouHub {
       },
       post: async (target, text, choices) => {
         const sent = await world.adapter.notifyAlert(target.chatId, { type: "needs_you", instanceName: "", message: text, choices },
-          target.threadId ? { threadId: target.threadId } : undefined);
+          { ...(target.threadId ? { threadId: target.threadId } : {}), editable: true });   // M-5189: a list with no button to press is edited too
         return { ...canonicalTarget(target), messageId: sent.messageId };
       },
       edit: async (pointer, text, choices) => {

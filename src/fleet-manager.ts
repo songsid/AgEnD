@@ -26307,15 +26307,15 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private async postParkedNotice(instanceName: string, place: "topic" | "general", text: string): Promise<{ adapterId: string; chatId: string; threadId?: string; messageId: string } | null> {
     let send: { adapterId: string | undefined; sent: Promise<SentMessage> } | null;
     if (place === "topic") {
-      send = this.sendToInstanceTopic(instanceName, text);
+      send = this.sendToInstanceTopic(instanceName, text, { editable: true });
     } else {
       // Where notifyFleetError posts, without its text throttle: the ledger is what keeps this to one message.
       const general = Object.entries(this.fleetConfig?.instances ?? {})
         .find(([, config]) => config.general_topic === true)?.[0];
       const target = general ? null : this.fleetNoticeTarget();
-      if (general) send = this.sendToInstanceTopic(general, text);
+      if (general) send = this.sendToInstanceTopic(general, text, { editable: true });
       else if (this.adapter && target) {
-        const out = this.renderPlaces(this.getPrimaryAdapterId(), text, target.opts);
+        const out = this.renderPlaces(this.getPrimaryAdapterId(), text, { ...target.opts, editable: true });
         send = { adapterId: this.getPrimaryAdapterId(), sent: this.adapter.sendText(target.chatId, out.text, out.opts) };
       } else send = null;
     }
@@ -32230,7 +32230,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // Telegram gets its own <pre> (its markdown conversion keeps a fence as literal backticks); others a fenced block.
     const frameStyle = chat.adapter.type === "telegram" ? "html" as const : "markdown" as const;
     const stream = new InstallStream({
-      send: text => chat.adapter.sendText(chat.chatId, text, { threadId: chat.threadId, allowedMentions: { parse: [] } }),
+      send: text => chat.adapter.sendText(chat.chatId, text, { threadId: chat.threadId, allowedMentions: { parse: [] }, editable: true }),
       edit: (messageId, text) => chat.adapter.editMessage(chat.chatId, messageId, text, chat.threadId, { format: frameStyle }),
       warn: (message, err) => this.logger.debug({ backend, err: (err as Error)?.message ?? String(err) }, message),
     }, t("install.stream_running", backend), undefined, undefined, frameStyle);
@@ -36126,7 +36126,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           return pending.menuMessageId;
         } catch { /* say it in a new message */ }
       }
-      return (await pending.adapter.sendText(pending.adapterChatId, text, { threadId: pending.adapterThreadId })).messageId;
+      return (await pending.adapter.sendText(pending.adapterChatId, text, { threadId: pending.adapterThreadId, editable: true })).messageId;
     }
     if (pending.retireButtons) await pending.retireButtons(text);
     else await pending.respond(text);
@@ -37700,7 +37700,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const adapter = this.adapter;
     if (!place || !adapter) return null;
     try {
-      const sent = await adapter.sendText(place.chatId, t("restart.settings_triggered"), { threadId: place.threadId });
+      const sent = await adapter.sendText(place.chatId, t("restart.settings_triggered"), { threadId: place.threadId, editable: true });
       if (!sent?.messageId) return null;
       return { adapter, chatId: sent.chatId, threadId: sent.threadId, messageId: sent.messageId };
     } catch (err) {
