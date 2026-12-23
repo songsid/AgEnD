@@ -299,9 +299,10 @@ function runningFleetAsk(readLock: typeof import("./fleet-lock.js").readFleetLoc
 
 /**
  * M-5314: a manual update's or Go back's start through the transaction, before any lock or attempt. It never waits for an
- * agent to finish; it says how many it interrupts, and gives a hand-off, a starting fleet or a topic check two minutes.
+ * agent to finish, and gives a hand-off, a starting fleet or a topic check two minutes. `sayInterrupted` says how many
+ * working agents it interrupts: for just before the fleet is asked to stop them, so a refused update never says it.
  */
-async function startManualUpdate(create: boolean): Promise<import("./update-idle-wait.js").ManualStart> {
+async function startManualUpdate(create: boolean): Promise<import("./update-idle-wait.js").ManualStart & { sayInterrupted?(): void }> {
   const [{ loadFleetConfig }, { readFleetLockRecord }, w, m] = await Promise.all([
     import("./config.js"), import("./fleet-lock.js"), import("./update-idle-wait.js"), import("./update-marker.js")]);
   const fleet = runningFleetAsk(readFleetLockRecord, loadFleetConfig);
@@ -316,8 +317,8 @@ async function startManualUpdate(create: boolean): Promise<import("./update-idle
   });
   if (r.result === "superseded") return r;
   if (marked) m.endUpdateWait(DATA_DIR, process.pid, r.result === "not-ready" ? "timeout" : "go-on");
-  if (r.result === "go-on") { const line = w.interruptedLine(r.working); if (line) console.log(line); }
-  return r;
+  if (r.result !== "go-on") return r;
+  return { ...r, sayInterrupted: () => { const line = w.interruptedLine(r.working); if (line) console.log(line); } };
 }
 
 /** M-5314: today's updater never waited; it says how many working agents it interrupts, when the running fleet can tell. */
@@ -387,6 +388,7 @@ async function goBackFromCli(committedId: string): Promise<void> {
     lockDeps: { ...liveness, pid: process.pid, newToken: () => randomBytes(16).toString("hex"), now: () => new Date(), log: (message: string) => console.log(message) },
     installEnv: { run: (command, args, o) => { const x = spawnSync(command, args, { stdio: "inherit", env: o.env, cwd: o.cwd }); return { status: x.status, signal: x.signal }; } },
     proveWritersGone: () => hands.proveWritersGone({ updater: { pid: self.pid, start: self.start }, runner: null, helpers: [] }), outsidePrograms: outside,
+    beforeHold: () => started.sayInterrupted?.(),
     waitHandedBack: done => hands.waitHandedBack(done),
     log: line => console.log(line),
     guard: realGoBackGuard,
@@ -2122,13 +2124,13 @@ program
           process.exitCode = 1;
           return;
         }
-        if (started?.result === "go-on") interruptedSaid = started.working;
         markUpdateInProgress(DATA_DIR, Date.now(), process.pid, { writerBound: true });        // "preparing" until the barrier holds; S-252
         const r = runTransactionUpdate({ home: DATA_DIR, target: { name: "@songsid/agend", version: targetVersion }, prefix: installPrefix, service: service.owned, cliEntry: canonicalCliEntry(), manual }, {
           host: realHostEnv(), liveness, self, hex8: () => randomBytes(4).toString("hex"), date: () => new Date(),
           lockDeps: { ...liveness, pid: process.pid, newToken: () => randomBytes(16).toString("hex"), now: () => new Date(), log: (message: string) => console.log(message) },
           installEnv: { run: (command, args, o) => { const x = spawnSync(command, args, { stdio: "inherit", env: o.env, cwd: o.cwd }); return { status: x.status, signal: x.signal }; } },
           proveWritersGone: () => hands.proveWritersGone({ updater: { pid: self.pid, start: self.start }, runner: null, helpers: [] }), outsidePrograms: outside,
+          beforeHold: () => { if (started?.result === "go-on") { interruptedSaid = started.working; started.sayInterrupted?.(); } },
           waitHandedBack: done => hands.waitHandedBack(done),
           progress: stage => { setUpdateProgressStage(DATA_DIR, stage, stage === "downloading" || stage === "installed" ? { version: targetVersion } : stage === "stopping" ? { interrupted: interruptedSaid ?? 0 } : {}); },
           log: line => console.log(line),

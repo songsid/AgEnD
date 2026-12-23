@@ -113,12 +113,12 @@ describe("S-327: agend update --go-back's driver", () => {
     const service = { kind: "systemd" as const, unit: "com.agend.fleet.service", fragmentPath: "/u/com.agend.fleet.service" };
     committedService = service;
     writeFileSync(join(w.home, "fleet.lock"), JSON.stringify({ role: "fleet", pid: process.pid, nonce: "b".repeat(32), startedAt: new Date(0).toISOString() }));
-    const asked: unknown[] = [], claim = vi.fn(() => null);
+    const asked: unknown[] = [], claim = vi.fn(() => null), beforeHold = vi.fn();
     const host: HostEnv = { ...w.env.host, run: (_, a) => (a.includes("MainPID") ? { status: 0, stdout: `${process.pid}\n` } : { status: 1, stdout: "" }) };
-    const r = runGoBackUpdate({ ...w.input, service }, { ...w.env, host, claimProgress: claim, outsidePrograms: (u, pid) => { asked.push([u, pid]); return "in use by vim"; } });
+    const r = runGoBackUpdate({ ...w.input, service }, { ...w.env, host, claimProgress: claim, beforeHold, outsidePrograms: (u, pid) => { asked.push([u, pid]); return "in use by vim"; } });
     expect(r).toEqual({ ran: false, reason: "in use by vim" });
     expect(asked).toEqual([["com.agend.fleet.service", process.pid]]);
-    expect([claim.mock.calls, goBackCalls]).toEqual([[], []]);
+    expect([claim.mock.calls, beforeHold.mock.calls, goBackCalls]).toEqual([[], [], []]);
     expect(existsSync(join(w.home, ".update.lock"))).toBe(false);
   });
 
@@ -127,9 +127,11 @@ describe("S-327: agend update --go-back's driver", () => {
     goBackResult = { ok: true, attempt: { id: "x" } };
     writeFileSync(join(w.home, "fleet.lock"), JSON.stringify({ role: "fleet", pid: process.pid, nonce: "b".repeat(32), startedAt: new Date(0).toISOString() }));
     let t = 0;
-    runGoBackUpdate(w.input, { ...w.env, host: { ...w.env.host, now: () => t, sleep: (ms: number) => { t += ms; } } });
+    const asked = join(w.home, ".update-journal", "attempts", "20261128T090000Z-e5f6a7b8", "control"), beforeHold = vi.fn(() => { expect(existsSync(asked)).toBe(false); });
+    runGoBackUpdate(w.input, { ...w.env, beforeHold, host: { ...w.env.host, now: () => t, sleep: (ms: number) => { t += ms; } } });
+    expect(beforeHold).not.toHaveBeenCalled();
     expect((goBackCalls[0]!.deps as unknown as { barrier(a: unknown): unknown }).barrier({ id: "20261128T090000Z-e5f6a7b8", stage: "opened" })).toMatchObject({ ok: false });   // nobody answers here
-    const asked = join(w.home, ".update-journal", "attempts", "20261128T090000Z-e5f6a7b8", "control");
+    expect(beforeHold).toHaveBeenCalledTimes(1);                                                      // M-5321: said before the fleet is asked
     expect(JSON.parse(readFileSync(join(asked, "00000001-barrier.arm.req.json"), "utf8"))).toMatchObject({ op: "barrier.arm", args: { manual: true } });
   });
 

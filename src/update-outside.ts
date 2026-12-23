@@ -6,11 +6,15 @@
  * and every agent was interrupted for nothing. So the proof's own scan is asked first, and what it finds outside the
  * cgroup is named. Nothing is stopped and no process is ended here.
  *
+ * AgEnD's own agents are never named, whatever cgroup they are in: the fleet ends them itself. A service whose fleet uses a
+ * tmux server a hand-started fleet left behind (tmux-server.ts keeps it) has that server, and every agent, outside its cgroup.
+ *
  * It refuses only what is proven to be in the way. Where the cgroup or a process can't be read, the update goes on and the
  * proof after the stop decides, as before.
  */
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
+import { readServerRecord } from "./tmux-server.js";
 import { proveWritersGone, type Exempt, type Writer, type WritersDeps } from "./update-writers.js";
 
 export interface OutsideDeps {
@@ -21,7 +25,7 @@ export interface OutsideDeps {
   now(): number;
 }
 
-/** A program that ends by itself within this time isn't in the way. */
+/** A program is in the way when it is there for all of this time; one that comes or goes meanwhile isn't. */
 export const OUTSIDE_GRACE_MS = 5_000;
 const POLL_MS = 500, NAMED = 5;
 const SHELLS = new Set(["sh", "bash", "zsh", "fish", "dash", "ksh", "csh", "tcsh"]);
@@ -42,21 +46,36 @@ function describe(w: Writer, home: string, name: string | null): string {
   return `${who} ${how} (${shell ? `${name}, ` : ""}process ${w.pid})`.replace(/\p{Cc}/gu, "?");
 }
 
+/** Is `pid` this home's recorded tmux server or under it? A wrong yes only leaves the matter to the proof after the stop. */
+function underOwnServer(pid: number, server: number | null, d: WritersDeps): boolean {
+  let cur: number | "gone" | null = server === null ? null : pid;
+  for (let hops = 0; hops < 64 && typeof cur === "number" && cur > 1; hops++) {
+    if (cur === server) return true;
+    cur = d.ppidOf(cur);
+  }
+  return false;
+}
+
 /** Why the update can't start, naming the programs in the way; null when nothing is proven to be. */
 export function outsidePrograms(home: string, unit: string, fleetPid: number, exempt: Exempt, d: OutsideDeps): string | null {
   const service = systemdPath(d.cgroupOf(fleetPid));
   if (!service || !service.endsWith(`/${unit}`)) return null;
   const outside = (pid: number) => { const path = systemdPath(d.cgroupOf(pid)); return path !== null && path !== service && !path.startsWith(`${service}/`); };
+  const server = readServerRecord(home)?.serverPid ?? null;
   const until = d.now() + OUTSIDE_GRACE_MS;
+  let there: Set<number> | null = null;                                // outside at every look so far
   for (;;) {
     const proof = proveWritersGone(home, exempt, d.writers);
-    const left = proof.ok || proof.incomplete ? [] : proof.writers.filter(w => outside(w.pid));
+    const left = proof.ok || proof.incomplete ? [] : proof.writers.filter(w => (there?.has(w.pid) ?? true) && outside(w.pid) && !underOwnServer(w.pid, server, d.writers));
     if (!left.length) return null;
+    there = new Set(left.map(w => w.pid));
     if (d.now() >= until) {
       const named = left.slice(0, NAMED).map(w => describe(w, home, d.writers.nameOf?.(w.pid) ?? null)).join("; ") + (left.length > NAMED ? `; and ${left.length - NAMED} more` : "");
+      // Often the very terminal the update was typed in: going to another folder there is enough.
+      const terminal = left.some(w => w.how === "cwd" && SHELLS.has(d.writers.nameOf?.(w.pid) ?? ""));
       return left.length === 1
-        ? `AgEnD's folder is in use by ${named}. Close it, then try again`
-        : `AgEnD's folder is in use by ${left.length} programs: ${named}. Close them, then try again`;
+        ? `AgEnD's folder is in use by ${named}. ${terminal ? "Go to another folder in it (for example, cd ~) or close it" : "Close it"}, then try again`
+        : `AgEnD's folder is in use by ${left.length} programs: ${named}. Close them${terminal ? " (in a terminal, going to another folder is enough)" : ""}, then try again`;
     }
     d.sleep(POLL_MS);
   }

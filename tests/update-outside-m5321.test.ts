@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { OUTSIDE_GRACE_MS, outsidePrograms, readCgroup, type OutsideDeps } from "../src/update-outside.js";
 import type { Exempt } from "../src/update-writers.js";
+import { writeServerRecord } from "../src/tmux-server.js";
 import { readCurrent } from "../src/update-journal.js";
 import { phase2Words, runTransactionUpdate, type Phase2Env } from "../src/update-phase2.js";
 
@@ -15,7 +16,7 @@ vi.mock("../src/update-host.js", async orig => ({ ...await orig<typeof import(".
 const dirs: string[] = [];
 afterEach(() => { vi.unstubAllEnvs(); for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
 
-interface Proc { env?: string | null; cwd?: string; files?: string[]; name?: string; cgroup?: string | null; uid?: number }
+interface Proc { env?: string | null; cwd?: string; files?: string[]; name?: string; cgroup?: string | null; uid?: number; ppid?: number }
 const UNIT = "com.agend.fleet.service", SERVICE = `/user.slice/user-1000.slice/user@1000.service/app.slice/${UNIT}`, SESSION = "/user.slice/user-1000.slice/session-3.scope";
 const FLEET = 100, UPDATER = 10, START = { processStart: "s" };
 const exempt: Exempt = { updater: { pid: UPDATER, start: START }, runner: null, helpers: [] };
@@ -31,7 +32,7 @@ function world(more: Record<number, Proc>, o: { platform?: NodeJS.Platform; onSl
     writers: {
       listPids: () => Object.keys(procs).map(Number), uidOf: pid => (p(pid) ? p(pid)!.uid ?? 1000 : "gone"),
       agendHomeOf: pid => { const q = p(pid); return !q ? "gone" : q.env === undefined ? home : q.env === "" ? undefined : q.env; },
-      cwdOf: pid => p(pid)?.cwd?.replace("HOME", home) ?? "/tmp", filesOf: pid => (p(pid)?.files ?? []).map(f => f.replace("HOME", home)), ppidOf: () => 1,
+      cwdOf: pid => p(pid)?.cwd?.replace("HOME", home) ?? "/tmp", filesOf: pid => (p(pid)?.files ?? []).map(f => f.replace("HOME", home)), ppidOf: pid => (p(pid) ? p(pid)!.ppid ?? 1 : "gone"),
       startOf: () => START, sleep: () => {}, sealed: () => false, nameOf: pid => p(pid)?.name ?? null,
       sameProcess: () => true, uid: 1000, platform: o.platform ?? "linux",
     },
@@ -48,7 +49,7 @@ describe("M-5321: programs outside the service", () => {
 
   it("a terminal, a program with a file open and one started with AGEND_HOME are each named in plain words", () => {
     const terminal = world({ 400: { name: "bash", env: "", cwd: "HOME/workspaces" } });
-    expect(terminal.ask()).toBe(`AgEnD's folder is in use by a terminal open in ${terminal.home}/workspaces (bash, process 400). Close it, then try again`);
+    expect(terminal.ask()).toBe(`AgEnD's folder is in use by a terminal open in ${terminal.home}/workspaces (bash, process 400). Go to another folder in it (for example, cd ~) or close it, then try again`);
     expect(terminal.now()).toBeGreaterThanOrEqual(OUTSIDE_GRACE_MS);
     const several = world({ 400: { name: "sqlite3", env: "", files: ["HOME/scheduler.db"] }, 401: { name: "node" }, 402: { env: "", cwd: "HOME" } });
     expect(several.ask()).toBe(`AgEnD's folder is in use by 3 programs: sqlite3 with ${several.home}/scheduler.db open (process 400); `
@@ -62,6 +63,41 @@ describe("M-5321: programs outside the service", () => {
 
   it("a folder whose name only starts like the service's is outside it", () => {
     expect(world({ 400: { name: "vim", cgroup: `0::${SERVICE}2\n` } }).ask()).toContain("vim");
+  });
+
+  it("a terminal among several: going to another folder is enough there; one with only a file open is to be closed", () => {
+    expect(world({ 400: { name: "bash", env: "", cwd: "HOME" }, 401: { name: "vim" } }).ask()).toMatch(/\. Close them \(in a terminal, going to another folder is enough\), then try again$/);
+    expect(world({ 400: { name: "git" }, 401: { name: "vim" } }).ask()).toMatch(/\. Close them, then try again$/);
+    expect(world({ 400: { name: "bash", env: "", files: ["HOME/a.db"] } }).ask()).toMatch(/\. Close it, then try again$/);
+  });
+
+  describe("AgEnD's own tmux server, kept from a fleet started by hand, is outside the service", () => {
+    const SERVER = 200, kept = (more: Record<number, Proc> = {}) => {
+      const w = world({ [SERVER]: { env: "", name: "tmux: server" }, 201: { ppid: SERVER, name: "bash" }, 202: { ppid: 201, name: "claude", cwd: "HOME/workspaces/a" }, 203: { ppid: SERVER, name: "codex" }, ...more });
+      writeServerRecord(w.home, { socket: "agend", binary: "/x/tmux", version: "3.8", sha256: "0".repeat(64), serverPid: SERVER, serverStart: 5000 });
+      return w;
+    };
+
+    it("neither it nor the agents under it are in the way: the fleet ends them, and the proof after the stop decides", () => {
+      expect(kept().ask()).toBeNull();
+      expect(kept({ [SERVER]: { name: "tmux: server" } }).ask()).toBeNull();
+      expect(kept().now()).toBe(0);
+    });
+
+    it("another program is still named, and only that one", () => {
+      expect(kept({ 400: { name: "vim" }, 401: { env: "", name: "tmux: server" }, 402: { ppid: 401, name: "less" } }).ask()).toMatch(/in use by 2 programs: vim .*process 400\); less .*process 402\)\./);
+    });
+
+    it("with no record, nothing is taken for AgEnD's own", () => {
+      expect(world({ 200: { env: "" }, 202: { ppid: 200, name: "claude" } }).ask()).toContain("claude");
+    });
+  });
+
+  it("programs that come and go one after another: none was there the whole time", () => {
+    const w = world({ 400: { name: "git" } }, { onSleep: (now, procs) => { for (const pid of Object.keys(procs)) if (Number(pid) >= 400) delete procs[Number(pid)]; procs[400 + now / 500] = { name: "git" }; } });
+    expect(w.ask()).toBeNull();
+    const late = world({ 400: { name: "vim" } }, { onSleep: (now, procs) => { if (now >= 4500) procs[401] = { name: "git" }; } });
+    expect(late.ask()).toContain("in use by vim");
   });
 
   it("one that ends by itself meanwhile isn't in the way", () => {
@@ -104,24 +140,25 @@ describe("M-5321: the update it stops", () => {
     writeFileSync(join(home, "fleet.lock"), JSON.stringify({ pid: process.pid, nonce: "a".repeat(32), createdAt: new Date().toISOString(), role: "fleet" }) + "\n");
     const live = (pid: number) => pid === process.pid;
     const lockDeps = { pid: process.pid, processStart: (pid: number) => (live(pid) ? "s" : null), exists: live, newToken: () => "f".repeat(32), now: () => new Date(), log: () => {} };
-    let now = 0;
+    let now = 0, holds = 0;
     const env: Phase2Env = {
       host: { run: (_, args) => (args.includes("MainPID") ? { status: 0, stdout: `${process.pid}\n` } : { status: 1, stdout: "" }), uid: () => 1000, sleep: ms => { now += ms; }, now: () => now,
         realpath: p => p, readFile: () => null, exists: live, kill: () => { throw new Error("nothing is ended"); }, spawnDetached: () => true, execPath: "/n/node", unlink: () => true },
       liveness: lockDeps, lockDeps, self: { pid: process.pid, start: START }, hex8: () => "a1b2c3d4", date: () => new Date(), installEnv: { run: () => { throw new Error("nothing is installed"); } },
-      proveWritersGone: () => ({ ok: true }), waitHandedBack: () => true, log: () => {},
+      proveWritersGone: () => ({ ok: true }), waitHandedBack: () => true, log: () => {}, beforeHold: () => { holds++; },
       outsidePrograms: (u, pid) => { asked.push([u, pid]); return "AgEnD's folder is in use by vim. Close it, then try again"; },
     };
     const r = runTransactionUpdate({ home, target: { name: "@songsid/agend", version: "2.4.1" }, prefix, cliEntry: join(prefix, "cli.js"), manual: true,
       service: service ? { kind: "systemd", unit: UNIT, fragmentPath: unit } : null }, env);
-    return { r, asked, home, prefix };
+    return { r, asked, home, prefix, holds };
   }
 
   it("refused before an attempt is opened: the running fleet is never asked to hold or stop, every lock is released", () => {
-    const { r, asked, home, prefix } = update(true);
+    const { r, asked, home, prefix, holds } = update(true);
     expect(r).toEqual({ ran: false, reason: "AgEnD's folder is in use by vim. Close it, then try again", refused: true });
     expect(phase2Words(r, "2.4.1").lines).toEqual(["  ✗ Not updated: AgEnD's folder is in use by vim. Close it, then try again. Nothing was changed."]);
     expect(asked).toEqual([[UNIT, process.pid]]);
+    expect(holds).toBe(0);                                                                   // so "N agents are working" is never said
     expect(readCurrent(home).state).toBe("none");
     for (const lock of [join(home, ".update.lock"), join(home, ".service.lock"), join(prefix, ".agend-install.lock")]) expect(existsSync(lock), lock).toBe(false);
   });

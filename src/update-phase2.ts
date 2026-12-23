@@ -55,6 +55,8 @@ export interface Phase2Env {
   proveWritersGone(): { ok: true } | { ok: false; reason: string };
   /** M-5321: why the service's stop would be for nothing (a program outside it uses the home); null: nothing is. */
   outsidePrograms?(unit: string, fleetPid: number): string | null;
+  /** M-5321: the update goes ahead: called once, just before the running fleet is asked to hold its agents. */
+  beforeHold?(): void;
   /** Abandon's hand-back wait (bounded) until `done()`. */
   waitHandedBack(done: () => boolean): boolean;
   takeLease?: Parameters<typeof drainHand>[2];
@@ -123,7 +125,7 @@ export function runTransactionUpdate(i: Phase2Input, x: Phase2Env): Phase2Result
       // A detached fleet starts as the transaction proved it: the live tuple's Node and entry (Fable part 5 F1).
       manager: updaterManager(i.home, i.service, () => { const t = live().tuple; return t.state === "complete" ? [t.tuple.interpreter, t.tuple.entry] : null; }, x.host),
       waitTakeover: waitTakeover(i.home, x.host),
-      barrier: a => { const b = barrierHand(i.home, oldFleet, { ...mailbox, manual: i.manual })(a); if (b.ok) x.progress?.("stopping"); return b; },
+      barrier: a => { x.beforeHold?.(); const b = barrierHand(i.home, oldFleet, { ...mailbox, manual: i.manual })(a); if (b.ok) x.progress?.("stopping"); return b; },
       drain: drainHand(i.home, l => { lease = l; }, x.takeLease),
       kit: kitSources(i.cliEntry, x.host),
       install: () => {
@@ -267,7 +269,7 @@ export function runGoBackUpdate(i: GoBackInput, x: Phase2Env & {
       plistArgs: plistProgramArguments,
       manager: updaterManager(i.home, i.service, () => { const t = live().tuple; return t.state === "complete" ? [t.tuple.interpreter, t.tuple.entry] : null; }, x.host),
       waitTakeover: waitTakeover(i.home, x.host),
-      barrier: a => { const b = barrierHand(i.home, oldFleet, { ...mailbox, manual: true })(a); if (b.ok) x.progress?.("stopping"); return b; },
+      barrier: a => { x.beforeHold?.(); const b = barrierHand(i.home, oldFleet, { ...mailbox, manual: true })(a); if (b.ok) x.progress?.("stopping"); return b; },
       drain: drainHand(i.home, l => { lease = l; }, x.takeLease),
       kit: kitSources(i.cliEntry, x.host),
       live,
