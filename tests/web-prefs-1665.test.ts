@@ -73,6 +73,7 @@ describe("the registry: each key validated on its own, unknown keys refused", ()
     "card.size": "l", "card.sizeByInstance": { alpha: "s", __proto__x: "m" }, "theme.pageByInstance": { alpha: "page", beta: "chat" },
     "nav.avatarCli": false, "nav.compactCli": true,
     "color.show": ["name", "ring"], "color.off": true, "usage.compact": true,
+    "tasks.savedViews": [{ id: "v-1", name: "Urgent list", view: "list", group: "status", order: "priority", dir: "asc", done: "recent", subs: false, filters: "priority:urgent,high", query: "" }],
     "widget.sidebar": { spec: { v: 1, title: "Fleet", items: [{ type: "stat", label: "Idle", bind: "fleet.idle" }] }, data: {} },
   };
   const INVALID: Record<string, unknown[]> = {
@@ -100,6 +101,19 @@ describe("the registry: each key validated on its own, unknown keys refused", ()
     "color.show": ["ring", ["ring", "ring"], ["glow"], [1], ["name", "bar", "ring", "name"]],
     "color.off": [false, "true", 1],
     "usage.compact": ["on", 1, {}],
+    "tasks.savedViews": [
+      "x",
+      [{}],
+      [{ id: "bad id", name: "X", view: "list", group: "status", order: "manual", dir: "asc", done: "recent", subs: false, filters: "", query: "" }],
+      [{ id: "v1", name: "", view: "list", group: "status", order: "manual", dir: "asc", done: "recent", subs: false, filters: "", query: "" }],
+      [{ id: "v1", name: "X", view: "kanban", group: "status", order: "manual", dir: "asc", done: "recent", subs: false, filters: "", query: "" }],
+      [{ id: "v1", name: "X", view: "list", group: "status", order: "manual", dir: "asc", done: "recent", subs: "no", filters: "", query: "" }],
+      [
+        { id: "dup", name: "A", view: "board", group: "status", order: "manual", dir: "asc", done: "recent", subs: false, filters: "", query: "" },
+        { id: "dup", name: "B", view: "list", group: "status", order: "manual", dir: "asc", done: "recent", subs: false, filters: "", query: "" },
+      ],
+      Array.from({ length: 25 }, (_, i) => ({ id: `v${i}`, name: `View ${i}`, view: "board", group: "status", order: "manual", dir: "asc", done: "recent", subs: false, filters: "", query: "" })),
+    ],
     "card.sizeByInstance": [[], { a: "xl" }, { "": "s" }, Object.fromEntries(Array.from({ length: 201 }, (_, i) => [`n${i}`, "s"]))],
     "theme.pageByInstance": [[], "page", { a: "on" }, { a: true }, { "": "page" }, Object.fromEntries(Array.from({ length: 201 }, (_, i) => [`n${i}`, "page"]))],
     "widget.sidebar": ["x", { spec: { v: 1, title: "x", items: [{ type: "stat", label: "Cost", bind: "cost_usd" }] }, data: {} }, { spec: { v: 1, title: "x", items: [] }, data: {} }],

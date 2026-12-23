@@ -71,6 +71,15 @@ const PROFILE_KEYS: ReadonlySet<string> = new Set([PROFILE_NAME, PROFILE_PLATFOR
 export const MAX_CARD_SIZES = 200;
 /** #1664: at most this many favorites. */
 export const MAX_FAVORITES = 50;
+/** At most this many saved task views kept in host web preferences. */
+export const MAX_SAVED_VIEWS = 24;
+const TASK_SAVED_VIEWS_FIELDS = ["id", "name", "view", "group", "order", "dir", "done", "subs", "filters", "query"];
+const TASK_VIEWS = new Set(["board", "list", "command"]);
+const TASK_GROUPS = new Set(["status", "assignee", "priority", "none"]);
+const TASK_ORDERS = new Set(["manual", "priority", "updated", "created", "title", "assignee", "code"]);
+const TASK_DIRS = new Set(["asc", "desc"]);
+const TASK_DONE = new Set(["recent", "all", "hide"]);
+const noCtrl = (v: unknown, max: number): v is string => typeof v === "string" && v.length <= max && !/[\u0000-\u001f\u007f]/.test(v);
 export const QUICK_REPLIES = "chat.quickReplies";
 /** M-4755: how many quick replies one list may hold — fleet-wide, set by an admin (Settings → Quick replies). */
 export const QUICK_REPLIES_LIMIT = "chat.quickRepliesLimit";
@@ -173,6 +182,31 @@ const VALIDATORS = new Map<string, (v: unknown) => unknown>([
   }],
   // The AI usage view's compact mode (one line per login), in the dialog and the rail alike; unset: the full cards.
   ["usage.compact", (v) => (typeof v === "boolean" ? v : bad("usage.compact: true or false"))],
+  // Saved task board views (filters, sorting, display mode), synced across devices without DB schema changes.
+  ["tasks.savedViews", (v) => {
+    if (!Array.isArray(v) || v.length > MAX_SAVED_VIEWS) return bad(`tasks.savedViews: a list of at most ${MAX_SAVED_VIEWS}`);
+    const seen = new Set<string>();
+    const out: Array<Record<string, unknown>> = [];
+    for (const row of v) {
+      if (!plain(row) || !exactly(row, TASK_SAVED_VIEWS_FIELDS)) return bad("tasks.savedViews: invalid view entry");
+      if (typeof row.id !== "string" || !/^[a-zA-Z0-9_-]{1,64}$/.test(row.id) || seen.has(row.id)) return bad("tasks.savedViews: unique id of 1–64 safe characters");
+      if (!noCtrl(row.name, 60) || row.name.trim().length < 1 || row.name !== row.name.trim()) return bad("tasks.savedViews: name of 1–60 trimmed characters");
+      if (typeof row.view !== "string" || !TASK_VIEWS.has(row.view)) return bad("tasks.savedViews: unknown view");
+      if (typeof row.group !== "string" || !TASK_GROUPS.has(row.group)) return bad("tasks.savedViews: unknown group");
+      if (typeof row.order !== "string" || !TASK_ORDERS.has(row.order)) return bad("tasks.savedViews: unknown order");
+      if (typeof row.dir !== "string" || !TASK_DIRS.has(row.dir)) return bad("tasks.savedViews: unknown dir");
+      if (typeof row.done !== "string" || !TASK_DONE.has(row.done)) return bad("tasks.savedViews: unknown done");
+      if (typeof row.subs !== "boolean") return bad("tasks.savedViews: subs true or false");
+      if (!noCtrl(row.filters, 512)) return bad("tasks.savedViews: filters at most 512 characters");
+      if (!noCtrl(row.query, 200)) return bad("tasks.savedViews: query at most 200 characters");
+      seen.add(row.id);
+      out.push({
+        id: row.id, name: row.name, view: row.view, group: row.group, order: row.order,
+        dir: row.dir, done: row.done, subs: row.subs, filters: row.filters, query: row.query,
+      });
+    }
+    return out;
+  }],
   ["nav.density", (v) => (v === "detailed" || v === "compact" ? v : bad("nav.density: detailed or compact"))],
   // M-3252: the phone drawer's own (nav.density is the desktop sidebar's); unset: each layout's default (desktop compact, phone detailed).
   ["nav.densityPhone", (v) => (v === "detailed" || v === "compact" ? v : bad("nav.densityPhone: detailed or compact"))],

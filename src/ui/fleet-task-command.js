@@ -436,7 +436,7 @@ function AskFiles({ cardId, files, onPeek }) {
   </div>`;
 }
 
-export function AskCard({ card, files, projectName = null, waitAttr = false, writable, busy, onReply, onConfirm, onSendBack, onPeek, onDetails = null }) {
+export function AskCard({ card, files, projectName = null, waitAttr = false, kbdSelected = false, writable, busy, onReply, onConfirm, onSendBack, onPeek, onDetails = null }) {
   const isQuestion = card.status === "blocked";
   const [draft, setDraft] = useState("");
   const gap = !isQuestion ? checklistText(card) : "";
@@ -451,7 +451,7 @@ export function AskCard({ card, files, projectName = null, waitAttr = false, wri
     if (ok) setDraft("");
   }
 
-  return html`<article class=${`cmd-ask-card${isQuestion ? " is-question" : " is-confirm"}`} data-ask-card=${card.id} data-wait=${waitAttr ? card.id : undefined}>
+  return html`<article class=${`cmd-ask-card${isQuestion ? " is-question" : " is-confirm"}${kbdSelected ? " is-kbd-selected" : ""}`} data-ask-card=${card.id} data-wait=${waitAttr ? card.id : undefined}>
     <div class="cmd-ask-top">
       <span class=${`cmd-ask-badge${isQuestion ? " is-q" : " is-c"}`}>${t(isQuestion ? "taskcmd.badgeQuestion" : "taskcmd.badgeConfirm")}</span>
       <${CmdPriorityIcon} priority=${card.priority} size=${14} title=${t(`tasks.${card.priority}`)} label=${t(`tasks.${card.priority}`)} />
@@ -510,7 +510,7 @@ function laneFallbackStep(lane) {
   return "";
 }
 
-function AgentLane({ lane, writable, steerOpen, stopping, onToggleSteer, onSteer, onStop, onPeek }) {
+function AgentLane({ lane, writable, steerOpen, stopping, kbdCardId = null, onToggleSteer, onSteer, onStop, onPeek }) {
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const steerRef = useRef(null);
@@ -577,7 +577,7 @@ function AgentLane({ lane, writable, steerOpen, stopping, onToggleSteer, onSteer
       ${lane.cards.map((c) => {
         const hint = internalHintOf(c, lane.sentBack);
         const running = c.status === "claimed" && lane.state === "working";
-        return html`<div key=${c.id} class=${`cmd-tcard st-${c.status}${running ? " is-run" : ""}`} data-card=${c.id} onClick=${() => onPeek(c.id)}>
+        return html`<div key=${c.id} class=${`cmd-tcard st-${c.status}${running ? " is-run" : ""}${kbdCardId === c.id ? " is-kbd-selected" : ""}`} data-card=${c.id} onClick=${() => onPeek(c.id)}>
           <div class="cmd-tcard-top">
             <${CmdStatusIcon} status=${c.status} size=${14} label=${t(`tasks.${c.status}`)} />
             <span class="tb-code">${c.id}</span>
@@ -932,7 +932,7 @@ export function useAgentControls() {
 
 // ── Main Command View ─────────────────────────────────────────
 
-export function CommandView({ cards, allCards, tick = 0, writable = false, onOpen, reload, searching = false, filters = [], query = "", done = "recent", now = Date.now(), onQuery = null, archived = false }) {
+export function CommandView({ cards, allCards, tick = 0, writable = false, kbdCardId = null, onOpen, reload, searching = false, filters = [], query = "", done = "recent", now = Date.now(), onQuery = null, archived = false }) {
   const { instances, exec, awaiting } = useStore(appStore);
   useStore(namesStore);
   const [work, setWork] = useState(null);
@@ -981,7 +981,7 @@ export function CommandView({ cards, allCards, tick = 0, writable = false, onOpe
       </div>
       ${asks.length === 0
         ? html`<div class="cmd-ask-empty"><${CmdStatusIcon} status="done" size=${14} /><span>${t("taskcmd.askEmpty")}</span></div>`
-        : html`<div class="cmd-ask-grid">${asks.map((c) => html`<${AskCard} key=${c.id} card=${c} files=${Array.isArray(c.attachments) ? c.attachments : (askFiles[c.id] || [])} writable=${writable} busy=${busyCards.has(c.id)}
+        : html`<div class="cmd-ask-grid">${asks.map((c) => html`<${AskCard} key=${c.id} card=${c} files=${Array.isArray(c.attachments) ? c.attachments : (askFiles[c.id] || [])} writable=${writable} busy=${busyCards.has(c.id)} kbdSelected=${kbdCardId === c.id}
             onReply=${handleReply} onConfirm=${handleConfirm} onSendBack=${handleSendBack} onPeek=${setPeekId} />`)}</div>`}
     </section>
 
@@ -1000,7 +1000,7 @@ export function CommandView({ cards, allCards, tick = 0, writable = false, onOpe
         : !work && !lanes.length ? html`<${Skeleton} lines=${4} />`
         : !lanes.length ? html`<${Empty} icon="team" title=${t("taskcmd.lanesEmpty")} />`
         : html`<div class="cmd-lanes">${lanes.map((lane) => html`<${AgentLane} key=${lane.unassigned ? "__unassigned" : lane.name}
-            lane=${lane} writable=${writable} steerOpen=${steerFor === lane.name} stopping=${stopping.has(lane.name)}
+            lane=${lane} writable=${writable} steerOpen=${steerFor === lane.name} stopping=${stopping.has(lane.name)} kbdCardId=${kbdCardId}
             onToggleSteer=${setSteerFor} onSteer=${handleSteer} onStop=${handleStop} onPeek=${setPeekId} />`)}</div>`}
     </section>
 
