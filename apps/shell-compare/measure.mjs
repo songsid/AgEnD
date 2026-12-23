@@ -76,7 +76,7 @@ $rows=foreach($p in ([wmisearcher]'SELECT ProcessId,ParentProcessId,Name,Command
   const powershell = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
   const ran = spawnSync(powershell, ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")],
     { encoding: "utf8", timeout, maxBuffer: 32 * 1024 * 1024, windowsHide: true });
-  if (ran.status !== 0) throw new Error(`the process list failed: ${ran.error?.code ?? ran.status}`);
+  if (ran.status !== 0) throw new Error(`the process list ${memory ? "with" : "without"} memory failed after at most ${Math.round(timeout / 1000)} s: ${ran.error?.code ?? ran.status}`);
   // Not the parser's own message: it quotes the text, and the text holds command lines.
   try { return JSON.parse(ran.stdout); } catch { throw new Error("the process list could not be read"); }
 }
@@ -187,11 +187,12 @@ export function warmUp(ask, tries = 3) {
 }
 async function once(shell, folder, idleSeconds, { signIn = true, closeNormally = false, memory = true } = {}) {
   const run = startShell(shell, folder, process.env, signIn);
-  let result, failure = null;
+  let result, failure = null, closed = false;
   try {
-    const { startMs, page } = await shellReady(run);
-    confirmRoot(run);
-    await sleep(idleSeconds * 1000);
+    const { startMs, page } = await shellReady(run), readyAt = Date.now();
+    confirmRoot(run);                                // takes a varying time, which is part of the idle time
+    await sleep(Math.max(0, readyAt + idleSeconds * 1000 - Date.now()));
+    const idleMs = Date.now() - readyAt;             // what it really was before the first question about memory
     let sample = [], problem = null;
     for (let tries = 0; memory && tries < 3; tries++) {        // a process that starts between the two queries has no memory reading yet
       if (run.ended !== null) throw new Error(`${run.name} ended while it was idle (${run.ended})`);
@@ -202,11 +203,12 @@ async function once(shell, folder, idleSeconds, { signIn = true, closeNormally =
     }
     if (problem !== null) throw new Error(`${run.name}: ${problem}`);
     const kind = row => /--type=([\w-]+)/.exec(row.command ?? "")?.[1] ?? "main";
-    result = !memory ? { startMs, page } : { startMs, page, processes: sample.length, privateMiB: mib(sample.reduce((sum, row) => sum + row.own, 0)), commitMiB: mib(sample.reduce((sum, row) => sum + row.commit, 0)),
+    result = !memory ? { startMs, page } : { startMs, page, idleMs, processes: sample.length, privateMiB: mib(sample.reduce((sum, row) => sum + row.own, 0)), commitMiB: mib(sample.reduce((sum, row) => sum + row.commit, 0)),
       each: sample.map(row => ({ name: row.name, kind: kind(row), privateMiB: mib(row.own), commitMiB: mib(row.commit) })) };
-    if (closeNormally) await closeShell(run);
+    if (closeNormally) { await closeShell(run); closed = true; }
   } catch (error) { failure = error; }
-  try { await stopShell(run); } catch (error) { failure ??= error; }
+  // closeShell() has already proved that nothing is left.
+  if (!closed) try { await stopShell(run); } catch (error) { failure ??= error; }
   if (failure) throw failure;
   return result;
 }
@@ -219,7 +221,7 @@ async function main() {
   const scratch = mkdtempSync(join(tmpdir(), "agend-compare-")), results = Object.fromEntries(shells.map(shell => [shell.name, []])), reopened = Object.fromEntries(shells.map(shell => [shell.name, []]));
   let failed = null;
   try {
-    console.log(`the process list came after ${warmUp(() => processes(120_000)).join(" + ")} ms, with memory after ${warmUp(() => processes(120_000, true)).join(" + ")} ms`);
+    for (const memory of [false, true]) console.log(`the process list ${memory ? "with" : "without"} memory came after ${warmUp(() => processes(120_000, memory)).join(" + ")} ms`);
     // Run 0 is each shell's first start on this machine: reported by itself, not part of the median. The other runs have a
     // new profile each, but Windows has the program's files in its cache: "fresh profile, warm cache", not a cold start.
     for (let run = 0; run <= runs; run++) {
