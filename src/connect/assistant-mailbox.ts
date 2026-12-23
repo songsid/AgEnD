@@ -6,7 +6,7 @@ import { basename, join, resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { INBOX_RETAIN, INBOX_TTL, type InboxPosition } from "../muse-door-inbox.js";
 import { sniffUpload, type UploadLimits } from "../web-upload.js";
-import { decodeMessage, encodeMessage, type AssistantRequest, MESSAGE_BYTES, type AssistantDelivery, type AssistantMailbox } from "./assistant-messages.js";
+import { ASSISTANT_FILES_MAX, decodeMessage, encodeMessage, type AssistantRequest, MESSAGE_BYTES, type AssistantDelivery, type AssistantMailbox } from "./assistant-messages.js";
 
 export const STORE_BYTES = 100 * 1024 * 1024;
 export class QueuePermissionsError extends Error {}
@@ -47,7 +47,7 @@ export function transaction<T>(db: DatabaseSync, work: () => T): T {
 
 export function attachments(root: string, paths: string[], restricted: boolean, limits?: UploadLimits) {
   let remaining = Math.min(MESSAGE_BYTES, limits?.maxTotalBytes ?? MESSAGE_BYTES);
-  if (paths.length > 5 || !root || realpathSync(root) !== resolve(root)) throw Error("files");
+  if (paths.length > ASSISTANT_FILES_MAX || !root || realpathSync(root) !== resolve(root)) throw Error("files");
   return paths.map(path => {
     const parts = path.split("/");
     if (parts.some(p => !p || p === "." || p.startsWith(".") || /[\\:\0]/.test(p)) ||

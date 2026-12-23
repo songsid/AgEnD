@@ -10,7 +10,7 @@ import type { MuseDoorTokenRecord } from "../muse-door-tokens.js";
 import { assistantLabelsForLocale, neutralizeWebEchoText } from "../web-channel-echo.js";
 import type { WebEchoCopy } from "../web-reactions.js";
 import { attachmentDelivery, publicAttachment, sniffUpload, uploadLimits, type UploadEntry } from "../web-upload.js";
-import type { AssistantRequest, AssistantMailbox } from "./assistant-messages.js";
+import { ASSISTANT_FILES_MAX, type AssistantRequest, type AssistantMailbox } from "./assistant-messages.js";
 
 function resolveRoute(host: FleetManager, req: AssistantRequest) {
   const config = host.fleetConfig;
@@ -68,7 +68,7 @@ export async function deliverAssistantRequest(host: FleetManager, owner: MuseDoo
   const limits = uploadLimits(config.web, { publicLink: true });
   const discord = channel?.adapter.type === "discord";
   if (channel && (body.length > (discord ? 1800 : 4096) || (req.files.length && !channel.adapter.sendAssistantFile))) return "refused";
-  if (req.files.length > limits.maxFiles || req.files.some(f => f.data.length > limits.maxFileBytes ||
+  if (req.files.length > ASSISTANT_FILES_MAX || req.files.some(f => f.data.length > limits.maxFileBytes ||
       (discord && f.data.length > 10 * 1024 * 1024)) ||
       req.files.reduce((n,f) => n + f.data.length, 0) > limits.maxTotalBytes) return "refused";
 

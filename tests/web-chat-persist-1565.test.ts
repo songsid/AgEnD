@@ -86,6 +86,55 @@ describe("the history survives a restart", () => {
   });
 });
 
+it("M-5346: a message's 100 files are all there, live and after a restart", async () => {
+  const h = home();
+  const p1 = await processWith(h, "aa");
+  const files = Array.from({ length: 100 }, (_, i) => p1.ledger.registerServed({ path: put(join(inboxOf(h, "alpha"), `${i}.txt`)), instance: "alpha", name: `${i}.txt` })!);
+  say(p1.hist, "alpha", "all", { attachments: files.map(f => ({ id: f.id, kind: f.kind, name: f.name, size: f.size, mime: f.mime })) });
+  expect(p1.hist.list("alpha")[0]!.attachments).toHaveLength(100);
+  await p1.s.flush();
+  const p2 = await processWith(h, "bb");
+  expect(p2.hist.list("alpha")[0]!.attachments!.map(a => "id" in a && a.id)).toEqual(files.map(f => f.id));
+});
+
+describe("M-5346: files count toward a chat's bound, so what is written is always read back", () => {
+  /** Uploads with the longest names an upload keeps (100 characters), without 30,000 real files: the ledger's answers only. */
+  const files = { storablePath: (id: string) => `/home/someone/.agend/workspaces/alpha/inbox/web-1798000000000-${id.slice(0, 8)}.txt`,
+    restore: (e: any) => ({ ...e, size: 1 }), drop: () => {} };
+  const hundred = (m: number, char = "\u{1F4C4}") => Array.from({ length: 100 }, (_, i) => ({ id: (m * 100 + i).toString(16).padStart(32, "0"), kind: "document" as const, name: char.repeat(100), size: 1, mime: "text/plain" }));
+
+  // The first row is the review's failing case: over 8 MB while files were not counted, and no message left after the restart.
+  it.each([[250, "\u6A94"], [300, "\u{1F4C4}"]])("%i messages of 100 files named %s × 100: the newest are there after a restart, the older ones in the archive", async (count, char) => {
+    const h = home(), warn = vi.fn(), s = store(h, warn), archived: string[] = [];
+    const hist = new WebChatHistory({ boot: "aa" });
+    hist.setFiles(files as never); hist.setStore(s);
+    hist.setArchive({ append: (_n: string, rows: any[]) => { archived.push(...rows.map(r => r.text)); } } as never);
+    for (let m = 0; m < count; m++) say(hist, "alpha", `m${m}`, { attachments: hundred(m, char) });
+    await s.flush();
+    expect(statSync(fileOf(h, "alpha")).size).toBeLessThan(WEB_CHAT_FILE_MAX_BYTES / 2);
+    const next = new WebChatHistory({ boot: "bb" });
+    next.setFiles(files as never);
+    next.restore("alpha", store(h, warn).load("alpha"));
+    const back = next.list("alpha");
+    expect(warn).not.toHaveBeenCalled();
+    expect(back.at(-1)).toMatchObject({ text: `m${count - 1}` });
+    expect(back.at(-1)!.attachments).toHaveLength(100);
+    expect([...archived, ...back.map(m => m.text)]).toEqual(Array.from({ length: count }, (_, m) => `m${m}`));   // none lost
+  });
+
+  it("a chat kept before with more files than the bound: all of it is back, and the next message archives the excess", () => {
+    const rows = Array.from({ length: 60 }, (_, m) => ({ boot: "aa", id: m + 1, instance: "alpha", role: "user", sender: "web-user", text: `m${m}`, ts: new Date(Date.UTC(2026, 9, 10) + m).toISOString(),
+      attachments: hundred(m).map(f => ({ ...f, path: files.storablePath(f.id) })) }));
+    const hist = new WebChatHistory({ boot: "bb" }), archived: string[] = [];
+    hist.setFiles(files as never);
+    hist.setArchive({ append: (_n: string, gone: any[]) => { archived.push(...gone.map(r => r.text)); } } as never);
+    expect(hist.restore("alpha", rows as never)).toBe(60);
+    say(hist, "alpha", "next");
+    expect(archived.length).toBeGreaterThan(0);
+    expect([...archived, ...hist.list("alpha").map(m => m.text)]).toEqual([...rows.map(r => r.text), "next"]);
+  });
+});
+
 describe("no duplicates across a restart, and nothing missing", () => {
   async function restarted() {
     const h = home();

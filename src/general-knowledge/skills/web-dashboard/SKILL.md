@@ -229,7 +229,7 @@ attachment (its chip has **As text** to undo that).
 only acknowledges ("OK", "thanks") with an emoji under the person's bubble instead of a reply — live, kept after a
 reload, also on the message's Discord/Telegram copy when the fleet posted one; it counts as the turn's answer.
 
-**Files.** 📎, drag and drop ("Drop files to attach them") or paste. Up to 5 files, 50 MB each, 100 MB per message
+**Files.** 📎, drag and drop ("Drop files to attach them") or paste. Up to 100 files, 50 MB each, 100 MB per message
 (`web.upload_max_file_mb` / `web.upload_max_total_mb`, 1–500, in **Settings → Web dashboard → Chat uploads**; over a public
 link at most 95 MB per file; lowering asks first, as files already in the chat above it may stop opening). The type is
 read from the bytes: PNG/JPEG/GIF/WebP are photos, PDF a document, UTF-8 a text file; anything else (archives,

@@ -17,7 +17,7 @@ import { confirmedWrite } from "./settings-confirm.js";
 register("uploadLimits", {
   en: {
     title: "Chat uploads",
-    hint: "The largest files people can attach in the web chat. One message takes up to 5 files.",
+    hint: "The largest files people can attach in the web chat. One message takes up to 100 files.",
     file: "One file (MB)", total: "All files on one message (MB)",
     defaults: "Defaults: 50 MB for one file, 100 MB for one message.",
     publicLink: "Over the public link, one file stays at 95 MB or less, whatever is set here.",
@@ -32,7 +32,7 @@ register("uploadLimits", {
   },
   "zh-TW": {
     title: "聊天上傳",
-    hint: "網頁聊天中可以附加的檔案大小上限。一則訊息最多 5 個檔案。",
+    hint: "網頁聊天中可以附加的檔案大小上限。一則訊息最多 100 個檔案。",
     file: "單一檔案（MB）", total: "一則訊息的所有檔案（MB）",
     defaults: "預設：單一檔案 50 MB，一則訊息 100 MB。",
     publicLink: "透過公開連結時，不論這裡怎麼設定，單一檔案最多 95 MB。",

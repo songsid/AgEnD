@@ -1527,8 +1527,8 @@ describe("a character's conversation, rendered (talkCharacter)", () => {
     expect(p.root.querySelector(".tr-pictures").textContent).toContain("PNG");
     await drop({ type: "image/png", size: 51 * 1024 * 1024 });
     expect(p.root.querySelector(".tr-picture")).toBeNull();
-    await drop(...Array.from({ length: 6 }, png));
-    expect(p.root.querySelectorAll(".tr-picture")).toHaveLength(5);
+    await drop(...Array.from({ length: 101 }, png));
+    expect(p.root.querySelectorAll(".tr-picture")).toHaveLength(100);
     const original = g.fetch;
     let finish!: (value: unknown) => void;
     g.fetch = () => new Promise(resolve => { finish = resolve; });

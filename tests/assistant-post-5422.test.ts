@@ -143,6 +143,8 @@ it("checks platform and configured limits before posting any part", async () => 
   expect(await send({ files: [file, file, file] })).toBe("refused");
   expect(await send({ files: [{ ...file, data: Buffer.alloc(file.data.length+1) }] })).toBe("refused");
   host.fleetConfig.web.upload_max_file_mb = host.fleetConfig.web.upload_max_total_mb = 25;
+  const small = { name: "f.txt", data: Buffer.from("x") };
+  expect(await send({ files: Array(6).fill(small) }), "M-5346: the assistant's own limit stays 5").toBe("refused");
   expect(await send({ files: [{ ...file, data: Buffer.alloc(11*file.data.length) }] })).toBe("refused");
   expect(adapter.sendText).not.toHaveBeenCalled();
   expect(existsSync(join(home, "workspaces"))).toBe(false);
