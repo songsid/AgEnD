@@ -206,8 +206,8 @@ async function main(): Promise<void> {
 
   // ── Both phases: the shell's own page is isolated ──
   check("shell page is the app's own page", shellPage.getURL() === SHELL_PAGE, shellPage.getURL());
-  check("shell page has no Node and only the ten bridge calls", JSON.stringify(await inShell(`[typeof require, typeof process, typeof module, Object.keys(window.agendShell).sort().join(",")]`))
-    === JSON.stringify(["undefined", "undefined", "undefined", "browsers,copyBrowserConfig,get,onBrowsers,onStatus,panel,retryDashboard,start,stop,turnBrowser"]));
+  check("shell page has no Node and only the fourteen bridge calls", JSON.stringify(await inShell(`[typeof require, typeof process, typeof module, Object.keys(window.agendShell).sort().join(",")]`))
+    === JSON.stringify(["undefined", "undefined", "undefined", "browsers,chooseSetup,copyBrowserConfig,get,onBrowsers,onSetup,onStatus,openSetup,panel,retryDashboard,setup,start,stop,turnBrowser"]));
 
   if (PHASE === "squatter") {
     // Another program answers on the fleet's address and says it finished starting; `fleet.pid` holds the number of

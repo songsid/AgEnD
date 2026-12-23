@@ -82,6 +82,42 @@
     $("browsers-toggle").setAttribute("aria-expanded", String(open));
     api.panel(open).then(renderBrowsers);
   }
+  // ── The first page: where AgEnD runs on this PC. Shown until a choice is made; the bar's button opens it again. ──
+  let setupShown = false;
+  function renderSetup(setup) {
+    if (!setup) return;
+    const { view } = setup;
+    setupShown = setup.open;
+    $("setup").hidden = !setup.open;
+    // The page takes the whole window below the bar: the other two are behind it while it shows.
+    if (setup.open) { $("main").hidden = true; $("browsers").hidden = true; }
+    else { $("main").hidden = panelOpen; $("browsers").hidden = !panelOpen; }
+    $("setup-toggle").hidden = !setup.required || setup.chosen === null;
+    $("setup-toggle").textContent = view.openText;
+    $("browsers-toggle").hidden = setup.open;
+    $("setup-title").textContent = view.title;
+    $("setup-intro").textContent = view.intro;
+    $("setup-options").replaceChildren(...view.options.map(option => {
+      const card = el("div", "setup-option");
+      card.dataset.where = option.where;
+      card.dataset.chosen = String(option.chosen);
+      const use = el("button", "setup-use", option.button);
+      use.type = "button";
+      use.addEventListener("click", () => { api.chooseSetup(option.where).then(renderSetup); });
+      card.append(el("h2", "setup-name", option.name), el("p", "setup-text", option.text), use);
+      return card;
+    }));
+    $("setup-wsl-note").textContent = view.wslNote;
+    $("setup-wsl-note").hidden = !view.wslNote;
+    $("setup-wsl-steps").replaceChildren(...view.wslSteps.map(step => el("li", "", step)));
+    $("setup-wsl-steps").hidden = view.wslSteps.length === 0;
+    $("setup-pc-title").textContent = view.pcTitle;
+    $("setup-pc").replaceChildren(...view.pc.flatMap(line => [el("dt", "", line.what), el("dd", "", line.found)]));
+  }
+  api.setup().then(renderSetup);
+  api.onSetup(renderSetup);
+  $("setup-toggle").addEventListener("click", () => { api.openSetup(!setupShown).then(renderSetup); });
+
   api.browsers().then(renderBrowsers);
   api.onBrowsers(renderBrowsers);
   $("browsers-toggle").addEventListener("click", () => { showPanel(!panelOpen); });

@@ -98,7 +98,7 @@ try {
     for (const [label, secret] of Object.entries(secrets)) if (bytes.includes(Buffer.from(secret, "utf8")) || bytes.includes(Buffer.from(secret, "utf16le"))) hits.push({ file: file.replace(scratch, "<scratch>"), label });
   }
   check("no token and no sign-in code is in any log, result or picture that is kept, or in anything the app wrote", hits.length === 0, hits.slice(0, 5));
-  check("the pictures were taken", ["w1-stopped-app.png", "w2-running-app.png", "w2-running-dashboard.png", "w3-reopened-dashboard.png", "w4-stopped-app.png"].every(name => existsSync(join(out, name))), readdirSync(out).filter(name => name.endsWith(".png")));
+  check("the pictures were taken", ["w0-first-page-app.png", "w0-wsl-chosen-app.png", "w1-stopped-app.png", "w2-running-app.png", "w2-running-dashboard.png", "w3-reopened-dashboard.png", "w4-stopped-app.png"].every(name => existsSync(join(out, name))), readdirSync(out).filter(name => name.endsWith(".png")));
   exit = checks.every(entry => entry.ok) ? 0 : 1;
 } catch (err) {
   check("the run reached its end", false, String(err?.message ?? err).slice(0, 300));

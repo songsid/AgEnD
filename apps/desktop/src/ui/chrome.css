@@ -131,3 +131,22 @@ button:disabled { opacity: 0.45; cursor: default; }
 .browser-path { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; font-size: 12px; user-select: all; }
 .browser-copy { flex: none; }
 .browser-how { margin: 6px 0 0; color: var(--muted); font-size: 12px; }
+
+/* ── The first page: where AgEnD runs on this PC ── */
+#setup[hidden] { display: none; }
+#setup { flex: 1 1 auto; overflow: auto; padding: 24px; }
+#setup-title { margin: 0 0 8px; font-size: 20px; font-weight: 650; }
+#setup-intro { margin: 0 0 20px; max-width: 46em; }
+#setup-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; max-width: 64em; }
+.setup-option { border: 1px solid var(--line); border-radius: 10px; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+.setup-option[data-chosen="true"] { border-color: var(--accent); }
+.setup-name { margin: 0; font-size: 16px; font-weight: 650; }
+.setup-text { margin: 0; flex: 1 1 auto; }
+.setup-use { align-self: flex-start; }
+.setup-option[data-chosen="false"] .setup-use { background: var(--accent); border-color: var(--accent); color: #fff; }
+#setup-wsl-note { margin: 20px 0 6px; font-weight: 600; max-width: 46em; }
+#setup-wsl-steps { margin: 0; padding-left: 1.4em; max-width: 46em; }
+#setup-pc-title { margin: 24px 0 8px; font-size: 14px; font-weight: 650; }
+#setup-pc { margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; font-size: 13px; }
+#setup-pc dt { color: var(--muted); }
+#setup-pc dd { margin: 0; overflow-wrap: anywhere; }

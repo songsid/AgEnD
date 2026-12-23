@@ -21,6 +21,33 @@ export interface Strings {
   /** What the page says, in place of "opening", once the dashboard has failed to open. */
   dashboardNotOpen: string;
   retry: string;
+  /** The first page: where AgEnD runs on this PC (Windows only). */
+  setup: {
+    open: string;
+    title: string;
+    intro: string;
+    windowsName: string;
+    windowsText: string;
+    useWindows: string;
+    wslName: string;
+    wslText: string;
+    useWsl: string;
+    pcTitle: string;
+    pcSystem: string;
+    pcWsl: string;
+    pcChrome: string;
+    pcAgend: string;
+    found: string;
+    notFound: string;
+    /** `{version}` is replaced. */
+    foundVersion: string;
+    wslNotInstalled: string;
+    /** `{systems}` is replaced by the names of the WSL 2 systems. */
+    wslInstalledWith: string;
+    wslInstalledEmpty: string;
+    wslNote: string;
+    wslSteps: readonly string[];
+  };
   /** The panel for the agents' browsers. */
   browsers: {
     /** The bar's button that opens the panel, and the one that goes back to the dashboard. */
@@ -70,6 +97,35 @@ const en: Strings = {
   signinFailed: "The dashboard could not be opened signed in.",
   dashboardNotOpen: "The dashboard is not open.",
   retry: "Try again",
+  setup: {
+    open: "Setup",
+    title: "Where should AgEnD run on this PC?",
+    intro: "AgEnD's agents work in the background on this PC. Choose where. You can change this later.",
+    windowsName: "Windows",
+    windowsText: "AgEnD runs directly on Windows, without WSL. Agents work with your Windows files and programs. This way is new: some AI tools and functions do not work yet.",
+    useWindows: "Use Windows",
+    wslName: "WSL",
+    wslText: "AgEnD runs in a Linux system that Windows provides (WSL 2). This is how AgEnD has run on Windows until now. Agents work with the files inside that Linux system. All of AgEnD's functions work here. If WSL is not installed yet, Windows may need to restart.",
+    useWsl: "Use WSL",
+    pcTitle: "This PC",
+    pcSystem: "Windows",
+    pcWsl: "WSL 2",
+    pcChrome: "Chrome",
+    pcAgend: "AgEnD",
+    found: "found",
+    notFound: "not found",
+    foundVersion: "found, version {version}",
+    wslNotInstalled: "not installed",
+    wslInstalledWith: "installed, with {systems}",
+    wslInstalledEmpty: "installed, with no WSL 2 system yet",
+    wslNote: "This version cannot connect to AgEnD in WSL yet. Below is what it would do.",
+    wslSteps: [
+      "Check that WSL 2 is installed and which Linux system it has.",
+      "Put AgEnD into a folder of its own inside that Linux system.",
+      "Start AgEnD there, and show its dashboard in this window.",
+      "Stop it from here. Your Windows files and programs are not touched.",
+    ],
+  },
   browsers: {
     open: "Agent browsers",
     close: "Back",
@@ -113,6 +169,35 @@ const zhTW: Strings = {
   signinFailed: "無法以已登入的狀態開啟儀表板。",
   dashboardNotOpen: "儀表板未開啟。",
   retry: "再試一次",
+  setup: {
+    open: "設定",
+    title: "AgEnD 要在這台電腦的哪裡執行？",
+    intro: "AgEnD 的 Agent 會在這台電腦的背景工作。請選擇執行的位置，之後可以更改。",
+    windowsName: "Windows",
+    windowsText: "AgEnD 直接在 Windows 上執行，不需要 WSL。Agent 使用你的 Windows 檔案和程式。這是新的執行方式，部分 AI 工具和功能還不能使用。",
+    useWindows: "使用 Windows",
+    wslName: "WSL",
+    wslText: "AgEnD 在 Windows 提供的 Linux 系統（WSL 2）裡執行。這是 AgEnD 到目前為止在 Windows 上的執行方式。Agent 使用的是那個 Linux 系統裡的檔案。AgEnD 的所有功能都能在這裡使用。如果尚未安裝 WSL，Windows 可能需要重新啟動。",
+    useWsl: "使用 WSL",
+    pcTitle: "這台電腦",
+    pcSystem: "Windows",
+    pcWsl: "WSL 2",
+    pcChrome: "Chrome",
+    pcAgend: "AgEnD",
+    found: "已找到",
+    notFound: "找不到",
+    foundVersion: "已找到，版本 {version}",
+    wslNotInstalled: "尚未安裝",
+    wslInstalledWith: "已安裝，有 {systems}",
+    wslInstalledEmpty: "已安裝，還沒有 WSL 2 系統",
+    wslNote: "這個版本還不能連線到 WSL 裡的 AgEnD。以下是它會做的事。",
+    wslSteps: [
+      "確認已安裝 WSL 2，以及裡面有哪個 Linux 系統。",
+      "把 AgEnD 放進那個 Linux 系統裡的專屬資料夾。",
+      "在那裡啟動 AgEnD，並在這個視窗顯示它的儀表板。",
+      "從這裡停止它。不會動到你的 Windows 檔案和程式。",
+    ],
+  },
   browsers: {
     open: "Agent 瀏覽器",
     close: "返回",

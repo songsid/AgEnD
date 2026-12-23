@@ -13,7 +13,7 @@
  * (`local-runtime.ts`); only the Stop button, after a confirmation, stops it.
  */
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -23,6 +23,8 @@ import type { FromHelper } from "./agent-browser/helper.js";
 import { helperEnv } from "./agent-browser/helper-env.js";
 import { AgentBrowsers, type HelperHandle } from "./agent-browser/manager.js";
 import { browsersToTurnOff, browsersView, listedAgents, shownBrowsers, type BrowsersView } from "./browsers-view.js";
+import { readChoice, setupView, writeChoice, type InstallWhere, type PcFacts, type SetupView } from "./install-choice.js";
+import { inspectPc } from "./pc-facts.js";
 import type { ShellConfig } from "./config.js";
 import { DaemonController, type ControllerOptions } from "./controller.js";
 import { closeDashboard, openDashboard, savedSessionStatus } from "./dashboard.js";
@@ -89,6 +91,11 @@ export interface ShellOptions {
   dataDir: string;
   /** Replaced by the tests: asks the person before the first On for an agent. */
   confirmBrowserOn?: (window: BrowserWindow, strings: Strings, agent: string) => Promise<boolean>;
+  /**
+   * The first page. `required`: whether this system has the choice at all (Windows; the tests say so themselves).
+   * `inspect`: what was found on this PC.
+   */
+  setup?: { required?: boolean; inspect?: () => Promise<PcFacts> };
 }
 
 export interface RunningShell {
@@ -253,6 +260,37 @@ export async function startShell(app: App, options: ShellOptions): Promise<Runni
   const browserWatch = setInterval(enforceBrowsers, 2000);
   browserWatch.unref();
 
+  // ── The first page: on Windows the person chooses where AgEnD runs, before anything is started or looked at. ──
+  const setupRequired = options.setup?.required ?? process.platform === "win32";
+  const inspect = options.setup?.inspect ?? (() => inspectPc(options.config));
+  const choiceFiles = { readFile: (path: string) => readFileSync(path, "utf-8"), writeFile: (path: string, text: string) => { mkdirSync(options.dataDir, { recursive: true }); writeFileSync(path, text, { mode: 0o600 }); } };
+  let choice: InstallWhere | null = setupRequired ? readChoice(options.dataDir, choiceFiles) : "windows";
+  /** The page shows until a choice is made, and again when the person opens it from the bar. */
+  let setupOpen = setupRequired && choice === null;
+  let pcFacts: PcFacts | null = null;
+  const NOTHING_FOUND_YET: PcFacts = { system: "", wsl: { installed: false, distros: [] }, chrome: false, agendVersion: null, codex: false, claude: false };
+  const setupNow = (): { required: boolean; open: boolean; chosen: InstallWhere | null; view: SetupView } =>
+    ({ required: setupRequired, open: setupOpen, chosen: choice, view: setupView(pcFacts ?? NOTHING_FOUND_YET, choice, strings) });
+  const tellSetup = (): void => {
+    if (!window.isDestroyed()) window.webContents.send("shell:setup", setupNow());
+  };
+  /** The fleet is looked at only once the person chose Windows: then, and not before, the controller begins. */
+  let looking = false;
+  const lookIfChosen = async (): Promise<void> => {
+    if (choice === "windows" && !looking) {
+      looking = true;
+      const first = await controller.begin();
+      wantDashboard(first.state === "running");
+      tellPage();
+    } else if (choice !== "windows" && looking) {
+      // WSL was chosen instead: this version only shows what it would do. Nothing of the Windows fleet is touched:
+      // it keeps running if it was, and this app stops looking at it.
+      looking = false;
+      controller.end();
+      wantDashboard(false);
+    }
+  };
+
   /** While the panel is open the dashboard is hidden behind it, whatever its own state. */
   let panelOpen = false;
   let dashboardShown = false;
@@ -283,7 +321,7 @@ export async function startShell(app: App, options: ShellOptions): Promise<Runni
   };
   const showOrHide = (): void => {
     if (window.isDestroyed()) return;
-    const visible = dashboardShown && !panelOpen;
+    const visible = dashboardShown && !panelOpen && !setupOpen;
     dashboardView.setVisible(visible);
     // The keyboard goes where the person is looking: to the dashboard while it shows, back to the bar when it does not.
     if (visible) dashboardPage.focus();
@@ -393,6 +431,28 @@ export async function startShell(app: App, options: ShellOptions): Promise<Runni
     clipboard.writeText(row.configPath);
     return true;
   });
+  ipcMain.handle("shell:setup", event => {
+    fromShellPage(event);
+    return setupNow();
+  });
+  ipcMain.handle("shell:setup-choose", async (event, where: unknown) => {
+    fromShellPage(event);
+    if (!setupRequired || (where !== "windows" && where !== "wsl")) throw new Error("refused");
+    choice = where;
+    try { writeChoice(options.dataDir, where, choiceFiles); } catch { /* kept for this run of the app */ }
+    // Windows: the page closes and the fleet is looked at. WSL: the page stays, with what it would do.
+    setupOpen = where === "wsl";
+    showOrHide();
+    await lookIfChosen();
+    return setupNow();
+  });
+  ipcMain.handle("shell:setup-open", (event, open: unknown) => {
+    fromShellPage(event);
+    // It cannot be closed before a choice was made, and not while WSL is chosen: there is nothing else to show then.
+    setupOpen = setupRequired && (open === true || choice !== "windows");
+    showOrHide();
+    return setupNow();
+  });
   ipcMain.handle("shell:panel", (event, open: unknown) => {
     fromShellPage(event);
     panelOpen = open === true;
@@ -404,7 +464,7 @@ export async function startShell(app: App, options: ShellOptions): Promise<Runni
     controller.end();
     dashboardGeneration += 1;
     clearInterval(browserWatch);
-    for (const channel of ["shell:get", "shell:start", "shell:stop", "shell:retry-dashboard", "shell:browsers", "shell:browser-turn", "shell:browser-copy", "shell:panel"]) ipcMain.removeHandler(channel);
+    for (const channel of ["shell:get", "shell:start", "shell:stop", "shell:retry-dashboard", "shell:browsers", "shell:browser-turn", "shell:browser-copy", "shell:panel", "shell:setup", "shell:setup-choose", "shell:setup-open"]) ipcMain.removeHandler(channel);
   });
   // The fleet is not this window's: closing it ends the shell and nothing else. The agents' browsers are the
   // shell's: they are closed first, and the shell waits a moment for that.
@@ -422,8 +482,8 @@ export async function startShell(app: App, options: ShellOptions): Promise<Runni
 
   await window.loadURL(SHELL_PAGE);
   window.show();
-  const first = await controller.begin();
-  wantDashboard(first.state === "running");
+  if (setupRequired) void inspect().then(facts => { pcFacts = facts; tellSetup(); }, () => { /* the page shows what it has */ });
+  await lookIfChosen();
   tellPage();
 
   return { window, dashboardView, controller, runtime, browsers, status };

@@ -61,10 +61,10 @@ async function main(): Promise<void> {
   const config = loadShellConfig({ env: process.env, homedir: homedir(), readFile: path => readFileSync(path, "utf-8"), isFile: path => existsSync(path) && statSync(path).isFile() });
   const home = config.runtime.agendHome;
   const codes: string[] = [];
-  const counts = { starts: 0, stops: 0, confirms: 0 };
+  const counts = { starts: 0, stops: 0, confirms: 0, looks: 0 };
   const wrapRuntime = (inner: DaemonRuntime): DaemonRuntime => ({
     kind: inner.kind, tellsLeftovers: inner.tellsLeftovers, label: inner.label, origin: inner.origin, startLogPath: inner.startLogPath,
-    probe: () => inner.probe(),
+    probe: () => { counts.looks += 1; return inner.probe(); },
     start: () => { counts.starts += 1; return inner.start(); },
     stop: generation => { counts.stops += 1; return inner.stop(generation); },
     issueSigninCode: async () => {
@@ -129,7 +129,31 @@ async function main(): Promise<void> {
   check("this system does not read other programs' command lines, and the app knows it", shell.runtime.tellsLeftovers === (process.platform === "linux"), { platform: process.platform, tellsLeftovers: shell.runtime.tellsLeftovers });
 
   try {
+  interface SetupPage { open: boolean; title: string; intro: string; options: Array<{ where: string; name: string; text: string; button: string }>; note: string; steps: number; pc: Array<[string, string]>; toggleHidden: boolean }
+  const setupPage = (): Promise<SetupPage> => inShell(`(() => ({ open: !document.getElementById("setup").hidden, title: document.getElementById("setup-title").textContent, intro: document.getElementById("setup-intro").textContent,
+    options: Array.from(document.querySelectorAll(".setup-option")).map(card => ({ where: card.dataset.where, name: card.querySelector(".setup-name").textContent, text: card.querySelector(".setup-text").textContent, button: card.querySelector(".setup-use").textContent })),
+    note: document.getElementById("setup-wsl-note").hidden ? "" : document.getElementById("setup-wsl-note").textContent, steps: document.querySelectorAll("#setup-wsl-steps li").length,
+    pc: Array.from(document.querySelectorAll("#setup-pc dt")).map(dt => [dt.textContent, dt.nextElementSibling.textContent]), toggleHidden: document.getElementById("setup-toggle").hidden }))()`);
+
   if (PHASE === "start") {
+    // ── The first page: nothing is started or looked at before the person chooses ──
+    const first = await waitFor("the first page with what was found on this PC", setupPage, page => page.open && page.pc.length === 6 && page.pc[0]![1] !== "", 60_000);
+    check("the app opens on the first page: the question, both choices with their words, and what was found on this PC",
+      first.title === "Where should AgEnD run on this PC?" && first.options.length === 2 && first.options[0]!.button === "Use Windows" && first.options[1]!.button === "Use WSL"
+      && first.options[0]!.text.includes("without WSL") && first.options[1]!.text.includes("WSL 2") && first.toggleHidden, { title: first.title, options: first.options.map(option => option.button) });
+    check("\"This PC\" names the system, WSL, Chrome, AgEnD, Codex and Claude, each with what was found", JSON.stringify(first.pc.map(line => line[0])) === JSON.stringify(["Windows", "WSL 2", "Chrome", "AgEnD", "Codex", "Claude"])
+      && first.pc.every(line => line[1] !== ""), first.pc);
+    check("before a choice nothing was looked at and nothing started", counts.looks === 0 && counts.starts === 0 && !existsSync(join(home, "fleet.lock")), counts);
+    await capture("w0-first-page");
+    // WSL: the page stays and says what it would do; still nothing is looked at.
+    await inShell(`document.querySelector('.setup-option[data-where="wsl"] .setup-use').click()`);
+    const wsl = await waitFor("the WSL steps", setupPage, page => page.steps > 0, 15_000);
+    check("choosing WSL shows that this version cannot connect yet, and the steps it would take; nothing is looked at", wsl.open && wsl.note.includes("cannot connect to AgEnD in WSL yet") && wsl.steps === 4 && counts.looks === 0, { note: wsl.note, steps: wsl.steps, looks: counts.looks });
+    await capture("w0-wsl-chosen");
+    await inShell(`document.querySelector('.setup-option[data-where="windows"] .setup-use').click()`);
+    const closed = await waitFor("the first page to close", setupPage, page => !page.open, 15_000);
+    check("choosing Windows closes the page and leaves a way back to it in the bar", !closed.open && !closed.toggleHidden && existsSync(join(app.getPath("userData"), "install-choice.json")));
+
     await waitFor("the first look", () => shell.status().state, state => state === "stopped", 30_000);
     const before = await bar();
     check("on a folder with no fleet running: Stopped, Start offered, Stop not", before.state === "stopped" && before.start && !before.stop, before);
@@ -150,6 +174,8 @@ async function main(): Promise<void> {
     check("while it runs: Start is not offered, Stop is", after.state === "running" && !after.start && after.stop, after);
     // The window is closed with the fleet running. The runner then looks whether AgEnD is still there.
   } else if (PHASE === "reopen") {
+    const again = await setupPage();
+    check("the choice was kept: a new app does not ask again, and offers Setup in the bar", !again.open && !again.toggleHidden, { open: again.open, toggleHidden: again.toggleHidden });
     await waitFor("the running fleet to be found", () => shell.status().state, state => state === "running", 60_000);
     check("a new app finds the fleet that was left running, by its proof, and starts nothing", counts.starts === 0 && (await shell.runtime.probe()).fleet.kind === "verified");
     await waitFor("the dashboard to open", () => shell.status().dashboard, state => state === "open" || state === "failed" || state === "signin-page", 120_000);
