@@ -99,8 +99,13 @@ both are needed.
   folder is changed, and the scripts' PATH holds the folder and Windows only. Deleting the folder removes it all.
   Claude Code is pinned by content: its two archives are downloaded, their SHA-512 is compared with the values in
   the script before anything is unpacked or started, and the program is unpacked from those bytes by the script
-  itself, without npm. A mismatch stops the script. The sign-in and sign-out scripts also compare the names of the
-  entries in Windows' credential store, to show whether the sign-in is kept outside the folder.
+  itself, without npm. A mismatch stops the script. The sign-in and sign-out windows speak Traditional Chinese with
+  English below, printed by one small program (`scripts/test-folder-tools/claude-session.mjs`) so that they are
+  readable in any command window. They say that the PC's browser stays signed in after a sign-out of Claude Code,
+  and they show whether the sign-in left anything outside the folder: an entry of Claude in Windows' credential
+  store, or a new `.claude…` name in the person's profile folder. Of the credential store only names of Claude or
+  Anthropic are kept or shown; other entries are counted and never named. A folder path with a `%` or a `"` is
+  refused: the scripts could not be written safely.
 - **Tried on Windows** only in the GitHub Windows job (`desktop-app` in `.github/workflows/native-windows-fleet.yml`,
   `test/e2e/windows-run.mjs`): the first page, Start, the dashboard signed in, the app closed with AgEnD left
   running, the app opened again, Stop.

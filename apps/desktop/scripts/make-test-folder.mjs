@@ -15,6 +15,9 @@ import { dirname, join, resolve } from "node:path";
 const args = process.argv.slice(2);
 const folder = args[0] && !args[0].startsWith("--") ? resolve(args[0]) : null;
 const option = (name, fallback) => { const at = args.indexOf(name); return at >= 0 && args[at + 1] ? args[at + 1] : fallback; };
+// The folder's path is written into .cmd files. A percent sign there would be read as a variable, and a quotation
+// mark would end the text it stands in: such a path is refused here, before anything is made.
+if (folder !== null && /[%"]/.test(folder)) { console.error('the folder\'s path must not hold a percent sign or a quotation mark: the scripts in it could not be written safely'); process.exit(2); }
 if (folder === null) { console.error("usage: make-test-folder.mjs <folder> [--claude <version>] [--no-claude] [--port <port>]"); process.exit(2); }
 const claudeVersion = args.includes("--no-claude") ? null : option("--claude", "2.1.355");
 const port = Number(option("--port", "19480"));
@@ -129,37 +132,20 @@ if (!existsSync(join(dirs.home, "fleet.yaml"))) writeFileSync(join(dirs.home, "f
 const configPath = join(folder, "desktop.json");
 writeFileSync(configPath, `${JSON.stringify({ runtime: { kind: "local", agendHome: dirs.home, agendCommand: "agend", node: nodeExe, entry: cli, env } }, null, 2)}\n`);
 
-// A sign-in status that shows one word and never the account: the CLI's own answer holds an e-mail address.
-writeFileSync(join(dirs.tools, "claude-status.mjs"), `import { spawnSync } from "node:child_process";
-const exe = process.argv[2];
-const asked = spawnSync(exe, ["auth", "status"], { encoding: "utf8", timeout: 30000, windowsHide: true });
-let signedIn = null;
-for (const match of String(asked.stdout ?? "").matchAll(/\\{[^{}]*\\}/g)) {
-  try { const answer = JSON.parse(match[0]); if (typeof answer.loggedIn === "boolean") { signedIn = answer.loggedIn; break; } } catch { /* not the answer */ }
-}
-console.log(signedIn === true ? "Signed in." : signedIn === false ? "Not signed in." : "Could not tell whether Claude Code is signed in.");
-process.exit(signedIn === true ? 0 : signedIn === false ? 1 : 2);
-`);
+// What a person sees in the sign-in and sign-out windows, and the checks behind them: one program, copied in.
+copyFileSync(join(desktop, "scripts", "test-folder-tools", "claude-session.mjs"), join(dirs.tools, "claude-session.mjs"));
 
 // ── The three scripts. Each sets the same environment first, from its own place on disk. ──
 const q = text => `"${text}"`;
 const envCmd = ["@echo off", "rem Everything AgEnD, the app and Claude Code write stays in this folder.", ...Object.entries(env).map(([name, value]) => `set "${name}=${value}"`), `set "AGEND_DESKTOP_CONFIG=${configPath}"`, ""].join("\r\n");
 writeFileSync(join(folder, "env.cmd"), envCmd);
 writeFileSync(join(folder, "start-app.cmd"), ["@echo off", 'call "%~dp0env.cmd"', `start "" ${q(electron)} ${q(desktop)}`, ""].join("\r\n"));
-// Windows' own credential store, names only: which entries exist. Compared before and after a sign-in, it shows
-// whether Claude Code keeps anything outside this folder. No secret is in a name; nothing here leaves the screen.
-writeFileSync(join(folder, "credential-names.cmd"), ["@echo off", "rem The names of the entries in Windows' credential store, and nothing of their content.", 'cmdkey /list | findstr /I /C:"Target:"', ""].join("\r\n"));
 if (claudeExe !== null) {
-  const status = `${q(nodeExe)} ${q(join(dirs.tools, "claude-status.mjs"))} ${q(claudeExe)}`;
-  const names = file => `call "%~dp0credential-names.cmd" > ${q(join(data, file))} 2>nul`;
-  const compare = ["fc " + q(join(data, "credential-names-before.txt")) + " " + q(join(data, "credential-names-after.txt")) + " >nul 2>&1",
-    "if errorlevel 1 (echo Windows' credential store has other entries than before the sign-in. Their names:& type " + q(join(data, "credential-names-after.txt")) + ") else (echo Windows' credential store is unchanged: the sign-in is kept in this folder only.)"];
-  writeFileSync(join(folder, "sign-in-claude.cmd"), ["@echo off", 'call "%~dp0env.cmd"', names("credential-names-before.txt"), "echo Claude Code will now ask you to sign in. Nothing you type here is kept by this script.",
-    `${q(claudeExe)} auth login`, "echo.", status, names("credential-names-after.txt"), ...compare, "pause", ""].join("\r\n"));
-  writeFileSync(join(folder, "sign-out.cmd"), ["@echo off", 'call "%~dp0env.cmd"', `${q(claudeExe)} auth logout >nul 2>&1`, status, names("credential-names-after-sign-out.txt"),
-    `findstr /I "claude anthropic" ${q(join(data, "credential-names-after-sign-out.txt"))} >nul 2>&1`,
-    "if errorlevel 1 (echo Windows' credential store holds no entry of Claude.) else (echo Windows' credential store still holds an entry of Claude. Do not delete the folder yet.)",
-    "echo If it says Not signed in, and no entry of Claude is left, this folder can be deleted.", "pause", ""].join("\r\n"));
-  writeFileSync(join(folder, "claude-status.cmd"), ["@echo off", 'call "%~dp0env.cmd"', status, ""].join("\r\n"));
+  // Each of these sets the folder's environment and hands over to the one program, which prints every sentence
+  // itself (Traditional Chinese with English below) and keeps or shows only names of Claude or Anthropic.
+  const session = mode => `${q(nodeExe)} ${q(join(dirs.tools, "claude-session.mjs"))} ${mode} ${q(claudeExe)} ${q(data)}`;
+  writeFileSync(join(folder, "sign-in-claude.cmd"), ["@echo off", 'call "%~dp0env.cmd"', session("sign-in"), "pause", ""].join("\r\n"));
+  writeFileSync(join(folder, "sign-out.cmd"), ["@echo off", 'call "%~dp0env.cmd"', session("sign-out"), "pause", ""].join("\r\n"));
+  writeFileSync(join(folder, "claude-status.cmd"), ["@echo off", 'call "%~dp0env.cmd"', session("status"), ""].join("\r\n"));
 }
 console.log(JSON.stringify({ folder, port, claude: claudeVersion, claudeProgramFound: claudeExe !== null, scripts: readdirSync(folder).filter(name => name.endsWith(".cmd")) }));

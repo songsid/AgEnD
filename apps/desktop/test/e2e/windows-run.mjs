@@ -68,8 +68,8 @@ try {
     // there, and asked for its status it says that nobody is signed in. Only that one word is printed.
     check("Claude Code, pinned, is installed inside the folder with its platform's own program", madeFacts?.claudeProgramFound === true, madeFacts);
     const claudeExe = filesUnder(join(folder, "data", "appdata", "npm")).filter(file => /[\\/]claude(\.exe)?$/.test(file)).find(file => { try { return statSync(file).size > 10 * 1024 * 1024; } catch { return false; } });
-    const status = claudeExe ? spawnSync(process.execPath, [join(folder, "tools", "claude-status.mjs"), claudeExe], { encoding: "utf8", env: folderEnv, timeout: 60_000 }) : null;
-    check("asked for its sign-in status, it says in one line that nobody is signed in", status !== null && status.status === 1 && String(status.stdout).trim() === "Not signed in.", { exit: status?.status, said: String(status?.stdout ?? "").trim().slice(0, 60) });
+    const status = claudeExe ? spawnSync(process.execPath, [join(folder, "tools", "claude-session.mjs"), "status", claudeExe, join(folder, "data")], { encoding: "utf8", env: folderEnv, timeout: 60_000 }) : null;
+    check("asked for its sign-in status, it says in one line that nobody is signed in", status !== null && status.status === 1 && String(status.stdout).includes("Not signed in.") && String(status.stdout).includes("尚未登入。"), { exit: status?.status, said: String(status?.stdout ?? "").trim().slice(0, 80) });
   }
 
   // ── 1. Start, the dashboard signed in, and the window closed with the fleet running ──
@@ -100,7 +100,8 @@ try {
       const said = String(signOut.stdout ?? "");
       writeFileSync(join(out, "logs", "sign-out-cmd.log"), `${said}\n${signOut.stderr ?? ""}`);
       check("sign-out.cmd runs to its end without an account: nobody is signed in, and Windows' credential store holds no entry of Claude",
-        signOut.status === 0 && said.includes("Not signed in.") && said.includes("holds no entry of Claude."), { exit: signOut.status, lines: said.split(/\r?\n/).filter(Boolean).slice(0, 6) });
+        signOut.status === 0 && said.includes("Not signed in.") && said.includes("holds no entry of Claude.") && said.includes("This folder can be deleted now.")
+          && said.includes("尚未登入。") && said.includes("可以刪除這個資料夾了。"), { exit: signOut.status, lines: said.split(/\r?\n/).filter(Boolean).slice(0, 12) });
     }
     // start-app.cmd: it sets the folder's environment and starts the real app (not the test main). That the app's
     // own program is running is all that is asked of it here; then it is ended. The fleet is stopped and stays so.
