@@ -4785,7 +4785,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     let dashboard = false;
     try { dashboard = this.backendSignInTargets().some(t => t.backend === backend && !t.profile && t.signIn); } catch { dashboard = false; }
     return dashboard
-      ? `Connect it in Settings → Accounts (Connect, next to ${label}), then restart the instance.`
+      ? `Connect it in Settings → AI accounts & keys (Connect, next to ${label}), then restart the instance.`
       : `The dashboard cannot connect ${label} on this host. Sign in from a terminal instead: open the View tab of a terminal-mode (tmux) agent that runs ${label} and sign in there, or send /login in a chat channel; then restart the instance.`;
   }
 

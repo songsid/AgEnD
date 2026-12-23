@@ -134,7 +134,6 @@ const POSITIONAL_SECRET = new RegExp(`(^|[^A-Za-z0-9_.-])(${NAME})([ \\t]+)([A-Z
  * command separator), quotes and escapes included, and bounds scanning to the first 2,000 characters of each line.
  */
 const MYSQL_CLIENT_IN_LINE = /\b(?:mysql|mysqldump|mysqladmin|mysqlimport|mysqlshow|mysqlcheck|mariadb|mariadb-dump|mariadb-admin)\b/;
-const MYSQL_CLIENT_TOKEN = /(?:^|[/\\'"`])(?:mysql|mysqldump|mysqladmin|mysqlimport|mysqlshow|mysqlcheck|mariadb|mariadb-dump|mariadb-admin)$/;
 const MYSQL_MASK_LINE_LIMIT = 2000;
 
 function maskMysqlLine(line: string): string {
@@ -183,10 +182,7 @@ function maskMysqlLine(line: string): string {
       j++;
     }
     const token = head.slice(i, j);
-    if (!inMysqlCmd) {
-      const bare = token.replace(/['"`]+$/g, "");
-      if (MYSQL_CLIENT_TOKEN.test(bare)) inMysqlCmd = true;
-    }
+    if (!inMysqlCmd && MYSQL_CLIENT_IN_LINE.test(token)) inMysqlCmd = true;
     out += token;
     i = j;
   }

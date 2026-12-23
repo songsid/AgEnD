@@ -284,8 +284,8 @@ describe("the adapter against the fake agent", () => {
   it("the not-signed-in message ends with where to sign in when the host says (the label of the CLI is handed over), and with the plain line when it does not", async () => {
     const plain = adapterFor(fakeProfile(), { env: fakeEnv(tmp(), { FAKE_ACP_AUTH: "1" }) });
     await expect(plain.adapter.start()).rejects.toThrow(/agy is not signed in \(Authentication required\)\. Sign in to agy, then restart the instance\.$/);
-    const hinted = adapterFor(fakeProfile(), { env: fakeEnv(tmp(), { FAKE_ACP_AUTH: "1" }), signInHint: label => `Connect ${label} in Settings → Accounts.` });
-    await expect(hinted.adapter.start()).rejects.toThrow(/agy is not signed in \(Authentication required\)\. Connect agy in Settings → Accounts\.$/);
+    const hinted = adapterFor(fakeProfile(), { env: fakeEnv(tmp(), { FAKE_ACP_AUTH: "1" }), signInHint: label => `Connect ${label} in Settings → AI accounts & keys.` });
+    await expect(hinted.adapter.start()).rejects.toThrow(/agy is not signed in \(Authentication required\)\. Connect agy in Settings → AI accounts & keys\.$/);
   });
 
   it("refuses to start under a release older than the floor", async () => {

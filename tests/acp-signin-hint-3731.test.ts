@@ -1,5 +1,5 @@
 /**
- * #3731: an ACP instance whose CLI is not signed in says where to sign in on THIS host: Settings → Accounts when the dashboard can
+ * #3731: an ACP instance whose CLI is not signed in says where to sign in on THIS host: Settings → AI accounts & keys when the dashboard can
  * connect that CLI here (its sign-in row says so), otherwise a terminal-mode agent's View tab or /login in a chat channel.
  */
 import { mkdtempSync, rmSync } from "node:fs";
@@ -18,10 +18,10 @@ const fleet = (targets: unknown) => {
 };
 
 describe("FleetManager.signInHint", () => {
-  it("points to Settings → Accounts when the dashboard can connect that CLI", () => {
+  it("points to Settings → AI accounts & keys when the dashboard can connect that CLI", () => {
     const fm = fleet([{ backend: "antigravity", state: "not_signed_in", signIn: true }, { backend: "grok", state: "not_signed_in", signIn: true }]);
-    expect(fm.signInHint("antigravity", "agy")).toBe("Connect it in Settings → Accounts (Connect, next to agy), then restart the instance.");
-    expect(fm.signInHint("grok", "grok")).toContain("Settings → Accounts (Connect, next to grok)");
+    expect(fm.signInHint("antigravity", "agy")).toBe("Connect it in Settings → AI accounts & keys (Connect, next to agy), then restart the instance.");
+    expect(fm.signInHint("grok", "grok")).toContain("Settings → AI accounts & keys (Connect, next to grok)");
   });
 
   it("when it cannot (version unreadable, button off), points to a terminal-mode agent's View tab or /login", () => {
@@ -30,7 +30,7 @@ describe("FleetManager.signInHint", () => {
       const hint = fm.signInHint(backend, label);
       expect(hint).toContain(`The dashboard cannot connect ${label} on this host`);
       expect(hint).toMatch(/View tab of a terminal-mode \(tmux\) agent that runs .* and sign in there, or send \/login in a chat channel/);
-      expect(hint).not.toContain("Settings → Accounts");
+      expect(hint).not.toContain("Settings → AI accounts & keys");
     }
   });
 

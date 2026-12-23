@@ -221,12 +221,20 @@ describe("the card's text", () => {
     const h = await setup("web");
     await eachShape(h, () => h.posted.length, () => JSON.stringify(h.fm.listWebPrompts()) + JSON.stringify(h.posted.at(-1)));
   }, 30000);
-  it("the mysql password rule leaves ordinary -p flags alone and covers quoted, escaped, and long-line forms", () => {
-    for (const plain of ["mkdir -p build/out", "ssh -p 8080 host", "gcc -pthread a.c", "mysql -P3306 -u root -p shop", "echo mysql; mkdir -p x"]) expect(maskSecrets(plain)).toBe(plain);
+  it("the mysql password rule leaves ordinary -p flags alone and covers quoted, escaped, client-name, and long-line forms", () => {
+    for (const plain of ["mkdir -p build/out", "ssh -p 8080 host", "gcc -pthread a.c", "mysql -P3306 -u root -p shop", "echo mysql; mkdir -p x", "my_mysql -pfoo"]) expect(maskSecrets(plain)).toBe(plain);
     expect(maskSecrets("mysqldump -h db -uadmin -pS3cr3t! app")).toBe("mysqldump -h db -uadmin -p[REDACTED] app");
     expect(maskSecrets("mysql -u root -p'my secret pw' shop")).toBe("mysql -u root -p[REDACTED] shop");
     expect(maskSecrets('mysql -u root -p"my secret pw" shop')).toBe("mysql -u root -p[REDACTED] shop");
     expect(maskSecrets("mysql -u root -p-leadingDash9 shop")).toBe("mysql -u root -p[REDACTED] shop");
+    // Common client-name invocation shapes: command substitution, parentheses/subshell, Windows .exe, path invocations.
+    expect(maskSecrets("$(mysql -u root -pS3cret shop)")).toBe("$(mysql -u root -p[REDACTED] shop)");
+    expect(maskSecrets("`mysql -u root -pS3cret shop`")).toBe("`mysql -u root -p[REDACTED] shop`");
+    expect(maskSecrets("(mysql -u root -pS3cret shop)")).toBe("(mysql -u root -p[REDACTED] shop)");
+    expect(maskSecrets("mysql.exe -u root -pS3cret shop")).toBe("mysql.exe -u root -p[REDACTED] shop");
+    expect(maskSecrets("C:\\MySQL\\bin\\mysql.exe -u root -pS3cret shop")).toBe("C:\\MySQL\\bin\\mysql.exe -u root -p[REDACTED] shop");
+    expect(maskSecrets("/usr/bin/mysql -u root -pS3cret shop")).toBe("/usr/bin/mysql -u root -p[REDACTED] shop");
+    expect(maskSecrets("./mariadb-dump -u root -pS3cret shop")).toBe("./mariadb-dump -u root -p[REDACTED] shop");
     // Shell quoting and escape hardening: mixed/adjacent quotes, escaped quotes, escaped spaces, ANSI-C quoting, unclosed quotes.
     expect(maskSecrets('mysql -u root -p"my \\"quoted\\" pw" shop')).toBe("mysql -u root -p[REDACTED] shop");
     expect(maskSecrets("mysql -u root -p'a'\\''b c' shop")).toBe("mysql -u root -p[REDACTED] shop");
