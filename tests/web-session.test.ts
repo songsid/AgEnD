@@ -543,6 +543,11 @@ describe("labels", () => {
     expect(labelFromUserAgent("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 CriOS/120 Mobile/15E148 Safari/604.1")).toBe("Chrome on iOS");
     expect(labelFromUserAgent("Mozilla/5.0 (X11; Linux x86_64; rv:120.0) Gecko/20100101 Firefox/120.0")).toBe("Firefox on Linux");
     expect(labelFromUserAgent(undefined)).toBe("unknown device");
+    // S-483: the desktop app is Chromium too, so its own mark comes first; the word alone, inside another name, is not the mark.
+    const app = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) AgEnDDesktopPrototype/0.0.0 Chrome/148.0.0.0 Electron/45.8.2 Safari/537.36";
+    expect(labelFromUserAgent(`${app} AgEnDDesktop/1`, true)).toBe("AgEnD Desktop on Windows");
+    expect(labelFromUserAgent(`${app} AgEnDDesktop/1`)).toBe("Chrome on Windows");
+    expect(labelFromUserAgent(app, true)).toBe("Chrome on Windows");
   });
 
   it("strips anything a page could be tricked into interpreting, and bounds the length", () => {

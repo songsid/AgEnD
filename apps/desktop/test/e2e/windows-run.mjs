@@ -221,6 +221,9 @@ try {
   } else {
     console.log("info: start-app.cmd and sign-out.cmd were not executed: only the GitHub Windows job does that (it ends every electron.exe afterwards)");
   }
+  // S-483: the notice about a new web sign-in takes its name from the same label as this line of AgEnD's log.
+  const signedInAs = [...(read(join(home, "daemon.log")) ?? "").matchAll(/INFO: Web sign-in\r?\n(?: {4}.*\r?\n)*? {4}label: "([^"]*)"/g)].map(found => found[1]);
+  check("AgEnD names the app's sign-in after the desktop app, not after a browser", signedInAs.length > 0 && signedInAs.every(name => name === "AgEnD Desktop on Windows"), { signedInAs });
   check("the pictures were taken", ["w0-first-page-app.png", "w0-wsl-chosen-app.png", "w1-stopped-app.png", "w2-running-app.png", "w2-running-dashboard.png", "w3-reopened-dashboard.png", "w4-stopped-app.png", ...(withClaude ? ["w5-runtime-card-dashboard.png"] : []), ...((process.env.E2E_AGENT_BROWSER ?? "1") === "1" ? ["w6-agent-browser-on-app.png"] : [])].every(name => existsSync(join(out, name))), readdirSync(out).filter(name => name.endsWith(".png")));
   exit = checks.every(entry => entry.ok) ? 0 : 1;
 } catch (err) {

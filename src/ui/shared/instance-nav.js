@@ -186,7 +186,9 @@ export function instanceTooltip(it) {
   const src = (s) => (s === "instance" || s === "classic" ? tn("srcConfigured") : s === "fleet-default" ? tn("srcFleetDefault") : "");
   if (it.model !== undefined || it.model_source) lines.push(line("tooltipModel", (modelText(it) || tn("tooltipUnavailable")) + src(it.model_source)));
   lines.push(line("tooltipStatus", status));
-  if (it.context_pct !== undefined) lines.push(line("tooltipContext", context));
+  // S-482: an agent that runs once per message has no open CLI that could report a share: say so, not "Unavailable".
+  const perMessage = it.runtime === "windows" && it.native_adapter !== "pane" && it.context_pct == null;
+  if (it.context_pct !== undefined) lines.push(perMessage ? tn("tooltipContextPerMessage") : line("tooltipContext", context));
   // M-4428: the window and tokens in use, and where it last compacted on its own (or that its CLI decides).
   lines.push(...contextWindowLines(it, backendLabel(it.backend)));
   if (it.effort) lines.push(line("tooltipEffort", it.effort + src(it.effort_source)));
