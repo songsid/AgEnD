@@ -3,7 +3,7 @@
  * question nobody could answer any more, and "… can try again after 10:00" long after 10:00.
  * - the Fleet tells the Hub when the conversation a question went to is over, or the hand-off failed (hub/member/room-ask.ts);
  * - the page shows an agent at work only while its Fleet does not say otherwise (activeWorkers);
- * - the page drops a "posting too often" line at the minute it names (rateStopEnds).
+ * - a "posting too often" line drops its "try again after" at the minute it names, and still says the @ was not delivered.
  */
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import Database from "better-sqlite3";
@@ -211,6 +211,19 @@ describe("the room page", () => {
     expect((await seenBy(alex)).offered).toEqual([]);
   });
 
+  it("made a manager while the room is in the background: Withdraw is offered when it comes back", async () => {
+    let role = "member";
+    const agent = (id: string, name: string) => ({ kind: "agent", id, name });
+    const history = [{ id: "q", roomId: "g1", at: 1, sequence: 1, author: agent("a", "Notes"), text: "@Planner?", mentions: ["b"] },
+      { id: "w", roomId: "g1", at: 2, sequence: 2, author: agent("b", "Planner"), text: "", mentions: [], answerTo: "q", stage: "working" }];
+    const st = thread.createRoomStore("g1", { client: { room: async () => ({ ok: true, room: { id: "g1", kind: "group", name: "Weekly" }, me: { id: "me", role }, members: [], settings: {} }),
+      roomMessages: async () => ({ ok: true, messages: history, more: false }), subscribeRooms: () => () => {}, markRoomRead: async () => ({ ok: true }) } });
+    await vi.waitFor(() => expect(st.loaded()).toBe(true)); expect(st.othersWithdrawable()).toEqual([]);
+    st.park(); role = "manager"; st.resume();
+    await vi.waitFor(() => expect(st.detail().me.role).toBe("manager")); expect(st.othersWithdrawable()).toEqual(["q"]);
+    st.stop();
+  });
+
   it.each([["en", "Notes is paused", "Notes is stopped", "Notes is offline", "2 agents aren't running"], ["zh-TW", "Notes 已暫停", "Notes 已停止", "Notes 離線中", "2 個 Agent 沒有在執行"]])(
     "says the agent's real state instead of working (%s)", (lang, paused, stopped, offline, many) => {
       i18n.setLang(lang, { store: false });
@@ -240,7 +253,9 @@ describe("the room page", () => {
       const now = 1_800_000_000_000, MIN = 60_000, asked: Record<string, number> = { q1: now - 35 * MIN, q2: now - 5 * HOUR - 20 * MIN, q3: now - 29 * MIN };
       const row = (q: string, name: string) => ({ answerTo: q, stage: "working", author: { kind: "agent", id: name, name } });
       const rows = [row("q1", "Notes"), row("q2", "Notes"), row("q2", "Planner"), row("q3", "Notes")];
-      const of = (...may: string[]) => current.unansweredQuestion(rows, may, (id: string) => asked[id], [], now);
+      const q = (id: string) => ({ at: asked[id], text: id === "q1" ? "@Notes  What is\nleft?" : "The supplementary drop rules for the boss event" });
+      const say = (x: any) => x && { question: x.question, text: x.text };
+      const of = (...may: string[]) => say(current.unansweredQuestion(rows, may, q, [], now));
       preact = page({ url: "http://127.0.0.1:19280/ui/hub" });
       const root = (globalThis as any).document?.documentElement, before = root?.lang;
       i18n.setLang(lang, { store: false }); if (root) root.lang = lang;
@@ -248,7 +263,11 @@ describe("the room page", () => {
         expect(of("q1", "q3")).toEqual({ question: "q1", text: one });
         expect(of("q1", "q2", "q3")).toEqual({ question: "q2", text: many });      // the oldest first
         expect(of("q3")).toBeNull(); expect(of()).toBeNull();                       // not half an hour yet; not mine to withdraw
-        const at = (list: any[], active: any[]) => current.unansweredQuestion(list, ["q1"], (id: string) => asked[id], active, now);
+        const at = (list: any[], active: any[]) => say(current.unansweredQuestion(list, ["q1"], q, active, now));
+        // Which question: how it begins, without the @ of the agent the line already names.
+        const [open, shut] = lang === "en" ? ["“", "”"] : ["「", "」"];
+        expect(current.unansweredQuestion(rows, ["q1"], q, [], now)).toMatchObject({ quote: `${open}What is left?${shut}`, full: "What is left?" });
+        expect(current.unansweredQuestion(rows, ["q2"], q, [], now).quote).toBe(`${open}The supplementary drop r…${shut}`);
         expect(at([{ ...rows[0], stage: "queued" }], [])).toBeNull();               // held for an agent that is offline: it was told so
         expect(at(rows, [{ at: now - MIN }])).toBeNull();                           // someone is on a newer question: the bar says who
         expect(at(rows, [{ at: now - 35 * MIN }])).toEqual({ question: "q1", text: one });   // "working" on this one all along
@@ -258,14 +277,14 @@ describe("the room page", () => {
   it("the bar's Withdraw takes back the question the line is about, also while the agent says it is working", async () => {
     const pressed: string[] = [], store = { subscribePresence: () => () => {} };
     preact = page({ url: "http://127.0.0.1:19280/ui/hub" });
-    await preact.mount(h(thread.RoomWorkingBar, { store, lineOf: () => ({ text: "Notes is working on it" }), unansweredOf: () => ({ question: "q2", text: "Notes hasn't answered for 5 h" }),
+    await preact.mount(h(thread.RoomWorkingBar, { store, lineOf: () => ({ text: "Notes is working on it" }), unansweredOf: () => ({ question: "q2", text: "Notes hasn't answered for 5 h", quote: "“What is left?”", full: "What is left?" }),
       withdraw: (q: string) => ({ busy: false, onClick: () => { pressed.push(q); } }) }));
-    expect(preact.root.textContent).toContain("Notes hasn't answered for 5 h"); expect(preact.root.textContent).not.toContain("is working on it");
+    expect(preact.root.textContent).toContain("Notes hasn't answered for 5 h"); expect(preact.root.querySelector(".work-bar .note").textContent).toBe("“What is left?”"); expect(preact.root.textContent).not.toContain("is working on it");
     fire(preact.root.querySelector("#hubWithdrawBtn") as never, "click");
     expect(pressed).toEqual(["q2"]);
   });
 
-  it("a “posting too often” line goes at the minute it names; the other lines stay", async () => {
+  it("a “posting too often” line stops naming a time once it has passed, and still says the @ was not delivered", async () => {
     vi.useFakeTimers({ now: 1_800_000_030_000, toFake: ["Date", "setTimeout", "clearTimeout"] });
     const retryAt = Date.now() + 50_000, over = Math.ceil(retryAt / 60_000) * 60_000;
     const stop = (id: string, reason: string, more = {}) => ({ id, roomId: "g1", at: 1, sequence: id === "s1" ? 2 : 3, author: { kind: "system", id: "agent-mention-stopped", name: "Notes" }, text: "stored words", mentions: [],
@@ -279,10 +298,13 @@ describe("the room page", () => {
     for (let i = 0; i < 20 && !st.loaded(); i++) await vi.advanceTimersByTimeAsync(1);
     expect(texts()).toHaveLength(3); expect(texts()[1]).toContain("posting too often");
     await vi.advanceTimersByTimeAsync(over - Date.now() - 1); expect(texts()).toHaveLength(3);
-    await vi.advanceTimersByTimeAsync(2); expect(texts()).toHaveLength(2); expect(texts().join()).not.toContain("posting too often");
+    await vi.advanceTimersByTimeAsync(2); expect(texts()).toHaveLength(3);
+    expect(texts()[1]).toBe("Notes was posting too often, so this mention was not delivered."); expect(texts()[2]).toContain("several times in a row");
     st.stop();
-    // Opened after that minute: never shown.
+    // Opened after that minute: the same.
     const later = thread.createRoomStore("g1", { client }); for (let i = 0; i < 20 && !later.loaded(); i++) await vi.advanceTimersByTimeAsync(1);
-    expect(later.messages()).toHaveLength(2); later.stop();
+    expect(later.messages()[1].text).toBe("Notes was posting too often, so this mention was not delivered."); later.stop();
+    i18n.setLang("zh-TW", { store: false });
+    try { expect(current.rateStopOver(stop("s1", "rate", { retryAt }).system)).toBe("Notes 當時發言太頻繁，這個 @ 沒有送出。"); } finally { i18n.setLang("en", { store: false }); }
   });
 });

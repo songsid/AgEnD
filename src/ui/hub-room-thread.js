@@ -45,7 +45,7 @@ import { InstallAppButton, installLabel, installOffered, installStore, runInstal
 import { createHubButtonActions } from "./hub-button-actions.js";
 import { linkRoomsU2Css } from "./hub-room-new-strings.js";
 import { directStatus, workingLine } from "./hub-room-working.js";
-import { activeWorkers, rateStopEnds, restingLine, unansweredQuestion } from "./hub-room-current.js";
+import { activeWorkers, rateStopEnds, rateStopOver, restingLine, unansweredQuestion } from "./hub-room-current.js";
 import { roomSource, mountSourceAuthor } from "./hub-room-source.js";
 import { countsLine } from "./hub-room-list.js";
 import { DropOverlay, MAX_FILES, PendingFiles, hf, hubFileAttachment, pageCarriesFiles, putBackText, roomTakesFiles, uploadChosen, useFileDrop } from "./hub-attachments.js";
@@ -187,7 +187,7 @@ export function systemText(m) {
   // M-3533 R1b: the style in this reader's words (a style this page does not know: its id, as stored).
   if (m?.system?.kind === "office-style-changed" && typeof m.system.style === "string" && typeof m.system.name === "string") return hroom("officeStyleSys", m.system.name, styleName(m.system.style));
   if(m?.system?.kind==="app-rate-limited")return ha("rateLimited",m.system.name||"");
-  if (m?.system?.kind === "agent-mention-stopped") return agentStopText(m.system) ?? String(m.text || "");
+  if (m?.system?.kind === "agent-mention-stopped") return rateStopOver(m.system) ?? agentStopText(m.system) ?? String(m.text || "");
   const key = m && m.system && SYSTEM[m.system.kind];
   return key && typeof m.system.name === "string" ? hroom(key, m.system.name) : String((m && m.text) || "");
 }
@@ -361,8 +361,6 @@ export function toThreadMessages(messages, { meId, ids, roomId, direct = false, 
       else if (senders.get(name) !== identity) senders.set(name, null);
     }
     if (m.system?.kind === "agent-mention-stopped") {
-      const ends = rateStopEnds(m.system);
-      if (ends !== null && ends <= Date.now()) continue;   // M-5370: "can try again after 10:00" says nothing once it is 10:00
       stops.push(m);
       const sid = m.system.sourceId;
       let bucket = stopsBySource.get(sid);
@@ -631,7 +629,7 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
     if (!d) return "";
     const r = d.room || {};
     const ms = Array.isArray(d.members) ? d.members.map((m) => `${m?.id || ""}:${m?.kind || ""}:${m?.name || ""}`).join(",") : "";
-    return `${r.kind || ""}|${r.archived === true}|${r.agent?.reported === true}|${r.agent?.presence || ""}|${d.me?.id || ""}|${lang()}|${ms}`;
+    return `${r.kind || ""}|${r.archived === true}|${r.agent?.reported === true}|${r.agent?.presence || ""}|${d.me?.id || ""}|${d.me?.role || ""}|${lang()}|${ms}`;
   };
   const namesOf = () => {
     const members = st.detail?.members || null, curLang = lang();
@@ -746,7 +744,7 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
     cachedWorkers = []; cachedPendingAnswers = []; cachedOpenQuestions = []; cachedOthersWithdrawable = [];
     rowAt.clear(); askAt.clear(); liveAsk.clear(); entered.clear(); expanded.clear();
   };
-  // M-5370: a "posting too often" line goes at the minute it names, with no message or reload needed.
+  // M-5370: a "posting too often" line drops its "try again after" at the minute it names, with no message or reload needed.
   let rateTimer = null;
   const armRateStops = () => {
     if (rateTimer) { clearTimeout(rateTimer); rateTimer = null; }
@@ -2166,7 +2164,7 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
   // M-5370: and by each agent's own reported state (activeWorkers): one that stopped is not said to be working.
   const workingOfRoom = (now) => workingLine({ members: activeWorkers(store.workers(), store.detail()?.members, now).map((w) => ({ ...w, presence: "working" })) });
   // M-5370: and, after half an hour, that no answer came, with Withdraw for those who may take the question back.
-  const unansweredOfRoom = (now) => unansweredQuestion(store.pendingAnswers(), [...store.openQuestions(), ...store.othersWithdrawable()], (id) => store.rawMessage(id)?.at,
+  const unansweredOfRoom = (now) => unansweredQuestion(store.pendingAnswers(), [...store.openQuestions(), ...store.othersWithdrawable()], (id) => store.rawMessage(id),
     activeWorkers(store.workers(), store.detail()?.members, now), now);
   // M-3596: a 1:1 room says what its own question is doing — the Fleet chat's bar: working (with the time since the agent got
   // it), or waiting and why (behind another question, busy, paused, offline, or just sent). The asker's own questions only.
@@ -2261,7 +2259,7 @@ export function RoomWorkingBar({ store, lineOf, restingOf = () => null, unanswer
     return () => { off(); clearInterval(h); };
   }, [store]);
   const late = unansweredOf(Date.now()), w = late ? withdraw(late.question) : null;
-  if (late) return html`<${WorkBarView} kind="awaiting" label=${late.text} note="" noteTitle="" ids=${{ stopBtn: "hubWithdrawBtn" }}
+  if (late) return html`<${WorkBarView} kind="awaiting" label=${late.text} note=${late.quote || ""} noteTitle=${late.full || ""} ids=${{ stopBtn: "hubWithdrawBtn" }}
     stop=${w ? { label: t("hubWithdrawButton.label"), title: t("hubWithdraw.menu"), disabled: !!w.busy, onClick: w.onClick } : null} />`;
   const line = lineOf(Date.now());
   if (line) return html`<${WorkBarView} kind="working" label=${line.text} elapsed="" elapsedTitle="" />`;
