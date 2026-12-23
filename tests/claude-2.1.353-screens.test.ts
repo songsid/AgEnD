@@ -21,7 +21,7 @@
  */
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { ClaudeCodeBackend, claudeTrustDialogState, claudeTrustRepositoryScope } from "../src/backend/claude-code.js";
+import { ClaudeCodeBackend, claudeTrustDialogState } from "../src/backend/claude-code.js";
 
 const fx = (name: string) => readFileSync(new URL(`./fixtures/${name}.pane.txt`, import.meta.url), "utf8");
 const pane353 = (name: string) => fx(`claude-2.1.353-m4821-${name}`);
@@ -52,7 +52,6 @@ describe("M-4821: the 2.1.353 trust dialog", () => {
       expect(p).toContain("Trust this folder?");
       expect(p).not.toMatch(/Accessing workspace|Quick safety check/);
       expect(claudeTrustDialogState(p)).toEqual({ active: true, cursor: "decline", declineLabel: "No, exit" });
-      expect(claudeTrustRepositoryScope(p)).toBe(false);
       expect(act(p)).toEqual([["Down"], ["Down"]]);
     }
     expect(claudeTrustDialogState(pane353("trust-plain-down")).cursor).toBe("accept");
@@ -64,53 +63,33 @@ describe("M-4821: the 2.1.353 trust dialog", () => {
       const p = pane353(s);
       expect(p).toContain("Trust this repository?");
       expect(claudeTrustDialogState(p)).toEqual({ active: true, cursor: "decline", declineLabel: "No, exit" });
-      expect(claudeTrustRepositoryScope(p)).toBe(true);
       expect(act(p)).toEqual([["Down"], ["Down"]]);
     }
     expect(act(pane353("trust-repo-subfolder-down"))).toEqual([["Enter"], ["Enter"]]);
   });
 
-  it("M-4825: it is answered where the filesystem says the launch folder is a repository subfolder too; a folder-labelled screen there stays held", () => {
-    const inRepo = new ClaudeCodeBackend("/tmp/agend-claude-2.1.353-fixture-repo");
-    (inRepo as unknown as { launchRepositoryScope: boolean }).launchRepositoryScope = true;
-    const actIn = (p: string) => ([inRepo.getStartupDialogs(), inRepo.getRuntimeDialogs()] as Dialog[][])
-      .map(t => { const d = t.find(e => (e.isActive ? e.isActive(p) : e.pattern.test(p))); return d ? (d.holdOnly ? "hold" : d.keys) : null; });
-    expect(actIn(pane353("trust-repo-subfolder"))).toEqual([["Down"], ["Down"]]);
-    expect(actIn(pane353("trust-repo-subfolder-down"))).toEqual([["Enter"], ["Enter"]]);
-    expect(actIn(pane353("trust-plain"))).toEqual(["hold", "hold"]);
-    expect(actIn(pane352("trust-repo-subfolder"))).toEqual(["hold", "hold"]);
-  });
-
-  it("M-4825: only that exact title and row — a longer title, another accepting row, or the older repository wording stays held", () => {
-    const p = pane353("trust-repo-subfolder");
-    expect(act(p.replace(" Trust this repository?", " Trust this repository and your home folder?"))).toEqual(["hold", "hold"]);
-    expect(act(p.replace("Yes, I trust this repository", "Yes, I trust this folder and its repository"))).toEqual(["hold", "hold"]);
-    for (const s of ["trust-repo-subfolder", "trust-repo-subfolder-60"]) expect(act(pane352(s))).toEqual(["hold", "hold"]);
-  });
-
   const swap = (p: string, title: string, accept: string) => p.replace(" Trust this folder?", ` ${title}`).replace("Yes, I trust this folder", accept);
-  it("the home-folder and every-worktree titles (synthetic on the real screen) are repository scope too: held", () => {
+  it("the home-folder and every-worktree titles (synthetic on the real screen) are answered too: Down, then Enter (M-5362)", () => {
     const base = pane353("trust-plain");
     for (const [title, accept] of [["Trust this repository and your home folder?", "Yes, I trust this repository and my home folder"],
       ["Trust every worktree listed in this folder, now or later?", "Yes, trust every listed worktree"]] as const) {
       const p = swap(base, title, accept);
       expect(claudeTrustDialogState(p).active).toBe(true);
-      expect(claudeTrustRepositoryScope(p)).toBe(true);
-      expect(act(p)).toEqual(["hold", "hold"]);
-      expect(act(p.replace("❯ No, exit", "  No, exit").replace(`  ${accept}`, `❯ ${accept}`))).toEqual(["hold", "hold"]);
+      expect(act(p)).toEqual([["Down"], ["Down"]]);
+      expect(act(p.replace("❯ No, exit", "  No, exit").replace(`  ${accept}`, `❯ ${accept}`))).toEqual([["Enter"], ["Enter"]]);
     }
   });
 
-  it("the folder dialog's non-exiting declines are read; on folder scope Enter keeps going without the extra trust", () => {
+  it("the non-exiting declines are read: only the folder's extra permissions are declined, trust itself is given (M-5362)", () => {
     const base = pane353("trust-plain");
-    for (const decline of ["No, continue without its permissions", "No, continue without this folder's plugins and agent hooks"]) {
+    for (const [decline, key] of [["No, continue without its permissions", "Enter"], ["No, continue without this folder's plugins and agent hooks", "Down"]] as const) {
       const p = base.replace("No, exit", decline);
       expect(claudeTrustDialogState(p)).toEqual({ active: true, cursor: "decline", declineLabel: decline });
-      expect(act(p)).toEqual([["Enter"], ["Enter"]]);
+      expect(act(p)).toEqual([[key], [key]]);
     }
     const repo = pane353("trust-repo-subfolder").replace("No, exit", "No, continue without trusting the repository");
     expect(claudeTrustDialogState(repo).declineLabel).toBe("No, continue without trusting the repository");
-    expect(act(repo)).toEqual([["Enter"], ["Enter"]]);   // M-4825: the same non-exiting Enter as on folder scope
+    expect(act(repo)).toEqual([["Down"], ["Down"]]);
   });
 
   it("a quoted title or another dialog's wording is not the trust dialog", () => {
@@ -119,28 +98,21 @@ describe("M-4821: the 2.1.353 trust dialog", () => {
     expect(claudeTrustDialogState(base.replace(" Trust this folder?", "   Should I trust this folder? Trust this folder? he asked")).active).toBe(false);
   });
 
-  it("M-4836: CRLF panes keep home-folder and every-worktree prompts held (never auto-accepted)", () => {
+  it("M-4836: CRLF panes are read the same: the home-folder and every-worktree prompts", () => {
     const crlf = (p: string) => p.replace(/\r?\n/g, "\r\n");
     const base = pane353("trust-plain");
     for (const [title, accept] of [["Trust this repository and your home folder?", "Yes, I trust this repository and my home folder"],
       ["Trust every worktree listed in this folder, now or later?", "Yes, trust every listed worktree"]] as const) {
       const p = crlf(swap(base, title, accept));
       expect(claudeTrustDialogState(p).active).toBe(true);
-      expect(claudeTrustRepositoryScope(p)).toBe(true);
-      expect(act(p)).toEqual(["hold", "hold"]);
-      expect(act(p.replace("❯ No, exit", "  No, exit").replace(`  ${accept}`, `❯ ${accept}`))).toEqual(["hold", "hold"]);
+      expect(act(p)).toEqual([["Down"], ["Down"]]);
+      expect(act(p.replace("❯ No, exit", "  No, exit").replace(`  ${accept}`, `❯ ${accept}`))).toEqual([["Enter"], ["Enter"]]);
     }
   });
 
-  it("M-4836: CRLF panes still answer \"Trust this repository?\" in a subfolder, while keeping folder-labelled screens held", () => {
+  it("M-4836: CRLF panes still answer \"Trust this repository?\"", () => {
     const crlf = (p: string) => p.replace(/\r?\n/g, "\r\n");
-    const inRepo = new ClaudeCodeBackend("/tmp/agend-claude-2.1.353-fixture-repo-crlf");
-    (inRepo as unknown as { launchRepositoryScope: boolean }).launchRepositoryScope = true;
-    const actIn = (p: string) => ([inRepo.getStartupDialogs(), inRepo.getRuntimeDialogs()] as Dialog[][])
-      .map(t => { const d = t.find(e => (e.isActive ? e.isActive(p) : e.pattern.test(p))); return d ? (d.holdOnly ? "hold" : d.keys) : null; });
-    expect(claudeTrustRepositoryScope(crlf(pane353("trust-repo-subfolder")))).toBe(true);
-    expect(actIn(crlf(pane353("trust-repo-subfolder")))).toEqual([["Down"], ["Down"]]);
-    expect(actIn(crlf(pane353("trust-repo-subfolder-down")))).toEqual([["Enter"], ["Enter"]]);
-    expect(actIn(crlf(pane353("trust-plain")))).toEqual(["hold", "hold"]);
+    expect(act(crlf(pane353("trust-repo-subfolder")))).toEqual([["Down"], ["Down"]]);
+    expect(act(crlf(pane353("trust-repo-subfolder-down")))).toEqual([["Enter"], ["Enter"]]);
   });
 });

@@ -527,21 +527,20 @@ describe("M-4359: a new agent in a new folder (2.1.341, the start a fleet restar
     expect(startupActs(pane("bypass-dialog-cursor-accept")).filter(([d]) => String(d).startsWith("Claude Bypass")).map(([, k]) => k)).toEqual([["Enter"]]);
     expect(backend.getReadyPattern().test(pane("bypass-accepted"))).toBe(true);
   });
-  it("a git worktree (launched untrusted) shows the 2.1.334 repository dialog: held for a person, no key, at either cursor", () => {
+  it("a git worktree (launched untrusted) shows the 2.1.334 repository dialog: Down from No, Enter on Yes (M-5362)", () => {
     for (const name of ["trust-worktree", "trust-worktree-down"]) {
       const p = pane(name);
       expect(p, name).toContain("This folder is part of the repository at:");
       expect(p, name).toMatch(/^ +(?:❯ )?Yes, I trust this folder and its repository$/m);
       const d = backend.getStartupDialogs().find(x => (x.isActive ? x.isActive(p) : x.pattern.test(p)) && x.description.startsWith("Claude workspace trust dialog"));
-      expect(d?.description, name).toMatch(/^Claude workspace trust dialog — for a whole git repository — holding for a person/);
-      expect(d?.keys ?? [], name).toEqual([]);
+      expect(d?.keys, name).toEqual([name === "trust-worktree" ? "Down" : "Enter"]);
     }
   });
-  it("a folder whose own settings pre-approve a tool asks again, and is held the same way", () => {
+  it("a folder whose own settings pre-approve a tool asks again: Enter on No, so it runs without those permissions", () => {
     const p = pane("trust-repo-settings");
     expect(p).toMatch(/This folder pre-approves 1 tool permission in \.claude\/settings\.json/);
     expect(p).toMatch(/^ ❯ No, continue without these permissions$/m);
     const d = backend.getStartupDialogs().find(x => (x.isActive ? x.isActive(p) : x.pattern.test(p)) && x.description.startsWith("Claude workspace trust dialog"));
-    expect(d?.description).toMatch(/^Claude workspace trust dialog — for a whole git repository — holding for a person/);
+    expect(d).toMatchObject({ keys: ["Enter"], description: expect.stringMatching(/continue without the folder's extra permissions$/) });
   });
 });
