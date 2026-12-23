@@ -57,10 +57,12 @@ const passedOn = (ask: HubRoomAsk) => [...(ask.attachments ?? []), ...((ask as {
 
 it("#5824: Alex replies to Bea's message with a file and @mentions the agent: the agent gets the file", async () => {
   const w = await world(), f = await w.upload(w.bea, "report.html", "<h1>Report</h1>");
-  const sent = await w.ask(await w.post(w.bea, "the report", { files: [f.id] }));
+  const report = await w.post(w.bea, "the report", { files: [f.id] }), sent = await w.ask(report);
   expect(sent.context.find(row => row.repliedTo)?.text).toBe("the report");
   expect(passedOn(sent)).toEqual(["report.html"]);
   expect(Buffer.from((await w.get(f.id)).payload.data, "base64").toString()).toBe("<h1>Report</h1>");
+  // The audit names the message the file is on, and the question it was passed on for.
+  expect(w.r.db.prepare("SELECT message_id, request_id FROM hub_audit WHERE action='file.transfer'").all()).toEqual([{ message_id: report, request_id: sent.messageId }]);
 });
 
 describe("which files are passed on", () => {
@@ -83,6 +85,19 @@ describe("which files are passed on", () => {
     expect(sent.attachments?.map(f => f.id)).toEqual(own);
     expect(sent.repliedFiles).toEqual({ files: [expect.objectContaining({ id: theirs[0] })], omitted: ["theirs-1.txt"] });
     await expect(w.get(theirs[1]!)).rejects.toMatchObject({ code: "not-found" });
+  });
+
+  it("a button press doesn't send the agent its own answer's files back; a typed reply to that answer does", async () => {
+    const w = await world(), asked = await w.ask(), body = Buffer.from("the chart"), sha256 = createHash("sha256").update(body).digest("hex"), file = randomUUID(), setId = randomBytes(16).toString("hex");
+    await w.r.http.receive(w.r.frame("attachment.put", { id: file, offset: 0, total: body.length, sha256, data: body.toString("base64") }, w.link) as never, w.link);
+    await w.r.http.receive(w.r.frame("room.answer", { messageId: asked.messageId, roomId: w.id, exposureId: w.notes.id, answerId: randomUUID(), text: "Pick one", buttons: { id: setId, labels: ["Yes", "No"] },
+      attachments: [{ id: file, name: "chart.txt", size: body.length, mime: "text/plain", sha256 }] }, w.link) as never, w.link);
+    const before = w.asks().length;
+    expect((await w.r.call(w.alex, "POST", `/hub/v1/rooms/${w.id}/buttons`, { idempotencyKey: randomUUID(), setId, index: 0 })).status).toBe(200);
+    await vi.waitFor(() => expect(w.asks().length).toBeGreaterThan(before));
+    expect(w.asks().at(-1)).not.toHaveProperty("repliedFiles"); await expect(w.get(file)).rejects.toMatchObject({ code: "not-found" });
+    const { post_id } = w.r.db.prepare("SELECT post_id FROM hub_room_buttons WHERE id=?").get(setId) as { post_id: string };
+    expect(passedOn(await w.ask(post_id))).toEqual(["chart.txt"]); expect((await w.get(file)).payload.id).toBe(file);
   });
 
   it("nothing is added when the question replies to nothing, or to a message without files", async () => {

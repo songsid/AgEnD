@@ -19,6 +19,7 @@ import type { HubLinkContext } from "../server.js";
 import type { HubAgentState, HubAnswerButtons, HubAttachmentChunk, HubAttachmentRef, HubRoomAsk, HubRoomAnswer, HubRoomAnswerAck, HubTx } from "../types.js";
 import { HubProtocolError, validated } from "../validation.js";
 import { boundedRoomText as trim, roomContext, visibleReplyTarget } from "./context.js";
+import { isButtonPress } from "./buttons.js";
 import { HUB_ROOM_FILE_COUNT_CAPABILITY } from "../room-file-count-model.js";
 import { HUB_ROOM_REPLIED_FILES_CAPABILITY, type HubRoomRepliedFiles } from "../room-replied-files-model.js";
 import { RoomAutomation } from "./automation.js";
@@ -295,12 +296,12 @@ export class HubRoomAgents {
   /**
    * M-5375 (#5824): the files of the one message a person's own question replies to, as they stand now. Only while the asker and
    * the agent may both see that message, and within one question's limits after its own files. Never for an agent's or an AI
-   * app's post, or one made on someone's behalf.
+   * app's post, or one made on someone's behalf; nor for a button press, which would send the agent its own answer's files back.
    */
   private repliedFiles(db: DB, d: Delivery): HubRoomRepliedFiles | undefined {
     const store = this.core.deps.attachments; if (!store || d.on_behalf || d.source_exposure_id) return;
     const parent = db.prepare("SELECT * FROM hub_room_posts WHERE id=? AND room_id=? AND deleted_at IS NULL").get(d.parent_id, d.room_id) as RoomPostRow | undefined;
-    if (!parent?.reply_to || parent.author_kind !== "person" || roomDeliveryAsker(db, parent, d)?.kind !== "person") return;
+    if (!parent?.reply_to || parent.author_kind !== "person" || roomDeliveryAsker(db, parent, d)?.kind !== "person" || isButtonPress(db, parent)) return;
     const members = db.prepare("SELECT joined_sequence FROM hub_room_members WHERE room_id=? AND id IN (?,?)")
       .all(d.room_id, d.asker_member, d.agent_member) as { joined_sequence: number }[];
     if (members.length !== 2) return;
@@ -353,8 +354,9 @@ export class HubRoomAgents {
           const row = store.row(db, input.id);
           if (!row || !this.passing(db, row, link, d.id).length) throw new HubProtocolError("not-found");
           const chunk = store.chunk(db, row.sha256, input.offset);
-          if (input.offset === 0) this.core.audit(tx, { requestId: randomUUID(), actor: { kind: "member", fleetId: link.fleetId }, action: "file.transfer", result: "allowed",
-            reasonCode: `${row.direction}:${row.size}:${row.mime}:${row.sha256}`, messageId: d.parent_id, roomId: d.room_id, fleetId: link.fleetId, exposureId: d.exposure_id });
+          // The record names the message the file is on; its request id is the question it was passed on for.
+          if (input.offset === 0) this.core.audit(tx, { requestId: d.id, actor: { kind: "member", fleetId: link.fleetId }, action: "file.transfer", result: "allowed",
+            reasonCode: `${row.direction}:${row.size}:${row.mime}:${row.sha256}`, messageId: row.message_id!, roomId: d.room_id, fleetId: link.fleetId, exposureId: d.exposure_id });
           return { id: row.id, offset: input.offset, total: chunk.total, sha256: row.sha256, data: chunk.data.toString("base64") };
         }, permit);
       } catch (error) { if (!link.current()) throw error; refused ??= error; }
