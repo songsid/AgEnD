@@ -4,7 +4,7 @@ import { closeSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, read
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { execFile } from "./child-process.js";
-import { paneSystemBootId } from "./runtime-pane-boot.js";
+import { WINDOWS_BOOT_TIME, paneSystemBootId, windowsBootTicks } from "./runtime-pane-boot.js";
 import { nativeCliEnvironment } from "./windows-cli-worker.js";
 
 export const RUNTIME_INSTALL_LOCK = ".agend-runtime-install.lock";
@@ -30,11 +30,12 @@ export async function observeRuntimeProcess(pid: number): Promise<RuntimeProcess
     return { state: (error as NodeJS.ErrnoException).code === "ESRCH" ? "gone" : "unknown" };
   }
   try {
-    const script = `$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; $p=Get-Process -Id ${pid} -ErrorAction Stop; $o=Get-CimInstance Win32_OperatingSystem -ErrorAction Stop; [Console]::Write((@{birth=[string]$p.StartTime.ToUniversalTime().Ticks;boot=[string]$o.LastBootUpTime.ToUniversalTime().Ticks}|ConvertTo-Json -Compress))`;
+    // No cmdlet, not even ConvertTo-Json: see WINDOWS_BOOT_TIME. The start time comes from the same .NET property that Get-Process shows, to the last tick.
+    const script = `$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; $p=[Diagnostics.Process]::GetProcessById(${pid}); [Console]::Write([string]$p.StartTime.ToUniversalTime().Ticks + ' ' + ${WINDOWS_BOOT_TIME})`;
     const result = await promisify(execFile)(join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
       ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")],
       { timeout: 10_000, maxBuffer: 4096, windowsHide: true, env: nativeCliEnvironment() });
-    const value = JSON.parse(result.stdout.trim()), candidate = { pid, birth: value.birth, boot: paneSystemBootId(value.boot) };
+    const [birth = "", boot = ""] = result.stdout.trim().split(" "), candidate = { pid, birth, boot: paneSystemBootId(windowsBootTicks(boot)) };
     return proof(candidate) ? { state: "alive", proof: candidate } : { state: "unknown" };
   } catch { return { state: "unknown" }; }
 }
