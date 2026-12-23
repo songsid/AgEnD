@@ -91,7 +91,7 @@ describe("M-4806 the external-agent (Orca) card on My AI apps", () => {
     const pg = await hub({ externalAgents: true });
     const install = "npm install -g @songsid/agendhub-bridge@next", at = "--hub https://hub.example.com";
     const texts = () => [...card(pg).querySelectorAll(".hub-bridge-steps > li")].map((li: any) => (li.querySelector(":scope > span") ?? li.querySelector("span") ?? li).textContent);
-    expect([...card(pg).querySelectorAll("option")].map((o: any) => [o.getAttribute("value"), o.textContent])).toEqual([["chat", "Orca chat"], ["terminal", "Orca terminal"], ["herdr", "herdr"]]);
+    expect([...card(pg).querySelectorAll("option")].map((o: any) => [o.value, o.textContent])).toEqual([["chat", "Orca chat"], ["terminal", "Orca terminal"], ["herdr", "herdr"]]);
     expect(shownLines(pg), "Orca chat first").toEqual([install, "orca-ide agent list --json", `agendhub-bridge login ${at} --agent "Helper=orca_session_id:<id>"`, `agendhub-bridge run ${at}`]);
     expect(card(pg).querySelectorAll(".hub-bridge-windows")).toHaveLength(1); expect(card(pg).textContent).not.toContain("orchestration");
     await pick(pg, "terminal");
