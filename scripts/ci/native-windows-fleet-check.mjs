@@ -8,6 +8,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFile
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { installerRunsToItsEnd, lookIsQuickAndTheSame, recordUnhiddenStarts, theWatchSeesAWindow, watchConsoleWindows } from "./windows-process-checks.mjs";
 
 const cli = resolve("dist/cli.js"), port = 19381, base = `http://127.0.0.1:${port}`;
 const out = resolve(process.env.OUT ?? "native-windows-check");
@@ -42,8 +43,8 @@ const appScript = html => /src="(\/assets\/(?:v-[^"\/]+\/)?app\.js)"/.exec(html)
 const live = new Set(), logs = new Map(), secrets = new Set();
 const hide = secret => { if (secret?.length >= 8) secrets.add(secret); return secret; };
 const scrub = text => { token(); return [...secrets].reduce((clean, secret) => clean.replaceAll(secret, "[removed]"), text); };
-function run(name, args, nodeArgs = [], childEnv = env) {
-  const child = spawn(process.execPath, [...nodeArgs, cli, ...args], { env: childEnv, cwd: scratch, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+function run(name, args, nodeArgs = [], childEnv = env, options = {}) {
+  const child = spawn(process.execPath, [...nodeArgs, cli, ...args], { env: childEnv, cwd: scratch, stdio: ["ignore", "pipe", "pipe"], windowsHide: true, ...options });
   let text = "";
   logs.set(name, () => text);
   for (const stream of [child.stdout, child.stderr]) stream.on("data", d => { text += d; });
@@ -133,39 +134,46 @@ function standInCodex() {
 async function agentAnswers() {
   const { own, npm } = standInCodex();
   writeFileSync(join(home, "fleet.yaml"), `health_port: ${port}\ndefaults: {}\nruntimes:\n  windows_cli: true\ninstances: {}\n`, { mode: 0o600 });
-  fleet = run("start-5", ["fleet", "start"], [], own); await ready(fleet);
-  const { cookie, csrf } = await signIn();
-  const call = async (method, path, body, ms = 60_000) => {
-    const answer = await ask(path, { method, headers: { Cookie: cookie, ...(body ? { Origin: base, "X-Agend-CSRF": csrf, "Content-Type": "application/json" } : {}) },
-      ...(body ? { body: JSON.stringify(body) } : {}), signal: AbortSignal.timeout(Math.max(1, ms)) });
-    const value = await answer.json().catch(() => ({}));
-    must(answer.ok, `${method} ${path.replace(/[0-9a-f-]{36}/g, "<id>")}: ${answer.status} ${scrub(String(value.error ?? "")).slice(0, 200)}`);
-    return value;
-  };
-  const { clis } = await call("POST", "/ui/windows-cli/probe", { force: true }), found = clis.find(cli => cli.id === "codex");
-  must(clis.every(cli => cli.id === "codex" || !cli.path), "it found another AI CLI on this computer");
-  const real = path => { try { return realpathSync.native(path).toLowerCase(); } catch { return null; } };
-  // Both sides are resolved, and a path that cannot be resolved is no match: two failures must not count as "the same".
-  const foundReal = found?.path ? real(found.path) : null;
-  must(foundReal !== null && foundReal === real(join(npm, "codex.cmd")), "it found another Codex, not the stand-in");
-  must(found.runnable, `the stand-in is not usable: ${found.reason}`);
-  const { name } = await call("POST", "/ui/windows-cli/agents", { name: "Check agent", cli: "codex", sandbox: "read-only" });
-  const at = `/ui/instances/${encodeURIComponent(name)}`;
-  const say = async expected => {
-    const requestId = randomUUID(), marker = `marker-${randomBytes(4).toString("hex")}`;
-    const until = Date.now() + 60_000, left = () => until - Date.now();   // one limit for sending and answering
-    await call("POST", `${at}/messages`, { requestId, prompt: `Please answer with ${marker}.` }, left());
-    for (;;) {
-      const { agent } = await call("GET", at, undefined, left()), turn = agent.turns.find(t => t.id === requestId);
-      must(left() > 0, `no answer within 60 s (turn ${turn?.status ?? "not started"})`);
-      if (turn?.finishedAt) { must(turn.status === "completed" && turn.output.includes(`${expected} ${marker}`), `turn ${turn.status}: ${scrub(String(turn.error ?? turn.output)).slice(0, 300)}`); return agent.threadId; }
-      await sleep(250);
-    }
-  };
-  const first = await say("new conversation"), second = await say("same conversation");
-  must(first && first === second, "the second message did not continue the first conversation");
+  // Detached, as the desktop app starts it: then AgEnD has no console a child could share, and a child that is not told to hide opens a window (S-480).
+  const watch = await watchConsoleWindows(scratch, "watch-agent"), starts = recordUnhiddenStarts(scratch); let windows;
+  try {
+    fleet = run("start-5", ["fleet", "start"], ["--import", pathToFileURL(starts.module).href], own, { detached: true }); await ready(fleet);
+    const { cookie, csrf } = await signIn();
+    const call = async (method, path, body, ms = 60_000) => {
+      const answer = await ask(path, { method, headers: { Cookie: cookie, ...(body ? { Origin: base, "X-Agend-CSRF": csrf, "Content-Type": "application/json" } : {}) },
+        ...(body ? { body: JSON.stringify(body) } : {}), signal: AbortSignal.timeout(Math.max(1, ms)) });
+      const value = await answer.json().catch(() => ({}));
+      must(answer.ok, `${method} ${path.replace(/[0-9a-f-]{36}/g, "<id>")}: ${answer.status} ${scrub(String(value.error ?? "")).slice(0, 200)}`);
+      return value;
+    };
+    const { clis } = await call("POST", "/ui/windows-cli/probe", { force: true }), found = clis.find(cli => cli.id === "codex");
+    must(clis.every(cli => cli.id === "codex" || !cli.path), "it found another AI CLI on this computer");
+    const real = path => { try { return realpathSync.native(path).toLowerCase(); } catch { return null; } };
+    // Both sides are resolved, and a path that cannot be resolved is no match: two failures must not count as "the same".
+    const foundReal = found?.path ? real(found.path) : null;
+    must(foundReal !== null && foundReal === real(join(npm, "codex.cmd")), "it found another Codex, not the stand-in");
+    must(found.runnable, `the stand-in is not usable: ${found.reason}`);
+    const { name } = await call("POST", "/ui/windows-cli/agents", { name: "Check agent", cli: "codex", sandbox: "read-only" });
+    const at = `/ui/instances/${encodeURIComponent(name)}`;
+    const say = async expected => {
+      const requestId = randomUUID(), marker = `marker-${randomBytes(4).toString("hex")}`;
+      const until = Date.now() + 60_000, left = () => until - Date.now();   // one limit for sending and answering
+      await call("POST", `${at}/messages`, { requestId, prompt: `Please answer with ${marker}.` }, left());
+      for (;;) {
+        const { agent } = await call("GET", at, undefined, left()), turn = agent.turns.find(t => t.id === requestId);
+        must(left() > 0, `no answer within 60 s (turn ${turn?.status ?? "not started"})`);
+        if (turn?.finishedAt) { must(turn.status === "completed" && turn.output.includes(`${expected} ${marker}`), `turn ${turn.status}: ${scrub(String(turn.error ?? turn.output)).slice(0, 300)}`); return agent.threadId; }
+        await sleep(250);
+      }
+    };
+    const first = await say("new conversation"), second = await say("same conversation");
+    must(first && first === second, "the second message did not continue the first conversation");
+    await call("POST", "/ui/windows-cli/probe", { force: true });   // "Detect again", with the agent there
+  } finally { windows = await watch.stop(); }
+  const unhidden = starts.read();
+  must(windows.length === 0 && unhidden.length === 0, `a person would have seen: ${windows.join("; ") || "no window"}; started without hiding its console: ${unhidden.join("; ") || "nothing"}`);
   await stopCleanly("stop-4", own);
-  return "found, created, answered twice in one conversation";
+  return "found, created, answered twice in one conversation; no window appeared from the start to the second detection";
 }
 
 let fleet;
@@ -182,6 +190,8 @@ try {
     return [time("start only", ["-NoProfile", "-NonInteractive", "-Command", "'node'"]), time("wmi, as the fleet asks", windowsCommandLineArgs(process.pid)),
       time("Get-CimInstance", cim), time("wmi again", windowsCommandLineArgs(process.pid))].join("; ");
   });
+  if (process.platform === "win32") await step("AgEnD's look at a process is quick and gives the old values", lookIsQuickAndTheSame);
+  if (process.platform === "win32") await step("AgEnD's own installer runs to its end", () => installerRunsToItsEnd(scratch));
   await step("an empty fleet starts", async () => { fleet = run("start-1", ["fleet", "start"]); return ready(fleet); });
   // S-444: the fleet shows a program on this computer who it is. The asker has only this folder's files and the port.
   await step("the fleet proves who it is", async () => {
@@ -235,6 +245,7 @@ try {
     must(stoppedFirst(fleet.text()), "the start finished before the stop, so this proves nothing");
     return "stopped while held before its web port opened";
   });
+  if (process.platform === "win32") await step("the window watch sees a window when there is one", () => theWatchSeesAWindow(scratch));
   if (process.platform === "win32") await step("an agent answers through the exec adapter, with a stand-in Codex", agentAnswers);
 } catch { process.exitCode = 1; } finally {
   for (const child of live) child.kill("SIGKILL");

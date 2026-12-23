@@ -269,7 +269,7 @@ export class WindowsCliBridge {
     if (!authorized()) throw new Error("Authorization expired before the Windows operation started");
     this.admit?.();                                  // no await between this and spawn
     return new Promise((resolve, reject) => {
-      const child = spawn(transport.executable, transport.args, { stdio: ["pipe", "pipe", "pipe"], ...(transport.cwd ? { cwd: transport.cwd } : {}) });
+      const child = spawn(transport.executable, transport.args, { stdio: ["pipe", "pipe", "pipe"], windowsHide: true, ...(transport.cwd ? { cwd: transport.cwd } : {}) });
       this.physicalWorkers.add(child); child.once("close", () => this.physicalWorkers.delete(child));
       let text = "", settled = false;
       const timer = setTimeout(() => { child.kill(); finish(new Error(`Windows CLI ${request.op} timed out`)); }, timeoutMs);
@@ -368,7 +368,7 @@ export class WindowsCliBridge {
       if (!authorized()) throw new Error("Web authorization expired before the Windows task started");
       this.admit?.();                                // no await between this and spawn (the executor runs at once)
       await new Promise<void>((resolve) => {
-        const child = this.child = spawn(transport.executable, transport.args, { stdio: ["pipe", "pipe", "pipe"], ...(transport.cwd ? { cwd: transport.cwd } : {}) });
+        const child = this.child = spawn(transport.executable, transport.args, { stdio: ["pipe", "pipe", "pipe"], windowsHide: true, ...(transport.cwd ? { cwd: transport.cwd } : {}) });
         this.physicalWorkers.add(child); child.once("close", () => this.physicalWorkers.delete(child));
         let wire = "", provider = "", stderr = "", received = 0, finished = false, turnCompleted = false, mainStarted = false;
         const fail = (message: string): void => { if (options.personal) delete task.answer; task.error = message.slice(0,8192); if (task.status !== "cancelling") task.status = "failed"; };
