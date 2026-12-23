@@ -4783,16 +4783,30 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     });
   }
   /**
-   * Where a person can sign `backend` in on this host, for the "not signed in" message of an ACP instance (toast and Log). The dashboard's
-   * Accounts page when it can connect that CLI here (its row's `signIn`: for agy this needs the CLI's version read, which a host that blocks
-   * `unshare` cannot do); otherwise what alpha offers on every host: a terminal-mode agent's View tab, or /login in a chat channel.
+   * Where a person can sign `backend` in on this host, for the "not signed in" message of an ACP instance (toast and Log).
+   * Follows #5809: name only sign-in paths that work for that CLI, using its UI product heading and Connect or Reconnect on the
+   * default account in Settings → AI accounts & keys (usable accounts show Reconnect even when ACP just rejected the login).
    */
   signInHint(backend: string, label: string): string {
     let dashboard = false;
     try { dashboard = this.backendSignInTargets().some(t => t.backend === backend && !t.profile && t.signIn); } catch { dashboard = false; }
-    return dashboard
-      ? `Connect it in Settings → AI accounts & keys (Connect, next to ${label}), then restart the instance.`
-      : `The dashboard cannot connect ${label} on this host. Sign in from a terminal instead: open the View tab of a terminal-mode (tmux) agent that runs ${label} and sign in there, or send /login in a chat channel; then restart the instance.`;
+    const product = hostFacts(backend, "usage")?.name ?? label;
+    if (dashboard) {
+      return `Press Connect or Reconnect on the default ${product} account in Settings → AI accounts & keys, then restart the instance.`;
+    }
+    const flow = LOGIN_FLOWS[backend];
+    const chatSignsIn = !!flow && flow.remoteLogin !== "unsupported";
+    const structured = chatSignsIn ? null : hostFacts(backend, "structuredSignIn");
+    const cmd = flow?.command ?? label;
+    if (structured) {
+      const binary = hostFacts(backend, "install")?.binary ?? label;
+      const min = structured.minVersion ? ` to ${structured.minVersion} or newer` : "";
+      return `If the default ${product} account in Settings → AI accounts & keys has a Connect or Reconnect button, press it. If not, update ${binary}${min}, or sign in on the host with \`${cmd}\`, then restart the instance.`;
+    }
+    if (chatSignsIn) {
+      return `The dashboard cannot connect ${product} on this host. Sign in with \`/login ${backend}\` in a chat channel, or from a terminal (open the View tab of a terminal-mode (tmux) agent that runs ${label}, or run \`${cmd}\` on the host), then restart the instance.`;
+    }
+    return `The dashboard cannot connect ${product} on this host. Sign in on the host with \`${cmd}\`, then restart the instance.`;
   }
 
   nativePanePinnedSession(name:string):string|null{

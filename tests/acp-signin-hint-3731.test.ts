@@ -1,6 +1,8 @@
 /**
- * #3731: an ACP instance whose CLI is not signed in says where to sign in on THIS host: Settings → AI accounts & keys when the dashboard can
- * connect that CLI here (its sign-in row says so), otherwise a terminal-mode agent's View tab or /login in a chat channel.
+ * #3731: an ACP instance whose CLI is not signed in says where to sign in on THIS host:
+ * - Settings → AI accounts & keys (Connect or Reconnect on the default account under the UI product heading) when the dashboard can sign it in;
+ * - for Antigravity when the dashboard button is unavailable or probe fails: update agy or sign in on the host with `agy`, never `/login` (chat declines it);
+ * - for Grok when the dashboard cannot connect it: chat `/login grok` (supported by LOGIN_FLOWS) or a terminal / `grok login` on the host.
  */
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -17,26 +19,55 @@ const fleet = (targets: unknown) => {
   return fm;
 };
 
-describe("FleetManager.signInHint", () => {
-  it("points to Settings → AI accounts & keys when the dashboard can connect that CLI", () => {
-    const fm = fleet([{ backend: "antigravity", state: "not_signed_in", signIn: true }, { backend: "grok", state: "not_signed_in", signIn: true }]);
-    expect(fm.signInHint("antigravity", "agy")).toBe("Connect it in Settings → AI accounts & keys (Connect, next to agy), then restart the instance.");
-    expect(fm.signInHint("grok", "grok")).toContain("Settings → AI accounts & keys (Connect, next to grok)");
+describe("FleetManager.signInHint — Antigravity (agy)", () => {
+  it.each(["not_signed_in", "usable"] as const)("points to Connect or Reconnect on the default Antigravity account in Settings → AI accounts & keys when state is %s and signIn is true", (state) => {
+    const fm = fleet([{ backend: "antigravity", state, signIn: true }]);
+    const hint = fm.signInHint("antigravity", "agy");
+    expect(hint).toBe("Press Connect or Reconnect on the default Antigravity account in Settings → AI accounts & keys, then restart the instance.");
+    expect(hint).not.toContain("next to agy");
+    expect(hint).not.toContain("/login");
   });
 
-  it("when it cannot (version unreadable, button off), points to a terminal-mode agent's View tab or /login", () => {
-    const fm = fleet([{ backend: "antigravity", state: "not_signed_in", signIn: false, hostCommand: "agy" }, { backend: "grok", state: "usable", signIn: false }]);
-    for (const [backend, label] of [["antigravity", "agy"], ["grok", "grok"]]) {
-      const hint = fm.signInHint(backend, label);
-      expect(hint).toContain(`The dashboard cannot connect ${label} on this host`);
-      expect(hint).toMatch(/View tab of a terminal-mode \(tmux\) agent that runs .* and sign in there, or send \/login in a chat channel/);
-      expect(hint).not.toContain("Settings → AI accounts & keys");
+  it("when signIn is false, the probe fails, the list is empty, or only a named account has signIn: guides to Connect/Reconnect if shown, else update agy or run `agy` on the host — never `/login`", () => {
+    const cases: unknown[] = [
+      [{ backend: "antigravity", state: "not_signed_in", signIn: false, hostCommand: "agy" }],
+      [{ backend: "antigravity", state: "usable", signIn: false }],
+      [],
+      [{ backend: "antigravity", profile: "work", state: "usable", signIn: true }],
+      new Error("probe failed"),
+    ];
+    for (const targets of cases) {
+      const hint = fleet(targets).signInHint("antigravity", "agy");
+      expect(hint).toContain("default Antigravity account in Settings → AI accounts & keys");
+      expect(hint).toContain("Connect or Reconnect");
+      expect(hint).toContain("update agy to 1.5.0 or newer");
+      expect(hint).toContain("sign in on the host with `agy`");
+      expect(hint).not.toContain("/login");
+      expect(hint).not.toContain("next to agy");
     }
   });
+});
 
-  it("a CLI the list does not know, a named-account row only, or a list that cannot be read: the terminal / /login advice", () => {
-    expect(fleet([]).signInHint("grok", "grok")).toContain("The dashboard cannot connect grok");
-    expect(fleet([{ backend: "grok", profile: "work", state: "usable", signIn: true }]).signInHint("grok", "grok")).toContain("The dashboard cannot connect grok");
-    expect(fleet(new Error("probe failed")).signInHint("grok", "grok")).toContain("The dashboard cannot connect grok");
+describe("FleetManager.signInHint — Grok (grok)", () => {
+  it.each(["not_signed_in", "usable"] as const)("points to Connect or Reconnect on the default Grok account in Settings → AI accounts & keys when state is %s and signIn is true", (state) => {
+    const fm = fleet([{ backend: "grok", state, signIn: true }]);
+    const hint = fm.signInHint("grok", "grok");
+    expect(hint).toBe("Press Connect or Reconnect on the default Grok account in Settings → AI accounts & keys, then restart the instance.");
+  });
+
+  it("when signIn is false, the probe fails, the list is empty, or only a named account has signIn: offers `/login grok` and terminal / host `grok login`", () => {
+    const cases: unknown[] = [
+      [{ backend: "grok", state: "usable", signIn: false }],
+      [],
+      [{ backend: "grok", profile: "work", state: "usable", signIn: true }],
+      new Error("probe failed"),
+    ];
+    for (const targets of cases) {
+      const hint = fleet(targets).signInHint("grok", "grok");
+      expect(hint).toContain("The dashboard cannot connect Grok on this host");
+      expect(hint).toContain("`/login grok`");
+      expect(hint).toContain("`grok login`");
+      expect(hint).not.toContain("Settings → AI accounts & keys");
+    }
   });
 });
