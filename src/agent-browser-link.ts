@@ -162,10 +162,14 @@ export const AGENT_BROWSER_CONTEXT_NOT_STARTED_BY_APP = "The person turned your 
  *   - AgEnD was started by the app (the variable names a usable program): the fixed sentence, always; and the browser
  *     when the app's file is there and is what the app writes
  *   - it was not, and a file is there: the other sentence, and no browser
+ *   - the agent's work folder is or contains the folder these files are kept in: nothing at all
  */
 export function agentBrowserForMessage(input: { home: string | undefined; name: string; agent: { cli: string; sandbox: string; machineId?: string | undefined; cwd: string }; env: Readonly<Record<string, string | undefined>> },
   deps: { read?: (path: string) => string; isFile?: (path: string) => boolean } = {}): { context?: string; browser?: NativeBrowserRequest } {
   if (!input.home || !agentMayHaveBrowser(input.agent) || !validAgentBrowserName(input.name)) return {};
+  // An agent that can write where these files are kept could write its own "on" file: its work folder must not be,
+  // or contain, that folder (AgEnD's own home as a work folder, for one). Such an agent gets no browser.
+  if (insideFolder(input.agent.cwd, join(input.home, AGENT_BROWSER_DIR))) return {};
   const cli = agentBrowserCli(input.env, input.agent.cwd, deps.isFile);
   const file = readAgentBrowserFile(input.home, input.name, deps.read);
   if (cli === null) return file === "off" ? {} : { context: AGENT_BROWSER_CONTEXT_NOT_STARTED_BY_APP };

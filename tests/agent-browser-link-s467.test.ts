@@ -184,6 +184,14 @@ describe("S-467: which agents, and what a message gets", () => {
     expect(agentBrowserForMessage({ home, name: "../scout", agent, env: started }, { read: withFile(GOOD), isFile })).toEqual({});
   });
 
+  it("an agent whose work folder is, or contains, the folder these files are kept in gets no browser: it could write its own file", () => {
+    for (const cwd of [home, "C:\\Users\\ann", "C:\\", `${home}\\agent-browsers`, "c:\\users\\ANN\\.agend"])
+      expect(agentBrowserForMessage({ home, name: "scout", agent: { ...agent, cwd }, env: started }, { read: withFile(GOOD), isFile }), cwd).toEqual({});
+    // A work folder inside AgEnD's home but beside that folder is fine: the default work folder is one.
+    expect(agentBrowserForMessage({ home, name: "scout", agent: { ...agent, cwd: `${home}\\workspaces\\scout` }, env: started }, { read: withFile(GOOD), isFile }).browser).toBeDefined();
+    expect(agentBrowserForMessage({ home, name: "scout", agent: { ...agent, cwd: `${home}\\agent-browsers-notes` }, env: started }, { read: withFile(GOOD), isFile }).browser).toBeDefined();
+  });
+
   it("an AgEnD that the app did not start: no browser; with a file there the agent is told why, without one nothing changes", () => {
     expect(agentBrowserForMessage({ home, name: "scout", agent, env: {} }, { read: withFile(GOOD), isFile })).toEqual({ context: AGENT_BROWSER_CONTEXT_NOT_STARTED_BY_APP });
     expect(agentBrowserForMessage({ home, name: "scout", agent, env: {} }, { read: withFile(null), isFile })).toEqual({});
