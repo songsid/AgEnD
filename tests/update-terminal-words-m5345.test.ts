@@ -1,19 +1,16 @@
 /**
  * M-5345: `agend update` and Go back speak the Fleet's language in the terminal; the update's own record and the lines a
- * program reads back stay in English. The CLI runs here only as far as a refusal: a scratch home, nothing installed.
+ * program reads back stay in English. No updater is started here.
  */
-import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { readBackLine, setLocale, tForLocale } from "../src/locale.js";
+import { readBackLine, setLocale, t, tForLocale } from "../src/locale.js";
 import { updateFixHint } from "../src/update-launch.js";
 import { refreshServiceDefinition } from "../src/update-hands.js";
 import { goBackWords, phase2Words, type GoBackRunResult, type Phase2Result } from "../src/update-phase2.js";
 
-const dirs: string[] = [];
-afterEach(() => { setLocale("en"); for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
+afterEach(() => setLocale("en"));
 const cli = readFileSync(join(process.cwd(), "src", "cli.ts"), "utf8");
 
 const attempt = { id: "x" } as never;
@@ -76,18 +73,15 @@ describe("M-5345: the lines in between", () => {
 });
 
 describe("M-5345: the command", () => {
-  function goBack(id: string, locale: string, env: Record<string, string> = {}) {
-    const dir = mkdtempSync(join(tmpdir(), "agend-m5345-")); dirs.push(dir);
-    writeFileSync(join(dir, "fleet.yaml"), `defaults:\n  locale: ${locale}\ninstances: {}\n`);
-    return spawnSync(process.execPath, ["--require", join(process.cwd(), "tests/helpers/health-process-stub.cjs"), "--import", "tsx", "src/cli.ts", "update", "--go-back", id, "--yes"], {
-      cwd: process.cwd(), encoding: "utf8", timeout: 20_000, env: { ...process.env, AGEND_HOME: dir, HOME: dir, NOTIFY_SOCKET: "", AGEND_UPDATE_TX: "1", ...env } });
-  }
-
+  // Not started here: AgEnD refuses `agend update` from a test runner, and that guard stays on for a test of words.
   it("a Go back with an id that is none is refused in the Fleet's language", () => {
-    const zh = goBack("nope", "zh-TW"), en = goBack("nope", "en");
-    expect([zh.status, zh.stderr.trim()]).toEqual([1, "✗ 沒有退回，版本維持不變。原因：這不是更新的 ID"]);
-    expect([en.status, en.stderr.trim()]).toEqual([1, "✗ Not gone back: that isn't an update's id. Nothing was changed."]);
-  }, 45_000);
+    expect(cli).toMatch(/\.test\(committedId\)\) \{ refuseGoBack\(t\("update\.terminal\.why\.id"\)\); return; \}/);
+    expect(cli).toMatch(/function refuseGoBack\(why: string\): void \{\s*console\.error\(`  ✗ \$\{t\("update\.terminal\.notBack", why\)\}`\);\s*process\.exitCode = 1;/);
+    const words = () => t("update.terminal.notBack", t("update.terminal.why.id"));
+    expect(words()).toBe("Not gone back: that isn't an update's id. Nothing was changed.");
+    setLocale("zh-TW");
+    expect(words()).toBe("沒有退回，版本維持不變。原因：這不是更新的 ID");
+  });
 
   it("the record of a failed update is the English one, never the terminal's lines", () => {
     expect(cli).toContain('updateRecordOutcome(words.exitCode ? "failed" : "complete", words.record !== null ? { error: words.record }');
