@@ -43,8 +43,14 @@ fn main() {
             let report = PathBuf::from(needed("COMPARE_REPORT")?);
             let profile = PathBuf::from(needed("COMPARE_PROFILE")?);
             let origin: tauri::Url = format!("http://127.0.0.1:{port}").parse()?;
-            let mut page = origin.join("/signin")?;
-            page.set_fragment(Some(&format!("code={}", sign_in_code(&home, port)?)));
+            // With "no", the session saved in the profile must do: a lost one shows the sign-in page, and the start never counts as ready.
+            let page = if std::env::var("COMPARE_SIGNIN").as_deref() == Ok("no") {
+                origin.join("/ui")?
+            } else {
+                let mut signin = origin.join("/signin")?;
+                signin.set_fragment(Some(&format!("code={}", sign_in_code(&home, port)?)));
+                signin
+            };
             WebviewWindowBuilder::new(app, "main", WebviewUrl::External(page))
                 .title("AgEnD")
                 .inner_size(960.0, 620.0)   // fits the test machine's 1024x768 screen: a larger window is cut, by each shell in its own way

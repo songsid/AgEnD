@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { cleaner, cleanValue, keepResults } from "./keep.mjs";
-import { confirmRoot, median, namesProfile, pageProblem, processTree, sampleProblem, shellProcesses, sizeOf, stopShell, summary } from "./measure.mjs";
+import { closeShell, confirmRoot, median, namesProfile, pageProblem, processTree, sampleProblem, shellProcesses, sizeOf, stopShell, summary } from "./measure.mjs";
 
 const row = (pid, parent, started = String(pid)) => ({ pid, parent, started });
 test("the tree holds the shell and everything below it, and nothing else", () => {
@@ -108,4 +108,17 @@ test("stopping: the shell itself is not killed either when the list alone used u
   const killed = [], slowList = () => { const begin = Date.now(); while (Date.now() - begin < 600); return [mem(10, 1, "shell.exe", "5")]; };
   await assert.rejects(stopShell(fakeRun({}), { processes: slowList, kill: pid => killed.push(pid) }, 500), /its own process still runs/);
   assert.deepEqual(killed, []);
+});
+test("closing: the shell and its browser must end by themselves, normally and in time", { timeout: 30_000 }, async () => {
+  const asked = [], browser = mem(12, 11, `w.exe --user-data-dir=${PROFILE}`);
+  let looks = 0; const good = fakeRun({});
+  await closeShell(good, { processes: () => (looks++ < 1 ? [browser] : []), close: pid => { asked.push(pid); good.ended = 0; } }, 5000);
+  assert.deepEqual(asked, [10]); assert.equal(looks, 2);             // it waited for the browser too
+  await assert.rejects(closeShell(fakeRun({}), { processes: () => [], close() {} }, 1200), /did not close by itself/);
+  const stays = fakeRun({}); await assert.rejects(closeShell(stays, { processes: () => [browser], close: () => { stays.ended = 0; } }, 1200), /did not close by itself/);
+  const crash = fakeRun({}); await assert.rejects(closeShell(crash, { processes: () => [], close: () => { crash.ended = 3; } }, 5000), /did not end normally/);
+  await assert.rejects(closeShell(fakeRun({ ended: 1 }), { processes: () => [], close() { assert.fail("asked a shell that is gone"); } }), /ended before/);
+});
+test("page sizes are compared across both series", () => {
+  assert.match(pageProblem({ first: [{ page: "960x620@1" }], again: [{ page: "960x620@1.25" }] }), /different sizes/);
 });

@@ -22,11 +22,12 @@ const signInCode = () => new Promise((resolve, reject) => {
 app.on("window-all-closed", () => app.quit());
 app.whenReady().then(async () => {
   Menu.setApplicationMenu(null);   // before the window: hiding the menu later leaves its height to the page
-  const code = await signInCode();
+  // With "no", the session saved in the profile must do: a lost one shows the sign-in page, and the start never counts as ready.
+  const page = process.env.COMPARE_SIGNIN === "no" ? "/ui" : `/signin#code=${encodeURIComponent(await signInCode())}`;
   const window = new BrowserWindow({ width: 960, height: 620, useContentSize: true, title: "AgEnD", webPreferences: { preload: path.join(__dirname, "ready.js"), sandbox: true, contextIsolation: true, nodeIntegration: false } });
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   window.webContents.on("will-navigate", (event, to) => { if (new URL(to).origin !== origin) event.preventDefault(); });
   window.webContents.on("page-title-updated", (_event, title) => { if (title.startsWith("AGEND-READY ")) fs.writeFileSync(report, title); });
   // loadURL's error text holds the whole address, with the code: it is never printed.
-  await window.loadURL(`${origin}/signin#code=${encodeURIComponent(code)}`).catch(() => {});
+  await window.loadURL(origin + page).catch(() => {});
 }).catch(() => { console.error("the comparison shell could not start"); app.exit(1); });

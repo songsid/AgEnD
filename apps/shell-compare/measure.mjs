@@ -93,12 +93,12 @@ export function pageProblem(results) {
 const mib = bytes => Math.round(bytes / 1024 / 1024 * 10) / 10;
 
 /** Starts a shell with a profile and a report file of its own. `ended` is null while it runs. */
-export function startShell(shell, folder, env = process.env) {
+export function startShell(shell, folder, env = process.env, signIn = true) {
   mkdirSync(folder, { recursive: true });
   const report = join(folder, "ready.txt"), profile = join(folder, "profile");
   rmSync(report, { force: true });                 // of an earlier start with the same profile
   const at = Date.now();
-  const child = spawn(shell.exe, shell.args ?? [], { env: { ...env, ...shell.env, COMPARE_REPORT: report, COMPARE_PROFILE: profile }, stdio: "ignore" });
+  const child = spawn(shell.exe, shell.args ?? [], { env: { ...env, ...shell.env, COMPARE_REPORT: report, COMPARE_PROFILE: profile, COMPARE_SIGNIN: signIn ? "yes" : "no" }, stdio: "ignore" });
   const run = { name: shell.name, child, report, profile, at, ended: null, started: null };
   child.once("exit", code => { run.ended = code ?? -1; }); child.once("error", error => { run.ended = error.code ?? "error"; });
   return run;
@@ -146,12 +146,33 @@ export async function stopShell(run, deps = { processes, kill }, ms = 40_000) {
   run.child.unref();
   throw new Error(`${run.name} did not end: ${run.ended === null ? "its own process still runs" : `${left.length} of its processes are left`}`);
 }
+/**
+ * Closes a shell's window as a person does, and waits until the shell and every process with its profile have ended by
+ * themselves: only then has the browser engine surely written its profile. Fails after `ms`; stopShell() then cleans up.
+ */
+export async function closeShell(run, deps = { processes, close }, ms = 30_000) {
+  const until = Date.now() + ms, rest = most => Math.max(1, Math.min(most, until - Date.now()));
+  if (run.ended !== null) throw new Error(`${run.name} ended before its window was closed (${run.ended})`);
+  deps.close(run.child.pid, rest(10_000));
+  while (Date.now() < until) {
+    await sleep(rest(500));
+    if (run.ended !== null && !deps.processes(rest(20_000)).some(row => namesProfile(row.command, run.profile))) {
+      if (run.ended !== 0) throw new Error(`${run.name} did not end normally (${run.ended})`);
+      return;
+    }
+  }
+  throw new Error(`${run.name} did not close by itself`);
+}
+/** taskkill without /F asks the program's windows to close (WM_CLOSE), as the X button does. */
+function close(pid, timeout) {
+  spawnSync(join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe"), ["/PID", String(pid)], { windowsHide: true, stdio: "ignore", timeout });
+}
 function kill(pid, timeout) {
   spawnSync(join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe"), ["/PID", String(pid), "/T", "/F"], { windowsHide: true, stdio: "ignore", timeout });
 }
 
-async function once(shell, folder, idleSeconds) {
-  const run = startShell(shell, folder);
+async function once(shell, folder, idleSeconds, { signIn = true, closeNormally = false } = {}) {
+  const run = startShell(shell, folder, process.env, signIn);
   let result, failure = null;
   try {
     const { startMs, page } = await shellReady(run);
@@ -169,6 +190,7 @@ async function once(shell, folder, idleSeconds) {
     const kind = row => /--type=([\w-]+)/.exec(row.command ?? "")?.[1] ?? "main";
     result = { startMs, page, processes: sample.length, privateMiB: mib(sample.reduce((sum, row) => sum + row.own, 0)), commitMiB: mib(sample.reduce((sum, row) => sum + row.commit, 0)),
       each: sample.map(row => ({ name: row.name, kind: kind(row), privateMiB: mib(row.own), commitMiB: mib(row.commit) })) };
+    if (closeNormally) await closeShell(run);
   } catch (error) { failure = error; }
   try { await stopShell(run); } catch (error) { failure ??= error; }
   if (failure) throw failure;
@@ -195,16 +217,17 @@ async function main() {
       const problem = pageProblem(results);
       if (problem !== null) throw new Error(problem);
     }
-    // The second series: opening the app again, as a person does. One profile per shell is kept; run 0 creates it and is
-    // not part of the median. Only the start counts here; the 10 s let the shell write its profile before it is ended.
+    // The second series: opening the app again, as a person does. One profile per shell is kept, and the window is closed
+    // normally each time. Run 0 creates the profile and signs in; it is not part of the median. The later ones get no
+    // sign-in code and open the dashboard directly, so a session that was lost fails instead of being timed.
     for (let run = 0; run <= runs; run++) {
       const order = shells.map((_, index) => shells[(index + run) % shells.length]);
       for (const shell of order) {
-        const { startMs, page } = await once(shell, join(scratch, `${shell.name}-kept`.replace(/[^\w.-]/g, "_")), 10);
+        const { startMs, page } = await once(shell, join(scratch, `${shell.name}-kept`.replace(/[^\w.-]/g, "_")), 10, { signIn: run === 0, closeNormally: true });
         reopened[shell.name].push({ startMs, page });
         console.log(`${shell.name} reopened ${run}: start ${startMs} ms, page ${page}`);
       }
-      const problem = pageProblem(reopened);
+      const problem = pageProblem({ first: Object.values(results).flat(), again: Object.values(reopened).flat() });
       if (problem !== null) throw new Error(problem);
     }
   } catch (error) { failed = error.message; console.error(`FAIL ${failed}`); process.exitCode = 1; }
