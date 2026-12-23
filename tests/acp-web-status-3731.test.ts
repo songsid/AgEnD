@@ -190,4 +190,11 @@ describe("POST /ui/instances", () => {
     expect(r.json.error).toMatch(/cli_adapter/);
     expect(handleCreate).not.toHaveBeenCalled();
   });
+  it("prepareSettingsEffect also refuses acp on a non-ACP backend before confirmation", async () => {
+    const { prepareSettingsEffect } = await import("../src/settings-effect.js");
+    expect(() => prepareSettingsEffect("POST", "/ui/instances", { topic_name: "c", backend: "claude-code", cli_adapter: "acp" }, { config: { defaults: {}, instances: {} } as never, classic: {} }))
+      .toThrow(/cli_adapter/);
+    expect(() => prepareSettingsEffect("POST", "/ui/instances", { topic_name: "g", backend: "grok", cli_adapter: "acp" }, { config: { defaults: {}, instances: {} } as never, classic: {} }))
+      .not.toThrow();
+  });
 });

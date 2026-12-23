@@ -5,6 +5,7 @@ import { applyUpdatesPatch } from "./update-settings.js";
 import { monitoringConfig, parseMonitoringSettings } from "./host-monitoring-config.js";
 import { clearReportingParent } from "./reporting-lines.js";
 import { addsSecondGeneral, generalNames, isWebOnlyFleetConfig } from "./web-only-fleet.js";
+import { createInstanceAdapterFields } from "./adapters/create-fields.js";
 
 /**
  * #3008 G1 / #3021 review: a change that leaves a fleet with no chat connection with more Generals than one (or than it
@@ -596,6 +597,8 @@ export function prepareSettingsEffect(method: string, path: string, body: unknow
     }
     const name = payload.topic_name ?? (typeof payload.directory === "string" ? basename(payload.directory) : null);
     if (typeof name !== "string" || !name) throw new SettingsConfirmationError(400, "invalid_instance_name");
+    const adapterFields = createInstanceAdapterFields(payload, cfg?.defaults?.backend);
+    if (!adapterFields.ok) throw new SettingsConfirmationError(400, adapterFields.error);
     const draft = { topic_name: name, directory: payload.directory,
       channels: channels.slice(0, 1).map((item, index) => ({ id: item.id ?? item.type ?? `channel-${index}`, type: item.type, group_id: item.group_id })),
       ...Object.fromEntries(Object.entries(payload).filter(([key]) => !["topic_name", "directory"].includes(key))) };
