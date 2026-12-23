@@ -47,6 +47,27 @@ export const HUB_REVOCATION_CATCH_UP_INTERVAL_MS = 5 * 60_000;
 export const HUB_CAPABILITIES = ["identity-v1", "receipts-v1", "reconcile-v1"] as const;
 /** The member hello's capability cap (HUB_CAPABILITIES included). */
 export const HUB_HELLO_MAX = 32;
+/**
+ * M-5430: the hello is full (HUB_HELLO_MAX, which every older Hub enforces), so features added from here on travel on the
+ * connect upgrade instead: a header, as the revocation floor above, which an older Hub ignores and the strict hello never
+ * sees. A Hub names one in its welcome only to a member that sent it, so an older member's bounded welcome is unchanged.
+ * Add a new optional feature HERE, not to the hello lists.
+ */
+export const HUB_HEADER_FEATURES: readonly string[] = Object.freeze([]);
+export const HUB_FEATURES_HEADER = "x-agend-features";
+/** At most this many names, one comma between them. */
+export const HUB_HEADER_FEATURES_MAX = 32;
+/** The names on the header, or none at all when any part of it is malformed. */
+export function parseHubFeaturesHeader(value: unknown): string[] {
+  if (typeof value !== "string" || value.length > 2_048) return [];
+  const names = value.split(",");
+  return names.length <= HUB_HEADER_FEATURES_MAX && names.every(n => /^[a-z0-9][a-z0-9-]{0,62}$/.test(n)) ? [...new Set(names)] : [];
+}
+/** A list the other side could not read, or a name that also rides in the hello or welcome, fails at mount. */
+export function assertHubHeaderFeatures(list: readonly string[], other: readonly string[]): void {
+  if (list.length && parseHubFeaturesHeader(list.join(",")).length !== list.length) throw new Error("Hub header features: a name is malformed or repeated, or there are too many");
+  const both = list.find(n => other.includes(n)); if (both) throw new Error(`Hub header features: ${both} is also in the main list`);
+}
 /** Track C's injectable adapter uses these frames; advertised only when live dispatch is composed (R2). */
 export const HUB_ROOM_ASK_CAPABILITY = "room-ask-v1";
 /** Opted into by the mounted agent room-post adapter, never by an uncomposed member. */

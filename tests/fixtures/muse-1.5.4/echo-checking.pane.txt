@@ -1,0 +1,19 @@
+
+  Muse Code 1.5.4
+
+  Terminal background not detected, so colors assume a dark background. If text is hard to read, open /theme and set
+  Terminal background to light.
+
+
+❯ hello fixture
+
+
+◆ echo: hello fixture
+
+◆ Double checking (4s · esc to interrupt)
+└ Checking that the task is finished · send a message to skip
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  echo · /home/u/work · Launch overrides

@@ -5661,12 +5661,18 @@ export class Daemon extends EventEmitter {
       let scanStartedAt: number | null = null;
       const endScan = () => { if (scanStartedAt !== null) noteSyncWork("daemon.errorMonitorScan", scanStartedAt); scanStartedAt = null; };
       try {
-        const alive = await pollTmux.isWindowAlive();
-        if (stale()) return;
-        if (!alive) return;
+        // M-5413: a tmux pane's screen read says itself that the window is gone. Asking for the list of all windows first
+        // was half of what every agent asked tmux, every 5 seconds.
+        if (!pollTmux.windowGone) {
+          const alive = await pollTmux.isWindowAlive();
+          if (stale()) return;
+          if (!alive) return;
+        }
 
         const captureAt = Date.now();
-        const pane = await pollTmux.capturePane();
+        let pane: string;
+        try { pane = await pollTmux.capturePane(); }
+        catch (err) { if (pollTmux.windowGone?.(err)) return; throw err; }
         // The scan of this pane is synchronous until it answers a dialog (an await) or ends: attributed (#1235).
         scanStartedAt = performance.now();
         if (stale()) return;
