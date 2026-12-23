@@ -16,6 +16,7 @@ import { gatewayRequestContext, isWebRequestCurrent } from "./web-request-contex
  *   DELETE /auth/sessions/<handle>  end one of them
  *   DELETE /auth/sessions           end all of them
  *   POST   /auth/issue-code         X-Agend-Token only — how `agend web --code` asks for a code
+ *   POST   /auth/fleet-identity     {challenge} → {proof} — the fleet shows a program on this computer who it is (S-444)
  *   GET    /auth/device             is this a returning device (#1570) — a boolean, no side effect
  *   POST   /auth/request-code       a returning device asks for a fresh code, sent privately to its owner (#1570)
  *   POST   /auth/device-login        a new device on a web-only fleet asks for an 8-character code to be approved elsewhere (#3061)
@@ -57,6 +58,8 @@ import {
 } from "./web-auth.js";
 import { csrfTokenFor, labelFromUserAgent, sessionIdHash, tokenEpoch, type SessionRecord, type SessionTier, type WebSessionStore } from "./web-session.js";
 import { classifyWebPeer, type WebPeer } from "./authority/web-authority.js";
+import { FLEET_IDENTITY_PATH, fleetIdentityProof, isFleetIdentityChallenge } from "./fleet-identity-proof.js";
+import { processFleetLockRecord } from "./fleet-lock.js";
 import { isWsl } from "./wsl-detect.js";
 import type { GuestLoginCodes, LoginCodeOwner, LoginCodeRecipient, LoginRedeemResult, WebLoginCodes } from "./web-login.js";
 import { buildDeviceCookie, readDeviceCookies, DEVICE_COOKIE, DEVICE_COOKIE_SECURE, type ReturningDevice } from "./web-returning-device.js";
@@ -486,6 +489,48 @@ async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknow
   } catch { return null; }
 }
 
+/**
+ * S-444: whether a request carries any mark of having passed through a proxy. Wider than the shared list in
+ * classifyWebPeer, which names six headers: here every `X-Forwarded-*` counts (a proxy that sets only
+ * `X-Forwarded-Proto` is still a proxy), and the other names proxies and tunnels use for the caller's address.
+ */
+function passedThroughProxy(req: IncomingMessage): boolean {
+  return Object.keys(req.headers).some(name => name.startsWith("x-forwarded-") || name.startsWith("cf-")
+    || ["forwarded", "via", "x-real-ip", "true-client-ip", "x-client-ip", "x-cluster-client-ip", "x-original-forwarded-for", "fly-client-ip"].includes(name));
+}
+
+/**
+ * S-444: a small JSON object from the body, or null. Unlike `readBoundedWebBody` it never closes the connection: a
+ * body above the bound is let go unread, so that the caller can answer it as it answers anything else. (A request
+ * whose socket was destroyed could be told from one to an unknown path, which answers whatever the body's size.)
+ */
+function readSmallJsonObject(req: IncomingMessage, limit: number): Promise<Record<string, unknown> | null> {
+  return new Promise(resolve => {
+    const chunks: Buffer[] = [];
+    let size = 0, settled = false;
+    const settle = (value: Record<string, unknown> | null): void => {
+      if (settled) return;
+      settled = true;
+      req.off("data", onData);
+      req.resume();                               // whatever is left is read and dropped
+      resolve(value);
+    };
+    const onData = (chunk: Buffer): void => {
+      size += chunk.length;
+      if (size > limit) settle(null);
+      else chunks.push(chunk);
+    };
+    req.on("data", onData);
+    req.once("end", () => {
+      try {
+        const parsed: unknown = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+        settle(parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, unknown> : null);
+      } catch { settle(null); }
+    });
+    req.once("error", () => settle(null));
+  });
+}
+
 function isJsonRequest(req: IncomingMessage): boolean {
   return String(req.headers["content-type"] ?? "").toLowerCase().startsWith("application/json");
 }
@@ -841,6 +886,37 @@ export function handleAuthRequest(
       }
       json(res, 503, { error: CODE_REQUEST_REFUSED_MESSAGE });
     }).catch(() => { if (!res.destroyed && !res.headersSent) json(res, 503, { error: CODE_REQUEST_REFUSED_MESSAGE }); });
+    return true;
+  }
+
+  // ── POST /auth/fleet-identity — the fleet shows a program on this computer who it is (S-444) ──
+  // Threat: a look-alike on the fleet's address (after a crash, or a process that got its id) is taken for the fleet
+  // by the desktop app, which would then send it a sign-in or stop the wrong process. The app sends a random
+  // challenge; the answer is an HMAC keyed with the web token over this request's own local port, the challenge and
+  // this process's lock nonce and id (fleet-identity-proof.ts). The asker sends no credential: it does not yet know
+  // whom it is talking to.
+  // Asked on this computer only: a direct loopback peer, a loopback Host, no mark of a proxy (any X-Forwarded-*
+  // header, and the other names in passedThroughProxy), no link, and not from a web page (a browser names its Origin
+  // and Sec-Fetch-Site; the app's request has neither). Every other caller, and a fleet that holds no lock or has no
+  // token, gets exactly what an unknown path under /auth/ gets, whatever the size of its body: the body is read with
+  // a bound and the connection is never closed for it. The answer is the proof and nothing else: no nonce, no id, no
+  // version, no name. It is not logged: the app asks every few seconds.
+  if (path === FLEET_IDENTITY_PATH) {
+    const unknownPath = (): true => { json(res, 404, { error: "not found" }); return true; };
+    const token = ctx.webToken;
+    const lock = processFleetLockRecord();
+    const port = req.socket?.localPort;
+    if (method !== "POST" || gatewayRequestContext(req) || classifyWebPeer(req) !== "loopback" || passedThroughProxy(req)
+      || req.headers.origin !== undefined || req.headers["sec-fetch-site"] !== undefined || !isJsonRequest(req)
+      || !token || !lock || (lock.role ?? "fleet") !== "fleet" || lock.pid !== process.pid || typeof port !== "number") {
+      return unknownPath();
+    }
+    void readSmallJsonObject(req, MAX_LOGIN_BODY).then(body => {
+      if (res.destroyed || res.headersSent) return;
+      const challenge = body?.challenge;
+      if (!body || Object.keys(body).length !== 1 || !isFleetIdentityChallenge(challenge)) { unknownPath(); return; }
+      json(res, 200, { proof: fleetIdentityProof(token, { port, challenge, nonce: lock.nonce, pid: lock.pid }) }, { "Cache-Control": "no-store" });
+    }).catch(() => { if (!res.destroyed && !res.headersSent) unknownPath(); });
     return true;
   }
 
