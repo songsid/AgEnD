@@ -28,6 +28,8 @@ const TITLES = {
   "home-plain": "Trust this folder?",
   "linked-worktree": "Trust this repository?",
   "bare-worktree-inside": "Trust this repository?",
+  "bare-dotgit-worktree-in-home": "Trust this repository and your home folder?",
+  "separate-gitdir-worktree": "Trust every worktree listed in this folder, now or later?",
 } as const;
 const SCREENS = Object.entries(TITLES).flatMap(([name, title]) => (name === "home-plain" ? ["120"] : ["120", "60"]).map(width => [`${name}-${width}`, title] as const));
 
