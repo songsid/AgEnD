@@ -1,6 +1,6 @@
 /**
  * M-4354: the room's member panel says exactly what an @agent reads (the text of up to 30 recent messages since it
- * joined, plus the message being replied to; files only on the message that @mentions it), as roomContext gives it; the hub_room_history tool says it returns
+ * joined, plus the message being replied to; files on the message that @mentions it and, for a reply, on the message being replied to), as roomContext gives it; the hub_room_history tool says it returns
  * text only; the hub and hub-answering skills say the same, including the switch-off refusal.
  */
 import { readFileSync } from "node:fs";
@@ -16,8 +16,8 @@ const value = (lang: "en" | "zh-TW", key: string) => uiDictionaries("src/ui/hub-
 
 describe("M-4354: what an @agent can read, said where people and agents look", () => {
   it("the member panel's 'Who can see this' line, in both languages", () => {
-    expect(value("en", "whoSeesRoom")).toBe("Everyone in the room sees every message and answer. An @agent reads only the text of messages posted since it joined: up to 30 recent ones, plus the message being replied to. Files reach it only when attached to the message that @mentions it.");
-    expect(value("zh-TW", "whoSeesRoom")).toBe("房間裡的每個人都看得到所有訊息與回答。Agent 被 @ 時，只讀得到它加入後的訊息文字：最近 30 則，以及被回覆的那則。檔案要附在 @ 它的那則訊息，才會交給它。");
+    expect(value("en", "whoSeesRoom")).toBe("Everyone in the room sees every message and answer. An @agent reads only the text of messages posted since it joined: up to 30 recent ones, plus the message being replied to. It gets the files attached to the message that @mentions it and, if that message is a reply, the files on the message being replied to.");
+    expect(value("zh-TW", "whoSeesRoom")).toBe("房間裡的每個人都看得到所有訊息與回答。Agent 被 @ 時，只讀得到它加入後的訊息文字：最近 30 則，以及被回覆的那則。它會拿到 @ 它的那則訊息附的檔案。如果那則訊息是回覆，也會拿到被回覆的那則訊息附的檔案。");
   });
   it("what the panel says is what roomContext gives the agent: 30 recent since it joined, plus the message being replied to, text only", () => {
     const db = new Database(":memory:");
@@ -52,7 +52,7 @@ describe("M-4354: what an @agent can read, said where people and agents look", (
   it("the skills say the same: what an @agent reads, the history refusal, and what to do", () => {
     const hub = readFileSync("src/general-knowledge/skills/hub/SKILL.md", "utf8");
     const answering = readFileSync("src/general-knowledge/skills/hub-answering/SKILL.md", "utf8");
-    expect(hub).toContain("An @agent reads only the text of messages posted since it joined the room: up to 30 recent ones, plus the message being replied to. Files reach it only when attached to the message that @mentions it");
+    expect(hub).toContain("An @agent reads only the text of messages posted since it joined the room: up to 30 recent ones, plus the message being replied to. Files reach it when attached to the message that @mentions it. When that message is a person's reply, the files on the message being replied to go with it too");
     expect(hub).toContain(`"${HUB_ROOM_HISTORY_OFF.en}"`);
     expect(answering).toContain('"Not available: room history is off on this Fleet…" (`hub_room_history`)');
     expect(HUB_ROOM_HISTORY_OFF.en.startsWith("Not available: room history is off on this Fleet")).toBe(true);

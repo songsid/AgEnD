@@ -2,6 +2,7 @@ import { HUB_SECRET_CAPABILITY } from "./protocol.js";
 import type { SecretResult, SecretPacket } from "./secret-transfer.js";
 import type { SecretSnapshot } from "./secret-authority.js";
 import { HUB_ROOM_FILE_COUNT_CAPABILITY } from "./room-file-count-model.js";
+import { HUB_ROOM_REPLIED_FILES_CAPABILITY } from "./room-replied-files-model.js";
 import { HUB_QUESTION_WITHDRAW_CAPABILITY } from "./question-withdraw-model.js";
 import { HUB_SHARING_WAIT_CAPABILITY } from "./sharing-wait-model.js";
 import {HUB_ROOM_HISTORY_CAPABILITY} from "./room-history-model.js";
@@ -156,7 +157,7 @@ export class HubMemberClient implements HubMemberTransport {
     if (!this.current() || !this.profile || this.connecting) return;
     this.connecting = true; this.ready = false; this.deferred = []; this.deferredBytes = 0;
     const profile = this.profile, handshake = randomUUID();
-    const offered = [...(this.options.capabilities ?? HUB_OPTIONAL_CAPABILITIES)].filter(c => !this.legacyHello || c !== HUB_FLEET_UPDATE_CAPABILITY && c !== HUB_QUESTION_WITHDRAW_CAPABILITY && c !== HUB_ASKER_NAME_CAPABILITY && c !== HUB_DIRECT_POST_CAPABILITY && c !== HUB_QUESTION_CLOSE_CAPABILITY && c !== HUB_ROOM_ASKER_IDENTITY_CAPABILITY && c !== HUB_WELCOME_WIDE_CAPABILITY && c !== HUB_NO_REPLY_RECEIPT_CAPABILITY && c !== HUB_SHARING_WAIT_CAPABILITY && c !== HUB_PAIRING_NOTICE_REVIEW_CAPABILITY && c !== HUB_ACCESS_NOTICE_CAPABILITY && c !== HUB_RESTART_NOTICE_CAPABILITY && c !== HUB_ROOM_FILE_COUNT_CAPABILITY);
+    const offered = [...(this.options.capabilities ?? HUB_OPTIONAL_CAPABILITIES)].filter(c => !this.legacyHello || c !== HUB_FLEET_UPDATE_CAPABILITY && c !== HUB_QUESTION_WITHDRAW_CAPABILITY && c !== HUB_ASKER_NAME_CAPABILITY && c !== HUB_DIRECT_POST_CAPABILITY && c !== HUB_QUESTION_CLOSE_CAPABILITY && c !== HUB_ROOM_ASKER_IDENTITY_CAPABILITY && c !== HUB_WELCOME_WIDE_CAPABILITY && c !== HUB_NO_REPLY_RECEIPT_CAPABILITY && c !== HUB_SHARING_WAIT_CAPABILITY && c !== HUB_PAIRING_NOTICE_REVIEW_CAPABILITY && c !== HUB_ACCESS_NOTICE_CAPABILITY && c !== HUB_RESTART_NOTICE_CAPABILITY && c !== HUB_ROOM_FILE_COUNT_CAPABILITY && c !== HUB_ROOM_REPLIED_FILES_CAPABILITY);
     if (this.options.secrets && !this.legacyHello && offered.includes("welcome-caps-v1") && offered.length + HUB_CAPABILITIES.length < HUB_HELLO_MAX) offered.push(HUB_SECRET_CAPABILITY);
     const origins = this.options.dial ? this.options.dial() : [profile.hub.memberOrigin];
     if (!origins.length) {                                       // a relocation state that does not verify: fail closed
@@ -352,6 +353,7 @@ export class HubMemberClient implements HubMemberTransport {
       frame.type === "room.ask" && frame.payload.context.some(row => row.fileCount !== undefined)
       || frame.type === "room.history-result" && frame.payload.ok && frame.payload.messages.some(row => row.fileCount !== undefined)
     )) throw new HubProtocolError("incompatible");
+    if (frame.type === "room.ask" && frame.payload.repliedFiles && !view.features.has(HUB_ROOM_REPLIED_FILES_CAPABILITY)) throw new HubProtocolError("incompatible");
     const pending = this.pending.get(frame.requestId);
     if (pending) {
       if (frame.type !== pending.expected) throw new HubProtocolError();

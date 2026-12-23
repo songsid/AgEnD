@@ -18,8 +18,10 @@ import { HUB_LIMITS, HUB_ROOM_ASK_CAPABILITY, HUB_ROOM_BUTTONS_CAPABILITY, roomA
 import type { HubLinkContext } from "../server.js";
 import type { HubAgentState, HubAnswerButtons, HubAttachmentChunk, HubAttachmentRef, HubRoomAsk, HubRoomAnswer, HubRoomAnswerAck, HubTx } from "../types.js";
 import { HubProtocolError, validated } from "../validation.js";
-import { boundedRoomText as trim, roomContext } from "./context.js";
+import { boundedRoomText as trim, roomContext, visibleReplyTarget } from "./context.js";
+import { isButtonPress } from "./buttons.js";
 import { HUB_ROOM_FILE_COUNT_CAPABILITY } from "../room-file-count-model.js";
+import { HUB_ROOM_REPLIED_FILES_CAPABILITY, type HubRoomRepliedFiles } from "../room-replied-files-model.js";
 import { RoomAutomation } from "./automation.js";
 import { RoomContextCursor } from "./context-cursor.js";
 import { HUB_ROOM_CONTEXT_CAPABILITY, roomContextRequestSchema, roomContextInputSchema,
@@ -291,6 +293,28 @@ export class HubRoomAgents {
     const legacy = visible.map(({ fileCount, ...row }) => row);
     return JSON.stringify(legacy) === JSON.stringify(ask.context) ? visible : ask.context;
   }
+  /**
+   * M-5375 (#5824): the files of the one message a person's own question replies to, as they stand now. Only while the asker and
+   * the agent may both see that message, and within one question's limits after its own files. Never for an agent's or an AI
+   * app's post, or one made on someone's behalf; nor for a button press, which would send the agent its own answer's files back.
+   */
+  private repliedFiles(db: DB, d: Delivery): HubRoomRepliedFiles | undefined {
+    const store = this.core.deps.attachments; if (!store || d.on_behalf || d.source_exposure_id) return;
+    const parent = db.prepare("SELECT * FROM hub_room_posts WHERE id=? AND room_id=? AND deleted_at IS NULL").get(d.parent_id, d.room_id) as RoomPostRow | undefined;
+    if (!parent?.reply_to || parent.author_kind !== "person" || roomDeliveryAsker(db, parent, d)?.kind !== "person" || isButtonPress(db, parent)) return;
+    const members = db.prepare("SELECT joined_sequence FROM hub_room_members WHERE room_id=? AND id IN (?,?)")
+      .all(d.room_id, d.asker_member, d.agent_member) as { joined_sequence: number }[];
+    if (members.length !== 2) return;
+    const target = visibleReplyTarget(db, parent, Math.max(...members.map(m => m.joined_sequence)));
+    if (!target) return { unavailable: true };
+    const own = this.postFiles(db, parent.id), files: HubAttachmentRef[] = [], omitted: string[] = [];
+    let count = own.length, bytes = own.reduce((n, f) => n + f.size, 0);
+    for (const f of this.postFiles(db, target.id)) {
+      if (count >= store.limits.files || f.size > store.limits.fileBytes || bytes + f.size > store.limits.messageBytes) { omitted.push(f.name); continue; }
+      files.push(f); count++; bytes += f.size;
+    }
+    return files.length || omitted.length ? { ...(files.length ? { files } : {}), ...(omitted.length ? { omitted } : {}) } : undefined;
+  }
   private sourceValid(db: DB, d: Delivery): boolean {
     if (!d.source_exposure_id) return !!db.prepare("SELECT 1 FROM hub_room_members WHERE id=? AND room_id=? AND kind='person' AND subject=?").get(d.asker_member, d.room_id, d.asker);
     const e = readExposure(db, d.source_exposure_id);
@@ -318,21 +342,38 @@ export class HubRoomAgents {
   async attachmentGet(input: { id: string; offset: number }, link: HubLinkContext): Promise<HubAttachmentChunk> {
     if (!roomFilesNegotiated(link.features)) throw new HubProtocolError("incompatible");
     const store = this.core.deps.attachments; if (!store) throw new HubProtocolError("incompatible");
-    const find = (db: DB) => { const row = store.row(db, input.id);
-      const d = row?.state === "bound" && row.message_id ? db.prepare("SELECT * FROM hub_room_deliveries WHERE parent_id=? AND fleet_id=? AND state IN ('queued','sent') ORDER BY created_at DESC LIMIT 1")
-        .get(row.message_id, link.fleetId) as Delivery | undefined : undefined; return { row, d }; };
-    const found = this.core.atomic(find);
-    if (!found.row || !found.d || found.row.room_id !== found.d.room_id) throw new HubProtocolError("not-found");
-    const permit = await this.permission(found.d, link);
-    if (!link.current()) throw new HubProtocolError("stale");
-    return this.core.atomic((db, tx) => {
-      const { row, d } = find(db);
-      if (!row || !d || d.id !== found.d!.id || !this.valid(db, d) || this.core.now() >= d.expires_at) throw new HubProtocolError("not-found");
-      const chunk = store.chunk(db, row.sha256, input.offset);
-      if (input.offset === 0) this.core.audit(tx, { requestId: randomUUID(), actor: { kind: "member", fleetId: link.fleetId }, action: "file.transfer", result: "allowed",
-        reasonCode: `${row.direction}:${row.size}:${row.mime}:${row.sha256}`, messageId: d.parent_id, roomId: d.room_id, fleetId: link.fleetId, exposureId: d.exposure_id });
-      return { id: row.id, offset: input.offset, total: chunk.total, sha256: row.sha256, data: chunk.data.toString("base64") };
-    }, permit);
+    // The read names a file, not a question, and several open questions may pass on the same one. Each is held to its own permission and
+    // re-checked by its own id after that wait: one that came, went or was refused meanwhile never costs another its file.
+    const asked = this.core.atomic(db => { const row = store.row(db, input.id); return row ? this.passing(db, row, link) : []; });
+    let refused: unknown;
+    for (const d of asked) {
+      try {
+        const permit = await this.permission(d, link);
+        if (!link.current()) throw new HubProtocolError("stale");
+        return this.core.atomic((db, tx) => {
+          const row = store.row(db, input.id);
+          if (!row || !this.passing(db, row, link, d.id).length) throw new HubProtocolError("not-found");
+          const chunk = store.chunk(db, row.sha256, input.offset);
+          // The record names the message the file is on; its request id is the question it was passed on for.
+          if (input.offset === 0) this.core.audit(tx, { requestId: d.id, actor: { kind: "member", fleetId: link.fleetId }, action: "file.transfer", result: "allowed",
+            reasonCode: `${row.direction}:${row.size}:${row.mime}:${row.sha256}`, messageId: row.message_id!, roomId: d.room_id, fleetId: link.fleetId, exposureId: d.exposure_id });
+          return { id: row.id, offset: input.offset, total: chunk.total, sha256: row.sha256, data: chunk.data.toString("base64") };
+        }, permit);
+      } catch (error) { if (!link.current()) throw error; refused ??= error; }
+    }
+    throw refused ?? new HubProtocolError("not-found");
+  }
+  /**
+   * The open questions to this Fleet that pass this file on, as things stand now: those on the post it is attached to, then
+   * (M-5375) those whose post replies to that one, under every rule of `repliedFiles`. With `only`: just that question.
+   */
+  private passing(db: DB, row: { id: string; state: string; room_id: string | null; message_id: string | null }, link: HubLinkContext, only?: string): Delivery[] {
+    if (row.state !== "bound" || !row.message_id) return [];
+    const open = db.prepare(`SELECT d.* FROM hub_room_deliveries d JOIN hub_room_posts p ON p.id=d.parent_id
+      WHERE d.room_id=? AND d.fleet_id=? AND d.state IN ('queued','sent') AND (d.parent_id=? OR p.reply_to=?) AND (? IS NULL OR d.id=?)
+      ORDER BY d.parent_id=? DESC, d.created_at DESC`).all(row.room_id, link.fleetId, row.message_id, row.message_id, only ?? null, only ?? null, row.message_id) as Delivery[];
+    return open.filter(d => this.core.now() < d.expires_at && this.valid(db, d) && (d.parent_id === row.message_id
+      || link.features.has(HUB_ROOM_REPLIED_FILES_CAPABILITY) && this.repliedFiles(db, d)?.files?.some(f => f.id === row.id)));
   }
   private async permission(d: Delivery, link: HubLinkContext, resend = false) {
     // M-5127: a re-send of a delivery this link already took re-checks every permission, but an unchanged "allowed" is not
@@ -459,6 +500,11 @@ export class HubRoomAgents {
           }
           if (link.features.has(HUB_ROOM_FILE_COUNT_CAPABILITY) && ask.context.length && this.core.deps.attachments) {
             ask.context = this.contextFileCounts(db, current, ask);
+          }
+          if (link.features.has(HUB_ROOM_REPLIED_FILES_CAPABILITY) && roomFilesNegotiated(link.features)) {
+            const replied = this.repliedFiles(db, current);
+            // Never at the cost of the question itself: a frame that is already full goes as before.
+            if (replied && Buffer.byteLength(JSON.stringify({ ...ask, repliedFiles: replied })) + 512 <= HUB_LIMITS.frame) ask.repliedFiles = replied;
           }
           return ask;
         }, permit);

@@ -11,6 +11,8 @@ import type {HubRoomAskerStore,RoomAskerAccepted} from "./room-asker-store.js";
 import {HUB_ROOM_ANSWER_STATUS_CAPABILITY} from "../room-answer-status-model.js";
 import {HUB_ROOM_BRIEF_CAPABILITY,roomBriefSchema,formatRoomBrief,type RoomBrief} from "../room-brief-model.js";
 import { HUB_ROOM_FILE_COUNT_CAPABILITY } from "../room-file-count-model.js";
+import { HUB_ROOM_REPLIED_FILES_CAPABILITY, type HubRoomRepliedFiles } from "../room-replied-files-model.js";
+import { attachmentLimits } from "../attachments/limits.js";
 /** Track C / seam2: injectable Fleet adapter. Track R owns the negotiated wire schemas and socket routing. */
 import type Database from "better-sqlite3";
 import {budgetRoomContext} from "./room-context-budget.js";
@@ -169,9 +171,9 @@ export class HubRoomAskAdapter {
   private readonly binding: string;
   private readonly key: Buffer;
   private readonly reactionAcks: RoomReactionAcks;
-  private readonly admitted = new Map<string, { source: RoomAskLink; context: readonly RoomContextRow[] }>();
+  private readonly admitted = new Map<string, { source: RoomAskLink; context: readonly RoomContextRow[]; replied?: HubRoomRepliedFiles }>();
   /** M-4353: asks held for a sharing policy, with the admission the Hub sent them on (only that link may release them). */
-  private readonly policyHeld = new Map<string, { source: RoomAskLink; context: readonly RoomContextRow[] }>();
+  private readonly policyHeld = new Map<string, { source: RoomAskLink; context: readonly RoomContextRow[]; replied?: HubRoomRepliedFiles }>();
   private readonly running = new Map<string, Promise<void>>();
   private readonly sending = new Map<string, { link: RoomAskLink; work: Promise<void> }>();
   private readonly contexts = new WeakMap<RoomAskLink,Set<string>>();
@@ -313,14 +315,20 @@ export class HubRoomAskAdapter {
     // Reconnection can resend a frozen answer, but cannot itself authorize a queued first input.
   }
   /** Synchronous admission only: callers must not await agent work on the socket's control/ACK queue. */
-  accept(input: RoomAsk & {askerIdentity?:HubRoomAskerIdentity}, source: RoomAskLink): "accepted" | "duplicate" {
+  accept(input: RoomAsk & {askerIdentity?:HubRoomAskerIdentity; repliedFiles?:HubRoomRepliedFiles}, source: RoomAskLink): "accepted" | "duplicate" {
     if (!this.usable(source)) throw new HubProtocolError("stale");
-    const {askerIdentity,context,...legacy}=validated(roomAskSchema, input);
+    const {askerIdentity,context,repliedFiles,...legacy}=validated(roomAskSchema, input);
     if(askerIdentity!==undefined && (!this.options.askerStore||!source.features?.has(HUB_ROOM_ASKER_IDENTITY_CAPABILITY)||source.linkEpoch===undefined))throw new HubProtocolError("incompatible");
     if (!source.features?.has(HUB_ROOM_FILE_COUNT_CAPABILITY) && context.some(row => row.fileCount !== undefined)) throw new HubProtocolError("incompatible");
+    if (repliedFiles && !source.features?.has(HUB_ROOM_REPLIED_FILES_CAPABILITY)) throw new HubProtocolError("incompatible");
+    if (repliedFiles?.files) {
+      // One question's limits cover both lists together, whatever the Hub worked out: refused before any file is fetched.
+      const all = [...(legacy.attachments ?? []), ...repliedFiles.files], limits = attachmentLimits();
+      if (all.length > limits.files || all.reduce((n, f) => n + f.size, 0) > limits.messageBytes || new Set(all.map(f => f.id)).size !== all.length) throw new HubProtocolError("invalid");
+    }
     // The legacy journal and retained asker proof bind the same stable payload on all links.
     const ask = validated(askSchema, { ...legacy, context: context.map(({ fileCount, ...row }) => row) });
-    const admission = { source, context };
+    const admission = { source, context, ...(repliedFiles ? { replied: repliedFiles } : {}) };
     if (!ask.text.trim() || Buffer.byteLength(JSON.stringify(ask)) > HUB_LIMITS.frame - 1024) throw new HubProtocolError("invalid");
     const old = this.row(ask.messageId);
     if (old) {
@@ -440,6 +448,14 @@ export class HubRoomAskAdapter {
           ? await store.receive(saved.local.agent, saved.ask.messageId, files, (fid, offset) => fetch(fid, offset)).catch(() => files.map(f => `(${f.name}: could not be fetched)`))
           : files.map(f => `(${f.name}: not available on this Fleet)`);
       }
+      // M-5375 (#5824): then the replied-to message's own, one by one: a file deleted meanwhile costs only itself.
+      const replied = admission.replied, repliedLines: string[] = [];
+      for (const [i, f] of (replied?.files ?? []).entries()) {
+        const fetch = source.fetchFile, store = this.options.files;
+        repliedLines.push(...(store && fetch && roomFilesNegotiated(source.features)
+          ? await store.receive(saved.local.agent, saved.ask.messageId, [f], (fid, offset) => fetch(fid, offset), files.length + i).catch(() => [`(${f.name}: could not be fetched)`])
+          : [`(${f.name}: not available on this Fleet)`]));
+      }
       const currentLocal=this.options.localExposure(saved.ask.exposureId),currentGeneration=currentLocal?this.options.generation?.(currentLocal.agent):undefined;
       const currentDestination=currentLocal?{agent:currentLocal.agent,exposureId:saved.ask.exposureId,incarnation:createHash("sha256").update(JSON.stringify([currentLocal.token,currentGeneration??null])).digest("hex")}:null;
       const verifiedHubAsker=currentDestination?this.verifiedAsker(id,currentDestination):null;
@@ -450,7 +466,7 @@ export class HubRoomAskAdapter {
         ...(saved.generation ? {roomContextGeneration:saved.generation} : {}),
         ...(acceptedHubRequest?{acceptedHubRequest}:{}),
         ...(verifiedHubAsker ? {verifiedHubAsker,roomAskerMessageId:id,roomAskerDestination:Object.freeze(this.accepted(saved).destination)} : {}),
-        text: formatRoomAskPrompt({ ...saved.ask, context: admission.context }, saved.cid, this.options.locale, { maxContextBytes: this.options.maxCrossInstanceMessageBytes?.(), react: !!source.features?.has(HUB_ROOM_REACT_CAPABILITY) && typeof source.sendReact === "function" && !this.answerOnly(saved.ask.exposureId), reactAck: !!source.features?.has(HUB_ROOM_REACT_ACK_CAPABILITY), fileLines }), stillCurrent: current,
+        text: formatRoomAskPrompt({ ...saved.ask, context: admission.context }, saved.cid, this.options.locale, { maxContextBytes: this.options.maxCrossInstanceMessageBytes?.(), react: !!source.features?.has(HUB_ROOM_REACT_CAPABILITY) && typeof source.sendReact === "function" && !this.answerOnly(saved.ask.exposureId), reactAck: !!source.features?.has(HUB_ROOM_REACT_ACK_CAPABILITY), fileLines, replied, repliedLines }), stillCurrent: current,
         inputCurrent:()=>{if(this.closed)return false;const latest=this.row(id);return !!latest&&["input","delivered"].includes(latest.state)&&this.read(latest).cid===saved.cid&&this.usable(source)&&this.current(saved)&&this.provenanceReady(saved);},
         beforeInput: async () => {
           if (!current() || this.row(id)?.state !== "dispatching" || this.options.updateHeld?.()) return false;
@@ -792,11 +808,13 @@ export class HubRoomAskAdapter {
   close(): void { this.closed = true; this.link = null; this.admitted.clear(); this.policyHeld.clear();this.clockHolds.clear(); }
 }
 
-export function formatRoomAskPrompt(ask: RoomAsk, correlationId: string, locale: "en" | "zh-TW" = "en", { react = false, reactAck = false, fileLines = [], maxContextBytes }: { react?: boolean; reactAck?: boolean; fileLines?: readonly string[]; maxContextBytes?: number } = {}): string {
+export function formatRoomAskPrompt(ask: RoomAsk, correlationId: string, locale: "en" | "zh-TW" = "en", { react = false, reactAck = false, fileLines = [], replied, repliedLines = [], maxContextBytes }: { react?: boolean; reactAck?: boolean; fileLines?: readonly string[]; replied?: HubRoomRepliedFiles; repliedLines?: readonly string[]; maxContextBytes?: number } = {}): string {
   const zh = locale === "zh-TW";
   const context = ask.context.map(row => {
     const n = row.fileCount;
     if (n === undefined) return row;
+    // The replied-to message's files are listed below, given or not: never also called "not given to you".
+    if (row.repliedTo && (replied?.files || replied?.omitted)) return row;
     const fileNote = zh
       ? `[${n} 個檔案，沒有交給你。請對方把檔案附在 @ 你的那則訊息。]`
       : `[${n} ${n === 1 ? "file" : "files"}, not given to you. Ask the sender to attach them to a message that @mentions you.]`;
@@ -822,7 +840,11 @@ export function formatRoomAskPrompt(ask: RoomAsk, correlationId: string, locale:
     ...(bounded.omitted?[zh?`還有 ${bounded.omitted} 則較早的訊息沒有顯示。`:`${bounded.omitted} earlier messages are not shown.`]:[]),
     `${zh ? "房間對話（由舊到新）與問題" : "Room conversation (oldest first) and question"}:\n\`\`\`json\n${data}\n\`\`\``,
     // M-3125: the asking post's files, saved in your inbox; to answer with files, pass them in report_result's files.
-    ...(fileLines.length ? [`${zh ? "這個問題附的檔案（已存到你的收件匣）" : "Files attached to the question (saved in your inbox)"}:\n${fileLines.join("\n")}`] : [])].join("\n\n");
+    ...(fileLines.length ? [`${zh ? "這個問題附的檔案（已存到你的收件匣）" : "Files attached to the question (saved in your inbox)"}:\n${fileLines.join("\n")}`] : []),
+    // M-5375 (#5824): kept apart, so the agent can tell whose files they are.
+    ...(repliedLines.length ? [`${zh ? "被回覆的訊息附的檔案（已存到你的收件匣）" : "Files on the message being replied to (saved in your inbox)"}:\n${repliedLines.join("\n")}`] : []),
+    ...(replied?.omitted ? [`${zh ? "被回覆的訊息還有這些檔案，超過一次提問的上限，沒有交給你" : "Also on the message being replied to, but over the limit for one question, so not given to you"}:\n${replied.omitted.join("\n")}`] : []),
+    ...(replied?.unavailable ? [zh ? "你看不到被回覆的那則訊息：它已經刪除，或是在你或提問的人加入房間之前送出的。" : "You can't see the message being replied to: it was deleted, or posted before you or the asker joined the room."] : [])].join("\n\n");
 }
 export function agentPresence(input: AgentStateInput): AgentPresence {
   // A process crash is not a room-visible detail. The Hub projects stopped as grey Stopped, not link-down Offline.
