@@ -137,7 +137,7 @@ describe("where an installed CLI stands", () => {
     expect(cliUpdateView("claude-code", "2.1.357 (Claude Code)", true)).toEqual({ state: "current", audited: "2.1.357", installed: "2.1.357", button: false, latest: false });
     expect(cliUpdateView("claude-code", "2.1.358 (Claude Code)", true)).toEqual({ state: "newer", audited: "2.1.357", installed: "2.1.358", button: false, latest: false });
     expect(cliUpdateView("opencode", "1.19.7", true)).toMatchObject({ state: "newer", button: false, latest: false });
-    expect(cliUpdateView("muse", "1.5.1-R11300.1", false)).toMatchObject({ state: "newer", button: false });
+    expect(cliUpdateView("muse", "1.5.4-R11600.1", false)).toMatchObject({ state: "newer", button: false });
   });
   it("a version that cannot be read: unknown, no button", () => {
     expect(cliUpdateView("grok", "who knows", true)).toEqual({ state: "unknown", audited: "1.0.116", installed: null, button: false, latest: false });
