@@ -12,7 +12,7 @@ vi.mock("../src/hub/member/attachments.js", async () => await import(/* @vite-ig
 import { hubListenerPorts } from "./helpers/hub-listener-ports.js";
 import { roomLinkWorld } from "./helpers/hub-room-link-world.js";
 const cleanup: (() => any)[] = []; afterEach(async () => { for (const c of cleanup.splice(0).reverse()) await c(); });
-it("the question reaches the older Fleet's agent, naming the files it could not fetch", async () => {
+it("the question reaches the older Fleet's agent, with the file it can take, naming the other", async () => {
   mkdirSync(".artifacts", { recursive: true });
   const root = mkdtempSync(join(process.cwd(), ".artifacts/old-fleet-")); cleanup.push(() => rmSync(root, { recursive: true, force: true }));
   const inputs: any[] = [], stateDir = join(root, "state");
@@ -23,5 +23,6 @@ it("the question reaches the older Fleet's agent, naming the files it could not 
   await w.post(w.alex, "@Notes check these", { files: [zip, txt], ask: true });
   await vi.waitFor(() => expect(inputs).toHaveLength(1), { timeout: 20_000 });
   console.log("TEXT " + JSON.stringify(inputs[0].text));
-  expect(inputs[0].text).toContain("all.zip"); expect(inputs[0].text).toMatch(/could not be fetched/);
+  expect(inputs[0].text).toMatch(/\[📎 File: a\.txt → /u); expect(inputs[0].text).not.toMatch(/could not be fetched/);
+  expect(inputs[0].text).toContain("needs an update to receive this file: all.zip)");
 }, 40_000);
