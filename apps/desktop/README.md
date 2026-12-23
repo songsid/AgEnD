@@ -95,7 +95,11 @@ both are needed.
   page again. Choosing WSL shows what the app would do; connecting to a fleet inside WSL is not built yet.
 - **One folder for a test.** `node apps/desktop/scripts/make-test-folder.mjs <folder>` assembles a folder that holds
   everything the app, AgEnD and Claude Code write: AgEnD's home, the app's data and profiles, temp, a pinned Claude
-  Code and its sign-in. It writes `start-app.cmd`, `sign-in-claude.cmd` and `sign-out.cmd`. Nothing outside the
+  Code and its sign-in. The folder must be inside the person's own profile folder (`%USERPROFILE%`), and any other
+  place is refused: the folder holds secrets, a file's mode protects nothing on Windows, and a folder on another
+  drive or directly under `C:\` can usually be read by every user of the PC. (The GitHub job's scratch folder is the
+  one exception.) The app's own data is named outright in the folder's settings (`dataDir`), because Electron does
+  not follow a changed `APPDATA` on Windows. It writes `start-app.cmd`, `sign-in-claude.cmd` and `sign-out.cmd`. Nothing outside the
   folder is changed, and the scripts' PATH holds the folder and Windows only. Deleting the folder removes it all.
   Claude Code is pinned by content: its two archives are downloaded, their SHA-512 is compared with the values in
   the script before anything is unpacked or started, and the program is unpacked from those bytes by the script
@@ -106,7 +110,9 @@ both are needed.
   the sign-in is kept is checked by presence only: the one file of Claude Code's configuration folder inside the
   test folder, which is never opened. Windows' credential store is not looked at by any of the scripts. A new
   `.claude…` name in the person's profile folder is reported by its name. The folder records the commit it was made
-  from (`commit.txt`) and is made only from a checkout without uncommitted changes. The agents' browsers are switched
+  from (`commit.txt`) and is made only from a checkout without uncommitted changes. The script does the build
+  itself: it deletes AgEnD's and the app's build output and builds both again before it writes anything, so that
+  what the folder runs was built from that commit. `npm ci` in both places comes before it. The agents' browsers are switched
   off in its settings unless it is made with `--agent-browser on`. A folder path with a `%` or a `"` is
   refused: the scripts could not be written safely.
 - **Tried on Windows** only in the GitHub Windows job (`desktop-app` in `.github/workflows/native-windows-fleet.yml`,
@@ -164,11 +170,21 @@ and from the person's own browser, and it is **off until a person turns it on**.
   Off and On. Writing this into an agent's CLI configuration is not done by the shell.
 - **It goes off by itself** when the fleet has stopped or another program answers on its address, when the agent is
   no longer in the fleet, when "Cannot confirm" has lasted three looks (one unreadable look takes no browser away,
-  but nothing can be turned on meanwhile), and when the shell quits.
+  but nothing can be turned on meanwhile), and when the shell quits. When the shell is ended hard (a crash, the Task
+  Manager), nothing gets to clean up: the browser ends because its only connection to the shell's helper breaks, and
+  the config file stays, with a secret that opens nothing any more, until the shell starts again and deletes it.
+  The GitHub Windows run ends the app that way with a browser on and looks for what is left.
 - **Which browser.** The installed Chrome, with a profile folder of the agent's own under the shell's data folder.
   Without Chrome, the Chromium named by `agentBrowser.chromium` in the shell's configuration: an absolute path to an
   existing file, or the shell refuses to start and says why. Edge is not used. The person's own browser profile is
-  never used: a profile path at or inside one is refused.
+  never used: a profile path at or inside one is refused. Both that rule and the search for a Chrome installed for
+  one user only read `LOCALAPPDATA` from the app's environment: started from the test folder, whose environment
+  names its own folder there, the rule guards that folder and such a Chrome is not found. The agent's profile is
+  under the app's own data folder in every case.
+- **On a PC managed by a company,** the company's settings for Chrome apply to the agent's profile too: sign-in with
+  the Windows account, single sign-on to the company's cloud accounts, extensions that are installed by force. The
+  agent's browser can then be signed in as the person without anyone signing in. The first On says so. To see what
+  applies, open `chrome://policy` in the person's own Chrome.
 
 ### How it is built
 
@@ -212,7 +228,9 @@ browser runs as the person, and the protocol that drives it controls everything 
 - **Local files.** Three things stand between an agent and a file on this computer, none of them a wall:
   the agent's own tool refuses `file://` addresses by default, and the shell's config file never lifts that; the
   door **always** refuses a command that carries a `file:` address in any parameter that holds an address, guard or
-  no guard (a new tab opened at a file's address does show its content, through a door that refuses nothing); and
+  no guard, reading the address as the browser reads it (tabs and line breaks dropped, control characters cut from
+  both ends, any number of `view-source:` in front), and lets the commands that open a page (`Page.navigate`,
+  `Target.createTarget`) open only `http:`, `https:` and `about:blank` (a new tab opened at a file's address does show its content, through a door that refuses nothing); and
   the browser itself refuses a page that tries to go to a file.
 - **What that does not stop, measured in the container test** through every door, the guard included. All three
   take a file's path, not an address, so no rule about addresses sees them:

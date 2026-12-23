@@ -1,9 +1,11 @@
 /**
  * The app's test main for a real Windows (the GitHub Windows job), and for nothing else: it drives a scratch fleet
- * that the runner (windows-run.mjs) set up in one folder. Two phases, each one run of this file (`E2E_PHASE`):
+ * that the runner (windows-run.mjs) set up in one folder. Three phases, each one run of this file (`E2E_PHASE`):
  *
  *   start   the app opens on a stopped fleet; Start; the dashboard opens signed in; the window is closed with the
  *           fleet running
+ *   kill    a new app turns an agent's browser on and then waits to be ended hard by the runner, which looks
+ *           whether the browser ends with it
  *   reopen  a new app finds that fleet by its proof of identity, opens the dashboard without a new sign-in code;
  *           Stop; the fleet is down
  *
@@ -16,6 +18,7 @@ import { join } from "node:path";
 import { app, webContents } from "electron";
 import { SHELL_PAGE, registerShellScheme, startShell, type RunningShell } from "../../src/app.js";
 import { loadShellConfig } from "../../src/config.js";
+import { useConfiguredDataDir } from "../../src/data-dir.cjs";
 import type { DaemonRuntime } from "../../src/daemon-runtime.js";
 
 const env = (name: string): string => {
@@ -146,6 +149,17 @@ async function main(): Promise<void> {
     note: document.getElementById("setup-wsl-note").hidden ? "" : document.getElementById("setup-wsl-note").textContent, steps: document.querySelectorAll("#setup-wsl-steps li").length,
     pc: Array.from(document.querySelectorAll("#setup-pc dt")).map(dt => [dt.textContent, dt.nextElementSibling.textContent]), toggleHidden: document.getElementById("setup-toggle").hidden }))()`);
 
+  const browserRow = (): Promise<{ state: string; button: string; path: string; detail: string } | null> => inShell(`(() => { const row = document.querySelector('.browser-row[data-agent="scratch-one"]'); if (!row) return null;
+    return { state: row.dataset.state, button: row.querySelector(".browser-turn").textContent, path: row.querySelector(".browser-path") ? row.querySelector(".browser-path").textContent : "",
+      detail: row.querySelector(".browser-detail") ? row.querySelector(".browser-detail").textContent : "" }; })()`);
+  /** The door of a browser that is on, without its path; its secret is noted where the runner looks for secrets. */
+  const noteDoor = (configFile: string): string => {
+    const config = JSON.parse(readFileSync(configFile, "utf-8")) as { browser: { cdpEndpoint: string; cdpHeaders?: { Authorization?: string } } };
+    const doorSecret = String(config.browser.cdpHeaders?.Authorization ?? "").replace(/^Bearer /, "");
+    if (doorSecret !== "") { browserSecrets.push(doorSecret); writeFileSync(join(PRIVATE, "browser-secrets.json"), JSON.stringify(browserSecrets), { mode: 0o600 }); }
+    return config.browser.cdpEndpoint.replace(/^(ws:\/\/127\.0\.0\.1:[0-9]+)\/.*/, "$1");
+  };
+
   if (PHASE === "start") {
     // ── The first page: nothing is started or looked at before the person chooses ──
     const first = await waitFor("the first page with what was found on this PC", setupPage, page => page.open && page.pc.length === 6 && page.pc[0]![1] !== "", 60_000);
@@ -181,35 +195,41 @@ async function main(): Promise<void> {
     check("the dashboard's address, and what it shows, carry no sign-in code", !codes.some(code => dashboard.getURL().includes(code)));
     await sleep(1500);
     await capture("w2-running");
-    // ── What the person does after signing in to the CLI: Settings, Runtime, "Refresh CLI inventory". Here nobody is
-    // signed in; the question is whether the button is there, and whether Claude Code in the folder is found. This
-    // part is recorded with a picture and does not decide the run yet: the page's parts are read from its source.
+    // ── What the person does after signing in to the CLI: Settings, Runtime, then the button on this PC's card that
+    // looks for the CLIs again. Here nobody is signed in: Claude Code in the folder must be found, with its version,
+    // and shown as not signed in. (The second Windows run showed exactly that; since then it is required.)
     if (process.env.E2E_RUNTIME_CARD === "1") {
       const inDashboard = <T>(js: string): Promise<T> => within("the dashboard", dashboard.executeJavaScript(js, true) as Promise<T>, 20_000);
       const card = (): Promise<{ button: boolean; disabled: boolean | null; text: string }> => inDashboard(`(() => { const button = document.querySelector(".runtime-probe"), area = document.querySelector(".runtime-settings") || document.body;
-        return { button: !!button, disabled: button ? button.disabled : null, text: area.innerText.replace(/\\s+/g, " ").slice(0, 1200) }; })()`);
-      const notes: Record<string, unknown> = {};
-      try {
-        await dashboard.loadURL(`${origin}/settings/runtimes`);
-        notes["before"] = await waitFor("the Runtime settings with their button", card, seen => seen.button && seen.disabled === false, 60_000);
-        await inDashboard(`document.querySelector(".runtime-probe").click()`);
-        await sleep(1500);
-        notes["after"] = await waitFor("the inventory to be refreshed", card, seen => seen.button && seen.disabled === false, 120_000);
-        notes["claudeNamed"] = /claude/i.test(String((notes["after"] as { text: string }).text));
-        await sleep(800);
-        await capture("w5-runtime-card");
-      } catch (err) {
-        notes["problem"] = String((err as Error).message).slice(0, 300);
-        try { notes["page"] = await card(); } catch { /* the page does not answer */ }
-      }
-      writeFileSync(join(OUT, "runtime-card.json"), JSON.stringify(notes, null, 2));
-      console.log(`info: Settings, Runtime, "Refresh CLI inventory": ${notes["problem"] ? `not reached (${String(notes["problem"])})` : `pressed; Claude named on the card: ${String(notes["claudeNamed"])}`}`);
+        return { button: !!button, disabled: button ? button.disabled : null, text: area.innerText.replace(/\\s+/g, " ").slice(0, 1500) }; })()`);
+      await dashboard.loadURL(`${origin}/settings/runtimes`);
+      const before = await waitFor("the Runtime settings with their button", card, seen => seen.button && seen.disabled === false, 60_000);
+      await inDashboard(`document.querySelector(".runtime-probe").click()`);
+      const found = await waitFor("Claude Code on this PC's card", card, seen => seen.button && seen.disabled === false && /Claude Code/.test(seen.text) && /2\.1\.355/.test(seen.text), 120_000).catch(() => card());
+      check("Settings, Runtime: the card's button finds Claude Code in the folder, with its version, as not signed in",
+        before.button && /Claude Code/.test(found.text) && /2\.1\.355/.test(found.text) && /Not signed in/.test(found.text),
+        { card: found.text.slice(found.text.indexOf("Computers and CLIs"), found.text.indexOf("Computers and CLIs") + 260) });
+      await sleep(800);
+      await capture("w5-runtime-card");
       // Back to the dashboard's first page, where the person would be.
       try { await dashboard.loadURL(`${origin}/ui`); await sleep(1500); } catch { /* it stays where it is */ }
     }
     const after = await bar();
     check("while it runs: Start is not offered, Stop is", after.state === "running" && !after.start && after.stop, after);
     // The window is closed with the fleet running. The runner then looks whether AgEnD is still there.
+  } else if (PHASE === "kill") {
+    // ── A browser is on, and the app is ended hard (not closed): the runner does that, and looks at what is left ──
+    await waitFor("the running fleet to be found", () => shell.status().state, state => state === "running", 60_000);
+    await press("browsers-toggle");
+    await waitFor("the agent in the panel", browserRow, seen => seen !== null, 20_000);
+    await inShell(`document.querySelector('.browser-row[data-agent="scratch-one"] .browser-turn').click()`);
+    const on = await waitFor("the browser to be on", browserRow, seen => seen !== null && (seen.state === "on" || seen.state === "failed"), 90_000);
+    if (on?.state !== "on") throw new Error(`the browser did not go on: ${on?.detail ?? "no reason given"}`);
+    noteDoor(on.path);
+    // Said to the runner: this process, the file, and the profile a browser of this agent would name.
+    writeFileSync(join(PRIVATE, "kill-me.json"), JSON.stringify({ pid: process.pid, config: on.path, profile: join(app.getPath("userData"), "agent-browsers", "scratch-one", "profile") }), { mode: 0o600 });
+    console.log("ready to be ended");
+    await new Promise<void>(() => { /* until the runner ends this process */ });
   } else if (PHASE === "reopen") {
     const again = await setupPage();
     check("the choice was kept: a new app does not ask again, and offers Setup in the bar", !again.open && !again.toggleHidden, { open: again.open, toggleHidden: again.toggleHidden });
@@ -219,37 +239,22 @@ async function main(): Promise<void> {
     check("the dashboard opens again without a new sign-in code: the session was kept", shell.status().dashboard === "open" && codes.length === 0, { dashboard: shell.status().dashboard, detail: shell.status().dashboardDetail, codes: codes.length });
     await sleep(1500);
     await capture("w3-reopened");
-    // ── An agent's browser, with the Chrome that is installed on this PC. Recorded with a picture; it does not
-    // decide the run yet: nothing of it was ever tried on Windows. ──
+    // ── An agent's browser, with the Chrome that is installed on this PC: on, its file inside the app's own data
+    // folder, and off again. (The second Windows run showed it working; since then it is required.)
     if (process.env.E2E_AGENT_BROWSER === "1") {
-      const notes: Record<string, unknown> = {};
-      const row = (): Promise<{ state: string; button: string; path: string; detail: string } | null> => inShell(`(() => { const row = document.querySelector('.browser-row[data-agent="scratch-one"]'); if (!row) return null;
-        return { state: row.dataset.state, button: row.querySelector(".browser-turn").textContent, path: row.querySelector(".browser-path") ? row.querySelector(".browser-path").textContent : "",
-          detail: row.querySelector(".browser-detail") ? row.querySelector(".browser-detail").textContent : "" }; })()`);
-      try {
-        await press("browsers-toggle");
-        notes["listed"] = await waitFor("the agent in the panel", row, seen => seen !== null, 20_000);
-        await inShell(`document.querySelector('.browser-row[data-agent="scratch-one"] .browser-turn').click()`);
-        const on = await waitFor("the browser to be on, or to say why not", row, seen => seen !== null && (seen.state === "on" || seen.state === "failed"), 90_000);
-        notes["afterOn"] = on;
-        if (on?.state === "on") {
-          const config = JSON.parse(readFileSync(on.path, "utf-8")) as { browser: { cdpEndpoint: string; cdpHeaders?: { Authorization?: string } } };
-          // The door's secret is noted where the runner looks for secrets, and nowhere that is kept.
-          const doorSecret = String(config.browser.cdpHeaders?.Authorization ?? "").replace(/^Bearer /, "");
-          if (doorSecret !== "") { browserSecrets.push(doorSecret); writeFileSync(join(PRIVATE, "browser-secrets.json"), JSON.stringify(browserSecrets), { mode: 0o600 }); }
-          notes["door"] = config.browser.cdpEndpoint.replace(/^(ws:\/\/127\.0\.0\.1:[0-9]+)\/.*/, "$1");
-          await capture("w6-agent-browser-on");
-          await inShell(`document.querySelector('.browser-row[data-agent="scratch-one"] .browser-turn').click()`);
-          notes["afterOff"] = await waitFor("the browser to be off", row, seen => seen !== null && seen.state === "off", 60_000);
-          notes["configGoneAfterOff"] = !existsSync(on.path);
-        } else {
-          await capture("w6-agent-browser-failed");
-        }
-      } catch (err) {
-        notes["problem"] = String((err as Error).message).slice(0, 300);
-      }
-      writeFileSync(join(OUT, "agent-browser.json"), JSON.stringify(notes, null, 2));
-      console.log(`info: an agent's browser on this PC: ${JSON.stringify(notes).slice(0, 600)}`);
+      const killed = (() => { try { return JSON.parse(readFileSync(join(PRIVATE, "kill-me.json"), "utf-8")) as { config: string }; } catch { return null; } })();
+      if (killed !== null) check("the config file left by the app that was ended hard was deleted when this app started", !existsSync(killed.config));
+      await press("browsers-toggle");
+      await waitFor("the agent in the panel", browserRow, seen => seen !== null, 20_000);
+      await inShell(`document.querySelector('.browser-row[data-agent="scratch-one"] .browser-turn').click()`);
+      const on = await waitFor("the browser to be on, or to say why not", browserRow, seen => seen !== null && (seen.state === "on" || seen.state === "failed"), 90_000);
+      const door = on?.state === "on" ? noteDoor(on.path) : "";
+      check("an agent's browser goes on with the Chrome installed on this PC, and its file is inside the app's own data folder",
+        on?.state === "on" && /^ws:\/\/127\.0\.0\.1:[0-9]+$/.test(door) && on.path.toLowerCase().startsWith(app.getPath("userData").toLowerCase()), { state: on?.state, detail: on?.detail, door, inData: on?.path.toLowerCase().startsWith(app.getPath("userData").toLowerCase()) });
+      await capture("w6-agent-browser-on");
+      await inShell(`document.querySelector('.browser-row[data-agent="scratch-one"] .browser-turn').click()`);
+      const offAgain = await waitFor("the browser to be off", browserRow, seen => seen !== null && seen.state === "off", 60_000).catch(() => browserRow());
+      check("Off: the browser is off and its config file is deleted", offAgain?.state === "off" && on !== null && on !== undefined && !existsSync(on.path), { state: offAgain?.state });
       try { if (await inShell<boolean>(`!document.getElementById("browsers").hidden`)) await press("browsers-toggle"); } catch { /* the panel stays */ }
       await sleep(1500);
     }
@@ -281,6 +286,8 @@ const giveUp = (reason: string): void => {
   else void Promise.race([failureNotes(), new Promise(resolve => setTimeout(resolve, 20_000))]).then(leave, leave);
 };
 process.on("uncaughtException", err => { console.error(`uncaught: ${String(err?.message ?? err).slice(0, 400)}`); });
+// As the app's own entry does, before anything else: everything the app keeps goes where the settings say.
+useConfiguredDataDir(app, process.env);
 app.disableHardwareAcceleration();
 registerShellScheme();
 setTimeout(() => giveUp("the phase did not finish in 480 s"), 480_000).unref();

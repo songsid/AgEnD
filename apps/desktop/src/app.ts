@@ -22,6 +22,7 @@ import { chooseBrowser } from "./agent-browser/browser-path.js";
 import type { FromHelper } from "./agent-browser/helper.js";
 import { helperEnv } from "./agent-browser/helper-env.js";
 import { AgentBrowsers, type HelperHandle } from "./agent-browser/manager.js";
+import { removeLeftoverConfigs } from "./agent-browser/session.js";
 import { browsersToTurnOff, browsersView, listedAgents, shownBrowsers, type BrowsersView } from "./browsers-view.js";
 import { readChoice, setupView, writeChoice, type InstallWhere, type PcFacts, type SetupView } from "./install-choice.js";
 import { inspectPc } from "./pc-facts.js";
@@ -224,6 +225,8 @@ export async function startShell(app: App, options: ShellOptions): Promise<Runni
   window.on("resize", layout);
 
   // ── The agents' browsers. All off when the shell starts; each On is a person's click in the shell's own page. ──
+  // No browser is on when the app starts. A config file that is there was left by a run that ended hard.
+  removeLeftoverConfigs(join(options.dataDir, "agent-browsers"));
   const browsers = new AgentBrowsers({
     dataDir: join(options.dataDir, "agent-browsers"),
     browser: chooseBrowser({ platform: process.platform, env: process.env, homedir: homedir(), exists: existsSync }, options.config.agentBrowser?.chromium),

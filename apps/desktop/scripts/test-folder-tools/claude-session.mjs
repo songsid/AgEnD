@@ -5,7 +5,9 @@
 //
 // Every sentence is printed in Traditional Chinese with English below it, by this program and not by the .cmd file:
 // Node writes to a command window as text, so it is readable whatever code page the window uses.
-// It prints nothing Claude Code answers (that holds an e-mail address) and keeps nothing a person types.
+// Of what Claude Code answers to a status question (it holds an e-mail address) this program prints nothing. During
+// the sign-in, Claude Code's own text does appear in the window: it talks to the person there itself. Nothing of
+// that, and nothing the person types, is read or kept by this program.
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

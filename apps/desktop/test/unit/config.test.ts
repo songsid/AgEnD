@@ -114,3 +114,10 @@ test("the agents' browsers can be switched off altogether in the settings, by tr
   assert.deepEqual(parseShellConfig(withBrowser("{}"), "/x.json", isFile).agentBrowser, {});
   for (const bad of ['{"enabled": "off"}', '{"enabled": 0}', '{"enabled": null}', '{"on": false}']) assert.throws(() => parseShellConfig(withBrowser(bad), "/x.json", isFile), ConfigError, bad);
 });
+
+test("the app's data folder may be named in the settings, by absolute path", () => {
+  const withDir = (value: string): string => `{"dataDir": ${value}, "runtime": {"kind": "local", "agendHome": "/a"}}`;
+  assert.equal(parseShellConfig(withDir('"/opt/test/data/app"'), "/x.json", isFile).dataDir, "/opt/test/data/app");
+  assert.equal(parseShellConfig('{"runtime": {"kind": "local", "agendHome": "/a"}}', "/x.json", isFile).dataDir, undefined);
+  for (const bad of ['"data/app"', '"/opt/../app"', "5", "null", '""']) assert.throws(() => parseShellConfig(withDir(bad), "/x.json", isFile), ConfigError, bad);
+});

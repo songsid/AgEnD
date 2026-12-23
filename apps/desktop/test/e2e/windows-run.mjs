@@ -16,6 +16,18 @@ mkdirSync(join(out, "logs"), { recursive: true });
 const scratch = mkdtempSync(join(tmpdir(), "agend-desktop-")), folder = join(scratch, "agend3-test"), priv = join(scratch, "private");
 mkdirSync(priv, { recursive: true });
 const withClaude = process.env.E2E_CLAUDE !== "0";
+// ── Nothing may appear outside the test folder ──
+// The names directly in the person's profile, in both application-data folders and in the real temp folder are
+// listed now, before anything of AgEnD or the app has run, and again at the end. The folders are this job's real
+// ones, not the test folder's stand-ins for them.
+const outside = { profile: process.env.USERPROFILE ?? process.env.HOME ?? "", appData: process.env.APPDATA ?? "", localAppData: process.env.LOCALAPPDATA ?? "", temp: tmpdir() };
+const namesIn = dir => { try { return dir === "" ? [] : readdirSync(dir); } catch { return []; } };
+const namesBefore = Object.fromEntries(Object.entries(outside).map(([where, dir]) => [where, new Set(namesIn(dir))]));
+/**
+ * What may appear there without being the app's doing. One thing only: this run's own scratch folder in the real
+ * temp folder, which holds the test folder and is deleted at the end. Anything else is named and fails the run.
+ */
+const expectedOutside = (where, name) => where === "temp" && join(tmpdir(), name) === scratch;
 const made = spawnSync(process.execPath, [join(desktop, "scripts", "make-test-folder.mjs"), folder, "--port", String(port), "--agent-browser", "on", ...(withClaude ? [] : ["--no-claude"])], { encoding: "utf8", timeout: 900_000 });
 writeFileSync(join(out, "logs", "make-test-folder.log"), `${made.stdout ?? ""}\n${made.stderr ?? ""}`);
 const madeFacts = (() => { try { return JSON.parse(String(made.stdout ?? "").trim().split(/\r?\n/).pop()); } catch { return null; } })();
@@ -67,7 +79,7 @@ const secrets = {};
 /** AgEnD's own logs and the output of the start command, copied to what is kept. Also after a failure: then above all. */
 function keepLogs() {
   for (const file of filesUnder(join(home, "logs"))) { try { writeFileSync(join(out, "logs", `agend-${file.split(/[\\/]/).pop()}`), readFileSync(file)); } catch { /* a log in use */ } }
-  for (const file of filesUnder(join(folder, "data", "appdata")).filter(name => name.endsWith(".log"))) { try { writeFileSync(join(out, "logs", `app-${file.split(/[\\/]/).pop()}`), readFileSync(file)); } catch { /* a log in use */ } }
+  for (const file of [...filesUnder(join(folder, "data", "app", "logs")), ...filesUnder(join(folder, "data", "appdata"))].filter(name => name.endsWith(".log"))) { try { writeFileSync(join(out, "logs", `app-${file.split(/[\\/]/).pop()}`), readFileSync(file)); } catch { /* a log in use */ } }
   try { writeFileSync(join(out, "logs", "files-in-agend-home.txt"), readdirSync(home).join("\n")); } catch { /* no folder */ }
 }
 try {
@@ -95,6 +107,37 @@ try {
   const owner = lock(), after = await health();
   check("AgEnD keeps running after the app was closed: the same process holds its lock and it still answers", owner !== null && alive(owner.pid) && after.answering && after.startupComplete === true, { lock: owner !== null, answering: after.answering });
   const fleetPid = owner?.pid ?? 0;
+
+  // ── 1b. An agent's browser is on and the app is ended hard, as a crash or the Task Manager would end it ──
+  if ((process.env.E2E_AGENT_BROWSER ?? "1") === "1") {
+    const killNote = join(priv, "kill-me.json");
+    const pending = runApp("kill");
+    let note = null;
+    for (let i = 0; i < 300 && note === null; i += 1) { await sleep(1000); try { note = JSON.parse(readFileSync(killNote, "utf8")); } catch { /* not yet */ } }
+    // The processes whose command line names this agent's profile: its browser and that browser's helpers.
+    // Whatever the program is called. On Windows the command lines come from the system's own list of processes.
+    const browsersOf = profile => {
+      if (process.platform !== "win32") return readdirSync("/proc").filter(entry => /^[0-9]+$/.test(entry)).filter(entry => { try { return readFileSync(`/proc/${entry}/cmdline`, "latin1").includes(profile); } catch { return false; } });
+      const asked = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "Get-CimInstance Win32_Process | ForEach-Object { $_.CommandLine }"], { encoding: "utf8", timeout: 60_000, maxBuffer: 64 * 1024 * 1024 });
+      if (asked.status !== 0) throw new Error("the list of processes could not be read");
+      return String(asked.stdout ?? "").split(/\r?\n/).filter(line => line.toLowerCase().includes(profile.toLowerCase()));
+    };
+    if (note === null) check("the app turned an agent's browser on and waited to be ended", false, "it never said that it was ready");
+    else {
+      const whileOn = browsersOf(note.profile).length;
+      // Hard: no chance to clean up. On Windows the helper process is ended without a word as well.
+      if (process.platform === "win32") spawnSync("taskkill", ["/F", "/PID", String(note.pid)], { timeout: 30_000, stdio: "ignore" });
+      else { try { process.kill(note.pid, "SIGKILL"); } catch { /* gone */ } }
+      let left = whileOn;
+      for (let i = 0; i < 30 && left > 0; i += 1) { await sleep(1000); left = browsersOf(note.profile).length; }
+      check("with a browser on, the app was ended hard: within 30 seconds no browser with that agent's profile is left", whileOn > 0 && left === 0, { whileOn, left });
+      const stillUp = await health();
+      check("ending the app hard leaves AgEnD running", stillUp.answering && stillUp.startupComplete === true, { answering: stillUp.answering });
+      console.log(`info: the config file of the ended app is ${existsSync(note.config) ? "still there, with a secret that opens nothing any more; the next start must delete it" : "gone"}`);
+    }
+    const ended = await pending;
+    writeFileSync(join(out, "logs", "app-kill.log"), ended.log);
+  }
 
   // ── 2. A new app finds it, opens the dashboard without a new code, and stops it ──
   const second = await runApp("reopen");
@@ -136,7 +179,7 @@ try {
   } else {
     console.log("info: start-app.cmd and sign-out.cmd were not executed: only the GitHub Windows job does that (it ends every electron.exe afterwards)");
   }
-  check("the pictures were taken", ["w0-first-page-app.png", "w0-wsl-chosen-app.png", "w1-stopped-app.png", "w2-running-app.png", "w2-running-dashboard.png", "w3-reopened-dashboard.png", "w4-stopped-app.png"].every(name => existsSync(join(out, name))), readdirSync(out).filter(name => name.endsWith(".png")));
+  check("the pictures were taken", ["w0-first-page-app.png", "w0-wsl-chosen-app.png", "w1-stopped-app.png", "w2-running-app.png", "w2-running-dashboard.png", "w3-reopened-dashboard.png", "w4-stopped-app.png", ...(withClaude ? ["w5-runtime-card-dashboard.png"] : []), ...((process.env.E2E_AGENT_BROWSER ?? "1") === "1" ? ["w6-agent-browser-on-app.png"] : [])].every(name => existsSync(join(out, name))), readdirSync(out).filter(name => name.endsWith(".png")));
   exit = checks.every(entry => entry.ok) ? 0 : 1;
 } catch (err) {
   check("the run reached its end", false, String(err?.message ?? err).slice(0, 300));
@@ -170,6 +213,16 @@ try {
       // A kept file with a secret in it is not kept.
       if (file.startsWith(out)) { try { rmSync(file, { force: true }); } catch { /* reported below either way */ } }
     }
+    // The app's own data folder, now that it is inside the test folder: looked at for the first time in this run, so
+    // what is found is recorded and named, and does not fail the run yet. (Chromium keeps a session's files there.)
+    const inAppData = [];
+    for (const file of filesUnder(join(folder, "data", "app"))) {
+      let bytes;
+      try { bytes = readFileSync(file); } catch { continue; }
+      const labels = Object.entries(secrets).filter(([, secret]) => bytes.includes(Buffer.from(secret, "utf8")) || bytes.includes(Buffer.from(secret, "utf16le"))).map(([label]) => label);
+      if (labels.length > 0) inAppData.push({ file: file.replace(scratch, "<scratch>"), labels });
+    }
+    console.log(`info: the app's own data folder: ${inAppData.length} file(s) hold a secret${inAppData.length > 0 ? `: ${JSON.stringify(inAppData.slice(0, 10))}` : ""}`);
     const stillKept = hits.filter(hit => hit.file.startsWith("<kept>")).filter(hit => existsSync(hit.file.replace("<kept>", out)));
     check("no token and no sign-in code is in any log, result or picture that is kept, or in anything the app wrote", hits.length === 0, hits.slice(0, 5));
     check("a kept file that held a secret was deleted before the upload", stillKept.length === 0, stillKept.slice(0, 5));
@@ -179,6 +232,13 @@ try {
     for (const file of filesUnder(out)) { try { rmSync(file, { force: true }); } catch { /* it stays, and the job says that it failed */ } }
     check("the search for secrets in what is kept could be done", false, "the search failed, so everything that was kept has been deleted");
     exit = 1;
+  }
+  // ── Nothing new outside the test folder ──
+  try {
+    const appeared = Object.entries(outside).flatMap(([where, dir]) => namesIn(dir).filter(name => !namesBefore[where].has(name) && !expectedOutside(where, name)).map(name => `${where}: ${name}`));
+    check("nothing new appeared outside the test folder: not in the profile folder, not in either application-data folder, not in the real temp folder", appeared.length === 0, appeared.slice(0, 20));
+  } catch (err) {
+    check("the folders outside the test folder could be listed", false, String(err?.message ?? err).slice(0, 200));
   }
   if (!checks.every(entry => entry.ok)) exit = 1;
   // Whatever happened: no scratch fleet is left behind.

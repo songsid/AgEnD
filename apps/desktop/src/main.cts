@@ -14,7 +14,18 @@
  */
 import { app, protocol } from "electron";
 import * as inspector from "node:inspector";
+import { useConfiguredDataDir } from "./data-dir.cjs";
 import { REFUSED_LAUNCH_EXIT_CODE, SHELL_SCHEME, SHELL_SCHEME_PRIVILEGES, findRefusedSwitches } from "./policy.cjs";
+
+/** The data folder the settings name is set first of all: the single-instance lock below is kept in it. */
+function dataDirProblem(): string | null {
+  try {
+    useConfiguredDataDir(app, process.env);
+    return null;
+  } catch (err) {
+    return (err as Error).message;
+  }
+}
 
 const refused = new Set(findRefusedSwitches(process.argv.slice(1), process.env.NODE_OPTIONS));
 if (inspector.url() !== undefined) refused.add("inspect");
@@ -23,6 +34,10 @@ if (refused.size > 0) {
   for (const name of refused) app.commandLine.removeSwitch(name);
   console.error(`AgEnD does not start with ${[...refused].sort().map(name => `--${name}`).join(", ")}: that would open the signed-in dashboard to other programs, or switch off what protects it.`);
   app.exit(REFUSED_LAUNCH_EXIT_CODE);
+} else if (dataDirProblem() !== null) {
+  // Named in the settings and not usable: the app does not start somewhere else instead.
+  console.error("AgEnD cannot start: the data folder in the settings cannot be used");
+  app.exit(1);
 } else if (!app.requestSingleInstanceLock()) {
   // Another shell is running for this person: it comes to the front (boot.ts), and this one leaves.
   app.exit(0);

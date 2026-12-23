@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { isFileUrl, judgeCommand as judge, judgeUrl, MAX_COMMAND_VALUES, namesLocalFile, shapeOf } from "../../src/agent-browser/cdp-filter.js";
+import { asBrowserReads, isFileUrl, judgeCommand as judge, judgeUrl, MAX_COMMAND_VALUES, mayOpen, namesLocalFile, shapeOf } from "../../src/agent-browser/cdp-filter.js";
 import { privateAddressReason } from "../../src/agent-browser/net-guard.js";
 
 test("addresses of this computer, the local network and the reserved ranges are private", () => {
@@ -76,10 +76,15 @@ test("always, guard or no guard: a command that names a local file is refused, a
       assert.equal(verdict.reason, "file:// addresses are not opened in the agent browser");
     }
   }
-  // Without the guard everything else goes through: services on this computer are what agents are often asked to test.
-  for (const url of ["http://127.0.0.1:19280/ui", "http://localhost:3000/", "http://192.168.1.1/", "https://example.org/file:///x", "https://example.org/?next=file:///etc/passwd", "about:blank", "data:text/html,hi", "view-source:https://example.org/", "", "not an address"]) {
+  // Without the guard every web address goes through: services on this computer are what agents are often asked to test.
+  for (const url of ["http://127.0.0.1:19280/ui", "http://localhost:3000/", "http://192.168.1.1/", "https://example.org/file:///x", "https://example.org/?next=file:///etc/passwd", "about:blank"]) {
     assert.equal(isFileUrl(url), false, url);
     assert.equal(judge("Page.navigate", { url }).allowed, true, url);
+  }
+  // Not a file's address, and not on the list of what a page may be opened at either (see the test of that list).
+  for (const url of ["data:text/html,hi", "view-source:https://example.org/", "not an address", ""]) {
+    assert.equal(isFileUrl(url), false, url);
+    assert.equal(judge("Page.navigate", { url }).allowed, false, url);
   }
   assert.equal(judge("Target.createBrowserContext", { proxyServer: "direct://" }).allowed, true);
   assert.equal(judge("Page.navigate", { url: 5 }).allowed, true, "not a text: the browser refuses it itself");
@@ -135,4 +140,41 @@ test("no command may carry a local file's address, in any parameter that holds a
   // A command with more values than can be checked is refused: it cannot be shown to be harmless.
   assert.equal(namesLocalFile({ list: Array.from({ length: 200_001 }, () => 0) }), true);
   assert.equal(namesLocalFile({ list: Array.from({ length: 1000 }, () => 0) }), false);
+});
+
+test("an address is read as the browser reads it: the three spellings that opened a file in a real Chromium are refused", () => {
+  // Found in review, each shown to open the file through Page.navigate without this: a tab inside "view-source", a
+  // line break inside it, and a control character in front of it.
+  const found = ["view-\tsource:file:///etc/passwd", "vi\new-source:file:///etc/passwd", "\u0001view-source:file:///etc/passwd"];
+  const more = ["VIEW-\tSOURCE:FILE:///etc/passwd", "Vi\r\nEw-SoUrCe:fIlE:///etc/passwd", "\u0001\u001f  View-Source:File:///etc/passwd", "view-source:\tview-\nsource:\rfile:///x", "f\ti\nl\re:///etc/passwd",
+    "\tfile:///etc/passwd\n", "view-source: \u0002file:///etc/passwd", "view-source:view-source:view-source:file:///x"];
+  for (const url of [...found, ...more]) {
+    assert.equal(isFileUrl(url), true, JSON.stringify(url));
+    for (const method of ["Page.navigate", "Target.createTarget", "Network.loadNetworkResource", "Some.futureCommand"]) {
+      assert.equal(judge(method, { url }).allowed, false, `${method} ${JSON.stringify(url)}`);
+      assert.equal(judge(method, { url }, {}).allowed, false, `${method} with the guard ${JSON.stringify(url)}`);
+    }
+  }
+  assert.equal(asBrowserReads("\u0001 ht\ttp://exa\nmple.org/\r "), "http://example.org/");
+  // Still not a file: the same oddities around a web address.
+  for (const url of ["ht\ttps://example.org/", "\u0001https://example.org/x", "https://example.org/?q=file:///etc/passwd", "https://example.org/view-source:file:///x"]) assert.equal(isFileUrl(url), false, JSON.stringify(url));
+});
+
+test("the commands that open a page open only what is on the list: http, https and the empty page", () => {
+  const allowed = ["https://example.org/", "http://127.0.0.1:19280/ui", "HTTP://EXAMPLE.ORG", "ht\ttps://example.org/", " https://example.org/ ", "about:blank", "about:blank#x", "ABOUT:BLANK", "\tabout:blank\n"];
+  const refused = ["view-source:https://example.org/", "data:text/html,<script>location='file:///etc/passwd'</script>", "blob:https://example.org/1", "javascript:alert(1)", "chrome://settings", "chrome://policy",
+    "about:config", "", " \t ", "about:blankx", "filesystem:https://example.org/temporary/x", "ftp://example.org/", "ws://example.org/", "not an address", "//example.org/", "/etc/passwd", "C:\\Users\\x\\secret.txt"];
+  for (const url of allowed) {
+    assert.equal(mayOpen(url), true, JSON.stringify(url));
+    for (const method of ["Page.navigate", "Target.createTarget"]) assert.equal(judge(method, { url }).allowed, true, `${method} ${JSON.stringify(url)}`);
+  }
+  for (const url of refused) {
+    assert.equal(mayOpen(url), false, JSON.stringify(url));
+    for (const method of ["Page.navigate", "Target.createTarget"]) {
+      assert.deepEqual(judge(method, { url }), { allowed: false, reason: "only http and https addresses are opened in the agent browser" }, `${method} ${JSON.stringify(url)}`);
+    }
+  }
+  // The list is for the commands that open a page. Another command with an address is judged for files only.
+  assert.equal(judge("Network.setCookie", { name: "a", value: "b", url: "ftp://example.org/" }).allowed, true);
+  assert.equal(judge("Target.createTarget", {}).allowed, true, "no address at all: the browser answers that one itself");
 });

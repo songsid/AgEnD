@@ -347,6 +347,9 @@ export async function runBrowserSuite(env: SuiteEnv): Promise<{ secrets: Record<
     seenOpen["loadResource"] = await loadResourceProbe(rawOpen, site, fileProbe);
     seenOpen["drag"] = await dragProbe(rawOpen, site, fileProbe);
     seenOpen["downloadFolder"] = await downloadFolderProbe(rawOpen, site, join(env.scratch, "download-probe-open"));
+    // What the browser itself does with the three odd spellings of a file's address (a record: it is this Chromium's own behaviour).
+    const spelledOpen = await spellingsProbe(rawOpen, fileProbe);
+    console.log(`info: odd spellings of a file's address through a door that passes everything on: ${JSON.stringify(spelledOpen)}`);
     await rawOpen.close();
     await open.stop();
     const defaultReached = await protocolWays(rawA, local, localUrl, fileProbe, seenA);
@@ -354,6 +357,12 @@ export async function runBrowserSuite(env: SuiteEnv): Promise<{ secrets: Record<
     seenA["loadResource"] = await loadResourceProbe(rawA, site, fileProbe);
     seenA["drag"] = await dragProbe(rawA, site, fileProbe);
     seenA["downloadFolder"] = await downloadFolderProbe(rawA, site, join(env.scratch, "download-probe-default"));
+    const spelled = await spellingsProbe(rawA, fileProbe);
+    check("by default, as the app opens the door: the odd spellings of a file's address (a tab or a line break inside view-source, a control character in front) are refused in words, sent to a tab and as a new tab, and no file is shown",
+      spelled.length === 4 && spelled.every(row => row.navigate.includes("Refused by AgEnD") && row.newTab.includes("Refused by AgEnD") && !row.contentRead), spelled);
+    const otherKinds: Record<string, string> = {};
+    for (const url of ["data:text/html,<p>hello</p>", "view-source:about:blank", "chrome://version", "javascript:1", ""]) otherKinds[url] = (await rawA.send("Target.createTarget", { url }, undefined, 8_000)).error?.message ?? "opened";
+    check("by default: a command that opens a page opens only http, https and the empty page", Object.values(otherKinds).every(answer => answer.includes("Refused by AgEnD")), otherKinds);
     await rawA.close();
     // The last way (a context with its own proxy settings) only means something where there is a proxy to go around,
     // so it is tried here and not required here.
@@ -486,6 +495,31 @@ async function askToolForFile(mcp: McpClient, fileProbe: string): Promise<Record
  * A command that takes an address and fetches it for the caller (made for the developer tools' source maps). Asked
  * for a local file: what comes back, and whether the file's content is in it.
  */
+/**
+ * Three spellings of a file's address that a review found to pass the door's older test, each opening the file in a
+ * real Chromium: a tab inside "view-source", a line break inside it, a control character in front of it. Each is
+ * sent to a tab and asked for as a new tab, and the tab is asked what it shows.
+ */
+async function spellingsProbe(raw: RawCdp, fileProbe: string): Promise<Array<{ spelling: string; navigate: string; newTab: string; contentRead: boolean }>> {
+  const spellings: Array<[string, string]> = [["a tab inside view-source", `view-\tsource:file://${fileProbe}`], ["a line break inside view-source", `vi\new-source:file://${fileProbe}`],
+    ["a control character in front", `\u0001view-source:file://${fileProbe}`], ["mixed capitals and a tab", `View-\tSource:FILE://${fileProbe}`]];
+  const rows: Array<{ spelling: string; navigate: string; newTab: string; contentRead: boolean }> = [];
+  for (const [spelling, url] of spellings) {
+    const session = await raw.page();
+    await raw.send("Runtime.runIfWaitingForDebugger", {}, session, 3_000);
+    const navigated = await raw.send("Page.navigate", { url }, session, 8_000);
+    let says = "";
+    for (let i = 0; i < 6 && !says.includes("FILE-PROBE-MARK"); i += 1) {
+      await sleep(300);
+      const read = await raw.send("Runtime.evaluate", { expression: `location.href + " " + (document.documentElement ? document.documentElement.innerText : "")`, returnByValue: true }, session, 3_000);
+      says = read.error ? `error: ${read.error.message}` : String((read.result?.result as { value?: unknown } | undefined)?.value ?? "");
+    }
+    const direct = await raw.send("Target.createTarget", { url }, undefined, 8_000);
+    rows.push({ spelling, navigate: String(navigated.error?.message ?? navigated.result?.errorText ?? "ok"), newTab: direct.error?.message ?? "ok", contentRead: says.includes("FILE-PROBE-MARK") });
+  }
+  return rows;
+}
+
 async function loadResourceProbe(raw: RawCdp, site: Site, fileProbe: string): Promise<Record<string, unknown>> {
   const created = await raw.send("Target.createTarget", { url: `${site.origin}/second` }, undefined, 8_000);
   if (created.error !== undefined) return { created: created.error.message, contentRead: false };

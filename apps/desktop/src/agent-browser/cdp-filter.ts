@@ -27,9 +27,25 @@ export interface FilterOptions {
  * limited must not get around that through its browser, and nobody needs `file://` to test a website. Told from the
  * text alone, as the browser reads it: any case, and behind any number of `view-source:` prefixes.
  */
+/**
+ * An address as a browser reads it before it looks at the scheme: every tab, CR and LF is dropped wherever it
+ * stands, and control characters and spaces are cut from both ends. Without this a judge and the browser read
+ * different things: `view-<TAB>source:file:///x` is no `view-source:` to a plain text test, and is one to Chromium.
+ */
+export function asBrowserReads(url: string): string {
+  // eslint-disable-next-line no-control-regex
+  return url.replace(/[\t\r\n]/g, "").replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$/g, "");
+}
+
+/** The address behind any number of `view-source:` prefixes, each read as the browser reads it. */
+function behindViewSource(url: string): string {
+  let rest = asBrowserReads(url);
+  while (/^view-source:/i.test(rest)) rest = asBrowserReads(rest.slice("view-source:".length));
+  return rest;
+}
+
 export function isFileUrl(url: string): boolean {
-  let rest = url.trim();
-  while (/^view-source:/i.test(rest)) rest = rest.slice("view-source:".length).trim();
+  const rest = behindViewSource(url);
   if (/^file:/i.test(rest)) return true;
   try {
     return new URL(rest).protocol === "file:";
@@ -38,7 +54,26 @@ export function isFileUrl(url: string): boolean {
   }
 }
 
+/**
+ * Whether a command that opens a page may open this address. A list of what is allowed, not of what is refused: an
+ * odd spelling nobody thought of then fails instead of passing. Allowed: `http:` and `https:`, and the empty page
+ * by its name, `about:blank`, where Playwright opens every new page. Everything else is refused, an address that
+ * cannot be read as one included. Judged from the address as the browser reads it, like the test for files.
+ */
+export function mayOpen(url: string): boolean {
+  const read = asBrowserReads(url);
+  if (/^about:blank(?:[?#].*)?$/i.test(read)) return true;
+  let parsed: URL;
+  try {
+    parsed = new URL(read);
+  } catch {
+    return false;
+  }
+  return parsed.protocol === "http:" || parsed.protocol === "https:";
+}
+
 const NO_FILES = "file:// addresses are not opened in the agent browser";
+const ONLY_WEB = "only http and https addresses are opened in the agent browser";
 
 /** How many values of one command are looked at. A command larger than this is refused: it cannot be checked. */
 const MAX_VALUES = 200_000;
@@ -137,6 +172,8 @@ export function judgeCommand(method: string, params: unknown, options?: FilterOp
   const fields = typeof params === "object" && params !== null ? params as Record<string, unknown> : {};
   // Always, for every command, whatever it is called: no address in it may be a local file's.
   if (namesLocalFile(params)) return refuse(options === undefined ? NO_FILES : `${NO_FILES} (only http and https)`);
+  // Always, for the commands that open a page: only what is on the list of addresses a page may be opened at.
+  if (NAVIGATING.has(method) && typeof fields.url === "string" && !mayOpen(fields.url)) return refuse(ONLY_WEB);
   if (options === undefined) return ALLOW;
   if (NAVIGATING.has(method)) return typeof fields.url === "string" ? judgeUrl(fields.url, options) : ALLOW;
   if (method === "Target.createBrowserContext") {

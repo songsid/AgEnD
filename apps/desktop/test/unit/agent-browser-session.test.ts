@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { test } from "node:test";
 import { WebSocket } from "ws";
 import { agentProfileDir, chooseBrowser, chromeCandidates, isAgentName, personalProfileRoots, type HostFacts } from "../../src/agent-browser/browser-path.js";
-import { AgentBrowserSession, KEEP_DRAWING_SWITCHES, NO_AUTH_SERVER, browserArgs, type SpawnedBrowser } from "../../src/agent-browser/session.js";
+import { AgentBrowserSession, KEEP_DRAWING_SWITCHES, NO_AUTH_SERVER, browserArgs, removeLeftoverConfigs, type SpawnedBrowser } from "../../src/agent-browser/session.js";
 
 const linux = (exists: (path: string) => boolean = () => false): HostFacts => ({ platform: "linux", env: {}, homedir: "/home/ann", exists });
 
@@ -229,4 +229,25 @@ test("a session is not started for a name that is not a plain name, or into the 
     await assert.rejects(AgentBrowserSession.start({ agent: "scout", dataDir: "/home/ann/.config/google-chrome", browser: chrome, host, spawn: fake.spawn }), /person's own browser profiles/);
     assert.throws(() => fake.last().file);        // no browser was ever started
   });
+});
+
+test("config files left by a run that ended hard are removed when the app starts, and nothing else is", () => {
+  const dir = mkdtempSync(join(tmpdir(), "agd-leftover-"));
+  try {
+    const data = join(dir, "agent-browsers");
+    for (const agent of ["scout", "mapper", "quiet"]) mkdirSync(join(data, agent, "profile"), { recursive: true });
+    writeFileSync(join(data, "scout", "playwright-mcp.json"), '{"browser":{"cdpHeaders":{"Authorization":"Bearer dead"}}}');
+    writeFileSync(join(data, "mapper", "playwright-mcp.json"), "{}");
+    writeFileSync(join(data, "mapper", "door.log"), "");
+    writeFileSync(join(data, "scout", "profile", "Cookies"), "x");
+    assert.deepEqual(removeLeftoverConfigs(data).sort(), ["mapper", "scout"]);
+    assert.deepEqual(readdirSync(join(data, "scout")).sort(), ["profile"]);
+    assert.deepEqual(readdirSync(join(data, "mapper")).sort(), ["door.log", "profile"]);
+    assert.deepEqual(readdirSync(join(data, "scout", "profile")), ["Cookies"], "a profile is never touched");
+    // Nothing left: nothing to do. No folder at all: the same.
+    assert.deepEqual(removeLeftoverConfigs(data), []);
+    assert.deepEqual(removeLeftoverConfigs(join(dir, "never-made")), []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

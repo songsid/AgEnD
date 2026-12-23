@@ -87,10 +87,10 @@ test("both languages have every word of the panel, and the confirmation says wha
   // The whole text, word for word as it was decided, in the order it was decided.
   assert.equal(enWords.confirmDetail, 'This agent can then open any website, and services on this computer. "Read only" cannot be enforced in this browser. '
     + "An agent that works around its tool can also read and change your files, and could gain all your rights on this computer that way. "
-    + "It can also use any account you sign in to in that browser. Turn it off to end this.");
+    + "It can also use any account you sign in to in that browser. On a PC managed by a company, this browser may be signed in with your company account by itself. Turn it off to end this.");
   assert.equal(zh.confirmDetail, "開啟後，這個 Agent 可以打開任何網站，以及這台電腦上的服務。這個瀏覽器無法強制「唯讀」。"
     + "Agent 若繞過自己的工具，也能讀取和更改你的檔案，並可能因此取得你在這台電腦上的所有權限。"
-    + "你在那個瀏覽器登入的帳號，它也能使用。關閉瀏覽器即可停止。");
+    + "你在那個瀏覽器登入的帳號，它也能使用。在公司管理的電腦上，這個瀏覽器可能會自動以你的公司帳號登入。關閉瀏覽器即可停止。");
   // AgEnD writes "Agent" in Chinese, in every text of the shell.
   assert.doesNotMatch(JSON.stringify(stringsFor("zh-TW")).replaceAll("{agent}", ""), /agent/);
   assert.match(enWords.restartNote, /restart the agent's Playwright MCP/);

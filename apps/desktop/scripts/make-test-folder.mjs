@@ -24,6 +24,17 @@ const option = (name, fallback) => { const at = args.indexOf(name); return at >=
 // The folder's path is written into .cmd files. A percent sign there would be read as a variable, and a quotation
 // mark would end the text it stands in: such a path is refused here, before anything is made.
 if (folder !== null && /[%"]/.test(folder)) { console.error('the folder\'s path must not hold a percent sign or a quotation mark: the scripts in it could not be written safely'); process.exit(2); }
+// The folder holds secrets (the web token, the dashboard's session, a browser's door, Claude Code's sign-in), and on
+// Windows a file's mode protects nothing: what protects them is where the folder is. Inside the person's own profile
+// only that person, the system and administrators can read. A folder elsewhere (D:\\, or directly under C:\\) is
+// usually readable by every user of the PC, so it is refused. The GitHub job's own scratch folder is the one
+// exception, and only there: that machine has one user and is thrown away.
+if (folder !== null) {
+  const profile = process.env.USERPROFILE ?? process.env.HOME ?? "";
+  const fold = text => (process.platform === "win32" ? text.toLowerCase() : text);
+  const inside = profile !== "" && fold(folder).startsWith(fold(resolve(profile)) + (process.platform === "win32" ? "\\" : "/"));
+  if (!inside && process.env.GITHUB_ACTIONS !== "true") { console.error("the folder must be inside your own profile folder: elsewhere, other people on this PC could read the secrets in it"); process.exit(2); }
+}
 if (folder === null) { console.error("usage: make-test-folder.mjs <folder> [--claude <version>] [--no-claude] [--port <port>]"); process.exit(2); }
 const claudeVersion = args.includes("--no-claude") ? null : option("--claude", "2.1.355");
 const port = Number(option("--port", "19480"));
@@ -38,6 +49,24 @@ const commit = String(head.stdout ?? "").trim();
 if (head.status !== 0 || !/^[0-9a-f]{40}$/.test(commit)) { console.error("this is not a git checkout whose commit can be read: the folder would not know what it was made from"); process.exit(1); }
 if (changed.status !== 0 || String(changed.stdout ?? "").trim() !== "") { console.error("the checkout has uncommitted changes: the folder is made from a commit and nothing else"); process.exit(1); }
 const electron = join(desktop, "node_modules", "electron", "dist", process.platform === "win32" ? "electron.exe" : "electron");
+// ── The build is made here, from this commit, so that commit.txt says what the folder runs ──
+// Build output left from another commit would otherwise be packed under this commit's name. So both outputs are
+// deleted and built again, with this Node and the compilers of the two installs (no .cmd file is started).
+const rootBuild = JSON.parse(readFileSync(join(repo, "package.json"), "utf8")).scripts?.build;
+if (rootBuild !== "tsc && node scripts/build-recover.mjs") { console.error("AgEnD's build script is not the one this script knows how to run without a shell; nothing was built"); process.exit(1); }
+const step = (what, cwd, file, ...stepArgs) => {
+  const began = Date.now();
+  const ran = spawnSync(process.execPath, [file, ...stepArgs], { cwd, stdio: "inherit", timeout: 1_800_000 });
+  if (ran.status !== 0) { console.error(`${what} failed; the folder was not made`); process.exit(1); }
+  console.log(`${what}: ${Math.round((Date.now() - began) / 1000)} s`);
+};
+for (const out of [join(repo, "dist"), join(desktop, "dist"), join(desktop, "dist-test")]) rmSync(out, { recursive: true, force: true });
+for (const [what, path] of [["AgEnD's compiler (run npm ci in the repository first)", join(repo, "node_modules", "@typescript", "native", "bin", "tsc")], ["the app's compiler (run npm ci in apps/desktop first)", join(desktop, "node_modules", "typescript", "bin", "tsc")]]) {
+  if (!existsSync(path)) { console.error(`${what} is not there: ${path}`); process.exit(1); }
+}
+step("AgEnD compiled", repo, join(repo, "node_modules", "@typescript", "native", "bin", "tsc"));
+step("AgEnD's recovery bundle built", repo, join(repo, "scripts", "build-recover.mjs"));
+step("the app built", desktop, join(desktop, "scripts", "build.mjs"));
 for (const [what, path] of [["AgEnD's built entry", cli], ["the app's build", join(desktop, "dist", "main.cjs")], ["Electron", electron]]) {
   // Electron's program is not fetched by `npm ci` (electron@45 has no install script): run
   // `node node_modules/electron/install.js` in apps/desktop first. It checks the download against the checksums
@@ -46,7 +75,7 @@ for (const [what, path] of [["AgEnD's built entry", cli], ["the app's build", jo
 }
 
 const data = join(folder, "data");
-const dirs = { home: join(data, "agend-home"), appData: join(data, "appdata"), localAppData: join(data, "localappdata"), temp: join(data, "temp"), claude: join(data, "claude"), node: join(folder, "node"), tools: join(folder, "tools") };
+const dirs = { app: join(data, "app"), home: join(data, "agend-home"), appData: join(data, "appdata"), localAppData: join(data, "localappdata"), temp: join(data, "temp"), claude: join(data, "claude"), node: join(folder, "node"), tools: join(folder, "tools") };
 for (const dir of Object.values(dirs)) mkdirSync(dir, { recursive: true });
 const npmPrefix = join(dirs.appData, "npm");     // where AgEnD looks for a person's npm installs on Windows
 mkdirSync(npmPrefix, { recursive: true });
@@ -143,7 +172,9 @@ const env = {
 };
 if (!existsSync(join(dirs.home, "fleet.yaml"))) writeFileSync(join(dirs.home, "fleet.yaml"), `health_port: ${port}\ndefaults: {}\nruntimes:\n  windows_cli: true\ninstances: {}\n`);
 const configPath = join(folder, "desktop.json");
-writeFileSync(configPath, `${JSON.stringify({ runtime: { kind: "local", agendHome: dirs.home, agendCommand: "agend", node: nodeExe, entry: cli, env }, agentBrowser: { enabled: agentBrowserOn } }, null, 2)}\n`);
+// The app's own data is named outright: Electron does not follow a changed APPDATA on Windows (the second Windows
+// run found its data in the runner's real profile).
+writeFileSync(configPath, `${JSON.stringify({ dataDir: dirs.app, runtime: { kind: "local", agendHome: dirs.home, agendCommand: "agend", node: nodeExe, entry: cli, env }, agentBrowser: { enabled: agentBrowserOn } }, null, 2)}\n`);
 writeFileSync(join(folder, "commit.txt"), `${commit}\n`);
 
 // What a person sees in the sign-in and sign-out windows, and the checks behind them: one program, copied in.
@@ -162,4 +193,4 @@ if (claudeExe !== null) {
   writeFileSync(join(folder, "sign-out.cmd"), ["@echo off", 'call "%~dp0env.cmd"', session("sign-out"), "pause", ""].join("\r\n"));
   writeFileSync(join(folder, "claude-status.cmd"), ["@echo off", 'call "%~dp0env.cmd"', session("status"), ""].join("\r\n"));
 }
-console.log(JSON.stringify({ folder, commit, port, agentBrowser: agentBrowserOn ? "on" : "off", claude: claudeVersion, claudeProgramFound: claudeExe !== null, scripts: readdirSync(folder).filter(name => name.endsWith(".cmd")) }));
+console.log(JSON.stringify({ folder, commit, builtHere: true, port, agentBrowser: agentBrowserOn ? "on" : "off", claude: claudeVersion, claudeProgramFound: claudeExe !== null, scripts: readdirSync(folder).filter(name => name.endsWith(".cmd")) }));

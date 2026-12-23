@@ -43,6 +43,11 @@ export interface AgentBrowserConfig {
 }
 
 export interface ShellConfig {
+  /**
+   * Where the app keeps everything of its own (the dashboard's session, logs, the agents' browser profiles). Not
+   * given: where the system puts an app's data. It is applied before the app is ready (data-dir.cts).
+   */
+  dataDir?: string;
   runtime: LocalRuntimeConfig;
   agentBrowser?: AgentBrowserConfig;
 }
@@ -96,7 +101,8 @@ export function parseShellConfig(text: string, where: string, isFile: (path: str
     throw new ConfigError(`${where} is not valid JSON`);
   }
   if (!isRecord(raw)) throw new ConfigError(`${where} must be a JSON object`);
-  onlyKeys(raw, ["runtime", "agentBrowser"], where);
+  onlyKeys(raw, ["runtime", "agentBrowser", "dataDir"], where);
+  const dataDir = raw.dataDir === undefined ? undefined : absolutePath(raw.dataDir, `${where}: dataDir`);
   let agentBrowser: AgentBrowserConfig | undefined;
   if (raw.agentBrowser !== undefined) {
     if (!isRecord(raw.agentBrowser)) throw new ConfigError(`${where}: "agentBrowser" must be an object`);
@@ -139,7 +145,7 @@ export function parseShellConfig(text: string, where: string, isFile: (path: str
     }
     config.env = env;
   }
-  return agentBrowser === undefined ? { runtime: config } : { runtime: config, agentBrowser };
+  return { runtime: config, ...(agentBrowser === undefined ? {} : { agentBrowser }), ...(dataDir === undefined ? {} : { dataDir }) };
 }
 
 export function loadShellConfig(sources: ConfigSources): ShellConfig {

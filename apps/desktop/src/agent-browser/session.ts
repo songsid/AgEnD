@@ -13,7 +13,7 @@
  * nothing and never holds a way into any browser.
  */
 import { spawn as nodeSpawn, type ChildProcess } from "node:child_process";
-import { appendFileSync, chmodSync, closeSync, mkdirSync, openSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { agentProfileDir, type BrowserChoice, type HostFacts } from "./browser-path.js";
@@ -80,6 +80,33 @@ export function spawnBrowser(file: string, args: readonly string[], logPath: str
     exited,
     kill: signal => { try { child.kill(signal); } catch { /* gone */ } },
   };
+}
+
+/** The name of an agent's config file, in its own folder under `<data>/agent-browsers/<agent>/`. */
+export const CONFIG_FILE = "playwright-mcp.json";
+
+/**
+ * Deletes the config files a run of the app left behind when it was ended hard (its helper never got to clean up;
+ * on Windows a helper is ended without a word). Their secrets are dead: the doors they opened died with the helper.
+ * Called when the app starts, before any browser can be on. Returns the agents it cleaned up after.
+ */
+export function removeLeftoverConfigs(dataDir: string): string[] {
+  let agents: string[];
+  try {
+    agents = readdirSync(dataDir);
+  } catch {
+    return [];
+  }
+  const cleaned: string[] = [];
+  for (const agent of agents) {
+    const file = join(dataDir, agent, CONFIG_FILE);
+    if (!existsSync(file)) continue;
+    try {
+      rmSync(file, { force: true });
+      cleaned.push(agent);
+    } catch { /* it is replaced at this agent's next On in any case */ }
+  }
+  return cleaned;
 }
 
 /** The door's log of refused commands, next to the agent's config file. */
@@ -149,7 +176,7 @@ export class AgentBrowserSession {
   static async start(options: SessionOptions): Promise<AgentBrowserSession> {
     const profileDir = agentProfileDir(options.dataDir, options.agent, options.host);
     const agentDir = dirname(profileDir);
-    const configPath = join(agentDir, "playwright-mcp.json");
+    const configPath = join(agentDir, CONFIG_FILE);
     mkdirSync(profileDir, { recursive: true, mode: 0o700 });
     for (const dir of [options.dataDir, agentDir, profileDir]) chmodSync(dir, 0o700);
     rmSync(configPath, { force: true });          // a leftover of a run that did not end cleanly: its secret is dead
