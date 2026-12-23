@@ -2176,14 +2176,23 @@ function HubAdmin({ admin }) {
     <${LazyRoomPart} load=${() => import("./hub-admin-manage.js")} name="HubAdminPage" props=${{ groups, companyJoin: s?.features?.includes("company-join-v1"), directory }} />`;
 }
 const assistantLive = (s) => s?.features?.includes("room-assistant-v1") && hubClient().assistantAdminV1 === true;
-/** S-297: an older address's card on its new tab (?view=email → This Hub's Email card): brought into view once drawn. */
+/** S-297: an older address's card on its new tab (?view=email → This Hub's Email card): brought into view once drawn.
+ *  #5877: and again while the cards above it still load and push it away (5 s at most), until the person does anything. */
+const HANDS_ON = ["wheel", "touchstart", "pointerdown", "keydown"];
 function ScrollToCard({ selector }) {
   useEffect(() => {
-    let tries = 0, timer = null;
-    const go = () => { const el = typeof document !== "undefined" ? document.querySelector?.(selector) : null;
-      if (el) { el.scrollIntoView?.({ block: "start" }); return; }
-      if (++tries < 40) timer = setTimeout(go, 50); };
-    go(); return () => clearTimeout(timer);
+    if (typeof document === "undefined") return undefined;
+    let tries = 0, timer = null, at = null;
+    const top = (el) => Math.round(el.getBoundingClientRect?.().top ?? 0);
+    const stop = () => { clearTimeout(timer); for (const type of HANDS_ON) document.removeEventListener?.(type, stop, true); };
+    const go = () => {
+      const el = document.querySelector?.(selector);
+      if (el && at === null) tries = 0;
+      if (el && (at === null || top(el) !== at)) { el.scrollIntoView?.({ block: "start" }); at = top(el); }
+      if (++tries < (at === null ? 40 : 100)) timer = setTimeout(go, 50); else stop();
+    };
+    for (const type of HANDS_ON) document.addEventListener?.(type, stop, true);
+    go(); return stop;
   }, [selector]);
   return null;
 }

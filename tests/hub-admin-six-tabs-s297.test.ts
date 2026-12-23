@@ -9,6 +9,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { changelogEntry } from "./helpers/changelog-entry.js";
 import { page, h, settle, type AppPage } from "./helpers/app-harness.js";
+import { fire } from "./helpers/mini-dom.js";
 
 let panel: any, clients: any, words: any;
 const pages: AppPage[] = [];
@@ -100,6 +101,16 @@ describe("S-297 each card on the tab that owns it", () => {
     await until(() => a.p.root.querySelector("#hub-admin-ai-apps"));
     if (view === "ai-apps") { await until(() => a.scrolled.includes("hub-admin-ai-apps")); expect(a.scrolled).toContain("hub-admin-ai-apps"); }
     else { await settle(80); expect(a.scrolled).not.toContain("hub-admin-ai-apps"); }
+  });
+  it("#5877: the card is brought back while the cards above it load and push it away, until the person does something", async () => {
+    const a = await admin({ view: "ai-apps" }), times = () => a.scrolled.filter((id) => id === "hub-admin-ai-apps").length;
+    await until(() => times() === 1); await new Promise((r) => setTimeout(r, 120));
+    expect(times(), "it stays put: once").toBe(1);
+    const el = a.p.root.querySelector("#hub-admin-ai-apps") as any; let top = 300;
+    el.getBoundingClientRect = () => ({ top }); el.scrollIntoView = () => { a.scrolled.push("hub-admin-ai-apps"); top = 0; };
+    await until(() => times() === 2); expect(times(), "pushed down: once more").toBe(2);
+    fire(a.p.document as any, "wheel"); top = 500; await new Promise((r) => setTimeout(r, 200));
+    expect(times(), "the person scrolled: left alone").toBe(2);
   });
   it.each(["this-hub", "email"])("This Hub (?view=%s): the Hub, how long a sign-in lasts and email; ?view=email brings Email into view", async (view) => {
     const a = await admin({ view });
