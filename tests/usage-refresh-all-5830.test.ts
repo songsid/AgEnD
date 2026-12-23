@@ -66,10 +66,11 @@ describe("#5830: Refresh leaves the accounts as they were", () => {
     expect(all(".u-read-details")[0].textContent).toContain("Sign in again.");
   });
   it("is said in the footer's own status text, in a region that is there before it speaks (screen readers)", async () => {
-    await mount("en", true, three()); const region = all(".u-foot .note .u-refresh-all")[0];
-    expect([region.getAttribute("role"), region.textContent]).toEqual(["status", ""]); const idle = all(".u-foot .note")[0].textContent;
+    await mount("en", true, three()); const region = all(".u-foot .note .u-refresh-said")[0];
+    expect([region.getAttribute("role"), region.textContent, all(".u-foot .note")[0].textContent]).toEqual(["status", "", "Updated just now"]);
     await refreshAll(three({}, wait(26)));
-    expect(all(".u-foot .note .u-refresh-all")[0]).toBe(region); expect(all(".u-foot .note")[0].textContent).toBe("Try refreshing again in 26 seconds."); expect(idle).toBe("Updated just now");
+    expect(all(".u-foot .note .u-refresh-said")[0]).toBe(region); expect(region.textContent).toBe("Try refreshing again in 26 seconds.");
+    expect(all(".u-foot .note .u-refresh-all")[0].getAttribute("aria-hidden")).toBe("true"); expect(all(".u-foot .note")[0].textContent).not.toContain("Updated just now");
   });
   it("keeps the footer in view when it grows, but never pulls back someone who scrolled away", async () => {
     await mount("en", true, three()); const foot = all(".u-foot")[0], moved = vi.fn(); let top = 90;
@@ -83,6 +84,36 @@ describe("#5830: Refresh leaves the accounts as they were", () => {
       await refreshAll(three({}, wait(26))); expect(shared()).toHaveLength(1);
       for (const [fn, ms] of timers.mock.calls) if (ms === 6000) (fn as () => void)();
       await settle(20); expect(shared()).toHaveLength(0);
+    } finally { timers.mockRestore(); }
+  });
+  describe("an account read from an agent's status line, which says only when it was read", () => {
+    const line = (n: number, minutes: number) => login(n, { observedAt: iso(NOW - minutes * 60_000) }, { source: "statusline", result: "record", serviceAt: undefined, recordedAt: iso(NOW - minutes * 60_000) });
+    it("alone: a newer reading is an update, the same one is unchanged; never nothing at all", async () => {
+      await mount("en", true, [line(1, 10)]);
+      await refreshAll([line(1, 2)]); expect(shared()).toEqual(["Usage updated."]);
+      await refreshAll([line(1, 2)]); expect(shared()).toEqual(["Checked just now. Usage is unchanged."]);
+      expect(all(".u-read-details, .u-account-result")).toHaveLength(0);
+    });
+    it("a newer one beside an account whose usage is the same: not 'unchanged'", async () => {
+      await mount("en", true, [line(1, 10), login(2)]); await refreshAll([line(1, 2), login(2)]); expect(shared()).toEqual(["Usage updated."]);
+    });
+  });
+  it("an account that failed quietly has its note and its details, closed; unasked, neither", async () => {
+    const quiet = login(2, { stale: true, quietFailure: true, cachedAt: iso(NOW - 6 * 60_000) }, { result: "saved", reason: "rate", recordedAt: iso(NOW - 6 * 60_000) });
+    await mount("en", true, [login(1), quiet, login(3)]); expect(all(".u-read-details, .u-account-result")).toHaveLength(0);
+    await refreshAll([login(1), quiet, login(3)]);
+    expect(all(".u-account-result").map((e) => e.textContent.trim())).toEqual(["Couldn't refresh — showing the last numbers"]);
+    expect(all(".u-read-details").map((e) => !!e.open)).toEqual([false]); expect(all(".u-read-details")[0].textContent).toContain("Requested");
+  });
+  it("the wait counts down and goes when it is over, while the spoken sentence is said once", async () => {
+    await mount("en", true, three()); const timers = vi.spyOn(globalThis, "setInterval");
+    try {
+      await refreshAll(three({}, wait(3))); const tick = timers.mock.calls.filter(([, ms]) => ms === 1000).at(-1)![0] as () => void;
+      const at = async (s: number) => { clock.mockReturnValue(NOW + s * 1000); tick(); await settle(20); return [shared(), all(".u-refresh-said")[0].textContent]; };
+      const said = "Try refreshing again in 3 seconds.";
+      expect([shared(), all(".u-refresh-said")[0].textContent]).toEqual([[said], said]);
+      expect(await at(2)).toEqual([["Try refreshing again in 1 second."], said]);
+      expect(await at(3)).toEqual([[], said]); expect(all(".u-foot .note")[0].textContent).toContain("Updated just now");
     } finally { timers.mockRestore(); }
   });
   it("one account's own refresh still opens that account's result, and only that one", async () => {
