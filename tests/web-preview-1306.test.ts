@@ -153,6 +153,8 @@ describe("the fleet runs it beside the web listener (scratch AGEND_HOME)", () =>
       expect(directive(csp, "frame-ancestors")).toBe("frame-ancestors 'none'");
       expect(r.headers["x-frame-options"]).toBe("DENY");
       expect(bodyAttrs(r.body)).toEqual({
+        // M-5444: an admin's page on this computer: the chat copy's key for this sign-in (chat-copy-key-m5444.test.ts).
+        "data-chat-copy": "on", "data-chat-copy-key": expect.stringMatching(/^[A-Za-z0-9+/]{43}=$/), "data-chat-copy-mark": expect.stringMatching(/^[0-9a-f]{16}$/),
         // data-mode: the app's entry reads it (#1408 step 1); the signed-in local page is "full".
         "data-chat-workspace": "1", "data-chat-layout-scope": expect.stringMatching(/^[a-f0-9]{64}$/),
         "data-mode": "full", "data-subagents": "1", "data-dashboard-origin": `http://127.0.0.1:${h.port}`, "data-preview-origin": `http://127.0.0.1:${h.pport.port}`,

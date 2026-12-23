@@ -125,6 +125,7 @@ const FLEET_FIELD_IMPACTS: Readonly<Record<string, ConfigImpact>> = {
   "web.experimental.canvas_worker": "now",
   "web.echo_to_channel": "now",
   "web.log_tab": "now",
+  "web.chat_copy": "now",
   // M-2255: applied when saved (the fleet's observeRuntimeSwitches), no restart.
   "runtimes.windows_cli": "now",
   "runtimes.remote_runtime": "now",
