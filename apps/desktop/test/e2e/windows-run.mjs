@@ -28,6 +28,20 @@ const namesBefore = Object.fromEntries(Object.entries(outside).map(([where, dir]
  * temp folder, which holds the test folder and is deleted at the end. Anything else is named and fails the run.
  */
 const expectedOutside = (where, name) => where === "temp" && join(tmpdir(), name) === scratch;
+/**
+ * The names are looked at after every step, so that a new one is known by the step it first showed after. For each:
+ * when the system says it was created, and the names directly inside it. (The third Windows run found a "Mozilla"
+ * folder in both application-data folders and could not say what made it.)
+ */
+const appearedOutside = [];
+const lookOutside = step => {
+  for (const [where, dir] of Object.entries(outside)) for (const name of namesIn(dir)) {
+    if (namesBefore[where].has(name) || expectedOutside(where, name) || appearedOutside.some(entry => entry.where === where && entry.name === name)) continue;
+    let created = "";
+    try { created = statSync(join(dir, name)).birthtime.toISOString(); } catch { /* gone again, or not readable */ }
+    appearedOutside.push({ where, name, firstSeenAfter: step, seenAt: new Date().toISOString(), created, holds: namesIn(join(dir, name)).slice(0, 30) });
+  }
+};
 const made = spawnSync(process.execPath, [join(desktop, "scripts", "make-test-folder.mjs"), folder, "--port", String(port), "--agent-browser", "on", ...(withClaude ? [] : ["--no-claude"])], { encoding: "utf8", timeout: 900_000 });
 writeFileSync(join(out, "logs", "make-test-folder.log"), `${made.stdout ?? ""}\n${made.stderr ?? ""}`);
 const madeFacts = (() => { try { return JSON.parse(String(made.stdout ?? "").trim().split(/\r?\n/).pop()); } catch { return null; } })();
@@ -89,6 +103,7 @@ try {
     { recorded: String(madeFacts?.commit).slice(0, 12), head: String(headNow).slice(0, 12) });
   check("the test folder was assembled by its script: settings, start-app.cmd and, with Claude Code, its sign-in and sign-out scripts", made.status === 0 && madeFacts !== null && existsSync(configPath)
     && existsSync(join(folder, "start-app.cmd")) && (!withClaude || (existsSync(join(folder, "sign-in-claude.cmd")) && existsSync(join(folder, "sign-out.cmd")))), { exit: made.status, facts: madeFacts });
+  lookOutside("the folder script (build, Claude Code unpacked)");
   if (withClaude) {
     // No account anywhere near this job: the pinned Claude Code is installed in the folder, its real program is
     // there, and asked for its status it says that nobody is signed in. Only that one word is printed.
@@ -97,9 +112,11 @@ try {
     const status = claudeExe ? spawnSync(process.execPath, [join(folder, "tools", "claude-session.mjs"), "status", claudeExe, join(folder, "data")], { encoding: "utf8", env: folderEnv, timeout: 60_000 }) : null;
     check("asked for its sign-in status, it says in one line that nobody is signed in", status !== null && status.status === 1 && String(status.stdout).includes("Not signed in.") && String(status.stdout).includes("尚未登入。"), { exit: status?.status, said: String(status?.stdout ?? "").trim().slice(0, 80) });
   }
+  lookOutside("Claude Code asked for its status");
 
   // ── 1. Start, the dashboard signed in, and the window closed with the fleet running ──
   const first = await runApp("start");
+  lookOutside("the app's first run (first page, Start, dashboard, Runtime card, window closed)");
   writeFileSync(join(out, "logs", "app-start.log"), first.log);
   const started = take("start", "start");
   check("first run of the app: every check passed and the app quit by itself", started.ok === true && first.code === 0, { exit: first.code, error: started.error, failed: started.checks.filter(entry => !entry.ok).map(entry => entry.name) });
@@ -137,6 +154,7 @@ try {
     }
     const ended = await pending;
     writeFileSync(join(out, "logs", "app-kill.log"), ended.log);
+    lookOutside("an agent's browser on, and the app ended hard");
   }
 
   // ── 2. A new app finds it, opens the dashboard without a new code, and stops it ──
@@ -147,6 +165,7 @@ try {
   await sleep(2000);
   check("after Stop: nothing answers on the fleet's address, its process is gone, and its lock is released", !(await health()).answering && fleetPid > 1 && !alive(fleetPid) && lock() === null, { answering: (await health()).answering, lock: lock() !== null });
 
+  lookOutside("the app's second run (found the fleet, the agent's browser on and off, Stop)");
   // ── The scripts a person will double-click: tried here once, as far as that needs no account ──
   if (process.platform === "win32" && process.env.GITHUB_ACTIONS === "true") {
     const cmd = process.env.ComSpec ?? "cmd.exe";
@@ -155,6 +174,7 @@ try {
       // folder (by the presence of one file), and ends with the step that is the person's own. Windows' credential
       // store is not looked at by anything here. Its `pause` gets no keyboard and goes on.
       const signOut = spawnSync(cmd, ["/d", "/c", join(folder, "sign-out.cmd")], { encoding: "utf8", timeout: 180_000, stdio: ["ignore", "pipe", "pipe"] });
+      lookOutside("sign-out.cmd");
       const said = String(signOut.stdout ?? "");
       writeFileSync(join(out, "logs", "sign-out-cmd.log"), `${said}\n${signOut.stderr ?? ""}`);
       check("sign-out.cmd runs to its end without an account: nobody is signed in, no sign-in is left in the folder, and its last step is the browser",
@@ -174,6 +194,7 @@ try {
     const fleetAfter = await health();
     spawnSync("taskkill", ["/F", "/T", "/IM", "electron.exe"], { timeout: 30_000, stdio: "ignore" });
     await sleep(2000);
+    lookOutside("start-app.cmd (the real app, then ended)");
     check("start-app.cmd starts the app's own program from the folder, and starts no fleet by itself", before === 0 && started.status === 0 && seen > 0 && !fleetAfter.answering, { before, exit: started.status, processes: seen, fleetAnswering: fleetAfter.answering });
     check("the app that start-app.cmd started was ended again", running() === 0, { left: running() });
   } else {
@@ -235,8 +256,19 @@ try {
   }
   // ── Nothing new outside the test folder ──
   try {
-    const appeared = Object.entries(outside).flatMap(([where, dir]) => namesIn(dir).filter(name => !namesBefore[where].has(name) && !expectedOutside(where, name)).map(name => `${where}: ${name}`));
-    check("nothing new appeared outside the test folder: not in the profile folder, not in either application-data folder, not in the real temp folder", appeared.length === 0, appeared.slice(0, 20));
+    lookOutside("the end of the run");
+    check("nothing new appeared outside the test folder: not in the profile folder, not in either application-data folder, not in the real temp folder", appearedOutside.length === 0, appearedOutside.slice(0, 20));
+    if (appearedOutside.length > 0 && process.platform === "win32") {
+      // To find what made it: the scheduled tasks and running programs that name the same thing. Read only.
+      const words = [...new Set(appearedOutside.map(entry => entry.name.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().split(" ")[0]).filter(word => word.length >= 4))];
+      if (words.includes("mozilla")) words.push("firefox");
+      const about = text => words.some(word => text.toLowerCase().includes(word));
+      const tasks = spawnSync("schtasks", ["/query", "/v", "/fo", "csv"], { encoding: "utf8", timeout: 60_000, maxBuffer: 64 * 1024 * 1024 });
+      const programs = spawnSync("tasklist", ["/v", "/fo", "csv"], { encoding: "utf8", timeout: 60_000, maxBuffer: 64 * 1024 * 1024 });
+      console.log(`info: what appeared outside the test folder: ${JSON.stringify(appearedOutside)}`);
+      console.log(`info: scheduled tasks that name ${JSON.stringify(words)}: ${JSON.stringify(String(tasks.stdout ?? "").split(/\r?\n/).filter(about).map(line => line.slice(0, 700)).slice(0, 12))}`);
+      console.log(`info: running programs that name them: ${JSON.stringify(String(programs.stdout ?? "").split(/\r?\n/).filter(about).map(line => line.slice(0, 300)).slice(0, 12))}`);
+    }
   } catch (err) {
     check("the folders outside the test folder could be listed", false, String(err?.message ?? err).slice(0, 200));
   }

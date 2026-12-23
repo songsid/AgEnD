@@ -14,7 +14,7 @@
 // only, so AgEnD finds no other AI tool on the PC. To remove everything: delete the folder.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 import { dirname, join, resolve } from "node:path";
 
@@ -52,8 +52,16 @@ const electron = join(desktop, "node_modules", "electron", "dist", process.platf
 // ── The build is made here, from this commit, so that commit.txt says what the folder runs ──
 // Build output left from another commit would otherwise be packed under this commit's name. So both outputs are
 // deleted and built again, with this Node and the compilers of the two installs (no .cmd file is started).
-const rootBuild = JSON.parse(readFileSync(join(repo, "package.json"), "utf8")).scripts?.build;
-if (rootBuild !== "tsc && node scripts/build-recover.mjs") { console.error("AgEnD's build script is not the one this script knows how to run without a shell; nothing was built"); process.exit(1); }
+// AgEnD's build is two npm scripts: `build`, and `postbuild`, which npm runs after it. Both are done here step by
+// step, in Node, because the test PC has no shell that could run them as written. Each is compared with the text
+// this script was written for: a change in either stops it, so that a new step cannot be left out unnoticed.
+const KNOWN_BUILD = "tsc && node scripts/build-recover.mjs";
+const KNOWN_POSTBUILD = "node scripts/write-build-provenance.mjs && node scripts/build-runtime-assets.mjs && node scripts/generate-tips-html.mjs && cp -r src/plugin dist/ && cp -r src/workflow-templates dist/ && cp src/agent-cli-instructions.md dist/ && cp -r src/ui dist/ && cp -r src/general-knowledge dist/ && chmod +x dist/cli.js && cd dist/plugin/agend && ln -sf ../../channel/mcp-server.js server.js";
+const rootScripts = JSON.parse(readFileSync(join(repo, "package.json"), "utf8")).scripts ?? {};
+if (rootScripts.build !== KNOWN_BUILD || rootScripts.postbuild !== KNOWN_POSTBUILD || rootScripts.prebuild !== undefined) {
+  console.error("AgEnD's build scripts (prebuild, build, postbuild) are not the ones this script knows how to run without a shell; nothing was built");
+  process.exit(1);
+}
 const step = (what, cwd, file, ...stepArgs) => {
   const began = Date.now();
   const ran = spawnSync(process.execPath, [file, ...stepArgs], { cwd, stdio: "inherit", timeout: 1_800_000 });
@@ -66,6 +74,23 @@ for (const [what, path] of [["AgEnD's compiler (run npm ci in the repository fir
 }
 step("AgEnD compiled", repo, join(repo, "node_modules", "@typescript", "native", "bin", "tsc"));
 step("AgEnD's recovery bundle built", repo, join(repo, "scripts", "build-recover.mjs"));
+// postbuild, in its own order.
+step("AgEnD's build record written", repo, join(repo, "scripts", "write-build-provenance.mjs"));
+step("AgEnD's runtime files built", repo, join(repo, "scripts", "build-runtime-assets.mjs"));
+step("AgEnD's tips page built", repo, join(repo, "scripts", "generate-tips-html.mjs"));
+const rootDist = join(repo, "dist");
+// `cp -r src/<name> dist/`: into dist/<name>, over what the compiler already put there.
+for (const name of ["plugin", "workflow-templates", "ui", "general-knowledge"]) cpSync(join(repo, "src", name), join(rootDist, name), { recursive: true });
+copyFileSync(join(repo, "src", "agent-cli-instructions.md"), join(rootDist, "agent-cli-instructions.md"));
+if (process.platform !== "win32") chmodSync(join(rootDist, "cli.js"), statSync(join(rootDist, "cli.js")).mode | 0o111);
+// `ln -sf ../../channel/mcp-server.js server.js`. On Windows the shell that runs AgEnD's own build there (Git's
+// bash) writes a copy instead of a link, and a link needs a right that a person's account may not have. So a copy
+// is written there too: the same as AgEnD's own build on Windows.
+const pluginServer = join(rootDist, "plugin", "agend", "server.js");
+rmSync(pluginServer, { force: true });
+if (process.platform === "win32") copyFileSync(join(rootDist, "channel", "mcp-server.js"), pluginServer);
+else symlinkSync("../../channel/mcp-server.js", pluginServer);
+console.log("AgEnD's copied files and its plugin's entry: done");
 step("the app built", desktop, join(desktop, "scripts", "build.mjs"));
 for (const [what, path] of [["AgEnD's built entry", cli], ["the app's build", join(desktop, "dist", "main.cjs")], ["Electron", electron]]) {
   // Electron's program is not fetched by `npm ci` (electron@45 has no install script): run
