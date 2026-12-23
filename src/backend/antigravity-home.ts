@@ -37,6 +37,7 @@ import { dirname, join, resolve } from "node:path";
 import { AGY_TOKEN_NAME, antigravityTokenMeta, readAntigravityTokenFileText, sameAntigravityRefreshToken } from "../antigravity-store.js";
 import { antigravityConversation } from "../antigravity-usage-scan.js";
 import { parseAntigravityToken } from "../claude-auth-status.js";
+import { t } from "../locale.js";
 import { ensureInstanceDir } from "../private-dir.js";
 import { shellQuote } from "./types.js";
 
@@ -137,6 +138,13 @@ export interface LinkAuthResult {
    * a login of another account. `unconfirmed`: AgEnD can't tell, or the account has no login file.
    */
   replaced?: "renewed" | "moved" | "other_account" | "unconfirmed";
+}
+
+/** The text a launch owes for a replaced link: in the chat (`tell`), or for the log only. Null: nothing to say. */
+export function replacedLoginText(replaced: LinkAuthResult["replaced"], agent: string): { text: string; tell: boolean } | null {
+  if (replaced === "renewed") return { text: t("agy.login_renewed", agent), tell: false };
+  if (replaced === "other_account") return { text: t("agy.login_other_account", agent), tell: true };
+  return replaced === "unconfirmed" ? { text: t("agy.login_unconfirmed", agent), tell: true } : null;
 }
 
 const REPLACED_PREFIX = `${AGY_TOKEN_NAME}.replaced-`;

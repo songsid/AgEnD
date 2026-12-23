@@ -7,6 +7,7 @@ import {
   clearAgyStatusLineData,
   ensureAntigravityAgentHome,
   linkAntigravityAuthFile,
+  replacedLoginText,
   migrateLegacyAntigravityConversation,
   agyMigrationMismatch,
   markAgyMigrationMismatchNoticeShown,
@@ -744,12 +745,9 @@ export class AntigravityBackend implements CliBackend {
     // M-5372: agy's own renewal of the same account's login is routine: the Log tab and daemon.log only. Another account,
     // or one AgEnD can't confirm, is told to the person, beside any warning this launch already carries: the link is
     // restored now, so no later launch would say it.
-    const agent = config.displayName || config.instanceName;
-    if (link.replaced === "renewed") this.loginNote = t("agy.login_renewed", agent);
-    else if (link.replaced === "other_account" || link.replaced === "unconfirmed") {
-      const text = t(link.replaced === "other_account" ? "agy.login_other_account" : "agy.login_unconfirmed", agent);
-      this.pendingLaunchWarning = this.pendingLaunchWarning ? `${this.pendingLaunchWarning}\n${text}` : text;
-    }
+    const said = replacedLoginText(link.replaced, config.displayName || config.instanceName);
+    if (said?.tell) this.pendingLaunchWarning = this.pendingLaunchWarning ? `${this.pendingLaunchWarning}\n${said.text}` : said.text;
+    else if (said) this.loginNote = said.text;
     // M-5051: an agent the pre-#5722 scan may have moved into an older conversation gets one notice with the way back.
     // Marked shown only once it takes the slot, so a launch that already carries another warning does not lose it.
     if (!this.pendingLaunchWarning) {
