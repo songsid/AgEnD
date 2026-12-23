@@ -107,3 +107,13 @@ Stage 3 could only ever prompt Claude Code, and on a real fleet it did not do th
 - **#926's owed-reply reminder** stays as it is. A pending ordinary delivery holds this prompt (`laneFree`), so the two are never typed together.
 
 A cancel covers the request it stopped (`lastInputId`), not all later work of a session without an id. Rows written by an older build still match. `resume_interrupted_work: false` turns all of this off except #1209, as before.
+
+## Stage 5: an idle agent whose background jobs a restart ended (M-5443)
+
+An idle agent was not cut off, so stage 4 has nothing for it. If it was waiting for its own background job, the restart ended that job. Claude Code notes the loss in the conversation when it resumes (`__orphan_summary__`), but starts no turn, so the agent read it only with its next message: in 30 such notices from this project's own sessions, after 59 seconds (median) and up to 57 minutes.
+
+- **The proof is the stop's own.** Claude Code asks "Background work is running" before it exits, and AgEnD writes `background-work-ended.json` (#1716). For an agent that was idle when its stop began, the marker now also holds the daemon's boot id, the configuration digest, the session id and `workOrigin`. No command, path or name of a job. A kill, a crash or a host reboot leaves no marker, and then nothing is sent. Claude Code's own notice is not read.
+- **Claude Code only,** by an opt-in of its own (`CliBackend.tellsEndedBackgroundWork`). Muse writes the same marker and is not told. An idle pause writes it with another reason and is no restart.
+- **Who is told.** An idle agent on the same conversation, up for two minutes in a calm fleet: the launch checks of stage 4 (`launchRefusal`), and the same setting, `resume_interrupted_work`. Not when anything was typed into the new launch, because any input makes the agent read Claude Code's notice too. Not after a person's own Stop, which also takes back a notice that is still waiting.
+- **Outside requests.** The marker can't say who asked for a job, so one restricted or unknown request in that launch is enough to say nothing.
+- **Once per stop.** The outbox key is `background-ended:<agent>:<time of the stop>`. The notice is durable before the marker is settled, so a fleet that dies in between finds the same key. It is an ordinary system notice, sent only while nothing else is on its way to the agent.
