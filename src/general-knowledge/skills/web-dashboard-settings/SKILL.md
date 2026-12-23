@@ -77,9 +77,9 @@ when the browser session ends. A missing CLI is not installed here (the dialog s
 no dashboard sign-in (OpenCode 2 installs/updates its checked version into `~/.opencode/agend-v2` without changing `PATH` or OpenCode 1.x, and is host-only with no Windows Runtime row; configure providers inside OpenCode 2). Config: `web_terminal.*` (as `/login`). Default Kiro, Claude Code and Codex
 accounts sign in with named browser controls instead (#2599): Kiro's account method, Start URL and region and Claude's
 code are entered in the browser, Codex shows its link and device code. A **named** Claude Code account signs in the same
-way as its default one (alpha); named Codex and Kiro accounts keep the dialog above (the terminal stays the fallback). A
+way as its default one; named Codex and Kiro accounts keep the dialog above (the terminal stays the fallback). A
 backend skipped at first setup shows in Needs you even before an agent uses it.
-On an account (Claude Code, Codex, Kiro; alpha, #3212): **+ Add account** (a named account, then its sign-in),
+On an account (Claude Code, Codex, Kiro; #3212): **+ Add account** (a named account, then its sign-in),
 **Remove** (deletes its folder; refused while anything uses it), **Disconnect** (the CLI's own logout; conversations stay),
 **Switch account**, **Move agents here** (agents and ClassicBot rooms), and the card's **Fleet default**. **Keep
 connection alive** (Claude Code, Codex; off unless ticked, #3292): about once a day AgEnD renews an account no agent
@@ -140,9 +140,9 @@ card offers, and what it means:
   `SUBSCRIPTION_REQUIRED` or permission denials explain subscription or permission requirements instead of asking to sign
   in again, keeping last-known usage as a stale error when available.
 
-**Agents** — **New agent** (alpha: with an **Account** field); per agent **Settings**, **Pause / Wake**, **Start / Stop** (direct), ⋯ **Delete agent**
+**Agents** — **New agent** (with an **Account** field); per agent **Settings**, **Pause / Wake**, **Start / Stop** (direct), ⋯ **Delete agent**
 (staged; "Delete agent "*name*" and its chat topic (on Discord, its channel and history)?" — on Apply the agent is stopped
-and removed with its topic, as `delete_instance` does, no restart). An agent's **Settings** page (alpha, #3624) has
+and removed with its topic, as `delete_instance` does, no restart). An agent's **Settings** page (#3624) has
 categories **Overview**, **Basic info**, **Runtime & model**, **Workspace**, **Channels**, **Advanced**; changes are staged
 and written on **Save**. Basic info holds **Agent instructions** (was System prompt) with **Export** (the agent's portable
 settings as `<role>.agend-agent.yaml`; never accounts, folders, channel ids, keys or permissions) and **Load template**
@@ -192,7 +192,7 @@ History retains up to 24 hours of raw data and 30 days of five-minute rollups, s
 **Notifications** — **Quota notices** (「用量提醒」, #3302): one reminder per account at the **Remaining percentages**
 and **Periods** you choose, shared by its agents, **Send to** General.
 
-**Chat & connections** — connections (the bots): ClassicBot rooms have an **Account** field in their **Runtime & model** (alpha, #3690); **New connection**: type, bot token (**Verify**), Discord server or Telegram group,
+**Chat & connections** — connections (the bots): ClassicBot rooms have an **Account** field in their **Runtime & model** (#3690); **New connection**: type, bot token (**Verify**), Discord server or Telegram group,
 your user ID. It starts without a restart when AgEnD already runs another connection and nothing else at fleet level
 changed; a fleet's first connection (or a change to an existing one) offers **Restart AgEnD**. Per bot: **Access mode** (locked / open / pairing) and **Allowed users** —
 `channels[i].access.*`, staged, restarts AgEnD, asks before opening access; **Guild/Group id** and General channel /
@@ -238,8 +238,8 @@ command; an individual model switch keeps its existing backend-specific behavior
 | Public link minutes (1–480; with a fixed hostname 0–10080, 0 = no expiry) | `web.public_link.ttl_minutes` |
 | Reopen the public link when AgEnD starts (fixed hostname only) | `web.public_link.auto_open` |
 | Tunnel protocol (http2 / quic / auto) | `web.public_link.protocol` |
-| Over the public link: Session length, hours (1–168); Sign out after unused for, minutes (5–1440) — longer than 8 h / 30 min only with a fixed hostname (alpha, #3711) | `web.session.public_link.absolute_hours`, `.idle_minutes` |
-Alpha (#3570): the section opens on an **overview** — who is signed in (sign a device out), the ways in from outside
+| Over the public link: Session length, hours (1–168); Sign out after unused for, minutes (5–1440) — longer than 8 h / 30 min only with a fixed hostname (#3711) | `web.session.public_link.absolute_hours`, `.idle_minutes` |
+The section opens (#3570) on an **overview** — who is signed in (sign a device out), the ways in from outside
 (**Close the public link now**), your **Owner verification**, and links to Hub, Windows computers and AI accounts.
 **Shared pages** lists the pages shared from a preview (**Stop sharing**).
 Shown read-only ("Set in fleet.yaml"): `web.allowed_hosts`, `view_access`, `preview`, `preview_port`,

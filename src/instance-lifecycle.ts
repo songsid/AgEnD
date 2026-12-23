@@ -1089,13 +1089,24 @@ export class InstanceLifecycle {
       this.notifyIncident(notificationTarget, "auth_error", `🔑 ${t("inst.auth_saved_credential_refused")}\n\nAffects ${scope}. ${t("inst.auth_saved_credential_replace")}`);
       return;
     }
-    const remedy = chatLogin
+    // M-5230: name only a sign-in that works. Chat's /login declines Antigravity (its account is connected on the dashboard,
+    // which wakes its agents) and has no flow for Muse or OpenCode.
+    const flow = LOGIN_FLOWS[backend];
+    const chatSignsIn = !!flow && flow.remoteLogin !== "unsupported";
+    const onDashboard = !chatSignsIn && !!hostFacts(backend, "structuredSignIn");
+    const remedy = onDashboard
+      ? `Press Connect or Reconnect on its account in Settings → AI accounts & keys on the dashboard; \`/login\` does not work for ${backend}.`
+      : chatLogin
       // 721ca0c3: never guide a person to type a host command — the chat sign-in is the way.
       ? `Use \`/login ${backend} ${profile}\` to sign that profile in remotely.`
       : profileLogin
       ? `Run \`${profileLogin}\` on the host, then wake the affected instance(s).`
       : backend === "opencode"
         ? "Run `opencode auth login` in a terminal, then wake the affected instance(s)."
+      : backend === "muse"
+        ? "AgEnD has no sign-in for Muse: run `muse login` on the host, then wake the affected instance(s)."
+      : !chatSignsIn
+        ? `AgEnD has no sign-in for ${backend}: sign in to it on the host, then wake the affected instance(s).`
         : `Use \`/login ${backend}\` to re-login remotely.`;
     const shared = profile
       ? "Credentials are shared per profile — one sign-in restores all of them; affected instances pause until then."
@@ -1105,7 +1116,7 @@ export class InstanceLifecycle {
     // Only alongside an alert somebody actually saw: a button on its own, or one
     // trailing a suppressed alert, is a control with no explanation next to it. For a profile only where its login
     // runs from chat, and then the button carries the profile — the plain button signs the default login in.
-    if (dispatched && (!profileLogin || chatLogin)) {
+    if (dispatched && chatSignsIn && (!profileLogin || chatLogin)) {
       void (profile ? this.ctx.offerBackendLogin?.(notificationTarget, backend, profile) : this.ctx.offerBackendLogin?.(notificationTarget, backend))
         ?.catch(err => this.ctx.logger.warn({ err, backend, profile }, "Could not offer the re-login button"));
     }
