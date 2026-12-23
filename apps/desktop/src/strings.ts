@@ -70,10 +70,12 @@ export interface Strings {
     howTo: string;
     restartNote: string;
     copy: string;
+    /** How many agents are not listed, and why. `{count}` is the number. */
+    unlisted: string;
     /** S-467: under the file's path for an agent that AgEnD itself gives the browser's tools, in place of the manual steps. */
     automatic: string;
     /** S-467: why a Windows agent gets no browser, and what the person can do. Shown in the agent's row, without On. */
-    blocked: Record<"read-only" | "persistent" | "other-cli" | "other-computer", string>;
+    blocked: Record<"read-only" | "persistent" | "other-cli" | "other-computer" | "same-name", string>;
   };
 }
 
@@ -150,12 +152,14 @@ const en: Strings = {
     howTo: "Start this agent's Playwright MCP with --config and this file.",
     restartNote: "After turning the browser off and on, restart the agent's Playwright MCP. The file's content is new each time.",
     copy: "Copy path",
+    unlisted: "Not listed: {count} agent(s) whose name holds letters that cannot be used for a folder here. They get no browser.",
     automatic: "This agent has the browser's tools from its next message, and loses them when you turn the browser off. Nothing needs to be set up.",
     blocked: {
       "read-only": "This agent's file access is read-only. A browser can click and type on websites, so it is only for agents with file access \"workspace-write\". You can change that in the agent's settings in the dashboard.",
       persistent: "This agent runs as a persistent terminal. A browser is not available for it yet, only for agents that run once per message.",
       "other-cli": "So far a browser is only for agents that use Claude Code.",
       "other-computer": "This agent runs on another computer. A browser is only for agents on this computer.",
+      "same-name": "Another agent's name differs from this one's only in capital letters. On Windows the two would share one folder, so neither gets a browser.",
     },
   },
 };
@@ -233,12 +237,14 @@ const zhTW: Strings = {
     howTo: "啟動這個 Agent 的 Playwright MCP 時，用 --config 指定這個檔案。",
     restartNote: "關閉再開啟瀏覽器之後，請重新啟動這個 Agent 的 Playwright MCP。設定檔的內容每次都是新的。",
     copy: "複製路徑",
+    unlisted: "未列出：有 {count} 個 Agent 的名稱含有這裡無法用於資料夾的字元，它們不能使用瀏覽器。",
     automatic: "從下一則訊息開始，這個 Agent 就能使用瀏覽器工具。關閉瀏覽器後就不能再用。不需要另外設定。",
     blocked: {
       "read-only": "這個 Agent 的檔案存取是唯讀。瀏覽器可以在網站上點擊和輸入，所以只提供給檔案存取為「workspace-write」的 Agent。你可以在儀表板的 Agent 設定裡更改。",
       persistent: "這個 Agent 以常駐終端執行，目前還不能使用瀏覽器。瀏覽器只提供給每則訊息執行一次的 Agent。",
       "other-cli": "目前只有使用 Claude Code 的 Agent 可以使用瀏覽器。",
       "other-computer": "這個 Agent 在另一台電腦上執行。瀏覽器只提供給這台電腦上的 Agent。",
+      "same-name": "另一個 Agent 的名稱和這個只差在英文字母大小寫。在 Windows 上兩者會共用同一個資料夾，所以都不能使用瀏覽器。",
     },
   },
 };

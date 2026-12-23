@@ -431,7 +431,7 @@ export class FleetWindowsRuntime {
     const existing=agent.turns.some(turn=>turn.id===requestId);
     // S-467: the desktop app's agent browser. Looked up here, once per message, for an agent of this computer that may
     // have one (agent-browser-link.ts). The worker asks the door itself before it attaches anything.
-    const agentBrowser=agentBrowserForMessage({home:this.host.owner.dataDir,name,agent,env:process.env});
+    const agentBrowser=agentBrowserForMessage({home:this.host.owner.dataDir,name,agent,env:process.env,others:Object.keys(this.host.fleet()?.instances ?? {})});
     const contextText=[
       `Your AgEnD instance is ${name}. AgEnD tools query Fleet agents, tasks and delivery receipts. ${agent.sandbox === "read-only" ? "This turn permits queries only; delegation and task changes are unavailable." : "Send/delegate tools enqueue work and return a receipt; do not wait for another Windows agent while holding this turn."}`,
       ...(typeof meta.from_instance === "string" ? [`Incoming Fleet context: ${JSON.stringify({from_instance:meta.from_instance.slice(0,128),correlation_id:typeof meta.correlation_id === "string" ? meta.correlation_id.slice(0,256) : undefined,requires_reply:meta.requires_reply === "true"})}`] : []),

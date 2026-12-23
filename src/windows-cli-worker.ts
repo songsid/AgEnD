@@ -13,7 +13,7 @@ import { promisify } from "node:util";
 import { prepareNativeExecInputWrite, NativeExecInputWitness, nativeExecInputRequestDigest, validateNativeExecInputClaim } from "./native-exec-input.js";
 import { randomBytes } from "node:crypto";
 import { runtimeFacts, type RuntimeDefaultLoginCli } from "./cli-registry.js";
-import { AGENT_BROWSER_TOOLS, agentBrowserDoorAnswers, checkedPlaywrightConfig, validateNativeBrowserRequest } from "./agent-browser-link.js";
+import { AGENT_BROWSER_TOOLS, agentBrowserDoorAnswers, validateNativeBrowserRequest, writeAgentBrowserCopy } from "./agent-browser-link.js";
 import { nativeUpdateGuard, boundNativeModelOptions, buildNativeInvocation, isNativeProviderId, nativeMcpServerConfig, nativeProvider, NATIVE_PROVIDER_IDS, parseNativeAuthResult, parseNativeModels, validateNativeMcpConnection, validateNativeModel, type NativeBrowserLaunch, type NativeMcpLaunch, type NativeModelOption, type NativeProviderDescriptor, type NativeProviderId } from "./windows-cli-providers.js";
 import { claudeDocumentedModels } from "./model-catalog-defaults.js";
 import { identityOf, parseClaudeAuthStatus, type AccountIdentity } from "./claude-auth-status.js";
@@ -713,12 +713,11 @@ async function workerMain(): Promise<void> {
         if (mcp || browser) mcpConfigFile = join(tempDirectory!,"mcp.json");
         if (browser) {
           // AgEnD's own copy for Playwright MCP, never the app's file: owner-only, new, and gone with the message.
-          const playwrightConfig = join(tempDirectory!,"playwright.json");
           browserOutput = join(tempDirectory!,"browser-output");
-          mkdirSync(browserOutput,{mode:0o700});
-          writeFileSync(playwrightConfig,JSON.stringify(checkedPlaywrightConfig(browser,browserOutput)),{encoding:"utf8",mode:0o600,flag:"wx"});
-          createdFiles.push(playwrightConfig);
-          browserLaunch = {nodePath:process.execPath,cliPath:browser.cli,playwrightConfigPath:playwrightConfig,configPath:mcpConfigFile!,serverName:`agend_browser_${randomBytes(6).toString("hex")}`,tools:AGENT_BROWSER_TOOLS};
+          // Named for the clean-up before they are made, so that a failure half-way leaves nothing behind.
+          createdFiles.push(join(tempDirectory!,"playwright.json"));
+          const copy = writeAgentBrowserCopy(browser,tempDirectory!);
+          browserLaunch = {nodePath:process.execPath,cliPath:browser.cli,playwrightConfigPath:copy.playwrightConfigPath,configPath:mcpConfigFile!,serverName:`agend_browser_${randomBytes(6).toString("hex")}`,tools:AGENT_BROWSER_TOOLS};
         }
         if (mcp) {
           connectionFile = join(tempDirectory!,"connection.json");

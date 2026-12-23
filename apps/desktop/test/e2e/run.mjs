@@ -329,7 +329,8 @@ async function shellSuite(display) {
       try { return fs.readFileSync(`/proc/${entry}/cmdline`, "latin1").includes("/agent-browsers/"); } catch { return false; }
     });
     await waitFor("the agents' browsers to be gone after the shell quit", () => leftovers().length, count => count === 0, 20_000).catch(() => undefined);
-    const configsLeft = filesUnder(a.plan.layout.userHome).filter(file => file.includes("/agent-browsers/") && file.endsWith(".json") && !file.includes("/profile/"));
+    // Looked for in both places: the shell's data, where the profiles are, and the fleet's own home, where the config files are written (S-467).
+    const configsLeft = [...filesUnder(a.plan.layout.userHome), ...filesUnder(a.home)].filter(file => file.includes("/agent-browsers/") && file.endsWith(".json") && !file.includes("/profile/"));
     check("after the shell quit with a browser still on, no browser process and no config file of an agent is left", leftovers().length === 0 && configsLeft.length === 0, { processes: leftovers().length, configs: configsLeft.length });
     check("after the browser panel, fleet A is still the same process and still answers", aPid !== null && isAlive(aPid) && pidOf(a) === aPid && (await health(a.port)).startupComplete);
   }

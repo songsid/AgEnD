@@ -9,6 +9,8 @@ import type { Strings } from "./strings.js";
 
 export interface BrowserRow {
   agent: string;
+  /** What the row shows for the agent: what the person called it, or its name when it has no other. */
+  label: string;
   state: BrowserState;
   stateText: string;
   /** What the row's one button would do, or null when there is nothing to press. */
@@ -65,7 +67,7 @@ export function shownBrowsers(state: FleetState, listed: readonly AgentBrowserSt
  * `facts` (S-467): how each agent's browser reaches it. An agent that gets none is shown with the reason and without
  * On; Off stays for a browser that is still on. An agent AgEnD serves by itself is told so, in place of the manual steps.
  */
-export function browsersView(state: FleetState, shown: readonly AgentBrowserStatus[], strings: Strings, enabled = true, mayOn: boolean = state === "running", facts: Readonly<Record<string, AgentBrowserFact>> = {}): BrowsersView {
+export function browsersView(state: FleetState, shown: readonly AgentBrowserStatus[], strings: Strings, enabled = true, mayOn: boolean = state === "running", facts: Readonly<Record<string, AgentBrowserFact>> = {}, labels: Readonly<Record<string, string>> = {}, unlisted = 0): BrowsersView {
   const words = strings.browsers;
   // Switched off in the settings: no row, no button, whatever the fleet's state. The main process refuses On as well.
   if (!enabled) return { enabled: false, openText: words.open, closeText: words.close, intro: "", empty: "", configLabel: "", howTo: "", restartNote: "", copyText: "", rows: [] };
@@ -74,6 +76,7 @@ export function browsersView(state: FleetState, shown: readonly AgentBrowserStat
     const action = status.state === "on" ? "off" : !blocked && mayOn && state === "running" && (status.state === "off" || status.state === "failed") ? "on" : null;
     return {
       agent: status.agent,
+      label: agentLabel(status.agent, labels),
       state: status.state,
       stateText: words.state[status.state],
       action,
@@ -86,7 +89,9 @@ export function browsersView(state: FleetState, shown: readonly AgentBrowserStat
     };
   });
   const empty = state === "unclear" ? words.unconfirmed : state !== "running" ? words.notRunning : rows.length === 0 ? words.none : "";
-  return { enabled: true, openText: words.open, closeText: words.close, intro: words.intro, empty, configLabel: words.configLabel, howTo: words.howTo, restartNote: words.restartNote, copyText: words.copy, rows };
+  // `unlisted`: agents whose name cannot be a folder's name are not in the list. That is said, so that nobody looks for them in vain.
+  const missing = state === "running" && unlisted > 0 ? words.unlisted.replace("{count}", () => String(unlisted)) : "";
+  return { enabled: true, openText: words.open, closeText: words.close, intro: words.intro, empty: [empty, missing].filter(text => text !== "").join(" "), configLabel: words.configLabel, howTo: words.howTo, restartNote: words.restartNote, copyText: words.copy, rows };
 }
 
 /**
@@ -113,6 +118,11 @@ export function browsersToTurnOff(state: FleetState, listed: readonly string[], 
  * proven the fleet (not a state that is still shown from an earlier look), and the fleet to be the one the person
  * chose to use.
  */
+/** What a person reads for an agent: what they called it, or its name. */
+export function agentLabel(agent: string, labels: Readonly<Record<string, string>>): string {
+  return Object.hasOwn(labels, agent) ? labels[agent]! : agent;
+}
+
 /** The agents a browser may be on for: the fleet's, without those that get none (`facts`). */
 export function agentsWithBrowser(listed: readonly string[], facts: Readonly<Record<string, AgentBrowserFact>>): string[] {
   return listed.filter(agent => !blocksBrowser(Object.hasOwn(facts, agent) ? facts[agent] : undefined));

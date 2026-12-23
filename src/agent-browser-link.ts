@@ -19,9 +19,9 @@
  *
  * This module holds the rules. It starts nothing and imports nothing of the fleet.
  */
-import { readFileSync, statSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
-import { isAbsolute, join, relative, win32 } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, win32 } from "node:path";
 
 /** Set by whoever starts AgEnD (the desktop app): the absolute path of Playwright MCP's `cli.js`. */
 export const AGENT_BROWSER_MCP_CLI_ENV = "AGEND_AGENT_BROWSER_MCP_CLI";
@@ -120,8 +120,24 @@ export function validateNativeBrowserRequest(value: unknown, workFolder: string,
  * of their own go into `outputDir`, which is deleted with the message.
  */
 export function checkedPlaywrightConfig(link: AgentBrowserLink, outputDir: string): { browser: { cdpEndpoint: string; cdpHeaders: { Authorization: string }; cdpTimeout: number }; outputDir: string } {
-  if (!validAgentBrowserLink(link)) throw new Error("Invalid agent browser link");
-  return { browser: { cdpEndpoint: link.endpoint, cdpHeaders: { Authorization: link.authorization }, cdpTimeout: 5000 }, outputDir };
+  // Only the two values are taken, and checked as a link: whatever else the given object holds (the worker hands its
+  // whole request, which also names the program) is not looked at and never reaches the file.
+  const exact = { endpoint: link.endpoint, authorization: link.authorization };
+  if (!validAgentBrowserLink(exact)) throw new Error("Invalid agent browser link");
+  return { browser: { cdpEndpoint: exact.endpoint, cdpHeaders: { Authorization: exact.authorization }, cdpTimeout: 5000 }, outputDir };
+}
+
+/**
+ * What the worker does with its checked request once the door has answered: an output folder and AgEnD's own config
+ * for Playwright MCP, both new and owner-only, inside the message's private temp folder. One function, so that the
+ * worker and a test go the same way from the request to the file. The caller removes both with the message.
+ */
+export function writeAgentBrowserCopy(request: NativeBrowserRequest, tempDirectory: string): { playwrightConfigPath: string; outputDir: string } {
+  const playwrightConfigPath = join(tempDirectory, "playwright.json"), outputDir = join(tempDirectory, "browser-output");
+  mkdirSync(outputDir, { mode: 0o700 });
+  // "wx": a file that is there already is never written over.
+  writeFileSync(playwrightConfigPath, JSON.stringify(checkedPlaywrightConfig(request, outputDir)), { encoding: "utf8", mode: 0o600, flag: "wx" });
+  return { playwrightConfigPath, outputDir };
 }
 
 /**
@@ -147,6 +163,19 @@ export function agentBrowserDoorAnswers(endpoint: string, timeoutMs = 300): Prom
   });
 }
 
+/**
+ * Where a path really is: links followed as far as the path exists, the rest appended as written. A work folder that
+ * is a link into a place it must not be is then seen for what it is. A path that cannot be resolved stays as written.
+ */
+export function realThroughAncestors(path: string, real: (path: string) => string = realpathSync.native): string {
+  const rest: string[] = [];
+  for (let at = path; ; at = dirname(at)) {
+    try { return join(real(at), ...rest.reverse()); } catch { /* not there: try its parent */ }
+    if (dirname(at) === at) return path;
+    rest.push(basename(at));
+  }
+}
+
 /** Which agents may have a browser at all. The same question is asked by the app (to offer On) and by AgEnD (at each message). */
 export function agentMayHaveBrowser(agent: { cli: string; sandbox: string; machineId?: string | undefined }): boolean {
   return agent.cli === "claude-code" && agent.sandbox === "workspace-write" && !agent.machineId;
@@ -154,7 +183,8 @@ export function agentMayHaveBrowser(agent: { cli: string; sandbox: string; machi
 
 /** What the agent is told, in its task context. Fixed sentences: they never hold a path, an address or a secret. */
 export const AGENT_BROWSER_CONTEXT = "If the person turned your agent browser on in the AgEnD desktop app, tools whose names start with browser_ are offered in this turn. If none is offered, the browser is off or could not be reached; the person turns it on in the app.";
-export const AGENT_BROWSER_CONTEXT_NOT_STARTED_BY_APP = "The person turned your agent browser on in the AgEnD desktop app, but this AgEnD was not started by that app, so the browser's tools are not available in this turn. Tell the person to start AgEnD from the desktop app.";
+/** For an AgEnD that was never told where Playwright MCP is: it was not started by the app, or the app carries none. True of both. */
+export const AGENT_BROWSER_CONTEXT_NOT_STARTED_BY_APP = "The person turned your agent browser on in the AgEnD desktop app, but this AgEnD was not told where the browser's tools are, so they are not available in this turn. Tell the person that starting AgEnD from the desktop app is what makes them available.";
 
 /**
  * For one message, decided without waiting: the sentence for the agent's context (if any), and the browser to attach
@@ -162,14 +192,22 @@ export const AGENT_BROWSER_CONTEXT_NOT_STARTED_BY_APP = "The person turned your 
  *   - AgEnD was started by the app (the variable names a usable program): the fixed sentence, always; and the browser
  *     when the app's file is there and is what the app writes
  *   - it was not, and a file is there: the other sentence, and no browser
- *   - the agent's work folder is or contains the folder these files are kept in: nothing at all
+ *   - the agent's work folder is, contains or lies inside the folder these files are kept in, or another agent's
+ *     name differs from this one's only in capital letters: nothing at all
  */
-export function agentBrowserForMessage(input: { home: string | undefined; name: string; agent: { cli: string; sandbox: string; machineId?: string | undefined; cwd: string }; env: Readonly<Record<string, string | undefined>> },
-  deps: { read?: (path: string) => string; isFile?: (path: string) => boolean } = {}): { context?: string; browser?: NativeBrowserRequest } {
+export function agentBrowserForMessage(input: { home: string | undefined; name: string; agent: { cli: string; sandbox: string; machineId?: string | undefined; cwd: string }; env: Readonly<Record<string, string | undefined>>;
+  /** The names of all the fleet's agents, this one among them. */ others?: readonly string[] },
+  deps: { read?: (path: string) => string; isFile?: (path: string) => boolean; real?: (path: string) => string } = {}): { context?: string; browser?: NativeBrowserRequest } {
   if (!input.home || !agentMayHaveBrowser(input.agent) || !validAgentBrowserName(input.name)) return {};
-  // An agent that can write where these files are kept could write its own "on" file: its work folder must not be,
-  // or contain, that folder (AgEnD's own home as a work folder, for one). Such an agent gets no browser.
-  if (insideFolder(input.agent.cwd, join(input.home, AGENT_BROWSER_DIR))) return {};
+  // An agent that can write where these files are kept could write its own "on" file. So its work folder must not
+  // be that folder, contain it (AgEnD's own home as a work folder, for one), or lie inside it. Such an agent gets no browser.
+  // Compared as written and as resolved: a work folder that is a link to such a place is one too.
+  const kept = join(input.home, AGENT_BROWSER_DIR), real = (path: string): string => realThroughAncestors(path, deps.real);
+  const touches = (work: string, folder: string): boolean => insideFolder(work, folder) || insideFolder(folder, work);
+  if (touches(input.agent.cwd, kept) || touches(real(input.agent.cwd), real(kept))) return {};
+  // On Windows two names that differ only in capital letters are one folder: one agent's "on" would be the other's
+  // too. Neither gets a browser while both exist.
+  if ((input.others ?? []).some(other => other !== input.name && other.toLowerCase() === input.name.toLowerCase())) return {};
   const cli = agentBrowserCli(input.env, input.agent.cwd, deps.isFile);
   const file = readAgentBrowserFile(input.home, input.name, deps.read);
   if (cli === null) return file === "off" ? {} : { context: AGENT_BROWSER_CONTEXT_NOT_STARTED_BY_APP };

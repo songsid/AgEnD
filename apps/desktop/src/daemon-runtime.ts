@@ -122,16 +122,24 @@ export interface DaemonRuntime {
    * runtime without this, is "manual": the person connects the agent's tool by hand, as before.
    */
   agentBrowserFacts?(): Record<string, AgentBrowserFact>;
+  /**
+   * What the person called each agent (`display_name`), by agent name. A Windows agent's own name is made from an
+   * id (`windows-<id>`), which tells a person nothing; the panel and the On question show this instead.
+   */
+  agentLabels?(): Record<string, string>;
+  /** How many of the fleet's agents `agents()` leaves out because their name cannot safely be a folder's name. */
+  unlistedAgents?(): number;
 }
 
 /**
  * How an agent's browser reaches it.
  *   - "manual": not a Windows agent of AgEnD's own kind; the config file is used by hand
  *   - "automatic": AgEnD gives the agent the browser's tools by itself, from its next message
- *   - the rest: a Windows agent that gets no browser, and why. AgEnD refuses the same at each message
+ *   - the rest: a Windows agent that gets no browser, and why. AgEnD refuses the same at each message. "same-name":
+ *     another agent's name differs from this one's only in capital letters, and on Windows the two are one folder
  */
-export type AgentBrowserFact = "manual" | "automatic" | "read-only" | "persistent" | "other-cli" | "other-computer";
-export const blocksBrowser = (fact: AgentBrowserFact | undefined): fact is "read-only" | "persistent" | "other-cli" | "other-computer" => fact !== undefined && fact !== "manual" && fact !== "automatic";
+export type AgentBrowserFact = "manual" | "automatic" | "read-only" | "persistent" | "other-cli" | "other-computer" | "same-name";
+export const blocksBrowser = (fact: AgentBrowserFact | undefined): fact is "read-only" | "persistent" | "other-cli" | "other-computer" | "same-name" => fact !== undefined && fact !== "manual" && fact !== "automatic";
 
 /** An error whose message is safe to show and log: it is written here, never copied from a response or a URL. */
 export class RuntimeError extends Error {

@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { LocalRuntimeConfig } from "../../src/config.js";
 import { RuntimeError, type FleetPresence } from "../../src/daemon-runtime.js";
 import { FLEET_IDENTITY_PATH, fleetIdentityProof } from "../../src/fleet-identity-proof.js";
-import { DEFAULT_HEALTH_PORT, LocalRuntime, NO_PROOF_ROUTE, REPAIR_AND_REOPEN, agentBrowserFactsFrom, agentNamesFrom, healthPortFrom, isFleetStartCommandLine, type ExecResult, type LocalRuntimeDeps } from "../../src/local-runtime.js";
+import { DEFAULT_HEALTH_PORT, LocalRuntime, NO_PROOF_ROUTE, REPAIR_AND_REOPEN, agentBrowserFactsFrom, agentLabelsFrom, unlistedAgentsIn, agentNamesFrom, healthPortFrom, isFleetStartCommandLine, type ExecResult, type LocalRuntimeDeps } from "../../src/local-runtime.js";
 import type { LoopbackResponse } from "../../src/loopback-http.js";
 
 const HOME = "/scratch/ag";
@@ -517,13 +517,41 @@ test("S-467: how each agent's browser reaches it is read from fleet.yaml: by AgE
     "  codex: { runtime: windows, backend: codex, native_sandbox: workspace-write }",
     "  far: { runtime: windows, backend: claude-code, native_sandbox: workspace-write, machine_id: 11111111-2222-3333-4444-555555555555 }",
     "  linux: { backend: claude-code }",
+    "  Twin: { runtime: windows, backend: claude-code, native_sandbox: workspace-write }",
+    "  twin: { runtime: windows, backend: claude-code, native_sandbox: workspace-write }",
     "  empty:",
     "  ../x: { runtime: windows, backend: claude-code, native_sandbox: workspace-write }",
     "",
   ].join("\n");
-  assert.deepEqual({ ...agentBrowserFactsFrom(yaml) }, { scout: "automatic", reader: "read-only", unsaid: "read-only", pane: "persistent", codex: "other-cli", far: "other-computer", linux: "manual", empty: "manual" });
+  assert.deepEqual({ ...agentBrowserFactsFrom(yaml) }, { scout: "automatic", reader: "read-only", unsaid: "read-only", pane: "persistent", codex: "other-cli", far: "other-computer", linux: "manual", Twin: "same-name", twin: "same-name", empty: "manual" });
   for (const nothing of [null, "", "instances: []\n", "instances: 5\n", "health_port: [1\n"]) assert.deepEqual({ ...agentBrowserFactsFrom(nothing) }, {});
   const runtime = runtimeWith(harness({ files: { "fleet.yaml": `health_port: 29411\n${yaml}` } }));
   assert.equal(runtime.agentBrowserFacts().scout, "automatic");
   assert.equal(runtime.agentBrowserFacts().reader, "read-only");
+});
+
+test("S-467: what the person called an agent is read from fleet.yaml, as a line of plain text and nothing else", () => {
+  const yaml = [
+    "instances:",
+    "  windows-0a1b2c3d-1111-2222-3333-444455556666: { runtime: windows, display_name: 小幫手 }",
+    "  scout: { display_name: '  Scout the reader  ' }",
+    "  bare: { backend: claude-code }",
+    "  empty: { display_name: '' }",
+    "  number: { display_name: 5 }",
+    `  long: { display_name: ${"x".repeat(81)} }`,
+    '  broken: { display_name: "two\\nlines" }',
+    "  ../x: { display_name: outside }",
+    "",
+  ].join("\n");
+  assert.deepEqual({ ...agentLabelsFrom(yaml) }, { "windows-0a1b2c3d-1111-2222-3333-444455556666": "小幫手", scout: "Scout the reader" });
+  for (const nothing of [null, "", "instances: []\n", "health_port: [1\n"]) assert.deepEqual({ ...agentLabelsFrom(nothing) }, {});
+  assert.equal(runtimeWith(harness({ files: { "fleet.yaml": `health_port: 29411\n${yaml}` } })).agentLabels().scout, "Scout the reader");
+});
+
+test("the agents that are left out of the list are counted: names a folder cannot safely be made from", () => {
+  const yaml = "instances:\n  scout: {}\n  classic-小幫手-1234: {}\n  ../x: {}\n  windows-0a1b2c3d-1111-2222-3333-444455556666: {}\n";
+  assert.equal(unlistedAgentsIn(yaml), 2);
+  assert.deepEqual(agentNamesFrom(yaml), ["scout", "windows-0a1b2c3d-1111-2222-3333-444455556666"]);
+  for (const nothing of [null, "", "instances: []\n", "health_port: [1\n"]) assert.equal(unlistedAgentsIn(nothing), 0);
+  assert.equal(runtimeWith(harness({ files: { "fleet.yaml": `health_port: 29411\n${yaml}` } })).unlistedAgents(), 2);
 });

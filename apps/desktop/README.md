@@ -187,16 +187,23 @@ and from the person's own browser, and it is **off until a person turns it on**.
     more) and writes its own copy for Playwright MCP into the message's private temp folder. The shell's file is
     never handed on: a Playwright config can name a program to start, and a file in a folder must not do that.
   - The program that is run, Playwright MCP's `cli.js`, never comes from that file. The shell names it in a variable
-    when it starts AgEnD (`AGEND_AGENT_BROWSER_MCP_CLI`). An AgEnD that was started another way gives no browser
-    tools, and the panel does not know that: a known gap. The agent is told so in its message.
+    when it starts AgEnD (`AGEND_AGENT_BROWSER_MCP_CLI`); Playwright MCP is one of the shell's own packages, pinned.
+    A path inside the agent's work folder is refused. An AgEnD that was started another way gives no browser tools,
+    and the panel does not know that: a known gap. The agent is told so in its message.
   - Sixteen browser tools are allowed by name (opening, reading, clicking, typing, tabs, screenshots). Playwright
     MCP offers many more whatever its config says, one of which runs code with all the person's rights; they are
     refused because this kind of run cannot ask and nothing else is named. With a browser on, only AgEnD's own MCP
-    file counts for that message.
+    file counts for that message. **That a real Claude Code refuses a tool outside the list has not been shown in
+    any run:** the Windows check uses a stand-in. It must be shown with a signed-in Claude Code before this ships.
   - Before it attaches anything AgEnD asks the door once, without the secret. A file left by a shell that ended
     hard, with no door behind it, costs the agent nothing: the message runs without a browser.
-  - An agent whose work folder is, or contains, `<AgEnD home>/agent-browsers` gets no browser: it could write its
-    own file.
+  - An agent whose work folder is, contains or lies inside `<AgEnD home>/agent-browsers` gets no browser (links are
+    resolved first): it could write its own file. Two agents whose names differ only in capital letters get none
+    either: on Windows the two are one folder.
+  - A Windows agent's own name is `windows-<id>`, so its folder is plain letters whatever the person called it. The
+    panel and the On question show the name the person gave (`display_name`). Agents of other kinds whose names
+    hold letters a folder cannot safely be made from are not listed; the panel says how many, and that they get no
+    browser.
 - **Everywhere else, by hand:** start that agent's Playwright MCP with `--config <that file>`. The file's content is
   new at every On, so the agent's tool must be restarted after Off and On.
 - **It goes off by itself** when the fleet has stopped or another program answers on its address, when the agent is

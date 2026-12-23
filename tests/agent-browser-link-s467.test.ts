@@ -1,13 +1,17 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, sep } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   AGENT_BROWSER_CONTEXT, AGENT_BROWSER_CONTEXT_NOT_STARTED_BY_APP, AGENT_BROWSER_MCP_CLI_ENV, AGENT_BROWSER_TOOLS,
   agentBrowserCli, agentBrowserDoorAnswers, agentBrowserFile, agentBrowserForMessage, agentMayHaveBrowser, checkedPlaywrightConfig,
-  insideFolder, parseAgentBrowserFile, readAgentBrowserFile, validAgentBrowserName, validateNativeBrowserRequest,
+  insideFolder, parseAgentBrowserFile, readAgentBrowserFile, realThroughAncestors, validAgentBrowserName, validateNativeBrowserRequest, writeAgentBrowserCopy,
 } from "../src/agent-browser-link.js";
 import { buildNativeInvocation, nativeMcpServerConfig, type NativeBrowserLaunch, type NativeMcpLaunch } from "../src/windows-cli-providers.js";
 import { nativeCliEnvironment } from "../src/windows-cli-worker.js";
+import { nativeInstanceName } from "../src/native-instance-registry.js";
 
 const ENDPOINT = `ws://127.0.0.1:41234/${"ab".repeat(16)}`;
 const AUTHORIZATION = `Bearer ${"A".repeat(43)}`;
@@ -90,6 +94,35 @@ describe("S-467: what Playwright MCP is given", () => {
     expect(checkedPlaywrightConfig({ endpoint: ENDPOINT, authorization: AUTHORIZATION }, "C:\\Temp\\x\\browser-output")).toEqual({
       browser: { cdpEndpoint: ENDPOINT, cdpHeaders: { Authorization: AUTHORIZATION }, cdpTimeout: 5000 }, outputDir: "C:\\Temp\\x\\browser-output" });
     expect(() => checkedPlaywrightConfig({ endpoint: "ws://evil.example/x", authorization: AUTHORIZATION }, "C:\\Temp")).toThrow();
+    // As the worker calls it: with its whole checked request, which also names the program. (The first Windows run
+    // failed here: the request was refused as "not a link" for having that third value.) Nothing of it but the two values reaches the file.
+    const request = validateNativeBrowserRequest({ endpoint: ENDPOINT, authorization: AUTHORIZATION, cli: CLI }, WORK, isFile);
+    const written = checkedPlaywrightConfig(request, "C:\\Temp\\x\\browser-output");
+    expect(written).toEqual({ browser: { cdpEndpoint: ENDPOINT, cdpHeaders: { Authorization: AUTHORIZATION }, cdpTimeout: 5000 }, outputDir: "C:\\Temp\\x\\browser-output" });
+    expect(JSON.stringify(written)).not.toContain("cli.js");
+  });
+
+  it("the worker's own way, from its checked request to the file on disk: the copy holds the door and nothing of the request beyond it", () => {
+    const temp = mkdtempSync(join(tmpdir(), "agend-s467-test-"));
+    try {
+      // What reaches the worker, checked as the worker checks it: three values, the program among them.
+      const request = validateNativeBrowserRequest({ endpoint: ENDPOINT, authorization: AUTHORIZATION, cli: CLI }, WORK, isFile);
+      const made = writeAgentBrowserCopy(request, temp);
+      expect(made).toEqual({ playwrightConfigPath: join(temp, "playwright.json"), outputDir: join(temp, "browser-output") });
+      expect(JSON.parse(readFileSync(made.playwrightConfigPath, "utf8"))).toEqual({ browser: { cdpEndpoint: ENDPOINT, cdpHeaders: { Authorization: AUTHORIZATION }, cdpTimeout: 5000 }, outputDir: made.outputDir });
+      expect(readFileSync(made.playwrightConfigPath, "utf8")).not.toContain("cli.js");
+      expect(statSync(made.outputDir).isDirectory()).toBe(true);
+      if (process.platform !== "win32") { expect(statSync(made.playwrightConfigPath).mode & 0o777).toBe(0o600); expect(statSync(made.outputDir).mode & 0o777).toBe(0o700); }
+      expect(readdirSync(temp).sort()).toEqual(["browser-output", "playwright.json"]);
+      // Never over what is there: a second message cannot reuse a folder, and a file put in its place is not written over.
+      expect(() => writeAgentBrowserCopy(request, temp)).toThrow();
+      // A request that is not a door on this computer writes no config.
+      const other = mkdtempSync(join(tmpdir(), "agend-s467-test-"));
+      try {
+        expect(() => writeAgentBrowserCopy({ endpoint: "ws://evil.example/x", authorization: AUTHORIZATION, cli: CLI }, other)).toThrow("Invalid agent browser link");
+        expect(readdirSync(other)).toEqual(["browser-output"]);
+      } finally { rmSync(other, { recursive: true, force: true }); }
+    } finally { rmSync(temp, { recursive: true, force: true }); }
   });
 
   it("allows sixteen tools by name, and none that runs code, sends a file by its path, or reaches cookies and storage", () => {
@@ -187,9 +220,44 @@ describe("S-467: which agents, and what a message gets", () => {
   it("an agent whose work folder is, or contains, the folder these files are kept in gets no browser: it could write its own file", () => {
     for (const cwd of [home, "C:\\Users\\ann", "C:\\", `${home}\\agent-browsers`, "c:\\users\\ANN\\.agend"])
       expect(agentBrowserForMessage({ home, name: "scout", agent: { ...agent, cwd }, env: started }, { read: withFile(GOOD), isFile }), cwd).toEqual({});
+    // The other way round too: a work folder that lies inside that folder, the agent's own subfolder included.
+    for (const cwd of [`${home}\\agent-browsers\\scout`, `${home}\\agent-browsers\\scout\\deeper`, `${home}\\agent-browsers\\mapper`])
+      expect(agentBrowserForMessage({ home, name: "scout", agent: { ...agent, cwd }, env: started }, { read: withFile(GOOD), isFile }), cwd).toEqual({});
     // A work folder inside AgEnD's home but beside that folder is fine: the default work folder is one.
     expect(agentBrowserForMessage({ home, name: "scout", agent: { ...agent, cwd: `${home}\\workspaces\\scout` }, env: started }, { read: withFile(GOOD), isFile }).browser).toBeDefined();
     expect(agentBrowserForMessage({ home, name: "scout", agent: { ...agent, cwd: `${home}\\agent-browsers-notes` }, env: started }, { read: withFile(GOOD), isFile }).browser).toBeDefined();
+  });
+
+  it("a work folder that is a link into that folder is seen for what it is", () => {
+    // "C:\\Users\\ann\\work\\game" is a link (a junction) to the agent's own subfolder of the kept files.
+    const real = (path: string): string => { if (path.toLowerCase() === WORK.toLowerCase()) return `${home}\\agent-browsers\\scout`; if (path === home || path === `${home}\\agent-browsers` || path === "C:\\") return path; throw Object.assign(new Error("ENOENT"), { code: "ENOENT" }); };
+    expect(agentBrowserForMessage({ home, name: "scout", agent, env: started }, { read: withFile(GOOD), isFile, real })).toEqual({});
+    // Not a link: resolved, it is where it says, and the browser is given.
+    const plain = (path: string): string => { if ([WORK, home, "C:\\"].includes(path)) return path; throw Object.assign(new Error("ENOENT"), { code: "ENOENT" }); };
+    expect(agentBrowserForMessage({ home, name: "scout", agent, env: started }, { read: withFile(GOOD), isFile, real: plain }).browser).toBeDefined();
+    // A part of the path that is not there yet is appended as written to what is there. (Paths of the system the
+    // test runs on: the function splits a path as that system does.)
+    const kept = join(sep, "home", "ann", ".agend", "agent-browsers", "new", "x"), moved = join(sep, "moved", ".agend");
+    expect(realThroughAncestors(kept, path => { if (path === join(sep, "home", "ann", ".agend")) return moved; throw new Error("ENOENT"); })).toBe(join(moved, "agent-browsers", "new", "x"));
+    expect(realThroughAncestors(join(sep, "nothing", "here"), () => { throw new Error("ENOENT"); })).toBe(join(sep, "nothing", "here"));
+  });
+
+  it("two agents whose names differ only in capital letters share one folder on Windows: neither gets a browser", () => {
+    const one = (name: string, others: string[]) => agentBrowserForMessage({ home, name, agent, env: started, others }, { read: () => GOOD, isFile });
+    expect(one("scout", ["scout", "Scout", "mapper"])).toEqual({});
+    expect(one("Scout", ["scout", "Scout", "mapper"])).toEqual({});
+    expect(one("scout", ["scout", "mapper", "scout2"]).browser).toBeDefined();
+    expect(one("scout", []).browser).toBeDefined();
+  });
+
+  it("a Windows agent's name is made from its id, never from what the person called it: a Chinese name gets a browser like any other", () => {
+    // The person names the agent 小幫手 in the form. The instance, and so the folder, is windows-<id>.
+    const name = nativeInstanceName("0A1B2C3D-1111-2222-3333-444455556666");
+    expect(name).toBe("windows-0a1b2c3d-1111-2222-3333-444455556666");
+    expect(validAgentBrowserName(name)).toBe(true);
+    expect(agentBrowserForMessage({ home, name, agent, env: started, others: [name, "windows-ffffffff-1111-2222-3333-444455556666"] }, { read: () => GOOD, isFile }).browser).toBeDefined();
+    // Names AgEnD makes are lower case, so no two of them differ only in capital letters.
+    expect(name).toBe(name.toLowerCase());
   });
 
   it("an AgEnD that the app did not start: no browser; with a file there the agent is told why, without one nothing changes", () => {

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AgentBrowserStatus } from "../../src/agent-browser/manager.js";
 import { helperEnv } from "../../src/agent-browser/helper-env.js";
-import { LOST_PROOFS_BEFORE_OFF, agentsWithBrowser, browsersToTurnOff, browsersView, listedAgents, mayTurnOn, shownBrowsers } from "../../src/browsers-view.js";
+import { LOST_PROOFS_BEFORE_OFF, agentLabel, agentsWithBrowser, browsersToTurnOff, browsersView, listedAgents, mayTurnOn, shownBrowsers } from "../../src/browsers-view.js";
 import type { FleetState } from "../../src/controller.js";
 import { stringsFor } from "../../src/strings.js";
 
@@ -161,12 +161,12 @@ test("the panel offers On by the same rule the main process decides it by; Off s
 });
 
 test("S-467: a Windows agent that gets no browser is shown with the reason and without On; one that AgEnD serves by itself is told so", () => {
-  const facts = { scout: "automatic", reader: "read-only", pane: "persistent", codex: "other-cli", far: "other-computer", linux: "manual" } as const;
-  const shown = [off("scout"), off("reader"), off("pane"), off("codex"), off("far"), off("linux"), off("unlisted")];
+  const facts = { scout: "automatic", reader: "read-only", pane: "persistent", codex: "other-cli", far: "other-computer", twin: "same-name", linux: "manual" } as const;
+  const shown = [off("scout"), off("reader"), off("pane"), off("codex"), off("far"), off("twin"), off("linux"), off("unlisted")];
   for (const strings of [en, stringsFor("zh-TW")]) {
     const words = strings.browsers, rows = Object.fromEntries(browsersView("running", shown, strings, true, true, facts).rows.map(row => [row.agent, row]));
-    assert.deepEqual(Object.values(rows).map(row => row.action), ["on", null, null, null, null, "on", "on"]);
-    assert.deepEqual([rows.reader!.detail, rows.pane!.detail, rows.codex!.detail, rows.far!.detail], [words.blocked["read-only"], words.blocked.persistent, words.blocked["other-cli"], words.blocked["other-computer"]]);
+    assert.deepEqual(Object.values(rows).map(row => row.action), ["on", null, null, null, null, null, "on", "on"]);
+    assert.deepEqual([rows.reader!.detail, rows.pane!.detail, rows.codex!.detail, rows.far!.detail, rows.twin!.detail], [words.blocked["read-only"], words.blocked.persistent, words.blocked["other-cli"], words.blocked["other-computer"], words.blocked["same-name"]]);
     assert.deepEqual([rows.scout!.detail, rows.linux!.detail, rows.unlisted!.detail], ["", "", ""]);
     // What stands under the file's path: for the agent AgEnD serves, that nothing has to be set up; otherwise the manual steps.
     assert.deepEqual([rows.scout!.howTo, rows.scout!.restartNote], [words.automatic, ""]);
@@ -183,4 +183,25 @@ test("S-467: a Windows agent that gets no browser is shown with the reason and w
   assert.deepEqual(browsersToTurnOff("running", agentsWithBrowser(["scout", "reader"], facts), [on("scout"), on("reader")], 0), ["reader"]);
   // A name that is a word of every object is not taken for a fact.
   assert.equal(browsersView("running", [off("constructor")], en, true, true, facts).rows[0]!.action, "on");
+});
+
+test("S-467: a row shows what the person called the agent; the agent's own name stays what the page sends back", () => {
+  const id = "windows-0a1b2c3d-1111-2222-3333-444455556666";
+  const rows = browsersView("running", [off(id), off("scout"), off("constructor")], en, true, true, {}, { [id]: "小幫手" }).rows;
+  assert.deepEqual(rows.map(row => [row.agent, row.label]), [[id, "小幫手"], ["scout", "scout"], ["constructor", "constructor"]]);
+  assert.equal(agentLabel(id, { [id]: "小幫手" }), "小幫手");
+  assert.equal(agentLabel("scout", {}), "scout");
+});
+
+test("agents whose name cannot be a folder's name are not listed, and the panel says how many and that they get no browser", () => {
+  for (const strings of [en, stringsFor("zh-TW")]) {
+    const said = browsersView("running", [off("scout")], strings, true, true, {}, {}, 2).empty;
+    assert.equal(said, strings.browsers.unlisted.replace("{count}", "2"));
+    assert.match(said, /2/);
+    // With no agent listed at all, both sentences are there.
+    assert.equal(browsersView("running", [], strings, true, true, {}, {}, 1).empty, `${strings.browsers.none} ${strings.browsers.unlisted.replace("{count}", "1")}`);
+    assert.equal(browsersView("running", [off("scout")], strings, true, true, {}, {}, 0).empty, "");
+    // Before the fleet is proven and running its agents are not read, so nothing is said of them.
+    assert.equal(browsersView("stopped", [], strings, true, true, {}, {}, 3).empty, strings.browsers.notRunning);
+  }
 });

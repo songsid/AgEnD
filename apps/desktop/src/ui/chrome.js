@@ -60,7 +60,7 @@
       item.dataset.agent = row.agent;
       item.dataset.state = row.state;
       const head = el("div", "browser-head");
-      head.append(el("span", "browser-agent", row.agent), el("span", "browser-state", row.stateText));
+      head.append(el("span", "browser-agent", row.label), el("span", "browser-state", row.stateText));
       const turn = el("button", "browser-turn", row.actionText);
       turn.type = "button";
       turn.disabled = row.action === null;

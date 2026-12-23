@@ -376,6 +376,8 @@ async function main(): Promise<void> {
     await waitFor("the running fleet to be found", () => shell.status().state, state => state === "running", 30_000);
     await waitFor("the dashboard to open", () => shell.status().dashboard, state => state === "open", 90_000);
     const dataDir = join(app.getPath("userData"), "agent-browsers");
+    // S-467: the config files are in AgEnD's own home, `<home>/agent-browsers/<agent>/`; profiles and logs stay in the shell's data.
+    const linkDir = join(home, "agent-browsers");
     interface Row { agent: string; state: string; stateText: string; button: string; disabled: boolean; path: string; notes: string[]; copy: boolean }
     const panel = (): Promise<{ open: boolean; mainHidden: boolean; toggle: string; intro: string; empty: string; rows: Row[] }> => inShell(`(() => ({
       open: !document.getElementById("browsers").hidden, mainHidden: document.getElementById("main").hidden, toggle: document.getElementById("browsers-toggle").textContent,
@@ -431,7 +433,7 @@ async function main(): Promise<void> {
       opened.mainHidden && opened.toggle === "Back" && !shell.dashboardView.getVisible() && opened.empty === ""
       && JSON.stringify(opened.rows.map(row => [row.agent, row.state, row.stateText, row.button, row.disabled, row.path])) === JSON.stringify([["scratch-one", "off", "Off", "Turn on", false, ""], ["scratch-two", "off", "Off", "Turn on", false, ""]]),
       opened);
-    check("nothing of an agent's browser exists before a person turns one on", processesOf("scratch-one").length === 0 && processesOf("scratch-two").length === 0 && !existsSync(dataDir));
+    check("nothing of an agent's browser exists before a person turns one on", processesOf("scratch-one").length === 0 && processesOf("scratch-two").length === 0 && !existsSync(dataDir) && !existsSync(linkDir));
     await capture("05-browsers-off");
 
     // ── The first On asks; "Cancel" leaves everything off ──
@@ -457,8 +459,8 @@ async function main(): Promise<void> {
     const newPorts = listeningPorts().filter(port => !portsBefore.includes(port));
     check("turning a browser on opens exactly one port on this computer: the door named in the config file",
       newPorts.length === 1 && first.endpoint.startsWith(`ws://127.0.0.1:${newPorts[0]}/`), { newPorts, door: first.endpoint.replace(/^(ws:\/\/127\.0\.0\.1:[0-9]+)\/.*/, "$1") });
-    check("its config file is in this agent's folder, its owner's alone, and names a door on this computer with a secret",
-      file.startsWith(`${join(dataDir, "scratch-one")}/`) && first.mode === 0o600 && /^ws:\/\/127\.0\.0\.1:[0-9]+\//.test(first.endpoint) && /^[A-Za-z0-9_-]{43}$/.test(first.secret), { file, mode: first.mode.toString(8) });
+    check("its config file is in AgEnD's home under this agent's name (none beside the profile), its owner's alone, and names a door on this computer with a secret",
+      file === join(linkDir, "scratch-one", "playwright-mcp.json") && !existsSync(join(dataDir, "scratch-one", "playwright-mcp.json")) && first.mode === 0o600 && /^ws:\/\/127\.0\.0\.1:[0-9]+\//.test(first.endpoint) && /^[A-Za-z0-9_-]{43}$/.test(first.secret), { file, mode: first.mode.toString(8) });
     check("the row shows the file, how to use it, and that the agent's tool must be restarted after Off and On",
       on?.button === "Turn off" && on.copy && on.notes.length === 2 && on.notes[0]!.includes("--config") && on.notes[1]!.includes("restart the agent's Playwright MCP"), on);
     check("the other agent is untouched", (await rowOf("scratch-two"))?.state === "off" && processesOf("scratch-two").length === 0);

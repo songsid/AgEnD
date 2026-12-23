@@ -18,11 +18,11 @@
     "test:e2e": "bash test/e2e/docker-run.sh"
   },
   "dependencies": {
+    "@playwright/mcp": "0.0.86",
     "ws": "8.23.4",
     "yaml": "2.9.1"
   },
   "devDependencies": {
-    "@playwright/mcp": "0.0.86",
     "@types/node": "22.20.8",
     "@types/ws": "8.18.2",
     "electron": "45.8.2",

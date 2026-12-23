@@ -24,7 +24,7 @@ import type { FromHelper } from "./agent-browser/helper.js";
 import { helperEnv } from "./agent-browser/helper-env.js";
 import { AgentBrowsers, type HelperHandle } from "./agent-browser/manager.js";
 import { removeLeftoverConfigs } from "./agent-browser/session.js";
-import { agentsWithBrowser, browsersToTurnOff, browsersView, listedAgents, mayTurnOn, shownBrowsers, type BrowsersView } from "./browsers-view.js";
+import { agentLabel, agentsWithBrowser, browsersToTurnOff, browsersView, listedAgents, mayTurnOn, shownBrowsers, type BrowsersView } from "./browsers-view.js";
 import { fleetActions } from "./fleet-actions.js";
 import { readChoice, setupView, writeChoice, type InstallWhere, type PcFacts, type SetupView } from "./install-choice.js";
 import { inspectPc } from "./pc-facts.js";
@@ -114,7 +114,8 @@ export interface RunningShell {
 async function askToTurnOn(window: BrowserWindow, strings: Strings, agent: string): Promise<boolean> {
   const { response } = await dialog.showMessageBox(window, {
     type: "warning",
-    message: strings.browsers.confirmTitle.replace("{agent}", agent),
+    // As text, whatever it holds: a name with "$&" in it is not a pattern.
+    message: strings.browsers.confirmTitle.replace("{agent}", () => agent),
     detail: strings.browsers.confirmDetail,
     buttons: [strings.browsers.turnOn, strings.cancel],
     defaultId: 1,
@@ -261,12 +262,14 @@ export async function startShell(app: App, options: ShellOptions): Promise<Runni
   const agentsNow = (): string[] => listedAgents(controller.snapshot.state, () => runtime.agents());
   /** How each agent's browser reaches it (S-467), read with the agents and only while the proven fleet is running. */
   const browserFactsNow = (): Record<string, AgentBrowserFact> => controller.snapshot.state === "running" ? runtime.agentBrowserFacts?.() ?? {} : {};
+  /** What the person called each agent, for the rows and the On question. */
+  const browserLabelsNow = (): Record<string, string> => controller.snapshot.state === "running" ? runtime.agentLabels?.() ?? {} : {};
   /** The agents a browser may be on for: a Windows agent that gets none (read-only, a persistent terminal, another CLI or computer) is not among them. */
   const agentsWithBrowserNow = (): string[] => agentsWithBrowser(agentsNow(), browserFactsNow());
   const browsersNow = (): BrowsersView => {
     const state = controller.snapshot.state;
     // On is offered by the rule it is decided by: the latest look's own proof, of the fleet the person chose.
-    return browsersView(state, shownBrowsers(state, browsers.list(agentsNow()), browsers.known()), strings, browsersEnabled, mayTurnOn(controller.snapshot, fleetChosen()), browserFactsNow());
+    return browsersView(state, shownBrowsers(state, browsers.list(agentsNow()), browsers.known()), strings, browsersEnabled, mayTurnOn(controller.snapshot, fleetChosen()), browserFactsNow(), browserLabelsNow(), state === "running" ? runtime.unlistedAgents?.() ?? 0 : 0);
   };
   /** Whether the fleet this shell is pointed at is the one the person chose to use. Set below, with the first page. */
   let fleetChosen = (): boolean => false;
@@ -308,7 +311,8 @@ export async function startShell(app: App, options: ShellOptions): Promise<Runni
     controller, chosen: fleetChosen, confirmStop: () => confirmStop(window, strings), browsers,
     // A new On needs the latest completed look to have proven the chosen fleet (`mayTurnOn`), not a state still shown.
     mayTurnOn: () => !window.isDestroyed() && mayTurnOn(controller.snapshot, fleetChosen()), agents: () => agentsWithBrowserNow(),
-    confirmBrowserOn: agent => confirmBrowserOn(window, strings, agent),
+    // The question names the agent as the person knows it.
+    confirmBrowserOn: agent => confirmBrowserOn(window, strings, agentLabel(agent, browserLabelsNow())),
   });
   /** The fleet is looked at only once the person chose Windows: then, and not before, the controller begins. */
   let looking = false;

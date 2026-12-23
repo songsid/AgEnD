@@ -190,10 +190,12 @@ export function agentBrowserFactsFrom(fleetYaml: string | null): Record<string, 
   try { doc = parseYaml(fleetYaml); } catch { return facts; }
   const instances = typeof doc === "object" && doc !== null ? (doc as Record<string, unknown>).instances : undefined;
   if (typeof instances !== "object" || instances === null || Array.isArray(instances)) return facts;
+  const names = Object.keys(instances as Record<string, unknown>);
   for (const [name, value] of Object.entries(instances as Record<string, unknown>)) {
     if (!isAgentName(name)) continue;
     const row = typeof value === "object" && value !== null ? value as Record<string, unknown> : {};
     facts[name] = row.runtime !== "windows" ? "manual"
+      : names.some(other => other !== name && other.toLowerCase() === name.toLowerCase()) ? "same-name"
       : typeof row.machine_id === "string" && row.machine_id !== "" ? "other-computer"
       : row.native_adapter === "pane" ? "persistent"
       : row.backend !== "claude-code" ? "other-cli"
@@ -201,6 +203,31 @@ export function agentBrowserFactsFrom(fleetYaml: string | null): Record<string, 
       : "automatic";
   }
   return facts;
+}
+
+/** How many agents of a fleet.yaml are left out of `agentNamesFrom`: their name is not one a folder can safely be made from. */
+export function unlistedAgentsIn(fleetYaml: string | null): number {
+  if (fleetYaml === null) return 0;
+  let doc: unknown;
+  try { doc = parseYaml(fleetYaml); } catch { return 0; }
+  const instances = typeof doc === "object" && doc !== null ? (doc as Record<string, unknown>).instances : undefined;
+  if (typeof instances !== "object" || instances === null || Array.isArray(instances)) return 0;
+  return Object.keys(instances).filter(name => !isAgentName(name)).length;
+}
+
+/** What the person called each agent a fleet.yaml lists: its `display_name`, when it is a line of plain text. */
+export function agentLabelsFrom(fleetYaml: string | null): Record<string, string> {
+  const labels: Record<string, string> = Object.create(null) as Record<string, string>;
+  if (fleetYaml === null) return labels;
+  let doc: unknown;
+  try { doc = parseYaml(fleetYaml); } catch { return labels; }
+  const instances = typeof doc === "object" && doc !== null ? (doc as Record<string, unknown>).instances : undefined;
+  if (typeof instances !== "object" || instances === null || Array.isArray(instances)) return labels;
+  for (const [name, value] of Object.entries(instances as Record<string, unknown>)) {
+    const label = typeof value === "object" && value !== null ? (value as Record<string, unknown>).display_name : undefined;
+    if (isAgentName(name) && typeof label === "string" && label.trim() !== "" && label.length <= 80 && !/[\u0000-\u001f\u007f]/.test(label)) labels[name] = label.trim();
+  }
+  return labels;
 }
 
 function parseJson(text: string): unknown {
@@ -339,6 +366,18 @@ export class LocalRuntime implements DaemonRuntime {
     if (this.#broken !== null) return [];
     const yaml = this.#read("fleet.yaml");
     return yaml === null || yaml === UNREADABLE ? [] : agentNamesFrom(yaml);
+  }
+
+  unlistedAgents(): number {
+    if (this.#broken !== null) return 0;
+    const yaml = this.#read("fleet.yaml");
+    return yaml === null || yaml === UNREADABLE ? 0 : unlistedAgentsIn(yaml);
+  }
+
+  agentLabels(): Record<string, string> {
+    if (this.#broken !== null) return {};
+    const yaml = this.#read("fleet.yaml");
+    return yaml === null || yaml === UNREADABLE ? {} : agentLabelsFrom(yaml);
   }
 
   agentBrowserFacts(): Record<string, AgentBrowserFact> {

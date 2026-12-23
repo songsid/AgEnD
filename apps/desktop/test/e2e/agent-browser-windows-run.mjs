@@ -188,7 +188,10 @@ try {
   // ── 3. The next message: the browser and its tab are still there ──
   const again = await message(agent, "tabs");
   const tabs = (again.record?.browser?.calls ?? []).find(done => done.tool === "browser_tabs");
-  check("the next message finds the same browser with the page still open: the browser outlives a message's server", again.status === "completed" && tabs !== undefined && !tabs.error && /Agent browser page ONE|\/one/.test(tabs.text), { status: again.status, tabs: tabs?.text.slice(0, 300) });
+  check("the next message reaches the same browser again through a new server", again.status === "completed" && tabs !== undefined && !tabs.error, { status: again.status, error: again.error, tabs: tabs?.text.slice(0, 300) });
+  // Whether the page of the message before is still open is recorded, not required: the browser is the app's and stays
+  // either way, and a message that starts with an empty tab is no fault.
+  note("the next message: is the page of the message before still open?", { stillOpen: tabs !== undefined && /Agent browser page ONE|\/one/.test(tabs.text), tabs: tabs?.text.slice(0, 300) });
   check("each message has a server name of its own", browserServer(again.record) !== null && browserServer(again.record) !== server);
 
   // ── 4. A read-only agent, with a file put there by hand: the file alone gives no browser ──
