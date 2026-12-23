@@ -17,6 +17,12 @@ export interface LocalRuntimeConfig {
   /** The `agend` launcher: a name looked up on PATH, or an absolute path. */
   agendCommand: string;
   /**
+   * AgEnD's Node and its CLI entry, named outright: both or neither. With them the launcher is not asked. On
+   * Windows the launcher is a `.cmd` file, which cannot be run without a shell, so there they are needed.
+   */
+  node?: string;
+  entry?: string;
+  /**
    * The whole environment of the daemon and of every `agend` command, in place of the shell's own. Without it the
    * daemon inherits the shell's environment (see `inheritedDaemonEnv`).
    */
@@ -100,7 +106,7 @@ export function parseShellConfig(text: string, where: string, isFile: (path: str
   }
   const runtime = raw.runtime;
   if (!isRecord(runtime)) throw new ConfigError(`${where}: "runtime" must be an object`);
-  onlyKeys(runtime, ["kind", "agendHome", "agendCommand", "env"], `${where}: runtime`);
+  onlyKeys(runtime, ["kind", "agendHome", "agendCommand", "node", "entry", "env"], `${where}: runtime`);
   if (runtime.kind !== "local") throw new ConfigError(`${where}: runtime.kind must be "local" (the only place a daemon can run in this prototype)`);
 
   const config: LocalRuntimeConfig = {
@@ -108,6 +114,11 @@ export function parseShellConfig(text: string, where: string, isFile: (path: str
     agendHome: absolutePath(runtime.agendHome, `${where}: runtime.agendHome`),
     agendCommand: runtime.agendCommand === undefined ? "agend" : launcher(runtime.agendCommand, `${where}: runtime.agendCommand`),
   };
+  if ((runtime.node === undefined) !== (runtime.entry === undefined)) throw new ConfigError(`${where}: runtime.node and runtime.entry are given together or not at all`);
+  if (runtime.node !== undefined) {
+    config.node = absolutePath(runtime.node, `${where}: runtime.node`);
+    config.entry = absolutePath(runtime.entry, `${where}: runtime.entry`);
+  }
   if (runtime.env !== undefined) {
     if (!isRecord(runtime.env)) throw new ConfigError(`${where}: runtime.env must be an object of strings`);
     const env: Record<string, string> = {};

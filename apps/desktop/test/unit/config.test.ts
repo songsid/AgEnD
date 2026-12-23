@@ -85,3 +85,13 @@ test("a Chromium for agents' browsers may be named, by absolute path, and nothin
     (err: unknown) => err instanceof ConfigError && err.message === "/x.json: agentBrowser.chromium names /opt/chromium/missing, which is not a file");
   assert.throws(() => parseShellConfig(`{${base}, "agentBrowser": {"chromium": "/opt/chromium"}}`, "/x.json", isFile), ConfigError, "a folder is not a file");
 });
+
+test("Node and the entry are named together, by absolute path, or not at all", () => {
+  const withRuntime = (extra: string): string => `{"runtime": {"kind": "local", "agendHome": "/a"${extra}}}`;
+  const both = parseShellConfig(withRuntime(', "node": "/opt/node/bin/node", "entry": "/opt/agend/dist/cli.js"'), "/x.json", isFile).runtime;
+  assert.deepEqual([both.node, both.entry], ["/opt/node/bin/node", "/opt/agend/dist/cli.js"]);
+  assert.deepEqual([parseShellConfig(withRuntime(""), "/x.json", isFile).runtime.node, parseShellConfig(withRuntime(""), "/x.json", isFile).runtime.entry], [undefined, undefined]);
+  for (const bad of [', "node": "/opt/node/bin/node"', ', "entry": "/opt/agend/dist/cli.js"', ', "node": "node", "entry": "/opt/agend/dist/cli.js"', ', "node": "/opt/node/bin/node", "entry": "dist/cli.js"', ', "node": 5, "entry": "/e"']) {
+    assert.throws(() => parseShellConfig(withRuntime(bad), "/x.json", isFile), ConfigError, bad);
+  }
+});

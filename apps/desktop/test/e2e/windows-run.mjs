@@ -1,0 +1,112 @@
+// The desktop app on a real Windows (S-447): Start, the dashboard signed in, the app closed with AgEnD left running,
+// the app opened again, Stop. Run from the repository's root, after both builds, by the GitHub Windows job only.
+// It starts a scratch fleet in a folder of its own and stops it; nothing it prints holds the web token or a sign-in
+// code, and what it keeps (logs, results, pictures) is searched for both before it ends.
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+
+const desktop = resolve("apps/desktop"), cli = resolve("dist/cli.js"), port = 19391, base = `http://127.0.0.1:${port}`;
+const out = resolve(process.env.OUT ?? "desktop-windows-check");
+rmSync(out, { recursive: true, force: true });
+mkdirSync(join(out, "logs"), { recursive: true });
+// One folder for everything the app and AgEnD write: AgEnD's home, the app's own data, temp.
+const scratch = mkdtempSync(join(tmpdir(), "agend-desktop-")), home = join(scratch, "agend-home"), priv = join(scratch, "private");
+for (const dir of [home, priv, join(scratch, "appdata"), join(scratch, "localappdata"), join(scratch, "temp")]) mkdirSync(dir, { recursive: true });
+writeFileSync(join(home, "fleet.yaml"), `health_port: ${port}\ndefaults: {}\ninstances: {}\n`, { mode: 0o600 });
+
+// What AgEnD and the app inherit: the system's own names, and nothing of the job's.
+const keep = ["PATH", "Path", "SystemRoot", "SystemDrive", "windir", "ComSpec", "PATHEXT", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "USERNAME", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "OS",
+  "ProgramFiles", "ProgramFiles(x86)", "ProgramData", "HOME", "LANG", "DISPLAY", "XAUTHORITY"];
+const system = Object.fromEntries(keep.filter(name => process.env[name] !== undefined).map(name => [name, process.env[name]]));
+const folderEnv = { ...system, APPDATA: join(scratch, "appdata"), LOCALAPPDATA: join(scratch, "localappdata"), TEMP: join(scratch, "temp"), TMP: join(scratch, "temp"), AGEND_HOME: home };
+const configPath = join(scratch, "desktop.json");
+writeFileSync(configPath, JSON.stringify({ runtime: { kind: "local", agendHome: home, agendCommand: "agend", node: process.execPath, entry: cli, env: folderEnv } }), { mode: 0o600 });
+
+const electron = join(desktop, "node_modules", "electron", "dist", process.platform === "win32" ? "electron.exe" : "electron");
+const testMain = join(desktop, "dist-test", "test", "e2e", "win-harness.js");
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const checks = [];
+const check = (name, ok, info) => { checks.push({ name, ok, ...(info === undefined ? {} : { info }) }); console.log(`${ok ? "ok  " : "FAIL"} ${name}${!ok && info !== undefined ? ` ${JSON.stringify(info)}` : ""}`); };
+const read = file => { try { return readFileSync(file, "utf8").trim(); } catch { return ""; } };
+const lock = () => { try { return JSON.parse(readFileSync(join(home, "fleet.lock"), "utf8")); } catch { return null; } };
+const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
+const health = async () => { try { const answer = await fetch(`${base}/health`, { signal: AbortSignal.timeout(4000) }); return { answering: true, ...(await answer.json()) }; } catch { return { answering: false }; } };
+const filesUnder = dir => { try { return readdirSync(dir, { withFileTypes: true }).flatMap(entry => entry.isDirectory() ? filesUnder(join(dir, entry.name)) : [join(dir, entry.name)]); } catch { return []; } };
+
+function runApp(phase) {
+  return new Promise(resolveRun => {
+    const log = [];
+    const child = spawn(electron, [testMain], { env: { ...folderEnv, AGEND_DESKTOP_CONFIG: configPath, E2E_PHASE: phase, E2E_OUT: out, E2E_PRIVATE: priv, E2E_SCRATCH: scratch }, stdio: ["ignore", "pipe", "pipe"], windowsHide: false });
+    child.stdout.on("data", chunk => log.push(chunk));
+    child.stderr.on("data", chunk => log.push(chunk));
+    const limit = setTimeout(() => { try { child.kill(); } catch { /* gone */ } }, 600_000);
+    child.once("error", () => { clearTimeout(limit); resolveRun({ code: null, log: Buffer.concat(log).toString("utf8") }); });
+    child.once("exit", code => { clearTimeout(limit); resolveRun({ code, log: Buffer.concat(log).toString("utf8") }); });
+  });
+}
+const result = phase => { try { return JSON.parse(readFileSync(join(out, `result-${phase}.json`), "utf8")); } catch { return { ok: false, checks: [], error: "no result file" }; } };
+const take = (phase, label) => {
+  const got = result(phase);
+  for (const entry of got.checks) checks.push({ ...entry, name: `[${label}] ${entry.name}` });
+  return got;
+};
+
+let exit = 1;
+const secrets = {};
+try {
+  check("the app and AgEnD are built", existsSync(electron) && existsSync(testMain) && existsSync(cli), { electron: existsSync(electron), testMain: existsSync(testMain), cli: existsSync(cli) });
+
+  // ── 1. Start, the dashboard signed in, and the window closed with the fleet running ──
+  const first = await runApp("start");
+  writeFileSync(join(out, "logs", "app-start.log"), first.log);
+  const started = take("start", "start");
+  check("first run of the app: every check passed and the app quit by itself", started.ok === true && first.code === 0, { exit: first.code, error: started.error, failed: started.checks.filter(entry => !entry.ok).map(entry => entry.name) });
+  const token = read(join(home, "web.token"));
+  if (token.length >= 16) secrets["the web token"] = token;
+  await sleep(3000);
+  const owner = lock(), after = await health();
+  check("AgEnD keeps running after the app was closed: the same process holds its lock and it still answers", owner !== null && alive(owner.pid) && after.answering && after.startupComplete === true, { lock: owner !== null, answering: after.answering });
+  const fleetPid = owner?.pid ?? 0;
+
+  // ── 2. A new app finds it, opens the dashboard without a new code, and stops it ──
+  const second = await runApp("reopen");
+  writeFileSync(join(out, "logs", "app-reopen.log"), second.log);
+  const reopened = take("reopen", "reopen");
+  check("second run of the app: every check passed and the app quit by itself", reopened.ok === true && second.code === 0, { exit: second.code, error: reopened.error, failed: reopened.checks.filter(entry => !entry.ok).map(entry => entry.name) });
+  await sleep(2000);
+  check("after Stop: nothing answers on the fleet's address, its process is gone, and its lock is released", !(await health()).answering && fleetPid > 1 && !alive(fleetPid) && lock() === null, { answering: (await health()).answering, lock: lock() !== null });
+
+  // ── 3. Nothing kept holds the token or a code ──
+  const codes = ["start", "reopen"].flatMap(phase => { try { return JSON.parse(readFileSync(join(priv, `codes-${phase}.json`), "utf8")); } catch { return []; } });
+  codes.forEach((code, index) => { if (code.length >= 8) { secrets[`sign-in code ${index + 1}`] = code; secrets[`sign-in code ${index + 1} without its dash`] = code.replace("-", ""); } });
+  check("the secrets to look for are real: the web token and at least one sign-in code", /^[0-9a-f]{48}$/.test(token) && codes.length >= 1, { token: token.length, codes: codes.length });
+  for (const file of filesUnder(join(home, "logs"))) { try { writeFileSync(join(out, "logs", `agend-${file.split(/[\\/]/).pop()}`), readFileSync(file)); } catch { /* a log in use */ } }
+  const startLog = filesUnder(join(scratch, "appdata")).find(file => file.endsWith("fleet-start.log"));
+  if (startLog) writeFileSync(join(out, "logs", "fleet-start.log"), readFileSync(startLog));
+  const hits = [];
+  // Everything that is kept, and everything the app itself wrote. The fleet's own folder is not searched: its
+  // web.token file is the token, and its database may rightly hold what belongs to it.
+  for (const file of [...filesUnder(out), ...filesUnder(join(scratch, "appdata")), ...filesUnder(join(scratch, "localappdata")), ...filesUnder(join(scratch, "temp"))]) {
+    let bytes;
+    try { if (statSync(file).size > 64 * 1024 * 1024) continue; bytes = readFileSync(file); } catch { continue; }
+    for (const [label, secret] of Object.entries(secrets)) if (bytes.includes(Buffer.from(secret, "utf8")) || bytes.includes(Buffer.from(secret, "utf16le"))) hits.push({ file: file.replace(scratch, "<scratch>"), label });
+  }
+  check("no token and no sign-in code is in any log, result or picture that is kept, or in anything the app wrote", hits.length === 0, hits.slice(0, 5));
+  check("the pictures were taken", ["w1-stopped-app.png", "w2-running-app.png", "w2-running-dashboard.png", "w3-reopened-dashboard.png", "w4-stopped-app.png"].every(name => existsSync(join(out, name))), readdirSync(out).filter(name => name.endsWith(".png")));
+  exit = checks.every(entry => entry.ok) ? 0 : 1;
+} catch (err) {
+  check("the run reached its end", false, String(err?.message ?? err).slice(0, 300));
+} finally {
+  // Whatever happened: no scratch fleet is left behind.
+  if ((await health()).answering || lock() !== null) spawnSync(process.execPath, [cli, "fleet", "stop", "--yes"], { env: folderEnv, timeout: 60_000, stdio: "ignore" });
+  await sleep(1500);
+  const left = lock();
+  if (left !== null && alive(left.pid)) { try { process.kill(left.pid); } catch { /* gone */ } }
+  const failed = checks.filter(entry => !entry.ok).map(entry => entry.name);
+  writeFileSync(join(out, "result.json"), JSON.stringify({ ok: exit === 0, total: checks.length, failed, checks }, null, 2));
+  console.log(exit === 0 ? `${checks.length} of ${checks.length} checks passed` : `${checks.length - failed.length} of ${checks.length} checks passed; FAILED: ${failed.join(" | ")}`);
+  try { rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 }); } catch { /* a file still in use */ }
+}
+process.exit(exit);

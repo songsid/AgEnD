@@ -415,3 +415,25 @@ test("where command lines cannot be read, a living lock holder is taken for what
   const gone = harness({ ...options, processes: {}, respond: undefined });
   assert.deepEqual((await runtimeWith(gone).probe()).fleet, { kind: "absent" });
 });
+
+test("with Node and the entry named in the configuration the launcher is not asked, for start or for stop", async () => {
+  // Windows: the launcher is a .cmd file there. The configuration says outright what to run.
+  const named: LocalRuntimeConfig = { ...CONFIG, agendCommand: "agend", node: "C:\\agend3\\node\\node.exe", entry: "C:\\agend3\\agend\\dist\\cli.js" };
+  const world = harness({ ...RUNNING, readsCommandLines: false, files: { ...RUNNING.files, "C-entry": "" } });
+  const exists = world.deps.exists;
+  world.deps.exists = path => path === named.entry || exists(path);
+  const runtime = runtimeWith(world, named);
+  await runtime.start();
+  assert.deepEqual([world.seen.spawns[0]!.file, ...world.seen.spawns[0]!.args], [named.node, named.entry, "fleet", "start"]);
+  assert.deepEqual(await runtime.stop(GEN), { ok: true, message: "" });
+  assert.deepEqual(world.seen.runs.map(run => [run.file, ...run.args]), [[named.node, named.entry, "fleet", "stop"]]);
+  assert.ok(!world.seen.runs.some(run => run.args.includes("--agend-select-json")), "the launcher was asked");
+
+  // Never this app's own binary, and an entry that is not there is said so before anything is started.
+  const own = harness({ ...RUNNING, ownExecutable: named.node });
+  own.deps.exists = () => true;
+  await assert.rejects(runtimeWith(own, named).start(), /names this app as AgEnD's Node/);
+  const missing = harness(RUNNING);
+  await assert.rejects(runtimeWith(missing, named).start(), /entry, as the configuration names it, is not there/);
+  assert.equal(own.seen.spawns.length + missing.seen.spawns.length, 0);
+});

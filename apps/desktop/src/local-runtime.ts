@@ -244,6 +244,19 @@ export class LocalRuntime implements DaemonRuntime {
   }
 
   async #askLauncher(): Promise<SelectedRuntime> {
+    // Named in the configuration: nothing to ask. The same rule holds: never this app's own binary.
+    if (this.#config.node !== undefined && this.#config.entry !== undefined) {
+      const { node, entry } = this.#config;
+      let same: boolean;
+      try {
+        same = this.#deps.realpath(node) === this.#deps.realpath(this.#deps.ownExecutable);
+      } catch {
+        throw new RuntimeError("AgEnD's Node cannot be found on disk");
+      }
+      if (same) throw new RuntimeError("The configuration names this app as AgEnD's Node, so the daemon was not started");
+      if (!this.#deps.exists(entry)) throw new RuntimeError("AgEnD's entry, as the configuration names it, is not there");
+      return { node, entry };
+    }
     const result = await this.#deps.run(this.#config.agendCommand, ["--agend-select-json"], { env: this.#env, timeoutMs: SELECT_TIMEOUT_MS });
     let answer: unknown;
     try {
