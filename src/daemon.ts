@@ -14021,7 +14021,7 @@ export class Daemon extends EventEmitter {
         if (verdict.handoff && !verdict.trackHandoff?.id) this.dropQueuedHandoff(verdict);
         verdict.handoff = undefined;
         verdict.roomInputQueued = false;
-        if (windowId && this.controlClient && !(await this.controlClient.waitUntilIdle(windowId))) {
+        if (windowId && this.controlClient && !(await this.withHeldDeliveryLog(windowId, this.controlClient.waitUntilIdle(windowId)))) {
           verdict.phase = "native-queue-idle-wait";
           verdict.proof = "idle-wait-failed";
           return false;
