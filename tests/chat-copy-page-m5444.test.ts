@@ -113,6 +113,17 @@ describe("the page's side", () => {
   });
 });
 
+describe("Lumen's look (#5882)", () => {
+  const css = readFileSync("src/ui/shared/app.css", "utf8"), rule = (sel: string) => css.split("\n").find((l) => l.startsWith(`${sel} {`)) ?? "";
+  it("the line at the top stands on its own ground with an edge, so a message under it reads as scrolled away; a kept file's note is small and muted", () => {
+    expect(rule(".kept-line")).toMatch(/position: sticky;.*background: var\(--bg\);.*border-bottom: 1px solid var\(--border\);/); expect(rule(".kept-note")).toMatch(/font-size: var\(--fs-xs\);.*color: var\(--text-3\);/);
+  });
+  it("in Preferences the label breaks evenly, and the help is one text without gaps between its sentences", () => {
+    expect(rule(".p-settings .s-pref-chat-copy > span")).toContain("text-wrap: balance"); i18n.setLang("zh-TW"); expect(i18n.t("chatCopy.keepHelp")).toMatch(/。/); expect(i18n.t("chatCopy.keepHelp")).not.toMatch(/。\s/); i18n.setLang("en");
+    expect(readFileSync("src/ui/settings-chat-copy.js", "utf8")).toContain('<small>${t("chatCopy.keepHelp")}</small>');
+  });
+});
+
 describe("the switch in Preferences", () => {
   const g = globalThis as any; let was: any, secure: any, answer: any, posted: any[];
   beforeEach(() => { was = g.fetch; secure = g.isSecureContext; g.isSecureContext = true; posted = []; g.fetch = async (_u: string, o: any = {}) => { if (o.method === "POST") posted.push(JSON.parse(o.body)); if (!answer) throw new TypeError("offline"); return { ok: true, status: 200, json: async () => answer }; }; });

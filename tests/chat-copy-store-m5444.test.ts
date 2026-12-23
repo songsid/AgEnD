@@ -78,6 +78,20 @@ describe("when it goes", () => {
   });
 });
 
+describe("7 days, also for a chat nobody opens again", () => {
+  const recent = (now: number, id: number) => msg(id, { ts: new Date(now - 1_000).toISOString() });
+  it("goes when the copy is opened, when another chat is written, when the agents are known, and when the page is looked at again", async () => {
+    for (const how of ["open", "write", "only", "prune"] as const) {
+      let now = NOW; const s = sign(), store = memory(), a = await open(s, store, () => now); await a.write("left", [msg(1)]); now += 4 * DAY; await a.write("later", [recent(now, 2)]); now += 3 * DAY + 1_000; expect(store.raw.chats.size).toBe(2);
+      const c = how === "open" ? await open(s, store, () => now) : a; if (how === "write") await c.write("new", [recent(now, 3)]); if (how === "only") await c.only(new Set(["left", "later"])); if (how === "prune") await c.prune(); await c.read("later");
+      expect(store.raw.chats.size, how).toBe(how === "write" ? 2 : 1); expect(await c.read("left"), how).toBeNull(); expect(await c.read("later"), how).not.toBeNull();
+    }
+  });
+  it("nothing is touched before that", async () => {
+    let now = NOW; const s = sign(), store = memory(), a = await open(s, store, () => now); await a.write("x", [msg(1)]); const was = seen(store); now += 7 * DAY; await a.prune(); await (await open(s, store, () => now)).prune(); expect(seen(store)).toBe(was);
+  });
+});
+
 describe("two tabs of one sign-in", () => {
   const names = (l: Array<{ name: string }>) => l.map((x) => x.name).sort();
   /** What is there in truth: every record belongs to a chat on the list, and the other way round. */

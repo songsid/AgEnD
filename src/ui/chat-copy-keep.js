@@ -54,7 +54,7 @@ export function keepChats(store, below = () => null) {
     clearTimeout(waiting.get(name)); waiting.set(name, setTimeout(() => void write(name), WRITE_AFTER_MS));
   });
   const flush = () => { for (const name of [...waiting.keys()]) void write(name); };
-  globalThis.document?.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") flush(); });
+  globalThis.document?.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") flush(); else void copy.then((c) => c?.prune()); });
   globalThis.addEventListener?.("pagehide", flush);
   // An agent that is gone takes its copy with it.
   let roster = null;

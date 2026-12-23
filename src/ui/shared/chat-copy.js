@@ -112,14 +112,19 @@ export async function openChatCopy(marked, { store, subtle = globalThis.crypto?.
     }
     return null;
   };
+  const tooOld = (x) => !(now() - x.saved <= COPY.days * DAY_MS);
   const without = async (l, gone) => [...gone.map((x) => ["chats", x.id]), ["meta", "list", await lock.seal("list", l.filter((x) => !gone.includes(x)))]];
+  /** Chats past their days go whether or not they are ever opened again: when the copy is opened, with every write, and when the page is looked at again. */
+  const prune = () => next(() => edit((l) => { const gone = l.filter(tooOld); return gone.length ? without(l, gone) : null; }));
+  void prune();
   return {
+    prune,
     /** { saved, below, messages } as kept, or null. One that is too old or doesn't open is deleted. */
     read: (name) => next(async () => {
       const e = (await list()).l.find((x) => x.name === name); if (!e) return null;
       // As it was seen here: another tab may have written it anew meanwhile.
       const drop = async () => { await edit((l) => { const same = l.find((x) => x.name === name && x.saved === e.saved); return same ? without(l, [same]) : null; }); return null; };
-      if (!(now() - e.saved <= COPY.days * DAY_MS)) return drop();
+      if (tooOld(e)) return drop();
       const sealed = await db.get("chats", e.id); if (!sealed) return drop();
       try { const messages = await lock.open(e.id, sealed); return Array.isArray(messages) && messages.length ? { saved: e.saved, below: e.below ?? null, messages } : null; } catch { return drop(); }
     }),
@@ -130,13 +135,13 @@ export async function openChatCopy(marked, { store, subtle = globalThis.crypto?.
     write: (name, messages, below = null) => next(async () => {
       const kept = toKeep(messages, now()), at = now(), id = await lock.idOf(name), record = kept.length ? await lock.seal(id, kept) : undefined;
       return edit(async (all) => {
-        const l = all.filter((x) => x.name !== name); if (record) l.unshift({ id, name, opened: at, saved: at, ...(below ? { below } : {}) });
+        const old = all.filter((x) => x.name !== name && tooOld(x)), l = all.filter((x) => x.name !== name && !old.includes(x)); if (record) l.unshift({ id, name, opened: at, saved: at, ...(below ? { below } : {}) });
         const over = l.splice(COPY.chats);
-        return [["chats", id, record], ...over.map((x) => ["chats", x.id]), ["meta", "list", await lock.seal("list", l)]];
+        return [["chats", id, record], ...[...old, ...over].map((x) => ["chats", x.id]), ["meta", "list", await lock.seal("list", l)]];
       });
     }),
     /** Forgets every chat whose agent is not in `names` any more. */
-    only: (names) => next(() => edit((l) => { const gone = l.filter((x) => !names.has(x.name)); return gone.length ? without(l, gone) : null; })),
+    only: (names) => next(() => edit((l) => { const gone = l.filter((x) => !names.has(x.name) || tooOld(x)); return gone.length ? without(l, gone) : null; })),
     /** The end: nothing is read or written here any more. The database itself goes with dropChatCopy(). */
     close: () => { dead = true; try { db.close?.(); } catch { /* closed already */ } },
     get closed() { return dead; },
