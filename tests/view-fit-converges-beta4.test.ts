@@ -167,12 +167,12 @@ describe("a tab opened before an upgrade reads the View's stylesheet and words a
   it("an older stylesheet (no --v-term-rev): app.css linked again after it, once", async () => {
     linkApp();
     await mount();
-    expect(links().filter((u: string) => u.startsWith("/assets/app.css?rev=2-"))).toHaveLength(1);
+    expect(links().filter((u: string) => u.startsWith(`/assets/app.css?rev=${view.VIEW_REV}-`))).toHaveLength(1);
     expect(view.healStalePage(p.document, () => Promise.resolve()).css).toBe(false);   // once per page
   });
   it("the current stylesheet (its mark in force), or a page with no app.css linked: nothing linked", async () => {
     linkApp();
-    style = (el: any): Record<string, string> => (el && el.classList && el.classList.contains("v-term-box") ? { "--v-term-rev": " 2" } : {});
+    style = (el: any): Record<string, string> => (el && el.classList && el.classList.contains("v-term-box") ? { "--v-term-rev": ` ${view.VIEW_REV}` } : {});
     await mount();
     expect(links()).toEqual(["/assets/app.css"]);
     view.resetHealed(); p.document.head.innerHTML = ""; style = () => ({});
@@ -186,7 +186,7 @@ describe("a tab opened before an upgrade reads the View's stylesheet and words a
       const r = view.healStalePage(p.document, (u: string) => { loads.push(u); i18n.register("view", { en: { rev: view.VIEW_REV }, "zh-TW": { rev: view.VIEW_REV } }); return Promise.resolve(); });
       expect(r.words).toBe(true);
       expect(loads).toHaveLength(1);
-      expect(loads[0]).toMatch(/^\.\/view-strings\.js\?rev=2-/);
+      expect(loads[0]).toMatch(new RegExp(`^\\.\\/view-strings\\.js\\?rev=${view.VIEW_REV}-`));
       expect(view.healStalePage(p.document, (u: string) => { loads.push(u); return Promise.resolve(); }).words).toBe(false);
       expect(loads).toHaveLength(1);
     } finally { i18n.register("view", { en: { rev: view.VIEW_REV }, "zh-TW": { rev: view.VIEW_REV } }); }

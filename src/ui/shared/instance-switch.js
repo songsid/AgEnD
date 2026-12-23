@@ -7,6 +7,7 @@ import { html } from "./app-html.js";
 import * as paneContext from "./app-ctx.js";
 import { openSearch } from "./app-shell.js";
 import { t } from "./app-i18n.js";
+import { acpText } from "./acp-mode-shared.js";
 import { chatPath, detailsPath, logPath, viewPath } from "./app-route.js";
 import { supportsInstanceFeature } from "./instance-nav.js";
 import { appStore, useStore } from "./app-store.js";
@@ -27,7 +28,7 @@ export function InstanceSwitch({ name, current, guest = false, instance }) {
   const { instances } = useStore(appStore);
   const noPane = (instances || []).some((i) => i.name === name && i.pane_view === false);
   const seg = (key, href, label) => pane?.visibleTabs && !pane.visibleTabs.includes(key) ? null : key === "view" && noPane && current !== "view"
-    ? html`<span key=${key} class="seg-item disabled" role="link" aria-disabled="true" title=${t("view.noPaneTitle")} data-label=${label}>${label}</span>`
+    ? html`<span key=${key} class="seg-item disabled" role="link" aria-disabled="true" tabindex="0" aria-label=${`${label}: ${acpText("noPaneTitle")}`} title=${acpText("noPaneTitle")} data-label=${label}>${label}</span>`
     : html`<a key=${key} class=${`seg-item${current === key ? " active" : ""}`} href=${href} onClick=${pane?.navigate ? (e) => follow(e, href) : undefined}
     aria-current=${current === key ? "page" : undefined} data-label=${label}>${label}</a>`;
   if (guest) return html`<nav class="inst-switch seg" aria-label=${t("app.instanceViews", name)}>

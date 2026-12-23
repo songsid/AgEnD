@@ -6,42 +6,38 @@
 import { html, useRef, useState } from "/assets/app-html.js";
 import { register, t } from "/assets/app-i18n.js";
 import { confirmDialog } from "/assets/ui-confirm.js";
+import { acpText, unverifiedTitle } from "/assets/acp-mode-shared.js";
+export { unverifiedTitle };
 
 register("adapter", {
   en: {
     modeLabel: "Execution mode", modeTmux: "Terminal (tmux)", modeAcp: "ACP (no terminal)",
-    modeHint: "ACP shows live thinking and tool progress in chat (and a permission card when permissions are not skipped). There is no terminal view and no attach.",
+    modeHint: "ACP shows live thinking and tool progress in chat (and a permission card when permissions are not skipped). There is no terminal view and you can't connect to a terminal.",
     skipLabel: "Skip tool permission prompts",
     skipHint: "On (the default, as in a terminal): the agent runs its tools without asking, including commands and file changes. A tool call it ran this way is marked auto in the chat. Off: each request waits in the chat for you to allow or deny.",
-    badge: "ACP", badgeTitle: "Runs over ACP: no terminal. Live thinking and permission requests show in chat and the Log.",
-    badgeUnverified: "ACP · unverified", badgeUnverifiedTitle: "{cli} {version} is not a verified release for: {what}. Those take their safe path until it is verified.",
-    unverifiedNoVersion: "no version reported", gate_ownTool: "telling its own agend tools apart", gate_interject: "interjecting", gate_cancelAfterLoad: "cancelling after a resume", gate_asksPermission: "asking for permission",
     switchTitle: "Switch execution mode?",
-    switchToAcp: "{0} will restart in ACP mode and start a new conversation. Existing terminal conversations are not carried over across modes. Its terminal screen will be lost because ACP has no terminal view and no attach.",
+    switchToAcp: "{0} will restart in ACP mode and start a new conversation. Existing terminal conversations are not carried over across modes. Its terminal screen will be lost because ACP has no terminal view and you can't connect to a terminal.",
     switchToTmux: "{0} will restart in terminal mode (tmux) and start a new conversation. Existing ACP conversations are not carried over across modes. Live thinking and permission buttons will go away and a terminal will appear.",
     switchConfirm: "Switch and restart",
     noPane: "No terminal: this agent runs over ACP.",
-    permission: "Permission requested", allow: "Allow", deny: "Deny", cancelTurn: "Cancel turn",
-    waiting: "Waiting for you", sending: "Answer sent…", sendFailed: "Could not send the answer: {0}",
-    answered: "Answered: {0}", outcomeCancelled: "Turn cancelled", notOffered: "The CLI did not offer this choice",
+    permission: "Permission requested", allow: "Allow", deny: "Deny", cancelTurn: "Stop reply",
+    waiting: "Waiting for you", waitingAdmin: "Waiting for a fleet admin", sending: "Answer sent…", sendFailed: "Could not send the answer: {0}",
+    answered: "Answered: {0}", outcomeCancelled: "Reply stopped", notOffered: "The CLI did not offer this choice",
     what: "Wants to use", noSubject: "(no details)",
   },
   "zh-TW": {
     modeLabel: "執行模式", modeTmux: "終端機（tmux）", modeAcp: "ACP（沒有終端機）",
-    modeHint: "ACP 會在聊天裡即時顯示思考與工具進度（不跳過權限時，也會顯示權限卡片）。沒有終端畫面，也不能 attach。",
+    modeHint: "ACP 會在聊天裡即時顯示思考與工具進度（不跳過權限時，也會顯示權限卡片）。沒有終端畫面，也無法連入終端機。",
     skipLabel: "跳過工具權限詢問",
-    skipHint: "開啟（預設，和終端機模式一樣）：Agent 直接執行它的工具、不會詢問你，包括執行指令與修改檔案。這樣執行的工具呼叫會在聊天裡標「auto」。關閉：每個要求都會在聊天裡等你允許或拒絕。",
-    badge: "ACP", badgeTitle: "以 ACP 執行：沒有終端機。即時思考與權限要求顯示在聊天與「紀錄」。",
-    badgeUnverified: "ACP · 未驗證", badgeUnverifiedTitle: "{cli} {version} 不是已驗證的版本：{what}。驗證前這些功能改走安全路徑。",
-    unverifiedNoVersion: "沒有回報版本", gate_ownTool: "辨識自己的 agend 工具", gate_interject: "插話", gate_cancelAfterLoad: "續接後取消", gate_asksPermission: "權限詢問",
+    skipHint: "開啟（預設，和終端機模式一樣）：Agent 直接執行它的工具、不會詢問你，包括執行指令與修改檔案。這樣執行的工具呼叫會在聊天裡標「自動」。關閉：每個要求都會在聊天裡等你允許或拒絕。",
     switchTitle: "切換執行模式？",
-    switchToAcp: "{0} 會以 ACP 模式重新啟動並開始新對話。既有對話不會跨模式搬移，目前的終端畫面也會消失，ACP 沒有終端畫面，也不能 attach。",
+    switchToAcp: "{0} 會以 ACP 模式重新啟動並開始新對話。既有對話不會跨模式搬移，目前的終端畫面也會消失。ACP 沒有終端畫面，也無法連入終端機。",
     switchToTmux: "{0} 會改用終端機（tmux）重新啟動並開始新對話。既有對話不會跨模式搬移，即時思考與權限按鈕會消失，並出現終端機。",
     switchConfirm: "切換並重新啟動",
     noPane: "沒有終端機：這個 Agent 以 ACP 執行。",
-    permission: "要求權限", allow: "允許", deny: "拒絕", cancelTurn: "取消這一輪",
-    waiting: "等你決定", sending: "已送出回覆…", sendFailed: "無法送出回覆：{0}",
-    answered: "已回覆：{0}", outcomeCancelled: "這一輪已取消", notOffered: "CLI 沒有提供這個選項",
+    permission: "要求權限", allow: "允許", deny: "拒絕", cancelTurn: "停止回覆",
+    waiting: "等你決定", waitingAdmin: "等待 Fleet 管理員決定", sending: "已送出回覆…", sendFailed: "無法送出回覆：{0}",
+    answered: "已回覆：{0}", outcomeCancelled: "已停止回覆", notOffered: "CLI 沒有提供這個選項",
     what: "想要使用", noSubject: "（沒有細節）",
   },
 });
@@ -118,20 +114,8 @@ export const askModeConfirm = (entry) => confirmModeSwitch(entry.name, entry.to)
 export function ModeBadge({ inst, className = "" }) {
   if (modeOf(inst) !== "acp") return null;
   const unverified = unverifiedTitle(inst);
-  if (unverified) return html`<span class=${`mode-badge unverified${className ? ` ${className}` : ""}`} title=${unverified} role="status">${ta("badgeUnverified")}</span>`;
-  return html`<span class=${`mode-badge${className ? ` ${className}` : ""}`} title=${ta("badgeTitle")}>${ta("badge")}</span>`;
-}
-
-/**
- * #3731 review (must-fix 4): the running agent's CLI release is not verified for some of what ACP mode relies on (`acp_unverified` in the
- * status frame). The sentence that says which, and what happens meanwhile; null when everything is verified (or it is not running).
- */
-export function unverifiedTitle(inst) {
-  const list = inst && Array.isArray(inst.acp_unverified) ? inst.acp_unverified.filter((g) => typeof g === "string") : [];
-  if (!list.length) return null;
-  const what = list.map((g) => ta(`gate_${g}`)).join(", ");
-  const cli = inst.backend === "antigravity" ? "agy" : String(inst.backend || "");
-  return ta("badgeUnverifiedTitle").replace("{cli}", cli).replace("{version}", inst.acp_cli_version || ta("unverifiedNoVersion")).replace("{what}", what);
+  if (unverified) return html`<span class=${`mode-badge unverified${className ? ` ${className}` : ""}`} title=${unverified} role="status">${acpText("badgeUnverified")}</span>`;
+  return html`<span class=${`mode-badge${className ? ` ${className}` : ""}`} title=${acpText("badgeTitle")}>${acpText("badge")}</span>`;
 }
 
 // ── A permission request, as a row (the Log's and the chat's activity block: log-row.js) ──
@@ -167,12 +151,15 @@ export function PermissionCard({ step, instance, fetcher }) {
   const [sent, setSent] = useState(null);       // the decision just sent, until the step itself says it was answered
   const [error, setError] = useState("");
   const pending = permissionPending(step);
+  // The server strips `step.options` for non-local-admin viewers (guests and public-link sessions). Render those rows
+  // read-only: no interactive buttons (never POST /ui/permission) and no "Waiting for you" prompt.
+  const canAnswer = Array.isArray(step.options) && step.options.length > 0;
   const choices = permissionChoices(step);
   const busy = sent !== null;
   // A second press before the page has redrawn must not send a second answer.
   const inFlight = useRef(false);
   const answer = async (decision) => {
-    if (!pending || busy || inFlight.current) return;
+    if (!pending || !canAnswer || busy || inFlight.current) return;
     inFlight.current = true;
     setError(""); setSent(decision);
     const problem = await sendPermission(fetcher || ((u, o) => fetch(u, o)), instance, step.id, decision);
@@ -182,15 +169,16 @@ export function PermissionCard({ step, instance, fetcher }) {
   const button = (decision, label, enabled, why) => html`<button type="button" class=${`btn btn-sm perm-${decision}${decision === "allow" ? " btn-primary" : ""}`}
     disabled=${!pending || busy || !enabled} title=${!enabled && pending ? why : undefined} onClick=${() => answer(decision)}>${label}</button>`;
   const outcome = step.note === "cancelled" ? ta("outcomeCancelled") : step.note ? ta("answered", step.note) : "";
-  return html`<div class=${`perm-card${pending ? " pending" : ""}`}>
+  return html`<div class=${`perm-card${pending ? " pending" : ""}${pending && !canAnswer ? " readonly" : ""}`}>
     <div class="perm-what"><span class="perm-label">${ta("what")}</span>${step.tool ? html` <span class="log-tool mono">${step.tool}</span>` : null}
       ${step.subject ? html` <span class="log-subject mono">${step.subject}</span>` : null}</div>
     ${step.body ? html`<div class="log-text perm-title">${step.body}</div>` : null}
-    <div class="perm-actions" role="group" aria-label=${ta("permission")}>
+    ${canAnswer ? html`<div class="perm-actions" role="group" aria-label=${ta("permission")}>
       ${button("allow", ta("allow"), !!choices.allow, ta("notOffered"))}${button("deny", ta("deny"), !!choices.deny, ta("notOffered"))}${button("cancel", ta("cancelTurn"), true)}
-    </div>
-    ${pending && busy ? html`<p class="note perm-sending" role="status">${ta("sending")}</p>` : null}
-    ${pending && !busy && !error ? html`<p class="note perm-waiting">${ta("waiting")}</p>` : null}
+    </div>` : null}
+    ${pending && canAnswer && busy ? html`<p class="note perm-sending" role="status">${ta("sending")}</p>` : null}
+    ${pending && canAnswer && !busy && !error ? html`<p class="note perm-waiting">${ta("waiting")}</p>` : null}
+    ${pending && !canAnswer ? html`<p class="note perm-waiting-readonly" role="status">${ta("waitingAdmin")}</p>` : null}
     ${!pending && outcome ? html`<p class="note perm-outcome" role="status">${outcome}</p>` : null}
     ${error ? html`<p class="err perm-error" role="alert">${error}</p>` : null}
   </div>`;

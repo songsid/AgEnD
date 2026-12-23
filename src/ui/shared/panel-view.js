@@ -34,6 +34,7 @@ import { Dialog } from "./ui-dialog.js";
 import { Empty, ErrorState, Skeleton } from "./ui-states.js";
 import { Icon } from "./ui-icons.js";
 import "./view-strings.js";
+import { acpText } from "./acp-mode-shared.js";
 import { BannerFocusPreview, checkCard, fitPicture, IdentityCard, useBannerPreview, useCard } from "./identity-card.js";
 import { confirmDialog } from "./ui-confirm.js";
 import { openColorDialog } from "./identity-color.js";
@@ -63,7 +64,7 @@ function tn(key, values = {}) {
  * view.rev word) — and a stale one is read again, once per page: the stylesheet re-linked after the one in force, the
  * words imported again (register() replaces them). The query only makes it a new request: /assets/ serves the file.
  */
-export const VIEW_REV = "2";
+export const VIEW_REV = "3";
 const healed = { css: false, words: false };
 export function healStalePage(doc = typeof document !== "undefined" ? document : null, load = (u) => import(u), onWords = () => {}) {
   if (!doc) return { css: false, words: false };
@@ -294,8 +295,8 @@ export function ViewPanel({ route, navKey }) {
 /** #3731: View of an agent with no terminal (it runs over ACP): why, and where its work is (Chat and Log, for a signed-in reader). */
 function NoPane({ name, signedIn }) {
   const logOn = signedIn && typeof document !== "undefined" && document.body?.dataset?.logTab === "1";
-  return html`<div data-trust="panel-content" class="v-nopane center" role="note"><p class="note">${tn("noPaneBody")}</p>
-    ${signedIn ? html`<p class="v-nopane-actions"><a class="btn btn-sm" href=${chatPath(name)}>${tn("noPaneChat")}</a><a class="btn btn-sm" href=${logOn ? logPath(name) : sectionPath("web-dashboard")}>${tn("noPaneLog")}</a></p>` : null}</div>`;
+  return html`<div data-trust="panel-content" class="v-nopane center" role="note"><p class="note">${acpText("noPaneBody")}</p>
+    ${signedIn ? html`<p class="v-nopane-actions"><a class="btn btn-sm" href=${chatPath(name)}>${acpText("noPaneChat")}</a><a class="btn btn-sm" href=${logOn ? logPath(name) : sectionPath("web-dashboard")}>${acpText(logOn ? "noPaneLog" : "noPaneLogOff")}</a></p>` : null}</div>`;
 }
 
 /** #2855: how often a guest's View reads the pane (the server allows it two reads a second). */

@@ -10,6 +10,8 @@ import { join } from "node:path";
 import { h, page, settle, type AppPage } from "./helpers/app-harness.js";
 import { installDom } from "./helpers/mini-dom.js";
 import { AcpStepStore } from "../src/adapters/acp/steps.js";
+import { LogService, type LiveSteps } from "../src/log-service.js";
+import type { LogStep } from "../src/log-steps.js";
 import { bindAdapter } from "../src/adapters/registry.js";
 import { handleWebRequest } from "../src/web-api.js";
 import { bindGuestRequest } from "../src/web-guest-access.js";
@@ -171,7 +173,27 @@ describe("the server, for an ACP agent that is not running", () => {
     // 3. Public-link (gateway) admin: permission options are stripped (POST /ui/permission refuses gateway requests)
     const gwRes = await callSteps(fm, "instance=g&thinking=1", { admin: true, gateway: true });
     expect(gwRes.status).toBe(200);
-    expect(gwRes.json.steps.find((s: any) => s.kind === "permission")?.options).toBeUndefined();
+    const gwPerm = gwRes.json.steps.find((s: any) => s.kind === "permission");
+    expect(gwPerm?.options).toBeUndefined();
+
+    // 3b. Both guest and public-link permission rows render read-only in PermissionCard (no buttons, no "Waiting for you")
+    const { PermissionCard } = await import("/ui/js/adapter-mode.js");
+    for (const [label, step] of [["guest", nonAdminPerm], ["public-link", gwPerm]] as const) {
+      const pg = page({ url: "http://127.0.0.1:19280/ui/log/g", storage: { agend_tour_done: "1" } });
+      try {
+        const posted: string[] = [];
+        await pg.mount(h(PermissionCard, { step, instance: "g", fetcher: async (u: string) => { posted.push(u); return { ok: false, status: 403, json: async () => ({}) }; } }));
+        await settle(4);
+        expect(pg.root.querySelector(".perm-actions"), label).toBeNull();
+        expect(pg.root.querySelectorAll("button"), label).toHaveLength(0);
+        expect(pg.root.querySelector(".perm-waiting"), label).toBeNull();
+        expect(text(pg.root.querySelector(".perm-waiting-readonly")), label).toBe("Waiting for a fleet admin");
+        expect(posted, label).toEqual([]);
+      } finally {
+        await pg.unmount();
+        pg.restore();
+      }
+    }
 
     // 4. Sub-topic ACP child uses the exact same live feed in its own sub-chat
     const subRes = await callSteps(fm, "instance=g-sub1&chat=1&thinking=1", { admin: true });
@@ -216,4 +238,113 @@ describe("unverified ACP CLI version vs Needs you (§3.2, must-fix 4)", () => {
     expect(refusedNeeds).toHaveLength(1);
     expect(refusedNeeds[0]).toMatchObject({ instance: "grok-acp", reason: "backend_missing" });
   }, 30_000);
+});
+
+describe("LogService live feed reliability (watch rebind & overflow reset)", () => {
+  it("watchLive rebinds to a replacement live store when live.key changes within the lease and preserves both log and chat leases", async () => {
+    vi.useFakeTimers();
+    try {
+      let now = 10_000;
+      const ticks: Array<{ event: string; data: unknown }> = [];
+      const mkLive = (key: string) => {
+        const listeners = new Set<() => void>();
+        let unsubscribed = 0;
+        const live: LiveSteps = {
+          key,
+          snapshot: () => ({ steps: [], rev: 1, older: false }),
+          subscribe: (l) => { listeners.add(l); return () => { listeners.delete(l); unsubscribed++; }; },
+        };
+        return { live, fire: () => { for (const l of [...listeners]) l(); }, count: () => listeners.size, unsubscribed: () => unsubscribed };
+      };
+      const storeA = mkLive("100-1");
+      const storeB = mkLive("200-2");
+      let current = storeA.live;
+      let progress: "off" | "standard" = "standard";
+      const svc = new LogService({
+        enabled: () => true,
+        known: () => true,
+        toolProgress: () => progress,
+        source: () => ({ backend: "grok", path: null, format: null, live: current }),
+        events: () => [],
+        emit: (event, data) => { ticks.push({ event, data }); },
+        now: () => now,
+      });
+
+      // Acquire BOTH log lease (at t=10s -> expires 55s) and chat lease (at t=15s -> expires 60s) on storeA.
+      await svc.steps("g", { watch: true, key: "100-1" });
+      now = 15_000;
+      await svc.steps("g", { chat: true, watch: true, key: "100-1" });
+      expect(storeA.count()).toBe(1);
+
+      // Agent restarts within 45s lease -> new live storeB (key 200-2). Only chat renews at t=20s.
+      now = 20_000;
+      current = storeB.live;
+      const res = await svc.steps("g", { chat: true, watch: true, key: "100-1", after: 1 });
+      expect(res).toMatchObject({ key: "200-2", reset: true });
+      expect(storeA.count()).toBe(0);
+      expect(storeA.unsubscribed()).toBe(1);
+      expect(storeB.count()).toBe(1);
+
+      // Events on the old storeA must emit nothing; events on the replacement storeB emit steps_tick.
+      storeA.fire();
+      await vi.advanceTimersByTimeAsync(250);
+      expect(ticks).toHaveLength(0);
+      storeB.fire();
+      await vi.advanceTimersByTimeAsync(250);
+      expect(ticks).toEqual([{ event: "steps_tick", data: { instance: "g" } }]);
+
+      // Even after the chat lease is released (tool_progress -> off), the preserved log lease (until t=55s) keeps storeB subscribed.
+      now = 30_000;
+      progress = "off";
+      await svc.steps("g", { chat: true, watch: true, key: "200-2" });
+      expect(storeB.count()).toBe(1);
+      storeB.fire();
+      await vi.advanceTimersByTimeAsync(250);
+      expect(ticks).toHaveLength(2);
+
+      svc.unwatchAll(true);
+      expect(storeB.count()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("incremental poll that overflows fitBytes (>512 KiB) returns a bounded reset snapshot instead of advancing after past dropped updates", async () => {
+    // Tool step 1 starts running at rev 1, completes (done) at rev 2, then 45 large steps (~675 KiB total) arrive by rev 47.
+    const bigBody = "x".repeat(15_000);
+    const doneStep: LogStep = { id: "t-1", turn: "1", ts: 1000, kind: "tool", cat: "run", tool: "bash", subject: "npm test", status: "done", body: "ok" };
+    const burstSteps: LogStep[] = Array.from({ length: 45 }, (_, i) => ({
+      id: `t-burst-${i + 2}`, turn: "1", ts: 1010 + i, kind: "tool", cat: "run", tool: "bash", subject: `step-${i + 2}`, status: "done", body: bigBody,
+    }));
+    const allSteps: LogStep[] = [doneStep, ...burstSteps];
+    const snapshotCalls: Array<number | undefined> = [];
+    const live: LiveSteps = {
+      key: "300-1",
+      snapshot: (after) => {
+        snapshotCalls.push(after);
+        if (after === undefined) return { steps: allSteps, rev: 47, older: false };
+        // Incremental delta since rev 1 contains the completed step 1 + the 45 large steps (>512 KiB).
+        return { steps: allSteps, rev: 47, older: false };
+      },
+      subscribe: () => () => {},
+    };
+    const svc = new LogService({
+      enabled: () => true,
+      known: () => true,
+      source: () => ({ backend: "grok", path: null, format: null, live }),
+      events: () => [],
+      emit: () => {},
+    });
+
+    const ans = await svc.steps("g", { key: "300-1", after: 1 }) as any;
+    expect(ans.supported).toBe(true);
+    // Must flag reset: true so the page replaces its list rather than advancing `after` to 47 while silently dropping t-1's completion.
+    expect(ans.reset).toBe(true);
+    expect(ans.after).toBe(47);
+    expect(ans.steps.length).toBeGreaterThan(0);
+    expect(ans.steps.length).toBeLessThan(allSteps.length);
+    // Verify a full snapshot (after === undefined) was fetched on overflow.
+    expect(snapshotCalls).toContain(1);
+    expect(snapshotCalls.filter(a => a === undefined).length).toBeGreaterThanOrEqual(2); // 1 for stale rev probe, 1 for bounded reset snapshot
+  });
 });

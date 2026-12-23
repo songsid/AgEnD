@@ -269,7 +269,7 @@ export class LogService {
       (fresh || past) && (q.after !== undefined || q.before !== undefined) ? { reset: true } : {});
   }
 
-  private readonly liveWatches = new Map<string, { logUntil: number; chatUntil: number; stop: () => void; timer: unknown }>();
+  private readonly liveWatches = new Map<string, { key: string; logUntil: number; chatUntil: number; stop: () => void; timer: unknown }>();
 
   /**
    * An instance's own live steps (an `acp` instance): only what changed since the page's cursor. Thought text and the chat's
@@ -279,16 +279,32 @@ export class LogService {
     settle: (a: { steps: LogStep[] }) => ({ steps: LogStep[]; thinking: boolean; level?: ToolProgressLevel }) | null, offAnswer: () => LogAnswer, chat: boolean, only?: "permission"): LogAnswer {
     if (q.watch) this.watchLive(name, live, chat || only !== undefined);
     const thoughts = base.thinking;
+    const limit = q.limit !== undefined ? Math.min(q.limit, LOG_STEPS_LIMIT) : undefined;
     const stale = (q.key !== undefined && q.key !== live.key) || (q.after !== undefined && q.after > live.snapshot(undefined, { thoughts, limit: 1 }).rev);
     const after = stale ? undefined : q.after;
-    const got = live.snapshot(after, { thoughts, ...(q.limit !== undefined ? { limit: Math.min(q.limit, LOG_STEPS_LIMIT) } : {}) });
-    // Only a local fleet admin sees a waiting permission request's answer buttons (`q.admin === true`, set by the route from local admin admission).
-    const wanted = only ? got.steps.filter(s => s.kind === only) : got.steps;
-    const mine = q.admin === true ? wanted : wanted.map(s => { if (s.kind !== "permission" || !s.options) return s; const { options: _options, ...rest } = s; return rest; });
-    const settled = settle({ steps: mine });
+    const project = (steps: LogStep[]) => {
+      // Only a local fleet admin sees a waiting permission request's answer buttons (`q.admin === true`, set by the route from local admin admission).
+      const wanted = only ? steps.filter(s => s.kind === only) : steps;
+      const mine = q.admin === true ? wanted : wanted.map(s => { if (s.kind !== "permission" || !s.options) return s; const { options: _options, ...rest } = s; return rest; });
+      return settle({ steps: mine });
+    };
+    const got = live.snapshot(after, { thoughts, ...(limit !== undefined ? { limit } : {}) });
+    const settled = project(got.steps);
     if (!settled) { this.releaseLive(name, "chat"); return offAnswer(); }
+    const fitted = fitBytes(settled.steps);
+    // If an incremental poll overflowed LOG_RESPONSE_MAX_BYTES and dropped earlier changed rows (e.g. a tool completion
+    // followed by a >512 KiB burst), never advance `after` past dropped revisions without telling the page to reset:
+    // return a bounded reset snapshot instead so the page replaces its list cleanly.
+    if (after !== undefined && fitted.length < settled.steps.length) {
+      const full = live.snapshot(undefined, { thoughts, limit: Math.min(q.limit ?? LOG_STEPS_LIMIT, LOG_STEPS_LIMIT) });
+      const fullSettled = project(full.steps);
+      if (!fullSettled) { this.releaseLive(name, "chat"); return offAnswer(); }
+      return {
+        ...base, supported: true, key: live.key, ...fullSettled, steps: fitBytes(fullSettled.steps), before: null, after: full.rev, reset: true,
+      };
+    }
     return {
-      ...base, supported: true, key: live.key, ...settled, steps: fitBytes(settled.steps), before: null, after: got.rev,
+      ...base, supported: true, key: live.key, ...settled, steps: fitted, before: null, after: got.rev,
       ...(stale && (q.after !== undefined || q.before !== undefined) ? { reset: true } : {}),
     };
   }
@@ -297,20 +313,29 @@ export class LogService {
   private watchLive(name: string, live: LiveSteps, chat: boolean): void {
     const until = this.now() + WATCH_LEASE_MS;
     let held = this.liveWatches.get(name);
+    let prevLog = 0, prevChat = 0;
+    // If the agent restarted within the watch lease and swapped to a new live store (new key), rebind the subscription
+    // to the new store while preserving both existing leases.
+    if (held && held.key !== live.key) {
+      prevLog = held.logUntil; prevChat = held.chatUntil;
+      this.stopLive(name);
+      held = undefined;
+    }
     if (!held) {
       const setT = this.deps.setInterval ?? ((fn: () => void, ms: number) => { const t = setInterval(fn, ms); (t as { unref?: () => void }).unref?.(); return t; });
-      const entry = { logUntil: 0, chatUntil: 0, stop: () => undefined as void, timer: null as unknown };
+      const entry = { key: live.key, logUntil: prevLog, chatUntil: prevChat, stop: () => undefined as void, timer: null as unknown };
       const wanted = (): boolean => entry.chatUntil > this.now() || (entry.logUntil > this.now() && this.deps.enabled());
       let queued = false;
       entry.stop = live.subscribe(() => {
+        if (this.liveWatches.get(name) !== entry) return;
         if (!wanted()) { this.stopLive(name); return; }
         if (queued) return;
         queued = true;
         // Coalesce a burst of chunks into one tick: the page fetches what changed after it.
-        setTimeout(() => { queued = false; this.deps.emit("steps_tick", { instance: name }); }, 200).unref?.();
+        setTimeout(() => { queued = false; if (this.liveWatches.get(name) === entry) this.deps.emit("steps_tick", { instance: name }); }, 200).unref?.();
       });
       // A lease that nobody renews ends even when the timeline is quiet.
-      entry.timer = setT(() => { if (!wanted()) this.stopLive(name); }, WATCH_POLL_MS);
+      entry.timer = setT(() => { if (this.liveWatches.get(name) === entry && !wanted()) this.stopLive(name); }, WATCH_POLL_MS);
       this.liveWatches.set(name, entry);
       held = entry;
     }

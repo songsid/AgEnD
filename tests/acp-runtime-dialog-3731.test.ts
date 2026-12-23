@@ -35,7 +35,7 @@ describe("the runtime dialog and an ACP agent",()=>{
   await p.mount(h(Dialog,{name:"agent-1",inst,onClose:vi.fn(),onChanged:vi.fn()}));await settle(8);
   const remote=p.root.querySelectorAll('.agent-runtime-picker input').find((node:any)=>node.value===`machine:${b}`);remote.checked=true;fire(remote,"change");await settle(6);
   button("Next").click();await settle(5);
-  expect(note()?.textContent).toMatch(/runs over ACP now\. After the switch it goes back to terminal mode \(tmux\).*cannot run on Windows or with a CLI that has no ACP/);
+  expect(note()?.textContent).toMatch(/runs over ACP now\. After the switch it goes back to terminal mode \(tmux\), because ACP can't run on Windows or with this CLI\./);
  });
  it("moving to a Windows computer with grok on it (a CLI that has ACP elsewhere) still says it goes back to the terminal",async()=>{
   await p.mount(h(Dialog,{name:"agent-1",inst,onClose:vi.fn(),onChanged:vi.fn()}));await settle(8);
