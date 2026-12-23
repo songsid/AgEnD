@@ -48,12 +48,15 @@ export const NO_ANSWER_MS = 30 * 60_000;
 /**
  * The oldest question of a group room that has waited NO_ANSWER_MS and that the viewer may withdraw (`mayWithdraw`: the
  * ids the store lists by the Hub's own rule; the Hub decides). `pending`: the answers still to come; `askedAt(id)`: when
- * the question was asked. → { question, text } | null.
+ * the question was asked; `active`: the agents really at work (activeWorkers). → { question, text } | null.
+ * Not one that only waits for an agent to come back (its own line says "answers after they come online"), and nothing
+ * while an agent works on a newer question: the bar then says who.
  */
-export function unansweredQuestion(pending, mayWithdraw, askedAt, now = Date.now()) {
+export function unansweredQuestion(pending, mayWithdraw, askedAt, active = [], now = Date.now()) {
+  if (active.some((w) => typeof w.at === "number" && now - w.at < NO_ANSWER_MS)) return null;
   const names = new Map();
   for (const m of Array.isArray(pending) ? pending : []) {
-    if (!m || m.author?.kind !== "agent" || !mayWithdraw.includes(m.answerTo)) continue;
+    if (!m || m.stage !== "working" || m.author?.kind !== "agent" || !mayWithdraw.includes(m.answerTo)) continue;
     names.set(m.answerTo, [...(names.get(m.answerTo) || []), String(m.author.name || "")]);
   }
   let oldest = null;

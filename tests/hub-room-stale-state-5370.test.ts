@@ -203,13 +203,18 @@ describe("the room page", () => {
       const now = 1_800_000_000_000, MIN = 60_000, asked: Record<string, number> = { q1: now - 35 * MIN, q2: now - 5 * HOUR - 20 * MIN, q3: now - 29 * MIN };
       const row = (q: string, name: string) => ({ answerTo: q, stage: "working", author: { kind: "agent", id: name, name } });
       const rows = [row("q1", "Notes"), row("q2", "Notes"), row("q2", "Planner"), row("q3", "Notes")];
-      const of = (...may: string[]) => current.unansweredQuestion(rows, may, (id: string) => asked[id], now);
+      const of = (...may: string[]) => current.unansweredQuestion(rows, may, (id: string) => asked[id], [], now);
+      preact = page({ url: "http://127.0.0.1:19280/ui/hub" });
       const root = (globalThis as any).document?.documentElement, before = root?.lang;
       i18n.setLang(lang, { store: false }); if (root) root.lang = lang;
       try {
         expect(of("q1", "q3")).toEqual({ question: "q1", text: one });
         expect(of("q1", "q2", "q3")).toEqual({ question: "q2", text: many });      // the oldest first
         expect(of("q3")).toBeNull(); expect(of()).toBeNull();                       // not half an hour yet; not mine to withdraw
+        const at = (list: any[], active: any[]) => current.unansweredQuestion(list, ["q1"], (id: string) => asked[id], active, now);
+        expect(at([{ ...rows[0], stage: "queued" }], [])).toBeNull();               // held for an agent that is offline: it was told so
+        expect(at(rows, [{ at: now - MIN }])).toBeNull();                           // someone is on a newer question: the bar says who
+        expect(at(rows, [{ at: now - 35 * MIN }])).toEqual({ question: "q1", text: one });   // "working" on this one all along
       } finally { i18n.setLang("en", { store: false }); if (root) root.lang = before; }
     });
 

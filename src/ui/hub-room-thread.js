@@ -2165,7 +2165,8 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
   // M-5370: and by each agent's own reported state (activeWorkers): one that stopped is not said to be working.
   const workingOfRoom = (now) => workingLine({ members: activeWorkers(store.workers(), store.detail()?.members, now).map((w) => ({ ...w, presence: "working" })) });
   // M-5370: and, after half an hour, that no answer came, with Withdraw for those who may take the question back.
-  const unansweredOfRoom = (now) => unansweredQuestion(store.pendingAnswers(), [...store.openQuestions(), ...store.othersWithdrawable()], (id) => store.rawMessage(id)?.at, now);
+  const unansweredOfRoom = (now) => unansweredQuestion(store.pendingAnswers(), [...store.openQuestions(), ...store.othersWithdrawable()], (id) => store.rawMessage(id)?.at,
+    activeWorkers(store.workers(), store.detail()?.members, now), now);
   // M-3596: a 1:1 room says what its own question is doing — the Fleet chat's bar: working (with the time since the agent got
   // it), or waiting and why (behind another question, busy, paused, offline, or just sent). The asker's own questions only.
   const statusOf = (now) => room.kind === "direct" && typeof store.pendingAnswers === "function"
@@ -2248,9 +2249,9 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
 }
 
 /**
- * M-5370: a group room's bar, worked out again as an agent's state changes and as time passes: who is working (or that the agent
- * asked is paused, stopped or offline), or — once a
- * question the viewer may withdraw has had no answer for NO_ANSWER_MS — for how long, with Withdraw for that question.
+ * M-5370: a group room's bar, worked out again as an agent's state changes and as time passes: who is working (or that the
+ * agent asked is paused, stopped or offline), or — once a question the viewer may withdraw has had no answer for
+ * NO_ANSWER_MS — for how long, with Withdraw for that question.
  */
 export function RoomWorkingBar({ store, lineOf, restingOf = () => null, unansweredOf = () => null, withdraw = () => null }) {
   const [, tick] = useState(0);
