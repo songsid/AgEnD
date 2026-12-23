@@ -40,6 +40,12 @@
 .hub-bridge-done { flex: 1 0 100%; color: var(--text-2); }
 /* M-4820: the Copy pills keep the shared outline edge (M-4819, app.css .btn), the same as every other button here; the
    M-4808 per-theme edge (stronger in dark, --border in light) is gone. */
-.hub-bridge-card a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+.hub-bridge-card a:not(.btn) { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
 /* M-4850 (Lumen): the safety warning tells owners that Orca and herdr don't restrict questions to read-only. */
 .hub-ai-apps .hub-bridge-safety { color: var(--warn); }
+/* #5877: a line under a step's command; and what the administrator's external-agents switch does, under its label. */
+.hub-bridge-windows { display: block; margin-top: var(--s-1); }
+.hub-bridge-name { white-space: nowrap; }
+.hub-ai-apps .hub-external-about { display: grid; gap: var(--s-1); }
+.hub-ai-apps .hub-external-about p, .hub-ai-apps .hub-external-steps { margin: 0; }
+.hub-ai-apps .hub-external-steps a { display: inline-flex; align-items: center; min-height: var(--tap); color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
