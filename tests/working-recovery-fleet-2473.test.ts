@@ -339,6 +339,17 @@ describe("#2473 manager recovery wiring", () => {
     let during: string[] = []; stopIs(f, async () => { during = receipts(); if (!early) see(); });
     await f.fm.stopInstanceByPerson("worker"); expect(during).toEqual(early ? ["stopped_by_person"] : []); expect(receipts()).toEqual(["stopped_by_person"]);
   });
+  it("M-5325: a person's Stop covers the work the agent is on now, also while an older cut-off is still on record", async () => {
+    const f = fixture(), outbox = f.fm.deliveryOutbox; outbox.db.exec("DELETE FROM working_recovery_episodes; DELETE FROM working_state_journal");
+    const work = (id: string, managerBootId = f.fm.managerBootId) => { const s = { ...JSON.parse(JSON.stringify(f.old)), managerBootId }; s.observation.lastInputId = id; return s; };
+    outbox.observeWorkingState("worker", work("request-old", "previous-manager"));
+    f.fm.observeWorkingState = () => { outbox.observeWorkingState("worker", work("request-new")); };
+    stopIs(f, async () => { const j = outbox.getWorkingState("worker"); expect([j.prior, j.current.observation.lastInputId]).toEqual([null, "request-new"]); });
+    f.fm.observeWorkingState("worker"); expect(outbox.getWorkingState("worker").prior.observation.lastInputId).toBe("request-old");
+    await f.fm.stopInstanceByPerson("worker");
+    for (const id of ["request-old", "request-new"]) { outbox.workingRecovery.discover("worker", work(id), "next-run");
+      expect(outbox.workingRecovery.get("worker"), id).toMatchObject({ outcome: "excluded", reason: "stopped_by_person" }); }
+  });
   it("M-5325: a prompt already queued is withdrawn by a person's Stop; an ordinary stop (a restart) keeps everything", async () => {
     const f = fixture(); await f.stable(); const id = f.fm.deliveryOutbox.workingRecovery.get("worker").deliveryId;
     expect(f.fm.deliveryOutbox.get(id).state).toBe("queued");
