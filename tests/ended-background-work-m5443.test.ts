@@ -139,9 +139,8 @@ describe("who is told", () => {
     for (const at of [{ inputSinceLaunch: true }, { nativeWork: true }, { legacyCovered: true }]) expect(say({}, at)).toBe("excluded:already_active");
   });
   it("says what happened and never tells it to repeat the job blindly", () => {
-    expect(buildEndedWorkNotice("update")).toMatch(/^\[system:background-jobs\] You were restarted while you were idle \(AgEnD was being updated\), and background jobs you had started were still running\. They ended with the restart\. First check /);
-    for (const cause of ["manual_restart", "unknown_interruption"] as const) expect(buildEndedWorkNotice(cause)).toContain("while you were idle, and background jobs");
-    expect(buildEndedWorkNotice("update")).toMatch(/start again only what is still needed and still yours\. If nothing is left to do, do nothing\. AgEnD sends this once\.$/);
+    expect(buildEndedWorkNotice()).toMatch(/^\[system:background-jobs\] You were restarted while you were idle, and background jobs you had started were still running\. They ended with the restart\. First check /);
+    expect(buildEndedWorkNotice()).toMatch(/start again only what is still needed and still yours\. If nothing is left to do, do nothing\. AgEnD sends this once\.$/);
   });
 });
 
@@ -167,13 +166,13 @@ describe("one message per stop", () => {
     const three = f.boot(); three.launch("READY"); await three.settled(); expect(three.told()).toHaveLength(1);
     expect(readEndedIdleWork(three.dir)).toBeNull();
   });
-  it("names the update only for a stop of the run before", async () => {
-    const f = fleet(), one = f.boot(), d = one.launch(); worked(d); one.fm.recordWorkingRestartIntent("update"); await stop(d); one.down();
-    vi.spyOn(performance, "timeOrigin", "get").mockReturnValue(Date.now());
-    const two = f.boot(); two.launch("READY"); await two.settled(); expect(two.told()[0]).toContain("(AgEnD was being updated)");
-    two.fm.deliveryOutbox.db.prepare("UPDATE deliveries SET state='delivered'").run();
-    const own = two.launch(); worked(own); await stop(own); two.launch("READY"); await two.settled(); // this agent's own restart, same run
-    expect(two.told()).toHaveLength(2); expect(two.told()[1]).not.toContain("updated");
+  it("names no cause: an ordinary restart ended the jobs, and an update came before it could be told (M-5452)", async () => {
+    const f = fleet(), one = f.boot(), d = one.launch(); worked(d); one.fm.recordWorkingRestartIntent("manual_restart"); await stop(d); one.down();
+    const two = f.boot(), idle = two.launch("READY"); two.tick(); expect(two.told()).toEqual([]);   // under two minutes
+    two.fm.recordWorkingRestartIntent("update"); await stop(idle); two.down();
+    const three = f.boot(); three.launch("READY"); await three.settled(); expect(three.fm.workingRecoveryCause).toBe("update");
+    expect(three.told()).toEqual([expect.stringContaining("You were restarted while you were idle, and background jobs")]);
+    expect(three.told()[0]).not.toContain("updated");
   });
   it("a kill leaves no marker, and nothing is said", async () => {
     const f = fleet(), one = f.boot(); worked(one.launch()); one.down();
