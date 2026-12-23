@@ -200,12 +200,16 @@ export class AcpAdapter implements CliAdapter {
       });
       this.client = client;
       let recorded: number | undefined;
+      let started = false;
       client.on("exit", ({ code, signal }: { code: number | null; signal: NodeJS.Signals | null }) => {
         if (recorded !== undefined) clearChildRecord(this.opts.instanceDir, recorded);
         if (this.client !== client) return;
         const expected = this.stopping;
         this.client = null;
         this.turn = null;
+        // A child that dies before start() finishes fails start() itself; do not also emit an unexpected
+        // running-process exit (which would double-count the failure and schedule a racing respawn timer).
+        if (!started) return;
         for (const l of this.exitListeners) l({ code, signal, expected });
       });
       try {
@@ -231,6 +235,7 @@ export class AcpAdapter implements CliAdapter {
         }
         await this.openSession(client, init, assertActive);
         assertActive();
+        started = true;
       } catch (err) {
         const wasStopping = this.stopping;
         this.stopping = true; // the failed start's exit is not a crash

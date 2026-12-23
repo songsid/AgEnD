@@ -779,5 +779,121 @@ describe("review fixes: route pinning, wake timeout drain, IPC wake rejection, b
     expect(entry.o.preview).not.toContain(secret);
     expect(entry.o.preview).toContain("[REDACTED]");
   });
+
+  it("[P2-re-review] a child exiting during initialize is counted once: 1 crash + 1 init exit recovers cleanly under limit 3, and a 2nd init exit hits crash_loop with no extra spawn", async () => {
+    const makeWithSpawn = async (exitOnSpawns: ReadonlySet<number>, crashLoop = { count: 3, windowMs: 60_000 }, respawnDelaysMs = [25]) => {
+      const dir = tmp(), state = tmp();
+      const config = { working_directory: dir, backend: "antigravity", cli_adapter: "acp", skipPermissions: false } as InstanceConfig;
+      const profile = { ...AGY_PROFILE, args: () => [FAKE] };
+      let spawns = 0;
+      const spawn = ((command: string, args: readonly string[], options: Record<string, unknown>) => {
+        spawns++;
+        const env = { ...(options.env as Record<string, string>), ...(exitOnSpawns.has(spawns) ? { FAKE_ACP_EXIT_INIT: "1" } : {}) };
+        return nodeSpawn(command, args as string[], { ...options, env });
+      }) as never;
+      let runner!: AcpRunner;
+      const adapter = new AcpAdapter({
+        profile, command: process.execPath, cwd: dir, instanceDir: dir, mcpServers: [], logger, spawn,
+        env: { PATH: process.env.PATH }, childEnv: { FAKE_ACP_STATE: state, FAKE_ACP_VERSION: "1.5.9" },
+        makeRunner: a => (runner = new AcpRunner(a, { name: "worker", config, instanceDir: dir, topicMode: true, backend: "antigravity", logger, respawnDelaysMs, crashLoop })),
+      });
+      runners.push(runner);
+      const events: Record<string, any[]> = {};
+      for (const name of ["crash_respawn", "crash_loop"]) runner.on(name, (d: unknown) => (events[name] ??= []).push(d));
+      await runner.start();
+      return { runner, adapter, events, getSpawns: () => spawns };
+    };
+
+    // Case 1: threshold 3 — 1 initial crash + 1 respawn exiting during initialize (2 crashes total) must NOT trip crash_loop; spawn #3 succeeds.
+    const c1 = await makeWithSpawn(new Set([2]));
+    process.kill(c1.adapter.pid!, "SIGKILL");
+    await until(() => (c1.events.crash_respawn ?? []).length >= 1 || (c1.events.crash_loop ?? []).length >= 1, 5000, "respawn or crash_loop");
+    await sleep(120);
+    expect(c1.events.crash_loop ?? []).toEqual([]);
+    expect(c1.runner.isCrashLoop).toBe(false);
+    expect(c1.events.crash_respawn ?? []).toHaveLength(1);
+    expect(c1.adapter.health().process).toBe("running");
+    expect(c1.getSpawns()).toBe(3);
+
+    // Case 2: threshold 3 — 1 initial crash + 2 respawns exiting during initialize (3 crashes total) trips crash_loop once and spawns nothing more.
+    const c2 = await makeWithSpawn(new Set([2, 3]));
+    process.kill(c2.adapter.pid!, "SIGKILL");
+    await until(() => (c2.events.crash_loop ?? []).length >= 1, 5000, "crash_loop at 3rd failure");
+    await sleep(150);
+    expect(c2.events.crash_loop ?? []).toHaveLength(1);
+    expect(c2.runner.isCrashLoop).toBe(true);
+    expect(c2.adapter.health().process).not.toBe("running");
+    expect(c2.getSpawns()).toBe(3);
+
+    // Case 3: reaching crash_loop clears and guards any already-scheduled respawn timer so no replacement child starts after the limit.
+    const c3 = await makeWithSpawn(new Set(), { count: 2, windowMs: 60_000 }, [80]);
+    process.kill(c3.adapter.pid!, "SIGKILL");
+    await until(() => c3.adapter.health().process !== "running", 3000, "initial crash exit");
+    await sleep(15); // 80 ms respawn timer is now armed, spawn #2 has not started yet
+    expect(c3.getSpawns()).toBe(1);
+    (c3.runner as any).recordCrashAndRespawn(); // 2nd crash hits limit 2 while timer is pending
+    await sleep(160); // well past the 80 ms timer
+    expect(c3.events.crash_loop ?? []).toHaveLength(1);
+    expect(c3.runner.isCrashLoop).toBe(true);
+    expect(c3.getSpawns()).toBe(1);
+  });
+
+  it("[P2-re-review] pause() -> wake() -> pushChannelMessage() before pause settles joins the waking transition and sends one prompt with no message_failed", async () => {
+    const dir = tmp(), state = tmp();
+    const config = { working_directory: dir, backend: "antigravity", cli_adapter: "acp", skipPermissions: false } as InstanceConfig;
+    const profile = { ...AGY_PROFILE, args: () => [FAKE] };
+    let spawns = 0;
+    const spawn = ((command: string, args: readonly string[], options: Record<string, unknown>) => {
+      spawns++;
+      return nodeSpawn(command, args as string[], options);
+    }) as never;
+    let runner!: AcpRunner;
+    const adapter = new AcpAdapter({
+      profile, command: process.execPath, cwd: dir, instanceDir: dir, mcpServers: [], logger, spawn,
+      env: { PATH: process.env.PATH }, childEnv: { FAKE_ACP_STATE: state, FAKE_ACP_VERSION: "1.5.9" },
+      makeRunner: a => (runner = new AcpRunner(a, { name: "worker", config, instanceDir: dir, topicMode: true, backend: "antigravity", logger })),
+    });
+    runners.push(runner);
+    const events: Record<string, any[]> = {};
+    for (const name of ["message_failed", "message_confirmed", "auto_woke"]) runner.on(name, (d: unknown) => (events[name] ??= []).push(d));
+    await runner.start();
+    const fleet = new IpcClient(join(dir, "channel.sock"));
+    clients.push(fleet);
+    await fleet.connect();
+    const outbound: any[] = [];
+    fleet.on("message", (m: any) => {
+      if (m.type === "fleet_outbound") {
+        outbound.push(m);
+        fleet.send({ type: "fleet_outbound_response", fleetRequestId: m.fleetRequestId, result: { messageId: "m-pw-reply" } });
+      }
+    });
+
+    // Hold adapter.stop() inside pause() so both wake() and pushChannelMessage() arrive while pauseWake === "pausing".
+    let releasePause!: () => void;
+    let stopEntered = false;
+    const origStop = adapter.stop.bind(adapter);
+    adapter.stop = async () => {
+      stopEntered = true;
+      await new Promise<void>(r => { releasePause = r; });
+      adapter.stop = origStop;
+      return origStop();
+    };
+
+    const pauseDone = runner.pause("operator");
+    await until(() => stopEntered, 2000, "pause entered adapter.stop");
+    const wakeDone = runner.wake();
+    runner.pushChannelMessage("hello across pause-wake", { chat_id: "chat-1", message_id: "m-pw", user: "alice", source: "web" });
+
+    releasePause();
+    await Promise.all([pauseDone, wakeDone]);
+    await runner.waitForDeliveryWritesToDrain(5000);
+
+    expect(events.message_failed ?? []).toEqual([]);
+    expect(runner.isPaused).toBe(false);
+    expect(spawns).toBe(2); // initial start + 1 wake (no duplicate launch)
+    const prompts = calls(state).filter(c => c.in === "session/prompt");
+    expect(prompts).toHaveLength(1);
+    expect(outbound.filter(o => o.tool === "reply")).toHaveLength(1);
+  });
 });
 

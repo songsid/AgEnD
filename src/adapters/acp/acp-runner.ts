@@ -540,9 +540,13 @@ export class AcpRunner extends EventEmitter {
   }
 
   async wake(timeoutMs = this.opts.wakeTimeoutMs ?? 30_000): Promise<void> {
-    if (this.pauseWake === "waking" && this.pauseTransition) { await this.pauseTransition; return; }
-    if (this.pauseWake === "pausing") await this.waitForPauseWakeTransition();
-    if (this.pauseWake !== "paused") return;
+    while (true) {
+      if (this.pauseWake === "active") return;
+      if (this.pauseWake === "waking" && this.pauseTransition) { await this.pauseTransition; return; }
+      if (this.pauseWake === "pausing" && this.pauseTransition) { await this.waitForPauseWakeTransition(); continue; }
+      if (this.pauseWake !== "paused") return;
+      break;
+    }
     this.pauseWake = "waking";
     let timedOut = false;
     let timer: NodeJS.Timeout | null = null;
@@ -643,11 +647,12 @@ export class AcpRunner extends EventEmitter {
 
   /** Apply the bounded crash-loop policy to both unexpected exits and failed respawn handshakes. */
   private recordCrashAndRespawn(): void {
-    if (this.stopping || this.pausedAt !== null) return;
+    if (this.stopping || this.pausedAt !== null || this.crashLoop) return;
     const at = this.now();
     const loop = this.opts.crashLoop ?? { count: 5, windowMs: 5 * 60_000 };
     this.crashTimes = [...this.crashTimes.filter(t => at - t < loop.windowMs), at];
     if (this.crashTimes.length >= loop.count) {
+      this.clearRespawn();
       this.crashLoop = true;
       this.errorCause = "error_detected";
       this.emit("crash_loop");
@@ -657,13 +662,13 @@ export class AcpRunner extends EventEmitter {
   }
 
   private scheduleRespawn(attempt: number): void {
-    if (this.stopping || this.pausedAt !== null) return;
+    if (this.stopping || this.pausedAt !== null || this.crashLoop) return;
     const delays = this.opts.respawnDelaysMs ?? DEFAULT_DELAYS;
     const wait = delays[Math.min(attempt - 1, delays.length - 1)] ?? 1000;
     this.clearRespawn();
     this.respawnTimer = setTimeout(() => {
       this.respawnTimer = null;
-      if (this.stopping || this.pausedAt !== null) return;
+      if (this.stopping || this.pausedAt !== null || this.crashLoop) return;
       void this.launch().then(() => {
         this.log.info({ name: this.name }, "acp: respawned");
         this.emit("crash_respawn");
