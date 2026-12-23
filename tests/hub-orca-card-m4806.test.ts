@@ -109,12 +109,17 @@ describe("M-4806 the external-agent (Orca) card on My AI apps", () => {
     expect(card(pg).querySelector(".hub-bridge-windows").textContent).toBe("On Windows, use orca.exe instead of orca-ide.");
     expect([...card(pg).querySelectorAll(".hub-bridge-windows .hub-bridge-name")].map((n: any) => n.textContent), "kept whole on a phone").toEqual(["orca.exe", "orca-ide"]);
     expect(card(pg).querySelectorAll(".hub-bridge-windows")).toHaveLength(1); expect(card(pg).textContent).not.toContain("orchestration");
-    await pick(pg, "terminal");
+    expect(texts()[1]).toMatch(/copy its address \(it starts with orca_session_id:\)\.$/);
+    await pick(pg, "terminal"); expect(texts()[1]).toMatch(/copy its handle \(it starts with term_\)\.$/);
     expect(shownLines(pg)).toHaveLength(5); expect(card(pg).querySelectorAll(".hub-bridge-windows")).toHaveLength(1);
     expect(texts()[2]).toContain("Open a new Orca terminal for the bridge. Log in there"); expect(texts()[3]).toBe("Start the bridge in that same terminal and keep it running.");
     await pick(pg, "herdr");
     expect(shownLines(pg)).toEqual([install, "herdr agent list", `agendhub-bridge login --driver herdr ${at} --agent "Helper=<pane ID or name>"`, `agendhub-bridge run --driver herdr ${at}`]);
     expect(card(pg).querySelectorAll(".hub-bridge-windows")).toHaveLength(0); expect(card(pg).textContent).not.toContain("orchestration");
+    // Lumen (#5883): the option and its value stay in one piece on a phone; the text is still exactly the command.
+    const pieces = [...card(pg).querySelectorAll(".hub-bridge-line code")].map((c: any) => [...c.querySelectorAll(".hub-bridge-word")].map((w: any) => w.textContent));
+    expect(pieces.map(p => p.includes("--driver herdr"))).toEqual([false, false, true, true]); expect(pieces[1]).toEqual(["herdr", "agent", "list"]);
+    expect(pieces.map(p => p.join(" "))).toEqual(shownLines(pg));
     // The room manager's step is the last one for every kind.
     for (const kind of apps.BRIDGE_KINDS) { await pick(pg, kind); const steps = [...card(pg).querySelectorAll(".hub-bridge-steps > li")] as any[]; expect(steps).toHaveLength(5); expect(steps.at(-1).getAttribute("class")).toBe("hub-bridge-room"); }
   });

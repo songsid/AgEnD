@@ -63,8 +63,8 @@ register("hubOrcaCard",{
     chat:"Orca chat",
     terminal:"Orca terminal",
     herdr:"herdr",
-    findChat:"Find the agent. Look for an entry with kind \"chat\" and copy its address, which starts with orca_session_id:",
-    findTerminal:"Find the agent's terminal and copy its handle, which starts with term_",
+    findChat:"Find the agent. Look for an entry with kind \"chat\" and copy its address (it starts with orca_session_id:).",
+    findTerminal:"Find the agent's terminal and copy its handle (it starts with term_).",
     findHerdr:"Find the agent and copy its pane ID, such as w1:p1, or its name.",
     windows:"On Windows, use orca.exe instead of orca-ide.",
     login:"Log in, then approve in your browser. Replace Helper with the name the room will see, and the part after = with what you copied.",
@@ -136,8 +136,9 @@ export const BRIDGE_INSTRUCTION="When you get an orchestration notice, run orca-
 export const BRIDGE_VERSION="0.1.0-alpha.4";
 const BRIDGE_GUIDE=`https://github.com/songsid/AgEnD/blob/bridge-v${BRIDGE_VERSION}/packages/agendhub-bridge/README.md`;
 /** M-4808 (Lumen): a command's words, each kept whole (it breaks between words, never at a hyphen inside "orca-ide";
- *  a word longer than the line still wraps inside itself). The spaces stay text: what shows is what Copy copies. */
-const words=text=>String(text).split(" ").flatMap((w,i)=>i?[" ",html`<span class="hub-bridge-word">${w}</span>`]:[html`<span class="hub-bridge-word">${w}</span>`]);
+ *  a word longer than the line still wraps inside itself). An option and its value ("--driver herdr") stay together too.
+ *  The spaces stay text: what shows is what Copy copies. */
+const words=text=>String(text).split(/ (?!herdr$|herdr )/).flatMap((w,i)=>i?[" ",html`<span class="hub-bridge-word">${w}</span>`]:[html`<span class="hub-bridge-word">${w}</span>`]);
 /** #5877: whether My AI apps also says that this exists while it is off for this person. M-4806 hid it; the one place to change. */
 export const SHOW_EXTERNAL_WHEN_OFF=false;
 /** The card while it is off: what it is and who can turn it on. No command and no Copy: they wouldn't work yet. */
