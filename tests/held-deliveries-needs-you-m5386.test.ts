@@ -119,7 +119,7 @@ describe("the Needs you item", () => {
     for (const locale of ["en", "zh-TW"] as const) for (const key of ["needs.reason.deliveries_held", "needs.deliveries_held_step"]) {
       const text = (t as any)(key); expect(text, locale).not.toBe(key);
     }
-    for (const file of ["../src/ui/shared/app-needs.js", "../src/ui/panel-needs.js"]) {
+    for (const file of ["../src/ui/shared/app-i18n.js", "../src/ui/shared/app-needs.js", "../src/ui/panel-needs.js"]) {
       const text = readFileSync(join(import.meta.dirname, file), "utf8");
       expect(text.match(/needs_reason_deliveries_held:/g), file).toHaveLength(2);
       expect(text.match(/needs_deliveries_held_step:/g), file).toHaveLength(2);
