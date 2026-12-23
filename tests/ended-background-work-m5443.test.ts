@@ -169,6 +169,7 @@ describe("one message per stop", () => {
     const f = fleet(), one = f.boot(), d = one.launch(); worked(d); one.fm.recordWorkingRestartIntent("update"); await stop(d); one.down();
     vi.spyOn(performance, "timeOrigin", "get").mockReturnValue(Date.now());
     const two = f.boot(); two.launch("READY"); await two.settled(); expect(two.told()[0]).toContain("(AgEnD was being updated)");
+    two.fm.deliveryOutbox.db.prepare("UPDATE deliveries SET state='delivered'").run();
     const own = two.launch(); worked(own); await stop(own); two.launch("READY"); await two.settled(); // this agent's own restart, same run
     expect(two.told()).toHaveLength(2); expect(two.told()[1]).not.toContain("updated");
   });
