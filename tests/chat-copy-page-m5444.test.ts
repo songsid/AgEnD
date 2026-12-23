@@ -10,12 +10,13 @@ import { fire } from "./helpers/mini-dom.js";
 import { DB_NAME } from "../src/ui/shared/chat-copy.js";
 
 const NOW = "2026-12-24T08:00:00.000Z";
-let p: AppPage, i18n: any, app: any, chat: any, store: any, waiting: Array<{ path: string; reply: (r: any) => void }> = [], copies: Record<string, any> = {};
+let p: AppPage, i18n: any, app: any, chat: any, store: any, ChatCopyPref: any, waiting: Array<{ path: string; reply: (r: any) => void }> = [], copies: Record<string, any> = {};
 const fetchFake = (url: string) => new Promise<any>((resolve, reject) => { const path = String(url).replace("http://127.0.0.1:19280", ""); waiting.push({ path, reply: (r) => (r.throws ? reject(new TypeError("Failed to fetch")) : resolve({ ok: true, status: 200, json: async () => r.body ?? {} })) }); });
 const thaw = async (answer: (path: string) => any = () => ({})) => { const now = waiting; waiting = []; for (const w of now) w.reply(answer(w.path)); await settle(15); };
 beforeAll(async () => {
   p = page({ url: "http://127.0.0.1:19280/ui", storage: { agend_tour_done: "1" } }); (globalThis as any).fetch = fetchFake;
   i18n = await import("/assets/app-i18n.js" as string); app = await import("/assets/app-store.js" as string); chat = await import("/ui/js/panel-chat.js" as string);
+  ({ ChatCopyPref } = await import("/ui/js/settings-chat-copy.js" as string));   // here, with the page's own Preact: a group below loads its modules anew
   chat.boot({ stream: { on: () => () => {} }, boot: null, deps: { fetch: fetchFake, chatCopy: { read: async (n: string) => copies[n] ?? null } } }); store = chat.store;
 });
 beforeEach(() => { waiting = []; copies = {}; }); afterEach(async () => { await p.unmount(); i18n.setLang("en"); }); afterAll(() => { p.restore(); delete (globalThis as any).fetch; });
@@ -80,7 +81,7 @@ describe("the switch in Preferences", () => {
   const g = globalThis as any; let was: any, secure: any, answer: any, posted: any[];
   beforeEach(() => { was = g.fetch; secure = g.isSecureContext; g.isSecureContext = true; posted = []; g.fetch = async (_u: string, o: any = {}) => { if (o.method === "POST") posted.push(JSON.parse(o.body)); if (!answer) throw new TypeError("offline"); return { ok: true, status: 200, json: async () => answer }; }; });
   afterEach(() => { g.fetch = was; g.isSecureContext = secure; });
-  const show = async () => { const { ChatCopyPref } = await import("/ui/js/settings-chat-copy.js" as string); await p.mount(h(ChatCopyPref, {})); await settle(10); return text(); };
+  const show = async () => { await p.mount(h(ChatCopyPref, {})); await settle(10); return text(); };
   it("says how long the choice lasts only where it ends with the sign-in, and what is lasting then", async () => {
     answer = { offered: true, on: true, scope: "device" }; const lasting = await show(); expect(lasting).toContain("Keep recent chats on this device"); expect(lasting).not.toMatch(/until this sign-in ends|fleet\.yaml/); await p.unmount();
     answer = { offered: true, on: true, scope: "sign-in" }; expect(await show()).toContain("Your choice counts until this sign-in ends. To turn it off for good, for everyone, set web.chat_copy: false in fleet.yaml.");
