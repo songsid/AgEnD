@@ -556,7 +556,7 @@ import { readKiroLedger } from "./backend/kiro-engine-ledger.js";
 import { clearInFlightTurnMarker } from "./turn-resume.js";
 import { clearPausedMarker, isOpenCodeLimit, isSignInPause, readPausedAt, readPausedLogin, readPauseReason, writePausedLogin, writePausedMarker } from "./pause-marker.js";
 import { readBackgroundWorkEndedMarker, readEndedIdleWork, settleEndedIdleWork } from "./background-work-ended.js";
-import { EndedWorkNotices, buildEndedWorkNotice } from "./ended-background-work.js";
+import { EndedWorkNotices, ENDED_WORK_KEY, buildEndedWorkNotice } from "./ended-background-work.js";
 import { DEFAULT_WARM_OVERFLOW, WakeCoordinator } from "./wake-coordinator.js";
 import { TargetQueueWorker } from "./target-queue-worker.js";
 import { resolveDeliveryWorkerMode } from "./types.js";
@@ -15533,8 +15533,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   /** M-5325: a person stopped or paused `name`: neither the prompt, nor one already queued, nor #1209's continuation follows. */
   noteStoppedByPerson(name: string): void {
     clearInFlightTurnMarker(this.getInstanceDir(name));
-    try { settleEndedIdleWork(this.getInstanceDir(name)); }
-    catch (err) { this.logger.warn({ err, name }, "Could not record that a person stopped this agent"); }
+    try {
+      this.endedWork?.drop(name);
+      settleEndedIdleWork(this.getInstanceDir(name));
+      const key = `${ENDED_WORK_KEY}${name}:`;
+      this.deliveryOutbox?.withdrawWaitingNotices(key, () => true, "a person stopped the agent");
+    } catch (err) { this.logger.warn({ err, name }, "Could not record that a person stopped this agent"); }
     try {
       const queued = this.deliveryOutbox?.workingRecovery.stoppedByPerson(name);
       if (queued) this.deliveryOutbox?.withdrawWorkingRecovery(queued, "a person stopped the agent");

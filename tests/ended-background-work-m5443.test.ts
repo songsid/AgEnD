@@ -183,6 +183,15 @@ describe("one message per stop", () => {
     const f = fleet(cfg), one = f.boot(), d = one.launch(); worked(d, meta as any); await stop(d); await after(one); one.down();
     const two = f.boot(); two.launch("READY"); await two.settled(); expect(two.told()).toEqual([]); expect(readEndedIdleWork(two.dir)).toBeNull();
   });
+  it("a person's stop also takes back a message that waits, whether already stored or not", async () => {
+    const f = fleet(), one = f.boot(), d = one.launch(); worked(d); await stop(d); one.down();
+    const two = f.boot(); two.launch("READY"); two.tick(); two.fm.noteStoppedByPerson("worker");
+    await two.settled(); expect(two.told()).toEqual([]);                                   // same daemon, still up while it stops
+    const own = two.launch(); worked(own); await stop(own); two.launch("READY"); await two.settled(); expect(two.told()).toHaveLength(1);
+    two.fm.deliveryOutbox.admitSystemNotice("worker", "background-ended:worker-2:1", "another agent's"); two.fm.noteStoppedByPerson("worker");
+    const states = two.fm.deliveryOutbox.db.prepare("SELECT source_key k,state s FROM deliveries ORDER BY created_seq").all().map((r: any) => [r.k.replace(/\d{5,}$/, "T"), r.s]);
+    expect(states).toEqual([["background-ended:worker:T", "cancelled"], ["background-ended:worker-2:1", "queued"]]);
+  });
   it("a message that reached the agent first makes it needless, for good", async () => {
     const f = fleet(), one = f.boot(), d = one.launch(); worked(d); await stop(d); one.down();
     const two = f.boot(), next = two.launch("READY"); worked(next, { delivery_id: "d-2" }); two.tick();

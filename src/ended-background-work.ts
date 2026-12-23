@@ -59,6 +59,12 @@ export class EndedWorkNotices {
   private lastAdmittedAt = Number.NEGATIVE_INFINITY;
   constructor(private readonly deps: EndedWorkDependencies) {}
 
+  /** A person stopped this agent: what an earlier restart ended is no news to it any more. */
+  drop(name: string): void {
+    const entry = this.found.get(name);
+    if (entry) entry.work = null;
+  }
+
   tick(): void {
     const seen = new Set<string>();
     for (const [name, bootId] of this.deps.daemons()) {
