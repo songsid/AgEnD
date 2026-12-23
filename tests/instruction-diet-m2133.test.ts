@@ -54,7 +54,7 @@ describe("a composite call is its action's tool", () => {
     expect(expandCompositeCall("web_appearance", { action: "get" })).toEqual({ name: "get_web_appearance", args: {} });
     expect(expandCompositeCall("emoji_sticker", { action: "set_persona_emoji", args: { emoji: "🦊" } })).toEqual({ name: "set_persona_emoji", args: { emoji: "🦊" } });
     expect(expandCompositeCall("web_appearance", { action: "constructor" })).toEqual({ error: expect.stringMatching(/action must be one of get, get_theme/) });
-    expect(expandCompositeCall("web_appearance", { action: "get", accent: "x" })).toEqual({ error: "web_appearance: put accent inside args" });
+    expect(expandCompositeCall("web_appearance", { action: "get", accent: "x" })).toEqual({ error: 'Invalid args for web_appearance: unknown key "accent". Valid keys: action, args' });
     expect(expandCompositeCall("emoji_sticker", { action: "list_emojis", args: ["x"] })).toEqual({ error: "emoji_sticker: args must be an object" });
     expect(expandCompositeCall("reply", { text: "hi" })).toEqual({ name: "reply", args: { text: "hi" } });
   });
@@ -115,6 +115,38 @@ async function world(dashboardOff: string) {
 }
 
 describe("the real MCP child", () => {
+  it("rejects unknown public keys before any IPC, then accepts the corrected reply", async () => {
+    const { client, calls } = await world("office,office_packs");
+    const buttons = [{ label: "Yes", value: "yes" }];
+    const text = "Private message";
+    const bad = await client.callTool({ name: "reply", arguments: { text, components: buttons } });
+    expect(bad.isError).toBe(true);
+    const reply = TOOLS.find(t => t.name === "reply")!;
+    expect(bad.content).toEqual([{ type: "text", text:
+      `Invalid args for reply: unknown key "components". Valid keys: ${Object.keys(reply.inputSchema.properties!).join(", ")}` }]);
+    expect(JSON.stringify(bad)).not.toMatch(/Private message|Yes|chat_id|thread_id/);
+
+    // Exercise every built-in family, including empty schemas and resumed sessions' member names.
+    for (const { name } of TOOLS) {
+      const answer = await client.callTool({ name, arguments: { unexpected_field: true } });
+      expect(answer.isError, name).toBe(true);
+      expect(answer.content, name).toMatchObject([{ text: expect.stringContaining('unknown key "unexpected_field". Valid keys:') }]);
+    }
+    for (const [name, args] of [
+      ["reply", { text, chat_id: "wrong" }],
+      ["reply", { text, constructor: "wrong" }],
+      ["emoji_sticker", { action: "list_emojis", args: { limt: 1 } }],
+      ["web_appearance", { action: "get", args: { colour: "blue" } }],
+    ] as const) {
+      const answer = await client.callTool({ name, arguments: args });
+      expect(answer.isError, name).toBe(true);
+      expect(answer.content).toMatchObject([{ text: expect.stringContaining("Valid keys:") }]);
+    }
+    expect(calls).toEqual([]);
+    await client.callTool({ name: "reply", arguments: { text, buttons } });
+    expect(calls).toEqual([{ tool: "reply", args: { text, buttons } }]);
+  }, 30_000);
+
   it("lists the composites and sends each call to the daemon as its tool, with its args", async () => {
     const w = await world("office,office_packs");   // appearance switched on
     const names = (await w.client.listTools()).tools.map(t => t.name);

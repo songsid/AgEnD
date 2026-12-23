@@ -278,6 +278,19 @@ export const TOOLS: ToolDef[] = DEFS.map(([name, schema, description]) => ({
   inputSchema: toToolInputSchema(schema),
 }));
 
+// Check caller keys before Zod can strip them or the daemon adds private routing fields.
+// External connector tools have their own catalog and validation.
+const publicFields = new Map(TOOLS.map(t => [t.name, t.inputSchema.properties ?? {}]));
+
+export function unknownToolArgument(name: string, args: Record<string, unknown>): string | undefined {
+  const fields = COMPOSITE_BY_NAME.has(name) ? { action: true, args: true } : publicFields.get(name);
+  if (!fields) return;
+  const key = Object.keys(args).find(k => !Object.hasOwn(fields, k));
+  if (key === undefined) return;
+  const label = key.length > 100 ? key.slice(0, 100) + "…" : key;
+  return `Invalid args for ${name}: unknown key ${JSON.stringify(label)}. Valid keys: ${Object.keys(fields).join(", ") || "(none)"}`;
+}
+
 /**
  * The profiles live in `src/tool-permissions.ts` now, with the permission check
  * that uses them. A tool list that only one of four entry paths consults is not
@@ -350,12 +363,12 @@ export function expandCompositeCall(name: string, args: unknown): { name: string
   const composite = COMPOSITE_BY_NAME.get(name);
   const plain = (args && typeof args === "object" && !Array.isArray(args) ? args : {}) as Record<string, unknown>;
   if (!composite) return { name, args: plain };
-  const extra = Object.keys(plain).filter(k => k !== "action" && k !== "args");
+  const error = unknownToolArgument(name, plain);
+  if (error) return { error };
   const action = plain.action, inner = plain.args ?? {};
   if (typeof action !== "string" || !Object.hasOwn(composite.actions, action)) {
     return { error: `${name}: action must be one of ${Object.keys(composite.actions).join(", ")}` };
   }
-  if (extra.length) return { error: `${name}: put ${extra.join(", ")} inside args` };
   if (!inner || typeof inner !== "object" || Array.isArray(inner)) return { error: `${name}: args must be an object` };
   return { name: composite.actions[action], args: inner as Record<string, unknown> };
 }
