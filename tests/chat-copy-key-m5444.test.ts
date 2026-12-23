@@ -9,7 +9,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, wri
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { atomicWriteFileSync } from "../src/atomic-write.js";
-import { CHAT_COPY_FILE, CHAT_COPY_OFF_MAX, ChatCopyKeys, chatCopyOff, chatCopyOffCookies } from "../src/web-chat-copy.js";
+import { CHAT_COPY_FILE, ChatCopyKeys, OFF_RENEW_DAYS, chatCopyOff, chatCopyOffCookies, chatCopyOffRenewal } from "../src/web-chat-copy.js";
 import { WebSessionStore, csrfTokenFor, sessionIdHash, tokenEpoch } from "../src/web-session.js";
 import { handleWebRequest, type WebApiContext } from "../src/web-api.js";
 import { bindGatewayRequest } from "../src/web-request-context.js";
@@ -57,23 +57,38 @@ describe("whose choice it is", () => {
   const ann = { adapterId: "discord", userId: "u1" }, ben = { adapterId: "discord", userId: "u2" }, here = { publicLink: false, secure: false }, link = { publicLink: true, secure: true };
   /** A browser: what it holds after these answers, sent as it would be to a page here or over the link. */
   const browser = () => { const jar = new Map<string, string>(); return { jar, header: (https = false) => [...jar].filter(([n]) => https || !n.startsWith("__Host-")).map(([n, v]) => `${n}=${v}`).join("; ") || undefined,
-    take: (cookies: string[] | null) => { for (const c of cookies ?? []) { const [pair, ...attrs] = c.split("; "), [n, v] = pair!.split("=") as [string, string]; if (attrs.includes("Max-Age=0")) jar.delete(n); else jar.set(n, v); } } }; };
+    take: (cookies: string[]) => { for (const c of cookies) { const [pair, ...attrs] = c.split("; "), [n, v] = pair!.split("=") as [string, string]; if (attrs.includes("Max-Age=0")) jar.delete(n); else jar.set(n, v); } } }; };
   it("is on until turned off; then off for that account in that browser, and nobody else's", () => {
     const b = browser(); expect(chatCopyOff(b.header(), false, ann)).toBe(false); b.take(chatCopyOffCookies(b.header(), here, ann, true)); expect([ann, ben, undefined].map((o) => chatCopyOff(b.header(), false, o))).toEqual([true, false, false]);
     b.take(chatCopyOffCookies(b.header(), here, undefined, true)); b.take(chatCopyOffCookies(b.header(), here, ann, false)); expect([ann, ben, undefined].map((o) => chatCopyOff(b.header(), false, o))).toEqual([false, false, true]);
     b.take(chatCopyOffCookies(b.header(), here, undefined, false)); expect(b.jar.size).toBe(0);
   });
+  const DAY = 86_400_000, NOW = 20_000 * DAY + 5_000;
   it("is a cookie scripts can't read, kept as long as a browser keeps one, with no name in it; over https only the `__Host-` one", () => {
-    const [plain] = chatCopyOffCookies(undefined, here, ann, true)!, [secure, ...more] = chatCopyOffCookies(undefined, link, ann, true)!; expect(more).toEqual([]);
-    expect(plain).toMatch(/^agend_chat_copy_off=[0-9a-f]{16}; Path=\/; HttpOnly; SameSite=Strict; Max-Age=34560000$/); expect(secure).toMatch(/^__Host-agend_chat_copy_off=[0-9a-f]{16}; Path=\/; HttpOnly; SameSite=Strict; Max-Age=34560000; Secure$/); expect(plain).not.toMatch(/discord|u1/);
+    const [plain, ...rest] = chatCopyOffCookies(undefined, here, ann, true, NOW), [secure, ...more] = chatCopyOffCookies(undefined, link, ann, true, NOW); expect([rest, more]).toEqual([[], []]);
+    expect(plain).toMatch(/^agend_chat_copy_off_[0-9a-f]{16}=20000; Path=\/; HttpOnly; SameSite=Strict; Max-Age=34560000$/); expect(secure).toMatch(/^__Host-agend_chat_copy_off_[0-9a-f]{16}=20000; Path=\/; HttpOnly; SameSite=Strict; Max-Age=34560000; Secure$/); expect(plain).not.toMatch(/discord|u1/);
   });
-  it("the same address with and without https: turned on again there, no other cookie keeps it off; over the public link the plain one doesn't count", () => {
-    const b = browser(); b.take(chatCopyOffCookies(b.header(), here, ann, true)); expect(chatCopyOff(b.header(true), false, ann)).toBe(true); expect(chatCopyOff(b.header(true), true, ann)).toBe(false);
-    b.take(chatCopyOffCookies(b.header(true), { publicLink: false, secure: true }, ben, true)); expect(b.jar.size).toBe(2); b.take(chatCopyOffCookies(b.header(true), { publicLink: false, secure: true }, ann, false)); expect([chatCopyOff(b.header(true), false, ann), chatCopyOff(b.header(true), false, ben), chatCopyOff(b.header(), false, ann)]).toEqual([false, true, false]);
+  it("the same address with and without https: turned on again there, no other cookie keeps it off; the plain one stays readable without https, and doesn't count over the public link", () => {
+    const b = browser(), tls = { publicLink: false, secure: true }; b.take(chatCopyOffCookies(b.header(), here, ann, true)); expect(chatCopyOff(b.header(true), false, ann)).toBe(true); expect(chatCopyOff(b.header(true), true, ann)).toBe(false);
+    const both = chatCopyOffCookies(b.header(true), tls, ann, true); expect(both.map((c) => [c.startsWith("__Host-"), c.includes("Secure")])).toEqual([[true, true], [false, false]]); b.take(both); expect(b.jar.size).toBe(2);
+    b.take(chatCopyOffCookies(b.header(true), tls, ann, false)); expect([b.jar.size, chatCopyOff(b.header(true), false, ann), chatCopyOff(b.header(), false, ann)]).toEqual([0, false, false]);
   });
-  it("a cookie that isn't ours counts as off, until the person turns it on; no room for one more account: refused, and nothing changes", () => {
-    for (const bad of ["1", "x".repeat(16), "abc.def", "0123456789abcdef.", "all"]) { expect(chatCopyOff(`a=b; agend_chat_copy_off=${bad}`, false, ann), bad).toBe(true); expect(chatCopyOffCookies(`agend_chat_copy_off=${bad}`, here, ann, false)![0]).toContain("Max-Age=0"); }
-    const b = browser(); for (let i = 0; i < CHAT_COPY_OFF_MAX; i++) b.take(chatCopyOffCookies(b.header(), here, { adapterId: "discord", userId: `x${i}` }, true)); expect(chatCopyOffCookies(b.header(), here, ann, true)).toBeNull(); expect(chatCopyOffCookies(b.header(), here, { adapterId: "discord", userId: "x3" }, true)).not.toBeNull(); expect(b.header()!.length).toBeLessThan(700);
+  it("whatever the cookie holds, it is there: off, until that person turns it on", () => {
+    const name = chatCopyOffCookies(undefined, here, ann, true)[0]!.split("=")[0]; for (const odd of ["1", "", "abc", "99999999"]) { expect(chatCopyOff(`a=b; ${name}=${odd}`, false, ann), odd).toBe(true); expect(chatCopyOff(`a=b; ${name}=${odd}`, false, ben), odd).toBe(false); expect(chatCopyOffCookies(`${name}=${odd}`, here, ann, false)[0]).toContain("Max-Age=0"); }
+  });
+  it("an answer carries nobody else's choice: two made from the same cookies, arriving in either order, end the same (Prism, #5881)", () => {
+    // Two Fleets on one host name, two tabs, two accounts: each request was sent before the other's answer was there.
+    for (const reversed of [false, true]) for (const [annDoes, benDoes] of [[true, true], [false, true], [true, false], [false, false]] as const) {
+      const b = browser(); if (!annDoes) b.take(chatCopyOffCookies(b.header(), here, ann, true, NOW)); if (!benDoes) b.take(chatCopyOffCookies(b.header(), here, ben, true, NOW)); const sent = b.header();
+      const answers = [chatCopyOffCookies(sent, here, ann, annDoes, NOW), chatCopyOffCookies(sent, here, ben, benDoes, NOW)]; for (const a of reversed ? answers.reverse() : answers) b.take(a); expect([chatCopyOff(b.header(), false, ann), chatCopyOff(b.header(), false, ben)], `${reversed} ${annDoes} ${benDoes}`).toEqual([annDoes, benDoes]);
+    }
+    // …and a page's own renewal, late, after another account's choice.
+    const b = browser(); b.take(chatCopyOffCookies(b.header(), here, ann, true, NOW)); const later = NOW + 40 * DAY, late = chatCopyOffRenewal(b.header(), here, ann, later); expect(late).toHaveLength(1); b.take(chatCopyOffCookies(b.header(), here, ben, true, later)); b.take(late); expect([ann, ben].map((o) => chatCopyOff(b.header(), false, o))).toEqual([true, true]);
+  });
+  it("a page sets it anew only when it is OFF_RENEW_DAYS old, so a late page hardly ever brings back what the person just turned on", () => {
+    const b = browser(); expect(chatCopyOffRenewal(b.header(), here, ann, NOW)).toEqual([]); b.take(chatCopyOffCookies(b.header(), here, ann, true, NOW)); for (const days of [0, 1, OFF_RENEW_DAYS - 1]) expect(chatCopyOffRenewal(b.header(), here, ann, NOW + days * DAY), String(days)).toEqual([]);
+    const again = chatCopyOffRenewal(b.header(), here, ann, NOW + OFF_RENEW_DAYS * DAY); expect(again[0]).toMatch(/=20030; .*Max-Age=34560000/); b.take(again); expect(chatCopyOffRenewal(b.header(), here, ann, NOW + OFF_RENEW_DAYS * DAY)).toEqual([]);
+    const name = [...b.jar.keys()][0]; for (const odd of ["", "x", "20099"]) expect(chatCopyOffRenewal(`${name}=${odd}`, here, ann, NOW), odd).toHaveLength(1);
   });
 });
 
@@ -146,24 +161,23 @@ describe("the page and the route", () => {
   });
   /** The same browser goes on: this request's cookies, with what the answer set. */
   const after = (who: { headers: Record<string, string> }, set: string[]) => { const jar = new Map(who.headers.cookie!.split("; ").map((c) => c.split("=") as [string, string])); for (const c of set) { const [n, v] = c.split(";")[0]!.split("=") as [string, string]; if (/Max-Age=0/.test(c)) jar.delete(n); else jar.set(n, v); } who.headers.cookie = [...jar].map((c) => c.join("=")).join("; "); };
-  it("turned off: the answer and the next page say so, without a key, and the choice is kept for longer with every page; turned on again, the answer brings the key", async () => {
+  it("turned off: the answer and the next page say so, without a key, and an old choice is kept for longer by a page; turned on again, the answer brings the key", async () => {
     const f = await fixture(); for (const k of [{}, { link: "fixed" as const }]) {
       const who = f.as(k), had = (await f.page(who)).key; expect(JSON.parse((await f.call("GET", "/ui/chat-copy", who.headers)).text)).toEqual({ offered: true, on: true });
       const off = await f.call("POST", "/ui/chat-copy", who.headers, { on: false }); expect([off.status, JSON.parse(off.text)]).toEqual([200, { offered: true, on: false }]); expect(off.set).toHaveLength(1); after(who, off.set);
-      const r = await f.page(who); expect([r.state, r.key, r.set]).toEqual(["off", undefined, off.set]); expect(JSON.parse((await f.call("GET", "/ui/chat-copy", who.headers)).text)).toEqual({ offered: true, on: false }); expect((await f.page(f.as(k))).state).toBe("on");
+      const r = await f.page(who); expect([r.state, r.key, r.set]).toEqual(["off", undefined, []]); const [name] = off.set[0]!.split("="), old = await f.page({ headers: { ...who.headers, cookie: who.headers.cookie!.replace(new RegExp(`${name}=\\d+`), `${name}=1`) } }); expect([old.state, old.set]).toEqual(["off", off.set]); expect(JSON.parse((await f.call("GET", "/ui/chat-copy", who.headers)).text)).toEqual({ offered: true, on: false }); expect((await f.page(f.as(k))).state).toBe("on");
       const on = await f.call("POST", "/ui/chat-copy", who.headers, { on: true }); expect(JSON.parse(on.text)).toMatchObject({ offered: true, on: true, key: had }); expect(on.cache).toContain("no-store"); after(who, on.set); expect((await f.page(who)).state).toBe("on");
     }
     const who = f.as(); expect((await f.call("POST", "/ui/chat-copy", who.headers, { on: "yes" })).status).toBe(400); expect((await f.call("POST", "/ui/chat-copy", { ...who.headers, "x-agend-csrf": "" }, { on: false })).status).toBeGreaterThanOrEqual(400);
   });
   it("never takes another cookie of the same answer away: a browser that is just given its session cookie under the current name gets both", async () => {
-    const f = await fixture(), who = f.as(), renamed = { ...who.headers, "x-test-renamed": "1" }, both = (set: string[]) => set.map((c) => c.split("=")[0]).sort();
+    const f = await fixture(), who = f.as(), renamed = { ...who.headers, "x-test-renamed": "1" }, both = (set: string[]) => set.map((c) => c.split("=")[0]!.replace(/_[0-9a-f]{16}$/, "")).sort();
     const off = await f.call("POST", "/ui/chat-copy", renamed, { on: false }); expect(both(off.set)).toEqual(["agend_chat_copy_off", "agend_session_now"]); after(who, off.set);
-    const page = await f.page({ headers: { ...who.headers, "x-test-renamed": "1" } }); expect([page.state, both(page.set)]).toEqual(["off", ["agend_chat_copy_off", "agend_session_now"]]);
+    const old = who.headers.cookie!.replace(/(agend_chat_copy_off_[0-9a-f]{16})=\d+/, "$1=1"), page = await f.page({ headers: { ...who.headers, cookie: old, "x-test-renamed": "1" } }); expect([page.state, both(page.set)]).toEqual(["off", ["agend_chat_copy_off", "agend_session_now"]]);
     expect(both((await f.call("POST", "/ui/chat-copy", { ...who.headers, "x-test-renamed": "1" }, { on: true })).set)).toEqual(["agend_chat_copy_off", "agend_session_now"]);
   });
   it("a refused choice says so and changes nothing: never 'on' for someone who asked for off, nor a key for a choice that wasn't made", async () => {
-    let full = false; const f = await fixture({}, new ChatCopyKeys({ dataDir: scratch(), write: (...a) => { if (full) throw new Error("ENOSPC"); atomicWriteFileSync(...a); } })), who = f.as({}, { adapterId: "discord", userId: "u1" });
-    who.headers.cookie += `; agend_chat_copy_off=${Array.from({ length: CHAT_COPY_OFF_MAX }, (_, i) => i.toString(16).padStart(16, "0")).join(".")}`; const no = await f.call("POST", "/ui/chat-copy", who.headers, { on: false }); expect([no.status, JSON.parse(no.text), no.set]).toEqual([500, { error: "chat_copy_not_saved" }, []]);
+    let full = false; const f = await fixture({}, new ChatCopyKeys({ dataDir: scratch(), write: (...a) => { if (full) throw new Error("ENOSPC"); atomicWriteFileSync(...a); } }));
     const other = f.as(); after(other, (await f.call("POST", "/ui/chat-copy", other.headers, { on: false })).set); full = true; f.chatCopy.renew(); const still = await f.call("POST", "/ui/chat-copy", other.headers, { on: true }); expect([still.status, still.set]).toEqual([500, []]); expect(still.text).not.toContain('"key"'); expect((await f.page(other)).state).toBe("off");
     const third = await f.page(f.as()); expect(third.status).toBe(200); expect(third.text).not.toContain("data-chat-copy");                         // no key can be saved: a page without one
   });
