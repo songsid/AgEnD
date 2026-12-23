@@ -1587,6 +1587,7 @@ export class MuseBackend implements CliBackend {
             ].join("\n");
         },
         keys: ["Escape"],
+        inputBlocked: true, // Recheck the picker under the pane write lock before sending Escape.
         description: "Muse first-run terminal colors — skip without saving a preference",
       },
     ];

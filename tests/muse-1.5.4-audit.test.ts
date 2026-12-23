@@ -1,6 +1,8 @@
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { Daemon } from "../src/daemon.js";
 import { MuseBackend, museHostTrustActive, museHostTrustIdentity, museQuestionActive } from "../src/backend/muse.js";
 
 const backend = new MuseBackend("/tmp/agend-muse-154-audit");
@@ -104,3 +106,30 @@ it.each([["err402", "quota"], ["err429", "rate_limit"], ["final429", "rate_limit
 it("does not pause the agent on an assistant-prefixed API-key error", () => {
   expect(backend.getErrorPatterns().find(e => e.type === "auth_error")!.pattern.test(pane("err401"))).toBe(false);
 });
+
+it.each(["colors-echo", "approval", "host-trust-synthetic", "logged-out"])(
+  "rechecks the picker before Escape when the next frame is %s", async next => {
+    const root = mkdtempSync(join(tmpdir(), "muse-colors-"));
+    try {
+      const logger = { info() {}, warn() {}, error() {}, debug() {}, child() { return this; } };
+      const daemon: any = new Daemon("worker", {
+        working_directory: root, log_level: "error", backend: "muse",
+        restart_policy: { max_retries: 1, backoff: "linear", reset_after: 1 },
+        context_guardian: { max_age_hours: 4, grace_period_ms: 600_000 },
+      } as any, root, false, new MuseBackend(root), undefined, logger as any);
+      const sendSpecialKey = vi.fn(async () => true);
+      daemon.tmux = {
+        capturePane: vi.fn(async () => pane("echo-idle"))
+          .mockResolvedValueOnce(pane("colors-echo")).mockResolvedValueOnce(pane(next)),
+        sendSpecialKey, sendKeys: vi.fn(async () => true),
+      };
+      vi.spyOn(daemon, "paneLiveness").mockResolvedValue("alive");
+      await daemon.dismissDialogsUntilReady(400, 10);
+      expect(daemon.tmux.capturePane.mock.calls.length).toBeGreaterThanOrEqual(2);
+      expect(sendSpecialKey.mock.calls).toEqual(next === "colors-echo" ? [["Escape"]] : []);
+      expect(daemon.tmux.sendKeys).not.toHaveBeenCalled();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
