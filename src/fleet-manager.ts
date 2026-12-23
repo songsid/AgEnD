@@ -2732,9 +2732,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       settle: (name, at) => settleEndedIdleWork(this.getInstanceDir(name), at),
       live, enabled: name => this.recoveryEnabled(name), stable: () => recovery.stable(), now: () => performance.now(),
       laneFree: name => laneFree(name) && !outbox.admissionsRefused() && store.get(name)?.outcome !== "deferred",
-      // The fleet's own reason belongs to a stop of an earlier run; one of this run was this agent's own restart.
-      admit: (name, key, work) => { outbox.admitSystemNotice(name, key,
-        buildEndedWorkNotice(work.at < performance.timeOrigin ? this.workingRecoveryCause : "manual_restart")); return true; },
+      admit: (name, key) => { outbox.admitSystemNotice(name, key, buildEndedWorkNotice()); return true; },
       log: (name, outcome, reason) => this.logger.info({ name, outcome, reason }, "Background work ended by a restart: decision"),
     });
     if (this.workingRecoveryTimer) clearInterval(this.workingRecoveryTimer);

@@ -1,14 +1,14 @@
 import type { EndedIdleWork } from "./background-work-ended.js";
-import { launchRefusal, RECOVERY_PACE_MS, RECOVERY_STABLE_MS, type RecoveryCause, type RecoveryLive } from "./working-recovery.js";
+import { launchRefusal, RECOVERY_PACE_MS, RECOVERY_STABLE_MS, type RecoveryLive } from "./working-recovery.js";
 
 /** The outbox key of this notice: one per stop, so the same stop is never told twice. */
 export const ENDED_WORK_KEY = "background-ended:";
 export type EndedWork = EndedIdleWork & { at: number };
 export type EndedWorkVerdict = { outcome: "deferred" | "excluded"; reason: string } | { outcome: "ready" };
 
-export function buildEndedWorkNotice(cause: RecoveryCause): string {
-  return "[system:background-jobs] You were restarted while you were idle" + (cause === "update" ? " (AgEnD was being updated)" : "")
-    + ", and background jobs you had started were still running. They ended with the restart. "
+/** It names no cause: a stop can be told only after a later restart, and the fleet knows just that one's cause (M-5452). */
+export function buildEndedWorkNotice(): string {
+  return "[system:background-jobs] You were restarted while you were idle, and background jobs you had started were still running. They ended with the restart. "
     + "First check what they had already done: their output, files, and anything they started elsewhere, which may still be running. "
     + "Then start again only what is still needed and still yours. If nothing is left to do, do nothing. AgEnD sends this once.";
 }
@@ -49,7 +49,7 @@ export interface EndedWorkDependencies {
   laneFree: (name: string) => boolean;
   now: () => number;
   /** Durable and idempotent by key. False: not taken, ask again later. */
-  admit: (name: string, key: string, work: EndedWork) => boolean;
+  admit: (name: string, key: string) => boolean;
   log: (name: string, outcome: string, reason: string) => void;
 }
 
@@ -78,7 +78,7 @@ export class EndedWorkNotices {
       if (verdict.outcome === "ready") {
         if (!this.deps.stable() || !this.deps.laneFree(name) || this.deps.now() - this.lastAdmittedAt < RECOVERY_PACE_MS) continue;
         // The notice is durable before the marker is settled: a fleet that dies in between finds the same key again.
-        if (!this.deps.admit(name, `${ENDED_WORK_KEY}${name}:${work.at}`, work)) continue;
+        if (!this.deps.admit(name, `${ENDED_WORK_KEY}${name}:${work.at}`)) continue;
         this.lastAdmittedAt = this.deps.now();
       }
       entry.work = null;
