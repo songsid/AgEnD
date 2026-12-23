@@ -381,7 +381,7 @@ export class HubServer {
     if (frame.type === "room.answer" && frame.payload.buttons && !context.features.has(HUB_ROOM_BUTTONS_CAPABILITY)) throw new HubProtocolError("incompatible");
     if (frame.type === "room.react" && frame.payload.acknowledge && !context.features.has(HUB_ROOM_REACT_ACK_CAPABILITY)) throw new HubProtocolError("incompatible");
     if (frame.type === "room.react" && (!context.features.has(HUB_ROOM_REACT_CAPABILITY) || !context.features.has(HUB_ROOM_ASK_CAPABILITY) || !context.features.has("welcome-caps-v1"))) throw new HubProtocolError("incompatible");
-    if (frame.type === "room.post" && (frame.payload.direct || frame.payload.attachments) && !context.features.has(HUB_DIRECT_POST_CAPABILITY)) throw new HubProtocolError("incompatible");
+    if (frame.type === "room.post" && (frame.payload.direct ? !context.features.has(HUB_DIRECT_POST_CAPABILITY) : frame.payload.attachments && !context.features.has(HUB_ROOM_POST_FILES_CAPABILITY))) throw new HubProtocolError("incompatible");
     if ((frame.type === "room.history" || frame.type === "room.list" || frame.type === "room.post" || frame.type === "room.members" || frame.type === "people.search" || frame.type === "room.post-answer-ack") && (!context.features.has(HUB_ROOM_POST_CAPABILITY) || !context.features.has(HUB_ROOM_ASK_CAPABILITY) || !context.features.has("welcome-caps-v1"))) throw new HubProtocolError("incompatible");
     if (frame.type === "relocate.ack") {
       if (!context.features.has(HUB_MEMBER_RELOCATION_CAPABILITY) || !context.features.has("welcome-caps-v1")) throw new HubProtocolError("incompatible");
