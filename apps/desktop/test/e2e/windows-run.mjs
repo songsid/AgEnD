@@ -11,18 +11,16 @@ const desktop = resolve("apps/desktop"), cli = resolve("dist/cli.js"), port = 19
 const out = resolve(process.env.OUT ?? "desktop-windows-check");
 rmSync(out, { recursive: true, force: true });
 mkdirSync(join(out, "logs"), { recursive: true });
-// One folder for everything the app and AgEnD write: AgEnD's home, the app's own data, temp.
-const scratch = mkdtempSync(join(tmpdir(), "agend-desktop-")), home = join(scratch, "agend-home"), priv = join(scratch, "private");
-for (const dir of [home, priv, join(scratch, "appdata"), join(scratch, "localappdata"), join(scratch, "temp")]) mkdirSync(dir, { recursive: true });
-writeFileSync(join(home, "fleet.yaml"), `health_port: ${port}\ndefaults: {}\ninstances: {}\n`, { mode: 0o600 });
-
-// What AgEnD and the app inherit: the system's own names, and nothing of the job's.
-const keep = ["PATH", "Path", "SystemRoot", "SystemDrive", "windir", "ComSpec", "PATHEXT", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "USERNAME", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "OS",
-  "ProgramFiles", "ProgramFiles(x86)", "ProgramData", "HOME", "LANG", "DISPLAY", "XAUTHORITY"];
-const system = Object.fromEntries(keep.filter(name => process.env[name] !== undefined).map(name => [name, process.env[name]]));
-const folderEnv = { ...system, APPDATA: join(scratch, "appdata"), LOCALAPPDATA: join(scratch, "localappdata"), TEMP: join(scratch, "temp"), TMP: join(scratch, "temp"), AGEND_HOME: home };
-const configPath = join(scratch, "desktop.json");
-writeFileSync(configPath, JSON.stringify({ runtime: { kind: "local", agendHome: home, agendCommand: "agend", node: process.execPath, entry: cli, env: folderEnv } }), { mode: 0o600 });
+// One folder for everything the app, AgEnD and Claude Code write, assembled by the same script that prepares the test
+// PC (scripts/make-test-folder.mjs): its layout, its scripts and its pinned Claude Code are what is tried here.
+const scratch = mkdtempSync(join(tmpdir(), "agend-desktop-")), folder = join(scratch, "agend3-test"), priv = join(scratch, "private");
+mkdirSync(priv, { recursive: true });
+const withClaude = process.env.E2E_CLAUDE !== "0";
+const made = spawnSync(process.execPath, [join(desktop, "scripts", "make-test-folder.mjs"), folder, "--port", String(port), ...(withClaude ? [] : ["--no-claude"])], { encoding: "utf8", timeout: 900_000 });
+writeFileSync(join(out, "logs", "make-test-folder.log"), `${made.stdout ?? ""}\n${made.stderr ?? ""}`);
+const madeFacts = (() => { try { return JSON.parse(String(made.stdout ?? "").trim().split(/\r?\n/).pop()); } catch { return null; } })();
+const home = join(folder, "data", "agend-home"), configPath = join(folder, "desktop.json");
+const folderEnv = (() => { try { return JSON.parse(readFileSync(configPath, "utf8")).runtime.env; } catch { return { ...process.env }; } })();
 
 const electron = join(desktop, "node_modules", "electron", "dist", process.platform === "win32" ? "electron.exe" : "electron");
 const testMain = join(desktop, "dist-test", "test", "e2e", "win-harness.js");
@@ -38,7 +36,7 @@ const filesUnder = dir => { try { return readdirSync(dir, { withFileTypes: true 
 function runApp(phase) {
   return new Promise(resolveRun => {
     const log = [];
-    const child = spawn(electron, [testMain], { env: { ...folderEnv, AGEND_DESKTOP_CONFIG: configPath, E2E_PHASE: phase, E2E_OUT: out, E2E_PRIVATE: priv, E2E_SCRATCH: scratch }, stdio: ["ignore", "pipe", "pipe"], windowsHide: false });
+    const child = spawn(electron, [testMain], { env: { ...folderEnv, AGEND_DESKTOP_CONFIG: configPath, E2E_PHASE: phase, E2E_OUT: out, E2E_PRIVATE: priv, E2E_SCRATCH: scratch, E2E_RUNTIME_CARD: withClaude ? "1" : "0" }, stdio: ["ignore", "pipe", "pipe"], windowsHide: false });
     child.stdout.on("data", chunk => log.push(chunk));
     child.stderr.on("data", chunk => log.push(chunk));
     const limit = setTimeout(() => { try { child.kill(); } catch { /* gone */ } }, 600_000);
@@ -58,11 +56,21 @@ const secrets = {};
 /** AgEnD's own logs and the output of the start command, copied to what is kept. Also after a failure: then above all. */
 function keepLogs() {
   for (const file of filesUnder(join(home, "logs"))) { try { writeFileSync(join(out, "logs", `agend-${file.split(/[\\/]/).pop()}`), readFileSync(file)); } catch { /* a log in use */ } }
-  for (const file of filesUnder(join(scratch, "appdata")).filter(name => name.endsWith(".log"))) { try { writeFileSync(join(out, "logs", `app-${file.split(/[\\/]/).pop()}`), readFileSync(file)); } catch { /* a log in use */ } }
+  for (const file of filesUnder(join(folder, "data", "appdata")).filter(name => name.endsWith(".log"))) { try { writeFileSync(join(out, "logs", `app-${file.split(/[\\/]/).pop()}`), readFileSync(file)); } catch { /* a log in use */ } }
   try { writeFileSync(join(out, "logs", "files-in-agend-home.txt"), readdirSync(home).join("\n")); } catch { /* no folder */ }
 }
 try {
   check("the app and AgEnD are built", existsSync(electron) && existsSync(testMain) && existsSync(cli), { electron: existsSync(electron), testMain: existsSync(testMain), cli: existsSync(cli) });
+  check("the test folder was assembled by its script: settings, start-app.cmd and, with Claude Code, its sign-in and sign-out scripts", made.status === 0 && madeFacts !== null && existsSync(configPath)
+    && existsSync(join(folder, "start-app.cmd")) && (!withClaude || (existsSync(join(folder, "sign-in-claude.cmd")) && existsSync(join(folder, "sign-out.cmd")))), { exit: made.status, facts: madeFacts });
+  if (withClaude) {
+    // No account anywhere near this job: the pinned Claude Code is installed in the folder, its real program is
+    // there, and asked for its status it says that nobody is signed in. Only that one word is printed.
+    check("Claude Code, pinned, is installed inside the folder with its platform's own program", madeFacts?.claudeProgramFound === true, madeFacts);
+    const claudeExe = filesUnder(join(folder, "data", "appdata", "npm")).filter(file => /[\\/]claude(\.exe)?$/.test(file)).find(file => { try { return statSync(file).size > 10 * 1024 * 1024; } catch { return false; } });
+    const status = claudeExe ? spawnSync(process.execPath, [join(folder, "tools", "claude-status.mjs"), claudeExe], { encoding: "utf8", env: folderEnv, timeout: 60_000 }) : null;
+    check("asked for its sign-in status, it says in one line that nobody is signed in", status !== null && status.status === 1 && String(status.stdout).trim() === "Not signed in.", { exit: status?.status, said: String(status?.stdout ?? "").trim().slice(0, 60) });
+  }
 
   // ── 1. Start, the dashboard signed in, and the window closed with the fleet running ──
   const first = await runApp("start");
@@ -99,7 +107,7 @@ try {
     const hits = [];
     // Everything that is kept, and everything the app itself wrote. The fleet's own folder is not searched: its
     // web.token file is the token, and its database may rightly hold what belongs to it.
-    for (const file of [...filesUnder(out), ...filesUnder(join(scratch, "appdata")), ...filesUnder(join(scratch, "localappdata")), ...filesUnder(join(scratch, "temp"))]) {
+    for (const file of [...filesUnder(out), ...filesUnder(join(folder, "data", "appdata")), ...filesUnder(join(folder, "data", "localappdata")), ...filesUnder(join(folder, "data", "temp"))]) {
       let bytes;
       try { bytes = readFileSync(file); } catch { continue; }
       const labels = Object.entries(secrets).filter(([, secret]) => bytes.includes(Buffer.from(secret, "utf8")) || bytes.includes(Buffer.from(secret, "utf16le"))).map(([label]) => label);

@@ -178,6 +178,32 @@ async function main(): Promise<void> {
     check("the dashboard's address, and what it shows, carry no sign-in code", !codes.some(code => dashboard.getURL().includes(code)));
     await sleep(1500);
     await capture("w2-running");
+    // ── What the person does after signing in to the CLI: Settings, Runtime, "Refresh CLI inventory". Here nobody is
+    // signed in; the question is whether the button is there, and whether Claude Code in the folder is found. This
+    // part is recorded with a picture and does not decide the run yet: the page's parts are read from its source.
+    if (process.env.E2E_RUNTIME_CARD === "1") {
+      const inDashboard = <T>(js: string): Promise<T> => within("the dashboard", dashboard.executeJavaScript(js, true) as Promise<T>, 20_000);
+      const card = (): Promise<{ button: boolean; disabled: boolean | null; text: string }> => inDashboard(`(() => { const button = document.querySelector(".runtime-probe"), area = document.querySelector(".runtime-settings") || document.body;
+        return { button: !!button, disabled: button ? button.disabled : null, text: area.innerText.replace(/\\s+/g, " ").slice(0, 1200) }; })()`);
+      const notes: Record<string, unknown> = {};
+      try {
+        await dashboard.loadURL(`${origin}/settings/runtimes`);
+        notes["before"] = await waitFor("the Runtime settings with their button", card, seen => seen.button && seen.disabled === false, 60_000);
+        await inDashboard(`document.querySelector(".runtime-probe").click()`);
+        await sleep(1500);
+        notes["after"] = await waitFor("the inventory to be refreshed", card, seen => seen.button && seen.disabled === false, 120_000);
+        notes["claudeNamed"] = /claude/i.test(String((notes["after"] as { text: string }).text));
+        await sleep(800);
+        await capture("w5-runtime-card");
+      } catch (err) {
+        notes["problem"] = String((err as Error).message).slice(0, 300);
+        try { notes["page"] = await card(); } catch { /* the page does not answer */ }
+      }
+      writeFileSync(join(OUT, "runtime-card.json"), JSON.stringify(notes, null, 2));
+      console.log(`info: Settings, Runtime, "Refresh CLI inventory": ${notes["problem"] ? `not reached (${String(notes["problem"])})` : `pressed; Claude named on the card: ${String(notes["claudeNamed"])}`}`);
+      // Back to the dashboard's first page, where the person would be.
+      try { await dashboard.loadURL(`${origin}/ui`); await sleep(1500); } catch { /* it stays where it is */ }
+    }
     const after = await bar();
     check("while it runs: Start is not offered, Stop is", after.state === "running" && !after.start && after.stop, after);
     // The window is closed with the fleet running. The runner then looks whether AgEnD is still there.
