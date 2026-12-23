@@ -489,6 +489,7 @@ export class AcpRunner extends EventEmitter {
     return { owner: JSON.stringify(o.owner), configuration: o.configuration, sessionId: o.sessionId, idle: false, paused: this.isPaused, stopped: false,
       legacyPending: false, legacyCovered: true, nativeWork: false, cancelled: true, background: null };
   }
+  recoveryWorkedAndIdle(): boolean { return false; }
   async deliverWorkingRecovery(_content: string, delivery: { deliveryId: string; attemptNo: number }): Promise<void> {
     this.outbox?.retryBeforeBegin(delivery.deliveryId, this.bootId, delivery.attemptNo, "acp instances do not continue interrupted work", 60_000);
   }
