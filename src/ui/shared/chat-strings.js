@@ -5,6 +5,7 @@ register("chat", {
   en: {
     runtimeNoAttachments: "This runtime does not support attachments yet. Paste text instead.",
     runtimeNoCommands: "This runtime does not support this CLI command yet. Use Agent settings instead.",
+    runtimeNoCommandsPerMessage: "This agent runs once per message, so there is no open CLI for commands such as /ctx, /compact or /clear. Change its model in Agent settings.",
     nativeBusy: "Windows CLI is running another task. Your draft is kept until it is ready.",
     nativeBlocked: "The last Windows execution outcome is unknown. Verify its processes have stopped before unlocking.",
     nativeRecover: "Processes stopped — unlock agent",
@@ -190,6 +191,7 @@ register("chat", {
   "zh-TW": {
     runtimeNoAttachments: "這個 Runtime 目前不支援附件，請貼上文字。",
     runtimeNoCommands: "這個 Runtime 目前不支援此 CLI 指令，請在 Agent 設定中調整。",
+    runtimeNoCommandsPerMessage: "這個 Agent 每則訊息各自執行，沒有持續開啟的 CLI，所以不能使用 /ctx、/compact、/clear 這類指令。模型可以在 Agent 設定中更改。",
     nativeBusy: "Windows CLI 正在執行其他任務，完成後即可傳送；輸入內容會保留。",
     nativeBlocked: "上次 Windows 執行的結束狀態不明。請先確認相關程序已停止，再解除鎖定。",
     nativeRecover: "已確認程序停止，解除鎖定",

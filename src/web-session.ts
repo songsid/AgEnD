@@ -261,11 +261,15 @@ export function sanitizeLabel(raw: string): string {
   return cleaned || "unknown device";
 }
 
-/** "Chrome on macOS" out of a User-Agent, coarse on purpose — it is a hint for a person, not a fingerprint. */
+/**
+ * "Chrome on macOS" out of a User-Agent, coarse on purpose — it is a hint for a person, not a fingerprint. The desktop app adds `AgEnDDesktop/…` to its own (S-483);
+ * a web page cannot change the header of a visitor's browser, but any program can send that name, as it can send "Chrome": the label proves nothing.
+ */
 export function labelFromUserAgent(userAgent: string | undefined): string {
   if (!userAgent) return "unknown device";
   const ua = userAgent;
-  const browser = /Edg\//.test(ua) ? "Edge"
+  const browser = / AgEnDDesktop\/\d/.test(ua) ? "AgEnD Desktop"
+    : /Edg\//.test(ua) ? "Edge"
     : /OPR\/|Opera/.test(ua) ? "Opera"
       : /Firefox\//.test(ua) ? "Firefox"
         : /Chrome\/|CriOS\//.test(ua) ? "Chrome"

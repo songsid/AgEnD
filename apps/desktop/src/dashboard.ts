@@ -104,6 +104,12 @@ export async function savedSessionStatus(deps: SavedSessionDeps): Promise<number
   }
 }
 
+/**
+ * The dashboard's requests name the desktop app, so that AgEnD's notice about a new sign-in and its list of sessions say "AgEnD Desktop" and not "Chrome" (S-483;
+ * AgEnD's side is `labelFromUserAgent`). Only the dashboard's own session uses it, and that session reaches nothing but this fleet. A name, not a proof.
+ */
+export const dashboardUserAgent = (own: string): string => `${own} AgEnDDesktop/1`;
+
 const realSleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
 
 export async function openDashboard(deps: OpenDeps): Promise<OpenOutcome> {

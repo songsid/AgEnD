@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { RuntimeError, type DaemonProbe } from "../../src/daemon-runtime.js";
-import { closeDashboard, loadQuietly, openDashboard, savedSessionStatus, type OpenDeps, type PageLike } from "../../src/dashboard.js";
+import { closeDashboard, dashboardUserAgent, loadQuietly, openDashboard, savedSessionStatus, type OpenDeps, type PageLike } from "../../src/dashboard.js";
 import { Secret } from "../../src/secret.js";
 
 const ORIGIN = "http://127.0.0.1:29411";
@@ -226,4 +226,8 @@ test("a saved-session check that cannot be made is \"not known\", and says nothi
   const world = jar(PROVEN);
   world.deps.request = async () => { throw Object.assign(new Error(`ConnectionError ${COOKIE.value}`), { name: "ConnectionError" }); };
   assert.equal(await savedSessionStatus(world.deps), null);
+});
+
+test("the dashboard's requests keep Chromium's name and add the desktop app's (S-483)", () => {
+  assert.equal(dashboardUserAgent("Mozilla/5.0 (Windows NT 10.0) Chrome/148.0.0.0"), "Mozilla/5.0 (Windows NT 10.0) Chrome/148.0.0.0 AgEnDDesktop/1");
 });
