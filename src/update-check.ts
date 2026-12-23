@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { SYSTEMD_RESTART_INDETERMINATE_EXIT_CODE } from "./service-restart-selection.js";
+import { t } from "./locale.js";
 import { compareSemver, isExactVersion, isPrereleaseVersion, parseSemver } from "./update-semver.js";
 export { compareSemver, isExactVersion, isPrereleaseVersion };
 
@@ -224,16 +225,16 @@ export function reportUpdateRestart(
   output: UpdateOutput = console,
 ): "restarted" | "pending" | "failed" {
   if (status === 0) {
-    output.log("  ✓ Service restarted");
+    output.log(`  ✓ ${t("update.restart.done")}`);
     return "restarted";
   }
   if (status === SYSTEMD_RESTART_INDETERMINATE_EXIT_CODE) {
-    output.log("  … The service restart is still running; the new fleet reports when it is up (check: agend status).");
+    output.log(`  … ${t("update.restart.pending")}`);
     return "pending";
   }
 
-  output.error("\n  ✗ Auto-restart FAILED. Fleet may be stopped.");
-  output.error("  Run: agend start");
-  output.error("  Service status: agend status\n");
+  output.error(`\n  ✗ ${t("update.restart.failed")}`);
+  output.error(`  ${t("update.restart.run")}`);
+  output.error(`  ${t("update.restart.status")}\n`);
   return "failed";
 }

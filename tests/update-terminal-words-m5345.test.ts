@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { readBackLine, setLocale, t, tForLocale } from "../src/locale.js";
+import { reportUpdateRestart } from "../src/update-check.js";
 import { updateFixHint } from "../src/update-launch.js";
 import { refreshServiceDefinition } from "../src/update-hands.js";
 import { goBackWords, phase2Words, type GoBackRunResult, type Phase2Result } from "../src/update-phase2.js";
@@ -58,10 +59,20 @@ describe("M-5345: how an update or a Go back ended", () => {
 describe("M-5345: the lines in between", () => {
   it.each([
     ["update.terminal.restarting", [], "Restarting fleet...", "正在重新啟動 Fleet…"],
-    ["update.terminal.begun", ["2.5.0", "2.5.1", "u1"], "Updating AgEnD v2.5.0 → v2.5.1 (update u1)", "正在將 AgEnD 從 v2.5.0 更新到 v2.5.1（更新 u1）"],
     ["update.terminal.backBegun", ["2.5.1", "2.5.0", "g1", "u1"], "Going back from AgEnD v2.5.1 to v2.5.0 (go-back g1 of u1)", "正在將 AgEnD 從 v2.5.1 退回 v2.5.0（退回 g1，原更新 u1）"],
   ] as const)("%s", (key, args, en, zh) => {
     expect([tForLocale("en", key, ...args), tForLocale("zh-TW", key, ...args)]).toEqual([en, zh]);
+  });
+
+  it("how the restart after an update went", () => {
+    const said = (status: number | null) => { const lines: string[] = []; const outcome = reportUpdateRestart(status, { log: m => lines.push(m), error: m => lines.push(m) }); return [outcome, ...lines]; };
+    expect(said(0)).toEqual(["restarted", "  ✓ Service restarted"]);
+    expect(said(75)).toEqual(["pending", "  … The service restart is still running; the new fleet reports when it is up (check: agend status)."]);
+    expect(said(1)).toEqual(["failed", "\n  ✗ Auto-restart FAILED. Fleet may be stopped.", "  Run: agend start", "  Service status: agend status\n"]);
+    setLocale("zh-TW");
+    expect(said(0)).toEqual(["restarted", "  ✓ 已重新啟動服務"]);
+    expect(said(75)).toEqual(["pending", "  … 服務還在重新啟動，新的 Fleet 啟動後會通知你（查看狀態：agend status）。"]);
+    expect(said(1)).toEqual(["failed", "\n  ✗ 自動重新啟動失敗，Fleet 可能已停止。", "  請執行：agend start", "  查看服務狀態：agend status\n"]);
   });
 
   it("a hand-started fleet's update has no service to refresh, and says so in the person's language", () => {

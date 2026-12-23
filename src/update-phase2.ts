@@ -13,7 +13,7 @@
 import { linuxInstallRefusal } from "./linux-runtime-downgrade.js";
 import { updateRequestContextMode, type UpdateRequestContextMode } from "./update-request-context.js";
 import { unresolvedAttemptRefusal } from "./update-phase.js";
-import { t, tForLocale } from "./locale.js";
+import { readBackLine, t, tForLocale } from "./locale.js";
 import { readFleetLockRecord } from "./fleet-lock.js";
 import { plistProgramArguments } from "./plist-args.js";
 import { acquireHomeUpdateLock } from "./home-update-lock.js";
@@ -159,7 +159,8 @@ export function runTransactionUpdate(i: Phase2Input, x: Phase2Env): Phase2Result
     const opened = openAttempt(i.home, { id, kind: "update", updater: x.self, from: { name: i.target.name, version: old.version, integrity: old.integrity },
       to: { name: i.target.name, version: i.target.version, integrity: null }, extra: openingIdentity(ownership, old, oldFleet, x.date()) }, io);
     if (!opened.ok) return { ran: false, terminal: true, reason: opened.reason };   // Prism #5177: never a fall-through
-    x.log(`  ${t("update.terminal.begun", old.version, i.target.version, id)}`);
+    // The log's reader takes the version from this line (update-launch.ts), so a log keeps it in English.
+    x.log(readBackLine(`  Updating AgEnD v${old.version} → v${i.target.version} (update ${id})`, `  正在將 AgEnD 從 v${old.version} 更新到 v${i.target.version}（更新 ${id}）`));
     // 3. The hands.
     const bin = ownership.binLinks.agend;
     const mailbox = { from: { pid: x.self.pid, token: service.token }, sleep: x.host.sleep, now: x.host.now, log: x.log, io };
