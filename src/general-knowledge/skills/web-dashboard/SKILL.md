@@ -869,9 +869,9 @@ In **Needs you**, an admin can **Dismiss** a failed update. The warning clears a
 - **Update when idle** (「閒置時更新」), the main button (**Update now** first), waits until no agent is working, then updates. While it
   waits, the card names who it waits for ("Waiting for: A, B and 3 more" / 「正在等：A、B，另有 3 個」), with
   **Update now** (「立即更新」), **Pick a time** and **Cancel** (「取消」). Update now asks once, naming how many agents
-  are working; they stop for a few minutes, and some may need the person to tell them to continue afterwards. A wait
-  longer than `updates.maxIdleWait` (24 h by default) gives up and the card asks again.
-  With trial updates enabled, AgEnD also waits for background topic checks to finish while waiting for agents to become idle.
+  are working; they stop for a few minutes, and some may need telling to continue. A wait longer than
+  `updates.maxIdleWait` (24 h by default) gives up and the card asks again.
+  With trial updates on, it also waits for topic checks.
 - **Pick a time** (「選個時間」): tonight (22:00), tomorrow morning (08:00), or another day and time within 7 days
   (24-hour). At that time it still waits for idle. While scheduled: **Update now**, **Cancel**. Only a machine where
   AgEnD can update itself takes a schedule (below); elsewhere the button isn't offered.
@@ -881,9 +881,7 @@ In **Needs you**, an admin can **Dismiss** a failed update. The warning clears a
   Tonight / Not now** (「立即更新／閒置時更新／今晚／先不要」); a wait or a set time: **Update now / Cancel**, naming who
   it waits for. Update now asks once. Non-admins are told privately; the buttons stay. Web-only fleet: no chat card.
 - **`/update now`** in a chat (fleet admin) updates at once, after the machine checks. So do **Update now**, **Go back** and
-  `agend update` in a terminal: they never wait for idle agents. Working agents stop for a few minutes, and some may
-  need the person to tell them to continue afterwards. A fleet still starting, or a message being handed over, can
-  hold the start for up to 2 minutes. Bare `/update` checks and says
+  `agend update`; a starting fleet or a hand-over can hold it up to 2 minutes. Bare `/update` checks and says
   where it stands with the card (a web chat: in a dialog; on a phone the top line hides while that dialog or its
   Update now question is open and returns on close; a desktop keeps it).
   If AgEnD can't confirm the update status, try `/update` again in a moment. Progress:

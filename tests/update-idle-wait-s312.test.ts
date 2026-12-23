@@ -327,7 +327,7 @@ describe("S-312: agend update waits before any lock or attempt (M-5314: an idle 
     const waits = [...cli.matchAll(/await startManualUpdate\((true|false)\)/g)].map(m => m.index!);
     expect(waits).toHaveLength(2);
     expect(cli.indexOf("await waitForIdleFleetBeforeUpdate(true)")).toBeGreaterThan(goBack);
-    expect(cli.indexOf("await waitForIdleFleetBeforeUpdate(true)")).toBeLessThan(cli.indexOf("markUpdateInProgress(DATA_DIR, Date.now(), process.pid, { writerBound: true });"));
+    expect(cli.indexOf("await waitForIdleFleetBeforeUpdate(true)")).toBeLessThan(tx);
     expect(waits.some(i => i < goBack && goBack - i < 800)).toBe(true);
     expect(waits.some(i => i < tx && tx - i < 2500)).toBe(true);
     // F2: the update's own "in progress" mark comes after the wait, never before it.
