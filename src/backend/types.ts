@@ -906,6 +906,12 @@ export interface CliBackend {
   quitBlockedByDialog?(pane: string): boolean;
 
   /**
+   * M-5443: quitBlockedByDialog proves the agent's own background jobs were running, and an agent that was idle then is
+   * told once after the restart that they ended. Opted in per CLI, each with its own run of the real one.
+   */
+  tellsEndedBackgroundWork?(): boolean;
+
+  /**
    * #1717: true while the CLI has background work running that an
    * AgEnD-initiated silent pause must not kill. The pause flow defers that
    * cycle while this holds; explicit stop/restart still proceed (via
