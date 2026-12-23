@@ -2701,20 +2701,21 @@ export class ClaudePaneDetectors {
   }
 
   /** M-5354: when AgEnD last typed the rating question's 0 (performance.now()), and whether one was left in the box. */
-  private surveyDigitAt: number | null = null;
-  private surveyDigitLeft = false;
+  private readonly surveyDigit: { at: number | null; left: boolean } = { at: null, left: false };
   /** A new launch: nothing typed yet. */
-  protected resetSurveyDigit(): void { this.surveyDigitAt = null; this.surveyDigitLeft = false; }
+  protected resetSurveyDigit(): void { Object.assign(this.surveyDigit, { at: null, left: false }); }
 
   getRuntimeDialogs(): RuntimeDialog[] {
+    // The table is also read on no instance (M-4094): that copy then keeps its own state.
+    const survey: { at: number | null; left: boolean } = (this as ClaudePaneDetectors | null)?.surveyDigit ?? { at: null, left: false };
     return [
       {
         // M-5340 (dialog rule 3). Not blocksDelivery: a message goes in past this question, and always has.
         pattern: CLAUDE_SURVEY_TITLE,
-        isActive: pane => !this.surveyDigitLeft && claudeSurveyActive(pane),
+        isActive: pane => !survey.left && claudeSurveyActive(pane),
         keys: ["0"],
         literalKeys: true,
-        onAnswered: () => { this.surveyDigitAt = performance.now(); },
+        onAnswered: () => { survey.at = performance.now(); },
         description: "Claude session rating question — dismiss",
       },
       {
@@ -2723,10 +2724,10 @@ export class ClaudePaneDetectors {
         // still stand above a box that holds exactly that 0. One Backspace, once: no other 0 is typed in this launch, or
         // the same lines would get one again.
         pattern: CLAUDE_SURVEY_TITLE,
-        isActive: pane => this.surveyDigitAt !== null && performance.now() - this.surveyDigitAt < CLAUDE_SURVEY_LEFTOVER_MS
+        isActive: pane => survey.at !== null && performance.now() - survey.at < CLAUDE_SURVEY_LEFTOVER_MS
           && claudeSurveyLinesAbove(pane, "0") !== null,
         keys: ["BSpace"],
-        onAnswered: () => { this.surveyDigitAt = null; this.surveyDigitLeft = true; },
+        onAnswered: () => { survey.at = null; survey.left = true; },
         description: "Claude rating question's leftover 0 — remove",
       },
       {

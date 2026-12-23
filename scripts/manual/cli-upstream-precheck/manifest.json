@@ -1636,7 +1636,7 @@
      "kind": "string",
      "surface": "dialog",
      "file": "src/backend/claude-code.ts",
-     "line": 2828,
+     "line": 2829,
      "symbol": "ClaudePaneDetectors.getRuntimeDialogs.interactionKind"
     },
     {
@@ -1644,7 +1644,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/backend/claude-code.ts",
-     "line": 2960,
+     "line": 2961,
      "symbol": "ClaudePaneDetectors.getRuntimeDialogs.pattern"
     },
     {
@@ -1652,7 +1652,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/backend/claude-code.ts",
-     "line": 2960,
+     "line": 2961,
      "symbol": "ClaudePaneDetectors.getRuntimeDialogs.pattern"
     },
     {
@@ -1660,7 +1660,7 @@
      "kind": "string",
      "surface": "error",
      "file": "src/backend/claude-code.ts",
-     "line": 2998,
+     "line": 2999,
      "symbol": "ClaudeCodeBackend.getErrorPatterns"
     },
     {
@@ -1668,7 +1668,7 @@
      "kind": "string",
      "surface": "other",
      "file": "src/backend/claude-code.ts",
-     "line": 3208,
+     "line": 3209,
      "symbol": "ClaudeCodeBackend.checkOnlyAgendConnectors.code"
     },
     {
@@ -1676,7 +1676,7 @@
      "kind": "string",
      "surface": "other",
      "file": "src/backend/claude-code.ts",
-     "line": 3208,
+     "line": 3209,
      "symbol": "ClaudeCodeBackend.checkOnlyAgendConnectors.detail"
     },
     {
@@ -1684,7 +1684,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/backend/claude-code.ts",
-     "line": 3305,
+     "line": 3306,
      "symbol": "ClaudeCodeBackend.resumeMissingPattern"
     },
     {
@@ -1692,7 +1692,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/backend/claude-code.ts",
-     "line": 3305,
+     "line": 3306,
      "symbol": "ClaudeCodeBackend.resumeMissingPattern"
     },
     {
@@ -1700,7 +1700,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/backend/claude-code.ts",
-     "line": 3305,
+     "line": 3306,
      "symbol": "ClaudeCodeBackend.resumeMissingPattern"
     },
     {
