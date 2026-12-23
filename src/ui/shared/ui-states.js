@@ -10,13 +10,14 @@ function loadingStyles() {
   const link = document.createElement("link"); link.setAttribute("rel", "stylesheet"); link.setAttribute("href", assetUrl("/assets/loading.css"));
   document.head.appendChild(link);
 }
-/** Initial data only: retain populated content on refresh. Existing callers still get simple text lines. */
-export function Skeleton({ lines = 3, variant = "lines", label }) {
+/** Initial data only: retain populated content on refresh. Existing callers still get simple text lines.
+ *  `say` (M-5374): the label is on screen too. For a wait that can be long (a panel, a chat's history): pale bars alone read as a blank page. */
+export function Skeleton({ lines = 3, variant = "lines", label, say = false }) {
   loadingStyles();
   return html`<div class=${`skeleton sk-${variant}`} role="status" aria-busy="true" aria-label=${label || t("app.loading")}>
     <div aria-hidden="true">${Array.from({ length: lines }, (_, i) => variant === "rows" || variant === "cards"
       ? html`<div key=${i} class="sk-row"><div class="sk-line sk-thumb"></div><div class="sk-copy"><div class="sk-line"></div><div class="sk-line"></div></div><div class="sk-line sk-pill"></div></div>`
-      : html`<div key=${i} class="sk-line"></div>`)}</div>
+      : html`<div key=${i} class="sk-line"></div>`)}${say ? html`<p class="sk-say">${label || t("app.loading")}</p>` : null}</div>
   </div>`;
 }
 

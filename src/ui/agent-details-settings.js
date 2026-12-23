@@ -146,7 +146,8 @@ export function useAgentSettings({ name, lease, enabled, navKey }) {
       return false;
     }
     const mine = ++gen.current;
-    const next = await m.loadAll(lease);
+    let next;
+    try { next = await m.loadAll(lease); } catch { next = { error: true }; }   // a dropped connection: said below, never a wait without end
     if (!next || mine !== gen.current || !lease.current()) return;
     setMod(m);
     // A read that fails after a failed Save keeps what was read before: the forms (and the draft in them) stay.

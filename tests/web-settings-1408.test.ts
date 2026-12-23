@@ -543,10 +543,13 @@ describe("#1374 and leaks", () => {
     routes.push(r => (r.url === "/api/settings/fleet/raw" ? g.p : undefined));
     await mount(); await settle(2);
     await p.unmount();
+    const asked = [...reads()];
     g.open({ body: structuredClone(FLEET) });
     await settle(6);
     expect(p.root.childNodes.length).toBe(0);
-    expect(reads()).not.toContain("/api/settings/classic");      // the sequence stopped at the lease
+    expect(asked).toContain("/api/settings/fleet/raw");
+    expect(reads()).toEqual(asked);                              // it stopped at the lease: the second round (M-5374) never starts
+    expect(asked).not.toContain("/api/settings/provider-secrets");
   });
 });
 
