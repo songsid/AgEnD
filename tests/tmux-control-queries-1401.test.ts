@@ -513,11 +513,41 @@ describe("M-5413: the 5-second poll asks tmux one question, not two", () => {
     expect(seen).not.toHaveBeenCalled(); expect(unverified).toHaveBeenCalledTimes(1);
   });
 
-  it("tells them apart for a read by a tmux process of its own as well", () => {
-    const { manager } = opened();
-    expect(manager.windowGone(Object.assign(new Error("can't find window: @1"), { code: 1 }))).toBe(true);
-    for (const err of [Object.assign(new Error("slow"), { killed: true, signal: "SIGTERM", code: null }), Object.assign(new Error("no tmux"), { code: "ENOENT" }), new Error("?"), null])
-      expect(manager.windowGone(err)).toBe(false);
+  // tmux's own words (3.3a answers with them, exit 1 and %error alike; 3.8 holds the same), and refusals that end the same way.
+  const GONE = ["can't find window: @1", "can't find session: s", "can't find pane: %3", "no server running on /tmp/tmux-0/t"];
+  const REFUSED = ["permission denied", "parse error: command capture-pane: unknown flag -Z", "error connecting to /tmp/tmux-0/t (Permission denied)", "access not allowed", ""];
+  describe.each([["over the control connection", true], ["by a tmux process of its own", false]] as const)("asked %s", (_way, control) => {
+    const read = async (said: string) => {
+      const client = new TmuxControlClient("s"); clients.push(client); client.start();
+      const proc = processes.at(-1)!, manager = new TmuxManager("s", "@1", undefined, client);
+      if (control) proc.stdout.emit("data", Buffer.from("%begin 1 1 0\n%end 1 1 0\n"));
+      else mocks.execFile.mockImplementation((_file, _args, _options, callback) => {
+        const child = processFixture();
+        queueMicrotask(() => { child.emit("exit", 1); callback(Object.assign(new Error("Command failed"), { code: 1, killed: false, signal: null }), "", `${said}\n`); child.emit("close", 1); });
+        return child;
+      });
+      const { seen, unverified } = polling(manager, client);
+      await vi.advanceTimersByTimeAsync(5_000);
+      if (control) answer(proc, said ? `${said}\n` : "", true); else expect(mocks.execFile).toHaveBeenCalledTimes(1);
+      await tick();
+      return { seen, unverified };
+    };
+    it.each(GONE)("%s: gone, so the poll ends quietly", async said => {
+      const { seen, unverified } = await read(said);
+      expect(seen).not.toHaveBeenCalled(); expect(unverified).not.toHaveBeenCalled();
+    });
+    it.each(REFUSED)("a refusal (%s) is not a gone window: what is on screen is unconfirmed", async said => {
+      const { seen, unverified } = await read(said);
+      expect(seen).not.toHaveBeenCalled(); expect(unverified).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("reads the same words out of an ordinary failed command, and nothing out of any other failure", () => {
+    const { manager } = opened(), failed = (more: object) => Object.assign(new Error("Command failed: can't find window: @1"), more);
+    expect(manager.windowGone(failed({ code: 1, stderr: "can't find window: @1\n" }))).toBe(true);
+    for (const err of [failed({ code: 1, stderr: "permission denied\n" }), failed({ code: 1 }), failed({ code: null, killed: true, signal: "SIGTERM", stderr: "can't find window: @1\n" }),
+      failed({ code: "ENOENT" }), new Error("?"), null]) expect(manager.windowGone(err)).toBe(false);
+    expect(new TmuxManager("s", "").windowGone(null), "no window yet").toBe(true);
   });
 
   it("a pane that can't tell is asked first whether it is alive, as before", async () => {

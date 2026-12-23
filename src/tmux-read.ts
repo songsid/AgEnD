@@ -23,31 +23,38 @@ export interface TmuxReadPort {
   read(query: TmuxReadQuery, timeoutMs?: number): Promise<string>;
 }
 
+/** tmux's own words for a target that isn't there. Any other refusal (a permission, a bad command) says nothing about it. */
+const NO_SUCH_TARGET = /^(?:can't find (?:window|session|pane): |no server running on )/m;
+
 export class TmuxReadError extends Error {
   readonly code?: string | number;
-  constructor(readonly kind: "transport" | "command" | "limit" | "timeout" | "stopped", message: string, cause?: unknown) {
+  /** M-5413: tmux said that the window, its session or the server does not exist. */
+  readonly missing: boolean;
+  /** `said`: tmux's error text. It is only tested, never kept: it can quote what was asked. */
+  constructor(readonly kind: "transport" | "command" | "limit" | "timeout" | "stopped", message: string, cause?: unknown, said?: string) {
     super(message, { cause });
     const code = (cause as { code?: unknown } | null)?.code;
     if (typeof code === "string" || typeof code === "number") this.code = code;
+    this.missing = kind === "command" && said !== undefined && NO_SUCH_TARGET.test(said);
   }
 }
 
 /** Only an ordinary nonzero exit is a semantic tmux command failure. */
-function fallbackReadError(error: unknown): TmuxReadError {
+function fallbackReadError(error: unknown, stderr?: unknown): TmuxReadError {
   const detail = error as { code?: unknown; killed?: boolean; signal?: unknown } | null;
   const kind = detail?.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" ? "limit"
     : detail?.killed ? "timeout"
     : typeof detail?.code === "number" && detail.code !== 0 && !detail.signal ? "command" : "transport";
-  return new TmuxReadError(kind, "tmux fallback read failed", error);
+  const said = stderr ?? (error as { stderr?: unknown } | null)?.stderr;
+  return new TmuxReadError(kind, "tmux fallback read failed", error, said === undefined || said === null ? undefined : String(said));
 }
 
 /**
- * M-5413: whether a failed read of one window means tmux has no such window: tmux itself said so (an ordinary nonzero
- * exit). A slow, cut or refused read proves nothing about the window.
+ * M-5413: whether a failed read of one window means that it is gone: only when tmux said so in its own words. A slow, cut
+ * or refused read proves nothing about the window (Prism on #5849).
  */
 export function windowIsGone(error: unknown): boolean {
-  if (error instanceof TmuxReadError) return error.kind === "command";
-  return fallbackReadError(error).kind === "command";
+  return (error instanceof TmuxReadError ? error : fallbackReadError(error)).missing;
 }
 
 /** An empty window selector means tmux's active window, never an owned pane. */
@@ -211,14 +218,14 @@ export class TmuxReadLane {
       const args = [...(this.socket ? ["-L", this.socket] : []), ...tmuxConfArgs(), ...job.args];
       const child = measureSyncWork("tmux.spawn", () => execFile(tmuxBinary(), args, {
         timeout: Math.max(1, Math.floor(job.deadline - performance.now())), maxBuffer: TMUX_READ_MAX_BYTES, ...tmuxEnvOption(),
-      }, (error, stdout) => {
+      }, (error, stdout, stderr) => {
         // Node can invoke this callback on error before a live child exits
         // (e.g. kill EPERM). It settles the read, not physical ownership.
         callbackError = error;
         if (spawnReturned && error && job.child?.pid === undefined) release();
         if (job.done) return;
         if (!this.current(job)) this.finish(job, new TmuxReadError("timeout", "tmux read deadline expired"));
-        else this.finish(job, error ? fallbackReadError(error) : undefined, String(stdout));
+        else this.finish(job, error ? fallbackReadError(error, stderr) : undefined, String(stdout));
       }));
       job.child = child;
       spawnReturned = true;

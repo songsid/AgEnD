@@ -471,7 +471,7 @@ export class TmuxManager implements Pane {
     } catch { return false; }
   }
 
-  windowGone(error: unknown): boolean { return windowIsGone(error); }
+  windowGone(error: unknown): boolean { return !this.windowId || windowIsGone(error); }
 
   /** Enable remain-on-exit so dead panes are preserved for exit code capture. */
   async setRemainOnExit(): Promise<void> {
