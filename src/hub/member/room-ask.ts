@@ -84,6 +84,8 @@ export interface RoomAskOptions {
   /** Only a published, owner-consented mapping with the agent's current lifecycle token. */
   localExposure(id: string): RoomExposure | null;
   deliver(input: HubRepresentativeDelivery): Promise<boolean>;
+  /** M-5370: false: its process is paused, stopped or crashed (asleep ones too, while they cannot be woken). */
+  agentRunning?(agent: string): boolean;
   /** S-244: while an update barrier is up, a queued ask stays queued. */
   updateHeld?: () => boolean;
   locale?: "en" | "zh-TW";
@@ -156,6 +158,10 @@ export function verifyRoomAskJournal(db: Database.Database, options: Pick<RoomAs
     }
   }
 }
+/** How long the Hub keeps a room question open (its delivery's expires_at). */
+const ROOM_QUESTION_MS = 24 * 60 * 60_000;
+/** M-5370: an agent that owes an answer and has not run for this long is not going to give it. */
+const AGENT_GONE_MS = 10 * 60_000;
 /** Injectable until Track R's negotiated socket dispatcher and room membership checks are composed. */
 export class HubRoomAskAdapter {
   private closed = false;
@@ -422,7 +428,7 @@ export class HubRoomAskAdapter {
       await this.report({ caller: saved.local.agent, correlationId: saved.cid, text: ownerQuestionFinalText(gate.outcome), callerCurrent: () => this.current(saved) && this.usable(source) });
       return;
     }
-    this.save(id, "dispatching", saved);
+    this.save(id, "dispatching", saved); this.handOffFailed.delete(id);
     const current = () => this.usable(source) && this.admitted.get(id)?.source === source && this.current(saved) && this.provenanceReady(saved);
     try {
       if (saved.generation && source.features?.has(HUB_ROOM_CONTEXT_CAPABILITY) && !await this.ensureContext(source,saved.ask.exposureId,saved.local.agent,saved.generation)) throw new HubProtocolError("stale");
@@ -465,14 +471,15 @@ export class HubRoomAskAdapter {
       const latest = this.row(id);
       // A fence that rose during the hand-off refused the send. Nothing reached the agent: queue it again.
       if (latest?.state === "input" && !delivered && this.options.updateHeld?.()) this.save(id, "queued", this.read(latest));
-      else if (latest?.state === "input") this.save(id, delivered ? "delivered" : "held", this.read(latest));
-      else if (latest?.state === "dispatching") this.save(id, "queued", this.read(latest));
+      // M-5370: a refused hand-off is told to the Hub (the next flush), not left reading "working"; a late answer still counts.
+      else if (latest?.state === "input") { if (delivered) this.save(id, "delivered", this.read(latest)); else this.save(id, "held", this.unanswered(this.read(latest), "not-delivered")); }
+      else if (latest?.state === "dispatching") { this.save(id, "queued", this.read(latest)); if (!this.options.updateHeld?.()) this.handOffFailed.add(id); }
     } catch {
       if (this.closed) return;
       const latest = this.row(id);
       if (latest?.state === "input" && this.options.updateHeld?.()) this.save(id, "queued", this.read(latest));
-      else if (latest?.state === "input") this.save(id, "held", this.read(latest));
-      else if (latest?.state === "dispatching") this.save(id, "queued", this.read(latest));
+      else if (latest?.state === "input") this.save(id, "held", this.unanswered(this.read(latest), "not-delivered"));
+      else if (latest?.state === "dispatching") { this.save(id, "queued", this.read(latest)); if (!this.options.updateHeld?.()) this.handOffFailed.add(id); }
     } finally {
       if (this.admitted.get(id)?.source === source) this.admitted.delete(id);
     }
@@ -581,6 +588,45 @@ export class HubRoomAskAdapter {
   }
   /** M-4370: a share with a sharing policy answers only with report_result, so no react advice there (unknown counts as one). */
   private answerOnly(exposureId:string):boolean{try{return this.options.sharingAnswerOnly?.(exposureId)??false;}catch{return true;}}
+  /** M-5370: the Hub ends an unanswered question itself after a day; an older one here is history, never reported again. */
+  private open(saved:Saved):boolean{const now=(this.options.now??Date.now)();return now-(saved.admittedAt??saved.inputAt??0)<ROOM_QUESTION_MS;}
+  /** M-5370: the state in which the Hub is told that no answer is coming (a late one, where still possible, replaces it). */
+  private unanswered(saved:Saved,why:string):Saved{
+    return saved.answer||saved.owed?.phase===2?saved:{...saved,owed:{...saved.owed,lastTurn:`${why}:${saved.cid}`,phase:2,markerId:saved.owed?.markerId??randomUUID()}};
+  }
+  /**
+   * M-5370: questions no answer can come for any more are told to the Hub, or the room reads "working" for the rest of the day:
+   * - the agent left the conversation the question belongs to (its CLI started afresh, or a new conversation): report()
+   *   refuses an answer, no turn of the new one settles it, and one still queued is never handed over;
+   * - the agent has not been running for AGENT_GONE_MS (its Fleet may be starting, or waking it): with the question in its
+   *   hands, or one that could not be handed over because it does not start. Should the same conversation go on after all,
+   *   its late answer still counts. A question held for a sharing policy, its owner or an update has an end of its own.
+   */
+  private readonly goneSince=new Map<string,number>();
+  private readonly handOffFailed=new Set<string>();
+  private settleAbandoned():void{
+    for(const row of this.options.db.prepare("SELECT * FROM hub_room_asks WHERE state IN ('queued','input','delivered','held') ORDER BY rowid").all() as Row[]){
+      const id=row.message_id;
+      if(this.running.has(id))continue;
+      const saved=this.read(row),agent=saved.local.agent;
+      if(saved.answer||saved.owed?.phase===2||!this.open(saved)||!this.current(saved,false)||this.reactionSettled(saved)){this.goneSince.delete(id);continue;}
+      const now=this.options.generation?.(agent)??null,left=!!saved.generation&&now!==null&&now!==saved.generation;
+      if(!left){
+        const gone=(now===null||this.options.agentRunning?.(agent)===false)&&(row.state!=="queued"||this.handOffFailed.has(id));
+        if(!gone){this.goneSince.delete(id);continue;}
+        const at=(this.options.now??Date.now)(),since=this.goneSince.get(id)??at;this.goneSince.set(id,since);
+        if(at-since<AGENT_GONE_MS)continue;
+      }
+      this.goneSince.delete(id);this.handOffFailed.delete(id);
+      if(row.state==="queued"){this.admitted.delete(id);this.policyHeld.delete(id);this.options.endPolicyWait?.(id);}
+      this.save(id,row.state==="queued"?"held":row.state,this.unanswered(saved,left?"conversation-ended":"agent-gone"));
+    }
+  }
+  /** The questions whose "no answer" the Hub has not confirmed yet. Not tied to the conversation: it may be the one that ended. */
+  private unansweredMarkers():Array<{row:Row;saved:Saved}>{
+    return (this.options.db.prepare("SELECT * FROM hub_room_asks WHERE state IN ('input','delivered','held') ORDER BY rowid").all() as Row[]).map(row=>({row,saved:this.read(row)}))
+      .filter(({saved})=>saved.owed?.phase===2&&!!saved.owed.markerId&&!saved.owed.markerAcked&&!saved.answer&&this.open(saved)&&this.current(saved,false)&&!this.reactionSettled(saved));
+  }
   replyWarning(agent:string):string|undefined{const first=this.obligations(agent)[0];return first?this.owedText(first.saved,true):undefined;}
   async turnEnded(agent:string,generation:string,turn:string):Promise<void>{
     if(!turn||turn.length>256||this.options.generation?.(agent)!==generation)return;
@@ -601,6 +647,14 @@ export class HubRoomAskAdapter {
   private readonly reacting=new Set<string>();
   private readonly owedFlights=new Set<string>();
   private async flushOwed(link:RoomAskLink):Promise<void>{
+    this.settleAbandoned();
+    for(const {row,saved} of this.unansweredMarkers()){
+      if(this.owedFlights.has(row.message_id)||!this.usable(link)||this.options.updateHeld?.()||!link.features?.has(HUB_ROOM_ANSWER_STATUS_CAPABILITY))continue;
+      this.owedFlights.add(row.message_id);
+      try{await link.sendAnswer({messageId:saved.ask.messageId,roomId:saved.ask.roomId,exposureId:saved.ask.exposureId,answerId:saved.owed!.markerId!,text:"",notAnswered:"finished-without-answer"});}
+      catch{/* A retained marker keeps its exact identity; it never fabricates an answer. */}
+      finally{this.owedFlights.delete(row.message_id);}
+    }
     for(const {row,saved} of this.obligations()){
       if(!saved.owed||this.owedFlights.has(row.message_id)||!this.usable(link)||!this.current(saved)||this.options.updateHeld?.())continue;
       this.owedFlights.add(row.message_id);
@@ -608,10 +662,8 @@ export class HubRoomAskAdapter {
         if(saved.owed.phase===1&&!saved.owed.reminderInput&&this.options.remind){
           await this.options.remind({agent:saved.local.agent,id:row.message_id,kind:"answer-reminder",text:this.owedText(saved),stillCurrent:()=>{const now=this.row(row.message_id);return !!now&&this.current(saved)&&!this.read(now).answer&&!this.reactionSettled(this.read(now));},
             beforeInput:async()=>{const latest=this.row(row.message_id);if(!latest||!this.current(saved))return false;const now=this.read(latest);if(now.answer||this.reactionSettled(now)||!now.owed||now.owed.reminderInput)return false;this.save(latest.message_id,latest.state,{...now,owed:{...now.owed,reminderInput:true}});return true;}});
-        }else if(saved.owed.phase===2&&!saved.owed.markerAcked&&saved.owed.markerId&&link.features?.has(HUB_ROOM_ANSWER_STATUS_CAPABILITY)){
-          await link.sendAnswer({messageId:saved.ask.messageId,roomId:saved.ask.roomId,exposureId:saved.ask.exposureId,answerId:saved.owed.markerId,text:"",notAnswered:"finished-without-answer"});
         }
-      }catch{/* A retained reminder/marker keeps its exact identity; it never fabricates an answer. */}
+      }catch{/* A retained reminder keeps its exact identity; it never fabricates an answer. */}
       finally{this.owedFlights.delete(row.message_id);}
     }
   }
@@ -745,7 +797,7 @@ export class HubRoomAskAdapter {
     const row = this.options.db.prepare("SELECT * FROM hub_room_asks WHERE cid=?").get(correlationId) as Row | undefined;
     if (!row || !["input", "delivered"].includes(row.state)) return;
     const saved = this.read(row);
-    if (saved.local.agent === agent) this.save(row.message_id, "held", saved);
+    if (saved.local.agent === agent) this.save(row.message_id, "held", this.unanswered(saved, "not-delivered"));
   }
   close(): void { this.closed = true; this.link = null; this.admitted.clear(); this.policyHeld.clear();this.clockHolds.clear(); }
 }

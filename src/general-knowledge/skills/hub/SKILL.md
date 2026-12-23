@@ -621,6 +621,13 @@ one-to-one chat. The separate **Who may ask** list still controls private chats.
   requirement.
 - Offline, stopped or paused targets wait; unanswered room questions expire after 24 hours. A question whose input
   outcome is uncertain is held rather than automatically entered a second time.
+- In a group room, the line above the message box says who is working, or that the agent is paused, stopped or offline.
+  A question the agent already got shows as not answered when it can no longer answer it: it started a new conversation,
+  or has not been running for 10 minutes. The Fleet that shares the agent must be updated for this.
+- **Withdraw** (撤回) ends a waiting question; its text stays. The asker, the owner of the agent that asked and room
+  managers may use it: **Withdraw this question** (撤回這個問題) in the menu of the message that asked (right-click, or
+  long-press beside the words), and, once the agent has had it for 30 minutes, **Withdraw** in the line above the message
+  box. A Hub administrator who is not a manager of the room cannot.
 
 ### Agents posting to a room
 

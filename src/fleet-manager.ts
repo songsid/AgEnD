@@ -301,7 +301,8 @@ import { IpcClient, type InstanceClient } from "./channel/ipc-bridge.js";
 import { NativeDaemonClient } from "./native-daemon-client.js";
 import { usesChannelAddress, TOOLS } from "./channel/mcp-tools.js";
 import type { AdapterHealthSnapshot, ChannelAdapter, InboundMessage, InboundReaction, Choice, SendOpts, SentMessage, TopicPresence, StickerInfo, StickerList, StickerPreview, StickerTarget } from "./channel/types.js";
-import { ParkedNotices, PARKED_NOTICE_LEDGER_FILE } from "./parked-notices.js";
+import { ParkedNotices, PARKED_NOTICE_LEDGER_FILE, type ParkedNoticeDeps } from "./parked-notices.js";
+import { StartupRetryNotices, STARTUP_RETRY_NOTICE_LEDGER_FILE } from "./startup-retry-notices.js";
 import { formatFleetTime } from "./tz-utils.js";
 import { createAdapter } from "./channel/factory.js";
 import { SubTopicDiscord, type ChildRoute } from "./sub-topic-discord.js";
@@ -689,6 +690,8 @@ interface ReconcileOutcome {
   rejected?: string;
 }
 
+/** M-5355: a web-only fleet's Notices, as the place a notice was posted (never a connection's id: those cannot start with "@"). */
+const WEB_NOTICE_PLACE = "@web-notices";
 /** A self-restart is a whole service restart; 120s is the apply budget, not this. */
 const SELF_RESTART_DEADLINE_MS = 300_000;
 /** M-3964: how long bare `/update` waits for its fresh update check before answering from the stored one. */
@@ -4466,7 +4469,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const text = t(`hub_fleet_update.${n.state}`, n.hubName, n.requestedBy, n.version, n.currentVersion ?? "");
     const prior = store.view().items.some(i => i.hubUpdate?.requestId === n.requestId && i.hubUpdate.state === n.state);
     const notice = store.addDurable({ kind: "update", text, hubUpdate: n }); if (!notice) return false;
-    this.emitSseEvent("notice", { notice, unread: store.unread() });
+    this.emitSseEvent("notice", { notice, unread: store.unread(), rev: store.revision() });
     if (!prior && !this.webOnlyPromptPlace()) void this.postHubUpdateChat(n, text).catch(() => this.logger.warn("Hub update owner chat notice could not be posted"));
     return true;
   }
@@ -7127,7 +7130,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // And on a chat fleet always the shared web Notices — persisted, shown to every admin of the dashboard: a chat send reports a
     // dispatch, not a delivery, and may fail afterwards or never reach an admin of another connection.
     const store = this.webNoticeStore(), note = store?.add({ kind: "fleet", text: stripPlaceRefs(text) });
-    if (note && store) this.emitSseEvent("notice", { notice: note, unread: store.unread() });
+    if (note && store) this.emitSseEvent("notice", { notice: note, unread: store.unread(), rev: store.revision() });
     else this.logger.warn({ id }, "A security Notice could not be announced on the dashboard");
   }
   /** Who an authenticator action is named after in its Notice. */
@@ -11537,6 +11540,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (this.reloadPending) this.scheduleReconcile();
     void this.sweepOrphanedCancelButtons();
     void this.parkedNotices.sweep().catch(err => this.logger.warn({ err }, "Parked-dialog notice sweep failed"));
+    if (existsSync(join(this.dataDir, STARTUP_RETRY_NOTICE_LEDGER_FILE))) void this.startupRetryStore.sweep().catch(err => this.logger.warn({ err }, "Startup-retry notice sweep failed"));
   }
 
   /**
@@ -15434,6 +15438,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (!pending) return;
     clearTimeout(pending.timer);
     this.startupRetries.delete(name);
+    this.settleStartupRetryNotice(name);
     this.logger.info({ name }, "Pending automatic startup retry cancelled");
   }
 
@@ -15592,6 +15597,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   private async runStartupRetry(name: string, attempt: number): Promise<void> {
+    try { await this.attemptStartupRetry(name, attempt); }
+    finally { this.settleStartupRetryNotice(name); }
+  }
+
+  private async attemptStartupRetry(name: string, attempt: number): Promise<void> {
     this.startupRetries.delete(name);
     if (this.shuttingDown) return;
     if (this.sessionOomStopped(name)) return;
@@ -15891,16 +15901,77 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       if (!entry) return;
       const list = entry.names.join(", ");
       if (kind === "scheduled") {
-        let text = t("fleet.startup_retry_scheduled", entry.names.length, list, this.formatStormDelay(entry.delayMs));
-        const downBackends = [...new Set(entry.names.map(n => this.backendNameOf(n)))].filter(b => this.backendOutage.isActive(b));
-        if (downBackends.length) text += `\n${t("fleet.startup_retry_outage", downBackends.join(", "))}`;
-        this.notifyFleetError(text);
+        const outageOf = new Map(entry.names.map(n => [n, this.backendNameOf(n)] as const).filter(([, b]) => this.backendOutage.isActive(b)));
+        // M-5355: only the agents a retry is still coming for (a person may have stopped one within the second).
+        this.startupRetryLive.post(entry.names.filter(n => this.startupRetries.has(n) || this.startupRetriesRunning.has(n)), { delayMs: entry.delayMs, outageOf });
       } else {
         this.notifyFleetError(t("fleet.startup_retry_gave_up", entry.names.length, list));
+        for (const n of entry.names) this.settleStartupRetryNotice(n);   // that message names them now
       }
     }, FleetManager.STARTUP_RETRY_NOTICE_AGGREGATE_MS);
     timer.unref?.();
     this.startupRetryNotices.set(kind, { names: [name], delayMs, timer });
+  }
+
+  /** M-5355: `name` leaves the "failed to start, retrying" notice, unless a retry is still coming or the final "gave up" is about to say it. */
+  private settleStartupRetryNotice(name: string): void {
+    if (this.shuttingDown || this.startupRetries.has(name) || this.startupRetriesRunning.has(name)) return;
+    if (this.startupRetryNotices.get("gave_up")?.names.includes(name)) return;
+    this.startupRetryLive?.settle(name, this.daemons.has(name));
+  }
+
+  private readonly startupRetryLive = new StartupRetryNotices({
+    store: () => this.startupRetryStore,
+    text: (names, { delayMs, outageOf }) => {
+      const down = [...new Set(names.flatMap(n => outageOf.get(n) ?? []))];
+      return t("fleet.startup_retry_scheduled", names.length, names.join(", "), this.formatStormDelay(delayMs))
+        + (down.length ? `\n${t("fleet.startup_retry_outage", down.join(", "))}` : "");
+    },
+    coalesceMs: FleetManager.STARTUP_RETRY_NOTICE_AGGREGATE_MS,
+    warn: (err, message) => this.logger.warn({ err }, message),
+  });
+
+  private startupRetryNoticeStore: ParkedNotices | null = null;
+  private get startupRetryStore(): ParkedNotices {
+    if (!this.shuttingDown && this.startupRetryNoticeStore?.retired()) this.startupRetryNoticeStore = null;
+    return this.startupRetryNoticeStore ??= new ParkedNotices({
+      file: join(this.dataDir, STARTUP_RETRY_NOTICE_LEDGER_FILE),
+      logger: this.logger, label: "Startup-retry",
+      post: (_key, _place, text) => this.postStartupRetryNotice(text),
+      adapterFor: id => id === WEB_NOTICE_PLACE ? this.webNoticePlace() : this.noticeAdapter(id),
+      resolvedText: row => row.recovered ? t("fleet.startup_retry_resolved") : null,   // given up, stopped or left by the last run: never "resolved"
+      render: (row, text) => row.adapterId === WEB_NOTICE_PLACE ? stripPlaceRefs(text) : this.renderPlaces(row.adapterId, text).text,
+    });
+  }
+
+  /** Where notifyFleetError would post, handing back what is needed to change it: General (or the fleet's notice channel), or a web-only fleet's Notices. */
+  private async postStartupRetryNotice(text: string): ReturnType<ParkedNoticeDeps["post"]> {
+    if (this.webOnlyPromptPlace()) {
+      const store = this.webNoticeStore();
+      if (!store) return null;
+      const notice = store.add({ kind: "fleet", text: stripPlaceRefs(text) });
+      this.emitSseEvent("notice", { notice, unread: store.unread(), rev: store.revision() });
+      return { adapterId: WEB_NOTICE_PLACE, chatId: "notices", messageId: String(notice.id) };
+    }
+    const general = Object.values(this.fleetConfig?.instances ?? {}).find(config => config.general_topic === true);
+    if (general && isNativeExecInstance(general)) { this.notifyFleetError(text, { throttle: false }); return null; }   // a passing line on an open page: nothing is kept to take back
+    const posted = await this.postParkedNotice("", "general", text);
+    if (posted) this.logger.info({ notice: noticePreview(text) }, "Fleet notice delivered");
+    else this.logger.warn({ text: stripPlaceRefs(text) }, "Startup-retry notice could not be delivered (no adapter or no target yet)");
+    return posted;
+  }
+
+  /** The web-only fleet's Notices, edited and deleted like a chat message (ParkedNotices uses nothing else of an adapter). */
+  private webNoticePlace(): Pick<ChannelAdapter, "editMessage" | "deleteMessage"> {
+    const change = (data: (store: WebNotices) => object | null) => {
+      const store = this.webNoticeStore();
+      const event = store && data(store);
+      if (event) this.emitSseEvent("notice", { ...event, unread: store!.unread(), rev: store!.revision() });
+    };
+    return {
+      editMessage: async (_chat, id, text) => change(store => { const notice = store.reword(Number(id), text); return notice && { notice, changed: true }; }),
+      deleteMessage: async (_chat, id) => change(store => store.remove(Number(id)) ? { removed: Number(id) } : null),
+    };
   }
 
   private runnableStartupCount(fleet: FleetConfig, includeClassic: boolean): number {
@@ -26174,7 +26245,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (!store) return false;
     const known = instance !== undefined && Object.hasOwn(this.fleetConfig?.instances ?? {}, instance) ? instance : undefined;
     const notice = store.add({ kind, text: stripPlaceRefs(text), ...(known ? { instance: known } : {}), ...(card ? { card } : {}) });
-    this.emitSseEvent("notice", { notice, unread: store.unread() });
+    this.emitSseEvent("notice", { notice, unread: store.unread(), rev: store.revision() });
     return true;
   }
 
@@ -26185,7 +26256,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const known = instance !== undefined && Object.hasOwn(this.fleetConfig?.instances ?? {}, instance) ? instance : undefined;
     const notice = store?.addDurable({ kind, text: stripPlaceRefs(text), ...(known ? { instance: known } : {}) }) ?? null;
     if (!notice) return false;
-    this.emitSseEvent("notice", { notice, unread: store!.unread() });
+    this.emitSseEvent("notice", { notice, unread: store!.unread(), rev: store!.revision() });
     return true;
   }
 
@@ -26278,6 +26349,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   // ── Parked-dialog notices (#2897) ──
 
+  /** The adapter that posted a notice, by its world id; undefined when that world is gone. */
+  private noticeAdapter(adapterId: string): ChannelAdapter | undefined {
+    return this.worlds.get(adapterId)?.adapter ?? (adapterId === this.getPrimaryAdapterId() ? this.adapter ?? undefined : undefined);
+  }
+
   private parkedNoticesStore: ParkedNotices | null = null;
   private get parkedNotices(): ParkedNotices {
     if (!this.shuttingDown && this.parkedNoticesStore?.retired()) this.parkedNoticesStore = null;
@@ -26285,8 +26361,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       file: join(this.dataDir, PARKED_NOTICE_LEDGER_FILE),
       logger: this.logger,
       post: (instanceName, place, text) => this.postParkedNotice(instanceName, place, text),
-      adapterFor: adapterId => this.worlds.get(adapterId)?.adapter
-        ?? (adapterId === this.getPrimaryAdapterId() ? this.adapter ?? undefined : undefined),
+      adapterFor: adapterId => this.noticeAdapter(adapterId),
       resolvedText: () => t("fleet.dialog_parked_resolved"),
       // A ClassicBot room names places as plain text (#1990), as its post did.
       render: (row, text) => row.place === "topic" && this.classicChannels?.getChannelIdByInstance(row.instanceName) === row.chatId
@@ -36776,6 +36851,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     this.missingBinaryNotices?.clear();
     for (const pending of this.startupRetryNotices.values()) clearTimeout(pending.timer);
     this.startupRetryNotices.clear();
+    this.startupRetryLive?.dispose();
     // S-352 F12: the other two notice batches and both update timers, so nothing posts or polls after shutdown.
     for (const pending of this.unsupportedCliNotices?.values() ?? []) clearTimeout(pending.timer);
     this.unsupportedCliNotices?.clear();
@@ -36904,6 +36980,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // An unconfirmed ledger never prevents the rest of the Fleet's teardown.
     await this.parkedNoticesStore?.dispose().catch(err => {
       this.logger.warn({ err }, "Parked-dialog notice shutdown is unconfirmed; continuing fleet teardown");
+    });
+    await this.startupRetryNoticeStore?.dispose().catch(err => {
+      this.logger.warn({ err }, "Startup-retry notice shutdown is unconfirmed; continuing fleet teardown");
     });
 
     // Close IPC clients in parallel — serial close over a large fleet adds
@@ -40874,7 +40953,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       // shown here rather than in chat). null when normal, unknown or advisory.
       host_memory: this.hostMemoryIndicator(),
       // #2910 D2: a web-only fleet's newest Notice — a polling page (no SSE `notice`) reads the list again when it moves.
-      ...(this.hasWebNotices() ? { notices_newest: this.webNoticeStore()?.newest() ?? 0 } : {}),
+      // M-5355: and its change number, for one reworded or taken back.
+      ...(this.hasWebNotices() ? { notices_newest: this.webNoticeStore()?.newest() ?? 0, notices_rev: this.webNoticeStore()?.revision() ?? 0 } : {}),
       // alpha.2 (M-2300, #2997 review): agents' requests changed — the owner's page reads GET /ui/agent-proposals again.
       // M-4326: every fleet — a chat fleet's web-verified admin decides agents' requests in Needs you too.
       agent_proposals_rev: this.agentProposalsRev,
