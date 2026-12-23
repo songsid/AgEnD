@@ -29739,6 +29739,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     } else removed = removeAccountProfile(this.dataDir, this.removalRequest(backend, name, confirm, null));
     if (!removed.ok) return refused(removed);
     this.logger.info({ backend, profile, by, ...(keychainLeft ? { keychainLeft } : {}) }, "Credential profile removed from Settings → Accounts");
+    // M-5373: its keep-alive and what that asked in Needs you go with it. Never the removal's own failure.
+    try { this.signInKeepAlive?.forgetRemoved(); } catch (err) { this.logger.debug({ err: String((err as Error)?.message ?? err) }, "Keep-alive could not forget a removed account"); }
     return keychainLeft ? { ok: true, keychainLeft: true } : { ok: true };
   }
 
