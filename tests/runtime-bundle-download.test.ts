@@ -9,7 +9,7 @@ import { RUNTIME_PANE_ASSETS, PANE_NATIVE_SHA256 } from "../src/runtime-pane-ass
 import { GENERAL_KNOWLEDGE_FILES } from "../src/general-role.js";
 
 const homes: string[] = [];
-function fixture(version = "8.22.0") {
+function fixture(version = "8.23.4") {
   const root = mkdtempSync(join(tmpdir(), "agend-runtime-download-")); homes.push(root);
   const moduleDirectory = join(root,"dist"), wsDirectory = join(root,"ws"), licensePath = join(root,"LICENSE");
   mkdirSync(moduleDirectory); cpSync(dirname(createRequire(import.meta.url).resolve("ws/package.json")),wsDirectory,{recursive:true});
@@ -54,7 +54,7 @@ afterEach(()=>{
 });
 
 describe("Windows runtime download archive",()=>{
-  it.each(["8.22.0","8.22.1"])("contains a complete fixed runtime using verified ws %s, with no user data or coordinator modules",version=>{
+  it.each(["8.23.4"])("contains a complete fixed runtime using verified ws %s, with no user data or coordinator modules",version=>{
     const f=fixture(version),canary="PRIVATE_PROFILE_MUST_NOT_BE_INCLUDED";
     writeFileSync(join(f.moduleDirectory,".env"),canary);writeFileSync(join(f.moduleDirectory,"fleet-manager.js"),canary);
     mkdirSync(join(f.root,".agend-runtime"));writeFileSync(join(f.root,".agend-runtime","credentials.json"),canary);
@@ -120,7 +120,8 @@ describe("Windows runtime download archive",()=>{
     expect(()=>createRuntimeBundle(f)).toThrow(/archive size/);
   });
   it("does not package unverified dependency versions or unsafe version-derived filenames",()=>{
-    const f=fixture("99.0.0");expect(()=>createRuntimeBundle(f)).toThrow(/WebSocket version/);
-    expect(()=>createRuntimeBundle({...f,packageVersion:"1.2.3\r\nInjected"})).toThrow(/bundle version/);
+    // M-5329: an unknown version, and releases with known remote denial-of-service bugs.
+    for(const version of ["99.0.0","8.22.0","8.23.1"])expect(()=>createRuntimeBundle(fixture(version))).toThrow(/WebSocket version/);
+    const f=fixture();expect(()=>createRuntimeBundle({...f,packageVersion:"1.2.3\r\nInjected"})).toThrow(/bundle version/);
   });
 });
