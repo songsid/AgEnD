@@ -2233,7 +2233,6 @@ body.side-resizing, body.side-resizing * { cursor: col-resize !important; user-s
 /* #3066 §1: a weekly quota's measured 100% under its bar, and its notes (the fleet-only limit always). */
 .u-err { color: var(--warn); font-size: var(--fs-sm); }
 .u-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); }
-.u-refresh-all { margin: 0; text-align: end; }
 /* #1673: the usage rail beside the page on a wide screen (header-tools.js UsageRail; shown only at min-width 1200px). */
 .u-rail { width: 320px; flex-shrink: 0; display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--border); background: var(--bg); }
 .u-rail-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); padding: var(--s-3) var(--s-3) var(--s-2) var(--s-4); }

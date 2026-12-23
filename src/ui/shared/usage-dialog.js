@@ -146,7 +146,7 @@ function ReadDetails({ row, wait, reveal, notice }) {
   // #5714: a failure the server keeps quiet changes nothing until asked: a press reveals its receipt, never a passive
   // read (nor a passive 429's countdown).
   if (quiet(row) && !reveal) return null;
-  // A passive read never opens a healthy row, nor does Refresh (#5830: it says its result once, by the button). One account's
+  // A passive read never opens a healthy row, nor does Refresh (#5830: it says its result once, beside the button). One account's
   // own refresh opens that account's, for its notice's six seconds.
   const problem = row.status !== "ok" || row.stale || row.transient || row.usageSigninMismatch ||
     (!row.metrics?.length && !row.unlimited) || r.reason === "expired" ||
@@ -656,6 +656,14 @@ export function UsageBody({ owner, focus = "" }) {
     setSummary(said);
     if (said) lease.timeout(() => setSummary((now) => (now === said ? null : now)), 6_000);
   };
+  // The footer ends the scrolling list: a sentence that wraps there must not push the button just pressed out of view. Someone who
+  // scrolled away meanwhile stays where they are.
+  const foot = useRef(null);
+  useLayoutEffect(() => {
+    const el = foot.current, list = summary && el?.closest?.(".u-rail-body, .dlg-body");
+    if (!list || typeof el.scrollIntoView !== "function" || typeof el.getBoundingClientRect !== "function") return;
+    if (el.getBoundingClientRect().top < list.getBoundingClientRect().bottom) el.scrollIntoView({ block: "nearest" });
+  }, [summary]);
   const updateRow = (id, notice) => {
     setFeedback(old => new Map(old).set(id, notice));
     lease.timeout(() => setFeedback(old => {
@@ -843,8 +851,7 @@ export function UsageBody({ owner, focus = "" }) {
       ${compact ? compactGroups(providers).map((g) => html`<${CompactGroup} key=${g.base} group=${g} mode=${modes[g.base] || "expanded"} onCycle=${(m) => setGroupMode(g.base, m)}
           line=${({ p, i }) => (expanded.has(key(p)) ? card(p, i) : html`<${CompactRow} key=${key(p)} refresh=${refresh(p)} manage=${manageFor(p)} reportFor=${reportFor} p=${p} one=${(modes[g.base] || "expanded") === "compact" && g.items.length > 1} onExpand=${() => toggleOne(key(p))} />${result(p)}`)} />`)
         : providers.map((p, i) => card(p, i))}
-      ${summary ? html`<p class="note u-refresh-all" role="status">${summary.text}</p>` : null}
-      <div class="u-foot"><span class="note" title=${dateTimeText(data.fetchedAt)}>${failed ? html`${updatedAgo(data.fetchedAt)} · <span class="u-refresh-failed" role="status">${tn("usageRefreshFailed")}</span>` : data.refreshing ? html`<span class="u-refreshing">${tn("usageRefreshing")}</span>` : updatedAgo(data.fetchedAt)}</span>
+      <div class="u-foot" ref=${foot}><span class="note" title=${dateTimeText(data.fetchedAt)}><span class="u-refresh-all" role="status">${summary ? summary.text : ""}</span>${summary ? null : failed ? html`${updatedAgo(data.fetchedAt)} · <span class="u-refresh-failed" role="status">${tn("usageRefreshFailed")}</span>` : data.refreshing ? html`<span class="u-refreshing">${tn("usageRefreshing")}</span>` : updatedAgo(data.fetchedAt)}</span>
         ${byAgent() ? html`<a class="btn btn-ghost btn-sm u-by-agent" href="/ui/fleet/usage" title=${tn("usageByAgentTitle")}>${tn("usageByAgent")}</a>` : null}
         ${guestPage() ? null : html`<button type="button" class="btn btn-sm" disabled=${busy.size > 0} onClick=${() => load(true)}>${tn("usageRefresh")}</button>`}</div>`;
   }

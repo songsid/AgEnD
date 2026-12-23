@@ -1,6 +1,6 @@
 /**
  * #5830 (M-5391): Refresh in the AI usage panel opened every account's read details at once, five lines each, and closed them all six
- * seconds later. It leaves every account as it was and says once, by the button, what came of it; only an account that differs says so.
+ * seconds later. It leaves every account as it was and says once, in the footer beside the button, what came of it; only an account that differs says so.
  */
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { page, settle, type AppPage } from "./helpers/app-harness.js";
@@ -28,9 +28,9 @@ async function mount(lang: string, compact: boolean, providers: unknown[]) {
 }
 const all = (s: string) => [...pg!.root.querySelectorAll(s)] as any[];
 const refreshAll = async (providers: unknown[]) => { answer(providers); fire(all(".u-foot button").at(-1), "click"); await settle(20); };
-const shared = () => all(".u-refresh-all").map((e) => e.textContent.trim());
-/** What the accounts show, without the shared line and the footer. */
-const rows = () => { const t = pg!.root.textContent!; return t.slice(0, t.lastIndexOf(shared()[0] || all(".u-foot")[0].textContent.trim())); };
+const shared = () => all(".u-refresh-all").map((e) => e.textContent.trim()).filter(Boolean);
+/** What the accounts show, without the footer. */
+const rows = () => { const t = pg!.root.textContent!; return t.slice(0, t.lastIndexOf(all(".u-foot")[0].textContent)); };
 
 describe("#5830: Refresh leaves the accounts as they were", () => {
   for (const [lang, compact, text] of [["en", true, "Try refreshing again in 26 seconds."], ["zh-TW", true, "請在 26 秒後再重新整理。"], ["en", false, "Try refreshing again in 26 seconds."]] as const)
@@ -64,6 +64,18 @@ describe("#5830: Refresh leaves the accounts as they were", () => {
     await refreshAll([login(1), login(2, { status: "error", metrics: [], error: "Sign in again." }, { result: "failed", reason: "expired" }), login(3)]);
     expect(all(".u-read-details")).toHaveLength(1); expect(all(".u-read-details")[0].open).toBe(false);
     expect(all(".u-read-details")[0].textContent).toContain("Sign in again.");
+  });
+  it("is said in the footer's own status text, in a region that is there before it speaks (screen readers)", async () => {
+    await mount("en", true, three()); const region = all(".u-foot .note .u-refresh-all")[0];
+    expect([region.getAttribute("role"), region.textContent]).toEqual(["status", ""]); const idle = all(".u-foot .note")[0].textContent;
+    await refreshAll(three({}, wait(26)));
+    expect(all(".u-foot .note .u-refresh-all")[0]).toBe(region); expect(all(".u-foot .note")[0].textContent).toBe("Try refreshing again in 26 seconds."); expect(idle).toBe("Updated just now");
+  });
+  it("keeps the footer in view when it grows, but never pulls back someone who scrolled away", async () => {
+    await mount("en", true, three()); const foot = all(".u-foot")[0], moved = vi.fn(); let top = 90;
+    foot.closest = () => ({ getBoundingClientRect: () => ({ bottom: 100 }) }); foot.getBoundingClientRect = () => ({ top }); foot.scrollIntoView = moved;
+    await refreshAll(three({}, wait(26))); expect(moved.mock.calls).toEqual([[{ block: "nearest" }]]);
+    top = 140; await refreshAll(three({}, wait(20))); expect(shared()).toEqual(["Try refreshing again in 20 seconds."]); expect(moved).toHaveBeenCalledTimes(1);
   });
   it("the shared line goes after six seconds", async () => {
     await mount("en", true, three()); const timers = vi.spyOn(globalThis, "setTimeout");
