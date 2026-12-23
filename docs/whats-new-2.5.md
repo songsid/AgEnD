@@ -99,7 +99,7 @@ AgEnD 2.5 is about doing more in one chat while keeping your work safe. You can 
 ### Agents and CLIs
 
 - **Shorter instructions.** AgEnD's added text for Claude Code, Codex and Antigravity agents is about a third shorter, with the same rules said once each. Antigravity agents also warn in their Settings tab and at startup when their instructions pass the 24,000 bytes Antigravity reads, or when several share one working directory.
-- **Trust prompts.** Claude Code's **Trust this repository?** is answered for a folder inside a git repository; a question that would trust your home folder or every worktree still waits for you. Claude Code 2.1.353's folder trust question is recognised again. Muse Code 1.5.1's **Trust this host?** now waits for you in the agent's terminal.
+- **Trust prompts.** Claude Code's folder trust questions are answered for you, including the ones that cover a whole git repository, your home folder or every worktree. Claude Code 2.1.353's folder trust question is recognised again. Muse Code 1.5.1's **Trust this host?** now waits for you in the agent's terminal.
 - **Install / update CLI** offers Kiro CLI 3.13.0, Grok 1.0.116, Antigravity 1.6.2 (also on Windows) and OpenCode 2.6.7.
 - **OpenCode 2** tells the agent why AgEnD declined a dangerous command, and Needs you reads **Dangerous command held: review it**.
 - **Claude permission prompts and long dangerous commands.** For a Claude agent set to ask before acting, questions about files outside its folder now reach you in Needs you and in the agent's chat. A dangerous command too long for Claude Code's confirmation card is now answered No like other dangerous commands, or kept for you when AgEnD can't tell what the card is.
