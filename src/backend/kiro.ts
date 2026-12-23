@@ -2509,6 +2509,13 @@ export class KiroBackend implements CliBackend {
     };
   }
 
+  /** #906: an instance's own conversation by id, or — an older kiro-cli — whichever the folder has. */
+  launchedConversation(): "own" | "folder" | "fresh" {
+    const plan = this.activePlan;
+    return !plan || plan.skipResume || plan.mode === "fresh" ? "fresh" : plan.mode === "resume" ? "own" : "folder";
+  }
+  inputBoxHoldsText(pane: string): boolean { return readKiroComposerText(pane) !== null; }
+
   getSessionId(): string | null {
     // Kiro manages sessions internally via SQLite keyed by working directory.
     // No external session ID needed — --resume handles it automatically.

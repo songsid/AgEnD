@@ -136,7 +136,7 @@ function makeSseCtx(sseClients: Set<ServerResponse>): WebApiContext {
     getInstanceStatus: () => "stopped" as const,
     getUiStatus: () => ({ ok: true }),
     emitSseEvent: () => {},
-    startInstance: async () => {}, stopInstance: async () => {},
+    startInstance: async () => {}, stopInstanceByPerson: async () => {},
     restartSingleInstance: async () => {}, removeInstance: async () => {},
     lastInboundUser: new Map(),
     saveFleetConfig: () => {},

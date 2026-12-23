@@ -1177,8 +1177,13 @@ export class MuseBackend implements CliBackend {
     this.sharedXdgConfigHome = resolve(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"));
   }
 
+  private launchResumes = false;
+  /** The saved id is the newest session of the workspace (getSessionId), whoever made it. */
+  launchedConversation(): "folder" | "fresh" { return this.launchResumes ? "folder" : "fresh"; }
+
   buildCommand(config: CliBackendConfig): string {
     this.workingDirectory = config.workingDirectory;
+    this.launchResumes = false;
 
     // `muse` on PATH is a launcher script that checks for a new release, may
     // replace the binary underneath us, and records an update notice that the
@@ -1224,7 +1229,7 @@ export class MuseBackend implements CliBackend {
     // persisted and nothing else.
     if (!config.skipResume) {
       const sid = this.storedSessionId();
-      if (sid) cmd += ` resume ${sid}`;
+      if (sid) { cmd += ` resume ${sid}`; this.launchResumes = true; }
     }
     return cmd;
   }

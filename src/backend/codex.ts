@@ -2808,6 +2808,9 @@ export class CodexBackend extends CodexPaneDetectors implements CliBackend {
     return null;
   }
 
+  /** The thread is chosen by exact folder (planResume), not by instance. */
+  launchedConversation(): "folder" | "fresh" { return this.lastLaunchResumes ? "folder" : "fresh"; }
+
   getSessionId(): string | null {
     // The resumed thread is chosen per launch from Codex's own state DB
     // (planResume); AgEnD persists no session id of its own (#913 was reverted).

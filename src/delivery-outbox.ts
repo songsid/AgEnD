@@ -56,6 +56,8 @@ export interface DaemonDeliveryPort {
    * Optional — the concrete DeliveryOutbox already satisfies it via get().
    */
   get?(deliveryId: string): { state: OutboxState } | undefined;
+  /** M-5325: the interruption's one receipt, written before anything but the coordinator tells the agent to go on. */
+  settleInterruptedWork?(instance: string, bootId: string, reason: string): "settled" | "already" | "none";
   /** #1201: the CLI's transcript shows this attempt's delivery consumed (see DeliveryOutbox.markConsumed). */
   markConsumed?(deliveryId: string, targetBootId: string, attemptNo: number, via: ConsumedVia, evidence: string): MarkConsumedResult;
   /** M-4293: a delivered message the CLI swallowed (its sign-in had ended) and could not send again in time. */
@@ -742,6 +744,14 @@ export class DeliveryOutbox extends EventEmitter {
     return changed;
   }
   get workingRecovery(): WorkingRecoveryStore { return this.recoveryStore ??= new WorkingRecoveryStore(this.db); }
+
+  /** The agent's last request came from outside its owner (the durable pointer request context keeps for a restart). */
+  heldRequestContext(instance: string): boolean { return new RequestContextRecoveryStore(this.db, () => {}).pointer(instance) !== null; }
+
+  settleInterruptedWork(instance: string, bootId: string, reason: string): "settled" | "already" | "none" {
+    this.workingStateJournal ??= new WorkingStateJournal(this.db);
+    return this.workingRecovery.settleElsewhere(instance, bootId, reason);
+  }
 
   admitWorkingRecovery(episode: RecoveryEpisode, content: string, advisory = false): boolean {
     const inserted = this.workingRecovery.admit(episode, () => this.insertInternalNotice(episode.instance, `working-recovery:${episode.key}`, content, new Date(), undefined, WORKING_RECOVERY_KIND), advisory);

@@ -56,6 +56,8 @@ export interface InFlightTurnMarker {
   armedAt: number;
   /** Seam checkpoint at arm time; null when the store was unreadable. */
   before: TurnFingerprint | null;
+  /** M-5325: whether the turn was a Hub, guest or restricted-room request; absent: not known. */
+  origin?: "open" | "restricted";
 }
 
 export const IN_FLIGHT_TURN_FILE = "in-flight-turn.json";
@@ -151,6 +153,7 @@ function parseInFlightTurnMarker(raw: unknown): InFlightTurnMarker | null {
     cwd: m.cwd,
     armedAt: typeof m.armedAt === "number" ? m.armedAt : 0,
     before: before && typeof before === "object" ? (before as TurnFingerprint) : null,
+    ...(m.origin === "open" || m.origin === "restricted" ? { origin: m.origin } : {}),
   };
 }
 
@@ -240,9 +243,15 @@ export function decideTurnResume(input: ResumeGateInput): ResumeDecision {
   return { action: "inject", detail: "interrupted turn, CLI idle, nothing else drives it" };
 }
 
+/**
+ * M-5325 (Fable): an id AgEnD may put in a text of its own. A correlation id is any string its sender chose, so one that
+ * could read as words is never repeated there.
+ */
+export const isPlainId = (id: unknown): id is string => typeof id === "string" && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/.test(id);
+
 /** One bounded continuation tied to the original request — never a re-paste. */
 export function buildResumeContinuation(marker: InFlightTurnMarker): { text: string; meta: Record<string, string> } {
-  const ref = marker.correlationId ?? marker.messageId ?? marker.deliveryId ?? "unknown";
+  const ref = [marker.correlationId, marker.messageId, marker.deliveryId].find(isPlainId) ?? "unknown";
   const text = "[RESUME — the previous process died mid-turn. "
     + "Continue exactly this interrupted work, nothing else. "
     + `Original request: ${ref}.]`;

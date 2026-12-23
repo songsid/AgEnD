@@ -692,6 +692,9 @@ export class AntigravityBackend implements CliBackend {
     return { env: Object.entries(launch.env).map(([name, value]) => `${name}=${shellQuote(value)} `).join(""), args: launch.args.map(arg => ` ${shellQuote(arg)}`).join("") };
   }
 
+  private launchResumes = false;
+  launchedConversation(): "folder" | "fresh" { return this.launchResumes ? "folder" : "fresh"; }
+
   buildCommand(config: CliBackendConfig): string {
     // agy 1.1.17+ has no per-workspace MCP config and no --mcp-config flag. Its
     // global MCP child does inherit the CLI process environment, so MCP-mode
@@ -704,7 +707,8 @@ export class AntigravityBackend implements CliBackend {
     const profile = this.profileLaunch(config);
     let cmd = `${profile?.env ?? ""}${prefix}${this.binaryPath}${profile?.args ?? ""}`;
     if (config.skipPermissions !== false) cmd += " --dangerously-skip-permissions";
-    if (!config.skipResume) cmd += " --continue";
+    this.launchResumes = !config.skipResume;
+    if (this.launchResumes) cmd += " --continue";
     if (config.model) warnIfModelMismatch("antigravity", config.model);
     // #1811: the configured effort, where this agy takes it (1.0.x has no --effort; launch-effort.ts); else a quiet note.
     const effort = flagEffort("antigravity", config.effort, this.binaryPath);

@@ -54,6 +54,8 @@ function scrubLaunchTokens(mcp: Record<string, unknown>, instanceDir: string): v
 
 export class OpenCodeBackend implements CliBackend {
   readonly binaryName = "opencode";
+  /** The saved id is a session of this folder made after a launch: another agent of the folder may have made it. */
+  launchedConversation(): "folder" | "fresh" { return this.launchedSessionId ? "folder" : "fresh"; }
   private binaryPath: string;
   /** cwd of the last spawn — getSessionId matches OpenCode's session rows by directory. */
   private workingDirectory: string | null = null;
