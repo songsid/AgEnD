@@ -57,6 +57,7 @@ describe("the trust prompts", () => {
     const pane = codexPane(folder, root === null ? [] : [NOTE, `  ${root}`, ""]);
     for (const dialogs of [b.getStartupDialogs!(), b.getRuntimeDialogs!()]) {
       expect(live(dialogs, pane)).toMatchObject(trusted ? { keys: ["Enter"] } : { keys: [], holdOnly: true });
+      expect(dialogs.find(d => d.holdOnly && d.heldReason && d.pattern.test(pane))!.heldReason!(pane)).toMatchObject({ reason: "Folder permission needs confirmation on this execution machine" });
     }
   });
   const NOTE = "  Note: You’re in a subdirectory of a Git project. Trusting will apply to the repository root:";
@@ -108,6 +109,31 @@ describe("Muse's approvals are held, in every mode, and never answered", () => {
   });
   it("the real two-option command prompt is one request from its first frame on", () => {
     for (const step of ["staged", "prompt", "prompt-down"]) expect(museApprovalRequestIdentity(pane(`muse-1.5.1/prompts-m5301/shell-write-protected-${step}`))).toBe("echo x >> .git/config");
+  });
+  // Composed: a real frame with rows added under its header (a long memory, a long path), as a pane of any height shows it.
+  const REAL = ["net-fetch", "file-write-protected", "tool-action", "net-shell", "shell-write-protected"];
+  const frame = (name: string) => name === "memory-write" ? pane("muse-1.5.1/prompts-m5301/file-write-protected-prompt").replace("allow this file access", "allow this memory write") : pane(`muse-1.5.1/prompts-m5301/${name}-prompt`);
+  const FILL: Record<string, (i: number) => string> = {
+    text: i => `  line ${i} of the request`, "numbered text": i => `  ${1 + i % 9}. step ${i}`, separators: i => i % 5 ? "  text" : "─".repeat(50),
+    "a drawn input box": i => ["  text", "─".repeat(50), "❯ ", "─".repeat(50), "  mock-model · high · /home/u/work · Ask me"][i % 5]!,
+  };
+  const tall = (name: string, rows: number, fill = FILL.text!, wrap = 0, height = 0) => {
+    const all = frame(name).trimEnd().split("\n");
+    all.splice(all.findIndex(row => row.startsWith("Would you like")) + 1, 0, ...Array.from({ length: rows }, (_, i) => fill(i)));
+    all.splice(all.findLastIndex(row => /^[⟩ ] \d\. /.test(row)) + 1, 0, ...Array.from({ length: wrap }, (_, i) => `     wrapped ${i}`));
+    return all.slice(-height).join("\n") + "\n";
+  };
+  it.each([...REAL, "memory-write"])("%s: a request of any height is held, its header or its whole menu off the screen included", name => {
+    const dialogs = muse(true).getRuntimeDialogs();
+    for (const [kind, fill] of Object.entries(FILL)) for (const rows of [0, 5, 15, 19, 30, 80]) for (const wrap of [0, 4, 9]) for (const height of [0, 36, 24, 12]) {
+      expect([kind, rows, wrap, height, say(dialogs, tall(name, rows, fill, wrap, height))]).toEqual([kind, rows, wrap, height, "held"]);
+    }
+  });
+  it("two requests whose headers are off the screen are two requests while their text differs", () => {
+    const one = tall("file-write-protected", 80, FILL.text, 0, 24), other = tall("file-write-protected", 80, i => `  row ${i} of another`, 0, 24);
+    expect(museAskIdentity(one)).not.toBeNull();
+    expect(museAskIdentity(one)).not.toBe(museAskIdentity(other));
+    expect(museAskIdentity(one)).toBe(museAskIdentity(one.replace("⟩ 1.", "  1.").replace("  2. No", "⟩ 2. No")));
   });
   it("the captured frame before the keys work is held, as the same request as the prompt after it", () => {
     for (const version of ["1.4.24", "1.4.28", "1.5.1/live"]) {
@@ -173,7 +199,9 @@ describe("no delivered message answers a Muse approval", () => {
     return { d, sent };
   }
   const SCREENS = [...ASKS.map(ask => [ask, swapped(FRAMES[1]!, ask)] as const), ["the frame before the keys work", pane("muse-1.5.1/live/approval-untrusted-staged")] as const,
-    ...["net-fetch-prompt", "net-fetch-staged", "file-write-protected-prompt", "tool-action-prompt", "shell-write-protected-prompt"].map(name => [`real ${name}`, pane(`muse-1.5.1/prompts-m5301/${name}`)] as const)];
+    ...["net-fetch-prompt", "net-fetch-staged", "file-write-protected-prompt", "tool-action-prompt", "shell-write-protected-prompt"].map(name => [`real ${name}`, pane(`muse-1.5.1/prompts-m5301/${name}`)] as const),
+    // Its header is off the screen, and the cursor is on "don't ask again this session".
+    ["a network request 60 rows tall on a 24-row screen", pane("muse-1.5.1/prompts-m5301/net-fetch-prompt").trimEnd().replace("network access?\n", `network access?\n${"  more of the request\n".repeat(60)}`).split("\n").slice(-24).join("\n")] as const];
   it.each(SCREENS)("%s: not ready for a message, and a retry Enter is withheld", async (_what, screen) => {
     const { d, sent } = rig(screen, true);
     expect(await d.paneReadinessForDelivery("@1")).toBe("dialog");

@@ -2803,7 +2803,8 @@ export class CodexBackend extends CodexPaneDetectors implements CliBackend {
     const rootMatches = authorized !== null && (state.rootNote === "absent" ? authorized.root === authorized.cwd
       : state.rootNote === "parsed" && state.root === authorized.root);
     const authorizedMatch = state.active && state.safeChoice && authorized !== null && state.folder === authorized.cwd && rootMatches;
-    // hmsg-53600a2c: Trust is pressed whenever the cursor is on it; a hold is a layout, a row, or a press that did not take.
+    // Trust is pressed when the cursor is on it and it does not cover the home folder (e836a515); any other hold is a layout, a
+    // row, or a press that did not take. A Windows computer's pane gives its own reason (CodexPaneDetectors.trustHoldReason).
     const reason = !state.active ? "a trust layout AgEnD never answers (Folder access options, or Do you trust the files…)"
       : !state.trustCursor ? "the cursor is not on Trust and continue, or the options are not the known ones"
       : codexTrustsHome(state) ? "trust would cover the home folder, or the prompt does not show a folder AgEnD can read: a person answers"

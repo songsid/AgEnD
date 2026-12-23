@@ -1092,16 +1092,19 @@ export function readMuseCachedCatalog(stateDir?: string): ModelOption[] | null {
  * All of them are held and none is answered: their options differ, and the network one preselects "Yes, don't ask again
  * this session" (tests/fixtures/muse-1.5.1/prompts-m5301).
  */
-const MUSE_ASK = /Would you like to |Approval request · |(?:Allow|Approve) this (?:tool|command)\b|1[.)]?[ \t]+(?:Allow|Approve)\b/i;
+const MUSE_ASK = /Would you like to |Approval request · |(?:Allow|Approve) this (?:tool|command)\b|1[.)]?[ \t]+(?:Allow|Approve|Yes, proceed)\b|^[ \t]*Change approval defaults in \/permissions/im;
 const MUSE_ASK_HEADER = /^[ \t]*(?:Would you like to |Approval request · |(?:Allow|Approve) this (?:tool|command)\b)/i;
 const MUSE_ASK_OPTION = /^([ \t]*)([❯›⟩>]?)[ \t]*(\d)[.)]?[ \t]+(\S.*)$/;
-/** How far above the bottom a live prompt can start when no separator bounds it. */
-const MUSE_ASK_MAX_ROWS = 24;
+/** An approval's own menu or footer, for a prompt whose header is not on the screen. "Allow once": MUSE_HOST_TRUST_PROMPT. */
+const MUSE_ASK_FIRST = /^(?:Allow(?! once\b)|Approve|Yes, proceed)\b/i;
+const MUSE_ASK_FOOTER = /^[ \t]*Change approval defaults in \/permissions[ \t]*$/i;
 /**
- * The live approval's rows, header to last option, or null. Live means it owns the input: either it replaces the input
- * box (every captured approval does), or it sits directly on top of the box, as muse's question dialog does. In the
- * second place a reply can quote one, so there it must look drawn, not quoted: header and cursor in the first column
- * (muse indents a reply's rows, transcript-quote / transcript-fence) and nothing but its footer before the box.
+ * The live approval's rows, header to last option, or null. A request can be any height (a memory's text, a long path), so
+ * its header may be far above the menu or scrolled off the screen: the menu at the bottom is what the next Enter answers.
+ * Live means it owns the input: either it replaces the input box (every captured approval does), or it sits directly on
+ * top of the box, as muse's question dialog does. In the second place a reply can quote one, so there it must look drawn,
+ * not quoted: header and cursor in the first column (muse indents a reply's rows, transcript-quote / transcript-fence)
+ * and nothing but its footer before the box.
  */
 function museAskBlock(pane: string): string[] | null {
   const screen = stripSgr(pane).replace(/\r/g, "").split("\n");
@@ -1111,21 +1114,24 @@ function museAskBlock(pane: string): string[] | null {
   let end = box ? box.top : museBottomSeparator(screen);
   if (end < 0) end = screen.length;
   const rows = box ? box.rows : screen;
-  let start = Math.max(0, end - MUSE_ASK_MAX_ROWS);
-  for (let i = end - 1; i >= start; i--) if (MUSE_SEPARATOR.test(rows[i]!)) { start = i + 1; break; }
+  let start = 0;
+  for (let i = end - 1; i >= 0; i--) if (MUSE_SEPARATOR.test(rows[i]!)) { start = i + 1; break; }
   const block = rows.slice(start, end).filter(row => row.trim());
   const options = block.map(row => MUSE_ASK_OPTION.exec(row));
   const first = options.map(option => option?.[3]).lastIndexOf("1");
   const last = options.map(option => option !== null).lastIndexOf(true);
-  // Below the menu there is only its footer (and, without a box to end it, a wrapped last option).
-  if (first < 0 || last <= first || block.length - 1 - last > (box ? 2 : 4)) return null;
+  // Where the input box would be, an approval's own last row is enough: its options can wrap until none is on the screen.
+  const footed = !box && MUSE_ASK_FOOTER.test(block.at(-1) ?? "");
+  if (!footed && (first < 0 || last <= first)) return null;
   const head = block.slice(0, first).map(row => MUSE_ASK_HEADER.test(row)).lastIndexOf(true);
   if (box) {
+    if (block.length - 1 - last > 2) return null;   // only the footer is between the menu and the box
     const menu = options.slice(first, last + 1), cursors = menu.filter(option => option?.[2]);
     if (head < 0 || /^[ \t]/.test(block[head]!) || menu.includes(null)) return null;
     if (cursors.length !== 1 || cursors[0]![1] !== "") return null;
-  } else if (head < 0 && !/^(?:Allow(?! once\b)|Approve)\b/i.test(options[first]![4]!)) return null;   // "Allow once": MUSE_HOST_TRUST_PROMPT
-  return block.slice(head < 0 ? first : head, last + 1);
+  } else if (head < 0 && !footed && !MUSE_ASK_FIRST.test(options[first]![4]!)) return null;
+  // Without its header, all that is left of the request tells it from the next one.
+  return block.slice(Math.max(head, 0), last < 0 ? undefined : last + 1);
 }
 export function museAskActive(pane: string): boolean { return museAskBlock(pane) !== null; }
 /** Which request: its words and options, never the cursor or the footer ("keys active in a moment"). */
