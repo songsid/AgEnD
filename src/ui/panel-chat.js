@@ -2038,7 +2038,7 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
     if (!guest && !files.length && isUpdateLine(value)) { setValue(""); void openUpdateCard(); return; }
     if (sendingBlocked) return;
     if (!attachmentsSupported && files.length) { toast(t("chat.runtimeNoAttachments"),false); return; }
-    if (!commandsSupported && parseCommandLine(value)) { toast(t("chat.runtimeNoCommands"),false); return; }
+    if (!commandsSupported && parseCommandLine(value)) { toast(t(inst?.runtime === "windows" && inst.native_adapter !== "pane" ? "chat.runtimeNoCommandsPerMessage" : "chat.runtimeNoCommands"),false); return; }
     if (pick) {
       if (value === `/${pick.name}` && !needsArgument(pick.name)) runLine({ command: pick.name, args: "" });
       else complete(pick);

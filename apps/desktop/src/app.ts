@@ -30,7 +30,7 @@ import { readChoice, setupView, writeChoice, type InstallWhere, type PcFacts, ty
 import { inspectPc } from "./pc-facts.js";
 import type { ShellConfig } from "./config.js";
 import { DaemonController, type ControllerOptions } from "./controller.js";
-import { closeDashboard, openDashboard, savedSessionStatus } from "./dashboard.js";
+import { closeDashboard, dashboardUserAgent, openDashboard, savedSessionStatus } from "./dashboard.js";
 import type { AgentBrowserFact, DaemonRuntime } from "./daemon-runtime.js";
 import { guardDashboard, guardEveryContents, guardShellPage, lockDashboardSession } from "./hardening.js";
 import { LocalRuntime } from "./local-runtime.js";
@@ -214,6 +214,7 @@ export async function startShell(app: App, options: ShellOptions): Promise<Runni
 
   const dashboardSession = session.fromPartition(dashboardPartition(runtime.label, origin));
   await lockDashboardSession(dashboardSession, origin);
+  dashboardSession.setUserAgent(dashboardUserAgent(dashboardSession.getUserAgent()));
   const dashboardView = new WebContentsView({
     webPreferences: {
       session: dashboardSession,

@@ -489,6 +489,12 @@ async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknow
   } catch { return null; }
 }
 
+/** What a sign-in is called in notices and lists. The desktop app's own name only for a direct request from this computer: no link, no proxy (S-483). */
+function requestLabel(req: IncomingMessage): string {
+  const userAgent = req.headers["user-agent"];
+  return labelFromUserAgent(typeof userAgent === "string" ? userAgent : undefined,
+    !gatewayRequestContext(req) && classifyWebPeer(req) === "loopback" && !passedThroughProxy(req));
+}
 /**
  * S-444: whether a request carries any mark of having passed through a proxy. Wider than the shared list in
  * classifyWebPeer, which names six headers: here every `X-Forwarded-*` counts (a proxy that sets only
@@ -638,7 +644,7 @@ export function handleAuthRequest(
       for (const previous of readSessionCookies(gateReq, token)) {
         if (sessions.authenticate(previous, tokenEpoch(token), { touch: false, surface: gateway?.surface ?? "local", exposureId: gateway?.exposureId })) sessions.revokeById(previous);
       }
-      const label = labelFromUserAgent(typeof req.headers["user-agent"] === "string" ? req.headers["user-agent"] : undefined);
+      const label = requestLabel(req);
       const { sessionId, record } = sessions.create({ tier: "admin", surface: gateway?.surface ?? "local", label, tokenEpoch: tokenEpoch(token), exposureId: gateway?.exposureId,
         ...(result.session.owner ? { owner: result.session.owner } : {}), ...(result.session.remote ? { remote: result.session.remote } : { via: "totp" as const }) });
       // The session must be the kind that was asked for (the store drops a flag it does not allow), or there is none.
@@ -682,7 +688,6 @@ export function handleAuthRequest(
     const secure = isSecureRequest(gateReq), epoch = tokenEpoch(token);
     const held = readDeviceLoginCookie(typeof req.headers.cookie === "string" ? req.headers.cookie : undefined, token);
     const gone = clearDeviceLoginCookie(secure, token);
-    const userAgent = typeof req.headers["user-agent"] === "string" ? req.headers["user-agent"] : undefined;
     void readJsonBody(req).then(body => {
       if (!body) { json(res, 400, { error: "expected a JSON object" }); return; }
       // …and again now the body is in: the switch may have gone off, or the fleet changed, while it arrived.
@@ -697,7 +702,7 @@ export function handleAuthRequest(
         // machine every device is one address and shares one allowance.
         const address = (req.socket?.remoteAddress ?? "unknown").replace(/^::ffff:/i, "").slice(0, 64);
         const peer = classifyWebPeer(req) === "loopback" ? "host" as const : "network" as const;
-        const made = logins.create({ epoch, peerKey: peerKeyOf(req.socket?.remoteAddress ?? "unknown"), label: labelFromUserAgent(userAgent), peer, address, ...(held ? { replaces: held } : {}) });
+        const made = logins.create({ epoch, peerKey: peerKeyOf(req.socket?.remoteAddress ?? "unknown"), label: requestLabel(req), peer, address, ...(held ? { replaces: held } : {}) });
         if (made.kind === "limited") {
           ctx.logger.warn({ address }, "Device sign-in code requests limited");
           json(res, 429, { error: "limited", retryAfterMs: made.retryAfterMs }, { "Retry-After": String(Math.ceil(made.retryAfterMs / 1000)), ...(held ? { "Set-Cookie": gone } : {}) });
@@ -788,7 +793,7 @@ export function handleAuthRequest(
       for (const previous of readSessionCookies(gateReq, token)) {
         if (sessions.authenticate(previous, tokenEpoch(token), { touch: false, surface: gateway?.surface, exposureId: gateway?.exposureId })) sessions.revokeById(previous);
       }
-      const label = labelFromUserAgent(typeof req.headers["user-agent"] === "string" ? req.headers["user-agent"] : undefined);
+      const label = requestLabel(req);
       // #1827: the session is bound to the account the code was sent to privately (agents recognise them by its id on
       // the web) — recognition only; no recipient (an `agend web` code): the operator, as before.
       const account = result.recipient;
@@ -875,7 +880,7 @@ export function handleAuthRequest(
     if (!isJsonRequest(req)) { json(res, 415, { error: "expected application/json" }); return true; }
     if (!device || !ctx.requestReturningCode) { json(res, 401, { error: CODE_REQUEST_REFUSED_MESSAGE }); return true; }
     const gateway = gatewayRequestContext(req);
-    const label = labelFromUserAgent(typeof req.headers["user-agent"] === "string" ? req.headers["user-agent"] : undefined);
+    const label = requestLabel(req);
     void readJsonBody(req).then(async () => {
       if (!isWebRequestCurrent(req)) { json(res, 503, { error: CODE_REQUEST_REFUSED_MESSAGE }); return; }
       const outcome = await ctx.requestReturningCode!(device, { surface: gateway?.surface ?? "local", exposureId: gateway?.exposureId, label });

@@ -302,6 +302,11 @@ describe("M-4936 guest sidebar & shell drift fixes (D1, D2, D3, D4, D5, D6, D10)
 
     // Admin compatibility: explicit context_pct: null still prints Context: Unavailable
     expect(navMod.instanceTooltip({ name: "adm", status: "running", backend: "codex", model: "gpt-6.3", context_pct: null })).toContain("Context: Unavailable");
+    // S-482: a Windows agent that runs once per message has no open CLI to report a share; a persistent one, and a share that is known, read as before.
+    const windows = { name: "win", status: "running", backend: "claude-code", runtime: "windows", context_pct: null };
+    expect(navMod.instanceTooltip(windows)).toContain("Context: not shown, because this agent runs once per message");
+    expect(navMod.instanceTooltip({ ...windows, native_adapter: "pane" })).toContain("Context: Unavailable");
+    expect(navMod.instanceTooltip({ ...windows, context_pct: 12 })).toContain("Context: 12%");
   });
 
   it("D1 (detailed): sidebar shows .av-cli & context % when backend present, omits .av-cli when backend absent", async () => {
