@@ -903,7 +903,8 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
             const rawSockets = new Set<Socket>();
             server.on("session", session => { h2Sessions.add(session); session.once("close", () => h2Sessions.delete(session)); });
             server.on("connection", socket => { rawSockets.add(socket); socket.once("close", () => rawSockets.delete(socket)); });
-            const retiredRuntime = new WebSocketServer({ noServer: true, clientTracking: false });
+            // It only says goodbye: a retired runtime's hello is far below this limit.
+            const retiredRuntime = new WebSocketServer({ noServer: true, clientTracking: false, maxPayload: 4096, perMessageDeflate: false });
             (server as unknown as { on(event: "upgrade", fn: (req: IncomingMessage, socket: Duplex, head: Buffer) => void): void }).on("upgrade", (req, socket, head) => {
               let path: string;
               try { path = new URL(req.url ?? "/", settings.webOrigin).pathname; }
