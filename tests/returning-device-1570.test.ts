@@ -386,6 +386,15 @@ describe("M-5444: a chat copy turned off stays off in that browser, whoever sign
     h.s.revokeWebSessions(); await visit(h, b); expect(await choice(h, b)).toEqual(OFF); expect(await choice(h, b, true)).toMatchObject(ON); await visit(h, b); expect(await choice(h, b)).toEqual(ON);
     const elsewhere: Browser = new Map(); await choice(h, b, false); await visit(h, elsewhere); expect(await choice(h, elsewhere)).toEqual(ON);
   });
+  it("probe (the leader, #5881): off here, a guest signs in on this browser, that guest's devices are revoked: still off for the admin, and the guest's cookie proves nothing any more", async () => {
+    for (const revoke of ["none", "that guest's", "every guest's", "guests turned off"] as const) {
+      const h = rig(), b: Browser = new Map(); await visit(h, b); expect(await choice(h, b, false), revoke).toEqual(OFF); const [name] = [...b.keys()].filter((n) => n.startsWith("agend_device_"));
+      const guest = h.s.rememberGuestDevice({ adapterId: "owner", userId: "alice" }, { surface: "local", label: "Firefox" })!; b.set(name!, guest); expect(h.s.verifyReturningDevice(guest), revoke).toMatchObject({ tier: "guest" });
+      if (revoke === "that guest's") h.s.returningDevices.revokeGuest({ adapterId: "owner", userId: "alice" }); if (revoke === "every guest's") h.s.returningDevices.revokeGuest(); if (revoke === "guests turned off") h.s.enforceGuestSwitch();
+      if (revoke !== "none") expect(h.s.verifyReturningDevice(b.get(name!)), revoke).toBeNull();
+      expect(await choice(h, b), `${revoke}, before signing in again`).toEqual(OFF); await visit(h, b); expect(await choice(h, b), `${revoke}, after`).toEqual(OFF);
+    }
+  });
   it("after the web token was rotated too", async () => {
     const h = rig(), b: Browser = new Map(); await visit(h, b); await choice(h, b, false); rotateWebToken(h.dir); await vi.advanceTimersByTimeAsync(5_000); await visit(h, b); expect(await choice(h, b)).toEqual(OFF);
   });
