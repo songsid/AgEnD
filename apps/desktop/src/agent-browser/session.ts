@@ -14,7 +14,7 @@
  */
 import { spawn as nodeSpawn, type ChildProcess } from "node:child_process";
 import { appendFileSync, chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join, normalize } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { agentProfileDir, type BrowserChoice, type HostFacts } from "./browser-path.js";
 import type { FilterOptions } from "./cdp-filter.js";
@@ -29,6 +29,8 @@ export interface SessionOptions {
   agent: string;
   /** `<shell data>/agent-browsers`: each agent gets `<agent>/profile` and `<agent>/playwright-mcp.json` in it. */
   dataDir: string;
+  /** S-467: `<AgEnD home>/agent-browsers`. When named, the config file is written to `<linkDir>/<agent>/` instead of beside the profile. */
+  linkDir?: string;
   browser: BrowserChoice;
   host: Pick<HostFacts, "platform" | "env" | "homedir">;
   /**
@@ -186,6 +188,12 @@ async function shutDown(parts: Parts): Promise<void> {
   await step(removeConfig);
 }
 
+/** The folder for the agents' config files in AgEnD's home: absolute and normalised, like the data folder. */
+function checkedLinkDir(dir: string): string {
+  if (!isAbsolute(dir) || normalize(dir) !== dir) throw new Error("the data folder must be an absolute, normalised path");
+  return dir;
+}
+
 export class AgentBrowserSession {
   readonly agent: string;
   /** The Playwright MCP config file for this agent, mode 0600. Its path is all the agent's MCP entry names. */
@@ -198,12 +206,14 @@ export class AgentBrowserSession {
   readonly #forward: ForwardProxy | null;
   readonly #graceMs: number;
   readonly #ownConfig: FileIdentity | null;
+  readonly #agentDir: string;
   #stopped: Promise<void> | null = null;
   #onEnd: () => void = () => { /* nobody listens yet */ };
 
-  private constructor(agent: string, configPath: string, ownConfig: FileIdentity | null, profileDir: string, browser: SpawnedBrowser, pipe: CdpPipe, proxy: CdpProxy, forward: ForwardProxy | null, graceMs: number) {
+  private constructor(agent: string, configPath: string, agentDir: string, ownConfig: FileIdentity | null, profileDir: string, browser: SpawnedBrowser, pipe: CdpPipe, proxy: CdpProxy, forward: ForwardProxy | null, graceMs: number) {
     this.agent = agent;
     this.configPath = configPath;
+    this.#agentDir = agentDir;
     this.#ownConfig = ownConfig;
     this.profileDir = profileDir;
     this.port = proxy.port;
@@ -224,7 +234,12 @@ export class AgentBrowserSession {
   static async start(options: SessionOptions): Promise<AgentBrowserSession> {
     const profileDir = agentProfileDir(options.dataDir, options.agent, options.host);
     const agentDir = dirname(profileDir);
-    const configPath = join(agentDir, CONFIG_FILE);
+    // Where the config file goes. By default beside the profile. With `linkDir` (S-467) into a folder of AgEnD's own
+    // home, `<linkDir>/<agent>/`, where AgEnD looks for it when a message for this agent is about to run. The
+    // profile, the browser's log and the door's log stay with the app either way.
+    const configDir = options.linkDir === undefined ? agentDir : join(checkedLinkDir(options.linkDir), options.agent);
+    const configPath = join(configDir, CONFIG_FILE);
+    if (configDir !== agentDir) { mkdirSync(configDir, { recursive: true, mode: 0o700 }); chmodSync(configDir, 0o700); }
     mkdirSync(profileDir, { recursive: true, mode: 0o700 });
     for (const dir of [options.dataDir, agentDir, profileDir]) chmodSync(dir, 0o700);
     rmSync(configPath, { force: true });          // a leftover of a run that did not end cleanly: its secret is dead
@@ -266,7 +281,7 @@ export class AgentBrowserSession {
       await shutDown({ configPath, ownConfig, proxy, pipe, browser, forward, graceMs });
       throw err;
     }
-    const session = new AgentBrowserSession(options.agent, configPath, ownConfig, profileDir, browser, pipe, proxy, forward, graceMs);
+    const session = new AgentBrowserSession(options.agent, configPath, agentDir, ownConfig, profileDir, browser, pipe, proxy, forward, graceMs);
     onPipeLost = () => { void session.stop(); };
     // Lost between the look above and now.
     if (lostEarly || pipe.closed) void session.stop();
@@ -275,7 +290,7 @@ export class AgentBrowserSession {
 
   /** Where the door writes down what it refuses. */
   get doorLogPath(): string {
-    return join(dirname(this.configPath), DOOR_LOG);
+    return join(this.#agentDir, DOOR_LOG);
   }
 
   /** The most deeply nested command the door has passed on: its name and depth. */

@@ -15,6 +15,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
+import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BrowserWindow, Menu, WebContentsView, clipboard, dialog, ipcMain, protocol, session, shell, utilityProcess, type App, type IpcMainInvokeEvent } from "electron";
@@ -151,13 +152,26 @@ async function askToStop(window: BrowserWindow, strings: Strings): Promise<boole
   return response === 0;
 }
 
+/** The variable AgEnD reads (its src/agent-browser-link.ts): the absolute path of Playwright MCP's `cli.js`. */
+const AGENT_BROWSER_MCP_CLI_ENV = "AGEND_AGENT_BROWSER_MCP_CLI";
+/** Playwright MCP as this app carries it, or null when it is not installed with the app. */
+function playwrightMcpCli(): string | null {
+  try {
+    const cli = join(dirname(createRequire(import.meta.url).resolve("@playwright/mcp/package.json")), "cli.js");
+    return existsSync(cli) ? cli : null;
+  } catch { return null; }
+}
+
 /** Call once, after `app.whenReady()`. */
 export async function startShell(app: App, options: ShellOptions): Promise<RunningShell> {
   const strings = stringsFor(options.locale);
   // Where the first page comes before any fleet (Windows), a fleet.yaml that cannot be used must not keep that page
   // from showing: the runtime then says so on every look, and the person can still choose WSL. Elsewhere it stops the start.
   const firstPageComesFirst = options.setup?.required ?? process.platform === "win32";
-  const local = new LocalRuntime(options.config.runtime, process.env, options.logDir, undefined, firstPageComesFirst ? "report" : "throw");
+  // S-467: an AgEnD this app starts is told where Playwright MCP is, so that it can give an agent whose browser is on
+  // the browser's tools. The program an agent's CLI runs is named here, by the app, and never by a file in a folder.
+  const browserTools = options.config.agentBrowser?.enabled !== false ? playwrightMcpCli() : null;
+  const local = new LocalRuntime(options.config.runtime, process.env, options.logDir, undefined, firstPageComesFirst ? "report" : "throw", browserTools === null ? {} : { [AGENT_BROWSER_MCP_CLI_ENV]: browserTools });
   const runtime = options.wrapRuntime ? options.wrapRuntime(local) : local;
   const origin = runtime.origin;
   const controller = new DaemonController(runtime, options.controller);
@@ -230,9 +244,13 @@ export async function startShell(app: App, options: ShellOptions): Promise<Runni
 
   // ── The agents' browsers. All off when the shell starts; each On is a person's click in the shell's own page. ──
   // No browser is on when the app starts. A config file that is there was left by a run that ended hard.
+  // Each agent's config file is written into AgEnD's own home, where AgEnD looks for it at each message (S-467).
+  const browserLinkDir = join(options.config.runtime.agendHome, "agent-browsers");
   removeLeftoverConfigs(join(options.dataDir, "agent-browsers"));
+  removeLeftoverConfigs(browserLinkDir);
   const browsers = new AgentBrowsers({
     dataDir: join(options.dataDir, "agent-browsers"),
+    linkDir: browserLinkDir,
     browser: chooseBrowser({ platform: process.platform, env: process.env, homedir: homedir(), exists: existsSync }, options.config.agentBrowser?.chromium),
     startHelper: startBrowserHelper,
   });

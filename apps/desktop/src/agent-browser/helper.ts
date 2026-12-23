@@ -20,6 +20,8 @@ export interface StartMessage {
   type: "start";
   agent: string;
   dataDir: string;
+  /** S-467: where the config file goes instead, in AgEnD's home. */
+  linkDir?: string;
   browser: BrowserChoice;
   guardPrivate?: FilterOptions;
 }
@@ -60,7 +62,7 @@ function channel(): Channel {
 
 function isStart(message: unknown): message is StartMessage {
   const fields = message as Partial<StartMessage> | null;
-  return typeof fields === "object" && fields !== null && fields.type === "start" && typeof fields.agent === "string" && typeof fields.dataDir === "string"
+  return typeof fields === "object" && fields !== null && fields.type === "start" && typeof fields.agent === "string" && typeof fields.dataDir === "string" && (fields.linkDir === undefined || typeof fields.linkDir === "string")
     && typeof fields.browser === "object" && fields.browser !== null && typeof fields.browser.path === "string" && (fields.browser.kind === "chrome" || fields.browser.kind === "chromium");
 }
 
@@ -89,6 +91,7 @@ export function runHelper(): void {
     AgentBrowserSession.start({
       agent: message.agent,
       dataDir: message.dataDir,
+      ...(message.linkDir === undefined ? {} : { linkDir: message.linkDir }),
       browser: message.browser,
       host: { platform: process.platform, env: process.env, homedir: homedir() },
       ...(message.guardPrivate === undefined ? {} : { guardPrivate: message.guardPrivate }),

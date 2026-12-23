@@ -493,3 +493,16 @@ test("a start or a stop that is no longer wanted when its moment comes runs noth
   await runtimeWith(plain).start();
   assert.equal(plain.seen.spawns.length, 1);
 });
+
+test("S-467: what the app itself tells the AgEnD it starts is set whatever the settings' environment holds, and never replaces AGEND_HOME", async () => {
+  const cli = "/opt/app/node_modules/@playwright/mcp/cli.js";
+  // The settings name an environment, and name the same variable otherwise: the app's own value counts.
+  const named = harness();
+  const withSettings = new LocalRuntime({ ...CONFIG, env: { ...CONFIG.env, AGEND_AGENT_BROWSER_MCP_CLI: "/somewhere/else/cli.js" } }, { PATH: "/shell/bin" }, "/shell/logs", named.deps, "throw", { AGEND_AGENT_BROWSER_MCP_CLI: cli, AGEND_HOME: "/not/this" });
+  await withSettings.start();
+  assert.deepEqual(named.seen.spawns[0]!.env, { PATH: "/usr/bin", HOME: "/scratch/hm", AGEND_AGENT_BROWSER_MCP_CLI: cli, AGEND_HOME: HOME });
+  // Nothing to tell: the environment is what it was.
+  const plain = harness();
+  await runtimeWith(plain).start();
+  assert.deepEqual(plain.seen.spawns[0]!.env, { PATH: "/usr/bin", HOME: "/scratch/hm", AGEND_HOME: HOME });
+});

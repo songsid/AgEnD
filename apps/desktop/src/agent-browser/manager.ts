@@ -34,6 +34,8 @@ export interface HelperHandle {
 export interface ManagerOptions {
   /** `<shell data>/agent-browsers`. */
   dataDir: string;
+  /** S-467: `<AgEnD home>/agent-browsers`, where each agent's config file is written so that AgEnD finds it. Not named: beside the profile, as before. */
+  linkDir?: string;
   /** The browser to start, or null when this computer has none: then nothing can be turned on, and the reason is shown. */
   browser: BrowserChoice | null;
   startHelper: () => HelperHandle;
@@ -139,7 +141,7 @@ export class AgentBrowsers {
       this.#set(agent, entry, "failed", "The browser did not start in time");
       helper.kill();
     }, this.#options.startTimeoutMs ?? 30_000);
-    helper.send({ type: "start", agent, dataDir: this.#options.dataDir, browser, ...(this.#options.guardPrivate === undefined ? {} : { guardPrivate: this.#options.guardPrivate }) });
+    helper.send({ type: "start", agent, dataDir: this.#options.dataDir, ...(this.#options.linkDir === undefined ? {} : { linkDir: this.#options.linkDir }), browser, ...(this.#options.guardPrivate === undefined ? {} : { guardPrivate: this.#options.guardPrivate }) });
   }
 
   /** Off, for one agent: its browser closes, its door closes, its secret is deleted. */

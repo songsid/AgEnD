@@ -342,3 +342,32 @@ test("a session removes only the config file it wrote itself: a file someone els
     await other.last().spawned.exited;
   });
 });
+
+test("S-467: with a folder of AgEnD's home named, the config file goes there under the agent's name; the profile and the logs stay with the app", async () => {
+  await withSession(async dataDir => {
+    const linkDir = join(dataDir, "..", "agend-home", "agent-browsers");
+    const fake = fakeBrowser();
+    const session = await AgentBrowserSession.start({ agent: "scout", dataDir, linkDir, browser: chrome, host, spawn: fake.spawn, quitGraceMs: 60 });
+    assert.equal(session.configPath, join(linkDir, "scout", CONFIG_FILE));
+    assert.deepEqual(readdirSync(join(linkDir, "scout")), [CONFIG_FILE], "only that file is in AgEnD's home");
+    assert.equal(statSync(session.configPath).mode & 0o777, 0o600);
+    assert.equal(statSync(join(linkDir, "scout")).mode & 0o777, 0o700);
+    // Exactly the two things AgEnD accepts in that file, and nothing more.
+    const written = JSON.parse(readFileSync(session.configPath, "utf-8")) as { browser: Record<string, unknown> };
+    assert.deepEqual([Object.keys(written), Object.keys(written.browser), Object.keys(written.browser.cdpHeaders as object)], [["browser"], ["cdpEndpoint", "cdpHeaders"], ["Authorization"]]);
+    assert.match(String(written.browser.cdpEndpoint), /^ws:\/\/127\.0\.0\.1:[0-9]+\/[0-9a-f]{32}$/);
+    assert.match(String((written.browser.cdpHeaders as { Authorization: string }).Authorization), /^Bearer [A-Za-z0-9_-]{43}$/);
+    // With the app: the profile, the browser's log and the door's log. No config file there.
+    assert.equal(session.profileDir, join(dataDir, "scout", "profile"));
+    assert.equal(session.doorLogPath, join(dataDir, "scout", "door.log"));
+    assert.deepEqual(readdirSync(join(dataDir, "scout")).sort(), ["door.log", "profile"]);
+    await session.stop();
+    assert.equal(existsSync(session.configPath), false, "Off removes it from AgEnD's home");
+    // A leftover there is cleared like one beside the profile.
+    writeFileSync(join(linkDir, "scout", CONFIG_FILE), "left by a run that ended hard");
+    assert.deepEqual(removeLeftoverConfigs(linkDir), ["scout"]);
+    assert.equal(existsSync(join(linkDir, "scout", CONFIG_FILE)), false);
+    // A folder that is not absolute and normalised is refused before anything is written.
+    await assert.rejects(AgentBrowserSession.start({ agent: "scout", dataDir, linkDir: "relative/agent-browsers", browser: chrome, host, spawn: fakeBrowser().spawn, quitGraceMs: 60 }), /absolute, normalised/);
+  });
+});

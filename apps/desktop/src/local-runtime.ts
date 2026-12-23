@@ -224,12 +224,14 @@ export class LocalRuntime implements DaemonRuntime {
    * A fleet.yaml that cannot be used stops the construction ("throw"), or, where a page must come before any fleet
    * ("report": Windows' first page), leaves a runtime that says so on every look and starts, stops and signs in nothing.
    */
-  constructor(config: LocalRuntimeConfig, shellEnv: Readonly<Record<string, string | undefined>>, logDir: string, deps: LocalRuntimeDeps = realDeps, onBadFleetFile: "throw" | "report" = "throw") {
+  constructor(config: LocalRuntimeConfig, shellEnv: Readonly<Record<string, string | undefined>>, logDir: string, deps: LocalRuntimeDeps = realDeps, onBadFleetFile: "throw" | "report" = "throw", fromTheApp: Readonly<Record<string, string>> = {}) {
     this.#config = config;
     this.#deps = deps;
     this.tellsLeftovers = deps.readsCommandLines;
     // AGEND_HOME is set last and always: whatever the environment said, the daemon is the fleet this shell is pointed at.
-    this.#env = { ...(config.env ?? inheritedDaemonEnv(shellEnv)), AGEND_HOME: config.agendHome };
+    // `fromTheApp`: what this app itself tells the AgEnD it starts, whatever the settings' environment holds (S-467:
+    // where Playwright MCP is, for the agents' browsers). Set after the settings, like AGEND_HOME.
+    this.#env = { ...(config.env ?? inheritedDaemonEnv(shellEnv)), ...fromTheApp, AGEND_HOME: config.agendHome };
     this.label = config.agendHome;
     this.startLogPath = join(logDir, "fleet-start.log");
     const yamlPath = join(config.agendHome, "fleet.yaml");
