@@ -23,7 +23,7 @@ function world(opts: { goneFolder?: boolean } = {}) {
     { backend: "claude-code", profile: "kept", enabled: true, record }, { backend: "claude-code", profile: "gone", enabled: true, record },
     { backend: "codex", profile: "gone", enabled: true, record }, { backend: "claude-code", profile: null, enabled: true, record } ] }));
   const changed = vi.fn(), logs: string[] = [], acquire = vi.fn(() => "busy" as const);
-  const ka = new SignInKeepAlive({ dataDir: data, now: () => NOW, log: (_l, m, f) => { logs.push(`${m} ${JSON.stringify(f)}`); }, homeOf, acquire, changed, runners: {} } as unknown as KeepAliveDeps);
+  const ka = new SignInKeepAlive({ dataDir: data, now: () => NOW, log: (_l: string, m: string, f: Record<string, unknown>) => { logs.push(`${m} ${JSON.stringify(f)}`); }, homeOf, acquire, changed, runners: {} } as unknown as KeepAliveDeps);
   return { ka, data, changed, logs, acquire, home: (p: string) => homeOf("claude-code", p) };
 }
 const names = (entries: readonly { backend: string; profile: string | null }[]) => entries.map(e => `${e.backend}:${e.profile ?? "default"}`);
