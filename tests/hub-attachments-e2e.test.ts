@@ -7,13 +7,14 @@
  * S5's DB/audit/content are the agreed fakes (as in hub-s3b-flow); the attachment store and everything else is production.
  */
 import { afterEach, expect, it, vi } from "vitest";
-import Database from "better-sqlite3";
+import type Database from "better-sqlite3";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { createServer as createNetServer } from "node:net";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { createHash, createPrivateKey, createPublicKey, randomBytes, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { hubListenerPorts } from "./helpers/hub-listener-ports.js";
+import { scratchDatabase } from "./helpers/scratch-database.js";
 import { provisionHubIdentity } from "../src/hub/tls.js";
 import { HubTransportStore, migrateHubTransportStore } from "../src/hub/store.js";
 import { HubPairingService } from "../src/hub/pairing.js";
@@ -52,7 +53,7 @@ async function world(opts: { memberCapabilities?: readonly string[]; hubCapabili
   const port = await ports.next(), memberOrigin = `https://127.0.0.1:${port}`, webOrigin = "https://hub-web.example.test";
   const identity = await provisionHubIdentity({ home: root, memberOrigin });
   const issuerKey = createPrivateKey(readPrivateFile(root, "hub/keys/issuer-key.pem"));
-  const db = new Database(join(root, "hub.sqlite")); chmodSync(join(root, "hub.sqlite"), 0o600);
+  const db = scratchDatabase(join(root, "hub.sqlite")); chmodSync(join(root, "hub.sqlite"), 0o600);
   cleanup.push(() => { db.close(); });
   migrateHubTransportStore(db); for (const m of HUB_HTTP_MIGRATIONS) m.up(db); HUB_ATTACHMENTS_MIGRATION.up(db);
   db.exec("CREATE TABLE audit_rows (value TEXT NOT NULL)");
