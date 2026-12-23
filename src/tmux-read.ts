@@ -12,6 +12,8 @@ export const TMUX_FALLBACK_CHILDREN = 2;
 export type TmuxReadQuery = { session: string } & (
   | { kind: "capture"; window: string; history?: number; joined?: boolean; styled?: boolean }
   | { kind: "windows" }
+  /** M-5388: every window of the session with its pane, in one read. */
+  | { kind: "panes" }
   | { kind: "pane"; window: string; field: "id" | "status" | "pid" }
   | { kind: "tty"; window: string }
 );
@@ -51,6 +53,7 @@ export function tmuxReadArgs(query: TmuxReadQuery): string[] {
   if (/[\x00-\x1f\x7f]/u.test(target)) throw new TmuxReadError("command", "Invalid tmux read target");
   switch (query.kind) {
     case "windows": return ["list-windows", "-t", target, "-F", "#{window_id}|||#{window_name}"];
+    case "panes": return ["list-panes", "-s", "-t", target, "-F", "#{window_id} #{pane_id}"];
     case "pane": return ["list-panes", "-t", target, "-F", {
       id: "#{pane_id}", status: "#{pane_dead} #{pane_dead_status} #{pane_pid}", pid: "#{pane_pid}",
     }[query.field]];

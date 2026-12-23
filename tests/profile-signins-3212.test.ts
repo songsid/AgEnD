@@ -583,8 +583,12 @@ describe("FleetManager", () => {
   it("Remove with cancelSignIn (\"Cancel sign-in and remove\", #3321 review) ends THIS account's structured sign-in and then removes it; another account's keeps running; without cancelSignIn Remove still refuses", async () => {
     const h = fleet();
     for (const name of ["CHY", "WORK"]) { mkdirSync(profileHome(h.dir, name), { recursive: true }); }
+    // M-5373: keep-alive is told after each removal, once the folder is gone; never for one that was refused.
+    const told: boolean[][] = [];
+    h.fm.signInKeepAlive = { list: () => [], forgetRemoved: () => { told.push(["CHY", "WORK"].map(name => existsSync(profileHome(h.dir, name)))); } };
     await h.service.begin(h.owner, target);
     expect(await h.fm.removeAccountProfile("claude-code", "CHY", "CHY", "Scratch browser")).toEqual({ ok: false, error: "signing_in" });
+    expect(told).toEqual([]);
     expect(h.transport.close).not.toHaveBeenCalled();
     // Another account is removed with the flag: this account's sign-in is not its business.
     expect(await h.fm.removeAccountProfile("claude-code", "WORK", "WORK", "Scratch browser", undefined, { cancelSignIn: true })).toEqual({ ok: true });
@@ -592,6 +596,7 @@ describe("FleetManager", () => {
     // This one: the sign-in is ended (the child reaped, the window free), then the usual checks pass and the folder goes.
     expect(await h.fm.removeAccountProfile("claude-code", "CHY", "CHY", "Scratch browser", undefined, { cancelSignIn: true })).toEqual({ ok: true });
     expect(h.transport.close).toHaveBeenCalledTimes(1); expect(h.fm.loginWindow.isHeld).toBe(false); expect(existsSync(profileHome(h.dir, "CHY"))).toBe(false);
+    expect(told).toEqual([[true, false], [false, false]]);
   });
   it("shutdown ends it and awaits the reap; a child that cannot be shown gone keeps sign-in admission closed", async () => {
     const h = fleet(); await h.service.begin(h.owner, target);

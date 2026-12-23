@@ -473,6 +473,7 @@ export class SignInKeepAlive {
 
   start(): void {
     this.stopped = false;
+    this.forgetRemoved();
     for (const t of [this.timer, this.first]) if (t) clearTimeout(t);
     this.first = setTimeout(() => { void this.tick(); }, FIRST_WAKE_MS); this.first.unref?.();
     this.timer = setInterval(() => { void this.tick(); }, WAKE_MS); this.timer.unref?.();
@@ -573,13 +574,45 @@ export class SignInKeepAlive {
 
   private keptAttention(): KeepAliveAttention[] {
     // A failure recorded before the person signed in again is not asked about any more.
-    const entries = this.list().map(e => {
+    // M-5373: nor is a deleted account, whenever its folder went.
+    const entries = this.list().filter(e => this.folderOf(e) !== "gone").map(e => {
       const home = this.deps.homeOf(e.backend, e.profile);
       if (!home || !e.enabled || !this.signedInSince(e.backend, home, e.record)) return e;
       const { outcome: _o, attentionSince: _a, ...rest } = e.record!;
       return { ...e, record: rest };
     });
     return attentionOf(entries, this.now());
+  }
+
+  /**
+   * A named account's folder. "gone" only when the system says there is no such folder: a person deleted it, in Settings or
+   * by hand. Any other failure to look (no permission, a disk error) is "unknown", never a deletion: forgetting an account
+   * drops its setting for good (Prism on #5833).
+   */
+  private folderOf(e: KeepAliveEntry): "there" | "gone" | "unknown" {
+    if (e.profile === null) return "there";
+    const home = this.deps.homeOf(e.backend, e.profile);
+    if (home === null) return "there";
+    try { lstatSync(home); return "there"; }
+    catch (err) { return (err as NodeJS.ErrnoException).code === "ENOENT" ? "gone" : "unknown"; }
+  }
+
+  /**
+   * M-5373: forget the accounts that were deleted: their setting, their record and what they asked of a person. At start,
+   * on every pass and right after a removal in Settings; before, only a pass that found one due did it, up to 23 hours later.
+   */
+  forgetRemoved(): void {
+    const gone = this.entries.filter(e => this.folderOf(e) === "gone");
+    if (!gone.length) return;
+    this.entries = this.entries.filter(e => !gone.includes(e));
+    for (const e of gone) {
+      const key = entryKey(e.backend, e.profile);
+      this.generation.set(key, (this.generation.get(key) ?? 0) + 1);
+      if (this.inFlight?.key === key) this.inFlight.controller.abort();
+      this.deps.log("info", "Sign-in keep-alive: the account was deleted, forgotten", { backend: e.backend, profile: e.profile });
+    }
+    try { writeEntries(this.deps.dataDir, this.entries); } catch (err) { this.deps.log("warn", "Sign-in keep-alive: could not save", { err: String((err as Error)?.message ?? err) }); }
+    this.deps.changed();
   }
 
   /** One pass: every switched-on sign-in not looked at for about a day (or just the one switched on), one at a time. */
@@ -593,6 +626,7 @@ export class SignInKeepAlive {
 
   private async pass(opts: { force?: boolean; only?: { backend: KeepAliveBackend; profile: string | null }; backend?: KeepAliveBackend }): Promise<void> {
     let changed = false, notify = false;
+    this.forgetRemoved();
     // Each sign-in as it is NOW: one switched off while an earlier one ran is not run.
     for (const key of this.entries.map(x => entryKey(x.backend, x.profile))) {
       if (this.stopped) break;
@@ -609,9 +643,9 @@ export class SignInKeepAlive {
       if (e.backend !== "antigravity" && !inUseLook && !opts.force && !opts.only && last !== undefined && now - last < RUN_EVERY_MS && last <= now + HOUR) continue;
       const home = this.deps.homeOf(e.backend, e.profile);
       if (!home) continue;
-      if (e.profile !== null && !existsSync(home)) {          // the profile was removed: forget it, never ask anyone to sign it in
-        this.entries = this.entries.filter(x => x !== e); changed = true; continue;
-      }
+      const folder = this.folderOf(e);
+      if (folder === "gone") { this.forgetRemoved(); continue; }   // removed while an earlier one ran: never ask anyone to sign it in
+      if (folder === "unknown") continue;                          // it can't be looked at now: kept as it is, the next pass tries again
       // Antigravity is looked at every five minutes: a token that is not due is a read and nothing else — no hold, no record, no log, no page update (the first look, or one asked for, records once).
       if (e.backend === "antigravity" && !opts.force && !opts.only && e.record) {
         const m = readAntigravityStoreMeta(home);

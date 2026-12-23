@@ -33,9 +33,13 @@ var PROOF = [
 ].join("\n");
 
 function refuse(reason, recovery) {
+  // M-5400: a prerelease names itself: the installer without a version would put the latest stable in its place.
+  var version = "";
+  try { version = String(require("../package.json").version); } catch (e) { version = ""; }
+  var pick = /^[0-9][0-9A-Za-z.+]*-[0-9A-Za-z.+-]+$/.test(version) ? "AGEND_VERSION=" + version + " " : "";
   // #2264: one repair, whatever happened before: the installer (it puts back what an interrupted install moved aside).
   process.stderr.write("\n  AgEnD cannot be installed here: " + reason + ".\n  npm is rolling this install back; a previous install, if any, stays.\n  " + recovery
-    + "\n  If `agend` is missing afterwards, run the installer again: curl -fsSL https://songsid.github.io/AgEnD/install.sh | bash\n\n");
+    + "\n  If `agend` is missing afterwards, run the installer again: curl -fsSL https://songsid.github.io/AgEnD/install.sh | " + pick + "bash\n\n");
   process.exit(1);
 }
 

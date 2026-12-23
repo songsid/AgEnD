@@ -7,7 +7,7 @@ import { describe, expect, it, vi, beforeEach } from "vitest";
  * one was never retired.
  *
  * The tmux call itself is stubbed; everything else is the real implementation, so
- * these fail if the bookkeeping in resolvePane changes.
+ * these fail if the bookkeeping in resolvePanes changes.
  */
 
 const execFile = vi.hoisted(() => vi.fn());
@@ -23,7 +23,7 @@ type Internals = {
   resolveFailures: Map<string, number>;
   paneToWindow: Map<string, string>;
   lastOutputAt: Map<string, number>;
-  resolvePane(windowId: string): Promise<void>;
+  resolvePanes(windowIds: readonly string[]): Promise<void>;
 };
 
 /** Next `tmux list-panes` succeeds with a pane id, or fails like a missing window. */
@@ -38,7 +38,7 @@ function makeClient() {
   const client = new TmuxControlClient("test-session", 2_000);
   const internals = client as unknown as Internals;
   internals.registeredWindows.add("@7");
-  return { client, internals, resolve: () => internals.resolvePane.call(client, "@7") };
+  return { client, internals, resolve: () => internals.resolvePanes.call(client, ["@7"]) };
 }
 
 beforeEach(() => { execFile.mockReset(); });
@@ -108,13 +108,13 @@ describe("dead window registrations", () => {
   });
 
   it("only drops a window that is actually registered", async () => {
-    // resolvePane also runs for ids that were never registered; failing on one
+    // resolvePanes also runs for ids that were never registered; failing on one
     // must not synthesise a registration just to delete it.
     const { client, internals } = makeClient();
     internals.registeredWindows.delete("@7");
     tmuxWill("fail");
 
-    for (let i = 0; i < 5; i++) await internals.resolvePane.call(client, "@7");
+    for (let i = 0; i < 5; i++) await internals.resolvePanes.call(client, ["@7"]);
 
     expect(internals.registeredWindows.size).toBe(0);
   });
