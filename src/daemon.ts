@@ -7411,6 +7411,21 @@ export class Daemon extends EventEmitter {
     return backend.isDeliveryInputReadyPane?.(pane) !== false && backend.inputBoxHoldsText?.(pane) !== true;
   }
 
+  /**
+   * M-5441: whether the continuation went out, also on a CLI whose input box AgEnD has no general reader for (OpenCode). The
+   * shared judge can only answer "unverifiable" there, although the prompt arrived: a person was told that it could not be
+   * confirmed, and the agent could miss the next one. One screen settles it: the delivery's own id is on it, and the box is
+   * positively empty. A prompt that was typed but not sent would still be in the box, as text or as a paste chip.
+   */
+  private async confirmContinuation(signature: SubmissionSignature, baseline: PaneEvidence, current: () => boolean): Promise<SubmitProof> {
+    const proof = await this.confirmSubmitted(signature, baseline, current);
+    if (proof !== "unverifiable" || !this.backend?.emptyRecoveryInput || this.readsInput() || !this.tmux || !current()) return proof;
+    let pane: string;
+    try { pane = await this.tmux.capturePane(); } catch { return proof; }
+    if (!current()) return "unproven";
+    return pane.replace(/[\s\u2503]/g, "").includes(signature.value) && this.backend.emptyRecoveryInput(pane, null) ? "submitted" : proof;
+  }
+
   /** Local system work: no user turn, channel reply target, wake or replay of an original request. */
   async deliverWorkingRecovery(content: string, delivery: { deliveryId: string; attemptNo: number }, admitted: () => boolean): Promise<void> {
     const tmux = this.tmux, owner = JSON.stringify(this.interactionOwner()), epoch = this.deliveryEpoch;
@@ -7460,10 +7475,10 @@ export class Daemon extends EventEmitter {
         // M-5325: the CLI draws a submit a moment after the Enter, so one look right after it proves nothing: ask for
         // the usual window. Only the look repeats, never the key. An unproven prompt holds back the agent's next one.
         const deadline = performance.now() + POST_ENTER_PROOF_WINDOW_MS;
-        let proof = await this.confirmSubmitted(signature, baseline, current);
+        let proof = await this.confirmContinuation(signature, baseline, current);
         while (proof !== "submitted" && current() && performance.now() < deadline) {
           await new Promise(resolve => setTimeout(resolve, POST_ENTER_PROOF_POLL_MS));
-          proof = await this.confirmSubmitted(signature, baseline, current);
+          proof = await this.confirmContinuation(signature, baseline, current);
         }
         const committed = this.deliveryOutbox.complete(delivery.deliveryId, this.bootId, delivery.attemptNo,
           proof === "submitted" ? "delivered" : "uncertain", "local continuation Enter attempted once; no replay");

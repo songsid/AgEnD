@@ -12,6 +12,8 @@ import { Daemon } from "../src/daemon.js";
 import { DeliveryOutbox } from "../src/delivery-outbox.js";
 import { HUB_REPORT_TARGET } from "../src/hub-report-target.js";
 import { KiroBackend } from "../src/backend/kiro.js";
+import { OpenCodeBackend } from "../src/backend/opencode.js";
+import { OpenCode2Backend } from "../src/backend/opencode2.js";
 import { buildResumeContinuation, writeInFlightTurnMarker, consumeInFlightTurnMarker } from "../src/turn-resume.js";
 import { buildWorkingRecoveryPrompt, decideWorkingRecovery, recoveryKey, type RecoveryLive, type RecoveryWork } from "../src/working-recovery.js";
 import type { WorkingStateSnapshot } from "../src/working-state-journal.js";
@@ -416,6 +418,44 @@ describe("typing it", () => {
     const f = writer("codex", { isDeliveryInputReadyPane: () => true }, "READY"); await f.send();
     const marker = f.d.getWorkingStateObservation().recoveryDeliveryId; expect(marker).toBe(f.row.deliveryId);
     const { managerBootId: _boot, ...s } = snap({ lastInputId: input, recoveryDeliveryId: marker }, { reason: "execution" }); void _boot;
+    f.outbox.observeWorkingState("worker", s);
+    const next = store("run-2", f.outbox.path); next.recoverForBoot("run-2");
+    next.workingRecovery.discover("worker", next.observeWorkingState("worker", { ...s, reason: "published", observation: { ...s.observation, executionState: "idle" } })!.prior!);
+    expect(next.workingRecovery.get("worker")).toMatchObject({ outcome: "deferred", deliveryId: null });
+    expect(next.admitWorkingRecovery(next.workingRecovery.get("worker")!, "again")).toBe(true);
+  });
+  // M-5441: OpenCode's box has no general reader, so its prompts always ended "could not be confirmed" although they arrived.
+  // The screens are real (OpenCode 1.19.6, offline, 2026-12-24), with the ids replaced; the "chip" and "typed" boxes are made from them.
+  const screen = (name: string) => readFileSync(join(import.meta.dirname, "fixtures", `opencode-1.19.6-${name}.pane.txt`), "utf8");
+  const ID = "00000002-0000-4000-8000-000000000002", idOf = (sent: string) => /agend-delivery-id:([0-9a-f-]{36})/.exec(sent)![1]!;
+  const box = (pane: string, text: string) => { const rows = pane.trimEnd().split("\n"); rows[rows.length - 5] = `  \u2503  ${text}`; return rows.join("\n"); };
+  const opencode = (cls: { prototype: { emptyRecoveryInput(pane: string): boolean } }) => ({ getReadyPattern: () => /ctrl\+p commands/m, getBusyPattern: () => /esc interrupt/,
+    emptyRecoveryInput: cls.prototype.emptyRecoveryInput });
+  it.each([
+    ["opencode", OpenCodeBackend, "recovery-answered"], ["opencode", OpenCodeBackend, "working"], ["opencode2", OpenCode2Backend, "recovery-answered"],
+  ] as const)("%s: a prompt that arrived is delivered, and nothing is left for Needs you (%s, %s)", async (name, cls, shot) => {
+    const f = await late(name, opencode(cls), (n, sent) => n < 4 ? screen("recovery-answered") : screen(shot).replace(ID, idOf(sent)), undefined, screen("recovery-answered"));
+    expect(f.outbox.get(f.row.deliveryId)?.state).toBe("delivered"); expect(f.outbox.needsAttention("1970-01-01T00:00:00.000Z")).toEqual([]);
+    expect(f.d.tmux.pasteBuffer).toHaveBeenCalledOnce(); expect(f.d.tmux.sendSpecialKey).toHaveBeenCalledOnce();
+    expect(f.d.getWorkingStateObservation().recoveryDeliveryId).toBe(f.row.deliveryId);
+  });
+  it("opencode: an id that a narrow pane wraps is still found", async () => {
+    const f = await late("opencode", opencode(OpenCodeBackend), (_n, sent) => screen("recovery-answered").replace(ID, `${idOf(sent).slice(0, 14)}\n  \u2503  ${idOf(sent).slice(14)}`), undefined, screen("recovery-answered"));
+    expect(f.outbox.get(f.row.deliveryId)?.state).toBe("delivered");
+  });
+  it.each<[string, (sent: string) => string]>([
+    ["only an older prompt is on screen", () => screen("recovery-answered")],
+    ["the prompt is still in the box as a paste chip", sent => box(screen("recovery-answered").replace(ID, idOf(sent)), "[Pasted ~9 lines]")],
+    ["the prompt is still in the box as text", sent => box(screen("recovery-answered"), `[agend-delivery-id:${idOf(sent)}]`)],
+    ["the box is not on screen", sent => screen("recovery-answered").replace(ID, idOf(sent)).split("\n").slice(0, 27).join("\n")],
+  ])("opencode: not proven while %s; a person is asked, and Enter is never pressed again", async (_what, frame) => {
+    const f = await late("opencode", opencode(OpenCodeBackend), (_n, sent) => frame(sent), undefined, screen("recovery-answered"));
+    expect(f.outbox.get(f.row.deliveryId)?.state).toBe("uncertain"); expect(f.outbox.needsAttention("1970-01-01T00:00:00.000Z").map((d: { deliveryId: string }) => d.deliveryId)).toEqual([f.row.deliveryId]);
+    expect(f.d.tmux.sendSpecialKey).toHaveBeenCalledOnce();
+  });
+  it("opencode: answered within seconds and cut off again on the next request, it is told again", async () => {
+    const f = await late("opencode", opencode(OpenCodeBackend), (_n, sent) => screen("recovery-answered").replace(ID, idOf(sent)), undefined, screen("recovery-answered"));
+    const { managerBootId: _boot, ...s } = snap({ lastInputId: "r2", recoveryDeliveryId: f.d.getWorkingStateObservation().recoveryDeliveryId }, { reason: "execution" }); void _boot;
     f.outbox.observeWorkingState("worker", s);
     const next = store("run-2", f.outbox.path); next.recoverForBoot("run-2");
     next.workingRecovery.discover("worker", next.observeWorkingState("worker", { ...s, reason: "published", observation: { ...s.observation, executionState: "idle" } })!.prior!);
