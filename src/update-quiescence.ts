@@ -92,6 +92,10 @@ export interface BarrierAgent {
   process: string;
   /** The daemon's own process status, for the paused-and-stopped skip `hubUpdateIdle` already uses. */
   daemonProcess?: string;
+  /** M-5324: paused with nothing running: its pause has settled, or it was already paused when the fleet started. */
+  asleep?: boolean;
+  /** A wake of it is under way, whatever `process` reads: a cold wake clears the pause marker before its daemon exists. */
+  wakeInFlight?: boolean;
   execution: string;
   phase?: string;
   workerBusy?: boolean;
@@ -146,6 +150,7 @@ export function barrierIdle(snap: BarrierSnapshot): boolean {
   if (barrierRefusal(snap)) return false;
   if (snap.outboxInFlight) return false;
   for (const agent of snap.agents) {
+    if (agent.wakeInFlight) return false;
     if (agent.process === "stopped" || agent.process === "crashed") continue;
     if (agent.process === "paused" && (agent.daemonProcess === "stopped" || agent.daemonProcess === "crashed")) continue;
     if (agent.workerBusy || agent.workerInFlight) return false;
@@ -153,6 +158,7 @@ export function barrierIdle(snap: BarrierSnapshot): boolean {
     if (agent.pendingIdleGated || agent.webEchoTail) return false;
     if (agent.workLease) return false;
     if (agent.pasteQueued) return false;
+    if (agent.process === "paused" && agent.asleep) continue;
     if (agent.process !== "running") return false;
     if (agent.phase === "waiting") continue;
     if (agent.execution !== "idle") return false;
@@ -170,12 +176,13 @@ export function manualRefusal(snap: BarrierSnapshot): BarrierRefusal | null {
 }
 
 /**
- * M-5314: something is being handed over right now (a message to an agent, a reply to a channel, an agent's own restart).
+ * M-5314: something is being handed over right now (a message to an agent, a reply to a channel, an agent's own restart or wake).
  * A manual update gives it a moment (update-idle-wait.ts waitForManualStart); the barrier itself doesn't refuse for it.
  * An agent working, or a message that waits for that agent to be idle, is not a hand-off.
  */
 export function handOffUnderWay(snap: BarrierSnapshot): boolean {
   return snap.outboxInFlight || snap.agents.some(agent => {
+    if (agent.wakeInFlight) return true;
     if (agent.process === "stopped" || agent.process === "crashed") return false;
     if (agent.process === "paused" && (agent.daemonProcess === "stopped" || agent.daemonProcess === "crashed")) return false;
     return !!(agent.workerInFlight || agent.restartInFlight || agent.stopInFlight || agent.handOffInFlight || agent.ipcConnectInFlight
