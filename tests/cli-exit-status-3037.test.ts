@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Daemon } from "../src/daemon.js";
@@ -76,7 +76,7 @@ it("a pane that is alive on recheck is monitored again without an exit or respaw
 
 // #5867: pipe-pane belongs to the window. Exercise the real health tick and
 // log attachment, replacing only the dead window and the physical launch.
-async function crash(opts: { fresh?: boolean; conflict?: boolean; lightweight?: boolean; firstFailed?: boolean; spawnFailed?: boolean; attachFailed?: boolean } = {}) {
+async function crash(opts: { fresh?: boolean; conflict?: boolean; lightweight?: boolean; firstFailed?: boolean; spawnFailed?: boolean; attachFailed?: boolean; hold?: "launch" | "pipe" | "snapshot" } = {}) {
   const { d, read, logger } = rig();
   d.config.restart_policy.max_retries = 1;
   d.config.lightweight = !!opts.lightweight;
@@ -84,8 +84,11 @@ async function crash(opts: { fresh?: boolean; conflict?: boolean; lightweight?: 
   d.checkpointSessionId = vi.fn();
   d.resetTranscriptBeforeAdmission = async () => true;
   d.writeRotationSnapshot = vi.fn();
-  d.injectSnapshotMessage = vi.fn();
-  d.reconcileQueuedHandoffs = async () => {};
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  d.injectSnapshotMessage = vi.fn(async () => { if (opts.hold === "snapshot") await pending; });
+  d.reconcileQueuedHandoffs = vi.fn(async () => {});
+  const status = vi.spyOn(d, "setProcessStatus");
   read.mockResolvedValue("1 7 1234\n");
   if (opts.conflict) d.tmux.capturePaneWithHistory.mockResolvedValue("Session is currently running");
   const oldPipe = vi.spyOn(d.tmux, "pipeOutput").mockResolvedValue(undefined);
@@ -94,20 +97,21 @@ async function crash(opts: { fresh?: boolean; conflict?: boolean; lightweight?: 
     await d.attachPipePaneLog();
     expect(logger.warn).toHaveBeenCalledWith(expect.anything(), expect.stringContaining("Failed to attach pipe-pane"));
   }
-  const pipe = vi.fn(async (_path: string) => {});
+  const pipe = vi.fn(async (_path: string) => { if (opts.hold === "pipe") await pending; });
   if (opts.attachFailed) pipe.mockRejectedValueOnce(new Error("pipe unavailable"));
   const recovered = vi.fn();
   d.on("crash_respawn", recovered);
   d.spawnClaudeWindow.mockImplementation(async () => {
     if (opts.spawnFailed) throw new Error("launch failed");
     d.tmux = { getWindowId: () => "@2", pipeOutput: pipe, getPaneStatus: async () => ({ alive: true }) };
+    if (opts.hold === "launch") await pending;
     return !opts.fresh;
   });
   d.startHealthCheck();
   await vi.advanceTimersByTimeAsync(opts.conflict ? 2025 : 1025);
   expect(d.spawnClaudeWindow).toHaveBeenCalledOnce();
   expect(oldPipe).toHaveBeenCalledTimes(opts.firstFailed ? 1 : 0);
-  return { d, pipe, recovered, logger };
+  return { d, pipe, recovered, logger, release, status };
 }
 
 it.each([{}, { fresh: true }, { firstFailed: true }, { conflict: true, fresh: true }])(
@@ -144,4 +148,41 @@ it.each(["pane", "generation"])("drops the attach if the %s changes during rotat
   await attaching;
   expect(original).not.toHaveBeenCalled();
   expect(replacement).not.toHaveBeenCalled();
+});
+
+it.each([
+  { conflict: false, fresh: false, change: "stop" },
+  { conflict: true, fresh: true, change: "stop" },
+  { conflict: false, fresh: false, change: "pane" },
+  { conflict: false, fresh: true, change: "generation" },
+  { conflict: true, fresh: true, change: "generation" },
+])("cancels stale recovery while pipeOutput waits %j", async opts => {
+  const { d, pipe, recovered, release, status } = await crash({ ...opts, hold: "pipe" });
+  expect(pipe).toHaveBeenCalledOnce();
+  const snapshot = join(d.instanceDir, "rotation-state.json");
+  writeFileSync(snapshot, "next launch");
+  if (opts.change === "stop") d.freezeRuntimeMonitors();
+  else if (opts.change === "pane") d.tmux = { getWindowId: () => "@3" };
+  else d.spawnGeneration++;
+  release();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(readFileSync(snapshot, "utf8")).toBe("next launch");
+  expect(d.injectSnapshotMessage).not.toHaveBeenCalled();
+  expect(status).not.toHaveBeenCalledWith("running");
+  expect(d.reconcileQueuedHandoffs).not.toHaveBeenCalled();
+  expect(recovered).not.toHaveBeenCalled();
+  if (opts.change === "stop") expect(d.healthCheckTimer).toBeNull();
+  else expect(d.healthCheckTimer).not.toBeNull();
+});
+
+it.each(["launch", "snapshot"] as const)("does not announce recovery after a stop during %s", async hold => {
+  const { d, pipe, recovered, release, status } = await crash({ fresh: true, hold });
+  if (hold === "snapshot") expect(d.injectSnapshotMessage).toHaveBeenCalledOnce();
+  d.freezeRuntimeMonitors();
+  release();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(pipe).toHaveBeenCalledTimes(hold === "launch" ? 0 : 1);
+  expect(status).not.toHaveBeenCalledWith("running");
+  expect(d.reconcileQueuedHandoffs).not.toHaveBeenCalled();
+  expect(recovered).not.toHaveBeenCalled();
 });
