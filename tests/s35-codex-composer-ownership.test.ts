@@ -83,7 +83,8 @@ describe("S-35 composer negatives and recognised-dialog delivery policy", () => 
     expect(conpty.ownsComposerRows(screen)).toBe(false);
     expect(unix.ownsComposerRows(screen)).toBe(false);
     expect(await enter(screen, "native")).toEqual(recognisedDialog ? { sent: false, keys: 0 } : { sent: true, keys: 1 });
-    expect(await enter(screen, "codex")).toEqual({ sent: true, keys: 1 });   // a tmux pane: main's beta.5, no proof
+    // A tmux pane: no composer proof, and since M-5231 the same veto by a recognised dialog that blocks delivery.
+    expect(await enter(screen, "codex")).toEqual(recognisedDialog ? { sent: false, keys: 0 } : { sent: true, keys: 1 });
   });
 
   it.each(["codex", "native"] as const)("no runtime dialog matches the real S-35 screens, so stale /status or tool-call text cannot veto Enter (%s)", mode => {
