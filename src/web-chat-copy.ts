@@ -9,9 +9,10 @@
  * - **The choice**: the copy is on until the person turns it off. That is kept here, by account and device, never on the device: the next person on the
  *   same browser would inherit it. A sign-in that names no account or no known device has it for that sign-in only.
  *
- * `web-chat-copy.json` {version: 1, secret, tokenEpoch, off: [{who, at, until?}]}, mode 0600; `who` is a hash and names nobody. No secret or a damaged one
- * is always safe: another key, so older copies are unreadable and the page starts a new one. What a restart would read is what counts: nothing here changes
- * until it is written, and while it can't be written there is no key at all.
+ * `web-chat-copy.json` {version: 1, secret, tokenEpoch, off: [{who, at, until?}]}, mode 0600; `who` is a hash and names nobody. No file, no secret or a
+ * damaged secret is always safe: another key, so older copies are unreadable and the page starts a new one. A file that is there and can't be read, or isn't
+ * what AgEnD writes, is not: it may hold people's choices. Then there is no copy for anyone, and nothing is written over it, until it can be read (`ready`).
+ * What a restart would read is what counts: nothing here changes until it is written, and while it can't be written there is no key at all.
  */
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { closeSync, fsyncSync, openSync, readFileSync, writeSync } from "node:fs";
@@ -20,7 +21,7 @@ import { atomicWriteFileSync } from "./atomic-write.js";
 import { deviceLine, ownDevice, type ReturningDevice } from "./web-returning-device.js";
 
 export const CHAT_COPY_FILE = "web-chat-copy.json";
-/** People and devices that turned it off; past this the choices of single sign-ins go first (they end by themselves), then the ones longest ago. */
+/** Choices kept: far more than can matter at once (8 admin sign-ins, 16 remembered devices). Past it a new one is refused; none is ever pushed out. */
 export const CHAT_COPY_OFF_MAX = 500;
 const HEX64 = /^[0-9a-f]{64}$/;
 const sha256 = (s: string): string => createHash("sha256").update(s).digest("hex");
@@ -53,17 +54,31 @@ export class ChatCopyKeys {
   /** A renewal that is not on disk: a restart would read the old secret again. */
   private pending = false;
   private warned = false;
+  /** The file is there but could not be read: what it says is unknown, so nothing is decided and nothing is written. */
+  private unread = false;
   private readonly write: typeof atomicWriteFileSync;
+  private readonly read: (path: string) => string;
 
-  constructor(opts: { dataDir?: string; now?: () => number; onWarn?: (message: string) => void; write?: typeof atomicWriteFileSync } = {}) {
-    this.write = opts.write ?? atomicWriteFileSync;
+  constructor(opts: { dataDir?: string; now?: () => number; onWarn?: (message: string) => void;
+    write?: typeof atomicWriteFileSync; read?: (path: string) => string } = {}) {
+    this.write = opts.write ?? atomicWriteFileSync; this.read = opts.read ?? ((path) => readFileSync(path, "utf8"));
     this.path = opts.dataDir ? join(opts.dataDir, CHAT_COPY_FILE) : null;
     this.now = opts.now ?? Date.now; this.warn = opts.onWarn ?? (() => {});
     this.load();
   }
 
+  /** Whether people's choices are known; asked again (the file read again) for as long as they are not. Until then a page gets no key and offers no choice. */
+  ready(): boolean {
+    if (!this.unread) return true;
+    this.load();
+    if (this.unread) return false;
+    if (this.pending) { this.secret = null; this.epoch = null; this.renew(); }            // renewed meanwhile: the secret just read is the old one
+    return true;
+  }
+
   /** The key of the sign-in whose cookie value is `sessionId`, already admitted under `tokenEpoch`; null while a new secret can't be saved (no copy then). */
   keyFor(sessionId: string, tokenEpoch: string): ChatCopyKey | null {
+    if (!this.ready()) return null;
     if ((!this.secret || this.epoch !== tokenEpoch) && !this.save({ secret: randomBytes(32).toString("hex"), epoch: tokenEpoch, off: this.live() })) return null;
     const mac = (label: string) => createHmac("sha256", Buffer.from(this.secret!, "hex")).update(`${label}\0${sessionId}`).digest();
     return { key: mac("agend-chat-copy-key-v1").toString("base64"), mark: mac("agend-chat-copy-mark-v1").subarray(0, 8).toString("hex") };
@@ -74,28 +89,38 @@ export class ChatCopyKeys {
    * can't be replaced (a full disk), the secret in it is overwritten in place, which needs no room. Neither: `renewPending`, tried again at every chance.
    */
   renew(): boolean {
-    if (!this.secret && !this.pending) return true;
+    if (!this.secret && !this.pending && !this.unread) return true;
     this.secret = null; this.epoch = null;
+    if (this.unread) { this.strike(); this.pending = true; return false; }                // its secret is unknown: settled once it can be read
     if (!this.save({ secret: null, epoch: null, off: this.live() })) this.pending = !this.strike();
     return !this.pending;
   }
   get renewPending(): boolean { return this.pending; }
 
-  isOff(w: ChatCopyWho): boolean { return this.live().some((o) => o.who === w.who); }
-  /** Whether it was saved; if not, nothing has changed. */
+  /** Unknown counts as off. */
+  isOff(w: ChatCopyWho): boolean { return !this.ready() || this.live().some((o) => o.who === w.who); }
+  /** Whether it was saved; if not (no room, no writing, no knowing), nothing has changed, for this person or anyone else. */
   setOff(w: ChatCopyWho, off: boolean): boolean {
+    if (!this.ready()) return false;
     const rest = this.live().filter((o) => o.who !== w.who);
-    const list = off ? bounded([...rest, { who: w.who, at: this.now(), ...(w.until === undefined ? {} : { until: w.until }) }]) : rest;
+    if (off && rest.length >= CHAT_COPY_OFF_MAX) return false;
+    const list = off ? [...rest, { who: w.who, at: this.now(), ...(w.until === undefined ? {} : { until: w.until }) }] : rest;
     return this.save({ secret: this.secret, epoch: this.epoch, off: list });
   }
   private live(): Off[] { const now = this.now(); return this.off.filter((o) => o.until === undefined || o.until > now); }
 
   private load(): void {
     if (!this.path) return;
-    let raw: unknown;
-    try { raw = JSON.parse(readFileSync(this.path, "utf8")); } catch { return; }
-    const f = raw && typeof raw === "object" ? raw as Record<string, unknown> : {};
-    if (f.version !== 1) return;
+    let f: Record<string, unknown>;
+    try {
+      f = JSON.parse(this.read(this.path)) as Record<string, unknown>;
+      if (!f || typeof f !== "object" || f.version !== 1 || !Array.isArray(f.off)) throw new Error("it is not what AgEnD writes");
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") { this.unread = false; return; }
+      if (!this.unread) this.warn(`The chat copy's key file could not be read (${err instanceof SyntaxError ? "it is damaged" : (err as Error).message}); browsers keep no chat copy until it can be. Deleting ${CHAT_COPY_FILE} starts it anew, and the copy is then on again for people who had turned it off`);
+      this.unread = true; return;
+    }
+    this.unread = false;
     if (typeof f.secret === "string" && HEX64.test(f.secret) && typeof f.tokenEpoch === "string" && HEX64.test(f.tokenEpoch)) { this.secret = f.secret; this.epoch = f.tokenEpoch; }
     this.off = chatCopyOffList(f.off);
   }
@@ -126,17 +151,10 @@ export class ChatCopyKeys {
   }
 }
 
-/** At most CHAT_COPY_OFF_MAX, oldest first: a lasting choice is never pushed out by one that ends with a sign-in. */
-function bounded(list: Off[]): Off[] {
-  const over = list.length - CHAT_COPY_OFF_MAX;
-  if (over <= 0) return list;
-  const out = new Set([...list.filter((o) => o.until !== undefined), ...list.filter((o) => o.until === undefined)].slice(0, over));
-  return list.filter((o) => !out.has(o));
-}
 /** The well-formed entries of a file's `off` list. */
 export function chatCopyOffList(v: unknown): Off[] {
-  return bounded((Array.isArray(v) ? v : []).filter((o): o is Off => !!o && typeof o === "object" && HEX64.test(String((o as Off).who)) && Number.isFinite((o as Off).at)
-    && ((o as Off).until === undefined || Number.isFinite((o as Off).until))).map((o) => ({ who: o.who, at: o.at, ...(o.until === undefined ? {} : { until: o.until }) })));
+  return (Array.isArray(v) ? v : []).filter((o): o is Off => !!o && typeof o === "object" && HEX64.test(String((o as Off).who)) && Number.isFinite((o as Off).at)
+    && ((o as Off).until === undefined || Number.isFinite((o as Off).until))).map((o) => ({ who: o.who, at: o.at, ...(o.until === undefined ? {} : { until: o.until }) }));
 }
 
 /**

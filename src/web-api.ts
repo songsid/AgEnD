@@ -7213,7 +7213,7 @@ function chatCopyAdmission(req: IncomingMessage, ctx: ChatCopyContext): { sessio
   if (!token || !ctx.chatCopy) return null;
   if (ctx.fleetConfig?.web?.chat_copy === false) { ctx.chatCopy.renew(); return null; }
   const v = evaluateWebRequest(req as unknown as WebGateRequest, new URL(req.url ?? "/", "http://localhost"), token, ctx.webSessions, { touch: false });
-  if (v.kind !== "allow" || v.via !== "session" || v.session.tier !== "admin") return null;
+  if (v.kind !== "allow" || v.via !== "session" || v.session.tier !== "admin" || !ctx.chatCopy.ready()) return null;
   const link = gatewayRequestContext(req);
   if (link ? !(link.named && v.session.surface === "gateway" && v.session.linkKey) : v.session.surface !== "local") return null;
   const sessionId = readSessionCookies(req as unknown as WebGateRequest, token).find((c) => sessionIdHash(c) === v.session.idHash);

@@ -41,10 +41,9 @@ describe("the key", () => {
     expect(statSync(join(dir, CHAT_COPY_FILE)).mode & 0o777).toBe(0o600); expect(file(dir).secret).toMatch(/^[0-9a-f]{64}$/);
     for (const v of [k.key, Buffer.from(k.key, "base64").toString("hex"), k.mark, SID, sessionIdHash(SID), "token-1"]) expect(text).not.toContain(v);
   });
-  it("a damaged file gives another key, one that can't be written none; never an error", () => {
-    const dir = scratch(), k = key(new ChatCopyKeys({ dataDir: dir }), SID, EPOCH);
-    for (const bad of ["{ nope", "[]", JSON.stringify({ version: 2, secret: "c".repeat(64), tokenEpoch: EPOCH }), JSON.stringify({ version: 1, secret: "short", tokenEpoch: EPOCH, off: "x" })]) { writeFileSync(join(dir, CHAT_COPY_FILE), bad); expect(key(new ChatCopyKeys({ dataDir: dir }), SID, EPOCH).key).not.toBe(k.key); }
-    const warn = vi.fn(), blocked = scratch(); writeFileSync(join(blocked, "home"), ""); const lost = new ChatCopyKeys({ dataDir: join(blocked, "home"), onWarn: warn });
+  it("a damaged secret gives another key, a file that can't be written none; never an error", () => {
+    const dir = scratch(), k = key(new ChatCopyKeys({ dataDir: dir })); writeFileSync(join(dir, CHAT_COPY_FILE), JSON.stringify({ version: 1, secret: "short", tokenEpoch: EPOCH, off: [] })); expect(key(new ChatCopyKeys({ dataDir: dir })).key).not.toBe(k.key);
+    const warn = vi.fn(), lost = new ChatCopyKeys({ dataDir: scratch(), onWarn: warn, write: () => { throw new Error("EACCES"); } });
     expect([lost.keyFor(SID, EPOCH), lost.keyFor(SID, EPOCH), lost.setOff({ who: "d".repeat(64) }, true), lost.isOff({ who: "d".repeat(64) })]).toEqual([null, null, false, false]); expect(warn).toHaveBeenCalledTimes(1);
   });
 });
@@ -66,13 +65,26 @@ describe("whose choice it is", () => {
     expect([make().isOff(a), make().isOff(b)]).toEqual([true, true]); now = 6_000; expect([make().isOff(a), make().isOff(b)]).toEqual([true, false]);
     expect(make().setOff(a, false)).toBe(true); expect(make().isOff(a)).toBe(false); expect(file(dir).off).toEqual([]);
   });
-  it("is bounded, the oldest going first", () => {
-    const keys = new ChatCopyKeys(); const who = (i: number) => ({ who: i.toString(16).padStart(64, "0") }); for (let i = 0; i <= CHAT_COPY_OFF_MAX; i++) keys.setOff(who(i), true);
-    expect([keys.isOff(who(0)), keys.isOff(who(1)), keys.isOff(who(CHAT_COPY_OFF_MAX))]).toEqual([false, true, true]);
+  const who = (i: number) => i.toString(16).padStart(64, "0"), full = () => { const dir = scratch(); writeFileSync(join(dir, CHAT_COPY_FILE), JSON.stringify({ version: 1, off: Array.from({ length: CHAT_COPY_OFF_MAX }, (_, i) => ({ who: who(i), at: i + 1 })) })); return { dir, keys: new ChatCopyKeys({ dataDir: dir, now: () => 1_000 }) }; };
+  it("no room: the new choice is refused, of either kind, and nobody else's goes for it; turning it on again always works", () => {
+    const f = full(), mine = { who: who(9_001) }, once = { who: who(9_002), until: 9_000 }; expect([f.keys.setOff(mine, true), f.keys.isOff(mine), f.keys.setOff(once, true), f.keys.isOff(once)]).toEqual([false, false, false, false]);
+    expect(file(f.dir).off).toHaveLength(CHAT_COPY_OFF_MAX); expect([f.keys.isOff({ who: who(0) }), f.keys.setOff({ who: who(0) }, true)]).toEqual([true, true]);        // changing one's own needs no room
+    expect([f.keys.setOff({ who: who(1) }, false), f.keys.setOff(once, true), f.keys.isOff(once), f.keys.isOff({ who: who(2) })]).toEqual([true, true, true, true]);
   });
-  it("a choice that lasts is not pushed out by choices that end with their sign-in", () => {
-    const keys = new ChatCopyKeys({ now: () => 1_000 }), who = (i: number) => i.toString(16).padStart(64, "0"), mine = { who: who(1) }; keys.setOff(mine, true);
-    for (let i = 2; i <= CHAT_COPY_OFF_MAX + 40; i++) keys.setOff({ who: who(i), until: 9_000 }, true); expect([keys.isOff(mine), keys.isOff({ who: who(2) }), keys.isOff({ who: who(CHAT_COPY_OFF_MAX + 40) })]).toEqual([true, false, true]);
+});
+
+describe("when the file is there and can't be read", () => {
+  const eio = () => { throw Object.assign(new Error("EIO: i/o error, read"), { code: "EIO" }); }, me = { who: "1".repeat(64) };
+  const rig = () => { const dir = scratch(), first = new ChatCopyKeys({ dataDir: dir }), old = key(first); first.setOff(me, true); const st = { bad: true }, warn = vi.fn(), text = readFileSync(join(dir, CHAT_COPY_FILE), "utf8"); return { dir, old, st, warn, text, keys: new ChatCopyKeys({ dataDir: dir, onWarn: warn, read: (p) => (st.bad ? eio() : readFileSync(p, "utf8")) }) }; };
+  it("no key, no choice and no writing until it can be; then whoever had turned it off still has, and the key is the one from before", () => {
+    const h = rig(); expect([h.keys.ready(), h.keys.keyFor(SID, EPOCH), h.keys.isOff({ who: "2".repeat(64) }), h.keys.setOff({ who: "2".repeat(64) }, true)]).toEqual([false, null, true, false]);
+    expect(readFileSync(join(h.dir, CHAT_COPY_FILE), "utf8")).toBe(h.text); expect(h.warn).toHaveBeenCalledTimes(1); h.st.bad = false; expect([h.keys.ready(), h.keys.isOff(me), h.keys.isOff({ who: "2".repeat(64) })]).toEqual([true, true, false]); expect(key(h.keys)).toEqual(h.old);
+  });
+  it("a renewal meanwhile holds once it can be read: the old secret never counts again, the choices stay", () => {
+    const h = rig(); expect([h.keys.renew(), h.keys.renewPending]).toEqual([false, true]); h.st.bad = false; expect([h.keys.ready(), h.keys.renewPending, h.keys.isOff(me)]).toEqual([true, false, true]); expect(key(h.keys).key).not.toBe(h.old.key);
+  });
+  it("one that isn't what AgEnD writes is left as it is, and holds everything back too; one that isn't there at all is a fresh start", () => {
+    for (const bad of ["{ nope", "[]", "null", JSON.stringify({ version: 2, off: [] }), JSON.stringify({ version: 1, off: "x" })]) { const dir = scratch(), path = join(dir, CHAT_COPY_FILE); writeFileSync(path, bad); const k = new ChatCopyKeys({ dataDir: dir }); expect([k.keyFor(SID, EPOCH), k.setOff(me, true), readFileSync(path, "utf8")], bad).toEqual([null, false, bad]); rmSync(path); expect([k.ready(), k.isOff(me), !!k.keyFor(SID, EPOCH)]).toEqual([true, false, true]); }
   });
 });
 
@@ -177,6 +189,13 @@ describe("the page and the route", () => {
     let r = await f.page(who); expect([r.state, r.key]).toEqual(["off", undefined]); full = false; expect((await f.call("POST", "/ui/chat-copy", who.headers, { on: true })).status).toBe(200);
     full = true; expect((await f.call("POST", "/ui/chat-copy", who.headers, { on: false })).status).toBe(500); r = await f.page(who); expect(r.state).toBe("on");
     f.chatCopy.renew(); r = await f.page(who); expect(r.status).toBe(200); expect(r.text).not.toContain("data-chat-copy");                         // no key can be saved: a page without one
+  });
+  it("no room for the choice: 500, and it is still on; while the choices can't be read: not offered, no key on the page, nothing turned back on", async () => {
+    const dir = scratch(), who = (i: number) => i.toString(16).padStart(64, "0"); writeFileSync(join(dir, CHAT_COPY_FILE), JSON.stringify({ version: 1, off: Array.from({ length: CHAT_COPY_OFF_MAX }, (_, i) => ({ who: who(i), at: 1 })) })); let bad = false;
+    const f = await fixture({}, new ChatCopyKeys({ dataDir: dir })), me = f.as(), no = await f.call("POST", "/ui/chat-copy", me.headers, { on: false }); expect([no.status, JSON.parse(no.text)]).toEqual([500, { error: "chat_copy_not_saved" }]); expect((await f.page(me)).state).toBe("on");
+    const g = await fixture({}, new ChatCopyKeys({ dataDir: scratch() })), them = g.as(); await g.call("POST", "/ui/chat-copy", them.headers, { on: false }); const store = g.chatCopy as any, path = store.path; store.unread = true; store.read = (p: string) => { if (bad) throw Object.assign(new Error("EIO"), { code: "EIO" }); return readFileSync(p, "utf8"); }; bad = true;
+    const text = readFileSync(path, "utf8"), page = await g.page(them); expect(page.status).toBe(200); expect(page.text).not.toContain("data-chat-copy"); expect(JSON.parse((await g.call("GET", "/ui/chat-copy", them.headers)).text)).toEqual({ offered: false, on: false }); expect((await g.call("POST", "/ui/chat-copy", them.headers, { on: true })).status).toBe(403);
+    expect(readFileSync(path, "utf8")).toBe(text); bad = false; expect((await g.page(them)).state).toBe("off");
   });
   it("an ended sign-in gets nothing", async () => {
     const f = await fixture(), who = f.as(); expect((await f.page(who)).key).toBeTruthy(); f.sessions.revokeAll(); expect((await f.call("GET", "/ui", who.headers)).text).not.toContain("data-chat-copy");
