@@ -506,7 +506,7 @@ import { fleetIdleAnswer, manualStartAnswer, updateIdleRequest } from "./update-
 import { inUpdatePause, resolveUpdates } from "./update-settings.js";
 import { resolveInstalledAgend, npmForRunningInstall } from "./update-dispatch.js";
 import { HUB_UPDATE_NOTICE_FILE, HUB_UPDATE_REMIND_MS, hubNoticeDue, hubNoticeKey, readHubNoticeState, writeHubNoticeState } from "./hub-update-notice.js";
-import { joinSentences, resolveUpdateLaunch, openUpdateLog, updateLogPath, watchUpdateLaunch } from "./update-launch.js";
+import { installerCommand, joinSentences, resolveUpdateLaunch, openUpdateLog, updateLogPath, watchUpdateLaunch } from "./update-launch.js";
 import { readGoBackResultRecord, goBackResultOf } from "./update-goback-outcome.js";
 import { failureCause, hostTimeZone, isWebUpdateTarget, readLogTail, RUNNING_AGEND_VERSION, updateOffer, webGoBackView, webProgressOf, webUpdateTarget, type UpdateOffer, type WebGoBackChanges, type WebUpdateHost, type WebUpdatePin, type WebUpdateProgress } from "./web-update.js";
 import { beyondConfirmed, goBackChanges, readGoBackOffer } from "./update-goback.js";
@@ -17998,7 +17998,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       // #2264: an update whose fleet comes back on another version did not land — say so in its final message (the
       // version it aimed for, the one running, and the one repair), never just "updated".
       const aimedAt = pendingProgressOperation === "update" ? pendingUpdateProgress?.progress.version : undefined;
-      const notLanded = aimedAt && agendVersion !== "unknown" && aimedAt !== agendVersion ? t("update.not_landed", aimedAt, agendVersion) : null;
+      const notLanded = aimedAt && agendVersion !== "unknown" && aimedAt !== agendVersion ? t("update.not_landed", aimedAt, agendVersion, installerCommand(aimedAt, agendVersion)) : null;
       const completionSummary: RestartProgressSummary = this.completionSummary({
         running: started,
         total,

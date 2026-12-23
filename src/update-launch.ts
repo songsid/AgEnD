@@ -6,6 +6,7 @@ import { appendFileSync, closeSync, existsSync, fchmodSync, openSync, readFileSy
 import { readFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
+import { agendVersion } from "./agent-whats-new.js";
 import { goBackCommand, updateCommand } from "./update-dispatch.js";
 import { maskSecrets } from "./log-steps.js";
 import { t } from "./locale.js";
@@ -60,10 +61,23 @@ export function extractUpdateCause(output: string): string | null {
 /** Sentences joined with a space, except after full-width punctuation (zh: 「。完整紀錄」, never 「。 完整紀錄」). */
 export const joinSentences = (text: string, next: string): string => !text ? next : /[\u3000-\u303f\uff01-\uff0f\uff1a-\uff1f]$/.test(text) ? text + next : `${text} ${next}`;
 
-/** A version or dist-tag as the updater printed it, safe to put in a suggested command; else a placeholder. */
-function updateTarget(output: string): string {
-  const to = /Updating AgEnD v\S+ → v(\S+?)\.\.\./.exec(output)?.[1] ?? /Updating AgEnD to (\S+?)\.\.\./.exec(output)?.[1];
-  return to && /^[0-9A-Za-z][0-9A-Za-z.+-]*$/.test(to) ? to : "<version>";
+const PLAIN_VERSION = /^[0-9A-Za-z][0-9A-Za-z.+-]*$/;
+
+/** The version or dist-tag the updater printed, safe to put in a suggested command; else null. Each updater ends the
+ *  line its own way: "…", " (its own installer)…" or " (update <id>)" (M-5400). */
+function updateTarget(output: string): string | null {
+  const to = /Updating AgEnD v\S+ → v(\S+?)(?:\.\.\.| \()/.exec(output)?.[1] ?? /Updating AgEnD to (\S+?)\.\.\./.exec(output)?.[1];
+  return to && PLAIN_VERSION.test(to) ? to : null;
+}
+
+/**
+ * M-5400: the installer's one-liner for a version. Without one it installs the latest stable, so a computer running a
+ * prerelease (`running`) is given that prerelease back instead, never the stable.
+ */
+export function installerCommand(version: string | null, running?: string | null): string {
+  const pick = version && PLAIN_VERSION.test(version) ? version
+    : running && running.includes("-") && PLAIN_VERSION.test(running) ? running : null;
+  return `curl -fsSL https://songsid.github.io/AgEnD/install.sh | ${pick ? `AGEND_VERSION=${pick} ` : ""}bash`;
 }
 
 /**
@@ -74,10 +88,10 @@ function updateTarget(output: string): string {
  *   AgEnD's own (`@songsid/.agend…`), never a pattern.
  * - "systemd does not know …": the activation proof could not read the user manager (#1804): the one-time manual hop.
  */
-export function updateFixHint(output: string, opts: { agendGone?: boolean } = {}): string | null {
+export function updateFixHint(output: string, opts: { agendGone?: boolean; /** The version that launched the updater. */ running?: string | null } = {}): string | null {
   const target = updateTarget(output);
   // #2264: one repair for an install left half-done — the installer, which puts back or removes what npm left aside.
-  const installer = `\`curl -fsSL https://songsid.github.io/AgEnD/install.sh | ${target === "<version>" ? "" : `AGEND_VERSION=${target} `}bash\``;
+  const installer = `\`${installerCommand(target, opts.running)}\``;
   if (opts.agendGone) return installer;
   if (/^npm (?:ERR!|error) code ENOTEMPTY\b/im.test(output)) {
     const named = /^npm (?:ERR!|error) dest (.+)$/im.exec(output)?.[1] ?? /ENOTEMPTY[^\n]*rename '[^'\n]+' -> '([^'\n]+)'/.exec(output)?.[1];
@@ -86,7 +100,7 @@ export function updateFixHint(output: string, opts: { agendGone?: boolean } = {}
     if (ours) return t("update.failure.remove_staging", installer);
     return null;
   }
-  if (/systemd does not know /.test(output)) return `\`npm i -g --allow-scripts=@songsid/agend @songsid/agend@${target} && agend restart\``;   // M-3805: npm 12
+  if (/systemd does not know /.test(output)) return `\`npm i -g --allow-scripts=@songsid/agend @songsid/agend@${target ?? "<version>"} && agend restart\``;   // M-3805: npm 12
   return null;
 }
 
@@ -253,6 +267,8 @@ export function watchUpdateLaunch(
   /** S-329: a Go back's updater. Its failure reported here is a refusal before anything was restored (this fleet is
    *  still running: the restore needs it stopped), so it never says "try the update again". */
   goBack = false,
+  /** Read at launch: once the install is gone, so is its package.json (M-5400). */
+  running = agendVersion(),
 ): void {
   let reported = false;
   const agendAtLaunch = agendPath !== undefined && existsSync(agendPath);
@@ -264,7 +280,7 @@ export function watchUpdateLaunch(
     // S-329 (leader, frame 4): the cause sentence ends with its own period ("Cause: {0}."), so the updater line's trailing
     // ./。 and leading indent are dropped (never "changed..").
     const cause = tail === null ? null : (extractUpdateCause(tail)?.trim().replace(/[.。]+$/, "") || null);
-    const fix = updateFixHint(tail ?? "", { agendGone: agendAtLaunch && !existsSync(agendPath!) });
+    const fix = updateFixHint(tail ?? "", { agendGone: agendAtLaunch && !existsSync(agendPath!), running });
     // The persisted marker caps this text at 300 chars: keep the action and log before raw diagnostics.
     // M-2797: the network is what failed: say that plainly (the old version still runs), not "could not finish".
     const offline = !fix && cause !== null && failureCause(cause) === "network";
