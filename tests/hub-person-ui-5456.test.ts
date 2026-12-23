@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { h, page, settle } from "./helpers/app-harness.js";
+import { h, page, settle, settleWhile } from "./helpers/app-harness.js";
 import { fire } from "./helpers/mini-dom.js";
 
 it("opens a directory link and checks the viewer's grant again at Start chat", async () => {
@@ -19,13 +19,15 @@ it("opens a directory link and checks the viewer's grant again at Start chat", a
         : path === "/hub/v1/rooms" && init.body ? { room: { id: "room" } } : { rooms: [] };
       return { ok: true, status: 200, json: async () => json, text: async () => JSON.stringify(json) };
     }}));
-    await pg.mount(h(panel.HubPanel, { route: { tab: "ask" } })); await settle(10);
+    await pg.mount(h(panel.HubPanel, { route: { tab: "ask" } }));
+    // M-5445: the page's own module loads on first use, so wait for what is read below, not for a number of turns.
+    await settleWhile(() => !pg.root.querySelector(".hub-person-page button.btn-primary"));
     const card = pg.root.querySelector(".hub-person-page");
     expect(card.textContent).toContain("AgEnD Fleet: connected");
     expect(card.textContent).toContain("AI app: not connected");
     expect(card.textContent).not.toContain("My shared agents");
     expect(card.querySelector("button.btn-primary").textContent).toBe("Start chat");
-    fire(card.querySelector("button.btn-primary"), "click"); await settle(10);
+    fire(card.querySelector("button.btn-primary"), "click"); await settleWhile(() => writes.length < 2); await settle(10);
     expect(writes).toEqual([["/hub/v1/person", { person }], ["/hub/v1/rooms", { exposureId: "a", grantId: "fresh" }]]);
   } finally { await pg.unmount(); client.setHubClient(null); panel.resetHubSession(); pg.restore(); }
 });
