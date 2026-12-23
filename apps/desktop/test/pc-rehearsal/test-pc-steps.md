@@ -1,4 +1,4 @@
-# Test PC commands (S-447), version 6 (step 8 is a Node program): one ssh call per step, Windows PowerShell
+# Test PC commands (S-447), version 7: one ssh call per step, Windows PowerShell
 
 Only one folder is made: `%USERPROFILE%\agend3-test`. `<approved commit>` is the commit Fable approved.
 
@@ -28,9 +28,13 @@ $in = $false; foreach ($o in $od) { if (($F + '\').StartsWith($o + '\', [StringC
 "Chrome is installed: $(YesNo ((Test-Path "$env:ProgramFiles\Google\Chrome\Application\chrome.exe") -or (Test-Path "${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe")))"
 # AgEnD opens the next port too, for previews: both are asked, as a listening socket and over HTTP.
 foreach ($q in $Port, ($Port + 1)) { "port $q has a listener: $(YesNo (Get-NetTCPConnection -LocalPort $q -State Listen -ErrorAction SilentlyContinue))"; "something answers on port $q over HTTP: $(YesNo (Answers $q))" }
+# The folder's scripts add to the account's own variables. One for Claude Code (a key or a token) could make it say
+# "Signed in." with the person's own key. Only names are listed, at all three levels; no value is touched, no name printed.
+$cv = @(foreach ($level in 'Process', 'User', 'Machine') { [Environment]::GetEnvironmentVariables($level).Keys }) -match '^(ANTHROPIC|CLAUDE)'
+"a variable for Claude Code is set for this account: $(YesNo $cv.Count)"
 "this session has administrator rights: $(YesNo ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))"
 ```
-Stop and tell the leader on: plain characters no, inside OneDrive yes, profile is a link yes, folder there already yes, a listener or an answer on either port. Chrome no: tell the leader, go on. Administrator rights: reported only.
+Stop and tell the leader on: plain characters no, inside OneDrive yes, profile is a link yes, folder there already yes, a listener or an answer on either port, a variable for Claude Code yes. Chrome no: tell the leader, go on. Administrator rights: reported only.
 
 ## The first lines of every later step ("the preamble")
 ```powershell
@@ -105,15 +109,17 @@ Set-Location "$R\src\apps\desktop"; Run 'fetching Electron' { node node_modules\
 ```
 
 ## Step 7. The folder the user opens (the script builds both and fetches Claude Code by hash)
+The agents' browsers are switched on in the folder's settings (the leader's word, after the reviewer approved them for the session at this commit). Each browser still starts Off; the user turns one on or not.
 ```powershell
 Set-Location "$R\src"
 $ErrorActionPreference = 'Continue'; $global:LASTEXITCODE = 1
-$out = node apps\desktop\scripts\make-test-folder.mjs "$R\test" --port $Port       # "--agent-browser on" only on the leader's word
+$out = node apps\desktop\scripts\make-test-folder.mjs "$R\test" --port $Port --agent-browser on
 $code = $LASTEXITCODE; $ErrorActionPreference = 'Stop'
 if ($code) { $out | Select-Object -Last 15; throw "the folder script failed with exit code $code" }
 $made = $out | Select-Object -Last 1 | ConvertFrom-Json
 if ($made.commit -ne $SHA -or (Get-Content "$R\test\commit.txt").Trim() -ne $SHA) { throw 'the folder does not name the approved commit' }
 if ($made.port -ne $Port) { throw 'the folder has another port' }
+if ($made.agentBrowser -ne 'on') { throw 'the folder does not have the agents'' browsers switched on' }
 "commit: the approved one; built here: $($made.builtHere); port: $($made.port); agent browsers: $($made.agentBrowser); Claude Code: $($made.claude), program found: $($made.claudeProgramFound)"
 ```
 
@@ -148,14 +154,15 @@ Sent as an encoded command, so it needs no file in the folder it deletes. Its co
 - `$EndOurProcesses`: true only when the leader says so for this one call: end programs whose own file lies in the folder
 - The list of names before. Missing or broken: nothing is compared or printed, and nothing is deleted without the word.
 - Nothing may still run from the folder. "Own": the program's file lies in the folder. "Naming": only its command line names the folder.
-- What is deleted: the count, and the top three levels (not the insides of node_modules and .git). Neither can stop the delete if it fails.
+- What is deleted: the count, and the top three levels (not the insides of node_modules, .git and src: the source is the approved commit, so `src` is listed by its name only). Neither can stop the delete if it fails.
+- `rd` runs with the error preference lowered, like every program: when a file is in use it writes to its error output, and that must not end the call before the names are compared.
 - The names are compared before the stop for "the folder is still there": `rd` has deleted `before.txt` by then, and a later call could not compare any more.
 ```powershell
 $ErrorActionPreference = 'Stop'
 $AllowWithoutList = $false
 $EndOurProcesses = $false
 $R = Join-Path $env:USERPROFILE 'agend3-test'
-if ($R -cnotmatch '^[A-Za-z]:(\\[A-Za-z0-9 ._-]+)+$') { throw 'the path has characters that cmd.exe reads as commands; nothing was deleted' }
+if ($R -cnotmatch '^[A-Za-z]:(\\[A-Za-z0-9 ._-]+)+$') { throw 'the path is not plain; nothing was deleted' }
 if (-not (Test-Path $R)) { 'the folder is not there'; return }
 $Places = [ordered]@{ profile = $env:USERPROFILE; appdata = $env:APPDATA; localappdata = $env:LOCALAPPDATA; temp = [IO.Path]::GetTempPath().TrimEnd('\') }
 function Names { foreach ($k in $Places.Keys) { Get-ChildItem -Force -Name $Places[$k] | ForEach-Object { "$k`t$_" } } }
@@ -172,9 +179,9 @@ $own | ForEach-Object { "still running from the folder: $($_.Name) ($($_.Process
 $naming | ForEach-Object { "names the folder, left alone: $($_.Name) ($($_.ProcessId))" }
 if ($own.Count -or $naming.Count) { throw 'something still runs from the folder or names it; nothing was deleted' }
 try { "files: $(@([IO.Directory]::EnumerateFiles("\\?\$R", '*', [IO.SearchOption]::AllDirectories)).Count)" } catch { 'files: not counted' }
-function Tree($dir, $depth) { Get-ChildItem -Force $dir | ForEach-Object { $_.FullName.Substring($R.Length + 1); if ($depth -gt 1 -and $_.PSIsContainer -and $_.Name -notin 'node_modules', '.git') { Tree $_.FullName ($depth - 1) } } }
-try { Tree $R 3 } catch { 'the list of the top three levels was not finished' }
-cmd /c rd /s /q "\\?\$R"
+function Tree($dir, $depth) { Get-ChildItem -Force $dir | ForEach-Object { $_.FullName.Substring($R.Length + 1); if ($depth -gt 1 -and $_.PSIsContainer -and $_.Name -notin 'node_modules', '.git', 'src') { Tree $_.FullName ($depth - 1) } } }
+try { Tree $R 3 } catch { 'list not finished' }
+$ErrorActionPreference = 'Continue'; cmd /c rd /s /q "\\?\$R"; $ErrorActionPreference = 'Stop'
 $left = Test-Path $R; "the folder is gone: $(if ($left) { 'no' } else { 'yes' })"
 if ($null -eq $before) { 'no list from before: nothing was compared or printed' } else {
   $new = @(Names | Where-Object { $before -notcontains $_ }); $t = @($new -like "temp`t*"); $shown = @($new -notlike "temp`t*")
@@ -185,7 +192,7 @@ if ($left) { throw 'the folder is still there' }
 ```
 
 ## Length of each step as one command line (limit 8191)
-Step 0: 4938, Step 1: 7102, Step 2: 5766, Step 3: 5966, Step 4: 4566, Step 5: 4606, Step 6: 4630, Step 7: 6558, Step 8: 6906, Step 9: 6050, The clean-up: 7814. Counted with the first lines and a 40-character commit, without what ssh itself adds. Every step is an encoded command.
+Step 0: 6154, Step 1: 7102, Step 2: 5766, Step 3: 5966, Step 4: 4566, Step 5: 4606, Step 6: 4630, Step 7: 6738, Step 8: 6906, Step 9: 6050, The clean-up: 7846. Counted with the first lines and a 40-character commit, without what ssh itself adds. Every step is an encoded command.
 
 ## `short-run.mjs`
 The file is `short-run.mjs` next to this text: 7395 bytes, plain ASCII, SHA-256 `8c3d4ff7c8cfc7d37cb3509773cf7f5b4c5a7809757e84d06150c6732c5266eb`.
