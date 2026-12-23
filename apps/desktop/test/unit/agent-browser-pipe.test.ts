@@ -50,3 +50,35 @@ test("when either side of the pipe ends, the pipe is closed once and says so", a
   assert.equal(closes, 1);
   assert.equal(toBrowser.destroyed, true);
 });
+
+test("a message is measured whole before it is put together: its last piece does not slip past the limit", async () => {
+  const limited = (): { pipe: CdpPipe; fromBrowser: PassThrough; got: string[]; closed: () => number } => {
+    const toBrowser = new PassThrough(), fromBrowser = new PassThrough();
+    const pipe = new CdpPipe(toBrowser, fromBrowser, 8);          // the limit, scaled down to eight bytes
+    const got: string[] = [];
+    let closes = 0;
+    pipe.onMessage = message => got.push(message);
+    pipe.onClose = () => { closes += 1; };
+    return { pipe, fromBrowser, got, closed: () => closes };
+  };
+  // Eight bytes, then a ninth with the NUL that ends the message: nine bytes must not be delivered.
+  const split = limited();
+  split.fromBrowser.write(Buffer.from("12345678"));
+  await tick();
+  assert.equal(split.pipe.closed, false, "exactly the limit, not yet ended, is still allowed");
+  split.fromBrowser.write(Buffer.from("9\0"));
+  await tick();
+  assert.deepEqual([split.got, split.pipe.closed, split.closed()], [[], true, 1]);
+  // The same in one piece.
+  const whole = limited();
+  whole.fromBrowser.write(Buffer.from("123456789\0"));
+  await tick();
+  assert.deepEqual([whole.got, whole.pipe.closed], [[], true]);
+  // Exactly the limit is a message like any other, in one piece or in two; and the next one is measured from nothing.
+  const fits = limited();
+  fits.fromBrowser.write(Buffer.from("12345678\0abcd"));
+  await tick();
+  fits.fromBrowser.write(Buffer.from("efgh\0"));
+  await tick();
+  assert.deepEqual([fits.got, fits.pipe.closed], [["12345678", "abcdefgh"], false]);
+});

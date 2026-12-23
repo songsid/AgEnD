@@ -13,15 +13,18 @@ export const MAX_MESSAGE_BYTES = 256 * 1024 * 1024;
 export class CdpPipe {
   readonly #toBrowser: Writable;
   readonly #fromBrowser: Readable;
+  readonly #maxMessageBytes: number;
   #pending: Buffer[] = [];
   #pendingBytes = 0;
   #closed = false;
   #onMessage: (message: string) => void = () => { /* nobody listens yet */ };
   #onClose: () => void = () => { /* nobody listens yet */ };
 
-  constructor(toBrowser: Writable, fromBrowser: Readable) {
+  /** `maxMessageBytes` is the app's fixed limit; a test names a small one to reach it. */
+  constructor(toBrowser: Writable, fromBrowser: Readable, maxMessageBytes: number = MAX_MESSAGE_BYTES) {
     this.#toBrowser = toBrowser;
     this.#fromBrowser = fromBrowser;
+    this.#maxMessageBytes = maxMessageBytes;
     fromBrowser.on("data", (chunk: Buffer) => this.#take(chunk));
     fromBrowser.once("close", () => this.close());
     fromBrowser.once("error", () => this.close());
@@ -54,6 +57,8 @@ export class CdpPipe {
       const end = chunk.indexOf(0, start);
       if (end === -1) break;
       const piece = chunk.subarray(start, end);
+      // The whole message is measured before it is put together: its last piece counts like every piece before it.
+      if (this.#pendingBytes + piece.length > this.#maxMessageBytes) { this.close(); return; }
       const whole = this.#pending.length === 0 ? piece : Buffer.concat([...this.#pending, piece]);
       this.#pending = [];
       this.#pendingBytes = 0;
@@ -66,7 +71,7 @@ export class CdpPipe {
       const rest = chunk.subarray(start);
       this.#pending.push(rest);
       this.#pendingBytes += rest.length;
-      if (this.#pendingBytes > MAX_MESSAGE_BYTES) this.close();
+      if (this.#pendingBytes > this.#maxMessageBytes) this.close();
     }
   }
 

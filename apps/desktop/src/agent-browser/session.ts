@@ -140,6 +140,38 @@ function browserEnv(env: Readonly<Record<string, string | undefined>>): Record<s
   return out;
 }
 
+/** What a session holds, as far as it got: a start that failed half-way has only some of these. */
+interface Parts {
+  configPath: string;
+  proxy: CdpProxy | null;
+  pipe: CdpPipe | null;
+  browser: SpawnedBrowser;
+  forward: ForwardProxy | null;
+  graceMs: number;
+}
+
+/**
+ * Takes a session down, whole or half-started. Each step runs whatever became of the one before it: a config file
+ * that cannot be removed must not leave the door open or the browser running, and a door that fails to close must
+ * not leave the browser running. Never throws.
+ */
+async function shutDown(parts: Parts): Promise<void> {
+  const step = async (work: () => unknown): Promise<void> => { try { await work(); } catch { /* the steps after this one still run */ } };
+  const removeConfig = (): void => rmSync(parts.configPath, { force: true });
+  // The door first: from here on the secret opens nothing, whatever happens next.
+  await step(removeConfig);
+  await step(() => parts.proxy?.close());
+  const gone = (ms: number): Promise<boolean> => Promise.race([parts.browser.exited.then(() => true), new Promise<boolean>(resolve => setTimeout(() => resolve(false), ms))]);
+  await step(() => { if (parts.pipe !== null && !parts.pipe.closed) parts.pipe.send(JSON.stringify({ id: 2_000_000_001, method: "Browser.close" })); });
+  let left = !await gone(parts.graceMs);
+  if (left) { await step(() => parts.browser.kill("SIGTERM")); left = !await gone(parts.graceMs); }
+  if (left) { await step(() => parts.browser.kill("SIGKILL")); await gone(parts.graceMs); }
+  await step(() => parts.pipe?.close());
+  await step(() => parts.forward?.close());
+  // Once more, in case it could not be removed while the browser still ran. The door is closed by now in any case.
+  await step(removeConfig);
+}
+
 export class AgentBrowserSession {
   readonly agent: string;
   /** The Playwright MCP config file for this agent, mode 0600. Its path is all the agent's MCP entry names. */
@@ -189,23 +221,39 @@ export class AgentBrowserSession {
       await forward?.close();
       throw err;
     }
-    const pipe = new CdpPipe(browser.toBrowser, browser.fromBrowser);
-    // What the door refuses is written down, by the command's name and the door's own sentence, never its parameters:
-    // a tool that hangs because the door refused something must be explainable. New at every On, its owner's alone.
-    const doorLog = join(agentDir, DOOR_LOG);
-    writeFileSync(doorLog, "", { mode: 0o600 });
-    let refusals = 0;
-    const onRefused = (method: string, reason: string): void => {
-      refusals += 1;
-      if (refusals > MAX_DOOR_LOG_LINES) return;
-      try {
-        appendFileSync(doorLog, `refused ${method.replace(/[^A-Za-z0-9._]/g, "?").slice(0, 80)}: ${reason}\n`);
-      } catch { /* a log that cannot be written must not stop the door */ }
-    };
-    const proxy = await CdpProxy.listen({ pipe, onRefused, ...(options.guardPrivate === undefined ? {} : { filter: options.guardPrivate }), ...(options.unfilteredForTest === true ? { unfilteredForTest: true } : {}) });
-    // Written last, complete, and for its owner only: until it exists the agent has nothing to connect with.
-    writeFileSync(configPath, `${JSON.stringify({ browser: { cdpEndpoint: proxy.endpoint, cdpHeaders: { Authorization: proxy.authorization.reveal() } } }, null, 2)}\n`, { mode: 0o600, flag: "wx" });
-    return new AgentBrowserSession(options.agent, configPath, profileDir, browser, pipe, proxy, forward, options.quitGraceMs ?? 5000);
+    const graceMs = options.quitGraceMs ?? 5000;
+    let pipe: CdpPipe | null = null, proxy: CdpProxy | null = null;
+    // Until the session exists, a lost pipe is only noted; from then on it ends the session.
+    let lostEarly = false, onPipeLost = (): void => { lostEarly = true; };
+    try {
+      pipe = new CdpPipe(browser.toBrowser, browser.fromBrowser);
+      // What the door refuses is written down, by the command's name and the door's own sentence, never its parameters:
+      // a tool that hangs because the door refused something must be explainable. New at every On, its owner's alone.
+      const doorLog = join(agentDir, DOOR_LOG);
+      writeFileSync(doorLog, "", { mode: 0o600 });
+      let refusals = 0;
+      const onRefused = (method: string, reason: string): void => {
+        refusals += 1;
+        if (refusals > MAX_DOOR_LOG_LINES) return;
+        try {
+          appendFileSync(doorLog, `refused ${method.replace(/[^A-Za-z0-9._]/g, "?").slice(0, 80)}: ${reason}\n`);
+        } catch { /* a log that cannot be written must not stop the door */ }
+      };
+      proxy = await CdpProxy.listen({ pipe, onRefused, onPipeLost: () => onPipeLost(), ...(options.guardPrivate === undefined ? {} : { filter: options.guardPrivate }), ...(options.unfilteredForTest === true ? { unfilteredForTest: true } : {}) });
+      // Written last, complete, and for its owner only: until it exists the agent has nothing to connect with.
+      writeFileSync(configPath, `${JSON.stringify({ browser: { cdpEndpoint: proxy.endpoint, cdpHeaders: { Authorization: proxy.authorization.reveal() } } }, null, 2)}\n`, { mode: 0o600, flag: "wx" });
+      // The browser, or its pipe, went away while this was under way: there is nothing to hand out.
+      if (lostEarly || pipe.closed) throw new Error("The browser could not be started");
+    } catch (err) {
+      // Whatever was started is taken down again: the browser is not left running without a session, nor the door open.
+      await shutDown({ configPath, proxy, pipe, browser, forward, graceMs });
+      throw err;
+    }
+    const session = new AgentBrowserSession(options.agent, configPath, profileDir, browser, pipe, proxy, forward, graceMs);
+    onPipeLost = () => { void session.stop(); };
+    // Lost between the look above and now.
+    if (lostEarly || pipe.closed) void session.stop();
+    return session;
   }
 
   /** Where the door writes down what it refuses. */
@@ -230,22 +278,7 @@ export class AgentBrowserSession {
   }
 
   async #end(): Promise<void> {
-    // The door first: from here on the secret opens nothing, whatever happens next.
-    rmSync(this.configPath, { force: true });
-    await this.#proxy.close();
-    const gone = (ms: number): Promise<boolean> => Promise.race([this.#browser.exited.then(() => true), new Promise<boolean>(resolve => setTimeout(() => resolve(false), ms))]);
-    if (!this.#pipe.closed) {
-      try { this.#pipe.send(JSON.stringify({ id: 2_000_000_001, method: "Browser.close" })); } catch { /* the pipe just ended */ }
-    }
-    if (!await gone(this.#graceMs)) {
-      this.#browser.kill("SIGTERM");
-      if (!await gone(this.#graceMs)) {
-        this.#browser.kill("SIGKILL");
-        await gone(this.#graceMs);
-      }
-    }
-    this.#pipe.close();
-    await this.#forward?.close();
-    this.#onEnd();
+    await shutDown({ configPath: this.configPath, proxy: this.#proxy, pipe: this.#pipe, browser: this.#browser, forward: this.#forward, graceMs: this.#graceMs });
+    try { this.#onEnd(); } catch { /* the session is over whatever its listener does */ }
   }
 }

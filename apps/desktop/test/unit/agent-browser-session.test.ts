@@ -6,7 +6,7 @@ import { PassThrough } from "node:stream";
 import { test } from "node:test";
 import { WebSocket } from "ws";
 import { agentProfileDir, chooseBrowser, chromeCandidates, isAgentName, personalProfileRoots, type HostFacts } from "../../src/agent-browser/browser-path.js";
-import { AgentBrowserSession, KEEP_DRAWING_SWITCHES, NO_AUTH_SERVER, browserArgs, removeLeftoverConfigs, type SpawnedBrowser } from "../../src/agent-browser/session.js";
+import { AgentBrowserSession, CONFIG_FILE, KEEP_DRAWING_SWITCHES, NO_AUTH_SERVER, browserArgs, removeLeftoverConfigs, type SpawnedBrowser } from "../../src/agent-browser/session.js";
 
 const linux = (exists: (path: string) => boolean = () => false): HostFacts => ({ platform: "linux", env: {}, homedir: "/home/ann", exists });
 
@@ -250,4 +250,66 @@ test("config files left by a run that ended hard are removed when the app starts
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("a start that fails after the browser was started takes everything down again: the browser is not left running", async () => {
+  await withSession(async dataDir => {
+    // The config file cannot be written: something takes its place between the look and the write.
+    const fake = fakeBrowser();
+    const spawn: typeof fake.spawn = (file, args, logPath, env) => { mkdirSync(join(dataDir, "scout", CONFIG_FILE, "in-the-way"), { recursive: true }); return fake.spawn(file, args, logPath, env); };
+    await assert.rejects(AgentBrowserSession.start({ agent: "scout", dataDir, browser: chrome, host, spawn, quitGraceMs: 60 }));
+    assert.ok(fake.last().received().some(message => message.includes('"Browser.close"')), "the browser was asked to quit");
+    await fake.last().spawned.exited;                         // and it is gone
+    assert.equal(fake.last().spawned.toBrowser.destroyed, true, "the pipe was closed");
+
+    // The same with a browser that does not quit by itself: it is told to, and then made to.
+    rmSync(join(dataDir, "scout", CONFIG_FILE), { recursive: true, force: true });
+    const stubborn = fakeBrowser(true);
+    const again: typeof fake.spawn = (file, args, logPath, env) => { mkdirSync(join(dataDir, "scout", CONFIG_FILE, "in-the-way"), { recursive: true }); return stubborn.spawn(file, args, logPath, env); };
+    await assert.rejects(AgentBrowserSession.start({ agent: "scout", dataDir, browser: chrome, host, spawn: again, quitGraceMs: 60 }));
+    assert.deepEqual(stubborn.last().signals, ["SIGTERM", "SIGKILL"]);
+  });
+});
+
+test("Off runs every step even when one fails: a config file that cannot be removed leaves neither the door open nor the browser running", async () => {
+  await withSession(async dataDir => {
+    const stubborn = fakeBrowser(true);
+    const session = await AgentBrowserSession.start({ agent: "scout", dataDir, browser: chrome, host, spawn: stubborn.spawn, quitGraceMs: 60 });
+    const config = JSON.parse(readFileSync(session.configPath, "utf-8")) as { browser: { cdpEndpoint: string; cdpHeaders: Record<string, string> } };
+    // The file is replaced by a folder with something in it: removing it as a file fails.
+    rmSync(session.configPath);
+    mkdirSync(join(session.configPath, "in-the-way"), { recursive: true });
+    let ended = 0;
+    session.onEnd = () => { ended += 1; };
+    await session.stop();                                     // and it does not reject
+    assert.equal(await dial(config.browser.cdpEndpoint, config.browser.cdpHeaders), 0, "the door is closed");
+    assert.ok(stubborn.last().received().some(message => message.includes('"Browser.close"')));
+    assert.deepEqual(stubborn.last().signals, ["SIGTERM", "SIGKILL"]);
+    assert.equal(ended, 1);
+    // A listener that throws does not undo any of it.
+    const fake = fakeBrowser();
+    const other = await AgentBrowserSession.start({ agent: "mapper", dataDir, browser: chrome, host, spawn: fake.spawn, quitGraceMs: 60 });
+    other.onEnd = () => { throw new Error("listener"); };
+    await other.stop();
+    assert.equal(existsSync(other.configPath), false);
+  });
+});
+
+test("losing the pipe to a browser that keeps running ends the whole session, not only the door", async () => {
+  await withSession(async dataDir => {
+    const stubborn = fakeBrowser(true);
+    const session = await AgentBrowserSession.start({ agent: "scout", dataDir, browser: chrome, host, spawn: stubborn.spawn, quitGraceMs: 60 });
+    const ended = new Promise<void>(resolve => { session.onEnd = resolve; });
+    stubborn.last().spawned.fromBrowser.destroy();            // the pipe is lost; the process is still there
+    await ended;
+    assert.equal(existsSync(session.configPath), false, "its config file is gone");
+    assert.deepEqual(stubborn.last().signals, ["SIGTERM", "SIGKILL"], "and the browser was not left running");
+
+    // Lost while the session was still being started: the start fails, and the browser is taken down.
+    const early = fakeBrowser(true);
+    const spawn: typeof early.spawn = (file, args, logPath, env) => { const spawned = early.spawn(file, args, logPath, env); spawned.fromBrowser.destroy(); return spawned; };
+    await assert.rejects(AgentBrowserSession.start({ agent: "mapper", dataDir, browser: chrome, host, spawn, quitGraceMs: 60 }), /could not be started/);
+    assert.deepEqual(early.last().signals, ["SIGTERM", "SIGKILL"]);
+    assert.equal(existsSync(join(dataDir, "mapper", CONFIG_FILE)), false);
+  });
 });

@@ -43,6 +43,11 @@ export interface ProxyOptions {
   onRefused?: (method: string, reason: string) => void;
   /** Called when a client was let in or left, and when a request was refused. Never given a secret. */
   onEvent?: (event: "connected" | "disconnected" | "refused") => void;
+  /**
+   * Called once when the pipe to the browser is lost, after the door has begun to close. A door without its browser
+   * is the end of the whole session, not only of the door: the session listens here.
+   */
+  onPipeLost?: () => void;
 }
 
 /** Equal in constant time, whatever the lengths: both sides are hashed first. */
@@ -84,7 +89,10 @@ export class CdpProxy {
     this.#pipe.onMessage = message => {
       if (this.#client !== null && this.#client.readyState === this.#client.OPEN) this.#client.send(message);
     };
-    this.#pipe.onClose = () => this.close();
+    this.#pipe.onClose = () => {
+      void this.close();
+      try { options.onPipeLost?.(); } catch { /* the door is closed whatever the listener does */ }
+    };
   }
 
   /** Listens on 127.0.0.1 only, on a port the system picks. */
