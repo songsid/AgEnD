@@ -1,5 +1,5 @@
 /** Real manager, daemon, task board and SQLite; no native CLI, tmux or network. */
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
@@ -15,6 +15,7 @@ import { Daemon } from "../src/daemon.js";
 import { FleetManager } from "../src/fleet-manager.js";
 import { Scheduler } from "../src/scheduler/index.js";
 import { recoveryKey } from "../src/working-recovery.js";
+import { IN_FLIGHT_TURN_FILE } from "../src/turn-resume.js";
 import { EventLog } from "../src/event-log.js";
 import { installFleetProcessHandlers } from "../src/fleet-process-handlers.js";
 import { beginUpdateProgress, markUpdateInProgress, setUpdateProgressStage } from "../src/update-marker.js";
@@ -72,7 +73,7 @@ function fixture() {
     if (row) { const sending = fm.dispatchDurableDelivery(row); await vi.advanceTimersByTimeAsync(1000); await sending; }
     return row;
   };
-  return { fm, d, card, board, paste, enter, stable, dispatch, pressure: (v: string) => { level = v; } };
+  return { fm, d, old, card, board, paste, enter, stable, dispatch, pressure: (v: string) => { level = v; } };
 }
 describe("#2473 manager recovery wiring", () => {
   it.each(["manual_restart", "update", "host_update"])("records completed SIGTERM shutdown intent as %s", async cause => {
@@ -293,6 +294,61 @@ describe("#2473 manager recovery wiring", () => {
   it.each(["restricted", undefined])("M-5325: an agent cut off on %s work is told only that the restart is complete, and gets no prompt", async origin => {
     const f = fixture(); cutOn(f, origin); expect(await restarted(f)).toEqual(["Fleet restart complete."]);
     await f.stable(); expect(await f.dispatch()).toBeUndefined(); expect(f.paste).not.toHaveBeenCalled();
+  });
+  it.each(["restricted", undefined])("M-5325: the notice reads the origin where it writes the receipt: a cut-off still on record as another launch's current state (%s)", async origin => {
+    const f = fixture(); cutOn(f, origin); const db = f.fm.deliveryOutbox.db, cut = f.fm.deliveryOutbox.workingRecovery.get("worker").snapshot;
+    cut.observation.owner = { ...cut.observation.owner, bootId: "another-launch" };
+    db.prepare("DELETE FROM working_recovery_episodes").run(); db.prepare("UPDATE working_state_journal SET prior_json=NULL,current_json=?").run(JSON.stringify(cut));
+    expect(await restarted(f)).toEqual(["Fleet restart complete."]);
+    expect(db.prepare("SELECT count(*) n FROM working_recovery_receipts").get().n).toBe(0); // nobody was told, so nothing is settled
+  });
+  // The leader's rule: a person's own Stop (or pause) interrupts nothing.
+  const byPerson = {
+    "the dashboard's or a tool's Stop": (f: any) => f.fm.stopInstanceByPerson("worker"),
+    "a pause": async (f: any) => { f.d.pause = async () => { f.d.pauseWakeState = "paused"; }; await f.fm.lifecycle.pause("worker"); f.d.pauseWakeState = "active"; },
+  };
+  const stopIs = (f: any, stop: () => Promise<void>) => { f.fm.stopInstance = vi.fn(async () => { await stop(); return { backgroundWorkEnded: false }; }); };
+  it.each(Object.entries(byPerson))("M-5325: %s before the prompt went out: no prompt and no #1209 continuation follow", async (_, stop) => {
+    const f = fixture(); stopIs(f, async () => {}); const dir = f.fm.getInstanceDir("worker");
+    writeFileSync(join(dir, IN_FLIGHT_TURN_FILE), "{}");
+    await stop(f); expect(existsSync(join(dir, IN_FLIGHT_TURN_FILE))).toBe(false);
+    // A clean stop of an agent that is idle by now forgets the old cut-off altogether; a pause settles it.
+    expect(f.fm.deliveryOutbox.workingRecovery.get("worker")?.reason ?? "forgotten").toBe(_ === "a pause" ? "stopped_by_person" : "forgotten");
+    expect(f.fm.deliveryOutbox.getWorkingState("worker").prior).toBeNull();
+    await f.stable(); expect(await f.dispatch()).toBeUndefined(); expect(f.paste).not.toHaveBeenCalled();
+  });
+  it("M-5325: work a person's Stop ends is not prompted after the next start, also when the Fleet restarts in between; later work is", async () => {
+    const f = fixture(), outbox = f.fm.deliveryOutbox; outbox.db.exec("DELETE FROM working_recovery_episodes; DELETE FROM working_state_journal");
+    const work = (id: string, owner = "launch-1") => { const s = { ...JSON.parse(JSON.stringify(f.old)), managerBootId: f.fm.managerBootId };
+      s.observation.lastInputId = id; s.observation.owner.bootId = owner; return s; };
+    f.fm.observeWorkingState = () => { outbox.observeWorkingState("worker", work("request-1")); };
+    stopIs(f, async () => { outbox.observeWorkingState("worker", { ...work("request-1"), observedAt: 2 }); });
+    await f.fm.stopInstanceByPerson("worker");
+    // The next Fleet run finds the stopped agent's last state, which still reads "working".
+    const seen = work("request-1", "launch-1"); outbox.workingRecovery.discover("worker", seen, "next-run");
+    expect(outbox.workingRecovery.get("worker")).toMatchObject({ outcome: "excluded", reason: "stopped_by_person" });
+    outbox.workingRecovery.discover("worker", work("request-2", "launch-2"), "later-run");
+    expect(outbox.workingRecovery.get("worker")).toMatchObject({ outcome: "deferred" });
+  });
+  it.each(["only before the CLI is touched (the Fleet dies in the stop)", "only by the stop itself"])("M-5325: a person's Stop is on record when the work is seen %s", async when => {
+    const f = fixture(), outbox = f.fm.deliveryOutbox; outbox.db.exec("DELETE FROM working_recovery_episodes; DELETE FROM working_state_journal");
+    const s = { ...JSON.parse(JSON.stringify(f.old)), managerBootId: f.fm.managerBootId }; s.observation.lastInputId = "request-1";
+    const receipts = () => outbox.db.prepare("SELECT reason FROM working_recovery_receipts").all().map((r: any) => r.reason);
+    const see = () => { outbox.observeWorkingState("worker", s); }, early = when.startsWith("only before");
+    f.fm.observeWorkingState = () => { if (early) see(); };
+    let during: string[] = []; stopIs(f, async () => { during = receipts(); if (!early) see(); });
+    await f.fm.stopInstanceByPerson("worker"); expect(during).toEqual(early ? ["stopped_by_person"] : []); expect(receipts()).toEqual(["stopped_by_person"]);
+  });
+  it("M-5325: a prompt already queued is withdrawn by a person's Stop; an ordinary stop (a restart) keeps everything", async () => {
+    const f = fixture(); await f.stable(); const id = f.fm.deliveryOutbox.workingRecovery.get("worker").deliveryId;
+    expect(f.fm.deliveryOutbox.get(id).state).toBe("queued");
+    stopIs(f, async () => {}); await f.fm.stopInstance("worker"); expect(f.fm.deliveryOutbox.get(id).state).toBe("queued");
+    await f.fm.stopInstanceByPerson("worker"); expect(f.fm.deliveryOutbox.get(id).state).toBe("cancelled");
+    expect(await f.dispatch()).toBeUndefined(); expect(f.paste).not.toHaveBeenCalled();
+  });
+  it("M-5325: AgEnD's own pause (idle, quota, error) is not a person's: the work stays on record", async () => {
+    const f = fixture(); f.d.pause = async () => { f.d.pauseWakeState = "paused"; };
+    await f.fm.lifecycle.pause("worker", "quota"); expect(f.fm.deliveryOutbox.workingRecovery.get("worker").outcome).toBe("deferred");
   });
   it("M-5325: the notice says nothing about continuing after a prompt already went out", async () => {
     const f = fixture(); await f.stable(); expect((await f.dispatch()).kind).toBe("working_recovery");

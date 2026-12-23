@@ -243,9 +243,15 @@ export function decideTurnResume(input: ResumeGateInput): ResumeDecision {
   return { action: "inject", detail: "interrupted turn, CLI idle, nothing else drives it" };
 }
 
+/**
+ * M-5325 (Fable): an id AgEnD may put in a text of its own. A correlation id is any string its sender chose, so one that
+ * could read as words is never repeated there.
+ */
+export const isPlainId = (id: unknown): id is string => typeof id === "string" && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/.test(id);
+
 /** One bounded continuation tied to the original request — never a re-paste. */
 export function buildResumeContinuation(marker: InFlightTurnMarker): { text: string; meta: Record<string, string> } {
-  const ref = marker.correlationId ?? marker.messageId ?? marker.deliveryId ?? "unknown";
+  const ref = [marker.correlationId, marker.messageId, marker.deliveryId].find(isPlainId) ?? "unknown";
   const text = "[RESUME — the previous process died mid-turn. "
     + "Continue exactly this interrupted work, nothing else. "
     + `Original request: ${ref}.]`;

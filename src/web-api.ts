@@ -774,7 +774,7 @@ export interface WebApiContext extends ClaudeCredentialApi {
   /** A fleet.yaml instance (own key) or a ClassicBot room, now. */
   isKnownInstance?(name: string): boolean;
   startInstance(name: string, config: unknown, topicMode: boolean, kind?: "fleet-topic" | "classic", resumePaused?: boolean): Promise<void>;
-  stopInstance(name: string): Promise<{ backgroundWorkEnded: boolean }>;
+  stopInstanceByPerson(name: string): Promise<{ backgroundWorkEnded: boolean }>;
   /** The fleet prompts open on the dashboard (web track C4); absent: none are offered. */
   projectWebPrompts?(viewer: WebPromptViewer): WebPrompt[];
   projectWebPrompt?(entry: NonceButtonEntry, viewer: WebPromptViewer, ending?: boolean): WebPrompt | undefined;
@@ -4800,7 +4800,7 @@ export function handleWebRequest(
     }
     (async () => {
       try {
-        await ctx.stopInstance(name);
+        await ctx.stopInstanceByPerson(name);
         statusChanged(ctx);
         json(res, 200, { stopped: name });
       } catch (err) {

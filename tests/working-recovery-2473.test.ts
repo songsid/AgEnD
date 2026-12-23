@@ -170,7 +170,7 @@ describe("authority and legacy coexistence", () => {
     expect(decideWorkingRecovery(episode(), live(), true, card)).toMatchObject({ outcome: "ready", advisory: false });
     expect(decideWorkingRecovery(episode(), { ...live(), background: null, sessionId: null }, true, card)).toEqual({ outcome: "deferred", reason: "session_unknown" });
     const work = { request: "corr", tasks: ["task-a"], owed: ["owed-1"] }, text = buildWorkingRecoveryPrompt(work, "unknown_interruption", true);
-    expect(text).toContain("You were on: request corr; task cards task-a; replies you owe owed-1.");
+    expect(text).toContain("You were on: request \"corr\"; task cards task-a; replies you owe \"owed-1\".");
     expect(text).toContain("can't tell whether your background jobs"); expect(text).toContain("running jobs, processes, files, worktrees");
     expect(text).toContain("only what is unfinished and still yours"); expect(text).toContain("Never repeat a command");
     expect(text).toContain("If you don't have this context, look it up or ask."); expect(text).toContain("the reply tool");

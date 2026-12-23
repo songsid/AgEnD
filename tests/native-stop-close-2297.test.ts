@@ -25,29 +25,29 @@ async function callStop(ctx: any, name: string) {
 }
 
 describe("stop_instance goes through the fleet's stop (never a bare detach)", () => {
-  it("calls ctx.stopInstance, not daemon.stop(): the lifecycle owns the close", async () => {
+  it("calls the fleet's own stop, not daemon.stop(): the lifecycle owns the close", async () => {
     const daemon = { stop: vi.fn(async () => {}) };
-    const ctx: any = { lifecycle: { daemons: new Map([["w", daemon]]) }, stopInstance: vi.fn(async () => ({ backgroundWorkEnded: false })) };
+    const ctx: any = { lifecycle: { daemons: new Map([["w", daemon]]) }, stopInstanceByPerson: vi.fn(async () => ({ backgroundWorkEnded: false })) };
     const { result, error } = await callStop(ctx, "w");
     expect(error).toBeUndefined();
     expect(result).toEqual({ success: true, status: "stopped" });
-    expect(ctx.stopInstance).toHaveBeenCalledWith("w");
+    expect(ctx.stopInstanceByPerson).toHaveBeenCalledWith("w");
     expect(daemon.stop).not.toHaveBeenCalled();
   });
 
   it("a close that cannot be confirmed is a failure, never \"stopped\"", async () => {
     const ctx: any = { lifecycle: { daemons: new Map([["w", { stop: vi.fn() }]]) },
-      stopInstance: vi.fn(async () => { throw new Error("Native pane exit is unconfirmed; its reservation is retained"); }) };
+      stopInstanceByPerson: vi.fn(async () => { throw new Error("Native pane exit is unconfirmed; its reservation is retained"); }) };
     const { result, error } = await callStop(ctx, "w");
     expect(result).toBeNull();
     expect(error).toContain("Native pane exit is unconfirmed");
   });
 
   it("not running: said so, nothing stopped", async () => {
-    const ctx: any = { lifecycle: { daemons: new Map() }, stopInstance: vi.fn() };
+    const ctx: any = { lifecycle: { daemons: new Map() }, stopInstanceByPerson: vi.fn() };
     const { error } = await callStop(ctx, "w");
     expect(error).toMatch(/not running/);
-    expect(ctx.stopInstance).not.toHaveBeenCalled();
+    expect(ctx.stopInstanceByPerson).not.toHaveBeenCalled();
   });
 });
 

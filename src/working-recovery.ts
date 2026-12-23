@@ -2,12 +2,14 @@ import { createHash } from "node:crypto";
 import type Database from "better-sqlite3";
 import { hasInterruptedExecution, type WorkingStateSnapshot } from "./working-state-journal.js";
 import type { MemoryPressureSnapshot } from "./memory-pressure.js";
+import { isPlainId } from "./turn-resume.js";
 
 export const WORKING_RECOVERY_KIND = "working_recovery";
 export const RECOVERY_STABLE_MS = 120_000;
 export const RECOVERY_NORMAL_MS = 30_000;
 export const RECOVERY_PACE_MS = 5_000;
 const UNCERTAIN_RELEASED = "uncertain_worked_since";
+const STOPPED_BY_PERSON = "stopped_by_person";
 export type RecoveryCause = "manual_restart" | "update" | "unknown_interruption";
 export type RecoveryOutcome = "deferred" | "excluded" | "admitted";
 export interface RecoveryEpisode {
@@ -49,9 +51,11 @@ const taskMetadataOnly = (snapshot: WorkingStateSnapshot) => !hasInterruptedExec
 const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
 export function buildWorkingRecoveryPrompt(work: RecoveryWork, cause: RecoveryCause, advisory: boolean): string {
-  const on = [work.request ? `request ${work.request}` : "",
+  const owed = work.owed.filter(isPlainId).map(id => `"${id}"`), unnamed = work.owed.length - owed.length;
+  const on = [work.request ? (isPlainId(work.request) ? `request "${work.request}"` : "a request") : "",
     work.tasks.length ? `task cards ${work.tasks.join(", ")}` : "",
-    work.owed.length ? `replies you owe ${work.owed.join(", ")}` : ""].filter(Boolean).join("; ");
+    owed.length ? `replies you owe ${owed.join(", ")}${unnamed ? ` and ${unnamed} more` : ""}`
+      : unnamed ? `${unnamed} ${unnamed === 1 ? "reply" : "replies"} you owe` : ""].filter(Boolean).join("; ");
   return "[system:working-recovery] You were interrupted while you were working"
     + (cause === "update" ? " (AgEnD was being updated)" : cause === "manual_restart" ? " (AgEnD was being restarted)" : "") + ". "
     + (on ? `You were on: ${on}. ` : "AgEnD has no request or card on record for it: check what you were doing. ")
@@ -110,7 +114,8 @@ export function decideWorkingRecovery(episode: RecoveryEpisode, live: RecoveryLi
   if (live.legacyPending) return deferred("legacy_pending");
   if (live.legacyCovered) return excluded("legacy_owned");
   let had = previous.turn ? 1 : 0;
-  const work: RecoveryWork = { request: previous.turn ? previous.turn.correlationId ?? previous.turn.messageId ?? previous.turn.deliveryId : null, tasks: [], owed: [] };
+  const turnIds = [previous.turn?.correlationId, previous.turn?.messageId, previous.turn?.deliveryId].filter((id): id is string => !!id);
+  const work: RecoveryWork = { request: turnIds.find(isPlainId) ?? turnIds[0] ?? null, tasks: [], owed: [] };
   for (const ref of snapshot.references) {
     if (ref.kind !== "task") {
       if (ref.kind !== "owed") continue; // waiting on another agent never authorizes a resend
@@ -215,19 +220,44 @@ export class WorkingRecoveryStore {
     })();
   }
   /**
+   * M-5325: what this agent was cut off on: the snapshot kept for it, else one another launch than `bootId` left as the
+   * current one, and the episode still open. Whoever tells the agent to go on, or settles it, looks here.
+   */
+  cutOff(instance: string, bootId: string): { open: RecoveryEpisode | null; cut: Array<{ key: string; snapshot: WorkingStateSnapshot }> } {
+    const { prior, current } = this.snapshots(instance);
+    const snapshot = prior ?? (current && current.observation.owner.bootId !== bootId ? current : null);
+    const episode = this.get(instance), open = episode?.outcome === "deferred" ? episode : null;
+    return { open, cut: [...(snapshot && hasInterruptedExecution(snapshot) ? [{ key: recoveryKey(instance, snapshot), snapshot }] : []),
+      ...(open ? [{ key: open.key, snapshot: open.snapshot }] : [])] };
+  }
+  private snapshots(instance: string): { prior: WorkingStateSnapshot | null; current: WorkingStateSnapshot | null } {
+    const row = this.db.prepare("SELECT current_json,prior_json FROM working_state_journal WHERE instance_name=?").get(instance) as
+      { current_json: string; prior_json: string | null } | undefined;
+    return { prior: row?.prior_json ? JSON.parse(row.prior_json) as WorkingStateSnapshot : null, current: row ? JSON.parse(row.current_json) as WorkingStateSnapshot : null };
+  }
+  /**
+   * M-5325 (leader): a person stopped or paused this agent. That was no interruption, so what it was on gets its receipt
+   * and is never followed by a prompt, whenever the agent starts again. Returns a prompt already queued for it.
+   */
+  stoppedByPerson(instance: string): string | null {
+    return this.db.transaction(() => {
+      const { prior, current } = this.snapshots(instance), episode = this.get(instance);
+      const keys = new Set([prior, current].filter((s): s is WorkingStateSnapshot => !!s && hasInterruptedExecution(s)).map(s => recoveryKey(instance, s)));
+      if (episode?.outcome === "deferred") keys.add(episode.key);
+      for (const key of keys) this.db.prepare("INSERT OR IGNORE INTO working_recovery_receipts VALUES(?,'excluded',?)").run(key, STOPPED_BY_PERSON);
+      this.db.prepare("UPDATE working_recovery_episodes SET outcome='excluded',reason=? WHERE instance_name=? AND outcome='deferred'").run(STOPPED_BY_PERSON, instance);
+      if (prior) this.db.prepare("UPDATE working_state_journal SET prior_json=NULL WHERE instance_name=?").run(instance);
+      return episode?.outcome === "admitted" ? episode.deliveryId : null;
+    })();
+  }
+  /**
    * M-5325: something else told this agent to go on (#1209's continuation, the fleet's restart notice), or proved that it
    * needs no telling. The episode's receipt is written BEFORE that text is typed, so a fleet that dies in between never
    * sends a second one. "already": this interruption has its receipt; "none": nothing cut off is on record.
    */
   settleElsewhere(instance: string, bootId: string, reason: string): "settled" | "already" | "none" {
     return this.db.transaction(() => {
-      const row = this.db.prepare("SELECT current_json,prior_json FROM working_state_journal WHERE instance_name=?").get(instance) as
-        { current_json: string; prior_json: string | null } | undefined;
-      const current = row ? JSON.parse(row.current_json) as WorkingStateSnapshot : null;
-      const snapshot = row?.prior_json ? JSON.parse(row.prior_json) as WorkingStateSnapshot
-        : current && current.observation.owner.bootId !== bootId ? current : null;
-      const episode = this.get(instance), open = episode?.outcome === "deferred" ? episode : null;
-      const keys = new Set([...(snapshot && hasInterruptedExecution(snapshot) ? [recoveryKey(instance, snapshot)] : []), ...(open ? [open.key] : [])]);
+      const { open, cut } = this.cutOff(instance, bootId), keys = new Set(cut.map(c => c.key));
       if (!keys.size) return "none";
       let settled = false;
       for (const key of keys) {

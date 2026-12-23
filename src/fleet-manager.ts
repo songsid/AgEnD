@@ -542,7 +542,7 @@ import { assertExplicitInstanceRemoval, type ExplicitInstanceRemoval } from "./i
 import { KNOWN_BACKENDS, validateFleetConfig } from "./config-validator.js";
 import { isRemovedBackend, removedBackendMessage } from "./backend/removed.js";
 import { presentationState, interactionSummary, sameInteractionOwner } from "./interaction-observation.js";
-import { hasInterruptedExecution, type WorkingStateObservation, type WorkingStateReason, type WorkingStateReference } from "./working-state-journal.js";
+import { type WorkingStateObservation, type WorkingStateReason, type WorkingStateReference } from "./working-state-journal.js";
 import { describeSelfOom } from "./session-oom.js";
 import { assertNoSessionOomStop, readSessionOomStop, captureSessionOomRetry, clearSessionOomStopForRetry, SessionOomStoppedError, sessionOomStopHint, type SessionOomRetry } from "./session-oom-stop.js";
 import type { InstanceState, InstanceStateSnapshot, InteractionOwner, InteractionSnapshot, RemoteCard } from "./backend/types.js";
@@ -553,6 +553,7 @@ import { DEFAULT_STUCK_TIMEOUT_MS, readLastInboundAt, type Daemon, type OwnSwitc
 import { CODEX_INLINE_MODEL_MIN, codexModelCommand } from "./backend/codex-model-switch.js";
 import { CLI_RUNTIME_SWITCH, type CliSwitchWant } from "./backend/cli-runtime-switch.js";
 import { readKiroLedger } from "./backend/kiro-engine-ledger.js";
+import { clearInFlightTurnMarker } from "./turn-resume.js";
 import { clearPausedMarker, isOpenCodeLimit, isSignInPause, readPausedAt, readPausedLogin, readPauseReason, writePausedLogin, writePausedMarker } from "./pause-marker.js";
 import { readBackgroundWorkEndedMarker } from "./background-work-ended.js";
 import { DEFAULT_WARM_OVERFLOW, WakeCoordinator } from "./wake-coordinator.js";
@@ -15495,6 +15496,25 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     })().finally(() => { if (this.stopsInFlight.get(name) === run) this.stopsInFlight.delete(name); });
     this.stopsInFlight.set(name, run);
     return run;
+  }
+
+  /**
+   * M-5325 (leader): a person's own Stop (dashboard, `agend fleet stop <agent>`, the stop_instance tool). Unlike a restart,
+   * an update or a crash it interrupts nothing: started again, the agent is not told to continue.
+   */
+  async stopInstanceByPerson(name: string): Promise<{ backgroundWorkEnded: boolean }> {
+    this.observeWorkingState(name, "before_stop");
+    this.noteStoppedByPerson(name);                  // before the CLI is touched, so a fleet that dies meanwhile knows it too
+    try { return await this.stopInstance(name); }
+    finally { this.noteStoppedByPerson(name); }      // and what the stop itself recorded
+  }
+  /** M-5325: a person stopped or paused `name`: neither the prompt, nor one already queued, nor #1209's continuation follows. */
+  noteStoppedByPerson(name: string): void {
+    clearInFlightTurnMarker(this.getInstanceDir(name));
+    try {
+      const queued = this.deliveryOutbox?.workingRecovery.stoppedByPerson(name);
+      if (queued) this.deliveryOutbox?.withdrawWorkingRecovery(queued, "a person stopped the agent");
+    } catch (err) { this.logger.warn({ err, name }, "Could not record that a person stopped this agent"); }
   }
 
   /** Restart a single instance, reloading fleet.yaml first to pick up config changes. */
@@ -37263,9 +37283,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const outbox = this.deliveryOutbox;
     if (!outbox || !daemon) return true;
     try {
-      const entry = outbox.getWorkingState(name), episode = outbox.workingRecovery.get(name);
-      const cut = entry?.prior ?? (episode?.outcome === "deferred" ? episode.snapshot : null);
-      if (cut && hasInterruptedExecution(cut) && cut.observation.workOrigin !== "open") return false;
+      if (outbox.workingRecovery.cutOff(name, daemon.bootId).cut.some(c => c.snapshot.observation.workOrigin !== "open")) return false;
       if (outbox.settleInterruptedWork(name, daemon.bootId, "restart_notice") === "already") return false;
       daemon.noteLegacyRestartReminder?.();
       return true;
@@ -38579,7 +38597,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
             // in-memory daemon and stops just this instance. (Doing this from a
             // detached CLI FleetManager would read the shared daemon.pid — the
             // fleet's own pid — and kill the whole fleet.)
-            await this.stopInstance(name);
+            await this.stopInstanceByPerson(name);
             this.logger.info({ name }, "Instance stopped");
             this.markStatusDirty();
             res.writeHead(200);
