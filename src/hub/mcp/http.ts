@@ -8,7 +8,6 @@ import {hubPersonMcp} from "./server.js";
 import type {HubCore} from "../http/core.js";
 import type {HubSessions} from "../sessions.js";
 import {HubProtocolError,parseStrictJson} from "../validation.js";
-import {shownFileName} from "../attachments/limits.js";
 
 const paths=new Set(["/mcp","/.well-known/oauth-protected-resource","/.well-known/oauth-protected-resource/mcp","/.well-known/oauth-authorization-server",
   "/mcp/oauth/register","/mcp/oauth/authorize","/mcp/oauth/token","/mcp/oauth/revoke","/hub/v1/me/ai-apps","/hub/v1/mcp/consent","/hub/v1/admin/ai-apps","/hub/v1/admin/ai-apps/search","/hub/v1/admin/ai-apps/resolve"]);
@@ -162,7 +161,7 @@ export class HubMcpDoor {
       // The web download's headers: never executed or sniffed, always an attachment.
       res.writeHead(200,{"Content-Type":file.mime,"Content-Length":String(file.bytes.length),"X-Content-Type-Options":"nosniff",
         "Content-Security-Policy":"default-src 'none'; sandbox","Cache-Control":"no-store","Referrer-Policy":"no-referrer","Cross-Origin-Resource-Policy":"same-origin",
-        "Content-Disposition":`attachment; filename*=UTF-8''${encodeURIComponent(shownFileName(file.name))}`});
+        "Content-Disposition":`attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`});
       res.end(file.bytes);
     } finally {
       const n=(this.fetches.get(link.app_id)??1)-1;if(n)this.fetches.set(link.app_id,n);else this.fetches.delete(link.app_id);

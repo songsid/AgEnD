@@ -70,6 +70,13 @@ it("a link that loses attachments-v1: a new question with files is refused, and 
   expect(rig.audits.some(x => x.action === "question.failed" && x.reasonCode === "incompatible")).toBe(true);
 });
 
+it("M-5438: a one-to-one download of a file stored under a name that reverses its text gives the clean name", async () => {
+  rig = await s3bRig({ attachments: true }); const w = await world(rig), f = (await w.upload(w.rooms[0]!, "notes.txt", "hello")).json.file;
+  rig.db.prepare("UPDATE hub_attachments SET name=? WHERE id=?").run("notes\u202Eexe.txt", f.id);
+  const got = await rig.call(w.a, "GET", f.url); expect(got.status).toBe(200); expect(got.text).toBe("hello");
+  expect(got.headers.get("content-disposition")).toBe("attachment; filename*=UTF-8''notesexe.txt");
+});
+
 it("a file belongs to its room: another room of the same asker cannot serve or attach it", async () => {
   rig = await s3bRig({ attachments: true }); const w = await world(rig, ["Sales", "Support"]);
   const f = await w.upload(w.rooms[0]!, "a.txt", "room one");

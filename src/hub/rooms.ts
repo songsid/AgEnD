@@ -273,7 +273,7 @@ export class HubRoomsService {
       this.core.audit(tx, { requestId: ctx.requestId, actor: { kind: "person", person: asker }, action: "file.read", result: "allowed",
         reasonCode: `${row.direction}:${row.size}:${row.mime}:${row.sha256}`, ...(row.message_id ? { messageId: row.message_id } : {}),
         roomId, fleetId: exposure.fleetId??undefined, exposureId: exposure.id, ownerAtEvent: exposure.owner, grantId: grant.id, grantRevision: grant.revision });
-      return { name: row.name, mime: row.mime, image: isInlineImage(row.mime), bytes };
+      return { name: shownFileName(row.name), mime: row.mime, image: isInlineImage(row.mime), bytes };
     }, permit);
   }
 
