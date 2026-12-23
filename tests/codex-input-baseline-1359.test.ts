@@ -65,7 +65,8 @@ describe("fresh structured-input proof after the system retry delay", () => {
     expect(await done).toBe(ok);
     expect(enter).toHaveBeenCalledTimes(keys);
     expect(paste).toHaveBeenCalledExactlyOnceWith(TEXT);
-    expect(capture).toHaveBeenCalledTimes(keys === 2 ? 4 : 3);
+    // Baseline, proof and fresh proof (and the retry's proof), plus the look every Enter takes for a dialog (M-5231).
+    expect(capture).toHaveBeenCalledTimes((keys === 2 ? 4 : 3) + keys);
   });
   it.each([OLDER, SUBMITTED])("revocation during the fresh capture refuses even a late owned/positive result", async later => {
     vi.useFakeTimers();
@@ -74,13 +75,13 @@ describe("fresh structured-input proof after the system retry delay", () => {
     let captures = 0;
     let release!: (pane: string) => void;
     const held = new Promise<string>(resolve => { release = resolve; });
-    const capture = vi.fn(async () => ++captures === 1 ? IDLE : captures === 2 ? WARNING : held);
+    const capture = vi.fn(async () => ++captures === 1 ? IDLE : captures <= 3 ? WARNING : held);   // 2: the look before the Enter (M-5231)
     const enter = vi.fn(async () => true);
     daemon["tmux"] = standingIn<TmuxManager>({ capturePane: capture, pasteBuffer: vi.fn(async () => true),
       sendSpecialKey: enter, getLastSendSpecialKeyError: () => null });
     const done = daemon["submitSystemPaste"](TEXT, "revoked-fresh-proof", { current: () => live, accept: () => true });
     await vi.advanceTimersByTimeAsync(1_000);
-    expect(captures).toBe(3);
+    expect(captures).toBe(4);
     live = false;
     release(later);
     expect(await done).toBe(false);
@@ -91,7 +92,7 @@ describe("fresh structured-input proof after the system retry delay", () => {
     const { daemon } = makeDaemon();
     let captures = 0;
     const capture = vi.fn(async () => {
-      if (++captures === 3) throw new Error("inert capture unavailable");
+      if (++captures === 4) throw new Error("inert capture unavailable");   // 2 is the look before the Enter (M-5231)
       return captures === 1 ? IDLE : OLDER;
     });
     const enter = vi.fn(async () => true);
@@ -100,7 +101,7 @@ describe("fresh structured-input proof after the system retry delay", () => {
     const done = daemon["submitSystemPaste"](TEXT, "failed-fresh-proof");
     await vi.advanceTimersByTimeAsync(3_000);
     expect(await done).toBe(false);
-    expect(capture).toHaveBeenCalledTimes(3);
+    expect(capture).toHaveBeenCalledTimes(4);
     expect(enter).toHaveBeenCalledExactlyOnceWith("Enter");
   });
   it("row-only backends keep their ordinary retry and capture counts", async () => {
@@ -116,7 +117,7 @@ describe("fresh structured-input proof after the system retry delay", () => {
     await vi.advanceTimersByTimeAsync(3_000);
     expect(await done).toBe(true);
     expect(enter).toHaveBeenCalledTimes(2);
-    expect(capture).toHaveBeenCalledTimes(3);
+    expect(capture).toHaveBeenCalledTimes(3 + 2);   // and one look before each Enter (M-5231)
   });
 });
 function makeDaemon() {

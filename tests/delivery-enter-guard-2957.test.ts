@@ -227,11 +227,21 @@ it("S-35: a native capture that never settles still holds — bounded reads, no 
   expect(warns.some(([fields]) => (fields as { reason?: string }).reason === "capture_failed")).toBe(true);
 });
 
-it("S-36: a tmux (non-native) pane follows main's beta.5 — no capture, no composer proof; the Enter goes after the durable mark", async () => {
-  const f = fixture(permission, false);
+it("S-36: a tmux (non-native) pane has no composer proof; the Enter goes after the durable mark, unreadable or not", async () => {
+  const f = fixture(pasted, false);
   expect(await f.daemon.sendDeliveryEnter("initial-submit", undefined, f.attempt)).toBe(true);
-  expect(f.order).toEqual(["durable", "Enter"]);
-  expect(f.tmux.capturePane).not.toHaveBeenCalled();
+  expect(f.order.filter(step => step !== "capture")).toEqual(["durable", "Enter"]);
+  const g = fixture(pasted, false);
+  g.tmux.capturePane.mockImplementation(async () => { throw Error("unreadable"); });
+  expect(await g.daemon.sendDeliveryEnter("initial-submit", undefined, g.attempt)).toBe(true);
+  expect(g.order.filter(step => step !== "capture")).toEqual(["durable", "Enter"]);
+});
+it("M-5231: a permission card withholds every tmux Enter, also for a caller that cannot hold; nothing is marked as entered", async () => {
+  for (const phase of ["initial-submit", "idle-to-busy-retry", "unobserved-defensive-retry"]) {
+    const f = fixture(permission, false);
+    expect(await f.daemon.sendDeliveryEnter(phase, undefined, f.attempt)).toBe(false);
+    expect(f.order).not.toContain("durable"); expect(f.order).not.toContain("Enter");
+  }
 });
 
 function positiveRefusal(f: ReturnType<typeof fixture>) {
