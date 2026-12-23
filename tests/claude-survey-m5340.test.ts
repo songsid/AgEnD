@@ -7,6 +7,7 @@
  * The fixtures are real screens replayed from agents' terminal logs, from the question's row to the end; the rows above
  * it, the session's name and the draft are placeholders.
  */
+import { useIsolatedClaudeProfileHome } from "./helpers/claude-profile-home.js";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -34,6 +35,8 @@ afterEach(() => {
 });
 
 describe("the launch turns the survey off", () => {
+  useIsolatedClaudeProfileHome();
+
   it("in the ordinary command, once, before the binary", () => {
     const dir = temp(), backend = new ClaudeCodeBackend(dir);
     (backend as any).binaryPath = "/usr/bin/claude";
