@@ -101,7 +101,7 @@ Under the card:
 - **Individual invitations** lets one named person connect without being in an allowed group.
 - **Link with key fingerprint (Advanced)** is a link that also carries the Hub's identity, for a member who must check the fingerprint by hand. They paste it into the same Hub address box.
 
-The **Connected fleets** list shows each Fleet by its name, with its owner under it. Revoked Fleets are folded under **Revoked (*n*)**. To end a Fleet's connection from the Hub, open its row's menu and choose **Revoke…**.
+The **Connected fleets** list shows each Fleet by its name, with its owner under it. Revoked Fleets are folded under **Revoked (*n*)**. To end a Fleet's connection from the Hub, open its row's menu and choose **Revoke…**. To stop only one of its agents, a Hub administrator chooses **Shared agents** in the same menu, then **Stop sharing** beside the agent.
 
 ### Join codes
 

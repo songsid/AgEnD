@@ -906,6 +906,8 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     revokeEnrolmentCode(codeId) { return call("POST", `/hub/v1/admin/enrolment-codes/${id(codeId)}/revoke`, {}); },
     createPairing(login) { return call("POST", "/hub/v1/admin/pairings", { login }); },
     approvePairing(pairingId, fingerprint) { return call("POST", `/hub/v1/admin/pairings/${id(pairingId)}/approve`, { fingerprint }); },
+    // M-5221: what a connected Fleet shares → { agents: [{ id, name, revision, state }] }; freeze(id, revision) stops one.
+    fleetAgents(fleetId) { return call("GET", `/hub/v1/admin/fleets/${id(fleetId)}/exposures`); },
     revokeFleet(fleetId) { return call("POST", `/hub/v1/admin/fleets/${id(fleetId)}/revoke`); },
     // #3298 S-89 (experimental, off unless the session lists "group-policy-v1"): group permissions, admin only; the welcome, any
     // signed-in person (display only — every action still asks the server).

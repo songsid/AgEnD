@@ -20,7 +20,7 @@ const routes = new Set(`
 const dynamic = `
   preview-shares/* admin/preview-shares/*
   admin/assistant/rooms/*/stop admin/enrolment-codes/*/revoke admin/fleet-updates/*/cancel admin/pairings/*/approve
-  admin/fleets/*/revoke admin/exposures/*/freeze admin/rooms/* admin/rooms/*/join
+  admin/fleets/*/revoke admin/fleets/*/exposures admin/exposures/*/freeze admin/rooms/* admin/rooms/*/join
   security-notices/member-address/*/ack security-notices/directory/*/ack quick-pairing/*/stop fleets/*/revoke
   notices/*/ack notices/*/review roles/notices/*/ack agent-messages/* grants/*/extend grants/*
   exposures/*/grant-subjects/search exposures/*/activity exposures/*/rooms exposures/*/sharing teams/*
