@@ -41,6 +41,15 @@ function fallbackReadError(error: unknown): TmuxReadError {
   return new TmuxReadError(kind, "tmux fallback read failed", error);
 }
 
+/**
+ * M-5413: whether a failed read of one window means tmux has no such window: tmux itself said so (an ordinary nonzero
+ * exit). A slow, cut or refused read proves nothing about the window.
+ */
+export function windowIsGone(error: unknown): boolean {
+  if (error instanceof TmuxReadError) return error.kind === "command";
+  return fallbackReadError(error).kind === "command";
+}
+
 /** An empty window selector means tmux's active window, never an owned pane. */
 export function tmuxWindowTarget(session: string, window: string): string {
   if (!window.trim()) throw new TmuxReadError("command", "Cannot target tmux window without a window id");

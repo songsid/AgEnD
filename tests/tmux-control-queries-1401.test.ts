@@ -22,7 +22,7 @@ import { Daemon } from "../src/daemon.js";
 import { TmuxControlClient } from "../src/tmux-control.js";
 import { TmuxManager } from "../src/tmux-manager.js";
 import { tmuxSocket } from "../src/tmux-binary.js";
-import { TMUX_READ_MAX_BYTES, TMUX_READ_QUEUE_LIMIT, TmuxReadLane, tmuxReadArgs, tmuxCommandToken } from "../src/tmux-read.js";
+import { TMUX_READ_MAX_BYTES, TMUX_READ_QUEUE_LIMIT, TmuxReadError, TmuxReadLane, tmuxReadArgs, tmuxCommandToken } from "../src/tmux-read.js";
 
 function processFixture() {
   return Object.assign(new EventEmitter(), {
@@ -480,6 +480,56 @@ describe("#1401 real daemon handlers and registration fences", () => {
   });
 });
 
+describe("M-5413: the 5-second poll asks tmux one question, not two", () => {
+  const polling = (manager: TmuxManager, client: TmuxControlClient) => {
+    const { d } = daemonFixture(manager, client);
+    const seen = vi.spyOn(d, "updateInputBlockedState"), unverified = vi.spyOn(d, "unverifyInteraction");
+    d.startErrorMonitor();
+    return { d, seen, unverified };
+  };
+  const commands = (proc: Proc) => proc.stdin.write.mock.calls.map(call => String(call[0]));
+
+  it("reads the screen without asking for the window list, and looks at what it read", async () => {
+    const { client, proc, manager } = opened(); const { seen, unverified } = polling(manager, client);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(commands(proc)).toHaveLength(1); expect(commands(proc)[0]).toContain("'capture-pane'");
+    answer(proc, "READY\n"); await tick();
+    expect(seen).toHaveBeenCalledWith("READY\n", expect.anything()); expect(unverified).not.toHaveBeenCalled();
+  });
+
+  it("a window that is gone is noticed by that read: nothing is looked at, and nothing is called unconfirmed", async () => {
+    const { client, proc, manager } = opened(); const { seen, unverified } = polling(manager, client);
+    for (let i = 1; i <= 3; i++) {
+      await vi.advanceTimersByTimeAsync(5_000); expect(commands(proc)).toHaveLength(i);
+      answer(proc, "can't find window: @1\n", true); await tick();
+    }
+    expect(seen).not.toHaveBeenCalled(); expect(unverified).not.toHaveBeenCalled();
+  });
+
+  it.each(["timeout", "transport", "limit", "stopped"] as const)("a read that failed otherwise (%s) is not a gone window: what is on screen is unconfirmed", async kind => {
+    const { client, manager } = opened(); const { seen, unverified } = polling(manager, client);
+    vi.spyOn(manager, "capturePane").mockRejectedValue(new TmuxReadError(kind, "stub"));
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(seen).not.toHaveBeenCalled(); expect(unverified).toHaveBeenCalledTimes(1);
+  });
+
+  it("tells them apart for a read by a tmux process of its own as well", () => {
+    const { manager } = opened();
+    expect(manager.windowGone(Object.assign(new Error("can't find window: @1"), { code: 1 }))).toBe(true);
+    for (const err of [Object.assign(new Error("slow"), { killed: true, signal: "SIGTERM", code: null }), Object.assign(new Error("no tmux"), { code: "ENOENT" }), new Error("?"), null])
+      expect(manager.windowGone(err)).toBe(false);
+  });
+
+  it("a pane that can't tell is asked first whether it is alive, as before", async () => {
+    const { client, manager } = opened(); const capturePane = vi.fn(async () => "READY\n"), isWindowAlive = vi.fn(async () => false);
+    const { d, seen } = polling(manager, client); d.tmux = { capturePane, isWindowAlive };
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(isWindowAlive).toHaveBeenCalledTimes(1); expect(capturePane).not.toHaveBeenCalled(); expect(seen).not.toHaveBeenCalled();
+    isWindowAlive.mockResolvedValue(true); await vi.advanceTimersByTimeAsync(5_000);
+    expect(capturePane).toHaveBeenCalledTimes(1); expect(seen).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("M-5388: the pane of a window AgEnD just created", () => {
   const answering = (newWindow: string, windows = "") => mocks.execFile.mockImplementation((_file, args, _options, callback) => {
     const argv = args as string[];
@@ -565,7 +615,7 @@ describe("#1401 deterministic 60s monitor benchmark", () => {
       for (const d of group) { d.stopInstanceStateMonitor(); clearInterval(d.errorMonitorTimer); clearTimeout(d.healthCheckTimer); }
       client.stop();
     }
-    expect(results[0].readSpawns).toBe(n * (24 + 2 + 1 + 6));
+    expect(results[0].readSpawns).toBe(n * (12 + 2 + 1 + 6));   // M-5413: 12 polls read the screen only; they asked for the window list too
     expect(results[1].readSpawns).toBe(0);
     if (process.env.AGEND_1401_BENCHMARK_PATH) writeFileSync(process.env.AGEND_1401_BENCHMARK_PATH, JSON.stringify({
       fixtureNativeStartMs: 1, phase: "(30.001s,90.001s]; sweep60–89.25s included", results,

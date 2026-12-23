@@ -3,7 +3,7 @@ import type { Pane } from "./pane-port.js";
 import { execFile } from "./child-process.js";
 import { promisify } from "node:util";
 import type { TerminalConfig } from "./types.js";
-import { tmuxWindowTarget, tmuxReadArgs, type TmuxReadPort, type TmuxReadQuery } from "./tmux-read.js";
+import { tmuxWindowTarget, tmuxReadArgs, type TmuxReadPort, type TmuxReadQuery, windowIsGone } from "./tmux-read.js";
 import { tmuxExecHelper } from "./tmux-exec-helper.js";
 import { measureSyncWork } from "./sync-work-attribution.js";
 import { tmuxBinary, tmuxConfArgs, tmuxEnv, tmuxSocket } from "./tmux-binary.js";
@@ -470,6 +470,8 @@ export class TmuxManager implements Pane {
       return windows.some(w => w.id === this.windowId);
     } catch { return false; }
   }
+
+  windowGone(error: unknown): boolean { return windowIsGone(error); }
 
   /** Enable remain-on-exit so dead panes are preserved for exit code capture. */
   async setRemainOnExit(): Promise<void> {
