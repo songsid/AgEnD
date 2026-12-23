@@ -231,8 +231,8 @@ describe("#5669: Antigravity per-agent home, token symlink & --conversation resu
     be.writeConfig(cfg);
     expect(lstatSync(tokenLink).isSymbolicLink()).toBe(true);
     expect(resolve(dirname(tokenLink), readlinkSync(tokenLink))).toBe(join(w.acct("han"), "antigravity-oauth-token"));
-    const warning = be.consumeLaunchWarning();
-    expect(warning).toContain("replaced antigravity-oauth-token");
+    const warning = be.consumeLaunchWarning();                       // no address and no refresh token to compare (M-5372)
+    expect(warning).toContain("could not confirm that dev's own Antigravity login");
     expect(warning).not.toMatch(/tok-|ref-|forked/);
     const backups = readdirSync(agyHome).filter(n => n.startsWith("antigravity-oauth-token.replaced-"));
     expect(backups).toHaveLength(1);

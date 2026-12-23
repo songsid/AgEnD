@@ -687,6 +687,8 @@ export class AntigravityBackend implements CliBackend {
 
   /** #1811: what the last launch left out and why — the Log tab and daemon.log, never a channel. */
   private quietLaunchNotes: string[] = [];
+  /** M-5372: this launch's note about agy's renewed login (preparePerAgentHome), until buildCommand hands it on. */
+  private loginNote: string | null = null;
   consumeQuietLaunchNotes(): string[] { const notes = this.quietLaunchNotes; this.quietLaunchNotes = []; return notes; }
 
   consumeLaunchWarning(): string | null {
@@ -739,8 +741,14 @@ export class AntigravityBackend implements CliBackend {
       peerWorkingDirectories: config.peerWorkingDirectories,
     });
     const link = linkAntigravityAuthFile(ctx.agyHome, ctx.accountFolder);
-    if (link.warning && !this.pendingLaunchWarning) {
-      this.pendingLaunchWarning = link.warning;
+    // M-5372: agy's own renewal of the same account's login is routine: the Log tab and daemon.log only. Another account,
+    // or one AgEnD can't confirm, is told to the person, beside any warning this launch already carries: the link is
+    // restored now, so no later launch would say it.
+    const agent = config.displayName || config.instanceName;
+    if (link.replaced === "renewed") this.loginNote = t("agy.login_renewed", agent);
+    else if (link.replaced === "other_account" || link.replaced === "unconfirmed") {
+      const text = t(link.replaced === "other_account" ? "agy.login_other_account" : "agy.login_unconfirmed", agent);
+      this.pendingLaunchWarning = this.pendingLaunchWarning ? `${this.pendingLaunchWarning}\n${text}` : text;
     }
     // M-5051: an agent the pre-#5722 scan may have moved into an older conversation gets one notice with the way back.
     // Marked shown only once it takes the slot, so a launch that already carries another warning does not lose it.
@@ -820,7 +828,8 @@ export class AntigravityBackend implements CliBackend {
     // agy may expose human-readable model names containing spaces/parens.
     if (launch.model) cmd += ` --model ${shellQuote(launch.model)}`;
     if (launch.effort) cmd += ` --effort ${launch.effort}`;
-    this.quietLaunchNotes = [effort.note, launch.note].filter((note): note is string => !!note);
+    this.quietLaunchNotes = [this.loginNote, effort.note, launch.note].filter((note): note is string => !!note);
+    this.loginNote = null;
     return cmd;
   }
 
@@ -835,6 +844,7 @@ export class AntigravityBackend implements CliBackend {
     // Write .agents/AGENTS.md in the persistent configured workspace (board 0340ec89: the name agy reads).
     const cwd = this.resolveWorkingDirectory(config.workingDirectory, config.instanceName);
     this.pendingLaunchWarning = null;
+    this.loginNote = null;
     const agentsDir = join(cwd, ".agents");
     mkdirSync(agentsDir, { recursive: true });
     migrateAgyAgentsFile(cwd);

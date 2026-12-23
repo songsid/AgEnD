@@ -38,13 +38,37 @@ const nonEmpty = (v: unknown): boolean => typeof v === "string" && v.length > 0;
 /** The token file's text (for the one reader that names the account), or null (no file) / undefined (not readable). Never keep, log or send it. */
 export function readAntigravityTokenText(folder: string): string | null | undefined { return readSmallFile(join(folder, AGY_TOKEN_NAME)); }
 
+/** The same for one token file by its path (an agent's own copy, a set-aside `.replaced-*` one). Never keep, log or send it. */
+export function readAntigravityTokenFileText(file: string): string | null | undefined { return readSmallFile(file); }
+
+/** The token object of a parsed token file: nested (`{ token: … }`, agy 1.5+) or flat. */
+function tokenFields(top: Record<string, any>): Record<string, any> {
+  const nested = top.token && typeof top.token === "object" ? top.token as Record<string, any> : null;
+  return nested && (nonEmpty(nested.access_token) || nonEmpty(nested.refresh_token)) ? nested : top;
+}
+
+/**
+ * M-5372: whether two token files carry the same refresh token, i.e. one login of which agy only renewed the access token.
+ * Compared here and dropped: only the answer leaves this module. False when either has none or is not a token file.
+ */
+export function sameAntigravityRefreshToken(a: string, b: string): boolean {
+  const refresh = (text: string): string | null => {
+    let value: unknown;
+    try { value = JSON.parse(text); } catch { return null; }
+    if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+    const token = tokenFields(value as Record<string, any>).refresh_token;
+    return nonEmpty(token) ? token as string : null;
+  };
+  const one = refresh(a);
+  return one !== null && one === refresh(b);
+}
+
 /** The token file's own text, parsed and read for shape: `{ token: { access_token, refresh_token, expiry } }` (agy 1.5), or the same fields at the top (a flat file other versions write). */
 export function antigravityTokenMeta(text: string): AntigravityStoreMeta {
   let value: unknown;
   try { value = JSON.parse(text); } catch { return { state: "unreadable" }; }
   if (!value || typeof value !== "object" || Array.isArray(value)) return { state: "unreadable" };
-  const top = value as Record<string, any>, nested = top.token && typeof top.token === "object" ? top.token as Record<string, any> : null;
-  const token = nested && (nonEmpty(nested.access_token) || nonEmpty(nested.refresh_token)) ? nested : top;
+  const token = tokenFields(value as Record<string, any>);
   if (!nonEmpty(token.access_token) && !nonEmpty(token.refresh_token)) return { state: "missing" };
   const expiry = typeof token.expiry_date === "number" && Number.isFinite(token.expiry_date) ? token.expiry_date : typeof token.expiry === "string" ? Date.parse(token.expiry) : NaN;
   return { state: "ok", hasRefresh: nonEmpty(token.refresh_token), ...(Number.isFinite(expiry) && expiry > 0 ? { expiresAt: expiry } : {}) };
