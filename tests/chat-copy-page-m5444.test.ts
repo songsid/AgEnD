@@ -49,8 +49,8 @@ describe("a kept chat", () => {
     app.appStore.set({ ready: false, instances: [] }); copies.ivy = saved(row("ivy", 1, "kept question"), row("ivy", 2, "kept answer"));
     const panel = () => h(chat.ChatPanel, { route: { panel: "chat", instance: "ivy" }, navKey: `chat:ivy|1|${i18n.lang()}` }); await p.mount(panel()); await settle(10);
     expect([text().includes("kept answer"), q(".p-chat .sk-say"), q(".p-chat textarea")]).toEqual([true, null, null]); expect(keptLine()).toMatch(/updating…$/); expect(waiting.some((w) => w.path.startsWith("/ui/history?"))).toBe(false);
-    const shown = q('.p-chat .msg[data-key="b0-2"]'); expect(shown).not.toBeNull(); app.applyStatus({ uptime: 1, connections: 0, instances: [{ name: "ivy", status: "running", state: "idle", execution_state: "idle" }] }); await settle(10);
-    expect(q('.p-chat .msg[data-key="b0-2"]')).toBe(shown); expect(q(".p-chat textarea")).not.toBeNull(); expect(keptLine()).toMatch(/updating…$/); await thaw(history([row("ivy", 2, "kept answer"), row("ivy", 4, "new answer")])); expect([text().includes("new answer"), text().includes("kept question"), keptLine()]).toEqual([true, false, null]);
+    const list = q(".p-chat .thread"), shown = q('.p-chat .msg[data-key="b0-2"]'); expect([!!list, !!shown]).toEqual([true, true]); app.applyStatus({ uptime: 1, connections: 0, instances: [{ name: "ivy", status: "running", state: "idle", execution_state: "idle" }] }); await settle(10);
+    expect([q(".p-chat .thread") === list, q('.p-chat .msg[data-key="b0-2"]') === shown], "handed over, not drawn again, however soon the answer came").toEqual([true, true]); expect(q(".p-chat textarea")).not.toBeNull(); expect(keptLine()).toMatch(/updating…$/); await thaw(history([row("ivy", 2, "kept answer"), row("ivy", 4, "new answer")])); expect([text().includes("new answer"), text().includes("kept question"), keptLine()]).toEqual([true, false, null]);
   });
   it("keeps the room the chat had under its messages, on a page as wide as then; otherwise the usual", async () => {
     const g = globalThis as any, width = g.innerWidth, height = g.innerHeight; g.innerWidth = 390; g.innerHeight = 844;

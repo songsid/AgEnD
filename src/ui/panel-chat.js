@@ -766,7 +766,7 @@ function KeptChat({ name }) {
   const thread = useRef(null), bindings = useRef({ input: { current: null }, box: { current: null }, composing: false }).current;
   return html`<div class="panel p-chat"><${PanelHeader} title=${name} />
     <div class="chat-split"><div class="chat-main">
-      <${Thread} name=${name} bindings=${bindings} th=${thread} />
+      <${Thread} name=${name} bindings=${bindings} th=${thread} handsOver=${true} />
       <div class="kept-room" aria-hidden="true" style=${{ height: room }}></div>
     </div></div></div>`;
 }
@@ -1344,7 +1344,7 @@ register("chatHistoryFail", {
   en: { all: "This chat's messages couldn't be loaded.", earlier: "Earlier messages couldn't be loaded." },
   "zh-TW": { all: "無法載入這個聊天的訊息。", earlier: "無法載入先前的訊息。" },
 });
-function Thread({ name, label = name, th, bindings, firstLine = "" }) {
+function Thread({ name, label = name, th, bindings, firstLine = "", handsOver = false }) {
   const pane = paneContext.usePane?.(), paneNow = useRef(pane); paneNow.current = pane;
   const scroller = useRef(null), host = useRef(null);
   const [jump, setJump] = useState({ show: false, unseen: 0 });
@@ -1460,8 +1460,9 @@ function Thread({ name, label = name, th, bindings, firstLine = "" }) {
       if (mountedThreads.get(name) === owner) mountedThreads.delete(name);
       e.sink = null;
       th.current = null;
-      // Passed through (new, and shown under THREAD_PASS_MS): let go. Otherwise kept for a later visit, within the budget.
-      if (keptThreads.get(name) === e && !kept && now() - shownAt < THREAD_PASS_MS) { keptThreads.delete(name); letGo(e, false); }
+      // Passed through (new, and shown under THREAD_PASS_MS): let go. Otherwise kept for a later visit, within the budget; so is one that hands over to the
+      // full chat (KeptChat), however soon that comes: it is not drawn twice while the page is opening.
+      if (keptThreads.get(name) === e && !kept && !handsOver && now() - shownAt < THREAD_PASS_MS) { keptThreads.delete(name); letGo(e, false); }
       else if (keptThreads.get(name) === e) { thread.park(); ls.remove(); trimKept(null); }   // kept for a later visit: the chat left
       else letGo(e, false);                                                // let go meanwhile (a new language)
     };
