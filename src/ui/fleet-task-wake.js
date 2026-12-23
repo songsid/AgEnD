@@ -135,6 +135,6 @@ export function WakeStatus({ entry, comments, states, onOpen }) {
   const lines = wakeLines(entry, comments, states);
   if (!lines.length) return null;
   return html`<ul class="tl-wakes" aria-label=${t("taskwake.label")}>${lines.map((l) => html`<li key=${l.key} class=${`tl-wake wk-${l.tone}`} title=${l.tip || undefined}>
-    <${Icon} name=${ICON[l.tone]} size=${13} cls=${l.tone === "busy" ? "wk-spin" : ""} />
+    <${Icon} name=${ICON[l.tone]} size=${14} cls=${l.tone === "busy" ? "wk-spin" : ""} />
     ${l.replyId !== undefined && onOpen ? html`<button type="button" class="tb-link" onClick=${() => onOpen(l.replyId)}>${l.text}</button>` : html`<span>${l.text}</span>`}</li>`)}</ul>`;
 }

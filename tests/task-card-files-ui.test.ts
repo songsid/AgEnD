@@ -544,14 +544,18 @@ describe("the sheet: nothing covers text, every control is a 44px box on a phone
   const phone = [...css.matchAll(/@media \(max-width: 899px\), \(pointer: coarse\) and \(max-height: 500px\) and \(max-width: 1023px\) \{([\s\S]*?)\n\}/g)].map((m) => m[1]).join("\n");
   const decl = (sel: string, from: string) => { const m = new RegExp(`(?:^|\\n)\\s*${sel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\{([^}]*)\\}`).exec(from); return m ? m[1]!.replace(/\s+/g, " ").trim() : null; };
 
-  it("the Edit button: beside the text on the desk with room reserved for it, a row under the text on a phone, a 44px box on any touch screen", () => {
+  it("the Edit icon button sits in a normal-flow flex heading row (.tc-field-head) so it never covers prose or overflows, with a 44px touch box on phone/touch", () => {
     expect(css).toContain(PHONE);
-    expect(decl(".tc-md-edit", css)).toMatch(/position: absolute/);
-    expect(decl(".tp .tc-md-wrap .tc-text", css), "room for the button: the text stops before it").toMatch(/padding-right: calc\(var\(--s-8\) \+ var\(--s-4\)\)/);
-    expect(decl(".tc-md-edit", phone), "a phone: not over the text").toMatch(/position: static.*opacity: 1.*min-height: var\(--tap\)/);
-    expect(decl(".tc-md-wrap", phone)).toMatch(/display: flex; flex-direction: column/);
-    expect(decl(".tp .tc-md-wrap .tc-text", phone), "the room reserved on the desk is given back").toMatch(/padding-right: var\(--s-2\)/);
-    expect(css).toMatch(/@media \(pointer: coarse\) \{ \.tc-md-edit \{ opacity: 1; min-width: var\(--tap\); min-height: var\(--tap\); \} \}/);
+    const head = decl(".tp .tc-field-head", css) ?? "";
+    expect(head, "independent flex heading row above the body").toMatch(/display: flex; align-items: center; justify-content: space-between/);
+    const edit = decl(".tc-md-edit", css) ?? "";
+    expect(edit, "normal-flow button: never position: absolute over prose").not.toMatch(/position: absolute/);
+    expect(edit, "no negative offsets that could overlap text or overflow the field").not.toMatch(/top: -|right: -|margin: -/);
+    expect(decl(".tp .tc-md-wrap .tc-text", css), "no 64px permanent right gutter on prose").toMatch(/padding-right: var\(--s-2\)/);
+    expect(decl(".tp .tc-field-head", phone), "phone heading row reserves full 44px height above prose").toMatch(/min-height: var\(--tap\)/);
+    expect(decl(".tc-md-edit", phone), "a phone: visible lightweight icon with 44px touch box").toMatch(/opacity: 1; width: var\(--tap\); height: var\(--tap\)/);
+    expect(decl(".tc-md-edit", phone), "a phone: no negative offsets over text or outside field").not.toMatch(/top: -|right: -|margin: -/);
+    expect(css).toMatch(/@media \(pointer: coarse\) \{ \.tp \.tc-field-head \{ min-height: var\(--tap\); \} \.tc-md-edit \{ opacity: 1; width: var\(--tap\); height: var\(--tap\); \} \}/);
   });
 
   it("a running preview's bar (Stop preview, the mark that it is a preview) is sticky at the top of the scrolling page, opaque and above the frame, and stays a 44px box on a phone", () => {
@@ -563,12 +567,11 @@ describe("the sheet: nothing covers text, every control is a 44px box on a phone
     expect(css, "the bar is the card's own rule: the chat's preview rules (pv-*) are not changed here").not.toMatch(/\.pv-[a-z-]+[^{]*\.tf-live|\.tf-live[^{]*\.pv-/);
   });
 
-  it("the Edit button's enabled state takes the accent token in its text and border (every theme defines it), colour only: no one-off colour, no change of its 44px box", () => {
-    const edit = decl(".tc-md-edit.btn-ghost", css) ?? "";
-    expect(edit).toBe("color: var(--accent); border-color: var(--accent);");
+  it("the Edit icon button uses tokens only and keeps a 44px touch target on phone", () => {
+    const edit = decl(".tc-md-edit", css) ?? "";
+    expect(edit).toContain("color: var(--text-3)");
     expect(edit, "tokens only").not.toMatch(/#[0-9a-f]{3,8}\b|rgb|hsl/i);
-    expect(edit, "colour only: no size").not.toMatch(/width|height|padding/);
-    expect(decl(".tc-md-edit", phone)).toMatch(/min-width: var\(--tap\); min-height: var\(--tap\)/);
+    expect(decl(".tc-md-edit", phone)).toMatch(/width: var\(--tap\); height: var\(--tap\)/);
   });
 
   it("the file row's controls are 44px boxes on a phone; the card's preview has a fixed box, not the automatic strip", () => {

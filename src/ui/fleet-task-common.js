@@ -28,6 +28,7 @@ register("tasks", {
     allProjects: "All projects", back: "Projects",
     nobody: "Unassigned",
     recent: "Last 7 days", all: "All", toggleDone: "Show the last 7 days / everything",
+    expandDone: "Show Done column", collapseDone: "Collapse Done column",
     emptyBoard: "No main tasks here yet", emptyFiltered: "No main tasks match the filter",
     emptyBoardHint: "A main task is an outcome you want. Assign it to an instance: it does a small one directly and splits a big one into sub tasks.",
     subProgress: "Sub tasks {0}/{1}", showSubs: "Show sub tasks", hideSubs: "Hide sub tasks", olderSubs: "{0} more finished earlier",
@@ -115,6 +116,7 @@ register("tasks", {
     allProjects: "所有專案", back: "專案",
     nobody: "沒人負責",
     recent: "近 7 天", all: "全部", toggleDone: "切換：只看近 7 天／全部",
+    expandDone: "展開完成欄", collapseDone: "收合完成欄",
     emptyBoard: "這個專案還沒有主任務", emptyFiltered: "沒有符合篩選的主任務",
     emptyBoardHint: "主任務是你要的成果，可大可小。指派給 Agent，它會自己決定直接做，或先拆成子任務。",
     subProgress: "子任務 {0}/{1}", showSubs: "展開子任務", hideSubs: "收起子任務", olderSubs: "另有 {0} 張比較早完成",
@@ -571,13 +573,52 @@ export function reviewLabel(card) {
 }
 
 /**
+ * Unified 14px geometric status icon (shared across Board, List, Card Detail, and Fleet Command):
+ * open = dashed ring, claimed = half-filled progress ring, blocked = alert circle, review = ringed dot,
+ * done = checked circle, cancelled = slashed ring. Colours live in CSS tokens (no inline style).
+ */
+export function StatusIcon({ status, size = 14, cls = "", label = null }) {
+  const st = ["open", "claimed", "blocked", "review", "done", "cancelled"].includes(status) ? status : "open";
+  const body = st === "open"
+    ? html`<circle class="tb-st-ring" cx="8" cy="8" r="6" stroke-dasharray="2.5 2" />`
+    : st === "claimed"
+      ? html`<circle class="tb-st-ring" cx="8" cy="8" r="6" /><path class="tb-st-fill" d="M8 2a6 6 0 0 1 6 6H8V2z" />`
+      : st === "blocked"
+        ? html`<circle class="tb-st-ring" cx="8" cy="8" r="6" /><path class="tb-st-mark" d="M8 5v3.5M8 11h.01" />`
+        : st === "review"
+          ? html`<circle class="tb-st-ring" cx="8" cy="8" r="6" /><circle class="tb-st-fill" cx="8" cy="8" r="2.2" />`
+          : st === "done"
+            ? html`<circle class="tb-st-done-bg" cx="8" cy="8" r="6.2" /><path class="tb-st-mark" d="M5.2 8.2l2 2 3.8-4.2" />`
+            : html`<circle class="tb-st-ring" cx="8" cy="8" r="6" /><path class="tb-st-mark" d="M5.2 10.8l5.6-5.6" />`;
+  return html`<svg class=${`icon tb-st-ico st-${st}${cls ? ` ${cls}` : ""}`} width=${size} height=${size} viewBox="0 0 16 16" fill="none"
+    role=${label ? "img" : undefined} aria-label=${label || undefined} aria-hidden=${label ? undefined : "true"} focusable="false">${body}</svg>`;
+}
+
+/**
+ * Unified 14px geometric priority signal icon (shared across Board, List, Card Detail, and Fleet Command):
+ * only urgent (danger) and high (warn) carry semantic accent colour; normal and low stay calm neutrals.
+ */
+export function PriorityIcon({ priority, size = 14, cls = "", title = undefined, label = null }) {
+  const p = ["urgent", "high", "normal", "low"].includes(priority) ? priority : "normal";
+  const a11y = label || title || undefined;
+  const body = p === "urgent"
+    ? html`<rect class="tb-pr-urg-bg" x="2" y="2" width="12" height="12" rx="3" /><path class="tb-pr-urg-mark" d="M8 5v3.5M8 11h.01" />`
+    : html`<rect class="tb-pr-bar on" x="2.5" y="9.5" width="2.2" height="4" rx="0.8" />
+        <rect class=${`tb-pr-bar${p === "high" || p === "normal" ? " on" : " off"}`} x="6.9" y="6.5" width="2.2" height="7" rx="0.8" />
+        <rect class=${`tb-pr-bar${p === "high" ? " on" : " off"}`} x="11.3" y="3.5" width="2.2" height="10" rx="0.8" />`;
+  return html`<span class=${`tb-prio-ico p-${p}${cls ? ` ${cls}` : ""}`} title=${title}
+    role=${a11y ? "img" : undefined} aria-label=${a11y} aria-hidden=${a11y ? undefined : "true"}>
+    <svg class="icon" width=${size} height=${size} viewBox="0 0 16 16" fill="none" aria-hidden="true" focusable="false">${body}</svg></span>`;
+}
+
+/**
  * A card's status. #2080: with the card, one in review says whom it waits for — the person ("Waiting for you") or the
  * agent that confirms it ("Waiting for atlas").
  */
 export function StatusPill({ status, card = null }) {
   const by = card && status === "review" && !waitsForYou(card) && card.confirmer ? card.confirmer : null;
   const label = !card || status !== "review" ? t(`tasks.${status}`) : reviewLabel(card);
-  return html`<span class=${`tb-pill st-${status}${by ? " by-agent" : ""}`} title=${by ? t("tasks.reviewByTip", by) : null}>${label}</span>`;
+  return html`<span class=${`tb-pill st-${status}${by ? " by-agent" : ""}`} title=${by ? t("tasks.reviewByTip", by) : null}><${StatusIcon} status=${status} size=${14} />${label}</span>`;
 }
 
 /**

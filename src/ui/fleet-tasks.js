@@ -19,7 +19,13 @@ import { Empty, ErrorState, Skeleton } from "/assets/ui-states.js";
 import { Icon } from "/assets/ui-icons.js";
 import { Menu } from "/assets/ui-menu.js";
 import { toast } from "/assets/ui-toast.js";
-import { AskHost, BoardOffNote, COLUMNS, NO_PROJECT, boardReadOnly, ProgressBar, StatusPill, Who, answerBlocked, askText, boardApi, currentWork, dropNeighbours, errorText, followsSubs, moveCard, notesForPeople, onPublicLink, projectKey, projectStats, readStored, relTime, scrollBox, tileStatus, waitsForYou, waitsList, waitsOn, workersOf, checklistText, writeStored } from "./fleet-task-common.js";
+import { AskHost, BoardOffNote, COLUMNS, NO_PROJECT, ProgressBar, StatusPill, Who, answerBlocked, askText, boardApi, boardReadOnly, currentWork, dropNeighbours, errorText, followsSubs, moveCard, notesForPeople, onPublicLink, projectKey, projectStats, readStored, relTime, scrollBox, tileStatus, waitsForYou, waitsList, waitsOn, workersOf, checklistText, writeStored } from "./fleet-task-common.js";
+// M-4548: StatusIcon and PriorityIcon are new exports on fleet-task-common.js; read via namespace so a stale tab still links.
+import * as taskCommon from "./fleet-task-common.js";
+const StatusIcon = (props) => (typeof taskCommon.StatusIcon === "function"
+  ? html`<${taskCommon.StatusIcon} ...${props} />`
+  : html`<span class=${`tb-dot st-${props.status}`} aria-hidden="true"></span>`);
+const PriorityIcon = (props) => (typeof taskCommon.PriorityIcon === "function" ? html`<${taskCommon.PriorityIcon} ...${props} />` : null);
 import { CardPage, assigneeItems } from "./fleet-task-card.js";
 import { CardMenu, cardAt, cardMenuItems, pageOrder, stepsOf } from "./fleet-task-menu.js";
 import { ListView, NO_REACH, SubList, TaskToolbar, doneShown, formatFilters, keepFilters, listRows, mainMatches, readDisplay, scrollReach, startFilters, writeDisplay } from "./fleet-task-view.js";
@@ -34,6 +40,7 @@ import { ArchiveDialog, ArchivedLink, ArchivedTag, DONE_PAGE, newestDone, weekLa
 
 const PROJECT_KEY = "agend_tasks_project";
 const QUERY_KEY = "agend_tasks_query";
+const DONE_OPEN_KEY = "agend_tasks_done_open";
 
 /** The card the address names (`?card=`), or null. */
 const cardInAddress = () => { try { return new URLSearchParams(globalThis.location?.search || "").get("card") || null; } catch { return null; } };
@@ -480,6 +487,9 @@ function ProjectBoard({ project, cards, stats: statsOf, flashed, display, filter
   const [expanded, setExpanded] = useState({});
   // M-3668: the Done column (and the list's done rows) shows its newest DONE_PAGE, DONE_PAGE more at a time.
   const [doneLimit, setDoneLimit] = useState(DONE_PAGE);
+  // Desktop 1366px: 4 spacious active columns + collapsible Done rail on the right (remembered on this device).
+  const [doneOpen, setDoneOpenRaw] = useState(() => readStored(DONE_OPEN_KEY, "0") === "1");
+  const setDoneOpen = (v) => { setDoneOpenRaw(v); writeStored(DONE_OPEN_KEY, v ? "1" : "0"); };
   // A phone shows one status at a time: the one picked here, else the first that has cards (the person's own first).
   const [phoneStatus, setPhoneStatus] = useState(null);
   const [drag, setDrag] = useState(null);
@@ -515,6 +525,8 @@ function ProjectBoard({ project, cards, stats: statsOf, flashed, display, filter
   const searching = filters.length > 0 || query.trim() !== "";
   // Finished cards hidden: no Done column (a card is still confirmed or finished from its dialog).
   const columns = display.done === "hide" ? COLUMNS.filter((s) => s !== "done") : COLUMNS;
+  const hasDoneRail = columns.includes("done");
+  const doneCollapsed = hasDoneRail && !doneOpen;
   const current = columns.includes(phoneStatus) ? phoneStatus : ["review", "claimed", "blocked", "open", "done"].find((s) => columns.includes(s) && mains.some((c) => c.status === s)) || columns[0];
   const toggleSubs = (id) => setExpanded({ ...expanded, [id]: !expanded[id] });
   // Nothing left by a search says so, with the way out (the search is kept on the device, so a reload would show it again).
@@ -574,7 +586,7 @@ function ProjectBoard({ project, cards, stats: statsOf, flashed, display, filter
     const watch = typeof ResizeObserver === "function" ? new ResizeObserver(measure) : null;
     if (watch) { watch.observe(el); if (el.firstElementChild) watch.observe(el.firstElementChild); }
     return () => { el.removeEventListener("scroll", measure); if (watch) watch.disconnect(); };
-  }, [showsColumns, columns.length]);
+  }, [showsColumns, columns.length, doneOpen]);
   const scrollColumns = (direction) => {
     const el = scrollEl.current;
     if (!el) return;
@@ -611,7 +623,10 @@ function ProjectBoard({ project, cards, stats: statsOf, flashed, display, filter
     else if (e.key === "ArrowDown" && i < column.length - 1) void drop(card, card.status, column[i + 1].id, column[i + 2]?.id ?? null);
     else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
       const to = columns[columns.indexOf(card.status) + (e.key === "ArrowLeft" ? -1 : 1)];
-      if (to) void drop(card, to, null, null);
+      if (to) {
+        if (to === "done" && doneCollapsed) setDoneOpen(true);
+        void drop(card, to, null, null);
+      }
     }
   }
   const end = () => { setDrag(null); setSpot(null); };
@@ -669,17 +684,18 @@ function ProjectBoard({ project, cards, stats: statsOf, flashed, display, filter
     : html`${html`<div class="tb-seg tb-status-seg" role="group" aria-label=${t("taskview.statusTabs")} ref=${pillRow}>${columns.map((status) => {
         const count = (status === "done" ? doneAll : mains.filter((c) => c.status === status)).length;
         return html`<button key=${status} type="button" aria-pressed=${current === status ? "true" : "false"} class=${`tb-seg-btn${current === status ? " active" : ""}${count === 0 ? " is-empty" : ""}`}
-          onClick=${() => setPhoneStatus(status)}><span class=${`tb-dot st-${status}`} aria-hidden="true"></span>${t(`tasks.${status}`)} <span class="tb-count">${count}</span></button>`;
+          onClick=${() => setPhoneStatus(status)}><${StatusIcon} status=${status} size=${14} />${t(`tasks.${status}`)} <span class="tb-count">${count}</span></button>`;
       })}</div>`}
-      <div class="tb-scroll" ref=${scrollEl}><div class="tb-columns">
+      <div class="tb-scroll" ref=${scrollEl}><div class=${`tb-columns${hasDoneRail ? (doneCollapsed ? " done-collapsed" : " done-open") : ""}`}>
       ${columns.map((status) => {
         const list = status === "done" ? doneAll.slice(0, doneLimit) : mains.filter((c) => c.status === status);
         const line = spot && spot.status === status ? spot.index : -1;
         return html`<section key=${status} class=${`tb-col st-${status}${status === current ? " is-current" : ""}${drag ? " can-drop" : ""}${line >= 0 ? " over" : ""}`} aria-label=${t(`tasks.${status}`)}
           onDragOver=${(e) => over(e, status)} onDrop=${(e) => dropOn(e, status, list)}>
-          <h3 class="tb-col-head"><span class="tb-dot"></span>${t(`tasks.${status}`)}
+          <h3 class="tb-col-head"><${StatusIcon} status=${status} size=${14} /><span>${t(`tasks.${status}`)}</span>
             ${status === "done" && archiveDays === 0 ? html`<button type="button" class="tb-link" title=${t("tasks.toggleDone")} onClick=${() => onDisplay({ ...display, done: display.done === "all" ? "recent" : "all" })}>${display.done === "all" ? t("tasks.all") : t("tasks.recent")}</button>` : null}
-            <span class="tb-count">${status === "done" ? doneAll.length : list.length}</span></h3>
+            <span class="tb-count">${status === "done" ? doneAll.length : list.length}</span>
+            ${status === "done" ? html`<button type="button" class="icon-btn tb-done-collapse" title=${t("tasks.collapseDone")} aria-label=${t("tasks.collapseDone")} onClick=${() => setDoneOpen(false)}><${Icon} name="next" size=${14} /></button>` : null}</h3>
           ${status === "done" && archiveDays > 0 ? html`<p class="muted tb-done-week tb-done-week-line" title=${t("tasksArchive.weekTip")}>${weekLabel(stats)}</p>` : null}
           ${cellItems(list, drag ? drag.id : null, line, (card, dragging) => {
             const lit = Math.max(flashed.get(card.id) || 0, ...(subsOf.get(card.id) || []).map((s) => flashed.get(s.id) || 0));
@@ -691,6 +707,15 @@ function ProjectBoard({ project, cards, stats: statsOf, flashed, display, filter
           ${status === "done" ? moreDone : null}
         </section>`;
       })}
+      ${hasDoneRail ? html`<button type="button" class=${`tb-done-rail${drag ? " can-drop" : ""}${spot && spot.status === "done" ? " over" : ""}`}
+        title=${t("tasks.expandDone")} aria-label=${`${t("tasks.expandDone")} (${doneAll.length})`} aria-expanded=${doneOpen ? "true" : "false"}
+        onClick=${() => setDoneOpen(true)}
+        onDragOver=${(e) => { if (!drag) return; e.preventDefault(); e.dataTransfer.dropEffect = "move"; if (!spot || spot.status !== "done") setSpot({ status: "done", index: 0 }); }}
+        onDrop=${(e) => { e.preventDefault(); const d = drag; end(); if (d) void drop(d, "done", null, null); }}>
+        <${StatusIcon} status="done" size=${14} />
+        <span class="tb-done-rail-cnt">${doneAll.length}</span>
+        <span class="tb-done-rail-txt">${t("tasks.done")}</span>
+      </button>` : null}
     </div></div>`}
     ${insights ? html`<${InsightsDialog} name=${project === NO_PROJECT ? t("tasks.noProject") : project.name} onClose=${() => setInsights(false)}
       cards=${insightCards()} />` : null}
@@ -751,7 +776,7 @@ function Tile({ card, dragging, flash, subs = [], runs, unread = null, expanded,
     <div class="tb-tile-top">
       <span class="tb-code">${card.id}</span>
       <${UnreadMark} unread=${unread} />
-      ${card.priority === "urgent" || card.priority === "high" ? html`<span class=${`tb-tag p-${card.priority}`}>${t(card.priority === "urgent" ? "tasks.urgentTag" : "tasks.highTag")}</span>` : null}
+      <${PriorityIcon} priority=${card.priority} size=${14} title=${t(`tasks.${card.priority}`)} label=${t(`tasks.${card.priority}`)} />
       <span class="tb-tile-tags">
         ${card.kind === "sub" && card.needsReview && card.status !== "done" ? html`<span class="tb-tag st-review" title=${t("tasks.needsReviewTitle")}>${t("tasks.needsReview")}</span>` : null}
       </span>
@@ -764,7 +789,7 @@ function Tile({ card, dragging, flash, subs = [], runs, unread = null, expanded,
       onClick=${(e) => { e.stopPropagation(); onOpen(card.id); }} onKeyDown=${onKeyMove}><span>${card.title}</span></button>
     ${status ? html`<div class=${`tb-tile-status k-${status.kind}`}>
       ${status.kind === "blocked" ? (status.reason
-          ? html`<div class="tb-tile-note st-blocked" title=${status.reason}><${Icon} name="alert" size=${13} /><span>${status.reason}</span></div>`
+          ? html`<div class="tb-tile-note st-blocked" title=${status.reason}><${Icon} name="alert" size=${14} /><span>${status.reason}</span></div>`
           : html`<${NowLine} now=${status.now} />`)
         : status.kind === "review" ? html`<div class="tb-tile-review">
             <div class=${`tb-tile-waits${status.you ? " you" : ""}`} title=${status.label}>${status.label}</div>
@@ -787,11 +812,11 @@ function Tile({ card, dragging, flash, subs = [], runs, unread = null, expanded,
       ${workers.length ? html`<span class="tb-people" title=${t("tasks.subWorkers")}><span class="tb-people-sep" aria-hidden="true">›</span>${workers.map((w) => html`<${Who} key=${w} name=${w} empty=${t("tasks.nobody")} />`)}</span>` : null}
       <span class="tb-tile-stats">
         ${hasSubs && status && status.kind !== "progress" ? html`<button type="button" class=${`tb-tile-subs${progress.blocked ? " has-blocked" : ""}`} aria-expanded=${expanded ? "true" : "false"} title=${toggleTitle} onClick=${toggle}>
-          <${Icon} name="chevron" size=${13} cls=${expanded ? "tb-chev open" : "tb-chev"} />${progress.done}/${progress.total}${progress.blocked ? html`<${Icon} name="alert" size=${12} />` : null}</button>` : null}
-        ${card.acceptance.length && !gap ? html`<span class=${accepted === card.acceptance.length ? "all" : ""} title=${t(card.kind === "main" ? "tasks.definition" : "tasks.acceptance")}><${Icon} name="check" size=${13} />${accepted}/${card.acceptance.length}</span>` : null}
-        ${waitsOn(card) ? html`<span title=${t("tasks.waitsFor", waitsList(card, ", "))}><${Icon} name="clock" size=${13} /></span>` : null}
-        ${card.commentCount ? html`<span class=${replied ? "reply" : ""} title=${replied ? t("tasks.agentReplied") : t("tasks.comments")}><${Icon} name="chat" size=${13} />${card.commentCount}</span>` : null}
-        ${card.attachmentCount ? html`<span title=${t("taskfiles.title")}><${Icon} name="attach" size=${13} />${card.attachmentCount}</span>` : null}
+          <${Icon} name="chevron" size=${12} cls=${expanded ? "tb-chev open" : "tb-chev"} />${progress.done}/${progress.total}${progress.blocked ? html`<${Icon} name="alert" size=${12} />` : null}</button>` : null}
+        ${card.acceptance.length && !gap ? html`<span class=${accepted === card.acceptance.length ? "all" : ""} title=${t(card.kind === "main" ? "tasks.definition" : "tasks.acceptance")}><${Icon} name="check" size=${12} />${accepted}/${card.acceptance.length}</span>` : null}
+        ${waitsOn(card) ? html`<span title=${t("tasks.waitsFor", waitsList(card, ", "))}><${Icon} name="clock" size=${12} /></span>` : null}
+        ${card.commentCount ? html`<span class=${replied ? "reply" : ""} title=${replied ? t("tasks.agentReplied") : t("tasks.comments")}><${Icon} name="chat" size=${12} />${card.commentCount}</span>` : null}
+        ${card.attachmentCount ? html`<span title=${t("taskfiles.title")}><${Icon} name="attach" size=${12} />${card.attachmentCount}</span>` : null}
       </span>
     </div>
   </div>`;

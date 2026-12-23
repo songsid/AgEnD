@@ -44,10 +44,28 @@
 .tb-name, .tb-progress, .tb-view-actions { display: contents; }
 .tb-search-toggle { display: none; }
 .tb-view-bar .tb-view-actions > .menu > .menu-text.active, .tb-view-actions > .tb-search-toggle.active { border-color: var(--accent); background: var(--accent-dim); color: var(--accent); }
-/* While columns are out of sight the toolbar says so: "‹ ›" at its end (a button with nothing to reach is dimmed, not removed, so the focus stays). */
+/* Desktop board: 4 spacious active columns + collapsible vertical Done rail on the right (1366px fits without clipping). */
+.tb-done-rail { display: none; }
+.tb-done-collapse { width: 24px; height: 24px; color: var(--text-3); flex: none; }
+.tb-done-collapse:hover { color: var(--text); background: var(--surface-2); }
+@media (min-width: 900px) and (pointer: fine), (min-width: 900px) and (pointer: none), (min-width: 900px) and (min-height: 501px), (min-width: 1024px) {
+  .tb-columns.done-collapsed { grid-auto-flow: row; grid-auto-columns: unset; grid-template-columns: repeat(4, minmax(220px, 1fr)) 46px; gap: var(--s-4); min-width: 0; }
+  .tb-columns.done-collapsed > .tb-col.st-done { display: none; }
+  .tb-columns.done-open { grid-auto-flow: row; grid-auto-columns: unset; grid-template-columns: repeat(5, minmax(196px, 1fr)); gap: var(--s-3); min-width: 0; }
+  .tb-columns:not(.done-collapsed):not(.done-open) { grid-auto-flow: row; grid-auto-columns: unset; grid-template-columns: repeat(4, minmax(220px, 1fr)); gap: var(--s-4); min-width: 0; }
+  .tb-columns.done-collapsed > .tb-done-rail { display: flex; flex-direction: column; align-items: center; gap: var(--s-2); min-height: 360px; padding: var(--s-3) 0; border: 1px dashed var(--border-strong); border-radius: var(--r-md); background: transparent; color: var(--text-3); cursor: pointer; align-self: stretch; transition: background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease); }
+  .tb-done-rail:hover { background: var(--surface); border-color: var(--ok); color: var(--text); }
+  .tb-done-rail:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  .tb-done-rail.can-drop { border-color: var(--ok); }
+  .tb-done-rail.over { border-color: var(--accent); background: var(--accent-dim); color: var(--text); }
+  .tb-done-rail-cnt { font-family: var(--font-mono); font-size: var(--fs-xs); line-height: var(--lh-xs); font-weight: var(--fw-semibold); padding: 2px 6px; border-radius: var(--r-full); background: var(--ok-bg); color: var(--ok); }
+  .tb-done-rail-txt { writing-mode: vertical-rl; font-size: var(--fs-xs); line-height: var(--lh-xs); font-weight: var(--fw-semibold); letter-spacing: 0.08em; }
+}
+
+/* While columns are out of sight the toolbar says so: "‹ ›" at its end (a button with nothing to reach stays readable without opacity, M-3842). */
 .tb-scroll-nav { margin-left: auto; }
 .tb-scroll-btn { display: inline-flex; align-items: center; justify-content: center; }
-.tb-scroll-btn[aria-disabled="true"] { opacity: 0.4; cursor: default; }
+.tb-scroll-btn[aria-disabled="true"] { color: color-mix(in srgb, var(--text-3) 75%, var(--bg)); background: transparent; cursor: default; }
 .tb-view-bar .menu-list { left: 0; right: auto; max-height: min(70vh, 520px); overflow-y: auto; }
 .tb-filters { display: contents; }
 .tb-chip { display: inline-flex; align-items: center; min-height: 30px; max-width: 100%; border: 1px solid var(--border); border-radius: var(--r-full); background: var(--surface); font-size: var(--fs-xs); }
@@ -59,31 +77,34 @@
 .tb-chip .menu { min-width: 0; }
 .tb-chip .menu-text { min-height: 28px; max-width: 240px; padding: 0 var(--s-2); border: 0; border-left: 1px solid var(--border); border-radius: 0; background: none; }
 .tb-chip .menu-text > span { overflow: hidden; text-overflow: ellipsis; }
-/* The list is Settings' list (the Agent page's): one rounded, bordered container on the surface, a header row and each
-   group's heading on --surface-2, rows between thin lines — so Tasks and Settings read as one product. */
-.tb-list { display: flex; flex-direction: column; gap: 0; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); overflow: hidden; }
-.tb-group-head { display: flex; align-items: center; gap: var(--s-2); margin: 0; padding: 10px var(--s-4); border-top: 1px solid var(--border); border-radius: 0; background: var(--surface-2); font-size: var(--fs-xs); font-weight: var(--fw-semibold); color: var(--text-2); }
+/* Flat open-canvas list: no outer gray box or doubled --surface-2 header strips; groups breathe naturally. */
+.tb-list { display: flex; flex-direction: column; gap: 0; border: 0; border-radius: 0; background: transparent; overflow: visible; }
+.tb-group { margin-top: var(--s-4); }
+.tb-group:first-of-type { margin-top: var(--s-1); }
+.tb-group-head { display: flex; align-items: center; gap: var(--s-2); margin: 0; padding: var(--s-2) var(--s-2); border-top: 0; border-bottom: 1px solid var(--border); border-radius: 0; background: transparent; font-size: var(--fs-sm); line-height: var(--lh-sm); font-weight: var(--fw-semibold); color: var(--text); }
+.tb-group-prio { display: inline-flex; align-items: center; gap: var(--s-2); }
 .tb-rows { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
-.tb-row { border-bottom: 1px solid var(--border); cursor: pointer; }
-.tb-row:hover { background: var(--surface-2); }
+.tb-row { border-bottom: 1px solid var(--border); border-radius: var(--r-sm); cursor: pointer; }
+.tb-row:hover { background: var(--surface); }
 .tb-group:last-child .tb-rows > .tb-row:last-child { border-bottom: 0; }
 .tb-row.flash { animation: tb-flash 1.6s var(--ease); }
-.tb-row-line { display: flex; align-items: center; gap: var(--s-2); min-height: 44px; padding: var(--s-1) var(--s-4); font-size: var(--fs-sm); min-width: 0; }
+.tb-row-line { display: flex; align-items: center; gap: var(--s-2); min-height: 44px; padding: var(--s-1) var(--s-3); font-size: var(--fs-sm); line-height: var(--lh-sm); min-width: 0; }
+.tb-row-st { display: inline-flex; align-items: center; flex: none; }
 .tb-row.is-sub .tb-row-line { padding-left: calc(var(--s-4) * 2); }
-.tb-row-main { flex-shrink: 0; font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--text-3); white-space: nowrap; }
-.tb-row-text { flex: 1; display: flex; align-items: baseline; gap: var(--s-2); min-width: 0; }
+.tb-row-main { flex-shrink: 0; font-family: var(--font-mono); font-size: var(--fs-xs); line-height: var(--lh-xs); color: var(--text-3); white-space: nowrap; }
+.tb-row-text { flex: 1 1 260px; display: flex; align-items: baseline; gap: var(--s-2); min-width: 0; }
 .tb-row-title { flex-shrink: 1; min-width: 0; padding: 0; border: 0; background: none; color: var(--text); font: inherit; font-weight: var(--fw-medium); text-align: left; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tb-row-title:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--r-sm); }
 .tb-row-text > .tr-mark { flex: none; align-self: center; }
-.tb-row-note { flex: 1 1 0; min-width: 0; font-size: var(--fs-xs); color: var(--danger); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tb-row-note { flex: 0 1 180px; max-width: 28%; min-width: 0; font-size: var(--fs-xs); line-height: var(--lh-xs); color: var(--danger); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tb-row-tags { display: inline-flex; align-items: center; gap: var(--s-1); flex-shrink: 0; }
-.tb-row-progress { display: inline-flex; align-items: center; gap: var(--s-1); flex-shrink: 0; padding: 2px var(--s-1); border: 0; border-radius: var(--r-sm); background: none; color: var(--text-2); font-size: var(--fs-xs); white-space: nowrap; }
+.tb-row-progress { display: inline-flex; align-items: center; gap: var(--s-1); flex-shrink: 0; padding: 2px var(--s-1); border: 0; border-radius: var(--r-sm); background: none; color: var(--text-2); font-size: var(--fs-xs); line-height: var(--lh-xs); white-space: nowrap; }
 .tb-row-progress > .tb-bar { width: 48px; }
 button.tb-row-progress { cursor: pointer; }
 button.tb-row-progress:hover { background: var(--surface-2); }
-.tb-row-who { display: inline-flex; flex-shrink: 0; width: 140px; min-width: 0; font-size: var(--fs-xs); }
+.tb-row-who { display: inline-flex; flex-shrink: 0; width: 120px; min-width: 0; font-size: var(--fs-xs); line-height: var(--lh-xs); }
 .tb-row-who .tb-who { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tb-row-time { flex-shrink: 0; width: 7em; font-size: var(--fs-xs); text-align: right; white-space: nowrap; }
+.tb-row-time { flex-shrink: 0; width: 5.5em; font-size: var(--fs-xs); line-height: var(--lh-xs); text-align: right; white-space: nowrap; }
 .tb-row > .tb-subs { margin: 0 var(--s-4) var(--s-2) calc(var(--s-4) * 2); }
 @media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
   /* A phone's row: number and title on the first line, the rest under them. */
@@ -118,19 +139,19 @@ button.tb-row-progress:hover { background: var(--surface-2); }
 .tb-find input { min-height: 30px; }
 
 /* ── The list: a header to sort by, folding groups, priority and ⋯ per row ─────────────────────────────────────── */
-.tb-list-head { display: flex; align-items: center; gap: var(--s-2); padding: 12px var(--s-4); background: var(--surface-2); font-size: var(--fs-xs); color: var(--text-2); }
-.tb-lh-dot { flex: none; width: 8px; }
+.tb-list-head { display: flex; align-items: center; gap: var(--s-2); padding: var(--s-2) var(--s-3); border-bottom: 1px solid var(--border); background: transparent; font-size: var(--fs-xs); line-height: var(--lh-xs); color: var(--text-3); }
+.tb-lh-dot { flex: none; width: 14px; }
 .tb-lh { display: inline-flex; align-items: center; gap: 2px; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: var(--fw-semibold); cursor: pointer; white-space: nowrap; }
 .tb-lh:hover, .tb-lh.active { color: var(--text); }
 .tb-lh:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--r-sm); }
 .tb-lh-code { flex: none; width: 4.5em; }
 .tb-lh-title { flex: 1; min-width: 0; }
 .tb-lh-prio { flex: none; width: 84px; }
-.tb-lh-who { flex: none; width: 140px; }
-.tb-lh-time { flex: none; width: 7em; justify-content: flex-end; }
+.tb-lh-who { flex: none; width: 120px; }
+.tb-lh-time { flex: none; width: 5.5em; justify-content: flex-end; }
 .tb-lh-more { flex: none; width: 32px; }
 .tb-row-code { flex: none; width: 4.5em; }
-.tb-row-prio { flex: none; width: 84px; font-size: var(--fs-xs); color: var(--text-3); }
+.tb-row-prio { display: inline-flex; align-items: center; gap: var(--s-1); flex: none; width: 84px; font-size: var(--fs-xs); line-height: var(--lh-xs); color: var(--text-3); }
 .tb-row-prio.p-urgent { color: var(--danger); font-weight: var(--fw-semibold); }
 .tb-row-prio.p-high { color: var(--warn); font-weight: var(--fw-semibold); }
 .tb-more { width: 32px; height: 32px; color: var(--text-3); }
@@ -153,38 +174,38 @@ button.tb-row-progress:hover { background: var(--surface-2); }
 .tp-crumbs { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-1) var(--s-2); min-width: 0; font-size: var(--fs-sm); color: var(--text-2); }
 .tp-crumbs > .tp-crumb + .tp-crumb::before { content: "›"; margin-right: var(--s-2); color: var(--text-3); }
 .tp-crumb { overflow-wrap: anywhere; }
-.tp-grid { display: grid; grid-template-columns: minmax(0, 1fr) clamp(300px, 22vw, 460px); grid-template-rows: auto auto 1fr; grid-template-areas: "head side" "body side" "activity side"; column-gap: var(--s-6); row-gap: var(--s-4); align-items: start; }
+.tp-grid { display: grid; grid-template-columns: minmax(0, 720px) minmax(260px, 310px); grid-template-rows: auto auto 1fr; grid-template-areas: "head side" "body side" "activity side"; column-gap: var(--s-7); row-gap: var(--s-5); align-items: start; }
 .tp-head { grid-area: head; display: flex; flex-direction: column; gap: var(--s-3); min-width: 0; }
-.tp-body { grid-area: body; display: flex; flex-direction: column; gap: var(--s-4); min-width: 0; }
+.tp-body { grid-area: body; display: flex; flex-direction: column; gap: var(--s-5); min-width: 0; }
 .tp-activity { grid-area: activity; display: flex; flex-direction: column; gap: var(--s-4); min-width: 0; }
-/* Settings' card (.s-section-layout .card) — a thin border, --r-md, 20px inside — for the properties box. The activity is
-   not a box: it is a stream (below) of cards (what people and agents say) and thin rows (what the system did). */
-.tp-side.card { border: 1px solid var(--border); border-radius: var(--r-md); box-shadow: none; padding: var(--s-5); }
+/* Calm 1px hairline right rail on desktop: frameless (no gray box-in-box). */
+.tp-side.card { border: 0; border-left: 1px solid var(--border); border-radius: 0; background: transparent; box-shadow: none; padding: 0 0 0 var(--s-6); }
 /* Above the title: the card's number and status, and (at the right edge) that the status follows the sub tasks. */
-.tp-idrow { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-1) var(--s-3); min-width: 0; }
+.tp-idrow { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); min-width: 0; }
 .tp-idrow > .tp-derived { margin-left: auto; }
-.tp-code { font-size: var(--fs-sm); }
-.tp-derived { display: inline-flex; align-items: center; padding: 2px var(--s-2); border-radius: var(--r-full); background: var(--warn-bg); color: var(--warn); font-size: var(--fs-xs); font-weight: var(--fw-semibold); }
+.tp-code { font-size: var(--fs-sm); line-height: var(--lh-sm); }
+.tp-derived { display: inline-flex; align-items: center; padding: 2px var(--s-2); border-radius: var(--r-full); background: var(--warn-bg); color: var(--warn); font-size: var(--fs-xs); line-height: var(--lh-xs); font-weight: var(--fw-semibold); }
 .tp-block-btn { border-radius: var(--r-full); }
-/* The side column is the app's plain .card (surface, --r-md, its padding and gap); this only places it. */
+/* The side column stays sticky beside the reading flow. */
 .tp-side { grid-area: side; position: sticky; top: var(--s-2); margin: 0; min-width: 0; }
-/* The properties in three groups — core state, project and people, flow — each under a small heading, a thin line between. */
+/* The properties in three groups — core state, project and people, flow — each under a quiet heading, a thin line between. */
 .tp-side { gap: 0; }
-.tp-group { display: flex; flex-direction: column; gap: var(--s-1); padding-block: var(--s-3); }
+.tp-group { display: flex; flex-direction: column; gap: var(--s-2); padding-block: var(--s-4); }
 .tp-group:first-child { padding-top: 0; }
 .tp-group + .tp-group { border-top: 1px solid var(--border); }
-.tp-group-title { margin: 0; font-size: var(--fs-xs); font-weight: var(--fw-semibold); color: var(--text-2); text-transform: uppercase; letter-spacing: 0.04em; }
+.tp-group-title { margin: 0; font-size: var(--fs-xs); line-height: var(--lh-xs); font-weight: var(--fw-semibold); color: var(--text-3); letter-spacing: 0.02em; }
 .tp-props { display: flex; flex-direction: column; gap: var(--s-1); margin: 0; }
-.tp-row { display: grid; grid-template-columns: 96px minmax(0, 1fr); align-items: center; gap: var(--s-2); min-height: 34px; font-size: var(--fs-sm); }
-.tp-row > dt { color: var(--text-2); }
-.tp-row > dd { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); margin: 0; min-width: 0; }
-.tp-opened { margin: 0; padding-top: var(--s-3); border-top: 1px solid var(--border); font-size: var(--fs-xs); }
-.tp-static { display: inline-flex; align-items: center; min-height: 30px; padding: 0 var(--s-2); border: 1px solid transparent; }
+.tp-row { display: grid; grid-template-columns: 84px minmax(0, 1fr); align-items: start; gap: var(--s-2); min-height: 32px; font-size: var(--fs-sm); line-height: var(--lh-sm); }
+.tp-row > dt { padding-top: 6px; font-size: var(--fs-xs); line-height: var(--lh-xs); color: var(--text-3); }
+.tp-row > dd { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-1) var(--s-2); margin: 0; padding-top: 1px; min-width: 0; }
+.tp-opened { margin: 0; padding-top: var(--s-3); border-top: 1px solid var(--border); font-size: var(--fs-xs); line-height: var(--lh-xs); }
+.tp-static { display: inline-flex; align-items: center; min-height: 30px; padding: 0 var(--s-2); border: 1px solid transparent; line-height: var(--lh-sm); }
+.tp-prio { display: inline-flex; align-items: center; gap: var(--s-1); }
 .tp-prio.p-urgent { color: var(--danger); font-weight: var(--fw-semibold); }
 .tp-prio.p-high { color: var(--warn); font-weight: var(--fw-semibold); }
 /* A property is a chip: its value on a button; it shows a border on hover and when open. The menu opens under it. */
-.tp-chip { display: inline-flex; align-items: center; gap: var(--s-1); max-width: 100%; min-height: 30px; padding: 0 var(--s-2); border: 1px solid transparent; border-radius: var(--r-sm); background: none; color: var(--text); font: inherit; font-size: var(--fs-sm); text-align: left; cursor: pointer; }
-.tp-chip:hover, .tp-chip[aria-expanded="true"] { border-color: var(--border); background: var(--bg); }
+.tp-chip { display: inline-flex; align-items: center; gap: var(--s-1); max-width: 100%; min-height: 30px; padding: 0 var(--s-2); border: 1px solid transparent; border-radius: var(--r-sm); background: none; color: var(--text); font: inherit; font-size: var(--fs-sm); line-height: var(--lh-sm); text-align: left; cursor: pointer; }
+.tp-chip:hover, .tp-chip[aria-expanded="true"] { border-color: var(--border); background: var(--surface); }
 .tp-chip:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .tp-chip > .icon { flex: none; color: var(--text-3); }
 .tp-chip-value { display: inline-flex; align-items: center; min-width: 0; overflow-wrap: anywhere; }
@@ -202,77 +223,69 @@ button.tb-row-progress:hover { background: var(--surface-2); }
 .tp-row .tb-check { align-items: flex-start; }
 .tp-row .tb-check input { margin-top: 3px; }
 /* Who hears the card (fleet-task-follow.js): each watcher a small chip — the instance and a ✕ — then Add; the leader is text. */
-.tp-watchers { gap: var(--s-1) var(--s-2); padding-top: var(--s-1); }
+.tp-watchers { gap: var(--s-1) var(--s-2); }
 .tp-watch-list { display: flex; flex-wrap: wrap; gap: var(--s-1); margin: 0; padding: 0; list-style: none; min-width: 0; }
-.tp-watch { display: inline-flex; align-items: center; gap: var(--s-1); min-width: 0; max-width: 100%; padding-left: var(--s-2); border: 1px solid var(--border); border-radius: var(--r-full); background: var(--bg); }
+.tp-watch { display: inline-flex; align-items: center; gap: var(--s-1); min-width: 0; max-width: 100%; padding-left: var(--s-2); border: 1px solid var(--border); border-radius: var(--r-full); background: var(--surface); }
 .tp-watch-x { width: 26px; height: 26px; flex: none; }
 .tp-watch-note { flex-basis: 100%; margin: 0; }
-.tp-leader-via { font-size: var(--fs-xs); }
+.tp-leader-via { font-size: var(--fs-xs); line-height: var(--lh-xs); }
 .tp-leader-note { order: 3; }
 
 /* "Needs my confirmation" is a switch: the app's `.s-ui-toggle` (its rules are in app.css, which now covers the Fleet page too, as Settings and the Hub). */
 .tp-switch { display: inline-flex; align-items: center; gap: var(--s-2); min-width: 0; cursor: pointer; }
 
-/* The spec (what people wrote): a field that holds text, and the quiet "+ Add" buttons for the ones that do not. */
-.tp-spec { display: flex; flex-direction: column; gap: var(--s-1); min-width: 0; }
+/* The spec (what people wrote): natural vertical sections with breathing room between groups, and quiet "+ Add" chips for empty ones. */
+.tp-spec { display: flex; flex-direction: column; gap: var(--s-5); min-width: 0; }
 .tp-adders { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); min-width: 0; }
-.tp-add { display: inline-flex; align-items: center; gap: var(--s-1); min-height: 30px; padding: 0 var(--s-3) 0 var(--s-2); border: 1px solid var(--border); border-radius: var(--r-full); background: none; color: var(--text-2); font: inherit; font-size: var(--fs-sm); white-space: nowrap; cursor: pointer; }
+.tp-add { display: inline-flex; align-items: center; gap: var(--s-1); min-height: 30px; padding: 0 var(--s-3) 0 var(--s-2); border: 1px solid var(--border); border-radius: var(--r-full); background: none; color: var(--text-2); font: inherit; font-size: var(--fs-sm); line-height: var(--lh-sm); white-space: nowrap; cursor: pointer; }
 .tp-add > .icon { color: var(--text-3); }
 .tp-add:hover { border-color: var(--border-strong); background: var(--surface); color: var(--text); }
 .tp-add:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
-/* What the agent wrote and does (state, result, activity): apart from the spec — the accent's straight bar and a tint. With
-   nothing to show it is one line (.is-strip). */
-.tr-run.tp-agent { --lbar-color: var(--accent); margin: 0; border: 1px solid color-mix(in srgb, var(--accent) 26%, var(--border)); background: color-mix(in srgb, var(--accent) 5%, var(--surface)); padding-left: calc(var(--s-3) + 3px); }
+/* What the agent wrote and does (state, result, activity): quiet calm surface (no loud tinted double-box). */
+.tr-run.tp-agent { --lbar-color: var(--accent); margin: 0; border: 1px solid var(--border); background: var(--surface); padding-left: calc(var(--s-3) + 3px); }
 .tp-agent-icon { display: inline-flex; flex: none; color: var(--accent); }
-.tp-agent-fields { display: flex; flex-direction: column; gap: var(--s-1); min-width: 0; }
+.tp-agent-fields { display: flex; flex-direction: column; gap: var(--s-3); min-width: 0; }
 .tp-agent-add { display: flex; }
 .tp-agent .tc-text:hover { background: var(--bg); }
-.tr-run.tp-agent.is-strip { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; gap: var(--s-1) var(--s-2); min-height: 40px; padding: var(--s-1) var(--s-3); border-radius: var(--r-md); background: var(--accent-dim); color: var(--text-2); font-size: var(--fs-sm); }
+.tr-run.tp-agent.is-strip { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; gap: var(--s-2); min-height: 44px; padding: var(--s-2) var(--s-3); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); color: var(--text-2); font-size: var(--fs-sm); line-height: var(--lh-sm); }
 .tp-agent-note { min-width: 0; overflow-wrap: anywhere; }
-.tp-agent.is-strip .tp-add { min-height: 26px; background: var(--bg); font-size: var(--fs-xs); }
+.tp-agent.is-strip .tp-add { min-height: 30px; background: var(--bg); font-size: var(--fs-xs); line-height: var(--lh-xs); }
 
-/* ── One invisible grid for the page ─────────────────────────────────────────────────────────────────────
-   Nothing is drawn: every row of the main column has the same two columns — a label (--tp-label), then its value — so the
-   texts of the spec, the agent's fields and the sub tasks start on one vertical line, and a label sits on its value's first
-   baseline. What a hover box or an edit box takes (its padding and border, --tp-inset) hangs out into the gutter on the left
-   (a negative margin), so the TEXT is on the line, not the box. The side column does the same: a label column and a value
-   column, a chip's text on the value column's edge. On a phone the label is above its value, the left edge the same. */
-.tp { --tp-label: clamp(7rem, 6vw, 10rem); --tp-gap: var(--s-3); --tp-inset: calc(var(--s-2) + 1px); --tp-measure: 72rem; }
-/* The page fills the content area. What grows with the width: the label column (7rem up to 10rem), the properties column
-   (300px up to 460px, a share of the window) and the main column, which takes the rest. What does not: the length of a line of PROSE (a
-   field's text, a comment's words) stops at --tp-measure, so a long text never becomes one line across a wide screen; the frames,
-   the checklist, the sub tasks and the activity cards keep the full width. */
+/* ── Editorial vertical reading flow for the card page ───────────────────────────────────────────────────
+   Natural section grouping (more space above a heading than below): eliminates the 86px dead gap after short CJK
+   labels while keeping full reading width up to --tp-measure. */
+.tp { --tp-inset: calc(var(--s-2) + 1px); --tp-measure: 72rem; }
 .tp .tc-text, .tp .tl-body { max-width: var(--tp-measure); }
-.tp .tc-field, .tp .tp-subs { display: grid; grid-template-columns: var(--tp-label) minmax(0, 1fr); column-gap: var(--tp-gap); align-items: start; min-width: 0; }
-.tp .tc-field > h3, .tp .tp-subs > h3 { margin: 0; padding-top: var(--tp-inset); font-size: var(--fs-sm); line-height: var(--lh-sm); font-weight: var(--fw-regular); letter-spacing: 0; text-transform: none; color: var(--text-2); overflow-wrap: anywhere; }
-.tp .tc-field.tone-blocked > h3 { color: var(--danger); }
-.tp .tp-subs > h3 { font-weight: var(--fw-semibold); color: var(--text); }
+.tp .tc-field, .tp .tp-subs { display: flex; flex-direction: column; gap: var(--s-1); min-width: 0; }
+.tp .tc-field-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); min-width: 0; }
+.tp .tc-field-head > h3, .tp .tp-subs > h3 { margin: 0; padding-top: 0; font-size: var(--fs-xs); line-height: var(--lh-xs); font-weight: var(--fw-semibold); letter-spacing: 0; text-transform: none; color: var(--text-3); overflow-wrap: anywhere; min-width: 0; }
+.tp .tc-field.tone-blocked .tc-field-head > h3 { color: var(--danger); }
+.tp .tp-subs > h3 { font-weight: var(--fw-semibold); color: var(--text-3); }
 .tc-field-body { min-width: 0; }
-.tp .tc-text { width: calc(100% + var(--tp-inset)); margin-left: calc(-1 * var(--tp-inset)); line-height: var(--lh-sm); }
-.tp .tc-text.empty { min-height: 0; padding-block: var(--s-2); font-size: var(--fs-sm); }
-.tp .tc-edit { width: calc(100% + var(--tp-inset)); margin-left: calc(-1 * var(--tp-inset)); }
-.tp .tc-title { margin-left: calc(-1 * var(--tp-inset)); }
-.tp .tc-title-edit { margin-left: calc(-1 * var(--tp-inset)); }
-/* The definition of done: its first row on the label's baseline, the checkboxes on the value column's edge. */
-.tp .tc-checklist { gap: 0; padding-top: calc(var(--tp-inset) - 2px); }
+.tp .tc-text { width: calc(100% + var(--s-4)); margin-left: calc(-1 * var(--s-2)); padding: var(--s-1) var(--s-2); font-size: var(--fs-md); line-height: var(--lh-md); }
+.tp .tc-text.empty { min-height: 0; padding-block: var(--s-2); font-size: var(--fs-sm); line-height: var(--lh-sm); }
+.tp .tc-edit { width: 100%; margin-left: 0; }
+.tp .tc-title { margin-left: calc(-1 * var(--s-2)); }
+.tp .tc-title-input { font-size: var(--fs-xl); line-height: var(--lh-xl); }
+.tp .tc-title-edit { margin-left: 0; }
+/* The definition of done: clean natural checkbox rhythm. */
+.tp .tc-checklist { gap: var(--s-1); padding-top: 0; }
 .tp .tc-checklist li { padding-block: 2px; }
-.tp .tc-checklist .tb-check { line-height: var(--lh-sm); }
-.tp .tc-editlist { margin-left: calc(-1 * var(--s-3)); }
-/* The agent's block: its fields share the page's value column — its own left padding (and bar and border) is taken off the label column. */
-.tp-agent { --tp-agent-inset: calc(var(--s-3) + 4px); }
-.tp-agent .tc-field { grid-template-columns: calc(var(--tp-label) - var(--tp-agent-inset)) minmax(0, 1fr); }
-/* The sub tasks: a count and the bar, then a row each of four columns — status, number, title, who — and a line to add one. */
-.tp-subs-head { display: flex; align-items: center; gap: var(--s-3); padding-top: var(--tp-inset); min-height: calc(var(--lh-sm) + var(--tp-inset)); }
-.tp-subs-count { font-size: var(--fs-xs); font-variant-numeric: tabular-nums; color: var(--text-2); white-space: nowrap; }
+.tp .tc-checklist .tb-check { font-size: var(--fs-md); line-height: var(--lh-md); color: var(--text); }
+.tp .tc-editlist { margin-left: calc(-1 * var(--s-2)); }
+.tp-agent .tc-field { display: flex; flex-direction: column; gap: var(--s-1); }
+/* The sub tasks: compact natural status column (no 50px hollow gap), crisp dashed QuickAdd input with "+" cue. */
+.tp-subs-head { display: flex; align-items: center; gap: var(--s-3); padding-top: 0; min-height: var(--lh-sm); }
+.tp-subs-count { font-family: var(--font-mono); font-size: var(--fs-xs); line-height: var(--lh-xs); font-variant-numeric: tabular-nums; color: var(--text-2); white-space: nowrap; }
 .tp-subs-head > .tb-bar { flex: 0 1 12rem; margin-left: auto; }
 .tp-subs .tc-children { gap: 0; margin: var(--s-1) 0 0; }
-.tp-subs .tc-children button { display: grid; grid-template-columns: 6.5rem 3.5rem minmax(0, 1fr) auto; align-items: center; column-gap: var(--s-2); width: calc(100% + var(--s-2)); min-height: 32px; margin-left: calc(-1 * var(--s-2)); padding: var(--s-1) 0 var(--s-1) var(--s-2); }
+.tp-subs .tc-children button { display: grid; grid-template-columns: auto 3.2rem minmax(0, 1fr) auto; align-items: center; column-gap: var(--s-2); width: 100%; min-height: 36px; margin-left: 0; padding: var(--s-1) var(--s-2); border-bottom: 1px solid var(--border); border-radius: var(--r-sm); }
 .tp-subs .tc-children .tb-pill { justify-self: start; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tp-subs .tc-children .tb-who { max-width: 9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); }
-.tp-subs .tc-quick-add { display: block; width: calc(100% + var(--tp-inset)); min-height: 32px; margin-left: calc(-1 * var(--tp-inset)); padding: var(--s-1) var(--s-2); border: 1px solid transparent; background: none; resize: none; }
-.tp-subs .tc-quick-add:hover { background: var(--surface); }
-.tp-subs .tc-quick-add:focus { border-color: var(--focus); background: var(--bg); }
+.tp-subs .tc-children .tb-who { max-width: 9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-3); }
+.tp-subs .tc-quick-add { display: block; width: 100%; min-height: 36px; margin-left: 0; margin-top: var(--s-2); padding: var(--s-1) var(--s-3); border: 1px dashed var(--border-strong); border-radius: var(--r-sm); background: var(--surface); resize: none; }
+.tp-subs .tc-quick-add:hover { border-color: var(--accent); background: var(--surface); }
+.tp-subs .tc-quick-add:focus { border-style: solid; border-color: var(--focus); background: var(--bg); }
 /* The side column: a chip's (or a plain value's) text on the value column's edge. */
 .tp-side .tp-row:not(.tp-block) .tp-chip-menu, .tp-side .tp-static { margin-left: calc(-1 * var(--tp-inset)); }
 
@@ -287,18 +300,16 @@ button.tb-row-progress:hover { background: var(--surface-2); }
 /* The timeline: comments, progress and history in one list; the comment box under it (fleet-task-activity.js). */
 .tl { display: flex; flex-direction: column; gap: var(--s-2); min-width: 0; }
 .tl-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-2); }
-.tl-bar > h3 { margin: 0; font-size: var(--fs-lg); font-weight: var(--fw-semibold); color: var(--text); text-transform: none; letter-spacing: 0; }
+.tl-bar > h3 { margin: 0; font-size: var(--fs-md); line-height: var(--lh-md); font-weight: var(--fw-semibold); color: var(--text); text-transform: none; letter-spacing: 0; }
 .tl-filter { padding: 0; background: none; }
-.tl-filter .tb-seg-btn { min-height: 28px; padding: 0 var(--s-2); font-size: var(--fs-xs); }
+.tl-filter .tb-seg-btn { min-height: 28px; padding: 0 var(--s-2); font-size: var(--fs-xs); line-height: var(--lh-xs); }
 .tl-filter .tb-seg-btn.active { background: var(--surface-2); box-shadow: none; }
-/* The stream is a column — a comment or a progress note is a card of its own, the system's
-   lines between cards are thin rows, folded when there are many. The cards are 1px, --r-md, --surface, 16px inside, 12px apart; no
-   coloured bar at their edge, an agent's too (the badge says it). */
-.tl-list { display: flex; flex-direction: column; gap: var(--s-3); margin: 0; padding: 0; list-style: none; }
+/* Editorial stream: comments separated by calm 1px top hairlines (no heavy box-in-box cards); system lines remain thin rows. */
+.tl-list { display: flex; flex-direction: column; gap: 0; margin: 0; padding: 0; list-style: none; }
 .tl-item { min-width: 0; font-size: var(--fs-sm); overflow-wrap: anywhere; }
-.tl-card { padding: var(--s-4); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); }
-.tl-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); margin-bottom: var(--s-2); font-size: var(--fs-xs); }
-.tl-head .tb-who { font-weight: var(--fw-semibold); color: var(--text); font-size: var(--fs-sm); max-width: none; }
+.tl-card { padding: var(--s-4) 0; border: 0; border-top: 1px solid var(--border); border-radius: 0; background: transparent; }
+.tl-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); margin-bottom: var(--s-2); font-size: var(--fs-xs); line-height: var(--lh-xs); }
+.tl-head .tb-who { font-weight: var(--fw-semibold); color: var(--text); font-size: var(--fs-sm); line-height: var(--lh-sm); max-width: none; }
 /* The author: a bigger avatar (28px; its state dot grows with it), centred with the name, and one button for both — it opens the info
    card (the board's own, fleet-task-owner.js) with the instance's Agent page. */
 .tl-who-wrap { display: inline-flex; min-width: 0; }
@@ -307,9 +318,9 @@ button.tb-row-progress:hover { background: var(--surface-2); }
 .tl-who-btn:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .tl-head .tb-person { align-items: center; gap: var(--s-2); }
 .tl-head .tb-av { width: 28px; height: 28px; font-size: var(--fs-xs); }
-.tl-head .tb-av-dot { width: 11px; height: 11px; right: -2px; bottom: -2px; }
-.tl-time { margin-left: auto; font-size: var(--fs-xs); white-space: nowrap; }
-.tl-body { white-space: pre-wrap; padding-left: 36px; }   /* under the name: the avatar's width (28px) and the gap after it (8px) */
+.tl-head .tb-av-dot { width: 11px; height: 11px; right: -2px; bottom: -2px; box-shadow: 0 0 0 2px var(--bg); }
+.tl-time { margin-left: auto; font-size: var(--fs-xs); line-height: var(--lh-xs); white-space: nowrap; }
+.tl-body { white-space: pre-wrap; padding-left: 36px; font-size: var(--fs-md); line-height: var(--lh-md); }   /* under the name: the avatar's width (28px) and the gap after it (8px) */
 /* The chat's Markdown, in the card's text size. */
 .tl-body.md { white-space: normal; }
 /* The chat's Markdown, as the chat draws it (`.msg .md …` in app.css): the same values — a test compares them — so a comment and a
@@ -426,7 +437,7 @@ button.tb-row-progress:hover { background: var(--surface-2); }
 .tl-resolved-note { display: flex; align-items: center; gap: var(--s-2); font-size: var(--fs-xs); }
 /* What is new for this person (fleet-task-unread.js): a dot (with the number when there are several) on a card's tile and row, a strip at the top of
    Home and a project's board, a "New" tag and a tinted edge on a comment — and where a comment stands (fleet-task-wake.js): a line of status under it. */
-.tb-unread { display: inline-flex; align-items: center; gap: 3px; margin-inline-start: var(--s-2); vertical-align: middle; font-size: var(--fs-2xs); font-weight: var(--fw-semibold); color: var(--accent); font-variant-numeric: tabular-nums; }
+.tb-unread { display: inline-flex; align-items: center; gap: 3px; margin-inline-start: var(--s-1); vertical-align: middle; font-size: var(--fs-xs); line-height: var(--lh-xs); font-weight: var(--fw-semibold); color: var(--accent); font-variant-numeric: tabular-nums; }
 .tb-unread-dot { flex: none; width: 8px; height: 8px; border-radius: var(--r-full); background: var(--accent); }
 .tb-tile.has-unread { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
 .tb-row.has-unread .tb-row-title { font-weight: var(--fw-semibold); }
@@ -437,7 +448,7 @@ button.tb-row-progress:hover { background: var(--surface-2); }
 .tb-unread-meta { font-size: var(--fs-xs); white-space: nowrap; }
 .tb-unread-more { margin: var(--s-2) 0 0; font-size: var(--fs-xs); }
 .tl-new { background: var(--accent-dim); color: var(--accent); }
-.tl-unread { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
+.tl-unread { border-top-color: color-mix(in srgb, var(--accent) 55%, var(--border)); background: color-mix(in srgb, var(--accent) 5%, transparent); padding-inline: var(--s-3); border-radius: var(--r-sm); }
 .tl-wakes { display: flex; flex-wrap: wrap; gap: var(--s-1) var(--s-4); margin: var(--s-2) 0 0; padding: 0 0 0 36px; list-style: none; }
 .tl-wake { display: inline-flex; align-items: center; gap: var(--s-1); max-width: 100%; font-size: var(--fs-xs); line-height: var(--lh-xs); color: var(--text-2); }
 .tl-wake > svg { flex: none; }
@@ -457,7 +468,8 @@ button.tb-row-progress:hover { background: var(--surface-2); }
 .tl-wake.wk-muted { color: var(--text-3); }
 @media (prefers-reduced-motion: no-preference) { .wk-spin { animation: pulse 1.4s ease-in-out infinite; } }
 /* The comment the page was opened at (#c42): lit for a moment. */
-.tl-flash { border-color: var(--accent); background: var(--accent-dim); }
+.tl-flash { border-top-color: var(--accent); background: var(--accent-dim); padding-inline: var(--s-3); border-radius: var(--r-sm); }
+.tl-body.md .mention, .tl-body.md a.task-ref { line-height: var(--lh-xs); }
 @media (prefers-reduced-motion: no-preference) { .tl-card { transition: background-color 0.4s ease, border-color 0.4s ease; } }
 /* The edit box replaces the words in place: the card's own text area, then its hint and the two buttons. */
 .tl-edit { display: flex; flex-direction: column; gap: var(--s-2); padding-left: 36px; }
@@ -497,9 +509,17 @@ button.tb-row-progress:hover { background: var(--surface-2); }
 /* ── A phone: one column (the properties right under the title), one status at a time, ⋯ on every card ───────── */
 @media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
   .tp-grid { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; grid-template-areas: "head" "body" "side" "activity"; }
-  .tp-side { position: static; padding: var(--s-3); }
+  .tp-side.card { position: static; border-left: 0; border-top: 1px solid var(--border); padding: var(--s-4) 0 0; }
+  .tc-title { font-size: var(--fs-lg); line-height: var(--lh-lg); min-height: var(--tap); }
+  .tc-title-input { font-size: var(--fs-lg); line-height: var(--lh-lg); }
   .tp-row { grid-template-columns: 88px minmax(0, 1fr); min-height: var(--tap); }
+  .tp-row > dt { padding-top: 12px; }
   .tp-chip { min-height: var(--tap); }
+  .tp-row .btn { min-height: var(--tap); min-width: var(--tap); }
+  .tp-row .tb-link, .tp-crumbs .tb-link { display: inline-flex; align-items: center; min-height: var(--tap); }
+  .tc-dep { display: inline-flex; align-items: center; justify-content: center; min-height: var(--tap); min-width: var(--tap); }
+  .tc-checklist .tb-check { min-height: var(--tap); align-items: center; }
+  .tc-editlist { min-height: var(--tap); }
   .tp-watch-x { width: var(--tap); height: var(--tap); }
   .tp-watch-add > .btn, .tp-watch-add > button { min-height: var(--tap); }
   .tp-bar .icon-btn, .tp-bar .btn { min-height: var(--tap); }
@@ -513,11 +533,13 @@ button.tb-row-progress:hover { background: var(--surface-2); }
   .tp .tc-field > h3, .tp .tp-subs > h3 { padding-top: 0; }
   .tp .tc-checklist { padding-top: 0; }
   .tp-subs-head { padding-top: var(--s-1); min-height: 0; }
-  .tp-subs .tc-children button { grid-template-columns: 5.5rem 3rem minmax(0, 1fr); }
+  .tp-subs .tc-children button { grid-template-columns: auto 3rem minmax(0, 1fr); }
   .tp-subs .tc-children .tb-who { grid-column: 3; justify-self: start; max-width: 100%; }
-  /* A phone: the cards and the rows keep their forms with less inside (12px), the time under a long sentence does not push it. */
-  .tl-card { padding: var(--s-3); }
-  .tl-line, .tl-more { padding: 0 var(--s-3); }
+  /* A phone: editorial stream keeps calm spacing; every interactive button meets 44px (--tap). */
+  .tl-card { padding: var(--s-3) 0; }
+  .tl-line, .tl-more { padding: 0 var(--s-2); }
+  .tl-more { min-height: var(--tap); align-items: center; }
+  .tl-who-btn { min-height: var(--tap); min-width: var(--tap); }
   .tc-composer { padding: var(--s-3); }
   .tc-composer > .btn { align-self: stretch; min-height: var(--tap); }
   .tc-compose-foot .btn { min-height: var(--tap); }
@@ -529,14 +551,21 @@ button.tb-row-progress:hover { background: var(--surface-2); }
   .tl-pick { margin-left: 0; }
   .tl-edit-foot .btn { min-height: var(--tap); }
   .tl-resolved-btn { min-height: var(--tap); }
-  .tl-filter .tb-seg-btn { min-height: var(--tap); }
+  .tl-body.md a.task-ref { --grow: max(0px, calc((var(--tap) - 24px) / 2)); min-height: var(--tap); border-block: var(--grow) solid transparent; border-inline: 0; margin-block: calc(-1 * var(--grow)); background-clip: padding-box; box-shadow: inset 0 0 0 1px var(--border); }
+  .tl-filter .tb-seg-btn { min-height: var(--tap); min-width: var(--tap); }
   .tb-list-head { display: none; }
   .tb-row-code { width: auto; }
   .tb-row-prio { width: auto; }
   .tb-more { width: var(--tap); height: var(--tap); }
-  .tb-tile-more { opacity: 1; margin: calc(-1 * var(--s-3)) calc(-1 * var(--s-3)) 0 0; }
-  .tb-tile-top { min-height: 0; }
+  .tb-tile-more { opacity: 1; margin: calc(-1 * var(--s-2)) calc(-1 * var(--s-2)) calc(-1 * var(--s-2)) 0; }
+  .tb-tile-top { min-height: 28px; }
+  .tb-tile-title { display: flex; align-items: center; min-height: var(--tap); }
+  .tb-owner-btn { min-height: var(--tap); min-width: var(--tap); margin-block: calc(-1 * var(--s-1)); }
+  .tb-tile-subs { min-height: var(--tap); min-width: var(--tap); justify-content: center; margin-block: calc(-1 * var(--s-2)); }
+  .tb-tile-progress { min-height: var(--tap); }
   .tb-group-toggle { min-height: var(--tap); }
+  .tb-done-rail, .tb-done-collapse { display: none; }
+  .tb-columns.done-collapsed > .tb-col.st-done.is-current { display: flex; }
   .tb-col:not(.is-current) { display: none; }
   .tb-col > .tb-col-head { display: none; }
   .tb-qc-chip { min-height: var(--tap); }
@@ -634,8 +663,10 @@ button.tb-row-progress:hover { background: var(--surface-2); }
     background-color: var(--surface); background-clip: padding-box; color: var(--text-2); font-size: var(--fs-sm); }
   .tb-status-seg .tb-seg-btn:hover { background-color: var(--surface-2); }
   .tb-status-seg .tb-seg-btn.active, .tb-status-seg .tb-seg-btn.active:hover { background-color: var(--accent-fill); color: var(--on-accent); box-shadow: none; font-weight: var(--fw-semibold); }
+  .tb-status-seg .tb-seg-btn.active .tb-st-ring, .tb-status-seg .tb-seg-btn.active .tb-st-mark { stroke: currentColor; }
+  .tb-status-seg .tb-seg-btn.active .tb-st-fill { fill: currentColor; }
+  .tb-status-seg .tb-seg-btn.active .tb-st-done-bg { fill: transparent; stroke: currentColor; }
   .tb-status-seg .tb-seg-btn.is-empty:not(.active) { color: var(--text-3); }
-  .tb-status-seg .tb-seg-btn.is-empty:not(.active) .tb-dot { opacity: 0.45; }
   .tb-status-seg .tb-seg-btn:focus-visible { outline: none; }
   .tb-status-seg .tb-seg-btn:focus-visible::after { content: ""; position: absolute; inset: 0; border-radius: var(--r-full); outline: 2px solid var(--focus); outline-offset: 1px; pointer-events: none; }
   /* No frame round the cards: the column's own box is not drawn (one status shows, so it frames nothing); the cards run the full width. */
@@ -653,8 +684,8 @@ button.tb-row-progress:hover { background: var(--surface-2); }
 /* The mark beside a tile's or a row's number, and the state on the card's page: a dot that breathes only while the
    assignee is working (still, with reduced motion; the word says it either way). Busy with several cards: quiet grey. */
 .tr-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex-shrink: 0; }
-.tr-mark, .tr-state { display: inline-flex; align-items: center; gap: var(--s-1); padding: 1px var(--s-2); border-radius: var(--r-full); background: var(--accent-dim); color: var(--accent); font-size: var(--fs-2xs); font-weight: var(--fw-semibold); white-space: nowrap; }
-.tr-state { padding: 2px var(--s-2); font-size: var(--fs-xs); }
+.tr-mark, .tr-state { display: inline-flex; align-items: center; gap: var(--s-1); padding: 2px var(--s-2); border-radius: var(--r-full); background: color-mix(in srgb, var(--accent) 12%, var(--bg)); color: color-mix(in srgb, var(--accent) 88%, var(--text)); font-size: var(--fs-xs); line-height: var(--lh-xs); font-weight: var(--fw-semibold); white-space: nowrap; }
+.tr-state { padding: 2px var(--s-2); font-size: var(--fs-xs); line-height: var(--lh-xs); }
 .tr-mark.s-working .tr-dot, .tr-state.s-working .tr-dot { animation: pulse 1.2s ease-in-out infinite; }
 .tr-mark.shared { background: var(--surface-2); color: var(--text-2); }
 /* Running on a card it was given but has not claimed: the same mark with a dashed edge — it is an inference, and not what the board says yet. */
@@ -694,7 +725,7 @@ button.tb-owner-btn:hover { border-color: var(--border); background: var(--surfa
 /* The card's "Agent activity": who, their state, the way to their conversation, and (an admin, tool progress on) the steps. */
 .tr-run { display: flex; flex-direction: column; gap: var(--s-2); padding: var(--s-3); }
 .tr-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-3); min-width: 0; }
-.tr-title { margin: 0; font-size: var(--fs-sm); font-weight: var(--fw-semibold); }
+.tr-title { margin: 0; font-size: var(--fs-sm); line-height: var(--lh-sm); font-weight: var(--fw-semibold); text-transform: none; letter-spacing: 0; color: var(--text); }
 .tr-note { margin: 0; font-size: var(--fs-sm); }
 .tr-run .act-block { margin: 0; }
 /* The timeline marks what an agent did: the shared straight bar (`.lbar`, app.css; the 3px it takes are added to the
@@ -768,16 +799,14 @@ button.tb-owner-btn:hover { border-color: var(--border); background: var(--surfa
 .tc-md.tl-body { padding: var(--s-2); }
 .tf-md.tl-body { padding: var(--s-2) var(--s-3); }
 .tc-md.tl-body { cursor: text; }
-/* The Edit button: on the desk it sits at the field's top right, shown on hover or focus, with room reserved for it so it never covers text;
-   on a touch screen it is always there and a 44px box; on a phone it is a row of its own under the text (nothing to cover). */
-.tc-md-wrap { position: relative; min-width: 0; }
-.tc-md-edit { position: absolute; top: 2px; right: 2px; opacity: 0; }
-.tc-md-wrap:hover .tc-md-edit, .tc-md-edit:focus-visible { opacity: 1; }
-.tp .tc-md-wrap .tc-text { padding-right: calc(var(--s-8) + var(--s-4)); }
-@media (pointer: coarse) { .tc-md-edit { opacity: 1; min-width: var(--tap); min-height: var(--tap); } }
-/* The Edit button is a quiet ghost button, easy to miss on the dark theme: its enabled state takes the accent token (the colour of links and
-   selected text, defined for every theme) in its text and border. Colour only: the size and the 44px touch box are the rules above. */
-.tc-md-edit.btn-ghost { color: var(--accent); border-color: var(--accent); }
+/* The Edit icon button: sits in the normal-flow flex heading row (.tc-field-head) beside the section label — never covers
+   the prose below, never overflows the field horizontally, and keeps a full 44px touch box on touch screens and phones. */
+.tc-md-wrap { min-width: 0; }
+.tc-md-edit { flex: none; width: 28px; height: 28px; color: var(--text-3); opacity: 0; }
+.tc-field:hover .tc-md-edit, .tc-field:focus-within .tc-md-edit, .tc-md-edit:focus-visible { opacity: 1; }
+.tc-md-edit:hover { color: var(--text); background: var(--surface-2); }
+.tp .tc-md-wrap .tc-text { padding-right: var(--s-2); }
+@media (pointer: coarse) { .tp .tc-field-head { min-height: var(--tap); } .tc-md-edit { opacity: 1; width: var(--tap); height: var(--tap); } }
 
 /* Files on a card (fleet-task-files.js): under the comment they came with, and together in the card's Files field. One row each — the
    name (the download), the size, who and when, the Download button — then what the page can show of it: the picture, the text, the preview. */
@@ -812,7 +841,7 @@ button.tb-owner-btn:hover { border-color: var(--border); background: var(--surfa
 @media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
   .tl-files { margin-left: 0; }
   .tf-dl, .tf-actions .btn, .tf-more { min-height: var(--tap); }
-  .tc-md-wrap { display: flex; flex-direction: column; }
   .tp .tc-md-wrap .tc-text { padding-right: var(--s-2); }
-  .tc-md-edit { position: static; opacity: 1; align-self: flex-start; min-width: var(--tap); min-height: var(--tap); }
+  .tp .tc-field-head { min-height: var(--tap); }
+  .tc-md-edit { opacity: 1; width: var(--tap); height: var(--tap); }
 }
