@@ -103,18 +103,21 @@ export async function openChatCopy(marked, { store, subtle = globalThis.crypto?.
     try { const l = await lock.open("list", sealed); return Array.isArray(l) ? l : []; } catch { if (!(await db.wipe(mark))) dead = true; return []; }
   };
   return {
-    /** { saved, messages } as kept, or null. One that is too old or doesn't open is deleted. */
+    /** { saved, below, messages } as kept, or null. One that is too old or doesn't open is deleted. */
     read: (name) => next(async () => {
       const l = await list(), e = l.find((x) => x.name === name); if (!e) return null;
       const drop = async () => { await change([["chats", e.id], ["meta", "list", await lock.seal("list", l.filter((x) => x !== e))]]); return null; };
       if (!(now() - e.saved <= COPY.days * DAY_MS)) return drop();
       const sealed = await db.get("chats", e.id); if (!sealed) return drop();
-      try { const messages = await lock.open(e.id, sealed); return Array.isArray(messages) && messages.length ? { saved: e.saved, messages } : null; } catch { return drop(); }
+      try { const messages = await lock.open(e.id, sealed); return Array.isArray(messages) && messages.length ? { saved: e.saved, below: e.below ?? null, messages } : null; } catch { return drop(); }
     }),
-    /** Keeps the newest of `messages` for `name`, which was opened now; the chat opened longest ago makes room. */
-    write: (name, messages) => next(async () => {
+    /**
+     * Keeps the newest of `messages` for `name`, which was opened now; the chat opened longest ago makes room. `below`: { px, width }, the room taken under its
+     * messages and the page's width then, so that they are in the same place when only the copy is there.
+     */
+    write: (name, messages, below = null) => next(async () => {
       const kept = toKeep(messages, now()), at = now(), id = await lock.idOf(name), l = (await list()).filter((x) => x.name !== name);
-      if (kept.length) l.unshift({ id, name, opened: at, saved: at });
+      if (kept.length) l.unshift({ id, name, opened: at, saved: at, ...(below ? { below } : {}) });
       const over = l.splice(COPY.chats);
       return change([...(kept.length ? [["chats", id, await lock.seal(id, kept)]] : [["chats", id]]), ...over.map((x) => ["chats", x.id]), ["meta", "list", await lock.seal("list", l)]]);
     }),

@@ -589,7 +589,7 @@ export function boot({ stream, boot: bootData, firstRead = null, deps = {} }) {
   // M-4159: a guest's @ menu is its granted agents only — the page never asks for people (and the server refuses it).
   peopleIndex = guestPage() ? null : createPeopleIndex((url, opts) => (deps.fetch || fetch)(url, opts));
   store.attach(stream);
-  if (!guestPage()) keepChats(store);
+  if (!guestPage()) keepChats(store, roomBelow);
   // M-4381 PR2: a reload keeps each chat's unsent text, and a quiet one waits while there is any.
   registerDraftSource(store.draftSource());
   // A removed agent's draft must not follow a later agent that takes its name.
@@ -750,13 +750,24 @@ export function ChatPanel({ route, navKey }) {
     awaiting=${app.awaiting} />`;
 }
 
-/** M-5444: the copy while the server's first answer is awaited: to read only, its message list the one the chat then goes on with, the composer's place kept. */
+/** M-5444: what stands under a shown chat's messages (the composer with this person's quick replies, a notice), in px; null when the chat isn't shown. */
+function roomBelow(name) {
+  try {
+    const main = mountedThreads.has(name) ? keptThreads.get(name)?.list.closest(".chat-main") : null, end = main?.querySelector(".jump-dock");
+    return end ? Math.round(main.getBoundingClientRect().bottom - end.getBoundingClientRect().bottom) : null;
+  } catch { return null; }
+}
+/**
+ * M-5444: the copy while the server's first answer is awaited: to read only. Its message list is the one the chat then goes on with, and the room the chat had
+ * under it is kept free, so the messages stay where they are when the composer comes.
+ */
 function KeptChat({ name }) {
+  const [room] = useState(() => { const b = store.keptBelow?.(name); return b && b.width === globalThis.innerWidth && b.px > 0 && b.px < globalThis.innerHeight / 2 ? `${b.px}px` : undefined; });
   const thread = useRef(null), bindings = useRef({ input: { current: null }, box: { current: null }, composing: false }).current;
   return html`<div class="panel p-chat"><${PanelHeader} title=${name} />
     <div class="chat-split"><div class="chat-main">
       <${Thread} name=${name} bindings=${bindings} th=${thread} />
-      <div class="dock kept-dock" aria-hidden="true"><div class="dock-col"><div class="composer-hit"><div class="composer-box"><div class="composer"><div class="composer-field"></div></div></div></div></div></div>
+      <div class="kept-room" aria-hidden="true" style=${{ height: room }}></div>
     </div></div></div>`;
 }
 

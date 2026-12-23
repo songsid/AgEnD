@@ -37,7 +37,7 @@ describe("what is kept", () => {
 describe("the lock", () => {
   it("what was written comes back for the same sign-in; from outside there is no text, name, time or key to see", async () => {
     const s = sign(), store = memory(), c = await open(s, store); await c.write("atlas-secret-name", [msg(1), msg(2)]);
-    expect(await c.read("atlas-secret-name")).toEqual({ saved: NOW, messages: [msg(1), msg(2)].map(keepable) }); expect(await (await open(s, store)).read("atlas-secret-name")).toMatchObject({ saved: NOW });
+    expect(await c.read("atlas-secret-name")).toEqual({ saved: NOW, below: null, messages: [msg(1), msg(2)].map(keepable) }); await c.write("atlas-secret-name", [msg(1), msg(2)], { px: 141, width: 390 }); expect(await c.read("atlas-secret-name")).toMatchObject({ below: { px: 141, width: 390 } }); expect(await (await open(s, store)).read("atlas-secret-name")).toMatchObject({ saved: NOW });
     const all = seen(store); for (const v of ["message 1", "atlas", "Han", "2026-12", String(NOW), s.key, Buffer.from(s.key, "base64").toString("latin1"), Buffer.from(s.key, "base64").toString("hex")]) expect(all).not.toContain(v);
     expect([...store.raw.meta.keys()].sort()).toEqual(["list", "mark"]); expect([...store.raw.chats.keys()]).toEqual([expect.stringMatching(/^[0-9a-f]{64}$/)]);
   });

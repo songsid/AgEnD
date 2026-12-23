@@ -36,12 +36,13 @@ export function startChatCopy(body) {
 
 /** Only an agent's own chat: a Classic room holds other people's messages from Discord or Telegram. */
 const ownChat = (name) => { const i = (appStore.get().instances || []).find((x) => x.name === name); return !!i && !i.classic; };
-/** Keeps what the store holds of the chats this person opened, for the life of the page. */
-export function keepChats(store) {
+/** Keeps what the store holds of the chats this person opened, for the life of the page. `below(name)`: the room under a shown chat's messages now, in px. */
+export function keepChats(store, below = () => null) {
   const waiting = new Map();
   const write = async (name) => {
     clearTimeout(waiting.get(name)); waiting.delete(name);
-    const rows = offered() && ownChat(name) ? store.settledMessages(name) : null; if (rows) await (await copy)?.write(name, rows);
+    const rows = offered() && ownChat(name) ? store.settledMessages(name) : null; if (!rows) return;
+    const px = below(name); await (await copy)?.write(name, rows, px > 0 ? { px, width: globalThis.innerWidth } : null);
   };
   store.subscribe((name, kind) => {
     if (kind !== "msgs" || !offered() || !store.settledMessages(name)) return;

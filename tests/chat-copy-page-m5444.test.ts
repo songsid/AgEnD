@@ -52,6 +52,15 @@ describe("a kept chat", () => {
     const shown = q('.p-chat .msg[data-key="b0-2"]'); expect(shown).not.toBeNull(); app.applyStatus({ uptime: 1, connections: 0, instances: [{ name: "ivy", status: "running", state: "idle", execution_state: "idle" }] }); await settle(10);
     expect(q('.p-chat .msg[data-key="b0-2"]')).toBe(shown); expect(q(".p-chat textarea")).not.toBeNull(); expect(keptLine()).toMatch(/updating…$/); await thaw(history([row("ivy", 2, "kept answer"), row("ivy", 4, "new answer")])); expect([text().includes("new answer"), text().includes("kept question"), keptLine()]).toEqual([true, false, null]);
   });
+  it("keeps the room the chat had under its messages, on a page as wide as then; otherwise the usual", async () => {
+    const g = globalThis as any, width = g.innerWidth, height = g.innerHeight; g.innerWidth = 390; g.innerHeight = 844;
+    try {
+      for (const [name, below, want] of [["kim", { px: 141, width: 390 }, "141px"], ["lee", { px: 141, width: 1366 }, ""], ["max", { px: 700, width: 390 }, ""], ["ned", null, ""]] as const) {
+        app.appStore.set({ ready: false, instances: [] }); copies[name] = { ...saved(row(name, 1, "kept")), below }; await p.mount(h(chat.ChatPanel, { route: { panel: "chat", instance: name }, navKey: `chat:${name}|1|en` })); await settle(10);
+        expect(q(".kept-room")?.style.height || "", name).toBe(want); await p.unmount();
+      }
+    } finally { g.innerWidth = width; g.innerHeight = height; }
+  });
   it("the same with no copy: the loading lines, as before", async () => {
     app.appStore.set({ ready: false, instances: [] }); await p.mount(h(chat.ChatPanel, { route: { panel: "chat", instance: "jon" }, navKey: `chat:jon|1|${i18n.lang()}` })); await settle(10); expect(q(".p-chat .sk-say")).not.toBeNull(); expect(q(".p-chat .msg")).toBeNull();
   });
