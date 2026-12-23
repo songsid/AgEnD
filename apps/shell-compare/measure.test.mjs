@@ -98,9 +98,14 @@ test("shells with windows of different sizes are not compared", () => {
   assert.equal(pageProblem({ a: [{ page: "960x620@1" }], b: [{ page: "960x620@1" }] }), null);
   assert.match(pageProblem({ a: [{ page: "1008x707@1" }], b: [{ page: "1028x749@1" }] }), /different sizes: 1008x707@1, 1028x749@1/);
 });
-test("the installed size counts every file in a folder", () => {
+test("the size of the app's files counts every file in a folder", () => {
   const folder = mkdtempSync(join(tmpdir(), "size-test-"));
   writeFileSync(join(folder, "a"), "12345"); mkdirSync(join(folder, "sub")); writeFileSync(join(folder, "sub", "b"), "123");
   assert.equal(sizeOf(folder), 8);
   assert.equal(sizeOf(join(folder, "a")), 5);
+});
+test("stopping: the shell itself is not killed either when the list alone used up the time", { timeout: 30_000 }, async () => {
+  const killed = [], slowList = () => { const begin = Date.now(); while (Date.now() - begin < 600); return [mem(10, 1, "shell.exe", "5")]; };
+  await assert.rejects(stopShell(fakeRun({}), { processes: slowList, kill: pid => killed.push(pid) }, 500), /its own process still runs/);
+  assert.deepEqual(killed, []);
 });

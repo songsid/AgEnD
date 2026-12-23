@@ -31,8 +31,8 @@ function only(folder, end) {
   return join(folder, found[0]);
 }
 const shells = [
-  { name: "electron-bare", exe: join(here, "electron-bare", "dist", "win-unpacked", "AgEnD shell comparison (Electron).exe"), installer: only(join(here, "electron-bare", "dist"), ".exe"), installed: join(here, "electron-bare", "dist", "win-unpacked") },
-  { name: "tauri", exe: join(here, "tauri", "target", "release", "agend-shell-tauri.exe"), installer: only(join(here, "tauri", "target", "release", "bundle", "nsis"), ".exe"), installed: join(here, "tauri", "target", "release", "agend-shell-tauri.exe") },
+  { name: "electron-bare", exe: join(here, "electron-bare", "dist", "win-unpacked", "AgEnD shell comparison (Electron).exe"), installer: only(join(here, "electron-bare", "dist"), ".exe"), appFiles: join(here, "electron-bare", "dist", "win-unpacked") },
+  { name: "tauri", exe: join(here, "tauri", "target", "release", "agend-shell-tauri.exe"), installer: only(join(here, "tauri", "target", "release", "bundle", "nsis"), ".exe"), appFiles: join(here, "tauri", "target", "release", "agend-shell-tauri.exe") },
 ];
 for (const shell of shells) if (!existsSync(shell.exe)) throw new Error(`${shell.name} was not built`);
 

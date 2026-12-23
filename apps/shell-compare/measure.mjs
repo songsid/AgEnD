@@ -80,7 +80,7 @@ $rows=foreach($p in ([wmisearcher]'SELECT ProcessId,ParentProcessId,Name,Command
   // Not the parser's own message: it quotes the text, and the text holds command lines.
   try { return JSON.parse(ran.stdout); } catch { throw new Error("the process list could not be read"); }
 }
-/** What a program takes on the disk once it is installed: a file, or a folder with everything in it. */
+/** The app's own files, unpacked: a file, or a folder with everything in it. Without the uninstaller, the profile, and what is shared, such as WebView2. */
 export function sizeOf(path) {
   const info = lstatSync(path);
   return info.isDirectory() ? readdirSync(path).reduce((sum, name) => sum + sizeOf(join(path, name)), 0) : info.size;
@@ -95,7 +95,9 @@ const mib = bytes => Math.round(bytes / 1024 / 1024 * 10) / 10;
 /** Starts a shell with a profile and a report file of its own. `ended` is null while it runs. */
 export function startShell(shell, folder, env = process.env) {
   mkdirSync(folder, { recursive: true });
-  const report = join(folder, "ready.txt"), profile = join(folder, "profile"), at = Date.now();
+  const report = join(folder, "ready.txt"), profile = join(folder, "profile");
+  rmSync(report, { force: true });                 // of an earlier start with the same profile
+  const at = Date.now();
   const child = spawn(shell.exe, shell.args ?? [], { env: { ...env, ...shell.env, COMPARE_REPORT: report, COMPARE_PROFILE: profile }, stdio: "ignore" });
   const run = { name: shell.name, child, report, profile, at, ended: null, started: null };
   child.once("exit", code => { run.ended = code ?? -1; }); child.once("error", error => { run.ended = error.code ?? "error"; });
@@ -135,7 +137,7 @@ export async function stopShell(run, deps = { processes, kill }, ms = 40_000) {
   let left = [];
   while (Date.now() < until) {
     const rows = deps.processes(rest(20_000)), root = rows.find(row => row.pid === run.child.pid);
-    if (run.ended === null && root && (run.started === null || root.started === run.started)) deps.kill(root.pid, rest(10_000));
+    if (Date.now() < until && run.ended === null && root && (run.started === null || root.started === run.started)) deps.kill(root.pid, rest(10_000));
     left = rows.filter(row => namesProfile(row.command, run.profile));
     if (run.ended !== null) for (const row of left) if (Date.now() < until) deps.kill(row.pid, rest(10_000));
     if (run.ended !== null && left.length === 0) return;
@@ -178,7 +180,7 @@ async function main() {
   if (process.platform !== "win32" || !outArg || !shellsArg) { console.error("usage (Windows): node measure.mjs <out> <shells.json> [runs] [idle seconds]"); process.exit(2); }
   const out = resolve(outArg), shells = JSON.parse(readFileSync(shellsArg, "utf8")), runs = Number(runsArg), idle = Number(idleArg);
   mkdirSync(out, { recursive: true });
-  const scratch = mkdtempSync(join(tmpdir(), "agend-compare-")), results = Object.fromEntries(shells.map(shell => [shell.name, []]));
+  const scratch = mkdtempSync(join(tmpdir(), "agend-compare-")), results = Object.fromEntries(shells.map(shell => [shell.name, []])), reopened = Object.fromEntries(shells.map(shell => [shell.name, []]));
   let failed = null;
   try {
     // Run 0 is each shell's first start on this machine: reported by itself, not part of the median. The other runs have a
@@ -190,16 +192,29 @@ async function main() {
         results[shell.name].push(result);
         console.log(`${shell.name} run ${run}: start ${result.startMs} ms, ${result.privateMiB} MiB in ${result.processes} processes, page ${result.page}`);
       }
+      const problem = pageProblem(results);
+      if (problem !== null) throw new Error(problem);
     }
-    const problem = pageProblem(results);
-    if (problem !== null) throw new Error(problem);
+    // The second series: opening the app again, as a person does. One profile per shell is kept; run 0 creates it and is
+    // not part of the median. Only the start counts here; the 10 s let the shell write its profile before it is ended.
+    for (let run = 0; run <= runs; run++) {
+      const order = shells.map((_, index) => shells[(index + run) % shells.length]);
+      for (const shell of order) {
+        const { startMs, page } = await once(shell, join(scratch, `${shell.name}-kept`.replace(/[^\w.-]/g, "_")), 10);
+        reopened[shell.name].push({ startMs, page });
+        console.log(`${shell.name} reopened ${run}: start ${startMs} ms, page ${page}`);
+      }
+      const problem = pageProblem(reopened);
+      if (problem !== null) throw new Error(problem);
+    }
   } catch (error) { failed = error.message; console.error(`FAIL ${failed}`); process.exitCode = 1; }
   const table = shells.map(shell => {
-    const [first, ...rest] = results[shell.name];
-    return { name: shell.name, installerMiB: shell.installer && existsSync(shell.installer) ? mib(statSync(shell.installer).size) : null, installedMiB: shell.installed ? mib(sizeOf(shell.installed)) : null, firstStartMs: first?.startMs ?? null,
-      ...(rest.length ? { startMs: summary(rest.map(r => r.startMs)), privateMiB: summary(rest.map(r => r.privateMiB)), commitMiB: summary(rest.map(r => r.commitMiB)), page: [...new Set(rest.map(r => r.page))] } : {}) };
+    const [first, ...rest] = results[shell.name], again = reopened[shell.name].slice(1);
+    return { name: shell.name, installerMiB: shell.installer && existsSync(shell.installer) ? mib(statSync(shell.installer).size) : null, appFilesMiB: shell.appFiles ? mib(sizeOf(shell.appFiles)) : null, firstStartMs: first?.startMs ?? null,
+      ...(rest.length ? { startMs: summary(rest.map(r => r.startMs)), privateMiB: summary(rest.map(r => r.privateMiB)), commitMiB: summary(rest.map(r => r.commitMiB)), page: [...new Set(rest.map(r => r.page))] } : {}),
+      ...(again.length ? { reopenMs: summary(again.map(r => r.startMs)) } : {}) };
   });
-  writeFileSync(join(out, "comparison.json"), JSON.stringify({ node: process.version, runs, idleSeconds: idle, failed, table, raw: results }, null, 2));
+  writeFileSync(join(out, "comparison.json"), JSON.stringify({ node: process.version, runs, idleSeconds: idle, failed, table, raw: results, reopened }, null, 2));
   try { rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }); } catch { console.log("The scratch profiles could not be removed."); }
   if (failed !== null) process.exit(1);   // a shell that would not end must not keep this script waiting
 }
