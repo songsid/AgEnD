@@ -266,6 +266,7 @@ function ChatMoreMenu({ items, name, inst = null, card = null, navKey, lease = n
 import "/assets/chat-strings.js";
 import { confirmedWrite } from "./settings-confirm.js";
 import { createChatStore } from "./chat-store.js";
+import { ModeBadge } from "./adapter-mode.js";
 import { registerDraftSource } from "/assets/page-reload.js";
 import { purgeReviewDrafts, reviewDrafts } from "./workspace-review-drafts.js";
 import { reviewCard } from "./workspace-review.js";
@@ -896,6 +897,7 @@ function ChatView({ name, inst, lease, navKey, exec, awaiting }) {
         : html`<${CliProductMark} id=${inst.backend} size=${14} />${backendLabel(inst.backend)}${inst.model ? html` · <bdi>${guest ? modelLabel(modelText(inst)) : modelText(inst)}</bdi>` : ""}`}
     </span>`) : null}
     <${SubTopicChildLine} name=${name} inst=${inst} /><${SubTopicChip} name=${name} inst=${inst} />
+    <${ModeBadge} inst=${inst} className="hd-mode" />
     ${inst.runtime === "windows" ? html`<span class="tag">Windows</span>` : null}
     ${nativeCliTag(inst)}${inst.machine_id ? html`<span class="tag runtime-machine-tag" title=${t("chat.machineName",machineName(inst.machine_id,inst.machine_name))}>${machineName(inst.machine_id,inst.machine_name)}</span>${inst.machine_status !== "online" ? html`<span class="tag runtime-machine-offline">${t(inst.machine_status === "revoked" ? "chat.machineRevoked" : "chat.machineOffline")}</span>` : null}` : null}
     ${effortChip(inst) && supportsInstanceFeature(inst,"effort") ? (guest

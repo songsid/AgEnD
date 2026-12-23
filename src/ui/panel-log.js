@@ -39,6 +39,7 @@ register("log", {
     enable: "Turn on the Log", enabling: "Waiting for a fleet admin to confirm it — the confirmation card says where…", enabled: "The Log is on.",
     enableFailed: "The Log was not turned on: {0}", offPublic: "A fleet admin can turn it on in Settings → Web dashboard.",
     unsupported: "{0} has no transcript AgEnD can read, so this Log shows fleet events only. View shows its screen.",
+    unsupportedNoView: "{0} has no transcript AgEnD can read, so this Log shows fleet events only.",
     kiroWhy: "kiro's own steps are shown only when AgEnD can prove which conversation it is in now. {0} Fleet events are shown meanwhile.",
     kiro_not_running: "It is not running.",
     kiro_v3: "Its engine (V3) keeps a history AgEnD does not read.",
@@ -69,6 +70,7 @@ register("log", {
     enable: "開啟紀錄", enabling: "等待 Fleet 管理員確認，確認卡片上有說明確認方式…", enabled: "紀錄已開啟。",
     enableFailed: "紀錄沒有開啟：{0}", offPublic: "Fleet 管理員可以在「設定 → 網頁儀表板」開啟。",
     unsupported: "{0} 沒有 AgEnD 讀得到的對話紀錄，所以這裡只顯示 Fleet 事件。「檢視」可以看它的畫面。",
+    unsupportedNoView: "{0} 沒有 AgEnD 讀得到的對話紀錄，所以這裡只顯示 Fleet 事件。",
     kiroWhy: "只有在 AgEnD 能證明 kiro 目前所在的對話時，才會顯示它自己的步驟。{0}目前先顯示 Fleet 事件。",
     kiro_not_running: "它沒有在執行。",
     kiro_v3: "它的引擎（V3）的紀錄 AgEnD 不讀取。",
@@ -150,6 +152,8 @@ function LogView({ name, inst, navKey, exec, awaiting }) {
   const scroller = useRef(null), pinned = useRef(true);
   const polling = globalThis.document?.body?.dataset?.webTransport === "poll";
 
+  // The permission card's POST: under this page's lease, so a card left behind by a navigation sends nothing later.
+  const fetchWith = (url, init) => lease.fetch(url, init);
   const q = (params) => `/ui/steps?${new URLSearchParams({ instance: name, ...params })}`;
   const read = async (url) => {
     const r = await lease.fetch(url, { cache: "no-store" });
@@ -269,7 +273,7 @@ function LogView({ name, inst, navKey, exec, awaiting }) {
   const sub = html`<span class="status"><span class=${`dot ${cls}`} aria-hidden="true"></span>${statusLabel(inst, exec, awaiting)}</span>`;
   const items = useMemo(() => {
     const all = timeline(steps, events);
-    const shown = filter === "tools" ? all.filter((x) => x.kind === "tool") : filter === "errors" ? all.filter(isError) : all;
+    const shown = filter === "tools" ? all.filter((x) => x.kind === "tool" || x.kind === "permission") : filter === "errors" ? all.filter(isError) : all;
     return collapse(shown);
   }, [steps, events, filter]);
 
@@ -280,7 +284,7 @@ function LogView({ name, inst, navKey, exec, awaiting }) {
     content = html`<div class="log-off center"><${Empty} icon="tasks" title=${tl("offTitle")} hint=${tl("offBody")}
       action=${html`<button type="button" class="btn btn-primary log-enable" disabled=${enabling} onClick=${enable}>${enabling ? tl("enabling") : tl("enable")}</button>`} /></div>`;
   } else {
-    const why = info && info.reason ? (info.reason === "unsupported" ? tl("unsupported", info.backend)
+    const why = info && info.reason ? (info.reason === "unsupported" ? tl(inst && inst.pane_view === false ? "unsupportedNoView" : "unsupported", info.backend)
       : KIRO_REASONS.has(info.reason) ? tl("kiroWhy", tl(info.reason))
       : info.reason === "not_running" ? tl("notRunning") : info.reason === "no_transcript" ? tl("noTranscript") : "") : "";
     content = html`
@@ -290,7 +294,7 @@ function LogView({ name, inst, navKey, exec, awaiting }) {
         ? html`<div class="log-older"><button type="button" class="btn btn-sm" disabled=${older.busy} onClick=${loadOlder}>${older.busy ? tl("loading") : tl("olderLoad")}</button></div>`
         : cursor.current.trimmed ? html`<p class="note log-start">${tl("olderTrimmed")}</p>`
         : steps.length ? html`<p class="note log-start">${tl("olderStart")}</p>` : null}
-      ${items.length ? html`<ol class="log-list" role="log" aria-label=${t("app.log")}>${items.map((x, i) => html`<${LogRow} key=${`${x.kind}:${x.id}`} x=${x} prev=${items[i - 1]} />`)}</ol>`
+      ${items.length ? html`<ol class="log-list" role="log" aria-label=${t("app.log")}>${items.map((x, i) => html`<${LogRow} key=${`${x.kind}:${x.id}`} x=${x} prev=${items[i - 1]} instance=${name} fetcher=${fetchWith} />`)}</ol>`
         : html`<p class="note log-empty">${tl("empty")}</p>`}`;
   }
   const tools = state.phase === "on" ? html`<div data-trust="panel-controls" class="log-bar" role="group" aria-label=${tl("filter")}>

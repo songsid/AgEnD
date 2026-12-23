@@ -183,6 +183,7 @@ export function instanceTooltip(it) {
   if (it.runtime) lines.push(`Runtime: ${runtimeLabel(it.runtime)}`);
   if (it.machine_id) lines.push(line("tooltipMachine",machineName(it.machine_id,it.machine_name)));
   if (it.machine_id && it.machine_status !== "online") lines.push(tn(it.machine_status === "revoked" ? "machineRevoked" : "machineOffline"));
+  if (it.cli_adapter === "acp") lines.push(line("tooltipMode", tn("modeAcpTooltip")));
   const src = (s) => (s === "instance" || s === "classic" ? tn("srcConfigured") : s === "fleet-default" ? tn("srcFleetDefault") : "");
   if (it.model !== undefined || it.model_source) lines.push(line("tooltipModel", (modelText(it) || tn("tooltipUnavailable")) + src(it.model_source)));
   lines.push(line("tooltipStatus", status));
@@ -1047,6 +1048,9 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
       ${compact ? html`<${InstanceStatusDot} state=${dotState(it, own(exec, name) ? exec[name] : null, waiting)} />`
         : html`<${InstanceAvatar} it=${it} state=${dotState(it, own(exec, name) ? exec[name] : null, waiting)} cli=${icons.avatar} />`}
       <span class="inst-text"><span class="inst-line">${subOf ? html`<span class="inst-branch" aria-hidden="true">↳</span>` : null}<span class=${`inst-name${hasUnread ? " has-unread" : ""}`} title=${label}>${hasUnread ? html`<span class="inst-name-text">${nameContent}</span><span class="inst-unread" aria-hidden="true"></span>` : nameContent}</span>
+          ${it.cli_adapter === "acp" ? (Array.isArray(it.acp_unverified) && it.acp_unverified.length
+            ? html`<span class="mode-badge unverified" title=${tn("modeAcpUnverifiedTitle", { version: it.acp_cli_version || "?", what: it.acp_unverified.join(", ") })}>${tn("modeAcpUnverified")}</span>`
+            : html`<span class="mode-badge" title=${tn("modeAcpTitle")}>${tn("modeAcp")}</span>`) : null}
           ${compact && icons.compact && it.backend ? html`<span class="inst-cli" title=${backendLabel(it.backend)} aria-hidden="true"><${CliMark} backend=${it.backend} /></span>` : null}
           ${!compact ? html`<span class=${`v-meta${it.runtime !== "windows" && nearAutocompact(it) ? " near" : ""}`}>${it.runtime === "windows" ? "Windows" : it.context_pct != null ? `${Math.round(it.context_pct)}%` : ""}</span>` : null}</span>
         ${compact ? html`<span class="inst-line inst-line2"><span class="inst-meta">

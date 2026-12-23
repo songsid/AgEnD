@@ -20,6 +20,8 @@
 //   turn  the turn has no `reply` at all (a backend that has none): its steps go above the last agent row between its
 //         user row and the next user row;
 //   none  nothing matched: an "activity" group of its own, between the rows by time. Never attached to a guess.
+// An assistant step marked `sent` (an ACP agent that used no reply tool: AgEnD sent its closing text as the reply, and left a
+// reply step with the bubble's messageId) is that bubble's own text, and is not repeated as a step.
 // A `reply` call that failed or was interrupted sent nothing: it claims no row (a retry that worked would lose its row to
 // it); its steps join the next segment, and the failed call shows there as an ordinary tool step.
 // What a step must be to be shown (AGEND-197): a text with nothing in it — blank, or only punctuation (the `.` Claude Code
@@ -42,12 +44,17 @@ export const TIME_SLACK_MS = 5000;
 /** A reply call this recent, with no row yet, is assumed to be about to get one. */
 export const AWAIT_ROW_MS = 15000;
 /** The steps a timeline shows (the rest — the user's prompt, the turn's end, compaction notes — are bubbles or noise). */
-export const SHOWN = new Set(["thinking", "assistant", "tool", "error"]);
+// A permission request (an ACP agent waiting for a person's answer, #3731) is shown: the buttons are in the block. A request AgEnD's
+// own policy allowed (`skipPermissions`) never becomes a step: its tool call carries `auto` instead.
+export const SHOWN = new Set(["thinking", "assistant", "tool", "error", "permission"]);
 const REPLY_TOOL = /^(?:mcp__agend[\w-]*__|agend[\w-]*:)?reply$/;
 const REPLY_TEXT = 200;
 
 /** A text step with words in it: not blank, not only punctuation (letters, digits and symbols such as emoji count). */
 export const hasSubstance = (s) => s.kind !== "assistant" || /[^\s\p{P}]/u.test(String(s.body == null ? "" : s.body));
+
+/** The CLI's own notice (agy retrying a malformed tool call, #3731): a line in the block, never something the agent said. */
+export const isNotice = (s) => s.kind === "state" && s.note === "malformed_call";
 
 export const rowKeyOf = (x) => `${x.boot}-${x.id}`;
 export const isReplyStep = (s) => s.kind === "tool" && typeof s.tool === "string" && REPLY_TOOL.test(s.tool);
@@ -151,9 +158,10 @@ export function groupSteps(rows, steps, opts = {}) {
     const segs = [];
     const flush = (replyStep) => { segs.push({ n: n++, items: seg, reply: replyStep, from }); from = replyStep.ts || from; seg = []; };
     for (const s of turn.steps) {
-      if (s.kind === "user" || s.kind === "turn_end" || s.kind === "state") continue;
+      if (s.kind === "user" || s.kind === "turn_end" || (s.kind === "state" && !isNotice(s))) continue;
+      if (s.sent) continue;                                // text AgEnD sent as a bubble: the bubble is where it is shown
       if (isReplyStep(s) && !isLostReply(s)) { replied++; flush(s); continue; }
-      if (SHOWN.has(s.kind) && hasSubstance(s)) seg.push(s);
+      if ((SHOWN.has(s.kind) || isNotice(s)) && hasSubstance(s)) seg.push(s);
     }
     const tail = seg;                                      // after the last reply (or the whole turn when it had none)
     const partial = ti === 0 && opts.complete === false && !first;
