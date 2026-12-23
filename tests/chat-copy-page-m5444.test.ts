@@ -86,6 +86,11 @@ describe("the switch in Preferences", () => {
     answer = { offered: true, on: true, scope: "sign-in" }; expect(await show()).toContain("Your choice counts until this sign-in ends. To turn it off for good, for everyone, set web.chat_copy: false in fleet.yaml.");
   });
   it("is not there where no copy is offered, or the server can't say", async () => { answer = { offered: false, on: false }; expect(await show()).toBe(""); await p.unmount(); answer = null; expect(await show()).toBe(""); });
+  it("stays where it was put while the server is asked, and doesn't take a second press meanwhile", async () => {
+    answer = { offered: true, on: true, scope: "device" }; await show(); let reply!: () => void; const plain = g.fetch; g.fetch = async (u: string, o: any = {}) => { if (o.method === "POST") await new Promise<void>((r) => { reply = r; }); return plain(u, o); };
+    const box = q("#pref-chat-copy"); box.checked = false; fire(box, "change"); await settle(15); expect([q("#pref-chat-copy").checked, q("#pref-chat-copy").disabled, q("#chatCopyDrop")]).toEqual([false, true, null]);
+    answer = { offered: true, on: false, scope: "device" }; reply(); await settle(15); expect([q("#pref-chat-copy").checked, q("#pref-chat-copy").disabled]).toEqual([false, false]);
+  });
   it("a choice that couldn't be saved says so, and the switch goes back", async () => {
     answer = { offered: true, on: true, scope: "device" }; await show(); answer = null; const box = q("#pref-chat-copy"); box.checked = false; fire(box, "change"); await settle(15);
     expect(posted).toEqual([{ on: false }]); expect(text()).toContain("This couldn't be saved. Try again."); expect(q("#pref-chat-copy").checked).toBe(true);

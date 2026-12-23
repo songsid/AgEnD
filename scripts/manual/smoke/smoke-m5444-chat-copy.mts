@@ -53,7 +53,7 @@ for (const c of matrix("phone-light-en,desk-dark-zh-TW")) {
   // Preferences: said, deleted, off in every tab, on again.
   const other = await ctx.newPage(); await other.goto(`${fx.base}/ui/chat/${enc(B)}`); await other.waitForSelector(".p-chat .msg[data-key]"); ok("a second chat is kept too", await until(async () => (await held(other))?.chats === 2));
   const prefs = await ctx.newPage(); await prefs.goto(`${fx.base}/settings/preferences`); await prefs.waitForSelector("#pref-chat-copy", { timeout: 20_000 }); await prefs.locator("#pref-chat-copy").scrollIntoViewIfNeeded(); await prefs.waitForTimeout(300);
-  ok("the switch is on", await prefs.isChecked("#pref-chat-copy")); await prefs.screenshot({ path: join(OUT, `${tag}-4-preferences.png`) });
+  const lefts = await prefs.evaluate(() => ["#pref-previews", "#pref-chat-copy"].map((s) => Math.round(document.querySelector(s)!.getBoundingClientRect().left))); ok("the switch is on, in line with the one above it", (await prefs.isChecked("#pref-chat-copy")) && lefts[0] === lefts[1], lefts); await prefs.screenshot({ path: join(OUT, `${tag}-4-preferences.png`) });
   await prefs.click("#chatCopyDrop"); ok("Delete now: every chat is gone", await until(async () => { const h = await held(prefs); return h === null || h.chats === 0; })); await prefs.waitForTimeout(200); await prefs.screenshot({ path: join(OUT, `${tag}-5-deleted.png`) });
   await prefs.locator("#pref-chat-copy").setChecked(false, { force: true }); ok("off: the database is gone", await until(async () => (await held(prefs)) === null));
   fx.fm.emitSseEvent("message", { instance: B, sender: B, role: "agent", text: "A new answer after it was turned off.", ts: new Date().toISOString() }); await other.waitForTimeout(4_000);
@@ -65,7 +65,8 @@ for (const c of matrix("phone-light-en,desk-dark-zh-TW")) {
   await prefs.reload(); await prefs.waitForSelector("#pref-lang"); await prefs.waitForTimeout(700); ok("and there is no switch", (await prefs.locator("#pref-chat-copy").count()) === 0);
   fx.fm.fleetConfig.web = { ...fx.fm.fleetConfig.web, chat_copy: true }; await page.reload(); ok("allowed again: kept again", await until(async () => (await held(page))?.chats === 1));
   // Sign-out ends it, whichever page the person lands on.
-  await other.close(); await prefs.close(); await page.evaluate(() => fetch("/auth/logout", { method: "POST" })); await page.goto(`${fx.base}/signin`); await page.waitForSelector("#code"); ok("signed out: gone", await until(async () => (await held(page)) === null));
-  const v = await csp(); ok("no blocked script or style", v.length === 0, v); await ctx.close();
+  const v = await csp(); ok("no blocked script or style", v.length === 0, v);
+  await other.close(); await prefs.close(); await page.evaluate(() => fetch("/auth/logout", { method: "POST" }).then(() => {})).catch(() => { /* the page may leave by itself */ }); await page.waitForTimeout(800); await page.goto(`${fx.base}/signin`); await page.waitForSelector("#code"); ok("signed out: gone", await until(async () => (await held(page)) === null));
+  await ctx.close();
 }
 console.log(bad ? `\n${bad} FAILED` : "\nall ok"); await fx.close(); process.exit(bad ? 1 : 0);
