@@ -4232,12 +4232,16 @@ export class Daemon extends EventEmitter {
    * instance with no log feed. Extracted so the failure path is unit-testable
    * without driving the real lifecycle.
    */
-  private async attachPipePaneLog(): Promise<void> {
+  private async attachPipePaneLog(current?: () => boolean): Promise<void> {
     const outputLog = join(this.instanceDir, "output.log");
+    const pane = this.tmux, generation = this.spawnGeneration;
     await rotateLogIfNeededAsync(outputLog);
-    await this.tmux!.pipeOutput(outputLog).catch(err => {
+    if (!pane || pane !== this.tmux || generation !== this.spawnGeneration || (current && !current())) return;
+    try {
+      await pane.pipeOutput(outputLog);
+    } catch (err) {
       this.logger.warn({ err }, "Failed to attach pipe-pane — instance output log will be missing");
-    });
+    }
   }
 
   private startupAdmission: (() => void) | undefined;
@@ -5004,6 +5008,28 @@ export class Daemon extends EventEmitter {
     this.mcpRestartGraceTrigger = null;
   }
 
+  // #5867: pipe-pane belongs to the dead pane. Both health recoveries create
+  // a new window, even when the initial attach failed. False means a fresh
+  // session succeeded, so it needs the same log feed as a resumed one.
+  private async respawnClaudeWindow(): Promise<{ resumed: boolean; current: () => boolean } | null> {
+    const fence = this.launchFenceEpoch;
+    const launch = this.spawnClaudeWindow();
+    // beginSpawn advances the generation synchronously. The window and attempt
+    // can legitimately change during resume retries, so pin those on success.
+    const generation = this.spawnGeneration;
+    const resumed = await launch;
+    const pane = this.tmux, owner = this.interactionOwner();
+    const windowId = pane?.getWindowId?.();
+    const current = () => !!pane && pane === this.tmux && windowId === pane.getWindowId?.()
+      && fence === this.launchFenceEpoch && generation === this.spawnGeneration
+      && sameInteractionOwner(owner, this.interactionOwner())
+      && !this.runtimeMonitorsFrozen && !this.healthCheckPaused && !this.spawning
+      && !this.isPaused && this.pauseWakeState !== "waking";
+    if (!current()) return null;
+    if (!this.config.lightweight) await this.attachPipePaneLog(current);
+    return current() ? { resumed, current } : null;
+  }
+
   private startHealthCheck(): void {
     if (this.runtimeMonitorsFrozen || this.healthCheckTimer) return;
     const { max_retries, backoff, reset_after } = this.config.restart_policy;
@@ -5313,7 +5339,9 @@ export class Daemon extends EventEmitter {
               this.skipResume = true;
               await new Promise(r => setTimeout(r, 2_000));
               try {
-                await this.spawnClaudeWindow();
+                if (discardStaleHealth()) return;
+                const recovery = await this.respawnClaudeWindow();
+                if (!recovery?.current()) { scheduleNext(); return; }
                 this.setProcessStatus("running");
                 // #3030: messages a gone CLI still had queued — judged by its transcript, redelivered once or reported.
                 void this.reconcileQueuedHandoffs().catch(err => this.logger.warn({ err }, "Queued hand-off reconciliation failed"));
@@ -5465,12 +5493,15 @@ export class Daemon extends EventEmitter {
             this.writeRotationSnapshot("crash");
             // Try --resume first; spawnClaudeWindow falls back to fresh session if resume fails
             this.collateralOomRecovery = collateralOom;
-            let resumed: boolean;
-            try { resumed = await this.spawnClaudeWindow(); }
+            let recovery;
+            try { recovery = await this.respawnClaudeWindow(); }
             finally { this.collateralOomRecovery = false; }
+            if (!recovery?.current()) { scheduleNext(); return; }
+            const { resumed } = recovery;
             if (!resumed) {
               // Resume failed → fresh session → inject snapshot for context
               await this.injectSnapshotMessage();
+              if (!recovery.current()) { scheduleNext(); return; }
             } else {
               // Clean up stale snapshot — resume restored full context
               try { unlinkSync(join(this.instanceDir, "rotation-state.json")); } catch { /* may not exist */ }
