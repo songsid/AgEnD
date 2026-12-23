@@ -50,7 +50,7 @@ test("a reason nobody translated, and AgEnD's own words, are shown as they are",
 });
 
 test("the bar shows the reason in the window's language", () => {
-  const status: Status = { state: "unclear", detail: NO_PROOF_ROUTE, label: "/x", origin: "http://127.0.0.1:1", canStart: false, canStop: false, dashboard: "closed", dashboardDetail: "" };
+  const status: Status = { state: "unclear", detail: NO_PROOF_ROUTE, label: "/x", origin: "http://127.0.0.1:1", canStart: false, canStop: false, proven: false, lostProofs: 1, dashboard: "closed", dashboardDetail: "" };
   assert.equal(barView(status, stringsFor("en")).detail, NO_PROOF_ROUTE);
   assert.match(barView(status, stringsFor("zh-TW")).detail, /^在這個 Fleet 位址回應的程式沒有證明自己就是這個 Fleet。/);
 });

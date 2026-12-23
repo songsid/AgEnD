@@ -5,7 +5,7 @@ import { barView, type Status } from "../../src/view.js";
 
 const en = stringsFor("en");
 const status = (over: Partial<Status>): Status => ({
-  state: "stopped", detail: "", label: "/scratch/ag", origin: "http://127.0.0.1:29411", canStart: false, canStop: false,
+  state: "stopped", detail: "", label: "/scratch/ag", origin: "http://127.0.0.1:29411", canStart: false, canStop: false, proven: false, lostProofs: 0,
   dashboard: "closed", dashboardDetail: "", ...over,
 });
 

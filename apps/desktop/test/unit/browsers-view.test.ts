@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AgentBrowserStatus } from "../../src/agent-browser/manager.js";
 import { helperEnv } from "../../src/agent-browser/helper-env.js";
-import { UNCLEAR_LOOKS_BEFORE_OFF, browsersToTurnOff, browsersView, listedAgents, shownBrowsers } from "../../src/browsers-view.js";
+import { LOST_PROOFS_BEFORE_OFF, browsersToTurnOff, browsersView, listedAgents, mayTurnOn, shownBrowsers } from "../../src/browsers-view.js";
 import type { FleetState } from "../../src/controller.js";
 import { stringsFor } from "../../src/strings.js";
 
@@ -65,7 +65,7 @@ test("a browser is turned off at once when its fleet has stopped, another progra
 
 test("one unclear look takes no browser away: only when it has lasted three looks are they turned off", () => {
   const known = [on("alpha"), { ...on("delta"), state: "starting" as const }];
-  assert.equal(UNCLEAR_LOOKS_BEFORE_OFF, 3);
+  assert.equal(LOST_PROOFS_BEFORE_OFF, 3);
   assert.deepEqual(browsersToTurnOff("unclear", [], known, 1), []);
   assert.deepEqual(browsersToTurnOff("unclear", [], known, 2), []);
   assert.deepEqual(browsersToTurnOff("unclear", [], known, 3), ["alpha", "delta"]);
@@ -123,4 +123,17 @@ test("switched off in the settings: nothing is offered for any agent, whatever t
   // Not said: on, as before.
   assert.equal(browsersView("running", [off("alpha")], en).enabled, true);
   assert.equal(browsersView("running", [off("alpha")], en, true).rows.length, 1);
+});
+
+test("three lost proofs in a row end the browsers whatever is shown, and a new On needs the latest look's own proof", () => {
+  const known = [on("alpha"), { ...on("delta"), state: "starting" as const }];
+  // The window may still say running (two looks with different reasons do not change it): the count decides.
+  assert.deepEqual(browsersToTurnOff("running", ["alpha", "delta"], known, 2), []);
+  assert.deepEqual(browsersToTurnOff("running", ["alpha", "delta"], known, 3), ["alpha", "delta"]);
+  assert.deepEqual(browsersToTurnOff("running", ["alpha", "delta"], known, 12), ["alpha", "delta"]);
+  // On: shown as running is not enough, and neither is a proven fleet that the person did not choose.
+  assert.equal(mayTurnOn({ state: "running", proven: true }, true), true);
+  assert.equal(mayTurnOn({ state: "running", proven: false }, true), false, "the latest look did not prove it");
+  assert.equal(mayTurnOn({ state: "running", proven: true }, false), false, "another choice is active");
+  for (const state of NOT_RUNNING) assert.equal(mayTurnOn({ state, proven: true }, true), false, state);
 });

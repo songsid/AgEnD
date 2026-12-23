@@ -31,6 +31,13 @@ export interface Snapshot {
   /** Whether pressing Start, or Stop, would do something right now. The buttons follow these, not the state. */
   canStart: boolean;
   canStop: boolean;
+  /**
+   * What the last completed look proved, apart from how the state is worded: this fleet's own process, listening and
+   * ready. The worded state smooths one odd look over; a permission must not. `lostProofs` counts the completed looks
+   * in a row since then that did not prove it, whatever each of them said instead.
+   */
+  proven: boolean;
+  lostProofs: number;
 }
 
 const NO_WAY_TO_TELL = "This system gives no way to confirm which program answers on the fleet's address";
@@ -109,8 +116,14 @@ export class DaemonController {
   #snapshot: Snapshot;
   /** The last look that counted. Start and Stop are decided on it, not on the worded state. */
   #lastProbe: DaemonProbe | null = null;
+  #proven = false;
+  #lostProofs = 0;
+  /** The silent lock holder that was there when Start was pressed, by its generation: seeing it again is no news of the fleet that was asked for. */
+  #heldBeforeStart: string | null = null;
   #timer: unknown = null;
   #running = false;
+  /** Set by `end()`: this fleet is not this shell's business any more, until `begin()`. */
+  #ended = false;
   #refreshing: Promise<Snapshot> | null = null;
   #generation = 0;
 
@@ -123,7 +136,7 @@ export class DaemonController {
     this.#now = options.now ?? (() => performance.now());
     this.#setTimer = options.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
     this.#clearTimer = options.clearTimer ?? (timer => clearTimeout(timer as NodeJS.Timeout));
-    this.#snapshot = { state: "stopped", detail: "", label: runtime.label, origin: runtime.origin, canStart: false, canStop: false };
+    this.#snapshot = { state: "stopped", detail: "", label: runtime.label, origin: runtime.origin, canStart: false, canStop: false, proven: false, lostProofs: 0 };
   }
 
   get snapshot(): Snapshot {
@@ -142,19 +155,40 @@ export class DaemonController {
 
   /** Begin looking at the daemon on a timer. Resolves after the first look. */
   async begin(): Promise<Snapshot> {
+    this.#ended = false;
     this.#running = true;
     return this.refresh();
   }
 
-  /** Stop looking. The daemon is not touched. */
+  /**
+   * Stop looking. The daemon is not touched, and nothing of it is this shell's business any more: a look under way is
+   * dropped, a start's exit is not heard, what was known is forgotten, and neither Start nor Stop is offered or done
+   * until `begin()` looks again.
+   */
   end(): void {
     this.#running = false;
+    this.#ended = true;
     if (this.#timer !== null) this.#clearTimer(this.#timer);
     this.#timer = null;
+    this.#generation += 1;
+    this.#intent = "none";
+    this.#failure = null;
+    this.#startExitedBadly = false;
+    this.#lastProbe = null;
+    this.#proven = false;
+    this.#lostProofs = 0;
+    this.#heldBeforeStart = null;
+    this.#doubtStreak = 0;
+    this.#doubtKind = null;
+    this.#silentStreak = 0;
+    this.#silentHolderSince = null;
+    this.#silentTooLong = false;
+    this.#publish("stopped", "");
   }
 
-  /** Look at the daemon now. Concurrent calls share one look. */
+  /** Look at the daemon now. Concurrent calls share one look. After `end()` nothing is looked at. */
   refresh(): Promise<Snapshot> {
+    if (this.#ended) return Promise.resolve(this.#snapshot);
     this.#refreshing ??= this.#look().finally(() => {
       this.#refreshing = null;
     });
@@ -187,14 +221,17 @@ export class DaemonController {
     const now = this.#now();
     /** A fleet process holds the folder's lock, proven to be this fleet or not yet. */
     const present = probe.fleet.kind === "verified" || probe.fleet.kind === "candidate";
-    if (probe.answering || present) this.#lastSignOfLife = now;
+    // The silent holder that was there before Start, unchanged: it says nothing about the fleet that was asked for,
+    // so it neither counts as a sign of life nor hides a start command that ended with an error.
+    const sameOldHolder = this.#heldBeforeStart !== null && !probe.answering && probe.fleet.kind === "candidate" && probe.fleet.generation === this.#heldBeforeStart;
+    if (probe.answering || (present && !sameOldHolder)) this.#lastSignOfLife = now;
     const waited = now - this.#intentSince;
 
     // First, is what the shell was waiting for over?
     if (this.#intent === "starting") {
       if (deriveState(probe, "starting") === "running") {
         this.#intent = "none";
-      } else if (this.#startExitedBadly && !present) {
+      } else if (this.#startExitedBadly && (!present || sameOldHolder)) {
         this.#settle("start", `The fleet did not start. Its output is in ${this.#runtime.startLogPath}`);
       } else if (now - this.#lastSignOfLife > this.#startTimeoutMs) {
         // Nothing of the fleet for the whole allowance: not at all, or not any more. A fleet that is slow to finish
@@ -212,17 +249,23 @@ export class DaemonController {
     // A lock holder that stays silent, where a leftover lock cannot be told from a fleet that is starting: it is shown
     // as starting for the start's allowance, and after that Start is offered. AgEnD's own start refuses when a
     // live fleet holds the lock, so offering it decides nothing here.
-    const silentHolder = this.#intent === "none" && !probe.answering && probe.fleet.kind === "candidate";
+    // A Start that changed nothing about that holder does not begin its allowance anew.
+    const silentHolder = !probe.answering && probe.fleet.kind === "candidate" && (this.#intent === "none" || sameOldHolder);
     if (!silentHolder) this.#silentHolderSince = null;
     else this.#silentHolderSince ??= now;
     this.#silentTooLong = !this.#runtime.tellsLeftovers && this.#silentHolderSince !== null && now - this.#silentHolderSince >= this.#startTimeoutMs;
 
+    // What this look proves, apart from how it will be worded below.
+    this.#proven = this.#intent !== "stopping" && deriveState(probe, "none") === "running";
+    this.#lostProofs = this.#proven ? 0 : this.#lostProofs + 1;
+
     // Then, what this look means.
     let state: FleetState = deriveState(probe, this.#intent);
     let detail = "";
-    if (this.#silentTooLong && state === "starting") {
+    if (this.#silentTooLong && this.#intent === "none" && state === "starting") {
       state = "stopped";
-      detail = SILENT_LOCK;
+      // After a start that failed against this holder, the failure is what explains the screen.
+      detail = this.#failure?.message ?? SILENT_LOCK;
     }
     if (state === "foreign" || state === "unclear") {
       this.#doubtStreak = this.#doubtKind === state ? this.#doubtStreak + 1 : 1;
@@ -279,7 +322,7 @@ export class DaemonController {
     const previous = this.#snapshot;
     const next: Snapshot = {
       state, detail, label: this.#runtime.label, origin: this.#runtime.origin,
-      canStart: this.#startAllowed(), canStop: this.#stopGeneration() !== null,
+      canStart: this.#startAllowed(), canStop: this.#stopGeneration() !== null, proven: this.#proven, lostProofs: this.#lostProofs,
     };
     this.#snapshot = next;
     if (previous.state === next.state && previous.detail === next.detail && previous.canStart === next.canStart && previous.canStop === next.canStop) return;
@@ -308,6 +351,7 @@ export class DaemonController {
     this.#intentSince = this.#now();
     this.#failure = null;
     this.#startExitedBadly = false;
+    this.#heldBeforeStart = null;
     this.#lastSignOfLife = this.#intentSince;
   }
 
@@ -320,7 +364,9 @@ export class DaemonController {
   async start(): Promise<Snapshot> {
     const before = await this.refresh();
     if (!this.#startAllowed()) return before;
+    const held = this.#lastProbe?.fleet;
     this.#setIntent("starting");
+    this.#heldBeforeStart = held?.kind === "candidate" ? held.generation : null;
     this.#publish("starting", "");
     try {
       const handle = await this.#runtime.start();

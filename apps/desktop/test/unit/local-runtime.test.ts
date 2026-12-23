@@ -437,3 +437,37 @@ test("with Node and the entry named in the configuration the launcher is not ask
   await assert.rejects(runtimeWith(missing, named).start(), /entry, as the configuration names it, is not there/);
   assert.equal(own.seen.spawns.length + missing.seen.spawns.length, 0);
 });
+
+test("a web token that cannot be read is not a token: nothing is asked with it, and the look says it cannot tell", async () => {
+  // The read fails with something other than "not there" (rights, a lock by another program).
+  const world = harness({ ...RUNNING, files: { ...RUNNING.files, "web.token": Object.assign(new Error("EACCES"), { code: "EACCES" }) } });
+  const look = await runtimeWith(world).probe();
+  assert.equal(look.fleet.kind, "unknown");
+  assert.match((look.fleet as { reason: string }).reason, /web token cannot be read/);
+  assert.equal(look.listenerIsFleet, null);
+  assert.equal(proofRequests(world).length, 0, "no proof was asked for");
+  // A token file that holds the very word is a token like any other: it is used, and does not fit.
+  const word = harness({ ...RUNNING, files: { ...RUNNING.files, "web.token": "unreadable\n" } });
+  const taken = await runtimeWith(word).probe();
+  assert.equal(proofRequests(word).length, 1);
+  assert.deepEqual([taken.fleet.kind, taken.listenerIsFleet], ["candidate", false]);
+});
+
+test("a fleet.yaml that cannot be used: it stops the construction, or, where a page comes first, every look says so and nothing is started", async () => {
+  for (const [what, yaml, words] of [["not YAML", "health_port: [1\n", /cannot be read as YAML/], ["a bad port", "health_port: 70000\n", /not a port number/],
+    ["unreadable", Object.assign(new Error("EACCES"), { code: "EACCES" }), /fleet.yaml cannot be read/]] as const) {
+    const world = harness({ ...RUNNING, files: { ...RUNNING.files, "fleet.yaml": yaml } });
+    assert.throws(() => runtimeWith(world), RuntimeError, what);
+    const told = new LocalRuntime(CONFIG, { PATH: "/shell/bin" }, "/shell/logs", world.deps, "report");
+    const look = await told.probe();
+    assert.deepEqual([look.answering, look.fleet.kind, look.listenerIsFleet], [false, "unknown", null], what);
+    assert.match((look.fleet as { reason: string }).reason, words, what);
+    await assert.rejects(told.start(), words, what);
+    const stopped = await told.stop(GEN);
+    assert.equal(stopped.ok, false, what);
+    assert.match(stopped.message, words, what);
+    await assert.rejects(told.issueSigninCode(), RuntimeError, what);
+    assert.deepEqual(told.agents(), [], what);
+    assert.deepEqual([world.seen.requests.length, world.seen.spawns.length, world.seen.runs.length], [0, 0, 0], `${what}: nothing was asked, started or run`);
+  }
+});

@@ -23,7 +23,7 @@ import type { FromHelper } from "./agent-browser/helper.js";
 import { helperEnv } from "./agent-browser/helper-env.js";
 import { AgentBrowsers, type HelperHandle } from "./agent-browser/manager.js";
 import { removeLeftoverConfigs } from "./agent-browser/session.js";
-import { browsersToTurnOff, browsersView, listedAgents, shownBrowsers, type BrowsersView } from "./browsers-view.js";
+import { browsersToTurnOff, browsersView, listedAgents, mayTurnOn, shownBrowsers, type BrowsersView } from "./browsers-view.js";
 import { readChoice, setupView, writeChoice, type InstallWhere, type PcFacts, type SetupView } from "./install-choice.js";
 import { inspectPc } from "./pc-facts.js";
 import type { ShellConfig } from "./config.js";
@@ -153,7 +153,10 @@ async function askToStop(window: BrowserWindow, strings: Strings): Promise<boole
 /** Call once, after `app.whenReady()`. */
 export async function startShell(app: App, options: ShellOptions): Promise<RunningShell> {
   const strings = stringsFor(options.locale);
-  const local = new LocalRuntime(options.config.runtime, process.env, options.logDir);
+  // Where the first page comes before any fleet (Windows), a fleet.yaml that cannot be used must not keep that page
+  // from showing: the runtime then says so on every look, and the person can still choose WSL. Elsewhere it stops the start.
+  const firstPageComesFirst = options.setup?.required ?? process.platform === "win32";
+  const local = new LocalRuntime(options.config.runtime, process.env, options.logDir, undefined, firstPageComesFirst ? "report" : "throw");
   const runtime = options.wrapRuntime ? options.wrapRuntime(local) : local;
   const origin = runtime.origin;
   const controller = new DaemonController(runtime, options.controller);
@@ -246,18 +249,14 @@ export async function startShell(app: App, options: ShellOptions): Promise<Runni
   const tellBrowsers = (): void => {
     if (!window.isDestroyed()) window.webContents.send("shell:browsers", browsersNow());
   };
-  /** The look at which "Cannot confirm" began, while it lasts. */
-  let unclearSince: number | null = null;
   /**
    * A browser goes off at once when its fleet has stopped, when another program answers, and when its agent is no
-   * longer in the fleet; and when "Cannot confirm" has lasted three looks (see `browsersToTurnOff`).
+   * longer in the fleet; and when three completed looks in a row did not prove the fleet, whatever each of them said
+   * (see `browsersToTurnOff`). The count is the controller's, of what its looks proved, not of what the window shows.
    */
   const enforceBrowsers = (): void => {
-    const state = controller.snapshot.state;
-    if (state !== "unclear") unclearSince = null;
-    else unclearSince ??= controller.looks;
-    const unclearLooks = unclearSince === null ? 0 : controller.looks - unclearSince + 1;
-    for (const agent of browsersToTurnOff(state, agentsNow(), browsers.known(), unclearLooks)) browsers.turnOff(agent);
+    const { state, lostProofs } = controller.snapshot;
+    for (const agent of browsersToTurnOff(state, agentsNow(), browsers.known(), lostProofs)) browsers.turnOff(agent);
   };
   browsers.subscribe(tellBrowsers);
   // The controller speaks only when the fleet's state changes. An agent can leave a running fleet without that, and
@@ -270,8 +269,8 @@ export async function startShell(app: App, options: ShellOptions): Promise<Runni
   const inspect = options.setup?.inspect ?? (() => inspectPc(options.config));
   const choiceFiles = { readFile: (path: string) => readFileSync(path, "utf-8"), writeFile: (path: string, text: string) => { mkdirSync(options.dataDir, { recursive: true }); writeFileSync(path, text, { mode: 0o600 }); } };
   let choice: InstallWhere | null = setupRequired ? readChoice(options.dataDir, choiceFiles) : "windows";
-  /** The page shows until a choice is made, and again when the person opens it from the bar. */
-  let setupOpen = setupRequired && choice === null;
+  /** The page shows until Windows is chosen (also when the app opens with WSL chosen earlier), and again when the person opens it from the bar. */
+  let setupOpen = setupRequired && choice !== "windows";
   let pcFacts: PcFacts | null = null;
   const NOTHING_FOUND_YET: PcFacts = { system: "", wsl: { installed: false, distros: [] }, chrome: false, agendVersion: null, codex: false, claude: false };
   const setupNow = (): { required: boolean; open: boolean; chosen: InstallWhere | null; view: SetupView } =>
@@ -288,11 +287,16 @@ export async function startShell(app: App, options: ShellOptions): Promise<Runni
       wantDashboard(first.state === "running");
       tellPage();
     } else if (choice !== "windows" && looking) {
-      // WSL was chosen instead: this version only shows what it would do. Nothing of the Windows fleet is touched:
-      // it keeps running if it was, and this app stops looking at it.
+      // WSL was chosen instead: this version only shows what it would do. The Windows fleet itself is not touched:
+      // it keeps running if it was. But this app lets go of it altogether: it stops looking, forgets what it knew
+      // (so neither Start nor Stop is offered or done for a fleet nobody is looking at), and turns its browsers off,
+      // because nothing would notice any more if that fleet stopped or an agent left it.
       looking = false;
       controller.end();
+      for (const status of browsers.known()) browsers.turnOff(status.agent);
       wantDashboard(false);
+      tellPage();
+      tellBrowsers();
     }
   };
 
@@ -388,13 +392,14 @@ export async function startShell(app: App, options: ShellOptions): Promise<Runni
   });
   ipcMain.handle("shell:start", async event => {
     fromShellPage(event);
-    await controller.start();
+    // Only for the fleet the person chose to use; the controller then decides on a fresh look.
+    if (choice === "windows") await controller.start();
     return view();
   });
   ipcMain.handle("shell:stop", async event => {
     fromShellPage(event);
     // The person is asked only when Stop would do something; the controller then decides again on a fresh look.
-    if (controller.snapshot.canStop && await confirmStop(window, strings)) await controller.stop();
+    if (choice === "windows" && controller.snapshot.canStop && await confirmStop(window, strings) && choice === "windows") await controller.stop();
     return view();
   });
   ipcMain.handle("shell:retry-dashboard", event => {
@@ -422,13 +427,14 @@ export async function startShell(app: App, options: ShellOptions): Promise<Runni
     }
     // Switched off in the settings: refused here, whatever the page shows or sends.
     if (!browsersEnabled) throw new Error("refused");
-    if (!agentsNow().includes(agent)) return browsersNow();
+    // A new On needs the latest completed look to have proven the chosen fleet (`mayTurnOn`), not a state still shown.
+    if (!mayTurnOn(controller.snapshot, choice === "windows") || !agentsNow().includes(agent)) return browsersNow();
     if (!confirmedAgents.has(agent)) {
       if (!await confirmBrowserOn(window, strings, agent)) return browsersNow();
       confirmedAgents.add(agent);
     }
     // Looked at again: the dialog may have been open for a while.
-    if (!window.isDestroyed() && agentsNow().includes(agent)) browsers.turnOn(agent);
+    if (!window.isDestroyed() && mayTurnOn(controller.snapshot, choice === "windows") && agentsNow().includes(agent)) browsers.turnOn(agent);
     return browsersNow();
   });
   ipcMain.handle("shell:browser-copy", (event, agent: unknown) => {

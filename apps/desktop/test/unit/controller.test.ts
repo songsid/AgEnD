@@ -431,3 +431,105 @@ test("a lock holder that stays silent: starting for the start's allowance; then,
   linux.clock.t = 60_000;
   assert.deepEqual([brief(await linux.controller.refresh()), buttons(linux.controller.snapshot)], [["starting", ""], [false, false]]);
 });
+
+test("after end() nothing of the fleet is offered or done: a look under way is dropped, and Start and Stop do nothing until begin()", async () => {
+  const { runtime, controller } = setup();
+  runtime.now = UP;
+  await controller.begin();
+  assert.deepEqual([controller.snapshot.state, buttons(controller.snapshot), controller.snapshot.proven], ["running", [false, true], true]);
+  // A look is under way when the person leaves this fleet; what it brings back must not be believed.
+  let answer: (probe: DaemonProbe) => void = () => { /* set below */ };
+  runtime.probe = () => new Promise(resolve => { answer = resolve; });
+  const underWay = controller.refresh();
+  controller.end();
+  assert.deepEqual([controller.snapshot.state, buttons(controller.snapshot), controller.snapshot.proven, controller.snapshot.lostProofs], ["stopped", [false, false], false, 0]);
+  answer(UP);
+  await underWay;
+  assert.deepEqual([controller.snapshot.state, buttons(controller.snapshot)], ["stopped", [false, false]], "the dropped look changed nothing");
+  // Neither action reaches the fleet, and nothing is looked at.
+  runtime.probe = async () => { throw new Error("looked at after end()"); };
+  await controller.stop();
+  await controller.start();
+  await controller.refresh();
+  assert.deepEqual([runtime.stops, runtime.starts], [[], 0]);
+  // Chosen again: it looks anew, and the buttons follow that look.
+  runtime.probe = async () => UP;
+  await controller.begin();
+  assert.deepEqual([controller.snapshot.state, buttons(controller.snapshot)], ["running", [false, true]]);
+});
+
+test("a start that was under way when the fleet was left is not heard afterwards", async () => {
+  const { runtime, controller } = setup();
+  await controller.begin();
+  await controller.start();
+  assert.equal(controller.snapshot.state, "starting");
+  controller.end();
+  runtime.exit({ code: 1, signal: null });
+  await settle();
+  assert.deepEqual(brief(controller.snapshot), ["stopped", ""]);
+});
+
+test("what a look proved is told apart from what is shown: looks that keep changing their reason still count as lost proofs", async () => {
+  const { runtime, controller } = setup();
+  runtime.now = UP;
+  const first = await controller.refresh();
+  assert.deepEqual([first.state, first.proven, first.lostProofs], ["running", true, 0]);
+  // "Cannot confirm", then "another program", and so on: no two in a row agree, so the window keeps saying running.
+  const seen: Array<[string, boolean, number]> = [];
+  for (let i = 0; i < 6; i += 1) {
+    runtime.now = i % 2 === 0 ? UNKNOWN_ANSWERING : FOREIGN;
+    const now = await controller.refresh();
+    seen.push([now.state, now.proven, now.lostProofs]);
+  }
+  assert.deepEqual(seen, [["running", false, 1], ["running", false, 2], ["running", false, 3], ["running", false, 4], ["running", false, 5], ["running", false, 6]]);
+  // One good look and it is proven again, counted from nothing.
+  runtime.now = UP;
+  const again = await controller.refresh();
+  assert.deepEqual([again.state, again.proven, again.lostProofs], ["running", true, 0]);
+  // A fleet that is being stopped is not proven, even while it still answers.
+  await controller.stop();
+  assert.deepEqual([controller.snapshot.state, controller.snapshot.proven], ["stopping", false]);
+});
+
+test("a Start that a silent lock holder outlives unchanged: the failed start is said, and Start is offered again", async () => {
+  const silentHolder: DaemonProbe = { answering: false, startupComplete: false, fleet: { kind: "candidate", pid: 4242, generation: "a1" }, listenerIsFleet: null };
+  const offeredStart = async (): Promise<ReturnType<typeof setup>> => {
+    const made = setup();
+    made.runtime.tellsLeftovers = false;
+    made.runtime.now = silentHolder;
+    await made.controller.refresh();
+    made.clock.t = 1000;
+    assert.equal((await made.controller.refresh()).canStart, true);
+    await made.controller.start();
+    assert.deepEqual([made.runtime.starts, made.controller.snapshot.state], [1, "starting"]);
+    return made;
+  };
+  // The start command ends with an error and the same holder is still there, silent: that holder is no sign of the
+  // fleet that was asked for, so the failure is not hidden behind it.
+  const failed = await offeredStart();
+  failed.runtime.exit({ code: 1, signal: null });
+  await settle();
+  const after = await failed.controller.refresh();
+  assert.deepEqual([after.state, buttons(after)], ["failed", [true, false]]);
+  assert.match(after.detail, /did not start/);
+  failed.clock.t = 100_000;            // and it stays so, however long
+  assert.deepEqual([(await failed.controller.refresh()).state, buttons(failed.controller.snapshot)], ["failed", [true, false]]);
+
+  // The start command ends cleanly and nothing changes: the allowance runs out, counted from the press.
+  const silent = await offeredStart();
+  silent.runtime.exit({ code: 0, signal: null });
+  await settle();
+  silent.clock.t = 1900;
+  assert.equal((await silent.controller.refresh()).state, "starting");
+  silent.clock.t = 2001;
+  const timedOut = await silent.controller.refresh();
+  assert.deepEqual([timedOut.state, buttons(timedOut)], ["failed", [true, false]]);
+  assert.match(timedOut.detail, /did not answer/);
+
+  // A holder that changed, or one that answers, is news: it is a fleet starting, as before.
+  const changed = await offeredStart();
+  changed.runtime.now = { ...silentHolder, fleet: { kind: "candidate", pid: 5151, generation: "b2" } };
+  changed.runtime.exit({ code: 1, signal: null });
+  await settle();
+  assert.deepEqual([(await changed.controller.refresh()).state, buttons(changed.controller.snapshot)], ["starting", [false, false]]);
+});

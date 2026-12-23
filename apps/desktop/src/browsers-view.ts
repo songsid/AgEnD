@@ -36,7 +36,7 @@ export interface BrowsersView {
 }
 
 /** How many looks "Cannot confirm" must last before the agents' browsers are turned off. */
-export const UNCLEAR_LOOKS_BEFORE_OFF = 3;
+export const LOST_PROOFS_BEFORE_OFF = 3;
 
 /**
  * The agents a browser may be turned ON for right now: the fleet's own list, and only while the fleet is running,
@@ -80,14 +80,28 @@ export function browsersView(state: FleetState, shown: readonly AgentBrowserStat
 
 /**
  * The agents whose browser must be turned off now.
- * - The fleet runs: those whose agent is no longer in the fleet.
- * - The fleet cannot be confirmed: none at first. One unreadable look must not take a browser away from an agent in
- *   the middle of its work; once it has lasted `UNCLEAR_LOOKS_BEFORE_OFF` looks, all of them.
+ * - The fleet was not proven for `LOST_PROOFS_BEFORE_OFF` completed looks in a row: all of them. What each of those
+ *   looks said instead does not matter, and neither does what the window still shows: the shown state smooths one odd
+ *   look over, and looks that keep changing their reason ("cannot confirm", then "another program") would otherwise
+ *   never end a browser.
+ * - Fewer than that, and the fleet shows as running: those whose agent is no longer in the fleet.
+ * - Fewer than that, and the fleet cannot be confirmed: none yet. One unreadable look must not take a browser away
+ *   from an agent in the middle of its work.
  * - Anything else (stopped, stopping, starting, a problem, another program on the address): all of them, at once.
  */
-export function browsersToTurnOff(state: FleetState, listed: readonly string[], known: readonly AgentBrowserStatus[], unclearLooks: number): string[] {
+export function browsersToTurnOff(state: FleetState, listed: readonly string[], known: readonly AgentBrowserStatus[], lostProofs: number): string[] {
   const live = known.filter(status => status.state === "on" || status.state === "starting");
+  if (lostProofs >= LOST_PROOFS_BEFORE_OFF) return live.map(status => status.agent);
   if (state === "running") return live.filter(status => !listed.includes(status.agent)).map(status => status.agent);
-  if (state === "unclear" && unclearLooks < UNCLEAR_LOOKS_BEFORE_OFF) return [];
+  if (state === "unclear") return [];
   return live.map(status => status.agent);
+}
+
+/**
+ * Whether a browser may be turned ON now. Unlike keeping one, this needs the latest completed look itself to have
+ * proven the fleet (not a state that is still shown from an earlier look), and the fleet to be the one the person
+ * chose to use.
+ */
+export function mayTurnOn(fleet: { state: FleetState; proven: boolean }, chosen: boolean): boolean {
+  return chosen && fleet.state === "running" && fleet.proven;
 }

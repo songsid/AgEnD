@@ -196,6 +196,9 @@ interface SelectedRuntime {
   entry: string;
 }
 
+/** A file that is there and could not be read. A value of its own kind: a file whose text is the word "unreadable" is not this. */
+const UNREADABLE: unique symbol = Symbol("unreadable");
+
 export class LocalRuntime implements DaemonRuntime {
   readonly kind = "local" as const;
   readonly label: string;
@@ -206,13 +209,17 @@ export class LocalRuntime implements DaemonRuntime {
   readonly #deps: LocalRuntimeDeps;
   readonly #env: Record<string, string>;
   readonly #port: number;
+  /** Why this fleet's address is unknown, when its fleet.yaml cannot be used and the caller asked to be told instead of stopped. */
+  readonly #broken: RuntimeError | null = null;
   #selected: Promise<SelectedRuntime> | null = null;
 
   /**
    * `shellEnv` is the shell's own environment, used only when the configuration gives the daemon none.
    * `logDir` is a folder of the shell's own where the start command's output is kept.
+   * A fleet.yaml that cannot be used stops the construction ("throw"), or, where a page must come before any fleet
+   * ("report": Windows' first page), leaves a runtime that says so on every look and starts, stops and signs in nothing.
    */
-  constructor(config: LocalRuntimeConfig, shellEnv: Readonly<Record<string, string | undefined>>, logDir: string, deps: LocalRuntimeDeps = realDeps) {
+  constructor(config: LocalRuntimeConfig, shellEnv: Readonly<Record<string, string | undefined>>, logDir: string, deps: LocalRuntimeDeps = realDeps, onBadFleetFile: "throw" | "report" = "throw") {
     this.#config = config;
     this.#deps = deps;
     this.tellsLeftovers = deps.readsCommandLines;
@@ -221,15 +228,22 @@ export class LocalRuntime implements DaemonRuntime {
     this.label = config.agendHome;
     this.startLogPath = join(logDir, "fleet-start.log");
     const yamlPath = join(config.agendHome, "fleet.yaml");
-    let yaml: string | null = null;
-    if (deps.exists(yamlPath)) {
-      try {
-        yaml = deps.readFile(yamlPath);
-      } catch {
-        throw new RuntimeError("fleet.yaml cannot be read, so the fleet's address is unknown");
+    let port = DEFAULT_HEALTH_PORT;
+    try {
+      let yaml: string | null = null;
+      if (deps.exists(yamlPath)) {
+        try {
+          yaml = deps.readFile(yamlPath);
+        } catch {
+          throw new RuntimeError("fleet.yaml cannot be read, so the fleet's address is unknown");
+        }
       }
+      port = healthPortFrom(yaml);
+    } catch (err) {
+      if (onBadFleetFile === "throw" || !(err instanceof RuntimeError)) throw err;
+      this.#broken = err;
     }
-    this.#port = healthPortFrom(yaml);
+    this.#port = port;
     // Through URL, so the text is exactly what every page of this fleet reports as its origin: port 80 has none.
     this.origin = new URL(`http://127.0.0.1:${this.#port}`).origin;
   }
@@ -287,8 +301,9 @@ export class LocalRuntime implements DaemonRuntime {
   }
 
   agents(): string[] {
+    if (this.#broken !== null) return [];
     const yaml = this.#read("fleet.yaml");
-    return yaml === null || yaml === "unreadable" ? [] : agentNamesFrom(yaml);
+    return yaml === null || yaml === UNREADABLE ? [] : agentNamesFrom(yaml);
   }
 
   /**
@@ -298,6 +313,7 @@ export class LocalRuntime implements DaemonRuntime {
    * the process is inspected for it, so it is the same on every system.
    */
   async probe(): Promise<DaemonProbe> {
+    if (this.#broken !== null) return { answering: false, startupComplete: false, fleet: { kind: "unknown", reason: this.#broken.message }, listenerIsFleet: null };
     let answering = false;
     let startupComplete = false;
     try {
@@ -326,7 +342,8 @@ export class LocalRuntime implements DaemonRuntime {
    */
   async #askForProof(pid: number, nonce: string): Promise<"proven" | "wrong" | string> {
     const tokenText = this.#read("web.token");
-    const token = typeof tokenText === "string" ? tokenText.trim() : "";
+    // Decided before anything is asked: a file that could not be read is not a token, and no request is made with it.
+    const token = tokenText === null || tokenText === UNREADABLE ? "" : tokenText.trim();
     if (token === "") return "The fleet's web token cannot be read, so the program on its address cannot be asked who it is";
     const challenge = this.#deps.newChallenge();
     let status: number, text: string;
@@ -346,12 +363,12 @@ export class LocalRuntime implements DaemonRuntime {
     return verifyFleetIdentityProof(token, { port: this.#port, challenge, nonce, pid }, proof) ? "proven" : "wrong";
   }
 
-  /** A file of the fleet's folder: its text, null when it is not there, or "unreadable". */
-  #read(name: string): string | null | "unreadable" {
+  /** A file of the fleet's folder: its text, null when it is not there, or `UNREADABLE`, which no file's text can be. */
+  #read(name: string): string | null | typeof UNREADABLE {
     try {
       return this.#deps.readFile(join(this.#config.agendHome, name));
     } catch (err) {
-      return (err as NodeJS.ErrnoException | null)?.code === "ENOENT" ? null : "unreadable";
+      return (err as NodeJS.ErrnoException | null)?.code === "ENOENT" ? null : UNREADABLE;
     }
   }
 
@@ -362,7 +379,7 @@ export class LocalRuntime implements DaemonRuntime {
   #lockHolder(): { kind: "absent" } | { kind: "unknown"; reason: string } | { kind: "holder"; pid: number; generation: string; pidFile: boolean } {
     const lockText = this.#read("fleet.lock");
     const pidText = this.#read("fleet.pid");
-    if (lockText === "unreadable" || pidText === "unreadable") return { kind: "unknown", reason: "The fleet's lock or pid file cannot be read" };
+    if (lockText === UNREADABLE || pidText === UNREADABLE) return { kind: "unknown", reason: "The fleet's lock or pid file cannot be read" };
 
     // The pid file's process, if it names a living one.
     // Counted only if that process could be a fleet. A living program with a readable command line that is not a
@@ -423,6 +440,7 @@ export class LocalRuntime implements DaemonRuntime {
   }
 
   async start(): Promise<StartHandle> {
+    if (this.#broken !== null) throw this.#broken;
     const { node, entry } = await this.#select();
     const cwd = this.#deps.exists(this.#config.agendHome) ? this.#config.agendHome : dirname(this.#config.agendHome);
     let child: SpawnedDaemon;
@@ -436,6 +454,7 @@ export class LocalRuntime implements DaemonRuntime {
   }
 
   async stop(generation: string): Promise<CommandOutcome> {
+    if (this.#broken !== null) return { ok: false, message: this.#broken.message };
     const { node, entry } = await this.#select();
     // Looked at again here, after the launcher was asked and as late as possible: `fleet stop` signals whatever
     // `fleet.pid` holds at the moment it runs.

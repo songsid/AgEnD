@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { app, BrowserWindow } from "electron";
 import { startShell } from "./app.js";
 import { ConfigError, loadShellConfig } from "./config.js";
+import { settingsReadAtLaunch } from "./data-dir.cjs";
 
 /** Whether a path names an existing regular file (a link to one counts). */
 function isFile(path: string): boolean {
@@ -27,7 +28,10 @@ export async function boot(): Promise<void> {
     window.focus();
   });
   try {
-    const config = loadShellConfig({ env: process.env, homedir: homedir(), readFile: path => readFileSync(path, "utf-8"), isFile });
+    // The settings file was read once, before the lock (data-dir.cts): that reading is the one used, so the settings
+    // and the data folder the lock is in always come from the same text.
+    const atLaunch = settingsReadAtLaunch();
+    const config = loadShellConfig({ env: process.env, homedir: homedir(), readFile: path => atLaunch ?? readFileSync(path, "utf-8"), isFile });
     await startShell(app, { config, logDir: join(app.getPath("userData"), "logs"), dataDir: app.getPath("userData"), locale: app.getLocale() });
   } catch (err) {
     // Only messages written in this app are printed. Anything else could quote a path or an address it was given.

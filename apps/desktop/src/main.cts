@@ -30,13 +30,18 @@ function dataDirProblem(): string | null {
 const refused = new Set(findRefusedSwitches(process.argv.slice(1), process.env.NODE_OPTIONS));
 if (inspector.url() !== undefined) refused.add("inspect");
 
+/** Looked at once, and only when the launch itself is not refused. */
+const problem = refused.size > 0 ? null : dataDirProblem();
+
 if (refused.size > 0) {
   for (const name of refused) app.commandLine.removeSwitch(name);
   console.error(`AgEnD does not start with ${[...refused].sort().map(name => `--${name}`).join(", ")}: that would open the signed-in dashboard to other programs, or switch off what protects it.`);
   app.exit(REFUSED_LAUNCH_EXIT_CODE);
-} else if (dataDirProblem() !== null) {
-  // Named in the settings and not usable: the app does not start somewhere else instead.
-  console.error("AgEnD cannot start: the data folder in the settings cannot be used");
+} else if (problem !== null) {
+  // The settings file cannot be read, or the folder it names cannot be used: the app does not start somewhere else
+  // instead. This is before the lock, so nothing was written anywhere, and no other running copy answers for it.
+  // The words are this app's own (data-dir.cts): no path and nothing of the file.
+  console.error(`AgEnD cannot start: ${problem}`);
   app.exit(1);
 } else if (!app.requestSingleInstanceLock()) {
   // Another shell is running for this person: it comes to the front (boot.ts), and this one leaves.
