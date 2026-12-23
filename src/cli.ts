@@ -2470,7 +2470,7 @@ program
     if (!installed.ok) return failUpdate(installed.message);
     const agendPath = installed.agendPath;
     const newVersion = installed.version;
-    console.log(readBackLine(`\n  ✓ Installed: v${newVersion} (${agendPath}; opened a database on its Node)`, `\n  ✓ 已安裝 v${newVersion}（${agendPath}，已確認能開啟資料庫）`));
+    console.log(readBackLine(`\n  ✓ Installed: v${newVersion} (${agendPath}; opened a database on its Node)`, `\n  ✓ 已安裝 v${newVersion}（${agendPath}，已確認能用這個版本選用的 Node 開啟資料庫）`));
     sharedWrite("the install", () => setUpdateProgressStage(DATA_DIR, "installed", { version: newVersion }));
 
     await activateVerified(installed, needsSudo);

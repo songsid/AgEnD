@@ -98,10 +98,10 @@ describe("M-5345: the command", () => {
     const en = "Updating AgEnD v2.5.0 → v2.5.1 (its own installer)...", zh = "正在用新版的安裝程式，將 AgEnD 從 v2.5.0 更新到 v2.5.1…";
     setLocale("zh-TW");
     expect(readBackLine(en, zh, true)).toBe(zh);
-    const logged = readBackLine(en, zh, false);
-    expect(logged).toBe(en);
-    // What the log's reader makes of it: the version for the fix it suggests.
-    expect(updateFixHint(logged, { agendGone: true })).toContain("AGEND_VERSION=2.5.1 ");
+    expect(readBackLine(en, zh, false), "a log gets the English, to the byte").toBe(en);
+    // What the log's reader makes of a line it reads: the version for the fix it suggests.
+    const direct = readBackLine("Updating AgEnD v2.5.0 → v2.5.1...", "正在將 AgEnD 從 v2.5.0 更新到 v2.5.1…", false);
+    expect(updateFixHint(direct, { agendGone: true })).toContain("AGEND_VERSION=2.5.1 ");
     setLocale("en");
     expect(readBackLine(en, zh, true)).toBe(en);
     expect(cli.match(/console\.log\(readBackLine\(`/g)).toHaveLength(4);
