@@ -370,6 +370,8 @@ export interface LifecycleContext {
    */
   /** `profile` (#1699 part 2): the button signs that credential profile in, not the backend's default login. */
   offerBackendLogin?(targetInstance: string, backend: string, profile?: string): Promise<void>;
+  /** Whether the dashboard has a sign-in button for this account now: an older CLI, or one whose version is not known, may have none. */
+  signInFromDashboard?(backend: string, profile: string | null): boolean;
   /**
    * The credential profile an instance's CLI signs in with on `backend` (#1699 follow-up), or null for that backend's
    * default login. Absent: every instance is on the default login (as before profiles).
@@ -1093,9 +1095,13 @@ export class InstanceLifecycle {
     // which wakes its agents) and has no flow for Muse or OpenCode.
     const flow = LOGIN_FLOWS[backend];
     const chatSignsIn = !!flow && flow.remoteLogin !== "unsupported";
-    const onDashboard = !chatSignsIn && !!hostFacts(backend, "structuredSignIn");
-    const remedy = onDashboard
+    const structured = chatSignsIn ? null : hostFacts(backend, "structuredSignIn");
+    let hasButton = false;
+    if (structured) try { hasButton = this.ctx.signInFromDashboard?.(backend, profile ?? null) === true; } catch { /* not known: say what to do without the button too */ }
+    const remedy = structured && hasButton
       ? `Press Connect or Reconnect on its account in Settings → AI accounts & keys on the dashboard; \`/login\` does not work for ${backend}.`
+      : structured
+      ? `If its account in Settings → AI accounts & keys on the dashboard has a Connect or Reconnect button, press it. If not, update ${hostFacts(backend, "install")?.binary ?? backend}${structured.minVersion ? ` to ${structured.minVersion} or newer` : ""}, or sign in on the host with \`${profileLogin ?? flow?.command ?? backend}\` and wake the affected instance(s). \`/login\` does not work for ${backend}.`
       : chatLogin
       // 721ca0c3: never guide a person to type a host command — the chat sign-in is the way.
       ? `Use \`/login ${backend} ${profile}\` to sign that profile in remotely.`
