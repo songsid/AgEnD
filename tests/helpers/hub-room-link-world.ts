@@ -133,5 +133,5 @@ export async function roomLinkWorld(opts: { ports: { next(): Promise<number>; cl
   /** The questions as the Hub keeps them for (re)sending, oldest first. */
   const stored = () => (db.prepare("SELECT payload_ref AS ref, payload_digest AS digest FROM hub_room_deliveries ORDER BY rowid").all() as { ref: string; digest: string }[])
     .map(r => { const bytes = contents.get(r.ref)!.question!; if (sha256(bytes) !== r.digest) throw new Error("the stored question doesn't match its digest"); return JSON.parse(bytes) as { text: string; attachments?: { name: string }[] }; });
-  return { stored, adapter, posts, postLink: () => postLink!, exposureId, olivia, carol, alex, bea, close, features: () => features, messages, post, reads, roomId, upload };
+  return { db, stored, adapter, posts, postLink: () => postLink!, exposureId, olivia, carol, alex, bea, close, features: () => features, messages, post, reads, roomId, upload };
 }

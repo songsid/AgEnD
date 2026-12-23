@@ -66,6 +66,11 @@ it("#5824: Alex replies to Bea's message with a file and @mentions the agent: th
 });
 
 describe("which files are passed on", () => {
+  it("M-5438: a file already in the room under a name that reverses its text is passed on under the clean name", async () => {
+    const w = await world(), f = await w.upload(w.bea, "report.html", "<h1>Report</h1>"), report = await w.post(w.bea, "the report", { files: [f.id] });
+    expect(w.r.db.prepare("UPDATE hub_attachments SET name=? WHERE id=? AND state='bound'").run("report\u202Etxt.html", f.id).changes).toBe(1);
+    expect(passedOn(await w.ask(report))).toEqual(["reporttxt.html"]);
+  });
   it("only the replied-to message's: not the one it replies to, and not another message's", async () => {
     const w = await world();
     const [a, b, c] = [await w.upload(w.bea, "a.txt", "a"), await w.upload(w.bea, "b.txt", "b"), await w.upload(w.bea, "c.txt", "c")];

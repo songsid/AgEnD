@@ -28,6 +28,9 @@ export type AttachmentTypeRefusal = "type-not-allowed" | "image-mismatch" | "emp
 const DIRECTION = /[\u202a-\u202e\u2066-\u2069]/g;
 /** #5845: a file's name without them, as the AgEnD chat stores its uploads (web-upload.ts), so a program can't pass for a picture. */
 export const plainFileName = (name: string): string => name.replace(DIRECTION, "").trim();
+/** The name the Hub keeps for a Fleet's file and shows for any file: without them, and still a plain file name when only an
+ *  extension or nothing is left ("_.txt"; the one character added is never longer than what was taken out). */
+export const shownFileName = (name: string): string => { const plain = plainFileName(name); return plain === "" || plain.startsWith(".") ? `_${plain}` : plain; };
 /** #5845: what any other type is stored and served as. */
 export const DOWNLOAD_ONLY = "application/octet-stream";
 /** The type a file is stored and served as, decided by its name; an image must also carry its format's magic bytes.

@@ -18,7 +18,7 @@ import { HUB_LIMITS, HUB_ROOM_ASK_CAPABILITY, HUB_ROOM_BUTTONS_CAPABILITY, roomA
 import type { HubLinkContext } from "../server.js";
 import type { HubAgentState, HubAnswerButtons, HubAttachmentChunk, HubAttachmentRef, HubRoomAsk, HubRoomAnswer, HubRoomAnswerAck, HubTx } from "../types.js";
 import { HubProtocolError, validated } from "../validation.js";
-import { DOWNLOAD_ONLY } from "../attachments/limits.js";
+import { DOWNLOAD_ONLY, shownFileName } from "../attachments/limits.js";
 import { HUB_ANY_FILE_CAPABILITY } from "../any-file-model.js";
 import { boundedRoomText as trim, roomContext, visibleReplyTarget } from "./context.js";
 import { isButtonPress } from "./buttons.js";
@@ -343,7 +343,7 @@ export class HubRoomAgents {
   /** M-3125: the files on a post (a person's, or an agent answer's), in order; none when the Hub has no attachment store. */
   private postFiles(db: DB, postId: string): HubAttachmentRef[] {
     const store = this.core.deps.attachments; if (!store) return [];
-    return [...store.forMessage(db, postId, "question"), ...store.forMessage(db, postId, "answer")];
+    return [...store.forMessage(db, postId, "question"), ...store.forMessage(db, postId, "answer")].map(f => ({ ...f, name: shownFileName(f.name) }));
   }
   /** M-3125: is this a file on a group-room post (so its transfer is this service's, not a 1:1 room's)? */
   ownsFile(id: string): boolean {

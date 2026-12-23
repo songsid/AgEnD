@@ -51,7 +51,7 @@ import { pollResultsText, type PollBallot } from "../../reply-polls.js";
 import { RoomDirectoryCandidates, rememberRoomPeople, roomPersonLabels, type RoomPersonSelection } from "./directory.js";
 import type { HubAttachmentStore } from "../attachments/store.js";
 import type { HubAttachmentRef } from "../types.js";
-import { isInlineImage } from "../attachments/limits.js";
+import { isInlineImage, shownFileName } from "../attachments/limits.js";
 import {HUB_ROOM_MENTION_FEEDBACK_CAPABILITY} from "../room-mention-feedback-model.js";
 import {personalMentionRefusals,recordPersonalMentionRefusals} from "../personal/refusals.js";
 import { hubAdminForGroups } from "../group-admin.js";
@@ -93,7 +93,7 @@ const postSchema = z.strictObject({ text: plain(64 * 1024), mentions: z.array(z.
   replyTo: uuid.optional(), files: z.array(uuid).max(10).optional(), idempotencyKey: uuid })
   .refine(b => b.text.trim().length > 0 || (b.files?.length ?? 0) > 0);
 export interface GroupRoomFileView { id: string; name: string; size: number; mime: string; url: string }
-const groupFileView = (roomId: string, r: HubAttachmentRef): GroupRoomFileView => ({ id: r.id, name: r.name, size: r.size, mime: r.mime, url: `/hub/v1/rooms/${roomId}/files/${r.id}` });
+const groupFileView = (roomId: string, r: HubAttachmentRef): GroupRoomFileView => ({ id: r.id, name: shownFileName(r.name), size: r.size, mime: r.mime, url: `/hub/v1/rooms/${roomId}/files/${r.id}` });
 /** M-3127 C: how many posts one search reads at most, and the most hits it returns. */
 export const ROOM_SEARCH_SCAN = 2000, ROOM_SEARCH_LIMIT = 50, ROOM_SEARCH_PER_MINUTE = 30;
 const fold = (s: string) => s.normalize("NFKC").toLowerCase();
@@ -2001,7 +2001,7 @@ export class HubGroupRooms {
       this.core.audit(tx, { requestId: ctx.requestId, actor: { kind: "person", person: personFromString(me) }, action: "file.read", result: "allowed",
         reasonCode: `${row.direction}:${row.size}:${row.mime}:${row.sha256}`, ...(row.message_id ? { messageId: row.message_id } : {}), roomId: id,
         ...(ctx.application ? { codeId: ctx.application.id } : {}) });
-      return { name: row.name, mime: row.mime, image: isInlineImage(row.mime), bytes };
+      return { name: shownFileName(row.name), mime: row.mime, image: isInlineImage(row.mime), bytes };
     }, this.fence(ctx));
   }
   /** M-4254: what `download` would serve this person (same visibility rule), without reading or auditing the bytes. */
@@ -2009,7 +2009,7 @@ export class HubGroupRooms {
     const me = await this.who(ctx), store = this.store(), now = this.core.now();
     return this.core.atomic(db => {
       const row = this.readableFile(db, store, id, me, fileId, now);
-      return { id: fileId, name: row.name, size: row.size, mime: row.mime, image: isInlineImage(row.mime), shared: row.state === "bound" };
+      return { id: fileId, name: shownFileName(row.name), size: row.size, mime: row.mime, image: isInlineImage(row.mime), shared: row.state === "bound" };
     }, this.fence(ctx));
   }
   private readableFile(db: DB, store: HubAttachmentStore, id: string, me: string, fileId: string, now: number) {
