@@ -7,8 +7,9 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { readBackLine, setLocale } from "../src/locale.js";
+import { readBackLine, setLocale, tForLocale } from "../src/locale.js";
 import { updateFixHint } from "../src/update-launch.js";
+import { refreshServiceDefinition } from "../src/update-hands.js";
 import { goBackWords, phase2Words, type GoBackRunResult, type Phase2Result } from "../src/update-phase2.js";
 
 const dirs: string[] = [];
@@ -54,6 +55,23 @@ describe("M-5345: how an update or a Go back ended", () => {
     expect(goBackWords({ ran: false, reason: "in use by vim", said: "vim 正在使用。" }).lines).toEqual(["  ✗ 沒有退回，版本維持不變。原因：vim 正在使用。"]);
     expect(goBackWords({ ran: false, reason: "the install can't be proven: x" }).lines).toEqual(["  ✗ 沒有退回，版本維持不變。原因：the install can't be proven: x"]);
     expect(goBackWords({ ran: true, from: "2.5.0", result: { ok: true, attempt } as never })).toEqual({ lines: ["  ✓ 已退回 v2.5.0。"], exitCode: 0 });
+  });
+});
+
+describe("M-5345: the lines in between", () => {
+  it.each([
+    ["update.terminal.restarting", [], "Restarting fleet...", "正在重新啟動 Fleet…"],
+    ["update.terminal.begun", ["2.5.0", "2.5.1", "u1"], "Updating AgEnD v2.5.0 → v2.5.1 (update u1)", "正在將 AgEnD 從 v2.5.0 更新到 v2.5.1（更新 u1）"],
+    ["update.terminal.backBegun", ["2.5.1", "2.5.0", "g1", "u1"], "Going back from AgEnD v2.5.1 to v2.5.0 (go-back g1 of u1)", "正在將 AgEnD 從 v2.5.1 退回 v2.5.0（退回 g1，原更新 u1）"],
+  ] as const)("%s", (key, args, en, zh) => {
+    expect([tForLocale("en", key, ...args), tForLocale("zh-TW", key, ...args)]).toEqual([en, zh]);
+  });
+
+  it("a hand-started fleet's update has no service to refresh, and says so in the person's language", () => {
+    const refresh = () => refreshServiceDefinition({ bin: "/p/bin/agend", version: "2.5.1", service: null }, {} as never);
+    expect(refresh()).toEqual({ kind: "unchanged", note: "no service definition to refresh (a hand-started fleet)" });
+    setLocale("zh-TW");
+    expect(phase2Words({ ran: true, result: { ok: true, attempt } as never, refresh: refresh() }, "2.5.1").lines).toEqual(["  ✓ 已更新到 v2.5.1。", "  這個 Fleet 是手動啟動的，沒有服務設定需要更新。"]);
   });
 });
 

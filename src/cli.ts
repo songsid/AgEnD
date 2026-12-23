@@ -1894,7 +1894,7 @@ program
 
     // The restart stage, shared by a real update and by the stale-fleet case.
     const restartFleetForUpdate = (command: string, args: string[], version: string): "restarted" | "pending" | "failed" => {
-      console.log("  Restarting fleet...");
+      console.log(`  ${t("update.terminal.restarting")}`);
       sharedWrite("the restart", () => setUpdateProgressStage(DATA_DIR, "stopping", { version }));
       // `agend restart` may synchronously wait for a Type=notify service to finish
       // a multi-minute stop/start and send READY=1. Keep this parent wrapper alive

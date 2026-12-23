@@ -159,7 +159,7 @@ export function runTransactionUpdate(i: Phase2Input, x: Phase2Env): Phase2Result
     const opened = openAttempt(i.home, { id, kind: "update", updater: x.self, from: { name: i.target.name, version: old.version, integrity: old.integrity },
       to: { name: i.target.name, version: i.target.version, integrity: null }, extra: openingIdentity(ownership, old, oldFleet, x.date()) }, io);
     if (!opened.ok) return { ran: false, terminal: true, reason: opened.reason };   // Prism #5177: never a fall-through
-    x.log(`  Updating AgEnD v${old.version} → v${i.target.version} (update ${id})`);
+    x.log(`  ${t("update.terminal.begun", old.version, i.target.version, id)}`);
     // 3. The hands.
     const bin = ownership.binLinks.agend;
     const mailbox = { from: { pid: x.self.pid, token: service.token }, sleep: x.host.sleep, now: x.host.now, log: x.log, io };
@@ -322,7 +322,7 @@ export function runGoBackUpdate(i: GoBackInput, x: Phase2Env & {
     // a previous web Go back's record instead (Fable #4897). Best effort: neither ever stops the Go back.
     if (i.webReceipt !== undefined) keepGoBackResult(i.home, { startedAt: i.webReceipt, goBackOf: i.committedId, attemptId: id, version: entry.from });
     else forgetGoBackResult(i.home);
-    x.log(`  Going back from AgEnD v${old.version} to v${entry.from} (go-back ${id} of ${i.committedId})`);
+    x.log(`  ${t("update.terminal.backBegun", old.version, entry.from, id, i.committedId)}`);
     const mailbox = { from: { pid: x.self.pid, token: service.token }, sleep: x.host.sleep, now: x.host.now, log: x.log, io };
     const result = runGoBack(i.home, i.committedId, { id, updater: x.self, from: { name, version: old.version, integrity: old.integrity },
       extra: openingIdentity(ownership, old, oldFleet, x.date()) }, {
