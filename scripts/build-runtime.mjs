@@ -20,7 +20,7 @@ for (const file of files) await copyFile(file.endsWith('.ps1') ? join(root, 'tem
 for (const file of GENERAL_KNOWLEDGE_FILES) { const dest = join(output, 'dist/general-knowledge', file); await mkdir(dirname(dest), { recursive: true }); await copyFile(join(compiled, 'general-knowledge', file), dest); }
 const wsRoot = join(root, 'node_modules/ws');
 const ws = JSON.parse(await readFile(join(wsRoot, 'package.json'), 'utf8'));
-if (ws.version !== '8.22.0') throw new Error('The standalone runtime must bundle the reviewed ws 8.22.0 version');
+if (ws.version !== '8.23.4') throw new Error('The standalone runtime must bundle the reviewed ws 8.23.4 version');
 await mkdir(join(output, 'node_modules/ws/lib'), { recursive: true });
 for (const file of ['package.json', 'index.js', 'wrapper.mjs', 'browser.js', 'LICENSE']) await copyFile(join(wsRoot, file), join(output, 'node_modules/ws', file));
 for (const file of await readdir(join(wsRoot, 'lib'))) if (/^[a-z0-9-]+\.js$/.test(file)) await copyFile(join(wsRoot, 'lib', file), join(output, 'node_modules/ws/lib', file));
@@ -28,7 +28,7 @@ execFileSync(process.execPath, [join(root, 'scripts/build-runtime-assets.mjs'), 
 const pkg = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
 await writeFile(join(output, 'package.json'), JSON.stringify({ name: '@songsid/agend-runtime', version: pkg.version, private: true,
   type: 'module', bin: { 'agend-runtime': './dist/runtime-cli.js' }, engines: { node: '^22.14.0 || ^23.6.0 || >=24' },
-  dependencies: { ws: '8.22.0', ...Object.fromEntries(RUNTIME_PANE_ASSETS.map(pkg => [pkg.name, pkg.version])) } }, null, 2) + '\n');
+  dependencies: { ws: '8.23.4', ...Object.fromEntries(RUNTIME_PANE_ASSETS.map(pkg => [pkg.name, pkg.version])) } }, null, 2) + '\n');
 await writeFile(join(output,'connect-agend.bat'),RUNTIME_CONNECT_BAT);
 if(serverOrigin) await writeFile(join(output,RUNTIME_SERVER_FILE),JSON.stringify({server:serverOrigin},null,2)+'\n');
 else await unlink(join(output,RUNTIME_SERVER_FILE)).catch(error=>{if(error.code !== 'ENOENT')throw error;});
