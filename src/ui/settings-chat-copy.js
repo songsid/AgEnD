@@ -1,4 +1,4 @@
-// M-5444: Settings → Preferences: keep recent chats on this device, or not, and delete what is here now. The choice is this browser's, by account (a cookie the host sets);
+// M-5444: Settings → Preferences: keep recent chats in this browser, or not, and delete what is here now. The choice is this browser's, by account (a cookie the host sets);
 // where it offers no copy (a guest, a temporary link, turned off for the Fleet) there is no row at all.
 import { html, useEffect, useState } from "/assets/app-html.js";
 import { t } from "/assets/app-i18n.js";

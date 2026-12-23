@@ -36,14 +36,14 @@ describe("a kept chat", () => {
     });
   it("offers nothing to act on until then: no reply, no copy button, no older pages, nothing to write back", async () => {
     copies.cat = saved(row("cat", 1, "q"), row("cat", 2, "a", { files: 2 }), row("cat", 4, "b", { files: 1 })); await open("cat");
-    expect(p.root.querySelectorAll('.p-chat .msg [data-act="reply"], .p-chat .msg [data-act="copyMsg"]')).toHaveLength(0); expect(p.root.querySelectorAll(".p-chat .msg")).toHaveLength(3); expect(text()).toContain("2 files not kept on this device"); expect(text()).toContain("1 file not kept on this device");
+    expect(p.root.querySelectorAll('.p-chat .msg [data-act="reply"], .p-chat .msg [data-act="copyMsg"]')).toHaveLength(0); expect(p.root.querySelectorAll(".p-chat .msg")).toHaveLength(3); expect(text()).toContain("2 files not kept in this browser"); expect(text()).toContain("1 file not kept in this browser");
     expect(store.settledMessages("cat")).toBeNull(); expect(await store.loadOlder("cat")).toBe(false); expect(waiting.some((w) => w.path.includes("/older"))).toBe(false);
     await thaw(history([row("cat", 1, "q"), row("cat", 2, "a")])); expect(p.root.querySelectorAll('.p-chat .msg [data-act="reply"]').length).toBeGreaterThan(0); expect(store.settledMessages("cat")).toHaveLength(2);
   });
   it("a quote in it is there to read only, also after the read failed; from the server it shows that message again. Files not kept are a note, not the agent's words", async () => {
     const quoting = (more = {}) => row("oda", 2, "an answer", { replyTo: { boot: "b0", id: 1, sender: "Han", role: "user", text: "the question" }, ...more }); copies.oda = saved(quoting({ files: 2 })); await open("oda");
     const still = () => { const e = q(".p-chat .msg-quote"); expect([e.tagName, e.textContent.includes("the question"), p.root.querySelectorAll('.p-chat [data-act="jumpQuote"]').length]).toEqual(["DIV", true, 0]); }; still();
-    expect(q(".p-chat .kept-note").textContent).toBe("2 files not kept on this device"); expect(q(".p-chat .msg .md").textContent).not.toContain("not kept"); await thaw((path) => (path.startsWith("/ui/history?") ? { throws: true } : {})); expect(store.historyState("oda")).toBe("keptFailed"); still();
+    expect(q(".p-chat .kept-note").textContent).toBe("2 files not kept in this browser"); expect(q(".p-chat .msg .md").textContent).not.toContain("not kept"); await thaw((path) => (path.startsWith("/ui/history?") ? { throws: true } : {})); expect(store.historyState("oda")).toBe("keptFailed"); still();
     q(".kept-line button").click(); await settle(5); await thaw(history([row("oda", 1, "the question"), quoting()])); expect(q('.p-chat [data-act="jumpQuote"]')?.tagName).toBe("BUTTON"); expect(q(".p-chat .kept-note")).toBeNull();
   });
   it("one from yesterday says so in the middle of its sentence", async () => {
