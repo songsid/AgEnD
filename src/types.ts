@@ -528,6 +528,8 @@ export interface WebConfig {
   upload_max_file_mb?: number;
   /** #1937: all files on one web chat message together, in MB (whole number, 1–500; default 100). At most 100 files. */
   upload_max_total_mb?: number;
+  /** M-5444: browsers may keep an encrypted copy of recent chats, so that a chat opens at once (default true). false: no key is given, and copies made before can't be read. */
+  chat_copy?: boolean;
   /**
    * #1218: the instance Log tab (紀錄) — each agent's steps (prompts, replies, tool calls and results, errors) read on
    * demand from its own transcript, secrets masked. Default false: off, it does no work at all. Turning it on is an

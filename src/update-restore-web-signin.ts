@@ -13,6 +13,8 @@
  * web-authority.json keeps the snapshot's file with the higher revocation epoch of the two (its `v: 1` shape and epoch
  * meaning are those of #1939, which every version Go back can return to reads).
  *
+ * web-chat-copy.json (M-5444) never keeps the snapshot's secret, and keeps everybody who had turned the copy off, before or since.
+ *
  * Fail closed: when a file can't be read, has an unknown shape, or an entry has no id, none of the three lists is kept
  * — they are removed, and everyone signs in again. Never the plain snapshot copy. A missing current file means its
  * entries were all withdrawn (a failed save removes it on purpose). Idempotent: run again on its own output, it
@@ -21,6 +23,7 @@
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { atomicWriteFileSync } from "./atomic-write.js";
+import { CHAT_COPY_FILE, chatCopyAfterRestore } from "./web-chat-copy.js";
 
 type Json = Record<string, unknown>;
 interface ListFile { file: string; version: { key: string; value: number }; list: string; id: string }
@@ -95,6 +98,10 @@ export function keepWithdrawnWebSignins(home: string, asideDir: string, write: (
     result.kept = {};
     result.failedClosed = err.message;
   }
+  // M-5444: the chat copies' secret is made anew; who turned them off stays so. Nothing to be unsure about: an unreadable list is an empty one.
+  const text = (path: string): string | null => { try { return readFileSync(path, "utf8"); } catch { return null; } };
+  const copyFile = join(home, CHAT_COPY_FILE), copies = chatCopyAfterRestore(text(copyFile), text(join(asideDir, CHAT_COPY_FILE)));
+  if (copies === null) rmSync(copyFile, { force: true }); else if (copies !== text(copyFile)) write(copyFile, copies);
   // The revocation epoch only moves up: a revocation after the snapshot stays in force.
   try {
     const restored = readAuthority(join(home, WEB_AUTHORITY_FILE));

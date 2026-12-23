@@ -20,7 +20,7 @@ export class ArchiveDetail extends Error {}
 const settings = new Set([
   "fleet.yaml", ".env", "classicBot.yaml", "scheduler.db", "delivery-outbox.db", "events.db",
   "search.db", "profiles.db", "reply-buttons.db", "prompts.db", "config-history.db",
-  "host-monitoring.sqlite", "claude-usage-signin.json", "codex-host-selection.json", "web-sessions.json", "web-authority.json", "web-devices.json",
+  "host-monitoring.sqlite", "claude-usage-signin.json", "codex-host-selection.json", "web-sessions.json", "web-authority.json", "web-devices.json", "web-chat-copy.json",
   "web-authorizations.json", "web-authorization-cards.json", "web-seen-users.json", "web-pins.json",
   "web-remote-access.json", "muse-door-tokens.json", "kiro-engine-ledger.json", "hub-member-invalidate.pending",
 ]);

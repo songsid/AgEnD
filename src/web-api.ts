@@ -98,7 +98,9 @@ import { z } from "zod";
 import { ONBOARDING_BACKENDS } from "./backend-signin-pending.js";
 import { STRUCTURED_SIGNIN_BACKENDS } from "./structured-signin.js";
 import { isRuntimeDefaultLoginCli, type RuntimeDefaultLoginCli } from "./cli-registry.js";
-import { evaluateWebRequest, isPassiveWebRead, isSecureRequest, isWebRequestAuthorized, WEB_TOKEN_INVALID_MESSAGE, type WebGateRequest } from "./web-auth.js";
+import { evaluateWebRequest, isPassiveWebRead, isSecureRequest, isWebRequestAuthorized, readSessionCookies, WEB_TOKEN_INVALID_MESSAGE, type WebGateRequest } from "./web-auth.js";
+import { chatCopyWho, type ChatCopyKeys, type ChatCopyWho } from "./web-chat-copy.js";
+import { readDeviceCookies, type ReturningDevice } from "./web-returning-device.js";
 import { dashboardOriginFor, type PreviewAvailability } from "./web-preview.js";
 import { WEB_CHAT_CARDS_OVERFLOW, catchUpWindow, newWebMessageId, parseLastEventId, tickWindow, webChatReplyRef, webChatReplyText, type WebChatAttachment, type WebChatHistory, type WebChatMessage, type WebChatPost } from "./web-chat-history.js";
 import { PAGE_SHARE_LIMITS, htmlFences, htmlTitle } from "./page-share.js";
@@ -114,7 +116,7 @@ import { REMOTE_PREVIEW_REFUSAL } from "./reply-preview-spec.js";
 import { resolveFollowSteps, type FollowStep } from "./workspace-follow.js";
 import { isGeneralInstance } from "./general-instance.js";
 import { resolveToolSet } from "./tool-permissions.js";
-import type { WebSessionStore, SessionRecord, WebDeviceRow } from "./web-session.js";
+import { sessionIdHash, tokenEpoch, type WebSessionStore, type SessionRecord, type WebDeviceRow } from "./web-session.js";
 import { OPERATOR, QUICK_REPLIES, QUICK_REPLIES_LIMIT, isOwnerEffectKey, type WebPrefsStore } from "./web-prefs.js";
 import { WEB_NAME_FALLBACK, type WebAccount, webPersonKey } from "./web-profile.js";
 import { updateAnswerLabel } from "./update-card.js";
@@ -686,6 +688,9 @@ export interface WebApiContext extends ClaudeCredentialApi {
    */
   pendingReactionsMeta?(instanceName: string, content?: string): { meta: Record<string, string>; consume: () => void };
   getUiStatus(): unknown;
+  /** M-5444: as AppShellContext: the chat copy's key and who turned it off, and whose device a cookie proves. */
+  chatCopy?: ChatCopyKeys | null;
+  verifyReturningDevice?(value: string | undefined): ReturningDevice | null;
   /** S-351: the status changed — one coalesced frame to every stream (FleetManager.markStatusDirty); absent: emit it now. */
   markStatusDirty?(): void;
   /** S-354: a status build at most ~2 s old (FleetManager.sharedUiStatus); absent: a fresh one. */
@@ -4677,6 +4682,30 @@ export function handleWebRequest(
     });
     return true;
   }
+  // M-5444: GET /ui/chat-copy → { offered, on, scope }: may this sign-in keep recent chats in its browser, and does it. `scope`: "device" — the
+  // choice holds for this account on this device; "sign-in" — until this sign-in ends. POST { on } changes it; turned on, the answer carries the key.
+  if ((method === "GET" || method === "POST") && path === "/ui/chat-copy") {
+    const answer = (extra: object = {}) => {
+      const a = chatCopyAdmission(req, ctx);
+      json(res, 200, a ? { offered: true, on: !ctx.chatCopy!.isOff(a.who), scope: a.who.until === undefined ? "device" : "sign-in", ...extra } : { offered: false, on: false });
+    };
+    (async () => {
+      res.setHeader("Cache-Control", "private, no-store");
+      if (method === "GET") { answer(); return; }
+      let body: Record<string, unknown>;
+      try { body = await parseBody(req); } catch { json(res, 400, { error: "Invalid JSON" }); return; }
+      if (!permitWebContinuation(req, res, ctx)) return;
+      if (!body || typeof body.on !== "boolean") { json(res, 400, { error: "on must be true or false" }); return; }
+      const a = chatCopyAdmission(req, ctx);
+      if (!a) { json(res, 403, { error: "chat_copy_not_offered" }); return; }
+      if (!ctx.chatCopy!.setOff(a.who, !body.on)) { json(res, 500, { error: "chat_copy_not_saved" }); return; }
+      answer(body.on ? ctx.chatCopy!.keyFor(a.sessionId, tokenEpoch(ctx.webToken!)) : {});
+    })().catch(err => {
+      ctx.logger.error({ err: (err as Error).message }, "Chat copy choice failed");
+      try { json(res, 500, { error: "chat_copy_failed" }); } catch { /* already answered */ }
+    });
+    return true;
+  }
   // S-120 (D2a): POST /ui/public-link/close — 「立即關閉公開連結」 in Settings → 存取與安全 → 總覽. An admin session on this
   // fleet's own listener only: never over the public link itself (the gateway does not route it; refused here too), never
   // a guest, a read-only session or the CLI's header token. It only closes — nothing here opens a link — the way the chat
@@ -6759,10 +6788,14 @@ function handleUpload(req: IncomingMessage, res: ServerResponse, url: URL, ctx: 
 export type PublicPreviewForUi = PreviewAvailability & { boot: string | null; frameSrc: string | null; detail?: string };
 
 export interface AppShellContext {
+  /** M-5444: the chat copy's key and who turned it off; absent: no page may keep one. */
+  chatCopy?: ChatCopyKeys | null;
+  /** #1570: the returning device a cookie proves, for whose choice the chat copy's is. */
+  verifyReturningDevice?(value: string | undefined): ReturningDevice | null;
   previewForUi?(hostHeader: string | undefined, secure: boolean): (PreviewAvailability & { boot: string | null }) | null;
   publicPreviewForUi?(exposureId: string, dashboardOrigin: string): PublicPreviewForUi;
   /** #1523 N3: `web.usage_panel` — the header's ◔ is offered unless it is false (the page needs no probe read for it). */
-  readonly fleetConfig?: { web?: { usage_panel?: boolean; log_tab?: boolean; log_thinking?: boolean; upload_max_file_mb?: number; upload_max_total_mb?: number; search?: { public_link?: boolean }; guests?: { chat?: boolean } } } | null;
+  readonly fleetConfig?: { web?: { chat_copy?: boolean; usage_panel?: boolean; log_tab?: boolean; log_thinking?: boolean; upload_max_file_mb?: number; upload_max_total_mb?: number; search?: { public_link?: boolean }; guests?: { chat?: boolean } } } | null;
   /** #1665: the host's theme and language go into the page itself, so a device paints them before any script reads. */
   readonly webPrefs?: WebPrefsStore;
   /** #1629 r4 §3: which owner CSS this load's person has in force (data-owner-css), for a signed-in human session only. */
@@ -7150,6 +7183,37 @@ export function shellPreload(mode: AppShellMode, guest: boolean, path: string, w
   return staticClosure(graph, entries);
 }
 
+/**
+ * M-5444: whether this request's sign-in may keep a chat copy in its browser, and whose choice that is. Only a complete admin session: on this
+ * computer (or a private network), or over the fixed public link it was made on. Never a guest, a read-only session, the CLI's token, a reader of
+ * /view or a temporary link; nobody while `web.chat_copy` is false.
+ */
+function chatCopyAdmission(req: IncomingMessage, ctx: ChatCopyContext): { sessionId: string; session: SessionRecord; who: ChatCopyWho } | null {
+  const token = ctx.webToken;
+  if (!token || !ctx.chatCopy) return null;
+  if (ctx.fleetConfig?.web?.chat_copy === false) { ctx.chatCopy.renew(); return null; }
+  const v = evaluateWebRequest(req as unknown as WebGateRequest, new URL(req.url ?? "/", "http://localhost"), token, ctx.webSessions, { touch: false });
+  if (v.kind !== "allow" || v.via !== "session" || v.session.tier !== "admin") return null;
+  const link = gatewayRequestContext(req);
+  if (link ? !(link.named && v.session.surface === "gateway" && v.session.linkKey) : v.session.surface !== "local") return null;
+  const sessionId = readSessionCookies(req as unknown as WebGateRequest, token).find((c) => sessionIdHash(c) === v.session.idHash);
+  if (!sessionId) return null;
+  const cookie = typeof req.headers.cookie === "string" ? req.headers.cookie : undefined;
+  const device = readDeviceCookies(cookie, !!link, token).map((c) => ctx.verifyReturningDevice?.(c) ?? null).find((d) => d);
+  return { sessionId, session: v.session, who: chatCopyWho(v.session, device) };
+}
+type ChatCopyContext = Pick<AppShellContext, "webToken" | "webSessions" | "fleetConfig" | "chatCopy" | "verifyReturningDevice">;
+/** The page's mark: the key, or that the person turned the copy off, or nothing (the page then deletes a copy it finds). */
+function chatCopyMark(req: IncomingMessage, ctx: ChatCopyContext): string {
+  try {
+    const a = chatCopyAdmission(req, ctx);
+    if (!a) return "";
+    if (ctx.chatCopy!.isOff(a.who)) return ' data-chat-copy="off"';
+    const k = ctx.chatCopy!.keyFor(a.sessionId, tokenEpoch(ctx.webToken!));
+    return ` data-chat-copy="on" data-chat-copy-key="${k.key}" data-chat-copy-mark="${k.mark}"`;
+  } catch { return ""; }                                        // no copy; the page is as it was
+}
+
 export function serveAppShell(req: IncomingMessage, res: ServerResponse, ctx: AppShellContext, mode: AppShellMode, opts: { hubWorkspace?: { name: string } } = {}): void {
   // A Hub workspace is drawn from nothing of this fleet's: no fleet cookie, session, preference or preview is read.
   if (opts.hubWorkspace) { serveHubWorkspaceShell(res, opts.hubWorkspace); return; }
@@ -7175,11 +7239,14 @@ export function serveAppShell(req: IncomingMessage, res: ServerResponse, ctx: Ap
     const fileFrame = own && fileViewer?.kind === "allow" && fileViewer.via === "session" && fileViewer.session.tier === "admin" ? `${own}/ui/reply-preview` : null;
     const frameSrc = [previewFrames, fileFrame].filter(Boolean).join(" ");
     const bodyTag = shellBodyTag(req, ctx, mode, viewer);
+    // M-5444: the chat copy's key, for this sign-in's page only. A page with a key is never stored by the browser, whatever its route says.
+    const copy = mode === "full" ? chatCopyMark(req, ctx) : "";
+    if (copy) res.setHeader("Cache-Control", "private, no-store");
     const guest = mode === "full" && !!viewer?.guest;
     // M-5149: on a chat's page, its first read goes out before the styles and the modules.
     const route = shellRoute("GET", new URL(req.url ?? "/", "http://localhost").pathname);
     const chatPage = mode === "full" && !guest && route?.kind === "shell" && route.route.panel === "chat";
-    const page = withAppIconLinks(html).replace('<html lang="en">', shellHtmlTag(ctx, mode, viewer)).replace("<body>", bodyTag);
+    const page = withAppIconLinks(html).replace('<html lang="en">', shellHtmlTag(ctx, mode, viewer)).replace("<body>", bodyTag.replace("<body ", `<body${copy} `));
     // M-3314: the shell's files under this version, and the modules this load will import preloaded at once.
     const preload = shellPreload(mode, guest, new URL(req.url ?? "/", "http://localhost").pathname, bodyTag.includes('data-chat-workspace="1"'));
     // Only while the files are still the ones <V> names: between an update's install and its restart the shell is the

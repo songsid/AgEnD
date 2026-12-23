@@ -656,6 +656,7 @@ import { GuestLoginCodes, WebLoginCodes, LOGIN_CODE_TTL_MS } from "./web-login.j
 import { listOptions, scheduleListAnswer, taskListAnswer, taskTitle } from "./agent-list-output.js";
 import { decisionListAnswer } from "./decision-list.js";
 import { CodeRequestLimiter, ReturningDevices, type ReturningDevice } from "./web-returning-device.js";
+import { ChatCopyKeys } from "./web-chat-copy.js";
 import { hubInitializationSession } from "./authority/hub-initialization.js";
 import { companyJoinSession } from "./authority/company-join.js";
 import { allowedHostNames, applyWebSecurityHeaders, hostnameOf, isHostAllowed, LOOPBACK_HOST_NAMES, WEB_HOST_REJECTED_MESSAGE } from "./web-host-guard.js";
@@ -8383,6 +8384,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private readonly guestAccountRevokes = new Map<string, number>();
   /** #1570: browsers that may ask the sign-in page for a fresh code, and how often they may. */
   private returningDevices: ReturningDevices | null = null;
+  /** M-5444: the key of the chat copies browsers may keep, and who turned them off (web-api). */
+  chatCopy: ChatCopyKeys | null = null;
   private readonly codeRequestLimiter = new CodeRequestLimiter();
   /** #1920 step 4b: guests' device code requests, limited apart — guests never use up the admins' fleet-wide budget. */
   private readonly guestCodeRequestLimiter = new CodeRequestLimiter();
@@ -16641,6 +16644,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       this.returningDevices = new ReturningDevices({ dataDir: this.dataDir, onWarn: message => this.logger.warn(message) });
       this.enforceGuestSwitch();                     // #1920: guests' devices too, if guests went off while down
     }
+    this.chatCopy ??= new ChatCopyKeys({ dataDir: this.dataDir, onWarn: message => this.logger.warn(message) });
     if (!this.webLoginCodes) {
       this.webLoginCodes = new WebLoginCodes({
         onEvent: event => {
@@ -17329,6 +17333,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     this.guestRevokes++;                              // and every guest /web still on its way
     // #1570: no browser may ask the sign-in page for a code any more.
     const devices = this.returningDevices!.revokeAll();
+    this.chatCopy?.renew();                           // M-5444: and no chat copy left in any of them can be read
     const sessions = this.webSessions!.revokeAll();
     // #1939 §10: and every web authority given so far (its receipts read as none).
     const authority = this.revokeWebAuthority();
