@@ -1,0 +1,68 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { CONFIG_ENV, ConfigError, inheritedDaemonEnv, loadShellConfig, parseShellConfig } from "../../src/config.js";
+
+const noFile = (): string => { throw new Error("no file should be read"); };
+
+test("with no configuration the shell is pointed at the person's own fleet", () => {
+  assert.deepEqual(loadShellConfig({ env: {}, homedir: "/home/ann", readFile: noFile }),
+    { runtime: { kind: "local", agendHome: "/home/ann/.agend", agendCommand: "agend" } });
+  assert.deepEqual(loadShellConfig({ env: { AGEND_HOME: "/srv/fleet" }, homedir: "/home/ann", readFile: noFile }).runtime.agendHome, "/srv/fleet");
+  assert.throws(() => loadShellConfig({ env: { AGEND_HOME: "relative/home" }, homedir: "/home/ann", readFile: noFile }), ConfigError);
+});
+
+test("a configuration file replaces the default, and is read from the named path only", () => {
+  const read: string[] = [];
+  const config = loadShellConfig({
+    env: { [CONFIG_ENV]: "/tmp/x/desktop.json", AGEND_HOME: "/ignored" },
+    homedir: "/home/ann",
+    readFile: path => { read.push(path); return JSON.stringify({ runtime: { kind: "local", agendHome: "/tmp/x/ag", agendCommand: "/repo/launcher/agend", env: { PATH: "/usr/bin", HOME: "/tmp/x/hm" } } }); },
+  });
+  assert.deepEqual(read, ["/tmp/x/desktop.json"]);
+  assert.deepEqual(config, { runtime: { kind: "local", agendHome: "/tmp/x/ag", agendCommand: "/repo/launcher/agend", env: { PATH: "/usr/bin", HOME: "/tmp/x/hm" } } });
+});
+
+test("a broken configuration is refused, never replaced by the default fleet", () => {
+  const sources = (text: string | Error) => ({
+    env: { [CONFIG_ENV]: "/tmp/x/desktop.json" }, homedir: "/home/ann",
+    readFile: (): string => { if (text instanceof Error) throw text; return text; },
+  });
+  const bad: Array<[string, string | Error]> = [
+    ["unreadable", new Error("ENOENT")],
+    ["not JSON", "{"],
+    ["not an object", "[]"],
+    ["no runtime", "{}"],
+    ["unknown top key", JSON.stringify({ runtime: { kind: "local", agendHome: "/a" }, extra: 1 })],
+    ["misspelt key", JSON.stringify({ runtime: { kind: "local", agendHome: "/a", agendHomee: "/b" } })],
+    ["other kind", JSON.stringify({ runtime: { kind: "wsl", agendHome: "/a" } })],
+    ["relative home", JSON.stringify({ runtime: { kind: "local", agendHome: "a/b" } })],
+    ["home with ..", JSON.stringify({ runtime: { kind: "local", agendHome: "/a/../b" } })],
+    ["missing home", JSON.stringify({ runtime: { kind: "local" } })],
+    ["shell line as command", JSON.stringify({ runtime: { kind: "local", agendHome: "/a", agendCommand: "agend; rm -rf /" } })],
+    ["relative command", JSON.stringify({ runtime: { kind: "local", agendHome: "/a", agendCommand: "./agend" } })],
+    ["env not strings", JSON.stringify({ runtime: { kind: "local", agendHome: "/a", env: { A: 1 } } })],
+    ["env bad name", JSON.stringify({ runtime: { kind: "local", agendHome: "/a", env: { "A B": "x" } } })],
+  ];
+  for (const [what, text] of bad) assert.throws(() => loadShellConfig(sources(text)), ConfigError, what);
+  assert.throws(() => loadShellConfig({ env: { [CONFIG_ENV]: "relative.json" }, homedir: "/home/ann", readFile: noFile }), ConfigError);
+});
+
+test("an error about the configuration names the file, not its contents", () => {
+  try {
+    parseShellConfig('{"runtime": {"kind": "local", "agendHome": "/a", "env": {"TOKEN": 5}}}', "/tmp/x/desktop.json");
+    assert.fail("should have thrown");
+  } catch (err) {
+    assert.ok(err instanceof ConfigError);
+    assert.match(err.message, /\/tmp\/x\/desktop\.json/);
+    assert.ok(!err.message.includes("TOKEN"));
+  }
+});
+
+test("a daemon that inherits the shell's environment gets none of Electron's or the shell's own variables", () => {
+  const out = inheritedDaemonEnv({
+    PATH: "/usr/bin", HOME: "/home/ann", LANG: "zh_TW.UTF-8", NODE_OPTIONS: "--max-old-space-size=4096",
+    ELECTRON_RUN_AS_NODE: "1", ELECTRON_ENABLE_LOGGING: "1", AGEND_DESKTOP_CONFIG: "/x.json", CHROME_DESKTOP: "agend.desktop",
+    ORIGINAL_XDG_CURRENT_DESKTOP: "GNOME", UNSET: undefined, AGEND_HOME: "/elsewhere",
+  });
+  assert.deepEqual(out, { PATH: "/usr/bin", HOME: "/home/ann", LANG: "zh_TW.UTF-8", NODE_OPTIONS: "--max-old-space-size=4096", AGEND_HOME: "/elsewhere" });
+});

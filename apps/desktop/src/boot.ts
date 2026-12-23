@@ -1,0 +1,28 @@
+/**
+ * The shell after the launch check passed and the app is ready (`main.cts`): read which fleet it is pointed at, and
+ * open the window.
+ */
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { app, BrowserWindow } from "electron";
+import { startShell } from "./app.js";
+import { ConfigError, loadShellConfig } from "./config.js";
+import { RuntimeError } from "./daemon-runtime.js";
+
+export async function boot(): Promise<void> {
+  app.on("second-instance", () => {
+    const [window] = BrowserWindow.getAllWindows();
+    if (window === undefined) return;
+    if (window.isMinimized()) window.restore();
+    window.focus();
+  });
+  try {
+    const config = loadShellConfig({ env: process.env, homedir: homedir(), readFile: path => readFileSync(path, "utf-8") });
+    await startShell(app, { config, logDir: join(app.getPath("userData"), "logs"), locale: app.getLocale() });
+  } catch (err) {
+    // Only messages written in this app are printed. Anything else could quote a path or an address it was given.
+    console.error(err instanceof ConfigError || err instanceof RuntimeError ? `AgEnD cannot start: ${err.message}` : "AgEnD cannot start: unexpected error");
+    app.exit(1);
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "name": "agend-desktop-prototype",
+  "productName": "AgEnD Desktop Prototype",
+  "version": "0.0.0",
+  "private": true,
+  "description": "AgEnD 3.0 prototype: a desktop shell that starts and stops the AgEnD daemon and shows its dashboard",
+  "license": "MIT",
+  "type": "module",
+  "main": "dist/main.cjs",
+  "engines": {
+    "node": "^22.14.0 || ^23.6.0 || >=24"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "start": "npm run build && electron .",
+    "test": "npm run build && node --test --test-timeout=30000 --test-force-exit \"dist-test/test/unit/*.test.js\"",
+    "test:e2e": "bash test/e2e/docker-run.sh"
+  },
+  "dependencies": {
+    "yaml": "2.9.1"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "electron": "45.8.2",
+    "typescript": "7.1.2"
+  }
+}

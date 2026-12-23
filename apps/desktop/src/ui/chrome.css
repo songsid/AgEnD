@@ -1,0 +1,113 @@
+:root {
+  --bar-height: 56px;
+  --reason-height: 40px;
+  --bg: #f6f6f4;
+  --bar-bg: #ffffff;
+  --fg: #1c1c1a;
+  --muted: #62625c;
+  --line: #dcdcd6;
+  --accent: #2456c6;
+  --accent-fg: #ffffff;
+  --ok: #1a7f4b;
+  --busy: #9a6a00;
+  --bad: #b3261e;
+  --idle: #62625c;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #161615;
+    --bar-bg: #1f1f1e;
+    --fg: #ededea;
+    --muted: #a3a39b;
+    --line: #33332f;
+    --accent: #7ea2ff;
+    --accent-fg: #0d1a3a;
+    --ok: #5fd08f;
+    --busy: #e2b34a;
+    --bad: #ff8a80;
+    --idle: #a3a39b;
+  }
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  color: var(--fg);
+  /* No `system-ui`: on a Linux desktop without font settings it resolves to a monospace face. */
+  font: 14px/1.5 -apple-system, "Segoe UI", "Noto Sans TC", "Microsoft JhengHei", "Liberation Sans", sans-serif;
+  user-select: none;
+}
+#bar {
+  flex: none;
+  height: var(--bar-height);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 16px;
+  background: var(--bar-bg);
+  border-bottom: 1px solid var(--line);
+}
+#title, #state, #bar > button { flex: none; }
+#title { font-weight: 650; font-size: 15px; }
+#state { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; white-space: nowrap; color: var(--idle); }
+#state::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: currentColor; }
+#state[data-state="running"] { color: var(--ok); }
+#state[data-state="starting"], #state[data-state="stopping"] { color: var(--busy); }
+#state[data-state="failed"], #state[data-state="foreign"], #state[data-state="unclear"] { color: var(--bad); }
+#label { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 0 1 auto; }
+#spacer { flex: 1 1 0; }
+/* The reason for a problem: a row of its own, as wide as the window, so that neither a long folder name nor a narrow
+   window can squeeze it. Two lines at most; the whole text is in its tooltip. Its height matches REASON_HEIGHT in
+   src/app.ts, which is how far the dashboard is moved down while it shows. */
+#reason {
+  height: var(--reason-height);
+  display: flex;
+  align-items: center;
+  padding: 0 16px;
+  background: var(--bar-bg);
+  border-bottom: 1px solid var(--line);
+}
+#detail {
+  color: var(--bad);
+  font-size: 12px;
+  line-height: 1.35;
+  max-height: 2.7em;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+button {
+  font: inherit;
+  font-weight: 600;
+  min-width: 76px;
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--bar-bg);
+  color: var(--fg);
+  cursor: pointer;
+}
+button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button:disabled { opacity: 0.45; cursor: default; }
+#start:not(:disabled), #retry { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+#main {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 24px;
+  text-align: center;
+}
+#hint { margin: 0; font-size: 16px; max-width: 46em; }
+#note { margin: 12px 0 0; color: var(--muted); font-size: 12px; }
+[hidden] { display: none !important; }

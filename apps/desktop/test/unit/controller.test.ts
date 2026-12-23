@@ -1,0 +1,380 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { DaemonController, deriveState, type Snapshot } from "../../src/controller.js";
+import { RuntimeError, type CommandOutcome, type DaemonProbe, type DaemonRuntime, type StartHandle } from "../../src/daemon-runtime.js";
+import { Secret } from "../../src/secret.js";
+
+const GEN = "a1".repeat(16);
+const verified = (pidFile = true, generation = GEN): DaemonProbe["fleet"] => ({ kind: "verified", pid: 77, generation, pidFile });
+const DOWN: DaemonProbe = { answering: false, startupComplete: false, fleet: { kind: "absent" }, listenerIsFleet: null };
+/** The process has its lock but has not written its pid file yet. */
+const LOCKED: DaemonProbe = { answering: false, startupComplete: false, fleet: verified(false), listenerIsFleet: null };
+/** A fleet process holds the lock, started by someone else and not listening yet: nothing ties it to this fleet so far. */
+const CANDIDATE: DaemonProbe = { answering: false, startupComplete: false, fleet: { kind: "candidate", pid: 77, generation: GEN }, listenerIsFleet: null };
+/** The same, while another program answers on the fleet's address. */
+const CANDIDATE_TAKEN: DaemonProbe = { answering: true, startupComplete: true, fleet: { kind: "candidate", pid: 77, generation: GEN }, listenerIsFleet: false };
+/** The same, where this system cannot say who listens. */
+const CANDIDATE_NO_WAY: DaemonProbe = { ...CANDIDATE_TAKEN, listenerIsFleet: null };
+const SPAWNED: DaemonProbe = { answering: false, startupComplete: false, fleet: verified(), listenerIsFleet: null };
+const BOOTING: DaemonProbe = { answering: true, startupComplete: false, fleet: verified(), listenerIsFleet: true };
+const UP: DaemonProbe = { answering: true, startupComplete: true, fleet: verified(), listenerIsFleet: true };
+/** Something answers and nothing of this fleet is there: a stale pid file's number as another program, for one. */
+const FOREIGN: DaemonProbe = { answering: true, startupComplete: true, fleet: { kind: "absent" }, listenerIsFleet: null };
+/** The fleet's process is proven, and another program holds its address. */
+const TAKEN: DaemonProbe = { answering: true, startupComplete: true, fleet: verified(), listenerIsFleet: false };
+/** The fleet's process is proven and something answers, but this system cannot say who listens. */
+const NO_WAY: DaemonProbe = { answering: true, startupComplete: true, fleet: verified(), listenerIsFleet: null };
+const UNKNOWN: DaemonProbe = { answering: false, startupComplete: false, fleet: { kind: "unknown", reason: "The program that holds the fleet's lock cannot be inspected" }, listenerIsFleet: null };
+const UNKNOWN_ANSWERING: DaemonProbe = { ...UNKNOWN, answering: true, startupComplete: true };
+
+class FakeRuntime implements DaemonRuntime {
+  readonly kind = "local" as const;
+  readonly label = "/scratch/ag";
+  readonly origin = "http://127.0.0.1:29411";
+  readonly startLogPath = "/shell/logs/fleet-start.log";
+  now: DaemonProbe = DOWN;
+  starts = 0;
+  stops: string[] = [];
+  probeError: Error | null = null;
+  startError: Error | null = null;
+  stopOutcome: CommandOutcome = { ok: true, message: "" };
+  exit: (result: { code: number | null; signal: string | null }) => void = () => { /* set by start */ };
+
+  async probe(): Promise<DaemonProbe> { if (this.probeError) throw this.probeError; return this.now; }
+  async start(): Promise<StartHandle> {
+    this.starts += 1;
+    if (this.startError) throw this.startError;
+    return { exited: new Promise(resolve => { this.exit = resolve; }) };
+  }
+  async stop(generation: string): Promise<CommandOutcome> { this.stops.push(generation); return this.stopOutcome; }
+  async issueSigninCode(): Promise<Secret> { return new Secret("AAAA-BBBB"); }
+}
+
+function setup(): { runtime: FakeRuntime; controller: DaemonController; clock: { t: number }; states: string[] } {
+  const runtime = new FakeRuntime();
+  const clock = { t: 0 };
+  // Timers are recorded and never fire: each test looks at the daemon when it says so.
+  const controller = new DaemonController(runtime, { now: () => clock.t, setTimer: () => 0, clearTimer: () => { /* nothing */ }, startTimeoutMs: 1000, stopTimeoutMs: 1000 });
+  const states: string[] = [];
+  let last: string = controller.snapshot.state;
+  controller.subscribe(snapshot => { if (snapshot.state !== last) states.push(snapshot.state); last = snapshot.state; });
+  return { runtime, controller, clock, states };
+}
+const settle = (): Promise<void> => new Promise(resolve => setImmediate(resolve));
+const brief = (snapshot: Snapshot): [string, string] => [snapshot.state, snapshot.detail];
+const buttons = (snapshot: Snapshot): [boolean, boolean] => [snapshot.canStart, snapshot.canStop];
+
+test("deriveState: what one look means", () => {
+  const table: Array<[DaemonProbe, "none" | "starting" | "stopping", string]> = [
+    [DOWN, "none", "stopped"], [DOWN, "starting", "starting"], [DOWN, "stopping", "stopped"],
+    [LOCKED, "none", "starting"], [SPAWNED, "none", "starting"], [SPAWNED, "starting", "starting"], [SPAWNED, "stopping", "stopping"],
+    [BOOTING, "none", "starting"], [BOOTING, "starting", "starting"], [BOOTING, "stopping", "stopping"],
+    [UP, "none", "running"], [UP, "starting", "running"], [UP, "stopping", "stopping"],
+    [FOREIGN, "none", "foreign"], [FOREIGN, "starting", "foreign"],
+    // A fleet that is stopping removes its files a moment before it stops answering: still "stopping".
+    [FOREIGN, "stopping", "stopping"],
+    // Running is only ever said when the fleet's own process is proven to be the listener.
+    [TAKEN, "none", "foreign"], [TAKEN, "starting", "foreign"],
+    [NO_WAY, "none", "unclear"], [NO_WAY, "starting", "unclear"],
+    // A fleet process that merely holds the lock is "starting" while nothing answers, and never "running".
+    [CANDIDATE, "none", "starting"], [CANDIDATE, "starting", "starting"], [CANDIDATE, "stopping", "stopping"],
+    [CANDIDATE_TAKEN, "none", "foreign"], [CANDIDATE_NO_WAY, "none", "unclear"],
+    [UNKNOWN, "none", "unclear"], [UNKNOWN, "starting", "unclear"], [UNKNOWN_ANSWERING, "none", "unclear"],
+    [UNKNOWN, "stopping", "stopping"],
+  ];
+  for (const [probe, intent, expected] of table) assert.equal(deriveState(probe, intent), expected, `${JSON.stringify(probe)} ${intent}`);
+});
+
+test("the state is read from the daemon, not remembered: a fleet started elsewhere shows as running", async () => {
+  const { runtime, controller } = setup();
+  runtime.now = UP;
+  const up = await controller.begin();
+  assert.deepEqual([up.state, ...buttons(up)], ["running", false, true]);
+  runtime.now = DOWN;
+  const down = await controller.refresh();
+  assert.deepEqual([down.state, ...buttons(down)], ["stopped", true, false]);
+  assert.equal(runtime.starts + runtime.stops.length, 0);
+  controller.end();
+});
+
+test("Start starts once, shows starting until the fleet says it is ready, then running", async () => {
+  const { runtime, controller, states } = setup();
+  await controller.begin();
+  const pressed = await controller.start();
+  // Right after the press nothing of the fleet exists yet: Stop is not offered, and pressing it does nothing.
+  assert.deepEqual([pressed.state, ...buttons(pressed)], ["starting", false, false]);
+  await controller.stop();
+  assert.deepEqual(runtime.stops, []);
+  assert.equal(runtime.starts, 1);
+  runtime.now = LOCKED;             // the process is there, its pid file is not: still nothing `fleet stop` could act on
+  assert.deepEqual(buttons(await controller.refresh()), [false, false]);
+  runtime.now = SPAWNED;
+  assert.deepEqual(await controller.refresh().then(s => [s.state, ...buttons(s)]), ["starting", false, true]);
+  runtime.now = BOOTING;
+  assert.equal((await controller.refresh()).state, "starting");
+  // A second press while it starts does nothing.
+  await controller.start();
+  assert.equal(runtime.starts, 1);
+  runtime.now = UP;
+  assert.deepEqual(brief(await controller.refresh()), ["running", ""]);
+  assert.deepEqual(states, ["starting", "running"]);
+  await controller.start();
+  assert.equal(runtime.starts, 1);
+});
+
+test("Stop stops once, for the generation that was looked at, and shows stopping until nothing of the fleet is left", async () => {
+  const { runtime, controller, states } = setup();
+  runtime.now = UP;
+  await controller.begin();
+  const pressed = await controller.stop();
+  assert.deepEqual([pressed.state, ...buttons(pressed)], ["stopping", false, false]);
+  assert.deepEqual(runtime.stops, [GEN]);
+  await controller.stop();
+  assert.deepEqual(runtime.stops, [GEN]);
+  runtime.now = FOREIGN;            // its files are gone, it still answers
+  assert.equal((await controller.refresh()).state, "stopping");
+  runtime.now = DOWN;
+  assert.equal((await controller.refresh()).state, "stopped");
+  assert.deepEqual(states, ["running", "stopping", "stopped"]);
+});
+
+test("Stop is never sent unless this fleet's own process is proven and its pid file is there", async () => {
+  const { runtime, controller } = setup();
+  await controller.begin();
+  // A stale pid file whose number is another living program shows up here as FOREIGN (something answers) or DOWN.
+  for (const probe of [DOWN, FOREIGN, FOREIGN, UNKNOWN, UNKNOWN, UNKNOWN_ANSWERING, UNKNOWN_ANSWERING, LOCKED, CANDIDATE, CANDIDATE_TAKEN, CANDIDATE_TAKEN, CANDIDATE_NO_WAY, CANDIDATE_NO_WAY]) {
+    runtime.now = probe;
+    const snapshot = await controller.stop();
+    assert.equal(snapshot.canStop, false, JSON.stringify(probe));
+  }
+  assert.deepEqual(runtime.stops, []);
+});
+
+test("Start is never sent unless a look proves that nothing is there", async () => {
+  const { runtime, controller } = setup();
+  await controller.begin();
+  for (const probe of [FOREIGN, FOREIGN, LOCKED, SPAWNED, BOOTING, UP, TAKEN, NO_WAY, UNKNOWN, UNKNOWN, UNKNOWN_ANSWERING, CANDIDATE, CANDIDATE_TAKEN, CANDIDATE_NO_WAY]) {
+    runtime.now = probe;
+    const snapshot = await controller.start();
+    assert.equal(snapshot.canStart, false, JSON.stringify(probe));
+  }
+  assert.equal(runtime.starts, 0);
+});
+
+test("a look that cannot be taken proves nothing: neither Start nor Stop", async () => {
+  const { runtime, controller } = setup();
+  runtime.now = UP;
+  await controller.begin();
+  runtime.probeError = new Error("EIO");
+  await controller.refresh();
+  const snapshot = await controller.refresh();
+  assert.deepEqual([snapshot.state, ...buttons(snapshot)], ["unclear", false, false]);
+  await controller.start();
+  await controller.stop();
+  assert.equal(runtime.starts + runtime.stops.length, 0);
+});
+
+test("doubt is shown only when two looks agree, with the reason, and never as running", async () => {
+  const { runtime, controller } = setup();
+  runtime.now = UP;
+  await controller.begin();
+  runtime.now = FOREIGN;
+  assert.equal((await controller.refresh()).state, "running");
+  assert.deepEqual(brief(await controller.refresh()), ["foreign", ""]);
+  runtime.now = UP;
+  assert.equal((await controller.refresh()).state, "running");
+  runtime.now = FOREIGN;
+  assert.equal((await controller.refresh()).state, "running");      // the count starts again
+  runtime.now = UNKNOWN;                                             // another kind of doubt: its own count
+  assert.equal((await controller.refresh()).state, "running");
+  assert.deepEqual(brief(await controller.refresh()), ["unclear", "The program that holds the fleet's lock cannot be inspected"]);
+  runtime.now = NO_WAY;
+  assert.deepEqual(brief(await controller.refresh()), ["unclear", "This system gives no way to confirm which program answers on the fleet's address"]);
+  runtime.now = TAKEN;
+  await controller.refresh();
+  const taken = await controller.refresh();
+  // The fleet's process is proven, so it can still be stopped; it is just not what answers on its address.
+  assert.deepEqual([taken.state, ...buttons(taken)], ["foreign", false, true]);
+});
+
+test("a fleet seen for the first time in doubt is not called stopped for long, and Start stays off meanwhile", async () => {
+  const { runtime, controller } = setup();
+  runtime.now = UNKNOWN;
+  const first = await controller.begin();
+  assert.deepEqual([first.state, ...buttons(first)], ["stopped", false, false]);
+  const second = await controller.refresh();
+  assert.deepEqual([second.state, second.detail !== "", ...buttons(second)], ["unclear", true, false, false]);
+});
+
+test("a running fleet that misses one or two looks is still running; three in a row, or a process that is gone, is believed", async () => {
+  const { runtime, controller, states } = setup();
+  runtime.now = UP;
+  await controller.begin();
+  runtime.now = SPAWNED;            // process there, no answer in time
+  assert.equal((await controller.refresh()).state, "running");
+  runtime.now = CANDIDATE;          // the same seen by a shell that cannot tie it without an answer
+  assert.equal((await controller.refresh()).state, "running");
+  runtime.now = UP;
+  assert.equal((await controller.refresh()).state, "running");
+  runtime.now = SPAWNED;            // the count starts again
+  assert.equal((await controller.refresh()).state, "running");
+  assert.equal((await controller.refresh()).state, "running");
+  assert.equal((await controller.refresh()).state, "starting");
+  assert.equal((await controller.refresh()).state, "starting");
+  runtime.now = UP;
+  await controller.refresh();
+  runtime.now = DOWN;               // the process is gone: no waiting
+  assert.equal((await controller.refresh()).state, "stopped");
+  assert.deepEqual(states, ["running", "starting", "running", "stopped"]);
+  // A fleet that answers and says it is not ready has been restarted: that is believed at once too.
+  runtime.now = UP;
+  await controller.refresh();
+  runtime.now = BOOTING;
+  assert.equal((await controller.refresh()).state, "starting");
+});
+
+test("a start command that ends with an error before the fleet is there is a failed start, with the log named", async () => {
+  const { runtime, controller } = setup();
+  await controller.begin();
+  await controller.start();
+  runtime.exit({ code: 1, signal: null });
+  await settle();
+  const snapshot = await controller.refresh();
+  assert.equal(snapshot.state, "failed");
+  assert.match(snapshot.detail, /did not start/);
+  assert.match(snapshot.detail, /\/shell\/logs\/fleet-start\.log/);
+  // It can be tried again, and the old reason goes away.
+  assert.deepEqual(buttons(snapshot), [true, false]);
+  const again = await controller.start();
+  assert.deepEqual([...brief(again), runtime.starts], ["starting", "", 2]);
+});
+
+test("a start that fails because something else is there says so, instead of staying at starting", async () => {
+  const { runtime, controller } = setup();
+  await controller.begin();
+  await controller.start();
+  runtime.exit({ code: 1, signal: null });
+  await settle();
+  runtime.now = UNKNOWN;
+  await controller.refresh();
+  const snapshot = await controller.refresh();
+  assert.deepEqual(brief(snapshot), ["unclear", "The program that holds the fleet's lock cannot be inspected"]);
+  assert.deepEqual(buttons(snapshot), [false, false]);
+});
+
+test("a start command that ends cleanly is a hand-over, not a failure; silence after that is a failure only at the timeout", async () => {
+  const { runtime, controller, clock } = setup();
+  await controller.begin();
+  await controller.start();
+  runtime.exit({ code: 0, signal: null });
+  await settle();
+  assert.equal((await controller.refresh()).state, "starting");
+  clock.t = 999;
+  assert.equal((await controller.refresh()).state, "starting");
+  clock.t = 1001;
+  const late = await controller.refresh();
+  assert.equal(late.state, "failed");
+  assert.match(late.detail, /did not answer/);
+  // The fleet came up after all: the reason no longer explains anything.
+  runtime.now = UP;
+  assert.deepEqual(brief(await controller.refresh()), ["running", ""]);
+});
+
+test("a fleet that is slow to finish starting is never timed out; one that went silent again is, counted from its last sign of life", async () => {
+  const { runtime, controller, clock } = setup();
+  await controller.begin();
+  await controller.start();
+  runtime.now = BOOTING;
+  clock.t = 500;
+  await controller.refresh();
+  clock.t = 60_000;
+  assert.deepEqual(brief(await controller.refresh()), ["starting", ""]);
+  // It stops answering without ever finishing (a service that gave up, say).
+  runtime.now = DOWN;
+  clock.t = 60_900;
+  assert.equal((await controller.refresh()).state, "starting");
+  clock.t = 61_100;
+  const gone = await controller.refresh();
+  assert.equal(gone.state, "failed");
+  assert.match(gone.detail, /did not answer/);
+});
+
+test("the allowance for a start is counted from the last sign of life, not from the press", async () => {
+  const { runtime, controller, clock } = setup();
+  await controller.begin();
+  await controller.start();
+  runtime.now = SPAWNED;            // the process is there, not listening yet
+  clock.t = 900;
+  await controller.refresh();
+  runtime.now = DOWN;
+  clock.t = 1400;                   // 1400 ms after the press, 500 ms after the process was last seen
+  assert.equal((await controller.refresh()).state, "starting");
+  clock.t = 1950;
+  assert.equal((await controller.refresh()).state, "failed");
+});
+
+test("a start that cannot be run at all is reported with the runtime's own words", async () => {
+  const { runtime, controller } = setup();
+  await controller.begin();
+  runtime.startError = new RuntimeError("AgEnD was not found");
+  assert.deepEqual(brief(await controller.start()), ["failed", "AgEnD was not found"]);
+  runtime.startError = new Error("spawn EACCES /secret/path");
+  assert.deepEqual(brief(await controller.start()), ["failed", "The fleet could not be started"]);
+});
+
+test("a refused stop leaves the fleet running and says why, until it is down after all", async () => {
+  const { runtime, controller, clock } = setup();
+  runtime.now = UP;
+  await controller.begin();
+  runtime.stopOutcome = { ok: false, message: "Refusing to stop the fleet from an agent session" };
+  const refused = await controller.stop();
+  assert.deepEqual(brief(refused), ["running", "Refusing to stop the fleet from an agent session"]);
+  assert.deepEqual(buttons(refused), [false, true]);
+  runtime.stopOutcome = { ok: true, message: "" };
+  await controller.stop();
+  clock.t = 2000;
+  assert.deepEqual(brief(await controller.refresh()), ["running", "The fleet is still running after it was asked to stop"]);
+  runtime.now = DOWN;
+  assert.deepEqual(brief(await controller.refresh()), ["stopped", ""]);
+});
+
+test("listeners hear each change once, and one that throws does not silence the rest", async () => {
+  const { runtime, controller } = setup();
+  const heard: Snapshot[] = [];
+  controller.subscribe(() => { throw new Error("broken listener"); });
+  const unsubscribe = controller.subscribe(snapshot => heard.push(snapshot));
+  await controller.begin();
+  assert.deepEqual(heard.map(s => [s.state, s.canStart]), [["stopped", true]]);   // the first look turns Start on
+  await controller.refresh();
+  assert.equal(heard.length, 1);            // the same again is no news
+  runtime.now = UP;
+  await controller.refresh();
+  await controller.refresh();
+  assert.deepEqual(heard.map(s => s.state), ["stopped", "running"]);
+  unsubscribe();
+  runtime.now = DOWN;
+  await controller.refresh();
+  assert.equal(heard.length, 2);
+});
+
+test("a fleet that someone else is starting shows as starting, without Start or Stop, until it is proven", async () => {
+  const { runtime, controller, clock } = setup();
+  runtime.now = CANDIDATE;
+  const first = await controller.begin();
+  assert.deepEqual([first.state, first.detail, ...buttons(first)], ["starting", "", false, false]);
+  await controller.start();
+  await controller.stop();
+  assert.equal(runtime.starts + runtime.stops.length, 0);
+  // It is a sign of life for a start of this shell's own too (a service that took the start over).
+  runtime.now = DOWN;
+  await controller.refresh();
+  await controller.start();
+  runtime.exit({ code: 0, signal: null });
+  await settle();
+  runtime.now = CANDIDATE;
+  clock.t = 5000;
+  assert.deepEqual(brief(await controller.refresh()), ["starting", ""]);
+  runtime.now = UP;
+  const up = await controller.refresh();
+  assert.deepEqual([up.state, ...buttons(up)], ["running", false, true]);
+});
