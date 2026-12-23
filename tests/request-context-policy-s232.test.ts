@@ -96,6 +96,17 @@ it('room history under Hub ingress stays in the original group room; owner reads
  expect(()=>assertRequestContextOperation({instance:'demo-source',tool:'hub_room_history',args:{room:room.room}})).toThrow(REQUEST_CONTEXT_POLICY_COPY.en.uncovered);
 });
 
+it("M-5396: a Hub room request that names its room, or another one, is told its own room's ID and nothing about the other; a 1:1 request gets no ID",()=>{
+ const f=fixture('hub','room'),other=randomUUID();
+ const refusal=(call:()=>unknown)=>{try{call();}catch(error){return (error as Error).message;}throw Error("not refused");};
+ const en=`${REQUEST_CONTEXT_POLICY_COPY.en.room} Use its room ID: ${f.room}`;
+ for(const room of ["same-room-name",other,` ${f.room}`,f.room.toUpperCase()+"x"])expect(refusal(()=>f.call('hub_room_history',{room}))).toBe(en);
+ expect(refusal(()=>assertRequestContextOperation({instance:"demo-source",tool:"hub_room_history",args:{room:"same-room-name"},admission:f.admission},"zh-TW"))).toBe(`${REQUEST_CONTEXT_POLICY_COPY["zh-TW"].room}請用這個房間 ID：${f.room}`);
+ // The ID in the refusal is the one that works.
+ expect(f.call('hub_room_history',{room:en.slice(-36)}).kind).toBe('read');
+ expect(refusal(()=>fixture('hub').call('hub_room_history',{room:"same-room-name"}))).toBe(REQUEST_CONTEXT_POLICY_COPY.en.room);
+});
+
 it("unknown Hub recovery cannot use a read classification to borrow a room-history audience",()=>{
  const f=fixture("hub","room"),context={...f.context,initiatingActor:{kind:"unknown"as const,reason:"unproved-recovery"as const},sourceAudience:{kind:"instance"as const,ref:f.context.ref.rootContextId},returnAudience:{kind:"instance"as const,ref:f.context.ref.rootContextId}};
  const lease=captureRequestContextCall({...f.admission.lease.snapshot,context},()=>true);

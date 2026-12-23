@@ -17,8 +17,10 @@ export const REQUEST_CONTEXT_POLICY_COPY={
 export type RequestContextPolicyCode=keyof typeof REQUEST_CONTEXT_POLICY_COPY.en;
 export class RequestContextPolicyError extends Error {
  readonly code:string;
- constructor(readonly reason:RequestContextPolicyCode,locale:Locale=getLocale()) {super(REQUEST_CONTEXT_POLICY_COPY[locale][reason]);this.name="RequestContextPolicyError";this.code=`request-context-${reason}`;}
+ constructor(readonly reason:RequestContextPolicyCode,locale:Locale=getLocale(),next="") {super(REQUEST_CONTEXT_POLICY_COPY[locale][reason]+next);this.name="RequestContextPolicyError";this.code=`request-context-${reason}`;}
 }
+/** M-5396: the question shows the room's name, and only its ID is accepted here: the refusal gives the ID of the asker's own room. */
+export const HUB_HISTORY_ROOM_ID={en:" Use its room ID: ","zh-TW":"請用這個房間 ID："}as const;
 const READS=new Set(["download_attachment","list_instances","describe_instance","list_teams","list_models","get_fleet_status","get_fleet_config","get_web_settings","get_usage","get_effort","get_instance_logs","kiro_engine_status","get_cache_report","get_usage_report","list_decisions","list_schedules","list_deployments","validate_config","delivery_status","contact_state","hub_policy","hub_room_list","hub_room_history","hub_room_members","hub_people_search","list_emojis","preview_emojis","list_stickers","preview_stickers","get_web_theme","get_web_appearance","preview_web_appearance","office_view","office_pack_check","office_pack_list"]);
 const HUB_PRIVATE_READS=new Set(["hub_policy","get_fleet_config","get_web_settings","get_instance_logs","get_usage","get_cache_report"]);
 const TASK_READS=new Set(["list","get","mine","projects"]);
@@ -140,7 +142,8 @@ export function assertSharingPolicyAnswer(correlationId: string, tool: string, a
 function hubOperation(context:RequestContextV1,tool:string,args:Record<string,unknown>,read:boolean,locale:Locale,hubTeam?:RequestHubTeam):RequestContextOperationPermit {
  const refuse=(code:RequestContextPolicyCode):never=>{throw new RequestContextPolicyError(code,locale);};
  if(!("platform"in context.initiatingActor)||context.initiatingActor.platform!=="hub")return refuse("uncovered");
- if(tool==="hub_room_history"&&(context.sourceAudience.kind!=="room"||args.room!==context.sourceAudience.ref))return refuse("room");
+ if(tool==="hub_room_history"&&context.sourceAudience.kind!=="room")return refuse("room");
+ if(tool==="hub_room_history"&&args.room!==context.sourceAudience.ref)throw new RequestContextPolicyError("room",locale,`${HUB_HISTORY_ROOM_ID[locale]}${context.sourceAudience.ref}`);
  if(HUB_PRIVATE_READS.has(tool))return refuse("fleet");
  if(tool==="broadcast")return refuse("broadcast");
  if(CONTACTS.has(tool)){
