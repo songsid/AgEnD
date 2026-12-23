@@ -3,7 +3,8 @@ import {requestHubHistoryMatches,requestHubRoomMatches,type RequestHubOutputScop
 import {HUB_ROOM_MEMBERS_CAPABILITY,type RoomMemberOptions} from "../room-members-model.js";
 import type Database from "better-sqlite3";
 import {HUB_DIRECT_POST_CAPABILITY} from "../direct-posts-model.js";
-import type {HubMemberFiles,HubFilePut} from "./attachments.js";
+import {HubFileRefusal,type HubMemberFiles,type HubFilePut} from "./attachments.js";
+import {HUB_ROOM_POST_FILES_CAPABILITY} from "../room-post-files-model.js";
 import type {HubAttachmentRef,HubRoomPost} from "../types.js";
 import { HUB_ROOM_POST_CAPABILITY, attachmentRefSchema, roomPostSchema, roomPostResultSchema, roomListResultSchema,
   roomMembersSchema, roomMembersResultSchema, peopleSearchSchema, peopleSearchResultSchema } from "../protocol.js";
@@ -68,9 +69,12 @@ export interface RoomPostOptions {
 }
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-interface Saved { direct?:true; files?:string[]; attachments?:HubAttachmentRef[]; agent: string; local: RoomIdentity; room: string; text: string; receiptId?: string;
+/** `files`/`attachments`: a one-to-one post's. A group room's go in `roomFiles`/`roomAttachments` (#5845), which an older Fleet ignores:
+ *  it refuses the whole journal when a group post carries `files`, and with it the Hub connection. */
+interface Saved { direct?:true; files?:string[]; attachments?:HubAttachmentRef[]; roomFiles?:string[]; roomAttachments?:HubAttachmentRef[]; agent: string; local: RoomIdentity; room: string; text: string; receiptId?: string;
   accepted?: {postId:string;roomId:string}; result?: RoomPostResult }
 const aad = (binding: string, id: string) => Buffer.from(JSON.stringify(["agend-room-post-v1", binding, id]));
+const savedFiles=(s:Saved)=>s.direct?s.files:s.roomFiles, savedRefs=(s:Saved)=>s.direct?s.attachments:s.roomAttachments;
 type JournalOptions = Pick<RoomPostOptions, "db" | "binding" | "encryptionKey">;
 function read(options: JournalOptions, id: string, value: string): Saved {
   const bytes = Buffer.from(value, "base64");
@@ -83,6 +87,8 @@ function read(options: JournalOptions, id: string, value: string): Saved {
     || saved.receiptId !== undefined && !ROOM_HUMAN_RECEIPT.test(saved.receiptId)) throw Error("Invalid room post journal");
   if(saved.direct!==undefined&&saved.direct!==true||saved.files!==undefined&&(!saved.direct||!Array.isArray(saved.files)||saved.files.length>10||saved.files.some(f=>typeof f!=="string"||!f))
     ||saved.attachments!==undefined&&(!saved.direct||!saved.files||saved.attachments.length!==saved.files.length||saved.attachments.some(f=>!attachmentRefSchema.safeParse(f).success)))throw Error("Invalid direct post journal");
+  if(saved.roomFiles!==undefined&&(saved.direct||!Array.isArray(saved.roomFiles)||!saved.roomFiles.length||saved.roomFiles.length>10||saved.roomFiles.some(f=>typeof f!=="string"||!f))
+    ||saved.roomAttachments!==undefined&&(!saved.roomFiles||saved.roomAttachments.length!==saved.roomFiles.length||saved.roomAttachments.some(f=>!attachmentRefSchema.safeParse(f).success)))throw Error("Invalid room post journal");
   if (saved.result && (!saved.result.ok || !roomPostResultSchema.safeParse(saved.result).success)) throw Error("Invalid saved post result");
   if (saved.accepted && (!UUID.test(saved.accepted.postId) || !UUID.test(saved.accepted.roomId)
     || saved.result?.ok && (saved.result.messageId !== saved.accepted.postId || saved.result.roomId !== saved.accepted.roomId))) throw Error("Conflicting saved post acceptance");
@@ -208,7 +214,7 @@ export class HubRoomPostAdapter implements AgentRoomPort {
     const direct=!!local&&(this.options.directRoom?.(input.room,local)||this.directRooms.has(`${local.exposureId}:${local.token}:${input.room}`));
     if(direct&&input.receiptId)return {ok:false,code:"invalid",message:"receipt_id is for group-room posts; a one-to-one message is sent as this agent."};
     if(direct&&!link?.features.has(HUB_DIRECT_POST_CAPABILITY))return {ok:false,code:"unavailable",message:"This Hub is too old for agent messages in one-to-one chats."};
-    if(input.files?.length&&(!direct||!this.options.files||!link?.putFile||!link.features.has("attachments-v1")))return {ok:false,code:"invalid",message:"Files require a one-to-one chat on a compatible Hub."};
+    if(input.files?.length&&(!this.options.files||!link?.putFile||!link.features.has("attachments-v1")||!direct&&!link.features.has(HUB_ROOM_POST_FILES_CAPABILITY)))return {ok:false,code:"invalid",message:"Not sent: this Hub can't take files in this chat yet. Send the text alone, or attach the files to an answer."};
     if (!UUID.test(id) || !roomPostSchema.safeParse({exposureId:local?.exposureId,room:input.room,text:input.text,idempotencyKey:id,...(direct?{direct:true}:{}),...(input.files?.length?{attachments:[{id,sha256:"0".repeat(64),size:1,name:"file.txt",mime:"text/plain"}]}:{})}).success
       || input.receiptId !== undefined && !ROOM_HUMAN_RECEIPT.test(input.receiptId)) return { ok: false, code: "invalid" };
     if (!link || !local || !this.current(caller, local, link)) return { ok: false, code: "unavailable" };
@@ -218,8 +224,8 @@ export class HubRoomPostAdapter implements AgentRoomPort {
       const authorized = () => requestHubRoomMatches(caller.requestScope,this.options.hubId,input.room) && this.current(caller, local, link) && (!proof || proof.current());
       const row = this.options.db.prepare("SELECT binding,value FROM hub_room_posts WHERE operation_id=?").get(id) as { binding:string; value: string } | undefined;
       if (row && row.binding !== this.options.binding) return {ok:false,code:"uncertain"};
-      const saved: Saved = row ? read(this.options, id, row.value) : { agent: caller.agent, local, room: input.room, text: input.text,...(direct?{direct:true as const}:{}),...(input.files?.length?{files:input.files}:{}), ...(input.receiptId ? {receiptId:input.receiptId} : {}) };
-      if (saved.agent !== caller.agent || saved.room !== input.room || saved.text !== input.text || saved.receiptId !== input.receiptId || !same(saved.files??[],input.files??[]) || !!saved.direct!==direct) return { ok: false, code: "conflict" };
+      const saved: Saved = row ? read(this.options, id, row.value) : { agent: caller.agent, local, room: input.room, text: input.text,...(direct?{direct:true as const}:{}),...(input.files?.length?direct?{files:input.files}:{roomFiles:input.files}:{}), ...(input.receiptId ? {receiptId:input.receiptId} : {}) };
+      if (saved.agent !== caller.agent || saved.room !== input.room || saved.text !== input.text || saved.receiptId !== input.receiptId || !same(savedFiles(saved)??[],input.files??[]) || !!saved.direct!==direct) return { ok: false, code: "conflict" };
       if (!same(saved.local, local)) return { ok: false, code: "stale" };
       if (saved.result) {
         if(saved.result.ok&&saved.result.mentionRefusals&&(!this.options.feedback||!this.options.feedback(saved.result.mentionRefusals,{...saved.local,agent:saved.agent},`post:${id}:${saved.result.messageId}`)))return {ok:false,code:"uncertain"};
@@ -235,14 +241,17 @@ export class HubRoomPostAdapter implements AgentRoomPort {
           try {
             if (!authorized()) return { ok: false, code: "stale" };
             if (!row && proof && !proof.fresh()) return expired();
-            if(!saved.attachments&&saved.files?.length){const prepared=await this.options.files!.prepare(caller.agent,saved.files);if(!authorized())return {ok:false,code:"stale"};saved.attachments=prepared.map(f=>f.ref);this.write(id,saved);}
-            if(saved.attachments?.length){
-              const prepared=await this.options.files!.prepare(caller.agent,saved.files!);
-              if(prepared.length!==saved.attachments.length||prepared.some((f,i)=>f.ref.sha256!==saved.attachments![i]!.sha256||f.ref.name!==saved.attachments![i]!.name||f.ref.size!==saved.attachments![i]!.size))return {ok:false,code:"conflict"};
-              for(const [i,file] of prepared.entries()){if(!authorized())return {ok:false,code:"stale"};await this.options.files!.send({ref:saved.attachments[i]!,bytes:file.bytes},c=>{if(!authorized())throw Error("Hub post source changed before file chunk");return link.putFile!(c);});}
+            const paths=savedFiles(saved);
+            if(paths?.length){
+              if(!savedRefs(saved)){const prepared=await this.options.files!.prepare(caller.agent,paths);if(!authorized())return {ok:false,code:"stale"};saved[saved.direct?"attachments":"roomAttachments"]=prepared.map(f=>f.ref);this.write(id,saved);}
+              const refs=savedRefs(saved)!,prepared=await this.options.files!.prepare(caller.agent,paths);
+              if(prepared.length!==refs.length||prepared.some((f,i)=>f.ref.sha256!==refs[i]!.sha256||f.ref.name!==refs[i]!.name||f.ref.size!==refs[i]!.size))return {ok:false,code:"conflict"};
+              try{for(const [i,file] of prepared.entries()){if(!authorized())return {ok:false,code:"stale"};await this.options.files!.send({ref:refs[i]!,bytes:file.bytes},c=>{if(!authorized())throw Error("Hub post source changed before file chunk");return link.putFile!(c);});}}
+              // The post itself follows its files, so on this operation's first try nothing can have been posted.
+              catch(error){if(row)throw error;return {ok:false,code:"unavailable",message:"Not sent: the files didn't reach the Hub. Try again."};}
               if(!authorized())return {ok:false,code:"stale"};
             }
-            const result = roomPostResultSchema.parse(await link.post({ exposureId: local.exposureId, room: saved.room, text: saved.text, idempotencyKey: id,...(saved.direct?{direct:true as const}:{}),...(saved.attachments?.length?{attachments:saved.attachments}:{}),
+            const result = roomPostResultSchema.parse(await link.post({ exposureId: local.exposureId, room: saved.room, text: saved.text, idempotencyKey: id,...(saved.direct?{direct:true as const}:{}),...(savedRefs(saved)?.length?{attachments:savedRefs(saved)}:{}),
               ...(saved.receiptId ? {onBehalfOf:{receiptId:saved.receiptId}} : {}) }));
             if(result.ok&&result.mentionRefusals&&!link.features.has(HUB_ROOM_MENTION_FEEDBACK_CAPABILITY))throw Error("Unnegotiated mention feedback");
             // A lost owner/link can hide a committed result; never claim that the post failed or retry with a new key.
@@ -255,7 +264,11 @@ export class HubRoomPostAdapter implements AgentRoomPort {
               if(result.mentionRefusals&&(!this.options.feedback||!this.options.feedback(result.mentionRefusals,{...frozen.local,agent:frozen.agent},`post:${id}:${result.messageId}`)))return {ok:false,code:"uncertain"};
             }
             return result;
-          } catch { return { ok: false, code: "uncertain" }; }
+          } catch (error) {
+            // A file AgEnD refuses is refused before anything is sent: say which one and why.
+            if(error instanceof HubFileRefusal&&!row)return {ok:false,code:"invalid",message:`Not sent: ${error.message}`};
+            return { ok: false, code: "uncertain" };
+          }
         })();
         this.pending.set(id, pending);
         const work = pending;

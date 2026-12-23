@@ -48,6 +48,8 @@ interface Delivery {
 }
 interface Member { id: string; subject: string; joined_sequence: number; owner_at_join: string | null }
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
+/** One file read tries at most this many refused askers before it gives up. */
+const MAX_REFUSED_CHECKS = 5;
 /** M-5127: a delivery the live link already took is sent again only when due: after as long as it had waited when last
  * sent, at least 30 s and at most 10 min (30 s, 30 s, 60 s, 2 min, 4 min … 10 min), not every 30 s until its expiry. */
 const RESEND_MIN_MS = 30_000, RESEND_MAX_MS = 10 * 60_000;
@@ -345,10 +347,14 @@ export class HubRoomAgents {
     // The read names a file, not a question, and several open questions may pass on the same one. Each is held to its own permission and
     // re-checked by its own id after that wait: one that came, went or was refused meanwhile never costs another its file.
     const asked = this.core.atomic(db => { const row = store.row(db, input.id); return row ? this.passing(db, row, link) : []; });
-    let refused: unknown;
+    // Each refusal costs a directory check and an audit record: the same people and agents are asked about once, and only so many in all.
+    const denied = new Set<string>(); let refused: unknown;
     for (const d of asked) {
+      const who = JSON.stringify([d.exposure_id, d.source_exposure_id, d.on_behalf, d.asker]);
+      if (denied.has(who)) continue;
+      if (denied.size >= MAX_REFUSED_CHECKS) break;
       try {
-        const permit = await this.permission(d, link);
+        const permit = await this.permission(d, link).catch(error => { denied.add(who); throw error; });
         if (!link.current()) throw new HubProtocolError("stale");
         return this.core.atomic((db, tx) => {
           const row = store.row(db, input.id);

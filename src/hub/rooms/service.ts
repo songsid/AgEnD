@@ -33,6 +33,7 @@ import { personKeyString } from "../identity.js";
 import { teamInScope, teamVisibility } from "../teams/store.js";
 import { HubCore, listCheckpoint, personFromString, type HubOperationPermit } from "../http/core.js";
 import { uuid, plain, validated, HubProtocolError } from "../validation.js";
+import { HUB_ROOM_POST_FILES_CAPABILITY } from "../room-post-files-model.js";
 import { HUB_ROOM_POST_CAPABILITY, roomListSchema, roomPostSchema, roomMembersSchema, peopleSearchSchema } from "../protocol.js";
 import type { HubLinkContext } from "../server.js";
 import { RoomAutomation } from "./automation.js";
@@ -675,7 +676,7 @@ export class HubGroupRooms {
   }
   async agentPost(input: unknown, link: HubLinkContext): Promise<HubRoomPostResult> {
     const body = validated(roomPostSchema, input), { source, fence } = await this.agentSource(body.exposureId, link);
-    if(body.direct||body.attachments)throw new HubProtocolError("incompatible");
+    if(body.direct||body.attachments&&(!link.features.has(HUB_ROOM_POST_FILES_CAPABILITY)||!this.core.deps.attachments))throw new HubProtocolError("incompatible");
     if(body.mentionFeedback&&!link.features.has(HUB_ROOM_MENTION_FEEDBACK_CAPABILITY))throw new HubProtocolError("incompatible");
     const {mentionFeedback:_feedback,...operation}=body;
     const digest = createHash("sha256").update(JSON.stringify(operation)).digest("hex"); let added = false, paced = false; let refusedEffects: string | undefined;
@@ -708,6 +709,8 @@ export class HubGroupRooms {
       const ownerMember = body.onBehalfOf ? db.prepare("SELECT id FROM hub_room_members WHERE room_id=? AND kind='person' AND subject=?").get(room.id, source.owner) as { id: string } | undefined : undefined;
       const post = this.insert(db, tx, room.id, { kind: body.onBehalfOf ? "person" : "agent", id: body.onBehalfOf ? ownerMember?.id ?? membership.id : source.id,
         subject: source.owner, name: body.onBehalfOf ? `${humanName} via ${source.display_name}` : source.display_name }, body.text);
+      // #5845: the files bind in the post's own transaction; one that is refused undoes the post.
+      if (body.attachments) this.core.deps.attachments!.bindAnswer(db, body.attachments, post.id, room.id, link.fleetId);
       db.prepare("INSERT INTO hub_room_agent_operations VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)").run(source.id, body.idempotencyKey, digest, body.room, room.id, post.id, source.owner, source.fleet_id, post.created_at,
         membership.id, body.onBehalfOf?.receiptId ?? null, humanName, body.onBehalfOf ? source.display_name : null);
       if (body.onBehalfOf) this.automation.onBehalf(db, post, source.owner, body.onBehalfOf.receiptId, source.id); else this.automation.proactive(db, post);

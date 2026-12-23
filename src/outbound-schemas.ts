@@ -773,7 +773,7 @@ export const HubRoomPostArgs = z.strictObject({
   room: HubRoomSelector.describe("Room UUID or exact unique name from hub_room_list."),
   text: z.string().refine(value => Buffer.byteLength(value, "utf8") <= 128 * 1024)
     .describe("Message text; empty only with files. Group rooms: 64 KiB; one-to-one: 128 KiB."),
-  files:z.array(z.string().min(1)).max(10).optional().describe("One-to-one file paths."),
+  files:z.array(z.string().min(1)).max(10).optional().describe("File paths, at most 10: 20 MB each, 50 MB in all."),
   receipt_id: z.string().regex(/^hmsg-[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/).optional()
     .describe("Group posts for your Fleet admin: their full delivered hmsg receipt for this instruction. Fleet checks current authority; never invent or use unrelated receipts."),
 });

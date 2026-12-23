@@ -22,11 +22,12 @@ import { hubLinkCapabilities } from "../../src/hub/compose/server.js";
 import { memberLinkCapabilities } from "../../src/hub/compose/member.js";
 import { HubMemberFiles } from "../../src/hub/member/attachments.js";
 import { HubRoomAskAdapter, migrateRoomAsks, type RoomAskLink } from "../../src/hub/member/room-ask.js";
+import { HubRoomPostAdapter, type RoomPostLink } from "../../src/hub/member/room-post.js";
 import type { HubRepresentativeDelivery } from "../../src/hub/representative.js";
 import type { HubDirectory, HubTx, PersonKey } from "../../src/hub/types.js";
 
 export const sha256 = (b: string | Buffer) => createHash("sha256").update(b).digest("hex");
-export async function roomLinkWorld(opts: { ports: { next(): Promise<number>; close(): Promise<void> }; root: string; stateDir: string; inboxDir: string; agent: string; deliver(input: HubRepresentativeDelivery): Promise<boolean> }) {
+export async function roomLinkWorld(opts: { ports: { next(): Promise<number>; close(): Promise<void> }; root: string; stateDir: string; inboxDir: string; agent: string; without?: { hub?: string; fleet?: string }; deliver(input: HubRepresentativeDelivery): Promise<boolean> }) {
   const { root } = opts, cleanup: (() => Promise<void> | void)[] = [];
   const close = async () => { for (const dispose of cleanup.splice(0).reverse()) await dispose(); };
   const hubHome = join(root, "hub-home"), memberHome = join(root, "member-home");
@@ -42,11 +43,13 @@ export async function roomLinkWorld(opts: { ports: { next(): Promise<number>; cl
   const sql = (tx: HubTx) => { const d = live.get(tx); if (!d) throw new Error("tx is not running"); return d; };
   const reads: string[] = [];
   const audit = { append(_tx: HubTx, r: { action: string; reasonCode?: string }) { if (r.action === "file.transfer") reads.push(r.reasonCode ?? ""); }, async read() { return []; }, async readContent(): Promise<never> { throw new Error("n/a"); } };
-  const content = { put(tx: HubTx, p: { question?: string; answer?: string }) { sql(tx); const ref = randomBytes(16).toString("hex"); contents.set(ref, p); return ref; }, get: (ref: string) => contents.get(ref) };
+  const content = { put(tx: HubTx, p: { question?: string; answer?: string }) { sql(tx); const ref = randomBytes(16).toString("hex"); contents.set(ref, p); return ref; }, get: (ref: string) => contents.get(ref),
+    removeMessage(tx: HubTx, _messageId: string, refs: readonly string[]) { sql(tx); for (const ref of refs) contents.delete(ref); },
+    redactRoomContext(tx: HubTx, ref: string, question: string) { sql(tx); contents.set(ref, { ...contents.get(ref), question }); } };
   let floor = 0, enabled = true, server!: HubServer; cleanup.push(() => { enabled = false; });
   const store = new HubTransportStore(db, { floor: { read: () => floor, raise: n => { floor = n; } }, appendAudit: () => {} }); store.initialize();
   const people = new Map<string, PersonKey>();
-  for (const login of ["admin", "olivia", "alex", "bea"]) people.set(login, { realm: "corp", objectId: randomUUID() });
+  for (const login of ["admin", "olivia", "alex", "bea", "carol"]) people.set(login, { realm: "corp", objectId: randomUUID() });
   const person = (login: string) => ({ key: people.get(login)!, login, dn: "private", displayName: login, groups: [] });
   const directory: HubDirectory = { realm: "corp",
     async signIn(login, password) { return people.has(login) && password === `pw-${login}` ? { ok: true, person: person(login) } : { ok: false, reason: "invalid-credentials" }; },
@@ -59,7 +62,7 @@ export async function roomLinkWorld(opts: { ports: { next(): Promise<number>; cl
     config: Object.freeze({ hubId: identity.hubId, name: "Team Hub", memberOrigin, webOrigin, administrator: people.get("admin")! }),
     issuer: { keyId: identity.issuerKeyId, sign: e => signAsker(e, issuerKey) } };
   const http = createHubHttp(deps, sql); cleanup.push(() => http.close());
-  server = new HubServer({ home: hubHome, hubId: identity.hubId, memberOrigin, listen: { host: "127.0.0.1", port }, pairing, capabilities: hubLinkCapabilities({ features: ["room-ask-v1", "room-post-v1"] }),
+  server = new HubServer({ home: hubHome, hubId: identity.hubId, memberOrigin, listen: { host: "127.0.0.1", port }, pairing, capabilities: hubLinkCapabilities({ features: ["room-ask-v1", "room-post-v1"] }).filter(c => c !== opts.without?.hub),
     current: () => enabled, hold: () => {}, receive: (frame, link) => http.receive(frame, link), connected: link => http.memberConnected?.(link), ready: link => http.memberReady?.(link) });
   cleanup.push(() => server.close()); await server.start();
   const web = createServer((req, res) => { if (!http.handle(req, res)) { res.writeHead(404); res.end(); } });
@@ -72,11 +75,12 @@ export async function roomLinkWorld(opts: { ports: { next(): Promise<number>; cl
       const res = await fetch(`${base}${path}`, { method, headers: { Origin: webOrigin, Cookie: cookie, "X-AgEnD-Hub-CSRF": csrf,
         ...(file ? { "Content-Type": "application/octet-stream", "X-File-Name": encodeURIComponent(file.name) } : body ? { "Content-Type": "application/json" } : {}) },
         body: file ? new Uint8Array(file.bytes) : body ? JSON.stringify(body) : undefined });
+      if (method === "GET" && /\/files\//.test(path)) return { status: res.status, type: res.headers.get("content-type"), disposition: res.headers.get("content-disposition"), bytes: Buffer.from(await res.arrayBuffer()) };
       const json = await res.json(); if (res.status !== 200) throw new Error(`${method} ${path}: ${res.status} ${JSON.stringify(json)}`);
       return json;
     };
   };
-  const admin = await browser("admin"), olivia = await browser("olivia"), alex = await browser("alex"), bea = await browser("bea");
+  const admin = await browser("admin"), olivia = await browser("olivia"), alex = await browser("alex"), bea = await browser("bea"), carol = await browser("carol");
   const offer = await admin("POST", "/hub/v1/admin/pairings", { login: "olivia" });
   const pending = await beginHubPairing({ home: memberHome, memberOrigin, code: offer.code, current: () => enabled });
   await olivia("POST", `/hub/v1/pairings/${pending.pairingId}/confirm`, { fingerprint: pending.fingerprint });
@@ -84,20 +88,30 @@ export async function roomLinkWorld(opts: { ports: { next(): Promise<number>; cl
   await claimHubPairing({ home: memberHome, hubId: identity.hubId, approvedFingerprint: pending.fingerprint, expectedProfileDigest: null, current: () => enabled });
 
   const exposureId = randomUUID(), asks = new Database(":memory:"); cleanup.push(() => { asks.close(); }); migrateRoomAsks(asks);
+  const files = new HubMemberFiles({ stateDir: opts.stateDir, inboxDir: () => opts.inboxDir, scratchDir: () => join(root, "scratch") });
   const adapter = new HubRoomAskAdapter({ db: asks, bindingKey: "scratch-binding", encryptionKey: randomBytes(32), current: () => enabled, locale: "en",
     localExposure: id => id === exposureId ? { agent: opts.agent, consentId: "scratch-consent", revision: 1, token: "life-1" } : null,
-    files: new HubMemberFiles({ stateDir: opts.stateDir, inboxDir: () => opts.inboxDir, scratchDir: () => join(root, "scratch") }), deliver: opts.deliver });
+    files, deliver: opts.deliver });
   cleanup.push(() => adapter.close());
-  let source: RoomAskLink | null = null, features: ReadonlySet<string> = new Set();
+  const postDb = new Database(":memory:"); cleanup.push(() => { postDb.close(); });
+  const posts = new HubRoomPostAdapter({ db: postDb, binding: "scratch-binding", encryptionKey: randomBytes(32), current: () => enabled, files,
+    local: agent => agent === opts.agent ? { exposureId, revision: 1, consentId: "scratch-consent", token: "life-1" } : null });
+  let source: RoomAskLink | null = null, postLink: RoomPostLink | null = null, features: ReadonlySet<string> = new Set();
   const member = new HubMemberClient({ home: memberHome, hubId: identity.hubId, memberOrigin, current: () => enabled, hold: () => {}, random: () => 0,
-    capabilities: memberLinkCapabilities({ updates: true, askerIdentity: false, roomAsk: true, roomPost: true }),
+    capabilities: memberLinkCapabilities({ updates: true, askerIdentity: false, roomAsk: true, roomPost: true }).filter(c => c !== opts.without?.fleet),
     reconcile: async l => {
       features = l.features;
       source = { features: l.features, linkEpoch: l.linkEpoch, current: () => l.current(),
         sendAnswer: payload => l.send({ v: 1, type: "room.answer", requestId: randomUUID(), linkEpoch: l.linkEpoch, payload }),
         fetchFile: async (id, offset) => { const r = await l.exchange({ v: 1, type: "attachment.get", requestId: randomUUID(), linkEpoch: l.linkEpoch, payload: { id, offset } }, "attachment.chunk");
           if (r.type !== "attachment.chunk") throw new Error("not a chunk"); return r.payload; } };
+      const putFile: NonNullable<RoomPostLink["putFile"]> = async chunk => { await l.exchange({ v: 1, type: "attachment.put", requestId: randomUUID(), linkEpoch: l.linkEpoch, payload: chunk }, "attachment.ack"); };
+      source.putFile = putFile;
       adapter.connected(source);
+      postLink = { features: l.features, current: () => l.current(), putFile,
+        list: async id => ((await l.exchange({ v: 1, type: "room.list", requestId: randomUUID(), linkEpoch: l.linkEpoch, payload: { exposureId: id } }, "room.list-result")) as { payload: Awaited<ReturnType<RoomPostLink["list"]>> }).payload,
+        post: async payload => ((await l.exchange({ v: 1, type: "room.post", requestId: randomUUID(), linkEpoch: l.linkEpoch, payload }, "room.post-result")) as { payload: Awaited<ReturnType<RoomPostLink["post"]>> }).payload };
+      posts.connected(postLink);
       await l.send({ v: 1, type: "exposure.snapshot", requestId: randomUUID(), linkEpoch: l.linkEpoch, payload: { revision: 1, exposures: [{ id: exposureId, fleetId: l.profile.fleetId, owner: people.get("olivia")!,
         displayName: "Notes", revision: 1, state: "published", dataViewId: "agent", allowedTools: [], policyDigest: "b".repeat(64) }] } });
       await l.exchange({ v: 1, type: "reconcile", requestId: randomUUID(), linkEpoch: l.linkEpoch, payload: { afterReceiptSequence: 0, messages: [] } }, "reconcile");
@@ -113,6 +127,6 @@ export async function roomLinkWorld(opts: { ports: { next(): Promise<number>; cl
   const upload = async (who: Browser, name: string, bytes: Buffer) => (await who("POST", `/hub/v1/rooms/${roomId}/files`, undefined, { name, bytes })).file.id as string;
   const post = async (who: Browser, text: string, more: { files?: string[]; replyTo?: string; ask?: boolean } = {}) => (await who("POST", `/hub/v1/rooms/${roomId}/messages`,
     { text, files: more.files ?? [], mentions: more.ask ? [exposureId] : [], idempotencyKey: randomUUID(), ...(more.replyTo ? { replyTo: more.replyTo } : {}) })).id as string;
-  const messages = async () => (await alex("GET", `/hub/v1/rooms/${roomId}/messages`)).messages as { id: string; text: string; author: { kind: string } }[];
-  return { adapter, alex, bea, close, features: () => features, messages, post, reads, roomId, upload };
+  const messages = async () => (await alex("GET", `/hub/v1/rooms/${roomId}/messages`)).messages as { id: string; text: string; author: { kind: string; name: string }; removed?: boolean; files?: { id: string; name: string; mime: string; size: number; url: string }[] }[];
+  return { adapter, posts, postLink: () => postLink!, exposureId, olivia, carol, alex, bea, close, features: () => features, messages, post, reads, roomId, upload };
 }
