@@ -28,6 +28,8 @@ export interface ParkedNoticeRow {
   messageId: string;
   /** Failed retire attempts so far (only on a row being retired). */
   attempts?: number;
+  /** Why it goes: what it reported is confirmed over (resolve's `recovered`). Not set after a restart, or when nobody said. */
+  recovered?: true;
 }
 
 export interface ParkedNoticeDeps {
@@ -38,8 +40,8 @@ export interface ParkedNoticeDeps {
   post(instanceName: string, place: ParkedNoticePlace, text: string): Promise<Omit<ParkedNoticeRow, "instanceName" | "place"> | null>;
   /** The adapter that posted a row (by its world id); undefined when that world is gone. */
   adapterFor(adapterId: string): Pick<ChannelAdapter, "editMessage" | "deleteMessage"> | undefined;
-  /** The text a notice is edited to when its adapter cannot delete it. */
-  resolvedText(): string;
+  /** The text a notice is edited to when its adapter cannot delete it; null: it is not edited (the delete is tried again). */
+  resolvedText(row: ParkedNoticeRow): string | null;
   /** `text` as an edit of `row` sends it: place tokens rendered for its world (an edit carries no link entities). */
   render(row: ParkedNoticeRow, text: string): string;
   /** What the log calls these notices. Default "Parked-dialog". */
@@ -144,13 +146,14 @@ export class ParkedNotices {
   }
 
   /** The dialog is resolved (gone, answered) or the instance stopped/restarted: take its notices back. */
-  resolve(instanceName: string): Promise<void> {
+  resolve(instanceName: string, opts: { recovered?: boolean } = {}): Promise<void> {
     const places: ParkedNoticePlace[] = ["topic", "general"];
     return Promise.all(places.map(place => this.serial(keyOf(instanceName, place), async () => {
       const key = keyOf(instanceName, place);
       const row = this.live.get(key);
       if (!row) return;
       this.live.delete(key);
+      if (opts.recovered) row.recovered = true;
       await this.retire(row);
     }))).then(() => undefined);
   }
@@ -221,9 +224,10 @@ export class ParkedNotices {
           done = true;
         } catch (err) { lastErr = err; }
       }
-      if (!done) {
+      const text = done ? null : this.deps.resolvedText(row);
+      if (text !== null) {
         try {
-          await adapter.editMessage(row.chatId, row.messageId, this.deps.resolvedText(), row.threadId);
+          await adapter.editMessage(row.chatId, row.messageId, text, row.threadId);
           done = true;
         } catch (err) { lastErr = err; }
       }

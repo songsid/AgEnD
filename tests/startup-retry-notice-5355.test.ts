@@ -113,6 +113,34 @@ describe("M-5355: the notice in General follows the retries", () => {
     await vi.waitFor(() => expect(c.texts()).toEqual([t("fleet.startup_retry_resolved")]), soon);
   });
 
+  it("the last retry fails and the platform refuses the delete: nothing says it was resolved", async () => {
+    const c = chat(), { fm, failAll, retry } = fleet(c);
+    await failAll("a", "b");
+    await vi.waitFor(() => expect(c.texts()).toHaveLength(1), soon);
+    c.fail.delete = true;
+    await retry("b", true);                                           // one started, the other never does: still not resolved
+    await vi.waitFor(() => expect(c.texts()).toEqual([scheduled("a")]), soon);
+    await retry("a", false); await retry("a", false); await retry("a", false);
+    await vi.waitFor(() => expect(c.adapter.deleteMessage).toHaveBeenCalled(), soon);
+    await vi.waitFor(() => expect(ledger()).toMatchObject([{ attempts: 1 }]), soon);   // the delete is tried again later
+    expect(c.texts()).toEqual([scheduled("a"), t("fleet.startup_retry_gave_up", 1, "a")]);
+    expect(c.texts().join()).not.toContain(t("fleet.startup_retry_resolved"));
+    expect(fm.daemons.has("a")).toBe(false);
+  });
+
+  it("stopped by a person, or left by the previous run: not said to be resolved either", async () => {
+    const c = chat(), first = fleet(c);
+    await first.failAll("a");
+    await vi.waitFor(() => expect(c.texts()).toHaveLength(1), soon);
+    c.fail.delete = true;
+    first.fm.cancelStartupRetry("a");
+    await vi.waitFor(() => expect(ledger()).toMatchObject([{ attempts: 1 }]), soon);
+    expect(c.texts()).toEqual([scheduled("a")]);
+    await close(first.fm); fleets.length = 0;
+    await fleet(c).fm.startupRetryStore.sweep();
+    expect(c.texts()).toEqual([scheduled("a")]); expect(c.adapter.editMessage).not.toHaveBeenCalled();
+  });
+
   it("a retry that fails again keeps its agent in the notice", async () => {
     const c = chat(), { fm, failAll, retry } = fleet(c);
     await failAll("a", "b");
@@ -175,6 +203,9 @@ describe("M-5355: a web-only fleet's Notices", () => {
     await vi.waitFor(() => expect(items()).toEqual([]), soon);
     const told = fm.sse.mock.calls.filter((x: any[]) => x[0] === "notice").map((x: any[]) => x[1]);
     expect(told).toMatchObject([{ notice: { id: 1 }, unread: 1 }, { notice: { id: 1, text: scheduled("b") }, changed: true }, { removed: 1, unread: 0 }]);
+    // Each says which change it is, one after the other; the last is what a poll and the list name now.
+    const revs = told.map((x: any) => x.rev); expect(revs).toEqual([revs[0], revs[0] + 1, revs[0] + 2]);
+    expect([fm.getUiStatus().notices_rev, fm.webNoticesFeed().view().rev]).toEqual([revs[2], revs[2]]);
   });
 
   it("the store: ids are not reused after a removal, and it is gone after a restart too", () => {
@@ -183,22 +214,71 @@ describe("M-5355: a web-only fleet's Notices", () => {
     store.add({ kind: "fleet", text: "one" }); store.add({ kind: "fleet", text: "two" });
     expect(store.remove(2)).toBe(true); expect(store.remove(2)).toBe(false); expect(store.reword(2, "x")).toBeNull();
     const again = new WebNotices(path, log);
-    expect(again.view()).toMatchObject({ items: [{ id: 1, text: "one" }], last: 2 });
+    expect(again.view()).toMatchObject({ items: [{ id: 1, text: "one" }] });
     expect(again.add({ kind: "fleet", text: "three" }).id).toBe(3);
   });
 
-  it("the page: a removed notice stays away, whatever an older list read says; a page that missed the event drops it at the next read", async () => {
-    const S: any = await import("../src/ui/shared/app-store.js" as string);
-    const n = (id: number, text = `n${id}`) => ({ id, at: 1, kind: "fleet", text });
-    const start = S.mergeNoticeList(null, { enabled: true, items: [n(2), n(1)], seen: 0, last: 2 });
-    const reworded = S.addNotice(start, n(2, "less"), { notice: n(2, "less"), changed: true });
-    expect(reworded.items.map((x: any) => x.text)).toEqual(["less", "n1"]);
-    expect(S.addNotice(start, n(9), { notice: n(9), changed: true })).toBe(start);
-    const removed = S.addNotice(reworded, undefined, { removed: 2 });
-    expect([removed.items.map((x: any) => x.id), removed.unread]).toEqual([[1], 1]);
-    expect(S.mergeNoticeList(removed, { enabled: true, items: [n(2), n(1)], seen: 0, last: 2 }).items.map((x: any) => x.id)).toEqual([1]);
-    expect(S.mergeNoticeList(start, { enabled: true, items: [n(1)], seen: 0, last: 2 }).items.map((x: any) => x.id)).toEqual([1]);
-    expect(S.mergeNoticeList(start, { enabled: true, items: [], seen: 0, last: 1 }).items.map((x: any) => x.id)).toEqual([2]);
+  it("the store: every change moves the change number on, also over a restart, a clock set back and a write that failed", () => {
+    const path = join(dir, WEB_NOTICES_FILE), log = { warn: vi.fn() };
+    let at = 1_000_000;
+    const store = new WebNotices(path, log, () => at), seen = [store.revision()];
+    const step = (work: () => unknown) => { work(); seen.push(store.revision()); };
+    step(() => store.add({ kind: "fleet", text: "one" })); step(() => store.addDurable({ kind: "fleet", text: "two" }));
+    step(() => store.reword(1, "less")); step(() => store.remove(2));
+    expect(seen).toEqual([1_000_000, 1_000_001, 1_000_002, 1_000_003, 1_000_004]);
+    store.remove(2); store.reword(2, "x"); store.markSeen(1); expect(store.revision()).toBe(1_000_004);   // nothing changed
+    at = 5; expect(new WebNotices(path, log, () => at).revision()).toBeGreaterThan(1_000_004);
+    rmSync(path); at = 2_000_000; expect(new WebNotices(path, log, () => at).revision()).toBeGreaterThan(1_000_004);
+  });
+
+  const n = (id: number, text = `n${id}`) => ({ id, at: 1, kind: "fleet", text });
+  const texts = (page: any) => page.items.map((x: any) => x.text);
+  const page = (): Promise<any> => import("../src/ui/shared/app-store.js" as string);
+  const list = (rev: number, ...items: unknown[]) => ({ enabled: true, items, seen: 0, rev });
+
+  it("the page: a change that arrives during a list read is kept, whatever the older list says", async () => {
+    const S = await page(), start = S.mergeNoticeList(null, list(10, n(2, "A, B"), n(1)));
+    // Prism on #5819: the read was taken at 10; meanwhile the notice is reworded (11), and one more comes (12).
+    let cur = S.addNotice(start, n(2, "B"), { notice: n(2, "B"), changed: true, rev: 11 });
+    cur = S.addNotice(cur, n(3), { notice: n(3), rev: 12 });
+    cur = S.mergeNoticeList(cur, list(10, n(2, "A, B"), n(1)));
+    expect([texts(cur), cur.rev]).toEqual([["n3", "B", "n1"], 12]);
+    // Taken back (13): neither that list nor an event sent before brings it back; the next list agrees.
+    cur = S.addNotice(cur, undefined, { removed: 2, rev: 13 });
+    expect([texts(cur), cur.unread, cur.rev]).toEqual([["n3", "n1"], 2, 13]);
+    expect(texts(S.mergeNoticeList(cur, list(12, n(3), n(2, "B"), n(1))))).toEqual(["n3", "n1"]);
+    expect(S.addNotice(cur, n(2, "B"), { notice: n(2, "B"), changed: true, rev: 11 })).toBe(cur);
+    expect(texts(S.mergeNoticeList(cur, list(13, n(3), n(1))))).toEqual(["n3", "n1"]);
+    // A newer list wins over what the page has; an older one than the page's last changes nothing.
+    const newer = S.mergeNoticeList(cur, list(15, n(3, "again"))); expect([texts(newer), newer.rev]).toEqual([["again"], 15]);
+    expect(texts(S.mergeNoticeList(newer, list(14, n(3), n(1))))).toEqual(["again"]);
+  });
+
+  it("the page: an event it missed leaves it behind, so the next status asks for the list", async () => {
+    const S = await page(), start = S.mergeNoticeList(null, list(10, n(1)));
+    const next = S.addNotice(start, n(3), { notice: n(3), rev: 12 });    // 11 never came
+    expect([S.noticesCatchUp({ notices: next, noticesNewest: 3, noticesRev: 12 }), S.noticesCatchUp({ notices: start, noticesNewest: 1, noticesRev: 10 })]).toEqual([12, 0]);
+  });
+
+  it("a page that only polls (no events, no reconnect) sees the notice reworded and taken back", async () => {
+    const S = await page(), { fm, failAll, retry } = fleet(null, "discord", false);
+    const store = S.createStore({ notices: null, noticesNewest: null, noticesRev: null });
+    let reads = 0;
+    const sync = S.createNoticesSync({ store, fetchList: async () => { reads++; return { enabled: true, ...JSON.parse(JSON.stringify(fm.webNoticesFeed().view())) }; } });
+    /** One poll: the status frame's numbers, as app.js hands them on. */
+    const poll = async () => { const d = fm.getUiStatus(); store.set({ noticesNewest: d.notices_newest, noticesRev: d.notices_rev }); sync.recheck(); await new Promise(r => setTimeout(r, 5)); };
+    sync.start(); await poll(); expect(texts(store.get().notices)).toEqual([]);
+    const shows = (...want: string[]) => vi.waitFor(async () => { await poll(); expect(texts(store.get().notices)).toEqual(want); }, soon);
+    await failAll("a", "b"); await shows(scheduled("a", "b"));
+    await retry("a", true); await shows(scheduled("b"));
+    await retry("b", true); await shows();
+    const settled = reads; await poll(); await poll(); expect(reads).toBe(settled);      // nothing new: nothing is read again
+  });
+
+  it("the status frame's change number reaches the page's store", async () => {
+    const S = await page();
+    S.applyStatus({ instances: [], notices_newest: 7, notices_rev: 42 }); expect(S.appStore.get().noticesRev).toBe(42);
+    S.applyStatus({ instances: [] }); expect(S.appStore.get().noticesRev).toBeNull();
   });
 });
 

@@ -24,7 +24,7 @@ export interface StartupRetryNoticesDeps {
 }
 
 export class StartupRetryNotices {
-  private readonly live = new Map<string, { names: string[]; facts: StartupRetryNoticeFacts; timer?: NodeJS.Timeout }>();
+  private readonly live = new Map<string, { names: string[]; facts: StartupRetryNoticeFacts; allStarted: boolean; timer?: NodeJS.Timeout }>();
   private posted = 0;
 
   constructor(private readonly deps: StartupRetryNoticesDeps) {}
@@ -32,15 +32,16 @@ export class StartupRetryNotices {
   post(names: readonly string[], facts: StartupRetryNoticeFacts): void {
     if (!names.length) return;
     const key = `startup-retry-${++this.posted}`;
-    this.live.set(key, { names: [...names], facts });
+    this.live.set(key, { names: [...names], facts, allStarted: true });
     this.write(key);
   }
 
-  /** No automatic retry is coming for `name` any more: every notice that names it changes shortly. */
-  settle(name: string): void {
+  /** No automatic retry is coming for `name` any more (`started`: because it runs now): every notice that names it changes shortly. */
+  settle(name: string, started: boolean): void {
     for (const [key, notice] of this.live) {
       if (!notice.names.includes(name)) continue;
       notice.names = notice.names.filter(other => other !== name);
+      if (!started) notice.allStarted = false;
       if (notice.timer) continue;
       notice.timer = setTimeout(() => { delete notice.timer; this.write(key); }, this.deps.coalesceMs);
       notice.timer.unref?.();
@@ -59,7 +60,7 @@ export class StartupRetryNotices {
     if (!notice.names.length) this.live.delete(key);
     const step = notice.names.length
       ? this.deps.store().show(key, "general", this.deps.text(notice.names, notice.facts))
-      : this.deps.store().resolve(key);
+      : this.deps.store().resolve(key, { recovered: notice.allStarted });   // "resolved" is said only when it is so
     void step.catch(err => this.deps.warn(err, "Startup-retry notice could not be updated"));
   }
 }

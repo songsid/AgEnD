@@ -4469,7 +4469,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const text = t(`hub_fleet_update.${n.state}`, n.hubName, n.requestedBy, n.version, n.currentVersion ?? "");
     const prior = store.view().items.some(i => i.hubUpdate?.requestId === n.requestId && i.hubUpdate.state === n.state);
     const notice = store.addDurable({ kind: "update", text, hubUpdate: n }); if (!notice) return false;
-    this.emitSseEvent("notice", { notice, unread: store.unread() });
+    this.emitSseEvent("notice", { notice, unread: store.unread(), rev: store.revision() });
     if (!prior && !this.webOnlyPromptPlace()) void this.postHubUpdateChat(n, text).catch(() => this.logger.warn("Hub update owner chat notice could not be posted"));
     return true;
   }
@@ -7130,7 +7130,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // And on a chat fleet always the shared web Notices — persisted, shown to every admin of the dashboard: a chat send reports a
     // dispatch, not a delivery, and may fail afterwards or never reach an admin of another connection.
     const store = this.webNoticeStore(), note = store?.add({ kind: "fleet", text: stripPlaceRefs(text) });
-    if (note && store) this.emitSseEvent("notice", { notice: note, unread: store.unread() });
+    if (note && store) this.emitSseEvent("notice", { notice: note, unread: store.unread(), rev: store.revision() });
     else this.logger.warn({ id }, "A security Notice could not be announced on the dashboard");
   }
   /** Who an authenticator action is named after in its Notice. */
@@ -15917,7 +15917,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private settleStartupRetryNotice(name: string): void {
     if (this.shuttingDown || this.startupRetries.has(name) || this.startupRetriesRunning.has(name)) return;
     if (this.startupRetryNotices.get("gave_up")?.names.includes(name)) return;
-    this.startupRetryLive?.settle(name);
+    this.startupRetryLive?.settle(name, this.daemons.has(name));
   }
 
   private readonly startupRetryLive = new StartupRetryNotices({
@@ -15939,7 +15939,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       logger: this.logger, label: "Startup-retry",
       post: (_key, _place, text) => this.postStartupRetryNotice(text),
       adapterFor: id => id === WEB_NOTICE_PLACE ? this.webNoticePlace() : this.noticeAdapter(id),
-      resolvedText: () => t("fleet.startup_retry_resolved"),
+      resolvedText: row => row.recovered ? t("fleet.startup_retry_resolved") : null,   // given up, stopped or left by the last run: never "resolved"
       render: (row, text) => row.adapterId === WEB_NOTICE_PLACE ? stripPlaceRefs(text) : this.renderPlaces(row.adapterId, text).text,
     });
   }
@@ -15950,7 +15950,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       const store = this.webNoticeStore();
       if (!store) return null;
       const notice = store.add({ kind: "fleet", text: stripPlaceRefs(text) });
-      this.emitSseEvent("notice", { notice, unread: store.unread() });
+      this.emitSseEvent("notice", { notice, unread: store.unread(), rev: store.revision() });
       return { adapterId: WEB_NOTICE_PLACE, chatId: "notices", messageId: String(notice.id) };
     }
     const general = Object.values(this.fleetConfig?.instances ?? {}).find(config => config.general_topic === true);
@@ -15966,7 +15966,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const change = (data: (store: WebNotices) => object | null) => {
       const store = this.webNoticeStore();
       const event = store && data(store);
-      if (event) this.emitSseEvent("notice", { ...event, unread: store!.unread() });
+      if (event) this.emitSseEvent("notice", { ...event, unread: store!.unread(), rev: store!.revision() });
     };
     return {
       editMessage: async (_chat, id, text) => change(store => { const notice = store.reword(Number(id), text); return notice && { notice, changed: true }; }),
@@ -26245,7 +26245,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (!store) return false;
     const known = instance !== undefined && Object.hasOwn(this.fleetConfig?.instances ?? {}, instance) ? instance : undefined;
     const notice = store.add({ kind, text: stripPlaceRefs(text), ...(known ? { instance: known } : {}), ...(card ? { card } : {}) });
-    this.emitSseEvent("notice", { notice, unread: store.unread() });
+    this.emitSseEvent("notice", { notice, unread: store.unread(), rev: store.revision() });
     return true;
   }
 
@@ -26256,7 +26256,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const known = instance !== undefined && Object.hasOwn(this.fleetConfig?.instances ?? {}, instance) ? instance : undefined;
     const notice = store?.addDurable({ kind, text: stripPlaceRefs(text), ...(known ? { instance: known } : {}) }) ?? null;
     if (!notice) return false;
-    this.emitSseEvent("notice", { notice, unread: store!.unread() });
+    this.emitSseEvent("notice", { notice, unread: store!.unread(), rev: store!.revision() });
     return true;
   }
 
@@ -40953,7 +40953,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       // shown here rather than in chat). null when normal, unknown or advisory.
       host_memory: this.hostMemoryIndicator(),
       // #2910 D2: a web-only fleet's newest Notice — a polling page (no SSE `notice`) reads the list again when it moves.
-      ...(this.hasWebNotices() ? { notices_newest: this.webNoticeStore()?.newest() ?? 0 } : {}),
+      // M-5355: and its change number, for one reworded or taken back.
+      ...(this.hasWebNotices() ? { notices_newest: this.webNoticeStore()?.newest() ?? 0, notices_rev: this.webNoticeStore()?.revision() ?? 0 } : {}),
       // alpha.2 (M-2300, #2997 review): agents' requests changed — the owner's page reads GET /ui/agent-proposals again.
       // M-4326: every fleet — a chat fleet's web-verified admin decides agents' requests in Needs you too.
       agent_proposals_rev: this.agentProposalsRev,
