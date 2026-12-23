@@ -610,9 +610,11 @@ function HubPendingPairings({ client, onEnded }) {
           <code class="hub-fp-groups">${compareGroups(pairing.fingerprint)}</code>
           <small class="note">${pendingPairingExpiry(pairing.expiresAt)}</small>
         </div>
-        ${pairing.ownerConfirmed ? html`<span class="tag ok">${hw("confirmed")}</span>`
-          : html`<button type="button" class="btn btn-sm btn-primary" onClick=${() => confirmPendingPairing(pairing)}>${hw("confirmPairing")}</button>`}
-        ${stopButton(pairing)}
+        <div class="hub-pairing-buttons">
+          ${pairing.ownerConfirmed ? html`<span class="tag ok">${hw("confirmed")}</span>`
+            : html`<button type="button" class="btn btn-sm btn-primary" onClick=${() => confirmPendingPairing(pairing)}>${hw("confirmPairing")}</button>`}
+          ${stopButton(pairing)}
+        </div>
       </div>
     </article>`)}
     ${unused.map(pairing => html`<article class="card hub-pending-pairing" key=${pairing.id}>

@@ -21,7 +21,7 @@ const dynamic = `
   preview-shares/* admin/preview-shares/*
   admin/assistant/rooms/*/stop admin/enrolment-codes/*/revoke admin/fleet-updates/*/cancel admin/pairings/*/approve
   admin/fleets/*/revoke admin/exposures/*/freeze admin/rooms/* admin/rooms/*/join
-  security-notices/member-address/*/ack security-notices/directory/*/ack quick-pairing/*/stop pairings/*/cancel fleets/*/revoke
+  security-notices/member-address/*/ack security-notices/directory/*/ack quick-pairing/*/stop fleets/*/revoke
   notices/*/ack notices/*/review roles/notices/*/ack agent-messages/* grants/*/extend grants/*
   exposures/*/grant-subjects/search exposures/*/activity exposures/*/rooms exposures/*/sharing teams/*
   agent-requests/* agent-requests/*/accept agent-requests/*/decline invitations/*/accept invitations/*/decline
@@ -29,7 +29,7 @@ const dynamic = `
   rooms/*/invitations rooms/*/invitations/* rooms/* rooms/*/members rooms/*/members/* rooms/*/read
   rooms/*/office/state rooms/*/pins rooms/*/pins/* rooms/*/messages/* rooms/*/messages/*/reactions
   rooms/*/buttons rooms/*/messages rooms/*/files rooms/*/files/* rooms/*/files/*/inline
-  rooms/*/agents/*/picture/* rooms/*/agents/*/character/* pairings/*/confirm
+  rooms/*/agents/*/picture/* rooms/*/agents/*/character/* pairings/*/confirm pairings/*/cancel
 `.trim().split(/\s+/).map(name => ({ name, pattern: new RegExp("^" + name.replaceAll("*", "[^/]+") + "$") }));
 
 function routeName(path: string, method: string, v2: boolean): string {

@@ -517,6 +517,7 @@ describe("the Hub workspace's pages (S3b: the real client over /hub/v1/*)", () =
     it("Stop is beside Confirm; it asks first, and the pairing leaves the page", async () => {
       const w = await mounted({ pairings: [WAITING], unused: [] });
       expect((Array.from(w.cards()[0].querySelectorAll("button")) as any[]).map(b => b.textContent)).toEqual(["Confirm", "Stop"]);
+      expect((Array.from(w.cards()[0].querySelector(".hub-pairing-buttons").children) as any[]).map(b => b.textContent)).toEqual(["Confirm", "Stop"]);   // they wrap together
       await w.stop(false); expect(w.cancels()).toEqual([]); expect(w.cards()).toHaveLength(1);
       await w.stop(true); await until(() => w.cards().length === 0);
       expect(w.cancels()).toEqual(["/hub/v1/pairings/p1/cancel"]); expect(w.pg.root.querySelector(".hub-pairings")).toBeNull();
