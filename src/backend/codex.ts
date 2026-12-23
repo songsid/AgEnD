@@ -354,12 +354,6 @@ const CODEX_TRUST_CANCEL_FOOTER: Readonly<Record<string, RegExp>> = {
   "Back to Agent Command Center": /^\s*enter continue\s*·\s*esc back(?:\s*·\s*(?:ctrl\+|\^|⌃)c quit)?\s*$/i,
 };
 
-/** The folder or repository root this trust would cover is the home folder (or `/`): everything the person has. */
-function codexTrustsHome(state: CodexTrustPrompt): boolean {
-  const home = homedir().replace(/\/+$/, "");
-  return [state.folder, state.root].some(path => path !== null && ["", home].includes(path.replace(/\/+$/, "")));
-}
-
 /** Only the bottom, live Codex 0.156 folder-access screen can own stdin. */
 function codexTrustPromptState(pane: string): CodexTrustPrompt {
   const noPrompt: CodexTrustPrompt = { active: false, folder: null, root: null, rootNote: "absent", safeChoice: false, trustCursor: false };
@@ -382,13 +376,13 @@ function codexTrustPromptState(pane: string): CodexTrustPrompt {
   // The folder must be the first content row after the title. Do not let a
   // later repository-root path stand in for a missing folder path.
   const folderRow = noteRows.find(row => row.trim() !== "");
-  const folder = folderRow && /^\s{0,2}\//.test(folderRow) ? folderRow.trim() : null;
+  const folder = folderRow && /^\s{0,2}(?:\/|[A-Za-z]:[\\/])/.test(folderRow) ? folderRow.trim() : null;
   const hasRootNote = noteRows.some(row => /\bNote:|\brepository root\b|Trusting will apply/i.test(row));
   const rootLabel = noteRows.findIndex(row => /\brepository root:/i.test(row));
   const inlineRoot = rootLabel < 0 ? "" : noteRows[rootLabel].split(/\brepository root:/i)[1]?.trim() ?? "";
   const followingRoot = rootLabel < 0 ? "" : noteRows.slice(rootLabel + 1).find(row => row.trim() !== "")?.trim() ?? "";
   const candidateRoot = inlineRoot || followingRoot;
-  const root = candidateRoot.startsWith("/") ? candidateRoot : null;
+  const root = /^(?:\/|[A-Za-z]:[\\/])/.test(candidateRoot) ? candidateRoot : null;
   const rootNote = !hasRootNote ? "absent" : root ? "parsed" : "invalid";
   const choices = rows.slice(question + 1, last + 1).flatMap((row, offset) => {
     const match = row.match(/^\s*([›❯>]?)\s*(\d+)\.\s+(.+?)\s*$/);
@@ -1740,8 +1734,8 @@ export class CodexPaneDetectors {
       autoResolutionKey: "codex-folder-auto-trust",
       // One Enter per prompt (claimed, then checked): a prompt still up after it is held, never pressed again (#2896 review).
       verifyAfterKeys: true,
-      // M-5231 (decision e836a515): trust that covers the home folder (its repository root, or the folder itself) is a person's.
-      isActive: pane => { const state = codexTrustPromptState(pane); return state.trustCursor && !codexTrustsHome(state); },
+      // M-5362 (the user's decision, hmsg-07aa3ede): every agent's folder, the home folder and a repository root there included.
+      isActive: pane => codexTrustPromptState(pane).trustCursor,
       answerDetail: pane => ({ autoTrusted: true, ...this.trustPaneFields(pane) }),
     };
   }
@@ -2803,7 +2797,8 @@ export class CodexBackend extends CodexPaneDetectors implements CliBackend {
     const rootMatches = authorized !== null && (state.rootNote === "absent" ? authorized.root === authorized.cwd
       : state.rootNote === "parsed" && state.root === authorized.root);
     const authorizedMatch = state.active && state.safeChoice && authorized !== null && state.folder === authorized.cwd && rootMatches;
-    // hmsg-53600a2c: Trust is pressed whenever the cursor is on it; a hold is a layout, a row, or a press that did not take.
+    // hmsg-53600a2c, hmsg-07aa3ede: Trust is pressed whenever the cursor is on it; a hold is a layout, a row, or a press that did not
+    // take. A Windows computer's pane gives its own reason (CodexPaneDetectors.trustHoldReason).
     const reason = !state.active ? "a trust layout AgEnD never answers (Folder access options, or Do you trust the files…)"
       : !state.trustCursor ? "the cursor is not on Trust and continue, or the options are not the known ones"
       : "Trust was already pressed for this prompt and it is still up";

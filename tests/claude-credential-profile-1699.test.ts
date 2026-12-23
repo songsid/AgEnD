@@ -53,7 +53,7 @@ const credentialCommand = (b: ClaudeCodeBackend, config: any): string => {
 };
 
 describe("#1699 invariant 1: no profile keeps the existing credential command", () => {
-  const TODAY = (i: string) => `CMUX_CLAUDE_HOOKS_DISABLED=1 CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1 /usr/bin/claude --settings ${i}/claude-settings.json --mcp-config ${i}/mcp-config.json --dangerously-skip-permissions`;
+  const TODAY = (i: string) => `CMUX_CLAUDE_HOOKS_DISABLED=1 CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1 CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY=1 /usr/bin/claude --settings ${i}/claude-settings.json --mcp-config ${i}/mcp-config.json --dangerously-skip-permissions`;
 
   it("the launch command is today's, whether backend_options is absent, empty or has no profile; nothing is created", () => {
     for (const opts of [undefined, {}, { credential_profile: "" }, { credential_profile: "default" }, { some_other_option: "x" }]) {
@@ -98,7 +98,7 @@ describe("#1699: a named profile is its own config dir", () => {
     mkdirSync(join(home, ".claude", "plugins"), { recursive: true });
     const cmd = credentialCommand(backend(), cfg({ credential_profile: "team" }));
     const dir = profileDir("team");
-    expect(cmd.startsWith(`CMUX_CLAUDE_HOOKS_DISABLED=1 CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1 CLAUDE_CONFIG_DIR='${dir}' /usr/bin/claude `)).toBe(true);
+    expect(cmd.startsWith(`CMUX_CLAUDE_HOOKS_DISABLED=1 CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1 CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY=1 CLAUDE_CONFIG_DIR='${dir}' /usr/bin/claude `)).toBe(true);
     for (const shared of ["CLAUDE.md", "skills", "plugins"]) {
       expect(lstatSync(join(dir, shared)).isSymbolicLink(), shared).toBe(true);
       expect(readlinkSync(join(dir, shared))).toBe(join(home, ".claude", shared));

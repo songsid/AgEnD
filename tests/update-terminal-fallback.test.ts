@@ -58,7 +58,7 @@ describe("fleet start completion fallback", () => {
     expect(sendText, "never while the gateway is not ready").not.toHaveBeenCalled();
     ready = true;
     await vi.advanceTimersByTimeAsync(20_000);
-    expect(sendText).toHaveBeenCalledExactlyOnceWith("guild", "complete", { threadId: "topic" });
+    expect(sendText).toHaveBeenCalledExactlyOnceWith("guild", "complete", { threadId: "topic", editable: true });
     await vi.advanceTimersByTimeAsync(TERMINAL_BACKGROUND_WINDOW_MS);
     expect(sendText).toHaveBeenCalledTimes(1);
     expect(logger.error).not.toHaveBeenCalled();
@@ -106,6 +106,6 @@ describe("fleet start completion fallback", () => {
     expect(sendText).not.toHaveBeenCalled();
     fleet["adapterState"] = new Map([["discord", { status: "connected", retryCount: 0 }]]);
     await vi.advanceTimersByTimeAsync(20_000);
-    expect(sendText).toHaveBeenCalledExactlyOnceWith("group", "complete", { threadId: "1" });
+    expect(sendText).toHaveBeenCalledExactlyOnceWith("group", "complete", { threadId: "1", editable: true });
   });
 });

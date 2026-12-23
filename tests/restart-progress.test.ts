@@ -69,7 +69,7 @@ describe("RestartProgress", () => {
     expect(sendText).toHaveBeenCalledWith(
       "fleet",
       "🔄 Fleet restarting — 6 instances starting...",
-      { threadId: "general" },
+      { threadId: "general", editable: true },
     );
     expect(editMessage).toHaveBeenLastCalledWith(
       "fleet",
@@ -221,7 +221,7 @@ describe("RestartProgress", () => {
     expect(sendText).toHaveBeenCalledWith(
       "fleet",
       "✅ Update complete — v2.1.5-beta.3 · 8/8 agents ready (1s)",
-      { threadId: "general" },
+      { threadId: "general", editable: true },
     );
     expect(logger.warn).toHaveBeenCalledWith(
       expect.objectContaining({ err: expect.any(Error) }),

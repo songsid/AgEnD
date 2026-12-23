@@ -1365,7 +1365,7 @@ export class TopicCommands {
       return;
     }
 
-    const sent = await adapter.sendText(chatId, t("restart.full_preparing"), { threadId });
+    const sent = await adapter.sendText(chatId, t("restart.full_preparing"), { threadId, editable: true });
     if (!this.ctx.requestFullRestart) {
       await adapter.editMessage(sent.chatId, sent.messageId, t("restart.full_launch_failed"), sent.threadId)
         .catch(() => { /* production FleetManager always supplies the reload bridge */ });
@@ -1800,7 +1800,7 @@ export class TopicCommands {
       await adapter.sendText(chatId, t("update.failure.busy"), { threadId });
       return;
     }
-    const sent = await adapter.sendText(chatId, t("update.progress.preparing", 0), { threadId });
+    const sent = await adapter.sendText(chatId, t("update.progress.preparing", 0), { threadId, editable: true });
     await this.ctx.refreshUpdateOffer?.({ forRun: true });   // M-3964: the run's label is what it installs; M-4041: no card under it
     const allowed = () => this.ctx.hasFleetAdmins(msg.adapterId) && this.ctx.isFleetAdmin(msg.userId, msg.adapterId) && !this.ctx.isFleetStopping();
     const place = { adapter, chatId, ...(threadId ? { threadId } : {}), messageId: sent.messageId };

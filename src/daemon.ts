@@ -5812,7 +5812,9 @@ export class Daemon extends EventEmitter {
               const keyScreen = this.nativePaneLifecycle || proofKey ? await pollTmux.capturePane() : currentPane;
               if (stale() || !Daemon.dialogMatches(dialog, keyScreen)) return;
               let sent = false;
-              if (SPECIAL_KEYS.has(key)) {
+              if (key === "BSpace") {
+                sent = await pollTmux.deleteBackward(1);   // M-5354
+              } else if (SPECIAL_KEYS.has(key)) {
                 sent = await (this.nativePaneLifecycle ? pollTmux.sendSpecialKey(key as "Enter" | "Escape" | "Up" | "Down" | "Right" | "Left", undefined, { kind: "dialog", screen: keyScreen }) : pollTmux.sendSpecialKey(key as "Enter" | "Escape" | "Up" | "Down" | "Right" | "Left"));
               } else if (dialog.literalKeys) {
                 sent = await (this.nativePaneLifecycle ? pollTmux.sendKeys(key, { kind: "dialog", screen: keyScreen }) : pollTmux.sendKeys(key)); // typed, no Enter (#2872)
@@ -7949,6 +7951,18 @@ export class Daemon extends EventEmitter {
       || !!this.pauseWakeTransition && (this.pauseWakeState === "pausing" || this.pauseWakeState === "waking");
   }
 
+  /**
+   * M-5324: paused, with no work to interrupt and no pause or wake under way. The idle checks ask this, because a pause leaves
+   * `processStatus` at "running" (it ends the CLI itself and turns the health check off, so nothing reports the exit).
+   * After a pause the CLI is proven gone. After a failed wake one may still be there, but it never became ready and was
+   * given no input. A wake waiting for a credential change to end (`wakesHeld`) is under way, though the state still says "paused".
+   */
+  get isAsleep(): boolean {
+    return this.pauseWakeState === "paused" && !this.hasPendingPauseWake && !this.wakesHeld;
+  }
+  /** Wakes waiting in wake() for claudeCredentialWakeHold. Not part of hasPendingPauseWake: waitForPauseWakeTransition has no promise of theirs to await. */
+  private wakesHeld = 0;
+
   /** Settle pane admission as well as the published pause/wake transition. */
   async waitForPauseWakeTransition(): Promise<void> {
     while (this.hasPendingPauseWake) {
@@ -7979,7 +7993,11 @@ export class Daemon extends EventEmitter {
       throw Error(t("opencode2.wake_limit"));
     }
     // M-4315: a credential change holds this paused agent's wake until it ends; the spawn then reads what it left.
-    if (this.claudeCredentialWakeHold) { await this.claudeCredentialWakeHold; return this.wake(timeoutMs, reason); }
+    if (this.claudeCredentialWakeHold) {
+      this.wakesHeld++;
+      try { await this.claudeCredentialWakeHold; } finally { this.wakesHeld--; }
+      return this.wake(timeoutMs, reason);
+    }
 
     const startedAt = performance.now();
     this.pauseWakeState = "waking";
@@ -14005,7 +14023,7 @@ export class Daemon extends EventEmitter {
         if (verdict.handoff && !verdict.trackHandoff?.id) this.dropQueuedHandoff(verdict);
         verdict.handoff = undefined;
         verdict.roomInputQueued = false;
-        if (windowId && this.controlClient && !(await this.controlClient.waitUntilIdle(windowId))) {
+        if (windowId && this.controlClient && !(await this.withHeldDeliveryLog(windowId, this.controlClient.waitUntilIdle(windowId)))) {
           verdict.phase = "native-queue-idle-wait";
           verdict.proof = "idle-wait-failed";
           return false;

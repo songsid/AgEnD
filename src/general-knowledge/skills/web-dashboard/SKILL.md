@@ -229,7 +229,7 @@ attachment (its chip has **As text** to undo that).
 only acknowledges ("OK", "thanks") with an emoji under the person's bubble instead of a reply — live, kept after a
 reload, also on the message's Discord/Telegram copy when the fleet posted one; it counts as the turn's answer.
 
-**Files.** 📎, drag and drop ("Drop files to attach them") or paste. Up to 5 files, 50 MB each, 100 MB per message
+**Files.** 📎, drag and drop ("Drop files to attach them") or paste. Up to 100 files, 50 MB each, 100 MB per message
 (`web.upload_max_file_mb` / `web.upload_max_total_mb`, 1–500, in **Settings → Web dashboard → Chat uploads**; over a public
 link at most 95 MB per file; lowering asks first, as files already in the chat above it may stop opening). The type is
 read from the bytes: PNG/JPEG/GIF/WebP are photos, PDF a document, UTF-8 a text file; anything else (archives,
@@ -256,7 +256,7 @@ selection** / 「引用選取的文字」) appears below the selection. It puts 
 the caret on the next line for your answer; repeat for more passages. Nothing is sent until you send.
 
 **Images.** Click one to open it full size (zoom, drag, previous / next). In a fleet chat the viewer has **Annotate**
-(「標註」, #3727, alpha): pen, box, arrow and text (keys P / B / A / T), four colours (1–4), **Undo** / **Redo** / **Clear**,
+(「標註」, #3727): pen, box, arrow and text (keys P / B / A / T), four colours (1–4), **Undo** / **Redo** / **Clear**,
 mouse, pen or finger; **Quote to agent** (「引用給 Agent」) puts the marked-up picture in the message box as a new PNG
 (`<name>-annotated.png`) and starts a reply to the message it came from. The original file is never changed; it is drawn
 in the browser only. ✕ or Esc closes without sending.
@@ -277,7 +277,7 @@ them: "N running", "N finished", "Main Agent task: …" (up to 16 recent). A fle
 
 Sent bubbles slide up, replies fade in at the start and tool icons fade to done once. Reduced motion skips all three.
 
-**Activity steps (#3709, #3738, alpha).** Fleet admins see a live line (current step · N tools · elapsed, e.g. grok's
+**Activity steps (#3709, #3738).** Fleet admins see a live line (current step · N tools · elapsed, e.g. grok's
 **Reasoning…**, **Running a tool…**). Expand for steps, newest in bold. Afterward, **Tool history · used N tools** sits above
 the reply. **⋯ → Show activity** turns it on or off for you; **Show thinking** is off by default. It follows the agent's
 **Tool progress** (Off shows no block). An agent whose steps aren't readable here (muse, opencode, kiro) gets only the line
@@ -341,7 +341,7 @@ Turn it off with Settings → Chat & connections → **Web echo** (`web.echo_to_
 
 ## Split chat
 
-Alpha (#3637, #3689, #3702, #3707). On a computer whose window is at least 1200 px wide, two agents side by side:
+(#3637, #3689, #3702, #3707) On a computer whose window is at least 1200 px wide, two agents side by side:
 - **Open it:** the chat's **⋯ → Split chat** (「分割對話」), the **⋯** beside another agent in the sidebar → **Open
   beside** (「在旁邊開啟」; **Replace: *name*** when two are open), dragging an agent from the sidebar onto a pane (drop on
   an edge: **Dock left / right / above / below**; in the middle: **Replace this pane**), or Ctrl+\ (⌘\ on a Mac).
@@ -739,10 +739,10 @@ the group can be named on the row. Guests and anonymous View readers receive no 
 While a filter is on, the instance you have open stays on top under **Current**. **Favorites**: the star on a row;
 **Edit** to reorder (at most 50; "Clear the filter to reorder favorites"). Drag to reorder the full list; groups fold.
 Order, folding, filter and favorites follow you across devices. A row keeps you on the same kind of page (from a Log
-to that instance's Log); choosing the agent that is already open (or Enter on it) goes back to its **Chat** (#3740,
-alpha). Alpha (#3732): a row's **⋯** menu (**Open beside**, **Settings**) and the ★ favourite share the chat's menu style.
+to that instance's Log); choosing the agent that is already open (or Enter on it) goes back to its **Chat** (#3740).
+A row's **⋯** menu (**Open beside**, **Settings**) and the ★ favourite share the chat's menu style (#3732).
 
-**Chat | View | Log | Settings** switch at the top of an instance (on alpha the last tab is **Settings** 「設定」 — the
+**Chat | View | Log | Settings** switch at the top of an instance (**Settings** 「設定」 is the
 agent's settings page, see Settings → Agents in `web-dashboard-settings`; it has **Back to chat** 「回到聊天」, and a pane header's ✕ only
 closes that pane).
 - **View** — the live terminal (read only), the identity card, and **Edit profile** (or **Sign in to edit** when signed out).
@@ -858,20 +858,20 @@ Load `web-dashboard-settings` for Settings tabs, controls, and configuration key
 
 **One update card per fleet** (M-3770). The same card shows in three places, and an answer in one shows in the others:
 the web's top line, Settings → Advanced → **Version and update** (「版本與更新」), and a message in General's chat topic.
-It is edited to the newest version on the install's own line, never one card per version. Only a fleet admin answers
+It always shows the newest version on the install's own line. Only a fleet admin answers
 it; guests and agents can't update.
-In **Needs you**, an admin can **Dismiss** a failed update. The warning clears automatically when AgEnD is running the target version.
+In **Needs you**, an admin can **Dismiss** a failed update. The warning clears by itself once the target version runs.
 
 - **The card:** **AgEnD *X* is ready.** (「AgEnD X 可以更新了。」) and one line that says only what is true here. On a
   service install it reads "Your work continues; if the new version won't start, AgEnD tries to roll back to *Y*."
   (「工作照常進行；新版起不來時，AgEnD 會嘗試退回 Y。」). This is best effort: the package and its service unit are put
-  back, not AgEnD's data. Where this setup needs AgEnD restarted by hand, the line says so and asks you to check on it after the update.
+  back, not AgEnD's data. Where AgEnD must be restarted by hand, the line says so and asks you to check on it afterwards.
 - **Update when idle** (「閒置時更新」), the main button (**Update now** first), waits until no agent is working, then updates. While it
   waits, the card names who it waits for ("Waiting for: A, B and 3 more" / 「正在等：A、B，另有 3 個」), with
   **Update now** (「立即更新」), **Pick a time** and **Cancel** (「取消」). Update now asks once, naming how many agents
-  are working; they stop for a few minutes and pick up where they were. A wait longer than `updates.maxIdleWait`
-  (24 h by default) gives up and the card asks again.
-  With trial updates enabled, AgEnD also waits for background topic checks to finish while waiting for agents to become idle.
+  are working; they stop for a few minutes, and some may need telling to continue. A wait longer than
+  `updates.maxIdleWait` (24 h by default) gives up and the card asks again.
+  With trial updates on, this wait also covers topic checks.
 - **Pick a time** (「選個時間」): tonight (22:00), tomorrow morning (08:00), or another day and time within 7 days
   (24-hour). At that time it still waits for idle. While scheduled: **Update now**, **Cancel**. Only a machine where
   AgEnD can update itself takes a schedule (below); elsewhere the button isn't offered.
@@ -880,9 +880,11 @@ In **Needs you**, an admin can **Dismiss** a failed update. The warning clears a
 - **In General's chat** (or where `/update` is typed) the card is a message with **Update now / Update when idle /
   Tonight / Not now** (「立即更新／閒置時更新／今晚／先不要」); a wait or a set time: **Update now / Cancel**, naming who
   it waits for. Update now asks once. Non-admins are told privately; the buttons stay. Web-only fleet: no chat card.
-- **`/update now`** in a chat (fleet admin) updates at once, after the machine checks. Bare `/update` checks and says
-  where it stands with the card (a web chat: in a dialog; on a phone the top line hides while that dialog or its
-  Update now question is open and returns on close; a desktop keeps it).
+- **`/update now`** in a chat (fleet admin) updates at once, after the machine checks. So do **Update now**, **Go back** and
+  `agend update` in a terminal: they never wait for idle agents, and working agents stop for a few minutes. A starting
+  fleet or a hand-over can hold them up to 2 minutes. Bare `/update` checks and says
+  where it stands with the card (a web chat: in a dialog; on a phone only, the top line hides while that dialog or its
+  Update now question is open).
   If AgEnD can't confirm the update status, try `/update` again in a moment. Progress:
   **Step *n* of 4** — preparing, downloading and installing, installed and restarting, starting ("Closing this page does not affect the update."). A failure says why (**the update source
   could not be reached** / **no permission to install** / **did not finish**), whether anything changed ("AgEnD is still

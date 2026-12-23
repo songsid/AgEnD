@@ -28,7 +28,7 @@ describe("a pop-out moves only a captured, still-current local composer", () => 
     expect(a.acceptDraft("alpha", { text: "incoming", files: [], reply: null })).toBe(false);
     a.setDraft("alpha", "");
     expect(a.acceptDraft("alpha", { text: "incoming", files: [{ name: "fake", size: 1 }], reply: null })).toBe(false);
-    expect(a.acceptDraft("alpha", { text: "incoming", files: Array.from({ length: 6 }, () => new File(["x"], "x.txt")), reply: null })).toBe(false);
+    expect(a.acceptDraft("alpha", { text: "incoming", files: Array.from({ length: 101 }, () => new File(["x"], "x.txt")), reply: null })).toBe(false);
     expect(a.state.drafts.alpha).toBe(""); expect(a.state.pendingFiles.alpha).toBeUndefined();
     expect(a.acceptDraft("alpha", { text: "incoming", files: [], reply: { boot: "b", id: -1 } })).toBe(false);
   });

@@ -626,7 +626,7 @@ describe("M-3967: Update now on the web card, its words, and the dialog stepping
     expect(dialog()).toBeNull();                                            // the card's dialog stepped aside: one dialog at a time
     const q = open().find((d) => (d.textContent ?? "").includes("now?"));
     expect(q?.querySelector(".dlg-title")?.textContent).toBe("Update AgEnD to 2.4.1 now?");
-    expect(q?.querySelector(".confirm-text")?.textContent).toBe("3 agents are working (Example helper, Sample writer and 1 more). They stop for a few minutes while AgEnD restarts, then pick up where they were.");
+    expect(q?.querySelector(".confirm-text")?.textContent).toBe("3 agents are working (Example helper, Sample writer and 1 more). They stop for a few minutes while AgEnD restarts. Some may need you to tell them to continue afterwards.");
     ([...q.querySelectorAll("button")] as any[]).find((b) => b.textContent === "Cancel").click(); await settle(10);
     expect(dialog()).not.toBeNull();                                        // Cancel: the card is back
     expect(posts()).not.toContain("/ui/update/answer");
@@ -634,11 +634,11 @@ describe("M-3967: Update now on the web card, its words, and the dialog stepping
   it("zh-TW: the same words as the chat card", async () => {
     const { tForLocale } = await import("../src/locale.js");
     expect(tForLocale("zh-TW", "update.chatcard.now_title", "2.4.1")).toBe("現在就把 AgEnD 更新到 2.4.1？");
-    expect(tForLocale("zh-TW", "update.chatcard.now_body", 3, "A、B，另有 1 個")).toBe("有 3 個 Agent 正在工作（A、B，另有 1 個）。AgEnD 重新啟動時會停下幾分鐘，之後從原處繼續。");
+    expect(tForLocale("zh-TW", "update.chatcard.now_body", 3, "A、B，另有 1 個")).toBe("有 3 個 Agent 正在工作（A、B，另有 1 個）。AgEnD 重新啟動時會停下幾分鐘。更新後，有些可能需要你請它繼續。");
     const { readFileSync } = await import("node:fs");
     const ui = readFileSync("src/ui/shared/update-card-ui.js", "utf8");
-    expect(ui).toContain('nowTitle: "現在就把 AgEnD 更新到 {0}？", nowBody: "有 {0} 個 Agent 正在工作（{1}）。AgEnD 重新啟動時會停下幾分鐘，之後從原處繼續。"');
-    expect(ui).toContain('nowTitle: "Update AgEnD to {0} now?", nowBody: "{0} agents are working ({1}). They stop for a few minutes while AgEnD restarts, then pick up where they were."');
+    expect(ui).toContain('nowTitle: "現在就把 AgEnD 更新到 {0}？", nowBody: "有 {0} 個 Agent 正在工作（{1}）。AgEnD 重新啟動時會停下幾分鐘。更新後，有些可能需要你請它繼續。"');
+    expect(ui).toContain('nowTitle: "Update AgEnD to {0} now?", nowBody: "{0} agents are working ({1}). They stop for a few minutes while AgEnD restarts. Some may need you to tell them to continue afterwards."');
   });
 });
 
@@ -662,12 +662,12 @@ describe("S-277: the Update now question's singular, and the phone banner while 
     const dlg = p.root.querySelector(".update-card-dialog");
     ([...(dlg?.querySelectorAll("button") ?? [])] as any[]).find((b) => b.textContent === "Update now").click(); await settle(10);
     const q = ([...p.root.querySelectorAll("dialog.dlg")] as any[]).find((d) => (d.textContent ?? "").includes("now?"));
-    expect(q?.querySelector(".confirm-text")?.textContent).toBe("1 agent is working (Example helper). It stops for a few minutes while AgEnD restarts, then picks up where it was.");
+    expect(q?.querySelector(".confirm-text")?.textContent).toBe("1 agent is working (Example helper). It stops for a few minutes while AgEnD restarts. You may need to tell it to continue afterwards.");
     ([...q.querySelectorAll("button")] as any[]).find((b) => b.textContent === "Cancel").click(); await settle(10);
     const { tForLocale } = await import("../src/locale.js");
-    expect(tForLocale("en", "update.chatcard.now_body_one", 1, "Example helper")).toBe("1 agent is working (Example helper). It stops for a few minutes while AgEnD restarts, then picks up where it was.");
-    expect(tForLocale("en", "update.chatcard.now_body", 2, "A and B")).toBe("2 agents are working (A and B). They stop for a few minutes while AgEnD restarts, then pick up where they were.");
-    expect(tForLocale("zh-TW", "update.chatcard.now_body_one", 1, "A")).toBe("有 1 個 Agent 正在工作（A）。AgEnD 重新啟動時會停下幾分鐘，之後從原處繼續。");
+    expect(tForLocale("en", "update.chatcard.now_body_one", 1, "Example helper")).toBe("1 agent is working (Example helper). It stops for a few minutes while AgEnD restarts. You may need to tell it to continue afterwards.");
+    expect(tForLocale("en", "update.chatcard.now_body", 2, "A and B")).toBe("2 agents are working (A and B). They stop for a few minutes while AgEnD restarts. Some may need you to tell them to continue afterwards.");
+    expect(tForLocale("zh-TW", "update.chatcard.now_body_one", 1, "A")).toBe("有 1 個 Agent 正在工作（A）。AgEnD 重新啟動時會停下幾分鐘。更新後，可能需要你請它繼續。");
   });
 
   it("phone: the top line is hidden while the /update card (and its question) is open, and back once it closes; desktop keeps it", async () => {

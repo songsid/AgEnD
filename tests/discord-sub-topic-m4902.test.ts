@@ -497,10 +497,10 @@ it("returns localized title, depth and cap refusals without creating a child", a
   config.instances.dev.parent = "another";
   expect(await issue()).toBe(t("subtopic.channel"));
   delete config.instances.dev.parent;
-  for (let n = 1; n <= 3; n++) config.instances["dev-sub" + n] = { parent: "dev",
+  for (let n = 1; n <= 6; n++) config.instances["dev-sub" + n] = { parent: "dev",
     sub_topic: { title: "Plan", started_at: "today", state: "open", folder: "folder" } };
   expect(await issue()).toBe(t("subtopic.limit"));
-  for (let n = 1; n <= 10; n++) config.instances["dev-sub" + n] = { parent: "other" + n,
+  for (let n = 1; n <= 30; n++) config.instances["dev-sub" + n] = { parent: "other" + n,
     sub_topic: { title: "Plan", started_at: "today", state: "open", folder: "folder" } };
   expect(await issue()).toBe(t("subtopic.limit"));
   expect(create).not.toHaveBeenCalled();

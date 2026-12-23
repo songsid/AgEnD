@@ -305,7 +305,7 @@ const SendMessageSchema = z.object({
   instance: z.string().min(1).max(128),
   message: z.string().max(MAX_TEXT),
   /** Ids from POST /ui/upload, for this instance, not yet sent. */
-  attachments: z.array(z.string().regex(/^[0-9a-f]{32}$/)).max(UPLOAD_LIMITS.maxFiles).optional(),
+  attachments: z.array(z.string().regex(/^[0-9a-f]{32}$/)).max(UPLOAD_LIMITS.maxFiles, `at most ${UPLOAD_LIMITS.maxFiles} files per message`).optional(),
   /** #2272: the message of this chat this one replies to — its row only; the server reads what it quotes. */
   replyTo: z.object({ boot: z.string().regex(/^[0-9a-f]{1,32}$/), id: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER) }).strict().optional(),
   /** The sending page's own id for its pending bubble: echoed on the live event only (never recorded), so that page

@@ -296,6 +296,10 @@ a.hub-launch-pill.btn-ghost:hover { color: var(--text); }
 .hub-dock .work-bar { min-block-size: 30px; block-size: auto; max-block-size: none; }
 .hub-dock .work-bar .lbl { white-space: normal; }
 .hub-dock .work-bar .elapsed { flex: none; }
+/* M-5370 (Lumen): the waiting question's quote goes on a line of its own under the sentence, at every width (a split pane
+   is as narrow as a phone): beside it, the quote and Withdraw left the sentence no room. The quote is what gets cut. */
+.hub-dock .work-bar:has(> .note:not(:empty)) { flex-wrap: wrap; align-content: center; row-gap: 0; padding-block-end: var(--s-1); }
+.hub-dock .work-bar > .note:not(:empty) { order: 1; flex: 0 0 100%; padding-inline-start: calc(8px + var(--s-2)); }
 @media (max-width: 899px), (pointer: coarse) {
   .hub-dock .work-bar { min-block-size: var(--tap, 44px); }
 }

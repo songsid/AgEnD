@@ -534,9 +534,6 @@ function frameAt(
 
 /** The prefilter only; grokPermission / grokPermissionActive decide. */
 const GROK_APPROVAL = /\((?:●|○)\)/;
-const trustsOneFolder = (pane: string): boolean => { const trust = grokTrust(pane); return !!trust && !trustsHome(trust.directory); };
-/** Trusting this folder would trust the person's whole home (or everything): never automatic. */
-const trustsHome = (directory: string): boolean => { const at = directory.replace(/\/+$/, "") || "/"; return at === "/" || at === homedir().replace(/\/+$/, ""); };
 
 /**
  * Grok Build (xAI) — https://docs.x.ai/build/cli
@@ -883,10 +880,10 @@ export class GrokBackend implements CliBackend {
       // Workspace trust confirmation ("Do you trust the contents of this directory?")
       // appears BEFORE the login screen — auto-approve with the 'y' hotkey.
       // M-5231: only the whole known screen for one folder; the home folder, or any other layout, is a person's.
-      { pattern: /Do you trust the contents/i, isActive: trustsOneFolder,
+      { pattern: /Do you trust the contents/i, isActive: pane => grokTrust(pane) !== null,
         keys: ["y"], description: "Grok workspace trust — auto-approve" },
-      { pattern: /Do you trust the contents/i, isActive: pane => /Do you trust the contents/i.test(pane) && !/│\s*❯/.test(pane) && !trustsOneFolder(pane), keys: [], holdOnly: true,
-        blocksDelivery: true, inputBlocked: true, description: "Grok workspace trust (the home folder, or an unknown screen) — waiting for a person" },
+      { pattern: /Do you trust the contents/i, isActive: pane => /Do you trust the contents/i.test(pane) && !/│\s*❯/.test(pane) && grokTrust(pane) === null, keys: [], holdOnly: true,
+        blocksDelivery: true, inputBlocked: true, description: "Grok workspace trust (an unknown screen) — waiting for a person" },
       // Device-flow login is BLOCKING and cannot be auto-dismissed — the user must
       // approve externally. Empty keys => the daemon sends nothing but treats the
       // screen as "not ready yet" and keeps polling, so the login screen is never
