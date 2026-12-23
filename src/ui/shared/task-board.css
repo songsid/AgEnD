@@ -878,8 +878,8 @@ button.tb-owner-btn:hover { border-color: var(--border); background: var(--surfa
 .cmd-ask-reply input { flex: 1 1 0; min-width: 0; min-height: 32px; padding: 0 var(--s-3); border: 1px solid var(--border-strong); border-radius: var(--r-sm); background: var(--bg); color: var(--text); font-size: var(--fs-sm); line-height: var(--lh-sm); }
 .cmd-ask-reply input:focus { border-color: var(--focus); outline: none; box-shadow: 0 0 0 3px var(--accent-dim); }
 .cmd-ask-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); margin-top: auto; padding-top: var(--s-1); }
-.cmd-btn-ok:not(:disabled) { background: var(--ok-bg); color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, var(--border)); font-weight: var(--fw-semibold); }
-.cmd-btn-ok:hover:not(:disabled) { background: color-mix(in srgb, var(--ok) 20%, var(--bg)); }
+.cmd-btn-ok:not(:disabled) { background: var(--ok-bg); color: color-mix(in srgb, var(--ok) 85%, var(--text)); border-color: color-mix(in srgb, var(--ok) 45%, var(--border)); font-weight: var(--fw-semibold); }
+.cmd-btn-ok:hover:not(:disabled) { background: color-mix(in srgb, var(--ok) 16%, var(--bg)); }
 
 /* Zone 2: Agent Fleet Swimlanes */
 .cmd-lanes { display: flex; flex-direction: column; gap: var(--s-3); min-width: 0; }

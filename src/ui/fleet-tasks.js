@@ -545,7 +545,7 @@ function ProjectBoard({ project, cards, stats: statsOf, flashed, tick = 0, displ
       expanded=${expanded} onToggleSubs=${toggleSubs} onOpen=${onOpen} onMore=${onMore} onOwner=${onOwner} cards=${cards} lead=${lead} writable=${writable} onDisplay=${onDisplay} scope=${String(key)} />${moreDone}`;
   };
   const commandBody = () => html`<${CommandView} cards=${cmdCards} allCards=${cards} tick=${tick} writable=${writable}
-    onOpen=${onOpen} reload=${reload} searching=${searching} query=${query} onQuery=${onQuery} archived=${archived} />`;
+    onOpen=${onOpen} reload=${reload} searching=${searching} filters=${filters} query=${query} done=${display.done} now=${now} onQuery=${onQuery} archived=${archived} />`;
 
   const dropping = useRef(false);
   // A card moved from the keyboard is drawn again in its new place, and the focus it had goes with the old tile: give it

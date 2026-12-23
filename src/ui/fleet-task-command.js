@@ -17,6 +17,7 @@ import { stepLine } from "./log-row.js";
 import { PriorityIcon, StatusIcon, StatusPill, Who, boardApi, checklistText, errorText, moveCard, notesForPeople, relTime, reviewLabel, waitsForYou, waitsList, waitsOn } from "./fleet-task-common.js";
 import { AgentTag, claimedSince, liveGroupOf, useFeed } from "./fleet-task-run.js";
 import { MdBody, commentHtml } from "./fleet-task-md.js";
+import { cardMatches, doneShown, searchMatches } from "./fleet-task-view.js";
 
 register("taskcmd", {
   en: {
@@ -140,13 +141,16 @@ const rid = () => {
 
 // ── Pure helpers (tests import these) ─────────────────────────
 
+/** Whether a card belongs in Zone 1 (directly waiting on the person's reply or confirmation). */
+export const isAskCard = (card) => !!card && card.status !== "cancelled" && waitsForYou(card) && (card.status === "blocked" || card.status === "review");
+
 /**
  * Cards that directly need the person's reply or confirmation (`waitsForPerson === true`).
  * Questions (blocked) come first, then confirmations (review), ordered by priority and board sort.
  */
 export function askCardsOf(cards) {
   return (Array.isArray(cards) ? cards : [])
-    .filter((c) => c && c.status !== "cancelled" && waitsForYou(c) && (c.status === "blocked" || c.status === "review"))
+    .filter(isAskCard)
     .sort((a, b) => {
       const ak = a.status === "blocked" ? 0 : 1, bk = b.status === "blocked" ? 0 : 1;
       if (ak !== bk) return ak - bk;
@@ -182,12 +186,16 @@ function workCardsOf(w) {
 /**
  * Build visible Agent swimlanes from GET /ui/tasks/work + visible project cards + dashboard store.
  * Strictly uses only visible agents and cards (never reveals hidden agents over public links).
+ * In `scope === "all"`, applies the same done / filter / search rules as project scope, and hides
+ * empty lanes while a search or filter is active so the empty filtered state can render cleanly.
  */
-export function agentLanesOf({ work = null, cards = [], instances = [], exec = {}, awaiting = {}, scope = "project" }) {
+export function agentLanesOf({ work = null, cards = [], instances = [], exec = {}, awaiting = {}, scope = "project", filters = [], query = "", done = "recent", now = Date.now(), searching = false }) {
   const byInst = new Map((instances || []).map((i) => [i.name, i]));
   const workByName = new Map((Array.isArray(work) ? work : []).map((w) => [w.name, w]));
   const projectByAgent = new Map();
   const unassigned = [];
+  const activeFilter = searching || (Array.isArray(filters) && filters.length > 0) || String(query || "").trim() !== "";
+  const passesAll = (c) => doneShown(c, done, now) && cardMatches(c, filters) && searchMatches(c, query);
 
   for (const c of Array.isArray(cards) ? cards : []) {
     if (!c || c.status === "cancelled") continue;
@@ -201,8 +209,12 @@ export function agentLanesOf({ work = null, cards = [], instances = [], exec = {
     const it = byInst.get(name) || null;
     const w = workByName.get(name) || null;
     const state = it ? dotState(it, exec[name], awaiting[name]) : null;
-    const laneCards = scope === "all" && w ? workCardsOf(w) : orderLaneCards(projectByAgent.get(name) || []);
-    // In project scope, keep agents that have cards in this project or are actively busy right now.
+    const laneCards = scope === "all" && w
+      ? workCardsOf(w).filter(passesAll)
+      : orderLaneCards(projectByAgent.get(name) || []);
+    // While searching/filtering, drop empty lanes in both scopes so empty search state can show.
+    if (activeFilter && laneCards.length === 0) continue;
+    // In project scope (when not searching), keep agents with project cards or actively busy right now.
     if (scope === "project" && laneCards.length === 0 && !BUSY_STATES.has(state)) continue;
     lanes.push({
       name,
@@ -371,10 +383,11 @@ function LaneLiveStep({ name, active, fallback }) {
 function laneFallbackStep(lane) {
   const claimed = lane.cards.find((c) => c.status === "claimed" && c.state);
   if (claimed) return String(claimed.state).split("\n")[0];
-  const ask = lane.cards.find((c) => waitsForYou(c) && (c.status === "blocked" || c.status === "review"));
+  const ask = lane.cards.find(isAskCard);
   if (ask) return t("taskcmd.waitingYourReply", ask.id);
-  if (lane.cards.length === 1) return t("taskcmd.activeCards1");
-  if (lane.cards.length > 1) return t("taskcmd.activeCardsN", lane.cards.length);
+  const active = lane.cards.filter((c) => c.status !== "done" && c.status !== "cancelled");
+  if (active.length === 1) return t("taskcmd.activeCards1");
+  if (active.length > 1) return t("taskcmd.activeCardsN", active.length);
   return "";
 }
 
@@ -382,9 +395,15 @@ function AgentLane({ lane, writable, steerOpen, stopping, onToggleSteer, onSteer
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const steerRef = useRef(null);
+  const steerBtnRef = useRef(null);
+  const restoreSteerFocus = useRef(false);
 
   useEffect(() => {
     if (steerOpen && steerRef.current) steerRef.current.focus();
+    else if (!steerOpen && restoreSteerFocus.current) {
+      restoreSteerFocus.current = false;
+      steerBtnRef.current?.focus?.();
+    }
   }, [steerOpen]);
 
   const canControl = writable && !lane.unassigned && !!lane.it;
@@ -419,7 +438,7 @@ function AgentLane({ lane, writable, steerOpen, stopping, onToggleSteer, onSteer
       ${pillText ? html`<span class=${`cmd-lane-pill s-${pillState}`}>${pillState === "working" ? html`<span class="tr-dot" aria-hidden="true"></span>` : null}${pillText}</span>` : null}
       <${LaneLiveStep} name=${lane.name} active=${lane.state === "working"} fallback=${laneFallbackStep(lane)} />
       ${canControl ? html`<div class="cmd-lane-ctrl">
-        <button type="button" class="btn btn-ghost btn-sm" aria-expanded=${steerOpen ? "true" : "false"} onClick=${() => onToggleSteer(steerOpen ? null : lane.name)}>
+        <button type="button" ref=${steerBtnRef} class="btn btn-ghost btn-sm" aria-expanded=${steerOpen ? "true" : "false"} onClick=${() => onToggleSteer(steerOpen ? null : lane.name)}>
           <${Icon} name="chat" size=${14} />${t("taskcmd.steer")}</button>
         ${lane.busy ? html`<button type="button" class="btn btn-danger btn-sm" disabled=${stopping} onClick=${() => void onStop(lane.name)}>
           <${Icon} name="stop" size=${14} />${stopping ? t("taskcmd.stopping") : t("taskcmd.stop")}</button>` : null}
@@ -430,7 +449,7 @@ function AgentLane({ lane, writable, steerOpen, stopping, onToggleSteer, onSteer
         onInput=${(e) => setDraft(e.target.value)}
         onKeyDown=${(e) => {
           if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); void submitSteer(); }
-          else if (e.key === "Escape") { e.preventDefault(); onToggleSteer(null); }
+          else if (e.key === "Escape") { e.preventDefault(); restoreSteerFocus.current = true; onToggleSteer(null); }
         }} />
       <button type="button" class="btn btn-primary btn-sm" disabled=${sending || !draft.trim()} onClick=${() => void submitSteer()}>${t("taskcmd.steerSend")}</button>
       <button type="button" class="btn btn-ghost btn-sm" disabled=${sending} onClick=${() => onToggleSteer(null)}>${t("tasks.cancel")}</button>
@@ -445,7 +464,7 @@ function AgentLane({ lane, writable, steerOpen, stopping, onToggleSteer, onSteer
             <span class="tb-code">${c.id}</span>
             <span class="cmd-tcard-st">${t(`tasks.${c.status}`)}</span>
             <${PriorityIcon} priority=${c.priority} size=${14} title=${t(`tasks.${c.priority}`)} label=${t(`tasks.${c.priority}`)} />
-            ${waitsForYou(c) ? html`<span class="cmd-tcard-above">${t("taskcmd.shownAbove")}</span>` : null}
+            ${isAskCard(c) ? html`<span class="cmd-tcard-above">${t("taskcmd.shownAbove")}</span>` : null}
           </div>
           <button type="button" class="cmd-tcard-title" onClick=${(e) => { e.stopPropagation(); onPeek(c.id); }}>${c.title}</button>
           ${hint ? html`<span class=${`cmd-tinternal k-${hint.kind}`} title=${hint.text}>
@@ -466,20 +485,31 @@ function QuickPeekDrawer({ cardId, cardSummary, allCards, tick, writable, stoppi
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
   const seq = useRef(0);
+  const mounted = useRef(true);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; seq.current++; };
+  }, []);
 
   async function loadDetail() {
     const mine = ++seq.current;
     try {
       const d = await boardApi.card(cardId);
-      if (mine === seq.current) { setDetail(d); setError(false); }
+      if (mounted.current && mine === seq.current) { setDetail(d); setError(false); }
     } catch {
-      if (mine === seq.current) setError(true);
+      if (mounted.current && mine === seq.current) setError(true);
     }
   }
+  // Reset drawer state only when switching cards; invalidate any in-flight fetch on cleanup.
   useEffect(() => {
     setDetail(null);
     setError(false);
     setInput("");
+    return () => { seq.current++; };
+  }, [cardId]);
+  // Silent background refresh on tick: keeps existing detail and draft input intact.
+  useEffect(() => {
     void loadDetail();
   }, [cardId, tick]);
 
@@ -491,8 +521,8 @@ function QuickPeekDrawer({ cardId, cardSummary, allCards, tick, writable, stoppi
   const busy = BUSY_STATES.has(state);
   const isStopping = !!assignee && stopping.has(assignee);
 
-  const offered = !!it && activityOffered() && activityPrefs.get().on;
-  useFeed(assignee, offered && busy, busy);
+  const offered = busy && !!it && activityOffered() && activityPrefs.get().on;
+  useFeed(assignee, offered, busy);
   const snap = offered ? activitySnapshot(assignee) : null;
   const group = snap ? liveGroupOf(snap, { since: claimedSince(detail), busy }) : null;
   const stepsOff = snap && !snap.dead && snap.info && snap.info.level === "off";
@@ -524,18 +554,20 @@ function QuickPeekDrawer({ cardId, cardSummary, allCards, tick, writable, stoppi
   async function sendComment() {
     const text = input.trim();
     if (!text || sending || !card) return;
+    const targetId = card.id;
     setSending(true);
     try {
-      const r = await boardApi.update(card.id, { comment: text });
+      const r = await boardApi.update(targetId, { comment: text });
       for (const n of notesForPeople(r && r.notes)) toast(n);
-      toast(t("taskcmd.peekCommentSent", card.id));
+      toast(t("taskcmd.peekCommentSent", targetId));
+      reload();
+      if (!mounted.current) return;
       setInput("");
       await loadDetail();
-      reload();
     } catch (err) {
       toast(errorText(err), false);
     } finally {
-      setSending(false);
+      if (mounted.current) setSending(false);
     }
   }
 
@@ -545,9 +577,9 @@ function QuickPeekDrawer({ cardId, cardSummary, allCards, tick, writable, stoppi
     setSending(true);
     try {
       const ok = await onSteer(assignee, text);
-      if (ok) setInput("");
+      if (ok && mounted.current) setInput("");
     } finally {
-      setSending(false);
+      if (mounted.current) setSending(false);
     }
   }
 
@@ -636,7 +668,7 @@ function QuickPeekDrawer({ cardId, cardSummary, allCards, tick, writable, stoppi
 
 // ── Main Command View ─────────────────────────────────────────
 
-export function CommandView({ cards, allCards, tick = 0, writable = false, onOpen, reload, searching = false, query = "", onQuery = null, archived = false }) {
+export function CommandView({ cards, allCards, tick = 0, writable = false, onOpen, reload, searching = false, filters = [], query = "", done = "recent", now = Date.now(), onQuery = null, archived = false }) {
   const { instances, exec, awaiting, chatOwner } = useStore(appStore);
   useStore(namesStore);
   const [work, setWork] = useState(null);
@@ -661,7 +693,7 @@ export function CommandView({ cards, allCards, tick = 0, writable = false, onOpe
   }, [tick, workRetry]);
 
   const asks = useMemo(() => askCardsOf(cards), [cards]);
-  const lanes = useMemo(() => agentLanesOf({ work, cards, instances, exec, awaiting, scope }), [work, cards, instances, exec, awaiting, scope]);
+  const lanes = useMemo(() => agentLanesOf({ work, cards, instances, exec, awaiting, scope, filters, query, done, now, searching }), [work, cards, instances, exec, awaiting, scope, filters, query, done, now, searching]);
   const peekSummary = useMemo(() => {
     if (!peekId) return null;
     const direct = (allCards || []).find((c) => c.id === peekId) || (cards || []).find((c) => c.id === peekId);
@@ -746,7 +778,7 @@ export function CommandView({ cards, allCards, tick = 0, writable = false, onOpe
             onToggleSteer=${setSteerFor} onSteer=${handleSteer} onStop=${handleStop} onPeek=${setPeekId} />`)}</div>`}
     </section>
 
-    ${peekId ? html`<${QuickPeekDrawer} cardId=${peekId} cardSummary=${peekSummary} allCards=${allCards} tick=${tick} writable=${writable}
+    ${peekId ? html`<${QuickPeekDrawer} key=${peekId} cardId=${peekId} cardSummary=${peekSummary} allCards=${allCards} tick=${tick} writable=${writable}
       stopping=${stopping} onClose=${() => setPeekId(null)} onSelectCard=${setPeekId} onOpenFull=${onOpen}
       onSteer=${handleSteer} onStop=${handleStop} reload=${reload} />` : null}
   </div>`;

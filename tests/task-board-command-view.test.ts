@@ -240,10 +240,203 @@ describe("Fleet › Tasks Command view", () => {
     await settle(6);
     expect(cancelReply).toHaveBeenCalledWith("dev-a");
 
-    // Fallback when chatOwner is absent calls POST /ui/cancel/:name directly.
+    // Fallback when chatOwner is absent calls POST /ui/cancel/:name directly (including URL encoding for special characters).
     app.appStore.set({ chatOwner: null });
     await cmd.stopAgent("dev-a", { chatOwner: null, fetchFn: fetchFake });
     expect(requests.some((r) => r.method === "POST" && r.path === "/ui/cancel/dev-a")).toBe(true);
+    await cmd.stopAgent("dev/a b", { chatOwner: null, fetchFn: fetchFake });
+    expect(requests.some((r) => r.method === "POST" && r.path === "/ui/cancel/dev%2Fa%20b")).toBe(true);
+  });
+
+  it("Zone 1 Send back prompts AskHost for reason and submits version-checked move", async () => {
+    await mount();
+    const sendBackBtn = qa('[data-ask-card="M-3"] .cmd-ask-actions button').find((b) => text(b) === "Send back");
+    expect(sendBackBtn).toBeTruthy();
+    fire(sendBackBtn, "click");
+    await settle(6);
+    const reasonTa = q("dialog textarea");
+    expect(reasonTa, "AskHost reason dialog opens for Send back").toBeTruthy();
+    reasonTa.value = "Please verify mobile spacing";
+    fire(reasonTa, "input");
+    await settle(2);
+    fire(q("dialog .dlg-actions .btn-primary"), "click");
+    await settle(10);
+    const move = requests.find((r) => r.method === "POST" && r.path === "/ui/tasks/cards/M-3/move");
+    expect(move?.body).toEqual({ to: "claimed", reason: "Please verify mobile spacing", version: 3 });
+  });
+
+  it("Zone 2 scope='all' applies search, filters, and done visibility; empty search hides empty lanes and shows Clear search", async () => {
+    const oldDone = card({ id: "M-8", projectId: 2, title: "Old finished work", status: "done", assignee: "dev-a", doneAt: ago(30), sort: 2 });
+    const baseHandler = handler;
+    handler = (path, method, body) => {
+      if (path.startsWith("/ui/tasks/work")) {
+        return {
+          instances: [
+            { name: "dev-a", doing: [M1, M_OTHER], blocked: [], review: [], ready: [], waiting: [], mains: [oldDone], sentBack: [], newComments: [] },
+            { name: "dev-b", doing: [], blocked: [M4], review: [], ready: [], waiting: [], mains: [], sentBack: [], newComments: [] },
+            { name: "reviewer", doing: [], blocked: [S1], review: [M3], ready: [], waiting: [], mains: [], sentBack: [], newComments: [] },
+          ],
+        };
+      }
+      return baseHandler(path, method, body);
+    };
+    await mount();
+    // Switch to All projects: M-9 shows, old done M-8 is hidden under default done="recent".
+    fire(qa(".cmd-scope-seg button").find((b) => text(b) === "All projects"), "click");
+    await settle(6);
+    expect(q('[data-lane="dev-a"] [data-card="M-9"]')).toBeTruthy();
+    expect(q('[data-lane="dev-a"] [data-card="M-8"]')).toBeNull();
+
+    // Searching "Other" in All projects keeps only dev-a's lane with M-9 (empty lanes for dev-b / reviewer are hidden).
+    const findInput = q(".tb-find input");
+    findInput.value = "Other";
+    fire(findInput, "input");
+    await settle(6);
+    expect(qa("[data-lane]").map((el) => el.getAttribute("data-lane"))).toEqual(["dev-a"]);
+    expect(qa('[data-lane="dev-a"] [data-card]').map((el) => el.getAttribute("data-card"))).toEqual(["M-9"]);
+
+    // Searching with zero matches shows Empty with Clear search (no leftover busy empty lane).
+    findInput.value = "no-such-card-xyz";
+    fire(findInput, "input");
+    await settle(6);
+    expect(qa("[data-lane]").length).toBe(0);
+    const clearBtn = qa(".empty button").find((b) => text(b) === "Clear search");
+    expect(clearBtn, "Clear search button appears on empty search").toBeTruthy();
+    fire(clearBtn, "click");
+    await settle(6);
+    expect(q(".tb-find input").value).toBe("");
+    expect(qa("[data-lane]").length).toBeGreaterThan(0);
+  });
+
+  it("Esc in inline steer bar closes it and restores focus to the lane's Steer button; done cards are excluded from active count and isAskCard governs Shown above", async () => {
+    const doneCard = card({ id: "M-7", title: "Finished item", status: "done", assignee: "dev-b", doneAt: ago(1), sort: 9 });
+    const weirdCard = card({ id: "M-10", title: "Open with waits flag", status: "open", assignee: "dev-b", waitsForPerson: true, sort: 10 });
+    const baseHandler = handler;
+    handler = (path, method, body) => {
+      if (path.startsWith("/ui/tasks/board")) return { rev: 1, projects: [PROJECT], cards: [M1, doneCard, weirdCard], boardOff: [] };
+      return baseHandler(path, method, body);
+    };
+    await mount();
+    // M-10 is open (not blocked/review), so isAskCard is false -> neither in Zone 1 nor marked "Shown above".
+    expect(cmd.isAskCard(weirdCard)).toBe(false);
+    expect(q('[data-ask-card="M-10"]')).toBeNull();
+    expect(q('[data-card="M-10"] .cmd-tcard-above')).toBeNull();
+    // dev-b has 1 active (M-10) + 1 done (M-7) -> laneFallbackStep counts only the 1 active card ("1 card"), not 2.
+    expect(text(q('[data-lane="dev-b"] .cmd-lane-step'))).toBe("1 card");
+
+    // Open Steer on dev-a, press Escape -> closes steer bar and returns focus to the Steer button.
+    const steerBtn = qa('[data-lane="dev-a"] .cmd-lane-ctrl button').find((b) => text(b) === "Steer");
+    fire(steerBtn, "click");
+    await settle(4);
+    const steerIn = q('[data-lane="dev-a"] .cmd-lane-steer input');
+    expect(steerIn).toBeTruthy();
+    fire(steerIn, "keydown", { key: "Escape", cancelable: true });
+    await settle(4);
+    expect(q('[data-lane="dev-a"] .cmd-lane-steer')).toBeNull();
+    expect((globalThis as any).document.activeElement).toBe(steerBtn);
+  });
+
+  it("Quick Peek preserves draft and detail on background tick refresh, and avoids cross-card races when switching cards", async () => {
+    let streamTasks: ((ev: any) => void) | null = null;
+    app.appStore.set({
+      streamOn: (ev: string, fn: any) => {
+        if (ev === "tasks") streamTasks = fn;
+        return () => { if (ev === "tasks") streamTasks = null; };
+      },
+    });
+    let resolveM1Comment: ((v: any) => void) | null = null;
+    let resolveM1Refresh: ((v: any) => void) | null = null;
+    let m1DetailCalls = 0;
+    const baseHandler = handler;
+    handler = (path, method, body) => {
+      if (method === "GET" && path === "/ui/tasks/cards/M-1") {
+        m1DetailCalls++;
+        if (m1DetailCalls === 2) return new Promise((r) => { resolveM1Refresh = r; });
+        return baseHandler(path, method, body);
+      }
+      if (method === "GET" && path === "/ui/tasks/cards/M-3") {
+        return {
+          card: M3, parent: null, children: [], watchers: [], inheritedWatchers: [], leader: null, followsProgress: true,
+          comments: [{ id: 9, author: "reviewer", authorKind: "instance", kind: "comment", text: "M-3 ready", at: ago(1) }],
+          logs: [], history: [],
+        };
+      }
+      if (method === "POST" && path === "/ui/tasks/cards/M-1") {
+        return new Promise((r) => { resolveM1Comment = r; });
+      }
+      return baseHandler(path, method, body);
+    };
+    await mount();
+    fire(q('.cmd-tcard[data-card="M-1"] .cmd-tcard-title'), "click");
+    await settle(10);
+    const footInput = q("dialog.cmd-peek-dlg .cmd-peek-foot input");
+    footInput.value = "Keep my unsent draft";
+    fire(footInput, "input");
+    await settle(2);
+
+    // Trigger a live SSE tasks tick while Quick Peek is open -> detail stays visible (no Skeleton) and draft is preserved!
+    expect(streamTasks).toBeTruthy();
+    streamTasks!({ rev: 2, ids: ["M-1"] });
+    await new Promise((r) => setTimeout(r, 300));
+    await settle(6);
+    expect(q("dialog.cmd-peek-dlg .skel"), "tick refresh must not flash back to Skeleton").toBeNull();
+    expect(q("dialog.cmd-peek-dlg .cmd-peek-foot input").value).toBe("Keep my unsent draft");
+
+    // Start posting a comment on M-1 (leaves a pending promise), then immediately switch Quick Peek to #M-3.
+    const commentBtn = qa("dialog.cmd-peek-dlg .cmd-peek-foot button").find((b) => text(b) === "Comment");
+    fire(commentBtn, "click");
+    await settle(2);
+    const refM3 = q('dialog.cmd-peek-dlg a.task-ref[data-task-ref="M-3"]');
+    expect(refM3).toBeTruthy();
+    fire(refM3, "click");
+    await settle(10);
+    // New card M-3 is mounted with fresh empty draft and M-3 comment.
+    expect(text(q("dialog.cmd-peek-dlg .cmd-peek-title"))).toBe("Unify status icons");
+    const m3Input = q("dialog.cmd-peek-dlg .cmd-peek-foot input");
+    m3Input.value = "Draft for M-3";
+    fire(m3Input, "input");
+    await settle(2);
+
+    // Now resolve the stale M-1 refresh and M-1 comment write -> must NOT overwrite M-3's detail or draft!
+    resolveM1Refresh?.({ card: M1, parent: null, children: [], comments: [{ id: 1, author: "dev-a", authorKind: "instance", kind: "comment", text: "Stale M-1", at: ago(1) }], logs: [], history: [] });
+    resolveM1Comment?.({ card: M1, notes: [] });
+    await settle(10);
+    expect(text(q("dialog.cmd-peek-dlg .cmd-peek-title"))).toBe("Unify status icons");
+    expect(text(q("dialog.cmd-peek-dlg .cmd-peek-list"))).toContain("M-3 ready");
+    expect(text(q("dialog.cmd-peek-dlg .cmd-peek-list"))).not.toContain("Stale M-1");
+    expect(q("dialog.cmd-peek-dlg .cmd-peek-foot input").value).toBe("Draft for M-3");
+  });
+
+  it("Quick Peek gates activitySnapshot by busy state so idle agents never show stale live ActivityBlock", async () => {
+    (globalThis as any).document.body.dataset.chatActivity = "1";
+    const baseHandler = handler;
+    handler = (path, method, body) => {
+      if (path.startsWith("/ui/steps")) {
+        return {
+          enabled: true, instance: "dev-a", backend: "claude-code", supported: true, thinking: false, level: "standard",
+          cwd: "/repo", home: "/home", after: 100, key: "1-2", before: null, ev: 0,
+          steps: [{ id: "st-1", kind: "tool", cat: "edit", tool: "Edit", status: "running", summary: "task-board.css", turn: "t1", ts: Date.now() }],
+        };
+      }
+      return baseHandler(path, method, body);
+    };
+    await mount();
+    fire(q('.cmd-tcard[data-card="M-1"] .cmd-tcard-title'), "click");
+    await settle(10);
+    expect(q("dialog.cmd-peek-dlg .act-block"), "working agent with steps renders live ActivityBlock").toBeTruthy();
+
+    // Agent becomes idle -> cached snapshot must NOT render stale live ActivityBlock.
+    app.applyStatus({
+      uptime: 2,
+      instances: [
+        { name: "dev-a", status: "running", state: "idle", execution_state: "idle" },
+        { name: "dev-b", status: "running", state: "idle", execution_state: "idle" },
+        { name: "reviewer", status: "running", state: "idle", execution_state: "idle" },
+      ],
+    });
+    await settle(6);
+    expect(q("dialog.cmd-peek-dlg .act-block"), "idle agent must not show stale live ActivityBlock").toBeNull();
+    expect(text(q("dialog.cmd-peek-dlg .cmd-peek-live"))).toContain("Idle right now");
   });
 
   it("Quick Peek drawer renders safe internal discussion, Steer/Comment/Stop, and handles card refs", async () => {
@@ -310,6 +503,19 @@ describe("Fleet › Tasks Command view", () => {
     expect(q(".cmd-peek-msg .mention")).toBeNull();
     expect(q('.cmd-peek-msg a.task-ref[data-task-ref="M-999"]')).toBeNull();
     expect(requests.some((r) => r.path.startsWith("/ui/steps"))).toBe(false);
+  });
+
+  it("guest session (data-tier=guest) strictly hides all write and control elements", async () => {
+    (globalThis as any).document.body.dataset.tier = "guest";
+    await mount();
+    expect(q(".cmd-ask-reply")).toBeNull();
+    expect(q(".cmd-ask-actions")).toBeNull();
+    expect(q(".cmd-lane-ctrl")).toBeNull();
+    expect(q(".cmd-lane-steer")).toBeNull();
+    fire(q('.cmd-tcard[data-card="M-1"] .cmd-tcard-title'), "click");
+    await settle(10);
+    expect(q(".cmd-peek-foot")).toBeNull();
+    expect(q(".cmd-peek-live .btn-danger")).toBeNull();
   });
 
   it("source hygiene: no inline style=, no odd 13px icons, and zh-TW preserves Fleet/Agent terms", () => {
