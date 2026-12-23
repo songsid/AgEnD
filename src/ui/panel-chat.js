@@ -762,12 +762,16 @@ function roomBelow(name) {
  * under it is kept free, so the messages stay where they are when the composer comes.
  */
 function KeptChat({ name }) {
-  const [room] = useState(() => { const b = store.keptBelow?.(name); return b && b.width === globalThis.innerWidth && b.px > 0 && b.px < globalThis.innerHeight / 2 ? `${b.px}px` : undefined; });
+  // As the element's ref, not in an effect: it has to stand before the message list goes to its end (its layout effect runs first).
+  const room = useRef((el) => {
+    const b = store.keptBelow?.(name);
+    if (el && b && b.width === globalThis.innerWidth && b.px > 0 && b.px < globalThis.innerHeight / 2) el.style.setProperty("height", `${b.px}px`);
+  }).current;
   const thread = useRef(null), bindings = useRef({ input: { current: null }, box: { current: null }, composing: false }).current;
   return html`<div class="panel p-chat"><${PanelHeader} title=${name} />
     <div class="chat-split"><div class="chat-main">
       <${Thread} name=${name} bindings=${bindings} th=${thread} handsOver=${true} />
-      <div class="kept-room" aria-hidden="true" style=${{ height: room }}></div>
+      <div class="kept-room" aria-hidden="true" ref=${room}></div>
     </div></div></div>`;
 }
 
