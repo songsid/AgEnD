@@ -17162,7 +17162,8 @@ export class Daemon extends EventEmitter {
     }
 
     // Register with control client and wait for output + idle
-    await this.controlClient?.registerWindow(windowId);
+    const createdPane = this.tmux!.getCreatedPaneId?.();
+    await (createdPane ? this.controlClient?.registerWindow(windowId, createdPane) : this.controlClient?.registerWindow(windowId));
     this.bindInstanceStateOutputListener(windowId);
     if (this.controlClient) {
       const total = startupTimeoutMs ?? this.config.startup_timeout_ms ?? 25_000;

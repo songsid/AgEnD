@@ -284,6 +284,9 @@ export class TmuxManager implements Pane {
 
   /** Window name handed to createWindow(), kept so a cleanup can find a window whose id we never learned. */
   private pendingWindowName: string | null = null;
+  /** M-5388: the pane tmux named when this object created its window; null for a window it found or restarted in place. */
+  private createdPane: { windowId: string; paneId: string } | null = null;
+  getCreatedPaneId(): string | null { return this.createdPane?.windowId === this.windowId ? this.createdPane.paneId : null; }
 
   async createWindow(command: string, cwd: string, windowName?: string, launch?: () => void): Promise<string> {
     this.pendingWindowName = windowName ?? null;
@@ -315,11 +318,13 @@ export class TmuxManager implements Pane {
 
     const args = ["new-window", "-a", "-t", this.sessionName, "-c", cwd];
     if (windowName) args.push("-n", windowName);
-    args.push("-P", "-F", "#{window_id}", command);
+    args.push("-P", "-F", "#{window_id} #{pane_id}", command);
     // Hard bound: a wedged tmux must not hold a login/install teardown open forever.
     launch?.();
     const { stdout } = await exec(tmuxBinary(), TmuxManager.tmuxArgs(args), { timeout: 15_000 });
-    this.windowId = stdout.trim();
+    const [windowId = "", paneId = ""] = stdout.trim().split(" ");
+    this.windowId = windowId;
+    this.createdPane = /^%\d+$/.test(paneId) ? { windowId, paneId } : null;
     try {
       // Apply the configured geometry and hand sizing to real terminals. The
       // control-mode client is kept harmless by its `ignore-size` flag, which is
@@ -339,6 +344,7 @@ export class TmuxManager implements Pane {
   /** Restart the process inside the existing window, preserving its window id. */
   async respawnWindow(command: string, cwd: string, admission?: () => void, launch?: () => void): Promise<void> {
     if (!this.windowId) throw new Error("Cannot respawn tmux window without a window id");
+    this.createdPane = null;
     // Apply before respawn so the new CLI sees the intended COLUMNS/LINES from
     // its first frame. Reapplying is idempotent and repairs external drift.
     admission?.();

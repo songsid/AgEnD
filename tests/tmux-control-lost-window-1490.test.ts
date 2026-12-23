@@ -23,7 +23,7 @@ type Internals = {
   lastOutputAtMono: Map<string, number>;
   attachment: unknown;
   mono: () => number;
-  resolvePane(windowId: string): Promise<void>;
+  resolvePanes(windowIds: readonly string[]): Promise<void>;
   resetPaneObservations(): void;
 };
 
@@ -51,7 +51,7 @@ function nextRead() {
 async function loseWindow(client: TmuxControlClient, internals: Internals): Promise<void> {
   internals.registeredWindows.add("@7");
   for (let i = 0; i < 3; i++) {
-    const p = internals.resolvePane.call(client, "@7");
+    const p = internals.resolvePanes.call(client, ["@7"]);
     nextRead().reject(commandFailure());
     await p;
   }
@@ -84,7 +84,7 @@ describe("a registered window that stops resolving is not idle (#1490)", () => {
     const { client, internals } = makeClient();
     internals.registeredWindows.add("@7");
     for (let i = 0; i < 3; i++) {
-      const p = internals.resolvePane.call(client, "@7");
+      const p = internals.resolvePanes.call(client, ["@7"]);
       nextRead().reject(commandFailure());
       await p;
     }
@@ -219,7 +219,7 @@ describe("recovery evidence ends with the observations it was part of (#1494 rev
 
     internals.resetPaneObservations();           // a reconnect: every observation dropped, grace armed
     expect(internals.recoveredAt.has("@7"), "the recovery timestamp went with them").toBe(false);
-    const p = internals.resolvePane.call(client, "@7");
+    const p = internals.resolvePanes.call(client, ["@7"]);
     nextRead().resolve("%4\n");                 // a fresh mapping, nothing observed on it yet
     await p;
     expect(internals.paneToWindow.get("%4")).toBe("@7");

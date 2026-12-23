@@ -430,10 +430,10 @@ describe("#1401 real daemon handlers and registration fences", () => {
   it("registration ABA cannot apply the first mapping to a re-registered window", async () => {
     const { client, proc } = opened(); const first = client.registerWindow("@1");
     client.unregisterWindow("@1"); const second = client.registerWindow("@1");
-    answer(proc, "%old\n"); await first; await tick();
-    expect((client as any).paneToWindow.has("%old")).toBe(false);
-    answer(proc, "%new\n"); await second;
-    expect((client as any).paneToWindow.get("%new")).toBe("@1");
+    answer(proc, "%11\n"); await first; await tick();
+    expect((client as any).paneToWindow.has("%11")).toBe(false);
+    answer(proc, "%12\n"); await second;
+    expect((client as any).paneToWindow.get("%12")).toBe("@1");
   });
 
   it("registration transport uncertainty does not count as a missing window", async () => {
@@ -477,6 +477,35 @@ describe("#1401 real daemon handlers and registration fences", () => {
     answer(proc, "%2\n"); expect(await recover).toBe("@2");
     const capture = d.tmux.capturePane(); answer(proc, "recovered\n"); expect(await capture).toBe("recovered\n");
     expect(mocks.execFile).not.toHaveBeenCalled(); expect(dir).toContain("agend-control-query-");
+  });
+});
+
+describe("M-5388: the pane of a window AgEnD just created", () => {
+  const answering = (newWindow: string, windows = "") => mocks.execFile.mockImplementation((_file, args, _options, callback) => {
+    const argv = args as string[];
+    queueMicrotask(() => callback(null, argv.includes("new-window") ? newWindow : argv.includes("list-windows") ? windows : "", ""));
+    return processFixture();
+  });
+  const formats = () => mocks.execFile.mock.calls.map(call => call[1] as string[]).filter(argv => argv.includes("new-window")).map(argv => argv[argv.indexOf("-F") + 1]);
+
+  it("comes with the window, in the same command", async () => {
+    answering("@12 %34\n");
+    const manager = new TmuxManager("s", "");
+    expect(await manager.createWindow("cat", "/tmp", "dev")).toBe("@12");
+    expect([manager.getWindowId(), manager.getCreatedPaneId(), formats()]).toEqual(["@12", "%34", ["#{window_id} #{pane_id}"]]);
+    await manager.respawnWindow("cat", "/tmp");
+    expect(manager.getCreatedPaneId(), "restarted in place: looked up again").toBeNull();
+  });
+
+  it("is unknown for a window that was already there, or when tmux names none", async () => {
+    answering("@12 %34\n", "@5|||dev\n");
+    const found = new TmuxManager("s", "");
+    expect(await found.createWindow("cat", "/tmp", "dev")).toBe("@5");
+    expect([found.getCreatedPaneId(), formats()]).toEqual([null, []]);
+    answering("@13\n");
+    const bare = new TmuxManager("s", "");
+    expect(await bare.createWindow("cat", "/tmp", "new")).toBe("@13");
+    expect(bare.getCreatedPaneId()).toBeNull();
   });
 });
 

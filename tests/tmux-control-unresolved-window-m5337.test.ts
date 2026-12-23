@@ -16,7 +16,7 @@ type Answer = string | TmuxReadError;
 type Internals = {
   registeredWindows: Set<string>; lostWindows: Map<string, unknown>; paneToWindow: Map<string, string>;
   resolveRetries: Map<string, unknown>; mono: () => number; attachment: unknown;
-  resolvePane(windowId: string): Promise<void>; resetPaneObservations(): void; observeOutput(line: string): void;
+  resolvePanes(windowIds: readonly string[]): Promise<void>; resetPaneObservations(): void; observeOutput(line: string): void;
 };
 
 let clients: TmuxControlClient[] = [];
@@ -36,7 +36,7 @@ async function reconnected(...answers: Answer[]) {
   (client as unknown as { read: typeof read }).read = read;
   internals.registeredWindows.add("@7");
   internals.resetPaneObservations();
-  await internals.resolvePane("@7");
+  await internals.resolvePanes(["@7"]);
   return { client, internals, read, logger };
 }
 const failed = (kind: TmuxReadError["kind"]) => new TmuxReadError(kind, "stub");
@@ -122,7 +122,7 @@ describe("a window whose lookup failed after a reconnect is asked for again (M-5
     const { internals, read } = await reconnected("%7\n");
     let reject!: (error: unknown) => void;
     read.mockImplementationOnce(() => new Promise<string>((_resolve, no) => { reject = no; }));
-    const old = internals.resolvePane("@7");
+    const old = internals.resolvePanes(["@7"]);
     internals.attachment = { retired: false, proc: { kill: () => true } };
     reject(failed("transport")); await old;
     expect(internals.resolveRetries.size).toBe(0);
