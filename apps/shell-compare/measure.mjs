@@ -61,15 +61,15 @@ export function sampleProblem(root, started, sample) {
 export const summary = values => ({ median: median(values), min: Math.min(...values), max: Math.max(...values), runs: values.length });
 
 /**
- * Every process with its memory. [wmisearcher] and not Get-CimInstance, which takes about 30 s on this machine type.
+ * Every process, with its memory when that is asked for: Windows is slow to give the memory. [wmisearcher] and not Get-CimInstance, which takes about 30 s on this machine type.
  * - privateMiB: the private working set, which Task Manager shows as "Memory": RAM that only this process uses. Memory
  *   that processes share is in neither figure.
  * - commitMiB: private bytes, in RAM or paged out. Both come from one query, so they fit each other.
  * The command lines stay in this process: only the kind of a process (its --type) is kept.
  */
-function processes(timeout = 60_000) {
+function processes(timeout = 60_000, memory = false) {
   const script = `$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'
-$m=@{}; foreach($p in ([wmisearcher]'SELECT IDProcess,WorkingSetPrivate,PrivateBytes FROM Win32_PerfRawData_PerfProc_Process').Get()){$m[[string]$p.IDProcess]=@([double]$p.WorkingSetPrivate,[double]$p.PrivateBytes)}
+$m=@{}; ${memory ? "foreach($p in ([wmisearcher]'SELECT IDProcess,WorkingSetPrivate,PrivateBytes FROM Win32_PerfRawData_PerfProc_Process').Get()){$m[[string]$p.IDProcess]=@([double]$p.WorkingSetPrivate,[double]$p.PrivateBytes)}" : ""}
 $rows=foreach($p in ([wmisearcher]'SELECT ProcessId,ParentProcessId,Name,CommandLine,CreationDate FROM Win32_Process').Get()){ $v=$m[[string]$p.ProcessId]
  [pscustomobject]@{pid=[int64]$p.ProcessId;parent=[int64]$p.ParentProcessId;name=$p.Name;command=$p.CommandLine;started=[string]$p.CreationDate;own=$(if($v){$v[0]});commit=$(if($v){$v[1]})}}
 [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); [Console]::Write((ConvertTo-Json -Compress @($rows)))`;
@@ -171,7 +171,21 @@ function kill(pid, timeout) {
   spawnSync(join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe"), ["/PID", String(pid), "/T", "/F"], { windowsHide: true, stdio: "ignore", timeout });
 }
 
-async function once(shell, folder, idleSeconds, { signIn = true, closeNormally = false } = {}) {
+/**
+ * Asks for the process list until it comes, before any shell is started: the first request has taken more than a minute
+ * on the test machine. Answers with the time each try took.
+ */
+export function warmUp(ask, tries = 3) {
+  const took = [];
+  for (;;) {
+    const begin = Date.now();
+    try { ask(); took.push(Date.now() - begin); return took; } catch (error) {
+      took.push(Date.now() - begin);
+      if (took.length >= tries) throw new Error(`${error.message}, ${tries} times (${took.join(", ")} ms)`);
+    }
+  }
+}
+async function once(shell, folder, idleSeconds, { signIn = true, closeNormally = false, memory = true } = {}) {
   const run = startShell(shell, folder, process.env, signIn);
   let result, failure = null;
   try {
@@ -179,16 +193,16 @@ async function once(shell, folder, idleSeconds, { signIn = true, closeNormally =
     confirmRoot(run);
     await sleep(idleSeconds * 1000);
     let sample = [], problem = null;
-    for (let tries = 0; tries < 3; tries++) {        // a process that starts between the two queries has no memory reading yet
+    for (let tries = 0; memory && tries < 3; tries++) {        // a process that starts between the two queries has no memory reading yet
       if (run.ended !== null) throw new Error(`${run.name} ended while it was idle (${run.ended})`);
-      sample = shellProcesses(run.child.pid, run.profile, processes());
+      sample = shellProcesses(run.child.pid, run.profile, processes(60_000, true));
       problem = sampleProblem(run.child.pid, run.started, sample);
       if (problem === null) break;
       await sleep(1000);
     }
     if (problem !== null) throw new Error(`${run.name}: ${problem}`);
     const kind = row => /--type=([\w-]+)/.exec(row.command ?? "")?.[1] ?? "main";
-    result = { startMs, page, processes: sample.length, privateMiB: mib(sample.reduce((sum, row) => sum + row.own, 0)), commitMiB: mib(sample.reduce((sum, row) => sum + row.commit, 0)),
+    result = !memory ? { startMs, page } : { startMs, page, processes: sample.length, privateMiB: mib(sample.reduce((sum, row) => sum + row.own, 0)), commitMiB: mib(sample.reduce((sum, row) => sum + row.commit, 0)),
       each: sample.map(row => ({ name: row.name, kind: kind(row), privateMiB: mib(row.own), commitMiB: mib(row.commit) })) };
     if (closeNormally) await closeShell(run);
   } catch (error) { failure = error; }
@@ -205,6 +219,7 @@ async function main() {
   const scratch = mkdtempSync(join(tmpdir(), "agend-compare-")), results = Object.fromEntries(shells.map(shell => [shell.name, []])), reopened = Object.fromEntries(shells.map(shell => [shell.name, []]));
   let failed = null;
   try {
+    console.log(`the process list came after ${warmUp(() => processes(120_000)).join(" + ")} ms, with memory after ${warmUp(() => processes(120_000, true)).join(" + ")} ms`);
     // Run 0 is each shell's first start on this machine: reported by itself, not part of the median. The other runs have a
     // new profile each, but Windows has the program's files in its cache: "fresh profile, warm cache", not a cold start.
     for (let run = 0; run <= runs; run++) {
@@ -223,7 +238,7 @@ async function main() {
     for (let run = 0; run <= runs; run++) {
       const order = shells.map((_, index) => shells[(index + run) % shells.length]);
       for (const shell of order) {
-        const { startMs, page } = await once(shell, join(scratch, `${shell.name}-kept`.replace(/[^\w.-]/g, "_")), 10, { signIn: run === 0, closeNormally: true });
+        const { startMs, page } = await once(shell, join(scratch, `${shell.name}-kept`.replace(/[^\w.-]/g, "_")), 10, { signIn: run === 0, closeNormally: true, memory: false });
         reopened[shell.name].push({ startMs, page });
         console.log(`${shell.name} reopened ${run}: start ${startMs} ms, page ${page}`);
       }

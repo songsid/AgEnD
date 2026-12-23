@@ -62,7 +62,7 @@ try {
   }
   const list = join(scratch, "shells.json");
   writeFileSync(list, JSON.stringify(shells));
-  const ran = spawnSync(process.execPath, [join(here, "measure.mjs"), work, list, "5", "30"], { env, encoding: "utf8", timeout: 25 * 60_000 });
+  const ran = spawnSync(process.execPath, [join(here, "measure.mjs"), work, list, "5", "30"], { env, encoding: "utf8", timeout: 32 * 60_000 });
   console.log(scrub(`${ran.stdout}${ran.stderr}`));
   // The pictures come last: a shell started for its picture first would have warmed the machine up for itself.
   if (ran.status !== 0) throw new Error("the measurement failed; no pictures are taken");

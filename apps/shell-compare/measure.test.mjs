@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { cleaner, cleanValue, keepResults } from "./keep.mjs";
-import { closeShell, confirmRoot, median, namesProfile, pageProblem, processTree, sampleProblem, shellProcesses, sizeOf, stopShell, summary } from "./measure.mjs";
+import { closeShell, confirmRoot, median, namesProfile, pageProblem, processTree, sampleProblem, shellProcesses, sizeOf, stopShell, summary, warmUp } from "./measure.mjs";
 
 const row = (pid, parent, started = String(pid)) => ({ pid, parent, started });
 test("the tree holds the shell and everything below it, and nothing else", () => {
@@ -121,4 +121,11 @@ test("closing: the shell and its browser must end by themselves, normally and in
 });
 test("page sizes are compared across both series", () => {
   assert.match(pageProblem({ first: [{ page: "960x620@1" }], again: [{ page: "960x620@1.25" }] }), /different sizes/);
+});
+test("the process list is asked for again when Windows is slow at first, but not for ever", () => {
+  let asked = 0;
+  assert.equal(warmUp(() => { if (++asked < 3) throw new Error("the process list failed: ETIMEDOUT"); }).length, 3);
+  asked = 0;
+  assert.throws(() => warmUp(() => { asked++; throw new Error("the process list failed: ETIMEDOUT"); }), /ETIMEDOUT, 3 times/);
+  assert.equal(asked, 3);
 });
