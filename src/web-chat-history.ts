@@ -378,10 +378,19 @@ function webChatClick(raw: unknown): WebChatClick | undefined {
   return { label: c.label.slice(0, CLICK_LABEL_MAX), ...(typeof c.of === "string" && /^[0-9a-f]{32}$/.test(c.of) ? { of: c.of } : {}) };
 }
 
+/**
+ * M-5346: what one message takes of its chat's bound (perInstanceChars). Its files count too, by name plus this much for
+ * the rest of their row (id, path, type). Uncounted, some 200 messages of 100 files grew the chat's file past what the
+ * store reads back (WEB_CHAT_FILE_MAX_BYTES), and a restart skipped the whole chat.
+ */
+export const WEB_CHAT_FILE_WEIGHT = 200;
+const weightOf = (m: Pick<WebChatMessage, "text" | "attachments">): number =>
+  (m.attachments ?? []).reduce((sum, a) => sum + WEB_CHAT_FILE_WEIGHT + a.name.length, m.text.length);
+
 export interface WebChatHistoryOptions {
   /** Messages kept per instance. */
   perInstance?: number;
-  /** Bytes of text kept per instance (UTF-16 length × 2 is close enough for a bound). */
+  /** Text kept per instance, in characters; a file counts as its name and WEB_CHAT_FILE_WEIGHT more (weightOf). */
   perInstanceChars?: number;
   /** Most messages one SSE reconnect is sent. */
   replayMax?: number;
@@ -647,7 +656,8 @@ export class WebChatHistory {
       seen.add(key);
       out.push(r);
     }
-    // The newest within the bounds, in their order.
+    // The newest within the bounds, in their order. Text only: what the files take beyond it leaves with the next message,
+    // into the archive. Dropped here, it would be gone (a chat kept before M-5346 may hold more files than the bound).
     let chars = 0, from = out.length;
     while (from > 0 && out.length - from < this.perInstance && chars + out[from - 1]!.message.text.length <= this.perInstanceChars) chars += out[--from]!.message.text.length;
     const kept: WebChatMessage[] = [];
@@ -658,7 +668,7 @@ export class WebChatHistory {
       kept.push(message);
     }
     if (!kept.length) return 0;
-    this.byInstance.set(instance, { messages: kept, chars });
+    this.byInstance.set(instance, { messages: kept, chars: kept.reduce((sum, m) => sum + weightOf(m), 0) });
     for (const m of kept) {
       const first = this.restoredBoots.get(m.boot);
       if (first === undefined || m.ts < first) this.restoredBoots.set(m.boot, m.ts);
@@ -822,11 +832,11 @@ export class WebChatHistory {
       while (at > 0 && slot.messages[at - 1]!.boot === this.boot && sortsAfter(slot.messages[at - 1]!, entry)) at--;
       slot.messages.splice(at, 0, entry);
     } else slot.messages.push(entry);
-    slot.chars += entry.text.length;
+    slot.chars += weightOf(entry);
     const evicted: WebChatMessage[] = [];
     while (slot.messages.length > 1 && (slot.messages.length > this.perInstance || slot.chars > this.perInstanceChars)) {
       const old = slot.messages.shift()!;
-      slot.chars -= old.text.length;
+      slot.chars -= weightOf(old);
       evicted.push(old);
     }
     // M-3272: archived, not dropped (before its files go: M-3281, the line keeps them — kept by the archive now).
@@ -995,7 +1005,7 @@ export class WebChatHistory {
     if (!changed) return false;
     if (removed.size) {
       slot.messages = slot.messages.filter(m => !removed.has(m));
-      slot.chars = slot.messages.reduce((chars,m) => chars+m.text.length,0);
+      slot.chars = slot.messages.reduce((chars,m) => chars+weightOf(m),0);
       this.dropFiles(instance,[...removed]);
     }
     this.persist(instance);
