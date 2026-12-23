@@ -77,7 +77,7 @@ for (const c of matrix("phone-light-en,phone-dark-zh-TW,desk-light-en")) {
     await shot(page, `${tag}-1-card`);
     await page.locator("dialog.dlg[open] .update-card-dialog button", { hasText: W(zh, "Update now", "立即更新") }).click(); await page.waitForTimeout(700);
     const q = await page.evaluate(`[...document.querySelectorAll("dialog.dlg[open]")].map((x) => x.innerText)`) as string[];
-    check(`${tag} 2: one working agent — singular in the question`, (q[0] ?? "").includes(W(zh, "1 agent is working (Example helper). It stops for a few minutes while AgEnD restarts, then picks up where it was.", "有 1 個 Agent 正在工作（Example helper）。AgEnD 重新啟動時會停下幾分鐘，之後從原處繼續。")), q[0]);
+    check(`${tag} 2: one working agent — singular in the question`, (q[0] ?? "").includes(W(zh, "1 agent is working (Example helper). It stops for a few minutes while AgEnD restarts. You may need to tell it to continue afterwards.", "有 1 個 Agent 正在工作（Example helper）。AgEnD 重新啟動時會停下幾分鐘。更新後，可能需要你請它繼續。")), q[0]);
     if (phone) check(`${tag} 2: phone — still no top line while the question is open`, (await tops(page)) === 0, await tops(page));
     await shot(page, `${tag}-2-question`);
     await page.locator("dialog.dlg[open] button", { hasText: W(zh, "Cancel", "取消") }).last().click(); await page.waitForTimeout(600);
